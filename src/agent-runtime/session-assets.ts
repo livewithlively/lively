@@ -9,7 +9,7 @@ import { listEnabledAssets, type OrgHarnessAsset } from "../org/store/harness-as
 import { rulesFor, ruleKey } from "../org/store/harness-rules.js";
 import { getActiveGrant, appInstallations, getAppsByIds, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
-import { verifyDbToken } from "../org/store/tokens.js";
+import { SESSION_HOOK_END_GRACE_SEC, supportsSessionCredentials, verifyDbToken } from "../org/store/tokens.js";
 import { canSeeApp, listsAppFor, isEmptyDraftApp } from "../apps/visibility.js";
 import { toolAllowed } from "../apps/grant.js";
 import { appPluginManifest, APP_PLUGIN_MANIFEST_REL, assetDiskPath, assertOrigNameSafe,
@@ -23,8 +23,12 @@ import {
   type SessionAssetScope,
 } from "./session-asset-plan.js";
 
-import { workspace, denied, absentTable, matchesInstallation, getStored, type Stored, type SessionAppState } from "./session-asset-access.js";
-export { sessionToolFilter, sessionFolderAppIds, requireSessionAssetAccess, type SessionAppState } from "./session-asset-access.js";
+import { sessionAccessFilter, workspace, denied, absentTable, matchesInstallation, getStored, type Stored, type SessionAppState } from "./session-asset-access.js";
+export { sessionFolderAppIds, requireSessionAssetAccess, type SessionAppState } from "./session-asset-access.js";
+export function sessionToolFilter(user: LivelyUser, surface: "mcp" | "rest" = "mcp", requested?: string) {
+  return sessionAccessFilter(user, surface, requested, async row =>
+    pairedHookIds(liveAssets(row, await allowedAssets(row))));
+}
 const fields = ["hooks", "guards", "skills", "subagents", "commands", "apps", "tools"] as const;
 
 
@@ -124,12 +128,17 @@ async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" | "harn
 }
 
 
-function scopeOf(row: Stored): SessionAssetScope {
+function scopeOf(row: Stored, active: readonly SessionAsset[]): SessionAssetScope {
   const required = row.applied.active.filter(a => a.kind === "hook" && a.required);
   const requiredEvents = [...new Set(required.flatMap(a => a.event ? [a.event] : []))];
+  // 파일 선택이 비어도 명시적으로 해제한 종류는 실행기의 일반 홈에서 가져오지 않는다.
+  const fields = { skill:"skills", subagent:"subagents", command:"commands" } as const;
+  const fileKinds = (["skill","subagent","command"] as const).filter(kind => row.selection[fields[kind]] !== undefined);
   // 실행기는 한 이벤트씩 목록을 받는다. 구판의 두 목록도 유지하면서 이번에 꼭 받을 이름을 함께 보낸다.
   return {
     sessionId: row.sessionId, runId: row.runId, revision: row.revision,
+    ...(fileKinds.length ? { fileKinds } : {}),
+    ...(row.selection.hooks !== undefined ? { activeHookIds: [...pairedHookIds(active)] } : {}),
     requiredEvents, requiredHooks: required.map(a => a.id),
     requiredByEvent: Object.fromEntries(requiredEvents.map(event => [event, required.filter(a => a.event === event).map(a => a.id)])),
   };
@@ -157,7 +166,7 @@ function liveAssets(row: Stored, available: Available, preparing = false) {
 }
 
 function prepared(row: Stored, available: Available, active: SessionAsset[]): SessionAssetScope {
-  const scope = scopeOf(row);
+  const scope = scopeOf(row, active);
   if (row.applied.active.some(a => a.required && !active.includes(a))) throw denied();
   const files: PreparedAppAsset[] = [];
   for (const a of active) {
@@ -355,6 +364,9 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   if (!row) return undefined;
   if (!supported) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 실행 설정을 복원할 수 있습니다.");
   if (!targetId || row.memberId !== memberId || row.harness !== harness) throw denied();
+  if (!await supportsSessionCredentials()) {
+    throw new HttpError(409, "서버 업데이트가 끝나면 이 대화의 세션 자격을 다시 발급할 수 있습니다.");
+  }
   const member = await getMember(memberId);
   if (member?.state !== "active" || await sessionOwnerStrict(sessionId) !== memberId) throw denied();
   const available = await allowedAssets(row);
@@ -381,7 +393,7 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
 
 /** 헤더 하나만으로 다른 대화의 설정을 적용하지 않는다. 스코프가 없는 직접 실행은 종전 목록을 받는다. */
 export async function sessionHooks(
-  user: LivelyUser, claim: { sessionId?: string; runId?: string; revision?: string; harness?: string },
+  user: LivelyUser, claim: { sessionId?: string; runId?: string; revision?: string; harness?: string; event?: string },
 ): Promise<{ hooks: OrgHook[]; scope: SessionAssetScope } | null> {
   const credential = user.sessionCredential;
   const explicit = claim.runId !== undefined || claim.revision !== undefined;
@@ -396,13 +408,23 @@ export async function sessionHooks(
   }
   const received = { memberId: user.userId, workspaceId: credential.workspaceId, sessionId: claim.sessionId ?? "",
     runId: claim.runId ?? "", revision: claim.revision ?? "", harness: claim.harness || "claude" };
-  if (credential.purpose !== "hook" || row.ended || !checkSessionBinding(row, received)) throw denied();
+  if (credential.purpose !== "hook" || !checkSessionBinding(row, received)) throw denied();
+  if (row.ended && (claim.event !== "SessionEnd" || row.secondsSinceEnd == null ||
+      row.secondsSinceEnd < 0 || row.secondsSinceEnd >= SESSION_HOOK_END_GRACE_SEC)) throw denied();
   if ((await getMember(row.memberId))?.state !== "active" || await sessionOwnerStrict(row.sessionId) !== row.memberId) throw denied();
   const available = await allowedAssets(row);
   const active = liveAssets(row, available);
+  if (row.ended) {
+    // 보관 뒤에는 시작할 때 실제로 선택했고 현재도 허용한 제품의 마지막 기록 훅 하나만 받는다.
+    const end = "session-log-capture-end";
+    const allowed = active.some(a => a.kind === "hook" && a.event === "SessionEnd" && a.id === end && a.source === "workspace");
+    const capture = allowed && isSeedHook(end) && available.hooks.find(h => h.id === end && h.event === "SessionEnd" && !h.app_id && !h.agent_key);
+    if (!capture) throw denied();
+    return { hooks: [capture], scope: scopeOf(row, []) };
+  }
   if (row.applied.active.some(a => a.required && !active.includes(a))) throw denied();
   const accepted = new Set(active.filter(a => a.kind === "hook").map(a => a.id));
-  const scope = scopeOf(row);
+  const scope = scopeOf(row, active);
   if (row.harness === "codex") scope.skills = active.filter(a => a.kind === "skill").map(a => {
     const component = available.components.get(a.id);
     return assertOrigNameSafe(component?.app_id ?? "lively", component?.orig_name ?? a.id);

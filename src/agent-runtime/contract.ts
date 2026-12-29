@@ -274,6 +274,8 @@ export interface DeliveryTarget { workspaceId: string; installationId: string; c
 export interface PolicyInput {
   /** 접수 지점에서 이미 확정한 업무와 원사건. 사용자의 설정 입력과 분리한다. */
   dutyId?: string | null;
+  /** 구간 시작 직전에만 대조할 정기 업무의 판. 이전 접수라 판을 모르면 null. */
+  dutyRevision?: string | null;
   eventId?: string | null;
   installationId?: string | null;
   workspaceId: string;
@@ -344,7 +346,20 @@ export interface KitAbility { hooks: boolean }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
 export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
-export type WorkBriefResult = { ok: true; brief: WorkBrief } | { ok: false; code: RefusalCode; message: string };
+export interface WorkBriefInput {
+  agentKey: string;
+  routine: string | null;
+  trigger: WorkTrigger;
+  wokenBy: string | null;
+  asked?: boolean;
+  signalId?: string;
+  /** 서버가 확인한 호출 경로. 접수 없이 문구만 읽는 자리에서는 생략한다. */
+  request?: { requester: Requester; audience: Audience; eventId: string };
+}
+export type AccountTarget = Pick<RunSetup, "model" | "node" | "builtin">;
+export type WorkBriefResult =
+  | { ok: true; brief: WorkBrief; target?: AccountTarget; dutyRevision?: string }
+  | { ok: false; code: RefusalCode; message: string };
 
 /** 실패하면 돌리지 않는다. 더 넓은 권한으로 다시 묻지 않는다. message 는 요청한 사람에게 보여도 되는 문장이다. */
 export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: RefusalCode; message: string };
@@ -411,7 +426,7 @@ export interface PolicyPort {
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터», asked 면 «부탁한 말대로»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
-  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean; signalId?: string }): Promise<WorkBriefResult>;
+  workBrief(i: WorkBriefInput): Promise<WorkBriefResult>;
   /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */

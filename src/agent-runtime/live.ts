@@ -3,7 +3,7 @@ import { itemsPool, one, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import { effectiveScopes } from "../auth/permissions.js";
 import { providerOf } from "../ai-accounts/choose.js";
-import { createAccounts, type AgentAccounts } from "./account.js";
+import { createAccounts, type AccountDeps, type AgentAccounts } from "./account.js";
 import { jobExecutor } from "./job-executor.js";
 import { messengerFor, policyPort } from "./ports.js";
 import { leaving, nextPlace } from "./run-place.js";
@@ -27,6 +27,17 @@ async function manages(db: Db, memberId: string, agentKey: string | null): Promi
   return !!m && m.state === "active" && m.kind === "human" && effectiveScopes(m).includes("admin");
 }
 
+/** 적용한 모델로 제공사를 정한다. 명시적으로 웍스에서 돌리는 업무(node=null)에 기본 컴퓨터의 주인을 적용하지 않는다. */
+export const accountLocation: AccountDeps["runsOn"] = async (key, target) => {
+  const a = key && !target ? await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]) : null;
+  const { node, model } = target ?? (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup);
+  const provider = providerOf(model);
+  if (!node || target?.builtin === false) return { provider, modelUnset: model === null, place: null };
+  const owner = (await (await import("../node/store.js")).getNode(node))?.owner_member ?? null;
+  const ownerIsAdmin = !!owner && await (await import("../ai-accounts/live.js")).isAdmin(owner);
+  return { provider, modelUnset: model === null, place: { owner, ownerIsAdmin } };
+};
+
 let accountsOnce: Promise<AgentAccounts> | null = null;
 export function agentAccounts(): Promise<AgentAccounts> {
   return (accountsOnce ??= (async () => {
@@ -43,13 +54,7 @@ export function agentAccounts(): Promise<AgentAccounts> {
         },
       }),
       surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
-      runsOn: async (key) => {
-        const a = key ? await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]) : null;
-        const { node, model } = (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup), provider = providerOf(model);
-        if (!node) return { provider, modelUnset: model === null, place: null };
-        const owner = (await (await import("../node/store.js")).getNode(node))?.owner_member ?? null;
-        return { provider, modelUnset: model === null, place: { owner, ownerIsAdmin: !!owner && (await acc.isAdmin(owner)) } };
-      },
+      runsOn: accountLocation,
       activeHuman: acc.activeHuman, isAdmin: acc.isAdmin, ownerOf: acc.ownerOf, loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a),
       manages: (m, k) => manages(itemsPool, m, k),
       defaultAgent: async () => (await defaultAgentKey()),

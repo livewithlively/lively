@@ -18,7 +18,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];

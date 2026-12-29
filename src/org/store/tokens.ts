@@ -10,6 +10,33 @@ import type { RunRef, SessionCredential } from "../../context.js";
 import { SINGLE_TENANT_ID } from "../../db/tenant-column.js";
 import { audit, sha256 } from "./audit.js";
 
+// 마지막 대화 기록을 기다리는 동안에만 종료 훅의 자격과 선택 내역을 함께 유지한다.
+export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+
+// 구판이 발급한 대화 자격만 확인한다. 설정이 있는 대화를 세션 제한 없는 자격으로 열지 않는다.
+async function hasSessionSelection(sessionId: string): Promise<boolean> {
+  try {
+    const result = await itemsPool.query(
+      "SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 LIMIT 1",
+      [boundTenantId() ?? SINGLE_TENANT_ID, sessionId],
+    );
+    return result.rows.length > 0;
+  } catch (err) {
+    if ((err as { code?: string }).code === "42P01") return false; // 선택을 저장하기 전 판
+    throw err;
+  }
+}
+
+export async function supportsSessionCredentials(): Promise<boolean> {
+  try {
+    await itemsPool.query("SELECT session_scope FROM auth_token LIMIT 0");
+    return true;
+  } catch (err) {
+    if ((err as { code?: string }).code === "42703") return false;
+    throw err;
+  }
+}
+
 // ── auth_token (DB 기반 bearer) ──
 // 발급 — 평문 토큰을 1회 반환(저장은 해시만). prefix 'lvk_' 로 verifyDbToken 의 빠른 게이팅 가능.
 // email 은 토큰에 저장하지 않는다 — 귀속/표시용 email 은 member_id → org_member 에서 파생(중복·stale 제거).
@@ -108,6 +135,9 @@ export async function mintToken(input: {
     catch (err) {
       // 배포 중 옛 표에는 세션 칸이 없다. 이때도 기본 대화는 열되 세션별 필수 검사는 시작 전에 차단한다.
       if (!session || client || (err as { code?: string })?.code !== "42703" || !String((err as Error).message).includes("session_scope")) throw err;
+      if (await hasSessionSelection(session.sessionId)) {
+        throw new Error("세션 자격을 저장할 수 없습니다. 서버 업데이트가 끝나면 다시 시도해 주세요.");
+      }
       r = await insert(false, false);
     }
   } else {
@@ -510,6 +540,10 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const run = row.run_ref == null ? null : runRefOf(row.run_ref);
     if (row.run_ref != null && (!run || row.tool_ceiling == null || row.app_id || !row.member_id)) return null;
     const scoped = row.session_scope as SessionCredential | null;
+    if (scoped == null && row.label) {
+      const legacy = /^session-(?:hooks|mcp):(.+)$/.exec(row.label);
+      if (legacy && await hasSessionSelection(legacy[1]!)) return null;
+    }
     if (scoped != null && (typeof scoped.workspaceId !== "string" || !scoped.workspaceId || typeof scoped.sessionId !== "string"
       || !scoped.sessionId || !["hook", "mcp"].includes(scoped.purpose) || row.app_id || run || row.member_id !== row.user_id)) return null;
     const confined = agentJobToken || run != null;

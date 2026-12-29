@@ -105,7 +105,38 @@ try {
   // 실행·수정·삭제 권한을 검사한 직후 같은 번호의 예약 담당을 바꾼다. 새 예약은 다른 사람이 요청한 것이다.
   const { cronCapabilities } = await import("../../dist/capabilities/cron.js");
   const { appScheduleCapabilities } = await import("../../dist/capabilities/app-schedule.js");
-  const { getCronJobState } = await import("../../dist/org/cron-store.js");
+  const { getCronJobState, updateCronJob, upsertCronJob } = await import("../../dist/org/cron-store.js");
+  // 일정이 돌고 있는 동안 설명만 고쳐도 완료한 일을 다음 시계가 다시 시작하면 안 된다.
+  for (const edit of ["label", "note", "reapply", "change"]) {
+    const target = id + "-" + edit;
+    try {
+      const job = { id:target, label:"기존", action:"metric_measure", params:"{}", note:"기존", actor:"owner",
+        interval_sec:600, cron_expr:null, enabled:true, run_once:true };
+      await upsertCronJob(job);
+      const checked = await getCronJobState(target);
+      def.run = async () => {
+        if (edit === "reapply") await upsertCronJob({ ...job, label:"다시" });
+        else await updateCronJob({ id:target, actor:"owner", label:edit==="label"?"이름":null,
+          note:edit==="note"?"메모":null, action:null, params:edit==="change"?'{"new":true}':null,
+          interval_sec:null, cron_expr:null, cron_provided:false, enabled:null, run_once:null }, checked);
+        return { status:"ok", summary:{ from:"started" } };
+      };
+      assert.equal((await left.runCronById(target)).status,"ok");
+      const { rows:[row] } = await itemsPool.query("SELECT * FROM org_cron WHERE id=$1",[target]);
+      if (edit === "change") {
+        assert.notEqual(row.version, checked.version);
+        assert.equal(row.last_run_at,null,"바뀐 작업에 앞선 실행의 결과를 섞지 않는다");
+        assert.equal(row.enabled,true);
+      } else {
+        assert.ok(row.last_run_at && !row.enabled && row.last_summary.from==="started",edit);
+        assert.equal(await claimCron(row,false),null);
+      }
+    } finally {
+      await itemsPool.query("DELETE FROM org_cron WHERE id=$1",[target]);
+    }
+  }
+  def.run = async () => { calls++; return { status:"ok", summary:{} }; };
+  console.log("1회 작업 실행 중 이름·메모·같은 설정 저장은 완료를 보존하고 실제 작업 변경은 구분한다");
   const oldQuery = itemsPool.query;
   const outcomes = [];
   const jobId = "app:current:" + id;

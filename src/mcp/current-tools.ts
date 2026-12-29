@@ -36,9 +36,9 @@ export async function currentOverrides(user?: LivelyUser, listing = false): Prom
   return withToolsOff(overrides,gated) ?? overrides;
 }
 
-export async function currentTools(user: LivelyUser) {
+export async function currentTools(user: LivelyUser, surface: "rest" | "mcp" = "mcp", requested?: string) {
   const { sessionToolFilter } = await import("../agent-runtime/session-assets.js");
-  const [current, session] = await Promise.all([currentOverrides(user),sessionToolFilter(user)]);
+  const [current, session] = await Promise.all([currentOverrides(user),sessionToolFilter(user, surface, requested)]);
   return (name: string, appId?: string | null) => current.get(name)!==false &&
     (user.toolCeiling == null || namesTool(user.toolCeiling,name)) && session(name,appId ?? user.appId);
 }

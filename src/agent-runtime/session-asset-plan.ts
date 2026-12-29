@@ -29,6 +29,10 @@ export interface SessionAssetScope {
   requiredHooks: string[];
   /** 이 이벤트가 실제로 받아야 하는 필수 훅이다. 구판 자격에는 두 목록만 있다. */
   requiredByEvent?: Record<string, string[]>;
+  /** 원래 홈에서 웍스 설치본을 가려야 할 종류다. 빈 선택도 포함하고 구판에서는 생략한다. */
+  fileKinds?: Exclude<AssetKind, "hook">[];
+  /** 훅을 직접 선택한 대화에서만 현재 유효한 웍스 짝훅 이름을 전한다. */
+  activeHookIds?: string[];
   /** 실행기로 1회 전달할 묶음이다. 환경 변수와 자격 파일에 저장하지 않는다. */
   files?: import("../apps/session-assets.js").PreparedAppAsset[];
   /** 코덱스에는 지금 읽을 수 있는 스킬 이름만 안내한다. */

@@ -644,7 +644,12 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         await setBefore(pick(before, Object.keys(p.patch)));
         //  앞 판의 게이트웨이는 기본 에이전트의 이 스위치를 agent_default 에서 읽는다 — 롤 창이나 판을 되돌렸을 때 꺼 둔 것이 다시 켜지지 않게 함께 맞춘다.
         if (typeof p.patch?.like_member === "boolean") await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [p.patch.like_member, before.id]);
-        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}), updated_at: now });
+        const patch = { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}) };
+        if ("routines" in patch || "run_setup" in patch || ("stage" in patch && patch.stage !== "retired" && patch.stage !== "paused")) {
+          const { checkDutyLimits } = await import("./self-trigger.js");
+          await checkDutyLimits(q, { ...before, ...patch }, p.duty, p.duty_triggers);
+        }
+        a = await q.upd("agent", { id: before.id }, { ...patch, updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
           : what.some((k) => SETTING_KO[k])

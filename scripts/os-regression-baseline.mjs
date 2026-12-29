@@ -47,11 +47,26 @@ function source(file) {
   return file.replace(/^dist\/builtin-apps\/(.*)\.js$/, "apps/builtin/$1.ts").replace(/^dist\/(.*)\.js$/, "src/$1.ts");
 }
 
+function individualChecks(body, preflight) {
+  // 분할 실행을 합친 원본에서, 직전 파일의 출력 다음에 최초의 격리 검사와 똑같은 블록이
+  // 브라우저 예열 직전에 한 번 더 붙을 수 있다. 격리 검사 자체의 실제 시험은 보존한다.
+  if (preflight) {
+    const tail = body.lastIndexOf(preflight + "— 크롬 예열 ");
+    if (tail > 0 && body.slice(0, tail).trim()) body = body.slice(0, tail) + body.slice(tail + preflight.length);
+  }
+  const checks = (body.match(/^ok[ \t]+\S/gm) ?? []).length;
+  if (checks) return checks;
+  const summary = /^(?:✓[ \t]+)?[\w.-]+: (\d+) 통과 · \d+ 실패\r?$/m.exec(body);
+  return Number(summary?.[1] ?? 0);
+}
+
 export function runnerResults(log) {
   const results = {};
   // --verbose 모드의 출력이 없는 통과 파일은 축약형 머리글만 찍힌다.
   const match = /^(?:── ✓ (.+?) \([\d.]+s\) ──|✓ \(\d+\/\d+\) (.+?)  [\d.]+s|──── ✗ FAIL (.+?) — .+ ────)\r?$/gm;
   const starts = [...log.matchAll(match)];
+  const preflight = /^(?:ok[ \t]+[^\r\n]+\r?\n)+test-isolation lint: \d+ passed[ \t]+\(kit 스캔 \d+개\)\r?\n/m
+    .exec(log.slice(0, starts[0]?.index ?? 0))?.[0];
   for (const [i, m] of starts.entries()) {
     const file = source(m[1] ?? m[2] ?? m[3]);
     const body = log.slice(m.index + m[0].length, starts[i + 1]?.index);
@@ -62,7 +77,7 @@ export function runnerResults(log) {
       // 기존 CI의 --budget=45는 종료 코드가 0인 파일에만 적용한다. 파일별 시간은 소수 첫째 자리까지 출력한다.
       ...(!m[3] && Number(/([\d.]+)s(?:\) ──)?$/.exec(m[0].trim())?.[1]) > 45 ? { overBudget: true } : {}),
       // 자체 러너의 확인 문구는 TAP 시험 수와 구분한다. 출력이 없던 파일에는 별도 수량 기준을 두지 않는다.
-      checks: tap ? 0 : (body.match(/^ok[ \t]+\S/gm) ?? []).length,
+      checks: tap ? 0 : individualChecks(body, preflight),
       // 비표준 출력은 종류와 수만 기록한다. TAP이 보고한 skip과 합치지 않는다.
       skipNotes: (body.match(/^\s*(?:skip(?:ped)?\b|건너뜀|생략\b)/gim) ?? []).length,
     };

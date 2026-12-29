@@ -12,6 +12,8 @@ import { fakeComputers } from "../node/fake-computer.mjs";
 import { fakeRelay } from "../terminal/test-relay.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "deleg-"));
+// 중앙 슬롯 비교는 아래 기본 하네스로 한다. 실제 컴퓨터의 AI 프로그램을 기동하지 않는다.
+process.env.LIVELY_HARNESS_BIN_DIR = TMP;
 //  중앙 tmux 자리는 0 — 진짜 세션이 뜨지 않게 한다. 샌드박스는 없다(위탁은 어차피 구성원의 컴퓨터로 간다).
 Object.assign(process.env, { PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles"), LIVELY_TASK_OFFLINE_GRACE_MS: "3000", LIVELY_TASK_SANDBOX: "off" });
 const relay = fakeRelay();

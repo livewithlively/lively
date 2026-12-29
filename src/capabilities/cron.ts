@@ -197,7 +197,15 @@ const cronSet: Capability = {
     // 지정 노드의 실행 계정은 아래 pinSaveVerdict가 직접 정한다. 기존 설정에 새 입력을 덮기 전에도 확인한다.
     const changesRun = !existing || inputParams || input.action !== undefined || input.enabled === true ||
       input.interval_sec !== undefined || cronProvided || input.run_once !== undefined || input.max_fail_streak !== undefined;
-    if (!narrowingOnly && changesRun) {
+    // 업무 도구에서 이전부터 허용한 중지 상태의 시간 편집만 유지한다. 켜기·실행·본문 변경·노드 지정에는 적용하지 않는다.
+    // 저장 직전에도 updateCronJob이 처음 읽은 판과 중지 상태가 같은지 확인한다.
+    const pausedEdit = user?.run && !user.run.grant && !user.appId && existing?.enabled === false &&
+      existing.action === "agent_headless" && !oldTarget && !newTarget && input.enabled !== true &&
+      !finalParams.session && [input.action, input.params, input.run_once, input.max_fail_streak].every(v => v === undefined) &&
+      (input.interval_sec !== undefined || cronProvided);
+    const run = pausedEdit ? await (await import("../v6/record/run-store.js")).loadRun(user.run.run) : null;
+    const agentSchedule = run && !run.closed && run.identity.kind === "agent" && run.identity.memberId === user.userId;
+    if (!narrowingOnly && !agentSchedule && changesRun) {
       const member = user?.userId ?? "";
       if (existing && !oldTarget) await requireScheduleOwner(member, existing);
       if (!newTarget) {

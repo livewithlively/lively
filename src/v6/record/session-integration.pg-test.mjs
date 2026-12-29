@@ -56,9 +56,30 @@ await policyWorld("app_session_integration", async w => {
         return {id};
       },async()=>{throw new Error("예정하지 않은 중단입니다.");});
       const hook=await verifyDbToken(preissued.hookToken), scope={...input.assetScope,harness:"claude"};
-      return {id,role,scope,hook,token:preissued.mcpToken};
+      return {id,role,scope,hook,hookToken:preissued.hookToken,token:preissued.mcpToken};
     });
     const [one,two]=await Promise.all([open("box-u1-a010c001",true),open("box-u1-a010c002",false)]);
+    {
+      const q=new URLSearchParams({ harness:"claude", event:"PreToolUse", run_id:one.scope.runId, revision:one.scope.revision });
+      const response=await rest(one.hookToken,"GET","/api/ui/org/runner/hooks?"+q,null,W1,one.id);
+      const input={name:"session-asset-should-stay-empty",title:"범위 확인",body_md:"이 대화에 저장 도구가 없다."};
+      const rejected=[];
+      for (const auth of [two.hookToken,two.token]) {
+        rejected.push((await rest(auth,"POST","/api/ui/knowledge",input,W1,two.id)).status);
+        rejected.push((await rest(auth,"GET","/api/ui/knowledge/doc-open",null,W1,two.id)).status);
+      }
+      const recall=await rest(two.hookToken,"POST","/api/ui/knowledge/recall",{query:"남은 할 일",session_id:two.id},W1,two.id);
+      chk("소환을 고르지 않은 대화의 훅으로 지식을 소환할 수 없다",recall.status===403,recall.status);
+      const read=await rest(two.hookToken,"GET","/api/ui/knowledge/doc-open",null,W1,one.id);
+      chk("훅은 선택한 코드를 읽지만 도구에 없는 지식 저장과 읽기는 어느 자격으로도 허용하지 않는다",
+        rejected.every(status=>status===403) && read.status===403 &&
+        response.status===200 && response.json?.hooks?.some(h=>h.id===hookId)
+          && !(await sql(W1,"SELECT 1 FROM knowledge WHERE name=$1",[input.name])).length, [rejected,read.status,response.status]);
+      chk("스킬을 명시하면 선택 목록이 비어도 일반 홈과 구분한다",
+        [one,two].every(s=>s.scope.fileKinds?.length===1 && s.scope.fileKinds[0]==="skill"));
+      chk("앱 훅을 같은 이름의 공용 훅으로 보지 않는다",
+        [one,two].every(s=>s.scope.activeHookIds?.length===0));
+    }
     const hooks=(s,scope=s.scope)=>inW(W1,async()=>(await sessionHooks(s.hook,scope)).hooks.map(h=>h.id));
     const hasFile=scope=>scope?.files?.some(f=>f.body.includes("이번 회의의 결정"));
     chk("첫 입력 전에 담당별 역할과 지시가 갈린다",one.role?.includes("회의마다 합의") && !two.role?.includes("회의마다 합의"),[one.role,two.role]);

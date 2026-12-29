@@ -449,8 +449,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
       //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
       const session = boundSession(caller,sessionFromHeaders(req.headers));
-      // 화면 로그인과 훅 전용 배관은 기존 정책을 쓴다. 대화 도구 자격으로는 주소를 직접 호출해도 상한이 같다.
-      if (caller.sessionCredential?.purpose === "mcp" && !(await currentTools(caller))(cap.name)) {
+      // 훅과 도구 모두 같은 대화의 실행 범위를 따른다. 시작·보고용 훅 경로만 별도로 판정한다.
+      if (caller.sessionCredential && !(await currentTools(caller, "rest", cap.name))(cap.name)) {
         await (await import("./apps/optional-package-gate.js")).optionalAppGate.assertEnabled(cap.name);
         throw new HttpError(403,"이 대화에서 허용한 도구를 확인해 주세요.",{body:{code:"tool_forbidden"}});
       }

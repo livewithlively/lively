@@ -21,7 +21,7 @@ import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
 import { ACCESS_TOOL, ALWAYS_TOOLS, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
-import { applyWorkSettings, carryChosen, selectedTools, type WorkScope } from "../../agent-runtime/work-settings.js";
+import { carryChosen, selectedTools, type WorkScope } from "../../agent-runtime/work-settings.js";
 import { settingsReport } from "../../agent-runtime/settings-report.js";
 import type { Routine } from "./agent-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
@@ -42,7 +42,7 @@ import { kitOf } from "./run-kit.js";
 import { runChoiceOf, setupOf } from "./run-setup.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
-import { workBrief, workTaken } from "./work-brief.js";
+import { scheduleRevision, workBrief, workSettings, workTaken } from "./work-brief.js";
 import type { Row } from "./service.js";
 
 const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
@@ -157,9 +157,13 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const condition = i.requester.signalId
     ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.requester.signalId,key,i.dutyId ?? null) : undefined;
   //  맡긴 사람이 지금도 활성인지 · 맡길 수 있는지는 위(mayAsk)에서 봤다.
-  const inherited = setupOf({ agentKey: key, requester: i.requester, audience: i.audience, byMember: typeof askerOf(i.requester, key) === "object", identity: identity.kind, holdsPrivate: borrows || !!run?.privateOwner, choice: runChoiceOf(agent.run_setup) });
-  const work = applyWorkSettings(inherited, i.dutyId ?? null, duty?.execution, duty?.timeout_min, condition);
+  const work = workSettings(agent, duty, condition, i.requester, i.audience, identity.kind, borrows || !!run?.privateOwner);
   const { setup, scope } = work;
+  if (i.dutyRevision !== undefined) {
+    if (!i.dutyRevision || i.dutyRevision !== await scheduleRevision(agent, duty, i, setup, adminNow)) {
+      return no("not_allowed", "접수한 뒤 업무나 요청자가 바뀌었습니다. 새로 요청해 주세요.");
+    }
+  }
   const assets = carryChosen(await runAssetsOf(key, personal ? me : null, likePeople), scope);
   const { runOpenings } = await import("../../org/delivery/publish.js");
   const [guide, authored] = await Promise.all([
@@ -338,4 +342,4 @@ async function peers(requester: Requester) {
     .map(a => ({ key: String(a.key), name: plainText(a.name, 100) }));
 }
 
-export const agentPolicyPort: PolicyPort = { peers, resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };
+export const agentPolicyPort: PolicyPort = { peers, resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief: i => workBrief(i, adminNow), workTaken, closeRun, onApprovalRequested };

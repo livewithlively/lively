@@ -24,6 +24,8 @@ process.env.LIVELY_HOME = TMP_HOME;
 delete process.env.LIVELY_GATEWAY_URL;
 delete process.env.LIVELY_TOKEN;
 delete process.env.LIVELY_MCP_TOKEN;
+delete process.env.LIVELY_SESSION_ASSET_FILE;
+delete process.env.LIVELY_ASSET_SCOPE;
 
 const HERE = join(fileURLToPath(import.meta.url), "..");
 const { serveMcpLocal, TOOLS, registerTool, makeCtx, handleCall, toolSpec } = await import(pathToFileURL(join(HERE, "lively-mcp-local.mjs")));

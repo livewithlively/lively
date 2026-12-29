@@ -75,6 +75,12 @@ export const KEEP_CMNDS = [
 //  선언 순서가 곧 렌더 순서다(집합이 같아도 diff 가 튀지 않게 결정적으로).
 export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   {
+    title: "실행별 임시 설정",
+    names: ["LIVELY_NO_AUTO_UPDATE"],
+    keep: "never",
+    why: "임시 설정을 사용 중인 대화에서만 키트 재설치를 막는다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
+  },
+  {
     title: "로케일",
     names: ["LANG", "LC_ALL", "LC_CTYPE"],
     keep: "sudo-default",
@@ -309,12 +315,8 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
     names: ["CLAUDE_CONFIG_DIR", "LIVELY_TOKEN", "LIVELY_MCP_TOKEN"],
     keep: "never",
     why:
-      "셋 다 코어가 **비격리 분기에서만** 싣는다(sessions.ts else). 격리 세션은 uid 로 홈이 갈려 이 값들이 " +
-      "필요 없다 — CLAUDE_CONFIG_DIR 은 멤버 자기 $HOME/.claude 로 네이티브 격리(#346 흡수), LIVELY_TOKEN 은 " +
-      "멤버 홈의 ~/.lively/token 을 session-env.sh ⑥ 이 읽는다. " +
-      "LIVELY_MCP_TOKEN(#2234)은 **결함이 아니라 설계 차이**다(T0 판정): 격리 세션의 MCP 는 그 멤버 홈의 공유 " +
-      "토큰으로 나가므로 «남의 신원» 사고는 구조적으로 안 나고(그 홈이 이미 그 멤버 것), 잃는 것은 세션 바인딩된 " +
-      "최소권한 토큰뿐이며 세션 귀속은 LIVELY_SESSION_ID 헤더가 따로 살아 있다. " +
+      "셋 다 코어가 비격리 분기에서만 tmux에 싣는다. 격리 대화에서는 사용자 전환 뒤에만 전용 설정 폴더를 지정한다. " +
+      "실행 범위가 있는 격리 대화는 세션 자격 파일만 읽고, 일반 격리 대화는 종전대로 해당 구성원 홈의 로그인을 쓴다. " +
       "⚠ 여기 있는 이름을 env_keep 으로 옮기지 마라 — 옮기면 비격리용 값이 격리 세션의 멤버 홈 자격과 겹쳐 " +
       "«어느 신원으로 나갔나» 가 다시 두 갈래가 된다.",
   },

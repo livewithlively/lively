@@ -82,6 +82,28 @@ test("실행기의 축약·상세·실패 출력을 파일별로 나누고 원�
   assert.throws(() => tapCounts(tap.replace("pass 3", "pass 2")), /합/);
 });
 
+test("여러 번 나눠 실행할 때 다시 찍힌 첫 격리 검사를 직전 파일에 더하지 않는다", () => {
+  const lint = "ok  사전 검사 1\nok  사전 검사 2\ntest-isolation lint: 2 passed  (kit 스캔 3개)\n";
+  const head = "── ✓ scripts/pane.test.mjs (1.0s) ──\nok  화면\n";
+  const warm = "— 크롬 예열 4.7s — 브라우저 시험 2건\n";
+  const read = s => runnerResults(s)["scripts/pane.test.mjs"].checks;
+  assert.equal(read(lint + head + lint + warm), 1);
+  assert.equal(read(lint + head + lint.replace("검사 1", "다른 검사") + warm), 3);
+  assert.equal(read(lint + head + lint), 3);
+  assert.equal(read(head + lint + warm), 3);
+  const own = runnerResults(lint + "── ✓ kit/testlib/test-isolation-lint.test.mjs (1.0s) ──\n" + lint + warm);
+  assert.equal(own["kit/testlib/test-isolation-lint.test.mjs"].checks, 2);
+});
+
+test("개별 출력 없이 통과 수만 남긴 시험도 감소를 잡고, 항목과 합계를 중복 집계하지 않는다", () => {
+  const head = "── ✓ scripts/icon.test.mjs (0.7s) ──\n";
+  const totals = n => runnerResults(head + "icon: " + n + " 통과 · 0 실패\n");
+  assert.equal(totals(25)["scripts/icon.test.mjs"].checks, 25);
+  assert.ok(compare({ ...snapshot(), results: totals(25) }, { ...snapshot(), results: totals(24) }).length);
+  assert.equal(runnerResults(head + "ok  하나\n✓ icon: 1 통과 · 0 실패\n")["scripts/icon.test.mjs"].checks, 1);
+  assert.equal(runnerResults(head + "✓ icon: 2 통과 · 0 실패\n")["scripts/icon.test.mjs"].checks, 2);
+});
+
 test("파일 실행 결과와 45초 초과 판정을 구분하고 새 초과를 잡는다", () => {
   const slow = runnerResults(running.replace("0.3s", "45.1s") +
     "✓ (2/3) scripts/short.test.mjs  45.0s\n" +

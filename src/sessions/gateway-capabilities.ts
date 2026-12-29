@@ -32,6 +32,8 @@ import { onNode } from "../exec-topology.js";
 
 export interface GatewayCapabilities {
   sessionAssets?: {
+    /** 실행기의 재시작 복구 기록을 보호하는 중앙 저장소. 네이티브 노드는 사용자 홈을 쓴다. */
+    controlRoot: () => string;
     resume: (sessionId: string, owner: string, harness: string, targetId?: string) => Promise<import("../agent-runtime/session-asset-plan.js").SessionAssetScope | undefined>;
     end: (sessionId: string, runId?: string) => Promise<void>;
   };

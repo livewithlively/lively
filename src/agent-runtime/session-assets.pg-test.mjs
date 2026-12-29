@@ -63,13 +63,16 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     console.log("ok  시작 전 목록에는 본문과 실행 코드를 제외하고 하네스 지원 여부를 보여 준다");
     const hooks = async ({ hook, scope }) => (await sessionHooks(hook, scope)).hooks.map(h => h.id);
     assert.deepEqual(await hooks(one), ["alpha"]);
+    assert.deepEqual(one.scope.activeHookIds, ["alpha"]);
     assert.deepEqual(await hooks(two), ["beta"]);
     const { listEnabledHooks } = await import("../../dist/org/store/hooks.js");
     assert.equal((await listEnabledHooks(harness, memberId)).some(h => h.id === appHook), false);
     const defaultHooks = await start("box-one-31001000", "beta", harness, null);
     assert.deepEqual((await hooks(defaultHooks)).sort(), ["alpha", "beta"]);
+    assert.equal(defaultHooks.scope.activeHookIds, undefined);
     const explicit = await start("box-one-31002000", "beta", harness, ["beta", "app:beta/" + appHook]);
     assert.deepEqual((await hooks(explicit)).sort(), ["beta", appHook]);
+    assert.deepEqual(explicit.scope.activeHookIds, ["beta"]);
     const { appPropertiesCapability } = await import("../../dist/capabilities/app-properties.js");
     const reading = appPropertiesCapability(() => new Map());
     const shownHook = async session => (await reading.handler({
@@ -122,7 +125,8 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     await r(sessionHooks(one.hook, { ...one.scope, harness: "codex" }));
     await r(sessionHooks(one.hook, {}));
     const fake = await mintToken({ userId: memberId, memberId, scopes: ["memory"], label: "session-hooks:" + one.scope.sessionId });
-    await r(sessionHooks(await verifyDbToken(fake.token), one.scope));
+    assert.equal(await verifyDbToken(fake.token), null);
+    await r(sessionHooks({ ...one.hook, sessionCredential: undefined }, one.scope));
     await withTenant(B, () => r(sessionHooks(one.hook, one.scope)));
     console.log("ok  같은 사람의 동시 대화·자격 용도·웍스·실행 번호·판·하네스를 모두 대조한다");
     const sid = one.scope.sessionId, other = two.scope.sessionId;
@@ -143,6 +147,23 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.equal(dedicated("old_tool", "alpha"), true);
     assert.equal(dedicated("old_tool", "beta"), false);
     assert.equal((await sessionToolFilter(one.hook))("store_query", "alpha"), false);
+    {
+      const rest = await sessionToolFilter(one.hook,"rest");
+      assert.equal(rest("org_runner_hooks"),true);
+      for (const name of ["session_project_context","session_apps","me_liv_home","knowledge_recall","knowledge_recall_result","recall_route"])
+        assert.equal(rest(name),false,name);
+      await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
+        VALUES ('knowledge-recall','소환','UserPromptSubmit','all',$1,$2,true,1)`,[body,hash]);
+      const recall = await start("box-one-3100400e","alpha",harness,["knowledge-recall"],[]);
+      const live = await sessionToolFilter(recall.hook,"rest");
+      assert.equal(live("knowledge_recall"),true);
+      assert.equal(live("session_project_context"),false);
+      assert.equal(live("knowledge_recall_result"),false);
+      assert.equal((await sessionToolFilter(recall.mcp,"rest"))("knowledge_recall"),false);
+      await sql("UPDATE org_hook SET enabled=false WHERE id='knowledge-recall'");
+      assert.equal((await sessionToolFilter(recall.hook,"rest"))("knowledge_recall"),false);
+      console.log("ok  소환 훅을 켠 대화에만 소환 경로가 열리고 끄면 닫힌다");
+    }
     assert.equal((await sessionToolFilter({ ...one.mcp, userId: "other" }))("store_query"), false);
     await withTenant(B, async () => assert.equal((await sessionToolFilter(one.mcp))("store_query"), false));
     const limited = await start("box-one-88c9dd11", "alpha", "claude", ["alpha"], ["store_tables", "file_address"]);
@@ -372,5 +393,54 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.deepEqual(await hooks({ hook: await verifyDbToken(renewed.hookToken), scope: one.scope }), []);
     assert.deepEqual(await listAttachedApps(sid), []);
     console.log("ok  회수와 버전 변경을 반영하고 같은 대화를 복구해도 옛 자격과 뗀 연결은 되살리지 않는다");
+
+    {
+      const endedId = "box-one-aedf2999", end = "session-log-capture-end", custom = "extra-end";
+      await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,$2,$1,'/tmp')",[endedId,memberId]);
+      for (const id of [end,custom]) await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
+        VALUES ($1,$1,'SessionEnd','all',$2,$3,true,1) ON CONFLICT (tenant_id,id) DO UPDATE SET enabled=true`,[id,body,hash]);
+      const preissued = await issue(endedId);
+      const plan = {sessionId:endedId,workspaceId:A.id,revision:"end-r1",agentKey:null,settings:{values:{hooks:[end,custom],tools:[]}}};
+      const scope = await prepareSessionAssets({plan,runId:"session:"+endedId,preissued,memberId,harness});
+      const hook = await verifyDbToken(preissued.hookToken);
+      const claim = {...scope,harness,event:"SessionEnd"};
+      assert.equal(scope.fileKinds,undefined);
+      assert.deepEqual((await sessionHooks(hook,claim)).hooks.map(h=>h.id).sort(),[custom,end].sort());
+      const {retireSessionTokens} = await import("../../dist/terminal/profiles.js");
+      await retireSessionTokens(endedId);
+      await endSessionAssets(endedId,scope.runId);
+      assert.equal(await verifyDbToken(preissued.mcpToken),null);
+      const finalHook = await verifyDbToken(preissued.hookToken);
+      assert.ok(finalHook);
+      const delivered = await sessionHooks(finalHook,claim);
+      assert.deepEqual(delivered.hooks.map(h=>h.id),[end]);
+      assert.notEqual(delivered.hooks[0].source_code,body);
+      for (const patch of [{event:"Stop"},{event:undefined},{runId:"old"},{revision:"old"},{sessionId:sid}]) {
+        await r(sessionHooks(finalHook,{...claim,...patch}));
+      }
+      await sql("UPDATE org_session_assets SET ended_at=now()-interval '16 minutes' WHERE session_id=$1",[endedId]);
+      await r(sessionHooks(finalHook,claim));
+      console.log("ok  종료 후에는 원래 대화와 판으로 15분 안에 받은 마지막 기록 훅만 보낸다");
+    }
+
+    // 이 시험 전용 빈 DB에서 자격 저장소만 이전 판으로 돌려 섞인 배포를 재현한다.
+    await owner.query("ALTER TABLE auth_token RENAME COLUMN session_scope TO saved_session_scope");
+    try {
+      assert.equal(await verifyDbToken(renewed.mcpToken), null);
+      assert.equal(await verifyDbToken(renewed.hookToken), null);
+      const legacyId = "box-one-01010101";
+      const old = await issue(legacyId);
+      assert.equal((await verifyDbToken(old.mcpToken)).sessionCredential, undefined);
+      assert.equal(await resumeSessionAssets(legacyId, memberId, harness), undefined);
+      await assert.rejects(mintSessionMcpToken(memberId, sid), /세션 자격/);
+      await assert.rejects(mintSessionHookToken(memberId, sid), /세션 자격/);
+      await assert.rejects(resumeSessionAssets(sid, memberId, harness), e => e.status === 409);
+      await assert.rejects(resumeSessionAssets(sid, memberId, harness, "box-one-a123bcdf"), e => e.status === 409);
+      assert.equal((await sql("SELECT 1 FROM org_session_assets WHERE session_id='box-one-a123bcdf'")).length, 0);
+    } finally {
+      await owner.query("ALTER TABLE auth_token RENAME COLUMN saved_session_scope TO session_scope");
+    }
+    assert.equal((await resumeSessionAssets(sid, memberId, harness)).revision, one.scope.revision);
+    console.log("ok  자격 저장소가 이전 판이면 일반 대화만 열고 자산을 고른 대화의 복원과 발급은 미룬다");
   });
 });

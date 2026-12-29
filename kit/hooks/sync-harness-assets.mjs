@@ -737,7 +737,9 @@ async function main() {
       desiredBy.set(id, { ws, paired: !!a.paired_hook_id }); // 게이트웨이가 이 멤버에게 원하는 자산(써졌든 아니든)
       const res = writeAsset(a, prev[id]);
       if (res.ok) {
-        next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true } : {}) }; if (res.changed) changed = true;
+        // 다음 대화의 실행기는 사용자가 고른 훅 중 이 짝훅이 실제로 있는지 확인한다.
+        next[id] = { ...res.entry, ws, ...(a.paired_hook_id ? { paired: true, pairedHookId: a.paired_hook_id } : {}) };
+        if (res.changed) changed = true;
         // 같은 id 라도 워크스페이스마다 종류가 다를 수 있다(skill ↔ command) — 자리가 바뀌면 옛 자리의 사본을 거둔다.
         //  단 옛 자리가 이 하네스 홈의 것일 때만이다(placedHere · legacyHere) — 다른 프로필의 사본은 종류 전환이 아니다.
         //  (코덱스는 스킬·커맨드가 같은 자리라 종류가 바뀌어도 같은 파일이다 — sameFile 이 걸러 방금 쓴 파일을 지우지 않는다.)
@@ -752,7 +754,13 @@ async function main() {
     if (next[id]) continue;
     const e = prev[id];
     // desired 지만 이번에 (재)작성 안 됨(일시 실패 등) → 소유권 유지 위해 이전 매니페스트 엔트리 보존(파일 prune 방지).
-    if (desiredBy.has(id)) { const d = desiredBy.get(id); const { paired: _p, ...rest } = e; next[id] = { ...rest, ws: d.ws, ...(d.paired ? { paired: true } : {}) }; continue; }
+    if (desiredBy.has(id)) {
+      // 쓰지 못한 판은 이전 것과 짝훅이 같다고 확인할 수 없다. 이름은 다음 성공 때만 기록한다.
+      const { paired: oldPair, pairedHookId: _oldId, ...rest } = e;
+      const d = desiredBy.get(id);
+      next[id] = { ...rest, ws: d.ws, ...(oldPair || d.paired ? { paired: true } : {}) };
+      continue;
+    }
     if (keep(e) || legacyHeld(e)) { next[id] = e; continue; }
     // prune — 주인 워크스페이스가 더는 원치 않거나(회수/비활성/타깃 제외) 내가 그 워크스페이스에서 빠졌다. fetch 성공했을 때만 도달(fail-OPEN).
     removeAsset(e); changed = true;

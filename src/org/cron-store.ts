@@ -129,7 +129,10 @@ export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
        fail_streak = CASE WHEN EXCLUDED.enabled THEN 0 ELSE org_cron.fail_streak END,
        auto_disabled_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_at END,
        auto_disabled_reason = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_reason END,
-       version=org_cron.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by
+       version=org_cron.version + CASE WHEN
+         (org_cron.action,org_cron.params,org_cron.interval_sec,org_cron.cron_expr,org_cron.enabled,org_cron.run_once)
+         IS DISTINCT FROM (EXCLUDED.action,EXCLUDED.params,EXCLUDED.interval_sec,EXCLUDED.cron_expr,EXCLUDED.enabled,EXCLUDED.run_once)
+         THEN 1 ELSE 0 END, updated_at=now(), updated_by=EXCLUDED.updated_by
      RETURNING *`,
     [v.id, v.label, v.action, v.params,
      v.interval_sec, v.cron_expr, v.enabled, v.note, v.run_once, v.actor]);
@@ -152,7 +155,12 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
        fail_streak = CASE WHEN $8::boolean IS TRUE THEN 0 ELSE fail_streak END,
        auto_disabled_at = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_at END,
        auto_disabled_reason = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_reason END,
-       version=version+1, updated_at=now(), updated_by=$10
+       -- 실행이 달라지는 경우만 새 판을 만든다. 제목이나 메모를 쓴 뒤에도 이미 시작한 1회 작업의 완료가 남아야 한다.
+       version=version + CASE WHEN (action,params,interval_sec,cron_expr,enabled,run_once,max_fail_streak)
+         IS DISTINCT FROM (COALESCE($3,action),COALESCE($4,params),COALESCE($5,interval_sec),
+           CASE WHEN $6::boolean THEN $7::text ELSE cron_expr END,COALESCE($8,enabled),
+           COALESCE($11,run_once),COALESCE($12,max_fail_streak)) THEN 1 ELSE 0 END,
+       updated_at=now(), updated_by=$10
      WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR} AND ${CRON_DEFINITION}=$13::jsonb RETURNING *`,
     [v.id, v.label, v.action,
      v.params,

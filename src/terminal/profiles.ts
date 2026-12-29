@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { getMember, otherMemberHomeIds } from "../org/store/members.js";
-import { mintToken, listTokens, revokeToken, expireTokenSoon } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
+import { mintToken, listTokens, revokeToken, expireTokenSoon, SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { DANGEROUS_SCOPES, isScope } from "../auth/scopes.js";
 import { resolveMemberOsUser, osUsername, isolationInfraReady, osUserExists, memberSlug } from "./terminal-isolation.js";
@@ -235,7 +235,7 @@ export async function revokeSessionHookToken(boxId: string): Promise<number> {
   return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession");
 }
 /** 세션이 내려간 뒤 훅 토큰이 더 사는 시간(초) — 세션 기록 캡처의 «뒤에서 올리는 판» 이 스스로 접는 시간(BG_HARD_MS 15분)과 같다. */
-export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+export { SESSION_HOOK_END_GRACE_SEC };
 /**
  * 세션을 **내릴 때**(사람의 보관·끄기 · 자동 끄기 · 박스 kill) — MCP 자격은 즉시 회수하고, 훅 자격은
  *  SESSION_HOOK_END_GRACE_SEC 뒤에 죽도록 만료를 당긴다(#5611).

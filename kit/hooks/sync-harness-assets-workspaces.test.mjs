@@ -93,6 +93,8 @@ function sync(sessionWs, { claudeDir = join(HOME, ".claude"), plainTerminal = fa
     LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: `sess-ws-test-${++sessSeq}`,
   };
   delete env.LVLY_TENANT_SLUG;
+  delete env.LIVELY_SESSION_ASSET_FILE;
+  delete env.LIVELY_ASSET_SCOPE;
   if (sessionWs) env.LVLY_TENANT_SLUG = sessionWs;
   if (plainTerminal) delete env.LIVELY_SESSION_ID;
   return new Promise((resolve) => {
@@ -376,6 +378,10 @@ try {
     WS_STATUS = 500;
     await sync(null);
     eq("W22 세션 목록의 짝훅 자산 유지 · 주인 team-a", [onDisk("guard22")[0], claudeList().guard22?.ws, claudeList().guard22?.paired], [true, "team-a", true]);
+    eq("W22a 다른 대화에서 선택한 훅과 비교할 수 있게 짝훅 이름도 유지", claudeList().guard22?.pairedHookId, "guard22-hook");
+    ASSETS = { [PRIMARY]: [], "team-a": [skill("guard22")] };
+    await sync("team-a");
+    eq("W22b 짝훅 관계를 해제하면 이전 이름과 표식 모두 없어짐", Object.keys(claudeList().guard22).filter(k => k.startsWith("paired")), []);
   }
 
   // W23~W25 — 한 HOME(받은 목록 하나)을 여러 Claude 프로필(CLAUDE_CONFIG_DIR)이 같이 쓰는 박스. 비격리 중앙 박스는 구성원마다

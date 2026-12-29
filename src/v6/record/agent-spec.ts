@@ -98,11 +98,12 @@ export function settleAskers(next: readonly Routine[], before: unknown, asker: s
   const old = new Map(routineList(before).map((r) => [String(r.key), r])), errors: string[] = [];
   const routines = next.map((r): Routine => {
     const { asked_by: said, ...rest } = r, was = old.get(r.key), had = typeof was?.asked_by === "string" ? was.asked_by : null;
-    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md && sameExecution(was.execution, r.execution);
+    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md
+      && (was.timeout_min ?? null) === (r.timeout_min ?? null) && sameExecution(was.execution, r.execution);
     const by = said === "me" ? asker : said;
     if (said === "me" && !asker) errors.push(`리듬 '${r.key}' 의 asked_by — 누가 부탁하는지 확인할 수 없는 자리다. 본인이 화면이나 1:1 대화에서 적는다`);
     if (by === undefined) return had && (kept || had === asker) ? { ...rest, asked_by: had } : rest;
-    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일이나 때를 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
+    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일·일정·실행 조건을 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
     return by ? { ...rest, asked_by: by } : rest;
   });
   return { routines, errors };

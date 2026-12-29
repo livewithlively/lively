@@ -257,9 +257,16 @@ assert.deepEqual(undeclared.map(([n]) => n), [],
 // 격리 세션은 다른 프로세스에서 물려받은 환경값을 쓰지 않고, 이번 세션의 자격 파일 한 곳만 읽는다.
 assert.equal(envKeepPolicy("LIVELY_ASSET_SCOPE"), "never", "격리 세션의 자산 범위는 환경 변수로 보존하지 않는다");
 assert.equal(envKeepPolicy("LIVELY_SESSION_ASSET_FILE"), "keep", "격리 세션에 파일의 필요 여부만 알린다");
+assert.equal(envKeepPolicy("LIVELY_NO_AUTO_UPDATE"), "never", "격리 경계를 통과한 실행기 안에서만 임시 설정의 자동 갱신을 막는다");
 const sessionSource = src(SESSIONS_TS);
 assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
 assert.equal(sessionSource.match(/LIVELY_SESSION_ASSET_FILE=/g)?.length, 1);
+assert.match(sessionSource, /sessionHomeLaunch\(view, boxed\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
+  "격리된 멤버와 세션 컨테이너는 모두 전환이 끝난 뒤 같은 설정 폴더를 쓴다");
+assert.match(sessionSource, /"CODEX_HOME=" \+ view\.dir[\s\S]*?"CLAUDE_CONFIG_DIR=" \+ view\.dir[\s\S]*?"LIVELY_NO_AUTO_UPDATE=1"/,
+  "네이티브 대화에서는 해당 하네스의 임시 설정을 직접 쓴다");
+assert.match(sessionSource, /ensureCodexHooksTrusted\(\{[^}]+\}\)[\s\S]*?openSessionHome\(id, view,[\s\S]*?\(\) => tmux\(args\)/,
+  "사용자 설정 배선과 훅 신뢰 처리를 마친 다음에 설정 폴더를 만들고 실행한다");
 assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[^{}]*?args\.push\("-e", "LIVELY_SESSION_ASSET_FILE=1"\)/,
   "전용 자격을 파일로 전달한 새 세션에서만 필수 파일 표시를 쓴다");
 assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[\s\S]*?sessionTokenFilePath\(id,[\s\S]*?memberWriteFile\(osUser, file, JSON\.stringify\(\{ hook, mcp, assetScope,[\s\S]*?0o600\);\s*\} else \{\s*args\.push\("-e", "LIVELY_ASSET_SCOPE="/,

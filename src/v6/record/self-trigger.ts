@@ -11,7 +11,7 @@ import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
 import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
 import { runChoiceOf } from "./run-setup.js";
-import { managedAgent, dutyRevision } from "./self-duty.js";
+import { managedAgent, dutyRevision, previewWorkDecision } from "./self-duty.js";
 import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 export async function publishedSource(id: string, q?: Q, lock = false): Promise<SourceApp | null> {
@@ -101,8 +101,30 @@ async function checkReceiver(q:Q, agent:Row, next:Change, lock:boolean) {
   if (lock) await q.all("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[id]);
   if (await q.one(`SELECT 1 FROM agent_work_trigger WHERE NOT archived AND spec->>'enabled'='true'
     AND spec->>'kind'='request' AND spec->>'app'=$1 AND spec->>'name'=$2
-    AND NOT (agent_key=$3 AND key=$4) LIMIT 1`,[next.spec.app,next.spec.name,agent.key,next.key])) {
+    AND app_install=$5 AND NOT (agent_key=$3 AND key=$4) LIMIT 1`,[next.spec.app,next.spec.name,agent.key,next.key,next.app_install])) {
     fail("exists","이 요청에 이미 담당 업무가 있습니다. 그 규칙을 먼저 중지해 주세요.");
+  }
+}
+
+// 한 업무의 조건을 바꾸면 함께 보내지 않은 규칙에도 새 상한이 적용된다.
+// 에이전트 행을 잠근 뒤 승인 시점에도 다시 검사한다. 함께 바꿀 규칙은 별도로 검사한다.
+export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: readonly Change[] = []) {
+  const duties = ((agent.routines ?? []) as Routine[]).filter(d => d.enabled !== false && (!duty || d.key === duty));
+  if (!duties.length || !active(agent)) return;
+  if (!(await q.one("SELECT to_regclass('agent_work_trigger') IS NOT NULL AS ready"))?.ready) return;
+  const replaced = new Set(changes.map(c => c.key));
+  // 한 번 지운 앱은 같은 이름·같은 판을 다시 설치해도 이전 요청을 이을 수 없다.
+  const rows = await q.all(`SELECT t.key,t.spec FROM agent_work_trigger t
+    JOIN org_app a ON a.id=t.spec->>'app' AND extract(epoch FROM a.installed_at)::text=t.app_install
+    WHERE t.agent_key=$1 AND NOT t.archived AND t.spec->>'enabled'='true' AND t.spec->>'duty'=ANY($2::text[])
+    ORDER BY t.key`, [agent.key, duties.map(d => d.key)]);
+  for (const row of rows) {
+    if (replaced.has(row.key)) continue;
+    try {
+      inheritedSettings(agent, row.spec);
+    } catch {
+      return fail("invalid", `호출 규칙 ‘${row.key}’의 실행 조건이 업무 범위를 벗어납니다. 이 규칙도 함께 변경해 주세요.`);
+    }
   }
 }
 
@@ -154,7 +176,7 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   if (self && await triggerLocked(q,agent,before,next)) why="사람이 중지한 호출입니다.";
   await checkReceiver(q,agent,next,false);
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
-  if (preview) return { decision: by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review",
+  if (preview) return { decision: await previewWorkDecision(q, c, agent, i.apply, by),
     ...previewSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
   if (typeof i.reason !== "string" || !i.reason.trim()) return fail("reason_required", "호출 규칙을 바꾸는 이유를 적어 주세요.");
   const response = await propose(q,c,{

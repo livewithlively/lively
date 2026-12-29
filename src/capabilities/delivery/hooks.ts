@@ -201,7 +201,7 @@ export const hooksCapabilities: Capability[] = [
       const scoped = await sessionHooks(user, {
         sessionId: typeof input.session_id === "string" ? input.session_id : undefined,
         runId: typeof input.run_id === "string" ? input.run_id : undefined,
-        revision: typeof input.revision === "string" ? input.revision : undefined, harness,
+        revision: typeof input.revision === "string" ? input.revision : undefined, harness, event,
       });
       let hooks = scoped?.hooks ?? await listEnabledHooks(harness, user?.userId || null);
       if (event) hooks = hooks.filter((h) => h.event === event);

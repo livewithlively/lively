@@ -1,7 +1,7 @@
 // 공개한 앱의 선언, 실제 에이전트 토큰, 강제 행 보안과 기존 업무 기록을 함께 지난다.
 // 하네스만 대역으로 바꿔 업무를 실제로 실행하거나 외부에 보내지 않는다.
 import { D, policyWorld } from "./test-world.mjs";
-await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, callIt, token, attempt, mintToken, rest, scopes }) => {
+await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record, open, callIt, token, attempt, mintToken, rest, scopes }) => {
   const { enqueueSignal, deliverSignals, signalReceipt, validSignal } = await import(`${D}/agent-runtime/event-queue.js`);
   const { parseAppManifest } = await import(`${D}/apps/manifest.js`);
   const { mintAppToken } = await import(D+"/apps/principal.js");
@@ -140,6 +140,19 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
       const changed=await make("joined-post",{delay_seconds:20},restored.revision);
       const stale=await reverse(added.json.change_request_id);
       chk("먼저 바뀐 규칙이 있으면 업무 쪽만 되돌리지 않는다",changed.ok && !stale.ok && (await status()).cron===1);
+      const current = (await readDuties()).revision;
+      const limit = { agent:key, duty:"joined", revision:current, reason:"실행 시간 조정", patch:{ timeout_min:30 },
+        triggers:[{ trigger:"joined-post", revision:4, patch:{ execution:{ timeoutSec:1200 } } }] };
+      const setLimit = await act("agent_duty_set",limit);
+      const smaller = { agent:key, duty:"joined", revision:(await readDuties()).revision, reason:"제한 변경", patch:{ timeout_min:10 } };
+      const inspect = await act("agent_duty_preview",smaller);
+      const alone = await act("agent_duty_set",smaller);
+      chk("기존 호출보다 업무 시간을 줄이면 미리보기와 저장에서 같은 이유로 막는다",
+        setLimit.json?.status==="applied" && !inspect.ok && !alone.ok &&
+        (await readDuties()).revision===smaller.revision, [setLimit.json?.status,inspect.ok,alone.ok]);
+      const together = await act("agent_duty_set",{ ...smaller, triggers:[
+        { trigger:"joined-post", revision:5, patch:{ execution:{ timeoutSec:300 } } }] });
+      chk("업무 시간과 호출 시간을 맞춰 함께 줄이면 적용한다", together.json?.status==="applied",together.text.slice(0,135));
     }
   }
   const restricted=await make("post",{execution:{readOnly:true,tools:[]}},3);
@@ -200,7 +213,34 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
     const reset=await make("post",undefined,6,{undo:phase.json?.change_request_id});
     chk("같은 초에 같은 판을 다시 설치하면 이전 사건을 조회하거나 구독·되돌리기를 승계할 수 없다",
       phase.json?.revision===6 && !!prior.threw && next.ids.length===0 && !reset.ok,[phase.json?.revision,prior.threw,next.ids.length,reset.ok]);
+    const detached = await act("agent_duty_preview", { agent:key, duty:"joined",
+      revision:(await act("agent_duties",{agent:key})).json.revision, patch:{ timeout_min:1 } });
+    chk("재설치 전의 구독이 현재 업무의 시간 변경을 막지 않는다",
+      detached.ok && detached.json?.decision==="apply",detached.text?.slice(0,150));
+    const reassigned=await make("new-answer",{...call,duty:"check"});
+    const duplicate=await make("another-new",call);
+    const picked=await emit("q-new",{kind:"request",name:"brief"});
+    const assigned=await sql(W1,"SELECT duty_key FROM agent_event_queue WHERE id=ANY($1)",[picked.ids]);
+    chk("재설치한 앱의 새 담당은 한 명만 등록되고 이전 설치의 요청 규칙은 받지 않는다",
+      reassigned.ok && !duplicate.ok && assigned.length===1 && assigned[0].duty_key==="check",
+      [reassigned.text?.slice(0,125),assigned]);
   }
   await define(W1,{key, routines:duties.slice(1)});
   chk("보관한 업무를 부르는 구독은 자동 중지한다",(await rules()).triggers.every(t=>t.spec.duty!=="digest"||!t.spec.enabled));
+  {
+    await sql(W1,`INSERT INTO decision_right(agent_id,area,tier,ratifier,basis_md,valid_from,created_by,created_at)
+      SELECT id,'authority','pre_approval','sp2','승인 담당 분리',now(),'boss',now() FROM agent WHERE key=$1`,[key]);
+    const web=(member,name,opts)=>inW(W1,()=>record.call(name,{surface:"web",member,admin:member==="boss"},
+      {agent:key,reason:"담당자 대조",apply:true,...opts}));
+    const duty={duty:"check",patch:{title:"제목 변경"},revision:(await act("agent_duties",{agent:key})).json.revision};
+    const trigger={trigger:"new-answer",revision:1,patch:{enabled:false}};
+    for (const [name,opts] of [["agent_duty",duty],["agent_trigger",trigger]]) {
+      const preview=await web("sp",name+"_preview",opts);
+      const submitted=await web("sp",name+"_set",opts);
+      const admin=await web("boss",name+"_preview",opts);
+      chk("화면 미리보기와 저장이 별도 판정자를 일치시킨다 "+name,
+        preview.decision==="review" && submitted.status==="proposed" && submitted.judge==="sp2" && admin.decision==="apply",
+        [preview.decision,submitted.status,submitted.judge,admin.decision]);
+    }
+  }
 });

@@ -161,6 +161,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     sessionAssets: {
+      controlRoot: stateRoot,
       resume: async (id, owner, harness, targetId) => (await import("./agent-runtime/session-assets.js")).resumeSessionAssets(id, owner, harness, targetId),
       end: async (id, runId) => (await import("./agent-runtime/session-assets.js")).endSessionAssets(id, runId),
     },

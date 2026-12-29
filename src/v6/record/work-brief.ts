@@ -1,12 +1,16 @@
 // 정해 둔 업무 · 깨우기의 할 일(#6667) — 실행 코어의 startWork 가 묻는다(agent-runtime/contract PolicyPort.workBrief · workTaken).
 //  역할 · 일하는 방식 · 배정된 문구 · 기억은 실행 정책의 지시(policy.ts)에 실린다. 여기는 «이번에 무엇을 하나» 와 «이번에 처음 전하는 피드백» 뿐이다.
 //  피드백은 구성원 누구나 남긴다. 그래서 지시가 아니라 인용한 의견으로 싣고, 실을 때 지금의 요청 관계로 다시 거른다(agent-spec.feedbackSection).
+import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
-import type { WorkBrief, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
+import type { Audience, PolicyInput, Requester, RunSetup, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
+import { applyWorkSettings, type TriggerOptions } from "../../agent-runtime/work-settings.js";
+import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
+import { askerOf } from "./member-tools.js";
 import { inId } from "../../agent-runtime/plan.js";
 import { josa, plainText } from "./access-spec.js";
 import { effectiveRequesters, feedbackSection, personMayRequest, type Routine } from "./agent-spec.js";
-import { markFeedbackDelivered, teamsOfMember } from "./agent-run.js";
+import { markFeedbackDelivered, routineCronId, teamsOfMember } from "./agent-run.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import type { Row } from "./service.js";
 
@@ -35,7 +39,44 @@ async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string
   return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));
 }
 
-export async function workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean; signalId?: string }): Promise<WorkBriefResult> {
+/** 접수와 구간 시작에서 실제로 쓸 모델·컴퓨터를 같은 설정으로 계산한다. */
+export function workSettings(agent: Row, duty: Routine | null | undefined, condition: TriggerOptions | undefined,
+  requester: Requester, audience: Audience, identity: "agent" | "member", holdsPrivate: boolean) {
+  const agentKey = String(agent.key);
+  const inherited = setupOf({ agentKey, requester, audience, byMember: typeof askerOf(requester, agentKey) === "object",
+    identity, holdsPrivate, choice: runChoiceOf(agent.run_setup) });
+  return applyWorkSettings(inherited, duty?.key ?? null, duty?.execution, duty?.timeout_min, condition);
+}
+
+/** 정기 실행에서 비용을 부담할 수 있는 사람은 부탁자와 일정을 만든 사람이다.
+ * 접수할 때 읽은 업무와 계정의 근거를 고정한다. 공개·권한 정책은 매번 다시 적용한다. */
+export async function scheduleRevision(agent: Row, duty: Routine | null | undefined,
+  { requester, eventId }: Pick<PolicyInput, "requester" | "eventId">, setup: RunSetup,
+  adminNow: (id: string) => Promise<boolean>): Promise<string | null> {
+  const key = String(agent.key), asker = requester.asker ?? null;
+  if (!eventId || !isOwnWork(requester, key) || requester.trigger !== "schedule") return null;
+  type ScheduleRow = { author: string | null; version: string | null };
+  let schedule: ScheduleRow | undefined;
+  if (eventId.startsWith("wake:")) {
+    // 요청 관계 밖의 관리자가 화면에서 깨운 경우도 에이전트 자신의 일로 접수된다.
+    if (!asker || requester.createdBy || !await adminNow(asker)) return null;
+  } else {
+    if (!duty?.cron || (duty.asked_by ?? null) !== asker) return null;
+    const { rows } = await itemsPool.query<ScheduleRow>(
+      `SELECT COALESCE(updated_by, created_by) AS author, to_jsonb(c)->>'version' AS version
+         FROM org_cron c WHERE id=$1 AND enabled AND action='agent_routine' AND cron_expr=$2
+          AND params->>'agent_key'=$3 AND params->>'routine'=$4`,
+      [routineCronId(key, duty.key), duty.cron, key, duty.key]);
+    schedule = rows[0];
+    if (!schedule || (schedule.author?.startsWith("agent:") ? null : schedule.author) !== requester.createdBy) return null;
+  }
+  // 업무가 덮어쓴 기본값은 실행에 영향을 주지 않는다. 실제로 상속받은 설정만 대조한다.
+  const accepted = [agent.id, key, duty, setup.model, setup.node, setup.effort, setup.builtin,
+    asker, requester.createdBy, requester.outside === true, eventId, schedule];
+  return createHash("sha256").update(JSON.stringify(accepted)).digest("hex");
+}
+
+export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Promise<boolean> = async () => false): Promise<WorkBriefResult> {
   if (!(await agentRecordEnabled())) return { ok: false, code: "off", message: "이 워크스페이스에는 에이전트가 켜져 있지 않습니다" };
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [i.agentKey])).rows[0] as Row | undefined;
   if (!a) return { ok: false, code: "policy_denied", message: `에이전트 '${i.agentKey}' 가 없습니다` };
@@ -46,8 +87,18 @@ export async function workBrief(i: { agentKey: string; routine: string | null; t
   const byWords = !r && i.trigger === "manual" && i.asked === true, task = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[i.trigger];
   const condition = i.signalId
     ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.signalId,i.agentKey,i.routine) : undefined;
+  // 신원과 개인 정보가 바꾸는 작업 폴더는 구간 시작 때 정한다.
+  const setup = i.request ? workSettings(a, r, condition, i.request.requester, i.request.audience, "agent", false).setup : undefined;
+  const target = setup ? { model: setup.model, node: setup.node, builtin: setup.builtin } : undefined;
+  let dutyRevision: string | undefined;
+  if (i.trigger === "schedule" && i.request && setup) {
+    const revision = await scheduleRevision(a, r, i.request, setup, adminNow);
+    if (!revision) return { ok: false, code: "not_allowed", message: "예약한 업무나 요청자가 바뀌어 실행하지 않았습니다." };
+    dutyRevision = revision;
+  }
   const fb = feedbackSection(r?.execution?.feedback === false || condition?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
-  return { ok: true, brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
+  return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),
+    brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
 }
 
 export async function workTaken(runId: string, brief: WorkBrief): Promise<void> {

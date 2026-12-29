@@ -51,6 +51,33 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     !(await sql(W2, "SELECT 1 FROM knowledge_agent_memory")).length
     && !(await sql(W1, "SELECT 1 FROM knowledge WHERE name=$1 OR body_md=$2", [name,body])).length
     && !(await sql(W1, "SELECT 1 FROM knowledge_search_log WHERE $1=ANY(names)", [name])).length);
+  // 저장과 거절 모두 호출 주체·성공 여부만 추적한다. 비동기 기록이 쌓인 뒤 실제 행을 비교한다.
+  {
+    const { logToolCall } = await import(D+"/org/policies/tool-log.js");
+    const actor = "memory-log-test";
+    const records = [
+      ["knowledge_get",{name}], ["knowledge_save",{name,edits:[{old:body,new:body}]}],
+      ["knowledge_save",{memory:true,...draft}], ["knowledge_search",{memory:true,q:draft.title}],
+      ["knowledge_list",{memory_of:"plain"}], ["agent_memory_review",{target:"plain",purpose:body}],
+      ["agent_memory_feedback",{reply:body}],
+    ];
+    await inW(W1,async()=>{
+      for (const [tool,args] of records) for (const ok of [true,false]) {
+        logToolCall({tool,actor,harness:"unit",args,ok,error:ok?null:body,durationMs:1});
+      }
+    });
+    let traces=[];
+    for (let n=0;n<120;n++) {
+      traces=await sql(W1,"SELECT tool,ok,args,error FROM mcp_call_log WHERE actor=$1",[actor]);
+      if (traces.length===2*records.length) break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    chk("04 개인 기억 성공·거절 기록은 호출 여부만 남긴다",
+      traces.length===2*records.length && records.every(([tool])=>[true,false].every(ok=>
+        traces.some(t=>t.tool===tool && t.ok===ok && t.args?.__omitted==="agent_memory" &&
+          Object.keys(t.args).length===1 && t.error===(ok ? null : "개인 기억 요청을 처리하지 못했습니다.")))),
+      {count:traces.length});
+  }
   const plain = Number(ids.plain.id);
   await inW(W1, () => setPersonalUse(plain, "u1", true));
   await inW(W1, () => setPersonalUse(plain, "u2", true));

@@ -7,7 +7,8 @@ import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
 import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
 import { runChoiceOf } from "./run-setup.js";
-import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
+import { fail, gate, judgeOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
+import { recordSessionApplyEnabled } from "./enabled.js";
 
 /** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
 export const oftenerThanHourly = (cron: string): boolean => cron !== '' && parseCron(cron).min.size > 1;
@@ -77,7 +78,6 @@ function changedDuty(before: Routine[], c: RecordCtx, i: Input): { next: Routine
   const settled = settleAskers([item], before, c.self_run ? null : c.asker ?? null);
   if (settled.errors.length) fail("invalid", settled.errors.join(" · "));
   const after = settled.routines[0];
-  if (old && old.timeout_min !== after.timeout_min && c.self_run) delete after.asked_by;
   return { old, item: after, next: old ? before.map(r => r === old ? after : r) : [...before, after] };
 }
 
@@ -105,6 +105,16 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
     timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } } : { ...i, triggers, remove: true };
 }
 
+/** 실제 확정 때와 같은 판정자를 쓴다. 책임자가 사전 승인 담당을 따로 지정할 수 있다. */
+export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null) {
+  if (by) return "apply";
+  if (c.agent || !apply) return "review";
+  if (c.surface === "mcp") return c.admin && await recordSessionApplyEnabled() ? "apply" : "review";
+  if (c.surface !== "web") return "review";
+  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {} });
+  return c.admin || c.member === judge ? "apply" : "review";
+}
+
 async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
   const a = await managedAgent(q, c, i.agent, !preview);
   const revision = dutyRevision(a);
@@ -114,8 +124,11 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
   const { old, item, next } = changedDuty(before,c,change);
   const self = !!c.agent && c.self_run === true && !c.steered_by;
   if (i.remove && i.triggers !== undefined) return fail("invalid","업무를 보관할 때는 호출을 함께 변경하지 않습니다.");
+  const proposed = { ...a, routines:next };
+  const { planDutyTriggers, checkDutyLimits } = await import("./self-trigger.js");
   const group = change.triggers === undefined ? null :
-    await (await import("./self-trigger.js")).planDutyTriggers(q,{...a,routines:next},i.duty,change.triggers,self,i.undo!==undefined);
+    await planDutyTriggers(q,proposed,i.duty,change.triggers,self,i.undo!==undefined);
+  if (item?.enabled) await checkDutyLimits(q,proposed,item.key,group?.changes);
   const view = item ? applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, item.key, item.execution, item.timeout_min) : null;
   const inspected = preview ? { effective:view?.effective ?? null,
     ...(view ? {settings_revision:settingsRevision(view.effective)} : {}),
@@ -144,8 +157,7 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
     }
   }
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(a.sponsor_member) : null;
-  const decision = by || (!c.agent && c.surface === "web" && i.apply) ? "apply" : "review";
-  if (preview) return { decision, reason: why, revision, before: old ?? null, after: item ?? null, ...inspected };
+  if (preview) return { decision: await previewWorkDecision(q, c, a, i.apply, by), reason: why, revision, before: old ?? null, after: item ?? null, ...inspected };
   if (typeof i.reason !== "string" || !i.reason.trim()) fail("reason_required", "업무를 바꾸는 이유를 적어 주세요.");
   const out = await propose(q, c, {
     kind: "agent_change", target_kind: "agent", target_id: a.id, agent: a, reason: i.reason, apply: i.apply,

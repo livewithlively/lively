@@ -161,12 +161,6 @@ const cases = [
     r = await w.say(); assert.ok(r.out.includes("규칙-늦게"), r.out);
     ok("E6 그 훅이 나중에 켜지면 본문 없는 답을 쓰지 않고 직접 물어 싣는다");
   }),
-  world("slow-list", async (w) => {   // 게이트웨이가 느려도(2.2초 — 받기 상한 3초 안) 새 목록은 저장된다
-    w.hook("connect-turn-guard", "connect-turn-guard", "Stop"); fs.mkdirSync(path.join(w.proj, "liv")); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" }, liv = { cwd: path.join(w.proj, "liv") };
-    let r = await w.fire("Stop", liv, env); assert.equal(r.ran.length, 1); w.hooks = []; w.listDelay = 2200;
-    await w.fire("Stop", liv, env); r = await w.fire("Stop", liv, env); assert.deepEqual(r.ran, []);
-    ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
-  }),
   world("list", async (w) => {
     w.hook("knowledge-recall-stop", "knowledge-recall", "Stop"); w.hook("g", "deny-write", "PreToolUse"); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" };
     await w.fire("Stop", {}, env); w.hooks = w.hooks.filter((h) => h.event !== "Stop"); w.hook("late", "connect-turn-guard", "Stop"); fs.mkdirSync(path.join(w.proj, "liv"));
@@ -184,6 +178,29 @@ const cases = [
   }),
 ];
 const rs = await Promise.allSettled(cases);
+
+// F4는 다른 시나리오가 돌리는 자식 프로세스와 경쟁하지 않게 마지막에 확인한다.
+// 실제 받기 상한 3초와 서버 응답 지연 2.2초를 유지한다.
+const slowList = world("slow-list", async (w) => {
+  w.hook("connect-turn-guard", "connect-turn-guard", "Stop");
+  fs.mkdirSync(path.join(w.proj, "liv"));
+  const env = { LIVELY_HOOK_LIST_TTL_MS: "1" }, liv = { cwd: path.join(w.proj, "liv") };
+  const first = await w.fire("Stop", liv, env);
+  assert.deepEqual(first.ran, ["connect-turn-guard"]);
+  w.hooks = [];
+  w.listDelay = 2200;
+  const refresh = await w.fire("Stop", liv, env);
+  assert.equal(refresh.asked, 1, "저장본을 쓰는 동안 새 목록을 요청해야 한다");
+  const dir = path.join(w.home, ".lively", "hook-list-cache");
+  const files = fs.readdirSync(dir).filter(name => name.startsWith("Stop-"));
+  assert.equal(files.length, 1);
+  const cached = JSON.parse(fs.readFileSync(path.join(dir, files[0]), "utf8"));
+  assert.deepEqual(cached.hooks, [], "늦게 도착한 빈 목록을 저장한 뒤 종료해야 한다");
+  const next = await w.fire("Stop", liv, env);
+  assert.deepEqual(next.ran, []);
+  ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
+});
+rs.push(...await Promise.allSettled([slowList]));
 for (const r of rs) if (r.status === "rejected") console.error("FAIL", r.reason && r.reason.stack || r.reason);
 const failed = rs.filter((r) => r.status === "rejected").length;
 console.log(`hook-idle-flow tests: ${pass} passed${failed ? `, ${failed} worlds FAILED` : ""}`);

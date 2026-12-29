@@ -19,6 +19,7 @@ export interface Stored extends SessionBinding {
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
+  secondsSinceEnd?: number | null;
 }
 export interface SessionAppState {
   id: string;
@@ -32,7 +33,8 @@ export async function getStored(sessionId: string): Promise<Stored | null> {
   try {
     const { rows } = await itemsPool.query<Stored>(`
       SELECT tenant_id::text AS "workspaceId", session_id AS "sessionId", member_id AS "memberId", run_id AS "runId",
-        revision, harness, agent_key AS "agentKey", app_id AS "appId", selection, applied, ended_at IS NOT NULL AS ended
+        revision, harness, agent_key AS "agentKey", app_id AS "appId", selection, applied, ended_at IS NOT NULL AS ended,
+        extract(epoch FROM clock_timestamp()-ended_at)::double precision AS "secondsSinceEnd"
         FROM org_session_assets WHERE session_id=$1 AND tenant_id=$2`, [sessionId, workspace()]);
     return rows[0] ?? null;
   } catch (e) {
@@ -41,22 +43,53 @@ export async function getStored(sessionId: string): Promise<Stored | null> {
   }
 }
 
+// 대화 시작·실행 보고는 훅 자격으로만 호출한다. 업무 도구를 이 목록에 넣지 않는다.
+const hookRoutes = new Set([
+  "org_runner_hooks", "org_runner_hook_report", "org_preview", "org_runtime_config",
+  "me_harness_report", "me_harness_local_pref_plan", "me_local_scope_get",
+]);
+const hookReaders = new Map<string, readonly string[]>([
+  ["session_project_context", [
+    "project-agents-inject", "project-auto-bind", "project-bind-nudge", "project-pull",
+    "project-pull-tool", "project-pull-turn", "project-push", "project-push-tool", "project-push-turn",
+  ]],
+  ["session_project_context_applied", ["project-agents-inject"]],
+  ["me_connect_turn", ["connect-turn-guard"]],
+  ["me_liv_home", ["liv-session-boot"]],
+  ["knowledge_recall", ["knowledge-recall"]],
+  ["knowledge_recall_result", ["knowledge-recall-deliver", "knowledge-recall-stop"]],
+  ["recall_route", ["domain-recall", "domain-recall-action"]],
+  ["session_apps", ["session-apps-inject"]],
+]);
+
 /** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
-export async function sessionToolFilter(user: LivelyUser): Promise<(name: string, appId?: string) => boolean> {
+export async function sessionAccessFilter(
+  user: LivelyUser, surface: "mcp" | "rest", requested: string | undefined,
+  workspaceHooks: (row: Stored) => Promise<ReadonlySet<string>>,
+): Promise<(name: string, appId?: string) => boolean> {
   const credential = user.sessionCredential;
   const legacy = (_name: string, id?: string) => !user.appId || user.appId === id;
   const reject = () => false;
   if (!credential) return legacy;
-  if (credential.purpose !== "mcp" || credential.workspaceId !== workspace() || !user.userId) return reject;
+  const hook = credential.purpose === "hook" && surface === "rest";
+  if ((!hook && credential.purpose !== "mcp") || credential.workspaceId !== workspace() || !user.userId) return reject;
   const row = await getStored(credential.sessionId);
   if (!row) return legacy;
-  if (row.ended || row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
+  if (row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
   const member = await getMember(row.memberId);
   if (member?.state !== "active" || (await sessionOwnerStrict(row.sessionId)) !== row.memberId) return reject;
+  // sessionHooks는 실행 번호·판·시각·이벤트를 다시 확인하고 종료 캡처 외에는 거절한다.
+  if (row.ended) return name => hook && name === "org_runner_hooks";
   const dedicated = user.appId ?? row.appId;
+  // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
+  // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.
+  const readers = hook && (row.selection.tools || dedicated) && (!requested || hookReaders.has(requested))
+    ? await workspaceHooks(row) : undefined;
+  const internal = (name: string) => hook && (hookRoutes.has(name)
+    || !!readers && hookReaders.get(name)?.some(id => readers.has(id)) === true);
   const tool = (name: string) => !row.selection.tools || toolAllowed(row.selection.tools, name);
   // 스킬·훅만 고른 대화에서는 기존 앱 목록의 별도 권한 판정을 유지한다.
-  if (!dedicated && row.selection.apps === undefined) return tool;
+  if (!dedicated && row.selection.apps === undefined) return name => internal(name) || tool(name);
   const attached = dedicated ? [dedicated] : (await listAttachedApps(row.sessionId)).map(item => item.app_id);
   const ids = attached.filter(id => !row.selection.apps || row.selection.apps.includes(id));
   const allowed = new Set<string>();
@@ -67,7 +100,7 @@ export async function sessionToolFilter(user: LivelyUser): Promise<(name: string
       if (approved.has(app.id) && matchesInstallation(row, app) && app.enabled && app.status === "active" && canSeeApp(app, user)) allowed.add(app.id);
     }
   }
-  return (name, id) => tool(name) && (id === undefined ? !dedicated : allowed.has(id));
+  return (name, id) => (!id && internal(name)) || (tool(name) && (id === undefined ? !dedicated : allowed.has(id)));
 }
 
 // 앱을 직접 고른 대화와 전용 대화는 설치가 바뀌면 승인된 동명 앱이라도 새로 시작한다.

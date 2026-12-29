@@ -26,7 +26,7 @@ import { assertDiskWritable } from "../ops/disk-guard.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 pane TZ = 조직 시간대
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { takeNativeSeat } from "./local-seats.js";   // #6705 — 옮겨 온 세션이 쓰는 자리 예약
-import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
+import { wrapAsMember, memberExecConfigured, memberSlug, resolveMemberOsUser, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay, seatFailure } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
 import { launchWithSecrets } from "./session-secret-launch.js";   // #6811
@@ -48,6 +48,7 @@ import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { sessionTokenFilePath } from "./session-token-file.js";
+import { sessionHarnessHome, sessionHomeLaunch, openSessionHome, closeSessionHome, sessionHomeRefArgv, type SessionHomeRecovery } from "./session-harness-home.js";
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
 import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWriter, type AppFsWriter } from "../apps/session-assets.js";
@@ -866,6 +867,16 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       .catch((e) => { console.warn(`[terminal] 복원 대화 매핑 선기록 실패(${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
   const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
+  const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
+  const claudeProfile = !osUser && (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile))
+    ? sharedHomes?.claudeRoot ?? profileConfigDir(user) : null;
+  // 키트가 홈에 설치했던 웍스 자산을 가린 뒤, 이 판에서 고른 것만 위의 플러그인과 훅으로 싣는다.
+  const view = sessionHarnessHome({
+    harness: harness.key, home, sessionId: id, scope: assetScope,
+    profile: harness.key === "claude" ? claudeProfile : sharedHomes?.codexHome,
+    manifestHome: !osUser ? process.env.LIVELY_HOME : undefined,
+    workspace: tenantSlug(),
+  });
   const args = ["new-session", "-d", "-s", id];
   // 한글(멀티바이트) 편집 정상화 — pane 에 UTF-8 로케일 주입(#633). 세션스코프 -e 라 전역/타세션 누수 없음.
   //  격리(box-spawn=sudo)·비격리 두 분기 공통으로 먼저 넣는다(sudo 기본 env_keep 이 LANG/LC_* 를 보존). 근거는 PANE_LOCALE 주석.
@@ -896,7 +907,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       args.push("-e", "LIVELY_SESSION_ASSET_FILE=1");
       const hook = input.preissued?.hookToken ?? await mintSessionHookToken(ownerId(user), id);
       const mcp = input.preissued?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
-      const file = sessionTokenFilePath(id, `${MEMBER_HOME_BASE}/${osUser}`);
+      const file = sessionTokenFilePath(id, appSessionHome ?? home);
       if (!hook || !mcp || !file) throw new Error("이 대화의 실행 자격을 확인할 수 없습니다.");
       await memberMkdir(osUser, path.dirname(file));
       await memberWriteFile(osUser, file, JSON.stringify({ hook, mcp, assetScope, at: Date.now() }), 0o600);
@@ -1071,14 +1082,15 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  ③ 멤버 홈 준비 — **컨테이너가 선 뒤**다(#3668 T2, prepareMemberHome 머리말). 새 경로면 그 세션의 컨테이너 안에서,
     //   옛 경로(셀프호스트 격리)면 종전 멤버 경계에서 돈다. 어느 쪽이든 판 명령(아래 ④)보다 앞이라 하네스가 보는 홈은 그대로다.
     await prepareMemberHome(user, inside ? { osUser, sessionId: id } : osUser);
+    const isolatedLaunch = sessionHomeLaunch(view, boxed);
     //  ④ 판 명령
     if (inside) {
       // 컨테이너 안 tmux 가 멤버 uid 로 돌므로 sudo 도 spawn 훅도 없다. box-spawn 이 env 계약·cwd·exec 만 한다.
-      args.push(...sessionPaneArgv(target, boxed));
+      args.push(...sessionPaneArgv(target, isolatedLaunch));
     } else {
       // ★ session: true — 여기가 **유일한 세션 spawn** 이다. 파일 브리지 호출들과 구별되어야
       //  세션 spawn 훅(LIVELY_SESSION_SPAWN)이 그쪽까지 가로채지 않는다(terminal-isolation 헤더 참조).
-      args.push(...wrapAsMember(osUser, boxed, target, cg, { session: true }));
+      args.push(...wrapAsMember(osUser, isolatedLaunch, target, cg, { session: true }));
     }
   } else {
     args.push("-c", target);
@@ -1109,20 +1121,25 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
             .catch((e) => logger.warn({ id, convId: input.resume, err: (e as Error)?.message || String(e) }, "codex 이어 열기: 기본 홈의 대화 기록을 가져오지 못했다 — 그대로 띄운다(#6053)"));
         }
       }
-      args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
+      if (view?.key !== "CODEX_HOME") args.push("-e", "CODEX_HOME=" + sharedHomes.codexHome);
       // Mask provider credentials inherited from a long-running host tmux server.
       args.push("-e", "ANTHROPIC_API_KEY=", "-e", "ANTHROPIC_AUTH_TOKEN=", "-e", "CLAUDE_CODE_OAUTH_TOKEN=",
         "-e", "OPENAI_API_KEY=", "-e", "CODEX_API_KEY=");
     }
-    if (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile)) {
-      const profileDir = sharedHomes?.claudeRoot ?? profileConfigDir(user);
+    if (claudeProfile) {
+      const profileDir = claudeProfile;
       await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
       // 빈 프로필 방지(#4135) — 노드에는 provisionProfile(게이트웨이 관리자 버튼)이 없어 이 dir 이 훅·MCP 없이 **비어 있었고**,
       //  CLAUDE_CONFIG_DIR 이 있으면 claude 는 홈의 settings.json 을 안 보므로 그 멤버의 모든 세션에서 훅이 통째로 안 돌았다
       //  (세션 단계 보고·업싱크·AGENTS 주입 전부). 판을 띄우기 **전에** 배선을 보장한다 — 첫 턴부터 훅이 돌아야 한다.
       //  best-effort(profile-kit-seed 머리말) — 못 심어도 세션은 종전대로 뜬다.
       await ensureProfileKitWired(profileDir);
-      args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
+      if (view?.key !== "CLAUDE_CONFIG_DIR") args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
+    }
+    if (view) {
+      if (view.key === "CODEX_HOME") args.push("-e", "CODEX_HOME=" + view.dir);
+      else args.push("-e", "CLAUDE_CONFIG_DIR=" + view.dir);
+      args.push("-e", "LIVELY_NO_AUTO_UPDATE=1");
     }
     // 훅 신원(#1719 후속) — 이 pane 의 훅이 **그 세션 주인**으로 보고하게 한다(대화 uuid 매핑·활동/단계·정상종료).
     //  왜 여기만인지·왜 MCP 신원은 안 바뀌는지는 profiles.mintSessionHookToken 주석. 격리 경로는 멤버 홈의
@@ -1187,14 +1204,9 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   · claude — 격리면 멤버 홈, 아니면 **위에서 주입한 그 CLAUDE_CONFIG_DIR**(어긋나면 엉뚱한 파일에 쓴다),
     //     그것도 없으면(hostProfile·MULTIPROFILE=0) 이 호스트의 홈.
     //   · antigravity — 설정 자리를 바꾸는 환경변수가 **없다**(#1689 실측). 늘 그 홈의 `.gemini` 다.
-    const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
     const codexHome = sharedHomes?.codexHome ?? path.join(home, ".codex");
     const configFile = harness.key === "claude"
-      ? path.join(
-        osUser
-          ? home
-          : sharedHomes?.claudeRoot ?? (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile ? profileConfigDir(user) : home),
-        ".claude.json")
+      ? path.join(claudeProfile ?? home, ".claude.json")
       : harness.key === "codex"
         ? path.join(codexHome, "config.toml")
         : path.join(home, ".gemini", "antigravity-cli", "settings.json");
@@ -1248,7 +1260,10 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     args.push(";", ...codexPaneScrollbackOption(id));
   }
   await tmuxQuiet(paneTerm);           // 전역 옵션 먼저(위 ⚠⚠ — 매니지드에선 설계상 거절된다. 세션 생성을 막지 않는다)
-  try { await tmux(args); }            // 그다음 판 — 이것만 실패가 곧 «세션이 안 떴다» 다(두 왕복 — 위 ⚠ #3668)
+  try {
+    // 배선·기존 훅의 신뢰 처리를 마친 뒤 실제로 실행할 사용자 자리에서만 준비한다.
+    await openSessionHome(id, view, inside && osUser ? { osUser, sessionId: id } : osUser, () => tmux(args), sessionHomeRecovery(id));
+  }
   catch (e) {
     //  #2545 — 새 경로는 행을 먼저 썼다. 판이 안 떴으면 지운다(안 지우면 화면에 유령 «중단됨» 이 뜬다). 컨테이너는 브로커 ①(유휴)이 거둔다.
     if (inside) await dropOwnRow();
@@ -1287,7 +1302,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   그때 행까지 지우면 소유자를 아무도 모르는 판이 된다 — 행을 남기면 목록이 표식을 되채운다(collectSessions #3892).
     //  ⓘ 표식은 박혔는데 응답만 잃은 경우에도 되돌린다(재확인 왕복을 두지 않았다). 중계가 한 호출 안에서 재시도로 흡수하는
     //   부류이고, 남는 최악이 «503 뒤 다시 만들기» 라서다 — 위의 ensure·new-session 실패 롤백과 같은 위험 등급이다.
-    const gone = await tmux(["kill-session", "-t", id]).then(() => true, (ke) => isSessionGoneError(ke));
+    const gone = await tmuxKill(id).then(() => true, () => false);
     if (gone && inside) await dropOwnRow();
     if (gone) await dropCarried();
     throw new HttpError(503, `세션 표식을 기록하지 못해 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
@@ -1301,7 +1316,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     try {
       await tmux(["set-option", "-t", id, "@box_managed", String(input.managed)]);
     } catch (e) {
-      await tmuxQuiet(["kill-session", "-t", id]);
+      await tmuxKill(id).catch(() => undefined);
       throw new HttpError(503, `상시세션 표식을 박지 못해 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
     }
   }
@@ -1316,7 +1331,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
         await markExecutionSessionApplied(id, ownerId(user), cur.desired_revision).catch(() => { /* desired가 정본이고 applied는 진단값 */ });
       } catch (e) {
         // 방금 만든 세션만 롤백한다. 사용자 작업이 시작되기 전이며 첫 지시도 아직 큐에 넣지 않았다.
-        await tmuxQuiet(["kill-session", "-t", id]);
+        await tmuxKill(id).catch(() => undefined);
         throw new HttpError(503, `프로젝트 소속을 기록하지 못해 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
       }
     }
@@ -1431,6 +1446,28 @@ async function assertManage(user: LivelyUser, id: string): Promise<void> {
   const m = await ownerMeta(id);
   if (!m || m.owner !== ownerId(user)) throw new HttpError(403, "본인 세션이 아닙니다");
 }
+// 임시 설정을 만든 실행 주체는 터미널의 옵션이나 정리 기록에서 받아오지 않는다.
+// 중앙은 대화 원장의 소유자와 그 계정의 현재 실행 경로를 다시 확인한다. 노드는 자기 홈만 다룬다.
+function sessionHomeRecovery(id: string): SessionHomeRecovery {
+  const nativeHome = process.env.HOME || os.homedir();
+  const node = onNode();
+  return {
+    workspace: tenantSlug() || "primary",
+    // 중앙 전용 저장소는 게이트웨이가 제공한다. 등록이 없으면 재시작 복구만 생략한다.
+    control: node ? path.join(nativeHome, ".lively") : (gatewayCapability("sessionAssets")?.controlRoot() ?? ""),
+    observe: nonce => tmux(sessionHomeRefArgv(id, nonce)),
+    identity: async () => {
+      if (node) return { home: nativeHome, actor: null };
+      const row = await getSessionState(id);
+      if (!row?.owner || row.node_id || row.discovered || row.superseded_by || row.id !== id) return null;
+      const slug = memberSlug(row.owner);
+      if (!id.startsWith(`box-${slug}-`)) return null;
+      const actor = await resolveMemberOsUser(slug);
+      return { home: actor ? `${MEMBER_HOME_BASE}/${actor}` : nativeHome, actor };
+    },
+  };
+}
+
 // tmux 세션만 종료(권한·DB desired-state 미터치) — 회수(reaper)·관리자 회수가 각자 정책 적용 후 부른다.
 async function tmuxKill(id: string): Promise<void> {
   if (!ID_RE.test(id)) throw new HttpError(400, "세션 id 형식 오류");
@@ -1442,8 +1479,13 @@ async function tmuxKill(id: string): Promise<void> {
   //  소켓 접속불가·타임아웃은 판정 불가라 isSessionGoneError 가 false 를 주고 그대로 던진다(모르면 성공이라 말하지 않는다).
   //  (#4940) 단 셀프호스트에서 tmux 서버가 아예 없다는 두 번의 답(localServerAbsentVerdict)도 «이미 없음» 이다 — 안 그러면 세션이 다 끝난 뒤
   //   [보관 ×]·관리자 회수·수집 러너 정리가 "no server running" 으로 실패하고, killSession 은 훅 토큰 회수·행 정리 전에 멈춘다.
-  try { await tmux(["kill-session", "-t", id]); }
-  catch (err) { if (!isSessionGoneError(err) && (await localServerAbsentVerdict(err)) !== true) throw err; }
+  await closeSessionHome(id, async () => {
+    try { await tmux(["kill-session", "-t", id]); return true; }
+    catch (err) {
+      if (!isSessionGoneError(err) && (await localServerAbsentVerdict(err)) !== true) throw err;
+      return false; // 보관은 계속한다. 이 실행기에서 종료를 확인하지 못한 판의 폴더는 건드리지 않는다.
+    }
+  }, sessionHomeRecovery(id));
 }
 async function lastResultSeen(id: string): Promise<boolean | undefined> {
   try { return lastResultSeenFrom(await tmux(["display-message", "-p", "-t", id, LAST_RESULT_SEEN_FMT])); }

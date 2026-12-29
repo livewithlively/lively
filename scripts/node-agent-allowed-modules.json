@@ -156,6 +156,7 @@
   "dist/terminal/session-exec.js",
   "dist/terminal/session-file-limit.js",
   "dist/terminal/session-first-prompt.js",
+  "dist/terminal/session-harness-home.js",
   "dist/terminal/session-host.js",
   "dist/terminal/session-id.js",
   "dist/terminal/session-meta-heal.js",

@@ -13,6 +13,15 @@ import { execFileSync } from "node:child_process";
 export const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 export const J = JSON.stringify;
 
+/** 선택 앱을 켠 웍스의 도구와 승인을 검증할 때만 설치한다. */
+export async function enableBuilder(chk) {
+  const { appIsOn } = await import(`${D}/apps/builtin-servers.js`);
+  const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
+  chk("새 웍스는 앱빌더가 꺼져 있다", !(await appIsOn("builder")));
+  await seedBuiltinApps(undefined, undefined, { only: ["builder"] });
+  chk("앱빌더를 선택하면 설치되고 켜진다", await appIsOn("builder"));
+}
+
 /** 시험 하나를 돌린다 — 이름마다 제 데이터베이스를 만들고, 끝나면 지운다. 시작할 때 W1 의 기본 에이전트는 손발을 하나하나 고른 상태다(like_member 꺼짐 · 책임자 sp). */
 export async function policyWorld(name, body, { withBuiltinTools = false } = {}) {
   const BASE = process.env.ITEMS_DATABASE_URL;

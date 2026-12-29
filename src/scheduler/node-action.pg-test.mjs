@@ -34,6 +34,8 @@ const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
 const DB = "lively_pgt_node_action_6097";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-6097-nodeact-"));
+// 가상 노드의 정리 요청은 실제 하네스를 찾을 필요가 없다. 설치된 CLI가 개인 설정을 만들지 않게 한다.
+process.env.LIVELY_HARNESS_BIN_DIR = TMP;
 process.env.TERMINAL_ROOT_PERSONAL = path.join(TMP, "personal");
 process.env.TERMINAL_ROOT_SHARED = path.join(TMP, "shared");
 process.env.CONNECTOR_SECRET_KEY ??= "pgt-only-key-not-for-prod-0123456789abcdef";

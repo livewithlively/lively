@@ -440,8 +440,14 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
   await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
   //  session_move 는 사람의 세션에도 있지만, 옮기는 실행기를 묶지 않은 이 시험에서는 사람의 목록에 실리지 않는다(boot/mcp-transport).
-  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent", "session_move"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
-  chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id);
+  const { RUN_ONLY_TOOLS } = await import(D+"/agent-runtime/contract.js");
+  // 실행 전용 예외를 늘릴 때는 이 목록과 역할 시험을 함께 검토한다.
+  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback"];
+  chk("★ L1 실행 전용 도구가 따로 있고 사람의 새 대화에는 나타나지 않는다",
+    RUN_ONLY_TOOLS.length===runOnly.length && runOnly.every(t=>RUN_ONLY_TOOLS.includes(t) && !theirs.includes(t)),RUN_ONLY_TOOLS);
+  const over = rl2.r.policy.tools.filter(t => !theirs.includes(t) && !runOnly.includes(t) && t!=="session_move");
+  chk("★ L1 실행 전용을 제외한 일반 도구는 새 구성원의 범위를 넘지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
   const rlp = await open({ conv: "l1p", agent: "plain" }), differ = [rlp.r.policy.tools.filter((t) => !rl2.r.policy.tools.includes(t)), rl2.r.policy.tools.filter((t) => !rlp.r.policy.tools.includes(t))];
   chk("★ L1 아무것도 정하지 않은 다른 에이전트도 기본 에이전트와 똑같이 갖는다(#6818)", rlp.r.ok && rlp.r.policy.agent.key === "plain" && rlp.r.policy.tools.length > 200 && J(differ) === "[[],[]]" && /구성원/.test(rlp.r.policy.instructions), [rlp.r.policy?.tools?.length, differ]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
