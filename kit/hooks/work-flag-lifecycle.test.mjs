@@ -38,7 +38,7 @@ const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
   req.on("end", () => {
-    reqs.push({ method: req.method, path: req.url, body });
+    reqs.push({ method: req.method, path: req.url, body, reportId: req.headers["x-lively-session-report"] });
     res.writeHead(nextStatus, { "content-type": "application/json" });
     nextStatus = 200;                       // 1회성 — 다음 요청은 정상
     if (holdBackgroundReport && req.url.endsWith("/active") && JSON.parse(body).bg === 1) {
@@ -70,7 +70,7 @@ function runHook(input, env = {}, resetRequests = true) {
         LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
         LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
         LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW,
-        LIVELY_SESSION_ID: BOX, LIVELY_SESSION_ATTEMPT: "",
+        LIVELY_SESSION_ID: BOX, LIVELY_SESSION_ATTEMPT: "", LIVELY_SESSION_REPORT_ID: "",
         //  #6123 — 시험을 띄운 자리의 신호를 물려받지 않는다: 사람 세션(kind=human) 안의 `claude -p` 에서 이 시험을 돌리면 훅이
         //   «안쪽 실행» 으로 보고 보고를 끊어 시험 전부가 빨개진다(nested-run.mjs). 그 판정은 E23 이 env 를 직접 줘서 잰다.
         LIVELY_SESSION_KIND: "", LIVELY_HARNESS: "claude", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
@@ -97,8 +97,9 @@ function runHook(input, env = {}, resetRequests = true) {
 
 // ── E2: SessionEnd(logout) → POST …/exited ──
 {
-  const r = await runHook({ session_id: `u${++n}`, hook_event_name: "SessionEnd", reason: "logout" });
-  r.some((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/exited`)
+  const reportId = "01234567".repeat(4);
+  const r = await runHook({ session_id: `u${++n}`, hook_event_name: "SessionEnd", reason: "logout" }, { LIVELY_SESSION_REPORT_ID: reportId });
+  r.some((x) => x.method === "POST" && x.path === `/api/ui/terminal/sessions/${BOX}/exited` && x.reportId === reportId)
     ? ok("E2 SessionEnd(logout) → POST /exited") : bad("E2 logout", `paths=${JSON.stringify(r.map((x) => x.path))}`);
 }
 

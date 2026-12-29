@@ -107,9 +107,9 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   },
   {
     title: "대화별 실행 정보",
-    names: ["LIVELY_SESSION_ATTEMPT", "LIVELY_SESSION_ASSET_FILE"],
+    names: ["LIVELY_SESSION_ATTEMPT", "LIVELY_SESSION_ASSET_FILE", "LIVELY_SESSION_REPORT_ID"],
     keep: "never",
-    why: "사용자 전환 이후 하네스에 공개 시도 번호와 전용 자격 파일이 필요한지 여부만 넘긴다. 파일이 없으면 공용 자격으로 바꾸지 않는다.",
+    why: "사용자 전환 이후 하네스에 공개 시도 번호와 종료 보고 번호, 전용 자격 파일이 필요한지 여부만 넘긴다. 파일이 없으면 공용 자격으로 바꾸지 않는다.",
   },
   {
     title: "세션 종류",

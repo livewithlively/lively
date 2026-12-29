@@ -171,9 +171,10 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 
 /** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
 export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
-  // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
+  // 중앙은 createSession이 방금 새 판의 종료 보고 번호까지 썼다. 노드로 가면 옛 중앙의 번호를 걷는다.
   return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
-    claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
+    claude_session_id=COALESCE(claude_session_id,$4),end_note=CASE WHEN $2::text IS NULL AND end_note ? 'reportId' THEN end_note ELSE NULL END,
+    stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
     AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
 }
 /** 그 컴퓨터의 목록에 오르기를 기다린다. 제때 오르지 않으면 false다. */

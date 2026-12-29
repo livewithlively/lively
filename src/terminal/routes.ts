@@ -18,7 +18,11 @@ import type { LivelyUser } from "../context.js";
 import { hiddenProjects } from "../v6/visibility.js";
 import { invitesWithout, leaveRefusal, newInvitees, notifySessionInvitees } from "./session-invite.js";   // #3870 — 초대 알림 · 초대받은 사람의 나가기   // #3870 — 초대받은 사람의 복제: 그 세션 프로젝트를 지금 볼 수 있나
 import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 — 노드 세션의 id·훅·MCP 토큰은 relay 전에 게이트웨이가 굽는다
-import { resolveRootPath } from "./profiles.js";
+import { createHash } from "node:crypto";
+import { boundTenantId, withTx, type Db } from "../db/client.js";
+import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
+import { resolveRootPath, sessionTokenLabels } from "./profiles.js";
+import { hookReportId } from "./session-harness-home.js";
 import { prepareSessionTermination } from "../agent-runtime/session-termination.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { aiLoginStep, isAiLoginHarness, parseAiLogin, type AiLoginHarness } from "./ai-login-flow.js";   // #2055 터미널 없는 AI 로그인
@@ -287,6 +291,55 @@ import { SESSION_NOT_FOUND } from "./deliver-prompt.js";   // 한 벌 — 프롬
 
 const userOf = (req: express.Request): LivelyUser => (req.auth?.extra ?? {}) as unknown as LivelyUser;
 const idOf = (u: LivelyUser): string => u.userId || u.email || "";
+
+/** 같은 번호로 다시 열면 소유자도, 초 단위의 시작 시각도 같을 수 있다. 요청을 인증한 뒤
+ *  복원·회수가 끝났다면 그때의 자격을 신뢰할 수 없다. 회수와 같은 순서(판 → 자격)로 잠그고
+ *  지금 발급된 훅 자격을 다시 확인한다. 유예 중인 자격은 마지막 녹취에만 쓴다. */
+async function writeEndReport(req: express.Request, write: (client: Db) => Promise<boolean>): Promise<boolean> {
+  const id = req.params.id, user = userOf(req), owner = idOf(user), tenant = boundTenantId() ?? SINGLE_TENANT_ID;
+  const claimed = String(req.headers["x-lively-session"] ?? "").trim();
+  const report = req.headers["x-lively-session-report"];
+  if (report !== undefined && (typeof report !== "string" || !/^[0-9a-f]{32}$/.test(report))) return false;
+  const scope = user.sessionCredential;
+  if (!owner || (claimed && claimed !== id)) return false;
+  if (scope && (scope.sessionId !== id || scope.workspaceId !== tenant || scope.purpose !== "hook")) return false;
+  const { leftBehind } = await import("../agent-runtime/execution-watch.js");
+  if (await leftBehind(id)) return false;
+  const { hook } = sessionTokenLabels(id);
+  const hash = createHash("sha256").update(req.auth?.token ?? "").digest("hex");
+  return withTx(async client => {
+    const state = (await client.query<{ report: string | null; shared: boolean }>(
+      `SELECT end_note->>'reportId' AS report, end_note->'reportShared'='true'::jsonb AS shared
+       FROM org_session_state WHERE id=$1 AND owner=$2 AND tenant_id=$3 AND superseded_by IS NULL FOR UPDATE`,
+      [id, owner, tenant])).rows[0];
+    if (!state || (state.report !== null && report !== state.report)) return false;
+    const token = (await client.query<{
+      label: string | null; member_id: string | null; permanent: boolean; bound: LivelyUser["sessionCredential"] | null;
+    }>(`SELECT label,member_id,expires_at IS NULL AS permanent,to_jsonb(t)->'session_scope' AS bound
+          FROM auth_token t WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL
+            AND (expires_at IS NULL OR expires_at > clock_timestamp()) FOR SHARE`, [hash, owner])).rows[0];
+    if (user.tokenSource === "db" && !token) return false;
+    if (token?.label === hook) {
+      if (state.shared || !token.permanent || token.member_id !== owner) return false;
+      if (scope ? (token.bound?.purpose !== "hook" || token.bound.workspaceId !== tenant || token.bound.sessionId !== id)
+                : token.bound != null) return false;
+      // 노드는 판 표식을 남기지 않는다. 실행 초기에 받은 공개 번호가 파일에서 지금 읽은 자격에도 맞아야 한다.
+      if (!state.report && report && report !== hookReportId(req.auth?.token)) return false;
+    } else {
+      if (scope || user.appId || user.run || user.toolCeiling || token?.bound != null || /^session-(hooks|mcp):/.test(token?.label ?? "")) return false;
+      // 노드에서 격리된 중앙으로 옮긴 뒤에도 이전 판의 전용 자격이 지금 판의 공용 로그인을 막지 않는다.
+      if (state.report) return state.shared ? write(client) : false;
+      if (report) return false;
+      // 공개 번호가 없는 구판은 전용 훅 자격을 발급한 적이 없는 경우에만 공용 로그인을 쓴다.
+      const dedicated = await client.query(
+        `SELECT 1 FROM auth_token t WHERE user_id=$1 AND label=$2 AND
+          (to_jsonb(t)->>'session_scope' IS NULL OR to_jsonb(t)->'session_scope'->>'workspaceId'=$3) LIMIT 1`,
+        [owner, hook, tenant]);
+      if (dedicated.rowCount) return false;
+    }
+    return write(client);
+  });
+}
 
 export function registerTerminal(app: express.Express, server: Server, verifier: BearerVerifier): void {
   // 도그푸드: 인증만(authOnly) — 모든 멤버가 터미널 사용 가능. 정식화 시 'code'/'terminal' scope 게이트로 좁힌다.
@@ -2889,33 +2942,27 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   // #1059 — claude SessionEnd 훅이 **사용자 정상 종료**(/exit·Ctrl-D=prompt_input_exit, logout)를 보고한다. 이 표시가 찍힌
   //  세션은 tmux 에서 사라진 뒤 복원목록에서 '종료됨(대화 이어보기)'으로 뜬다(재부팅·강제kill·reaper 회수는 훅이 프로세스
   //  사망으로 못 떠 표시 없음 → '복원 가능·중단됨'). owner-gated(markSessionExited) — 남의 세션엔 못 찍는다. best-effort(fire-and-forget).
-  const leftBehind = async (id: string): Promise<boolean> => (await import("../agent-runtime/execution-watch.js")).leftBehind(id);
-  app.post("/api/ui/terminal/sessions/:id/exited", auth, wrap(async (req, res) => {
+  app.post("/api/ui/terminal/sessions/:id/exited", auth, wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store");
     const reason = String(((req.body ?? {}) as Record<string, unknown>).reason ?? "").trim().slice(0, 64);
-    //  #6704 — 다른 컴퓨터로 옮긴 세션의 옛 판이 닫히며 보내는 보고다. 새 자리의 세션을 «끝남» 으로 적지 않는다.
-    if (await leftBehind(req.params.id)) { res.json({ ok: false }); return; }
-    const ok = await markSessionExited(req.params.id, idOf(userOf(req)), reason);
+    const ok = await writeEndReport(req, client => markSessionExited(req.params.id, idOf(userOf(req)), reason, client));
     if (ok) void recordNotice(String(req.params.id), () => applyNotice(String(req.params.id), idOf(userOf(req)), { action: "cancel" }));
     res.json({ ok }); // ok=false: 그 box 의 소유자가 아니거나 desired-state 레코드 없음(무해)
-  }));
+  })));
 
   // #4783 — 하네스가 **스스로** 끝났다(세션 런처 LAUNCH_STOP_SH 의 보고 — catalog.ts). 종료코드 0 = 사람이 끝냈다(/exit·Ctrl-D·/quit —
   //  claude 뿐 아니라 종료 훅이 없는 agy·사유를 다르게 싣는 codex 도 같은 길로 잡힌다) · 0 이 아님 = 고장(기동 직후면 기동 실패).
   //  owner-gated(위 /exited 와 같다 — 그 세션 자격으로 온 요청만 그 세션의 행을 고친다) · 그 판보다 먼저 뜬 하네스의 보고는 버린다(t0).
   //  «먼저 적은 쪽이 이긴다» — tmux 를 닫은 자리(끄기·멈춤)가 이미 적었으면 이 보고는 아무것도 안 바꾼다(markSessionEnded 머리말).
-  app.post("/api/ui/terminal/sessions/:id/ended", auth, wrap(async (req, res) => {
+  app.post("/api/ui/terminal/sessions/:id/ended", auth, wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store");
     const v = harnessEndVerdict(req.body);
     if (!v) { res.json({ ok: false }); return; }   // 모양이 틀리거나 신호로 닫힌 판(129) — 보고를 사유로 읽지 않는다(실패가 아니다)
-    //  보고한 판이 자기를 밝혔으면(x-lively-session — 런처·훅이 싣는다) 그 판의 행만 고친다. 같은 주인의 다른 세션 안에서 돈 무언가가
-    //   형제 세션을 «고장» 으로 먼저 적지 못하게(격리 리뷰 — 위험은 낮다).
-    const claimed = String(req.headers["x-lively-session"] ?? "").trim();
-    if ((claimed && claimed !== req.params.id) || await leftBehind(req.params.id)) { res.json({ ok: false }); return; }   // 뒤는 #6704 — /exited 와 같다
     //  기동 실패(launch_fail)는 **임시 사유**다 — 셸이 남아 사람이 하네스를 다시 띄우면 판이 이어진다(SessionEndNote.prov 머리말).
-    const ok = await markSessionEnded(req.params.id, { why: v.why, code: v.code, ...(v.prov ? { prov: true } : {}) }, { owner: idOf(userOf(req)), t0: v.t0 });
+    const ok = await writeEndReport(req, client => markSessionEnded(req.params.id,
+      { why: v.why, code: v.code, ...(v.prov ? { prov: true } : {}) }, { owner: idOf(userOf(req)), t0: v.t0 }, undefined, client));
     if (ok && !v.prov) void recordNotice(String(req.params.id), () =>
       applyNotice(String(req.params.id), idOf(userOf(req)), { action: v.code === 0 ? "cancel" : "failed" }));
     res.json({ ok });   // ok=false: 남의 세션 · 행 없음 · 이미 적힘 · 옛 판의 보고(전부 무해)
-  }));
+  })));
 }

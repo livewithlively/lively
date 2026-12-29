@@ -26,6 +26,8 @@ const slugInside = () => currentTenant()?.slug ?? null;
 
 await t("signState: 워크스페이스 문맥 안에서 만들면 그 slug 를 싣고, 밖에서는 싣지 않는다", () => {
   assert.equal(verifyState(withTenant(WB, () => signState(base))).w, "wb");
+  assert.equal(verifyState(withTenant(WB, () => signState(base))).wid, WB.id);
+  assert.equal(verifyState(signState(base)).wid, undefined);
   assert.equal(verifyState(signState(base)).w, undefined);
 });
 
@@ -36,13 +38,23 @@ await t("verifyState: w 는 서명 범위 안이다 — 다른 워크스페이�
   forged.w = "primary-or-other";
   const forgedBody = Buffer.from(JSON.stringify(forged)).toString("base64url");
   assert.throws(() => verifyState(`${forgedBody}.${tok.split(".")[1]}`), /서명 불일치/);
+  forged.w = WB.slug;
+  forged.wid = "another-id";
+  const replaced = Buffer.from(JSON.stringify(forged)).toString("base64url");
+  assert.throws(() => verifyState(`${replaced}.${tok.split(".")[1]}`), /서명 불일치/);
 });
 
-await t("verifyState: 문자열이 아닌 w 는 거절한다", () => {
+function signedFixture(workspace: Record<string, unknown>): string {
   const key = Buffer.from(crypto.hkdfSync("sha256", Buffer.from("0".repeat(64), "hex"), Buffer.alloc(0), Buffer.from("lively-oauth-state-v1"), 32));
-  const body = Buffer.from(JSON.stringify({ ...base, e: Math.floor(Date.now() / 1000) + 60, w: 7 })).toString("base64url");
+  const body = Buffer.from(JSON.stringify({ ...base, e: Math.floor(Date.now() / 1000) + 60, ...workspace })).toString("base64url");
   const mac = crypto.createHmac("sha256", key).update(body).digest().toString("base64url");
-  assert.throws(() => verifyState(`${body}.${mac}`), /필드 누락/);
+  return `${body}.${mac}`;
+}
+
+await t("verifyState: 주소나 번호가 잘못된 서명은 거절한다", () => {
+  for (const bad of [{ w: 7 }, { w: WB.slug, wid: 7 }, { w: WB.slug, wid: " " }, { wid: WB.id }]) {
+    assert.throws(() => verifyState(signedFixture(bad)), /필드 누락/);
+  }
 });
 
 // 종전 동작: 콜백이 문맥 없이(primary) 돌아 둘째 워크스페이스에만 등록한 서버를 못 찾았다.
@@ -70,6 +82,28 @@ await t("withConsentWorkspace: 요청이 이미 다른 워크스페이스 문맥
     withConsentWorkspace(st, async () => { ran = true; }, { lookup: lookupOnly([WB]), env: REGISTRY })), /워크스페이스가 다릅니다/);
   assert.equal(ran, false);
   assert.equal(await withTenant(WB, () => withConsentWorkspace(st, async () => slugInside(), { lookup: lookupOnly([]), env: REGISTRY })), "wb");
+});
+
+await t("회신 도중 주소를 재사용하면 현재 요청과 등록부 양쪽에서 저장하기 전에 멈춘다", async () => {
+  const st = withTenant(WB, () => signState(base));
+  const next = { slug: WB.slug, id: "cccccccc-0000-4000-8000-00000000000c" };
+  let ran = false;
+  const save = async () => { ran = true; };
+  await assert.rejects(withTenant(next, () => withConsentWorkspace(st, save)), /워크스페이스가 다릅니다/);
+  await assert.rejects(withConsentWorkspace(st, save, { lookup: lookupOnly([next]), env: REGISTRY }), /워크스페이스가 다릅니다/);
+  const previous = signedFixture({ w: WB.slug });
+  assert.throws(() => withTenant(WB, () => verifyRelayState(previous)), /다시 시작/);
+  await assert.rejects(withConsentWorkspace(previous, save, { lookup: lookupOnly([WB]), env: REGISTRY }), /다시 시작/);
+  assert.equal(ran, false);
+});
+
+await t("직접 연결은 완료할 웍스 번호가 다르거나 사라지면 서버를 찾기 전에 멈춘다", async () => {
+  const st = withTenant(WB, () => signState(base));
+  const next = { slug: WB.slug, id: "cccccccc-0000-4000-8000-00000000000c" };
+  await assert.rejects(withTenant(next, () => broker.finishConsent(st, "test")), /워크스페이스가 다릅니다/);
+  await assert.rejects(broker.finishConsent(st, "test"), /워크스페이스가 다릅니다/);
+  const absent = signState(base);
+  await assert.rejects(withTenant(next, () => withConsentWorkspace(absent, async () => undefined)), /워크스페이스가 다릅니다/);
 });
 
 await t("withConsentWorkspace: 등록부 모드가 아니거나 매니지드면 등록부를 찾지 않는다", async () => {
@@ -102,6 +136,8 @@ for (const name of RELAYED) {
     const complete = (broker as unknown as Record<string, Complete>)[name]!;
     const other = withTenant(WB, () => signState(base)), none = signState(base);
     await assert.rejects(withTenant(WC, () => complete(other, { ok: true, access_token: "x" }, "1")), /워크스페이스가 다릅니다/);
+    await assert.rejects(withTenant({ ...WC, slug: WB.slug }, () => complete(other, { ok: true }, "1")),
+      /워크스페이스가 다릅니다/, "주소는 같고 웍스 번호만 바뀌었다");
     await assert.rejects(withTenant(WC, () => complete(none, { ok: true, access_token: "x" }, "1")), /워크스페이스가 다릅니다/, "워크스페이스를 싣지 않은 state");
     await assert.rejects(complete(other, { ok: true, access_token: "x" }, "1"), /워크스페이스가 다릅니다/, "워크스페이스 문맥 없이 온 완료");
   });

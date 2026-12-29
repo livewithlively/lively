@@ -7,7 +7,7 @@ import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rea
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { harnessLaunchArgv } from "./catalog.js";
-import { sessionHarnessHome, sessionHomeLaunch, bindSessionHomeExit, prepareSessionHome, openSessionHome, closeSessionHome, closeEndedPsmuxHomes, expireMissingSessionHomes } from "./session-harness-home.js";
+import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, prepareSessionHome, openSessionHome, closeSessionHome, closeEndedPsmuxHomes, expireMissingSessionHomes } from "./session-harness-home.js";
 
 const fileHash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const write = (file: string, contents: string) => {
@@ -62,17 +62,24 @@ test("실행별 설정이 없는 이전 대화는 현재 설정과 실행 인자
 
 test("사용자 전환 뒤 이 대화의 자격 파일 표시와 시도 번호만 넘긴다", { skip: process.platform === "win32" }, () => {
   const view = sessionHarnessHome({ harness:"claude", home:"/tmp/member", scope:{} });
-  const read = [process.execPath,"-p","JSON.stringify([process.env.LIVELY_SESSION_ASSET_FILE,process.env.LIVELY_SESSION_ATTEMPT])"];
+  const read = [process.execPath,"-p","JSON.stringify([process.env.LIVELY_SESSION_ASSET_FILE,process.env.LIVELY_SESSION_ATTEMPT,process.env.LIVELY_SESSION_REPORT_ID])"];
+  const id = hookReportId("test-credential");
+  assert.match(id, /^[0-9a-f]{32}$/);
+  assert.notEqual(id, hookReportId("new-credential"));
+  assert.equal(hookReportId(null), "");
   for (const v of [view, null]) {
-    const args = sessionHomeLaunch(v, read, "node-a:12");
+    const args = sessionHomeLaunch(v, read, "node-a:12", id);
     const child = spawnSync(args[0],args.slice(1),{ encoding:"utf8", env:{ PATH:process.env.PATH } });
     assert.equal(child.status, 0, child.stderr);
-    assert.deepEqual(JSON.parse(child.stdout), [v ? "1" : null,"node-a:12"]);
+    assert.deepEqual(JSON.parse(child.stdout), [v ? "1" : null,"node-a:12",id]);
+    assert.ok(!args.some(arg=>arg.includes("test-credential")));
     assert.ok(!args.some(arg => /^LIVELY_(?:MCP_TOKEN|ASSET_SCOPE)=/.test(arg)));
   }
   assert.deepEqual(sessionHomeLaunch(null, [], "node-a:13"), [], "빈 실행 인자는 기존 로그인 셸을 연다");
   assert.throws(() => sessionHomeLaunch(view, [], "node-a:14"));
   assert.throws(() => sessionHomeLaunch(view, read, "잘못된 번호\n"));
+  assert.throws(() => sessionHomeLaunch(view, read, "", "잘못된 공개 번호"));
+  assert.ok(sessionHomeLaunch(null, read, "", id).includes("LIVELY_SESSION_REPORT_ID=" + id));
 });
 
 test("구형 코덱스의 도구 설정은 대화 안에서만 자격과 범위를 함께 전달한다", { skip: process.platform === "win32" }, async t => {

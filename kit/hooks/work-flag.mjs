@@ -288,7 +288,8 @@ try {
           try {
             await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}/exited`, {
               method: "POST", signal: ctl.signal,
-              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS },
+              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS,
+                ...(process.env.LIVELY_SESSION_REPORT_ID ? { "x-lively-session-report": process.env.LIVELY_SESSION_REPORT_ID } : {}) },
               body: JSON.stringify({ reason }),
             });
           } catch { /* fail-open — 미보고 시 복원목록에 '복원 가능(중단됨)'으로 남을 뿐(무해) */ }

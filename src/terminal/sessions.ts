@@ -33,8 +33,8 @@ import { launchWithSecrets } from "./session-secret-launch.js";   // #6811
 import { collectPaneArgv, isCollectRunDir } from "./collect-run-pane.js";   // #4213 T11 — 수집 실행 세션(판 = 러너 하나 · 작은 크기)
 import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로세스인가」의 단일 출처
 import { effectiveSessionMemoryPolicy, effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js"; // #1059 D — per-session cgroup 메모리 캡 · #4213 T11 수집 세션 크기
-import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listSessionStatesForDisplay, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
-import { endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type SessionEndInput, type SessionEndNote } from "../sessions/session-end.js";   // #4783 — 이 판이 왜 끝났나
+import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listSessionStatesForDisplay, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, sessionEndForRestore, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
+import { endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type SessionEndInput } from "../sessions/session-end.js";   // #4783 — 이 판이 왜 끝났나
 import { memberMkdir, memberWriteFile, memberShOut, execAt, type ExecAt } from "./terminal-member-fs.js";
 import os from "node:os";
 import path from "node:path";
@@ -48,7 +48,7 @@ import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { sessionTokenFilePath } from "./session-token-file.js";
-import { sessionHarnessHome, sessionHomeLaunch, bindSessionHomeExit, openSessionHome, closeSessionHome, expireMissingSessionHomes, sessionHomeRefArgv, type SessionHomeRecovery } from "./session-harness-home.js";
+import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, openSessionHome, closeSessionHome, expireMissingSessionHomes, sessionHomeRefArgv, type SessionHomeRecovery } from "./session-harness-home.js";
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
 import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWriter, type AppFsWriter } from "../apps/session-assets.js";
@@ -837,6 +837,10 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  #4418 — 있던 세션을 잇는 길(복원·전환)은 저장된 이름과 함께 그 출처를 싣고 온다(CreateInput.labelSource) — 그대로 잇는다.
   const labelSource: LabelSource = openingLabelSource(cleanLabel(input.label), label, id, input.labelSource);
   const createdSec = Math.floor(Date.now() / 1000);
+  // 중앙의 종료 표식과 실행기에 같은 공개 번호를 넣는다. 노드에는 실행별 훅 자격이 먼저 발급된다.
+  const endReportId = !onNode() && !input.collectRun && !input.loginFor && harness.key !== "shell" && input.kind !== "managed"
+    ? crypto.randomBytes(16).toString("hex") : "";
+  let endReportShared = !!osUser && !assetScope;
   //  desired-state 행(#1059 E) — 두 자리에서 쓴다(새 경로: 컨테이너 확보 전 · 옛 경로: 종전대로 생성 뒤). 한 벌로 둔다.
   const desiredRow = (): SessionStateInput => ({
     id, owner: ownerId(user), label, harness: harness.key, dir: target,
@@ -852,12 +856,14 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     created: createdSec, last_busy: null,
     //  #4783 — 이 판이 끝을 보고하는 런처로 뜨나(그래야 «사유 없이 사라짐» 을 고장으로 읽을 수 있다 — SessionStateInput.end_mark 머리말).
     end_mark: launchReportsEnd(launch),
+    end_report_id: endReportId || undefined,
+    end_report_shared: endReportShared,
   });
   let mirrored = false;   // #2545 — 새 경로가 행을 먼저 썼나(뒤쪽 미러를 건너뛰고, 실패하면 지운다)
   //  #4694 — 실패 되돌림이 행을 지워도 되나. 같은 id 복원(reuseId)의 행은 **이 호출 전부터 있던** 복원 좌표다 — 지우면
   //   되살리기 한 번 실패가 그 세션을 목록에서 영영 지운다(대화 매핑·이름·소속까지). 그때는 행을 남기고 판만 되돌린다.
   //  #4783 — 같은 id 되살리기가 실패하면 지난 판의 끝난 사유도 되돌린다(판 시작 upsert 가 지웠다 — restoreSessionEndNote 머리말).
-  let prevEnd: SessionEndNote | null | undefined;   // undefined = 읽지 않았다(새 id · 행 쓰기 전) — 되돌릴 것이 없다
+  let prevEnd: Awaited<ReturnType<typeof sessionEndForRestore>>;   // undefined = 읽지 않았다(새 id · 행 쓰기 전) — 되돌릴 것이 없다
   const dropOwnRow = (): Promise<void> => (mirrored && !reuseId ? deleteSessionState(id).catch(() => undefined)
     : mirrored && reuseId && prevEnd !== undefined ? restoreSessionEndNote(id, prevEnd).then(() => undefined, () => undefined)
     : Promise.resolve());
@@ -1031,7 +1037,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       //   best-effort 는 종전과 같다(DB 가 죽어도 세션은 뜬다). 상시세션(managed)은 종전대로 행이 없다(#1059 E).
       if (input.kind !== "managed") {
         //  #4783 — 같은 id 되살리기면 지난 판의 끝난 사유를 먼저 쥐어 둔다(실패하면 dropOwnRow 가 되돌린다). 못 읽으면 되돌릴 것도 없다.
-        if (reuseId) { const cur = await getSessionState(id).catch(() => undefined); if (cur) prevEnd = cur.end_note ?? null; }
+        if (reuseId) prevEnd = await sessionEndForRestore(id).catch(() => undefined);
         try { await upsertSessionState(desiredRow()); mirrored = true; }
         catch (e) { console.warn(`[terminal] 세션 desired-state 미러 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e); }
         if (mirrored) await carryConvNow();   // #3891 — 판을 띄우기 **전에** 대화까지 적어 둔다
@@ -1080,6 +1086,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  ③ 멤버 홈 준비 — **컨테이너가 선 뒤**다(#3668 T2, prepareMemberHome 머리말). 새 경로면 그 세션의 컨테이너 안에서,
     //   옛 경로(셀프호스트 격리)면 종전 멤버 경계에서 돈다. 어느 쪽이든 판 명령(아래 ④)보다 앞이라 하네스가 보는 홈은 그대로다.
     const memberAt = inside ? { osUser, sessionId: id } : osUser;
+    let isolatedReportId = endReportId;
     await prepareMemberHome(user, memberAt);
     if (assetScope) {
       try {
@@ -1090,6 +1097,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
         const mcp = input.preissued?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
         const file = sessionTokenFilePath(id, appSessionHome ?? home);
         if (!hook || !mcp || !file) throw new Error("이 대화의 실행 자격을 확인할 수 없습니다.");
+        isolatedReportId ||= hookReportId(hook);
         await memberMkdir(osUser, path.dirname(file));
         await memberWriteFile(osUser, file, JSON.stringify({ hook, mcp, assetScope, at: Date.now() }), 0o600);
       } catch (err) {
@@ -1098,7 +1106,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
         throw err;
       }
     }
-    const isolatedLaunch = sessionHomeLaunch(view, boxed, reportAttempt);
+    const isolatedLaunch = sessionHomeLaunch(view, boxed, reportAttempt, isolatedReportId);
     //  ④ 판 명령
     if (inside) {
       // 컨테이너 안 tmux 가 멤버 uid 로 돌므로 sudo 도 spawn 훅도 없다. box-spawn 이 env 계약·cwd·exec 만 한다.
@@ -1171,7 +1179,9 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     const pre = input.preissued && input.preissued.id === id ? input.preissued : null;
     const hookToken = pre ? pre.hookToken : await mintSessionHookToken(ownerId(user), id).catch(() => null);
     if (assetScope && !hookToken) throw new Error("이 대화의 훅 실행 자격이 없습니다.");
+    endReportShared = !hookToken;
     if (hookToken) args.push("-e", `LIVELY_TOKEN=${hookToken}`);
+    args.push("-e", "LIVELY_SESSION_REPORT_ID=" + (endReportId || hookReportId(hookToken)));
     // MCP 신원(#2234) — 훅과 **같은 이유, 다른 채널**이다. MCP 는 stdio 프록시로 붙고 그 프록시는 매 호출
     //  공유 `~/.lively/token`(= 키트를 깐 사람) 을 읽으므로, 이 pane 의 MCP 가 전부 남의 신원으로 나갔다.
     //  실측 2026-08-27: box-jang-* 세션의 whoami 가 yoon 으로 오고 session_rename 이 "내 세션만…" 으로 거절 →

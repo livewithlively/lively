@@ -134,6 +134,9 @@ export type SessionStateInput = Omit<SessionState, "last_seen" | "claude_session
    *  대화 런타임·app-server pane · 셀프호스트 · 노드) 표식이 없다 — 정상 종료를 적는 자리가 없어 «사유 없음» 이 고장의 표시가 아니다.
    */
   end_mark?: boolean;
+  /** 종료 보고의 공개 번호. 생성·복원할 때마다 달라진다. 종료 규칙 표식(v)과 별개다. */
+  end_report_id?: string;
+  end_report_shared?: boolean;
 };
 
 // export: session-desired.ts 가 자기 쿼리 결과를 같은 규칙으로 해석해야 한다(파싱이 두 벌이 되면 갈린다).
@@ -435,8 +438,8 @@ export async function setLastPrompt(id: string, prompt: string, owner: string): 
 // #1059 — 사용자 **정상 종료** 표시(claude SessionEnd 훅 보고). setClaudeSessionId 와 **동형**: owner-gated(호출자가 그
 //  box 소유자일 때만) + 레코드 존재 시에만 UPDATE(INSERT 안 함). 재부팅·강제kill·reaper 는 훅이 못 떠서 안 찍히고(중단됨),
 //  이건 사용자가 명시적으로 나간 것만 찍힌다(→ 복원목록에서 '종료됨'으로 구분). 반환 rowCount>0 = 찍힘. best-effort(실패 무해).
-export async function markSessionExited(id: string, owner: string, reason: string): Promise<boolean> {
-  const r = await itemsPool.query(
+export async function markSessionExited(id: string, owner: string, reason: string, db: Db = itemsPool): Promise<boolean> {
+  const r = await db.query(
     "UPDATE org_session_state SET exited_at=now(), exit_reason=$3, updated_at=now() WHERE id=$1 AND owner=$2",
     [id, owner, reason || null],
   );
@@ -486,7 +489,11 @@ export async function markSessionEnded(id: string, e: SessionEndInput, guard: { 
   if (guard.owner !== undefined) { vals.push(guard.owner); where += ` AND owner=$${vals.length}`; }
   if (guard.t0 !== undefined) { vals.push(Math.floor(guard.t0) + END_REPORT_CLOCK_SLACK_SEC); where += ` AND COALESCE(created, 0) <= $${vals.length}`; }
   if (guard.created !== undefined) { vals.push(Math.floor(guard.created)); where += ` AND COALESCE(created, 0) = $${vals.length}`; }
-  const r = await db.query(`UPDATE org_session_state SET end_note=$2::jsonb, updated_at=now() WHERE ${where}`, vals);
+  // 런처 보고 뒤에 오는 정상 종료 훅도 같은 실행인지 확인할 수 있게 번호를 남긴다.
+  const r = await db.query(`UPDATE org_session_state
+      SET end_note=$2::jsonb || jsonb_strip_nulls(jsonb_build_object(
+        'reportId',end_note->'reportId','reportShared',end_note->'reportShared')), updated_at=now()
+      WHERE ${where}`, vals);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -497,11 +504,23 @@ export async function markSessionEnded(id: string, e: SessionEndInput, guard: { 
 export async function revertSessionEnded(id: string, why: string, atSec: number): Promise<boolean> {
   if (onNode()) return false;
   const r = await itemsPool.query(
-    `UPDATE org_session_state SET end_note = jsonb_build_object('v', 1), updated_at=now()
+    `UPDATE org_session_state SET end_note = jsonb_strip_nulls(jsonb_build_object(
+        'v', 1, 'reportId',end_note->'reportId','reportShared',end_note->'reportShared')), updated_at=now()
       WHERE id=$1 AND end_note->>'why' = $2 AND end_note->>'at' = $3`,
     [id, why, String(Math.floor(atSec))],
   );
   return (r.rowCount ?? 0) > 0;
+}
+
+// 되돌리기 전용으로 내부 보고 번호도 함께 보관한다. 화면과 외부에 주는 endNoteOf 값은 바꾸지 않는다.
+type SavedEnd = SessionEndNote | { reportId: string; reportShared?: boolean };
+export async function sessionEndForRestore(id: string): Promise<SavedEnd | null | undefined> {
+  if (onNode()) return undefined;
+  const row = (await itemsPool.query("SELECT end_note FROM org_session_state WHERE id=$1", [id])).rows[0];
+  if (!row) return undefined;
+  const note = endNoteOf(row.end_note), reportId = row.end_note?.reportId;
+  if (typeof reportId !== "string" || !/^[0-9a-f]{32}$/.test(reportId)) return note;
+  return { ...note, reportId, ...(row.end_note.reportShared === true ? { reportShared: true } : {}) };
 }
 
 /**
@@ -509,7 +528,7 @@ export async function revertSessionEnded(id: string, why: string, atSec: number)
  *  사유를 지우고 시작하는데, 컨테이너 확보가 실패하면 새 판은 없다 — 지운 채 두면 «사람이 끝낸 세션» 이 사유 없는 행이 되어 오류로 뒤집힌다.
  *  새 판이 그 사이 무언가를 적었으면(why 있음) 건드리지 않는다.
  */
-export async function restoreSessionEndNote(id: string, prev: SessionEndNote | null): Promise<boolean> {
+export async function restoreSessionEndNote(id: string, prev: SavedEnd | null): Promise<boolean> {
   if (onNode()) return false;
   const r = await itemsPool.query(
     `UPDATE org_session_state SET end_note=$2::jsonb, updated_at=now() WHERE id=$1 AND (end_note IS NULL OR end_note->>'why' IS NULL)`,
@@ -834,7 +853,10 @@ export async function upsertSessionState(s: SessionStateInput): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다. 노드 세션의 행은 게이트웨이가 릴레이 직후 쓴다(헤더).
   await itemsPool.query(
     `INSERT INTO org_session_state(id, owner, label, harness, dir, root_key, subpath, flags, auto_approve, invites, project_id, project_src, read_only, incognito, write_vis, restrict_read, created, last_busy, node_id, app_id, label_source, kind, end_note, creation_origin, last_seen, updated_at)
-     VALUES($1,$2,$3,COALESCE($4,'claude'),$5,$6,$7,COALESCE($8,'{}')::jsonb,COALESCE($9,false),COALESCE($10,'[]')::jsonb,$11,$12,COALESCE($13,false),COALESCE($14,false),$15,COALESCE($16,false),$17,$18,$19,$20,$21,COALESCE($22,'human'),CASE WHEN $23::boolean THEN '${END_NOTE_LIFE_MARK}'::jsonb ELSE NULL END,$24::jsonb,now(),now())
+     VALUES($1,$2,$3,COALESCE($4,'claude'),$5,$6,$7,COALESCE($8,'{}')::jsonb,COALESCE($9,false),COALESCE($10,'[]')::jsonb,$11,$12,COALESCE($13,false),COALESCE($14,false),$15,COALESCE($16,false),$17,$18,$19,$20,$21,COALESCE($22,'human'),
+       -- 자체 호스팅처럼 정상 종료 훅만 있는 실행은 내부 번호만 저장한다. v가 없으면 고장 판정 대상이 아니다.
+       COALESCE((CASE WHEN $23::boolean THEN '${END_NOTE_LIFE_MARK}'::jsonb ELSE NULL END) || $25::jsonb,
+                NULLIF($25::jsonb,'{}'::jsonb)), $24::jsonb,now(),now())
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        owner=EXCLUDED.owner, label=EXCLUDED.label, harness=EXCLUDED.harness, dir=EXCLUDED.dir,
        root_key=EXCLUDED.root_key, subpath=EXCLUDED.subpath, flags=EXCLUDED.flags, auto_approve=EXCLUDED.auto_approve,
@@ -876,7 +898,8 @@ export async function upsertSessionState(s: SessionStateInput): Promise<void> {
      s.auto_approve, JSON.stringify(s.invites || []), s.project_id, s.project_src, s.read_only, s.incognito,
      s.write_vis ?? null, s.restrict_read ?? false,
      s.created, s.last_busy, s.node_id ?? null, s.app_id ?? null, s.label_source ?? null, s.kind ?? null, !!s.end_mark,
-     s.creation_origin ? JSON.stringify(s.creation_origin) : null],
+     s.creation_origin ? JSON.stringify(s.creation_origin) : null,
+     JSON.stringify(s.end_report_id ? { reportId: s.end_report_id, ...(s.end_report_shared ? { reportShared: true } : {}) } : {})],
   );
   invalidateDisplayRead();
   if (s.project_id && (s.invites?.length ?? 0) > 0) await syncPrivateInviteMembers(s.id);   // #5522 · #5598

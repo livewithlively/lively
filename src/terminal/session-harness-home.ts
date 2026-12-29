@@ -43,12 +43,17 @@ type Home = NonNullable<ReturnType<typeof sessionHarnessHome>>;
 export type SessionHome = Home | null;
 export const sessionHomeEnv = (view: Home) => [view.key + "=" + view.dir, "LIVELY_SESSION_HISTORY_ROOT=" + view.history, "LIVELY_NO_AUTO_UPDATE=1"];
 
-/** 사용자 전환 이후의 하네스에만 대화 설정과 공개 시도 번호를 준다. 자격과 범위는 파일에만 둔다. */
-export function sessionHomeLaunch(view: SessionHome, launch: string[], attempt = ""): string[] {
-  if (!view && (!attempt || !launch.length)) return launch; // 빈 명령은 box-spawn이 여는 로그인 셸이다.
-  if (!launch.length || attempt && !/^[A-Za-z0-9_.:-]{1,128}$/.test(attempt))
+/** 노드에서는 판을 띄우기 전에 중앙에서 발급한 전용 훅으로 공개 번호를 정한다.
+ *  인증용 해시와 다른 값이다. 자격 전체를 확인하기 전에는 신원을 판정하는 데 쓸 수 없다. */
+export const hookReportId = (hook?: string | null): string => hook ? digest("session-end", hook).slice(0, 32) : "";
+
+/** 사용자 전환 이후의 하네스에만 대화 설정과 공개 번호를 준다. 자격과 범위는 파일에만 둔다. */
+export function sessionHomeLaunch(view: SessionHome, launch: string[], attempt = "", reportId = ""): string[] {
+  if (!view && ((!attempt && !reportId) || !launch.length)) return launch; // 빈 명령은 box-spawn이 여는 로그인 셸이다.
+  if (!launch.length || attempt && !/^[A-Za-z0-9_.:-]{1,128}$/.test(attempt) || reportId && !/^[0-9a-f]{32}$/.test(reportId))
     throw new Error("대화 실행 명령과 시도 번호를 확인해 주세요.");
   return ["env", ...(view ? [...sessionHomeEnv(view), "LIVELY_SESSION_ASSET_FILE=1"] : []),
+    ...(reportId ? ["LIVELY_SESSION_REPORT_ID=" + reportId] : []),
     ...(attempt ? ["LIVELY_SESSION_ATTEMPT=" + attempt] : []), ...launch];
 }
 

@@ -258,13 +258,18 @@ assert.deepEqual(undeclared.map(([n]) => n), [],
 assert.equal(envKeepPolicy("LIVELY_ASSET_SCOPE"), "never", "격리 세션의 자산 범위는 환경 변수로 보존하지 않는다");
 assert.equal(envKeepPolicy("LIVELY_SESSION_ASSET_FILE"), "never", "격리 전에는 자격 파일 표시도 받지 않는다");
 assert.equal(envKeepPolicy("LIVELY_SESSION_ATTEMPT"), "never", "격리 전의 시도 번호가 복원된 대화에 남지 않는다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_REPORT_ID"), "never", "격리 전에 물려받은 종료 보고 번호를 쓰지 않는다");
 assert.equal(envKeepPolicy("LIVELY_NO_AUTO_UPDATE"), "never", "격리 경계를 통과한 실행기 안에서만 임시 설정의 자동 갱신을 막는다");
 assert.equal(envKeepPolicy("LIVELY_SESSION_HISTORY_ROOT"), "never", "기록 원본 위치는 사용자 전환 전에 물려받지 않는다");
 const sessionSource = src(SESSIONS_TS);
+assert.match(sessionSource, /let endReportShared = !!osUser && !assetScope;[\s\S]*?end_report_shared: endReportShared,[\s\S]*?endReportShared = !hookToken;/,
+  "전용 자격을 실제로 발급하지 않은 실행에서만 멤버 공용 로그인을 쓴다");
 assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
 assert.doesNotMatch(sessionSource, /-e", "LIVELY_SESSION_ASSET_FILE=/);
-assert.match(sessionSource, /sessionHomeLaunch\(view, boxed, reportAttempt\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
+assert.match(sessionSource, /sessionHomeLaunch\(view, boxed, reportAttempt, isolatedReportId\)[\s\S]*?sessionPaneArgv\(target, isolatedLaunch\)[\s\S]*?wrapAsMember\(osUser, isolatedLaunch,/,
   "격리된 멤버와 세션 컨테이너는 모두 전환이 끝난 뒤 같은 설정 폴더를 쓴다");
+assert.match(sessionSource, /end_report_id: endReportId \|\| undefined,[\s\S]*?let isolatedReportId = endReportId;[\s\S]*?isolatedReportId \|\|= hookReportId\(hook\);[\s\S]*?"LIVELY_SESSION_REPORT_ID=" \+ \(endReportId \|\| hookReportId\(hookToken\)\)/,
+  "중앙 세션의 판 표식 또는 노드의 전용 훅 자격에 묶인 공개 번호를 그 실행에만 넘긴다");
 assert.match(sessionSource, /"CODEX_HOME=" \+ view\.dir[\s\S]*?"CLAUDE_CONFIG_DIR=" \+ view\.dir[\s\S]*?"LIVELY_SESSION_HISTORY_ROOT=" \+ view\.history[\s\S]*?"LIVELY_NO_AUTO_UPDATE=1"/,
   "네이티브 대화에서는 해당 하네스의 임시 설정을 직접 쓴다");
 assert.match(sessionSource, /ensureCodexHooksTrusted\(\{[^}]+\}\)[\s\S]*?openSessionHome\(id, view,[\s\S]*?async created =>[\s\S]*?checkKit\(launchAt, true\)[\s\S]*?return tmux\(bindSessionHomeExit\(args, launch, id, view, created\)\)/,
