@@ -140,7 +140,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.left = () => { c.to = null; if (c.told) return; if (c.stays) m.log.push(["떠남"]); else off(); };
     c.stdin.on("end", c.left);
     const step = c.step = (q) => {
-      if (q.host === "reclaim") { m.log.push(["반환", q.mb]); return; }
+      if (q.host === "reclaim") { m.log.push(["반환", q.mb, q.expiresAt]); return; }
       if (q.host === "stop") { if (m.deferStop) m.finishStop = off; else off(); return; }
       if (q.host === "hello") return say({ host: { event: "hello", v: 1, pid: 2 ** 30, spec: c.spec, reclaim: m.reclaim } });   // 있을 수 없는 번호다. 시험이 남의 프로세스를 끄지 않는다
       if (q.kernel) { c.spec = q; c.stays = q.linger > 0 && m.stays !== false; c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb, stays: c.stays, reclaim: m.reclaim } }); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
@@ -877,7 +877,7 @@ test("실행 중 반환 — 지원하는 실행기에만 줄어든 양을 요청
     };
     assert.deepEqual(await sample(4200), []);
     assert.deepEqual(await sample(3200), []);
-    assert.deepEqual(await sample(4000), supported ? [["반환", 768]] : []);
+    assert.deepEqual(await sample(4000), supported ? [["반환", 768, x.now() + 3000]] : []);
     assert.deepEqual(await sample(4000), []);
     assert.deepEqual(await sample(3300), []);
     assert.deepEqual(await sample(6000, 12_000), []);
@@ -896,7 +896,7 @@ test("실행 중 반환 — 앱이 다시 붙은 뒤 새로 잰 값만 사용한
     m.status = { at: y.now(), memMb: { total: 8032, available } };
     await y.g.tick();
   }
-  assert.deepEqual(m.take().filter(([op]) => op === "반환"), [["반환", 640]]);
+  assert.deepEqual(m.take().filter(([op]) => op === "반환"), [["반환", 640, y.now() + 3000]]);
   assert.deepEqual([m.boots, m.vms.length, y.g.state().sessions], [0, 1, 2]);
   await y.g.quit();
 });
