@@ -140,7 +140,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.left = () => { c.to = null; if (c.told) return; if (c.stays) m.log.push(["떠남"]); else off(); };
     c.stdin.on("end", c.left);
     const step = c.step = (q) => {
-      if (q.host === "stop") return off();
+      if (q.host === "stop") { if (m.deferStop) m.finishStop = off; else off(); return; }
       if (q.host === "hello") return say({ host: { event: "hello", v: 1, pid: 2 ** 30, spec: c.spec } });   // 있을 수 없는 번호다. 시험이 남의 프로세스를 끄지 않는다
       if (q.kernel) { c.spec = q; c.stays = q.linger > 0 && m.stays !== false; c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb, stays: c.stays } }); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.onShare?.(c); m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
@@ -164,12 +164,116 @@ const until = async (f, what = String(f), ms = 30_000) => { for (const end = Dat
 const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", sandbox: o.sandbox, release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, ...(o.diskFree ? { diskFree: o.diskFree } : {}), idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onChange: o.onChange, onFirstReady: o.onFirstReady, onRestart: o.onRestart, edition: o.edition, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", hostMemory: o.hostMemory ?? (() => null), sandbox: o.sandbox, release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, ...(o.diskFree ? { diskFree: o.diskFree } : {}), idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onChange: o.onChange, onFirstReady: o.onFirstReady, onRestart: o.onRestart, edition: o.edition, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { if (o.slowReport && path.endsWith("/guest") && body?.state === "off") await new Promise((r) => setTimeout(r, o.slowReport)); calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw e instanceof Error ? e : Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
 const KIM = { gateway: "https://acme.test", member: "kim" }, LEE = { gateway: "https://acme.test", member: "lee" };
 async function ready(m, o) { const x = guestOn(m, o); await x.g.setAccount(KIM); assert.equal(await x.g.enable(o?.harnesses ?? []), true, (m.said ?? []).join("\n")); m.take(); return x; }
+
+// #7024. 같은 실행기를 켰다 끄면서 실제로 보낸 크기와 살아 있는 가상 머신 수를 본다.
+test("메모리 부족 — 오래 걸린 준비가 끝난 뒤부터 첫 작업을 기다린다", async () => {
+  const m = machine(), x = guestOn(m, { hostMemory: () => ({ pressure: true }) });
+  m.onShare = () => { m.onShare = null; x.pass(70_000); };
+  await x.g.setAccount(KIM); await x.g.enable();
+  assert.equal(m.onShare, null);
+  await x.g.tick();
+  assert.equal(m.vms.length, 1);
+  await x.g.quit();
+});
+test("메모리 부족 — 자동 축소와 다음 실행에 적용할 변경을 구별하고 업데이트 때도 이어받는다", async () => {
+  const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+  assert.equal(x.g.state().memory.reduced, true);
+  m.sandboxes = 1; await x.g.tick();
+  assert.equal(x.g.leave(), true); await until(() => m.ops().includes("떠남"));
+  const y = guestOn(m, { dir: x.dir });
+  assert.equal(await y.g.adopt(), true);
+  assert.equal(y.g.state().memory.reduced, true);
+  await y.g.setMemory(6);
+  assert.equal(y.g.state().memory.reduced, false);
+  await y.g.quit();
+});
+test("메모리 부족 — 이번에만 작게 켜고, 마지막 작업이 끝나면 회수한다", async () => {
+  const m = machine(); let pressure = true;
+  const x = await ready(m, { hostMemory: () => ({ pressure }) });
+  assert.deepEqual([m.specs[0].memoryMb, x.g.state().size.memoryMb, x.g.state().memory.gb], [4096, 4096, 8]);
+  m.sandboxes = 1; x.pass(610_000); await x.g.tick();
+  assert.equal(m.vms.length, 1);
+  m.sandboxes = 0; await x.g.tick();
+  assert.deepEqual([m.vms.length, x.g.state().state], [0, "idle"]);
+  pressure = false; await x.g.wake();
+  assert.equal(m.specs[1].memoryMb, 8192);
+  await x.g.quit();
+});
+test("메모리 부족 — 윈도우의 여유와 최소 크기, 명시한 크기, 측정 실패", async () => {
+  for (const [hostMemory, mb] of [
+    [() => ({ pressure: false, availableMb: 6144 }), 4096],
+    [() => ({ pressure: true, availableMb: 0 }), 3072],
+    [() => null, 8192],
+    [async () => { throw Error("확인 실패"); }, 8192],
+  ]) {
+    const m = machine(), x = await ready(m, { hostMemory });
+    assert.equal(m.specs[0].memoryMb, mb);
+    await x.g.setMemory(6); await x.g.wake();
+    assert.equal(m.specs.at(-1).memoryMb, 6144);
+    await x.g.quit();
+  }
+});
+test("메모리 부족 — 깨운 뒤 첫 작업을 열 시간은 기다리고 종료 중에 부르면 다시 켠다", async () => {
+  const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+  x.pass(59_999); await x.g.tick(); assert.equal(m.vms.length, 1);
+  await x.g.wake(); x.pass(59_999); await x.g.tick(); assert.equal(m.vms.length, 1);
+  x.pass(1); m.deferStop = true;
+  const stopping = x.g.tick(); await until(() => !!m.finishStop, "종료 요청", 1500);
+  const next = x.g.wake();
+  await settle(); assert.equal(m.boots, 1);
+  m.deferStop = false; m.finishStop(); await stopping;
+  assert.equal(await next, true);
+  assert.deepEqual([m.boots, m.vms.length, x.g.state().state], [2, 1, "ready"]);
+  await x.g.quit();
+});
+test("메모리 부족 — 종료를 기다리던 깨움은 절전과 계정 전환을 넘지 않는다", async () => {
+  for (const change of ["절전", "계정 전환"]) {
+    const m = machine(), x = await ready(m, { hostMemory: () => ({ pressure: true }) });
+    if (change === "계정 전환") {
+      await x.g.setAccount(LEE); assert.equal(await x.g.enable([]), true);
+      await x.g.setAccount(KIM); assert.equal(await x.g.wake(), true);
+    }
+    const boots = m.boots;
+    x.pass(60_000); m.deferStop = true;
+    const stopping = x.g.tick(); await until(() => !!m.finishStop, "종료 요청", 1500);
+    const next = x.g.wake();
+    if (change === "절전") await x.g.suspend();
+    else await x.g.setAccount(LEE);
+    m.deferStop = false; m.finishStop();
+    await stopping;
+    assert.equal(await next, false, change);
+    assert.equal(m.boots, boots);
+    if (change === "절전") assert.equal(x.reports.at(-1), "off/sleeping");
+    await x.g.quit();
+  }
+});
+
+test("메모리 부족 — 회수 직전 작업·설치·깨움·잠자기·미확인 상태를 보호한다", async () => {
+  for (const change of ["작업", "설치", "깨움", "절전", "수 미상", "조회 실패"]) {
+    const m = machine(); let during;
+    const x = await ready(m, { hostMemory: async () => { await during?.(); return { pressure: true }; } });
+    x.pass(61_000); let checked = false;
+    during = async () => {
+      checked = true;
+      if (change === "작업") m.sandboxes = 1;
+      if (change === "설치") { m.toolHangs = true; void x.g.installHarness("claude").catch(() => {}); }
+      if (change === "깨움") await x.g.wake();
+      if (change === "절전") await x.g.suspend();
+      if (change === "수 미상") m.status = { sandboxes: undefined };
+      if (change === "조회 실패") m.guestFails.add("status");
+    };
+    await x.g.tick();
+    assert.ok(checked, change);
+    assert.equal(m.vms.length, 1, change);
+    await x.g.quit();
+  }
+});
 
 test("디스크가 모자라면 준비하지 않는다 · 이미 받아 두었으면 쓴다 · 재지 못하면 막지 않는다", async () => {
   const says = async (mb, dir) => { const { g } = guestOn(machine(), { dir, diskFree: async () => mb }); await g.setAccount(KIM); return [g.state().state, g.state().reason]; };
@@ -602,7 +706,7 @@ test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이�
 });
 function app(m, o = {}) {
   const dir = o.dir ?? tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
-  const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, ...HERE, hostname: () => "내 맥", hostNode: () => null, viewing: () => s.viewing ?? null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
+  const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, hostMemory: () => null, ...HERE, hostname: () => "내 맥", hostNode: () => null, viewing: () => s.viewing ?? null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
     confirm: async (c) => { asked.push(c.message); if (s.reads) await new Promise((r) => setTimeout(r, s.reads)); return s.yes; }, ask: async (c) => { asked.push(c.message); return s.answer; }, pickFolder: async () => s.folder, autolaunch: () => s.auto, setAutolaunch: async (on) => { s.auto = on; }, changed: () => {}, prepared: o.prepared, log: () => {}, run: m.run,
     request: async (u, q) => { const p = new URL(u).pathname; if (!p.startsWith("/api")) { const r = await files(u, q); if (o.slowly) await Promise.race([o.slowly, new Promise((ok) => q?.signal?.addEventListener("abort", ok))]); q?.signal?.throwIfAborted(); return r; } if (s.down) throw new TypeError("fetch failed"); sent.push([q.method ?? "GET", p]); if (p.endsWith("whoami")) await s.slow; return Response.json(p.endsWith("whoami") ? { member_id: s.member } : p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } } : {}); } });
   return { a, s, asked, files, sent };
