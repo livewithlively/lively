@@ -17,7 +17,7 @@ import { DEFAULT_BRIDGE_EVENTS } from "../../org/bridge/slack/plan.js";
 import { getBridge, upsertBridge } from "../../org/bridge/store.js";
 import { DEFAULT_SETTINGS } from "../decide.js";
 import { openInstallation } from "../installation.js";
-import { installerText, notReadyWhy } from "../link.js";
+import { installerLinkText, notReadyWhy } from "../link.js";
 import { runtimePort } from "../runtime.js";
 import { HELLO, HELLO_NOT_READY } from "../texts.js";
 import { clearSlackInstallations } from "./installation.js";
@@ -124,10 +124,13 @@ export async function greetSlackInstaller(bridgeId: string): Promise<boolean> {
 async function greet(bridgeId: string, installer: string, first: boolean): Promise<boolean> {
   const inst = await openInstallation(bridgeId), rt = runtimePort();
   if (!inst || !rt) return false;
-  const unlinked = await installerText(inst, installer);
+  const actor = await inst.actor(installer);
+  const unlinked = actor.kind === "person" && !actor.memberId && actor.standing === "colleague" ? await installerLinkText(inst, actor) : null;
   if (unlinked) { await inst.adapter.direct(installer, { text: unlinked }); return true; }
   if (!first) return false;
-  const why = await notReadyWhy(rt);
-  await inst.adapter.direct(installer, { text: why === null ? HELLO : HELLO_NOT_READY(why) });
+  const why = await notReadyWhy(rt, actor);
+  // 이메일만 일치하면 개인 계정을 쓸 수 없다. 공유 계정도 없다면 본인 확인부터 안내한다.
+  const confirm = why && actor.assurance === "matched" ? await installerLinkText(inst, actor) : null;
+  await inst.adapter.direct(installer, { text: confirm ?? (why === null ? HELLO : HELLO_NOT_READY(why)) });
   return true;
 }
