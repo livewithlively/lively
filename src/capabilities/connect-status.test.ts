@@ -65,16 +65,8 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(r.apps.length, CONNECT_APPS.length, "앱 하나의 실패가 목록을 줄이면 안 된다");
   assert.equal(r.variant, "selfhost", "테넌트 헤더 비밀이 없는 테스트 환경 = selfhost");
   assert.equal(r.can_collect, true, "memory scope = 워크스페이스 관리(수집 켜기) 가능");
-  //  AI 계정 연결만 있는 앱(원드라이브 · 드롭박스 #6546) — 라이블리 앱 자격 · 수집기를 조회하지 않으니 DB 가 없어도 실패하지 않는다.
-  const AI_ONLY = ["onedrive", "dropbox"];
-  assert.deepEqual(r.apps.filter((a) => AI_ONLY.includes(a.app)).map((a) => a.app), AI_ONLY, "N12 AI 계정 연결만 있는 앱이 목록에 있다");
   for (const a of r.apps) {
     assert.equal(a.skill, `liv-connect-${a.app}`);
-    if (AI_ONLY.includes(a.app)) {
-      assert.equal(a.can_register, false);
-      assert.equal(a.error, undefined);
-      continue;
-    }
     assert.ok(a.error && a.error.length > 0, `DB 없는 환경에서 '${a.app}' 는 error 가 있어야 한다(배선이 진짜 조회를 탔는지)`);
     assert.equal(a.next, null, `조회 실패한 '${a.app}' 는 다음 걸음을 지어내지 않는다`);
   }
@@ -84,21 +76,17 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(byApp.get("github")!.can_register, true);
   //  (#4970 길) 조회가 실패한 앱은 길을 지어내지 않는다.
   for (const a of r.apps as unknown as Array<{ app: string; routes: unknown; recommended: unknown }>) {
-    if (AI_ONLY.includes(a.app)) {
-      assert.ok(Array.isArray(a.routes) && a.routes.every((r) => r.kind === "ai" && r.state === "off"));
-      continue;
-    }
     assert.equal(a.routes, null, `조회 실패한 '${a.app}' 의 길은 null`);
     assert.equal(a.recommended, null, a.app);
   }
   await assert.rejects(cap!.handler({}, undefined as never), (e: unknown) => (e as { status?: number }).status === 401, "신원 없는 호출은 401");
-  ok("N12 자체 앱 조회 실패와 AI 전용 앱 구분 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
+  ok("N12 앱 조회 실패 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
 }
 
 // ── (#4970 길) 앱마다 길 구성 — 사양 표 1 ──
 {
   const want: Record<string, string[]> = {
-    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["ai"], dropbox: ["ai"],
+    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["app", "ai"], dropbox: ["app", "ai"],
     github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
   //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
@@ -371,9 +359,19 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     const db = CONNECT_APPS.find((a) => a.app === "dropbox");
     assert.ok(db, "DB1 서버 연결 표에 드롭박스가 없다");
     assert.deepEqual({ label: db!.label, needsApp: db!.needsApp, registerBy: db!.registerBy, routes: db!.routes },
-      { label: "드롭박스", needsApp: false, registerBy: "admin", routes: { aiApp: "dropbox", chatgptApp: "dropbox", connectionOnly: true } }, "DB1 표의 줄");
+      { label: "드롭박스", needsApp: false, registerBy: "admin", routes: { app: true, appWhenReady: true, aiApp: "dropbox", chatgptApp: "dropbox", connectionOnly: true } }, "DB1 표의 줄");
     assert.equal(CONNECT_APPS.findIndex((a) => a.app === "dropbox"), CONNECT_APPS.findIndex((a) => a.app === "onedrive") + 1, "DB1 원드라이브 바로 뒤");
-    assert.deepEqual(await db!.probe({ userId: "__dropbox__" } as never), { app_ready: false, me_connected: false, collecting: false }, "DB2 라이블리 앱 자격 · 수집기를 보지 않는다");
+    //  DB2 (#6921) — 라이블리 앱 길: 라이블리가 앱을 쥐는데 준비 전이면 길을 싣지 않는다(AI 계정 길만 있던 때와 같다). 준비되면 맨 앞에 선다. 셀프호스트는 준비 전에도 «앱 등록» 이 보인다.
+    for (const app of ["onedrive", "dropbox"]) {
+      const spec = CONNECT_APPS.find((a) => a.app === app)!;
+      const first = (ready: boolean, heldBy: "lively" | "workspace", canRegister = false) =>
+        decideRoutes(routeFactsOf(spec, { app_ready: ready, me_connected: false, collecting: false }, { ...base, heldBy, canRegister })).routes.map((r) => `${r.kind}:${r.state}`)[0];
+      assert.equal(first(false, "lively"), "ai:connect", `★ DB2 ${app} 준비 전 매니지드`);
+      assert.equal(first(true, "lively"), "app:connect", `★ DB2 ${app} 준비된 매니지드`);
+      assert.equal(first(false, "workspace", true), "app:register", `★ DB2 ${app} 셀프호스트`);
+      const on = decideRoutes(routeFactsOf(spec, { app_ready: true, me_connected: true, collecting: true }, base)).routes[0]!;
+      assert.equal(`${on.kind}:${on.state}:${on.connection_only ?? false}`, "app:collecting:false", `★ DB2 ${app} 모으는 중`);
+    }
     //  DB3 — aiStatusOf 는 커넥터 이름 표(connectorOfApp)에 없는 앱 키를 그 키 그대로 찾는다: «dropbox» 와 Claude 의 «Dropbox» 가 대소문자 무시로 맞는다.
     assert.equal(aiStatusOf(aiStatusByName([{ app: "Dropbox", status: "connected" }]), "dropbox"), "connected", "★ DB3 Claude 기록의 Dropbox 를 찾지 못한다");
     assert.equal(aiStatusOf(aiStatusByName([{ app: " DROPBOX ", status: "needs-auth" }]), "dropbox"), "needs-auth", "DB3 대소문자 · 공백을 접는다");
@@ -394,8 +392,9 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     for (const st of ["connected", "needs-auth", "failed"] as const) for (const login of [null, false, true]) {
       const d = decideRoutes(routeFactsOf(db!, { app_ready: true, me_connected: true, collecting: true },
         { ...base, aiLogin: login, aiMine: aiStatusByName([{ app: "Dropbox", status: st }]), chatgpt: on([{ app: "Dropbox", status: st }], login) }));
-      assert.ok(d.routes.length === 2 && d.routes.every((r) => r.kind === "ai" && r.connection_only === true), `DB6 ${st}/${login} 두 길 모두 연결 전용`);
-      assert.ok(d.routes.every((r) => r.state !== "collecting"), `★ DB6 ${st}/${login} 연결 전용 앱이 «모으는 중» 이 됐다`);
+      const ai = d.routes.filter((r) => r.kind === "ai");
+      assert.ok(ai.length === 2 && ai.every((r) => r.connection_only === true), `DB6 ${st}/${login} AI 길 둘 모두 연결 전용`);
+      assert.ok(ai.every((r) => r.state !== "collecting"), `★ DB6 ${st}/${login} 연결 전용 앱이 «모으는 중» 이 됐다`);
     }
     //  DB7 — 원드라이브의 연결 증명(Microsoft 365 · SharePoint)을 빌려 쓰지 않는다.
     const msOnly = decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([{ app: "Microsoft 365", status: "connected" }]),

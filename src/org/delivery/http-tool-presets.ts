@@ -1000,7 +1000,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "내 원드라이브에서 파일 이름과 내용으로 찾는다 — 최대 25건(이름 · id · 크기 · 수정 시각 · 폴더). 파일의 글은 결과의 id 를 connected_file_read {app:\"onedrive\"} 에 넘겨 읽는다.",
         url: `${GRAPH}/me/drive/root/search(q='{q}')?$top=25&$select=${ONEDRIVE_SELECT}`,
         input_schema: obj({ q: S("검색어") }, ["q"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
       {
         name: "onedrive_folder_list",
@@ -1008,7 +1008,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "폴더 하나에 든 파일과 폴더 — 최대 200건. id 는 폴더의 id, 맨 위 폴더는 root. 더 아래는 나온 폴더의 id 로 다시 부른다.",
         url: `${GRAPH}/me/drive/items/{id}/children?$top=200&$select=${ONEDRIVE_SELECT}`,
         input_schema: obj({ id: S("폴더 id. 맨 위 폴더는 root") }, ["id"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
       {
         name: "onedrive_file_meta",
@@ -1016,7 +1016,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "파일이나 폴더 하나의 정보(이름 · 크기 · 만든 사람 · 수정 시각 · 주소 · 폴더 경로).",
         url: `${GRAPH}/me/drive/items/{id}?$select=${ONEDRIVE_SELECT},createdBy,lastModifiedBy`,
         input_schema: obj({ id: S("파일 id") }, ["id"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
     ],
   },
@@ -1030,7 +1030,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "내 드롭박스에서 파일 이름과 내용으로 찾는다 — 최대 100건(이름 · id · 경로 · 수정 시각). 파일의 글은 결과의 id 를 connected_file_read {app:\"dropbox\"} 에 넘겨 읽는다.",
         url: "https://api.dropboxapi.com/2/files/search_v2", method: "POST",
         input_schema: obj({ query: S("검색어") }, ["query"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
       {
         name: "dropbox_folder_list",
@@ -1038,7 +1038,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "폴더 하나에 든 파일과 폴더. path 는 경로(예: /기획/2026)나 폴더 id, 맨 위 폴더는 빈 글자. limit 은 200 이하로 준다. has_more 가 true 면 dropbox_folder_list_more 로 잇는다.",
         url: "https://api.dropboxapi.com/2/files/list_folder", method: "POST",
         input_schema: obj({ path: S("폴더 경로나 id. 맨 위 폴더는 빈 글자"), limit: I("한 번에 받을 수(1~200)") }, ["path", "limit"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
       {
         name: "dropbox_folder_list_more",
@@ -1046,7 +1046,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "dropbox_folder_list 의 다음 쪽. cursor 는 앞 응답의 값 그대로.",
         url: "https://api.dropboxapi.com/2/files/list_folder/continue", method: "POST",
         input_schema: obj({ cursor: S("앞 응답의 cursor") }, ["cursor"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
       {
         name: "dropbox_file_meta",
@@ -1054,7 +1054,7 @@ export const HTTP_TOOL_PRESETS: HttpToolPresetGroup[] = [
         description: "파일이나 폴더 하나의 정보(이름 · 경로 · 크기 · 수정 시각).",
         url: "https://api.dropboxapi.com/2/files/get_metadata", method: "POST",
         input_schema: obj({ path: S("경로나 id") }, ["path"]),
-        pii_scrub: false,
+        pii_scrub: true,
       },
     ],
   },

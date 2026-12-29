@@ -857,7 +857,7 @@ async function finishFileAppConsent(a: FileAppOAuth, p: StatePayload, code: stri
   }), actor);
 }
 /** 릴레이 완료 — 계정 서버가 교환한 토큰 응답 원문. 요청한 앱과 state 의 앱이 같아야 한다. */
-export async function completeFileAppInstall(app: FileAppId, stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
+export async function completeFileAppInstall(stateToken: string, tokenResponse: unknown, app: FileAppId, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
   const p = verifyRelayState(stateToken), a = FILE_APPS[app];
   if (fileAppByServer(p.s) !== a) throw new Error(`이 state 는 ${a.label} 연결이 아닙니다`);
   return unlessRetired({ ok: true, memberId: p.m, email: await saveFileAppInstall(a, p.m, parseFileAppTokens(a, tokenResponse), actor ?? "cp-relay") });

@@ -5,7 +5,7 @@ import { makeDropboxConnector } from "../dropbox.js";
 import { makeCalendarConnector, whenLine } from "../gcalendar.js";
 import { planCursorWrite } from "../sync-cursor.js";
 import { bodyKindOf, mimeOf } from "./file-body.js";
-import type { GoneRows } from "./remote-gone.js";
+import { removeByIds, type GoneRows } from "./remote-gone.js";
 import type { Connector, PostSyncCtx, RawItem } from "../types.js";
 
 let pass = 0;
@@ -16,7 +16,7 @@ const calls: string[] = [];
 const serve = (h: Handler): void => { calls.length = 0; globalThis.fetch = (async (u: string | URL, i: RequestInit = {}) => { calls.push(String(u)); return h(new URL(String(u)), i, calls.length); }) as typeof fetch; };
 const json = (x: unknown, status = 200, headers: Record<string, string> = {}): Response => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json", ...headers } });
 
-/** 자료함 흉내 — 커넥터가 쓰는 SQL 조각의 뜻만 옮긴다(실제 SQL 은 file-connector.itest 가 본다). */
+/** 자료함 흉내 — 커넥터가 쓰는 SQL 조각의 뜻만 옮긴다(실제 SQL 은 file-connector.pg-test.mjs 가 본다). */
 class Box implements GoneRows {
   rows = new Map<string, { id: number; it: RawItem }>(); removed: string[] = []; seq = 0;
   put(it: RawItem): void { const k = it.provenance.external_id!; this.rows.set(k, { id: this.rows.get(k)?.id ?? ++this.seq, it }); }
@@ -58,6 +58,13 @@ const setup = (make: typeof makeOneDriveConnector | typeof makeDropboxConnector,
   return new Runner(make(tok, { rows: () => box, config: async () => ({ folders }), backoffMs: 1, bodyTimeoutMs: 500 }), box);
 };
 console.warn = () => {}; console.log = ((l) => (m: string) => { if (/^ok |passed/.test(m)) l(m); })(console.log);
+
+await t("지운 목록에 있어도 이번 실행에서 «있다» 고 본 것은 지우지 않는다", async () => {
+  const removed: number[] = [];
+  const rows: GoneRows = { find: async (_w, p) => (p[0] as string[]).map((external_id, id) => ({ id, external_id })), remove: async (id) => { removed.push(id); } };
+  assert.equal(await removeByIds(rows, ["있음", "없음"], new Set(["있음"])), 1);
+  assert.equal(removed.length, 1);
+});
 
 // ── 커서 규약 ──
 await t("표식은 적재 실패가 없을 때만 나아가고, 실패하면 저장돼 있던 표식을 지킨다", () => {

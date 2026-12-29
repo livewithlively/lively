@@ -173,6 +173,12 @@ await t("C8 ★ 구글 — 드라이브를 꺼 뒀고 지메일이 새로 닿는
   assert.deepEqual(p, { input: { enabled: true, services: ["gmail"] } }, "★ 꺼 둔 드라이브를 함께 켠다");
 });
 
+await t("C9 ★ 구글 캘린더(#6921) — 개인 일정이라 메일과 같은 조건이다: 공개범위 미적용이면 저절로 켜지 않는다", () => {
+  const only = { collectors: [G("drive"), G("calendar", { scope_ok: true })] };
+  assert.deepEqual(googlePlan(only, { mailOk: false }), { skip: "mail-open" }, "★ 모두에게 보이는 워크스페이스에서 일정을 저절로 켠다");
+  assert.deepEqual(googlePlan(only, { mailOk: true }), { input: { enabled: true, services: ["calendar"] } });
+});
+
 await t("D 켜기 응답 풀이 — ok+enabled 만 started", () => {
   assert.equal(outcomeOfEnable({ ok: true, enabled: false, kept: true }), "kept");
   assert.equal(outcomeOfEnable({ ok: true, enabled: true }), "started");

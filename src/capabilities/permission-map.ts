@@ -117,7 +117,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_figma_collect_set", "org_clickup_collect", "org_clickup_collect_set", "org_github_collect", "org_github_collect_set", "org_gitlab_collect",
     "org_gitlab_collect_set", "org_linear_collect", "org_linear_collect_set", "org_linear_collect_connect", "org_collect_scope_options",
     "org_outlook_collect", "org_outlook_collect_set", "org_outlook_connect", "org_onedrive_collect", "org_onedrive_collect_set", "org_onedrive_connect",
-    "org_dropbox_collect", "org_dropbox_collect_set", "org_dropbox_connect", "connected_file_read", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
+    "org_dropbox_collect", "org_dropbox_collect_set", "org_dropbox_connect", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
     "org_google_collect_set", "org_google_collect_connect", "org_connect_register", "org_connect_registration", "org_connect_unregister",
     "org_connect_status", "org_app_set_enabled", "org_app_activity",
   ],

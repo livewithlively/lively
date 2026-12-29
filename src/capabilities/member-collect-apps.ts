@@ -164,15 +164,15 @@ const orgOutlookAdminConsent: Capability = {
   description:
     "회사 관리자에게 보낼 «조직 전체 허용» 링크. 회사 Microsoft 365 계정은 Mail.Read·Calendars.Read 를 본인이 허용할 수 없어서(Microsoft 관리형 " +
     "기본 동의 정책) 관리자가 이 링크를 한 번 열어 [수락]해야 구성원이 연결된다. 관리자는 라이블리 계정이 없어도 된다. " +
-    "개인 outlook.com 계정은 필요 없다. url=null 이면 아직 Microsoft 앱이 준비되지 않았다.",
-  scope: null, input: {},
-  expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/outlook/admin-consent"], parse: () => ({}) }] },
-  handler: async (_input, user) => {
+    "개인 outlook.com 계정은 필요 없다. app 을 onedrive 로 주면 원드라이브 파일 읽기(Files.Read)를 허용하는 링크다. url=null 이면 아직 Microsoft 앱이 준비되지 않았다.",
+  scope: null, input: { app: z.literal("onedrive").optional().describe("비우면 아웃룩, onedrive 면 원드라이브") },
+  expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/outlook/admin-consent"], parse: (req) => (req.query.app === "onedrive" ? { app: "onedrive" } : {}) }] },
+  handler: async (input, user) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
     const account = await outlookAccountOf(user.userId);
     //  이미 회사 계정으로 붙어 있으면 그 회사로 겨눈다(관리자가 다른 회사 계정으로 로그인해 엉뚱한 곳을 허용하는 일을 줄인다).
     const tenant = account?.type === "work" ? account.tenant_id : null;
-    return { url: await microsoftAdminConsentLink(tenant).catch(() => null), ready: await microsoftReady().catch(() => false), account };
+    return { url: await microsoftAdminConsentLink(tenant, (input as { app?: "onedrive" }).app).catch(() => null), ready: await microsoftReady().catch(() => false), account };
   },
 };
 
@@ -281,7 +281,7 @@ const fileAppConnectCapabilities: Capability[] = FILE_APP_LIST.flatMap((a): Capa
       if (typeof i.state !== "string" || !i.state) throw new HttpError(400, "state 는 필수입니다");
       if (!i.token || typeof i.token !== "object") throw new HttpError(400, "token 은 필수입니다");
       try {
-        const r = await completeFileAppInstall(a.app, i.state, i.token, user?.userId ?? "cp-relay");
+        const r = await completeFileAppInstall(i.state, i.token, a.app, user?.userId ?? "cp-relay");
         return { ok: true, member: r.memberId, email: r.email };
       } catch (err) { throw new HttpError(400, (err as Error).message); }
     },

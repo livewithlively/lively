@@ -9,17 +9,18 @@ import { NotConnected } from "../connectors/config.js";
 import { remoteFileBody, type FileApp } from "../connectors/resumable/file-connector.js";
 import { memberFileAppToken } from "../connectors/resumable/member-token.js";
 import { FILE_APPS, type FileAppId } from "../org/credentials/file-app-oauth.js";
+import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 
 const APPS: Readonly<Record<FileAppId, (token: () => Promise<string>) => FileApp>> = { onedrive: (t) => oneDriveApp(t), dropbox: (t) => dropboxApp(t) };
 const PAGE_CHARS = 60_000;
 const READ_TIMEOUT_MS = 60_000;
 
-/** 파일 하나 → 글 한 쪽. 앱을 넘겨받아 가짜 응답으로도 돈다. */
-export async function readRemoteFile(app: FileApp, id: string, offset = 0): Promise<Record<string, unknown>> {
+/** 파일 하나 → 글 한 쪽. 앱을 넘겨받아 가짜 응답으로도 돈다. mask 는 쪽을 나누기 **전에** 건다 — 경계에 걸친 번호가 빠져나가지 않게. */
+export async function readRemoteFile(app: FileApp, id: string, offset = 0, mask: (text: string) => string = (t) => t): Promise<Record<string, unknown>> {
   const f = await app.get(id);
   if (!f) throw new HttpError(404, `${app.label}에서 이 파일을 찾지 못했습니다. 지워졌거나 볼 권한이 없습니다.`);
-  const body = await remoteFileBody(app, f, AbortSignal.timeout(READ_TIMEOUT_MS)) ?? "";
+  const body = mask(await remoteFileBody(app, f, AbortSignal.timeout(READ_TIMEOUT_MS)) ?? "");
   const text = body.slice(offset, offset + PAGE_CHARS);
   const next = offset + text.length;
   return {
@@ -53,7 +54,7 @@ export const connectedFileCapabilities: Capability[] = [{
     const { app, id, offset } = i.data, me = user.userId;
     if (!(await memberToolsAllowed(me, app))) throw new HttpError(403, toolsOffMessage(FILE_APPS[app].label));
     try {
-      return await readRemoteFile(APPS[app](() => memberFileAppToken(app, me)), id, offset);
+      return await readRemoteFile(APPS[app](() => memberFileAppToken(app, me)), id, offset, (t) => scrubPii(t).text);   // 구글 드라이브 읽기(google_drive_file_read)와 같은 가림
     } catch (e) {
       if (e instanceof NotConnected) throw new HttpError(409, e.message);
       if (e instanceof HttpError) throw e;
