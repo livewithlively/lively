@@ -5,6 +5,7 @@
 //
 //  확인에는 코덱스를 한 번 띄운다(3~11초 실측 — terminal/codex-login-probe.ts). 그동안 요청을 붙들지 않고 «확인 중» 으로 답하고, 다시 물으면 같은 확인을 이어서 기다린다.
 //  사람이 다시 로그인하면 앞의 답을 버린다(forget) — 로그인을 마쳤는데 «끊겼습니다» 라고 하지 않는다.
+import { randomUUID } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { logger } from "../log.js";
 import { guestOf } from "../node/guest.js";
@@ -62,7 +63,30 @@ export function createLoginState(d: LoginStateDeps, t: typeof TIMES = TIMES) {
   };
 }
 
-const SEAT = "codex-login-state";
+export interface AskSeat {
+  /** 떠 있는 그 세션의 자리에서 묻는다. 거기서 물을 수 없으면 null. */
+  inSession(session: string): Promise<string | null>;
+  /** 이 이름의 자리를 새로 띄워 묻는다. */
+  atSeat(seat: string): Promise<string>;
+  drop(seat: string): Promise<void>;
+}
+/**
+ * 떠 있는 세션에서 묻고, 안 되면 자리를 하나 띄워 묻는다. 정한 시간이 지나면 null.
+ *  자리는 확인마다 따로 쓴다 — 다시 로그인하면 앞의 확인이 도는 중에 새 확인을 시작하는데, 같은 자리를 쓰면 앞의 것이 치우면서 새 확인을 죽인다.
+ *  치우는 것은 답을 받은 뒤다 — 뜨는 중에 치우면 치울 것을 찾지 못해 남는다.
+ */
+export async function askInSeat(d: AskSeat, session: string | null, limitMs: number): Promise<string | null> {
+  let over = false, timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((r) => { timer = setTimeout(() => { over = true; r(null); }, limitMs); });
+  const work = async (): Promise<string | null> => {
+    const here = session ? await d.inSession(session).catch(() => null) : null;
+    if (here !== null || over) return here;
+    const seat = `codex-login-state-${randomUUID().slice(0, 8)}`;
+    try { return await d.atSeat(seat); } finally { await d.drop(seat).catch(() => undefined); }
+  };
+  try { return await Promise.race([work(), late]); } finally { clearTimeout(timer); }
+}
+
 /** 코덱스가 답하는 상한(codex-login-probe PROBE_TIMEOUT_MS)에 자리를 띄우는 시간을 더한 값. */
 const ASK_MS = 70_000;
 async function askAtCentral(user: LivelyUser, session: string | null): Promise<AiLoginAlive> {
@@ -70,15 +94,9 @@ async function askAtCentral(user: LivelyUser, session: string | null): Promise<A
   const osUser = await loginSeatOf(user);
   if (!osUser && await memberOsState(user) !== "none") return "none";   // 중앙에 이 사람의 자리가 아직 없다
   const script = probe.codexLoginProbeScript(run.loginHomeOf(osUser));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<null>((r) => { timer = setTimeout(() => r(null), ASK_MS); });
-  try {
-    const here = session ? await Promise.race([run.runInSessionSh(session, script).catch(() => null), late]) : null;
-    return probe.readCodexLoginProbe(here ?? await Promise.race([run.spawnAtLoginSeat(user, osUser, SEAT, script), late]));
-  } finally {
-    clearTimeout(timer);
-    await run.dropLoginSession(user, SEAT).catch(() => undefined);
-  }
+  return probe.readCodexLoginProbe(await askInSeat({
+    inSession: (id) => run.runInSessionSh(id, script), atSeat: (seat) => run.spawnAtLoginSeat(user, osUser, seat, script), drop: (seat) => run.dropLoginSession(user, seat),
+  }, session, ASK_MS));
 }
 
 export const loginState = createLoginState({ ask: askAtCentral, workspace: () => currentTenant()?.id ?? "", now: Date.now });

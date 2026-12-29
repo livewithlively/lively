@@ -1068,7 +1068,8 @@ export const STOP_RULE_HARNESSES: ReadonlySet<string> = new Set(["claude", "code
 //  명령은 그다음이다 — 명령을 치는 것은 개발자가 아닌 사람에게 너무 어렵다(2026-12-28 상민님).
 //
 // ⚠ 이어 열던 대화가 있으면(opts.resume) 다시 여는 명령에 그 번호를 싣는다 (#6999). `codex` 만 치면 새 대화가 열리고, 훅이 이 세션의 대화를 그것으로
-//  바꿔 적어 하던 대화가 화면에서 사라진다(2026-12-29 상민님 — «대화가 초기화됐다»).
+//  바꿔 적어 하던 대화가 화면에서 사라진다(2026-12-29 상민님 — «대화가 초기화됐다»). 그 대화의 기록이 이 컴퓨터에 없어 죽은 것이면 같은 명령은 또 죽으므로,
+//  새 대화로 시작하는 길도 늘 함께 적는다.
 export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean; lent?: boolean; resume?: string } = {}): string {
   const line = "─".repeat(60);
   const h = HARNESSES.find((x) => x.key === harnessKey);
@@ -1084,6 +1085,7 @@ export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean;
       "",
     ]
     : [];
+  const anew = again ? [`대화를 찾지 못했다는 메시지가 나왔으면  ${bin}  만 입력하세요. 새 대화로 시작합니다.`] : [];
   const central = opts.lent && h?.lentAs
     ? [
       `이 세션은 중앙 컴퓨터에 해 둔 ${h.lentAs} 로그인을 씁니다. 여기서 로그아웃하거나 로그인하지 말고 중앙 컴퓨터에 다시 로그인하세요.`,
@@ -1107,7 +1109,7 @@ export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean;
         : ["", "명령으로 로그인하려면 아래 한 줄을 복사해 붙여넣고 Enter 를 누르세요:", "", `    ${h.loginCmd}`, "",
           "화면에 나오는 주소를 브라우저에서 열고 일회용 코드를 입력하면 로그인이 끝납니다."]),
       ...(again || central
-        ? ["", `로그인한 뒤 명령으로 ${again ? "하던 대화를 열려면" : "다시 시작하려면"} 아래를 입력하세요:`, "", `    ${again || bin}`]
+        ? ["", `로그인한 뒤 명령으로 ${again ? "하던 대화를 열려면" : "다시 시작하려면"} 아래를 입력하세요:`, "", `    ${again || bin}`, ...(anew.length && !resumed.length ? ["", ...anew] : [])]
         : [`로그인한 뒤  ${bin}  를 입력하면 이 세션에서 그대로 이어서 쓸 수 있습니다.`]),
     ]
     : [
@@ -1116,6 +1118,7 @@ export function harnessFailNotice(harnessKey: string, opts: { resumed?: boolean;
       again ? "이 세션은 살아 있습니다. 아래를 입력하면 하던 대화를 다시 엽니다:" : "이 세션은 살아 있습니다. 아래를 입력하면 다시 시작합니다:",
       "",
       `    ${again || bin}`,
+      ...(anew.length ? ["", ...anew] : []),
       ...(central ? ["", "로그인이 필요하다고 나오면:", ...central] : h?.failHint?.length ? ["", ...h.failHint] : []),
     ];
   // 세션이 살아 있다는 사실 자체가 안내의 절반이다 — 종전엔 창이 사라져 사용자가 '내가 뭘 잘못했나'로 끝났다.

@@ -5,7 +5,7 @@
 //
 //  언제 확인하나(서버 POST …/ai-login — 코덱스를 한 번 띄워 묻는다. src/ai-accounts/login-state.ts):
 //   · AI 가 꺼져 있다. 시작하지 못했다고 서버가 적어 두었거나(launch_fail), 꺼진 채로 몇 초가 지났다. 확인하는 동안에도 카드를 보인다.
-//   · AI 는 떠 있는데 터미널에 로그인 오류가 떴다(standalone/login-lost.ts). 이때는 서버가 끊겼다고 확인해 줄 때만 카드를 세운다.
+//   · AI 는 떠 있는데 터미널에 로그인 오류나 로그인 고르기가 떴다(standalone/login-lost.ts). 이때는 서버가 로그인이 없거나 끊겼다고 확인해 줄 때만 카드를 세운다.
 //  로그인 칸은 새로 만들지 않는다. 중앙 컴퓨터는 ai-login-panel, 다른 컴퓨터는 v2/device-ai-panel 의 것이다.
 import { api, el, replaceKids, toast } from './core.js';
 import { aiLoginPanel, confirmSharedLogin, type AiLoginAccount, type AiLoginPanel } from './ai-login-panel.js';
@@ -69,7 +69,7 @@ export interface LoginBar {
   bar: HTMLElement;
   /** 세션의 상태가 바뀌었다. */
   row(): void;
-  /** 터미널에 로그인 오류가 떴다(true) · 그 뒤로 다른 글이 왔다(false). */
+  /** 터미널에 로그인 오류나 로그인 고르기가 떴다(true) · 그 뒤로 다른 글이 왔다(false). */
   term(lost: boolean): void;
   destroy(): void;
 }
@@ -93,7 +93,7 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
   const body = el('div', { class: 'sc-login-body', hidden: true });
   const bar = el('div', { class: 'sc-wait sc-login', hidden: true }, dot, words, acts, body) as HTMLElement;
 
-  /** 무엇 때문에 보고 있나 — off: AI 가 꺼져 있다 · term: 터미널에 로그인 오류가 떴다. */
+  /** 무엇 때문에 보고 있나 — off: AI 가 꺼져 있다 · term: 터미널에 로그인 오류나 로그인 고르기가 떴다. */
   let why: '' | 'off' | 'term' = '';
   let phase: 'idle' | 'wait' | 'ask' | 'told' | 'login' | 'opening' | 'failed' = 'idle';
   let said: Reply | null = null, failed = '', askedAt = 0, shown = '', turn = 0, termLost = false, gone = false;
@@ -128,8 +128,8 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
     why = ''; phase = 'idle'; said = null; failed = '';
     paint();
   }
-  /** 로그인하지 않고 돌아간다. 앞의 답을 다시 보인다. */
-  function back(): void { turn++; closePanel(); phase = 'told'; paint(); row(); }
+  /** 로그인하지 않고 돌아간다. 앞의 답을 보이면서 다시 확인한다. 코덱스는 로그인을 시작할 때 앞의 로그인을 지운다. */
+  function back(): void { turn++; closePanel(); phase = 'told'; paint(); row(); if (phase === 'told') void ask(); }
 
   /** 서버의 답. 확인 중이라고 하면 이어서 묻는다. 그사이 다른 일로 넘어갔으면 null. */
   async function answer(mine: number): Promise<Reply | null> {
@@ -161,12 +161,15 @@ export function createLoginBar(d: LoginBarDeps): LoginBar {
   }
 
   function row(): void {
-    if (gone || phase === 'login' || phase === 'opening') return;
+    if (gone || phase === 'opening') return;
     const r = d.row(), off = notOurs === r.id ? '' : aiOff(r);
+    //  컴퓨터를 바꾸면 새 자리에서 새로 켜진다. 로그인하는 중이어도 걷는다. 마친 뒤에 다시 열면 옮기는 세션을 끄게 된다.
+    if (r.moving) { if (why) stop(); return; }
+    if (phase === 'login') return;
     if (!off) {
       //  AI 가 다시 켜졌다. 다시 열지 못한 까닭은 AI 가 실제로 켜질 때까지 남긴다.
       const on = r.alive && r.agentState !== 'exited';
-      if (why === 'off' && (phase !== 'failed' || on || !r.mine || r.moving)) stop();
+      if (why === 'off' && (phase !== 'failed' || on || !r.mine)) stop();
       //  새 답을 쓰고 있다. 그 턴도 끊기면 터미널이 다시 알린다.
       else if (why === 'term' && !termLost && r.agentState === 'busy') stop();
       else if (why) paint();

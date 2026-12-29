@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { LivelyUser } from "../context.js";
 import type { AiLoginAlive } from "../terminal/codex-login-probe.js";
-import { createLoginState, sessionLogin, type SessionLoginDeps } from "./login-state.js";
+import { askInSeat, createLoginState, sessionLogin, type AskSeat, type SessionLoginDeps } from "./login-state.js";
 
 const who = (userId: string): LivelyUser => ({ userId, email: "", scopes: [], projects: [] }) as unknown as LivelyUser;
 const [me, other] = [who("me"), who("other")];
@@ -96,6 +96,34 @@ test("S9 사람과 워크스페이스가 다르면 답을 섞지 않는다", asy
   assert.deepEqual(w.runs.map((r) => r.who), ["me", "other", "me"]);
   w.runs[0]!.done("dead"); w.runs[1]!.done("alive"); w.runs[2]!.done("none");
   assert.deepEqual(await Promise.all([a, b, c]), ["dead", "alive", "none"]);
+});
+function seats(o: { here?: () => Promise<string | null>; at?: (seat: string) => Promise<string> } = {}) {
+  const log: string[] = [], names: string[] = [];
+  const nameOf = (seat: string): string => { if (!names.includes(seat)) names.push(seat); return `자리${names.indexOf(seat) + 1}`; };
+  const d: AskSeat = {
+    inSession: async (id) => { log.push(`세션 ${id}`); return o.here ? o.here() : null; },
+    atSeat: async (seat) => { log.push(`${nameOf(seat)} 띄움`); const r = await (o.at ? o.at(seat) : Promise.resolve("답")); log.push(`${nameOf(seat)} 답`); return r; },
+    drop: async (seat) => { log.push(`${nameOf(seat)} 치움`); },
+  };
+  return { d, log };
+}
+test("S11 떠 있는 세션에서 물었으면 자리를 만들지 않는다. 그 세션에서 묻지 못하면 자리를 만들고 쓴 다음 치운다", async () => {
+  const a = seats({ here: async () => "여기서" }); assert.equal(await askInSeat(a.d, "s1", 1000), "여기서"); assert.deepEqual(a.log, ["세션 s1"]);
+  for (const here of [async () => null, async () => { throw new Error("꺼졌다"); }]) { const b = seats({ here }); assert.equal(await askInSeat(b.d, "s1", 1000), "답"); assert.deepEqual(b.log, ["세션 s1", "자리1 띄움", "자리1 답", "자리1 치움"]); }
+  const c = seats(); assert.equal(await askInSeat(c.d, null, 1000), "답"); assert.deepEqual(c.log, ["자리1 띄움", "자리1 답", "자리1 치움"]);
+  const e = seats({ at: async () => { throw new Error("못 띄웠다"); } }); await assert.rejects(askInSeat(e.d, null, 1000)); assert.deepEqual(e.log, ["자리1 띄움", "자리1 치움"], "묻지 못해도 치운다");
+});
+test("S12 겹친 확인은 서로의 자리를 치우지 않는다 — 다시 로그인하면 앞의 확인이 도는 중에 새 확인을 시작한다", async () => {
+  const open: Array<(v: string) => void> = [], w = seats({ at: () => new Promise((r) => { open.push(r); }) });
+  const a = askInSeat(w.d, null, 1000), b = askInSeat(w.d, null, 1000); await tick();
+  open[0]!("앞"); assert.equal(await a, "앞"); assert.deepEqual(w.log, ["자리1 띄움", "자리2 띄움", "자리1 답", "자리1 치움"]);
+  open[1]!("뒤"); assert.equal(await b, "뒤"); assert.equal(w.log.at(-1), "자리2 치움");
+});
+test("S13 정한 시간이 지나면 모른다고 하고 — 그 뒤에 자리를 새로 만들지 않는다. 뜨는 중이던 자리는 뜬 다음에 치운다", async () => {
+  let later = (_: string | null): void => undefined; const a = seats({ here: () => new Promise((r) => { later = r; }) });
+  assert.equal(await askInSeat(a.d, "s1", 10), null); later(null); await tick(); assert.deepEqual(a.log, ["세션 s1"]);
+  let up = (_: string): void => undefined; const b = seats({ at: () => new Promise((r) => { up = r; }) });
+  assert.equal(await askInSeat(b.d, null, 10), null); assert.deepEqual(b.log, ["자리1 띄움"], "뜨기 전에 치우면 치울 것을 찾지 못해 남는다"); up("늦은 답"); await tick(); await tick(); assert.deepEqual(b.log, ["자리1 띄움", "자리1 답", "자리1 치움"]);
 });
 test("S10 [배선] 세션을 시작한 본인에게만 답한다 · 세션이 도는 컴퓨터를 넘긴다", () => {
   const src = readFileSync(new URL("../../src/terminal/routes.ts", import.meta.url), "utf8");

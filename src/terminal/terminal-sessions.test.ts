@@ -600,6 +600,10 @@ const ok2 = (cond: boolean, name: string): void => { if (!cond) { console.error(
     ok2(cmdLines(harnessFailNotice("claude", { resume: id })).join() === `claude --resume ${id}`, "E22b 다른 하네스도 다시 시작하는 명령이 그 대화를 연다");
     ok2([undefined, "", "a; rm -rf ~", "$(id)", "-x"].every((bad) => harnessFailNotice("codex", { resume: bad }) === harnessFailNotice("codex")), "E22c 번호가 없거나 번호 모양이 아니면 싣지 않는다");
     ok2([{}, { stopRule: true }].every((o) => cmdLines(harnessLaunchArgv("codex", ["codex", "resume", id], "linux", { ...o, resumeArgc: 2, resume: id })[4]!).at(-1) === `codex resume ${id}`), "E22d 두 런처 모두 그 명령을 싣는다");
+    //  그 대화의 기록이 이 컴퓨터에 없어서 죽은 것이면 같은 명령은 또 죽는다. 새 대화로 시작하는 길을 늘 함께 준다.
+    const anew = (n: string, bin: string): number => n.split(`대화를 찾지 못했다는 메시지가 나왔으면  ${bin}  만 입력하세요. 새 대화로 시작합니다.`).length - 1;
+    ok2(HARNESSES.filter((h) => h.resumeArgv && h.bin).every((h) => anew(harnessFailNotice(h.key, { resume: id }), h.bin) === 1 && anew(harnessFailNotice(h.key), h.bin) === 0), "E22f 하던 대화를 여는 명령을 주는 안내는 그 대화가 없을 때 할 일도 말한다");
+    const both = harnessFailNotice("codex", { resume: id, resumed: true }); ok2(anew(both, "codex") === 0 && /No saved session found/.test(both) && cmdLines(both)[0] === "codex", "E22g 못 찾은 갈래를 이미 적은 안내에는 두 번 적지 않는다");
     ok2(/harnessLaunchArgv\(harness\.key, cmd, process\.platform, \{[^}]*resume: input\.resume, lent: !!process\.env\.LIVELY_GUEST_MEMBER/.test(readFileSync(new URL("../../src/terminal/sessions.ts", import.meta.url), "utf8")), "E22e 배선 — 세션을 만들 때 대화 번호와 격리 실행인지를 넘긴다");
   }
 

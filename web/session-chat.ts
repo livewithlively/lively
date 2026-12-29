@@ -3654,13 +3654,15 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
   /** #6999 — 로그인 카드의 다시 열기. AI 만 꺼진 세션이면 보관한 뒤 같은 대화로 띄운다(설정을 바꿔 다시 여는 것과 같은 길 #5332). */
   async function reopenSameTalk(): Promise<void> {
+    if (moving()) throw new Error('이 세션의 컴퓨터를 바꾸고 있습니다. 끝나면 같은 대화가 이어집니다.');
     if (!dead()) {
       const nd = remoteNode();
       await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?reclaim=1${nd ? '&node=' + encodeURIComponent(nd) : ''}`, { method: 'DELETE' })
         .catch((e) => { if (e?.status !== 404) throw e; });   // 이미 꺼졌다
     }
     let why = '';
-    if (!await resumeSession(null, { canRestore: true, fresh: true, onError: (m) => { why = m; } })) throw new Error(why);
+    //  fresh 는 이어 열 대화가 없을 때만 — 대화 목록 대신 새 대화로 연다. 대화가 있는데 주면 그 대화에서 바꿔 쓰던 모델이 세션을 만들 때의 것으로 돌아간다(restoreModelPlan).
+    if (!await resumeSession(null, { canRestore: true, fresh: !target.raw?.claudeSessionId, onError: (m) => { why = m; } })) throw new Error(why);
   }
 
   /** #6089 — 이어 열기에 실패한 바에 [대화 없이 새 세션 열기]를 한 번만 단다(같은 프로젝트 폴더 · 이전 대화는 이어지지 않는다). */
