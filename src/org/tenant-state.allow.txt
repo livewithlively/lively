@@ -120,6 +120,7 @@ src/domainmap/core/types.ts blocked
 src/enterprise/registry.ts _hooks
 src/enterprise/registry.ts _loaded
 src/exec-topology.ts frozen
+src/index.ts server
 src/index.ts verifier
 src/ingest/image-transform.ts tail
 src/mcp/mcp-surface.ts _candidates

@@ -5,10 +5,12 @@ import "./boot/tenancy-env.js";
 //  (#4970) 셀프호스트 — 세션·화면 안 로그인·설치 확인이 그 사용자 몫 프로그램 폴더(~/.local/bin 의 claude 등)를 찾게 PATH 를 잇는다.
 //   tmux 서버가 이 프로세스의 PATH 를 물려받으므로 무엇이든 띄우기 전이어야 한다(boot/user-bin-path.ts 머리말).
 import "./boot/user-bin-path.js";
+import { createServer } from "node:http";
 import express from "express";
 import compression from "compression";
 import { compressionFilter } from "./http/compress.js";
 import { applyServerTimeouts } from "./boot/http-server-timeouts.js";
+import { listenMany } from "./boot/listen.js";
 import { BearerVerifier } from "./auth/bearer.js";
 import { registerLlmProxyRoutes } from "./ai-runs/routes.js";
 import { bearerWithResourceMetadata } from "./auth/http-auth.js";
@@ -453,7 +455,8 @@ await import("./agent-runtime/reopen-in-place.js").then((m) => m.bindReopening()
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 
-const server = app.listen(PORT, BIND_HOST, () => {
+const server = createServer(app);
+server.once("listening", () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);
   // 부팅 하우스키핑(#1313 R17) — 종전 이 콜백의 ~120줄 .then 체인. 스텝 선언(이름·게이트·순서)·스키마 직렬
   //  체인(boot/schemas.ts)·LIVELY_NO_SCHEDULER 게이트 단일 판정은 전부 boot/housekeeping.ts 소유.
@@ -466,3 +469,4 @@ server.on("error", (err) => {
   logger.error({ err }, `listen failed on :${PORT} — 스키마 마이그레이션 미실행, 종료`);
   process.exit(1);
 });
+listenMany(server, PORT, BIND_HOST);   // 새 연결을 한 바퀴에 여럿 받는다(#6706 — boot/listen.ts 머리말)
