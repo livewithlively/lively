@@ -100,4 +100,21 @@ test("지식 쌍 중 한 쪽만 보여도 발견 목록에서 제외한 뒤 개�
   assert.equal((await rows(owner)).length, 3);
   assert.deepEqual((await rows(reader)).map(r => r.target_title), [opened]);
   assert.deepEqual((await rows(reader, 1)).map(r => r.target_title), [opened]);
+
+  // 지워진 문서는 실제 휴지통에서 볼 수 있는 공개 원본만 근거로 삼는다.
+  const gone = tag+"-deleted", blocked = tag+"-restricted", purged = tag+"-purged", absent = tag+"-absent";
+  for (const [name, visibility] of [[gone,"open"], [blocked,"members"], [purged,null], [closed,"open"]]) {
+    await query("INSERT INTO org_content_audit(entity,entity_key,op,before) VALUES ('knowledge',$1,'delete',$2::jsonb)",
+      [name,visibility ? JSON.stringify({name,visibility}) : null]);
+  }
+  for (const [a,b] of [[gone,opened],[opened,gone],[blocked,opened],[opened,blocked],[opened,purged],[absent,opened]]) {
+    await query(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary)
+      VALUES ($1,'contradiction','knowledge',$2,$3,'note',$4)`, [manager.id,a,b,"이전 기록"]);
+  }
+  const pairs=async user=>(await rows(user)).filter(x=>x.summary==="이전 기록")
+    .map(x=>[x.target_ref,x.dedup_key]).sort();
+  assert.deepEqual(await pairs(reader),[[gone,opened],[opened,gone]].sort());
+  assert.deepEqual(await pairs(owner),[[gone,opened],[opened,gone]].sort());
+  assert.equal((await rows(reader)).some(x=>x.target_ref===closed || x.dedup_key===closed),false,
+    "같은 이름의 새 비공개 원본이 있으면 옛 공개 기록이 노출 근거가 될 수 없다");
 });

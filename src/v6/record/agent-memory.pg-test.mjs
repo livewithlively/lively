@@ -39,6 +39,9 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     && (await find(worker, "아침마감")).json?.entries[0]?.name === name
     && (await list(worker)).json?.total === 1
     && (await callIt(worker, "knowledge_search", { q: "아침마감" })).json?.entries?.some(r => r.name === name));
+  const tail = await callIt(worker,"knowledge_list",{memory:true,light:true,offset:1});
+  chk("02 마지막 페이지가 비어도 볼 수 있는 기억의 전체 개수는 유지된다",
+    tail.json?.entries?.length===0 && tail.json?.total===1 && tail.json?.has_more===false,tail.json?.total);
   chk("03 담당 없는 구성원은 저장·읽기·목록에 접근할 수 없다", !(await save(member, draft)).ok
     && !(await get(member, name)) && (await list(member)).json?.total === 0);
   chk("04 리더의 평소 지식 도구는 다른 기억을 읽거나 수정하지 못한다",
@@ -77,6 +80,21 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     !!restricted && !!await get(worker, restricted) && !(await review(leader, { name: restricted })).ok);
   await give("liv");
   chk("06 두 당사자 모두 자료를 볼 때에만 검토한다", !!restricted && (await review(leader, { name: restricted })).ok);
+  {
+    const restrictedNote = await review(leader,{ name:restricted,
+      feedback:{version:1,observation:"두 자료를 확인했다",suggestion:"다시 점검해 주세요.",recheck:"다음 점검"} });
+    const feedback_id=restrictedNote.json?.review_id;
+    const answer={feedback_id,state:"accept",reason:"다음 점검에 반영합니다."};
+    chk("06 의견의 작성자와 대상 모두 자료를 볼 때는 의견을 확인한다",
+      restrictedNote.ok && (await feedback(worker)).json?.feedback?.some(r=>r.memory===restricted));
+    await sql(W1, "DELETE FROM source_member WHERE source_id=$1 AND member_id=$2", [src[1], ids.liv.member_id]);
+    const without=(await feedback(worker)).json;
+    const denied=await feedback(worker,answer);
+    const replies=await sql(W1,"SELECT id FROM agent_memory_review WHERE kind='reply' AND parent_id=$1",[feedback_id]);
+    chk("06 리더만 원자료 자격을 잃어도 기존 의견을 감추고, 답변은 기록하지 않는다",
+      without?.feedback?.length===0 && !denied.ok && !replies.length && !!await get(worker,restricted),[without?.feedback?.length,denied.ok,replies.length]);
+    await give("liv");
+  }
   await sql(W1, "DELETE FROM source_member WHERE source_id=$1 AND member_id=$2", [src[1], ids.plain.member_id]);
   chk("06 원문 자격을 잃으면 본인과 리더 모두 제목·본문·검색·수정에 접근할 수 없다", !!restricted
     && !await get(worker, restricted) && !(await review(leader, { name: restricted })).ok
@@ -128,6 +146,21 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   chk("17 검토자의 의견과 대상의 응답은 원문과 별도로 남는다", advice.ok && ack.json?.feedback[0]?.reply?.state === "hold"
     && evidence?.run_id && ack.json.feedback[0].feedback?.evidence_run_id === evidence.run_id
     && !(await feedback(leader,reply)).ok && (await get(worker,name))?.version === 1 && (await get(worker,name))?.body_md === body,ack.text.slice(0,170));
+  {
+    await sql(W1,`INSERT INTO agent_memory_review(kind,actor,requester,agent_id,target_id,run_id,purpose,memory_id,memory_version,detail)
+      SELECT kind,actor,requester,agent_id,target_id,run_id,purpose,memory_id,memory_version,detail
+      FROM agent_memory_review CROSS JOIN generate_series(1,100) n WHERE id=$1`,[fid]);
+    const firstPage=await feedback(worker);
+    const next=firstPage.json?.next_feedback_before_id;
+    const restPage=await rest(worker,"POST","/api/ui/record/memory/feedback",{feedback_before_id:next});
+    const reviewPage=await review(leader,{name,feedback_before_id:next});
+    chk("17 의견 101건을 중복 없이 끝까지 읽고 원래 의견의 답변을 확인한다",
+      firstPage.json?.feedback?.length===100 && Number.isSafeInteger(next) &&
+      restPage.status===200 && restPage.json?.feedback?.length===1 && Number(restPage.json.feedback[0].id)===fid &&
+      restPage.json.feedback[0].reply.state==="hold" && restPage.json.next_feedback_before_id===null &&
+      reviewPage.json?.feedback?.length===1 && Number(reviewPage.json.feedback[0].id)===fid,
+      [next,restPage.status,restPage.json?.feedback?.length]);
+  }
   const edit = { name,mode:"edit",edits:[{old:"날짜를",new:"시각을"}],expected_version:1 };
   chk("18 본인이 읽은 버전만 수정할 수 있다", (await save(worker,edit)).json?.knowledge?.version === 2
     && !(await save(worker,edit)).ok && (await get(worker,name))?.body_md.includes("시각을"));

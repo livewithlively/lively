@@ -36,7 +36,7 @@ import {
 } from "../scheduler/actions/_headless.js";
 import { listCategories } from "../v6/category-store.js";
 import { derivedEnforced, knowledgeForAllWhoSee } from "../v6/derived-visibility.js";
-import { knowledgeVisWhere } from "../v6/knowledge-common.js";
+import { knowledgeVisWhere, knowledgeReferenceVisWhere } from "../v6/knowledge-common.js";
 import { dismissManagerContradiction, linkManagerContradiction } from "../v6/knowledge-links.js";
 import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
 import { listUnmappedKnowledge, moveKnowledgeCategory } from "../v6/knowledge-store.js";
@@ -79,7 +79,7 @@ export const coreFeatures = {
   },
   /** 지식과 분류. */
   knowledge: {
-    knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
+    knowledgeVisWhere, knowledgeReferenceVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
     /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
     saveFromBatch, citeFromBatch,
@@ -161,10 +161,9 @@ export const coreFeatures = {
   vaultSwitch: { on: vaultAvailable, set: setVaultEnabled },
   /** 기본 앱 하나를 지금 깐다 — 스위치를 켠 자리에서. 부팅의 시딩은 꺼진 워크스페이스를 건너뛴다. */
   installBuiltin: async (id: string): Promise<"installed" | "unchanged" | "failed"> => {
-    const { seedBuiltinApps } = await import("./seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+    const { seedBuiltinApps, builtinInstallResult } = await import("./seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
     const r = await seedBuiltinApps(undefined, undefined, { only: [id] });
-    const { getApp } = await import("../org/store/apps.js");
-    return r.seeded.includes(id) || r.updated.includes(id) ? "installed" : (await getApp(id)) ? "unchanged" : "failed";
+    return builtinInstallResult(id, r);
   },
 };
 export type CoreFeatures = typeof coreFeatures;

@@ -1,20 +1,20 @@
-// 빈 시험 DB에만 실행한다. 예) ITEMS_DATABASE_URL=... node --import tsx scripts/app-ownership/verify-upgrade.mjs
+// 로컬 *_test에 연결해 별도 사본에서만 실행한다. ITEMS_DATABASE_URL=... node --import tsx scripts/app-ownership/verify-upgrade.mjs
 // 부팅과 동일한 경로로 설치하고, 옛 열과 참조를 남긴 채 중간 중단·재개·반복·이전 판 읽기를 확인한다.
 import assert from "node:assert/strict";
-import { initAllSchemas } from "../../src/boot/schemas.ts";
-import { registeredTables } from "../../src/db/app-data.ts";
-import { itemsPool } from "../../src/db/client.ts";
+import { TestDatabases } from "./test-database.mjs";
 
-const rows = async (sql, values) => (await itemsPool.query(sql, values)).rows;
-async function tables() {
-  return (await rows("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(r => r.tablename).sort();
-}
-async function agentAppReference() {
-  return rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-    WHERE conrelid='org_agent_app_grant'::regclass AND contype='f'`);
-}
-async function run() {
-  assert.ok(process.env.ITEMS_DATABASE_URL, "시험용 연결을 지정하세요.");
+async function run(itemsPool, database) {
+  const { initAllSchemas } = await import("../../src/boot/schemas.ts");
+  const { registeredTables } = await import("../../src/db/app-data.ts");
+  const rows = async (sql, values) => (await itemsPool.query(sql, values)).rows;
+  async function tables() {
+    return (await rows("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).map(r => r.tablename).sort();
+  }
+  async function agentAppReference() {
+    return rows(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid='org_agent_app_grant'::regclass AND contype='f'`);
+  }
+  assert.deepEqual(await rows("SELECT current_database() AS db"), [{ db: database }]);
   assert.deepEqual(await tables(), [], "빈 시험 데이터베이스에서만 실행할 수 있습니다.");
   const isolated = new Error("웍스별 키 생성 직후 중단");
   await assert.rejects(initAllSchemas({ quiet: true, onDataStep: s => {
@@ -65,4 +65,12 @@ async function run() {
   }
   console.log("일반 표 %d개 설치, 열 갱신, 중단 후 재개·반복, 이전 판의 참조·첨부·접근·비활성 상태 확인", expected.length);
 }
-try { await run(); } finally { await itemsPool.end(); }
+const scratch = new TestDatabases(process.env.ITEMS_DATABASE_URL);
+await scratch.connect();
+try {
+  const copy = await scratch.create();
+  // DB 모듈은 가져올 때 연결 주소를 읽으므로, 사본을 지정한 뒤에만 불러온다.
+  process.env.ITEMS_DATABASE_URL = scratch.url(copy).href;
+  const { itemsPool } = await import("../../src/db/client.ts");
+  try { await run(itemsPool, copy); } finally { await itemsPool.end(); }
+} finally { await scratch.close(); }

@@ -21,7 +21,7 @@ export const CONVERSATION_ASK_TOOL = "conversation_ask";
 /** 앱의 자격으로만 부르는 도구(capabilities/app-call) — 사람의 세션 도구 목록에는 싣지 않는다. */
 export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get", "app_signal", "app_signal_get", "app_signal_cancel"]) as readonly string[];
 /** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
-export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request"]) as readonly string[];
+export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request", "agent_memory_review", "agent_memory_feedback"]) as readonly string[];
 
 // ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
 

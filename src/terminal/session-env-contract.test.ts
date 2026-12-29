@@ -256,8 +256,12 @@ assert.deepEqual(undeclared.map(([n]) => n), [],
 
 // 격리 세션은 다른 프로세스에서 물려받은 환경값을 쓰지 않고, 이번 세션의 자격 파일 한 곳만 읽는다.
 assert.equal(envKeepPolicy("LIVELY_ASSET_SCOPE"), "never", "격리 세션의 자산 범위는 환경 변수로 보존하지 않는다");
+assert.equal(envKeepPolicy("LIVELY_SESSION_ASSET_FILE"), "keep", "격리 세션에 파일의 필요 여부만 알린다");
 const sessionSource = src(SESSIONS_TS);
 assert.equal(sessionSource.match(/"LIVELY_ASSET_SCOPE="/g)?.length, 1, "환경 변수는 비격리 분기에서만 만든다");
+assert.equal(sessionSource.match(/LIVELY_SESSION_ASSET_FILE=/g)?.length, 1);
+assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[^{}]*?args\.push\("-e", "LIVELY_SESSION_ASSET_FILE=1"\)/,
+  "전용 자격을 파일로 전달한 새 세션에서만 필수 파일 표시를 쓴다");
 assert.match(sessionSource, /if \(assetScope\) \{\s+if \(osUser\) \{[\s\S]*?sessionTokenFilePath\(id,[\s\S]*?memberWriteFile\(osUser, file, JSON\.stringify\(\{ hook, mcp, assetScope,[\s\S]*?0o600\);\s*\} else \{\s*args\.push\("-e", "LIVELY_ASSET_SCOPE="/,
   "격리 세션은 그 대화에 발급한 자격 파일에만, 비격리 세션은 그 대화의 환경에 범위를 싣는다");
 

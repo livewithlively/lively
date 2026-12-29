@@ -99,7 +99,7 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
   // 설정 묶음에 들어 있던 호출만 복원한다. 한 규칙이라도 따로 수정됐다면 판 비교에서 전체가 거절된다.
   const triggers = p.duty_triggers?.map((change:Row)=>{
     const origin=p.before.duty_triggers?.find((row:Row)=>row.key===change.key);
-    return {trigger:change.key,revision:change.revision+1,...(origin ? {patch:origin.spec} : {remove:true})};
+    return {trigger:change.key,revision:change.revision+1,...(origin ? {patch:origin.spec,installation:origin.app_install} : {remove:true})};
   });
   return was ? { ...i, triggers, patch: { title: was.title, task_md: was.task_md, cron: was.cron, enabled: was.enabled,
     timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } } : { ...i, triggers, remove: true };

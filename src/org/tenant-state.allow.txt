@@ -65,7 +65,10 @@ src/apps/builtin-decl.ts released
 src/apps/builtin-root.ts rootForTest
 src/apps/builtin-servers.ts loading
 src/apps/grant.ts toolScopeOf
+src/apps/optional-package-gate.ts optionalAppGate — 기능별 필수 앱 목록은 배포판에 고정한다. 켜짐 여부는 매 호출 시 현재 웍스에서 확인한다.
+src/apps/optional-package-gate.ts protectedHandlers — 입력 규격 검사에 쓰는 함수와 원본 함수의 대응표다.
 src/apps/principal.ts nowMs
+src/apps/property-model.ts features — 배포판의 feature-owners.json에서 읽는 기능 담당 목록이다.
 src/apps/session-app-folders.ts periodicSlots
 src/apps/session-app-folders.ts resyncSlots
 src/apps/session-apps.ts seq
@@ -295,6 +298,7 @@ src/agent-runtime/box-live.ts caps
 src/agent-runtime/box-live.ts logins
 src/agent-runtime/execution-watch.ts takeovers
 src/agent-runtime/execution-watch.ts tidied
+src/agent-runtime/session-ledger.ts pending — 웍스와 대화 번호를 함께 묶은 키로 보고 순서를 보존한다.
 src/agent-runtime/talk-log.ts points
 src/agent-runtime/turn-transfer-store.ts picks
 src/ai-accounts/guest-login.ts unreached
@@ -415,6 +419,7 @@ src/push/dispatch.ts cursors
 src/push/dispatch.ts kicks
 src/push/dispatch.ts wsLabels
 src/push/relay.ts accountsCache
+src/scheduler/engine.ts claiming — 실행 중인 일정과 같은 키로 웍스·자동화 종류·일정 번호를 구분한다.
 src/scheduler/engine.ts running
 src/scheduler/index-work.ts idleUntil
 src/sessions/connect-helper-close.ts helperGate

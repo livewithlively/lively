@@ -27,7 +27,7 @@ const bundle = buildSync({
 async function run() {
   const failures = [], sent = [], writes = [];
   const catalogs = [], searches = [];
-  let finishSearch;
+  let finishSearch, finishAgents, pendingAgents = 0;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
@@ -70,11 +70,14 @@ async function run() {
       if (mode === 'catalog-denied') return reply({}, 403);
       return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }], assets: [
         { kind: 'skill', source: 'app:reports', id: 'summarize', label: '요약', supported: true },
-        ...(mode === 'paired' ? [
+        ...(mode.startsWith('paired') ? [
           { kind: 'skill', source: 'workspace', id: 'summarize', label: '웍스 요약', supported: true, pairedHook: 'notice' },
         ] : []),
         { kind: 'hook', source: 'workspace', id: 'required', label: '검사', supported: true, required: true, version: '4:internal-hash' },
-        { kind: 'hook', source: 'workspace', id: 'notice', label: '알림', supported: true },
+        { kind: 'hook', source: 'workspace', id: 'notice', label: '알림', supported: mode !== 'paired-unsupported' },
+        ...(mode === 'paired-duplicate' ? [
+          { kind: 'hook', source: 'app:reports', id: 'notice', label: '보고서 알림', supported: true },
+        ] : []),
         { kind: 'subagent', source: 'workspace', id: 'unknown', label: '기록', supported: false, required: mode === 'unsupported' },
       ] });
     }
@@ -85,7 +88,7 @@ async function run() {
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent') return reply({
-      session: 'my-session', default: !assigned, agent: assigned ? agents[1] : agents[0], context_md: '내부 실행 안내문',
+      session: 'my-session', default: !assigned || mode === 'empty', agent: assigned ? agents[1] : agents[0], context_md: '내부 실행 안내문',
       usable: assigned !== 'stale',
     });
     if (path === '/api/ui/session-agent/attach' || path === '/api/ui/session-agent/detach') {
@@ -101,6 +104,10 @@ async function run() {
       if (mode === 'denied') return reply({ agents }, 403);
       if (mode === 'empty') return reply({ agents: [] });
       if (mode === 'retry') { mode = 'normal'; return reply({}, 503); }
+      if (mode === 'pending') {
+        pendingAgents++;
+        if (pendingAgents === 1) return new Promise(end => { finishAgents = () => end(reply({agents})); });
+      }
       return reply({ agents });
     }
     if (path === '/api/ui/terminal/config') return reply({
@@ -277,6 +284,25 @@ async function run() {
   check(paired.save('default') && changed.values.skills.join(',') === 'workspace/summarize'
     && changed.values.hooks.includes('notice'), '같은 이름의 앱과 웍스 스킬을 구분하고 함께 선택해야 할 훅을 보냄');
   paired.dispose();
+  for (mode of ['paired-duplicate', 'paired-unsupported']) {
+    const another = await editor();
+    change('이번 대화의 앱', 'pick');
+    control('앱 · 보고서').click();
+    change('이번 대화의 스킬', 'pick');
+    control('스킬 · 웍스 요약').click();
+    change('이번 대화의 훅', 'pick');
+    if (mode === 'paired-duplicate') {
+      const other = control('훅 · 보고서 알림');
+      check(!other.checked && !other.disabled && another.save('default') &&
+        changed.values.hooks.includes('workspace/notice') && !changed.values.hooks.includes('app:reports/notice'),
+        '짝을 고를 때 이름이 같은 다른 앱의 훅을 켜지 않음');
+    } else {
+      check(!another.save('default') && another.view.textContent.includes('지원하지 않습니다'),
+        '선택한 스킬의 훅을 실행할 수 없다면 저장 전에 안내');
+    }
+    another.dispose();
+  }
+  mode = 'paired';
   const limited = await editor();
   change(tool, 'pick');
   check(limited.save('default') && changed.values.tools.length === 0, '도구 전체 해제는 빈 목록');
@@ -320,7 +346,16 @@ async function run() {
   const retry = SA.createRunPicker({ chooseAgent: true });
   host.replaceChildren(retry.el);
   await until(() => !$('.v2-run-agent').hidden, '목록 다시 시도');
+  mode = 'pending';
   choose(1);
+  await until(() => finishAgents, '첫 재시도 접수');
+  const retrySelect = $('.v2-run-agent');
+  retrySelect.selectedIndex = 1;
+  retrySelect.dispatchEvent(new Event('change', { bubbles: true }));
+  await pause();
+  check(pendingAgents === 1, '담당 목록 재시도 중 두 번째 선택이 앞선 응답을 덮지 않음');
+  finishAgents();
+  mode = 'normal';
   await until(() => $('.v2-run-agent').options[1]?.value === 'reviewer', '다시 시도 후 후보를 받음');
   check(!Object.hasOwn(retry.value(), 'agentKey'), '목록을 다시 받아도 자동 지정하지 않음');
   retry.destroy();
@@ -364,6 +399,14 @@ async function run() {
   check(stale.selectedOptions[0].disabled && !panel().textContent.includes('내부 실행 안내문'), '요청할 수 없는 이전 담당은 선택지에서 구분');
   await save(stale, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '사용할 수 없게 된 이전 배정도 기본값으로 해제');
+  assigned = 'stale';
+  mode = 'empty';
+  SA.openSessionAgent('my-session');
+  await until(() => panel()?.textContent.includes('요청할 수 없습니다'), '현재 배정이 멈춘 상태를 읽음');
+  const orphan = panel().querySelector('select');
+  check(orphan?.value === '@unavailable' && orphan.options.length === 2, '다른 후보가 없어도 현재 배정을 구분해서 표시');
+  if (orphan) await save(orphan, '');
+  check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '다른 후보가 없어도 기존 배정을 해제');
   return { phone, checks, failures };
 }
 

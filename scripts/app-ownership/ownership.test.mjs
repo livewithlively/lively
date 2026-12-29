@@ -4,6 +4,7 @@ import { tsImport } from "tsx/esm/api";
 import { appWrites, attachTables, checkOwners, risks } from "./ownership.mjs";
 import { compareReference } from "./compare.mjs";
 import { scanSource } from "./scan.mjs";
+import { report } from "./inventory.mjs";
 
 const owners = {
   K1: { label: "신원", features: ["who"], tables: ["person"] },
@@ -27,6 +28,30 @@ assert.equal(checkOwners({ X: { label: "앱", features: [""] } }, {})[0].issue, 
 assert.throws(() => attachTables({ A1: owners.A1 }, {}));
 assert.throws(() => attachTables({}, { unknown: ["x"] }));
 assert.deepEqual(checkOwners({ A1: { label: "앱", packageKey: "a", routes: ["a"] } }, { apps: ["a"], routes: ["a"] }), []);
+
+// 실제 폴더와 독립적으로, 대장에 넣기만 한 앱은 누락으로 검출해야 한다.
+const manifest = id => ({ id, file: "apps/builtin/" + id + "/lively-app.json" });
+const reportApps = (declared, installed) => report(declared, {
+  registry: [], features: [], sql: [], schedules: [], unresolved: [], routes: [], apps: installed.map(manifest),
+}).issues;
+const physical = { label: "제공 앱", packageKey: "agent-record", aliases: ["ai-session"] };
+const group = { label: "업무 묶음", packageKey: "projects", aliases: ["agile"] };
+const expectedApps = { A3: physical, A4: group };
+assert.deepEqual(reportApps(expectedApps, ["agent-record", "ai-session", "agile"]), []);
+assert.deepEqual(reportApps(expectedApps, ["ai-session", "agile"]),
+  [{ field: "apps", name: "agent-record", owner: "A3", issue: "absent" }]);
+assert.deepEqual(reportApps(expectedApps, ["agent-record", "ai-session"]),
+  [{ field: "apps", name: "agile", owner: "A4", issue: "absent" }]);
+assert.deepEqual(reportApps({ A9: { label: "신규", packageKey: "missing" } }, []),
+  [{ field: "apps", name: "missing", owner: "A9", issue: "absent" }]);
+
+assert.deepEqual(reportApps(expectedApps, ["agent-record", "agent-record", "ai-session", "agile"]),
+  [{ field: "apps", name: "agent-record", issue: "duplicate-package" }]);
+const wrongFolder = report({ A3: physical }, {
+  registry: [], features: [], sql: [], schedules: [], unresolved: [], routes: [],
+  apps: [{ ...manifest("other"), id: "agent-record" }, manifest("ai-session")],
+});
+assert.deepEqual(wrongFolder.issues.map(r => r.issue), ["package-folder"]);
 
 const source = [
   "// CREATE TABLE fake (id int);",
@@ -78,6 +103,27 @@ const direct = appWrites(all, [
 assert.deepEqual(direct.map(r => [r.table, r.owner, r.known]), [
   ["project", "A4", false], ["project", "A4", false], [null, null, false], ["unowned", null, false],
 ]);
+const concatenated = scanSource(caller, [
+  'const FOREIGN = "project";',
+  'db.query("UP" + "DATE " + FOREIGN + " SET id=1");',
+  'db.query("DELETE FROM " + tableName + " WHERE id=$1", [id]);',
+  'db.query("INSERT INTO " + ("project") + " VALUES ($1)", [id]);',
+  'db.query("UPDATE project SET id=" + id);',
+].join("\n"));
+assert.deepEqual(concatenated.sql.map(r => [r.kind, r.table, r.line]), [
+  ["write", "project", 2], ["write", null, 3], ["write", "project", 4], ["write", "project", 5],
+]);
+assert.deepEqual(appWrites(all, concatenated.sql.map(row => ({ file: caller, ...row }))).map(row => row.known),
+  [false, false, false, false]);
+const computed = scanSource(caller, [
+  'ui.post("/api/" + id + "/delete");',
+  'db.query("UPDATE " + makeSql(id));',
+  'db.query("UPDATE foreign_" + key + " SET id=1");',
+].join("\n"));
+assert.deepEqual(computed.sql.map(r => [r.kind, r.table, r.line]), [
+  ["write", null, 2], ["write", null, 3],
+]);
+assert.deepEqual(computed.unresolved, []);
 const legacy = { file: "apps/builtin/distill/server/lively-ai/wake.ts", kind: "write", table: "org_cron" };
 assert.deepEqual(appWrites(all, [legacy, legacy]).map(r => r.known), [true, false]);
 assert.equal(appWrites(all, [{ ...legacy, table: "org_task" }])[0].known, false);

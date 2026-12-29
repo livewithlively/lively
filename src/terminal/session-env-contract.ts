@@ -93,11 +93,18 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   },
   {
     title: "세션 신원",
-    names: ["LIVELY_SESSION_ID"],
+    names: ["LIVELY_SESSION_ID", "LIVELY_SESSION_ATTEMPT"],
     keep: "keep",
     why:
       "#852 — 이 pane 이 어느 터미널 세션인지. 하네스가 MCP 헤더 x-lively-session 으로 되보내 게이트웨이가 " +
-      "작업의 세션을 자동 기록한다. 세션 id 는 게이트웨이가 만든 공개 식별자라 비밀 아님 — 입장 권한은 따로 본다.",
+      "작업의 세션을 자동 기록한다. 세션 id 는 게이트웨이가 만든 공개 식별자라 비밀 아님 — 입장 권한은 따로 본다. " +
+      "이동 시도 번호도 공개 식별자다. 훅이 이전 장치와 현재 장치의 상태 보고를 구분하는 데 쓴다.",
+  },
+  {
+    title: "대화별 격리 자격 파일 확인",
+    names: ["LIVELY_SESSION_ASSET_FILE"],
+    keep: "keep",
+    why: "전용 자격 파일이 필요한 대화에만 1을 넣는다. 파일을 읽지 못하면 공용 훅을 쓰지 않는다. 자격과 실행 범위는 파일에만 있다.",
   },
   {
     title: "세션 종류",

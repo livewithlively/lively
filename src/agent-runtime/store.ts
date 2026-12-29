@@ -129,6 +129,13 @@ export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
      VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb${n.work ? ",$12::jsonb" : ""}) RETURNING ${RUN_COLS}`,
     [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
 }
+/** 실행을 만든 거래에서 대기 중인 호출도 접수한다. 중지가 먼저 기록되면 실행까지 롤백한다. */
+export async function acceptSignal(c: Tx, signalId: string, agentKey: string, duty: string | null, runId: string): Promise<boolean> {
+  const accepted = await c.query(`UPDATE agent_event_queue SET state='accepted',run_id=$4,reason=NULL,
+    lease_until=NULL,updated_at=now() WHERE id=$1 AND agent_key=$2 AND duty_key=$3 AND state='starting'
+      AND lease_until>clock_timestamp() AND expires_at>clock_timestamp()`, [signalId,agentKey,duty,runId]);
+  return accepted.rowCount === 1;
+}
 /** 그 에이전트의 그 업무에서 끝나지 않은 실행. 트랜잭션이 끝날 때까지 같은 업무를 시작하는 다른 쪽을 세워 둔다(정기 실행과 깨우기가 겹쳐도 하나만). */
 export async function openWork(c: Tx, agentKey: string, routine: string): Promise<number | null> {
   await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('agent-work:' || COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), '-') || ':' || $1 || ':' || $2, 0))`, [agentKey, routine]);

@@ -32,11 +32,12 @@ async function run() {
   const byLabel = name => document.querySelector('[aria-label="' + name + '"]');
   const click = (label, scope = document) => {
     const button = [...scope.querySelectorAll('button')].find(b => b.textContent === label);
-    if (!button || button.disabled) throw new Error('누를 수 없는 단추 ' + label);
+    if (!button || button.matches(':disabled')) throw new Error('누를 수 없는 단추 ' + label);
     button.click();
   };
   const set = (field, value) => {
     const elem = byLabel(field);
+    if (!elem || elem.matches(':disabled')) throw new Error('편집할 수 없는 항목 ' + field);
     elem.value = value;
     elem.dispatchEvent(new Event(elem.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
@@ -51,7 +52,7 @@ async function run() {
   const spec = { tools: ['knowledge_get', 'knowledge_search'], tool_choices: [
     { name: 'knowledge_get' }, { name: 'knowledge_search' }, { name: 'knowledge_save' },
   ] };
-  let conflict = false, denied = false;
+  let conflict = false, denied = false, invalidPreview = false;
   const rules = { agent: 'agent-a', editable: true, triggers: [], sources: [
     { app: 'bulletin', events: [{ key: 'post' }], requests: [{ key: 'report' }] },
   ] };
@@ -78,14 +79,15 @@ async function run() {
       if (path.endsWith('/trigger/preview') || path.endsWith('/trigger')) {
         const old = rules.triggers.find(r => r.key === body.trigger);
         const spec = body.undo ? revisions[body.undo - 1] : { ...(old?.spec ?? {}), ...body.patch };
-        if (path.endsWith('/preview')) return json({ decision: 'apply', after: spec,
+        if (path.endsWith('/preview')) return json({ decision: body.apply ? 'apply' : 'review', after: spec,
           effective: { values: { model: 'from-parent', ...spec.execution } } });
+        if (!body.apply) return json({ decision: 'review', status: 'proposed' });
         revisions.push(old?.spec);
-        if (old) { old.spec = spec; old.revision++; }
+        if (old) { old.spec = spec; old.locked = !spec.enabled; old.revision++; }
         else rules.triggers.push({ key: body.trigger, spec, revision: 1, archived: false, locked: false });
         return json({ decision: 'apply', change_request_id: revisions.length });
       }
-      if (path === '/api/ui/record/agents/agent-a/duty/preview') return json({
+      if (path === '/api/ui/record/agents/agent-a/duty/preview') return json(invalidPreview ? {} : {
         decision: 'apply', after: { ...duties.duties[0], ...body.patch }, revision: duties.revision,
         effective: { values: { model: 'inherited', ...body.patch.execution } },
       });
@@ -165,6 +167,13 @@ async function run() {
   await wait();
   check(last().path.endsWith('/duty/preview') && last().body.revision === 'v4' &&
     host.textContent.includes('바로 반영') && duties.duties[0].task_md === '검토', '적용 결과 미리보기');
+  invalidPreview = true;
+  click('미리보기', host);
+  await wait();
+  check(!host.textContent.includes('바로 반영') && !host.textContent.includes('승인 필요') &&
+    host.textContent.includes('다시 시도') && byLabel('업무 내용').value === '검토 후 보고' &&
+    !byLabel('업무 내용').matches(':disabled'), '판정이 없는 미리보기는 실패로 알리고 편집 내용을 유지');
+  invalidPreview = false;
   click('저장', host);
   await wait();
   check(last().body.duty === 'r1' && last().body.apply === true && JSON.stringify(last().body.patch) === '{"task_md":"검토 후 보고"}', '바뀐 업무의 한 필드만 전달');
@@ -282,9 +291,14 @@ async function run() {
   await wait();
   check(!('apps' in last().body.patch.execution) && last().body.patch.execution.tools.includes('report_read'),
     '앱만 기본값으로 복원해도 도구 선택은 유지');
-  host.replaceChildren(RS.triggerManager('agent-a', spec));
-  click('열기', host);
-  await wait();
+  const openTriggers = async () => {
+    host.replaceChildren(RS.triggerManager('agent-a', spec));
+    click('열기', host);
+    await wait();
+  };
+  const canEditTrigger = () => !byLabel('재시도 횟수').matches(':disabled') &&
+    !byLabel('호출 규칙 변경 이유').matches(':disabled');
+  await openTriggers();
   check(byLabel('앱과 호출').options.length === 2 && byLabel('실행할 업무').options.length === 3, '허용된 사건과 업무 요청에서 앱 호출을 선택');
   set('호출 설치 앱', 'pick');
   check(!!byLabel('호출 앱 · 보고서') && !byLabel('호출 앱 · 메모'), '호출이 업무에서 제외된 앱을 다시 켜지 못함');
@@ -323,6 +337,7 @@ async function run() {
   await wait();
   check(last().path.endsWith('/trigger') && last().body.revision === 0 && last().body.trigger !== 'r3' &&
     rules.triggers.length === 1 && rules.triggers[0].spec.enabled, '호출과 업무를 서로 다른 이름으로 생성');
+  check(canEditTrigger(), '저장 직후 새 입력란에서 곧바로 연속 편집');
   set('호출 규칙 변경 이유', '횟수 조정');
   set('재시도 횟수', '4');
   click('저장', host);
@@ -333,16 +348,83 @@ async function run() {
   click('저장', host);
   await wait();
   check(last().body.revision === 2 && JSON.stringify(last().body.patch) === '{"enabled":false}', '앱 호출을 중지해도 업무는 유지');
+  check(rules.triggers[0].locked && canEditTrigger() && !byLabel('호출 규칙 켜기').matches(':disabled'),
+    '사람이 멈춘 규칙을 관리자가 다시 설정할 수 있음');
   set('호출 규칙 변경 이유', '원래대로');
   click('되돌리기', host);
   await wait();
   check(last().body.undo === 3 && last().body.revision === 3 && !last().body.patch && byLabel('호출 규칙 켜기').checked,
     '직전 변경 번호와 현재 판으로 복구');
+  check(canEditTrigger(), '되돌리기 직후 새 입력란에서 계속 편집');
   set('호출 도구', 'default');
   byLabel('호출 읽기 전용').click();
   click('미리보기', host);
   await wait();
   check(JSON.stringify(last().body.patch.execution) === '{}', '마지막 호출 설정을 지우면 업무 설정을 이어받음');
+  duties.apply_allowed = false;
+  await openTriggers();
+  set('재시도 횟수', '5');
+  set('호출 규칙 변경 이유', '상한까지 재시도');
+  click('미리보기', host);
+  await wait();
+  check(host.textContent.includes('승인 필요') && last().body.patch.retries === 5, '호출 미리보기에서 승인 판정과 상한값 표시');
+  click('승인 요청', host);
+  await wait();
+  check(last().body.apply === false && !last().path.endsWith('/preview') && canEditTrigger() &&
+    byLabel('재시도 횟수').value === '4', '승인 요청 뒤 현재 설정으로 계속 편집');
+  duties.apply_allowed = true;
+  // 새 규칙 작성 중 실행할 업무를 바꾼다. 앱이 같아도 도구 범위는 다르다.
+  rules.triggers.length = 0;
+  duties.duties[1].enabled = true;
+  duties.duties[1].execution = { apps: ['reports'], tools: [] };
+  duties.duties[2].execution = { apps: ['reports'], tools: ['report_read'] };
+  await openTriggers();
+  set('호출 도구', 'pick');
+  byLabel('knowledge_get').click();
+  byLabel('report_read').click();
+  set('실행할 업무', 'r3');
+  click('미리보기', host);
+  await wait();
+  check(!byLabel('knowledge_get') && byLabel('report_read').checked && last().body.patch.execution.tools.join() === 'report_read',
+    '업무를 바꾸면 새 업무에서 쓸 수 있는 도구 하나만 미리보기에 전달');
+  set('실행할 업무', 'r2');
+  set('호출 규칙 변경 이유', '도구 없이 보고');
+  click('미리보기', host);
+  await wait();
+  check(!byLabel('knowledge_get') && !byLabel('report_read') && last().path.endsWith('/trigger/preview') &&
+    last().body.patch.duty === 'r2' && last().body.patch.execution.tools.length === 0,
+    '새 업무에서 제외된 기본 도구와 설치 앱 도구를 미리보기에 보내지 않음');
+  click('저장', host);
+  await wait();
+  check(last().path.endsWith('/trigger') && rules.triggers[0].spec.execution.tools.length === 0 && canEditTrigger(),
+    '새 업무에서 고를 수 없는 도구를 저장하지 않고 빈 선택을 유지');
+  rules.triggers[0].spec.duty = 'r1';
+  rules.triggers[0].spec.execution = { tools: ['knowledge_get', 'report_read'] };
+  await openTriggers();
+  set('실행할 업무', 'r2');
+  click('미리보기', host);
+  await wait();
+  check(last().body.patch.duty === 'r2' && last().body.patch.execution.tools.length === 0,
+    '이미 쓰던 규칙을 다른 업무로 옮겨도 그 업무의 도구 범위를 지킴');
+  rules.triggers[0].spec.duty = 'r2';
+  rules.triggers[0].spec.execution = { tools: ['legacy_read'] };
+  await openTriggers();
+  byLabel('호출 읽기 전용').click();
+  click('미리보기', host);
+  await wait();
+  check(!byLabel('legacy_read') && last().body.patch.execution.readOnly && last().body.patch.execution.tools.join() === 'legacy_read',
+    '이미 저장돼 있던 목록 밖의 도구는 다른 설정을 바꿔도 유지');
+  duties.duties[1].execution = { apps: ['reports'] };
+  duties.duties[2].execution = { apps: ['notes'] };
+  await openTriggers();
+  set('실행할 업무', 'r3');
+  byLabel('note_write').click();
+  set('실행할 업무', 'r2');
+  byLabel('호출 읽기 전용').click();
+  click('미리보기', host);
+  await wait();
+  check(!byLabel('note_write') && last().body.patch.execution.readOnly && last().body.patch.execution.tools.join() === 'legacy_read',
+    '원래 업무로 돌아오면 다른 업무에서 고른 앱의 도구만 제외');
   host.replaceChildren(RS.leaderManager());
   click('열기', host);
   await wait();

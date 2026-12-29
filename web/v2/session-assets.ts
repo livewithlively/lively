@@ -58,12 +58,16 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
     const repeated = field !== 'apps' && catalog!.assets.some(x => fields[x.kind] === field && x.id === a.id && a.source !== x.source);
     return repeated ? a.source + '/' + a.id : a.id;
   };
-  const paired = (id: string): boolean => !!catalog?.assets.some(a =>
-    offered(a) && a.pairedHook === id && (a.required || (explicit.has(fields[a.kind]) && custom(fields[a.kind]).has(optionKey(fields[a.kind], a)))));
+  const needsHook = (a: Asset) => offered(a) && !!a.pairedHook &&
+    (a.required || (explicit.has(fields[a.kind]) && custom(fields[a.kind]).has(optionKey(fields[a.kind], a))));
+  const paired = (hook: {id: string; source: string}): boolean =>
+    hook.source === 'workspace' && !!catalog?.assets.some(a => a.pairedHook === hook.id && needsHook(a));
   const candidates = (k: Field) => k === 'apps' ? catalog!.apps.map(a => ({
     id: a.id, label: a.title, supported: true, required: false, version: a.version, source: '',
   })) : catalog!.assets.filter(a => fields[a.kind] === k && offered(a));
   const unsupported = () => catalog?.assets.some(a => offered(a) && a.required && !a.supported);
+  const missingHook = () => catalog?.assets.some(a => needsHook(a) && !catalog?.assets.some(h =>
+    h.kind === 'hook' && h.source === 'workspace' && h.id === a.pairedHook && h.supported));
   function draw(): void {
     if (!catalog) return;
     const current = document.activeElement;
@@ -90,7 +94,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
       if (!visible.length) list.append(el('div', { class: 'v2-def-hint' }, '고를 수 있는 항목이 없습니다.'));
       for (const a of visible) {
         const key = optionKey(k, a);
-        const tied = k === 'hooks' && paired(a.id);
+        const tied = k === 'hooks' && paired(a);
         const fixed = a.required || tied;
         const check = el('input', { type: 'checkbox', 'aria-label': labels[k] + ' · ' + a.label }) as HTMLInputElement;
         check.checked = fixed || custom(k).has(key);
@@ -108,6 +112,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
       }
     }
     message.textContent = unsupported() ? '이 AI는 필수 항목을 지원하지 않습니다. 다른 AI를 선택하세요.'
+      : missingHook() ? '선택한 스킬에 필요한 훅을 지원하지 않습니다. 스킬을 해제하거나 다른 AI를 선택하세요.'
       : stale && !touched ? 'AI 또는 담당이 바뀌었습니다. 앱과 도구를 다시 선택하세요.' : '';
     if (restore) [...list.querySelectorAll<HTMLElement>('[aria-label]')].find(x => x.getAttribute('aria-label') === restore)?.focus({ preventScroll: true });
   }
@@ -132,7 +137,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
   return {
     view, dispose: () => controller.abort(),
     save(mode: string): boolean {
-      if (fetching || unsupported()) { view.open = true; return false; }
+      if (fetching || unsupported() || missingHook()) { view.open = true; return false; }
       if (stale && !touched) { view.open = true; return false; }
       if (mode === 'incognito' && explicit.size) {
         message.textContent = '인코그니토에서는 앱과 도구를 선택할 수 없습니다. 기본값으로 변경하세요.';
@@ -151,7 +156,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
         if (k === 'tools') { values.tools = [...custom(k)]; continue; }
         // 직접 고른 목록은 서버에서 상한으로 쓴다. 필수 항목과 함께 실행해야 하는 훅도 넣는다.
         values[k] = candidates(k).filter(a => a.supported && (a.required || custom(k).has(optionKey(k, a)) ||
-          (k === 'hooks' && paired(a.id)))).map(a => optionKey(k, a));
+          (k === 'hooks' && paired(a)))).map(a => optionKey(k, a));
       }
       const linked = [...owners].filter(([name]) => values.tools?.includes(name));
       commit(explicit.size ? { harness, agent, values, ...(linked.length ? { toolApps: Object.fromEntries(linked) } : {}) } : undefined);

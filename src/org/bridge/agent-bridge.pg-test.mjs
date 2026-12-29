@@ -76,7 +76,7 @@ const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/me
 const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
 const store = await import(`${D}/org/bridge/store.js`);
 const { newReceiver, setReceiver, deleteReceiver, enqueue } = await import(`${D}/org/bridge/core.js`);
-const { agentRoutesOf, forwardToAgent, sweepAllReplies, stopAgentReplySweeper } = await import(`${D}/org/bridge/agent.js`);
+const { agentRoutesOf, routeFor, forwardToAgent, sweepAllReplies, stopAgentReplySweeper } = await import(`${D}/org/bridge/agent.js`);
 const { runAgentRoutine } = await import(`${D}/scheduler/actions/agent-routine.js`);
 const { liveAiRunDeps } = await import(`${D}/ai-runs/live.js`);
 const { bridgeCapabilities } = await import(`${D}/capabilities/bridge.js`);
@@ -197,7 +197,7 @@ try {
   const deps = { startJob: async () => { throw new Error("앱 작업은 이 시험에서 시작하지 않는다"); }, readSecret: async () => null, now: () => Date.now(), holder: "pgt" };
   receiver = newReceiver(await store.getBridge("ab"), hooks, deps);
   setReceiver(receiver);
-  const [rMention, rSignal, rDm] = await agentRoutesOf("ab");
+  const [rMention, rSignal, rDm] = await agentRoutesOf("ab", true);
   let n = 0;
   const place = (o = {}) => ({ on: "mention", channel: "C0ROUTE01", ts: `40.${++n}`, thread_ts: "39.9", in_thread: true, text: "오늘 할 일?", from_bot: false, top_level: false, sender: "U_MATE", external: false, ...o });
   const fwd = async (route, actor, p = place(), explicit = true) => {
@@ -303,8 +303,11 @@ try {
   chk("S3 같은 리듬의 앞 실행이 도는 중 → 거름(겹쳐 돌지 않는다)", /^filtered:.*busy.*앞 실행/.test(s3 ?? "") && (await runRows()).filter((x) => x.status !== "failed").length === (await runRows()).filter((x) => x.status !== "failed" && Number(x.id) <= Number(lastS.id)).length, { s3 });
   await finish(lastS.id, "정리했다");
   //  S1b — 봇을 정하지 않은 경로: 누가 쓴 글인지 모른다. 그 봇의 이름으로 넘기고, 셸은 켜지지 않는다.
-  const loose = { seq: 2, agent_key: "ab-main", match: { on: "message", from_bot: true }, routine: null, external: false, enabled: true }, nB = (await runRows()).length;
+  // 호출 직전까지 실제로 저장된 경로를 확인하므로 이 시험도 봇 제한이 없는 규칙을 먼저 저장한다.
+  await sql(`UPDATE org_bridge_agent_route SET match='{"on":"message","from_bot":true}'::jsonb,routine=NULL WHERE bridge_id='ab' AND seq=2`);
+  const loose = (await agentRoutesOf("ab", true))[1], nB = (await runRows()).length;
   const s1b = await fwd(loose, { kind: "bot", external_id: "B0ANYBOT1", type: null }, { ...sig("70.3"), sender: "B0ANYBOT1", text: "아무 봇의 글" }, false), cB = await launched((await runRows())[nB]?.id);
+  await sql("UPDATE org_bridge_agent_route SET match=$1::jsonb,routine=$2 WHERE bridge_id='ab' AND seq=2", [rSignal.match,rSignal.routine]);
   chk("S1b 봇을 정하지 않은 경로의 봇 글 — 맡긴 쪽 = 그 봇 · 경로를 만든 관리자는 깨워도 된다고 허락한 사람일 뿐이다 · 컴퓨터는 켜지지 않는다", /^forwarded:/.test(s1b ?? "") && cB?.requester.actor.externalId === "B0ANYBOT1" && cB.requester.actor.standing === "unknown" && cB.requester.createdBy === OWNER && !!cB.job && cB.mcp_only === true, { s1b, cB });
   await finish((await runRows())[nB].id, "네");
   //  S4 — 옛 판이 맞춘 정기 행(빈 cron 을 10분 간격으로)이 남아도 돌리지 않고 끈다
@@ -493,6 +496,16 @@ try {
     g9 === "filtered:직접 부른 글인데 맞는 에이전트 경로가 없다" && notices.slice(noticesBefore9).some((t) => /부를 수 있는 에이전트가 없어요/.test(t)), { g9, notices: notices.slice(noticesBefore9) });
   chk("G8 에이전트만 받는 다리 — 경로에 맞지 않는 글은 앱으로 넘기지 않고 거른다 · 끄면 종전대로 앱 갈래(앱 작업 시작을 시도)",
     g8on === "filtered:에이전트 경로에 맞지 않는 글" && !!g8off && g8off !== g8on && (await store.getBridge("ab")).agent_only === false, { g8on, g8off });
+
+  // G10 기존 다리도 경로를 고른 다음에 바뀐 외부 허용을 확인한다.
+  const oldPlace = place({ thread_ts: "506.17" }), beforeChange = (await runRows()).length;
+  const allow = external => sql("UPDATE org_bridge_agent_route SET external=$1 WHERE bridge_id='ab' AND seq=$2", [external, rMention.seq]);
+  await allow(true);
+  const oldRoute = await routeFor("ab", oldPlace);
+  await allow(false);
+  const changed = await fwd(oldRoute, member("U_MATE"), oldPlace);
+  chk("G10 외부 허용이 바뀐 뒤에는 예전 호출 규칙을 넘기지 않는다",
+    /^filtered:.*호출 중단/.test(changed ?? "") && (await runRows()).length === beforeChange, { changed });
 
   // ── C1 다리를 끄면 아직 보내지 않은 답을 닫는다 ──
   const openRun = await run("running");

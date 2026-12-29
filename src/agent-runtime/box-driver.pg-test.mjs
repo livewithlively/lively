@@ -72,7 +72,7 @@ class Computer {
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
-        this.sessions.set(a.session,{attempt:a.attempt,text,model:a.input.resumeModel,asIs:a.input.resumeAsIs,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
+        this.sessions.set(a.session,{attempt:a.attempt,reportAttempt:a.input.seat?.attempt ?? a.input.reportAttempt,text,model:a.input.resumeModel,asIs:a.input.resumeAsIs,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
         return {state:"running"};
       }
       // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
@@ -643,8 +643,10 @@ const cases={
     w.pc.full=false; await carried(w); assert.deepEqual(w.where(),["pc"]);
     // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
     w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
+    assert.equal(w.mac.alive(w.id).reportAttempt,w.mac.alive(w.id).attempt,"예약 없이 옮겨도 새 시도 번호를 단계 보고에 전달한다");
     // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄울 때 그 예약을 그대로 댄다.
     w.central.opened=new Map(); await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개"); assert.ok(w.central.opened.size); assert.equal(w.central.seats.size,0,"쓰지 않은 예약이 남지 않는다");
+    assert.equal(w.central.alive(w.id).reportAttempt,w.central.alive(w.id).attempt,"미리 연 자리도 실제 시도 번호를 전달한다");
   },
   "세션을 컨테이너로 띄우는 컴퓨터에는 작업 폴더를 풀려고 연 자리에 그대로 띄운다. 도중에 다시 해도 쓰지 않은 예약이 남아 임대를 막지 않는다":async()=>{
     const w=await world(); w.mac.opened=new Map(); assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual(w.where(),["mac"]); assert.equal(w.mac.seats.size,0); assert.equal((await leaseOf(w.id)).attempt,(await w.driver.resolve(w.id)).attempt);

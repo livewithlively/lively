@@ -21,10 +21,17 @@ import { isBuiltinSource } from "./store-ddl.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { isOverrideSource, seedShouldSkipOverride } from "./app-versions.js";
 import { appInUse } from "./app-in-use.js";
-import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled, agileEnabled } from "../v6/record/enabled.js";
-import { VAULT_APP_ID, vaultEnabled } from "../vault/enabled.js";
+import { builtinAppOn, preserveStoppedApp } from "./builtin-switches.js";
+export { builtinAppOn };
 
 export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[] }
+
+/** 같은 키의 웍스 앱과 설치 도중 멈춘 행은 정상 설치된 기본 앱으로 세지 않는다. */
+export async function builtinInstallResult(id: string, result: SeedBuiltinAppsResult): Promise<"installed" | "unchanged" | "failed"> {
+  if (result.seeded.includes(id) || result.updated.includes(id)) return "installed";
+  const app = await getApp(id);
+  return app?.status === "active" && isBuiltinSource(app.source) ? "unchanged" : "failed";
+}
 
 /**
  * 시더가 부르는 부작용들 — 기본은 실제 스토어·설치 코어. 유닛 시험(seed-override.test.ts)이 가짜를 주어 **배선**을 못박는다
@@ -45,17 +52,6 @@ export interface SeedDeps {
   optionalAppsStartDisabled?: typeof optionalAppsStartDisabled;
 }
 
-// 워크스페이스 스위치에 묶인 빌트인 앱(#5827) — 스위치가 켜진 워크스페이스에만 깐다. 여기 없는 앱은 늘 깐다.
-//  · agent-record(「에이전트」) — 에이전트의 스위치(v6/record/enabled.ts · 기본 켜짐). 다시 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
-//  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 켜짐). 에이전트를 끈 곳에서는 함께 꺼진다.
-//  · passwords(「암호 관리」 #5918, #6283) — 암호 관리의 스위치(vault/enabled.ts · 기본 켜짐). 다시 켜는 창구(org_vault_set)가 이 앱만 깐다.
-//  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
-const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled };
-/** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
-export async function builtinAppOn(id: string): Promise<boolean> {
-  const gate = GATED_BUILTIN_APPS[id];
-  return gate ? gate() : true;
-}
 const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion, persistUiAssets, persistRuntimeAsset, withAppInstallLock, removeInstalledApp, appInUse, optionalAppsStartDisabled };
 
 // 은퇴한 빌트인 앱(#4554) — 패키지를 제품에서 뺀 앱. 패키지 폴더를 지우는 것만으로는 이미 설치된 워크스페이스에 그대로 남는다
@@ -153,7 +149,7 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
       const recordVersion = () => deps.setAppBuiltinVersion(id, version)
         .catch((err) => logger.warn({ err, id }, "빌트인 판 번호 기록 실패(비치명)"));
       // 수정판은 릴리스 번호만 알린다. 중지한 앱은 자동 설치로 다시 켜지 않는다.
-      if (seedShouldSkipOverride(existing) || existing?.status === "disabled" || existing?.enabled === false) {
+      if (seedShouldSkipOverride(existing) || (existing && preserveStoppedApp(existing))) {
         await recordVersion();
         if (!existing?.enabled || existing.status !== "active") blocked.add(id);
         res.skipped.push(id);
@@ -173,7 +169,7 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
         if (startDisabled) initialEnabled = false;
       }
       const outcome = await deps.installLoadedApp(loaded, { kind: "builtin" }, ctx, { automatic: true, initialEnabled });
-      if (initialEnabled === false) blocked.add(id);
+      if (initialEnabled === false || existing?.enabled === false) blocked.add(id);
       await recordVersion();
       (outcome.created ? res.seeded : res.updated).push(id);
     } catch (err) {

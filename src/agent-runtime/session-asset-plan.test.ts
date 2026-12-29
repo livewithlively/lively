@@ -29,6 +29,17 @@ test("필수 검사와 짝이 있는 절차는 검사만 끄고 절차를 실행
   const selected = chooseSessionAssets({ ...policy, catalog: [{ ...doc, pairedHook: "check" }, hook], selection: { hooks: [] } });
   assert.equal(selected.active.length, 0);
   assert.equal(selected.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
+  const pair = { ...doc, pairedHook: "check" };
+  // 이름이 같아도 앱이나 에이전트의 훅은 구성원 컴퓨터의 공용 검사를 대신하지 못한다.
+  for (const source of ["app:reports", "agent:guide"] as const) {
+    const other = { ...hook, source, approved:true };
+    const picked = chooseSessionAssets({ ...policy, catalog: [pair, hook, other],
+      selection: { apps:["reports"], hooks:[source + "/check"] } });
+    assert.deepEqual(picked.active, [other]);
+    assert.deepEqual(picked.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
+    assert.throws(() => chooseSessionAssets({ ...policy, catalog: [{...pair,required:true}, other],
+      selection: { apps:["reports"], hooks:[source + "/check"] } }));
+  }
 });
 
 test("지원하지 않는 자산은 이유를 남기고, 원본 승인과 범위를 넘지 않는다", () => {

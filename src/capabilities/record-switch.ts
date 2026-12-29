@@ -23,11 +23,9 @@ export async function switchAgentRecord(enabled: boolean, actor: string, source:
   let app: "installed" | "unchanged" | "failed" | null = null;
   if (out.enabled) {
     try {
-      const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+      const { seedBuiltinApps, builtinInstallResult } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
       const r = await seedBuiltinApps(undefined, undefined, { only: [AGENT_RECORD_APP_ID, AGILE_APP_ID] });   // 「애자일」(#5975)은 그 앱을 쓰는 워크스페이스에만 깔린다(제 스위치)
-      //  건너뛴 것(skipped)에는 «이미 깔려 있다» 와 «이번에 깔지 못했다(스위치를 다시 읽지 못함)» 가 섞여 있다 — 앱 행이 실제로 있는지로 가른다.
-      const { getApp } = await import("../org/store/apps.js");
-      app = r.seeded.includes(AGENT_RECORD_APP_ID) || r.updated.includes(AGENT_RECORD_APP_ID) ? "installed" : (await getApp(AGENT_RECORD_APP_ID)) ? "unchanged" : "failed";
+      app = await builtinInstallResult(AGENT_RECORD_APP_ID, r);
     } catch (err) { logger.warn({ err }, "에이전트 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
   }
   //  (#6666) 켠 워크스페이스에는 기본 에이전트가 하나 있다. 지금 세우지 못해도 스위치는 켜진 채다 — 정비(sessions/outbox-request-sweep «default-agent»)가 다시 세운다.

@@ -522,20 +522,36 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   effortSel.addEventListener('change', () => { currentFlags()['--effort'] = effortSel.value; changed(); });
   // 담당은 이번 세션에만 적용한다. AI·노드 설정이나 브라우저의 기억값에 넣지 않는다.
   const agents = new AbortController();
+  let readingAgents = false;
   const readAgents = async (): Promise<void> => {
+    // 재시도를 연달아 눌러도 늦게 끝난 조회가 새로 선택한 담당을 지우지 않게 한다.
+    if (readingAgents || agents.signal.aborted) return;
+    readingAgents = true;
     try {
       const data = await sessionAgentOptions(agents.signal);
-      if (agents.signal.aborted || !data.agents.length) return;
+      if (agents.signal.aborted) return;
+      if (!data.agents.length) {
+        agentSel.replaceChildren();
+        agentSel.hidden = true;
+        fit();
+        return;
+      }
       agentSel.replaceChildren(...data.choices.map(([value, name]) => el('option', { value }, name)));
       agentSel.hidden = false;
       fit();
     } catch (error: any) {
-      if (agents.signal.aborted || [401, 403, 404].includes(error?.status)) return;
+      if (agents.signal.aborted) return;
+      if ([401, 403, 404].includes(error?.status)) {
+        agentSel.replaceChildren();
+        agentSel.hidden = true;
+        fit();
+        return;
+      }
       const retry = el('option', { value: '' }, '담당 목록 다시 불러오기');
       agentSel.replaceChildren(el('option', { value: '' }, '기본 담당'), retry);
       agentSel.hidden = false;
       fit();
-    }
+    } finally { readingAgents = false; }
   };
   if (opts?.chooseAgent) void readAgents();
   agentSel.addEventListener('change', () => {

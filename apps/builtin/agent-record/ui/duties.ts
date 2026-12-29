@@ -148,6 +148,7 @@ export function dutyManager(agent: string, spec?: SpecLike): HTMLElement {
           }),
         });
         if (result.decision === 'unchanged') { feedback.textContent = '변경된 항목이 없습니다.'; return; }
+        if (result.decision !== 'apply' && result.decision !== 'review') throw new Error('업무 응답 오류');
         if (kind === 'preview') {
           const next = result.after;
           feedback.textContent = [result.decision === 'review' ? '승인 필요' : '바로 반영',
@@ -156,7 +157,6 @@ export function dutyManager(agent: string, spec?: SpecLike): HTMLElement {
           ].filter(Boolean).join(' · ');
           return;
         }
-        if (result.decision !== 'apply' && result.decision !== 'review') throw new Error('업무 응답 오류');
         const id = Number(result.change_request_id);
         if (result.decision === 'apply') {
           previous = !restoring && Number.isSafeInteger(id) && id > 0

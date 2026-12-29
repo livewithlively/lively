@@ -8,6 +8,7 @@ import { isHumanSurface } from "./record-identity.js";
 import { assertNoContentSecrets } from "./content-secrets.js";
 import { memoryScopeOf } from "./knowledge/memory.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
+import { addToolGate } from "../mcp/mcp-surface.js";
 import { memoryDenied } from "../v6/knowledge-memory.js";
 import { leaderSettings, memoryFeedback, reviewMemory, setLeaderSettings } from "../v6/record/memory-review.js";
 
@@ -19,16 +20,20 @@ const settingInput = {
     targets: z.array(key).nullable().describe("리더 자신을 제외한 검토 대상. null은 전체, 빈 목록은 없음."),
   }).strict().optional(),
 };
+const feedbackBefore = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
+  .describe("이전 응답의 next_feedback_before_id로 더 오래된 의견을 읽는다.");
 const reviewInput = {
   target: key.describe("검토할 에이전트 한 명의 키"),
   purpose: note.describe("이번 검토의 목적"),
   name: z.string().regex(/^memory:[0-9a-f-]{36}$/).optional().describe("목록에서 확인한 기억의 이름"),
   offset: z.number().int().min(0).optional(),
+  feedback_before_id: feedbackBefore,
   feedback: z.object({
     version: z.number().int().positive(), observation: note, suggestion: note, recheck: note,
   }).strict().optional().describe("확인한 기억의 버전, 관찰한 사실, 제안, 다음에 확인할 조건"),
 };
 const feedbackInput = {
+  feedback_before_id: feedbackBefore,
   reply: z.object({
     feedback_id: z.number().int().positive(), state: z.enum(["accept", "hold", "disagree"]), reason: note,
   }).strict().optional().describe("의견을 수용하거나 보류하거나 다른 의견을 남길 때 번호와 이유를 함께 보낸다."),
@@ -87,10 +92,13 @@ export const agentMemoryCapabilities: Capability[] = [
       await gate();
       const scope = await memoryScopeOf(user, ctx);
       if (!scope?.run || scope.personal) throw memoryDenied();
-      const { reply } = checked(feedbackInput, input);
+      const { reply, feedback_before_id } = checked(feedbackInput, input);
       if (reply && ctx?.readOnly) throw memoryDenied();
       if (reply) assertNoContentSecrets(reply);
-      return memoryFeedback(scope, reply);
+      return memoryFeedback(scope, reply, feedback_before_id);
     },
   },
 ];
+
+// 실행 도중 앱을 끈 경우에도 새 요청과 열려 있는 도구 목록에 같은 제한을 적용한다.
+addToolGate(["agent_memory_feedback", "agent_memory_review"], agentRecordEnabled);

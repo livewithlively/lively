@@ -4,7 +4,7 @@
 //  N1 앱 토큰 · 앱 서버 주체 · scope 없는 토큰은 등록 0(DB 안 봄) · N2 실행기가 하나도 없으면 등록 0(DB 안 봄) · N3 부르기 — 앱 토큰 · 앱 서버 주체 · scope 없음은 DB 앞에서 거절
 //  (유닛 러너엔 DB 주소가 없다 — db/client 는 주소가 없으면 곧바로 던지므로, DB 에 닿으면 N1 · N2 · N3 가 빨개진다)
 import assert from "node:assert/strict";
-import { listedAppsFor, registerAppDeclaredTools, callAppDeclaredTool } from "./app-declared-tools.js";
+import { releaseOf, listedAppsFor, registerAppDeclaredTools, callAppDeclaredTool } from "./app-declared-tools.js";
 import { registerAppMcpExecutor } from "../apps/app-mcp-executors.js";
 import type { McpToolAppRow } from "../apps/app-mcp-store.js";
 import type { LivelyUser } from "../context.js";
@@ -17,7 +17,15 @@ let off = registerAppMcpExecutor({ kind: "echo", call: async () => ({ data: null
 const decl = (name: string, o: Record<string, unknown> = {}): Record<string, unknown> => ({ name, description: `${name} 설명`, run: { kind: "echo" }, ...o });
 const row = (o: Partial<McpToolAppRow> & { id: string }): McpToolAppRow => ({
   title: o.id, source: { kind: "inline" }, visibility: "all", owner_member: "owner", draft_by: null, published_version_no: 1,
-  content_hash: "h1", current_version_no: 1, mcp_tools: [decl(`${o.id}_tool`)], published: null, ...o,
+  installation:"1.000000", content_hash: "h1", current_version_no: 1, mcp_tools: [decl(`${o.id}_tool`)], published: null, ...o,
+});
+await t("같은 버전도 재설치하면 배정과 도구 목록의 판이 바뀌고 초안은 공개 판을 바꾸지 않는다", () => {
+  const app=row({id:"alpha"});
+  for(const published of [false,true]) {
+    assert.notEqual(releaseOf(app,published),releaseOf({...app,installation:"1.000001"},published));
+  }
+  assert.notEqual(releaseOf(app,false),releaseOf(app,true));
+  assert.equal(releaseOf(app,true),releaseOf({...app,current_version_no:7,content_hash:"new"},true));
 });
 const who = (userId: string, admin = false) => ({ userId, scopes: admin ? ["admin", "memory"] : ["memory"] });
 const names = (rows: McpToolAppRow[], u: ReturnType<typeof who>, readOnly = false): string[] =>

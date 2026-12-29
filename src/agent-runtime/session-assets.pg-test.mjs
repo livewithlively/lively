@@ -86,6 +86,30 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.deepEqual(await hooks(explicit), ["beta"]);
     await sql("UPDATE org_hook SET source_code=$1 WHERE id=$2", [body, appHook]);
     assert.deepEqual((await hooks(explicit)).sort(), ["beta", appHook]);
+    // 같은 초에 같은 버전과 본문으로 다시 설치하고 새 훅도 승인한다. 기존 대화에 새 설치를 승계하지 않는다.
+    {
+      const { sessionToolFilter, sessionFolderAppIds } = await import("../../dist/agent-runtime/session-assets.js");
+      const stamp = (await sql("SELECT installed_at::text AS stamp FROM org_app WHERE id='beta'"))[0].stamp;
+      const approve = () => sql("UPDATE org_hook SET app_installed_at=(SELECT installed_at FROM org_app WHERE id='beta') WHERE id=$1", [appHook]);
+      await sql(`UPDATE org_app SET installed_at=installed_at + CASE WHEN extract(microseconds from installed_at)::int % 1000000 = 999999
+        THEN -interval '1 microsecond' ELSE interval '1 microsecond' END WHERE id='beta'`);
+      assert.deepEqual(await hooks(explicit), ["beta"]);
+      await approve();
+      const fresh = await start("box-one-31004000", "beta", harness, ["beta", "app:beta/" + appHook]);
+      assert.deepEqual((await hooks(fresh)).sort(), ["beta", appHook]);
+      assert.equal((await sessionToolFilter(fresh.mcp))("store_query", "beta"), true);
+      assert.deepEqual(await hooks(explicit), ["beta"]);
+      assert.equal((await sessionToolFilter(explicit.mcp))("store_query", "beta"), false);
+      assert.deepEqual(await sessionFolderAppIds(explicit.scope.sessionId, memberId), []);
+      await r(requireSessionAssetAccess(explicit.mcp, explicit.scope.sessionId, "beta", "store_query"));
+      const prior = await sessionAssetsFor(explicit.mcp, explicit.scope.sessionId);
+      assert.equal(prior.restartRequired, true);
+      assert.notEqual(prior.apps.find(a => a.id === "beta")?.state, "connected");
+      await sql("UPDATE org_app SET installed_at=$1 WHERE id='beta'", [stamp]);
+      await approve();
+      assert.deepEqual(await hooks(fresh), ["beta"]);
+      console.log("ok  같은 판 재설치 뒤 재승인해도 새 세션만 그 앱의 훅·도구·폴더를 쓴다");
+    }
     await detachAppRow(explicit.scope.sessionId, "beta");
     assert.deepEqual(await hooks(explicit), ["beta"]);
     assert.equal(await shownHook(explicit), undefined);
@@ -220,7 +244,7 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     const skillSession = "box-one-32000000";
     await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES($1,$2,$1,'/tmp')", [skillSession, memberId]);
     const skillCredentials = await issue(skillSession);
-    await prepareSessionAssets({ memberId, harness, preissued: skillCredentials, runId: "session:" + skillSession,
+    const skillScope = await prepareSessionAssets({ memberId, harness, preissued: skillCredentials, runId: "session:" + skillSession,
       plan: { sessionId: skillSession, revision: "r2", workspaceId: A.id, agentKey: null,
         settings: { values: { skills: ["team-skill"] } } } });
     assert.deepEqual(await selectedSessionSkillIds(skillSession, memberId, null), new Set(["team-skill"]));
@@ -229,6 +253,9 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.equal((await sessionAssetsFor({ userId: memberId }, skillSession)).active.find(a => a.id === "team-skill").label, "팀의 검토 절차");
     await sql("UPDATE org_session_state SET owner='other' WHERE id=$1", [skillSession]);
     assert.deepEqual(await selectedSessionSkillIds(skillSession, memberId, null), new Set());
+    await r(sessionHooks(await verifyDbToken(skillCredentials.hookToken), { ...skillScope,harness }));
+    await r(resumeSessionAssets(skillSession,memberId,harness));
+    console.log("ok  세션 주인이 바뀌면 옛 주인 자격으로 훅을 부르거나 설정을 복원하지 못한다");
     console.log("ok  현재 담당에게 보이는 항목만 이름을 붙이고 세션 소유자가 바뀌면 스킬 원문을 감춘다");
     await sql("UPDATE org_app SET visibility='me',owner_member='someone-else' WHERE id='alpha'");
     const hidden = await sessionAssetsFor(one.mcp, sid);
@@ -258,9 +285,23 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.deepEqual((await sessionAssetsFor(one.mcp, sid)).active.map(v => v.id), ["alpha"]);
     assert.equal((await resumeSessionAssets(sid, memberId, harness)).files?.length ?? 0, 0);
     await sql("UPDATE org_app SET enabled=true WHERE id='alpha'");
+    const restoredWhileDisabled = await sessionAssetsFor(one.mcp, sid);
+    assert.equal(restoredWhileDisabled.restartRequired, true);
+    assert.equal(restoredWhileDisabled.active.some(a => a.id === "alpha-greet"), false);
     assert.equal((await resumeSessionAssets(sid, memberId, harness)).files.length, 2);
+    assert.equal((await sessionAssetsFor(one.mcp, sid)).restartRequired, false);
+    console.log("ok  꺼진 앱 없이 복원하면 다시 켜도 아직 설치하지 않은 스킬을 적용으로 표시하지 않는다");
     const codex = await start("box-one-1234cdef", "alpha", "codex");
     assert.deepEqual((await sessionHooks(codex.hook, codex.scope)).scope.skills, ["greet"]);
+    await sql("UPDATE org_app_grant SET revoked_at=now() WHERE app_id='alpha'");
+    const withoutSkill=await resumeSessionAssets(codex.scope.sessionId,memberId,"codex");
+    assert.equal(withoutSkill.files?.length ?? 0, 0);
+    await sql("UPDATE org_app_grant SET revoked_at=NULL WHERE app_id='alpha'");
+    assert.deepEqual((await sessionHooks(codex.hook, { ...withoutSkill, harness:"codex" })).scope.skills, []);
+    const withSkill=await resumeSessionAssets(codex.scope.sessionId,memberId,"codex");
+    assert.equal(withSkill.files.length, 2);
+    assert.deepEqual((await sessionHooks(codex.hook, { ...withSkill, harness:"codex" })).scope.skills, ["greet"]);
+    console.log("ok  코덱스는 복원 때 실제 파일을 받은 뒤에만 다시 동의한 앱의 스킬 이름을 받는다");
     await detachAppRow(codex.scope.sessionId, "alpha");
     assert.deepEqual((await sessionHooks(codex.hook, codex.scope)).scope.skills, []);
     console.log("ok  선택한 앱의 스킬만 별도로 내보내고 앱이 꺼졌을 때 회수한다");
@@ -293,8 +334,13 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     await sql("UPDATE org_hook SET enabled=false WHERE id='alpha'");
     assert.deepEqual(await hooks(one), []);
     assert.deepEqual(await hooks(two), ["beta"]);
-    await sql("UPDATE org_hook SET version=2 WHERE id='beta'");
     await sql(`UPDATE org_session_assets SET applied=jsonb_set(applied,'{active,0,required}','true') WHERE session_id=$1`, [other]);
+    const required = (await sessionHooks(two.hook, two.scope)).scope;
+    assert.deepEqual(required.requiredEvents, ["PreToolUse"]);
+    assert.deepEqual(required.requiredHooks, ["beta"]);
+    assert.deepEqual(required.requiredByEvent, { PreToolUse: ["beta"] });
+    console.log("ok  필수 훅을 실행할 이벤트와 함께 전달하고 이전 판의 필드도 유지한다");
+    await sql("UPDATE org_hook SET version=2 WHERE id='beta'");
     await assert.rejects(switchTo(other, "box-one-31007035"));
     assert.deepEqual(await listAttachedApps("box-one-31007035"), []);
     await sql(`UPDATE org_session_assets SET applied=applied #- '{active,0,required}' WHERE session_id=$1`, [other]);

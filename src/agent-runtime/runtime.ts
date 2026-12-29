@@ -198,6 +198,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
     const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
     const from = { installationId: at.installationId, eventId: req.eventId };
+    const signalClosed = Symbol("signalClosed");
     try {
       const done = await st.withTx(async (c) => {
         const inbound = await st.claimInbound(c, { ...from, kind: "work" });
@@ -216,6 +217,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
           conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply || req.handed ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
           attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds, ...(req.handed ? { handed: req.handed.how.trim() } : {}) },
         });
+        if (requester.signalId !== undefined && (requester.signalId !== req.eventId ||
+            !await st.acceptSignal(c, requester.signalId, agentKey, routine, outId("r",run.id)))) throw signalClosed;
         const ahead = open.filter((r) => r.state !== "waiting").length;
         await st.emit(c, run, "accepted", { ahead, agent: null, sourceEventId: req.eventId, requester: requester.actor });
         const result: ReceiveResult = { status: "accepted", conversationId: outId("c", conv.id), runId: outId("r", run.id), ahead };
@@ -229,6 +232,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       push(done.conv);
       return done.result;
     } catch (e) {
+      if (e === signalClosed) return refused("not_allowed", "중지되었거나 처리 시간이 지난 호출입니다.");
       //  배포 중 — 새 칸이 아직 없다. 꺼져 있는 것("off")과 가른다: 곧 되므로 부르는 쪽이 같은 번호로 다시 부른다.
       if (st.notMigrated(e)) return refused("policy_unavailable", NOT_READY);
       throw e;

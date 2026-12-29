@@ -90,6 +90,73 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       assert.equal(await appIsOn("builder"), false);
     });
 
+    await t.test("필요한 전개가 실패한 앱은 다음 등록 때 상태만 복구하고 사용을 켜지 않는다", async () => {
+      const { installLoadedApp } = await import("../../dist/apps/install-run.js");
+      const { loadAppPackage } = await import("../../dist/apps/loader.js");
+      const id = "failed-install";
+      const dir = mkdtempSync(path.join(root, "retry-"));
+      writeFileSync(path.join(dir, "lively-app.json"), JSON.stringify({ id, title: id, version: "1.0.0" }));
+      const loaded = await loadAppPackage(dir, { builtin: true });
+      await pool.query("ALTER TABLE org_app ADD CONSTRAINT fail_completion CHECK (id <> 'failed-install' OR status <> 'active')");
+      try {
+        await assert.rejects(installLoadedApp(loaded, { kind: "builtin" }, { actor: "system" },
+          { automatic: true, initialEnabled: false }), /설치 실패/);
+      } finally { await pool.query("ALTER TABLE org_app DROP CONSTRAINT fail_completion"); }
+      assert.equal((await getApp(id)).status, "failed");
+      assert.equal((await getApp(id)).enabled, false);
+      assert.deepEqual((await seedBuiltinApps(root, undefined, { only: [id] })).updated, [id]);
+      assert.equal((await getApp(id)).status, "active");
+      assert.equal((await getApp(id)).enabled, false);
+      assert.deepEqual((await seedBuiltinApps(root, undefined, { only: [id] })).skipped, [id]);
+    });
+
+    await t.test("담당 배정 회수가 실패하면 개인 동의만 회수한 상태로 남기지 않는다", async () => {
+      const { revokeAllGrantsForMember } = await import("../../dist/org/store/apps.js");
+      const who = "grant-transaction";
+      await pool.query("INSERT INTO org_app_grant(app_id,member_id) VALUES ('browser',$1)", [who]);
+      await pool.query(`INSERT INTO org_agent_app_grant(app_id,member_id,granted_by,agent_assignment)
+        VALUES ('browser',$1,'boss','{}')`, [who]);
+      const times = async () => (await pool.query(`SELECT revoked_at FROM org_app_grant WHERE member_id=$1
+        UNION ALL SELECT revoked_at FROM org_agent_app_grant WHERE member_id=$1`, [who])).rows.map(r => r.revoked_at);
+      await pool.query("ALTER TABLE org_agent_app_grant ADD CONSTRAINT block_revoke CHECK (member_id <> 'grant-transaction' OR revoked_at IS NULL)");
+      try {
+        await assert.rejects(revokeAllGrantsForMember(who), { code: "23514" });
+        assert.deepEqual(await times(), [null, null]);
+      } finally { await pool.query("ALTER TABLE org_agent_app_grant DROP CONSTRAINT block_revoke"); }
+      assert.equal(await revokeAllGrantsForMember(who), 2);
+      const after = await times();
+      assert.ok(after[0]);
+      assert.deepEqual(after[0], after[1]);
+      assert.equal(await revokeAllGrantsForMember(who), 0);
+    });
+
+    await t.test("구판에서도 개인 동의를 회수하고 같은 이름으로 가입한 다른 웍스는 그대로 둔다", async () => {
+      const { revokeAllGrantsForMember } = await import("../../dist/org/store/apps.js");
+      const who = "grant-legacy", foreign = randomUUID();
+      await pool.query("INSERT INTO org_app_grant(app_id,member_id) VALUES ('browser',$1)", [who]);
+      await pool.query(`INSERT INTO org_app(tenant_id,id,title,manifest,source,status,enabled)
+        VALUES ($1,'browser','다른 웍스의 브라우저','{}','{"kind":"builtin"}','active',true)`, [foreign]);
+      try {
+        await pool.query("INSERT INTO org_app_grant(tenant_id,app_id,member_id) VALUES ($1,'browser',$2)", [foreign, who]);
+        await pool.query("ALTER TABLE org_agent_app_grant RENAME TO before_agent_app_grant");
+        try {
+          assert.equal(await revokeAllGrantsForMember(who), 1);
+          const current = await pool.query("SELECT tenant_id FROM org_app_grant WHERE member_id=$1 AND revoked_at IS NULL", [who]);
+          assert.deepEqual(current.rows, [{ tenant_id: foreign }]);
+        } finally { await pool.query("ALTER TABLE before_agent_app_grant RENAME TO org_agent_app_grant"); }
+      } finally { await pool.query("DELETE FROM org_app WHERE tenant_id=$1 AND id='browser'", [foreign]); }
+    });
+
+    await t.test("미리보기에 다른 레포를 저장하면 다시 열 때도 새 레포와 작업 경로가 일치한다", async () => {
+      const { canonicalWorktree, getPreviewEnvForRoute, upsertPreviewEnv } = await import("../../dist/preview/preview-envs.js");
+      const id = "check-repo-update", project_id = 856791;
+      await upsertPreviewEnv({ id, project_id, repo: "first" });
+      await upsertPreviewEnv({ id, repo: "second" });
+      const saved = await getPreviewEnvForRoute(id);
+      assert.equal(saved?.repo, "second");
+      assert.equal(saved?.worktree_path, canonicalWorktree(project_id, "second"));
+    });
+
     await t.test("소유 앱과 등록 판을 확인하고 이전 버전·다른 세션의 일반 훅으로는 전달하지 않는다", async () => {
       const { approvedAppHooks } = await import("../../dist/apps/app-hook-references.js");
       const { listOrgHooks, listEnabledHooks } = await import("../../dist/org/store/hooks.js");
@@ -274,12 +341,25 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
         await toggle(id, true);
         assert.ok(!(await gatedOffToolNames()).has(name));
       }
+      const protectedApp = "vault-use";
+      const needsVault = { dependencies: [{ app: "passwords" }] };
+      await install(protectedApp, needsVault);
+      await install("vault-middle", needsVault);
+      await toggle(protectedApp, false);
       await callVault(false);
       await toggle("passwords", true);
       assert.equal(await vaultAvailable(), false, "기존 관리자 설정을 등록부가 우회하지 않는다");
       assert.equal((await detail("passwords")).status, "disabled");
       assert.ok((await gatedOffToolNames()).has("vault_list"));
-      await callVault(true);
+      try {
+        await assert.rejects(install("vault-dependent", needsVault), /필요/);
+        await assert.rejects(install("vault-indirect", { dependencies: [{ app: "vault-middle" }] }), /필요/);
+        await assert.rejects(toggle(protectedApp, true), /필요/);
+        assert.equal((await getApp(protectedApp)).enabled, false);
+        assert.equal(await getApp("vault-dependent"), null);
+      } finally { await callVault(true); }
+      await toggle(protectedApp, true);
+      assert.equal((await getApp(protectedApp)).enabled, true);
       assert.equal(await vaultAvailable(), true);
     });
 
@@ -380,6 +460,23 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       assert.equal(override.origin, "modified");
       assert.equal(override.version, "3.2.0");
       assert.notEqual((await getApp("browser")).builtin_version, override.version);
+    });
+
+    await t.test("기본 앱 설치에 실패한 행이 남아 있어도 두 설정에서 변경 없음으로 응답하지 않는다", async () => {
+      const { switchAgentRecord } = await import("../../dist/capabilities/record-switch.js");
+      const turnOn = async () => [
+        (await registry.get("org_vault_set").handler({ enabled: true }, admin, { source: "web" })).app,
+        (await switchAgentRecord(true, admin.userId, "web", {}, { withoutDefaultAgent: true })).app,
+      ];
+      await pool.query("UPDATE org_app SET status='failed' WHERE id IN ('passwords','agent-record')");
+      await pool.query("ALTER TABLE org_app ADD CONSTRAINT fail_retry CHECK (id NOT IN ('passwords','agent-record') OR status <> 'active')");
+      try {
+        assert.deepEqual(await turnOn(), ["failed", "failed"]);
+      } finally { await pool.query("ALTER TABLE org_app DROP CONSTRAINT fail_retry"); }
+      assert.deepEqual(await turnOn(), ["installed", "installed"]);
+      assert.deepEqual(await turnOn(), ["unchanged", "unchanged"]);
+      await pool.query("UPDATE org_app SET source=$1::jsonb WHERE id IN ('passwords','agent-record')", [JSON.stringify({ kind: "inline" })]);
+      assert.deepEqual(await turnOn(), ["failed", "failed"], "같은 키의 웍스 앱이 기본 앱 설치를 대신할 수 없다");
     });
   } finally {
     await pool?.end().catch(() => {});

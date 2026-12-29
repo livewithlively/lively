@@ -71,7 +71,7 @@ export function runnerResults(log) {
   return results;
 }
 
-export function controlResults(log) {
+export function controlResults(log, overall) {
   const results = {};
   for (const line of log.trim().split(/\r?\n/)) {
     if (!line) continue;
@@ -87,6 +87,15 @@ export function controlResults(log) {
     results[key] = { passed, tap, skipNotes: 0 };
   }
   check(Object.keys(results).length > 0, "제어 서버의 파일별 결과가 없습니다.");
+  if (overall) {
+    // 개별 파일에 붙일 수 없는 항목이 남으면 전체 합계가 있어도 두 판의 시험 범위를 비교할 수 없다.
+    const rows = Object.values(results);
+    check(rows.every(row => row.tap), "제어 서버의 파일별 시험 집계가 누락됐습니다.");
+    for (const name of ["tests", "pass", "fail", "cancelled", "skipped", "todo"]) {
+      const sum = rows.reduce((total, row) => total + row.tap[name], 0);
+      check(overall[name] === sum, "제어 서버의 파일별 집계와 전체 집계가 다릅니다. " + name);
+    }
+  }
   return results;
 }
 
@@ -133,16 +142,14 @@ export function capture(input) {
   };
   snapshot.effects = json(input.effects);
   check(Object.keys(snapshot.effects).length > 0, "동작 자료가 없습니다.");
-  snapshot.results = repository === "lively" ? runnerResults(log) : controlResults(read(input.fileResults));
+  const control = repository === "lvly-cloud" ? tapCounts(log) : null;
+  if (repository === "lvly-cloud") check(control?.tests > 0, "제어 서버의 시험 결과가 없습니다.");
+  snapshot.results = control ? controlResults(read(input.fileResults), control) : runnerResults(log);
   for (const [file, item] of Object.entries(files)) {
     if (item.group === "unit") check(snapshot.results[file], "실행 결과 누락 " + file);
   }
   for (const file of Object.keys(snapshot.results)) check(files[file]?.group === "unit", "대상 밖의 시험 " + file);
-  if (repository === "lvly-cloud") {
-    const tap = tapCounts(log);
-    check(tap?.tests > 0, "제어 서버의 시험 결과가 없습니다.");
-    snapshot.results.control = { passed: Number(exit) === 0, tap, skipNotes: 0 };
-  }
+  if (control) snapshot.results.control = { passed: Number(exit) === 0, tap: control, skipNotes: 0 };
   return snapshot;
 }
 

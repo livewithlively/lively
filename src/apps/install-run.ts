@@ -3,6 +3,7 @@
 //  설치 시맨틱을 쓰도록 한 곳에 둔다(선례: seed 가 인라인하던 diff/runInstall 블록을 여기로 승격).
 import { getApp, withAppInstallLock, getAppsByIds, listComponents, upsertUiAsset, pruneUiAssets, upsertRuntimeAsset, pruneRuntimeAssets } from "../org/store/apps.js";
 import { packageOf } from "./product-packages.js";
+import { effectiveAppState, preserveStoppedApp } from "./builtin-switches.js";
 import { buildInfo } from "../build-info.js";
 import { checkCoreVersion } from "./package-version.js";
 import { requiredApps, validateDependencies } from "./app-contributions.js";
@@ -74,7 +75,9 @@ export async function requireActiveDependencies(id: string, manifest: unknown, w
       if (!canSeeApp(app, who)) continue;
       const current = await viewAppFor(app, who);
       if (current.view !== appViewFor(app, who)) continue;
-      rows.push(current.app);
+      const effective = await effectiveAppState(current.app);
+      rows.push(effective);
+      if (!effective.enabled || effective.status !== "active") continue;
       for (const dep of requiredApps(current.app.manifest)) if (!seen.has(dep.app)) pending.add(dep.app);
     }
   }
@@ -98,7 +101,7 @@ async function installLoadedAppNow(loaded: LoadedApp, source: unknown, ctx: Writ
     || (!existing && !shipped && packageOf({ kind: "builtin", id }))) {
     throw new HttpError(409, "다른 앱이 쓰는 식별자입니다. 다른 이름으로 등록해 주세요.");
   }
-  if (opts.automatic && existing && (!existing.enabled || existing.status === "disabled" || isOverrideSource(existing.source))) {
+  if (opts.automatic && existing && (preserveStoppedApp(existing) || isOverrideSource(existing.source))) {
     throw new HttpError(409, "앱의 사용 상태나 수정판이 바뀌어 자동 갱신을 보류했습니다.");
   }
   await requireActiveDependencies(id, loaded.manifest, { userId: String(ctx.actor ?? "") });

@@ -19,8 +19,8 @@ import { listAttachedApps, requireSessionParticipant, sessionsWithApp } from "..
 import { PRODUCT_PACKAGES, packageOf, registeredProduct, type ProductPackage } from "../apps/product-packages.js";
 import { describeApp, featureOwner, addProperty, summary, type AppDetail, type AppInfo } from "../apps/property-model.js";
 import { resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
-import { agentRecordEnabledSafe, agileEnabledSafe } from "../v6/record/enabled.js";
-import { vaultEnabledSafe } from "../vault/enabled.js";
+import { agentRecordEnabledSafe } from "../v6/record/enabled.js";
+import { effectiveAppState } from "../apps/builtin-switches.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
 
@@ -37,17 +37,12 @@ function parse(raw: unknown) {
   return result.data;
 }
 const missing = () => new HttpError(404, "앱을 찾지 못했습니다.");
-const switches = new Map<string, () => Promise<boolean>>([
-  ["agent-record", agentRecordEnabledSafe], ["agile", agileEnabledSafe], ["passwords", vaultEnabledSafe],
-]);
 async function accessible(row: OrgApp, who: Viewer) {
   const view = appViewFor(row, who);
   if (view === "none") return null;
   const pick = await viewAppFor(row, who);
   if (view !== pick.view) return null; // 공개 판이 없을 때도 남의 초안을 읽지 않는다.
-  const check = isBuiltinSource(pick.app.source) && pick.app.enabled ? switches.get(pick.app.id) : undefined;
-  const app = check && !await check() ? { ...pick.app, enabled: false } : pick.app;
-  return { app, view };
+  return { app: await effectiveAppState(pick.app), view };
 }
 async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser) {
   const overrides = withToolsOff(await listBuiltinOverrides(), await gatedOffToolNames());

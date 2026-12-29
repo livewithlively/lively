@@ -38,7 +38,7 @@ t("C1 MCP instrument — 핸들러를 앱 읽기 범위 안에서 부른다", ()
 
 t("C2 REST 능력 어댑터 — cap.handler 를 범위 안에서 부른다", () => {
   const s = src("web.ts");
-  assert.match(s, /runWithAppReadScope\(user, \(\) => cap\.handler\(input, user, \{/);
+  assert.match(s, /runWithAppReadScope\(user, \(\) => withRequestKey\(cap, user, input, req\.headers\['idempotency-key'\], \(\) => cap\.handler\(input, user, \{/);
   assert.doesNotMatch(s, /res\.json\(await cap\.handler\(/, "감싸지 않은 능력 호출이 남아 있으면 안 된다");
 });
 

@@ -77,6 +77,8 @@ function connectionBinding(req: express.Request): string {
     user?.appId,user?.appServer,user?.run?.run,user?.sessionCredential,
     user?.toolCeiling,user?.scopes,user?.grants,sessionFromHeaders(h),h["x-lively-task"],
     readOnlyFromHeaders(h),incognitoFromHeaders(h),
+    // 초기화 때 정한 도구 설명·작업 안내와 실제 호출 환경을 맞춘다. 같은 하네스의 다른 표기는 허용한다.
+    agentFromHeaders(h), h[JOB_SHELL_HEADER] === "1",
   ])).digest("hex");
 }
 

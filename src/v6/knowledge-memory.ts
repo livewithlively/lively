@@ -28,13 +28,15 @@ export function memoryText(value: unknown, max: number, field: string): string {
 
 // 잠긴 원문은 공개범위 축 설정·긴급열람 여부와 무관하게 각 당사자의 실제 허용 목록을 본다.
 // 작성자와 검토자 가운데 한 명이라도 원자료를 잃으면 제목·건수·기존 피드백까지 함께 숨긴다.
-function sourcesVisible(ids: string): string {
+function sourcesVisible(ids: string, reviewer: number | "f.actor" = 4): string {
   return `NOT EXISTS (SELECT 1 FROM unnest(${ids}) AS d(id)
     WHERE NOT EXISTS (SELECT 1 FROM source s WHERE s.id = d.id AND s.lifecycle = 'active'
-      AND ${sourceVisSql(3)} AND ${sourceVisSql(4)}))`;
+      AND ${sourceVisSql(3)} AND ${sourceVisSql(reviewer)}))`;
 }
-const documentWhere = `m.owner_agent = $1 AND m.personal_member = $2 AND m.author = $3
-  AND ${sourcesVisible("m.derived_from")}`;
+const owned = "m.owner_agent = $1 AND m.personal_member = $2 AND m.author = $3";
+const documentWhere = `${owned} AND ${sourcesVisible("m.derived_from")}`;
+// 의견은 작성 당시 리더의 신원과 기억 주인의 현재 허용 범위를 모두 검사한다.
+export const feedbackDocumentWhere = `${owned} AND ${sourcesVisible("m.derived_from", "f.actor")}`;
 
 /** 일반 지식에 대한 대여를 찾기 전에 이름 하나의 원래 담당과 출처만 확인한다. */
 export async function hasMemory(scope: MemoryScope, name: string): Promise<boolean> {
@@ -44,28 +46,30 @@ export async function hasMemory(scope: MemoryScope, name: string): Promise<boole
 }
 
 export async function findMemories(
-  scope: MemoryScope, options: { name?: string; q?: string; limit?: number; offset?: number; orderBy?: string; feedback?: true | number } = {},
+  scope: MemoryScope, options: { name?: string; q?: string; limit?: number; offset?: number; orderBy?: string } = {},
   db: Db = itemsPool, reviewer = scope.member,
 ): Promise<{ rows: MemoryDocument[]; total: number }> {
   const { name, q, limit = 25, offset = 0 } = options;
   const patterns = q?.trim() ? parseQueryTerms(q).flatMap(termPatterns) : [];
   if (q?.trim() && !patterns.length) return { rows: [], total: 0 };
+  // 마지막 페이지 뒤에서도 합계가 필요하다. 같은 시점에 권한을 확인한 번호만 세고 해당 페이지의 본문만 가져온다.
   const result = await db.query(
-    `SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,
-       count(*) OVER () AS result_count
+    `WITH visible AS (
+       SELECT m.id, row_number() OVER (ORDER BY (m.title ILIKE ANY($6)) DESC,
+         ${options.orderBy === "name" ? "m.name" : "m.updated_at DESC, m.id DESC"}) AS pos
        FROM knowledge_agent_memory m
        JOIN agent a ON a.id = m.owner_agent AND a.stage NOT IN ('paused','retired')
        WHERE ${documentWhere} AND ($5::text IS NULL OR m.name = $5)
          AND (cardinality($6::text[]) = 0 OR m.title ILIKE ANY($6) OR m.body_md ILIKE ANY($6))
-         AND (NOT $9::boolean OR EXISTS (SELECT 1 FROM agent_memory_review f
-           WHERE f.kind='feedback' AND f.memory_id=m.id AND f.target_id=m.owner_agent
-             AND ($10::bigint IS NULL OR f.id=$10)))
-       ORDER BY (m.title ILIKE ANY($6)) DESC, ${options.orderBy === "name" ? "m.name" : "m.updated_at DESC, m.id DESC"}
-       LIMIT $7 OFFSET $8`,
-    [scope.id, scope.personal, scope.member, reviewer, name ?? null, patterns, Math.min(Math.max(limit, 1), 500), offset,
-      !!options.feedback, typeof options.feedback === "number" ? options.feedback : null]);
-  const rows = result.rows as (MemoryDocument & { result_count: string })[];
-  return { rows, total: Number(rows[0]?.result_count ?? 0) };
+     )
+     SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at, summary.result_count
+       FROM (SELECT count(*) AS result_count FROM visible) summary
+       LEFT JOIN visible v ON v.pos > $8::bigint AND v.pos <= $8::bigint + $7::int
+       LEFT JOIN knowledge_agent_memory m ON m.id=v.id
+     ORDER BY v.pos`,
+    [scope.id, scope.personal, scope.member, reviewer, name ?? null, patterns, Math.min(Math.max(limit, 1), 500), offset]);
+  const rows = result.rows.filter(row => row.id != null) as MemoryDocument[];
+  return { rows, total: Number(result.rows[0]?.result_count ?? 0) };
 }
 
 export function memoryView(doc: MemoryDocument, light = false) {

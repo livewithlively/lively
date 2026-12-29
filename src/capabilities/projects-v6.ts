@@ -6,7 +6,7 @@ import { getWritingFormat } from "../org/store/runtime-config.js";   // 서술 �
 import type { WritingFormat } from "../org/policies/writing-format.js";
 import { z } from "zod";
 import { canSeeProjectRow, canSeeProjectRowVis, projectVisFor, visibleListIds, listVisible, hiddenProjects, PUBLIC_VIEWER } from "../v6/visibility.js";
-import { checkTaskAssignees } from "../v6/task-participation.js";
+import { prepareTaskAssignees } from "../v6/task-participation.js";
 import { releaseProjectDraft } from "../v6/project-draft.js";
 import { HttpError, parseId } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
@@ -1405,12 +1405,12 @@ const taskCreateV6: Capability = {
     //  ⚠ parentTaskId 를 먼저 본다 — createTask 는 그게 있으면 **그것만으로** 부모를 해소하고 projectId 는 무시한다.
     //   projectId 만 검사하면 "보이는 프로젝트 id + 안 보이는 부모 태스크" 조합으로 남의 프로젝트에 글을 심을 수 있다.
     await assertProjectVisible(input.parentTaskId ?? input.projectId, ctx);
-    await checkTaskAssignees(input.parentTaskId ?? input.projectId, input);
+    const verify = await prepareTaskAssignees(input.parentTaskId ?? input.projectId, input);
     // 서술 형식 — reject 규칙에 걸린 에이전트 본문은 받지 않는다(사람의 웹 입력은 안내만). 이어쓰기는 덧붙이는 조각만 본다.
     const { info: style, rejects, guide } = await checkWriting("project", { title: null, body: input.description ?? null },
       { human: isHumanWriter(user, ctx) });
     if (rejects.length) throw await rejectWriting("project", null, input.name, rejects, guide, ctx);
-    const task = await createTask(input, writeCtx);
+    const task = await createTask(input, writeCtx, verify);
     // #5522 — 일부러 만든 태스크다(세션이 저절로 갖는 태스크는 session-task.ts 가 만들고 이 길을 안 지난다) → 초안이면 푼다.
     await releaseProjectDraft(task.id, "task", writeCtx);
     const rootId = await rootProjectIdOfTaskNode(task); // 하위태스크면 부모 task→프로젝트로 거슬러 해석.
@@ -1505,7 +1505,7 @@ const taskUpdateV6: Capability = {
   handler: async (input: TaskUpdateV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     assertNoContentSecrets(input, new Set(["description_base"]));   // #4501
     await assertProjectVisible(input.id, ctx, "태스크");
-    await checkTaskAssignees(input.id, input, true);
+    const verify = await prepareTaskAssignees(input.id, input, true);
     const { id, reschedule_dependents, reason, ...patch } = input;
     // 본문은 교체(description)와 이어쓰기(append_description) 중 하나만 — 함께 오면 의도 모호(교체 후 append?)라 거부.
     if (patch.description !== undefined && patch.append_description !== undefined)
@@ -1520,7 +1520,7 @@ const taskUpdateV6: Capability = {
     //  다른 수정까지 막히지 않게. 옮겨 붙인 첫 지시 인용(프로젝트 이관)은 사람의 지시문이라 그 절만 빼고 본다.
     const { info: style, rejects, guide } = await checkProjectText(patch, id, user, undefined, ctx);
     if (rejects.length) throw await rejectWriting("project", String(id), null, rejects, guide, ctx);
-    const task = await updateTask(id, patch, writeCtx);
+    const task = await updateTask(id, patch, writeCtx, verify);
     const rescheduled = before ? await propagateReschedule(id, before, task, writeCtx) : [];
     const rootId = await rootProjectIdOfTaskNode(task);
     if (rootId) await regenAgents(rootId);  // 이름/상태 등 변경 → AGENTS.md 태스크 인덱스 갱신.

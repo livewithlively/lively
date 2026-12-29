@@ -36,7 +36,7 @@ import { join, dirname, basename, relative, isAbsolute } from "node:path";
 //  따로 하드코딩돼 어긋날 수 있었다(어긋나면 관측·로컬토글에서 그 종류가 통째로 안 보인다).
 //  ⚠ 이 import 가 성립하려면 harness-registry.mjs 가 이 파일과 **같은 디렉터리**로 설치돼야 한다
 //   (설치 시 ~/.lively/hooks/ 로 평평하게 복사되므로) → user-install 의 HOOK_SCRIPTS 에 등재돼 있다.
-import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile } from "./harness-registry.mjs";
+import { resolveHarness, harness, placementFor, assetDirsFor, assetDirNames, isForeignGrokInvocation, isForeignCursorInvocation, claudeConfigDir, codexHomeDir, sessionTokenFromFile, sessionTokenFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceRoute, inScopeNow } from "./record-scope.mjs";
 
@@ -639,6 +639,12 @@ function readHookInput(ms = 300) {
 }
 
 async function main() {
+  // 대화 전용 배정은 실행기가 직전에 준비했다. 다른 대화가 공유하는 사용자 설정은 건드리지 않는다.
+  if (process.env.LIVELY_ASSET_SCOPE || process.env.LIVELY_SESSION_ASSET_FILE === "1") return;
+  const credential = sessionTokenFile(HOME);
+  if (credential && existsSync(credential)) {
+    try { if (JSON.parse(readFileSync(credential, "utf8"))?.assetScope) return; } catch { return; }
+  }
   // 전역 도구 설정에 한 조직의 자산을 다른 조직용으로 덮어쓰지 않는다.
   if (workspaceRoute()) return;
   if (hookDisabled()) return;

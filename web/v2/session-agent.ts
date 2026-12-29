@@ -42,7 +42,8 @@ export function openSessionAgent(session: string): void {
     const name = unusable ? '요청 불가' : active?.name || '기본 담당';
     if (!current.default && assigned && assigned === base) choices.push([assigned.key, '담당 · ' + assigned.name]);
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
-    const stale = unusable && !current.default;
+    // 서버가 실제로는 기본 담당으로 응답해도 usable=false와 함께 이전 배정의 키를 남긴다.
+    const stale = unusable && (!current.default || !!current.agent?.key);
     if (stale) choices.unshift(['@unavailable', '요청 불가']);
     const start = stale ? '@unavailable' : current.default ? '' : assigned!.key;
     const host = el('div', {});
@@ -84,7 +85,7 @@ export function openSessionAgent(session: string): void {
     host.append(group('', null,
       row('현재 담당', null, value(name)),
       row('이 대화의 앱과 도구', null, button('확인', () => openSessionAssets(session), '', { label: '이 대화의 앱과 도구 확인' })),
-      agents.length ? row('담당 변경', null, selector) : none('요청할 수 있는 에이전트가 없습니다.'),
+      agents.length || stale ? row('담당 변경', null, selector) : none('요청할 수 있는 에이전트가 없습니다.'),
       active ? row('업무와 실행 이력', null, button('열기', () => open('work'))) : null,
       active ? row('담당 설정', null, button('열기', () => open('settings'))) : null,
     )!);

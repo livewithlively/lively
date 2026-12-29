@@ -62,7 +62,7 @@ export async function enqueueSignal(appId: string, sender: string, message: Sign
     }
     const rows = (await db.query<Candidate>(CANDIDATES + `
       AND t.spec->>'app'=$1 AND t.spec->>'kind'=$2 AND t.spec->>'name'=$3 AND t.spec->>'enabled'='true'
-      ORDER BY t.agent_key, t.key FOR SHARE OF t`, [app.id,message.kind,message.name])).rows;
+      ORDER BY t.agent_key, t.key FOR SHARE OF a, t`, [app.id,message.kind,message.name])).rows;
     const ready = rows.filter(r => permitted(r,app,message,sender,teams) && dutyOf(r));
     const targets = selectTargets(currentWorkspaceId(),app,message,ready);
     let delay: number | null = null;

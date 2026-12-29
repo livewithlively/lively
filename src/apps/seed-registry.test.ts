@@ -79,6 +79,19 @@ test("자동 설치가 첫 부팅이나 실패 뒤 재시도여도 신규 웍스
   assert.equal(selected.rows.get("browser")?.enabled, true);
 });
 
+test("꺼진 상태로 설치하다 실패한 선택 앱은 다시 설치해도 의존 앱과 함께 켜지지 않는다", async () => {
+  const pkgs = [{ id: "browser" }, { id: "helper", needs: ["browser"] }];
+  for (const status of ["failed", "installing"] as const) {
+    const retry = await run(pkgs, [row("browser", { status, enabled: false })]);
+    assert.deepEqual(retry.installed, ["browser"]);
+    assert.equal(retry.rows.get("browser")?.status, "active");
+    assert.equal(retry.rows.get("browser")?.enabled, false);
+    assert.deepEqual(retry.skipped, ["helper"]);
+  }
+  const disabled = row("browser", { enabled: false });
+  assert.deepEqual((await run(pkgs, [disabled])).installed, []);
+});
+
 test("필요한 앱부터 한 번씩 설치하고 중간 실패가 나면 의존 앱의 구판을 보존한다", async () => {
   const pkgs = [{ id: "child", needs: ["parent"] }, { id: "parent", needs: ["base"] }, { id: "base" }, { id: "other" }];
   const ok = await run(pkgs);

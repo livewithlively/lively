@@ -3,7 +3,7 @@ import type { LivelyUser } from "../context.js";
 import { boundTenantId, itemsPool } from "../db/client.js";
 import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
-import { getAppsByIds, listActiveGrants } from "../org/store/apps.js";
+import { appInstallations, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
 import { canSeeApp } from "../apps/visibility.js";
 import { toolAllowed } from "../apps/grant.js";
@@ -15,7 +15,7 @@ export const denied = () => new HttpError(403, "이 대화의 실행 정보와 �
 export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
-  applied: SessionAssetChoice & { apps?: SessionAppState[] };
+  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[] };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
@@ -61,19 +61,28 @@ export async function sessionToolFilter(user: LivelyUser): Promise<(name: string
   const ids = attached.filter(id => !row.selection.apps || row.selection.apps.includes(id));
   const allowed = new Set<string>();
   if (ids.length) {
-    const [apps, grants] = await Promise.all([getAppsByIds(ids), listActiveGrants(row.memberId)]);
+    const [apps, grants] = await Promise.all([appInstallations(ids), listActiveGrants(row.memberId)]);
     const approved = new Set(grants.map(grant => grant.app_id));
     for (const app of apps) {
-      if (approved.has(app.id) && app.enabled && app.status === "active" && canSeeApp(app, user)) allowed.add(app.id);
+      if (approved.has(app.id) && matchesInstallation(row, app) && app.enabled && app.status === "active" && canSeeApp(app, user)) allowed.add(app.id);
     }
   }
   return (name, id) => tool(name) && (id === undefined ? !dedicated : allowed.has(id));
 }
 
+// 앱을 직접 고른 대화와 전용 대화는 설치가 바뀌면 승인된 동명 앱이라도 새로 시작한다.
+export function matchesInstallation(row: Pick<Stored, "selection" | "appId" | "applied">, app: {id:string; installation:string}): boolean {
+  if (!row.appId && row.selection.apps === undefined) return true;
+  return row.applied.installations?.[app.id] === app.installation;
+}
+
 // 미지정(기존 연결을 모두 따름)과 명시한 빈 목록을 구분한다. 전용 세션은 자기 앱만 연결한다.
-function sessionAppIds(row: Stored): readonly string[] | undefined {
-  if (!row.appId) return row.selection.apps;
-  return !row.selection.apps || row.selection.apps.includes(row.appId) ? [row.appId] : [];
+async function sessionAppIds(row: Stored): Promise<readonly string[] | undefined> {
+  const ids = !row.appId ? row.selection.apps
+    : !row.selection.apps || row.selection.apps.includes(row.appId) ? [row.appId] : [];
+  if (!ids?.length) return ids;
+  const current = new Set((await appInstallations(ids)).filter(a => matchesInstallation(row, a)).map(a => a.id));
+  return ids.filter(id => current.has(id));
 }
 
 /** 같은 컨테이너의 폴더는 웹 화면에서 따로 연 앱이 아니라 이 대화에 허용한 앱만 전달한다. */
@@ -94,7 +103,7 @@ export async function requireSessionAssetAccess(
     || (credential.purpose !== "mcp" && (appId || tool))) throw denied();
   const row = await getStored(sessionId);
   if (!row) return;
-  const ids = sessionAppIds(row);
+  const ids = await sessionAppIds(row);
   if (row.ended || row.memberId !== user.userId || (appId && ids && !ids.includes(appId))
     || (tool && row.selection.tools && !toolAllowed(row.selection.tools, tool))
     || (await getMember(row.memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId) {

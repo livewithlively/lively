@@ -22,6 +22,7 @@ import { SystemWorkQueue } from "./system-work.js";
 import { automationOf, executionKey } from "./system-automation.js";
 import { schedulerTargets } from "./tenant-fanout.js";
 import { claimCron, type StoredCron } from "./cron-claim.js";
+import { CRON_DEFINITION, cronDefinition, cronChanged, type CronDefinition } from "../org/cron-store.js";
 
 /** 구 DB(컬럼 부재)에서 쓸 기본 임계 — 스키마 마이그레이션 전에도 보호가 걸리게. */
 const DEFAULT_MAX_FAIL_STREAK = 5;
@@ -98,7 +99,7 @@ const occupied = (key: string) => claiming.has(key) || running.has(key);
 const load = () => claiming.size + running.size;
 
 // 시계는 점유 여부까지만 기다린다. 완료를 기다리는 수동 실행도 같은 점유와 반환을 거친다.
-async function startJob(job: StoredCron, manual = false): Promise<{ result: Promise<Outcome> }> {
+async function startJob(job: StoredCron, manual = false, params?: Record<string, unknown>): Promise<{ result: Promise<Outcome> }> {
   const lock = executionKey(currentTenant()?.id, job);
   const skipped = { result: Promise.resolve({ status: "skipped", summary: { detail: "already running" } }) };
   if (occupied(lock)) return skipped;
@@ -106,8 +107,10 @@ async function startJob(job: StoredCron, manual = false): Promise<{ result: Prom
   try {
     const lease = await claimCron(job, manual);
     if (!lease) return skipped;
+    // 이번에만 쓰는 선택은 점유 후 실행 직전에 얹는다. 저장한 설정과 비교할 때 함께 섞지 않는다.
     running.add(lock);
-    const result = executeAndRecord(job, lease.token).finally(async () => {
+    const actual = params ? { ...job, params: { ...(job.params ?? {}), ...params } } : job;
+    const result = executeAndRecord(actual, lease.token).finally(async () => {
       await lease.release();
       running.delete(lock);
     });
@@ -243,11 +246,13 @@ async function tick(): Promise<void> {
 
 // 즉시 실행(온디맨드 'refresh now') — cron_run_now capability 가 호출. 스케줄과 무관하게 1회.
 //  params(#5235) — **이번 1회에만** 잡 params 위에 얹는 값이다. 잡 행은 바꾸지 않는다.
-export async function runCronById(id: string, params?: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  const rows = await q(itemsPool, `SELECT * FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id]);
+export async function runCronById(id: string, params?: Record<string, unknown>, checked?: CronDefinition): Promise<{ status: string; summary: unknown }> {
+  const rows = await q(itemsPool, `SELECT * FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
+    AND ($2::jsonb IS NULL OR ${CRON_DEFINITION}=$2::jsonb)`, [id, checked ? cronDefinition(checked) : null]);
+  if (!rows.length && checked) throw cronChanged();
   if (!rows.length) return { status: "error", summary: { error: "no such cron job: " + id } };
   const job = rows[0] as StoredCron;
-  const started = await startJob(params ? { ...job, params: { ...(job.params ?? {}), ...params } } : job, true);
+  const started = await startJob(job, true, params);
   return started.result;
 }
 

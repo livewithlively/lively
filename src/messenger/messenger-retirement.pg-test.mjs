@@ -76,6 +76,77 @@ await flowTest("mos", async ({
   const now = await atHome(() => agentRoutesOf("liv"));
   chk("기존 호출 조건과 다른 규칙도 그대로 남는다", now.length === 3 && now.every(r => r.enabled) && now[0].match.text_has === "스크럼" && now[2].routine === "summary");
 
+  // #6933 규칙 선택 직후, 사건을 적기 전에 같은 순번의 조건이나 바깥 사람 허용을 수정한다.
+  // 승인한 때와 실행할 때의 규칙이 다르면 담당과 업무가 같아도 메시지를 저장하거나 실행하지 않는다.
+  const race = async (eventId, match) => {
+    const before = rt.works.length;
+    let replaced = false, delivery;
+    await owner("BEGIN");
+    try {
+      await owner("LOCK TABLE org_slack_bridge_event IN SHARE MODE");
+      delivery = bot("스크럼", slack.newTs(), eventId);
+      replaced = await until(async () => (await owner(`SELECT 1 FROM pg_locks WHERE database=
+          (SELECT oid FROM pg_database WHERE datname=current_database())
+        AND relation='org_slack_bridge_event'::regclass AND mode='RowExclusiveLock' AND NOT granted`)).length > 0, 5000);
+      await owner(`UPDATE org_bridge_agent_route SET external=false,match=match || $2::jsonb
+        WHERE tenant_id=$1 AND bridge_id='liv' AND seq=1`, [W1, J(match)]);
+      await owner("COMMIT");
+    } catch (e) { await owner("ROLLBACK"); throw e; }
+    await delivery;
+    await quiet();
+    const [result] = await owner(`SELECT
+      (SELECT count(*)::int FROM org_slack_bridge_event WHERE tenant_id=$1 AND bridge_id='liv' AND event_key=$2) AS claimed,
+      (SELECT count(*)::int FROM org_messenger_inbox WHERE tenant_id=$1 AND installation_id='liv' AND event_key=$2) AS inbox`,
+      [W1, "e:" + eventId]);
+    chk("선택과 접수 사이에 규칙을 바꾸면 사건 번호만 남긴다 " + eventId,
+      replaced && rt.works.length === before && result.claimed === 1 && result.inbox === 0,
+      {replaced,before,after:rt.works.length,...result});
+  };
+  await owner("UPDATE org_bridge_agent_route SET external=true WHERE tenant_id=$1 AND bridge_id='liv' AND seq=1", [W1]);
+  await race("EvDenied", {});
+  await race("EvChanged", {text_has:"회의"});
+  const beforeFresh = rt.works.length;
+  await bot("회의", slack.newTs(), "EvChangedNew");
+  await until(() => rt.works.length > beforeFresh, 5000); await quiet();
+  chk("바뀐 조건으로 들어온 다음 사건은 실행한다", rt.works.at(-1)?.eventId === "e:EvChangedNew");
+
+  // 일반 멘션을 받고 참여자·채널을 조회하는 도중에도 외부 허용이 꺼질 수 있다.
+  const inbox = await dist("messenger/store.js");
+  const { handleSignal } = await dist("messenger/inbound.js");
+  const setOutside = external => owner(`UPDATE org_bridge_agent_route SET external=$2, routine=NULL
+    WHERE tenant_id=$1 AND bridge_id='liv' AND seq=2`, [W1, external]);
+  await setOutside(true);
+  await atHome(async () => {
+    const route = (await agentRoutesOf("liv", true))[1];
+    const c = { install: "liv", key: "guarded-mention" };
+    const signal = { kind: "post", called: true, text: "스크럼", attachments: [],
+      sender: { externalId: "U0000999", bot: false },
+      place: { scope: "channel", channel: "C0000001", ts: slack.newTs(), root: null } };
+    await inbox.claimAndPut(c, "e:GuardedMention", null, "events_api", {
+      signal, agentKey: route.agent_key, outside: true, byRoute: true, routeSeq: route.seq, routeVersion: route.revision,
+    }, true);
+    const row = await inbox.nextInbox(c);
+    const legacy = { ...row, inbound: { signal, agentKey: route.agent_key, outside: true, byRoute: true } };
+    chk("규칙 번호를 넣기 전에 받은 글도 예전 규칙이 유지되면 처리한다", await inbox.routeStillAssigned(legacy));
+    let sent = false, checked = false;
+    const result = await handleSignal(row, {
+      settings: {},
+      actor: async () => {
+        await setOutside(false);
+        checked = true;
+        return { system: "slack", externalId: "U0000999", kind: "person", standing: "external" };
+      },
+      adapter: { system: "slack", readable: async text => text, placeOf: async () => ({ scope: "channel", external: true }) },
+    }, { receive: async () => { sent = true; return { status: "duplicate" }; } }, Date.now());
+    chk("외부 구성원을 확인하는 사이 허용이 꺼지면 대화 실행기에 보내지 않는다",
+      checked && !sent && result.outcome==="filtered:호출 중단");
+    chk("규칙 번호를 모르는 구판 글도 외부 허용이 꺼졌으면 처리하지 않는다", !await inbox.routeStillAssigned(legacy));
+    await owner(`UPDATE org_bridge_agent_route SET external=true, created_at=clock_timestamp()
+      WHERE tenant_id=$1 AND bridge_id='liv' AND seq=2`, [W1]);
+    chk("구판 글을 받은 뒤 같은 조건으로 다시 만든 규칙에 넘기지 않는다", !await inbox.routeStillAssigned(legacy));
+    await inbox.finishInbox(row, result.outcome);
+  });
+
   // 새 열을 아직 만들지 못한 배포 중에도 퇴임 트랜잭션과 이전 다리의 스위치가 함께 반영돼야 한다.
   await owner("ALTER TABLE org_bridge_agent_route RENAME COLUMN retired_at TO old_retired_at");
   try {

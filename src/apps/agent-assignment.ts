@@ -8,8 +8,8 @@ import { HttpError } from "../http-error.js";
 import { DANGEROUS_SCOPES } from "../auth/scopes.js";
 import { getMember } from "../org/store/members.js";
 import { effectiveScopes, memberGrants, permits } from "../auth/permissions.js";
-import { getAppsByIds, listApps, type OrgApp } from "../org/store/apps.js";
-import { appMcpToolsOf, type AppMcpToolDecl } from "./app-mcp-decl.js";
+import { appInstallations, type OrgApp } from "../org/store/apps.js";
+import { appToolRelease, appMcpToolsOf, type AppMcpToolDecl } from "./app-mcp-decl.js";
 import { appMcpExecutor } from "./app-mcp-executors.js";
 import { parseAppManifest } from "./manifest.js";
 import { resolveGrant } from "./grant.js";
@@ -26,7 +26,7 @@ export type AssignedApp = { id:string; title:string; approval:string; release:st
 const active = (a:Agent) => ["learning","probation","working"].includes(a.stage);
 const conflict = () => new HttpError(409,"에이전트 또는 앱이 바뀌었습니다. 현재 권한을 다시 확인해 주세요.");
 const hash = (v:unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0,24);
-const release = (a:OrgApp) => hash(["installed",a.current_version_no,a.content_hash]);
+
 const ready = (a:OrgApp) => a.enabled && a.status==="active" && a.visibility==="all" &&
   !a.draft_by && !!a.content_hash && !isBuiltinSource(a.source);
 const tool = (d:AppMcpToolDecl):AssignedTool => ({name:d.name,title:d.title??d.name,write:d.level!=="L0"});
@@ -88,7 +88,7 @@ function permissions(a:OrgApp,scopes:string[]) {
 
 export async function agentAppsForAdmin(key:string) {
   const a=await subject(key);
-  const [member,stored,installed]=await Promise.all([memberOf(a),approvals(a.member_id??""),listApps()]);
+  const [member,stored,installed]=await Promise.all([memberOf(a),approvals(a.member_id??""),appInstallations()]);
   const live=new Map(stored.filter(x=>!x.revoked).map(x=>[x.app_id,x]));
   const granted=new Map((member ? await activeAssignments(member.id):[]).map(g=>[g.app_id,g.assignment]));
   const apps=installed.flatMap(item=>{
@@ -97,7 +97,7 @@ export async function agentAppsForAdmin(key:string) {
     const tools=ready(item)?toolsFor(item):[];
     const requested=member && tools.length ? permissions(item,effectiveScopes(member)):null;
     if (!prior && (!requested || given)) return [];
-    const version=release(item);
+    const version=appToolRelease(item,false);
     const allowed=!!requested && !!prior && given?.approved?.release===version &&
       granted.get(item.id)?.id===given?.approved?.id;
     // 변경되거나 내려간 판의 배정은 거둘 수 있다. 비공개가 된 앱의 제목과 내용은 드러내지 않는다.
@@ -117,10 +117,8 @@ export async function setAgentApp(key:string,i:Edit,by:string) {
     if (revisionOf(a,rows)!==i.revision) throw conflict();
     const previous=rows.find(x=>x.app_id===i.app && !x.revoked);
     if (previous && previous.approved?.agent!==key) throw conflict();
-    const current=await db.query("SELECT id FROM org_app WHERE id=$1 FOR SHARE",[i.app]);
-    if (!current.rowCount) throw conflict();
-    const item=await (await import("../org/store/apps.js")).getApp(i.app,db);
-    if (!item || release(item)!==i.release) throw conflict();
+    const [item]=await appInstallations([i.app],{client:db,lock:true});
+    if (!item || appToolRelease(item,false)!==i.release) throw conflict();
     if (!i.allow) {
       if(!previous) return {changed:false};
       await db.query(`UPDATE org_agent_app_grant SET revoked_at=clock_timestamp(),
@@ -147,12 +145,12 @@ export async function assignedApps(member:string,key:string):Promise<AssignedApp
   if (!member) return [];
   const grants=(await activeAssignments(member)).filter(g=>g.assignment.agent===key);
   if (!grants.length) return [];
-  const [m,apps]=await Promise.all([getMember(member),getAppsByIds(grants.map(g=>g.app_id))]);
+  const [m,apps]=await Promise.all([getMember(member),appInstallations(grants.map(g=>g.app_id))]);
   if (!m || m.kind!=="agent" || m.state!=="active" ||
       !permits({grants:memberGrants(m),scopes:effectiveScopes(m)},"memory",{perm:"content",level:"write"})) return [];
   return apps.flatMap(a=>{
     const stamp=grants.find(g=>g.app_id===a.id)?.assignment;
-    if(!stamp || !ready(a) || stamp.release!==release(a) || !permissions(a,effectiveScopes(m))) return [];
+    if(!stamp || !ready(a) || stamp.release!==appToolRelease(a,false) || !permissions(a,effectiveScopes(m))) return [];
     const tools=toolsFor(a);
     return tools.length ? [{id:a.id,title:a.title,release:stamp.release,approval:stamp.id,tools}] : [];
   });

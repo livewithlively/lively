@@ -56,7 +56,7 @@ export async function conversationAgent(session: string, member: string): Promis
 }
 
 /** 원문을 입력값으로 받지 않는다. 독립 업무·기존 위탁의 구간을 중복 기록하지 않는다. */
-export async function observeInput(st: TurnState, raw: unknown, local = false): Promise<void> {
+export async function observeInput(st: TurnState, raw: unknown, local = false, attempt?: string): Promise<void> {
   if (st.read_only || st.incognito || st.harness === "shell" || st.kind === "login") return;
   const { id, owner, harness } = st;
   const entry = await single(itemsPool, "SELECT source,parent_run FROM session_entry WHERE session_id=$1 AND owner=$2", [id,owner]);
@@ -74,7 +74,7 @@ export async function observeInput(st: TurnState, raw: unknown, local = false): 
   const result = conversationPlan(input);
   if (!result.ok) throw new Error("대화의 실행 설정을 확인하지 못했습니다.");
   await applyNotice(id, owner, {
-    action: "submit", event, agent: agentKey, harness, node: st.node_id ?? null,
+    action: "submit", event, attempt, agent: agentKey, harness, node: st.node_id ?? null,
     audience: audienceOf(st),
   }, result.plan);
 }
@@ -162,19 +162,24 @@ export async function applyNotice(session: string, owner: string, notice: TurnNo
     if (await single(c,`SELECT 1 FROM session_entry WHERE session_id=$1
         AND (continued_by IS NOT NULL OR owner<>$2 OR coalesce(origin_id,session_id)<>$3)`,[session,owner,root])) return;
     const event = notice.event ? eventKey(root,notice.event) : undefined;
+    const attempt = "attempt" in notice ? eventRef(notice.attempt) : undefined;
+    const attemptKey = (id: string) => digest("attempt",currentWorkspaceId(),root,id);
     const row = await single(c,`SELECT r.id,r.agent_key,r.state,r.current_event,r.audience,s.harness,s.node_id,s.n,
+        to_jsonb(s)->>'attempt_ref' AS attempt_ref, r.current_event=ANY(s.events) AS input_here,
         floor(extract(epoch FROM s.started_at)*1000) AS started
       FROM session_run r JOIN session_run_segment s ON r.id=s.run_id AND s.ended_at IS NULL
       WHERE r.session_id=$1 AND r.owner=$2 AND r.ended_at IS NULL FOR UPDATE OF r`,[root,owner]);
     const boundary = notice.action === "move" || notice.action === "retry" ? notice.boundary : undefined;
     if (boundary && (!row || Number(row.started) > boundary.created
+      || (row.attempt_ref && boundary.before && row.attempt_ref !== attemptKey(boundary.before))
       || ("from" in boundary && row.node_id !== boundary.from))) return;
     const current: RunningTurn | null = row ? {
       event: row.current_event, agent: row.agent_key, state: row.state, node: row.node_id, harness: row.harness, audience: row.audience,
+      attempt: row.attempt_ref ?? undefined, inputHere: !!row.input_here,
     } : null;
     if (submitted && await single(c,`SELECT 1 FROM session_run_segment s JOIN session_run r ON r.id=s.run_id
       WHERE r.session_id=$1 AND s.events @> ARRAY[$2]::text[] LIMIT 1`,[root,event])) return;
-    const transition = turnTransition(current, { ...notice, event } as TurnNotice);
+    const transition = turnTransition(current, { ...notice, event, attempt: attempt && attemptKey(attempt) } as TurnNotice);
     if (transition === "ignore") return;
     let run = row?.id, n = Number(row?.n ?? 0);
     if (transition === "replace" || transition === "start") {
@@ -214,9 +219,16 @@ export async function applyNotice(session: string, owner: string, notice: TurnNo
       }
       await c.query("UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL",[run]);
     }
-    if (submitted) await c.query(`INSERT INTO session_run_segment(run_id,n,session_id,harness,node_id,reason,events,started_at)
-      VALUES($1,$2,$3,$4,$5,$6,ARRAY[$7]::text[],clock_timestamp())`,[run,n+1,session,notice.harness,notice.node,
-        n === 0 ? (plan?.parentRunId ? "fork" : "start") : transition,event]);
+    if (submitted) {
+      const seat = boundary?.attempt ?? attempt;
+      // 구판 저장소에서 새 열을 만들기 전에도 종전대로 구간을 남긴다. 공개 시도 번호도 원문은 남기지 않는다.
+      const segment = await single(c,`INSERT INTO session_run_segment(run_id,n,session_id,harness,node_id,reason,events,started_at)
+        VALUES($1,$2,$3,$4,$5,$6,ARRAY[$7]::text[],clock_timestamp())
+        RETURNING id,to_jsonb(session_run_segment) ? 'attempt_ref' AS tracks`,[run,n+1,session,notice.harness,notice.node,
+          n === 0 ? (plan?.parentRunId ? "fork" : "start") : transition,event]);
+      if (seat && segment?.tracks)
+        await c.query("UPDATE session_run_segment SET attempt_ref=$2 WHERE id=$1",[segment.id,attemptKey(seat)]);
+    }
   });
 }
 

@@ -66,9 +66,11 @@ function runHook(input, env = {}, resetRequests = true) {
     const cp = spawn(process.execPath, [HOOK], {
       env: {
         ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }),
+        // 이 시험의 임시 포트로만 보고를 받는다. 외부 전송 등 다른 호스트 효과는 계속 막는다.
+        LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
         LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
         LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW,
-        LIVELY_SESSION_ID: BOX,
+        LIVELY_SESSION_ID: BOX, LIVELY_SESSION_ATTEMPT: "",
         //  #6123 — 시험을 띄운 자리의 신호를 물려받지 않는다: 사람 세션(kind=human) 안의 `claude -p` 에서 이 시험을 돌리면 훅이
         //   «안쪽 실행» 으로 보고 보고를 끊어 시험 전부가 빨개진다(nested-run.mjs). 그 판정은 E23 이 env 를 직접 줘서 잰다.
         LIVELY_SESSION_KIND: "", LIVELY_HARNESS: "claude", CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",
@@ -302,6 +304,22 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   const r = await runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", prompt_text: "안녕" });
   const s = states(r);
   s.length === 1 && s[0] === "busy" ? ok("E13 UserPromptSubmit → state=busy(턴 시작)") : bad("E13 busy", `실제=${JSON.stringify(s)}`);
+}
+
+// #6933 — 자리 이동 뒤 같은 입력의 뒤늦은 종료 신호를 구분한다. 예약 정보는 보내지 않는다.
+{
+  const submit = (attempt) => {
+    fresh();
+    return runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", turn_id: "turn-01", prompt: "다시 처리해" },
+      { LIVELY_SESSION_ATTEMPT: attempt, LIVELY_SEAT_RESERVATION: "not-for-reports" });
+  };
+  const reports = (rows) => rows.filter(r => /\/(active|last-prompt)$/.test(r.path)).map(r => JSON.parse(r.body));
+  const moved = await submit("take-02"), pair = reports(moved);
+  pair.length === 2 && pair.every(r => r.attempt_ref === "take-02") && !JSON.stringify(moved).includes("not-for-reports")
+    ? ok("E13a 이동 뒤에는 공개 시도 번호만 두 보고에 싣는다") : bad("E13a 시도 번호", "단계와 입력 보고를 확인해 주세요");
+  const old = reports(await submit(""));
+  old.length === 2 && old.every(r => !("attempt_ref" in r))
+    ? ok("E13a 구판과 이동 전에는 시도 번호 없이 보고한다") : bad("E13a 구판", "구판 보고에 번호를 넣었습니다");
 }
 
 // ── E13b(#2197): UserPromptSubmit 은 **방금 친 말**도 함께 보고한다 — 사이드바 세션 행 둘째 줄의 정본 ──────
@@ -610,6 +628,7 @@ if (process.platform !== "win32") {
       const cp = spawn("bash", ["-c", 'exec -a codex "$0" "$@"', process.execPath, ...codexArgs], {
         env: {
           ...process.env, ...sandboxEnv({ home: HOME, tmp: TMP }),
+          LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_SESSION_ATTEMPT: "",
           LIVELY_OFF: "", LIVELY_HOOKS_OFF: "", LIVELY_MODE: "", LIVELY_READONLY: "", LIVELY_INCOGNITO: "",
           LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: BOX,
           CLAUDE_CODE_ENTRYPOINT: "", CLAUDE_CODE_SESSION_ATTENDED: "",

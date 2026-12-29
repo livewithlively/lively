@@ -215,10 +215,16 @@ try {
   chk("W12 켜짐 — 입력이 틀린 요청은 종전처럼 거절된다(400 · 404 not_enabled 가 아니다)", badOn.every((r) => r.status === 400), badOn.map((r) => [r.status, r.json?.code ?? r.text.slice(0, 60)]));
   const t1 = await toolNames(loginA), me1 = await call("GET", "/api/ui/me", loginA), tools1 = await call("GET", "/api/ui/org/tools", loginA), auto1 = await listAutoApproveToolIds();
   const humanOnly = RECORD_TOOL_SPECS.filter((s) => s.face === "human").map((s) => s.name);
-  const SESSION_AGENT_TOOLS = ["session_agent_attach", "session_agent_detach", "session_agent"];
+  const SESSION_AGENT_TOOLS = ["session_agent_attach", "session_agent_detach", "session_agent", "session_agents"];
+  const SELF_SERVICE = ["agent_recommendations","agent_from_app","agent_triggers","agent_trigger_preview",
+    "agent_trigger_set","agent_duties","agent_duty_preview","agent_duty_set"];
   const AGILE = RECORD_MCP_TOOL_NAMES.filter(isAgileTool);
-  chk("W12 켜짐 — 세션의 도구 목록에 기록 도구가 선다(마흔네 개 — #5827 동적 설정의 피드백 · 회사 목표 · 애자일의 계획 도구 열둘 포함) · 사람 화면 전용 일곱(#5827 1단계 노출 경고 포함)은 켜져 있어도 세션에 없다", RECORD_MCP_TOOL_NAMES.length === 44 && new Set(RECORD_MCP_TOOL_NAMES).size === 44 && AGILE.length === 12 && RECORD_MCP_TOOL_NAMES.every((n) => t1.names.includes(n))
-    //  #5827 4단계 — 세션에 에이전트를 붙이는 도구 셋도 같은 스위치에 묶인다(꺼진 곳의 목록에는 없다 · 격리 리뷰 4단계 R1 F6).
+  const original = RECORD_MCP_TOOL_NAMES.filter(n => !SELF_SERVICE.includes(n));
+  chk("W12 켜짐 — 이전 기록 44개·새 업무와 도구 8개·세션 담당 4개만 늘고 사람 전용 7개는 나오지 않는다",
+    original.length===44 && new Set(original).size===44 && AGILE.length===12 &&
+    RECORD_MCP_TOOL_NAMES.length===52 && new Set(RECORD_MCP_TOOL_NAMES).size===52 &&
+    SELF_SERVICE.every(n => REC.has(n)) && RECORD_MCP_TOOL_NAMES.every(n => t1.names.includes(n) && !t0.names.includes(n))
+    && ["agent_memory_review","agent_memory_feedback"].every(n=>!t0.names.includes(n) && !t1.names.includes(n))
     && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + RECORD_MCP_TOOL_NAMES.length + SESSION_AGENT_TOOLS.length
     && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
   chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);

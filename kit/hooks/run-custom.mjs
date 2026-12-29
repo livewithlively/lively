@@ -36,7 +36,7 @@ import { Worker } from "node:worker_threads";
 import crypto from "node:crypto";
 // 주입 봉투는 하네스별 규약이다 — 표에서 파생한다. ⚠ HARNESS 상수는 종전 계산식 유지(빈 문자열 가능):
 //  이 값이 게이트웨이 질의(`?harness=`)에 그대로 실리므로 여기서 기본값을 채우면 서버가 받는 값이 바뀐다.
-import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile, sessionTokenFile } from "./harness-registry.mjs";
+import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
@@ -158,26 +158,76 @@ const pickCred = (envName, fileVal) => {
   return (SPAWNED ? (env || fileVal) : (fileVal || env)) || "";
 };
 //  #4135 — 세션 토큰 파일이 있으면 그것이 먼저다(게이트웨이가 이 세션 앞으로 나중에 실어 준 정본 — harness-registry sessionTokenFile 머리말).
-let TOKEN = sessionTokenFromFile("hook", HOME, (p) => readFileSync(p, "utf8")) || pickCred("LIVELY_TOKEN", readLocal("token"));
+// 한 번 읽은 파일에서 자격과 범위를 함께 꺼낸다. 갱신 중이어도 서로 다른 두 판을 섞지 않는다.
+const credential = (() => {
+  const file = sessionTokenFile(HOME);
+  if (!file) return null;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    return data && typeof data === "object" && !Array.isArray(data) ? data : { invalid: true };
+  } catch (error) {
+    return error.code === "ENOENT" ? null : { invalid: true };
+  }
+})();
+const sessionToken = typeof credential?.hook === "string" ? credential.hook.trim() : "";
+let TOKEN = sessionToken || pickCred("LIVELY_TOKEN", readLocal("token"));
 let GW_PICKED = pickCred("LIVELY_GATEWAY_URL", readLocal("gateway-url")).replace(/\/$/, "");
 let GW = GW_PICKED || "http://localhost:8080";
 
 // 게이트웨이가 대화를 만들 때 확정한 실행과 설정 판. 세션 번호만 있으면 기존 공통 목록을 쓴다.
 // 격리 환경은 sudo가 환경을 지운 경우에도 같은 세션 자격 파일에서 실행 범위를 읽을 수 있다.
 const ASSET_SCOPE = (() => {
+  const invalid = { invalid: true };
+  const fileRequired = process.env.LIVELY_SESSION_ASSET_FILE === "1";
+  if (credential?.invalid || (fileRequired && (!sessionToken || !credential?.assetScope))) return invalid;
   const raw = process.env.LIVELY_ASSET_SCOPE;
   let scope;
-  if (raw) {
-    try { scope = JSON.parse(raw); } catch { return { invalid: true }; }
-  } else {
-    const file = sessionTokenFile(HOME);
-    if (!file) return null;
-    try { scope = JSON.parse(readFileSync(file, "utf8"))?.assetScope; } catch { return null; }
-    if (!scope) return null;
-  }
-  if (!scope?.runId || !scope.revision || scope.sessionId !== executionSessionId() || !Array.isArray(scope.requiredEvents)) return { invalid: true };
+  if (fileRequired || (credential && Object.hasOwn(credential, "assetScope"))) {
+    if (!sessionToken) return invalid;
+    scope = credential.assetScope;
+  } else if (raw) {
+    try { scope = JSON.parse(raw); } catch { return invalid; }
+  } else return null; // 구판의 일반 세션은 파일이 없거나 자격만 있다.
+  if (!scope?.runId || !scope.revision || scope.sessionId !== executionSessionId() ||
+      !Array.isArray(scope.requiredEvents) || !Array.isArray(scope.requiredHooks)) return invalid;
+  if (scope.requiredEvents.some(e => typeof e !== "string" || !e) ||
+      scope.requiredHooks.some(id => typeof id !== "string" || !id) ||
+      !!scope.requiredEvents.length !== !!scope.requiredHooks.length) return invalid;
+  if (scope.requiredByEvent !== undefined && !consistentRequirements(scope, scope.requiredByEvent)) return invalid;
   return scope;
 })();
+
+// 새 판에서는 이벤트별 필수 목록이 옛 두 목록을 빠짐없이 설명해야 한다.
+function consistentRequirements(scope, groups) {
+  if (!groups || typeof groups !== "object" || Array.isArray(groups)) return false;
+  const ids = new Set();
+  if (Object.keys(groups).length !== scope.requiredEvents.length) return false;
+  for (const event of scope.requiredEvents) {
+    if (!Object.hasOwn(groups, event) || !Array.isArray(groups[event]) || !groups[event].length) return false;
+    for (const id of groups[event]) {
+      if (typeof id !== "string" || !id || ids.has(id)) return false;
+      ids.add(id);
+    }
+  }
+  return ids.size === scope.requiredHooks.length && scope.requiredHooks.every(id => ids.has(id));
+}
+
+// 서버는 도구를 걸러내기 전 해당 이벤트의 훅 전부를 보낸다. 필요한 훅이 빠지면 실행에 앞서 멈춘다.
+// 이번 이벤트가 아닌 훅은 응답에 없어야 정상이다. 도구에 맞지 않는 훅은 matches에서 거른다.
+function deliveredRequiredHooks(reply) {
+  if (!ASSET_SCOPE.requiredEvents.includes(EVENT)) return true;
+  const ids = ASSET_SCOPE.requiredHooks;
+  const groups = ASSET_SCOPE.requiredByEvent ?? reply.scope.requiredByEvent;
+  if (groups !== undefined && !consistentRequirements(ASSET_SCOPE, groups)) return false;
+  const actual = reply.hooks.filter(h => h?.event === EVENT && h.required === true);
+  if (!actual.length || actual.some(h => !ids.includes(h.id) || !h.source_code?.trim())) return false;
+  if (groups === undefined && ASSET_SCOPE.requiredEvents.length > 1) {
+    // 구판끼리면 각 이름의 이벤트는 알 수 없다. 목록이 비거나 기존 필수 훅의 표시가 빠진 경우는 차단한다.
+    return !reply.hooks.some(h => ids.includes(h?.id) && (h.event !== EVENT || h.required !== true));
+  }
+  const expected = groups ? groups[EVENT] : ids;
+  return actual.length === expected.length && expected.every(id => actual.some(h => h.id === id));
+}
 
 function stopRequiredHook() {
   const reason = "이 대화에 필요한 검사를 마치지 못했습니다. 연결과 실행 설정을 확인해 주세요.";
@@ -236,6 +286,7 @@ async function fetchHooks(input) {
     const j = await res.json();
     if (ASSET_SCOPE && (j?.scope?.sessionId !== ASSET_SCOPE.sessionId || j?.scope?.runId !== ASSET_SCOPE.runId
       || j?.scope?.revision !== ASSET_SCOPE.revision || !Array.isArray(j?.hooks))) return null;
+    if (ASSET_SCOPE && !deliveredRequiredHooks(j)) return null;
     if (!ASSET_SCOPE && j?.scope) return null;
     const runtime = RUNTIMES.has(j?.runtime) ? j.runtime : null;
     if (!Array.isArray(j?.hooks)) return { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime };
@@ -348,8 +399,12 @@ function loadCache() {
 function matches(hook, toolName) {
   if (!hook.matcher) return true; // 매처 없음 = 전체(의도된 동작)
   if (EVENT !== "PreToolUse" && EVENT !== "PostToolUse") return true; // 매처 무관 이벤트
-  if (!toolName) return false; // 매처 있는데 tool_name 못 읽음(truncate/비JSON) → 미실행(fail-CLOSED: 스코프 누출 방지)
-  try { return new RegExp(hook.matcher).test(toolName); } catch { return false; } // 깨진 매처 → 넓히지 말고 미실행
+  if (toolName) {
+    try { return new RegExp(hook.matcher).test(toolName); } catch { /* 아래에서 판정한다 */ }
+  }
+  // 도구 이름을 읽지 못했거나 매처가 깨진 상태를 정상적인 불일치와 구분한다.
+  if (ASSET_SCOPE && hook.required) throw new Error("필수 훅의 실행 조건을 확인할 수 없습니다.");
+  return false;
 }
 
 // 분류 전에 '코드가 아닌 것'(주석·문자열·템플릿)을 지운다. 주석 한 줄의 `require(` 때문에 멀쩡한 ESM 훅이
@@ -1051,6 +1106,7 @@ const settleRefresh = () => refreshing && Promise.race([refreshing, new Promise(
 
 async function main() {
   if (!EVENT) return;
+  if (ASSET_SCOPE?.invalid) return stopRequiredHook();
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
   let input = {}, toolName = "";
   try { input = JSON.parse(stdin || "{}"); toolName = input.tool_name || input.toolName || ""; } catch { /* */ }
@@ -1079,7 +1135,10 @@ async function main() {
   const mode = sessionModeNow({ env: process.env, input, lively: LIVELY });
   if (scope.link) {
     const creds = workspaceCreds(scope, "hook");
-    if (!creds.token) return;
+    if (!creds.token) {
+      if (ASSET_SCOPE?.requiredEvents.includes(EVENT)) return stopRequiredHook();
+      return;
+    }
     LIVELY = scope.link.lively;
     LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
     GW = GW_PICKED = creds.gw;

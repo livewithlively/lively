@@ -61,6 +61,39 @@ await policyWorld("planning_" + randomBytes(4).toString("hex"), async ({
   const mine = who => inW(W1, () => listMyTasks(who, 100, who)).then(rows => rows.some(row => row.id === task));
   chk("공동 담당 두 사람의 '내 작업'에는 있고 다른 사람의 목록에는 없다",
     await mine("u1") && await mine(actorId) && !await mine("u2"));
+  // 예전 화면은 task_assignee를 채우지 않고 한 줄에 배열을 적었다. 이름 속 따옴표는 담당자가 아니다.
+  const historic = async (assignee, due) => Number((await query(
+    "INSERT INTO project(name,level,parent_id,status,assignee,due_date) VALUES('옛 담당','task',$1,'todo',$2,$3) RETURNING id",
+    [project, assignee, due]))[0].id);
+  const wrong = await historic('[보관] "u1"', "1990-01-01");
+  const right = await historic('  [" u1 ", "u2"] ', "1990-01-02");
+  const mixed = await historic('["u1", 3]', "1990-01-03");
+  const top = await inW(W1, () => listMyTasks("u1", 1, "u1"));
+  const all = await inW(W1, () => listMyTasks("u1", 100, "u1"));
+  chk("예전 담당 표기에서 이름 속 인용과 잘못된 배열을 제외한 뒤 개수 제한을 적용한다",
+    top.length === 1 && top[0].id === right && top[0].assignees.join(",") === "u1,u2"
+    && !all.some(r => [wrong, mixed].includes(r.id)), all.map(r => [r.id, r.assignees]));
+
+  // 먼저 편집한 사람이 외부 이름을 해제하고 거래를 끝낼 때까지 다른 사람이 같은 작업을 저장한다.
+  // 두 번째 편집이 행 잠금을 기다린 사실을 확인한다. 일정 시간을 자고 순서를 가정하지 않는다.
+  const race = await historic("gone", null);
+  await own.query("BEGIN");
+  let waited = false, save;
+  try {
+    await own.query("UPDATE project SET assignee=NULL WHERE id=$1", [race]);
+    save = submit(user, "task_update_v6", { id: race, assignees: ["gone"] });
+    const end = Date.now() + 15_000;
+    while (Date.now() < end) {
+      const result = await own.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+        AND pid<>pg_backend_pid() AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`);
+      if (result.rowCount) { waited = true; break; }
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+  } finally { await own.query("COMMIT"); }
+  const stale = await save;
+  const [now] = await query("SELECT assignee FROM project WHERE id=$1", [race]);
+  chk("해제된 담당을 이전 담당으로 보고 다시 넣을 수 없다",
+    waited && !stale.ok && now.assignee === null && !(await assigned(race)).length, [waited,stale.ok,now]);
   const legacy = await rest(user, "POST", "/api/ui/v6/tasks/" + task, { assignee: JSON.stringify([actorId, "u1"]) });
   const detail = await inW(W1, () => getProject(project, "u1"));
   const assignedIds = detail?.tasks.find(t => t.id === task)?.assignees;

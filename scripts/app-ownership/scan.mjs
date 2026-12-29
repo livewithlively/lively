@@ -1,8 +1,8 @@
-// 문자열 리터럴과 템플릿만 정적으로 읽는다. 소스와 SQL을 실행하지 않는다.
-// 문자열 조합과 런타임 이름은 완전히 해석할 수 없어 별도 검토 목록에 둔다.
+// 리터럴·템플릿과 + 연결식을 정적으로 읽는다. 인자로 전달한 SQL, 함수 반환값, 분기·반복으로
+// 조립한 문장 등은 놓칠 수 있다. 소스는 실행하지 않으며 이 검사는 실행 시 권한 검사를 대신하지 않는다.
 import ts from "typescript";
 
-const sqlAction = /\b(create\s+(?:(?:temp(?:orary)?|unlogged)\s+)?table(?:\s+if\s+not\s+exists)?|alter\s+table(?:\s+if\s+exists)?|drop\s+table(?:\s+if\s+exists)?|insert\s+into|delete\s+from|update|truncate(?:\s+table)?|from|join)\s+(?:only\s+)?((?:[a-z_][\w$]*|"[^"]+"|[?])(?:\s*\.\s*(?:[a-z_][\w$]*|"[^"]+"|[?]))?)/gi;
+const sqlAction = /\b(create\s+(?:(?:temp(?:orary)?|unlogged)\s+)?table(?:\s+if\s+not\s+exists)?|alter\s+table(?:\s+if\s+exists)?|drop\s+table(?:\s+if\s+exists)?|insert\s+into|delete\s+from|update|truncate(?:\s+table)?|from|join)\s+(?:only\s+)?((?:[a-z_?][\w$?]*|"[^"]+")(?:\s*\.\s*(?:[a-z_?][\w$?]*|"[^"]+"))?)/gi;
 const sqlHint = /\b(?:table|insert|delete|update|truncate|join|from(?!\s+['"]))\b/i;
 const spaces = text => text.replace(/[^\n]/g, " ");
 const lineAt = (text, offset) => text.slice(0, offset).split("\n").length;
@@ -20,7 +20,10 @@ function scanSql(text, start, constants) {
       .split(".").map(part => part.startsWith('"') ? part.slice(1, -1) : part.toLowerCase()).join(".");
     // ON CONFLICT DO UPDATE SET, FOR UPDATE SKIP LOCKED 등은 표 이름을 주지 않는다.
     if (/^(set|skip|of|nowait|where|returning|if|lateral|only|table|on|or|cascade)$/i.test(table)) continue;
-    if (op === "update" && !/^\s+(?:(?:as\s+)?\w+\s+)?set\b/i.test(clean.slice(m.index + m[0].length))) continue;
+    if (op === "update" && !/^\s+(?:(?:as\s+)?\w+\s+)?set\b/i.test(clean.slice(m.index + m[0].length))) {
+      // "UPDATE " + makeSql(...)은 대상을 알 수 없는 쓰기다. FOR UPDATE 뒤의 구문은 제외한다.
+      if (!/(?:^|;)\s*$/.test(clean.slice(0, m.index)) || !clean.slice(m.index).includes("?")) continue;
+    }
     const temporary = /^create\s+temp/i.test(m[1]);
     sql.push({ kind, table: table.includes("?") ? null : table, temporary, line: start + lineAt(clean, m.index) - 1 });
   }
@@ -62,6 +65,18 @@ export function scanSource(file, text) {
     if (ts.isConditionalExpression(node)) return [...featureNames(node.whenTrue), ...featureNames(node.whenFalse)];
     return [literal(node)];
   }
+  // 문자열을 잇는 + 식에서는 각 조각을 따로 읽으면 표 이름이 사라지거나 같은 쓰기를 두 번 센다.
+  // 전체 식을 한 번 읽고, 이름을 해석할 수 없는 곳에는 ?를 남겨 검토 대상으로 보낸다.
+  const joined = new WeakSet();
+  const isJoin = node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  function fragment(node) {
+    joined.add(node);
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return fragment(node.expression);
+    if (isJoin(node)) return fragment(node.left) + fragment(node.right);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isTemplateExpression(node)) return node.getText(source).slice(1, -1);
+    return ts.isIdentifier(node) ? (constants.get(node.text) ?? "?") : "?";
+  }
   function visit(node) {
     if (provider && ts.isPropertyAssignment(node) && key(node) === "name") {
       for (const name of new Set(featureNames(node.initializer))) {
@@ -89,8 +104,8 @@ export function scanSource(file, text) {
     if (ts.isVariableDeclaration(node) && key(node) === "jobs" && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
       for (const job of node.initializer.properties) schedules.push({ call: key(job) ?? "?", line: line(job) });
     }
-    if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
-      const raw = node.getText(source).slice(1, -1);
+    if (!joined.has(node) && (isJoin(node) || ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
+      const raw = isJoin(node) ? fragment(node) : node.getText(source).slice(1, -1);
       if (sqlHint.test(raw)) sql.push(...scanSql(raw, line(node), constants));
     }
     ts.forEachChild(node, visit);

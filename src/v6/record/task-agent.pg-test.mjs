@@ -1,18 +1,18 @@
 // 위탁을 맡은 에이전트 — 누가 맡나 · 그 에이전트로 일하나 · 누가 무엇을 보나를 진짜 저장소와 진짜 스케줄러로(#6830).
 //    npm run build && ITEMS_DATABASE_URL=… node src/v6/record/task-agent.pg-test.mjs   (실제 Postgres 필요 — run-tests --pg 가 자동 수집)
 //  가짜는 구성원의 컴퓨터(노드)뿐이다. 무엇을 받았는지 적어 둔다.
-//  이게 틀리면: 붙인 에이전트가 시킨 일을 다른 에이전트가 하거나, 멈춘 에이전트가 계속 일하거나, 남이 시킨 지시와 결과가 에이전트 화면에서 새거나, 에이전트 기록이 잠깐 읽히지 않는 것만으로 위탁이 서지 않는다.
+//  이게 틀리면: 붙인 에이전트가 시킨 일을 다른 에이전트가 하거나, 멈춘 에이전트가 계속 일하거나, 남이 시킨 지시와 결과가 에이전트 화면에서 새거나, 담당을 확인하지 못해도 위탁이 실행된다.
 //
 //  사양 엣지 표
-//   A 누가 맡나 — 1 붙인 에이전트  2 멈췄거나 요청 관계에서 빠지면 기본 에이전트  3 붙인 것이 없거나 세션 밖이면 기본 에이전트  4 정기 작업은 기본 에이전트
-//     5 기능을 끈 워크스페이스 · 6 읽다 실패 — 적지 않고 돈다  7 정리 업무는 부르는 쪽이 정한 대로  8 기본 에이전트가 없으면 적지 않는다  9 남이 붙인 것은 내 것이 아니다
+//   A 누가 맡나 — 1 붙인 에이전트  2 멈췄거나 요청 관계에서 빠지면 실행 거부  3 붙인 것이 없거나 세션 밖이면 기본 에이전트  4 정기 작업은 기본 에이전트
+//     5 기능을 끈 워크스페이스는 그대로 실행 · 6 지정 확인 실패는 실행 거부  7 정리 업무는 부르는 쪽이 정한 대로  8 기본 에이전트가 없으면 적지 않는다  9 남이 붙인 것은 내 것이 아니다
 //   B 그 에이전트로 — 1 글이 앞, 지시가 뒤 · 새 세션에 붙는다  2 기본 에이전트가 맡았으면 지시 그대로  3 그 사이 떼거나 멈추면 지시 그대로  4 명령 인자 상한  5 글을 짓다 실패
 //     6 정기 작업 · 정리 업무  7 다음 계정으로 다시 떠도(delegate.pg-test N14)  8 행의 지시는 그대로  9 붙이다 실패해도 돈다
 //   C 실행 목록 — 1 나온다  2 시킨 사람 · 관리자  3 책임자  4 그 밖  5 정기 작업의 이름  6 정리 업무 · 노드 작업 · 앱 · 다른 에이전트는 없다  7 칸이 없는 DB  8 차례(세 갈래를 때 순서로) · 상한
 //   F 맡은 에이전트를 보인다 — 1 이름  2 계정과 안쪽 칸은 없다  3 지워진 에이전트  4 이름을 읽다 실패
 //   G 한 컴퓨터가 한꺼번에 맡는 수 — 1 기본값  2 정한 수 · 0  3 잘못된 값  4 주인과 관리자만  5 칸이 없는 DB  6 되돌리기
 //   H 정기 작업에 맡을 에이전트를 정한다 — 1 그 에이전트로 돌고 그 에이전트의 화면에 남는다  2 멈추면 쉬고(1회성은 미룬다) 다시 일하면 돈다  3 없거나 물러났거나 맡길 수 없는 사람이면 고장으로 적는다
-//     4 기능을 껐다 · 5 읽다 실패 — 에이전트 없이 돈다  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
+//     4 기능을 끄면 담당 없이 실행 · 5 지정 확인 실패는 보류  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
 //   I 정기 작업의 시간 상한 — 1 정한 분이 위탁의 상한이 된다(경계 1 · 360)  2 비우면 60분  3 저장된 값이 깨졌어도 60분으로 돈다  4 받을 수 없는 값은 저장하지 않는다  5 글자로 온 값과 비운 값  6 다른 칸과 켬 · 끔은 그대로
 import fs from "node:fs";
 import os from "node:os";
@@ -119,7 +119,31 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
   { const t = await inT(() => tasks.createTask({ requester: "kim", requesterSession: S(1), agentKey: "scout", prompt: "지시", harness: "claude", nodePref: "box" })); await without("SELECT", "agent", () => inT(() => sched.tryAssignNow(t)));
     chk("B5 ★ 에이전트의 글을 짓다 실패해도 위탁은 받은 지시로 돈다", (await task(t.id)).status === "running" && J(prompts(t.id)) === J(["지시"]), await task(t.id)); }
   { const { r, t } = await without("INSERT", "org_session_agent", () => ask({ session: S(1) })); chk("B9 ★ 세션에 붙이다 실패해도 위탁은 돌고, 시킨 쪽은 «시작했다»고 듣는다 — 배치에 실패했다고 하면 대기하지 않는 위탁은 도는 채로 취소된다", !r.queued && /실행 시작/.test(r.hint) && t.status === "running" && t.agent_key === "scout" && /조사원/.test(prompts(t.id)[0]) && (await attached(t.id)) === null, t); }
-  { const { t } = await without("SELECT", "org_session_agent", () => ask({ session: S(1) })); chk("A6 ★ 맡을 에이전트를 읽다 실패해도 위탁은 돈다 — 누가 맡았는지만 모른다", t.status === "running" && t.agent_key === null && J(prompts(t.id)) === J(["경쟁사 가격을 표로 정리해"]), t); }
+  // #6933 이전에는 조회 오류도 담당 없음으로 처리했다. 지정한 담당의 관계·중단 검사를 건너뛰지 않는다.
+  {
+    const count = async () => Number((await sql("SELECT count(*) n FROM org_task")).rows[0].n);
+    const before = await count();
+    const blocked = await without("SELECT", "org_session_agent", () => ask({ session: S(1) }).then(() => 0, e => e.status));
+    chk("A6 ★ 담당 지정 여부를 읽지 못하면 위탁을 등록하지 않는다", blocked === 503 && await count() === before, blocked);
+    const blockedBar = await without("SELECT", "agent", () => ask({ session: S(1) }).then(() => 0, e => e.status));
+    chk("A6a ★ 지정한 담당의 권한을 확인하지 못하면 위탁을 등록하지 않는다", blockedBar === 503 && await count() === before, blockedBar);
+    const { t } = await without("SELECT", "org_session_agent", () => ask());
+    chk("A6b ★ 세션 밖의 위탁은 세션 담당 조회 장애와 관계없이 돈다",
+      t.status === "running" && t.agent_key === "liv" && J(prompts(t.id)) === J(["경쟁사 가격을 표로 정리해"]), t.id);
+    const { taskAssignment, agentOfJob } = await at("v6/record/task-agent.js");
+    const check = () => inT(() => taskAssignment({ session: S(1), requester: "kim" }));
+    await owner("ALTER TABLE org_session_agent RENAME TO before_session_agent");
+    try {
+      const current = await check();
+      chk("A6c ★ 세션 담당을 지정할 수 없던 구판은 기본 담당을 유지한다", current.agentKey === "liv" && !current.agentBinding, current);
+    } finally { await owner("ALTER TABLE before_session_agent RENAME TO org_session_agent"); }
+    await owner("ALTER TABLE org_runtime_config RENAME COLUMN agent_record TO before_agent_record");
+    try {
+      const current = await check(), job = await inT(() => agentOfJob("scout","kim"));
+      chk("A6d ★ 에이전트 기능이 없던 구판은 위탁·예약을 담당 없이 유지한다",
+        current.agentKey === null && !current.agentBinding && job.key === null && !job.rest && !job.broken, [current,job]);
+    } finally { await owner("ALTER TABLE org_runtime_config RENAME COLUMN before_agent_record TO agent_record"); }
+  }
   { await inT(() => setAgentRecordEnabled(false, "pgt")); const { r, t } = await ask({ session: S(1) }); await inT(() => setAgentRecordEnabled(true, "pgt")); chk("A5 ★ 에이전트 기능을 끈 워크스페이스에서는 적지 않는다. 위탁은 돈다", t.agent_key === null && t.status === "running" && J(prompts(t.id)) === J(["경쟁사 가격을 표로 정리해"]) && r.task.agent === null, t); }
   { dflt = null; const { t } = await ask(); dflt = "liv"; chk("A8 기본 에이전트가 없으면 적지 않는다", t.agent_key === null && t.status === "running", t); }
   await clear();
@@ -198,7 +222,13 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     chk("H2' ★ 1회성은 에이전트가 멈춰 있는 동안 미룬다 — 한 번도 돌지 못하고 꺼지지 않고, 다시 일하면 한 번 돌고 꺼진다", wait.row.enabled === true && wait.row.last_run_at === null && went.r.status === "ok" && went.row.enabled === false, { wait, went });
     chk("H3' ★ 멈춘 것은 연속 실패로 세지 않고, 사람이 고쳐야 하는 것은 센다 — 쉰 것으로 적으면 아무도 모른 채 영영 돌지 않는다", J([rest.row.last_status, Number(rest.row.fail_streak)]) === J(["skipped", 0]) && J([bad.row.last_status, Number(bad.row.fail_streak)]) === J(["error", 1]) && badOnce.row.last_status === "error" && badOnce.row.enabled === false, { rest, bad, badOnce });
     await inT(() => setAgentRecordEnabled(false, "pgt")); const g = await fire(); await inT(() => setAgentRecordEnabled(true, "pgt")); chk("H4 ★ 에이전트 기능을 끄면 에이전트 없이 돈다", g.t?.status === "running" && g.t.agent_key === null && J(prompts(g.t.id)) === J([PARAMS.prompt]), g);
-    const h = await without("SELECT", "agent", fire); chk("H5 ★ 에이전트를 읽다 실패해도 정기 작업은 돈다", h.t?.status === "running" && h.t.agent_key === null && J(prompts(h.t.id)) === J([PARAMS.prompt]), h);
+    // #6933 담당을 확인하지 못한 예약을 무담당으로 대신 실행하지 않는다. 1회성은 다음 확인 때까지 보류한다.
+    const h = await without("SELECT", "agent", fire);
+    chk("H5 ★ 지정한 담당을 읽지 못하면 정기 작업을 시작하지 않는다", h.r.status === "skipped" && h.n === 0 && !h.t, h);
+    const pendingOnce = await without("SELECT", "agent", () => engine(true)), resumed = await again();
+    chk("H5' ★ 일시적 장애로 보류한 1회성은 담당을 확인한 뒤 실행한다",
+      pendingOnce.row.enabled === true && pendingOnce.row.last_run_at === null && resumed.r.status === "ok" && resumed.row.enabled === false,
+      { pendingOnce, resumed });
     await fire(); await clear(); const late = await inT(() => tasks.createTask({ requester: "kim", requesterSession: "cron:watch", agentKey: "scout", prompt: "지시", harness: "claude", nodePref: "box" })); await sql(`UPDATE org_cron SET params = params || '{"agent_key":"writer"}' WHERE id='watch'`); await inT(() => sched.tryAssignNow(late));
     chk("H6 맡긴 뒤 자리가 나기 전에 다른 에이전트로 바꿨으면 앞 에이전트로 일하게 하지 않는다", (await task(late.id)).status === "running" && J(prompts(late.id)) === J(["지시"]) && (await attached(late.id)) === null, prompts(late.id)); await clear();
     const pending = await inT(() => tasks.createTask({requester:"kim",requesterSession:"cron:watch",agentKey:"scout",agentBinding:"schedule",prompt:"전달하면 안 되는 지시",harness:"claude",nodePref:"box"}));

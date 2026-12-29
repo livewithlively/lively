@@ -503,7 +503,10 @@ try {
     const turn = input?.turn_id ?? input?.turnId;
     const turnRef = !quiet && typeof turn === "string" && turn
       ? createHash("sha256").update(JSON.stringify([HARNESS, sid, turn])).digest("hex") : undefined;
-    const ref = turnRef ? { input_ref: turnRef } : {};
+    // 옮기기 전 기기에서도 같은 입력 번호로 보고할 수 있다. 자리 예약은 전달하지 않는다.
+    const attempt = process.env.LIVELY_SESSION_ATTEMPT ?? "";
+    const seatRef = /^[A-Za-z0-9_.:-]{1,128}$/.test(attempt) ? { attempt_ref: attempt } : {};
+    const ref = turnRef ? { ...seatRef, input_ref: turnRef } : seatRef;
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과
@@ -565,7 +568,7 @@ try {
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
     if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
-      if (p) jobs.push(post("/last-prompt", { input_ref: turnRef ?? randomUUID(), prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
+      if (p) jobs.push(post("/last-prompt", { ...seatRef, input_ref: turnRef ?? randomUUID(), prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
     }
     //  #6302 — 코덱스 구독 사용량(5시간·7일). 코덱스엔 Claude 의 상태줄 같은 통로가 없어 턴 끝 대화 기록의 rate_limits 를 읽는다
     //   (usage-report.mjs «코덱스» 머리말). 자격·스로틀·본문은 그 파일이 정한다 — 위 박스 보고들과 갈래가 다르다(계정 사용량이라 box 가 아니어도 간다).

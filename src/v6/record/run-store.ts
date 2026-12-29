@@ -31,7 +31,7 @@ const viewOf = (r: Row): RunRow => ({
   runId: String(r.run_id), conversationId: r.conversation_id ?? null, agentId: Number(r.agent_id), mode: r.mode, identity: { kind: r.identity_kind, memberId: String(r.identity_member) },
   requester: r.requester, requesterKey: String(r.requester_key), requesterMember: r.requester_member ?? null, audience: r.audience, output: r.output,
   privateOwner: r.private_owner ?? null, version: String(r.version), closed: r.closed_at != null,
-  execution: r.execution ?? {},
+  ...(r.execution == null ? {} : {execution:r.execution}),
 });
 
 export async function loadRun(runId: string): Promise<RunRow | null> {

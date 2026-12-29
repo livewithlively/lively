@@ -43,7 +43,7 @@ export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLi
   const selectedApp = (id: string) => appMode.value === 'default' || appSelection.has(id);
   // 빈 목록을 직접 고르면 나중에 새로 허용한 앱도 이 업무에서는 쓰지 않는다.
   const appAvailable = apps !== undefined;
-  let appChanged = false;
+  let appChanged = false, dutyChanged = false;
   const option = (key: string, title: string, sub: string, write = false): HTMLElement => {
     const box = el('input', { type: 'checkbox', 'aria-label': key }) as HTMLInputElement;
     box.checked = selection.has(key);
@@ -123,23 +123,28 @@ export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLi
       if (completion.value.trim()) next.completion = completion.value.trim(); else delete next.completion;
     }
     if (readonly.checked) next.readOnly = true; else delete next.readOnly;
-    // 설정을 일부만 바꿀 때 이전 서버에서 보관한 항목은 건드리지 않는다.
-    // 앱을 직접 바꾼 경우에만 새 범위에 없는 앱과 그 앱의 도구를 선택에서 뺀다.
+    // 앱과 업무를 그대로 두고 다른 항목만 고치면 예전 서버가 보관한 선택도 유지한다.
+    const appScopeChanged = appChanged || dutyChanged;
     const visible = new Set(visibleApps().map(app => app.id));
-    if (appAvailable && appChanged) {
+    if (appAvailable && appScopeChanged) {
       if (appMode.value === 'default') delete next.apps;
       else next.apps = [...appSelection].filter(id => visible.has(id));
     }
     if (mode.value === 'default') delete next.tools;
     else {
+      const allowed = inherited()?.tools;
       const tools = [...selection].filter(key => {
+        // 같은 업무에 저장돼 있던 이름만 보존한다. 다른 업무에서 새로 고른 도구는 현재의 두 범위를 모두 지켜야 한다.
+        const saved = !dutyChanged && before.tools?.includes(key);
+        if (!saved && allowed && !allowed.includes(key)) return false;
+        if (saved && !appChanged) return true;
         const owner = appTools.get(key);
-        return !appChanged || !owner || (visible.has(owner) && selectedApp(owner));
+        return !owner || (visible.has(owner) && selectedApp(owner));
       });
       if (!before.tools || before.tools.length !== tools.length || !before.tools.every(n => tools.includes(n))) next.tools = tools;
     }
     if (JSON.stringify(next) === JSON.stringify(before)) return {};
     return { execution: duty && !Object.keys(next).length ? null : next };
   };
-  return { view, fields, changes, changeDuty: () => { appChanged = true; refresh(); } };
+  return { view, fields, changes, changeDuty: (changed: boolean) => { dutyChanged = changed; refresh(); } };
 }

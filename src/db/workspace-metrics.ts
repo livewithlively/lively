@@ -109,23 +109,46 @@ const metrics: readonly Metric[] = [
   ...workspaceOperations,
 ];
 
-/** 설치는 읽기 역할을 따로 지정한 DB에서만 한다. 호출자의 기존 표 권한과 행 격리를 그대로 쓴다.
- * 작업 중간에 실패해도 권한 회수와 부여가 한 거래로 적용되도록 단일 질의로 보낸다. */
+// CREATE OR REPLACE는 이전 EXECUTE 권한을 보존한다. 관리 대상은 아래의 아홉 함수에
+// 직접 부여된 실행 권한뿐이다. 함수의 소유자, 원본 표의 권한, 다른 함수는 바꾸지 않는다.
+function revokeReaders(signature: string): string {
+  return `DO $access$
+DECLARE old_reader text;
+BEGIN
+  IF pg_catalog.to_regprocedure('${signature}') IS NULL THEN RETURN; END IF;
+  REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC;
+  FOR old_reader IN
+    SELECT DISTINCT r.rolname
+      FROM pg_catalog.pg_proc p
+      CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) acl
+      JOIN pg_catalog.pg_roles r ON r.oid=acl.grantee
+     WHERE p.oid=pg_catalog.to_regprocedure('${signature}')
+       AND acl.grantee<>p.proowner AND acl.privilege_type='EXECUTE'
+  LOOP
+    EXECUTE pg_catalog.format('REVOKE EXECUTE ON FUNCTION ${signature} FROM %I', old_reader);
+  END LOOP;
+END;
+$access$;`;
+}
+
+/** 설정 미공급은 관리하지 않는 DB, 빈 값 명시는 조회 권한 해제이다.
+ * 회수와 새 역할 부여는 한 질의로 보낸다. 새 역할이 없으면 전체가 취소된다. */
 export function workspaceMetricsDDL(reader?: string): string {
-  if (!reader) return "";
-  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(reader) || reader === "public") {
+  if (reader === undefined) return "";
+  if (reader !== "" && (!/^[a-z_][a-z0-9_]{0,62}$/.test(reader) || reader === "public")) {
     throw new Error("웍스 통계 조회 역할을 확인하세요.");
   }
   const scoped = (sql: string) => `SELECT $1, summary.* FROM (${sql}) AS summary
     WHERE $1=nullif(current_setting('app.tenant_id',true),'')::uuid`;
   return metrics.map(({ key, columns, select, args }) => {
+    const signature = `public.lively_workspace_${key}_v1(${args})`;
+    if (!reader) return revokeReaders(signature);
     const body = typeof select === "string" ? scoped(select) : `BEGIN
       ${select.map(sql => `BEGIN
         RETURN QUERY ${scoped(sql)};
       EXCEPTION WHEN undefined_column OR undefined_table THEN NULL;
       END;`).join("\n")}
     END;`;
-    const signature = `public.lively_workspace_${key}_v1(${args})`;
     return `CREATE OR REPLACE FUNCTION ${signature}
 RETURNS TABLE (tenant_id uuid,${columns})
 LANGUAGE ${typeof select === "string" ? "sql" : "plpgsql"} STABLE SECURITY INVOKER
@@ -134,7 +157,7 @@ SET row_security=on
 AS $metric$
   ${body}
 $metric$;
-REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC;
+${revokeReaders(signature)}
 GRANT EXECUTE ON FUNCTION ${signature} TO "${reader}";`;
   }).join("\n");
 }

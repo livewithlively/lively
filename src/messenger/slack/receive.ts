@@ -8,8 +8,8 @@ import { conversationKeyOf, parseConversationKey, type ConversationPlace } from 
 import { runtimePort } from "../runtime.js";
 import type { Signal, SignalPlace } from "../signal.js";
 import * as store from "../store.js";
-import { matchAgentRoute, type AgentRoute } from "../../org/bridge/agent-plan.js";
-import { agentRoutesOf, routeMaker } from "../../org/bridge/agent.js";
+import { matchAgentRoute } from "../../org/bridge/agent-plan.js";
+import { agentRoutesOf } from "../../org/bridge/agent.js";
 import { envelopeVerdict, slackAgentPlace, type BotIdentity, type EnvelopeVerdict, type SocketEnvelope } from "../../org/bridge/slack/plan.js";
 import type { BridgeRow } from "../../org/bridge/plan.js";
 import { ACTION_PREFIX, readPress } from "./blocks.js";
@@ -98,12 +98,12 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
   if (!signal || !v.key) return { took: false };
   let key: string;
   try { key = conversationKeyOf(placeOfKey(signal.place)); } catch { return { took: false }; }   // 자리의 꼴이 우리가 아는 것이 아니다 — 여기서 던지는 것은 표에 닿지 못한 것뿐이게 한다
-  let routeSeq: number | undefined, agentKey: string | null = null, outside = false, byRoute = false, task: store.Task | undefined;
+  let routeSeq: number | undefined, routeVersion: string | undefined, agentKey: string | null = null, outside = false, byRoute = false, task: store.Task | undefined;
   if (signal.kind === "post") {
     const byBot = signal.sender.bot === true, at = slackAgentPlace(env, v)!;
     //  에이전트 경로 — 부른 글 · 봇 글 · 아무도 부르지 않은 새 글에서 본다. 이미 하던 대화의 답글은 그 대화의 말이다: 경로로 다른 에이전트에 새지 않고, 그 안의 봇 글은 깨우지 않는다(봇끼리 서로 부르지 않게).
     const inTalk = !signal.called && signal.place.root !== null && await store.conversationExists({ install: bridge.id, key });
-    const routes = inTalk && !byBot ? [] : await agentRoutesOf(bridge.id), as = (on: "mention" | "message"): AgentRoute | null => (at.on === "dm" ? null : matchAgentRoute(routes, { ...at, on }, true));
+    const routes = inTalk && !byBot ? [] : await agentRoutesOf(bridge.id,true), as = (on: "mention" | "message") => (at.on === "dm" ? null : matchAgentRoute(routes, { ...at, on }, true));
     //  같은 글이 글 · 멘션 두 이벤트로 오므로, 어느 이벤트로 왔는지가 아니라 어떤 글인지로 찾는다: 부른 글은 멘션 경로 먼저 · 없으면 글 경로. 봇 글은 글 경로만.
     const route = at.on === "dm" ? matchAgentRoute(routes, at, true) : (signal.called ? as("mention") : null) ?? as("message");
     if (byBot && route?.match.from_bot !== true) return { took: false };   // 봇 글은 봇 글 경로로만 — 채널의 아무 알림이나 에이전트를 깨우지 않게
@@ -114,9 +114,10 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
       return { took: true, conv: null, why: stored === "duplicate" ? "duplicate" : "idle" };
     }
     routeSeq = route?.seq;
+    routeVersion = route?.revision;
     if (!signal.called && !route && !inTalk) return { took: false };
     if (byBot || route?.routine) {
-      const own = byBot && !!route!.match.bots?.length, maker = byBot && !own ? await routeMaker(bridge.id, route!.seq) : null;
+      const own = byBot && !!route!.match.bots?.length, maker = byBot && !own ? route!.maker : null;
       task = { routine: route!.routine, ...(own ? { own: true as const } : {}), ...(maker ? { maker } : {}) };
     }
     if (route && !signal.called) { byRoute = !byBot; signal = { ...signal, called: true }; }   // 경로가 고른 글은 부른 글과 같다
@@ -128,6 +129,7 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
     if (owner && parseConversationKey(owner.key)) key = owner.key;
   }
   const conv = { install: bridge.id, key };
-  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside, ...(routeSeq ? { routeSeq } : {}), ...(task ? { task } : {}), ...(byRoute ? { byRoute: true as const } : {}) }, signal.kind === "post" && signal.called);
+  const done = await store.claimAndPut(conv, v.key, v.alt_key, v.kind, { signal, agentKey, outside, ...(routeSeq ? { routeSeq, routeVersion } : {}), ...(task ? { task } : {}), ...(byRoute ? { byRoute: true as const } : {}) }, signal.kind === "post" && signal.called);
+  if (done === "filtered") return { took: true, conv: null, why: "idle" };
   return done === "duplicate" ? { took: true, conv: null, why: "duplicate" } : { took: true, conv };
 }

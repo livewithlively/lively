@@ -74,12 +74,21 @@ test("슬랙용 개인 대화의 실제 권한·도구 상한·모델·시간을
   assert.equal(admittedWork({ ...sample, identity: { kind: "member", memberId: "other" } }).ok, false);
 });
 test("권한·수신자가 바뀐 재개는 차단하고, 같은 업무의 구간 변경은 허용한다", () => {
-  const previous = { identity: sample.identity, audience: sample.i.audience, requester: sample.i.requester, version: "v0" };
+  const previous = { runId: sample.i.runId, conversationId: sample.i.conversationId, closed: false, execution: {}, identity: sample.identity, audience: sample.i.audience, requester: sample.i.requester, version: "v0" };
   const r = admittedWork({ ...sample, previous });
   assert.ok(r.ok && r.plan.resumeRunId === sample.i.runId);
   assert.equal(admittedWork({ ...sample, previous: { ...previous, audience: { ...sample.i.audience, hasExternal: true } } }).ok, false);
   assert.equal(admittedWork({ ...sample, previous: { ...previous, identity: { kind: "agent", memberId: "m-liv" } } }).ok, false);
   assert.equal(admittedWork({ ...sample, previous: { ...previous, requester: { ...sample.i.requester, appId: "other" } } }).ok, false);
+  for (const changed of [
+    {runId:"r2"}, {conversationId:"other"}, {closed:true}, {execution:{dutyId:"other"}},
+  ]) assert.equal(admittedWork({...sample, previous:{...previous,...changed}}).ok, false);
+  const i={...sample.i, dutyId:"daily"};
+  assert.equal(admittedWork({...sample, i, previous}).ok, false);
+  assert.equal(admittedWork({...sample, i, previous:{...previous,execution:{dutyId:"daily"}}}).ok, true);
+  // 아직 실행 선택 칸이 없던 구판 기록은 첫 판정 뒤에만 고정한다.
+  const {execution: _unused, ...legacy}=previous;
+  assert.equal(admittedWork({...sample, i, previous:legacy}).ok, true);
 });
 test("독립 실행의 앱 요청·수집·수동·사건·예약에서 목적별 원본을 하나만 고른다", () => {
   for (const [trigger, appId, purpose] of [["app_call","reports","app"], ["app_call","distill","collect"], ["manual",null,"manual"], ["event",null,"event"], ["schedule",null,"schedule"]] as const) {

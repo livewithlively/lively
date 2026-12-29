@@ -224,12 +224,16 @@ await t("★ N4·N5 스케줄러 — 판 자격 표에 있는 하네스만 · �
 await t("★ N6 앱 토큰 알림은 서버 전용 칸을 넘기지 못한다 · 서버 호출은 억제 간격을 넘긴다", () => {
   const cap = code(src("../../capabilities/app-notifications.ts"));
   assert.ok(!/notifyMember\(\{[^}]*\.\.\.input/.test(cap), "입력을 통째로 펼치지 않는다");
-  assert.match(cap, /title: input\.title, body: input\.body, href: input\.href, dedupe_key: input\.dedupe_key/);
+  const request = cap.slice(cap.indexOf("const r = await notifyMember({"), cap.indexOf("if (!r.ok)"));
+  assert.match(request, /title: input\.title, body: input\.body, href: input\.href, dedupe_key: input\.dedupe_key/);
+  assert.doesNotMatch(request, /\b(?:now|cooldownMs|kind)\s*:/);
+  assert.match(request, /actor: target !== me \? me : null/);
   const n = code(src("../../apps/notify.ts"));
-  //  #4180 — 억제 판정은 두 발송 경로(앱·제품 자신)의 공통 꼬리(sendNormalized)로 옮겨 갔다. 서버 호출이 넘긴 간격이
-  //   그 꼬리까지 **끊기지 않고** 닿는지를 본다: notifyMember → sendNormalized(cooldownMs) → shouldSuppressDuplicate(…, o.cooldownMs).
+  // #7038 같은 알림이 동시에 와도 한 건만 남기도록 저장 트랜잭션에서 억제 시간을 판단한다.
+  const store = code(src("../store/app-notifications.ts"));
   assert.match(n, /return sendNormalized\(input\.appId, input\.memberId, norm\.value, \{[^}]*cooldownMs: input\.cooldownMs/);
-  assert.match(n, /shouldSuppressDuplicate\(v\.dedupeKey, last, now, o\.cooldownMs\)/);
+  assert.match(n, /await store\.insertNotificationOnce\(\{ appId, memberId, \.\.\.v, \.\.\.o \}\)/);
+  assert.match(store, /shouldSuppressDuplicate\(dedupeKey, last, input\.now \?\? Date\.now\(\), input\.cooldownMs\)/);
 });
 
 await t("★ S(원자성) 실행 멤버 채우기는 한 문장 — 이 워크스페이스 행 · 키가 없을 때만 · env 시드가 있으면 안 함", () => {

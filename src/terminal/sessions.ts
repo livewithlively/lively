@@ -887,9 +887,13 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ 격리(sudo → box-spawn) 분기는 env_reset 이 털어가므로 sudoers 가 명시 보존해야 한다(deploy/linux/sudoers-lively).
   //   구 sudoers 면 미보존 → 헤더 빈 값 → 미기록 = 종전 동작(무회귀).
   args.push("-e", `LIVELY_SESSION_ID=${id}`);
+  // 이전 장치의 늦은 보고를 구분하는 공개 번호다. 새 자리 예약에 쓰는 값은 세션 안에 전달하지 않는다.
+  args.push("-e", `LIVELY_SESSION_ATTEMPT=${input.seat?.attempt ?? input.reportAttempt ?? ""}`);
   if (assetScope) {
     if (osUser) {
       // 격리 세션은 자격과 실행 범위를 같은 파일에서만 읽는다.
+      // 표시는 이 파일이 사라져도 일반 세션으로 취급하지 않도록 남긴다.
+      args.push("-e", "LIVELY_SESSION_ASSET_FILE=1");
       const hook = input.preissued?.hookToken ?? await mintSessionHookToken(ownerId(user), id);
       const mcp = input.preissued?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
       const file = sessionTokenFilePath(id, `${MEMBER_HOME_BASE}/${osUser}`);

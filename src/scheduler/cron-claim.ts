@@ -3,8 +3,9 @@ import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { logger } from "../log.js";
 import type { CronJob } from "./registry.js";
+import { CRON_DEFINITION, cronDefinition, type CronDefinition } from "../org/cron-store.js";
 
-export type StoredCron = CronJob & { tenant_id: string; version: number };
+export type StoredCron = CronJob & CronDefinition & { tenant_id: string };
 
 // 긴 작업은 연결을 쥐지 않고 시한을 연장한다. 프로세스가 죽으면 다음 시계가 회수한다.
 const LEASE_SECONDS = 180;
@@ -19,10 +20,10 @@ export async function claimCron(job: StoredCron, manual: boolean) {
     `UPDATE org_cron SET claim_id=$3, claim_until=clock_timestamp()+$4*interval '1 second'
        WHERE id=$1 AND tenant_id=$2 AND tenant_id=${TENANT_DEFAULT_EXPR}
          AND (claim_until IS NULL OR claim_until<=clock_timestamp())
-         AND (enabled OR $5::boolean) AND action=$6 AND version=$7
-         AND date_trunc('milliseconds',updated_at)=$8::timestamptz
-         AND date_trunc('milliseconds',last_run_at) IS NOT DISTINCT FROM $9::timestamptz`,
-    [...key, LEASE_SECONDS, manual, job.action, job.version, job.updated_at, job.last_run_at]);
+         AND (enabled OR $5::boolean) AND ${CRON_DEFINITION}=$6::jsonb
+         AND date_trunc('milliseconds',updated_at)=$7::timestamptz
+         AND date_trunc('milliseconds',last_run_at) IS NOT DISTINCT FROM $8::timestamptz`,
+    [...key, LEASE_SECONDS, manual, cronDefinition(job), job.updated_at, job.last_run_at]);
   if (acquired.rowCount !== 1) return null;
   let pending = false;
   const renew = async () => {

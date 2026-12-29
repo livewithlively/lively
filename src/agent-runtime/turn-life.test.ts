@@ -36,6 +36,14 @@ test("종료된 구간의 뒤늦은 신호는 현재 구간을 닫지 않는다"
   assert.equal(turnTransition(active,phase("busy")), "ignore");
   assert.equal(turnTransition(active,phase("idle")), "done");
 });
+test("입력이 같아도 이동 전 시도의 마감은 옮겨 간 자리에서 그대로 이어지는 실행에 적용하지 않는다", () => {
+  const moved = { ...active, attempt: "here" };
+  assert.equal(turnTransition(moved,{ action:"phase",phase:"idle",event:active.event,attempt:"earlier" }),"ignore");
+  assert.equal(turnTransition(moved,{ action:"phase",phase:"idle",attempt:"earlier" }),"ignore");
+  assert.equal(turnTransition(moved,{ action:"phase",phase:"idle",event:active.event }),"ignore");
+  assert.equal(turnTransition(moved,{ action:"phase",phase:"idle",event:active.event,attempt:"here" }),"done");
+  assert.equal(turnTransition(active,{ action:"phase",phase:"idle",event:active.event }),"done");
+});
 test("같은 사람과 공개 범위를 유지한 이동만 확정한 다음 기록한다", () => {
   const attempt = {workspace:"workspace",conversation:"box-person-01927384",run:"box-person-01927384",identity:"person",
     audience:"private",harness:"claude",attempt:"first",account:"own",place:{kind:"node",id:"linux"}};

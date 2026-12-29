@@ -640,7 +640,7 @@ function readHookInput(ms = 300) {
 
 async function main() {
   // 대화 전용 배정은 실행기가 직전에 준비했다. 다른 대화가 공유하는 사용자 설정은 건드리지 않는다.
-  if (process.env.LIVELY_ASSET_SCOPE) return;
+  if (process.env.LIVELY_ASSET_SCOPE || process.env.LIVELY_SESSION_ASSET_FILE === "1") return;
   const credential = sessionTokenFile(HOME);
   if (credential && existsSync(credential)) {
     try { if (JSON.parse(readFileSync(credential, "utf8"))?.assetScope) return; } catch { return; }

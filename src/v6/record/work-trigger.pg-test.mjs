@@ -10,6 +10,7 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
   const manifest = parseAppManifest({ id:app, version:"1.0.0", title:"소식", permissions:{tools:["app_signal"]},
     provides:{events:[{key:"post",title:"새 소식"}],requests:[{key:"brief",title:"요약"}]} });
   await sql(W1,"INSERT INTO org_app (id, version, manifest, status, title, content_hash) VALUES ($1,'1.0.0',$2,'active','소식','source')",[app,JSON.stringify(manifest)]);
+  await sql(W1,"UPDATE org_app SET installed_at=date_trunc('second',installed_at) WHERE id=$1",[app]);
   await sql(W1,"INSERT INTO org_app_grant (app_id,member_id,tools) VALUES ($1,$2,$3)",[app,who,JSON.stringify(manifest.permissions.tools)]);
   const duties = ["digest","check"].map(id=>({key:id,title:id,cron:"",task_md:"공유 문서를 확인한다",enabled:true}));
   await define(W1,{key,name:"편집",sponsor_member:"sp",charter_md:"정보 관리",routines:duties,
@@ -27,6 +28,11 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
   chk("실제 앱의 사건·요청만 선택지에 있고 미리보기는 무효과",preview.ok && preview.json?.decision==="apply" &&
     before?.triggers.length===0 && before?.sources[0].app===app && before.sources[0].requests[0].key==="brief",preview.text?.slice(0,200));
   const created=await make("post",spec);
+  const identical=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:1,patch:spec});
+  chk("바꾸지 않은 호출도 미리보기로 상속값과 이전 설정 판을 확인한다",
+    identical.json?.decision==="unchanged" && identical.json.revision===1 &&
+    !!preview.json?.settings_revision && identical.json?.settings_revision===preview.json.settings_revision &&
+    JSON.stringify(identical.json.effective)===JSON.stringify(preview.json.effective),identical.json?.decision);
   const second=await make("other",{...spec,duty:"check"});
   const duplicate=await make("overlap",spec);
   chk("두 업무와 겹친 구독 모두 별도 승인 없이 등록한다", [created,second,duplicate].every(x=>x.json?.status==="applied"&&x.json?.revision===1),created.text?.slice(0,200));
@@ -120,7 +126,7 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
        const sameTwice=await act("agent_duty_preview",{...draft,revision:(await readDuties()).revision,
          patch:{title:"중복 확인"},triggers:[repeated,{...repeated,patch:{delay_seconds:45}}]});
        chk("첫 변경이 기존 값과 같아도 한 업무 요청에서 같은 트리거를 두 번 쓰지 못한다",!sameTwice.ok,sameTwice.text.slice(0,125));
-      const swap={...draft,patch:{title:"내용 변경"},triggers:[{trigger:"joined-post",revision:1,patch:{delay_seconds:25}}],
+      const swap={...draft,patch:{title:"내용 변경"},triggers:[{trigger:"joined-post",revision:1,patch:{delay_seconds:25,execution:{readOnly:true}}}],
         revision:(await readDuties()).revision};
       const newer=await submit(swap);
       const reverse=async undo => act("agent_duty_set",{agent:key,duty:"joined",reason:"직전 설정 복구",revision:(await readDuties()).revision,undo});
@@ -129,12 +135,22 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
       chk("묶음 변경과 되돌리기가 같은 호출 규칙의 앞 판만 복원한다",newer.json?.status==="applied" &&
         back.json?.status==="applied" && restored?.revision===3 && restored.spec.delay_seconds===12 &&
         (await readDuties()).duties.find(x=>x.key==="joined")?.title==="연결");
+      chk("업무와 함께 되돌려도 나중에 추가한 호출별 실행 설정은 남지 않는다",
+        !!restored?.spec && !Object.hasOwn(restored.spec,"execution"),restored?.spec?.execution);
       const changed=await make("joined-post",{delay_seconds:20},restored.revision);
       const stale=await reverse(added.json.change_request_id);
       chk("먼저 바뀐 규칙이 있으면 업무 쪽만 되돌리지 않는다",changed.ok && !stale.ok && (await status()).cron===1);
     }
   }
+  const restricted=await make("post",{execution:{readOnly:true,tools:[]}},3);
+  const reverted=await make("post",undefined,4,{undo:restricted.json?.change_request_id});
+  const revertedSpec=(await rules()).triggers.find(x=>x.key==="post")?.spec;
+  chk("단독 되돌리기는 당시 없던 실행 설정을 지워 상속으로 복구한다",
+    restricted.json?.revision===4 && reverted.json?.revision===5 && !!revertedSpec && !Object.hasOwn(revertedSpec,"execution"),
+    [restricted.json?.status,reverted.json?.status,revertedSpec?.execution]);
   const pending=await emit("p5");
+  const leased=await emit("p6");
+  await sql(W1,"UPDATE agent_event_queue SET state='starting', attempts=1,lease_until=now()+interval '2 minutes' WHERE id=ANY($1) AND duty_key='digest'",[leased.ids]);
   const pause=async enabled=>act("agent_duty_set",{agent:key,duty:"digest",reason:"호출 대기 확인",
     revision:(await act("agent_duties",{agent:key})).json.revision,patch:{enabled}});
   const stop=await pause(false), resume=await pause(true);
@@ -142,8 +158,49 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, open, 
   chk("맡은 일을 잠시 멈췄다가 재개해도 중지 당시의 요청은 다른 업무에 영향 없이 취소된다",
     stop.json?.status==="applied" && resume.json?.status==="applied" &&
     states.some(r=>r.duty_key==="digest"&&r.state==="canceled") && states.some(r=>r.duty_key==="check"&&r.state==="queued"),states);
+  await sql(W1,"UPDATE agent_event_queue SET lease_until=now()-interval '5 seconds' WHERE id=ANY($1) AND state='starting'",[leased.ids]);
+  await sweep();
+  const leasedRow=(await sql(W1,"SELECT state,attempts FROM agent_event_queue WHERE id=ANY($1) AND duty_key='digest'",[leased.ids]))[0];
+  chk("업무를 껐다 켠 뒤 처리 중이던 호출의 대기 시간이 끝나도 재시작하지 않는다",
+    leasedRow?.state==="canceled" && leasedRow?.attempts===1 && !sent.some(r=>leased.ids.includes(r.eventId)),leasedRow);
+  {
+    const { createRuntime } = await import(D+"/agent-runtime/runtime.js");
+    const { FixedPolicy, FakeExecutor } = await import(D+"/agent-runtime/examples.js");
+    const policy = new FixedPolicy();
+    policy.routines.set("digest",{title:"문서",text:"요약",timeoutMin:null,feedbackIds:[]});
+    const runtime = createRuntime({policy:()=>policy,messenger:()=>null,executor:new FakeExecutor(),
+      account:async()=>({use:{kind:"auto",provider:"anthropic"},availability:{available:true,code:"ready"}}),
+      isManager:async()=>false,later:()=>{}});
+    // 처리기가 규칙을 확인한 뒤 실제 접수 거래까지 잠시 멈췄다고 가정한다.
+    const late=sent.find(r=>r.routine==="digest" && r.requester.trigger==="event");
+    const rowFor=async (ref)=>(await sql(W1,"SELECT * FROM agent_event_queue WHERE id=ANY($1) AND duty_key='digest'",[ref.ids]))[0];
+    const start=async (row)=>inW(W1,()=>runtime.startWork({...late,eventId:row.id,requester:{...late.requester,signalId:row.id}}));
+    const stale=await start(await rowFor(leased));
+    const previous=await sql(W1,"SELECT id FROM org_agent_run WHERE source_event=ANY($1)",[leased.ids]);
+    chk("중지가 먼저 처리되면 기다리던 처리기가 나중에 실행을 만들어도 접수하지 않는다",stale.status==="refused" && previous.length===0,stale.status);
+    const live=await emit("p7");
+    await sql(W1,"UPDATE agent_event_queue SET state='starting',attempts=1,lease_until=now()+interval '2 minutes' WHERE id=ANY($1) AND duty_key='digest'",[live.ids]);
+    const fresh=await start(await rowFor(live));
+    await pause(false);
+    const after=await rowFor(live);
+    chk("실행이 먼저 접수되면 즉시 중지해도 접수 여부와 실행 번호가 일치한다",
+      fresh.status==="accepted" && after.state==="accepted" && after.run_id===fresh.runId && !after.lease_until,
+      [fresh.status,after.state]);
+    await pause(true);
+  }
   const human=(await inW(W1,()=>mintToken({userId:"u1",memberId:"u1",scopes,label:"device-cli"},"pgt"))).token;
   chk("사람이 앱 이름을 입력해서 대신 호출하지 못한다",(await rest(human,"POST","/api/ui/app-signal",msg)).status===403);
+  {
+    const phase=await make("post",{delay_seconds:12},5);
+    const event=await emit("p8");
+    const target=(await sql(W1,"SELECT id FROM agent_event_queue WHERE id=ANY($1) AND duty_key='digest'",[event.ids]))[0];
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at+interval '1 microsecond' WHERE id=$1",[app]);
+    const prior=await attempt(()=>inW(W1,()=>signalReceipt(app,who,target.id)));
+    const next=await emit("p9");
+    const reset=await make("post",undefined,6,{undo:phase.json?.change_request_id});
+    chk("같은 초에 같은 판을 다시 설치하면 이전 사건을 조회하거나 구독·되돌리기를 승계할 수 없다",
+      phase.json?.revision===6 && !!prior.threw && next.ids.length===0 && !reset.ok,[phase.json?.revision,prior.threw,next.ids.length,reset.ok]);
+  }
   await define(W1,{key, routines:duties.slice(1)});
   chk("보관한 업무를 부르는 구독은 자동 중지한다",(await rules()).triggers.every(t=>t.spec.duty!=="digest"||!t.spec.enabled));
 });

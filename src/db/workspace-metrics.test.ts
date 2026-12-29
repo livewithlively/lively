@@ -4,7 +4,9 @@ import { workspaceMetricsDDL } from "./workspace-metrics.js";
 
 test("기본 설치는 관리 역할 없이 기동한다", () => {
   assert.equal(workspaceMetricsDDL(), "");
-  assert.equal(workspaceMetricsDDL(""), "");
+  const cleared = workspaceMetricsDDL("");
+  assert.match(cleared, /REVOKE/);
+  assert.doesNotMatch(cleared, /CREATE OR REPLACE FUNCTION|GRANT EXECUTE/);
   for (const role of ["public", 'role"1', "x;select", "a".repeat(64)]) {
     assert.throws(() => workspaceMetricsDDL(role));
   }

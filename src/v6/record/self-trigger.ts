@@ -1,10 +1,9 @@
 // 에이전트의 이벤트 구독·앱 요청 한 건. 시간 예약은 기존 업무의 cron을 계속 사용한다.
 // 새 호출 경로를 만들어도 앱이 에이전트를 부를 수 있는 권한은 절대 추가하지 않는다.
 import { isDeepStrictEqual } from "node:util";
-import { getApp } from "../../org/store/apps.js";
+import { appInstallations, getAppVersionHead } from "../../org/store/apps.js";
 import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
-import { getAppVersionHead } from "../../org/store/apps.js";
 import { resolveDeclarations } from "../../apps/app-contributions.js";
 import { editTrigger, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
@@ -15,12 +14,13 @@ import { runChoiceOf } from "./run-setup.js";
 import { managedAgent, dutyRevision } from "./self-duty.js";
 import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
-export async function publishedSource(id: string, q?: Q): Promise<SourceApp | null> {
-  const app = await getApp(id, q?.tx);
+export async function publishedSource(id: string, q?: Q, lock = false): Promise<SourceApp | null> {
+  const [app] = await appInstallations([id], q ? {client:q.tx,lock} : undefined);
   if (!app || app.visibility !== "all" || !app.enabled || app.status !== "active") return null;
-  if (!hasPendingDraft(app)) return app;
-  const head = await getAppVersionHead(app.id, app.published_version_no!);
-  return head ? asPublished(app, head) : null;
+  // 설치를 구분하는 시각은 초 단위로 반올림하지 않는다. 재설치 전의 요청·구독은 승계하지 않는다.
+  if (!hasPendingDraft(app)) return {...app, installed_at:app.installation};
+  const head = await getAppVersionHead(app.id, app.published_version_no!, q?.tx);
+  return head ? {...asPublished(app, head), installed_at:app.installation} : null;
 }
 const requesters = (agent: Row) => effectiveRequesters(agent.requesters, agent.app_id ?? null, "agent-record");
 const active = (agent: Row) => ["learning", "probation", "working"].includes(agent.stage);
@@ -46,7 +46,7 @@ function previewSettings(agent: Row, spec: TriggerSpec) {
   return {effective,...(effective ? {settings_revision:settingsRevision(effective)} : {})};
 }
 
-async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Promise<Change> {
+async function validated(q: Q, agent: Row, before: Entry | null, i: Input, restore?: {installation: string}): Promise<Change> {
   const key = i.trigger;
   if (typeof key !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(key)) return fail("invalid", "호출 규칙의 고정 이름을 확인해 주세요.");
   const revision = before?.revision ?? 0;
@@ -59,8 +59,9 @@ async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Prom
       AND target_kind='agent' AND status='applied' AND payload->'work_trigger'->>'key'=$3`, [i.undo, agent.id, key]);
     if (!old || !before || old.payload.work_trigger.revision + 1 !== revision) return fail("stale", "이 호출 규칙의 마지막 변경만 되돌릴 수 있습니다.");
     patch = old.payload.before?.work_trigger?.spec;
+    restore = {installation: old.payload.before?.work_trigger?.app_install};
     archived = !patch || !!old.payload.before.work_trigger.archived;
-  } else if (before?.archived) return fail("bad_state", "보관한 호출 규칙은 마지막 변경을 되돌려 복구해 주세요.");
+  } else if (before?.archived && !restore) return fail("bad_state", "보관한 호출 규칙은 마지막 변경을 되돌려 복구해 주세요.");
   if (archived) {
     if (!before || (i.undo === undefined && patch !== undefined)) return fail("invalid", "보관할 호출 규칙을 확인해 주세요.");
     return { key, revision, archived, app_install: before.app_install, spec: { ...before.spec, enabled:false } };
@@ -68,8 +69,12 @@ async function validated(q: Q, agent: Row, before: Entry | null, i: Input): Prom
   const source = (patch as { app?: unknown } | undefined)?.app ?? before?.spec.app;
   const allowed = typeof source === "string" && appMayCall(requesters(agent), source);
   const app = allowed ? await publishedSource(String(source), q) : null;
+  if (restore && (!app || app.installed_at !== restore.installation)) {
+    return fail("stale","호출하던 앱이 중지되거나 다시 설치되어 이전 설정을 복구할 수 없습니다.");
+  }
   try {
-    const spec = editTrigger(before?.spec ?? null, patch, { app, allowed, duties: agent.routines ?? [] });
+    // 되돌리기의 patch는 해당 판 전체다. 지금 값과 합치면 나중에 넣은 실행 설정이 남는다.
+    const spec = editTrigger(restore ? null : before?.spec ?? null, patch, { app, allowed, duties: agent.routines ?? [] });
     inheritedSettings(agent,spec);
     return { key, revision, archived, spec, app_install: app?.installed_at ?? before?.app_install ?? "" };
   } catch (e) {
@@ -117,7 +122,8 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
       return fail("invalid","한 번에 한 업무와 해당 업무의 호출만 바꿀 수 있습니다.");
     }
     const patch=item.remove ? undefined : {...item.patch,duty};
-    const next=await validated(q,agent,before,{trigger:item.trigger,revision:item.revision,patch,remove:item.remove});
+    const next=await validated(q,agent,before,{trigger:item.trigger,revision:item.revision,patch,remove:item.remove},
+      restoring ? {installation:item.installation} : undefined);
     if (next.spec.duty!==duty) return fail("invalid","이 업무의 호출을 지정해 주세요.");
     const request=requestIdentity(next);
     if (request && requests.has(request)) return fail("exists","한 요청을 받을 규칙을 하나만 지정해 주세요.");
@@ -138,7 +144,8 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   const before = await get(q,agent.key,String(i.trigger ?? ""));
   const next = await validated(q,agent,before,i);
   if (before && isDeepStrictEqual(before.spec,next.spec) && before.archived === next.archived && before.app_install === next.app_install) {
-    return { decision: "unchanged", status: "unchanged", revision: before.revision };
+    return { decision: "unchanged", status: "unchanged", revision: before.revision,
+      ...(preview ? { before: before.spec, after: next.archived ? null : next.spec, ...previewSettings(agent,next.spec) } : {}) };
   }
   const check = c.agent ? await gate(q, agent,"authority",{ change:true }) : null;
   if (check?.tier === "forbidden") return fail("forbidden", "호출 규칙을 변경할 수 없습니다.");
@@ -187,7 +194,7 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
   const before = await get(q,agent.key,next.key);
   if ((before?.revision ?? 0) !== next.revision) return fail("stale","신청 뒤에 호출 설정이 바뀌었습니다.");
   if (next.spec.enabled && !next.archived) {
-    const app = await publishedSource(next.spec.app,q);
+    const app = await publishedSource(next.spec.app,q,true);
     if (!app || app.installed_at !== next.app_install) return fail("stale", "앱이 중지되었거나 다시 설치되었습니다.");
     try {
       editTrigger(null,next.spec,{ app, allowed: appMayCall(requesters(agent),app.id), duties:agent.routines ?? [] });
@@ -201,8 +208,8 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
     revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
     archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
     RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
-  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',updated_at=now()
-    WHERE agent_key=$1 AND trigger_key=$2 AND state='queued'`,[agent.key,next.key]);
+  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
+    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting')`,[agent.key,next.key]);
   return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
 }
 
@@ -215,8 +222,8 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
     await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
       spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
       AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
-    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',updated_at=now()
-      WHERE agent_key=$1 AND state='queued' AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
+    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
+      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
     await q.all("RELEASE SAVEPOINT stop_agent_triggers");
   } catch (e) {
     if ((e as {code?:string}).code !== "42P01") throw e;

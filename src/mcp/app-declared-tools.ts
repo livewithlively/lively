@@ -16,7 +16,7 @@
 //   ⑥ 구성원 ⑤b 동의가 그 판의 지금 선언 전체를 덮나 — 못 덮으면(앱이 동의 뒤에 권한을 넓혔다) 덮지 못한 것 · 동의 주소와 함께 거절(#1644)
 //   ⑦ 그 판의 입력 스키마로 인자 검사 ⑧ 실행기. 오류는 전부 도구 오류(isError)로 돌려주고 호출 기록(mcp_call_log)엔 그 앱으로 남는다.
 import { z } from "zod";
-import { createHash } from "node:crypto";
+
 import { requireMcpTool } from "../apps/principal.js";
 import { toolAllowed } from "../apps/grant.js";
 import { requestKeyFromMcp, requestOnce } from "../capabilities/request-once.js";
@@ -25,7 +25,7 @@ import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { resolveUser, type LivelyUser } from "../context.js";
 import { permits } from "../auth/permissions.js";
-import { getApp, getActiveGrant, listActiveGrants } from "../org/store/apps.js";
+import { appInstallations, getActiveGrant, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { TOOL_APP_META_KEY } from "../org/policies/tool-log.js";
@@ -33,7 +33,7 @@ import { sessionFromExtra } from "../org/auth/agent-identity.js";
 import { viewAppFor } from "../apps/app-view.js";
 import { appViewFor, listsAppFor, isEmptyDraftApp, addressVariantFor, type AppVisState, type Viewer } from "../apps/visibility.js";
 import { isBuiltinSource } from "../apps/store-ddl.js";
-import { appMcpToolsOf, appMcpToolContract, consentPresentation, appConsentUrl, renderToolResultText, appLabel, wellFormedText, type AppMcpToolDecl } from "../apps/app-mcp-decl.js";
+import { appToolRelease, appMcpToolsOf, appMcpToolContract, consentPresentation, appConsentUrl, renderToolResultText, appLabel, wellFormedText, type AppMcpToolDecl } from "../apps/app-mcp-decl.js";
 import { appMcpExecutor, appMcpExecutorKinds } from "../apps/app-mcp-executors.js";
 import { listMcpToolApps, type McpToolAppRow } from "../apps/app-mcp-store.js";
 import { CONSENT_REQUIRED } from "../apps/app-consent.js";
@@ -105,11 +105,7 @@ export function listedAppsFor(rows: readonly McpToolAppRow[], who: Viewer, readO
   return out;
 }
 
-// 설치한 판과 이 사용자가 보는 공개 판을 구분한다. 내용이 바뀐 도구는 새 목록에서만 호출한다.
-export function releaseOf(a: Pick<McpToolAppRow,"content_hash"|"current_version_no"|"published_version_no">, published: boolean) {
-  const fields = published ? ["published", a.published_version_no] : ["installed",a.current_version_no,a.content_hash];
-  return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0,24);
-}
+export { appToolRelease as releaseOf };
 
 export type OfferedTools = ListedApp & { agreed: boolean; release: string };
 export async function availableAppTools(user: LivelyUser | undefined, readOnly: boolean): Promise<OfferedTools[]> {
@@ -127,7 +123,7 @@ export async function availableAppTools(user: LivelyUser | undefined, readOnly: 
   ]);
   const consented = new Set(Array.isArray(grants) ? grants.map(g=>g.app_id) : grants.keys());
   return listed.map(a => ({
-    ...a, agreed:consented.has(a.row.id), release:releaseOf(a.row,appViewFor(a.row,viewer) === "published"),
+    ...a, agreed:consented.has(a.row.id), release:appToolRelease(a.row,appViewFor(a.row,viewer) === "published"),
     decls: a.decls.filter(d => !forbidden.includes(d.name) && permitted(d.name,a.row.id) &&
       (user.toolCeiling == null || toolAllowed(user.toolCeiling,d.name))),
   })).filter(a => a.decls.length > 0 && (!user.run || a.agreed));
@@ -173,13 +169,13 @@ export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra:
   const who = viewerOf(user);
   const gone = (): ToolResult => toolError(`앱 '${ref.appId}' 의 도구 '${ref.name}' 을(를) 지금은 쓸 수 없습니다 — 도구 목록을 다시 받아 주세요`, "tool_unavailable");
 
-  const installed = await getApp(ref.appId);
+  const [installed] = await appInstallations([ref.appId]);
   if (!installed || installed.status !== "active" || !installed.enabled || !appToolsHolder(installed, who)) return gone();
   const seen = await viewAppFor(installed, who);
   if (seen.view === "none" || seen.view !== appViewFor(installed,who)) return gone();
   const decl = appMcpToolsOf(seen.app.manifest).find((d) => d.name === ref.name);
   if (!decl) return gone();
-  if (appMcpToolContract(decl) !== ref.contract || (ref.release !== undefined && ref.release !== releaseOf(installed, seen.view === "published"))) {
+  if (appMcpToolContract(decl) !== ref.contract || (ref.release !== undefined && ref.release !== appToolRelease(installed, seen.view === "published"))) {
     return toolError(`앱 「${appLabel(seen.app.title)}」 의 도구 '${ref.name}' 선언이 바뀌었습니다 — 도구 목록을 다시 받아 확인한 뒤 다시 부르세요`, "tool_changed");
   }
   if (ref.readOnly && decl.level !== "L0") return toolError("읽기 전용 연결에서는 쓰는 도구(L1)를 부를 수 없습니다", "read_only");
@@ -188,7 +184,7 @@ export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra:
 
   const variant = addressVariantFor(installed, who);
   const assigned = user.run ? (await (await import("../v6/record/assigned-tools.js")).currentAppGrants(user)).get(ref.appId) : null;
-  if (user.run && (!assigned || assigned.assignment.release!==releaseOf(installed,seen.view==="published"))) return gone();
+  if (user.run && (!assigned || assigned.assignment.release!==appToolRelease(installed,seen.view==="published"))) return gone();
   const grant = user.run ? assigned : await getActiveGrant(ref.appId, user.userId);
   if (!grant) {
     const url = appConsentUrl(await gatewayUrl().catch(() => null), ref.appId, variant);

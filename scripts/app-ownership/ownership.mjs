@@ -12,6 +12,9 @@ export function attachTables(providers, tables) {
   return result;
 }
 
+// 이 세 키는 여러 기본 화면을 묶은 이름이다. 설치 폴더가 없는 묶음도 그 안의 각 앱은 확인한다.
+const screenGroups = new Set(["works", "company-brain", "projects"]);
+
 export function checkOwners(owners, actual) {
   const errors = [];
   for (const field of ["features", "tables", "apps", "routes"]) {
@@ -35,7 +38,8 @@ export function checkOwners(owners, actual) {
       if (!claimed.has(name)) errors.push({ field, name, issue: "unassigned" });
     }
     for (const [name, owner] of claimed) {
-      if (!observed.has(name)) errors.push({ field, name, owner, issue: "absent" });
+      const group = field === "apps" && owners[owner].packageKey === name && screenGroups.has(name);
+      if (!group && !observed.has(name)) errors.push({ field, name, owner, issue: "absent" });
     }
   }
   for (const [id, owner] of Object.entries(owners)) {

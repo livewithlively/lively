@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { compare, controlResults, coverage, runnerResults, tapCounts, totals } from "./os-regression-baseline.mjs";
 import controlReport from "./os-regression-baseline-control.mjs";
 import { serialLog } from "./os-regression-baseline-serial.mjs";
-import { collectionMethod, isolatedEnv } from "./os-regression-baseline-measure.mjs";
+import { collectionMethod, fingerprint, isolatedEnv, measure } from "./os-regression-baseline-measure.mjs";
 import { parseReport, serverURL } from "./os-regression-baseline-v8.mjs";
 import { collectEffects } from "./os-regression-baseline-effects.mjs";
 
@@ -119,6 +123,18 @@ test("제어 서버가 완료한 각 파일만 집계하고 개인 정보가 있
   assert.throws(() => controlResults(""), /파일별/);
 });
 
+test("제어 서버의 개별 집계가 빠지거나 전체와 어긋나면 측정을 확정하지 않는다", () => {
+  const tap = { tests: 2, pass: 1, fail: 0, cancelled: 0, skipped: 1, todo: 0 };
+  const row = (file, counts) => JSON.stringify({ file, passed: true, tap: counts });
+  const first = row("dist/one.test.js", tap);
+  const both = first + "\n" + row("dist/two.test.js", tap);
+  const all = { ...tap, tests: 4, pass: 2, skipped: 2 };
+  assert.equal(Object.keys(controlResults(both, all)).length, 2);
+  assert.throws(() => controlResults(first + "\n" + row("dist/two.test.js", null), all), /누락/);
+  assert.throws(() => controlResults(first, all), /전체/);
+  assert.throws(() => controlResults(both, { ...all, pass: 3, skipped: 1 }), /전체/);
+});
+
 test("실행 줄·분기·함수의 분자와 분모를 합하고 비어 있거나 중복된 보고를 거절한다", () => {
   assert.deepEqual(totals(coverage(lcov + lcov.replace("dist/f", "dist/g"), "lively")),
     { lines: [16, 20], branches: [4, 8], functions: [2, 4] });
@@ -208,4 +224,107 @@ test("실제 앱 설치·권한·알림·게시·위탁 진입점의 결과와 �
     retry: { decision: "again", ok: null }, timeout: { decision: "finish", ok: false },
     denied: { decision: "refuse", ok: null },
   });
+});
+
+test("라이블리 병렬 수와 직렬 러너를 실행 명령에 빠짐없이 기록한다", () => {
+  assert.equal(collectionMethod("lively", "10.1.3").command, "node scripts/run-tests.mjs -j 2 --budget=45 --verbose");
+  assert.match(collectionMethod("lively", "10.1.3", 1).command, /--import=.*serial\.mjs scripts\/run-tests\.mjs -j 1 --budget=45 --verbose$/);
+});
+
+test("같은 이름의 다른 시험·이전 빌드·다른 사본이나 실행 기록과 섞일 때 수집을 중단한다", t => {
+  const top = mkdtempSync(join(tmpdir(), "measure-source-"));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const repo = join(top, "repo"), copy = join(top, "archive"), output = join(top, "run");
+  const env = isolatedEnv(top);
+  const put = (name, data) => writeFileSync(join(repo, name), data);
+  mkdirSync(join(repo, "control/src"), { recursive: true });
+  const git = (...args) => execFileSync("git", args, { cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q");
+  put(".gitattributes", "*.bat text eol=crlf\n");
+  put("sample.bat", "echo test\n");
+  put("control/package.json", JSON.stringify({ type: "module", scripts: { build: "node build.js" } }));
+  put("control/build.js", [
+    'import { copyFileSync, mkdirSync, readdirSync } from "node:fs";',
+    'mkdirSync("dist");',
+    'for (const f of readdirSync("src")) copyFileSync("src/" + f, "dist/" + f.slice(0, -2) + "js");',
+  ].join("\n"));
+  put("control/src/sessionend.ts", "export function endOf() { return 1; }\n");
+  put("control/src/sessionapps.ts", "export async function releaseAppsHolder() { return 2; }\n");
+  put("control/src/appfolderquota.ts", "export async function applyAppFolderQuotas() { return 3; }\n");
+  put("control/src/meter.ts", [
+    "export class StorageSnapshotError extends Error { result = 3; }",
+    "let first = true;",
+    "export function runStorageSnapshot() { if (first) { first = false; throw new StorageSnapshotError(); } return 4; }",
+  ].join("\n"));
+  put("control/src/a.test.ts", 'import {test} from "node:test"; import {endOf} from "./sessionend.js"; test("ok", () => { endOf(); });\n');
+  const commit = () => {
+    git("add", ".");
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture");
+    return git("rev-parse", "HEAD");
+  };
+  const first = commit();
+  mkdirSync(copy);
+  git("archive", "--output=" + join(top, "first.tar"), first);
+  execFileSync("tar", ["xf", join(top, "first.tar"), "-C", copy], { env });
+  put("control/src/a.test.ts", "throw Error('other');\n");
+  const second = commit();
+  const invoke = (action, revision = first, archive = copy, dest = output) =>
+    measure([action, "lvly-cloud", revision, repo, archive, dest]);
+  assert.throws(() => invoke("run", second, copy, join(top, "wrong")), /커밋.*사본/);
+  const extra = join(copy, "control/src/new.ts");
+  writeFileSync(extra, "export {};");
+  assert.throws(() => invoke("run", first, copy, join(top, "extra")), /커밋.*사본/);
+  unlinkSync(extra);
+  const stale = join(copy, "control/dist");
+  mkdirSync(stale);
+  writeFileSync(join(stale, "old.js"), "old");
+  assert.throws(() => invoke("run", first, copy, join(top, "stale")), /새 사본/);
+  assert.equal(readFileSync(join(stale, "old.js"), "utf8"), "old");
+  rmSync(stale, { recursive: true });
+  assert.equal(invoke("run").exit, 0);
+  const result = join(output, "baseline.json");
+  const saved = readFileSync(result, "utf8");
+  assert.equal(JSON.parse(saved).revision, first);
+  assert.ok(JSON.parse(saved).provenance?.run);
+  unlinkSync(result); // 보고서 생성 직전 중단한 상태를 재현한다.
+  const other = join(top, "other");
+  cpSync(copy, other, { recursive: true });
+  assert.throws(() => invoke("collect", first, other), /사본|출처/);
+  assert.throws(() => invoke("collect", second), /커밋|출처/);
+  const receipt = join(output, "run.json"), originalReceipt = readFileSync(receipt, "utf8");
+  writeFileSync(receipt, originalReceipt.replace(first, second));
+  assert.throws(() => invoke("collect", second), /커밋|출처/);
+  writeFileSync(receipt, originalReceipt);
+  const missing = join(top, "legacy");
+  mkdirSync(missing);
+  assert.throws(() => invoke("collect", first, copy, missing), /출처/);
+  for (const path of [join(copy, "control/src/a.test.ts"), join(copy, "control/dist/sessionend.js"),
+    ...["runner.log", "runner.status", "control.lcov", "files.ndjson", "effects.json"].map(name => join(output, name))]) {
+    const old = readFileSync(path);
+    appendFileSync(path, " ");
+    assert.throws(() => invoke("collect"), /사본|출처|기록/);
+    assert.equal(existsSync(result), false);
+    writeFileSync(path, old);
+  }
+  assert.equal(invoke("collect").exit, 0);
+  assert.equal(readFileSync(result, "utf8"), saved);
+});
+
+test("V8 원본을 바꾸거나 빼거나 다른 실행 파일을 더하면 기록 검증값이 달라진다", t => {
+  const root = mkdtempSync(join(tmpdir(), "measure-evidence-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "v8"));
+  const digest = () => fingerprint(root, ["v8"]);
+  const first = join(root, "v8/one.json"), next = join(root, "v8/two.json");
+  writeFileSync(first, Buffer.alloc(300_000, 1));
+  const original = digest();
+  appendFileSync(first, " ");
+  assert.notEqual(digest(), original);
+  writeFileSync(first, Buffer.alloc(300_000, 1));
+  assert.equal(digest(), original);
+  writeFileSync(next, "");
+  assert.notEqual(digest(), original);
+  unlinkSync(next);
+  unlinkSync(first);
+  assert.notEqual(digest(), original);
 });

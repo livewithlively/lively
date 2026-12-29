@@ -8,7 +8,13 @@ import type { LaunchPlan } from "./launch-plan.js";
 export function settingsRevision(settings:EffectiveSettings) {
   // 표 순서에 맞춰 직렬화하므로 저장소가 키 순서를 바꿔도 같은 선택은 같은 판이다.
   const fields=SETTING_FIELDS.filter(f=>Object.hasOwn(settings.values,f.key))
-    .map(f=>[f.key,settings.sources[f.key],settings.values[f.key]]);
+    .map(f=>{
+      const value = settings.values[f.key];
+      // 자원 한도처럼 이름으로 접근하는 값은 순서를 무시한다. 목록의 순서는 실행에 영향을 줄 수 있다.
+      const normalized = value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value;
+      return [f.key,settings.sources[f.key],normalized];
+    });
   return createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0,24);
 }
 

@@ -58,6 +58,17 @@ test("R1 scope 가 있는 기능은 전부 표에 있고, 표에 남는 이름�
   assert.deepEqual(CAPABILITY_PERMISSIONS.db, [], "DB 조회 3종은 등록부 밖이다(tools/db.ts)");
 });
 
+test("앱 사용 배정은 관리자 화면에서만 조회하고 변경한다", () => {
+  for (const [name,level] of [["agent_app_tools","read"],["agent_app_tools_set","write"]] as const) {
+    const operation=cap(name);
+    assert.equal(operation.scope,"admin");
+    assert.equal(operation.expose.mcp,false);
+    assert.equal(isMapped(name),true);
+    assert.deepEqual(need(operation),{perm:"admin",level});
+    assert.equal(newAllows(SAFE_SCOPES,operation),false);
+  }
+});
+
 test("R2 scope 가 null 인 기능은 새 체계에서도 로그인만이다", () => {
   const loginOnly = caps.filter((c) => c.scope === null);
   assert.ok(loginOnly.length > 100, "로그인만인 기능이 등록부에 있다");

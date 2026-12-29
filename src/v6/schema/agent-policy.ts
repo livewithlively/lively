@@ -36,6 +36,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
       harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
       started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, UNIQUE(run_id,n));
+    ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS attempt_ref TEXT;
     CREATE INDEX IF NOT EXISTS session_run_segment_session_idx ON session_run_segment(session_id,run_id);
     CREATE INDEX IF NOT EXISTS session_run_segment_events_idx ON session_run_segment USING gin(events);
 

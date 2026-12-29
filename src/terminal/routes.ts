@@ -2694,7 +2694,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
       if (phase && !body.quiet && !st.incognito && !st.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), bg, waits: body.waits !== false }));
+        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2725,7 +2725,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
       if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
       if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), bg, waits: body.waits !== false }));
+        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
@@ -2753,7 +2753,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (captureMode(modeFromHeaders(req.headers), st) !== "normal") throw new HttpError(403, "읽기전용·인코그니토 세션은 지시를 기록하지 않습니다");
     const reference = eventRef((req.body as Record<string, unknown>)?.input_ref);
     await setLastPrompt(id, prompt, me);
-    void recordNotice(id, () => observeInput(st, reference));
+    const attempt = eventRef((req.body as Record<string, unknown>)?.attempt_ref);
+    void recordNotice(id, () => observeInput(st, reference, false, attempt));
     res.json({ ok: true });
   }));
 

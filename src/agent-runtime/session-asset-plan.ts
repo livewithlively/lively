@@ -27,6 +27,8 @@ export interface SessionAssetScope {
   revision: string;
   requiredEvents: string[];
   requiredHooks: string[];
+  /** 이 이벤트가 실제로 받아야 하는 필수 훅이다. 구판 자격에는 두 목록만 있다. */
+  requiredByEvent?: Record<string, string[]>;
   /** 실행기로 1회 전달할 묶음이다. 환경 변수와 자격 파일에 저장하지 않는다. */
   files?: import("../apps/session-assets.js").PreparedAppAsset[];
   /** 코덱스에는 지금 읽을 수 있는 스킬 이름만 안내한다. */
@@ -93,6 +95,10 @@ export function supportsSessionAsset(a: SessionAsset, harness: string): boolean 
   return false;
 }
 
+// 관리 도구에서 짝훅으로 지정할 수 있는 것은 웍스 훅이다. 허용받은 앱 훅도 이를 대신하지 못한다.
+export const pairedHookIds = (assets: readonly SessionAsset[]) =>
+  new Set(assets.filter(a => a.kind === "hook" && a.source === "workspace").map(a => a.id));
+
 export function chooseSessionAssets(input: {
   harness: string;
   catalog: readonly SessionAsset[];
@@ -124,7 +130,7 @@ export function chooseSessionAssets(input: {
     if (reason) excluded.push({ ...a, reason });
     else active.push(mandatory ? { ...a, required: true } : a);
   }
-  const hooks = new Set(active.filter(a => a.kind === "hook").map(a => a.id));
+  const hooks = pairedHookIds(active);
   return { active: active.filter(a => {
     if (!a.pairedHook || hooks.has(a.pairedHook)) return true;
     if (a.required) throw new Error("필수 절차에 필요한 검사를 실행할 수 없습니다.");

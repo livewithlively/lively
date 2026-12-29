@@ -11,6 +11,8 @@ interface Spec extends Signal {
   execution?: WorkOptions;
   duty: string; match: Record<string, Condition>; delay_seconds: number; retries: number; daily_limit: number; enabled: boolean;
 }
+// locked는 사람이 중지해서 에이전트가 스스로 바꿀 때 승인이 필요하다는 뜻이다.
+// 관리자와 책임자의 편집 여부는 editable, 승인 필요 여부는 서버의 판정을 따른다.
 interface Rule { key: string; revision: number; spec: Spec; archived: boolean; locked: boolean }
 interface Registry {
   agent: string; editable: boolean; triggers: Rule[];
@@ -149,7 +151,7 @@ export function triggerManager(agent: string, spec?: SpecLike): HTMLElement {
         const match = conditions(before?.match ?? {}, () => { changed = true; update(); });
         const options = workOptions('호출', before?.execution, spec, tasks.app_tools,
           () => tasks.duties.find(d => d.key === duty.value)?.execution);
-        duty.onchange = options.changeDuty;
+        duty.onchange = () => options.changeDuty(duty.value !== before?.duty);
         const patch = (): Partial<Spec> | null => {
           const event = events[Number(source.value)], values = match.read();
           if (!values || ![delay, retries, limit].every(e => e.validity.valid)) return null;
@@ -205,6 +207,8 @@ export function triggerManager(agent: string, spec?: SpecLike): HTMLElement {
             const id = Number(result.change_request_id);
             if (result.decision === 'apply') previous = !restore && Number.isSafeInteger(id) && id > 0 ? { key: trigger, id } : null;
             toast(result.decision === 'review' ? '승인을 요청했습니다.' : restore ? '호출 규칙 변경을 되돌렸습니다.' : '호출 규칙을 저장했습니다.');
+            // 읽어 온 설정으로 새 입력란을 그리기 전에 이전 요청의 잠금을 푼다.
+            busy = false;
             await read(restore?.key ?? trigger);
           } catch (error) {
             const e = error as { status?: number; body?: { code?: string } };

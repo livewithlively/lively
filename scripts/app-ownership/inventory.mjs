@@ -54,9 +54,17 @@ export function report(owners, input, managed) {
   const unresolved = [...input.unresolved];
   const surface = new Map(registry.map(row => [row.name, row]));
   const names = new Set([...surface.keys(), ...features.filter(row => row.extra).map(row => row.name)]);
-  const appKeys = [...apps.map(app => app.id), ...Object.values(owners).flatMap(o => o.packageKey ? [o.packageKey] : [])];
+  const appKeys = apps.map(app => app.id);
   const index = indexTargets(owners);
   const issues = [];
+  // 폴더는 직접 쓰기 검사, manifest의 id는 앱 설치에 쓰인다. 두 이름이 같아야 담당이 일치한다.
+  const seen = new Set();
+  for (const app of apps) {
+    if (seen.has(app.id)) issues.push({ field: "apps", name: app.id, issue: "duplicate-package" });
+    if (app.file !== "apps/builtin/" + app.id + "/lively-app.json")
+      issues.push({ field: "apps", name: app.id, file: app.file, issue: "package-folder" });
+    seen.add(app.id);
+  }
   const featureRows = [...names].sort().map(name => {
     const locations = features.filter(row => row.name === name);
     if (locations.length !== 1) issues.push({ field: "features", name, issue: locations.length ? "duplicate-provider" : "missing-provider" });

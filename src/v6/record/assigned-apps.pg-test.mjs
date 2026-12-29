@@ -41,9 +41,16 @@ await policyWorld("assigned_apps",async w=>{
     await request("me_app_grant",{app_id:id},"sp");
     const before=await start();
     chk("책임자의 앱 동의를 빌리지 않는다",!before.p.tools.includes(lookup) && !(await callIt(before.t,lookup,{})).ok && !tried.length);
+    // 같은 초에 같은 내용과 버전으로 다시 설치한 경우도 이전 화면의 승인을 받으면 안 된다.
+    await sql(W1,"UPDATE org_app SET installed_at=date_trunc('second',installed_at) WHERE id=$1",[id]);
+    const former=await admin();
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at+interval '1 microsecond' WHERE id=$1",[id]);
     const state=await admin();
     const choose=(s,allow)=>({app:id,release:s.apps.find(a=>a.id===id)?.release,revision:s.revision,allow,reason:"문서 정리 업무에 사용합니다."});
     const body=choose(state,true);
+    const obsolete=await attempt(()=>admin(choose(former,true)));
+    chk("같은 내용과 버전으로 다시 설치해도 이전 화면으로 허용할 수 없다",
+      obsolete.status===409 && former.apps[0].release!==state.apps[0].release && !(await admin()).apps[0].allowed,obsolete.status);
     chk("관리자는 이번 판의 제공 도구와 요청 권한을 확인한다",state.editable && !state.apps[0].allowed &&
       state.apps[0].tools.some(t=>t.name===write && t.write) && Array.isArray(state.apps[0].permissions.tools),state);
     const runDenied=await rest(before.t,"POST","/api/ui/record/agents/"+key+"/app-tools",body);

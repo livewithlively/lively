@@ -7,7 +7,8 @@ import { withAppTestDb } from "./test-tenant-db.mjs";
 await withAppTestDb(async ({ A, B, sql, withTenant, owner }) => {
   const { notifyMember, notifySystem, notifyAppInstaller } = await import("../../dist/apps/notify.js");
   const { appNotificationCapabilities } = await import("../../dist/capabilities/app-notifications.js");
-  const { listNotifications, markRead, unreadCount } = await import("../../dist/org/store/app-notifications.js");
+  const { lastSentAtMs, listNotifications, markRead, unreadCount } = await import("../../dist/org/store/app-notifications.js");
+  const { HEADLESS_NOTICE_COOLDOWN_MS } = await import("../../dist/org/credentials/headless-connect.js");
   const { setNotifyPrefs } = await import("../../dist/v6/notify-pref-store.js");
   const { notifyFeedFor } = await import("../../dist/v6/notify-feed.js");
   const { pushPersonPage } = await import("../../dist/push/dispatch.js");
@@ -90,12 +91,27 @@ await withAppTestDb(async ({ A, B, sql, withTenant, owner }) => {
     assert.equal(results.filter(x => x.suppressed).length, 7);
     assert.equal((await call({ ...sweep, event_id: "new", cooldownMs: 0, now: 1e13 })).suppressed, true);
     await sql("UPDATE org_app_notification SET created_at=now()-interval '61 seconds' WHERE dedupe_key=$1", [sweep.dedupe_key]);
-    assert.ok((await call({ ...sweep, event_id: "new" })).notification);
+    const app = await call({ ...sweep, event_id: "new", cooldownMs: HEADLESS_NOTICE_COOLDOWN_MS, now: 1, kind: "session", actor: "other" });
+    assert.ok(app.notification);
+    assert.equal(app.notification.kind, "app");
+    assert.equal(app.notification.actor, "two");
     assert.equal((await call({ event_id: "new" })).suppressed, true);
     assert.ok((await call({ event_id: undefined })).notification);
     assert.ok((await call({ event_id: undefined })).notification);
     await assert.rejects(call({ event_id: 123 }), err => err.status === 400);
     console.log("ok  새 프로세스에서도 같은 사건은 한 번만 남고, 60초간 같은 상태만 묶는다");
+
+    await assert.rejects(call({ appId: "alpha" }, null), err => err.status === 403);
+    const server = { appId: "alpha", memberId: "one", title: "계정 확인", dedupe_key: "headless", cooldownMs: HEADLESS_NOTICE_COOLDOWN_MS };
+    assert.equal(server.cooldownMs, 12 * 60 * 60_000);
+    assert.ok((await notifyMember(server)).notification);
+    const last = await lastSentAtMs(server.appId, server.memberId, server.dedupe_key);
+    assert.ok(Number.isFinite(last));
+    for (const elapsed of [60_001, server.cooldownMs - 1]) {
+      assert.deepEqual(await notifyMember({ ...server, now: last + elapsed }), { ok: true, suppressed: true });
+    }
+    assert.ok((await notifyMember({ ...server, now: last + server.cooldownMs })).notification);
+    console.log("ok  앱 신원은 본문으로 바꿀 수 없고 서버가 지정한 12시간이 지나야 다시 보낸다");
 
     const retry = { event_id: "retry" };
     const count = (await listNotifications("one")).length;

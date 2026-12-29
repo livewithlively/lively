@@ -4,14 +4,14 @@ import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { effectiveScopes, memberGrants, permits } from "../../auth/permissions.js";
 import { getMember } from "../../org/store/members.js";
-import { findMemories, memoryDenied, memoryMissing, memoryView, type MemoryDocument } from "../knowledge-memory.js";
+import { feedbackDocumentWhere, findMemories, memoryDenied, memoryMissing, memoryView, type MemoryDocument } from "../knowledge-memory.js";
 import type { MemoryScope } from "./memory-scope.js";
 
 interface Agent { id: string; key: string; name: string; member_id: string | null }
 interface Policy { leader_id: string; target_ids: string[] | null; version: number }
 type Setting = { leader: string; targets: string[] | null; version: number };
 export interface ReviewRequest {
-  target: string; purpose: string; name?: string; offset?: number;
+  target: string; purpose: string; name?: string; offset?: number; feedback_before_id?: number;
   feedback?: { version: number; observation: string; suggestion: string; recheck: string };
 }
 export interface FeedbackReply { feedback_id: number; state: "accept" | "hold" | "disagree"; reason: string }
@@ -74,17 +74,28 @@ async function verifyRun(db: Db, scope: MemoryScope) {
   }
 }
 
-async function feedbackRows(db: Db, target: number, docs: MemoryDocument[], leaderId?: number) {
-  if (!docs.length) return [];
-  return (await db.query(`SELECT f.id,m.name AS memory,f.memory_version,a.key AS leader,
+// 검토자가 바뀌어도 과거 의견은 그 의견을 쓴 신원으로 확인한다. 읽기와 답변이 같은 조건을 쓴다.
+const feedbackFrom = `FROM agent_memory_review f
+    JOIN knowledge_agent_memory m ON m.id=f.memory_id AND m.owner_agent=f.target_id
+    JOIN agent a ON a.id=f.agent_id AND a.member_id=f.actor AND a.stage NOT IN ('paused','retired')`;
+const feedbackWhere = `f.kind='feedback' AND f.target_id=$1 AND ${feedbackDocumentWhere}`;
+const feedbackPageSize = 100;
+
+async function feedbackRows(db: Db, reader: MemoryScope, before?: number, review?: { docs: MemoryDocument[]; leaderId: number }) {
+  // 기억을 먼저 100개로 자르면 그 밖의 기억에 달린 의견이 사라진다. 의견 번호로 한 번만 나눈다.
+  const { rows } = await db.query(`SELECT f.id,m.name AS memory,f.memory_version,a.key AS leader,
       f.purpose,f.detail AS feedback,f.created_at,r.detail AS reply,r.created_at AS replied_at
-    FROM agent_memory_review f JOIN knowledge_agent_memory m ON m.id=f.memory_id AND m.owner_agent=f.target_id
-    JOIN agent a ON a.id=f.agent_id
+    ${feedbackFrom}
     LEFT JOIN LATERAL (SELECT detail,created_at FROM agent_memory_review
-      WHERE parent_id=f.id AND kind='reply' ORDER BY id DESC LIMIT 1) r ON true
-    WHERE f.kind='feedback' AND f.target_id=$1 AND f.memory_id=ANY($2::bigint[])
-      AND ($3::bigint IS NULL OR f.agent_id=$3) ORDER BY f.id DESC LIMIT 100`,
-    [target, docs.map(d => d.id), leaderId ?? null])).rows;
+      WHERE parent_id=f.id AND kind='reply' AND target_id=f.target_id ORDER BY id DESC LIMIT 1) r ON true
+    WHERE ${feedbackWhere}
+      AND ($4::bigint IS NULL OR f.id<$4)
+      AND ($5::bigint IS NULL OR (f.agent_id=$5 AND f.memory_id=ANY($6::bigint[])))
+    ORDER BY f.id DESC LIMIT $7`,
+    [reader.id, reader.personal, reader.member, before ?? null, review?.leaderId ?? null,
+      review?.docs.map(d => d.id) ?? null, feedbackPageSize+1]);
+  const feedback=rows.slice(0,feedbackPageSize).map(row => ({...row,id:Number(row.id)}));
+  return { feedback, next_feedback_before_id: rows.length > feedbackPageSize ? feedback[feedbackPageSize-1]!.id : null };
 }
 
 export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
@@ -113,21 +124,22 @@ export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
       [feedback ? "feedback" : "review", scope.member, scope.requester, scope.id, target.id, scope.run, input.purpose,
         doc?.id ?? null, doc?.version ?? null, JSON.stringify(detail)])).rows[0];
     return { review_id: Number(audit.id), target: target.key, entries: rows.map(d => memoryView(d, !doc)),
-      has_more: (input.offset ?? 0) + rows.length < total, feedback: await feedbackRows(db, reader.id, rows, scope.id) };
+      has_more: (input.offset ?? 0) + rows.length < total,
+      ...await feedbackRows(db, reader, input.feedback_before_id, { docs: rows, leaderId: scope.id }) };
   });
 }
 
-export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply) {
+export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, before?: number) {
   return withTx(async db => {
     await verifyRun(db, scope);
-    const { rows: visible } = await findMemories(scope, { feedback: reply?.feedback_id ?? true, limit: 100 }, db);
     if (reply) {
-      if (visible.length !== 1) throw memoryMissing();
-      await db.query(`INSERT INTO agent_memory_review
+      const saved = await db.query(`INSERT INTO agent_memory_review
         (kind,actor,requester,agent_id,target_id,run_id,purpose,memory_id,memory_version,parent_id,detail)
-        VALUES ('reply',$1,$2,$3,$3,$4,'리더 의견에 대한 답변',$5,$6,$7,$8::jsonb)`,
-        [scope.member, scope.requester, scope.id, scope.run, visible[0].id, visible[0].version, reply.feedback_id, JSON.stringify(reply)]);
+        SELECT 'reply',$3,$4,$1,$1,$5,'리더 의견에 대한 답변',m.id,m.version,f.id,$7::jsonb
+        ${feedbackFrom} WHERE ${feedbackWhere} AND f.id=$6`,
+        [scope.id, scope.personal, scope.member, scope.requester, scope.run, reply.feedback_id, JSON.stringify(reply)]);
+      if (!saved.rowCount) throw memoryMissing();
     }
-    return { feedback: await feedbackRows(db, scope.id, visible) };
+    return feedbackRows(db, scope, before);
   });
 }

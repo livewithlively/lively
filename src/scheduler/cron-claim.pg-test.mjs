@@ -59,6 +59,12 @@ try {
   assert.equal(await claimCron(first, true), null, "이미 끝난 틱이 늦게 와도 다시 시작하지 않는다");
   assert.equal(await claimCron(done, false), null, "꺼진 일정은 시계가 시작하지 않는다");
   assert.equal(await claimCron({ ...done, tenant_id: randomUUID() }, true), null, "다른 웍스의 같은 번호는 점유하지 않는다");
+  // 버전·수정 시각이 같아도 검사한 담당과 지금 저장된 담당이 다른 경우.
+  await sql("UPDATE org_cron SET created_by='other' WHERE id=$1");
+  const stale = await claimCron(done, true);
+  await stale?.release();
+  assert.equal(stale, null, "권한을 확인한 뒤 다른 사람이 만든 일정으로 바뀌면 점유하지 않는다");
+  await sql("UPDATE org_cron SET created_by=$2 WHERE id=$1", [done.created_by]);
   // 표 소유자로 접속한 자체 설치에서도 다른 웍스의 동명 일정은 건드리지 않는다.
   const foreign = randomUUID();
   try {
@@ -96,6 +102,57 @@ try {
   assert.equal((await state()).claim_id, reclaimed.token, "앞선 실행의 중복 반환이 새 점유를 풀면 안 된다");
   await reclaimed.release();
   assert.equal((await state()).claim_id, null);
+  // 실행·수정·삭제 권한을 검사한 직후 같은 번호의 예약 담당을 바꾼다. 새 예약은 다른 사람이 요청한 것이다.
+  const { cronCapabilities } = await import("../../dist/capabilities/cron.js");
+  const { appScheduleCapabilities } = await import("../../dist/capabilities/app-schedule.js");
+  const { getCronJobState } = await import("../../dist/org/cron-store.js");
+  const oldQuery = itemsPool.query;
+  const outcomes = [];
+  const jobId = "app:current:" + id;
+  const race = async (action, target, input, match) => {
+    const start = calls;
+    let changed = false, status;
+    try {
+      itemsPool.query = async function (...args) {
+        const result = await oldQuery.apply(this, args);
+        if (!changed && args[1]?.[0] === target && match.test(args[0])) {
+          changed = true;
+          await oldQuery.call(this, `UPDATE org_cron SET action='metric_measure', params='{"requester":"other"}'::jsonb,
+            created_by='other', version=version+1, updated_at=clock_timestamp() WHERE id=$1`, [target]);
+        }
+        return result;
+      };
+      const cap = [...cronCapabilities, ...appScheduleCapabilities].find(c => c.name === action);
+      await cap.handler(input, {userId:"self",scopes:["admin","memory"]}, {actor:"self"});
+    } catch (e) { status = e.status; }
+    finally { itemsPool.query = oldQuery; }
+    const newest = await getCronJobState(target);
+    outcomes.push({changed, status, started:calls-start, owner:newest?.params?.requester, enabled:newest?.enabled});
+  };
+  const read = /SELECT[\s\S]+FROM org_cron WHERE id=\$1/;
+  for (const action of ["cron_run_now","cron_set","cron_delete"]) {
+    await sql(`UPDATE org_cron SET created_by='self',params='{"requester":"self"}'::jsonb WHERE id=$1`);
+    await race(action, id, action === "cron_set" ? { id, enabled: true } : { id }, read);
+  }
+  try {
+    for (const change of [false,true]) {
+      await itemsPool.query(`INSERT INTO org_cron(id,action,enabled) VALUES($1,'app_server_job',true)
+        ON CONFLICT (tenant_id,id) DO UPDATE SET action='app_server_job',enabled=true`,[jobId]);
+      await race("org_app_job_set", jobId, {app_id:"current",job:id,run_now:true,...(change?{enabled:false}:{})},
+        change ? /UPDATE org_cron SET[\s\S]+RETURNING/ : read);
+    }
+  } finally { await itemsPool.query("DELETE FROM org_cron WHERE id=$1",[jobId]); }
+  assert.deepEqual(outcomes, [false,false,false,true,false].map(enabled =>
+    ({changed:true,status:409,started:0,owner:"other",enabled})),
+    "검사와 실제 변경 사이 예약이 교체되면 새 예약을 실행·수정·삭제하지 않는다");
+  const missing = "missing-" + id;
+  const runNow = cronCapabilities.find(c => c.name === "cron_run_now").handler;
+  const actor = { userId:"self", scopes:["admin","memory"] };
+  assert.deepEqual(await runNow({id:missing}, actor, {actor:"self"}),
+    { status:"error", summary:{ error:"no such cron job: " + missing } }, "없는 일정의 기존 응답을 유지한다");
+  await assert.rejects(() => runNow({id:missing,lanes_only:true}, actor, {actor:"self"}), { status:404 });
+  await afterCollectionRaces(actor, runNow);
+  console.log("예약 담당 교체 중 즉시 실행·수정·삭제·앱 실행 중단 확인");
   console.log("독립 시계 중복 방지, 만료 후 재시작, 이전 실행의 늦은 응답 차단, 점유 반환 확인");
 } finally {
   paused.resolve();
@@ -103,4 +160,64 @@ try {
   def.run = original;
   await sql("DELETE FROM org_cron WHERE id=$1");
   await itemsPool.end();
+}
+
+// 수집이 끝난 뒤에는 저장한 번호의 내용을 다시 읽는다. 첫 규칙을 고른 뒤 담당이 바뀌어도
+// 두 번째 규칙은 실행돼야 한다. 두 번째 점유가 반환될 때까지 기다려 비동기 호출까지 검증한다.
+async function afterCollectionRaces(actor, runNow) {
+  const { collectorsCapabilities } = await import("../../dist/capabilities/delivery/collectors.js");
+  const { nudgeDistillNow } = await import("../../dist/scheduler/actions/connector.js");
+  const pipeline = collectorsCapabilities.find(c => c.name === "org_pipeline_run_now");
+  const last = "last-" + id, seen = [];
+  const distill = CRON_ACTIONS.find(d => d.key === "distill_sources");
+  const oldRun = distill.run, oldQuery = itemsPool.query;
+  distill.run = async (params, job) => {
+    seen.push({ id:job.id, requester:params.requester, lanes:params.lanes_only===true });
+    return { status:"ok", summary:{} };
+  };
+  try {
+    await itemsPool.query("INSERT INTO org_cron(id,action) VALUES($1,'distill_sources')", [last]);
+    const owner = `params='{"requester":"other"}'::jsonb,created_by='other'`;
+    const changes = [[true, owner], [false, owner], [false, "run_once=true"], [false, "cron_expr='0 23 * * *'"]];
+    for (const [manual, change] of changes) {
+      await sql(`UPDATE org_cron SET action='distill_sources', enabled=true, run_once=false, cron_expr=NULL,
+        params='{"requester":"self"}'::jsonb, created_by='self' WHERE id IN ($1,$2)`, [last]);
+      let selected = false;
+      const finished = Promise.withResolvers();
+      const timeout = setTimeout(() => finished.reject(Error("수집 뒤 다음 예약이 끝나지 않았다")), 20000);
+      try {
+        itemsPool.query = async function (...args) {
+          const result = await oldQuery.apply(this, args);
+          if (!selected && /FROM org_cron/.test(args[0]) && result.rows.some(row => row.id===last)) {
+            selected = true;
+            // 자동 수집에서는 시험 대상 두 건만 선택한다. 기본 내장 예약을 깨우지 않는다.
+            if (!manual) result.rows = [id,last].map(key => result.rows.find(row => row.id===key));
+            await oldQuery.call(this, `UPDATE org_cron SET ${change} WHERE id=$1`, [id]);
+          }
+          if (args[1]?.[0]===last && /SET claim_id=NULL/.test(args[0])) finished.resolve();
+          return result;
+        };
+        if (manual) {
+          const out = await pipeline.handler({collector_ids:[],distill_job_ids:[id,last],lanes_only:true}, actor, {});
+          assert.deepEqual(out.distill_after,[id,last], "응답에는 기존과 같이 번호만 노출한다");
+        } else await nudgeDistillNow();
+        await finished.promise;
+        assert.ok(selected);
+      } finally {
+        clearTimeout(timeout);
+        itemsPool.query = oldQuery;
+      }
+    }
+    assert.deepEqual(seen, changes.map(([manual]) => ({id:last,requester:"self",lanes:manual})),
+      "수동·자동 수집 뒤 바뀐 담당의 권한을 쓰지 않고 바뀐 시각도 지킨다");
+    await sql("UPDATE org_cron SET cron_expr=NULL WHERE id=$1");
+    const result = await runNow({id, lanes_only:true}, actor, {actor:"self"});
+    assert.equal(result.status, "ok");
+    assert.deepEqual(seen.at(-1),{id,requester:"self",lanes:true});
+    assert.deepEqual((await state()).params,{requester:"self"}, "이번 실행의 업무용 선택을 예약 설정에 쓰지 않는다");
+    console.log("수동·자동 수집 뒤 담당·시각이 바뀐 예약은 건너뛰고 이어지는 정상 예약만 실행");
+  } finally {
+    distill.run = oldRun;
+    await itemsPool.query("DELETE FROM org_cron WHERE id=$1",[last]);
+  }
 }

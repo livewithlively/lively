@@ -5,6 +5,8 @@
 //   (org/store/connectors.ts)은 여전히 각자 SQL 을 갖는다 — 관리 CRUD 와 다른 생명주기라 이 파일 범위 밖.
 //  감사 없음: org_cron 은 org-content(org_content_audit 대상)가 아니라 게이트웨이 운영 설정이다.
 import { itemsPool } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
+import { HttpError } from "../http-error.js";
 
 // 잡 행은 스키마가 계속 붙는 운영 테이블(cron_expr·run_once·last_* 가 순차 추가됐다) — 표면이 그대로
 //  통과시키는 값이라 열 목록을 타입으로 고정하지 않는다(SELECT * 원문 유지).
@@ -51,15 +53,43 @@ export async function getCronJob(id: string): Promise<{ id: string; action: stri
   return (await itemsPool.query(`SELECT id, action, params FROM org_cron WHERE id=$1`, [id])).rows[0];
 }
 
+// 권한 확인·실행에 사용한 예약 정의. 결과와 점유 시각은 실행 중에도 바뀌므로 제외한다.
+export interface CronDefinition {
+  id: string;
+  version: number;
+  action: string;
+  created_by: string | null;
+  params: Record<string, unknown> | null;
+  enabled: boolean;
+  cron_expr: string | null;
+  run_once: boolean;
+}
+const DEFINITION_FIELDS = "id, version, action, created_by, params, enabled, cron_expr, run_once";
+export const CRON_DEFINITION = `jsonb_build_array(${DEFINITION_FIELDS})`;
+export function cronDefinition(job: CronDefinition) {
+  return JSON.stringify([job.id, job.version, job.action, job.created_by, job.params, job.enabled, job.cron_expr, job.run_once]);
+}
+
 // 재전개가 지켜야 할 사람 조작(앱 v2 #121 — server 정기 작업의 run_as · 켜고 끔)까지 — 없으면 undefined.
-export interface CronJobState {
-  id: string; action: string; params: Record<string, unknown> | null; enabled: boolean; created_by: string | null; cron_expr: string | null;
+export interface CronJobState extends CronDefinition {
   last_run_at: string | null; last_status: string | null; last_summary: unknown; auto_disabled_at: string | null;
 }
 export async function getCronJobState(id: string): Promise<CronJobState | undefined> {
   return (await itemsPool.query(
-    `SELECT id, action, params, enabled, created_by, cron_expr, last_run_at, last_status, last_summary, auto_disabled_at FROM org_cron WHERE id=$1`, [id])).rows[0];
+    `SELECT ${DEFINITION_FIELDS}, last_run_at, last_status, last_summary, auto_disabled_at
+     FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id])).rows[0];
 }
+
+/** 수동 수집은 요청한 순서대로, 자동 수집은 반복 예약만 고른다. 수집이 끝날 때까지 이 판을 보존한다. */
+export async function cronJobsForCollection(actions: ReadonlySet<string>, ids?: readonly string[]): Promise<CronDefinition[]> {
+  const target = ids ? "AND id = ANY($2::text[]) ORDER BY array_position($2::text[], id)" : "AND NOT run_once";
+  return (await itemsPool.query<CronDefinition>(
+    `SELECT ${DEFINITION_FIELDS} FROM org_cron
+     WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND enabled AND action = ANY($1::text[]) ${target}`,
+    ids ? [[...actions], ids] : [[...actions]])).rows;
+}
+
+export const cronChanged = () => new HttpError(409, "확인한 뒤 예약이 바뀌었습니다. 최신 설정을 확인하고 다시 시도해 주세요.");
 
 export async function insertCronJob(v: CronJobInsert): Promise<CronJobRow> {
   const r = await itemsPool.query(
@@ -108,7 +138,7 @@ export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
 
 // 부분 수정 — COALESCE($n, col) 로 미제공 키는 보존. cron_expr 만 3상태(미제공=보존 / ""=해제 / 값=설정)라
 //  $6(제공 여부) 플래그로 CASE 분기한다(COALESCE 로는 '명시적 NULL' 을 표현할 수 없다).
-export async function updateCronJob(v: CronJobUpdate): Promise<CronJobRow> {
+export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Promise<CronJobRow & CronJobState> {
   const r = await itemsPool.query(
     `UPDATE org_cron SET
        label=COALESCE($2,label), action=COALESCE($3,action),
@@ -123,11 +153,12 @@ export async function updateCronJob(v: CronJobUpdate): Promise<CronJobRow> {
        auto_disabled_at = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_at END,
        auto_disabled_reason = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_reason END,
        version=version+1, updated_at=now(), updated_by=$10
-     WHERE id=$1 RETURNING *`,
+     WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR} AND ${CRON_DEFINITION}=$13::jsonb RETURNING *`,
     [v.id, v.label, v.action,
      v.params,
      v.interval_sec, v.cron_provided, v.cron_expr,
-     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null]);
+     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null, cronDefinition(checked)]);
+  if (!r.rowCount) throw cronChanged();
   return r.rows[0];
 }
 
@@ -139,7 +170,9 @@ export async function dropCronJobParam(id: string, param: string, actor: string 
 }
 
 // 삭제 — 지운 행이 있었으면 true(없는 id 도 에러가 아니다: 관리탭은 멱등 삭제).
-export async function deleteCronJob(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [id]);
+export async function deleteCronJob(id: string, checked?: CronJobState): Promise<boolean> {
+  const r = await itemsPool.query(`DELETE FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
+    AND ($2::jsonb IS NULL OR ${CRON_DEFINITION}=$2::jsonb)`, [id, checked ? cronDefinition(checked) : null]);
+  if (!r.rowCount && checked) throw cronChanged();
   return (r.rowCount ?? 0) > 0;
 }

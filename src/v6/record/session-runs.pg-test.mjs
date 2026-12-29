@@ -1,6 +1,6 @@
 import { policyWorld, D } from "./test-world.mjs";
 
-await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintToken, rest, callIt, define, ensureDefaultAgent, open, P }) => {
+await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, mintToken, rest, callIt, define, ensureDefaultAgent, open, P }) => {
   const { observeInput, observeRestore, observeTransfer, applyNotice, sessionPurpose, recordEntry } = await import(D+"/agent-runtime/session-ledger.js");
   const { conversationPlan } = await import(D+"/agent-runtime/admission.js");
   const { readGuide } = await import(D+"/agent-runtime/guide-store.js");
@@ -94,9 +94,20 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintTo
   await Promise.all([transfer(m1),transfer(m1)]);
   const moved1=(await runs())[0];
   chk("확정한 이동은 한 구간만 추가하고 대기 상태를 이어받는다",moved1.run===parent.run&&moved1.segments.length===2&&moved1.state==="waiting");
+  // 같은 입력의 마지막 보고가 늦게 도착한다. 옛 판은 시도 번호가 없고 새 판은 이전 시도 번호를 보낸다.
+  await post({action:"phase",phase:"idle",event:"a2"});
+  await post({action:"phase",phase:"idle",event:"a2",attempt:"1"});
+  await post({action:"phase",phase:"idle",attempt:"1"});
+  chk("이동 전 기기의 같은 입력에 대한 마감은 새 구간에 적용하지 않는다",(await runs())[0].state==="waiting");
+  await post({action:"phase",phase:"busy",event:"a2",attempt:"2"});
+  chk("옮겨 간 기기에서 이어서 처리한 같은 입력의 보고는 받는다",(await runs())[0].state==="running");
+  await post({action:"phase",phase:"waiting",event:"a2",attempt:"2"});
   const back={...m1,from:moved,to:{...moving,attempt:"3"},id:"back",created:Date.now()+500,lost:{at:Date.now()}};
   await transfer(back);await transfer(m1);
+  await post({action:"phase",phase:"idle",event:"a2",attempt:"2"});
+  await post({action:"phase",phase:"idle",event:"a2",attempt:"1"});
   const moved2=(await runs())[0];
+  chk("같은 자리로 돌아와도 앞선 두 시도에서 마친 신호를 구분한다",moved2.state==="waiting");
   chk("연결 끊김과 중복 보고가 겹쳐도 실행은 한 건이다",moved2.run===parent.run&&moved2.segments.length===3&&moved2.segments[2].reason==="retry",moved2);
   const target="box-u1-98989901",foreign="box-u2-98989901",another="box-u1-98989902";
   await sql(W1,`INSERT INTO org_session_state(id,owner,harness,superseded_by,created) VALUES
@@ -132,4 +143,33 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, chk, scopes, mintTo
   chk("실제 정책 재확인에서도 공개 범위가 바뀌면 재개를 거절한다",w.r.ok&&!switched.ok);
   const rows=await sql(W1,"SELECT id FROM session_run");
   chk("다른 웍스에 기록되지 않았다",rows.length===6&&(await sql(W2,"SELECT id FROM session_run")).length===0);
+
+  // 구판 훅은 자리 번호를 모르므로, 새 구간에서 실제로 접수한 입력과 일치할 때만 마칠 수 있다.
+  const mixed="box-u1-99999012", publicId="new-public-attempt";
+  await submit("before-move",{id:mixed});
+  await transfer({...m1,id:"new-move",created:Date.now()+500,
+    from:{...moving,run:mixed,conversation:mixed},to:{...moved,run:mixed,conversation:mixed,attempt:publicId}});
+  const [active]=await sql(W1,"SELECT attempt_ref FROM session_run_segment WHERE session_id=$1 AND ended_at IS NULL",[mixed]);
+  const [current]=await runs(owner,W1,mixed);
+  chk("공개 시도 번호도 원문은 보관하거나 응답에 싣지 않는다",/^[a-f0-9]{64}$/.test(active?.attempt_ref)
+    && !JSON.stringify(current).includes(publicId) && !JSON.stringify(current).includes(active.attempt_ref));
+  await submit("after-move",{id:mixed,node_id:"best"});
+  await inW(W1,()=>applyNotice(mixed,me,{action:"phase",phase:"idle",event:"after-move"}));
+  const [legacyHook]=await runs(owner,W1,mixed);
+  chk("구판 훅도 이동 뒤 본인이 받은 입력을 마칠 수 있다",legacyHook.run===current.run && legacyHook.state==="done");
+
+  await own.query("ALTER TABLE session_run_segment RENAME COLUMN attempt_ref TO old_attempt_ref");
+  try {
+    const previous="box-u1-99999013";
+    await inW(W1,()=>observeInput({...state,id:previous},"previous",false,publicId));
+    await inW(W1,()=>applyNotice(previous,me,{action:"phase",phase:"idle",event:"previous",attempt:publicId}));
+    const [legacyDb]=await runs(owner,W1,previous);
+    chk("구판 저장소에서도 새 훅의 입력과 마감을 남긴다",legacyDb?.state==="done" && legacyDb.segments.length===1);
+  } finally {
+    await own.query("ALTER TABLE session_run_segment RENAME COLUMN old_attempt_ref TO attempt_ref");
+  }
+  const {initV6AgentPolicy}=await import(D+"/v6/schema/agent-policy.js");
+  await initV6AgentPolicy(own);
+  chk("저장소를 다시 준비해도 시도 기록을 보존한다",(await sql(W1,
+    "SELECT attempt_ref FROM session_run_segment WHERE session_id=$1 AND attempt_ref IS NOT NULL",[mixed]))[0]?.attempt_ref===active?.attempt_ref);
 });

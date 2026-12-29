@@ -2,12 +2,11 @@
 // ITEMS_DATABASE_URL=... node scripts/app-ownership/verify-transition.mjs <이전 판 루트> [집계 소비자 루트]
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rmdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import pg from "pg";
+import { TestDatabases } from "./test-database.mjs";
 
 const current = await realpath(fileURLToPath(new URL("../../", import.meta.url)));
 assert.ok(process.argv[2], "기준판 빌드 폴더를 지정하세요.");
@@ -19,35 +18,18 @@ if (consumer) {
   await stat(join(consumer, "dist/workspace-metrics.js"));
   await stat(join(consumer, "dist/tenantrls.js"));
 }
-const base = new URL(process.env.ITEMS_DATABASE_URL);
-assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(base.hostname));
-assert.match(base.pathname, /^\/[a-z0-9_]*_test$/);
-for (const [key, value] of base.searchParams) {
-  assert.ok(key === "host" && value.startsWith("/"), "시험용 로컬 소켓만 지정할 수 있습니다.");
-}
-
-const admin = new pg.Client({ connectionString: base.href });
-const created = new Set();
-async function createDatabase(source) {
-  if (source) assert.ok(created.has(source));
-  const name = "lively_pgt_transition_" + randomUUID().replaceAll("-", "");
-  await admin.query("CREATE DATABASE " + name + (source ? " TEMPLATE " + source : ""));
-  created.add(name);
-  return name;
-}
+const scratch = new TestDatabases(process.env.ITEMS_DATABASE_URL);
 
 // 독립 빌드마다 새 프로세스를 띄운다. 외부 연결·실제 앱 폴더·공유 DB 환경변수를 상속하지 않는다.
 async function step(db, root, action, fresh, expectedExit = 0) {
-  assert.ok(created.has(db));
-  const url = new URL(base);
-  url.pathname = "/" + db;
+  const url = scratch.url(db);
   if (action === "inspect") url.searchParams.set("options", "-c default_transaction_read_only=on");
   const home = await mkdtemp(join(tmpdir(), "lively-transition-"));
   const env = {
     PATH: process.env.PATH, HOME: home, TZ: "UTC", NODE_ENV: "test", ITEMS_DATABASE_URL: url.href,
     TERMINAL_ROOT_APPS: join(home, "apps"), LIVELY_APPS_DIR: join(home, "apps"),
   };
-  if (consumer && root === current) env.LIVELY_WORKSPACE_METRICS_READER = admin.user;
+  if (consumer && root === current) env.LIVELY_WORKSPACE_METRICS_READER = scratch.user;
   const release = root === current ? "현재" : "이전";
   const label = [fresh ? "신규" : "기존", release, action].join(" ");
   const entry = new URL("./transition-release.mjs", import.meta.url);
@@ -73,10 +55,10 @@ async function step(db, root, action, fresh, expectedExit = 0) {
 }
 
 async function exercise(fresh) {
-  const origin = await createDatabase();
+  const origin = await scratch.create();
   const first = fresh ? current : previous;
   const reference = await step(origin, first, "source", fresh);
-  const copy = await createDatabase(origin);
+  const copy = await scratch.create(origin);
   if (!fresh) {
     await step(copy, current, "interrupt", fresh, 86);
     const stopped = await step(copy, previous, "inspect", fresh);
@@ -98,17 +80,11 @@ async function exercise(fresh) {
   assert.deepEqual(original, reference, "시험 원본이 변경됐습니다.");
 }
 
-await admin.connect();
+await scratch.connect();
 try {
   await exercise(false);
   await exercise(true);
   console.log("새 웍스·기존 웍스 전환과 복귀를 검증했습니다." + (consumer ? " 집계도 비교했습니다." : " 소비자 비교는 생략했습니다."));
 } finally {
-  const errors = [];
-  for (const db of [...created].reverse()) {
-    assert.match(db, /^lively_pgt_transition_[a-f0-9]{32}$/);
-    await admin.query("DROP DATABASE " + db).catch(e => errors.push(e));
-  }
-  await admin.end();
-  if (errors.length) throw new AggregateError(errors, "시험 데이터베이스 반납 실패");
+  await scratch.close();
 }

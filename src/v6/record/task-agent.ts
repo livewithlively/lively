@@ -14,18 +14,25 @@ const warn = (what: string, at: Record<string, unknown>, e: unknown): void => lo
 
 /** 맡기로 명시한 에이전트와 기록에만 쓰는 기본 담당을 구별한다. */
 export async function taskAssignment(o: { requester: string; session: string | null }): Promise<{ agentKey:string | null; agentBinding?:"session" }> {
-  let own: string | null = null;
+  // 미지정 위탁은 기본 담당을 기록한다. 조회 장애를 미지정으로 판단하면 명시한 담당의 권한 검사가 빠진다.
+  let own: string | null;
+  let bar: AgentBar | null = null;
   try {
-    if (!(await agentRecordEnabled())) return {agentKey:null};
-    own = await sessionAgentOf(o.session,o.requester);
-    if (!own) return {agentKey:await defaultAgentKey()};
+    if (!(await agentRecordEnabled())) return { agentKey: null };
+    own = await sessionAgentOf(o.session, o.requester);
+    if (own) bar = await agentBar(own, o.requester);
   } catch (e) {
-    warn("맡을 에이전트를 알아내지 못했다",{requester:o.requester},e);
-    return {agentKey:null};
+    warn("맡을 에이전트를 확인하지 못했다", { requester: o.requester }, e);
+    if (o.session) throw new HttpError(503, "이 세션의 담당과 권한을 확인하지 못했습니다. 잠시 후 다시 맡겨 주세요.");
+    return { agentKey: null };
   }
-  const bar = await agentBar(own,o.requester);
-  if (bar) throw new HttpError(409,bar === "off" ? "에이전트 기능을 껐습니다." : BARS[bar]);
-  return {agentKey:own,agentBinding:"session"};
+  if (bar) throw new HttpError(409, bar === "off" ? "에이전트 기능을 껐습니다." : BARS[bar]);
+  if (own) return { agentKey: own, agentBinding: "session" };
+  try { return { agentKey: await defaultAgentKey() }; }
+  catch (e) {
+    warn("기본 에이전트를 읽지 못했다", { requester: o.requester }, e);
+    return { agentKey: null };
+  }
 }
 
 export async function agentOfTask(o: { requester: string; session: string | null }): Promise<string | null> {
@@ -39,13 +46,16 @@ const BARS: Record<Exclude<AgentBar, "off">, string> = {
 /**
  * 정기 작업에 정해 둔 에이전트(params.agent_key)가 지금 맡을 수 있나. 맡을 수 없으면 까닭을 준다.
  *  rest = 멈춰 있다. 다시 일할 때까지 그 정기 작업도 쉰다(에이전트의 리듬과 같다) · broken = 없거나 물러났거나 시킬 수 없다. 사람이 고쳐야 다시 돈다.
- *  에이전트 기록을 껐거나 읽지 못했으면 에이전트 없이 돈다. 던지지 않는다.
+ *  기능을 의도적으로 끄거나 설치하지 않은 경우는 종전대로 실행한다. 지정한 담당을 확인할 수 없으면 보류한다.
  */
 export async function agentOfJob(key: string, requester: string): Promise<{ key: string | null; rest?: string; broken?: string }> {
   try {
     const bar = await agentBar(key, requester);
     return bar === null ? { key } : bar === "off" ? { key: null } : { key: null, [bar === "paused" ? "rest" : "broken"]: BARS[bar] };
-  } catch (e) { warn("정기 작업을 맡은 에이전트를 읽지 못했다", { agent: key, requester }, e); return { key: null }; }
+  } catch (e) {
+    warn("정기 작업을 맡은 에이전트를 확인하지 못했다", { agent: key, requester }, e);
+    return { key: null, rest: "정기 작업의 담당과 권한을 확인하지 못해 다음 실행 시각에 다시 확인합니다." };
+  }
 }
 /** 그 정기 작업에 지금 정해 둔 에이전트. */
 const setOnJob = async (id: string): Promise<string | null> => ((await itemsPool.query(`SELECT btrim(params->>'agent_key') AS key FROM org_cron WHERE id = $1 AND action = 'agent_headless'`, [id])).rows[0] as { key: string | null } | undefined)?.key || null;

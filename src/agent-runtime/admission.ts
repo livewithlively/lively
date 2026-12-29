@@ -82,7 +82,10 @@ export interface AdmittedWork {
   setup: RunSetup;
   revision: string;
   tools: string[];
-  previous?: { identity: RunPolicy["identity"]; audience: PolicyInput["audience"]; requester: Requester; version: string };
+  previous?: {
+    identity: RunPolicy["identity"]; audience: PolicyInput["audience"]; requester: Requester; version: string;
+    runId: string; conversationId: string | null; closed: boolean; execution?: {dutyId?: string | null};
+  };
   overrides?: SettingLayers;
 }
 
@@ -91,7 +94,11 @@ export interface AdmittedWork {
 export function admittedWork(w: AdmittedWork): LaunchDecision {
   const { i, key, identity, agentMember, previous, setup, tools } = w;
   const { requester, workspaceId, audience, runId } = i;
-  if (previous && (previous.requester.appId !== requester.appId || previous.requester.trigger !== requester.trigger ||
+  // 이전 실행의 자리는 저장된 사실로만 대조한다. 구판에서 실행 설정을 기록하지 않은 경우만
+  // 최초 재판정 때 해당 업무로 고정한다. 그 뒤에는 설정을 생략해 업무를 바꿀 수 없다.
+  if (previous && (previous.runId !== runId || previous.conversationId !== (i.conversationId ?? null) ||
+    (previous.execution !== undefined && (previous.execution.dutyId ?? null) !== (i.dutyId ?? null)) ||
+    previous.requester.appId !== requester.appId || previous.requester.trigger !== requester.trigger ||
     previous.requester.signalId !== requester.signalId || previous.requester.createdBy !== requester.createdBy ||
     previous.requester.actor.assurance !== requester.actor.assurance || previous.requester.actor.standing !== requester.actor.standing)) {
     return { ok: false, code: "new_session" };
@@ -119,9 +126,10 @@ export function admittedWork(w: AdmittedWork): LaunchDecision {
     action: previous ? "retry" : "start", dutyId: i.dutyId ?? null,
     authority: identity.kind === "agent" ? "autonomous" : "conversation",
     previous: previous && {
-      workspaceId, sessionId, agentKey: key, requesterId: requesterKeyOf(previous.requester.actor),
-      identity: previous.identity, audience: previous.audience, runId, revision: previous.version,
-      dutyId: i.dutyId ?? null, ended: false,
+      workspaceId: w.workspaceId, sessionId: previous.conversationId ?? previous.runId, agentKey: key,
+      requesterId: requesterKeyOf(previous.requester.actor), identity: previous.identity, audience: previous.audience,
+      runId: previous.runId, revision: previous.version,
+      dutyId: (previous.execution === undefined ? i.dutyId : previous.execution.dutyId) ?? null, ended: previous.closed,
     },
   }, {
     workspaceId: w.workspaceId, identity, agents: [{ key, memberId: agentMember, active: true, mayRequest: true }],

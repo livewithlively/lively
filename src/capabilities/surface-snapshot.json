@@ -5904,7 +5904,7 @@
   "rest": [
    "POST /api/ui/record/memory/review"
   ],
-  "input_hash": "d76a9bbe254db202"
+  "input_hash": "ee0a1103215c78e1"
  },
  {
   "name": "agent_memory_feedback",
@@ -5914,7 +5914,7 @@
   "rest": [
    "POST /api/ui/record/memory/feedback"
   ],
-  "input_hash": "e665b219c4b90721"
+  "input_hash": "e682f3a5b729f497"
  },
  {
   "name": "session_runs",
