@@ -200,6 +200,7 @@ src/org/collect/unit-store.ts NO_OFF
 src/org/credentials/credential-verify.ts VERIFIERS
 src/org/credentials/oauth-broker.ts appConnectedHook
 src/org/credentials/oauth-broker.ts serverConsentedHook
+src/org/credentials/oauth-broker.ts fileAppInstalledHook
 src/org/credentials/oauth-broker.ts microsoftInstalledHook
 src/org/credentials/oauth-broker.ts notionInstalledHook
 src/org/credentials/oauth-refresh-lock.ts heldSlotLocks
@@ -571,6 +572,9 @@ src/v6/record/session-agent.ts sectionCache
 
 # 다른 프로세스에서만 쓴다 — 노드가 도는 컴퓨터 · 수집기의 자식 프로세스
 src/broker/mcp.ts clients
+src/connectors/dropbox.ts dropboxConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/gcalendar.ts gcalendarConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/onedrive.ts onedriveConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
 src/connectors/config.ts _boundCollector
 src/connectors/config.ts _scopeOverride
 src/connectors/job-entry.ts *
