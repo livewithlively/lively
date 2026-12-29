@@ -247,12 +247,13 @@ if (process.env.${JOB_HARNESS_ENV} && argv[0] === "claude") argv.splice(0, 1, ..
 if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
 // 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
+//  윈도우의 하네스는 파일 번호로 받지 못한다 — «Not logged in» 으로 끝나, 멀쩡한 계정이 로그인 거절로 적힌다. 거기서만 환경으로 준다(실측 2026-12-29, claude 2.1.356: 하네스가 제 셸의 환경에서는 뺀다).
 const TOKEN_FD = 4;
-const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
+const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null, byFd = !!seatToken && process.platform !== "win32";
 // 그 토큰이 끝나는 때(ms · 모르거나 오래가는 토큰이면 0) — 입력을 열어 둔 작업은 끝나기 조금 전에 새 토큰을 받아 바꿔 넣는다(renewal).
 let tokenUntil = Number(env.${TOKEN_UNTIL_ENV}) || 0;
 delete env.${TOKEN_UNTIL_ENV}; if (J.env) delete J.env.${TOKEN_UNTIL_ENV};
-if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
+if (byFd) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
 delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV}; delete env.${JOB_HARNESS_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
 let cfgDir = null;
@@ -659,9 +660,9 @@ const start = () => {
     if (over) throw Error("그 사이 끝난 작업입니다");
     if (J.prompt !== asked0) fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
     const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
-    if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
+    if (byFd) { stdio.push("ignore"); stdio.push("pipe"); }
     child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP, windowsHide: true });
-    if (seatToken) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
+    if (byFd) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
   } catch (e) {
     errTail = "spawn: " + (e && e.message);
   }
