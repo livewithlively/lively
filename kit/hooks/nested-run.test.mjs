@@ -203,6 +203,13 @@ if (process.platform === "darwin" || process.platform === "linux") {
   ok(U("codex", { ...BOX, CLAUDECODE: "1" }, "app-server") === false, "U6 박스 안은 nestedRun 의 몫 → 거짓");
   ok(codexSubcommand("codex -c a=b app-server".split(" "), { joined: true }) === "app-server" && codexSubcommand("codex -c a=b exec x".split(" "), { joined: true }) === null, "U7 맥 — 옵션 뒤 app-server 는 알아보고 exec 는 종전대로 모름");
   ok(codexSubcommand("codex -c a=b app-server 로그 봐줘".split(" "), { joined: true }) === null, "U8 맥 — 프롬프트 속 낱말은 하위 명령이 아니다");
+  //  0.180.0 실측 — 사람이 연 화면의 훅도 공유 데몬 안에서 돌고, 그 env 는 데몬을 처음 띄운 셸의 것이다.
+  const DAEMON = "codex app-server --listen unix:// --analytics-default-enabled --managed-daemon".split(" ");
+  const meta = (originator) => JSON.stringify({ type: "session_meta", payload: { originator, source: "vscode" } });
+  ok([false, true].every((joined) => codexSubcommand(DAEMON, { joined }) === "daemon" && codexSubcommand(["codex", "app-server"], { joined }) === "app-server"), "U9 공유 데몬과 따로 띄운 app-server 를 가른다(리눅스 · 맥)");
+  ok(U("codex", { CLAUDECODE: "1" }, "daemon") === false, "U10 ★사람이 연 Codex 화면인데 데몬을 Claude 의 셸이 처음 띄웠다 → 거짓");
+  ok(U("codex", { CLAUDECODE: "1" }, "app-server", meta("codex-tui")) === false, "U11 화면에서 연 대화(originator codex-tui)는 어느 서버에서 돌든 사람 세션 → 거짓");
+  ok(U("codex", { CLAUDECODE: "1" }, "app-server", meta("Claude Code")) === true, "U12 Claude 의 Codex 플러그인이 연 대화 → 참");
 }
 
 console.log(`\nnested-run tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
