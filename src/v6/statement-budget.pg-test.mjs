@@ -4,9 +4,11 @@
 //   B1 상한을 넘긴 문장은 statement_timeout 이 아니라 취소로 끊긴다 — DB 로그 문구가 갈려야 운영 감시가 예정된 포기를 세지 않는다
 //   B2 상한 안에 끝나면 취소를 보내지 않고, 그 연결은 그대로 다시 쓸 수 있다
 //   B3 취소가 닿지 못해도 문장은 끝없이 돌지 않는다 — statement_timeout 이 대신 끊는다
+//   B4 queryWithinBudget 이 상한에 걸리면 취소로 던지고, 신호를 보낸 연결은 풀에 돌려주지 않는다(늦게 닿은 신호가 다음 문장을 끊는다)
+//   B5 상한 안에 끝나거나 SQL 오류로 끝나면 트랜잭션을 닫고 그 연결을 돌려준다
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
-const { startStatementBudget } = await import(`${DIST}/v6/statement-budget.js`);
+const { queryWithinBudget, startStatementBudget } = await import(`${DIST}/v6/statement-budget.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };
@@ -36,6 +38,19 @@ try {
 
   const lost = await run(300, "SELECT pg_sleep(10)", (c) => ({ query: (q) => c.query(q), processID: 0 }));
   chk("B3 취소가 닿지 못하면 statement_timeout 이 끊는다", lost.e?.code === "57014" && /statement timeout/.test(lost.e.message) && lost.ms < 5000, `${lost.e?.message} ${lost.ms}ms`);
+
+  const PID = "SELECT pg_backend_pid() AS pid";
+  const { pid } = (await queryWithinBudget(PID, [], 1000)).rows[0];
+  const again = (await itemsPool.query(`${PID}, now() = statement_timestamp() AS fresh`)).rows[0];
+  chk("B5 상한 안 — 결과를 주고 같은 연결을 트랜잭션 없이 돌려준다", again.pid === pid && again.fresh, JSON.stringify([pid, again]));
+  const broken = await settle(queryWithinBudget("SELECT 1/0", [], 1000));
+  const kept = (await itemsPool.query(PID)).rows[0].pid;
+  chk("B5 SQL 오류 — 그 오류를 던지고 연결은 돌려준다", broken.e?.code === "22012" && kept === pid, JSON.stringify([broken.e?.code, pid, kept]));
+
+  const late = await settle(queryWithinBudget("SELECT pg_sleep($1)", [10], 300));
+  const next = (await itemsPool.query(PID)).rows[0].pid;
+  chk("B4 상한에 걸리면 취소로 던진다", late.e?.code === "57014" && /user request/.test(late.e.message), `${late.e?.code} ${late.e?.message}`);
+  chk("B4 신호를 보낸 연결은 풀에 남지 않는다", next !== pid, JSON.stringify([pid, next]));
 } finally {
   await itemsPool.end();
 }

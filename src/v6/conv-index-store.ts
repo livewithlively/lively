@@ -32,6 +32,7 @@ import { parseQueryTerms, termPatterns, termAltPatterns, loosePatterns, looseFin
 import { hiddenProjects, type HiddenProjects } from "./visibility.js";
 import { embedQuery } from "./search-util.js";
 import { toVectorLiteral } from "./embedding-provider.js";
+import { queryWithinBudget } from "./statement-budget.js";
 import { sessionVisible } from "../terminal/write-cap.js";
 import { sessionNameFromPrompt } from "../terminal/session-name.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
@@ -396,11 +397,12 @@ function visibleSql(params: unknown[], input: Pick<ConvSearchInput, "requester" 
 }
 
 /** 시간 상한을 건 읽기 — 공유 풀(최대 20)을 오래 쥐지 않는다(#936 자료 검색이 풀을 말린 사고와 같은 자리).
- *  넘으면 Postgres 가 끊고(57014) 라우트가 503 «끝까지 못 봤다» 로 돌려준다. */
-async function boundedQuery(sql: string, params: unknown[], timeoutMs: number = CONV_QUERY_TIMEOUT_MS): Promise<{ rows: Array<Record<string, unknown>> }> {
-  const ms = Math.max(100, Math.min(CONV_QUERY_TIMEOUT_MS, Math.round(timeoutMs)));
+ *  넘으면 Postgres 가 끊고(57014) 라우트가 503 «끝까지 못 봤다» 로 돌려준다.
+ *  spareMs = 늦으면 버리고 나머지로 답하는 조회의 상한. 같은 57014 지만 시간 초과가 아니라 취소로 끊는다(statement-budget.ts). */
+async function boundedQuery(sql: string, params: unknown[], spareMs?: number): Promise<{ rows: Array<Record<string, unknown>> }> {
+  if (spareMs) return queryWithinBudget(sql, params, spareMs);
   return withTx(async (client) => {
-    await client.query(`SET LOCAL statement_timeout = ${ms}`);
+    await client.query(`SET LOCAL statement_timeout = ${CONV_QUERY_TIMEOUT_MS}`);
     return client.query(sql, params);
   });
 }
@@ -422,7 +424,7 @@ export async function convIndexPending(input: Pick<ConvSearchInput, "requester" 
       WHERE l.bytes > 0
         AND (c.session_id IS NULL OR c.ver IS DISTINCT FROM ${ver}
              OR (l.bytes - c.indexed_to > ${gap} AND l.bytes > ${STALLED_SQL("c")}))   -- 멈춘 꼬리(#6049)는 밀림이 아니다
-        AND ${v.where}`, params);
+        AND ${v.where}`, params, CONV_QUERY_TIMEOUT_MS);   // 안내용 수다 — 라우트가 «모른다» 로 답한다
   const rows = r.rows.map((x) => ({ session_id: String(x.session_id), owner: (x.owner as string | null) ?? null }));
   const ok = await allowedInvites([...new Set(rows.filter((x) => x.owner !== input.requester).map((x) => x.session_id))], input.requester);
   return rows.filter((x) => x.owner === input.requester || ok.has(x.session_id)).length;
@@ -521,7 +523,7 @@ interface CollectOpts {
   humanOnly?: boolean;
 }
 /** 세션마다 «낱말 i 가 사람 말·AI 말·고친 파일 어디에, 어떤 세기로 들었나» 를 모은다. 볼 수 있는 세션만 · 상한 cap. */
-async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: CollectOpts, timeoutMs: number = CONV_QUERY_TIMEOUT_MS): Promise<{ aggs: ConvSessionAgg[]; rows: number; cap: number }> {
+async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: CollectOpts, spareMs?: number): Promise<{ aggs: ConvSessionAgg[]; rows: number; cap: number }> {
   const params: unknown[] = [];
   const v = visibleSql(params, input);
   const ps = termPreds(params, terms, "r.lb", "r.role", o.loose);
@@ -622,7 +624,7 @@ async function collectAggs(input: ConvSearchInput, terms: QueryTerm[], o: Collec
           WHERE st.claude_session_id = agg.session_id AND st.owner = vis.owner
             AND st.label_source IN ('human','agent') AND st.label IS NOT NULL AND btrim(st.label) <> ''
           LIMIT 1
-       ) nm ON true`, params, timeoutMs);
+       ) nm ON true`, params, spareMs);
   const bool = (x: unknown): boolean => x === true || x === "t";
   //  세기 — 그대로 1 · 조사 뗀 꼴만 0.8 · 다른 표기 0.7 · 느슨한 꼴 0.5. 열이 없으면(그 꼴이 없는 낱말) 건너뛴다.
   const strengthOf = (x: Record<string, unknown>, tag: string, i: number): number =>
@@ -1340,7 +1342,8 @@ async function bestLines(aggs: ConvSessionAgg[], terms: QueryTerm[], sinceIso: s
         ORDER BY f.node_id, f.session_id, f.role = 'edit', f.k DESC, (f.role = 'user') DESC, f.ts DESC NULLS LAST)
      SELECT m.node_id, m.session_id, m.role, m.ts, m.body
        FROM best b
-       JOIN session_msg m ON m.node_id = b.node_id AND m.session_id = b.session_id AND m.at_offset = b.at_offset AND m.idx = b.idx`, params);
+       JOIN session_msg m ON m.node_id = b.node_id AND m.session_id = b.session_id AND m.at_offset = b.at_offset AND m.idx = b.idx`,
+    params, looseIdx.size ? CONV_QUERY_TIMEOUT_MS : undefined);   // 느슨한 꼴이 늦으면 부른 쪽이 글자 그대로의 꼴로 다시 고른다
   const words = snippetTerms(terms);
   const looseTerms = [...looseIdx].map((i) => terms[i]!);
   for (const x of r.rows) {
