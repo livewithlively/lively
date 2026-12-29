@@ -40,7 +40,6 @@ const regenAgentsForList = async (listId: number | null) => {
 import { projectNameFromAgent } from "../v6/project-name.js";
 import { AUTO_CREATED_MARK, withoutFirstPromptQuote } from "../project/first-prompt-project.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
-import { currentTenant } from "../org/tenant-context.js";
 import { createAutoProject } from "../project/auto-project.js";
 import { setSessionProject } from "../terminal/session-project-routes.js";
 import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
@@ -557,7 +556,7 @@ const projectCreateV6: Capability = {
       //  지식 추천은 싣지 않는다 — 부르는 쪽이 훅이라 읽을 사람이 없고, 그 계산이 응답을 훅의 제한시간 밖으로 민다.
       const sid = String(ctx?.session ?? "").trim();
       const owner = user?.userId || user?.email || "";   // setSessionProject 의 소유자 식별과 같아야 한다
-      const made = await createAutoProject(sid && `${currentTenant()?.id ?? ""}|${owner}|${sid}`, {
+      const made = await createAutoProject(sid && `${owner}|${sid}`, {
         current: async () => {
           const pid = owner ? (await executionSessionProject(sid, owner))?.project_id : null;
           return pid ? (await getProjectRow(pid)) ?? null : null;

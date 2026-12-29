@@ -1,6 +1,7 @@
 // 첫 지시 프로젝트를 만들면서 붙이기 — 다시 불러도 하나, 못 붙이면 남기지 않는다.
 import assert from "node:assert/strict";
 import { createAutoProject } from "./auto-project.js";
+import { withTenant } from "../org/tenant-context.js";
 
 const world = (o: { bound?: number; failBind?: "before" | "after" } = {}) => {
   const log: string[] = []; let bound = o.bound ?? 0; let next = 10;
@@ -38,4 +39,10 @@ const world = (o: { bound?: number; failBind?: "before" | "after" } = {}) => {
   const r = await createAutoProject("", w.deps);
   assert.deepEqual([r.project.id, r.bound, w.log], [10, false, ["create"]], "세션을 모르면 종전처럼 만들기만 한다");
 }
-console.log("auto-project tests: 5 passed");
+{
+  const a = world(), b = world();
+  const inWorkspace = (id: string, w: typeof a) => withTenant({ id, slug: id }, () => createAutoProject("yoon|claude-x", w.deps));
+  await Promise.all([inWorkspace("ws-a", a), inWorkspace("ws-b", b)]);
+  assert.deepEqual([a.log, b.log], [["create", "bind 10"], ["create", "bind 10"]], "구성원과 세션의 id 가 같아도 워크스페이스가 다르면 합치지 않는다");
+}
+console.log("auto-project tests: 6 passed");
