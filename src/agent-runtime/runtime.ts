@@ -195,7 +195,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
     const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
     const b = await d.policy().workBrief({ agentKey, routine, trigger,
-      request: { requester, audience: at.audience, eventId: req.eventId }, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "", ...(requester.signalId ? {signalId:requester.signalId} : {}) });
+      request: { requester, audience: at.audience, eventId: req.eventId, ...(req.scheduleClaim ? { scheduleClaim: req.scheduleClaim } : {}) },
+      wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "", ...(requester.signalId ? {signalId:requester.signalId} : {}) });
     if (!b.ok) return refused(b.code, b.message);
     const { availability: can, expired } = await d.account({ agentKey, requester, target: b.target });
     if (!can.available) tellStop(requester, !!(req.reply || req.handed), { agentKey, title: b.brief.title, stop: can, expired });

@@ -36,16 +36,79 @@
 //  · 시크릿(토큰)은 argv 가 아니라 **stdin** 으로만(terminal-member-fs 규율 — ps/argv 노출 없음).
 //  · 재시딩(번들 갱신 추종)은 후속 — 마커가 있으면 건너뛴다. 훅 '내용'의 라이브 갱신은 세션 프리로드가
 //    매 세션 게이트웨이에서 받아오므로(context fetch) 정체되는 건 배선(settings.json·hooks 파일)뿐이다.
+import { execFile } from "node:child_process";
 import { Readable } from "node:stream";
 import path from "node:path";
 import { memberExecConfigured } from "./terminal-isolation.js";
-import { memberSh, memberShOut, memberStat, memberWriteFrom, execAt, type ExecAt } from "./terminal-member-fs.js";
+import { memberSh, memberShOut, memberStat, memberWriteFrom, execAt, nodeJsonAt, type ExecAt } from "./terminal-member-fs.js";
 import { mintCentralBoxToken, userSlug, ownerId } from "./profiles.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB·번들 생성은 게이트웨이 능력이다
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { currentTenant } from "../org/tenant-context.js";
 import type { LivelyUser } from "../context.js";
+import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import { logger } from "../log.js";
+
+// 실행 노드와 사용자 설치본은 별도로 갱신된다. 캐시나 설치 시각은 지원 여부의 근거가 아니다.
+// 실행할 사용자의 홈에서 설치기가 기록한 다섯 파일을 확인한다. 설치본 자체의 코드는 실행하지 않는다.
+const SESSION_KIT_PROBE = String.raw`
+const fs = require("node:fs"), path = require("node:path"), crypto = require("node:crypto");
+const input = require("node:readline").createInterface({ input: process.stdin });
+input.once("line", line => {
+  input.close();
+  let ok = false;
+  try {
+    const { home, profile } = JSON.parse(line);
+    const root = path.join(home, ".lively");
+    function read(name, base = root) {
+      const file = path.join(base, name);
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw Error();
+      return fs.readFileSync(file);
+    }
+    const meta = JSON.parse(read("lib/session-kit.json").toString("utf8"));
+    const names = ["hooks/run-custom.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+      "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"];
+    ok = meta.version === 2 && names.every(name =>
+      meta.files[name] === crypto.createHash("sha256").update(read(name)).digest("hex"));
+    // 공용 파일은 여러 프로필에서 공유한다. 실제로 읽을 설정에 같은 실행기가 연결되어 있어야 한다.
+    const events = new Set(["SessionStart", "SessionEnd", ...(profile.events || [])]);
+    const runners = meta.runners[profile.harness];
+    if (ok && profile.harness === "claude") {
+      const cfg = JSON.parse(read("settings.json", profile.source).toString("utf8"));
+      ok = !cfg.disableAllHooks && [...events].every(event => {
+        const installed = cfg.hooks?.[event], desired = runners[event];
+        return Array.isArray(installed) && desired?.length > 0 && desired.every(want =>
+          installed.some(row => row.matcher === want.matcher && want.hooks.every(w =>
+            row.hooks?.some(h => h.type === "command" && h.command === w.command && h.enabled !== false))));
+      });
+    } else if (ok && profile.harness === "codex") {
+      // 설치기가 관리하는 각 블록을 통째로 대조한다. 다른 이벤트나 주석에 적힌 명령은 인정하지 않는다.
+      const cfg = "\n" + read("config.toml", profile.source).toString("utf8").replace(/\r\n/g,"\n") + "\n";
+      const disabled = cfg.split(/(?=^\s*\[)/m).some(part =>
+        (/^\s*\[features\]/.test(part) && /^\s*(?:codex_)?hooks\s*=\s*false\b/m.test(part)) ||
+        /^\s*features\.(?:codex_)?hooks\s*=\s*false\b/m.test(part));
+      ok = !disabled && [...events].every(event => runners[event] && cfg.includes("\n" + runners[event] + "\n"));
+    } else ok = false;
+  } catch { ok = false; }
+  process.stdout.write(JSON.stringify(ok === true), () => process.exit(0));
+});
+`;
+
+export async function sessionKitReady(home: string, at: ExecAt | null,
+  profile: { harness: string; source: string; scope: Pick<SessionAssetScope, "requiredEvents" | "profileEvents"> }): Promise<boolean> {
+  const { harness, source, scope } = profile;
+  // 본문이나 자격은 검사 프로세스에 전달하지 않는다. 선택 훅도 원본과 설정 사본에 연결되어야 한다.
+  const events = [...new Set([...scope.requiredEvents, ...(scope.profileEvents ?? [])])];
+  const input = { home, profile: { harness, source, events } };
+  if (at) return nodeJsonAt<boolean>(at, SESSION_KIT_PROBE, input, { timeoutMs: 10_000 }).catch(() => false);
+  return new Promise(resolve => {
+    const child = execFile(process.execPath, ["-e", SESSION_KIT_PROBE], { timeout: 10_000, windowsHide: true },
+      (err, out) => resolve(!err && out.trim() === "true"));
+    child.stdin?.on("error", () => resolve(false));
+    child.stdin?.end(JSON.stringify(input) + "\n");
+  });
+}
 
 // 대상 하네스가 늘어나면 옛 마커를 가진 홈도 한 번 다시 배선해야 한다.
 const MARKER = ".lively/.kit-seeded-v2";

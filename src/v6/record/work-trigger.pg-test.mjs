@@ -23,6 +23,12 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const rules = async () => (await act("agent_triggers",{ agent:key })).json;
   const make=(trigger,patch,revision=0,more={})=>act("agent_trigger_set",{agent:key,trigger,revision,patch,reason:"요청을 받을 때 실행한다",...more});
   const spec={kind:"event",app,name:"post",duty:"digest",delay_seconds:90,match:{tag:"work"}};
+  const humanApply = (name) => attempt(() => inW(W1, () => record.call(name,
+    {surface:"mcp",member:"sp"}, {agent:key,trigger:"post",revision:0,patch:spec,apply:true,reason:"시험"})));
+  const rulePreview = await humanApply("agent_trigger_preview");
+  const ruleWrite = await humanApply("agent_trigger_set");
+  chk("호출의 바로 확정 거절은 미리보기와 저장에서 같다",
+    rulePreview.code === "human_only" && ruleWrite.code === "human_only", [rulePreview.code,ruleWrite.code]);
   const preview=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:0,patch:spec});
   const before=await rules();
   chk("실제 앱의 사건·요청만 선택지에 있고 미리보기는 무효과",preview.ok && preview.json?.decision==="apply" &&

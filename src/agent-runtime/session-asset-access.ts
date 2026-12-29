@@ -5,6 +5,7 @@ import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
 import { appInstallations, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
+import { SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";
 import { canSeeApp } from "../apps/visibility.js";
 import { toolAllowed } from "../apps/grant.js";
 import { listAttachedApps, sessionOwnerStrict } from "../apps/session-apps.js";
@@ -15,7 +16,7 @@ export const denied = () => new HttpError(403, "이 대화의 실행 정보와 �
 export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
-  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[] };
+  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
@@ -41,6 +42,35 @@ export async function getStored(sessionId: string): Promise<Stored | null> {
     if (absentTable(e)) return null;   // 이전 판에서 시작한 일반 대화
     throw e;
   }
+}
+
+// 보관은 세션 상태를 남기고, 명시 종료는 상태까지 지운다. 종료 시 서버가 확인한 소유자,
+// 이 실행에 발급했다가 유예로 돌린 자격과 현재 소유자가 모두 맞을 때만 마지막 녹취를 허용한다.
+export async function canReadSessionEnd(row: Stored, user: LivelyUser): Promise<boolean> {
+  const credential = user.sessionCredential;
+  if (!row.ended || !row.runId || !row.revision || row.applied.endOwnerVerified !== true ||
+      row.secondsSinceEnd == null || !(row.secondsSinceEnd >= 0 && row.secondsSinceEnd < SESSION_HOOK_END_GRACE_SEC) ||
+      user.appId || user.appServer || user.run || (user.tokenSource && user.tokenSource !== "db") ||
+      user.userId !== row.memberId || credential?.purpose !== "hook" || credential.sessionId !== row.sessionId ||
+      credential.workspaceId !== row.workspaceId || row.workspaceId !== workspace()) return false;
+  if ((await getMember(row.memberId))?.state !== "active") return false;
+  const owner = await sessionOwnerStrict(row.sessionId);
+  if (owner != null && owner !== row.memberId) return false;
+  // 같은 번호를 다시 열어 자격이 재발급된 경우 이전 실행의 끝을 읽지 못하게 한다.
+  // auth_token은 전역 신원 표이므로 웍스는 세션 자격 안의 서버 발급값으로 대조한다.
+  const match = await itemsPool.query(`
+    SELECT 1 FROM org_session_assets a JOIN auth_token t ON t.member_id=a.member_id AND t.user_id=a.member_id
+    WHERE a.tenant_id=$1 AND a.session_id=$2 AND a.member_id=$3 AND a.run_id=$4 AND a.revision=$5
+      AND a.applied->'endOwnerVerified'='true'::jsonb
+      AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=a.tenant_id AND s.id=a.session_id AND s.owner<>a.member_id)
+      AND a.ended_at <= clock_timestamp() AND a.ended_at > clock_timestamp()-($6::int * interval '1 second')
+      AND t.revoked_at IS NULL AND t.created_at <= a.ended_at AND t.expires_at > clock_timestamp()
+      AND t.expires_at <= a.ended_at + ($6::int * interval '1 second')
+      AND to_jsonb(t)->'session_scope' = $7::jsonb
+      AND ($8::text IS NULL OR left(t.token_hash,12)=$8)
+    LIMIT 1`, [row.workspaceId, row.sessionId, row.memberId, row.runId, row.revision, SESSION_HOOK_END_GRACE_SEC,
+      JSON.stringify(credential), user.tokenHashPrefix ?? null]);
+  return match.rows.length === 1;
 }
 
 // 대화 시작·실행 보고는 훅 자격으로만 호출한다. 업무 도구를 이 목록에 넣지 않는다.
@@ -76,10 +106,13 @@ export async function sessionAccessFilter(
   const row = await getStored(credential.sessionId);
   if (!row) return legacy;
   if (row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
+  if (row.ended) {
+    // sessionHooks가 요청의 실행 번호·판·이벤트와 원래 허용된 제품 훅을 다시 확인한다.
+    if (!hook || !await canReadSessionEnd(row, user)) return reject;
+    return name => name === "org_runner_hooks";
+  }
   const member = await getMember(row.memberId);
   if (member?.state !== "active" || (await sessionOwnerStrict(row.sessionId)) !== row.memberId) return reject;
-  // sessionHooks는 실행 번호·판·시각·이벤트를 다시 확인하고 종료 캡처 외에는 거절한다.
-  if (row.ended) return name => hook && name === "org_runner_hooks";
   const dedicated = user.appId ?? row.appId;
   // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
   // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.

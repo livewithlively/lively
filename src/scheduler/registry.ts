@@ -31,6 +31,9 @@ export interface CronJob {
   params?: Record<string, unknown>;
   interval_sec: number;
   cron_expr?: string | null;
+  version?: number;
+  /** 시계에서 실제 점유한 한 차례만 확인한다. 실행 기록에는 넣지 않는다. */
+  claimToken?: string;
   run_once?: boolean;
   last_run_at?: string | null;
   updated_at?: string | null; // 마지막 저장 시각 — 시각형 1회성은 그 뒤의 첫 매치에 돈다(#5235 · cron-due.ts).

@@ -77,7 +77,7 @@ export async function openConversationSession(input: CreateInput, member: string
         harness: input.harness, preissued: pre, appId: input.appId };
       input.assetScope = previousId ? await handoffSessionAssets({ ...preparation, previousId })
         : await prepareSessionAssets(preparation);
-      if (input.assetScope && node && !nodeSupports(node,"sessionAssets")) {
+      if (input.assetScope && node && !nodeSupports(node,"sessionAssetsV2")) {
         throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 실행 설정을 적용할 수 있습니다.");
       }
       if (!input.readOnly) {

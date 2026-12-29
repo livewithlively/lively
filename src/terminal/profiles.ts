@@ -8,6 +8,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import type pg from "pg";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { getMember, otherMemberHomeIds } from "../org/store/members.js";
@@ -202,6 +203,9 @@ const SESSION_TOKEN_LABEL = "session-hooks:";
 //  훅은 세션 최소권한(admin/runtime 제외)이 맞고, MCP 는 사람이 세션에서 실제로 쓰는 표면이라 그 멤버가
 //  가진 만큼을 그대로 들어야 한다(오늘도 공유 파일 토큰으로 그만큼 쓰고 있다 — 다만 **남의 것**으로).
 const SESSION_MCP_TOKEN_LABEL = "session-mcp:";
+export function sessionTokenLabels(boxId: string) {
+  return { hook: SESSION_TOKEN_LABEL + boxId, mcp: SESSION_MCP_TOKEN_LABEL + boxId };
+}
 /** 살아 있는 세션 훅 토큰이 걸린 세션 id 들 — 노드 세션 되채우기(node-session-token-backfill)가 «이미 실어 준 세션인가» 를 이걸로 본다.
  *  한 번에 통째로 읽는다(listTokens 는 표 전체다) — 호출부가 스냅샷 한 판에 한 번만 부른다. */
 export async function sessionHookTokenIds(): Promise<Set<string>> {
@@ -247,13 +251,13 @@ export { SESSION_HOOK_END_GRACE_SEC };
  *
  * 생성 실패 정리·과업 세션 회수처럼 «훅이 올릴 대화가 없는» 자리는 종전대로 revokeSessionHookToken(즉시)을 쓴다.
  */
-export async function retireSessionTokens(boxId: string): Promise<{ revoked: number; expiring: number }> {
-  const hook = `${SESSION_TOKEN_LABEL}${boxId}`, mcp = `${SESSION_MCP_TOKEN_LABEL}${boxId}`;
+export async function retireSessionTokens(boxId: string, captured?: { client: pg.PoolClient; tokens: { token_hash: string; label: string; revoked_at?: unknown }[] }): Promise<{ revoked: number; expiring: number }> {
+  const { hook, mcp } = sessionTokenLabels(boxId);
   let revoked = 0, expiring = 0;
-  for (const t of await listTokens()) {
+  for (const t of captured?.tokens ?? await listTokens()) {
     if (t.revoked_at || !t.label) continue;
-    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions") === "revoked") revoked++; }
-    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions")) expiring++; }
+    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions", captured?.client) === "revoked") revoked++; }
+    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions", captured?.client)) expiring++; }
   }
   return { revoked, expiring };
 }

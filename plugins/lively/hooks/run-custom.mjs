@@ -229,6 +229,20 @@ function deliveredRequiredHooks(reply) {
   return actual.length === expected.length && expected.every(id => actual.some(h => h.id === id));
 }
 
+// 중앙이 종료를 검증하고 마지막 기록만 돌려준 경우다. 실행 중 필수 목록을 줄이거나,
+// 종료 후에 다른 코드를 실행하는 방법으로 이 응답을 쓸 수 없다.
+function finalCaptureFailures(reply) {
+  if (EVENT !== "SessionEnd" || reply.scope.finalCapture !== true || reply.hooks.length !== 1) return null;
+  const capture = reply.hooks[0], groups = reply.scope.requiredByEvent;
+  if (capture?.id !== "session-log-capture-end" || capture.event !== EVENT || capture.seed !== true ||
+      !capture.source_code?.trim() || !consistentRequirements(ASSET_SCOPE, groups)) return null;
+  const expected = ASSET_SCOPE.requiredByEvent?.[EVENT] ?? [];
+  const ids = groups[EVENT] ?? [];
+  if (ASSET_SCOPE.requiredByEvent && (ids.length !== expected.length || ids.some(id => !expected.includes(id)))) return null;
+  if ((capture.required === true) !== ids.includes(capture.id)) return null;
+  return ids.filter(id => id !== capture.id).map(hook_id => ({ hook_id, reason: "missing_required" }));
+}
+
 function stopRequiredHook() {
   const reason = "이 대화에 필요한 검사를 마치지 못했습니다. 연결과 실행 설정을 확인해 주세요.";
   const response = EVENT === "PreToolUse"
@@ -286,11 +300,15 @@ async function fetchHooks(input) {
     const j = await res.json();
     if (ASSET_SCOPE && (j?.scope?.sessionId !== ASSET_SCOPE.sessionId || j?.scope?.runId !== ASSET_SCOPE.runId
       || j?.scope?.revision !== ASSET_SCOPE.revision || !Array.isArray(j?.hooks))) return null;
-    if (ASSET_SCOPE && !deliveredRequiredHooks(j)) return null;
+    let missing;
+    if (ASSET_SCOPE && j.scope.finalCapture !== undefined) {
+      missing = finalCaptureFailures(j);
+      if (!missing) return null;
+    } else if (ASSET_SCOPE && !deliveredRequiredHooks(j)) return null;
     if (!ASSET_SCOPE && j?.scope) return null;
     const runtime = RUNTIMES.has(j?.runtime) ? j.runtime : null;
     if (!Array.isArray(j?.hooks)) return { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime };
-    return { hooks: j.hooks, skills: j.scope?.skills, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true, runtime };
+    return { missing, hooks: j.hooks, skills: j.scope?.skills, relay: Array.isArray(j?.relay_decisions) ? j.relay_decisions : DEFAULT_RELAY, concurrent: j?.concurrent === true, runtime };
   } catch { return null; }
   finally { clearTimeout(t); }
 }
@@ -1219,7 +1237,7 @@ async function main() {
   }
   const relay = cfg.relay.filter((d) => RANK[d]); // 잡값 방어
   const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && ((ASSET_SCOPE && hk.required) || picked(hk)));
-  if (!hooks.length && !asking) return emitContext(late);
+  if (!hooks.length && !asking && !cfg.missing?.length) return emitContext(late);
 
   // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
   //  공유폴더 동기화처럼 매 제출마다 돌아야 하는 훅이 있어서, 사람 의도에 반응하는 훅만 이 값을 보고 빠진다.
@@ -1235,7 +1253,7 @@ async function main() {
   const turnFile = EVENT === "UserPromptSubmit" ? idleFileOf({ contentHash: "turn", event: EVENT, input, scope: idleScope(input) })?.replace(/idle-(?=[0-9a-f]{32}\.json$)/, "turn-") : null;
   const dropTurn = () => { if (turnFile) { try { rmSync(turnFile, { force: true }); } catch { /* 없으면 그만 */ } } };
   dropTurn();
-  const outputs = []; const fails = [];
+  const outputs = []; const fails = [...(cfg.missing || [])];
   const ran = await runAll(hooks, hookStdin, cfg, deadline, { input, turnFile });
   dropTurn();
   for (const { hk, out, fail } of ran) {
@@ -1267,11 +1285,12 @@ async function main() {
   //  · «budget»(예산 때문에 건너뛰었거나, 앞 묶음이 예산을 먹어 줄어든 상한에 끊김)은 보고하지 않는다 — 훅 탓이 아니라 앞 훅들이 오래 걸린 탓이라,
   //    올리면 그 훅의 진짜 실패 기록(health)을 덮고 엉뚱한 훅을 탓한다. 진단은 위 stderr 줄에 남는다.
   //  · 보고할 시간이 없으면 스로틀 도장도 찍지 않는다 — 찍고 안 보내면 진짜 크래시가 10분간 묻힌다(다음 실행이 보낸다).
-  const reportable = fails.filter((f) => f.reason !== "budget");
+  // 종료 유예 자격에는 보고 권한이 없다. 누락은 위 진단에 남기고 아래에서 일반 성공과 구분한다.
+  const reportable = cfg.missing ? [] : fails.filter((f) => f.reason !== "budget");
   const roomToReport = !Number.isFinite(deadline) || deadline - Date.now() > 100;
   const notable = reportable.length && roomToReport ? throttleFailures(reportable) : [];
   if (notable.length) await reportFailures(notable, input, deadline);
-  if (ASSET_SCOPE && fails.some(f => hooks.some(h => h.required && h.id === f.hook_id))) return stopRequiredHook();
+  if (cfg.missing?.length || ASSET_SCOPE && fails.some(f => hooks.some(h => h.required && h.id === f.hook_id))) return stopRequiredHook();
 
   // PreToolUse 는 결정 이벤트 — 파싱·병합해 단일 결정 JSON 으로 전파(exit 0 + JSON stdout = 하네스 계약).
   //  훅이 죽었으면 systemMessage 로 사용자에게도 알린다(조용한 죽음 방지 — 이 이벤트는 이미 JSON 출력이라 무위험).

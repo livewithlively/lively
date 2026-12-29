@@ -69,7 +69,48 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.equal((await listEnabledHooks(harness, memberId)).some(h => h.id === appHook), false);
     const defaultHooks = await start("box-one-31001000", "beta", harness, null);
     assert.deepEqual((await hooks(defaultHooks)).sort(), ["alpha", "beta"]);
-    assert.equal(defaultHooks.scope.activeHookIds, undefined);
+    assert.deepEqual(defaultHooks.scope.activeHookIds.sort(), ["alpha", "beta"]);
+    assert.deepEqual(defaultHooks.scope.profileEvents, ["PreToolUse"]);
+    assert.deepEqual(defaultHooks.scope.requiredHooks, [], "웍스의 선택 훅 자체는 필수가 아니다");
+    // 별도 guards 설정 없이도 스킬과 함께 지정한 검사는 파일을 만든 뒤에 빠질 수 없다.
+    await sql("UPDATE org_harness_asset SET paired_hook_id='alpha' WHERE id='alpha-greet'");
+    const guarded = await start("box-one-31001001", "alpha");
+    try {
+      assert.deepEqual(guarded.scope.requiredEvents, ["PreToolUse"]);
+      assert.deepEqual(guarded.scope.requiredByEvent, { PreToolUse: ["alpha"] });
+      const { sessionKitReady } = await import("../../dist/terminal/member-kit-seed.js");
+      const fs = await import("node:fs");
+      const path = await import("node:path");
+      const profile = fs.mkdtempSync(path.join((await import("node:os")).tmpdir(), "lively-paired-"));
+      try {
+        const kit = path.join(profile, ".lively"), files = {};
+        for (const name of ["hooks/run-custom.mjs","hooks/sync-harness-assets.mjs","lib/session-mcp.mjs",
+          "lib/lively-mcp-gateway.mjs","lib/lively-mcp-local.mjs"]) {
+          fs.mkdirSync(path.dirname(path.join(kit,name)), { recursive:true });
+          fs.writeFileSync(path.join(kit,name), body);
+          files[name] = hash;
+        }
+        const hooks = Object.fromEntries(["SessionStart","SessionEnd","PreToolUse"].map(event =>
+          [event,[{ hooks:[{ type:"command", command:"run " + event }] }]]));
+        fs.writeFileSync(path.join(kit,"lib/session-kit.json"), JSON.stringify({ version:2, files, runners:{ claude:hooks } }));
+        const check = scope => sessionKitReady(profile,null,{ harness,source:profile,scope });
+        const write = () => fs.writeFileSync(path.join(profile,"settings.json"),JSON.stringify({ hooks }));
+        write();
+        assert.equal(await check(guarded.scope),true);
+        delete hooks.PreToolUse;
+        write();
+        assert.equal(await check(guarded.scope),false, "시작·종료만 설치하면 스킬의 짝훅을 실행할 수 없다");
+        assert.equal(await check(defaultHooks.scope),false, "원래 홈에서 연결된 스킬의 검사도 필요하다");
+      } finally { fs.rmSync(profile,{recursive:true,force:true}); }
+      assert.deepEqual((await sessionHooks(guarded.hook, guarded.scope)).scope.requiredHooks, ["alpha"]);
+      await sql("UPDATE org_hook SET enabled=false WHERE id='alpha'");
+      await r(sessionHooks(guarded.hook, guarded.scope));
+      assert.deepEqual(await hooks(one), [], "선택하지 않은 짝훅의 실패는 다른 대화에 옮기지 않는다");
+    } finally {
+      await sql("UPDATE org_hook SET enabled=true WHERE id='alpha'");
+      await sql("UPDATE org_harness_asset SET paired_hook_id=NULL WHERE id='alpha-greet'");
+    }
+    console.log("ok  활성 웍스 훅 배선과 명시적으로 적용한 스킬의 필수 짝훅을 구분한다");
     const explicit = await start("box-one-31002000", "beta", harness, ["beta", "app:beta/" + appHook]);
     assert.deepEqual((await hooks(explicit)).sort(), ["beta", appHook]);
     assert.deepEqual(explicit.scope.activeHookIds, ["beta"]);
@@ -401,11 +442,21 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
         VALUES ($1,$1,'SessionEnd','all',$2,$3,true,1) ON CONFLICT (tenant_id,id) DO UPDATE SET enabled=true`,[id,body,hash]);
       const preissued = await issue(endedId);
       const plan = {sessionId:endedId,workspaceId:A.id,revision:"end-r1",agentKey:null,settings:{values:{hooks:[end,custom],tools:[]}}};
-      const scope = await prepareSessionAssets({plan,runId:"session:"+endedId,preissued,memberId,harness});
+      const initial = await prepareSessionAssets({plan,runId:"session:"+endedId,preissued,memberId,harness});
+      await sql(`UPDATE org_session_assets SET applied=jsonb_set(applied,'{active}',(
+        SELECT jsonb_agg(CASE WHEN a->>'id'=$2 THEN a||'{"required":true}' ELSE a END)
+        FROM jsonb_array_elements(applied->'active') a)) WHERE session_id=$1`,[endedId,custom]);
       const hook = await verifyDbToken(preissued.hookToken);
-      const claim = {...scope,harness,event:"SessionEnd"};
+      const claim = {...initial,harness,event:"SessionEnd"};
+      const running = await sessionHooks(hook,claim);
+      const scope = running.scope;
       assert.equal(scope.fileKinds,undefined);
-      assert.deepEqual((await sessionHooks(hook,claim)).hooks.map(h=>h.id).sort(),[custom,end].sort());
+      assert.equal(scope.finalCapture,undefined);
+      assert.deepEqual(scope.requiredByEvent.SessionEnd,[custom]);
+      assert.deepEqual(running.hooks.map(h=>h.id).sort(),[custom,end].sort());
+      await sql("DELETE FROM org_session_state WHERE id=$1",[endedId]);
+      await r(sessionHooks(hook,claim)); // 종료되지 않은 실행에는 소유자 확인 예외가 없다.
+      await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,$2,$1,'/tmp')",[endedId,memberId]);
       const {retireSessionTokens} = await import("../../dist/terminal/profiles.js");
       await retireSessionTokens(endedId);
       await endSessionAssets(endedId,scope.runId);
@@ -415,12 +466,55 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
       const delivered = await sessionHooks(finalHook,claim);
       assert.deepEqual(delivered.hooks.map(h=>h.id),[end]);
       assert.notEqual(delivered.hooks[0].source_code,body);
-      for (const patch of [{event:"Stop"},{event:undefined},{runId:"old"},{revision:"old"},{sessionId:sid}]) {
+      // 명시 종료는 보관과 달리 세션 상태도 지운다. 같은 자격의 마지막 녹취 한 건만 전달할 수 있다.
+      await sql("DELETE FROM org_session_state WHERE id=$1",[endedId]);
+      const ending = user => sessionToolFilter(user, "rest", "org_runner_hooks");
+      const bearer = { ...finalHook, tokenSource: "db", tokenHashPrefix:
+        createHash("sha256").update(preissued.hookToken).digest("hex").slice(0,12) };
+      const onceClosed = await ending(bearer);
+      assert.equal(onceClosed("org_runner_hooks"), true);
+      assert.equal(onceClosed("org_runner_hook_report"), false);
+      assert.equal(onceClosed("knowledge_recall"), false);
+      assert.equal((await sessionToolFilter(finalHook, "mcp"))("org_runner_hooks"), false);
+      assert.deepEqual((await sessionHooks(bearer,claim)).hooks.map(h=>h.id), [end]);
+      // 실제 응답을 키트에 전달한다. 필수 사용자 훅이 빠졌음을 알리되 제품의 마지막 기록은 올려야 한다.
+      const { hooksCapabilities } = await import("../../dist/capabilities/delivery/hooks.js");
+      const runner = hooksCapabilities.find(c=>c.name==="org_runner_hooks").handler;
+      const reply = await runner({session_id:endedId,run_id:scope.runId,revision:scope.revision,harness,event:"SessionEnd"},bearer);
+      await checkFinalCaptureRunner(reply, scope, preissued.hookToken, endedId, harness);
+      for (const patch of [{event:"Stop"},{harness:undefined},{harness:"codex"},{event:undefined},{runId:undefined},{revision:undefined},{runId:"old"},{revision:"old"},{sessionId:sid}]) {
         await r(sessionHooks(finalHook,{...claim,...patch}));
       }
+      const forbid = async user => {
+        assert.equal((await ending(user))("org_runner_hooks"), false);
+        await r(sessionHooks(user, claim));
+      };
+      const credential = finalHook.sessionCredential;
+      for (const patch of [{userId:"someone-else"},{appId:"alpha"},{tokenHashPrefix:"invalid"},
+        {sessionCredential:{...credential,workspaceId:B.id}},{sessionCredential:{...credential,purpose:"mcp"}}]) {
+        await forbid({...finalHook,...patch});
+      }
+      await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,'other',$1,'/tmp')",[endedId]);
+      await forbid(finalHook);
+      await sql("DELETE FROM org_session_state WHERE id=$1",[endedId]);
       await sql("UPDATE org_session_assets SET ended_at=now()-interval '16 minutes' WHERE session_id=$1",[endedId]);
-      await r(sessionHooks(finalHook,claim));
-      console.log("ok  종료 후에는 원래 대화와 판으로 15분 안에 받은 마지막 기록 훅만 보낸다");
+      await forbid(finalHook);
+      await sql("UPDATE org_session_assets SET ended_at=now() WHERE session_id=$1",[endedId]);
+      const reissued = await issue(endedId);
+      await retireSessionTokens(endedId);
+      await forbid(await verifyDbToken(reissued.hookToken));
+      const conflict = "box-one-aedf2998";
+      await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,$2,$1,'/tmp')",[conflict,memberId]);
+      const other = await issue(conflict);
+      const conflictScope = await prepareSessionAssets({plan:{...plan,sessionId:conflict},runId:"session:"+conflict,preissued:other,memberId,harness});
+      await sql("UPDATE org_session_state SET owner='other' WHERE id=$1",[conflict]);
+      await retireSessionTokens(conflict);
+      await endSessionAssets(conflict);
+      await sql("DELETE FROM org_session_state WHERE id=$1",[conflict]);
+      const unproved = await verifyDbToken(other.hookToken);
+      assert.equal((await ending(unproved))("org_runner_hooks"), false);
+      await r(sessionHooks(unproved,{...conflictScope,harness,event:"SessionEnd"}));
+      console.log("ok  보관·명시 종료 모두 원래 소유자와 판의 유예 중인 마지막 기록만 보낸다");
     }
 
     // 이 시험 전용 빈 DB에서 자격 저장소만 이전 판으로 돌려 섞인 배포를 재현한다.
@@ -444,3 +538,69 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     console.log("ok  자격 저장소가 이전 판이면 일반 대화만 열고 자산을 고른 대화의 복원과 발급은 미룬다");
   });
 });
+
+async function checkFinalCaptureRunner(reply, scope, hookToken, endedId, harness) {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { execFile } = await import("node:child_process");
+  const { createServer } = await import("node:http");
+  const root = await mkdtemp(join((await import("node:os")).tmpdir(),"lively-session-end-"));
+  const contents = '{"type":"assistant","message":{"role":"assistant","content":"마지막 줄"}}\n';
+  const transcript = join(root,"finish.jsonl");
+  const uploaded = [];
+  let serverReply = reply;
+  const server = createServer(async (req,res)=>{
+    const url = new URL(req.url,"http://localhost");
+    if (req.headers.authorization !== "Bearer " + hookToken) return res.writeHead(403).end();
+    res.setHeader("Content-Type","application/json");
+    if (url.pathname==="/api/ui/org/runner/hooks" && req.headers["x-lively-session"]===endedId
+      && url.searchParams.get("event")==="SessionEnd" && url.searchParams.get("run_id")===scope.runId
+      && url.searchParams.get("revision")===scope.revision) return res.end(JSON.stringify(serverReply));
+    if (url.pathname.endsWith("/log/watermark"))
+      return res.end(JSON.stringify({bytes:0,capture:{enabled:true,harnesses:[harness],scope:"main",store:"raw"}}));
+    if (req.method==="POST" && url.pathname.endsWith("/log")) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const content = Buffer.concat(chunks);
+      uploaded.push(content.toString());
+      return res.end(JSON.stringify({ok:true,verdict:"append",bytes:content.length}));
+    }
+    res.writeHead(403).end();
+  });
+  try {
+    await writeFile(transcript,contents);
+    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+    const env = { PATH:process.env.PATH, HOME:root, LIVELY_HOME:root, LIVELY_LOGCAP_BG_OFF:"1",
+      LIVELY_GATEWAY_URL:"http://127.0.0.1:"+server.address().port, LIVELY_SESSION_ID:endedId,
+      LIVELY_TOKEN:hookToken, LIVELY_ASSET_SCOPE:JSON.stringify(scope) };
+    const file = fileURLToPath(new URL("../../kit/hooks/run-custom.mjs",import.meta.url));
+    const run = () => new Promise((resolve,reject)=>{
+      const child = execFile(process.execPath,[file,"SessionEnd","--harness",harness],{cwd:root,env,timeout:15000},
+        (error,out,err)=>error ? reject(error) : resolve({out,err}));
+      child.stdin.end(JSON.stringify({session_id:"finish",transcript_path:transcript,cwd:root,hook_event_name:"SessionEnd",reason:"other"}));
+    });
+    const result = await run();
+    assert.deepEqual(uploaded,[contents],result.err);
+    assert.equal(reply.scope.finalCapture,true);
+    assert.match(result.err,/extra-end.*missing_required/);
+    assert.equal(JSON.parse(result.out).decision,"block");
+
+    // 제품 훅 한 건만 온 것을 종료로 추측하지 않는다. 다른 코드·판이나 실행 중 누락에도 예외가 없다.
+    for (const invalid of [
+      {scope:{...reply.scope,finalCapture:undefined}},
+      {scope:{...reply.scope,revision:"old"}},
+      {hooks:[...reply.hooks,...reply.hooks]},
+      {hooks:[{...reply.hooks[0],seed:false}]},
+      {hooks:[{...reply.hooks[0],id:"other"}]},
+    ]) {
+      serverReply = {...reply,...invalid};
+      const failed = await run();
+      assert.equal(JSON.parse(failed.out).decision,"block");
+      assert.deepEqual(uploaded,[contents]);
+    }
+  } finally {
+    server.close();
+    await rm(root,{recursive:true,force:true});
+  }
+}

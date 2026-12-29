@@ -161,7 +161,7 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
 }
 
 async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
-  const agent = await managedAgent(q,c,i.agent,!preview);
+  const agent = await managedAgent(q,c,i.agent,preview ? "preview" : "write");
   if (!active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
   const before = await get(q,agent.key,String(i.trigger ?? ""));
   const next = await validated(q,agent,before,i);
@@ -256,7 +256,7 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
 export function registerTriggerTools(def: Def) {
   const read = { kind: "read", surfaces: ["mcp","web"] } as const;
   def("agent_triggers",read,async (q,c,i) => {
-    const agent = await managedAgent(q,c,i.agent,false);
+    const agent = await managedAgent(q,c,i.agent,"read");
     const triggers = await q.all(`SELECT key,revision,spec,locked,archived,updated_at FROM agent_work_trigger
       WHERE agent_key=$1 ORDER BY key`,[agent.key]);
     const sources = [];
