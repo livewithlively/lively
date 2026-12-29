@@ -1,8 +1,13 @@
-import "../core.test.js";
+import { coreModule } from "../core.test.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { importDraft } from "./import-presets.js";
+import { importDraft, NO_IMPORT_DRAFT } from "./import-presets.js";
+import { mailLaneForRun } from "../jobs/distill.js";
+import type { DistillerRow } from "./distiller.js";
 import { sourceKindOf } from "../core.js";
+
+const { connectors } = await coreModule<typeof import("../../../../../src/connectors/index.js")>("connectors/index.js");
+const { collectorDefaultVisibility } = await coreModule<typeof import("../../../../../src/org/collect/unit-plan.js")>("org/collect/unit-plan.js");
 
 test("가져오기 10종의 실제 저장 종류와 기본 증류기 범위가 맞는다", () => {
   for (const app of ["slack", "gmail", "outlook", "gdrive", "figma", "zotero", "github", "gitlab", "linear"]) {
@@ -15,6 +20,23 @@ test("가져오기 10종의 실제 저장 종류와 기본 증류기 범위가 �
     assert.equal(draft.priority, -10);
   }
   for (const app of ["clickup", "notion", "calendar", "unknown"]) assert.equal(importDraft(app, "collector"), null);
+});
+
+test("모든 수집기는 기본 정리 규칙이 있거나 없는 까닭이 적혀 있다", () => {
+  for (const app of Object.keys(connectors)) {
+    const draft = importDraft(app, "collector");
+    assert.notEqual(!!draft, app in NO_IMPORT_DRAFT, `${app}: 규칙을 만들거나 NO_IMPORT_DRAFT 에 까닭을 적는다`);
+    //  종류가 «그 밖(other)» 이면 규칙이 이름 모를 자료까지 집거나, 제 자료를 다른 규칙에 빼앗긴다.
+    if (draft) assert.ok(sourceKindOf(app) !== "other" && draft.match_kinds!.includes(sourceKindOf(app)), app);
+  }
+});
+
+test("처음부터 «나만» 인 앱의 규칙은 그 회차를 돌리는 사람의 눈으로 자료를 고른다", () => {
+  for (const app of Object.keys(connectors)) {
+    const draft = importDraft(app, "collector");
+    if (!draft || collectorDefaultVisibility("folder", app) !== "me" && !["gmail", "outlook"].includes(app)) continue;
+    assert.equal(mailLaneForRun({ ...draft, requester: null } as unknown as DistillerRow, "me").requester, "me", `${app}: 공개 자료만 읽어 하나도 정리되지 않는다`);
+  }
 });
 
 test("대화는 답글까지, 문서는 개별로 판단하고 두 메일함은 별도로 설정한다", () => {

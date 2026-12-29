@@ -45,9 +45,18 @@ function communication(app: string, key: string, label: string, criteria: string
   };
 }
 
+/** 수집을 켜도 규칙을 만들지 않는 앱과 그 까닭. 여기에도 importDraft 에도 없는 수집기는 시험(default-on.test.ts)이 막는다 — 자료만 쌓이고 정리되지 않는 앱이 조용히 생기지 않게. */
+export const NO_IMPORT_DRAFT: Readonly<Record<string, string>> = {
+  clickup: "작업과 댓글이 자료가 아니라 프로젝트로 들어간다",
+  notion: "직접 연결한 노션 문서는 자료를 거치지 않고 지식으로 들어간다(구성원 AI 가 읽은 것만 규칙이 필요하다)",
+  "domain-wiki": "저장소의 문서가 그대로 지식으로 들어간다",
+  local: "올린 파일은 local-preset 이 따로 준비한다",
+};
+
 export function importDraft(app: string, via: "collector" | "member_ai"): DistillerUpsertInput | null {
   switch (app) {
     case "slack": return communication(app, "slack-threads", "슬랙 업무 대화", SLACK, true);
+    case "discord": return communication(app, "discord-threads", "디스코드 업무 대화", SLACK, true);
     case "gmail": return communication(app, "gmail-threads", "지메일 업무 대화", MAIL, true);
     case "outlook": return communication(app, "outlook-threads", "아웃룩 업무 대화", MAIL, true);
     case "gdrive": return communication(app, "gdrive-documents", "구글 드라이브 문서", DOCUMENT, false);
