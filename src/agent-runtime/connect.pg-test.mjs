@@ -99,13 +99,26 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     chk("I12 실행 계정 — 설정 화면 · 첫 인사 검사 · 실행 코어가 같은 까닭을 말하고, 메신저는 시작하지 않는다. API 키는 관리자만 켜고 끈다", base.code === "ready" && no?.status === 403 && off.keys === false && [off.availability, first, run].every((x) => x.code === "no_account") && still === n && p.env.ANTHROPIC_BASE_URL?.includes("/api/llm/anthropic") && slack.texts("C1", root2).some((x) => x.includes("다시 됩니다")),
       { base: base.code, no, off, first: first.code, run: run.code, said, still: still - n }); }
 
+  // 모델을 지정하지 않은 리브. 공용 키가 있어도 개인 ChatGPT로 먼저 답한다.
+  { const { agentRuntime } = await at("agent-runtime/live.js"), { notReadyWhy } = await at("messenger/link.js"), { openInstallation } = await at("messenger/installation.js");
+    const sample = J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: `demo.${Buffer.from(J({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url")}.demo`, account_id: "test" } });
+    await inT(() => setMemberSecret(memberOwner("u1"), "codex_auth_json", "", { secret: sample, meta: {} }, "pgt"));
+    try {
+      const why = await inT(async () => notReadyWhy(await agentRuntime(), await (await openInstallation("liv")).actor("U0000001")));
+      const root = slack.newTs(); await mention("U0000001", "오늘 회의 정리해 줘", { ts: root }); const p = await pane();
+      await p.end("회의를 정리했습니다."); const out = await shown("C1", root, "회의를 정리했습니다.");
+      chk("I12b 개인 ChatGPT로 인사와 슬랙 요청을 처리한다", why === null && p.codex === true && p.argv[0] === "codex" && out.filter((x) => x.includes("회의를 정리했습니다.")).length === 1, { why, codex: p.codex, out });
+    } finally { await inT(() => deleteMemberSecret(memberOwner("u1"), "codex_auth_json", "")); }
+  }
+
   // ── I15 승격 — 화면에서 승격하고, 도는 중에 막히면 다음 계정으로 ──
   { await login("u2", 2); await login("boss", 3); const theirs = await errOf(web("ai_account_share", { id: "login:anthropic:u2" }, admin)); await web("ai_account_share", { id: "login:anthropic:u2" }, person("u2")); await web("ai_account_share", { id: "login:anthropic:boss" }, admin);
     const mine = await web("ai_accounts", {}, person("u1")), root = slack.newTs(); await mention("U0000001", "구독으로 도는 부탁", { ts: root }); const p = await pane(); await p.fail("You've hit your limit · resets 11pm (Asia/Seoul)"); const p2 = await pane(); await p2.end("다음 계정으로 답합니다."); const out = await shown("C1", root, "다음 계정으로 답"), after = await web("ai_accounts", {}, admin);
     const root2 = slack.newTs(); await mention("U0000001", "그다음 부탁", { ts: root2 }); const p3 = await pane(); await p3.end("곧바로 다음 계정입니다."); await shown("C1", root2, "곧바로 다음 계정");
-    const noted = await inT(async () => (await itemsPool.query(`SELECT account FROM org_agent_run_segment ORDER BY id DESC LIMIT 3`)).rows.map((x) => `${x.account?.why}:${x.account?.account.id}:${x.account?.passed.map((y) => y.code)}`));
+    const noted = await inT(async () => (await itemsPool.query(`SELECT account FROM org_agent_run_segment ORDER BY id DESC LIMIT 3`)).rows.map((x) => `${x.account?.why}:${x.account?.account.id}:${x.account?.passed.map((y) => y.account.provider + "/" + y.code)}`));
     chk("I15 승격은 주인만 하고, 앞의 계정으로 돌다 막히면 다음 계정으로 잇고, 그다음 일은 처음부터 다음 계정이다. 고른 까닭이 기록에 남는다", theirs?.status === 403 && J([p, p2, p3].map(envOf)) === J([tok(2), tok(3), tok(3)]) && p2.prompt.includes("구독으로 도는 부탁") && out.filter((x) => x.includes("다음 계정으로 답")).length === 1 && !out.some((x) => /한도/.test(x))
-      && J(after.workspace.map((x) => [x.owner, x.state])) === J([["u2", "limit"], ["boss", "ready"], [null, "ready"]]) && noted[0] === "workspace:boss:none,limit" && noted[1] === "workspace:boss:none,limit" && noted[2] === "workspace:u2:none", { theirs, env: [p, p2, p3].map((x) => envOf(x)?.slice(12, 16)), out, after, noted });
+      && J(after.workspace.map((x) => [x.owner, x.state])) === J([["u2", "limit"], ["boss", "ready"], [null, "ready"]]) && noted[0] === "workspace:boss:anthropic/none,openai/none,anthropic/limit"
+      && noted[1] === "workspace:boss:anthropic/none,anthropic/limit" && noted[2] === "workspace:u2:anthropic/none,openai/none", { theirs, env: [p, p2, p3].map((x) => envOf(x)?.slice(12, 16)), out, after, noted });
     chk("I15 관리자가 아닌 구성원에게는 워크스페이스 계정의 이름과 AI 만 간다", mine.is_admin === false && mine.workspace.length === 3 && mine.workspace.every((x) => J(Object.keys(x).sort()) === J(["kind", "name", "owner_name", "provider"])), mine);
     await web("ai_account_unshare", { id: "login:anthropic:u2" }, admin); await web("ai_account_unshare", { id: "login:anthropic:boss" }, admin); await inT(() => itemsPool.query(`DELETE FROM org_model_account_state`)); }
 

@@ -46,9 +46,9 @@ export function agentAccounts(): Promise<AgentAccounts> {
       runsOn: async (key) => {
         const a = key ? await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]) : null;
         const { node, model } = (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup), provider = providerOf(model);
-        if (!node) return { provider, place: null };
+        if (!node) return { provider, modelUnset: model === null, place: null };
         const owner = (await (await import("../node/store.js")).getNode(node))?.owner_member ?? null;
-        return { provider, place: { owner, ownerIsAdmin: !!owner && (await acc.isAdmin(owner)) } };
+        return { provider, modelUnset: model === null, place: { owner, ownerIsAdmin: !!owner && (await acc.isAdmin(owner)) } };
       },
       activeHuman: acc.activeHuman, isAdmin: acc.isAdmin, ownerOf: acc.ownerOf, loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a),
       manages: (m, k) => manages(itemsPool, m, k),

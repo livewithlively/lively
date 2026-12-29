@@ -54,11 +54,11 @@ function world(o = {}) {
   const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], seatAsked: [], quick: [], delayed: [], revoked: [], login: new Set(), key: true, place: null, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
   //  login 에 든 사람만 중앙에 로그인해 있다. 아무도 없으면 워크스페이스 API 키로 돈다. 저장소와 고르는 규칙은 진짜다.
-  const loggedIn = async (a) => w.login.has(a.id), activeHuman = async (m) => !w.gone?.has(m), refOf = async () => null;
+  const loggedIn = async (a) => w.login.has(a.id) && (!w.onlyProvider || a.provider === w.onlyProvider), activeHuman = async (m) => !w.gone?.has(m), refOf = async () => null;
   w.accounts = createAccounts({
     picker: createPicker({ workspaceRows: () => acct.workspaceRows(), ownedRows: (m) => acct.ownedRows(m), assignedRows: (agentKey) => acct.assignedRows({ agentKey }), oldChoice: async () => null, keysSetting: (k) => acct.keysSetting(k), activeHuman, seatOn: async () => false,
       workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, loggedIn, refOf, block: (a) => acct.blockOf(a), now: () => w.now ?? Date.now() }),
-    surface: async () => true, runsOn: async () => ({ provider: providerOf(w.policy.setup?.model), place: w.place }), activeHuman, ownerOf: async (a) => (/^u\d$/.test(a.id) ? a.id : null), loggedIn, refOf, manages: async () => true, isAdmin: async () => true, defaultAgent: async () => "liv",
+    surface: async () => true, runsOn: async () => ({ provider: providerOf(w.policy.setup?.model), modelUnset: !w.policy.setup?.model, place: w.place }), activeHuman, ownerOf: async (a) => (/^u\d$/.test(a.id) ? a.id : null), loggedIn, refOf, manages: async () => true, isAdmin: async () => true, defaultAgent: async () => "liv",
     audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now(),
   });
   w.jobs = {
@@ -192,6 +192,40 @@ const T = {
   async "H8b 자기 폴더에서 도는 일도 되물은 뒤 앞 대화를 잇는다 — 기록은 폴더가 아니라 게이트웨이에서 돌려받는다"() {
     const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
     return [js.length === 2 && js.every((j) => j.cwd === "/work/agents/liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.cwd, x.resume_job_id]) }];
+  },
+  async "GPT1 개인 ChatGPT만 연결하면 첫인사와 실제 DM 모두 그 계정으로 답한다"() {
+    const w = world({ key: false, onlyProvider: "openai", agentFolders: true }); w.policy.setup = SETUP;
+    await w.member("u1");
+    w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(chatgpt(), job.timeout_sec);
+    const requester = { actor: U1, trigger: "message", createdBy: null, appId: null };
+    const can = await w.rt.availability({ agentKey: null, requester });
+    const r = await w.say("내 일정", { conversationKey: KEY_D1, audience: D1 }), [job] = await w.jobsOf(r.runId);
+    if (!job) return [false, { can: can.code, failed: w.last(r.runId)?.payload.code }];
+    const p = await w.boot(r.runId);
+    await w.result(p, "확인했습니다.");
+    const end = w.last(r.runId);
+    return [can.available && job.account_member === "u1" && !job.shared_seat && job.harness === "codex" && p.codex && p.argv[0] === "codex"
+      && end.kind === "completed" && end.payload.text === "확인했습니다.", { can: can.code, harness: job.harness, end: end.kind }];
+  },
+  async "GPT2 본인 계정을 먼저 쓰고, 모델 지정과 본인 확인 및 실행 환경 제한은 지킨다"() {
+    const w = world({ key: false, onlyProvider: "openai" }); w.policy.setup = SETUP; await w.member();
+    const judge = async (actor = U1, opts = {}) => (await w.accounts.judge({ agentKey: "liv", requester: { actor, trigger: "message", createdBy: null, appId: null }, ...opts })).use?.provider ?? null;
+    const got = [await judge(), await judge(X.U1_MATCHED), await judge(U2), await judge(U1, { builtin: false }), await judge(U1, { agentKey: "other" })];
+    w.policy.setup = { ...SETUP, model: "claude-sonnet-4-6" }; got.push(await judge());
+    w.onlyProvider = null; w.policy.setup = SETUP; got.push(await judge());
+    w.policy.setup = { ...SETUP, model: "gpt-6.2-sol" }; got.push(await judge());
+    w.onlyProvider = "openai"; w.policy.setup = SETUP; w.key = true; got.push(await judge());
+    return [J(got) === J(["openai", null, null, null, null, null, "anthropic", "openai", "openai"]), got];
+  },
+  async "GPT3 이어가는 동안에는 다른 계정이 생겨도 처음 고른 회사의 모델을 쓴다"() {
+    const w = world({ key: false, onlyProvider: "openai" }); w.policy.setup = SETUP; await w.member();
+    const request = { agentKey: "liv", requester: { actor: U1, trigger: "message", createdBy: null, appId: null }, builtin: true };
+    const first = await w.accounts.judge(request);
+    w.onlyProvider = null;
+    const next = await w.accounts.judge({ ...request, bound: first.account });
+    const fresh = await w.accounts.judge(request);
+    const got = [first.account.provider, next.use?.provider, fresh.use?.provider];
+    return [J(got) === J(["openai", "openai", "anthropic"]), got];
   },
   async "H-팀 승격한 ChatGPT로 다른 구성원의 요청을 처리한다 — 갱신 토큰은 판에 가지 않고, 승격을 거두면 멈춘다"() {
     const w = world({ agentFolders: true, poolOf: "openai" }); w.policy.setup = { ...SETUP, model: "gpt-6.2-sol", effort: "high" }; await w.pool("u3"); w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(chatgpt(), job.timeout_sec);
