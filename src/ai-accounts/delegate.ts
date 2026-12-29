@@ -33,10 +33,10 @@ export function movesOf(result: unknown): Move[] {
 
 /**
  * 다음 계정으로 이을 수 있는 종류의 위탁인가. ai_account 칸이 없는 행이면 계정을 적을 데가 없다 — 배포 중에는 새 게이트웨이가 스키마보다 먼저 뜬다.
- *  정리 업무(context)도 잇는다. 중앙 샌드박스에서 돈 판(sandboxed)은 접수할 때 계정을 고른 것이라 다음 차례가 다시 고른다. 앱의 실행과 노드 작업은 이 길이 아니다.
+ *  정리 업무(context)도 잇는다. 중앙 샌드박스에서 돈 판(sandboxed)은 접수할 때 고른 계정으로 돈 것만 잇는다 — 에이전트의 실행으로 돌지 않으면 다음 차례가 다시 고른다. 앱의 실행과 노드 작업은 이 길이 아니다.
  */
-export const movableKind = (t: { harness: string; exec_profile?: string | null; ai_account?: string | null }, sandboxed: boolean): boolean =>
-  !sandboxed && (!t.exec_profile || t.exec_profile === "context") && t.ai_account !== undefined && HARNESSES.includes(t.harness);
+export const movableKind = (t: { harness: string; exec_profile?: string | null; ai_account?: string | null; agent_run?: number | string | null }, sandboxed: boolean): boolean =>
+  (!sandboxed || (!!t.agent_run && !!t.ai_account)) && (!t.exec_profile || t.exec_profile === "context") && t.ai_account !== undefined && HARNESSES.includes(t.harness);
 /** 아직 더 넘어갈 수 있나. */
 export const canMove = (t: Parameters<typeof movableKind>[0] & { result?: unknown }, sandboxed: boolean): boolean => movableKind(t, sandboxed) && movesOf(t.result).length < MAX_MOVES;
 

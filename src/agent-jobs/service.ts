@@ -37,11 +37,11 @@ import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agen
 import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
   type WorkMark, LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
-  bootMark, isWorkSession, jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, parseWorkReport, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
+  bootMark, isWatched, isWorkSession, jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, parseWorkReport, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder, JOB_SHELL_HEADER,
 } from "./plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, codexScheduleArgv, type Effort, type RunnerJob } from "./runner.js";
-import type { WorkJob } from "./work-runner.js";
+import type { WorkJob, WorkReport } from "./work-runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import { withEffectGate } from "./effect-hook.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
@@ -742,19 +742,23 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   return { ok: true, status: out.status };
 }
 
-/** 위탁의 판이 알린 끝(#6830) — 여기서는 적기만 한다. 그것을 어떻게 끝난 것으로 볼지는 seat.ended 가 정한다. */
-async function onWorkResult(auth: AgentJobAuthRow, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
-  const work = parseWorkReport(body);
+/** 위탁의 판이 끝난 모양을 적는다(#6830). 그것을 어떻게 끝난 것으로 볼지는 seat.ended 가 정한다. null = 이미 끝난 작업이다. */
+export async function endWork(id: number, work: WorkReport, d: Pick<AgentJobDeps, "store">): Promise<AgentJobRow | null> {
   const status = work.stop === "timeout" ? "timeout" : work.stop === "canceled" ? "canceled" : work.exit === 0 && !work.stop ? "done" : "failed";
-  const ended = await d.store.finishAgentJob(auth.id, {
-    status, error: status === "done" ? null : `exit=${work.exit}${work.stop ? ` (${work.stop})` : ""}`, result: { work }, exitCode: work.exit, conversationId: work.conversation, from: ["running"],
+  const ended = await d.store.finishAgentJob(id, {
+    status, error: status === "done" ? null : `exit=${work.exit ?? "?"}${work.stop ? ` (${work.stop})` : ""}`, result: { work }, exitCode: work.exit, conversationId: work.conversation, from: ["running"],
   });
+  if (ended) logger.info({ job: id, status, exit: work.exit, stop: work.stop }, "[agent-job] 위탁의 결과");
+  return ended;
+}
+/** 위탁의 판이 알린 끝. */
+async function onWorkResult(auth: AgentJobAuthRow, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
+  const work = parseWorkReport(body), ended = await endWork(auth.id, work, d);
   if (!ended) throw new HttpError(410, "끝난 작업입니다");
-  logger.info({ job: auth.id, status, exit: work.exit, stop: work.stop }, "[agent-job] 위탁의 결과");
   //  밖에서 닫힌 판은 그 컴퓨터가 꺼지는 중일 수 있다. 곧 연결이 끊기는지를 보고 정하도록 걷을 때까지 둔다.
   if (work.stop !== "closed") d.later(() => d.seat!.ended(auth.id), 0);
   d.later(() => reapJob(ended, d), REAP_DELAY_MS);
-  return { ok: true, status };
+  return { ok: true, status: ended.status };
 }
 
 // ── 걷기 · 감시 ────────────────────────────────────────────────────────────────
@@ -848,6 +852,7 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
         continue;
       }
     }
+    if (isWatched(j)) continue;   // 스스로 말하지 않는 판 — 끝과 시간 상한은 지켜보는 쪽이 본다
     //  시계는 작업마다 읽는다 — 앞 작업의 걷기(중계 왕복)가 길어도 뒤 작업을 낡은 «지금» 으로 재지 않게.
     const act = sweepDecision({
       status: j.status, createdAt: +new Date(j.created_at), claimedAt: j.claimed_at ? +new Date(j.claimed_at) : null,
@@ -947,10 +952,13 @@ export async function cancelAgentJobFor(id: number, user: LivelyUser, d: AgentJo
   return publicJob((await stopAgentJob(id, null, d)) ?? row, { own });
 }
 
-/** 멈추라고 한다 — 대기 · 띄우는 중이면 바로 끝내고 걷고, 도는 중이면 판의 다음 박동이 받는다. 돌려주는 것 = 지금 행. reason 이 있으면 그것이 끝난 까닭이 된다. */
+/**
+ * 멈추라고 한다 — 대기 · 띄우는 중이면 바로 끝내고 걷고, 도는 중이면 판의 다음 박동이 받는다. 돌려주는 것 = 지금 행. reason 이 있으면 그것이 끝난 까닭이 된다.
+ *  지켜보는 판(plan.isWatched)은 띄우는 중에도 표시만 한다 — 띄워 달라는 부탁이 가는 중일 수 있다. 여기서 끝내면 뒤늦게 뜬 판을 아무도 보지 않는다. 떴는지 확인한 쪽이 멈춘다.
+ */
 export async function stopAgentJob(id: number, reason: string | null, d: AgentJobDeps): Promise<AgentJobRow | null> {
   const asked = await d.store.requestCancelAgentJob(id, reason);
-  if (asked?.status === "queued" || asked?.status === "starting") {
+  if (asked?.status === "queued" || (asked?.status === "starting" && !isWatched(asked))) {
     const ended = await d.store.finishAgentJob(id, { status: "canceled", error: "취소했습니다", from: [asked.status] });
     if (ended) { await reapJob(ended, d); d.later(() => dispatchAgentJobs(d), 0); return ended; }
   }

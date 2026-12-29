@@ -206,12 +206,13 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
 /**
  * 위탁의 판(#6830) — 줄을 서지 않고 처음부터 «띄우는 중» 이다. 줄과 컴퓨터 고르기는 접수 기록(org_task)이 맡는다.
  *  requester 에 `lively:` 를 붙인다 — 시킨 사람이 보낸 작업 컨테이너의 수로 세지 않게. 지시는 적지 않는다(접수 기록에 있고, 판의 첫 말에 답으로 준다).
+ *  dir = 게이트웨이가 지켜보는 판의 폴더(plan.isWatched). 스스로 말하는 판에는 없다.
  */
-export async function insertWorkJob(c: Db, j: { memberId: string; harness: string; label: string; timeoutSec: number; sessionId: string; segment: number; node: string; bootHash: string }): Promise<number> {
+export async function insertWorkJob(c: Db, j: { memberId: string; harness: string; label: string; timeoutSec: number; sessionId: string; segment: number; node: string; bootHash: string; dir?: string }): Promise<number> {
   const rows = await q(c,
     `INSERT INTO org_agent_job(status, requester, account_kind, cwd, harness, label, prompt, timeout_sec, session_id, boot_hash, fail_hash, claimed_at, attempts, ${RUN_SEGMENT_COL}, node_id)
-     VALUES('starting', 'lively:' || $1::text, 'subscription', '.', $2, $3, '', $4, $5, $6, $6, now(), 1, $7, $8) RETURNING id`,
-    [j.memberId, j.harness, j.label, j.timeoutSec, j.sessionId, j.bootHash, j.segment, j.node]);
+     VALUES('starting', 'lively:' || $1::text, 'subscription', $9, $2, $3, '', $4, $5, $6, $6, now(), 1, $7, $8) RETURNING id`,
+    [j.memberId, j.harness, j.label, j.timeoutSec, j.sessionId, j.bootHash, j.segment, j.node, j.dir ?? "."]);
   return Number(rows[0]!.id);
 }
 
@@ -661,6 +662,11 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
     `UPDATE org_agent_job SET cancel_requested=true, cancel_reason=COALESCE($2, cancel_reason), updated_at=now()
       WHERE id=$1 AND status IN ('queued','starting','running') RETURNING ${COLS}`, [id, reason]);
   return norm(rows[0]);
+}
+
+/** 걷은 것으로 적은 작업을 다시 걷게 한다(#6830) — 닫힌 뒤에야 판이 떴다. 열린 작업이면 손대지 않는다. */
+export async function unreapAgentJob(id: number): Promise<boolean> {
+  return (await q(itemsPool, `UPDATE org_agent_job SET reaped=false, updated_at=now() WHERE id=$1 AND status NOT IN ('queued','starting','running') RETURNING id`, [id])).length > 0;
 }
 
 /**

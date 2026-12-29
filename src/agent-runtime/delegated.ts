@@ -3,6 +3,9 @@
 import type { AgentJobStatus, WorkMark } from "../agent-jobs/plan.js";
 import type { WorkReport } from "../agent-jobs/work-runner.js";
 import type { AssignFailCode } from "../node/assign-outcome.js";
+import { SUMMARY_CAP, extractFailure, extractResult, readTrace } from "../node/headless.js";
+import { tryRunMetrics } from "../node/run-metrics.js";
+import type { SandboxEnd } from "../node/sandbox-task.js";
 import type { DelegateStatus, DelegateTask } from "../node/task-store.js";
 import type { RunState } from "./store.js";
 
@@ -14,7 +17,7 @@ export type WorkEnd =
   | { do: "stopped"; why: string | null }
   /** 뜨지 못했다 — 시도 수를 쓰지 않고 잠시 뒤 다시 띄운다. */
   | { do: "relaunch"; code: AssignFailCode; why: string }
-  /** 돌다가 답이 끊겼다 — 처음부터 다시 돌린다. */
+  /** 돌다가 답이 끊겼다 — 처음부터 다시 돌린다(정리 업무는 빼고). */
   | { do: "again" }
   /** 하네스가 뜨기 전에 끝났고 다시 해도 같다. */
   | { do: "refuse"; why: string }
@@ -24,11 +27,12 @@ export type WorkEnd =
 /** 끝난 작업을 읽는다. online = 그 컴퓨터가 지금 붙어 있나 · stall = 무출력으로 끊었을 때의 문장. */
 export function endOf(
   j: { status: AgentJobStatus; result: unknown; error: string | null; cancel_reason: string | null },
-  t: Pick<DelegateTask, "attempt" | "max_attempts" | "timeout_sec" | "node_id">, o: { online: boolean; stall: string },
+  t: Pick<DelegateTask, "attempt" | "max_attempts" | "timeout_sec" | "node_id" | "exec_profile">, o: { online: boolean; stall: string },
 ): WorkEnd {
   const m = (j.result ?? {}) as WorkMark, w = m.work, why = j.error || "판을 띄우지 못했습니다";
   const cut = (error: string): WorkEnd => ({ do: "finish", ok: false, exit: null, cut: true, error, ...(w ? { summary: w.summary, metrics: w.metrics } : {}) });
-  const lost = (): WorkEnd => (t.attempt < t.max_attempts ? { do: "again" } : cut(`node-lost(${t.node_id})`));
+  //  정리 업무는 처음부터 다시 돌리지 않는다 — 이미 만든 지식을 또 만든다. 남은 자료는 다음 차례가 다시 고른다.
+  const lost = (): WorkEnd => (t.exec_profile !== "context" && t.attempt < t.max_attempts ? { do: "again" } : cut(`node-lost(${t.node_id})`));
   if (j.status === "canceled") return { do: "stopped", why: j.cancel_reason };
   if (m.unlaunched) return m.unlaunched.fatal ? { do: "refuse", why } : { do: "relaunch", code: m.unlaunched.code, why };
   if (m.lost) return lost();
@@ -38,6 +42,24 @@ export function endOf(
   //  밖에서 닫힌 판 — 사람이 세션을 닫았거나, 그 컴퓨터가 꺼지는 중이다.
   if (w.stop) return o.online ? cut("세션이 닫혀 끝났습니다") : lost();
   return { do: "finish", ok: w.exit === 0, exit: w.exit, cut: false, summary: w.summary, metrics: w.metrics, ...(w.exit === 0 ? {} : { error: w.error || `exit=${w.exit}`, failure: w.failure }) };
+}
+
+/** 대화의 번호는 스트림의 처음에, 멈춘 까닭은 끝에 있다. */
+const ENDS = 64 * 1024;
+/** 보고의 오류는 2,048자에서 뒤가 잘린다(plan.parseWorkReport). 까닭을 앞에 붙여도 stderr 의 끝이 남게 한다. */
+const STDERR_KEEP = 1_800;
+/**
+ * 끝난 판이 남긴 것을 위탁의 판이 하는 보고의 꼴로(순수). 멈춘 까닭은 끝난 때의 사실로 정한다 — 멈추라고 한 것을 따로 적지 않아, 그 사이 게이트웨이가 바뀌어도 같다.
+ *  끝난 때를 모르면(기록 없이 사라진 판) 시간 상한이나 무출력으로 보지 않는다.
+ */
+export function sandboxReport(end: SandboxEnd, j: { harness: string; canceled: boolean; startedAt: number; timeoutMs: number; stallMs: number }): WorkReport {
+  const { stream } = end, took = end.endedAt === null ? 0 : end.endedAt - j.startedAt, trace = readTrace({ head: stream.slice(0, ENDS), tail: stream.slice(-ENDS) }, j.harness);
+  return {
+    //  종료 코드가 0 이어도 systemd 가 실패로 본 판이 있다(메모리가 모자라 멈춤) — 0 을 그대로 적으면 잘 끝난 것이 된다.
+    exit: !end.ok && end.exit === 0 ? null : end.exit, stop: end.ok ? null : j.canceled ? "canceled" : took > j.timeoutMs ? "timeout" : j.stallMs > 0 && took > j.stallMs && !stream.trim() ? "stall" : null,
+    summary: extractResult(stream, j.harness).slice(0, SUMMARY_CAP), failure: extractFailure(stream, j.harness), said: trace.stop, conversation: trace.conversation,
+    error: [end.reason, end.stderr.slice(-STDERR_KEEP)].filter(Boolean).join(" — "), metrics: tryRunMetrics(stream, j.harness), tz: "UTC",
+  };
 }
 
 /** 접수 기록이 끝난 상태 → 실행의 끝난 상태. 끝나지 않았으면 null. */

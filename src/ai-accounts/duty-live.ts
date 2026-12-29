@@ -7,7 +7,7 @@ import { blockFrom } from "../agent-runtime/account-plan.js";
 import { SHORT_OUTPUT_CAP } from "../node/task-failure.js";
 import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { accountId, candidates, LOGIN_RETRY_MS, parseAccount, type Account, type Listed, type Provider } from "./choose.js";
-import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, resting, type DutyAsk, type DutyDeps, type DutyHarness, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
+import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, resting, type DutyAsk, type DutyDeps, type DutyFrom, type DutyHarness, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { activeHuman, isAdmin, livePicker } from "./live.js";
 import { BOOT_WAIT_MS, isLoginTag, logins, needMsOf } from "./logins.js";
@@ -125,6 +125,12 @@ export async function takeDutyTurn(q: DutyAsk, now = Date.now()): Promise<DutyTu
   if (since === null) unsureSince.delete(k); else unsureSince.set(k, since);
   if (t.do === "wait") await tellDutyStopped(q, since !== null && now - since >= UNSURE_MS ? { ...t.stop, code: "login_required", message: "AI 계정의 로그인을 두 시간 넘게 확인하지 못했어요." } : t.stop);
   return t;
+}
+
+/** 시작하지 못한 정리 업무를 이을 계정 — 접수할 때와 같은 차례에서 고른다. 모델과 인자를 그 AI 의 것으로 정해 두었으므로 같은 AI 안에서만 잇는다. 없으면 null 이고, 알리지 않는다(다음 접수가 알린다). */
+export async function nextDuty(t: { requester: string; agent_key?: string | null; harness: string }): Promise<{ account: string; from: DutyFrom } | null> {
+  const { use } = await pickDuty(live(t.requester), { runner: t.requester, agentKey: t.agent_key ?? null, harness: t.harness as DutyHarness });
+  return use && { account: accountId(use.account), from: use.from };
 }
 
 /** 실행이 끝났다 → 계정에 적을 막힘(account-plan.blockFrom 과 같은 꼴). refused = 인증 거절로 판정했다(node/task-failure) · tz = 그 판이 돈 컴퓨터의 시간대(Codex 는 풀리는 때에 시간대를 적지 않는다). 모르면 null. */

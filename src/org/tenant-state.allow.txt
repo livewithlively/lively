@@ -489,6 +489,7 @@ src/v6/visibility-axes.ts cache
 src/agent-runtime/box-live.ts delivering
 src/agent-runtime/box-live.ts quieted
 src/agent-runtime/delegated-live.ts settling
+src/agent-runtime/delegated-sandbox.ts stopAsked
 src/agent-runtime/execution-watch.ts adopting
 src/agent-runtime/execution-watch.ts booked
 src/agent-runtime/execution-watch.ts confirming

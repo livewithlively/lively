@@ -1,17 +1,17 @@
-// 위탁을 에이전트의 실행으로 돌린다(#6830) — delegated.ts 의 규칙을 저장소 · 컴퓨터 · 계정에 잇는다.
+// 위탁을 에이전트의 실행으로 돌린다(#6830) — delegated.ts 의 규칙을 저장소 · 컴퓨터 · 계정에 잇는다. 정리 업무(증류 · 카테고리 · 관리기)도 같은 길이다.
 //  접수    createTask 가 접수 기록과 실행을 한 거래로 만든다(acceptDelegated).
 //  띄우기  스케줄러가 컴퓨터와 계정을 고르면 자리를 잡고 그 컴퓨터에 판을 부탁한다(startDelegated). 그 뒤로는 판이 스스로 말한다(agent-jobs/service 의 seat) —
-//          첫 말에 지시와 자격을 받아 가고(bootDelegated), 박동으로 토큰을 갈고(renewDelegated), 끝을 알린다.
+//          첫 말에 지시와 자격을 받아 가고(bootDelegated), 박동으로 토큰을 갈고(renewDelegated), 끝을 알린다. 중앙 샌드박스의 판은 말하지 못해 게이트웨이가 지켜본다(delegated-sandbox.ts).
 //  끝      작업이 끝나면 접수 기록 · 실행 · 구간을 한 거래로 맞춘다(delegatedEnded). 접수 기록만 닫힌 것(취소 · 대기 상한 · 이을 계정이 없어짐)은 틱이 뒤따라 닫는다(followClosed).
 //  ⚠ 거래 안에서는 그 연결만 쓴다. 풀을 쓰는 함수를 부르면 연결을 둘 쥐어, 위탁이 몰릴 때 서로를 기다린다.
 import { readFile } from "node:fs/promises";
 import crypto from "node:crypto";
 import { liveAgentJobDeps } from "../agent-jobs/live.js";
-import { TICK_MS, isEnded, type WorkMark } from "../agent-jobs/plan.js";
+import { TICK_MS, isEnded, isWatched, type WorkMark } from "../agent-jobs/plan.js";
 import { reapJob, stopAgentJob, stoppedReason } from "../agent-jobs/service.js";
 import { bootAgentJob, finishAgentJob, getAgentJob, insertWorkJob, newJobSecret, type AgentJobAuthRow, type AgentJobRow } from "../agent-jobs/store.js";
 import type { WorkJob, WorkReport } from "../agent-jobs/work-runner.js";
-import { parseAccount } from "../ai-accounts/choose.js";
+import { parseAccount, type Why } from "../ai-accounts/choose.js";
 import { leaseChosen, type NextAccount } from "../ai-accounts/delegate-live.js";
 import { BOOT_WAIT_MS, TICK_WAIT_MS } from "../ai-accounts/logins.js";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
@@ -97,19 +97,19 @@ export async function acceptDelegated(insert: (c: Db) => Promise<DelegateTask>):
 
 const BUSY = (why: string): AssignResult => ({ assigned: false, code: "capacity", reason: why });
 const GONE: AssignResult = { assigned: false, code: "in_flight", reason: "이미 띄웠거나 그 사이 취소됐다" };
+/** 판에 줄 세션 번호. 시킨 사람의 세션과 같은 꼴이다. */
+export const workSessionId = (memberId: string): string => `${sessionPrefix({ userId: memberId } as never)}${crypto.randomBytes(4).toString("hex")}`;
 
-/**
- * 고른 컴퓨터에 판을 부탁한다. next = 다음 AI 계정으로 넘어간 판이면 그 계정 · own = 시킨 사람이 등록해 둔 자격.
- *  접수 기록 · 구간 · 작업을 먼저 한 거래로 적고 그다음에 부탁한다 — 부탁한 뒤 게이트웨이가 내려가도 판이 첫 말을 할 곳이 있다.
- */
-export async function startDelegated(t: DelegateTask, pick: SchedulableNode, next: Extract<NextAccount, { state: "ready" }> | null, own?: Record<string, string>): Promise<AssignResult> {
-  const id = Number(t.id), runId = Number(t.agent_run), here = pick.id === CENTRAL_NODE_ID, node = here ? null : await getNode(pick.id);
-  if (!here && !node?.enabled) return { assigned: false, code: "node_disabled", reason: `선정 노드 ${pick.id} 비활성` };
-  const sp = await effectiveStoragePolicy(loadStoragePolicy), url = await gatewayUrl().catch(() => null);
-  if (!here && !url) return { assigned: false, code: "spawn_error", reason: "이 라이블리의 주소를 알 수 없어 다른 컴퓨터에서 실행할 수 없습니다. 조직 정보의 게이트웨이 주소나 서버의 PUBLIC_URL 로 정합니다" };
-  const boot = newJobSecret(), sessionId = `${sessionPrefix({ userId: t.requester } as never)}${crypto.randomBytes(4).toString("hex")}`;
-  //  연결한 컴퓨터에는 DB 가 없다 — 저장소의 주소와 자격을 실어 보낸다(#905).
-  const repoAuth = node && t.repo ? await resolveRepoInject(t.repo, t.requester, node.kind) : undefined;
+interface SeatAsk {
+  sessionId: string; bootHash: string;
+  /** 다음 AI 계정으로 넘어간 판이면 그 계정. */
+  next: { account: string; from: Why } | null;
+  /** 게이트웨이가 지켜보는 판 — 뜨기 전부터 폴더를 안다. wait = 자리가 있어도 기다려야 하는 까닭(거래 안에서 다시 본다). */
+  box?: { dir: string; leaseSec: number; wait(c: Db): Promise<string | null> };
+}
+/** 자리를 잡는다 — 접수 기록 · 구간 · 작업을 한 거래로 적는다. 띄워 달라는 부탁은 그다음이다. */
+export async function takeSeat(t: DelegateTask, pick: SchedulableNode, o: SeatAsk): Promise<{ seg: number; job: number } | AssignResult> {
+  const id = Number(t.id), runId = Number(t.agent_run), { next, box } = o;
   //  고를 때 센 수에서 이 워크스페이스의 것을 뺀 나머지 — 다른 워크스페이스가 그 컴퓨터에서 돌리는 위탁이다. 거래 안에서는 이 워크스페이스의 행만 보인다.
   const others = Math.max(0, pick.running - ((await runningCountByNode()).get(pick.id) ?? 0));
   const seat = await withTx(async (c) => {
@@ -119,17 +119,37 @@ export async function startDelegated(t: DelegateTask, pick: SchedulableNode, nex
     await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('delegate-node:' || $1::text, 0))`, [pick.id]);
     const busy = others + Number((await one(c, `SELECT count(*)::int AS n FROM org_task WHERE status='running' AND node_id=$1 AND id<>$2 AND COALESCE(exec_profile,'') NOT IN ('action','app')`, [pick.id, id]))!.n);
     if (busy >= pick.capacity) return BUSY(`${pick.id}: 슬롯 만석(${busy}/${pick.capacity})`);
+    const wait = box && (await box.wait(c));
+    if (wait) return BUSY(wait);
+    //  attempt 까지 같아야 한다 — 읽은 뒤 다른 게이트웨이가 띄웠다가 줄로 돌려놓은 위탁이면 계정과 폴더가 낡은 것이다.
     if (!(await one(c,
-      `UPDATE org_task SET status='running', node_id=$2, session_id=NULL, task_dir=NULL, node_lost_at=NULL, started_at=now(), updated_at=now()${next ? ", ai_account=$3, result=COALESCE(result,'{}'::jsonb) || $4::jsonb" : ""}
-        WHERE id=$1 AND status='queued' RETURNING id`, [id, pick.id, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
-    const seg = await store.insertSegment(c, runId, next ? "continue" : "start", WORK_EXECUTOR, START_LEASE_SEC);
-    const job = await insertWorkJob(c, { memberId: t.requester, harness: t.harness, label: `위탁 #${id}`, timeoutSec: t.timeout_sec, sessionId, segment: seg.id, node: pick.id, bootHash: boot.hash });
+      `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4, attempt=attempt+$5, node_lost_at=NULL, started_at=now(), updated_at=now()${next ? ", ai_account=$7, result=COALESCE(result,'{}'::jsonb) || $8::jsonb" : ""}
+        WHERE id=$1 AND status='queued' AND attempt=$6 RETURNING id`,
+      [id, pick.id, box ? o.sessionId : null, box?.dir ?? null, box ? 1 : 0, t.attempt, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
+    const seg = await store.insertSegment(c, runId, next ? "continue" : "start", WORK_EXECUTOR, box?.leaseSec ?? START_LEASE_SEC);
+    const job = await insertWorkJob(c, { memberId: t.requester, harness: t.harness, label: `위탁 #${id}`, timeoutSec: t.timeout_sec, sessionId: o.sessionId, segment: seg.id, node: pick.id, bootHash: o.bootHash, dir: box?.dir });
     await store.setRunState(c, runId, "starting");
     return { seg: seg.id, job };
   });
+  const used = "seg" in seat && next && parseAccount(next.account);
+  if (used) await store.noteAccount(seat.seg, { account: used, why: next.from, passed: [] });
+  return seat;
+}
+
+/**
+ * 고른 컴퓨터에 판을 부탁한다. next = 다음 AI 계정으로 넘어간 판이면 그 계정 · own = 시킨 사람이 등록해 둔 자격.
+ *  접수 기록 · 구간 · 작업을 먼저 한 거래로 적고 그다음에 부탁한다 — 부탁한 뒤 게이트웨이가 내려가도 판이 첫 말을 할 곳이 있다.
+ */
+export async function startDelegated(t: DelegateTask, pick: SchedulableNode, next: Extract<NextAccount, { state: "ready" }> | null, own?: Record<string, string>): Promise<AssignResult> {
+  const id = Number(t.id), here = pick.id === CENTRAL_NODE_ID, node = here ? null : await getNode(pick.id);
+  if (!here && !node?.enabled) return { assigned: false, code: "node_disabled", reason: `선정 노드 ${pick.id} 비활성` };
+  const sp = await effectiveStoragePolicy(loadStoragePolicy), url = await gatewayUrl().catch(() => null);
+  if (!here && !url) return { assigned: false, code: "spawn_error", reason: "이 라이블리의 주소를 알 수 없어 다른 컴퓨터에서 실행할 수 없습니다. 조직 정보의 게이트웨이 주소나 서버의 PUBLIC_URL 로 정합니다" };
+  const boot = newJobSecret(), sessionId = workSessionId(t.requester);
+  //  연결한 컴퓨터에는 DB 가 없다 — 저장소의 주소와 자격을 실어 보낸다(#905).
+  const repoAuth = node && t.repo ? await resolveRepoInject(t.repo, t.requester, node.kind) : undefined;
+  const seat = await takeSeat(t, pick, { sessionId, bootHash: boot.hash, next });
   if ("assigned" in seat) return seat;
-  const used = next && parseAccount(next.account);
-  if (next && used) await store.noteAccount(seat.seg, { account: used, why: next.from, passed: [] });
 
   const ask: WorkPaneInput = {
     user: { userId: t.requester } as WorkPaneInput["user"], taskId: id, jobId: seat.job, sessionId, boot: boot.secret, subpath: t.subpath, harness: t.harness, repo: t.repo, gitRef: t.git_ref, repoAuth,
@@ -151,17 +171,17 @@ export async function startDelegated(t: DelegateTask, pick: SchedulableNode, nex
 }
 
 /** 뜨지 못한 작업을 닫는다 — 접수 기록은 줄로 돌아가 잠시 뒤 다시 뜬다. */
-async function notUp(jobId: number, why: AssignFailCode, error: string): Promise<void> {
+export async function notUp(jobId: number, why: AssignFailCode, error: string): Promise<void> {
   const row = await finishAgentJob(jobId, { status: "failed", error: redactTaskText(error).slice(0, 600), result: { unlaunched: { code: why } } satisfies WorkMark, from: ["starting"] });
   if (row) await reapJob(row, await liveAgentJobDeps());
 }
 
 // ── 판의 말(agent-jobs/service 의 seat) ─────────────────────────────────────────────
 
-interface Link { job: number; segment: number; /** 아직 닫지 않은 구간인가. */ open: boolean; run: number; conversation: number; task: number }
+export interface Link { job: number; segment: number; /** 아직 닫지 않은 구간인가. */ open: boolean; run: number; conversation: number; task: number }
 const LINK = `SELECT j.id AS job, s.id AS segment, s.state<>'ended' AS open, r.id AS run, r.conversation_id AS conversation, (r.work->>'delegated')::bigint AS task
   FROM org_agent_job j JOIN org_agent_run_segment s ON s.id=j.run_segment JOIN org_agent_run r ON r.id=s.run_id`;
-async function linkOf(jobId: number): Promise<Link | null> {
+export async function linkOf(jobId: number): Promise<Link | null> {
   const r = await one(itemsPool, `${LINK} WHERE j.id=$1 AND r.work ? 'delegated'`, [jobId]);
   return r ? { job: Number(r.job), segment: Number(r.segment), open: r.open === true, run: Number(r.run), conversation: Number(r.conversation), task: Number(r.task) } : null;
 }
@@ -187,6 +207,13 @@ async function loginOf(t: DelegateTask, waitMs: number): Promise<Login | "later"
   return env ? { env, until: null } : null;
 }
 
+/** 판이 떴다 — 구간과 실행을 도는 것으로 적는다. false = 구간이 이미 닫혔다. */
+export async function markUp(c: store.Tx, l: Link): Promise<boolean> {
+  if (!(await one(c, `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`, [l.segment, String(l.job)]))) return false;
+  await store.setRunState(c, l.run, "running");
+  return true;
+}
+
 /** 판의 첫 말 — 제 자리(작업 폴더)를 알리고 할 일을 받아 간다. 503 이면 판이 조금 뒤 다시 묻는다(부트 비밀을 아직 쓰지 않았다). */
 export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promise<WorkJob> {
   const l = await linkOf(auth.id), t = l?.open ? await getTask(l.task) : undefined, runner = await runnerCode();
@@ -208,9 +235,7 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
     if (!(await bootAgentJob(auth.id, auth.boot_hash!, callback.hash, c))) throw new HttpError(409, "이미 시작한 작업입니다");
     //  시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다.
     const row = await one(c, `UPDATE org_task SET session_id=$2, task_dir=$3, attempt=attempt+1, started_at=now(), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [l.task, sessionId, dir]);
-    const seg = row && await one(c, `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`, [l.segment, String(auth.id)]);
-    if (!seg) throw ended410();
-    await store.setRunState(c, l.run, "running");
+    if (!row || !(await markUp(c, l))) throw ended410();
   });
   //  판의 라이블리 호출이 이 워크스페이스로 오게 묶는다(task-store.markRunning 과 같다). 하네스는 아직 뜨지 않았다.
   const ws = currentTenant()?.id;
@@ -238,15 +263,16 @@ export async function renewDelegated(jobId: number): Promise<{ token: string; un
   return { token: got.env.CLAUDE_CODE_OAUTH_TOKEN, until: got.until };
 }
 
-/** 실패로 끝난 판의 세션은 남긴다. 다시 줄을 섰거나 성공했으면 걷는다. */
+/** 실패로 끝난 판의 세션은 남긴다. 다시 줄을 섰거나 성공했으면 걷는다. 중앙 샌드박스의 유닛은 늘 비운다(남길 것은 폴더다 — closePane). */
 export async function keepsPane(jobId: number): Promise<boolean> {
-  return !!(await one(itemsPool, `${LINK} JOIN org_task t ON t.agent_run=r.id WHERE j.id=$1 AND t.status='failed' AND t.session_id=j.session_id`, [jobId]));
+  return !!(await one(itemsPool, `${LINK} JOIN org_task t ON t.agent_run=r.id WHERE j.id=$1 AND j.cwd NOT LIKE '/%' AND t.status='failed' AND t.session_id=j.session_id`, [jobId]));
 }
 
 /** 판을 닫는다 — 판이 하네스까지 거둔다. 그 컴퓨터에 닿지 못하면 던진다(감시가 다시 한다). 위탁의 실행에 이어진 작업의 것만 닫는다 — 사람의 세션도 id 의 꼴이 같다. */
 export async function closePane(sessionId: string): Promise<void> {
-  const j = await one(itemsPool, `SELECT id, node_id FROM org_agent_job WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, [sessionId]), l = j && (await linkOf(Number(j.id)));
+  const j = await one(itemsPool, `SELECT id, node_id, cwd FROM org_agent_job WHERE session_id=$1 ORDER BY id DESC LIMIT 1`, [sessionId]), l = j && (await linkOf(Number(j.id)));
   if (!l) { logger.error({ session: sessionId }, "위탁의 판이 아니다 — 닫지 않는다"); return; }
+  if (isWatched({ session_id: sessionId, cwd: String(j.cwd) })) { await (await import("./delegated-sandbox.js")).clearSandboxed(String(j.cwd), sessionId, await getTask(l.task)); return; }
   if (j.node_id !== CENTRAL_NODE_ID) { await nodeRpc(String(j.node_id), "stopWork", { sessionId }); return; }
   await (await import("../node/work-pane.js")).stopWork(sessionId);
   //  이 컴퓨터에서 잘 끝난 위탁의 저장소 폴더를 거둔다. 판이 닫힌 뒤여야 한다 — 그 안에 세션이 있으면 두는 규칙이다(task-worktree-reclaim).
@@ -294,7 +320,7 @@ async function conclude(jobId: number): Promise<void> {
   const [job, t] = await Promise.all([getAgentJob(jobId), getTask(l.task)]);
   if (!job || !isEnded(job.status)) return;
   if (t?.status !== "running") { await settle(l, { status: "cancelled", reason: null }, async () => "cancelled"); return; }
-  const { stall_ms } = await effectiveDelegatePolicy(loadDelegatePolicy), work = (job.result as WorkMark | null)?.work ?? null, was = relaunchOf(t.result);
+  const { stall_ms } = await effectiveDelegatePolicy(loadDelegatePolicy), work = (job.result as WorkMark | null)?.work ?? null, was = relaunchOf(t.result), boxed = isWatched(job);
   const end = endOf(job, t, { online: t.node_id === CENTRAL_NODE_ID || nodeOnline(t.node_id ?? ""), stall: stallError(t, stall_ms) });
   const close = (c: Db, reason: string, why: string): Promise<Change> => closeTask(c, l.task, false, { reason, node: t.node_id, session: t.session_id, ...movedNote(t) }, why).then((x) => x!);
   const refuse = (why: string): Promise<boolean> => settle(l, failed("start_failed", why), (c) => close(c, "start_failed", why));
@@ -303,11 +329,11 @@ async function conclude(jobId: number): Promise<void> {
   else if (end.do === "refuse") await refuse(end.why);
   else if (end.do === "again") await settle(l, failed("lost", job.error), async (c) => (await requeue(l.task, { node: t.node_id, session: t.session_id }, { dropAccount: !!t.ai_account }, c), "queued"));
   else {
-    //  시도 수를 쓰지 않는다. 다음 계정으로 넘어간 기록은 남긴다 — 다시 뜰 때 그 자리에서 계정을 또 고른다.
+    //  시도 수를 쓰지 않는다. 다음 계정으로 넘어간 기록은 남긴다 — 다시 뜰 때 그 자리에서 계정을 또 고른다. 중앙 샌드박스의 정리 업무는 접수할 때 고른 계정을 그대로 쓴다.
     const again = nextRelaunch(was, { queuedAt: queuedAt(t), startedAt: new Date(t.started_at ?? Date.now()).getTime() }, Date.now(), assignBackoffDelayMs);
     if (!again) await refuse(`${end.why}. ${was!.n + 1}번 띄워 봤습니다`);
     else if (await settle(l, failed(end.code, end.why), async (c) => {
-      await c.query(`UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL, ai_account=NULL, result=COALESCE(result,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [l.task, JSON.stringify(again)]);
+      await c.query(`UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,${boxed ? "" : " ai_account=NULL,"} result=COALESCE(result,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [l.task, JSON.stringify(again)]);
       return "queued";
     })) await noteAssignFailure(l.task, end.code, end.why);
   }
@@ -317,7 +343,7 @@ const handsOf = (l: Link, t: DelegateTask, end: Extract<WorkEnd, { do: "finish" 
   cut: end.cut, tz: work?.tz ?? null,
   trace: async () => (work ? { conversation: work.conversation, stop: work.said } : null),
   close: (ok, result, error) => settle(l, ok ? { status: "done", text: "" } : failed("failed", error), async (c) => (await closeTask(c, l.task, ok, result, error))!),
-  requeue: (move, node) => settle(l, failed(move.code, move.said), async (c) => (await requeueOnAccount(l.task, { session: t.session_id, node, move }, c), "resuming")),
+  requeue: (move, node, use) => settle(l, failed(move.code, move.said), async (c) => (await requeueOnAccount(l.task, { session: t.session_id, node, move, use }, c), "resuming")),
   //  판을 걷는 것은 작업의 걷기(agent-jobs/service.reapJob)가 한다 — 실패한 판은 남긴다(keepsPane).
   clear: async () => undefined,
 });
@@ -341,13 +367,22 @@ export async function followClosed(taskId: number | null = null): Promise<void> 
   }
 }
 
-/** 틱마다 — 첫 말이 오지 않은 판을 거두고(그 위탁은 다시 뜬다), 접수 기록만 닫힌 실행을 닫는다. 던지지 않는다. */
+/** 끝난 지 이만큼 지났는데 맞춰지지 않은 판은 틱이 맞춘다. 보통은 끝을 들은 게이트웨이가 곧바로 맞추고, 밖에서 닫힌 판만 걷을 때까지(8초) 기다린다(agent-jobs/service.onWorkResult). */
+const UNSETTLED_SEC = 10;
+/** 하나를 맞추지 못해도 나머지는 맞춘다. 그 하나는 다음 틱에 다시 한다. */
+async function eachJob(rows: Array<Record<string, unknown>>, fn: (id: number) => Promise<void>): Promise<void> {
+  for (const r of rows) await fn(Number(r.id)).catch((e) => logger.warn({ job: Number(r.id), err: (e as Error)?.message }, "위탁의 판을 맞추지 못했다 — 다음 틱에 다시 한다"));
+}
+/** 틱마다 — 중앙 샌드박스의 판을 보고, 끝을 듣고 맞추지 못한 판을 맞추고(그 사이 게이트웨이가 내려갔다), 첫 말이 오지 않은 판을 거두고(그 위탁은 다시 뜬다), 접수 기록만 닫힌 실행을 닫는다. 던지지 않는다. */
 export async function sweepDelegated(): Promise<void> {
   try {
     if (!(await migrated())) return;
-    for (const r of await q(itemsPool, `SELECT j.id FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment=s.id WHERE s.executor=$1 AND s.state='starting' AND s.lease_until<now() AND j.status='starting'`, [WORK_EXECUTOR])) {
-      await notUp(Number(r.id), "spawn_error", "고른 컴퓨터에서 실행이 시작되지 않았습니다(그 컴퓨터가 꺼졌거나 이 라이블리의 주소에 닿지 못했습니다)");
-    }
+    await (await import("./delegated-sandbox.js")).watchSandboxed();
+    const jobs = `SELECT j.id FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment=s.id WHERE s.executor=$1 AND`;
+    await eachJob(await q(itemsPool, `${jobs} s.state<>'ended' AND j.status IN ('done','failed','timeout','canceled') AND j.ended_at<now()-make_interval(secs => $2) ORDER BY j.id`, [WORK_EXECUTOR, UNSETTLED_SEC]), delegatedEnded);
+    //  지켜보는 판은 떴는지 확인하지 못했으면 그대로 둔다(watchSandboxed) — 떠 있는데 못 뜬 것으로 닫으면 둘이 함께 돈다.
+    await eachJob(await q(itemsPool, `${jobs} s.state='starting' AND s.lease_until<now() AND j.status='starting' AND j.cwd NOT LIKE '/%' ORDER BY j.id`, [WORK_EXECUTOR]),
+      (id) => notUp(id, "spawn_error", "고른 컴퓨터에서 실행이 시작되지 않았습니다(그 컴퓨터가 꺼졌거나 이 라이블리의 주소에 닿지 못했습니다)"));
     await followClosed();
   } catch (e) { logger.warn({ err: (e as Error)?.message }, "위탁의 실행을 맞추지 못했다 — 다음 틱에 다시 한다"); }
 }

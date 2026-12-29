@@ -44,9 +44,10 @@ const fn = (s: string, name: string): string => {
   const f = fn(SCHED, "assignOne");
   assert.match(f, /on = sandboxJob \? \{ \.\.\.t, node_pref: null \} : /, "W2 맥락 잡은 고정 노드를 따르지 않는다");
   assert.match(f, /matchNode\(on, nodes\)/, "W2 고를 때"); assert.match(f, /capacityReason\(on, nodes\)/, "W2 못 고른 까닭을 말할 때도");
-  const gate = f.slice(f.indexOf("if (!env)"), f.indexOf("spawnSandboxTask("));
+  const gate = fn(SCHED, "sandboxLogin").split("const cred = ")[1] ?? "";
   assert.match(gate, /markFinished\(t\.id, false/, "W2 자격 없음 → 접수에서 실패로 닫는다");
   assert.match(gate, /code: "no_credential"/, "W2 코드");
+  assert.match(f, /const login = sandboxJob \? await sandboxLogin\(t, own\) : null;\s*if \(login && "assigned" in login\) return login;/, "W2 자격이 없으면 띄우지 않는다");
   assert.match(f, /e instanceof SandboxBusyError\) return \{ assigned: false, code: "capacity"/, "W2 busy 는 배압");
   assert.match(f, /attempt: t\.attempt \+ 1/, "W2 회차는 markRunning 이 올릴 값");
   assert.ok(f.indexOf("spawnSandboxTask(") < f.indexOf("spawnTaskSession("), "W2 샌드박스 분기가 tmux 분기보다 먼저");
@@ -93,10 +94,12 @@ const fn = (s: string, name: string): string => {
   assert.ok(clear.indexOf("harvestSandboxReturn(t)") >= 0 && clear.indexOf("harvestSandboxReturn(t)") < clear.indexOf("reapSandboxTask("),
     "W6 종결: 수확이 치우기보다 먼저");
   assert.match(REAPER, /task_dir, harness, finished_at/, "W6 회수기가 하네스를 읽는다");
-  const assign = fn(SCHED, "assignOne");
-  const guard = assign.indexOf('t.harness === "codex"');
+  const assign = fn(SCHED, "assignOne"), login = fn(SCHED, "sandboxLogin");
+  const guard = assign.indexOf("soloBusy(t, login.solo)");
   assert.ok(guard >= 0 && guard < assign.indexOf("spawnSandboxTask("), "W7 codex 한 번에 하나 — 띄우기 전에");
-  assert.match(assign, /runningCountFor\(\{ account: t\.ai_account \?\? `login:openai:\$\{t\.requester\}`, harness: "codex", taskDirPrefix: sandboxDataRoot\(\), except: t\.id \}\) > 0/, "W7 좌표 — 로그인마다 센다(#6830)");
+  assert.match(login, /solo: codex && duty\.harvest \? t\.ai_account : null/, "W7 접근 토큰만 준 판은 함께 돈다(#6830)");
+  assert.match(login, /solo: codex \? `login:openai:\$\{t\.requester\}` : null/, "W7 의뢰자의 로그인");
+  assert.match(fn(SCHED, "soloBusy"), /runningCountFor\(\{ account, harness: "codex", taskDirPrefix: sandboxDataRoot\(\), except: t\.id \}, db\)/, "W7 좌표 — 로그인마다 센다(#6830)");
   assert.match(assign.slice(guard, assign.indexOf("spawnSandboxTask(")), /code: "capacity"/, "W7 기다리면 풀리는 배압");
   const cand = fn(SCHED, "candidatesFor");
   assert.match(cand, /route\.central === "sandbox" \? await sandboxLeaseFor\(t\) : await leaseEnvFor\(t\)/, "W8 자격 표 가르기");
@@ -118,7 +121,7 @@ const fn = (s: string, name: string): string => {
   assert.match(fin, /if \(broken && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
   assert.match(fin, /if \(broken\) \{/, "W10 정기 작업을 끄지 않는다");
   const assign = fn(SCHED, "assignOne");
-  assert.ok(assign.indexOf("matchNode(") < assign.indexOf("leaseDuty("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
+  assert.ok(assign.indexOf("matchNode(") < assign.indexOf("sandboxLogin("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
   assert.match(SCHED, /\(t\.ai_account \? `고른 AI 계정의 로그인이나[^`]*` : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
   assert.match(REAPER, /repo, ai_account,/, "W10 회수기도 계정을 읽는다(갱신된 로그인의 주인)");
   assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT/, "W10 스키마");
