@@ -58,7 +58,9 @@ final class ScreenTests: XCTestCase {
             }
             pause(0.7); shot(s.id)
             if ["home", "session", "projects"].contains(s.id) {   // 맨 위 12pt 를 눌러 본다 — 상단 바가 터치를 가로채면 웹에 닿지 않는다
-                for x in [40.0, 180.0, 320.0] { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: 12)).tap(); pause(0.5) }
+                // 앱 좌표는 돌린 화면에서 어긋난다 — 웹 화면을 기준으로 누른다. 45pt 는 견줄 자리다.
+                let web = app.webViews.firstMatch.coordinate(withNormalizedOffset: .zero)
+                for (x, y) in [(180.0, 45.0), (180.0, 12.0), (320.0, 12.0), (500.0, 12.0), (560.0, 22.0)] { web.withOffset(CGVector(dx: x, dy: y)).tap(); pause(0.5) }
             }
             _ = get("/__ctl/report?phase=final", [String: String].self); _ = waitDone(now.n, "final", 10)
             log.append("\(s.id) done=\(st?.done ?? false) fail=\(st?.fail ?? "-") miss=\(st?.miss?.joined(separator: " ") ?? "") nav=\(app.navigationBars.firstMatch.exists ? "\(app.navigationBars.firstMatch.frame)" : "-") tab=\(app.tabBars.firstMatch.exists ? "\(app.tabBars.firstMatch.frame)" : "-") web=\(app.webViews.firstMatch.frame)")
