@@ -107,7 +107,7 @@ t("⑥ 프로브는 **뜨거운 경로에 없다** — /welcome 폴링이 매번
   const snap = WELCOME.slice(WELCOME.indexOf("export async function welcomeSnapshot"),
     WELCOME.indexOf("export type WelcomeSnapshot"))
     .split("\n").filter((l) => !l.trim().startsWith("//")).join("\n");
-  assert.match(snap, /memberLoggedInHarnessesAny\(userId\)/, "폴링 스냅샷이 싼 판정을 안 쓴다");
+  assert.match(snap, /recentMemberOsStatus\(userId\)\.then\(\(st\) => memberLoggedInHarnessesAny\(userId, st\)\)/, "폴링 스냅샷이 싼 판정을 안 쓴다");
   assert.doesNotMatch(snap, /memberUsableHarnesses/,
     "폴링 스냅샷이 프로브 판정을 쓴다 — 조회마다 최대 25초가 붙는다(#1631)");
   //  (#6533) 다시 로그인한 것을 본 자리 — 그 AI 계정으로 모으는 줄만 되살린다(Codex 로그인 = ChatGPT 로 모으는 줄).

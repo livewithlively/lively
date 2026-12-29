@@ -383,12 +383,13 @@ export type SessionLogins = Record<HeadlessLoginHarness, boolean | null>;
 export const sessionLoginsOf = async (memberId: string, allowed?: boolean): Promise<SessionLogins> => (await centralLogins(memberId, allowed)).logins;
 /** 두 AI 가운데 몇이 중앙 컴퓨터에 해 둔 그 사람의 로그인으로 자료 정리를 돌리나. none = 워크스페이스가 껐거나 로그인을 모두가 함께 쓰는 서버다 · null = 확인하지 못했다. */
 type CentralUse = "all" | "some" | "none" | null;
-async function centralLogins(memberId: string, allowed?: boolean): Promise<{ logins: SessionLogins; central: CentralUse }> {
+/** shown = 보여 주기만 하는 화면이 묻는다 — 5초 안에 확인한 답이 있으면 그것을 쓴다(#6820). 맡을 사람을 정하거나 작업을 내는 곳(sessionLoginsOf)은 늘 새로 본다. */
+async function centralLogins(memberId: string, allowed?: boolean, shown = false): Promise<{ logins: SessionLogins; central: CentralUse }> {
   const both = (v: boolean | null, central: CentralUse): { logins: SessionLogins; central: CentralUse } => ({ logins: { claude: v, codex: v }, central });
   try {
     if (!(allowed ?? await (await import("../../node/sandbox-credentials.js")).sessionLoginLeaseAllowed())) return both(false, "none");
-    const { aiAccountStatus } = await import("../../terminal/profiles.js");
-    const rows = await aiAccountStatus({ userId: memberId, email: "", scopes: [], projects: [] } as never);
+    const { aiAccountStatus, recentAiAccounts } = await import("../../terminal/profiles.js");
+    const rows = await (shown ? recentAiAccounts : aiAccountStatus)({ userId: memberId, email: "", scopes: [], projects: [] });
     const own = (h: HeadlessLoginHarness) => rows.find((a) => a.key === h && a.scope !== "shared"), of = (h: HeadlessLoginHarness): boolean | null => { const row = own(h); return row ? row.loggedIn : false; };
     const mine = HEADLESS_LOGIN_HARNESSES.filter((h) => own(h)).length;
     return { logins: { claude: of("claude"), codex: of("codex") }, central: !mine ? "none" : mine < HEADLESS_LOGIN_HARNESSES.length ? "some" : "all" };
@@ -538,8 +539,8 @@ export async function headlessStatusFor(user: { memberId: string; isAdmin: boole
   const sessionAllowed = await import("../../node/sandbox-credentials.js").then((m) => m.sessionLoginLeaseAllowed()).catch(() => false);
   const [lanesNamingMe, mySession, runnerSession, lastOk, lastDutyOk] = await Promise.all([
     lanesNaming(user.memberId).catch(() => null),
-    centralLogins(user.memberId, sessionAllowed),
-    member && member !== user.memberId ? sessionLoginsOf(member, sessionAllowed) : Promise.resolve(null),
+    centralLogins(user.memberId, sessionAllowed, true),
+    member && member !== user.memberId ? centralLogins(member, sessionAllowed, true).then((c) => c.logins) : Promise.resolve(null),
     lastSuccessAt(user.memberId),
     lastSuccessAt(user.memberId, true),
   ]);
@@ -594,12 +595,12 @@ async function memberAiView(memberId: string, sessionAllowed: boolean): Promise<
   const { getHeadlessPref, readLimits } = await import("./headless-choice.js");
   const { pickHeadlessHarness } = await import("../../node/headless-harness.js");
   const store = await import("./member-secret-store.js");
-  const [creds, pref, limits, failures, login] = await Promise.all([
+  const [creds, pref, limits, failures, { logins: login }] = await Promise.all([
     store.listMemberSecretsPublic(`member:${memberId}`).catch(() => []),
     getHeadlessPref(memberId).catch(() => ({ default: null, fallback: true })),
     readLimits(memberId, null).catch(() => null),
     recentFailures(memberId),
-    sessionLoginsOf(memberId, sessionAllowed),
+    centralLogins(memberId, sessionAllowed, true),
   ]);
   const at = Object.fromEntries(HEADLESS_LOGIN_HARNESSES.map((h) => {
     const c = headlessCredentialRow(creds, h);
