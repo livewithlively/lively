@@ -295,7 +295,7 @@ function readCapped(
 }
 
 // ── 서버 쪽 제한 시간 — MySQL 은 max_execution_time(ms), MariaDB 는 max_statement_time(초). ──
-//  MariaDB 는 같은 프로토콜로 붙지만 앞의 변수를 몰라 1193(ER_UNKNOWN_SYSTEM_VARIABLE)을 낸다(실측 11.4 · 11.8). 버전 문자열을 해석하지 않고
+//  MariaDB 는 같은 프로토콜로 붙지만 앞의 변수를 몰라 1193(ER_UNKNOWN_SYSTEM_VARIABLE)을 낸다(실측 11.4.5). 버전 문자열을 해석하지 않고
 //   서버의 답으로 가른다 — 프록시가 버전을 바꿔 알려도 맞는다. 1193 이 아닌 실패는 그대로 던진다: 제한 없이 조회하지 않는다.
 const mariadbPools = new WeakSet<object>();
 async function setStatementTimeout(pool: MysqlPoolLike, conn: MysqlConnLike, ms: number): Promise<void> {

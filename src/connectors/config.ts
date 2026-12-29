@@ -368,6 +368,22 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       { key: "include_auto_tags", env: "ZOTERO_INCLUDE_AUTO_TAGS", secret: false, label: "자동 태그", hint: "DB 에서 가져올 때 붙은 주제어 — on/off (기본 off · 손으로 단 태그는 늘 모읍니다)" },
     ],
   },
+  // 데이터베이스(#6921) — 접속은 등록한 DB 소스(org_db_source)가 갖는다. 여기 칸은 «무엇을 가져올지» 뿐이고 화면은 가져오기 ▸ 데이터베이스의 «자동 수집» 이다.
+  database: {
+    system: "database",
+    label: "데이터베이스",
+    guide: {
+      intro: "등록한 데이터베이스의 표 구조(설명, 칸, 관계, 대략의 줄 수)를 모읍니다. 줄은 고른 표와 저장한 조회만 가져옵니다. 그 데이터베이스를 조회할 수 있는 사람에게만 보입니다.",
+      steps: ["가져오기 ▸ 데이터베이스에서 데이터베이스를 등록하고 조회할 수 있는 사람을 정합니다", "같은 화면의 [자동 수집]에서 켭니다"],
+    },
+    fields: [
+      { key: "source", env: "DB_COLLECT_SOURCE", secret: false, label: "DB 소스", hint: "등록한 DB 소스 이름" },
+      { key: "tables", env: "DB_COLLECT_TABLES", secret: false, label: "구조를 모을 표", hint: "공백으로 구분, * 무늬 가능. 비우면 조회가 허용된 표 전부" },
+      { key: "row_tables", env: "DB_COLLECT_ROW_TABLES", secret: false, label: "줄까지 가져올 표", hint: "공백으로 구분, * 무늬 가능. 비우면 줄을 가져오지 않습니다" },
+      { key: "queries", env: "DB_COLLECT_QUERIES", secret: false, label: "저장한 조회", hint: '[{"title":"제목","sql":"SELECT …"}]' },
+      { key: "row_limit", env: "DB_COLLECT_ROW_LIMIT", secret: false, label: "줄 수 상한", hint: "표나 조회마다 1~500 (기본 100)" },
+    ],
+  },
 };
 
 // ════════ 다중 수집기 인스턴스 해소 (#1419 T1) ════════

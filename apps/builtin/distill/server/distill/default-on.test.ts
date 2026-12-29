@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { importDraft } from "./import-presets.js";
 import { sourceKindOf } from "../core.js";
 
-test("가져오기 10종의 실제 저장 종류와 기본 증류기 범위가 맞는다", () => {
-  for (const app of ["slack", "gmail", "outlook", "gdrive", "figma", "zotero", "github", "gitlab", "linear"]) {
+test("가져오기 앱마다의 실제 저장 종류와 기본 증류기 범위가 맞는다", () => {
+  for (const app of ["slack", "gmail", "outlook", "gdrive", "figma", "zotero", "github", "gitlab", "linear", "database"]) {
     const draft = importDraft(app, "collector");
     assert.ok(draft, app);
     assert.equal(draft.enabled, false);
