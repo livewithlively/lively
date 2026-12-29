@@ -104,7 +104,7 @@ import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { createShellProject, firstPromptProjectPlan, launchOrDiscardShell, type ShellHandle } from "../project/first-prompt-project.js";
 import { relocateAttachmentsToProject } from "../project/attach-relocate.js";
 import { sweepSessionOutputs } from "../ingest/session-outputs.js";
-import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireCreatableNode, registerSessionInstance, reviveSessionInstance, recordSessionTenant, withChatFields, themeOf, prepareRemoteAppSession } from "./session-launch.js";   // #3626 — 세션 생성 관문(홈·프로젝트 공용)
+import { launchReply, launchSession, sessionInputFromBody, relayNodeOp, requireCreatableNode, lendLogins, registerSessionInstance, reviveSessionInstance, recordSessionTenant, withChatFields, themeOf, prepareRemoteAppSession } from "./session-launch.js";   // #3626 — 세션 생성 관문(홈·프로젝트 공용)
 import { registerNodeRoutes } from "../node/routes.js";
 import { registerSessionChatRoutes } from "./chat-routes.js";   // #1719 — 세션 대화창(트랜스크립트 창 읽기·Enter/Esc)
 import { mirrorNodeSession, decorateNodeRows } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
@@ -2367,6 +2367,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const remoteInput = await prepareRemoteAppSession(input, owner);
       const op: NodeOp = input.appId ? "createAppSession" : "create";
       const relayUser = { userId: owner } as LivelyUser;
+      await lendLogins(home);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
       const session = await withPreissuedIdentity(relayUser, remoteInput, (created) =>   // #4135 — 복원도 새 id·토큰 한 벌로 뜬다
         relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites }));
       await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: owner }, id: session.id }));

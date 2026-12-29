@@ -13,7 +13,7 @@ const t = async (name: string, fn: () => Promise<void>): Promise<void> => { try 
 const MIN = 60_000, H = 60 * MIN;
 function world(o: { claude?: number | null; codex?: number | null } = {}) {
   const w = {
-    now: 1_000_000_000, ws: "t1", online: true, own: new Set<LentAi>(), boom: false, hang: false, renewSec: 8, renews: 0,
+    now: 1_000_000_000, ws: "t1", online: true, own: new Set<LentAi>(), boom: false, hang: false, gate: null as Promise<void> | null, renewSec: 8, renews: 0,
     files: { anthropic: o.claude === null ? null : { v: 1, until: 0 }, openai: o.codex === null ? null : { v: 1, until: 0 } } as Record<Provider, { v: number; until: number } | null>,
     sent: [] as Array<[string, LentAi, string | null, number]>, kept: [] as Array<Partial<Record<LentAi, LentState>>>, reads: 0, asked: [] as Provider[], q: [] as Array<{ at: number; fn: () => Promise<void> }>,
   };
@@ -27,7 +27,7 @@ function world(o: { claude?: number | null; codex?: number | null } = {}) {
       if (f && f.until <= w.now + needMs) { w.renews++; await new Promise<void>((r) => { w.q.push({ at: w.now + w.renewSec * 1000, fn: async () => { f.v++; f.until = w.now + 8 * H; } }, { at: w.now + (w.renewSec + 4) * 1000, fn: async () => r() }); }); }   // 갱신은 8초, 도구가 끝나는 것은 그 4초 뒤
       return text(p);
     },
-    async send(node, ai, file) { w.sent.push([node, ai, file, w.now]); return w.own.has(ai) ? "own" : file === null ? "none" : "lent"; },
+    async send(node, ai, file) { await w.gate; w.sent.push([node, ai, file, w.now]); return w.own.has(ai) ? "own" : file === null ? "none" : "lent"; },
     online: () => w.online, remember: async (_id, l) => { w.kept.push(l as never); }, workspace: () => w.ws, later: (fn, ms) => { w.q.push({ at: w.now + ms, fn }); }, now: () => w.now,
   };
   const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
@@ -83,5 +83,16 @@ await t("13 배선 — 게스트의 알림과, 화면에서 그만두거나 실�
   const reg = code("src/node/registry.ts"), said = reg.slice(reg.indexOf('m.t === "logins"')); assert.match(said.slice(0, said.indexOf("return;\n  }")), /c\.node\.guest && c\.caps\.has\("lendLogin"\)[\s\S]*\.reported\(c\.node\.id, c\.node\.owner_member, next\)/);
   const all = code("src/terminal/routes.ts"), at = all.indexOf('"/api/ui/me/ai-accounts/device"'), device = all.slice(at, all.indexOf("app.post(", at));
   const out = device.indexOf(".signedOut(node, ai)"), rpc = device.indexOf("await nodeRpc<{state"), back = device.indexOf(".reported(node, me, { [ai]: false })"); assert.ok(out > 0 && rpc > out && back > rpc, JSON.stringify({ out, rpc, back }));
+});
+await t("14 ★ 중앙에서 다시 로그인하자마자 세션을 열면, 새 로그인이 게스트에 간 다음에 연다(#6999) — 끊긴 로그인으로 켜면 코덱스가 곧바로 꺼진다", async () => {
+  const w = world({ claude: null }); await w.g.attached("n1", "kim"); w.files.openai = { v: 2, until: w.now + 240 * H };
+  let arrive = (): void => undefined; w.gate = new Promise((r) => { arrive = r; });
+  const told = w.g.changed("kim"); let opened = false; const ready = w.g.beforeSession("n1", "kim").then(() => { opened = true; }); await w.flush(); assert.equal(opened, false, "로그인이 가기 전에 열었다");
+  arrive(); await told; await ready; assert.equal(w.of("codex").at(-1), "openai-2");
+});
+await t("15 배선 — 새로 여는 길도, 꺼진 세션을 다시 여는 길도 로그인을 준 다음에 띄운다", async () => {
+  const launch = code("src/terminal/session-launch.ts"), gate = launch.slice(launch.indexOf("export async function requireCreatableNode("), launch.indexOf("export async function prepareRemoteAppSession(")); assert.match(gate, /if \(await ensureGuestAwake\(n\)\) \{ await lendLogins\(n\); return; \}/);
+  const all = code("src/terminal/routes.ts"), restore = all.slice(all.indexOf('"/api/ui/terminal/sessions/:id/restore"')), gone = restore.indexOf('nodeRpc<boolean>(nodeId, "gone", { id })'), lend = restore.indexOf("await lendLogins(home);"), create = restore.indexOf("relayNodeOp<SessionInfo>(nodeId, op,");
+  assert.ok(gone > 0 && lend > gone && create > lend, JSON.stringify({ gone, lend, create }));
 });
 console.log(`\n${n} 통과`);
