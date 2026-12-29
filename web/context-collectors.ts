@@ -17,7 +17,7 @@
 //   ④ 설정은 **기본 설정**(이름 · 무엇을 모을지 · 얼마나 자주)과 **고급 설정**(접힘 — 토큰 출처·식별자·산출
 //      정책·API 버전…)으로 가른다. 어느 칸이 기본인지는 아래 `isBasicField` 한 자리가 정한다.
 //   ⑤ 켜고 끄기는 스위치 하나(DS §6.4 — 같은 화면에서 스위치와 켜기/끄기 버튼을 섞지 않는다).
-import { api, busy, el, relTime, sv, toast, uiText } from './core.js';
+import { api, busy, el, sayInto, relTime, sv, toast, uiText } from './core.js';
 import { confirmDialog } from './admin.js';
 import { overlay } from './ui-primitives.js';
 import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
@@ -75,7 +75,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
   try { d = await api('/api/ui/org/collectors'); }
   catch (e) {
     host.replaceChildren(el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const collectors: any[] = d.collectors || [];
@@ -121,7 +121,7 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
   if (!collectors.length) {
     list.append(el('div', { class: 'cxc-empty' },
       el('p', { class: 'cxc-empty-t', text: '아직 수집기가 없습니다' }),
-      el('p', { class: 'cxc-empty-d', text: canEdit
+      el('p', { class: 'cxc-empty-d', say: canEdit
         ? '[가져오기]에서 슬랙·노션 같은 앱을 연결하면 리브가 첫 수집기를 만들어 둡니다.'
         : '외부 앱을 아직 연결하지 않았습니다. 가져오기에서 연결하면 수집기가 자동으로 생깁니다.' }),
       canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기' }) : null));
@@ -271,7 +271,7 @@ function collectorRow(c: any, all: any[], presets: any[], reload: () => void, ca
  */
 function tokenlessIssue(c: any, all: any[], canEdit: boolean, reload: () => void): HTMLElement {
   const app = connectAppOf(c.preset_key);
-  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: '접속 토큰이 없어 수집할 수 없습니다. [설정]에서 넣어 주세요.' }));
+  if (!app) return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { say: '접속 토큰이 없어 수집할 수 없습니다. [설정]에서 넣어 주세요.' }));
   const takers = all.filter((x) => x.id !== c.id && x.preset_key === c.preset_key && isLivMade(x));
   if (takers.length) {
     const on = takers.filter((x) => x.enabled);
@@ -279,14 +279,14 @@ function tokenlessIssue(c: any, all: any[], canEdit: boolean, reload: () => void
     const text = on.length
       ? `지금 쓰지 않는 수집기입니다. [가져오기]에서 연결한 ${names} 수집기가 토큰 없이 모으고 있습니다. 지워도 됩니다.`
       : `지금 쓰지 않는 수집기입니다. [가져오기]에서 연결한 ${names} 수집기가 맡습니다(지금은 꺼져 있습니다). 토큰을 입력하지 않아도 됩니다.`;
-    const box = el('div', { class: 'cxc-issue is-quiet' }, infoIcon(), el('span', { text }));
+    const box = el('div', { class: 'cxc-issue is-quiet' }, infoIcon(), el('span', { say: text }));
     if (canEdit) box.append(removeUnusedBtn(c, reload));
     return box;
   }
   const how = TOKEN_APPS.has(app)
     ? '토큰을 직접 입력하지 않아도 됩니다. [가져오기]에서 연결하면 AI가 토큰을 만들어 입력하고 리브가 수집기를 만듭니다.'
     : '토큰을 입력하지 않아도 됩니다. [가져오기]에서 이 앱을 연결하면 리브가 수집기를 만들어 모읍니다.';
-  return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { text: how }),
+  return el('div', { class: 'cxc-issue' }, warnIcon(), el('span', { say: how }),
     el('a', { class: 'btn-text', href: connectHref(c.preset_key), text: '가져오기에서 연결' }));
 }
 
@@ -658,7 +658,7 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
   void discoverOptions(c).then((fields) => {
     for (const o of ((fields && fields[f.key]) || [])) names.set(normId(o.id), o.label);
     if (!fields && ids().length) {
-      why.textContent = `${c.preset_label || '외부 앱'}에서 ${noun} 이름을 불러오지 못해 번호로 보입니다. 연결이 끊겼을 수 있습니다. 위 [연결 관리]에서 확인하세요.`;
+      sayInto(why, `${c.preset_label || '외부 앱'}에서 ${noun} 이름을 불러오지 못해 번호로 보입니다. 연결이 끊겼을 수 있습니다. 위 [연결 관리]에서 확인하세요.`);
       why.hidden = false;
     }
     paint();
@@ -700,7 +700,7 @@ async function openScopePicker(c: any, f: any, inp: HTMLInputElement, onApply?: 
       toast('골랐습니다. [저장]을 눌러야 반영됩니다');
     });
     box.replaceChildren(el('div', { class: 'ctx-pick-list' }, ...rows), el('div', { class: 'ctx-actions' }, apply));
-  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', text: '조회 실패: ' + (e as Error).message })); }
+  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', say: '조회 실패: ' + (e as Error).message })); }
 }
 
 async function openPreview(c: any) {
@@ -708,7 +708,7 @@ async function openPreview(c: any) {
   overlay(`미리 보기: ${c.label || c.key}`, box);
   try {
     const r = await api(`/api/ui/org/collectors/${c.id}/preview`, { method: 'POST', body: '{}' });
-    if (!r.ok) { box.replaceChildren(el('p', { class: 'admin-hint', text: '가져오지 못했습니다. ' + (r.error || '알 수 없는 오류') })); return; }
+    if (!r.ok) { box.replaceChildren(el('p', { class: 'admin-hint', say: '가져오지 못했습니다. ' + (r.error || '알 수 없는 오류') })); return; }
     const sample: any[] = r.sample || [];
     if (!sample.length) {
       // ⚠ 0건의 원인을 **단정하지 않는다.** 예전엔 "설정(범위·필드 매핑)을 확인하세요"라고 못박았는데,
@@ -728,7 +728,7 @@ async function openPreview(c: any) {
     box.replaceChildren(
       el('p', { class: 'admin-hint', text: `이 설정으로 지금 들어오는 내용입니다(예시 ${sample.length}건, 저장하지 않았습니다).` }),
       list);
-  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', text: '실패: ' + (e as Error).message })); }
+  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', say: '실패: ' + (e as Error).message })); }
 }
 
 /** 실행 로그 — 진행 중이면 2초 폴링(구 커넥터 화면의 검증된 동작을 그대로). */
@@ -748,7 +748,7 @@ async function openRunLog(c: any, runId: number) {
       status.textContent = (r.status === 'ok' ? '성공' : r.status === 'running' ? '진행 중(자동으로 새로 고침)' : r.status === 'canceled' ? '중지됨' : '실패')
         + ` · ${r.mode === 'full' ? '전체' : '증분'}`;
       if (r.status !== 'running') stop();
-    } catch (e) { status.textContent = '로그를 불러오지 못했습니다: ' + (e as Error).message; stop(); }
+    } catch (e) { sayInto(status, '로그를 불러오지 못했습니다: ' + (e as Error).message); stop(); }
   };
   await tick();
   if (!timer) timer = setInterval(tick, 2000);

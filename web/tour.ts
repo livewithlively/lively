@@ -113,7 +113,7 @@ function startTour(steps: TourStep[], opts?: TourOpts) {
       else if (typeof step.body === 'string') bodyWrap.append(el('p', { class: 'tour-p', text: step.body }));
       else bodyWrap.append(step.body);
     }
-    if (step.advanceOn === 'click' || step.advanceWhen) bodyWrap.append(el('p', { class: 'tour-hint', text: step.advanceWhen ? '↑ 강조된 곳을 눌러 보세요 (또는 아래 [다음]).' : '↑ 강조된 버튼을 직접 눌러 보세요.' }));
+    if (step.advanceOn === 'click' || step.advanceWhen) bodyWrap.append(el('p', { class: 'tour-hint', say: step.advanceWhen ? '↑ 강조된 곳을 눌러 보세요 (또는 아래 [다음]).' : '↑ 강조된 버튼을 직접 눌러 보세요.' }));
     const kids: any[] = [
       el('div', { class: 'tour-pop-top' }, counter, close),
       el('div', { class: 'tour-title', text: step.title }),

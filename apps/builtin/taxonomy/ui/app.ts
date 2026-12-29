@@ -182,7 +182,7 @@ function drawFor(h: string): void {
     if (!d) {
       const err = store.error();
       replaceKids(host, el('div', { class: 'v2-tx' }, ...head(rootCrumbs(), '', []),
-        el('p', { class: 'v2-tx-note', text: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
+        el('p', { class: 'v2-tx-note', say: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
       return;
     }
     host.dataset.txView = sub ? 'detail' : params.get('view') === 'fix' ? 'fix' : 'map';
@@ -649,7 +649,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
     el('div', { class: 'v2-tx-sech' }, el('b', { text: '지식' }), el('span', { class: 'c', text: `${fmt(knowledgeOf(c))} · 최근 순` }),
       el('a', { class: 'lnk', href: '#/knowledge?category=' + id, text: '위키에서 모두 보기' })),
     ...(!kn || kn.rows === null ? [el('p', { class: 'v2-tx-note', text: '불러오는 중…' })]
-      : kn.err ? [el('p', { class: 'v2-tx-note', text: '지식을 불러오지 못했습니다. ' + kn.err })]
+      : kn.err ? [el('p', { class: 'v2-tx-note', say: '지식을 불러오지 못했습니다. ' + kn.err })]
       : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 들어 있는 지식이 없습니다.' })]
       : kn.rows.slice(0, 8).map((k) => el('a', { class: 'v2-tx-krow', href: '#/k/' + encodeURIComponent(k.name) },
           el('span', { class: 't', text: k.title || k.name }),

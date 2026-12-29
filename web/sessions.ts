@@ -138,7 +138,7 @@ async function openSessionsModal(title: string, hint: string, url: string, empty
   document.body.append(back);
   let d: any;
   try { d = await api(url); }
-  catch (e: any) { body.replaceChildren(el('p', { class: 'install-token-err', text: e?.message || '세션 기록을 불러오지 못했습니다.' })); return; }
+  catch (e: any) { body.replaceChildren(el('p', { class: 'install-token-err', say: e?.message || '세션 기록을 불러오지 못했습니다.' })); return; }
   renderSessionListInto(body, (d && d.sessions) || [], emptyMsg, () => back.remove());
 }
 

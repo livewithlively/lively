@@ -180,7 +180,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
   }
 
   const sec = (title: string, hint: string, ...kids: any[]): HTMLElement =>
-    el('section', { class: 'pn-set-sec' }, el('h3', { text: title }), el('p', { class: 'pn-fine', text: hint }), ...kids);
+    el('section', { class: 'pn-set-sec' }, el('h3', { text: title }), el('p', { class: 'pn-fine', say: hint }), ...kids);
 
   // ── 보관(#1851) — 통째로 아카이브로 / 해제. 삭제가 아니라 '평소 화면에서 치우기'. ──
   //  도는 세션 수는 셸이 들고 있는 목록이 아니라 상세 응답엔 없으므로 여기선 묻지 않고(0), 사이드바 경로가 그 숫자를 안다.

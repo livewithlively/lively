@@ -434,7 +434,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '실행할 컴퓨터를 고릅니다. [자동]은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
+    nodeSel.title = '실행할 컴퓨터를 고릅니다. ‘자동’은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
   }
   function paint(): void {
     paintGear();

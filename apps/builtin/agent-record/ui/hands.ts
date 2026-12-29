@@ -4,7 +4,7 @@
 //   · 고르기                스위치를 끄면 고른 것만 쓴다. 기록 도구는 늘 켜져 있어 보이지 않는다.
 //   · 배정이 정한 것         관리자가 배정에서 켜거나 금지한 도구는 체크가 잠기고 까닭이 보인다. 체크보다 앞서기 때문이다.
 //  무엇이 어느 묶음에 서고 체크가 무엇을 바꾸는지는 access-model.ts 의 handGroups · setHands 에 있다(값으로 잰다).
-import { el, replaceKids } from '@lively/ui';
+import { el, sayInto, replaceKids } from '@lively/ui';
 import { toolNeedsGrant, type SpecLike } from './model.js';
 import { handGroups, handOn, handsCount, handsOver, handUsed, MEMBER_TOOLS_TEXT, setHands, type HandGroup, type HandRow } from './access-model.js';
 import { chip, empty, head, tile } from './atoms.js';
@@ -53,9 +53,9 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
     replaceKids(list, groups.length ? groups.map(section) : empty('고를 수 있는 도구가 없어요.'));
     refresh.push(() => { none.hidden = !groups.length || !find.value.trim() || Array.from(list.children).some((x) => !(x as HTMLElement).hidden); });
     find.hidden = groups.reduce((n, g) => n + g.rows.length, 0) < 9; about.hidden = !like;
-    note.textContent = like ? (spec.member_tools ? '빼려면 체크를 푸세요. 이 에이전트에서만 빠져요. 바꾼 것은 책임자가 판정해요.' : '함께 쓰는 도구의 개수를 세지 못했어요. 도구는 그대로 쓸 수 있어요. 잠시 뒤에 다시 열어 주세요.')
+    sayInto(note, like ? (spec.member_tools ? '빼려면 체크를 푸세요. 이 에이전트에서만 빠져요. 바꾼 것은 책임자가 판정해요.' : '함께 쓰는 도구의 개수를 세지 못했어요. 도구는 그대로 쓸 수 있어요. 잠시 뒤에 다시 열어 주세요.')
       : now.tools == null ? '아직 고르지 않았어요. 지금은 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 앱이 부를 때는 그 앱이 작업마다 정해 둔 도구도 써요.'
-        : `${MEMBER_TOOLS_TEXT.picked} 늘리려면 책임자가 승인해야 해요. 쓸 수 있는지는 아래 [권한]에서 정해요.`;
+        : `${MEMBER_TOOLS_TEXT.picked} 늘리려면 책임자가 승인해야 해요. 쓸 수 있는지는 아래 [권한]에서 정해요.`);
     paint();
   };
   let sw: HTMLElement | null = null;

@@ -23,7 +23,7 @@
 //  서랍에서 세션을 갈아 끼울 때 이 셸은 다시 그리지 않는다(자료·지식·문패가 그대로 산다) — 주소만 바뀐다.
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
-import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
+import { anchoredPopover, api, apiUrl, el, sayInto, sv, toast, TOKEN_KEY } from '../core.js';
 import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, safeWebUrl, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
@@ -2129,7 +2129,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
         el('b', { class: 'pn-blank-t', text: '열린 웹 탭이 없습니다' }),
-        el('p', { class: 'pn-fine', text: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
+        el('p', { class: 'pn-fine', say: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
         el('div', { class: 'pn-blank-row' }, input,
           el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '열기', onclick: () => openFromBlank('web', input.value.trim()) })));
       return page;
@@ -2274,7 +2274,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       }
       const hint = '이 칸이 비어 있습니다. 위의 [＋]로 추가할 것을 고르세요.';
       const p = ph.querySelector('p') as HTMLElement | null;
-      if (p && p.textContent !== hint) p.textContent = hint;
+      if (p && p.dataset.say !== hint) { p.dataset.say = hint; sayInto(p, hint); }
       ph.hidden = false;
     } else {
       const ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;

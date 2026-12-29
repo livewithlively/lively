@@ -422,7 +422,7 @@ function openProjectComments(id, members) {
       // 드로어를 열어 읽었으니 마지막 읽음 id 갱신(가장 최신 코멘트 id) — 섹션 안읽음 배지 해제.
       const cs = feedData.filter((f) => f && f.kind === 'comment'); const mx = Math.max(0, ...cs.map((c) => Number(c.id) || 0)); if (mx) localStorage.setItem('pjv_cmt_read_' + id, String(mx));
     }
-    catch (e) { feedBox.replaceChildren(el('div', { class: 'cmt-empty', text: '불러오지 못했습니다. ' + e.message })); }
+    catch (e) { feedBox.replaceChildren(el('div', { class: 'cmt-empty', say: '불러오지 못했습니다. ' + e.message })); }
   })();
   setTimeout(() => ta.focus(), 180);
 }

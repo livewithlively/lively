@@ -18,6 +18,7 @@ const STUBS = {
     spawnSession=async()=>null, pickRunNode=async()=>null, runPrefs=()=>({}), runAi=()=>null, deviceStore=(b)=>b;`,
   '@lively/ui': () => `export const toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, icon=()=>document.createElement('i');
     export { touchOnly, touchText } from './lib/touch-only.js';
+    export { sayInto } from './lib/say.js';
     export { el, replaceKids } from './lib/dom.js';`,
 };
 async function bundle(apiName, globalName) {

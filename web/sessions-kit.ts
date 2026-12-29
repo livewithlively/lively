@@ -111,7 +111,7 @@ export function emptyBox(o: { icon?: string; title: string; text?: string; big?:
     o.action || null) as HTMLElement;
 }
 /** 실패를 말하는 자리 — 서버가 말한 이유를 그대로. */
-export const errBox = (text: string): HTMLElement => el('div', { class: 'shx-err', role: 'alert' }, ico('alert'), el('span', { text })) as HTMLElement;
+export const errBox = (text: string): HTMLElement => el('div', { class: 'shx-err', role: 'alert' }, ico('alert'), el('span', { say: text })) as HTMLElement;
 /** 받는 동안의 자리 — 줄 모양 뼈대 n 개. */
 export function skelRows(n = 5, cls = ''): HTMLElement {
   return el('div', { class: 'shx-skel' + (cls ? ' ' + cls : ''), 'aria-busy': 'true', 'aria-label': '불러오는 중' },

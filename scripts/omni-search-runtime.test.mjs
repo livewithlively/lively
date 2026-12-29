@@ -1168,7 +1168,7 @@ check(R.expandedOpen === "true" && R.afterEsc && R.afterEsc.menu === false && R.
 }
 // G17
 check(/대화 검색을 준비하고/.test(R.defNote || "") && /3개/.test(R.defNote || ""), "G17 색인이 밀려 있으면 수를 말한다", JSON.stringify(R.defNote));
-check(R.emptyRows === 0 && /결과가 없습니다/.test(R.emptyNote || "") && /오늘 안의 결과만 봤습니다/.test(R.emptyNote || "") && /\[자료\] 탭/.test(R.emptyNote || ""), "G17 결과 없음 + 기간 → 목록 자리에 기간 이유와 자료 탭 안내", JSON.stringify({ n: R.emptyRows, note: R.emptyNote }));
+check(R.emptyRows === 0 && /결과가 없습니다/.test(R.emptyNote || "") && /오늘 안의 결과만 봤습니다/.test(R.emptyNote || "") && /자료 탭/.test(R.emptyNote || ""), "G17 결과 없음 + 기간 → 목록 자리에 기간 이유와 자료 탭 안내", JSON.stringify({ n: R.emptyRows, note: R.emptyNote }));
 check(/대화 결과를 가져오지 못했습니다/.test(R.failNote || "") && /시간 안에 끝나지 않았습니다/.test(R.failNote || "") && R.failRows > 0, "G17 대화 채널 503 — 다른 결과는 두고 «가져오지 못했다»", JSON.stringify({ note: R.failNote, rows: R.failRows }));
 check(!reqOf(R.longReqs, "/api/ui/v6/session-search").length && /검색어가 길어/.test(R.longNote || ""), "G17 200자 넘는 검색어는 대화 채널을 부르지 않고 이유를 말한다", JSON.stringify({ reqs: R.longReqs, note: R.longNote }));
 check(/확인하지 못했습니다/.test(R.unknownNote || "") && !/대화 검색을 준비하고 있습니다/.test(R.unknownNote || ""), "G17 밀린 수를 모르면 그렇다고 말한다", JSON.stringify(R.unknownNote));

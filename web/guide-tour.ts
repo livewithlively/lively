@@ -190,7 +190,7 @@ const SCENES: any[] = [
       if (q('.wikicat-drift')) steps.push({ target: () => q('.wikicat-drift'), title: '정의가 낡았는지 보기',
         body: el('p', { class: 'tour-p' }, '정의를 마지막으로 고친 날과, ', b('그 뒤 이 갈래에 쌓인 기록 수'), '예요. 숫자가 크면 정의가 현실을 못 따라가고 있다는 신호입니다.') });
       if (q('.wikicat-row-acts')) steps.push({ target: () => q('.wikicat-row-acts'), title: '정의 손보기',
-        body: el('p', { class: 'tour-p' }, '[수정]에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
+        body: el('p', { class: 'tour-p' }, b('수정'), '에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
       return steps.concat(tail(ctx));
     },
   },

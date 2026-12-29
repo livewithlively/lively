@@ -142,7 +142,7 @@ function emptyTaxonomyCard(canEdit: boolean) {
       copy,
       el('a', { class: 'btn btn-ghost btn-sm', href: '#/terminal', target: '_blank', rel: 'noopener', glyph: 'AI 세션 열기 ↗' })),
     pre,
-    el('p', { class: 'admin-hint', style: 'margin-top:12px', text: '직접 만들려면 아래 공간별 [+ 추가] 를 쓰세요.' }));
+    el('p', { class: 'admin-hint', style: 'margin-top:12px', say: '직접 만들려면 아래 공간별 [+ 추가] 를 쓰세요.' }));
   return card;
 }
 

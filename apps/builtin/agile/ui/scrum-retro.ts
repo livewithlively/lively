@@ -2370,7 +2370,7 @@ function renderSlack(): void {
     if (pl.skipped.length) notes.push('이미 적힌 ' + pl.skipped.length + '개 날은 그대로 둡니다.');
     if (pl.unknown) notes.push('구성원과 이어지지 않은 슬랙 사람 ' + pl.unknown + '명의 글은 뺐습니다.');
     if (pl.truncated) notes.push('글이 많아 앞부분만 읽었습니다.');
-    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 [직전 영업일 한 일]로 맞춥니다.');
+    if (pl.rows.length) notes.push('끝냄은 다음 영업일 글의 ‘직전 영업일 한 일’로 맞춥니다.');
     if (notes.length) card.appendChild(h('p', { class: 'slk-note' }, notes.join(' ')));
   }
   var n = pl && !s.busy && !s.err ? pl.rows.length : 0;

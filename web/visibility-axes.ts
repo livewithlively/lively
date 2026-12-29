@@ -52,7 +52,7 @@ function projectAccessBox(access: { mode: string; enforced: boolean }, reload: (
       el('span', { class: 'pax-radio', 'aria-hidden': 'true' }),
       el('span', { class: 'pax-body' },
         el('b', { class: 'pax-t', text: o.title + (o.mode === 'invite' ? ' (기본)' : '') }),
-        el('span', { class: 'pax-d', text: o.desc }))) as HTMLButtonElement;
+        el('span', { class: 'pax-d', say: o.desc }))) as HTMLButtonElement;
     b.onclick = async () => {
       if (on) return;
       b.disabled = true;
@@ -68,10 +68,10 @@ function projectAccessBox(access: { mode: string; enforced: boolean }, reload: (
     el('div', { class: 'pax-head' }, el('b', { text: '새 프로젝트 공개 방식' }),
       el('span', { class: 'muted', text: '이 워크스페이스에서 새로 만드는 프로젝트를 누가 보는지 정합니다.' })),
     el('div', { class: 'pax-opts', role: 'radiogroup', 'aria-label': '새 프로젝트 공개 방식' }, ...ACCESS_MODE_OPTIONS.map(opt)),
-    el('p', { class: 'pax-note muted', text:
+    el('p', { class: 'pax-note muted', say:
       '이미 있는 프로젝트의 공개 범위는 바뀌지 않습니다. 새로 만드는 프로젝트의 기본값만 바뀝니다. ' +
       '프로젝트 하나의 공개 범위는 그 프로젝트를 만든 사람이 프로젝트 화면의 [공유]에서 바꿉니다.' }),
-    access.enforced ? null : el('p', { class: 'pax-note pax-warn', text:
+    access.enforced ? null : el('p', { class: 'pax-note pax-warn', say:
       '지금은 아래 [프로젝트] 공개 범위가 꺼져 있어 모든 프로젝트를 모두가 봅니다. 이 설정을 적용하려면 그 항목을 켜세요.' }),
     access.enforced ? existingRow(existing, reload) : null);
 }
@@ -107,7 +107,7 @@ function confirmCloseExisting(ex: ExistingOpen, reload: () => void): void {
   const back = overlayBox('기존 프로젝트를 초대제로 바꾸기',
     el('div', { class: 'vax-warn' },
       el('b', { text: `프로젝트 ${ex.open}건이 만든 사람과 팀원에게만 보이게 됩니다` }),
-      el('span', { text: '팀원이 아닌 구성원의 목록과 검색에서 바로 사라집니다. 관리자도 다른 사람의 프로젝트를 볼 수 없습니다. 한 번에 되돌릴 수 없습니다. 다시 공개하려면 프로젝트마다 만든 사람이 [공유]에서 [전체 공개]로 바꿔야 합니다.' })),
+      el('span', { say: '팀원이 아닌 구성원의 목록과 검색에서 바로 사라집니다. 관리자도 다른 사람의 프로젝트를 볼 수 없습니다. 한 번에 되돌릴 수 없습니다. 다시 공개하려면 프로젝트마다 만든 사람이 [공유]에서 [전체 공개]로 바꿔야 합니다.' })),
     el('ul', { class: 'vax-samples' },
       ...top.map((c) => el('li', { text: `${c.display_name || c.member_id} — ${c.count}건` })),
       ex.by_creator.length > top.length ? el('li', { class: 'muted', text: `외 ${ex.by_creator.length - top.length}명` }) : null),

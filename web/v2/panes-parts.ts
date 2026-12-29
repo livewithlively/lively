@@ -572,7 +572,7 @@ function archivePart(ctx: PartCtx): Part {
       root.replaceChildren(el('div', { class: 'pn-empty' },
         pnIcon('box', 'pn-i big'),
         el('b', { text: '보관한 세션이 아직 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '세션 위쪽 [⋯]의 [이 세션 보관]으로 보관합니다. 대화는 그대로 남고 언제든 되살릴 수 있습니다.' })));
+        el('p', { class: 'pn-fine', say: '세션 위쪽 [⋯]의 [이 세션 보관]으로 보관합니다. 대화는 그대로 남고 언제든 되살릴 수 있습니다.' })));
       return;
     }
     const rows = ss.map((s) => {
@@ -1129,7 +1129,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); whyBack(); } } },
     ...whyChips,
     el('button', { class: 'pn-web-btn', type: 'button', 'data-why': 'other', text: '직접 적기', onclick: () => { whyForm.hidden = false; whyNote.focus(); } }),
-    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요]로 돌아갑니다.', onclick: () => whyBack() }));
+    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '‘완료’와 ‘못 해요’가 있는 화면으로 돌아갑니다.', onclick: () => whyBack() }));
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
     el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText, hoActs, whyActs, whyForm);
   // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
@@ -1764,7 +1764,7 @@ function viewerPart(ctx: PartCtx): Part {
     showPlain(el('div', { class: 'pn-empty' },
       pnIcon('eye', 'pn-i big'),
       el('b', { text: touchText('자료 칸에서 파일을 누르면 여기에 열립니다.', '자료 칸에서 파일을 두 번 누르면 여기에 열립니다.') }),
-      el('p', { class: 'pn-fine', text: noProject
+      el('p', { class: 'pn-fine', say: noProject
         ? '세션이 만든 파일은 [세션 파일] 칸이나 타임라인의 산출물에서 여세요. 거기서 보고 내려받을 수 있습니다.'
         : '파일마다 창이 하나씩 열리고, 먼저 연 파일은 그대로 남습니다. 컴퓨터의 파일을 바로 보려면 [올리기]를 누르세요.' }),
       ...(noProject ? [] : [upBtn(true)])));
@@ -1783,14 +1783,14 @@ function viewerPart(ctx: PartCtx): Part {
     //  #5869 — 세션 폴더의 파일을 못 읽었다. 종전엔 사연 없이 «파일을 읽지 못했어요» 한 줄이었다(원준 2026-12-02 «왜이러냐»):
     //   끝났거나 다시 이어 번호가 바뀐 세션의 파일 API 는 404(session-gone)를 준다. 프로젝트 사본이 있으면 open 이 이미 그리로
     //   넘어갔으므로(viaAlt), 여기 왔다는 것은 넘어갈 자리가 없다는 뜻이다 — 왜 못 읽는지와 다음 할 일을 말한다.
-    if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: !src.root }) })); return; }
+    if (src) { showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', say: viewerFailText({ status: r ? r.status : 0, session: !src.root }) })); return; }
     if (r && r.status === 413) {
       showPlain(el('div', { class: 'pn-empty' }, pnIcon('drop', 'pn-i big'), el('b', { text: '미리보기엔 너무 큰 파일입니다.' }),
         el('p', { class: 'pn-fine', text: '내려받아서 보세요.' }),
         el('button', { class: 'pn-web-btn', type: 'button', text: '내려받기', onclick: () => { void authDownload(fileUrl(p2) + '&download=1', base(p2)); } })));
       return;
     }
-    showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: viewerFailText({ status: r ? r.status : 0, session: false }) }));
+    showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', say: viewerFailText({ status: r ? r.status : 0, session: false }) }));
   }
   /** 파일을 편다. `fresh` 면 브라우저 캐시를 건너뛰고 **다시 받는다** — 안 그러면 방금 바뀐 파일도 옛 것이 뜬다.
    *  `quiet` 면 «여는 중…» 을 안 띄운다 — 살아 있는 미리보기가 다시 펼 때 화면이 깜빡이지 않게(옛 그림이 새 그림이 올 때까지 남는다). */

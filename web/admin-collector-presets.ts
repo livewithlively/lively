@@ -36,7 +36,7 @@ export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown
   try { d = await api('/api/ui/org/collectors'); }
   catch (e) {
     detail.replaceChildren(head(), el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', say: '불러오지 못했습니다 — ' + (e as Error).message })));
     return;
   }
   // #1841 — 서버 판정을 그대로 받는다. 이게 없어서 비-admin 에게 [만들기]·[설정 열기]·[삭제] 가 보이고

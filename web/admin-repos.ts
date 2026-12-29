@@ -143,7 +143,7 @@ function openRepoForm(repo, reload) {
       } else {
         checkNote.replaceChildren(el('span', { style: 'color:var(--danger)', text: '✗ ' + (r.detail || '접근 실패') }));
       }
-    } catch (e) { checkNote.replaceChildren(el('span', { style: 'color:var(--danger)', text: '✗ 확인 실패 — ' + e.message })); }
+    } catch (e) { checkNote.replaceChildren(el('span', { style: 'color:var(--danger)', say: '✗ 확인 실패 — ' + e.message })); }
     checkBtn.disabled = false;
   };
 
@@ -205,7 +205,7 @@ async function openRepoPicker(onPick) {
     box.replaceChildren(noteEl, search, list,
       el('p', { class: 'admin-hint' }, ...uiText('고르면 이름·git 주소·기본 브랜치가 폼에 채워집니다(그대로 편집할 수 있어요). 목록에 없어도 주소를 직접 입력해 등록할 수 있습니다.')));
   } catch (e) {
-    box.replaceChildren(el('p', { class: 'admin-hint', text: '조회 실패: ' + e.message + ' — git 주소를 직접 입력하세요.' }));
+    box.replaceChildren(el('p', { class: 'admin-hint', say: '조회 실패: ' + e.message + ' — git 주소를 직접 입력하세요.' }));
   }
 }
 

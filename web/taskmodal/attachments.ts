@@ -1,7 +1,7 @@
 // taskmodal/attachments.ts — #1313 R56: web/taskmodal.ts 섹션 분할 ⑥(첨부).
 //  프로젝트 폴더 _attachments/task-<id> 목록·업로드(진행·취소) · 공유폴더에서 첨부 · ClickUp DB 첨부(읽기전용) ·
 //  클립보드 이미지 붙여넣기 다이얼로그.
-import { api, busy, el, toast, TOKEN_KEY } from '../core.js';
+import { api, busy, el, sayInto, toast, TOKEN_KEY } from '../core.js';
 import { touchOnly } from '../lib/touch-only.js';
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
@@ -231,7 +231,7 @@ function pjvtmPasteImage(blob, ctx, mount) {
     } catch (e2) {
       cancelBtn.onclick = cleanup;   // 취소 버튼을 원래 동작(닫기)으로 되돌린다
       if (upIsAbort(e2)) { cleanup(); toast('첨부를 취소했습니다'); return; }
-      err.textContent = '첨부하지 못했습니다. ' + e2.message; err.hidden = false;
+      sayInto(err, '첨부하지 못했습니다. ' + e2.message); err.hidden = false;
       okBtn.disabled = false; okBtn.textContent = '첨부';
     }
   };

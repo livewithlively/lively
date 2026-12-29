@@ -482,7 +482,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       fill0(d); done?.();
     };
     const fill0 = (d: RunDetail | Error): void => {
-      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', text: '내용을 불러오지 못했습니다. ' + d.message })); return; }
+      if (d instanceof Error) { list.replaceChildren(el('li', { class: 'is-empty', say: '내용을 불러오지 못했습니다. ' + d.message })); return; }
       if (!r.ok) { list.replaceChildren(el('li', { class: 'cxr-pk-err', text: String(r.err || '실패') })); fhint.textContent = ''; return; }
       const its = cat ? d.items.filter((i) => i.tag === 'mod') : d.items;
       if (!its.length) { list.replaceChildren(el('li', { class: 'is-empty', text: '이 실행에서 바뀐 것이 없습니다.' })); return; }
@@ -497,7 +497,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       const moreLi: HTMLElement = el('li', { class: 'is-more' });
       while (shown > 1 && list.scrollHeight > list.clientHeight + 1) {
         nodes[--shown].remove();
-        moreLi.replaceChildren(el('a', { href: detailHref, text: `외 ${its.length - shown}건은 [자세히 보기]에서 볼 수 있습니다` }));
+        moreLi.replaceChildren(el('a', { href: detailHref, say: `외 ${its.length - shown}건은 [자세히 보기]에서 볼 수 있습니다` }));
         if (!moreLi.isConnected) list.append(moreLi);
       }
       fhint.textContent = k === 'c' ? '제목을 누르면 그 자료로 갑니다' : '제목을 누르면 그 지식으로 갑니다';
@@ -633,7 +633,7 @@ export function runsPanel(pipeline: any, opts: { onFilter?: (f: RunFilter) => vo
       paintBody();
     } catch (e) {
       if (my !== st.seq) return;
-      body.replaceChildren(el('p', { class: 'cxr-empty', text: '자동 실행 기록을 불러오지 못했습니다. ' + (e as Error).message }));
+      body.replaceChildren(el('p', { class: 'cxr-empty', say: '자동 실행 기록을 불러오지 못했습니다. ' + (e as Error).message }));
     } finally { if (my === st.seq) root.classList.remove('is-loading'); }
   }
   function setFilter(f: RunFilter): void {
