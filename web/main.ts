@@ -167,7 +167,8 @@ async function route() {
   // #1233 방금 닫힌 태스크 모달이 '뒤 화면은 이미 이 주소의 페이지다'라고 알렸으면 그 렌더 한 번을 건너뛴다.
   //  같은 화면을 처음부터 다시 그리면 스켈레톤·섹션 순차 로드로 문서가 출렁여 스크롤이 튀기 때문이다(위 #810 의
   //  '모달이 주소의 주인이면 라우터는 손을 뗀다'와 같은 논리 — 여기선 주인이 모달이 아니라 이미 그려진 페이지다).
-  if (pjvConsumeSkipRouteRender(location.hash)) return;
+  // 프로젝트·태스크 창은 해시 없이 연 홈의 복귀 주소를 '#/'로 기억한다. 닫을 때도 같은 값으로 비교한다.
+  if (pjvConsumeSkipRouteRender(location.hash || '#/')) return;
   if (!state.me) { showGate(); return; } // 인증 상태는 boot()/로그인이 state.me 로 표시(세션 쿠키 또는 토큰)
   const { segs, params } = parseHash();
   const view = $view();
