@@ -219,7 +219,8 @@ export function skipShareGuideAuto(): void { autoSkipped = true; checked = true;
 export async function maybeShowShareGuide(): Promise<void> {
   if (checked) return;
   if (!shareGuideAutoAllowed(location.hash)) {
-    const retry = (): void => { if (shareGuideAutoAllowed(location.hash)) { window.removeEventListener('hashchange', retry); void maybeShowShareGuide(); } };
+    //  처음 설정 도중의 뒤로 가기는 주소가 홈으로 바뀌었다가 곧바로 되돌아온다(main.ts setupHolds). 그 순간을 «홈에 왔다» 로 읽으면 온보딩 창 위에 안내가 겹친다 — 주소가 자리 잡은 뒤에 본다.
+    const retry = (): void => { setTimeout(() => { if (checked || !shareGuideAutoAllowed(location.hash)) return; window.removeEventListener('hashchange', retry); void maybeShowShareGuide(); }, 0); };
     window.addEventListener('hashchange', retry);
     return;
   }

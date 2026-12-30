@@ -158,13 +158,13 @@ const two = (n: number): string => String(n).padStart(2, '0');
 export const idCardDate = (d: Date): string => `${d.getFullYear()}.${two(d.getMonth() + 1)}.${two(d.getDate())}`;
 
 /** 사원증 — 목걸이 줄 · 집게 · 카드(회사 띠 · 사진 · 이름 · 소속/입사일 · 바코드). 워크스페이스 이름은 소속 줄에 한 번만, 길면 줄을 바꿔 다 보인다(원준 2026-12-27 «다 짤리는데»). */
-export function teamIdCard(o: { ws: string; date: Date }): HTMLElement {
+export function teamIdCard(o: { ws: string; date: Date; /** 이름 아래 한 줄 — 개인용 리브는 팀원이 아니다 */ role?: string }): HTMLElement {
   const C = TEAM_UI_COPY;
-  const vals = [o.ws || C.cardWs, idCardDate(o.date)];
+  const vals = [o.ws || C.cardWs, idCardDate(o.date)], role = o.role ?? C.cardRole;
   const bars = el('span', { class: 'cnh-idc-bar', 'aria-hidden': 'true' }) as HTMLElement;
   //  바코드 줄 — 굵기만 다른 막대(뜻 없는 장식).
   for (const w of [2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1]) { const i = el('i') as HTMLElement; i.style.width = `${w}px`; bars.append(i); }
-  return el('div', { class: 'cnh-idc', role: 'img', 'aria-label': `${C.cardName} 사원증 · ${vals[0]} · ${C.cardRole}` },
+  return el('div', { class: 'cnh-idc', role: 'img', 'aria-label': `${C.cardName} 사원증 · ${vals[0]} · ${role}` },
     el('span', { class: 'cnh-idc-strap', 'aria-hidden': 'true' }),
     el('span', { class: 'cnh-idc-clip', 'aria-hidden': 'true' }),
     el('div', { class: 'cnh-idc-card' },
@@ -172,7 +172,7 @@ export function teamIdCard(o: { ws: string; date: Date }): HTMLElement {
         el('b', { text: C.cardBrand }), el('span', { text: C.cardTag })),
       el('div', { class: 'cnh-idc-photo' }, livFace('cnh-liv-xl')),
       el('b', { class: 'cnh-idc-name' }, C.cardName, el('i', { text: C.cardNameEn })),
-      el('span', { class: 'cnh-idc-role', text: C.cardRole }),
+      el('span', { class: 'cnh-idc-role', text: role }),
       el('dl', { class: 'cnh-idc-rows' }, ...C.cardRows.flatMap((k, i) => [el('dt', { text: k }), el('dd', { text: vals[i] })])),
       el('div', { class: 'cnh-idc-foot' }, bars, el('span', { text: '@' + C.cardName })))) as HTMLElement;
 }

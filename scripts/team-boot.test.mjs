@@ -25,6 +25,7 @@ const base = { desktop: true, done: false, switched: false, hash: "", me: { firs
 t("B1 ★ 앱에서 팀 온보딩의 처음 설정이면 덮는다", () => {
   for (const hash of ["", "#", "#/", "#/welcome", "#/welcome?resume=1"]) assert.equal(teamBootNow({ ...base, hash }), true, hash);
   assert.equal(teamBootNow({ ...base, me: { first_run: true, team_first_run: null } }), true, "★ 서버가 아직 모르는데(null) 덮지 않아 가져오기 화면이 드러났다(원준 QA 2026-12-28)");
+  assert.equal(teamBootNow({ ...base, me: { first_run: true, team_first_run: false, personal_first_run: true } }), true, "★ 개인용 리브도 온보딩 창이 설 때까지 덮는다(#6584)");
 });
 t("B2 ★ 그 밖에는 덮지 않는다", () => {
   const no = { 브라우저: { desktop: false }, 끝냄: { done: true }, 전환: { switched: true }, 세션주소: { hash: "#/s/box-1" }, 가져오기주소: { hash: "#/connect/slack" },
@@ -40,7 +41,7 @@ t("B4 ★ 걷는 길 넷이 다 있다", () => {
   const sheet = hub.slice(hub.indexOf("function paintSheet(): void {"), hub.indexOf("if (!on) return;", hub.indexOf("function paintSheet(): void {")));
   assert.match(sheet, /data(set)?\.cover === 'true'\) \{ backdrop\.fill\(\); teamBootOff\(\); \}/, "★ 온보딩 창이 섰는데 덮개가 남는다");
   const show = hub.slice(hub.indexOf("  function firstShow(): void {"), hub.indexOf("let hlWait"));
-  assert.match(show, /void teamLandingStart\(\)\.finally\(\(\) => \{ if \(!planLive\(\) \|\| !teamRun\(\)\) teamBootOff\(\); \}\);\s+else teamBootOff\(\);/, "★ 세울 차례가 없는데 덮개가 남는다");
+  assert.match(show, /void teamLandingStart\(\)\.finally\(\(\) => \{ if \(!planLive\(\) \|\| !guided\(\)\) teamBootOff\(\); \}\);\s+else teamBootOff\(\);/, "★ 세울 차례가 없는데 덮개가 남는다");
   assert.ok(hub.includes(`function teamBootOff(): void { document.body.classList.remove('${TEAM_BOOT_CLASS}'); }`));
   assert.match(read("web/v2/team-boot.ts"), /setTimeout\(\(\) => \{ document\.body\.classList\.remove\(TEAM_BOOT_CLASS\); wait\.remove\(\); \}, TEAM_BOOT_MAX_MS\)/);
   assert.ok(TEAM_BOOT_MAX_MS > 60_400 && TEAM_BOOT_MAX_MS <= 90_000, "★ 끊긴 요청을 한 번 더 묻는 동안(30초 두 번) 덮개가 먼저 걷혀 가져오기 뼈대가 드러난다(QA 실측 2026-12-25)");

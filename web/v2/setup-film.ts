@@ -196,6 +196,8 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
   if (checked) return;
   checked = true;
   if (wsSwitched || !(window as unknown as { livelyDesktop?: unknown }).livelyDesktop) return;
+  const first = state.me as { first_run?: unknown; personal_first_run?: unknown } | null | undefined;
+  if (first?.first_run === true && first.personal_first_run === true && !onboardingDone()) return;   // (#6584) 개인용 리브의 온보딩 창 위에 영상을 겹치지 않는다. 준비는 앱이 뒤에서 한다
   const prep = watchPrep();
   let profileTimer: ReturnType<typeof setTimeout> | undefined;
   const profile = Promise.race([api('/api/ui/me/liv-profile').catch(() => null), new Promise<null>((r) => { profileTimer = setTimeout(() => r(null), 1500); })])

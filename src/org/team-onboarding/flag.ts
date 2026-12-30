@@ -48,6 +48,11 @@ export function teamOnboardingOf(raw: unknown): boolean {
   return !!raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>)[TEAM_ONBOARDING_FIELD] === true;
 }
 
+/** (순수) 같은 답에 실려 오는 개인용 리브 표시(#6584 — lvly-cloud 의 personal_onboarding). 팀 표시가 있으면 개인용이 아니다. */
+export function personalOnboardingOf(raw: unknown): boolean {
+  return !!raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>).personal_onboarding === true && !teamOnboardingOf(raw);
+}
+
 /** (순수) 환경에 박힌 계정 서버 출처 — 없거나 주소 꼴이 아니면 null. */
 export function pinnedCpOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = (env.LIVELY_LOGIN_REDIRECT_URL || "").trim();
@@ -81,12 +86,13 @@ export interface TeamOnboardingFlagDeps {
 /** 계정 서버가 답한 표시 — 못 물었으면 null. */
 export type TeamOnboardingMark = boolean | null;
 
-export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () => Promise<boolean>; mark: () => Promise<TeamOnboardingMark>; reset: () => void } {
-  const cache = new Map<string, { on: TeamOnboardingMark; until: number }>();
+export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () => Promise<boolean>; mark: () => Promise<TeamOnboardingMark>; personal: () => Promise<boolean>; reset: () => void } {
+  const cache = new Map<string, { on: TeamOnboardingMark; until: number; personal: boolean }>();
   const asking = new Map<string, Promise<TeamOnboardingMark>>();
-  const remember = (slug: string, on: TeamOnboardingMark, ttl: number): void => {
+  //  개인용 표시는 같은 답에 실려 온다. 못 물었을 때는 전에 받은 값을 그대로 둔다(만들 때 정해지고 바뀌지 않는다).
+  const remember = (slug: string, on: TeamOnboardingMark, ttl: number, personal = cache.get(slug)?.personal ?? false): void => {
     if (cache.size >= CACHE_MAX) cache.clear();
-    cache.set(slug, { on, until: d.now() + ttl });
+    cache.set(slug, { on, until: d.now() + ttl, personal });
   };
   const mark = async (): Promise<TeamOnboardingMark> => {
     let t: PushRelayTarget | null;
@@ -101,8 +107,9 @@ export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () =>
     const target = t;
     const p = (async (): Promise<TeamOnboardingMark> => {
       try {
-        const on = teamOnboardingOf(await d.ask(target));
-        remember(target.slug, on, on ? TEAM_ONBOARDING_ON_TTL_MS : TEAM_ONBOARDING_OFF_TTL_MS);
+        const raw = await d.ask(target);
+        const on = teamOnboardingOf(raw);
+        remember(target.slug, on, on ? TEAM_ONBOARDING_ON_TTL_MS : TEAM_ONBOARDING_OFF_TTL_MS, personalOnboardingOf(raw));
         return on;
       } catch (err) {
         //  404 = 이 창구를 모르는 옛 계정 서버 — 경고 없이 꺼짐(보통의 거짓처럼 기억한다).
@@ -116,7 +123,12 @@ export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () =>
     asking.set(t.slug, p);
     return p;
   };
-  return { mark, on: async () => (await mark()) === true, reset: () => { cache.clear(); asking.clear(); } };
+  const personal = async (): Promise<boolean> => {
+    if ((await mark()) === true) return false;
+    const t = await d.target().catch(() => null);
+    return !!t && cache.get(t.slug)?.personal === true;
+  };
+  return { mark, personal, on: async () => (await mark()) === true, reset: () => { cache.clear(); asking.clear(); } };
 }
 
 const live = createTeamOnboardingFlag({ target: pushRelayTarget, pinned: () => pinnedCpOrigin(), ask: askCp, now: Date.now });
@@ -134,6 +146,11 @@ export function teamOnboardingOn(): Promise<boolean> {
 /** 화면이 읽는 표시 — 못 물었으면 null 이다(화면은 다시 묻는다). 문으로 쓰지 않는다. **던지지 않는다.** */
 export function teamOnboardingMark(): Promise<TeamOnboardingMark> {
   return override ? override().catch(() => null) : live.mark();
+}
+
+/** 이 워크스페이스가 개인용 리브로 가입해 만든 곳인가 — 앱이 켜질 때 개인용 온보딩 창 자리를 미리 덮는 데 쓴다. 문으로 쓰지 않는다. **던지지 않는다.** */
+export function personalOnboardingMark(): Promise<boolean> {
+  return override ? Promise.resolve(false) : live.personal().catch(() => false);
 }
 
 /** 시험 자리 — 계정 서버 없이 표시를 정한다(null 이면 되돌린다). 제품 코드는 부르지 않는다. */

@@ -26,7 +26,7 @@ import { previewHere } from "../preview/preview-scope.js";
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { memberWelcomeState } from "../org/delivery/first-run.js"; // #2039·#2171 — 처음 설정(#/welcome) 노출 판정은 서버가 한다
-import { teamOnboardingMark } from "../org/team-onboarding/flag.js";
+import { personalOnboardingMark, teamOnboardingMark } from "../org/team-onboarding/flag.js";
 
 // ── me — 토큰 게이트 확인(스코프 불요, REST 전용). 핸들러가 partial user 에서 null-default 구성. ──
 //  ⚠ MCP 로 열지 않는다(expose.mcp:false 유지) — 응답의 avatar 가 base64 data URL 이미지라 하네스 컨텍스트를 잡아먹는다.
@@ -70,6 +70,7 @@ const me: Capability = {
     //   모를 때의 폴백(위 두 줄)은 onboarded 를 싣지 않는다 — «모름» 은 «끝냈다» 가 아니다(=== true 만 알린다).
     //  (#6783) 처음 설정을 볼 사람에게만 묻는다 — 온보딩을 끝낸 사람의 부팅에는 물음이 늘지 않는다. 모르면 거짓(종전 화면 그대로).
     const teamFirst = (welcome as { firstRun?: boolean }).firstRun ? await teamOnboardingMark() : false;
+    const personalFirst = (welcome as { firstRun?: boolean }).firstRun && teamFirst === false ? await personalOnboardingMark() : false;
     if (memberId && (welcome as { onboarded?: boolean }).onboarded === true) {
       void import("./delivery/managed-cp.js").then(({ signalAppOnboarded }) => signalAppOnboarded(u as LivelyUser)).catch(() => { /* 부수효과 */ });
     }
@@ -117,6 +118,8 @@ const me: Capability = {
       // #6783 — 그 처음 설정이 팀 온보딩(lvly.io/team 가입)인가. 앱이 켜질 때 온보딩 창이 서기까지 다른 화면이 비치지 않게 덮는 데 쓴다(web/v2/team-boot.ts).
       //  계정 서버에 못 물었으면 null — 화면이 덮은 채 다시 묻는다. false 는 «대상이 아니다» 가 확실할 때뿐이다.
       team_first_run: teamFirst,
+      // #6584 — 그 처음 설정이 개인용 리브(계정 서버 /personal 가입)인가. 쓰임은 위와 같다: 개인용 온보딩 창이 서기까지 덮고, 설치 영상을 그 위에 띄우지 않는다.
+      personal_first_run: personalFirst,
       // #6207 — 처음 설정을 끝냈나(서버의 사실). 끝낸 사람이 #/welcome 에 오면 화면이 홈으로 보낸다. 못 읽었으면 false.
       welcome_done: (welcome as { onboarded?: boolean }).onboarded === true,
       // #2171 — 보여는 줬는데 아직 안 끝냈나. 홈(web/v2/views.ts)이 «처음 설정 이어서 하기» 줄을 그린다.

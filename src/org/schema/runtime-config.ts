@@ -321,6 +321,7 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   //  기본값을 참으로 올려도 켜는 사람이 없는 워크스페이스가 남는다. 명시 거짓은 판이 바뀌어도 남는다(워크스페이스별 되돌리기).
   //  세터는 아직 없다(코드 기본값을 올리는 판에서 연다 — 먼저 열면 관리자가 미리 켠다). 읽기는 chatgptCollectEnabled 가 이 칸만.
   await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_member TEXT;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_claude_direct BOOLEAN;
   `);

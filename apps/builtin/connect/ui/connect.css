@@ -2085,3 +2085,45 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 /* (#6894 1번) AI 계정 없이 끝난 화면 — 리브 · 제목 · 한 줄 · 단추 둘을 가운데에 세운다. 짧은 창에서는 그림부터 줄인다. */
 .cnh .cnh-tneed { justify-content: safe center; min-height: 100%; } .cnh-tneed-liv { flex: none; width: min(168px, 26vh); height: min(168px, 26vh); margin-bottom: 24px; }
 .cnh .cnh-tneed .cnh-tend-t { margin: 0; font-size: 28px; line-height: 1.32; } .cnh .cnh-tneed .cnh-tend-s { margin: 10px 0 28px; font-size: 15px; } .cnh-tneed .cnh-tend-go { flex: none; height: 52px; border-radius: 26px; } .cnh-tneed .cnh-tend-skip { flex: none; min-height: 32px; padding: 0 16px; }
+
+/* ── (#6584 원준 2026-12-31) 개인용 리브의 창(personal.ts) — 팀 온보딩의 창 · 부품을 그대로 쓰고, 여기에는 그 창에 없던 것만 둔다. ── */
+.cnh.cnh-psn { position: absolute; inset: 0; z-index: 60; height: auto; background: none; }
+.cnh-psn > .cnh-bk { display: grid; }
+.cnh-psn-x { height: 34px; padding: 0 14px; border: 1px solid var(--d3-line-2); border-radius: 10px; background: var(--d3-surface); font: inherit; font-size: 13.5px; font-weight: 600; color: var(--d3-ink-2); cursor: pointer; } .cnh-psn-x[hidden] { display: none; }
+.cnh .cnh-sheet[data-personal="true"][data-pick="true"] > .cnh-sh-b, .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { grid-template-columns: 360px minmax(0, 1fr); }
+.cnh .cnh-sheet[data-personal="true"][data-fin="true"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); }
+.cnh-psn-intro-s { margin: 12px 0 0; font-size: 16px; color: var(--d3-ink-3); }
+.cnh-psn-ok { display: grid; gap: 7px; width: 100%; max-width: 560px; margin: 18px 0 0; padding: 0; list-style: none; font-size: 13.5px; line-height: 1.55; color: var(--d3-ink-2); text-align: left; word-break: keep-all; }
+.cnh-psn-ok li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; } .cnh-psn-ok svg { width: 14px; height: 14px; margin-top: 3px; color: var(--d3-mint); }
+.cnh .cnh-psn-sg { overflow-y: auto; justify-content: safe center; word-break: keep-all; }
+.cnh-psn-art { width: 100%; max-width: 560px; height: 236px; margin-top: 8px; } .cnh-psn-art .cnh-tart-sl { width: min(440px, calc(100% - 40px)); } .cnh-psn-art .cnh-tart-msg + .cnh-tart-msg { margin-top: 10px; }
+.cnh-psn-art .cnh-tart-ch { display: flex; align-items: center; gap: 6px; } .cnh-psn-art .cnh-tart-ch > span:last-child { margin-left: auto; font-weight: 600; color: var(--d3-ink-3); } .cnh-psn-lock svg { display: block; width: 13px; height: 13px; }
+.cnh-psn-me { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #7C6CF2; font-size: 13px; font-style: normal; font-weight: 700; color: #fff; }
+.cnh-psn-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 18px; margin-top: 12px; } .cnh-tpick .cnh-psn-links > .cnh-prev { margin: 0; }
+.cnh-psn-link { min-height: 34px; padding: 0 6px; border: 0; background: none; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--d3-ink-3); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } .cnh-psn-link:hover { color: var(--d3-ink); }
+.cnh-psn-pass { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 10px; width: 100%; max-width: 640px; margin-top: 12px; } .cnh-psn-pass .cnh-sg-go { min-width: 150px; }
+.cnh-psn-code { display: grid; flex: 1 1 280px; place-items: center; min-height: 50px; padding: 0 14px; border-radius: var(--d3-r3); background: var(--d3-mint-tint); font-size: 16px; font-weight: 700; color: var(--d3-ink); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; } .cnh-psn-code[data-old] { opacity: .45; text-decoration: line-through; }
+.cnh-psn-wait { gap: 28px; } .cnh-psn-wait .cnh-wave { width: min(220px, 34vh); } .cnh-psn-wait b { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+.cnh-psn-open { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px; } .cnh-psn-open .cnh-liv { width: 22px; height: 22px; }
+.dm-ml, .dm-cx { justify-content: center; gap: 14px; background: #f6f7f9; color: #1d1c1d; } .dm-cx { background: #fff; }
+.dm-ml-card { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 540px; box-sizing: border-box; padding: 34px; border: 1px solid #e3e5e8; border-radius: 16px; background: #fff; } .dm-ml-card strong, .dm-cx > strong { font-size: 25px; font-weight: 800; letter-spacing: -.02em; }
+.dm-ml-ch { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 10px; background: #f6f7f9; font-size: 16px; } .dm-ml-ch span:last-child { color: #616061; }
+.dm-ml-ok, .dm-cx-ok { display: grid; place-items: center; min-width: 190px; height: 48px; border-radius: 9px; background: #611f69; font-size: 17px; font-weight: 700; color: #fff; }
+.dm-cx-ws { display: flex; align-items: center; gap: 14px; width: 480px; box-sizing: border-box; padding: 16px 18px; border: 1px solid #c9cacc; border-radius: 12px; } .dm-cx-ws > i { width: 18px; height: 18px; box-sizing: border-box; border: 6px solid #611f69; border-radius: 50%; } .dm-cx-ws > u, .dm-rm-msg > u { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: #7C6CF2; font-weight: 800; color: #fff; } .dm-cx-ws p { display: grid; font-size: 16px; } .dm-cx-ws span, .dm-cx-s { font-size: 14.5px; color: #616061; }
+.dm-rm { display: grid; grid-template-columns: 250px minmax(0, 1fr); align-items: stretch; color: #1d1c1d; } .dm-rm-side { display: flex; flex-direction: column; gap: 7px; padding: 20px 14px; background: #3F0E40; font-size: 16px; color: #e8dcea; } .dm-rm-side > b { margin: 0 8px 8px; font-size: 18px; color: #fff; } .dm-rm-side > em { margin: 8px 8px 0; font-size: 13.5px; opacity: .75; } .dm-rm-side > i { display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 7px; } .dm-rm-on { background: #1164A3; font-weight: 700; color: #fff; }
+.dm-rm-main { display: flex; flex-direction: column; min-width: 0; padding: 0 24px 22px; } .dm-rm-h { display: flex; align-items: center; gap: 8px; height: 60px; border-bottom: 1px solid #e8e8e8; font-size: 18px; } .dm-rm-h .cnh-liv { width: 28px; height: 28px; margin-left: auto; } .dm-rm-h > span:last-child { font-size: 14.5px; color: #616061; }
+.dm-rm-msg { display: flex; gap: 12px; margin-top: auto; opacity: 0; } .dm-rm-msg p { display: grid; font-size: 16px; } .dm-page[data-st="sent"] .dm-rm-msg { opacity: 1; transition: opacity .25s ease; }
+.dm-rm-in { display: flex; align-items: center; justify-content: space-between; height: 58px; margin-top: 18px; padding: 0 10px 0 16px; border: 1.5px solid #868686; border-radius: 11px; font-size: 16px; color: #616061; } .dm-rm-in > i { display: grid; place-items: center; height: 38px; padding: 0 16px; border-radius: 8px; background: #007a5a; font-weight: 700; color: #fff; }
+@media (max-width: 1100px) and (min-width: 861px) { .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { grid-template-columns: 280px minmax(0, 1fr); } }
+/* 좁은 창 — 목록은 접고 지금 할 일 카드와 오른쪽 칸을 한 줄로 이어 통째로 스크롤한다(칸마다 따로 스크롤하면 제목과 단추가 잘린다). */
+@media (max-width: 860px) {
+  .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { display: flex; flex-direction: column; overflow-y: auto; }
+  .cnh .cnh-sheet[data-personal="true"][data-fin="false"] > .cnh-sh-b > .cnh-sh-left { flex: none; max-height: none; overflow: visible; border: 0; } .cnh-sheet[data-personal="true"][data-fin="false"] .cnh-sh-left > .cnh-plan { display: none; }
+  .cnh .cnh-sheet[data-personal="true"][data-fin="false"] > .cnh-sh-b > :last-child { flex: 1 0 auto; height: auto; max-height: none; min-height: 0; overflow: visible; }
+  .cnh .cnh-psn-sg > .dm { flex: none; width: min(560px, 100%); }
+}
+@media (max-width: 560px) { .cnh .cnh-psn-sg .cnh-sg-acts { display: flex; flex-direction: column-reverse; gap: 6px; } .cnh .cnh-psn-sg .cnh-sg-acts > .cnh-prev { align-self: center; } }
+@media (max-height: 700px) and (min-width: 861px) {
+  .cnh .cnh-sheet[data-personal="true"] .cnh-now { padding: 13px 16px; } .cnh .cnh-psn-pick { padding: 18px 28px; } .cnh .cnh-psn-pick .cnh-psn-ok, .cnh .cnh-psn-sg .cnh-psn-ok { margin-top: 10px; gap: 4px; } .cnh-psn-links { margin-top: 6px; }
+  .cnh .cnh-psn-art { height: 200px; margin-top: 0; }
+}
