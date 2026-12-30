@@ -79,7 +79,7 @@ export const knowledgeLaneShape = {
   mode: z.enum(["headless", "session"]).optional(),
   session_ref: z.string().nullable().optional(),
   harness: z.string().nullable().optional().describe("실행할 AI CLI(claude·codex·antigravity·grok). 비우면 자동 — 의뢰자가 로그인한 하네스 중에서 고른다(claude 우선). model 은 **이 하네스의 모델 이름**이어야 한다(다르면 그 하네스의 자동화 기본값으로 대체)."),
-  model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-6.2-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
+  model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-sol · antigravity=gemini-hydrogen-high · grok=grok). 버전을 뺀 이름은 실행할 때 그 자리에서 쓸 수 있는 가장 새 버전이 된다(gpt-sol). 버전까지 적으면 그 버전이 있는 동안 그것으로 돈다. ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
   effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
   requester: z.string().nullable().optional().describe("이 사람의 AI 계정으로 실행·과금"),
   note: z.string().nullable().optional(),

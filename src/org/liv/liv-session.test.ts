@@ -260,7 +260,9 @@ test("★★ 리브 세션 하네스 배선 — openLivSession 이 claude 기본
   //   말로 보낸다(#5332). 판을 모르거나 낮으면 종전대로 올리지 않고 2턴을 넣는다. 노드 세션은 입력칸이 빈 것을 확인하고 친다.
   assert.doesNotMatch(sweep, /h\.key === "codex"\) return \[\];/, "★ codex 리브 세션을 판과 무관하게 건너뛴다");
   const raiseFn = sweep.slice(sweep.indexOf("export async function raiseLivForDistill("));
-  assert.match(raiseFn, /const \{ cmds, set \} = livDistillCommands\(h\.key, st\?\.flags \?\? null\);/, "올릴 명령을 카탈로그 한 곳(livDistillCommands)에서 받지 않는다");
+  assert.match(raiseFn, /const \{ cmds, set \} = livDistillCommands\(h\.key, st\?\.flags \?\? null, /, "올릴 명령을 카탈로그 한 곳(livDistillCommands)에서 받지 않는다");
+  //  #6830 — 카탈로그의 이름에는 버전이 없다. 떠 있는 AI 에게는 그 세션이 도는 컴퓨터의 목록에서 고른 이름을 친다.
+  assert.match(raiseFn, /const menu = await sessionModelMenu\(h, nodeId, owner, "", sid\)[^\n]*\n[^\n]*\(m\) => exactModel\(h\.key, m, menu\)\);/, "★ 버전 없는 모델 이름을 떠 있는 리브에 친다");
   const gateAt = raiseFn.search(/const ver = await codexSessionCliVersion\(sid, nodeId\);\s*if \(codexSwitchPlan\(ver\) !== "inline"\) \{[\s\S]{0,400}?return \[\];/);
   const sendAt = raiseFn.indexOf("sendRuntimeCommands(sid,");
   assert.ok(gateAt > 0 && sendAt > gateAt, "★ codex 판 문(codexSwitchPlan)을 명령을 치기 전에 보지 않는다");

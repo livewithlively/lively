@@ -10,6 +10,7 @@
 //   따라서 플래그(pjvDrag·pjvReorder·pjvBulkBarEl)와 그 init 함수는 절대 갈라놓지 않는다.
 import { api, el, infoPop, personFace, state, sv, toast } from '../core.js';
 import { trashProjectsFlow } from '../session-actions.js';   // #3778 — 프로젝트 일괄 삭제 = 휴지통으로
+import { modelDefault } from '../lib/last-used-model.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { overlayBox } from '../learn.js';
 import { confirmDialog } from '../ui-primitives.js';
@@ -321,7 +322,7 @@ async function pjvBulkRunDefaultsModal(ctx) {
   try { const pr = await api('/api/ui/v6/projects/' + pid).then((dd) => dd && (dd.project || dd)); projectRepos = ((pr && pr.repos) || []).filter(Boolean); } catch (_) { /* 레포 조회 실패 — 레포 선택 없이 */ }
   const harnessCat: any = {
     claude: { label: 'Claude Code', prov: 'Anthropic', models: ['', 'fable', 'opus', 'sonnet', 'haiku'], efforts: [], hasAuto: true },
-    codex: { label: 'Codex', prov: 'OpenAI', models: ['', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-luna'], efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], hasAuto: true },
+    codex: { label: 'Codex', prov: 'OpenAI', models: ['', 'gpt-sol', 'gpt-terra', 'gpt-luna'], efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], hasAuto: true },
   };
   // #1758 — 목록·이름은 서버 카탈로그가 준다(v2/run-picker 가 캐시). 홈 입력창과 **같은 표**를 읽어야 두 화면의 말이 갈리지 않는다.
   const cat: RunHarness[] = await runCatalog();
@@ -386,7 +387,8 @@ async function pjvBulkRunDefaultsModal(ctx) {
   if (HKEYS.includes(d.harness)) harnessSel.value = d.harness;
   harnessSel.addEventListener('change', renderModels);
   renderModels();
-  if (((harnessCat[harnessSel.value] || { models: [] }).models || []).includes(d.model)) modelSel.value = d.model;
+  //  버전까지 적어 저장한 옛 값은 그 계열로 보인다(#6830). 실제 버전은 실행할 때 그 컴퓨터에서 고른다.
+  modelSel.value = modelDefault((harnessCat[harnessSel.value] || { models: [] }).models || [], '', '--model', undefined, { '--model': d.model });
   if (((harnessCat[harnessSel.value] || { efforts: [] }).efforts || []).includes(d.effort)) effortSel.value = d.effort;
   autoCb.checked = d.autoApprove === true;   // #782 기본 해제(저장된 값이 있을 때만 켬)
 

@@ -40,7 +40,7 @@ export function nextChoice(now: RunChoice, i: { model?: unknown; effort?: unknow
     if (typeof v !== "string" || (v.trim() && !ok(v.trim()))) { errors.push(why); return; }
     choice[k] = v.trim() || null;
   };
-  put("model", (v) => MODEL.test(v), "model 은 모델 id 다(예: claude-opus-5-5) — 빈 글이면 계정의 기본값");
+  put("model", (v) => MODEL.test(v), "model 은 모델 이름이다(예: opus · gpt-sol) — 빈 글이면 계정의 기본값");
   put("effort", (v) => EFFORTS.includes(v), `effort 는 ${EFFORTS.join(" · ")} 가운데 하나다 — 빈 글이면 계정의 기본값`);
   const usable = (id: string): boolean => { const n = o.nodes.find((x) => x.id === id); return !!n && nodeUsable(n, o.sponsor); };
   put("node", usable, "node 는 워크스페이스가 함께 쓰는 컴퓨터이거나 책임자의 컴퓨터여야 한다 — 빈 글이면 워크스페이스의 실행 자리");

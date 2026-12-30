@@ -39,8 +39,9 @@ import { carrySessionDismissals, carrySessionParticipation, closeSessionAppInsta
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
 import { harnessInstalled } from "./harness-installed.js";   // #4970 — 설치 여부(게이트웨이 전용 — 노드 번들 밖)
-import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
-import { memberModelMenus, lentCodexMenu } from "./member-model-menus.js";
+import { cleanModelMenus, effortAllowed, exactModel, modelEfforts, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 모델 목록
+import { lentCodexMenu, memberModelMenus } from "./member-model-menus.js";
+import { sessionModelMenu } from "./session-model-menu.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
 import { phaseNotifyName, type NotifySessionInfo } from "./session-notify-name.js";
 import { CONNECT_HELPER_MARK, helperIdsOf, isHelperLaunch, markHelperRows } from "../sessions/connect-helper.js";
@@ -93,7 +94,7 @@ import { placedNode } from "./session-place.js";
 import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } from "../node/self-node.js";   // #2592 — 셀프 노드 좌표는 릴레이 지시가 아니다(중앙 경로로 접는다) · #2636 — 화면이 안 준 좌표는 서버가 되찾는다 · #3745 — 박스 세션엔 세션 호스트 좌표도 같은 tmux 다
 import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-edit-path.js";   // #4632 — 세션 고치기가 노드 · 기록 · 중앙 중 어디로 가나(순수)
 import type { NodeOp } from "../node/protocol.js";
-import { normalizeTheme } from "./catalog.js"; // #1683 테마 값 정규화
+import { knowsModel, normalizeTheme } from "./catalog.js"; // #1683 테마 값 정규화
 import { pcOperation } from "./pc-login.js";
 import { centralAccountIdentity } from "./profiles.js";
 import { accountIdentity } from "../node/ai-account-identity.js";
@@ -431,29 +432,6 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
     }));
 }
 
-/**
- * #5962 떠 있는 세션이 도는 컴퓨터의 그 하네스 모델 목록 — 노드면 그 노드의 보고, 중앙이면 세션 주인 홈의 codex 캐시.
- *  목록을 읽을 줄 모르는 하네스면 null(카탈로그 그대로). fresh = 기억을 건너뛴다(카탈로그에 없는 모델을 검사할 때).
- */
-async function sessionModelMenu(harnessKey: string, nodeId: string, owner: string | null | undefined, fresh: boolean): Promise<ModelMenu | null> {
-  if (!MENU_HARNESSES.includes(harnessKey)) return null;
-  if (nodeId) {
-    const { nodeModelMenus } = await import("../node/registry.js");
-    const local = nodeModelMenus(nodeId)?.[harnessKey];
-    if (local || !owner || harnessKey !== "codex") return local ?? null;
-    const n = await getNode(nodeId);
-    if (!n || n.owner_member !== owner || !n.agent_caps?.includes("lendLogin")) return null;
-    const guest = guestOf(n.guest);
-    if (!guest || !(await (await import("../ai-accounts/guest-login.js")).lentAis(owner, guest.lent)).includes("codex")) return null;
-    return lentCodexMenu(owner).catch(() => null);
-  }
-  if (!owner) return null;
-  const { resolveMemberOsUser } = await import("./terminal-isolation.js");
-  const { userSlug } = await import("./profiles.js");
-  const osUser = await resolveMemberOsUser(userSlug({ userId: owner } as LivelyUser)).catch(() => null);
-  return (await memberModelMenus(osUser, { fresh }))?.[harnessKey] ?? null;
-}
-
 // ── ① 티켓 발급 + 생성폼 설정 + AI 계정(#1085) + 프로필/OS 프로비저닝(#442·#524) ──
 //  WS 자체(upgrade 핸들러)는 라우트가 아니라 setupPtyUpgrade(registerTerminal 말미)가 붙인다 — 여기는 그 티켓 발급만.
 /** #5962 생성폼의 중앙 모델 목록 — 내 격리 계정 홈(없으면 이 호스트 홈)의 codex 캐시. 실패는 null(화면은 카탈로그). */
@@ -461,7 +439,7 @@ async function centralModelsFor(req: express.Request): Promise<ModelMenus | null
   try {
     const { resolveMemberOsUser } = await import("./terminal-isolation.js");
     const { userSlug } = await import("./profiles.js");
-    return await memberModelMenus(await resolveMemberOsUser(userSlug(userOf(req))));
+    return cleanModelMenus(await memberModelMenus(await resolveMemberOsUser(userSlug(userOf(req)))));
   } catch { return null; }
 }
 
@@ -1375,19 +1353,20 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       || "";
     const h = HARNESSES.find((x) => x.key === key);
     if (!h) throw new HttpError(409, "이 세션이 어떤 AI 로 떴는지 알 수 없어 여기서는 못 바꿉니다 — 터미널에서 바꿔 주세요.");
-    //  #5962 — 그 세션이 도는 컴퓨터의 모델 목록(노드 = hello 보고 · 중앙 = 세션 주인 홈의 codex 캐시). 카탈로그에 없는 새 모델
-    //   (gpt-6.2-sol)도 그 컴퓨터의 codex 가 안다면 받는다. 카탈로그에 없는 값이면 기억을 건너뛰고 다시 읽는다.
+    //  #5962 — 그 세션이 도는 컴퓨터의 모델 목록. 카탈로그에 없는 새 모델도 그 컴퓨터의 도구가 안다면 받는다.
     const wantModel = want.find((w) => w.axis === "model")?.v ?? "";
-    const catalogModels = h.flags.find((f) => f.name === "--model")?.choices;
-    const menu = await sessionModelMenu(h.key, nodeId, st?.owner, !!wantModel && !catalogModels?.includes(wantModel));
+    const menu = await sessionModelMenu(h, nodeId, st?.owner, wantModel, wantModel && req.params.id);
     const cmds: string[] = [];
     for (const w of want) {
       const make = h.runtimeCmd?.[w.axis];
       if (!make) throw new HttpError(409, `${h.label} 세션은 여기서 ${w.ko}를 바꿀 수 없습니다 — 터미널에서 바꿔 주세요.`);
       const choices = (h.flags.find((f) => f.name === w.flag)?.choices ?? []).filter(Boolean);
-      const known = w.axis === "model" ? modelAllowed(choices, menu, w.v)
-        : effortAllowed(choices, menu, wantModel || String(st?.flags?.["--model"] ?? ""), w.v);
+      const known = w.axis === "model" ? knowsModel(h, w.v, menu?.models)
+        : effortAllowed(choices, menu, (wantModel && want[0]!.v) || String(st?.flags?.["--model"] ?? ""), w.v);
       if (!known) throw new HttpError(400, `${h.label} 가 아는 ${w.ko}가 아닙니다: ${w.v}`);
+      //  #6830 — 떠 있는 AI 는 버전 없는 이름을 모른다. 그 컴퓨터의 목록에서 고른 이름으로 바꿔 친다.
+      if (w.axis === "model") w.v = exactModel(h.key, w.v, menu);
+      if (!w.v) throw new HttpError(409, `${h.label}에서 지금 쓸 수 있는 모델을 확인하지 못했습니다. 터미널에서 바꿔 주세요.`);
       cmds.push(make(w.v));
     }
     //  #5332 — 두 축을 한 줄로 바꾸는 명령이 있으면(codex `/model <모델> --reasoning=<강도>`) 그 한 줄만 친다. 명령이 하나면
@@ -1710,8 +1689,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  모델 · 추론 강도는 그 AI 로 마지막에 쓴 값이다(새 세션과 같다, #6336). 못 읽거나 이 컴퓨터가 받지 않는 모델이면 그 AI 의 기본값으로 뜬다.
     const last = (await getLastUsedModels(me).catch(() => ({} as Awaited<ReturnType<typeof getLastUsedModels>>)))[to as "claude" | "codex"];
     const target = HARNESSES.find((h) => h.key === to), lastModel = last?.["--model"] ?? "";
-    const known = !lastModel || !!target?.flags.find((f) => f.name === "--model")?.choices?.includes(lastModel);
-    const flags = switchFlags(st.flags, usableModel(last, target, await sessionModelMenu(to, nodeId, st.owner, !known).catch(() => null)));
+    const flags = switchFlags(st.flags, usableModel(last, target, target ? await sessionModelMenu(target, nodeId, st.owner, lastModel).catch(() => null) : null));
     const ok = await switchSessionAi(id, me, { harness: to, flags, convId: done.convId, transcriptPath: done.file, nodeId: nodeId || null, whole: done.whole, prev: { convId, transcriptPath: reported } })
       .catch(async (e) => {
         logger.error({ err: e, id, from, to }, "AI 전환: 장부 교체 실패");
@@ -2406,7 +2384,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       creationOrigin: st.creation_origin,
         label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
         labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다
-        harness: st.harness || "claude", flags: modelPlan.flags, autoApprove: st.auto_approve,
+        harness: st.harness || "claude", flags: modelPlan.flags, savedFlags: true, autoApprove: st.auto_approve,
         projectId: projRef.projectId, projectSrc: projRef.projectSrc,
         readOnly: st.read_only, incognito: st.incognito,
         writeVis: st.write_vis ?? undefined, restrictRead: !!st.restrict_read,
@@ -2590,7 +2568,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       creationOrigin: st.creation_origin,   // #2162 — 복원은 원래 종류를 되살린다
       label: st.label || id, rootKey: st.root_key || "shared", subpath: st.subpath || "",
       labelSource: carriedSourceOf(st.label_source),   // #4418 — 새 id 로 뜨는 복원도 원래 이름의 출처를 잇는다(같은 id 는 행이 그대로)
-      harness: st.harness || "claude", flags: modelPlan.flags, autoApprove: st.auto_approve,
+      harness: st.harness || "claude", flags: modelPlan.flags, savedFlags: true, autoApprove: st.auto_approve,
       invites: st.invites, projectId: projRef.projectId,   // #2549 — 삭제된 프로젝트면 undefined(위 판정)
       projectSrc: projRef.projectSrc,
       readOnly: st.read_only, incognito: st.incognito,

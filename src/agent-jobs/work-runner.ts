@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { HEADLESS, SUMMARY_CAP, extractFailure, extractResult, readTrace } from "../node/headless.js";
+import { MODEL_LIST, listModels, newestModel } from "../node/model-line.js";
 import { tryRunMetrics, type RunMetrics } from "../node/run-metrics.js";
 import { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS, WORK_AT_ENV } from "./pane-terms.js";
 
@@ -106,6 +107,24 @@ function killMarked(mark: string): void {
       for (const g of new Set(rows.filter((l) => l.includes(mark)).map((l) => Number(l.trim().split(" ")[0])))) if (g > 1) hit(-g);
     }
   } catch { /* 목록을 읽지 못했다 — 남은 것은 컴퓨터가 거둔다 */ }
+}
+
+/** 이 컴퓨터의 Codex 설정에 적힌 모델. 다른 회사의 서버(model_provider)나 묶음 설정(profile)을 쓰면 무엇으로 도는지 여기서 알 수 없다 — 빈 글이다. */
+function configuredModel(env: NodeJS.ProcessEnv): string {
+  let text = ""; try { text = fs.readFileSync(path.join(env.CODEX_HOME || path.join(env.HOME || os.homedir(), ".codex"), "config.toml"), "utf8").split(/^\s*\[/m)[0]!; } catch { /* 설정이 없다 */ }
+  const of = (k: string): string => new RegExp(`^\\s*${k}\\s*=\\s*["']([^"'\\n]+)["']`, "m").exec(text)?.[1] ?? "";
+  return !of("profile") && /^(?:openai)?$/.test(of("model_provider")) ? of("model") : "";
+}
+
+/** 이 컴퓨터의 하네스가 지금 쓸 수 있는 모델로 맞춘 인자(node/model-line.ts). 모델을 정하지 않은 Codex 위탁도 설정에 적힌 모델이 없어졌으면 바꾼다. */
+function settleModel(harness: string, flags: string[], bin: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): { flags: string[]; model: string } {
+  const at = flags.indexOf("--model"), codex = harness === "codex", want = at >= 0 ? flags[at + 1]! : codex ? configuredModel(o.env) : "";
+  if (!want || !Object.hasOwn(MODEL_LIST, harness)) return { flags, model: "" };
+  //  로그인을 어디서 읽을지도 이 설정에 있다 — 돌릴 때와 같은 로그인으로 묻는다.
+  const set = codex ? flags.flatMap((f, i) => (f === "-c" || f === "--config" ? [f, flags[i + 1]!] : [])) : [];
+  const model = newestModel(want, listModels(cp, bin, [...set, ...MODEL_LIST[harness]!], o));
+  if (at < 0) return { flags: model && model !== want ? ["--model", model, ...flags] : flags, model: model || want };
+  return { flags: [...flags.slice(0, at), ...(model ? ["--model", model] : []), ...flags.slice(at + 2)], model };
 }
 
 /** 하네스를 한 번 돌리고 알린 뒤 이 프로세스를 끝낸다. 성공 · 취소면 0, 실패면 1 — 판의 셸이 그 수로 남을지 정한다(node/work-pane). */
@@ -211,7 +230,7 @@ export async function runWork(job: WorkJob): Promise<void> {
     if (child && !stopped && w.stallMs > 0 && Date.now() - began > w.stallMs && !sizeOf(stream)) stop("stall");
     void beat();
   }, job.tickMs), watch = setInterval(follow, 250), deadline = setTimeout(() => stop("timeout"), w.timeoutMs);
-  let dir = "", home = null as { ch: string; src: string } | null, exit = 127, why = "", mine = -1;
+  let dir = "", home = null as { ch: string; src: string } | null, exit = 127, why = "", mine = -1, model = "";
   try {
     const out = fs.openSync(stream, "w"); mine = fs.fstatSync(out).ino;
     const err = fs.openSync(file("stderr.log"), "w");
@@ -226,7 +245,8 @@ export async function runWork(job: WorkJob): Promise<void> {
       if (r.status !== 0 || !ch) throw new Error(`빌린 Codex 로그인을 준비하지 못했습니다: ${(r.stderr ?? "").trim().slice(-300) || r.error?.message || r.status}`);
       home = { ch, src: src ?? "" }; env.CODEX_HOME = ch; env.LIVELY_NO_AUTO_UPDATE = "1";
     }
-    const argv = [...at.bin, ...spec.argv(w.flags, prompt, w.prompt, [spec.bypassFlag]), ...(live ? ["--input-format", "stream-json"] : [])];
+    const use = settleModel(w.harness, w.flags, at.bin, { cwd: at.workspace, env }); model = use.model;
+    const argv = [...at.bin, ...spec.argv(use.flags, prompt, w.prompt, [spec.bypassFlag]), ...(live ? ["--input-format", "stream-json"] : [])];
     const input = live ? "pipe" : spec.stdin ? fs.openSync(prompt, "r") : "ignore";
     //  윈도우의 하네스는 파일 번호로 받지 못한다 — 거기서만 환경으로 준다.
     const fd = !!token && !WIN;
@@ -254,7 +274,7 @@ export async function runWork(job: WorkJob): Promise<void> {
   const text = tailOf(stream, STREAM_MAX), trace = readTrace({ head: text.slice(0, 256 * 1024), tail: text.slice(-64 * 1024) }, w.harness);
   const report: WorkReport = {
     exit, stop: stopped, summary: extractResult(text, w.harness).slice(0, SUMMARY_CAP), failure: extractFailure(text, w.harness), said: trace.stop, conversation: trace.conversation,
-    error: (why || tailOf(file("stderr.log"), 16 * 1024)).slice(-2048), metrics: tryRunMetrics(text, w.harness), tz: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
+    error: (why || tailOf(file("stderr.log"), 16 * 1024)).slice(-2048), metrics: tryRunMetrics(text, w.harness, model), tz: Intl.DateTimeFormat().resolvedOptions().timeZone || null,
   };
   //  다음 판이 이 폴더를 이어받았으면(스트림이 제 것이 아니다) 적지 않는다 — 그 판이 끝난 것으로 읽힌다.
   try { if (fs.statSync(stream).ino === mine) fs.writeFileSync(file("exit"), `${exit}\n`); } catch { /* 로그를 보는 쪽이 끝을 늦게 안다 */ }

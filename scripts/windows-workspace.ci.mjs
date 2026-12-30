@@ -51,9 +51,9 @@ writeFileSync(join(secondary, "package.json"), '{"type":"module"}');
 // 실제 윈도우 경로에서 TOML의 역슬래시, 따옴표와 기존 훅 승인을 검증한다.
 // 이 작업에는 npm 설치가 없으므로 런처와 마찬가지로 필요한 모듈의 타입만 지운다.
 const hooks = join(secondary, "terminal");
-mkdirSync(hooks);
-for (const name of ["catalog", "node-codex-bin", "claude-ai-connectors-off", "session-harness-home", "session-harness-home.test"]) {
-  writeFileSync(join(hooks, name + ".js"), stripTypeScriptTypes(readFileSync("src/terminal/" + name + ".ts", "utf8")));
+for (const d of ["terminal", "node"]) mkdirSync(join(secondary, d));
+for (const name of ["terminal/catalog", "node/model-line", "terminal/node-codex-bin", "terminal/claude-ai-connectors-off", "terminal/session-harness-home", "terminal/session-harness-home.test"]) {
+  writeFileSync(join(secondary, name + ".js"), stripTypeScriptTypes(readFileSync("src/" + name + ".ts", "utf8")));
 }
 const hookTest = execFileSync(process.execPath, [
   "--test", "--test-reporter=tap", "--test-name-pattern=코덱스 훅의 윈도우 경로",

@@ -76,7 +76,7 @@ t("E10 다시 띄울 때 — 적힌 것이 없거나 꼴이 틀리면 없는 것
   t("E13 DB 의 시계가 앞서도 기다린 시간이 줄지 않는다", () => { assert.deepEqual(nextRelaunch(null, { queuedAt: NOW - MIN, startedAt: NOW + 500 }, NOW, delay), { relaunch: { n: 1, next: iso(NOW + 1000), spent: 0 }, requeued_at: iso(NOW - MIN) }); });
 }
 { const AT = Date.parse("2026-12-28T12:00:00Z"), LINE = '{"type":"system"}\n', J = { harness: "claude", canceled: false, startedAt: AT, timeoutMs: 600_000, stallMs: 180_000 };
-  const box = (o: Partial<SandboxEnd> = {}): SandboxEnd => ({ ok: false, exit: null, reason: "exit ? (signal)", stream: LINE, stderr: "", endedAt: AT + 60_000, ...o });
+  const box = (o: Partial<SandboxEnd> = {}): SandboxEnd => ({ ok: false, exit: null, reason: "exit ? (signal)", stream: LINE, model: null, stderr: "", endedAt: AT + 60_000, ...o });
   const stop = (e: Partial<SandboxEnd>, j: Partial<typeof J> = {}): string | null => sandboxReport(box(e), { ...J, ...j }).stop;
   t("E14 중앙 샌드박스의 판 — 멈춘 까닭. 제때 잘 끝난 판은 취소나 상한을 늦게 봤어도 끝난 것이다. 취소가 상한보다 먼저다", () => {
     assert.equal(stop({ ok: true, exit: 0, endedAt: AT + 700_000 }, { canceled: true }), null);

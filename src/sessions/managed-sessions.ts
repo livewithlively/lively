@@ -275,7 +275,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
   const { launchSession } = await import("../terminal/session-launch.js");
   const created = await launchSession(user, {
     label: m.label || m.id, rootKey: "shared", subpath: m.workspace_subpath || ("managed/" + m.id),
-    harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, autoApprove: !!m.auto_approve,
+    harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, savedFlags: true, autoApprove: !!m.auto_approve,
     // #1059 E — 상시 세션은 desired-state DB 미러 skip: keep-alive(ensureAllManagedSessions)가 영속을 소유하므로
     //  restorable 로 이중화하면 재부팅 후 keep-alive 재생성과 사용자 수동복원이 충돌한다.
     // #2170 — 값이 boolean 이 아니라 **이 상시세션의 id** 다: createSession 이 그것을 @box_managed 로 세션에 박고,
