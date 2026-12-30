@@ -8470,7 +8470,7 @@
     },
     "org_distill_duty_requeue": {
      "scope": "memory",
-     "tool": "설명 3a62fb9554 · 입력 2c65e6d915",
+     "tool": "설명 8bde54eaad · 입력 5c8683271c",
      "rest": [
       "POST /api/ui/org/distillers/requeue"
      ]
