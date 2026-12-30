@@ -54,6 +54,17 @@ try {
   const others = (await itemsPool.query(`SELECT count(*)::int AS n FROM org_agent_job WHERE requester NOT LIKE $1 AND status IN ('queued','starting','running')`, [`${REQ}%`])).rows[0].n;
   if (others > 0) throw new Error(`이 DB 에 시험 밖의 열린 작업이 ${others}건 있다 — 빈 DB 에서 돌린다`);
 
+  {
+    const app = await add("app");
+    const remote = (await st.insertAgentJob(job("remote", {runSegment:70001, nodeId:"mini"}), ROOMY)).row.id;
+    const central = (await st.insertAgentJob(job("central", {runSegment:70002}), ROOMY)).row.id;
+    const first = await st.claimAgentJobs(WIDE, mint, {only:"nodes"});
+    const second = await st.claimAgentJobs(WIDE, mint, {only:"agents"});
+    chk("자동 설정은 연결한 컴퓨터의 작업과 중앙의 에이전트 작업만 고르고 앱 작업은 그대로 둔다",
+      first.length === 1 && first[0].row.id === remote && second.length === 1 && second[0].row.id === central && (await row(app)).status === "queued");
+    await cleanup();
+  }
+
   // ── A. 셈은 테넌트 잠금 안에서 ─────────────────────────────────────────────
   // A1 — 같은 열쇠를 쥔 트랜잭션이 있으면 자리 주기·접수가 그 트랜잭션이 끝날 때까지 기다린다(셈과 넘기기가 한 줄로 선다).
   for (const [label, call] of [
