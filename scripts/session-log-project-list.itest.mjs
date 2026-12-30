@@ -39,7 +39,7 @@ try {
   const { itemsPool } = await import("../dist/items/store.js");
   // 대상 함수들이 만지는 테이블만 격리 생성(전체 initV6Schema 는 pgvector 필요).
   await itemsPool.query(`
-    CREATE TABLE session(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL, harness TEXT, owner TEXT, title TEXT, parent_session_id TEXT,
+    CREATE TABLE session(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL, harness TEXT, owner TEXT, title TEXT, parent_session_id TEXT, run_kind TEXT,
       first_seen TIMESTAMPTZ NOT NULL DEFAULT now(), last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (node_id, session_id));
     CREATE TABLE session_log(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL,
@@ -48,12 +48,18 @@ try {
     CREATE TABLE session_log_chunk(node_id TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL,
       at_offset BIGINT NOT NULL, data BYTEA NOT NULL, raw_len BIGINT, codec TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (node_id, session_id, at_offset));
-    CREATE TABLE session_project(session_id TEXT NOT NULL, project_id INT NOT NULL,
+    CREATE TABLE session_project(session_id TEXT NOT NULL, project_id INT, binding_epoch BIGINT NOT NULL DEFAULT 0,
       valid_from TIMESTAMPTZ NOT NULL DEFAULT now(), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (session_id, valid_from));
     CREATE TABLE org_member(id TEXT PRIMARY KEY, display_name TEXT);
-    CREATE TABLE project(id INT PRIMARY KEY, name TEXT);
+    CREATE TABLE project(id INT PRIMARY KEY, name TEXT, trashed_at TIMESTAMPTZ);
+    CREATE TABLE org_session_state(id TEXT PRIMARY KEY, owner TEXT NOT NULL, invites JSONB NOT NULL DEFAULT '[]'::jsonb,
+      claude_session_id TEXT, label TEXT, label_source TEXT, project_id INT, project_src TEXT, last_seen TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
+  const { initSessionConvLog } = await import("../dist/org/schema/session-conv.js");
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
+  await initSessionConvLog(itemsPool);
+  await ensureTenantColumn();
   const { appendSessionLog, listSessionsForProject, listSubagentsForSession, listSessionsForOwner } = await import("../dist/v6/session-log-store.js");
   const { recordSessionProject } = await import("../dist/v6/project-store.js");
 
@@ -77,7 +83,7 @@ try {
   {
     const n = await upload("cu-1", "프로젝트 세션 목록 버그 고쳐줘", "alice");
     await recordSessionProject("cu-1", P1);
-    const list = await listSessionsForProject(P1);
+    const list = await listSessionsForProject(P1, "alice");
     assert.equal(list.length, 1, "P1 목록에 정확히 1건");
     const row = list[0];
     assert.equal(row.session_id, "cu-1", "그 세션");
@@ -91,7 +97,7 @@ try {
 
   // ── ② 스코프: P1 에 매핑된 세션은 P2 목록엔 안 나온다 ──
   {
-    const list2 = await listSessionsForProject(P2);
+    const list2 = await listSessionsForProject(P2, "alice");
     assert.ok(!list2.some((r) => r.session_id === "cu-1"), "cu-1 은 P2 에 없음");
     ok("② 매핑된 프로젝트에만 나온다(다른 프로젝트엔 없음)");
   }
@@ -99,7 +105,7 @@ try {
   // ── ③ 미매핑 세션은 어느 프로젝트 목록에도 안 나온다 ──
   {
     await upload("cu-orphan", "매핑 안 된 세션", "bob");    // recordSessionProject 호출 안 함
-    const l1 = await listSessionsForProject(P1), l2 = await listSessionsForProject(P2);
+    const l1 = await listSessionsForProject(P1, "bob"), l2 = await listSessionsForProject(P2, "bob");
     assert.ok(![...l1, ...l2].some((r) => r.session_id === "cu-orphan"), "고아 세션은 목록에 없음");
     ok("③ 매핑 없는 세션 → 어느 프로젝트 목록에도 안 나옴");
   }
@@ -108,7 +114,7 @@ try {
   {
     await upload("cu-mismatch", "키 불일치 재현", "alice");
     await recordSessionProject("box-slug-deadbeef", P1);   // ← 로그의 cu-mismatch 와 다른 id(옛 tmux-id 형태)
-    const list = await listSessionsForProject(P1);
+    const list = await listSessionsForProject(P1, "alice");
     assert.ok(!list.some((r) => r.session_id === "cu-mismatch"),
       "🔴 매핑 id 가 로그 id 와 다르면 JOIN 실패 → 목록에서 누락");
     ok("④ 매핑 id ≠ 로그 id(옛 tmux/uuid 불일치) → 누락(그 사고의 회귀 가드)");
@@ -121,7 +127,7 @@ try {
     const more = B('{"type":"assistant","message":{"content":"more"}}\n');
     await appendSessionLog({ nodeId: "", sessionId: "cu-multi", atOffset: d0.length, data: more, owner: "bob" });
     await recordSessionProject("cu-multi", P2);
-    const rows = (await listSessionsForProject(P2)).filter((r) => r.session_id === "cu-multi");
+    const rows = (await listSessionsForProject(P2, "bob")).filter((r) => r.session_id === "cu-multi");
     assert.equal(rows.length, 1, "여러 청크라도 세션은 1행");
     assert.equal(rows[0].bytes, d0.length + more.length, "바이트는 합계");
     ok("⑤ 다중 append → 세션 1행, 바이트 합계");
@@ -133,7 +139,7 @@ try {
     await upload("cu-newer", "새 세션", "alice"); await recordSessionProject("cu-newer", P1);
     await itemsPool.query(`UPDATE session SET last_seen='2025-01-01T00:00:00Z' WHERE session_id='cu-older'`);
     await itemsPool.query(`UPDATE session SET last_seen='2025-06-01T00:00:00Z' WHERE session_id='cu-newer'`);
-    const list = await listSessionsForProject(P1);
+    const list = await listSessionsForProject(P1, "alice");
     const idx = (s) => list.findIndex((r) => r.session_id === s);
     assert.ok(idx("cu-newer") >= 0 && idx("cu-older") >= 0, "둘 다 목록에");
     assert.ok(idx("cu-newer") < idx("cu-older"), "최근(last_seen 큰) 세션이 위로");
@@ -144,7 +150,7 @@ try {
   {
     await appendSessionLog({ nodeId: "", sessionId: "cu-empty", atOffset: 0, data: Buffer.alloc(0), owner: "bob" });
     await recordSessionProject("cu-empty", P1);   // 매핑은 됐지만 바이트 0
-    const list = await listSessionsForProject(P1);
+    const list = await listSessionsForProject(P1, "bob");
     assert.ok(!list.some((r) => r.session_id === "cu-empty"), "0바이트 세션은 목록에 안 나온다");
     ok("⑦ 내용 없는(0바이트) 세션은 매핑돼도 목록에서 제외");
   }
@@ -154,7 +160,7 @@ try {
     await upload("cu-parent", "부모 세션", "alice"); await recordSessionProject("cu-parent", P1);
     await appendSessionLog({ nodeId: "", sessionId: "cu-sub1", atOffset: 0, data: transcript("서브 작업"), owner: "alice", parentSessionId: "cu-parent" });
     await recordSessionProject("cu-sub1", P1);   // 서브에이전트도 같은 프로젝트로 매핑됨(마커 동일)
-    const list = await listSessionsForProject(P1);
+    const list = await listSessionsForProject(P1, "alice");
     assert.ok(list.some((r) => r.session_id === "cu-parent"), "부모는 프로젝트 목록에 나온다");
     assert.ok(!list.some((r) => r.session_id === "cu-sub1"), "🔑 서브에이전트(parent 있음)는 최상위 목록에서 제외");
     const subs = await listSubagentsForSession("", "cu-parent");
@@ -174,6 +180,20 @@ try {
     assert.equal(by("mine-b")?.project_name, "내 프로젝트 B", "🔑 재바인딩 시 '최근' 프로젝트명");
     assert.equal(by("mine-none")?.project_name, null, "매핑 없으면 project_name null");
     ok("⑨ 내 세션 목록 — 각 세션에 최근 프로젝트명(재바인딩=최근) · 미매핑은 null");
+  }
+
+  // 프로젝트를 볼 수 있어도 다른 사람의 세션은 그 세션에 초대받아야 보인다.
+  {
+    await itemsPool.query(`INSERT INTO org_session_state(id, owner) VALUES ('box-1','alice');
+      INSERT INTO org_session_conv(box_id, conv_uuid, owner) VALUES ('box-1','cu-1','alice')`);
+    const visible = async () => (await listSessionsForProject(P1, "bob")).map((row) => row.session_id);
+    assert.deepEqual(await visible(), [], "초대 전에는 다른 사람의 세션이 보이지 않는다");
+    await itemsPool.query(`UPDATE org_session_state SET invites='["bob"]' WHERE id='box-1'`);
+    assert.deepEqual(await visible(), ["cu-1"], "초대받은 세션의 대화만 보인다");
+    assert.deepEqual(await listSessionsForProject(P1, "charlie"), [], "다른 구성원이 초대를 받아도 제삼자에게는 보이지 않는다");
+    await itemsPool.query(`UPDATE org_session_state SET invites='[]' WHERE id='box-1'`);
+    assert.deepEqual(await visible(), [], "초대를 거두면 대화가 다시 숨겨진다");
+    ok("⑩ 프로젝트 목록에서 세션 초대와 회수를 반영한다");
   }
 
   await itemsPool.end();

@@ -33,7 +33,7 @@ export async function setup() {
 
   // listProjectActivities 가 만지는 테이블만 스텁으로. session_project 는 신규 시간구간 형태(복합키).
   await itemsPool.query(`
-    CREATE TABLE project(id SERIAL PRIMARY KEY, level TEXT DEFAULT 'project', name TEXT);
+    CREATE TABLE project(id SERIAL PRIMARY KEY, parent_id INT, level TEXT DEFAULT 'project', name TEXT);
     CREATE TABLE repo(id SERIAL PRIMARY KEY, name TEXT);
     CREATE TABLE activity(
       id SERIAL PRIMARY KEY, type TEXT NOT NULL DEFAULT 'note', title TEXT NOT NULL,
@@ -43,7 +43,7 @@ export async function setup() {
       should_review TEXT NOT NULL DEFAULT 'na', is_review TEXT NOT NULL DEFAULT 'na',
       project_id INT, created_at TIMESTAMPTZ);
     CREATE TABLE session_project(
-      session_id TEXT NOT NULL, project_id INT NOT NULL,
+      session_id TEXT NOT NULL, project_id INT, binding_epoch BIGINT NOT NULL DEFAULT 0,
       valid_from TIMESTAMPTZ NOT NULL DEFAULT now(), created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (session_id, valid_from));
     CREATE INDEX session_project_project_idx ON session_project(project_id);
@@ -51,6 +51,8 @@ export async function setup() {
     CREATE TABLE activity_knowledge(activity_id INT, name TEXT, relation TEXT, created_at TIMESTAMPTZ DEFAULT now());
     CREATE TABLE activity_touch(id SERIAL PRIMARY KEY, activity_id INT, target_kind TEXT, target_id INT);
   `);
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
+  await ensureTenantColumn();
 }
 
 export async function teardown() {
