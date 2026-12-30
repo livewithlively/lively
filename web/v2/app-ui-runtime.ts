@@ -261,12 +261,12 @@ export const APP_RUNTIME_JS = `
     e.stopPropagation();
     parent.postMessage({ jsonrpc: '2.0', method: 'ui/omniOpen', params: {} }, '*');
   }, true);
-  // #6565 아이폰 앱의 웹뷰는 <a download> 를 받아 주지 않는다 — 앱이 만든 파일을 호스트에 넘기면 셸이 iOS 공유 창으로 저장한다(ui/saveFile).
+  // 휴대폰 앱의 웹뷰는 <a download> 를 받아 주지 않는다. 앱이 만든 파일을 호스트에 넘기면 셸이 저장한다(ui/saveFile).
   //  앱이 할 일은 없다(평소대로 a.download 를 누르면 된다). 문서에 붙이지 않고 누르는 것(a.click() · dispatchEvent — 파일 저장 라이브러리들)은
   //  click 이 문서에 오지 않아 그 함수에서 받는다. 이 화면의 CSP 로는 blob 주소를 fetch 할 수 없어 만든 파일을 주소로 기억해 둔다(거두면 잊는다).
-  //  판정은 web/lib/phone-save.ts isIosApp 과 같다. 다른 브라우저에서는 아무 함수도 바꾸지 않는다.
+  //  판정은 web/lib/phone-save.ts isPhoneApp 과 같다. 다른 브라우저에서는 아무 함수도 바꾸지 않는다.
   var UA = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
-  if (!alone && /LivelyMobile[/]/.test(UA) && !/Android/.test(UA)) {
+  if (!alone && /LivelyMobile[/]/.test(UA)) {
     var made = {}, mkUrl = URL.createObjectURL, rmUrl = URL.revokeObjectURL, A = HTMLAnchorElement.prototype, aClick = A.click, aSend = A.dispatchEvent;
     URL.createObjectURL = function (o) { var u = mkUrl.call(URL, o); if (o instanceof Blob) made[u] = o; return u; };
     URL.revokeObjectURL = function (u) { delete made[u]; return rmUrl.call(URL, u); };
