@@ -29,6 +29,7 @@ import { requireMcpTool } from "../apps/principal.js";
 import { isScope, type Scope } from "../auth/scopes.js";
 import { jsonSchemaToZodShape, buildProxyAuthHeaders, proxyAuthFallback, CALLABLE_SCOPES, type SharedTool } from "./dynamic-tools.js";
 import { appOfMcpServer, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { logger } from "../log.js";
 
 const NS = EXT_PREFIX; // 프록시 툴 네임스페이스 접두 — ext__<server>__<tool>. 빌트인·http_proxy 이름과 충돌 방지.
@@ -128,6 +129,8 @@ export async function refreshProxySnapshot(name: string, actor?: string): Promis
   const server = await getMcpServer(name);
   if (!server) throw new Error(`MCP 서버 없음: ${name}`);
   if (server.mode !== "proxy") throw new Error(`'${name}' 은 proxy 모드가 아닙니다`);
+  // 도구 목록 갱신도 외부 호출이다. 사용자 자격을 읽거나 서버의 쓰기 지원을 확인하기 전에 막는다.
+  if (appOfMcpServer(server.name)) await optionalAppGate.assertConnect();
   if (server.transport !== "http" || !server.url) throw new Error("proxy 는 http(원격) + url 이 필요합니다");
   const headers: Record<string, string> = {};
   let gwSecret: string | null = null;
@@ -229,6 +232,7 @@ async function callUpstream(server: McpServerRow, toolName: string, args: Record
 
   //  (#5999 결정 4) 이 사람이 이 앱의 «내 계정으로 직접 사용» 을 꺼 두었으면 내보내지 않는다. 수집용 대리 호출은 보지 않는다
   //   (수집은 이 스위치와 무관하다 — callProxyToolForCollect).
+  if (!opts?.collect && appOfMcpServer(server.name)) await optionalAppGate.assertConnect();
   if (callerId && !opts?.collect) {
     const app = appOfMcpServer(server.name);
     if (!(await memberToolsAllowed(callerId, app))) return { content: [{ type: "text", text: toolsOffMessage(app!) }], isError: true };
@@ -351,7 +355,7 @@ export async function callProxyToolForCollect(serverName: string, toolName: stri
 export async function sharedServerTools(as: { kind: "member" | "agent"; memberId: string }, o: { only?: string; reads?: boolean } = {}): Promise<SharedTool[]> {
   if (o.only && !o.only.startsWith(NS)) return [];
   const out: SharedTool[] = [];
-  for (const srv of await listProxyServers()) {
+  for (const srv of await directProxyServers()) {
     const oauth = srv.auth_mode === "oauth" && !!srv.auth_kind;
     if (!proxyScopeAllowed(srv.scope) || srv.auth_mode === "sigv4" || (oauth && as.kind === "member")) continue;
     const tools = (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string").map((t) => ({ name: proxyToolName(srv.name, t.name), title: `${srv.name}: ${t.name}`, level: classifyToolLevel(t.name, defaultLevelOf(srv)) }))
@@ -372,7 +376,14 @@ export async function sharedServerTools(as: { kind: "member" | "agent"; memberId
 /** 이 서버의 도구 가운데 바깥에 쓰는 것의 수 — 공용 계정으로는 부르지 못한다(proxyAuthFallback). */
 export const serverWrites = (srv: McpServerRow): number =>
   (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string" && !proxyAuthFallback(classifyToolLevel(t.name, defaultLevelOf(srv)))).length;
-/** 켜 둔 외부 도구 서버의 도구 이름 전부 — 자격은 보지 않는다. */
+// 수집 전용 호출과 사내 서버는 이 스위치와 무관하다.
+async function directProxyServers() {
+  const servers = await listProxyServers();
+  if (!servers.some(s => appOfMcpServer(s.name)) || await optionalAppGate.connectOn()) return servers;
+  return servers.filter(s => !appOfMcpServer(s.name));
+}
+
+/** 배정 시 이름 충돌을 막고 기존 제외 설정을 고칠 수 있도록, 등록 이름은 가져오기를 꺼도 유지한다. */
 export async function proxiedToolNames(): Promise<string[]> {
   return (await listProxyServers()).flatMap((srv) => (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string").map((t) => proxyToolName(srv.name, t.name)));
 }
@@ -381,7 +392,7 @@ const defaultLevelOf = (srv: McpServerRow): "L0" | "L1" | "L2" => (srv.level ===
 // buildServer 후 호출 — pinned 스냅샷의 툴을 네임스페이스 붙여 /mcp 에 등록. fail-open(실패해도 게이트웨이 동작).
 export async function registerProxiedMcpTools(server: McpServer): Promise<void> {
   let servers: McpServerRow[];
-  try { servers = await listProxyServers(); }
+  try { servers = await directProxyServers(); }
   catch (err) { logger.warn({ err }, "프록시 MCP 로드 실패 — 프록시 없이 진행"); return; }
   for (const srv of servers) {
     // scope fail-closed(#746 P2, B19 동형) — 미지정/무효/admin·runtime scope 는 등록 제외(기본 'items' 로 전체 표면 노출 금지).

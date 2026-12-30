@@ -14,12 +14,32 @@ test("기본 앱은 현재 화면을 맡은 실제 등록과 연결한다", () =
   ]) assert.equal(registeredProduct(product(screen), screen, rows)?.id, record);
 });
 
+test("수집·증류의 앱 상태는 자료 앱의 켬·끔과 무관하게 증류 앱을 따른다", () => {
+  const brain = product("context");
+  for (const enabled of [true, false]) {
+    const sources = row("sources", "builtin", !enabled), distill = row("distill", "builtin", enabled);
+    assert.equal(registeredProduct(brain, "context", [sources, distill]), distill);
+    assert.equal(registeredProduct(brain, "sources", [sources, distill]), sources);
+    assert.equal(registeredProduct(brain, "knowledge", [sources, distill]), sources);
+    assert.equal(registeredProduct(brain, "context", [sources, row("distill", "inline")]), null);
+  }
+});
+
 test("명시한 화면의 꺼짐이나 설치 실패를 다른 화면의 활성 상태로 가리지 않는다", () => {
   const rows = [row("taxonomy", "builtin", false), row("sources"), row("distill", "builtin", true, "failed")];
   assert.equal(registeredProduct(product("taxonomy"), "taxonomy", rows)?.enabled, false);
+  assert.equal(registeredProduct(product("context"), "context", rows)?.status, "failed");
   assert.equal(registeredProduct(product("knowledge"), "knowledge", rows)?.id, "sources");
   const primary = row("company-brain", "builtin", true, "failed");
   assert.equal(registeredProduct(product("knowledge"), "knowledge", [...rows, primary])?.status, "failed");
+});
+
+test("해당 화면이 설치되지 않았을 때 다른 앱의 허용 상태를 쓰지 않는다", () => {
+  const brain = product("context");
+  for (const screen of ["sources", "knowledge", "taxonomy"]) {
+    assert.equal(registeredProduct(brain, screen, [row("distill")]), null);
+  }
+  assert.equal(registeredProduct(brain, "context", [row("sources")]), null);
 });
 
 test("같은 이름의 고객 앱으로 대체하지 않고 등록한 수정판을 읽는다", () => {

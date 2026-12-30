@@ -42,6 +42,7 @@ import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { getOrgProfile } from "../org/store.js";
 import { directUseOf, type DirectUse } from "./connect-mcp-tools.js";
 import { collectorStallNote, listCollectors, type CollectorView } from "../org/store/collectors.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 
 interface Probe {
   app_ready: boolean; me_connected: boolean; collecting: boolean; note?: string | null;
@@ -479,6 +480,7 @@ const orgConnectStatus: Capability = {
     const prefs = await connectRoutePrefs().catch(() => ({} as Record<string, MemberTokenRoute>));
     //  (#5999 결정 4) 이 사람이 꺼 둔 «내 계정으로 직접 사용» — 못 읽으면 꺼 둔 것이 없는 것으로.
     const toolsOff = await memberToolsOffApps(user.userId).catch(() => new Set<string>());
+    const connectOn = await optionalAppGate.connectOn();
     //  (#5999 · 2026-12-14) 이 사람이 꺼 둔 «AI 계정으로 모으기» — **못 읽으면 꺼진 쪽**(unknown)이다. 위 tools_off 와 반대 방향인 까닭:
     //   집행(담당 판정 · 수집 실행)이 못 읽으면 그 사람 계정으로 모으지 않는다 — 화면이 «연결됨» 이라 말하면 모이지 않는데 모이는 것처럼 보인다.
     const aiOff = await memberAiOffByApp(user.userId).catch(() => null);
@@ -487,9 +489,9 @@ const orgConnectStatus: Capability = {
     const apps = await Promise.all(CONNECT_APPS.map(async (a): Promise<ConnectAppStatus> => {
       const canRegister = !!(a.routes.app || a.routes.token) && (a.registerBy === "admin" ? admin : canCollect);
       const common = {
-        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: !toolsOff.has(a.app),
+        app: a.app, label: a.label, skill: `liv-connect-${a.app}`, can_register: canRegister, tools_on: (!TOGGLE_APPS.has(a.app) || connectOn) && !toolsOff.has(a.app),
         connect_url: base ? `${base.replace(/\/+$/, "")}/ui/#/connect/${a.app}` : null,
-        ...(a.useServer ? { direct_use: await directUseOf(a.useServer, user.userId!).catch(() => null) } : {}),
+        ...(a.useServer ? { direct_use: connectOn ? await directUseOf(a.useServer, user.userId!).catch(() => null) : null } : {}),
       };
       try {
         const p = await a.probe(user);
@@ -581,6 +583,7 @@ const meConnectToolsSet: Capability = {
     const app = String(input.app ?? "").trim().toLowerCase();
     if (!TOGGLE_APPS.has(app)) throw new HttpError(404, `이 앱에서는 AI가 내 계정으로 직접 쓰는 기능을 켜거나 끌 수 없습니다: ${app}`);
     if (typeof input.enabled !== "boolean") throw new HttpError(400, "enabled 는 true 또는 false 여야 합니다");
+    if (input.enabled) await optionalAppGate.assertConnect();
     const changed = await setMemberTools(user.userId, app, input.enabled);
     return { ok: true, app, tools_on: input.enabled, changed };
   },

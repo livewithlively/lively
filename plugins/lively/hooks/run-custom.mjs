@@ -1162,6 +1162,27 @@ async function main() {
     GW = GW_PICKED = creds.gw;
     TOKEN = creds.token;
   }
+  // 압축이 취소되거나 동시에 담당·프로젝트·안내가 해제되면 이전 지시를 무효화해야 한다.
+  // 지난 적용 상태는 두고 다음 사용자 입력이 성공할 때까지 재조회 표시만 남긴다.
+  if (!NESTED && !UNATTENDED && process.env.LIVELY_RUN_NESTED !== "1" && process.env.LIVELY_SESSION_KIND !== "nested" &&
+      !input?.agent_id && !input?.agentId &&
+      (EVENT === "PreCompact" || EVENT === "PostCompact" || (EVENT === "SessionStart" && input?.source === "compact"))) {
+    const id = executionSessionId(input);
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
+      const base = GW.trim().replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
+      const tenant = String(process.env.LVLY_TENANT_SLUG || "").trim();
+      const key = crypto.createHash("sha256").update(JSON.stringify([base, tenant, id])).digest("hex");
+      const statePath = join(tmpdir(), "lively-hooks", `${key}.projagents`);
+      try {
+        if (statSync(statePath).isFile()) {
+          writeFileSync(statePath + ".refresh", "", { flag: "wx", mode: 0o600 });
+          // 자동 귀속 훅이 새 본문을 한 번만 청하도록 과거의 요청 표시만 지운다.
+          // 같은 압축의 다음 이벤트는 wx에서 멈춰 이미 청한 표시를 보존한다.
+          rmSync(join(tmpdir(), "lively-hooks", `${key}.projasked`), { force: true });
+        }
+      } catch { /* 처음이거나 이미 표시한 경우도 압축을 막지 않는다. */ }
+    }
+  }
   if (mode.from === "mark") {
     process.env.LIVELY_MODE = "readonly";
     process.env.LIVELY_READONLY = "1";

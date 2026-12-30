@@ -1,5 +1,5 @@
 // 에이전트가 자기 업무를 직접 관리한다. 정기 실행의 토큰으로 실제 요청 경계를 지난다.
-import { policyWorld } from "./test-world.mjs";
+import { D, policyWorld } from "./test-world.mjs";
 
 await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, sql, token, record, attempt }) => {
   const key = "writer", audience = { scope: "group", placeKey: "lively:work:writer", memberId: null, hasExternal: false };
@@ -86,6 +86,35 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const reset = await set({execution:null},{revision:gotOptions});
   chk("명시적 초기화는 상속을 복원하고 열려 있는 이전 실행의 범위를 넓히지 않는다",reset.json?.status==="applied" &&
     !(await list()).duties[1].execution && !(await inW(W1,()=>P.resolvePolicy(input))).ok);
+  {
+    const { writeAgentJobPolicyRow }=await import(D+"/agent-jobs/store.js");
+    const { invalidateAgentJobPolicyCache }=await import(D+"/org/policies/agent-job-policy.js");
+    await inW(W1,async()=>{
+      await writeAgentJobPolicyRow({max_timeout_min:30,default_timeout_min:12});
+      invalidateAgentJobPolicyCache();
+    });
+    const revision=(await list()).revision;
+    const bad={execution:{model:"gpt-5.4",readOnly:true}};
+    const invalid=await act("agent_duty_preview",{agent:key,duty:"news",revision,patch:bad});
+    const rejected=await set(bad,{revision});
+    chk("읽기 전용에서 실행할 수 없는 모델은 업무 미리보기와 저장에서 같은 사유로 거절한다",
+      [invalid,rejected].every(r=>!r.ok && /읽기 전용/.test(r.text)) && (await list()).revision===revision);
+    const patch={timeout_min:60};
+    const view=await act("agent_duty_preview",{agent:key,duty:"news",revision,patch});
+    const saved=await set(patch,{revision});
+    const runId="r11889";
+    const applied=await inW(W1,()=>P.resolvePolicy({...input,runId}));
+    const [entry]=await sql(W1,"SELECT settings FROM agent_run_policy WHERE run_id=$1",[runId]);
+    const settings=entry?.settings;
+    chk("60분을 신청해도 웍스 상한이 30분이면 업무 원본은 60분이고 미리보기와 실행은 30분으로 일치한다",
+      saved.json?.status==="applied" && (await query()).find(d=>d.key==="news")?.timeout_min===60 &&
+      view.json?.requested_timeout?.timeoutSec===3600 && view.json.requested_timeout.source==="duty" &&
+      view.json.effective.values.timeoutSec===1800 && view.json.effective.sources.timeoutSec==="workspace" &&
+      applied.policy?.setup?.timeoutMin===30 && settings?.timeoutSec===1800 && settings.sources.timeoutSec==="workspace" &&
+      settings.requestedTimeout?.timeoutSec===3600 && settings.requestedTimeout.source==="duty" &&
+      !!view.json.settings_revision && view.json.settings_revision===settings.settingsRevision,
+      [view.json?.effective,settings,applied.message]);
+  }
   await define(W1, { key, routines: (await query()).map(r => r.key === "news" ? { ...r, enabled: false } : r) });
   const stopped = await set({ enabled: true }, { revision: (await list()).revision });
   chk("사람이 멈춘 업무의 재가동은 승인을 기다린다", stopped.ok && stopped.json?.status !== "applied" && (await query())[1].enabled === false, stopped.text?.slice(0,140));
@@ -104,4 +133,37 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const copy=await set({title:"중복한 일",task_md:"  "+edited.task_md+"  ",enabled:true,cron:""},{duty:"again",revision:(await list()).revision});
   chk("사람이 멈춘 업무의 복제는 다른 이름을 써도 즉시 적용되지 않는다",copy.json?.decision==="review" &&
     !(await query()).some(x=>x.key==="again"));
+  {
+    const routine={...first,cron:""};
+    const legacy="legacy-model";
+    const invalidProfiles=[
+      {model:"GPT-5.4",routines:[]},
+      {model:"gpt-5.4",routines:[{...routine,execution:{readOnly:true}}]},
+      {routines:[{...routine,execution:{model:"gpt-5[1m]"}}]},
+    ];
+    for (const [i,fields] of invalidProfiles.entries()) {
+      const id="invalid-model-"+i;
+      const rejected=await attempt(()=>define(W1,{...profile,key:id,...fields}));
+      chk("새 에이전트 등록에서 모델과 업무의 실행 조건을 확인한다 "+i,
+        rejected.code==="invalid" && /모델 이름|읽기 전용/.test(rejected.msg) &&
+        !(await sql(W1,"SELECT 1 FROM agent WHERE key=$1",[id])).length,rejected);
+    }
+    await define(W1,{...profile,key:legacy,routines:[routine]});
+    const legacyRequest={...run.input,agentKey:legacy,dutyId:routine.key,
+      requester:{...requester,actor:{...requester.actor,externalId:"agent:"+legacy}},
+      audience:{...audience,placeKey:"lively:work:"+legacy}};
+    for (const [i,execution] of [{model:"GPT-5.4"},{model:"gpt-5.4",readOnly:true}].entries()) {
+      await sql(W1,"UPDATE agent SET routines=$2::jsonb WHERE key=$1",[legacy,JSON.stringify([{...routine,execution}])]);
+      const brief=await inW(W1,()=>P.workBrief({agentKey:legacy,routine:routine.key,trigger:"manual",wokenBy:"sp"}));
+      const denied=await inW(W1,()=>P.resolvePolicy({...legacyRequest,runId:"old-model-"+i}));
+      chk("구판의 모델 문제를 업무 접수와 실행 직전에 같은 사유로 알린다 "+i,
+        brief.code==="policy_denied" && denied.code===brief.code && denied.message===brief.message &&
+        /모델 이름|읽기 전용/.test(brief.message),[brief.code,brief.message,denied.code,denied.message]);
+    }
+    await define(W1,{key:legacy,stage:"paused"});
+    const broken=await attempt(()=>define(W1,{key:legacy,stage:"working"}));
+    const repaired=await define(W1,{key:legacy,stage:"working",routines:[{...routine,execution:{readOnly:true}}]});
+    chk("기존 조합을 끌 수 있고, 다시 켜려면 충돌을 해소해야 한다",
+      broken.code==="invalid" && /읽기 전용/.test(broken.msg) && repaired.status==="applied",[broken,repaired.status]);
+  }
 });

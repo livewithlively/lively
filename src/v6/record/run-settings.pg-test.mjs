@@ -28,6 +28,29 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   chk("설정과 이력은 웍스마다 분리한다", ws2.status===200 && after.json?.common === ws2.json?.common && after.json?.common !== patch.common
     && (await sql(W1,"SELECT count(*)::int n FROM agent_run_settings WHERE subject='guide'"))[0]?.n === 1
     && (await sql(W2,"SELECT count(*)::int n FROM agent_run_settings WHERE subject='guide'"))[0]?.n === 0);
+  // 프로젝트 자동 배정을 꺼 두거나 첫 입력이 명령이면 session_entry만 먼저 생긴다.
+  const sid = "box-guide-unbound";
+  const projectContext = (tok, query = "", ws = W1) =>
+    rest(tok, "GET", `/api/ui/execution-sessions/${sid}/project-context?knownRevision=0${query}`, undefined, ws, sid);
+  const missing = await projectContext(human);
+  await sql(W1, "INSERT INTO session_entry(session_id,owner,source,purpose) VALUES($1,'u1','web','conversation')", [sid]);
+  const free = await projectContext(human);
+  const version = free.json?.run_guide?.revision;
+  const sameGuide = await projectContext(human, `&knownGuideRevision=${version}`);
+  chk("프로젝트 없는 본인 대화에는 공통 안내와 대화 문구를 한 번만 보내고 소속은 만들지 않는다",
+    free.status === 200 && free.json?.found === false && free.json?.changed === false &&
+    version === current.json.revision && free.json.run_guide.body.split(patch.common).length === 2 &&
+    free.json.run_guide.body.includes(patch.purposes.conversation) && !free.json.run_guide.body.includes(patch.purposes.slack) &&
+    sameGuide.status === 200 && !sameGuide.json?.run_guide &&
+    !(await sql(W1, "SELECT id FROM execution_session WHERE id=$1", [sid])).length, [free.status,sameGuide.status]);
+  const blocked = [missing, await projectContext(human,"&content=0"), await projectContext(boss), await projectContext(other,"",W2)];
+  for (const [source, purpose] of [["delegate", "delegate"], ["app_call", "app"], ["onboarding", "conversation"]]) {
+    await sql(W1, "UPDATE session_entry SET source=$2,purpose=$3 WHERE session_id=$1", [sid,source,purpose]);
+    blocked.push(await projectContext(human));
+  }
+  chk("다른 사람·다른 웍스·없는 대화·본문 생략·독립 실행에는 이 안내를 주지 않는다",
+    blocked.every(r => r.status === 200 && !r.json?.run_guide && !r.json?.agent_context), blocked.map(r => r.status));
+  await sql(W1, "UPDATE session_entry SET source='web',purpose='conversation' WHERE session_id=$1", [sid]);
   const w = await open({ conv:"guide-test" });
   const rendered = w.r.policy?.instructions ?? "";
   chk("실제 슬랙 실행에는 그 판의 공통 안내와 슬랙 문구가 한 번씩만 실린다", w.r.ok &&
@@ -39,6 +62,9 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   const simultaneous = await Promise.all(["짧게", "직접"].map(common => api(boss,{ revision: current.json?.revision, common })));
   chk("동시 저장 두 건 중 한 건만 적용한다", simultaneous.map(x=>x.status).sort().join(",") === "200,409", simultaneous.map(x=>x.status));
   const final = (await rest(boss,"GET",route)).json;
+  const refreshed = await projectContext(human, `&knownGuideRevision=${version}`);
+  chk("미지정인 채 웍스 안내가 바뀌어도 다음 지시에서 새 판을 받는다",
+    refreshed.json?.run_guide?.revision === final.revision && refreshed.json?.run_guide?.body.includes(final.common));
   const change = { revision:final.revision, common:"테스트용 개인 문구 812" };
   const key = "guide-save-11";
   const viaMcp=await mcp(boss,"tools/call",{name:"run_settings_set",arguments:change,_meta:{"lively/idempotencyKey":key}});

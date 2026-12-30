@@ -24,12 +24,13 @@ const publish: Capability = {
   expose:{mcp:true,rest:[{method:"POST",paths:["/api/ui/app-signal"],parse:req=>parse(signalSchema.shape,req.body)}]},
   handler:async (raw,user) => {
     const appId=caller(user);
-    const { enqueueSignal,deliverSignals } = await import("../agent-runtime/event-queue.js");
+    const { enqueueSignal,scheduleNext } = await import("../agent-runtime/event-queue.js");
     try {
-      const { ids,replayed,delay }=await enqueueSignal(appId,user.userId,parse(signalSchema.shape,raw));
-      if (delay !== null) {
+      const { ids,replayed }=await enqueueSignal(appId,user.userId,parse(signalSchema.shape,raw));
+      if (ids.length) {
         const { later,agentRuntime } = await import("../agent-runtime/live.js");
-        await later(async () => deliverSignals((await agentRuntime()).startWork),delay*1000);
+        // 접수 거래와 잠금에서 지난 시간을 다시 기다리지 않는다. 재전송도 기존 예약만 확인한다.
+        await scheduleNext(async req => (await agentRuntime()).startWork(req),later);
       }
       return { ids,replayed };
     } catch(e) {

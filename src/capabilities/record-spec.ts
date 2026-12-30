@@ -54,7 +54,7 @@ const triggerEdit = {
   agent: dutyEdit.agent,
   trigger: str("이 호출 규칙의 고정 이름"),
   revision: int("agent_triggers에서 받은 최신 판. 처음 만들 때는 0"),
-  patch: triggerPatch.optional().describe("kind(event 또는 request), app, name, duty를 지정합니다. 조건은 match에 값으로 적습니다. 지연은 delay_seconds, 재시도는 retries, 일일 상한은 daily_limit입니다."),
+  patch: triggerPatch.optional().describe("kind(event 또는 request), app, name, duty를 지정합니다. 조건은 match에 값으로 적습니다. delay_seconds만큼 지연한 뒤 queue_timeout_sec 동안 시작을 기다립니다(1~86400초, 기본 86400초). retries는 재시도 횟수, retry_seconds는 첫 재시도 간격입니다(1~300초, 기본 10초). 간격은 매번 두 배로 늘리고 300초를 넘지 않습니다. 일일 상한은 daily_limit입니다."),
   undo: int("되돌릴 변경 번호"), remove: bool("호출 규칙을 보관합니다."),
   reason: str("바꾸는 이유"), apply: dutyEdit.apply,
 };

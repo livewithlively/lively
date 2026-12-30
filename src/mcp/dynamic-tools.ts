@@ -20,11 +20,17 @@ import { resolveUser, requireNeed, type LivelyUser } from "../context.js";
 import { externalWrite, type ProxyCall } from "../agent-runtime/external-effect.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireMcpTool } from "../apps/principal.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
 import { runView, VIEW_FETCH_MAX_BYTES, VIEW_TIMEOUT_MS } from "../org/delivery/http-tool-view.js";
+
+/** 직접 호출·권한 요청에 쓸 도구. 관리용 등록 목록은 앱 중지와 관계없이 유지한다. */
+export async function directProxyTools(): Promise<OrgTool[]> {
+  return optionalAppGate.visibleTools(await listEnabledProxyTools());
+}
 
 // http_proxy·MCP 프록시 호출 scope 로 허용되는 집합(B19) — fleet 제어(admin/runtime)·무권한(null) 불가.
 //  프록시 툴이 admin 표면을 자가호출하지 못하게 하는 2차 게이트(#746 T1 도 재사용).
@@ -188,6 +194,8 @@ export function envelopeFailed(body: string): boolean {
 //  #1881: 대화 시스템(슬랙) 도구면 채널별 개인 정책(#1226)을 A 어댑터와 **같은 함수**로 집행한다 — 사전 게이트·사후 필터.
 export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unknown>, callerId?: string | null, call?: ProxyCall): Promise<ProxyResult> {
   if (!tool.url) throw new Error("툴 url 미설정");
+  // 오래 열린 MCP 연결과 앱이 직접 호출하는 경우도 자격을 읽기 전에 다시 확인한다.
+  await optionalAppGate.assertEnabled(tool.name);
   const cfg = await getRuntimeConfig();
 
   // ── 채널별 개인 열람/발송 정책 ① 인자 게이트 — 설정 조회 실패도, 정책 거부도 호출을 내보내지 않는다(fail-closed).
@@ -294,7 +302,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
  *  등급이 조회(L0)로 적힌 것만이다(비어 있으면 쓰는 도구로 본다). 회사 공용 자격은 «연결됨» 으로 치지 않는다 — 그 사람은 자기 계정을 빌려준다고 알고 허락한다.
  */
 export async function personalToolFor(name: string, memberId: string): Promise<{ title: string } | "absent" | "not_connected"> {
-  const tool = (await listEnabledProxyTools()).find((t) => t.name === name && t.level === "L0");
+  const tool = (await directProxyTools()).find((t) => t.name === name && t.level === "L0");
   if (!tool?.url || !tool.auth_kind) return "absent";
   if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
   const secret = await resolveToolSecret(memberId, { ...tool, auth_kind: tool.auth_kind }, false);
@@ -310,7 +318,7 @@ export interface SharedTool { name: string; title: string; scope: string; need: 
  */
 export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, o: { only?: string; reads?: boolean } = {}): Promise<SharedTool[]> {
   const usable = new Map<string, boolean>(), out: SharedTool[] = [];
-  for (const t of await listEnabledProxyTools()) {
+  for (const t of await directProxyTools()) {
     if ((o.only && t.name !== o.only) || !t.url || (o.reads && t.level !== "L0") || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
     const allowFallback = proxyAuthFallback(t.level), slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""} ${allowFallback} ${t.auth_kind === "gitlab_pat" && gitlabCom(t.url)}`;
     if (!usable.has(slot)) {
@@ -326,7 +334,7 @@ export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: s
 // 요청별 buildServer 후 호출 — enabled http_proxy 툴을 server 에 등록. fail-open: 실패해도 게이트웨이는 동작.
 export async function registerDynamicTools(server: McpServer): Promise<void> {
   let tools: OrgTool[];
-  try { tools = await listEnabledProxyTools(); }
+  try { tools = await directProxyTools(); }
   catch (err) { logger.warn({ err }, "동적 툴 로드 실패 — 동적 툴 없이 진행"); return; }
   for (const tool of tools) {
     if (!tool.url) continue;

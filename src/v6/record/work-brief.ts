@@ -4,7 +4,9 @@
 import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import type { Audience, PolicyInput, Requester, RunSetup, ScheduleClaim, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
-import { applyWorkSettings, type TriggerOptions } from "../../agent-runtime/work-settings.js";
+import { workModelIssue } from "../../agent-runtime/work-settings.js";
+import type { TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
 import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
 import { askerOf } from "./member-tools.js";
 import { inId } from "../../agent-runtime/plan.js";
@@ -40,12 +42,12 @@ async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string
 }
 
 /** 접수와 구간 시작에서 실제로 쓸 모델·컴퓨터를 같은 설정으로 계산한다. */
-export function workSettings(agent: Row, duty: Routine | null | undefined, condition: TriggerOptions | undefined,
+export async function workSettings(agent: Row, duty: Routine | null | undefined, condition: TriggerSpec | undefined,
   requester: Requester, audience: Audience, identity: "agent" | "member", holdsPrivate: boolean) {
   const agentKey = String(agent.key);
   const inherited = setupOf({ agentKey, requester, audience, byMember: typeof askerOf(requester, agentKey) === "object",
     identity, holdsPrivate, choice: runChoiceOf(agent.run_setup) });
-  return applyWorkSettings(inherited, duty?.key ?? null, duty?.execution, duty?.timeout_min, condition);
+  return limitedWorkSettings(routineSettings(inherited, duty, condition));
 }
 
 /** 정기 실행에서 비용을 부담할 수 있는 사람은 부탁자와 일정을 만든 사람이다.
@@ -90,9 +92,13 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
   if (r?.enabled === false && i.trigger !== "manual") return { ok: false, code: "policy_denied", message: "사용을 중지한 업무입니다." };
   const byWords = !r && i.trigger === "manual" && i.asked === true, task = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[i.trigger];
   const condition = i.signalId
-    ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.signalId,i.agentKey,i.routine) : undefined;
+    ? await (await import("../../agent-runtime/event-queue.js")).signalRule(i.signalId,i.agentKey,i.routine) : undefined;
   // 신원과 개인 정보가 바꾸는 작업 폴더는 구간 시작 때 정한다.
-  const setup = i.request ? workSettings(a, r, condition, i.request.requester, i.request.audience, "agent", false).setup : undefined;
+  const work = i.request ? await workSettings(a, r, condition, i.request.requester, i.request.audience, "agent", false)
+    : proposedWorkSettings(a,r,condition);
+  const issue = workModelIssue(work);
+  if (issue) return { ok:false, code:"policy_denied", message:issue };
+  const setup = i.request ? work.setup : undefined;
   const target = setup ? { model: setup.model, node: setup.node, builtin: setup.builtin } : undefined;
   let dutyRevision: string | undefined;
   if (i.trigger === "schedule" && i.request && setup) {
@@ -100,7 +106,7 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
     if (!revision) return { ok: false, code: "not_allowed", message: "예약한 업무나 요청자가 바뀌어 실행하지 않았습니다." };
     dutyRevision = revision;
   }
-  const fb = feedbackSection(r?.execution?.feedback === false || condition?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
+  const fb = feedbackSection(r?.execution?.feedback === false || condition?.execution?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
   return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),
     brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
 }

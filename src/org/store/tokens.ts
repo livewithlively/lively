@@ -97,7 +97,10 @@ export async function mintToken(input: {
   if (session && (source !== "terminal-sessions" || actor !== "createSession" || input.userId !== input.memberId
     || input.appId || runRef || input.toolCeiling != null || input.followSafeScopes || !session.sessionId
     || !["hook", "mcp"].includes(session.purpose))) throw new Error("세션 자격은 세션을 열 때만 발급할 수 있습니다.");
-  if (runRef && (input.toolCeiling == null || input.appId || !input.memberId || !(Number(input.expiresInSec) > 0))) throw new Error("실행 토큰은 구성원 · 도구 상한 · 만료와 함께만 굽는다(앱 토큰은 아니다)");
+  // 실행 토큰의 유효성은 실제로 저장할 초 단위 값으로 확인한다.
+  const ttl = input.expiresInSec != null && Number.isFinite(input.expiresInSec) && input.expiresInSec > 0
+    ? Math.floor(input.expiresInSec) : null;
+  if (runRef && (input.toolCeiling == null || input.appId || !input.memberId || ttl === null || ttl < 1)) throw new Error("실행 토큰은 구성원 · 도구 상한 · 만료와 함께만 굽는다(앱 토큰은 아니다)");
   if (input.toolCeiling != null && !input.appId && !runRef) {
     const kind = input.memberId ? ((await exec.query(`SELECT kind FROM org_member WHERE id=$1`, [input.memberId])).rows[0] as { kind?: string } | undefined)?.kind : undefined;
     if (kind !== "agent") throw new Error("도구 상한은 앱 토큰(appId) · 에이전트 구성원의 작업 토큰에만 건다");
@@ -111,8 +114,6 @@ export async function mintToken(input: {
   }
   const token = "lvk_" + crypto.randomBytes(24).toString("base64url");
   const tokenHash = sha256(token);
-  const ttl = input.expiresInSec != null && Number.isFinite(input.expiresInSec) && input.expiresInSec > 0
-    ? Math.floor(input.expiresInSec) : null;
   // 만료는 DB now() 기준으로 계산한다 — 검증(verifyDbToken)도 DB now() 라 시계가 하나로 유지된다.
   const ceiling = input.toolCeiling != null ? JSON.stringify([...input.toolCeiling]) : null;
   //  follow_safe_scopes 칸도 tool_ceiling 처럼 **켤 때만** 적는다(롤 창에 다른 토큰의 발급이 «없는 칸» 으로 깨지지 않게).

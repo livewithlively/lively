@@ -12,6 +12,7 @@
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
 import { itemsPool } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { hiddenProjects } from "../v6/visibility.js";
 import { getSessionState, updateSessionStateMeta } from "../sessions/session-state.js";
 import { agentNamingOpen } from "../sessions/session-label-source.js";   // #5552 — 이름짓기 안내 훅에 주는 답
@@ -197,12 +198,27 @@ export interface SessionProjectContext {
   run_guide?: { revision: string; body: string };
 }
 
+/** 처음부터 미지정인 대화는 execution_session 없이 시작한다. 세션 시작 당시 확인한 본인의
+ * 일반 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
+async function ownsUnboundConversation(id: string, owner: string): Promise<boolean> {
+  const r = await itemsPool.query(`SELECT 1 FROM session_entry e
+    WHERE e.tenant_id=${TENANT_DEFAULT_EXPR} AND e.session_id=$1 AND e.owner=$2
+      AND e.source IN ('web','cli','local','project') AND e.purpose='conversation'
+      AND e.app_id IS NULL AND e.continued_by IS NULL
+      AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=e.tenant_id AND x.id=e.session_id)
+      AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=e.tenant_id AND t.session_id=e.session_id)
+      AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=e.tenant_id AND s.id=e.session_id
+        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS NOT NULL))`, [id, owner]);
+  return r.rows.length === 1;
+}
+
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).
  *  ★ folder/sync 는 **changed 여부와 무관하게 매번** 싣는다 — 동기화 훅은 AGENTS.md 가 안 바뀐 턴에도
  *   "어디에 무슨 모드로" 를 알아야 한다. 작은 필드라 매 턴 실어도 비용이 없고, changed 뒤로 미루면
  *   두 번째 턴부터 훅이 답을 못 받아 동기화가 첫 턴에만 도는 조용한 고장이 된다. */
 export async function sessionProjectContext(
   u: LivelyUser, id: string, knownRevisionRaw?: unknown, nodeIdRaw?: unknown, includeContent = true,
+  knownGuideRevision?: string,
 ): Promise<SessionProjectContext> {
   if (!SID_RE.test(id)) throw new HttpError(400, "세션 id 형식 오류");
   const me = idOf(u);
@@ -210,20 +226,26 @@ export async function sessionProjectContext(
   const known = knownRevisionRaw == null || knownRevisionRaw === "" ? -1 : Number(knownRevisionRaw);
   if (!Number.isSafeInteger(known) || known < -1) throw new HttpError(400, "knownRevision 형식 오류");
   const current = (await executionSessionProject(id, me)) ?? (await adoptLegacyBinding(id, me));
-  if (!current) return { found: false, changed: known !== 0, session_id: id, project_id: null, revision: 0, applied_revision: 0, binding_epoch: 0 };
-  const base: SessionProjectContext = {
+  const base: SessionProjectContext = current ? {
     found: true, changed: known !== current.desired_revision, session_id: id, project_id: current.project_id,
     revision: current.desired_revision, applied_revision: current.applied_revision, binding_epoch: current.binding_epoch,
+  } : {
+    found: false, changed: known !== 0, session_id: id, project_id: null, revision: 0, applied_revision: 0, binding_epoch: 0,
   };
   let handled = !!u.run;
-  if (base.changed && includeContent && !handled && !u.appId && u.toolCeiling == null) {
+  if ((base.changed || !current) && includeContent && !handled && !u.appId && !u.appServer && u.toolCeiling == null) {
+    if (!current && (!u.userId || (u.sessionCredential && u.sessionCredential.sessionId !== id) ||
+      !await ownsUnboundConversation(id, me))) return base;
     const { readGuide } = await import("../agent-runtime/guide-store.js");
     const { guideFor, joinGuide } = await import("../agent-runtime/guidance.js");
     const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
-    const [guide, purpose] = await Promise.all([readGuide(), sessionPurpose(id,me)]);
+    const [guide, purpose] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : "conversation" as const]);
     handled = purpose === null;
-    if (purpose) base.run_guide = { revision: guide.revision, body: joinGuide(guideFor(guide, purpose)) };
+    if (purpose && (base.changed || guide.revision !== knownGuideRevision)) {
+      base.run_guide = { revision: guide.revision, body: joinGuide(guideFor(guide, purpose)) };
+    }
   }
+  if (!current) return base;
   if (current.project_id == null) {
     if (handled || !includeContent || !base.changed) return base;
     const { sessionAgentSection } = await import("../v6/record/session-agent.js");

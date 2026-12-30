@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dutyOptions, triggerOptions, applyWorkSettings, carryChosen, selectedTools } from "./work-settings.js";
+import { dutyOptions, triggerOptions, applyWorkSettings, carryChosen, selectedTools, workModelIssue } from "./work-settings.js";
 import { PLAIN_SETUP } from "./contract.js";
+
+test("실행기가 허용하지 않는 코덱스 모델 이름은 에이전트 기본값과 업무 지정 모두에서 같은 이유로 거절한다", () => {
+  for (const model of ["GPT-5.4", "gpt-5[1m]", "gpt-5.X", "gpt-", "gpt-"+"a".repeat(60)]) {
+    const inherited=workModelIssue(applyWorkSettings({...PLAIN_SETUP,model},"job"));
+    const selected=workModelIssue(applyWorkSettings(PLAIN_SETUP,"job",{model}));
+    assert.match(selected ?? "",/모델 이름/);
+    assert.equal(inherited,selected);
+  }
+  for (const model of ["gpt-5.4","gpt-"+"z".repeat(59),"claude-opus-4-6[1m]"]) {
+    assert.equal(workModelIssue(applyWorkSettings(PLAIN_SETUP,"job",{model})),null);
+  }
+  assert.equal(workModelIssue(applyWorkSettings({...PLAIN_SETUP,model:"GPT-5"},"job",{model:"claude-opus-4-6",readOnly:true})),null);
+});
 
 test("업무에서 모델, 추론 강도와 완료 기준을 정할 수 있고, 트리거는 업무의 시간·도구만 더 줄인다", () => {
   const a = dutyOptions.parse({model:"m-2", effort:"high", tools:["read","note"], completion:"검산 뒤 제출", purpose:"manual"});

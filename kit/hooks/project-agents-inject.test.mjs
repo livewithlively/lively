@@ -5,6 +5,7 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
@@ -48,7 +49,9 @@ async function startGateway() {
     const changed = known !== state.revision;
     const content = state.project_id ? AGENTS[state.project_id] : undefined;
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ...state, session_id: sid, changed, ...(changed && content !== undefined ? { content } : {}) }));
+    const view = { ...state, session_id: sid, changed, ...(changed && content !== undefined ? { content } : {}) };
+    if (!state.found && view.run_guide?.revision === u.searchParams.get("knownGuideRevision")) delete view.run_guide;
+    res.end(JSON.stringify(view));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { server, base: `http://127.0.0.1:${server.address().port}`, hits, acks, states, setFail: (v) => { fail = v; } };
@@ -58,7 +61,8 @@ async function runHook(cwd, base, env = {}, input = {}) {
   const child = spawn(process.execPath, [HOOK], {
     cwd,
     env: { ...process.env, ...offlineLivelyEnv(), LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: base, LIVELY_HOME: cwd,
-      LIVELY_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "", ...env },
+      LIVELY_SESSION_ID: "", CODEX_THREAD_ID: "", CODEX_SESSION_ID: "", CLAUDE_SESSION_ID: "",
+      LIVELY_RUN_NESTED: "", LIVELY_SESSION_KIND: "human", LVLY_TENANT_SLUG: "", LIVELY_HOOK_TURN_FILE: "", ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin.end(JSON.stringify({ cwd, prompt: "이 프로젝트 어떻게 되고 있어?", ...input }));
@@ -67,7 +71,8 @@ async function runHook(cwd, base, env = {}, input = {}) {
   assert.equal(code, 0, `훅은 항상 exit 0 — 실제 ${code}`);
   return out;
 }
-const statePathOf = (sid) => path.join(os.tmpdir(), "lively-hooks", `${sid}.projagents`);
+const statePathOf = (sid, base) => path.join(os.tmpdir(), "lively-hooks",
+  createHash("sha256").update(JSON.stringify([base, "", sid])).digest("hex") + ".projagents");
 const namingPathOf = (sid) => path.join(os.tmpdir(), "lively-hooks", `${sid}.naming`);   // #5552
 
 async function main() {
@@ -77,6 +82,52 @@ async function main() {
   // run-tests가 파일 단위를 병렬 실행해도 tmp 상태파일이 서로 충돌하지 않게 프로세스별 id를 쓴다.
   const sid = (n) => { const id = `box-test-${process.pid}-${n}`; sids.push(id); return id; };
   try {
+    {
+      const id = sid("scope");
+      const dir = path.join(root, "lively-hooks");
+      await fsp.mkdir(dir, { recursive: true });
+      const legacy = path.join(dir, `${id}.projagents`);
+      const old = JSON.stringify({ revision: 0, guide: "8", project_id: 9822, agent: true });
+      await fsp.writeFile(legacy, old);
+      const prompt = async (gateway, slug, body) => {
+        gateway.states.set(id, { found: false, project_id: null, revision: 0, run_guide: { revision: "8", body } });
+        return (await runHook(root, gateway.base, { LIVELY_SESSION_ID: id, LVLY_TENANT_SLUG: slug,
+          TMPDIR: root, TMP: root, TEMP: root })).trim();
+      };
+      const other = await startGateway();
+      try {
+        assert.equal(await prompt(gw, "alpha-private", "가 웍스 안내"), "가 웍스 안내");
+        assert.equal(await prompt(gw, "beta-private", "나 웍스 안내"), "나 웍스 안내");
+        assert.equal(await prompt(other, "alpha-private", "다 웍스 안내"), "다 웍스 안내");
+        assert.equal(await prompt(gw, "alpha-private", "가 웍스 안내"), "");
+        assert.equal(await fsp.readFile(legacy, "utf8"), old);
+        for (const name of await fsp.readdir(dir)) {
+          assert.doesNotMatch(name + await fsp.readFile(path.join(dir, name), "utf8"), /웍스 안내|private|test-token|127\.0\.0\.1/);
+        }
+      } finally { other.server.close(); }
+      ok("같은 홈·세션 번호라도 게이트웨이·웍스별로 첫 안내를 받으며 출처가 없는 옛 판은 건드리지 않는다");
+    }
+    {
+      const id = sid("unbound");
+      const prompt = () => runHook(root, gw.base, { LIVELY_SESSION_ID: id });
+      const set = (revision, body) => gw.states.set(id, {
+        found: false, project_id: null, revision: 0, run_guide: { revision, body },
+      });
+      set("0", "첫 대화의 공통 지시");
+      assert.equal((await prompt()).trim(), "첫 대화의 공통 지시");
+      assert.equal((await prompt()).trim(), "");
+      assert.equal(new URL(gw.hits.at(-1).url, gw.base).searchParams.get("knownGuideRevision"), "0");
+      assert.doesNotMatch(await fsp.readFile(statePathOf(id, gw.base), "utf8"), /공통 지시/);
+      set("1", "변경한 공통 지시");
+      assert.equal((await prompt()).trim(), "변경한 공통 지시");
+      assert.equal((await prompt()).trim(), "");
+      assert.equal(gw.acks.some(x => x.sid === id), false, "소속이 생기기 전에는 소속 변경 확인을 보내지 않는다");
+      gw.states.set(id, { found: true, project_id: 11, revision: 1, run_guide: { revision: "1", body: "변경한 공통 지시" } });
+      const bound = await prompt();
+      assert.match(bound, /프로젝트 11 규칙/);
+      assert.doesNotMatch(bound, /공통 지시/);
+      ok("미지정인 대화도 안내문을 새 판마다 한 번만 받고 나중에 프로젝트에 붙인다");
+    }
     {
       const a = sid("role-a"), b = sid("role-b");
       gw.states.set(a, { found: true, project_id: null, revision: 1, agent_context: "문장 점검 담당" });
@@ -184,9 +235,10 @@ async function main() {
     {
       const s = sid("f7"); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
       gw.setFail(true); const out1 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s }); gw.setFail(false);
-      assert.equal(out1.trim(), ""); assert.equal(fs.existsSync(statePathOf(s)), false);
+      assert.equal(out1.trim(), ""); assert.equal(fs.existsSync(statePathOf(s, gw.base)), false);
       assert.ok(!gw.acks.some((a) => a.sid === s), "조회 실패를 applied로 오인하면 안 된다");
       const out2 = await runHook(root, gw.base, { LIVELY_SESSION_ID: s }); assert.ok(out2.includes("프로젝트 11"));
+      assert.ok(fs.existsSync(statePathOf(s, gw.base)), "재시도에 성공해야 이 게이트웨이의 적용 상태를 남긴다");
       ok("B11 조회 실패 → 무출력·다음 턴 재시도");
     }
     {
@@ -298,7 +350,7 @@ async function main() {
     console.log(`\n${pass} passed`);
   } finally {
     gw.server.close();
-    for (const s of sids) await fsp.rm(statePathOf(s), { force: true }).catch(() => {});
+    for (const s of sids) await fsp.rm(statePathOf(s, gw.base), { force: true }).catch(() => {});
     for (const s of sids) await fsp.rm(namingPathOf(s), { force: true }).catch(() => {});
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }

@@ -10,7 +10,8 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
+import { choiceDiff, nextChoice, runChoiceOf, withChoice, type RunChoice } from "./run-setup.js";
+import { checkAgentModels } from "./work-limits.js";
 import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
@@ -255,6 +256,9 @@ export function registerWrites(def: Def): void {
       if (Object.keys(diff).length) runSetup = diff;
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
+    if (!cur || routines || runSetup?.model !== undefined || i.stage !== undefined) {
+      checkAgentModels({ stage:i.stage ?? cur?.stage, run_setup:withChoice(cur?.run_setup,runSetup), routines:routines ?? cur?.routines },cur ?? undefined);
+    }
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),

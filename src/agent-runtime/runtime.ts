@@ -38,7 +38,7 @@ export interface RuntimeDeps {
   /** 볼 자리가 없는 일이 AI 계정 때문에 멈췄다 — 고칠 수 있는 사람에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
   stopped?(x: { agentKey: string; title: string | null; asker: string | null; code: string; message: string; fix: string | null; expired: readonly StuckOwner[] }): void;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
-  later(fn: () => Promise<unknown>, ms: number): void;
+  later(fn: () => Promise<unknown>, ms: number, signal?: AbortSignal): void;
   now(): number;
   /** 다른 컴퓨터로 옮긴 실행의 자리(#6704 run-place). 없으면 모든 구간이 실행 환경의 설정대로 돈다. */
   places?: {
@@ -861,7 +861,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await each("줄", await st.stalledConversations(), startNext);
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
-      await import("./event-queue.js").then(m => m.deliverSignals(startWork));
+      await import("./event-queue.js").then(m => m.deliverSignals(startWork,undefined,d.later));
     } catch (e) { if (!st.notMigrated(e)) throw e; }
   });
 

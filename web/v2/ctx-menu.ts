@@ -324,7 +324,11 @@ export function showCtxMenu(x: number, y: number, rows: CtxRow[], opts: CtxOpts 
     document.removeEventListener('touchmove', onScroll, true);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', close);
-    if (prevFocus && prevFocus.isConnected && document.activeElement === document.body) { try { prevFocus.focus({ preventScroll: true }); } catch (_) { /* noop */ } }
+    // 마우스로 닫으면 메뉴가 잠시 남는다. 다음 창이 사라질 메뉴 행을 복귀 위치로 기억하기 전에 초점을 돌려준다.
+    const active = document.activeElement;
+    if (prevFocus?.isConnected && prevFocus !== document.body && (active === document.body || root.contains(active))) {
+      try { prevFocus.focus({ preventScroll: true }); } catch (_) { /* noop */ }
+    }
     opts.onClose?.();
   };
   const inMenus = (n: Node | null): boolean => !!n && (root.contains(n) || subs.some((s) => s.contains(n)));

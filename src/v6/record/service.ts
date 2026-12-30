@@ -619,6 +619,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).
         //   좁힌 요청 관계를 버리고 만들면 말없이 «모두» 로 넓어진다 — 그때는 실패로 둔다(call 이 칸 자료형을 한 번 다시 읽고 다시 부른다).
         const row: Row = { ...pick(p.create, ["key", ...COLS]), created_by: cr.proposed_by, created_at: now, updated_at: now };
+        (await import("./work-limits.js")).checkAgentModels(row);
         const onlyAll = Array.isArray(row.requesters) && row.requesters.length === 1 && row.requesters[0]?.kind === "all";
         await q.all(`SAVEPOINT agent_create`);
         try {
@@ -652,7 +653,9 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const patch = { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}) };
         if ("routines" in patch || "run_setup" in patch || ("stage" in patch && patch.stage !== "retired" && patch.stage !== "paused")) {
           const { checkDutyLimits } = await import("./self-trigger.js");
-          await checkDutyLimits(q, { ...before, ...patch }, p.duty, p.duty_triggers);
+          const next = { ...before, ...patch };
+          if (!p.duty) (await import("./work-limits.js")).checkAgentModels(next,before);
+          await checkDutyLimits(q, next, p.duty, p.duty_triggers, p.duty ? undefined : before);
         }
         a = await q.upd("agent", { id: before.id }, { ...patch, updated_at: now });
         const what = Object.keys(p.patch);

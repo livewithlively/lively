@@ -3,6 +3,10 @@ import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { capAllowed } from "./cap-permission.js";
+import { recordCtxOf } from "./record-identity.js";
+import { RecordError } from "../v6/record/service.js";
+import { addAppSubscriptions } from "../apps/app-property-triggers.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { HttpError } from "../http-error.js";
 import { getApp, getAppsByIds, getActiveGrant, listApps, listAppVersions, type OrgApp } from "../org/store/apps.js";
 import { visibleInstalledComponents } from "../apps/app-registration-assets.js";
@@ -44,20 +48,55 @@ async function accessible(row: OrgApp, who: Viewer) {
   if (view !== pick.view) return null; // 공개 판이 없을 때도 남의 초안을 읽지 않는다.
   return { app: await effectiveAppState(pick.app), view };
 }
-async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser) {
-  const overrides = withToolsOff(await listBuiltinOverrides(), await gatedOffToolNames());
+async function absentStatus(product: ProductPackage): Promise<AppInfo["status"]> {
+  if (product.install === "optional") return "uninstalled";
+  if (product.key === "agent-record" && !(await agentRecordEnabledSafe())) return "disabled";
+  return null;
+}
+
+// 화면 상태는 같은 묶음의 어느 앱에서 속성을 열어도 그 화면을 맡은 설치에서 읽는다.
+async function screenStates(product: ProductPackage, rows: OrgApp[], who: Viewer) {
+  const cache = new Map<string, boolean | null>();
+  const result = new Map<string, boolean | null>();
+  let absent: Promise<AppInfo["status"]> | undefined;
+  for (const route of product.routes) {
+    const row = registeredProduct(product, route, rows);
+    if (!row) {
+      absent ??= absentStatus(product);
+      result.set(route, (await absent) === null ? null : false);
+      continue;
+    }
+    if (!cache.has(row.id)) {
+      const visible = await accessible(row, who);
+      const stopped = !!visible && !!serverDeclOf(visible.app.manifest) && !!(await getServerRow(row.id))?.stopped_at;
+      const status = visible && summary(visible.app, stopped).status;
+      cache.set(row.id, status === null ? null : status === "active");
+    }
+    result.set(route, cache.get(row.id) ?? null);
+  }
+  return result;
+}
+async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser, candidates?: OrgApp[]) {
+  const rows = candidates ?? await getAppsByIds([product.key, ...product.aliases]);
+  const screens = await screenStates(product, rows, viewerOfUser(user));
+  const overrides = await listBuiltinOverrides(), gated = await gatedOffToolNames();
   const ceiling = user.toolCeiling ? new Set(user.toolCeiling) : null;
-  const on = info.status === "active";
-  const opts = { source: product.label, provided: true, workspace: on };
-  for (const route of product.routes) addProperty(info.groups, "screens", { ...opts, name: "#/" + route });
-  for (const cap of caps.values()) {
-    if (featureOwner(cap.name) !== product.key || !capAllowed(user, cap) || (ceiling && !ceiling.has(cap.name))) continue;
-    const allowed = on && overrides?.get(cap.name) !== false;
+  const opts = { source: product.label, provided: true };
+  for (const [route, workspace] of screens) addProperty(info.groups, "screens", { ...opts, name: "#/" + route, workspace });
+  // 자료·증류 화면을 꺼도 직접 조회는 살아 있다. 등록한 도구별 관문과 MCP 스위치를 따로 확인한다.
+  const readable = [...caps.values()].filter(cap => featureOwner(cap.name) === product.key &&
+    capAllowed(user, cap) && (!ceiling || ceiling.has(cap.name)));
+  const available = new Set(await optionalAppGate.visibleTools(readable));
+  for (const cap of readable) {
+    const enabled = available.has(cap) && !gated.has(cap.name);
+    // 속성 조회에서 임의의 앱 핸들러를 실행하지 않는다. 확인하지 않은 전용 검사 결과는 비운다.
+    const rest = enabled && cap.gate ? null : enabled;
+    const allowed = cap.expose.mcp ? enabled && overrides.get(cap.name) !== false : rest;
     const state = { ...opts, allowed, workspace: allowed };
     addProperty(info.groups, "tools", { ...state, name: cap.title ?? cap.name });
     if (cap.expose.mcp) addProperty(info.groups, "mcp", { ...state, name: cap.name });
     for (const mount of cap.expose.rest || []) for (const path of mount.paths) {
-      addProperty(info.groups, "api", { ...opts, name: mount.method + " " + path });
+      addProperty(info.groups, "api", { ...opts, name: mount.method + " " + path, workspace: rest });
     }
   }
   if (isAdminViewer(user)) {
@@ -69,9 +108,9 @@ async function describeProduct(info: AppDetail, product: ProductPackage, caps: R
   if (product.key === "works") info.settings = "#/system";
   if (product.key === "connect") info.settings = "#/connect";
 }
-async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: ReadonlyMap<string, Capability>) {
+async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: ReadonlyMap<string, Capability>, ctx?: CapabilityCtx) {
   const who = viewerOfUser(user);
-  const deps = resolveDeclarations(app.manifest).dependencies;
+  const { dependencies: deps, events, requests } = resolveDeclarations(app.manifest);
   for (const item of info.groups.find(g => g.kind === "dependencies")?.items ?? []) {
     const dep = deps.find(d => d.app === item.name);
     const row = await getApp(item.name);
@@ -88,6 +127,18 @@ async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: Rea
       const reqs = effectiveRequesters(a.requesters, a.app_id, "agent-record");
       if (!reqs.some(r => r.kind === "app" && r.id === app.id) || !personMayRequest(reqs, who.userId, teams, a.sponsor_member)) continue;
       addProperty(info.groups, "agents", { name: a.name, reason: "이 앱의 업무 요청을 받을 수 있습니다." });
+    }
+    const work = ["agent_duties", "agent_triggers"];
+    if (info.status === "active" && app.visibility === "all" && (events.length || requests.length) &&
+        !user.appServer && work.every(name => caps.has(name) && capAllowed(user, caps.get(name)!))) {
+      const overrides = withToolsOff(await listBuiltinOverrides(), await gatedOffToolNames());
+      if (work.every(name => overrides?.get(name) !== false)) {
+        const reader = await recordCtxOf(user, ctx).catch(err => {
+          if (err instanceof RecordError) return null; // 신원을 확인하지 못하면 이 부분만 숨긴다.
+          throw err;
+        });
+        if (reader) await addAppSubscriptions(info.groups, app, reader, teams);
+      }
     }
   }
   const count = ["agents","triggers","sessions"].reduce((n,k) => n + (info.groups.find(g => g.kind === k)?.items.length ?? 0), 0);
@@ -109,8 +160,7 @@ async function indexFor(user: LivelyUser) {
   if (!user.appId) for (const pkg of PRODUCT_PACKAGES) {
     const record = registeredProduct(pkg, pkg.key, installed);
     if (record?.id === pkg.key) continue;
-    const status = record ? summary(record).status : pkg.install === "optional" ? "uninstalled"
-      : pkg.key === "agent-record" && !(await agentRecordEnabledSafe()) ? "disabled" : "active";
+    const status = record ? summary(record).status : await absentStatus(pkg);
     list.push({ kind: "screen", id: pkg.key, title: pkg.label, status });
   }
   return { apps: list };
@@ -135,15 +185,16 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       }
       let product = kind === "screen" ? packageOf({ kind, id }) ?? PRODUCT_PACKAGES.find(p => p.key === id) : undefined;
       if (kind === "screen" && !product && id !== "trash") throw missing();
-      const row = product ? registeredProduct(product, id, await getAppsByIds([product.key, ...product.aliases])) : await getApp(id);
+      const candidates = product ? await getAppsByIds([product.key, ...product.aliases]) : undefined;
+      const row = product && candidates ? registeredProduct(product, id, candidates) : await getApp(id);
       const active = row && (kind === "installed" || isBuiltinSource(row.source)) ? await accessible(row, who) : null;
       const checked_at = new Date().toISOString();
       if (!active) {
         if (!product) throw missing();
-        const status = product.install === "optional" ? "uninstalled" : product.key === "agent-record" && !(await agentRecordEnabledSafe()) ? "disabled" : "active";
+        const status = await absentStatus(product);
         const info: AppDetail = { kind, id, title: product.label, status, provider: "라이블리", origin: "builtin", version: null,
           session_id: session_id ?? null, has_server: false, running: null, error: null, groups: [] };
-        await describeProduct(info, product, caps, user);
+        await describeProduct(info, product, caps, user, candidates);
         return { ...info, checked_at };
       }
       const { app, view } = active;
@@ -161,7 +212,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       info.id = id;
       if (product) info.title = product.label;
       if (isBuiltinSource(app.source)) product ??= packageOf({ kind: "builtin", id: app.id });
-      if (product && !user.appId) await describeProduct(info, product, caps, user);
+      if (product && !user.appId) await describeProduct(info, product, caps, user, candidates);
       if (!user.appId && user.toolCeiling == null) {
         if (view === "installed" && (isAppOwner(app, who) || isAdminViewer(who))) {
           for (const head of (await listAppVersions(app.id)).slice(0, 20)) {
@@ -171,7 +222,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
         if (!session_id) for (const sid of (await sessionsWithApp(app.id, who.userId)).slice(0, 30)) {
           if (await requireSessionParticipant(sid, who.userId).then(() => true, () => false)) addProperty(info.groups, "sessions", { name: sid });
         }
-        await related(info, app, user, caps);
+        await related(info, app, user, caps, ctx);
       }
       return { ...info, checked_at };
     },

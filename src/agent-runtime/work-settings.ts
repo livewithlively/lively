@@ -1,6 +1,8 @@
 // 업무는 이미 할 수 있는 일 안에서 실행 환경과 전달받을 자산을 고른다.
 // 기존 모델 계정과 노드의 사용 권한, 조직이 요구하는 훅과 도구는 여기서 줄이거나 늘리지 않는다.
 import { z } from "zod";
+import { providerOf } from "../ai-accounts/choose.js";
+import { isCodexModelId } from "../agent-jobs/model-validation.js";
 import { type RunSetup, type PolicyAsset } from "./contract.js";
 import { PURPOSES } from "./guidance.js";
 import { effectiveSettings, type SettingLayers } from "./settings.js";
@@ -54,6 +56,16 @@ export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | nul
   const scope: WorkScope = { ...(dutyId ? { dutyId } : {}), ...(v.readOnly === true ? { readOnly:true } : {}) };
   for (const k of Object.keys(selections) as Choosable[]) if (Array.isArray(v[k])) scope[k] = v[k] as string[];
   return { setup, scope, effective, layers };
+}
+export type WorkSettings = ReturnType<typeof applyWorkSettings>;
+
+// 실행기의 코덱스 경로는 내장 도구가 필요하다. 읽기 전용을 풀거나 다른 모델로 몰래 바꾸지 않는다.
+export function workModelIssue({ setup, scope }: WorkSettings): string | null {
+  if (!setup.model || providerOf(setup.model) !== "openai") return null;
+  if (!isCodexModelId(setup.model)) return "코덱스 모델 이름은 gpt- 뒤에 영문 소문자, 숫자, 마침표, 붙임표로 1~59자를 적어 주세요.";
+  return scope.readOnly
+    ? "코덱스 모델은 읽기 전용 업무를 실행할 수 없습니다. 읽기 전용으로 실행하려면 업무에서 클로드 모델을 선택해 주세요."
+    : null;
 }
 
 export function selectedTools(allowed: Iterable<string>, scope: WorkScope, mandatory: readonly string[]): string[] {

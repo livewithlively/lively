@@ -2,6 +2,7 @@
 // 프로젝트 소속의 정본은 DB execution_session이다. cwd·project.json·루트 AGENTS/CLAUDE 셔틀은 보지 않고 쓰지도 않는다.
 // 매 턴 revision만 조회하고, 바뀐 턴에만 본문을 받는다. 어떤 실패도 프롬프트를 막지 않는다.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 
@@ -129,6 +130,8 @@ export function executionSessionId(input = {}, env = process.env) {
   if (process.env.LIVELY_OFF === "1" || process.env.LIVELY_HOOKS_OFF === "1") return;
   const stdinData = await readStdin(); // cwd는 소속 판정에 쓰지 않는다.
   let input = {}; try { input = JSON.parse(stdinData || "{}"); } catch { return; }
+  // 하위 실행의 환경에는 부모의 세션 번호가 그대로 들어올 수 있다. 부모가 받을 안내도 건드리지 않는다.
+  if (process.env.LIVELY_RUN_NESTED === "1" || process.env.LIVELY_SESSION_KIND === "nested" || input?.agent_id || input?.agentId) return;
   const executionId = executionSessionId(input);
   if (!executionId) return;
 
@@ -139,18 +142,29 @@ export function executionSessionId(input = {}, env = process.env) {
   let base = String(process.env.LIVELY_GATEWAY_URL || "").trim() || readLocal("gateway-url") || "http://localhost:8080";
   base = base.replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
 
-  const statePath = path.join(FLAG_DIR, `${executionId}.projagents`);
+  // run-custom · project-auto-bind 와 같은 범위로 판을 나눈다. 출처 없는 구판은 그대로 두고 한 번 다시 묻는다.
+  const tenant = String(process.env.LVLY_TENANT_SLUG || "").trim();
+  const scope = createHash("sha256").update(JSON.stringify([base, tenant, executionId])).digest("hex");
+  const statePath = path.join(FLAG_DIR, `${scope}.projagents`);
+  const refreshPath = statePath + ".refresh";
+  const refresh = fs.existsSync(refreshPath);
   const readState = () => { try { return JSON.parse(fs.readFileSync(statePath, "utf8")); } catch { return null; } };
   const writeState = (o) => {
-    try { fs.mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 }); fs.writeFileSync(statePath, JSON.stringify(o)); }
+    try {
+      fs.mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(statePath, JSON.stringify(o), { mode: 0o600 });
+      if (refresh) fs.rmSync(refreshPath, { force: true });
+    }
     catch { /* 상태를 못 쓰면 다음 턴에 재주입될 뿐이다. */ }
   };
   const prev = readState();
-  const known = Number.isSafeInteger(prev?.revision) ? prev.revision : -1;
+  const known = !refresh && Number.isSafeInteger(prev?.revision) ? prev.revision : -1;
+  const knownGuide = known === 0 && typeof prev?.guide === "string" && /^(0|[1-9][0-9]{0,14})$/.test(prev.guide)
+    ? `&knownGuideRevision=${prev.guide}` : "";
   const headers = {
     authorization: "Bearer " + token,
     "x-lively-session": executionId,
-    ...(String(process.env.LVLY_TENANT_SLUG || "").trim() ? { "x-lively-workspace": String(process.env.LVLY_TENANT_SLUG).trim() } : {}),
+    ...(tenant ? { "x-lively-workspace": tenant } : {}),
   };
   const acknowledge = async (revision) => {
     try {
@@ -164,13 +178,13 @@ export function executionSessionId(input = {}, env = process.env) {
     } catch { /* 다음 unchanged 조회에서 ACK를 재시도한다. */ }
   };
 
-  //  앞 훅(project-auto-bind)이 이 지시에서 방금 받은 답이 있으면 그것을 쓴다(#6793). 내가 물었을 질문과 같을 때만(세션 · 노드 · knownRevision).
+  //  앞 훅(project-auto-bind)이 같은 게이트웨이·웍스·세션·노드·판을 조회한 경우만 재사용한다(#6793).
   let body = (() => {
     const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
     if (!file) return null;
     try {
       const t = JSON.parse(fs.readFileSync(file, "utf8"));
-      return t && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object" ? t.body : null;
+      return t && t.scope === scope && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object" ? t.body : null;
     } catch { return null; }
   })();
   if (!body) try {
@@ -178,7 +192,7 @@ export function executionSessionId(input = {}, env = process.env) {
     try {
       // node — 이 세션이 도는 노드. 주면 서버가 그 노드에서의 폴더(folder·folder_abs_path)까지 답한다(#3787).
       const r = await fetch(`${base}/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}`, { signal: ctl.signal, headers });
+        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}`, { signal: ctl.signal, headers });
       if (!r.ok) return;
       body = await r.json();
     } finally { clearTimeout(t); }
@@ -230,24 +244,24 @@ export function executionSessionId(input = {}, env = process.env) {
     }
   }
 
-  if (body.changed !== true) {
-    const revision = Number(body.revision || 0);
-    const applied = Number(body.applied_revision || 0);
-    if (body.found === true && Number.isSafeInteger(revision) && revision >= 0 && applied < revision && known === revision) {
-      await acknowledge(revision);
-    }
-    return;
-  }
-
   const revision = Number(body.revision || 0);
   const projectId = Number(body.project_id || 0);
   if (!Number.isSafeInteger(revision) || revision < 0) return;
+  // 소속을 정하지 않은 대화도 게이트웨이가 소유자를 확인한 경우 웍스 안내를 받는다.
+  // 프로젝트 판이 0으로 유지되는 동안에도 안내문 판은 별도로 바뀔 수 있다.
+  const unbound = body.found === false && body.session_id === executionId && !projectId && revision === 0;
   // 담당·프로젝트가 바뀌어도 같은 판의 공통 문구는 되풀이하지 않는다. 본문은 디스크에 남기지 않는다.
-  const guide = body.found === true && typeof body.run_guide?.body === "string" ? body.run_guide : null;
-  const guideState = guide ? { guide: String(guide.revision) } : {};
-  if (guide && String(guide.revision) !== prev?.guide) {
+  const guide = (unbound || (body.found === true && body.changed === true)) && typeof body.run_guide?.body === "string" ? body.run_guide : null;
+  const guideState = guide ? { guide: String(guide.revision), guideActive: !!guide.body.trim() } : {};
+  if (guide && (refresh || String(guide.revision) !== prev?.guide)) {
     if (guide.body.trim()) await writeStdout(guide.body.trim() + "\n\n");
-    else if (prev?.guide != null) await writeStdout("[라이블리] 웍스의 실행 안내문을 해제했습니다. 이전 판은 더 이상 적용되지 않습니다.\n");
+    else if (prev?.guideActive) await writeStdout("[라이블리] 웍스의 실행 안내문을 해제했습니다. 이전 판은 더 이상 적용되지 않습니다.\n");
+    if (body.changed !== true) writeState({ ...guideState, revision, project_id: null });
+  }
+  if (body.changed !== true) {
+    const applied = Number(body.applied_revision || 0);
+    if (body.found === true && applied < revision && known === revision) await acknowledge(revision);
+    return;
   }
   if (!Number.isInteger(projectId) || projectId <= 0) {
     if (prev?.project_id) {
@@ -260,7 +274,7 @@ export function executionSessionId(input = {}, env = process.env) {
     else if (prev?.agent) await writeStdout("[라이블리] 이 대화의 담당 에이전트가 해제됐습니다. 앞서 받은 담당의 역할과 지침을 더 이상 사용하지 마세요.\n");
     // 내용은 저장하지 않는다. 다른 세션·사람의 기억과 섞이지 않게 주입 여부만 남긴다.
     writeState({ ...guideState, revision, project_id: null, ...(role ? { agent: true } : {}) });
-    await acknowledge(revision);
+    if (body.found === true) await acknowledge(revision);
     return;
   }
 

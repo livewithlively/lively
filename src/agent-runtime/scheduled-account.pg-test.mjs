@@ -53,6 +53,35 @@ await policyWorld("schedule_account", async ({ W1, P, inW, sql, define, chk }) =
   const change = { ...duty, execution:{...duty.execution, completion:"세부 내용을 모두 보고한다"} };
   const blocked = { status:"failed", code:"limit_reached", message:"한도", seat:"login:anthropic:boss", touched:false };
 
+  // 실행을 맡은 시계의 점유는 접수 때만 필요하다. 구간을 시작할 때는 저장된 업무 판을 다시 본다.
+  {
+    const token="11111111-2222-4333-8444-555555555555";
+    const [owned]=await sql(W1,`UPDATE org_cron SET claim_id=$2,claim_until=now()+interval '5 minutes'
+      WHERE id=$1 RETURNING version`,[id,token]);
+    const claim={version:Number(owned.version),token,cron:duty.cron};
+    const denied=async (label,scheduleClaim)=>{
+      const before=picks.length, result=await start({scheduleClaim});
+      chk(label,result.status==="refused" && result.code==="not_allowed" && picks.length===before,
+        [result.status,result.code,picks.length-before]);
+    };
+    await denied("다른 시계가 선점한 예약은 계정을 고르지 않는다",{...claim,token:"21111111-2222-4333-8444-555555555555"});
+    await denied("다른 판의 예약은 계정을 고르지 않는다",{...claim,version:claim.version+1});
+    await denied("점유한 시각과 다른 일정은 계정을 고르지 않는다",{...claim,cron:"5 9 * * *"});
+    await sql(W1,"UPDATE org_cron SET claim_until=now()-interval '1 second' WHERE id=$1",[id]);
+    await denied("점유 번호와 판이 같아도 기한이 지났으면 거절한다",claim);
+    await sql(W1,"UPDATE org_cron SET claim_until=now()+interval '5 minutes' WHERE id=$1",[id]);
+    const current=await start({scheduleClaim:claim});
+    chk("유효한 점유를 가진 시계가 접수한다",current.status==="accepted",current.status);
+    await sql(W1,"UPDATE org_cron SET claim_id=NULL,claim_until=NULL WHERE id=$1",[id]);
+    await drain();
+    if (current.status==="accepted") {
+      const row=await read(current);
+      chk("점유를 반환해도 접수된 구간은 시작하며 점유 번호는 실행 기록에 남기지 않는다",
+        executor.of(current.runId).length===1 && !JSON.stringify(row).includes(token));
+      await finish(current);
+    }
+  }
+
   for (const [why, alter] of [
     ["요청자 해제", () => setDuty({ ...change, asked_by:null })],
     ["업무 지시 변경", () => setDuty({ ...duty, task_md:"다른 자료를 점검한다" })],

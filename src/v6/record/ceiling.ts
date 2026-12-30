@@ -111,6 +111,14 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
   const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));
   const lentOnly = new Set(grants.filter((g) => g.kind === "personal").map((g) => g.capability).filter((t) => !base.has(t)));
+  // 실행 목록·권한 요청에 과거 동의만으로 꺼진 도구가 되살아나면 안 된다.
+  // 단건 호출은 run-gate.stillReadable에서 등급·현재 연결과 실제 대여자를 함께 확인한다.
+  // 이미 빌린 자료의 공개 제한(borrows)은 앱을 꺼도 그대로 유지한다.
+  if (only === undefined && lentOnly.size) {
+    const { directProxyTools } = await import("../../mcp/dynamic-tools.js");
+    const current = new Set((await directProxyTools()).filter(t => t.level === "L0" && t.url && t.auth_kind).map(t => t.name));
+    for (const name of lentOnly) if (!current.has(name)) lentOnly.delete(name);
+  }
   const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
   return { applications, tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
 }

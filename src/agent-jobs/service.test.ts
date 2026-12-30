@@ -2386,4 +2386,46 @@ await t("LT4 ★ 토큰을 기다리는 판에는 새 말을 주지 않는다 �
   assert.deepEqual(await onTick(id, job.secret, { live: true, read: [3], hold: true }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true }, d), { cancel: false, inputs: [{ id: 9, text: "추가" }] }); assert.deepEqual(asked, [{ read: [3], take: false }, { read: [], take: true }]);
 });
 
+await t("실행 이력은 판에 보낸 자산만 센다. 파일·훅 원문과 공통 실행기는 기록하지 않는다", async () => {
+  const sent: unknown[] = [];
+  const received: number[] = [];
+  const conversation: NonNullable<AgentJobDeps["conversation"]> = {
+    is: async () => true, tick: async () => [],
+    kit: async () => ({
+      files: ["skills/a/SKILL.md", "skills/b/SKILL.md", "skills/a/example.md", "commands/c.md", "agents/d.md",
+        "hooks/one.mjs", "hooks/runner.mjs"].map(path => ({ path, text: "지시문 원문" })),
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "실행 원문" }] }] }, browser: null, left: ["빠진 훅"],
+    }),
+    prepared: async (id, data) => { sent.push({ id, data }); },
+    received: async id => { received.push(id); },
+  };
+  const a = await bootedWith({ timeoutSec: 480 }, {
+    conversation, mintMcpToken: async () => ({ token: "mock", tokenHash: "hash", toolCount: 3 }),
+  });
+  assert.equal(a.job.timeoutMs, 480000);
+  assert.deepEqual(sent, [{ id: a.id, data: { harness: "claude", timeoutSec: 480,
+    applied: { skills: 2, commands: 1, subagents: 1, hooks: 1, tools: 3 } } }]);
+  await assert.rejects(onTick(a.id, "틀린 응답", {}, a.d), httpErr(401));
+  assert.deepEqual(received, [], "실행기가 준비 응답을 받았다는 증거가 없다");
+  await onTick(a.id, a.job.secret, {}, a.d);
+  await onTick(a.id, a.job.secret, {}, a.d);
+  assert.deepEqual(received, [a.id], "처음으로 인증을 통과한 박동을 기록한다");
+  await bootedWith({}, { conversation: { ...conversation, is: async () => false } });
+  await assert.rejects(bootedWith({}, { conversation, jobEnv: async () => { throw Error("준비 실패"); } }), httpErr(410));
+  assert.equal(sent.length, 1, "실패한 준비나 별도 앱 작업을 대화 실행에 넣지 않는다");
+  const b = await bootedWith({}, { conversation: { ...conversation, prepared: async () => { throw Error("이력 기록 실패"); } } });
+  assert.equal(b.job.timeoutMs, 600000, "이력 쓰기 실패로 승인된 작업을 중단하지 않는다");
+  await onResult(b.id, b.job.secret, { exit_code: 0, result: { text: "끝" } }, b.d);
+  assert.deepEqual(received, [a.id, b.id], "첫 박동 전 끝나는 작업은 인증된 결과로 확인한다");
+  let attempts = 0;
+  const c = await bootedWith({}, { conversation: { ...conversation, received: async () => {
+    if (++attempts === 1) throw Error("일시 장애");
+  } } });
+  await onTick(c.id, c.job.secret, {}, c.d);
+  await onTick(c.id, c.job.secret, {}, c.d);
+  assert.equal(attempts, 1, "박동마다 저장을 시도하지 않는다");
+  await onResult(c.id, c.job.secret, { exit_code: 0, result: { text: "끝" } }, c.d);
+  assert.equal(attempts, 2, "처음에 기록하지 못한 경우 결과 보고로 복구한다");
+});
+
 console.log(`# ${pass} pass`);

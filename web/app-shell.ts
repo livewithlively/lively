@@ -59,7 +59,7 @@ export type { TrashExtraCounts } from './lib/trash-badge.js';
 export { headlessLoginPanel, isLoginFlowAi, myAiAccountsGrid } from './me-ai.js';
 export { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from './me-logins.js';
 export { authDownload, authUploadProgress, upDirSupported, upDropZone, upFromInput, type UpItem } from './projects/files-upload.js';
-export { openRepoChoices } from './repository-picker.js';
+export { openRepoChoices, repositoryNotice } from './repository-picker.js';
 export {
   confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,
   setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,

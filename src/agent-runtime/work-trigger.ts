@@ -16,12 +16,21 @@ export type Signal = z.infer<typeof signalSchema>;
 const spec = z.object({
   kind, name, app: z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/), duty: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
   enabled: z.boolean().default(true), delay_seconds: z.number().int().min(0).max(86400).default(0),
+  queue_timeout_sec: z.number().int().min(1).max(86400).optional(),
+  retry_seconds: z.number().int().min(1).max(300).optional(),
   retries: z.number().int().min(0).max(5).default(2), daily_limit: z.number().int().min(1).max(24).default(24),
   match: fields.default({}),
   execution: triggerOptions.optional(),
 }).strict();
 export const triggerPatch = spec.partial();
 export type TriggerSpec = z.infer<typeof spec>;
+// 구판 규칙을 다시 저장할 때 기본값 추가만으로 판이 바뀌지 않게 읽을 때만 채운다.
+export function normalizedTiming(rule: TriggerSpec) {
+  return {
+    delaySeconds: rule.delay_seconds, queueTimeoutSec: rule.queue_timeout_sec ?? 86400,
+    backoff: rule.retry_seconds ?? 10, retries: rule.retries,
+  };
+}
 export type TriggerRow = {
   key: string; agent_key: string; revision: number; spec: TriggerSpec; locked: boolean; archived: boolean;
 };

@@ -111,9 +111,12 @@ export function admittedWork(w: AdmittedWork): LaunchDecision {
   // 목적이 업무에서 정해졌다면 기본 호출 목적보다 앞선다. 호출별 선택은 아래에서 다시 적용한다.
   if (w.overrides?.duty?.purpose !== undefined) delete layers.trigger!.purpose;
   layers.workspace = { ...layers.workspace, tools };
+  const workspaceTimeout = w.overrides?.workspace?.timeoutSec;
+  const timeout = setup.timeoutMin && setup.timeoutMin * 60;
   layers.agent = {
     ...(setup.model ? { model: setup.model } : {}), ...(setup.node ? { node: setup.node } : {}),
-    ...(setup.effort ? { effort: setup.effort } : {}), ...(setup.timeoutMin ? { timeoutSec: setup.timeoutMin * 60 } : {}),
+    ...(setup.effort ? { effort: setup.effort } : {}),
+    ...(timeout && (typeof workspaceTimeout !== "number" || timeout < workspaceTimeout) ? { timeoutSec:timeout } : {}),
   };
   for (const [name, settings] of Object.entries(w.overrides ?? {})) {
     const layer = name as keyof SettingLayers;

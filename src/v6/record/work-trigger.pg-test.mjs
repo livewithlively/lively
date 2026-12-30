@@ -1,7 +1,7 @@
 // 공개한 앱의 선언, 실제 에이전트 토큰, 강제 행 보안과 기존 업무 기록을 함께 지난다.
 // 하네스만 대역으로 바꿔 업무를 실제로 실행하거나 외부에 보내지 않는다.
 import { D, policyWorld } from "./test-world.mjs";
-await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record, open, callIt, token, attempt, mintToken, rest, scopes }) => {
+await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record, open, callIt, token, attempt, mintToken, rest, scopes, P }) => {
   const { enqueueSignal, deliverSignals, signalReceipt, validSignal } = await import(`${D}/agent-runtime/event-queue.js`);
   const { parseAppManifest } = await import(`${D}/apps/manifest.js`);
   const { mintAppToken } = await import(D+"/apps/principal.js");
@@ -30,6 +30,28 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   chk("호출의 바로 확정 거절은 미리보기와 저장에서 같다",
     rulePreview.code === "human_only" && ruleWrite.code === "human_only", [rulePreview.code,ruleWrite.code]);
   const preview=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:0,patch:spec});
+  {
+    const {values:v,sources:s}=preview.json?.effective ?? {};
+    chk("업무의 켬 상태와 사건의 출처·지연·재시도·만료가 같은 설정에서 계산된다",
+      v?.dutyEnabled===true && s?.dutyEnabled==="duty" && v.triggerEnabled===true &&
+      v.source===app && v.trigger==="event" && v.event==="post" && v.filter?.tag==="work" &&
+      v.delaySeconds===90 && v.retries===2 && v.queueTimeoutSec===86400 && v.backoff===10 &&
+      ["triggerEnabled","delaySeconds","trigger","source","event","filter","retries"].every(k=>s[k]==="trigger"),v);
+    const later=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:0,
+      patch:{...spec,delay_seconds:91}});
+    chk("지연 시간만 달라도 미리보기의 설정 판이 달라진다",
+      !!later.json?.settings_revision && later.json.settings_revision!==preview.json?.settings_revision);
+    const timed = {trigger:"post",revision:0,patch:{...spec,queue_timeout_sec:56,retry_seconds:9}};
+    const tool = await act("agent_trigger_preview",{agent:key,...timed});
+    const api = await rest(credential,"POST","/api/ui/record/agents/"+key+"/trigger/preview",timed);
+    const effective = tool.json?.effective;
+    chk("호출의 대기 기한과 재시도 간격을 API와 MCP에서 같은 값과 출처로 확인한다",
+      tool.ok && api.status===200 && effective?.values.queueTimeoutSec===56 && effective.values.backoff===9 &&
+      effective.sources.queueTimeoutSec==="trigger" && effective.sources.backoff==="trigger" &&
+      s?.queueTimeoutSec==="product" && s?.backoff==="product" &&
+      tool.json.settings_revision===api.json?.settings_revision && tool.json.settings_revision!==preview.json?.settings_revision &&
+      JSON.stringify(effective)===JSON.stringify(api.json?.effective),[api.status,s?.queueTimeoutSec,s?.backoff]);
+  }
   const before=await rules();
   chk("실제 앱의 사건·요청만 선택지에 있고 미리보기는 무효과",preview.ok && preview.json?.decision==="apply" &&
     before?.triggers.length===0 && before?.sources[0].app===app && before.sources[0].requests[0].key==="brief",preview.text?.slice(0,200));
@@ -45,6 +67,14 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const bad = await Promise.all([make("post",{enabled:false}),make("new",{...spec,app:"another"}),make("bad",{...spec,member:"u2"}),make("missing",{...spec,name:"private"})]);
   chk("지난 판, 허용하지 않은 앱·수신자와 선언하지 않은 사건을 거절한다",bad.every(x=>!x.ok));
   const msg = { kind:"event",name:"post",event_id:"p1",fields:{tag:"work"} };
+  {
+    const loop={...msg,event_id:"from-agent"};
+    const viaTool=await act("app_signal",loop);
+    const viaApi=await rest(credential,"POST","/api/ui/app-signal",loop);
+    const pending=await sql(W1,"SELECT id FROM agent_event_queue WHERE signal->>'event_id'=$1",[loop.event_id]);
+    chk("업무 실행 자격으로 원래 앱의 사건을 다시 발행해 자기 자신을 호출할 수 없다",
+      !viaTool.ok && [401,403].includes(viaApi.status) && !pending.length,[viaTool.ok,viaApi.status,pending.length]);
+  }
   const emit = (event_id,props={})=>inW(W1,()=>enqueueSignal(app,who,{...msg,event_id,...props}));
   const appTicket=await inW(W1,()=>mintAppToken(who,app,who));
   const direct = await rest(appTicket.token,"POST","/api/ui/app-signal",{...msg,event_id:"two-paths"});
@@ -74,10 +104,60 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   chk("독립 실행기 두 개에서 중복 없이 두 업무를 실행한다",sent.length===2 && new Set(sent.map(x=>x.routine)).size===2
     && sent.every(x=>x.requester.actor.memberId===null && x.requester.trigger==="event" && x.reply===null && x.handed===null));
   chk("받은 사건에 한해 다음 구간을 시작한다", await inW(W1,()=>validSignal(a.ids[0],key)));
+  {
+    const first=sent.find(s=>s.routine==="digest");
+    const started=await inW(W1,()=>P.resolvePolicy({...run.input,runId:"r87900",requester:first.requester,dutyId:first.routine,eventId:first.eventId}));
+    const [r]=await sql(W1,"SELECT settings FROM agent_run_policy WHERE run_id='r87900'");
+    chk("실제 사건과 미리보기의 판이 같고 기록에는 조건 본문이 남지 않는다",
+      started.ok && r?.settings?.settingsRevision===preview.json?.settings_revision &&
+      r.settings.sources?.delaySeconds==="trigger" && r.settings.sources?.dutyEnabled==="duty" &&
+      !JSON.stringify(r.settings).includes('"tag"'),[started.code,r?.settings?.sources]);
+  }
   const call={kind:"request",app,name:"brief",duty:"digest"};
   const request=await make("answer",call);
   const conflict=await make("another-answer",{...call,duty:"check"});
   chk("결과가 필요한 업무 요청은 한 담당만 받는다",request.ok && !conflict.ok);
+  {
+    const memberToken = async userId => (await inW(W1, () => mintToken({ userId, memberId:userId, scopes, label:"device-cli" }, "pgt"))).token;
+    const sponsor = await memberToken("sp"), colleague = await memberToken(who);
+    const group = (info, kind) => info?.groups?.find(g => g.kind === kind)?.items ?? [];
+    const rulesFor = info => group(info, "subscriptions");
+    const detail = async tok => (await rest(tok, "GET", "/api/ui/app-properties?kind=installed&id=" + app)).json;
+    const info = await detail(sponsor);
+    const viaMcp = await callIt(sponsor, "app_properties", {kind:"installed",id:app});
+    const visible = rulesFor(info);
+    chk("앱 속성에서 책임자가 연결한 사건과 업무 요청은 선언과 구분하고 같은 업무의 규칙도 살린다",
+      visible.length===4 && visible.filter(i=>i.name==="digest").length===3 &&
+      visible.some(i=>i.reason==="업무 요청 · 요약") && visible.some(i=>i.reason==="사건 · 새 소식") &&
+      group(info,"impact").some(i=>i.name.includes("업무 2개의 호출 규칙 4개")) &&
+      !/공유 문서를 확인한다|delay_seconds|"match"|task_md/.test(JSON.stringify(info)),visible);
+    chk("속성의 업무와 규칙은 화면과 도구에 같은 범위로 보인다",
+      viaMcp.ok && visible.length>0 && JSON.stringify(visible)===JSON.stringify(rulesFor(viaMcp.json)));
+    const hidden = await detail(colleague);
+    chk("담당을 부를 수 있는 동료에게도 업무 열람 권한이 없으면 이름과 개수를 모두 숨긴다",
+      group(hidden,"agents").some(i=>i.name==="편집") && !rulesFor(hidden).length &&
+      !/digest|호출 규칙|overlap/.test(JSON.stringify(hidden)));
+    await sql(W1,"UPDATE agent_work_trigger SET archived=true WHERE agent_key=$1 AND key='overlap'",[key]);
+    const afterArchive = await detail(sponsor);
+    await sql(W1,"UPDATE agent_work_trigger SET archived=false WHERE agent_key=$1 AND key='overlap'",[key]);
+    chk("보관한 규칙은 실제 호출과 중지 영향에서 제외한다",rulesFor(afterArchive).length===3 &&
+      group(afterArchive,"impact").some(i=>i.name.includes("업무 2개의 호출 규칙 3개")));
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at+interval '1 microsecond' WHERE id=$1",[app]);
+    const reinstalled = await detail(sponsor);
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at-interval '1 microsecond' WHERE id=$1",[app]);
+    chk("동일한 판으로 다시 설치한 앱에 이전 설치의 규칙과 업무 수가 보이지 않는다",
+      reinstalled?.status==="active" && !rulesFor(reinstalled).length && !JSON.stringify(reinstalled).includes("호출 규칙"));
+    const noSignal = { ...manifest, version:"1.0.1", permissions: {
+      ...manifest.permissions, tools:manifest.permissions.tools.filter(name => name!=="app_signal"),
+    } };
+    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,noSignal.version,JSON.stringify(noSignal)]);
+    const noSender = await detail(sponsor);
+    const rejected = await attempt(()=>emit("removed-signal"));
+    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,manifest.version,JSON.stringify(manifest)]);
+    chk("같은 설치의 새 판이 발신 도구를 뺐으면 사건과 요청은 남아도 규칙과 중지 영향에는 세지 않는다",
+      rejected.threw && group(noSender,"events").length===1 && group(noSender,"jobs").length===1 &&
+      !rulesFor(noSender).length && !JSON.stringify(noSender).includes("호출 규칙"));
+  }
   const receipt=await emit("q1",{kind:"request",name:"brief"});
   await sweep();
   const got=sent.at(-1);
@@ -233,6 +313,30 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   }
   await define(W1,{key, routines:duties.slice(1)});
   chk("보관한 업무를 부르는 구독은 자동 중지한다",(await rules()).triggers.every(t=>t.spec.duty!=="digest"||!t.spec.enabled));
+  {
+    const { writeAgentJobPolicyRow }=await import(D+"/agent-jobs/store.js");
+    const { invalidateAgentJobPolicyCache }=await import(D+"/org/policies/agent-job-policy.js");
+    await inW(W1,async()=>{
+      await writeAgentJobPolicyRow({max_timeout_min:30});
+      invalidateAgentJobPolicyCache();
+    });
+    const revision=(await act("agent_duties",{agent:key})).json.revision;
+    const duty=await act("agent_duty_set",{agent:key,duty:"check",revision,reason:"호출의 상속 설정을 확인한다",
+      patch:{timeout_min:60,execution:{model:"gpt-5.4"}}});
+    const inspect=execution=>act("agent_trigger_preview",{agent:key,trigger:"new-answer",revision:1,patch:{execution}});
+    const capped=await inspect({timeoutSec:2400});
+    const reduced=await inspect({timeoutSec:1200});
+    chk("호출의 시간도 웍스 상한까지 줄이고 더 짧게 정한 시간은 그대로 둔다",
+      duty.json?.status==="applied" && capped.json?.requested_timeout?.timeoutSec===2400 &&
+      capped.json.requested_timeout.source==="trigger" && capped.json.effective.values.timeoutSec===1800 &&
+      capped.json.effective.sources.timeoutSec==="workspace" && reduced.json?.effective?.values.timeoutSec===1200 &&
+      reduced.json.effective.sources.timeoutSec==="trigger",[duty.json?.status,capped.json?.effective,reduced.json?.effective]);
+    const invalid=await inspect({readOnly:true});
+    const rejected=await make("new-answer",{execution:{readOnly:true}},1);
+    chk("업무에서 물려받은 모델과 호출에서 정한 읽기 전용이 충돌하면 미리보기와 저장에서 모두 사유를 알린다",
+      [invalid,rejected].every(r=>!r.ok && /읽기 전용/.test(r.text)) &&
+      (await rules()).triggers.find(t=>t.key==="new-answer")?.revision===1);
+  }
   {
     await sql(W1,`INSERT INTO decision_right(agent_id,area,tier,ratifier,basis_md,valid_from,created_by,created_at)
       SELECT id,'authority','pre_approval','sp2','승인 담당 분리',now(),'boss',now() FROM agent WHERE key=$1`,[key]);
