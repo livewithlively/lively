@@ -619,13 +619,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     subSep.hidden = !(f || m);   // 둘째 줄 왼쪽 «얼굴 · 자료 │ 복제·옮기기» 의 세로 금 — 오른쪽이 비면(남의 세션) 금도 없다
   }
   paintActs();
+  const readPath = sv('path', { d: ICONS.expand });
+  const readBtn = el('button', { type: 'button', class: 'btn-text sc-act sc-read',
+    title: '메뉴와 입력창 접기', 'aria-label': '메뉴와 입력창 접기', 'aria-expanded': 'true',
+    onclick: () => setReading(!wrap.classList.contains('sc-reading')) },
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-act-ic', 'aria-hidden': 'true' }, readPath)) as HTMLButtonElement;
   const headR = el('div', { class: 'sc-head-r' },
     opts.onOpenFiles ? filesGoBtn : null,
     appGoBtn,
     opts.onToggleFiles ? filesBtn : null,
     duoBtn, forkBtn, moveBtn,
     opts.bigHead ? null : fixPair,   // 보이기는 setMode 가 정한다 — 늦게 붙는 터미널에도 자리가 남게 항상 DOM 에 둔다(큰 머리면 이름 아랫줄)
-    moreBtn);
+    moreBtn, readBtn);
   //  #3784 — 머리줄 우클릭 = 이 세션의 메뉴(사이드바 행과 같은 것). 표만 단다 — 셸 배선이 읽는다.
   //  #5319 큰 머리(4차 1안, 원준 2026-11-05) — 두 줄 격자. 왼쪽 위 [● 이름 #번호 · 얼굴 · 배지], 왼쪽 아래 [연결 상태 | 화면 복구 · 노드],
   //   오른쪽 위 [자료 · 복제 · 옮기기 · ⋯], 오른쪽 아래 [모델 · 추론강도](runTop — 아래에서 맨 뒤에 붙인다). 하네스 고르기는 [⋯ ▸ 이 세션 설정] 에만.
@@ -1747,8 +1752,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     try {
       const root = termFrame?.contentDocument?.documentElement;
       if (root) root.style.setProperty('--sa-b', `${safeAreaBottomPx()}px`);
+      root?.classList.toggle('sc-reading', wrap.classList.contains('sc-reading'));
     } catch { /* 다른 출처의 액자면 못 넣는다 — 그쪽은 제 env() 를 쓴다 */ }
   };
+  function setReading(on: boolean): void {
+    wrap.classList.toggle('sc-reading', on);
+    readBtn.title = on ? '메뉴와 입력창 펼치기' : '메뉴와 입력창 접기';
+    readBtn.setAttribute('aria-label', readBtn.title);
+    readBtn.setAttribute('aria-expanded', String(!on));
+    readPath.setAttribute('d', on ? 'M21 9h-6V3 M3 15h6v6 M15 9l7-7 M9 15l-7 7' : ICONS.expand);
+    syncTermSafeArea();
+  }
+  const resetReading = (): void => setReading(false);
+  phoneHeadMq.addEventListener('change', resetReading);
   window.addEventListener('resize', syncTermSafeArea);
 
   // ── [⋯] — 겉에 두기엔 가끔 쓰는 것들. 열 때마다 지금 상태로 다시 그린다(보기 전환 라벨이 모드를 따른다). ──
@@ -4025,7 +4041,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
     destroy() { destroyed = true; loginBar.destroy(); if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offSidebar?.(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
-    phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
+    phoneHeadMq.removeEventListener('change', placeHead); phoneHeadMq.removeEventListener('change', resetReading);
+    duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 
