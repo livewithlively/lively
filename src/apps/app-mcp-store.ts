@@ -20,6 +20,7 @@ export interface McpToolAppRow {
   published_version_no: number | null;
   content_hash: string | null;
   current_version_no: number | null;
+  installation: string;
   mcp_tools: unknown;
   /** 초안이 걸린 공개 앱의 공개 판(판 행) — 그 밖의 앱이거나 판 행이 없으면(불변식 위반) null. */
   published: { title: string; mcp_tools: unknown } | null;
@@ -32,6 +33,7 @@ export interface McpToolAppRow {
 export async function listMcpToolApps(): Promise<McpToolAppRow[]> {
   const r = await itemsPool.query(
     `SELECT a.id, a.title, a.source, a.visibility, a.owner_member, a.draft_by, a.published_version_no, a.content_hash, a.current_version_no,
+            extract(epoch FROM a.installed_at)::text AS installation,
             a.manifest->'mcp_tools' AS mcp_tools,
             v.version_no AS pub_no, v.manifest->>'title' AS pub_title, v.manifest->'mcp_tools' AS pub_mcp_tools
        FROM org_app a
@@ -45,6 +47,7 @@ export async function listMcpToolApps(): Promise<McpToolAppRow[]> {
     owner_member: x.owner_member ?? null, draft_by: x.draft_by ?? null,
     published_version_no: x.published_version_no == null ? null : Number(x.published_version_no),
     content_hash: x.content_hash ?? null, current_version_no: x.current_version_no == null ? null : Number(x.current_version_no),
+    installation: String(x.installation),
     mcp_tools: x.mcp_tools ?? null,
     published: x.pub_no == null ? null : { title: String(x.pub_title ?? ""), mcp_tools: x.pub_mcp_tools ?? null },
   }));

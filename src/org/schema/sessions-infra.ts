@@ -84,6 +84,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS cron_expr TEXT;
     -- run_once = 1회 실행 후 자동 비활성(반복 안 함). 부트스트랩 등 일회성 잡용. 비파괴 추가.
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS run_once BOOLEAN NOT NULL DEFAULT false;
+    -- 여러 시계가 같은 실행을 시작하지 않게 한다. 실행 결과와 별도로 점유하므로 중단 후 재시도할 수 있다.
+    ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS claim_id UUID;
+    ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS claim_until TIMESTAMPTZ;
     -- ── 연속 실패 서킷 브레이커(#1675 ④) ──
     --  어니스트 2026-08-12: 증류 크론이 **200건 넘게 연속 실패**하는 동안 아무 제동이 없었다. 잡 하나가
     --  10분마다 계속 실패하는 상태는 그 자체로 고장이지, 다음 주기에 나아질 일이 아니다.
@@ -552,6 +555,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 위탁을 맡은 에이전트. 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 보고, 그 에이전트의 실행 기록에 실린다. 매니지드의 정리 업무는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 본다.
   //   NULL = 맡은 에이전트를 모른다(에이전트 기록을 끈 워크스페이스 · 노드 작업 · 앱의 실행 · 이 칸이 생기기 전에 접수된 행).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
+  // 기본 담당 표기만 있는 옛 위탁은 그대로 둔다. 맡길 때 명시한 관계만 실행할 때 다시 확인한다.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_binding TEXT`);
   // #6830 — 이 위탁을 실제로 하는 에이전트의 실행(org_agent_run.id). 값이 있으면 이 행은 «무엇을 시켰나» 와 결과를 적는 접수 기록이고, 띄우고 지켜보고 끝내는 일은 agent-runtime/delegated-live 가 한다.
   //   NULL = 위탁 스케줄러(node/task-scheduler)가 직접 띄운다. 실행 하나에 접수 기록은 하나다.
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_run BIGINT`);

@@ -100,8 +100,23 @@ const GONE: AssignResult = { assigned: false, code: "in_flight", reason: "이미
 /** 판에 줄 세션 번호. 시킨 사람의 세션과 같은 꼴이다. */
 export const workSessionId = (memberId: string): string => `${sessionPrefix({ userId: memberId } as never)}${crypto.randomBytes(4).toString("hex")}`;
 
+type TaskOpening = Awaited<ReturnType<typeof promptOf>>["opening"];
+
+// 실제로 전달한 판만 구간에 남긴다. 프롬프트와 인증 정보는 실행 표에 복제하지 않는다.
+async function noteTaskOpening(c: Db, run: number, segment: number, opening: TaskOpening) {
+  if (!opening) return;
+  const principal = JSON.stringify(opening.principal);
+  await c.query(`UPDATE org_agent_run_segment SET identity=$2::jsonb,policy_version=$3
+    WHERE id=$1 AND run_id=$4`, [segment,principal,opening.version,run]);
+  const meta = {source:opening.purpose, guide:opening.included, role:opening.actor};
+  await c.query(`UPDATE org_agent_run SET identity=$2::jsonb,policy_version=$3,
+    work=jsonb_set(work,'{opening}',$4::jsonb) WHERE id=$1 AND work ? 'delegated'`,
+    [run,principal,opening.version,JSON.stringify(meta)]);
+}
+
 interface SeatAsk {
   sessionId: string; bootHash: string;
+  opening?: TaskOpening;
   /** 다음 AI 계정으로 넘어간 판이면 그 계정. */
   next: { account: string; from: Why } | null;
   /** 게이트웨이가 지켜보는 판 — 뜨기 전부터 폴더를 안다. wait = 자리가 있어도 기다려야 하는 까닭(거래 안에서 다시 본다). */
@@ -128,6 +143,7 @@ export async function takeSeat(t: DelegateTask, pick: SchedulableNode, o: SeatAs
       [id, pick.id, box ? o.sessionId : null, box?.dir ?? null, box ? 1 : 0, t.attempt, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
     const seg = await store.insertSegment(c, runId, next ? "continue" : "start", WORK_EXECUTOR, box?.leaseSec ?? START_LEASE_SEC);
     const job = await insertWorkJob(c, { memberId: t.requester, harness: t.harness, label: `위탁 #${id}`, timeoutSec: t.timeout_sec, sessionId: o.sessionId, segment: seg.id, node: pick.id, bootHash: o.bootHash, dir: box?.dir });
+    if (o.opening) await noteTaskOpening(c,runId,seg.id,o.opening);
     await store.setRunState(c, runId, "starting");
     return { seg: seg.id, job };
   });
@@ -214,6 +230,14 @@ export async function markUp(c: store.Tx, l: Link): Promise<boolean> {
   return true;
 }
 
+async function checkDelegatedAccess(jobId: number, t: DelegateTask): Promise<void> {
+  const changed = t.agent_binding ? await (await import("../v6/record/task-agent.js")).taskAgentBlock(t) : null;
+  const reason = changed ?? await refusal({ requester: t.requester });
+  if (!reason) return;
+  await stopAgentJob(jobId, stoppedReason(reason), await liveAgentJobDeps());
+  throw ended410();
+}
+
 /** 판의 첫 말 — 제 자리(작업 폴더)를 알리고 할 일을 받아 간다. 503 이면 판이 조금 뒤 다시 묻는다(부트 비밀을 아직 쓰지 않았다). */
 export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promise<WorkJob> {
   const l = await linkOf(auth.id), t = l?.open ? await getTask(l.task) : undefined, runner = await runnerCode();
@@ -221,13 +245,14 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
   if (!runner) throw new HttpError(503, "판의 본체가 아직 없습니다");
   const at = said as { task_dir?: unknown; workspace?: unknown } | null, dir = String(at?.task_dir ?? "").slice(0, 2000);
   if (!/^([A-Za-z]:[\\/]|\/)[^\u0000-\u001f]+$/.test(dir)) throw new HttpError(400, "작업 폴더의 꼴이 아닙니다");
-  const bad = await refusal({ requester: t.requester });
-  if (bad) { await stopAgentJob(auth.id, stoppedReason(bad), await liveAgentJobDeps()); throw ended410(); }
+  await checkDelegatedAccess(auth.id, t);
   const login = await loginOf(t, BOOT_WAIT_MS);
   if (login === "later") throw new HttpError(503, "AI 계정의 토큰을 새로 받는 중입니다");
   if (login === "login") { await notUp(auth.id, "no_credential", "자리를 준비하는 사이 이 위탁에 쓸 AI 계정이 없어졌습니다"); throw ended410(); }
   const { CLAUDE_CODE_OAUTH_TOKEN: claude, CODEX_AUTH_JSON: codex, ...env } = login?.env ?? {};
-  const [{ prompt, as }, extra, policy] = await Promise.all([promptOf(t), taskHarnessArgs(t), effectiveDelegatePolicy(loadDelegatePolicy)]);
+  const [{ prompt, as, opening }, extra, policy] = await Promise.all([promptOf(t), taskHarnessArgs(t), effectiveDelegatePolicy(loadDelegatePolicy)]);
+  // 로그인 갱신과 지시 준비 중 담당이나 요청자의 권한이 바뀌면 지시도 자격도 전달하지 않는다.
+  await checkDelegatedAccess(auth.id, t);
   const flags = [...harnessFlagArgs(t.harness, t.flags ?? {}), ...extra, ...(codex ? ["-c", 'cli_auth_credentials_store="file"', ...CODEX_APPS_OFF_ARGV] : [])];
   const callback = newJobSecret(), sessionId = auth.session_id!;
   await withTx(async (c) => {
@@ -236,6 +261,7 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
     //  시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다.
     const row = await one(c, `UPDATE org_task SET session_id=$2, task_dir=$3, attempt=attempt+1, started_at=now(), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [l.task, sessionId, dir]);
     if (!row || !(await markUp(c, l))) throw ended410();
+    await noteTaskOpening(c,l.run,l.segment,opening);
   });
   //  판의 라이블리 호출이 이 워크스페이스로 오게 묶는다(task-store.markRunning 과 같다). 하네스는 아직 뜨지 않았다.
   const ws = currentTenant()?.id;

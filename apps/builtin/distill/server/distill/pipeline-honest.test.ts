@@ -105,12 +105,24 @@ test("③ 기준이 자리표뿐인 뼈대를 «설정됨» 으로 세지 않는
     "자리표 표식이 공유 상수가 아니다 — 문구가 갈리면 집계가 조용히 틀린다");
 });
 
-test("④ 수집이 끝나면 증류를 지금 민다", () => {
+test("④ 수집이 끝나면 두 종류의 증류 중 주기형만 앞당긴다", async t => {
   assert.match(CONNECTOR, /void nudgeDistillNow\(\);/, "수집 완료가 증류로 이어지지 않는다");
-  assert.match(CONNECTOR, /action IN \('distill_sources_headless','distill_sources'\)/, "증류 잡을 찾지 않는다");
-  //  시각형(cron_expr) 잡은 깨우지 않는다 — 깨우면 «야간에만» 같은 벽시계 약속이 수집 주기마다 깨진다(distill-nudge.ts).
-  assert.match(CONNECTOR, /SELECT id, cron_expr FROM org_cron/, "잡의 시각 설정을 안 읽는다 — 시각형 잡을 가를 수 없다");
-  assert.match(CONNECTOR, /\.filter\(\(r\) => isNudgeableDistillJob\(/, "시각형 잡을 걸러내지 않는다");
+  const { itemsPool } = await coreModule<typeof import("../../../../../src/db/client.js")>("db/client.js");
+  const { nudgeDistillNow } = await coreModule<typeof import("../../../../../src/scheduler/actions/connector.js")>("scheduler/actions/connector.js");
+  const calls: { sql:string; args:unknown[] }[] = [];
+  t.mock.method(itemsPool, "query", async (sql:string, args:unknown[]) => {
+    calls.push({ sql, args });
+    return { rows: [{ id:"night", cron_expr:"30 4 * * *" }] };
+  });
+  await nudgeDistillNow();
+  // 수집 직후의 실행은 예외를 잡고 끝난다. 실제로 읽은 열과 대상, 추가 실행 여부를 함수 밖에서 검사한다.
+  assert.equal(calls.length, 1, "시각형 작업을 예약 시각 밖에서 실행하거나 증류를 조회하지 않았다");
+  const [{ sql, args }] = calls;
+  assert.match(sql, /SELECT\s+id,[^;]*\bcron_expr\b[^;]*FROM org_cron/);
+  assert.match(sql, /WHERE tenant_id=.* AND enabled AND action = ANY\(\$1::text\[\]\) AND NOT run_once/);
+  assert.deepEqual(args, [["distill_sources","distill_sources_headless"]]);
+  assert.match(CONNECTOR, /cronJobsForCollection\(DISTILL_ACTIONS\)\)\.filter\(isNudgeableDistillJob\)/);
+  assert.match(CONNECTOR, /await runCronById\(r\.id, undefined, r\)/, "확인한 예약의 판을 실행에 넘기지 않는다");
   //  수집의 성패를 증류가 좌우하면 안 된다.
   assert.match(CONNECTOR, /async function nudgeDistillNow\(\): Promise<void> \{\s*\n\s*try \{/,
     "증류 실패가 수집 잡을 깬다");

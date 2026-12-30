@@ -283,7 +283,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
         //  「AI 가 답을 기다려요」 알림(#1891)이 전이를 맞게 감지하고도 `notify-app-inactive` 로 전량 거절.
         //  매니지드에서 같은 증상을 #2246 이 이미 겪었다. 여기가 **신규**를, 주기 정비(`builtin-app-seed`)가
         //  **이미 만들어진 것**을 덮는다. 멱등이라 둘이 겹쳐도 안전하다.
-        await seedBuiltinApps().catch((err) => logger.warn({ err, slug }, "새 워크스페이스 빌트인 앱 시딩 실패(비치명 — 주기 정비가 보충한다)"));
+        await seedBuiltinApps(undefined, undefined, { newWorkspace: true }).catch((err) => logger.warn({ err, slug }, "새 워크스페이스 빌트인 앱 시딩 실패(비치명 — 주기 정비가 보충한다)"));
         // #4052 — 증류·분류 자동 실행을 **켠 채로** 시작하고, 만든 사람을 기본 실행 멤버로 앉힌다(정해진 적 없을 때만).
         //  종전엔 이 경로가 두 잡을 아예 안 심어 맥락 관리 화면이 «자동 실행이 없습니다» 로 시작했다(상민님 2026-09-17).
         //  실행 멤버가 비면 잡은 «만든 사람(created_by)» 으로 흐른다 — 여기선 같은 사람이지만, 누구 계정으로 도는지는

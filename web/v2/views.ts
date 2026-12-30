@@ -15,7 +15,7 @@ import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것�
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
 import { whenLabel } from '../lib/omni-order.js';
-import { isMachineOpened } from '../lib/liv-work.js';
+import { hiddenFromHome } from '../lib/liv-work.js';
 import { recentAt, sortRecentSess } from './recent-sess.js';   // #6835 — «최근 세션» 의 순서(시킨 때 · 끝난 때)
 
 export interface Proj {
@@ -115,7 +115,7 @@ export function sessDisplayName(s: Sess, projectName: string): string {
 /** 내가 연 세션을 최근 것부터(#6835) — 폰 홈의 «최근 세션» 과 검색 빈 칸의 «내 최근 세션» 이 같은 줄을 같은 차례로 세운다. */
 export function myRecentSess(data: Pick<V2Data, 'sessions' | 'projects'>): Sess[] {
   const binned = new Set(data.projects.filter(isTrashedProj).map((p) => p.id));
-  return sortRecentSess(data.sessions.filter((s) => isMineSess(s) && !isMachineOpened(s) && !isTrashedSess(s) && !binned.has(s.projectId ?? 0)));
+  return sortRecentSess(data.sessions.filter((s) => isMineSess(s) && !hiddenFromHome(s) && !isTrashedSess(s) && !binned.has(s.projectId ?? 0)));
 }
 
 //  폰 홈의 «최근 세션» 줄 수(#6835) — 처음 셋, [더 보기]를 누르면 열, 그 뒤로 열씩. 펼친 수는 세션을 열었다 돌아와도 남는다(페이지 수명).

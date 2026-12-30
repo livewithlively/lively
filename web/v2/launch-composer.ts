@@ -27,8 +27,10 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
   const update = (): void => {
     const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
     const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
+    const agent = run.querySelector<HTMLSelectElement>('.v2-run-agent')?.selectedOptions[0];
     const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
-    where.textContent = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    const place = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    where.textContent = agent?.value ? agent.text.replace(/^담당 · /, '') + ' · ' + place : place;
     which.textContent = provider ? '· ' + provider : '';
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
@@ -198,7 +200,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   //  (#6324) 홈을 다시 그리면 앞 칸은 버려진다 — 다시 보임을 지켜보던 것을 놓는다(탭마다 칸 하나).
   homePickers.get(host)?.destroy();
-  const runPicker = createRunPicker();
+  const runPicker = createRunPicker({ chooseAgent: true });
   homePickers.set(host, runPicker);
   const runControl = homeRunControl(runPicker.el);
   // 첨부(#1870) — 프로젝트 칸의 새 세션 자리와 **같은 모듈**(v2/compose-attach.ts). 홈은 프로젝트가 없으므로
@@ -271,6 +273,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         }
       } else {
         // #6478 — 응답 전에 탭을 옮기면 원래 홈은 그대로 남는다. 보낸 지시와 그 지시의 선택만 비운다.
+        runPicker.resetAgent();
         ta.value = '';
         att.clear(); mention.clear();
         destMain.clear(); destPre.clear();

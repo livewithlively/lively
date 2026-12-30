@@ -322,7 +322,7 @@ function sessionsPart(ctx: PartCtx): Part {
   tasksPick?.wire(ta);
 
   function newPane(): HTMLElement {
-    if (!runPicker) runPicker = createRunPicker();
+    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true });
     const pane = el('div', { class: 'pn-newpane' },
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),
@@ -405,6 +405,7 @@ function sessionsPart(ctx: PartCtx): Part {
     const made = await spawnSession(prompt.trim(), { projectId: ctx.id > 0 ? ctx.id : null, projectName: projectName(), run: run ?? null, invites: mention.invites(), ...(taskIds.length ? { taskIds } : {}) });
     sending = false; idle();
     if (!made) { ta.focus(); return; }
+    runPicker?.resetAgent();
     seedSessName(made.id, taskIds.length ? String(projTasks().find((t) => Number(t.id) === taskIds[0])?.name || text) : text);
     tasksPick?.clear();
     // 목록에 **지금** 끼워 넣는다 — 20초 폴링을 기다리면 그 사이 세션 화면이 빈 채로 있는다.

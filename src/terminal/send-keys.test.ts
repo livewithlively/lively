@@ -711,12 +711,14 @@ console.log(`\n${pass} passed`);
     else {
       const { runSendKeysPlan } = await import("./send-keys.js");
       //  소켓은 이 시험의 임시 폴더에(-S) — `-L` 이면 tmux 공용 소켓 폴더에 판마다 하나씩 남는다(격리 리뷰).
-      const sock = path.join(tmp, "sk.sock");
+      //  판마다 새 소켓을 쓴다 — 같은 소켓이면 방금 끈 서버가 닫히는 틈에 새 서버가 «server exited unexpectedly» 로 죽는다.
+      let sock = path.join(tmp, "sk0.sock"), round = 0;
       const out = path.join(tmp, "typed.out");
       const T = (argv: string[]): string => execFileSync(TMUX, ["-S", sock, "-f", "/dev/null", ...argv], { encoding: "utf8" });
       const typedBy = async (raw: string, paste: boolean): Promise<{ got: string; oneLine: string }> => {
         fs.rmSync(out, { force: true });
         spawnSync(TMUX, ["-S", sock, "kill-server"]);
+        sock = path.join(tmp, `sk${++round}.sock`);
         //  다 쓴 뒤 이름을 바꿔 넣는다 — `> out` 은 파일을 먼저 만들고 내용은 나중에 써서, 아래 존재 확인이 그 틈에 빈 글('')을 읽었다(CI 간헐 실패).
         T(["new-session", "-d", "-s", "sk", "-x", "200", "-y", "10", `bash -c 'IFS= read -r line; printf %s "$line" > ${out}.tmp && mv ${out}.tmp ${out}'`]);
         const plan = planP("sk", raw, "tmux", { paste });

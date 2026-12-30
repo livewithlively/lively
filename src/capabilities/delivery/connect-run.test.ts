@@ -557,7 +557,13 @@ await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivS
   assert.match(run, /openLivSession\(user, \{ prompt: text, label: CONNECT_RUN_LABEL, harness, recordAsLiv: false, nodeId, tier: "distill" \}\)/, "nodeId 를 넘기지 않는다 · 또는 리브 대화 등급(sonnet)으로 연다");
   assert.match(run, /\.filter\(\(n\) => n\.enabled && !n\.session_host && !isSelfNode\(n\.id\) && nodeOpenTo\(n, userId\)\)/, "후보 필터가 바뀌었다");
   const liv = readFileSync(new URL("../../../src/org/liv/session.ts", import.meta.url), "utf8");
-  assert.match(liv, /\}, \{ nodeId: String\(o\.nodeId \?\? ""\)\.trim\(\), invites: \[\] \}\);/, "openLivSession 이 여전히 중앙 하드코딩");
+  const opts = [
+    'nodeId: String(o.nodeId ?? "").trim(), invites: [],',
+    'source: o.recordAsLiv === false || o.tier === "distill" ? "collect" : o.chat ? "web" : "onboarding"',
+  ].join(" ");
+  const launch = /^\s*const session = await launchSession\(user, \{[\s\S]*?^\s*\}, \{([\s\S]*?)\}\);/m.exec(liv);
+  assert.equal(launch?.[1]?.trim().replace(/\s+/g, " "), opts,
+    "고른 컴퓨터와 가져오기·웹 대화·첫 사용의 실행 출처를 launchSession에 넘겨야 한다");
 });
 
 await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설정값을 node 로 보낸다(비어 있으면 안 보낸다)", () => {

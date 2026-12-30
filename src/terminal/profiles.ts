@@ -8,10 +8,11 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import type pg from "pg";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { getMember, otherMemberHomeIds } from "../org/store/members.js";
-import { mintToken, listTokens, revokeToken, expireTokenSoon } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
+import { mintToken, listTokens, revokeToken, expireTokenSoon, SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { DANGEROUS_SCOPES, isScope } from "../auth/scopes.js";
 import { resolveMemberOsUser, osUsername, isolationInfraReady, osUserExists, memberSlug } from "./terminal-isolation.js";
@@ -24,6 +25,7 @@ import { memberExecConfigured } from "./terminal-isolation.js";   // #2148 — �
 import { execTopology } from "../exec-topology.js";   // #4067 — 세션 이미지의 하네스 목록(설치 판정을 자리 없이)
 import { roots, HARNESSES } from "./catalog.js";
 import { getOpt } from "./tmux-exec.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { loadDesiredOne } from "../sessions/session-desired.js";
 
 const execFileAsync = promisify(execFile);
@@ -201,6 +203,9 @@ const SESSION_TOKEN_LABEL = "session-hooks:";
 //  훅은 세션 최소권한(admin/runtime 제외)이 맞고, MCP 는 사람이 세션에서 실제로 쓰는 표면이라 그 멤버가
 //  가진 만큼을 그대로 들어야 한다(오늘도 공유 파일 토큰으로 그만큼 쓰고 있다 — 다만 **남의 것**으로).
 const SESSION_MCP_TOKEN_LABEL = "session-mcp:";
+export function sessionTokenLabels(boxId: string) {
+  return { hook: SESSION_TOKEN_LABEL + boxId, mcp: SESSION_MCP_TOKEN_LABEL + boxId };
+}
 /** 살아 있는 세션 훅 토큰이 걸린 세션 id 들 — 노드 세션 되채우기(node-session-token-backfill)가 «이미 실어 준 세션인가» 를 이걸로 본다.
  *  한 번에 통째로 읽는다(listTokens 는 표 전체다) — 호출부가 스냅샷 한 판에 한 번만 부른다. */
 export async function sessionHookTokenIds(): Promise<Set<string>> {
@@ -212,10 +217,10 @@ export async function sessionHookTokenIds(): Promise<Set<string>> {
   return out;
 }
 /** 라벨 하나에 걸린 살아있는 자격을 전부 회수 — 재생성 때 옛 것을 즉시 죽인다. 돌려주는 값 = **실제로 죽인 개수**. */
-async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Promise<number> {
+async function revokeSessionTokensLabeled(labels: Set<string>, why: string, issued?: ReadonlySet<string>): Promise<number> {
   let revoked = 0;
   for (const t of await listTokens()) {
-    if (!t.revoked_at && t.label && labels.has(t.label)) {
+    if (!t.revoked_at && t.label && labels.has(t.label) && (!issued || issued.has(t.token_hash))) {
       if (await revokeToken(t.token_hash, why, "terminal-sessions") === "revoked") revoked++;
     }
   }
@@ -230,11 +235,12 @@ async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Pro
  *  목록에서 골라 부르므로(위 필터) '0건인데 성공' 이 구조적으로 안 생긴다 — 거짓 성공은 해시를 직접 받는
  *  창구(org_token_revoke·revokeNodeToken) 쪽 문제였다.
  */
-export async function revokeSessionHookToken(boxId: string): Promise<number> {
-  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession");
+// 생성 직후의 취소는 이 시도가 발급한 것만 회수한다. 같은 번호의 다음 실행은 유지한다.
+export async function revokeSessionHookToken(boxId: string, issued?: ReadonlySet<string>): Promise<number> {
+  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession", issued);
 }
 /** 세션이 내려간 뒤 훅 토큰이 더 사는 시간(초) — 세션 기록 캡처의 «뒤에서 올리는 판» 이 스스로 접는 시간(BG_HARD_MS 15분)과 같다. */
-export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+export { SESSION_HOOK_END_GRACE_SEC };
 /**
  * 세션을 **내릴 때**(사람의 보관·끄기 · 자동 끄기 · 박스 kill) — MCP 자격은 즉시 회수하고, 훅 자격은
  *  SESSION_HOOK_END_GRACE_SEC 뒤에 죽도록 만료를 당긴다(#5611).
@@ -246,13 +252,13 @@ export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
  *
  * 생성 실패 정리·과업 세션 회수처럼 «훅이 올릴 대화가 없는» 자리는 종전대로 revokeSessionHookToken(즉시)을 쓴다.
  */
-export async function retireSessionTokens(boxId: string): Promise<{ revoked: number; expiring: number }> {
-  const hook = `${SESSION_TOKEN_LABEL}${boxId}`, mcp = `${SESSION_MCP_TOKEN_LABEL}${boxId}`;
+export async function retireSessionTokens(boxId: string, captured?: { client: pg.PoolClient; tokens: { token_hash: string; label: string; revoked_at?: unknown }[] }): Promise<{ revoked: number; expiring: number }> {
+  const { hook, mcp } = sessionTokenLabels(boxId);
   let revoked = 0, expiring = 0;
-  for (const t of await listTokens()) {
+  for (const t of captured?.tokens ?? await listTokens()) {
     if (t.revoked_at || !t.label) continue;
-    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions") === "revoked") revoked++; }
-    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions")) expiring++; }
+    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions", captured?.client) === "revoked") revoked++; }
+    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions", captured?.client)) expiring++; }
   }
   return { revoked, expiring };
 }
@@ -263,7 +269,7 @@ export async function mintSessionHookToken(memberId: string, boxId: string): Pro
   const dangerous = DANGEROUS_SCOPES as ReadonlySet<string>;
   const scopes = effectiveScopes(member).filter((s) => isScope(s) && !dangerous.has(s));   // 세션 최소권한(admin/runtime 제외)
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_TOKEN_LABEL}${boxId}` },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "hook" }, label: `${SESSION_TOKEN_LABEL}${boxId}` },
     "createSession", "terminal-sessions",
   );
   return token;
@@ -295,7 +301,7 @@ export async function mintSessionMcpToken(memberId: string, boxId: string): Prom
   // #2174 — 추종으로 굽는다. 이 토큰은 세션 수명 내내 살아 있어서, 그 사이 멤버 권한이 바뀌면 세션만 옛 권한에
   //  묶인다(세션을 껐다 켜야 반영되는 건 사람이 알 길이 없다). 추종이면 다음 호출부터 바로 맞는다.
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "mcp" }, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
     "createSession", "terminal-sessions",
   );
   return token;
@@ -334,7 +340,7 @@ export async function provisionMemberOs(memberId: string): Promise<{ slug: strin
     timeout: 180_000,
     env: { ...process.env, LIVELY_TOKEN: token, MEMBER_NAME: member.display_name || slug, MEMBER_EMAIL: member.email || "" },
     cwd: REPO_ROOT, maxBuffer: 4 * 1024 * 1024,
-  });
+  }).finally(() => forgetMemberOsStatus(memberId));   // 계정만 만들고 뒤에서 실패할 수 있다
   return { slug, osUser: osUsername(slug) };
 }
 
@@ -648,7 +654,32 @@ export function judgeMemberOs(i: {
   return { loggedIn: orphanHome ? null : false, orphanHome };                 // 홈도 없으면 확실히 미로그인
 }
 
-export async function memberOsStatus(memberId: string): Promise<MemberOsStatus> {
+/**
+ * 방금 확인한 로그인 상태(#6820) — 확인 한 번이 도우미 프로그램 둘을 띄우고, 매니지드에서는 그것이 모두 게이트웨이의 CPU 를 쓴다.
+ *  열어 둔 «가져오기» 화면 하나가 8초마다 일곱 번 물었다.
+ *  보여 주기만 하는 화면은 5초 안에 확인한 답을 함께 쓴다(recentMemberOsStatus). 화면이 되묻는 8초보다 짧아, 되물을 때마다 새로 본다.
+ *  로그인을 보고 무엇을 정하는 곳(로그인 확인 · 로그아웃 · 작업 접수)은 memberOsStatus 를 부른다. 늘 새로 보고, 그 답을 다음 화면이 쓴다.
+ *  확인하지 못한 답은 남기지 않는다. 서버가 그 사람의 계정이나 로그인 파일을 바꾸면 forgetMemberOsStatus 로 버린다.
+ */
+const RECENT_LOGIN_MS = 5_000;
+const recentLogins = perTenantState(() => new Map<string, { at: number; out: Promise<MemberOsStatus> }>());   // 구성원 id 는 워크스페이스마다 겹친다
+
+export function recentMemberOsStatus(memberId: string): Promise<MemberOsStatus> {
+  const kept = recentLogins().get(memberId);
+  return kept && performance.now() - kept.at < RECENT_LOGIN_MS ? kept.out : memberOsStatus(memberId);
+}
+
+export function forgetMemberOsStatus(memberId: string): void { recentLogins().delete(memberId); }
+
+export function memberOsStatus(memberId: string): Promise<MemberOsStatus> {
+  const recent = recentLogins(), asked = { at: performance.now(), out: readMemberOsStatus(memberId) };
+  recent.set(memberId, asked);
+  const drop = (): void => { if (recent.get(memberId) === asked) recent.delete(memberId); };
+  asked.out.then((st) => { if (st.loggedIn === null) drop(); }, drop);
+  return asked.out;
+}
+
+async function readMemberOsStatus(memberId: string): Promise<MemberOsStatus> {
   const osUser = osUsername(userSlug({ userId: memberId } as LivelyUser));
   const ready = isolationInfraReady();
   const provisioned = await osUserExists(osUser);
@@ -781,13 +812,18 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus,
   return out;
 }
 
+/** 보여 주기만 하는 화면이 읽는 AI 계정 목록 — 로그인은 5초 안에 확인한 답이 있으면 그것을 쓴다(recentMemberOsStatus). */
+export async function recentAiAccounts(user: LivelyUser): Promise<AiAccountStatus[]> {
+  return aiAccountStatus(user, await recentMemberOsStatus(ownerId(user)));
+}
+
 // #1884 헤드리스 하네스 선택 입력 — 이 멤버가 **어느 하네스로든** 로그인돼 있나. 격리 홈(box_) drop-priv 확인과
 //  비격리 프로필/공유 경로 판정을 aiAccountStatus 한 번으로 합친다(격리면 그 안에서 memberOsStatus 결과를 재사용).
 //  loggedIn=null('모름' — 맥 키체인 접근 불가 등)은 넣지 않는다: 모르는 걸 로그인으로 치면 자격 없는 하네스로 잡이
 //  나가 무출력 hang 이 된다(#1101 부류). 못 찾으면 [] — 호출자(node/headless-harness)가 claude 기본으로 접는다.
-export async function memberLoggedInHarnessesAny(memberId: string): Promise<string[]> {
+export async function memberLoggedInHarnessesAny(memberId: string, osSt?: MemberOsStatus): Promise<string[]> {
   const user = { userId: memberId, email: "", scopes: [], projects: [] } as LivelyUser;
-  const osSt = await memberOsStatus(memberId);
+  osSt ??= await memberOsStatus(memberId);
   const accts = await aiAccountStatus(user, osSt);
   return [...new Set([...osSt.loggedInHarnesses, ...accts.filter((a) => a.loggedIn === true).map((a) => a.key)])];
 }
@@ -854,6 +890,7 @@ export async function aiAccountLogout(user: LivelyUser, key: string): Promise<vo
   const rel = HARNESS_CRED[key];
   if (acct.scope === "isolated") {
     await memberFileRemove(osUsername(userSlug(user)), rel);
+    forgetMemberOsStatus(ownerId(user));
     return;
   }
   await fsp.rm(path.join(profileConfigDir(user), ".credentials.json"), { force: true });

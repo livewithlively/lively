@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { describeAttached, folderNote } from "../capabilities/session-apps.js";
-import { GATEWAY_CAPABILITY_NAMES } from "../sessions/gateway-capabilities.js";
+import { GATEWAY_CAPABILITY_NAMES, stageSessionCarry } from "../sessions/gateway-capabilities.js";
 import type { SessionAppRow } from "./session-apps.js";
 
 const src = (rel: string): string => readFileSync(new URL(`../../src/${rel}`, import.meta.url), "utf8");
@@ -17,11 +17,14 @@ const slice = (s: string, from: string, to: string): string => {
 test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 뒤에 넘기고, 붙어 있어야 할 앱 목록을 확보 요청에 싣는다(비었으면 안 싣는다)", () => {
   const s = src("terminal/sessions.ts");
   const fn = slice(s, "export async function createSession(", "\ninterface OwnerMeta");
-  const carry = fn.indexOf("appFolders.carry(input.carryAppsFrom, id)");
+  const transfer = fn.indexOf("appFolders.carry(input.carryAppsFrom, id)");
+  const carry = fn.indexOf("if (!deferNativeCarry) await carryFolders();");
   const inside = fn.indexOf("if (inside) {");
   const list = fn.indexOf("appFolders.listFor(id)");
   const ensure = fn.indexOf("await ensureSessionContainerViaRelay(");
-  assert.ok(carry > 0 && inside > carry, "승계는 컨테이너 갈래 밖(앞)이어야 셀프호스트·노드 아닌 경로도 붙은 앱을 잃지 않는다");
+  assert.match(fn, /const deferNativeCarry = !osUser && !!assetScope;/);
+  assert.equal(fn.match(/await carryFolders\(\);/g)?.length, 2, "네이티브 전용 자격 여부에 따라 정확히 한 자리에서 승계해야 한다");
+  assert.ok(transfer > 0 && carry > transfer && inside > carry, "격리·일반 세션은 컨테이너 분기 전에 승계해야 한다");
   //  검증(작업 폴더 공개범위 · 하네스 · 초대)에서 막힌 복원이 한 번도 안 뜬 id 에 붙은 앱을 남기지 않게 — 승계는 검증 뒤다.
   for (const gate of ["await assertCwdVisible(user, rootKeyUsed, subpathUsed)", '"지원하지 않는 AI 프로그램입니다."', "await validInvites("]) {
     const g = fn.indexOf(gate);
@@ -30,10 +33,23 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.ok(list > inside && ensure > list, "목록 → 확보 순서여야 새 컨테이너에 붙는다");
   //  만들기가 실패하면 승계한 기록을 되돌린다 — 확보 실패 · 판 실패 · (판이 사라진 것을 확인한) 표식 실패.
   assert.match(slice(fn, "await ensureSessionContainerViaRelay(", "await prepareMemberHome("), /await dropOwnRow\(\);\s*await dropCarried\(\);/);
-  assert.match(slice(fn, "try { await tmux(args); }", "const meta = sessionMetaCmds("), /await dropCarried\(\);\s*throw e;/);
+  const credentials = slice(fn, "await prepareMemberHome(user, memberAt);", "const isolatedLaunch =");
+  assert.match(credentials, /await memberWriteFile\(osUser, file,[^\n]+\s*\} catch \(err\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw err;/,
+    "격리된 대화의 자격 파일 준비가 실패하면 넘겨받은 앱을 걷고 그 오류를 다시 던진다");
+  const open = slice(fn, "await openSessionHome(id, view, launchAt,", "const meta = sessionMetaCmds(").replace(/\/\/[^\n]*/g, "");
+  const hook = fn.indexOf("if (assetScope && !hookToken) throw");
+  const mcp = fn.indexOf("if (assetScope && !mcpToken) throw");
+  const check = fn.indexOf("if (assetScope && !await checkKit(launchAt, true))");
+  const deferred = fn.indexOf("if (deferNativeCarry) await carryFolders();");
+  assert.ok(hook > carry && mcp > hook && check > mcp && deferred > check, "네이티브의 두 자격과 최종 설정을 확인하기 전에 앱이나 담당이 넘어갔다");
+  assert.match(open, /if \(deferNativeCarry\) await carryFolders\(\);\s*return tmux\(bindSessionHomeExit\(/);
+  assert.match(open, /return tmux\(bindSessionHomeExit\(args, launch, id, view, created\)\);\s*\}, sessionHomeRecovery\(id\)\);\s*\}\s*catch \(e\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw e;/,
+    "설정 폴더 준비와 실제 판 열기 실패는 둘 다 승계를 되돌린 뒤 원래 오류를 던진다");
   assert.match(slice(fn, "try { await tmuxBatch(meta); }", "if (input.managed)"), /if \(gone\) await dropCarried\(\);/);
   //  되돌림은 이번 호출이 넘긴 기록만 — 같은 id 복원(넘긴 것 없음)이 실패해도 진짜 세션의 붙은 앱을 지우지 않는다.
-  assert.match(fn, /const dropCarried = \(\): Promise<void> => \(carried && appFolders \? appFolders\.drop\(id\)/);
+  assert.match(fn, /if \(appFolders && input\.carryAppsFrom && input\.carryAppsFrom !== id\) \{\s*carried = await appFolders\.carry\(input\.carryAppsFrom, id\)/);
+  assert.match(fn, /const dropCarried = \(\): Promise<void> => carried\?\.rollback\(\)\.catch\(\(\) => undefined\) \?\? Promise\.resolve\(\);/);
+  assert.doesNotMatch(fn, /appFolders\.drop\(|dropSessionApps\(|dropSessionAgents\(/, "같은 번호의 기존 설정까지 지우지 않는다");
   //  맞추기의 주인 조회는 오류를 던지는 쪽이어야 한다(오류를 «주인 없음» 으로 접으면 도는 세션의 폴더를 모두 뗀다 — L2e).
   assert.match(src("apps/session-app-folders.ts"), /sessionOwner: sessionOwnerStrict, canEnter: sessionCanEnter,/);
   assert.match(fn, /\.\.\.\(folderApps && folderApps\.length \? \{ apps: folderApps \} : \{\}\)/);
@@ -49,7 +65,23 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.match(routesSrc, /async function carryAsksToRestored\(oldId: string, newId: string\)[\s\S]{0,900}carrySessionAgents\(oldId, newId\)/, "복원 승계 자리에서 붙인 에이전트를 넘긴다");
   assert.match(routesSrc, /"세션 복제"\);[\s\S]{0,500}carrySessionAgents\(id, session\.id\)/, "세션 복제가 붙인 에이전트를 넘긴다");
   //  #5827 4단계 — 새 id 복원은 붙은 앱과 함께 세션에 붙인 에이전트도 넘기고 · 걷는다(앱이 먼저 · 에이전트 넘기기 실패는 복원을 막지 않는다).
-  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: async \(from, to\) => \{ const n = await carrySessionApps\(from, to\); await carrySessionAgents\(from, to\)\.catch\(\(\) => 0\); return n; \},\s*drop: async \(id\) => \{ const n = await dropSessionApps\(id\); await dropSessionAgents\(id\)\.catch\(\(\) => 0\); return n; \},\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
+  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: \(from, to\) => stageSessionCarry\(from, to, carrySessionApps, carrySessionAgents\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
+});
+
+test("W1b 승계 순서와 예외 — 담당 승계가 안 돼도 앱 승계는 유지하고, 판 생성 실패 시 되돌릴 수 있다", async () => {
+  const calls: string[] = [];
+  const carried = await stageSessionCarry("old", "new", async (from, to, undo) => {
+    calls.push(`app ${from} ${to}`);
+    undo.push(async () => { calls.push("undo app"); });
+    return 1;
+  }, async (from, to) => { calls.push(`agent ${from} ${to}`); throw Error("agent failed"); });
+  assert.equal(carried.count, 1);
+  assert.deepEqual(calls, ["app old new", "agent old new"]);
+  await carried.rollback();
+  assert.deepEqual(calls, ["app old new", "agent old new", "undo app"]);
+  await assert.rejects(stageSessionCarry("old", "new", async () => { throw Error("app failed"); },
+    async () => { calls.push("unexpected"); return 1; }), /app failed/);
+  assert.equal(calls.includes("unexpected"), false);
 });
 
 
@@ -57,6 +89,13 @@ test("W2 복원 — 같은 id 는 넘길 것이 없고, 새 id 는 옛 id 에서
   const r = src("terminal/routes.ts");
   assert.match(r, /\.\.\.\(sameId \? \{\} : \{ carryAppsFrom: id \}\),/);
   assert.match(r, /\.\.\.\(sameId \? \{ reuseId: id \} : \{\}\),/);
+  const remote = slice(r, "created.assetScope = await resumeSessionAssets(id, owner", "await mirrorNodeSession({ ...session, invites }");
+  assert.match(remote, /if \(created\.assetScope\) \{\s*const \{ carrySessionApps \} = await import\("\.\.\/apps\/session-apps\.js"\);\s*carried = await stageSessionCarry\(id, pre\.id, carrySessionApps\);\s*\}\s*const opened = await relayNodeOp/);
+  assert.match(remote, /const undo = async \(\) => \{[\s\S]*?await endSessionAssets\(pre\.id, created\.assetScope\.runId\)[\s\S]*?if \(carried\) await carried\.rollback\(\)[\s\S]*?if \(created\.assetScope && opened\.id !== pre\.id\) throw[\s\S]*?if \(created\.assetScope\) undoNodeRestore = undo;\s*return opened;\s*\} catch \(error\) \{\s*await undo\(\);\s*throw error;/);
+  assert.match(remote, /if \(stopped\?\.ok === true\) \{\s*await revokeIssued\?\.\(\);\s*await undoNodeRestore\?\.\(\);\s*\}[\s\S]*?await bindNodeSessionProjectOrKill\(\{[\s\S]*?onKilled: undoNodeRestore, revokeIssued,/);
+  assert.doesNotMatch(remote, /dropSessionApps\(|dropSessionAgents\(/);
+  assert.match(src("terminal/sessions.ts"), /if \(carried\) onCarry\?\.\(dropCarried\);\s*return \{ id, label,/);
+  assert.match(r, /rollback => \{ undoBoxCarry = rollback; \}\);[\s\S]*?await killSession\(owner, session\.id, \{\}\);\s*await undoBoxCarry\?\.\(\);/);
 });
 
 test("W3 붙이기·떼기는 기록 뒤 앱 폴더를 맞추고 그 결과(folder)를 응답에 싣는다", () => {

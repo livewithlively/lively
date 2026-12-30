@@ -4,11 +4,12 @@
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
 import { choiceChange } from "./run-setup.js";
+import { dutyOptions, type DutyOptions } from "../../agent-runtime/work-settings.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number; /** 이 예약을 부탁한 구성원 — 그 사람의 AI 계정부터 쓴다(#6745). 없으면 에이전트 자신의 정기 업무다. */ asked_by?: string | null }
+export interface Routine { key: string; execution?: DutyOptions; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number; /** 이 예약을 부탁한 구성원 — 그 사람의 AI 계정부터 쓴다(#6745). 없으면 에이전트 자신의 정기 업무다. */ asked_by?: string | null }
 export const ROUTINE_TIMEOUT_MAX = 180;
 
 export const ROUTINES_MAX = 12;
@@ -74,11 +75,19 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
     //  #5827 2단계 — 한 번 실행의 시간 상한(분). 앱 시절 스크럼 40분 · 측정 90분이었다(격리 리뷰 2단계 R2 F5). 없으면 정책 기본.
     const tmo = r.timeout_min === undefined || r.timeout_min === null || r.timeout_min === "" ? undefined : Number(r.timeout_min);
     if (tmo !== undefined && (!Number.isInteger(tmo) || tmo < 1 || tmo > ROUTINE_TIMEOUT_MAX)) errors.push(`${at}.timeout_min 은 1~${ROUTINE_TIMEOUT_MAX} 분이다`);
+    const settings = r.execution == null ? null : dutyOptions.safeParse(r.execution);
+    if (settings && !settings.success) errors.push(`${at}.execution — 업무의 모델, 실행 범위와 결과 기준을 확인해 주세요.`);
     out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false, ...(tmo !== undefined && Number.isInteger(tmo) && tmo >= 1 && tmo <= ROUTINE_TIMEOUT_MAX ? { timeout_min: tmo } : {}),
+      ...(settings?.success && Object.keys(settings.data).length ? { execution: settings.data } : {}),
       ...(r.asked_by === undefined ? {} : { asked_by: typeof r.asked_by === "string" && r.asked_by.trim() ? r.asked_by.trim() : null }) });
     if (r.asked_by != null && typeof r.asked_by !== "string") errors.push(`${at}.asked_by 는 부탁한 본인의 구성원 id(또는 'me')다`);
   });
   return { routines: out, errors };
+}
+/** 저장소 JSON의 키 순서와 무관하게 사용자의 결제 의도가 유지되는 변경인지 확인한다. */
+export function sameExecution(a: unknown, b: unknown): boolean {
+  const canonical = (v: unknown) => JSON.stringify(isObj(v) ? Object.entries(v).sort(([x],[y]) => x.localeCompare(y)) : []);
+  return canonical(a) === canonical(b);
 }
 /**
  * (순수) 예약을 부탁한 사람을 정한다(#6745) — 그 사람의 AI 계정으로 돌게 되므로 본인만 적을 수 있다. asker = 지금 부탁하는 본인(모르면 null).
@@ -89,11 +98,12 @@ export function settleAskers(next: readonly Routine[], before: unknown, asker: s
   const old = new Map(routineList(before).map((r) => [String(r.key), r])), errors: string[] = [];
   const routines = next.map((r): Routine => {
     const { asked_by: said, ...rest } = r, was = old.get(r.key), had = typeof was?.asked_by === "string" ? was.asked_by : null;
-    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md;
+    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md
+      && (was.timeout_min ?? null) === (r.timeout_min ?? null) && sameExecution(was.execution, r.execution);
     const by = said === "me" ? asker : said;
     if (said === "me" && !asker) errors.push(`리듬 '${r.key}' 의 asked_by — 누가 부탁하는지 확인할 수 없는 자리다. 본인이 화면이나 1:1 대화에서 적는다`);
     if (by === undefined) return had && (kept || had === asker) ? { ...rest, asked_by: had } : rest;
-    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일이나 때를 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
+    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일·일정·실행 조건을 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
     return by ? { ...rest, asked_by: by } : rest;
   });
   return { routines, errors };
@@ -113,7 +123,7 @@ export function fillRoutines(v: unknown, before: unknown): unknown {
   return v.map((r) => {
     const was = isObj(r) ? old.get(String(r.key ?? "").trim()) : undefined;
     if (!was || !isObj(r)) return r;
-    const kept = Object.fromEntries(["title", "cron", "task_md", "enabled", "timeout_min"].filter((k) => r[k] === undefined && was[k] !== undefined).map((k) => [k, was[k]]));
+    const kept = Object.fromEntries(["title", "cron", "task_md", "enabled", "timeout_min", "execution"].filter((k) => r[k] === undefined && was[k] !== undefined).map((k) => [k, was[k]]));
     return { ...r, ...kept };
   });
 }
@@ -130,7 +140,7 @@ export function scheduleOnlyChange(before: unknown, after: readonly Routine[], i
   let changed = false;
   for (const r of after) {
     const was = old.get(r.key);
-    if (!was || String(was.title ?? "") !== r.title || String(was.task_md ?? "") !== r.task_md || (was.timeout_min ?? null) !== (r.timeout_min ?? null)) return null;
+    if (!was || !sameExecution(was.execution, r.execution) || String(was.title ?? "") !== r.title || String(was.task_md ?? "") !== r.task_md || (was.timeout_min ?? null) !== (r.timeout_min ?? null)) return null;
     if ((String(was.cron ?? "") === "") !== (r.cron === "")) return null;
     const moved = String(was.cron ?? "") !== r.cron, wasOn = was.enabled !== false, on = r.enabled !== false;
     if ((was.asked_by ?? null) !== (r.asked_by ?? null) && !(moved && !r.asked_by)) return null;
@@ -308,7 +318,7 @@ function routinesChange(before: unknown, after: unknown, known: boolean): string
     const o = old.get(String(r.key));
     if (!o) { added.push(routineName(r)); continue; }
     old.delete(String(r.key));
-    if (["title", "cron", "task_md", "asked_by"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
+    if (!sameExecution(o.execution, r.execution) || ["title", "timeout_min", "cron", "task_md", "asked_by"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
     if ((o.enabled !== false) !== (r.enabled !== false)) (r.enabled !== false ? on : off).push(routineName(r));
   }
   const groups: Array<[string, string[]]> = [["더함", added], ["뺌", [...old.values()].map(routineName)], ["고침", changed], ["켬", on], ["끔", off]];

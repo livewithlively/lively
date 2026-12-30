@@ -320,7 +320,7 @@ export interface NodeReapDeps {
   kill: (nodeId: string, id: string, owner: string) => Promise<void>;
   markEnded: (id: string, e: SessionEndInput, atSec: number) => Promise<boolean>;
   revertEnded: (id: string, why: string, atSec: number) => Promise<boolean>;
-  revokeTokens: (id: string) => Promise<unknown>;
+  prepareEnd: (nodeId: string, id: string, owner: string) => Promise<() => Promise<void>>;
   now: () => number;
 }
 
@@ -346,7 +346,8 @@ function defaultReapDeps(): NodeReapDeps {
     },
     markEnded: (id, e, atSec) => markSessionEnded(id, e, {}, atSec),
     revertEnded: (id, why, atSec) => revertSessionEnded(id, why, atSec),
-    revokeTokens: async (id) => (await import("../terminal/profiles.js")).retireSessionTokens(id),   // #5611 — 훅 토큰은 유예 뒤(SessionEnd 캡처가 그 토큰으로 올린다)
+    prepareEnd: async (nodeId, id, owner) => (await import("../agent-runtime/session-termination.js"))
+      .prepareSessionTermination(id, { nodeId, owner }),
     now: () => Date.now(),
   };
 }
@@ -360,6 +361,7 @@ function defaultReapDeps(): NodeReapDeps {
  */
 export async function reapNodeSession(nodeId: string, id: string, owner: string, over: Partial<NodeReapDeps> = {}): Promise<void> {
   const d: NodeReapDeps = { ...defaultReapDeps(), ...over };
+  const finish = await d.prepareEnd(nodeId, id, owner);
   const seen = await within(d.seen(nodeId, id), END_PREP_MS, undefined);
   const at = Math.floor(d.now() / 1000);
   const end: SessionEndInput = { why: "reclaim", ...(seen !== undefined ? { seen } : {}) };
@@ -377,7 +379,7 @@ export async function reapNodeSession(nodeId: string, id: string, owner: string,
     if (wrote) await d.revertEnded(id, end.why, at).catch(() => false);
     throw e;
   }
-  await Promise.resolve(d.revokeTokens(id)).catch((e) => logger.warn({ err: e, id, node: nodeId }, "원격 PC 하네스 종료 규칙: 훅·MCP 자격 회수 실패(비치명)"));
+  await finish();
 }
 
 // ── 마감 깨움 ─────────────────────────────────────────────────────────────────────────────────────

@@ -17,13 +17,15 @@ const relay = fakeRelay();
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { headlessStatusFor } = await import(`${DIST}/org/credentials/headless-connect.js`);
+const { forgetMemberOsStatus } = await import(`${DIST}/terminal/profiles.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why || ""}`); } };
 const ME = "pgtest-hn-me", BOSS = "pgtest-hn-boss", JOB = "pgtest-hn-job", LANE = "pgtest-hn-lane";
 const saved = (await itemsPool.query(`SELECT context_job_policy FROM org_runtime_config WHERE id=1`)).rows[0]?.context_job_policy ?? null;
 const claude = async () => (await headlessStatusFor({ memberId: ME, isAdmin: false })).harnesses.find((h) => h.key === "claude");
-const both = async () => (await headlessStatusFor({ memberId: ME, isAdmin: false })).harnesses.map((h) => `${h.key}:${h.needed ? "필요" : "아님"}:${h.need_reason}`).sort().join(" ");
+//  이 시험은 로그인 파일을 서버 밖에서 바꾼다 — 화면들이 5초 동안 함께 쓰는 답(#6820)을 버리고 읽는다.
+const both = async () => (forgetMemberOsStatus(ME), await headlessStatusFor({ memberId: ME, isAdmin: false })).harnesses.map((h) => `${h.key}:${h.needed ? "필요" : "아님"}:${h.need_reason}`).sort().join(" ");
 const setRunner = (m) => itemsPool.query(`UPDATE org_runtime_config SET context_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify(m ? { runner_member: m } : { runner_member: null })]);
 const cleanup = async () => {
   await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [JOB]);

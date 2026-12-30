@@ -65,7 +65,7 @@ func (s Spec) check() error {
 	return nil
 }
 
-func (s Spec) args() []string {
+func (s Spec) args(reportFreePages bool) []string {
 	line := "root=/dev/disk/by-id/virtio-livsystem rootfstype=squashfs ro quiet loglevel=3 systemd.show_status=false panic=5"
 	if s.Console != "" {
 		line += " console=ttyS0"
@@ -89,6 +89,10 @@ func (s Spec) args() []string {
 		"-machine", "q35,vmport=off,smm=off", "-accel", "whpx", "-cpu", "max",
 		"-smp", fmt.Sprint(s.CPUs), "-m", fmt.Sprint(s.MemoryMB), "-L", s.Qemu, "-bios", s.Qemu + "/bios-256k.bin", "-rtc", "base=utc,clock=host",
 		"-kernel", s.Kernel, "-initrd", s.Initrd, "-append", line}
+	// 리눅스가 쓰지 않는 쪽만 보고한다. 고정 상한은 그대로 두므로 다시 쓸 때는 할당을 기다리지 않는다.
+	if reportFreePages {
+		a = append(a, "-device", "virtio-balloon-pci,free-page-reporting=on")
+	}
 	if s.Console != "" {
 		a = append(a, "-serial", "file:"+s.Console)
 	}

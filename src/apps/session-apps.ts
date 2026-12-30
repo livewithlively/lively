@@ -17,6 +17,7 @@
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { itemsPool } from "../db/client.js";
+import type { UndoSessionCarry } from "../sessions/gateway-capabilities.js";
 import { getApp, getActiveGrant, type OrgApp, type AppGrantRow } from "../org/store/apps.js";
 import { getSessionState } from "../sessions/session-state.js";
 import { getOpt } from "../terminal/tmux-exec.js";
@@ -87,13 +88,24 @@ export async function pruneSessionApps(appId: string): Promise<string[]> {
  *  재료다). 새 세션에 이미 있는 행은 건드리지 않는다. 옛 행은 남긴다 — 승계가 실패해 옛 id 를 다시 복원할 때의 재료다
  *  (routes 복원의 «확인됐을 때만 옛 행을 정리» 와 같은 규율). 돌려주는 값 = 넘긴 행 수.
  */
-export async function carrySessionApps(fromId: string, toId: string): Promise<number> {
+export async function carrySessionApps(fromId: string, toId: string, undo?: UndoSessionCarry[]): Promise<number> {
   if (!fromId || !toId || fromId === toId) return 0;
   // ON CONFLICT 타깃에 tenant_id — attachAppRow 와 같은 규약(ensureTenantColumn 이 PK 를 (tenant_id, session_id, app_id)로 재작성한다).
   const r = await itemsPool.query(
     `INSERT INTO org_session_app(session_id, app_id, member_id, attached_at, detached_at)
        SELECT $2, app_id, member_id, attached_at, NULL FROM org_session_app WHERE session_id=$1 AND detached_at IS NULL
-     ON CONFLICT (tenant_id, session_id, app_id) DO NOTHING`, [fromId, toId]);
+     ON CONFLICT (tenant_id, session_id, app_id) DO NOTHING
+     ${undo ? "RETURNING tenant_id, app_id, xmin::text AS version" : ""}`, [fromId, toId]);
+  if (undo && r.rows.length) {
+    // INSERT가 실제 추가한 행만 대상이다. 같은 키에 누군가 다시 붙였으면 xmin이 달라진다.
+    const added = JSON.stringify(r.rows);
+    undo.push(async () => {
+      await itemsPool.query(
+        `DELETE FROM org_session_app a USING jsonb_to_recordset($2::jsonb) AS saved(tenant_id uuid, app_id text, version text)
+         WHERE a.session_id=$1 AND a.tenant_id=saved.tenant_id AND a.app_id=saved.app_id
+           AND a.xmin::text=saved.version AND a.detached_at IS NULL`, [toId, added]);
+    });
+  }
   return r.rowCount ?? 0;
 }
 
@@ -279,11 +291,13 @@ export function requireUsableApp(app: OrgApp | null, appId: string): OrgApp {
  *  ⚠ 캐시하지 않는다 — 떼는 순간 막혀야 한다(머리말).
  */
 export async function requireAttachedApp(
-  q: { sessionId: string; member: string; appId?: string | null; tool: string; scopes?: readonly string[] },
+  q: { sessionId: string; member: string; appId?: string | null; tool: string; scopes?: readonly string[]; selectedApps?: readonly string[] },
   deps: AttachDeps = liveDeps,
 ): Promise<string> {
   await requireSessionParticipant(q.sessionId, q.member, deps);
-  const attached = await deps.listAttached(q.sessionId);
+  const rows = await deps.listAttached(q.sessionId);
+  const { selectedApps } = q;
+  const attached = selectedApps ? rows.filter(row => selectedApps.includes(row.app_id)) : rows;
   const want = String(q.appId ?? "").trim();
   let appId: string;
   if (want) {

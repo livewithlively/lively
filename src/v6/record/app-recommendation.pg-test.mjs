@@ -1,0 +1,55 @@
+// 앱이 추천한 담당은 사람이 고르기 전에는 생기지 않는다. 승인 시점의 원본과 승인 주체를 다시 확인한다.
+import { D, policyWorld } from "./test-world.mjs";
+await policyWorld("agent_recommend", async ({ W1,W2,inW,sql,chk,callIt,mintToken,rest,record,define,scopes,attempt }) => {
+  const { parseAppManifest } = await import(D+"/apps/manifest.js");
+  const app="paper", template="editor", role="새 소식을 검토합니다.";
+  const make = title => parseAppManifest({id:app,title:"자료",version:"1.0.0",provides:{agents:[{key:template,title,role}]}});
+  const manifest = make("편집");
+  await sql(W1,"INSERT INTO org_app (id,version,manifest,status,title,content_hash) VALUES ($1,'1.0.0',$2,'active','자료','news')",[app,JSON.stringify(manifest)]);
+  const ticket = async member => (await inW(W1,()=>mintToken({userId:member,memberId:member,scopes:[...scopes,...(member==="boss"?["admin","runtime"]:[])],label:"device-cli"},"pgt"))).token;
+  const web = (tool,args) => inW(W1,()=>record.call(tool,{member:"boss",admin:true,surface:"web"},args));
+  const review = id=>web("change_review",{id,action:"approve",note:"동의합니다."});
+  const agent="reading", key="keeper";
+  const get = async key => (await sql(W1,"SELECT * FROM agent WHERE key=$1",[key]))[0];
+  await define(W1,{key,name:"기록",charter_md:"기록을 정리합니다.",sponsor_member:"sp",requesters:[{kind:"member",id:"u1"}]});
+  const sp=await ticket("sp"), other=await ticket("u2"), owner=await ticket("boss");
+  const path="/api/ui/record/recommendations/"+app;
+  const restOffers = await rest(sp,"GET",path);
+  const offers = await callIt(sp,"agent_recommendations",{app});
+  const {recommendations,agents}=restOffers.json??{};
+  chk("같은 선언을 REST와 MCP에서 보고, 조회만으로 에이전트는 생기지 않는다",restOffers.status===200&&offers.ok&&
+    JSON.stringify(recommendations)===JSON.stringify(offers.json?.recommendations)&&recommendations?.[0]?.role===role&&!(await get(agent)),[restOffers.text,offers.text?.slice(0,125)]);
+  chk("관리할 수 있는 담당만 연결 대상으로 나온다",agents?.some(a=>a.key===key)&&!(await rest(other,"GET",path)).json?.agents?.some(a=>a.key===key));
+  const args={app,template,revision:recommendations[0].revision,agent,reason:"검토",create:true,sponsor_member:"sp"};
+  const created=await callIt(sp,"agent_from_app",args);
+  chk("앱 추천을 선택해도 새 담당이 승인 전에 생기지 않는다",created.ok&&created.json?.status==="proposed"&&!(await get(agent)),created.text?.slice(0,150));
+  await review(created.json.change_request_id);
+  const a=await get(agent);
+  chk("승인된 담당은 일반 배움 단계이며 추가 도구·업무·자동 구독이 없다",a?.name==="편집"&&a.stage==="learning"&&!a.app_id&&a.charter_md===role&&
+    !a.tools?.length&&!a.routines?.length&&a.requesters.length===1&&a.requesters[0].kind==="app"&&a.requesters[0].id===app&&
+    !(await sql(W1,"SELECT 1 FROM agent_work_trigger WHERE agent_key=$1",[agent])).length);
+  const connect={app,template,revision:args.revision,agent:key,reason:"호출 허용",create:false};
+  chk("같은 웍스의 다른 사람이 대신 연결하지 못한다",!(await callIt(other,"agent_from_app",connect)).ok);
+  const stale=await web("agent_from_app",connect);
+  await define(W1,{key,requesters:[{kind:"member",id:"u2"}]});
+  chk("판정 전에 바뀐 요청 관계를 덮지 않는다",(await attempt(()=>review(stale.change_request_id))).threw&&(await get(key)).requesters[0].id==="u2");
+  const pending=await web("agent_from_app",connect);
+  await sql(W1,"UPDATE org_app SET manifest=$1 WHERE id=$2",[JSON.stringify(make("변경됨")),app]);
+  chk("앱의 역할이 바뀌면 확인했던 판을 자동 적용하지 않는다",(await attempt(()=>review(pending.change_request_id))).threw);
+  const renewed=(await rest(owner,"GET",path)).json.recommendations[0];
+  const input={...connect,revision:renewed.revision,apply:true,op_key:"once"};
+  const refused = await rest(owner,"POST",path,{...input,op_key:"no-consent"});
+  chk("관리자가 세션의 바로 확정을 허용하지 않으면 설정을 지킨다",refused.json?.code==="human_only");
+  const {setRecordSessionApply} = await import(D+"/v6/record/enabled.js");
+  await inW(W1,()=>setRecordSessionApply(true,"boss","pgt"));
+  const out=await rest(owner,"POST",path,input);
+  const twice=await rest(owner,"POST",path,input);
+  const linked=await get(key);
+  chk("기존 담당의 번호·역할·다른 요청자를 보존하고 한 번만 연결한다",out.json?.status==="applied"&&twice.json?.change_request_id===out.json?.change_request_id&&
+    linked.charter_md==="기록을 정리합니다."&&linked.requesters[0].id==="u2"&&linked.requesters[1].id===app&&linked.requesters.length===2,[out.text,twice.text]);
+  chk("이미 연결한 담당은 목록에서 빠진다",!(await rest(owner,"GET",path)).json.agents.some(a=>a.key===key));
+  const pendingNew=await web("agent_from_app",{...args,revision:renewed.revision,agent:"new-editor"});
+  await sql(W1,"DELETE FROM org_app WHERE id=$1",[app]);
+  chk("앱이 없어지면 미승인 제안은 무효이며 이미 만든 담당은 남는다",(await attempt(()=>review(pendingNew.change_request_id))).threw&&!(await get("new-editor"))&&(await get(agent)).id===a.id);
+  chk("다른 웍스에는 담당이나 제안이 생기지 않는다",!(await sql(W2,"SELECT 1 FROM agent WHERE key=$1",[agent])).length&&!(await sql(W2,"SELECT 1 FROM change_request WHERE payload ? 'recommendation'")).length);
+});

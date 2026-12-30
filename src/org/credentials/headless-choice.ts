@@ -89,9 +89,12 @@ export async function centralLoginDone(memberId: string, harness: string, polled
   if (!memberId || !isHeadlessLoginHarness(harness)) return;
   if (polled) { const c = await readCell(memberId); if (String(c["done_" + harness] ?? "") >= String(c["login_" + harness] ?? "")) return; }
   await mergeCell(memberId, { ["done_" + harness]: new Date().toISOString() });
+  await forgetLoginState(memberId);
   await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
   tellGuests(memberId);
 }
+/** 세션 화면이 확인해 둔 로그인 상태(ai-accounts/login-state)는 앞의 로그인 것이다. */
+const forgetLoginState = async (memberId: string): Promise<void> => (await import("../../ai-accounts/login-state.js")).loginState.forget(memberId);
 /** 켜져 있는 내 컴퓨터의 격리 실행에도 바뀐 로그인을 준다(ai-accounts/guest-login). 기다리지 않는다 — 못 줘도 세션을 만들 때 다시 준다. */
 function tellGuests(memberId: string): void {
   void import("../../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).changed(memberId)).catch((e) => logger.warn({ memberId, err: (e as Error)?.message }, "바뀐 로그인을 격리 실행에 알리지 못했다"));
@@ -100,6 +103,7 @@ function tellGuests(memberId: string): void {
 export async function centralLoggedOut(memberId: string, harness: string): Promise<void> {
   if (!memberId || !isHeadlessLoginHarness(harness)) return;
   await mergeCell(memberId, { ["done_" + harness]: null });
+  await forgetLoginState(memberId);
   (await import("../../ai-accounts/logins.js")).logins.forget(memberId);
   tellGuests(memberId);
 }

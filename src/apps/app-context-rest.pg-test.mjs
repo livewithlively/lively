@@ -150,8 +150,10 @@ try {
   }
   const mgrId = Number((await q(`INSERT INTO org_manager(key,label,kind,enabled) VALUES('w-mgr','w','contradiction',true) RETURNING id`))[0].id);
   await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence) VALUES
-    ($1,'contradiction','knowledge','w-out-1','f1','warn','범위 밖 발견 요약','범위 밖 발견 인용'),
-    ($1,'contradiction','knowledge','w-del-1','f2','warn','지운 문서 발견 요약','지운 설계 비밀 본문 인용')`, [mgrId]);
+    -- 모순 발견은 실제 두 지식 이름으로 식별한다. 한쪽만 있는 행은 아래에서 따로 확인한다.
+    ($1,'contradiction','knowledge','w-out-1','w-uncat-1','warn','범위 밖 발견 요약','범위 밖 발견 인용'),
+    ($1,'contradiction','knowledge','w-del-1','w-uncat-1','warn','지운 문서 발견 요약','지운 설계 비밀 본문 인용'),
+    ($1,'contradiction','knowledge','w-del-1','f2','warn','상대 지식이 없는 발견','출처 없는 인용')`, [mgrId]);
   const fMove = Number((await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence,proposed_action)
     VALUES($1,'mismatch','knowledge','w-uncat-1','f3','note','옮기기','x',$2::jsonb) RETURNING id`, [mgrId, JSON.stringify({ op: "move_category", name: "w-uncat-1", to_category_id: idIn })]))[0].id);
   const catsOf = async (name) => (await q(`SELECT category_id FROM knowledge_category WHERE name=$1`, [name])).map((r) => Number(r.category_id));
@@ -329,6 +331,9 @@ try {
     const fd = await get("/api/ui/org/manager-findings", "tok-app");
     const fdh = await get("/api/ui/org/manager-findings", "tok-human");
     chk("W15c 관리기 발견 목록: 범위 앱 = 403 · 인용 없음 · 사람 = 200 · 지운 문서 발견이 보인다", denied(fd) && !fd.text.includes("비밀 본문 인용") && fdh.status === 200 && fdh.text.includes("지운 문서 발견 요약"), `${fd.status} ${fd.text.slice(0, 100)} · 사람 ${fdh.status} ${fdh.text.slice(0, 100)}`);
+    chk("W15c' 상대 지식을 확인하지 못한 발견은 사람 목록에도 인용이나 요약이 없다",
+      fdh.status===200 && fdh.text.includes("범위 밖 발견 요약") &&
+      !fdh.text.includes("상대 지식이 없는 발견") && !fdh.text.includes("출처 없는 인용"));
     const dl = await get("/api/ui/org/distillers", "tok-app");
     const dlh = await get("/api/ui/org/distillers", "tok-human");
     chk("W15d 증류기 목록(앞머리 묶음): 범위 앱 = 403 · 사람 = 200", denied(dl) && dlh.status === 200, `${dl.status} ${dl.text.slice(0, 100)} · 사람 ${dlh.status}`);

@@ -80,7 +80,7 @@ async function defaultWorkspaceRunner(): Promise<string | null> {
 export const HEADLESS_REQUESTER_MISSING = { status: "error" as const, summary: { error: "실행 멤버 미설정 — 워크스페이스 실행 멤버(context_job_policy.runner_member)를 정하거나, params.requester(멤버 id)를 지정하거나, 로그인 상태로 잡을 다시 저장해 created_by 를 남기세요." } };
 
 // #1101/#4008 헤드리스 실행 모델·추론강도 — 설정(증류기·분류기·관리기 행) 우선, 없으면 잡 params.
-//  ⚠ **여기서 플래그로 굳히지 않는다.** 하네스마다 모델 이름이 완전히 다르므로(opus ↔ gpt-5.6-sol ↔
+//  ⚠ **여기서 플래그로 굳히지 않는다.** 하네스마다 모델 이름이 완전히 다르므로(opus ↔ gpt-6.2-sol ↔
 //   gemini-3.8-flash-high), 어느 CLI 로 돌지 정해지기 전에 값을 확정하면 그 값이 맞는지 판단할 수가 없다.
 //   종전엔 여기서 `{"--model": v}` 를 만들어 넘겼고, 하네스가 그 모델을 모르면 harnessFlagArgs 가 **조용히
 //   버려** `--model` 없이 실행됐다 — 그게 곧 «CLI 계정 기본 모델»(claude 는 fable)이고, 무인 배치가 가장
@@ -139,6 +139,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   // #6830 — 이 업무를 맡은 에이전트. 이 에이전트에 할당된 계정 → 워크스페이스 계정 → 의뢰자의 로그인 차례로 돈다(ai-accounts/duty.ts).
   //  정리 업무가 아닌 정기 작업은 비워 두면 기본 에이전트가 맡는다. null 은 «적지 않는다» 다.
   agentKey?: string | null;
+  agentBinding?: "schedule" | "collect";
   // #6830 — 이 위탁의 시간 상한(초). 비우면 위탁의 기본값(60분)이다.
   timeoutSec?: number;
 }): Promise<{ status: string; summary: unknown }> {
@@ -221,7 +222,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   let task: Awaited<ReturnType<typeof createTask>>;
   // nodePref(#1881) — 잡이 실행 위치를 고정할 수 있다(예: node="central" = 게이트웨이 박스에서).
   //  기본은 미지정(스케줄러 자유 배정 — 오프로드 취지). matchNode 가 node_pref 있으면 그 노드만 후보로 삼는다.
-  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey, timeoutSec: o.timeoutSec }); }
+  try { task = await createTask({ requester: o.requester, requesterSession: marker, prompt: o.prompt, harness, repo: o.repo ?? null, flags: run.flags, nodePref: node, execProfile: o.execProfile ?? null, runRules: o.runRules ?? null, aiAccount: account?.account ?? null, agentKey, agentBinding: o.agentBinding, timeoutSec: o.timeoutSec }); }
   catch (e) { return { status: "error", summary: { error: "위탁 태스크 생성 실패: " + ((e as Error)?.message ?? String(e)), requester: o.requester, harness } }; }
 
   // 요청→즉답: 지금 배치 가능한지 그 자리에서 판정(위탁 스케줄러 tick 을 안 기다림). 안 되면 큐에 남겨 상한 내 재시도(중첩가드가 pileup 차단).

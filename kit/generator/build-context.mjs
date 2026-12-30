@@ -572,6 +572,8 @@ export function buildKitBundle(target, { orgName = "조직", orgLabel = "org", h
   // 게이트웨이 stdio 프록시(#1079) — `lively mcp` 가 import. 번들 동봉(lively.mjs 옆에 둬야 import 해결).
   copyMjsWithHeader(kitAbs("cli/lively-mcp-gateway.mjs"), join(target, "cli", "lively-mcp-gateway.mjs"), "kit/cli/lively-mcp-gateway.mjs", orgLabel);
   copied.push("cli/lively-mcp-gateway.mjs");
+  copyMjsWithHeader(kitAbs("cli/session-mcp.mjs"), join(target, "cli", "session-mcp.mjs"), "kit/cli/session-mcp.mjs", orgLabel);
+  copied.push("cli/session-mcp.mjs");
   // 워크트리 셀프서비스 코어(#900) — lively.mjs·lively-mcp-local.mjs 가 import. 번들 동봉(둘 옆에 둬야 import 해결).
   copyMjsWithHeader(kitAbs("cli/repo-worktree-core.mjs"), join(target, "cli", "repo-worktree-core.mjs"), "kit/cli/repo-worktree-core.mjs", orgLabel);
   copied.push("cli/repo-worktree-core.mjs");

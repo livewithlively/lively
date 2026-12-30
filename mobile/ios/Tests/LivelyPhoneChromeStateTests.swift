@@ -293,6 +293,44 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertEqual(lastReady(f)?["bars"] as? String, "top")
     }
 
+    /// #7016: the bar's background showed as a mint band across the top of every page on an open iPhone Duo.
+    func testSideBarsLeaveNoBandAboveThePage() throws {
+        let f = Fixture()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = f.navigation
+        window.isHidden = false
+        defer { window.isHidden = true }
+        // Stands in for the strip the system takes at the top; without it both layouts would start at zero.
+        f.navigation.additionalSafeAreaInsets.top = 24
+        let mint = UIColor(red: 208.0 / 255, green: 245.0 / 255, blue: 235.0 / 255, alpha: 1)
+        func top() -> CGFloat { f.navigation.view.layoutIfNeeded(); f.content.view.layoutIfNeeded(); return f.bridge.view.convert(f.bridge.view.bounds, to: nil).minY }
+        func bar() -> UINavigationBarAppearance { f.navigation.navigationBar.standardAppearance }
+
+        f.send(1)
+        f.replies[0].1(true)
+        XCTAssertGreaterThan(top(), 0)
+        XCTAssertEqual(bar().backgroundColor, mint)
+
+        f.content.testPlacement = LivelyBarPlacement(side: true, folds: true, fold: nil)
+        f.controller.geometryDidChange()
+        XCTAssertEqual(top(), 0)
+        XCTAssertNil(bar().backgroundColor)
+        XCTAssertNil(bar().backgroundEffect)
+        XCTAssertEqual(f.content.view.backgroundColor, mint)
+
+        // A terminal and a page change must not bring it back.
+        f.send(2, terminal: true); f.replies[1].1(true)
+        XCTAssertEqual(top(), 0)
+        f.send(3, theme: "dark"); f.replies[2].1(true)
+        XCTAssertEqual(top(), 0)
+        XCTAssertNil(bar().backgroundColor)
+
+        f.content.testPlacement = LivelyBarPlacement(side: false, folds: true, fold: nil)
+        f.controller.geometryDidChange()
+        XCTAssertGreaterThan(top(), 0)
+        XCTAssertEqual(bar().backgroundColor, mint)
+    }
+
     func testHalfOpenHingeReachesThePageOnce() {
         let f = Fixture()
         f.send(1)

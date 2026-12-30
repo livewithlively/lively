@@ -2,7 +2,7 @@
 //  과 격리 워크스페이스(공유폴더 managed/<id>)를 그대로 재사용한다. 크론 'map_unmapped' 등이 이 세션을 타깃 삼아 주입.
 //  account = 라이블리 계정/프로필(=클로드 로그인). 지금 맥미니 단일 프로필, 멀티프로필 대비 필드.
 import { itemsPool } from "../db/client.js";
-import { createSession, listSessions, reapCentralSession } from "../terminal/terminal-sessions.js";
+import { listSessions, reapCentralSession } from "../terminal/terminal-sessions.js";
 // 배럴(terminal-sessions.js)이 아니라 모듈에서 직접 — 배럴은 #1313 R15 의 재수출 집합이 계약이라 새 심볼을 늘리지 않는다.
 import { stampManagedMarker } from "../terminal/sessions.js";
 import { isProjectSessionDir } from "../project/project-fs.js";
@@ -270,7 +270,8 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     }
     return { id: m.id, session_id: keep, action: m.session_id === keep ? "alive" : "adopted", reaped };
   }
-  const created = await createSession(user, {
+  const { launchSession } = await import("../terminal/session-launch.js");
+  const created = await launchSession(user, {
     label: m.label || m.id, rootKey: "shared", subpath: m.workspace_subpath || ("managed/" + m.id),
     harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, autoApprove: !!m.auto_approve,
     // #1059 E — 상시 세션은 desired-state DB 미러 skip: keep-alive(ensureAllManagedSessions)가 영속을 소유하므로
@@ -281,7 +282,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     // #2162 — 위의 `managed`(**누구의 것인가** — 정리기용 신원)와 이건 **직교**다: kind 는 **무엇인가**(종류)를
     //  말한다. 종전 `managed: true` 가 그 둘을 한 불리언에 겹쳐 놓아 어느 쪽도 제대로 못 말했다.
     kind: "managed",
-  });
+  }, { nodeId: "", invites: [], source: "schedule" });
   await itemsPool.query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [created.id, m.id]);
   return { id: m.id, session_id: created.id, action: "created" };
 }

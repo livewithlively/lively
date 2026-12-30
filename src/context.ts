@@ -11,7 +11,10 @@ import { allows, permits, type Grants, type Need } from "./auth/permissions.js";
  */
 export interface RunRef { ws: string; run: string; execution?: ExecutionBinding; /** 이 허용 한 가지만 되는 좁은 토큰이면 그 번호. */ grant?: string }
 
+/** 세션을 만든 서버가 발급한 자격이다. 호출자가 보낸 헤더나 토큰 이름에서 추정하지 않는다. */
+export interface SessionCredential { workspaceId: string; sessionId: string; purpose: "hook" | "mcp" }
 export interface LivelyUser {
+  sessionCredential?: SessionCredential;
   userId: string;
   email: string;
   scopes: string[]; // 접근 가능 capability: items | context | admin | runtime | db | memory | code (단일 출처: capabilities/scopes.ts)

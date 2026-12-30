@@ -2,7 +2,7 @@
 //
 //  ⚠ org_manager_finding_report 는 **AI 가 쓰는 도구**다(모순·코드괴리 판정 배치가 결과를 되돌려 적는 경로).
 //   나머지는 사람 화면용. 둘을 같은 파일에 두되 성격이 다름을 명시한다.
-import { actorOf, assertKnowledgeAnnotatable, assertKnowledgeWritable, itemsPool, lively, restWork, str } from "../core.js";
+import { actorOf, assertKnowledgeAnnotatable, assertKnowledgeWritable, itemsPool, lively, PUBLIC_VIEWER, restWork, str } from "../core.js";
 import type { Capability, CapabilityCtx } from "../../../../../src/capabilities/types.js";
 import { z } from "zod";
 import type { LivelyUser } from "../../../../../src/context.js";
@@ -81,7 +81,7 @@ export const managersCapabilities: Capability[] = [
       criteria_md: z.string().nullable().optional().describe("판단 기준(자유서술) — 모순·코드괴리 프롬프트에 삽입된다"),
       batch_size: z.number().int().min(1).max(200).optional(),
       harness: z.string().nullable().optional().describe("실행할 AI CLI(claude·codex·antigravity·grok). 비우면 자동 — 의뢰자가 로그인한 하네스 중에서 고른다(claude 우선). model 은 **이 하네스의 모델 이름**이어야 한다(다르면 그 하네스의 자동화 기본값으로 대체)."),
-      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=opus · codex=gpt-5.6-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
+      model: z.string().nullable().optional().describe("모델. 비우면 그 하네스의 자동화 기본값(claude=sonnet · codex=gpt-6.2-sol · antigravity=gemini-3.8-flash-high · grok=grok-4.6). ⚠ 비움이 «CLI 계정 기본» 을 뜻하지 않는다 — 무인 배치가 가장 비싼 모델로 도는 것을 막기 위해 라이블리가 기본을 정한다(#4008)."),
       effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
       requester: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
@@ -110,8 +110,9 @@ export const managersCapabilities: Capability[] = [
       limit: req.query?.limit ? Number(req.query.limit) : undefined,
       offset: req.query?.offset ? Number(req.query.offset) : undefined,
     }) }],
-    async (input: Record<string, unknown>) => ({
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => ({
       findings: await listFindings({
+        viewer: ctx?.viewer ?? user.userId ?? PUBLIC_VIEWER,
         managerId: input.manager_id ? Number(input.manager_id) : undefined,
         kind: input.kind ? String(input.kind) : undefined,
         state: input.state ? String(input.state) : undefined,

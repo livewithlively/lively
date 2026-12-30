@@ -101,7 +101,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
       extra: { distiller: b.key, undistilled: b.ids.length, backlog: b.backlog },
       execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
       runRules: DISTILL_RULES,
-      agentKey,
+      agentKey, agentBinding: "collect",
     });
     if (b.distillerId) await recordDistillerRunSafe(b.distillerId, r.status, r.summary);
     // 배치에 낸 자료를 '판정함'으로 기록 — 안 하면 skip 한 것이 다음 배치에 그대로 다시 올라온다(실측 64% 재독).
@@ -254,6 +254,9 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const lockEnforced = await derivedEnforced();
 
   let all: Awaited<ReturnType<typeof listDistillers>>;
+  // 자동 정비보다 먼저 들어온 수동 실행과 개별 레인도 은퇴한 담당의 신원으로 시작하지 않는다.
+  const previous = await agentInCharge();
+  if (previous?.stage === "retired") return { batches: [], considered: 0, skipped: "증류를 맡은 에이전트가 물러났습니다. 새 담당을 정해 주세요." };
   try { all = await listDistillers(); }
   catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
 

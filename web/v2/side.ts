@@ -76,7 +76,7 @@ import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } f
 import { compareProjRows, freshMs } from '../lib/proj-order.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
-import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { LIV_BUCKET_NAME, hiddenFromHome, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { touchText } from '../lib/touch-only.js';
 
 // 기본은 **전부 접힘**(상민님 2026-08-18: 선택된 프로젝트 외에는 다 접어둔다) — 사용자가 편 것만 기억한다.
@@ -251,7 +251,7 @@ function buildRows(data: V2Data): Row[] {
   const noProj: Sess[] = [];
   // 휴지통에 있는 세션(#1851)은 트리의 재료가 아니다 — 휴지통 화면에만 있다.
   //  #5579 — AI · 예약 작업이 연 세션은 트리의 재료가 아니다(main.ts sideInstances ① 머리말).
-  for (const s of data.sessions) { if (isTrashedSess(s) || isMachineOpened(s)) continue; if (s.projectId) { const arr = byProj.get(s.projectId) || []; arr.push(s); byProj.set(s.projectId, arr); } else noProj.push(s); }
+  for (const s of data.sessions) { if (isTrashedSess(s) || hiddenFromHome(s)) continue; if (s.projectId) { const arr = byProj.get(s.projectId) || []; arr.push(s); byProj.set(s.projectId, arr); } else noProj.push(s); }
   const lastOf = (arr: Sess[]) => arr.reduce((m, s) => Math.max(m, s.lastSeen || 0), 0);
   const rows: Row[] = data.projects.map((p) => {
     const all = byProj.get(p.id) || [];
@@ -561,7 +561,10 @@ function bindPinnedMenuOutside(): void {
   if (pinnedMenuOutsideBound) return;
   pinnedMenuOutsideBound = true;
   document.addEventListener('pointerdown', (e) => {
-    if ((e.target as Element | null)?.closest?.('.v2-app-inst-more')) return;
+    const at = e.target as Element | null;
+    if (at?.closest?.('.v2-app-inst-more')) return;
+    //  #7088 — 메뉴를 연 줄의 압정은 메뉴와 함께 뜬다(47-v2-rail.css). 누르기 시작할 때 메뉴를 닫으면 압정도 함께 사라져, 사파리는 그 누름을 버렸다(고정이 안 됐다).
+    if (at?.closest?.('.v2-app-inst-pin')?.parentElement?.querySelector('.v2-app-inst-more[open]')) return;
     document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((menu) => { menu.open = false; });
   });
   document.addEventListener('keydown', (e) => {
@@ -650,7 +653,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
             sv('path', { d: ICONS.trash }))
         : sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' }))),
     //  휴대폰은 ✓ · 휴지통 두 단추 대신 ⋯ 하나다 — 길게 누를 때와 같은 메뉴(완료 · 숨기기 · 휴지통으로)를 연다.
-    pinnedMenu || (!acts && !canClose) ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
+    //   고정 칸을 쓰는 줄(pinnedMenu)도 손가락 기기에서는 아래 작은 메뉴(완료 · 휴지통) 대신 이 단추다(#7088) — 고정할 길이 메뉴 안에 있어야 한다.
+    !acts && !canClose ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
       onclick: (e: Event) => {
         e.preventDefault(); e.stopPropagation();
         const b = e.currentTarget as HTMLElement, r = b.getBoundingClientRect();
@@ -1126,7 +1130,7 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
     //  프로젝트에 안 붙은 세션은 둘로 갈린다 — 위탁 워커는 「리브가 한 일」 카드가, 나머지는 「기타 (미분류)」 카드가 든다.
     //  #5579 — 끝난 AI · 예약 작업 세션은 「지난 세션」 접힘에도 안 든다(홈 사이드바는 그 세션을 스스로 세우지 않는다 — main.ts ① 머리말).
     //   카드에 서는 워커는 사람이 고정한 것뿐이다(#6832 — main.ts sideInstances put).
-    : projectPastRows(last?.data.sessions?.filter((s) => !isMachineOpened(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
+    : projectPastRows(last?.data.sessions?.filter((s) => !hiddenFromHome(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
   const extraRows = extra.rows.map((s) => sessAsInst(s as unknown as Sess, true, ''));
   const folded = [...fold.folded, ...extraRows];
   //  ★ **앞면이 하나도 없으면 접힘을 펴 둔다**(#3778 5판) — foldCardRows 의 "본문이 없으면 덮을 것이 없다" 와

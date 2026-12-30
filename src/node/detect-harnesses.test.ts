@@ -52,6 +52,42 @@ test("F4 — 아무것도 없으면 Cursor 도 없다(셸은 늘 있다)", posix
   assert.ok(!got.includes("cursor"), `${got}`);
 });
 
+// --version 조차 cli-config.json을 만들 수 있다. 성공·실패 모두 원래 설정과 격리한다.
+test("F6 — 버전 조회가 개인 설정을 만들거나 바꾸지 않고, 임시 폴더도 남기지 않는다", posixOnly, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "detect-6933-"));
+  const old = { PATH: process.env.PATH, CURSOR_CONFIG_DIR: process.env.CURSOR_CONFIG_DIR, LIVELY_HARNESS_BIN_DIR: process.env.LIVELY_HARNESS_BIN_DIR };
+  const personal = path.join(dir, "personal");
+  fs.mkdirSync(personal);
+  fs.writeFileSync(path.join(personal, "cli-config.json"), "original");
+  try {
+    process.env.PATH = dir;
+    process.env.CURSOR_CONFIG_DIR = personal;
+    delete process.env.LIVELY_HARNESS_BIN_DIR;
+    for (const exit of [0, 1]) {
+      fs.writeFileSync(path.join(dir, "cursor-agent"), `#!/bin/sh
+[ "$1" = --version ] && [ -d "$CURSOR_CONFIG_DIR" ] || exit 2
+echo "$CURSOR_CONFIG_DIR" > "$PATH/probed"
+echo received > "$CURSOR_CONFIG_DIR/cli-config.json"
+exit ${exit}
+`, { mode: 0o755 });
+      const found = await detectHarnesses(["cursor"]);
+      const probed = fs.readFileSync(path.join(dir, "probed"), "utf8").trim();
+      assert.equal(fs.readFileSync(path.join(personal, "cli-config.json"), "utf8"), "original");
+      assert.notEqual(probed, personal);
+      assert.equal(fs.existsSync(probed), false);
+      assert.deepEqual(found, exit === 0 ? ["cursor"] : []);
+      assert.equal(process.env.CURSOR_CONFIG_DIR, personal);
+      fs.unlinkSync(path.join(dir, "probed"));
+    }
+  } finally {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // #6707 — 고객 기기의 게스트: 세션은 격리 컨테이너 안에서 돌고 실행 파일은 세션 이미지에 있다.
 test("F5 — 세션 이미지의 실행 파일 자리를 받으면 이 컴퓨터의 PATH 가 아니라 그 자리에 있는 것만 보고한다", posixOnly, async () => {
   const image = fs.mkdtempSync(path.join(os.tmpdir(), "detect-6707-"));

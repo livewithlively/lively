@@ -5,13 +5,14 @@
 //   · contradiction·code_drift — 후보를 좁혀 헤드리스 배치로 접수. 판정은 AI 가 하고
 //     org_manager_finding_report 로 되돌려 적는다.
 import { enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, resolveJobRunner } from "../core.js";
-import { agentKeyInCharge } from "../agent/in-charge.js";
+import { agentKeyInCharge, pausedAgent } from "../agent/in-charge.js";
 import { listManagers, getManager, needsLlm } from "../store/managers.js";
 import { runManager, statusForManagerResults, type ManagerRunResult } from "../manage/run-manager.js";
 
 export async function runManagers(
   params: Record<string, unknown>, jobId: string, createdBy: string | null,
 ): Promise<{ status: string; summary: unknown }> {
+  if ((await pausedAgent())?.stage === "retired") return { status: "ok", summary: { skipped: "증류를 맡은 에이전트가 물러났습니다. 새 담당을 정해 주세요." } };
   // 대상 — params.manager 지정이면 그것만, 아니면 켜진 전부.
   let targets;
   try {
@@ -53,7 +54,7 @@ export async function runManagers(
             //  #4012 T3 — 레포가 없는 관리 판만 맥락 잡 샌드박스로 간다. 샌드박스에는 레포 워크트리가 없어서
             //   코드를 읽어야 하는 판(repo 지정)은 종전 경로에 둔다.
             execProfile: o.repo ? null : "context",
-            agentKey,
+            agentKey, agentBinding: "collect",
           })
       : undefined;
     out.push(await runManager(m, enqueue));

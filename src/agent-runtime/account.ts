@@ -8,7 +8,7 @@ import { linkedSource } from "../ai-runs/plan.js";
 import { accountId, BRAND, sameLogin, troubleShown, type Account, type Ask, type Candidate, type Provider, type StuckOwner } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
-import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
+import type { AccountRef, AccountTarget, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, UNSURE } from "./account-plan.js";
 
 export interface AccountDeps {
@@ -16,7 +16,7 @@ export interface AccountDeps {
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
   surface(): Promise<boolean>;
   /** 이 에이전트가 어느 회사의 모델로, 누구의 컴퓨터에서 도나. */
-  runsOn(agentKey: string | null): Promise<{ provider: Provider; place: Ask["place"] }>;
+  runsOn(agentKey: string | null, target?: AccountTarget): Promise<{ provider: Provider; modelUnset: boolean; place: Ask["place"] }>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
   activeHuman(memberId: string): Promise<boolean>;
   /** 그 로그인의 주인(구성원). 없는 계정이면 null. */
@@ -35,13 +35,24 @@ export interface AccountDeps {
 
 export interface Judged { account: AccountRef; use: RunAccountRef | null; note: AccountNote | null; availability: ExecutionAvailability; /** 주인이 고쳐야 하는 계정의 주인들 — 알림에만 쓴다. */ expired?: StuckOwner[] }
 
+interface JudgeInput {
+  agentKey: string | null;
+  requester: Requester | null;
+  not?: readonly string[];
+  builtin?: boolean;
+  /** 실행 정책이 확정한 모델과 컴퓨터. 휴면 상태나 설정 화면의 조회에는 없다. */
+  target?: AccountTarget;
+  /** 이어가는 실행에서는 첫 구간에서 고른 회사의 계정만 쓴다. */
+  bound?: AccountRef | null;
+}
+
 export interface AgentAccounts {
   port: AgentAccountPort;
   /**
    * 이 요청에 지금 쓸 계정 하나와, 없으면 까닭. agentKey 가 없으면 기본 에이전트. not = 이 실행에서 이미 실패한 계정(seatKey) — 다시 고르지 않는다.
    *  builtin = 셸을 쓰는 실행인가. 아니면 에이전트에 정한 컴퓨터가 아니라 이 배포의 자리에서 돌아, 컴퓨터 주인을 가리지 않는다. 모르면 정한 컴퓨터에서 도는 것으로 본다.
    */
-  judge(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
+  judge(q: JudgeInput): Promise<Judged>;
   /** 이 계정으로 도는 실행을 멈춰야 하나 — 멈춰야 하면 사람에게 보일 까닭. 할당 · 승격이 풀렸거나 주인이 나갔거나 API 키 사용이 꺼진 것만 본다(한도 · 로그인은 실행이 스스로 실패한다). */
   stopReason(q: { agentKey: string; account: RunAccountRef; requester: Requester | null; /** 그 계정의 토큰을 주기 직전인가 — 할당 · 승격한 뒤 다른 계정으로 바꿔 로그인했는지도 본다. */ lending?: boolean }): Promise<string | null>;
   /** 실행이 끝났다 — 실패 글이 계정 탓이면 적고, 성공이면 적힌 막힘을 지운다. */
@@ -53,13 +64,22 @@ export interface AgentAccounts {
 export function createAccounts(d: AccountDeps): AgentAccounts {
   const askOf = (r: Requester | null): Pick<PickAsk, "asker" | "scheduleBy"> => ({ asker: askerOf(r), scheduleBy: r?.trigger === "schedule" ? r.createdBy : null });
 
-  async function judge(x: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged> {
-    const agentKey = x.agentKey ?? (await d.defaultAgent()), at = await d.runsOn(agentKey);
-    const account: AccountRef = { kind: "auto", provider: at.provider }, none = (availability: ExecutionAvailability): Judged => ({ account, use: null, note: null, availability });
+  async function judge(x: JudgeInput): Promise<Judged> {
+    const agentKey = x.agentKey ?? (await d.defaultAgent()), at = await d.runsOn(agentKey, x.target);
+    const builtin = x.target?.builtin ?? x.builtin;
+    const ask = askOf(x.requester);
+    const provider = at.modelUnset && x.bound ? x.bound.provider : at.provider;
+    const account: AccountRef = { kind: "auto", provider }, none = (availability: ExecutionAvailability): Judged => ({ account, use: null, note: null, availability });
+    if (x.bound && x.bound.provider !== provider) {
+      return none({ available: false, code: "use_not_allowed", message: "모델이 바뀌어 이전 실행을 이어갈 수 없습니다. 새로 요청해 주세요.", fix: null, until: null });
+    }
     const surface = await d.surface().catch(() => null);
     if (surface !== true) return none(surface === false ? NO_SURFACE : UNSURE);
-    const got = await d.picker.pick({ ...askOf(x.requester), agentKey, provider: at.provider, place: x.builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
-    return got.use ? { account, use: runRefOf(got.use), note: got.note, availability: READY } : { ...none(refused(got.refusal!)), expired: got.expired ?? [] };
+    // 기본 에이전트에게 직접 보낸 메시지에만 적용한다. 첫인사는 실행 전이라 builtin이 아직 없다.
+    const autoPersonal = at.modelUnset && !x.bound && builtin !== false && x.requester?.trigger === "message"
+      && ask.asker.kind === "person" && !!ask.asker.memberId && !!agentKey && (!x.agentKey || agentKey === await d.defaultAgent());
+    const got = await d.picker.pick({ ...ask, agentKey, provider, autoPersonal, place: builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
+    return got.use ? { account: { kind: "auto", provider: got.use.account.provider }, use: runRefOf(got.use), note: got.note, availability: READY } : { ...none(refused(got.refusal!)), expired: got.expired ?? [] };
   }
 
   async function view(agentKey: string): Promise<AgentAccountView> {

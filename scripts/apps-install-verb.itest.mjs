@@ -41,7 +41,8 @@ try {
   assert.ok(installCap && removeCap, "org_app_install/remove 능력 존재(= 이 PR 로 생김)");
   ok("설치/제거 verb 능력 존재");
 
-  const user = { userId: "admin", memberId: "admin", email: "", scopes: ["admin", "context"], projects: ["*"] };
+  const admin = { userId: "admin", memberId: "admin", email: "", scopes: ["admin", "context"], projects: ["*"] };
+  const user = { ...admin, scopes: [...admin.scopes, "runtime"] };
   const ctx = { source: "test" };
 
   // ── 픽스처 앱 패키지: id=itest-inst, 스킬 1개(hi) ──
@@ -55,6 +56,14 @@ try {
 
   const assetCount = async () => Number((await itemsPool.query("SELECT count(*)::int AS n FROM org_harness_asset")).rows[0].n);
   const base = await assetCount();
+
+  // 스킬을 배포하려면 앱 관리와 하네스 설정 편집 권한이 함께 필요하다.
+  await assert.rejects(() => installCap.handler({ source: { kind: "path", path: fixture } }, admin, ctx),
+    { status: 403, message: /하네스 설정/ });
+  assert.equal(await getApp("itest-inst"), null);
+  assert.equal((await listComponents("itest-inst")).length, 0);
+  assert.equal(await assetCount(), base);
+  ok("하네스 설정 권한이 없으면 설치 전에 거절하고 앱과 자산을 남기지 않는다");
 
   // ── 1) 설치(path) — created + 스킬 실전개 ──
   const r1 = await installCap.handler({ source: { kind: "path", path: fixture } }, user, ctx);
@@ -82,17 +91,17 @@ try {
   ok("제거: 자산 회수 + 레지스트리/조인 삭제");
 
   // ── 4) 존재하지 않는 앱 제거 → 404 ──
-  await assert.rejects(() => removeCap.handler({ app_id: "nope-nope" }, user, ctx), /없음|not|404/i, "없는 앱 제거는 거부");
+  await assert.rejects(() => removeCap.handler({ app_id: "nope-nope" }, user, ctx), { status: 404 }, "없는 앱 제거는 거부");
   ok("없는 앱 제거 → 거부");
 
   // ── 5) builtin 은 제거 차단(409) ──
   await seedBuiltinApps();
-  if (await getApp("sources")) {   // #4554 — 예시 앱 hello 는 은퇴했다. 제품에 실린 빌트인으로 잰다(#6578 — inbox 도 은퇴해 자료로)
-    await assert.rejects(() => removeCap.handler({ app_id: "sources" }, user, ctx), /builtin|재시드|409/i, "builtin 제거는 차단");
-    ok("builtin(sources) 제거 차단");
-  } else {
-    console.log("skip builtin 차단 검사(sources 시드 안 됨)");
-  }
+  const sources = await getApp("sources");
+  assert.equal(sources?.status, "active", "자료 앱 설치가 성공해야 한다");
+  assert.equal(sources.source.kind, "builtin");
+  await assert.rejects(() => removeCap.handler({ app_id: "sources" }, user, ctx), { status: 409 }, "기본 앱 제거는 차단");
+  assert.deepEqual(await getApp("sources"), sources, "제거를 거절한 뒤 자료 앱의 상태와 설치 정보가 그대로여야 한다");
+  ok("기본 앱인 자료는 제거할 수 없다");
 
   console.log(`\n✓ ${pass} passed`);
   await itemsPool.end().catch(() => {});

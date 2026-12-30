@@ -95,7 +95,8 @@ const SHELL_MAX = 28;
 export function shellNameFromPrompt(promptRaw: string | null | undefined): string {
   const prompt = String(promptRaw ?? "").trim();
   if (!prompt) return "";
-  const first = prompt.split(/\r?\n/).map((s) => s.trim()).find((s) => s) || prompt;
+  const line = prompt.split(/\r?\n/).map((s) => s.trim()).find((s) => s) || prompt;
+  const first = line.replace(/https?:\/\/\S+/g, " ").trim() || line;
   // 한 줄로 접고 끝의 문장부호를 뗀다 — 잘린 자리에 남는 `?`·`.` 는 이름이 아니라 문장의 흔적이다.
   const one = first.replace(/\s+/g, " ").trim().replace(/[.。!?？…]+$/, "").trim();
   if (!one) return "";

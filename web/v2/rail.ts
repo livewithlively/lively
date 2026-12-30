@@ -30,6 +30,7 @@ import { icon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 메뉴의 등장 · 퇴장
 import { PHONE_MQ } from '../lib/phone-layout.js';
 import { appGlyphName } from '../lib/icon-paths.js';
+import { appPropertiesRow } from './app-properties.js';
 import { openMeModal } from './me-modal.js';
 import { ctxMenu } from './panes-kit.js';   // 우클릭 메뉴 — 곁칸·프로젝트 행과 같은 부품
 import { copyLinkRow, windowRow } from './ctx-registry.js';
@@ -780,6 +781,7 @@ export function appDockRows(key: string): CtxRow[] {
 function dockMenu(x: number, y: number, a: AppDef, pinned: boolean): void {
   ctxMenu(x, y, [
     { label: '열기', icon: 'open', run: () => openRailApp(a) }, ...windowRow(appHref(a)),
+    appPropertiesRow(a.key),
     { sep: true, label: '' },
     pinned ? { label: '독에서 빼기', icon: 'pin', run: () => unpinApp(a.key) } : { label: '독에 고정', icon: 'pin', run: () => pinApp(a.key) },
     copyLinkRow(appHref(a)),

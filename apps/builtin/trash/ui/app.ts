@@ -10,9 +10,10 @@ import {
   confirmDialog, el, fillSlide, fillWhere, fmtSize, guard, holdButton, projIcon, renderMarkdown, replaceKids, rowCheck as cb, sessDot as dot, sessIcon, showCtxMenu, toast, when, whenCell,
 } from '@lively/ui';
 import {
-  auditProjItems, bundleOpen, extraCountsOf, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, TRASH_TABS,
-  type DeletedEntry, type SrcItem, type TabCounts, type TrashedFile, type TrashTab,
+  auditProjItems, bundleOpen, fileTrashUrl, groupByProject, knowItems, levelLabel, matchesQuery, pickInitialTab, srcItems, TRASH_TABS,
+  type DeletedEntry, type SrcItem, type TabCounts, type TrashTab,
 } from './tabs.js';
+import { createTrashSources } from './sources.js';
 
 const PAGE = 50;
 const DOC_TYPE: Record<string, string> = { decision: '결정', concept: '개념', 'how-to': '절차', reference: '참조', research: '조사', entity: '사람·조직' };
@@ -30,41 +31,7 @@ const trashUi = {
   know: null as string | null,           // 지식 탭에서 읽고 있는 문서(name)
 };
 
-// ── 휴지통의 나머지 재료(#3778) — 지식·자료·옛 길로 지운 프로젝트. 세션·프로젝트(data)와 달리 셸의 20초 결에 안 실린다. ──
-//  이 화면이 설 때만 받는다(아래 주기). 못 받았으면 직전 판을 그대로 두고,
-//  한 번도 못 받았으면 화면이 «확인하지 못했어요» 라고 말한다 — 빈 목록을 «없다» 로 단언하지 않는다.
-let extras: { deleted: DeletedEntry[]; files: TrashedFile[] } | null = null;
-let extrasAt = 0;
-let extrasLoading = false;
-let extrasFailed = false;
-let filesFailed = false;
-//  ⚠ 주기 = 60초. 이 목록은 감사 표를 훑는 조회라 셸의 20초 결마다 부르지 않는다(#1851 2차 때의 규율). 되돌리기·완전 삭제 뒤에는
-//   refresh() 가 시각을 0 으로 돌려 바로 다시 받는다. 실패도 같은 주기를 탄다 — 안 그러면 «실패 → 다시 그림 → 곧바로 재시도» 가 쉬지 않고 돈다.
-const EXTRAS_TTL_MS = 60_000;
-let repaintExtras: () => void = () => {};   // 받는 사이 화면을 떠났다 돌아오면 자리가 바뀌므로, 끝났을 때 마지막에 그린 화면을 고친다
-function ensureExtras(repaint: () => void): void {
-  repaintExtras = repaint;
-  if (extrasLoading || ((extras || extrasFailed) && Date.now() - extrasAt <= EXTRAS_TTL_MS)) return;
-  extrasLoading = true;
-  //  ★ 받은 것을 그 종류로 **다시 거른다** — entity 필터를 모르는 옛 서버(배포가 도는 동안의 API · dev)는 그 인자를 말없이 무시하고
-  //   전부를 돌려준다. 안 거르면 세 번 받은 같은 목록이 합쳐져 줄이 세 벌씩 선다(프리뷰 실측 2026-09-20: 지식 43건이 129건으로).
-  const list = (entity: string): Promise<DeletedEntry[]> =>
-    api('/api/ui/deleted?limit=500&entity=' + entity).then((d: any) => ((Array.isArray(d?.entries) ? d.entries : []) as DeletedEntry[]).filter((e) => e.entity === entity));
-  //  파일 자료 목록은 따로 실패할 수 있다(옛 서버·일시 오류) — 그 하나 때문에 지식·프로젝트 탭까지 비우지 않는다.
-  //   대신 자료 탭이 «파일 자료는 확인하지 못했어요» 라고 말한다(빈 목록을 «없다» 로 단언하지 않는다).
-  const fileList = api('/api/ui/source-trash').then((d: any) => { filesFailed = false; return (Array.isArray(d?.entries) ? d.entries : []) as TrashedFile[]; })
-    .catch(() => { filesFailed = true; return [] as TrashedFile[]; });
-  void Promise.all([list('knowledge'), list('source'), list('project'), fileList])
-    .then(([k, s, p, f]) => {
-      extras = { deleted: [...k, ...s, ...p], files: f }; extrasAt = Date.now(); extrasFailed = false;
-      //  사이드바 「휴지통 N」에 이 화면이 센 값을 그대로 준다 — 배지와 탭 숫자가 어긋나지 않는다. 파일 목록을 못 받았으면 주지 않는다(0 이라 단언하지 않는다).
-      if (!filesFailed) setTrashCounts(extraCountsOf(extras.deleted, extras.files));
-    })
-    .catch(() => { extrasFailed = true; extrasAt = Date.now(); })
-    .finally(() => { extrasLoading = false; repaintExtras(); });
-}
-//  지식 읽기 칸의 본문 — 한 번 읽은 것은 다시 안 부른다. null = 못 읽음(지워졌거나 권한 없음).
-const previewCache = new Map<string, { title: string; body_md: string; truncated: boolean } | null>();
+const sources = createTrashSources(api, setTrashCounts);
 
 // ══════════════════════════════════ 휴지통 ══════════════════════════════════
 //  안 D(원준 2026-09-20 "D로 해서 매니지드까지") — **네 탭으로 하드하게 가르고, 탭마다 그 종류의 원래 생김새로.**
@@ -75,8 +42,12 @@ const previewCache = new Map<string, { title: string; body_md: string; truncated
 //  종전 안 A 의 곁칸은 걷었다 — 「안에 든 것」은 탭 안에서 말한다(프로젝트 = 세션 목록, 지식 = 본문). 세션이 남긴 결과물은
 //  [완전 삭제…] 창이 이름까지 보여 준다(confirmSessionPurge* — 판정은 그대로 #1850 P2~P4).
 //  잣대(무엇이 어느 탭에 서나 · 묶는 법 · 처음 설 탭)는 tabs.ts(순수, scripts/trash-tabs.test.mjs).
-export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void): void {
+export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void, requested?: TrashTab): void {
   const ui = trashUi;
+  const { extras, extrasFailed, incomplete, previews: previewCache } = sources;
+  if (requested && requested !== ui.tab) {
+    ui.tab = requested; ui.shown = PAGE; ui.q = ''; ui.sel.clear();
+  }
   // ── 재료 ──
   const ss = data.sessions.filter(isLooseTrashedSess).sort((x, y) => String(y.trashedAt || '').localeCompare(String(x.trashedAt || '')));
   const tps = data.projects.filter((p) => isTrashedProj(p)).sort((x, y) => String(y.trashed_at || '').localeCompare(String(x.trashed_at || '')));
@@ -89,7 +60,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   const tab = ui.tab;
   const T = TRASH_TABS.find((t) => t.key === tab)!;
   const sessName = (s: Sess): string => sessText(s, projName(data, s.projectId)).main || s.label || s.id;
-  const refresh = (): void => { extrasAt = 0; invalidateTrashCounts(); changed(); };
+  const refresh = (): void => { sources.invalidate(); invalidateTrashCounts(); changed(); };
 
   type Item = { kind: 'project'; key: string; at: string; p: Proj; bundle: Sess[] } | { kind: 'session'; key: string; at: string; s: Sess };
 
@@ -183,14 +154,14 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     const sid = logSid(s);
     try {
       if (sid) {
-        const choice = await confirmSessionPurge({ sid, node: logNode(s), title: `「${name}」${eulReul(name)} 완전히 지울까요?`, remoteNode: logNode(s) || null });
+        const choice = await confirmSessionPurge({ sid, node: logNode(s), title: `“${name}”${eulReul(name)} 완전히 지울까요?`, remoteNode: logNode(s) || null });
         if (!choice) return;
         const r = await purgeSessionRecord(sid, logNode(s), choice);
         const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
         if (!m.ok.length) { toast('대화 기록은 지웠지만 휴지통에서 빼지 못했어요. ' + m.why, true); refresh(); return; }
         toast(purgedToast(r));
       } else {
-        if (!await confirmSessionPurgeLocal({ title: `「${name}」${eulReul(name)} 완전히 지울까요?` })) return;
+        if (!await confirmSessionPurgeLocal({ title: `“${name}”${eulReul(name)} 완전히 지울까요?` })) return;
         await purgeLocal(s); return;
       }
       refresh();
@@ -301,6 +272,17 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', say: text });
   const emptyNote = (what: string, how: string): HTMLElement => note(ui.q.trim() ? '찾는 이름이 없어요.' : `버린 ${what}이 없어요. ${how}`);
   const waiting = (): HTMLElement | null => extras ? null : note(extrasFailed ? '목록을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '확인하는 중…');
+  const failure = (tab: TrashTab): HTMLElement | null => {
+    const why = sources.failure(tab);
+    if (!why) return null;
+    const retry = tx('다시 시도', '목록을 다시 확인합니다', () => {
+      if (sources.loading) return;
+      sources.invalidate();
+      renderTrash(host, data, changed);
+    }) as HTMLButtonElement;
+    retry.disabled = sources.loading;
+    return el('div', { class: 'v2-bin-empty', role: 'status' }, why, ' ', retry);
+  };
 
   // ── 선택 줄 — 탭마다 제 동사 ──
   const paintBar = (): void => {
@@ -377,7 +359,9 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     }
     if (projRows.length) kids.push(el('section', { class: 'v2-trash-grp' }, ...projRows.filter(Boolean) as HTMLElement[]));
     const m = more(visProj.length); if (m) kids.push(m);
-    if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', '사이드바에서 프로젝트의 메뉴를 열고 [휴지통으로]를 고르면 여기에 들어와요.') : (waiting() as HTMLElement));
+    const partial = failure('proj');
+    if (partial) kids.push(partial);
+    else if (!visProj.length && !visOld.length) kids.push(extras || tps.length ? emptyNote('프로젝트', '사이드바에서 프로젝트의 메뉴를 열고 [휴지통으로]를 고르면 여기에 들어와요.') : (waiting() as HTMLElement));
     // ── 옛 길로 지운 것 — 프로젝트 앱의 [삭제]는 아직 휴지통을 거치지 않고 바로 지운다. 남는 것은 이름·본문뿐이다. ──
     if (visOld.length) {
       kids.push(el('section', { class: 'v2-trash-old' },
@@ -397,8 +381,8 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
 
   const paintSrc = (): void => {
     const w = waiting(); if (w) { replaceKids(body, w); return; }
-    const partial = filesFailed ? note('지운 파일 자료의 목록은 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.') : null;
-    if (!visSrc.length) { replaceKids(body, ...[partial, partial && !ui.q.trim() ? null : emptyNote('자료', '프로젝트의 자료 칸에서 파일을 지우면 여기로 와요.')].filter(Boolean) as HTMLElement[]); return; }
+    const partial = failure('src');
+    if (!visSrc.length) { replaceKids(body, partial || emptyNote('자료', '프로젝트의 자료 칸에서 파일을 지우면 여기로 와요.')); return; }
     replaceKids(body, ...[partial].filter(Boolean) as HTMLElement[], el('div', { class: 'v2-trash-grid' }, ...visSrc.slice(0, ui.shown).map((x) => {
       const where = x.origin === 'file' ? [x.projectId ? projName(data, x.projectId) : '', x.bytes ? fmtSize(x.bytes) : ''].filter(Boolean).join(' · ') : x.sub;
       const one = looseOfSrc(x);
@@ -415,7 +399,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   };
 
   const paintKnow = (): void => {
-    const w = waiting(); if (w) { replaceKids(body, w); return; }
+    const w = waiting() || failure('know'); if (w) { replaceKids(body, w); return; }
     if (!visKnow.length) { replaceKids(body, emptyNote('지식', 'WIKI 문서의 ⋯ ▸ [삭제]로 지운 지식이 여기로 와요.')); return; }
     if (!ui.know || !visKnow.some((d) => d.key === ui.know)) ui.know = visKnow[0].key;
     const cur = visKnow.find((d) => d.key === ui.know)!;
@@ -461,11 +445,15 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
 
   // ── 조립 ──
   replaceKids(segEl, ...TRASH_TABS.map((t) => el('button', { class: 'v2-trash-segb' + (t.key === tab ? ' on' : ''), type: 'button', role: 'tab', 'aria-selected': String(t.key === tab),
-    onclick: () => { ui.tab = t.key; ui.shown = PAGE; try { localStorage.setItem(TAB_STORE, t.key); } catch { /* 기억 못 해도 화면은 선다 */ } renderTrash(host, data, changed); } },
-    el('span', { text: t.label }), el('span', { class: 'n', text: (t.key === 'sess' || extras || (t.key === 'proj' && tps.length)) ? counts[t.key].toLocaleString('en-US') : '…' }))));
+    onclick: () => {
+      ui.tab = t.key; ui.shown = PAGE; try { localStorage.setItem(TAB_STORE, t.key); } catch { /* 기억 못 해도 화면은 선다 */ }
+      host.dispatchEvent(new CustomEvent('trash-tab', { detail: t.key }));
+      renderTrash(host, data, changed);
+    } },
+    el('span', { text: t.label }), el('span', { class: 'n', text: !incomplete(t.key) && (t.key === 'sess' || extras || (t.key === 'proj' && tps.length)) ? counts[t.key].toLocaleString('en-US') : '…' }))));
   emptyBtn.textContent = `${T.label} 비우기`;
   emptyBtn.title = `휴지통의 ${T.label} 탭에 든 것을 전부 완전히 지웁니다`;
-  emptyBtn.hidden = counts[tab] === 0;
+  emptyBtn.hidden = counts[tab] === 0 || incomplete(tab) || (tab !== 'sess' && !extras);
   emptyBtn.onclick = emptyTab;
 
   const hadFocus = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('v2-bin-search');
@@ -486,7 +474,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   if (tab === 'sess') paintSess(); else if (tab === 'proj') paintProj(); else if (tab === 'src') paintSrc(); else paintKnow();
   paintBar();
   fillSlide(segEl as HTMLElement, segFrom);   // 수(…→3)가 채워져 다시 그릴 때는 켜진 탭이 같아 아무 일도 하지 않는다
-  ensureExtras(() => { if (host.isConnected && host.querySelector('.v2-trash')) renderTrash(host, data, changed); });
+  void sources.ensure(() => { if (host.isConnected && host.querySelector('.v2-trash')) renderTrash(host, data, changed); });
   if (hadFocus) { search.focus(); const n = search.value.length; try { search.setSelectionRange(n, n); } catch { /* 일부 브라우저는 search 타입에 거부 */ } }
   if (pane && scrollTop) pane.scrollTop = scrollTop;
 }

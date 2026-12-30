@@ -12,6 +12,8 @@ import { GOOGLE_KIND, GOOGLE_SERVER, GOOGLE_LEGACY_KINDS, isGoogleServer } from 
 import { MICROSOFT_KIND, MICROSOFT_SERVER, isMicrosoftServer } from "../org/credentials/microsoft-oauth.js";
 import { ensureServerToolsSoon } from "./connect-mcp-tools.js";
 import { logger } from "../log.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
+import { isConnectAccount } from "../org/credentials/connect-account.js";
 
 function s(v: unknown, max = 200): string {
   if (v === undefined || v === null) return "";
@@ -40,7 +42,8 @@ const meOauthConnect: Capability = {
     if (!secretsEnabled()) throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
     const name = s((input as Record<string, unknown>)?.server);
     if (!name) throw new HttpError(400, "server 는 필수입니다");
-    await requireOAuthServer(name);
+    const server = await requireOAuthServer(name);
+    if (isConnectAccount(server.auth_kind, name)) await optionalAppGate.assertConnect();
     const r = await startConsent(user.userId, name, user.userId);
     if (r.authorized) {
       //  (#6921) 로그인은 돼 있는데 도구 목록이 빈 서버 — 다시 허용받을 것이 없어 콜백이 오지 않는다. 여기서 채운다.
@@ -197,15 +200,17 @@ const meOauthConnectors: Capability = {
     //  #4211 — 구글은 «이 게이트웨이가 지금 동의를 시작할 수 있나»(ready)를 함께 내린다. 화면이 이걸로 «준비 중»을 가른다.
     //   종전엔 화면에 «준비 중» 이 박혀 있어서, 릴레이·클라이언트가 갖춰져도 코드를 다시 배포해야 열렸다.
     //   구글 줄에만 싣는다 — 다른 커넥터는 서버 행이 있다는 것 자체가 준비의 증거다.
-    const gReady = rows.some((r) => isGoogleServer(r.server)) ? await googleReady().catch(() => false) : false;
+    const connectOn = await optionalAppGate.connectOn();
+    const off = (r: OAuthConnectorRow) => !connectOn && isConnectAccount(r.auth_kind, r.server);
+    const gReady = connectOn && rows.some((r) => isGoogleServer(r.server)) ? await googleReady().catch(() => false) : false;
     //  #4211 — Outlook 줄은 «어느 계정으로 붙었나»(회사/개인)를 함께 싣는다. 회사 계정이면 화면이 관리자 허용 안내를 곁들인다.
     const ms = rows.some((r) => isMicrosoftServer(r.server)) ? mine.find((c) => c.kind === MICROSOFT_KIND && c.scope_key === "" && c.has_secret) : undefined;
     return {
-      connectors: rows.map((r) => ({
+      connectors: rows.filter(r => !off(r) || connected(r)).map((r) => ({
         server: r.server, // 웹이 이 값을 키로 매칭한다 — 어댑터를 바꿔도 이름이 같으면 화면·연결이 그대로다(무중단 승계)
-        note: r.note, used_by: r.used_by,
+        note: r.note, used_by: off(r) ? [] : r.used_by,
         connected: connected(r),
-        ...connectorReadyField(r.server, gReady),
+        ...(off(r) ? { off: true, ready: false } : connectorReadyField(r.server, gReady)),
         ...(isMicrosoftServer(r.server) && ms ? { account: {
           email: typeof ms.meta?.ms_email === "string" ? ms.meta.ms_email : null,
           type: typeof ms.meta?.account_type === "string" ? ms.meta.account_type : null,

@@ -26,3 +26,43 @@ test("셸이 있는 작업에만, 그 도구를 쓸 수 있을 때만 메모리�
   ceiling = ["knowledge_search"]; assert.equal(await opened(shell), undefined, "그 도구를 쓸 수 없는 작업");
   ceiling = ["knowledge_search", "session_resources"]; assert.equal(await opened(shell), MEMORY_NOTE);
 });
+
+test("연결을 열 때 하네스·셸이 정한 설명을 다른 실행 환경과 공유하지 않는다", async t => {
+  const flag = process.env.LIVELY_MCP_SESSIONED;
+  process.env.LIVELY_MCP_SESSIONED = "1";
+  t.after(() => {
+    if (flag === undefined) delete process.env.LIVELY_MCP_SESSIONED;
+    else process.env.LIVELY_MCP_SESSIONED = flag;
+  });
+  const app = express().use(express.json());
+  registerMcpTransport(app, (req, _res, next) => {
+    Object.assign(req, {auth:{token:"t",clientId:"t",scopes:[],extra:{userId:"kim",scopes:["memory"],projects:["*"]}}});
+    next();
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise(r => server.once("listening", r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  const headers = { "content-type":"application/json", accept:"application/json, text/event-stream",
+    [JOB_SHELL_HEADER]:"1", "x-lively-harness":"claude" };
+  const init = await fetch(url, {method:"POST",headers,body:JSON.stringify({
+    jsonrpc:"2.0", id:1, method:"initialize", params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"t",version:"1"}},
+  })});
+  await init.text();
+  const id = init.headers.get("mcp-session-id");
+  assert.ok(id);
+  const session = {...headers, "mcp-session-id":id};
+  const ping = async (extra: Record<string,string>) => {
+    const res = await fetch(url, {method:"POST",headers:{...session,...extra},
+      body:JSON.stringify({jsonrpc:"2.0",id:2,method:"ping"})});
+    await res.text();
+    return res.status;
+  };
+  try {
+    assert.deepEqual(await Promise.all([ping({"x-lively-harness":"codex"}), ping({[JOB_SHELL_HEADER]:"0"})]), [404,404]);
+    assert.equal(await ping({"x-lively-harness":"claude-code"}), 200);
+  } finally {
+    const close = await fetch(url, {method:"DELETE",headers:session});
+    await close.body?.cancel();
+  }
+});

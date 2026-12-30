@@ -8,7 +8,7 @@ import { listOrgHarnessAssets, listAssetPrefs, type OrgHarnessAsset } from "../.
 import { listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
 import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
-import type { PolicyAsset, RunSkill } from "../../agent-runtime/contract.js";
+import type { KitAbility, PolicyAsset, RunSkill } from "../../agent-runtime/contract.js";
 import { subagentTools } from "./run-kit.js";
 
 const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "command", "hook"];
@@ -21,11 +21,12 @@ const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "comman
  *    사람의 컴퓨터에서 도는 실행에서는 그 컴퓨터 주인의 토큰으로 라이블리를 부르고 에이전트에게 «새 프로젝트를 만들어 이 세션을 붙이라» 고 말한다.
  */
 export type NotCarried = "paired_hook" | "person_only" | "other_harness" | "empty" | "unread_tools" | "session_hook";
-const assetNotCarried = (a: OrgHarnessAsset): NotCarried | null => (!a.body.trim() ? "empty" : !["all", "claude"].includes(a.harness) ? "other_harness"
+type JobHarness = NonNullable<KitAbility["harness"]>;
+const assetNotCarried = (a: OrgHarnessAsset, harness: JobHarness): NotCarried | null => (!a.body.trim() ? "empty" : a.harness !== "all" && a.harness !== harness ? "other_harness"
   : a.kind === "subagent" ? (subagentTools(a.frontmatter?.tools) === null ? "unread_tools" : null) : String(a.frontmatter?.["disable-model-invocation"]) === "true" ? "person_only" : null);
 /** 도구를 부를 때 붙는 훅 — 컴퓨터를 쓰는 실행에서 사람의 세션과 같이 막고 살핀다. */
 const TOOL_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
-const hookNotCarried = (h: OrgHook, seeded: boolean, direct: boolean): NotCarried | null => (!h.source_code.trim() ? "empty" : !["all", "claude"].includes(h.harness) ? "other_harness" : (seeded || !TOOL_EVENTS.has(h.event)) && !direct ? "session_hook" : null);
+const hookNotCarried = (h: OrgHook, seeded: boolean, direct: boolean, harness: JobHarness): NotCarried | null => (!h.source_code.trim() ? "empty" : h.harness !== "all" && h.harness !== harness ? "other_harness" : (seeded || !TOOL_EVENTS.has(h.event)) && !direct ? "session_hook" : null);
 
 /** 파일로 깔 때 쓰는 원본 — 서브에이전트 · 커맨드의 머리글과 훅의 붙는 자리(run-kit). */
 export type AssetSource = { asset: OrgHarnessAsset } | { hook: OrgHook };
@@ -33,7 +34,7 @@ export interface RunAsset extends PolicyAsset { /** 화면 · 목록에 보일 �
 
 interface Candidate { notCarried: NotCarried | null; kind: Exclude<RuleAssetKind, "tool">; id: string; version: string; label: string; body: string; description: string; enabled: boolean; targetMembers: string[] | null; owner: string | null; override: boolean | null; pairedHook?: string | null; source?: AssetSource; /** 에이전트(이 에이전트 · 에이전트 전체)나 1:1 의 그 사람을 짚어 켠 훅 */ chosen?: boolean }
 
-async function candidates(agentKey: string, member: string | null): Promise<Candidate[]> {
+async function candidates(agentKey: string, member: string | null, harness: JobHarness = "claude"): Promise<Candidate[]> {
   const [{ isLockedSection }, { effectiveHooks, isSeedHook }] = await Promise.all([import("../../org/delivery/knowledge-index.js"), import("../../org/delivery/seed-hook-lock.js")]);
   const [sections, assets, rows, prefs, own] = await Promise.all([listSections(), listOrgHarnessAssets(), listOrgHooks(), member ? listAssetPrefs({ member_id: member }) : Promise.resolve([]), listHarnessRules({ kind: "hook" })]);
   //  제품이 심은 훅의 본문은 코드가 주인이다 — 구성원의 컴퓨터가 받는 것과 같은 본문을 싣는다.
@@ -45,15 +46,15 @@ async function candidates(agentKey: string, member: string | null): Promise<Cand
   return [
     //  제품이 싣는 사용 안내(세션 · 워크트리 · 화면 쓰는 법)는 사람의 작업 세션을 위한 글이라 실행에는 싣지 않는다 — 워크스페이스가 적은 문구만.
     ...sections.filter((s) => !isLockedSection(s.section) && s.body_md.trim()).map((s): Candidate => ({ notCarried: null, kind: "opening", id: s.section, version: String(s.version), label: s.section, body: s.body_md, description: "", enabled: true, targetMembers: null, owner: null, override: null })),
-    ...assets.map((a): Candidate => ({ notCarried: assetNotCarried(a), source: { asset: a }, kind: a.kind, id: a.id, version: String(a.version), label: a.label || a.id, body: a.body, description: a.description, enabled: a.enabled, targetMembers: a.target_members, owner: a.agent_key ?? null, pairedHook: a.paired_hook_id,
+    ...assets.map((a): Candidate => ({ notCarried: assetNotCarried(a, harness), source: { asset: a }, kind: a.kind, id: a.id, version: String(a.version), label: a.label || a.id, body: a.body, description: a.description, enabled: a.enabled, targetMembers: a.target_members, owner: a.agent_key ?? null, pairedHook: a.paired_hook_id,
       override: pref.get(`harness_asset:${a.id}`) ?? null })),
-    ...hooks.map((h): Candidate => ({ notCarried: hookNotCarried(h, isSeedHook(h.id), direct.has(h.id) || h.agent_key === agentKey), source: { hook: h }, kind: "hook", chosen: pickedHook(h), id: h.id, version: String(h.version), label: h.label || h.id, body: "", description: h.note ?? "", enabled: h.enabled, targetMembers: h.target_members, owner: h.agent_key ?? null, override: pref.get(`org_hook:${h.id}`) ?? null })),
+    ...hooks.map((h): Candidate => ({ notCarried: hookNotCarried(h, isSeedHook(h.id), direct.has(h.id) || h.agent_key === agentKey, harness), source: { hook: h }, kind: "hook", chosen: pickedHook(h), id: h.id, version: String(h.version), label: h.label || h.id, body: "", description: h.note ?? "", enabled: h.enabled, targetMembers: h.target_members, owner: h.agent_key ?? null, override: pref.get(`org_hook:${h.id}`) ?? null })),
   ];
 }
 
 /** 이 실행에 실릴 자산 — 차례는 종류 · 저장된 차례 그대로. member 를 주면(본인과의 1:1) 그 사람의 것을 합친다. likePeople 이 false 면 구성원과 같은 기본값을 뺀다. */
-export async function runAssetsOf(agent: string, member: string | null, likePeople = true): Promise<RunAsset[]> {
-  const [list, forAgent, forMember] = await Promise.all([candidates(agent, member), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
+export async function runAssetsOf(agent: string, member: string | null, likePeople = true, harness: JobHarness = "claude"): Promise<RunAsset[]> {
+  const [list, forAgent, forMember] = await Promise.all([candidates(agent, member, harness), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
   const seen = new Set<string>(), mustRun = new Set(list.filter((c) => c.kind === "hook" && (c.chosen || c.owner === agent || [forAgent, forMember].some((r) => r.get(ruleKey("hook", c.id)) === "require"))).map((c) => c.id));
   const out: RunAsset[] = [];
   const needsHook = new Map<string, string>();

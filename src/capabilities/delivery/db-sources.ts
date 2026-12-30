@@ -17,7 +17,8 @@ import { listDbSourcePasswordNames, deleteDbSourcePassword, dbSourceVaultReady }
 import { logger } from "../../log.js";
 import { invalidatePool } from "../../db/pool.js";
 import { listTableNames, listColumnsMeta } from "../../db/catalog.js";
-import { refreshSources, listSourceConfigs } from "../../db/sources.js";
+import { getSourceConfig, isBuiltinSelfSource, refreshSources, listSourceConfigs } from "../../db/sources.js";
+import { optionalAppGate } from "../../apps/optional-package-gate.js";
 import { listDbSourceGrants, setDbSourceGrants, clearDbSourceGrants, ALL_DB_SOURCES } from "../../org/store/db-source-grants.js";
 import { activeMemberIdsAmong } from "../../org/store/members.js";
 import { existingTeamIds } from "../../v6/team-store.js";
@@ -253,7 +254,8 @@ export const dbSourcesCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const name = sourceOrAll(input.name);
       await refreshSources(true);
-      if (name !== ALL_DB_SOURCES && !listSourceConfigs().some((s) => s.name === name)) throw new HttpError(404, `DB 소스 없음: ${name}`);
+      const source = getSourceConfig(name);
+      if (name !== ALL_DB_SOURCES && !source) throw new HttpError(404, `DB 소스 없음: ${name}`);
       const arr = (v: unknown, what: string): unknown[] => {
         if (v === undefined || v === null) return [];
         if (!Array.isArray(v)) throw new HttpError(400, `${what} 는 배열이어야 합니다`);
@@ -267,10 +269,12 @@ export const dbSourcesCapabilities: Capability[] = [
       const knownTeams = new Set(await existingTeamIds(teams));
       const unknownTeams = teams.filter((t) => !knownTeams.has(t));
       if (unknownTeams.length) throw new HttpError(400, `없는 팀입니다: ${unknownTeams.join(", ")}`);
+      // 모든 소스(*)에는 앞으로 등록될 외부 소스도 포함된다.
+      const allowNew = (source && isBuiltinSelfSource(source)) || await optionalAppGate.connectOn();
       const rows = await setDbSourceGrants(name, [
         ...members.map((id) => ({ kind: "member" as const, id })),
         ...teams.map((id) => ({ kind: "team" as const, id: String(id) })),
-      ], actorOf(user));
+      ], actorOf(user), allowNew ? "replace" : "revoke-only");
       return {
         source: name,
         members: rows.filter((r) => r.subject_kind === "member").map((r) => r.subject_id),
@@ -311,7 +315,9 @@ export const dbSourcesCapabilities: Capability[] = [
       const src = slug(input.source, "source");
       await refreshSources();
       await refreshPolicy();
-      if (!listSourceConfigs().some((s) => s.name === src)) throw new HttpError(404, `db source '${src}' 없음(먼저 등록·활성화)`);
+      const source = getSourceConfig(src);
+      if (!source) throw new HttpError(404, `db source '${src}' 없음(먼저 등록·활성화)`);
+      if (!isBuiltinSelfSource(source)) await optionalAppGate.assertConnect();
       const policy = getSourcePolicy(src);
       const masks = getMaskStyleMap(src);
       // 카탈로그 조회는 엔진 공통 모듈(db/catalog.ts) — pg='public' / mysql=소스 스키마(DATABASE()) (#715).

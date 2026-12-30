@@ -17,7 +17,11 @@ import { confirmDialog, el, icon, replaceKids, sv, toast } from '@lively/ui';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './atoms.js';
 import { josa } from './access-model.js';
 import { handsTile } from './hands.js';
+import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
+import { dutyManager } from './duties.js';
+import { triggerManager } from './triggers.js';
+import { leaderManager, personalMemory } from './memory.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
 import { appAccountsTile } from './app-accounts.js';
@@ -507,9 +511,12 @@ function tabWork(o: J, openD: (id: number) => void): HTMLElement {
   const ds: J[] = (o.decisions ?? []).slice().reverse();
   const rights: J[] = (o.rights ?? []).filter((r: J) => r.open);
   const runs: J[] = o.runs ?? [];
+  const mayManage = hasScope('admin') || (!!meId() && o.agent.sponsor === meId());
   return el('div', { class: 'ag-grid' },
     tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null), runs.length ? el('div', { class: 'ag-list' }, runs.map(runRow)) : empty('아직 실행한 적이 없어요. [지금 실행]을 누르거나 정해 둔 시간이 되면 실행돼요.')),
     tile('w2 h3', head('결정', 'bolt', 'blue', `${ds.length}건`), ds.length ? el('div', { class: 'ag-rows' }, ds.map((d) => decisionRow(d, openD))) : empty('아직 결정이 없어요.')),
+    mayManage ? dutyManager(o.agent.key, o.spec) : null,
+    mayManage ? triggerManager(o.agent.key, o.spec) : null,
     tile('w3', head('무엇을 혼자 정하나', 'sliders', ''),
       rights.length ? el('div', { class: 'ag-list' }, rights.map((r) => el('div', { class: 'ag-li' }, dot(r.tier === 'sole' || r.tier === 'post_review' ? 'live' : r.tier === 'forbidden' ? 'bad' : 'watch'),
         el('span', {}, el('strong', {}, area(r.area)), el('small', {}, `${TIER_LABEL[r.tier] ?? r.tier}${r.ratifier ? ` · ${who(r.ratifier)} 승인` : ''}${r.monitor ? ` · ${who(r.monitor)} 확인` : ''}`)))))
@@ -527,6 +534,7 @@ function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
   const num = (v: unknown, k: string, sub?: string): HTMLElement => el('div', { class: 'ag-stat' }, el('b', {}, String(v ?? 0)), el('span', {}, k), sub ? el('small', {}, sub) : null);
   const changes: J[] = (o.changes ?? []).slice().reverse();
   return el('div', { class: 'ag-grid' },
+    personalMemory(o.agent.key),
     tile('w3 stats',
       num(s.rights_widened, '넓어진 결정권', s.rights_narrowed ? `좁아진 것 ${s.rights_narrowed}` : undefined),
       num(s.beliefs_refuted_by_own_test, '스스로 시험해 고친 믿음'),
@@ -675,6 +683,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
     tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 포함돼요. 사람이 남긴 피드백은 따로 추가돼요.')),
     handsTile(spec, now, dirty),
+    appToolsTile(String(a.key), String(a.name)),
     identityTile(o, teams, redraw),
     grantsTile(o),
     personalUseTile(o),
@@ -781,7 +790,7 @@ async function renderAgent(host: HTMLElement, key: string, params: URLSearchPara
 // ── 판정함 ──────────────────────────────────────────────────────────────────────────────────────
 /**
  * (#6107) 관리자 세션의 바로 확정 — 관리자에게만 판정함 맨 위에 그 스위치를 둔다. 켜면 관리자가 대화 세션에 시킨 변경이 이 판정함을 거치지 않고 반영된다.
- *  세션 · 앱의 자격으로는 못 바꾼다(서버 capabilities/record-switch — 사람의 화면에서 온 요청만 받는다). 에이전트가 스스로 낸 변경은 켜도 여기서 판정한다.
+ *  세션 · 앱의 자격으로는 못 바꾼다(서버 capabilities/record-switch — 사람의 화면에서 온 요청만 받는다). 자기 업무와 호출 규칙의 권한은 별도로 판단한다.
  */
 function sessionApplyCard(redraw: () => void): HTMLElement | null {
   if (!hasScope('admin')) return null;
@@ -801,7 +810,7 @@ function sessionApplyCard(redraw: () => void): HTMLElement | null {
   });
   return el('article', { class: 'ag-judge ag-session-apply' },
     el('h3', {}, `관리자 세션의 바로 확정 · ${on ? '켜짐' : '꺼짐'}`),
-    el('p', { class: 'ag-mute' }, `${on ? '' : '켜면 '}관리자가 대화 세션에서 시킨 에이전트, 목적, 지표 변경이 승인 없이 바로 반영돼요. 에이전트가 스스로 낸 변경은 계속 여기서 승인해요.`),
+    el('p', { class: 'ag-mute' }, `${on ? '' : '켜면 '}관리자가 대화 세션에서 시킨 에이전트, 목적, 지표 변경이 승인 없이 바로 반영돼요. 이 설정을 꺼도 에이전트는 기본적으로 자기 업무와 호출 규칙을 직접 바꿀 수 있어요.`),
     el('div', { class: 'ag-judge-f' }, btn));
 }
 const field = (placeholder: string, rows = 2): HTMLTextAreaElement => el('textarea', { class: 'ag-why', rows: String(rows), placeholder, 'aria-label': placeholder });
@@ -959,6 +968,7 @@ async function renderInbox(host: HTMLElement): Promise<void> {
     el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '승인 요청'), el('p', {}, cards.length ? `${cards.length}건이 나를 기다려요` : '승인, 반려, 평가를 여기에서 해요'))),
     sessionApplyCard(redraw),
+    hasScope('admin') ? leaderManager() : null,
     cards.length ? el('div', { class: 'ag-judges' }, cards)
       : el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('check')), el('h2', {}, '기다리는 것이 없어요'), el('p', {}, '에이전트가 승인을 구하거나 물어볼 것이 생기면 여기 올라와요.')),
     access.grants.length ? el('section', { class: 'ag-sect ag-grants' }, el('h2', { class: 'ag-sh' }, '지금 열려 있는 허용', el('small', {}, String(access.grants.length))),

@@ -20,11 +20,12 @@
 //   M12 공유 폴더 — 볼 수 없는 폴더 · 프로젝트 폴더 · 다른 자리의 공개범위는 묻지도 않는다
 //   M13 설정 화면 — 화면이 «쓴다» 고 보이는 것과 서버가 실행에 주는 것이 이름까지 같다(배정의 켬 · 끔 · 금지 · 금지한 결정 · 뺀 것 · 따로 고른 것, 스위치를 끈 때까지) · 구성원이 없는 에이전트를 책임자가 아닌 사람이 열어도 목록이 있다
 import "../../../scripts/test-apps-root.mjs";   // 앱 폴더 자리를 임시 폴더로
-import { D, J, policyWorld } from "./test-world.mjs";
+import { D, J, enableBuilder, policyWorld } from "./test-world.mjs";
 
 await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, decide, define, inW, lively, mintToken, open, own, record, rest, scopes, setHarnessRule, sql, token }) => {
   await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
   (await import(`${D}/mcp/mcp-surface.js`)).setToolCandidates((await import(`${D}/capabilities/index.js`)).buildToolCandidates());
+  await inW(W1, () => enableBuilder(chk));
   const itself = { system: "lively", externalId: "agent:plain", kind: "automation", memberId: null, standing: "unknown", assurance: "none" };
   const work = async () => open({ conv: null, agent: "plain", requester: { actor: itself, trigger: "schedule", createdBy: null, appId: null }, audience: { scope: "group", placeKey: "lively:work:plain", memberId: null, hasExternal: false }, mode: "autonomous" });
   const U2ish = { ...U1, externalId: "U2X", memberId: "u2", displayName: "유두리" };
@@ -45,6 +46,12 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
   chk("★ M1 있는 작업의 내용은 바꾸지 못하고 때 · 이름은 바꾼다 — 제가 건 서버 작업을 사람의 작업으로 바꾸지도 못한다", has(bend, "때 · 이름") && has(turn, "사람의 이름이나 세션") && rename1.ok && after1.label === "이름만 바꿈" && after1.interval_sec === 7200 && after1.params?.requester === "u1" && (await cron("agent-refresh")).action === "refresh_all", [bend.text, turn.text, rename1.text, after1]);
 
   const on1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: true }), run1 = await callIt(auto, "cron_run_now", { id: "u1-job" }), was1 = await cron("u1-job"); await sql(W1, `UPDATE org_cron SET enabled = true WHERE id = 'u1-job'`);
+  const moveActive = await callIt(auto, "cron_set", { id:"u1-job", interval_sec:900 });
+  const moveOther = await callIt(u2, "cron_set", { id:"u1-job", interval_sec:900 });
+  const afterMove = await cron("u1-job");
+  chk("★ M1 다른 사람이 켜 둔 개인 작업은 실행 주기나 신원을 바꾸지 못한다",
+    has(moveActive) && has(moveOther) && afterMove.enabled && afterMove.params.requester==="u1" && afterMove.interval_sec===7200,
+    [moveActive.ok,moveOther.ok,afterMove.interval_sec]);
   const off1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: false }), now1 = await cron("u1-job"); await callIt(auto, "cron_set", { id: "agent-refresh", enabled: false }); const mineOn1 = await callIt(auto, "cron_set", { id: "agent-refresh", enabled: true });
   chk("★ M1 사람이 꺼 둔 작업은 켜지도 지금 돌리지도 못한다 · 켜져 있는 것을 끄는 것은 된다 · 서버 작업은 켜고 끈다", has(on1, "꺼 둔 것") && has(run1, "꺼 둔 것") && was1.enabled === false && off1.ok && now1.enabled === false && mineOn1.ok && (await cron("agent-refresh")).enabled === true, [on1.text, run1.text, was1, off1.text.slice(0, 200), mineOn1.text.slice(0, 200)]);
 

@@ -632,12 +632,13 @@ export async function installLoginCredential(o: {
   const { resolveMemberOsUser, memberSlug } = await import("./terminal-isolation.js");
   const { memberNodeJson } = await import("./terminal-member-fs.js");
   const { MEMBER_HOME_BASE } = await import("./terminal-transcript.js");
+  const { forgetMemberOsStatus } = await import("./profiles.js");
   //  종전 로그인 자리와 같은 규칙(profiles.userSlug = memberSlug(userId)) — 로그인 확인(aiAccountStatus)이 보는 그 홈이다.
   const osUser = await resolveMemberOsUser(memberSlug(o.memberId));
   if (!osUser) throw new Error("멤버 홈을 찾지 못했습니다");
   const r = await memberNodeJson<{ ok?: boolean; merged?: boolean }>(osUser, INSTALL_LOGIN_JS, {
     home: `${MEMBER_HOME_BASE}/${osUser}`, files: o.files, account: o.account,
-  });
+  }).finally(() => forgetMemberOsStatus(o.memberId));   // 파일만 쓰고 뒤에서 실패할 수 있다
   if (!r?.ok) throw new Error("멤버 홈 쓰기가 끝나지 않았습니다");
   if (o.account && !r.merged) logger.warn({ member: o.memberId }, "login-job: .claude.json 에 계정 정보를 합치지 않음(링크·형식)");
   await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(o.memberId, o.harness)).catch((e) => logger.warn({ member: o.memberId, err: (e as Error)?.message }, "login-job: 로그인한 때를 적지 못함"));

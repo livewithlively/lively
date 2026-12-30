@@ -118,7 +118,7 @@ export { absTime, fmtNum, relTime } from './lib/format.js';
 export { uiKeyCls, uiText } from './lib/uitext.js';
 export { sayInto, sayNode, sayPlain } from './lib/say.js';
 //  떠 있는 레이어(비모달) — 모달 다이얼로그는 web/ui-primitives.ts 소관.
-export { anchoredPopover, closeOverlay, focusMovedIntoFrame, infoPop, openOverlay, toast, withTip } from './lib/overlay.js';
+export { anchoredPopover, closeOverlay, focusMovedIntoFrame, infoPop, liftOverAnchorLayer, openOverlay, toast, withTip } from './lib/overlay.js';
 //  아바타 단일 소스(#473) — 사람 얼굴은 전부 이 한 경로로.
 export { avatarColor, initials, loadPeopleAvatars, personDisplayName, personFace, profileAvatar, setPersonAvatar } from './lib/avatar.js';
 export { personName, type NamedPerson } from './lib/person-name.js';   // 사람 이름 단일 판정(#1813)

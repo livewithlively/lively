@@ -42,7 +42,7 @@ export const REGISTER_SAVE: Readonly<Record<string, { cred?: string; slackServer
   google: { cred: "google_oauth", by: "admin" },
   linear: { cred: "linear_app", by: "admin" },
   outlook: { cred: "microsoft_oauth", by: "admin" },
-  github: { github: true, by: "manage" },
+  github: { github: true, by: "admin" },
 });
 
 const capOf = (caps: Capability[], name: string): Capability => {
@@ -70,7 +70,7 @@ export function slackServerPayload(): Record<string, unknown> {
   };
 }
 
-/** 등록·보기·지우기 권한은 하나다 — org_connect_status 의 registerBy(admin · 깃허브만 manage)와 같다. 화면이 사람 말로 보이게 403. */
+/** 등록·보기·지우기 권한은 org_connect_status의 registerBy와 같다. */
 function assertCanRegister(user: LivelyUser, save: { by: "admin" | "manage" }, verb: string): void {
   if (save.by === "admin") {
     if (!isAdmin(user)) throw new HttpError(403, `라이블리 관리자만 ${verb} 수 있습니다. 관리자에게 요청해 주세요.`);
@@ -86,7 +86,7 @@ const orgConnectRegister: Capability = {
   name: "org_connect_register", title: "외부 앱 앱 등록 값 저장(관리자)",
   description:
     "셀프호스트에서 외부 앱의 «앱 등록» 값(OAuth 클라이언트 · GitHub App)을 금고에 저장한다 — [가져오기] ▸ 그 앱 ▸ 앱 등록 칸과 같은 저장. " +
-    "app: slack(+ 슬랙 연결 창구도 함께) · notion · google · linear · outlook(관리자) · github(워크스페이스 관리, App ID·Client ID·Client secret·Private key·앱 주소 이름). " +
+    "관리자가 등록할 수 있는 앱은 slack(연결 창구 포함) · notion · google · linear · outlook · github(App ID·Client ID·Client secret·Private key·앱 주소 이름)입니다. " +
     "⚠ 비밀 값은 화면에서 넣게 하는 것이 원칙이다 — 대화로 받을 때는 사람에게 먼저 경고한다(연결 스킬 공통 규칙 6). 저장된 값은 다시 볼 수 없다. " +
     "이미 등록돼 있으면 덮어쓴다(바꾸기) — 그 전에 org_connect_registration 의 impact.replace 를 말한다. 매니지드·릴레이는 409. " +
     "REST 등가: POST /api/ui/org/connect/register {app, values}.",

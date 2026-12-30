@@ -102,6 +102,12 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const names = (tl.result?.tools ?? []).map((t) => t.name);
   const human = (await inW(W1, () => mintToken({ userId: "u1", memberId: "u1", scopes, label: "device-cli" }, "pgt"))).token;
   const humanNames = ((await mcp(human, "tools/list", {})).result?.tools ?? []).map((t) => t.name);
+  const ownSession = ["agent_access","agent_access_revoke","agent_personal_use","agent_personal_use_set","agent_assets","agent_account"];
+  chk("T1 권한·동의·개인 계정은 사람·에이전트의 대화 도구에 자동 노출하지 않는다",
+    ownSession.every(x=>!humanNames.includes(x) && !names.includes(x)) &&
+    !humanNames.includes("agent_access_decide") && !humanNames.includes("agent_account_keys"));
+  const ownCalls=await Promise.all(ownSession.map(name=>callIt(human,name,{agent:"liv",on:false})));
+  chk("T1 목록에 없는 설정 이름을 직접 보내도 실행되지 않는다",ownCalls.every(r=>!r.ok));
   chk("T1 도구 목록 — 실행 토큰은 정책의 도구만 · 사람의 세션에는 권한 청하기가 없다", names.length > 0 && names.every((x) => run.r.policy.tools.includes(x)) && names.includes("access_request") && !humanNames.includes("access_request") && humanNames.includes("knowledge_save"), names.filter((x) => !run.r.policy.tools.includes(x)));
   const outOf = await mcp(tok, "tools/call", { name: "knowledge_save", arguments: { name: "x", title: "x", body_md: "x" } }), outRest = await rest(tok, "POST", "/api/ui/knowledge", { name: "x", title: "x", body_md: "x" });
   chk("T1 상한 밖의 도구 — MCP 로도 REST 로도 안 된다", (outOf.result?.isError || !outOf.result) && outRest.status === 403, [outOf, outRest]);
@@ -142,11 +148,18 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const g1 = (await inW(W1, () => access.grantsFor("u1")))[0];
   const bossSees = (await inW(W1, () => access.grantsFor("boss")))[0], spSees = (await inW(W1, () => access.grantsFor("sp")))[0];
   chk("A2 거둘 수 있는 사람 — 빌려준 본인 · 책임자 · 관리자. 자료 이름은 본인에게만 보인다", !!g1 && /하나의 메모/.test(g1.title) && bossSees?.id === g1.id && spSees?.id === g1.id && !/하나의 메모/.test(J([bossSees, spSees])) && (await inW(W1, () => access.grantsFor("u2"))).length === 0, [g1, bossSees]);
+  const viaBot=await callIt(tok,"agent_access_revoke",{grant_id:g1.id});
+  const viaMe=await callIt(human,"agent_access_revoke",{grant_id:g1.id});
+  const viaApi=await rest(human,"GET","/api/ui/record/access?agent=liv");
+  chk("A2 기존 본인 화면에서 확인한 허용은 대화 도구에서 변경할 수 없다",
+    !viaBot.ok && !viaMe.ok && viaApi.json?.grants?.some(x=>x.id===g1.id) && (await reads(liveTok,"doc-u1"))==="W1 의 비공개 본문",viaApi.status);
   const badRevoke = [await inW(W1, () => access.revokeGrant(g1.id, "u2")), await inW(W2, () => access.revokeGrant(g1.id, "u1"))];
   chk("A2 거둘 수 없는 사람 · 다른 워크스페이스 — 없는 허용이라 답한다", badRevoke.every((x) => x === "not_found"), badRevoke);
   chk("A2 거두기", (await inW(W1, () => access.revokeGrant(g1.id, "u1"))) === "revoked");
   chk("★ A2 거둔 직후의 다음 호출부터 못 읽는다(같은 토큰 · 다른 실행 모두)", (await reads(liveTok, "doc-u1")) === null && (await reads(nextTok, "doc-u1")) === null);
   chk("A2 두 번 거둬도 같다", (await inW(W1, () => access.revokeGrant(g1.id, "u1"))) === "already");
+  chk("A2 허용을 거둔 뒤에는 기존 조회 결과에서도 빠진다",
+    !(await rest(human,"GET","/api/ui/record/access?agent=liv")).json?.grants?.some(x=>x.id===g1.id));
   const a2 = await ask(next.id, "knowledge_get", "knowledge:doc-u1");
   await decide(a2.approvalId, U1, "conversation");
   await sql(W1, `UPDATE agent_access_grant SET expires_at = now() - interval '1 second' WHERE ended_at IS NULL`);
@@ -318,6 +331,17 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   chk("★ A16 허락한 뒤에는 정말 쓸 수 있다 — 빌려준 사람의 자격으로 나간다(에이전트 자신에게는 자격이 없다)", !before32.includes("github_list_issues") && after32.includes("github_list_issues") && /자격 없음/.test(bare32.msg ?? "") && sent.length > 0 && !/자격 없음|쓸 수 없습니다|권한/.test(sent), [sent, bare32.msg]);
   const rec32 = await mcp(g32, "tools/call", { name: "question_raise", arguments: { question: "이 이슈는 누가 맡나", reason: "unknown" } }), u2in = await open({ actor: U2, conv: "c32" }), again32 = await open({ conv: "c32" });
   chk("★ A16 빌린 계정으로 읽은 실행은 공용 기록에 적지 못한다 · 같은 스레드의 다른 사람에게는 열리지 않고, 본인의 다음 부탁에는 열린다", rec32.result?.isError === true && /개인 자료를 읽었습니다/.test(rec32.result.content[0].text) && !u2in.r.policy.tools.includes("github_list_issues") && again32.r.policy.tools.includes("github_list_issues"), [rec32.result, u2in.r.policy?.tools?.length]);
+  // 이미 승인된 개인 계정 사용도 현재의 직접 호출 조건을 따라야 한다.
+  await sql(W1, `INSERT INTO org_app(id, title, manifest, source, status, enabled)
+    VALUES ('connect','가져오기','{}','{"kind":"builtin"}','active',false)
+    ON CONFLICT (tenant_id,id) DO UPDATE SET enabled=false`);
+  const reask32 = () => inW(W1, () => requestAccess(r32.id, { capability: "github_list_issues", reason: "이슈 확인" }));
+  const paused32 = await reask32(), pausedRun32 = await open({ actor: U1, conv: r32.input.conversationId });
+  chk("A16 가져오기를 끄면 기존 개인 허용으로도 도구 사용을 안내하거나 새 실행에 싣지 않는다",
+    paused32.effect !== "allow" && paused32.effect !== "approval_required" && pausedRun32.r.ok
+    && !pausedRun32.r.policy.tools.includes("github_list_issues") && !(await listed(g32)).includes("github_list_issues"), paused32.effect);
+  await sql(W1, `UPDATE org_app SET enabled=true WHERE id='connect'`);
+  chk("A16 가져오기를 다시 켜면 아직 유효한 개인 허용을 그대로 쓴다", (await reask32()).effect === "allow");
   await sql(W1, `UPDATE org_tool SET level = 'L1' WHERE name = 'github_list_issues'`);
   const wrote = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} });
   await sql(W1, `UPDATE org_tool SET level = NULL WHERE name = 'github_list_issues'`);
@@ -372,7 +396,13 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const livId = Number((await sql(W1, `SELECT id FROM agent WHERE key='liv'`))[0].id);
   await inW(W1, () => setPersonalUse(livId, "u1", false));
   const revoked = await rest(dmTok, "GET", "/api/ui/knowledge/doc-u1"), dmRe = await open({ run: dm.id, audience: D1, conv: "d2" });
-  chk("★ T2 동의를 거두면 다음 호출부터 거절 · 이어 하면 에이전트 신원으로 내려간다", revoked.status === 403 && revoked.json?.code === "consent_revoked" && dmRe.r.policy.identity.kind === "agent", [revoked, dmRe.r.policy?.identity]);
+  const dmNext = await open({audience:D1, conv:"d2-again"});
+  const [previousDM] = await sql(W1, "SELECT identity_kind, identity_member FROM agent_run_policy WHERE run_id=$1",[dm.id]);
+  chk("★ T2 동의를 거두면 호출과 같은 실행의 재개 모두 거절하고 이전 신원을 보존한다", revoked.status === 403 &&
+    revoked.json?.code === "consent_revoked" && !dmRe.r.ok && dmRe.r.code === "policy_denied" &&
+    previousDM.identity_kind === "member" && previousDM.identity_member === "u1", [revoked,dmRe.r,previousDM]);
+  chk("★ T2 새 대화는 에이전트 신원으로 내려가 이전 개인 자료에 접근하지 못한다", dmNext.r.policy?.identity.kind === "agent" &&
+    (await reads(await token(dmNext.id),"doc-u1")) === null, dmNext.r.policy?.identity);
   const BOSS = { ...U1, externalId: "U0000099", memberId: "boss" }, DB1 = { scope: "person", placeKey: "slack:dm:D0000099", memberId: "boss", hasExternal: false };
   await inW(W1, () => setPersonalUse(livId, "boss", true));
   const bossDm = await open({ actor: BOSS, audience: DB1, conv: "d9" }), bossId = await inW(W1, async () => verifyDbToken(await token(bossDm.id)));
@@ -421,8 +451,14 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
   await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
   //  session_move 는 사람의 세션에도 있지만, 옮기는 실행기를 묶지 않은 이 시험에서는 사람의 목록에 실리지 않는다(boot/mcp-transport).
-  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent", "session_move"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
-  chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id);
+  const { RUN_ONLY_TOOLS } = await import(D+"/agent-runtime/contract.js");
+  // 실행 전용 예외를 늘릴 때는 이 목록과 역할 시험을 함께 검토한다.
+  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback"];
+  chk("★ L1 실행 전용 도구가 따로 있고 사람의 새 대화에는 나타나지 않는다",
+    RUN_ONLY_TOOLS.length===runOnly.length && runOnly.every(t=>RUN_ONLY_TOOLS.includes(t) && !theirs.includes(t)),RUN_ONLY_TOOLS);
+  const over = rl2.r.policy.tools.filter(t => !theirs.includes(t) && !runOnly.includes(t) && t!=="session_move");
+  chk("★ L1 실행 전용을 제외한 일반 도구는 새 구성원의 범위를 넘지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
   const rlp = await open({ conv: "l1p", agent: "plain" }), differ = [rlp.r.policy.tools.filter((t) => !rl2.r.policy.tools.includes(t)), rl2.r.policy.tools.filter((t) => !rlp.r.policy.tools.includes(t))];
   chk("★ L1 아무것도 정하지 않은 다른 에이전트도 기본 에이전트와 똑같이 갖는다(#6818)", rlp.r.ok && rlp.r.policy.agent.key === "plain" && rlp.r.policy.tools.length > 200 && J(differ) === "[[],[]]" && /구성원/.test(rlp.r.policy.instructions), [rlp.r.policy?.tools?.length, differ]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));

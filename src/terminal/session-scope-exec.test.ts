@@ -193,7 +193,13 @@ await t("[O2] 준비는 판(pane) 명령보다 앞이다 — 하네스가 뜰 �
 });
 
 await t("[O3] ★ createSession 은 세션 컨테이너 경로에서만 세션 id 를 싣는다 — 아니면 세션 경계가 영영 안 쓰인다", () => {
-  assert.match(SESSIONS_TS, /prepareMemberHome\(user, inside \? \{ osUser, sessionId: id \} : osUser\)/);
+  const choose = SESSIONS_TS.indexOf("const memberAt = inside ? { osUser, sessionId: id } : osUser;");
+  const prepare = SESSIONS_TS.indexOf("await prepareMemberHome(user, memberAt);");
+  const check = SESSIONS_TS.indexOf("if (!await checkKit(memberAt))");
+  const pane = SESSIONS_TS.indexOf("args.push(...sessionPaneArgv(target, isolatedLaunch));");
+  assert.equal(SESSIONS_TS.match(/await prepareMemberHome\(/g)?.length, 1, "홈 준비가 다른 경계에서 또 실행된다");
+  assert.ok(choose > 0 && choose < prepare && prepare < check && check < pane,
+    "컨테이너에서만 세션 번호를 고르고, 같은 자리에서 홈을 준비하고 설치본을 확인한 뒤 판을 열어야 한다");
 });
 
 await t("[G3] git 자격 ④ — 시크릿 쓰기(stdin)와 `git config` 가 **다른 자리**로 갈라져 있다", () => {

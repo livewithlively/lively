@@ -90,6 +90,12 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("A14 작업 폴더의 꼴이 아니면 받지 않는다 — 부트 비밀은 남아 있다", J(dirs) === "[400,400,400,400]", dirs);
     const bad = await boot({ ...p, boot: "x".repeat(64) }).catch((e) => e.status), w = await boot(p, "/w/x/t1"), t1 = await task(t.id), r1 = await runOf(t), j1 = await job(p.jobId);
     chk("A4 ★ 첫 말 — 할 일을 받고, 그때부터 도는 것으로 적는다", bad === 401 && w.work.harness === "codex" && w.work.prompt.endsWith("할 일") && w.work.timeoutMs === 60_000 && w.work.stallMs === 300_000 && w.code.length > 1000 && J(w.work.env) === "{}" && !w.work.codex && !w.work.claude && t1.session_id === p.sessionId && t1.task_dir === "/w/x/t1" && t1.attempt === 1 && r1.state === "running" && r1.segs[0].state === "running" && r1.segs[0].exec_ref === String(p.jobId) && r1.segs[0].lease_until === null && j1.status === "running", { t1, r1, w: { ...w, code: 0 } });
+    const g = (await at("agent-runtime/guidance.js")).defaultGuide(true);
+    chk("A4a 위탁의 공통·전용 안내가 한 번씩만 들어가고 원문은 별도 보관한다",
+      [g.common,g.purposes.delegate].every(s => w.work.prompt.split(s).length === 2) && t1.prompt === "할 일" && !J(r1).includes("할 일"), r1.work);
+    chk("A4b 실행과 구간에는 실제 요청자의 신원과 안내 판을 남긴다",
+      r1.identity.kind === "member" && r1.identity.memberId === t1.requester && r1.work.opening?.source === "delegate" &&
+      r1.work.opening.guide && J(r1.segs[0].identity) === J(r1.identity) && String(r1.segs[0].policy_version) === g.revision, r1.work);
     chk("A4' 시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다", Date.now() - new Date(t1.started_at) < 30_000, t1.started_at);
     chk("A12 ★ 그 판의 라이블리 호출이 이 워크스페이스로 오게 묶는다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [p.sessionId]))[0]?.workspace_id === T1.id);
     chk("A5 부트 비밀은 한 번뿐이다", (await boot(p).catch((e) => e.status)) === 401 && (await task(t.id)).attempt === 1);
@@ -119,6 +125,17 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("6 ★ 스무 건을 함께 접수해도 자리만큼만 시작한다", now.filter((t) => t.status === "running").length === 3 && now.filter((t) => t.status === "queued").length === 17, now.map((t) => t.status)); await clear();
     await sql(`INSERT INTO org_session_agent(session_id, member_id, agent_key) VALUES ('box-s1', 'won', 'scout')`); const s = await create({ by: "won", node: "wons", requesterSession: "box-s1", agentKey: "scout", prompt: "시장 조사" }); await inT(() => sched.tryAssignNow(s)); const sw = await boot(last(wons, s));
     chk("A13 ★ 시킨 세션에 붙인 에이전트로 일한다 — 그 글이 지시 앞에 가고 판의 세션에도 붙는다", s.agent_key === "scout" && /«조사»\(scout\)/.test(sw.work.prompt) && sw.work.prompt.endsWith("시장 조사") && (await rows(`SELECT agent_key FROM org_session_agent WHERE session_id=$1`, [last(wons, s).sessionId]))[0]?.agent_key === "scout", { s, p: sw.work.prompt }); await clear();
+    // 첫 인사 전에 담당이 바뀌면 새 실행기에 업무나 로그인을 줄 수 없다.
+    const pending = await give({ by: "won", node: "wons", requesterSession: "box-s1", agentKey: "scout", agentBinding: "session" });
+    const first = last(wons, pending);
+    await sql(`UPDATE org_session_agent SET agent_key='liv' WHERE session_id='box-s1' AND member_id='won'`);
+    const denied = await boot(first).then(() => 200, e => e.status);
+    const blocked = await settled({ t: pending });
+    chk("A13b 배정과 첫 인사 사이에 담당이 바뀌면 시작하지 않는다",
+      pending.agent_binding === "session" && denied === 410 && blocked.status === "failed" && blocked.result?.reason === "stopped" &&
+      blocked.attempt === 0 && !(await rows(`SELECT 1 FROM org_session_agent WHERE session_id=$1`, [first.sessionId])).length,
+      { denied, status: blocked.status, attempt: blocked.attempt });
+    await clear();
     await setting(false); const o1 = await give(), o2 = await give(); await setting(true); const e = await give(), f = await give();
     chk("31 ★ 종전 길로 도는 위탁과 자리를 함께 센다", [o1, o2, e].every((t) => t.status === "running") && f.status === "queued" && runs(mini, o1.id).length === 1 && works(mini, e.id).length === 1, [o1, o2, e, f].map((t) => t.status)); await clear();
     const call = (name, input, who = "sang") => inT(() => delegateCapabilities.find((x) => x.name === name).handler(input, { userId: who, scopes: ["items", "context"] }, {}));
@@ -202,6 +219,39 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
 
   // ── 12 · 13 · 14 다음 계정 ──
   await codexIn("sang", chatgpt("acct-sang")); await inT(() => manage.shareAccount("sang", "login:openai:sang"));
+  // 두 번째 실행기에서 계정을 확인하는 도중에만 담당 또는 구성원 상태를 바꾼다.
+  for (const changeAgent of [true, false]) {
+    const session = "box-lease-test";
+    if (changeAgent) await sql(`INSERT INTO org_session_agent(session_id, member_id, agent_key) VALUES ($1, 'sang', 'liv')`, [session]);
+    const r = await running(changeAgent ? { requesterSession: session, agentKey: "liv", agentBinding: "session" } : {});
+    if (changeAgent) chk("A13a 담당을 지정한 위탁은 그 담당으로 시작한다",
+      r.t.agent_binding === "session" && (await rows(`SELECT agent_key FROM org_session_agent WHERE session_id=$1`, [r.p.sessionId]))[0]?.agent_key === "liv");
+    await end(r, LIMIT);
+    await tick();
+    const p = last(mini, r.t), lease = logins.lease;
+    let changed = false;
+    try {
+      logins.lease = async (...args) => {
+        const next = await lease(...args);
+        if (changeAgent) await sql(`UPDATE org_session_agent SET agent_key='scout' WHERE session_id=$1 AND member_id='sang'`, [session]);
+        else await inT(() => upsertMember({ id: "sang", state: "inactive" }, "pgt"));
+        changed = true;
+        return next;
+      };
+      const code = await boot(p).then(() => 200, e => e.status);
+      const t = code === 410 ? await settled(r) : await task(r.t.id);
+      chk(changeAgent ? "A13c 새 계정을 확인하는 사이 담당이 바뀌면 다음 판에 지시를 주지 않는다"
+        : "A13d 새 계정을 확인하는 사이 요청자가 비활성이 되면 다음 판에 지시를 주지 않는다",
+        p.jobId !== r.p.jobId && changed && code === 410 && t.status === "failed" && t.result?.reason === "stopped" &&
+        t.attempt === 1 && !(await rows(`SELECT 1 FROM org_session_agent WHERE session_id=$1`, [p.sessionId])).length,
+        { changed, code, status: t.status, attempt: t.attempt });
+    } finally {
+      logins.lease = lease;
+      if (changeAgent) await sql(`DELETE FROM org_session_agent WHERE session_id=$1 AND member_id='sang'`, [session]);
+      else await inT(() => upsertMember({ id: "sang", state: "active" }, "pgt"));
+      await clear(); await free();
+    }
+  }
   { const r = await running(), x = await end(r, LIMIT), run = await runOf(r.t);
     chk("12 ★ 한도로 아무것도 못 하고 끝나면 같은 컴퓨터에서 다음 계정으로 잇는다 — 위탁은 하나다", x.status === "queued" && x.result.account_moves?.length === 1 && x.result.retry_on === "mini" && run.state === "resuming" && !run.ended_at, { x, run });
     const b = await again(r), file = b.w.work.codex; chk("12' ★ 다음 계정의 접근 토큰은 첫 말의 답으로만 간다 — 갱신 토큰은 나가지 않는다", b.t.ai_account === "login:openai:sang" && b.t.attempt === 2 && J(b.w.work.env) === "{}" && JSON.parse(file.login).tokens.account_id === "acct-sang" && !file.login.includes("rt-") && b.w.work.flags.join(" ").includes('cli_auth_credentials_store="file"') && b.p.borrowed === false && !J(b.p).includes("acct-sang"), { t: b.t, flags: b.w.work.flags });

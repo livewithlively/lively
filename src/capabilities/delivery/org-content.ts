@@ -2,6 +2,7 @@
 import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
+import { isAdmin } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { isValidTimezone, DEFAULT_TZ } from "../../org/timezone.js"; // #778 조직 시간대 검증·기본값
@@ -139,7 +140,14 @@ export const orgContentCapabilities: Capability[] = [
       const patch: { name?: string; display_name?: string; gateway_url?: string; timezone?: string } = {};
       if (input.name !== undefined) patch.name = str(input.name, "name", 200).trim();
       if (input.display_name !== undefined) patch.display_name = str(input.display_name, "display_name", 200).trim();
-      if (input.gateway_url !== undefined) patch.gateway_url = str(input.gateway_url, "gateway_url", 500).trim();
+      if (input.gateway_url !== undefined) {
+        const url = str(input.gateway_url, "gateway_url", 500).trim();
+        // 설정 화면은 바꾸지 않은 칸도 돌려보낸다. 그 값은 쓰기에서 빼서 관리자의 동시 변경도 보존한다.
+        if (isAdmin(user)) patch.gateway_url = url;
+        else if (url !== ((await getOrgProfile()).gateway_url ?? "")) {
+          throw new HttpError(403, "워크스페이스 접속 주소는 관리자만 바꿀 수 있습니다.");
+        }
+      }
       // 시간대(#778) — 저장 전 IANA 검증. 빈 값 = 기본값(DEFAULT_TZ)으로 되돌림.
       //  이 값은 cron 해석·일자 집계·세션 pane TZ 로 흘러가므로 여기가 유일한 진입 게이트다.
       if (input.timezone !== undefined) {

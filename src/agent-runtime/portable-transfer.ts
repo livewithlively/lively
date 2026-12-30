@@ -31,7 +31,7 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
       if (!isDeepStrictEqual(a,m.from) || m.stage!=="reserved") return null;
       if (m.lost) {
         // 원본에는 묻지 않는다. 마지막 확정 지점의 파일을 새 자리에 먼저 맞추고, 대조는 실행권을 거두는 트랜잭션이 한다.
-        const p=await confirmedAt(a,m.lost.confirmed);
+        const p=typeof m.lost.confirmed==="number" ? await confirmedAt(a,m.lost.confirmed) : m.lost.confirmed;
         const files=p && await driver.destinationFiles({...m,checkpoint:p});
         if (!p || files?.digest!==p.files) return null;
         await warmLog(a,p);

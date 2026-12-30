@@ -1,8 +1,7 @@
 // v2/session-defaults.ts — 컴포저 [⚙] 「새 세션 기본값」 창(#3778 안 C, 원준 2026-09-09).
 //
 //  홈·프로젝트의 [시키기]로 여는 **모든** 새 세션에 적용되는 값 셋을 한 창에서 고친다 — 라이블리 모드 ·
-//  실행 승인 · 기록 범위. 자주 안 바꾸는 값이라 줄에서 빼고(줄엔 실행 컴퓨터·AI·모델·추론강도가 선다), «이번 세션만 다르게»는
-//  두지 않는다 — 머릿속 모델을 «⚙ 는 설정, 줄은 지금 값» 하나로 유지하기 위해서다. 하나만 다르게 열려면 클래식 「새 AI 세션」 폼.
+//  실행 승인 · 기록 범위. 아래의 앱과 도구 선택은 이 대화에만 적용하며 기본값 저장과 분리한다.
 //  ⚠ 실행 컴퓨터는 1·2판에 이 창에 있다가 줄로 돌아갔다(원준 2026-09-19 «자주 바꾸는데 매번 들어가기 귀찮다» — run-picker.ts 머리말).
 //
 //  ── 2판(원준 2026-09-09 «모달 안 디자인이 엉망») ──
@@ -96,11 +95,11 @@ function field(title: string, help: string[], control: HTMLElement, hint?: HTMLE
  *  caps = 지금 고른 AI 가 세 승인 방식을 argv 로 말할 수 있나(#5321). 못 하는 칸을 고르면 그 사실을 힌트로 적는다.
  */
 export interface ApproveCaps { hasAutoApprove: boolean; hasAutoMode: boolean; hasAskMode: boolean }
-export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolean> {
+export function openSessionDefaults(opts: { caps: ApproveCaps; tools?: { view: HTMLElement; save: (mode: string) => boolean; dispose: () => void } }): Promise<boolean> {
   return new Promise((resolve) => {
     const d = sessionDefaults();
     let done = false;
-    const finish = (v: boolean): void => { if (done) return; done = true; back.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
+    const finish = (v: boolean): void => { if (done) return; done = true; opts.tools?.dispose(); back.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
 
     // ── 라이블리 모드 ──
     let mode: LivelyMode = d.mode;
@@ -136,6 +135,7 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
 
     const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: '취소', onclick: () => finish(false) }) as HTMLButtonElement;
     const save = el('button', { class: 'btn btn-primary', type: 'button', text: '저장', onclick: () => {
+      if (opts.tools && !opts.tools.save(mode)) return;
       saveSessionDefaults({ mode, approve, writeVis: visSel.value });
       finish(true);
     } }) as HTMLButtonElement;
@@ -147,7 +147,8 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
         el('p', { class: 'v2-def-lead', text: '새 세션에 기본으로 적용할 실행 방식을 정합니다.' }),
         field('라이블리 모드', HELP.mode, modeSeg.el),
         field('실행 승인', HELP.approve, okSeg.el, okHint),
-        visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null),
+        visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null,
+        opts.tools?.view ?? null),
       el('div', { class: 'v2-def-acts' }, cancel, save));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
     back.addEventListener('click', (e) => { if (e.target === back) finish(false); });

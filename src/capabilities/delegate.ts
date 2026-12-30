@@ -16,7 +16,7 @@ import { CENTRAL_NODE_ID, tryAssignNow } from "../node/task-scheduler.js";
 import { delegateRunNext } from "../node/assign-outcome.js";
 import { HEADLESS_KEYS, resolveHeadlessHarness } from "../node/headless-harness.js"; // #1884 실행 하네스
 import { canMove } from "../ai-accounts/delegate.js";   // #6830
-import { agentOfTask, agentsOf } from "../v6/record/task-agent.js";   // #6830 — 위탁을 맡은 에이전트
+import { taskAssignment, agentsOf } from "../v6/record/task-agent.js";   // #6830 — 위탁을 맡은 에이전트
 import { originSessionOf } from "../node/task-origin.js";   // #4551 — 시킨 세션을 적어 둔다(목록이 그 세션의 프로젝트 아래에 워커를 세운다)
 
 // 밖으로 나가는 태스크 행은 **읽는 순간** 가린다(#4422) — 결과·오류에 남은 자격 리스가 delegate_status·list 응답으로 새지 않게.
@@ -93,7 +93,7 @@ const run: Capability = {
     //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
     const session = originSessionOf(ctx?.session);
     const task = await createTask({
-      requester, requesterSession: session, agentKey: await agentOfTask({ requester, session }), prompt: String(input.prompt), harness,
+      requester, requesterSession: session, ...await taskAssignment({ requester, session }), prompt: String(input.prompt), harness,
       subpath: input.subpath, repo: input.repo ?? null, gitRef: input.ref ?? null, flags: input.flags,
       needCpu: input.need_cpu ?? null, needRamMb: input.need_ram_mb ?? null, needDiskMb: input.need_disk_mb ?? null,
       needsDocker: !!input.needs_docker, nodePref: input.node ?? null,
@@ -101,6 +101,7 @@ const run: Capability = {
     });
     // 요청→즉답 계약: 지금 배치 가능한지 그 자리에서 판정한다(스케줄러 tick 안 기다림).
     const r = await tryAssignNow(task);
+    if (r.code === "binding_changed") throw new HttpError(409,r.reason ?? "담당 확인이 필요합니다.");
     const next = delegateRunNext(r, !!input.queue);
     if (next !== "proceed") {
       if (next === "cancel") {
