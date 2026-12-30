@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+const NOTES = "세션에서 상단 알림과 하단 입력창을 접고 대화를 더 넓게 볼 수 있습니다. 기본 글자 크기를 12에서 14로 키웠습니다. 직접 지정한 글자 크기는 그대로 유지됩니다. 알림과 입력창이 휴대폰의 상태 표시줄이나 하단 버튼에 가려지는 문제를 고치고, 세션 파일을 휴대폰에 저장할 수 있도록 개선했습니다.";
 import { sign } from "node:crypto";
 import { readServiceAccount, signedAssertion } from "./play-upload.mjs";
 const { OP, SIDE } = process.env;
@@ -67,6 +70,30 @@ async function play(){
   log("tracks",tracks.map(t=>[t.track,t.releases?.map(r=>[r.status,r.versionCodes,r.userFraction,r.releaseNotes?.map(n=>n.language),Object.keys(r)])]));
   const bundles=(await api("bundles",edit+"/bundles")).bundles??[];
   log("bundles",bundles.map(b=>b.versionCode).sort((a,b)=>b-a).slice(0,10));
+  if (OP!=="play-release") return;
+  const prod=tracks.find(t=>t.track==="production");
+  const old=prod?.releases?.[0];
+  check(prod?.releases?.length===1 && old.status==="completed" && old.versionCodes.join()==="107" && Object.keys(old).every(k=>["name","versionCodes","releaseNotes","status"].includes(k)),"unexpected production state");
+  check(bundles.every(b=>b.versionCode<142),"unexpected bundle");
+  const binary=readFileSync(process.env.RUNNER_TEMP+"/release142/app-release.aab");
+  const hash="f1e0e54f2db5486744d16d626e62349b1745f78c5f818c8cd88b0165d9ab0b3c";
+  check(createHash("sha256").update(binary).digest("hex")===hash,"binary hash");
+  const b=await api("upload",edit+"/bundles?uploadType=media","POST",binary,true);
+  check(String(b.versionCode)===CODE && b.sha256.toLowerCase()===hash,"Google bundle");
+  log("Play binary verified",b.versionCode);
+  const release = {name:VERSION+" ("+CODE+")",versionCodes:[CODE],status:"completed",releaseNotes:[{language:"ko-KR",text:NOTES}]};
+  const target=await api("change production",edit+"/tracks/production","PUT",{track:"production",releases:[release]});
+  function verify(t) {
+    check(t.track==="production" && t.releases?.length===1 && t.releases[0].versionCodes.join()===CODE && t.releases[0].status==="completed","production check");
+  }
+  verify(target);
+  await api("validate",edit+":validate","POST");
+  log("Play production validated");
+  await api("commit",edit+":commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW","POST");
+  log("Play production commit accepted",CODE);
+  const fresh=(await api("fresh edit","","POST",{})).id;
+  verify(await api("read production","/"+fresh+"/tracks/production"));
+  log("Play production confirmed",CODE);
 }
 try { if (SIDE==="ios") await apple(); else if (SIDE==="android") await play(); else throw Error(); }
 catch(e) { log("stopped",SIDE,e.name,e.cause?.code,e.stack?.match(/store-142.mjs:\d+/g));process.exitCode=1; }
