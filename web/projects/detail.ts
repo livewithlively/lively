@@ -210,7 +210,9 @@ function pjvOpenProjectModal(projectId, pageReload?) {
   // Esc — 중첩 팝업(태스크 모달·팝오버·오버레이·블록에디터 팝업)이 떠 있으면 그쪽이 먼저 처리하고 이 모달은 유지.
   function onKey(e) {
     if (e.key !== 'Escape') return;
-    if (document.querySelector('.pjv-tm-back, .pjv-pop, .ov-back, .be-slash, .be-turnpop, .be-linkpop, .be-blockmenu, .be-mentionmenu')) return;
+    // 위에 뜬 것이 있으면 그 Esc 는 그쪽 몫 — 이 창 안 허브에서 연 도구 창(.pjh-mback)·세션 기록 창(.shx-mback)도 여기 든다.
+    //  이 리스너는 캡처 단계라 그 창들(버블)보다 먼저 받는다. 빠져 있던 동안엔 Esc 한 번에 도구 창과 이 창이 함께 닫혔다.
+    if (document.querySelector('.pjv-tm-back, .pjh-mback, .shx-mback, .pjv-pop, .ov-back, .be-slash, .be-turnpop, .be-linkpop, .be-blockmenu, .be-mentionmenu')) return;
     closeModal();
   }
   back.addEventListener('mousedown', (e) => { if (e.target === back) closeModal(); }); // 배경 클릭
