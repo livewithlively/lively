@@ -95,7 +95,6 @@ await t("15 배선 — 새로 여는 길도, 꺼진 세션을 다시 여는 길�
   const all = code("src/terminal/routes.ts"), restore = all.slice(all.indexOf('"/api/ui/terminal/sessions/:id/restore"')), gone = restore.indexOf('nodeRpc<boolean>(nodeId, "gone", { id })'), lend = restore.indexOf("await lendLogins(home, input.harness);"), create = restore.indexOf("relayNodeOp<SessionInfo>(nodeId, op,");
   assert.ok(gone > 0 && lend > gone && create > lend, JSON.stringify({ gone, lend, create }));
 });
-console.log(`\n${n} 통과`);
 
 await t("새 격리에서 코덱스가 처음 연결될 때 중앙 확인 중 갱신된 로그인까지 전달한다", async () => {
   const w = world();
@@ -113,3 +112,14 @@ await t("새 격리에서 코덱스가 처음 연결될 때 중앙 확인 중 �
   w.boom = true;
   await assert.rejects(w.g.beforeSession("n", "kim", async () => "alive"), /전달/);
 });
+
+await t("확인 중이면 완료까지 기다리고, 끝내 답이 없으면 첫 메시지를 보내지 않는다", async () => {
+  const w = world();
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "checking"), /확인/);
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "unknown"), /확인/);
+  let turns = 0;
+  await w.g.beforeSession("n", "kim", async () => ++turns === 1 ? "checking" : "alive");
+  assert.equal(turns, 2);
+});
+
+console.log(`\n${n} 통과`);

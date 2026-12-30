@@ -43,7 +43,7 @@ type CheckCodex = () => Promise<import("../terminal/codex-login-probe.js").AiLog
 export interface GuestLogins {
   /** 게스트가 붙었다 — 지금 로그인을 주고, 떠날 때까지 이어서 돌본다. */
   attached(nodeId: string, memberId: string): Promise<void>;
-  /** 세션을 만들기 직전 — 줄 것이 있으면 준다. 오래 기다리지 않고, 못 줘도 세션은 만든다(그 안에서 로그인할 수 있다). */
+  /** 세션을 만들기 직전 — 줄 것이 있으면 준다. 새 격리에서 코덱스를 빌릴 때만 확인 실패를 알린다. */
   beforeSession(nodeId: string, memberId: string, checkCodex?: CheckCodex): Promise<void>;
   /** 그 사람이 중앙에서 로그인하거나 로그아웃했다. */
   changed(memberId: string): Promise<void>;
@@ -130,9 +130,12 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
       if (!state) throw failed();
       // 파일 만료 전에도 로그인이 취소될 수 있다. 중앙 확인 중 갱신된 파일까지 보낸 뒤 시작한다.
       let status = await checkCodex();
-      if (status === "checking") status = await checkCodex();
+      // 같은 중앙 확인을 이어 기다린다(한 번에 최대 8초). 확인 지연과 로그인 거부는 구분한다.
+      for (let i = 0; i < 2 && status === "checking"; i++) status = await checkCodex();
+      if (status === "checking" || status === "unknown") throw new HttpError(503, "중앙 컴퓨터의 ChatGPT 로그인을 아직 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
       if (status === "dead" || status === "none") throw new HttpError(409, "중앙 컴퓨터에서 ChatGPT에 다시 로그인한 뒤 분리된 공간을 열어 주세요.");
-      if (status === "alive" && !await deliver()) throw failed();
+      const latest = await deliver();
+      if (!latest || latest === "none") throw failed();
     },
     async changed(memberId) {
       const w = `${d.workspace()}|`;

@@ -1735,7 +1735,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const harness = String(st!.harness || "claude");
     //  고른 컴퓨터 — 접근(내 것 · 공유)·연결은 새 세션과 같은 관문으로 **기록을 옮기기 전에** 본다. 기록을 보낼 거면 받을 줄 아는지 · 그 AI 가 있는지도.
     if (place.target) {
-      await requireCreatableNode(me, place.target);
+      await requireCreatableNode(me, place.target, harness);
       if (place.copy) {
         const tno = forkTargetRefusal({
           harness, canStage: nodeSupports(place.target, "forkStage"), canFork: nodeSupports(place.target, "forkSession"),

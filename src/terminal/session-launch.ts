@@ -236,7 +236,7 @@ export async function requireCreatableNode(requesterId: string, nodeId: string, 
 
 /**
  * 격리 실행에 세션을 띄우기 직전에 부른다. 거기서 도는 세션도 중앙에 해 둔 AI 로그인을 쓴다(#6745) — 토큰이 끝나 가면 새로 받아 두고, 방금 다시
- *  로그인했으면 그것이 간 다음에 돌아온다(#6999: 끊긴 로그인으로 켜진 코덱스는 곧바로 꺼진다). 격리 실행이 아니면 아무것도 하지 않는다. 못 줘도 던지지 않는다.
+ *  로그인했으면 그것이 간 다음에 돌아온다(#6999: 끊긴 로그인으로 켜진 코덱스는 곧바로 꺼진다). 새 격리에서 코덱스가 중앙 로그인을 빌릴 때만 확인이나 전달 실패를 알리고 실행을 멈춘다.
  */
 export async function lendLogins(n: OrgNode | null | undefined, harness?: string): Promise<void> {
   if (!n || !guestOf(n.guest)) return;
