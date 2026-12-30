@@ -8,7 +8,7 @@ export async function codexResumeCache(at: MemberExecAt, op: "save" | "restore",
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) return false;
   const start = Date.now();
   const hit = await nodeJsonAt<boolean>(at, CODEX_CACHE_JS, { op, id, local: CODEX_SQLITE_HOME_IN_CONTAINER },
-    { timeoutMs: op === "save" ? 6500 : 4000 }).catch(() => false);
+    { timeoutMs: op === "save" ? 6500 : 11000 }).catch(() => false);
   console.info("[codex-resume-cache]", op, hit ? "ok" : "miss", Date.now() - start, "ms");
   return hit;
 }
@@ -155,6 +155,78 @@ async function save(local,id,version,tmp) {
   } catch (err) { fs.rmSync(dir,{force:true,recursive:true}); throw err; }
   try { prune(); } catch {}
 }
+// 코덱스의 체크포인트는 한 곳뿐이라 오래된 다른 대화 한 건이 바뀌면 그 뒤의 모든 파일을 다시 읽는다.
+// 건너뛸 양이 클 때만 바뀐 원문을 분리해 같은 버전의 목록 작성기를 돌린다. 로그인·설정·대화 요청은
+// 전달하지 않는다. 전부 반영됐을 때만 임시 목록을 채택한다. 실패하면 원래 체크포인트로 돌아간다.
+function refreshChanged(tmp,paths,known,list,previous,from) {
+  const tail = paths.slice(from);
+  const delta = tail.filter(p => !known.has(p) || list[p] !== previous[p]);
+  const bytes = files => files.reduce((total,p) => total + Number(list[p].split(':')[0]),0);
+  const size = bytes(delta);
+  if (delta.length > 128 || size > 512*1024*1024 || bytes(tail)-size < 256*1024*1024) return false;
+  const work = fs.mkdtempSync(join(tmp,'list-'));
+  const home = join(work,'home'), sql = join(work,'db');
+  const stage = join(sql,names[0]), dest = join(tmp,names[0]);
+  try {
+    fs.mkdirSync(sql);
+    fs.copyFileSync(dest,stage);
+    const db = new DatabaseSync(stage);
+    try { db.exec("UPDATE backfill_state SET status='pending',last_watermark=NULL WHERE id=1"); }
+    finally { db.close(); }
+    // 다른 세션이 쓰는 중일 수 있다. 처음 목록을 읽을 때의 크기까지만 복사한다.
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    for (const p of delta) {
+      check(/^sessions\/\d{4}\/\d{2}\/\d{2}\/rollout-[^/]+\.jsonl$/.test(p));
+      const src = join(root,p), copy = join(home,p);
+      const [length,mtime] = list[p].split(':').map(Number);
+      fs.mkdirSync(path.dirname(copy),{recursive:true});
+      const fd = fs.openSync(src,fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const st = fs.fstatSync(fd);
+        check(st.isFile() && (st.size > length || (st.size === length && st.mtimeMs === mtime)));
+        const out = fs.openSync(copy,'wx');
+        try {
+          for (let left=length;left>0;) {
+            const n = fs.readSync(fd,buf,0,Math.min(buf.length,left),null);
+            check(n > 0 && fs.writeSync(out,buf,0,n) === n);
+            left -= n;
+          }
+        } finally { fs.closeSync(out); }
+      } finally { fs.closeSync(fd); }
+      fs.utimesSync(copy,mtime/1000,mtime/1000);
+    }
+    const input = [
+      {id:1,method:'initialize',params:{clientInfo:{name:'lively',version:'1'}}},
+      {method:'initialized',params:{}},
+      {id:2,method:'thread/list',params:{limit:1}},
+    ].map(x => JSON.stringify(x)+'\n').join('');
+    const timeout = 9200-(Date.now()-started);
+    check(timeout > 0);
+    execFileSync('codex',['app-server'],{
+      cwd:work,input,stdio:['pipe','ignore','ignore'],timeout,killSignal:'SIGKILL',
+      env:{PATH:process.env.PATH,LANG:'C.UTF-8',HOME:work,CODEX_HOME:home,CODEX_SQLITE_HOME:sql,
+        HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1'},
+    });
+    const next = new DatabaseSync(stage);
+    try {
+      check(next.prepare('SELECT status FROM backfill_state WHERE id=1').get()?.status === 'complete');
+      const move = next.prepare('UPDATE threads SET rollout_path=? WHERE id=? AND rollout_path=?');
+      next.exec('BEGIN');
+      for (const p of delta) {
+        const match = /-([a-f0-9-]{36})\.jsonl$/.exec(p);
+        check(match && move.run(join(root,p),match[1],join(home,p)).changes === 1);
+      }
+      check(next.prepare('SELECT count(*) AS n FROM threads').get().n === paths.length);
+      check(!next.prepare('SELECT 1 FROM remote_control_enrollments LIMIT 1').get());
+      next.exec('COMMIT');
+      check(next.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok');
+      check(next.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get().busy === 0);
+    } finally { next.close(); }
+    check(file(stage).size <= maxBytes);
+    fs.renameSync(stage,dest);
+    return true;
+  } finally { fs.rmSync(work,{recursive:true,force:true}); }
+}
 function restore(local,id,version,tmp) {
   const e = entries().find(e => e.id===id && started-e.at <= ttl);
   check(e);
@@ -183,12 +255,21 @@ function restore(local,id,version,tmp) {
   const paths = Object.keys(list).sort();
   const from = paths.findIndex(p => !known.has(p) || list[p] !== m.list[p]);
   if (from >= 0) {
-    const db = new DatabaseSync(join(tmp,names[0]));
-    try {
-      db.prepare("UPDATE backfill_state SET status='pending',last_watermark=? WHERE id=1").run(paths[from-1] ?? null);
-    } finally { db.close(); }
+    let refreshed = false;
+    try { refreshed = refreshChanged(tmp,paths,known,list,m.list,from); } catch {}
+    if (!refreshed) {
+      const db = new DatabaseSync(join(tmp,names[0]));
+      try {
+        db.prepare("UPDATE backfill_state SET status='pending',last_watermark=? WHERE id=1").run(paths[from-1] ?? null);
+      } finally { db.close(); }
+    }
   }
-  check(!fs.existsSync(local) && Date.now()-started < 3500);
+  // 목록을 갱신하는 사이에 이어 열 원문이 다시 쓰였으면 방금 만든 사본도 쓰지 않는다.
+  for (const p of Object.keys(hashes)) {
+    const st = file(join(root,p));
+    check(list[p] === st.size + ':' + st.mtimeMs);
+  }
+  check(!fs.existsSync(local) && Date.now()-started < 10300);
   fs.renameSync(tmp,local);
 }
 async function run({op,local,id,version}) {
