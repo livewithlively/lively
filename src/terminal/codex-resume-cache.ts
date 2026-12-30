@@ -1,0 +1,192 @@
+// 매니지드에서 코덱스는 컨테이너를 회수할 때마다 모든 대화의 색인과 긴 대화의 표시 데이터를 다시 만든다.
+// #5648 때문에 실행 중인 WAL은 공유 홈에 놓을 수 없다. 대화가 쉬는 동안 SQLite 온라인 백업을 떠 두고,
+// 같은 원본을 이어 열 때만 검증한 두 파일을 새 컨테이너에 함께 넣는다. 원본 jsonl은 읽기 전용이다.
+import { nodeJsonAt, type MemberExecAt } from "./terminal-member-fs.js";
+import { CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
+
+export async function codexResumeCache(at: MemberExecAt, op: "save" | "restore", id: string): Promise<boolean> {
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)) return false;
+  const start = Date.now();
+  const hit = await nodeJsonAt<boolean>(at, CODEX_CACHE_JS, { op, id, local: CODEX_SQLITE_HOME_IN_CONTAINER },
+    { timeoutMs: op === "save" ? 6500 : 4000 }).catch(() => false);
+  console.info("[codex-resume-cache]", op, hit ? "ok" : "miss", Date.now() - start, "ms");
+  return hit;
+}
+
+// 중계가 코덱스와 동일한 구성원 계정·컨테이너에서 실행한다. 경로나 번호를 명령문에 보간하지 않는다.
+// 공유 영역에는 닫힌 사본만 둔다. 중계 시간 초과 후 늦게 도착한 사본이 실행 중인 DB를 덮지 않도록
+// 새 디렉터리 단위로만 공개한다. 저장 공간과 정리 대상도 이 기능이 만든 파일로 한정한다.
+export const CODEX_CACHE_JS = String.raw`
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync, backup } = require('node:sqlite');
+const { createHash } = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { join } = path;
+const root = join(require('node:os').homedir(), '.codex');
+const cache = join(root, '.lively-resume-v1');
+const names = ['state_5.sqlite', 'thread_history_1.sqlite'];
+const maxBytes = 192 * 1024 * 1024;
+const ttl = 7 * 86400000;
+const started = Date.now();
+process.umask(0o077);
+
+function check(b) { if (!b) throw Error('cache miss'); }
+function file(p) {
+  const st = fs.lstatSync(p);
+  check(st.isFile() && st.size > 0);
+  return st;
+}
+function digest(p) {
+  const hash = createHash('sha256');
+  const fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  const buf = Buffer.allocUnsafe(512 * 1024);
+  try {
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length)) > 0) hash.update(buf.subarray(0, n));
+    return hash.digest('hex');
+  } finally { fs.closeSync(fd); }
+}
+function inventory() {
+  const list = {};
+  for (const folder of ['sessions', 'archived_sessions']) {
+    const dir = join(root, folder);
+    if (!fs.existsSync(dir)) continue;
+    check(fs.lstatSync(dir).isDirectory());
+    for (const rel of fs.readdirSync(dir, {recursive:true})) {
+      if (!path.basename(rel).startsWith('rollout-')) continue;
+      const p = join(folder, rel);
+      const st = file(join(root, p));
+      list[p] = st.size + ':' + st.mtimeMs;
+    }
+  }
+  return list;
+}
+function entries() {
+  return fs.readdirSync(cache, {withFileTypes:true})
+    .filter(e => e.isDirectory() && /^[a-f0-9-]{36}\.[0-9]{13}\.[a-zA-Z0-9]{6}$/.test(e.name))
+    .map(e => ({dir:join(cache,e.name), id:e.name.slice(0,36), at:Number(e.name.split('.')[1])}))
+    .sort((a,b) => b.at-a.at);
+}
+function prune() {
+  let bytes = 0;
+  const kept = new Set();
+  for (const e of entries()) {
+    if (!fs.existsSync(join(e.dir,'ready.json')) && started-e.at < 60000) continue;
+    const size = names.reduce((s,n) => s + (fs.statSync(join(e.dir,n),{throwIfNoEntry:false})?.size || 0), 0);
+    if (!kept.has(e.id) && started-e.at <= ttl && bytes+size <= 2*maxBytes && size) {
+      kept.add(e.id);
+      bytes += size;
+    } else {
+      for (const f of [...names,'ready.json']) fs.rmSync(join(e.dir,f),{force:true});
+      fs.rmdirSync(e.dir);
+    }
+  }
+}
+function validate(dir,id) {
+  const db = new DatabaseSync(join(dir,names[0]),{readOnly:true});
+  const history = new DatabaseSync(join(dir,names[1]),{readOnly:true});
+  try {
+    for (const conn of [db,history]) check(conn.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok');
+    check(db.prepare('SELECT status FROM backfill_state WHERE id=1').get()?.status === 'complete');
+    const rows = db.prepare('SELECT id, rollout_path FROM threads').all();
+    const files = new Map(rows.map(r => [r.id, path.relative(root,r.rollout_path)]));
+    const target = files.get(id);
+    check(target?.startsWith('sessions/') && target.endsWith('-'+id+'.jsonl'));
+    const projections = history.prepare('SELECT thread_id, next_rollout_byte_offset FROM thread_history_projection_state').all();
+    check(projections.some(r => r.thread_id === id));
+    const hashes = {};
+    for (const row of projections) {
+      const rel = files.get(row.thread_id);
+      check(rel?.startsWith('sessions/') && rel.endsWith('-'+row.thread_id+'.jsonl'));
+      const p = join(root,rel);
+      check(row.next_rollout_byte_offset <= file(p).size);
+      hashes[rel] = digest(p);
+    }
+    return {hashes, indexed:[...files.values()]};
+  } finally { history.close(); db.close(); }
+}
+async function save(local,id,version,tmp) {
+  check(fs.lstatSync(local).isDirectory());
+  let bytes = 0;
+  for (const n of names) {
+    const src = join(local,n);
+    check(file(src).size <= maxBytes);
+    const db = new DatabaseSync(src,{readOnly:true});
+    try {
+      const size = db.prepare('PRAGMA page_count').get().page_count * db.prepare('PRAGMA page_size').get().page_size;
+      check((bytes += size) <= maxBytes);
+      await backup(db,join(tmp,n),{rate:1024});
+    } finally { db.close(); }
+  }
+  const list = inventory();
+  const {hashes,indexed} = validate(tmp,id);
+  // 보관 대상은 코덱스가 대화 파일에서 만든 색인이다. 원격 제어 등록이 든 상태 DB는 재사용하지 않는다.
+  const db = new DatabaseSync(join(tmp,names[0]),{readOnly:true});
+  try { check(!db.prepare("SELECT 1 FROM remote_control_enrollments LIMIT 1").get()); }
+  finally { db.close(); }
+  check(indexed.every(p => list[p]));
+  check(Object.keys(hashes).every(p => {
+    const st = file(join(root,p));
+    return list[p] === st.size + ':' + st.mtimeMs;
+  }));
+  const sums = names.map(n => digest(join(tmp,n)));
+  const dir = fs.mkdtempSync(join(cache,id+'.'+started+'.'));
+  try {
+    for (const n of names) fs.copyFileSync(join(tmp,n),join(dir,n));
+    fs.writeFileSync(join(dir,'ready.json'), JSON.stringify({version,hashes,list,sums}));
+  } catch (err) { fs.rmSync(dir,{force:true,recursive:true}); throw err; }
+  try { prune(); } catch {}
+}
+function restore(local,id,version,tmp) {
+  const e = entries().find(e => e.id===id && started-e.at <= ttl);
+  check(e);
+  const meta = join(e.dir,'ready.json');
+  check(file(meta).size < 4*1024*1024);
+  const m = JSON.parse(fs.readFileSync(meta,'utf8'));
+  check(m.version === version);
+  const list = inventory();
+  check(Object.keys(m.list).every(p => list[p]));
+  for (const [i,n] of names.entries()) {
+    const src = join(e.dir,n);
+    check(file(src).size <= maxBytes);
+    fs.copyFileSync(src,join(tmp,n));
+    check(digest(join(tmp,n)) === m.sums[i]);
+  }
+  const {hashes,indexed} = validate(tmp,id);
+  check(Object.keys(hashes).every(p => list[p] && hashes[p] === m.hashes[p]));
+  // 다른 세션이 만들거나 갱신한 기록은 코덱스의 원래 백필로 반영한다. 0.180의 체크포인트는
+  // 홈 상대경로 순으로 마지막으로 읽은 파일이다(rollout/src/metadata.rs). 개인 사본만 바꾼다.
+  const known = new Set(indexed);
+  const paths = Object.keys(list).sort();
+  const from = paths.findIndex(p => !known.has(p) || list[p] !== m.list[p]);
+  if (from >= 0) {
+    const db = new DatabaseSync(join(tmp,names[0]));
+    try {
+      db.prepare("UPDATE backfill_state SET status='pending',last_watermark=? WHERE id=1").run(paths[from-1] ?? null);
+    } finally { db.close(); }
+  }
+  check(!fs.existsSync(local) && Date.now()-started < 3500);
+  fs.renameSync(tmp,local);
+}
+async function run({op,local,id,version}) {
+  check(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id));
+  if (op==='restore') check(!fs.existsSync(local) && fs.existsSync(cache));
+  else check(op==='save' && fs.existsSync(local));
+  const v = version || execFileSync('codex',['--version'],{timeout:1000,encoding:'utf8'}).trim();
+  check(/^(?:codex-cli )?0\.180\.\d+$/.test(v));
+  if (op==='save') fs.mkdirSync(cache,{recursive:true,mode:0o700});
+  const st = fs.lstatSync(cache);
+  check(st.isDirectory() && st.uid===process.getuid() && !(st.mode & 0o077));
+  const tmp = fs.mkdtempSync(local+'-resume-');
+  try {
+    if (op==='save') await save(local,id,v,tmp);
+    else restore(local,id,v,tmp);
+    return true;
+  } finally { fs.rmSync(tmp,{force:true,recursive:true}); }
+}
+require('node:readline').createInterface({input:process.stdin}).once('line', line => {
+  process.stdin.pause();
+  run(JSON.parse(line)).catch(() => false).then(ok => process.stdout.write(JSON.stringify(ok)));
+});
+`;

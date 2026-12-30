@@ -1320,6 +1320,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
         throw new HttpError(409, "대화 준비 중 훅 설정이 달라졌습니다. 다시 열어 주세요.");
       }
       if (deferNativeCarry) await carryFolders();
+      if (inside && osUser && !view && harness.key === "codex" && input.kind === "human"
+          && input.resume && !input.fork && !input.incognito && !input.readOnly) {
+        await gatewayCapability("restoreCodexCache")?.(osUser, id, input.resume);
+      }
       return tmux(bindSessionHomeExit(args, launch, id, view, created));
     }, sessionHomeRecovery(id));
   }

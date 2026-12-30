@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { CODEX_CACHE_JS } from "./codex-resume-cache.js";
+
+const id = "01a23b42-392e-760b-b779-7d39a919cc99";
+const other = "01a23b42-392e-760b-b779-7d39a919dd00";
+
+// 실행 중인 DB의 마지막 행은 WAL에만 있다. 운영과 같은 표 이름으로 실제 SQLite 복사본을 다시 연다.
+test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, async t => {
+  const home = mkdtempSync(join(tmpdir(), "codex-restore-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const db = join(home, "local");
+  const root = join(home, ".codex", "sessions", "2026", "12", "30");
+  mkdirSync(root, { recursive: true });
+  mkdirSync(db);
+  const rollout = join(root, "rollout-2026-12-30T10-11-12-" + id + ".jsonl");
+  const data = '{"type":"session_meta","payload":{"id":"' + id + '"}}\n';
+  writeFileSync(rollout, data);
+  const state = new DatabaseSync(join(db, "state_5.sqlite"));
+  state.exec("PRAGMA journal_mode=WAL; CREATE TABLE remote_control_enrollments(id TEXT); CREATE TABLE threads(id TEXT, rollout_path TEXT); CREATE TABLE backfill_state(id, status, last_watermark); INSERT INTO backfill_state VALUES(1,'complete','last');");
+  state.prepare("INSERT INTO threads VALUES(?,?)").run(id, rollout);
+  const history = new DatabaseSync(join(db, "thread_history_1.sqlite"));
+  history.exec("PRAGMA journal_mode=WAL; CREATE TABLE thread_history_projection_state(thread_id TEXT, next_rollout_byte_offset INTEGER)");
+  history.prepare("INSERT INTO thread_history_projection_state VALUES(?,?)").run(id, data.length);
+  writeFileSync(join(db, "logs_2.sqlite"), "로그");
+  const run = (op: string, local: string, thread = id, version = "0.180.0") => {
+    const p = spawnSync(process.execPath, ["-e", CODEX_CACHE_JS], {
+      input: JSON.stringify({ op, local, id: thread, version }) + "\n",
+      env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(p.status, 0, p.stderr);
+    return JSON.parse(p.stdout);
+  };
+  const out = join(home, "new");
+  try {
+    assert.equal(run("restore", out), false);
+    assert.equal(run("save", db), true);
+    await t.test("실행 중인 색인에 덮어쓰지 않는다", () => {
+      assert.equal(run("restore", db), false);
+      assert.equal(readFileSync(join(db, "logs_2.sqlite"), "utf8"), "로그");
+    });
+  } finally {
+    state.close();
+    history.close();
+  }
+  await t.test("다른 버전과 다른 대화, 번호 누락은 원래 복원에 맡긴다", () => {
+    assert.equal(run("restore", out, id, "0.181.0"), false);
+    assert.equal(run("restore", out, other), false);
+    assert.equal(run("restore", out, ""), false);
+    assert.equal(existsSync(out), false);
+  });
+  await t.test("기록 끝에 정확히 도달한 색인의 마지막 항목을 복원하고 로그는 복사하지 않는다", () => {
+    assert.equal(run("restore", out), true);
+    assert.equal(existsSync(join(out, "logs_2.sqlite")), false);
+    const restored = new DatabaseSync(join(out, "thread_history_1.sqlite"));
+    assert.equal(restored.prepare("SELECT thread_id FROM thread_history_projection_state").get()?.thread_id, id);
+    restored.close();
+    assert.equal(readFileSync(rollout, "utf8"), data);
+  });
+  await t.test("다른 대화가 생기면 그 대화부터 코덱스가 색인한다", () => {
+    writeFileSync(join(root, "rollout-2026-12-30T11-15-12-" + other + ".jsonl"), "{}\n");
+    const extra = join(home, "after-new");
+    assert.equal(run("restore", extra), true);
+    const changed = new DatabaseSync(join(extra, "state_5.sqlite"));
+    const progress = changed.prepare("SELECT * FROM backfill_state").get();
+    assert.equal(progress?.status, "pending");
+    assert.equal(progress?.last_watermark, "sessions/2026/12/30/rollout-2026-12-30T10-11-12-" + id + ".jsonl");
+    changed.close();
+  });
+  await t.test("같은 길이로 원본이 바뀌어도 낡은 내용을 표시하지 않는다", () => {
+    writeFileSync(rollout, data.replace(id, other));
+    assert.equal(run("restore", join(home, "stale")), false);
+    assert.equal(existsSync(join(home, "stale")), false);
+    writeFileSync(rollout, data);
+  });
+  await t.test("표시용 사본 손상 시 일부만 복원하지 않는다", () => {
+    const cache = join(home, ".codex", ".lively-resume-v1");
+    const entry = readdirSync(cache)[0];
+    writeFileSync(join(cache, entry, "thread_history_1.sqlite"), "bad");
+    assert.equal(run("restore", join(home, "bad")), false);
+    assert.equal(existsSync(join(home, "bad")), false);
+  });
+});
