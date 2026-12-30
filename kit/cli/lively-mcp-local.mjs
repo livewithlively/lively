@@ -48,6 +48,7 @@ import { readFileSync, realpathSync, mkdirSync, writeFileSync, unlinkSync } from
 import { join, dirname, resolve, basename } from "node:path";
 import { homedir } from "node:os";
 import { entrypointHostEffects } from "./host-effects.mjs";
+import { mcpAccess, SESSION_CREDENTIAL_ERROR } from "./session-mcp.mjs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { repoList, repoWorktree, repoWorktreeRemove, repoPin, repoPinRemove } from "./repo-worktree-core.mjs";
@@ -69,13 +70,7 @@ const normGw = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/mcp$
 //  서버를 보존하므로, 세션이 끊이지 않는 박스에서 그 env 는 **영영 갱신되지 않는다** — 이 표면이 정확히
 //  env-우선의 피해자였다(2026-09-03: 이 MCP 의 repo_list·repo_worktree 가 세션 내내 401).
 const currentRoute = () => scopeMod?.workspaceRoute?.();
-const scopedCredentials = () => {
-  const route = currentRoute();
-  if (route) return scopeMod.workspaceCreds(route, "mcp");
-  return null;
-};
-const gateway = () => scopedCredentials()?.gw ?? normGw(
-  (process.env.LIVELY_SESSION_ID && process.env.LIVELY_GATEWAY_URL) || readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
+const access = () => mcpAccess(LIVELY, currentRoute(), readLively, normGw);
 // ★ 토큰도 **주소와 같은 축**이다 — 형제 프록시 lively-mcp-gateway.mjs 의 token() 과 글자 그대로 같은 3단
 //  규약을 쓴다(근거 전문은 거기 머리말). 한 쌍은 한 출처에서 읽는다:
 //   · LIVELY_MCP_TOKEN — 게이트웨이가 이 pane 을 띄우며 **그 세션 주인 앞으로 발급해 심은** 세션 스코프
@@ -94,18 +89,6 @@ const gateway = () => scopedCredentials()?.gw ?? normGw(
 //   (#1719 후속, mintSessionHookToken: 세션 최소권한이라 admin·runtime 이 빠져 있다). MCP 가 그걸 집으면
 //   신원도 권한도 틀린다 — sessions.ts 의 두 `-e` 주입이 서로 다른 변수인 이유가 정확히 이것이다.
 //  #4135 — 세션 토큰 파일이 그 위다(lively-mcp-gateway.mjs 의 같은 자리 주석 — 살아 있는 세션에 게이트웨이가 나중에 실어 준 정본).
-const sessionFileToken = () => {
-  const sid = (process.env.LIVELY_SESSION_ID || "").trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(sid)) return "";
-  try { const j = JSON.parse(readFileSync(join(LIVELY, "session-tokens", `${sid}.json`), "utf8")); return typeof j?.mcp === "string" ? j.mcp.trim() : ""; }
-  catch { return ""; }
-};
-const token = () => scopedCredentials()?.token ?? (
-  sessionFileToken()
-  || (process.env.LIVELY_MCP_TOKEN || "").trim()
-  || readLively("token")
-  || (process.env.LIVELY_TOKEN || "").trim()
-).trim();
 
 // 상류 연결 방식 — 정본은 lively-mcp-gateway.mjs 의 connectionMode(까닭·우선순위 주석이 거기 있다). 같은 설정을 같은 규칙으로 읽는다.
 //  import 하지 않는 까닭: 그 모듈은 불러오는 것만으로 전역 uncaughtException·unhandledRejection 핸들러를 단다(이 프로세스의 예외까지 삼킨다).
@@ -121,9 +104,9 @@ console.log = (...a) => process.stderr.write(a.map(String).join(" ") + "\n");
 function makeCtx(callCwd) {
   // 게이트웨이 REST(Bearer 자동) — 로컬 툴이 공유 데이터가 필요할 때(예: 레포 clone_url 조회).
   const api = async (path, { method = "GET", body, timeoutMs = 15000 } = {}) => {
-    const gw = gateway(), tok = token();
+    const { gw, token: tok, scoped } = access();
     if (!gw) throw new Error("게이트웨이 주소를 모릅니다(lively login 필요)");
-    if (!tok) throw new Error("로그인이 필요합니다(lively login)");
+    if (!tok) throw new Error(scoped ? SESSION_CREDENTIAL_ERROR : "로그인이 필요합니다(lively login)");
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
@@ -165,10 +148,11 @@ function makeCtx(callCwd) {
       throw new Error(`${cmd} 실패: ${((e.stderr && String(e.stderr)) || e.message || "").trim().split("\n")[0]}`);
     }
   };
+  const { gw, token } = access();
   return {
     cwd: callCwd,
-    gateway: gateway(),
-    token: token(),
+    gateway: gw,
+    token,
     api,
     sh,
     text: (s) => ({ content: [{ type: "text", text: String(s) }] }),
@@ -515,7 +499,9 @@ const scopeKnowsFolder = (env = process.env) => {
   return !!String(env.LIVELY_SESSION_DIR || "").trim() || h === "claude" || h === "codex" || (h === "cursor" && !!String(env.CURSOR_PROJECT_DIR || "").trim());
 };
 function scopeInNow() {
-  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!scopedCredentials()?.token;
+  const { token, scoped } = access();
+  if (scoped && !token) return false;
+  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!token;
   if (!scopeMod?.workspaceRoute && readLively("workspace-links/index.json")) return false;
   if (!scopeMod || !scopeKnowsFolder()) return true;
   try { return scopeMod.inScopeNow({ env: process.env, cwd: process.cwd(), lively: LIVELY }).inScope; }
@@ -581,7 +567,7 @@ export function serveMcpLocal({ input = process.stdin, output = process.stdout }
       } else if (method === "tools/list") {
         okr(id, { tools: scopeIn() ? TOOLS.map(toolSpec) : [] });
       } else if (method === "tools/call" && !scopeIn()) {
-        okr(id, { content: [{ type: "text", text: outsideToolText(scopeReasonNow()) }], isError: true });   // 기록 범위 밖(#5016)
+        okr(id, { content: [{ type: "text", text: access().scoped ? SESSION_CREDENTIAL_ERROR : outsideToolText(scopeReasonNow()) }], isError: true });   // 기록 범위 밖(#5016)
       } else if (method === "tools/call") {
         try {
           okr(id, await handleCall(params && params.name, params && params.arguments));

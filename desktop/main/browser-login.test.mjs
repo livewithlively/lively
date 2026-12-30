@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest } from "node:http";
+import { loginTestServer } from "../testlib/login-server.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -34,7 +35,7 @@ const parse = (url) => { const u = new URL(url); return { port: Number(u.searchP
 async function run(m, { browser, exchange, timeoutMs = 5000, signal, createServerImpl, acceptServer } = {}) {
   const log = { opened: [], exchanged: [], urls: [] };
   const r = await m.browserLogin({
-    base: "https://cp.test/", createServer: createServerImpl || createServer, randomBytes, createHash, signal, timeoutMs, acceptServer,
+    base: "https://cp.test/", createServer: createServerImpl || loginTestServer, randomBytes, createHash, signal, timeoutMs, acceptServer,
     //  브라우저는 따로 돈다(앱은 열기만 하고 기다린다) — 탭이 받은 화면까지 읽은 뒤에 판정하도록 그 일을 쥐어 둔다.
     openUrl: async (url) => { log.opened.push(url); if (browser) log.browsing = new Promise((res) => setTimeout(res, 5)).then(() => browser(url, log)); },
     onUrl: (u) => log.urls.push(u),
@@ -113,7 +114,7 @@ test("A13 ★ 브라우저 열기가 늦게 돌아와도 — 그 전에 온 코�
   const m = await mod();
   const log = { exchanged: [] };
   const r = await m.browserLogin({
-    base: "https://cp.test/", createServer, randomBytes, createHash, timeoutMs: 3000,
+    base: "https://cp.test/", createServer: loginTestServer, randomBytes, createHash, timeoutMs: 3000,
     //  openUrl 이 돌아오기 전에 브라우저의 요청이 앱에 닿는다(Windows 에서 열기가 늦게 돌아오는 경우). 답은 그 뒤에 온다.
     openUrl: async (url) => { log.browsing = good(url, log); await new Promise((res) => setTimeout(res, 150)); },
     exchange: async (a) => { log.exchanged.push(a); return { ok: true, session: { name: "lvly_sid", value: "S", expiresIn: 1 }, account: {}, workspaces: [] }; },
@@ -140,6 +141,7 @@ test("A14 OS 가 준 포트가 계정 서버가 받는 범위(32768~) 밖이면 
   const { r, log } = await run(m, { createServerImpl: low(32767) });
   assert.equal(r.ok, false); assert.equal(r.fallback, true);
   assert.equal(log.opened.length, 0, "계정 서버가 받지 않을 포트로 브라우저를 열었다");
+  assert.equal(log.exchanged.length, 0, "허용하지 않은 포트에서 교환을 시도했다");
   assert.equal(closed, 1, "열어 둔 포트를 닫지 않았다");
   //  경계: 32768 은 받는다(브라우저를 연다).
   const ok = await run(m, { createServerImpl: low(32768), timeoutMs: 50 });

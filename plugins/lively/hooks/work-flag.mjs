@@ -26,6 +26,7 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync, statSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 // 툴 이름은 하네스마다 다르다(대소문자·MCP 접두어 형태까지) — 문자열을 여기 박으면 그 하네스에서 판정이
 //  **항상 false** 가 되어 세션 상태·기록 인정이 통째로 무음이 된다. 반드시 표에서 파생한다(#1519 §4).
 import { resolveHarness, allToolNames, mcpToolName, isForeignGrokInvocation, isForeignCursorInvocation, isShellEdit, isRecordForkTaskName, recordForkLaunch, subagentIdsOf, recordPendingFileName, sessionTokenFromFile } from "./harness-registry.mjs";
@@ -287,7 +288,8 @@ try {
           try {
             await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}/exited`, {
               method: "POST", signal: ctl.signal,
-              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS },
+              headers: { "content-type": "application/json", authorization: `Bearer ${token}`, ...SCOPE_HDRS,
+                ...(process.env.LIVELY_SESSION_REPORT_ID ? { "x-lively-session-report": process.env.LIVELY_SESSION_REPORT_ID } : {}) },
               body: JSON.stringify({ reason }),
             });
           } catch { /* fail-open — 미보고 시 복원목록에 '복원 가능(중단됨)'으로 남을 뿐(무해) */ }
@@ -498,6 +500,14 @@ try {
         && (observedTurn.startsWith("idle:") || (!observedTurn && codexTurnClosed(input?.transcript_path) === true))) phase = "idle";
     //  읽기전용 · 인코그니토인가(env 와 세션 안에서 바꾼 표식). 아래의 단계 보고와 친 말 보고가 함께 본다.
     const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
+    // 입력과 완료 보고를 잇는 번호. 하네스의 대화·턴 식별자와 프롬프트 원문은 보내지 않는다.
+    const turn = input?.turn_id ?? input?.turnId;
+    const turnRef = !quiet && typeof turn === "string" && turn
+      ? createHash("sha256").update(JSON.stringify([HARNESS, sid, turn])).digest("hex") : undefined;
+    // 옮기기 전 기기에서도 같은 입력 번호로 보고할 수 있다. 자리 예약은 전달하지 않는다.
+    const attempt = process.env.LIVELY_SESSION_ATTEMPT ?? "";
+    const seatRef = /^[A-Za-z0-9_.:-]{1,128}$/.test(attempt) ? { attempt_ref: attempt } : {};
+    const ref = turnRef ? { ...seatRef, input_ref: turnRef } : seatRef;
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과
@@ -520,7 +530,7 @@ try {
       const kept = bg !== null && bg > 0 && work?.waits === false && !!sched && !sched.wake && !sched.cron;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
       //  #6706 — 읽기전용으로 바꾼 세션은 이 컴퓨터만 안다. 단계와 함께 알려, 끊기면 이어받으려고 대화를 중앙에 두지 않게 한다.
-      const report = { state: phase, harness: HARNESS, ...(quiet ? { quiet: true } : {}), ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
+      const report = { ...ref, state: phase, harness: HARNESS, ...(quiet ? { quiet: true } : {}), ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
       //  같은 보고의 반복만 스로틀한다 — 작업 수·예약이 바뀐 idle 은 새 보고다.
       //  #6123 — 스로틀 자에 **하네스**를 넣는다. 이 파일은 박스당 하나라, 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)의
       //   보고가 같은 자리에 «보냈다» 를 적는다 — 게이트웨이는 그 보고를 버리는데(nested-harness.ts), 하네스를 안 가르면 그 뒤 60초 안에 온
@@ -544,7 +554,7 @@ try {
           for (let count = bg; parentTurn() === observedTurn;) {
             const remaining = pendingRecordForkCount(FLAG_DIR, sid);
             if (remaining >= count) break;
-            if (!await post("/active", remaining ? { state: phase, harness: HARNESS, bg: remaining } : { state: phase, harness: HARNESS })) break;
+            if (!await post("/active", remaining ? { ...ref, state: phase, harness: HARNESS, bg: remaining } : { ...ref, state: phase, harness: HARNESS })) break;
             count = remaining;
           }
         })());
@@ -559,7 +569,7 @@ try {
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
     if (token && event === "UserPromptSubmit" && !quiet) {
       const p = String(input?.prompt ?? input?.prompt_text ?? "").replace(/\s+/g, " ").trim();
-      if (p) jobs.push(post("/last-prompt", { prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
+      if (p) jobs.push(post("/last-prompt", { ...seatRef, input_ref: turnRef ?? randomUUID(), prompt: Array.from(p).slice(0, 600).join(""), harness: HARNESS }));   // #6123 — 다른 하네스에게 준 지시는 박스의 마지막 말이 아니다
     }
     //  #6302 — 코덱스 구독 사용량(5시간·7일). 코덱스엔 Claude 의 상태줄 같은 통로가 없어 턴 끝 대화 기록의 rate_limits 를 읽는다
     //   (usage-report.mjs «코덱스» 머리말). 자격·스로틀·본문은 그 파일이 정한다 — 위 박스 보고들과 갈래가 다르다(계정 사용량이라 box 가 아니어도 간다).

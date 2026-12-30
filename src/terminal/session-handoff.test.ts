@@ -84,5 +84,8 @@ test("전환 라우트는 화면이 고른 자리를 쓰고, 옮길 때는 중�
   const at = src.indexOf('app.post("/api/ui/terminal/sessions/:id/handoff"');
   const body = src.slice(at, src.indexOf("app.post(", at + 10));
   assert.match(body, /handoffPlace\(\{ source, requested: b\.node \}\)/, "자리는 handoffPlace 가 정한다");
-  assert.match(body, /if \(!moved && !\(await canAttach\(id, me\)\)\)/, "옮기는 전환엔 중앙 tmux 확인을 하지 않는다");
+  assert.match(body, /if \(st\.owner !== me\) throw new HttpError\(403,/, "원본 주인이 아니면 이전 대화의 범위를 넘기지 않는다");
+  assert.match(body, /if \(!nodeId && !moved && !\(await canAttach\(id, me\)\)\)/, "그대로 중앙에서 여는 경우에만 중앙 tmux를 확인한다");
+  assert.match(body, /launchSession\(userOf\(req\), input, \{ nodeId, invites: st\.invites \?\? \[\], previousId: id \}\)/,
+    "고른 자리에서 현재 사용자의 세션으로 열고 원래 초대와 설정을 함께 전달한다");
 });

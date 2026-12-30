@@ -16,6 +16,7 @@
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 import { projectVisFor, projectVisPredicate, PROJECT_VIS_ALL, type Viewer } from "./visibility.js";
+import { notificationActorJoin } from "../org/store/app-notifications.js";
 
 export type NotifyKind = "mention" | "comment" | "invite" | "app";   // app — 워크스페이스 앱이 보낸 알림(#4769, 팀 채널 등)
 
@@ -83,7 +84,7 @@ export async function listMyNotifications(
       FROM task_comment c
       JOIN project p ON p.id = c.task_id
       ${ROOT_JOIN}
-      LEFT JOIN org_member m ON m.id = c.author
+      ${notificationActorJoin("c.author")}
      WHERE c.created_at > $3::timestamptz
        AND c.author IS DISTINCT FROM $1
        AND ${visWhere}
@@ -116,7 +117,7 @@ export async function listMyNotifications(
   const invites = await q(itemsPool, `
     SELECT n.id, n.title, n.body, n.href, n.created_at, n.actor, m.display_name
       FROM org_app_notification n
-      LEFT JOIN org_member m ON m.id = n.actor
+      ${notificationActorJoin("n.actor")}
      WHERE n.member_id = $1 AND n.kind = 'invite' AND n.created_at > $2::timestamptz
        AND n.actor IS DISTINCT FROM $1
      ORDER BY n.created_at DESC
@@ -134,7 +135,7 @@ export async function listMyNotifications(
   const appRows = await q(itemsPool, `
     SELECT n.id, n.app_id, n.title, n.body, n.href, n.created_at, n.actor, m.display_name
       FROM org_app_notification n
-      LEFT JOIN org_member m ON m.id = n.actor
+      ${notificationActorJoin("n.actor")}
      WHERE n.member_id = $1 AND n.kind = 'app' AND n.created_at > $2::timestamptz
        AND n.actor IS DISTINCT FROM $1
      ORDER BY n.created_at DESC

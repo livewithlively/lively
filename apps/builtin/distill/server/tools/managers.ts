@@ -2,7 +2,7 @@
 //
 //  ⚠ org_manager_finding_report 는 **AI 가 쓰는 도구**다(모순·코드괴리 판정 배치가 결과를 되돌려 적는 경로).
 //   나머지는 사람 화면용. 둘을 같은 파일에 두되 성격이 다름을 명시한다.
-import { actorOf, assertKnowledgeAnnotatable, assertKnowledgeWritable, itemsPool, lively, restWork, str } from "../core.js";
+import { actorOf, assertKnowledgeAnnotatable, assertKnowledgeWritable, itemsPool, lively, PUBLIC_VIEWER, restWork, str } from "../core.js";
 import type { Capability, CapabilityCtx } from "../../../../../src/capabilities/types.js";
 import { z } from "zod";
 import type { LivelyUser } from "../../../../../src/context.js";
@@ -110,8 +110,9 @@ export const managersCapabilities: Capability[] = [
       limit: req.query?.limit ? Number(req.query.limit) : undefined,
       offset: req.query?.offset ? Number(req.query.offset) : undefined,
     }) }],
-    async (input: Record<string, unknown>) => ({
+    async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => ({
       findings: await listFindings({
+        viewer: ctx?.viewer ?? user.userId ?? PUBLIC_VIEWER,
         managerId: input.manager_id ? Number(input.manager_id) : undefined,
         kind: input.kind ? String(input.kind) : undefined,
         state: input.state ? String(input.state) : undefined,

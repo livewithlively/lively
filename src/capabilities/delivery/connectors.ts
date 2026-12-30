@@ -45,7 +45,7 @@ export const connectorsCapabilities: Capability[] = [
         config: asStrMap(input.config),
         secrets: asStrMap(input.secrets),
         note: input.note === undefined ? undefined : (input.note === null || input.note === "" ? null : str(input.note, "note", 500)),
-      }, actorOf(user), "web");
+      }, actorOf(user), "web", user?.userId ?? "");
       // 게이트웨이 인프로세스 해소 캐시 무효화(#541) — 아래 clickup 멤버 조회 등이 새 토큰을 즉시 쓰게
       //  (캐시는 원래 짧게 사는 싱크 서브프로세스 전제 — 장수 게이트웨이에선 쓰기 시점에 리셋).
       resetConnectorConfigCache();

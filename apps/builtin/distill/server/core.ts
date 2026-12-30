@@ -10,7 +10,7 @@ export let {
   distillableSql, listUndistilledSources, countUndistilledSources, readableSources, namedSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
 } = {} as BuiltinLively["sources"];
 export let {
-  knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
+  knowledgeVisWhere, knowledgeReferenceVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
   linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch, reopenSources, closeSources,
 } = {} as BuiltinLively["knowledge"];
 export let { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = {} as BuiltinLively["writing"];
@@ -30,7 +30,7 @@ export function connectCore(core: BuiltinLively): void {
     distillableSql, listUndistilledSources, countUndistilledSources, readableSources, namedSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
   } = core.sources);
   ({
-    knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
+    knowledgeVisWhere, knowledgeReferenceVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch, reopenSources, closeSources,
   } = core.knowledge);
   ({ getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = core.writing);

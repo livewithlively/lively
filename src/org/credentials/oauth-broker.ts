@@ -16,6 +16,8 @@ import type { OAuthTokens, OAuthClientMetadata, OAuthClientInformationMixed } fr
 import { getMemberSecret, setMemberSecret, deleteMemberSecret, memberOwner, GATEWAY_OWNER, CLIENT_SCOPE, PKCE_SCOPE } from "./member-secret-store.js";
 import { getMcpServer, getRuntimeConfig, getOrgProfile } from "../store.js";
 import { presetOAuthScope } from "../delivery/mcp-server-presets.js";
+import { optionalAppGate } from "../../apps/optional-package-gate.js";
+import { isConnectAccount } from "./connect-account.js";
 import { makeSsrfFetch } from "../../net/mcp-ssrf-fetch.js";
 import { withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
@@ -62,10 +64,15 @@ export function generatePkce(): Pkce {
 
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
-export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
-export function signState(p: Omit<StatePayload, "e" | "w">, ttlSec = 600): string {
-  const w = currentTenant()?.slug;
-  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, ...(w ? { w } : {}) };
+// m 은 계정을 저장할 구성원이다. 에이전트를 대신해 사람이 연결할 때만 시작한 사람(by)도 서명한다.
+export interface StatePayload { chooseRepos?: true; by?: string; m: string; s: string; k: string; n: string; e: number; w?: string; wid?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace slug, tenant id
+function consentInitiator(member: string, actor?: string): { by?: string } {
+  return actor && actor !== member ? { by: actor } : {};
+}
+export function signState(p: Omit<StatePayload, "e" | "w" | "wid">, ttlSec = 600): string {
+  const tenant = currentTenant();
+  // 주소는 삭제 후 다시 쓸 수 있다. 요청 본문에서 받은 값으로 번호를 덮어쓸 수 없게 한다.
+  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, w: tenant?.slug, wid: tenant?.id };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString(B64);
   const mac = crypto.createHmac("sha256", stateKey()).update(body).digest().toString(B64);
   return `${body}.${mac}`;
@@ -80,11 +87,20 @@ export function verifyState(token: string): StatePayload {
   try { payload = JSON.parse(Buffer.from(parts[0], B64).toString("utf8")); }
   catch { throw new Error("state 페이로드 파싱 실패"); }
   if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number"
-      || (payload.w !== undefined && typeof payload.w !== "string")) {
+      || (payload.by !== undefined && (typeof payload.by !== "string" || !payload.by.trim()))
+      || (payload.w !== undefined && (typeof payload.w !== "string" || !payload.w.trim()))
+      || (payload.wid !== undefined && (typeof payload.wid !== "string" || !payload.wid.trim() || !payload.w))) {
     throw new Error("state 페이로드 필드 누락");
   }
   if (Math.floor(Date.now() / 1000) > payload.e) throw new Error("state 만료");
   return payload;
+}
+
+function assertConsentWorkspace(p: StatePayload, tenant: TenantContext | null): void {
+  if (p.w && !p.wid) throw new Error("연결을 시작한 뒤 라이블리가 업데이트됐습니다. 연결을 처음부터 다시 시작하세요.");
+  if ((p.w ?? null) !== (tenant?.slug ?? null) || (p.wid ?? null) !== (tenant?.id ?? null)) {
+    throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  }
 }
 
 /**
@@ -93,7 +109,7 @@ export function verifyState(token: string): StatePayload {
  */
 export function verifyRelayState(stateToken: string): StatePayload {
   const p = verifyState(stateToken);
-  if ((p.w ?? null) !== (currentTenant()?.slug ?? null)) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  assertConsentWorkspace(p, currentTenant());
   return p;
 }
 
@@ -158,7 +174,7 @@ export class VaultOAuthProvider implements OAuthClientProvider {
     if (opts.state) { this._state = opts.state; this._nonce = verifyState(opts.state).n; }
     else {
       this._nonce = crypto.randomBytes(16).toString(B64);
-      this._state = signState({ m: opts.memberId, s: opts.serverName, k: opts.tokenScopeKey ?? "", n: this._nonce });
+      this._state = signState({ ...consentInitiator(opts.memberId, opts.actor), m: opts.memberId, s: opts.serverName, k: opts.tokenScopeKey ?? "", n: this._nonce });
     }
   }
   private owner(): string { return memberOwner(this.o.memberId); }
@@ -183,6 +199,8 @@ export class VaultOAuthProvider implements OAuthClientProvider {
     return decodeTokenBlob(r?.secret) ?? undefined;
   }
   async saveTokens(tokens: OAuthTokens): Promise<void> {
+    // 브라우저 동의 결과를 저장하는 경우만 다시 확인한다. 기존 수집의 자동 갱신에는 state가 없다.
+    if (this.o.state && isConnectAccount(this.o.authKind, this.o.serverName)) await optionalAppGate.assertConnect();
     await setMemberSecret(this.owner(), this.o.authKind, this.tokenScope(),
       { secret: encodeTokenBlob(tokens), meta: tokenMeta(tokens) }, this.o.actor ?? "oauth");
   }
@@ -282,11 +300,11 @@ export async function slackAppReady(): Promise<boolean> {
   const c = await loadOAuthClient(srv.auth_kind ?? "slack_oauth");
   return !!(c?.client_id && c.client_secret);
 }
-async function startSlackConsent(memberId: string, serverName: string, srv: { authKind: string; scopeKey: string }, redirectUrl: string): Promise<ConsentStart> {
+async function startSlackConsent(memberId: string, serverName: string, srv: { authKind: string; scopeKey: string }, redirectUrl: string, actor?: string): Promise<ConsentStart> {
   const existing = await getMemberSecret(memberOwner(memberId), srv.authKind, srv.scopeKey);
   if (decodeTokenBlob(existing?.secret)) return { authorized: true };
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: serverName, k: srv.scopeKey, n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: serverName, k: srv.scopeKey, n: nonce });
   // 매니지드(#1881 T5): 라이블리 CP 가 슬랙 앱(client)을 쥐고 콜백을 받는다 — 이 게이트웨이는 client 를 모른다.
   //  서명 state 를 들고 CP 시작점으로 보내면 CP 가 슬랙 동의 → 교환 → 이 게이트웨이의 /api/ui/org/slack/oauth-complete 로
   //  결과를 넣어 준다(state 검증은 여기서 — CP 는 state 를 열어 보지 않는다). gw 는 CP 가 테넌트를 알아보는 열쇠.
@@ -335,6 +353,7 @@ async function fireServerConsented(serverName: string, memberId: string): Promis
 
 // 설치 결과 → 금고. 유저 토큰 → 그 사람의 금고(A/B 어댑터가 읽는 슬롯). 봇 토큰 → 조직 슬롯(수집기 봇 모드가 읽는다, team_id 로 구분).
 async function saveSlackInstall(p: Pick<StatePayload, "m" | "k">, authKind: string, install: SlackInstall, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const slots = slackInstallToSlots(install);
   await setMemberSecret(memberOwner(p.m), authKind, p.k, { secret: slots.user.secret, meta: slots.user.meta }, actor ?? "oauth");
   if (slots.bot) await setMemberSecret(GATEWAY_OWNER, SLACK_BOT_KIND, slots.bot.scopeKey, { secret: slots.bot.secret, meta: slots.bot.meta }, actor ?? "oauth");
@@ -342,12 +361,15 @@ async function saveSlackInstall(p: Pick<StatePayload, "m" | "k">, authKind: stri
 }
 /** 통합 설치의 개인 자료는 기존 슬랙 연결과 같은 저장 위치와 연결 알림을 사용한다. */
 export async function prepareSlackDataInstall(member: string): Promise<(install: SlackInstall) => Promise<void>> {
+  // 통합 설치에서 개인 자료 연결을 함께 요청한 경우만 이 함수를 거친다. 공용 봇 단독 설치는 유지한다.
+  await optionalAppGate.assertConnect();
   const srv = await loadProxyServer("slack");
   if (!isSlackOAuthKind(srv.authKind)) throw new Error("슬랙 자료 연결 설정을 확인해 주세요.");
   return install => saveSlackInstall({ m: member, k: srv.scopeKey }, srv.authKind, install, member);
 }
 
 async function finishSlackConsent(p: StatePayload, srv: { authKind: string }, code: string, redirectUrl: string, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const client = await loadOAuthClient(srv.authKind);
   if (!client?.client_id || !client.client_secret) throw new Error("Slack 앱 client 가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
   const install = await exchangeSlackCode({ clientId: client.client_id, clientSecret: client.client_secret, code, redirectUri: redirectUrl, fetchFn: await gatewaySsrfFetch() });
@@ -413,6 +435,7 @@ export async function githubAppReady(): Promise<boolean> {
  *  GitHub 이 인가 단계로 바로 넘겨 준다(왕복이 늘지 않는다). slug 를 모르면 인가 URL 로 떨어뜨린다(설치는 GitHub 이 유도).
  */
 export async function startGithubAppConsent(memberId: string, chooseRepos = false): Promise<ConsentStart> {
+  await optionalAppGate.assertConnect();
   const nonce = crypto.randomBytes(16).toString(B64);
   const state = signState({ m: memberId, s: GITHUB_APP_SERVER, k: "", n: nonce, ...(chooseRepos ? { chooseRepos: true } : {}) });
   const relay = process.env.GITHUB_OAUTH_RELAY_URL?.trim();   // 매니지드는 CP가 최초 교환을 맡는다
@@ -437,6 +460,7 @@ async function saveGithubInstallation(installationId: string, connectedBy: strin
 // 계정 전환과 기존 계정의 수집 일시 중지는 같은 트랜잭션에서 처리한다.
 // 이전 설치의 «전체»가 새 개인 계정까지 자동으로 읽지 않게 한다. 같은 설치에 다시 로그인하면 그대로 둔다.
 async function saveGithubAccount(p: StatePayload, bundle: OAuthTokens, inst: string | null, actor: string) {
+  await optionalAppGate.assertConnect();
   const owner = memberOwner(p.m);
   const { pauseGithubCollectors, stopRunningCollectorRuns } = await import("../store/collectors.js");
   const paused = await withTx(async db => {
@@ -452,6 +476,7 @@ async function saveGithubAccount(p: StatePayload, bundle: OAuthTokens, inst: str
 }
 
 async function finishGithubAppConsent(p: StatePayload, code: string, installationId: string | null, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const app = await loadGithubApp();
   if (!app) throw new Error("GitHub App client 가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
   const tokens: GithubUserTokens = await exchangeGithubCode({
@@ -597,8 +622,9 @@ async function saveGoogleInstall(memberId: string, install: GoogleInstall, actor
 export async function startGoogleConsent(
   memberId: string, services: readonly GoogleService[] = GOOGLE_DEFAULT_SERVICES, actor?: string,
 ): Promise<ConsentStart> {
+  await optionalAppGate.assertConnect();
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: GOOGLE_SERVER, k: "", n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: GOOGLE_SERVER, k: "", n: nonce });
   // 매니지드(G4): 라이블리 CP 가 구글 클라이언트를 쥐고 콜백을 받는다 — 슬랙 T5·노션 N4 와 같은 규약(gw=테넌트 열쇠).
   //  ⚠ CP 의 **로그인용** 구글 클라이언트와 다른 자격이어야 한다 — 로그인 앱에 데이터 범위를 얹으면 그 앱이 통째로
   //   검증 대상 + 100명 한도가 되어 가입 자체가 막힌다(지식 google-single-connect-design-1881 §6②).
@@ -628,6 +654,7 @@ export async function startGoogleConsent(
   };
 }
 async function finishGoogleConsent(p: StatePayload, code: string, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const client = await loadGoogleClient();
   if (!client?.client_id || !client.client_secret) throw new Error("Google OAuth 클라이언트가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
   const owner = memberOwner(p.m);
@@ -637,6 +664,7 @@ async function finishGoogleConsent(p: StatePayload, code: string, actor?: string
     redirectUri: await callbackUrl(), codeVerifier: verifier, fetchFn: await gatewaySsrfFetch(),
   });
   // 최초 동의는 refresh_token 을 주지만, 구글이 생략하는 경로가 있어 병합을 항상 거친다(google-oauth.ts ★).
+  await optionalAppGate.assertConnect();
   await saveGoogleInstall(p.m, mergeGoogleTokens(await loadGoogleInstall(p.m), install), actor);
   await fireAppConnected("google", p.m);   // saveGoogleInstall 은 갱신도 지나가므로 거기서 부르지 않는다
 }
@@ -647,6 +675,7 @@ async function finishGoogleConsent(p: StatePayload, code: string, actor?: string
 export async function completeGoogleInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
   const p = verifyRelayState(stateToken);
   if (!isGoogleServer(p.s)) throw new Error("이 state 는 구글 연결이 아닙니다");
+  await optionalAppGate.assertConnect();
   const merged = mergeGoogleTokens(await loadGoogleInstall(p.m), parseGoogleTokenResponse(tokenResponse));
   await saveGoogleInstall(p.m, merged, actor);
   await fireAppConnected("google", p.m);
@@ -682,6 +711,7 @@ export async function linearAppReady(): Promise<boolean> {
   return !!(await loadOAuthClient(LINEAR_APP_KIND))?.client_secret;
 }
 export async function startLinearAppConsent(memberId: string): Promise<ConsentStart> {
+  await optionalAppGate.assertConnect();
   const nonce = crypto.randomBytes(16).toString(B64);
   const state = signState({ m: memberId, s: LINEAR_APP_SERVER, k: "", n: nonce });
   const relay = process.env.LINEAR_OAUTH_RELAY_URL?.trim();
@@ -696,10 +726,12 @@ export async function startLinearAppConsent(memberId: string): Promise<ConsentSt
   return { authorized: false, state, authorizationUrl: buildLinearAuthorizeUrl({ clientId: client.client_id, redirectUri: await callbackUrl(), state }) };
 }
 async function saveLinearAppInstall(memberId: string, tokens: OAuthTokens, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   await setMemberSecret(memberOwner(memberId), LINEAR_APP_KIND, "", { secret: encodeTokenBlob(tokens), meta: tokenMeta(tokens) }, actor ?? "oauth");
   await fireAppConnected("linear", memberId);   // 직결 콜백 · 중계 완료 둘 다 이 함수로 온다(갱신 경로 없음)
 }
 async function finishLinearAppConsent(p: StatePayload, code: string, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const client = await loadOAuthClient(LINEAR_APP_KIND);
   if (!client?.client_id || !client.client_secret) throw new Error("Linear OAuth 클라이언트가 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
   const tokens = await exchangeLinearCode({ clientId: client.client_id, clientSecret: client.client_secret, code, redirectUri: await callbackUrl(), fetchFn: await gatewaySsrfFetch() });
@@ -720,9 +752,10 @@ export async function microsoftReady(): Promise<boolean> {
  * 연결 시작. 이미 토큰이 있어도 **항상 새 동의**를 연다([다시 연결]·계정 바꾸기가 정상 경로다 — 같은 슬롯을 덮어쓴다).
  *  prompt=select_account 라 이미 허용한 사람은 계정만 고르고 곧장 돌아온다(동의 화면이 다시 뜨지 않는다).
  */
-export async function startMicrosoftConsent(memberId: string): Promise<ConsentStart> {
+export async function startMicrosoftConsent(memberId: string, actor?: string): Promise<ConsentStart> {
+  await optionalAppGate.assertConnect();
   const nonce = crypto.randomBytes(16).toString(B64);
-  const state = signState({ m: memberId, s: MICROSOFT_SERVER, k: "", n: nonce });
+  const state = signState({ ...consentInitiator(memberId, actor), m: memberId, s: MICROSOFT_SERVER, k: "", n: nonce });
   const relay = process.env.MICROSOFT_OAUTH_RELAY_URL?.trim();
   if (relay) {
     const gatewayUrl = (await getOrgProfile()).gateway_url ?? "";
@@ -786,6 +819,7 @@ let microsoftInstalledHook: MicrosoftInstalledHook | null = null;
 export function onMicrosoftInstalled(fn: MicrosoftInstalledHook): void { microsoftInstalledHook = fn; }
 
 async function saveMicrosoftInstall(memberId: string, next: MicrosoftInstall, actor?: string): Promise<MicrosoftInstall> {
+  await optionalAppGate.assertConnect();
   const owner = memberOwner(memberId);
   const cur = await getMemberSecret(owner, MICROSOFT_KIND, "");
   const merged = mergeMicrosoftTokens(microsoftInstallFromSlot(cur?.secret, cur?.meta), next);
@@ -800,6 +834,7 @@ async function saveMicrosoftInstall(memberId: string, next: MicrosoftInstall, ac
   return merged;
 }
 async function finishMicrosoftConsent(p: StatePayload, code: string, actor?: string): Promise<void> {
+  await optionalAppGate.assertConnect();
   const client = await loadMicrosoftClient();
   if (!client) throw new Error("Microsoft 앱이 없어 토큰을 교환할 수 없습니다(연결 도중 설정이 지워졌습니다).");
   const install = await exchangeMicrosoftCode({
@@ -811,6 +846,7 @@ async function finishMicrosoftConsent(p: StatePayload, code: string, actor?: str
 export async function completeMicrosoftInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null; account_type: string | null }> {
   const p = verifyRelayState(stateToken);
   if (!isMicrosoftServer(p.s)) throw new Error("이 state 는 Outlook 연결이 아닙니다");
+  await optionalAppGate.assertConnect();
   const saved = await saveMicrosoftInstall(p.m, parseMicrosoftTokenResponse(tokenResponse), actor ?? "cp-relay");
   return unlessRetired({ ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null });
 }
@@ -877,10 +913,11 @@ async function unlessRetired<T extends { memberId: string }>(done: T): Promise<T
 export async function startConsent(memberId: string, serverName: string, actor?: string): Promise<ConsentStart> {
   // #1881 G2 구글 직결 — MCP 서버 행이 없으므로 loadProxyServer 앞에서 갈라야 한다(노션 공개 통합과 같은 규약).
   if (isGoogleServer(serverName)) return startGoogleConsent(memberId, GOOGLE_DEFAULT_SERVICES, actor);
-  if (isMicrosoftServer(serverName)) return startMicrosoftConsent(memberId); // #4211 Outlook — 서버 행 없음(구글과 같은 규약)
+  if (isMicrosoftServer(serverName)) return startMicrosoftConsent(memberId, actor); // #4211 Outlook — 서버 행 없음(구글과 같은 규약)
   const srv = await loadProxyServer(serverName);
+  if (isConnectAccount(srv.authKind, serverName)) await optionalAppGate.assertConnect();
   const redirectUrl = await callbackUrl();
-  if (isSlackOAuthKind(srv.authKind)) return startSlackConsent(memberId, serverName, srv, redirectUrl);
+  if (isSlackOAuthKind(srv.authKind)) return startSlackConsent(memberId, serverName, srv, redirectUrl, actor);
   const provider = new VaultOAuthProvider({ memberId, serverName, authKind: srv.authKind, tokenScopeKey: srv.scopeKey, redirectUrl, clientName: srv.clientName, scope: srv.scope, actor });
   const res = await auth(provider, { serverUrl: srv.url, scope: srv.scope, fetchFn: await gatewaySsrfFetch() });
   if (res === "AUTHORIZED") return { authorized: true }; // 유효 토큰 이미 있음
@@ -895,6 +932,7 @@ export async function finishConsent(
   extra?: { installationId?: string | null },
 ): Promise<{ ok: true; memberId: string; serverName: string }> {
   const p = verifyState(stateToken); // 위변조/만료 검증(HMAC)
+  assertConsentWorkspace(p, currentTenant());
   if (isGithubAppServer(p.s)) { // #1881 G5 GitHub App — MCP 서버 행 없음(도구는 REST), 설치 정보도 함께 저장
     await finishGithubAppConsent(p, code, extra?.installationId ?? null, actor);
     return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
@@ -928,6 +966,7 @@ export async function finishConsent(
   }
   const provider = new VaultOAuthProvider({ memberId: p.m, serverName: p.s, authKind: srv.authKind, tokenScopeKey: p.k, redirectUrl, state: stateToken, actor });
   try {
+    if (isConnectAccount(srv.authKind, p.s)) await optionalAppGate.assertConnect();
     const res = await auth(provider, { serverUrl: srv.url, authorizationCode: code, fetchFn: await gatewaySsrfFetch() });
     if (res !== "AUTHORIZED") throw new Error("토큰 교환 실패");
     const done = await unlessRetired({ ok: true as const, memberId: p.m, serverName: p.s });
@@ -948,12 +987,13 @@ export async function withConsentWorkspace<T>(
   stateToken: string, fn: () => Promise<T>,
   deps: { lookup?: (slug: string) => Promise<{ id: string; slug: string } | null>; env?: NodeJS.ProcessEnv } = {},
 ): Promise<T> {
-  let w: string | undefined;
-  try { w = verifyState(stateToken).w; } catch { return fn(); }
-  if (!w) return fn();
+  let p: StatePayload;
+  try { p = verifyState(stateToken); } catch { return fn(); }
+  const w = p.w;
   const cur = currentTenant();
+  if (!w) { assertConsentWorkspace(p, cur); return fn(); }
   if (cur) {
-    if (cur.slug !== w) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+    assertConsentWorkspace(p, cur);
     return fn();
   }
   const env = deps.env ?? process.env;
@@ -961,13 +1001,17 @@ export async function withConsentWorkspace<T>(
   const ws = await (deps.lookup ?? lookupWorkspace)(w);
   if (!ws) throw new Error(`연결을 시작한 워크스페이스 '${w}' 를 찾지 못했습니다 — 연결을 처음부터 다시 시작하세요.`);
   const t: TenantContext = { id: ws.id, slug: ws.slug };
+  assertConsentWorkspace(p, t);
   return withTenant(t, fn);
 }
 
 // 동의 취소/거부/실패(콜백 error 경로 등) 시 임시 PKCE verifier 정리 — state 만으로. 위조/만료 state 는 조용히 무시(무해).
 export async function abandonConsent(stateToken: string): Promise<void> {
   let p: StatePayload;
-  try { p = verifyState(stateToken); } catch { return; }
+  try {
+    p = verifyState(stateToken);
+    assertConsentWorkspace(p, currentTenant());
+  } catch { return; }
   if (isNotionPublicServer(p.s) || isLinearAppServer(p.s) || isMicrosoftServer(p.s)) return; // 노션 공개 통합·Linear 앱·Microsoft — PKCE 슬롯이 없어 정리할 것도 없다
   if (isGoogleServer(p.s)) { // #1881 G2 구글 직결 — PKCE 를 쓰므로 취소 경로에서도 verifier 를 지운다
     await deleteMemberSecret(memberOwner(p.m), GOOGLE_KIND, PKCE_SCOPE).catch(() => { /* best-effort */ });

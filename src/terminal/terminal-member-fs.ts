@@ -27,9 +27,11 @@ export const LS_JS =
   "o.push({name:e.name,type:d?'dir':'file',size:s,mtime:m,link:l,linkTarget:t})}" +
   "process.stdout.write(JSON.stringify(o))";
 const STAT_JS =
-  "const fs=require('fs');try{const s=fs.statSync(process.argv[1]);" +
+  "const fs=require('fs'),strict=process.argv[2]==='strict-file';try{" +
+  "const s=strict?fs.lstatSync(process.argv[1]):fs.statSync(process.argv[1]);" +
+  "if(strict&&!s.isFile())throw Error('expected a regular file');" +
   "process.stdout.write(JSON.stringify({size:s.size,file:s.isFile(),dir:s.isDirectory(),mtime:Math.floor(s.mtimeMs)}))}" +
-  "catch{process.stdout.write('null')}";
+  "catch(e){if(strict&&e.code!=='ENOENT')throw e;process.stdout.write('null')}";
 
 /**
  * 멤버 파일 op 실행 seam — 기본은 **로컬 uid 강하**(설정 없으면 종전과 완전히 동일하다).
@@ -193,15 +195,23 @@ export function nodeJsonAt<T>(at: ExecAt, js: string, input: unknown, opts: { ti
  *  ⚠ 자는 `Math.floor(mtimeMs)` — 매니페스트·원장·프로젝트 라우트와 **같아야** 한다(round 로 재면 같은 파일이
  *   두 값으로 갈려 «바뀌었다» 오판이 난다, #762).
  */
-export function memberStat(osUser: string, absPath: string): Promise<{ size: number; file: boolean; dir: boolean; mtime?: number } | null> {
+export function memberStat(osUser: string, absPath: string, opts: { strictFile?: boolean } = {}): Promise<{ size: number; file: boolean; dir: boolean; mtime?: number } | null> {
   return new Promise((resolve, reject) => {
-    const c = memberSpawn(osUser, ["node", "-e", STAT_JS, absPath], ["ignore", "pipe", "pipe"]);
+    // 로그인 재발급처럼 파일이 없을 때만 허용할 작업은 중계·권한 오류, 링크, 빈 응답을 부재로 취급하지 않는다.
+    const argv = ["node", "-e", STAT_JS, absPath];
+    if (opts.strictFile) argv.push("strict-file");
+    const c = memberSpawn(osUser, argv, ["ignore", "pipe", "pipe"]);
     const err = collectErr(c);
     const out = collectText(c.stdout);
     c.on("error", reject);
     c.on("close", (code) => {
       if (code !== 0) return reject(new Error(err.get() || `member stat exit ${code}`));
-      try { resolve(JSON.parse(out.get() || "null")); } catch (e) { reject(e as Error); }
+      try {
+        const result = JSON.parse(out.get() || (opts.strictFile ? "" : "null"));
+        if (opts.strictFile && result !== null && (result?.file !== true || !Number.isSafeInteger(result.size) || result.size < 0))
+          throw new Error("멤버 파일 상태를 확인하지 못했습니다.");
+        resolve(result);
+      } catch (e) { reject(e as Error); }
     });
   });
 }

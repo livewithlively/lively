@@ -70,6 +70,8 @@ const recallRoute: Capability = {
 };
 
 // 자동 소환(#5204) — 사람 프롬프트에 넣을 지식을 고른다. 훅 전용(주입 형식은 훅이 만든다) → REST 전용. 프롬프트가 쿼리 문자열에 다 안 들어가서 POST 다.
+import { memoryHits } from "./knowledge/memory.js";
+
 const knowledgeRecall: Capability = {
   name: "knowledge_recall",
   mutates: false, // 읽기전용: POST 지만 순수 읽기 — recall_route 와 같다.
@@ -101,6 +103,11 @@ const knowledgeRecall: Capability = {
   handler: async (input, user, ctx) => {
     const t0 = Date.now();
     const { text, prev, ctx: convo, defer } = input as { text: string; prev?: string; ctx?: string; defer?: boolean };
+    // 응답 직전에만 더한다. 과거 요청과 읽는 모델의 후보 목록·기록에 개인 기억을 남기지 않는다.
+    const includeMemories = async (rows: unknown[]) => {
+      const memories = await memoryHits(user, ctx, { q: text, recall: true, limit: 2 }).catch(() => []);
+      return memories.length ? [...memories, ...rows] : rows;
+    };
     //  v2(#6183) — 워크스페이스 설정을 본다. 사람 구성원의 요청만(앱 토큰은 그 앱 사용자의 것이라 넣지 않는다).
     const member = !user?.appId && user?.userId ? user.userId : null;
     const cfg = member ? await recallV2Config() : RECALL_V2_DEFAULT;
@@ -127,7 +134,7 @@ const knowledgeRecall: Capability = {
           void saveV1Names(id, names).then(() => markDelivered(id, member, names, "prompt"))
             .then(() => saveArm(id, "v1", { role: "baseline", status: "ok", picked: names, ms: Date.now() - t0 })).catch(() => { /* 기록만 빠진다 */ });
           const { route: _r, ...why } = diag;
-          return { entries, ...why, v2: "on" };
+          return { entries: await includeMemories(entries), ...why, v2: "on" };
         }
         if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "recall", member, session: ctx?.session, route: "v2", names: immediate.map((e) => e.name), n: immediate.length, ms: Date.now() - t0 });
         //  견주기(2026-12-14 상민 «2번») — 같은 요청에 지금 소환이 넣었을 것을 뒤에서 계산해 회수 기록에만 남긴다(넣지 않는다 · 찾기 기록에도 안 남긴다).
@@ -141,7 +148,7 @@ const knowledgeRecall: Capability = {
           })
           .catch(() => { /* 견주기 재료만 빠진다 */ });
         //  v2 — 훅이 다음 요청에서 직전 대화 끝부분을 만들지 정하는 표시(꺼진 워크스페이스에서는 대화 기록을 읽지 않는다).
-        return { entries: immediate, recall_id: id, pending, v2: "on" };
+        return { entries: await includeMemories(immediate), recall_id: id, pending, v2: "on" };
       } catch (e) { console.warn(`[recall-v2] 줄을 열지 못해 지금 소환으로: ${(e as Error)?.message}`); }
     }
     const diag: RecallDiag = {};
@@ -157,7 +164,7 @@ const knowledgeRecall: Capability = {
         .catch(() => { /* 기록만 빠진다 */ });
     }
     const { route: _route, ...why } = diag;
-    return { entries, ...why, ...(shadow ? { v2: "shadow" } : {}) };
+    return { entries: await includeMemories(entries), ...why, ...(shadow ? { v2: "shadow" } : {}) };
   },
 };
 

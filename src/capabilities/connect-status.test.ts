@@ -78,10 +78,10 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.ok(a.error && a.error.length > 0, `DB 없는 환경에서 '${a.app}' 는 error 가 있어야 한다(배선이 진짜 조회를 탔는지)`);
     assert.equal(a.next, null, `조회 실패한 '${a.app}' 는 다음 걸음을 지어내지 않는다`);
   }
-  // 등록 권한: admin 이 아닌 memory 사용자는 admin 등록 앱(슬랙·노션·리니어·구글·아웃룩)은 못 하고, 워크스페이스 관리 앱(깃허브 등)은 한다.
+  // 조직 앱 등록은 관리자만 한다. 깃허브의 개인 연결과 토큰 경로는 아래 G2에서 별도로 확인한다.
   const byApp = new Map(r.apps.map((a) => [a.app, a]));
   assert.equal(byApp.get("slack")!.can_register, false);
-  assert.equal(byApp.get("github")!.can_register, true);
+  assert.equal(byApp.get("github")!.can_register, false);
   //  (#4970 길) 조회가 실패한 앱은 길을 지어내지 않는다.
   for (const a of r.apps as unknown as Array<{ app: string; routes: unknown; recommended: unknown }>) {
     if (AI_ONLY.includes(a.app)) {
@@ -246,7 +246,14 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   const st = (p: Promise<unknown>) => p.then(() => 200, (e) => (e as { status?: number }).status ?? 500);
   assert.equal(await st(cap!.handler({ app: "nope", values: {} }, admin)), 400, "모르는 앱");
   assert.equal(await st(cap!.handler({ app: "slack", values: { client_id: "x", client_secret: "y" } }, member)), 403, "★ 슬랙은 관리자만(금고 등록 권한)");
-  assert.equal(await st(cap!.handler({ app: "github", values: {} }, reader)), 403, "깃허브는 워크스페이스 관리 권한");
+  const github = registry.get("org_github_app_register")!;
+  for (const user of [reader, member, { ...admin as object, grants: { admin: "read" } } as never]) {
+    assert.equal(await st(cap!.handler({ app: "github", values: {} }, user)), 403);
+    assert.equal(await st(github.handler({}, user)), 403);
+  }
+  assert.equal(await st(github.handler({}, admin)), 400, "관리자만 값 검사에 도달한다");
+  assert.equal(await st(github.handler({}, undefined as never)), 401);
+  assert.equal(registry.get("org_github_connect")!.scope, "items");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "x" } }, admin)), 400, "빠진 값은 저장 전에 거른다");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "  ", client_secret: "y" } }, admin)), 400, "공백뿐인 값");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "x", client_secret: "y" } }, undefined as never)), 401);
@@ -266,7 +273,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(slackServerUsable(null), false, "없으면 만든다");
   assert.equal(slackServerUsable({ mode: "proxy", auth_mode: "oauth", auth_kind: "slack_oauth", enabled: false } as never), true, "★ 꺼 둔 행이라도 모양이 맞으면 덮지 않는다");
   assert.equal(slackServerUsable({ mode: "client", auth_mode: "oauth", auth_kind: "slack_oauth" } as never), false, "모양이 틀리면 만든다");
-  ok("G5 앱 등록 저장 문 — 모르는 앱 400 · 슬랙 관리자만 · 깃허브 관리 권한 · 빠진 값 400 · 신원 없음 401 · 권한 세 벌 일치 · 슬랙 창구 모양");
+  ok("G5 앱 등록 저장 문 — 모르는 앱 400 · 슬랙과 깃허브 관리자만 · 빠진 값 400 · 신원 없음 401 · 권한 세 벌 일치 · 슬랙 창구 모양");
 }
 
 // ── (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. 셀프호스트에서 이틀 동안 «수집 중» 으로 보였다. ──

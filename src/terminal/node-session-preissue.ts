@@ -34,7 +34,7 @@ export interface PreissueDeps {
   mintHook: (memberId: string, sessionId: string) => Promise<string | null>;
   mintMcp: (memberId: string, sessionId: string) => Promise<string | null>;
   /** 그 세션 id 로 구운 훅·MCP 토큰 **둘 다** 거둔다(profiles.revokeSessionHookToken — 이름과 달리 둘을 본다). */
-  revoke: (sessionId: string) => Promise<unknown>;
+  revoke: (sessionId: string, issued: ReadonlySet<string>) => Promise<unknown>;
   /** 만든 사람이 세션에 넣을 비밀값을 저장해 두었나(#6811). */
   hasSecrets: (memberId: string) => Promise<boolean>;
 }
@@ -64,15 +64,17 @@ export async function preissueNodeSession(user: LivelyUser, input: CreateInput, 
  *  역시 거둔다(세션은 종전 신원으로 뜬다 — 무회귀). 회수 실패는 비치명(로그).
  */
 export async function withPreissuedIdentity(
-  user: LivelyUser, input: CreateInput, relay: (created: CreateInput) => Promise<SessionInfo>, deps: PreissueDeps = defaultDeps(),
+  user: LivelyUser, input: CreateInput, relay: (created: CreateInput, revokeIssued: () => Promise<void>) => Promise<SessionInfo>, deps: PreissueDeps = defaultDeps(),
 ): Promise<SessionInfo> {
   const created = await preissueNodeSession(user, input, deps);
-  const id = created.preissued!.id;
+  const { id, hookToken, mcpToken } = created.preissued!;
+  // 늦게 도착한 소속 기록 실패가 같은 번호로 다시 발급한 자격까지 지우지 않게 한다.
+  const issued = new Set([hookToken, mcpToken].flatMap(t => t ? [crypto.createHash("sha256").update(t).digest("hex")] : []));
   const drop = async (why: string): Promise<void> => {
-    try { await deps.revoke(id); } catch (e) { logger.warn({ id, why, err: (e as Error)?.message || String(e) }, "노드 세션 preissued 토큰 회수 실패(비치명)"); }
+    try { await deps.revoke(id, issued); } catch (e) { logger.warn({ id, why, err: (e as Error)?.message || String(e) }, "노드 세션 preissued 토큰 회수 실패(비치명)"); }
   };
   let session: SessionInfo;
-  try { session = await relay(created); }
+  try { session = await relay(created, () => drop("소속 기록 실패")); }
   catch (e) { await drop("relay 실패"); throw e; }
   if (session.id !== id) await drop(`노드가 다른 id 로 띄움(${session.id})`);
   return session;

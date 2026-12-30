@@ -14,6 +14,7 @@
 //  ⚠ 말: 'SessionStart' · '훅 이벤트' · '키트' 를 쓰지 않는다. '주입' 은 원준 지시(2026-08-25)로 쓴다.
 //   개발자가 골라 넣는 값(work_roots · pull_tools)만 정확한 이름을 괄호로 붙인다(원준 2026-09-28).
 import { api, el, renderMarkdown, toast } from '../core.js';
+import { openRunSettings } from '../run-settings.js';
 import { CTX_APP_NAME, CTX_TAB } from '../lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
 import { area, ask, button, dialog, draft, failed, group, ico, input, item, loading, none, paint, row, tabs, toggle, value, when, type Kid } from '../settings-ui.js';
 
@@ -97,6 +98,7 @@ function render(data: any, reload: () => void, goDeep: HTMLElement, tab: string,
   function start(host: HTMLElement): void {
     host.replaceChildren(...[
       main('문구 주입', 'session_preload', '새 AI 세션을 열면 아래 주입 문구가 AI에 자동으로 주입됩니다. 바꾼 설정은 새로 여는 AI 세션부터 적용됩니다.'),
+      group('', null, row('공통·목적별 실행 안내문', null, button('열기', openRunSettings))),
       group('주입 문구', { help: canText ? null : '모든 AI 세션에 주입되는 글이라 관리자만 추가하고 수정합니다.', right: canText ? button('추가', () => editor(null)) : null },
         mine.length ? mine.map((s, i) => item({ name: titleOf(s), sub: plain(s), one: true, open: () => (canText ? editor(s) : viewText(s)),
           right: [when(s.updated_at, ''), canText && mine.length > 1 ? el('span', { class: 'st-x-gen-mv' }, mover(s, i, -1), mover(s, i, +1)) : null] })) : none()),

@@ -55,6 +55,7 @@ const sessionSetProject: Capability = {
 const sessionProjectContextInput = {
   session_id: z.string().min(1).max(128).describe("실행 세션 id"),
   known_revision: z.number().int().min(-1).optional().describe("클라이언트가 마지막으로 적용한 revision. 같으면 본문을 생략한다"),
+  known_guide_revision: z.string().regex(/^(?:0|[1-9][0-9]{0,14})$/).optional().describe("프로젝트를 정하기 전에 마지막으로 받은 웍스 안내문 판"),
   // #3787 — 동기화 훅이 자기 노드를 밝히면 그 노드에서의 폴더·모드까지 답한다. 안 밝히면 종전 응답(하위호환).
   node_id: z.string().max(128).optional().describe("호출한 세션이 도는 노드 id(LIVELY_NODE_ID). 주면 folder·sync·folder_abs_path 를 함께 돌려준다"),
   include_content: z.boolean().optional().describe("AGENTS.md 본문을 실을지(기본 true). 동기화 훅은 폴더·모드만 필요하므로 false — REST 는 ?content=0"),
@@ -73,6 +74,7 @@ const sessionProjectContextCap: Capability = {
     rest: [{ method: "GET", paths: ["/api/ui/execution-sessions/:id/project-context"], parse: (req) => ({
       session_id: String(req.params?.id ?? ""),
       known_revision: req.query?.knownRevision == null ? undefined : Number(req.query.knownRevision),
+      known_guide_revision: req.query?.knownGuideRevision == null ? undefined : String(req.query.knownGuideRevision),
       node_id: req.query?.node == null ? undefined : String(req.query.node),
       include_content: req.query?.content == null ? undefined : String(req.query.content) !== "0",
     }) }],
@@ -81,7 +83,7 @@ const sessionProjectContextCap: Capability = {
     const sid = input.session_id.trim();
     // 외부 실행 id는 그 id를 x-lively-session으로 보낸 자기 요청만 조회할 수 있다. 관리형/web은 아래 owner gate가 한 번 더 막는다.
     if (isExternalExecutionSessionId(sid) && ctx?.session !== sid) throw new HttpError(403, "외부 실행 세션은 자기 문맥만 조회할 수 있습니다");
-    return await sessionProjectContext(user, sid, input.known_revision, input.node_id, input.include_content ?? true);
+    return await sessionProjectContext(user, sid, input.known_revision, input.node_id, input.include_content ?? true, input.known_guide_revision);
   },
 };
 

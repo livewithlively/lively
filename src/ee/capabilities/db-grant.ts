@@ -7,6 +7,8 @@ import { z } from "zod";
 import type { Capability } from "../../capabilities/types.js";
 import { HttpError, qstr } from "../../capabilities/rest-util.js";
 import { listUnmaskGrants, createUnmaskGrant, revokeUnmaskGrant } from "../../org/store.js";
+import { optionalAppGate } from "../../apps/optional-package-gate.js";
+import { getSourceConfig, isBuiltinSelfSource, refreshSources } from "../../db/sources.js";
 
 function s(v: unknown, max = 200): string {
   if (v === undefined || v === null) return "";
@@ -99,6 +101,9 @@ const dbGrantCreate: Capability = {
     const column = (s(i.column, 128) || "*").toLowerCase();
     if (!member || !source || !table) throw new HttpError(400, "member·source·table 은 필수입니다");
     const expires_at = parseExpiry(i.expires);
+    await refreshSources(true);
+    const config = getSourceConfig(source);
+    if (!config || !isBuiltinSelfSource(config)) await optionalAppGate.assertConnect();
     const grant = await createUnmaskGrant({
       member_id: member, source, table_name: table, column_name: column,
       reason: s(i.reason, 500) || null, approved_by: s(i.approved_by, 128) || null, expires_at,

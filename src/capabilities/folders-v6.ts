@@ -8,7 +8,7 @@ import {
   listProjectFolders, createProjectFolder, updateProjectFolder, deleteProjectFolder,
   setFolderForList, getProjectFolderRow, reorderProjectFolders, setProjectFolderMembers, getProjectFolderMembers,
 } from "../v6/folder-store.js";
-import { invalidateVisibilityCache } from "../v6/visibility.js";
+import { invalidateVisibilityCache, listVisible, visibleFolderIds, visibleListIds } from "../v6/visibility.js";
 import { syncFolderAclsUnderFolder } from "../v6/folder-acl-sync.js";
 import { getProjectListRow } from "../v6/list-store.js";
 import { assertNoContentSecrets } from "./content-secrets.js";
@@ -29,6 +29,14 @@ function parseFolderIdOrNull(v: unknown): number | null {
 }
 
 const writeCtxOf = (user: any, ctx: any) => ({ actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" });
+
+async function requireFolders(viewer: string | null, ids: (number | null | undefined)[]): Promise<void> {
+  if (!ids.some(id => id != null)) return;
+  const visible = await visibleFolderIds(viewer);
+  for (const id of ids) {
+    if (id != null && visible !== null && !visible.has(Number(id))) throw new HttpError(404, `폴더 #${id} 없음`);
+  }
+}
 
 // ── 폴더 목록 ──
 const projectFolderIndexV6: Capability = {
@@ -80,6 +88,7 @@ const projectFolderCreateV6: Capability = {
   },
   handler: async (input: any, user: any, ctx: any) => {
     assertNoContentSecrets(input);   // #4501 평문 시크릿 차단
+    await requireFolders(ctx?.viewer ?? user?.userId ?? null, [input.parent_id]);
     const folder = await createProjectFolder(input, writeCtxOf(user, ctx));
     return { folder };
   },
@@ -129,10 +138,7 @@ const projectFolderUpdateV6: Capability = {
     assertNoContentSecrets(input);   // #4501 평문 시크릿 차단
     const { id, members, ...patch } = input;
     // 공개범위를 걸거나 대상을 바꾸는 건 그 스페이스가 보이는 사람만(#1291) — 아니면 남의 스페이스를 잠가 뺏을 수 있다.
-    if ((patch.visibility !== undefined || members !== undefined) && ctx?.viewer != null) {
-      const visible = await listProjectFolders(ctx.viewer);
-      if (!visible.some((f) => Number(f.id) === Number(id))) throw new HttpError(404, `폴더 #${id} 없음`);
-    }
+    await requireFolders(ctx?.viewer ?? user?.userId ?? null, [id, patch.parent_id]);
     const folder = await updateProjectFolder(id, patch, writeCtxOf(user, ctx));
     if (members !== undefined) await setProjectFolderMembers(id, members, writeCtxOf(user, ctx));
     // 공개범위·대상이 바뀌면 세션 목록 등이 쓰는 판정 캐시를 즉시 버린다(회수가 늦게 반영되지 않게).
@@ -159,6 +165,7 @@ const projectFolderDeleteV6: Capability = {
       parse: (req) => ({ id: parseId(req.params?.id) }) }],
   },
   handler: async (input: any, user: any, ctx: any) => {
+    await requireFolders(ctx?.viewer ?? user?.userId ?? null, [input.id]);
     const before = await getProjectFolderRow(input.id);
     if (!before) throw new HttpError(404, `폴더 #${input.id} 없음`);
     const folder = await deleteProjectFolder(input.id, writeCtxOf(user, ctx));
@@ -183,7 +190,11 @@ const projectListSetFolderV6: Capability = {
   },
   handler: async (input: any, user: any, ctx: any) => {
     try {
-      if (!(await getProjectListRow(input.id))) throw new HttpError(404, `리스트 #${input.id} 없음`);
+      const viewer = ctx?.viewer ?? user?.userId ?? null;
+      if (!listVisible(await visibleListIds(viewer), input.id) || !(await getProjectListRow(input.id))) {
+        throw new HttpError(404, `리스트 #${input.id} 없음`);
+      }
+      await requireFolders(viewer, [input.folder_id]);
       const folder_id = await setFolderForList(input.id, input.folder_id ?? null, writeCtxOf(user, ctx));
       return { id: input.id, folder_id };
     } catch (e: any) {
@@ -211,7 +222,10 @@ const projectFolderReorderV6: Capability = {
         return { ids };
       } }],
   },
-  handler: async (input: any) => await reorderProjectFolders(input.ids),
+  handler: async (input: any, user, ctx) => {
+    await requireFolders(ctx?.viewer ?? user?.userId ?? null, input.ids);
+    return reorderProjectFolders(input.ids);
+  },
 };
 
 export const folderV6Capabilities: Capability[] = [

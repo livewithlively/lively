@@ -53,7 +53,7 @@ export function sessionLogProjectClaim(
     : null;
 }
 import { renderTranscript, firstTranscriptCwd, transcriptHarnessHint, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
-import { createSession, editSession, sharedRoot } from "../terminal/terminal-sessions.js";
+import { editSession, sharedRoot } from "../terminal/terminal-sessions.js";
 import { ensureMemberOsUser } from "../terminal/profiles.js";   // #6302 — 중앙 codex 대화를 그 사람 자리에서 잇는다
 import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
@@ -836,7 +836,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       // 원본 세션의 모드·기록범위를 승계한다(#1291 v2) — 안 넘기면 읽기전용으로 만든 세션이 일반 모드로 환생하고,
       //  좁혀둔 기록 범위도 풀린다. '이어보기'는 그 세션을 잇는 것이지 새로 여는 게 아니다.
       const prev = await getSessionState(sessionId).catch(() => undefined);
-      const session = await createSession(user, {
+      const session = await launchSession(user, {
         kind: "human",   // #2162 — 사람이 기록을 이어 여는 세션
         label: `이어보기 · ${sessionId.slice(0, 8)}`, rootKey: "shared", subpath: path.relative(sharedBase, cwd),
         // #1711 — 원본 세션의 하네스로 연다. 종전엔 "claude" 고정이라, codex 로 만든 세션의 기록을 이어보면
@@ -845,7 +845,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         harness: harness === "codex" ? "codex" : (prev?.harness || "claude"), flags: {}, autoApprove: false, resume: sessionId, projectId: proj?.id, projectSrc: "v6",
         readOnly: !!prev?.read_only, incognito: !!prev?.incognito,
         writeVis: prev?.write_vis ?? undefined, restrictRead: !!prev?.restrict_read,
-      });
+      }, { nodeId: "", invites: [] });
       res.setHeader("Cache-Control", "no-store");
       res.json({ mode: "resume", session, projectId: proj?.id ?? null, cwd });
       return;
@@ -854,13 +854,13 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     // 사람이 명시로 청한 새 세션 — 같은 프로젝트에 '원본 기반' 새 세션(이력 없음). 프로젝트 폴더가 없으면 위에서 거절했다.
     if (start.kind === "newSession" && proj?.folder) {
       const prevF = await getSessionState(sessionId).catch(() => undefined);
-      const session = await createSession(user, {
+      const session = await launchSession(user, {
         kind: "human",   // #2162 — 사람이 원본을 바탕으로 새로 여는 세션
         label: `새 세션(원본 기반) · ${sessionId.slice(0, 8)}`, rootKey: "shared", subpath: proj.folder,
         harness: prevF?.harness || "claude", flags: {}, autoApprove: false, projectId: proj.id, projectSrc: "v6",   // #1711 — 원본 하네스 승계
         readOnly: !!prevF?.read_only, incognito: !!prevF?.incognito,
         writeVis: prevF?.write_vis ?? undefined, restrictRead: !!prevF?.restrict_read,
-      });
+      }, { nodeId: "", invites: [] });
       res.setHeader("Cache-Control", "no-store");
       res.json({ mode: "fallback", session, projectId: proj.id, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요. 이전 대화는 이어지지 않아요." });
       return;

@@ -32,6 +32,18 @@ test("★ K1 도구에 붙는 훅 — 사람의 러너와 같은 도구에 붙�
   assert.equal(entries([hook("star", { matcher: ".*" })])[0]!.matcher, undefined);
 });
 test("★ K2 깨진 매처는 싣지 않는다", () => { assert.deepEqual(kitOf([hook("broken", { matcher: "Bash(" })]), { files: [], hooks: null }); });
+test("필수 훅을 적용하지 못하는 경우와 스킬을 지키는 훅이 없어진 경우에는 준비를 중단한다", () => {
+  const guard = hook("review", {}, { must:true });
+  for (const h of [hook("review",{matcher:"["},{must:true}), hook("review",{source_code:" "},{must:true}),
+    {...guard,id:"../review"}, {...guard,source:undefined}, hook("review",{},{must:true,notCarried:"other_harness"})]) {
+    assert.throws(()=>kitOf([h]),/훅/);
+  }
+  const guarded=asset("skill","scoped",{},{pairedHook:"review"});
+  assert.throws(()=>kitOf([guarded]),/훅/);
+  assert.throws(()=>kitOf([guarded,hook("review",{matcher:"["})]),/훅/);
+  assert.ok(kitOf([guarded,guard]).hooks);
+  assert.deepEqual(kitOf([{...guarded,notCarried:"paired_hook"}]),{files:[],hooks:null});
+});
 test("K3 시간의 경계 — 사람의 러너와 같다", () => { assert.deepEqual([15, 0, -3, 61, 120, 121, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!).map((h) => [h.command.split(" ").at(-1), h.timeout]), [15, 10, 1, 61, 120, 120, 120, 1].map((s) => [String(s), s + 5])); });
 test("★ K8 훅을 부르지 못하는 AI 도구에는 기본값으로 온 훅과 그 훅이 지키는 스킬을 싣지 않는다 — 꼭 돌아야 하는 훅은 남겨 실행이 멈추게 한다", () => {
   const all = [hook("by-default"), hook("must-run", {}, { must: true }), hook("not-here", {}, { notCarried: "session_hook" }), asset("skill", "free"), asset("skill", "guarded", {}, { pairedHook: "by-default" }),

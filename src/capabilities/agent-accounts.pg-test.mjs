@@ -71,7 +71,16 @@ try {
 
   const fired = []; broker.onAppConnected(async (app, m) => { fired.push([app, m, eligibleMember(await getMember(m))]); });
   const c5 = await call("agent_account_connect", { agent: "ac-a", kind: "google_oauth" }), agentA = await memberOfAgentKey("ac-a"), stateTok = c5.authorization_url ? new URL(c5.authorization_url).searchParams.get("state") : "", st = stateTok ? broker.verifyState(stateTok) : null;
-  chk("★ C5 로그인 주소의 표식이 에이전트의 구성원을 싣는다 — 누른 사람이 아니다", c5.authorized === false && c5.authorization_url.startsWith("https://relay.example.invalid/google") && st?.m === agentA && st?.s === "google", [c5, st]);
+  chk("★ C5 로그인 주소의 표식이 에이전트의 구성원을 싣는다 — 누른 사람이 아니다", c5.authorized === false && c5.authorization_url.startsWith("https://relay.example.invalid/google") && st?.m === agentA && st?.s === "google", "저장할 계정이 다릅니다");
+  const { withBrowserConsent } = await import("../../dist/auth/browser-consent.js");
+  const { sessionCookie } = await import("../../dist/auth/sessions.js");
+  const headers = { cookie: sessionCookie(crypto.randomUUID(), new Date(Date.now()+60000)).split(";")[0] };
+  const finish = async id => withBrowserConsent(stateTok, headers, async () => true, async () => user(id)).catch(e => e.status);
+  chk("C5 로그인 시작자만 그 에이전트의 계정으로 연결을 마칠 수 있다",
+    st.by === SP && await finish(SP) === true && await finish(BOSS) === 403 && await finish(OTHER) === 403);
+  await sql("UPDATE agent SET sponsor_member=$2 WHERE member_id=$1", [agentA, OTHER]);
+  chk("C5 로그인 도중 책임자가 바뀌면 이전 책임자에게 허용하지 않는다", await finish(SP) === 403);
+  await sql("UPDATE agent SET sponsor_member=$2 WHERE member_id=$1", [agentA, SP]);
   const idToken = `x.${Buffer.from(J({ email: "bot@example.invalid", sub: "g-1" })).toString("base64url")}.x`, saved5 = await broker.completeGoogleInstall(stateTok, { access_token: "ya29.pgt", refresh_token: "1//pgt", expires_in: 3600, scope: "openid", token_type: "Bearer", id_token: idToken }, "cp-relay").catch((e) => ({ err: String(e?.message ?? e) }));
   const v5 = await row("google_oauth"), l5 = await log(2);
   chk("★ C5 허용하면 에이전트의 칸에 저장된다 — 누른 사람의 칸은 비어 있고, 그 계정의 자료를 모으기 시작하지 않는다", saved5.ok === true && saved5.memberId === agentA && !!(await own("ac-a", "google_oauth")) && !(await getMemberSecret(memberOwner(SP), "google_oauth", "")) && J(fired) === J([["google", agentA, false]]), [saved5, fired]);

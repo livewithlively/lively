@@ -4,7 +4,7 @@
 //   실제 전개 대상(org_harness_asset·org_tool 등)은 autocommit 스토어라 같은 tx 에 못 들어간다 → 그래서
 //   저널이 원자성을 대체한다(component 선기록 → 전개 → 실패 시 보상). mintToken 과 같은 client-옵션 패턴.
 import type pg from "pg";
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, withTx } from "../../db/client.js";
 import { currentTenant } from "../tenant-context.js";
 import { audit, type WriteCtx } from "./audit.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
@@ -171,6 +171,17 @@ export async function getAppsByIds(ids: readonly string[]): Promise<OrgApp[]> {
   if (!ids.length) return [];
   const r = await itemsPool.query(`SELECT * FROM org_app WHERE id = ANY($1::text[])`, [[...ids]]);
   return r.rows.map(rowToApp);
+}
+
+// 승인 화면을 연 뒤 같은 버전을 다시 설치한 경우도 구분한다. Date 변환 전에 마이크로초까지
+// 읽어 권한과 설치 판을 한 행에서 대조한다. 잠금은 승인이나 호출 규칙을 저장할 때만 건다.
+export async function appInstallations(ids?: readonly string[], options?: {client: pg.PoolClient; lock?: boolean}) {
+  if (ids && !ids.length) return [];
+  const exec: Q = options?.client ?? itemsPool;
+  const r = await exec.query(`SELECT *, extract(epoch FROM installed_at)::text AS installation
+    FROM org_app WHERE ($1::text[] IS NULL OR id = ANY($1::text[]))
+    ORDER BY installed_at DESC, id${options?.lock ? " FOR SHARE" : ""}`, [ids ? [...ids] : null]);
+  return r.rows.map(row => ({ ...rowToApp(row), installation: String(row.installation) }));
 }
 
 export async function listApps(): Promise<OrgApp[]> {
@@ -496,8 +507,8 @@ export async function setAppCurrentVersion(appId: string, versionNo: number | nu
 
 /** 판 1건의 머리(파일 제외 — 목록·공개 판 대조용). 없으면 null. */
 export interface AppVersionHead extends AppVersionMeta { manifest: unknown }
-export async function getAppVersionHead(appId: string, versionNo: number): Promise<AppVersionHead | null> {
-  const r = await itemsPool.query(
+export async function getAppVersionHead(appId: string, versionNo: number, client?: pg.PoolClient): Promise<AppVersionHead | null> {
+  const r = await (client ?? itemsPool).query(
     `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_for, saved_at, manifest FROM org_app_version WHERE app_id=$1 AND version_no=$2`,
     [appId, versionNo]);
   const x = r.rows[0];
@@ -706,8 +717,16 @@ export async function revokeGrant(appId: string, memberId: string): Promise<bool
  *  돌려주는 값 = 회수한 행 수(로그·테스트 관측용). 부분 인덱스 org_app_grant_member_idx 가 이 술어를 받친다.
  */
 export async function revokeAllGrantsForMember(memberId: string): Promise<number> {
-  const r = await itemsPool.query(`UPDATE org_app_grant SET revoked_at=now() WHERE member_id=$1 AND revoked_at IS NULL`, [memberId]);
-  return r.rowCount ?? 0;
+  // 개인 동의와 업무 배정 중 하나만 회수한 채 끝나지 않도록 같은 거래에서 처리한다.
+  return withTx(async db => {
+    const r = await db.query(`UPDATE org_app_grant SET revoked_at=now()
+      WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND revoked_at IS NULL`, [memberId]);
+    // 구판에서 초기화하는 동안에는 업무 배정 표가 없을 수 있다.
+    if (!(await db.query("SELECT to_regclass('org_agent_app_grant') AS grants")).rows[0]?.grants) return r.rowCount ?? 0;
+    const a = await db.query(`UPDATE org_agent_app_grant SET revoked_at=now()
+      WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND revoked_at IS NULL`, [memberId]);
+    return (r.rowCount ?? 0) + (a.rowCount ?? 0);
+  });
 }
 
 /**
