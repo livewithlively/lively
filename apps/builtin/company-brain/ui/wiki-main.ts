@@ -297,7 +297,7 @@ function paint(host: HTMLElement, route: string): void {
     el('div', { class: 'v2-sa-body', 'data-scope': scopeKey },
       newSec, list,
       left > 0 ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: ld && ld.loading ? '불러오는 중…' : `${fmt(left)}개 더 불러오기`, onclick: () => fetchList(host, sc, ui, true) }) : null,
-      empty ? el('p', { class: 'v2-bin-empty', text: empty }) : null,
+      empty ? el('p', { class: 'v2-bin-empty', say: empty }) : null,
       ld && ld.err && !ld.loading ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: '다시 불러오기', onclick: () => { fetchList(host, sc, ui); repaint(); } }) : null),
     peekEl));
   if (hadPick) {
@@ -333,7 +333,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
   const b = peekBody(cur && cur.k ? cur.k.body_md : '', title);
   const who = String(k.updated_by || '');
   const body = !cur || (!cur.k && !cur.err) ? el('p', { class: 'v2-sa-note', text: '문서를 불러오는 중…' })
-    : cur.err ? el('p', { class: 'v2-sa-note', text: '문서를 불러오지 못했습니다. [크게]로 문서 화면에서 열어 보세요.' })
+    : cur.err ? el('p', { class: 'v2-sa-note', say: '문서를 불러오지 못했습니다. [크게]로 문서 화면에서 열어 보세요.' })
     : b.empty ? el('p', { class: 'v2-sa-note', text: '본문이 없는 문서입니다.' })
     : el('div', { class: 'md-rendered v2-wk-md' }, renderMarkdown(b.md.length > 60000 ? b.md.slice(0, 60000) : b.md));
   return el('aside', { class: 'v2-sa-peek v2-wk-peek', 'aria-label': `${title} 미리보기`, 'data-doc': d.name },
@@ -355,7 +355,7 @@ function renderPeek(d: WkDoc, ui: View, order: string[], repaint: () => void): H
         el('span', { class: 'pill', text: [who ? whoName(who) + ' 고침' : '', k.version ? 'v' + k.version : '', relTime(k.updated_at)].filter(Boolean).join(' · ') })),
       k.summary ? el('p', { class: 'v2-wk-sum', text: String(k.summary) }) : null,
       body,
-      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', text: '여기까지만 보입니다. 나머지는 [크게]에서 볼 수 있습니다.' }) : null),
+      b.md.length > 60000 ? el('p', { class: 'v2-sa-note', say: '여기까지만 보입니다. 나머지는 [크게]에서 볼 수 있습니다.' }) : null),
     el('div', { class: 'v2-wk-foot' },
       el('span', { class: 'v2-wk-kbd', glyph: '↑' }), el('span', { class: 'v2-wk-kbd', glyph: '↓' }), el('span', { text: '옆 문서' }),
       el('span', { class: 'sl', text: '·' }), el('span', { class: 'v2-wk-kbd', text: 'Esc' }), el('span', { text: '닫기' })));

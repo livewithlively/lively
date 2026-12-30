@@ -358,7 +358,7 @@ function dashFolderBrowser(root, startPath) {
         onError: (m) => toast('저장하지 못했습니다. ' + m, true),
       });
     } catch (e) {
-      stage.replaceChildren(el('div', { class: 'dash-fp-msg' }, '미리보기를 열지 못했어요. ' + ((e && e.message) || e)));
+      stage.replaceChildren(el('div', { class: 'dash-fp-msg', say: '미리보기를 열지 못했어요. ' + ((e && e.message) || e) }));
       return;
     }
     bar.append(...out.tools, fullBtn,

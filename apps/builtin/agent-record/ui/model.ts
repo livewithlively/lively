@@ -314,8 +314,8 @@ const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();
   return v ?? null;
 };
-/** 고를 수 있는 모델 — 지금 쓰는 것이 여기 없으면(옛 모델 · 직접 적은 id) 그 값도 한 줄로 보인다. */
-export const RUN_MODELS: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '계정의 기본 모델' }, { value: 'claude-opus-5-5', label: 'Opus 5.5' }, { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { value: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { value: 'claude-fable-5-2', label: 'Fable 5.2' }];
+/** 고를 수 있는 모델 — 버전은 적지 않는다(실행할 때 가장 새 것이 된다, #6830). 지금 쓰는 것이 여기 없으면(버전까지 정한 것 · 직접 적은 id) 그 값도 한 줄로 보인다. */
+export const RUN_MODELS: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '계정의 기본 모델' }, { value: 'opus', label: 'Opus' }, { value: 'sonnet', label: 'Sonnet' }, { value: 'haiku', label: 'Haiku' }, { value: 'fable', label: 'Fable' }];
 export const RUN_EFFORTS: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '계정의 기본값' }, { value: 'low', label: '얕게' }, { value: 'medium', label: '보통' }, { value: 'high', label: '깊게' }, { value: 'xhigh', label: '더 깊게' }, { value: 'max', label: '가장 깊게' }];
 /** 고르는 줄에 지금 값을 빠뜨리지 않는다 — 목록에 없는 값이 조용히 기본값으로 바뀌어 저장되지 않게. */
 export const withNow = (xs: ReadonlyArray<{ value: string; label: string }>, now: string, why = ''): Array<{ value: string; label: string }> => (now && !xs.some((x) => x.value === now) ? [...xs, { value: now, label: `${now}${why}` }] : [...xs]);

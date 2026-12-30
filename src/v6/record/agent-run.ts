@@ -99,7 +99,7 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: Sc
     } catch (e) {
       if ((e as { code?: string; constraint?: string })?.code === "23514" && /action/.test(String((e as { constraint?: string }).constraint ?? ""))) {
         await q.all(`ROLLBACK TO SAVEPOINT routine_row`);
-        throw new HttpError(503, "리듬을 받을 준비가 아직 안 됐습니다(배포 중) — 잠시 뒤 다시 저장하세요", { body: { code: "not_ready" } });
+        throw new HttpError(503, "새 버전을 적용하는 중이라 리듬을 저장할 수 없습니다. 잠시 뒤 다시 저장해 주세요.", { body: { code: "not_ready" } });
       }
       throw e;
     }

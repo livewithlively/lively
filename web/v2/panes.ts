@@ -23,7 +23,7 @@
 //  서랍에서 세션을 갈아 끼울 때 이 셸은 다시 그리지 않는다(자료·지식·문패가 그대로 산다) — 주소만 바뀐다.
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
-import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
+import { anchoredPopover, api, apiUrl, el, sayInto, sv, toast, TOKEN_KEY } from '../core.js';
 import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, safeWebUrl, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
@@ -385,7 +385,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const readDefaultApps = (): TabKey[] => {
     try {
       const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
-      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && !isMustApp(k)) : [];
+      //  없앤 앱은 여기서 걸러진다 — 그대로 두면 이름도 내용도 없는 탭이 곁칸에 늘 선다(#6830 «프로젝트 대화»).
+      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => isTabKey(k) && ALL.has(tabBase(k)) && !isMustApp(k)) : [];
       return [...MUST_APPS, ...xs];
     } catch (_) { return [...MUST_APPS]; }
   };
@@ -2058,7 +2059,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  «앱» 칸은 pickable:false — 세션에 앱을 붙이는 일은 아래 «이 세션에 붙이기» 묶음이 한다(원준 10-05 «애초에 어떻게 앱을 +해서 탭으로»).
     const rest = PART_DEFS.filter((d) => d.pickable !== false   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
       && !(d.type === 'sessions' && zone !== 'main')     // 세션은 가운데 칸의 것 — 여기 넣으면 뺄 수가 없다(위 불변식)
-      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
+      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
     const side: DrawerItem[] = rest.map((d) => {
       const existing = zoneTabs(zone).find((k) => tabBase(k) === d.type);
       return { id: d.type, name: d.name, hint: existing && !d.multi ? '이미 열려 있습니다. 누르면 열린 앱으로 이동합니다.' : d.hint,
@@ -2129,14 +2130,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
         el('b', { class: 'pn-blank-t', text: '열린 웹 탭이 없습니다' }),
-        el('p', { class: 'pn-fine', text: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
+        el('p', { class: 'pn-fine', say: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
         el('div', { class: 'pn-blank-row' }, input,
           el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '열기', onclick: () => openFromBlank('web', input.value.trim()) })));
       return page;
     }
     page.append(face,
       el('b', { class: 'pn-blank-t', text: `열린 ${d.name} 탭이 없습니다` }),
-      el('p', { class: 'pn-fine', text: d.hint }),
+      el('p', { class: 'pn-fine', say: d.hint }),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => openFromBlank(app) }, pnIcon('plus', 'pn-i sm'), el('span', { text: `${d.name} 열기` })));
     return page;
   }
@@ -2274,7 +2275,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       }
       const hint = '이 칸이 비어 있습니다. 위의 [＋]로 추가할 것을 고르세요.';
       const p = ph.querySelector('p') as HTMLElement | null;
-      if (p && p.textContent !== hint) p.textContent = hint;
+      if (p && p.dataset.say !== hint) { p.dataset.say = hint; sayInto(p, hint); }
       ph.hidden = false;
     } else {
       const ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;
@@ -2710,8 +2711,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     .filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps' && !(!narrow() && (isFileTab(k) || isKdocTab(k)) && lay.side.includes(k)));   // #5577 지식 문서 탭도 독 아래 줄 몫
   const dockApps = (): DockApp[] => PART_DEFS.filter((d) => d.type !== 'sessions').map((d) => ({
     type: d.type, name: d.name, glyph: d.icon, hint: d.hint, multi: !!d.multi,
-    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일·리브가 없다([+] 목록과 같은 규칙).
-    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')),
+    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일이 없다([+] 목록과 같은 규칙).
+    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')),
   }));
   dock = mountDock({
     pane: sidePane.root,

@@ -9,7 +9,7 @@
 //   · 세션을 못 찾으면(세션 없이 건 요청 · 목록에 없는 세션 · 이미 끝난 요청) → 이 화면. 그 요청 카드와, 열려 있는 내 다른 요청들을 보인다.
 //  카드는 곁칸과 같은 한 벌이다(asks/registry.ts). 이 화면만의 일은 하나 — 한 마디를 세션에 못 넣었을 때(로컬 터미널의 AI 는 서버가
 //   말을 넣을 길이 없다) «AI 에게 이렇게 전해 주세요» 를 **화면에 남긴다**(토스트는 4초 뒤 사라진다).
-import { el } from '../core.js';
+import { el, sayInto } from '../core.js';
 import { ALL_ASKS, getAsk, refreshAsks, watchAsks, type Ask } from '../asks/api.js';
 import { syncAskCards, type AskHooks } from '../asks/registry.js';
 import '../asks/kinds.js';   // 카드 종류 등록
@@ -89,9 +89,9 @@ export function renderAskPage(host: HTMLElement, askId: string | null, o: { sess
     if (asks.some((a) => a.id === askId)) { note.hidden = true; return; }
     const a = await getAsk(askId);
     if (dead) return;
-    note.textContent = a
+    sayInto(note, a
       ? (STATUS_NOTE[a.status] ?? '')
-      : '이 요청을 찾을 수 없어요. 이미 끝났거나, 요청을 받은 계정과 다른 계정으로 로그인했을 수 있어요.';
+      : '이 요청을 찾을 수 없어요. 이미 끝났거나, 요청을 받은 계정과 다른 계정으로 로그인했을 수 있어요.');
     note.hidden = !note.textContent;
   }
 

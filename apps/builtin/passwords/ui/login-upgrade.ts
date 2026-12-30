@@ -33,7 +33,7 @@ export function upgradeLoginButton(bridge: LoginBridge, onDone?: () => void): HT
   };
   const waiting = (): void => {
     box.replaceChildren(
-      el('p', { class: 'pw-muted', text: '브라우저에서 로그인을 마치세요. 회사 서버면 브라우저에서 [계속]을 한 번 누릅니다.' }),
+      el('p', { class: 'pw-muted', say: '브라우저에서 로그인을 마치세요. 회사 서버면 브라우저에서 [계속]을 한 번 누릅니다.' }),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => { void bridge.cancel(); } }, '취소'));
   };
   const run = async (): Promise<void> => {

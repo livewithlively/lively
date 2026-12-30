@@ -73,7 +73,7 @@ export async function withDerivedTx<T>(fn: (client: pg.PoolClient) => Promise<T>
       const code = (e as { code?: string })?.code;
       if (code === "40P01" && attempt === 0) continue;
       if (code === "55P03" || code === "40P01") {
-        throw new HttpError(503, "같은 지식·자료를 다른 작업이 고치는 중이라 이번 저장을 마치지 못했습니다 — 아무것도 바뀌지 않았습니다. 잠시 뒤 다시 시도하세요.", { cause: e });
+        throw new HttpError(503, "같은 지식이나 자료를 다른 작업이 고치는 중이라 저장하지 못했습니다. 바뀐 내용은 없습니다. 잠시 뒤 다시 시도해 주세요.", { cause: e });
       }
       throw e;
     }
@@ -445,8 +445,7 @@ export async function planNewDerivedKnowledge(
   const plan = planDerivedAudience(base, locked, new Map());
   if (!plan.next.open && plan.empty) {
     throw new HttpError(409,
-      `잠긴 자료 ${locked.map((s) => `#${s.id}`).join(",")} 은(는) 볼 수 있는 사람이 서로 겹치지 않아, 한 지식으로 합치면 아무도 못 봅니다 — `
-      + `자료별로(볼 수 있는 사람이 같은 자료끼리) 나눠 저장하세요.`,
+      `잠긴 자료(${locked.map((s) => `#${s.id}`).join(", ")})를 모두 볼 수 있는 사람이 없어, 한 지식으로 합치면 아무도 볼 수 없습니다. 볼 수 있는 사람이 같은 자료끼리 나눠 저장해 주세요.`,
       { body: { code: "derived_empty_audience", locked_sources: locked.map((s) => s.id) } });
   }
   return { plan, sourceIds: ids, lockedIds: locked.map((s) => s.id) };

@@ -50,7 +50,7 @@ export function manualDocView(env: GuideEnv, page: DocPage): HTMLElement {
     el('aside', { class: 'gm-side' },
       el('a', { class: 'gm-back', href: guideHrefOf({ view: 'docs', slug: '' }) }, guideIcon('chevL', 'gd-more-ic'), el('span', { text: '설명서' })),
       el('h1', { class: 'gd-h1', text: page.title }),
-      el('p', { class: 'gm-lead', text: page.lead }),
+      el('p', { class: 'gm-lead', say: page.lead }),
       doc.secs.length > 1 ? all : null,
       group ? el('nav', { class: 'gm-sib', 'aria-label': group.title + ' 문서' },
         el('h2', { text: group.title }),

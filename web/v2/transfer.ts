@@ -11,7 +11,7 @@
 //
 // 화면 규칙: 탭마다 primary 단추 하나(파일 받기 / 가져오기). 확인은 confirmDialog. 찾기 칸은 글자를 치는 동안
 //  그 칸을 다시 그리지 않는다(#1883 — 결과 영역만 바꾼다).
-import { api, apiUrl, currentWorkspace, el, secretInput, toast, TOKEN_KEY } from '../core.js';
+import { api, apiUrl, currentWorkspace, el, sayInto, secretInput, toast, TOKEN_KEY } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { touchOnly } from '../lib/touch-only.js';
@@ -178,7 +178,7 @@ function exportPane(): HTMLElement {
           ...p.notes.map((n) => el('p', { class: n.includes('공개로') || n.includes('상한') ? 'v2xfer-note v2xfer-note--warn' : 'v2xfer-note', text: n })),
         ].filter(Boolean));
       } catch (e) {
-        if (seq === pvSeq) previewBox.replaceChildren(el('p', { class: 'v2xfer-err', text: (e as Error).message }));
+        if (seq === pvSeq) previewBox.replaceChildren(el('p', { class: 'v2xfer-err', say: (e as Error).message }));
       }
     }, 350);
   };
@@ -279,7 +279,7 @@ function exportPane(): HTMLElement {
         if (searchIn.value.trim() !== qv) return;
         lastResults = r.knowledge;
         paintSearch();
-      } catch (e) { searchOut.replaceChildren(el('p', { class: 'v2xfer-err', text: (e as Error).message })); }
+      } catch (e) { searchOut.replaceChildren(el('p', { class: 'v2xfer-err', say: (e as Error).message })); }
     }, 300);
   });
 
@@ -335,7 +335,7 @@ function exportPane(): HTMLElement {
       cats = r.categories;
       paintList();
     } catch (e) {
-      listBox.replaceChildren(el('p', { class: 'v2xfer-err', text: `분류를 불러오지 못했습니다. ${(e as Error).message}` }));
+      listBox.replaceChildren(el('p', { class: 'v2xfer-err', say: `분류를 불러오지 못했습니다. ${(e as Error).message}` }));
     }
   })();
   refreshPreview();
@@ -343,7 +343,7 @@ function exportPane(): HTMLElement {
   return el('div', { class: 'v2xfer-pane' },
     el('section', { class: 'v2wss-sec' },
       el('div', { class: 'v2xfer-sec-h' }, el('h3', { class: 'v2wss-sec-t', text: '내보낼 지식' }), el('span', { class: 'v2xfer-sec-acts' }, allBtn, noneBtn)),
-      el('p', { class: 'v2-wspop-hint', text: '분류를 고르면 그 분류의 지식이 모두 담깁니다. 문서를 하나씩 고르려면 [문서 고르기]를 누르거나 아래에서 찾아 주세요.' }),
+      el('p', { class: 'v2-wspop-hint', say: '분류를 고르면 그 분류의 지식이 모두 담깁니다. 문서를 하나씩 고르려면 [문서 고르기]를 누르거나 아래에서 찾아 주세요.' }),
       listBox,
       el('div', { class: 'v2xfer-searchrow' }, icon('search'), searchIn),
       searchOut),
@@ -376,7 +376,7 @@ function importPane(): HTMLElement {
 function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: string | null }>) => void, onResult: (b: Batch) => void): HTMLElement {
   const fileIn = el('input', { type: 'file', accept: '.zip,.lively,application/zip,application/octet-stream', hidden: true }) as HTMLInputElement;
   const pick = el('button', { class: 'btn btn-primary', type: 'button' }, icon('upload'), ' 파일 고르기') as HTMLButtonElement;
-  const status = el('p', { class: 'v2-wspop-hint', 'aria-live': 'polite', text: '다른 워크스페이스에서 [내보내기]로 받은 .zip 또는 .lively 파일을 올려 주세요. 바로 가져오지 않고 먼저 미리보기를 보여 드립니다.' });
+  const status = el('p', { class: 'v2-wspop-hint', 'aria-live': 'polite', say: '다른 워크스페이스에서 [내보내기]로 받은 .zip 또는 .lively 파일을 올려 주세요. 바로 가져오지 않고 먼저 미리보기를 보여 드립니다.' });
   const pw = secretInput({ placeholder: '내보낼 때 정한 비밀번호', 'aria-label': '파일 비밀번호' });
   const pwGo = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '열기' });
   const pwRow = el('div', { class: 'v2xfer-pw', hidden: true }, pw, pwGo);
@@ -408,10 +408,10 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
       const err = e as Error & { code?: string };
       if (err.code === 'password_required' || err.code === 'wrong_password') {
         (pwRow as HTMLElement).hidden = false;
-        status.textContent = err.message;
+        sayInto(status, err.message);
         pw.focus();
       } else {
-        status.textContent = err.message;
+        sayInto(status, err.message);
       }
     } finally {
       pick.disabled = false;
@@ -453,7 +453,7 @@ function startView(onPlan: (b: Batch, p: Plan, t: Array<{ key: string; name: str
           el('button', { class: 'btn-text', type: 'button', text: b.state === 'planned' ? '이어서 보기' : '보기', onclick: openIt }));
       }));
     } catch (e) {
-      history.replaceChildren(el('p', { class: 'v2xfer-err', text: `지난 가져오기를 불러오지 못했습니다. ${(e as Error).message}` }));
+      history.replaceChildren(el('p', { class: 'v2xfer-err', say: `지난 가져오기를 불러오지 못했습니다. ${(e as Error).message}` }));
     }
   })();
 

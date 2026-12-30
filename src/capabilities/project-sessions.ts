@@ -3,7 +3,7 @@ import { permits } from "../auth/permissions.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
-import { bindSessionTask, sessionTaskList, setSessionTaskOrder } from "../v6/session-task.js";
+import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession } from "../v6/session-task.js";
 import { canSeeProjectRow, effectiveViewer } from "../v6/visibility.js";
 import type { Capability } from "./types.js";
 
@@ -31,6 +31,22 @@ async function checkedQueue(user:LivelyUser,id:number,sid:string) {
   return owner;
 }
 
+// 원래 프로젝트 화면과 공통 API가 같은 프로젝트·세션·과업을 검사한다.
+export async function projectQueueRead(user: LivelyUser, id: number, sid: string) {
+  const owner = await checkedQueue(user, id, sid);
+  return { session_id: sid, tasks: await sessionTaskList(sid, owner, id) };
+}
+
+export async function projectQueueBind(user: LivelyUser, id: number, sid: string, taskIdRaw: number) {
+  if (!permits(user, "memory", { perm: "content", level: "write" })) throw new HttpError(403, "과업을 수정할 권한이 없습니다.");
+  const owner = await checkedQueue(user, id, sid);
+  const task = Number.isInteger(taskIdRaw) && taskIdRaw > 0 ? await taskForProjectSession(id, taskIdRaw) : null;
+  if (!task) throw new HttpError(400, `태스크 #${taskIdRaw} 는 이 프로젝트의 태스크가 아닙니다`);
+  const bound = await bindSessionTask({ sessionId: sid, owner, taskId: task.id, projectId: id });
+  if (!bound) throw new HttpError(404, "이 세션에 태스크를 연결하지 못했습니다. 내 세션이 아니거나 이 프로젝트의 세션이 아닙니다.");
+  return { ok: true, session_id: sid, task: bound };
+}
+
 export async function projectQueueUpdate(user:LivelyUser,id:number,sid:string,raw:unknown) {
   if (!permits(user,"memory",{perm:"content",level:"write"})) throw new HttpError(403,"과업을 수정할 권한이 없습니다.");
   const owner=await checkedQueue(user,id,sid);
@@ -38,7 +54,7 @@ export async function projectQueueUpdate(user:LivelyUser,id:number,sid:string,ra
   if(!parsed.success || new Set(parsed.data).size!==parsed.data.length)
     throw new HttpError(400,"과업 번호를 중복 없이 30개까지 지정해 주세요.");
   const tasks=await setSessionTaskOrder({ sessionId:sid,owner,taskIds:parsed.data,projectId:id });
-  if(!tasks) throw new HttpError(404,"이 세션에 맡길 수 없는 과업이 있습니다.");
+  if(!tasks) throw new HttpError(404,"순서를 바꾸지 못했습니다. 내 세션이 아니거나, 이 세션이 속한 프로젝트의 태스크가 아닌 것이 있습니다.");
   return {ok:true,session_id:sid,tasks};
 }
 
@@ -73,8 +89,7 @@ export const projectSessionCapabilities:Capability[]=[
     description:"내 세션에서 이 프로젝트의 과업을 수행할 순서와 현재 과업을 확인합니다.",
     input:forSession,expose:{mcp:true,rest:[{method:"GET",paths:[queuePath],parse:parseSession}]},
     async handler({id,session_id:sid},user) {
-      const owner=await checkedQueue(user,id,sid);
-      return {session_id:sid,tasks:await sessionTaskList(sid,owner,id)};
+      return projectQueueRead(user,id,sid);
     },
   },
   {
@@ -88,14 +103,11 @@ export const projectSessionCapabilities:Capability[]=[
   },
   {
     name:"project_session_bind_v6",title:"세션에 과업 맡기기",scope:"memory",mutates:true,strictInput:true,
-    description:"내 세션이 같은 프로젝트의 과업을 맡아 진행하도록 합니다. 완료 상태는 바꾸지 않습니다.",
+    description:"내 세션이 같은 프로젝트의 과업을 맡아 진행하도록 합니다. 연결한 과업은 진행 중으로 바뀝니다.",
     input:{...forSession,taskId:idSchema},expose:{mcp:true,rest:[{method:"POST",paths:["/api/ui/v6/projects/:id/sessions/:sid/task"],
       parse:r=>({...parseSession(r),taskId:Number(r.body?.taskId)})}]},
     async handler({id,session_id:sid,taskId},user) {
-      const owner=await checkedQueue(user,id,sid);
-      const task=await bindSessionTask({sessionId:sid,owner,taskId,projectId:id});
-      if(!task) throw new HttpError(404,"이 프로젝트에서 맡길 과업을 찾을 수 없습니다.");
-      return {ok:true,session_id:sid,task};
+      return projectQueueBind(user,id,sid,taskId);
     },
   },
 ];

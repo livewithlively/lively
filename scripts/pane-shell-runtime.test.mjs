@@ -28,6 +28,8 @@
 //  Z1 ★실측(#6252 → #6256) — 마지막 배치에 다른 세션의 웹 탭 셋이 있어도 새 프로젝트엔 웹 탭이 없다 · 옮길 앱이 없으면 기본 앱을 쓰지 않는다 · 표식
 //  Z2 곁칸에 더해 둔 앱(타임라인 · 지난 세션)은 한 번 기본 앱으로 — 새 프로젝트에 늘 열려 있고 × 가 없다 · 아래 칸 · 웹은 안 옮긴다
 //  Z3 이관은 기기마다 한 번 — 그 뒤 마지막 배치가 바뀌어도(옛 판이 적은 값) 다시 옮기지 않는다
+//  Z4 없앤 앱(#6830 «프로젝트 대화» liv)이 기본 앱 · 저장된 배치 · 켜 둔 탭 · 독 고정에 남아 있어도 그 탭만 없다 — 나머지는 그대로 서고, 다시 저장된 배치에도 없다
+//  Z5 옛 마지막 배치에서 기본 앱을 옮길 때도 없앤 앱은 옮기지 않는다
 //  N1 좁은 폭(서랍) — 아래 칸에 뷰어만 있을 때 다른 파일을 열어도 저장된 아래 칸은 그대로, 새 뷰어는 곁칸 배치에 적힌다
 //  M1 옛 기본(닫힌 아래 칸에 타임라인 하나)을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다(원준 10-05 «기본배치 아니게»)
 //  M2 이 세션이 «열림» 을 기억해도 걷은 뒤엔 아무것도 안 올라온다
@@ -321,9 +323,30 @@ async function PAGE_MAIN() {
     await mount(12);
     d.D2 = { side: keysOf("side"), apps: JSON.parse(apps() || "null"), x: { timeline: xOf("timeline"), archive: xOf("archive") } };
     //  D3 표식이 선 뒤 마지막 배치가 바뀌었다(옛 판 창이 적었다) — 다시 옮기지 않는다
-    const s3 = store(); s3.last = { ...lAdd, side: [...lAdd.side, "liv"] }; localStorage.setItem(LAYOUT, JSON.stringify(s3));
+    const s3 = store(); s3.last = { ...lAdd, side: [...lAdd.side, "sessfiles"] }; localStorage.setItem(LAYOUT, JSON.stringify(s3));
     await mount(13);
     d.D3 = { side: keysOf("side"), apps: JSON.parse(apps() || "null") };
+    //  D4 없앤 앱 — 기본 앱 목록 · 이 프로젝트의 배치(켜 둔 탭 · 고정까지)에 남아 있다. 번호가 붙은 것과 꼴이 깨진 것도 같다. was = 그 앱이 처음부터 없던 같은 배치.
+    const look = () => ({ side: keysOf("side"), names: tabNames("side"), act: actTab("side"), dock: $$("#app .pn-dock-it").map((n) => n.dataset.type) });
+    fresh();
+    const lNew = { main: ["sessions"], side: ["console", "files", "tasks", "knowledge"], bottom: [], act: { main: "sessions", side: null, bottom: null }, sideOn: true, bottomOn: false, pin: ["files"] };
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: lNew, p: { 14: lNew }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1, addedApps: 1 } }));
+    localStorage.setItem("v2.side.defaultApps", JSON.stringify(["timeline"]));
+    await mount(14);
+    const was = look();
+    fresh();
+    const lOld = { main: ["sessions"], side: ["console", "liv", "files", "tasks", "knowledge", "liv#2"], bottom: [], act: { main: "sessions", side: "liv", bottom: null }, sideOn: true, bottomOn: false, pin: ["liv", "files"] };
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: lOld, p: { 14: lOld }, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1, addedApps: 1 } }));
+    localStorage.setItem("v2.side.defaultApps", JSON.stringify(["liv", "timeline", "liv#2", "editor#0", 7]));
+    await mount(14);
+    const d4 = look();
+    await clk(tabBtn("side", "프로젝트"));                                         // 배치를 한 번 고쳐 다시 저장하게 한다
+    d.D4 = { now: d4, was, saved: store().p?.[14]?.side ?? null };
+    //  D5 옛 마지막 배치의 곁칸에 남은 없앤 앱 — 이관(기기마다 한 번)이 기본 앱으로 옮기지 않는다
+    fresh();
+    localStorage.setItem(LAYOUT, JSON.stringify({ last: { ...lOld, side: [...lOld.side, "timeline"], act: { main: "sessions", side: "console", bottom: null }, pin: [] }, p: {}, seeded: { tasks: 1, bottom: 1, apps: 1, console: 1 } }));
+    await mount(15);
+    d.D5 = { side: keysOf("side"), apps: JSON.parse(apps() || "null") };
   } catch (e) { R.errZ = String(e && e.stack || e); }
 
   // ── M — 옛 기본값이 저장된 브라우저(한 번 걷기) ──
@@ -879,6 +902,9 @@ check(!!zz.D2 && J(zz.D2.side) === J(["console", "timeline", "archive", "files",
   "Z2 곁칸에 더해 둔 앱(타임라인 · 지난 세션)은 기본 앱으로 — 새 프로젝트에 늘 열려 있고 × 가 없다 · 아래 칸(미리보기) · 웹은 안 옮긴다", zz.D2);
 check(!!zz.D3 && J(zz.D3.apps) === J(["timeline", "archive"]) && J(zz.D3.side) === J(["console", "timeline", "archive", "files", "tasks", "knowledge"]),
   "Z3 이관은 기기마다 한 번 — 표식 뒤 마지막 배치가 바뀌어도 다시 옮기지 않는다", zz.D3);
+check(!!zz.D4 && J([...zz.D4.was.side].sort()) === J(["console", "files", "knowledge", "tasks", "timeline"]) && !!zz.D4.was.act && zz.D4.was.dock.length > 0 && J(zz.D4.now) === J(zz.D4.was) && J(zz.D4.saved) === J(zz.D4.was.side),
+  "★Z4 없앤 앱(프로젝트 대화)이 기본 앱 · 저장된 배치 · 켜 둔 탭에 남아 있어도 그 탭만 없다 — 나머지는 그대로 서고 다시 저장된 배치에도 없다", zz.D4);
+check(!!zz.D5 && J(zz.D5.apps) === J(["timeline"]) && !zz.D5.side.includes("liv") && zz.D5.side.includes("timeline"), "Z5 옛 마지막 배치에서 기본 앱을 옮길 때도 없앤 앱은 옮기지 않는다", zz.D5);
 check(b.N1narrow === true && !!b.N1 && J(b.N1.bottom) === J(["timeline", "editor"]) && b.N1.side.length === 5 && /^editor#\d+$/.test(b.N1.side[4]),
   "N1 좁은 폭 — 저장된 아래 칸은 그대로, 새 뷰어는 곁칸 배치에 적힌다", { narrow: b.N1narrow, N1: b.N1 });
 check(!!m.store && J(m.store.last) === "[]" && J(m.store.p7) === "[]" && J(m.store.p8) === J(["timeline"]) && m.store.seeded?.bottom === 1 && J(m.store.side) === J(["console", "tasks", "files", "knowledge"]) && m.store.seeded?.apps === 1 && m.store.seeded?.console === 1, "M1 옛 기본을 걷는다 — 열린 프로젝트(p8)는 그대로 · «앱» 탭도 한 번 걷는다 · 콘솔은 한 번 앞에 선다(#4876) · 빠진 기본 탭(프로젝트)은 콘솔 뒤에(#5577)", m.store);
@@ -894,10 +920,10 @@ check(r.R7 === "프로젝트", "R7 «처음으로» 가 없는 탭은 다시 눌
 check(h.H1 === "", "H1 머리줄 [자료] — 보이고 켜져 있으면 맨 위 폴더", h.H1);
 check(h.collapsed === true && !!h.H2a && h.H2a.side && h.H2a.crumb === "⌂/docs" && !!h.H2b && h.H2b.act === "자료" && h.H2b.crumb === "⌂/docs", "H2 곁칸이 접혀 있거나 다른 탭이 켜져 있으면 보이게만(폴더 그대로)", { a: h.H2a, b: h.H2b });
 check(i.count === 2 && i.first === "" && i.second === "⌂/docs", "I1 자료가 둘이면 누른 탭의 자료만 맨 위로", i);
-//  (#4970) 옛 «리브»(프로젝트 대화)는 이름이 «프로젝트 대화» 다 — «리브» 는 워크스페이스 담당자(리브 세션의 곁칸 livdesk, [+] 로 못 넣는다)만 가리킨다.
+//  (#4970) «리브» 는 워크스페이스 담당자(리브 세션의 곁칸 livdesk, [+] 로 못 넣는다)만 가리킨다. 옛 «프로젝트 대화» 칸은 없앴다(#6830).
 //  #6229 열린 단일 앱도 서랍에서 찾고 그 탭으로 이동한다. 곁칸은 콘솔이 앞이다.
 //  자료는 둘 이상 띄울 수 있어 «하나 더» 로 남는다.
-const WANT = ["콘솔", "자료", "세션 파일", "지식", "프로젝트", "타임라인", "프로젝트 대화", "지난 세션", "웹", "미리보기"];
+const WANT = ["콘솔", "자료", "세션 파일", "지식", "프로젝트", "타임라인", "지난 세션", "웹", "미리보기"];
 check(J(d.sideTabs) === J(["콘솔", "자료", "프로젝트", "지식"]) && !!d.open && d.open.has && d.open.focus && d.open.top >= 0 && d.open.top <= 12 && d.open.inPane, "AD1 [＋] = 앱 서랍 — [＋] 바로 아래 · 곁칸 안 · 열리면 검색칸에 초점 · (E6) 기본 탭 넷엔 × 가 없어 그대로 남는다", { tabs: d.sideTabs, open: d.open });
 const s1 = (d.secs || [])[0] || { tiles: [] }, s2 = (d.secs || [])[1] || { tiles: [] };
 check(J((d.secs || []).map((x) => x.t)) === J(["사이드바 앱", "이 세션에 붙이기"]) && J(s1.tiles.map((x) => x.n)) === J(WANT) && s1.tiles.every((x) => x.gi && !x.off)

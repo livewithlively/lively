@@ -755,7 +755,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   const door = trashDoorOf(s, co, (state.me || {}) as { userId?: string; email?: string });
   if (door) {
     const toTrash = el('button', { class: 'btn-text v2-srd-trash', type: 'button', text: '휴지통으로',
-      title: '이 자료를 휴지통으로 보냅니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
+      title: '이 자료를 휴지통으로 보냅니다. 휴지통의 ‘자료’ 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
     toTrash.onclick = () => { void (async () => {
       const title = `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`;
       const message = '자료 목록과 AI 검색에서 빠집니다.';

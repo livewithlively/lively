@@ -15,7 +15,7 @@
 //   배럴에서 받는다(R32/R33 이 남긴 역방향 엣지와 같은 부류, 정리는 R56 소관).
 // 배럴 경유(../projects.js) — 하위 태스크 표시 모드 메뉴는 보드 툴바와 공유(#1313 R36 이후 projects/board.ts 소유),
 //  pjvOpenTaskModal 은 taskmodal 소유(직접 엣지 금지 — R33).
-import { api, el, toast } from '../core.js';
+import { api, el, sayNode, toast } from '../core.js';
 import { PJV_SUBTASK_BTNLABEL, pjvOpenTaskModal, pjvSubtaskMenu } from '../projects.js';
 import { pjvApplyColWidths, pjvApplyHiddenCols, pjvGridTemplate, pjvInitNameResize, pjvNameResizeHandle, pjvStdColHead } from './columns.js';
 import { pjvAddColumnButton, pjvColumnHead, pjvFieldControl } from './fields.js';
@@ -66,7 +66,7 @@ function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTa
       body.append(el('div', { class: 'pjv-empty-hint' },
         el('b', { text: '아직 태스크가 없습니다.' }),
         ' 아래 ', el('span', { class: 'pjv-empty-chip', glyph: '＋ 태스크' }),
-        '를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.'));
+        sayNode('를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.')));
     }
     // 별도 컬럼헤더 행 없음 — 컬럼 라벨은 첫(맨 위) 그룹 헤더에 합친다(withCols).
     if (opts.groups) {   // 호출자가 정한 묶음(허브 위젯) — 상태 버킷·Closed 토글과 무관하게 그대로 그린다

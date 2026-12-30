@@ -28,7 +28,7 @@ export function parseGitHost(input: Record<string, unknown>): string {
   return raw;
 }
 export async function applyGitCredential(owner: string, input: Record<string, unknown>, actor: string): Promise<{ credential: GitCredentialPublic; public_key?: string }> {
-  if (!secretsEnabled()) throw new HttpError(503, "CONNECTOR_SECRET_KEY 가 설정되지 않아 자격을 저장할 수 없습니다 — 관리자에게 게이트웨이 env(CONNECTOR_SECRET_KEY) 설정을 요청하세요.");
+  if (!secretsEnabled()) throw new HttpError(503, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
   const host = parseGitHost(input);
   const kind = str(input.kind, "kind", 10).trim();
   const label = input.label === undefined || input.label === null ? null : str(input.label, "label", 200).trim();

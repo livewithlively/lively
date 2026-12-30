@@ -871,7 +871,7 @@ t("W7 ★ 섹션 설명과 물음표(원준 2026-12-18 · 2026-12-24 시안) —
   for (const h of [desk, lap]) { assert.equal(h.before, true, "누르기 전부터 열려 있다"); assert.equal(h.open, true, "눌러도 안 열린다"); assert.equal(h.intro, INTRO); assert.equal(h.nowTag, 1); }
   //  윈도우 데스크톱(최신 대기를 쓰는 PC · 예전에 고른 «항상»): 둘 · 지금 «방지» · 덮개 없음 · «이 PC는» + 할 일
   assert.deepEqual(desk.opts, ["ac", "off"]); assert.deepEqual(desk.now, ["ac"]);
-  assert.equal(desk.notes.length, 1); assert.match(desk.notes[0], /^이 PC는.*\[안 함\]으로 바꿔 주세요\.$/);
+  assert.equal(desk.notes.length, 1); assert.match(desk.notes[0], /^이 PC는.*안 함으로 바꿔 주세요\.$/);
   //  맥북: 셋 · 지금 «충전 중일 때만» · 덮개 주의만(윈도우 얘기 없음)
   assert.deepEqual(lap.opts, ["ac", "always", "off"]); assert.deepEqual(lap.now, ["ac"]);
   assert.deepEqual(lap.notes, ["맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요."]);

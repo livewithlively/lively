@@ -908,12 +908,12 @@ export function tasksPart(ctx: PartCtx): Part {
     if (!all.length) {
       tops.push(el('div', { class: 'pn-empty' }, pnIcon(projGlyph(26), 'pn-i big'),
         el('b', { text: '태스크가 아직 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 자동으로 생깁니다. 아래 [새 태스크]로 직접 추가해도 됩니다.' })));
+        el('p', { class: 'pn-fine', say: '이 프로젝트에서 세션을 열면 그 세션의 태스크가 자동으로 생깁니다. 아래 [새 태스크]로 직접 추가해도 됩니다.' })));
     } else if (newMode) {
       const ext = externalTasks(all, new Set(), busyOf);
       const tag = picks.length ? el('span', { class: 'pj-picked-n', text: `${picks.length}개 담음 · 순서는 글칸에서` }) : null;
       tops.push(groupHead('이 프로젝트의 태스크', ext.open.length + ext.done.length, tag));
-      if (!picks.length) tops.push(el('p', { class: 'pj-hint', text: '[담기]로 새 세션이 맡을 태스크를 고르세요. 입력칸에 번호로 표시되고, 그 순서대로 진행합니다.' }));
+      if (!picks.length) tops.push(el('p', { class: 'pj-hint', say: '[담기]로 새 세션이 맡을 태스크를 고르세요. 입력칸에 번호로 표시되고, 그 순서대로 진행합니다.' }));
       kids.push(...pinFirst(ext.open, justAdded).flatMap((t) => extRow(t, 'new', picks.indexOf(Number(t.id)) + 1)));
       if (ext.done.length) {
         kids.push(groupHead('완료', ext.done.length, null, { open: doneOpen, toggle: () => { lsSet(DONE_OPEN_KEY, doneOpen ? '0' : '1'); paintList(true); } }));

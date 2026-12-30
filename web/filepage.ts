@@ -463,7 +463,7 @@ async function showFile(root: string, rel: string, name: string, entry: Entry, s
       bridgeNs: 'f:' + root + ':' + rel,
     });
   } catch (e: any) {
-    replaceKids(stage, el('div', { class: 'fpg-msg', text: '미리보기를 불러오지 못했습니다. ' + ((e && e.message) || e) }));
+    replaceKids(stage, el('div', { class: 'fpg-msg', say: '미리보기를 불러오지 못했습니다. ' + ((e && e.message) || e) }));
     return;
   }
   replaceKids(acts, ...out.tools, ...tail);

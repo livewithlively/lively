@@ -56,7 +56,7 @@ export async function startSandboxed(t: DelegateTask, pick: SchedulableNode, own
   if ("assigned" in seat) return seat;
   try {
     await spawnSandboxTask({
-      user: { userId: t.requester } as Parameters<typeof spawnSandboxTask>[0]["user"], taskId: id, rootKey: "shared", subpath: t.subpath, prompt, harness: t.harness, flags: t.flags ?? {}, extraFlags,
+      user: { userId: t.requester } as Parameters<typeof spawnSandboxTask>[0]["user"], taskId: id, prompt, harness: t.harness, flags: t.flags ?? {}, extraFlags,
       env: login.env, gatewayUrl: gateway, tenantSlug: slug, attempt, timeoutSec: t.timeout_sec, sessionId,
     });
   } catch (e) {

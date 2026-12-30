@@ -1,5 +1,5 @@
 import { AI_BRAND, AI_LOGO, type AiAccountRow, aiLogoutConfirm, api, type ImportDevice, logoutOnDevice, showAiLogout } from '@lively/shell';
-import { confirmDialog, el, toast } from '@lively/ui';
+import { confirmDialog, el, sayInto, toast } from '@lively/ui';
 
 type Result = { ok: boolean; cancelled?: boolean; error?: string };
 type PcActions = {
@@ -92,7 +92,7 @@ export function accountDrawer(opts: {
       } else {
         const out = await bridge!.aiPcLogout!({ harness: key });
         if (disposed || out.cancelled) return;
-        if (!out.ok) { note.textContent = out.error || '로그아웃하지 못했어요.'; return; }
+        if (!out.ok) { sayInto(note, out.error || '로그아웃하지 못했어요.'); return; }
         if (change) {
           waiting = true;
           cancel.hidden = !bridge?.aiLoginCancel;

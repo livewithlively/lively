@@ -79,7 +79,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
         return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
       },
     }),
-    runSurface: async () => { const j = await (await import("../agent-jobs/live.js")).liveAgentJobDeps(); return { jobs: await j.available(), homeless: j.homeless !== false }; },
+    runSurface: async () => { const j = await (await import("../agent-jobs/live.js")).liveAgentJobDeps(); return { jobs: !j.autoDocker && await j.available(), homeless: j.homeless !== false }; },
     loginAtHome: async (m) => (await import("../ai-accounts/logins.js")).logins.atHome({ kind: "login", provider: "anthropic", id: m }),
     noteAccount: async (a, o) => { const b = blockFrom(o, Date.now()); if (b !== undefined) await (await import("../ai-accounts/store.js")).setBlock(a, b); },
     stopped: (x) => {
@@ -96,6 +96,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       //  작업 컨테이너 접수 — 입력 검증(앱 폴더 · 프로젝트 폴더)은 agent-jobs/service.submitAgentJob 과 같은 자.
       const svc = await import("../agent-jobs/service.js");
       const jobs = await (await import("../agent-jobs/live.js")).liveAgentJobDeps();
+      if (jobs.autoDocker) throw new HttpError(501, "앱에서 직접 보내는 작업을 받으려면 관리자가 LIVELY_AGENT_JOBS=docker로 설정해야 합니다.");
       if (!(await jobs.available())) throw new HttpError(501, `${jobs.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다"} — 이 실행은 단발(프록시)로만 됩니다`);
       const plan = await import("../agent-jobs/plan.js");
       const p = await jobs.policy();

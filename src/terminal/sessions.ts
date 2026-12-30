@@ -6,7 +6,6 @@
 // 접근 모델: 소유자 + 초대된 멤버(invites). 기본 비공개(초대 없음 = 소유자만). 공개/팀 개념 없음.
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
 import fsp from "node:fs/promises";
-import { statSync, readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { stampForNew } from "./legacy-chat-session.js";
@@ -41,8 +40,9 @@ import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
-import { MENU_HARNESSES, currentModel, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg, type ModelMenu } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
-import { memberModelMenus } from "./member-model-menus.js";
+import { menuIsFresh, resumeModelArg, tellsGone, type ModelMenu } from "./harness-models.js";
+import { checkModel, settleModel, type ModelPick } from "./launch-model.js";   // #6830
+import { askModelMenu, canAskModels, knownMenu, menuAtSeat, type ModelSeat } from "./member-model-menus.js";   // #5962 — 이 자리의 모델 목록
 import { ensureCodexHooksTrusted, nativeHooksList } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
@@ -55,7 +55,7 @@ import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWrit
 //  #2165 — DB 를 타는 둘(mintAppToken·materializeAppAssets)은 게이트웨이 능력이다. 노드는 게이트웨이가
 //   미리 발급·추출해 실어 보낸 것(input.appSession)을 쓰므로 이 경로에 오지 않는다.
 import { gatewayUrl } from "../gateway-url.js";
-import { resolveWinLaunchArgv } from "./win-launch.js";
+import { resolveWinLaunchArgv, winLaunchFs } from "./win-launch.js";
 import { roots, sharedRoot, tenantSlug, HARNESSES, TMUX_BIN, isPsmuxBin, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, seatArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput } from "./catalog.js";
 import { harnessIo, type ScreenRun } from "./harness-io/adapter.js";   // #4135 — 이 하네스의 화면 판정(확인 필요) · #4502 실행 상태
 import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, codexPaneScrollbackOption, getOpt, recentSessionList, askSessionList, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
@@ -64,7 +64,7 @@ import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, res
 import { sessionMetaCmds, sessionWindowCmds, metaHealCmds, needsMetaHeal, makeMetaHealGate } from "./session-meta-heal.js";   // #3892 — 표식 한 벌 + 표식 없는 세션 되채우기
 import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSessionHookToken, mintSessionMcpToken, retireSessionTokens } from "./profiles.js";
 import { ensureMemberKitSeeded, sessionKitReady } from "./member-kit-seed.js";
-import { memberHomes, prepareMemberHomes } from "../node/member-ai.js";
+import { memberAiEnv, memberHomes, prepareMemberHomes } from "../node/member-ai.js";
 import { ensureProfileKitWired, ensureCodexHomeKitWired } from "./profile-kit-seed.js";   // #4135 · #6053 — 설정 dir 은 mkdir 만으론 빈 껍데기다
 import { adoptHostCodexRollout, codexLastUse } from "./session-fork-copy.js";   // #6053 — 구성원 홈으로 옮기기 전의 codex 대화 · #6830 — 이어 열 대화의 마지막 모델
 import { logger } from "../log.js";
@@ -78,23 +78,6 @@ import { sessionPrefix, acceptPreissuedId } from "./session-id.js";   // #4135 �
 export { sessionPrefix };
 const ID_RE = SESSION_ID_RE;   // 세션 id 형식의 단일 진실원천 — 게이트웨이가 헤더로 받은 세션도 같은 자로 잰다(#852)
 const SAFE_VALUE_RE = /^[A-Za-z0-9][A-Za-z0-9._\-:/]*$/;
-
-/** 실행과 미리보기에서 같은 자리의 모델 목록과 추론 강도 조합을 검사한다. */
-export function selectedLaunchModel(harness:typeof HARNESSES[number], menu:ModelMenu|null,
-  askedModel:string, selectedEffort:string):string {
-  const model=harness.flags.find(f=>f.name==="--model"), effort=harness.flags.find(f=>f.name==="--effort");
-  const selected=currentModel(harness.movedModels,model?.choices,menu,askedModel);
-  if (askedModel && (!model || (model.type==="select" ? !modelAllowed(model.choices,menu,selected)
-    : !SAFE_VALUE_RE.test(selected) || selected.length>64))) {
-    throw new HttpError(400,"선택한 모델이 이 실행 환경의 허용 목록에 없습니다. 사용 가능한 모델을 다시 골라 주세요.");
-  }
-  const allowed=selected ? effortsFor(harness.effortsByModel,menu,selected) : undefined;
-  if (selectedEffort && (!effort || !effortAllowed(effort.choices,menu,selected,selectedEffort) ||
-      (allowed && !allowed.includes(selectedEffort)))) {
-    throw new HttpError(400,"선택한 모델과 실행 도구가 지원하는 추론 강도를 골라 주세요.");
-  }
-  return selected;
-}
 const cleanLabel = (s: string): string => (s || "").replace(/[\t\n\r]/g, " ").trim().slice(0, 80);
 const SESSION_HOME_SUBDIR = "sessions"; // 앱 자격·하네스 자산용 private home. cwd와 프로젝트 소속을 표현하지 않는다.
 
@@ -669,9 +652,13 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   //  건너뛴다 — 노드 세션의 subpath 는 그 컴퓨터의 경로라 서버의 공유 폴더와 뜻이 다르다.
   const assertCwdVisible = gatewayCapability("assertSessionCwdVisible");
   if (assertCwdVisible) await assertCwdVisible(user, rootKeyUsed, subpathUsed);
+  //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
+  //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
+  const slug = tenantSlug();
+  const inside = !!osUser && tmuxInSessionContainer(slug);
   //  #6266 — 이번 주 컴퓨팅 크레딧을 다 쓴 워크스페이스면 여기서 멈춘다(402). 되살리기도 컨테이너를 새로 띄우므로 같은 문이다.
   //   작업 폴더 만들기 · 앱 토큰 발급 · desired 행보다 **앞**이다 — 막힌 시도를 거듭해도 폴더와 토큰이 쌓이지 않게.
-  if (osUser && tmuxInSessionContainer(tenantSlug())) await gatewayCapability("assertCloudCompute")?.();
+  if (inside) await gatewayCapability("assertCloudCompute")?.();
   // 작업 디렉터리 확보. 격리면 멤버 uid 로 만든다 — 게이트웨이(비-멤버)는 멤버 700 홈 안에 mkdir 못 함(개인 폴더 세션 버그).
   if (osUser) await memberMkdir(osUser, target);
   else await fsp.mkdir(target, { recursive: true, mode: 0o700 });
@@ -720,7 +707,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       // 중앙 실행은 종전대로 이 호스트에서 grant 를 재검하고 토큰·자산을 준비한다.
       const mintAppToken = gatewayCapability("mintAppToken");
       const materializeAppAssets = gatewayCapability("materializeAppAssets");
-      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 게이트웨이에서만 새로 띄울 수 있습니다");
+      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 중앙 컴퓨터에서만 새로 열 수 있습니다. 컴퓨터를 [중앙 컴퓨터]로 바꿔 주세요.");
       const { token } = await mintAppToken(memberId, appId, "app-spawn");
       const gwUrl = await gatewayUrl();
       await writeAppHome(sessionHome, token, gwUrl, writer);
@@ -733,36 +720,25 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   }
 
   const harness = HARNESSES.find((h) => h.key === input.harness);
-  if (!harness) throw new HttpError(400, "허용되지 않은 하네스입니다");
+  if (!harness) throw new HttpError(400, "지원하지 않는 AI 프로그램입니다. 다른 AI를 선택해 주세요.");
+  const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
+  if (sharedHomes) prepareMemberHomes(sharedHomes);   // 모델을 묻기 전에 있어야 한다 — codex 는 CODEX_HOME 이 없는 폴더면 답하지 않는다
   const cmd: string[] = [];
   //  #4695 T5 — 실행 파일 바로 뒤에 붙인 이어 열기 인자 수. 하네스 종료 규칙 세션의 런처가 «이어 열기가 곧바로 죽으면 이 인자를 빼고 새 대화로
   //   한 번 더» 띄울 때 쓴다(catalog LAUNCH_STOP_SH ②). 복제(fork)는 이어 열기가 아니다 — 세지 않는다.
   let resumeArgc = 0;
   const appliedFlags: Record<string, string> = {}; // 생성 시 적용한 플래그 — @box_flags 로 저장(수정 팝업 표시용).
+  let modelAfterEnsure: (() => Promise<string[]>) | undefined;   // #6830 — 컨테이너가 선 뒤에 정할 모델(아래 ③ 뒤)
   if (harness.bin) {
-    //  #6830 — 모델을 정하지 않고 잇거나 복제하는 codex 대화는 마지막에 쓴 모델로 뜬다. 그 모델이 없어졌으면 그 이름과 쓰던 강도를 고른 것으로
-    //   본다. 아래에서 대신할 모델로 바뀐다(이 컴퓨터의 목록에 남아 있으면 그대로 뜬다). 지금도 쓰는 모델이면 건드리지 않는다.
-    let flags = input.flags;
-    const talk = input.fork || input.resume;
-    if (harness.key === "codex" && harness.movedModels && talk && !flags?.["--model"]) {
-      const last = await codexLastUse(user, osUser, input.hostProfile, talk), to = Object.hasOwn(harness.movedModels, last.model) ? harness.movedModels[last.model]! : "";
-      const effort = flags?.["--effort"] || (harness.effortsByModel?.[to]?.includes(last.effort) ? last.effort : "");   // 새 모델이 모르는 강도로 여는 일을 막지 않는다
-      if (to) flags = { ...flags, "--model": last.model, "--effort": effort };
-    }
-    // 모델을 명시해서 띄울 때는 그 모델이 받는 추론강도 조합까지 검증한다. 화면은 모델 변경 때 목록을 좁히지만,
-    // API 직접 호출·오래 열린 브라우저도 있으므로 서버가 마지막 경계다(예: Luna + Ultra 는 Codex 카탈로그상 불가).
-    const askedModel = String(flags?.["--model"] ?? "");
-    const selectedEffort = String(flags?.["--effort"] ?? "");
-    //  #5962 — 이 세션이 뜰 홈(격리 멤버 홈 · 노드면 그 PC)의 codex 가 받아 둔 모델 목록. 카탈로그는 손으로 적는 표라 새 모델
-    //   (gpt-6.2-sol)이 늘 늦었다 — 그 컴퓨터의 codex 가 아는 모델이면 받는다. 카탈로그에 없는 모델이면 기억을 건너뛰고 다시 읽는다.
-    //   카탈로그 모델에 강도도 안 골랐으면 읽지 않는다(물을 것이 없다 — 격리 멤버 홈은 왕복 0.5~1초).
-    const catalogModels = harness.flags.find((f) => f.name === "--model")?.choices;
-    const localMenu = askedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(askedModel) || !!selectedEffort)
-      ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(askedModel) }).catch(() => null))?.[harness.key] ?? null
-      : null;
-    const menu = askedModel && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER && !localMenu
-      ? (await import("../node/guest-login.js")).guestCodexMenu(localMenu) : localMenu;
-    const selectedModel = selectedLaunchModel(harness,menu,askedModel,selectedEffort);
+    //  #6830 — 고른 모델이 버전 없는 이름(gpt-sol)이거나 이미 없어진 버전일 수 있다. 이 세션이 뜰 자리의 도구가 답한 목록에서 정한다(launch-model.ts).
+    //   모델을 정하지 않고 잇거나 복제하는 codex 대화는 마지막에 쓴 모델로 뜬다. 그 모델이 없어졌을 때만 우리가 정해 준다.
+    const chosen = (name: string): string => (harness.flags.some((f) => f.name === name && f.type === "select") ? String(input.flags?.[name] ?? "") : "");
+    const picked = { model: chosen("--model"), effort: chosen("--effort") }, talk = input.fork || input.resume;
+    const last = harness.key === "codex" && talk && !picked.model ? await codexLastUse(user, osUser, input.hostProfile, talk) : null;
+    const want = picked.model || last?.model || "", seat: ModelSeat = { osUser, ...(sharedHomes ? { env: memberAiEnv(sharedHomes) } : {}) };
+    let menu = want ? await (inside ? knownMenu(harness.key, seat, want) : menuAtSeat(harness, seat, want)) : null;
+    if (want && (!menu || menu.builtin) && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER) menu = (await import("../node/guest-login.js")).guestCodexMenu(null) ?? menu;
+    const asked = checkModel(harness, picked, menu, input.savedFlags);
     cmd.push(harness.bin);
     if (appSessionHome) cmd.push(...appPluginArgs(harness.key, appSessionHome));
     // 이어받기(#905 C1 · #1711 표 구동) — 그 하네스의 이어받기 수단을 **카탈로그에서** 만든다.
@@ -792,21 +768,32 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     if (harness.tuiArgv?.length) cmd.push(...harness.tuiArgv);
     const resumeModel = resumeModelArg(harness.key, input);   // #6782 — 옮겨 온 대화는 별칭 대신 쓰던 모델로 잇는다
     if (resumeModel) cmd.push("--model", resumeModel);
+    const applyModel = ({ model, effort }: ModelPick): void => {
+      for (const [flag, v] of [["--model", model], ["--effort", effort]] as const) { if (v) appliedFlags[flag] = v; else delete appliedFlags[flag]; }
+    };
+    const modelArgs = (from: ModelMenu | null): string[] => {
+      const { model, effort } = settleModel(harness, asked, last, from);
+      //  목록을 모르는 동안에는 저장해 둔 이름을 지우지 않는다 — 이번에는 넘기지 못해도 다음에 열 때 다시 정한다.
+      applyModel({ model: model || (input.savedFlags && !tellsGone(from) ? asked.model : ""), effort });
+      // Codex는 추론강도를 일반 CLI 플래그로 받지 않는다. CLI 0.149.1이 보장하는
+      // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
+      // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.
+      return [...(model && !resumeModel ? ["--model", model] : []), ...(!effort ? [] : harness.key === "codex" ? ["--config", `model_reasoning_effort=${effort}`] : ["--effort", effort])];
+    };
+    //  도구가 세션 컨테이너 안에만 있는 곳에서는, 아는 목록이 없거나 오래됐으면 컨테이너가 선 뒤에 묻는다. 그때까지 행에는 고른 값을 적어 둔다 —
+    //   같은 id 되살리기는 그 행을 덮어쓰므로, 비워 두면 컨테이너가 서지 못한 한 번에 저장해 둔 모델이 지워진다.
+    if (inside && want && !input.loginFor && canAskModels(harness.key) && !menuIsFresh(menu)) {
+      applyModel(asked);
+      modelAfterEnsure = async () => modelArgs(await askModelMenu(harness, { osUser, sessionId: id }) ?? menu);
+    } else cmd.push(...modelArgs(menu));
     for (const def of harness.flags) {
-      const raw = flags?.[def.name];
-      if (raw === undefined || raw === null || raw === "") continue;
+      const raw = input.flags?.[def.name];
+      if (raw === undefined || raw === null || raw === "" || (def.type === "select" && (def.name === "--model" || def.name === "--effort"))) continue;
       if (def.type === "bool") { if (raw) { cmd.push(def.name); appliedFlags[def.name] = "1"; } continue; }
-      const v = def.name === "--model" ? selectedModel : String(raw);
+      const v = String(raw);
       if (def.type === "select") {
-        if (def.name!=="--model" && def.name!=="--effort" && !def.choices?.includes(v)) {
-          throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
-        }
-        // Codex는 추론강도를 일반 CLI 플래그로 받지 않는다. CLI 0.149.1이 보장하는
-        // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
-        // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.
-        if (harness.key === "codex" && def.name === "--effort") cmd.push("--config", `model_reasoning_effort=${v}`);
-        else if (def.name !== "--model" || !resumeModel) cmd.push(def.name, v);
-        appliedFlags[def.name] = v;
+        if (!def.choices?.includes(v)) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
+        cmd.push(def.name, v); appliedFlags[def.name] = v;
         continue;
       }
       if (!SAFE_VALUE_RE.test(v) || v.length > 64) throw new HttpError(400, `${def.label} 값 형식이 잘못되었습니다`);
@@ -903,7 +890,6 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     await setClaudeSessionId(id, c.convId, ownerId(user), c.transcriptPath ?? null)
       .catch((e) => { console.warn(`[terminal] 복원 대화 매핑 선기록 실패(${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
-  const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
   const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
   const claudeProfile = !osUser && (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile))
     ? sharedHomes?.claudeRoot ?? profileConfigDir(user) : null;
@@ -973,11 +959,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   //  공유 게이트웨이에서는 그 env 가 전역이라 테넌트를 구분할 수 없다 — 세션스코프 -e 가 유일한 통로다.
   //  단일 테넌트 배포에서는 컨텍스트가 없어 **아무것도 안 넣는다**(무회귀).
   //  ⚠ 이 값이 없는데 훅이 테넌트별 소켓을 기대하면 훅이 실패해야 한다(조용한 폴백 금지) — 그건 훅 쪽 계약이다.
-  const slug = tenantSlug();
   if (slug) args.push("-e", `LVLY_TENANT_SLUG=${slug}`);
-  //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
-  //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
-  const inside = !!osUser && tmuxInSessionContainer(slug);
   //  #6705 — 바로 뜨는 세션이 미리 잡아 둔 자리를 쓴다. 행 · 홈을 만들기 전에 본다 — 반납했거나 만료된 자리로 늦게 온 기동은 아무것도 남기지 않는다.
   //   컨테이너로 뜨는 세션(inside)의 자리는 브로커가 확보 때 본다.
   if (input.seat && !inside) {
@@ -1137,7 +1119,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
         throw err;
       }
     }
-    const isolatedLaunch = sessionHomeLaunch(view, boxed, reportAttempt, isolatedReportId);
+    //   도구는 이제야 이 컨테이너 안에서 답할 수 있다(#6830). 정한 모델은 명령 끝에 붙이고, 먼저 쓴 행도 맞춘다.
+    const model = await modelAfterEnsure?.() ?? [];
+    if (modelAfterEnsure && mirrored) await updateSessionStateMeta(id, { flags: appliedFlags }).catch(() => undefined);
+    const isolatedLaunch = sessionHomeLaunch(view, [...boxed, ...model], reportAttempt, isolatedReportId);
     //  ④ 판 명령
     if (inside) {
       // 컨테이너 안 tmux 가 멤버 uid 로 돌므로 sudo 도 spawn 훅도 없다. box-spawn 이 env 계약·cwd·exec 만 한다.
@@ -1160,7 +1145,6 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     //  #1541 hostProfile — member 노드에서 주인이 여는 세션은 주입하지 않는다(그 PC 의 ~/.claude 가 곧 본인 신원 —
     //   주입하면 빈 프로필이 돼 MCP·훅·로그인이 전부 사라진다). 판정은 게이트웨이가 했다(CreateInput 주석).
     if (sharedHomes) {
-      prepareMemberHomes(sharedHomes);
       if (harness.key === "codex") {
         // 빈 CODEX_HOME 방지(#6053) — prepareMemberHomes 는 설정 한 줄만 만든다. codex 는 CODEX_HOME 이 있으면 그 폴더만 읽으므로
         //  그 구성원의 codex 세션이 라이블리 MCP · 훅 · 조직 지침 없이 떴다(profile-kit-seed 머리말). claude 쪽 아래 줄과 같은 일이다.
@@ -1330,6 +1314,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     await openSessionHome(id, view, launchAt, async created => {
       if (assetScope && !await checkKit(launchAt, true)) {
         throw new HttpError(409, "대화 준비 중 훅 설정이 달라졌습니다. 다시 열어 주세요.");
+      }
+      if (inside && osUser && !view && harness.key === "codex" && input.kind === "human"
+          && input.resume && !input.fork && !input.incognito && !input.readOnly) {
+        await gatewayCapability("restoreCodexCache")?.(osUser, id, input.resume);
       }
       if (deferNativeCarry) await carryFolders();
       return tmux(bindSessionHomeExit(args, launch, id, view, created));
@@ -1681,9 +1669,3 @@ export async function applyValidatedInvites(user: LivelyUser, id: string, invite
 export async function validateInvites(ids: unknown, ownerUid: string): Promise<string[]> {
   return validInvites(ids, ownerUid);
 }
-
-// #6137 — win-launch.ts 의 파일 읽기 주입(동기 — 세션 생성마다 PATH 폴더 몇 개를 stat 할 뿐이다).
-export const winLaunchFs = {
-  isFile: (p: string): boolean => { try { return statSync(p, { throwIfNoEntry: false })?.isFile() ?? false; } catch { return false; } },
-  readText: (p: string): string | null => { try { return readFileSync(p, "utf8"); } catch { return null; } },
-};

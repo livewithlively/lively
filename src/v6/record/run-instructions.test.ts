@@ -1,18 +1,17 @@
-// 실행 지시의 시작 문구 자리(#6666) — 워크스페이스가 적은 글이 말없이 빠지거나, 제품의 기본 글이 그것을 덮거나, 실행 인자의 상한을 넘지 않게. DB 없음.
-//  이게 틀리면: 전역 설정이 리브에게 적용된 줄 알았는데 긴 글 하나가 통째로 빠져 있거나, codex 로 도는 실행이 아예 뜨지 않는다.
+// 실행 지시의 시작 문구 자리(#6666) — 워크스페이스가 적은 글이 말없이 빠지거나, 제품의 기본 글이 그것을 덮거나, 지시 전체의 상한을 넘지 않게. DB 없음.
+//  이게 틀리면: 전역 설정이 리브에게 적용된 줄 알았는데 긴 글 하나가 통째로 빠져 있거나, 지시가 끝없이 길어진다.
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   O1  문구 하나의 상한(32KiB)에 꽉 찬 글 — 한글 · 영문 → 통째로 실린다
 //   O2  다 못 싣는 경우 → 빠진 글의 이름과 읽는 길을 밝힌다 · 뒤의 작은 글은 실린다 · 중간에서 자르지 않는다
 //   O3  앞서는 것 — 역할 · 일하는 방식을 누군가 정했으면 그것이 먼저, 제품의 기본 글이면 워크스페이스의 글이 먼저 · 자리의 주의와 권한은 늘 먼저
-//   O4  지시 전체가 가장 길 때(전부 한글)도 codex 의 실행 인자 하나에 들어간다
+//   O4  지시 전체가 가장 길 때(전부 한글)도 codex 가 설정 파일로 받는 크기로 상한 안이다
 //   O5  옛 길(지시 전체의 상한이 따로 있는 정기 업무)에서는 준 글자 수를 넘지 않는다 — 딱 맞는 경우 · 한 글자 모자란 경우
 //   O6  문구가 길어도 역할 · 기억이 밀려나지 않고, 역할이 길어도 문구가 빠지지 않는다
 //   O7  빈 글 · 공백뿐인 글 · 문구가 하나도 없음 → 절이 없다
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runModeOf } from "../../agent-runtime/contract.js";
-import { ARGV_PROMPT_MAX, tomlBasicString } from "../../node/tasks.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
 import { composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
@@ -87,16 +86,18 @@ test("★ O3 앞서는 것 — 정한 역할 · 방식은 워크스페이스의 
   assert.match(head({ charter: false, instructions: false }), /그 밖의 말투와 일하는 법은 이 글대로/);
 });
 
-test("★ O4 가장 긴 지시도 codex 의 실행 인자 하나에 들어간다 — 전부 한글이고 줄바꿈이 섞여도", () => {
+test("★ O4 가장 긴 지시도 codex 가 설정 파일로 받는 크기로 상한 안이다 — 전부 한글이고 줄바꿈이 섞여도", () => {
+  //  설정 파일에는 JSON 문자열로 적는다(agent-jobs/runner) — 줄바꿈 · 따옴표 · 역슬래시가 두 글자가 된다. 2 = 양 끝의 따옴표.
+  const inFile = (s: string): number => Buffer.byteLength(JSON.stringify(s)) - 2;
   const line = `${"다".repeat(60)}\n`, fill = (n: number): string => line.repeat(Math.ceil(n / line.length)).slice(0, n);
   const text = composeInstructions(input({ agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(2000), instructions_md: fill(12_000) }, extra: fill(3000), openings: Array.from({ length: 5 }, (_, i) => ({ id: `s${i}`, body: fill(2400) })) }));
-  const bytes = Buffer.byteLength(`developer_instructions=${tomlBasicString(text)}`);
-  assert.ok(text.length > 25_000 && bytes <= ARGV_PROMPT_MAX, `${text.length}자 ${bytes}바이트`);
-  //  따옴표 · 줄바꿈 · 역슬래시만 빽빽한 글은 실행 인자에서 두 배가 된다 — 역할까지 지나치게 길어도 접수에서 던지지 않게 문구가 비켜선다.
-  const dense = '"\\\n'.repeat(6000), arg = (o: Partial<RunInstructionsInput>): number => Buffer.byteLength(`developer_instructions=${tomlBasicString(composeInstructions(input(o)))}`);
-  for (const o of [{ openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }] }, { agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(4000), instructions_md: fill(12_000) }, extra: dense.slice(0, 1500), openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }, { id: "c", body: fill(1500) }] },
-    { agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(20_000), instructions_md: fill(12_000) }, openings: [{ id: "a", body: fill(5000) }] }]) assert.ok(arg(o) <= ARGV_PROMPT_MAX, String(arg(o)));
-  assert.ok(INSTRUCTIONS_MAX_BYTES < ARGV_PROMPT_MAX && RUN_INSTRUCTIONS_MAX * 3 + OPENINGS_MAX_BYTES <= INSTRUCTIONS_MAX_BYTES);
+  assert.ok(text.length > 25_000 && inFile(text) <= INSTRUCTIONS_MAX_BYTES, `${text.length}자 ${inFile(text)}바이트`);
+  //  따옴표 · 줄바꿈 · 역슬래시만 빽빽한 글은 두 배가 된다 — 그래도 상한 안에 들게 문구가 비켜선다.
+  const dense = '"\\\n'.repeat(6000), size = (o: Partial<RunInstructionsInput>): number => inFile(composeInstructions(input(o)));
+  for (const o of [{ openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }] }, { agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(4000), instructions_md: fill(12_000) }, extra: dense.slice(0, 1500), openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }, { id: "c", body: fill(1500) }] }]) assert.ok(size(o) <= INSTRUCTIONS_MAX_BYTES, String(size(o)));
+  //  역할은 줄이지 않는다 — 역할이 자리를 다 썼으면 문구는 이름만 밝힌다.
+  const full = composeInstructions(input({ agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(20_000), instructions_md: fill(12_000) }, openings: [{ id: "a", body: "라".repeat(5000) }] })); assert.ok(full.includes(fill(20_000).trim()) && !full.includes("라라") && full.includes("«a»"));
+  assert.ok(RUN_INSTRUCTIONS_MAX * 3 + OPENINGS_MAX_BYTES <= INSTRUCTIONS_MAX_BYTES);
 });
 
 test("O5 준 글자 수를 넘지 않는다 — 딱 맞으면 싣고, 한 글자 모자라면 싣지 않는다", () => {

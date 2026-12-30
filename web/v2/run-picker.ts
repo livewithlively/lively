@@ -37,7 +37,7 @@ import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptio
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
 import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
-import { menuAt, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
+import { menuAt, modelEfforts, withModelMenu, type ModelMenus } from '../lib/model-menu.js';   // #5962 그 컴퓨터의 모델 목록
 import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
@@ -170,7 +170,7 @@ export const flagDefault = (h: RunHarness | null, name: string): string => {
   return d && (f?.choices || []).includes(d) ? d : '';
 };
 export const effortChoices = (h: RunHarness | null, model: string): string[] => {
-  const scoped = h?.effortsByModel?.[model];
+  const scoped = modelEfforts(h?.effortsByModel, model);
   return Array.isArray(scoped) ? scoped : flagChoices(h, '--effort');
 };
 
@@ -458,7 +458,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '실행할 컴퓨터를 고릅니다. [자동]은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
+    nodeSel.title = '실행할 컴퓨터를 고릅니다. ‘자동’은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 엽니다.' + (nodes.some((n) => n.guest) ? ' 분리된 공간을 준비한 컴퓨터에서는 그 공간에서 엽니다.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
   }
   function paint(): void {
     paintGear();

@@ -1,6 +1,6 @@
 // 헤드리스 판 하나의 실행 기록(#6111) — 진행 스트림(stream.jsonl)에서 토큰 네 종류 · 비용 · 걸린 시간 · 모델 왕복 수 ·
-//  도구 호출 수와 오류 수를 뽑는다. 판이 끝날 때 tasks.checkTask(중앙 tmux · 원격 노드)와 sandbox-task.checkSandboxTask(매니지드
-//  샌드박스)가 부르고, 값은 org_task.result.metrics 로 남는다(자동 실행 기록 org_auto_runs 가 증류기별 · 날짜별로 합친다).
+//  도구 호출 수와 오류 수를 뽑는다. 판이 끝날 때 판의 본체(agent-jobs/work-runner)와 매니지드 샌드박스를 지켜보는 쪽
+//  (agent-runtime/delegated.sandboxReport)이 부르고, 값은 org_task.result.metrics 로 남는다(자동 실행 기록 org_auto_runs 가 증류기별 · 날짜별로 합친다).
 //
 //  왜 여기서 재나: 증류 실행의 토큰은 어디에도 남지 않았다 — 판이 성공하면 샌드박스가 작업 폴더를 치우므로 스트림째 사라진다.
 //   10-21 조사와 10-29 원인 규명이 둘 다 이 때문에 추정으로 끝났다. 스트림을 이미 끝까지 읽는 자리(결과 요약 추출)에서 같이 센다.
@@ -278,9 +278,9 @@ export function streamRunMetrics(jsonl: string, harness?: string | null): RunMet
   return h === "codex" ? codexMetrics(jsonl, h) : claudeMetrics(jsonl, h);
 }
 
-/** 판 종결 처리에서 부른다 — 무엇이 와도 던지지 않는다(못 재면 null). */
-export function tryRunMetrics(jsonl: string, harness?: string | null): RunMetrics | null {
-  try { return streamRunMetrics(jsonl, harness); } catch { return null; }
+/** 판 종결 처리에서 부른다 — 무엇이 와도 던지지 않는다(못 재면 null). model = 띄울 때 정한 모델 — 스트림에 모델을 적지 않는 하네스(codex)의 칸을 채운다. */
+export function tryRunMetrics(jsonl: string, harness?: string | null, model?: string | null): RunMetrics | null {
+  try { const m = streamRunMetrics(jsonl, harness); return m && model ? { ...m, model: m.model ?? model } : m; } catch { return null; }
 }
 
 /**

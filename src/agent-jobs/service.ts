@@ -60,6 +60,8 @@ export interface AgentJobDeps {
   policy(): Promise<AgentJobPolicy>;
   /** 작업 판을 띄울 수 있는 배포인가(매니지드 브로커 · 셀프호스트 박스 위 실행면 — surface.ts). */
   available(): Promise<boolean>;
+  /** 미설정 설치형이다. 중앙 도커를 쓸 수 없어도 지정된 컴퓨터의 에이전트 작업은 배정한다. */
+  autoDocker?: boolean;
   /** 못 띄울 때 접수가 돌려줄 문장(501 — 무엇을 켜면 되는지). 없으면 일반 문장. */
   unavailableMessage?(): string;
   /** 판의 첫 말에 줄 자리 — 작업 폴더(판의 자리 기준) · 게이트웨이 주소 · 실을 워크스페이스(surface.paneView). 없으면 행의 작업 폴더와 매니지드 루프백.
@@ -287,6 +289,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   const me = memberOf(user);
   if (!me) throw new HttpError(401, "인증이 필요합니다");
   await assertMaySubmit(user, via, d);
+  if (d.autoDocker) throw new HttpError(501, "앱에서 직접 보내는 작업을 받으려면 관리자가 LIVELY_AGENT_JOBS=docker로 설정해야 합니다.");
   if (!(await d.available())) throw new HttpError(501, d.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다");
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt) throw new HttpError(400, "prompt 가 비었습니다");
@@ -374,7 +377,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
 export async function enqueueAgentJob(job: NewAgentJob, p: AgentJobPolicy, d: AgentJobDeps): Promise<AgentJobRow> {
   const put = await d.store.insertAgentJob(job, p);
   if ("full" in put) {
-    throw new HttpError(429, `작업 대기열이 찼습니다(대기 ${put.full.queued}건 · 실행 ${put.full.running}건) — 잠시 뒤 다시 보내 주세요`);
+    throw new HttpError(429, `기다리는 작업이 많아 새 작업을 받지 못했습니다. 지금 ${put.full.queued}건이 대기 중이고 ${put.full.running}건이 실행 중입니다. 잠시 뒤 다시 보내 주세요.`);
   }
   logger.info({ job: put.row.id, requester: job.requester, app: job.appId, project: job.projectId, account: job.accountKind }, "[agent-job] 접수");
   //  자리가 있으면 곧바로 띄운다 — 응답을 붙잡지 않게 뒤로 미룬다(같은 테넌트 맥락으로).
@@ -408,14 +411,16 @@ const isTransient = (e: unknown): boolean => !!e && typeof e === "object" && (e 
  *    실패로 끝내고 걷은 뒤 다음 작업을 띄운다.
  */
 export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
-  if (!(await d.available())) return 0;
+  const central = await d.available();
+  if (!central && !d.autoDocker) return 0;
+  const only = d.autoDocker ? (central ? "agents" : "nodes") : undefined;
   const p = await d.policy();
   const sharedSeats = d.sharedSeats ? await d.sharedSeats().catch((e) => {
     logger.warn({ err: (e as Error)?.message }, "[agent-job] 공용 시트 목록을 못 읽었다 — 이번 배차는 시트 계정 하나로 센다");
     return new Set<string>();
   }) : new Set<string>();
   const claimed = await d.store.claimAgentJobs(p, (id) => ({ sessionId: jobSessionId(id, d.hex8()), boot: d.store.newJobSecret() }),
-    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats });
+    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats, only });
   for (const { row, bootSecret } of claimed) {
     logger.info({ job: row.id, session: row.session_id }, "[agent-job] 자리 받음 — 컨테이너를 띄운다");
     d.later(async () => {

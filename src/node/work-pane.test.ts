@@ -1,7 +1,8 @@
 // 위탁의 판(#6830 work-pane) — 진짜 판 프로그램과 진짜 본체(dist/work-runner.js)를 진짜 프로세스로 돌리고, 가짜 게이트웨이 · tmux · git · 하네스로 부작용을 본다.
 //  엣지 표: N1 보통 위탁(곧바로 답 · 자리를 알림 · 비밀은 파일로만 · 성공하면 닫힘) | N2 실패하면 셸로 남고 그 환경에 비밀이 없다 | N3 저장소의 자격이 없다(4xx · 까닭에 자격 글자 없음) · 잠깐의 실패(5xx)
 //   N4 준비 중에 멈춤 | N5 같은 세션 번호로 두 번 | N6 같은 위탁의 앞 준비 · 앞 판 | N7 꼴이 틀린 부탁 | N8 떠 있는 판 멈추기 · 없는 판 · 모르는 오류 | N9 앞 시도가 남긴 파일 | N10 알림이 5xx 를 받음
-//   N11 준비가 끝나기를 기다리기(끝남 · 상한) | N12 tmux 가 판을 못 띄움 | N13 codex(고른 실행 파일 · 지시는 stdin)
+//   N11 준비가 끝나기를 기다리기(끝남 · 상한) | N12 tmux 가 판을 못 띄움(그 파일은 판의 계정만 읽고 · 그 글이 오류에 섞여도 가린다) | N13 codex(고른 실행 파일 · 지시는 stdin)
+//   N14 판이 뜬 직후 tmux 서버가 죽음
 //  ⚠ TMUX_BIN · 공유 루트는 모듈을 부를 때 읽힌다 → env 를 먼저 심고 동적 import 한다. 가짜 명령이 sh 스크립트라 윈도우에서는 건너뛴다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -23,7 +24,12 @@ const script = (name: string, body: string): void => fs.writeFileSync(at("bin", 
 fs.writeFileSync(at("pane.cjs"), `
 const fs = require("fs"), cp = require("child_process"), [, , op, ...a] = process.argv, of = (k) => a[a.indexOf(k) + 1], file = (id) => ${JSON.stringify(at("panes"))} + "/" + id;
 if (op === "new-session") {
-  if (fs.existsSync(${JSON.stringify(at("tmux-broken"))})) { console.error("fork failed: no space"); process.exit(1); }
+  if (fs.existsSync(${JSON.stringify(at("tmux-gone"))})) process.exit(0);
+  if (fs.existsSync(${JSON.stringify(at("tmux-broken"))})) {
+    const dir = of("-c") + "/.lively-task", kept = fs.readdirSync(dir).flatMap((t) => fs.readdirSync(dir + "/" + t).filter((f) => f.startsWith(".lease-")).map((f) => dir + "/" + t + "/" + f));
+    fs.writeFileSync(${JSON.stringify(at("secrets"))}, JSON.stringify(kept.map((f) => [f.replace(/^.*[.]lease-[0-9a-f]+-/, ""), (fs.statSync(f).mode & 0o777).toString(8)]).sort()));
+    console.error("fork failed: no space\\n" + kept.filter((f) => f.endsWith(".json")).map((f) => fs.readFileSync(f, "utf8")).join("")); process.exit(1);
+  }
   if (fs.existsSync(file(of("-s")))) { console.error("duplicate session: " + of("-s")); process.exit(1); }
   const env = { ...process.env }; let i = 0;
   for (; i < a.length && a[i].startsWith("-"); i++) { if (a[i] === "-e") { const kv = a[++i]; env[kv.slice(0, kv.indexOf("="))] = kv.slice(kv.indexOf("=") + 1); } else if (a[i] !== "-d") i++; }
@@ -35,7 +41,7 @@ if (!fs.existsSync(file(of("-t")))) { console.error("can't find session: " + of(
 try { process.kill(-Number(fs.readFileSync(file(of("-t")), "utf8")), "SIGHUP"); } catch {}
 fs.rmSync(file(of("-t")));
 `);
-script("tmux", `#!/bin/sh\nprintf '%s\\n' "$*" >> "${at("tmux.log")}"\ncase "$1" in new-session|kill-session) exec "${process.execPath}" "${at("pane.cjs")}" "$@";; esac\n`);
+script("tmux", `#!/bin/sh\nprintf '%s\\n' "$*" >> "${at("tmux.log")}"\ncase "$1" in new-session|kill-session) exec "${process.execPath}" "${at("pane.cjs")}" "$@";; esac\nif [ -e "${at("tmux-gone")}" ]; then echo "no server running on /tmp/tmux-1/default" >&2; exit 1; fi\n`);
 //  원격에 닿는 것은 clone 하나다. git-mode 가 어떻게 답할지 정한다.
 fs.mkdirSync(at("origin")); for (const a of [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "처음"]]) execFileSync(REAL_GIT, a, { cwd: at("origin") });
 script("git", `#!/bin/sh\nif [ "$1" = clone ]; then\n  echo clone >> "${at("git.log")}"\n  case "$(cat "${at("git-mode")}")" in\n    denied) echo "fatal: Authentication failed for 'https://bot:GIT-SECRET-VALUE@git.example.com/a/app.git/' GIT-SECRET-VALUE" >&2; exit 128;;\n    down) echo "fatal: unable to access: Could not resolve host: git.example.com" >&2; exit 128;;\n    slow) while [ ! -e "${at("git-go")}" ]; do sleep 0.1; done;;\n  esac\n  for a; do last="$a"; done\n  exec "${REAL_GIT}" clone -q "${at("origin")}" "$last"\nfi\nexec "${REAL_GIT}" "$@"\n`);
@@ -100,7 +106,7 @@ try {
     assert.ok(alive(w.pid())); assert.doesNotMatch(read(at("kept")), /SECRET|LVLY_JOB_|LVLY_WORK_AT/); await stopWork(w.sessionId); await until("셸이 닫힘", () => !alive(w.pid() || 2 ** 30)); w.close();
   });
   await t("N3 저장소를 준비하지 못하면 띄우지 않고 까닭과 상태 코드를 알린다 · 까닭에 자격 글자가 없다", async () => {
-    for (const [mode, status, why] of [["denied", 401, /인증 실패/], ["down", 502, /resolve host/]] as const) {
+    for (const [mode, status, why] of [["denied", 401, /git 계정이 등록되지 않았거나/], ["down", 502, /resolve host/]] as const) {
       const w = await world(), before = runs().length; startWork(w.input(repo(mode))); await until("알림", () => w.of("boot-failed").length === 1); const { auth, ws, body } = w.of("boot-failed")[0]!;
       assert.deepEqual([auth, ws, body.stage, body.status], [`Bearer BOOT-SECRET-${w.n}`, "acme", "prepare", status]); assert.match(body.message, why); assert.doesNotMatch(body.message, /SECRET/);
       await worksSettled(5000); assert.equal(w.pane(), false); assert.equal(runs().length, before); w.close();
@@ -145,13 +151,18 @@ try {
     const w = await world(), t0 = Date.now(); startWork(w.input(repo("slow"))); await worksSettled(700); const took = Date.now() - t0; assert.ok(took >= 700 && took < 5000, `${took}ms`); assert.equal(w.pane(), false);
     fs.writeFileSync(at("git-go"), ""); await worksSettled(30_000); assert.equal(w.pane(), true, "준비가 끝나기 전에 돌아왔다"); await until("결과", () => w.of("result").length === 1); w.close();
   });
-  await t("N12 tmux 가 판을 못 띄우면 비밀 파일을 지우고 알린다", async () => {
+  await t("N12 ★ tmux 가 판을 못 띄우면 비밀 파일을 지우고 알린다 · 그 파일은 그 계정만 읽고, 그 글이 tmux 의 말에 섞여도 까닭에는 비밀이 없다", async () => {
     const w = await world(); fs.writeFileSync(at("tmux-broken"), ""); startWork(w.input()); await until("알림", () => w.of("boot-failed").length === 1); fs.rmSync(at("tmux-broken"));
-    const { body } = w.of("boot-failed")[0]!; assert.deepEqual([body.stage, body.status], ["prepare", 0]); assert.match(body.message, /no space/); assert.doesNotMatch(body.message, /SECRET/); assert.deepEqual(fs.readdirSync(w.taskDir).filter((f) => f.startsWith(".lease-")), []); w.close();
+    const { body } = w.of("boot-failed")[0]!; assert.deepEqual([body.stage, body.status], ["prepare", 0]); assert.match(body.message, /no space\n\{"jobId":/); assert.doesNotMatch(body.message, /BOOT-SECRET/); assert.deepEqual(fs.readdirSync(w.taskDir).filter((f) => f.startsWith(".lease-")), []);
+    assert.deepEqual(JSON.parse(read(at("secrets"))), [["pane.cjs", "600"], ["pane.json", "600"]]); w.close();
   });
   await t("N13 codex 는 고른 실행 파일로, 지시는 stdin 으로", async () => {
     const w = await world("코덱스 일", { harness: "codex" }); startWork(w.input()); await until("결과", () => w.of("result").length === 1); const run = runs().at(-1)!;
     assert.deepEqual([path.basename(run.bin), run.said, run.argv[0]], ["codex", "코덱스 일", "exec"]); assert.ok(lines(at("tmux.log")).some((l) => l === `set-option -t ${w.sessionId} @box_harness codex`)); w.close();
+  });
+  await t("N14 ★ 판이 뜨자마자 tmux 서버가 죽어도 비밀 파일을 지우고 알린다 — 읽고 지울 판이 없다", async () => {
+    const w = await world(), asked = runs().length; fs.writeFileSync(at("tmux-gone"), ""); startWork(w.input()); await until("알림", () => w.of("boot-failed").length === 1); fs.rmSync(at("tmux-gone"));
+    assert.match(w.of("boot-failed")[0]!.body.message, /no server running/); assert.deepEqual(fs.readdirSync(w.taskDir).filter((f) => f.startsWith(".lease-")), []); assert.equal(runs().length, asked); w.close();
   });
 } finally {
   for (const f of fs.readdirSync(at("panes"))) { try { process.kill(-Number(read(at("panes", f))), "SIGKILL"); } catch { /* 이미 끝났다 */ } }

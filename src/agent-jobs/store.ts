@@ -522,7 +522,7 @@ async function lockTenantQueue(c: Parameters<Parameters<typeof withTx>[0]>[0]): 
 export async function claimAgentJobs(
   p: Pick<AgentJobPolicy, "max_running" | "max_running_per_member" | "max_running_per_service_seat">,
   mint: (jobId: number) => { sessionId: string; boot: { secret: string; hash: string } },
-  o: { retryGapSec?: number; sharedSeats?: ReadonlySet<string> } = {},
+  o: { retryGapSec?: number; sharedSeats?: ReadonlySet<string>; only?: "agents" | "nodes" } = {},
 ): Promise<Array<{ row: AgentJobRow; bootSecret: string }>> {
   const gap = Math.max(0, Math.floor(o.retryGapSec ?? 0));
   return withTx(async (c) => {
@@ -532,9 +532,12 @@ export async function claimAgentJobs(
     const live = await q(c, `SELECT ${CAND} FROM org_agent_job WHERE status IN ('starting','running') AND ${NOT_WORK}`);
     //  대기열 전부를 본다(상한 = max_queued 의 범위 끝) — 앞줄이 사람당 상한에 걸려 있어도 그 뒤의 남의 작업이 굶지 않게.
     //   일시 실패로 되돌린 작업(attempts > 0)은 되돌린 뒤 gap 초가 지나야 다시 받는다 — 쉬는 동안엔 뒤의 작업이 그 자리를 쓴다.
+    // 미설정 설치형은 에이전트 실행에 속한 작업만 고른다. 실행할 수 없는 작업이 앞에 있어도 뒤의 노드 작업이 지나간다.
+    const filter = o.only === "nodes" ? "AND to_jsonb(org_agent_job)->>'run_segment' IS NOT NULL AND NULLIF(to_jsonb(org_agent_job)->>'node_id', '') IS NOT NULL"
+      : o.only === "agents" ? "AND to_jsonb(org_agent_job)->>'run_segment' IS NOT NULL" : "";
     const queued = await q(c,
       `SELECT ${CAND} FROM org_agent_job
-        WHERE status='queued' AND NOT cancel_requested AND (attempts = 0 OR updated_at < now() - make_interval(secs => $2))
+        WHERE status='queued' ${filter} AND NOT cancel_requested AND (attempts = 0 OR updated_at < now() - make_interval(secs => $2))
         ORDER BY id LIMIT $1`,
       [QUEUE_SCAN_MAX, gap]);
     const cand = (r: Record<string, unknown>): ClaimCandidate => ({

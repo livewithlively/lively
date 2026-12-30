@@ -1,14 +1,14 @@
 // 정리 업무(증류 · 카테고리 · 관리기)가 AI 계정 목록에서 고른 계정으로 도는 길 — 접수 · 배정 · 종결을 진짜 저장소와 진짜 스케줄러로(#6830).
 //    npm run build && ITEMS_DATABASE_URL=… node src/ai-accounts/duty.pg-test.mjs   (실제 Postgres 필요 — run-tests --pg 가 자동 수집)
-//  가짜는 컨테이너를 띄우는 창구(유닉스 소켓) 하나다. 어떤 자격을 받았는지 적어 두고, 시험이 정한 글로 판을 끝낸다.
+//  가짜는 판을 띄우는 창구 하나다(node/fake-sandbox). 어떤 자격을 받았는지 적어 두고, 시험이 정한 글로 판을 끝낸다. 띄우고 지켜보고 걷는 일은 agent-runtime/delegated-sandbox.pg-test 가 본다.
 //  이게 틀리면: 한도가 찬 계정으로 하루 종일 실패를 쌓거나, 남의 계정이 거절됐는데 정기 작업이 꺼지고 엉뚱한 사람에게 «다시 연결하세요» 가 가거나, 갱신된 로그인이 다른 사람의 자리에 들어간다.
 //  고르는 규칙 자체는 duty.test.ts 가 본다.
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import "../../scripts/test-apps-root.mjs";   // 기본 앱을 깐다 — 실제 앱 폴더를 건드리지 않게 자리를 임시 폴더로
 import { flowTest, J } from "../messenger/test-world.mjs";
+import { fakeSandbox } from "../node/fake-sandbox.mjs";
 import { fakeRelay } from "../terminal/test-relay.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "duty-")), BIN = path.join(TMP, "bin"), ROOT = path.join(TMP, "tasks"), SOCK = path.join(TMP, "op.sock");
@@ -16,26 +16,9 @@ fs.mkdirSync(BIN); for (const b of ["claude", "codex"]) fs.writeFileSync(path.jo
 //  중앙 tmux 자리를 0 으로 — 샌드박스를 끈 장면에서 진짜 세션이 뜨지 않게 한다.
 Object.assign(process.env, { LIVELY_HARNESS_BIN_DIR: BIN, LIVELY_TASK_OP_SOCK: SOCK, LIVELY_TASK_DATA_ROOT: ROOT, PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles") });
 delete process.env.LIVELY_TASK_SANDBOX;
-process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 const relay = fakeRelay();
 
-// ── 가짜 창구 ──
-const runs = new Map(); let busy = false;
-const op = net.createServer({ allowHalfOpen: true }, (c) => {
-  const parts = []; c.on("error", () => {}); c.on("data", (d) => parts.push(d));
-  c.on("end", () => {
-    const all = Buffer.concat(parts), nl = all.indexOf(10), head = JSON.parse(all.subarray(0, nl)), body = all.subarray(nl + 1), say = (o) => c.end(J(o) + "\n");
-    if (head.op === "status") return say({ ok: true, load: "loaded", active: "active", result: "success", exec_code: "0", exec_status: "0" });
-    if (head.op !== "launch") return say({ ok: true });
-    if (busy) return say({ ok: false, code: "busy", error: "자리 없음" });
-    let i = head.files.reduce((n, f) => n + f.size, 0); const creds = {};
-    for (const f of head.creds) { creds[f.name] = body.subarray(i, i + f.size).toString(); i += f.size; }
-    const base = path.join(ROOT, head.slug, `${head.task_id}-a${head.attempt}`), dir = path.join(base, "out"); fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "meta.json"), J({ nonce: head.nonce })); fs.writeFileSync(path.join(dir, "stream.jsonl"), J({ type: "system" }) + "\n"); fs.writeFileSync(path.join(dir, "stderr.log"), "");
-    runs.set(Number(head.task_id), { creds, dir, nonce: head.nonce, harness: head.harness }); say({ ok: true, unit: "u", task_dir: base });
-  });
-});
-await new Promise((ok) => op.listen(SOCK, ok));
+const box = await fakeSandbox({ sock: SOCK, root: ROOT });
 
 await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, ""), at = (p) => import(`${D}/${p}`), inT = (fn) => withTenant(T1, fn);
@@ -52,13 +35,17 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
   const notice = async (m) => (await row(`SELECT body FROM org_app_notification WHERE member_id=$1 ORDER BY created_at DESC LIMIT 1`, [m]))?.body ?? "", count = async () => (await row(`SELECT count(*)::int AS n FROM org_task`)).n, task = (id) => row(`SELECT * FROM org_task WHERE id=$1`, [id]), notices = async (m) => (await row(`SELECT count(*)::int AS n FROM org_app_notification WHERE member_id=$1`, [m])).n;
   /** 정기 작업과 업무가 켜져 있나 — 인증 거절에 이 둘을 끄는 것이 종전 길이다. */
   const on = async () => J([(await row(`SELECT enabled FROM org_cron WHERE id='t-distill'`)).enabled, (await row(`SELECT enabled FROM org_distiller WHERE key='a'`)).enabled]) === "[true,true]";
-  const enq = async (o = {}) => { const { lane = "a", ...x } = o, r = await inT(() => enqueueHeadlessTask({ prompt: "p", requester: "won", jobId: "t-distill", marker: `cron:t-distill#${lane}`, execProfile: "context", agentKey: "keeper", ...x })); return { ...r, t: r.summary.task_id && !r.summary.skipped ? await task(r.summary.task_id) : null, run: runs.get(Number(r.summary.task_id)) }; };
+  const enq = async (o = {}) => { const { lane = "a", ...x } = o, r = await inT(() => enqueueHeadlessTask({ prompt: "p", requester: "won", jobId: "t-distill", marker: `cron:t-distill#${lane}`, execProfile: "context", agentKey: "keeper", ...x })); return { ...r, t: r.summary.task_id && !r.summary.skipped ? await task(r.summary.task_id) : null, run: box.last(r.summary.task_id) }; };
   const tick = () => inT(() => tickTasksAllTenants());
-  const end = async (t, lines, { ok = false, ret = null } = {}) => {
-    const r = runs.get(Number(t.id)); if (ret) fs.writeFileSync(path.join(r.dir, "ret"), ret);
-    fs.appendFileSync(path.join(r.dir, "stream.jsonl"), [...lines, { type: "lvly_task_end", nonce: r.nonce, exit_code: "exited", exit_status: ok ? "0" : "1", result: ok ? "success" : "exit-code" }].map((x) => J(x)).join("\n") + "\n");
-    await tick(); return task(t.id);
+  /** 판을 끝낸다. 여기서 보는 것은 그 계정에 무엇이 적히고 다음 차례가 누구를 고르느냐다 — 같은 위탁 안에서 다음 계정으로 잇지 않게 이을 횟수를 다 쓴 것으로 둔다. move = 잇게 둔다. */
+  const end = async (t, lines, { ok = false, ret = null, move = false } = {}) => {
+    if (!move) await row(`UPDATE org_task SET result = COALESCE(result,'{}'::jsonb) || $2::jsonb WHERE id=$1`, [t.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", until: null, said: null })) })]);
+    box.exit(box.last(t.id), lines, { code: ok ? 0 : 1, ret }); await tick(); return task(t.id);
   };
+  /** 다시 띄울 때가 됐다. */
+  const due = (t) => row(`UPDATE org_task SET result = jsonb_set(result, '{relaunch,next}', to_jsonb($2::text)) WHERE id=$1`, [t.id, new Date(Date.now() - 1000).toISOString()]);
+  /** 자리가 없어 줄에 세워 둔다. */
+  const queued = async (o) => { box.mode = "busy"; const x = await enq(o); box.mode = "ok"; await due(x.t); return x; };
   const claudeSays = (result, is_error = true) => [{ type: "result", is_error, result }], codexFails = (message) => [{ type: "error", message }, { type: "turn.failed", error: { message } }];
   //  사흘 뒤 9시 — 두 회사가 적는 꼴로. Codex 는 시간대를 적지 않는다.
   const day = new Date(Date.now() + 3 * 24 * H); day.setUTCHours(9, 0, 0, 0); const en = (o) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...o }).format(day);
@@ -144,13 +131,13 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("C6' 갱신 토큰이 없는 파일이 돌아와도 저장해 둔 로그인을 덮지 않는다 · 하네스가 말한 401 이 오류에 남는다", (await codexOf(EXTRA.id)) === kept && /401 Unauthorized/.test(xx.error), xx.error); }
 
   // ── 접수한 뒤 바뀐 것 ──
-  { busy = true; const q1 = await enq({ harness: "codex" }); busy = false; const real = logins.lease; logins.lease = async () => ({ state: "pending" }); await tick(); const w1 = await task(q1.t.id); logins.lease = real; await tick(); const w2 = await task(q1.t.id);
+  { const q1 = await queued({ harness: "codex" }), real = logins.lease; logins.lease = async () => ({ state: "pending" }); await tick(); const w1 = await task(q1.t.id); logins.lease = real; await tick(); const w2 = await task(q1.t.id);
     chk("B2 ★ 토큰을 새로 받는 중이면 큐에 두고 다음 틱에 띄운다", q1.t.status === "queued" && w1.status === "queued" && w1.result?.last_assign?.code === "capacity" && w2.status === "running", { w1, w2 }); await end(q1.t, DONE, { ok: true }); }
-  { busy = true; const q2 = await enq({ harness: "codex" }); busy = false; await inT(() => deleteMemberSecret(memberOwner(EXTRA.id), "codex_auth_json", "")); await tick(); const w = await task(q2.t.id);
+  { const q2 = await queued({ harness: "codex" }); await inT(() => deleteMemberSecret(memberOwner(EXTRA.id), "codex_auth_json", "")); await tick(); const w = await task(q2.t.id);
     chk("B3 ★ 그 사이 로그인이 사라졌으면 지금 실패로 닫는다 — 의뢰자에게 연결하라고 하지 않는다", w.status === "failed" && w.result?.reason === "account_lost" && (await notices("won")) === 0, w); }
   await codexIn(EXTRA.id, chatgpt("acct-extra"));
   /** 큐에 세워 두고 하나를 바꾼 뒤 다시 배정한다. */
-  const meanwhile = async (o, change, undo) => { busy = true; const q0 = await enq({ harness: "codex", ...o }); busy = false; await inT(change); await tick(); const w = await task(q0.t.id), sent = runs.has(Number(q0.t.id)); await inT(undo); if (sent) await end(q0.t, DONE, { ok: true }); return { was: q0.t.status, acct: q0.t.ai_account, w, sent }; };
+  const meanwhile = async (o, change, undo) => { const q0 = await queued({ harness: "codex", ...o }); await inT(change); await tick(); const w = await task(q0.t.id), sent = !!box.last(q0.t.id); await inT(undo); if (sent) await end(q0.t, DONE, { ok: true }); return { was: q0.t.status, acct: q0.t.ai_account, w, sent }; };
   const lost = (x) => x.was === "queued" && x.w.status === "failed" && x.w.result?.reason === "account_lost" && !x.sent;
   { const r = await meanwhile({}, () => store.putAccount(itemsPool, EXTRA, { workspaceSort: null }), () => store.putAccount(itemsPool, EXTRA, { workspaceSort: 7 }));
     chk("B3' ★ 큐에 있는 동안 승격을 거뒀으면 그 계정으로 돌지 않는다", lost(r) && r.acct === `login:openai:${EXTRA.id}`, r); }
@@ -164,7 +151,7 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("B3d ★ 큐에 있는 동안 이 에이전트에서 할당을 거뒀으면, 다른 에이전트에는 할당돼 있어도 그 계정으로 돌지 않는다", lost(r) && r.acct === "login:openai:kim", r); }
   { const state = (v) => () => itemsPool.query(`UPDATE org_member SET state=$1 WHERE id='kim'`, [v]), r = await meanwhile({}, state("inactive"), state("active"));
     chk("B3e ★ 큐에 있는 동안 계정의 주인이 나갔으면 그 계정으로 돌지 않는다", lost(r) && r.acct === "login:openai:kim", r); }
-  { busy = true; const q3 = await enq({ harness: "codex" }); busy = false; process.env.LIVELY_TASK_SANDBOX = "off"; await tick(); const w = await task(q3.t.id); delete process.env.LIVELY_TASK_SANDBOX; await tick(); const w2 = await task(q3.t.id);
+  { const q3 = await queued({ harness: "codex" }); process.env.LIVELY_TASK_SANDBOX = "off"; await tick(); const w = await task(q3.t.id); delete process.env.LIVELY_TASK_SANDBOX; await tick(); const w2 = await task(q3.t.id);
     chk("B7 ★ 고른 계정으로 도는 판은 중앙 샌드박스에서만 돈다 — 잠깐 사라지면 기다린다", w.status === "queued" && w.result?.last_assign?.code === "capacity" && w2.status === "running", { w, w2 }); await end(q3.t, DONE, { ok: true }); }
 
   // ── 돌리기로 정해 둔 사람이 활동하지 않는다 — 워크스페이스 계정과 할당된 계정은 멀쩡하다 ──
@@ -193,7 +180,7 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
       const a = acct("kim", provider), was = await blockOf(a), give = (ref) => inT(() => store.assignAccount(itemsPool, a, { agentKey: "keeper", owner: "kim", ref })), sentOld = (r) => J(r?.creds ?? {}).includes(provider === "openai" ? "acct-kim\\\"" : tok(2)); await block(a, null); await give(NOW); moved("kim");
       const on1 = await enq({ harness, lane: `m-${harness}` }); if (on1.run) await end(on1.t, DONE, { ok: true }); await sw(false); const off1 = await enq({ harness, lane: `m-${harness}` }); if (off1.run) await end(off1.t, DONE, { ok: true }); await sw(true);
       const mid = await meanwhile({ harness }, () => sw(false), () => sw(true)); Object.assign(logins, real); await give(null); await block(a, was);
-      got[harness] = [on1.t?.ai_account === `login:${provider}:kim` && !sentOld(on1.run), !!off1.t && off1.t.ai_account !== `login:${provider}:kim` && !sentOld(off1.run), lost(mid) && !sentOld(runs.get(Number(mid.w.id)))];
+      got[harness] = [on1.t?.ai_account === `login:${provider}:kim` && !sentOld(on1.run), !!off1.t && off1.t.ai_account !== `login:${provider}:kim` && !sentOld(off1.run), lost(mid) && !sentOld(box.last(mid.w.id))];
     }
     chk("B8' ★ 중앙 로그인을 끈 곳에서는, 할당한 뒤의 계정 대신 예전에 따로 연결해 둔 다른 계정이 나가지 않는다 — 고를 때도, 큐에 있는 동안 꺼도", J(got) === J({ codex: [true, true, true], claude: [true, true, true] }), got);
     const own = acct("won", "openai"), was = await blockOf(own); await block(own, null); moved("won"); await sw(false); const o = await enq({ harness: "codex", agentKey: null, lane: "own" }), skip = await blockOf(EXTRA); await end(o.t, DONE, { ok: true });
@@ -205,7 +192,7 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, ".credentials.json"), J({ claudeAiOauth: { accessToken: "at-sora", refreshToken: "rt-sora", expiresAt: Date.now() + 8 * H } }));
     await inT(() => itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage) VALUES ('filer', '정리', 'boss', 'boss', 'working')`)); await inT(() => store.assignAccount(itemsPool, acct("sora"), { agentKey: "filer", owner: "sora", ref: null }));
     const GONE = claudeSays("Failed to authenticate. API Error: 401 OAuth access token has been revoked."), turn = (lane = "f") => enq({ agentKey: "filer", harness: "claude", lane }), who = (x) => x.t?.ai_account?.split(":")[2] ?? null, later = () => inT(() => itemsPool.query(`UPDATE org_model_account_state SET login_failed_at = login_failed_at - interval '30 minutes' WHERE account_key='login:anthropic:sora'`));
-    const f1 = await turn("f1"), f2 = await turn("f2"); busy = true; const f0 = await turn("f0"); await end(f1.t, GONE); await end(f2.t, GONE); busy = false; await tick(); const mid = await task(f0.t.id); await end(f0.t, GONE); await later(); const f3 = await turn(); await end(f3.t, GONE); await later(); const f4 = await turn();
+    const f1 = await turn("f1"), f2 = await turn("f2"), f0 = await queued({ agentKey: "filer", harness: "claude", lane: "f0" }); box.mode = "busy"; await end(f1.t, GONE); await end(f2.t, GONE); box.mode = "ok"; await due(f0.t); await tick(); const mid = await task(f0.t.id); await end(f0.t, GONE); await later(); const f3 = await turn(); await end(f3.t, GONE); await later(); const f4 = await turn();
     chk("C7 ★ 중앙 로그인이 거절되면 쉬었다가 한 번 더 해 본다 — 함께 돌던 둘과, 큐에 있다가 곧이어 뜬 하나가 같이 거절된 것은 한 번이다", J([who(f1), who(f2), who(f0), who(f3)]) === J(["sora", "sora", "sora", "sora"]) && f0.t.status === "queued" && mid.status === "running" && f1.run?.creds.anthropic === "at-sora", [who(f1), who(f2), who(f0), mid.status, who(f3)]);
     chk("C7' ★ 다시 해도 거절되면 다음 계정으로 넘어간다 — 30분마다 죽은 로그인만 되풀이하지 않는다", who(f4) === "sang", { f4: who(f4), b: await blockOf(acct("sora")) }); if (f4.run) await end(f4.t, claudeSays("끝", false), { ok: true });
     for (const a of others) await block(a, { limitedUntil: Date.now() + H, refusedAt: null }); const n = [await notices("boss"), await notices("sora")], f5 = await turn(), told = [await notices("boss") - n[0], await notices("sora") - n[1]];
@@ -236,12 +223,12 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("A3' ★ 두 시간 내내 확인하지 못했으면 그때는 알린다 — 정기 작업은 정상으로 끝나 아무도 모른다. 한 번이라도 됐으면 다시 센다", quiet === 0 && told === 1 && ok.do === "run" && /두 시간 넘게/.test(await notice("sang")) && (await notices("sang")) - m === 1, { quiet, told, ok });
     for (const [i, a] of all.entries()) await block(a, was[i]); }
 
-  // ── 위탁과 달리 같은 자리에서 이어 가지 않는다(ai-accounts/delegate.canMove) — 정해 둔 사람이 더한 계정이라 이 자리로 보낼 수 있는 때에도 ──
+  // ── 같은 위탁 안에서도 같은 차례로 잇는다 — 정해 둔 사람이 더해 승격한 계정까지 ──
   { const all = [acct("kim"), acct("sang")], was = [], MORE = acct("own-claude-000000000000000b"); for (const a of all) { was.push(await blockOf(a)); await block(a, null); } await block(acct("kim"), { limitedUntil: Date.now() + H, refusedAt: null });
     await claudeIn(MORE.id, 7); await inT(() => store.putAccount(itemsPool, MORE, { owner: "won", workspaceSort: 8 }));
-    const r = await enq({ harness: "claude", lane: "mv" }), x = await end(r.t, CLAUDE_LIMIT), n = x.status === "failed" ? await enq({ harness: "claude", lane: "mv" }) : {};
-    chk("C8 ★ 샌드박스의 판은 계정 탓에 끝나도 다시 줄을 서지 않는다 — 그 판은 닫고, 다음 차례가 다음 계정을 고른다", r.t?.ai_account === "login:anthropic:sang" && x.status === "failed" && x.result?.account_moves === undefined && n.t?.ai_account === `login:anthropic:${MORE.id}` && n.run?.creds.anthropic === tok(7), { r: r.t, x, n: n.t });
-    if (n.run) await end(n.t, claudeSays("끝", false), { ok: true }); await inT(async () => { await store.dropAccount(itemsPool, MORE); await deleteMemberSecret(memberOwner(MORE.id), "claude_setup_token", ""); }); for (const [i, a] of all.entries()) await block(a, was[i]); }
+    const r = await enq({ harness: "claude", lane: "mv" }), x = await end(r.t, CLAUDE_LIMIT, { move: true });
+    chk("C8 ★ 계정 탓에 끝난 판은 같은 위탁 안에서 다음 계정으로 잇는다 — 다음 차례가 골랐을 계정이다", r.t?.ai_account === "login:anthropic:sang" && x.status === "running" && x.ai_account === `login:anthropic:${MORE.id}` && x.result.account_moves.length === 1 && box.last(x.id).creds.anthropic === tok(7) && (await blockOf(acct("sang"))).limitedUntil === +day, { r: r.t, x });
+    await end(x, claudeSays("끝", false), { ok: true }); await inT(async () => { await store.dropAccount(itemsPool, MORE); await deleteMemberSecret(memberOwner(MORE.id), "claude_setup_token", ""); }); for (const [i, a] of all.entries()) await block(a, was[i]); }
 
   // ── 언제 로그인했는지 적혀 있지 않은 중앙 ChatGPT 로그인 — 기록을 남기기 전(#6745)이나 터미널에서 로그인했다. 구성원의 홈은 중계 너머에 있다(가짜 중계) ──
   { const { osUsername, memberSlug } = await at("terminal/terminal-isolation.js"), seat = osUsername(memberSlug("hana")), CODEX = ".codex/auth.json";
@@ -273,4 +260,4 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("A8 ★ 계정을 고르다 실패하면 의뢰자의 자격으로 접수한다 — 정리 업무가 서지 않는다", !!r.t && r.t.ai_account === null && r.t.requester === "won" && r.run?.creds.anthropic === tok(1), r); if (r.run) await end(r.t, claudeSays("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")); }
   chk("C5 ★ 계정 칸이 빈 위탁의 인증 거절은 종전 그대로다 — 업무를 멈추고 의뢰자에게 알리고, 계정의 막힘은 적지 않는다", !(await on()) && (await notices("won")) >= 1 && (await inT(() => lastAuthFailureFor("won"))) !== null && (await blockOf(acct("won"))).refusedAt === null, { on: await on(), n: await notices("won") });
 });
-await new Promise((ok) => op.close(ok)); relay.end(); fs.rmSync(TMP, { recursive: true, force: true });
+await box.close(); relay.end(); fs.rmSync(TMP, { recursive: true, force: true });

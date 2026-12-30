@@ -37,7 +37,7 @@ export async function initV6Schema(): Promise<string> {
   await initV6TaskDetail(schemaClient("v6/task-detail",itemsPool));   // §11·⑫·⑧: 태그·시간·체크리스트·의존성·커스텀필드·첨부·댓글
   await initV6GraphSource(schemaClient("v6/graph-source",itemsPool));  // ⑭(#290): 단일-home 유니크·knowledge_link·project_edge·source·knowledge_source
   await initV6UiVis(schemaClient("v6/ui-vis",itemsPool));        // ⑮(#592) UI·⑬ 임베딩·멤버 개인화·가시성(#1291)
-  await initV6ProjectChat(schemaClient("v6/project-chat",itemsPool));  // ⑯(#1757) project_chat — 새 셸 프로젝트 화면의 리브 대화(프로젝트×사람)
+  await initV6ProjectChat(schemaClient("v6/project-chat",itemsPool));  // 기존 프로젝트 대화 기록은 구판 복구와 이력을 위해 보존한다.
   await initV6CollectUnit(schemaClient("v6/collect-unit",itemsPool));  // ⑰(#4742) 수집 단위 표 — 단위·볼 수 있는 구성원(담당 후보)·단위 자료·담당 건강
   await initV6FileMove(schemaClient("v6/file-move",itemsPool));     // ⑱(#4688) 옛 경로 → 새 경로 기록 — 웹·API 이름 바꾸기·옮기기 뒤 옛 링크를 새 자리로
   await initV6CollectTrigger(schemaClient("v6/collect-trigger",itemsPool)); // ⑲(#4744) 지속 수집 트리거 — 수집 단위의 다음 확인 시각·주기 자동 여부·판정 재료

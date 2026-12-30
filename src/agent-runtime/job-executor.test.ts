@@ -59,10 +59,25 @@ function world() {
     nodeCheck:async(node,options)=>{ assert.equal(options.sponsor,"sponsor"); f.checked.push(node); return f.blocked.get(node)??null; },
     leaseState:async(id,provider)=>{ f.leases.push(id+":"+provider); return f.lease; },
   });
-  return { f,executor };
+  return { f,executor,deps };
 }
 const refused = (code:string,retry=false,attempts:number|null=null) => (e:unknown) =>
   e instanceof SegmentStartError && e.code===code && e.retry===retry && e.attempts===attempts;
+
+test("설치형에서 도커에 닿지 않으면 연결한 컴퓨터가 명시된 실행만 보낸다",async()=>{
+  const { f,executor,deps }=world();
+  Object.assign(deps,{autoDocker:true});
+  f.available=false;
+  await assert.rejects(executor.start(input()),refused("executor_off"));
+  await assert.rejects(executor.start(input({builtin:false,node:"mini"})),refused("executor_off"));
+  await assert.rejects(executor.start(input({builtin:true,node:null})),refused("executor_off"));
+  await executor.start(input({builtin:true,node:"mini"}));
+  assert.deepEqual(f.inserted.map(j=>j.nodeId),["mini-guest"]);
+  assert.deepEqual(f.checked,["mini-guest"]);
+  f.available=true;
+  await executor.start(input());
+  assert.deepEqual(f.inserted.map(j=>j.nodeId),["mini-guest",null]);
+});
 
 test("같은 구간은 기존 작업을 쓰고 경합으로 접수가 겹치면 승자의 번호를 확인한다",async()=>{
   const { f,executor }=world();

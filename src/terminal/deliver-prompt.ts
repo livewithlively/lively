@@ -96,7 +96,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
-    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼어요.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
+    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "이 세션을 실행하는 컴퓨터가 꺼져 있거나 연결이 끊겼습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
   } else if (!(await canAttach(sessionId, memberId))) {
     throw new HttpError(404, SESSION_NOT_FOUND);
   }
@@ -189,7 +189,7 @@ export async function stoppedAfterNodeFailure(sessionId: string, memberId: strin
 /** 화면이 읽는 409 — `stopped`·`canRevive` 를 본문에 싣는다(문구를 파싱하지 않게 — HttpError body 머리말). */
 export function promptStopError(g: Exclude<PromptStop, { verdict: "deliver" }>): HttpError {
   if (g.verdict === "unreachable") {
-    return new HttpError(409, "이 세션이 있는 컴퓨터가 세션 상태를 알려 주지 않아 말을 넣지 못했어요 — 잠시 후 다시 보내 주세요.", { body: { stopped: false } });
+    return new HttpError(409, "이 세션을 실행하는 컴퓨터에서 세션 상태를 받지 못해 메시지를 전달하지 못했습니다. 잠시 뒤 다시 보내 주세요.", { body: { stopped: false } });
   }
   const msg = g.moved ? "이 세션은 이미 다른 세션으로 이어졌어요 — 이어진 세션에서 보내 주세요."
     : g.canRevive ? "멈춘 세션이에요 — 다시 띄운 뒤 이 말을 넣어야 합니다."

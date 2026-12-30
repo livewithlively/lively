@@ -319,7 +319,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   });
   await step("앱은 옛 이름으로도 제 도구를 만들지 못한다 — 부르면 새 이름의 도구로 바뀌는 이름이다", async () => {
     const { assertToolName } = await import(`${D}/org/asset-id.js`);
-    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /빌트인 도구와 충돌/, n);
+    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /기본 도구가 쓰는 이름/, n);
   });
 
   // ── 물러남 ──

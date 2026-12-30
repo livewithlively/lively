@@ -14,7 +14,7 @@
 //  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
 import { canChooseAgent, pickTaskRun, selectedWork } from '@lively/shell';
 import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
-import { el, icon, replaceKids, toast, touchText } from '@lively/ui';
+import { el, icon, replaceKids, sayInto, sayPlain, toast, touchText } from '@lively/ui';
 import { barMore, clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
@@ -73,7 +73,7 @@ const withChip = (ws: readonly Owner[] | undefined): HTMLElement | null => (ws?.
   : null);
 const dot = (tone: string): HTMLElement => el('i', { class: `aj-pl-dot${tone ? ` aj-t-${tone}` : ''}`, 'aria-hidden': 'true' });
 const pill = (text: string, tone = ''): HTMLElement => el('span', { class: `aj-pl-pill${tone ? ` aj-t-${tone}` : ''}` }, text);
-const empty = (text: string): HTMLElement => el('p', { class: 'aj-empty' }, text);
+const empty = (text: string): HTMLElement => el('p', { class: 'aj-empty', say: text });
 const chipBtn = (label: string, onclick: (e: MouseEvent) => void, cls = '', ic?: string): HTMLButtonElement =>
   el('button', { type: 'button', class: `aj-chip${cls ? ` ${cls}` : ''}`, onclick }, ic ? icon(ic) : null, label) as HTMLButtonElement;
 /** 쓰기 하나 — 보내는 동안 그 단추를 잠그고, 되면 계획을 다시 그린다. 서버가 돌려준 까닭은 그대로 보인다. */
@@ -153,7 +153,7 @@ function itemCard(x: PlanItem, draggable: boolean): HTMLElement {
  *  extra 는 함께 적을 칸이다(백로그 탭은 맡은 쪽을 비워 적는다), cls 는 줄에 더할 클래스.
  *  more 를 주면 «더하기» 곁에 [자세히 적기] 가 선다(#6639) — 적다 만 글을 들고 새 항목 모달로 간다(맡은 사람 · 우선순위 · 자세한 내용까지 적을 때). */
 function quickAdd(cycleId: number | null, placeholder: string, extra: Record<string, unknown> = {}, cls = '', more?: (statement: string) => void): HTMLElement {
-  const input = el('textarea', { class: 'aj-pl-add', placeholder, 'aria-label': placeholder, rows: '1', enterkeyhint: 'done' }) as HTMLTextAreaElement;
+  const input = el('textarea', { class: 'aj-pl-add', placeholder: sayPlain(placeholder), 'aria-label': sayPlain(placeholder), rows: '1', enterkeyhint: 'done' }) as HTMLTextAreaElement;
   //  적어 둔 글이 있으면 «더하기» 단추가 보인다 — Enter 를 안 치면 저장되지 않는다는 것이 화면에 드러나게(12/11 회의 «내가 엔터를 안 쳐서 그런가?»).
   //  손가락 화면처럼 Enter 가 어색한 곳에서도 이 단추로 더한다.
   const go2 = el('button', { type: 'button', class: 'aj-pl-addgo', title: '더하기 (Enter)' }, '더하기') as HTMLButtonElement;
@@ -691,7 +691,7 @@ function mountEd(e: Ed): void {
   // ── 띠 — 못 저장한 까닭 · 다른 사람의 고침(묻는 것은 띠가 아니라 확인 창이다) ──
   const bands = el('div', { class: 'aj-md-bands' }) as HTMLElement;
   const band = (tone: string, text: string, ...acts: unknown[]): HTMLElement =>
-    el('div', { class: `aj-md-band${tone ? ` aj-t-${tone}` : ''}`, role: tone === 'bad' ? 'alert' : 'status' }, el('span', { class: 'aj-md-bt' }, text), el('span', { class: 'aj-md-ba' }, ...acts));
+    el('div', { class: `aj-md-band${tone ? ` aj-t-${tone}` : ''}`, role: tone === 'bad' ? 'alert' : 'status' }, el('span', { class: 'aj-md-bt', say: text }), el('span', { class: 'aj-md-ba' }, ...acts));
   let bandSig = '';
 
   // ── 아래 줄 — 왼쪽 [삭제] [⋯](넘길 주기가 있을 때만), 오른쪽 «고친 곳 N» [취소] [저장] · 새 항목은 [취소] [저장 후 추가] [저장] ──
@@ -890,12 +890,12 @@ async function copyModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): Prom
       (v) => go(href({ from: v })), '복사해 올 주기')),
       el('p', { class: 'aj-pl-hint' }, `고른 항목을 ${cycle.title} 주기에 같은 내용(맡은 쪽, 함께 하는 쪽, 우선순위, 목적, 자세한 내용)으로 적어요. 원래 항목은 그대로 두고, 앞 주기를 닫을 때 복사해 온 일은 다시 넘기지 않아요.`)),
     el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-sub-l' }, '항목', el('span', { class: 'aj-sec-s' }, `${rows.length}개`)), list),
-    noteBox ? el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-copynote' }, noteBox, el('span', {}, '[이 주기에 집중할 것]도 복사'), el('small', {}, from.note_md ?? ''))) : null,
+    noteBox ? el('div', { class: 'aj-md-s' }, el('label', { class: 'aj-pl-copynote' }, noteBox, el('span', { say: '[이 주기에 집중할 것]도 복사' }), el('small', {}, from.note_md ?? ''))) : null,
   ], { small: true, sub: el('span', { class: 'aj-md-sub' }, '계획'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), go2) });
 }
 /** 이 주기의 지표 판 — 스크럼의 «지난주와 견주면» 과 같은 꼴. */
 function kpi(v: string, label: string, sub?: string | null, tone = ''): HTMLElement {
-  return el('div', { class: `aj-kpi${tone ? ` aj-t-${tone}` : ''}` }, el('span', { class: 'aj-kl' }, label), el('b', {}, v), sub ? el('span', { class: 'aj-kp0' }, sub) : null);
+  return el('div', { class: `aj-kpi${tone ? ` aj-t-${tone}` : ''}` }, el('span', { class: 'aj-kl' }, label), el('b', {}, v), sub ? el('span', { class: 'aj-kp0', say: sub }) : null);
 }
 /** 주기 닫기를 되돌린다 — 주기를 다시 열고, 다음 주기로 넘긴 항목 가운데 그쪽에서 아직 끝내거나 버리지 않은 것을 되가져온다(무엇을: reopenPlan).
  *  넘겨받은 쪽의 사본은 지우는 길이 없어 «버림» 으로 닫고 주기에서 뺀다(어느 목록에도 안 보이고, 기록은 남는다). prev 는 닫기 직전의 상태(바로 되돌릴 때). */
@@ -922,11 +922,11 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
   let carry = live.length > 0;
   const target = next ? `«${next.title}»` : '같은 길이의 새 주기';
   const opt = (on: boolean, label: string): HTMLButtonElement => el('button', { type: 'button', role: 'radio', 'aria-checked': String(on === carry),
-    onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); hint.textContent = hintText(); } }, label) as HTMLButtonElement;
+    onclick: () => { carry = on; for (const [v, bt] of opts) bt.setAttribute('aria-checked', String(v === carry)); sayInto(hint, hintText()); } }, label) as HTMLButtonElement;
   // 고른 쪽에 따라 무슨 일이 생기는지 — 넘기면 다음 주기에 사본이 생기고, 두면 이 주기에 그대로 남는다
   const hintText = (): string => carry
     ? `넘기면 여기 항목은 '넘김'으로 닫히고, ${target}에 같은 일이 '계획'으로 새로 생겨요. 닫은 뒤에도 [주기 다시 열기]로 되돌릴 수 있어요.`
-    : '두면 못 끝낸 일은 이 주기에 그대로 남고 다음 주기로는 가지 않아요. 나중에 [주기 다시 열기] 로 이어 갈 수 있어요.';
+    : '두면 못 끝낸 일은 이 주기에 그대로 남고 다음 주기로는 가지 않아요. 나중에 [주기 다시 열기]로 이어 갈 수 있어요.';
   const hint = el('small', {}, '');
   const opts: Array<[boolean, HTMLButtonElement]> = [[true, opt(true, `${target} 로 넘기기`)], [false, opt(false, '이 주기에 두기')]];
   const pick = live.length ? el('div', { class: 'aj-seg', role: 'radiogroup', 'aria-label': '못 끝낸 일' }, opts.map((o) => o[1])) : null;
@@ -952,7 +952,7 @@ function closeModal(cycle: Cycle, cycles: Cycle[], items: PlanItem[]): HTMLEleme
       ? `이 주기에 아직 못 끝낸 일이 ${live.length}개 있어요(진행 ${live.filter((x) => x.status === 'active').length} · 계획 ${live.filter((x) => x.status === 'planned').length}).`
       : '이 주기에 못 끝낸 일이 없어요.'),
     // label 로 감싸면 글을 눌러도 첫 단추(넘기기)가 눌린다 — div 로 둔다
-    pick ? el('div', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '못 끝낸 일은'), pick, (hint.textContent = hintText(), hint)) : null)];
+    pick ? el('div', { class: 'aj-pl-field' }, el('span', { class: 'aj-pl-fl' }, '못 끝낸 일은'), pick, (sayInto(hint, hintText()), hint)) : null)];
   if (live.length) body.push(el('div', { class: 'aj-md-s' }, el('div', { class: 'aj-pl-rows' }, live.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}` },
     dot(statusTone(x.status)), face(x.owner), el('span', { class: 'aj-pl-rt' }, x.statement), el('span', { class: 'aj-pl-rr' }, ITEM_STATUS_LABEL[x.status] ?? x.status))))));
   return modal(`${cycle.title} 닫기`, close, body, { small: true, sub: el('span', { class: 'aj-md-sub' }, '주기 닫기'), foot: el('div', { class: 'aj-md-acts' }, chipBtn('취소', close), go2) });
@@ -1014,7 +1014,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
   } catch (e) {
     if (mine !== planSeq) return;
     if (quiet) { quietFailed(); return; }
-    replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `계획을 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
+    replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', { say: `계획을 불러오지 못했어요. ${errText(e)}` }), chipBtn('다시 불러오기', () => redraw())));
     return;
   }
   quietOk();
@@ -1147,7 +1147,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   } catch (e) {
     if (mine !== blSeq) return;
     if (quiet) { quietFailed(); return; }
-    replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `백로그를 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
+    replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', { say: `백로그를 불러오지 못했어요. ${errText(e)}` }), chipBtn('다시 불러오기', () => redraw())));
     return;
   }
   quietOk();

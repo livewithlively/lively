@@ -15,6 +15,7 @@ import { importTerminalModule } from "./standalone-terminal-env.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const W = await import(pathToFileURL(path.join(ROOT, "public/app/lib/term-prefs.js")).href);
 const TERM = await importTerminalModule();
+const mobileTerm = await importTerminalModule({ search: "?mobile=1" });
 
 const FACE_KEYS = ["background", "foreground", "cursor", "selectionBackground", "blue"];
 const pick = (o) => Object.fromEntries(FACE_KEYS.map((k) => [k, String(o[k]).toLowerCase()]));
@@ -53,11 +54,18 @@ test("이름 있는 테마 — 같은 키·순서·이름, 같은 색, 같은 �
 });
 
 /** 터미널의 prefs() 를 그 저장값으로 부른다(localStorage 를 그 값 하나로 바꿔 끼운다). */
-function termPrefsOf(stored) {
+function termPrefsOf(stored, terminal = TERM) {
   const saved = globalThis.localStorage;
   globalThis.localStorage = { getItem: () => stored, setItem() { /* 이관 저장은 버린다 */ }, removeItem() { /* noop */ } };
-  try { return TERM.prefs(); } finally { globalThis.localStorage = saved; }
+  try { return terminal.prefs(); } finally { globalThis.localStorage = saved; }
 }
+test("세션 크기는 화면에 관계없이 기본 14, 지정한 12와 19는 유지한다", () => {
+  for (const [raw, size] of [[null, 14], ['{"theme":"nord"}', 14], ['{"fontSize":12}', 12], ['{"fontSize":19}', 19]]) {
+    assert.equal(W.parseTermPrefs(raw).fontSize, size);
+    assert.equal(termPrefsOf(raw, mobileTerm).fontSize, size);
+    assert.equal(termPrefsOf(raw).fontSize, size);
+  }
+});
 const SHAPE = (p) => ({ fontFamily: p.fontFamily, fontSize: p.fontSize, theme: p.theme, cursorStyle: p.cursorStyle, scrollSpeed: Number(p.scrollSpeed), padGain: Number(p.padGain) });
 
 test("저장값 해석 — 기본값·옛 dark/light 이관·이관 표시 존중·한글 폴백·사람이 고른 값", () => {
@@ -71,11 +79,11 @@ test("저장값 해석 — 기본값·옛 dark/light 이관·이관 표시 존�
     '{"fontFamily":"\'Fira Code\'"}',
     '{"theme":"nord","fontSize":16,"cursorStyle":"block","scrollSpeed":5,"padGain":1.5}',
   ];
-  for (const raw of cases) assert.deepEqual(SHAPE(W.parseTermPrefs(raw, false)), SHAPE(termPrefsOf(raw)), String(raw));
+  for (const raw of cases) assert.deepEqual(SHAPE(W.parseTermPrefs(raw)), SHAPE(termPrefsOf(raw)), String(raw));
 });
 
 test("모르는 테마 이름 — 둘 다 앱 따름 얼굴로 보인다", () => {
-  const w = W.termFace(W.parseTermPrefs('{"theme":"zzz","themeAutoMigrated":true}', false).theme, false);
+  const w = W.termFace(W.parseTermPrefs('{"theme":"zzz","themeAutoMigrated":true}').theme, false);
   const t = TERM.resolveTheme(termPrefsOf('{"theme":"zzz","themeAutoMigrated":true}').theme);
   assert.equal(String(w.background).toLowerCase(), String(t.background).toLowerCase());
 });
@@ -121,7 +129,7 @@ test("코덱스 세션을 One Half로 열고 세션 정보가 늦게 도착해�
 });
 
 test("저장 — 대화창이 쓴 값을 터미널이 같은 뜻으로 읽고, 모르는 칸은 지우지 않는다", () => {
-  const p = W.parseTermPrefs('{"theme":"dracula","mobileDock":false,"lineSelect":"x"}', false);
+  const p = W.parseTermPrefs('{"theme":"dracula","mobileDock":false,"lineSelect":"x"}');
   p.fontSize = 17; p.cursorStyle = "underline"; p.theme = "light";
   const s = W.serializeTermPrefs(p);
   const back = JSON.parse(s);

@@ -159,7 +159,7 @@ export function knDocPart(ctx: PartCtx): Part {
     const cur = trail[trail.length - 1];
     if (!cur) {
       replaceKids(reader, el('div', { class: 'pn-empty' }, pnIcon('doc', 'pn-i big'), el('b', { text: '이 탭의 문서를 찾을 수 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '[지식] 탭의 목록에서 문서를 눌러 다시 여세요.' })));
+        el('p', { class: 'pn-fine', say: '[지식] 탭의 목록에서 문서를 눌러 다시 여세요.' })));
       return;
     }
     const k = cur.row;

@@ -847,7 +847,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     none.hidden = !(showNone || waiting);
     const other = showNone ? otherCount() : 0;
     none.replaceChildren(...(waiting ? [el('p', { text: `${tab === 'all' ? '' : tabLabel() + '에서 '}찾는 중입니다…` })]
-      : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { text: emptyWhy() }),
+      : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { say: emptyWhy() }),
         ...(other ? [el('button', { class: 'v2-omni-none-go', type: 'button', onclick: () => setTab('all') }, el('span', { text: `전체에서 ${fmtN(other)}개 보기` }))] : [])]
         : []));
     if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`"${convLoosened.join(', ')}" 그대로인 글이 없어 비슷한 글로 찾았습니다.`);
@@ -1040,8 +1040,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       }
       if (hooks!.openMe) {
         for (const m of ME_TABS.filter((x) => matchAllAcross([x.title, x.aka], terms)).slice(0, 3)) {
-          out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '[나] 창에서 엽니다', label: '설정',
-            pv: { t: 'text', lines: [`[나] 창의 [${m.title}] 칸을 엽니다.`], act: '열기' },
+          out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '나 창에서 엽니다', label: '설정',
+            pv: { t: 'text', lines: [`나 창의 ‘${m.title}’ 칸을 엽니다.`], act: '열기' },
             run: () => { omniClose({ restoreFocus: false }); hooks!.openMe!(m.tab); } });
         }
       }

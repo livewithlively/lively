@@ -22,7 +22,7 @@
 //  웹·MCP 표면이고, 진짜 경계는 §4.7 OS 강제(setfacl)가 따로 닫는다. 그렇다고 이 층이 무의미하진 않다:
 //  대시보드 위젯의 '클릭 두 번' 노출과 MCP 를 통한 AI 의 무심한 열람·반출이 실제 사고 경로였다.
 //  #4687 — 셸이 **뜨는 순간**에 작업 폴더를 판정한다: 세션을 새로 열거나 다시 열 때(복원·복제·이어받기 — 모두
-//  createSession)와 중앙에서 위탁 워커를 띄울 때(spawnTaskSession), 작업 폴더가 안 보이거나 그 아래에 못 보는 곳이
+//  createSession)와 중앙에서 위탁의 작업 폴더를 정할 때(tasks.prepareTaskPlace), 작업 폴더가 안 보이거나 그 아래에 못 보는 곳이
 //  있으면 띄우지 않는다(sessionCwdRefusal · 게이트웨이 능력 assertSessionCwdVisible). 띄우는 순간의 판정이라 그 뒤의
 //  변화(공개범위 변경 등)는 이 판정이 다루지 않는다. 노드(사람 컴퓨터) 세션은 그 컴퓨터의 경로라 대상이 아니다.
 import { dataStores } from "../db/data-stores.js";
@@ -282,7 +282,7 @@ const SESSION_UNGATED_ROOT_KEYS: ReadonlySet<string> = new Set(["personal"]);
  */
 export function sessionCwdRefusal(gate: SharedFolderGate, rootKey: string, subpath: string): HttpError | null {
   if (SESSION_UNGATED_ROOT_KEYS.has(rootKey)) return null;
-  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 자리에서는 세션을 열 수 없습니다.");
+  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 폴더에서는 세션을 열 수 없습니다. 다른 폴더를 선택해 주세요.");
   if (!gate.ok(subpath)) return new HttpError(404, "경로를 찾을 수 없습니다");
   if (!gate.subtreeOk(subpath)) return new HttpError(403, "이 폴더에서는 세션을 열 수 없습니다. 더 안쪽 폴더에서 새 세션을 여세요.");
   return null;
@@ -290,7 +290,7 @@ export function sessionCwdRefusal(gate: SharedFolderGate, rootKey: string, subpa
 
 /**
  * 게이트웨이 능력 `assertSessionCwdVisible`(LivelyUser 를 받는다)의 본체 — 열람 신원(viewer)으로 판정한다.
- *  세션 만들기(createSession)와 중앙 위탁 워커(spawnTaskSession)가 작업 폴더를 정한 뒤 · 폴더를 만들기 전에 부른다.
+ *  세션 만들기(createSession)와 중앙 위탁(tasks.prepareTaskPlace)이 작업 폴더를 정한 뒤 · 폴더를 만들기 전에 부른다.
  *  관리자도 우회하지 않는다(v2) — 긴급열람(effectiveViewer)만 sharedFolderGate 안에서 통과한다.
  *  판정 불가(DB 장애)면 sharedFolderGate 가 던진다 → 셸을 안 띄운다(fail-closed, 위 게이트와 같은 자세).
  *  거절은 남긴다(라우트의 wrap 은 4xx 를 안 남긴다) — «왜 세션이 안 열리나» 를 따라갈 수 있게. 숨은 이름은 남기지 않는다.
@@ -407,7 +407,7 @@ export async function setSharedFolderAcl(
   const path = normalizeSharedPath(rel);
   if (!path) throw new HttpError(400, "대상 폴더 경로가 필요합니다");
   if (isProjectManagedPath(path)) {
-    throw new HttpError(400, "프로젝트 폴더는 해당 프로젝트의 공개범위를 그대로 따릅니다 — 프로젝트에서 설정하세요");
+    throw new HttpError(400, "프로젝트 폴더의 공개범위는 프로젝트의 공개범위를 따릅니다. 프로젝트에서 바꿔 주세요.");
   }
   const actor = ctx?.actor ?? null;
   const uniq = [...new Set((members || []).map((m) => String(m).trim()).filter(Boolean))];

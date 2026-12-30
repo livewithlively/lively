@@ -167,9 +167,9 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
   return withPresentCols(async (present) => {
     //  롤 창 — 있는 칸만으로 뜻이 같게 적을 수 없으면 적지 않고 까닭을 말한다(마이그레이션이 끝나면 된다).
     if (b.transport !== "slack_socket" && (!present.has("transport") || !present.has("config"))) {
-      throw new HttpError(503, `지금은 ${b.transport === "webhook" ? "웹훅" : "슬랙 HTTP"} 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요`);
+      throw new HttpError(503, "새 버전을 적용하는 중이라 저장할 수 없습니다. 몇 분 뒤 다시 저장해 주세요.");
     }
-    if (talk.enabled && !present.has("config")) throw new HttpError(503, "지금은 대화 방식을 켤 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
+    if (talk.enabled && !present.has("config")) throw new HttpError(503, "새 버전을 적용하는 중이라 저장할 수 없습니다. 몇 분 뒤 다시 저장해 주세요.");
     if (b.run_as_human && !present.has("run_as_human")) throw new HttpError(503, "지금은 run_as_human 을 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     if (b.agent_only && !present.has("agent_only")) throw new HttpError(503, "지금은 agent_only 를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     return write(present);

@@ -73,7 +73,7 @@ function askFull(o: { name: string; rows: Resting[]; again: boolean; more: boole
     const end = o.rows.length ? el('button', { class: 'btn btn-primary', type: 'button', 'data-act': 'end', text: '종료하고 열기', onclick: () => finish({ end: pick }) }) as HTMLButtonElement : null;
     const box = el('div', { class: 'ov-box ov-confirm cl-box', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'cfTitle' },
       el('div', { class: 'ov-head' }, el('h3', { id: 'cfTitle', text: c.title })),
-      el('div', { class: 'ov-confirm-body' }, el('p', { class: 'ov-confirm-msg', text: c.msg }), o.rows.length ? list : null, c.line ? el('p', { class: 'ov-confirm-line', text: c.line }) : null),
+      el('div', { class: 'ov-confirm-body' }, el('p', { class: 'ov-confirm-msg', say: c.msg }), o.rows.length ? list : null, c.line ? el('p', { class: 'ov-confirm-line', say: c.line }) : null),
       el('div', { class: 'ov-confirm-acts' }, cancel, central, end)) as HTMLElement;
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box) as HTMLElement;
     back.addEventListener('click', (e) => { if (e.target === back) finish(null); });

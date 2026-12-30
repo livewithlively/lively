@@ -58,7 +58,7 @@ export function sandboxReport(end: SandboxEnd, j: { harness: string; canceled: b
     //  종료 코드가 0 이어도 systemd 가 실패로 본 판이 있다(메모리가 모자라 멈춤) — 0 을 그대로 적으면 잘 끝난 것이 된다.
     exit: !end.ok && end.exit === 0 ? null : end.exit, stop: end.ok ? null : j.canceled ? "canceled" : took > j.timeoutMs ? "timeout" : j.stallMs > 0 && took > j.stallMs && !stream.trim() ? "stall" : null,
     summary: extractResult(stream, j.harness).slice(0, SUMMARY_CAP), failure: extractFailure(stream, j.harness), said: trace.stop, conversation: trace.conversation,
-    error: [end.reason, end.stderr.slice(-STDERR_KEEP)].filter(Boolean).join(" — "), metrics: tryRunMetrics(stream, j.harness), tz: "UTC",
+    error: [end.reason, end.stderr.slice(-STDERR_KEEP)].filter(Boolean).join(" — "), metrics: tryRunMetrics(stream, j.harness, end.model), tz: "UTC",
   };
 }
 

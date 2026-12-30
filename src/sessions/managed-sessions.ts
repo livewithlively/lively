@@ -111,9 +111,7 @@ export function normalizeManagedSubpath(raw: unknown): string | null {
   }
   if (isProjectSubpath(seg.join("/"))) {
     throw new HttpError(400,
-      "프로젝트 폴더(project/… · legacy-project/…)는 상시세션의 작업 폴더로 쓸 수 없습니다 — " +
-      "프로젝트 폴더 세션은 전원 공동 세션이라(#452) 상시세션의 정리·가시성·첫 지시 규칙과 맞지 않습니다. " +
-      "비워서 managed/<id> 를 쓰거나 다른 하위 폴더를 지정하세요");
+      "프로젝트 폴더는 항상 켜 두는 AI의 작업 폴더로 쓸 수 없습니다. 프로젝트 폴더의 세션은 구성원 모두가 함께 쓰기 때문입니다. 칸을 비워 기본 폴더를 쓰거나 다른 하위 폴더를 입력해 주세요.");
   }
   return seg.join("/");
 }
@@ -276,7 +274,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
   const { launchSession } = await import("../terminal/session-launch.js");
   const created = await launchSession(user, {
     label: m.label || m.id, rootKey: "shared", subpath: m.workspace_subpath || ("managed/" + m.id),
-    harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, autoApprove: !!m.auto_approve,
+    harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, savedFlags: true, autoApprove: !!m.auto_approve,
     // #1059 E — 상시 세션은 desired-state DB 미러 skip: keep-alive(ensureAllManagedSessions)가 영속을 소유하므로
     //  restorable 로 이중화하면 재부팅 후 keep-alive 재생성과 사용자 수동복원이 충돌한다.
     // #2170 — 값이 boolean 이 아니라 **이 상시세션의 id** 다: createSession 이 그것을 @box_managed 로 세션에 박고,

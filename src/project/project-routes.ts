@@ -102,6 +102,8 @@ const contentTypeFor = previewContentType;
 // 프로젝트 소스 의존성 — org / v6 가 같은 라우트 로직을 공유하되 데이터 접근만 갈아끼운다.
 interface ProjectDeps {
   prefix: string;
+  /** 전체 게이트웨이는 GET/POST를 registerWebUi에 등록한다. 독립 등록도 같은 주소를 제공한다. */
+  sessionRoutesMounted?: boolean;
   getProject: (id: number) => Promise<{ id: number; name: string; folder: string | null } | undefined | null>;
   isProjectMember: (id: number, memberId: string) => Promise<boolean>;
   listProjectActivities: (id: number, authorPerson?: string, limit?: number, offset?: number) => Promise<unknown[]>;
@@ -181,8 +183,8 @@ function resolveIn(base: string, rel: unknown, requireFile: boolean): string {
  */
 export async function planProjectZip(store: ProjectStorage, rels: readonly string[], projectName: string, maxFiles = ZIP_MAX_FILES)
   : Promise<{ entries: ZipStreamEntry[]; files: number; bytes: number; defaultName: string }> {
-  if (!rels.length || rels.length > ZIP_MAX_PICKS) throw new HttpError(400, `한 번에 고를 수 있는 것은 ${ZIP_MAX_PICKS}개까지예요`);
-  const tooMany = (): HttpError => new HttpError(413, `파일이 ${maxFiles.toLocaleString("ko-KR")}개를 넘어 한 번에 묶을 수 없어요 — 폴더를 나눠 받아 주세요`);
+  if (!rels.length || rels.length > ZIP_MAX_PICKS) throw new HttpError(400, `한 번에 ${ZIP_MAX_PICKS}개까지 선택할 수 있습니다.`);
+  const tooMany = (): HttpError => new HttpError(413, `파일이 ${maxFiles.toLocaleString("ko-KR")}개를 넘어 한 번에 내려받을 수 없습니다. 폴더를 나눠 받아 주세요.`);
   const entries: ZipStreamEntry[] = [];
   const used = new Set<string>();
   const tops: string[] = [];
@@ -303,8 +305,9 @@ export async function projectSessions(user:LivelyUser,id:number) {
 }
 
 export async function launchProjectSession(user:LivelyUser, projectId:number, b:Record<string,unknown>,
-  requestHeaders:Record<string,unknown>, source:ProjectSource=projectSource) {
-  const {project}=await visibleProject(user,projectId,source);
+  requestHeaders: Record<string, unknown>, source: ProjectSource & {prefix?: string} = projectSource) {
+  const { project } = await visibleProject(user, projectId, source);
+  const prefix = source.prefix ?? "/api/ui/v6/projects";
   // cwd(subpath) 는 기본 프로젝트 폴더 — provision 된 레포 워크트리에서 열려면 그 하위경로를 받되 프로젝트 폴더 안으로 봉쇄
   //  (타 프로젝트 폴더로 열어 이 프로젝트 멤버십을 도용하는 걸 차단). resolveRootPath 가 .. 탈출은 별도 차단.
   let subpath = project.folder;
@@ -322,7 +325,7 @@ export async function launchProjectSession(user:LivelyUser, projectId:number, b:
     rootKey: "shared", subpath,
     restrictRead: !!b.restrictRead,   // #1291 v2 — read 축소. writeVis 미지정이면 프로젝트 폴더에서 파생한다(= 프로젝트 공개범위).
     // 세션에 프로젝트 id 를 박아 입장 게이트가 폴더가 아닌 멤버십(id)으로 판정하게 한다(폴더 드리프트 면역).
-    projectId: project.id, projectSrc: "v6",
+    projectId: project.id, projectSrc: prefix.includes("/v6/") ? "v6" : "org",
     // 초대(2026-09-09) — 홈 입구(terminal/routes.ts)와 **같은 자리에서 같은 값을** 싣는다. 중앙 세션은
     //  createSession 이 이 값을 스스로 검증한다(validInvites). 종전엔 아예 안 실어서, 프로젝트에서 연 세션은
     //  화면에서 누굴 고르든 **만든 사람만** 보는 세션이 됐다(#1876 D1 이후 invites 가 유일한 열쇠인데도).
@@ -363,7 +366,7 @@ export async function launchProjectSession(user:LivelyUser, projectId:number, b:
   const nodeId = String(b.node ?? "").trim();
   const invites = nodeId ? await validateInvites(b.invites, idOf(user)) : [];   // 실제 org 멤버만·요청자(owner) 제외·중복 제거
   //  #4906 — 서버가 넣을 첫 지시(태스크로 채운 글 포함)를 함께 답한다 — 화면이 그 글을 첫 지시로 기억한다(launchReply 머리말).
-  return launchReply(await launchSession(user,input,{nodeId,invites,requestHeaders}),input);
+  return launchReply(await launchSession(user, input, { nodeId, invites, requestHeaders }), input);
 }
 
 // 파일 작업과 이전 프로젝트 주소는 요청자의 저장소와 같은 공개 범위를 확인한다.
@@ -401,7 +404,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   //  안쪽 프로젝트 폴더 목록(nested)은 요청마다 한 번 읽는다(projectFoldersUnder) — 묶음 옮기기에서 항목마다 묻지 않게.
   const assertNotProjectFolder = (project: { folder: string }, nested: readonly string[], ...rels: string[]): void => {
     for (const rel of rels) {
-      if (isFolderOrAncestorOf(path.join(project.folder, rel), nested)) throw new HttpError(400, "프로젝트 폴더(또는 그것을 담은 폴더)라 이름을 바꾸거나 옮길 수 없어요");
+      if (isFolderOrAncestorOf(path.join(project.folder, rel), nested)) throw new HttpError(400, "프로젝트 폴더이거나 프로젝트 폴더가 들어 있는 폴더라 이름을 바꾸거나 옮길 수 없습니다.");
     }
   };
 
@@ -559,7 +562,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const before = cond ? async (): Promise<void> => {
       const st = await store.stat(abs);
       const now = !st ? "absent" : st.file ? `${st.size}:${Math.floor(st.mtime)}` : "other";
-      if (now !== cond) throw new HttpError(412, "올리는 사이 서버의 파일이 바뀌었습니다 — 바꾸지 않았습니다");
+      if (now !== cond) throw new HttpError(412, "올리는 사이 서버의 파일이 바뀌어 저장하지 않았습니다. 파일을 확인한 뒤 다시 올려 주세요.");
     } : undefined;
     try { await store.receive(req, abs, MAX_UPLOAD, before); }
     catch (e) { if (e instanceof HttpError) throw e; const he = uploadError(e, MAX_UPLOAD); if (!he) return; throw he; } // he=null → 업로드 취소, 응답할 상대가 없다
@@ -583,7 +586,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const { entries, files, bytes, defaultName } = await planProjectZip(store, rels, project.name);
     const zipName = zipDownloadName(req.query.name ?? defaultName);
     const release = takeZipSlot(userOf(req).userId || "?");
-    if (!release) throw new HttpError(429, "앞의 zip 이 아직 나가는 중이에요 — 끝나면 다시 받아 주세요");
+    if (!release) throw new HttpError(429, "먼저 요청한 zip 파일을 아직 내려받는 중입니다. 끝나면 다시 받아 주세요.");
     res.once("close", release);
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`);
@@ -601,7 +604,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
       if (e instanceof ZipAbortedError) return;   // 받는 사람이 끊었다 — 응답할 상대가 없다
       logger.warn({ err: e, project: project.id }, "[project] 폴더 내려받기(zip) 실패");
       //  이미 보내기 시작했으면 끊는다 — 끝 레코드 없는 zip 은 풀개가 «망가진 파일» 로 알린다(조용히 일부만 든 정상 zip 이 되지 않는다).
-      if (!res.headersSent) throw new HttpError(500, "묶어 보내지 못했어요 — 다시 받아 주세요");
+      if (!res.headersSent) throw new HttpError(500, "zip 파일을 만들지 못했습니다. 다시 받아 주세요.");
       res.destroy(e as Error);
     }
   }));
@@ -718,7 +721,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
       if (n > 0) { res.json({ ok: true, trashed: n, batch: stamp.batch }); return; }
       await store.move(heldAbs, abs);
       await store.remove(path.dirname(heldAbs)).catch(() => { /* 빈 묶음 폴더 — 비치명 */ });
-      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했어요 — 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요");
+      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했습니다. 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요.");
     }
     await store.remove(abs);
     // 자료 전파(#1881) — 그 경로(폴더면 하위 전부)의 자료를 superseded 로. 파생 지식은 그대로(지식은 사람 결정).
@@ -734,8 +737,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const sourceId = Number((req.body as { source_id?: unknown } | undefined)?.source_id);
     if (!Number.isInteger(sourceId) || sourceId <= 0) throw new HttpError(400, "source_id 가 필요합니다");
     const row = await getTrashedFile(sourceId);
-    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료예요");
-    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료예요");
+    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
+    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
     const heldAbs = resolveIn(base, heldPathOf(row.stamp, row.path), true);
     await jailIfMember(store, heldAbs);
     return { project, store, base, row, heldAbs };
@@ -744,8 +747,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   app.post(`${prefix}/:id/file-trash/restore`, auth, wrap(async (req, res) => {
     const { store, base, row, heldAbs } = await trashedFileOf(req);
     const toAbs = await resolveInProject(store, row.path, true);
-    if (!(await store.stat(heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없어요 — 프로젝트 폴더에서 직접 지워졌을 수 있습니다");
-    if (await store.stat(toAbs)) throw new HttpError(409, "원래 자리에 같은 이름의 파일이 이미 있어요 — 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요");
+    if (!(await store.stat(heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없습니다. 폴더에서 직접 지워졌을 수 있습니다.");
+    if (await store.stat(toAbs)) throw new HttpError(409, "원래 위치에 같은 이름의 파일이 이미 있습니다. 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요.");
     await store.mkdirp(path.dirname(toAbs));
     await store.move(heldAbs, toAbs);
     if (!store.osUser) await store.grantGroup(toAbs, "file");
@@ -811,18 +814,37 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
 
   // 기존 프로젝트 화면도 session_create가 사용하는 시작 절차로 들어간다.
   app.post(`${prefix}/:id/sessions`, auth, wrap(async (req, res) => {
-    res.setHeader("Cache-Control","no-store");
-    const body=(req.body ?? {}) as Record<string,unknown>;
-    res.json(await launchProjectSession(userOf(req),Number(req.params.id),body,req.headers,deps));
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await launchProjectSession(userOf(req), Number(req.params.id), b, req.headers, deps));
   }));
 
-  // 순서 변경의 옛 PUT 주소. 웹·MCP 신규 호출과 동일하게 프로젝트와 세션 소유자를 재검증한다.
-  app.put(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req,res)=>{
-    const {projectQueueUpdate}=await import("../capabilities/project-sessions.js");
-    res.setHeader("Cache-Control","no-store");
-    res.json(await projectQueueUpdate(userOf(req),Number(req.params.id),String(req.params.sid),req.body?.taskIds));
+  // GET/POST는 웹 등록부가 같은 주소에 연결한다. 독립 등록 때에도 기존 프로젝트 주소와 응답을 지킨다.
+  if (!deps.sessionRoutesMounted) {
+    app.post(`${prefix}/:id/sessions/:sid/task`, auth, wrap(async (req, res) => {
+      const { project } = await projBase(Number(req.params.id), req);
+      const { projectQueueBind } = await import("../capabilities/project-sessions.js");
+      const sid = String(req.params.sid ?? "").trim();
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await projectQueueBind(userOf(req), project.id, sid, Number(req.body?.taskId ?? 0)));
+    }));
+    app.get(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
+      const { project } = await projBase(Number(req.params.id), req);
+      const { projectQueueRead } = await import("../capabilities/project-sessions.js");
+      const sid = String(req.params.sid ?? "").trim();
+      res.setHeader("Cache-Control", "no-store");
+      res.json(await projectQueueRead(userOf(req), project.id, sid));
+    }));
+  }
+  app.put(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
+    const { project } = await projBase(Number(req.params.id), req);
+    const { projectQueueUpdate } = await import("../capabilities/project-sessions.js");
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (!Array.isArray(b.taskIds)) throw new HttpError(400, "taskIds(순서대로 태스크 번호 배열)가 필요합니다");
+    const sid = String(req.params.sid ?? "").trim();
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await projectQueueUpdate(userOf(req), project.id, sid, b.taskIds.map(Number)));
   }));
-
 
   // ── ②-b 레포 provision — 입력 경로 확보(없으면 레지스트리 clone_url 로 clone) + 옵션 worktree(project/<id>/<repo>).
   //  기본은 게이트웨이(박스)가 직접 실행(work.mjs 의 서버측 대응). body.node 를 주면 **그 원격 노드에서** provision 한다
@@ -891,6 +913,7 @@ export function registerProjectV6Routes(
     isProjectMember: ProjectDeps["isProjectMember"];
     listProjectActivities: ProjectDeps["listProjectActivities"];
     ensureFolder: NonNullable<ProjectDeps["ensureFolder"]>;
+    sessionRoutesMounted?: boolean;
   },
 ): void {
   const auth = sessionOrBearer(verifier); // 세션 쿠키(웹 로그인) OR bearer(에이전트) — 둘 다 수용

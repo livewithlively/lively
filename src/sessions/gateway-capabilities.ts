@@ -143,10 +143,12 @@ export interface GatewayCapabilities {
    *  노드 에이전트에는 등록이 없어 undefined 다 — 사람 컴퓨터의 세션은 크레딧을 쓰지 않는다.
    */
   assertCloudCompute?: () => Promise<void>;
+  /** 매니지드 코덱스가 회수 때 보관한 색인을 새 컨테이너에 복원한다. */
+  restoreCodexCache?: (osUser: string, sessionId: string, conversation: string) => Promise<boolean>;
 }
 
 /** 선언된 능력 이름 — 배선 가드가 이 목록으로 index.ts 를 검사한다(추가하면 가드가 자동으로 요구한다). */
-export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "sessionAssets", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
+export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "sessionAssets", "memberAiConnectorsPolicy", "assertCloudCompute", "restoreCodexCache"] as const;
 
 const caps: GatewayCapabilities = {};
 

@@ -5,7 +5,8 @@
 //   · broker — 매니지드. 세션 컨테이너 확보 훅(브로커)이 job- 컨테이너를 확보하고 그 안 tmux 에 판을 띄운다(launch.ts #4490 — 종전 그대로).
 //   · host   — 브로커가 없는 박스(셀프호스트). 이 박스의 tmux 에 판을 띄운다 — 사람 세션과 같은 OS 계정 · 홈 규칙(launch-host.ts).
 //   · docker — 브로커가 없는 박스(셀프호스트 2단계). 작업마다 이 박스의 Docker 컨테이너를 띄운다 — 작업 폴더와 하네스가 쓰는 것만 붙인다(launch-docker.ts).
-//   · none   — 띄우지 않는다(접수 501). 셀프호스트는 관리자가 게이트웨이 env 에 LIVELY_AGENT_JOBS=docker(또는 host)를 넣고 다시 띄워 켠다.
+//   · none   — 꺼 두었거나 이 자리에 띄울 수 없다.
+//  설치형에서 설정을 생략하면 에이전트의 대화와 업무만 도커와 지정 컴퓨터에서 돌리고 앱의 직접 요청은 받지 않는다.
 //  실행면이 바꾸는 것은 여섯이다: 띄울 수 있나(available) · 못 띄울 때의 까닭(unavailableMessage — 접수 501) · 띄우기(launch = OS 계정 ·
 //   메모리 상한 · 작업 폴더 · 홈 · 판) · 걷기(kill) · 도는 작업의 CPU·메모리 조절(resources #6705) · 판이 보는 자리(paneView — 작업 폴더 · 게이트웨이 주소 · 실을 워크스페이스).
 //   매니지드 판정은 그대로다 — 확보 훅이 있는 배포는 스위치와 무관하게 늘 broker 다(박스 위로 새지 않는다).
@@ -45,7 +46,7 @@ export function dockerSurfaceBlocker(t: SurfaceTopology): string | null {
  */
 export function jobSurfaceKind(t: SurfaceTopology): JobSurfaceKind {
   if (t.hooks.sessionEnsure) return "broker";
-  if (t.agentJobs === "docker") return dockerSurfaceBlocker(t) ? "none" : "docker";
+  if (t.agentJobs === "docker" || t.agentJobs === "auto") return dockerSurfaceBlocker(t) ? "none" : "docker";
   if (hostSurfaceBlocker(t)) return "none";
   return t.agentJobs === "host" ? "host" : "none";
 }
@@ -69,6 +70,8 @@ export interface JobLaunchOpts {
 
 export interface JobSurface {
   readonly kind: JobSurfaceKind;
+  /** 설정이 없는 설치형의 에이전트만 도커를 자동으로 쓴다. */
+  readonly autoDocker?: boolean;
   /** 이 배포에서 지금 띄울 수 있나 — 아니면 접수가 501 이고 대기 작업은 배차되지 않는다. */
   available(): Promise<boolean>;
   /** 못 띄울 때 접수가 돌려줄 문장(501). */
@@ -95,7 +98,7 @@ export const BROKER_GATEWAY = RUNNER_GATEWAY_URL;
 /** (순수) 못 띄우는 배포에서 접수가 돌려줄 문장(501) — 사람(관리자)이 무엇을 켜면 되는지, 켤 수 없으면 왜인지 말한다. */
 export function jobsUnavailableMessage(kind: JobSurfaceKind, t?: SurfaceTopology): string {
   if (kind !== "none") return "지금은 에이전트 작업을 띄울 수 없습니다 — 이 워크스페이스의 작업 컨테이너 자리를 확인하지 못했습니다";
-  const blocker = t ? (t.agentJobs === "docker" ? dockerSurfaceBlocker(t) : hostSurfaceBlocker(t)) : null;
+  const blocker = t ? (t.agentJobs === "docker" || t.agentJobs === "auto" ? dockerSurfaceBlocker(t) : hostSurfaceBlocker(t)) : null;
   return blocker
     ? `이 배포에서는 에이전트 작업을 띄울 수 없습니다 — ${blocker}`
     : "이 배포에서는 에이전트 작업을 띄울 수 없습니다 — 자체 호스팅 박스는 관리자가 게이트웨이 설정(.env)에 LIVELY_AGENT_JOBS=docker(작업마다 컨테이너 — Docker 필요) 또는 LIVELY_AGENT_JOBS=host(박스 위) 를 넣고 게이트웨이를 다시 띄우면 켜집니다";
@@ -130,6 +133,7 @@ export async function jobSurface(): Promise<JobSurface> {
     const docker = await import("./launch-docker.js");
     cached = {
       kind,
+      autoDocker: topo.agentJobs === "auto",
       //  도커에 닿고 하네스 실행 파일이 있어야 띄운다(기억한 판정 — 못 띄우면 접수 501 · 대기 작업은 배차되지 않는다).
       available: async () => (await docker.dockerBoxCheck()).ok,
       unavailableMessage: () => docker.dockerUnavailableMessage(),
@@ -137,7 +141,8 @@ export async function jobSurface(): Promise<JobSurface> {
       kill: (sid) => docker.killDockerJob(sid),
       resources: async (sid, q) => (await import("./docker-resources.js")).dockerJobResources(sid, q, (await (await import("./launch-host.js")).jobPolicy()).memory_max_mb),
       paneView: async (job) => docker.dockerPaneView(job, { port: topo.agentJobsPort, slug: (await import("../terminal/catalog.js")).tenantSlug() }),
-      subscriptionTranscripts: true, // 그 계정 ~/.claude 안 기록 자리를 작업마다 덮는다(launch-docker 머리말)
+      // 자동 설정으로 도는 에이전트는 항상 homeless라 따로 보관한다. 예전에 돌던 일반 앱 작업의 기록 판정은 바꾸지 않는다.
+      subscriptionTranscripts: topo.agentJobs === "docker",
     };
     return cached;
   }

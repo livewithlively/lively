@@ -19,6 +19,7 @@ const STUBS = {
     canChooseAgent=()=>false, pickTaskRun=async()=>null, selectedWork=()=>null;`,
   '@lively/ui': () => `export const toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, icon=()=>document.createElement('i');
     export { touchOnly, touchText } from './lib/touch-only.js';
+    export { sayInto, sayPlain } from './lib/say.js';
     export { el, replaceKids } from './lib/dom.js';`,
 };
 async function bundle(apiName, globalName) {

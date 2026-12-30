@@ -133,7 +133,7 @@ export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const user={userId:r.owner} as LivelyUser;
   const input:CreateInput={
     kind:normalizeSessionKind(s.kind),creationOrigin:s.creation_origin,label:s.label||r.id,labelSource:carriedSourceOf(s.label_source),
-    rootKey:s.root_key||"shared",subpath:s.subpath||"",harness:s.harness,flags:s.flags,autoApprove:s.auto_approve,
+    rootKey:s.root_key||"shared",subpath:s.subpath||"",harness:s.harness,flags:s.flags,savedFlags:true,autoApprove:s.auto_approve,
     projectId:project.projectId,projectSrc:project.projectSrc,readOnly:s.read_only,incognito:s.incognito,
     writeVis:s.write_vis??undefined,restrictRead:!!s.restrict_read,appId:s.app_id||undefined,resume:conversation,trackEffects:true,
   } as CreateInput;

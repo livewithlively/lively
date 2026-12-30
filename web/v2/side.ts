@@ -28,7 +28,7 @@
 //  ⚠ #2460 — 그중 **사람이 고른 것**(고정·접힘·묶는 축)은 서버가 정본이고 브라우저는 첫 페인트용
 //   캐시다(shell-prefs.ts). 선언 한 줄이 어느 쪽인지 말한다 — shellPrefStore = 계정 · deviceStore = 이 기기.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, state, sv, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, sayInto, state, sv, toast } from '../core.js';
 import { planWikiCards, allocWikiRows } from './wiki-cards.js';
 import { newItemPlan, newRowSlot, planProjCards, type ProjCard } from './proj-cards.js';   // #4233 안 1 — [프로젝트] 사이드바 카드 계획(순수)
 import { hiddenCardsLabel, planSideCards, projectLines, SESS_GROUP_BYS, settleScope, sideCards, withGroupBy, type SessScope, type SideCardProj } from '../lib/sess-all.js';   // #4158 · #4233 2안 — [AI 세션] 사이드바 카드 · 묶기 기준(순수)
@@ -2917,7 +2917,7 @@ function newBtn(): HTMLElement {
 
 /** 목록 맨 위의 '새 프로젝트' 줄 — 폴더 아이콘 + 이름칸. Enter 로 만들고 곧바로 그 작업대로 간다. */
 function newProjRow(): HTMLElement {
-  const errEl = el('p', { class: 'v2-npj-err', hidden: !newErr, text: newErr });
+  const errEl = el('p', { class: 'v2-npj-err', hidden: !newErr, say: newErr });
   const inp = el('input', {
     class: 'v2-npj-in', type: 'text', maxlength: '120', value: newDraft,
     placeholder: NEW_COPY[newKind].ph, 'aria-label': NEW_COPY[newKind].label,   // #2043 — 이 줄은 프로젝트 · 리스트 · 폴더를 다 만든다
@@ -2984,7 +2984,7 @@ function newProjRow(): HTMLElement {
       //  기다리는 사이 셸이 다시 그려 이 줄이 새 줄로 바뀌었으면, 떨어진 옛 노드를 고치지 않고 새로 그린다(오류 글은 newErr 로 새 줄에 선다).
       if (!inp.isConnected) { redraw(); return; }
       line.classList.remove('sending');
-      errEl.textContent = newErr; errEl.hidden = false;
+      sayInto(errEl, newErr); errEl.hidden = false;
       inp.focus();                          // 고쳐 쓸 수 있게 이름칸으로 손을 돌려준다(친 이름은 그대로 남는다)
     }
   };
@@ -3478,7 +3478,7 @@ function sessRow(s: Sess, activeKey: string, text: { main: string; sub: string }
   // 이름 자리 — 더블클릭하면 그 자리에서 고친다(원준 2026-08-20). 고친 이름은 서버로 가고 탭·대화창까지 따라온다.
   const nameEl = el('span', { class: 't', text: main });
   //  #3784 — 우클릭 메뉴는 표(data-ctx)로 붙는다(셸 배선 ctx-registry 가 위로 올라가며 찾는다). 행마다 리스너를 달지 않는다.
-  const row = el('a', { class: 'v2-ss-row' + (activeKey === 's:' + s.id ? ' on' : '') + (s.owned ? '' : ' other') + (dimRow ? ' past' : ''), href: '#/s/' + encodeURIComponent(s.id), 'data-nav': 's:' + s.id, 'data-ctx': 'session', 'data-sid': s.id, title: tip + (pastRow ? '\n열면 그때 대화를 읽고 [이어서 대화하기]로 계속할 수 있어요' : '\n세션 대화를 엽니다\n이름을 더블클릭하면 바로 고칠 수 있어요'), role: 'treeitem' },
+  const row = el('a', { class: 'v2-ss-row' + (activeKey === 's:' + s.id ? ' on' : '') + (s.owned ? '' : ' other') + (dimRow ? ' past' : ''), href: '#/s/' + encodeURIComponent(s.id), 'data-nav': 's:' + s.id, 'data-ctx': 'session', 'data-sid': s.id, title: tip + (pastRow ? '\n열면 그때 대화를 읽고 ‘이어서 대화하기’로 계속할 수 있어요' : '\n세션 대화를 엽니다\n이름을 더블클릭하면 바로 고칠 수 있어요'), role: 'treeitem' },
     el('span', { class: 'v2-dot ' + cls, 'aria-hidden': 'true' }),
     el('span', { class: 'v2-ss-main' }, nameEl),
     isMine(s) ? null : personFace(String(raw.owner || ''), 'v2-ss-face', owner),

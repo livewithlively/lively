@@ -14,7 +14,7 @@ import type { WorkReport, WorkSpec } from "./work-runner.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url)), PACK = path.join(root, "dist/work-runner.js"), born = (f: string): number => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0);
 //  묶음이 없거나 지금 코드보다 오래됐으면 다시 만든다. 옛 묶음으로는 고친 것이 시험되지 않는다.
-if (["agent-jobs/work-runner.js", "agent-jobs/work-runner-main.js", "agent-jobs/pane-terms.js", "node/headless.js", "node/run-metrics.js"].some((n) => born(path.join(root, "dist", n)) > born(PACK))) execFileSync(process.execPath, [path.join(root, "scripts/build-work-runner.mjs")]);
+if (["agent-jobs/work-runner.js", "agent-jobs/work-runner-main.js", "agent-jobs/pane-terms.js", "node/headless.js", "node/model-line.js", "node/run-metrics.js"].some((n) => born(path.join(root, "dist", n)) > born(PACK))) execFileSync(process.execPath, [path.join(root, "scripts/build-work-runner.mjs")]);
 const code = fs.readFileSync(PACK, "utf8");
 
 let pass = 0; const bad: unknown[] = [];
@@ -24,6 +24,10 @@ const CONV = "0a1b2c3d-0000-4000-8000-000000000001";
 fs.writeFileSync(FAKE, `
 const fs = require("fs"), cp = require("child_process"), rec = process.env.FAKE_RECORD, mode = process.env.FAKE_MODE || "";
 const fd = Number(process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR || 0), log = { pid: process.pid, argv: process.argv.slice(2), env: { ...process.env }, cwd: process.cwd(), token: fd ? fs.readFileSync(fd, "utf8") : null, stdin: "", said: [], swaps: [], kid: 0, files: [] };
+if (process.argv.includes("models")) {
+  const h = process.env.CODEX_HOME; fs.writeFileSync(rec + ".ask", JSON.stringify({ argv: process.argv.slice(2), auth: h ? fs.readFileSync(h + "/auth.json", "utf8") : null, cwd: process.cwd(), env: process.env }));
+  process.stdout.write(process.env.FAKE_MODELS || ""); process.exit(process.env.FAKE_MODELS ? 0 : 1);
+}
 const save = () => fs.writeFileSync(rec, JSON.stringify(log)), out = (o) => process.stdout.write(JSON.stringify(o) + "\\n"), kid = () => { const k = cp.spawn(process.execPath, ["-e", "setInterval(() => {}, 1e3)"], { detached: true, stdio: "ignore" }); log.kid = k.pid; k.unref(); };
 const start = () => out({ type: "system", subtype: "init", session_id: "${CONV}" }), end = (text, bad) => out({ type: "result", subtype: bad ? "error" : "success", is_error: !!bad, result: text, session_id: "${CONV}", num_turns: 1 });
 if (log.argv.includes("--input-format")) {
@@ -41,6 +45,7 @@ if (log.argv.includes("--input-format")) {
   else if (mode === "late") { start(); save(); setTimeout(() => end("늦은 답"), 7000); }
   else if (mode === "quiet") { save(); setTimeout(() => { start(); end("조용하던 답"); }, 2500); }
   else if (mode === "fail") { start(); end("You've hit your weekly limit · resets 9pm (UTC)", true); process.stderr.write("앞 줄\\n까닭"); save(); process.exitCode = 3; }
+  else if (mode === "flood") { start(); for (let i = 0; i < 6000; i++) out({ type: "assistant", message: { content: [{ type: "text", text: "가".repeat(60) + i }] } }); end("You've hit your weekly limit · resets 9pm (UTC)", true); save(); process.exitCode = 3; }
   else if (mode === "codex") { out({ type: "thread.started", thread_id: "${CONV}" }); out({ type: "item.completed", item: { type: "agent_message", text: "코덱스 답" } }); out({ type: "turn.completed", usage: {} }); save(); }
   else { start(); if (mode === "serve") kid(); end("다 했습니다"); save(); }
 }
@@ -63,7 +68,9 @@ async function run(o: Partial<WorkSpec> & { mode?: string; bin?: string[]; befor
   await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", () => ok()));
   const work: WorkSpec = { harness: o.harness ?? "claude", flags: o.flags ?? [], prompt: o.prompt ?? "할 일\n둘째 줄", timeoutMs: o.timeoutMs ?? 20_000, stallMs: o.stallMs ?? 0, env: { FAKE_MODE: o.mode ?? "", FAKE_RECORD: record, ...o.env }, ...(o.claude ? { claude: o.claude } : {}), ...(o.codex ? { codex: o.codex } : {}) };
   const at = { taskDir: dir, workspace: ws, bin: o.bin ?? [process.execPath, FAKE], port: (srv.address() as { port: number }).port, tenant: "acme" };
-  const child = spawn(process.execPath, ["-e", `new Function("job","require",${JSON.stringify(code)})(${JSON.stringify({ id: 7, secret: "CALLBACK-SECRET", code: "", tickMs: o.tickMs ?? 100, work })},require)`],
+  //  파일로 준다 — 긴 지시를 실은 일은 인자 하나로 넘기지 못한다.
+  const boot = `${dir}.cjs`; fs.writeFileSync(boot, `new Function("job","require",${JSON.stringify(code)})(${JSON.stringify({ id: 7, secret: "CALLBACK-SECRET", code: "", tickMs: o.tickMs ?? 100, work })},require)`);
+  const child = spawn(process.execPath, [boot],
     { cwd: tmp, env: { ...process.env, ...(o.home ? { HOME: o.home, CODEX_HOME: "" } : {}), LVLY_JOB_ID: "7", LVLY_JOB_PORT: "1", LIVELY_SESSION_ID: "box-x-00000000", [WORK_AT_ENV]: JSON.stringify(at) }, stdio: ["ignore", "inherit", "inherit"] });
   const log = (): Body | null => { try { return JSON.parse(fs.readFileSync(record, "utf8")) as Body; } catch { return null; } };
   o.during?.(child, log);
@@ -73,10 +80,19 @@ async function run(o: Partial<WorkSpec> & { mode?: string; bin?: string[]; befor
   srv.close(); srv.closeAllConnections();
   return { report: results.at(-1)?.work as WorkReport, results, told, ticks, code: ended, log: log() ?? {}, dir, exit: fs.existsSync(path.join(dir, "exit")) ? fs.readFileSync(path.join(dir, "exit"), "utf8").trim() : null, auth, child };
 }
+/** 도구가 모델을 물어 온 것을 적은 것 — 묻지 않았으면 null. */
+const asked = (dir: string): Body | null => { try { return JSON.parse(fs.readFileSync(path.join(dir, "record.json.ask"), "utf8")) as Body; } catch { return null; } };
+const CODEX_LIST = JSON.stringify({ models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol"].map((slug) => ({ slug, visibility: "list" })) });
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); } catch { return false; } try { return !/^\d+ \(.*\) Z/.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return process.platform !== "linux"; } };
 const gone = async (pid: number, ms = 3000): Promise<boolean> => { for (const by = Date.now() + ms; Date.now() < by;) { if (!alive(pid)) return true; await new Promise((ok) => setTimeout(ok, 50)); } return !alive(pid); };
 const when = (f: () => boolean, then: () => void): void => { const i = setInterval(() => { if (f()) { clearInterval(i); then(); } }, 30); setTimeout(() => clearInterval(i), 40_000).unref(); };
 const soon = (): number => Date.now() + RENEW_BEFORE_MS - 1000;
+/** 제 Codex 로그인(MINE)이 있는 홈과, 그 컴퓨터에 빌려준 로그인. runs = 빌린 로그인으로 도는 판의 폴더. */
+const lent = (name: string, nonce: string): { home: string; runs: () => string[]; codex: NonNullable<WorkSpec["codex"]> } => {
+  const home = path.join(tmp, name), at = path.join(home, ".lively/codex-run");
+  fs.mkdirSync(path.join(home, ".codex"), { recursive: true }); fs.writeFileSync(path.join(home, ".codex", "auth.json"), "MINE"); fs.writeFileSync(path.join(home, ".codex", "AGENTS.md"), "지침");
+  return { home, runs: () => (fs.existsSync(at) ? fs.readdirSync(at) : []), codex: { login: "LENT-LOGIN", ...codexRunHome(nonce) } };
+};
 
 try {
   const rows = [
@@ -144,11 +160,12 @@ try {
       assert.deepEqual(r.log.said, ["할 일\n둘째 줄"]); assert.equal(r.report.exit, 1); assert.match(r.report.said, /OAuth token revoked/); assert.equal(r.code, 1); assert.ok(Date.now() - at < 30_000, "줄 토큰이 없다는데 기다렸다");
     }),
     t("W14 ★ 빌린 Codex 로그인은 그 판만의 폴더에 두고 끝나면 지운다 — 원래 로그인은 그대로고 대화 기록은 원래 자리에 남는다", async () => {
-      const home = path.join(tmp, "home-codex"); fs.mkdirSync(path.join(home, ".codex"), { recursive: true }); fs.writeFileSync(path.join(home, ".codex", "auth.json"), "MINE"); fs.writeFileSync(path.join(home, ".codex", "AGENTS.md"), "지침");
-      const h = codexRunHome("$LV_LOGIN", "abc123"), codex = { login: "LENT-LOGIN", open: `${h.setup}lv_open && printf '%s\\n%s\\n' "$lv_ch" "$lv_src" || { lv_close; exit 1; }`, close: `${h.setup}lv_ch="$LV_CH"; lv_src="$LV_SRC"; lv_close` };
-      const r = await run({ harness: "codex", mode: "codex", home, codex, flags: ["--model", "m"] });
-      assert.deepEqual(r.log.argv, ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--model", "m"]); assert.equal(r.log.auth, "LENT-LOGIN"); assert.ok(r.log.files.includes("AGENTS.md")); assert.equal(r.report.summary, "코덱스 답"); assert.equal(r.report.conversation, CONV); assert.equal(r.code, 0);
-      assert.equal(fs.readFileSync(path.join(home, ".codex", "auth.json"), "utf8"), "MINE"); assert.equal(fs.readFileSync(path.join(home, ".codex", "sessions/2026/talk.jsonl"), "utf8"), "대화"); assert.deepEqual(fs.readdirSync(path.join(home, ".lively/codex-run")), []);
+      const { home, runs, codex } = lent("home-codex", "abc123"); let left: string[] | null = null;
+      const r = await run({ harness: "codex", mode: "codex", home, codex, flags: ["--model", "gpt-6-sol"], reply: () => { left ??= runs(); return 200; } });
+      assert.deepEqual(left, [], "끝을 알리는 순간 판이 걷힐 수 있다 — 그 전에 지운다"); assert.equal(r.log.env.LIVELY_NO_AUTO_UPDATE, "1");
+      assert.ok(!JSON.stringify([r.log.env, r.log.argv]).includes("LENT-LOGIN")); for (const f of fs.readdirSync(r.dir)) if (!f.startsWith("record.json") && f !== "ws") assert.ok(!fs.readFileSync(path.join(r.dir, f), "utf8").includes("LENT-LOGIN"), `${f}에 로그인이 남았다`);
+      assert.deepEqual(r.log.argv, ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--model", "gpt-6-sol"]); assert.equal(r.log.auth, "LENT-LOGIN"); assert.ok(r.log.files.includes("AGENTS.md")); assert.equal(r.report.summary, "코덱스 답"); assert.equal(r.report.conversation, CONV); assert.equal(r.code, 0);
+      assert.equal(fs.readFileSync(path.join(home, ".codex", "auth.json"), "utf8"), "MINE"); assert.equal(fs.readFileSync(path.join(home, ".codex", "sessions/2026/talk.jsonl"), "utf8"), "대화"); assert.deepEqual(runs(), []);
     }),
     t("W15 ★ 판이 밖에서 닫히면 하네스와 그것이 띄운 것까지 끝내고 닫혔다고 알린다", async () => {
       const r = await run({ mode: "hang", during: (p, log) => when(() => !!log()?.kid, () => p.kill("SIGHUP")) });
@@ -175,6 +192,56 @@ try {
       const r = await run({ mode: "quiet", tick: (_b, dir) => { if (!taken && fs.existsSync(path.join(dir, "record.json"))) { taken = dir; fs.rmSync(stream(dir)); fs.writeFileSync(stream(dir), "다음 판의 줄\n"); } return { cancel: false }; } });
       assert.ok(taken); assert.equal(r.results.length, 1); assert.equal(r.exit, null); assert.equal(fs.readFileSync(stream(r.dir), "utf8"), "다음 판의 줄\n");
     }),
+    ...([
+      ["없어진 모델은 같은 계열의 가장 새 것", "codex", ["--model", "gpt-5.6-sol", "--config", "model_reasoning_effort=high"], CODEX_LIST, ["--model", "gpt-6.2-sol", "--config", "model_reasoning_effort=high"], "gpt-6.2-sol"],
+      ["계열 이름도 같다", "codex", ["--config", "a=1", "--model", "gpt-sol"], CODEX_LIST, ["--config", "a=1", "--model", "gpt-6.2-sol"], "gpt-6.2-sol"],
+      ["목록에 있으면 그대로", "codex", ["--model", "gpt-6-sol"], CODEX_LIST, ["--model", "gpt-6-sol"], "gpt-6-sol"],
+      ["목록을 못 읽으면 계열 이름은 빼고 돈다", "codex", ["--model", "gpt-sol", "--config", "a=1"], "", ["--config", "a=1"], null],
+      ["목록을 못 읽어도 버전이 든 이름은 그대로", "codex", ["--model", "gpt-5.6-sol"], "", ["--model", "gpt-5.6-sol"], "gpt-5.6-sol"],
+      ["다른 도구도 제 목록에서", "grok", ["--model", "grok"], "  * grok-4.6 (default)\n  - grok-4.5\n", ["--model", "grok-4.6"], "grok-4.6"],
+      ["별칭을 스스로 푸는 도구에게는 묻지 않는다", "claude", ["--model", "opus"], CODEX_LIST, ["--model", "opus"], null],
+    ] as Array<[string, string, string[], string, string[], string | null]>).map(([name, harness, flags, models, expected, used]) => t(`W21 ★ 모델 — ${name}`, async () => {
+      const r = await run({ harness, flags, mode: harness === "codex" ? "codex" : "", env: { FAKE_MODELS: models } }), fixed = ["exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--always-approve", "--prompt-file", path.join(r.dir, "prompt.txt"), "streaming-messages-json"];
+      assert.deepEqual((r.log.argv as string[]).filter((a) => !fixed.includes(a)), expected); assert.equal(r.report.metrics?.model, used); assert.equal(r.code, 0);
+      assert.equal(asked(r.dir) === null, harness === "claude");
+    })),
+    ...([
+      ["없어진 모델이 적혀 있으면 같은 계열의 가장 새 것으로 정해 준다", 'model = "gpt-5.6-sol"\nmodel_reasoning_effort = "high"\n', ["--model", "gpt-6.2-sol"], "gpt-6.2-sol", true],
+      ["쓸 수 있는 모델이면 아무것도 넘기지 않는다", 'model = "gpt-6-sol"\n', [], "gpt-6-sol", true],
+      ["다른 회사의 서버를 쓰면 건드리지 않는다", 'model = "gpt-5.6-sol"\nmodel_provider = "azure"\n', [], null, false],
+      ["묶음 설정을 쓰면 건드리지 않는다", 'model = "gpt-5.6-sol"\nprofile = "work"\n', [], null, false],
+      ["표 안의 모델은 이 실행의 것이 아니다", '[profiles.work]\nmodel = "gpt-5.6-sol"\n', [], null, false],
+      ["설정이 없다", null, [], null, false],
+    ] as Array<[string, string | null, string[], string | null, boolean]>).map(([name, config, expected, used, asks], i) => t(`W22 ★ 모델을 정하지 않은 Codex 위탁 — ${name}`, async () => {
+      const home = path.join(tmp, `home-config-${i}`); fs.mkdirSync(path.join(home, ".codex"), { recursive: true }); if (config !== null) fs.writeFileSync(path.join(home, ".codex", "config.toml"), config);
+      const r = await run({ harness: "codex", mode: "codex", home, env: { FAKE_MODELS: CODEX_LIST } });
+      assert.deepEqual((r.log.argv as string[]).slice(3), expected); assert.equal(r.report.metrics?.model, used); assert.equal(asked(r.dir) !== null, asks);
+    })),
+    t("W23 ★ 돌릴 때와 같은 로그인 · 설정 · 작업 폴더로 묻고, 판의 비밀은 주지 않는다", async () => {
+      const { home, codex } = lent("home-ask", "abd124");
+      const r = await run({ harness: "codex", mode: "codex", home, codex, flags: ["--model", "gpt-sol", "-c", 'cli_auth_credentials_store="file"', "--config", "b=2"], env: { FAKE_MODELS: CODEX_LIST } }), q = asked(r.dir)!;
+      assert.deepEqual(q.argv, ["-c", 'cli_auth_credentials_store="file"', "--config", "b=2", "debug", "models"]); assert.equal(q.auth, "LENT-LOGIN"); assert.equal(fs.realpathSync(q.cwd), fs.realpathSync(path.join(r.dir, "ws")));
+      assert.ok(!JSON.stringify(q).includes("CALLBACK-SECRET")); assert.deepEqual(Object.keys(q.env).filter((k) => k === WORK_AT_ENV || (/^LVLY_JOB_/.test(k) && k !== "LVLY_JOB_MARK")), []);
+    }),
+    t("W24 ★ 지시가 인자로 가는 하네스는 상한을 넘는 지시로 띄우지 않고 까닭을 알린다 — 꼭 상한이면 뜬다", async () => {
+      const over = await run({ harness: "antigravity", prompt: `${"가".repeat(33_333)}xy` });
+      assert.deepEqual(over.log, {}); assert.equal(over.report.exit, 127); assert.match(over.report.error, /100,001B/); assert.equal(over.code, 1);
+      const edge = await run({ harness: "antigravity", prompt: `${"가".repeat(33_333)}x` });
+      assert.equal(Buffer.byteLength(edge.log.argv[1]), 100_000); assert.equal(edge.report.exit, 0); assert.equal(edge.report.error, "");
+    }),
+    t("W25 ★ 지시를 표준 입력으로 받는 하네스는 인자의 상한보다 긴 지시도 통째로 받는다", async () => {
+      const long = "가".repeat(60_000), r = await run({ prompt: long });
+      assert.ok(Buffer.byteLength(long) > 131_072); assert.equal(r.log.stdin, long); assert.equal(r.code, 0);
+    }),
+    t("W27 ★ 기록이 아주 길어도 맨 앞의 대화 번호와 맨 끝의 까닭을 알린다 — 이어 갈 계정과 대화를 여기서 안다", async () => {
+      const r = await run({ mode: "flood" });
+      assert.ok(fs.statSync(path.join(r.dir, "stream.jsonl")).size > 1_000_000); assert.equal(r.report.conversation, CONV); assert.match(r.report.said, /weekly limit/); assert.match(r.report.summary, /weekly limit/); assert.equal(r.report.exit, 3);
+    }),
+    ...(["SIGHUP", "SIGINT", "SIGTERM"] as const).map((sig, i) => t(`W26 ★ [${sig}] 빌린 Codex 로그인으로 도는 판이 도중에 닫혀도 그 폴더는 남지 않는다`, async () => {
+      const { home, runs, codex } = lent(`home-cut-${i}`, `cut${i}`); let during: string[] = [];
+      const r = await run({ harness: "codex", mode: "hang", home, codex, during: (p, log) => when(() => !!log()?.kid, () => { during = runs(); p.kill(sig); }) });
+      assert.equal(during.length, 1); assert.equal(r.report.stop, "closed"); assert.deepEqual(runs(), []); assert.equal(fs.readFileSync(path.join(home, ".codex", "auth.json"), "utf8"), "MINE"); assert.ok(await gone(r.log.pid));
+    })),
   ];
   //  한 줄이 프로세스 두셋을 띄운다 — 여섯 줄씩 함께 돌린다.
   await Promise.all(Array.from({ length: 6 }, async () => { for (let f; (f = rows.shift());) await f(); }));

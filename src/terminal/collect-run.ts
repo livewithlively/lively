@@ -129,7 +129,7 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
     if (!reading) throw new HttpError(400, "ChatGPT 앱 수집은 목록이나 수집 실행을 골라 주세요");
   }
   const direct = provider === "chatgpt" || (reading && await getClaudeCollectRunner() === "direct");
-  if (direct && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
+  if (direct && !directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
   await refuseMemberOff(memberOf(user), input, provider);
   const { optionalAppGate } = await import("../apps/optional-package-gate.js");
   await optionalAppGate.assertConnect();

@@ -8,7 +8,7 @@
 //  하나 더 생긴다는 뜻을 이미 갖고 있다. 개발 용어(브랜치·포크)는 쓰지 않는다.
 'use strict';
 
-import { anchoredPopover, api, el, toast } from '../core.js';
+import { anchoredPopover, api, el, sayInto, toast } from '../core.js';
 import { icon } from './icons.js';
 import { rememberCreated } from './created-cache.js';
 import { nodeLabel, nodesInOrder, nodeUsable, resolveNodeDefault, type RunNode } from './run-prefs.js';
@@ -163,7 +163,7 @@ export function openForkPopover(anchor: HTMLElement, t: ForkTarget, onOpen: (new
       onOpen(id);
     } catch (e: any) {
       //  서버의 거절 문장(누구 세션인지 · 아직 대화가 없는지 · 그 컴퓨터가 꺼져 있는지)을 그대로 보여 준다 — 창은 닫지 않는다.
-      note.textContent = failText(e);
+      sayInto(note, failText(e));
       note.classList.add('bad'); note.hidden = false;
       busy = false; go.disabled = false; cancel.disabled = false; share.disabled = false; placeSel.disabled = false;
       goText.textContent = '다시 시도';

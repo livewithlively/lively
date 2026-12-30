@@ -43,7 +43,7 @@ const agentRunNow: Capability = {
     const out=await startAgentWork(a.work);
     const run = (id: string, status: string): Record<string, unknown> => ({ id, ref: `conversation:${id}`, status, label: `${a.name} · ${routine ?? "지금 깨움"}` });
     if (out.status === "accepted") return { run: run(out.runId, "queued"), agent: key, routine };
-    if (out.status === "busy") throw new HttpError(409, "같은 일이 아직 돌고 있습니다 — 끝난 뒤에 다시 깨웁니다", { body: { code: "busy", run: run(out.runId, "running") } });
+    if (out.status === "busy") throw new HttpError(409, "같은 작업이 이미 실행 중입니다. 끝난 뒤 다시 실행해 주세요.", { body: { code: "busy", run: run(out.runId, "running") } });
     const code = out.status === "refused" ? out.code : "bad_state";
     throw new HttpError(STATUS[code] ?? 409, "message" in out ? out.message : "깨우지 못했습니다", { body: { code } });
   },

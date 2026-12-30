@@ -295,7 +295,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     el('button', { class: 'btn-text' + (danger ? ' danger' : ''), type: 'button', text, title, onclick });
   const more = (total: number): HTMLElement | null => total > ui.shown
     ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${total - ui.shown}개 더 보기`, onclick: () => { ui.shown += PAGE; renderTrash(host, data, changed); } }) : null;
-  const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', text });
+  const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', say: text });
   const emptyNote = (what: string, how: string): HTMLElement => note(ui.q.trim() ? '찾는 이름이 없어요.' : `버린 ${what}이 없어요. ${how}`);
   const waiting = (): HTMLElement | null => extras ? null : note(extrasFailed ? '목록을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '확인하는 중…');
   const failure = (tab: TrashTab): HTMLElement | null => {

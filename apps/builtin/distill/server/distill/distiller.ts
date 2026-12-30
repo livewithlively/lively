@@ -654,6 +654,7 @@ export async function clearDistillerSeen(distillerId: number): Promise<number> {
 //  방치 배치(org_stranded_seen)도 같은 task_id 로 함께 되돌린다(task-store 의 실패 되돌리기와 같은 짝).
 export interface RequeueSelection {
   taskIds?: number[] | null;
+  sourceIds?: number[];
   requester?: string | null;
   since?: string | null;
   until?: string | null;
@@ -699,6 +700,20 @@ export function buildRequeueTaskWhere(sel: RequeueSelection, p: Params): string 
  *  그래서 «준 값은 맞는 모양이어야 한다» 로 막는다. dry_run 도 boolean 만 받는다(문자열 "false" 를 실행으로 읽지 않는다). */
 export function requeueInputFromRest(input: Record<string, unknown>): { sel: RequeueSelection; dryRun: boolean } {
   let taskIds: number[] | null = null;
+  let sourceIds: number[] | undefined;
+  // 구판이 자료 조건만 무시하고 배치 전체를 되돌릴 수 없도록 묶어서 받는다.
+  if (input.source_ids !== undefined) throw new RangeError("자료를 고를 때는 task_sources 안에 배치와 자료 번호를 함께 넣어야 한다");
+  if (input.task_sources !== undefined) {
+    if (["task_ids", "requester", "since", "until"].some((k) => input[k] !== undefined)) throw new RangeError("task_sources 는 배치 전체나 기간과 함께 고를 수 없다");
+    const pick = input.task_sources as { task_id?: unknown; source_ids?: unknown } | null;
+    const id = pick?.task_id, ids = pick?.source_ids;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 ||
+        !Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some((n) => !Number.isSafeInteger(n) || n <= 0)) {
+      throw new RangeError("task_sources 에 배치 번호 하나와 자료 번호 1~1000개를 양의 정수로 넣어야 한다");
+    }
+    taskIds = [id];
+    sourceIds = [...new Set<number>(ids)];
+  }
   if (input.task_ids !== undefined && input.task_ids !== null) {
     const raw = input.task_ids;
     if (!Array.isArray(raw) || raw.length === 0) throw new RangeError("task_ids 는 배치 id(양의 정수)를 하나 이상 담은 배열이어야 한다");
@@ -714,7 +729,7 @@ export function requeueInputFromRest(input: Record<string, unknown>): { sel: Req
   };
   if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") throw new RangeError("dry_run 은 true 또는 false 여야 한다");
   return {
-    sel: { taskIds, requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
+    sel: { taskIds, ...(sourceIds && { sourceIds }), requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
     dryRun: input.dry_run !== false,
   };
 }
@@ -731,11 +746,13 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
   if (!taskIds.length) return empty;
   const hasKnowledge = `EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = x.source_id)`;
   const noKnowledge = `NOT ${hasKnowledge}`;
+  const scope = sel.sourceIds ? " AND source_id = ANY($2::bigint[])" : "";
+  const values = sel.sourceIds ? [taskIds, sel.sourceIds] : [taskIds];
   const kept = await itemsPool.query(
     `SELECT count(DISTINCT source_id)::int AS n FROM (
        SELECT source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
        UNION ALL SELECT source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-     WHERE ${hasKnowledge}`, [taskIds]);
+     WHERE ${hasKnowledge}${scope}`, values);
   const keptN = Number(kept.rows[0]?.n ?? 0);
   let rows: Array<{ task_id: unknown; n: unknown }>;
   if (dryRun) {
@@ -743,12 +760,12 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
       `SELECT task_id, count(*)::int AS n FROM (
          SELECT source_id, task_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
          UNION ALL SELECT source_id, task_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-       WHERE ${noKnowledge} GROUP BY task_id`, [taskIds])).rows;
+       WHERE ${noKnowledge}${scope} GROUP BY task_id`, values)).rows;
   } else {
     const a = await itemsPool.query(
-      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     const b = await itemsPool.query(
-      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     //  판정 기록을 지우면 잔량이 되살아난다 — clearDistillerSeen 과 같이 커버리지 캐시의 옛 숫자를 버린다(#5147).
     //   안 하면 «requeued: N» 을 받고도 org_distill_duty_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
     if ((a.rowCount ?? 0) + (b.rowCount ?? 0) > 0) bumpCoverageVersion();
@@ -1201,12 +1218,11 @@ export function describeScope(d: DistillerRow): string {
 // 본문 동봉 상한 — 자료당 / 전체. 서버가 이미 쥔 본문을 그대로 주되 프롬프트가 폭주하지 않게 자른다.
 //  자른 것은 **반드시 밝힌다**(조용히 자르면 에이전트가 부분을 전체로 착각해 틀린 지식을 쓴다).
 //
-// ⚠ 단위가 '자'가 아니라 **바이트**인 이유 — 프롬프트는 argv 로 들어간다:
-//   taskScript: `claude -p "$(cat prompt.txt)" …`
+// ⚠ 단위가 '자'가 아니라 **바이트**인 이유 — 프롬프트를 실행 인자로 받는 하네스가 있다(node/headless.ts 의 promptViaArgv).
 //  리눅스는 **인자 하나당 MAX_ARG_STRLEN = 32×4096 = 131,072B** 상한이 있고, 넘으면 exec 이 E2BIG 으로
 //  실패한다(실측: 130,998B exit=0 / 135,000B exit=126 "Argument list too long"). 한글은 UTF-8 3바이트라
-//  '자' 로 세면 최대 3배까지 어긋나 **claude 가 실행조차 안 되는** 배치가 나온다(스트림 0줄, 무한 재시도).
-//  그래서 전체 상한은 바이트로 재고, 프롬프트의 나머지(기준·형식·절차)와 셸 확장 여유까지 빼고 잡는다.
+//  '자' 로 세면 최대 3배까지 어긋나 **하네스가 실행조차 안 되는** 배치가 나온다.
+//  그래서 전체 상한은 바이트로 재고, 프롬프트의 나머지(기준·형식·절차)까지 빼고 잡는다.
 export const DIGEST_PER_SOURCE = 4000;          // 자료당(문자) — 한 자료가 프롬프트를 독식하지 않게
 export const ARG_MAX_STRLEN = 131_072;          // 리눅스 exec 인자 1개 상한(실측)
 export const DIGEST_TOTAL_BYTES = 64_000;       // 전체(바이트) — 상한의 절반. 나머지 프롬프트 몫을 넉넉히 남긴다

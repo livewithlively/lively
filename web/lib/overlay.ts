@@ -7,6 +7,7 @@
 //   서로 달라 지금 합치면 화면이 바뀐다 → **완전 통합은 R29b 범위 밖**이고, 관계만 여기 적어 둔다(후속 판단 필요).
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 import { el, replaceKids, sv } from './dom.js';
+import { sayPlain } from './say.js';
 import { uiText } from './uitext.js';
 import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './toast-text.js';
 
@@ -161,7 +162,9 @@ function tPlace(follow: boolean): void {
     if (!hit || !wrap.contains(hit)) continue;
     const edge = window.innerWidth - r.right; if (at && at.edge <= edge) continue;
     const gap = wide ? 16 : 8, list = f.querySelector('.livc-scroller'), lr = list?.getBoundingClientRect();
-    let spot: TSpot = { side: 'top', y: r.top, right: r.right - gap, gap }, src: unknown = null;
+    // 휴대폰 머리줄은 본문 위에 떠 있다. 세션을 막 열었을 때도 메뉴와 접기 단추를 누를 수 있어야 한다.
+    const headBottom = wide ? 0 : wrap.querySelector(':scope > .sc-head')?.getBoundingClientRect().bottom || 0;
+    let spot: TSpot = { side: 'top', y: Math.max(r.top, headBottom), right: r.right - gap, gap }, src: unknown = null;
     if (wide && lr && lr.height > 160) { spot = { side: 'input', y: lr.bottom, right: r.right - gap, gap: 8 }; src = list; }
     else if (wide) try {
       const w = (f as HTMLIFrameElement).contentWindow as any, s: TSpot | null = w?.livelyNoticeSpot?.() || null;
@@ -172,7 +175,9 @@ function tPlace(follow: boolean): void {
   if (follow && (!at || at.src !== tHeard || at.spot.side !== 'input' || (tAt?.line && !at.spot.line))) return;
   const px = (n?: number): string => n == null ? '' : Math.round(n) + 'px', s = tAt = at ? at.spot : null, top = s?.side === 'top';
   box.toggleAttribute('data-top', top);
-  box.style.top = s && top ? px(s.y + s.gap) : ''; box.style.bottom = s ? (top ? 'auto' : px(window.innerHeight - s.y + s.gap)) : '';
+  box.style.top = s && top
+    ? `calc(max(${px(s.y)}, env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)) + ${px(s.gap)})` : '';
+  box.style.bottom = s ? (top ? 'auto' : px(window.innerHeight - s.y + s.gap)) : '';
   box.style.right = s ? px(window.innerWidth - s.right) : ''; box.style.left = at ? 'auto' : ''; box.style.width = at ? `min(380px, ${px(at.width)})` : '';
   box.style.clipPath = s?.side === 'input' ? `inset(-100vh -100vw ${-s.gap}px -100vw)` : '';   // 드나드는 동안에도 입력칸을 덮지 않는다
   tHear(s?.side === 'input' ? at!.src : null);
@@ -255,12 +260,12 @@ function infoPop(text) {
 //  → fixed 포지션 말풍선을 body 에 붙여 클립·지연 없이 즉시 보여준다(마우스 hover + 키보드 focus). 접근성은 aria-label.
 function withTip(node, text) {
   if (!text) return node;
-  node.setAttribute('aria-label', text);
+  node.setAttribute('aria-label', sayPlain(text));
   let tip: any = null;
   const hide = () => { if (tip) { tip.remove(); tip = null; } };
   const show = () => {
     if (tip) return;
-    tip = el('div', { class: 'hover-tip', role: 'tooltip', text });
+    tip = el('div', { class: 'hover-tip', role: 'tooltip', say: text });
     document.body.append(tip);
     const r = node.getBoundingClientRect();
     tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';

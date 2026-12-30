@@ -206,7 +206,7 @@ function paintObLock(tab: ShellTab | null): void {
       ? '처음 설정 중이에요. 여기서 할 일을 마치면 리브 대화로 돌아가 주세요.'
       : '처음 설정 중이에요. 리브와 앱 연결을 마치면 전체 화면이 열려요.' }),
     onConnect ? null : el('button', { type: 'button', class: 'ob-lockbar-later', text: '앱 연결은 나중에 할게요',
-      title: '처음 설정을 여기서 마칩니다. 앱 연결은 나중에 [가져오기]이나 리브 대화에서 이어 하실 수 있어요.',
+      title: '처음 설정을 여기서 마칩니다. 앱 연결은 나중에 ‘가져오기’나 리브 대화에서 이어 하실 수 있어요.',
       onclick: (ev: Event) => { void deferObLock(ev.currentTarget as HTMLButtonElement); } }));
   if (obLockBar) obLockBar.replaceWith(bar); else root.append(bar);
   obLockBar = bar;
@@ -582,7 +582,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
     el('div', { class: team ? 'v2-relay-card v2-relay-liv' : 'v2-relay-card', role: 'status' },
       relayMark(document, l.ok, team),
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
-      el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? `슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.${team ? '' : ' 이 창은 닫으셔도 됩니다.'}` : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
+      el('p', { class: 'v2-relay-sub', say: liv ? (l.ok ? `슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.${team ? '' : ' 이 창은 닫으셔도 됩니다.'}` : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
         ? (team ? '앱으로 돌아가면 다음 단계로 이어져요.' : '라이블리를 보던 원래 탭이 자동으로 \'연결됨\'으로 바뀌었어요. 이 창은 닫아도 돼요.')
         : l.admin ? `회사 계정이라 관리자가 먼저 허용해야 해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [Outlook 연결]을 다시 누르세요.`
         : team ? '앱으로 돌아가 다시 시도해 주세요.' : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
@@ -2488,7 +2488,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
         if (seq !== tab.seq) return;
         if (e && e.body && e.body.code === 'app_open_expired') { leave(); return; }
         tab.center.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '앱을 열지 못했어요.' }),
-          el('p', { class: 'pn-fine', text: String(e && e.message ? e.message : e) })));
+          el('p', { class: 'pn-fine', say: String(e && e.message ? e.message : e) })));
       }
     } else if (page === 'app-grant' && segs[1]) {
       //  #/app-grant/<앱>?v=<판>&next=<앱 안 경로> — #4482 앱 주소를 맨몸(새 탭 · 폰 홈 화면)으로 연 사람이 그 앱의 도구를
@@ -2590,7 +2590,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       tab.aside.replaceChildren();
     }
   } catch (e: any) {
-    tab.center.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', text: '화면을 불러오지 못했습니다. ' + (e && e.message ? e.message : e) })));
+    tab.center.replaceChildren(el('div', { class: 'v2-center' }, el('p', { class: 'v2-muted', say: '화면을 불러오지 못했습니다. ' + (e && e.message ? e.message : e) })));
   }
   if (tabsApi && tabsApi.active() === tab) applyTabChrome(tab);   // 액자 화면인지가 이제 정해졌다 — 고정 문서를 보일지 다시 맞춘다
   tabsApi?.routed(tab);

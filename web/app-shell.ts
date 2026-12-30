@@ -52,6 +52,7 @@ export { buildFilePreview } from './lib/file-preview.js';   // 파일 원문 —
 export { isHelperSession, onUnheardHandoff, pickHelper, rememberHelperSession } from './lib/helper-sessions.js';
 export { CENTRAL_DEVICE, deviceLogin, firstImportDevice, type ImportDevice, readImportDevices, visibleImportDevices } from './lib/import-devices.js';
 export { wsKey, api, apiUrl, currentWorkspace, TOKEN_KEY } from './lib/net.js';
+export { newestModel } from './lib/model-menu.js';
 export { padTileId } from './lib/pad-hidden.js';
 export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, groupPastByProject, isDismissedSess, pastNames, selectPast, standsInPast } from './lib/past-sess.js';
 export { personSelect } from './lib/person-select.js';

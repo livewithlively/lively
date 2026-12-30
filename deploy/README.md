@@ -331,7 +331,7 @@ includes `install-kit.sh` (same end state as a member's local install, except ga
   **on by default for new installs** (#5031 — `install.sh` runs `install-isolation.sh` and restarts the gateway; opt out with `LIVELY_MEMBER_ISOLATION=off`).
   It is not turned on by default for `OFFLINE=1` / `LIVELY_SERVER_AIS=off` boxes or when re-running over an existing install (`FORCE=1`); use `LIVELY_MEMBER_ISOLATION=on` there.
   A member's OS account and their own Claude/ChatGPT (about 700MB) are created the first time they open a session or job on this server — a web session, a server AI
-  [Connect] in first setup, a project chat, an agent job, and so on. No cost for people who only use AI on their PC.
+  [Connect] in first setup, an agent job, and so on. No cost for people who only use AI on their PC.
   Existing boxes keep their mode on update — to turn it on, run `sudo GATEWAY_USER=<gateway user> bash deploy/linux/install-isolation.sh` and restart the gateway (members log in to their AIs again).
   To turn it off on an isolated box, set `LIVELY_MEMBER_ISOLATION=off` in `.env` and restart the gateway.
   With isolation, logins for all five AIs (Claude, ChatGPT, Gemini, Grok, Cursor) stay in each

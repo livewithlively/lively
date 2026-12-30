@@ -157,6 +157,8 @@ console.log(`[boot] ${installTenantBinding()}`);
     leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
   };
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
+    restoreCodexCache: async (osUser, sessionId, conversation) =>
+      (await import("./terminal/codex-resume-cache.js")).codexResumeCache({ osUser, sessionId }, "restore", conversation),
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     sessionAssets: {
       controlRoot: stateRoot,
@@ -392,6 +394,7 @@ registerWebUi(app, verifier, appServers);
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {
   ...projectSource,
+  sessionRoutesMounted: true,
   isProjectMember: (id, m) => v6IsProjectMember(id, m),
   listProjectActivities: (id, a, l, o) => listProjectActivities(id, a, l, o),
 });

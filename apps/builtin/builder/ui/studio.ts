@@ -2057,7 +2057,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     if (row && nm && String(row.label || '').trim() !== builderSessionLabel(nm, rec.mode)) void relabel(rec.sid, nm, rec.mode);
     S.chat = renderSession(chatHost, { projects: [], sessions: mergeSessions(rows, logs as any[]), loadedAt: Date.now() } as any, rec.sid, { solo: true, isVisible: () => !!root && chatHost.isConnected });
   } catch (e: any) {
-    chatHost.replaceChildren(el('p', { class: 'v2-muted', text: 'AI 세션을 열지 못했어요. ' + (e && e.message ? e.message : e) }));
+    chatHost.replaceChildren(el('p', { class: 'v2-muted', say: 'AI 세션을 열지 못했어요. ' + (e && e.message ? e.message : e) }));
   }
 }
 

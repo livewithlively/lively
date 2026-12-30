@@ -390,7 +390,7 @@ ensure_server_ais() {
 # 구성원 격리(#524)를 새 설치의 기본으로 켠다(#5031). 종전엔 손으로 `sudo bash deploy/linux/install-isolation.sh` 를 돌려야 켜져,
 #  기본 설치 박스는 구성원 세션이 게이트웨이 유저 하나로 돌았다 — 서로의 AI 로그인 정보가 보이고, 클로드 밖의 AI 는 박스 공용 계정이며,
 #  조직 스킬 받은 목록을 같이 써 남의 스킬 파일을 지울 수 있었다(#5019 남은 한계). 비용(구성원마다 OS 계정 · 그 사람 몫 클로드·챗GPT
-#  ≈700MB)은 그 사람이 이 서버에서 세션·작업을 처음 열 때 든다(웹 세션 · 처음 설정의 서버 AI 연결 · 프로젝트 대화 · 에이전트 작업 등 —
+#  ≈700MB)은 그 사람이 이 서버에서 세션·작업을 처음 열 때 든다(웹 세션 · 처음 설정의 서버 AI 연결 · 에이전트 작업 등 —
 #  src/terminal/profiles.ts ensureMemberOsUser). PC 의 AI 만 쓰는 사람은 0 이다.
 #  건너뛰는 경우(로그만 — 모두 0 으로 돈다):
 #   · LIVELY_MEMBER_ISOLATION=off — 1인용·디스크 작은 박스. 게이트웨이도 같은 값을 하드 킬로 읽는다(terminal-isolation.ts isolationEnabled).

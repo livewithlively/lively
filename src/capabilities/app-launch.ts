@@ -120,7 +120,7 @@ export async function launchAppFor(input: Record<string, unknown>, user: LivelyU
   //  판 — 정하지 않았으면 이 사람이 보는 판의 주소. 남의 초안이 걸린 앱의 초안 주소는 없는 판과 같다(그 초안은 고친 사람만 본다).
   const variant: AppVariant = asked ?? addressVariantFor(app, viewer);
   const view = addressViewFor(app, viewer, variant);
-  if (view === "none") throw new HttpError(404, `앱 '${appId}' 에 열 수 있는 초안 판이 없습니다`);
+  if (view === "none") throw new HttpError(404, `${appId} 앱에 열 수 있는 비공개 버전이 없습니다.`);
   //  화면 키는 그 판의 화면에서 — 공개 판을 여는데 남의 초안이 깔려 있으면 설치된 화면이 아니라 공개 판 행의 화면을 본다.
   //  저장소 실패는 503 — «공개 판 없음» 으로 읽어 설치된 화면(남의 초안)의 화면 키로 판정하지 않는다.
   let pub: { manifest: unknown; files: unknown[] } | null = null;
@@ -128,7 +128,7 @@ export async function launchAppFor(input: Record<string, unknown>, user: LivelyU
     try { pub = await d.getAppVersion(appId, app.published_version_no as number); } catch (e) {
       //  까닭은 로그로만 — DB · 저장소 오류 글(주소 · 역할 이름)을 구성원에게 내보이지 않는다.
       logger.error({ err: e instanceof Error ? e.message : String(e), app: appId }, "[app-launch] 공개 판 화면을 읽지 못했다");
-      throw new HttpError(503, `앱 '${appId}' 의 공개 판 화면을 읽지 못했습니다 — 잠시 뒤 다시 열어 주세요`);
+      throw new HttpError(503, `${appId} 앱의 공개 버전을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.`);
     }
   }
   const pages = pub ? uiPagesFromFiles(pub.manifest, pub.files as AppFile[]) : await d.listUiAssets(appId);
@@ -136,7 +136,7 @@ export async function launchAppFor(input: Record<string, unknown>, user: LivelyU
   //   판정)은 화면 파일이 없어도 연다: 앱 주소의 모든 경로를 그 판의 함수가 답한다. `?page=` 도 서버가 맡는다(쪽 번호 같은 앱의 쿼리일 수 있다 —
   //   화면 키로 따지지 않는다). 화면 파일이 없으면 라이블리 화면이 바꿔 띄울 종전 화면(srcdoc)도 없다 — fallback 으로 알린다.
   const server = serverDeclOf(pub ? pub.manifest : app.manifest) !== null && appServerEnv(d.env, tenant.slug) !== null;
-  if (pages.length === 0 && !server) throw new HttpError(404, `앱 '${appId}' 에 UI 페이지가 없습니다`);
+  if (pages.length === 0 && !server) throw new HttpError(404, `${appId} 앱에는 화면이 없습니다.`);
   const path = parseAppPath(next);
   const wantPage = path?.page ?? null;
   const known = wantPage !== null && pages.some((p) => p.page_key === wantPage);

@@ -51,7 +51,7 @@ assert.equal(bad.success, false);
 if (!bad.success) {
   const msg = bad.error.issues.map((i) => i.message).join(" ");
   assert.match(msg, /정의/, "오류 문구에 '정의' 가 있어야 한다");
-  assert.match(msg, /담지 않는/, "무엇을 담고 무엇을 담지 않는지를 안내해야 한다");
+  assert.match(msg, /포함할 지식과 포함하지 않을 지식/, "무엇을 넣고 무엇을 넣지 않는지를 안내해야 한다");
 }
 
 // 8) 고칠 때는 선택 유지

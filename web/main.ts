@@ -37,7 +37,7 @@ import { relayReturnOf, renderPublicRelayLanding } from './lib/relay-return.js';
 import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/desktop-login-return.js';   // #6238 앱 넘겨받기 도중의 로그인 — 마치면 넘김 입구로
 import { installAppleSwitches } from './lib/apple-switch.js';
 import { installSelectionMotion } from './lib/selection-motion.js';   // #6920 선택 탭의 움직이는 표시 — 셸 · 액자 · 클래식이 같은 것을 쓴다
-import { installPhoneSave } from './lib/phone-save.js';   // #6565 아이폰 앱의 내려받기 → 공유 창
+import { installPhoneSave } from './lib/phone-save.js';
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -77,7 +77,7 @@ applyTheme();
 watchTheme();
 installSelectionMotion(document);
 installAppleSwitches(document);
-installPhoneSave();   // #6565 로그인 화면 · 액자(?embed=1)까지 모든 판에 — 아이폰 앱이 아니면 아무것도 하지 않는다
+installPhoneSave();   // 휴대폰 앱의 문서와 같은 출처 액자에서 파일 저장을 연결한다.
 {
   // 클래식 상단바 순환 버튼(시스템→라이트→다크). v2 셸은 사이드바에 자체 토글(web/v2/side.ts).
   const tb = document.getElementById('theme-btn');

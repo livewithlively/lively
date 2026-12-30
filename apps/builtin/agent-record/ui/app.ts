@@ -180,7 +180,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
   ext.checked = reqs.some((r) => r.kind === 'external');
   ext.addEventListener('change', () => { reqs = ext.checked ? [...reqs, { kind: 'external' }] : reqs.filter((r) => r.kind !== 'external'); emit(); });
   const extBox = el('div', {}, el('label', { class: 'ag-tool' }, ext, el('span', {}, el('strong', {}, '바깥 사람(라이블리 구성원이 아닌 사람)'),
-    el('small', {}, '관리자가 슬랙 봇 연결에서 [바깥 사람 요청]을 켠 곳에서만 받아요. 회사 자료가 바깥으로 나갈 수 있어요.'))));
+    el('small', { say: '관리자가 슬랙 봇 연결에서 [바깥 사람 요청]을 켠 곳에서만 받아요. 회사 자료가 바깥으로 나갈 수 있어요.' }))));
   return el('div', { class: 'ag-req' }, mode, el('small', { class: 'ag-mute' }, '책임자는 늘 요청할 수 있어요.'), picks, appBox, extBox);
 }
 
@@ -193,7 +193,7 @@ function exposureBox(agentKey: string | null): { node: HTMLElement; recount: (re
     node.hidden = false;
     const e = exposureLines(x);
     node.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
-    replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', {}, l))]);
+    replaceKids(node, [el('strong', {}, note ?? e.head), ...e.lines.map((l) => el('small', { say: l }))]);
   };
   //  요청 관계 · 쓰기 범위(#5827 2단계 — 그 채널의 사람이 에이전트의 글을 받는다)를 저장 전 값으로 센다. 주지 않은 것은 저장된 값.
   const recount = (reqs: Requester[] | null, writes?: SpecLike['writes'] | null): void => {
@@ -361,7 +361,7 @@ function feedbackTile(o: J, redraw: () => void): HTMLElement {
   const may = o.viewer_may_request !== false;
   return tile('w2 h1', head('피드백', 'chat', 'violet'),
     may ? el('div', { class: 'ag-fb' }, box, send1)
-      : el('p', { class: 'ag-mute' }, '피드백은 이 에이전트에게 일을 맡길 수 있는 사람이 남겨요. 바꾸고 싶은 점은 [설정]에서 제안할 수 있어요. 책임자가 승인하거나 반려해요.'),
+      : el('p', { class: 'ag-mute', say: '피드백은 이 에이전트에게 일을 맡길 수 있는 사람이 남겨요. 바꾸고 싶은 점은 [설정]에서 제안할 수 있어요. 책임자가 승인하거나 반려해요.' }),
     fb.length ? el('div', { class: 'ag-list' }, fb.map((f) => el('div', { class: 'ag-li' }, dot(f.delivered ? 'off' : 'watch'),
       el('span', {}, el('strong', {}, f.body_md), el('small', {}, `${f.author_name ?? who(f.author)} · ${whenLabel(f.at)} · ${f.delivered ? '전달됨' : '다음 실행에 전해요'}`)))))
       : null);
@@ -781,7 +781,7 @@ function judgeCard(x: J, redraw: () => void): HTMLElement {
       if (!ex) return;
       const e = exposureLines(ex);
       exp.className = `ag-exp ${e.tone === 'warn' ? 'ag-warn' : 'ag-mute'}`;
-      replaceKids(exp, [el('strong', {}, `이 변경을 승인하면: ${e.head}`), ...e.lines.map((l) => el('small', {}, l))]);
+      replaceKids(exp, [el('strong', {}, `이 변경을 승인하면: ${e.head}`), ...e.lines.map((l) => el('small', { say: l }))]);
       exp.hidden = false;
     }).catch(() => { /* 노출을 못 세도 판정은 그대로 한다 */ });
   }
@@ -940,7 +940,7 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
       if (params.get('tab') === 'work') historyAgent = s1;
     }
   } catch (e) {
-    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '불러오지 못했어요'), el('p', {}, errText(e)), el('a', { class: 'ag-btn', href: '#/agents' }, '목록으로')));
+    replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '불러오지 못했어요'), el('p', { say: errText(e) }), el('a', { class: 'ag-btn', href: '#/agents' }, '목록으로')));
   }
   if (current.get(center) !== mine) return;
   replaceKids(page, stage);

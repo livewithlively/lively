@@ -310,7 +310,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       safe ? el('a', { class: 'wk-banner-link', href: safe, target: '_blank', rel: 'noopener noreferrer', glyph: '원본 열기 ↗' }) : null);
   } else if (always) {
     banner = el('div', { class: 'wk-banner always' },
-      el('span', { class: 'wk-banner-txt', text: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
+      el('span', { class: 'wk-banner-txt', say: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
       el('a', { class: 'wk-banner-link', href: '#/system/injection-map', text: '세션 주입 열기' }));
   }
 
@@ -518,7 +518,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         relatedBox.replaceChildren(
           el('div', { class: 'sec-label sec-label-row' },
             el('span', { text: '비슷한 지식' }),
-            el('span', { class: 'kn-sim-hint', title: '뜻이 비슷한 문서를 자동으로 추천합니다. 직접 연결한 [연결된 지식]과는 다릅니다', text: '자동 · 의미 유사도' })),
+            el('span', { class: 'kn-sim-hint', title: '뜻이 비슷한 문서를 자동으로 추천합니다. 직접 연결한 ‘연결된 지식’과는 다릅니다', text: '자동 · 의미 유사도' })),
           el('div', { class: 'kn-linkrows' }, ...rel.map(knSimilarItem)));
         relatedBox.hidden = false;
       } catch (_) { /* 임베딩 off 등 → 숨김 유지 */ }

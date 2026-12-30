@@ -30,7 +30,7 @@ export function outlookAdminConsentBox(url: string | null | undefined, opts: { s
       else toast('복사하지 못했습니다. [관리자로 직접 열기]의 주소를 보내 주세요', true);
     });
     host.replaceChildren(
-      el('span', { text: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${OUTLOOK_ADMIN_AFTER}` : OUTLOOK_ADMIN_TIP }),
+      el('span', { say: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${OUTLOOK_ADMIN_AFTER}` : OUTLOOK_ADMIN_TIP }),
       el('div', { class: 'cn-acts', style: 'margin-top:6px' }, copy, link));
   };
   if (url) paint(url);

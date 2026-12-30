@@ -272,8 +272,8 @@ test("노드 화면 전용 작업은 켬·끔만 허용하고 일반 등록과 �
   for (const input of [
     { id: "new", action: "node_action" }, { id: "nodeact-reserved", action: "refresh_repo" },
     { id, enabled: false, note: "추가" }, { id, action: "refresh_repo" },
-  ]) await assert.rejects(set(input), { status: 400, message: /node_action/ });
-  await assert.rejects(call("cron_run_now", { id }), { status: 400, message: /노드 작업/ });
+  ]) await assert.rejects(set(input), { status: 400, message: /저장 공간 정리 예약입니다/ });
+  await assert.rejects(call("cron_run_now", { id }), { status: 400, message: /저장 공간 정리는 여기서 바로 실행할 수 없습니다/ });
   await assert.rejects(set({ id, enabled: true }, other), { status: 403 });
   assert.equal(db.writes.length, 0);
   await set({ id, enabled: false });

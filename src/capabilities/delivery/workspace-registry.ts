@@ -118,16 +118,16 @@ async function requireOwner(ws: RegistryWorkspace, memberId: string): Promise<vo
 function leaveRefusal(plan: Exclude<LeavePlan, { ok: true }>, wsName: string): HttpError {
   switch (plan.reason) {
     case "primary":
-      return new HttpError(400, "primary 는 명부가 없습니다 — 박스 멤버 전원이 접근합니다");
+      return new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
     case "not-member":
       return new HttpError(403, "이 워크스페이스의 구성원이 아닙니다");
     case "alone":
-      return new HttpError(400, "혼자 쓰는 워크스페이스입니다 — 나가기 대신 보관(workspace_delete)하세요");
+      return new HttpError(400, "혼자 쓰는 워크스페이스에서는 나갈 수 없습니다. 더 쓰지 않으려면 워크스페이스를 보관해 주세요.");
     case "bad-transfer":
       return new HttpError(400, "주인을 넘길 사람이 이 워크스페이스의 구성원이 아닙니다(자기 자신에게는 넘길 수 없습니다)");
     case "needs-transfer": {
       const err = new HttpError(400,
-        `'${wsName}' 의 관리자가 나 하나뿐이라 그냥 나갈 수 없습니다 — transfer_to 로 넘길 분을 정해 주세요.`);
+        `${wsName}의 관리자가 나뿐이라 나갈 수 없습니다. 먼저 관리자를 넘겨받을 사람을 선택해 주세요.`);
       (err as HttpError & { candidates?: string[] }).candidates = plan.candidates;
       return err;
     }
@@ -147,9 +147,8 @@ const requireRegistry = (): void => {
     //  왔다는 건 자동 활성화가 실패했거나(사유는 workspace_registry_status 의 activation_error) 매니지드라는 뜻.
     const err = lastActivationError();
     throw new HttpError(400,
-      "다중 워크스페이스가 아직 활성화되지 않았습니다 — 부팅 자동 활성화가 안 됐다면 사유를 확인하세요" +
-      (err ? ` (마지막 실패: ${err})` : "") +
-      " (매니지드 워크스페이스라면 app.lvly.io 홈에서 만듭니다)");
+      "이 서버에서는 아직 워크스페이스를 여러 개 쓸 수 없습니다. 관리자에게 서버 상태를 확인해 달라고 요청해 주세요." +
+      (err ? ` (${err})` : ""));
   }
 };
 
@@ -376,8 +375,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       const n = await countWorkspaceMembers(ws.id);
       if (n >= 2) {
         throw new HttpError(400,
-          `함께 쓰는 분이 ${n - 1}명 있어 이 워크스페이스는 보관할 수 없습니다 — ` +
-          "나만 빠지려면 workspace_leave(나가기)를 쓰고, 치우려면 구성원이 모두 나간 뒤에 하세요.");
+          `함께 쓰는 구성원이 ${n - 1}명 있어 보관할 수 없습니다. 구성원이 모두 나간 뒤 보관할 수 있습니다. 나만 빠지려면 이 워크스페이스에서 나가 주세요.`);
       }
       await archiveWorkspace(ws.id);
       // 보관된 워크스페이스로 가는 초대는 갈 곳이 없다 — 함께 거둬야 받는 사람 화면에 유령이 남지 않는다.
@@ -405,7 +403,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       }
       requireRegistry();
       const ws = await findWs(input.slug);
-      if (ws.id === PRIMARY_TENANT_ID) throw new HttpError(400, "primary 는 명부가 없습니다 — 박스 멤버 전원이 접근합니다");
+      if (ws.id === PRIMARY_TENANT_ID) throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
       await requireOwner(ws, id);
       // #1875 — 종전엔 여기서 "개인 워크스페이스에는 멤버를 넣을 수 없습니다"로 막았다. 그 벽이
       //  개인→팀 경로를 통째로 막고 있었다(사람을 부르려면 워크스페이스를 새로 만들어 옮겨야 했다).
@@ -445,7 +443,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       if (!memberId) throw new HttpError(400, "member_id 가 필요합니다");
       // #1875 D5' — 종전 안내("워크스페이스를 보관하세요")는 이제 거짓이다: 팀은 보관 자체가 막힌다.
       if (memberId === ws.owner_member) throw new HttpError(400,
-        "만든 사람(owner)은 뺄 수 없습니다 — 구성원이 모두 나간 뒤에 보관할 수 있습니다");
+        "워크스페이스를 만든 사람은 뺄 수 없습니다. 구성원이 모두 나가면 워크스페이스를 보관할 수 있습니다.");
       await removeWorkspaceMember(ws.id, memberId);
       const n = await countWorkspaceMembers(ws.id);
       return { workspace: ws.slug, members: await listWorkspaceMembers(ws.id), member_count: n, kind_effective: kindEffective(n) };
@@ -543,7 +541,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       requireRegistry();
       const ws = await findWs(input.slug);
       if (ws.id === PRIMARY_TENANT_ID)
-        throw new HttpError(400, "primary 는 명부가 없습니다 — 이 박스의 구성원 전원이 접근합니다(설정 ▸ 구성원)");
+        throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 씁니다. 구성원은 [전체 설정]의 [구성원]에서 관리해 주세요.");
       // 명부 안의 사람만 본다. 남의 개인 워크스페이스 명부가 admin 에게도 보이면 안 된다(#1750 의 규율).
       const role = await getWorkspaceMemberRole(ws.id, id);
       if (!role && ws.owner_member !== id) throw new HttpError(403, "이 워크스페이스의 구성원만 볼 수 있습니다");
@@ -600,7 +598,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       requireRegistry();
       const ws = await findWs(input.slug);
       if (ws.id === PRIMARY_TENANT_ID)
-        throw new HttpError(400, "primary 에는 초대가 없습니다 — 이 박스의 구성원 전원이 이미 접근합니다");
+        throw new HttpError(400, "기본 워크스페이스는 이 서버의 구성원 모두가 이미 쓰고 있어 초대할 필요가 없습니다.");
       await requireOwner(ws, id);
       let email: string;
       try { email = normalizeInviteEmail(input.email); }
@@ -649,7 +647,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       requireMember(user);
       if (!managedMode())
-        throw new HttpError(400, "이 박스는 초대 메일을 보내지 않습니다 — 초대받은 분이 로그인하면 화면에 초대가 뜹니다.");
+        throw new HttpError(400, "이 서버에서는 초대 메일을 보내지 않습니다. 초대받은 사람이 로그인하면 화면에 초대가 나타납니다.");
       const t = await resolveCpTarget(user);
       const r = await callCp<CpInviteOut>(t!, "/api/tenant/workspace-invite-resend",
         { workspace_id: input.workspace_id ?? input.slug, email: input.email }, { timeoutMs: 45_000 });

@@ -382,8 +382,8 @@ const adminTok = await call("app_server_token_mint", { app_id: "srv" }, boss);
     presignPut: async (key) => `http://127.0.0.1:${zport}/${encodeURIComponent(key)}`, headZip: async (key) => (zips.has(key) ? { size: zips.get(key).length } : null),
     deleteZip: async (key) => { deletedZips.push(key); zips.delete(key); } });
   const touched = log.slice(n0).filter((x) => ["createFunction", "updateFunctionCode", "updateFunctionConfiguration", "publishVersion", "invoke", "putAlias"].includes(x[0]));
-  chk("G2 ★ 공개 키 없음 · 깨진 키 · 라이블리 주소 못 정함 → 실패 · AWS 함수에 손대지 않음", g2.status === "failed" && /공개 키/.test(String(g2.error)) && g2b.status === "failed"
-    && g2c.status === "failed" && /LIVELY_API_URL/.test(String(g2c.error)) && touched.length === 0, JSON.stringify({ g2: g2.error, g2b: g2b.error, g2c: g2c.error, touched }));
+  chk("G2 ★ 공개 키 없음 · 깨진 키 · 라이블리 주소 못 정함 → 실패 · AWS 함수에 손대지 않음", g2.status === "failed" && /LIVELY_APP_IDENTITY_PUBKEYS/.test(String(g2.error)) && g2b.status === "failed"
+    && g2c.status === "failed" && /라이블리 주소를 확인하지 못해/.test(String(g2c.error)) && touched.length === 0, JSON.stringify({ g2: g2.error, g2b: g2b.error, g2c: g2c.error, touched }));
 }
 
 // G2d ★ 신원 공개 키가 없을 때 «새 앱» 의 첫 배포가 503 이면 함수 줄이 남지 않는다 — 줄을 잡기 전에 본다(#4792 함수 수 칸을 빈 줄이 차지하지 않게 ·
@@ -397,7 +397,7 @@ const adminTok = await call("app_server_token_mint", { app_id: "srv" }, boss);
   try { r = await call("app_server_deploy", { app_id: "g2new", wait_s: 120 }, alice, aliceCtx); } finally { process.env.LIVELY_APP_IDENTITY_PUBKEYS = keepKeys; }
   const after = Number((await q(`SELECT count(*)::int AS n FROM org_app_server`))[0].n);
   const left = (await q(`SELECT 1 FROM org_app_server WHERE app_id='g2new'`))[0];
-  chk("G2d ★ 공개 키 없음 → 새 앱의 첫 배포 실패 · 함수 줄이 남지 않는다(함수 수 칸을 안 차지한다)", r.status === "failed" && /공개 키/.test(String(r.error)) && !left && after === before,
+  chk("G2d ★ 공개 키 없음 → 새 앱의 첫 배포 실패 · 함수 줄이 남지 않는다(함수 수 칸을 안 차지한다)", r.status === "failed" && /LIVELY_APP_IDENTITY_PUBKEYS/.test(String(r.error)) && !left && after === before,
     JSON.stringify({ status: r.status, error: r.error, row: !!left, before, after }));
   await call("org_app_remove", { app_id: "g2new" }, boss);
 }
