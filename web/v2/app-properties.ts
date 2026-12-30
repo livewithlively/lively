@@ -162,6 +162,10 @@ export function openAppProperties(ref: AppRef, sessionId?: string | null, before
   const win = dialog({ title: '앱 속성', kind: 'side', closed: () => controller.abort() });
   const go = (href: string): void => { win.close(); beforeNavigate?.(); location.hash = href; };
   const load = async (): Promise<void> => {
+    // 다시 시도 단추를 지우기 전에 초점을 속성 창으로 돌린다.
+    if (win.body.contains(document.activeElement)) {
+      win.body.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+    }
     win.body.replaceChildren(loading('앱 속성을 불러오는 중'));
     try {
       const p: AppProperties = await api(path + '?' + query, { signal: controller.signal, cache: 'no-store' });
