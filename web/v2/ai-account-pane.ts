@@ -8,7 +8,7 @@
 //  ⚠ 이 창의 디자인 규칙(지식 settings-modal-design-rule-6657): 이름 · 상태 · 단추만 둔다. 설명 문장을 붙이지 않는다.
 //    한 줄에 단추 하나([관리 ▾] 안에 나머지), 파란 채운 단추는 화면에 많아야 하나, 상태는 점 + 짧은 말.
 //  로그인 절차(주소 · 코드 · 폴링)는 여기서 만들지 않는다 — 중앙 컴퓨터와 계정 추가는 lib/ai-login-inline, 다른 컴퓨터는 device-ai-panel 의 것을 부른다.
-import { api, el, errorNote, hasScope, relTime, state, toast } from '../core.js';
+import { api, el, errorNote, hasScope, relTime, sayInto, state, toast } from '../core.js';
 import { confirmDialog, skeleton } from '../ui-primitives.js';
 import { button, group, none, paint, row as setRow, status as dot, toggle } from '../settings-ui.js';   // #6702 맨 아래 묶음
 import { CLAUDE_CONNECTOR_STATUS_LABEL, scanErrorText } from '../lib/claude-connectors.js';
@@ -173,7 +173,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const shown = el('code', { text: '…' });
     const copy = btn('복사', () => { void navigator.clipboard?.writeText(shown.textContent || '').then(() => toast('코드를 복사했습니다.'), () => toast('복사하지 못했습니다.', true)); });
     let handle: ReturnType<typeof start> | null = null;
-    const fail = (m: string): void => { say.textContent = m; retry.hidden = !m; if (another) another.hidden = !m; };
+    const fail = (m: string): void => { sayInto(say, m); retry.hidden = !m; if (another) another.hidden = !m; };
     async function submit(): Promise<void> {
       const v = code.value.trim();
       if (!v) { code.focus(); return; }

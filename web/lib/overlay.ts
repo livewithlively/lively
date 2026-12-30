@@ -7,6 +7,7 @@
 //   서로 달라 지금 합치면 화면이 바뀐다 → **완전 통합은 R29b 범위 밖**이고, 관계만 여기 적어 둔다(후속 판단 필요).
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 import { el, replaceKids, sv } from './dom.js';
+import { sayPlain } from './say.js';
 import { uiText } from './uitext.js';
 import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './toast-text.js';
 
@@ -255,12 +256,12 @@ function infoPop(text) {
 //  → fixed 포지션 말풍선을 body 에 붙여 클립·지연 없이 즉시 보여준다(마우스 hover + 키보드 focus). 접근성은 aria-label.
 function withTip(node, text) {
   if (!text) return node;
-  node.setAttribute('aria-label', text);
+  node.setAttribute('aria-label', sayPlain(text));
   let tip: any = null;
   const hide = () => { if (tip) { tip.remove(); tip = null; } };
   const show = () => {
     if (tip) return;
-    tip = el('div', { class: 'hover-tip', role: 'tooltip', text });
+    tip = el('div', { class: 'hover-tip', role: 'tooltip', say: text });
     document.body.append(tip);
     const r = node.getBoundingClientRect();
     tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
@@ -276,10 +277,26 @@ function withTip(node, text) {
 
 // 앵커에 붙는 팝오버 — 아래 공간이 모자라면 **위로 뒤집는다**(하단 플로팅 바처럼 화면 바닥에 붙은 앵커용).
 //  스타일은 대시보드 팝오버(.dash-pop / .dash-pop-panel)를 그대로 쓴다 — 화면마다 다른 팝오버가 되지 않게.
+// 앵커가 얹힌 «층» 위로 팝오버를 올린다. 팝오버는 body 에 붙으므로 body 에서 겨루는 상대는 앵커의 **가장 바깥** z-index 조상
+//  (프로젝트 창 .pjv-pm-back · 허브 도구 창 · 태스크 창 등 210~220)이다. .dash-pop 기본값(80)이 그보다 낮으면 팝오버가 제 앵커의
+//  창 밑에 깔려 안 보였다(프로젝트 창 안 [공유]). 앵커가 그런 층에 없으면 아무것도 바꾸지 않는다 — 지금 보이는 화면은 그대로다.
+//  중첩 서브메뉴(.dash-submenu)도 같은 식으로 부모 팝오버 위에 선다.
+function liftOverAnchorLayer(anchor: Element, panel: HTMLElement): void {
+  panel.style.zIndex = '';
+  let z = NaN;
+  for (let n: Element | null = anchor; n && n !== document.body; n = n.parentElement) {
+    const v = parseInt(getComputedStyle(n).zIndex, 10);
+    if (!Number.isNaN(v)) z = v;   // 바깥으로 갈수록 덮어써 — 마지막에 남는 게 가장 바깥 층
+  }
+  const own = parseInt(getComputedStyle(panel).zIndex, 10);
+  if (!Number.isNaN(z) && (Number.isNaN(own) || z >= own)) panel.style.zIndex = String(z + 1);
+}
+
 function anchoredPopover(anchor: any, panel: any): () => void {
   document.querySelectorAll('.dash-pop').forEach((n) => n.remove());
   panel.classList.add('dash-pop');
   document.body.append(panel);
+  liftOverAnchorLayer(anchor, panel);
   const r = anchor.getBoundingClientRect();
   const pw = panel.offsetWidth || 264, ph = panel.offsetHeight || 240;
   const below = window.innerHeight - r.bottom - 8;
@@ -340,6 +357,7 @@ function closeOverlay(back: HTMLElement): void {
 
 export {
   anchoredPopover,
+  liftOverAnchorLayer,
   closeOverlay,
   focusMovedIntoFrame,
   infoPop,

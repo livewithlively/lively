@@ -181,8 +181,8 @@ function resolveIn(base: string, rel: unknown, requireFile: boolean): string {
  */
 export async function planProjectZip(store: ProjectStorage, rels: readonly string[], projectName: string, maxFiles = ZIP_MAX_FILES)
   : Promise<{ entries: ZipStreamEntry[]; files: number; bytes: number; defaultName: string }> {
-  if (!rels.length || rels.length > ZIP_MAX_PICKS) throw new HttpError(400, `한 번에 고를 수 있는 것은 ${ZIP_MAX_PICKS}개까지예요`);
-  const tooMany = (): HttpError => new HttpError(413, `파일이 ${maxFiles.toLocaleString("ko-KR")}개를 넘어 한 번에 묶을 수 없어요 — 폴더를 나눠 받아 주세요`);
+  if (!rels.length || rels.length > ZIP_MAX_PICKS) throw new HttpError(400, `한 번에 ${ZIP_MAX_PICKS}개까지 선택할 수 있습니다.`);
+  const tooMany = (): HttpError => new HttpError(413, `파일이 ${maxFiles.toLocaleString("ko-KR")}개를 넘어 한 번에 내려받을 수 없습니다. 폴더를 나눠 받아 주세요.`);
   const entries: ZipStreamEntry[] = [];
   const used = new Set<string>();
   const tops: string[] = [];
@@ -297,7 +297,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   //  안쪽 프로젝트 폴더 목록(nested)은 요청마다 한 번 읽는다(projectFoldersUnder) — 묶음 옮기기에서 항목마다 묻지 않게.
   const assertNotProjectFolder = (project: { folder: string }, nested: readonly string[], ...rels: string[]): void => {
     for (const rel of rels) {
-      if (isFolderOrAncestorOf(path.join(project.folder, rel), nested)) throw new HttpError(400, "프로젝트 폴더(또는 그것을 담은 폴더)라 이름을 바꾸거나 옮길 수 없어요");
+      if (isFolderOrAncestorOf(path.join(project.folder, rel), nested)) throw new HttpError(400, "프로젝트 폴더이거나 프로젝트 폴더가 들어 있는 폴더라 이름을 바꾸거나 옮길 수 없습니다.");
     }
   };
 
@@ -455,7 +455,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const before = cond ? async (): Promise<void> => {
       const st = await store.stat(abs);
       const now = !st ? "absent" : st.file ? `${st.size}:${Math.floor(st.mtime)}` : "other";
-      if (now !== cond) throw new HttpError(412, "올리는 사이 서버의 파일이 바뀌었습니다 — 바꾸지 않았습니다");
+      if (now !== cond) throw new HttpError(412, "올리는 사이 서버의 파일이 바뀌어 저장하지 않았습니다. 파일을 확인한 뒤 다시 올려 주세요.");
     } : undefined;
     try { await store.receive(req, abs, MAX_UPLOAD, before); }
     catch (e) { if (e instanceof HttpError) throw e; const he = uploadError(e, MAX_UPLOAD); if (!he) return; throw he; } // he=null → 업로드 취소, 응답할 상대가 없다
@@ -479,7 +479,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const { entries, files, bytes, defaultName } = await planProjectZip(store, rels, project.name);
     const zipName = zipDownloadName(req.query.name ?? defaultName);
     const release = takeZipSlot(userOf(req).userId || "?");
-    if (!release) throw new HttpError(429, "앞의 zip 이 아직 나가는 중이에요 — 끝나면 다시 받아 주세요");
+    if (!release) throw new HttpError(429, "먼저 요청한 zip 파일을 아직 내려받는 중입니다. 끝나면 다시 받아 주세요.");
     res.once("close", release);
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(zipName)}`);
@@ -497,7 +497,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
       if (e instanceof ZipAbortedError) return;   // 받는 사람이 끊었다 — 응답할 상대가 없다
       logger.warn({ err: e, project: project.id }, "[project] 폴더 내려받기(zip) 실패");
       //  이미 보내기 시작했으면 끊는다 — 끝 레코드 없는 zip 은 풀개가 «망가진 파일» 로 알린다(조용히 일부만 든 정상 zip 이 되지 않는다).
-      if (!res.headersSent) throw new HttpError(500, "묶어 보내지 못했어요 — 다시 받아 주세요");
+      if (!res.headersSent) throw new HttpError(500, "zip 파일을 만들지 못했습니다. 다시 받아 주세요.");
       res.destroy(e as Error);
     }
   }));
@@ -614,7 +614,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
       if (n > 0) { res.json({ ok: true, trashed: n, batch: stamp.batch }); return; }
       await store.move(heldAbs, abs);
       await store.remove(path.dirname(heldAbs)).catch(() => { /* 빈 묶음 폴더 — 비치명 */ });
-      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했어요 — 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요");
+      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했습니다. 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요.");
     }
     await store.remove(abs);
     // 자료 전파(#1881) — 그 경로(폴더면 하위 전부)의 자료를 superseded 로. 파생 지식은 그대로(지식은 사람 결정).
@@ -630,8 +630,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const sourceId = Number((req.body as { source_id?: unknown } | undefined)?.source_id);
     if (!Number.isInteger(sourceId) || sourceId <= 0) throw new HttpError(400, "source_id 가 필요합니다");
     const row = await getTrashedFile(sourceId);
-    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료예요");
-    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료예요");
+    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
+    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
     const heldAbs = resolveIn(base, heldPathOf(row.stamp, row.path), true);
     await jailIfMember(store, heldAbs);
     return { project, store, base, row, heldAbs };
@@ -640,8 +640,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   app.post(`${prefix}/:id/file-trash/restore`, auth, wrap(async (req, res) => {
     const { store, base, row, heldAbs } = await trashedFileOf(req);
     const toAbs = await resolveInProject(store, row.path, true);
-    if (!(await store.stat(heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없어요 — 프로젝트 폴더에서 직접 지워졌을 수 있습니다");
-    if (await store.stat(toAbs)) throw new HttpError(409, "원래 자리에 같은 이름의 파일이 이미 있어요 — 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요");
+    if (!(await store.stat(heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없습니다. 폴더에서 직접 지워졌을 수 있습니다.");
+    if (await store.stat(toAbs)) throw new HttpError(409, "원래 위치에 같은 이름의 파일이 이미 있습니다. 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요.");
     await store.mkdirp(path.dirname(toAbs));
     await store.move(heldAbs, toAbs);
     if (!store.osUser) await store.grantGroup(toAbs, "file");
@@ -817,7 +817,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     if (!task) throw new HttpError(400, `태스크 #${b.taskId} 는 이 프로젝트의 태스크가 아닙니다`);
     const sid = String(req.params.sid ?? "").trim();
     const bound = await bindSessionTask({ sessionId: sid, owner: idOf(userOf(req)), taskId: task.id });
-    if (!bound) throw new HttpError(404, "이 세션에 태스크를 잇지 못했습니다 — 내 세션이 아니거나 이 프로젝트에 속하지 않습니다");
+    if (!bound) throw new HttpError(404, "이 세션에 태스크를 연결하지 못했습니다. 내 세션이 아니거나 이 프로젝트의 세션이 아닙니다.");
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, session_id: sid, task: bound });
   }));
@@ -837,7 +837,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     if (!Array.isArray(b.taskIds)) throw new HttpError(400, "taskIds(순서대로 태스크 번호 배열)가 필요합니다");
     const sid = String(req.params.sid ?? "").trim();
     const tasks = await setSessionTaskOrder({ sessionId: sid, owner: idOf(userOf(req)), taskIds: (b.taskIds as unknown[]).map(Number) });
-    if (!tasks) throw new HttpError(404, "순서를 정하지 못했습니다 — 내 세션이 아니거나, 이 세션 프로젝트의 태스크가 아닌 것이 섞였습니다");
+    if (!tasks) throw new HttpError(404, "순서를 바꾸지 못했습니다. 내 세션이 아니거나, 이 세션이 속한 프로젝트의 태스크가 아닌 것이 있습니다.");
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, session_id: sid, tasks });
   }));

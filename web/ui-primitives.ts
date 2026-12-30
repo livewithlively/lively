@@ -5,7 +5,6 @@
 //  계약: admin.ts·learn.ts 가 이 심볼들을 **그대로 재수출**한다 — 기존 호출부의 import 문은 무변경.
 import { el } from './lib/dom.js';
 import { closeOverlay, openOverlay } from './lib/overlay.js';
-import { uiText } from './lib/uitext.js';
 
 // ── 필드(라벨 + 컨트롤) ──
 export function field(label, control) {
@@ -68,9 +67,9 @@ export function confirmDialog(opts: {
       resolve(v);   // 답은 닫는 그 순간에 돌려준다 — 나가는 190ms 를 기다리지 않는다
     };
     const body = el('div', { class: 'ov-confirm-body' });
-    if (opts.message) body.append(el('p', { class: 'ov-confirm-msg', text: opts.message }));
-    for (const l of opts.lines || []) body.append(el('p', { class: 'ov-confirm-line', text: l }));
-    if (opts.note) body.append(el('p', { class: 'ov-confirm-note' }, ...uiText(opts.note)));
+    if (opts.message) body.append(el('p', { class: 'ov-confirm-msg', say: opts.message }));
+    for (const l of opts.lines || []) body.append(el('p', { class: 'ov-confirm-line', say: l }));
+    if (opts.note) body.append(el('p', { class: 'ov-confirm-note', say: opts.note }));
     if (opts.extra) body.append(el('div', { class: 'ov-confirm-extra' }, opts.extra));
     const cancelPrimary = opts.primary === 'cancel';
     const cancel = el('button', { class: 'btn ' + (cancelPrimary ? 'btn-primary' : 'btn-ghost'), type: 'button', text: opts.cancelText || '취소', onclick: () => finish(false) });

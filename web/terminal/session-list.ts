@@ -1,7 +1,7 @@
 // terminal/session-list.ts — 목록을 이루는 것들: 프로젝트 **트리 필터**(폴더›리스트›프로젝트) · **세션 행**(프로젝트 표 문법, #1841) · 질문 팝아웃/통합검색.
 //  소비자: terminal/routes.ts + 대시보드 '내 AI 세션'(openSessPrompts — 배럴 terminal.ts 경유).
 //  import 방향: status-filter·select-bar·session-form(전부 아래층)만 본다 — routes.ts 는 보지 않는다.
-import { api, el, sv, toast } from '../core.js';
+import { api, el, sayInto, sv, toast } from '../core.js';
 import { showRowMenu } from '../v2/ctx-menu.js';   // 행 ⋯ 메뉴 — 다른 화면의 줄과 같은 메뉴(#6565)
 import { touchOnly } from '../lib/touch-only.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
@@ -483,7 +483,7 @@ export async function openSessPrompts(s) {
     body.replaceChildren(search, cap, list);
     draw();
   } catch (e) {
-    body.replaceChildren(el('div', { class: 'empty', text: '질문을 불러오지 못했습니다. ' + (e && e.message || e) }));
+    body.replaceChildren(el('div', { class: 'empty', say: '질문을 불러오지 못했습니다. ' + (e && e.message || e) }));
   }
 }
 // 전체 세션 통합 '질문 검색' 팝아웃(#745) — 여러 터미널에서 보낸 질문을 한 번에 검색하고, 각 결과가 '어느 세션'인지 보여준다.
@@ -523,7 +523,7 @@ function openGlobalPromptSearch(ctx) {
       });
     } catch (e) {
       if (input.value.trim() !== q) return;
-      status.textContent = '검색 실패 — ' + (e && e.message || e);
+      sayInto(status, '검색 실패 — ' + (e && e.message || e));
     }
   };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 300); });

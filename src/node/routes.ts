@@ -236,7 +236,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const sessionHost = !!b.sessionHost;
     if (sessionHost && !isAdmin(u)) throw new HttpError(403, "세션 호스트 지정은 admin 권한이 필요합니다");
     if (!sessionHost && await looksLikeGatewayBox(boxProbe(b))) throw new HttpError(409, selfNodeMessage());
-    if (b.shared && !isAdmin(u)) throw new HttpError(403, "공유 노드 지정은 admin 권한이 필요합니다");
+    if (b.shared && !isAdmin(u)) throw new HttpError(403, "공유 컴퓨터는 관리자만 등록할 수 있습니다.");
     const { node, token } = await createNode(
       { id: String(b.id ?? b.name ?? ""), name: String(b.name ?? b.id ?? ""), kind, owner: me, shared: !!b.shared, sessionHost },
       me,
@@ -256,9 +256,9 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
 
   const requireOwn = async (req: express.Request): Promise<OrgNode> => {
     const n = await getNode(String(req.params.id ?? ""));
-    if (!n) throw new HttpError(404, "노드 없음");
+    if (!n) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
     const u = userOf(req);
-    if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "본인 노드가 아닙니다");
+    if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "내가 연결한 컴퓨터의 설정만 바꿀 수 있습니다.");
     return n;
   };
 
@@ -339,7 +339,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const u = userOf(req);
     const me = idOf(u);
     const n = await getNode(String(req.params.id ?? ""));
-    if (!n) throw new HttpError(404, "노드 없음");
+    if (!n) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
     const want = !!((req.body ?? {}) as Record<string, unknown>).shared;
     const verdict = shareChangeVerdict(n, me, isAdmin(u), want);
     if (!verdict.ok) throw new HttpError(verdict.status, verdict.message);
@@ -434,9 +434,9 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     }
     const { getTask, ACTION_PROFILE } = await import("./task-store.js");
     const t = await getTask(taskId);
-    if (!t || t.node_pref !== n.id || t.exec_profile !== ACTION_PROFILE) throw new HttpError(404, "이 컴퓨터의 노드 작업이 아닙니다");
-    if (!nodeOnline(n.id)) throw new HttpError(409, "컴퓨터가 오프라인입니다 — 상세는 그 컴퓨터에 남아 있습니다");
-    if (!nodeSupports(n.id, "actionArtifact")) throw new HttpError(409, "이 컴퓨터의 노드 에이전트가 옛 버전입니다 — 곧 스스로 갱신됩니다");
+    if (!t || t.node_pref !== n.id || t.exec_profile !== ACTION_PROFILE) throw new HttpError(404, "이 컴퓨터의 작업이 아닙니다.");
+    if (!nodeOnline(n.id)) throw new HttpError(409, "컴퓨터가 연결돼 있지 않습니다. 자세한 내용은 그 컴퓨터에 남아 있습니다.");
+    if (!nodeSupports(n.id, "actionArtifact")) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 자세한 내용을 볼 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
     const action = String((t.flags as Record<string, unknown> | null)?.action ?? "");
     const r = await nodeRpc<{ content: unknown }>(n.id, "actionArtifact", { action, taskId, name } as never);
     res.setHeader("Cache-Control", "no-store");

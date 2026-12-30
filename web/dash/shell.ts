@@ -348,7 +348,7 @@ function openDashLayoutModal(onApply) {
     const c = el('div', { class: 'dash-lay-card' + (ci < 0 ? ' off' : ''), draggable: 'true', tabindex: '0', 'data-wkey': k,
       'aria-label': w.title + ' — ' + (ci < 0 ? '숨김' : DASH_COL_LABELS[ci] + ' ' + (i + 1) + '번째'),
       'aria-keyshortcuts': ci < 0 ? 'Enter' : 'ArrowLeft ArrowRight ArrowUp ArrowDown Delete',
-      title: ci < 0 ? '표시하려면 Enter 또는 [표시]' : '방향키로 옮겨요. 좌우는 열 이동, 위아래는 순서, Delete는 숨김' });
+      title: ci < 0 ? '표시하려면 Enter 또는 ‘표시’' : '방향키로 옮겨요. 좌우는 열 이동, 위아래는 순서, Delete는 숨김' });
     c.append(el('div', { class: 'dash-lay-top' }, dashGripIcon(),
       el('span', { class: 'dash-lay-txt' },
         el('span', { class: 'dash-lay-name', text: w.title }),

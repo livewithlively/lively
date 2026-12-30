@@ -3,6 +3,8 @@ import { api, el } from './core.js';
 import { area, button, dialog, draft, group, loading, mayLeave, notice, row, select, type Opt } from './settings-ui.js';
 
 const endpoint = '/api/ui/run-settings';
+const staleMessage = '다른 변경이 먼저 저장됐습니다. 작성한 글을 복사한 뒤 다시 불러오세요.';
+const translatedMessage = '화면에서 번역한 문구가 들어 있습니다. 영어 보기를 끄고 원문을 확인해 주세요.';
 const purposes: Opt[] = [
   ['conversation', '일반 대화'], ['slack', '슬랙 대화'], ['schedule', '정기 실행'], ['manual', '직접 실행'],
   ['event', '사건 발생'], ['delegate', '위탁'], ['app', '앱 요청'], ['collect', '자료 수집'],
@@ -40,11 +42,13 @@ export function openRunSettings(): void {
         } catch (error) {
           if (!controller.signal.aborted) {
             const code = error?.status;
-            const message = code === 409 ? '다른 변경이 먼저 저장됐습니다. 작성한 글을 복사한 뒤 다시 불러오세요.'
+            const translated = error?.guard === 'screen-lang';
+            const message = translated ? translatedMessage
+              : code === 409 ? staleMessage
               : code === 403 ? '실행 안내문을 저장할 권한이 없습니다.'
               : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
               : '실행 안내문을 저장하지 못했습니다. 다시 저장하세요.';
-            alert.replaceChildren(notice('bad', message), ...(code === 409 ? [button('다시 불러오기', reload)] : []));
+            alert.replaceChildren(notice('bad', message), ...(code === 409 && !translated ? [button('다시 불러오기', reload)] : []));
           }
           return false;
         } finally { controls.forEach(c => { c.disabled = false; }); }
@@ -62,17 +66,43 @@ export function openRunSettings(): void {
       selected = value;
       purpose.value = edit.cur.purposes[selected] || '';
     }, { label: '실행 목적' });
-    const preview = (): void => {
-      const name = purposes.find(([key]) => key === selected)?.[1] || '';
-      const text = [edit.cur.common, edit.cur.purposes[selected]].filter(Boolean).join('\n\n');
-      const field = area(text, () => {}, { label: '안내문 미리보기', rows: 14 });
-      field.readOnly = true;
-      dialog({ title: name + ' 안내문 미리보기', kind: 'side', body: group('', null, row('', { wide: true }, field)) });
+    const preview = async (): Promise<void> => {
+      const purpose = selected;
+      const name = purposes.find(([key]) => key === purpose)?.[1] || '';
+      const request = new AbortController();
+      const sheet = dialog({ title: name + ' 안내문 미리보기', kind: 'side',
+        body: loading('안내문을 불러오는 중'), closed: () => request.abort() });
+      // 저장하지 않은 다른 목적의 초안은 보내지 않는다. 빈 문구와 중복은 실제 실행과 같은 규칙으로 걸러진다.
+      const patch = { revision: data.revision, common: edit.cur.common, purposes: { [purpose]: edit.cur.purposes[purpose] ?? '' } };
+      try {
+        const result = await api(endpoint + '/preview', {
+          method: 'POST', body: JSON.stringify({ purpose, patch }), signal: request.signal,
+        });
+        if (request.signal.aborted) return;
+        if (result?.purpose !== purpose || result.revision !== data.revision || !Array.isArray(result.parts) ||
+          !result.parts.every(part => typeof part?.body === 'string')) throw new Error('안내문 미리보기 응답을 확인해 주세요.');
+        const text = result.parts.map(part => part.body.trim()).join('\n\n');
+        const field = area(text, () => {}, { label: '안내문 미리보기', rows: 14 });
+        field.readOnly = true;
+        sheet.body.replaceChildren(group('', null, row('', { wide: true }, field))!);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        const code = error?.status;
+        const message = error?.guard === 'screen-lang' ? translatedMessage
+          : code === 409 ? staleMessage
+          : code === 400 && (patch.common.length > 4000 || patch.purposes[purpose].length > 600)
+            ? '공통 안내문은 4,000자, 목적별 안내문은 600자까지 입력해 주세요.'
+          : code === 400 ? '공통 안내문과 목적별 안내문에 사용할 수 없는 문자가 있는지 확인해 주세요.'
+          : code === 403 ? '실행 안내문을 볼 권한이 없습니다.'
+          : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
+          : '미리보기를 불러오지 못했습니다. 창을 닫고 다시 시도하세요.';
+        sheet.body.replaceChildren(notice('bad', message));
+      }
     };
     host.append(
       group('공통 안내문', null, row('', { wide: true }, common))!,
       group('목적별 안내문', null, row('실행 목적', null, picker), row('', { wide: true }, purpose),
-        row('공통·목적별 안내문', null, button('미리보기', preview)))!,
+        row('공통·목적별 안내문', null, button('미리보기', () => { void preview(); })))!,
       alert,
     );
     win.body.replaceChildren(host);

@@ -269,7 +269,7 @@ export async function secretAskPut(userId: string, input: Record<string, unknown
     const shown = String((ask as { db_host?: unknown } | null)?.db_host ?? "");
     const nowHost = await d.dbSourceHost(target.db_source).catch(() => null);
     if (!shown || !nowHost || shown !== nowHost) {
-      throw new HttpError(409, "이 DB 소스의 접속 주소가 요청한 뒤에 바뀌었거나 소스가 없습니다 — 비밀번호를 저장하지 않았습니다. 비밀번호를 다시 요청해 주세요");
+      throw new HttpError(409, "비밀번호를 저장하지 않았습니다. 요청한 뒤에 이 데이터베이스의 접속 주소가 바뀌었거나 등록이 지워졌습니다. 비밀번호를 다시 요청해 주세요.");
     }
     //  값은 **카드가 보여 준 호스트(shown)** 에 묶어 저장한다 — 위의 확인과 이 저장 사이에 소스의 주소가 바뀌어도, 접속은 그 값이 묶인
     //   호스트로만 한다(secret-store.assertBoundHost). 위 확인은 사람에게 바로 알리기 위한 것이고, 새지 않게 막는 것은 이 묶음이다.

@@ -36,6 +36,8 @@ import { reapCentralSession, type SessionInfo } from "../terminal/terminal-sessi
 import { tmux, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { tenantSlug, STOP_RULE_HARNESSES } from "../terminal/catalog.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
+import { memberSlug, resolveMemberOsUser } from "../terminal/terminal-isolation.js";
+import { codexResumeCache } from "../terminal/codex-resume-cache.js";
 import { healTinyWindow, WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
 import { viewState, PRESENCE_TTL_MS, type ViewState } from "../terminal/session-presence.js";
 import { openedInChatMode } from "../terminal/legacy-chat-session.js";
@@ -315,6 +317,7 @@ export function stopMinutesOf(p: Partial<SessionReclaimPolicy>): StopMinutes {
 
 /** 시험 seam — 기본값은 전부 프로덕션 경로다. */
 export interface StopRuleDeps {
+  saveCodexCache?: (row: SessionState) => Promise<void>;
   /** 이 배포(테넌트)에서 이 규칙을 도나 — 기본: 매니지드(세션 컨테이너 안 tmux)만 */
   enabled: () => boolean;
   loadPolicy: () => Promise<Partial<SessionReclaimPolicy>>;
@@ -490,6 +493,13 @@ export async function remindCentralSession(
 
 function defaultDeps(): StopRuleDeps {
   return {
+    saveCodexCache: async row => {
+      if (!tmuxInSessionContainer(tenantSlug()) || !row.owner || !row.claude_session_id) return;
+      const slug = memberSlug(row.owner);
+      if (!row.id.startsWith(`box-${slug}-`)) return;
+      const osUser = await resolveMemberOsUser(slug);
+      if (osUser) await codexResumeCache({ osUser, sessionId: row.id }, "save", row.claude_session_id);
+    },
     enabled: () => tmuxInSessionContainer(tenantSlug()),
     loadPolicy: async () => (await getRuntimeConfig()).session_reclaim_policy,
     listLive: (o) => listCentralSessions(o),
@@ -644,6 +654,12 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
       if (verdicts.unknown.has(s.id)) { count("jobs-unknown"); noteOldest("jobs-unknown", s.id, nowSec - since); continue; }
       if (stopped.length >= MAX_STOPS_PER_SWEEP) { count("capped"); noteOldest("capped", s.id, nowSec - since); capped = true; continue; }
       try {
+        // 백업 중 다시 일을 시작하거나 사람이 돌아올 수 있다. 화면·접속 여부 최종 확인은 반드시 이 뒤에 한다.
+        const row = byId.get(s.id);
+        if (state === "done" && s.harness === "codex" && row?.harness === "codex" && row.kind === "human"
+            && !row.node_id && !row.incognito && !row.read_only && row.claude_session_id && row.owner === s.owner) {
+          await d.saveCodexCache?.(row).catch(() => {});
+        }
         const out = await stopOne(d, s, state, holdKey(s.id));
         //  낡은 질의 표식으로 «답이 났다(answered)» 에 영영 걸리는 세션도 여기서 보인다(재검토 C).
         if (out.skip) {

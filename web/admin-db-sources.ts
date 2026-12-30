@@ -164,7 +164,7 @@ async function renderDbPolicyPanel(panel, source) {
   busy(panel, el('p', { class: 'admin-hint' }, ...uiText('스키마 불러오는 중…')));
   let ov;
   try { ov = await api('/api/ui/org/db-source/schema?source=' + encodeURIComponent(source)); }
-  catch (e) { panel.replaceChildren(el('p', { class: 'admin-hint', text: '스키마 로드 실패: ' + e.message })); return; }
+  catch (e) { panel.replaceChildren(el('p', { class: 'admin-hint', say: '스키마 로드 실패: ' + e.message })); return; }
   const openT = state.admin.dbPolTable || null;
   panel.replaceChildren(
     sectionTitle('테이블 정책 · 컬럼 마스킹', '이 소스에서 조회 가능한 테이블과 개인정보 컬럼 마스킹을 관리합니다 — 고객 DB 무수정, 게이트웨이가 결정론적으로 집행.'),
@@ -204,7 +204,7 @@ async function renderColumnMasks(cell, panel, source, table) {
   busy(cell, el('span', { class: 'admin-hint' }, ...uiText('컬럼 불러오는 중…')));
   let ov;
   try { ov = await api('/api/ui/org/db-source/schema?source=' + encodeURIComponent(source) + '&table=' + encodeURIComponent(table)); }
-  catch (e) { cell.replaceChildren(el('span', { class: 'admin-hint', text: '컬럼 로드 실패: ' + e.message })); return; }
+  catch (e) { cell.replaceChildren(el('span', { class: 'admin-hint', say: '컬럼 로드 실패: ' + e.message })); return; }
   const STYLES = [['', '(마스킹 없음)'], ['full', 'full — 전체 ***'], ['partial', 'partial — 앞1·뒤1'], ['email', 'email — 로컬부 가림'], ['hash', 'hash — sha256'], ['null', 'null — 널'], ['age', 'age — 만나이(생년월일 · 조건 질의로는 출생 연·월까지 드러남)']];
   const ct = el('table', { class: 'fields-table', style: 'margin:6px 0 0 12px' });
   for (const c of (ov.columns || [])) {

@@ -54,7 +54,7 @@ export async function memberToolsAllowed(memberId: string | null | undefined, ap
 /** 켜고 끈다. 바뀌었으면 true. */
 export async function setMemberTools(memberId: string, app: string, on: boolean): Promise<boolean> {
   const a = String(app).trim().toLowerCase();
-  if (!TOGGLE_APPS.has(a)) throw new Error(`이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${a}`);
+  if (!TOGGLE_APPS.has(a)) throw new Error(`이 앱에서는 AI가 내 계정으로 직접 쓰는 기능을 켜거나 끌 수 없습니다: ${a}`);
   //  ON CONFLICT 타깃에 tenant_id — 테넌시 층이 PK 를 (tenant_id, …) 로 다시 쓴다(member-ai-connectors 와 같은 규약).
   const r = await itemsPool.query(
     `INSERT INTO member_connect_pref(member_id, app, tools_off, updated_at) VALUES($1,$2,$3,now())

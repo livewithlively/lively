@@ -11,11 +11,12 @@
 //   · v2-bars-side : 막대가 옆에 있다(폭 무관)
 //   · v2-fold      : 그중 폰 폭(640)보다 넓다 = 펼친 화면. 목록과 내용을 나란히 세운다(52-fold.css)
 //   · v2-fold-split: 책처럼 일부만 접었다. 목록과 내용의 경계를 접힌 자리에 맞춘다(--v2-fold-a · --v2-fold-b)
+//   · v2-side-shut : 펼친 화면에서 왼쪽 목록을 접어 두었다 — 왼쪽 위 끝에 다시 펴는 단추가 서므로 화면의 첫 줄이 그 자리를 비운다(#7088)
 import { PHONE_MQ } from '../lib/phone-layout.js';
 
 export type NativeBars = 'top' | 'side';
 type Fold = { start: number; end: number };
-type BarsWindow = Window & { __livelyNativeBars?: unknown };
+type BarsWindow = Window & { __livelyNativeBars?: unknown; __livelySideShut?: unknown };
 
 /** 셸이 앱에게서 들은 막대 자리(applyNativeBars 가 적는다). 액자(iframe) 안이면 같은 출처의 바깥 창에서 읽는다. */
 function planted(): unknown {
@@ -75,6 +76,27 @@ if (!known && window.top && window.top !== window) {
     };
     top.addEventListener('lively:native-phone-ready', learn);
     window.addEventListener('pagehide', () => top.removeEventListener('lively:native-phone-ready', learn), { once: true });
+  } catch { /* 다른 출처의 바깥 창 */ }
+}
+
+const SIDE_SHUT = 'lively:side-shut';
+/** 셸이 왼쪽 목록을 접고 폈다(mobile.ts paintFoldSide). 본문을 그리는 액자에도 같은 표지를 단다 — 그 화면의 제목 줄은 액자 안에 있다. */
+export function applySideShut(shut: boolean): void {
+  if ((window as BarsWindow).__livelySideShut === shut) return;
+  (window as BarsWindow).__livelySideShut = shut;
+  document.documentElement.classList.toggle('v2-side-shut', shut);
+  window.dispatchEvent(new Event(SIDE_SHUT));
+}
+//  셸의 본문 자리에 선 액자만 듣는다(곁칸 · 창 안의 액자는 왼쪽 위 끝에 있지 않다).
+if (window.top && window.top !== window) {
+  try {
+    const top = window.top as BarsWindow;
+    if (window.parent === window.top && window.frameElement?.closest('#v2-root > .v2-main > .v2-tabpane > .v2-app')) {
+      const learn = (): void => { document.documentElement.classList.toggle('v2-side-shut', top.__livelySideShut === true); };
+      top.addEventListener(SIDE_SHUT, learn); learn();
+      window.addEventListener('pagehide', () => top.removeEventListener(SIDE_SHUT, learn));
+      window.addEventListener('pageshow', (e) => { if (e.persisted) { top.addEventListener(SIDE_SHUT, learn); learn(); } });
+    }
   } catch { /* 다른 출처의 바깥 창 */ }
 }
 

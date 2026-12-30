@@ -51,7 +51,7 @@ async function hubOrigin(): Promise<string | null> {
   if (!hub) return null;
   try { return new URL(hub).origin; } catch {
     // 노브가 켜져 있는데 주소가 깨졌다 — 셀프호스트로 떨어뜨리면 **엉뚱한 대상을 지운다**. 여기서 끊는다.
-    throw new HttpError(400, "계정 서버 주소가 올바르지 않습니다 — 관리자에게 알려 주세요.");
+    throw new HttpError(400, "계정 서버 주소가 올바르지 않습니다. 관리자에게 알려 주세요.");
   }
 }
 
@@ -60,14 +60,14 @@ async function resolveTarget(user: LivelyUser, base: string): Promise<CpTarget> 
   const secret = (process.env.LIVELY_TENANT_HEADER_SECRET || "").trim();
   const tenant = currentTenant();
   if (!secret || !tenant) {
-    throw new HttpError(400, "이 워크스페이스는 라이블리가 운영하는 계정 체계를 쓰지 않습니다 — 탈퇴는 관리자에게 요청하세요.");
+    throw new HttpError(400, "이 워크스페이스는 라이블리가 운영하는 계정을 쓰지 않습니다. 탈퇴는 관리자에게 요청해 주세요.");
   }
   const me = await getMember(actorOf(user));
   if (!me) throw new HttpError(403, "사용자 신원이 없습니다");
   //  ⚠ 계정 id 는 **화면이 보내는 값이 아니라 서버가 자기 신원에서 뽑는다** — 받으면 남의 계정을 지우는 통로가 된다.
   const accountId = (me.identities ?? []).find((i) => i.system === "lvly_account")?.external_id ?? "";
   if (!accountId) {
-    throw new HttpError(400, "이 구성원은 라이블리 계정과 연결돼 있지 않습니다 — 탈퇴는 관리자에게 요청하세요.");
+    throw new HttpError(400, "라이블리 계정과 연결되지 않은 구성원입니다. 탈퇴는 관리자에게 요청해 주세요.");
   }
   return { base, secret, slug: tenant.slug, accountId };
 }
@@ -87,7 +87,7 @@ async function callCp<T>(t: CpTarget, path: string, body: Record<string, unknown
     });
   } catch {
     // 계정 서버가 안 잡히면 **여기서 멈춘다** — 반쯤 지운 상태를 만들지 않는다.
-    throw new HttpError(502, "계정 서버에 연결하지 못했습니다 — 잠시 뒤 다시 시도해 주세요.");
+    throw new HttpError(502, "계정 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
   }
   const text = await res.text();
   let json: unknown = null;
@@ -115,7 +115,7 @@ async function selfhostMe(user: LivelyUser) {
   if (!me) throw new HttpError(403, "사용자 신원이 없습니다");
   const email = (me.email || "").trim();
   if (!email) {
-    throw new HttpError(400, "이 구성원에는 이메일이 없어 본인 확인을 할 수 없습니다 — 탈퇴는 관리자에게 요청하세요.");
+    throw new HttpError(400, "등록된 이메일이 없어 본인 확인을 할 수 없습니다. 탈퇴는 관리자에게 요청해 주세요.");
   }
   return { me, email };
 }
@@ -183,7 +183,7 @@ export const meAccountDeleteCapabilities: Capability[] = [
         // ⚠ 차단 검사는 **아무것도 건드리기 전에**. 반쯤 실행된 탈퇴를 남기지 않는다.
         const all = await listMembers();
         if (wouldOrphanAdmins(me.id, me.scopes, all)) {
-          throw new HttpError(400, "이 워크스페이스의 마지막 관리자라 지금은 탈퇴할 수 없습니다 — 다른 분에게 관리자 권한을 넘긴 뒤에 다시 시도해 주세요.");
+          throw new HttpError(400, "이 워크스페이스의 마지막 관리자라 지금은 탈퇴할 수 없습니다. 다른 구성원에게 관리자 권한을 넘긴 뒤 다시 시도해 주세요.");
         }
         // 이 한 줄이 세션·비번·구글·기기·외부연동·앱동의를 전부 닫는다(파일 머리말 참조).
         //  upsertMember 가 감사(org_member update)를 남기고 fireMemberDeactivated 를 부른다.

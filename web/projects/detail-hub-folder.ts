@@ -59,7 +59,7 @@ function previewStage(pid: number, B: string, f: Picked): { node: HTMLElement; s
   const k = kindOf(f.path);
   const url = B + pid + '/file?path=' + encodeURIComponent(f.path);
   const get = (u: string, extra: Record<string, string> = {}): Promise<Response> => fetch(apiUrl(u), { headers: { ...authHeaders(), ...extra } });
-  const msg = (t: string, ...kids: any[]): HTMLElement => el('div', { class: 'pjh-fprev-msg' }, el('span', { text: t }), ...kids) as HTMLElement;
+  const msg = (t: string, ...kids: any[]): HTMLElement => el('div', { class: 'pjh-fprev-msg' }, el('span', { say: t }), ...kids) as HTMLElement;
   const load = async (): Promise<void> => {
     node.className = 'pjh-fprev';
     node.replaceChildren(msg('미리보기를 불러오는 중…'));

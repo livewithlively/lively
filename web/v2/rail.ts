@@ -23,7 +23,7 @@
 //  ⚠ 구역은 **사람이 고를 때만** 바뀐다. 주소를 따라 저절로 바꾸면, 홈 목록에서 세션 하나를 여는 순간
 //   사이드바가 통째로 [AI 세션]으로 갈아엎여 방금 보던 목록이 사라진다. 슬랙도 DM 탭에서 대화를 열어도
 //   탭은 DM 에 머문다. 그래서 구역은 이 모듈의 상태이고 브라우저에 기억한다.
-import { el, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
+import { el, sayInto, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
 import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 레일 순서는 계정, 접힘은 이 기기
 import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, setPadDockRows, type AppDef } from './apps.js';
 import { icon } from './icons.js';
@@ -565,7 +565,7 @@ function exitForm(box: HTMLElement, opts: { lines: string[]; extra?: HTMLElement
     onclick: async () => {
       (go as HTMLButtonElement).disabled = true; note.textContent = '';
       try { await opts.run(); }
-      catch (e: any) { (go as HTMLButtonElement).disabled = false; note.textContent = String(e?.message || e); }
+      catch (e: any) { (go as HTMLButtonElement).disabled = false; sayInto(note, String(e?.message || e)); }
     } });
   box.append(
     ...opts.lines.map((t) => el('p', { class: 'v2-wspop-exit-l', text: t })),
@@ -668,7 +668,7 @@ function openCreatePanel(anchor: HTMLElement): void {
       //  만들자마자 그리로 — 빈 목록 앞에서 헤매지 않게. 매니지드는 **새 테넌트**라 주소가 다르므로
       //  계정 서버가 준 enter_url 로 이동한다(그 주소가 로그인까지 태워 준다).
       switchWorkspace(w.slug, w.enter_url);
-    } catch (e: any) { note.textContent = e?.message || String(e); go.disabled = false; }
+    } catch (e: any) { sayInto(note, e?.message || String(e)); go.disabled = false; }
   };
   go.onclick = () => void submit();
   name.onkeydown = (e) => { if (e.key === 'Enter' && !(e as any).isComposing) { e.preventDefault(); void submit(); } };

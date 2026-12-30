@@ -3,7 +3,7 @@
 //  증명하려는 것: 노드엔 DB 가 없다. 그래서 `provisionProjectRepos` 가 레지스트리(getRepo)를 못 읽는다 —
 //   inject(게이트웨이가 실어 보낸 git_url)가 있어야만 clone 이 된다. 대비로 못 박는다:
 //    · inject 있음 → clone·worktree·마커까지 성공(DB 미설정이어도).
-//    · inject 없음 + DB 미설정 → 409 "레지스트리에 없습니다"(노드에서 오늘 나던 바로 그 오진).
+//    · inject 없음 + DB 미설정 → 409 "git 주소가 등록되지 않았습니다"(노드에서 오늘 나던 바로 그 오진).
 //  로컬 bare 레포를 file:// 로 원격 삼아 네트워크·자격 없이 돌린다.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -73,7 +73,7 @@ try {
     ok("멱등 — 재-provision 은 기존 클론·워크트리 재사용");
   }
 
-  // ── 🔴 inject 없음 + DB 미설정 → 409 "레지스트리에 없습니다"(노드에서 오늘 나던 오진의 재현) ──
+  // ── 🔴 inject 없음 + DB 미설정 → 409 "git 주소가 등록되지 않았습니다"(노드에서 오늘 나던 오진의 재현) ──
   {
     let threw: Error | null = null;
     try {
@@ -84,7 +84,7 @@ try {
       );
     } catch (e) { threw = e as Error; }
     assert.ok(threw, "🔴 inject 없이 DB 도 없는데 provision 이 성공했다 — 있을 수 없다");
-    assert.match(threw!.message, /레지스트리에 없습니다/, `예상은 '레지스트리에 없습니다' 오진, 실제: ${threw!.message}`);
+    assert.match(threw!.message, /git 주소가 등록되지 않았습니다/, `예상은 'git 주소가 등록되지 않았습니다' 오진, 실제: ${threw!.message}`);
     ok("🔴 inject 없음 + DB 없음 → 레지스트리 오진(= 노드가 inject 없이는 못 한다는 증거)");
   }
 

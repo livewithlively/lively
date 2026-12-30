@@ -18,7 +18,7 @@
 //
 //  ── 안 하는 것 ──
 //   대화 uuid 를 추측하지 않는다(서버 원칙) — 매핑이 없으면 '기록 아직 없음'으로 말하고 터미널을 권한다.
-import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
+import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, sayPlain, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { copyText } from './v2/ctx-menu.js';
 import { noteSubmitted } from './session-submitted.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
@@ -958,7 +958,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return i ? [el('span', { class: 'sc-sep', text: '·' }), cell] : [cell];
     }));
     runEl.title = onTerm && (obsModel || obsEffort)
-      ? '이 세션에서 쓰는 AI입니다. 모델이나 추론 강도를 바꾸려면 [대화]의 입력창 아래에서 고르거나, 터미널에서 /model 또는 /effort를 입력하세요.'
+      ? '이 세션에서 쓰는 AI입니다. 모델이나 추론 강도를 바꾸려면 ‘대화’의 입력창 아래에서 고르거나, 터미널에서 /model 또는 /effort를 입력하세요.'
       : '이 세션에서 쓰는 AI입니다.';
     runEl.hidden = !vals.length;
   }
@@ -2855,7 +2855,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const retry = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '다시 시도' }) as HTMLButtonElement;
     retry.addEventListener('click', () => { bar.classList.remove('sc-older-fail'); replaceKids(bar, ...olderBusyKids()); olderAuto.retry(); });
     bar.classList.add('sc-older-fail');   // #4996 — 불러오는 중은 늦게 드러나지만(36-chat.css) 실패는 곧바로 보인다
-    replaceKids(bar, el('span', { class: 'sc-older-t', text: '이전 대화를 불러오지 못했습니다.', title: why }), retry);
+    replaceKids(bar, el('span', { class: 'sc-older-t', text: '이전 대화를 불러오지 못했습니다.', title: sayPlain(why) }), retry);
   }
   async function loadOlder(): Promise<boolean> {
     if (loadedFrom <= 0 && !oldestPrev) return false;

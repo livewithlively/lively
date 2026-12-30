@@ -447,7 +447,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     busy(pickerBox, el('div', { class: 'caption', text: '폴더 불러오는 중…' }));
     let data: any;
     try { data = await api('/api/ui/terminal/browse?root=' + encodeURIComponent(rootKey) + '&path=' + encodeURIComponent(pickerPath)); }
-    catch (e) { pickerBox.replaceChildren(el('div', { class: 'caption', text: '폴더를 불러오지 못했습니다: ' + e.message })); return; }
+    catch (e) { pickerBox.replaceChildren(el('div', { class: 'caption', say: '폴더를 불러오지 못했습니다: ' + e.message })); return; }
     pickerPath = data.path || '';
     const rootLabel = (roots.find((r) => r.key === rootKey) || {}).label || rootKey;
     const crumb = el('div', { class: 'term-crumb' }, el('a', { class: 'crumb', text: rootLabel, onclick: () => { pickerPath = ''; loadPicker(); } }));
@@ -534,7 +534,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
         },
       }),
-      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
+      el('span', { class: 'caption', say: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
 
   // 고급 설정 안(#1145) — 기본 화면엔 '이름·어디서·초대'만 두고, 나머지는 이 블록에 접어 둔다.
   //  실행 위치·라이블리 모드·기록 범위·실행(AI)/모델/추론강도·자동 승인이 여기 들어간다.
@@ -667,7 +667,7 @@ function openNodeManager(view) {
     busy(body, el('div', { class: 'caption', text: '노드를 불러오는 중…' }));
     let nodes: any[] = [];
     try { nodes = (await api('/api/ui/nodes')).nodes || []; }
-    catch (e) { body.replaceChildren(el('div', { class: 'caption', text: '노드를 불러오지 못했습니다: ' + e.message })); return; }
+    catch (e) { body.replaceChildren(el('div', { class: 'caption', say: '노드를 불러오지 못했습니다: ' + e.message })); return; }
 
     // '내 PC를 노드로 추가하는 법' — 접이식. lively node 가 self-register 하므로 웹 등록 폼 대신 안내.
     const cmd = 'curl -fsSL ' + gw + '/cli | sh\nlively login\nlively node --daemon        # 부팅·로그인마다 자동 연결';
@@ -712,8 +712,7 @@ function openNodeManager(view) {
       list,
       // 이 모달은 '내 컴퓨터를 붙이고 관리하는' 자리다. 조직 전체 노드와 공유 지정은 관리탭이 정본이므로
       //  거기로 안내한다(같은 일을 두 화면에서 각자 설명하지 않게 — 입구가 둘이면 어느 쪽이 맞는지 모른다).
-      el('div', { class: 'caption', style: 'margin-top:10px' },
-        '조직 전체의 컴퓨터 목록과 공유 지정은 [설정 ▸ 컴퓨터(노드)]에 있습니다.'));
+      el('div', { class: 'caption', style: 'margin-top:10px', say: '조직 전체의 컴퓨터 목록과 공유 지정은 [설정 ▸ 컴퓨터(노드)]에 있습니다.' }));
   }
   async function del(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 를 삭제할까요?\n접속 열쇠가 해제되고 그 머신의 노드 연결이 끊깁니다(다시 붙이려면 lively node --daemon 재실행).')) return;

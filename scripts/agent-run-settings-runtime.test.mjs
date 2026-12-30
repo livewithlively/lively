@@ -15,6 +15,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const bundle = buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: [
     "export { openRunSettings } from './web/run-settings.ts'",
+    "export { setRequestGuard } from './web/lib/net.ts'",
     "export { dutyManager } from './apps/builtin/agent-record/ui/duties.ts'",
     "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
     "export { agentCard } from './apps/builtin/distill/ui/agent-card.ts'",
@@ -27,6 +28,8 @@ const bundle = buildSync({
 
 async function run() {
   const checks = [], writes = [];
+  const previews = [];
+  let previewReply;
   const check = (value, reason) => { if (!value) throw new Error(reason); checks.push(reason); };
   const wait = async () => { await new Promise(resolve => setTimeout(resolve, 25)); };
   const byLabel = name => document.querySelector('[aria-label="' + name + '"]');
@@ -65,6 +68,12 @@ async function run() {
     if (denied) return json({ error: '비공개 이름과 지시' }, 403);
     if (opts?.method === 'POST') {
       const body = JSON.parse(opts.body);
+      if (path === '/api/ui/run-settings/preview') {
+        previews.push({ ...body, signal: opts.signal });
+        if (previewReply) return previewReply();
+        return json({ purpose: body.purpose, revision: texts.revision,
+          parts: [{ body: body.patch.common }, { body: body.patch.purposes[body.purpose] }] });
+      }
       writes.push({ path, body });
       if (conflict) return json({ error: '변경 감지' }, 409);
       if (path === '/api/ui/org/distillers/agent') return json({ agent: { key: body.key, name: '검토 담당' } });
@@ -131,7 +140,74 @@ async function run() {
   set('목적별 안내문', '정기');
   set('실행 목적', 'slack');
   click('미리보기', win());
+  await wait();
   check(byLabel('안내문 미리보기').value === '수정한 공통\n\n수정한 슬랙' && !writes.length, '미리보기는 저장하지 않음');
+  escape();
+  const previewText = () => byLabel('안내문 미리보기')?.value;
+  const showPreview = async reply => {
+    previewReply = reply;
+    click('미리보기', win());
+    await wait();
+  };
+  const parts = (...bodies) => json({ purpose: 'slack', revision: texts.revision, parts: bodies.map(body => ({ body })) });
+  set('목적별 안내문', '  수정한 공통\n');
+  await showPreview(() => parts('  수정한 공통\n'));
+  check(previewText() === '수정한 공통' && byLabel('안내문 미리보기').readOnly, '같은 안내는 실행할 때처럼 한 번만 표시');
+  check(previews[0].purpose === 'slack' && previews[0].patch.revision === 'v1' &&
+    previews[0].patch.common === '수정한 공통' && JSON.stringify(previews[0].patch.purposes) === '{"slack":"수정한 슬랙"}',
+    '미리보기는 원래 판과 공통 문구, 고른 목적의 초안만 전송');
+  escape();
+  set('공통 안내문', '  \n');
+  set('목적별 안내문', '');
+  await showPreview(() => parts());
+  check(previewText() === '' && previews.at(-1).patch.purposes.slack === '', '공백과 끈 안내는 표시하지 않음');
+  escape();
+  set('공통 안내문', '가'.repeat(4000));
+  set('목적별 안내문', '나'.repeat(600));
+  await showPreview(() => parts('가'.repeat(4000), '나'.repeat(600)));
+  check(previewText()?.length === 4602, '최대 길이의 두 문구를 잘라내지 않음');
+  escape();
+  for (const [field, value] of [['purpose', 'schedule'], ['revision', 'v0']]) {
+    await showPreview(() => json({ purpose: 'slack', revision: texts.revision,
+      parts: [{ body: '다른 안내문' }], [field]: value }));
+    const sheet = byLabel('슬랙 대화 안내문 미리보기');
+    check(!byLabel('안내문 미리보기') && sheet.textContent.includes('다시 시도') && !sheet.textContent.includes('다른 안내문'),
+      '다른 목적이나 판의 미리보기를 보여 주지 않음 ' + field);
+    escape();
+  }
+  const beforeGuard = previews.length;
+  RS.setRequestGuard((path, method) => method === 'POST' ? '번역 원문' : null);
+  await showPreview(() => parts('보내면 안 됩니다.'));
+  check(previews.length === beforeGuard && byLabel('슬랙 대화 안내문 미리보기').textContent.includes('영어 보기') &&
+    !byLabel('슬랙 대화 안내문 미리보기').textContent.includes('번역 원문'), '번역 보호로 미리보기 요청을 보내지 못한 이유 표시');
+  escape();
+  click('저장', win());
+  await wait();
+  check(!writes.length && win().textContent.includes('영어 보기') && !win().textContent.includes('다시 불러오기') &&
+    byLabel('목적별 안내문').value.length === 600, '번역 보호 때 다시 불러오기를 요구하지 않고 편집 내용 유지');
+  RS.setRequestGuard(null);
+  for (const [status, expected, input = '수정한 슬랙'] of [
+    [400, '600자', '나'.repeat(601)], [400, '문자', '글\0자'], [409, '다른 변경'],
+    [403, '권한'], [200, '다시 시도'],
+  ]) {
+    set('목적별 안내문', input);
+    await showPreview(() => json({ error: '숨겨야 할 원문', purpose: 'slack', revision: texts.revision }, status));
+    const sheet = byLabel('슬랙 대화 안내문 미리보기');
+    check(!byLabel('안내문 미리보기') && sheet.textContent.includes(expected) && !sheet.textContent.includes('숨겨야 할 원문')
+      && byLabel('목적별 안내문').value === input && !writes.length, '미리보기 오류 때 초안 유지 및 원문 보호 ' + status);
+    escape();
+  }
+  set('공통 안내문', '수정한 공통');
+  set('목적별 안내문', '수정한 슬랙');
+  let finish;
+  await showPreview(() => new Promise(resolve => { finish = resolve; }));
+  const pending = previews.at(-1);
+  escape();
+  check(pending.signal.aborted && !byLabel('슬랙 대화 안내문 미리보기'), '미리보기를 닫으면 요청 중단');
+  await showPreview(() => parts('수정한 공통', '수정한 슬랙'));
+  finish(parts('이전 응답'));
+  await wait();
+  check(previewText() === '수정한 공통\n\n수정한 슬랙' && !writes.length, '늦은 응답이 새 미리보기나 저장을 건드리지 않음');
   escape();
   click('저장', win());
   await wait();
@@ -150,6 +226,11 @@ async function run() {
   RS.openRunSettings();
   await wait();
   check(byLabel('공통 안내문').readOnly && byLabel('목적별 안내문').readOnly && !byLabel('실행 목적').disabled, '읽기 전용에서도 목적 전환');
+  set('실행 목적', 'slack');
+  const saved = writes.length;
+  await showPreview(() => parts(texts.common, texts.purposes.slack));
+  check(previewText() === texts.common + '\n\n' + texts.purposes.slack && writes.length === saved, '읽기 전용에서는 저장 없이 미리보기');
+  escape();
   escape();
   const mount = async () => {
     const host = document.querySelector('#host');

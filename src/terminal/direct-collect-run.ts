@@ -33,7 +33,7 @@ const permitsChatgpt = async (): Promise<boolean> => await chatgptCollectEnabled
 
 /** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
 export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
-  if (!directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
+  if (!directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
   if (!await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");

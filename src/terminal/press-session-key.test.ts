@@ -48,7 +48,7 @@ test("★ 이 걸음을 모르는 옛 판이면 누르지 못했다고 하고 �
   assert.deepEqual(older.steps(), []);
 });
 test("★ 눌렀다고 확인하지 못하면 됐다고 하지 않는다", async () => {
-  assert.deepEqual(await (await pc({ ok: false, at: "check", reach: "gone" })).press(), [404, "끝난 세션이에요."]);
+  assert.deepEqual(await (await pc({ ok: false, at: "check", reach: "gone" })).press(), [404, "이미 끝난 세션이라 승인하거나 중단할 수 없습니다."]);
   for (const a of [{ ok: false, at: "check", reach: "unknown" }, { ok: false, at: "key" }, new Error("고장")]) { const [status, message] = await (await pc(a)).press() as [number, string]; assert.equal(status, 503); assert.match(message, /확인한 뒤/); }
 });
 test("키로 답하지 않는 하네스면 종전처럼 터미널을 안내한다", async () => { const x = await pc({ ok: true }, { harness: "grok" }); assert.equal((await x.press() as unknown[])[0], 409); assert.deepEqual(x.steps(), []); });

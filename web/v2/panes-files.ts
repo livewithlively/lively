@@ -1211,7 +1211,7 @@ export function filesPart(ctx: FilesCtx): Part {
       body.replaceChildren(marquee, el('div', { class: 'pn-empty' },
         pnIcon(q ? 'search' : 'drop', 'pn-i big'),
         el('b', { text: q ? '찾는 자료가 없습니다.' : cwd ? '이 폴더는 비어 있습니다.' : '아직 자료가 없습니다.' }),
-        el('p', { class: 'pn-fine', text: q ? '이름의 일부로 다시 찾아보세요. 초성(ㅍㅌ)이나 띄어쓰기 없이도 찾을 수 있습니다.' : handy() ? '[＋ 올리기]를 눌러 파일을 올리세요. 세션이 만든 결과물도 여기에 저장됩니다.' : `파일이나 폴더를 이 칸으로 끌어다 놓거나, 복사한 그림을 ${MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣거나, [＋ 올리기]를 누르세요. 세션이 만든 결과물도 여기에 저장됩니다.` })));
+        el('p', { class: 'pn-fine', say: q ? '이름의 일부로 다시 찾아보세요. 초성(ㅍㅌ)이나 띄어쓰기 없이도 찾을 수 있습니다.' : handy() ? '[＋ 올리기]를 눌러 파일을 올리세요. 세션이 만든 결과물도 여기에 저장됩니다.' : `파일이나 폴더를 이 칸으로 끌어다 놓거나, 복사한 그림을 ${MAC ? '⌘V' : 'Ctrl+V'}로 붙여넣거나, [＋ 올리기]를 누르세요. 세션이 만든 결과물도 여기에 저장됩니다.` })));
       pv.prune();
       paintSel();
       return;

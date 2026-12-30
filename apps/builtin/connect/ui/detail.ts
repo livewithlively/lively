@@ -182,7 +182,7 @@ export function connectStarter(): HTMLElement {
     }
   };
   return el('section', { class: 'cn-start' },
-    el('p', { class: 'v2-desc', text: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 확인하고, 연결을 단계별로 도와드립니다.' }),
+    el('p', { class: 'v2-desc', say: '[연결 도와줘]를 누르면 AI가 앱마다 무엇이 준비됐는지 확인하고, 연결을 단계별로 도와드립니다.' }),
     btn, out);
 }
 
@@ -370,7 +370,7 @@ function actRow(a: ActRow): HTMLElement {
 function setRow(label: string, note: string, body: Node[], hint = ''): HTMLElement {
   return el('div', { class: 'cn-set' },
     el('span', { class: 'cn-set-lb' }, el('b', { text: label }), ...(note ? [el('i', { text: note })] : [])),
-    el('span', { class: 'cn-set-bd' }, ...body, ...(hint ? [el('span', { class: 'cn-set-hint', text: hint })] : [])));
+    el('span', { class: 'cn-set-bd' }, ...body, ...(hint ? [el('span', { class: 'cn-set-hint', say: hint })] : [])));
 }
 
 /** 세그먼트 — 주기·기간처럼 «하나만 고르는» 값. 값은 opts 의 id. */
@@ -467,7 +467,7 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
     //  아직 못 켠 앱 — 정할 것을 «회색으로 미리» 보여 준다. 안내문만 두 줄 떨구면 ①·③ 은 카드인데 여기만 맨 텍스트가 된다.
     box: el('div', { class: 'cn-collect-body', id: 'cn-collect' },
       el('div', { class: 'cn-setlist off' },
-        el('div', { class: 'cn-set-why' }, icon('box'), el('span', { text: note })),
+        el('div', { class: 'cn-set-why' }, icon('box'), el('span', { say: note })),
         ...['무엇을', '얼마나 자주', '언제부터', '어디서'].map((k) =>
           setRow(k, '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0', text: '켜면 여기서 정합니다' })])))),
   };
@@ -548,7 +548,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   try { arrivedFrom = sessionStorage.getItem('lively.connect.return') === key; if (arrivedFrom) sessionStorage.removeItem('lively.connect.return'); } catch (_) { arrivedFrom = false; }
   const arrived = arrivedFrom ? el('div', { class: 'cn-arrived' + (st === 'on' ? ' on' : ' off') },
     el('b', { text: st === 'on' ? `${svc.label} 연결이 끝났습니다. ` : `${svc.label} 연결을 아직 확인하지 못했습니다. ` }),
-    el('span', { text: st === 'on'
+    el('span', { say: st === 'on'
       ? '처음 설정이나 다른 화면에서 시작하셨다면 이 탭을 닫고 원래 탭으로 돌아가세요. 그 화면이 자동으로 \'연결됨\'으로 바뀝니다.'
       : '이 화면의 [연결]을 다시 눌러 주세요.' })) : null;
   //  #2243 — 카탈로그에서 **내려 둔** 앱(LOGIN_SERVICES.hidden). 목록엔 없고 주소로만 들어온다 — 그 사실을 화면이 먼저 말한다.
@@ -640,7 +640,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  #4211 — 연결 **전에** 관리자 링크를 곁에 둔다. 회사 계정은 Microsoft 화면에서 막히고 이 화면으로 안 돌아오는 일이 많다.
     readActs.appendChild(el('div', { style: 'flex:1 1 100%' }, outlookAdminConsentBox(null)));
   } else if (spec && (spec.help || spec.docUrl) && !account) {
-    readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', text: String(spec.help || '') }));
+    readActs.appendChild(el('span', { class: 'h', style: 'margin-left:0', say: String(spec.help || '') }));
     if (spec.docUrl) readActs.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener noreferrer', glyph: '발급 페이지 열기 ↗' }));
   }
   //  #4970 — 깃허브·깃랩은 개인 토큰 칸이 **늘** 있어야 한다. 깃랩은 계정 로그인 토큰으로는 자료를 못 읽고(수집은 read_api 개인 토큰),
@@ -869,7 +869,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     ...(arrived ? [arrived] : []),
     el('div', { class: 'cn-head' }, svcTile(svc.key, svc.label, st === 'on'),
       el('div', { class: 'cn-head-tt' }, el('h1', { class: 'v2-title', text: svc.label }),
-        el('p', { class: 'v2-desc', style: 'margin-top:4px', text: String((svc as any).blurb || '') }))),
+        el('p', { class: 'v2-desc', style: 'margin-top:4px', say: String((svc as any).blurb || '') }))),
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 됩니다'), parts.connect)] : []),
@@ -1676,7 +1676,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     }
     //  (#4970) 클라이언트 등록은 위 «연결하는 길» 의 앱 등록 칸 한 곳에서 한다(종전 이 자리의 «클라이언트 값 저장» 칸을 그리로 모았다).
     //   ready 만 본다 — 조직에 클라이언트가 없는데 나는 예전 방식으로 연결돼 있어도 그 사실을 말해야 한다(2026-08-26 dev 실측).
-    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', text: '구글 연결 준비가 끝나지 않았습니다. 위 [연결]에서 남은 단계를 확인하세요.' }));
+    if (!(s && s.ready)) extra.push(el('p', { class: 'cn-help', say: '구글 연결 준비가 끝나지 않았습니다. 위 [연결]에서 남은 단계를 확인하세요.' }));
 
     chk.onchange = async () => {
       chk.disabled = true;

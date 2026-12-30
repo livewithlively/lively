@@ -36,7 +36,7 @@ export async function collectorPresetEditor(detail: HTMLElement, _data?: unknown
   try { d = await api('/api/ui/org/collectors'); }
   catch (e) {
     detail.replaceChildren(head(), el('div', { class: 'card' },
-      el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + (e as Error).message })));
+      el('p', { class: 'admin-hint', say: '불러오지 못했습니다 — ' + (e as Error).message })));
     return;
   }
   // #1841 — 서버 판정을 그대로 받는다. 이게 없어서 비-admin 에게 [만들기]·[설정 열기]·[삭제] 가 보이고
@@ -124,7 +124,7 @@ function presetForm(p: any | null, builtin: any[], reload: () => void, privateNe
   const S = 'width:100%;padding:7px 9px;font:inherit;box-sizing:border-box';
   const F = (label: string, hint: string | null, ctrl: any) => el('div', { class: 'ctx-field' },
     el('div', { class: 'field-label', text: label }),
-    hint ? el('p', { class: 'admin-hint ctx-field-hint', text: hint }) : null, ctrl);
+    hint ? el('p', { class: 'admin-hint ctx-field-hint', say: hint }) : null, ctrl);
   const cfg = (p?.driverConfig ?? {}) as any;
   const map = (cfg.map ?? {}) as any;
   const publicOnly = privateNet ? '' : PUBLIC_ONLY;

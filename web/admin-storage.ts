@@ -181,7 +181,7 @@ const limitPart: Part = (host, st, data, again) => {
       const n = (k: keyof typeof LIMIT): number => Number(v[k]) || 0;
       if (n('disk_warn_pct') < 1 || n('disk_warn_pct') > 99) return '저장 공간의 경고 기준은 1%에서 99% 사이여야 합니다.';
       if (n('mem_warn_pct') > 99 || n('pty_warn_pct') > 99) return '경고 기준은 99%까지입니다.';
-      if (!n('disk_critical_pct') && !n('disk_critical_free_gb')) return '저장 공간의 위험 기준과 막지 않을 여유를 둘 다 0으로 둘 수 없습니다.';
+      if (!n('disk_critical_pct') && !n('disk_critical_free_gb')) return '저장 공간의 위험 기준과 [저장 공간이 이만큼 남으면 막지 않기]를 둘 다 0으로 둘 수 없습니다. 둘 다 0이면 저장 공간이 부족해도 새 세션을 막지 않습니다.';
       for (const [name, w, c] of [['저장 공간', 'disk_warn_pct', 'disk_critical_pct'], ['메모리', 'mem_warn_pct', 'mem_critical_pct'], ['터미널 연결', 'pty_warn_pct', 'pty_critical_pct']] as const)
         if (n(c) && n(w) >= n(c)) return `${name}의 경고 기준은 위험 기준보다 작아야 합니다.`;
       return null;

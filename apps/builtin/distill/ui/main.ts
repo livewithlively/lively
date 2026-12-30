@@ -10,7 +10,7 @@ import './distill.css';
 /** 목록 화면의 두 자리 — 증류기, AI가 쓴 지식 확인. 함께 그리고, 실패는 자기 자리에서 말한다. */
 function panel(draw: (host: HTMLElement) => Promise<void>): HTMLElement {
   const host = el('div', { class: 'ctx-stacked' });
-  draw(host).catch((e) => host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message }))));
+  draw(host).catch((e) => host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message }))));
   return host;
 }
 

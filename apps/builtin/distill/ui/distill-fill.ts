@@ -94,7 +94,7 @@ function editor(c: any | null, reload: () => void) {
   const S = 'width:100%;padding:7px 9px;font:inherit;box-sizing:border-box';
   const F = (label: string, hint: string | null, ctrl: any) => el('div', { class: 'ctx-field' },
     el('div', { class: 'field-label', text: label }),
-    hint ? el('p', { class: 'admin-hint ctx-field-hint', text: hint }) : null, ctrl);
+    hint ? el('p', { class: 'admin-hint ctx-field-hint', say: hint }) : null, ctrl);
 
   const keyIn = el('input', { type: 'text', style: S, value: c?.key ?? '', placeholder: 'notion-mirror', ...(isNew ? {} : { disabled: true }) }) as HTMLInputElement;
   const labelIn = el('input', { type: 'text', style: S, value: c?.label ?? '', placeholder: '노션 문서 카테고리 붙이기' }) as HTMLInputElement;
@@ -160,7 +160,7 @@ function editor(c: any | null, reload: () => void) {
   //  ⚠ 빈 자리(null)를 그대로 붙이면 화면에 «null» 글자가 찍힌다(Element.append 는 null 을 글자로 바꾼다) — 거른 뒤 붙인다.
   const parts: (Node | null | undefined)[] = [
     el('div', { class: 'ctx-row-head' }, el('span', { class: 'ctx-row-title', text: isNew ? '새 업무: ' + FILL_LANE : `설정: ${c.label || c.key}` })),
-    retired(c) ? el('p', { class: 'admin-hint ctx-warn-line', text: '이 업무는 없어진 [확신 낮은 분류 재검토] 방식이라 지금 맡은 지식이 없습니다. 저장하면 미분류 지식을 맡도록 바뀝니다. 이미 정한 카테고리가 틀린 것은 「' + CTX_TAB.checks + '」 탭의 점검이 찾거나 사람이 옮깁니다.' }) : null,
+    retired(c) ? el('p', { class: 'admin-hint ctx-warn-line', say: '이 업무는 없어진 [확신 낮은 분류 재검토] 방식이라 지금 맡은 지식이 없습니다. 저장하면 미분류 지식을 맡도록 바뀝니다. 이미 정한 카테고리가 틀린 것은 「' + CTX_TAB.checks + '」 탭의 점검이 찾거나 사람이 옮깁니다.' }) : null,
     F('식별자', isNew ? '영문·숫자 슬러그. 만든 뒤에는 바꾸지 않습니다.' : '만든 뒤에는 바꾸지 않습니다.', keyIn),
     F('이름', '목록에 보일 이름입니다.', labelIn),
     F('우선순위', '높을수록 지식을 먼저 가져갑니다. 낮은 값 + 넓은 범위 = 나머지를 받는 기본 업무.', prioIn),
@@ -189,7 +189,7 @@ async function openPreview(c: any) {
     const r = await api('/api/ui/org/classifiers/preview?' + new URLSearchParams({ key: c.key, limit: '20' }));
     const sample: any[] = r.sample || [];
     if (!sample.length) {
-      box.replaceChildren(el('p', { class: 'admin-hint', text: retired(c)
+      box.replaceChildren(el('p', { class: 'admin-hint', say: retired(c)
         ? '이 업무는 없어진 재검토 방식이라 맡은 지식이 없습니다. 설정을 열어 저장하면 미분류 지식을 맡습니다.'
         : '지금 맡은 지식이 0건입니다. 범위가 좁거나, 우선순위가 높은 업무가 먼저 맡았거나, 이미 본 지식입니다(설정에서 [다시 보기]를 켜면 다시 볼 수 있습니다).' }));
       return;
@@ -201,5 +201,5 @@ async function openPreview(c: any) {
         el('div', { class: 'ctx-preview-m', text: [s.type, s.provenance === 'observed' ? '바로 들어온 문서' : '직접 쓴 문서'].filter(Boolean).join(' · ') })));
     }
     box.replaceChildren(el('p', { class: 'admin-hint', text: `지금 맡은 지식 ${fmtNum(r.backlog)}건 중 ${sample.length}건입니다.` }), list);
-  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', text: '실패: ' + (e as Error).message })); }
+  } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', say: '실패: ' + (e as Error).message })); }
 }
