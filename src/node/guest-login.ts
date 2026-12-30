@@ -5,6 +5,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
 import { memberNodeJson } from "../terminal/terminal-member-fs.js";
 import { MEMBER_HOME_BASE } from "../terminal/terminal-transcript.js";
+import { perTenantState } from "../org/tenant-context.js";
+import { cleanModelMenu, type ModelMenu } from "../terminal/harness-models.js";
 import { guestMember, launchGuestAi } from "./guest-ai.js";
 
 export type LentAi = "claude" | "codex";
@@ -37,10 +39,16 @@ async function ask(ai: LentAi, o: { put?: unknown; clear?: true }, run: typeof m
   if (!r.state) throw new Error(`게스트의 로그인 파일을 다루지 못했습니다(${r.error ?? "?"})`);
   return r.state;
 }
+// 로그인과 함께 받은 공개 목록만 잠시 기억한다. 코덱스 자체 캐시에는 쓰지 않는다.
+const borrowed = perTenantState(() => ({ menu: null as ModelMenu | null }));
+export const guestCodexMenu = (local: ModelMenu | null): ModelMenu | null => local ?? (guestMember() ? borrowed().menu : null);
+
 /** 서버가 준 로그인 파일(글)을 둔다. null 이면 앞서 빌려준 것을 지운다. */
 export async function lendLogin(a: Record<string, unknown>, run: typeof memberNodeJson = memberNodeJson): Promise<{ state: LentState }> {
   if (a.ai !== "claude" && a.ai !== "codex") throw new Error("지원하지 않는 AI 입니다");
-  return { state: await ask(a.ai, typeof a.file === "string" ? { put: JSON.parse(a.file) } : { clear: true }, run) };
+  const state = await ask(a.ai, typeof a.file === "string" ? { put: JSON.parse(a.file) } : { clear: true }, run);
+  if (a.ai === "codex") borrowed().menu = state === "lent" ? cleanModelMenu(a.menu) : null;
+  return { state };
 }
 export const lentState = (ai: LentAi, run: typeof memberNodeJson = memberNodeJson): Promise<LentState> => ask(ai, {}, run);
 /** 이 게스트에서 빌려준 로그인을 그만 쓴다. 도구의 로그아웃은 서버에 있는 토큰까지 거둘 수 있어, 빌린 것은 파일만 지운다. 지웠으면 true. */

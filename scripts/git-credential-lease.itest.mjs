@@ -53,6 +53,7 @@ const ORG_TOKEN = "ghp_ORG-" + crypto.randomBytes(8).toString("hex");
 const PASSWORD = "itest-pw-" + crypto.randomBytes(6).toString("hex");
 const REPO = "gitcred-itest-" + crypto.randomBytes(3).toString("hex");
 const REPO_SSH = REPO + "-ssh";
+let restoreDeveloperTools, itemsPool;
 const [ADMIN, ALICE, BOB] = ["__gc_admin__", "__gc_alice__", "__gc_bob__"];
 
 // 기본 인증을 거는 정적 HTTP 서버(= git «dumb» HTTP 원격). 받아들일 자격은 파일로 읽는다.
@@ -96,7 +97,7 @@ try {
   const seenCount = () => readFileSync(LOG, "utf8").split("\n").filter(Boolean).length;
 
   // ── 스키마(게이트웨이 부팅 전) ──
-  const { itemsPool } = await import(`${ROOT}/dist/db/client.js`);
+  ({ itemsPool } = await import(`${ROOT}/dist/db/client.js`));
   const { initAllSchemas } = await import(`${ROOT}/dist/boot/schemas.js`);
   const { setMemberPassword } = await import(`${ROOT}/dist/auth/local-accounts.js`);
   const { mintToken } = await import(`${ROOT}/dist/org/store/tokens.js`);
@@ -121,13 +122,25 @@ try {
   for (let i = 0; i < 10; i++) { await sleep(500); if (gwExit || !(await fetch(`${BASE}/healthz`).then((r) => r.ok, () => false))) throw new Error(`게이트웨이가 부팅 직후 내려갔다: ${JSON.stringify(gwExit)}\n${boot.slice(-2000)}`); }
 
 
+  // 상태 확인에 응답한 뒤에도 첫 부팅의 앱 설치가 진행될 수 있다.
+  const { getApp } = await import(`${ROOT}/dist/org/store/apps.js`);
+  let developerTools;
+  for (let i = 0; i < 300 && !gwExit; i++) {
+    developerTools = await getApp("previews");
+    if (developerTools?.status === "active") break;
+    await sleep(500);
+  }
+  if (developerTools?.source?.kind !== "builtin" || developerTools.status !== "active") {
+    throw new Error(`기본 개발 도구 설치를 확인할 수 없습니다. 상태 ${developerTools?.status ?? "미등록"}`);
+  }
+
   // ── 구성원 · 접속 열쇠 시드(부팅 뒤) ──
   //  게이트웨이가 가라앉은 **뒤에** 심는다 — 새 DB 의 첫 부팅은 워크스페이스 등록부를 그때 세우므로, 그 전에 구운 열쇠는
   //   부팅 뒤 «없는 열쇠»(401)가 된다(실측: 새 DB 첫 실행에서만 빨갰다).
   const seed = async (id, scopes) => itemsPool.query(
     `INSERT INTO org_member(id, kind, display_name, email, state, scopes) VALUES($1,'human',$1,$2,'active',$3::jsonb)
      ON CONFLICT ON CONSTRAINT org_member_pkey DO UPDATE SET state='active', email=$2, scopes=$3::jsonb`, [id, `${id}@example.invalid`, JSON.stringify(scopes)]);
-  await seed(ADMIN, ["items", "context", "admin", "code"]);
+  await seed(ADMIN, ["items", "context", "admin", "code", "memory"]);
   await seed(ALICE, ["items", "context", "code"]);
   await seed(BOB, ["items", "context", "code"]);
   await itemsPool.query("DELETE FROM git_credential WHERE owner IN ($1,$2,$3) OR (owner='gateway' AND host='127.0.0.1')", [`member:${ADMIN}`, `member:${ALICE}`, `member:${BOB}`]);
@@ -149,6 +162,21 @@ try {
   };
   const must = async (name, p, opts) => { const r = await api(p, opts); if (r.status !== 200) throw new Error(`${name} 실패 ${r.status}: ${r.text.slice(0, 300)}`); return r.json; };
   const LEASE = "/api/ui/me/git-credential/lease";
+
+  // 새 웍스의 개발 도구는 꺼져 있다. 저장소 등록을 거절하는지 확인한 뒤 시험 동안만 켠다.
+  if (!developerTools.enabled) {
+    const denied = await api("/api/ui/domainmap/repo/create", { token: T.admin, body: { name: REPO } });
+    chk("개발 도구를 켜기 전에는 저장소를 등록할 수 없다", denied.status === 409, String(denied.status));
+    const manager = await mint(ADMIN, ["admin", "memory"]);
+    const setEnabled = enabled => must("개발 도구 설정", "/api/ui/apps/previews/enabled", { token: manager, body: { enabled } });
+    restoreDeveloperTools = async () => {
+      await setEnabled(false);
+      const restored = await getApp("previews");
+      chk("시험이 끝나면 기존 개발 도구가 다시 꺼진다",
+        restored?.source?.kind === "builtin" && restored.status === "active" && restored.enabled === false);
+    };
+    await setEnabled(true);
+  }
 
   // ── 준비: 레포 등록(https 주소 · ssh 주소) + 조직 자격 + alice 자격 — 전부 제품 REST 로 ──
   await must("레포 생성", "/api/ui/domainmap/repo/create", { token: T.admin, body: { name: REPO } });
@@ -349,10 +377,14 @@ try {
 
   await itemsPool.query("DELETE FROM member_secret WHERE owner=$1", [`member:${BOB}`]);
   await itemsPool.query("DELETE FROM git_credential WHERE owner IN ($1,$2,$3) OR (owner='gateway' AND host='127.0.0.1')", [`member:${ADMIN}`, `member:${ALICE}`, `member:${BOB}`]);
-  await itemsPool.end().catch(() => { /* */ });
 } catch (e) {
   bad("하네스", String(e?.stack ?? e).slice(0, 1500) + (globalThis.__gw ? `\n게이트웨이: ${JSON.stringify(globalThis.__gw.exit())}\n${globalThis.__gw.tail()}` : ""));
 } finally {
+  if (restoreDeveloperTools) {
+    try { await restoreDeveloperTools(); }
+    catch { bad("개발 도구 복구", "시험 전 설정으로 되돌리지 못했습니다."); }
+  }
+  await itemsPool?.end().catch(() => { /* */ });
   cleanup();
 }
 console.log(`\ngit-credential-lease itest: ${pass} passed, ${fail} failed`);

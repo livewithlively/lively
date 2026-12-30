@@ -40,7 +40,7 @@ import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notif
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
 import { harnessInstalled } from "./harness-installed.js";   // #4970 — 설치 여부(게이트웨이 전용 — 노드 번들 밖)
 import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts, type ModelMenu, type ModelMenus } from "./harness-models.js";   // #5962 — 그 컴퓨터의 codex 모델 목록
-import { memberModelMenus } from "./member-model-menus.js";
+import { memberModelMenus, lentCodexMenu } from "./member-model-menus.js";
 import { makeTurnNotifier } from "./turn-done-notify.js";   // #5964 — «작업 끝» 을 정말 끝났을 때만
 import { phaseNotifyName, type NotifySessionInfo } from "./session-notify-name.js";
 import { CONNECT_HELPER_MARK, helperIdsOf, isHelperLaunch, markHelperRows } from "../sessions/connect-helper.js";
@@ -412,6 +412,8 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
       if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
       //  #6745 — 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다. 아직 깨우지 않았거나 빌려주기 전이어도 «로그인 필요» 라고 하지 않는다.
       const lent = guest && n.owner_member === me && n.agent_caps?.includes("lendLogin") ? await (await import("../ai-accounts/guest-login.js")).lentAis(me, guest.lent) : [];
+      const local = peer?.models ?? null;
+      const borrowed = !local?.codex && lent.includes("codex") ? await lentCodexMenu(me).catch(() => null) : null;
       if (lent.length) logins = { ...logins, ...Object.fromEntries(lent.map((k) => [k, true])) };
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
@@ -420,7 +422,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
         sessions: live.get(n.id)?.sessions ?? 0,
         harnesses: nodeHarnesses(n.agent_harnesses),
         //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
-        models: live.get(n.id)?.models ?? null,
+        models: borrowed ? { ...local, codex: borrowed } : local,
         //  #6237 — 그 PC 의 AI 가 로그인돼 있나(노드 보고 · 연결 중에만). null = 모름(꺼짐 · 구 번들). 화면이 «(로그인 필요)» 와 «자동» 의 자리를 정한다.
         logins, memberProfile, remoteAi,
         //  #6314 — 실행 OS. 화면이 Windows 세션 제목에서 pane 을 빼는 근거(브라우저 OS 로 추측하지 않는다).
@@ -437,7 +439,13 @@ async function sessionModelMenu(harnessKey: string, nodeId: string, owner: strin
   if (!MENU_HARNESSES.includes(harnessKey)) return null;
   if (nodeId) {
     const { nodeModelMenus } = await import("../node/registry.js");
-    return nodeModelMenus(nodeId)?.[harnessKey] ?? null;
+    const local = nodeModelMenus(nodeId)?.[harnessKey];
+    if (local || !owner || harnessKey !== "codex") return local ?? null;
+    const n = await getNode(nodeId);
+    if (!n || n.owner_member !== owner || !n.agent_caps?.includes("lendLogin")) return null;
+    const guest = guestOf(n.guest);
+    if (!guest || !(await (await import("../ai-accounts/guest-login.js")).lentAis(owner, guest.lent)).includes("codex")) return null;
+    return lentCodexMenu(owner).catch(() => null);
   }
   if (!owner) return null;
   const { resolveMemberOsUser } = await import("./terminal-isolation.js");
@@ -1776,7 +1784,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const harness = String(st!.harness || "claude");
     //  고른 컴퓨터 — 접근(내 것 · 공유)·연결은 새 세션과 같은 관문으로 **기록을 옮기기 전에** 본다. 기록을 보낼 거면 받을 줄 아는지 · 그 AI 가 있는지도.
     if (place.target) {
-      await requireCreatableNode(me, place.target);
+      await requireCreatableNode(me, place.target, harness);
       if (place.copy) {
         const tno = forkTargetRefusal({
           harness, canStage: nodeSupports(place.target, "forkStage"), canFork: nodeSupports(place.target, "forkSession"),
@@ -2415,7 +2423,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const remoteInput = await prepareRemoteAppSession(input, owner);
       const op: NodeOp = input.appId ? "createAppSession" : "create";
       const relayUser = { userId: owner } as LivelyUser;
-      await lendLogins(home);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
+      await lendLogins(home, input.harness);   // #6999 — 세션 화면에서 다시 로그인하고 곧바로 여는 자리다. 새 로그인이 간 다음에 띄운다
       let undoNodeRestore: (() => Promise<void>) | undefined;
       let revokeIssued: (() => Promise<void>) | undefined;
       const session = await withPreissuedIdentity(relayUser, remoteInput, async (created, revoke) => {

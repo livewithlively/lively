@@ -282,7 +282,7 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   assert.match(other, /launchSession\(user, input, \{ previousId, nodeId: target, invites: await validateInvites\(shareWith, me\), nodeOp: "forkSession", hostProfile: targetHostProfile \}\)/, "🔴 고른 PC 에서 내 이름으로 · forkSession · 기록을 둔 자리와 같은 hostProfile");
   assert.match(other, /launchSession\(user, input, \{ previousId, nodeId: "", invites: \[\] \}\)/, "중앙이면 누른 사람 이름으로 중앙에서");
   //  고른 컴퓨터의 접근·연결·받을 줄 아는지는 기록을 옮기기 **전에** 본다.
-  assert.ok(body.indexOf("requireCreatableNode(me, place.target)") > 0 && body.indexOf("requireCreatableNode(me, place.target)") < body.indexOf("copyFrom("), "🔴 못 쓰는 컴퓨터로 기록부터 옮긴다");
+  assert.ok(body.indexOf("requireCreatableNode(me, place.target, harness)") > 0 && body.indexOf("requireCreatableNode(me, place.target, harness)") < body.indexOf("copyFrom("), "🔴 못 쓰는 컴퓨터로 기록부터 옮긴다");
   assert.ok(body.indexOf("forkTargetRefusal(") > 0 && body.indexOf("forkTargetRefusal(") < body.indexOf("copyFrom("));
   //  노드로 보낼 hostProfile 은 launchSession 이 그 PC 에 실을 값과 같은 셈이어야 한다(다르면 그 PC 의 하네스가 다른 설정 폴더를 본다).
   assert.match(body, /const targetHostProfile = place\.target \? await getNode\(place\.target\)\.then\(\(n\) => !!n && nodeHostProfile\(n, me\)\)/);
