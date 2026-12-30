@@ -104,7 +104,7 @@ export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: 
   const duties = ((agent.routines ?? []) as Routine[]).filter(d => d.enabled !== false && (!duty || d.key === duty));
   if (!duties.length || !active(agent)) return;
   // 승인 대기 중 에이전트의 모델이 바뀔 수 있으므로 확정할 때 상속 결과를 다시 검사한다.
-  for (const d of duties) if (duty || d.execution?.readOnly || d.execution?.model) checkedWorkSettings(agent,d,undefined,previous);
+  for (const d of duties) if (duty || d.execution?.readOnly || d.execution?.model || d.execution?.hooks?.length) checkedWorkSettings(agent,d,undefined,previous);
   if (!(await q.one("SELECT to_regclass('agent_work_trigger') IS NOT NULL AS ready"))?.ready) return;
   const replaced = new Set(changes.map(c => c.key));
   // 한 번 지운 앱은 같은 이름·같은 판을 다시 설치해도 이전 요청을 이을 수 없다.

@@ -212,6 +212,27 @@ test("중지하거나 은퇴한 에이전트를 다시 켜면 구판의 기본 �
   }
 });
 
+test("실행할 수 없는 훅을 직접 고르면 업무와 호출의 미리보기·저장·다시 켜기를 거절한다",async()=>{
+  const {agent,duty,trigger,run,saves,q}=fixture();
+  const invalid=(e:unknown)=>e instanceof RecordError && e.code==="invalid" && /훅/.test(e.message);
+  const hooks=["review"], model="gpt-5.4";
+  for (const execution of [{model,hooks},{readOnly:true as const,hooks},{model:"claude-sonnet",readOnly:true as const,hooks}]) {
+    await assert.rejects(duty({patch:{execution}}),invalid);
+    await assert.rejects(run("agent_duty_set",{duty:job.key,revision:dutyRevision(agent),patch:{execution},reason:"확인"}),invalid);
+    assert.throws(()=>checkAgentModels({...agent,routines:[{...job,execution}]}),invalid);
+  }
+  agent.run_setup={model};
+  const changed={...agent,routines:[{...job,execution:{hooks}}]};
+  assert.throws(()=>checkAgentModels(changed,agent),invalid);
+  await assert.rejects(checkDutyLimits(q,changed,undefined,[],agent),invalid);
+  checkAgentModels(changed,changed);
+  assert.throws(()=>checkAgentModels(changed,{...changed,stage:"paused"}),invalid);
+  const patch={...spec,execution:{hooks}};
+  await assert.rejects(trigger({patch}),invalid);
+  await assert.rejects(run("agent_trigger_set",{trigger:row.key,revision:0,patch,reason:"확인"}),invalid);
+  assert.equal(saves.length,0);
+  assert.equal((await duty({patch:{execution:{hooks:[]}}})).decision,"apply");
+});
 test("코덱스 모델과 읽기 전용을 함께 설정하면 업무와 호출의 미리보기·저장 모두에서 이유를 알린다",async()=>{
   const {agent,duty,trigger,run,saves,state,q}=fixture();
   const invalid=(e:unknown)=>e instanceof RecordError && e.code==="invalid" && /읽기 전용/.test(e.message);

@@ -7,6 +7,7 @@
 //   I4 권한 청하기 → 본인에게만 묻고 → 남은 못 누르고 → 허락하면 새 토큰으로 이어서 읽는다     I5 되묻기 → 단추 → 이어서     I6 도는 중에 보탠 말이 판에 간다
 //   I7 중단 — 토큰이 먼저 죽고, 판이 멎은 뒤에 «중단했어요», 늦은 답은 나가지 않는다 · 라이블리의 실행 목록에서도 멈춘다     I8 끝난 뒤의 토큰은 죽는다
 //   I4b 메신저가 아니라 웹의 판정함에서 허락해도 기다리던 일이 이어진다     I12 실행 계정 — 설정 화면 · 메신저 · 실제 실행이 같은 판정. 쓸 수 없으면 시작하지 않고, 되돌리면 다시 돈다
+//   I12b 모델을 지정하지 않았을 때도 실제 고른 계정에 맞는 스킬만 실행 폴더로 간다.
 //   I9 다른 앱의 보내기 — 동의가 없으면 거절, 있으면 한 번만     I10 대화 방식을 끄면 종전 경로     I11 두 워크스페이스가 섞이지 않는다
 //   I15 승격한 워크스페이스 계정 — 도는 중에 막히면 다음 계정으로     I17 요청한 사람의 계정이 먼저 · 할당과 해제
 //   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
@@ -48,6 +49,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
 
   await inT(async () => {
     const add = (id, o = {}) => itemsPool.query(`INSERT INTO org_harness_asset(id, kind, harness, description, body, frontmatter, target_members, paired_hook_id) VALUES ($1,'skill',$2,$3,'본문 ' || $1,$4::jsonb,$5::jsonb,$6)`, [id, o.harness ?? "all", `${id} 설명`, J(o.fm ?? {}), o.to ? J(o.to) : null, o.hook ?? null]);
+    await add("sk-claude", { harness: "claude" });
     await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await itemsPool.query(`INSERT INTO org_hook(id, event) VALUES ('pgt-hook','PreToolUse')`); await add("sk-hook", { hook: "pgt-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
     await (await at("org/store/harness-rules.js")).setHarnessRule({ kind: "skill", id: "sk-barred", subject: { kind: "agent", id: liv.key } }, "forbid", null, { actor: "pgt" });
   });
@@ -108,6 +110,8 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
       const root = slack.newTs(); await mention("U0000001", "오늘 회의 정리해 줘", { ts: root }); const p = await pane();
       await p.end("회의를 정리했습니다."); const out = await shown("C1", root, "회의를 정리했습니다.");
       chk("I12b 개인 ChatGPT로 인사와 슬랙 요청을 처리한다", why === null && p.codex === true && p.argv[0] === "codex" && out.filter((x) => x.includes("회의를 정리했습니다.")).length === 1, { why, codex: p.codex, out });
+      chk("I12b 계정으로 코덱스를 고르면 채널 실행에 공용과 코덱스 전용 스킬만 싣는다",
+        p.argv[0] === "codex" && skillsOf(p) === "sk-codex,sk-common", skillsOf(p));
     } finally { await inT(() => deleteMemberSecret(memberOwner("u1"), "codex_auth_json", "")); }
   }
 
@@ -162,7 +166,8 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     await p2.end("누구나 봐도 되는 앞부분입니다. 메모에는 4711 이 있습니다."); await until(() => slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), 9000); await quiet(); const end = slack.texts("C1", root), out = (await owner(`SELECT payload->>'text' AS t FROM org_agent_event WHERE kind='text_delta' ORDER BY id`)).map((x) => x.t);   // 메신저는 좁은 답으로 끝나면 앞부분을 걷는다 — 화면이 아니라 나간 사건을 본다
     chk("I14 부분 답 — 읽기 전의 글은 채널에 보이고, 본인만 볼 자료를 읽는 순간부터는 멈추며, 답은 본인에게만 간다", early.some((x) => x.includes("앞부분입니다")) && doc.j?.knowledge?.body_md?.includes("4711") && out.length === 1 && !J([mid, end, out]).includes("4711") && slack.texts("D0000001").some((x) => x.includes("4711 이 있습니다")), { ask: ask.j, early, doc: doc.s, out, mid, end, dm: slack.texts("D0000001").slice(-3) }); }
 
-  chk("I13 신원에 배정된 스킬이 판에 실린다 — 채널과 허락 전 1:1 은 리브의 것만, 허락한 1:1 은 본인의 것까지", chan === "sk-common" && skillSeen.shy === "sk-common" && skillSeen.own === "sk-common,sk-mine", { chan, ...skillSeen });
+  chk("I13 클로드는 채널과 허락 전 1:1에서 리브의 공용과 클로드 전용 스킬을, 허락한 1:1에서 본인의 스킬까지 받는다",
+    chan === "sk-claude,sk-common" && skillSeen.shy === "sk-claude,sk-common" && skillSeen.own === "sk-claude,sk-common,sk-mine", { chan, ...skillSeen });
 
   // 운영 실행 경로를 거친다. 모델이 호출할 동작만 직접 보내며 실제 슬랙에 게시하지 않는다.
   {

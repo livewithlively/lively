@@ -134,7 +134,9 @@ export function measure([action, repository, revision, gitDir, copy, destination
   if (!collect) {
     const source = exportedSource(repoDir, revision, scratch, env);
     if (source !== fingerprint(archive, ["."], { modules })) throw Error("지정한 커밋과 사본이 다릅니다. " + fresh);
-    execute("npm", ["run", "build"], path("build.log"));
+    // 격리된 빌드에서도 중앙 컴퓨터의 메모리 안에 들어오도록 Go 컴파일러의 동시 작업 수와 힙을 제한한다.
+    // 시험 실행기와 실행률 수집기의 환경은 모든 판에서 동일하게 유지한다.
+    execute("npm", ["run", "build"], path("build.log"), lively ? { GOMAXPROCS:"1", GOMEMLIMIT:"1030MiB" } : {});
     if (!lstatSync(join(cwd, "dist")).isDirectory()) throw Error("빌드 결과가 없습니다.");
     const build = built();
     let code;
