@@ -33,6 +33,20 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
   const claudeIn = (id, n) => inT(() => setMemberSecret(memberOwner(id), "claude_setup_token", "", { secret: tok(n), meta: {} }, "pgt")), codexIn = (id, file) => inT(() => setMemberSecret(memberOwner(id), "codex_auth_json", "", { secret: file, meta: {} }, "pgt"));
   const blockOf = (a) => inT(() => store.blockOf(a)), block = (a, b) => inT(() => store.setBlock(a, b)), sql = (s, p = []) => inT(() => itemsPool.query(s, p)), task = async (id) => (await sql(`SELECT * FROM org_task WHERE id=$1`, [id])).rows[0];
   const cronOf = async (id) => (await sql(`SELECT enabled, last_status, last_summary FROM org_cron WHERE id=$1`, [id])).rows[0], tick = () => inT(() => sched.tickTasksAllTenants());
+  // 위탁 행을 닫은 뒤 정기 작업에 결과를 적는다. 이 위탁의 결과를 확인한 판만 반환한다.
+  const cronOutcome = async (id, taskId) => {
+    let row;
+    const recorded = await until(async () => {
+      row = await cronOf(id);
+      const summary = row?.last_summary;
+      return summary?.task_id != null && String(summary.task_id) === String(taskId) && summary.task_status != null;
+    });
+    if (!recorded) {
+      const summary = row?.last_summary;
+      throw new Error(`정기 작업 ${id}에 위탁 ${taskId}의 결과가 기록되지 않았다 (마지막 위탁 ${summary?.task_id ?? "없음"}, 상태 ${summary?.task_status ?? "없음"})`);
+    }
+    return row;
+  };
 
   await inT(async () => {
     const scopes = ["items", "context", "memory"], admin = [...scopes, "admin", "runtime"];
@@ -172,8 +186,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     chk("F19 ★ 컴퓨터를 정하지 않은 위탁도 앞 판이 돈 컴퓨터에서 다시 돈다 — 그 사이 다른 컴퓨터가 더 비었어도", a.node_id === "mini" && b.status === "running" && b.node_id === "mini" && b.ai_account === "login:openai:sang", { a, b }); await end(mini, b, OK); await room(16_000); }
 
   // ── F13 · F14 · F17 정기 작업 ──
-  { await drop(); await free(); const a = await cron(); const b = await end(mini, a.t, LIMIT); await tick(); const c = await task(a.t.id), d = await end(mini, c, OK), k = await cronOf("keeper"), l = await inT(() => readLimits("sang", false));
-    chk("F2‴ ★ 정기 작업의 위탁도 이어 간다 — 작업에는 마지막 결과 하나만 적힌다", b.status === "queued" && c.ai_account === "login:openai:sang" && c.result.account_from === "workspace" && d.status === "done" && k.enabled === true && k.last_status === "ok", { c, k });
+  { await drop(); await free(); const a = await cron(); const b = await end(mini, a.t, LIMIT); await tick(); const c = await task(a.t.id), d = await end(mini, c, OK), k = await cronOutcome("keeper", d.id), l = await inT(() => readLimits("sang", false));
+    chk("F2‴ ★ 정기 작업의 위탁도 이어 간다 — 작업에는 마지막 결과 하나만 적힌다", b.status === "queued" && c.ai_account === "login:openai:sang" && c.result.account_from === "workspace" && d.status === "done" && k.enabled === true && k.last_status === "ok" && k.last_summary.task_status === "done", { c, k });
     chk("F17 ★ 이어서 끝난 위탁은 시킨 사람의 한도 실패로 세지 않는다", !l.codex.hold, l);
     const r = await cron({ job: "keeper2" }); await end(mini, r.t, NOT_IN); await tick(); const s = await task(r.t.id), k2 = await cronOf("keeper2"), done = await end(mini, s, OK);
     chk("F14 ★ 컴퓨터의 로그인이 풀려 넘어간 것으로는 정기 작업을 끄지 않는다", s.ai_account === "login:openai:sang" && k2.enabled === true && done.status === "done", { s, k2 }); }
@@ -335,7 +349,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     const a = await duty(), first = sent(mini, a.t.id), b = await end(mini, a.t, LIMIT); await tick(); const c = await task(a.t.id);
     chk("X1 ★ 셀프호스팅의 정리 업무도 한도로 시작하지 못하면 닫지 않고 같은 컴퓨터에서 다음 계정으로 다시 돈다", a.t.exec_profile === "context" && J(first[0]) === "{}" && b.status === "queued" && c.status === "running" && c.node_id === "mini" && c.ai_account === "login:openai:sang", { a: a.t, b, c });
     chk("X2 ★ 업무를 맡은 에이전트에 할당된 계정이 먼저다 — 기본 에이전트의 것이 아니다", c.agent_key === "scout" && c.result.account_from === "assigned", c);
-    const d = await end(mini, c, OK); chk("X1' 잘 끝나면 업무와 증류기는 그대로 켜져 있다", d.status === "done" && (await on()) && (await cronOf("distill")).last_status === "ok", d);
+    const d = await end(mini, c, OK), result = await cronOutcome("distill", d.id);
+    chk("X1' 잘 끝나면 업무와 증류기는 그대로 켜져 있다", d.status === "done" && (await on()) && result.last_status === "ok" && result.last_summary.task_status === "done", { d, result });
     const e = await duty({ agentKey: null }); await end(mini, e.t, LIMIT); await tick(); const f = await task(e.t.id); chk("X3 맡은 에이전트가 없으면 기본 에이전트의 것을 본다", f.agent_key === null && f.ai_account === "login:openai:sang" && f.result.account_from === "workspace", f); await end(mini, f, OK);
     const g = await inT(() => tasks.createTask({ requester: "sang", prompt: "p", harness: "codex", nodePref: "mini", execProfile: "context", aiAccount: "login:openai:sang", agentKey: "scout" })), h = await inT(() => sched.tryAssignNow(g));
     chk("X5 ★ 접수할 때 계정을 고른 정리 업무는 샌드박스가 없으면 기다린다 — 구성원의 컴퓨터로 나가지 않는다", h.assigned === false && /샌드박스를 기다리는 중/.test(h.reason) && sent(mini, g.id).length === 0, h); await inT(() => tasks.markCanceled(g.id));
