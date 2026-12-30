@@ -18,6 +18,7 @@ import type { LivelyUser } from "../context.js";
 import {
   TMUX_BIN, PANE_LOCALE, HARNESSES, resolveRootPath, resolveProfileConfigDir, profileConfigDir, sessionPrefix, ensureMemberOsUser,
 } from "../terminal/terminal-sessions.js";
+import { paneLaunchArgv } from "../terminal/catalog.js";
 import { wrapAsMember, isolationInfraReady, memberExecConfigured, fileOpsAtMemberBoundary, SCOPE_WITHOUT_CAPS } from "../terminal/terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "../terminal/session-file-limit.js";
 import { ensureProfileKitWired } from "../terminal/profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
@@ -597,7 +598,7 @@ export async function openTaskPane(p: TaskPane): Promise<void> {
       const profileDir = await resolveProfileConfigDir(user);
       if (profileDir && !p.borrowed) args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
     }
-    args.push("-c", workspace, ...p.argv);
+    args.push("-c", workspace, ...paneLaunchArgv(p.argv));   // #5366 — 윈도우의 psmux 는 경계(`--`)가 없으면 명령을 PowerShell 글로 합쳐 다시 쪼갠다
   }
   //  자격 파일은 **판을 띄우기 직전에** 쓴다 — 그 앞 단계(프로필 준비 등)가 실패해도 파일이 남지 않게. 스폰이 실패로 끝나면
   //   (판 생성이든 그 뒤 set-option 이든) 아래 catch 가 지운다 — 스크립트가 못 돈 판의 파일은 아무도 안 지운다.
