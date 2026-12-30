@@ -2,7 +2,7 @@
 //  실행: npm run build && node --test dist/preview/preview-scope.test.js  (데이터베이스 불요)
 process.env.ITEMS_DATABASE_URL ??= "postgres://unused:unused@127.0.0.1:1/unused";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,18 +11,20 @@ import express from "express";
 import { TENANT_AUTH_HEADER, TENANT_HEADER, TENANT_ID_HEADER, withTenant, type TenantContext } from "../org/tenant-context.js";
 import { tenantContextMiddleware } from "../org/tenant-middleware.js";
 
+const root = mkdtempSync(path.join(tmpdir(), "preview-scope-"));
+process.env.TERMINAL_ROOT_SHARED = root;
 const { itemsPool } = await import("../db/client.js");
 const envs = await import("./preview-envs.js"), prepare = await import("./preview-prepare.js"), proc = await import("./preview-proc.js");
 const { registerPreviewRoutes } = await import("./routes.js");
 
-const dir = mkdtempSync(path.join(tmpdir(), "preview-scope-")), row = { id: "p", repo: "r", kind: "work", backing_mode: "shared-proxy", enabled: true, status: "running", worktree_path: dir };
-mkdirSync(path.join(dir, "public")); writeFileSync(path.join(dir, "public", "index.html"), "<p>화면</p>");
+const dir = path.join(root, "project", "42", "r"), row = { id: "p", project_id: 42, repo: "r", kind: "work", backing_mode: "shared-proxy", enabled: true, status: "running", worktree_path: dir };
+mkdirSync(path.join(dir, "public"), { recursive: true }); writeFileSync(path.join(dir, "public", "index.html"), "<p>화면</p>");
 let written: string[] = [];
 (itemsPool as unknown as { query: unknown }).query = async (sql: unknown) => { const s = String(sql); if (/^\s*(INSERT|UPDATE)/.test(s)) written.push(s); return { rows: [row], rowCount: 1 }; };
 
 const HOME: TenantContext = { id: "00000000-0000-4000-8000-00000000000a", slug: "home" }, OTHER: TenantContext = { id: "00000000-0000-4000-8000-00000000000b", slug: "other" };
 beforeEach(() => { written = []; delete process.env.LIVELY_TENANT_HEADER_SECRET; process.env.LIVELY_PLATFORM_KEY_WORKSPACE = "home"; });
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => rmSync(root, { recursive: true, force: true }));
 
 const app = express(); let caller: TenantContext | null = null;
 app.use(tenantContextMiddleware());   // 매니지드의 요청은 실제처럼 관리 평면의 머리로 워크스페이스가 정해진다
@@ -54,4 +56,35 @@ test("매니지드 — 다른 워크스페이스는 쓸 수 없고 명령도 돌
 test("매니지드 — 워크스페이스를 모르면 쓸 수 없다", async () => { managed(); assert.deepEqual(await tryAll(null), { ...SHUT, 주소: 401 }); });
 test("매니지드 — 운영하는 워크스페이스를 끄면 아무도 쓰지 않는다", async () => {
   managed(); process.env.LIVELY_PLATFORM_KEY_WORKSPACE = "off"; assert.deepEqual(await tryAll(HOME), SHUT); assert.deepEqual(await tryAll(null), { ...SHUT, 주소: 401 });
+});
+
+test("작업 폴더는 프로젝트와 레포, 합치기는 합치기 이름에 귀속된다", async () => {
+  const save = (fields: Partial<import("./preview-envs.js").PreviewEnv>) => envs.upsertPreviewEnv({ id: "p", ...fields });
+  await save({ worktree_path: dir });
+  await save({ kind: "stage", worktree_path: path.join(root, "stage", "p") });
+  written = [];
+  for (const fields of [
+    { worktree_path: root }, { worktree_path: path.join(root, "project", "43", "r") },
+    { project_id: 43, worktree_path: dir }, { repo: "other", worktree_path: dir },
+    { repo: ".." }, { repo: "other/path" }, { repo: "other\\path" },
+    { kind: "stage", worktree_path: dir }, { kind: "stage", worktree_path: path.join(root, "stage", "other") },
+  ]) await assert.rejects(save(fields), { status: 403 });
+  assert.equal(written.length, 0);
+});
+
+test("폴더와 상위 경로의 연결은 저장·실행·기존 화면 조회 전에 다시 확인한다", async () => {
+  const link = path.join(root, "project", "42", "link");
+  symlinkSync(dir, link, "dir");
+  symlinkSync(path.dirname(dir), path.join(root, "project", "43"), "dir");
+  await assert.rejects(envs.upsertPreviewEnv({ id: "p", repo: "link", worktree_path: link }), { status: 403 });
+  await assert.rejects(envs.upsertPreviewEnv({ id: "p", project_id: 43, worktree_path: path.join(root, "project", "43", "r") }), { status: 403 });
+  const original = row.worktree_path;
+  try {
+    row.worktree_path = root;
+    await assert.rejects(envs.ensurePreviewEnv({ ...row, status: "preparing" } as never), { status: 403 });
+    assert.equal(await envs.getPreviewEnvForRoute("p"), undefined);
+    await envs.preparePreviewEnv("p");
+    assert.equal(written.length, 1);
+    assert.match(written[0], /status/);
+  } finally { row.worktree_path = original; }
 });

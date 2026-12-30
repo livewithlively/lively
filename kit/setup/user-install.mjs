@@ -22,8 +22,9 @@
 //     배선 사양은 setup/codex-wiring.test.mjs 가 claude 와의 패리티로 못박는다.
 
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, realpathSync,
+  readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, chmodSync, realpathSync, renameSync,
 } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -407,6 +408,27 @@ function wireCliPath() {
   if (wired) console.log("    (현재 셸 즉시 반영 안 됨 — 새 터미널 또는 `source ~/.zshrc`)");
 }
 
+// 노드와 별도로 설치되는 훅과 두 도구가 같은 배포본인지 대화 시작 전에 확인한다.
+// 구판 번들에서 빠진 파일은 이전 설치본에서 가져오지 않는다.
+function recordSessionKit() {
+  const files = {};
+  for (const name of ["hooks/run-custom.mjs", "hooks/work-flag.mjs", "hooks/sync-harness-assets.mjs", "lib/session-mcp.mjs",
+      "lib/lively-mcp-gateway.mjs", "lib/lively-mcp-local.mjs"]) {
+    const src = cloneAbs(name.startsWith("hooks/") ? join(".claude", name) : join("cli", name.slice(4)));
+    if (!existsSync(src) || !existsSync(join(LIVELY, name))) return;
+    files[name] = createHash("sha256").update(readFileSync(src)).digest("hex");
+  }
+  const file = join(LIVELY, "lib", "session-kit.json");
+  const tmp = file + "." + randomUUID();
+  // 아래 내용은 실제 사용자 프로필의 배선을 대조하는 기준이다. 설치 성공을 뜻하지 않는다.
+  const codex = Object.fromEntries(CODEX_RUNNER_EVENTS.map(([event, matcher, timeout]) =>
+    [event, cdxHook(event, codexRunnerCmd(event), timeout, matcher).join("\n").trimEnd()]));
+  codex.Notification = cdxHook("PermissionRequest", codexRunnerCmd("Notification"), 5).join("\n").trimEnd();
+  const runners = { claude: runnerHooksBlock(), codex };
+  writeFileSync(tmp, JSON.stringify({version:2, files, runners}), {mode:0o600, flag:"wx"});
+  renameSync(tmp, file);
+}
+
 // CLI 본체 + 심 설치. 번들에 cli/lively.mjs 가 없으면(구버전 번들) 조용히 건너뛴다(하위호환).
 function installCli() {
   const src = cloneAbs(join("cli", "lively.mjs"));
@@ -417,6 +439,9 @@ function installCli() {
   mkdirSync(bin, { recursive: true });
   copyFileSync(src, join(lib, "lively.mjs"));
   chmodSync(join(lib, "lively.mjs"), 0o755);
+  // 두 프록시가 공통으로 읽는다. 먼저 복사해 갱신 중에도 새 프록시가 시작될 수 있게 한다.
+  const sessionMcp = cloneAbs(join("cli", "session-mcp.mjs"));
+  if (existsSync(sessionMcp)) copyFileSync(sessionMcp, join(lib, "session-mcp.mjs"));
   // 로컬조작 stdio MCP 서버(#899) — `lively mcp-local` 이 import 해 실행. lively.mjs 옆에 둔다.
   //  번들에 없으면(구버전) 조용히 건너뜀 — 그럼 mcp-local 서브커맨드만 미동작(하위호환).
   const mcpLocal = cloneAbs(join("cli", "lively-mcp-local.mjs"));
@@ -769,6 +794,7 @@ function codexAutoApproveLines(includeLocal = true) {
 //   `env_vars` 는 «부모 환경에서 이 이름들만 넘겨라» 는 codex 설정이다. 넘기는 것은 이름뿐이라 설정 파일에 값이 남지 않는다.
 //   · LIVELY_SESSION_ID — 어느 세션에서 온 요청인가(x-lively-session) · 세션 신원 파일을 찾는 열쇠
 //   · LIVELY_MCP_TOKEN — 세션을 연 사람 앞으로 발급된 MCP 신원
+//   · 세션별 자산을 고르면 격리 환경에서는 파일 필수 표시를, 네이티브에서는 실행 범위를 넘긴다.
 //   · LIVELY_MODE — 읽기전용/인코그니토(x-lively-mode) · LIVELY_HOME·LIVELY_APP_ID — 앱 세션의 제 자리
 //   · LIVELY_SESSION_KIND — 세션 종류(#6123). 사람 세션 안에서 AI 가 띄운 `codex exec`(안쪽 실행)인지 프록시가 가리려면
 //     «사람 세션인가» 를 알아야 한다(hooks/nested-run.mjs — 위탁·상시·앱 세션은 본 AI 자체가 `codex exec` 라 가리면 안 된다).
@@ -777,6 +803,7 @@ function codexAutoApproveLines(includeLocal = true) {
 //   ⚠ codex 의 공용 백그라운드 서버(app-server)가 띄운 MCP 는 세션의 자식이 아니라 이 길로도 세션 환경이 닿지 않는다 —
 //     그쪽은 남은 구멍이다(세션마다 도는 TUI 의 MCP 는 닿는다).
 const CODEX_MCP_ENV_VARS = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_MODE", "LIVELY_HOME", "LIVELY_APP_ID", "LIVELY_SESSION_KIND",
+  "LIVELY_SESSION_ASSET_FILE", "LIVELY_ASSET_SCOPE",
   "LIVELY_MACHINE_HOME", "LIVELY_LINK_KEY", "LIVELY_WORKSPACE", "LIVELY_GATEWAY_URL", "CODEX_THREAD_ID", "CODEX_SESSION_ID"];
 const codexEnvVarsLine = () => `env_vars = ${JSON.stringify(CODEX_MCP_ENV_VARS)}`;
 
@@ -1851,6 +1878,7 @@ async function installShared(workRoots) {
 
   // lively CLI(#864) — 이 한 줄이 기존 멤버 전원에게 `lively` 를 배달한다(자동 업데이트가 이 설치기를 돌리므로).
   installCli();
+  recordSessionKit();
 
   // 런타임 자산(발행 묶음 .lively/ — 게이트웨이가 org_runtime_config·org_mcp_server 에서 주입) → ~/.lively 복사.
   //  훅(hooks-config.json)·register-clients(mcp-servers.json)가 런타임에 읽음. 없으면 스킵(구버전 번들 호환).

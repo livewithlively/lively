@@ -13,6 +13,56 @@ import type { Pool } from "pg";
 import { ensureCheck, redefineCheck } from "../../org/schema/ddl-util.js";
 
 export async function initV6AgentPolicy(pool: Pool): Promise<void> {
+  // 웍스·담당·업무·트리거 설정은 변경 판을 보존한다. tenant-column이 웍스 키와 행 격리를 붙인다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS session_entry(
+      session_id TEXT PRIMARY KEY, owner TEXT NOT NULL, source TEXT NOT NULL, purpose TEXT NOT NULL,
+      parent_id TEXT, parent_run BIGINT, app_id TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    ALTER TABLE session_entry ADD COLUMN IF NOT EXISTS origin_id TEXT;
+    ALTER TABLE session_entry ADD COLUMN IF NOT EXISTS continued_by TEXT;
+    CREATE TABLE IF NOT EXISTS session_run(
+      id BIGSERIAL PRIMARY KEY, session_id TEXT NOT NULL, owner TEXT NOT NULL, agent_key TEXT,
+      source TEXT NOT NULL, revision TEXT NOT NULL, event_key TEXT UNIQUE NOT NULL, current_event TEXT NOT NULL,
+      audience TEXT NOT NULL, parent_run BIGINT, state TEXT NOT NULL
+        CHECK (state IN ('running','waiting','finishing','done','cancelled','failed','interrupted')),
+      supplements INT NOT NULL DEFAULT 0, approvals INT NOT NULL DEFAULT 0,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    ALTER TABLE session_run ADD COLUMN IF NOT EXISTS settings JSONB;
+    CREATE INDEX IF NOT EXISTS session_run_owner_idx ON session_run(owner,started_at DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS session_run_session_idx ON session_run(session_id,id DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id) WHERE ended_at IS NULL;
+    CREATE TABLE IF NOT EXISTS session_run_segment(
+      id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
+      harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, UNIQUE(run_id,n));
+    ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS attempt_ref TEXT;
+    CREATE INDEX IF NOT EXISTS session_run_segment_session_idx ON session_run_segment(session_id,run_id);
+    CREATE INDEX IF NOT EXISTS session_run_segment_events_idx ON session_run_segment USING gin(events);
+
+    CREATE TABLE IF NOT EXISTS agent_run_settings(
+      layer TEXT NOT NULL, subject TEXT NOT NULL, revision BIGINT NOT NULL CHECK (revision > 0),
+      settings JSONB NOT NULL, updated_by TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(layer,subject,revision));
+    CREATE TABLE IF NOT EXISTS agent_work_trigger(
+      agent_key TEXT NOT NULL, key TEXT NOT NULL, spec JSONB NOT NULL, revision INT NOT NULL,
+      app_install TEXT NOT NULL, locked BOOLEAN NOT NULL DEFAULT false, archived BOOLEAN NOT NULL DEFAULT false,
+      updated_by TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(agent_key,key));
+    CREATE INDEX IF NOT EXISTS agent_work_trigger_source_idx
+      ON agent_work_trigger((spec->>'app'),(spec->>'name'),(spec->>'kind')) WHERE NOT archived;
+
+    CREATE TABLE IF NOT EXISTS agent_event_queue(
+      id TEXT PRIMARY KEY, app_id TEXT NOT NULL, app_install TEXT NOT NULL, app_version TEXT NOT NULL, sender TEXT NOT NULL,
+      agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, trigger_revision INT NOT NULL, duty_key TEXT NOT NULL,
+      source_ref TEXT NOT NULL, signal JSONB NOT NULL, duty_version TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'queued', attempts INT NOT NULL DEFAULT 0, available_at TIMESTAMPTZ NOT NULL,
+      expires_at TIMESTAMPTZ NOT NULL, lease_until TIMESTAMPTZ, run_id TEXT, reason TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS agent_event_queue_ready_idx ON agent_event_queue(available_at) WHERE state IN ('queued','starting');
+    CREATE INDEX IF NOT EXISTS agent_event_queue_source_idx ON agent_event_queue(app_id,source_ref);
+    CREATE INDEX IF NOT EXISTS agent_event_queue_trigger_idx ON agent_event_queue(agent_key,trigger_key,created_at);
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_default(
       id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -51,6 +101,8 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       agent_run_policy_mode_chk: "mode IN ('personal','shared','autonomous')",
       agent_run_policy_identity_chk: "identity_kind IN ('member','agent')",
     })}
+    ALTER TABLE agent_run_policy ADD COLUMN IF NOT EXISTS execution JSONB;
+    ALTER TABLE agent_run_policy ADD COLUMN IF NOT EXISTS settings JSONB;
     CREATE INDEX IF NOT EXISTS agent_run_policy_agent_idx ON agent_run_policy(agent_id, opened_at DESC);
   `);
 

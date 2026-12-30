@@ -196,6 +196,16 @@ t("Q3 ★ 본인이 아닌 사람이 할 일이나 때를 바꾸면 지워진다
   for (const x of [{ task_md: "다른 일" }, { cron: "0 7 * * *" }]) { assert.deepEqual(settle([R(x)], now, "u2"), { by: [null], errors: 0 }); assert.deepEqual(settle([R({ ...x, asked_by: "u1" })], now, "u2"), { by: [null], errors: 1 }); assert.deepEqual(settle([R(x)], now, "u1"), { by: ["u1"], errors: 0 }); }
   assert.deepEqual(settle([R({ key: "other" })], now, "u2"), { by: [null], errors: 0 }, "다른 업무로 옮겨 붙지 않는다");
 });
+t("Q3a 이전 요청자의 시간 상한 변경은 그 사람이 직접 요청할 때만 계정을 잇는다", () => {
+  const now = [R({ asked_by: "u1", timeout_min: 5 })];
+  for (const x of [{ timeout_min: 180 }, { timeout_min: 3 }, {}]) {
+    assert.deepEqual(settle([R(x)], now, "u2"), { by: [null], errors: 0 });
+    assert.deepEqual(settle([R(x)], now, null), { by: [null], errors: 0 });
+    assert.deepEqual(settle([R({ ...x, asked_by: "u1" })], now, "u2"), { by: [null], errors: 1 });
+    assert.deepEqual(settle([R(x)], now, "u1"), { by: ["u1"], errors: 0 });
+  }
+  assert.deepEqual(settle([R({ timeout_min: 5 })], now, "u2"), { by: ["u1"], errors: 0 });
+});
 t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
 
 // ── 스스로 바꾸는 일정(#6802) — 이게 틀리면: 때만 바꾼 척하며 할 일 · 권한이 판정 없이 바뀐다. DB · 신원 쪽은 own-schedule.pg-test.mjs. ──

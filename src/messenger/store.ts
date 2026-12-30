@@ -3,9 +3,11 @@
 import crypto from "node:crypto";
 import type pg from "pg";
 import { itemsPool, withTx, type Db } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { emptyRunView, type ContextLine, type ProgressStage, type RunView } from "../agent-runtime/contract.js";
 import type { ConversationFacts, OpenPrompt, OpenRun } from "./decide.js";
 import type { Signal, SignalPlace } from "./signal.js";
+import { routeRevision } from "../org/bridge/agent-plan.js";
 import { emptyShown, type Finale, type Shown } from "./view.js";
 
 const T_CONV = "org_messenger_conversation", T_IN = "org_messenger_inbox", T_RUN = "org_messenger_run", T_ASK = "org_messenger_prompt";
@@ -20,7 +22,7 @@ export const newToken = (): string => crypto.randomBytes(24).toString("base64url
 export interface Conv { install: string; key: string }
 /** 받은 일과 받을 때 이미 정한 것. agentKey = 다리 경로가 고른 에이전트 · outside = 라이블리 구성원이 아닌 사람의 요청도 받는 경로인가. */
 /** byRoute = 부르지 않은 글을 경로가 골랐다 — 받지 못해도 쓴 사람에게 안내하지 않는다(채널의 보통 글이다). */
-export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task; byRoute?: true }
+export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; routeSeq?: number; routeVersion?: string; task?: Task; byRoute?: true }
 /**
  * 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다.
  *  own = 관리자가 경로에 «이 봇» 이라고 못 박은 봇의 글 — 그 에이전트 자신의 일로 친다. 자신의 일에는 셸까지 켜지므로, 정하지 않은 봇의 글에는 붙이지 않는다.
@@ -34,14 +36,20 @@ export interface InboxRow extends Conv { id: number; eventKey: string; inbound: 
  *  열쇠만 남고 일이 사라지거나(다시 와도 «이미 받음»), 일만 남고 열쇠가 없는(두 번 처리) 상태가 생기지 않는다.
  *  altKey — 같은 글을 다른 이벤트로도 보내는 메신저의 둘째 열쇠. opens 면 대화 행을 함께 만든다(바로 뒤에 온 답글이 이 대화의 것임을 알게).
  */
-export async function claimAndPut(c: Conv, key: string, altKey: string | null, kind: string, inbound: Inbound, opens: boolean): Promise<"stored" | "duplicate"> {
+export async function claimAndPut(c: Conv, key: string, altKey: string | null, kind: string, inbound: Inbound | null, opens: boolean): Promise<"stored" | "duplicate" | "filtered"> {
   return withTx(async (db) => {
     const claim = async (k: string, outcome: string | null): Promise<boolean> => ((await db.query(
       `INSERT INTO ${T_EVENT}(bridge_id, event_key, kind, outcome) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, bridge_id, event_key) DO NOTHING RETURNING id`, [c.install, k, kind, outcome])).rowCount ?? 0) > 0;
-    if (!(await claim(key, "conversation"))) return "duplicate";
+    if (!(await claim(key, inbound ? "conversation" : "filtered:담당 은퇴"))) return "duplicate";
     if (altKey && !(await claim(altKey, null))) {
       await db.query(`UPDATE ${T_EVENT} SET outcome = 'duplicate:같은 글' WHERE bridge_id = $1 AND event_key = $2`, [c.install, key]);
       return "duplicate";
+    }
+    if (!inbound) return "stored";  // 중단한 호출은 사건 번호만 보존하고 대화·본문을 저장하지 않는다.
+    // 규칙을 고른 직후에 변경됐으면 본문·대화는 적지 않는다. 같은 사건을 다시 받아도 재배정하지 않는다.
+    if (inbound.agentKey && !await checkRoute(db, c.install, inbound)) {
+      await db.query(`UPDATE ${T_EVENT} SET outcome='filtered:호출 중단' WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND bridge_id=$1 AND event_key=$2`, [c.install,key]);
+      return "filtered";
     }
     if (opens) await db.query(`INSERT INTO ${T_CONV}(installation_id, conversation_key) VALUES ($1,$2) ON CONFLICT (tenant_id, installation_id, conversation_key) DO NOTHING`, [c.install, c.key]);
     const p = inbound.signal.place;
@@ -52,6 +60,26 @@ export async function claimAndPut(c: Conv, key: string, altKey: string | null, k
     return "stored";
   });
 }
+/** 규칙을 선택한 뒤 수신함에 넣기 전과 실제 실행 직전에 확인한다.
+ * 구판에서 이미 받은 요청은 규칙 번호·판이 없을 수 있으므로 생성 시각과 당시의 외부 허용도 대조한다. */
+async function checkRoute(db: Db, install: string, inbound: Inbound, row?: InboxRow): Promise<boolean> {
+  const { agentKey, routeSeq, routeVersion, task, outside } = inbound;
+  if (!agentKey) return true;
+  if (!row && (!routeSeq || !routeVersion)) return false;
+  const found = await rows(`SELECT r.bridge_id, r.seq, r.agent_key, r.match, r.routine, r.external, r.enabled, r.created_by,
+      extract(epoch FROM r.created_at)::text AS created_epoch
+    FROM org_slack_bridge b JOIN org_bridge_agent_route r ON r.bridge_id=b.id AND r.tenant_id=b.tenant_id
+    LEFT JOIN agent a ON a.key=r.agent_key AND a.tenant_id=r.tenant_id
+    WHERE b.tenant_id=${TENANT_DEFAULT_EXPR} AND b.id=$1 AND b.enabled AND r.enabled AND r.agent_key=$2 AND ($3::int IS NULL OR r.seq=$3)
+      AND r.routine IS NOT DISTINCT FROM $4::text AND r.external=$5 AND a.stage IS DISTINCT FROM 'retired'
+      AND ($6::bigint IS NULL OR EXISTS (SELECT 1 FROM ${T_IN} i
+        WHERE i.id=$6 AND i.tenant_id=b.tenant_id AND i.installation_id=b.id AND i.event_key=$7
+          AND i.done_at IS NULL AND r.created_at<=i.created_at))
+    LIMIT 1 ${row ? "" : "FOR SHARE OF r,b"}`,
+    [install,agentKey,routeSeq ?? null,task?.routine ?? null,outside,row?.id ?? null,row?.eventKey ?? null],db);
+  return !!found[0] && (!routeVersion || routeRevision(found[0]) === routeVersion);
+}
+export const routeStillAssigned = (row: InboxRow): Promise<boolean> => checkRoute(itemsPool,row.install,row.inbound,row);
 
 export async function conversationExists(c: Conv): Promise<boolean> {
   return (await rows(`SELECT 1 FROM ${T_CONV} WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key])).length > 0;

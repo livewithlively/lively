@@ -19,6 +19,8 @@ import { forbiddenToolsOfAgent } from "./denied-tools.js";
 import { isAgileTool, recordToolsHere } from "./enabled.js";
 import { askerOf, memberTools, type MemberTools } from "./member-tools.js";
 import type { RunRow } from "./run-store.js";
+import { workApplications } from "./assigned-tools.js";
+import type { WorkScope } from "../../agent-runtime/work-settings.js";
 import { currentToolName, namesTool } from "../../mcp/tool-names.js";
 import type { Row } from "./service.js";
 
@@ -38,6 +40,7 @@ export async function grantableTools(): Promise<Set<string>> {
 }
 
 export interface Ceiling {
+  applications: Awaited<ReturnType<typeof workApplications>>;
   /** 쓸 수 있는 도구. */
   tools: Set<string>;
   /** 그 가운데 자료 하나를 여는 허용으로만 열린 것 — 그 자료가 아니면 못 쓴다. */
@@ -79,14 +82,22 @@ async function writers(): Promise<(tool: string) => boolean> {
   return (t) => !reads.has(t);
 }
 
+export async function readOnlyTools(names: string[], scope?:WorkScope): Promise<string[]> {
+  const [writes, { RECORD_TOOL_SPECS }] = await Promise.all([writers(), import("../../capabilities/record-spec.js")]);
+  const reads = new Set(RECORD_TOOL_SPECS.filter(s => s.kind === "read").map(s => s.name));
+  for(const app of scope?.assigned??[]) for(const t of app.reads) reads.add(t);
+  return names.filter(t => reads.has(t) || !writes(t));
+}
+
 /** only 를 주면 그 도구 하나를 판정하는 데 필요한 것만 읽는다(부를 때의 검사). */
-export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "identity" | "requesterMember" | "requester" | "audience">, only?: string): Promise<Ceiling> {
+export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "identity" | "requesterMember" | "requester" | "audience" | "execution">, only?: string): Promise<Ceiling> {
   const [{ RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS }, { toolRulesOf }, { liveGrants }] = await Promise.all([
     import("../../capabilities/record-spec.js"), import("../../org/store/harness-rules.js"), import("./access.js")]);
   const personal = run.identity.kind === "member";
   const [records, writes, can, denied, agentRules, personRules, grants, byDefault] = await Promise.all([
     only === undefined || isAgileTool(only) ? recordToolsHere(RECORD_MCP_TOOL_NAMES) : [...RECORD_MCP_TOOL_NAMES], writers(), grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], off: [] as string[], forbid: [] as string[] }), liveGrants(run), defaultsOf(agent, run, only)]);
+  const applications=await workApplications(String(agent.key),run,only);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
   const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
   const off = new Set([...agentRules.off, ...personRules.off, ...toolsOffOf(agent)]), shared = [...byDefault.shared].filter((t) => !off.has(t));
@@ -95,10 +106,19 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
   const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
+    ...applications.flatMap(a=>a.tools.filter(t=>!off.has(t.name)).map(t=>t.name)),
     ...hands.filter((t) => !held(t)), ...shared, ...confirm,
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
   const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));
   const lentOnly = new Set(grants.filter((g) => g.kind === "personal").map((g) => g.capability).filter((t) => !base.has(t)));
+  // 실행 목록·권한 요청에 과거 동의만으로 꺼진 도구가 되살아나면 안 된다.
+  // 단건 호출은 run-gate.stillReadable에서 등급·현재 연결과 실제 대여자를 함께 확인한다.
+  // 이미 빌린 자료의 공개 제한(borrows)은 앱을 꺼도 그대로 유지한다.
+  if (only === undefined && lentOnly.size) {
+    const { directProxyTools } = await import("../../mcp/dynamic-tools.js");
+    const current = new Set((await directProxyTools()).filter(t => t.level === "L0" && t.url && t.auth_kind).map(t => t.name));
+    for (const name of lentOnly) if (!current.has(name)) lentOnly.delete(name);
+  }
   const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
-  return { tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
+  return { applications, tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
 }

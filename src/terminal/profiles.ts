@@ -8,10 +8,11 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import type pg from "pg";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { getMember, otherMemberHomeIds } from "../org/store/members.js";
-import { mintToken, listTokens, revokeToken, expireTokenSoon } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
+import { mintToken, listTokens, revokeToken, expireTokenSoon, SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";   // #2165 — 배럴(org/store.js) 대신 좁은 모듈: 배럴을 타면 커넥터·수집기·토큰소스가 통째로 노드 번들에 실린다
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
 import { DANGEROUS_SCOPES, isScope } from "../auth/scopes.js";
 import { resolveMemberOsUser, osUsername, isolationInfraReady, osUserExists, memberSlug } from "./terminal-isolation.js";
@@ -202,6 +203,9 @@ const SESSION_TOKEN_LABEL = "session-hooks:";
 //  훅은 세션 최소권한(admin/runtime 제외)이 맞고, MCP 는 사람이 세션에서 실제로 쓰는 표면이라 그 멤버가
 //  가진 만큼을 그대로 들어야 한다(오늘도 공유 파일 토큰으로 그만큼 쓰고 있다 — 다만 **남의 것**으로).
 const SESSION_MCP_TOKEN_LABEL = "session-mcp:";
+export function sessionTokenLabels(boxId: string) {
+  return { hook: SESSION_TOKEN_LABEL + boxId, mcp: SESSION_MCP_TOKEN_LABEL + boxId };
+}
 /** 살아 있는 세션 훅 토큰이 걸린 세션 id 들 — 노드 세션 되채우기(node-session-token-backfill)가 «이미 실어 준 세션인가» 를 이걸로 본다.
  *  한 번에 통째로 읽는다(listTokens 는 표 전체다) — 호출부가 스냅샷 한 판에 한 번만 부른다. */
 export async function sessionHookTokenIds(): Promise<Set<string>> {
@@ -213,10 +217,10 @@ export async function sessionHookTokenIds(): Promise<Set<string>> {
   return out;
 }
 /** 라벨 하나에 걸린 살아있는 자격을 전부 회수 — 재생성 때 옛 것을 즉시 죽인다. 돌려주는 값 = **실제로 죽인 개수**. */
-async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Promise<number> {
+async function revokeSessionTokensLabeled(labels: Set<string>, why: string, issued?: ReadonlySet<string>): Promise<number> {
   let revoked = 0;
   for (const t of await listTokens()) {
-    if (!t.revoked_at && t.label && labels.has(t.label)) {
+    if (!t.revoked_at && t.label && labels.has(t.label) && (!issued || issued.has(t.token_hash))) {
       if (await revokeToken(t.token_hash, why, "terminal-sessions") === "revoked") revoked++;
     }
   }
@@ -231,11 +235,12 @@ async function revokeSessionTokensLabeled(labels: Set<string>, why: string): Pro
  *  목록에서 골라 부르므로(위 필터) '0건인데 성공' 이 구조적으로 안 생긴다 — 거짓 성공은 해시를 직접 받는
  *  창구(org_token_revoke·revokeNodeToken) 쪽 문제였다.
  */
-export async function revokeSessionHookToken(boxId: string): Promise<number> {
-  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession");
+// 생성 직후의 취소는 이 시도가 발급한 것만 회수한다. 같은 번호의 다음 실행은 유지한다.
+export async function revokeSessionHookToken(boxId: string, issued?: ReadonlySet<string>): Promise<number> {
+  return revokeSessionTokensLabeled(new Set([`${SESSION_TOKEN_LABEL}${boxId}`, `${SESSION_MCP_TOKEN_LABEL}${boxId}`]), "killSession", issued);
 }
 /** 세션이 내려간 뒤 훅 토큰이 더 사는 시간(초) — 세션 기록 캡처의 «뒤에서 올리는 판» 이 스스로 접는 시간(BG_HARD_MS 15분)과 같다. */
-export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
+export { SESSION_HOOK_END_GRACE_SEC };
 /**
  * 세션을 **내릴 때**(사람의 보관·끄기 · 자동 끄기 · 박스 kill) — MCP 자격은 즉시 회수하고, 훅 자격은
  *  SESSION_HOOK_END_GRACE_SEC 뒤에 죽도록 만료를 당긴다(#5611).
@@ -247,13 +252,13 @@ export const SESSION_HOOK_END_GRACE_SEC = 15 * 60;
  *
  * 생성 실패 정리·과업 세션 회수처럼 «훅이 올릴 대화가 없는» 자리는 종전대로 revokeSessionHookToken(즉시)을 쓴다.
  */
-export async function retireSessionTokens(boxId: string): Promise<{ revoked: number; expiring: number }> {
-  const hook = `${SESSION_TOKEN_LABEL}${boxId}`, mcp = `${SESSION_MCP_TOKEN_LABEL}${boxId}`;
+export async function retireSessionTokens(boxId: string, captured?: { client: pg.PoolClient; tokens: { token_hash: string; label: string; revoked_at?: unknown }[] }): Promise<{ revoked: number; expiring: number }> {
+  const { hook, mcp } = sessionTokenLabels(boxId);
   let revoked = 0, expiring = 0;
-  for (const t of await listTokens()) {
+  for (const t of captured?.tokens ?? await listTokens()) {
     if (t.revoked_at || !t.label) continue;
-    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions") === "revoked") revoked++; }
-    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions")) expiring++; }
+    if (t.label === mcp) { if (await revokeToken(t.token_hash, "killSession", "terminal-sessions", captured?.client) === "revoked") revoked++; }
+    else if (t.label === hook) { if (await expireTokenSoon(t.token_hash, SESSION_HOOK_END_GRACE_SEC, "killSession", "terminal-sessions", captured?.client)) expiring++; }
   }
   return { revoked, expiring };
 }
@@ -264,7 +269,7 @@ export async function mintSessionHookToken(memberId: string, boxId: string): Pro
   const dangerous = DANGEROUS_SCOPES as ReadonlySet<string>;
   const scopes = effectiveScopes(member).filter((s) => isScope(s) && !dangerous.has(s));   // 세션 최소권한(admin/runtime 제외)
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_TOKEN_LABEL}${boxId}` },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "hook" }, label: `${SESSION_TOKEN_LABEL}${boxId}` },
     "createSession", "terminal-sessions",
   );
   return token;
@@ -296,7 +301,7 @@ export async function mintSessionMcpToken(memberId: string, boxId: string): Prom
   // #2174 — 추종으로 굽는다. 이 토큰은 세션 수명 내내 살아 있어서, 그 사이 멤버 권한이 바뀌면 세션만 옛 권한에
   //  묶인다(세션을 껐다 켜야 반영되는 건 사람이 알 길이 없다). 추종이면 다음 호출부터 바로 맞는다.
   const { token } = await mintToken(
-    { userId: memberId, memberId, scopes, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
+    { userId: memberId, memberId, scopes, sessionCredential: { sessionId: boxId, purpose: "mcp" }, label: `${SESSION_MCP_TOKEN_LABEL}${boxId}`, followMemberScopes: true },
     "createSession", "terminal-sessions",
   );
   return token;

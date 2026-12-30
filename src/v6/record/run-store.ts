@@ -4,7 +4,9 @@
 import { itemsPool } from "../../db/client.js";
 import type { Audience, Requester, RunMode } from "../../agent-runtime/contract.js";
 import type { Row } from "./service.js";
+import type { WorkScope } from "../../agent-runtime/work-settings.js";
 
+import type { SettingsReport } from "../../agent-runtime/settings-report.js";
 export interface RunRow {
   runId: string;
   conversationId: string | null;
@@ -20,14 +22,16 @@ export interface RunRow {
   /** 이 실행이 읽은 개인 자료의 주인. */
   privateOwner: string | null;
   version: string;
+  execution?: WorkScope;
   closed: boolean;
 }
 
-const COLS = `run_id, conversation_id, agent_id, mode, identity_kind, identity_member, requester, requester_key, requester_member, audience, output, private_owner, version, closed_at`;
+const COLS = `run_id, conversation_id, agent_id, mode, identity_kind, identity_member, requester, requester_key, requester_member, audience, output, private_owner, version, execution, closed_at`;
 const viewOf = (r: Row): RunRow => ({
   runId: String(r.run_id), conversationId: r.conversation_id ?? null, agentId: Number(r.agent_id), mode: r.mode, identity: { kind: r.identity_kind, memberId: String(r.identity_member) },
   requester: r.requester, requesterKey: String(r.requester_key), requesterMember: r.requester_member ?? null, audience: r.audience, output: r.output,
   privateOwner: r.private_owner ?? null, version: String(r.version), closed: r.closed_at != null,
+  ...(r.execution == null ? {} : {execution:r.execution}),
 });
 
 export async function loadRun(runId: string): Promise<RunRow | null> {
@@ -36,18 +40,26 @@ export async function loadRun(runId: string): Promise<RunRow | null> {
 }
 
 /**
- * 정책 판정을 적는다 — 처음이면 만들고, 다시 부른 것이면 신원 · 판 · 바깥 사람이 있는지만 고친다. 그 사이 닫혔으면 null(닫힌 실행을 다시 열지 않는다).
+ * 같은 신원과 자리에서만 판을 다시 쓴다. 동시에 들어온 판정도 이 조건을 건너뛰지 못한다.
  *  답을 볼 범위(output)는 개인 자료를 읽지 않은 실행만 자리를 따라간다 — 읽은 뒤에 좁아진 범위를 다시 부르기로 넓히지 못한다.
  */
-export async function saveRun(r: Omit<RunRow, "output" | "privateOwner" | "closed">): Promise<RunRow | null> {
+export async function saveRun(r: Omit<RunRow, "output" | "privateOwner" | "closed"> & {settings?:SettingsReport}): Promise<RunRow | null> {
   const row = (await itemsPool.query(
-    `INSERT INTO agent_run_policy(run_id, conversation_id, agent_id, mode, identity_kind, identity_member, requester, requester_key, requester_member, audience, output, version)
-       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$10::jsonb,$11)
-     ON CONFLICT (tenant_id, run_id) DO UPDATE SET identity_kind = EXCLUDED.identity_kind, identity_member = EXCLUDED.identity_member, version = EXCLUDED.version,
-       audience = EXCLUDED.audience, output = CASE WHEN agent_run_policy.private_owner IS NULL THEN EXCLUDED.output ELSE agent_run_policy.output END, resolved_at = now()
-      WHERE agent_run_policy.closed_at IS NULL
+    `INSERT INTO agent_run_policy(run_id, conversation_id, agent_id, mode, identity_kind, identity_member, requester, requester_key, requester_member, audience, output, version, execution, settings)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$10::jsonb,$11,$12::jsonb,$13::jsonb)
+     ON CONFLICT (tenant_id, run_id) DO UPDATE SET version = EXCLUDED.version, execution = EXCLUDED.execution,
+       settings = COALESCE(agent_run_policy.settings, EXCLUDED.settings),
+       output = CASE WHEN agent_run_policy.private_owner IS NULL THEN EXCLUDED.output ELSE agent_run_policy.output END, resolved_at = now()
+      WHERE agent_run_policy.closed_at IS NULL AND agent_run_policy.agent_id = EXCLUDED.agent_id
+        AND agent_run_policy.conversation_id IS NOT DISTINCT FROM EXCLUDED.conversation_id
+        AND agent_run_policy.identity_kind = EXCLUDED.identity_kind AND agent_run_policy.identity_member = EXCLUDED.identity_member
+        AND agent_run_policy.mode = EXCLUDED.mode AND agent_run_policy.audience = EXCLUDED.audience
+        AND agent_run_policy.requester_key = EXCLUDED.requester_key
+        AND (agent_run_policy.execution IS NULL OR agent_run_policy.execution = EXCLUDED.execution)
+        AND agent_run_policy.requester_member IS NOT DISTINCT FROM EXCLUDED.requester_member
+        AND (agent_run_policy.requester #- '{actor,displayName}') = (EXCLUDED.requester #- '{actor,displayName}')
      RETURNING ${COLS}`,
-    [r.runId, r.conversationId, r.agentId, r.mode, r.identity.kind, r.identity.memberId, JSON.stringify(r.requester), r.requesterKey, r.requesterMember, JSON.stringify(r.audience), r.version])).rows[0] as Row | undefined;
+    [r.runId, r.conversationId, r.agentId, r.mode, r.identity.kind, r.identity.memberId, JSON.stringify(r.requester), r.requesterKey, r.requesterMember, JSON.stringify(r.audience), r.version, JSON.stringify(r.execution ?? {}), r.settings ? JSON.stringify(r.settings) : null])).rows[0] as Row | undefined;
   return row ? viewOf(row) : null;
 }
 

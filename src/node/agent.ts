@@ -31,6 +31,7 @@ import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
 } from "../terminal/terminal-sessions.js";
 import { sweepPsmuxRegistry } from "../terminal/psmux-registry-sweep.js";   // #6728 — 끝난 세션이 남긴 psmux 등록 파일
+import { closeEndedPsmuxHomes } from "../terminal/session-harness-home.js";
 import { sweepSessionTokenFiles, sessionTokenFileIds, envCarriesSessionToken, sessionTokenPresence } from "../terminal/session-token-file.js";   // #4135 — 죽은 세션의 세션 토큰 파일 정리 · 세션별 신원 보유 보고
 import { tmux, tmuxCliEnv } from "../terminal/tmux-exec.js";   // #4135 — pane env 에 세션 신원이 실려 떴는지(세션당 한 번) · #6218 tmux CLI env 의 PATH
 import { type AttachSocket } from "../terminal/terminal-pty.js";
@@ -400,6 +401,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
+    case "sessionAssets": return { version: 1, harnesses: ["claude", "codex"] };
+    case "sessionAssetsV2": return { version: 2, harnesses: ["claude", "codex"] };
     case "setKeepAwake": return changeKeepAwake(args.mode);
     //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
     case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
@@ -696,6 +699,10 @@ function connect(): void {
       //  ⇒ 못 봤으면 **아무것도 올리지 않는다.** 스냅샷이 낡으면 게이트웨이가 스스로 소유를 되찾는다(fail-closed).
       //   이 레포가 반복해 못박은 «못 봤다 ≠ 없다» 교리(#835·#1251·#2154·#2544)의 이 자리 판이다.
       const [allSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
+        const live = new Set(allSessions.map(s => s.id));
+        void closeEndedPsmuxHomes(live, muxUnansweredSessionIds()).catch(() => { /* 다음 목록에서 다시 확인 */ });
+      }
       const rawSessions = guestMember() ? allSessions.filter((s) => !isGuestSeat(s)) : allSessions;
       //  #4135 — 목록 밖의 세션 토큰 파일(~/.lively/session-tokens)은 죽은 세션의 것이다 — 걷는다(best-effort).
       //   ⚠ 빈 목록으로는 걷지 않는다(sweepSessionTokenFiles 머리말 — tmux 가 잠깐 못 받은 판에 전부 지워졌다).

@@ -42,10 +42,10 @@ try {
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
   const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
-  const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
+  const { switchVault } = await import(`${ROOT}scripts/test-vault-switch.mjs`);
   const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
   const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
-  await setVaultEnabled(true, "pg-test", "test");
+  await switchVault(true);
 
   //  구성원 — 사람 넷 · AI 하나 · 비활성 하나
   for (const [id, kind, state] of [["alice", "human", "active"], ["bob", "human", "active"], ["carol", "human", "active"], ["dave", "human", "active"], ["bot1", "agent", "active"], ["gone", "human", "inactive"]]) {

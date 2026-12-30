@@ -3,18 +3,23 @@ import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUEST
 import { nodePinTarget } from "../node-pin.js";
 import { runLimitMin } from "../run-limit.js";
 import { pinFireGate } from "../node-pin-store.js";
+import { requireScheduleOwner } from "../../auth/member-operation.js";
 
 // 일반 에이전트 태스크 — (세션=환경·맥락) × (params.prompt=작업)을 그대로 세션에 주입. 인박스 체크 없음(스케줄될 때마다 수행).
 //  (세션=격리 워크스페이스·계정·하네스 = 작업 환경) × (prompt=작업 지시) → 잡마다 완전히 다른 recurring 에이전트 태스크.
 //  세션의 claude 가 자기 워크스페이스 맥락 + lively MCP 로 비동기 수행. fire-and-forget(주입까지가 잡 책임).
-export async function runAgentInject(params: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
+export async function runAgentInject(params: Record<string, unknown>, job?: { created_by?: string | null }): Promise<{ status: string; summary: unknown }> {
   const sessionRef = params.session ? String(params.session) : "";
   if (!sessionRef) return { status: "error", summary: { error: "타깃 상시 세션 미설정 — 관리탭 스케줄러에서 상시 세션을 선택하세요." } };
   const prompt = typeof params.prompt === "string" ? params.prompt.trim() : "";
   if (!prompt) return { status: "error", summary: { error: "params.prompt 미설정 — 잡 입력값에 작업 지시(프롬프트)가 필요합니다.", session: sessionRef } };
 
   let tmuxSession: string;
-  try { tmuxSession = await resolveSessionTmux(sessionRef); }
+  try {
+    const member = (typeof params.requester === "string" && params.requester.trim()) || job?.created_by || "";
+    await requireScheduleOwner(member, { action: "agent_inject", params });
+    tmuxSession = await resolveSessionTmux(sessionRef);
+  }
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), session: sessionRef } }; }
 
   try { await injectToSession(tmuxSession, prompt); }
@@ -53,7 +58,7 @@ export async function runAgentHeadless(params: Record<string, unknown>, jobId: s
   const limitMin = runLimitMin(params.timeout_min);
   return enqueueHeadlessTask({
     prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
-    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key } : {}), ...(limitMin ? { timeoutSec: limitMin * 60 } : {}),
+    ...(nodePref ? { nodePref } : {}), ...(by ? { agentKey: by.key, agentBinding: "schedule" as const } : {}), ...(limitMin ? { timeoutSec: limitMin * 60 } : {}),
     extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}), ...(agent ? { agent } : {}) },
   });
 }

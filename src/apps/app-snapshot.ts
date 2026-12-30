@@ -22,6 +22,7 @@ import { itemsPool } from "../db/client.js";
 import { getApp, listApps } from "../org/store/apps.js";
 import { isBuiltinSource, qualifiedAppTable, physicalTableName } from "./store-ddl.js";
 import { appSchemaFor, withOwnerConn, inTx } from "./store-schema.js";
+import { appStorePolicy } from "../db/app-data.js";
 import { appSqlTenantId } from "./app-sql-exec.js";
 import { liveTableNames } from "./app-view.js";
 import { ARCHIVE_SNAPSHOT_PREFIX, isArchiveSnapshotTable } from "./archive-meta.js";
@@ -51,7 +52,7 @@ export async function snapshotAppData(appId: string, reason: SnapshotReason, now
   const app = await getApp(appId);
   const out: SnapshotOutcome = { app_id: appId, taken_at: null, reason, tables: [] };
   if (!app) return { ...out, skipped: "앱 없음" };
-  if (isBuiltinSource(app.source)) return { ...out, skipped: "기본 앱" };
+  if (appStorePolicy(isBuiltinSource(app.source)).restore !== "snapshot") return { ...out, skipped: "기본 앱" };
   //  #4667 물리 표 전부 — 공개 앱에 초안이 걸려 있으면 초안이 뺀(공개 판이 아직 쓰는) 표도 떠 둔다(격리 리뷰 NB-7).
   const tables = await liveTableNames(app);
   if (!tables.length) return { ...out, skipped: "데이터 테이블 없음" };
@@ -146,7 +147,7 @@ export async function pruneAppSnapshots(keepDays: number = snapshotKeepDays()): 
 export async function runDailyAppSnapshots(now: Date = new Date()): Promise<{ taken: string[]; skipped: number; too_big: string[]; failed: string[]; pruned: number }> {
   const taken: string[] = [], failed: string[] = [], tooBig: string[] = [];
   let skipped = 0;
-  const apps = (await listApps()).filter((a) => a.status === "active" && !isBuiltinSource(a.source));
+  const apps = (await listApps()).filter((a) => a.status === "active" && appStorePolicy(isBuiltinSource(a.source)).restore === "snapshot");
   for (const app of apps) {
     if (!(await liveTableNames(app)).length) continue;
     try {
@@ -236,7 +237,7 @@ export function parentsFirst(tables: string[], fks: Array<{ child: string; paren
 export async function restoreAppSnapshot(appId: string, takenAt: string, onlyTable?: string | null, opts: { force?: boolean } = {}): Promise<{ restored: Array<{ table: string; rows: number }>; safety: SnapshotOutcome; archives_skipped: string[] }> {
   const app = await getApp(appId);
   if (!app) throw new HttpError(404, `앱 없음: ${appId} — 제거한 앱이면 같은 id 로 다시 설치한 뒤 되돌리세요`);
-  if (isBuiltinSource(app.source)) throw new HttpError(400, "기본 앱은 되돌리기 대상이 아닙니다");
+  if (appStorePolicy(isBuiltinSource(app.source)).restore !== "snapshot") throw new HttpError(400, "기본 앱은 되돌리기 대상이 아닙니다");
   const at = new Date(takenAt);
   if (Number.isNaN(at.getTime())) throw new HttpError(400, `taken_at 형식이 아닙니다: ${takenAt}`);
   const inBundle = (await itemsPool.query(

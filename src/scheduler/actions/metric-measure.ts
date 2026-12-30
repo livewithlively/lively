@@ -75,7 +75,7 @@ export async function runMetricMeasure(_params: Record<string, unknown>, job: Cr
     }
     const user: LivelyUser = { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m), ...grantsField(m), projects: ["*"] };
     try {
-      const r = await runReadQuery(user, plan.fillPeriod(d.query_sql, period.from, period.to), d.source, null);
+      const r = await runReadQuery(user, plan.fillPeriod(d.query_sql, period.from, period.to), d.source, null, "metric");
       const out = plan.pointsOf(d.kind, r.columns, r.rows);
       if ("error" in out) { failed.push({ metric: d.metric_key, reason: out.error }); await setError(d.id, out.error); continue; }
       for (const p of out.points) {

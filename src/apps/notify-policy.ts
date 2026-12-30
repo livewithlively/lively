@@ -14,6 +14,7 @@ export type NotifyDenial =
   | "notify-app-required"          // 앱 신원이 없다 — 알림은 앱이 보내는 것이다
   | "notify-permission-missing"    // 매니페스트에 permissions.notifications 가 없다
   | "notify-grant-missing"         // 그 멤버의 활성 grant 가 없다
+  | "notify-event-invalid"        // 사건 번호를 자르거나 비우면 서로 다른 알림이 하나로 묶인다
   | "notify-title-required";       // 제목이 비었다
 
 /**
@@ -61,6 +62,8 @@ export function safeHref(href: unknown): string | null {
   if (typeof href !== "string") return null;
   const h = href.trim();
   if (!h) return null;
+  // 브라우저가 / 뒤의 역슬래시를 / 로 바꾸거나 탭·개행을 지우면 외부 주소가 된다.
+  if (h.includes("\\") || /[\t\r\n]/.test(h)) return null;
   if (h.startsWith("//")) return null;                 // 스킴 상대 = 외부
   if (!h.startsWith("#/") && !h.startsWith("/")) return null;  // 절대 URL·javascript: 등 전부 여기서 걸린다
   return h;
@@ -95,19 +98,24 @@ export interface NormalizedNotification {
   body: string | null;
   href: string | null;
   dedupeKey: string | null;
+  eventId: string | null;
 }
 
-/** 저장 직전 모양으로 다듬는다. 제목이 비면 거부(사유), 그 밖엔 잘라서라도 살린다. */
+/** 저장 직전 모양으로 다듬는다. 사건 번호는 같은 사건인지 판정하므로 자르지 않는다. */
 export function normalizeNotification(input: {
-  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown;
+  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown; event_id?: unknown;
 }): { ok: true; value: NormalizedNotification } | { ok: false; denial: NotifyDenial } {
   const title = flatten(typeof input.title === "string" ? input.title : "").slice(0, NOTIFY_TITLE_MAX);
   if (!title) return { ok: false, denial: "notify-title-required" };
   const bodyRaw = flatten(typeof input.body === "string" ? input.body : "").slice(0, NOTIFY_BODY_MAX);
   const key = typeof input.dedupe_key === "string" ? input.dedupe_key.trim().slice(0, 200) : "";
+  const eventId = typeof input.event_id === "string" ? input.event_id.trim() : null;
+  if (input.event_id !== undefined && (!eventId || eventId.length > 200 || eventId.includes("\0"))) {
+    return { ok: false, denial: "notify-event-invalid" };
+  }
   return {
     ok: true,
-    value: { title, body: bodyRaw || null, href: safeHref(input.href), dedupeKey: key || null },
+    value: { title, body: bodyRaw || null, href: safeHref(input.href), dedupeKey: key || null, eventId },
   };
 }
 

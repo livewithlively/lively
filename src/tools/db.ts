@@ -6,12 +6,13 @@ import { listTableNames, listColumnsMeta } from "../db/catalog.js";
 import { assertSafeSelect, isSystemDeniedTable, type SafeSelectOpts } from "../db/firewall.js";
 import { auditQuery } from "../db/audit.js";
 import { AuditWriteError, collectSubjectKeys, persistAccessBestEffort, persistAccessOrThrow } from "../db/access-log.js";
-import { getSourceConfig, listSourceConfigs, resolveSourceName, refreshSources } from "../db/sources.js";
+import { getSourceConfig, isBuiltinSelfSource, listSourceConfigs, resolveSourceName, refreshSources } from "../db/sources.js";
 import { refreshPolicy, getSourcePolicy, resolveMaskedAttrs, getMaskStyleMap, getSubjectColSet, resolveSubjectAttrs, resolveUnmaskKeys, peekMaskedSrcKeyToCol } from "../db/policy.js";
 import { planMaskTargets, applyRowMasking, type FieldMeta, type MaskStyle } from "../db/mask.js";
 import { resolveUser, hasAnyDbAccess, visibleDbSources, confinedToAppTools, type LivelyUser } from "../context.js";
 import { dbSourceAllowed, requireDbSourceAccess } from "../org/store/db-source-grants.js";
 import { requireAppTool } from "../apps/principal.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { HttpError } from "../http-error.js";
 
 import { SELF_SOURCE } from "../db/self-source.js";
@@ -48,7 +49,8 @@ interface DbToolDef {
 export interface ReadQueryResult { source: string; columns: string[]; rows: unknown[][]; rowCount: number; truncated: boolean; masked?: number }
 
 /** 읽기 전용 조회 한 번 — db_query 와 같은 길(소스 권한 · self 제한 · 언마스크 · 정책 · 안전 SELECT · 마스킹 · 접근 기록). 지표 계산법 실행기(#5827)도 이것을 부른다. */
-export async function runReadQuery(user: LivelyUser, sql: string, source: string | undefined, harness: string | null = null): Promise<ReadQueryResult> {
+export async function runReadQuery(user: LivelyUser, sql: string, source: string | undefined, harness: string | null = null,
+  purpose: "tool" | "metric" = "tool"): Promise<ReadQueryResult> {
   await requireDbToolForAppServer(user, "db_query");
   await refreshSources();
   await refreshPolicy();
@@ -75,6 +77,7 @@ export async function runReadQuery(user: LivelyUser, sql: string, source: string
   let unmaskedColNames: string[] = [];
   let unmaskedGrantIds: string[] = [];
   try {
+    if (purpose === "tool" && !isBuiltinSelfSource(cfg)) await optionalAppGate.assertConnect();
     // 방어선 1·2 + 게이트1(테이블 allow/deny · 마스킹-파생 차단) — mysql 은 dialect+크로스-스키마 거부(#715).
     const plan = assertSafeSelect(sql, policy, gateOpts);
     planTables = plan.tables ?? [];
@@ -204,7 +207,10 @@ function dbToolDefs(harness?: string | null): DbToolDef[] {
         }
         await refreshSources(); // env∪DB 병합 스냅샷 최신화(웹에서 추가한 소스 즉시 반영)
         //  allowed — #5799: 역할을 받은 구성원이면 소스별 지정까지 본다(dbSourceAllowed). 옛 구성원은 종전 판정 그대로.
-        const sources = await Promise.all(visibleDbSources(user, listSourceConfigs()).map(async (s) => ({
+        const visible = visibleDbSources(user, listSourceConfigs());
+        const active = (visible.every(isBuiltinSelfSource) || await optionalAppGate.connectOn())
+          ? visible : visible.filter(isBuiltinSelfSource);
+        const sources = await Promise.all(active.map(async (s) => ({
           name: s.name,
           driver: s.driver,
           authMode: s.authMode,
@@ -254,6 +260,9 @@ function dbToolDefs(harness?: string | null): DbToolDef[] {
           src = resolveSourceName(source);
           await requireDbSourceAccess(user, src);
           await requireSelfSourceAllowed(user, src);
+          const cfg = getSourceConfig(src);
+          if (!cfg) throw new Error(`db source '${src}' 설정을 찾을 수 없습니다`);
+          if (!isBuiltinSelfSource(cfg)) await optionalAppGate.assertConnect();
           const policy = getSourcePolicy(src); // 테이블 정책 오버레이(라이브 스키마 위)
           // P4(#746) — masked 표시도 요청자 언마스크를 반영(권한자에겐 db_query 가 raw 를 주므로 masked 로 오도하지 않게).
           const unmask = await resolveUnmaskKeys(user.userId, src);

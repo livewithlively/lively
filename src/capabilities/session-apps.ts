@@ -24,13 +24,15 @@ import {
 } from "../apps/session-apps.js";
 import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/session-app-folders.js";   // #4684 — 앱 폴더
 import { sessionEnsureConfigured } from "../terminal/session-tmux.js";
+import { requireSessionAssetAccess, sessionAssetsFor, sessionAssetCatalog } from "../agent-runtime/session-assets.js";
 
 const SID = z.string().max(128).optional().describe("대상 세션 id — 보통 생략한다(기본 = 이 요청을 보낸 세션 자신)");
 const APP = z.string().min(1).max(128).describe("앱 id(org_apps 의 id)");
 
-const sidOf = (input: { session_id?: string }, ctx?: CapabilityCtx): string => {
-  const sid = String(input.session_id ?? "").trim() || String(ctx?.session ?? "").trim();
+const sidOf = (input: { session_id?: string }, ctx: CapabilityCtx | undefined, user: LivelyUser): string => {
+  const sid = String(input.session_id ?? "").trim() || String(ctx?.session ?? user.sessionCredential?.sessionId ?? "").trim();
   if (!sid) throw new HttpError(400, "세션을 특정할 수 없습니다 — 라이블리 세션 안에서 호출하거나 session_id 를 넘기세요");
+  if (user.appId) throw new HttpError(403, "전용 앱 대화에서는 다른 앱을 연결할 수 없습니다.");
   return sid;
 };
 const me = (u: LivelyUser): string => {
@@ -90,6 +92,10 @@ export function describeAttached(row: SessionAppRow, app: OrgApp | null, savedBy
  *   못 보게 된 앱(공개를 거둔 남의 앱)은 쓸 수 없는 줄(usable false)로 — 떼기는 그대로 된다. */
 async function describeOne(row: SessionAppRow, app: OrgApp | null, who: Viewer): Promise<Record<string, unknown>> {
   if (app && !canSeeApp(app, who)) return { ...describeAttached(row, null), usable: false, hidden: true };
+  // 동의가 없거나 앱이 꺼졌으면 표·지침·경로는 새로 전달하지 않는다. 기존 연결은 직접 뗄 수 있다.
+  if (app && (!app.enabled || app.status !== "active" || !(await getActiveGrant(row.app_id, who.userId)))) {
+    return { ...describeAttached(row, null), usable: false };
+  }
   const shown = app ? (await viewAppFor(app, who)).app : null;
   const no = shown?.current_version_no;
   //  #4481 저장한 사람만 본다 — 판 머리만(파일 내용을 읽지 않는다).
@@ -120,7 +126,8 @@ export function folderNote(r: FolderSync, appId: string, attached: boolean): { s
 }
 
 async function describeAll(rows: SessionAppRow[], who: Viewer): Promise<Array<Record<string, unknown>>> {
-  return Promise.all(rows.map(async (r) => describeOne(r, await getApp(r.app_id).catch(() => null), who)));
+  const descriptions = await Promise.all(rows.map(async (r) => describeOne(r, await getApp(r.app_id).catch(() => null), who)));
+  return descriptions.filter(d => !d.hidden);
 }
 
 const viewerOf = (u: LivelyUser): Viewer => ({ userId: me(u), scopes: u?.scopes ?? [] });
@@ -143,10 +150,13 @@ const sessionApps: Capability = {
     rest: [{ method: "GET", paths: ["/api/ui/terminal/sessions/:id/apps"], parse: (req) => ({ session_id: String(req.params?.id ?? "") }) }],
   },
   handler: async (input: { session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
+    const ids = await requireSessionAssetAccess(user, sid);
     if (!(await canAttach(sid, me(user)))) throw new HttpError(403, "이 세션에 들어갈 수 있는 사람만 붙은 앱을 볼 수 있습니다");
-    const apps = await describeAll(await listAttachedApps(sid), viewerOf(user));
-    return { session_id: sid, apps, ...(apps.length ? { hint: HINT } : {}) };
+    const rows = await listAttachedApps(sid);
+    const apps = await describeAll(ids ? rows.filter(row => ids.includes(row.app_id)) : rows, viewerOf(user));
+    const sessionAssets = await sessionAssetsFor(user, sid);
+    return { session_id: sid, apps, ...(sessionAssets ? { session_assets: sessionAssets } : {}), ...(apps.length ? { hint: HINT } : {}) };
   },
 };
 
@@ -165,11 +175,12 @@ const sessionAppAttach: Capability = {
       parse: (req) => ({ session_id: String(req.params?.id ?? ""), app_id: String(((req.body ?? {}) as Record<string, unknown>).app_id ?? "") }) }],
   },
   handler: async (input: { app_id: string; session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
     const member = me(user);
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
+    await requireSessionAssetAccess(user, sid, appId);
     const who = viewerOf(user);
     //  #4667 — 남이 만들고 있는(나만 보는) 앱은 없는 앱과 같다 · 아직 첫 판이 없는 예약 앱은 붙일 것이 없다.
     const found = await getApp(appId);
@@ -201,11 +212,12 @@ const sessionAppDetach: Capability = {
       parse: (req) => ({ session_id: String(req.params?.id ?? ""), app_id: String(((req.body ?? {}) as Record<string, unknown>).app_id ?? "") }) }],
   },
   handler: async (input: { app_id: string; session_id?: string }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const sid = sidOf(input, ctx);
+    const sid = sidOf(input, ctx, user);
     const member = me(user);
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
+    await requireSessionAssetAccess(user, sid, appId);
     const detached = await detachAppRow(sid, appId);
     if (detached) publishAppEventToSession(member, sid, { kind: "detach", app_id: appId, session: sid, source: ctx?.source });
     //  #4684 — 앱 폴더도 뗀다(그 순간부터 경로로는 안 보인다).
@@ -214,4 +226,22 @@ const sessionAppDetach: Capability = {
   },
 };
 
-export const sessionAppsCapabilities: Capability[] = [sessionApps, sessionAppAttach, sessionAppDetach];
+const catalogInput = {
+  harness: z.string().trim().min(1).max(32),
+  agent_key: z.string().trim().min(1).max(40).optional(),
+};
+const sessionCatalog: Capability = {
+  name: "session_asset_catalog", title: "대화에서 선택할 항목", scope: "memory", mutates: false,
+  description: "이 대화에서 선택할 수 있는 앱과 스킬, 명령, 하위 에이전트, 훅의 이름과 지원 여부를 확인합니다.",
+  input: catalogInput, strictInput: true,
+  expose: { mcp: true, rest: [{
+    method: "GET", paths: ["/api/ui/terminal/session-assets"], parse: req => ({ ...req.query }),
+  }] },
+  handler: async (raw, user: LivelyUser) => {
+    const parsed = z.object(catalogInput).strict().safeParse(raw);
+    if (!parsed.success) throw new HttpError(400, "실행 도구와 담당 에이전트를 확인해 주세요.");
+    return sessionAssetCatalog(user, parsed.data.harness, parsed.data.agent_key ?? null);
+  },
+};
+
+export const sessionAppsCapabilities: Capability[] = [sessionApps, sessionAppAttach, sessionAppDetach, sessionCatalog];

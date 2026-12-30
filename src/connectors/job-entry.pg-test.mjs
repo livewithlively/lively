@@ -74,7 +74,13 @@ function runEntry(args, o = {}) {
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { err += d; });
   const done = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal, out, err })));
-  return { child, done };
+  const awaitCollector = async () => {
+    // 실행 모듈을 읽는 시간을 수집 자식의 응답 시간으로 세지 않는다. 시작하지 못하면 전제부터 실패한다.
+    const until = Date.now() + 15_000;
+    while (!err.includes("수집 자식 시작 pid=") && child.exitCode === null && Date.now() < until) await sleep(40);
+    chk("판이 수집 자식을 시작했다", /수집 자식 시작 pid=\d+/.test(err), String(child.exitCode));
+  };
+  return { child, done, awaitCollector };
 }
 
 // ── 가짜 op ──────────────────────────────────────────────────────────────────
@@ -171,6 +177,7 @@ try {
     const hold = { NODE_OPTIONS: HOLD };
     const id = await insertRun();
     const p = runEntry(["connector-sync", SYS, "--run", String(id)], { doc: hold });
+    await p.awaitCollector();
     await sleep(2500);
     const held = await rowOf(id);
     chk("P-f 전제: 수집 자식이 붙잡혀 아직 running", held.status === "running" && held.exit_code === null, JSON.stringify({ status: held.status, exit_code: held.exit_code }));
@@ -187,6 +194,7 @@ try {
     const hold = { NODE_OPTIONS: HOLD };
     const id = await insertRun();
     const p = runEntry(["connector-sync", SYS, "--run", String(id)], { doc: hold });
+    await p.awaitCollector();
     await sleep(2500);
     const mid = await rowOf(id);
     chk("P-g 전제: 수집 자식이 붙잡혀 아직 running", mid.status === "running", mid.status);

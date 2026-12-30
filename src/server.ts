@@ -57,6 +57,13 @@ function instrument(name: string, handler: ToolHandler, harness?: string | null,
     try {
       //  #5100 앱 맥락 범위 — 앱 토큰이면 이 호출을 그 앱의 읽기 범위 안에서 돌린다(capability · db · dynamic 모든 MCP 도구가 여기를 지난다).
       //   앱 토큰이 아니면 그대로 부른다(apps/app-context.ts runWithAppReadScope).
+      if (user && (await import("./mcp-sessions.js")).sessionedEnabled()) {
+        const { currentTools } = await import("./mcp/current-tools.js");
+        if (!(await currentTools(user))(name,toolApp)) {
+          await (await import("./apps/optional-package-gate.js")).optionalAppGate.assertEnabled(name);
+          throw new Error("이 대화에서 현재 쓸 수 없는 도구입니다. 도구 목록을 다시 확인해 주세요.");
+        }
+      }
       const out = await runWithAppReadScope(user, () => handler(args, extra));
       const failure = toolResultFailure(out); // 정상 반환이어도 isError:true 면 실패로 적재(#1653)
       logToolCall({
@@ -96,6 +103,7 @@ export function buildServer(
   appId?: string | null, // 앱 토큰 세션(#1780 v2.1) — EXEMPT 배관 도구를 tools/list 에서 감춘다. 일반 토큰 null.
   toolCeiling?: readonly string[] | null, // 도구 상한(앱 AI 작업 토큰 — ai.tools) — 그 밖의 도구는 등록하지 않는다(tools/list 에서 감춤). null = 상한 없음.
   instructions?: string, // 서버 안내문 — 도구가 이름만 보이는 하네스에 언제 무엇을 찾을지 알린다.
+  selected?: (name:string,appId?:string)=>boolean,
 ): McpServer {
   const server = new McpServer({ name: "context-ontology", version: "0.1.0" }, { instructions });
   // registerTool 단일 wrap — 두 일을 한 경로에서 한다(capability·db·dynamic 모든 등록이 여길 지난다):
@@ -109,6 +117,7 @@ export function buildServer(
     //   능력 REST 로 부르는 길의 경계는 핸들러의 requireAppTool(apps/principal 의 상한 판정)이다. 빈 상한([])은 아무것도 등록하지 않는다.
     if (toolCeiling != null && !namesTool(toolCeiling, name)) return undefined;
     const tag = (config as { _meta?: Record<string, unknown> } | undefined)?._meta?.[TOOL_APP_META_KEY];
+    if (selected && !selected(name,typeof tag === "string" ? tag : appId ?? undefined)) return undefined;
     const cb = typeof handler === "function" ? instrument(name, handler, harness, typeof tag === "string" ? tag : null) : handler;
     return (orig as (...a: unknown[]) => unknown)(name, config, cb);
   }) as typeof server.registerTool;

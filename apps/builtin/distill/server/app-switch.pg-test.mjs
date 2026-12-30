@@ -4,6 +4,7 @@
 //  왜 필요한가: 코어는 증류를 이름 붙은 자리(정기 작업 · 사건 · 조회)로만 부른다. 꺼졌을 때의 답을 자리마다 코어가 정하므로, 한 자리라도 빠뜨리면
 //   «증류를 껐더니 현황이나 업로드가 깨진다» 또는 «껐는데 배치가 나간다» 가 된다. 켜진 동작은 distill-parity 가 본다.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,10 +12,9 @@ import pg from "pg";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
-const DB = "lively_pgt_distill_app_switch";   // 증류는 워크스페이스 전체를 보고 배치를 정한다 — 다른 시험의 행이 섞이지 않게 자기 DB 를 쓴다
+const DB = "lively_pgt_distill_switch_" + randomUUID().replaceAll("-", "");
 const su = new pg.Client({ connectionString: BASE });
 await su.connect();
-await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
 await su.query(`CREATE DATABASE ${DB}`);
 const url = new URL(BASE); url.pathname = `/${DB}`;
 process.env.ITEMS_DATABASE_URL = url.toString();
@@ -57,8 +57,9 @@ try {
     await sql(`UPDATE org_task SET status='done'`);
   };
   const run = async (id) => { await finish(); await call("cron_run_now", { id }); return (await sql(`SELECT last_status, last_summary FROM org_cron WHERE id=$1`, [id]))[0]; };
-  const power = (on) => sql(`INSERT INTO org_app(id, title, version, enabled, source) VALUES('distill','증류','0.1.0',$1,'{"kind":"builtin"}') ON CONFLICT (id) DO UPDATE SET enabled=$1`, [on])
-    .catch(async () => { await sql(`DELETE FROM org_app WHERE id='distill'`); await sql(`INSERT INTO org_app(id, title, version, enabled, source) VALUES('distill','증류','0.1.0',$1,'{"kind":"builtin"}')`, [on]); });
+  const power = (on, status = "active") => sql(`INSERT INTO org_app(id, title, version, enabled, status, source)
+    VALUES('distill','증류','0.1.0',$1,$2,'{"kind":"builtin"}')
+    ON CONFLICT (tenant_id, id) DO UPDATE SET enabled=EXCLUDED.enabled, status=EXCLUDED.status`, [on, status]);
 
   const JOBS = [["lanes", "distill_sources_headless"], ["inject", "distill_sources"], ["cat", "classify_knowledge_headless"], ["cat-inject", "classify_knowledge"], ["manage", "run_managers"]];
   for (const [id, action] of JOBS) await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES($1,$1,$2,'{"harness":"claude"}',600,true,$3)`, [id, action, ME]);
@@ -70,6 +71,13 @@ try {
     assert.deepEqual(await batches(), [[9001]]);
   });
 
+  await step("설치 중이거나 설치에 실패하면 켜 둔 앱도 작업을 맡지 않는다", async () => {
+    for (const status of ["installing", "failed", "disabled"]) {
+      await power(true, status);
+      assert.equal((await run("lanes")).last_status, "skipped");
+      assert.equal((await batches()).length, 1);
+    }
+  });
   await power(false);
   await source(9002);
   await step("끄면 증류의 정기 작업 다섯이 모두 건너뛴다 — 위탁도 판정 기록도 안 생긴다", async () => {

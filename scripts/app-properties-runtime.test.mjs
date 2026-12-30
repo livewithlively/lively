@@ -1,0 +1,287 @@
+#!/usr/bin/env node
+// #7040. 실제 메뉴와 창을 사용하되 앱 실행, 설치, 권한 부여와 서버 접근은 허용하지 않는다.
+// 담당 추천의 쓰기는 화면에서 직접 승인하는 순서와 전송 자료를 모의 응답으로만 확인한다.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
+import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+
+const chrome = findChrome();
+if (!chrome) {
+  console.log('skip  크롬이 없어 앱 속성 화면 검증 미실행 (CHROME_BIN)');
+  process.exit(0);
+}
+const root = fileURLToPath(new URL('../', import.meta.url));
+const bundle = buildSync({
+  stdin: { resolveDir: root, loader: 'ts', contents: [
+    "export { openLaunchpad } from './web/v2/apps.ts'",
+    "export { appPropertiesRow, openAppProperties } from './web/v2/app-properties.ts'",
+    "export { state } from './web/core.ts'",
+  ].join('\n') },
+  bundle: true, write: false, format: 'iife', globalName: 'AP', target: 'es2022',
+  define: { 'import.meta.url': 'location.href' }, logLevel: 'silent',
+}).outputFiles[0].text;
+
+async function run() {
+  const find = (s, parent = document) => parent.querySelector(s);
+  const wait = () => new Promise(resolve => setTimeout(resolve, 20));
+  const press = key => document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }));
+  const failures = [], calls = [];
+  let checks = 0;
+  function check(ok, reason) { checks++; if (!ok) failures.push(reason); }
+  const selection = () => find('.st-dbx[aria-label="앱 속성"]');
+  const detailText = () => selection()?.textContent || '';
+  const last = () => calls[calls.length - 1];
+  const apps = [
+    { kind: 'installed', id: 'off', title: '꺼진 앱', status: 'disabled' },
+    { kind: 'installed', id: 'bad', title: '실패한 앱', status: 'failed' },
+    { kind: 'installed', id: 'stopped', title: '멈춘 앱', status: 'stopped' },
+    { kind: 'installed', id: 'knowledge', title: '회사 위키', status: 'active' },
+  ];
+  AP.state.me = { userId: 'fixture', scopes: [] };
+  const recommendations = [
+    { app: 'news', key: 'writer', title: '공지 작성', role: '<i>새 소식을 정리합니다.</i>', revision: 'v2' },
+    { app: 'news', key: 'reader', title: '공지 검토', role: '공지를 검토합니다.', revision: 'v2' },
+  ];
+  let outdated = false, distill = 'builtin';
+  const posts = [];
+  let rejected = false;
+  let pending;
+  window.fetch = async (href, opts) => {
+    const url = new URL(href, 'https://fixture.test/');
+    const q = url.searchParams, id = q.get('id'), kind = q.get('kind'), session = q.get('session_id');
+    calls.push({ path: url.pathname, kind, id, session, method: opts?.method || 'GET' });
+    const reply = (r, code = 200) => new Response(JSON.stringify(r), { status: code });
+    if (url.pathname === '/api/ui/dash/members') return reply({ members: [{ id: 'reviewer', display_name: '팀장' }] });
+    if (url.pathname === '/api/ui/record/recommendations/news') {
+      if (opts?.method === 'POST') {
+        posts.push(JSON.parse(opts.body));
+        return reply({ status: posts.at(-1).create ? 'proposed' : 'applied' });
+      }
+      return reply({ recommendations: outdated ? recommendations.map(t => ({ ...t, revision: 'new' })) : recommendations,
+        agents: [{ key: 'reporter', name: '기존 담당' }] });
+    }
+    if (url.pathname === '/api/ui/apps') return reply({ apps: apps.map(a => ({ ...a, enabled: a.status === 'active' })) });
+    if (url.pathname !== '/api/ui/app-properties') return reply({}, 404);
+    if (!id) return reply({ apps });
+    if (id === 'distill' && distill === 'denied') return reply({ error:'비공개 추천' }, 403);
+    if (id === 'slow') return new Promise(resolve => { pending = () => resolve(reply({ title: '옛 요청' })); });
+    if (id === 'denied') return reply({ error: '비공개 제목' }, 403);
+    if (id === 'unavailable' && !rejected) { rejected = true; return reply({ error: '내부 오류' }, 503); }
+    const found = apps.find(a => a.kind === kind && a.id === id);
+    const items = Array.from({ length: 18 }, (_, i) => ({
+      name: '도구 ' + (i + 1), provided: true, workspace: false, allowed: null, applied: true,
+      source: '시험 앱', reason: '워크스페이스에서 껐습니다.', restart_required: true,
+    }));
+    return reply({
+      kind, id, title: found?.title || '위키', status: found?.status || 'active',
+      provider: '시험', origin: id === 'distill' ? distill : found ? 'modified' : 'builtin', version: '1.0', running: null,
+      ...(id === 'knowledge' && kind === 'screen' ? { has_server:false } : {}),
+      checked_at: null, session_id: session, error: id === 'bad' ? '기동에 실패했습니다.' : null,
+      settings: id === 'bad' ? 'https://forbidden.test/' : '#/system/tools',
+      recommendations: id === 'news' ? [...recommendations, { ...recommendations[0], app: 'wrong', title: '다른 앱' }]
+        : id === 'distill' ? [{ ...recommendations[0], app: 'distill', title:'지식 정리' }]
+        : id === 'context' ? [{ ...recommendations[0], app: 'other', title:'다른 화면' }] : undefined,
+      groups: id === 'empty' ? [] : [{ kind: 'tools', items }, { kind: 'events', items: [{ name: '<img src=x onerror=fail()>' }] },
+        { kind: 'subscriptions', items: [{ name: '새 글 검토', source: '편집 (editor) · 호출 규칙 post', reason: '사건 · 새 소식' }] }],
+    });
+  };
+  AP.openLaunchpad();
+  await wait();
+  const pad = find('.v2-pad');
+  const input = find('.v2-pad-search');
+  const search = q => { input.value = q; input.dispatchEvent(new Event('input')); };
+  const tile = name => find('[aria-label="「' + name + '」 더 보기"]');
+  const openTile = (name, mouse = false) => {
+    const more = tile(name);
+    const click = button => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+      button.focus();
+      button.click();
+    };
+    if (mouse) click(more);
+    else {
+      more.focus();
+      more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    const menu = [...document.querySelectorAll('.pn-ctx:not(.pop-out) .pn-ctx-i')];
+    const props = menu.filter(b => b.textContent === '앱 속성');
+    check(props.length === 1 && menu[0].textContent === '열기', name + ' 메뉴');
+    if (mouse) click(props[0]);
+    else {
+      props[0].focus();
+      props[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    return props[0];
+  };
+  check(!tile('꺼진 앱') && !tile('실패한 앱'), '중지 앱을 실행용 목록에서 제외');
+  for (const alias of ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain']) {
+    search(alias);
+    check(tile('WIKI') && tile('자료') && tile('수집 · 증류'), alias + '으로 관련 앱을 함께 찾는다');
+  }
+  search('위키');
+  const first = find('.v2-pad-item.is-first', pad);
+  const wiki = tile('WIKI');
+  openTile('WIKI');
+  await wait();
+  check(document.activeElement === selection(), '속성을 열면 대화상자에 초점');
+  check(last().kind === 'screen' && last().id === 'knowledge' && !last().session, '기본 화면 식별');
+  check(detailText().includes('별도 서버 없음'), '서버가 필요 없는 기본 화면');
+  check(detailText().includes('선택 안 함') && !detailText().includes('도구 1'), '세션 미선택과 접힌 목록');
+  find('.st-fb', selection()).click();
+  check(detailText().includes('도구 12') && !detailText().includes('도구 13'), '첫 열두 개만 읽기');
+  check(detailText().includes('워크스페이스 차단') && detailText().includes('내 권한 미확인') &&
+    !detailText().includes('세션 적용') && detailText().includes('다시 시작해야 함'), '권한과 미선택 분리');
+  find('.st-rst', selection()).click();
+  check(detailText().includes('도구 18'), '더 보기');
+  const filter = find('input', selection());
+  filter.value = '도구 15'; filter.dispatchEvent(new Event('input'));
+  check(detailText().includes('도구 15') && !detailText().includes('도구 14'), '종류별 검색');
+  selection().querySelectorAll('.st-fb')[1].click();
+  check(!find('img', selection()) && detailText().includes('<img'), '본문을 텍스트로 표시');
+  check(detailText().includes('연결된 업무와 호출 규칙') && !detailText().includes('새 글 검토'), '업무와 규칙은 사건 선언과 따로 접어서 표시');
+  selection().querySelectorAll('.st-fb')[2].click();
+  check(['새 글 검토', '편집 (editor)', '호출 규칙 post', '사건 · 새 소식'].every(s => detailText().includes(s)), '담당과 연결된 업무 및 호출 규칙 표시');
+  press('Escape');
+  check(!selection() && pad.isConnected && input.value === '위키' && first?.matches('.is-first') &&
+    first === find('.v2-pad-item.is-first', pad) && document.activeElement === wiki, '키보드로 닫으면 검색과 첫 결과를 유지하고 더 보기로 복귀');
+  const company = tile('회사 위키');
+  const row = openTile('회사 위키', true);
+  // 마우스로 연 메뉴는 닫히는 동안에도 문서에 남아 있다.
+  await wait();
+  for (let i = 0; i < 30 && row.isConnected; i++) await wait();
+  check(!row.isConnected && document.activeElement === selection(), '메뉴가 사라진 뒤에도 속성 창에 초점 유지');
+  check(last().kind === 'installed' && last().id === 'knowledge' && detailText().includes('수정한 앱'), '같은 키의 수정 앱 구분');
+  check(!detailText().includes('별도 서버 없음') && detailText().includes('확인하지 못함'), '서버 정보가 없는 구판은 미확인');
+  find('[aria-label="닫기"]', selection()).click();
+  check(!selection() && document.activeElement === company, '마우스로 연 속성을 닫으면 사라진 메뉴 대신 원래 더 보기로 복귀');
+  search('');
+  for (const a of apps.slice(0, 3)) {
+    find('[aria-label="' + a.title + ' 앱 속성"]').click();
+    await wait();
+    check(selection() && last().id === a.id, a.title + ' 조회');
+    if (a.id === 'bad') check(detailText().includes('기동에 실패') && !detailText().includes('설정 열기'), '실패 원인과 외부 설정 주소 차단');
+    press('Escape');
+  }
+  search('위키');
+  input.focus();
+  input.setSelectionRange(0, 1);
+  pad.style.cssText = 'height:96px;overflow:auto';
+  find('.v2-pad-body', pad).style.minHeight = '480px';
+  pad.scrollTop = pad.scrollHeight;
+  const before = pad.scrollTop;
+  check(before > 0 && input.getBoundingClientRect().bottom < pad.getBoundingClientRect().top, '검색칸이 보이지 않는 위치까지 스크롤');
+  AP.appPropertiesRow('i:knowledge', 'sid-1').run();
+  await wait();
+  find('.st-fb', selection()).click();
+  check(last().session === 'sid-1' && detailText().includes('세션 적용'), '현재 세션 명시');
+  press('Escape');
+  check(document.activeElement === input && input.value === '위키' && input.selectionStart === 0 && input.selectionEnd === 1 &&
+    pad.scrollTop === before, '선택한 글과 스크롤 위치를 그대로 두고 원래 입력칸에 초점 복귀');
+  AP.openAppProperties({ kind: 'installed', id: 'empty' });
+  const lower = selection();
+  AP.openAppProperties({ kind: 'installed', id: 'knowledge' });
+  const upper = document.activeElement;
+  find('[aria-label="닫기"]', lower).click();
+  check(upper === selection() && document.activeElement === upper, '먼저 연 창이 닫혀도 위에 열린 창의 초점을 빼앗지 않음');
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'denied' });
+  await wait();
+  check(detailText().includes('권한이 없습니다') && !detailText().includes('비공개 제목'), '거절된 내용 숨김');
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'unavailable' });
+  await wait();
+  check(detailText().includes('다시 시도'), '일시 실패 안내');
+  const retry = find('.st-dbd button', selection());
+  retry.focus();
+  retry.click();
+  check(document.activeElement === selection(), '다시 시도 단추가 사라져도 로딩 중 속성 창에 초점 유지');
+  await wait();
+  check(detailText().includes('설정 열기'), '다시 시도 성공');
+  check(document.activeElement === selection(), '다시 시도 결과를 표시한 뒤 속성 창에 초점 유지');
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'slow' });
+  await wait();
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'empty' });
+  pending();
+  await wait();
+  check(detailText().includes('표시할 항목이 없습니다.') && !detailText().includes('옛 요청'), '닫고 다시 열어도 옛 응답 무시');
+  check(calls.every(c => c.method === 'GET' && ['/api/ui/apps', '/api/ui/app-properties'].includes(c.path)), '쓰기, 앱 실행, 동의, 설치 없음');
+  check(!location.hash && !document.querySelector('iframe'), '주소와 앱 실행 상태 유지');
+  find('.st-gp header button', selection()).click();
+  check(location.hash === '#/system/tools' && !selection(), '원래 담당 설정 화면 연결');
+  const label = name => find('[aria-label="' + name + '"]');
+  const change = (name, newValue) => {
+    const field = label(name);
+    field.value = newValue;
+    field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+  };
+  const review = async (name) => { label(name + ' 검토').click(); await wait(); };
+  for (distill of ['builtin', 'custom', 'denied']) {
+    AP.openAppProperties({ kind: 'screen', id: 'context' }, 'trial');
+    await wait();
+    check(last().kind === 'installed' && last().id === 'distill' && last().session === 'trial' && !posts.length,
+      '수집·증류 화면과 같은 세션에서 증류 앱의 현재 판을 읽음');
+    check(!!label('지식 정리 검토') === (distill === 'builtin') && !detailText().includes('다른 화면')
+      && !detailText().includes('비공개 추천') && detailText().includes('설치 상태'),
+      '설치한 증류 앱의 공개 추천만 노출하고 거절된 경우에도 상위 화면은 유지');
+    press('Escape');
+  }
+  AP.openAppProperties({ kind: 'installed', id: 'news' });
+  await wait();
+  check(detailText().includes('공지 작성') && detailText().includes('공지 검토') && !detailText().includes('다른 앱') &&
+    !calls.some(c => c.path.includes('/recommendations/')), '이 앱의 여러 추천만 표시하고 검토 전에는 담당을 조회하지 않음');
+  outdated = true;
+  await review('공지 작성');
+  check(label('담당 추천 검토').textContent.includes('추천 내용이 바뀌었습니다') && !label('담당 선택 방식') && !posts.length,
+    '오래된 추천은 자동 적용하지 않음');
+  press('Escape');
+  outdated = false;
+  await review('공지 작성');
+  check(label('담당 추천 검토').textContent.includes('<i>새 소식') && !find('i', label('담당 추천 검토')),
+    '추천 역할에 있는 태그를 실행하지 않음');
+  change('담당 선택 방식', 'existing');
+  change('연결할 에이전트', 'reporter');
+  change('담당 변경 이유', '공지 검토를 맡깁니다.');
+  label('담당 변경 확인').click();
+  await wait();
+  check(!posts.length && find('.st-ask')?.textContent.includes('기존 담당'), '기존 담당을 선택해도 명시적으로 확인하기 전에는 변경하지 않음');
+  press('Escape');
+  await wait();
+  check(!posts.length && label('연결할 에이전트').value === 'reporter', '확인을 취소하면 선택값과 입력을 유지함');
+  label('담당 변경 확인').click();
+  await wait();
+  find('.st-ask .st-dft .btn-primary').click();
+  await wait();
+  check(posts.length === 1 && posts[0].agent === 'reporter' && !posts[0].create && posts[0].template === 'writer' &&
+    posts[0].revision === 'v2' && !('sponsor_member' in posts[0]) && posts[0].apply && posts[0].op_key &&
+    label('담당 추천 검토').textContent.includes('연결했습니다.'), '기존 담당에는 앱 요청 권한만 연결');
+  press('Escape');
+  await review('공지 검토');
+  change('담당 선택 방식', 'new');
+  await wait();
+  change('새 담당의 책임자', 'reviewer');
+  change('담당 변경 이유', '새 담당을 만듭니다.');
+  label('담당 변경 확인').click();
+  await wait();
+  check(posts.length === 1 && find('.st-ask').textContent.includes('팀장'), '새 담당과 책임자를 함께 확인');
+  find('.st-ask .st-dft .btn-primary').click();
+  await wait();
+  check(posts.length === 2 && posts[1].create && posts[1].agent.startsWith('ag-') && posts[1].template === 'reader' &&
+    posts[1].sponsor_member === 'reviewer' && posts[1].op_key !== posts[0].op_key && !('role' in posts[1]) &&
+    label('담당 추천 검토').textContent.includes('승인'), '새 담당 제안은 승인 대기로 표시하고 서버의 추천 내용으로만 생성');
+  check(calls.filter(c => c.method !== 'GET').every(c => c.path === '/api/ui/record/recommendations/news'),
+    '추천을 적용하면서 앱 실행·도구 배정·설치를 요청하지 않음');
+  return { checks, failures };
+}
+
+const page = '<!doctype html><meta charset=utf-8><pre id="out">PENDING</pre><script>' +
+  bundle.replaceAll('</script', '<\\/script') + '\n(' + run.toString() + ')().catch(e => ({error:e.stack})).then(v => document.querySelector("#out").textContent=JSON.stringify(v)+"ENDRESULT");</script>';
+const out = readOut(await dumpDom(chrome, { html: page, serve: true, timeoutMs: 90_000, prefix: 'app-properties-', args: ['--window-size=1440,960'] }));
+assert(out.text, out.out);
+const result = JSON.parse(out.text);
+assert(!result.error, result.error);
+assert.deepEqual(result.failures, []);
+assert(result.checks >= 54);
+console.log('앱 속성', result.checks, '건 통과');

@@ -79,7 +79,7 @@ export async function detectDocker(): Promise<boolean> {
 //  게이트웨이는 남의 PC 에 무엇이 깔렸는지 알 방법이 없다. 그래서 노드가 hello 로 직접 답하고, 세션 폼이 그걸로
 //  선택지를 거른다 — 종전엔 사용자가 [생성하기]를 누른 **뒤에야** 알았다(옛 번들이면 502 "허용되지 않은 하네스",
 //  바이너리가 없으면 세션이 뜨자마자 즉사).
-//  ⚠ 판정은 `--version` 1회(네 하네스 모두 무부작용). 노드가 붙을 때(hello)와, 붙은 뒤 새 AI 의 실행 파일이 보일 때(#6218 — only 에
+//  ⚠ 판정은 `--version` 1회. 노드가 붙을 때(hello)와, 붙은 뒤 새 AI 의 실행 파일이 보일 때(#6218 — only 에
 //   아직 못 찾은 것만 실어 부른다) 돈다. 실행 파일은 **지금 이 프로세스의 PATH** 로 찾는다(env 를 따로 주지 않는다 — agent 가 다시 만든 PATH).
 //  ⚠ Windows 는 claude·codex 가 .cmd 셰임이라 shell 없이는 ENOENT 다(work.mjs 가 같은 이유로 shell:true 를 쓴다).
 export async function detectHarnesses(only?: readonly string[]): Promise<string[]> {
@@ -93,10 +93,18 @@ export async function detectHarnesses(only?: readonly string[]): Promise<string[
       if (await fsp.access(path.join(imageBin, h.bin), fsConstants.X_OK).then(() => true, () => false)) out.push(h.key);
       continue;
     }
+    // Cursor는 버전 조회만으로도 cli-config.json을 생성한다. 이 확인에서 쓰는 설정은
+    // 사람과 실행 중인 세션 어느 쪽에도 남기지 않는다. 로그인 확인에는 원래 환경을 쓴다.
+    let probeDir: string | undefined;
     try {
-      await execFileAsync(h.bin, ["--version"], { timeout: 5000, shell: process.platform === "win32" });
+      if (h.key === "cursor") probeDir = await fsp.mkdtemp(path.join(os.tmpdir(), "lively-cursor-version-"));
+      await execFileAsync(h.bin, ["--version"], {
+        timeout: 5000, shell: process.platform === "win32",
+        ...(probeDir ? { env: { ...process.env, CURSOR_CONFIG_DIR: probeDir } } : {}),
+      });
       out.push(h.key);
     } catch { /* 없거나 못 뜬다 → 이 노드에선 못 연다. 목록에서 빠지는 것이 곧 사실이다(추측해서 넣지 않는다) */ }
+    finally { if (probeDir) await fsp.rm(probeDir, { recursive: true, force: true }).catch(() => {}); }
   }
   return out;
 }

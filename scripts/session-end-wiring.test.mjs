@@ -40,7 +40,8 @@ test("B2 사람의 멈춤(killSession end) — 행을 남기는 끄기에서만,
 test("B3 사람이 멈추는 길 셋이 «stop» 을 넘긴다 — DELETE ?reclaim=1(박스) · DELETE ?reclaim=1(노드) · 휴지통 완전 삭제 전 멈춤", () => {
   const r = read("src/terminal/routes.ts");
   assert.match(r, /killSession\(u, req\.params\.id, \{ admin, preserveState: reclaim, \.\.\.\(reclaim \? \{ end: \{ why: "stop" as const, by: idOf\(u\) \} \} : \{\}\) \}\)/);
-  assert.match(r, /if \(st\) await markSessionEnded\(id, \{ why: "stop", by: me \}\)/);
+  assert.match(r, /await finish\(\{ stopBy: me, cutLease: true, offline: !online \}\)/);
+  assert.match(read("src/agent-runtime/session-termination.ts"), /opts.stopBy && state\) await markSessionEnded\(id, \{ why: "stop", by: opts.stopBy \}/);
   assert.match(read("src/sessions/session-trash-ops.ts"), /killSession\(u, id, \{ preserveState: true, end: \{ why: "stop", by: me \} \}\)/);
 });
 

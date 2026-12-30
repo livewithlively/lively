@@ -124,6 +124,10 @@ async function push(h:TransferBackend,id:string):Promise<string> {
   if (result!=="running") return result;
   const m=await transferJournal().load(id);
   if (m && h.finished) {
+    // 이동을 확정한 뒤 원래 하던 요청을 이어 가는 경우만 기록한다. 업무 실행은 자체 구간을 쓴다.
+    if (m.from.run === m.from.conversation) await import("./session-ledger.js")
+      .then(({observeTransfer}) => observeTransfer(m))
+      .catch(() => logger.warn({move:m.id},"이동한 대화의 구간을 기록하지 못했습니다."));
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], {aside=null,left=null}=await moveNote(m.id) ?? {};

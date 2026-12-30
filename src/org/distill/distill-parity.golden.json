@@ -8099,12 +8099,15 @@
   "부르는 자리 · 도구와 REST 주소": [
    {
     "org_classifier_list": {
-     "tool": "설명 7c009111aa · 입력 e70a91efa7",
-     "rest": []
+     "scope": "memory",
+     "tool": "설명 bff630c4aa · 입력 e70a91efa7",
+     "rest": [
+      "POST /api/ui/operations/org_classifier_list"
+     ]
     },
     "org_distill_agent_set": {
      "scope": "admin",
-     "tool": "설명 37a39378f9 · 입력 6c4e5f89e5",
+     "tool": "설명 7f6e47eaae · 입력 72341abad4",
      "rest": [
       "POST /api/ui/org/distillers/agent"
      ]

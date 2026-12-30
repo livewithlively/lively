@@ -2,13 +2,14 @@
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
 import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
+import { preparedSettings, type PreparedSettings } from "../agent-jobs/prepared.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import { CONFIG_DIR_PLACEHOLDER, TOKEN_UNTIL_ENV, type RunnerJob } from "../agent-jobs/runner.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
-import type { KitAbility, RunKit, RunSkill } from "./contract.js";
+import type { KitAbility, RunSkill } from "./contract.js";
 import { doingText, inId, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
@@ -62,9 +63,27 @@ export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; 
   return s ? { segmentId: s.id, runId: outId("r", s.run_id) } : null;
 }
 /** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
-export async function mintConversationToken(runId: string, ttlSec: number, session?: string | null): Promise<{ token: string; tokenHash: string }> {
+export async function mintConversationToken(runId: string, ttlSec: number, session?: string | null) {
   const execution = await (await import("./transfer-control.js")).executionBinding(runId, session);
   return policyPort().mintRunToken({ runId, ttlSec, ...(execution ? { execution } : {}) });
+}
+
+/** 중복 통지와 종료 뒤에 늦게 온 응답으로 앞서 기록한 구간을 바꾸지 않는다. */
+export async function recordPreparedJob(jobId: number, report: PreparedSettings): Promise<void> {
+  const data = preparedSettings.parse(report);
+  await itemsPool.query(`UPDATE org_agent_run_segment s SET applied_settings=$2::jsonb
+    FROM org_agent_job j WHERE j.id=$1 AND j.run_segment=s.id AND j.tenant_id=s.tenant_id
+      AND j.status='running' AND s.state IN ('starting','running') AND s.applied_settings IS NULL`,
+    [jobId, JSON.stringify(data)]);
+}
+
+/** 준비만 마치고 응답이 유실된 경우와 구분한다. 여러 콜백이 겹쳐도 한 번만 확정한다. */
+export async function confirmPreparedJob(jobId: number): Promise<void> {
+  await itemsPool.query(`UPDATE org_agent_run_segment s
+    SET applied_settings = s.applied_settings || '{"received":true}'::jsonb
+    FROM org_agent_job j WHERE j.id=$1 AND j.run_segment=s.id AND j.tenant_id=s.tenant_id
+      AND j.status='running' AND s.state IN ('starting','running')
+      AND s.applied_settings IS NOT NULL AND NOT (s.applied_settings ? 'received')`,[jobId]);
 }
 /**
  * 스킬의 설명을 모두 합쳐 이만큼까지 싣는다 — 설명은 모든 요청에 실리고 본문은 부를 때만 온다. 고르게 나눠 자른다(하네스에 맡기면 뒤의 스킬은 이름만 남는다).
@@ -85,9 +104,11 @@ const NO_TOOLS_HERE = "(이 실행에는 셸 · 파일 · 웹 도구가 없다. 
 export async function conversationKit(jobId: number, can: KitAbility = { hooks: true }): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: HomeFile[]; left?: string[] }> {
   const s = await segmentOfJob(jobId);
   if (!s) return { files: [], hooks: null, browser: null };
-  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId, can), computer);
-  if (!computer) return { files: skills, hooks: null, browser: null };
-  const more: RunKit = (await p.runKit?.(s.runId, can)) ?? { files: [], hooks: null };
+  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId));
+  if (!computer) return { files: skillFiles(await p.runSkills(s.runId, can)), hooks: null, browser: null };
+  // 스킬을 고른 뒤 배정이 바뀌어 짝훅만 빠지지 않도록 같은 조회에서 만든 묶음을 쓴다.
+  const more = (await p.runKit?.(s.runId, can, { includeSkills:true })) ?? { files: [], hooks: null };
+  const skills = skillFiles(more.skills ?? await p.runSkills(s.runId, can), true);
   //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
   const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
   const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));

@@ -18,7 +18,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];
@@ -128,6 +128,13 @@ export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
     `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context${n.work ? ", work" : ""})
      VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb${n.work ? ",$12::jsonb" : ""}) RETURNING ${RUN_COLS}`,
     [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
+}
+/** 실행을 만든 거래에서 대기 중인 호출도 접수한다. 중지가 먼저 기록되면 실행까지 롤백한다. */
+export async function acceptSignal(c: Tx, signalId: string, agentKey: string, duty: string | null, runId: string): Promise<boolean> {
+  const accepted = await c.query(`UPDATE agent_event_queue SET state='accepted',run_id=$4,reason=NULL,
+    lease_until=NULL,updated_at=now() WHERE id=$1 AND agent_key=$2 AND duty_key=$3 AND state='starting'
+      AND lease_until>clock_timestamp() AND expires_at>clock_timestamp()`, [signalId,agentKey,duty,runId]);
+  return accepted.rowCount === 1;
 }
 /** 그 에이전트의 그 업무에서 끝나지 않은 실행. 트랜잭션이 끝날 때까지 같은 업무를 시작하는 다른 쪽을 세워 둔다(정기 실행과 깨우기가 겹쳐도 하나만). */
 export async function openWork(c: Tx, agentKey: string, routine: string): Promise<number | null> {

@@ -23,6 +23,7 @@
 //     (env LIVELY_APP_SERVER_LOCAL_MEMORY_MAX_MB · 기본 Docker 메모리의 50%). 넘으면 같은 워크스페이스의 재울 수 있는 컨테이너를 오래 쉰 것부터 내리고, 그래도 넘으면
 //     띄우지 않고 TooManyRequestsException(까닭 글) — 책임자 · 관리자에게 알린다(한 시간에 한 번). 안 재움 앱은 내리지 않는다.
 import crypto from "node:crypto";
+import { BuildSlots } from "./app-server-build-slots.js";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import http from "node:http";
@@ -811,24 +812,16 @@ export function localZipStore(env: NodeJS.ProcessEnv = process.env): ZipStore {
 
 // ── 빌드 ──────────────────────────────────────────────────────────────────────────────
 
-let buildSlots = 0;
-const buildWaiters: Array<() => void> = [];
+const buildSlots = new BuildSlots();
 const buildConcurrency = (env: NodeJS.ProcessEnv = process.env): number => {
   const n = Number(String(env.LIVELY_APP_SERVER_BUILD_CONCURRENCY ?? "").trim());
   return Number.isInteger(n) && n >= 1 && n <= 8 ? n : 1;
 };
-async function takeBuildSlot(env: NodeJS.ProcessEnv): Promise<() => void> {
-  while (buildSlots >= buildConcurrency(env)) await new Promise<void>((ok) => buildWaiters.push(ok));
-  buildSlots++;
-  let given = false;
-  return () => { if (given) return; given = true; buildSlots--; buildWaiters.shift()?.(); };
-}
-
 /** 빌드 한 번의 자리 — app-server-build runBuild 가 쓴다(세션 컨테이너 대신 자격 없는 일회용 컨테이너 · 결과는 파일로). */
 export interface LocalBuildRunner {
   uploadUrl: string;
   /** 빌더를 띄운다 — 박스에 동시에 LIVELY_APP_SERVER_BUILD_CONCURRENCY(기본 1)개만(그 자리를 기다린다). */
-  spawn(argv: string[]): Promise<ChildProcess>;
+  spawn(argv: string[], deadline?: number): Promise<ChildProcess>;
   /** 빌더가 성공한 뒤 — 결과 zip 을 zip 저장소 자리로 옮기고 코어가 잰 크기 · 지문을 돌려준다. */
   collect(): Promise<{ bytes: number; sha256_b64: string }>;
   kill(): Promise<void>;
@@ -847,6 +840,12 @@ export async function localBuildRunner(i: { appId: string; buildKey: string; zip
   const name = `lvly-build-${tenant.slice(0, 8)}-${i.appId}-${i.buildKey.slice(0, 12)}`;
   const memMb = (() => { const n = Number(String(env.LIVELY_APP_SERVER_BUILD_MEMORY_MB ?? "").trim()); return Number.isInteger(n) && n >= 512 && n <= 65_536 ? n : 2048; })();
   let release: (() => void) | null = null;
+  let removing: Promise<void> | null = null;
+  const controller = new AbortController();
+  const stop = (): Promise<void> => {
+    controller.abort();
+    return removing ??= r.driver.remove(name).then(() => {}, () => {});
+  };
   const box = await boxOf(r).catch(() => ({ memMb: 0, cpus: 1 }));
   const spec: BuildRunSpec = {
     name, image, network: r.network, memoryMb: memMb, cpus: Math.max(1, Math.min(2, box.cpus || 1)), pids: 4096, user: r.user, outDir,
@@ -856,11 +855,18 @@ export async function localBuildRunner(i: { appId: string; buildKey: string; zip
   return {
     uploadUrl: `file://${r.driver.buildOutInContainer(spec)}/${i.buildKey}.zip`,
     memFloorMb: 0,   // 컨테이너 안 /proc/meminfo 는 박스 전체라 세션식 감시를 끈다 — 메모리는 컨테이너 상한(--memory)이 막는다
-    spawn: async (argv) => {
-      release = await takeBuildSlot(env);
-      await prepare(r, image);
-      await r.driver.remove(name).catch(() => { /* 지난 빌드가 남았으면 */ });
-      return r.driver.spawnBuild({ ...spec, command: argv }, buildRunPolicy(buildRoot, image, r.network));
+    spawn: async (argv, deadline) => {
+      release = await buildSlots.take(buildConcurrency(env), deadline, controller.signal);
+      try {
+        await prepare(r, image);
+        await r.driver.remove(name).catch(() => { /* 지난 빌드가 남았으면 */ });
+        if (controller.signal.aborted) throw new Error("빌드를 취소했습니다.");
+        if (deadline != null && Date.now() >= deadline) throw new Error("빌드 준비 중 기한이 지났습니다.");
+        return await r.driver.spawnBuild({ ...spec, command: argv }, buildRunPolicy(buildRoot, image, r.network));
+      } catch (error) {
+        release();
+        throw error;
+      }
     },
     collect: async () => {
       //  빌드 컨테이너는 남의 설치 스크립트(npm)가 도는 곳이라 결과 자리(/out/<키>.zip)를 심링크 · FIFO · 큰 파일로 바꿔 둘 수 있다.
@@ -904,8 +910,10 @@ export async function localBuildRunner(i: { appId: string; buildKey: string; zip
         await fh.close().catch(() => { /* 이미 닫힘 */ });
       }
     },
-    kill: async () => { await r.driver.remove(name).catch(() => { /* 이미 끝 */ }); },
+    kill: stop,
     cleanup: async () => {
+      controller.abort();
+      await removing;  // 강제 종료를 요청했다면 컨테이너 정리와 다음 빌드가 겹치지 않게 한다.
       release?.();
       await fsp.rm(work, { recursive: true, force: true }).catch(() => { /* 다음 정리 */ });
     },

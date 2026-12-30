@@ -15,6 +15,7 @@ import { ceilingOf } from "./ceiling.js";
 import { confirmFor, type ConfirmNeed } from "./confirm-tools.js";
 import { inputRefusal, writesByInput } from "./agent-limits.js";
 import { entrusterOf } from "./member-tools.js";
+import { isMemoryName, runMemoryScope } from "./memory-scope.js";
 import { agentById, hasPersonalUse, loadRun, markPrivateRead, type RunRow } from "./run-store.js";
 
 export interface ToolCallFacts {
@@ -86,6 +87,10 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
   let user = caller;
   const run = await loadRun(ref.run);
   if (!run || run.closed) return refuse("run_closed", "이 실행은 끝났습니다. 끝난 실행의 권한으로는 아무 도구도 쓸 수 없습니다");
+  if (run.execution?.readOnly && facts.writes !== false) return refuse("read_only", "읽기 전용으로 시작한 업무입니다.");
+  if (run.execution?.tools && !run.execution.tools.includes(tool) && !ALWAYS_TOOLS.includes(tool)) {
+    return refuse("not_in_ceiling", "이번 업무에서 사용하지 않기로 한 도구입니다.");
+  }
   // 자문 실행에는 쓰기·다른 실행 요청을 허용하지 않는다. 인계 접수 뒤 이전 실행의 추가 쓰기도 막는다.
   if (facts.writes !== false && /^r[1-9]\d{0,14}$/.test(ref.run)) {
     const state = await itemsPool.query("SELECT to_jsonb(r)->'relay' AS relay FROM org_agent_run r WHERE id=$1", [ref.run.slice(1)]);
@@ -96,7 +101,10 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
   if (!agent || ["paused", "retired"].includes(String(agent.stage))) return refuse("agent_stopped", "이 에이전트는 지금 멈춰 있습니다");
 
   //  좁은 토큰 — 허용 하나로만 산다. 그 허용이 끝났으면 토큰도 끝이다.
+  const name = tool === "knowledge_get" ? (facts.args as { name?: unknown } | null)?.name : null;
+  const memory = typeof name === "string" && isMemoryName(name);
   if (ref.grant) {
+    if (memory) return refuse("not_visible", "다른 사람의 허용으로 개인 기억을 읽을 수 없습니다.");
     const g = await liveGrantById(ref.grant, run);
     if (!g || !g.lender || g.lender !== user.userId) return refuse("grant_ended", "허용이 끝났거나 거둬졌습니다");
     if (!toolsOfCapability(g.capability).includes(tool)) return refuse("not_in_ceiling", `이 허용으로는 '${tool}' 도구를 쓸 수 없습니다`);
@@ -119,6 +127,7 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
   const need = await confirmFor(tool, facts.args, run.identity.memberId);
   if (need && !unattended(run.requester)) return tools.has(tool) ? requireConfirm(user, run, tool, need) : refuse("dm_only", DM_ONLY);
   if (need && tools.has(tool) && !(typeof need === "object" && need.undo)) return leaveToSponsor(user, run, agent, tool, need);
+  if (memory && (lentOnly.has(tool) || resourceOnly.has(tool))) return refuse("not_visible", "개인 기억을 빌릴 수 없습니다.");
   //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
   if (lentOnly.has(tool)) {
     const g = await findGrant(run, tool, ANY), lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;
@@ -128,7 +137,15 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
     return lender;
   }
   const resource = resourceOfCall(tool, facts.args);
-  if (resource && run.identity.kind === "agent" && tools.has(tool)) {
+  if (memory && tools.has(tool)) {
+    // 기억을 팀 지식에서 찾거나, 다른 사람이 볼 수 있는지 확인해 빌리면 안 된다.
+    // 담당·수신자·원자료가 맞는지 검사하고 실제 본문 조회에서도 같은 범위를 적용한다.
+    const scope = runMemoryScope(run, String(agent.key), user.userId, run.identity.kind === "member" ? user.userId : null, false);
+    const { hasMemory } = await import("../knowledge-memory.js");
+    if (!scope || !(await hasMemory(scope, name))) {
+      return refuse("not_visible", "이 실행에서 볼 수 있는 기억을 찾지 못했습니다.");
+    }
+  } else if (resource && run.identity.kind === "agent" && tools.has(tool)) {
     const own = !resourceOnly.has(tool) && (await resourceSeenBy(resource, run.identity.memberId)).ok;
     if (!own) {
       const g = await findGrant(run, tool, resource);

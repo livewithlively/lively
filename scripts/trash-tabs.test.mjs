@@ -100,7 +100,9 @@ const trash = read("apps/builtin/trash/ui/app.ts");
 ok(/from '\.\/tabs\.js'/.test(trash) && /pickInitialTab\(savedTab\(\), counts\)/.test(trash), "W1 화면이 잣대를 쓴다 — 처음 설 탭");
 ok(/srcItems\(extras\.deleted, extras\.files\)/.test(trash) && /knowItems\(extras\.deleted\)/.test(trash) && /auditProjItems\(extras\.deleted\)/.test(trash), "W2 네 탭의 재료를 잣대로 가른다");
 ok(/role: 'tablist'/.test(trash) && /TRASH_TABS\.map/.test(trash) && !/chip\('all'/.test(trash), "W3 ★탭은 TRASH_TABS 에서 — 「전체」 칩이 없다");
-ok(/\/api\/ui\/deleted\?limit=500&entity=/.test(trash), "W4 ★종류마다 제 목록을 제 상한으로 — 한 목록 200건을 넷이 나눠 쓰지 않는다");
+const sources = read("apps/builtin/trash/ui/sources.ts");
+ok(/from '\.\/sources\.js'/.test(trash) && /sources\.ensure\(/.test(trash), "W3b ★휴지통을 열고 갱신할 때 원본별 목록 조회를 요청한다");
+ok(/\/api\/ui\/deleted\?limit=500&entity=/.test(sources), "W4 ★종류마다 제 목록을 제 상한으로 — 한 목록 200건을 넷이 나눠 쓰지 않는다");
 //  파일 보관의 주소는 잣대가 고른다(3차 — 프로젝트 · 내 폴더 · 공유 폴더로 길이 갈렸다: tabs.ts fileTrashUrl, 값은 trash-routes.test.mjs R3~R5).
 ok(/fileTrashUrl\(it, op\)/.test(trash) && /fileOp\(it, 'restore'\)/.test(trash) && /fileOp\(it, 'purge'\)/.test(trash) && /\/api\/ui\/deleted\/restore/.test(trash) && /\/api\/ui\/deleted\/purge/.test(trash), "W5 자료의 두 출처가 각자 제 문으로 되살고 지워진다");
 ok(/\/api\/ui\/deleted\/snapshot\?entity=knowledge/.test(trash) && /renderMarkdown\(/.test(trash), "W6 지식 읽기 칸이 본문을 받아 그린다");
@@ -121,7 +123,7 @@ ok(!/kept: \['작업 폴더의 파일·커밋은 그대로 남아요\.'\]/.test(
 const trashFn = trash.slice(trash.indexOf("export function renderTrash("));
 ok(trashFn.length > 1000 && !/\.replaceChildren\(/.test(trashFn) && /replaceKids\(read,/.test(trashFn), "W14 ★휴지통 화면은 replaceKids 로만 갈아 끼운다 — replaceChildren(null) 은 화면에 글자 «null» 을 찍는다(읽기 칸에서 실제로 찍혔다)");
 ok(/class: 'v2-trash-gh'/.test(trash) && !/\.v2-trash-grp \.gh\b/.test(read("apps/builtin/trash/ui/trash.css")), "W14b ★묶음 머리는 제 이름을 쓴다 — 「gh」 는 가이드 앱의 첫 화면(guide.css .gh, 세로 쌓기 · 여백 24px)과 겹쳐 아이콘 · 이름 · 개수가 세로로 섰다(#6920)");
-ok(/\.filter\(\(e\) => e\.entity === entity\)/.test(trash), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
+ok(/\.filter\(row => row\?\.entity === name\)/.test(sources), "W15 ★받은 목록을 그 종류로 다시 거른다 — entity 필터를 모르는 옛 서버는 전부를 돌려줘 같은 줄이 세 벌씩 선다(실측: 지식 43 → 129)");
 
 //  ── 2차(라이브 실측 2026-09-20): 「자료 500」 — 8/31 일괄 정리된 수집 자료 1,989건이 사람이 지운 파일 11건을 덮었다 ──
 const store = read("src/v6/trash-store.ts");

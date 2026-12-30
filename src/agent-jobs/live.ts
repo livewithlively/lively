@@ -280,6 +280,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       saves: runSaves,
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
       kit: async (id, can) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id, can),
+      prepared: async (id, report) => (await import("../agent-runtime/job-bridge.js")).recordPreparedJob(id, report),
+      received: async id => (await import("../agent-runtime/job-bridge.js")).confirmPreparedJob(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     //  #6830 위탁의 판 — 시킨 사람의 컴퓨터에서 돈다.

@@ -1,7 +1,7 @@
 // agent-card.ts — 증류를 맡은 에이전트(#6744): 업무 목록 맨 위의 카드 한 장과 담당 바꾸기.
-//  담당이 없으면(에이전트 기능을 끈 워크스페이스, 아직 잇지 않은 곳) 아무것도 그리지 않는다. 그래도 업무는 그대로 돌고 여기서 고친다.
+//  비어 있거나 물러난 담당을 바꿀 때만 새 담당 생성도 고를 수 있다. 조회·취소만으로 생성하지 않는다.
 import { confirmDialog, el, toast } from '@lively/ui';
-import { api, hasScope, personFace } from '@lively/shell';
+import { api, featureOn, hasScope, personFace } from '@lively/shell';
 
 interface InCharge { key: string; name: string; stage: string; member: string | null }
 
@@ -23,7 +23,15 @@ export async function saveDuty(path: string, duty: { id: number; waiting?: boole
 }
 
 export function agentCard(agent: InCharge | null | undefined, rerender: () => void): HTMLElement | null {
-  if (!agent) return null;
+  if (!agent || agent.stage === 'retired') {
+    if (!featureOn('agent_record') || !hasScope('admin')) return null;
+    return el('section', { class: 'dsl-ag', 'aria-label': '담당 에이전트' },
+      el('div', { class: 'dsl-ag-main' },
+        el('p', { class: 'dsl-ag-t' }, agent?.name || '담당 에이전트', el('span', { class: 'cxc-tag', text: agent ? '물러남' : '미지정' }))),
+      el('div', { class: 'cxc-acts' },
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: agent ? '담당 변경' : '담당 지정',
+          onclick: () => { void changeAgent(agent, rerender); } })));
+  }
   const paused = agent.stage === 'paused';
   const page = '#/agents/' + encodeURIComponent(agent.key);
   return el('section', { class: 'dsl-ag' + (paused ? ' is-paused' : ''), 'aria-label': '담당 에이전트' }, face(agent),
@@ -37,20 +45,46 @@ export function agentCard(agent: InCharge | null | undefined, rerender: () => vo
       hasScope('admin') ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '담당 바꾸기', onclick: () => { void changeAgent(agent, rerender); } }) : null));
 }
 
-async function changeAgent(now: InCharge, rerender: () => void): Promise<void> {
+async function changeAgent(now: InCharge | null | undefined, rerender: () => void): Promise<void> {
   let agents: Array<{ key: string; name: string; stage: string; charter_md?: string | null }>;
   try { agents = ((await api('/api/ui/record/agents')).agents || []).filter((a) => a.stage !== 'retired'); }
-  catch (e) { toast('에이전트를 불러오지 못했습니다. ' + (e as Error).message, true); return; }
-  let picked = now.key;
+  catch { toast('담당 후보를 불러오지 못했습니다. 다시 시도하세요.', true); return; }
+  const current = now?.stage === 'retired' ? '' : now?.key ?? '';
+  let picked: string | null = current; // null은 관리자가 새 담당 만들기를 직접 고른 경우만 쓴다.
   const list = el('div', { class: 'dsl-ag-list', role: 'radiogroup', 'aria-label': '증류를 맡을 에이전트' }, ...agents.map((a) => el('label', { class: 'dsl-ag-opt' + (a.stage === 'paused' ? ' is-off' : '') },
-    el('input', { type: 'radio', name: 'dsl-agent', value: a.key, ...(a.key === now.key ? { checked: true } : {}), ...(a.stage === 'paused' && a.key !== now.key ? { disabled: true } : {}), onchange: () => { picked = a.key; } }),
+    el('input', { type: 'radio', name: 'dsl-agent', value: a.key, ...(a.key === current ? { checked: true } : {}), ...(a.stage === 'paused' && a.key !== current ? { disabled: true } : {}), onchange: () => { picked = a.key; } }),
     el('span', { 'aria-hidden': 'true' }, face(a)), el('span', { class: 'dsl-ag-opt-t' }, el('b', { text: a.name }),
-      el('small', { text: a.stage === 'paused' ? '멈춰 있습니다. 다시 일하게 한 뒤에 맡길 수 있습니다' : a.key === now.key ? '지금 담당' : String(a.charter_md || '').split('\n')[0] })))));
-  const ok = await confirmDialog({ title: '증류를 맡을 에이전트', message: '맡은 업무가 모두 고른 에이전트에게 넘어갑니다. 업무의 기준과 실행 계정, 자동 실행은 그대로라 증류 결과는 달라지지 않습니다.', extra: list, confirmText: '이 에이전트에게 맡기기' });
-  if (!ok || picked === now.key) return;
+      el('small', { text: a.stage === 'paused' ? '멈춰 있습니다. 다시 일하게 한 뒤에 맡길 수 있습니다' : a.key === current ? '지금 담당' : String(a.charter_md || '').split('\n')[0] })))));
+  if (!current) list.prepend(el('label', { class: 'dsl-ag-opt' },
+    el('input', { type: 'radio', name: 'dsl-agent', value: '', 'data-initial-setup': '1', onchange: () => { picked = null; } }),
+    el('span', { class: 'dsl-ag-opt-t' }, el('b', { text: '지식 정리 담당 만들기' }),
+      el('small', { text: '새 에이전트가 이 웍스의 증류 업무를 맡습니다.' }))));
+  const create = el('a', { class: 'cxc-name', href: '#/agents', text: '에이전트 앱에서 새 담당 만들기' }) as HTMLAnchorElement;
+  create.onclick = () => create.closest('.ov-confirm')?.querySelector<HTMLButtonElement>('.ov-confirm-acts .btn-ghost')?.click();
+  const extra = el('div', { class: 'dsl-ag-choice' }, list, create);
+  const ok = await confirmDialog({ title: '증류를 맡을 에이전트',
+    message: !current ? '고른 에이전트가 아래 증류 업무를 모두 맡습니다. 업무의 기준과 실행 계정, 자동 실행 설정은 유지됩니다.'
+      : agents.some(a => a.stage !== 'paused') ? '맡은 업무가 모두 고른 에이전트에게 넘어갑니다. 업무의 기준과 실행 계정, 자동 실행은 그대로라 증류 결과는 달라지지 않습니다.'
+      : '지금 증류를 맡을 수 있는 에이전트가 없습니다. 에이전트 앱에서 담당을 추가하세요.',
+    extra, confirmText: '이 에이전트에게 맡기기' });
+  if (!ok || picked === '' || picked === current) return;
+  const setup = picked === null;
+  if (setup && (current || !await confirmDialog({
+    title: '지식 정리 담당을 만들까요?',
+    message: '에이전트를 만들고 이 웍스의 증류 업무와 분류 업무를 맡깁니다. 기존 업무 설정은 유지됩니다.',
+    confirmText: '만들고 맡기기',
+  }))) return;
   try {
-    const r = await api('/api/ui/org/distillers/agent', { method: 'POST', body: JSON.stringify({ key: picked }) });
-    toast(`증류 담당을 [${r.agent?.name || picked}](으)로 바꿨습니다.`);
+    const r = await api('/api/ui/org/distillers/agent', { method: 'POST',
+      body: JSON.stringify(setup ? { initial_setup: true } : { key: picked }) });
+    toast(setup ? '새 담당에게 증류 업무를 맡겼습니다.' : `증류 담당을 [${r.agent?.name || picked}](으)로 바꿨습니다.`);
     rerender();
-  } catch (e) { toast('증류 담당을 바꾸지 못했습니다. ' + (e as Error).message, true); }
+  } catch (e) {
+    if (setup) {
+      const status = (e as { status?: number }).status;
+      toast(status === 403 ? '관리자 계정으로 로그인한 뒤 새 담당을 만들어 주세요.'
+        : status === 409 ? '담당이나 에이전트 설정이 바뀌었습니다. 새로고침한 뒤 확인하세요.'
+        : '새 담당을 지정했는지 확인하지 못했습니다. 새로고침한 뒤 담당을 확인하세요.', true);
+    } else toast('증류 담당을 바꾸지 못했습니다. ' + (e as Error).message, true);
+  }
 }

@@ -34,7 +34,8 @@ const WRITES = [
 ];
 const READS = ["knowledge_get", "knowledge_list", "knowledge_grep"];
 const POST_BUT_READ = ["recall_route", "knowledge_recall", "knowledge_recall_result", "project_find_by_origin_v6", "repo_discover", "repo_check", "org_guide_preview", "org_distill_duty_preview", "session_project_context_applied", "file_url", "link_preview", "transfer_export_preview", "me_git_credential_lease", "me_session_secret_lease"];
-const MCP_ONLY_READ = ["context_overview", "debt_list", "source_artifact"];
+// 읽기 도구와 현재 실행의 자원 관리는 앱 데이터를 쓰지 않는다. 새 POST 주소로 호출해도 같은 분류다.
+const PAIRED_READ = ["context_overview", "debt_list", "org_classifier_list", "session_resources", "source_artifact"];
 const KEEP = ["broker_run", "delegate_run", "delegate_cancel"];
 
 // ── §신호: readOnlyFromHeaders — opt-in fail-safe ───────────────────────────
@@ -151,10 +152,11 @@ t("registry: POST 마운트지만 읽기(mutates:false)인 툴들 capMutates=fal
   for (const name of POST_BUT_READ) assert.equal(capMutates(need(name)), false, `${name} should be read despite POST`);
 });
 
-t("registry: MCP전용 읽기는 REST 마운트 없고 capMutates=false, 안 막힘", () => {
-  for (const name of MCP_ONLY_READ) {
+t("도구와 공통 API가 같은 읽기 분류와 고정 주소를 쓴다", () => {
+  for (const name of PAIRED_READ) {
     const cap = need(name);
-    assert.equal(cap.expose.rest, false, `${name} should be MCP-only (no REST mount)`);
+    assert.ok(cap.expose.mcp && cap.expose.rest);
+    assert.deepEqual(cap.expose.rest.map(r => [r.method,r.paths]), [["POST",["/api/ui/operations/" + name]]]);
     assert.equal(capMutates(cap), false, `${name} should be read`);
     assert.equal(isReadOnlyBlocked(cap), false, `${name} must not be blocked`);
   }
@@ -165,8 +167,8 @@ t("isReadOnlyBlocked: 대표 쓰기들은 읽기전용에서 차단", () => {
   for (const name of WRITES) assert.equal(isReadOnlyBlocked(need(name)), true, `${name} should be blocked`);
 });
 
-t("isReadOnlyBlocked: 읽기(대표/POST-읽기/MCP전용읽기)는 절대 안 막힘", () => {
-  for (const name of [...READS, ...POST_BUT_READ, ...MCP_ONLY_READ]) {
+t("isReadOnlyBlocked: 읽기(대표/POST-읽기/짝이 있는 도구)는 절대 안 막힘", () => {
+  for (const name of [...READS, ...POST_BUT_READ, ...PAIRED_READ]) {
     assert.equal(isReadOnlyBlocked(need(name)), false, `${name} should not be blocked`);
   }
 });
@@ -228,18 +230,26 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   //    스토어도 페이지도 바꾸지 않는다(POST 인 것은 세션 문맥을 본문 없이 실어 보내는 툴 표면이라서다). 이동·조작·코드 실행
   //    (browser_navigate·act·fill·eval·tabs·handoff)은 쓰기로 남아 읽기전용 세션에서 소거된다 — 사람이 열어 둔 탭을 볼 수만 있다.
   //  · store_query — 앱 표의 줄을 **읽는다**(SELECT 하나 · #6818). POST 인 것은 거르는 조건(match)이 객체라서다. 종전에는 표시가 없어 쓰기로 쳤다.
+  // · 공통 주소를 쓰는 기존 도구는 원래의 읽기 여부를 보존한다. session_resources는 현재 실행의
+  //   자원만 다루는 기존 예외다. 옮기는 도구(session_move)는 여전히 차단한다.
+  // · 미리보기 3개는 저장하지 않고 상속·실제 적용값만 계산한다. 앱 호출은 읽기 선언의 계약만 허용한다.
   assert.deepEqual(notBlockedPost, [
+    ...PAIRED_READ, "agent_duty_preview", "agent_trigger_preview", "app_operation_read", "run_settings_preview",
     "broker_run", "browser_console", "browser_read", "browser_screenshot", "browser_status", "browser_text",
     "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "knowledge_recall_result", "link_preview", "me_git_credential_lease", "me_session_secret_lease", "org_distill_duty_preview", "org_guide_preview",
     "project_find_by_origin_v6", "recall_route", "repo_check", "repo_discover", "session_project_context_applied",
     "store_query", "transfer_export_preview",
-  ]);
+  ].sort());
 });
 
-t("불변식: MCP 전용 도구 중 대화를 다른 자리로 옮기는 도구만 읽기 전용에서 차단한다", () => {
-  const mcpOnly = [...registry.values()].filter((cap) => cap.expose.rest === false);
-  assert.ok(mcpOnly.length > 0, "there should be some MCP-only capabilities");
-  assert.deepEqual(mcpOnly.filter(isReadOnlyBlocked).map(cap => cap.name), ["session_move"]);
+t("모든 세션 도구에 API가 있으며 세션 이동과 앱 변경은 읽기 전용에서 계속 차단한다", () => {
+  assert.deepEqual([...registry.values()].filter(cap => cap.expose.rest === false).map(cap => cap.name), []);
+  const move = need("session_move");
+  assert.ok(move.expose.mcp && move.expose.rest);
+  assert.deepEqual(move.expose.rest.map(r => [r.method,r.paths]), [["POST",["/api/ui/operations/session_move"]]]);
+  for (const name of ["session_move","app_operation_write","agent_trigger_set","agent_duty_set","run_settings_set"]) {
+    assert.equal(isReadOnlyBlocked(need(name)),true,name);
+  }
 });
 
 // ── §MCP 표면 강제: registerMcpCapabilities ───────────────────────────────
