@@ -12,7 +12,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: mobile-production-7095
+  group: mobile-production-7095-${{ startsWith(inputs.operation, 'play-') && 'play' || 'apple' }}
   cancel-in-progress: false
 jobs:
   apple:
@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.operation == 'ios-upload'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52817652849
+          name: lively-mobile-ios-2.0.1-142
+          path: ${{ runner.temp }}/release142
       - run: node mobile/scripts/store-142.mjs
         env:
           OP: ${{ inputs.operation }}
@@ -50,41 +57,3 @@ jobs:
           OP: ${{ inputs.operation }}
           SIDE: android
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-  ipa:
-    if: inputs.operation == 'ios-upload' && github.ref == 'refs/heads/release/7095-store-142'
-    needs: apple
-    runs-on: xcode-27
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: bash mobile/scripts/pick-xcode.sh
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52817652849
-          name: lively-mobile-ios-2.0.1-142
-          path: ${{ runner.temp }}/release142
-      - name: Upload verified signed IPA
-        env:
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-        run: |
-          set -euo pipefail
-          umask 077
-          IPA="$RUNNER_TEMP/release142/ios-export/App.ipa"
-          test "$(shasum -a 256 "$IPA" | awk '{print $1}')" = 6752cda4c909a1a90c004d563013a08a1fa781b25029c65aba2eafc6ae9be302
-          KEYS="$(mktemp -d)"
-          export API_PRIVATE_KEYS_DIR="$KEYS"
-          printf '%s' "$APPLE_API_KEY" > "$KEYS/AuthKey_${APPLE_API_KEY_ID}.p8"
-          unset APPLE_API_KEY
-          trap 'rm -f "$KEYS/AuthKey_${APPLE_API_KEY_ID}.p8" "$KEYS/output"' EXIT
-          if xcrun altool --upload-app --type ios -f "$IPA" --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" >"$KEYS/output" 2>&1; then
-            echo 'STORE ios-upload accepted'
-          else
-            echo 'STORE ios-upload failed'
-            grep -Eio 'ITMS-[0-9]+|Error Code=-?[0-9]+|Validation failed|authentication failed|agreement|expired|duplicate|unauthorized|not found|not valid|forbidden|already been used|not permitted|unavailable|membership' "$KEYS/output" | sort -u | sed 's/^/STORE /' || true
-            exit 1
-          fi

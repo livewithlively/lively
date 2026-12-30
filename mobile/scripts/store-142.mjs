@@ -40,8 +40,37 @@ async function apple(){
   const ver = b=>builds.included?.find(p=>p.id===b.relationships.preReleaseVersion.data?.id)?.attributes.version;
   log("builds",builds.data.map(b=>[ver(b),b.attributes.version,b.attributes.processingState,b.attributes.expired,b.attributes.usesNonExemptEncryption,b.attributes.buildAudienceType]));
   const current = builds.data.find(b=>ver(b)===VERSION && b.attributes.version===CODE);
+  const rel = (type,id)=>({data:{type,id}});
+  const uploads = (await api("ios uploads",app+"/buildUploads?filter[cfBundleShortVersionString]=2.0.1&filter[cfBundleVersion]=142&filter[platform]=IOS")).data;
+  log("ios 142 uploads",uploads.map(u=>[u.attributes.state.state,u.attributes.state.errors?.map(e=>e.code)]));
   if (OP==="ios-upload") {
     check(!current && builds.data.every(b=>Number(b.attributes.version)<142),"duplicate or newer build");
+    check(uploads.length===0,"existing upload");
+    const ipa=readFileSync(process.env.RUNNER_TEMP+"/release142/ios-export/App.ipa");
+    const hash=createHash("sha256").update(ipa).digest("hex");
+    check(hash==="6752cda4c909a1a90c004d563013a08a1fa781b25029c65aba2eafc6ae9be302","IPA hash");
+    const u=(await api("reserve build","buildUploads","POST",{data:{type:"buildUploads",attributes:{platform:"IOS",cfBundleVersion:CODE,cfBundleShortVersionString:VERSION},relationships:{app:rel("apps",APP)}}})).data;
+    const file=(await api("reserve file","buildUploadFiles","POST",{data:{type:"buildUploadFiles",attributes:{fileName:"App.ipa",fileSize:ipa.length,uti:"com.apple.ipa",assetType:"ASSET"},relationships:{buildUpload:rel("buildUploads",u.id)}}})).data;
+    let size=0;
+    for(const part of file.attributes.uploadOperations){
+      const dest=new URL(part.url);
+      check(dest.protocol==="https:" && /\.(apple\.com|icloud\.com|amazonaws\.com)$/.test(dest.hostname) && part.method==="PUT","Apple upload destination");
+      const headers=Object.fromEntries(part.requestHeaders.map(h=>[h.name,h.value]));
+      const reply=await fetch(dest,{method:part.method,headers,body:ipa.subarray(part.offset,part.offset+part.length),redirect:"error",signal:AbortSignal.timeout(60000)});
+      log("Apple part",reply.status,part.length);
+      check(reply.ok,"upload part");
+      size+=part.length;
+    }
+    check(size===ipa.length,"all bytes uploaded");
+    const accepted=await api("confirm build file","buildUploadFiles/"+file.id,"PATCH",{data:{type:"buildUploadFiles",id:file.id,attributes:{uploaded:true,sourceFileChecksums:{file:{algorithm:"SHA_256",hash}}}}});
+    log("Apple accepted IPA",accepted.data.attributes.assetDeliveryState?.state);
+    for(let i=0;i<10;i++){
+      await new Promise(r=>setTimeout(r,8000));
+      const attr=(await api("delivery","buildUploads/"+u.id)).data.attributes;
+      log("Apple processing",attr.state.state,attr.state.errors?.map(e=>e.code));
+      check(attr.state.state!=="FAILED","processing failure");
+      if(attr.state.state==="COMPLETE") break;
+    }
     return;
   }
   const subs = (await api("submissions",app+"/reviewSubmissions?limit=20")).data;
