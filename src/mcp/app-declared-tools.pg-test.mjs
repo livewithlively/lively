@@ -390,7 +390,7 @@ try {
   // ── E12d 반대 방향 — 조직 도구(http_proxy)를 앱 도구 이름으로 ──
   const eTool = await errOf(toolsCapabilities.find((c) => c.name === "org_tool_upsert").handler({ name: "lookup", kind: "http_proxy", url: "https://example.invalid/api" }, P("boss", true), ctx));
   const eToolOk = await errOf(toolsCapabilities.find((c) => c.name === "org_tool_upsert").handler({ name: "free_proxy_name", kind: "http_proxy", url: "https://example.invalid/api" }, P("boss", true), ctx));
-  chk("E12d 앱이 선언한 이름으로 조직 도구를 만들면 409(앱 도구가 말없이 가려지지 않게) · 겹치지 않는 이름은 된다", eTool?.status === 409 && /^lookup은\(는\)/.test(eTool.message) && eToolOk === null, J({ eTool: eTool && [eTool.status, eTool.message], eToolOk: eToolOk?.message }));
+  chk("E12d 앱이 선언한 이름으로 조직 도구를 만들면 409(앱 도구가 말없이 가려지지 않게) · 겹치지 않는 이름은 된다", eTool?.status === 409 && /이미 쓰는 도구 이름입니다: lookup\./.test(eTool.message) && eToolOk === null, J({ eTool: eTool && [eTool.status, eTool.message], eToolOk: eToolOk?.message }));
 
   // ── E12e 도구 묶음(프리셋) 이름 — 아직 심지 않았어도 앱이 못 쓴다 ──
   const presetTools = (await itemsPool.query(`SELECT name FROM org_tool WHERE name IN ('github_get_issue','slack_send_message')`)).rows;

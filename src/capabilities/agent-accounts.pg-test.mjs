@@ -96,7 +96,7 @@ try {
   chk("C8 물러난 에이전트에는 넣지 못한다", r8.every((x) => x.err === 409 && x.code === "retired") && still8.length === 0, r8);
   //  로그인 창을 열어 둔 사이에 물러났다 — 표식은 아직 살아 있어 물러난 뒤에 토큰이 들어온다.
   const late = await broker.completeGoogleInstall(stateTok, { access_token: "ya29.late", refresh_token: "1//late", expires_in: 3600, scope: "openid", token_type: "Bearer", id_token: idToken }, "cp-relay").catch((e) => String(e?.message ?? e)), lateLeft = await sql(`SELECT kind FROM member_secret WHERE owner = $1`, [memberOwner(agentA)]);
-  chk("★ C7 로그인 창을 열어 둔 사이에 물러났으면 늦게 들어온 계정이 남지 않고, 그렇게 말한다", /에이전트는 물러난 상태/.test(String(late)) && lateLeft.length === 0, [late, lateLeft]);
+  chk("★ C7 로그인 창을 열어 둔 사이에 물러났으면 늦게 들어온 계정이 남지 않고, 그렇게 말한다", /로그인하는 사이에 물러난 에이전트/.test(String(late)) && lateLeft.length === 0, [late, lateLeft]);
   //  배포 중의 옛 판이 받아 남긴 토큰이 있으면 다시 일하게 할 때 지운다.
   await setMemberSecret(memberOwner(agentA), "google_oauth", "", { secret: "옛 판이 남긴 토큰" }, SP); await define({ key: "ac-a", stage: "working" }); await new Promise((r) => setTimeout(r, 300));
   chk("★ C7 물러난 동안 남은 토큰은 다시 일하게 할 때 지운다", (await own("ac-a", "google_oauth")) === null, "남았다");
