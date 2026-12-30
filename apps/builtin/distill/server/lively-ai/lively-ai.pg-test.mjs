@@ -319,7 +319,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
       ["슬랙이 아닌 파일", {}, (h, f) => sql(W1, `UPDATE source SET external_system = 'gdrive' WHERE id = $1`, [f]), false],
       ["이 업무가 뺀 채널의 글", {}, async () => { await lane("남은 것", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET include_channels = NULL, exclude_channels = '{고객}'`); }, false],
       ["맡은 업무가 없는 파일인데 다른 업무가 뺀 채널의 글", {}, async () => { await lane("딴 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}'`); }, false],
-      ["꺼진 업무가 뺀 채널의 글", {}, async () => { await lane("꺼진 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}', enabled = false`); }, true],
+      ["로그인이 풀려 저절로 멈춘 업무가 뺀 채널의 글", {}, async () => { await lane("멈춘 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}', enabled = false, last_summary = '{"auto_disabled":true}'`); }, false],
+      ["사람이 끈 업무가 뺀 채널의 글", {}, async () => { await lane("꺼진 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}', enabled = false`); }, true],
     ]) {
       await wipe(); await by("lively"); const h = await post({ body: "올린 글의 말", age: 3000, files: ["F1"], ...o }); await drain(); await doc("곁-글", { from: h });
       const f = await file("F1", { age: 3001 }); await after?.(h, f); await go(); const b = cloud.seen.find((x) => mine(x).includes(f)); assert.ok(b, why);
@@ -327,6 +328,25 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     }
     await wipe(); await by("lively"); await post({ thread: "잠김", body: "잠긴 글", age: 50, files: ["F1"], who: ["boss"] }); const first = await post({ thread: "처음", age: 49, files: ["F1"] }); await post({ thread: "다시", age: 48, files: ["F1"] });
     await drain(); const f = await file("F1"); await go(); assert.deepEqual(before(cloud.seen.find((x) => mine(x).includes(f))), [first], "볼 수 있는 글 가운데 먼저 올린 것");
+  });
+  await step("B2-4 자리가 모자라면 올린 글부터 싣는다 — 파일을 올린 까닭은 그 글에만 있다", async () => {
+    await wipe(); await by("lively"); const root = await post({ body: "첫".repeat(3_000), age: 100 }); for (let i = 0; i < 5; i++) await post({ body: "앞".repeat(3_000), age: 90 - i }); const host = await post({ body: "올린 글", age: 50, files: ["F1"] }); await drain();
+    const f = await file("F1", { body: "가".repeat(199_000) }), big = await source("기타", { body: "나".repeat(96_000), age: 3 }); await go();   // 남은 자리 5천 자
+    assert.deepEqual([cloud.seen.length, mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [1, [f, big].sort(), [root, host]]);
+  });
+  await step("★ B2-5 파일 하나를 이으려고 슬랙 글을 모두 훑지 않는다", async () => {
+    await wipe(); const { postsSql } = await import(`${D}/builtin-apps/distill/server/lively-ai/pack.js`), start = 1_700_000_000, all = 20_000;
+    //  다른 워크스페이스의 글이 더 많아야 옛 조회가 자기 글을 모두 읽는다. 한 곳뿐이면 옛 조회도 범위를 써서 이 시험이 못 가른다.
+    for (const [ws, count] of [[W1, all], [W2, 60_000]]) await sql(ws, `INSERT INTO source(kind, title, body_md, raw, fields, provenance, external_system, external_instance, external_id, occurred_at)
+      SELECT 'slack', '글', '본문', jsonb_build_object('files', jsonb_build_array(jsonb_build_object('id', 'F' || g))), '{"container_name":"고객"}', 'observed', 'slack', 'default', 'C' || (g % 20) || ':' || ($1::bigint + g * 60) || '.000000', to_timestamp($1::bigint + g * 60) FROM generate_series(1, $2::int) g`, [start, count]);
+    await own.query("ANALYZE source"); const ids = (await sql(W1, `SELECT id FROM source ORDER BY id LIMIT 3`)).map((r) => r.id);
+    const scans = (n, out = []) => { for (const v of Array.isArray(n) ? n : [n]) { if (v["Relation Name"] === "source" && v.Alias === "p") out.push(v); if (v.Plan) scans(v.Plan, out); if (v.Plans) scans(v.Plans, out); } return out; };
+    for (const n of [1, 2, 3]) {   // 채널이 스물이고 1분에 한 건이라, 한 채널의 하루치는 73건이다
+      const g = ids.slice(0, n).map((_, i) => 1_000 + i * 97), at = g.map((x) => start + x * 60), args = [ids.slice(0, n), g.map((x) => `F${x}`), g.map((x, i) => `C${x % 20}:${at[i] - 60}`), g.map((x, i) => `C${x % 20}:${at[i] + 86_401}`)];
+      assert.equal((await sql(W1, postsSql(), args)).length, n); const p = scans((await sql(W1, `EXPLAIN (ANALYZE, FORMAT JSON) ${postsSql()}`, args))[0]["QUERY PLAN"]);
+      const read = p.reduce((sum, x) => sum + (x["Actual Rows"] + (x["Rows Removed by Filter"] ?? 0) + (x["Rows Removed by Index Recheck"] ?? 0)) * x["Actual Loops"], 0);
+      assert.ok(p.length && read <= n * 100, `파일 ${n}개에 ${read}건을 읽었다(전체 ${all}건): ${JSON.stringify(p).slice(0, 600)}`);
+    }
   });
   await step("★ B3 보여 주지 않은 글, 사람이 쓴 글, 늘 들어가는 글은 고치지 못한다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await doc("늘", { always: true }); await doc("거울", { mirror: true }); await doc("못-본", {}); await doc("남의", { who: ["boss"] });
