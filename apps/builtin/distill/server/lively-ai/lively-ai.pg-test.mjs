@@ -715,5 +715,18 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     play({ next: "error", code: "x", fault: "source", message: "거절" }); const bad = await wait((await tool("org_distill_trial_start", { by: "lively", source_ids: [s[0]] })).id); assert.deepEqual([bad.status, bad.error, cloud.seen[0].duty.key], ["failed", "거절", null]);
     cloud.plan = null; await refused(tool("org_distill_trial_start", { by: "lively", key: "a" }), 409); cloud.plan = OPEN; const locked = await source("a", { who: ["boss"] }); await refused(tool("org_distill_trial_start", { by: "lively", source_ids: [s[0], locked] }), 400); assert.equal(await all().then((x) => x === before), true);
   });
+  await step("F2 이미 나온 지식을 보여 달라고 한 시험은 실제로 도는 것처럼 그 지식을 보고 거기에 덧붙인다", async () => {
+    await wipe(); await lane("a"); const s = await source("a"); await doc("지난번-글", { from: s, body: "화요일 배포 원래 글" }); await sql(W1, `UPDATE source SET updated_at = now() + interval '1 second' WHERE id = $1`, [s]);
+    const all = async () => JSON.stringify([await sql(W1, `SELECT name, version, body_md FROM knowledge ORDER BY name`), await sql(W1, `SELECT * FROM knowledge_source ORDER BY 1, 2`), await tasks()]), before = await all();
+    const run = async (o) => {
+      play(ask("s", { id: "q", kind: "search", queries: ["화요일 배포"], limit: 5 }, { id: "r", kind: "read", names: ["지난번-글"] }), done({ items: [{ op: "append", name: "지난번-글", title: null, body: "보탬", sources: [s], why: null }] }));
+      const { id } = await tool("org_distill_trial_start", { by: "lively", ...o }); let t; await until("시험이 끝난다", async () => { t = await tool("org_distill_trial_get", { id }); return ["done", "failed"].includes(t.status); }); assert.equal(t.error, null);
+      const [one, two] = cloud.seen; return { from: t.input.from, asked: t.input.exclude_derived, hidden: t.result.hidden, known: one.known.map((k) => k.name), found: two.answers[0].hits.some((h) => h.name === "지난번-글"), read: two.answers[1].docs[0].can ?? "missing", fits: t.result.items[0].problems.length === 0 };
+    };
+    const hid = { asked: true, hidden: ["지난번-글"], known: [], found: false, read: "missing", fits: false }, shown = { asked: false, hidden: [], known: ["지난번-글"], found: true, read: "edit", fits: true };
+    for (const [o, want] of [[{ source_ids: [s] }, hid], [{ source_ids: [s], exclude_derived: true }, hid], [{ source_ids: [s], exclude_derived: false }, shown], [{ key: "a", source_ids: [s], exclude_derived: false }, shown], [{ key: "a" }, shown], [{ key: "a", exclude_derived: true }, hid]])
+      assert.deepEqual(await run(o), { from: o.source_ids ? "source_ids" : "inbox", ...want }, JSON.stringify(o));
+    assert.equal(await all(), before, "보여 줘도 저장하지 않는다");
+  });
   server.closeAllConnections(); server.close();
 });
