@@ -52,7 +52,7 @@ export function overlayBox(title, ...content) {
 //  extra: 안내문 아래에 붙는 임의 노드(세션 종료창의 「📜 세션 기록 열어보기」 링크처럼, **말로 하는 약속을
 //   그 자리에서 확인시켜 주는** 것). 확인창을 닫지 않는 컨트롤만 넣을 것 — 닫아야 하면 호출부가 직접 만든다.
 export function confirmDialog(opts: {
-  title: string; message?: string; lines?: string[]; note?: string; extra?: any;
+  title: string; message?: string | HTMLElement; lines?: string[]; note?: string; extra?: any;
   confirmText?: string; cancelText?: string; danger?: boolean;
   /** Prefer continuing the task when the alternative ends an unfinished flow. */
   primary?: 'confirm' | 'cancel';
@@ -68,7 +68,7 @@ export function confirmDialog(opts: {
       resolve(v);   // 답은 닫는 그 순간에 돌려준다 — 나가는 190ms 를 기다리지 않는다
     };
     const body = el('div', { class: 'ov-confirm-body' });
-    if (opts.message) body.append(el('p', { class: 'ov-confirm-msg', text: opts.message }));
+    if (opts.message) body.append(el('p', { class: 'ov-confirm-msg' }, opts.message));
     for (const l of opts.lines || []) body.append(el('p', { class: 'ov-confirm-line', text: l }));
     if (opts.note) body.append(el('p', { class: 'ov-confirm-note' }, ...uiText(opts.note)));
     if (opts.extra) body.append(el('div', { class: 'ov-confirm-extra' }, opts.extra));
