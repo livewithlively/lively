@@ -113,3 +113,11 @@ t("[F2] 훅이 바뀌면 지문도 바뀐다 — 그때는 다시 물어야 한�
 });
 
 console.log(`codex-hook-trust: ${pass} passed`);
+
+t("Windows 설정의 절대 경로만 TOML로 이스케이프해 한 번만 기록한다", () => {
+  const f = String.raw`C:\Users\me\.codex\config.toml`;
+  const hook = H({ sourcePath: f, key: f + ":stop:0:0", command: String.raw`node "C:\Users\me\.lively\hooks\test.mjs" --harness codex` });
+  const first = txt(planCodexHookTrustPatch(null, [hook], f));
+  assert.ok(first.includes(JSON.stringify(hook.key)));
+  assert.equal(planCodexHookTrustPatch(first, [hook], f).write, false);
+});

@@ -64,9 +64,12 @@ export function planCodexHookTrustPatch(current: string | null, hooks: CodexHook
   let changed = false;
   for (const h of Array.isArray(hooks) ? hooks : []) {
     if (!isOurHook(h, configFile)) continue;
-    const key = String(h.key || "");
+    const raw = String(h.key || "");
+    // Windows에서는 설정 파일 자체의 경로에 역슬래시가 있다. 경로 뒤의 임의 이스케이프는 받지 않는다.
+    const win = /^[a-z]:\\/i.test(configFile) && raw.startsWith(configFile + ":");
+    const key = win ? raw.replace(/\\/g, "\\\\") : raw;
     const hash = String(h.currentHash || "");
-    if (!key || KEY_BAD_RE.test(key) || !HASH_RE.test(hash)) continue;   // 모르는 모양은 옮겨 적지 않는다
+    if (!key || KEY_BAD_RE.test(win ? raw.slice(configFile.length) : raw) || /["\x00-\x1f\x7f]/.test(configFile) || !HASH_RE.test(hash)) continue;   // 모르는 모양은 옮겨 적지 않는다
     const had = existingHash(text, key);
     if (had === hash) continue;                                          // 멱등 — 같은 값이면 그대로
     if (had !== null) {

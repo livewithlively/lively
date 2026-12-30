@@ -34,7 +34,7 @@ import { chatIoCaps } from "./harness-io/adapter.js";           // #1746 — 하
 import { getNode, type OrgNode } from "../node/store.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { ensureGuestAwake, guestOf } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
-import { nodeRpc, nodeSupports, nodeOnline, isSelfNode, nodeAgentStale } from "../node/registry.js";
+import { nodeRpc, nodeModelMenus, nodeSupports, nodeOnline, isSelfNode, nodeAgentStale } from "../node/registry.js";
 import type { NodeOp } from "../node/protocol.js";
 import { nodeOfflineNote } from "../node/offline-note.js";      // #1849 — 오프라인 원인 추정 한 문장
 import { translateNodeRpcError } from "../node/rpc-error.js";
@@ -212,7 +212,7 @@ export async function relayNodeOp<T>(nodeId: string, op: NodeOp, args: Record<st
 //   정확히 '남의 컴퓨터에서 코드가 도는 것'이고, 그럴 사람은 대개 관리자다. 관리자는 공유를 켜고 쓰면 된다 —
 //   그 편이 배지·감사로 드러난다. (#3626 — 프로젝트 입구도 이제 이 한 게이트를 지난다.)
 //   노드 **관리**(토글·회전·삭제)의 admin 권한은 그대로다 — 관리 ≠ 사용.
-export async function requireCreatableNode(requesterId: string, nodeId: string): Promise<void> {
+export async function requireCreatableNode(requesterId: string, nodeId: string, harness?: string): Promise<void> {
   const n = await getNode(nodeId);
   if (!n || !n.enabled) throw new HttpError(404, `노드 없음: ${nodeId}`);
   // #2108 — 이 노드가 게이트웨이 자신이면 거절한다(피커에선 이미 빠졌고, 여기는 옛 화면·북마크·API 용).
@@ -227,7 +227,7 @@ export async function requireCreatableNode(requesterId: string, nodeId: string):
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.
   //  #6707 — 격리 실행 환경은 쓰지 않으면 꺼 둔다. 그 기기의 앱에 깨워 달라고 하고 붙을 때까지 기다린다.
-  if (await ensureGuestAwake(n)) { await lendLogins(n); return; }
+  if (await ensureGuestAwake(n)) { await lendLogins(n, harness); return; }
   if (!nodeOnline(nodeId)) {
     const extra = await nodeOfflineNote(nodeId).catch(() => null);
     throw new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)" + (extra ? `\n\n${extra}` : ""));
@@ -238,9 +238,12 @@ export async function requireCreatableNode(requesterId: string, nodeId: string):
  * 격리 실행에 세션을 띄우기 직전에 부른다. 거기서 도는 세션도 중앙에 해 둔 AI 로그인을 쓴다(#6745) — 토큰이 끝나 가면 새로 받아 두고, 방금 다시
  *  로그인했으면 그것이 간 다음에 돌아온다(#6999: 끊긴 로그인으로 켜진 코덱스는 곧바로 꺼진다). 격리 실행이 아니면 아무것도 하지 않는다. 못 줘도 던지지 않는다.
  */
-export async function lendLogins(n: OrgNode | null | undefined): Promise<void> {
+export async function lendLogins(n: OrgNode | null | undefined, harness?: string): Promise<void> {
   if (!n || !guestOf(n.guest)) return;
-  await (await import("../ai-accounts/guest-login.js")).guestLogins().then((g) => g.beforeSession(n.id, n.owner_member));
+  const check = harness === "codex" && !nodeModelMenus(n.id)?.codex
+    ? async () => (await import("../ai-accounts/login-state.js")).loginState.central({ userId: n.owner_member } as LivelyUser, null)
+    : undefined;
+  await (await import("../ai-accounts/guest-login.js")).guestLogins().then((g) => g.beforeSession(n.id, n.owner_member, check));
 }
 
 /** 원격 ExecutionHost에는 조직 DB가 없다. 게이트웨이가 앱 권한·토큰·자산을 확정해 내부 봉투로 넘긴다. */
@@ -338,7 +341,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
-    await requireCreatableNode(me, nodeId);
+    await requireCreatableNode(me, nodeId, input.loginFor ? undefined : input.harness);
     const hostProfile = opts.hostProfile ?? await getNode(nodeId).then((n) => !!n && nodeHostProfile(n, me)).catch(() => false);
     const remoteInput = await prepareRemoteAppSession(input, me);
     const op: NodeOp = opts.nodeOp ?? (input.appId ? "createAppSession" : "create");
