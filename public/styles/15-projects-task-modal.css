@@ -163,7 +163,11 @@
 
 /* ── 태스크 상세 모달(클릭업형 팝업) #/projects2 ── */
 body.pjv-tm-open { overflow: hidden; }
-.pjv-tm-back { position: fixed; inset: 0; background: rgba(var(--shadow-ink), .5); display: flex; align-items: center; justify-content: center; padding: 4vh 20px; z-index: 210; }
+/* 태스크 모달은 자기를 여는 상세 모달(프로젝트 .pjv-pm-back · 허브 도구 .pjh-mback · 세션 기록 .shx-mback, 모두 210)보다
+   한 층 위다. 같은 210 이면 «나중에 body 에 붙은 쪽»이 이겨, 하위 태스크 드릴인 뒤 뒤 화면이 다시 그려지며 허브 도구 창을
+   되살리는 순간(detail-hub.ts reopen) 새 태스크 모달이 그 밑에 깔렸다. 태스크 모달 위에 떠야 하는 것(파일 뷰어 .ov-back 1450 —
+   24-wiki-redesign.css 가 이긴다 · 팝오버 1300+ · 토스트 2000)은 모두 이 값보다 높다. */
+.pjv-tm-back { position: fixed; inset: 0; background: rgba(var(--shadow-ink), .5); display: flex; align-items: center; justify-content: center; padding: 4vh 20px; z-index: 220; }
 .pjv-tm { display: flex; width: min(1180px, 96vw); height: min(90vh, 920px); background: var(--bg); border: 1px solid var(--line-net); border-radius: 14px; box-shadow: 0 24px 70px rgba(20,35,59,.30); overflow: hidden; }
 .pjv-tm-loading { padding: 40px; color: var(--muted-2); font-size: 14px; display: flex; flex-direction: column; gap: 14px; align-items: flex-start; }
 
