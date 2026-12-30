@@ -230,6 +230,14 @@ export async function markUp(c: store.Tx, l: Link): Promise<boolean> {
   return true;
 }
 
+async function checkDelegatedAccess(jobId: number, t: DelegateTask): Promise<void> {
+  const changed = t.agent_binding ? await (await import("../v6/record/task-agent.js")).taskAgentBlock(t) : null;
+  const reason = changed ?? await refusal({ requester: t.requester });
+  if (!reason) return;
+  await stopAgentJob(jobId, stoppedReason(reason), await liveAgentJobDeps());
+  throw ended410();
+}
+
 /** 판의 첫 말 — 제 자리(작업 폴더)를 알리고 할 일을 받아 간다. 503 이면 판이 조금 뒤 다시 묻는다(부트 비밀을 아직 쓰지 않았다). */
 export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promise<WorkJob> {
   const l = await linkOf(auth.id), t = l?.open ? await getTask(l.task) : undefined, runner = await runnerCode();
@@ -237,17 +245,14 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
   if (!runner) throw new HttpError(503, "판의 본체가 아직 없습니다");
   const at = said as { task_dir?: unknown; workspace?: unknown } | null, dir = String(at?.task_dir ?? "").slice(0, 2000);
   if (!/^([A-Za-z]:[\\/]|\/)[^\u0000-\u001f]+$/.test(dir)) throw new HttpError(400, "작업 폴더의 꼴이 아닙니다");
-  if (t.agent_binding) {
-    const changed = await (await import("../v6/record/task-agent.js")).taskAgentBlock(t);
-    if (changed) { await stopAgentJob(auth.id, stoppedReason(changed), await liveAgentJobDeps()); throw ended410(); }
-  }
-  const bad = await refusal({ requester: t.requester });
-  if (bad) { await stopAgentJob(auth.id, stoppedReason(bad), await liveAgentJobDeps()); throw ended410(); }
+  await checkDelegatedAccess(auth.id, t);
   const login = await loginOf(t, BOOT_WAIT_MS);
   if (login === "later") throw new HttpError(503, "AI 계정의 토큰을 새로 받는 중입니다");
   if (login === "login") { await notUp(auth.id, "no_credential", "자리를 준비하는 사이 이 위탁에 쓸 AI 계정이 없어졌습니다"); throw ended410(); }
   const { CLAUDE_CODE_OAUTH_TOKEN: claude, CODEX_AUTH_JSON: codex, ...env } = login?.env ?? {};
   const [{ prompt, as, opening }, extra, policy] = await Promise.all([promptOf(t), taskHarnessArgs(t), effectiveDelegatePolicy(loadDelegatePolicy)]);
+  // 로그인 갱신과 지시 준비 중 담당이나 요청자의 권한이 바뀌면 지시도 자격도 전달하지 않는다.
+  await checkDelegatedAccess(auth.id, t);
   const flags = [...harnessFlagArgs(t.harness, t.flags ?? {}), ...extra, ...(codex ? ["-c", 'cli_auth_credentials_store="file"', ...CODEX_APPS_OFF_ARGV] : [])];
   const callback = newJobSecret(), sessionId = auth.session_id!;
   await withTx(async (c) => {
