@@ -40,6 +40,7 @@ import {
   seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamEndPlan, teamLandingPlan,
   teamLandingSkips, teamSlackFirst, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
+import { personalPanel, type PersonalView, type Provider } from './personal.js';
 import { loadConnectStatus } from './routes.js';
 import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './run-store.js';
 import { openConnectSession } from './run.js';
@@ -2434,10 +2435,34 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     } catch (_) { /* 비치명 — 서버 정비가 조용한 도우미를 닫는다 */ }
   }
   /** 다 끝난 창을 닫는다 — 처음 설정 중이면 축하 창 → 처음 설정을 끝내고 홈 + 소개 영상(원준 2026-12-11 «가져오기로 돌려보내지 말고 홈으로»). */
+  let personalMode = false;
+  const personalRequest = async (action: string, provider: Provider = 'claude') =>
+    await api('/api/ui/me/personal-liv', { method: 'POST', body: JSON.stringify({ action, provider, consent: action === 'prepare' || action === 'invite' }) }) as PersonalView;
+  const showPersonal = personalPanel(root, personalRequest, async provider => {
+    await reloadTiles();
+    const slack = groups?.apps.find(t => t.key === 'app:slack');
+    if (gone || !groups || !slack || !drive) throw Error();
+    const need = loginNeed(provider === 'chatgpt' ? 'codex' : 'claude', groups.ai);
+    personalMode = true;
+    enqueue([...(need ? [loginItem(need)] : []), appViaItem(slack, provider)]);
+  }, () => { personalMode = false; if (firstRun) void finish(false); });
+  async function checkPersonal(auto: boolean): Promise<void> {
+    const v = await personalRequest('status').catch(() => null);
+    if (!v?.on || gone || !drive) return;
+    if (!wrap.querySelector('[data-personal]')) {
+      const button = document.createElement('button');
+      button.dataset.personal = 'liv'; button.className = 'btn btn-ghost'; button.type = 'button';
+      button.textContent = '개인용 리브 연결 관리';
+      button.onclick = () => void checkPersonal(true);
+      wrap.prepend(button);
+    }
+    if (auto && !planLive()) { personalMode = true; showPersonal(v); }
+  }
   function closeFinished(): void {
     if (firstRun && !busy && teamRun()) { void teamHome(); return; }
     if (teamRun()) teamEndDrop();
     sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; paint();
+    if (personalMode && !busy) { resetPlan(); void checkPersonal(true); return; }
     if (firstRun && !busy) void finish(false);
     else openNextLogin();
   }
@@ -4257,6 +4282,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     const slack = groups.apps.find((t) => t.key === 'app:slack') ?? null;
     const ai = groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t));
+    if ((view as { on?: boolean } | null)?.on !== true) {
+      await checkPersonal(true);
+      if (personalMode || gone) return;
+    }
     const plan = teamLandingPlan(view, ai, slack, { directOk: !!drive.page });
     if (plan.length) { enqueue(plan); return; }
     //  (#6783) 리브는 들어왔는데 끝 흐름을 마치지 않은 채 차례가 없어졌다(다른 컴퓨터 · 하루 넘게 지남) — 남은 장부터 이어 보인다.
@@ -4313,6 +4342,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (picked.size) void selGoNow({ ask: false });
     }
     //  (#6584) 팀 랜딩 온보딩 대상이면 처음 설정의 차례를 스스로 세운다 — 대상이 아니면 아무 일도 없다(teamLandingStart 머리말).
+    if (drive && !(onb && firstRun)) void checkPersonal(false);
     if (onb && firstRun && drive && !picked.size) void teamLandingStart().finally(() => { if (!planLive() || !teamRun()) teamBootOff(); });
     else teamBootOff();
   }
