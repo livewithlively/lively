@@ -75,6 +75,10 @@ async function PAGE_MAIN() {
     R.r1Esc = await openClose(esc, true);
     R.r1X = await openClose(xBtn, true);
     R.r1Back = await openClose(backdrop, true);
+    // 홈 주소에 해시가 없어도 같은 대시보드다. 돌아온 주소는 빈 문자열 그대로여야 한다.
+    history.replaceState(null, "", location.pathname + location.search);
+    R.r1Home = await openClose(esc, true);
+    history.replaceState(null, "", "#/dashboard");
     R.r2 = await openClose(esc, false);
 
     //  R3 라우트 이동 — 창이 떠 있는 동안 다른 화면으로 간다.
@@ -127,6 +131,7 @@ const KEPT = { opened: true, same: true, hash: "#/dashboard", calls: 1 };
 is(R.r1Esc, KEPT, "★ R1 Esc 로 닫으면 주소는 돌아오고, 대시보드는 그대로이고, pageReload 는 한 번");
 is(R.r1X, KEPT, "★ R1 ✕ 로 닫아도 같다");
 is(R.r1Back, KEPT, "★ R1 배경을 눌러 닫아도 같다");
+is(R.r1Home, { ...KEPT, hash: "" }, "R1 해시 없이 연 홈도 대시보드를 유지하고 한 번만 갱신한다");
 is(R.r2, { opened: true, same: false, hash: "#/dashboard", calls: 0 }, "★ R2 pageReload 없이 연 창을 닫으면 라우터가 대시보드를 다시 그린다");
 is(R.r3Route, { hash: "#/nowhere", calls: 0 }, "R3 다른 화면으로 이동해 닫히면 히스토리를 되돌리지 않고 pageReload 도 안 부른다");
 check(R.swapChip, "배선 — 창 안에 후속 프로젝트 칩이 그려졌다", R.swapChip);
