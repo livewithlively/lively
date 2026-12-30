@@ -84,6 +84,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS cron_expr TEXT;
     -- run_once = 1회 실행 후 자동 비활성(반복 안 함). 부트스트랩 등 일회성 잡용. 비파괴 추가.
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS run_once BOOLEAN NOT NULL DEFAULT false;
+    -- 여러 시계가 같은 실행을 시작하지 않게 한다. 실행 결과와 별도로 점유하므로 중단 후 재시도할 수 있다.
+    ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS claim_id UUID;
+    ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS claim_until TIMESTAMPTZ;
     -- ── 연속 실패 서킷 브레이커(#1675 ④) ──
     --  어니스트 2026-08-12: 증류 크론이 **200건 넘게 연속 실패**하는 동안 아무 제동이 없었다. 잡 하나가
     --  10분마다 계속 실패하는 상태는 그 자체로 고장이지, 다음 주기에 나아질 일이 아니다.
@@ -255,6 +258,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  행은 이어서 열기·토큰 되채우기·주인 확인에서 «그 컴퓨터에서 직접 띄운 세션» 으로 잘못 다뤄진다. 멱등(이미 거둔 행엔 안 맞는다).
   //  이름 출처는 되살리지 못한다(누가 지었는지 모른다 — 비어 있는 채로 둔다).
   await pool.query(`UPDATE org_session_state SET discovered=false WHERE discovered AND root_key IS NOT NULL;`);
+  // #6921 — 이 세션의 AI 가 브라우저를 쓰는 컴퓨터 { by, id, name }(browser/pin-store.ts). 메모리에만 두면 서버가 다시 뜰 때 잊어
+  //  하던 일의 다음 누르기가 다른 컴퓨터의 다른 계정에 적용됐다. NULL = 아직 브라우저를 안 썼다.
+  await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS browser_computer JSONB;`);
   // #2231 — **이 세션은 어느 새 세션으로 이어졌나**(복원 성공 시 새 id). NULL = 아직 이어지지 않은 살아있는 desired-state.
   //  왜: 종전엔 복원이 성공하면 옛 행을 **지웠다**. 그러면 그 옛 id 는 서버에서 통째로 모르는 값이 되어, 이미 열려 있던
   //   화면·탭·북마크·다른 칸이 그 id 를 계속 가리킨 채 "중단된 세션이에요 — 이어받을 수 있어요"를 띄우고, 누르면
@@ -552,6 +558,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 위탁을 맡은 에이전트. 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 보고, 그 에이전트의 실행 기록에 실린다. 매니지드의 정리 업무는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 본다.
   //   NULL = 맡은 에이전트를 모른다(에이전트 기록을 끈 워크스페이스 · 노드 작업 · 앱의 실행 · 이 칸이 생기기 전에 접수된 행).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
+  // 기본 담당 표기만 있는 옛 위탁은 그대로 둔다. 맡길 때 명시한 관계만 실행할 때 다시 확인한다.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_binding TEXT`);
   // #6830 — 이 위탁을 실제로 하는 에이전트의 실행(org_agent_run.id). 값이 있으면 이 행은 «무엇을 시켰나» 와 결과를 적는 접수 기록이고, 띄우고 지켜보고 끝내는 일은 agent-runtime/delegated-live 가 한다.
   //   NULL = 위탁 스케줄러(node/task-scheduler)가 직접 띄운다. 실행 하나에 접수 기록은 하나다.
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_run BIGINT`);

@@ -1,4 +1,4 @@
-import { api, el } from '../core.js';
+import { api, el, sayInto } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import type { ImportDevice } from '../lib/import-devices.js';
 import { AI_GUIDE_STEPS, aiLoginCodeRow, type AiLoginPanel } from '../ai-login-panel.js';
@@ -65,9 +65,9 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     head, body, failEl, el('div', { class: 'aiacct-foot' }, retry, noteEl)) as HTMLElement;
   let disposed = false, challenge = '', attempt = 0;
   const active = () => !disposed && panel.isConnected && selected();
-  const note = (text: string) => { noteEl.textContent = text; };
-  const fail = (text: string) => { failEl.textContent = text; failEl.hidden = !text; };
-  const header = (title: string, lead: string) => head.replaceChildren(el('b', { class: 'cnh-remote-title', text: title }), el('p', { class: 'ob-gs-hint', text: lead }));
+  const note = (text: string) => { sayInto(noteEl, text); };
+  const fail = (text: string) => { sayInto(failEl, text); failEl.hidden = !text; };
+  const header = (title: string, lead: string) => head.replaceChildren(el('b', { class: 'cnh-remote-title', text: title }), el('p', { class: 'ob-gs-hint', say: lead }));
   const steps = () => el('ol', { class: 'ob-guide-steps' }) as HTMLElement;
   const step = (list: HTMLElement, text: string, ...rest: (Node | null)[]): HTMLElement => {
     const n = list.children.length + 1;

@@ -7,6 +7,7 @@
 //   서로 달라 지금 합치면 화면이 바뀐다 → **완전 통합은 R29b 범위 밖**이고, 관계만 여기 적어 둔다(후속 판단 필요).
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 import { el, replaceKids, sv } from './dom.js';
+import { sayPlain } from './say.js';
 import { uiText } from './uitext.js';
 import { toastKind, toastLife, toastSplit, toastTidy, type ToastKind } from './toast-text.js';
 
@@ -255,12 +256,12 @@ function infoPop(text) {
 //  → fixed 포지션 말풍선을 body 에 붙여 클립·지연 없이 즉시 보여준다(마우스 hover + 키보드 focus). 접근성은 aria-label.
 function withTip(node, text) {
   if (!text) return node;
-  node.setAttribute('aria-label', text);
+  node.setAttribute('aria-label', sayPlain(text));
   let tip: any = null;
   const hide = () => { if (tip) { tip.remove(); tip = null; } };
   const show = () => {
     if (tip) return;
-    tip = el('div', { class: 'hover-tip', role: 'tooltip', text });
+    tip = el('div', { class: 'hover-tip', role: 'tooltip', say: text });
     document.body.append(tip);
     const r = node.getBoundingClientRect();
     tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';

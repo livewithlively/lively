@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { transform } from "esbuild";
 import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,7 +106,17 @@ const MAIN = read("web/v2/main.ts");
 const route = code(cut(MAIN, "async function renderRoute", "\nfunction markActive"));
 ok(/page === 'taxonomy'/.test(route) && /openAppScreen\(tab\.center, 'taxonomy'/.test(route) && /ensureSingletonAppInstance\('taxonomy'/.test(route) && /markActive\('taxonomy'\);\s*noteAppUse\('knowledge'\);/.test(route),
   "W1 라우터가 #/taxonomy 에 화면 · 인스턴스를 세우고, 최근 앱에는 위키로 적는다");
-ok(/const aliasTo = aliasRoute\(page, segs\);\s*if \(aliasTo\)/.test(route) && /export function aliasRoute\(/.test(APPS), "W2 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
+ok(/const aliasTo = aliasRoute\(page, segs, params\);\s*if \(aliasTo\)/.test(route) && /export function aliasRoute\(/.test(APPS), "W2 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
+{
+  // 분류 주소가 실제로 어느 화면으로 바뀌는지도 확인한다.
+  const aliases = cut(APPS, "export const ROUTE_ALIAS", "\nexport function appIcon");
+  const js = await transform(aliases, { loader: "ts", format: "esm" });
+  const { aliasRoute } = await import("data:text/javascript;base64," + Buffer.from(js.code).toString("base64"));
+  const query = new URLSearchParams("id=99");
+  eq(aliasRoute("categories", ["categories"], query), "#/taxonomy", "W2 옛 분류 목록은 전체 지도를 연다");
+  eq(aliasRoute("categories", ["categories", "73"], query), "#/taxonomy/73", "W2 분류 주소에 적힌 번호를 유지한다");
+  eq(aliasRoute("domainmap", ["domainmap", "73"], query), "#/taxonomy", "W2 옛 전체 지도는 뒤 칸을 분류로 해석하지 않는다");
+}
 ok(/if \(p === 'taxonomy'\) return 'taxonomy';/.test(read("web/v2/tabs.ts")), "W1 분류체계는 한 창(탭 키 하나)");
 const SIDE = read("web/v2/side.ts");
 //  #6689 — 분류 편집은 위키 구역의 화면이다(lib/side-owner DOOR). 줄은 앱 폴더가 준다. 실제로 서는 모양은 app-side-foot-phone.test.mjs F8 이 브라우저로 잰다.

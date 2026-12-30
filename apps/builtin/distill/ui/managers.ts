@@ -32,7 +32,7 @@ export async function renderFindings(host: HTMLElement): Promise<void> {
     if (findingFilter.severity) qs.set('severity', findingFilter.severity);
     d = await api('/api/ui/org/manager-findings?' + qs);
   } catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const findings: any[] = d.findings || [];
@@ -170,7 +170,7 @@ export async function renderManagers(host: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/managers'); }
   catch (e) {
-    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + (e as Error).message })));
+    host.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
   const list: any[] = d.managers || [];
@@ -288,7 +288,7 @@ function managerEditor(m: any | null, reload: () => void) {
   const S = 'width:100%;padding:7px 9px;font:inherit;box-sizing:border-box';
   const F = (label: string, hint: string | null, ctrl: any) => el('div', { class: 'ctx-field' },
     el('div', { class: 'field-label', text: label }),
-    hint ? el('p', { class: 'admin-hint ctx-field-hint', text: hint }) : null, ctrl);
+    hint ? el('p', { class: 'admin-hint ctx-field-hint', say: hint }) : null, ctrl);
 
   const kindSel = el('select', { style: S, ...(isNew ? {} : { disabled: true }) }) as HTMLSelectElement;
   for (const [k, l] of Object.entries(KIND_LABEL)) kindSel.append(el('option', { value: k, text: l }));

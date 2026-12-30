@@ -135,7 +135,7 @@ for (const size of ["390,844", "768,1000", "1440,900"]) {
   assert.deepEqual([R.remove.ask.buttons, R.remove.none, R.remove.back, R.remove.calls, R.remove.after], [["취소", "지우기"], 0, 0, [["/delete", { name: "NPM_TOKEN" }]], ["GCP_KEY", "OPENAI_API_KEY"]], at("지우기"));
   assert.deepEqual(R.blank, { a: true, b: true, calls: [] }, at("비운 채 저장"));
   assert.deepEqual(R.taken, { say: "이미 있는 이름입니다. 목록에서 수정해 주세요.", kept: [" NPM_TOKEN ", "새 값"], calls: [["NPM_TOKEN", true], ["NPM_TOKEN_2", true]], after: 0 }, at("이미 있는 이름"));
-  assert.deepEqual(R.refused, { say: "PATH 은(는) 세션이 쓰는 이름입니다", kept: ["PATH", "x"], calls: ["PATH", "OK_NAME"], after: 0 }, at("거절"));
+  assert.deepEqual(R.refused, { say: "PATH는 세션이 쓰는 이름입니다", kept: ["PATH", "x"], calls: ["PATH", "OK_NAME"], after: 0 }, at("거절"));
   assert.deepEqual(R.down, { said: true, buttons: [] }, at("못 읽음"));
   for (const [k, v] of Object.entries({ empty: R.empty, list: R.list, long: R.long, add: R.add.form, file: R.file.form, edit: R.edit.form, remove: R.remove.ask })) {
     assert.ok(v.over <= 0 && v.blue <= 1 && !v.small.length, `${at(k)} 넘침 ${v.over}px · 파란 단추 ${v.blue} · 작은 글자 ${v.small}`);

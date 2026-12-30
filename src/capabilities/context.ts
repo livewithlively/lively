@@ -88,7 +88,7 @@ const repoRefresh: Capability = {
 // 주의: domainmap overview 가 미래에 'items' 필드를 추가하면 충돌(낮은 확률 — 그때 필드명 협상).
 const contextOverview: Capability = {
   name: "context_overview",
-  mutates: false, // 읽기전용(#1007): MCP전용 읽기 — REST 메서드 파생 신호가 없어 명시(없으면 fail-closed=쓰기 오판 → 읽기전용서 숨겨짐).
+  mutates: false, // 자동 생성된 API도 읽기로 취급한다.
   title: "레포 도메인 개요 + 아이템 통계",
   description:
     "레포의 도메인·프로젝트·부채 요약(domainmap overview) + items 필드로 아이템 스토어 통계" +
@@ -114,7 +114,7 @@ const contextOverview: Capability = {
 //  + all_domains(REST /api/ui/domains — 웹 도메인 드롭다운 폐기로 소비자 0)는 제거. category 목록은 category_list 가 단일 표면.
 const debtList: Capability = {
   name: "debt_list",
-  mutates: false, // 읽기전용(#1007): MCP전용 읽기 — REST 메서드 파생 신호 부재라 명시(fail-closed 오판 방지).
+  mutates: false, // 자동 생성된 API도 읽기로 취급한다.
   title: "도메인 부채 목록",
   description: "도메인 부채(debt) 항목과 상태.",
   scope: "context",

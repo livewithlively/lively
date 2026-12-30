@@ -20,6 +20,8 @@ import { rememberUsedModel } from "./last-used-model.js";
 //  ⚠ 이 파일은 게이트웨이 전용이다(DB·레지스트리를 만진다) — 노드 번들에 싣지 않는다.
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
+import { checkAgentSession, initialAgentKey } from "./initial-agent.js";
+import { checkOpening, needsOpening, openConversationSession, sessionChoices } from "./opening.js";
 import { logger } from "../log.js";
 import { isWorkSession, sessionKindFromRequest } from "../sessions/session-kind.js";
 import { creationOriginForCaller, ownedCreationParent } from "../sessions/session-creation.js";
@@ -75,6 +77,8 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
   const requestedKind = sessionKindFromRequest(b);
   return {
     creationOrigin,
+    agentKey: initialAgentKey(b.agent_key),
+    sessionAssets: sessionChoices(b.session_assets),
     label: String(b.label ?? ""),
     rootKey: String(b.rootKey ?? ""), subpath: String(b.subpath ?? ""),
     harness: String(b.harness ?? ""),
@@ -172,7 +176,7 @@ export const recordSessionTenant = async (sessionId: string, killOnFail?: () => 
   catch (e) {
     logger.error({ err: e, sessionId, ws: t.slug }, "세션 워크스페이스 맵 기록 실패 — 세션을 되물리고 생성을 실패시킨다");
     if (killOnFail) await killOnFail().catch(() => { /* 되물림 실패 — 세션이 남지만 다음 요청도 같은 DB 라 대개 함께 죽어 있다 */ });
-    throw new HttpError(500, "세션의 워크스페이스 소속을 기록하지 못했습니다 — 다시 시도하세요");
+    throw new HttpError(500, "세션이 속한 워크스페이스를 저장하지 못해 세션을 만들지 않았습니다. 다시 시도해 주세요.");
   }
 };
 
@@ -214,15 +218,15 @@ export async function relayNodeOp<T>(nodeId: string, op: NodeOp, args: Record<st
 //   노드 **관리**(토글·회전·삭제)의 admin 권한은 그대로다 — 관리 ≠ 사용.
 export async function requireCreatableNode(requesterId: string, nodeId: string, harness?: string): Promise<void> {
   const n = await getNode(nodeId);
-  if (!n || !n.enabled) throw new HttpError(404, `노드 없음: ${nodeId}`);
+  if (!n || !n.enabled) throw new HttpError(404, `컴퓨터를 찾을 수 없거나 사용이 꺼져 있습니다: ${nodeId}`);
   // #2108 — 이 노드가 게이트웨이 자신이면 거절한다(피커에선 이미 빠졌고, 여기는 옛 화면·북마크·API 용).
   //  ⚠ 조용히 '중앙'으로 옮기지 않는다 — 노드와 박스는 같은 머신이어도 워크스페이스 뿌리가 다를 수 있어,
   //   말없이 옮기면 사람이 고른 것과 **다른 폴더**에서 세션이 열린다(#2022 가 세운 원칙: 모르면 멈춘다).
   if (isSelfNode(nodeId)) {
-    throw new HttpError(409, `노드 '${nodeId}' 는 이 게이트웨이가 도는 바로 그 컴퓨터입니다 — 목록에서 '중앙 컴퓨터(기본)'를 고르세요. (그 컴퓨터에서 \`lively node stop\` 으로 노드 연결을 내리면 목록에서도 사라집니다)`);
+    throw new HttpError(409, `${nodeId}은(는) 라이블리 서버를 실행하는 컴퓨터입니다. 목록에서 [중앙 컴퓨터]를 선택해 주세요. 그 컴퓨터에서 lively node stop을 실행하면 이 목록에서 빠집니다.`);
   }
   if (!nodeOpenTo(n, requesterId)) {
-    throw new HttpError(403, "본인이 등록한 노드가 아니고 공유 노드도 아닙니다 — 관리자가 공유 노드로 지정한 노드만 함께 쓸 수 있습니다");
+    throw new HttpError(403, "내가 연결한 컴퓨터도, 팀에 공유된 컴퓨터도 아닙니다. 관리자가 공유한 컴퓨터만 함께 쓸 수 있습니다.");
   }
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.
@@ -230,7 +234,7 @@ export async function requireCreatableNode(requesterId: string, nodeId: string, 
   if (await ensureGuestAwake(n)) { await lendLogins(n, harness); return; }
   if (!nodeOnline(nodeId)) {
     const extra = await nodeOfflineNote(nodeId).catch(() => null);
-    throw new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)" + (extra ? `\n\n${extra}` : ""));
+    throw new HttpError(409, "선택한 컴퓨터가 연결돼 있지 않습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요." + (extra ? `\n\n${extra}` : ""));
   }
 }
 
@@ -296,6 +300,10 @@ async function attachLaunchTask(session: { id: string; label?: string | null }, 
 }
 
 export interface LaunchOpts {
+  /** 화면 입력이 아닌 호출 서버가 시작 경로를 확인한 경우에만 지정한다. */
+  source?: import("../agent-runtime/launch-plan.js").LaunchSource;
+  /** 서버가 요청자의 소유를 확인한 대화를 복제·전환할 때에만 선택 범위를 이어받는다. */
+  previousId?: string;
   requestHeaders?: Record<string, unknown>;
   /** 실행 노드(#1744). '' = 중앙 컴퓨터(기본). 노드면 그 PC 에서 세션이 뜨고 첫 지시는 노드가 로컬로 넣는다. */
   nodeId: string;
@@ -338,6 +346,8 @@ export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string;
  */
 export async function launchSession(user: LivelyUser, input: CreateInput, opts: LaunchOpts): Promise<LaunchedSession> {
   const me = idOf(user);
+  checkAgentSession(user, input);
+  checkOpening(user, input);
   if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
@@ -348,13 +358,21 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const plan = nodeProjectCreatePlan(remoteInput, !!input.projectId && nodeSupports(nodeId, "injectFirstPrompt"));
     //  #4135 — 세션 id·훅·MCP 토큰은 게이트웨이가 여기서 굽는다(노드는 DB 가 없다). user 객체는 relay 에 싣는 것과 같아야 한다(접두어).
     const relayUser = { userId: me } as LivelyUser;
-    const session = await withPreissuedIdentity(relayUser, plan.createInput, (created) =>
-      relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }));
-    await recordSessionTenant(session.id, () => relayNodeOp(nodeId, "kill", { user: { userId: me }, id: session.id }));
+    let revokeIssued: (() => Promise<void>) | undefined;
+    const session = await withPreissuedIdentity(relayUser, plan.createInput, (created, revoke) => {
+      revokeIssued = revoke;
+      return openConversationSession(created, me, nodeId,
+        () => relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }),
+        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId);
+    });
+    await recordSessionTenant(session.id, async () => {
+      const stopped = await relayNodeOp<{ ok?: boolean }>(nodeId, "kill", { user: { userId: me }, id: session.id });
+      if (stopped?.ok === true) await revokeIssued?.();
+    });
     await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
     if (input.projectId && input.projectSrc !== "org") {
       await bindNodeSessionProjectOrKill({
-        nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId,
+        nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId, revokeIssued,
       });
       // #4084 — 소속을 쓴 **뒤**, 보류한 첫 지시를 넣기 **전**에 태스크를 붙인다(첫 턴 문맥에 태스크가 실린다).
       await attachLaunchTask(session, me, input);
@@ -373,7 +391,10 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     return { ...withChatFields(session), node: { id: nodeId, online: true },
       kind: input.kind, creationOrigin: input.creationOrigin, labelSource: session.labelSource ?? plan.createInput.labelSource };
   }
-  const session = await createSession(user, input);
+  const session = needsOpening(input)
+    ? await withPreissuedIdentity(user, input, (created) => openConversationSession(created, me, null,
+      () => createSession(user, created), (id) => killSession(user, id, {}), opts.source, opts.previousId))
+    : await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
   if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);

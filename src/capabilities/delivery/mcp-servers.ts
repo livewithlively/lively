@@ -141,6 +141,7 @@ export const mcpServersCapabilities: Capability[] = [
       try {
         r = await refreshProxySnapshot(slug(input.name, "name"), actorOf(user));
       } catch (e) {
+        if (e instanceof HttpError) throw e;
         // 상류 연결/tools 캡처 실패를 실제 메시지로 노출한다(구: generic 500 "internal_error" 로 뭉개져 원인 불명이었음).
         //  자격 리터럴은 refreshProxySnapshot 내부에서 이미 redact 됨.
         throw new HttpError(502, `발행 실패(상류 tools/list): ${(e as Error)?.message ?? String(e)}`);

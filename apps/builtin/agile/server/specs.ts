@@ -70,7 +70,7 @@ export const AGILE_TOOL_SPECS: readonly RecordToolSpec[] = [
   {
     name: "plan_cycle_set", tool: "plan_cycle_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/plan/cycles" },
     title: "주기 만들기 · 열기 · 닫기",
-    description: "주기(스프린트)를 만들거나 고친다. id 없이 period_start 를 주면 새 주기(끝날을 안 주면 7일 · 다른 주기와 겹치면 거절). status: planned(계획 중) → active(계획 회의를 마치고 진행) → closed(닫음). 닫을 때 carry_unfinished 를 주면 못 끝낸 항목(planned · active)을 다음 주기로 넘긴다 — 앞 항목은 «넘김» 으로 닫히고 같은 내용의 새 항목이 붙은 실행과 함께 다음 주기에 생긴다(다음 주기가 없으면 같은 길이로 만든다). 주기를 열고 닫는 것은 사람이 한다 — 에이전트는 계획 중인 주기를 만들어 두고 이름 · 메모만 고친다.",
+    description: "주기(스프린트)를 만들거나 고친다. id 없이 period_start 를 주면 새 주기(끝날을 안 주면 7일 · 다른 주기와 겹치면 거절). status: planned(계획 중) → active(계획 회의를 마치고 진행) → closed(닫음). 닫을 때 carry_unfinished 를 주면 못 끝낸 항목(planned · active)을 다음 주기로 넘긴다 — 앞 항목은 «넘김» 으로 닫히고 같은 내용의 새 항목이 붙은 실행과 함께 다음 주기에 생긴다(다음 주기가 없으면 같은 길이로 만든다). 계획 편집 권한이 있는 구성원은 사람과 에이전트 모두 주기를 시작하거나 닫을 수 있다.",
     input: {
       id: int("있는 주기 id(없으면 새 주기)"),
       title: str("이름(생략 = «12/7 ~ 12/13» 꼴)"),
@@ -87,7 +87,7 @@ export const AGILE_TOOL_SPECS: readonly RecordToolSpec[] = [
   {
     name: "plan_item_set", tool: "plan_item_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/plan/items" },
     title: "계획 항목 적기 · 고치기",
-    description: "계획 항목(그 주기에 끝내기로 한 결과 한 줄)을 적거나 고친다. 프로젝트 · 태스크를 만드는 것이 아니다 — 그것은 세션이 저절로 만드는 실행이고, 여기에는 사람이 인지하는 약속을 적는다. 미팅 · 서류처럼 세션 없이 하는 일도 적는다. cycle_id 가 없으면 후보(아직 어느 주기에도 안 넣은 것)다. 이어진 목적(goal_id)과 그 목적의 지표(measure_id — goal_get 의 measures[].id)를 달 수 있다. status: 끝냄(done) · 버림(dropped) · 다음 주기로 넘김(carried_over + carry_to). 끝냄은 맡은 쪽이 적는다 — 붙은 실행이 다 끝났다고 저절로 끝나지 않는다. 에이전트가 적으면 제안(proposed)으로 들어가고 사람이 계획(planned)으로 받는다. 에이전트는 자기가 맡았거나 자기가 적은 항목만 고친다.",
+    description: "계획 항목(그 주기에 끝내기로 한 결과 한 줄)을 적거나 고친다. 프로젝트 · 태스크를 만드는 것이 아니다 — 그것은 세션이 저절로 만드는 실행이고, 여기에는 사람이 인지하는 약속을 적는다. 미팅 · 서류처럼 세션 없이 하는 일도 적는다. cycle_id 가 없으면 후보(아직 어느 주기에도 안 넣은 것)다. 이어진 목적(goal_id)과 그 목적의 지표(measure_id — goal_get 의 measures[].id)를 달 수 있다. status: 끝냄(done) · 버림(dropped) · 다음 주기로 넘김(carried_over + carry_to). 끝냄은 맡은 쪽이 적는다 — 붙은 실행이 다 끝났다고 저절로 끝나지 않는다. 계획 편집 권한이 있으면 사람과 에이전트 모두 항목을 만들고 제안을 확정하거나 종료할 수 있다.",
     input: {
       id: int("있는 항목 id(없으면 새 항목)"),
       cycle_id: int("주기 id"),
@@ -112,7 +112,7 @@ export const AGILE_TOOL_SPECS: readonly RecordToolSpec[] = [
   {
     name: "plan_item_link", tool: "plan_item_link", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/plan/items/:id/links" },
     title: "계획 항목에 실행 잇기 · 떼기",
-    description: "계획 항목에 그 일을 실제로 한 프로젝트 · 태스크를 잇거나 뗀다(프로젝트 · 태스크 · 서브태스크 어느 id 든). 프로젝트를 이으면 그 아래 태스크는 따로 잇지 않아도 이어진 것으로 본다. 누가 어떤 길로 이었는지 남는다(사람 · 에이전트 · 계획 항목에서 연 세션). 에이전트가 이을 때는 note 에 왜 이 실행이 이 항목의 것인지 적는다. 에이전트는 자기가 이은 연결만 뗀다.",
+    description: "계획 항목에 그 일을 실제로 한 프로젝트 · 태스크를 잇거나 뗀다(프로젝트 · 태스크 · 서브태스크 어느 id 든). 프로젝트를 이으면 그 아래 태스크는 따로 잇지 않아도 이어진 것으로 본다. 누가 어떤 길로 이었는지 남는다(사람 · 에이전트 · 계획 항목에서 연 세션). note에 연결 이유를 적는다. 연결을 떼려면 해당 프로젝트를 볼 수 있어야 한다.",
     input: {
       id: int("계획 항목 id"),
       add_project_ids: ints("이을 프로젝트 · 태스크 id"),

@@ -11,6 +11,8 @@ import type { AppComponentRef } from "./install-plan.js";
 export interface DeployItem { comp: AppComponentRef; payload: unknown }
 
 export interface InstallAppMeta {
+  /** 새 워크스페이스에 처음 설치하는 선택 앱의 활성 상태. */
+  initialEnabled?: boolean;
   id: string; title: string; version: string; manifest: unknown; source: unknown; content_hash: string | null;
 }
 

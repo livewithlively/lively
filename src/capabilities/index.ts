@@ -12,6 +12,7 @@ import { requireMcpTool, appMcpHidden } from "../apps/principal.js";
 import { confirmAsked, lentCall, lentView } from "../v6/record/access-spec.js";
 import { assertAppContextSafeTool } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 범위를 못 지키는 도구
 import { agentFromExtra, sessionFromExtra, readOnlyFromExtra, nestedFromExtra } from "../org/auth/agent-identity.js";
+import { boundSession } from "../mcp/current-tools.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";   // #4135 — 남의 세션에서 다른 사람 로그인으로 쓰는 것을 멈춘다
 import { contextCapabilities, repoBranchCapabilities } from "./context.js";
 import { repoReadCapabilities } from "./repo-read.js";
@@ -30,6 +31,15 @@ import { listV6Capabilities } from "./lists-v6.js";
 import { statusTemplateV6Capabilities } from "./status-templates-v6.js";
 import { favoritesCapabilities } from "./favorites.js";
 import { appCapabilities } from "./apps.js";
+import { appPropertiesCapability } from "./app-properties.js";
+import { agentAppTools } from "./agent-app-tools.js";
+import { pairedCapability } from "./operation-pair.js";
+import { operationCatalog, installedOperation } from "./operation-catalog.js";
+import { requestKeyFromMcp, withRequestKey } from "./request-once.js";
+import { runSettingsCapabilities } from "./run-settings.js";
+import { agentMemoryCapabilities } from "./agent-memory.js";
+import { sessionRunsCapability } from "./session-runs.js";
+import { appSignalCapabilities } from "./app-signal.js";
 import { appToolCallCapabilities } from "./app-tool-call.js";
 import { appStoreCapabilities } from "./app-store.js";
 import { sessionAppsCapabilities } from "./session-apps.js";
@@ -93,6 +103,7 @@ import { googleConnectCapabilities } from "./google-connect.js";
 import { connectStatusCapabilities } from "./connect-status.js";
 import { connectRegisterCapabilities } from "./connect-register.js";
 import { memberCollectAppCapabilities } from "./member-collect-apps.js";
+import { connectedFileCapabilities } from "./connected-file.js";
 import "./connect-autostart-wire.js";   // #5999 — 연결을 허용하면 기본 범위로 수집을 켠다(자격 계층의 onAppConnected 고리에 건다 · 기능 목록은 없다)
 import "./connect-mcp-tools.js";   // #6921 — 외부 도구 서버에 로그인하면 비어 있는 도구 목록을 받는다(onServerConsented 고리 · 기능 목록은 없다)
 import { orgAppTools, orgAppToolsSetWrite } from "./app-tools.js";
@@ -121,7 +132,8 @@ import { agentGitCapabilities } from "./agent-git.js";   // #6667 에이전트 �
 import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이전트의 권한 요청 · 판정 · 거두기 · 실행 계정
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
-import { builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
+import { addToolGate, builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { addFormerNames, currentToolName } from "../mcp/tool-names.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
@@ -202,6 +214,7 @@ const all: Capability[] = [
   ...notionConnectCapabilities,
   ...githubConnectCapabilities, // #1881: 노션 "팀 자료로 모으기" — org_notion_collect(상태)/set(토글=동의 시작)/connect(페이지 더 고르기)/oauth_complete(CP 릴레이). 동의 화면의 페이지 선택이 곧 수집 범위, 수집기는 token_source=org 로 조직 슬롯을 가리킨다. 토큰 복사 0.
   orgAppTools, orgAppToolsSetWrite, // #2243 3차: 앱 상세가 «AI가 내 계정으로 하는 일»을 읽기/쓰기 동사로 보여 주는 창구(org_tool.level=L2 가 쓰기).
+  ...connectedFileCapabilities,    // #6921 connected_file_read — 내가 연결한 원드라이브 · 드롭박스의 파일 하나를 글로 읽는다(수집기와 같은 글 뽑기)
   ...memberCollectAppCapabilities, // #2247: 피그마·ClickUp "모아 두기" — org_{figma,clickup}_collect(상태)/set(admin 토글). 켠 사람의 금고 토큰(figma_token·clickup_token)을 token_source=member:<나> 로 가리키는 수집기 인스턴스(lively-member). 피그마는 범위(파일 링크/팀 id) 없이는 needs_scope 로 켜지 않는다.
   ...googleConnectCapabilities, // #1881 G5: 구글 "팀 자료로 모으기" — org_google_collect(상태)/set(토글=동의 시작)/connect(범위 넓히기)/oauth_complete(CP 릴레이). 수집기는 token_source=member:<켠 관리자> 로 그 사람의 연결을 가리킨다(구글엔 봇 개념이 없어 조직 토큰이라는 게 없다). ★Gmail 은 제한범위라 명시적으로 골라야 켜진다 — 안 쓰는 서비스를 끼우면 미검증 100명 한도를 되돌릴 수 없게 태운다.
   ...connectRegisterCapabilities, // #4970: 외부 앱 «앱 등록» 값을 한 곳에서 저장 — org_connect_register. 앱마다 기존 저장(금고·슬랙 창구·GitHub App)을 그대로 부른다.
@@ -212,6 +225,13 @@ const all: Capability[] = [
   ...channelPolicyCapabilities, // #1226: 대화 채널별 개인 열람/발송 허용 — me_slack_channels·me_channel_policy_set. **REST 전용·변경은 사람만**(AI 가 자기 차단을 못 풀게). 집행은 org/channels/channel-guard ← mcp-proxy.
   ...brokerCapabilities, // #746 T4: broker_run(scope=code) — per-member 브로커에서 D-도구(git·kubectl·terraform) 실행. 첫 호출에 자동 기동, 전용 uid 격리.
   ...appCapabilities, // #1780: 앱 레지스트리 — org_apps/org_app_get(조회 scope=null)·org_app_set_enabled(admin)·me_app_grant/revoke(동의 scope=null)·install/remove/activity/ui.
+  appPropertiesCapability(() => registry),
+  ...agentAppTools,
+  operationCatalog(() => registry, toInputSchema), installedOperation(false), installedOperation(true),
+  ...runSettingsCapabilities,
+  ...agentMemoryCapabilities,
+  sessionRunsCapability,
+  ...appSignalCapabilities,
   ...appToolCallCapabilities, // #1780 PR5b: 앱 UI 브리지 tools/call(org_app_tool_call, REST 전용) — 앱 UI 의 도구 호출을 앱 principal 로 재판정 실행.
   ...appStoreCapabilities, // #1780 D6: 앱 데이터 store_*(insert/query/tables) — 앱이 자기 app 스키마 테이블을 RLS 격리 하에 읽고 쓴다.
   ...sessionAppsCapabilities, // #4225 세션에 앱 붙이기·떼기 — 붙어 있는 동안 그 세션의 AI 가 그 앱 테이블을 store_* 로 쓴다.
@@ -252,7 +272,8 @@ const all: Capability[] = [
 //  knowledge_graph 만 mcp:false(REST 전용, 그래프뷰) — knowledge_set_wiki 는 mcp:true+REST 로 전환됨(구 REST 전용, #533 확인). project_delete_v6·task_delete_v6·task_field_delete_v6 는 expose.mcp:true + org_tool 기본 OFF. item(search_items·get_item)·mapping 은 폐기됨.
 //  ku/knowledge 가 단일 캐노니컬 표면 — 지식 grep/단건 knowledge_grep·knowledge_get, 활동 activity_list·activity_log. REST 전용: GET /api/ui/learn(kind_registry+data_source ground-truth).
 
-export const registry: Map<string, Capability> = new Map(all.map((c) => [c.name, c]));
+optionalAppGate.register(addToolGate);
+export const registry: Map<string, Capability> = new Map(all.map((c) => [c.name, optionalAppGate.protect(pairedCapability(c))]));
 for (const c of all) if (c.formerly) addFormerNames(c.name, c.formerly);
 //  앱 동의 빈칸 판정(apps/grant.ts grantGap)이 «그 사람이 쓸 수 없는 도구» 를 세지 않게 — 도구 이름 → 요구 scope 를 알려 준다(앱 v2 #124).
 //   등록부를 부를 때마다 읽으므로 나중에 합류하는 EE 표면도 따라간다.
@@ -265,7 +286,7 @@ export function addEnterpriseCapabilities(caps: Capability[]): void {
   for (const c of caps) {
     if (registry.has(c.name)) continue; // 중복 등록 방지(재적재·테스트)
     all.push(c);
-    registry.set(c.name, c);
+    registry.set(c.name, optionalAppGate.protect(pairedCapability(c)));
   }
 }
 
@@ -275,7 +296,7 @@ export function addAppCapabilities(caps: readonly Capability[]): void {
     const taken = [c.name, ...(c.formerly ?? [])].find((n) => registry.has(currentToolName(n)));
     if (taken) throw new Error(`도구 이름이 이미 있습니다: ${taken}`);
     all.push(c);
-    registry.set(c.name, c);
+    registry.set(c.name, optionalAppGate.protect(pairedCapability(c)));
     if (c.formerly) addFormerNames(c.name, c.formerly);
   }
 }
@@ -367,14 +388,15 @@ export function registerMcpCapabilities(
         // 작업자(AI) — 게이트웨이가 접속 신원(x-lively-harness 헤더 우선, 없으면 User-Agent)으로 식별(프로젝트 #182). 자기보고 대신 권위 신원.
         const agent = agentFromExtra(extra) ?? undefined;
         // 작업이 이뤄진 터미널 세션 — 같은 원리로 접속 헤더(x-lively-session)에서(#852). 세션 밖이면 undefined.
-        const session = sessionFromExtra(extra) ?? undefined;
+        const session = boundSession(caller,sessionFromExtra(extra));
         // #4135 — 기록의 주인은 **세션을 연 사람**이다(원준 2026-09-28). 이 요청이 말한 세션의 주인과 토큰의 사람이 다르면
         //  쓰는 도구는 거절한다 — 공용 컴퓨터에 깔린 로그인으로 남의 세션의 기록이 남던 것(session-identity-guard 머리말).
         //  읽기전용 판정과 같은 집합(isReadOnlyBlocked)이라 «무엇이 쓰기인가» 가 두 벌이 되지 않는다.
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
         //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
         const nested = nestedFromExtra(extra) || undefined;
-        const out = await cap.handler(args, u, { source: "mcp", actor: u.confirmed ? u.userId : caller.userId, ...(u.confirmed ? { confirmed: true } : {}), agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        const requestKey = requestKeyFromMcp(extra);
+        const out = await withRequestKey(cap, u, args, requestKey, () => cap.handler(args, u, { source: "mcp", requestKey, actor: u.confirmed ? u.userId : caller.userId, ...(u.confirmed ? { confirmed: true } : {}), agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) }));
         //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다 — 딸려 오는 이웃의 이름은 빌려준 것이 아니다.
         const shown = lentCall(caller, u) ? lentView(cap.name, out) : out;
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.

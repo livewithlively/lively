@@ -8,6 +8,7 @@
 //  문장 좌표가 없어 아직 못 한다 — 코멘트 칸으로 대신한다(후속).
 import { api, el, personFace, relTime, renderMarkdown, toast } from '../core.js';
 import { type Fill, SEP, btn, copyRow, footText, hubCtx, hubCtxSurface, hubIcon, stripMd } from './detail-hub-kit.js';
+import { importedExtras } from './imported-extras.js';
 import { bodyCharCount, splitBodyNotes, unreadComments } from './detail-hub-model.js';
 
 const readKey = (pid: number) => 'pjv_cmt_read_' + pid;
@@ -47,7 +48,8 @@ export const fillBody: Fill = (ctx, f, body, foot, sub, acts) => {
   const readBox = (): HTMLElement => {
     const r = el('div', { class: 'pjh-read' + (twoCol ? ' cols2' : '') + (!modal && h <= 1 ? ' clip' : '') + (modal ? ' full' : ''), 'data-mscroll': 'body' });
     if (md.trim()) r.append(renderMarkdown(md));
-    else r.append(el('div', { class: 'pjh-stat', style: 'padding:4px 2px', text: '본문이 비어 있습니다. [편집]을 눌러 적으세요.' }));
+    else r.append(el('div', { class: 'pjh-stat', style: 'padding:4px 2px', say: '본문이 비어 있습니다. [편집]을 눌러 적으세요.' }));
+    r.append(...importedExtras(P));
     return r;
   };
   let editor: LiveEditor | null = null;

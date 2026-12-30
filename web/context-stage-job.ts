@@ -259,7 +259,7 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
   acts.append(sel, run, sw);
 
   if (job.enabled && job.last_status && !['ok', 'running', 'canceled'].includes(String(job.last_status))) {
-    note([el('span', { text: '마지막 실행이 실패했습니다. [지금 한 번 실행]을 눌러 확인해 보세요.' })], true);
+    note([el('span', { say: '마지막 실행이 실패했습니다. [지금 한 번 실행]을 눌러 확인해 보세요.' })], true);
   }
 
   // ── 실행 계정 — 헤드리스 단계의 숨은 전제. 없으면 매 주기 HEADLESS_REQUESTER_MISSING 으로 죽는다.

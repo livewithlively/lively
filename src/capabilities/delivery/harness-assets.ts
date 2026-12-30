@@ -171,7 +171,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       //  #5827 4단계 — 짝훅이 주인 있는 훅이면 잇지 않는다: 그 훅은 구성원 컴퓨터에서 돌지 않아 이 스킬의 위험 통제가 꺼진다(저장 순서와 무관하게 · 격리 리뷰 4단계 R2 N9).
       if (pairedHookId) {
         const { itemsPool } = await import("../../db/client.js");
-        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k FROM org_hook h WHERE id = $1`, [pairedHookId]).catch(() => ({ rows: [] }))).rows[0] as { k?: string | null } | undefined;
+        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k, to_jsonb(h)->>'app_id' AS app_id
+          FROM org_hook h WHERE id = $1`, [pairedHookId])).rows[0];
+        if (hk?.app_id) throw new HttpError(400, "앱 전용 훅은 공용 자산의 필수 검사로 지정할 수 없습니다.");
         if (hk?.k) throw new HttpError(400, `짝훅(${pairedHookId})은 에이전트 '${hk.k}' 의 훅이라 구성원 컴퓨터에서 돌지 않는다 — 짝훅으로 쓰지 못한다`);
       }
       //  #5827 4단계 — 주인 에이전트는 저장 전에 본다(격리 리뷰 4단계 R1 F7). 미전송 = 그대로.
@@ -227,9 +229,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       if (isLockedSkill(newId)) throw new HttpError(409, lockedSkillMessage(newId));
       const draft = await getOrgHarnessAsset(draftId);
       if (!draft) throw new HttpError(404, "초안을 찾을 수 없습니다");
-      if (draft.enabled || !draft.created_by) throw new HttpError(400, "이 자산은 멤버 초안이 아닙니다 — 승격은 비활성(enabled=false)·제출자(created_by) 있는 초안만 대상입니다");
-      if (newId === draftId) throw new HttpError(400, "new_id 는 초안 id 와 달라야 합니다 — 배포될 클린 id 를 정하세요");
-      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `'${newId}' 자산이 이미 있습니다 — 다른 id 를 쓰세요`);
+      if (draft.enabled || !draft.created_by) throw new HttpError(400, "구성원이 올린 초안이 아닙니다. 올린 사람이 있고 아직 꺼져 있는 초안만 배포할 수 있습니다.");
+      if (newId === draftId) throw new HttpError(400, "배포할 이름은 초안의 이름과 달라야 합니다. 다른 이름을 입력해 주세요.");
+      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `${newId}은(는) 이미 쓰고 있는 이름입니다. 다른 이름을 입력해 주세요.`);
       // 초안은 비활성이라 올릴 때 검사하지 않는다 — 배포가 시작되는 승격에서 본다(enabled:false 로 승격해도 같은 검사).
       const riskAck = parseRiskAck(input.risk_ack);
       const gate = await gateHarnessAssetRisk(newId, { description: draft.description, body: draft.body, frontmatter: draft.frontmatter }, null, riskAck, wctx(user, ctx));

@@ -77,7 +77,7 @@ export function redactDeep<T>(v: T): T {
 export function assertNoHardSecrets(text: string, field: string, hint = "토큰 값 대신 환경변수 이름(auth_env)으로 참조하세요"): void {
   for (const { re, label } of HARD_LABELS) {
     if (re.test(text)) {
-      throw new HttpError(400, `${field} 에 ${label}(으)로 보이는 평문 시크릿이 있습니다 — ${hint}`);
+      throw new HttpError(400, `${field}에 ${label}(으)로 보이는 비밀값이 그대로 들어 있습니다. ${hint}`);
     }
   }
 }

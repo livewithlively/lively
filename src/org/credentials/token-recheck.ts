@@ -1,6 +1,7 @@
 // 저장된 개인 토큰을 앱에 다시 물어보고 결과를 적는다 (#6921) — 규칙은 token-check.ts, 여기는 금고와 네트워크를 잇는 자리다.
 //  부르는 곳 둘: 사람 · AI 가 누른 확인(me_credential_verify) · 연결 상태를 읽을 때 때가 된 것(member-collect).
 import { logger } from "../../log.js";
+import { optionalAppGate } from "../../apps/optional-package-gate.js";
 import { verifyCredential, type VerifyResult } from "./credential-verify.js";
 import { getMemberSecret, recordTokenCheck, type MemberSecretPublic, type MemberSecretResolved } from "./member-secret-store.js";
 import { checkDue, isCheckedToken, nextCheck, tokenCheckOf } from "./token-check.js";
@@ -31,6 +32,8 @@ export async function recheckDueTokens(rows: ReadonlyArray<MemberSecretPublic>, 
     if (row.kind !== kind || !row.has_secret || !isCheckedToken(kind, row.meta)) continue;
     const prev = tokenCheckOf(row.meta);
     if (!checkDue(prev, now.getTime())) continue;
+    // 연결 화면이 저장된 상태를 읽을 때 앱이 꺼져 있으면 재확인 시각도 그대로 둔다.
+    if (!await optionalAppGate.connectOn()) return;
     const cred = await getMemberSecret(row.owner, row.kind, row.scope_key);
     if (!cred?.secret) continue;
     if (!await recordTokenCheck(cred, { ...(prev ?? { state: "untested", message: "" }), at: now.toISOString() })) continue;

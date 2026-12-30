@@ -18,6 +18,7 @@ export type RouteState =
  * stalled — (#5040) collecting 인데 자동 수집이 연속 실패로 멈췄다(서버 org/connect-routes.ts). «모으는 중» 이라 말하지 않는다.
  * provider — (#5999) ai 길의 제공자. 없으면 Claude · 'chatgpt' 면 구성원 ChatGPT 계정에 연결해 둔 앱의 길(켜진 워크스페이스에서만 온다).
  * ai_connect_url — (ChatGPT 길) ChatGPT 웹에서 그 앱을 붙이는 화면 주소(서버가 준 것만 연다 · 없을 수 있다).
+ * trouble — (#6921) 연결은 됐는데 자료가 모이지 않는 까닭. 서버가 사람에게 할 말(text)까지 준다.
  * off_reason — 꺼진 길의 까닭. blocked = 관리자가 끔 · unknown = 설정을 못 읽음 · member = (#5999 · 2026-12-14) **내가** 꺼 둠(다시 켤 수 있다).
  */
 export interface RouteIn {
@@ -25,6 +26,7 @@ export interface RouteIn {
   off_reason?: 'blocked' | 'unknown' | 'member'; stalled?: true; ai_connect_url?: string;
   /** (#6921) 토큰 길이 reconnect 인 까닭 — 앱이 거절함 · 아직 확인하지 못함. token_note 는 서버가 준 한 문장(무엇을 어떻게). */
   token_check?: TokenCheckIn; token_note?: string;
+  trouble?: { code: 'mailbox' | 'mailbox-unknown' | 'stuck'; text: string };
 }
 export type TokenCheckIn = 'rejected' | 'unchecked';
 /** 저장했지만 연결로 세지 않는 토큰의 말과 단추 — 목록 · 상세 · 온보딩 · [나] 창이 같은 말을 쓴다. */
@@ -303,7 +305,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
     .map((j) => routes[j]).filter((x): x is RouteIn => !!x)
     .map((x) => blockedWord(x, a.app_ready)).filter((x): x is string => !!x)
     .join(' · ') || null;
-  // 연결 전용 앱은 두 제공자 모두 수집과 구분한다.
+  // 연결 전용 길은 수집과 구분한다.
   if (isChatgptRoute(r) || r.connection_only) return { blockedNote, ...connectionRowView(r) };
   const name = ROUTE_NAME[r.kind];
   switch (r.state) {
@@ -312,6 +314,7 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
       if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄습니다. 원인을 확인하고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
+      if (r.trouble) return { blockedNote, word: r.trouble.text, button: '원인 보기', bucket: 'half' };
       //  (#6539) 라이블리 앱 길도 «연결됨» 일 수 있다(모으지 않는 구글 캘린더 줄) — 받침에 맞춰 «앱으로» 라 쓴다.
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 연결됨`, button: null, bucket: 'on' };
     case 'set_scope':
@@ -386,6 +389,8 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
   if (isChatgptRoute(r)) return routeCollects(r)
     ? `내 ${aiBrand(r)} 계정에 연결한 ${CHATGPT_WHAT[r.ai_app ?? '']?.blurb ?? `${aiName(r, label)}에서 자료를 모읍니다.`}`
     : `내 ${aiBrand(r)} 계정에 ${aiName(r, label)} 앱을 연결하는 방법입니다. 내가 볼 수 있는 것만 읽습니다.`;
+  //  Microsoft 365 커넥터에는 일정과 파일도 있다 — 모으는 것은 메일이라고 말한다.
+  if (r.kind === 'ai' && r.ai_app === 'outlook') return `내가 Claude에 연결해 둔 ${aiName(r, label)} 커넥터로 내 아웃룩 메일을 모읍니다.`;
   if (r.kind === 'ai') return `내가 Claude에 연결해 둔 ${aiName(r, label)} 커넥터로 모읍니다. 내가 볼 수 있는 것만 모읍니다.`;
   return `${label}에서 만든 토큰으로 연결합니다. 그 토큰이 볼 수 있는 것을 모읍니다.`;
 }
@@ -416,7 +421,7 @@ export function routeStateText(r: RouteIn, a: Pick<ConnectAppIn, 'label' | 'app_
   if (isChatgptRoute(r)) return chatgptStateText(r, L);
   switch (r.state) {
     case 'collecting': return r.stalled ? '자동 수집이 멈췄습니다. 같은 오류가 반복되어 자동으로 껐습니다.' : '모으고 있습니다.';
-    case 'connected': return `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
+    case 'connected': return r.trouble?.text ?? `Claude에 ${aiName(r, L)} 커넥터가 연결돼 있습니다.`;
     case 'set_scope': return '수집이 꺼져 있습니다.';
     case 'reconnect': return r.token_check ? (r.token_note ?? '') : r.kind === 'ai' ? `Claude에서 ${aiName(r, L)} 커넥터에 다시 로그인해야 합니다.` : '다시 로그인해야 합니다.';
     case 'register': {
@@ -493,7 +498,7 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
  *  서버가 허용 화면 주소를 주는 문이 있고(apps/builtin/connect/ui/hub-model.ts DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
  *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
  */
-export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'google-drive', 'google-calendar', 'outlook', 'github']);
+export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'google-drive', 'google-calendar', 'outlook', 'onedrive', 'dropbox', 'github']);
 
 /**
  * (#5999 · 2026-12-15 상민 «AI 커넥터로 연결하는 앱은 그 AI 로그인이 안 돼 있으면 로그인부터») 이 앱이 **AI 계정 길로 잇게 될 앱**이면 그 길이 쓰는 AI 의

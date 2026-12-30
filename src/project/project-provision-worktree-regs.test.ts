@@ -81,7 +81,7 @@ try {
     const before = fs.readFileSync(gitfileB, "utf8");
     fs.rmSync(gitfileB, { force: true });                                   // ⚠ 윈도우: git 이 만든 .git 은 hidden 이라 덮어쓰기 EPERM — 지우고 쓴다
     fs.writeFileSync(gitfileB, `gitdir: ${adminA}\n`);
-    await assert.rejects(() => provision(3646), /다른 워크트리의 git 등록/, "남의 admin 을 잇고 있는 워크트리를 조용히 재사용했다(사고 상태에 세션을 앉힘)");
+    await assert.rejects(() => provision(3646), /git 정보가 다른 작업 폴더/, "남의 admin 을 잇고 있는 워크트리를 조용히 재사용했다(사고 상태에 세션을 앉힘)");
     assert.equal(fs.readFileSync(gitfileB, "utf8"), `gitdir: ${adminA}\n`, "거절하면서 gitfile 을 고쳤다 — 아무것도 고치지 않아야 한다");
     assert.ok(fs.existsSync(adminA) && norm(adminBack(adminA)) === norm(path.join(wtA, ".git")), "거절하면서 A 의 admin 을 건드렸다");
     fs.rmSync(gitfileB, { force: true });

@@ -7,7 +7,21 @@ const text = fs.readFileSync(new URL('../src/terminal/session-launch.ts', import
 const source = ts.createSourceFile('session-launch.ts', text, ts.ScriptTarget.Latest, true);
 const functions = ['launchSession', 'attachLaunchTask'];
 const code = source.statements.filter(s => ts.isFunctionDeclaration(s) && functions.includes(s.name?.text))
-  .map(s => s.getText(source).replace(/^export /, '')).concat(instanceFunctions()).join('\n');
+  .map(s => s.getText(source).replace(/^export /, '')).concat(instanceFunctions(),
+    guards('initial-agent', ['checkAgentSession']), guards('opening', ['checkOpening', 'needsOpening'])).join('\n');
+
+// 담당 · 세션 도구 검사는 실제 서버 함수를 거친다. 계정·DB와 실행기 호출만 모의 처리한다.
+function guards(file, names) {
+  const path = '../src/terminal/' + file + '.ts';
+  const module = ts.createSourceFile(path, fs.readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+  const fns = module.statements.filter(s => ts.isFunctionDeclaration(s) && names.includes(s.name?.text));
+  assert.equal(fns.length, names.length);
+  return fns.map(s => s.getText(module).replace(/^export /, ''));
+}
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
 
 function instanceFunctions() {
   const names = new Set(['registerSessionInstance', 'reviveSessionInstance']);
@@ -19,10 +33,15 @@ const compiled = ts.transpileModule(code, { compilerOptions: { target: ts.Script
 for (const nodeId of ['', 'mac']) {
   for (const kind of ['human', 'auxiliary']) {
     test(`creation ${nodeId || 'central'}/${kind}: only human work creates an initial home instance and task`, async () => {
-      const calls = { instances: 0, tasks: 0, created: [], mirrored: [] };
+      const calls = { instances: 0, tasks: 0, created: [], mirrored: [], opened: [] };
       const session = { id: 'box-alice-12345678', label: 'deploy', harness: 'shell', flags: {} };
       const create = async (input) => { calls.created.push(input); return { ...session, label: input.label, harness: input.harness }; };
       const deps = {
+        HttpError,
+        openConversationSession: async (input, member, node, start) => {
+          calls.opened.push({ member, node, agent: input.agentKey, assets: input.sessionAssets, prior: calls.created.length });
+          return start();
+        },
         idOf: u => u.userId, isWorkSession: k => k === 'human',
         createSession: async (_u, input) => create(input),
         createAppInstance: async () => { calls.instances++; },
@@ -49,6 +68,12 @@ for (const nodeId of ['', 'mac']) {
       assert.equal(result.kind, kind);
       assert.deepEqual(result.creationOrigin, origin);
       if (nodeId) assert.deepEqual(calls.mirrored[0].creationOrigin, origin);
+      const withAgent = { ...input, harness: 'codex', agentKey: 'writer', sessionAssets: { hooks: [], apps: ['bulletin'] } };
+      const run = next => launch({ userId: 'alice' }, next, { nodeId, invites: [] });
+      await assert.rejects(() => run({ ...withAgent, harness: 'shell' }), { status: 400 });
+      await assert.rejects(() => run({ ...withAgent, agentKey: undefined, resume: 'existing' }), { status: 400 });
+      if (kind === 'auxiliary') await assert.rejects(() => run(withAgent), { status: 400 });
+      assert.equal(calls.created.length, 1, 'invalid selections cannot start a session');
       // 기존 노드가 이름만 돌려줘도 첫 화면과 복원 기록에 임시 제목의 출처가 함께 남아야 한다.
       if (nodeId && kind === 'human') {
         const first = await launch({ userId: 'alice' }, { ...input, harness: 'codex', label: '', initialPrompt: '배포 확인.' }, { nodeId, invites: [] });
@@ -56,6 +81,16 @@ for (const nodeId of ['', 'mac']) {
           assert.equal(row.label, '배포 확인');
           assert.equal(row.labelSource, 'rule');
         }
+      }
+      if (kind === 'human') {
+        const prior = calls.created.length;
+        await run(withAgent);
+        assert.deepEqual(calls.opened.at(-1), {
+          member: 'alice', node: nodeId || null, agent: 'writer', assets: withAgent.sessionAssets, prior,
+        }, 'agent and assets are applied before the first launch');
+        assert.equal(calls.created.length, prior + 1);
+        assert.equal(calls.instances, prior + 1);
+        assert.equal(calls.tasks, prior + 1);
       }
     });
   }
@@ -72,4 +107,97 @@ for (const kind of ['auxiliary', 'human', null]) {
       assert.equal(instances, kind !== 'auxiliary' && ['none', 'closed'].includes(state) ? 1 : 0);
     });
   }
+}
+
+// /restore의 실제 생성·소속 기록 구간을 실행한다. 서로 다른 번호와 반환값을 사용해
+// 원본이나 다른 노드가 돌려준 번호를 정리하는 실수도 검출한다.
+const routes = fs.readFileSync(new URL('../src/terminal/routes.ts', import.meta.url), 'utf8');
+const restoreAt = routes.indexOf('app.post("/api/ui/terminal/sessions/:id/restore"');
+function restorePart(start, stop) {
+  const i = routes.indexOf(start, restoreAt), j = routes.indexOf(stop, i);
+  assert.ok(restoreAt >= 0 && i > restoreAt && j > i, '복원 구간을 찾지 못했다');
+  return routes.slice(i, j)
+    .replace('await import("../agent-runtime/session-assets.js")', 'assets')
+    .replace('await import("../apps/session-apps.js")', 'apps');
+}
+const restoreSteps = {
+  node: restorePart('const remoteInput = await prepareRemoteAppSession(input, owner)', 'await mirrorNodeSession({ ...session, invites }'),
+  box: restorePart('const sameId = await sameIdRestoreOn(goneVerdict)', 'const inRow = mappedId'),
+};
+const tenantFn = source.statements.find(s => ts.isVariableStatement(s) &&
+  s.declarationList.declarations.some(d => d.name.getText(source) === 'recordSessionTenant'));
+const restoreHelpers = [tenantFn.getText(source).replace(/^export /, ''),
+  ...guards('../node/provision-remote', ['bindNodeSessionProjectOrKill']),
+  ...guards('../sessions/gateway-capabilities', ['stageSessionCarry'])].join('\n');
+for (const [host, body] of Object.entries(restoreSteps)) {
+  const js = ts.transpileModule(restoreHelpers + '\nasync function restore() {\n' + body + '\n}', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  test(`복원 직후 ${host} 소속 기록 실패 시 종료 확인과 이번 승계만 연결한다`, async () => {
+    const original = 'box-m-11111111', next = 'box-m-22222222', member = 'm';
+    for (const failure of host === 'node' ? ['tenant', 'project', 'none'] : ['tenant', 'reuse', 'none']) {
+      for (const reply of failure === 'none' ? ['ok'] : host === 'node' ? ['ok', 'timeout', 'negative'] : ['ok', 'timeout']) {
+        const calls = [], same = failure === 'reuse', target = same ? original : next;
+        const kill = async sid => {
+          calls.push(['kill', sid]);
+          if (reply === 'timeout') throw Error('no confirmation');
+          return { ok: reply === 'ok' };
+        };
+        const pickup = async (from, to, undo) => {
+          calls.push(['carry', from, to]);
+          undo.push(async () => { calls.push(['rollback', to]); });
+          return 1;
+        };
+        const input = { projectId: 6933, harness: 'claude' };
+        const deps = {
+          HttpError, id: original, owner: member, input, nodeId: 'node', invites: [], hostProfile: false,
+          home: {}, st: {}, projRef: {}, modelPlan: {}, boxPlan: {}, mappedId: null, goneVerdict: true,
+          logger: { error() {}, warn() {} }, currentTenant: () => ({ id: 'w' }), PRIMARY_TENANT_ID: 'primary',
+          setSessionWorkspace: async sid => {
+            calls.push(['tenant', sid]);
+            if (failure === 'tenant' || same) throw Error('tenant failed');
+          },
+          setExecutionSessionProject: async ({ id }) => {
+            calls.push(['project', id]);
+            return failure === 'project' ? null : { desired_revision: 1 };
+          },
+          markExecutionSessionApplied: async () => {}, revokeSessionHookToken: async () => {},
+          nodeSupports: () => true, lendLogins: async () => {}, registerSessionInstance: async () => {},
+          prepareRemoteAppSession: async i => i, apps: { carrySessionApps: pickup },
+          assets: { resumeSessionAssets: async () => ({ runId: 'run' }), endSessionAssets: async (sid, run) => { calls.push(['end', sid, run]); } },
+          withPreissuedIdentity: async (_user, i, open) => open({ ...i, preissued: { id: next } }, async () => { calls.push(['revoke', next]); }),
+          relayNodeOp: async (_node, op, args) => op === 'create' ? { id: next } : kill(args.id),
+          nodeRpc: async (_node, op, args) => { assert.equal(op, 'kill'); return kill(args.id); },
+          sameIdRestoreOn: async () => same, normalizeSessionKind: () => 'human', carriedSourceOf: () => 'human',
+          createSession: async (_user, i, ready) => {
+            if (i.carryAppsFrom) {
+              const undo = [];
+              await pickup(i.carryAppsFrom, target, undo);
+              ready?.(undo[0]);
+            }
+            return { id: target };
+          },
+          killSession: async (_user, sid) => { await kill(sid); },
+        };
+        const run = new Function(...Object.keys(deps), js + '\nreturn restore;')(...Object.values(deps));
+        if (failure === 'none') await run();
+        else await assert.rejects(run(), { status: failure === 'project' ? 503 : 500 });
+        const expected = same ? [] : [['carry', original, target]];
+        expected.push(['tenant', target]);
+        if (host === 'node' && (failure === 'project' || failure === 'none')) expected.push(['project', target]);
+        if (failure !== 'none') {
+          expected.push(['kill', target]);
+          if (host === 'node' && failure === 'tenant' && reply === 'ok') expected.push(['revoke', target]);
+          if (!same && reply === 'ok') {
+            if (host === 'node') expected.push(['end', target, 'run']);
+            expected.push(['rollback', target]);
+          }
+          if (host === 'node' && failure === 'project') {
+            expected.push(['revoke', target]);
+          }
+        }
+        assert.deepEqual(calls, expected, `${host}/${failure}/${reply}`);
+      }
+    }
+  });
 }

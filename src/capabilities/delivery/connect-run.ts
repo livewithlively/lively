@@ -304,7 +304,7 @@ export async function openConnectRun(
         }
         return chooseConnectPlace(nodes, pref, localNode, direct);
       }, (err) => {
-        if (retry) throw new HttpError(503, "컴퓨터 연결 상태를 확인하지 못했어요.");
+        if (retry) throw new HttpError(503, "컴퓨터 연결 상태를 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
         logger.warn({ err, member: userId }, "가져오기 — 컴퓨터 목록을 못 읽어 중앙으로 정한다(기억한 세션은 그대로 둔다)");
         return { ...chooseConnectPlace([], ""), unknown: true };
       }));
@@ -317,7 +317,7 @@ export async function openConnectRun(
     }
     // 같은 오류 창에서 두 번 눌러도 새 도우미는 하나다. 새 세션이 열리기 전까지 원래 자리를 유지한다.
     if (retry) {
-      if (asked !== remembered) throw new HttpError(409, "이미 다른 연결이 시작됐어요. 가져오기 화면을 다시 열어 주세요.");
+      if (asked !== remembered) throw new HttpError(409, "이미 다른 연결을 시작했습니다. 가져오기 화면을 다시 열어 주세요.");
       replaced = asked;
     }
     //  기억한 세션이 지금 고른 자리와 다른 컴퓨터에 있으면 넣지 않는다(상민 2026-12-12). 화면이 준 이번 차례의 세션은 그대로 잇는다.
@@ -371,7 +371,7 @@ export async function openConnectRun(
     //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
     const failed = (e: unknown): never => {
       if (e instanceof HttpError) throw e;
-      throw new HttpError(503, `가져오기 세션을 열지 못했습니다 — ${(e as Error)?.message ?? e}`, { cause: e });
+      throw new HttpError(503, `가져오기를 시작하지 못했습니다. (${(e as Error)?.message ?? e})`, { cause: e });
     };
     let made: { session_id: string; harness: string; session?: unknown };
     try {
@@ -455,7 +455,7 @@ export async function closeConnectRun(
     throw new HttpError(400, "session_id 꼴이 아닙니다");
   }
   const r = await d.close(userId, asked || null, `${d.tenant()}|${userId}`);
-  if (r.why === "not-helper") throw new HttpError(403, "연결 도우미 세션이 아닙니다 — 이 문은 내 연결 도우미만 닫습니다");
+  if (r.why === "not-helper") throw new HttpError(403, "연결을 돕는 세션이 아닙니다. 여기서는 내 연결을 돕는 세션만 닫을 수 있습니다.");
   //  (상민 2026-12-17) 닫힌 도우미의 «지금 칸» 은 걷는다 — 같은 세션이 다시 쓰여도(이어 하기) 지난 칸으로 턴을 붙들지 않게(격리 리뷰).
   if ((r.closed || r.why === "gone") && r.id) dropStep(stepKey(d.tenant(), userId, r.id));
   if (r.closed) return { closed: true, session_id: r.id };

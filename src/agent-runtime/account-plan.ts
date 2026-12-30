@@ -2,7 +2,7 @@
 //  어느 계정을 어떤 차례로 쓰는지는 여기서 정하지 않는다. 계정 주인은 비용을 내는 사람일 뿐이다 — 도구 권한 · 실행 신원 · 개인 자료는 신원 모듈의 몫이다.
 import { accountId, WORKSPACE_KEY, type Account, type AccountBlock, type Asker, type Candidate, type Refusal } from "../ai-accounts/choose.js";
 import type { AccountRef, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
-import { AUTH_FAIL_RE, PLAN_FAIL_RE, PLAN_STOPPED } from "../agent-jobs/plan.js";
+import { AUTH_FAIL_RE, LOGIN_UNAVAILABLE, PLAN_FAIL_RE, PLAN_STOPPED } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
 
 export const accountKey = (a: AccountRef): string => ("memberId" in a ? `${a.kind}:${a.memberId}:${a.provider}` : `${a.kind}:${a.provider}`);
@@ -56,5 +56,5 @@ export function troubleOf(text: string | null | undefined, atMs: number, localTz
   const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs, localTz);
   if (until !== null) return { kind: "limit", until };
   if (PLAN_FAIL_RE.test(text) || text.includes(PLAN_STOPPED)) return { kind: "plan" };
-  return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") ? { kind: "login" } : null;
+  return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") || text.includes(LOGIN_UNAVAILABLE) ? { kind: "login" } : null;
 }

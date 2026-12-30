@@ -11,6 +11,7 @@ import { askApp } from "../apps/builtin-servers.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
 import { isAdmin } from "./principal.js";
+import { requireScheduleOwner } from "../auth/member-operation.js";
 import { getNode } from "../node/store.js";
 import { nodeHarnesses } from "../node/protocol.js";
 import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } from "../scheduler/node-pin.js";
@@ -43,8 +44,8 @@ async function assertPinHandle(job: { action: string; params: Record<string, unk
   const requester = typeof job.params?.requester === "string" ? job.params.requester.trim() : "";
   if (!pinHandleAllowed({ action: job.action, node, actor, admin: isAdmin(user), requester, kind })) {
     throw new HttpError(403, kind === "widen"
-      ? `노드 '${target}' 를 지정한 잡은 그 노드 주인만 실행·변경할 수 있습니다(공유하지 않은 개인 컴퓨터)`
-      : `노드 '${target}' 를 지정한 잡은 그 노드 주인 · 관리자 · 잡의 의뢰자만 끄거나 지울 수 있습니다`);
+      ? `${target}은(는) 공유하지 않은 개인 컴퓨터입니다. 이 컴퓨터에서 실행하는 예약은 컴퓨터 주인만 실행하거나 바꿀 수 있습니다.`
+      : `${target}에서 실행하는 예약은 그 컴퓨터의 주인, 관리자, 예약을 요청한 사람만 끄거나 지울 수 있습니다.`);
   }
 }
 
@@ -175,11 +176,11 @@ const cronSet: Capability = {
       && [input.label, input.action, input.params, input.interval_sec, input.cron_expr, input.note, input.run_once, input.max_fail_streak].every((v) => v === undefined);
     if (existing?.action === "node_action" && enabledOnly) {
       const { setNodeActionJobEnabled } = await import("../scheduler/node-action-jobs.js");
-      const job = await setNodeActionJobEnabled({ jobId: id, enable: !!input.enabled, actor: String(actor ?? ""), admin: isAdmin(user) });
+      const job = await setNodeActionJobEnabled({ jobId: id, enable: !!input.enabled, actor: String(actor ?? ""), admin: isAdmin(user) }, existing);
       return { job, ...(await firstRunOf(job)) };
     }
     if (input.action === "node_action" || existing?.action === "node_action" || (!existing && id.startsWith(NODE_ACTION_ID_PREFIX))) {
-      throw new HttpError(400, "node_action 은 노드 화면(내 설정 ▸ 내 컴퓨터 · 관리 ▸ 컴퓨터)이 까는 잡입니다 — 여기서는 켜고 끄기만 할 수 있습니다");
+      throw new HttpError(400, "컴퓨터 화면에서 만든 저장 공간 정리 예약입니다. 여기서는 켜고 끌 수만 있습니다.");
     }
     //  #6097 — 노드를 지정한 잡(node-pin.ts 머리말). 개인 노드는 그 주인만 만들고 고치며 주인 이름으로만 돈다 · 공유 노드는
     //   위탁과 같은 술어. 실행 신원(requester)과 켠 사람(enabled_by)은 서버가 다시 쓴다(입력값을 믿지 않는다).
@@ -193,6 +194,28 @@ const cronSet: Capability = {
     const narrowingOnly = !!existing && input.enabled === false
       && [input.label, input.action, input.params, input.interval_sec, input.cron_expr, input.note, input.run_once, input.max_fail_streak].every((v) => v === undefined);
     let saveParams: Record<string, unknown> | null = inputParams;
+    // 지정 노드의 실행 계정은 아래 pinSaveVerdict가 직접 정한다. 기존 설정에 새 입력을 덮기 전에도 확인한다.
+    const changesRun = !existing || inputParams || input.action !== undefined || input.enabled === true ||
+      input.interval_sec !== undefined || cronProvided || input.run_once !== undefined || input.max_fail_streak !== undefined;
+    // 업무 도구에서 이전부터 허용한 중지 상태의 시간 편집만 유지한다. 켜기·실행·본문 변경·노드 지정에는 적용하지 않는다.
+    // 저장 직전에도 updateCronJob이 처음 읽은 판과 중지 상태가 같은지 확인한다.
+    const pausedEdit = user?.run && !user.run.grant && !user.appId && existing?.enabled === false &&
+      existing.action === "agent_headless" && !oldTarget && !newTarget && input.enabled !== true &&
+      !finalParams.session && [input.action, input.params, input.run_once, input.max_fail_streak].every(v => v === undefined) &&
+      (input.interval_sec !== undefined || cronProvided);
+    const run = pausedEdit ? await (await import("../v6/record/run-store.js")).loadRun(user.run.run) : null;
+    const agentSchedule = run && !run.closed && run.identity.kind === "agent" && run.identity.memberId === user.userId;
+    if (!narrowingOnly && !agentSchedule && changesRun) {
+      const member = user?.userId ?? "";
+      if (existing && !oldTarget) await requireScheduleOwner(member, existing);
+      if (!newTarget) {
+        await requireScheduleOwner(member, { action: finalAction, params: finalParams, created_by: existing?.created_by });
+        // 사람이 직접 지정한 지시는 실행 시점에 웍스의 다른 실행 계정으로 바뀌지 않게 한다.
+        if (finalAction === "agent_inject" || finalAction === "agent_headless") {
+          saveParams = { ...finalParams, requester: member };
+        }
+      }
+    }
     if (oldTarget && existing) {
       await assertPinHandle({ action: existing.action, params: existing.params }, user, ctx, narrowingOnly ? "narrow" : "widen");
     }
@@ -254,7 +277,7 @@ const cronSet: Capability = {
       interval_sec: input.interval_sec ?? null, cron_provided: cronProvided, cron_expr: cronVal,
       enabled: input.enabled ?? null, note: input.note ?? null, run_once: input.run_once ?? null,
       max_fail_streak: input.max_fail_streak ?? null, actor,
-    });
+    }, existing);
     return { job, ...(await firstRunOf(job)) };
   },
 };
@@ -274,8 +297,10 @@ const cronDelete: Capability = {
     const id = parseCronId(input.id);
     //  #6097 — 노드를 지정한 잡은 그 노드 주인 · 관리자 · 잡의 의뢰자만 지운다(좁히는 방향). node_action 은 노드 화면의 몫이지만
     //   지우는 것은 끄는 것과 같은 방향이라 같은 판정으로 연다.
-    await assertPinHandle(await getCronJobState(id), user, ctx, "narrow");
-    return { deleted: await deleteCronJob(id), id };
+    const job = await getCronJobState(id);
+    if (!job) return { deleted: false, id };
+    await assertPinHandle(job, user, ctx, "narrow");
+    return { deleted: await deleteCronJob(id, job), id };
   },
 };
 
@@ -283,7 +308,7 @@ const cronDelete: Capability = {
 async function distillJob(id: string): Promise<{ action: string; params: Record<string, unknown> | null; created_by: string | null }> {
   const job = await getCronJobState(id);
   if (!job) throw new HttpError(404, `잡 '${id}' 이(가) 없습니다`);
-  if (!DISTILL_ACTIONS.has(job.action)) throw new HttpError(400, `증류 잡에만 쓸 수 있습니다 — '${id}' 의 액션은 ${job.action} 입니다`);
+  if (!DISTILL_ACTIONS.has(job.action)) throw new HttpError(400, `증류 예약에만 쓸 수 있습니다. ${id}은(는) 증류 예약이 아닙니다.`);
   return job;
 }
 
@@ -308,13 +333,19 @@ const cronRunNow: Capability = {
     //  #6097 — 노드를 지정한 잡은 실행도 넓히는 손잡이다(개인 노드면 주인만). node_action 은 [정리](미리보기 → 승인) 를 쓴다 —
     //   즉시 실행은 곧 적용이라 «미리 보고 고른 것만 지운다» 를 건너뛴다.
     const state = await getCronJobState(id);
-    if (state?.action === "node_action") throw new HttpError(400, "노드 작업은 즉시 실행하지 않습니다 — 노드 화면의 [정리](미리보기 → 적용)를 쓰세요");
+    if (!state) {
+      if (input.lanes_only === true) throw new HttpError(404, `잡 '${id}' 이(가) 없습니다`);
+      // 없는 일정을 다시 읽어 그 사이 새로 생긴 같은 번호의 작업을 실행하지 않는다.
+      return { status: "error", summary: { error: "no such cron job: " + id } };
+    }
+    if (state.action === "node_action") throw new HttpError(400, "저장 공간 정리는 여기서 바로 실행할 수 없습니다. 컴퓨터 화면에서 미리 본 뒤 [정리]를 눌러 주세요.");
     await assertPinHandle(state, user, ctx, "widen");
-    const agentKey = agentOnJob(state?.action, state?.params);
+    if (!nodePinTarget(state.action, state.params)) await requireScheduleOwner(user?.userId ?? "", state);
+    const agentKey = agentOnJob(state.action, state.params);
     if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
-    if (input.lanes_only !== true) return runCronById(id);
-    await distillJob(id);
-    return runCronById(id, { lanes_only: true });
+    if (input.lanes_only === true && !DISTILL_ACTIONS.has(state.action))
+      throw new HttpError(400, `증류 잡에만 쓸 수 있습니다 — '${id}' 의 액션은 ${state.action} 입니다`);
+    return runCronById(id, input.lanes_only === true ? { lanes_only: true } : undefined, state);
   },
 };
 
@@ -342,7 +373,7 @@ const cronRunPlan: Capability = {
     const job = await distillJob(id);
     const params = { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) };
     const plan = await askApp("distill.runPlan", { action: job.action, params, createdBy: job.created_by });
-    if (!plan) throw new HttpError(409, "증류 앱이 꺼져 있어 이 잡은 아무것도 내지 않습니다 — 앱 목록에서 증류를 켜면 다시 돕니다");
+    if (!plan) throw new HttpError(409, "증류 앱이 꺼져 있어 이 예약은 결과를 만들지 않습니다. 앱 목록에서 증류를 켜면 다시 실행됩니다.");
     return { id, action: job.action, plan };
   },
 };

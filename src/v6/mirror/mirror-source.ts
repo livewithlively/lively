@@ -36,6 +36,10 @@ export function sourceKindOf(system: string): string {
     case "gitlab": return "gitlab_issue"; // #2247 이슈·MR 대화·릴리스 — GitHub 과 같은 증류기(issue-threads)가 잡는다
     case "linear": return "linear_issue"; // #2247 이슈·댓글·문서 — 같은 증류기(issue-threads)
     case "zotero": return "zotero_item";  // Zotero 논문 한 편(서지 + 주석 + 노트) · 독립 노트 — 증류 기준이 논문 단위라 따로 둔다
+    case "database": return "database";   // #6921 표 구조와 고른 줄 — 증류 기준이 구조 문서 단위라 따로 둔다
+    case "onedrive": return "onedrive_file";   // #6921 — 앱마다 종류를 둔다(자료함 필터 · 증류 업무의 match_kinds 가 앱별로 갈린다)
+    case "dropbox": return "dropbox_file";     // #6921
+    case "gcalendar": return "calendar_event"; // #6921 일정 하나
     default: return "other";
   }
 }

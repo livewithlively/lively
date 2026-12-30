@@ -163,8 +163,17 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
   await step("A8 상시 세션에 넣는 작업에서도 갈라진다", async () => {
     await wipe(); await lane("a", { by: "lively" }); await source("a");
     await sql(W1, `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES('inj', 'inj', 'distill_sources', '{"session":"없는-세션"}', 600, true, 'boss')`);
-    const { rows, summary } = await go(W1, "inj"); await sql(W1, `DELETE FROM org_cron WHERE id = 'inj'`);
-    assert.deepEqual(rows.map((r) => [r.marker, r.profile, r.status]), [["cron:inj#a", "app", "done"]]); assert.equal(summary.by, "lively");
+    await refused(go(W1, "inj"), 403);
+    // 본인이 소유한 대화를 고른 경우에만 상시 세션으로 전달할 수 있다.
+    await sql(W1, "INSERT INTO org_session_state(id,owner,label,dir) VALUES('box-boss-a080cc00','boss','증류 시험','/tmp')");
+    await sql(W1, `UPDATE org_cron SET params='{"session":"box-boss-a080cc00"}' WHERE id='inj'`);
+    try {
+      const { rows, summary } = await go(W1,"inj");
+      assert.deepEqual(rows.map((r) => [r.marker, r.profile, r.status]), [["cron:inj#a", "app", "done"]]); assert.equal(summary.by, "lively");
+    } finally {
+      await sql(W1, "DELETE FROM org_cron WHERE id='inj'");
+      await sql(W1, "DELETE FROM org_session_state WHERE id='box-boss-a080cc00'");
+    }
   });
 
   // ── 아무것도 고르지 않은 몫의 기본값(#6131) ──
@@ -657,7 +666,12 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     await sql(W1, `UPDATE org_cron SET enabled = false WHERE id IN ('사람', '거듭')`); await sql(W1, `UPDATE org_cron SET auto_disabled_at = now(), auto_disabled_reason = '연속 실패 5회 — 자동 정지(마지막 상태: error)' WHERE id = '거듭'`);
     await upkeep(); assert.deepEqual(await on(), { all: true, 사람: false, 거듭: false, 붙이기: false, 관리: false, "업무 사람": false, "업무 담당": false, "업무 a": true });
     //  담당 에이전트가 멈춰 있으면 기다렸다가, 다시 일하면 켠다
-    await fresh(); await lane("a"); await upkeep(); const [agent] = await sql(W1, `SELECT d.agent_key AS key, a.stage FROM org_distill_agent d JOIN agent a ON a.key = d.agent_key`); assert.ok(agent?.key, "담당 에이전트가 있다");
+    await fresh(); await lane("a"); await upkeep();
+    assert.equal((await sql(W1, "SELECT agent_key FROM org_distill_agent")).length, 0, "정비만으로 새 담당을 만들지 않는다");
+    await inW(W1, () => registry.get("org_distill_agent_set").handler({ initial_setup:true },
+      { userId:"boss", tokenSource:"session", scopes:["admin","runtime","items","context","memory"] },
+      { source:"web", actor:"boss" }));
+    await upkeep(); const [agent] = await sql(W1, `SELECT d.agent_key AS key, a.stage FROM org_distill_agent d JOIN agent a ON a.key = d.agent_key`); assert.ok(agent?.key, "담당 에이전트가 있다");
     await died("all"); cloud.base = true; await sql(W1, `UPDATE agent SET stage = 'paused' WHERE key = $1`, [agent.key]);
     try { await upkeep(); assert.equal((await on()).all, false); assert.ok(!(await told()).includes("distill-wake")); } finally { await sql(W1, `UPDATE agent SET stage = $2 WHERE key = $1`, [agent.key, agent.stage]); }
     await upkeep(); assert.deepEqual(await on(), { all: true, "업무 a": true });

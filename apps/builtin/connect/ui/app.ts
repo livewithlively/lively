@@ -22,16 +22,16 @@ import {
   autoFolders, backPlace, bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, type CentralLogin, clearWelcomeDeferred, desktopDownloader, deviceStore,
   type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
   type ImportLoginTarget, isAuthPage, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
-  openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, requestOpenRoute, sessionDefaults,
+  openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, repositoryNotice, requestOpenRoute, sessionDefaults,
   setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
   type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
 } from '@lively/shell';
-import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, svcTile, toast, touchText } from '@lively/ui';
+import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, sayInto, svcTile, toast, touchText } from '@lively/ui';
 import { KIND_LABEL, unitDisplayName, type UnitIn } from './board-model.js';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './detail.js';
 import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
-  type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectionOnlyApp,
+  type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectedOnly, connectionOnlyApp,
   connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
   detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, directUseSkips, directUseTileKey, fixWord, halfGraceOver, helperFirstPage, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
@@ -608,12 +608,18 @@ async function twice<T>(ask: () => Promise<T>): Promise<T> {
     return ask();
   }
 }
+async function loadImportRepos(): Promise<string[] | 'inactive' | null> {
+  if (await repositoryNotice()) return 'inactive';
+  const r = await api('/api/ui/repos').catch(() => null);
+  const rows = r?.domainmapRepos ?? r?.repos;
+  return Array.isArray(rows) ? rows.map(x => String(x?.clone_url ?? '')) : null;
+}
 async function loadAll(browser = false): Promise<Loaded> {
   const [ai, status, mine, repos, dbs] = await Promise.all([
     twice(() => api('/api/ui/me/ai-accounts')).then((r: any) => visibleAiRows((Array.isArray(r?.accounts) ? r.accounts : []) as AiAccountRow[])).catch(() => null),
     twice(loadConnectStatus).catch(() => null),
     loadMyApps(),
-    api('/api/ui/repos').then((r: any) => (Array.isArray(r?.domainmapRepos ?? r?.repos) ? ((r.domainmapRepos ?? r.repos) as any[]).map((x) => String(x?.clone_url ?? '')) : null)).catch(() => null),
+    loadImportRepos(),
     hasScope('admin')
       ? api('/api/ui/org/db-sources').then((r: any) => (Array.isArray(r?.sources) ? (r.sources as any[]).map((x) => ({ driver: String(x?.driver ?? ''), host: typeof x?.host === 'string' ? x.host : null })) : null)).catch(() => null)
       : Promise.resolve(null),
@@ -1165,6 +1171,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!it || via?.provider !== 'claude' || !sid || RUN.sent !== it.key || sending || handoff || asks.length || checkingCollection === it) return;
     const route = allTiles().find((t) => t.key === via.tileKey)?.aiRoutes?.claude;
     if (route?.connectionOnly || route?.state !== 'connected' || !route.app) return;
+    //  (#6921) 지금 연결된 메일함을 읽지 못했으면 전에 읽은 기록이 있어도 끝이 아니다.
+    if (route.trouble && route.trouble !== 'stuck') return;
     // Claude의 연결 상태는 커넥터 확인 결과다. 같은 앱에서 내 Claude가 맡아 읽은 활성 단위까지 확인한다.
     checkingCollection = it;
     try {
@@ -1662,7 +1670,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     login = null; detail = null; detailRow = null; aiPage = false;
     const again = RELOGIN_WHY.has(o.why ?? '') && t.central === true && !(o.addr && (reloginSeen(o) || redone(o)));
     const app = flowApp(o);
-    const connectionOnly = !!app && connectionOnlyApp(app) && o.why !== 'distill';
+    const only = !!app && (connectionOnlyApp(app) || app.aiRoutes?.[t.icon === 'codex' ? 'chatgpt' : 'claude']?.connectionOnly === true);
+    const connectionOnly = only && o.why !== 'distill';
     const checkOnly = !connectionOnly && !again && t.central === true && !hl;
     const first: PlanItem | null = again || t.central !== true || checkOnly
       ? { ...loginItem({ ai: t.icon, label: t.label, pc: t.pc === true }), again, checkOnly, connectionOnly }
@@ -1953,7 +1962,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const first = detailTile(allTiles(), want, detailRow);
     const named = allTiles().some((t) => t.pane === want && t.key === detailRow);   // 줄을 눌러 열었나(주소로 열었으면 아니다)
     const collectionOff = first?.collectionOff === true;
-    const linked = !!first && !collectionOff && !connectionOnlyApp(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    const linked = !!first && !collectionOff && !connectedOnly(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
     //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
     //   로 끝을 재는데, ChatGPT 길은 이미 다른 길로 이어진 앱에도 있고(그 칸은 올리자마자 끝난 것이 된다) 이어도 앱 칸의 연결 여부를 바꾸지 않는다.
     //   앱 안에서만(맡길 세션이 있을 때) 준다 — 웹에서는 상세의 직접 여는 링크가 남는다. AI 가 없으면 begin 이 AI 계정부터 연결하게 한다.
@@ -1964,6 +1973,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (item.connectionOnly) {
           const login = loginNeed(item.ai, groups!.ai);
           enqueue(login ? [{ ...loginItem(login), connectionOnly: true }, item] : [item]);
+          return;
+        }
+        //  모으는 Claude 길(아웃룩)은 차례 칸으로 세운다 — 첫 수집까지 확인하고 끝난다(checkClaudeCollection).
+        if (provider === 'claude') {
+          const login = loginNeed('claude', groups!.ai);
+          enqueue([...(login ? [loginItem(login)] : []), item]);
           return;
         }
         const job = { say: connectSayVia(first.label, provider), what: HUB_COPY.whatVia(first.label) };
@@ -2702,7 +2717,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
     //  (원준 2026-12-23 «상단에 브라우저 목업 · 아래에 1·2·3») 어느 AI 든 큰 한 줄 · 브라우저 그림 · 걸음 카드 셋이다. 그림 아래의 덧붙임 글은 두지 않는다.
-    const doLine = el('p', { class: 'cnh-tlh-do', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }) as HTMLElement;
+    const doLine = el('p', { class: 'cnh-tlh-do', say: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }) as HTMLElement;
     const host = el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label }) as HTMLElement;
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
@@ -3084,8 +3099,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, cur ? HUB_COPY.restK : HUB_COPY.restKTalk),
         el('b', { class: 'cnh-now-t', text: HUB_COPY.restT }),
         !cur && RUN.what ? el('p', { class: 'cnh-rest-what', text: HUB_COPY.restWhat(RUN.what) }) : el('span'),
-        el('p', { class: 'cnh-now-s', text: cur ? HUB_COPY.restSPlan(cur.label) : HUB_COPY.restSTalk }),
-        RUN.restErr ? el('p', { class: 'cnh-rest-err', role: 'alert', text: RUN.restErr }) : el('span'),
+        el('p', { class: 'cnh-now-s', say: cur ? HUB_COPY.restSPlan(cur.label) : HUB_COPY.restSTalk }),
+        RUN.restErr ? el('p', { class: 'cnh-rest-err', role: 'alert', say: RUN.restErr }) : el('span'),
         el('div', { class: 'cnh-rest-acts' }, go, manualSeatButton(),
           el('button', { class: 'btn btn-ghost cnh-rest-x', type: 'button', text: HUB_COPY.close, onclick: () => miniBtn.click() })));
       if (nowTick) { clearInterval(nowTick); nowTick = undefined; }
@@ -3107,9 +3122,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       void advance(dnow.external ? undefined : dnow.key);
     };
     nowHost.replaceChildren(el('div', { class: 'cnh-now-h' }, aiNow ? el('span', { class: 'cnh-live', 'aria-hidden': 'true' }) : null, me ? HUB_COPY.nowK : HUB_COPY.nowKAi),
-      el('b', { class: 'cnh-now-t', text: t }),
+      el('b', { class: 'cnh-now-t', say: t }),
       //  (원준 2026-12-23 «문장 단위로 줄바꿈») 팀 창의 카드 글은 문장마다 줄을 바꾼다(connect.css white-space: pre-line).
-      sub ? el('p', { class: 'cnh-now-s', text: team ? sub.replace(/([.!?])\s+/g, '$1\n') : sub }) : el('span'),
+      sub ? el('p', { class: 'cnh-now-s', say: team ? sub.replace(/([.!?])\s+/g, '$1\n') : sub }) : el('span'),
       codeNow ? el('div', { class: 'cnh-code-acts' },
         el('button', { class: 'btn btn-primary btn-sm cnh-code-pick', type: 'button', text: HUB_COPY.codePickGo, onclick: () => pickCode(it!) }),
         el('button', { class: 'btn btn-ghost btn-sm cnh-code-later', type: 'button', text: HUB_COPY.codePickLater, onclick: () => laterCode(it!) })) : el('span'),
@@ -3133,7 +3148,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       ...(execution ? [el('p', { class: 'cnh-now-s', text: [execution.computer, aiLabel].join(' · ') })] : []),
       ...(retry ? [el('button', { class: 'btn btn-sm cnh-now-retry', type: 'button', text: RUN.resuming ? '코덱스를 열고 있어요' : retry,
         onclick: () => { void resume('codex'); } })] : []),
-      ...(retry && RUN.restErr ? [el('p', { class: 'cnh-now-s', role: 'alert', text: RUN.restErr })] : []),
+      ...(retry && RUN.restErr ? [el('p', { class: 'cnh-now-s', role: 'alert', say: RUN.restErr })] : []),
       aiNow ? el('div', { class: 'cnh-flow', role: 'progressbar', 'aria-label': HUB_COPY.nowKAi }) : el('span'),
       aiNow && it ? nowTime : el('span'));
     if (team && it) nowHost.append(teamProg);
@@ -3173,7 +3188,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     webFrame.dataset.cover = say || !teamNotice.hidden ? 'true' : 'false';
     if (say) coverT.textContent = say;
     //  세션이 서기 전 — 브라우저가 아직 없다. «AI가 준비하고 있어요».
-    coverS.textContent = booting && !stood ? HUB_COPY.coverBoot : it && RUN.codeWait.has(it.key) ? HUB_COPY.coverCodeS : it && it.askVia ? HUB_COPY.coverAskViaS : HUB_COPY.coverS;
+    sayInto(coverS, booting && !stood ? HUB_COPY.coverBoot : it && RUN.codeWait.has(it.key) ? HUB_COPY.coverCodeS : it && it.askVia ? HUB_COPY.coverAskViaS : HUB_COPY.coverS);
   }
   /** AI 차례가 얼마나 됐나 — 1분이 지나면 «N분째» 와 기다려 달라는 말. */
   function paintNowTime(): void {
@@ -3250,7 +3265,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h' }, el('p', { class: 'cnh-plan-t', text: RUN.plan.every((x) => x.kind === 'login' || x.kind === 'seat') ? HUB_COPY.flowList : HUB_COPY.planLabel })),
-      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
+      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', say: RUN.note }) : null,
       el('ol', { class: 'cnh-plan-list' }, ...items),
     ].filter((x): x is HTMLElement => !!x));
   }
@@ -3755,7 +3770,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         const ic = el('span', { class: 'cnh-pt-ic', 'aria-hidden': 'true' }) as HTMLElement;
         ic.innerHTML = p.ic;
         ic.append(el('span', { class: 'cnh-pt-n', text: String(i + 1) }));
-        return el('li', { class: 'cnh-pt' }, ic, el('div', { class: 'cnh-pt-txt' }, el('b', { class: 'cnh-pt-t', text: p.t }), el('p', { class: 'cnh-pt-d', text: p.d })));
+        return el('li', { class: 'cnh-pt' }, ic, el('div', { class: 'cnh-pt-txt' }, el('b', { class: 'cnh-pt-t', say: p.t }), el('p', { class: 'cnh-pt-d', say: p.d })));
       });
       const cancel = el('button', { class: 'btn btn-ghost cnh-m-cancel', type: 'button', text: HUB_COPY.cancel }) as HTMLButtonElement;
       const ok = el('button', { class: 'btn btn-primary cnh-m-go', type: 'button', text: HUB_COPY.mGo }) as HTMLButtonElement;

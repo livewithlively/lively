@@ -481,7 +481,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     const goSwap = btns(mg).find((b) => b.textContent === '바꾸기');
     const swapSteps = (mg.querySelector('.cn-reg-swap ol.cn-reg-steps') || {}).textContent || '';
     R.g3_swap_btn = !!goSwap && !btns(mg).some((b) => b.textContent === '등록')
-      && swapSteps.indexOf('[바꾸기] 를 누릅니다') >= 0 && swapSteps.indexOf('[등록] 을') < 0;
+      && swapSteps.indexOf('바꾸기를 누릅니다') >= 0 && swapSteps.indexOf('등록을 누') < 0;
     const sins = Array.from(mg.querySelectorAll('.cn-reg-form input'));
     set(sins[0], ' new-client '); set(sins[1], 'new-secret');
     const before3 = posts().length;
@@ -496,7 +496,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</st
     delBtn.click();
     const dlg = await until(() => document.querySelector('.ov-confirm'));
     const lines = dlg ? Array.from(dlg.querySelectorAll('.ov-confirm-line')).map((x) => x.textContent) : [];
-    R.g4_lines = lines.length === IMP.remove.length && lines.every((x, i) => x === IMP.remove[i]);
+    R.g4_lines = lines.length === IMP.remove.length && lines.every((x, i) => x === IMP.remove[i].split('[').join('').split(']').join(''));
     btns(dlg).find((b) => b.textContent === '취소').click();
     await sleep(80);
     R.g4_cancel = unregPosts().length === 0 && !document.querySelector('.ov-confirm') && reloadsOf('g') === r4;
@@ -611,7 +611,7 @@ check("a1_plain", "A1 맡길 길이 없으면 종전 그대로 · 이미 이어�
   const SOON_ON = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 돼 있지만 수집은 아직 시작되지 않습니다.";
   const SOON_OFF = "ChatGPT로 자료를 모으는 기능은 준비 중입니다. 연결은 지금 해 둘 수 있습니다.";
   R.h1_card = f("connect").head === "ChatGPT 앱" && same(f("connect").btns, ["ChatGPT로 연결", "ChatGPT에서 직접 열기", "다시 확인"]) && same(f("connect").primary, ["ChatGPT로 연결"])
-    && same(f("connect").hrefs, [h.url]) && /^\[ChatGPT로 연결\]을 누르면 AI가 옆 브라우저에서 ChatGPT에 대신 연결합니다\./.test(f("connect").bl || "")
+    && same(f("connect").hrefs, [h.url]) && /^ChatGPT로 연결을 누르면 AI가 옆 브라우저에서 ChatGPT에 대신 연결합니다\./.test(f("connect").bl || "")
     && same(f("reconnect").btns, ["ChatGPT로 다시 연결", "ChatGPT에서 직접 열기", "다시 확인"]) && f("connect").st === "ChatGPT에서 Gmail 앱을 연결하면 여기서 보입니다.";
   R.h2_via = same(h.via, ["chatgpt", "chatgpt"]) && h.claudeN === 0;
   R.h3_soon = f("linked").soon === SOON_ON && f("linked").st === "ChatGPT에 Gmail 앱이 연결돼 있습니다." && f("connect").soon === SOON_OFF && f("reconnect").soon === SOON_OFF
@@ -683,7 +683,7 @@ check("c10_search", "C10 찾기 칸이 그 밖의 앱에도 먹는다");
 check("g1_closed", "G1 등록한 앱 — «앱 등록 보기 · 바꾸기 · 지우기» 가 접혀 서고, 펴기 전엔 조회하지 않는다");
 check("g2_loaded", "G2 펴면 GET …/registration?app=notion 한 번 · 지금 등록(Client ID)이 보인다");
 check("g3_impact", "G3 [등록 값 바꾸기] — 서버가 준 «다른 앱으로 바꾸면» 문장을 그대로 보인다");
-check("g3_swap_btn", "G3 바꾸기 칸의 단추는 [바꾸기](등록 단추가 아니다) · 걸음 글도 «[바꾸기] 를 누릅니다»");
+check("g3_swap_btn", "G3 바꾸기 칸의 단추는 [바꾸기](등록 단추가 아니다) · 걸음 글도 «바꾸기를 누릅니다»");
 check("g3_post", "G3 채우면 POST /api/ui/org/connect/register {app, values} — 앞뒤 공백은 뗀다");
 check("g3_reload", "G3 바꾼 뒤 다시 그린다");
 check("g4_lines", "★G4 [등록 지우기] — 확인 창에 서버가 준 «지우면» 문장이 전부 있다");

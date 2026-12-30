@@ -6,6 +6,7 @@ import { getWritingFormat } from "../org/store/runtime-config.js";   // 서술 �
 import type { WritingFormat } from "../org/policies/writing-format.js";
 import { z } from "zod";
 import { canSeeProjectRow, canSeeProjectRowVis, projectVisFor, visibleListIds, listVisible, hiddenProjects, PUBLIC_VIEWER } from "../v6/visibility.js";
+import { prepareTaskAssignees } from "../v6/task-participation.js";
 import { releaseProjectDraft } from "../v6/project-draft.js";
 import { HttpError, parseId } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
@@ -684,7 +685,7 @@ export async function myProjectSessionIds(user: LivelyUser, me: string, projectI
 //  남의 도는 세션이 있으면 409 — 그 사람이 끝내야 한다. 세션 쪽이 일부 실패해도 프로젝트는 버린다(skipped 로 알린다).
 export async function trashProjectBundle(user: LivelyUser, me: string, id: number, writeCtx: { actor: string | null; source: string }) {
   const { ids, liveOthers } = await myProjectSessionIds(user, me, id);
-  if (liveOthers > 0) throw new HttpError(409, `다른 사람의 세션 ${liveOthers}개가 이 프로젝트에서 돌고 있어요 — 그 세션이 끝난 뒤에 버릴 수 있습니다`);
+  if (liveOthers > 0) throw new HttpError(409, `다른 사람의 세션 ${liveOthers}개가 이 프로젝트에서 실행 중입니다. 그 세션이 끝난 뒤 휴지통으로 보낼 수 있습니다.`);
   const sessions = ids.length ? await applySessionTrashOp(user, me, "trash", ids, { projectId: id, stopLive: true }) : { done: [], skipped: [] };
   const project = await setProjectTrashed(id, true, writeCtx);
   return { project, sessions };
@@ -762,7 +763,7 @@ const projectPurgeV6: Capability = {
     if (!me) throw new HttpError(401, "로그인이 필요합니다");
     const before = await getProjectRow(input.id);
     if (!before) throw new HttpError(404, `프로젝트 #${input.id} 없음`);
-    if (!before.trashed_at) throw new HttpError(409, "휴지통에 없는 프로젝트예요 — 먼저 휴지통으로 보낸 뒤 완전히 지울 수 있습니다");
+    if (!before.trashed_at) throw new HttpError(409, "휴지통에 없는 프로젝트입니다. 먼저 휴지통으로 보낸 뒤 완전히 지울 수 있습니다.");
     const bundle = await bundleTrashedIds(me, input.id);
     // 화면에서 먼저 정리하지 않은 묶음 세션에도 같은 삭제 범위를 적용한다.
     // 이 프로젝트 자체는 아래 deleteProject에서 한 번만 지운다.
@@ -909,7 +910,7 @@ const projectUpdateV6: Capability = {
     catch (e) {
       // 덮지 않았다 — 화면이 최신 본문을 다시 불러 사람에게 묻는다(곁칸 태스크 부품 · 프로젝트 설정).
       if (e instanceof ProjectBodyConflictError)
-        throw new HttpError(409, "본문이 다른 곳에서 바뀌었습니다 — 최신 본문을 불러와 다시 고쳐 주세요", { body: { conflict: "description" } });
+        throw new HttpError(409, "본문이 다른 곳에서 바뀌었습니다. 최신 본문을 불러와 다시 고쳐 주세요.", { body: { conflict: "description" } });
       throw e;
     }
     const rescheduled = before ? await propagateReschedule(id, before, project, writeCtx) : [];
@@ -1360,7 +1361,15 @@ const knowledgeProjectsV6: Capability = {
 
 // ── 작업(task/subtask) — :id 는 프로젝트. parent_task_id 주면 하위작업(subtask). ──
 // 핸들러가 읽는 이름(REST 는 :id→projectId, body 'parent_task_id'→parentTaskId 매핑).
+const taskAssignees = z.array(z.string().trim().min(1))
+  .describe("공동 담당자의 구성원 id입니다. 사람과 에이전트를 함께 지정할 수 있습니다. 빈 목록을 보내면 담당을 해제합니다.");
+function assigneesFromBody(value: unknown): string[] {
+  const ids = taskAssignees.safeParse(value);
+  if (!ids.success) throw new HttpError(400, "담당 구성원 id를 목록으로 보내 주세요.");
+  return ids.data;
+}
 const taskCreateV6Input = {
+  assignees: taskAssignees.optional(),
   projectId: z.number().int().positive(),
   name: z.string().min(1).max(200),
   description: z.string().max(4000).optional(),
@@ -1370,7 +1379,7 @@ type TaskCreateV6Input = z.infer<z.ZodObject<typeof taskCreateV6Input>>;
 const taskCreateV6: Capability = {
   name: "task_create_v6",
   title: "작업 생성(v6)",
-  description: "프로젝트에 작업(task)을 만든다. parentTaskId 를 주면 하위작업(subtask). 웹 전용.",
+  description: "프로젝트에 작업을 만듭니다. parentTaskId를 지정하면 하위 작업을 만들고, assignees로 공동 담당자를 정할 수 있습니다.",
   scope: "memory",
   input: taskCreateV6Input,
   expose: {
@@ -1384,6 +1393,7 @@ const taskCreateV6: Capability = {
           projectId: parseId(req.params?.id),
           name,
           description: b.description ? String(b.description) : undefined,
+          ...("assignees" in b ? { assignees: assigneesFromBody(b.assignees) } : {}),
           parentTaskId: b.parent_task_id != null && b.parent_task_id !== "" ? parseId(b.parent_task_id) : undefined,
         };
       } }],
@@ -1395,11 +1405,12 @@ const taskCreateV6: Capability = {
     //  ⚠ parentTaskId 를 먼저 본다 — createTask 는 그게 있으면 **그것만으로** 부모를 해소하고 projectId 는 무시한다.
     //   projectId 만 검사하면 "보이는 프로젝트 id + 안 보이는 부모 태스크" 조합으로 남의 프로젝트에 글을 심을 수 있다.
     await assertProjectVisible(input.parentTaskId ?? input.projectId, ctx);
+    const verify = await prepareTaskAssignees(input.parentTaskId ?? input.projectId, input);
     // 서술 형식 — reject 규칙에 걸린 에이전트 본문은 받지 않는다(사람의 웹 입력은 안내만). 이어쓰기는 덧붙이는 조각만 본다.
     const { info: style, rejects, guide } = await checkWriting("project", { title: null, body: input.description ?? null },
       { human: isHumanWriter(user, ctx) });
     if (rejects.length) throw await rejectWriting("project", null, input.name, rejects, guide, ctx);
-    const task = await createTask(input, writeCtx);
+    const task = await createTask(input, writeCtx, verify);
     // #5522 — 일부러 만든 태스크다(세션이 저절로 갖는 태스크는 session-task.ts 가 만들고 이 길을 안 지난다) → 초안이면 푼다.
     await releaseProjectDraft(task.id, "task", writeCtx);
     const rootId = await rootProjectIdOfTaskNode(task); // 하위태스크면 부모 task→프로젝트로 거슬러 해석.
@@ -1452,6 +1463,7 @@ const taskUpdateV6Input = {
   status_raw: z.string().max(120).nullable().optional(),
   priority: z.enum(PRIORITIES).nullable().optional(),
   assignee: z.string().nullable().optional(),
+  assignees: taskAssignees.optional(),
   start_date: z.string().nullable().optional(),
   due_date: z.string().nullable().optional(),
   // #1308 — 날짜가 움직였으면 depends_on 후행 체인도 같은 Δ 로 민다. 명시 opt-in(간트가 켠다).
@@ -1481,6 +1493,7 @@ const taskUpdateV6: Capability = {
         if ("status" in b) patch.status = parseTaskStatus(b.status);
         if ("status_raw" in b) { const rw = b.status_raw; patch.status_raw = (rw == null || rw === "") ? null : String(rw).trim().slice(0, 120); }
         if ("priority" in b) patch.priority = parsePriorityOrNull(b.priority);
+        if ("assignees" in b) patch.assignees = assigneesFromBody(b.assignees);
         if ("assignee" in b) patch.assignee = parseAssigneeOrNull(b.assignee);
         if ("start_date" in b) patch.start_date = parseDateOrNull(b.start_date);
         if ("due_date" in b) patch.due_date = parseDateOrNull(b.due_date);
@@ -1492,6 +1505,7 @@ const taskUpdateV6: Capability = {
   handler: async (input: TaskUpdateV6Input, user: LivelyUser, ctx?: CapabilityCtx) => {
     assertNoContentSecrets(input, new Set(["description_base"]));   // #4501
     await assertProjectVisible(input.id, ctx, "태스크");
+    const verify = await prepareTaskAssignees(input.id, input, true);
     const { id, reschedule_dependents, reason, ...patch } = input;
     // 본문은 교체(description)와 이어쓰기(append_description) 중 하나만 — 함께 오면 의도 모호(교체 후 append?)라 거부.
     if (patch.description !== undefined && patch.append_description !== undefined)
@@ -1506,7 +1520,7 @@ const taskUpdateV6: Capability = {
     //  다른 수정까지 막히지 않게. 옮겨 붙인 첫 지시 인용(프로젝트 이관)은 사람의 지시문이라 그 절만 빼고 본다.
     const { info: style, rejects, guide } = await checkProjectText(patch, id, user, undefined, ctx);
     if (rejects.length) throw await rejectWriting("project", String(id), null, rejects, guide, ctx);
-    const task = await updateTask(id, patch, writeCtx);
+    const task = await updateTask(id, patch, writeCtx, verify);
     const rescheduled = before ? await propagateReschedule(id, before, task, writeCtx) : [];
     const rootId = await rootProjectIdOfTaskNode(task);
     if (rootId) await regenAgents(rootId);  // 이름/상태 등 변경 → AGENTS.md 태스크 인덱스 갱신.

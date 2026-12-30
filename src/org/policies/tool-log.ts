@@ -43,6 +43,16 @@ export function resetExternalTools(): void {
   externalTools().clear();
 }
 
+// 리더·당사자의 기록과 관리자용 도구 통계를 분리한다. 잘못된 요청일 때도
+// 확인 목적이나 편집 전후 본문, 기억 식별자가 오류와 함께 남아서는 안 된다.
+function isMemoryCall(tool: string, raw: unknown): boolean {
+  if (tool.startsWith("agent_memory_")) return true;
+  if (!tool.startsWith("knowledge_") || !raw || typeof raw !== "object") return false;
+  const args = raw as Record<string,unknown>;
+  return args.memory_of != null || (args.memory != null && args.memory !== false)
+    || (typeof args.name === "string" && args.name.trim().startsWith("memory:"));
+}
+
 /**
  * 이 툴의 인자 값을 남길지 판정. "omit"=값 제거, "log"=값 저장(서버 토글 ON), null=외부 툴 아님(빌트인, 현행 유지).
  *  미등록 ext__* 를 omit 으로 접는 건 **백스톱**이다 — 등록 순서·경로 변경으로 신고가 빠져도 fail-closed 로 남게.
@@ -164,10 +174,11 @@ export function toolResultFailure(out: unknown): string | null {
  *      호출한다는 그 파일의 fail-closed 계약을 지키는 것이기도 하다.
  *  인자(#1082)와 달리 통째로 버리지 않는 이유: '왜 깨졌나' 는 상류 회귀를 아는 유일한 단서다(#1657 이 소비).
  */
-export function errorForLog(_tool: string, raw: string | null | undefined): string | null {
+export function errorForLog(tool: string, raw: string | null | undefined, args?: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   const t = String(raw);
   if (!t) return null;
+  if (isMemoryCall(tool, args)) return "개인 기억 요청을 처리하지 못했습니다.";
   return redactString(t.slice(0, MAX_ERR * 2)).slice(0, MAX_ERR); // 마스킹 전 1차 절단 — 대형 본문에 정규식을 태우지 않게
 }
 
@@ -249,6 +260,7 @@ function hiddenValue(v: unknown): string {
  *  · 그 외(빌트인) → 현행 그대로(시크릿 마스킹 + 절단 + 총량 캡).
  */
 export function argsForLog(tool: string, raw: unknown): unknown {
+  if (isMemoryCall(tool,raw)) return { __omitted:"agent_memory" };
   if (externalArgsPolicy(tool) === "omit") return omitArgValues(raw);
   let args = raw;
   const hide = SECRET_ARG_FIELDS[tool];
@@ -281,7 +293,7 @@ export function logToolCall(rec: ToolCallRecord): void {
   } catch {
     argsJson = "{}";
   }
-  const error = errorForLog(rec.tool, rec.error);
+  const error = errorForLog(rec.tool, rec.error, rec.args);
   const durationMs = Number.isFinite(rec.durationMs) ? Math.round(rec.durationMs) : null;
   //  작업 번호 칸은 실을 때만 적는다 — 롤 창(칸이 아직 없다)에 다른 호출 기록이 «없는 칸» 으로 깨지지 않게. 에이전트 호출의 기록은 그동안 칸 없이 다시 적는다.
   const base = [rec.tool, rec.harness, rec.actor, argsJson, rec.ok, error, durationMs, rec.app ?? null];

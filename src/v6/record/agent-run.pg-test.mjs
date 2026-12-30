@@ -247,6 +247,53 @@ try {
     c4.every((x) => x.asked === "proposed" && x.out === "ok" && x.run?.jobs === 1 && x.run.error_message === null && x.run.made_by === null)
       && c4[0].row.cron_expr === "0 8 * * 1-5" && c4[0].row.updated_by === "agent:ar-self" && c4[1].row.cron_expr === "0 7 * * 1-5" && c4[1].row.updated_by === "agent:ar-twin", c4);
 
+  // 시계는 예약을 잡은 뒤에 업무를 읽는다. 그 사이 시간이나 내용이 바뀌면 새 차례로 넘긴다.
+  const { claimCron } = await import(`${D}/scheduler/cron-claim.js`);
+  const pinned = (await itemsPool.query("SELECT * FROM org_cron WHERE id='agent:ar-self:daily'")).rows[0];
+  const lease = await claimCron(pinned, false);
+  if (!lease) throw new Error("실행 전 예약을 잡지 못했습니다.");
+  try {
+    const saved = await record.call("agent_define", web, { key: "ar-self", routines: at("0 13 * * 1-5"), reason: "오후로 변경", apply: true });
+    const count = async () => (await itemsPool.query("SELECT count(*)::int AS n FROM org_agent_run WHERE work->>'agentKey'='ar-self'")).rows[0].n;
+    const n = await count();
+    const stale = await runAgentRoutine(pinned.params, { ...pinned, claimToken: lease.token });
+    chk("C5 오전에 잡은 예약을 오후로 바꾸면 오전 차례에서 변경된 업무를 접수하지 않는다",
+      saved.status === "applied" && stale.status === "skipped" && n === await count(), stale);
+  } finally { await lease.release(); }
+
+  const current = (await itemsPool.query("SELECT * FROM org_cron WHERE id=$1", [pinned.id])).rows[0];
+  const fresh = await claimCron(current, false);
+  if (!fresh) throw new Error("변경 뒤 예약을 다시 잡지 못했습니다.");
+  let released = false;
+  try {
+    const params = current.params;
+    const oldVersion = await runAgentRoutine(params, { ...current, version: pinned.version, claimToken: fresh.token });
+    const expired = await runAgentRoutine(params, { ...current, claimToken: lease.token });
+    const due = await runAgentRoutine(params, { ...current, claimToken: fresh.token });
+    const runId = Number(String(due.summary?.run ?? "").split(":r")[1]);
+    if (!Number.isSafeInteger(runId)) throw new Error("현재 예약이 접수되지 않았습니다. " + due.status);
+    await fresh.release();
+    released = true;
+    const last = await settled(async () => (await itemsPool.query(
+      `SELECT r.requester, r.work, EXISTS(SELECT 1 FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id) AS started
+         FROM org_agent_run r WHERE r.id=$1`, [runId])).rows.find((x) => x.started));
+    chk("C6 같은 시각이어도 이전 판이나 반환한 점유로는 접수하지 않고 유효한 차례는 한 번 실행한다",
+      oldVersion.status === "skipped" && expired.status === "skipped" && due.status === "ok" && last?.started
+      && !JSON.stringify(last).includes(fresh.token), [oldVersion.status, expired.status, due.status, last?.started]);
+    if (last?.started) await finish(runId);
+  } finally { if (!released) await fresh.release(); }
+
+  // 이전 버전에서 지시 없이 남던 10분 간격 행도 점유 후 안전하게 정리한다.
+  const empty = (await itemsPool.query(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled)
+    VALUES ('agent:ar-self:obsolete', '옛 일정', 'agent_routine', '{"agent_key":"ar-self","routine":"obsolete"}', 600, true) RETURNING *`)).rows[0];
+  const orphan = await claimCron(empty, false);
+  if (!orphan) throw new Error("남은 예약을 잡지 못했습니다.");
+  try {
+    const skipped = await runAgentRoutine(empty.params, {...empty, claimToken:orphan.token});
+    const remaining = await itemsPool.query("SELECT enabled FROM org_cron WHERE id=$1", [empty.id]);
+    chk("C7 비어 있는 옛 예약은 다음 차례를 남기지 않고 끈다", skipped.status === "skipped" && remaining.rows[0]?.enabled === false);
+  } finally { await orphan.release(); }
+
   // ── C3 일반 크론 도구는 agent_routine 을 만들지 못한다 ──
   const c3 = await call("POST", "/api/ui/cron", loginO, { id: "sneaky", action: "agent_routine", params: { agent_key: "ar-solo", routine: "daily" }, cron_expr: "0 9 * * *" });
   chk("C3 cron_set 으로 agent_routine 잡을 만들면 400", c3.status === 400 && /agent_routine/.test(c3.text) && !(await itemsPool.query(`SELECT 1 FROM org_cron WHERE id='sneaky'`)).rowCount, [c3.status, c3.text]);

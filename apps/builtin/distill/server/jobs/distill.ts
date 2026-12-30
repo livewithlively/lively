@@ -101,7 +101,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
       extra: { distiller: b.key, undistilled: b.ids.length, backlog: b.backlog },
       execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
       runRules: DISTILL_RULES,
-      agentKey,
+      agentKey, agentBinding: "collect",
     });
     if (b.distillerId) await recordDistillerRunSafe(b.distillerId, r.status, r.summary);
     // 배치에 낸 자료를 '판정함'으로 기록 — 안 하면 skip 한 것이 다음 배치에 그대로 다시 올라온다(실측 64% 재독).
@@ -225,14 +225,16 @@ async function onboardingHoldsDistill(): Promise<boolean> {
   }
 }
 
-// 기본 메일함은 «나만»이다. 예약으로 실행할 때에 한해 그 회차의 실제 실행 계정으로 먼저 읽는다.
+// 메일함과 개인 앱(파일 · 캘린더 #6921)은 «나만»이고, 데이터베이스는 조회할 수 있는 사람만 본다. 예약으로 실행할 때에 한해 그 회차의 실제 실행 계정으로 먼저 읽는다.
 // 한 번 정한 값을 배치에도 실어 조회와 실행 사이에 설정이 바뀌어도 다른 계정으로 보내지 않는다.
 // 세션 주입과 다른 기존 규칙의 공개 자료 기본값은 유지한다.
+const PERSONAL_LANES: Readonly<Record<string, string>> = {
+  "gmail-threads": "gmail", "outlook-threads": "outlook", "onedrive-documents": "onedrive", "dropbox-documents": "dropbox", "gcalendar-events": "gcalendar",
+  "database-structure": "database",   // 그 DB 를 조회할 수 있는 사람만 본다 — 여기서 빠지면 공개 자료만 읽어 하나도 정리되지 않는다
+};
 export function mailLaneForRun(d: DistillerRow, inherited?: string): DistillerRow {
   if (!inherited || d.requester?.trim()) return d;
-  const mail = (d.key === "gmail-threads" && d.match_system === "gmail")
-    || (d.key === "outlook-threads" && d.match_system === "outlook");
-  return mail ? { ...d, requester: inherited } : d;
+  return PERSONAL_LANES[d.key] === d.match_system && d.match_system ? { ...d, requester: inherited } : d;
 }
 
 // 이번 실행에서 돌릴 증류기·배치를 정한다.
@@ -254,6 +256,9 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const lockEnforced = await derivedEnforced();
 
   let all: Awaited<ReturnType<typeof listDistillers>>;
+  // 자동 정비보다 먼저 들어온 수동 실행과 개별 레인도 은퇴한 담당의 신원으로 시작하지 않는다.
+  const previous = await agentInCharge();
+  if (previous?.stage === "retired") return { batches: [], considered: 0, skipped: "증류를 맡은 에이전트가 물러났습니다. 새 담당을 정해 주세요." };
   try { all = await listDistillers(); }
   catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
 

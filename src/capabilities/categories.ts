@@ -115,7 +115,7 @@ const categoryCreateInput = {
   //   그 이름의 어감으로만 판정하게 된다 — 실측에서 한 워크스페이스는 축 3개가 전부 정의 0자였고
   //   다른 워크스페이스는 81~114자였다. 같은 코드가 같은 일을 두 가지로 하면 그건 규정이 빈 자리다.
   //   40자 하한은 «한 문장은 쓰게» 하는 최소치일 뿐이고, 권장 분량은 아래 설명에 적는다.
-  should: z.string().trim().min(40, "정의(should)를 40자 이상 적어 주세요 — 이 축이 무엇을 담고 무엇을 담지 않는지가 있어야 분류가 됩니다").max(8000),
+  should: z.string().trim().min(40, "정의를 40자 이상 입력해 주세요. 이 분류에 무엇을 넣고 무엇을 넣지 않는지 적어야 지식을 분류할 수 있습니다.").max(8000),
   cross_cutting: z.boolean().optional(),
   group: z.string().max(64).nullable().optional()
     .describe("어느 묶음에 둘지(category_group 의 key). 빈 문자열·null 이면 어느 묶음에도 안 든다. "
@@ -142,7 +142,7 @@ const categoryCreate: Capability = {
         const name = String(b.name ?? "").trim();
         if (!name) throw new HttpError(400, "name 이 필요합니다");
         const should = String(b.should ?? "").trim();
-        if (should.length < 40) throw new HttpError(400, "정의(should)를 40자 이상 적어 주세요 — 이 축이 무엇을 담고 무엇을 담지 않는지가 있어야 분류가 됩니다");
+        if (should.length < 40) throw new HttpError(400, "정의를 40자 이상 입력해 주세요. 이 분류에 무엇을 넣고 무엇을 넣지 않는지 적어야 지식을 분류할 수 있습니다.");
         return {
           key, name,
           description: b.description ? String(b.description) : undefined,
@@ -341,7 +341,7 @@ const categoryGroupUpsert: Capability = {
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
     //  key 를 안 줬으면 이름에서 뽑는다 — 한글 이름이면 해시로 내려앉는다(사람이 읽는 것은 name 이다).
     const key = String(input.key ?? "").trim() || groupKeyFrom(input.name);
-    if (!key) throw new HttpError(400, "묶음 key 를 만들 수 없습니다 — 이름을 적어 주세요");
+    if (!key) throw new HttpError(400, "묶음의 키를 만들 수 없습니다. 이름을 입력해 주세요.");
     //  created=false 면 **같은 key 의 묶음을 고친 것**이다(이름만 보냈을 때 슬러그가 겹치면 그렇게 된다).
     //   화면·에이전트가 «만들었습니다» 와 «이미 있어 고쳤습니다» 를 가를 수 있어야 개수가 안 느는 이유를 설명할 수 있다.
     return await upsertCategoryGroup({ key, name: input.name, hint: input.hint, sort: input.sort }, writeCtx);

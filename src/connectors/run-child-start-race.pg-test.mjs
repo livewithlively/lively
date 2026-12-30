@@ -35,8 +35,10 @@ try {
     let waiting = 0;
     for (let i = 0; i < 100 && waiting < 2; i++) {
       await new Promise((r) => setTimeout(r, 50));
+      // 같은 트랜잭션에서는 첫 통계 스냅샷이 남는다. 두 시작이 실제로 이 잠금을 기다리는지 매번 확인한다.
+      await gate.query("SELECT pg_stat_clear_snapshot()");
       waiting = Number((await gate.query(
-        `SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE '%UPDATE connector_run SET status=''error''%'`)).rows[0].n);
+        `SELECT count(*) AS n FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)) AND wait_event_type='Lock' AND query LIKE '%UPDATE connector_run SET status=''error''%'`)).rows[0].n);
     }
     chk("R0 두 시작이 같은 자리에서 기다린다", waiting === 2, `waiting=${waiting}`);
     await gate.query("COMMIT");

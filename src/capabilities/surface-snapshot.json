@@ -64,7 +64,9 @@
   "scope": "context",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/context_overview"
+  ],
   "input_hash": "b8189bda9a570da3"
  },
  {
@@ -72,7 +74,9 @@
   "scope": "context",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/debt_list"
+  ],
   "input_hash": "b8189bda9a570da3"
  },
  {
@@ -873,7 +877,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "da6cf30888d18805"
+  "input_hash": "5cf464cf9060593e"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1214,7 +1218,7 @@
   "rest": [
    "POST /api/ui/org/collectors"
   ],
-  "input_hash": "ac5204e4f6c7dd9d"
+  "input_hash": "fe9913c85837c822"
  },
  {
   "name": "org_collector_sync_run",
@@ -1575,7 +1579,7 @@
   "rest": [
    "GET /api/ui/org/hooks"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "b2cfd974a2725055"
  },
  {
   "name": "org_hook_upsert",
@@ -1585,7 +1589,7 @@
   "rest": [
    "POST /api/ui/org/hook"
   ],
-  "input_hash": "1cb50dbc16cdbc65"
+  "input_hash": "bdc55f6bee907e04"
  },
  {
   "name": "org_hook_remove",
@@ -1595,7 +1599,7 @@
   "rest": [
    "POST /api/ui/org/hook/remove"
   ],
-  "input_hash": "c255411949aa4860"
+  "input_hash": "e54c6d04979f46ef"
  },
  {
   "name": "org_hooks_preview",
@@ -1615,7 +1619,7 @@
   "rest": [
    "GET /api/ui/org/runner/hooks"
   ],
-  "input_hash": "ed84f4810c28c92e"
+  "input_hash": "24699dea72513d34"
  },
  {
   "name": "org_runner_hook_report",
@@ -1665,7 +1669,7 @@
   "rest": [
    "POST /api/ui/org/http-tool-presets/apply"
   ],
-  "input_hash": "0d4b254b1969fa87"
+  "input_hash": "66c9f1bc2e298c84"
  },
  {
   "name": "org_tool_remove",
@@ -1906,6 +1910,26 @@
    "POST /api/ui/org/db-source/column-mask"
   ],
   "input_hash": "990048c4c5aa206c"
+ },
+ {
+  "name": "org_db_source_collect",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "5da0c17efa92edd9"
+ },
+ {
+  "name": "org_db_source_collect_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "fc4c598fd94975bd"
  },
  {
   "name": "org_audit_list",
@@ -2355,7 +2379,7 @@
   "rest": [
    "GET /api/ui/knowledge"
   ],
-  "input_hash": "bef2820c26df7562"
+  "input_hash": "3dc334b2b2a444d4"
  },
  {
   "name": "knowledge_grep",
@@ -2375,7 +2399,7 @@
   "rest": [
    "GET /api/ui/knowledge/semantic"
   ],
-  "input_hash": "08b82e5be661004b"
+  "input_hash": "2fe4e508913eca64"
  },
  {
   "name": "knowledge_similar",
@@ -2515,7 +2539,7 @@
   "rest": [
    "GET /api/ui/knowledge/:name"
   ],
-  "input_hash": "342ffcb65e87c3b9"
+  "input_hash": "aa800662a3aa05cc"
  },
  {
   "name": "knowledge_save",
@@ -2525,7 +2549,7 @@
   "rest": [
    "POST /api/ui/knowledge"
   ],
-  "input_hash": "a951a00ca9f8071a"
+  "input_hash": "2c0353178e13e0ea"
  },
  {
   "name": "knowledge_set_lifecycle",
@@ -2695,7 +2719,7 @@
   "rest": [
    "GET /api/ui/sources"
   ],
-  "input_hash": "726b0eca5e501ef1"
+  "input_hash": "6ece0d22e0ad8849"
  },
  {
   "name": "source_undistilled",
@@ -2735,7 +2759,7 @@
   "rest": [
    "POST /api/ui/sources"
   ],
-  "input_hash": "b5ecf673c69ba65b"
+  "input_hash": "cb6eb66c3e3f9fc2"
  },
  {
   "name": "source_link_knowledge",
@@ -2762,7 +2786,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/source_artifact"
+  ],
   "input_hash": "740f3343039250aa"
  },
  {
@@ -3073,7 +3099,7 @@
   "rest": [
    "POST /api/ui/v6/projects/:id/tasks"
   ],
-  "input_hash": "e175e5b8ae19f5d8"
+  "input_hash": "f138fc614cf2fe0f"
  },
  {
   "name": "task_set_status_v6",
@@ -3093,7 +3119,7 @@
   "rest": [
    "POST /api/ui/v6/tasks/:id"
   ],
-  "input_hash": "21f4ffa80774e0d1"
+  "input_hash": "fabb2562f01425e4"
  },
  {
   "name": "task_reorder_v6",
@@ -3993,7 +4019,7 @@
   "rest": [
    "GET /api/ui/execution-sessions/:id/project-context"
   ],
-  "input_hash": "bda6988521f63b88"
+  "input_hash": "6e010a38ad2458a2"
  },
  {
   "name": "session_project_context_applied",
@@ -4020,7 +4046,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": true,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/session_move"
+  ],
   "input_hash": "0e90d9f581850e4f"
  },
  {
@@ -4028,7 +4056,9 @@
   "scope": null,
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/session_resources"
+  ],
   "input_hash": "61937c52d8be5aaf"
  },
  {
@@ -4180,7 +4210,7 @@
   "rest": [
    "POST /api/ui/collect/claude-runs"
   ],
-  "input_hash": "1cf88106bf052f55"
+  "input_hash": "c526f68d80867368"
  },
  {
   "name": "collect_claude_run_get",
@@ -4974,7 +5004,7 @@
  },
  {
   "name": "org_github_app_register",
-  "scope": "memory",
+  "scope": "admin",
   "mcp": true,
   "mutates": true,
   "rest": [
@@ -5012,6 +5042,16 @@
    "POST /api/ui/org/:system/tools/write"
   ],
   "input_hash": "86e96ecaa6655fcd"
+ },
+ {
+  "name": "connected_file_read",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/connected-file"
+  ],
+  "input_hash": "fe7e68a205d397a5"
  },
  {
   "name": "org_figma_collect",
@@ -5181,7 +5221,7 @@
   "rest": [
    "GET /api/ui/org/outlook/admin-consent"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "dfb1f56edcc5aeb8"
  },
  {
   "name": "org_outlook_oauth_complete",
@@ -5214,6 +5254,86 @@
   "input_hash": "40b080901544ab5b"
  },
  {
+  "name": "org_onedrive_collect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/onedrive/collect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_onedrive_collect_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/collect"
+  ],
+  "input_hash": "60e1b87beeb03f0c"
+ },
+ {
+  "name": "org_dropbox_collect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/dropbox/collect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_dropbox_collect_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/collect"
+  ],
+  "input_hash": "60e1b87beeb03f0c"
+ },
+ {
+  "name": "org_onedrive_connect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/connect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_onedrive_oauth_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/onedrive/oauth-complete"
+  ],
+  "input_hash": "a8754a03a51a5740"
+ },
+ {
+  "name": "org_dropbox_connect",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/connect"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_dropbox_oauth_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/dropbox/oauth-complete"
+  ],
+  "input_hash": "a8754a03a51a5740"
+ },
+ {
   "name": "org_google_collect",
   "scope": "memory",
   "mcp": true,
@@ -5231,7 +5351,7 @@
   "rest": [
    "POST /api/ui/org/google/collect"
   ],
-  "input_hash": "6c1644e22d7c425b"
+  "input_hash": "7721ca6bc831be1d"
  },
  {
   "name": "org_google_collect_connect",
@@ -5241,7 +5361,7 @@
   "rest": [
    "POST /api/ui/org/google/collect/connect"
   ],
-  "input_hash": "5b58656eefebcb14"
+  "input_hash": "32258bbce63a7acb"
  },
  {
   "name": "org_google_oauth_complete",
@@ -5261,7 +5381,7 @@
   "rest": [
    "POST /api/ui/org/connect/register"
   ],
-  "input_hash": "c96fb30225c316e3"
+  "input_hash": "beb2ce83576d5c7e"
  },
  {
   "name": "org_connect_registration",
@@ -5271,7 +5391,7 @@
   "rest": [
    "GET /api/ui/org/connect/registration"
   ],
-  "input_hash": "e300553752455696"
+  "input_hash": "6ef49fe8988c974b"
  },
  {
   "name": "org_connect_unregister",
@@ -5281,7 +5401,7 @@
   "rest": [
    "POST /api/ui/org/connect/unregister"
   ],
-  "input_hash": "e300553752455696"
+  "input_hash": "6ef49fe8988c974b"
  },
  {
   "name": "org_connect_status",
@@ -5421,7 +5541,7 @@
   "rest": [
    "POST /api/ui/app-notifications"
   ],
-  "input_hash": "c7fecfedf4b5797d"
+  "input_hash": "5c9364c30f6e6e7e"
  },
  {
   "name": "me_notifications",
@@ -5786,6 +5906,167 @@
   "input_hash": "b06a377b72e668d1"
  },
  {
+  "name": "app_properties",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-properties"
+  ],
+  "input_hash": "f96ac3287f7825a5"
+ },
+ {
+  "name": "agent_app_tools",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/app-tools"
+  ],
+  "input_hash": "0400553252e0bdfc"
+ },
+ {
+  "name": "agent_app_tools_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/app-tools"
+  ],
+  "input_hash": "0d1de73b3edbfe0f"
+ },
+ {
+  "name": "app_operations",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/operations"
+  ],
+  "input_hash": "bbedf302d30e84bb"
+ },
+ {
+  "name": "app_operation_read",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/operations/apps/read"
+  ],
+  "input_hash": "1560fe62b619d229"
+ },
+ {
+  "name": "app_operation_write",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/operations/apps/write"
+  ],
+  "input_hash": "1560fe62b619d229"
+ },
+ {
+  "name": "run_settings",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/run-settings"
+  ],
+  "input_hash": "49552202ca6f67fc"
+ },
+ {
+  "name": "run_settings_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/run-settings"
+  ],
+  "input_hash": "16679dc8206316c1"
+ },
+ {
+  "name": "run_settings_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/run-settings/preview"
+  ],
+  "input_hash": "718db9b239896e4e"
+ },
+ {
+  "name": "agent_memory_leader",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/leader",
+   "POST /api/ui/record/memory/leader"
+  ],
+  "input_hash": "045209a1289669bf"
+ },
+ {
+  "name": "agent_memory_review",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/memory/review"
+  ],
+  "input_hash": "ee0a1103215c78e1"
+ },
+ {
+  "name": "agent_memory_feedback",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/memory/feedback"
+  ],
+  "input_hash": "e682f3a5b729f497"
+ },
+ {
+  "name": "session_runs",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/session-runs"
+  ],
+  "input_hash": "f108b3b6a56659c8"
+ },
+ {
+  "name": "app_signal",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-signal"
+  ],
+  "input_hash": "de5ef05fd164029d"
+ },
+ {
+  "name": "app_signal_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-signal"
+  ],
+  "input_hash": "1e390fc31417f514"
+ },
+ {
+  "name": "app_signal_cancel",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-signal/cancel"
+  ],
+  "input_hash": "1e390fc31417f514"
+ },
+ {
   "name": "org_app_tool_call",
   "scope": null,
   "mcp": false,
@@ -5914,6 +6195,16 @@
    "POST /api/ui/terminal/sessions/:id/apps/detach"
   ],
   "input_hash": "915c12efe88f26fd"
+ },
+ {
+  "name": "session_asset_catalog",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/terminal/session-assets"
+  ],
+  "input_hash": "bc1bd1c4780c3eb7"
  },
  {
   "name": "org_app_project_files",
@@ -6756,6 +7047,16 @@
   "input_hash": "5b2cdc8a6be71503"
  },
  {
+  "name": "session_agents",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/session-agents"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
   "name": "agent_run_now",
   "scope": "memory",
   "mcp": false,
@@ -7034,6 +7335,86 @@
    "POST /api/ui/record/boundaries/propose"
   ],
   "input_hash": "4876ad3ab6556d2e"
+ },
+ {
+  "name": "agent_recommendations",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/recommendations/:app"
+  ],
+  "input_hash": "19023df99e7ed98e"
+ },
+ {
+  "name": "agent_from_app",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/recommendations/:app"
+  ],
+  "input_hash": "49626197c3953eff"
+ },
+ {
+  "name": "agent_triggers",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/triggers"
+  ],
+  "input_hash": "a40ce0e3ce300d10"
+ },
+ {
+  "name": "agent_trigger_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/trigger/preview"
+  ],
+  "input_hash": "424b04b11ac0e9df"
+ },
+ {
+  "name": "agent_trigger_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/trigger"
+  ],
+  "input_hash": "17996967a818d6f9"
+ },
+ {
+  "name": "agent_duties",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/duties"
+  ],
+  "input_hash": "a40ce0e3ce300d10"
+ },
+ {
+  "name": "agent_duty_preview",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/duty/preview"
+  ],
+  "input_hash": "2df4c2a036a636d4"
+ },
+ {
+  "name": "agent_duty_set",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/duty"
+  ],
+  "input_hash": "e6d00c5e3a1944e7"
  },
  {
   "name": "agent_define",
@@ -7703,7 +8084,7 @@
   "rest": [
    "POST /api/ui/org/distillers/agent"
   ],
-  "input_hash": "6c4e5f89e55ad8ab"
+  "input_hash": "72341abad4d144a2"
  },
  {
   "name": "org_distill_by_get",
@@ -7892,7 +8273,9 @@
   "scope": "memory",
   "mcp": true,
   "mutates": false,
-  "rest": [],
+  "rest": [
+   "POST /api/ui/operations/org_classifier_list"
+  ],
   "input_hash": "6c9f16e97bc4049d"
  },
  {

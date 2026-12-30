@@ -25,7 +25,7 @@ const startInput = {
     "실행 종류 — probe(기본, 점검: 앱마다 읽기 도구를 작게 한 번) · listing(그 사람 커넥터로 볼 수 있는 대화·페이지·메일함 목록을 훑어 " +
     "수집 단위 표에 «볼 수 있는 구성원» 으로 올린다 — 새 단위는 후보) · collect(그 사람이 지금 담당인 수집 중 단위를 읽어 자료로 넣고 읽은 위치를 옮긴다). " +
     "listing·collect 는 지시를 서버가 만들고, 끝나면 원문을 서버가 풀어 저장한다(collect_claude_run_get 의 ingest)"),
-  app: z.string().max(32).optional().describe("listing 의 앱(slack · gmail · notion — 필수) · collect 에서 주면 그 앱 단위만"),
+  app: z.string().max(32).optional().describe("listing 의 앱(slack · gmail · notion · outlook — 필수) · collect 에서 주면 그 앱 단위만"),
   due_only: z.boolean().optional().describe(`collect — 주기가 된 단위만(기본 false: 맡은 단위 전부, 오래 안 읽은 것부터 한 판에 최대 ${UNITS_PER_RUN}개)`),
   apps: z.array(z.string().max(64)).max(12).optional().describe(
     "읽을 claude.ai 커넥터 앱 이름(«claude.ai » 뒤 이름 — 예 Slack · Notion · Gmail · Google Drive). 생략하면 연결된 것 전부. " +
@@ -48,8 +48,8 @@ const collectRunStart: Capability = {
   name: "collect_claude_run",
   title: "수집 실행 띄우기(내 AI 계정)",
   description:
-    "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail), chatgpt면 Gmail·Slack이다. " +
-    "모델 없이 부르는 직접 수집은 ChatGPT(지메일·슬랙)와 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
+    "내 중앙 AI 계정에 연결한 앱을 읽는 수집 실행을 한 판 띄운다. provider를 생략하면 Claude(Slack·Notion·Gmail·Microsoft 365의 아웃룩 메일), chatgpt면 Gmail·Slack이다. " +
+    "모델 없이 부르는 직접 수집은 ChatGPT(지메일·슬랙)와 Claude의 아웃룩, 워크스페이스에서 직접 읽기를 고른 Claude에서 허용된 읽기 도구를 부른다. Claude의 기존 실행도 읽기만 허용한다. " +
     "바로 run_id 를 돌려준다 — 상태는 collect_claude_run_get. 한 사람에 한 번에 하나. " +
     "mode listing(app 필수)은 볼 수 있는 대화·페이지·메일함 목록을 수집 단위 표에 올리고, mode collect 는 지금 담당인 단위를 읽어 자료로 넣는다. " +
     "이미 자료가 모인 비공개 단위(공개범위가 «모두» 가 아닌 단위 · 메일함 제외)는 목록만으로 열리지 않고 «확인 대기» 로 남는다 — 다음 mode collect " +
@@ -235,7 +235,7 @@ const collectSessionPolicySet: Capability = {
     const actor = String(user.userId || user.email || "") || undefined;
     if (input.runner) {
       if (input.max_mb != null || input.request_mb != null || input.reset) throw new HttpError(400, "수집 방식과 세션 크기는 따로 설정해 주세요");
-      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "직접 수집을 실행할 자리가 없습니다");
+      if (input.runner === "direct" && !directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
       await setClaudeCollectRunner(input.runner, { actor, source: ctx?.source ?? "web" });
       return { ok: true, runner: await getClaudeCollectRunner(), policy: await getCollectSessionPolicyView() };
     }

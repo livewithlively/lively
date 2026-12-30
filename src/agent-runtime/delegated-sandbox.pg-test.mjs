@@ -84,6 +84,9 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S1' ★ 설정이 꺼져 있으면 종전 길이다 — 실행이 생기지 않고, 계정 탓에 끝나도 잇지 않는다", b.t.agent_run === null && (await count("org_agent_run")) === 0 && bx.status === "failed" && bx.result.account_moves === undefined, { b, bx }); await free(); await setting(true); }
 
   // ── S2 · S3 처음부터 끝까지 ──
+  const useGuide=on=>sql("UPDATE org_runtime_config SET use_run_guide=$1 WHERE id=1",[on]);
+  await useGuide(false); // 기존 웍스는 이전과 같은 본문
+
   { const { r, t, u } = await give({ runRules: RULES }), run = await runOf(t), j = await job(t), dir = path.join(ROOT, T1.slug, `${t.id}-a1`, "out");
     chk("S2 ★ 접수 기록 · 실행 · 작업 · 판이 같은 폴더와 세션을 가리킨다", r.status === "ok" && t.status === "running" && t.attempt === 1 && t.task_dir === dir && u.dir === dir && j.cwd === dir && t.session_id === j.session_id && u.env.LIVELY_SESSION_ID === t.session_id && /^box-won-[0-9a-f]{8}$/.test(t.session_id) && Number(run.work.delegated) === Number(t.id), { r, t, j });
     chk("S2' ★ 접수할 때 고른 계정의 토큰으로 돌고, 실행과 작업이 도는 것으로 적힌다", t.ai_account === KIM && u.creds.anthropic === tok(2) && run.state === "running" && run.segs.length === 1 && run.segs[0].state === "running" && run.segs[0].why === "start" && run.segs[0].lease_until === null && j.status === "running" && j.boot_hash === null && j.node_id === "central", { run, j });
@@ -96,6 +99,7 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S3 ★ 잘 끝나면 접수 기록에 종전과 같은 모양으로 남고 실행도 닫힌다", x.status === "done" && x.error === null && x.result.summary === "지식 3건" && x.result.exit === 0 && x.result.node === "central" && x.result.session === t.session_id && x.result.task_dir === dir && x.result.metrics && rx.state === "done" && rx.ended_at && rx.segs[0].state === "ended" && rx.segs[0].outcome.status === "done" && jx.status === "done", { x, rx, jx });
     chk("S3' ★ 걷는다 — 토큰을 거두고 폴더를 지운다", jx.reaped && (await revoked(t.session_id)) === true && !fs.existsSync(u.base) && (await tidy()).jobs === 0, jx);
     chk("S3‴ 잘 끝난 배치의 «판정함» 기록은 남는다", (await rows(`SELECT 1 FROM org_stranded_seen WHERE task_id=$1`, [t.id])).length === 1); await clean("S3");
+    await useGuide(true);
     const n = await give(); box.exit(n.u, [says("끝\u0000났다 \ud83d")]); await tick(); const nx = await task(n.t.id);
     chk("S3'' ★ 저장할 수 없는 글자(NUL · 반쪽 이모지)가 섞여도 끝을 적는다", nx.status === "done" && nx.result.summary.startsWith("끝났다"), nx); await clean("S3''"); }
 
@@ -164,9 +168,13 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S15 ★ 종료 기록 없이 사라진 판 — 실패로 닫고 다시 띄우지 않는다", dx.status === "failed" && /종료 기록 없이 사라졌다/.test(dx.error) && dx.result.exit === null && box.of(d.t.id).length === 1 && box.did("stop", d.u).length === 0, dx); await clean("S15"); }
 
   // ── S16 · S17 · S18 · S19 계정 ──
-  for (const [why, line, code] of [["한도", LIMIT, "limit"], ["로그인", GONE, "login"], ["구독", OFF, "plan"]]) {
+  const guide=(await at("agent-runtime/guidance.js")).defaultGuide(true);
+  const instructions="## 공통 안내\n"+guide.common+"\n\n## 이번 실행 안내\n"+guide.purposes.collect+"\n\n자료를 정리해";
+  for (const fresh of [false,true]) for (const [why, line, code] of [["한도", LIMIT, "limit"], ["로그인", GONE, "login"], ["구독", OFF, "plan"]]) {
+    await useGuide(fresh);
+    const expected=fresh ? instructions : "자료를 정리해";
     const n = [await notices("won"), await notices("kim"), await notices("boss")], { t, u } = await give(); box.exit(u, [line], { code: 1 }); await tick(); const x = await task(t.id), u2 = box.last(t.id), run = await runOf(t), b = await blockOf(acct("kim"));
-    chk(`S16 ★ 시작도 못 하고 ${why} 때문에 끝났으면 같은 실행에서 다음 계정으로 잇는다`, x.status === "running" && x.attempt === 2 && x.ai_account === SANG && x.result.account_from === "workspace" && x.result.account_moves.length === 1 && x.result.account_moves[0].code === code && !J(x.result.account_moves).includes("kim") && u2.creds.anthropic === tok(3) && u2.files["prompt.txt"] === "자료를 정리해" && Number(run.id) === Number(t.agent_run) && run.segs.length === 2 && run.segs[1].why === "continue" && run.segs[1].account?.account?.id === "sang" && run.segs[1].account.why === "workspace" && (b.limitedUntil !== null || b.refusedAt !== null), { x, run, b });
+    chk(`S16 ${fresh?'새':'기존'} 웍스 ★ 시작도 못 하고 ${why} 때문에 끝났으면 같은 실행에서 다음 계정으로 잇는다`, x.status === "running" && x.attempt === 2 && x.ai_account === SANG && x.result.account_from === "workspace" && x.result.account_moves.length === 1 && x.result.account_moves[0].code === code && !J(x.result.account_moves).includes("kim") && u2.creds.anthropic === tok(3) && u.files["prompt.txt"] === expected && u2.files["prompt.txt"] === expected && Number(run.id) === Number(t.agent_run) && run.segs.length === 2 && run.segs[1].why === "continue" && run.segs[1].account?.account?.id === "sang" && run.segs[1].account.why === "workspace" && (b.limitedUntil !== null || b.refusedAt !== null), { x, run, b });
     chk(`S16' 앞 판은 걷고, 정기 작업은 켜져 있고, 아무에게도 알리지 않는다(${why})`, !fs.existsSync(u.base) && (await revoked(t.session_id)) === true && (await revoked(x.session_id)) === false && (await cronOn()) && J([await notices("won"), await notices("kim"), await notices("boss")]) === J(n));
     box.exit(u2, [says("이어서 끝냈다")]); await tick(); const y = await task(t.id); chk(`S16'' 다음 계정으로 끝난 것으로 남는다(${why})`, y.status === "done" && y.result.summary === "이어서 끝냈다" && y.result.account_moves.length === 1 && (await runOf(t)).state === "done", y); await clean("S16"); }
   { await claudeIn("lee", 4); await inT(() => store.assignAccount(itemsPool, acct("lee"), { agentKey: "keeper", owner: "lee", ref: null })); const { t, u } = await give(); box.exit(u, [LIMIT], { code: 1 }); await tick(); const x = await task(t.id);

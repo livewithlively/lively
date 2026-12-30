@@ -12,6 +12,9 @@ import { fakeComputers } from "../node/fake-computer.mjs";
 import { fakeRelay } from "../terminal/test-relay.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "deleg-"));
+// 중앙 슬롯 비교는 아래 기본 하네스로 한다. 실제 컴퓨터의 AI 프로그램을 기동하지 않는다.
+process.env.LIVELY_HARNESS_BIN_DIR = TMP;
+process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 //  중앙 tmux 자리는 0 — 진짜 세션이 뜨지 않게 한다. 샌드박스는 없다(위탁은 어차피 구성원의 컴퓨터로 간다).
 Object.assign(process.env, { PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles"), LIVELY_TASK_OFFLINE_GRACE_MS: "3000", LIVELY_TASK_SANDBOX: "off" });
 const relay = fakeRelay();
@@ -42,7 +45,7 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
 
   // ── 가짜 컴퓨터 ──
   const { add: computer, join, runs, close, OPS } = await fakeComputers({ at, inT, T1 });
-  const mini = await computer("mini", "sang"), old = await computer("old", "sang", OPS), kims = await computer("kims", "kim");
+  const mini = await computer("mini", "sang"), old = await computer("old", "sang", OPS), kims = await computer("kims", "kim"), win = await computer("win", "sang", OPS, "win32");
   /** 그 위탁으로 받은 판들 — 실은 자격만. */
   const sent = (n, id) => runs(n, id).map((r) => r.env ?? {}), killed = (n) => n.got.filter((m) => m.op === "kill").map((m) => m.args.id);
   const accountIn = (env) => (env?.CODEX_AUTH_JSON ? JSON.parse(env.CODEX_AUTH_JSON).tokens.account_id : env?.CLAUDE_CODE_OAUTH_TOKEN?.slice(13, 15) ?? null);
@@ -128,6 +131,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     chk("F11 ★ 빌린 Codex 로그인을 다룰 줄 모르는 옛 컴퓨터로는 보내지 않는다 — 그 컴퓨터의 로그인으로 돌면서 남의 계정이 막혔다고 적힌다", a.status === "failed" && sent(old, a.id).length === 1 && !a.result.account_moves, a);
     await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null }); const z = await end(old, await give({ by: "sang", node: "old" }), LIMIT); await free();
     chk("F11‴ ★ 이을 계정은 있는데 그 컴퓨터의 라이블리가 오래되어 못 보낸 것이면 그렇게 적는다 — 이을 계정도 없을 때와 고칠 것이 다르다", /업데이트/.test(a.error) && !/업데이트/.test(z.error) && /이어서 쓸/.test(z.error), [a.error, z.error]);
+    const y = await end(win, await give({ by: "sang", node: "win" }), LIMIT);
+    chk("F11⁗ ★ 윈도우는 업데이트해도 받지 못한다 — 보내지 않고, 업데이트하라고 하지 않는다", y.status === "failed" && sent(win, y.id).length === 1 && /윈도우/.test(y.error) && !/업데이트/.test(y.error), y.error);
     await claudeIn("kim", 1); await claudeIn("sang", 2); await inT(() => manage.shareAccount("sang", "login:anthropic:sang"));
     const b = await give({ by: "kim", harness: "claude" }), c = await end(mini, b, CL_LIMIT); await tick(); const d = await task(b.id), env = sent(mini, b.id);
     chk("F11' ★ 남의 공유 컴퓨터에서 시킨 사람의 토큰이 막히면, 그 컴퓨터 주인이 워크스페이스에 내놓은 계정으로 잇는다", c.status === "queued" && accountIn(env[0]) === "11" && accountIn(env[1]) === "22" && d.ai_account === "login:anthropic:sang", { c, env: env.map(accountIn) });
@@ -207,6 +212,25 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     const claudeLog = (id, why, over = {}) => lines({ type: "system", subtype: "init", session_id: id }, { type: "assistant", session_id: id, message: { content: [{ type: "text", text: "커밋까지 했습니다" }] } }, { type: "result", is_error: true, session_id: id, result: why, ...over });
     const prompts = (n, id) => runs(n, id).map((r) => r.prompt), WORK = { summary: "커밋까지 했습니다", metrics: M(3) }, NOTE = /앞에서 이 일을 하던 대화가/;
     const start = (o = {}) => give({ by: "sang", prompt: "보고서를 써서 올려", ...o });
+    // 새 웍스에서 중도 교체와 시작 전 교체를 별개로 확인한다. 원문과 이을 때만 붙이는 안내를 구분한다.
+    const {defaultGuide}=await at("agent-runtime/guidance.js"), guide=defaultGuide(true);
+    const prefix="## 공통 안내\n"+guide.common+"\n\n## 이번 실행 안내\n"+guide.purposes.delegate+"\n\n";
+    for (const midway of [false,true]) {
+      mini.log = midway ? codexLog(T(0),FULL) : undefined;
+      const first=await start();
+      await end(mini,first,midway ? {...LIMIT,metrics:M(3)} : LIMIT);
+      await tick();
+      const next=await task(first.id), [initial,again=""]=prompts(mini,first.id);
+      const original="보고서를 써서 올려";
+      chk("N0 새 웍스에서 "+(midway?"일하던":"시작 전")+" 계정을 바꿔도 공통·위탁 안내와 원문이 한 번만 온다",
+        initial===prefix+original && next.status==="running" && next.prompt===original && again.startsWith(prefix) &&
+        again.split(guide.common).length===2 && again.split(guide.purposes.delegate).length===2 &&
+        again.endsWith("\n\n"+original) && again.split(original).length===2 && NOTE.test(again)===midway &&
+        (midway ? again.includes(T(0)) : again===initial), {initial,again});
+      await end(mini,next,OK); await drop(); await free();
+    }
+    // 기존 사용자가 작성한 지시를 그대로 전달하고, 이어 갈 때의 문구와 순서도 종전대로 확인한다.
+    await sql("UPDATE org_runtime_config SET use_run_guide=false WHERE id=1");
 
     mini.log = codexLog(T(1), FULL); const a = await start(), b = await end(mini, a, { ...LIMIT, metrics: M(3) }); await tick(); const c = await task(a.id), [p1, p2 = ""] = prompts(mini, a.id), mv = b.result.account_moves?.[0] ?? {};
     chk("N1 ★ 도구를 쓴 뒤 한도로 끊겼으면 같은 컴퓨터에서 다음 계정으로 이어 간다", b.status === "queued" && mv.code === "limit" && mv.midway === true && mv.conversation === T(1) && c.status === "running" && c.node_id === "mini" && c.ai_account === "login:openai:sang" && accountIn(sent(mini, a.id)[1]) === "acct-sang", { b, c });
@@ -264,6 +288,7 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
       chk("N15'' ★ 계정 탓이 아니거나 기록을 읽지 못했으면 종전처럼 닫는다", [f, g].every((x) => x.status === "failed" && !x.result.account_moves), [f, g]);
       mini.log = atOnce(FULL); const h = await end(mini, await start(), BARE); chk("N15‴ ★ 기록에만 적힌 한도도 같다", h.status === "queued" && h.result.account_moves[0].code === "limit" && !h.result.account_moves[0].midway, h);
 
+    await sql("UPDATE org_runtime_config SET use_run_guide=true WHERE id=1");
     //  구독을 쓸 수 없다 — 로그인이 풀린 것과 같은 차례로 잇고, 사람에게는 구독이라고 말한다.
     { const ENDED = "Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)", NO_PLUS = "To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.";
       await drop(); await free(); mini.log = undefined; const a = await start({ by: "kim", harness: "claude" }), b = await end(mini, a, { summary: ENDED, metrics: M(0) }); await tick(); const c = await task(a.id);

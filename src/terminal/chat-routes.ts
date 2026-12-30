@@ -158,9 +158,9 @@ function actionOf(body: Record<string, unknown>): ChatAction | null {
 async function pressOnNode(nodeId: string, id: string, key: ChatKey): Promise<void> {
   const r = !nodeSupports(nodeId, "outboxStep") ? null : await nodeRpc<OutboxStepOutcome>(nodeId, "outboxStep", { step: "press", id, key }).catch(() => ({ ok: false as const }));
   if (r?.ok) return;
-  if (!r || "unsupported" in r) throw new HttpError(409, "그 컴퓨터의 세션에는 아직 키를 보낼 수 없습니다 — 터미널에서 직접 눌러 주세요.");
-  if ("reach" in r && r.reach === "gone") throw new HttpError(404, "끝난 세션이에요.");
-  throw new HttpError(503, "그 컴퓨터가 답하지 않았어요. 눌렸는지 화면을 확인한 뒤 다시 해 주세요.");
+  if (!r || "unsupported" in r) throw new HttpError(409, "그 컴퓨터의 세션에는 아직 키를 보낼 수 없습니다. 터미널에서 직접 눌러 주세요.");
+  if ("reach" in r && r.reach === "gone") throw new HttpError(404, "끝난 세션입니다.");
+  throw new HttpError(503, "그 컴퓨터가 응답하지 않았습니다. 키가 눌렸는지 화면에서 확인한 뒤 다시 시도해 주세요.");
 }
 
 /**
@@ -180,11 +180,11 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   //   상주하면 매니지드 세션 **전부**에 호스트 좌표가 붙어(스냅샷에서 되찾는다), 종전 `nodeOfSession(id)` 검사는 이
   //   게이트웨이의 세션에도 409 를 냈다 — 대화창의 승인·거부·중단이 전 테넌트 켜기(2026-09-11) 뒤로 전부 막히는 모양이다.
   const nodeId = await remoteNodeOfSession(id, sessionGone), v = nodeId ? await nodeCanAttach(nodeId, id, uid) : { ok: await canAttach(id, uid), code: 0 };
-  if (!v.ok) throw v.code === 4410 ? new HttpError(404, "끝난 세션이에요.") : v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼어요.") : new HttpError(403, "세션에 접근할 수 없습니다");
+  if (!v.ok) throw v.code === 4410 ? new HttpError(404, "끝난 세션입니다.") : v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼습니다.") : new HttpError(403, "세션에 접근할 수 없습니다");
   const st = await getSessionState(id);
   const harness = await harnessOf(id, st?.harness || (nodeId ? nodeSessionHarness(nodeId, id) : null));
   const io = harnessIo(harness);
-  if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
+  if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"}에서는 아직 여기서 승인하거나 중단할 수 없습니다. 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
   const press = (): Promise<void> => nodeId ? pressOnNode(nodeId, id, key) : sendKeyToSession(id, key);
   const seat = `${currentTenant()?.id ?? ""}|${id}`, last = action === "interrupt" ? stops.get(seat) : undefined, again = !!last && came < last.at + STOP_AGAIN_MS;
@@ -213,7 +213,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       // 구 노드에는 새 op를 보내지 않는다. 기존 409 폴백을 유지하고, 최신 노드만 하네스의 영속 기록을 직접 읽는다.
       if (!nodeSupports(nodeId, "chatTranscript")) throw new HttpError(409, "node");
       const mapped = (await nodeSessionMapFor([id])).get(id);
-      if (!mapped || mapped.node_id !== nodeId) throw new HttpError(404, "이 노드 세션의 대화 id를 아직 모릅니다(첫 대화가 오가면 생깁니다).");
+      if (!mapped || mapped.node_id !== nodeId) throw new HttpError(404, "이 세션에는 아직 볼 수 있는 대화가 없습니다. 첫 대화를 주고받으면 나타납니다.");
       // PC 프로세스가 없어져도 대화 파일은 남는다. 요청자가 아닌 서버의 저장 메타만 전달한다.
       const st = await getSessionState(id);
       const stored = st?.node_id === nodeId && st.dir && nodeSupports(nodeId, "chatTranscriptStored")
@@ -229,7 +229,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
         query: req.query as Record<string, unknown>,
         rpc: (node, op, args) => nodeRpc(node, op, args),
       });
-      if (!got) throw new HttpError(404, "대화 기록 파일을 찾지 못했습니다(아직 한 줄도 안 쌓였거나 노드에서 읽을 수 없습니다).");
+      if (!got) throw new HttpError(404, "대화 기록 파일을 찾지 못했습니다. 아직 대화가 없거나 그 컴퓨터에서 파일을 읽을 수 없습니다.");
       res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
       res.setHeader("X-Log-Bytes", String(got.bytes));
       res.setHeader("X-Log-From", String(got.from));
@@ -248,9 +248,9 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     //  실측(2026-08-18 dev): 그렇게 집었더니 남의 세션 대화가 폴링마다 갈아끼워져 한 화면에 쏟아지고(화면은 uuid 변화를
     //  압축 경계로 읽어 매번 파일 전체를 되읽는다) transcript 요청이 분당 200건을 넘었다. 박스↔대화 결합을 아는 곳은
     //  세션 **안에서** 도는 훅뿐이다(work-flag → POST …/claude-uuid, 실패해도 60초 뒤 다음 툴 사용에 재시도).
-    if (!t.ok && t.why === "no-uuid") throw new HttpError(404, "이 세션의 대화 id 를 아직 모릅니다(첫 대화가 오가면 생깁니다).");
-    if (!t.ok && t.why === "unreadable") throw new HttpError(409, `${t.label} 의 대화는 아직 여기서 읽을 수 없습니다 — 터미널로 보세요.`);
-    if (!t.ok) throw new HttpError(404, "대화 기록 파일을 찾지 못했습니다(아직 한 줄도 안 쌓였거나 이 박스가 읽을 수 없는 곳에 있습니다).");
+    if (!t.ok && t.why === "no-uuid") throw new HttpError(404, "이 세션에는 아직 볼 수 있는 대화가 없습니다. 첫 대화를 주고받으면 나타납니다.");
+    if (!t.ok && t.why === "unreadable") throw new HttpError(409, `${t.label}의 대화는 아직 여기서 볼 수 없습니다. 터미널에서 확인해 주세요.`);
+    if (!t.ok) throw new HttpError(404, "대화 기록 파일을 찾지 못했습니다. 아직 대화가 없거나 중앙 컴퓨터에서 파일을 읽을 수 없습니다.");
     const { uuid, io, cwd, owner = "", tfs, found } = t;
     const q = req.query as Record<string, unknown>;
     // fmt=thin(#1819) — 타임라인은 창이 아니라 **세션 전체**를 본다. 덩치를 버린 같은 모양이라 20MB 가 455KB 가 된다.

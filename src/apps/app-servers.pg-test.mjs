@@ -124,7 +124,20 @@ const shaB64 = (b) => crypto.createHash("sha256").update(b).digest("base64");
 
 // ── 세션 실행 = 이 기계의 node(진짜 빌더) — 누구의 세션에서 돌았나 기록 ──
 const seats = [];
-const spawnInSession = async (seat, argv) => { seats.push(seat); return spawn(process.execPath, argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, npm_config_offline: "true" } }); };
+// 가짜 세션은 CPU·메모리를 테스트 러너와 공유한다. 세션이 보고하는 가용량만 고정하고,
+// 메모리 감시, 자식 종료, 업로드와 DB 반영은 실제 빌더에 맡긴다. 아래에서 부족한 경우도 실행한다.
+const spawnInSession = async (seat, argv, availableMb = 2048) => {
+  seats.push(seat);
+  if (argv[2] !== SERVER_BUILDER_JS) throw new Error("세션에 원래 빌더가 전달되지 않았습니다");
+  const memory = `import fs from "node:fs";
+    const read = fs.readFileSync;
+    fs.readFileSync = (file, ...args) => file === "/proc/meminfo"
+      ? "MemAvailable: ${availableMb * 1024} kB\\n"
+      : read(file, ...args);`;
+  return spawn(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(memory), ...argv.slice(1)], {
+    stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, npm_config_offline: "true" },
+  });
+};
 
 // ── 가짜 Lambda ──
 const fns = new Map();
@@ -369,8 +382,8 @@ const adminTok = await call("app_server_token_mint", { app_id: "srv" }, boss);
     presignPut: async (key) => `http://127.0.0.1:${zport}/${encodeURIComponent(key)}`, headZip: async (key) => (zips.has(key) ? { size: zips.get(key).length } : null),
     deleteZip: async (key) => { deletedZips.push(key); zips.delete(key); } });
   const touched = log.slice(n0).filter((x) => ["createFunction", "updateFunctionCode", "updateFunctionConfiguration", "publishVersion", "invoke", "putAlias"].includes(x[0]));
-  chk("G2 ★ 공개 키 없음 · 깨진 키 · 라이블리 주소 못 정함 → 실패 · AWS 함수에 손대지 않음", g2.status === "failed" && /공개 키/.test(String(g2.error)) && g2b.status === "failed"
-    && g2c.status === "failed" && /LIVELY_API_URL/.test(String(g2c.error)) && touched.length === 0, JSON.stringify({ g2: g2.error, g2b: g2b.error, g2c: g2c.error, touched }));
+  chk("G2 ★ 공개 키 없음 · 깨진 키 · 라이블리 주소 못 정함 → 실패 · AWS 함수에 손대지 않음", g2.status === "failed" && /LIVELY_APP_IDENTITY_PUBKEYS/.test(String(g2.error)) && g2b.status === "failed"
+    && g2c.status === "failed" && /라이블리 주소를 확인하지 못해/.test(String(g2c.error)) && touched.length === 0, JSON.stringify({ g2: g2.error, g2b: g2b.error, g2c: g2c.error, touched }));
 }
 
 // G2d ★ 신원 공개 키가 없을 때 «새 앱» 의 첫 배포가 503 이면 함수 줄이 남지 않는다 — 줄을 잡기 전에 본다(#4792 함수 수 칸을 빈 줄이 차지하지 않게 ·
@@ -384,7 +397,7 @@ const adminTok = await call("app_server_token_mint", { app_id: "srv" }, boss);
   try { r = await call("app_server_deploy", { app_id: "g2new", wait_s: 120 }, alice, aliceCtx); } finally { process.env.LIVELY_APP_IDENTITY_PUBKEYS = keepKeys; }
   const after = Number((await q(`SELECT count(*)::int AS n FROM org_app_server`))[0].n);
   const left = (await q(`SELECT 1 FROM org_app_server WHERE app_id='g2new'`))[0];
-  chk("G2d ★ 공개 키 없음 → 새 앱의 첫 배포 실패 · 함수 줄이 남지 않는다(함수 수 칸을 안 차지한다)", r.status === "failed" && /공개 키/.test(String(r.error)) && !left && after === before,
+  chk("G2d ★ 공개 키 없음 → 새 앱의 첫 배포 실패 · 함수 줄이 남지 않는다(함수 수 칸을 안 차지한다)", r.status === "failed" && /LIVELY_APP_IDENTITY_PUBKEYS/.test(String(r.error)) && !left && after === before,
     JSON.stringify({ status: r.status, error: r.error, row: !!left, before, after }));
   await call("org_app_remove", { app_id: "g2new" }, boss);
 }
@@ -790,6 +803,24 @@ const waitFor = async (pred, ms = 5000) => { const until = Date.now() + ms; for 
   chk("R9 빌드 도중 기록이 지워지면 방금 올린 zip 을 지운다 · 함수에 올리지 않는다", d9.status === "failed" && leftZips.length === 0 && deletedZips.some((k) => k.includes("/z/gone/"))
     && !calls("createFunction").some((x) => x[1].FunctionName.includes("gone")), JSON.stringify({ status: d9.status, stage: d9.stage, error: d9.error, leftZips }));
   await call("org_app_remove", { app_id: "gone" }, boss);
+}
+
+// 이 세션에서는 메모리가 부족하다. 빌드를 중단하고 코드와 함수는 남기지 않는다.
+{
+  const files = twin("lowmem");
+  files.find((f) => f.path === "build.js").content = "setTimeout(() => {}, 3000)";
+  await call("app_save", { files }, alice, aliceCtx);
+  const deps = { api, bucket: "fake-bucket", pollMs: 1, sleep: async () => {}, apiUrl: API_URL,
+    presignPut: async (key) => `http://127.0.0.1:${zport}/${encodeURIComponent(key)}`,
+    headZip: async (key) => zips.has(key) ? { size: zips.get(key).length } : null,
+    deleteZip: async (key) => { deletedZips.push(key); zips.delete(key); } };
+  setServerDepsForTest({ ...deps, spawnInSession: (seat, argv) => spawnInSession(seat, argv, 100) });
+  const low = await call("app_server_deploy", { app_id: "lowmem", wait_s: 120 }, alice, aliceCtx);
+  setServerDepsForTest({ ...deps, spawnInSession });
+  chk("R10 세션의 남은 메모리가 기준 아래면 실제 빌드를 중단한다", low.status === "failed" && low.build?.stage === "memory" &&
+    ![...zips.keys()].some((k) => k.includes("/z/lowmem/")) && !calls("createFunction").some((x) => x[1].FunctionName.includes("lowmem")),
+    JSON.stringify({ status: low.status, stage: low.build?.stage }));
+  await call("org_app_remove", { app_id: "lowmem" }, boss);
 }
 
 // ── #4792 워크스페이스 상한(W) ──

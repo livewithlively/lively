@@ -558,7 +558,7 @@ async function pjvBulkTags(anchor) {
     item.onclick = () => { close(); pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id + '/tags', { method: 'POST', body: JSON.stringify({ tag_id: tg.id }) }), '태그 추가됨'); };
     menu.append(item);
   }
-  if (!all.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '태그가 없습니다. 줄의 [＋]로 먼저 만드세요' }));
+  if (!all.length) menu.append(el('div', { class: 'pjv-menu-empty', say: '태그가 없습니다. 줄의 [＋]로 먼저 만드세요' }));
 }
 function pjvBulkDuplicate() {
   if (pjvSel.kind === 'task') {
@@ -613,7 +613,7 @@ async function pjvBulkList(anchor) {
   };
   menu.append(mkItem('기타 (미분류)', null, null));
   for (const l of lists) menu.append(mkItem(l.name, l.id, l.color || avatarColor('list' + l.id)));
-  if (!lists.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '폴더가 없습니다. 위쪽 [폴더]를 켜고 왼쪽에서 [＋ 새 폴더]를 누르세요' }));
+  if (!lists.length) menu.append(el('div', { class: 'pjv-menu-empty', say: '폴더가 없습니다. 위쪽 [폴더]를 켜고 왼쪽에서 [＋ 새 폴더]를 누르세요' }));
 }
 
 // ── 다중선택 드래그/범위 (#366) — 좌측 체크박스를 눌러 아래로 쭉 끌면 지나온 행이 한 번에 선택된다.

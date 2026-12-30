@@ -48,14 +48,14 @@ export async function drivePollProvision(
   const deadline = now() + o.capMs;
   let pollFails = 0;
   for (;;) {
-    if (now() > deadline) throw new HttpError(504, `노드 '${o.nodeId}' provision 시간 초과(${Math.round(o.capMs / 1000)}s) — 노드에선 계속 진행 중일 수 있습니다.`);
+    if (now() > deadline) throw new HttpError(504, `${o.nodeId}에서 프로젝트 폴더를 준비하는 데 ${Math.round(o.capMs / 1000)}초가 넘게 걸려 기다리기를 멈췄습니다. 그 컴퓨터에서는 계속 준비 중일 수 있습니다.`);
     await sleep(pollMs);
     let st: ProvisionStatus;
     try { st = await deps.status(); pollFails = 0; }
     catch (e) {
       // 노드가 사라졌으면 즉시 포기(clone 도 죽었다), 일시 흔들림이면 몇 번 봐준다.
-      if (!deps.online()) throw new HttpError(409, `노드 '${o.nodeId}' 연결이 끊겨 provision 을 확인할 수 없습니다.`);
-      if (++pollFails > POLL_FAIL_MAX) throw new HttpError(502, `노드 '${o.nodeId}' provision 상태 조회 실패: ${e instanceof Error ? e.message : String(e)}`);
+      if (!deps.online()) throw new HttpError(409, `${o.nodeId}과(와) 연결이 끊겨 프로젝트 폴더가 준비됐는지 확인할 수 없습니다.`);
+      if (++pollFails > POLL_FAIL_MAX) throw new HttpError(502, `${o.nodeId}에서 프로젝트 폴더가 준비됐는지 확인하지 못했습니다. (${e instanceof Error ? e.message : String(e)})`);
       continue;
     }
     // known:false = 노드가 재시작돼 작업 기억을 잃음 → 한 번 더 시작시켜 이어간다(멱등). 데드라인이 무한 재시작을 막는다.
@@ -65,7 +65,7 @@ export async function drivePollProvision(
       continue;
     }
     if (st.state === "running") continue;
-    if (st.state === "error") throw new HttpError(502, `노드 '${o.nodeId}' provision 실패: ${st.error ?? "unknown"}`);
+    if (st.state === "error") throw new HttpError(502, `${o.nodeId}에 프로젝트 폴더를 준비하지 못했습니다. (${st.error ?? "unknown"})`);
     return normalizeProvisionResult(st.result);
   }
 }
@@ -116,24 +116,24 @@ const liveNodeDeps: NodeUsableDeps = { online: nodeOnline, supports: nodeSupport
 export async function assertNodeUsable(
   deps: NodeUsableDeps, nodeId: string, requesterId: string, opts?: { requireProvision?: boolean },
 ): Promise<OrgNode> {
-  if (!deps.online(nodeId)) throw new HttpError(409, `노드 '${nodeId}' 가 오프라인입니다 — 그 PC/서버의 lively 노드 연결을 확인하세요.`);
+  if (!deps.online(nodeId)) throw new HttpError(409, `${nodeId}이(가) 연결돼 있지 않습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요.`);
   // #2108 — 게이트웨이 자신인 노드에는 원격으로 일을 시키지 않는다. 같은 박스를 원격처럼 다루면 같은 tmux 세션이
   //  두 경로(박스 즉시확답 / 노드 3초 스냅샷)로 잡혀 새 세션이 복원으로 새 버린다. 조용히 중앙으로 옮기지는
   //  않는다 — 워크스페이스 뿌리가 다를 수 있어 사람이 고른 것과 다른 폴더에서 열릴 수 있다(#2022 원칙).
   if (deps.self?.(nodeId)) {
-    throw new HttpError(409, `노드 '${nodeId}' 는 이 게이트웨이가 도는 바로 그 컴퓨터입니다 — 노드가 아니라 '중앙 컴퓨터(기본)'로 여세요. (그 컴퓨터에서 \`lively node stop\` 을 실행하면 노드 목록에서도 사라집니다)`);
+    throw new HttpError(409, `${nodeId}은(는) 라이블리 서버를 실행하는 컴퓨터입니다. 목록에서 [중앙 컴퓨터]를 선택해 주세요. 그 컴퓨터에서 lively node stop을 실행하면 이 목록에서 빠집니다.`);
   }
   // 미지원(구 번들) 노드엔 애초에 안 보낸다 — 보내면 nodeRpc 가 node-unsupported-op 로 던진다. 여기서 먼저 사람 말로.
   if (opts?.requireProvision && !deps.supports(nodeId, "provision")) {
-    throw new HttpError(409, `노드 '${nodeId}' 의 에이전트가 낡아 프로젝트 provision 을 지원하지 않습니다 — 그 PC/서버에서 노드를 다시 설치·업데이트하세요.`);
+    throw new HttpError(409, `${nodeId}의 라이블리가 옛 버전이라 프로젝트 폴더를 준비할 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.`);
   }
   const node = await deps.getNode(nodeId);
-  if (!node || !node.enabled) throw new HttpError(409, `노드 '${nodeId}' 가 비활성 상태입니다.`);
+  if (!node || !node.enabled) throw new HttpError(409, "선택한 컴퓨터는 사용이 꺼져 있습니다.");
   // 🔴 소유·공유 게이트 — 남의 노드엔 아무것도 안 한다(격리·본인 git 자격 유출 차단). 관리자가 공유로 지정한
   //  노드만 예외. 위탁 스케줄러도 같은 술어를 쓴다(remoteDelegateAllowed — 거기에 자격 리스 조건이 하나 더 붙는다).
   //  admin 우회는 없다 — 관리자가 남의 노드를 쓰려면 공유를 켜야 한다(감사 가능한 경로).
   if (!nodeOpenTo(node, requesterId)) {
-    throw new HttpError(403, `노드 '${nodeId}' 는 본인이 등록한 노드가 아니고 공유 노드도 아닙니다 — 관리자가 공유 노드로 지정한 노드만 함께 쓸 수 있습니다.`);
+    throw new HttpError(403, "내가 연결한 컴퓨터도, 팀에 공유된 컴퓨터도 아닙니다. 관리자가 공유한 컴퓨터만 함께 쓸 수 있습니다.");
   }
   return node;
 }
@@ -190,7 +190,7 @@ export async function provisionProjectOnNode(
 //  drivePollProvision 과 달리 기다리지 않는다(즉답). known:false(노드 재시작으로 작업 기억 상실)면 호출자가
 //  재-provision 을 결정한다 — 여기서 몰래 재시작하면 폴링이 무한루프가 된다.
 export async function provisionStatusOnNode(nodeId: string, projectId: number): Promise<ProvisionStatus & { provisioned: ProvisionResult["provisioned"]; failed: ProvisionResult["failed"] }> {
-  if (!nodeOnline(nodeId)) throw new HttpError(409, `노드 '${nodeId}' 연결이 끊겨 provision 상태를 확인할 수 없습니다.`);
+  if (!nodeOnline(nodeId)) throw new HttpError(409, `${nodeId}과(와) 연결이 끊겨 프로젝트 폴더가 준비됐는지 확인할 수 없습니다.`);
   const st = await nodeRpc<ProvisionStatus>(nodeId, "provisionStatus", { projectId });
   const norm = normalizeProvisionResult(st.result);
   return { ...st, provisioned: norm.provisioned, failed: norm.failed };
@@ -216,6 +216,9 @@ function realSleep(ms: number): Promise<void> { return new Promise((r) => setTim
  */
 export async function bindNodeSessionProjectOrKill(args: {
   nodeId: string; sessionId: string; requester: string; harness: string; projectId: number;
+  /** 복원 직후 소속 기록이 실패하고 노드가 종료를 확인한 때만 이번 승계를 걷는다. */
+  onKilled?: () => Promise<void>;
+  revokeIssued?: () => Promise<void>;
 }): Promise<void> {
   try {
     const current = await setExecutionSessionProject({
@@ -225,9 +228,11 @@ export async function bindNodeSessionProjectOrKill(args: {
     await markExecutionSessionApplied(args.sessionId, args.requester, current.desired_revision)
       .catch(() => { /* desired 가 정본이고 applied 는 진단값 */ });
   } catch (e) {
-    await nodeRpc(args.nodeId, "kill", { user: { userId: args.requester }, id: args.sessionId })
-      .catch(() => { /* 노드 이탈 시 진단 로그에 남는다 */ });
-    await revokeSessionHookToken(args.sessionId).catch(() => { /* #4135 — 방금 구워 실은 토큰(preissued)도 함께 거둔다 · 비치명 */ });
-    throw new HttpError(503, `프로젝트 소속을 기록하지 못해 노드 세션 생성을 취소했습니다: ${(e as Error)?.message ?? e}`);
+    const stopped = await nodeRpc<{ ok?: boolean }>(args.nodeId, "kill", { user: { userId: args.requester }, id: args.sessionId })
+      .catch(() => undefined);
+    if (stopped?.ok === true) await args.onKilled?.().catch(() => undefined);
+    if (args.revokeIssued) await args.revokeIssued();
+    else await revokeSessionHookToken(args.sessionId).catch(() => undefined);
+    throw new HttpError(503, `세션이 속한 프로젝트를 저장하지 못해 세션을 만들지 않았습니다. 다시 시도해 주세요. (${(e as Error)?.message ?? e})`);
   }
 }

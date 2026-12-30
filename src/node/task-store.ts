@@ -20,6 +20,7 @@ export interface DelegateTask {
   ai_account?: string | null;
   /** #6830 — 이 위탁을 맡은 에이전트(v6/record/task-agent.agentOfTask). 모르면 없다. */
   agent_key?: string | null;
+  agent_binding?: "session" | "schedule" | "collect" | null;
   /** #6830 — 이 위탁을 하는 에이전트의 실행(org_agent_run.id · pg 는 문자열로 준다). 있으면 띄우기 · 지켜보기 · 끝내기를 agent-runtime/delegated-live.ts 가 한다. */
   agent_run?: number | string | null;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
@@ -44,11 +45,12 @@ export async function createTask(input: {
   aiAccount?: string | null;
   /** #6830 — 이 위탁을 맡은 에이전트. 비우면 컬럼을 안 쓴다. */
   agentKey?: string | null;
+  agentBinding?: DelegateTask["agent_binding"];
 }): Promise<DelegateTask> {
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
   const execProfile = (input.execProfile ?? "").trim();
-  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : []), ...(input.aiAccount ? ["ai_account"] : []), ...(input.agentKey ? ["agent_key"] : [])];
-  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : []), ...(input.aiAccount ? [input.aiAccount] : []), ...(input.agentKey ? [input.agentKey] : [])];
+  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : []), ...(input.aiAccount ? ["ai_account"] : []), ...(input.agentKey ? ["agent_key"] : []), ...(input.agentBinding && input.agentKey ? ["agent_binding"] : [])];
+  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : []), ...(input.aiAccount ? [input.aiAccount] : []), ...(input.agentKey ? [input.agentKey] : []), ...(input.agentBinding && input.agentKey ? [input.agentBinding] : [])];
   const insert = async (db: Db): Promise<DelegateTask> => (await q(db,
     `INSERT INTO org_task(requester, requester_session, prompt, subpath, repo, git_ref, flags, need_cpu, need_ram_mb, need_disk_mb,
                           needs_docker, node_pref, timeout_sec, max_attempts${extraCols.map((c) => `, ${c}`).join("")})

@@ -20,9 +20,10 @@ const read = (...p: string[]): string => fs.readFileSync(path.join(REPO_ROOT, ..
 
 test("① 세션을 내리는 세 자리는 retireSessionTokens — 즉시 회수(revokeSessionHookToken)를 부르지 않는다", () => {
   const sites: Array<[string, string[], RegExp]> = [
-    ["사람의 보관·삭제(노드 세션 갈래)", ["src", "terminal", "routes.ts"], /await retireSessionTokens\(id\)/],
-    ["박스 killSession", ["src", "terminal", "sessions.ts"], /await retireSessionTokens\(id\)/],
-    ["원격 PC 자동 끄기", ["src", "sessions", "node-stop-rule.ts"], /revokeTokens: async \(id\) => \(await import\("\.\.\/terminal\/profiles\.js"\)\)\.retireSessionTokens\(id\)/],
+    ["사람의 보관·삭제(노드 세션 갈래)", ["src", "terminal", "routes.ts"], /prepareSessionTermination\(id, \{ nodeId,[\s\S]*?await finish\(\{ forget: true,/],
+    ["박스 killSession", ["src", "terminal", "sessions.ts"], /if \(finish\) return finish\(\{ forget: !opts\?\.preserveState \}\)[\s\S]*?await retireSessionTokens\(id\)/],
+    ["원격 PC 자동 끄기", ["src", "sessions", "node-stop-rule.ts"], /prepareSessionTermination\(id, \{ nodeId, owner \}\)[\s\S]*?await finish\(\)/],
+    ["같은 실행을 확인한 중앙 종료", ["src", "agent-runtime", "session-termination.ts"], /await retireSessionTokens\(id,[\s\S]*?await endSessionAssets\(id,[\s\S]*?await deleteSessionState\(id,/],
   ];
   for (const [what, p, re] of sites) {
     const src = read(...p);

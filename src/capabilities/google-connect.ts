@@ -18,43 +18,20 @@ import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-s
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_DEFAULT_SERVICES, googleConsentTier, consumesUnverifiedUserCap, googleOfferedServices, isGoogleServiceOffered, googleScopeCovers, GOOGLE_SERVICE_SCOPES, type GoogleService } from "../org/credentials/google-oauth.js";
 import { startGoogleConsent, completeGoogleInstall, googleReady } from "../org/credentials/oauth-broker.js";
 
-/** 수집기 인스턴스 — 서비스마다 하나(캘린더는 수집 대상이 아니다: 일정은 자료가 아니라 도구 면에서 읽는다). */
+/**
+ * 수집기 인스턴스 — 서비스마다 하나.
+ *  캘린더는 2026-08-27 에 «일정은 자료가 아니다» 로 보고 도구만 열어 두었다가 #6921 에서 수집기를 더했다. AI 가 그때그때 읽는 도구(google_calendar_*)는 그대로 있다.
+ */
 export const GOOGLE_COLLECTORS = [
   { service: "drive" as const, preset: "gdrive", instance: "lively-gdrive", label: "Google Drive — 팀 문서" },
   { service: "gmail" as const, preset: "gmail", instance: "lively-gmail", label: "Gmail — 팀 메일" },
+  { service: "calendar" as const, preset: "gcalendar", instance: "lively-gcalendar", label: "Google Calendar — 팀 일정" },
 ];
 export type GoogleCollectService = (typeof GOOGLE_COLLECTORS)[number]["service"];
 
-/**
- * ★ **수집기가 없는 '도구 전용' 서비스.** 일정은 자료가 아니다 — 모아 두면 낡고, 필요한 건 "지금 무슨 일정이
- *  있나"라서 그때 읽는 게 맞다. 그래서 캘린더는 수집기를 만들지 않고 **동의 범위만** 넓힌다.
- *
- *  ⚠ 이걸 축으로 세우지 않았던 게 결함이었다(2026-08-27 상민님 "캘린더 안떠"). 카드가 수집기 목록으로만
- *   그려져서 캘린더는 **칸이 아예 없었고**, [권한 넓히기]가 보내는 services 에도 안 실렸다 —
- *   즉 화면 어디를 눌러도 캘린더 권한을 받을 길이 없었다. 도구는 등록돼 있는데(google_calendar_*)
- *   그 도구를 켤 방법이 없는 상태 = ②·③ 과 같은 '막다른 길' 계열.
- */
-export const GOOGLE_TOOL_ONLY_SERVICES = ["calendar"] as const;
-export type GoogleToolOnlyService = (typeof GOOGLE_TOOL_ONLY_SERVICES)[number];
-
-export function isGoogleToolOnlyService(s: string): s is GoogleToolOnlyService {
-  return (GOOGLE_TOOL_ONLY_SERVICES as readonly string[]).includes(s);
-}
-
-/** 동의로 요청할 서비스 = 고른 수집 서비스 + 고른 도구 전용 서비스. 수집기 생성 대상과 **다르다**. */
-export function splitGoogleServices(picked: readonly string[]): {
-  collect: GoogleCollectService[]; toolOnly: GoogleToolOnlyService[];
-} {
-  const collect: GoogleCollectService[] = [];
-  const toolOnly: GoogleToolOnlyService[] = [];
-  for (const p of picked) {
-    if (isGoogleToolOnlyService(p)) { if (!toolOnly.includes(p)) toolOnly.push(p); }
-    else if (GOOGLE_COLLECTORS.some((c) => c.service === p)) {
-      const c = p as GoogleCollectService;
-      if (!collect.includes(c)) collect.push(c);
-    }
-  }
-  return { collect, toolOnly };
+/** 화면이 보낸 것에서 모을 서비스만(모르는 값 · 중복은 버린다). */
+export function pickGoogleServices(picked: readonly string[]): GoogleCollectService[] {
+  return GOOGLE_COLLECTORS.map((c) => c.service).filter((s) => picked.includes(s));
 }
 
 /**
@@ -125,8 +102,6 @@ export function googleCollectAction(p: {
 export interface GoogleCollectState {
   /** 서비스별 수집기 상태. */
   collectors: Array<{ service: GoogleCollectService; enabled: boolean; collector_id: number | null; token_source: string | null; scope_ok: boolean; offered: boolean }>;
-  /** 수집기가 없는 도구 전용 서비스(캘린더) — 동의 여부만 있다. */
-  tools: Array<{ service: GoogleToolOnlyService; scope_ok: boolean; offered: boolean }>;
   /** 이 관리자의 구글 연결(없으면 null) — 수집은 이 연결로 돈다. */
   connected: { kind: string; scope: string } | null;
   /** 동의를 시작할 수 있는가 — OAuth 클라이언트(직결) 또는 CP 릴레이가 있어야 한다. */
@@ -152,15 +127,9 @@ export async function googleCollectState(memberId: string): Promise<GoogleCollec
       offered: isGoogleServiceOffered(c.service),
     };
   });
-  // 도구 전용 서비스 — 수집기가 없으니 enabled 라는 개념이 없다. 있는 것은 "동의를 받았나" 뿐이다.
-  const tools = GOOGLE_TOOL_ONLY_SERVICES.map((service) => ({
-    service,
-    scope_ok: conn ? googleScopeCovers(conn.scope, service) : false,
-    offered: isGoogleServiceOffered(service),
-  }));
-  const on = collectors.filter((c) => c.enabled).map((c) => (c.service === "gmail" ? "gmail" : "drive") as GoogleService);
+  const on = collectors.filter((c) => c.enabled).map((c): GoogleService => c.service);
   return {
-    collectors, tools, connected: conn,
+    collectors, connected: conn,
     ready: await googleReady().catch(() => false),
     consumes_user_cap: on.length > 0 ? consumesUnverifiedUserCap(on) : false,
     scope_tier: on.length > 0 ? googleConsentTier(on) : "non_sensitive",
@@ -169,12 +138,12 @@ export async function googleCollectState(memberId: string): Promise<GoogleCollec
 
 // 판매 목록(GOOGLE_LAUNCH_SERVICES) 밖의 서비스가 생겨도 enum 에서 지우지 않는다 — 이미 켜 둔 조직의 저장 요청이
 //  zod 400 으로 튕기면 드라이브까지 못 고친다. 거부는 스키마가 아니라 googleCollectAction 이 **사유와 함께** 한다(skipped).
-const SERVICES = z.array(z.enum(["drive", "gmail", "calendar"])).describe("모을 서비스(켜 둘 전체 집합 — 빠진 것은 꺼진다). 비우면 드라이브만. Gmail 도 골라서 켤 수 있다(2026-09-22 — 구글 미검증 100명 한도 안). 동의하지 않은 범위는 켜지 않고 skipped 로 알린다. calendar 는 수집기가 없어 동의 범위만 넓힌다(도구 전용).");
+const SERVICES = z.array(z.enum(["drive", "gmail", "calendar"])).describe("모을 서비스(켜 둘 전체 집합 — 빠진 것은 꺼진다). 비우면 드라이브만. Gmail · 캘린더도 골라서 켤 수 있다(구글 미검증 100명 한도 안). 동의하지 않은 범위는 켜지 않고 skipped 로 알린다.");
 
 const orgGoogleCollect: Capability = {
   name: "org_google_collect", title: "구글 자료 가져오기 상태",
   description:
-    "\"자료 가져오기\" 상태 — 드라이브·Gmail 수집기의 켜짐 여부, 이 관리자의 구글 연결과 동의 범위, 동의 시작 가능 여부, " +
+    "\"자료 가져오기\" 상태 — 드라이브·Gmail·캘린더 수집기의 켜짐 여부, 이 관리자의 구글 연결과 동의 범위, 동의 시작 가능 여부, " +
     "그리고 지금 조합이 구글 미검증 100명 한도를 태우는지(consumes_user_cap). 토글은 org_google_collect_set.",
   scope: "memory", input: {},
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/google/collect"], parse: () => ({}) }] },
@@ -190,7 +159,7 @@ const orgGoogleCollectSet: Capability = {
     "\"자료 가져오기\" 토글(구성원). enabled=true 인데 내 구글 연결이 없으면 needs_connect=true 와 authorization_url 을 " +
     "돌려준다 — 그 화면에서 [허용]하면 연결이 저장되고, 다시 이 토글을 부르면 수집기가 만들어진다(token_source=member:<나>, " +
     "토큰 복사 0). services 로 모을 서비스를 고른다(생략 시 drive 만 — **services 는 켜 둘 전체 집합**이라 빠진 것은 꺼진다). " +
-    "Gmail 도 고를 수 있다(2026-09-22 결정 — 구글 미검증 100명 한도 안에서 연다). 동의하지 않은 서비스는 켜지 않고 skipped 로 알린다. " +
+    "Gmail 과 캘린더(calendar)도 고를 수 있다. 동의하지 않은 서비스는 켜지 않고 skipped 로 알린다. " +
     "false 면 끈다(삭제 아님 — 커서·자료 보존).",
   scope: "memory",
   input: { enabled: z.boolean().describe("true=켜기 · false=끄기"), services: SERVICES.optional() },
@@ -213,20 +182,15 @@ const orgGoogleCollectSet: Capability = {
     }
 
     // 기본은 드라이브만 — Gmail 은 **명시적으로 골라야** 켜진다(최소 권한 · 동의 화면에 «메일 읽기» 를 함부로 띄우지 않는다).
-    // ★ 고른 것을 둘로 가른다: 수집기를 만들 것(collect) vs 동의 범위만 넓힐 것(toolOnly=캘린더).
-    //  캘린더를 수집기 축에 섞으면 없는 프리셋으로 upsert 를 시도하게 된다.
     const rawPicked = Array.isArray(i.services) && i.services.length > 0 ? (i.services as string[]) : ["drive"];
-    const split = splitGoogleServices(rawPicked);
-    const want = new Set<GoogleCollectService>(split.collect);
+    const want = new Set(pickGoogleServices(rawPicked));
 
     const conn = await memberGoogleConnection(actor);
     if (!conn) {
       // 아직 연결 전 — 여기서 동의를 시작한다(토글이 곧 연결). 고른 서비스만 요청한다(최소 권한).
       // 파는 것만 요청한다 — googleScopeString 이 한 번 더 막지만, 동의 화면에 뜨는 목록까지 정확해야
       //  사람이 자기가 무엇을 허용하는지 안다.
-      const services: GoogleService[] = googleOfferedServices(
-        [...[...want].map((s) => (s === "gmail" ? "gmail" : "drive") as GoogleService), ...split.toolOnly],
-      );
+      const services: GoogleService[] = googleOfferedServices([...want]);
       const c = await startGoogleConsent(actor, services.length > 0 ? services : GOOGLE_DEFAULT_SERVICES, actor);
       return { ok: false, needs_connect: true, authorization_url: c.authorizationUrl, state: await googleCollectState(actor) };
     }
@@ -274,7 +238,7 @@ const orgGoogleCollectConnect: Capability = {
   handler: async (input, user) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
     const raw = (input as { services?: unknown })?.services;
-    // 도구 전용(캘린더)도 그대로 실어 보낸다 — 여기서 떨구면 [권한 넓히기] 를 눌러도 캘린더가 안 열린다
+    // 캘린더도 그대로 실어 보낸다 — 여기서 떨구면 [권한 넓히기] 를 눌러도 캘린더가 안 열린다
     //  (2026-08-27 "캘린더 안떠" 의 원인이 정확히 이 자리였다).
     const asked: GoogleService[] = Array.isArray(raw) && raw.length > 0
       ? (raw as string[]).filter((s): s is GoogleService => s in GOOGLE_SERVICE_SCOPES)
@@ -283,7 +247,7 @@ const orgGoogleCollectConnect: Capability = {
     const services: GoogleService[] = googleOfferedServices(asked);
     const dropped = asked.filter((s) => !services.includes(s));
     if (services.length === 0) {
-      throw new HttpError(400, `지금 연결할 수 있는 서비스가 없습니다 — ${dropped.join("·")} 는 1차 런칭 대상이 아닙니다`);
+      throw new HttpError(400, `지금 연결할 수 있는 서비스가 없습니다. ${dropped.join("·")}은(는) 아직 지원하지 않습니다.`);
     }
     const c = await startGoogleConsent(user.userId, services, user.userId);
     return {

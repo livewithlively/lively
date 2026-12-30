@@ -1063,14 +1063,15 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
   const nickname = m.nickname === undefined ? (before?.nickname ?? null) : ((m.nickname || "").trim() || null);
   // use_nickname — undefined=보존. 닉네임이 비면 **끈다**: 켜 둔 채 닉네임만 지우면 이름이 사라진 것처럼 보인다(#1813).
   const useNick = nickname ? (m.use_nickname === undefined ? (before?.use_nickname ?? false) : !!m.use_nickname) : false;
-  await itemsPool.query(
+  const saved = await itemsPool.query(
     `INSERT INTO org_member(id, kind, display_name, nickname, use_nickname, email, identities, body_md, avatar, avatar_char, avatar_color, state, scopes, sort, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14,1,now(),$15)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        kind=EXCLUDED.kind, display_name=EXCLUDED.display_name, nickname=EXCLUDED.nickname, use_nickname=EXCLUDED.use_nickname, email=EXCLUDED.email,
        identities=EXCLUDED.identities, body_md=EXCLUDED.body_md, avatar=EXCLUDED.avatar,
        avatar_char=EXCLUDED.avatar_char, avatar_color=EXCLUDED.avatar_color, state=EXCLUDED.state, scopes=EXCLUDED.scopes, sort=EXCLUDED.sort,
-       version=org_member.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+       version=org_member.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by
+     RETURNING tenant_id`,
     [m.id, kind, m.display_name ?? before?.display_name ?? null, nickname, useNick, m.email ?? before?.email ?? null,
      JSON.stringify(identities), m.body_md ?? before?.body_md ?? "", avatar, avatarChar, avatarColor,
      m.state ?? before?.state ?? "active", JSON.stringify(scopes), m.sort ?? before?.sort ?? 0, actor ?? null],
@@ -1078,9 +1079,10 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
   //  역할 · 개별 권한(#5799) — 바뀔 때만 따로 쓴다. 위 INSERT 문에 칸을 넣지 않는 까닭: 롤 창에 칸이 아직 없으면 역할과 무관한 구성원 저장까지
   //   전부 깨진다. 역할을 건드리지 않는 저장은 이 문장을 돌리지 않는다.
   if ((before?.role ?? null) !== access.role || JSON.stringify(before?.role ? before.grants : null) !== JSON.stringify(access.grants)) {
+    // 신원 표를 공유하는 설치에서는 요청한 웍스와 저장한 구성원 행의 tenant_id가 다를 수 있다.
     await itemsPool.query(
-      `UPDATE org_member SET role=$2, grants=$3::jsonb WHERE id=$1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`,
-      [m.id, access.role, access.grants === null ? null : JSON.stringify(access.grants)]);
+      `UPDATE org_member SET role=$2, grants=$3::jsonb WHERE id=$1 AND tenant_id=$4`,
+      [m.id, access.role, access.grants === null ? null : JSON.stringify(access.grants), saved.rows[0].tenant_id]);
   }
   const after = await getMember(m.id);
   await audit("org_member", m.id, before ? "update" : "insert", before, after, actor, source);

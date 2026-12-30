@@ -168,8 +168,8 @@ const browserFillSecret: Capability = {
     }
     //  (#6211) 명령이 갈 컴퓨터를 먼저 본다 — 그 컴퓨터에서 넣을 수 없는 로그인이면 화면에 보내기 전에 «어느 컴퓨터에서» 를 알려 준다.
     //   모르면 판정하지 않고 종전대로 화면(데스크톱 앱)이 판정한다 — 옛 화면이라 열쇠 번호를 안 알렸거나, 고를 컴퓨터가 없거나,
-    //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null — 그 뒤 하나 남은 컴퓨터로 옮겨 가도 앱이 제 파일로 거절한다).
-    const target = lively.browser.pick(member, session, input.computer ?? null);
+    //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null).
+    const target = await lively.browser.pick(member, session, input.computer ?? null);
     const verdict = fillPlace(item, target, devices.map((d) => d.key_id), lively.browser.computers(member), new Map(devices.map((d) => [d.key_id, d.label])));
     if (verdict) await refuse(409, verdict.reason, verdict.message);
     let relayArgs: Record<string, unknown>;
@@ -298,7 +298,7 @@ const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
 const vaultSet: Capability = {
   name: "org_vault_set",
   title: "암호 관리 켜기/끄기",
-  description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret · vault_save_ask)를 켜거나 끈다. 기본은 켜짐. "
+  description: "이 워크스페이스에서 암호 관리(사이트 로그인 칸 · 「암호 관리」 앱 · AI 도구 vault_list · browser_fill_secret · vault_save_ask)를 켜거나 끈다. 새 웍스에서는 관리자가 켜면 쓸 수 있다. "
     + "켜면 /api/ui/vault/* 가 열리고 앱 찾기 · [나] 창에 「암호 관리」 가 서고(화면을 새로 고친 뒤) 세션의 도구 목록에 세 도구가 실린다(새로 붙는 세션부터). "
     + "끄면 저장한 칸 · 기기 · 기록은 그대로 남고 길만 닫힌다. 관리자만 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 vault.",
   scope: "admin",
@@ -309,12 +309,11 @@ const vaultSet: Capability = {
     if (user?.appId) throw lively.error(403, "앱의 자격으로는 암호 관리를 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
     if (typeof input?.enabled !== "boolean") throw lively.error(400, "enabled 는 true · false 형식이어야 합니다");
     const out = await lively.vaultSwitch.set(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
-    //  켰으면 「암호 관리」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
-    //   화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다.
+    // 관리자 설정과 별개로 앱이 설치되고 켜져 있어야 실제로 쓸 수 있다.
     let app: "installed" | "unchanged" | "failed" | null = null;
     if (out.enabled) {
       try { app = await lively.installBuiltin(lively.app); }
-      catch (err) { lively.log.warn("암호 관리 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)", err); app = "failed"; }
+      catch (err) { lively.log.warn("암호 관리 앱 패키지 설치 실패(관리자 설정은 켜졌으나 앱 설치를 다시 시도해야 한다)", err); app = "failed"; }
     }
     return { ...out, app };
   },

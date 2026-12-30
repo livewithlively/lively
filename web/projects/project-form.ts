@@ -218,7 +218,7 @@ export function openProjectV2Form(reload, prefill?: any) {
   const runWant = (): RunWant => ({ ai: pjvRunDefaults('__new__', []).harness || 'claude', central: null });   // 그 AI 를 바로 쓸 수 있는 자리를 고른다(#6237 · #6707)
   const nodeSel = el('select', { class: 'np-node-sel', 'aria-label': '실행 컴퓨터' }) as HTMLSelectElement;
   const nodeRow = el('div', { class: 'cf-row np-node-row', hidden: '' }, el('span', { class: 'cf-label', text: '실행 컴퓨터' }),
-    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', text: '[만들고 AI세션 실행]을 누르면 세션이 이 컴퓨터에서 열립니다. 기본값은 홈 입력창과 같습니다.' }))) as HTMLElement;
+    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', say: '[만들고 AI세션 실행]을 누르면 세션이 이 컴퓨터에서 열립니다. 기본값은 홈 입력창과 같습니다.' }))) as HTMLElement;
   void refreshNodes(5000).then((ns) => {
     runNodes = ns;
     if (!nodePickNeeded(ns)) return;
@@ -352,7 +352,7 @@ function repoPicker(selectedNames, opts?) {
     try { const r = await api('/api/ui/repos'); names = ((r && r.domainmapRepos) || []).filter((it) => it && it.name && !it.deprecated).map((it) => it.name); } catch (_) { /* */ }
     for (const n of sel) if (!names.includes(n)) names.push(n);  // 저장됐지만 목록에 없는 것도 노출
     names.sort();
-    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '등록된 저장소가 없습니다. 관리 탭의 [레포(git) 관리]에서 먼저 추가하세요.' })); fire(); return; }
+    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', say: '등록된 저장소가 없습니다. 관리 탭의 [레포(git) 관리]에서 먼저 추가하세요.' })); fire(); return; }
     // 디폴트 하나 선택 — 미리 선택된 게 없을 때만. 최근 사용 레포(있으면) → 없으면 첫 레포.
     if (opts.defaultOne && !sel.size) {
       let recents: any[] = [];

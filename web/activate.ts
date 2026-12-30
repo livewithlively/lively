@@ -96,7 +96,7 @@ async function drawLookup(slot: any, raw: string, frame: ActivateFrame): Promise
     info = await api('/api/ui/cli/device/lookup?code=' + encodeURIComponent(code));
   } catch (e: any) {
     frame.entry.style.display = '';
-    replaceKids(slot, el('p', { class: 'install-token-err', text: e?.message || '요청을 찾지 못했습니다. 코드를 확인하세요. 시간이 지나 만료됐을 수 있습니다.' }));
+    replaceKids(slot, el('p', { class: 'install-token-err', say: e?.message || '요청을 찾지 못했습니다. 코드를 확인하세요. 시간이 지나 만료됐을 수 있습니다.' }));
     return;
   }
   frame.entry.style.display = 'none';

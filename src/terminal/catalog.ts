@@ -797,6 +797,10 @@ export interface PreparedAppSession {
 }
 
 export interface CreateInput {
+  /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
+  agentKey?: string;
+  /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
@@ -806,6 +810,8 @@ export interface CreateInput {
   label: string; rootKey: string; subpath: string; harness: string; flags: Record<string, unknown>; autoApprove: boolean; invites?: unknown; projectId?: number; projectSrc?: "v6" | "org"; loginProfile?: boolean; resume?: string; readOnly?: boolean; incognito?: boolean;
   /** #6705 · #6706 — 다른 컴퓨터에서 옮겨 오거나 새 사양으로 다시 뜨는 세션의 시도와, 미리 잡아 둔 자리(terminal/local-seats.ts). 게이트웨이의 이동 처리만 싣는다. */
   seat?: { attempt: string; reservation: string };
+  /** 예약을 지원하지 않는 자리로 이동한 경우에도 훅의 보고에 새 시도 번호가 필요하다. */
+  reportAttempt?: string;
   /**
    * #4418 — `label` 의 **원래 출처**. 있던 세션을 잇는 길(복원 · 다른 AI 로 전환)만 싣는다 — 그 길은 저장된 이름을 `label` 로
    *  싣고 오는데, 출처가 없으면 «받아 온 이름 = 사람 것» 으로 읽혀 새 id 로 뜨는 순간 규칙 이름도 사람 이름으로 굳는다.
@@ -830,6 +836,8 @@ export interface CreateInput {
   //  규약: 정책은 게이트웨이, 노드는 기계적 실행). 중앙 경로엔 없다(createSession 이 스스로 굽는다). null 토큰 = 안 싣는다.
   //  secrets(#6811) — 만든 사람이 세션에 넣을 비밀값을 저장해 두었다. 노드는 DB 를 못 보므로 실어 보내고, 값은 세션이 떠서 스스로 받는다.
   preissued?: { id: string; hookToken: string | null; mcpToken: string | null; secrets?: boolean };
+  /** 서버가 미리 발급한 이번 대화에만 적용한다. */
+  assetScope?: import("../agent-runtime/session-asset-plan.js").SessionAssetScope;
   // #4694 — **같은 id 로 다시 띄운다**(복원 전용). 끊긴 세션을 새 id 가 아니라 그 id 그대로 되살려 주소·장부 행·이름·핀·소속·
   //  아웃박스가 그대로 이어지게 한다(종전엔 새 id + 옛 행 이정표 superseded_by — #2231·#2402·#3555·#3891 이 그 대가였다).
   //  preissued 와 다른 점: 접두어·형식이 안 맞으면 조용히 새 id 를 만들지 않고 **던진다**(부르는 쪽이 그 id 를 기대한다) ·
@@ -952,13 +960,16 @@ export interface CreateInput {
 // 기본값(off)을 읽으면 마우스 추적을 끈 채 시작한다. 현재 pane의 세션에서 먼저 켠다.
 const CODEX_TMUX_MOUSE_SETUP = 'if [ "$1" = codex ] && [ -n "${TMUX_PANE:-}" ]; then tmux set-option -t "$TMUX_PANE" mouse on >/dev/null 2>&1 || true; fi';
 
+// 실행별 설정을 준비한 경우에만 이 판의 정리 절차를 붙인다. 재시도와 복구 셸은 유지한다.
+export const HARNESS_EXIT = 'lively_finish() { exit "$1"; }';
 const LAUNCH_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; shift 2',
   CODEX_TMUX_MOUSE_SETUP,
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && exit 0',
+  '[ "$rc" -eq 0 ] && lively_finish 0',
   // 127 = 명령을 못 찾음(셸 규약) — "하네스가 죽었다"와 원인·처방이 전혀 다르다(#1541 실측: GUI 가 구운 좁은
   //  PATH 로 노드가 떠서 pane 이 claude 를 못 찾음). 이 갈래만 다른 안내를 찍는다.
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
@@ -988,6 +999,7 @@ const LAUNCH_SH = [
 //   · 게이트웨이 주소·워크스페이스 머리글은 훅과 같은 출처다(kit/hooks/work-flag.mjs SCOPE_HDRS).
 const LAUNCH_STOP_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; nres=$3; shift 3',
   CODEX_TMUX_MOUSE_SETUP,
   'case "$nres" in ""|*[!0-9]*) nres=0;; esac',
@@ -1007,8 +1019,10 @@ const LAUNCH_STOP_SH = [
   '  case "$gw" in http://*|https://*) ;; *) return 0;; esac; case "$gw" in *[!A-Za-z0-9._:/-]*) return 0;; esac',
   '  ws=${LVLY_TENANT_SLUG:-}; case "$ws" in *[!A-Za-z0-9._-]*) ws=;; esac',
   '  st=${t0:-0}; case "$st" in ""|*[!0-9]*) st=0;; esac',
+  '  rid=${LIVELY_SESSION_REPORT_ID:-}; case "$rid" in *[!0-9a-f]*) return 0;; esac',
   '  for _try in 1 2; do',
-  '    { printf \'header = "authorization: Bearer %s"\\n\' "$tok"; printf \'header = "x-lively-session: %s"\\n\' "$sid"; [ -n "$ws" ] && printf \'header = "x-lively-workspace: %s"\\n\' "$ws"; } \\',
+  '    { printf \'header = "authorization: Bearer %s"\\n\' "$tok"; printf \'header = "x-lively-session: %s"\\n\' "$sid";',
+  '      [ -n "$rid" ] && printf \'header = "x-lively-session-report: %s"\\n\' "$rid"; [ -n "$ws" ] && printf \'header = "x-lively-workspace: %s"\\n\' "$ws"; } \\',
   '      | curl -fsS -m 3 -o /dev/null -K - -X POST -H \'content-type: application/json\' --data "{\\"code\\":$1,\\"quick\\":$2,\\"t0\\":$st}" "${gw%/}/api/ui/terminal/sessions/$sid/ended" >/dev/null 2>&1 && return 0',
   '    sleep 1',
   '  done',
@@ -1024,7 +1038,7 @@ const LAUNCH_STOP_SH = [
   't0=$(clock)',
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '[ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   'early; e=$?',
   //  ② 이어 열기가 곧바로 죽었다 → 이어 열기 인자를 빼고 새 대화로 한 번 더. 갈래는 **종료코드 1** 뿐이다 — 없는 대화 id 로 열면 claude·codex 가
   //   1 로 끝난다(T2 실측). 그 밖(127 실행 파일 없음 · 137 메모리 부족 강제 종료 · 143 신호)은 «대화를 못 찾았다» 가 아니다 — 새 대화로 열면
@@ -1039,11 +1053,11 @@ const LAUNCH_STOP_SH = [
   '  t0=$(clock)',
   '  "$@"',
   '  rc=$?',
-  '  [ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '  [ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   '  early; e=$?',
   'fi',
   //  ① 한동안 돌던 하네스가 죽었다 → 셸 없이 끝낸다(tmux 가 끝나면 컨테이너도 걷힌다 — 다시 열면 이어진다).
-  '[ "$e" -eq 1 ] && { report "$rc" 0; exit "$rc"; }',
+  '[ "$e" -eq 1 ] && { report "$rc" 0; lively_finish "$rc"; }',
   //  ③ 기동하자마자 죽었다(또는 시계를 못 읽었다) → 원인을 읽고 고칠 수 있게 안내와 셸을 남긴다(종전 런처와 같다).
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
   //  #4783 — 기동 직후에 죽었으면 «기동 실패», 시계를 못 읽어 모르면 «비정상 종료» 로 알린다(어느 쪽이든 오류다). 안내를 먼저 찍고 알린다.

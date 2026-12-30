@@ -1,5 +1,6 @@
 // 커넥터 SPI (DESIGN §8) — 각 소스는 backfill + (선택)subscribe 를 구현해 RawItem 스트림을 뱉는다.
 // 코어 적재는 소스 무관: 커넥터가 "소스 → canonical RawItem" 변환을 책임진다.
+import type { SweepProgress } from "./sweep-progress.js";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import type { RawItem } from "../items/store.js";
@@ -12,6 +13,13 @@ export interface BackfillOpts {
   ledger?: unknown;
   /** 이전 run 의 귀속 실패(ext id) — 커서는 전진했고 이 항목들만 강제 재수집(부분 성공 시맨틱, notion #586). */
   retryIds?: string[];
+  /** 전량 수집의 진도(#6921) — 끊긴 첫 수집을 이어 읽는다. 전량이 아니거나 [전체 다시 수집]이면 없다. */
+  sweep?: SweepProgress;
+  /**
+   * (#6921) 이어 읽기 표식 — 커넥터가 지난 실행의 커서에 남긴 상태(커서 JSON 의 state). prepareSync 가 넘긴다.
+   *  시각이 아니라 «여기까지 읽었다» 는 표식을 주는 앱(드롭박스 · 원드라이브 · 구글 캘린더)이 쓴다. 없으면 처음부터 다시 읽는다.
+   */
+  resume?: Record<string, unknown>;
 }
 
 /**
@@ -48,6 +56,11 @@ export interface PostSyncResult {
    *  undefined = 해당 없음(커서의 기존 retry_ids 무변) · [] = 청산 · [ids] = 재시도 예약.
    */
   retryIds?: string[];
+  /**
+   * (#6921) 이어 읽기 표식 — 다음 실행이 여기부터 읽는다. 커서 JSON 의 state 칸에 시각커서와 함께 저장된다.
+   *  적재 실패가 하나라도 있으면 저장하지 않는다(다음 실행이 같은 구간을 다시 읽는다). undefined = 해당 없음(종전 그대로).
+   */
+  state?: Record<string, unknown>;
 }
 
 /**
@@ -88,8 +101,9 @@ export interface Connector {
    *  실을 **추가 옵션**을 만든다(notion: 미러 원장 로드 + 이전 run 재시도 목록). 반환값은 오케스트레이터가
    *  계산한 { since } 위에 병합된다.
    *  ⚠ 실패는 커넥터가 삼키고 **안전 폴백**(빈 옵션 = 전체 트래버스)을 반환하라 — 준비 실패로 run 을 죽이지 않는다.
+   *  full = 사람이 «처음부터 다시» 를 골랐다(--full) — 이어 읽기 표식을 쓰는 커넥터는 표식을 버린다.
    */
-  prepareSync?(cursor: Record<string, unknown> | null): Promise<Partial<BackfillOpts>>;
+  prepareSync?(cursor: Record<string, unknown> | null, o?: { full: boolean }): Promise<Partial<BackfillOpts>>;
   /**
    * (선택) 직전 backfill 의 실행 통계(#1313 R44) — 구 `getNotionRunStats()`(모듈 전역 mutable) 대체.
    *  **backfill 완주 후에만 유효**하다는 암묵 순서 계약을 SPI 로 명시한 것: 통계는 커넥터 인스턴스가 소유하고,

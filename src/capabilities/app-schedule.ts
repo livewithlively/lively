@@ -64,13 +64,14 @@ const appJobSet: Capability = {
         delete params.run_as;
       }
     }
+    let checked = row;
     if (input.run_as !== undefined || input.enabled !== undefined) {
-      await updateCronJob({
+      checked = await updateCronJob({
         id, label: null, action: null, params: input.run_as !== undefined ? JSON.stringify(params) : null, interval_sec: null,
         cron_provided: false, cron_expr: null, enabled: input.enabled ?? null, note: null, run_once: null, actor: user.userId,
-      });
+      }, row);
     }
-    const ran = input.run_now === true ? await runCronById(id) : null;
+    const ran = input.run_now === true ? await runCronById(id, undefined, checked) : null;
     const after = (await getCronJobState(id)) ?? row;
     const app = await getApp(appId);
     const who = runAsOf(after.params ?? {}, app, { created_by: after.created_by });

@@ -8,7 +8,7 @@
 //  실행 신원은 언제나 **지금의 주인**이다(개인 노드 잡은 주인 이름으로만 돈다 — node-pin.pinFireVerdict).
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http/rest-util.js";
-import { getCronJobState, insertCronJobIfAbsent, updateCronJob, type CronJobRow, type CronJobState } from "../org/cron-store.js";
+import { cronChanged, getCronJobState, insertCronJobIfAbsent, updateCronJob, type CronJobRow, type CronJobState } from "../org/cron-store.js";
 import { getNode, type OrgNode } from "../node/store.js";
 import { nodeSupportsAction, NODE_ACTION_CONTRACT } from "../node/protocol.js";
 import { createActionTask, ACTION_PROFILE } from "../node/task-store.js";
@@ -67,11 +67,15 @@ export async function evictJobOf(nodeId: string): Promise<CronJobState | null> {
  */
 export async function setNodeEvictAuto(o: {
   nodeId: string; actor: string; admin: boolean; enable?: boolean; thresholds?: Record<string, unknown>;
-}): Promise<CronJobRow> {
+}, checked?: CronJobState): Promise<CronJobRow> {
   const node = await getNode(o.nodeId);
-  if (!node) throw new HttpError(404, "노드 없음");
-  if (!node.owner_member) throw new HttpError(409, "주인이 없는 노드입니다");
-  const existing = await evictJobOf(node.id);
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
+  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터입니다.");
+  // 목록에서 고른 예약을 다시 읽으면 같은 번호에 새로 저장한 담당의 설정까지 바꿀 수 있다.
+  const existing = checked ?? await evictJobOf(node.id);
+  if (existing && (existing.id !== evictJobId(node.id) || existing.action !== "node_action" ||
+      existing.params?.node !== node.id || existing.params?.action_key !== "storage.evict"))
+    throw cronChanged();
   const th = o.thresholds ? parseEvictThresholds(o.thresholds) : { ok: true as const, set: {}, clear: [] };
   if (!th.ok) throw new HttpError(400, th.message);
   const changesThresholds = Object.keys(th.set).length > 0 || th.clear.length > 0;
@@ -94,33 +98,34 @@ export async function setNodeEvictAuto(o: {
       note: "노드 화면에서 켰다(#6097). 다시 만들 수 있는 파생물(node_modules · 빌드 결과물)만 지운다.", run_once: false, actor: o.actor,
     });
     if (made) return made;
-    //  그 사이 다른 요청이 만들었다 — 아래 갱신으로 간다.
+    // 없는 잡으로 검사한 뒤 만들어진 값에는 그 설정을 덮어쓰지 않는다.
+    throw cronChanged();
   }
   return updateCronJob({
     id: evictJobId(node.id), label: null, action: null, params: JSON.stringify(params),
     interval_sec: null, cron_provided: false, cron_expr: null, enabled: enable, note: null, run_once: null, actor: o.actor,
-  });
+  }, existing);
 }
 
 /** 크론 도구의 켜기/끄기(자동화 목록 토글) — 노드 화면과 같은 술어. */
-export async function setNodeActionJobEnabled(o: { jobId: string; enable: boolean; actor: string; admin: boolean }): Promise<CronJobRow> {
-  const job = await getCronJobState(o.jobId);
-  if (!job || job.action !== "node_action") throw new HttpError(404, "노드 작업 잡이 없습니다");
+export async function setNodeActionJobEnabled(o: { jobId: string; enable: boolean; actor: string; admin: boolean }, checked?: CronJobState): Promise<CronJobRow> {
+  const job = checked ?? await getCronJobState(o.jobId);
+  if (!job || job.id !== o.jobId || job.action !== "node_action") throw new HttpError(404, "이 컴퓨터의 자동 정리 설정을 찾을 수 없습니다.");
   const nodeId = typeof job.params?.node === "string" ? String(job.params.node) : "";
   const node = nodeId ? await getNode(nodeId) : undefined;
   if (!node) {
     //  노드가 지워졌다 — 끄기만 받는다(관리자 ∪ 의뢰자). 켤 대상이 없다.
     const requester = typeof job.params?.requester === "string" ? String(job.params.requester) : "";
-    if (o.enable || !(o.admin || (requester && requester === o.actor))) throw new HttpError(403, "지워진 노드의 잡은 관리자 · 의뢰자만 끌 수 있습니다");
-    return updateCronJob({ id: o.jobId, label: null, action: null, params: null, interval_sec: null, cron_provided: false, cron_expr: null, enabled: false, note: null, run_once: null, actor: o.actor });
+    if (o.enable || !(o.admin || (requester && requester === o.actor))) throw new HttpError(403, "지워진 컴퓨터의 자동 정리는 관리자나 처음 요청한 사람이 끌 수만 있습니다.");
+    return updateCronJob({ id: o.jobId, label: null, action: null, params: null, interval_sec: null, cron_provided: false, cron_expr: null, enabled: false, note: null, run_once: null, actor: o.actor }, job);
   }
   if (job.params?.action_key === "storage.evict" && o.jobId === evictJobId(node.id)) {
-    return setNodeEvictAuto({ nodeId: node.id, actor: o.actor, admin: o.admin, enable: o.enable });
+    return setNodeEvictAuto({ nodeId: node.id, actor: o.actor, admin: o.admin, enable: o.enable }, job);
   }
   const requester = typeof job.params?.requester === "string" ? String(job.params.requester) : "";
   assertHandle(node, o.actor, o.admin, o.enable ? "widen" : "narrow", requester);
   const params = o.enable ? { ...job.params, requester: node.owner_member, enabled_by: o.actor } : null;
-  return updateCronJob({ id: o.jobId, label: null, action: null, params: params ? JSON.stringify(params) : null, interval_sec: null, cron_provided: false, cron_expr: null, enabled: o.enable, note: null, run_once: null, actor: o.actor });
+  return updateCronJob({ id: o.jobId, label: null, action: null, params: params ? JSON.stringify(params) : null, interval_sec: null, cron_provided: false, cron_expr: null, enabled: o.enable, note: null, run_once: null, actor: o.actor }, job);
 }
 
 /**
@@ -132,14 +137,14 @@ export async function runNodeActionNow(o: {
   kind: "preview" | "apply_plan" | "report"; planTaskId?: number | null;
 }): Promise<{ task_id: number; assigned: boolean }> {
   const node = await getNode(o.nodeId);
-  if (!node) throw new HttpError(404, "노드 없음");
-  if (!node.owner_member) throw new HttpError(409, "주인이 없는 노드입니다");
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
+  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터입니다.");
   if (o.kind === "report") {
     //  보고(수치만)는 보기와 같은 권한 — 주인 ∪ 관리자.
     if (!(node.owner_member === o.actor || o.admin)) throw new HttpError(403, "이 컴퓨터의 저장 공간을 볼 권한이 없습니다");
   } else assertHandle(node, o.actor, o.admin, "widen");
   const action = o.kind === "report" ? "storage.report" : "storage.evict";
-  if (!nodeSupportsAction(node.agent_caps, action)) throw new HttpError(409, "이 컴퓨터의 lively 가 이 작업을 모릅니다 — 그 컴퓨터에서 `lively update` 를 실행하세요");
+  if (!nodeSupportsAction(node.agent_caps, action)) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 저장 공간을 정리할 수 없습니다. 그 컴퓨터에서 lively update를 실행해 주세요.");
   if (o.kind === "apply_plan") {
     const planId = Number(o.planTaskId);
     if (!Number.isInteger(planId) || planId <= 0) throw new HttpError(400, "적용할 미리보기(plan_task_id)가 없습니다");
@@ -147,7 +152,7 @@ export async function runNodeActionNow(o: {
     const r = await itemsPool.query(`SELECT node_id, status, exec_profile, flags->>'action' AS action FROM org_task WHERE id=$1`, [planId]);
     const row = r.rows[0] as { node_id?: string; status?: string; exec_profile?: string; action?: string } | undefined;
     if (!row || row.node_id !== node.id || row.exec_profile !== ACTION_PROFILE || row.action !== "storage.evict" || row.status !== "done") {
-      throw new HttpError(400, "이 컴퓨터의 끝난 미리보기가 아닙니다 — 미리보기를 다시 띄우세요");
+      throw new HttpError(400, "이 컴퓨터에서 끝난 미리 보기가 없습니다. 미리 보기를 다시 실행해 주세요.");
     }
   }
   //  실행 신원 = 주인(개인 노드 규칙). 공유 노드는 누른 사람(주인 ∪ 관리자 — 위 판정)이다.
@@ -160,7 +165,7 @@ export async function runNodeActionNow(o: {
   const job = await evictJobOf(node.id);
   if (o.kind !== "report" && typeof job?.params?.idle_days === "number") params.idle_days = job.params.idle_days;
   const t = await createActionTask({ requester, requesterSession: null, nodeId: node.id, action, params });
-  if (!t) throw new HttpError(409, "이 컴퓨터에 노드 작업이 이미 대기·실행 중입니다 — 끝난 뒤 다시 누르세요");
+  if (!t) throw new HttpError(409, "이 컴퓨터에서 이미 다른 정리가 대기 중이거나 실행 중입니다. 끝난 뒤 다시 눌러 주세요.");
   //  사람이 누른 것이라 tick 을 기다리지 않고 바로 배정해 본다(안 되면 tick 이 이어 받는다).
   const { tryAssignNow } = await import("../node/task-scheduler.js");
   const a = await tryAssignNow(t).catch(() => null);
@@ -171,7 +176,7 @@ export async function runNodeActionNow(o: {
 /** 노드 화면이 그리는 한 벌 — 잡 · 최근 노드 작업(수치만) · 대기/실행 중 · 능력. */
 export async function nodeStorageView(nodeId: string): Promise<Record<string, unknown>> {
   const node = await getNode(nodeId);
-  if (!node) throw new HttpError(404, "노드 없음");
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
   const job = await evictJobOf(node.id);
   const recent = await itemsPool.query(
     `SELECT id, status, flags->>'action' AS action, prompt, created_at, finished_at,

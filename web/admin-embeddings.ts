@@ -60,7 +60,7 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
   async function load() {
     let st;
     try { st = await api('/api/ui/org/embeddings'); }
-    catch (e: any) { replaceKids(body, el('p', { class: 'dlv-note', text: '상태를 불러오지 못했습니다: ' + e.message })); return; }
+    catch (e: any) { replaceKids(body, el('p', { class: 'dlv-note', say: '상태를 불러오지 못했습니다: ' + e.message })); return; }
     buildOnce(st);
   }
 
@@ -287,7 +287,7 @@ function embeddingsEditor(detail, data, opts: { bare?: boolean } = {}) {
 
   async function loadProjectStatus(region) {
     try { const st = await api('/api/ui/org/project-embeddings'); renderProjectStatus(st, region); }
-    catch (e: any) { replaceKids(region, el('p', { class: 'dlv-note', text: '프로젝트 임베딩 상태를 불러오지 못했습니다: ' + e.message })); }
+    catch (e: any) { replaceKids(region, el('p', { class: 'dlv-note', say: '프로젝트 임베딩 상태를 불러오지 못했습니다: ' + e.message })); }
   }
 
   load();

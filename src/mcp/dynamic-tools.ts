@@ -10,6 +10,7 @@ import { redactDeep } from "../org/ingest/redact.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { markExternalTool } from "../org/policies/tool-log.js";
 import { googleToolAuthHint } from "../org/credentials/google-oauth.js";
+import { fileAppToolAuthHint } from "../org/credentials/file-app-oauth.js";
 import { microsoftToolAuthHint } from "../org/credentials/microsoft-oauth.js";
 import { gitlabCom, resolveProxyBearer, resolveToolSecret } from "../org/credentials/oauth-proxy-auth.js";
 import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
@@ -19,10 +20,17 @@ import { resolveUser, requireNeed, type LivelyUser } from "../context.js";
 import { externalWrite, type ProxyCall } from "../agent-runtime/external-effect.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireMcpTool } from "../apps/principal.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import type { Need } from "../auth/permissions.js";
 import { isScope } from "../auth/scopes.js";
 import { logger } from "../log.js";
 import { assertSafeJsonSchema, jsonSchemaToZodShape } from "./json-schema.js";
+import { runView, VIEW_FETCH_MAX_BYTES, VIEW_TIMEOUT_MS } from "../org/delivery/http-tool-view.js";
+
+/** 직접 호출·권한 요청에 쓸 도구. 관리용 등록 목록은 앱 중지와 관계없이 유지한다. */
+export async function directProxyTools(): Promise<OrgTool[]> {
+  return optionalAppGate.visibleTools(await listEnabledProxyTools());
+}
 
 // http_proxy·MCP 프록시 호출 scope 로 허용되는 집합(B19) — fleet 제어(admin/runtime)·무권한(null) 불가.
 //  프록시 툴이 admin 표면을 자가호출하지 못하게 하는 2차 게이트(#746 T1 도 재사용).
@@ -111,7 +119,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
   const queryPart = qAt >= 0 ? rawUrl.slice(qAt) : "";
   const phAt = pathPart.indexOf("{");
   const fixedPrefix = phAt >= 0 ? pathPart.slice(0, phAt) : pathPart; // 첫 경로 자리표시 앞까지는 어떤 인자로도 바뀌지 않아야 한다
-  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (_m, key: string) => {
+  const filledPath = pathPart.replace(URL_PLACEHOLDER_RE, (m: string, key: string, at: number) => {
     const raw = args?.[key];
     if (raw === undefined || raw === null || (typeof raw !== "string" && typeof raw !== "number")) {
       throw new Error(`경로 인자 '${key}' 가 필요합니다`);
@@ -120,7 +128,7 @@ export function applyUrlTemplate(rawUrl: string, args: Record<string, unknown>):
     if (!v) throw new Error(`경로 인자 '${key}' 가 비어 있습니다`);
     if (v === "." || v === "..") throw new Error(`경로 인자 '${key}' 값이 허용되지 않습니다`);
     consumed.add(key);
-    return encodeURIComponent(v);
+    return encodeURIComponent(inQuotedLiteral(pathPart, at, m.length) ? v.replace(/'/g, "''") : v); // 경로 안 문자열 리터럴(Graph search(q='…'))도 쿼리의 ④ 와 같다
   });
 
   const url = new URL(filledPath + fillQueryTemplate(queryPart, args ?? {}, consumed));
@@ -186,6 +194,8 @@ export function envelopeFailed(body: string): boolean {
 //  #1881: 대화 시스템(슬랙) 도구면 채널별 개인 정책(#1226)을 A 어댑터와 **같은 함수**로 집행한다 — 사전 게이트·사후 필터.
 export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unknown>, callerId?: string | null, call?: ProxyCall): Promise<ProxyResult> {
   if (!tool.url) throw new Error("툴 url 미설정");
+  // 오래 열린 MCP 연결과 앱이 직접 호출하는 경우도 자격을 읽기 전에 다시 확인한다.
+  await optionalAppGate.assertEnabled(tool.name);
   const cfg = await getRuntimeConfig();
 
   // ── 채널별 개인 열람/발송 정책 ① 인자 게이트 — 설정 조회 실패도, 정책 거부도 호출을 내보내지 않는다(fail-closed).
@@ -215,7 +225,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
     if (!resolved || !resolved.secret) {
       // 구글은 붙여넣기 경로를 없앴으므로(#1881) 그쪽으로 안내하면 사람이 갈 곳이 없다 — 눌러야 할 버튼을 말해 준다.
       throw new Error(
-        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ??
+        googleToolAuthHint(tool.auth_kind, null) ?? microsoftToolAuthHint(tool.auth_kind, null) ?? fileAppToolAuthHint(tool.auth_kind) ??
         `자격 없음 — 이 툴은 '${tool.auth_kind}' 자격이 필요합니다. ` +
         (allowFallback ? "개인 자격을 '내 자격'(me_credential_set)에 등록하거나 관리자에게 통합 자격 설정을 요청하세요."
                        : "이 등급(L2/집행)은 개인 자격이 필수입니다 — '내 자격'(me_credential_set)에 등록하세요."),
@@ -246,20 +256,25 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
 
   const method = (tool.method || "GET").toUpperCase();
   // scheme/host 는 저장값 고정(B17). path 는 관리자가 URL 에 뚫어 둔 자리표시에 한해 인자가 **한 칸**을 채운다(#1655).
-  const { url: base, body } = buildProxyRequest(tool.url, method, args ?? {});
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-
   const guarded = call?.run?.execution && tool.level !== "L0";
-  const send = () => safeFetch(base.toString(), {
-    method, headers, body,
-    allowlist: cfg.url_allowlist,
-    selfHosts,
-    maxBytes: 256 * 1024,
-    timeoutMs: 8000,
-    allowHttp: false,
-    maxRedirects: guarded ? 0 : 2,
-    sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
-  });
+  const requestWith = (callArgs: Record<string, unknown>, limit: { maxBytes: number; timeoutMs: number }) => {
+    const { url: base, body } = buildProxyRequest(tool.url!, method, callArgs);
+    return () => safeFetch(base.toString(), {
+      method, headers: body !== undefined ? { ...headers, "Content-Type": "application/json" } : headers, body,
+      allowlist: cfg.url_allowlist,
+      selfHosts,
+      ...limit,
+      allowHttp: false,
+      maxRedirects: guarded ? 0 : 2,
+      sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
+    });
+  };
+  //  (#6921) 상류가 개수 상한도 검색도 주지 않는 목록은 넉넉히 받아 필요한 칸만 남긴다. 조회(L0)에만 쓰고, 아래의 가림 처리는 추린 결과에 그대로 걸린다.
+  //   묶음 정의가 이 파일을 부르므로 여기서는 쓸 때 불러온다(순환 방지).
+  const view = tool.level === "L0" ? (await import("../org/delivery/http-tool-presets.js")).httpToolViewFor(tool) : null;
+  const send = view
+    ? () => runView(view, args ?? {}, (a) => requestWith(a, { maxBytes: VIEW_FETCH_MAX_BYTES, timeoutMs: VIEW_TIMEOUT_MS })())
+    : requestWith(args ?? {}, { maxBytes: 256 * 1024, timeoutMs: 8000 });
   const res = tool.level !== "L0"
     ? await externalWrite(call, tool.name, args, send,
         r => r.status >= 200 && r.status < 300 && !r.truncated && !envelopeFailed(r.body))
@@ -287,7 +302,7 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
  *  등급이 조회(L0)로 적힌 것만이다(비어 있으면 쓰는 도구로 본다). 회사 공용 자격은 «연결됨» 으로 치지 않는다 — 그 사람은 자기 계정을 빌려준다고 알고 허락한다.
  */
 export async function personalToolFor(name: string, memberId: string): Promise<{ title: string } | "absent" | "not_connected"> {
-  const tool = (await listEnabledProxyTools()).find((t) => t.name === name && t.level === "L0");
+  const tool = (await directProxyTools()).find((t) => t.name === name && t.level === "L0");
   if (!tool?.url || !tool.auth_kind) return "absent";
   if (!(await memberToolsAllowed(memberId, appOfToolName(tool.name)))) return "not_connected";
   const secret = await resolveToolSecret(memberId, { ...tool, auth_kind: tool.auth_kind }, false);
@@ -303,7 +318,7 @@ export interface SharedTool { name: string; title: string; scope: string; need: 
  */
 export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, o: { only?: string; reads?: boolean } = {}): Promise<SharedTool[]> {
   const usable = new Map<string, boolean>(), out: SharedTool[] = [];
-  for (const t of await listEnabledProxyTools()) {
+  for (const t of await directProxyTools()) {
     if ((o.only && t.name !== o.only) || !t.url || (o.reads && t.level !== "L0") || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
     const allowFallback = proxyAuthFallback(t.level), slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""} ${allowFallback} ${t.auth_kind === "gitlab_pat" && gitlabCom(t.url)}`;
     if (!usable.has(slot)) {
@@ -319,7 +334,7 @@ export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: s
 // 요청별 buildServer 후 호출 — enabled http_proxy 툴을 server 에 등록. fail-open: 실패해도 게이트웨이는 동작.
 export async function registerDynamicTools(server: McpServer): Promise<void> {
   let tools: OrgTool[];
-  try { tools = await listEnabledProxyTools(); }
+  try { tools = await directProxyTools(); }
   catch (err) { logger.warn({ err }, "동적 툴 로드 실패 — 동적 툴 없이 진행"); return; }
   for (const tool of tools) {
     if (!tool.url) continue;

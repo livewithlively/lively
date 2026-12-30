@@ -23,7 +23,7 @@ function openProjectPreviewModal(id, projectName, repos0) {
   const back = overlayBox('미리보기' + (projectName ? ' — ' + projectName : ''),
     el('div', { class: 'proj-settings' },
       el('section', { class: 'ps-block' },
-        el('p', { class: 'ps-block-hint', text: '작업 중인 화면을 따로 띄워 봅니다. 운영 화면이나 다른 사람의 작업에는 영향이 없습니다. [화면 열기]를 누르면 우측 사이드바에서 볼 수 있습니다. [↗]를 누르면 새 창에서 열리고, 그 주소를 팀원에게 보내 확인받을 수 있습니다.' }),
+        el('p', { class: 'ps-block-hint', say: '작업 중인 화면을 따로 띄워 봅니다. 운영 화면이나 다른 사람의 작업에는 영향이 없습니다. [화면 열기]를 누르면 우측 사이드바에서 볼 수 있습니다. [↗]를 누르면 새 창에서 열리고, 그 주소를 팀원에게 보내 확인받을 수 있습니다.' }),
         body),
       el('div', { class: 'ps-rules-actions' }, ...(repoSel ? [repoSel] : []), addBtn)));
   let timer: any = null;
@@ -33,13 +33,13 @@ function openProjectPreviewModal(id, projectName, repos0) {
     let envs: any[] = [];
     try { const r = await api('/api/ui/preview-envs'); envs = ((r && r.envs) || []).filter((x) => Number(x.project_id) === Number(id)); }
     catch (e) {
-      body.replaceChildren(el('p', { class: 'ps-block-hint', text: e.status === 403
+      body.replaceChildren(el('p', { class: 'ps-block-hint', say: e.status === 403
         ? '이 기능을 쓸 권한이 없습니다. 관리자에게 코드 권한을 요청하세요.'
         : '미리보기를 불러오지 못했습니다. ' + e.message }));
       addBtn.disabled = true; return;
     }
     if (!envs.length) {
-      body.replaceChildren(el('p', { class: 'ps-block-hint', text: repos.length
+      body.replaceChildren(el('p', { class: 'ps-block-hint', say: repos.length
         ? '아직 만든 미리보기가 없습니다. 아래 ‘＋ 미리보기 만들기’를 누르면 작업 폴더 준비·빌드까지 자동으로 끝내고 주소를 만들어 줍니다.'
         : '이 프로젝트에 연결한 코드 저장소가 없습니다. [프로젝트 세부 설정]에서 관련 코드 저장소를 먼저 연결해 주세요.' }));
       if (!repos.length) addBtn.disabled = true;

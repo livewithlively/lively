@@ -8,6 +8,7 @@
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
+import { isAdmin } from "./principal.js";
 import { githubAppReady, startGithubAppConsent, saveGithubAppCredentials, completeGithubAppInstall } from "../org/credentials/oauth-broker.js";
 import { listSecretsByKindPublic } from "../org/credentials/member-secret-store.js";
 import { GITHUB_INSTALL_KIND } from "../org/credentials/github-app.js";
@@ -89,7 +90,7 @@ const orgGithubAppRegister: Capability = {
     "private_key(PEM)는 installation token(=clone 자격)을 찍는 데 쓰이며 별도 행(scope_key=app:key)에 들어간다 — " +
     "매니지드는 이 키를 테넌트에 두지 않고 컨트롤플레인이 대신 찍는다. " +
     "⚠ 값은 저장 후 다시 볼 수 없다(등록 여부만 보인다).",
-  scope: "memory",
+  scope: "admin",
   input: {
     client_id: z.string().describe("GitHub App 의 Client ID(Iv1.… 또는 Iv23…)"),
     client_secret: z.string().describe("GitHub App 의 Client secret — 생성 직후 한 번만 보인다"),
@@ -100,6 +101,7 @@ const orgGithubAppRegister: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/github/app"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    if (!isAdmin(user)) throw new HttpError(403, "깃허브 앱은 관리자만 등록할 수 있습니다.");
     const i = (input ?? {}) as Record<string, unknown>;
     const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
     const clientId = str(i.client_id), clientSecret = str(i.client_secret);

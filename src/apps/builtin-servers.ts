@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AppLog } from "../../public/sdk/lively-server.mjs";
 import { itemsPool } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { CronActionRun } from "../scheduler/registry.js";
@@ -15,6 +16,10 @@ import type {
   AppEvents, AppFunctions, BuiltinAppServer, BuiltinLively, CreateBuiltinServer, EventAnswer, EventPayload, FunctionInput, FunctionOutput,
 } from "./builtin-contract.js";
 import { builtinAppsRoot } from "./builtin-root.js";
+import { packageOf } from "./product-packages.js";
+import { optionalAppsStartDisabled } from "./install-defaults.js";
+import { bootAppData } from "./app-data-boot.js";
+import type { DataProgress } from "../db/app-data.js";
 
 export interface LoadedServer { readonly id: string; readonly server: BuiltinAppServer }
 
@@ -92,8 +97,11 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
 
 /** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'`, [id]);
-  return r.rows[0]?.enabled !== false;
+  const r = await itemsPool.query(`SELECT enabled, status FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'
+    AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id]);
+  const row = r.rows[0];
+  if (!row && packageOf({ kind: "builtin", id })?.install === "optional") return !await optionalAppsStartDisabled();
+  return !row || (row.enabled === true && row.status === "active");
 }
 
 /** 이 앱이 이 사건이나 조회를 지금 받나. */
@@ -131,6 +139,6 @@ export const appJob = (kind: string): CronActionRun => async (params, job) => {
 };
 
 /** 부팅 때 할 일. 앱을 끈 워크스페이스에서도 돈다 — 표가 없으면 다시 켤 때 깨진다. */
-export async function runAppBoot(step: "schema" | "migrate"): Promise<void> {
-  for (const { server } of await loadBuiltinServers()) await server.boot?.[step]?.();
+export async function runAppBoot(step: "schema" | "migrate", completed?: DataProgress): Promise<void> {
+  await bootAppData(await loadBuiltinServers(), step, completed);
 }

@@ -377,7 +377,7 @@ export function boxDriver(d:BoxDeps) {
       d.arriving(to.place,to.run);
       // 사람이 고른 대로 옮긴 것이 아니면 AI에게 할 말이 따라간다(transfer-texts). 줄여서 열지 묻는 창이 뜨면 그 말이 사람을 기다리느라 들어가지 못한다.
       const asIs=!!m.lost || !!m.redirected || !m.request.chosen;
-      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {reportAttempt:to.attempt})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.bytes,sha256:turn.transcript.sha256}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);

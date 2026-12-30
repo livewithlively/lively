@@ -4,7 +4,7 @@
 //   옮겨 갔다(#1843 이 그 창을 만들고 #1898 이 이쪽 사본을 걷었다) — 같은 레코드를 고치는 폼이 두 화면에
 //   있으면 어느 쪽이 정본인지 아무도 모른다. 직렬화 규약(PROF_* · profChips · parseMyProfile)은 그대로
 //   me-profile.ts 소유이고, 이제 그 창(v2/me-modal.ts)만 쓴다.
-import { api, busy, cardHead, el, errorNote, relTime, state, toast, uiText, withTip } from './core.js';
+import { api, busy, cardHead, el, errorNote, relTime, sayInto, state, toast, uiText, withTip } from './core.js';
 import { confirmDialog } from './ui-primitives.js';
 import { dialog } from './settings-ui.js';
 import { aiLogoutConfirm, showAiLogout } from './lib/ai-account-view.js';   // #5999 [로그아웃] 을 세울지 · 확인 창의 글(순수)
@@ -183,9 +183,9 @@ export function headlessLoginPanel(h: { key: string; label: string; kind?: strin
     const pasteRow = el('div', { class: 'aiacct-paste', hidden: true });
     const inp = el('input', { class: 'input', type: 'text', placeholder: '브라우저에서 받은 코드', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
     const put = el('button', { class: 'btn btn-primary btn-sm', text: '넣기' }) as HTMLButtonElement;
-    const hint = el('div', { class: 'aiacct-note', style: 'padding:0 12px 10px', text: HEADLESS_HINT[h.key] || '' });
+    const hint = el('div', { class: 'aiacct-note', style: 'padding:0 12px 10px', say: HEADLESS_HINT[h.key] || '' });
     const noteEl = el('span', { class: 'aiacct-note' });
-    const note = (t: string) => { noteEl.textContent = t || ''; };
+    const note = (t: string) => { sayInto(noteEl, t || ''); };
     const submit = async () => {
       const v = inp.value.trim(); if (!v || !handle) return;
       put.disabled = true; put.textContent = '넣는 중…';

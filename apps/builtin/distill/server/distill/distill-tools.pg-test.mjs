@@ -56,6 +56,7 @@ async function call(method, params, headers = {}) {
 const listNames = async (headers) => ((await call("tools/list", {}, headers))?.result?.tools ?? []).map((t) => t.name);
 
 async function cleanup() {
+  await itemsPool.query("DELETE FROM org_app WHERE id='previews' AND source->>'fixture'=$1", [TAG]);
   await itemsPool.query(`DELETE FROM org_task WHERE requester_session LIKE $1 OR requester_session LIKE $2`, [`cron:${JOB}%`, `cron:${CJOB}%`]);
   await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[JOB, CJOB]]);
   resetDistillToolCache(); resetTaskRuleCache();
@@ -71,6 +72,13 @@ try {
   const classify = await task(`cron:${CJOB}#default`, ME);
   const others = await task(`cron:${JOB}#lane`, OTHER);
 
+  // 일반 대화에서 실제로 쓸 수 있는 도구가 증류 위탁에서만 빠지는지 확인한다.
+  const before = await listNames({});
+  const { appIsOn } = await import(`${DIST}/apps/builtin-servers.js`);
+  chk("G1 개발 도구를 켜기 전에는 웍스의 설치 설정을 따른다", before.includes("repo_list") === await appIsOn("previews"));
+  await itemsPool.query(`INSERT INTO org_app(id,status,enabled,source)
+    VALUES ('previews','active',true,jsonb_build_object('kind','builtin','fixture',$1::text))
+    ON CONFLICT DO NOTHING`, [TAG]);
   const plain = await listNames({});
   chk("G1 머리글 없음 → 종전 표면", plain.length > 50 && plain.includes("knowledge_save") && plain.includes("repo_list"), `도구 ${plain.length}개`);
 

@@ -9,6 +9,7 @@
 import { failReason } from "./run-fail-reason.js";
 import type { PoolClient } from "pg";
 import { itemsPool } from "../../db/client.js";
+import { requireConnectionOwner } from "../../auth/member-operation.js";
 import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js";
 import { encryptSecret, secretsEnabled } from "../credentials/secret-box.js";
 import { collectorPresetCatalog, type ResolvedPreset } from "./collector-presets.js";
@@ -219,13 +220,14 @@ async function nextAutoKey(presetKey: string): Promise<string> {
   return `${base}-${taken.size + 1}`; // 도달 불가에 가까운 백스톱
 }
 
-export async function upsertCollector(input: CollectorUpsertInput, actor?: string, source?: string): Promise<CollectorView> {
+export async function upsertCollector(input: CollectorUpsertInput, actor?: string, source?: string, member?: string): Promise<CollectorView> {
   const cur = input.id
     ? (await itemsPool.query(
         `SELECT id, key, preset_key, instance_key, label, enabled, config, secrets, sync_interval_sec,
                 output_mode, output_config, sort, note, unit_managed FROM org_collector WHERE id=$1`, [input.id])).rows[0] as Record<string, unknown> | undefined
     : undefined;
   if (input.id && !cur) throw new Error(`수집기를 찾을 수 없습니다: id=${input.id}`);
+  if (member !== undefined) requireConnectionOwner(member, input, cur?.config);
 
   const presetKey = String(input.preset_key ?? cur?.preset_key ?? "");
   const spec = (await presetMap()).get(presetKey) ?? null;

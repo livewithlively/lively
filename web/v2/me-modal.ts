@@ -35,7 +35,7 @@
 //   ai-accounts·sessions 까지 부르면 안 볼 수도 있는 화면 때문에 창이 늦게 뜨고, 그러면 '잠깐 들르는 창'이
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, closeOverlay, el, featureOn, logout, markShellSwitch, openOverlay, personName, profileAvatar, setUiModeOverride, state, sv, toast } from '../core.js';
+import { api, closeOverlay, el, sayInto, featureOn, logout, markShellSwitch, openOverlay, personName, profileAvatar, setUiModeOverride, state, sv, toast } from '../core.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { area, ask, button, dialog, draft, failed, group, input, item, loading, mayLeave, notice, pageHead, paint, row, saveBar, segment, select, toggle, value, type Draft, type Kid } from '../settings-ui.js';
 import { listSessionApps, type SessionApp } from './app-session.js';   // #4769 [알림] 의 앱 줄 — 알림을 보내는 앱마다 on/off
@@ -568,7 +568,7 @@ function accountDeleteModal(): void {
       if (go.disabled) return;
       go.disabled = true; err.textContent = '';
       try { await api('/api/ui/me/account-delete', { method: 'POST', body: JSON.stringify({ confirm: mail.value }) }); }
-      catch (e: any) { sync(); err.textContent = (e && e.message) || '탈퇴하지 못했습니다.'; return; }
+      catch (e: any) { sync(); sayInto(err, (e && e.message) || '탈퇴하지 못했습니다.'); return; }
       // 계정이 사라졌으므로 이 화면에 더 머물 이유가 없다 — 곧바로 내보낸다.
       paint(host, notice('', '탈퇴했습니다. 로그아웃합니다.')); foot.remove();
       setTimeout(() => logout(undefined, { accountGone: true }), 1200);
