@@ -1201,6 +1201,7 @@ async function opHandoff(S: string, a: Record<string, any>): Promise<unknown> {
   if (was) p = was;
   else {
     const told = notifyHuman(S, 'AI가 브라우저에서 도움을 요청했습니다', msg, t);
+    focusGuard.handoff(t.view);
     p = requestHandoff(t, msg);
     dismissWhenSeen(t, told);
     handoffWaits.set(t.key, p);
