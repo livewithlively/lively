@@ -156,7 +156,7 @@ async function openPreview(p0: any, again: () => void): Promise<void> {
   };
   const join = (): unknown[] => {
     const c = box.cur, many = c.kind === 'stage', l = el('div', { class: 'st-x-auto-brs' }) as HTMLElement;
-    const say = (text: string): void => { l.replaceChildren(el('p', { class: 'st-x-auto-say', text })); };
+    const say = (text: string): void => { l.replaceChildren(el('p', { class: 'st-x-auto-say', say: text })); };
     const names = branches.map((b) => b.name);
     const fill = (): void => {
       if (!many) return say('여러 작업을 합쳐서 볼 때 고릅니다.');

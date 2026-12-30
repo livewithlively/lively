@@ -1,9 +1,10 @@
 // lib/dom.ts — DOM 생성 프리미티브(#1313 R29b). core.ts 에서 **verbatim 이동**(로직 변경 0).
-//  el/sv 는 앱 전체가 쓰는 최하층이라 leaf 로 둔다 — 우리 모듈은 import 가 없는 glyph-icon(그림 표)만 부른다(순환이 생길 여지를 없앤다).
+//  el/sv 는 앱 전체가 쓰는 최하층이라 leaf 로 둔다 — 우리 모듈은 dom 을 되부르지 않는 glyph-icon(그림 표)과 say(문장 속 단추 이름)만 부른다(순환이 생길 여지를 없앤다).
 //  ⚠ revealUsed(입장 리빌 1회 플래그)는 모듈 전역 mutable 이라 소유자인 applyReveal 과 **같은 모듈**에 있어야 한다.
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 
 import { setGlyph } from './glyph-icon.js';
+import { sayNode } from './say.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -42,6 +43,7 @@ function el(tag: string, attrs?: any, ...children: any[]): any {
       if (v == null) continue;
       if (k === 'class') n.className = v;
       else if (k === 'text') n.textContent = v;
+      else if (k === 'say') n.replaceChildren(sayNode(v));   // 우리가 쓴 문장 · 서버의 오류 글 — [단추 이름]은 굵은 글자로(lib/say)
       else if (k === 'glyph') continue;   // 아래에서 — 읽는 이름을 정하려면 title · aria-label 이 먼저 서야 한다
       else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
       else if (EL_BOOL_ATTRS.has(k)) { if (v !== false) n.setAttribute(k, ''); } // false 만 끔('' / true 는 켬)

@@ -244,7 +244,7 @@ export function openFilmNotice(copy: { title: string; body: string; ok: string }
   const tid = 'wf-remind-t-' + Math.random().toString(36).slice(2, 8);
   const box = el('div', { class: 'wf-remind-box' },
     el('b', { class: 'wf-remind-t', id: tid, text: copy.title }),
-    el('p', { class: 'wf-remind-b', text: copy.body }),
+    el('p', { class: 'wf-remind-b', say: copy.body }),
     el('div', { class: 'wf-remind-act' }, ok)) as HTMLElement;
   const dlg = el('div', { class: 'wf-remind', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid }, box) as HTMLElement;
   const shut = (): void => {

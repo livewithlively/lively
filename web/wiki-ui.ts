@@ -205,7 +205,7 @@ function wkDayLabel(iso: string): string {
 
 // ── 빈 상태 — 무드가 아니라 다음 행동 안내. ──
 function wkEmpty(text: string, action?: any) {
-  return el('div', { class: 'wk-empty' }, el('span', { text }), action || null);
+  return el('div', { class: 'wk-empty' }, el('span', { say: text }), action || null);
 }
 
 export { wkAurora, wkDayLabel, wkDeck, wkDocCard, wkEmpty, wkHash, wkIsRead, wkMarkRead, wkReadVisits, wkRecordVisit, wkRow, wkSection, wkTick };

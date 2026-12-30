@@ -26,7 +26,7 @@ const uiTranslate: Capability = {
     const t = await import("../ui-translate/translate.js");
     const v = t.validateTexts(input.texts);
     if ("error" in v) throw new HttpError(400, v.error);
-    if (!perMember().take(user.userId, Date.now())) throw new HttpError(429, "화면 번역을 너무 자주 불렀습니다 — 잠시 뒤 다시 시도하세요");
+    if (!perMember().take(user.userId, Date.now())) throw new HttpError(429, "화면 번역을 너무 자주 요청했습니다. 잠시 뒤 다시 시도해 주세요.");
     try {
       return await t.translateTexts(v.texts, "en", await t.liveTranslateDeps());
     } catch (e) {

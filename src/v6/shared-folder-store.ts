@@ -281,7 +281,7 @@ const SESSION_UNGATED_ROOT_KEYS: ReadonlySet<string> = new Set(["personal"]);
  */
 export function sessionCwdRefusal(gate: SharedFolderGate, rootKey: string, subpath: string): HttpError | null {
   if (SESSION_UNGATED_ROOT_KEYS.has(rootKey)) return null;
-  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 자리에서는 세션을 열 수 없습니다.");
+  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 폴더에서는 세션을 열 수 없습니다. 다른 폴더를 선택해 주세요.");
   if (!gate.ok(subpath)) return new HttpError(404, "경로를 찾을 수 없습니다");
   if (!gate.subtreeOk(subpath)) return new HttpError(403, "이 폴더에서는 세션을 열 수 없습니다. 더 안쪽 폴더에서 새 세션을 여세요.");
   return null;
@@ -406,7 +406,7 @@ export async function setSharedFolderAcl(
   const path = normalizeSharedPath(rel);
   if (!path) throw new HttpError(400, "대상 폴더 경로가 필요합니다");
   if (isProjectManagedPath(path)) {
-    throw new HttpError(400, "프로젝트 폴더는 해당 프로젝트의 공개범위를 그대로 따릅니다 — 프로젝트에서 설정하세요");
+    throw new HttpError(400, "프로젝트 폴더의 공개범위는 프로젝트의 공개범위를 따릅니다. 프로젝트에서 바꿔 주세요.");
   }
   const actor = ctx?.actor ?? null;
   const uniq = [...new Set((members || []).map((m) => String(m).trim()).filter(Boolean))];

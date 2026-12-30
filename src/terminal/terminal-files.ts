@@ -299,7 +299,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
   // 앱 폴더는 웹에서 쓰지 않는다(#4671 ③ — 앱 폴더는 그 앱이 쓴다. 세션 셸은 앱을 붙여 `.lively/apps/<앱>/` 에서 고친다).
   //  올리기 · 폴더 만들기 · 이름 바꾸기 · 지우기 전부 이 한 줄을 먼저 지난다.
   const assertBrowseWritable = (req: express.Request): void => {
-    if (String(req.query.root ?? "") === APPS_ROOT_KEY) throw new HttpError(403, "앱 폴더는 그 앱이 씁니다 — 웹에서는 보고 내려받기만 할 수 있습니다");
+    if (String(req.query.root ?? "") === APPS_ROOT_KEY) throw new HttpError(403, "앱 폴더의 파일은 그 앱만 바꿀 수 있습니다. 여기서는 보거나 내려받을 수만 있습니다.");
   };
 
   // 안 보이는 경로는 **404**로 막는다 — 403 은 "거기 뭔가 있다"를 알려주는 오라클이라 존재 자체를 숨기지 못한다.
@@ -431,7 +431,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
     if (rootKey === SHARED_ROOT_KEY) {
       const fromRel = path.relative(base, abs), toRel = path.relative(base, toAbs);
       if (isProjectContainerPath(fromRel) || isProjectContainerPath(toRel) || await isProjectFolderOrAncestor(fromRel) || await isProjectFolderOrAncestor(toRel)) {
-        throw new HttpError(400, "프로젝트 폴더는 여기서 이름을 바꿀 수 없어요");
+        throw new HttpError(400, "프로젝트 폴더는 여기서 이름을 바꿀 수 없습니다.");
       }
     }
     //  자료 좌표는 옮기기 **전에** 푼다(지우기와 같은 순서) — 공유 루트 아래 project/<id>/… 는 프로젝트 좌표로 접힌다(같은 파일 = 같은 자료).
@@ -510,7 +510,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
       if (n > 0) { res.json({ ok: true, trashed: n, batch: stamp.batch }); return; }
       await fsMove(osUser, heldAbs, abs);
       await fsRemove(osUser, path.dirname(heldAbs)).catch(() => { /* 빈 묶음 폴더 — 비치명 */ });
-      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했어요 — 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요");
+      if (stampErr) throw new HttpError(500, "휴지통으로 보내지 못했습니다. 파일은 그대로 있습니다. 잠시 뒤 다시 시도해 주세요.");
     }
     await fsRemove(osUser, abs);
     // 자료 전파(#1881) — 그 경로(폴더면 하위 전부)의 자료를 superseded 로.
@@ -528,7 +528,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
     const u = userOf(req);
     const sourceId = Number((req.body as { source_id?: unknown } | undefined)?.source_id);
     if (!Number.isInteger(sourceId) || sourceId <= 0) throw new HttpError(400, "source_id 가 필요합니다");
-    const gone = (): HttpError => new HttpError(404, "휴지통에 없는 자료예요");
+    const gone = (): HttpError => new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
     const row = await getTrashedFile(sourceId);
     const root = row ? trashStampRoot(row.stamp) : null;
     if (!row || !root || root.kind === "project") throw gone();
@@ -547,8 +547,8 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
 
   app.post("/api/ui/terminal/browse/trash/restore", auth, wrap(async (req, res) => {
     const { base, toAbs, heldAbs, osUser, row } = await trashedBrowseFile(req);
-    if (!(await fsExists(osUser, heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없어요 — 폴더에서 직접 지워졌을 수 있습니다");
-    if (await fsExists(osUser, toAbs)) throw new HttpError(409, "원래 자리에 같은 이름의 파일이 이미 있어요 — 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요");
+    if (!(await fsExists(osUser, heldAbs))) throw new HttpError(410, "보관해 둔 파일이 없습니다. 폴더에서 직접 지워졌을 수 있습니다.");
+    if (await fsExists(osUser, toAbs)) throw new HttpError(409, "원래 위치에 같은 이름의 파일이 이미 있습니다. 그 파일의 이름을 바꾼 뒤 다시 되돌려 주세요.");
     await fsMkdirp(osUser, path.dirname(toAbs));
     await assertJailed(base, path.dirname(toAbs), osUser);   // 그새 부모가 링크로 바뀌었으면 밖으로 옮기지 않는다
     await fsMove(osUser, heldAbs, toAbs);
@@ -623,7 +623,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
       if (!(e instanceof HttpError) || e.status !== 404) throw e;
       const appId = rootKey === APPS_ROOT_KEY && viewer && !u.appId ? appIdOfLink(String(req.query.path ?? "")) : "";
       const need = appId && viewer ? await appConsentNeeded(viewer, u.scopes ?? [], appId) : null;
-      if (need) throw new HttpError(403, `앱 「${need.title}」 사용에 동의한 사람만 이 앱 폴더를 볼 수 있어요`, { body: { code: "app_consent_required", app: need } });
+      if (need) throw new HttpError(403, `${need.title} 앱의 사용에 동의한 사람만 이 앱 폴더를 볼 수 있습니다. 앱을 열어 동의해 주세요.`, { body: { code: "app_consent_required", app: need } });
       throw browseNotFound();
     }
     const { base, abs, osUser, gate } = at;
@@ -854,7 +854,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
         req.on("data", (c: Buffer) => { total += c.length; if (total > NODE_RELAY_MAX) { over = true; req.destroy(); return; } bufs.push(c); });
         req.on("end", () => resolve()); req.on("error", reject);
       });
-      if (over) throw new HttpError(413, "파일이 너무 큽니다(개인 PC 노드 세션 업로드는 50MB까지 — 큰 파일은 그 PC에서 직접 넣어주세요)");
+      if (over) throw new HttpError(413, "파일이 너무 큽니다. 내 컴퓨터에서 실행하는 세션에는 50MB까지 올릴 수 있습니다. 더 큰 파일은 그 컴퓨터의 폴더에 직접 복사해 주세요.");
       const bodyBuf = Buffer.concat(bufs);
       let offset = 0;
       // ★ #3870 — 노드가 돌려준 **절대경로**를 그대로 싣는다(종전엔 버리고 상대경로 `rel` 로 답했다).

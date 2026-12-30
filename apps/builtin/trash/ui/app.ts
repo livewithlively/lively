@@ -269,7 +269,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     el('button', { class: 'btn-text' + (danger ? ' danger' : ''), type: 'button', text, title, onclick });
   const more = (total: number): HTMLElement | null => total > ui.shown
     ? el('button', { class: 'btn-text v2-bin-more', type: 'button', text: `외 ${total - ui.shown}개 더 보기`, onclick: () => { ui.shown += PAGE; renderTrash(host, data, changed); } }) : null;
-  const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', text });
+  const note = (text: string): HTMLElement => el('p', { class: 'v2-bin-empty', say: text });
   const emptyNote = (what: string, how: string): HTMLElement => note(ui.q.trim() ? '찾는 이름이 없어요.' : `버린 ${what}이 없어요. ${how}`);
   const waiting = (): HTMLElement | null => extras ? null : note(extrasFailed ? '목록을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '확인하는 중…');
   const failure = (tab: TrashTab): HTMLElement | null => {
@@ -367,7 +367,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
       kids.push(el('section', { class: 'v2-trash-old' },
         el('button', { class: 'v2-bin-gt', type: 'button', 'aria-expanded': String(ui.oldOpen), onclick: () => { ui.oldOpen = !ui.oldOpen; renderTrash(host, data, changed); } },
           el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }), el('b', { text: '이름과 본문만 되살릴 수 있는 것' }), el('span', { class: 'c', text: ` · ${visOld.length}` })),
-        el('p', { class: 'd', text: '프로젝트 앱에서 [삭제]로 지운 프로젝트와 태스크예요. 태스크·팀원·연결은 지울 때 함께 사라져서, 되살려도 이름과 본문만 돌아옵니다.' }),
+        el('p', { class: 'd', say: '프로젝트 앱에서 [삭제]로 지운 프로젝트와 태스크예요. 태스크·팀원·연결은 지울 때 함께 사라져서, 되살려도 이름과 본문만 돌아옵니다.' }),
         ui.oldOpen ? el('div', { class: 'v2-trash-grp' }, ...visOld.slice(0, ui.shown).map((d) => el('div', { class: 'v2-trash-row' }, pick('project:' + d.key, d.label), projIcon(),
           el('span', { class: 'tw' }, el('span', { class: 't', text: d.label, title: d.label }), el('span', { class: 'sub' }, el('span', { class: 'mono', text: `#${d.key}` }), el('span', { class: 'chip', text: levelLabel(d.level) }))),
           el('span', { class: 'sp' }),

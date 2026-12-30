@@ -115,7 +115,7 @@ export function openWireBoard(o: WireBoardOpts): WireBoard {
       const slot = el('div', { class: 'v2-wb-slot' });
       const card = el('div', { class: 'v2-wb-card', style: `left:${x}px;top:${TOP}px;width:${w}px;height:${h}px` }, el('span', { class: 'v2-wb-card-l', text: label + ' · 지금 화면' }), slot);
       world.append(card);
-      void mountAppUiFrame(o.appId, { title: o.title }).then((f) => { if (S.dead) { f.destroy(); return; } frames.push(f); slot.append(f.root); }).catch((e: any) => { slot.append(el('p', { class: 'v2-wb-err', text: '앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e) })); });
+      void mountAppUiFrame(o.appId, { title: o.title }).then((f) => { if (S.dead) { f.destroy(); return; } frames.push(f); slot.append(f.root); }).catch((e: any) => { slot.append(el('p', { class: 'v2-wb-err', say: '앱 화면을 열지 못했어요. ' + (e && e.message ? e.message : e) })); });
       x += w + GAP;
     }
     S.cw = Math.max(400, x - GAP); S.ch = TOP + Math.max(...wants.map((w) => w[2]));

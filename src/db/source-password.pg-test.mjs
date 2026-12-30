@@ -224,7 +224,7 @@ try {
     const crossEdit = await errOf(call("org_db_source_upsert", { name: "billing", auth_ref: "lively:analytics" }));
     const crossCase = await errOf(call("org_db_source_upsert", { name: "Analytics", driver: "postgres", url: "postgres://ro@1.1.1.1:5432/app", auth_ref: "lively:analytics" }));
     chk("U2 lively:<다른 소스 이름> 은 400 — 새 소스로도 · 있는 소스를 고쳐서도 · 대소문자만 달라도 · 저장되지 않는다",
-      cross?.status === 400 && /다른 소스의 금고 칸/.test(cross.message) && crossEdit?.status === 400 && crossCase?.status === 400
+      cross?.status === 400 && /다른 데이터베이스의 비밀번호/.test(cross.message) && crossEdit?.status === 400 && crossCase?.status === 400
       && (await q(`SELECT name, auth_ref FROM org_db_source ORDER BY name`)).map((r) => `${r.name}=${r.auth_ref}`).join(",") === "analytics=lively:analytics,billing=lively:billing",
       J([cross?.status, crossEdit?.status, crossCase?.status, await q(`SELECT name, auth_ref FROM org_db_source ORDER BY name`)]));
     const badForm = await errOf(call("org_db_source_upsert", { name: "billing", auth_ref: `lively:${VX} x` }));
@@ -235,7 +235,7 @@ try {
     keep(await call("org_runtime_update", { allowed_db_secret_refs: ["OPS_DB_PW"] }));
     const envOk = keep(await call("org_db_source_upsert", { name: "ops", driver: "postgres", url: "postgres://ro@1.1.1.1:5432/app", auth_ref: "OPS_DB_PW" }));
     chk("U3 환경변수 참조는 종전 그대로 — 허용 목록에 없으면 400(종전 문장), 넣으면 저장",
-      envNo?.status === 400 && /허용목록\(allowed_db_secret_refs\)에 없습니다/.test(envNo.message) && envOk.source?.auth_ref === "OPS_DB_PW" && envOk.source?.password_in_vault === false, J([envNo?.message, envOk.source]));
+      envNo?.status === 400 && /허용 목록에 없는 비밀번호 참조/.test(envNo.message) && envOk.source?.auth_ref === "OPS_DB_PW" && envOk.source?.password_in_vault === false, J([envNo?.message, envOk.source]));
     chk("U4 런타임 설정 허용 목록에 lively: 는 적지 못한다 — 400(몇 번째 항목인지 말한다)", listNo?.status === 400 && /2번째 항목/.test(listNo.message) && /lively:/.test(listNo.message), String(listNo?.message));
 
     await SP.saveDbSourcePassword("not-yet", V3, "boss", "1.2.3.4");   // 비밀번호만 받고 아직 등록하지 않은 이름
@@ -402,7 +402,7 @@ try {
     const viaStore = await reasonOf(readDbSecret("lively:analytics"));
     const list = keep(await call("org_db_sources", {}));
     chk("V1 금고가 꺼져 있으면 넣기는 던지고 · 걸기는 409 · 등록은 400 · 읽기는 vault_off — 어느 것도 평문으로 두지 않는다",
-      /CONNECTOR_SECRET_KEY/.test(String(save?.message)) && ask?.status === 409 && reg?.status === 400 && /금고가 꺼져/.test(reg.message)
+      /CONNECTOR_SECRET_KEY/.test(String(save?.message)) && ask?.status === 409 && reg?.status === 400 && /암호화 키\(CONNECTOR_SECRET_KEY\)/.test(reg.message)
       && read.ok === false && read.why === "vault-off" && viaStore === "vault_off" && list.vaultReady === false && J(await slots()) === before
       && (await q(`SELECT count(*)::int AS n FROM org_db_source WHERE name='late'`))[0].n === 0, J([save?.message, ask?.status, reg?.status, read, viaStore, list.vaultReady]));
 

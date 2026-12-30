@@ -40,9 +40,9 @@ export const embeddingsCapabilities: Capability[] = [
       if (mode !== "pending" && mode !== "model-changed" && mode !== "all") throw new HttpError(400, "mode 는 pending|model-changed|all 만 허용됩니다");
       // provider off 면 백필 무의미 — 조기 400(코어도 off 면 no-op 이지만 잡을 만들지 않아 UX 명확).
       const cfg = await getRuntimeConfig();
-      if (cfg.embedding_config.provider === "off") throw new HttpError(400, "임베딩이 꺼져 있습니다 — 먼저 provider 를 http 로 저장한 뒤 백필하세요.");
+      if (cfg.embedding_config.provider === "off") throw new HttpError(400, "임베딩이 꺼져 있습니다. 먼저 임베딩을 켜고 저장해 주세요.");
       // #1060 — 자동 백필을 일시중지한 상태에서는 수동 백필도 시작하지 않는다(마스터 스위치). 재개 후 실행하세요.
-      if (cfg.embedding_backfill_paused) throw new HttpError(409, "임베딩 백필이 일시중지되었습니다 — 관리탭에서 재개한 뒤 실행하세요.");
+      if (cfg.embedding_backfill_paused) throw new HttpError(409, "임베딩 백필이 일시중지되었습니다. [자동 백필 재개]를 누른 뒤 다시 실행해 주세요.");
       const { started, job } = startBackfillJob(mode as BackfillMode);
       if (!started) throw new HttpError(409, "이미 백필이 실행 중입니다.");
       return { started, job };
@@ -67,9 +67,9 @@ export const embeddingsCapabilities: Capability[] = [
       if (mode !== "pending" && mode !== "model-changed" && mode !== "all") throw new HttpError(400, "mode 는 pending|model-changed|all 만 허용됩니다");
       // provider off 면 백필 무의미 — 조기 400(코어도 off 면 no-op 이지만 잡을 만들지 않아 UX 명확).
       const cfg = await getRuntimeConfig();
-      if (cfg.embedding_config.provider === "off") throw new HttpError(400, "임베딩이 꺼져 있습니다 — 먼저 provider 를 http 로 저장한 뒤 백필하세요.");
+      if (cfg.embedding_config.provider === "off") throw new HttpError(400, "임베딩이 꺼져 있습니다. 먼저 임베딩을 켜고 저장해 주세요.");
       // #1060 — 자동 백필 일시중지 상태면 수동 프로젝트 백필도 거부(knowledge 와 공통 스위치). 재개 후 실행하세요.
-      if (cfg.embedding_backfill_paused) throw new HttpError(409, "임베딩 백필이 일시중지되었습니다 — 관리탭에서 재개한 뒤 실행하세요.");
+      if (cfg.embedding_backfill_paused) throw new HttpError(409, "임베딩 백필이 일시중지되었습니다. [자동 백필 재개]를 누른 뒤 다시 실행해 주세요.");
       const { started, job } = startBackfillJob(mode as BackfillMode, PROJECT_TARGET);
       if (!started) throw new HttpError(409, "이미 프로젝트 백필이 실행 중입니다.");
       return { started, job };

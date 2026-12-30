@@ -142,7 +142,7 @@ const orgSlackCollectSet: Capability = {
     }
 
     if (!(await memberConnected(actor))) {
-      throw new HttpError(400, "먼저 [가져오기 ▸ Slack] 에서 내 계정을 연결하세요 — 자료 가져오기은 그 연결로 돕니다.");
+      throw new HttpError(400, "먼저 [가져오기]의 [슬랙]에서 내 계정을 연결해 주세요. 그 연결로 슬랙 자료를 가져옵니다.");
     }
     // 공개채널 수집기 — (#5999) 호출자의 것을 만들거나 켠다(구성원마다 하나 · 단위 관리). 남의 수집기를 갈아끼우지 않는다.
     await upsertCollector({
@@ -217,7 +217,7 @@ const orgSlackDisconnect: Capability = {
     const plan = await slackOffOf(me, canManageWorkspace(user));
     if (want === undefined) return { ...plan, disconnected: false };
     if (want !== "team" && want !== "mine") throw new HttpError(400, "scope 는 team · mine 중 하나입니다");
-    if (plan.scope !== want) throw new HttpError(409, "그사이 슬랙 연결 상태가 바뀌었어요. 화면을 새로 열어 다시 확인해 주세요.");
+    if (plan.scope !== want) throw new HttpError(409, "그사이 슬랙 연결 상태가 바뀌었습니다. 화면을 새로 열어 다시 확인해 주세요.");
     const stopped: number[] = [];
     if (want === "team") {
       //  수집기를 먼저 끈다 — 칸만 지우고 끄기가 실패하면 수집기가 «연결이 없습니다» 로 도는 채 남는다(노션 끊기와 같은 차례). 도중에 실패하면 다시 눌러 이어서 끊는다.
@@ -243,7 +243,7 @@ const orgSlackAppManifest: Capability = {
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/slack/app-manifest"], parse: () => ({}) }] },
   handler: async () => {
     const p = await getOrgProfile();
-    if (!p.gateway_url) throw new HttpError(400, "게이트웨이 URL(org_profile.gateway_url)이 없어 콜백을 만들 수 없습니다 — 관리탭 ▸ 조직 정보에서 먼저 설정하세요.");
+    if (!p.gateway_url) throw new HttpError(400, "라이블리 서버 주소가 없어 슬랙 앱 설정을 만들 수 없습니다. [전체 설정]의 [일반]에서 게이트웨이 주소를 먼저 입력해 주세요.");
     const redirect = new URL("/oauth/callback", p.gateway_url).toString();
     const manifest = buildSlackAppManifest([redirect]);
     //  손으로 고칠 수 없는 링크라(슬랙이 막는다) 규칙을 어긴 매니페스트는 링크로 내주지 않는다 — 깨진 링크보다 실패가 낫다.
