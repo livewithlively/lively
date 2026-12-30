@@ -94,8 +94,13 @@ function validate(dir,id) {
     const target = files.get(id);
     check(target?.startsWith('sessions/') && target.endsWith('-'+id+'.jsonl'));
     const projections = history.prepare('SELECT thread_id, next_rollout_byte_offset FROM thread_history_projection_state').all();
-    check(projections.some(r => r.thread_id === id));
     const hashes = {};
+    if (!projections.some(r => r.thread_id === id)) {
+      // 변환해 온 대화 등 legacy 형식은 코덱스가 원문에서 직접 그린다. 표시용 행이
+      // 없어도 목록은 재사용하되, 해당 대화의 원문 검증은 그대로 한다.
+      check(db.prepare('SELECT history_mode FROM threads WHERE id=?').get(id)?.history_mode === 'legacy');
+      hashes[target] = digest(join(root,target));
+    }
     for (const row of projections) {
       const rel = files.get(row.thread_id);
       check(rel?.startsWith('sessions/') && rel.endsWith('-'+row.thread_id+'.jsonl'));

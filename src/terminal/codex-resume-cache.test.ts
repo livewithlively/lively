@@ -98,4 +98,30 @@ test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, asyn
     assert.equal(run("restore", join(home, "bad")), false);
     assert.equal(existsSync(join(home, "bad")), false);
   });
+
+  await t.test("화면 기록이 다른 대화에만 있으면 기존 형식의 대화에서만 목록을 재사용한다", () => {
+    const index = new DatabaseSync(join(db, "state_5.sqlite"));
+    const screens = new DatabaseSync(join(db, "thread_history_1.sqlite"));
+    const path = join(root, "rollout-2026-12-30T11-15-12-" + other + ".jsonl");
+    // 변환해 온 대화에는 표시용 행이 없고 코덱스가 따로 연 대화의 행만 있다.
+    index.exec("ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'paginated'");
+    index.prepare("INSERT INTO threads(id,rollout_path) VALUES(?,?)").run(other, path);
+    screens.prepare("UPDATE thread_history_projection_state SET thread_id=?, next_rollout_byte_offset=0").run(other);
+    screens.close();
+    try {
+      assert.equal(run("save", db), false, "페이지 형식이면 해당 대화의 화면 기록이 필요하다");
+      index.prepare("UPDATE threads SET history_mode='legacy' WHERE id=?").run(id);
+      assert.equal(run("save", db), true);
+    } finally { index.close(); }
+    const local = join(home, "legacy");
+    assert.equal(run("restore", local), true);
+    const restored = new DatabaseSync(join(local, "state_5.sqlite"));
+    try {
+      assert.equal(restored.prepare("SELECT rollout_path FROM threads WHERE id=?").get(id)?.rollout_path, rollout);
+      assert.equal(restored.prepare("SELECT status FROM backfill_state").get()?.status, "complete");
+    } finally { restored.close(); }
+    writeFileSync(rollout, data.replace(id, other));
+    assert.equal(run("restore", join(home, "stale-legacy")), false, "표시용 행이 없어도 원문 전체를 대조한다");
+    assert.equal(existsSync(join(home, "stale-legacy")), false);
+  });
 });
