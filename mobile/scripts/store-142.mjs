@@ -39,7 +39,7 @@ async function apple(){
   const builds = await api("builds","builds?filter[app]="+APP+"&sort=-uploadedDate&limit=10&include=preReleaseVersion");
   const ver = b=>builds.included?.find(p=>p.id===b.relationships.preReleaseVersion.data?.id)?.attributes.version;
   log("builds",builds.data.map(b=>[ver(b),b.attributes.version,b.attributes.processingState,b.attributes.expired,b.attributes.usesNonExemptEncryption,b.attributes.buildAudienceType]));
-  const current = builds.data.find(b=>ver(b)===VERSION && b.attributes.version===CODE);
+  let current = builds.data.find(b=>ver(b)===VERSION && b.attributes.version===CODE);
   const rel = (type,id)=>({data:{type,id}});
   const uploads = (await api("ios uploads",app+"/buildUploads?filter[cfBundleShortVersionString]=2.0.1&filter[cfBundleVersion]=142&filter[platform]=IOS")).data;
   log("ios 142 uploads",uploads.map(u=>[u.attributes.state.state,u.attributes.state.errors?.map(e=>e.code)]));
@@ -71,6 +71,14 @@ async function apple(){
   const prior=versions.find(v=>v.id==="3bc7cff3-379b-49e4-b31b-63c83ae99b93");
   let next=versions.find(v=>v.attributes.versionString===VERSION);
   if(OP==="ios-prepare"){
+    for(let attempt=0;attempt<36 && (!current || current.attributes.processingState==="PROCESSING");attempt++){
+      const updated=(await api("refresh uploads",app+"/buildUploads?filter[cfBundleShortVersionString]=2.0.1&filter[cfBundleVersion]=142&filter[platform]=IOS")).data[0];
+      log("Apple processing",updated?.attributes.state.state,updated?.attributes.state.errors?.map(e=>e.code));
+      check(updated && updated.attributes.state.state!=="FAILED","Apple processing");
+      const checked=await api("refresh builds","builds?filter[app]="+APP+"&filter[version]=142&include=preReleaseVersion");
+      current=checked.data.find(b=>b.attributes.version===CODE && checked.included?.find(p=>p.id===b.relationships.preReleaseVersion.data?.id)?.attributes.version===VERSION);
+      if(!current || current.attributes.processingState==="PROCESSING") await new Promise(r=>setTimeout(r,15000));
+    }
     check(current && current.attributes.processingState==="VALID" && !current.attributes.expired && current.attributes.usesNonExemptEncryption===false && current.attributes.buildAudienceType==="APP_STORE_ELIGIBLE","pending or invalid build");
     check(prior && versions[0]===prior && !next && subs.every(s=>s.attributes.state==="COMPLETE"),"other review or draft");
     const attributes={platform:"IOS",versionString:VERSION,releaseType:"AFTER_APPROVAL",copyright:prior.attributes.copyright};
