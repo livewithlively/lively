@@ -36,12 +36,12 @@ try {
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
   const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
-  const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
+  const { switchVault } = await import(`${ROOT}scripts/test-vault-switch.mjs`);
   const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
   const { askApp, loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
   const L = await import(`${ROOT}desktop/main/vault-local.mjs`);
   const DV = await import(`${ROOT}desktop/main/vault-device.mjs`);
-  await setVaultEnabled(true, "pg-test", "test");
+  await switchVault(true);
 
   const memIo = () => { let f = null; return { read: () => f, write: (s) => { f = s; }, encrypt: (s) => Buffer.from(s), decrypt: (b) => b.toString(), available: () => true }; };
   const keysA = DV.createVaultKeys(memIo()), keysB = DV.createVaultKeys(memIo());
@@ -167,7 +167,7 @@ try {
   ok((await savedFor("alice", "https://github.com/login")) === true, "Q1 컴퓨터에만 둔 로그인도 «있다»");
   ok((await savedFor("alice", "https://github.com.evil.io/")) === false && (await savedFor("alice", "https://gitlab.com/")) === false, "Q1 다른 사이트는 «없다»");
   ok((await savedFor("bob", "https://github.com/login")) === false, "Q1 남의 로그인은 세지 않는다");
-  await setVaultEnabled(false, "pg-test", "test");
+  await switchVault(false);
   ok((await savedFor("alice", "https://github.com/login")) === null, "Q1 끈 워크스페이스는 모름(null)");
 } catch (e) {
   fail++;

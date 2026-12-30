@@ -101,9 +101,9 @@ const MAIN = strip(path.join(WEB, "v2/main.ts")), CTX = strip(path.join(WEB, "v2
   const blks = [...body.matchAll(/if \(sideInvitedUp\(\)\) \{\s*for \(const s of data\.sessions\) \{([\s\S]*?)\n    \}\n  \}/g)].map((m) => m[1]);
   const blk = blks.find((b) => /!isInvitedSess\(s\)/.test(b)), hblk = blks.find((b) => /!isHostingSess\(s\)/.test(b));
   check(!!blk && /if \(s\.owned \|\| isTrashedSess\(s\) \|\| !isInvitedSess\(s\)\) continue;/.test(blk)
-    && /invitedRowStands\(\{ live: liveNow, lastSeen: s\.lastSeen \|\| 0, now, dismissed: dismissedNow \}\)/.test(blk)
+    && /invitedRowStands\(\{ live: liveNow \|\| needsReply\(s\), lastSeen: s\.lastSeen \|\| 0, now, dismissed: dismissedNow \}\)/.test(blk)
     && /put\('sess:' \+ s\.id,[^\n]*, true\);/.test(blk),
-    "W1a 셸 — 토글이 켜졌을 때 남의 세션 중 초대받은 것만 · 서기 규칙으로 · 초대 표식을 달아 세운다");
+    "W1a 셸 — 토글이 켜졌을 때 남의 세션 중 초대받은 것만 · 응답을 기다리는 세션도 포함해 · 초대 표식을 달아 세운다");
   check(/pin \? PINNED_GROUP : invited \? INVITED_GROUP : hosting \? HOSTING_GROUP :/.test(body)
     && body.indexOf("af ? -1 : 1") > 0 && body.indexOf("ai ? -1 : 1") > body.indexOf("af ? -1 : 1") && body.indexOf("ah ? -1 : 1") > body.indexOf("ai ? -1 : 1")
     && body.indexOf("ap ? -1 : 1") > body.indexOf("ah ? -1 : 1"),
@@ -111,7 +111,7 @@ const MAIN = strip(path.join(WEB, "v2/main.ts")), CTX = strip(path.join(WEB, "v2
   //  #3870(2026-10-17) — 초대한 세션 블록은 ① (내 세션) **앞**에 선다. put 은 두 번째 세울 때 첫 자리를 잇기 때문이다.
   const mineAt = body.indexOf("// ① 내 세션") > 0 ? body.indexOf("// ① 내 세션") : body.indexOf("if (!s.owned || isTrashedSess(s)) continue;");
   check(!!hblk && /if \(!s\.owned \|\| isTrashedSess\(s\) \|\| !isHostingSess\(s\)\) continue;/.test(hblk)
-    && /invitedRowStands\(\{ live: liveNow, lastSeen: s\.lastSeen \|\| 0, now, dismissed: dismissedNow \}\)/.test(hblk)
+    && /invitedRowStands\(\{ live: liveNow \|\| needsReply\(s\), lastSeen: s\.lastSeen \|\| 0, now, dismissed: dismissedNow \}\)/.test(hblk)
     && /put\('sess:' \+ s\.id,[^\n]*, false, true\);/.test(hblk) && body.indexOf(hblk) < mineAt,
     "W1c 셸 — 초대한 세션(내 세션 + 초대 명단)을 같은 서기 규칙으로 · hosting 표식 · ① 보다 먼저 세운다");
   check(/isHostingSess\(s\)/.test(MAIN.slice(MAIN.indexOf("invitedCount:"), MAIN.indexOf("invitedCount:") + 200)),

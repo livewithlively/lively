@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 받은 판 보고(harness-report 의 assets[].hash)와 받은 목록의 version 기록 사양테스트(A1~A5).
+// 받은 판 보고(harness-report 의 assets[].hash)와 받은 목록의 version 기록 사양테스트(A1~A7).
 //  로컬 스텁 게이트웨이 + 샌드박스 HOME(LIVELY_HOME), 러너를 실제로 돌려 올라온 보고 본문을 본다(네트워크·실 홈 미접촉).
 //  실행: node scripts/run-tests.mjs sync-harness-assets-delivery
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
@@ -73,10 +73,10 @@ function freshHome() {
   reports.length = 0;
   ASSETS = [];
 }
-function sync() {
+function sync(extra = {}) {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [RUNNER, "--harness", "cursor"], {
-      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: HOME, CLAUDECODE: "" },
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: HOME, CLAUDECODE: "", ...extra },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let err = "";
@@ -152,6 +152,18 @@ try {
       const got = item === undefined ? "항목 없음" : "version" in item ? item.version : "키 없음";
       eq(`A5 ${label}`, got, want);
     }
+  }
+  const clean = { LIVELY_ASSET_SCOPE: "parent", LIVELY_SESSION_ASSET_FILE: "1", ...offlineLivelyEnv() };
+  eq("시험에 부모 세션의 자산 범위를 물려주지 않는다", [clean.LIVELY_ASSET_SCOPE, clean.LIVELY_SESSION_ASSET_FILE], ["", ""]);
+  // A6·A7 — 자격 파일이 사라진 격리 세션에서는 공용 자산을 받지 않는다. 구판의 일반 세션은 계속 받는다.
+  {
+    freshHome();
+    ASSETS = [skill("# 격리 세션\n", "isolated")];
+    const session = { LIVELY_SESSION_ID: "box-test-01234567" };
+    const skipped = await sync({ ...session, LIVELY_SESSION_ASSET_FILE: "1" });
+    eq("A6 격리 세션의 파일 누락 시 공용 자산 갱신 금지", [skipped.status, reports.length, existsSync(cursorSkill)], [0, 0, false]);
+    const normal = await sync(session);
+    eq("A7 구판의 일반 세션은 공용 자산 갱신", [normal.status, reported().hash, existsSync(cursorSkill)], [0, "isolated", true]);
   }
   REAL_BEFORE === fingerprint() ? ok("⓪ 실 홈(스킬 폴더·받은 목록) 무접촉") : bad("⓪ 실 홈", "러너가 실 홈의 자산 자리를 건드렸다");
 } finally {

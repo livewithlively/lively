@@ -39,3 +39,20 @@ test("★ 그 사람이 게스트에서 연결한 MCP 의 로그인은 남긴다
 test("읽을 수 없는 파일은 그대로 두고 못 했다고 말한다 · 모르는 AI 는 받지 않는다", async () => {
   put(claude, "{깨짐"); await assert.rejects(lend("claude", C("T")), /다루지 못했습니다/); assert.equal(fs.readFileSync(claude, "utf8"), "{깨짐"); await assert.rejects(lend("grok", C("T")), /지원하지 않는/);
 });
+
+test("새 격리는 실제로 빌린 코덱스 계정의 목록만 쓰고, 자체 목록이 생기거나 로그인이 바뀌면 쓰지 않는다", async () => {
+  const { guestCodexMenu } = await import("./guest-login.js");
+  const menu = { models: ["new-model"], efforts: { "new-model": ["high"] } };
+  const args = { ai: "codex", file: JSON.stringify(X("one")), menu: { ...menu, models: ["new-model", "$bad"] } };
+  await lendLogin(args, run);
+  assert.deepEqual(guestCodexMenu(null), menu);
+  const { withTenant } = await import("../org/tenant-context.js");
+  assert.equal(withTenant({ id: "other", slug: "other" }, () => guestCodexMenu(null)), null);
+  const local = { models: ["local"], efforts: {} };
+  assert.deepEqual(guestCodexMenu(local), local);
+  await lend("codex", null);
+  assert.equal(guestCodexMenu(null), null);
+  put(codex, { tokens: { refresh_token: "own" } });
+  await lendLogin(args, run);
+  assert.equal(guestCodexMenu(null), null);
+});

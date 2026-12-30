@@ -91,8 +91,35 @@ await t("14 ★ 중앙에서 다시 로그인하자마자 세션을 열면, 새 
   arrive(); await told; await ready; assert.equal(w.of("codex").at(-1), "openai-2");
 });
 await t("15 배선 — 새로 여는 길도, 꺼진 세션을 다시 여는 길도 로그인을 준 다음에 띄운다", async () => {
-  const launch = code("src/terminal/session-launch.ts"), gate = launch.slice(launch.indexOf("export async function requireCreatableNode("), launch.indexOf("export async function prepareRemoteAppSession(")); assert.match(gate, /if \(await ensureGuestAwake\(n\)\) \{ await lendLogins\(n\); return; \}/);
-  const all = code("src/terminal/routes.ts"), restore = all.slice(all.indexOf('"/api/ui/terminal/sessions/:id/restore"')), gone = restore.indexOf('nodeRpc<boolean>(nodeId, "gone", { id })'), lend = restore.indexOf("await lendLogins(home);"), create = restore.indexOf("relayNodeOp<SessionInfo>(nodeId, op,");
+  const launch = code("src/terminal/session-launch.ts"), gate = launch.slice(launch.indexOf("export async function requireCreatableNode("), launch.indexOf("export async function prepareRemoteAppSession(")); assert.match(gate, /if \(await ensureGuestAwake\(n\)\) \{ await lendLogins\(n, harness\); return; \}/);
+  const all = code("src/terminal/routes.ts"), restore = all.slice(all.indexOf('"/api/ui/terminal/sessions/:id/restore"')), gone = restore.indexOf('nodeRpc<boolean>(nodeId, "gone", { id })'), lend = restore.indexOf("await lendLogins(home, input.harness);"), create = restore.indexOf("relayNodeOp<SessionInfo>(nodeId, op,");
   assert.ok(gone > 0 && lend > gone && create > lend, JSON.stringify({ gone, lend, create }));
 });
+
+await t("새 격리에서 코덱스가 처음 연결될 때 중앙 확인 중 갱신된 로그인까지 전달한다", async () => {
+  const w = world();
+  await w.g.beforeSession("n", "kim", async () => {
+    w.files.openai!.v++;
+    return "alive";
+  });
+  assert.equal(w.of("codex").at(-1), "openai-2");
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "dead"), /다시 로그인/);
+  w.own.add("codex");
+  let asked = false;
+  await w.g.beforeSession("n", "kim", async () => { asked = true; return "dead"; });
+  assert.equal(asked, false);
+  w.own.clear();
+  w.boom = true;
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "alive"), /전달/);
+});
+
+await t("확인 중이면 완료까지 기다리고, 끝내 답이 없으면 첫 메시지를 보내지 않는다", async () => {
+  const w = world();
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "checking"), /확인/);
+  await assert.rejects(w.g.beforeSession("n", "kim", async () => "unknown"), /확인/);
+  let turns = 0;
+  await w.g.beforeSession("n", "kim", async () => ++turns === 1 ? "checking" : "alive");
+  assert.equal(turns, 2);
+});
+
 console.log(`\n${n} 통과`);

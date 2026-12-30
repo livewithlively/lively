@@ -1881,21 +1881,21 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 
 /* 완전 삭제 확인창의 범위 선택(#1850 P2) — '무엇을 지울지'를 개수만이 아니라 이름까지 보여준다.
    개수만 보이면 사람은 무엇이 사라지는지 모른 채 체크한다. */
-.sess-purge { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
-.sess-purge-h { display: flex; flex-direction: column; gap: 1px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 2px 0 0; }
-.sess-purge-h .sub { font-size: 12px; font-weight: 500; color: var(--muted); }
-.sess-purge-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; padding: 6px 8px; border-radius: 8px; background: var(--bg-tint-2, #F4F6FA); }
-.sess-purge-row:hover { background: var(--bg-tint, #F6FAFF); }
-.sess-purge-row input { margin-top: 2px; flex: none; }
+.ov-confirm:has(.sess-purge) .ov-confirm-body { min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.ov-box.ov-confirm:has(.sess-purge) { display: flex; flex-direction: column; max-height: 88dvh; }
+.sess-purge { width: 100%; min-width: 0; border-top: 1px solid var(--line); margin-top: 5px; padding-top: 4px; }
+.sess-purge-head { display: flex; align-items: center; justify-content: space-between; padding-top: 6px; font-size: 13px; }
+.sess-purge-head .btn-text { min-height: 32px; padding-inline: 0; }
+.sess-purge-head .btn-text:disabled { color: var(--muted); opacity: .65; cursor: default; text-decoration: none; }
+.sess-purge-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; padding: 11px 0; font-size: 13px; line-height: 20px; }
+.sess-purge-row + .sess-purge-row { border-top: 1px solid var(--line); }
+.sess-purge-row:last-child { padding-bottom: 5px; }
+.sess-purge-row:hover .n { color: var(--blue); }
+.sess-purge-row input { flex: none; margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--blue); }
 .sess-purge-row .b { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sess-purge-row .n { font-size: 13px; font-weight: 600; }
-.sess-purge-row .h { font-size: 12px; color: var(--blue); }
-.sess-purge-row .l { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 남는 것(규칙 B — 그 뒤에 남이 손댄 것)·'결과물은 남기기' 한 줄 — 체크행과 같은 결이되 고를 수 없음이 보이게 배경 없이. */
-.sess-purge-keep { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 4px 8px; font-size: 12.5px; }
-.sess-purge-keep .n { color: var(--ink); }
-.sess-purge-keep .w { font-size: 12px; color: var(--muted); }
-.sess-purge-only { align-self: flex-start; font-size: 12px; color: var(--ink-note); padding: 2px 8px; }
+.sess-purge-row .n { font-weight: 600; }
+.sess-purge-row .h, .sess-purge-row .l { font-size: 12px; color: var(--muted); }
+.sess-purge-row .l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 휴지통 여러 개 선택 — 행 앞 체크박스 + 고른 것이 있을 때만 뜨는 동작 줄 */
 .v2-bin-row .sel { margin: 0 2px 0 0; flex: none; }
 .v2-bin-selbar { display: flex; align-items: center; gap: 10px; padding: 6px 8px 8px; margin: 0 0 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
@@ -2357,6 +2357,30 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-seg-b:disabled { opacity: .5; cursor: default; }
 .v2-seg-b:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
 .v2-def-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-row); }
+.v2-session-assets { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-row); }
+.v2-session-assets > summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.v2-session-assets > summary span { float: right; font-size: 13px; font-weight: 400; color: var(--ink-sub); }
+.v2-session-assets .v2-def-hint:empty { display: none; }
+.v2-session-asset-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.v2-session-asset-mode, .v2-session-asset-item { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 32px; }
+.v2-session-asset-mode { justify-content: space-between; margin-top: 10px; }
+.v2-session-asset-mode .v2-def-sel { width: 8.5em; max-width: 62%; margin: 0; }
+.v2-session-asset-item span { min-width: 0; overflow-wrap: anywhere; }
+.v2-session-asset-item small { display: block; color: var(--ink-sub); }
+.v2-session-tool-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.v2-session-tool-line:empty, .v2-session-asset-list:empty { display: none; }
+.v2-session-tool-line input { flex: 1; min-width: 0; margin: 0; }
+.v2-session-tool-line button { flex-shrink: 0; }
+/* 도구 선택을 펼치면 긴 결과 목록만 내리고 닫기와 저장은 유지한다. */
+@media (min-width: 641px) {
+  .ov-box.v2-def-box:has(.v2-session-assets[open]) { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+  .v2-def-box:has(.v2-session-assets[open]) > :is(.ov-head, .v2-def-acts) { flex: none; }
+  .v2-def-body:has(.v2-session-assets[open]) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+}
+.v2-launch-gear.has-assets { color: var(--mint-deep); }
+@media (pointer: coarse) {
+  .v2-session-asset-item { min-height: 44px; }
+}
 @media (max-width: 640px) {
   .v2-dest-grid { grid-template-columns: 1fr; margin-top: 18px; }
   .v2-launch-gear { width: 38px; height: 38px; }

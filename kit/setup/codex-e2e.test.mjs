@@ -142,7 +142,7 @@ function setup() {
   mkdirSync(join(BUNDLE, "cli"), { recursive: true });
   for (const h of HOOK_SCRIPTS) cpSync(join(KIT, "hooks", h), join(BUNDLE, ".claude", "hooks", h));
   for (const f of SETUP_FILES) cpSync(join(KIT, "setup", f), join(BUNDLE, "setup", f));
-  for (const f of ["lively.mjs", "lively-mcp-gateway.mjs"]) cpSync(join(KIT, "cli", f), join(BUNDLE, "cli", f));   // 심+프록시 = stdio 경로(lively·lively-local 등재 조건)
+  for (const f of ["lively.mjs", "lively-mcp-gateway.mjs", "session-mcp.mjs"]) cpSync(join(KIT, "cli", f), join(BUNDLE, "cli", f));   // 심+프록시 = stdio 경로(lively·lively-local 등재 조건)
   writeFileSync(join(BUNDLE, ".lively-org-name"), "테스트조직\n");
   writeFileSync(join(BUNDLE, ".lively", "auto-approve.json"), JSON.stringify({ allow: ["mcp__lively__whoami"] }));
   writeFileSync(join(BUNDLE, ".lively", "mcp-servers.json"), JSON.stringify({ servers: [] }));

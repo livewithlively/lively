@@ -1,6 +1,7 @@
 // org_connector — 커넥터 설정/토큰 레지스트리(프로젝트 #541) + #586 자동 싱크 잡(org_cron) 등록/해제.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
 import { itemsPool } from "../../db/client.js";
+import { requireConnectionOwner } from "../../auth/member-operation.js";
 import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js";
 import { encryptSecret, secretsEnabled } from "../credentials/secret-box.js";
 import { audit } from "./audit.js";
@@ -64,11 +65,12 @@ export interface ConnectorUpsertInput {
   note?: string | null;
 }
 
-export async function upsertConnector(input: ConnectorUpsertInput, actor?: string, source?: string): Promise<ConnectorView> {
+export async function upsertConnector(input: ConnectorUpsertInput, actor?: string, source?: string, member?: string): Promise<ConnectorView> {
   const spec = CONNECTOR_SPECS[input.system];
   if (!spec) throw new Error(`알 수 없는 커넥터: ${input.system}`);
   const cur = await itemsPool.query(`SELECT enabled, config, secrets, note FROM org_connector WHERE system=$1`, [input.system]);
   const before = cur.rows[0] as { enabled: boolean; config: Record<string, unknown>; secrets: Record<string, unknown>; note: string | null } | undefined;
+  if (member !== undefined) requireConnectionOwner(member, input, before?.config);
 
   const config: Record<string, unknown> = { ...(before?.config ?? {}) };
   const secrets: Record<string, unknown> = { ...(before?.secrets ?? {}) };

@@ -113,8 +113,8 @@ try {
   await registry.get("org_distill_duty_category_upsert").handler({ key: "swp-lane", label: "swp lane", enabled: true }, adminUser, wctx);
   const mgrId = Number((await q(`INSERT INTO org_manager(key,label,kind,enabled) VALUES('swp-mgr','swp','contradiction',true) RETURNING id`))[0].id);
   const fId = Number((await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence) VALUES
-    ($1,'contradiction','knowledge','swpx-hid','f1','warn','SWPX-FINDING-SUMMARY','SWPX-FINDING-EVIDENCE'),
-    ($1,'contradiction','knowledge','swpx-del','f2','warn','SWPX-DELFINDING-SUMMARY','SWPX-DELFINDING-EVIDENCE') RETURNING id`, [mgrId]))[0].id);
+    ($1,'contradiction','knowledge','swpx-hid','swpx-uncat','warn','SWPX-FINDING-SUMMARY','SWPX-FINDING-EVIDENCE'),
+    ($1,'contradiction','knowledge','swpx-del','swpx-uncat','warn','SWPX-DELFINDING-SUMMARY','SWPX-DELFINDING-EVIDENCE') RETURNING id`, [mgrId]))[0].id);
   await new Promise((r) => setTimeout(r, 400));   // 사용 기록(fire-and-forget)이 들어가게
   const audit = Number((await q(`SELECT id FROM org_content_audit WHERE entity='knowledge' AND entity_key='swpx-hid' ORDER BY id DESC LIMIT 1`))[0]?.id ?? 1);
   const delAudit = Number((await q(`SELECT id FROM org_content_audit WHERE entity='knowledge' AND entity_key='swpx-del' AND op='delete' ORDER BY id DESC LIMIT 1`))[0]?.id ?? 1);

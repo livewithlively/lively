@@ -30,6 +30,8 @@
 //
 //  ⚠ 청/녹 두 슬롯이 같은 작업을 볼 수 있다 — 상태 전이는 전부 store 의 «지금 상태가 이것일 때만» 쓰기로 한 번만 넘어간다.
 import { HttpError } from "../http-error.js";
+import { kitCounts, type PreparedSettings } from "./prepared.js";
+import { isCodexModelId } from "./model-validation.js";
 import { ceilingWithout } from "../v6/record/denied-tools.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
@@ -75,7 +77,7 @@ export interface AgentJobDeps {
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
    *  toolCeiling 은 그 작업의 도구 상한(작업 행 tool_allowlist — 앱의 ai.tools) · null 이면 상한 없음.
    *  필수 인자다 — 빠뜨리면 그 작업이 앱 동의 전체로 돈다(컴파일이 잡게). */
-  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string } | null>;
+  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string; toolCount?: number } | null>;
   /** #5806 작업의 권한 상한(작업 행 scope_ceiling — 좁힌 주체가 보낸 작업만 적힌다). null = 상한 없음(구성원을 따른다).
    *  판이 뜰 때 작업 토큰을 이 범위로 굽는다. 던지면 그 작업은 돌지 않는다(상한을 모른 채 구성원 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
   jobScopeCeiling(job: AgentJobRow): Promise<string[] | null>;
@@ -125,8 +127,10 @@ export interface AgentJobDeps {
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
   conversation?: {
     is(jobId: number): Promise<boolean>;
+    prepared?(jobId: number, report: PreparedSettings): Promise<void>;
+    received?(jobId: number): Promise<void>;
     /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). left = 이 AI 도구가 부르지 못해 뺀 훅. */
-    kit(jobId: number, can?: { hooks: boolean }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
+    kit(jobId: number, can?: { hooks: boolean; harness?: "claude" | "codex" }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
     /**
      * #6704 다른 컴퓨터에서 이을 수 있는 실행의 저장 지점(agent-runtime/run-saves) — 없으면 옮기지 않는다.
      *  boot = 판의 첫 말에 실어 줄 것(옮길 일이 없으면 null) · call = 판이 지점을 두거나 바깥 동작을 묻는 말 · point = 대화 묶음과 함께 온 지점 · leave = 지금 떠나야 하나 ·
@@ -442,7 +446,7 @@ export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
  * 판의 콜백 인증 — 대조에 필요한 칸만 읽는다(비밀을 모르는 요청에 프롬프트·결과를 읽지 않는다).
  *  비밀이 맞지 않으면(없는 작업 포함) 상태와 무관하게 401 — 순차 id 로 «있나 · 끝났나» 를 엿볼 수 없게. 맞는데 끝난 작업이면 410.
  */
-async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store">): Promise<AgentJobAuthRow> {
+async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store" | "conversation">, finalReport = false): Promise<AgentJobAuthRow> {
   const row = await d.store.getAgentJobAuth(id);
   const hash = row ? (which === "boot" ? row.boot_hash : which === "fail" ? row.fail_hash : row.secret_hash) : null;
   if (!row || !d.store.secretMatches(hash, presented)) {
@@ -451,6 +455,14 @@ async function authed(id: number, presented: string, which: "boot" | "fail" | "s
     throw new HttpError(401, "작업 비밀이 맞지 않습니다");
   }
   if (isEnded(row.status)) throw new HttpError(410, "끝난 작업입니다");
+  // 부트 응답에만 실은 새 인증값으로 판이 직접 응답해야 수신을 확정한다.
+  // fail_hash는 첫 박동 뒤 사라진다. 박동 전에 결과부터 오는 짧은 일도 포함한다.
+  // 첫 기록이 실패했을 때를 위해 종료 보고에서 한 번 더 확인한다. 이미 확정한 구간은 바꾸지 않는다.
+  if (which === "secret" && row.status === "running" && (row.fail_hash || finalReport) &&
+    !isWorkSession(row.session_id) && d.conversation?.received) {
+    try { await d.conversation.received(id); }
+    catch { logger.warn({ job: id }, "[agent-job] 실행기의 설정 수신을 기록하지 못했습니다"); }
+  }
   return row;
 }
 
@@ -470,7 +482,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   const callback = d.store.newJobSecret();
   const booted = await d.store.bootAgentJob(auth.id, auth.boot_hash!, callback.hash);
   if (!booted) throw new HttpError(409, "이미 시작한 작업입니다");   // 두 판이 겹쳐 물었다 — 먼저 온 쪽만
-  let t: { token: string; tokenHash: string } | null = null;
+  let t: Awaited<ReturnType<AgentJobDeps["mintMcpToken"]>> = null;
   let why = "실행 계정이 활성 구성원이 아닙니다";
   let toolCeiling: string[] | null = null;
   //  도구 상한(작업별 허용 목록)을 먼저 읽는다 — 못 읽으면 토큰을 굽지 않는다(앱 동의 전체로 띄우지 않는다 · 아래 «신원을 못 만들었다» 와 같은 길).
@@ -507,9 +519,15 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   let effort: Effort | null = null;
   let save: RunnerJob["save"] | null = null;
   let live = false, kit: Awaited<ReturnType<NonNullable<AgentJobDeps["conversation"]>["kit"]>> = { files: [], hooks: null, browser: null };
+  let counts: PreparedSettings["applied"] | undefined;
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
-    if (live) kit = await d.conversation!.kit(booted.id, { hooks: booted.harness !== "codex" });
+    if (live) {
+      // 모델을 지정하지 않은 업무도 실제 선택된 계정에 맞는 파일만 받는다.
+      if (booted.harness !== "codex" && booted.harness !== "claude") throw new Error("업무를 실행할 AI 도구를 확인할 수 없습니다.");
+      kit = await d.conversation!.kit(booted.id, { harness: booted.harness, hooks: booted.harness !== "codex" });
+      counts = kitCounts(kit);
+    }
     if (d.paneView) view = await d.paneView(booted);
     if (live && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
     if (save?.gate) kit = { ...kit, ...(await withEffectGate(kit)) };
@@ -528,7 +546,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
       if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
       //  모두의 기본값으로 온 훅은 kit 이 이미 뺐다(left). 남아 있으면 이 에이전트에게 정해 주었거나 필수로 정한 것이다 — 그것 없이 돌리지 않는다.
       if (kit.hooks && Object.keys(kit.hooks).length) throw new Error("이 에이전트에 지정된 훅을 코덱스에서 적용할 수 없어 실행을 멈췄습니다");
-      if (booted.model && !/^gpt-[a-z0-9.-]{1,59}$/.test(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
+      if (booted.model && !isCodexModelId(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
     }
     //  깊이를 정한 작업은 물려받은 CLAUDE_CODE_EFFORT_LEVEL 을 지운다 — 하네스는 그 변수를 `--effort` 보다 앞세운다(실측 claude 2.1.316: 변수 low + 인자 max →
     //   요청 low). 박스 · tmux · 컨테이너 환경에 그 변수가 있으면 요청한 깊이가 말없이 바뀐다. 빈 값은 판이 «그 변수를 지워라»로 읽는다(runner).
@@ -550,7 +568,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}), ...(live || mcpOnly ? {} : { [JOB_SHELL_HEADER]: "1" }) } } } };
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, ...(kit.left?.length ? { hooksLeft: kit.left } : {}), computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
-  return {
+  const payload: RunnerJob = {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
     argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
     prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
@@ -563,6 +581,19 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
     ...(transcript ? { transcript } : {}),
     ...(save ? { save } : {}),
   };
+  if (counts && d.conversation?.prepared) {
+    // 계정 권한은 대기 중에도 바뀐다. 실제 발급한 상한을 쓴다.
+    const tools = booted.bare ? 0 : t.toolCount;
+    try {
+      await d.conversation.prepared(booted.id, {
+        harness: payload.codex ? "codex" : "claude", timeoutSec: payload.timeoutMs / 1000,
+        applied: { ...counts, ...(tools !== undefined ? { tools } : {}) },
+      });
+    } catch {
+      logger.warn({ job: booted.id }, "[agent-job] 실행기에 전달한 설정을 기록하지 못했습니다");
+    }
+  }
+  return payload;
 }
 
 /** 판이 저장 지점을 두거나(#6704) 바깥에 쓰는 동작의 앞뒤를 묻는다. 끝난 작업이면 410 이다. */
@@ -708,7 +739,7 @@ async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d
 
 /** 판의 마지막 보고 — 상태·답을 적고, 조금 뒤 걷고, 다음 대기 작업을 띄운다. */
 export async function onResult(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
-  const auth = await authed(id, presented, "secret", d);
+  const auth = await authed(id, presented, "secret", d, true);
   if (isWorkSession(auth.session_id)) return onWorkResult(auth, body, d);
   const rep = parseRunnerReport(body);
   let out = finalOutcome(rep, auth.account_kind);

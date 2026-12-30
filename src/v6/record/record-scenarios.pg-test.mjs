@@ -92,8 +92,59 @@ const h = {
   },
 };
 
+// toolSource는 등록한 함수까지만 돌려준다. 입력을 다른 함수에 넘기는 도구는 실제로
+// 등록한 함수에서 출발해 같은 입력 객체를 받는 인자만 따라간다. 모듈의 다른 도구나
+// 중첩된 patch에 같은 이름이 있어도 이 도구가 읽은 입력으로 세지 않는다.
+async function delegatedInputs() {
+  const { readFile } = await import("node:fs/promises");
+  const { default: ts } = await import("typescript");
+  const uses = new Map();
+  for (const file of ["self-duty", "self-trigger", "app-recommendation"]) {
+    const code = await readFile(new URL(`${D}/v6/record/${file}.js`), "utf8");
+    const tree = ts.createSourceFile(file + ".js", code, ts.ScriptTarget.ES2022, true);
+    const functions = new Map(tree.statements.filter(ts.isFunctionDeclaration).map(fn => [fn.name.text, fn]));
+    function handlerInputs(handler) {
+      const fields = new Set(), seen = new Set();
+      function inspect(fn, index) {
+        const id = fn.pos + ":" + index;
+        if (seen.has(id)) return;
+        seen.add(id);
+        const aliases = new Set([fn.parameters[index].name.text]);
+        const fromInput = n => ts.isIdentifier(n) ? aliases.has(n.text)
+          : ts.isConditionalExpression(n) && (fromInput(n.whenTrue) || fromInput(n.whenFalse));
+        function visit(n) {
+          if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && fromInput(n.initializer)) aliases.add(n.name.text);
+          if (ts.isPropertyAccessExpression(n) && fromInput(n.expression)) fields.add(n.name.text);
+          if (ts.isElementAccessExpression(n) && fromInput(n.expression) && ts.isStringLiteral(n.argumentExpression)) fields.add(n.argumentExpression.text);
+          if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+            const next = functions.get(n.expression.text);
+            if (next) n.arguments.forEach((arg, i) => { if (fromInput(arg)) inspect(next, i); });
+          }
+          ts.forEachChild(n, visit);
+        }
+        visit(fn.body);
+      }
+      inspect(handler, 2); // def 이름과 메타 정보 뒤에 등록된 (q, c, i) 함수의 세 번째 인자
+      return fields;
+    }
+    function registration(n) {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "def") {
+        const [name, , handler] = n.arguments;
+        uses.set(name.text, handlerInputs(handler));
+      }
+      ts.forEachChild(n, registration);
+    }
+    registration(tree);
+  }
+  return uses;
+}
+
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 51 && RECORD_TOOL_SPECS.every((s) => [...recordCapabilities, ...appTools].filter((c) => c.name === s.name).length === 1), [recordCapabilities.length, RECORD_TOOL_SPECS.length]);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import) · #6081 슬랙 맞추기(scrum_slack_sync)
+  const wired = [...recordCapabilities, ...appTools];
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 59 &&
+    new Set(RECORD_TOOL_SPECS.map(s => s.name)).size === RECORD_TOOL_SPECS.length &&
+    RECORD_TOOL_SPECS.every(s => wired.filter(c => c.name === s.name).length === 1),
+    [recordCapabilities.length, appTools.length, RECORD_TOOL_SPECS.length]);
 
   // ── S1 · S2 ──
   const ids = await main(h);
@@ -173,13 +224,14 @@ try {
     chk("P1 주기를 열면 진행 중 — 연 사람과 때가 남는다", c1a.status === "active" && c1a.title === "5월 1주" && cyRow.planned_by === "m-ceo" && cyRow.planned_at != null, { c1a, cyRow });
     const CY = c1.cycle_id;
 
-    // P2 계획 항목 — 사람이 적으면 계획 · 에이전트가 적으면 제안(사람이 받는다) · 에이전트는 자기 것만 고친다
+    // P2 계획 항목 — 편집 권한을 확인하지 않은 에이전트 호출은 제안과 자기 항목 관리만 허용한다.
     const goal = await h.call(g, "goal_get", { id: ids.goal });
     const i1 = await h.call(g, "plan_item_set", { cycle_id: CY, statement: "카드 등록 시점 실험 결과를 정리한다", detail_md: "표와 결론 한 쪽", goal_id: ids.goal, priority: "high", due_on: "2027-05-07", sort: 1 });
     const i2 = await h.call(ceo, "plan_item_set", { cycle_id: CY, statement: "세금계산서를 발급한다", track: "fundamental", owner: { member: "m-sales" }, sort: 2 });
     const i3 = await h.call(job, "plan_item_set", { cycle_id: CY, statement: "가격 실험 초안을 쓴다", sort: 3 });
-    chk("P2 사람이 적은 항목은 계획 · 맡은 쪽은 적은 사람(다르게 주면 그 사람) · 에이전트가 적은 항목은 제안",
-      i1.status === "planned" && i1.owner === "m-growth" && i2.owner === "m-sales" && i3.status === "proposed" && i3.owner === "agent:dyn-cfg" && /사람이 계획으로 받/.test(i3.note ?? ""), { i1, i2, i3 });
+    chk("P2 기본 담당은 작성자이고 따로 지정할 수 있다. 계획 편집 권한이 확인되지 않은 에이전트는 제안만 한다",
+      i1.status === "planned" && i1.owner === "m-growth" && i2.status === "planned" && i2.owner === "m-sales" &&
+      i3.status === "proposed" && i3.owner === "agent:dyn-cfg" && /계획 편집 권한이 있는 구성원이 확정/.test(i3.note ?? ""), { i1, i2, i3 });
     await h.blocked(g, "plan_item_set", { cycle_id: CY, track: "없는구분" }, "incomplete", "P2 결과 한 줄 없이 · 모르는 구분");
     await h.blocked(job, "plan_item_set", { cycle_id: CY, statement: "바로 계획으로", status: "planned" }, "forbidden", "P2 에이전트가 계획으로 바로 적는다");
     await h.blocked(job, "plan_item_set", { id: i3.item_id, status: "planned" }, "forbidden", "P2 에이전트가 자기 제안을 계획으로 받는다");
@@ -687,6 +739,72 @@ try {
     await h.blocked(adminSess, "agent_define", def("sa-off2"), "human_only", "A6 다시 끄면 관리자 세션의 바로 확정도 다시 막힌다");
   }
 
+  // 한 앱의 추천을 승인한 담당이 자기 업무와 호출 규칙을 직접 관리한다.
+  {
+    const { parseAppManifest } = await import(`${D}/apps/manifest.js`);
+    const now = T("2027-10-14"), sponsor = who.growth(now);
+    const app = "scenario-news", agent = "news-review", template = "editor";
+    const manifest = parseAppManifest({ id: app, title: "소식", version: "1.0.0", permissions: { tools: ["app_signal"] },
+      provides: { agents: [{ key: template, title: "소식 검토", role: "새 글을 검토합니다." }],
+        events: [{ key: "post", title: "새 글" }], requests: [{ key: "summary", title: "요약" }] } });
+    await itemsPool.query(`INSERT INTO org_app (id,version,manifest,status,title,content_hash)
+      VALUES ($1,'1.0.0',$2,'active','소식','scenario')`, [app, JSON.stringify(manifest)]);
+    const readAgent = async () => (await itemsPool.query("SELECT stage, requesters, routines FROM agent WHERE key=$1", [agent])).rows[0];
+    await h.blocked(sponsor, "agent_recommendations", {}, "incomplete", "추천을 받을 앱을 비웠다");
+    const offer = (await h.call(sponsor, "agent_recommendations", { app })).recommendations[0];
+    chk("앱이 추천해도 담당을 자동으로 만들지 않는다", offer?.key === template && !!offer.revision && !await readAgent(), offer);
+    const choice = { app, template, agent, revision: offer.revision, create: true, sponsor_member: sponsor.member, reason: "소식 검토를 맡긴다" };
+    await h.blocked(sponsor, "agent_from_app", { ...choice, revision: "old" }, "stale", "낡은 추천으로 담당을 만든다");
+    const proposed = await h.call(sponsor, "agent_from_app", choice);
+    chk("담당 신원 생성은 승인 전까지 보류한다", proposed.status === "proposed" && !await readAgent(), proposed);
+    await h.call(who.ceo(now), "change_review", { id: proposed.change_request_id, action: "approve", note: "소식 검토에 동의합니다." });
+    const created = await readAgent();
+    chk("승인한 앱의 요청만 받는 담당이 업무 없이 생긴다", created?.stage === "learning" && !created.routines?.length &&
+      created.requesters.length === 1 && created.requesters[0].kind === "app" && created.requesters[0].id === app, created);
+
+    const self = { surface: "mcp", member: sponsor.member, agent, agent_job_id: 9023, self_run: true, now };
+    const duties = () => h.call(self, "agent_duties", { agent });
+    const triggers = () => h.call(self, "agent_triggers", { agent });
+    await h.blocked(self, "agent_duties", { agent: "dyn-cfg" }, "forbidden", "다른 담당의 업무를 조회한다");
+    await h.blocked({ ...self, self_run: false }, "agent_triggers", { agent }, "forbidden", "외부 호출로 자기 설정을 조회한다");
+    const start = await duties(), duty = "digest";
+    const task = { agent, duty, revision: start.revision, reason: "새 소식 검토를 매일 맡는다",
+      patch: { title: "새 글 확인", task_md: "검토한 글을 요약한다", cron: "0 9 * * *", enabled: true } };
+    const preview = await h.call(self, "agent_duty_preview", task);
+    chk("업무를 미리 봐도 업무와 예약이 생기지 않는다", preview.decision === "apply" && preview.after?.key === duty &&
+      (await duties()).revision === start.revision && !(await triggers()).schedules.length, preview);
+    await h.blocked(self, "agent_duty_preview", { ...task, remove: true }, "invalid", "업무 변경과 보관을 함께 요청한다");
+    const added = await h.call(self, "agent_duty_set", task);
+    const updated = await duties(), rules = await triggers();
+    chk("자기 업무는 승인 없이 적용하고 예약과 앱의 호출 후보를 함께 조회한다", added.status === "applied" &&
+      updated.revision !== start.revision && updated.duties[0]?.key === duty &&
+      rules.schedules[0]?.duty === duty && rules.schedules[0].enabled && rules.schedules[0].cron === task.patch.cron &&
+      rules.sources[0]?.app === app && rules.sources[0].events[0]?.key === "post" && rules.sources[0].requests[0]?.key === "summary",
+      { added, updated, rules });
+    await h.blocked(self, "agent_duty_set", task, "stale", "옛 판으로 업무를 다시 저장한다");
+
+    const trigger = { agent, trigger: "new-post", revision: 0, reason: "새 글이 올라오면 검토한다",
+      patch: { kind: "event", app, name: "post", duty, delay_seconds: 90 } };
+    await h.blocked(self, "agent_trigger_preview", { ...trigger, patch: { ...trigger.patch, name: "absent" } },
+      "invalid", "앱이 제공하지 않는 사건을 구독한다");
+    const check = await h.call(self, "agent_trigger_preview", trigger);
+    chk("호출 규칙을 미리 봐도 적용되지 않는다", check.decision === "apply" && check.after?.duty === duty &&
+      !(await triggers()).triggers.length, check);
+    const saved = await h.call(self, "agent_trigger_set", trigger);
+    const after = (await triggers()).triggers[0];
+    chk("자기 호출은 승인 없이 적용하고 대상 업무와 지연을 보존한다", saved.status === "applied" && after?.revision === 1 &&
+      after.key === trigger.trigger && after.spec.duty === duty && after.spec.delay_seconds === 90 && !after.archived, { saved, after });
+    await h.blocked(self, "agent_trigger_set", trigger, "stale", "옛 판으로 호출을 다시 저장한다");
+
+    // record.ts는 구성원의 내용 편집 권한을 검사한 뒤에만 호출 맥락에 can_manage_plan을 넣는다.
+    const item = { statement: "다음 주 소식의 범위를 정한다", status: "planned" };
+    await h.blocked(self, "plan_item_set", { ...item, can_manage_plan: true }, "unknown_input", "입력으로 계획 편집 권한을 부여한다");
+    await h.blocked(self, "plan_item_set", item, "forbidden", "계획 편집 권한을 확인하지 않은 호출이 확정한다");
+    const planned = await h.call({ ...self, can_manage_plan: true }, "plan_item_set", item);
+    chk("P2 계획 편집 권한이 확인된 에이전트도 자기 이름으로 계획을 확정한다",
+      planned.status === "planned" && planned.owner === "agent:" + agent && !planned.note, planned);
+  }
+
   // ── T1 번호와 날짜 ──
   {
     const g = await call("goal_get", who.growth(T("2027-04-06")), { id: ids.goal });
@@ -721,13 +839,16 @@ try {
   chk("C1 행이 없는 표가 없다", empty.length === 0, empty);
 
   // ── C2 정의와 구현 ──
-  const drift = [];
+  const drift = [], delegated = await delegatedInputs();
   for (const spec of RECORD_TOOL_SPECS) {
     const src0 = toolSource(spec.tool);
     if (!src0) { drift.push(`정의에만 있는 도구: ${spec.name}`); continue; }
-    const src = src0 + (READS_BY_LIST[spec.tool] ?? []).map((k) => ` '${k}' i.${k}`).join("");
-    for (const k of Object.keys(spec.input)) if (k !== "op_key" && !new RegExp(`\\bi\\.${k}\\b|['"\`]${k}['"\`]`).test(src)) drift.push(`${spec.name}: 정의의 입력 ${k} 를 구현이 읽지 않는다`);
-    if (spec.tool === spec.name) for (const m of src.matchAll(/\bi\.([a-z_]+)\b/g)) if (!(m[1] in spec.input)) drift.push(`${spec.name}: 구현이 읽는 입력 ${m[1]} 가 정의에 없다`);
+    const read = new Set([...(READS_BY_LIST[spec.tool] ?? []), ...(delegated.get(spec.tool) ?? [])]);
+    for (const k of Object.keys(spec.input)) if (k !== "op_key" && !read.has(k) && !new RegExp(`\\bi\\.${k}\\b|['"\`]${k}['"\`]`).test(src0)) drift.push(`${spec.name}: 정의의 입력 ${k} 를 구현이 읽지 않는다`);
+    if (spec.tool === spec.name) {
+      for (const m of src0.matchAll(/\bi\.([a-z_]+)\b/g)) read.add(m[1]);
+      for (const key of read) if (!(key in spec.input)) drift.push(`${spec.name}: 구현이 읽는 입력 ${key} 가 정의에 없다`);
+    }
     const meta = toolMeta(spec.tool);
     if (meta.kind !== spec.kind) drift.push(`${spec.name}: 정의는 ${spec.kind} 인데 구현은 ${meta.kind}`);
   }

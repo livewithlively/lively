@@ -284,7 +284,7 @@ const sourceArtifact: Capability = {
     "바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 커넥터에서 on-demand 로 내려받아 짧은 TTL 임시경로에 저장하고 그 경로를 돌려준다({path,mime,bytes,expires_at}). distill 세션이 이 경로를 Read(Claude 가 PDF·이미지를 네이티브 파싱, 한글까지)해 실제 내용을 확보한다. 원본이 삭제/이동/권한상실이면 unavailable 에러(→ 그 자료 skip). 연결이 끊겼거나 내려받다 실패하면 그 까닭을 담은 에러다(다시 부르지 말고 그 자료 skip). HEIC 는 JPEG 로 바꿔 준다. 저장은 transient(수 시간 GC) — 커넥터 무관 공용(slack/gdrive/…).",
   scope: "memory",
   input: sourceArtifactInput,
-  expose: { mcp: true, rest: false }, // MCP 전용 — 서버-로컬 경로 반환(같은 호스트의 distill 세션이 Read).
+  expose: { mcp: true, rest: false }, // 같은 입력의 API는 등록할 때 생긴다. 서버 내 경로만 반환(같은 호스트의 distill 세션이 Read).
   handler: async (input: SourceArtifactInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     // 공개범위(#1291) — 여기가 **원본 바이트가 디스크로 나가는** 자리다(세션이 그 경로를 Read 한다).
     //  목록·상세를 막아도 이 경로가 열려 있으면 id 만 알면 원본을 통째로 빼낼 수 있다.

@@ -134,4 +134,11 @@ withEnv("1000", () => {
   assert.equal(partial.auth_fail_stop_cron, true, "stall 만 저장했는데 자동 정지가 꺼졌다");
 }
 
+// ── #6830 새 길 — 저장한 적 없는 곳은 켜져 있고, 끈 곳은 꺼진 채로 있다 ──
+{
+  assert.equal(normalizeDelegatePolicy(null).agent_runs, true, "저장한 적 없는 곳의 위탁이 옛 길로 간다");
+  assert.equal(normalizeDelegatePolicy({ stall_ms: 600_000 }).agent_runs, true, "다른 값만 저장한 곳의 위탁이 옛 길로 간다");
+  assert.equal(normalizeDelegatePolicy({ agent_runs: false }).agent_runs, false, "새 길을 끌 수 없다");
+}
+
 console.log("delegate-policy.test: ok (해석·우선순위·캐시 엣지 + #1675 실패 뒤처리)");

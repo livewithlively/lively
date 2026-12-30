@@ -103,7 +103,12 @@ async function sessionViewOf(sessionId: string, user: LivelyUser): Promise<Sessi
   const { sessionExecConfigured } = await import("../terminal/session-exec.js");
   const node = String(st.node_id ?? "").trim();
   const place: SessionView["place"] = node && !isSelfNode(node) && !isSessionHostNode(node) ? "node" : sessionExecConfigured() ? "container" : "host";
-  const attachedApps = (await listAttachedApps(sessionId).catch(() => [])).map((r) => r.app_id);
+  // 명시한 앱이 있는 대화는 같은 컨테이너에 실제 전달할 수 있는 폴더만 세션 경로로 바꾼다.
+  const { sessionFolderAppIds } = await import("../agent-runtime/session-assets.js");
+  const selected = await sessionFolderAppIds(sessionId, owner0);
+  const attachedApps = selected === undefined
+    ? (await listAttachedApps(sessionId).catch(() => [])).map((r) => r.app_id)
+    : await (await import("../apps/session-app-folders.js")).folderAppsFor(sessionId);
   const dir = String(st.dir ?? "");
   if (place === "node") {
     const { latestProjectForSession } = await import("../v6/project-session-store.js");

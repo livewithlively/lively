@@ -10,7 +10,7 @@
 //   B1~B5  Enter 로 열릴 칸: 가장 잘 맞은 칸 · 동점은 앞 칸 · 아래 묶음의 이름 일치가 위 묶음의 설명 일치를 이긴다 · 빈 목록 -1
 //   D1~D5  대시보드 줄: 이름 · 묶음 · 옛 이름 검색 · 표의 맨 끝 · 키와 주소는 그대로
 //   W1~W5  배선: 묶음 제목 둘 · 화면이 같은 잣대를 쓴다 · 표시와 Enter 가 같은 칸 · 가이드 문서
-//   K1~K3  배지는 「세션 앱」에만 · 가이드에서 「안녕 앱」과 「앱」 표시를 뺐다
+//   K1~K3  실행 목록에는 「세션 앱」만, 별도 속성 목록에는 사용 불가 상태 · 가이드에서 「안녕 앱」과 「앱」 표시를 뺐다
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -100,9 +100,15 @@ check(/padGroupOfInstalled\(a\.source\.kind, !!a\.system\)/.test(body) && /padBe
 
 // ───────────────────────── K. 배지 · 은퇴한 예시 앱 (원준 2026-10-04 "앱 이라고 뱃지 달려있는데 그거 없애줘. 안녕앱은 그냥 지워버려줘")
 {
-  const badges = [...body.matchAll(/class: 'v2-pad-badge', text: ([^}]*)\}/g)].map((m) => m[1].trim());
-  check(badges.length === 1 && badges[0] === "'세션 앱'", "K1 앱 찾기의 배지 글은 「세션 앱」 하나뿐이다(「앱」 배지 없음)", JSON.stringify(badges));
-  check(/isScreen \? null : el\('span', \{ class: 'v2-pad-badge'/.test(body), "K2 화면이 뜨는 앱에는 배지를 달지 않는다");
+  const badges = section => [...section.matchAll(/class: 'v2-pad-badge', text: ([^}]*)\}/g)].map((m) => m[1].trim());
+  const inactive = body.match(/const drawUnavailable = \(\): void => \{[\s\S]*?\n  \};/)?.[0] ?? "";
+  const launchable = body.replace(inactive, "");
+  const labels = badges(launchable);
+  check(labels.length === 1 && labels[0] === "'세션 앱'", "K1 실행할 수 있는 앱의 배지는 「세션 앱」 하나뿐이다(「앱」 배지 없음)", JSON.stringify(labels));
+  check(inactive.includes("'data-group': 'inactive'") && inactive.includes("onclick: () => openAppProperties(a, undefined, closeLaunchpad)") &&
+    badges(inactive).length === 1 && badges(inactive)[0] === "appState(a)",
+    "K1a 실행할 수 없는 앱은 별도 목록에 상태를 표시하고 속성을 연다", JSON.stringify(badges(inactive)));
+  check(/isScreen \? null : el\('span', \{ class: 'v2-pad-badge', text: '세션 앱'/.test(launchable), "K2 화면이 뜨는 앱에는 배지를 달지 않는다");
   const docs = read("apps/builtin/learn/ui/docs-content.ts");
   check(!docs.includes("안녕 앱") && /\|\s*표시 없음\s*\|/.test(docs) && !/\n\| 앱 \| 그 앱의 화면이 열립니다/.test(docs),
     "K3 가이드: 「안녕 앱」 언급이 없고, 표시 표가 「표시 없음 · 세션 앱」 이다");

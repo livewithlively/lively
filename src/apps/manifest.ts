@@ -10,6 +10,7 @@
 //  - id 는 워크스페이스 유일·32자 상한(자산 id 합성 `app-<hash10>-<slug>` 이 64자 STRICT_SLUG 를 넘지 않게 — design R1-F4).
 //  - 검증은 **순수**(DB·FS 무접근). 설치 파이프라인(별도)이 이 파서를 먼저 태운 뒤 전개한다.
 import { z } from "zod";
+import { validAppVersion } from "./package-version.js";
 import { createHash } from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { SCOPES_ALLOWED } from "../auth/scopes.js";
@@ -18,6 +19,7 @@ import { parseColumnType, defaultLiteralText, DEFAULT_EXPRS } from "./store-ddl.
 import { SOURCE_KINDS } from "../v6/source-kinds.js";   // #5100 맥락 범위의 자료 종류(잎 모듈 — DB 무접근)
 import { jobRouteError } from "./app-jobs-plan.js";        // 앱 v2 #121 server 정기 작업의 route 검사(순수 — 타입 import 만 있는 잎 모듈)
 import { isValidCron } from "../scheduler/cron-expr.js";   // 앱 v2 #121 server 정기 작업의 schedule 검사(순수)
+import { dependenciesSchema, providesSchema } from "./app-contributions.js";
 
 // ── 상수 ──────────────────────────────────────────────────────────────────────
 
@@ -79,6 +81,7 @@ export const APP_JOB_TOOLS = ["app_job_start", "app_job_get", "app_jobs", "app_j
  *  그 기능만 다시 동의를 받는다. 이름은 라이블리 도구가 아니라 동의의 칸이다(부르기는 capabilities/app-call).
  */
 export const APP_CALL_TOOLS = ["app_call", "app_call_get"] as const;
+export const signalGrant = (kind: "event" | "request", name: string) => "app_signal__" + kind + "__" + name;
 export const APP_CALL_GRANT_PREFIX = "app_call__";
 /** "messenger.send" → 동의에 담기는 이름. 앱 id 에는 _ 가 없어 - 를 _ 로 바꿔도 두 이름이 겹치지 않는다. */
 export const appCallGrant = (name: string): string => APP_CALL_GRANT_PREFIX + name.replace(/-/g, "_").replace(".", "__");
@@ -87,9 +90,9 @@ export const appCallGrant = (name: string): string => APP_CALL_GRANT_PREFIX + na
 
 const idSchema = z.string().regex(APP_ID_RE, "id 는 소문자 영숫자/- 2~32자(소문자·숫자로 시작)여야 합니다");
 
-// semver(major.minor.patch[-prerelease][+build]) — 느슨하지만 3-파트는 강제.
-const semverSchema = z.string().regex(
-  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
+// 앱과 코어의 설치 판정에 같은 버전 문법을 쓴다.
+const semverSchema = z.string().refine(
+  validAppVersion,
   "version 은 semver(예: 1.2.0)여야 합니다",
 );
 
@@ -390,6 +393,8 @@ export const appManifestSchema = z.object({
   data: z.object({ tables: z.array(dataTableSchema).default([]) }).strict().default({}),
   sections: z.array(sectionSchema).default([]),
   agent: agentSchema,
+  provides: providesSchema.optional(),
+  dependencies: dependenciesSchema.optional(),
   //  #4769 앱 아이콘 — 구성원이 만든 앱도 제 그림을 갖는다. 24 격자 선 그림(path d)과 색 둘(라이트 · 다크). 선언이 없으면
   //   화면이 있는 앱은 liv, 없는 앱은 term(web/v2/glass-icon.ts builtinAppIcon). 최상위 passthrough 라 이 칸을 모르는 옛 코어도 읽는다.
   icon: appIconSchema,
@@ -499,6 +504,12 @@ export function parseAppManifest(raw: unknown): LivelyAppManifest {
   }
   if (m.permissions.app_folder && !m.permissions.tools.includes(FILE_URL_TOOL)) {
     m.permissions.tools = [...m.permissions.tools, FILE_URL_TOOL];
+  }
+  // 앱이 사건 발신을 명시한 경우에만 해당 종류와 이름에 대한 동의를 받는다.
+  if (m.permissions.tools.includes("app_signal") && m.provides) {
+    const items = [...(m.provides.events ?? []).map(e => signalGrant("event",e.key)),
+      ...(m.provides.requests ?? []).map(e => signalGrant("request",e.key))];
+    m.permissions.tools = [...new Set([...m.permissions.tools,"app_signal_get","app_signal_cancel",...items])];
   }
   if (m.permissions.app_calls.length) {
     m.permissions.tools = [...new Set([...m.permissions.tools, ...APP_CALL_TOOLS, ...m.permissions.app_calls.map(appCallGrant)])];

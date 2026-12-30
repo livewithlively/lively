@@ -53,6 +53,22 @@ test("N7 제목이 정확히 상한이면 그대로 통과한다", () => {
   if (r.ok) assert.equal(r.value.title, exact);
 });
 
+test("표시할 알림과 사건 번호를 구별하고, 서로 다른 번호를 같은 값으로 잘라 저장하지 않는다", () => {
+  const absent = normalizeNotification({ title: "완료" });
+  const valid = normalizeNotification({ title: "완료", event_id: "  order:42  ", dedupe_key: "상태" });
+  assert.deepEqual(absent.ok && absent.value.eventId, null);
+  assert.deepEqual(valid.ok && [valid.value.eventId, valid.value.dedupeKey], ["order:42", "상태"]);
+  for (const event_id of [0, false, null, "", "   ", "a\0b", "a".repeat(201)]) {
+    assert.deepEqual(normalizeNotification({ title: "완료", event_id }), { ok: false, denial: "notify-event-invalid" });
+  }
+});
+
+test("앱 알림을 누르면 브라우저가 다른 출처로 해석하는 주소는 버린다", () => {
+  for (const href of ["/\\example.test", "/\n/example.test", "/\t/example.test"]) {
+    assert.equal(safeHref(href), null);
+  }
+});
+
 test("N8 우리 화면 안의 상대경로 href 는 보존한다", () => {
   assert.equal(safeHref("#/s/box-yoon-abc"), "#/s/box-yoon-abc");
   assert.equal(safeHref("/ui/app/v2/x"), "/ui/app/v2/x");

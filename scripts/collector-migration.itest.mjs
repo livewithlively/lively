@@ -40,15 +40,20 @@ try {
 
   process.env.ITEMS_DATABASE_URL = url;
   const { itemsPool } = await import("../dist/db/client.js");
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
   const { initConnectorRegistry, initCollectorRegistry, initCollectorPresets } =
     await import("../dist/org/schema/connectors-ingest.js");
   const { initSessionsInfra } = await import("../dist/org/schema/sessions-infra.js");
+  const { initConnectorRunSchema } = await import("../dist/connectors/run-schema.js");
   const { migrateConnectorsToCollectors } = await import("../dist/org/store/collectors.js");
 
   await initConnectorRegistry(itemsPool);   // org_connector(레거시 원본)
   await initSessionsInfra(itemsPool);       // org_cron — **실제 DDL**(action CHECK 제약 포함)
   await initCollectorRegistry(itemsPool);   // org_collector
   await initCollectorPresets(itemsPool);
+  await initConnectorRunSchema();
+  // 부팅 때처럼 수집기와 예약의 중복 판정 키에 웍스를 포함한다.
+  await ensureTenantColumn();
   ok("스키마 생성 (실제 DDL)");
 
   const cron = async (id) => (await itemsPool.query(
@@ -66,6 +71,19 @@ try {
   }
 
   // ══ C2. **켜져 있던 커넥터가 승계 후에도 계속 돈다** (이 테스트의 핵심) ══
+  // 예약을 만들 때 첫 수집도 즉시 시도한다. 시험 밖으로 나가지 않도록 실제 수집기 번호가
+  // 정해지는 트랜잭션에서 실행 중 행을 먼저 넣는다. 느린 시험에서도 중복 가드가 풀리지 않게 한다.
+  await itemsPool.query(`
+    CREATE FUNCTION itest_running_collector() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      INSERT INTO connector_run(system, collector_id, status, started_by, heartbeat_at)
+        VALUES(NEW.preset_key, NEW.id, 'running', 'itest-guard', 'infinity');
+      RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER itest_guard_first_sync AFTER INSERT ON org_collector
+      FOR EACH ROW WHEN (NEW.enabled) EXECUTE FUNCTION itest_running_collector();
+  `);
   //  notion 을 쓰는 이유: 본 잡 + 일일 full 스윕 두 개를 만드는 유일한 프리셋이라 분기가 가장 넓다.
   await itemsPool.query(
     `INSERT INTO org_connector(system, enabled, config, secrets, note)
@@ -81,6 +99,9 @@ try {
 
     const c = await collectorOf("notion");
     assert.ok(c, "수집기가 안 만들어졌다");
+    const runs = await itemsPool.query(
+      `SELECT status, started_by FROM connector_run WHERE collector_id=$1`, [c.id]);
+    assert.deepEqual(runs.rows, [{ status: "running", started_by: "itest-guard" }]);
     assert.equal(c.enabled, true, "켜진 커넥터가 꺼진 수집기로 승계됐다 — 수집이 멈춘다");
     assert.equal(c.instance_key, "_", "커서 네임스페이스가 '_' 가 아니면 전 자료를 처음부터 다시 훑는다");
     assert.equal(c.sync_interval_sec, 900, "구 잡의 주기를 승계하지 않았다");

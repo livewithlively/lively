@@ -18,6 +18,7 @@ import type { LivelyUser } from "../context.js";
 import {
   TMUX_BIN, PANE_LOCALE, HARNESSES, resolveRootPath, resolveProfileConfigDir, profileConfigDir, sessionPrefix, ensureMemberOsUser,
 } from "../terminal/terminal-sessions.js";
+import { paneLaunchArgv } from "../terminal/catalog.js";
 import { wrapAsMember, isolationInfraReady, memberExecConfigured, fileOpsAtMemberBoundary, SCOPE_WITHOUT_CAPS } from "../terminal/terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "../terminal/session-file-limit.js";
 import { ensureProfileKitWired } from "../terminal/profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
@@ -29,6 +30,7 @@ import { provisionTaskRepo, type RepoProvisionAuth } from "../project/project-pr
 import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.js";
 import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
+import { movedModel } from "../terminal/catalog.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
@@ -77,7 +79,7 @@ export async function detectDocker(): Promise<boolean> {
 //  게이트웨이는 남의 PC 에 무엇이 깔렸는지 알 방법이 없다. 그래서 노드가 hello 로 직접 답하고, 세션 폼이 그걸로
 //  선택지를 거른다 — 종전엔 사용자가 [생성하기]를 누른 **뒤에야** 알았다(옛 번들이면 502 "허용되지 않은 하네스",
 //  바이너리가 없으면 세션이 뜨자마자 즉사).
-//  ⚠ 판정은 `--version` 1회(네 하네스 모두 무부작용). 노드가 붙을 때(hello)와, 붙은 뒤 새 AI 의 실행 파일이 보일 때(#6218 — only 에
+//  ⚠ 판정은 `--version` 1회. 노드가 붙을 때(hello)와, 붙은 뒤 새 AI 의 실행 파일이 보일 때(#6218 — only 에
 //   아직 못 찾은 것만 실어 부른다) 돈다. 실행 파일은 **지금 이 프로세스의 PATH** 로 찾는다(env 를 따로 주지 않는다 — agent 가 다시 만든 PATH).
 //  ⚠ Windows 는 claude·codex 가 .cmd 셰임이라 shell 없이는 ENOENT 다(work.mjs 가 같은 이유로 shell:true 를 쓴다).
 export async function detectHarnesses(only?: readonly string[]): Promise<string[]> {
@@ -91,10 +93,18 @@ export async function detectHarnesses(only?: readonly string[]): Promise<string[
       if (await fsp.access(path.join(imageBin, h.bin), fsConstants.X_OK).then(() => true, () => false)) out.push(h.key);
       continue;
     }
+    // Cursor는 버전 조회만으로도 cli-config.json을 생성한다. 이 확인에서 쓰는 설정은
+    // 사람과 실행 중인 세션 어느 쪽에도 남기지 않는다. 로그인 확인에는 원래 환경을 쓴다.
+    let probeDir: string | undefined;
     try {
-      await execFileAsync(h.bin, ["--version"], { timeout: 5000, shell: process.platform === "win32" });
+      if (h.key === "cursor") probeDir = await fsp.mkdtemp(path.join(os.tmpdir(), "lively-cursor-version-"));
+      await execFileAsync(h.bin, ["--version"], {
+        timeout: 5000, shell: process.platform === "win32",
+        ...(probeDir ? { env: { ...process.env, CURSOR_CONFIG_DIR: probeDir } } : {}),
+      });
       out.push(h.key);
     } catch { /* 없거나 못 뜬다 → 이 노드에선 못 연다. 목록에서 빠지는 것이 곧 사실이다(추측해서 넣지 않는다) */ }
+    finally { if (probeDir) await fsp.rm(probeDir, { recursive: true, force: true }).catch(() => {}); }
   }
   return out;
 }
@@ -213,7 +223,7 @@ export function harnessFlagArgs(harnessKey: string, flags?: Record<string, strin
   const out: string[] = [];
   for (const [name, raw] of Object.entries(flags ?? {})) {
     const def = whitelist.get(name);
-    const v = String(raw ?? "");
+    const v = name === "--model" ? movedModel(harnessKey, String(raw ?? "")) : String(raw ?? "");   // #6830 — 없앤 모델은 대신할 모델로
     if (!def || !v || (def.choices && !def.choices.includes(v))) continue;
     if (harnessKey === "codex" && name === "--effort") out.push("--config", `model_reasoning_effort=${v}`);
     else out.push(name, v);
@@ -597,7 +607,7 @@ export async function openTaskPane(p: TaskPane): Promise<void> {
       const profileDir = await resolveProfileConfigDir(user);
       if (profileDir && !p.borrowed) args.push("-e", `CLAUDE_CONFIG_DIR=${profileDir}`);
     }
-    args.push("-c", workspace, ...p.argv);
+    args.push("-c", workspace, ...paneLaunchArgv(p.argv));   // #5366 — 윈도우의 psmux 는 경계(`--`)가 없으면 명령을 PowerShell 글로 합쳐 다시 쪼갠다
   }
   //  자격 파일은 **판을 띄우기 직전에** 쓴다 — 그 앞 단계(프로필 준비 등)가 실패해도 파일이 남지 않게. 스폰이 실패로 끝나면
   //   (판 생성이든 그 뒤 set-option 이든) 아래 catch 가 지운다 — 스크립트가 못 돈 판의 파일은 아무도 안 지운다.

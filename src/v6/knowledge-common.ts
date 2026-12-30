@@ -50,6 +50,23 @@ export async function knowledgeVisWhere(viewer: Viewer | undefined, params: unkn
   return base === "TRUE" ? scoped : `(${base} AND ${scoped})`;
 }
 
+/** 외부 키로 가리키는 지식의 요약·인용을 함께 보여줄 때 사용한다.
+ *  원본이 남아 있으면 현재 권한만 따른다. 없으면 마지막 감사가 남긴 공개 휴지통 항목만 인정한다.
+ *  삭제와 함께 소속 분류도 사라지므로 분류 범위를 선언한 앱에는 이 방법으로 보여주지 않는다.
+ *  alias는 LEFT JOIN한 지식 표, ref는 원본을 가리키는 쪽의 열이다. */
+export async function knowledgeReferenceVisWhere(viewer: Viewer, params: unknown[], alias:string, ref:string): Promise<string> {
+  if (!/^[a-z][a-z0-9_]*$/.test(alias) || !/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(ref)) {
+    throw new Error("지식 참조 열을 확인해 주세요.");
+  }
+  const visible=await knowledgeVisWhere(viewer,params,alias);
+  if (await readScopeFor(viewer)) return `(${alias}.name IS NOT NULL AND ${visible})`;
+  return `(CASE WHEN ${alias}.name IS NOT NULL THEN ${visible}
+    ELSE (SELECT a.op='delete' AND a.before->>'visibility'='open'
+            FROM org_content_audit a
+           WHERE a.entity='knowledge' AND a.entity_key=${ref}
+           ORDER BY a.at DESC,a.id DESC LIMIT 1) END)`;
+}
+
 /**
  * 앱 맥락 범위만(#5100 — 공개범위 없이) — 지식 참조를 곁들이는 자리 가운데 **공개범위가 아직 배선되지 않은** 곳(활동 기록의 지식 참조 ·
  *  프로젝트의 필요 · 산출 지식)이 범위 밖 지식의 이름 · 제목을 앱에 싣지 않게(격리 리뷰 N2). 범위가 없으면 "TRUE" — 사람 요청은 종전 그대로다.

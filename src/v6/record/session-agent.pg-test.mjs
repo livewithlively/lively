@@ -111,6 +111,35 @@ try {
   await sql(`INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES ('sa-mem-closed', 'member', $1)`, [SPONSOR]);
   const sa = await cap("org_harness_asset_upsert").handler({ id: "sa-skill", kind: "skill", label: "이탈 분석", description: "이탈을 분석한다", body: "1. 지난주 이탈 수를 본다", agent_key: "sa-main" }, admin, { actor: OWNER, source: "web" });
 
+  // 대화 만들기 화면과 MCP의 선택 목록은 요청 가능한 담당 이름만 노출한다.
+  const { withInitialAgent } = await import(`${D}/terminal/initial-agent.js`);
+  const { sessionProjectContext } = await import(`${D}/terminal/session-project-routes.js`);
+  const picks = await cap("session_agents").handler({}, human(MATE));
+  const denied = await cap("session_agents").handler({}, human(OTHER));
+  chk("선택 목록은 관계와 공개할 열을 제한한다", picks.agents.some(a => a.key === "sa-main" && a.name === "가온")
+    && !denied.agents.some(a => a.key === "sa-main") && picks.agents.every(a => Object.keys(a).sort().join() === "default,key,name"));
+  const openingId = "box-sa-mate-5639abce";
+  const launchInput = { agentKey: "sa-main", harness: "codex", preissued: { id: openingId, hookToken: "mock", mcpToken: "mock" } };
+  let role = "", starts = 0;
+  const spawn = async () => {
+    starts++;
+    role = (await sessionProjectContext(human(MATE), openingId, -1)).agent_context ?? "";
+    return { id: openingId };
+  };
+  const stop = async () => {};
+  const noPermission = await attempt(() => withInitialAgent(launchInput, OTHER, null, spawn, stop));
+  chk("담당이 거절한 사람은 실행 전 중단", noPermission.status === 403 && starts === 0, noPermission);
+  await withInitialAgent(launchInput, MATE, null, spawn, stop);
+  const next = await sessionProjectContext(human(MATE), openingId, 1);
+  const ownerOnly = await sessionProjectContext(human(OTHER), openingId, -1);
+  chk("프로젝트가 없는 첫 입력 전에 역할을 결정하고 다른 사람과 다음 입력에는 다시 싣지 않는다",
+    starts === 1 && /가온/.test(role) && !next.agent_context && !ownerOnly.agent_context && !ownerOnly.found);
+  await cap("session_agent_detach").handler({}, human(MATE), { session: openingId });
+  const failed = "box-sa-mate-5639abcf";
+  const broken = await attempt(() => withInitialAgent({ ...launchInput, preissued: { ...launchInput.preissued, id: failed } }, MATE, "test-node",
+    async () => { throw new Error("failed"); }, stop));
+  chk("실행 실패 후 새로 예약한 담당·세션은 활성 상태로 남지 않는다",
+    broken.threw && broken.msg === "failed" && !(await es.executionSessionProject(failed, MATE)) && !await sessionAgentSection(failed, MATE));
   // ── A1 붙이기 ──
   const SID = "claude-sa-0001";
   await es.claimExecutionSession(SID, MATE, "claude");
@@ -183,7 +212,6 @@ try {
     !k6.threw && (await ownerOf("sa-k-attached2")) === "sa-main" && !k7.threw && (await ownerOf("sa-k-old")) === null, { k6, k7, owner: await ownerOf("sa-k-attached2"), old: await ownerOf("sa-k-old") });
 
   // ── A6 맥락 재주입(훅이 읽는 프로젝트 맥락 끝) ──
-  const { sessionProjectContext } = await import(`${D}/terminal/session-project-routes.js`);
   const pid = (await sql(`INSERT INTO project(level, name, status, created_by) VALUES('project','세션 에이전트 시험','active',$1) RETURNING id`, [MATE]))[0].id;
   await sql(`UPDATE project SET folder = 'project/' || id WHERE id = $1`, [pid]);
   fs.mkdirSync(path.join(process.env.TERMINAL_ROOT_SHARED, "project", String(pid)), { recursive: true });

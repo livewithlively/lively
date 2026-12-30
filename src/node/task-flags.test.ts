@@ -22,8 +22,8 @@ t("1. claude — 이름 그대로 편다", () => {
 
 // ── 표 2·3·4행 — codex 번역 ──────────────────────────────────────────────────────
 t("2. codex — effort 는 --config 로 번역되고, 모델 이름은 번역하지 않는다", () => {
-  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-5.6-terra", "--effort": "high" }),
-    ["--model", "gpt-5.6-terra", "--config", "model_reasoning_effort=high"]);
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-6.1-terra", "--effort": "high" }),
+    ["--model", "gpt-6.1-terra", "--config", "model_reasoning_effort=high"]);
 });
 
 t("3. codex — 모델 없이 effort 만 줘도 번역된다", () => {
@@ -60,6 +60,15 @@ t("7. codex — claude 표의 모델 이름('sonnet')은 붙지 않는다", () =
 
 t("8. codex — 표 밖 추론강도는 번역하지 않고 버린다(검증이 번역보다 먼저)", () => {
   assert.deepEqual(harnessFlagArgs("codex", { "--effort": "bogus" }), []);
+});
+
+// ── #6830 — 없앤 모델 ────────────────────────────────────────────────────────────
+//  종전엔 표에 없다며 말없이 버려져, 그 컴퓨터의 Codex 설정에 적힌 모델로 돌았다(그 설정도 없어진 모델이면 실패한다).
+t("8-1. ★ codex — 없앤 모델을 정한 위탁은 대신할 모델로 돈다. 비슷한 이름은 바꾸지 않는다", () => {
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-5.6-sol", "--effort": "high" }), ["--model", "gpt-6.2-sol", "--config", "model_reasoning_effort=high"]);
+  assert.deepEqual(harnessFlagArgs("codex", { "--model": "gpt-5.6-terra" }), ["--model", "gpt-6.1-terra"]);
+  for (const v of ["gpt-5.6", "gpt-5.6-sol ", "constructor", "__proto__"]) assert.deepEqual(harnessFlagArgs("codex", { "--model": v }), [], v);
+  assert.deepEqual(harnessFlagArgs("claude", { "--model": "gpt-5.6-sol" }), [], "다른 AI 의 표에는 없다");
 });
 
 // ── 표 9·10행 — 하네스마다 추론강도 표가 다르다(경계값) ───────────────────────────

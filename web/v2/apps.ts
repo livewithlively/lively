@@ -18,6 +18,8 @@ import { padHiddenToggle, padPlacement, padTileId } from '../lib/pad-hidden.js';
 import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
+import { appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
+import { productEntry } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
@@ -68,16 +70,18 @@ export const PAD_GROUPS: ReadonlyArray<{ key: PadGroup; title: string }> = [
 ];
 /** 대시보드의 옛 이름(#4554). 화면에는 안 쓰고 앱 찾기 · 통합검색의 검색어(aka)로만 남는다. */
 export const DASH_OLD_NAMES: readonly string[] = ['홈(클래식)', '홈 클래식', '클래식 홈', '옛 홈'];
+// 화면 이름과 주소는 유지하고, 제품 이름을 검색하면 관련 화면을 함께 보여 준다.
+const BRAIN_NAMES = ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain'] as const;
 
 // 표 한 줄 = 앱 하나. 순서 = 런치패드 순서. 클래식 탭 순서(AI세션·프로젝트·WIKI·맥락관리·설정·가이드)를 따른다.
 export const APPS: AppDef[] = [
   { key: 'terminal', title: '세션 목록', desc: '지금까지 만든 세션 전체 · 묶기 · 정렬 · 찾기', route: 'terminal', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26 "터미널 아이콘 말고 말풍선으로 통일")
   { key: 'projects2', title: '프로젝트', desc: '보드 · 리스트 · 타임라인 · 태스크', route: 'projects2', tab: 'projects2', icon: 'proj' },
-  { key: 'knowledge', title: 'WIKI', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki', aka: ['위키', '분류체계', '분류 체계', '분류 편집', '카테고리'] },   // #6689 분류 편집은 위키의 화면이라 그 말로도 위키가 찾힌다
+  { key: 'knowledge', title: 'WIKI', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki', aka: [...BRAIN_NAMES, '지식', '위키', '분류체계', '분류 체계', '분류 편집', '카테고리'] },   // #6689 분류 편집은 위키의 화면이라 그 말로도 위키가 찾힌다
   //  자료(#2423) — 새 셸이 직접 그리는 첫 native 앱. 위키 옆에 둔다(지식의 원본이 자료다).
   //   ⚠ 레일에 못 박지 않는다(원준 2026-08-31): "맥락관리·사용가이드 저 위계로 앱에서만 보이고, 눌러서 최근에
   //   나오다가, 원하면 독에 고정". 그래서 문은 런치패드 하나이고, 열면 ② 최근 연 앱에 서고, 거기서 고정한다.
-  { key: 'sources', title: '자료', desc: '출처별 원본(대화 · 파일 · 이슈 · 적어 둔 것)', route: 'sources', tab: null, icon: 'src', kind: 'native' },
+  { key: 'sources', title: '자료', desc: '출처별 원본(대화 · 파일 · 이슈 · 적어 둔 것)', route: 'sources', tab: null, icon: 'src', kind: 'native', aka: BRAIN_NAMES },
   //  분류체계(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26). 분류는 위키만의 것이 아니라 지식과 프로젝트가
   //   함께 붙는 축이라, 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두지 않는다. 자료처럼 셸이 직접 그리는 native 앱이다.
   //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸 안에 바로 그리는 기본 앱(apps/builtin/agent-record/ui).
@@ -92,7 +96,7 @@ export const APPS: AppDef[] = [
   //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
   { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음, 분류별 지식과 프로젝트, 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
-  { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },
+  { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES.concat(BRAIN_NAMES) },
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).
   { key: 'sessions', title: '세션 이력', desc: '지난 대화에서 말 찾기 · 한 일 일지 · 세션 목록', route: 'sessions', tab: 'terminal', icon: 'sess', aka: ['대화 찾기', '작업 일지', '대화 기록'] },
   // 설정 — 앱 목록에서 **뺐다**(#2199, 원준 2026-08-27 "앱에 설정을 없애고 … 모달 사이드바에 고급설정 하나 만들어서").
@@ -304,7 +308,8 @@ const ICON_PATHS: Record<AppDef['icon'], string> = {
  *  클래식 액자로 싣지 않고 셸이 바로 넘긴다(액자를 싣고 그 안에서 다시 넘기면 한 박자 빈 화면이 선다). */
 export const ROUTE_ALIAS: Record<string, string> = { categories: '#/taxonomy', domainmap: '#/taxonomy' };
 /** 옛 주소면 새 주소, 아니면 null. `#/categories/<id>`(분류 하나)는 그 분류로 가고, 다른 옛 주소의 뒤 칸은 새 앱에 뜻이 없어 버린다. */
-export function aliasRoute(page: string, segs: string[]): string | null {
+export function aliasRoute(page: string, segs: string[], params?: URLSearchParams): string | null {
+  if (page === 'app') return productEntry(segs, params);
   if (page === 'projects') return legacyProjectsHash(segs);
   if (page === 'learn') return segs[1] === 'tour' ? '#/start/tour' : segs[1] === 'install' ? '#/start' : null;   // 둘러보기 · 설치 안내는 클래식 「시작하기」에 있다
   const to = ROUTE_ALIAS[page];
@@ -410,6 +415,23 @@ export function openLaunchpad(): void {
   //  #5820 「바로가기」 — 폰에서만(padHub 가 null 을 주면 없다). 검색 중엔 이름이 맞는 칸만 남고, 하나도 없으면 줄째 빠진다.
   const hub = padHub ? padHub() : null;
   const input = el('input', { class: 'v2-pad-search', type: 'search', placeholder: '앱 찾기', 'aria-label': '앱 찾기' }) as HTMLInputElement;
+  let unavailable: AppSummary[] = [];
+  // 중지된 앱은 속성만 볼 수 있다. 실행용 타일, 최근 앱, 고정 목록에는 섞지 않는다.
+  const drawUnavailable = (): void => {
+    body.querySelector('[data-group="inactive"]')?.remove();
+    const q = input.value.trim().toLowerCase();
+    const rows = unavailable.filter(a => (!q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
+      && !(a.kind === 'screen' ? apps.some(s => s.key === a.id) : sApps.some(s => s.id === a.id)));
+    if (!rows.length) return;
+    body.querySelector('.v2-pad-empty')?.remove();
+    body.append(el('details', { class: 'v2-pad-sec v2-pad-hid', 'data-group': 'inactive', open: !!q },
+      el('summary', { class: 'v2-pad-sec-h v2-pad-hid-sum', text: '실행할 수 없는 앱 ' + rows.length }),
+      el('div', { class: 'v2-pad-grid' }, rows.map(a =>
+        el('button', { class: 'v2-pad-item', type: 'button', 'aria-label': a.title + ' 앱 속성', title: '앱 속성',
+          onclick: () => openAppProperties(a, undefined, closeLaunchpad) },
+        el('span', { class: 'v2-pad-ico' }, lineIcon('info')), el('b', { text: a.title }),
+        el('span', { class: 'v2-pad-badge', text: appState(a) }))))));
+  };
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     const hidden = new Set(readPadHidden());
@@ -428,6 +450,7 @@ export function openLaunchpad(): void {
       const menu = (x: number, y: number) => ctxMenu(x, y, [
         { label: '열기', icon: MENU_ICON.open, run: () => node.click() },
         ...(app ? windowRow(appHref(app)) : []),
+        appPropertiesRow(tid, undefined, closeLaunchpad),
         ...(draft ? [{ label: '이어서 만들기', icon: MENU_ICON.resume, run: () => { closeLaunchpad(); location.hash = builderRoute('resume', draft.sid); } }] : []),
         ...(forApp ? [
           { label: '내 사본을 만들어 고치기', icon: MENU_ICON.copy, run: () => { closeLaunchpad(); location.hash = builderRoute('app', forApp.id, 'copy'); } },
@@ -532,6 +555,7 @@ export function openLaunchpad(): void {
     }
     if (!tiles.length && !gone.length) body.append(el('p', { class: 'v2-pad-empty', text: '맞는 앱이 없어요.' }));
     else if (!tiles.length) body.prepend(el('p', { class: 'v2-pad-empty', text: '앱을 모두 숨겼어요. 아래에서 다시 표시할 수 있어요.' }));
+    drawUnavailable();
   };
   input.addEventListener('input', draw);
   // 스포트라이트처럼 Enter 는 가장 잘 맞은 결과를 연다 — 이름을 몇 글자 치고 바로 들어가는 길.
@@ -560,6 +584,9 @@ export function openLaunchpad(): void {
   padEl = pad;
   document.body.append(pad); draw(); if (!phone && !hub) input.focus();
   void listSessionApps().then((a) => { if (padEl === pad) { sApps = a; draw(); } });
+  // 등록부가 늦게 오더라도 이미 입력 중인 검색, 메뉴 초점, 숨긴 앱 펼침 상태는 그대로 둔다.
+  void inactiveApps().then(a => { if (padEl === pad) { unavailable = a; drawUnavailable(); } })
+    .catch(() => { /* 이전 서버에서도 기존 앱 찾기는 유지한다. */ });
   document.addEventListener('keydown', padKey);
 }
 function padKey(e: KeyboardEvent): void { if (e.key === 'Escape') closeLaunchpad(); }

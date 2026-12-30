@@ -2,7 +2,9 @@
 //  project = level='project'(팀원·카테고리·필요/산출지식 보유) | task/subtask = 하위 작업(구 W ku 대체).
 //  itemsPool 직접 + q/one 헬퍼(domainmap/db) 재사용. 감사 org_content_audit(entity='project', entity_key=id).
 import { itemsPool } from "../db/client.js";
-import { q, one, withTx } from "../db/client.js";
+import { q, one, withTx, type Db } from "../db/client.js";
+import { assigneeIds, assignmentOf, taskParticipants } from "./task-assignees.js";
+import type { CheckTaskAssignees } from "./task-participation.js";
 import { listProjectFields, getFieldValuesForTasks } from "./task-field-store.js";
 import { getTaskTags, getTaskTime, getTaskAttachments } from "./task-detail-store.js"; // 프로젝트 노드(project.id)도 같은 task_tag_link/task_time_entry/task_attachment 테이블 사용
 import { auditOrgContent, restoreSnapshot, type WriteCtx } from "./content-audit.js";
@@ -67,6 +69,7 @@ export interface ProjectRow {
   list_id: number | null;
   // 태스크 필드(task/subtask 행만 채워짐; project 행은 NULL). 기간은 'YYYY-MM-DD' 문자열(schema.ts 참조).
   priority: string | null; assignee: string | null;
+  assignees?: string[];
   start_date: string | null; due_date: string | null;
   external_system: string | null; external_instance: string | null;
   external_id: string | null; external_url: string | null;
@@ -114,16 +117,21 @@ export function categoryOf(status: string): string {
   }
 }
 
-// 단일 assignee 컬럼 ↔ task_assignee n:n 동기(전환기: 컬럼=primary, n:n=가산 섀도). 멀티담당자/소비자 이행 전까지 0~1명.
-//  통째 교체 의미론(준 목록이 최종 담당자 집합). 커넥터(다중)도 이 헬퍼로 task_assignee 를 채운다.
+// 화면·외부 연결에서 쓰는 원래 표기를 project.assignee에 보존하고 개인별 담당도 한 번에 갱신한다.
+async function replaceTaskAssignees(db: Db, taskId: number, ids: readonly string[]): Promise<void> {
+  await db.query("DELETE FROM task_assignee WHERE task_id=$1", [taskId]);
+  if (ids.length) await db.query(
+    `INSERT INTO task_assignee(task_id,member_id,sort)
+       SELECT $1, member_id, (ordinal-1)::int FROM unnest($2::text[]) WITH ORDINALITY AS t(member_id,ordinal)`,
+    [taskId, ids]);
+}
+
 export async function syncTaskAssignees(taskId: number, assignees: string[]): Promise<void> {
-  await itemsPool.query(`DELETE FROM task_assignee WHERE task_id=$1`, [taskId]);
-  let sort = 0;
-  for (const m of [...new Set(assignees.map((a) => String(a).trim()).filter(Boolean))]) {
-    await itemsPool.query(
-      `INSERT INTO task_assignee(task_id, member_id, sort) VALUES($1,$2,$3) ON CONFLICT (task_id, member_id) DO NOTHING`,
-      [taskId, m, sort++]);
-  }
+  const ids = [...new Set(assignees.flatMap(assigneeIds))];
+  await withTx(async db => {
+    await db.query("SELECT id FROM project WHERE id=$1 FOR UPDATE", [taskId]);
+    await replaceTaskAssignees(db, taskId, ids);
+  });
 }
 
 // ── 조회 ──────────────────────────────────────────────────────────────────
@@ -147,14 +155,21 @@ export interface ProjectFilter { categoryId?: number; status?: string; viewer?: 
 //   (잠긴 리스트가 없으면 결과는 종전과 100% 동일 — 잠그기 전까지 아무 변화가 없다.)
 //   남의 담당 태스크는 어떤 경우에도 이 쿼리에 들어오지 않는다.
 export interface MyTaskRow extends ProjectRow { project_id: number | null; project_name: string | null; project_list_id: number | null }
+const assignedMembers = "ARRAY(SELECT a.member_id FROM task_assignee a WHERE a.task_id=p.id ORDER BY a.sort,a.member_id) AS assignees";
 export async function listMyTasks(memberId: string, limit = 200, viewer?: Viewer): Promise<MyTaskRow[]> {
   const me = String(memberId || "").trim();
   if (!me) return [];
   // 이 쿼리는 이미 조상 프로젝트(pr)를 조인해 두었으므로 그 list_id 로 바로 판정한다(별도 서브쿼리 불요).
   const visWhere = viewer === undefined ? "TRUE" : projectVisPredicate("pr.list_id", "pr.id", await projectVisFor(viewer));
   const cols = projectCols("p");
-  const { rows } = await itemsPool.query(`
-    SELECT ${cols},
+  const max = Math.min(500, Math.max(1, Math.trunc(limit) || 1));
+  const batch = Math.max(100, max);
+  const mine = new Map<number, MyTaskRow>();
+  // 옛 표기의 후보만 SQL에서 추리고, 상세 화면과 같은 규칙으로 읽은 다음 개수 제한을 적용한다.
+  // 인용한 이름이 일치해도 실제 담당이 아닐 수 있고, 배열 안의 공백이나 이스케이프 표기도 있다.
+  const candidate = (col: string) => `(strpos(${col}, '[') > 0 OR strpos(${col}, $1)>0)`;
+  const sql = `
+    SELECT ${cols}, ${assignedMembers},
            pr.id AS project_id, pr.name AS project_name, pr.list_id AS project_list_id
       FROM project p
       -- 부모 1단(subtask 면 task, task 면 project) → 거기서 프로젝트 행을 확정.
@@ -162,13 +177,21 @@ export async function listMyTasks(memberId: string, limit = 200, viewer?: Viewer
       LEFT JOIN project pr ON pr.id = CASE WHEN p.level = 'subtask' THEN par.parent_id ELSE par.id END
      WHERE p.level IN ('task','subtask')
        AND ${visWhere}
-       AND (p.assignee = $1 OR EXISTS(SELECT 1 FROM task_assignee ta WHERE ta.task_id = p.id AND ta.member_id = $1))
+       AND (${candidate("p.assignee")} OR EXISTS(SELECT 1 FROM task_assignee ta WHERE ta.task_id=p.id AND ${candidate("ta.member_id")}))
        AND p.status <> 'done'
        AND COALESCE(p.status_category, '') NOT IN ('done','canceled')
      -- 기한 있는 것 먼저(임박 순), 그다음 기한 없는 것 최신 갱신 순. due_date 는 TEXT 'YYYY-MM-DD' 라 사전식=시간순.
-     ORDER BY (p.due_date IS NULL), p.due_date, p.updated_at DESC
-     LIMIT $2`, [me, Math.max(1, Math.min(500, limit))]);
-  return rows as MyTaskRow[];
+     ORDER BY (p.due_date IS NULL), p.due_date, p.updated_at DESC, p.id DESC
+     LIMIT $2 OFFSET $3`;
+  for (let offset = 0; ; offset += batch) {
+    const { rows } = await itemsPool.query<MyTaskRow>(sql, [me, batch, offset]);
+    for (const row of rows) {
+      const assignees = taskParticipants(row);
+      if (assignees.includes(me)) mine.set(row.id, { ...row, assignees });
+      if (mine.size === max) return [...mine.values()];
+    }
+    if (rows.length < batch) return [...mine.values()];
+  }
 }
 
 // ── 엣지 끝점의 가시성(#1308) ─────────────────────────────────────────────
@@ -366,12 +389,12 @@ export async function getProject(id: number, viewer?: Viewer): Promise<ProjectDe
 
   // 작업 위계 — 2단계 페치: task(parent=project) → subtask(parent IN task ids). 중첩 배열로 조립.
   const taskRows: ProjectRow[] = await q(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE parent_id=$1 AND level='task' ORDER BY sort, id`, [id]);
+    `SELECT ${projectCols("p")}, ${assignedMembers} FROM project p WHERE parent_id=$1 AND level='task' ORDER BY sort, id`, [id]);
   const taskIds = taskRows.map((t) => t.id);
   let subtaskRows: ProjectRow[] = [];
   if (taskIds.length) {
     subtaskRows = await q(itemsPool,
-      `SELECT ${projectCols()} FROM project WHERE parent_id=ANY($1) AND level='subtask' ORDER BY sort, id`, [taskIds]);
+      `SELECT ${projectCols("p")}, ${assignedMembers} FROM project p WHERE parent_id=ANY($1) AND level='subtask' ORDER BY sort, id`, [taskIds]);
   }
   // 커스텀 필드(클릭업형 컬럼) — 정의는 루트 프로젝트 단위, 값은 (field,task) 단위. 한 번에 페치해 task 트리에 매핑(N+1 회피).
   //  #541: 프로젝트 행 자신의 값도 함께(ClickUp 최상위 태스크=우리 project 행 — 표시 표면은 상세 메타패널).
@@ -395,7 +418,7 @@ export async function getProject(id: number, viewer?: Viewer): Promise<ProjectDe
       a.push({ id: r.id, name: r.name, color: r.color });
     }
   }
-  const withValues = (row: ProjectRow) => ({ ...row, field_values: valuesByTask.get(row.id) ?? {}, tags: tagsByTask.get(row.id) ?? [] });
+  const withValues = (row: ProjectRow) => ({ ...row, assignees: taskParticipants(row), field_values: valuesByTask.get(row.id) ?? {}, tags: tagsByTask.get(row.id) ?? [] });
 
   const tasks = taskRows.map((t) => ({
     ...withValues(t),
@@ -981,11 +1004,12 @@ export async function listProjectMemberIds(projectId: number): Promise<string[]>
 
 // ── 작업(task/subtask) 쓰기 ───────────────────────────────────────────────
 export async function createTask(
-  input: { projectId: number; parentTaskId?: number; name: string; description?: string;
+  input: { projectId: number; parentTaskId?: number; name: string; description?: string; assignees?: string[];
     /** #4418 이름의 출처 — 세션이 스스로 만든 태스크만 'session' 을 준다(세션이 처음 지은 이름으로 한 번 따라간다).
      *  생략 = 비어 있음 = 사람이 지은 이름으로 본다(claimTaskName). */
     name_source?: ProjectNameSource },
   ctx?: WriteCtx,
+  verify?: CheckTaskAssignees,
 ): Promise<ProjectRow> {
   // 부모 해석 — parentTaskId 있으면 그 작업(level='task' → 신규 subtask), 없으면 projectId(level='project' → 신규 task).
   let parentId: number;
@@ -1007,11 +1031,18 @@ export async function createTask(
   }
   // 네이티브 태스크 기본 상태 = 'todo'(다단계 상태 모델). project 의 active|done 와 구분 — 리스트뷰가 상태로 그룹.
   //  (클릭업 미러 태스크는 connector-mirror 가 'active' 로 적재 — 합집합 CHECK 가 둘 다 허용, schema.ts:5b 참조.)
-  const row: ProjectRow = await one(itemsPool,
-    `INSERT INTO project(level, parent_id, name, description, created_by, status, status_category, name_source, created_at, updated_at)
-     VALUES($1,$2,$3,$4,$5,'todo','unstarted',$6,now(),now())
+  const assignment = assignmentOf(input);
+  const create = (db: Db): Promise<ProjectRow> => one(db,
+    `INSERT INTO project(level, parent_id, name, description, created_by, status, status_category, name_source, assignee, created_at, updated_at)
+     VALUES($1,$2,$3,$4,$5,'todo','unstarted',$6,$7,now(),now())
      RETURNING ${projectCols()}`,
-    [level, parentId, input.name, input.description ?? null, ctx?.actor ?? null, input.name_source ?? null]);
+    [level, parentId, input.name, input.description ?? null, ctx?.actor ?? null, input.name_source ?? null, assignment?.saved ?? null]);
+  const row = assignment ? await withTx(async db => {
+    await verify?.(db, []);
+    const made = await create(db);
+    await replaceTaskAssignees(db, made.id, assignment.ids);
+    return { ...made, assignees: assignment.ids };
+  }) : await create(itemsPool);
   await auditProject(String(row.id), "insert", null, row, ctx);
   await enqueueExternalPush(row.id, "upsert", ctx); // 외부 푸시(create) — 드레인이 컨테이너/부모 해소 후 ClickUp 생성+링크백.
   await markProjectEmbeddingPending(row.id); // #631/#1053 검색 임베딩 — pending 마킹(백그라운드 스윕이 채움)
@@ -1067,11 +1098,12 @@ export async function updateTask(
   id: number,
   patch: Partial<{
     name: string; description: string | null; append_description: string; status: string; status_raw: string | null;
-    priority: string | null; assignee: string | null; start_date: string | null; due_date: string | null;
+    priority: string | null; assignee: string | null; assignees: string[]; start_date: string | null; due_date: string | null;
   }>,
   ctx?: WriteCtx,
+  verify?: CheckTaskAssignees,
 ): Promise<ProjectRow> {
-  const before: ProjectRow | undefined = await one(itemsPool,
+  let before: ProjectRow | undefined = await one(itemsPool,
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
   if (!before) throw new Error(`작업 #${id} 없음`);
 
@@ -1095,7 +1127,8 @@ export async function updateTask(
     sets.push(`description = CASE WHEN description IS NULL OR description = '' THEN ${p} ELSE description || chr(10) || chr(10) || ${p} END`);
   }
   if (patch.priority !== undefined) set("priority", patch.priority);
-  if (patch.assignee !== undefined) set("assignee", patch.assignee);
+  const assignment = assignmentOf(patch);
+  if (assignment) set("assignee", assignment.saved);
   if (patch.start_date !== undefined) set("start_date", patch.start_date);
   if (patch.due_date !== undefined) set("due_date", patch.due_date);
   if (patch.status !== undefined) {
@@ -1113,10 +1146,20 @@ export async function updateTask(
 
   sets.push("updated_at=now()");
   vals.push(id);
-  const after: ProjectRow = await one(itemsPool,
-    `UPDATE project SET ${sets.join(", ")} WHERE id=$${vals.length} RETURNING ${projectCols()}`, vals);
-  // 단일 assignee 변경 시 task_assignee n:n 동기(전환기 가산 섀도 일관성).
-  if (patch.assignee !== undefined) await syncTaskAssignees(id, patch.assignee ? [patch.assignee] : []);
+  const update = (db: Db): Promise<ProjectRow> => one(db,
+    `UPDATE project SET ${sets.join(", ")} WHERE id=$${vals.length} AND level IN ('task','subtask') RETURNING ${projectCols()}`, vals);
+  const after = assignment ? await withTx(async db => {
+    // 대기 중 완료된 편집의 담당자별 행도 보도록 잠금과 조회를 두 문장으로 나눈다.
+    const current = await one(db,`SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`,[id]);
+    if (!current) throw new Error(`작업 #${id} 없음`);
+    const others = await q(db, "SELECT member_id FROM task_assignee WHERE task_id=$1 ORDER BY sort,member_id", [id]);
+    const assignees = taskParticipants({ ...current, assignees:others.map(r => r.member_id) });
+    before = { ...current, assignees };
+    await verify?.(db, assignees);
+    const updated = await update(db);
+    await replaceTaskAssignees(db, id, assignment.ids);
+    return { ...updated, assignees: assignment.ids };
+  }) : await update(itemsPool);
   await auditProject(String(id), "update", before, after, ctx);
   // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.
   await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));

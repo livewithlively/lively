@@ -5,7 +5,10 @@
 //     이 다리에는 단추가 없어 에이전트가 되묻지 못한다. 단추 · 진행 표시 · 중단은 메신저 모듈(대화 방식을 켠 다리)의 것이다.
 //  ② 답 보내기: 실행마다 답할 자리(채널 · 스레드)를 적어 두고, 받는 쪽이 3초마다 끝난 실행을 훑어 임대(next_try_at)를 조건부로 잡은 쪽 하나만 그 스레드에 보내고 replied_at 을 적는다
 //     (실행의 끝은 다른 프로세스에서 날 수 있어 끝 갈고리 대신 훑는다 — 청/녹 두 슬롯이 함께 훑어도 잡기가 하나로 묶는다).
+import { isDeepStrictEqual } from "node:util";
 import { itemsPool } from "../../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
+import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import { getMember } from "../store/members.js";
 import type { ActorRef, Audience, ContextLine } from "../../agent-runtime/contract.js";
@@ -16,7 +19,7 @@ import * as store from "./store.js";
 import { isSlackTransport, shortError } from "./plan.js";
 import { allReceivers, failed, inTenant, memberGate, resolveActor, setError, type Receiver, type WorkItem } from "./core.js";
 import {
-  normalizeAgentRoutes, matchAgentRoute, splitReply, quietBroadcasts, retryableReplyError, replyBackoffMs,
+  normalizeAgentRoutes, matchAgentRoute, routeRevision, splitReply, quietBroadcasts, retryableReplyError, replyBackoffMs,
   SENDER_PER_HOUR, ROUTE_PER_DAY, EXTERNAL_ROUTE_PER_DAY, REPLY_MAX_ATTEMPTS, REPLY_EXPIRE_HOURS, type AgentRoute, type AgentPlace, type ThreadLine,
 } from "./agent-plan.js";
 
@@ -25,20 +28,31 @@ const T_RUN = "org_bridge_agent_run";
 const missing = (e: unknown): boolean => ["42P01", "42703"].includes((e as { code?: string })?.code ?? "");
 
 // ── 경로 ────────────────────────────────────────────────────────────────────────────────────
+// 새 칸을 만들기 전의 판에서도 읽는다. 예전 판에서 이미 은퇴한 담당은 저장된 켬 상태와 무관하게 중단한다.
+const routesSql = `SELECT r.bridge_id, r.seq, r.agent_key, r.match, r.routine, r.external, r.enabled,
+  r.created_by, extract(epoch FROM r.created_at)::text AS created_epoch,
+  ((to_jsonb(r)->>'retired_at') IS NOT NULL OR (r.enabled AND a.stage='retired')) AS retired
+  FROM ${T_ROUTE} r LEFT JOIN agent a ON a.key=r.agent_key AND a.tenant_id=r.tenant_id`;
 const routeOf = (x: Record<string, unknown>): AgentRoute => ({
   seq: Number(x.seq), agent_key: String(x.agent_key), match: (x.match ?? { on: "mention" }) as AgentRoute["match"],
-  routine: (x.routine as string | null) ?? null, external: x.external === true, enabled: x.enabled !== false,
+  routine: (x.routine as string | null) ?? null, external: x.external === true, enabled: x.enabled !== false && x.retired !== true,
+  ...(x.retired === true ? { retired: true as const } : {}),
 });
-/** 그 다리의 에이전트 경로(차례대로). 표가 아직 없으면(롤 창) 빈 목록 — 종전대로 앱 대상만. */
-export async function agentRoutesOf(bridgeId: string): Promise<AgentRoute[]> {
+// 만든 관리자는 봇을 정하지 않은 신호를 허락한 사람이다. 그 사람의 도구·컴퓨터·계정을 사용하지 않는다.
+type DeliveryRoute = AgentRoute & { revision: string; maker: string | null };
+/** 그 다리의 경로를 차례대로 읽는다. 접수용 조회에서만 판과 만든 사람을 함께 읽는다. */
+export function agentRoutesOf(bridgeId: string): Promise<AgentRoute[]>;
+export function agentRoutesOf(bridgeId: string, delivery: true): Promise<DeliveryRoute[]>;
+export async function agentRoutesOf(bridgeId: string, delivery = false): Promise<AgentRoute[]> {
   try {
-    return ((await itemsPool.query(`SELECT seq, agent_key, match, routine, external, enabled FROM ${T_ROUTE} WHERE bridge_id = $1 ORDER BY seq`, [bridgeId])).rows as Record<string, unknown>[]).map(routeOf);
+    const rows = (await itemsPool.query(`${routesSql} WHERE r.tenant_id=${TENANT_DEFAULT_EXPR} AND r.bridge_id = $1 ORDER BY r.seq`, [bridgeId])).rows as Record<string, unknown>[];
+    return rows.map(r => delivery ? { ...routeOf(r), revision: routeRevision(r), maker: (r.created_by as string | null) ?? null } : routeOf(r));
   } catch (e) { if (missing(e)) return []; throw e; }
 }
 /** 그 에이전트를 부르는 경로(다리마다) — 에이전트 설정 · 노출 경고가 읽는다. */
 export async function routesOfAgent(agentKey: string): Promise<Array<AgentRoute & { bridge_id: string }>> {
   try {
-    return ((await itemsPool.query(`SELECT bridge_id, seq, agent_key, match, routine, external, enabled FROM ${T_ROUTE} WHERE agent_key = $1 ORDER BY bridge_id, seq`, [agentKey])).rows as Record<string, unknown>[])
+    return ((await itemsPool.query(`${routesSql} WHERE r.tenant_id=${TENANT_DEFAULT_EXPR} AND r.agent_key = $1 ORDER BY r.bridge_id, r.seq`, [agentKey])).rows as Record<string, unknown>[])
       .map((x) => ({ ...routeOf(x), bridge_id: String(x.bridge_id) }));
   } catch (e) { if (missing(e)) return []; throw e; }
 }
@@ -49,10 +63,42 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
   const c = await itemsPool.connect();
   try {
     await c.query("BEGIN");
-    await c.query(`DELETE FROM ${T_ROUTE} WHERE bridge_id = $1`, [bridgeId]);
+    // 은퇴와 동시에 저장할 때도 은퇴한 담당을 다시 켜지 않는다. 두 경로는 에이전트 행부터 잡는다.
+    const targets = [...new Set(routes.map(r => r.agent_key))].sort();
+    const current = await c.query("SELECT key, stage FROM agent WHERE key=ANY($1::text[]) ORDER BY key FOR SHARE", [targets]);
+    const retired = new Set(current.rows.filter(a => a.stage === "retired").map(a => a.key));
+    if (routes.some(r => r.enabled && retired.has(r.agent_key))) {
+      throw new HttpError(409, "물러난 담당의 호출은 켤 수 없습니다. 새 담당을 지정해 주세요.");
+    }
+    // 공용 봇의 다른 규칙을 저장해도 그대로인 호출의 생성 시각·담당·중단 이유를 건드리지 않는다.
+    // 생성 시각은 이미 받은 일을 실행할 때 그때 그 규칙이 맞는지 다시 확인하는 데도 쓰인다.
+    const previous = (await c.query(
+      `SELECT r.*, to_jsonb(r) ? 'retired_at' AS tracks_retirement FROM ${T_ROUTE} r
+        WHERE bridge_id=$1 ORDER BY seq FOR UPDATE`, [bridgeId],
+    )).rows;
+    const same = (old: Record<string, unknown>, r: AgentRoute) => old.agent_key === r.agent_key
+      && old.routine === r.routine && old.external === r.external && isDeepStrictEqual(old.match, r.match);
+    const keep: number[] = [];
     for (const r of routes) {
+      const old = previous.find(x => Number(x.seq) === r.seq);
+      if (old && same(old, r) && old.enabled === r.enabled && !(old.retired_at && r.enabled)) {
+        if (old.retired_at) r.retired = true;
+        keep.push(r.seq);
+      }
+    }
+    await c.query(`DELETE FROM ${T_ROUTE} WHERE bridge_id=$1 AND seq <> ALL($2::int[])`, [bridgeId, keep]);
+    for (const r of routes) {
+      if (keep.includes(r.seq)) continue;
       await c.query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
         [bridgeId, r.seq, r.agent_key, JSON.stringify(r.match), r.routine, r.external, r.enabled, actor]);
+      // 순서가 바뀌었어도 은퇴로 꺼진 호출이면 다시 지정할 때까지 일반 대화로 넘기지 않는다.
+      const stopped = !r.enabled && previous.find(x => x.tracks_retirement && same(x, r)
+        && (x.retired_at || (x.enabled && retired.has(r.agent_key))));
+      if (stopped) {
+        await c.query(`UPDATE ${T_ROUTE} SET retired_at=COALESCE($3::timestamptz, now()) WHERE bridge_id=$1 AND seq=$2`,
+          [bridgeId, r.seq, stopped.retired_at]);
+        r.retired = true;
+      }
     }
     await c.query("COMMIT");
   } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; }
@@ -65,8 +111,8 @@ export async function removeAgentRoutes(bridgeId: string): Promise<void> {
 }
 
 /** 그 자리에 맞는 경로(없으면 null). */
-export async function routeFor(bridgeId: string, place: AgentPlace): Promise<AgentRoute | null> {
-  return matchAgentRoute(await agentRoutesOf(bridgeId), place);
+export async function routeFor(bridgeId: string, place: AgentPlace): Promise<DeliveryRoute | null> {
+  return matchAgentRoute(await agentRoutesOf(bridgeId, true), place, true);
 }
 
 // ── 넘기기 ────────────────────────────────────────────────────────────────────────────────────
@@ -107,19 +153,17 @@ async function limitOf(r: Receiver, agentKey: string, agentName: string, place: 
 
 const SLACK_USER = /^[UW][A-Z0-9]{4,20}$/;
 const THREAD_STANDING: Readonly<Record<ThreadLine["kind"], ContextLine["standing"]>> = { member: "member", self: "self", agent: "agent", outside: "unknown", bot: "bot" };
-/**
- * 그 경로를 만든 관리자 — 봇을 정하지 않은 신호로 이 에이전트를 깨워도 된다고 허락한 사람이다(떠났거나 더는 관리자가 아니면 코어가 받지 않는다).
- *  글을 쓴 사람이 아니다: 그 사람의 도구 · 컴퓨터 · 계정은 이 일에 쓰이지 않는다(v6/record/member-tools.askerOf).
- */
-export const routeMaker = async (bridgeId: string, seq: number): Promise<string | null> =>
-  ((await itemsPool.query(`SELECT created_by FROM ${T_ROUTE} WHERE bridge_id = $1 AND seq = $2`, [bridgeId, seq])).rows[0]?.created_by as string | null | undefined) ?? null;
 
 /**
  * 맞는 경로가 있는 글을 에이전트 실행으로 넘긴다 — 열쇠는 이미 쥐었다(core.work). 거른 · 실패한 까닭은 열쇠 행과 상태에 남기고, 직접 부른 사람에게만 안내한다.
  */
-export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPlace, route: AgentRoute): Promise<void> {
+export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPlace, route: DeliveryRoute): Promise<void> {
   const v = item.verdict;
   const key = v.key!;
+  if (route.retired) {
+    await filteredAgent(r, key, "물러난 담당의 호출을 중단했습니다");
+    return;
+  }
   //  신호(봇 글 — 리마인더 · 워크플로)는 부른 사람이 없어 안내가 가지 않는다 — 거절 · 실패면 그 스레드에 한 줄을 단다(조용히 사라지지 않게 · 격리 리뷰 2단계 R2 F4).
   const signalNote = async (why: string): Promise<void> => {
     if (!(route.match.from_bot === true && place.from_bot) || !r.hooks.postReply) return;
@@ -136,7 +180,11 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
     agent = (await itemsPool.query(`SELECT key, name, stage, sponsor_member FROM agent WHERE key = $1`, [route.agent_key])).rows[0] as typeof agent;
   } catch (e) { await failNote(`에이전트 '${route.agent_key}' 를 읽지 못했습니다: ${shortError(e)}`); return; }
   if (!agent) { await failNote(`에이전트 '${route.agent_key}' 가 없습니다(경로 ${route.seq}) — 다리의 에이전트 경로를 고칩니다`); return; }
-  if (agent.stage === "paused" || agent.stage === "retired") {
+  if (agent.stage === "retired") {
+    await filteredAgent(r, key, "물러난 담당의 호출을 중단했습니다");
+    return;
+  }
+  if (agent.stage === "paused") {
     await filteredAgent(r, key, `에이전트 '${agent.key}' 는 ${agent.stage === "paused" ? "멈춤" : "물러남"} 상태입니다`);
     await signalNote(`«${agent.name}» 는 지금 ${agent.stage === "paused" ? "멈춰" : "물러나"} 있어요`);
     if (v.explicit) await r.hooks.notice?.(r, item as never, refusalNotice(agent.name, agent.stage === "paused" ? "지금 멈춰 있어요." : "물러난 에이전트예요."));
@@ -185,13 +233,20 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   let runId: number;
   try {
     const [{ askAgent }, { liveAiRunDeps }, { AGENT_RECORD_APP_ID }] = await Promise.all([import("../../ai-runs/agent-handle.js"), import("../../ai-runs/live.js"), import("../../v6/record/enabled.js")]);
+    const deps = await liveAiRunDeps();
+    // 기존 다리도 참여자와 스레드를 조회한 사이에 바뀐 외부 허용·호출 조건을 적용한다.
+    const current = await routeFor(r.bridge.id, place);
+    if (!current?.enabled || current.revision !== route.revision) {
+      await filteredAgent(r, key, "호출 중단");
+      return;
+    }
     runId = (await askAgent({
       appId: AGENT_RECORD_APP_ID, requester: requester ?? agentMember, requesterKind: "member", source: r.hooks.jobSource, agentKey: agent.key, routine: route.routine,
       label: `${agent.name} · 슬랙 ${dm ? "DM" : place.on === "mention" ? "멘션" : "글"}${signal ? " · 신호" : external ? " · 바깥 사람" : ` · ${who}`}`.slice(0, 120),
-      who: { actor, trigger: signal ? "event" : "manual", createdBy: signal && !pinned ? await routeMaker(r.bridge.id, route.seq) : null, appId: null },
+      who: { actor, trigger: signal ? "event" : "manual", createdBy: signal && !pinned ? current.maker : null, appId: null },
       text: place.text.slice(0, 20_000), context: thread.map((l): ContextLine => ({ who: l.who, standing: THREAD_STANDING[l.kind], text: l.text })), attachments: (place.files ?? []).map((name, n) => ({ id: `file-${n + 1}`, name })),
       handed: { audience, how },
-    }, await liveAiRunDeps())).id;
+    }, deps)).id;
   } catch (e) {
     const status = (e as { status?: number })?.status;
     const code = (e as { body?: { code?: string } })?.body?.code;

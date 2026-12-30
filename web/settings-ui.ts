@@ -457,7 +457,8 @@ export function dialog(o: DialogOpts): Dialog {
   const close = (): void => {
     if (!live) return;
     live = false; document.removeEventListener('keydown', key, true); root.remove(); o.closed?.();
-    if (opener && document.contains(opener)) opener.focus();
+    // 다른 창이나 닫힘 처리에서 이미 옮긴 초점은 그대로 둔다.
+    if (document.activeElement === document.body && opener?.isConnected) opener.focus({ preventScroll: true });
   };
   const leave = (): void => mayLeave(root, close);
   const top = (): boolean => { for (let x = root.nextElementSibling; x; x = x.nextElementSibling) if (x.matches('.st-back, .st-pop, .ov-back')) return false; return true; };

@@ -10,12 +10,16 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
+import { choiceDiff, nextChoice, runChoiceOf, withChoice, type RunChoice } from "./run-setup.js";
+import { checkAgentModels } from "./work-limits.js";
 import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { currentToolName } from "../../mcp/tool-names.js";
-import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
+import { isValidCron } from "../../scheduler/cron-expr.js";
+import { registerDutyTools, SELF_STARTS_PER_DAY, oftenerThanHourly, growsPastDailyCap, turnedOffByItself } from "./self-duty.js";
+import { registerTriggerTools } from "./self-trigger.js";
+import { registerRecommendations } from "./app-recommendation.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 import { ALWAYS_TOOLS } from "./access-spec.js";
 import { agentToolNames } from "./agent-tools.js";
@@ -155,21 +159,6 @@ async function holdReview(q: Q, c: RecordCtx, r: Row, by: string, heldAt?: strin
   return moved;
 }
 
-/** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
-const oftenerThanHourly = (cron: string): boolean => cron !== '' && parseCron(cron).min.size > 1;
-/** 이 리듬이 하루에 많으면 몇 번 도나 — 날을 가리는 칸(일 · 월 · 요일)은 보지 않는다. */
-const startsPerDay = (r: { cron?: unknown } | undefined): number => { if (!r?.cron) return 0; const c = parseCron(String(r.cron)); return c.min.size * c.hr.size; };
-/** 스스로 정할 수 있는 하루 횟수(리듬을 모두 합쳐서) — 리듬마다 한 시간에 한 번이어도 여럿이면 쉬지 않고 돈다. */
-const SELF_STARTS_PER_DAY = 24;
-/**
- * 하루 횟수를 스스로 정할 수 있는 만큼 넘게 늘리나 — 넘으면 합계, 아니면 null.
- *  꺼 둔 것도 센다: 켠 것만 세면 «끄고 · 다른 것을 늘리고 · 다시 켜고» 를 되풀이해 상한을 끝없이 올린다.
- *  사람이 이미 상한보다 잦게 정해 둔 에이전트는 어느 리듬도 늘지 않을 때만 된다: 합계만 견주면 꺼 둔 리듬의 횟수를 켠 리듬으로 옮겨 실제로 도는 수를 늘린다.
- */
-const growsPastDailyCap = (before: unknown, after: readonly Routine[]): number | null => {
-  const total = after.reduce((n, r) => n + startsPerDay(r), 0), was = Array.isArray(before) ? (before as Row[]) : [];
-  return total > SELF_STARTS_PER_DAY && after.some((r) => startsPerDay(r) > startsPerDay(was.find((x) => x?.key === r.key))) ? total : null;
-};
 /**
  * 에이전트가 자기 일정(있던 리듬의 때 · 켬 · 끔)만 바꾸는가(#6802). 아니면 null — 종전대로 판정을 받는다.
  *  바로 확정하는 것은 정기 업무가 도는 중에 스스로 한 것과, 책임자 본인이 시킨 것뿐이다. 다른 사람 · 앱 · 봇의 글이 시킨 것은 그 글이 남의 에이전트의 일정을 바꾸게 되므로 책임자가 판정한다.
@@ -189,17 +178,10 @@ async function ownSchedule(q: Q, c: RecordCtx, cur: Row, routines: readonly Rout
   for (const key of change.turnedOn) if (!(await turnedOffByItself(q, cur, key))) return wait(`사람이 꺼 둔 리듬은 스스로 켜지 못한다(${key})`);
   return { by: OWN_SCHEDULE_REVIEWER, why: '에이전트가 자기 일정을 스스로 바꿈', self: true };
 }
-/** 이 리듬을 마지막으로 끈 것이 그 에이전트 자신인가 — 확정된 변경안을 최근 것부터 보고, 켜져 있던 것(없던 것)이 꺼진 첫 자리의 확정한 이름을 본다. 모르면 아니라고 본다. */
-async function turnedOffByItself(q: Q, cur: Row, key: string): Promise<boolean> {
-  const isOff = (v: unknown): boolean | null => { const r = Array.isArray(v) ? (v as Row[]).find((x) => x?.key === key) : undefined; return r ? r.enabled === false : null; };
-  for (const x of await q.all(`SELECT reviewed_by, coalesce(payload->'patch', payload->'create')->'routines' AS after, payload->'before'->'routines' AS before FROM change_request
-                                WHERE kind='agent_change' AND target_kind='agent' AND target_id=$1 AND status='applied' AND coalesce(payload->'patch', payload->'create')->'routines' IS NOT NULL
-                                ORDER BY applied_at DESC, id DESC`, [cur.id]))
-    if (isOff(x.after) === true && isOff(x.before) !== true) return x.reviewed_by === OWN_SCHEDULE_REVIEWER;
-  return false;
-}
-
 export function registerWrites(def: Def): void {
+  registerDutyTools(def);
+  registerTriggerTools(def);
+  registerRecommendations(def);
   // ---------- 에이전트 정의 ----------
   def('agent_define', W, async (q, c, i) => {
     //  잠그고 읽는다 — 리듬은 목록을 통째로 갈아 끼우므로, 읽은 뒤 사람이 고친 것을 덮지 않게(#6802 판정 없이 바로 반영되는 길이 생겼다).
@@ -274,6 +256,9 @@ export function registerWrites(def: Def): void {
       if (Object.keys(diff).length) runSetup = diff;
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
+    if (!cur || routines || runSetup?.model !== undefined || i.stage !== undefined) {
+      checkAgentModels({ stage:i.stage ?? cur?.stage, run_setup:withChoice(cur?.run_setup,runSetup), routines:routines ?? cur?.routines },cur ?? undefined);
+    }
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),

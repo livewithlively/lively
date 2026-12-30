@@ -191,6 +191,13 @@ export interface Harness {
   askModeArgv?: string[];
   /** 모델마다 허용 추론강도가 다를 때 UI가 잘못된 조합을 만들지 않게 하는 표. 미지정 모델은 --effort 전체 선택지를 쓴다. */
   effortsByModel?: Record<string, string[]>;
+  /**
+   * 그 회사가 **없앤 모델** → 대신 쓰라고 정한 모델(#6830). 없앤 이름은 --model 선택지에서 뺀다 — 무인 실행은 그것만으로 기본값을 쓴다(automationFlags).
+   *  그런데 저장해 둔 세션 설정(세션 복제 · 상시 세션 · 프로젝트의 실행 기본값)과 지난 대화에는 그 이름이 남아 있다. 그 이름으로 세션을
+   *  만들거나 그 모델로 끝난 대화를 이어 열면 대신할 모델로 연다(harness-models currentModel). 표에 없으면 «허용 목록에 없습니다» 로
+   *  세션이 열리지 않는다. 에이전트 설정과 위탁에 적힌 이름도 바꾼다(movedModel).
+   */
+  movedModels?: Record<string, string>;
   // #1516 런처 안내의 하네스별 부분(harnessFailNotice 가 읽는다 — 문구를 그 함수에 하드코딩하지 않는다).
   //  · loginCmd: 비정상 종료의 주원인이 '자격 만료'이고 **셸에서 한 줄로** 복구되는 하네스(codex)만. 있으면
   //    안내가 재시작 대신 이 명령을 준다.
@@ -319,25 +326,29 @@ export const HARNESSES: Harness[] = [
     //  ⚠ 낡은 문자열에 사용자가 묶이는 것은 여전히 막는다 — 화면은 이 값을 **기억에 저장하지 않는다**(사람이
     //   직접 고른 값만 저장). 그래서 codex 가 기본을 올려 이 줄을 고치면, 손대지 않은 사람은 그대로 따라온다.
     flags: [
-      // 중앙 세션 이미지와 함께 갱신한다 — codex-cli 0.172.0 `codex debug models` 실측(2026-11-24 · 2026-12-06 gpt-6.2-sol).
+      // 중앙 세션 이미지와 함께 갱신한다 — `codex debug models` 실측(0.172.0 2026-11-24 · 2026-12-06 gpt-6.2-sol · 0.180.0 2026-12-29).
       //  ⚠ 모델은 codex 를 올리지 않아도 OpenAI 서버가 새로 내려준다(0.172.0 그대로 6.2-sol 이 생겼다 — 맥미니 models_cache.json 실측).
       //   이 줄은 손으로 적는 표라 새 모델이 나올 때마다 뒤처진다(11-04 6.1 추가 → 11-06 중앙 0.157.1 이 몰라 뺌 → 11-24 다시 넣음 → 12-06 6.2).
-      // 자동화·새 세션 기본 모델은 유지하고, 지원하는 6.x 모델을 명시적으로 고를 수 있게 한다.
-      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"], default: "gpt-6-sol" },
+      //  ⚠ 없어지기도 한다 — OpenAI 가 2026-12-02 에 고르는 목록에서 gpt-5.6-sol · gpt-5.6-terra 를 뺐고, ChatGPT 로그인으로 그 이름을 주면
+      //   «The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account.» 로 곧바로 끝난다(실측 2026-12-29, 0.180.0 exec · TUI).
+      //   그 이름이 AUTOMATION_DEFAULTS.codex 여서, ChatGPT 로그인으로 도는 무인 작업은 모델을 따로 정하지 않으면 모두 실패했다(#6830).
+      //   뺀 이름은 아래 movedModels 에 적는다.
+      { name: "--model", label: "모델", desc: "", type: "select", choices: ["", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"], default: "gpt-6-sol" },
       // Codex CLI는 현재 launch-time reasoning effort를 config로 받는다. 일반 --effort 플래그가 아니라
       // session 생성기에서 별도 argv로 정규화한다. UI 계약은 다른 하네스와 동일하게 유지한다.
       { name: "--effort", label: "추론강도(effort)", desc: "", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max", "ultra"], default: "medium" },
     ],
-    effortsByModel: {   // codex-cli 0.172.0 `codex debug models` 의 supported_reasoning_levels
+    effortsByModel: {   // `codex debug models` 의 supported_reasoning_levels(0.180.0 까지 같다)
       "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6.1-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6.1-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-6-luna": ["low", "medium", "high", "xhigh", "max"],
-      "gpt-5.6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"],
-      "gpt-5.6-terra": ["low", "medium", "high", "xhigh", "max", "ultra"],
       "gpt-5.6-luna": ["low", "medium", "high", "xhigh", "max"],
     },
+    // 대신할 모델은 OpenAI 가 정한 짝이다(learn.chatgpt.com/docs/models). 그 문서는 2026-12-23 부터 쓰던 대화도 옮긴다고 하지만 CLI 0.180.0 으로
+    //  이어 연 대화는 옛 모델 그대로 매 턴 실패했다(실측 2026-12-29, resume · 터미널 화면). 그래서 이어 열 때도 우리가 바꾼다(sessions.ts).
+    movedModels: { "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-terra": "gpt-6.1-terra" },
     // #5332 실측(codex-cli 0.166.0, tmux) — 떠 있는 세션에서 그 자리에서 바뀐다(새 세션으로 넘길 일이 아니다):
     //   `/model gpt-6.1-sol`                  → «Model changed to gpt-6.1-sol medium for this session only» (강도는 그 모델 기본으로 되돌아간다)
     //   `/model --reasoning=xhigh`            → 모델은 그대로 강도만
@@ -479,19 +490,16 @@ export function sessionFlagDefaults(harnessKey: string, list: readonly Harness[]
 //  그래서 리브는 **대화 등급(chat)** 으로 뜨고, 2턴 지시를 넣을 때만 **증류 등급(distill = 새 세션 화면 기본)** 으로 올린다.
 //
 //  · 대화 등급은 하네스마다 «새 세션 기본 위에 덮을 값» 만 적는다. 없으면 두 등급이 같다(올릴 것도 없다).
-//  · claude 와 codex 를 나눈다 — 둘 다 떠 있는 세션에서 모델·강도를 입력칸 한 줄로 바꿀 수 있다(runtimeCmd). 모델 값이 하나뿐인 grok 은
-//    나눌 이유가 없고, antigravity·opencode 는 떠 있는 채로 바꾸는 명령이 없다.
-//  · codex(#6302) — 대화 등급은 claude 와 같은 자리다: claude 의 sonnet/high 가 무인 자동화 기본(AUTOMATION_DEFAULTS.claude)과 같은 값이듯
-//    codex 도 AUTOMATION_DEFAULTS.codex(gpt-5.6-sol · medium — 증류·분류 잡이 도는 수준, #4008)다. 증류 등급은 새 세션 화면 기본
-//    (gpt-6-sol · medium)이라 2턴 직전에 모델 한 축이 오른다. 두 값이 갈리지 않게 시험(session-flag-defaults E12)이 대화 등급 =
-//    AUTOMATION_DEFAULTS.codex 를 강제한다.
+//  · claude 만 나눈다. 모델 값이 하나뿐인 grok 은 나눌 이유가 없고, antigravity·opencode 는 떠 있는 채로 바꾸는 명령이 없다.
+//  · codex 는 #6302 부터 나눴다가(대화 gpt-5.6-sol → 증류 gpt-6-sol) 2026-12-29 에 합쳤다(#6830). gpt-5.6-sol 이 없어져 대화 등급으로 연
+//    세션이 첫 말부터 실패했고, 무인 자동화의 새 기본값(gpt-6.2-sol)을 대화 등급으로 두면 2턴에 오히려 옛 모델로 내려간다. 둘 다 새 세션 화면
+//    기본(gpt-6-sol · medium)이다. 그 전에 gpt-5.6-sol 로 열어 둔 리브 세션은 2턴 직전에 그대로 올라간다(livDistillRaise).
 //    종전엔 «codex 는 판에 따라 다시 열어야 바뀐다(#5332)» 고 나누지 않았다 — 그건 0.157.1 의 사정이다. 0.166.0 부터 `/model <모델>
 //    --reasoning=<강도>` 가 그 자리에서 바뀌고(실측 · runtimeCmd 머리말) 중앙 세션 이미지는 0.172.0 이다. 그래서 스윕(second-turn-sweep)은
 //    **그 세션의 판**을 보고(codex-runtime-switch.codexSwitchPlan) 그 명령을 아는 판에서만 올린다 — 모르는 판·옛 판은 종전대로 올리지
-//    않고 2턴을 넣는다(그때 2턴은 대화 등급으로 돈다 — 자동 증류와 같은 수준이다).
+//    않고 2턴을 넣는다.
 export const LIV_CHAT_OVERRIDES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   claude: { "--model": "sonnet", "--effort": "high" },
-  codex: { "--model": "gpt-5.6-sol", "--effort": "medium" },
 };
 export type LivTier = "chat" | "distill";
 
@@ -572,7 +580,9 @@ export function livDistillCommands(harnessKey: string, current: Readonly<Record<
 // 값의 근거(codex·antigravity 는 2026-09-16 #4008 · claude 는 2026-10-28 · 각 CLI 실측 목록과 대조):
 //  · claude      sonnet/high       — 2026-10-28 결정. #2467(8/31) 의 «증류는 소넷 고정 · effort high» 로 되돌렸다(#4008 에서 opus/low 였다).
 //                                    별칭 `sonnet` = 최신 Sonnet.
-//  · codex       gpt-5.6-sol/medium
+//  · codex       gpt-6.2-sol/medium — 2026-12-29 에 gpt-5.6-sol 에서 바꿨다(#6830). OpenAI 가 gpt-5.6-sol 을 없애면서 대신 쓰라고 정한 모델이고,
+//                                    등록 에이전트의 Codex 실행(agent-jobs/runner.ts codexScheduleArgv)이 이미 쓰는 값이다. Codex CLI 0.166.0 부터 안다.
+//                                    ⚠ 이 이름도 언젠가 없어진다. 그때 이 값과 --model 선택지, movedModels 를 함께 고친다.
 //  · antigravity gemini-3.8-flash-high — 이 하네스는 모델 이름에 강도가 박혀 있고(`-high`) --effort 도 따로 받는다.
 //  · grok        grok-4.6/medium   — 지정 없음. `grok models` 에 모델이 하나뿐이라 그것 + 중간 강도로 둔다.
 //
@@ -582,7 +592,7 @@ export function livDistillCommands(harnessKey: string, current: Readonly<Record<
 export interface AutomationRun { model: string; effort: string }
 export const AUTOMATION_DEFAULTS: Record<string, AutomationRun> = {
   claude: { model: "sonnet", effort: "high" },
-  codex: { model: "gpt-5.6-sol", effort: "medium" },
+  codex: { model: "gpt-6.2-sol", effort: "medium" },
   antigravity: { model: "gemini-3.8-flash-high", effort: "high" },
   grok: { model: "grok-4.6", effort: "medium" },
 };
@@ -593,6 +603,15 @@ function flagAccepts(harnessKey: string, flag: string, value: string): boolean {
   const def = HARNESSES.find((h) => h.key === harnessKey)?.flags.find((f) => f.name === flag);
   if (!def) return false;
   return !def.choices || def.choices.includes(value);
+}
+
+/**
+ * 없앤 모델이면 대신할 모델, 아니면 그대로(순수, #6830) — 에이전트 설정과 위탁에 적힌 모델이 지난다. 그대로 두면 그 실행이 매번 실패한다.
+ *  세션은 그 컴퓨터의 목록까지 보고 정한다(harness-models currentModel).
+ */
+export function movedModel(harnessKey: string, model: string): string {
+  const moved = HARNESSES.find((h) => h.key === harnessKey)?.movedModels;
+  return moved && Object.hasOwn(moved, model) ? moved[model]! : model;
 }
 
 /**
@@ -778,6 +797,10 @@ export interface PreparedAppSession {
 }
 
 export interface CreateInput {
+  /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
+  agentKey?: string;
+  /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
@@ -787,6 +810,8 @@ export interface CreateInput {
   label: string; rootKey: string; subpath: string; harness: string; flags: Record<string, unknown>; autoApprove: boolean; invites?: unknown; projectId?: number; projectSrc?: "v6" | "org"; loginProfile?: boolean; resume?: string; readOnly?: boolean; incognito?: boolean;
   /** #6705 · #6706 — 다른 컴퓨터에서 옮겨 오거나 새 사양으로 다시 뜨는 세션의 시도와, 미리 잡아 둔 자리(terminal/local-seats.ts). 게이트웨이의 이동 처리만 싣는다. */
   seat?: { attempt: string; reservation: string };
+  /** 예약을 지원하지 않는 자리로 이동한 경우에도 훅의 보고에 새 시도 번호가 필요하다. */
+  reportAttempt?: string;
   /**
    * #4418 — `label` 의 **원래 출처**. 있던 세션을 잇는 길(복원 · 다른 AI 로 전환)만 싣는다 — 그 길은 저장된 이름을 `label` 로
    *  싣고 오는데, 출처가 없으면 «받아 온 이름 = 사람 것» 으로 읽혀 새 id 로 뜨는 순간 규칙 이름도 사람 이름으로 굳는다.
@@ -811,6 +836,8 @@ export interface CreateInput {
   //  규약: 정책은 게이트웨이, 노드는 기계적 실행). 중앙 경로엔 없다(createSession 이 스스로 굽는다). null 토큰 = 안 싣는다.
   //  secrets(#6811) — 만든 사람이 세션에 넣을 비밀값을 저장해 두었다. 노드는 DB 를 못 보므로 실어 보내고, 값은 세션이 떠서 스스로 받는다.
   preissued?: { id: string; hookToken: string | null; mcpToken: string | null; secrets?: boolean };
+  /** 서버가 미리 발급한 이번 대화에만 적용한다. */
+  assetScope?: import("../agent-runtime/session-asset-plan.js").SessionAssetScope;
   // #4694 — **같은 id 로 다시 띄운다**(복원 전용). 끊긴 세션을 새 id 가 아니라 그 id 그대로 되살려 주소·장부 행·이름·핀·소속·
   //  아웃박스가 그대로 이어지게 한다(종전엔 새 id + 옛 행 이정표 superseded_by — #2231·#2402·#3555·#3891 이 그 대가였다).
   //  preissued 와 다른 점: 접두어·형식이 안 맞으면 조용히 새 id 를 만들지 않고 **던진다**(부르는 쪽이 그 id 를 기대한다) ·
@@ -933,13 +960,16 @@ export interface CreateInput {
 // 기본값(off)을 읽으면 마우스 추적을 끈 채 시작한다. 현재 pane의 세션에서 먼저 켠다.
 const CODEX_TMUX_MOUSE_SETUP = 'if [ "$1" = codex ] && [ -n "${TMUX_PANE:-}" ]; then tmux set-option -t "$TMUX_PANE" mouse on >/dev/null 2>&1 || true; fi';
 
+// 실행별 설정을 준비한 경우에만 이 판의 정리 절차를 붙인다. 재시도와 복구 셸은 유지한다.
+export const HARNESS_EXIT = 'lively_finish() { exit "$1"; }';
 const LAUNCH_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; shift 2',
   CODEX_TMUX_MOUSE_SETUP,
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && exit 0',
+  '[ "$rc" -eq 0 ] && lively_finish 0',
   // 127 = 명령을 못 찾음(셸 규약) — "하네스가 죽었다"와 원인·처방이 전혀 다르다(#1541 실측: GUI 가 구운 좁은
   //  PATH 로 노드가 떠서 pane 이 claude 를 못 찾음). 이 갈래만 다른 안내를 찍는다.
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
@@ -969,6 +999,7 @@ const LAUNCH_SH = [
 //   · 게이트웨이 주소·워크스페이스 머리글은 훅과 같은 출처다(kit/hooks/work-flag.mjs SCOPE_HDRS).
 const LAUNCH_STOP_SH = [
   'set -m',
+  HARNESS_EXIT,
   'notice=$1; notfound=$2; nres=$3; shift 3',
   CODEX_TMUX_MOUSE_SETUP,
   'case "$nres" in ""|*[!0-9]*) nres=0;; esac',
@@ -988,8 +1019,10 @@ const LAUNCH_STOP_SH = [
   '  case "$gw" in http://*|https://*) ;; *) return 0;; esac; case "$gw" in *[!A-Za-z0-9._:/-]*) return 0;; esac',
   '  ws=${LVLY_TENANT_SLUG:-}; case "$ws" in *[!A-Za-z0-9._-]*) ws=;; esac',
   '  st=${t0:-0}; case "$st" in ""|*[!0-9]*) st=0;; esac',
+  '  rid=${LIVELY_SESSION_REPORT_ID:-}; case "$rid" in *[!0-9a-f]*) return 0;; esac',
   '  for _try in 1 2; do',
-  '    { printf \'header = "authorization: Bearer %s"\\n\' "$tok"; printf \'header = "x-lively-session: %s"\\n\' "$sid"; [ -n "$ws" ] && printf \'header = "x-lively-workspace: %s"\\n\' "$ws"; } \\',
+  '    { printf \'header = "authorization: Bearer %s"\\n\' "$tok"; printf \'header = "x-lively-session: %s"\\n\' "$sid";',
+  '      [ -n "$rid" ] && printf \'header = "x-lively-session-report: %s"\\n\' "$rid"; [ -n "$ws" ] && printf \'header = "x-lively-workspace: %s"\\n\' "$ws"; } \\',
   '      | curl -fsS -m 3 -o /dev/null -K - -X POST -H \'content-type: application/json\' --data "{\\"code\\":$1,\\"quick\\":$2,\\"t0\\":$st}" "${gw%/}/api/ui/terminal/sessions/$sid/ended" >/dev/null 2>&1 && return 0',
   '    sleep 1',
   '  done',
@@ -1005,7 +1038,7 @@ const LAUNCH_STOP_SH = [
   't0=$(clock)',
   '"$@"',
   'rc=$?',
-  '[ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '[ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   'early; e=$?',
   //  ② 이어 열기가 곧바로 죽었다 → 이어 열기 인자를 빼고 새 대화로 한 번 더. 갈래는 **종료코드 1** 뿐이다 — 없는 대화 id 로 열면 claude·codex 가
   //   1 로 끝난다(T2 실측). 그 밖(127 실행 파일 없음 · 137 메모리 부족 강제 종료 · 143 신호)은 «대화를 못 찾았다» 가 아니다 — 새 대화로 열면
@@ -1020,11 +1053,11 @@ const LAUNCH_STOP_SH = [
   '  t0=$(clock)',
   '  "$@"',
   '  rc=$?',
-  '  [ "$rc" -eq 0 ] && { report 0 0; exit 0; }',
+  '  [ "$rc" -eq 0 ] && { report 0 0; lively_finish 0; }',
   '  early; e=$?',
   'fi',
   //  ① 한동안 돌던 하네스가 죽었다 → 셸 없이 끝낸다(tmux 가 끝나면 컨테이너도 걷힌다 — 다시 열면 이어진다).
-  '[ "$e" -eq 1 ] && { report "$rc" 0; exit "$rc"; }',
+  '[ "$e" -eq 1 ] && { report "$rc" 0; lively_finish "$rc"; }',
   //  ③ 기동하자마자 죽었다(또는 시계를 못 읽었다) → 원인을 읽고 고칠 수 있게 안내와 셸을 남긴다(종전 런처와 같다).
   'if [ "$rc" -eq 127 ]; then printf \'\\n%s\\n\' "$notfound"; else printf \'\\n%s\\n\' "$notice"; fi',
   //  #4783 — 기동 직후에 죽었으면 «기동 실패», 시계를 못 읽어 모르면 «비정상 종료» 로 알린다(어느 쪽이든 오류다). 안내를 먼저 찍고 알린다.

@@ -53,13 +53,13 @@ const sessionAgentAttach: Capability = {
       throw new HttpError(403, `에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아니라 붙이지 못한다 — 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 한다`, { body: { code: "not_requester" } });
     }
     await attachSessionAgent(session, member, key);
-    //  실행 세션이면 맥락 리비전을 올린다 — 다음 턴에 맥락 훅이 프로젝트 맥락 앞에 이 글을 싣는다. 프로젝트에 묶이지 않은 세션은 맥락 훅이 아무것도 싣지 않으므로
-    //   «다시 싣는다» 고 말하지 않는다(격리 리뷰 4단계 R1 F4) — 그때는 이 응답의 글이 전부이고, 흐려지면 session_agent 로 다시 읽는다.
+    // 기존 reinjects는 프로젝트 본문과 함께 주입하는지 나타낸다. 새 키트는 프로젝트가 없어도 역할만 따로 받는다.
     const bumped = await bumpSessionContext(session, member).catch(() => false);
     const reinjects = bumped && (await executionSessionProject(session, member).catch(() => null))?.project_id != null;
     return { attached: true, session, agent: { key, name: a.name }, reinjects,
-      ...(reinjects ? {} : { note: "이 세션은 프로젝트에 묶이지 않아 이 글을 다시 싣지 않는다 — 긴 대화가 요약되면 session_agent 로 다시 읽는다" }),
-      context_md: await agentContextMd(key, member) };
+      role_on_change: bumped,
+      ...(reinjects ? {} : { note: "프로젝트에 묶이지 않아 프로젝트 안내는 없습니다. 담당 안내를 받지 못하면 session_agent로 다시 읽으세요." }),
+      context_md: await agentContextMd(key, member, session) };
   },
 };
 
@@ -106,15 +106,37 @@ const sessionAgent: Capability = {
       note: `붙여 둔 에이전트 '${key}' 로는 지금 일하지 않는다(멈춤 · 물러남 · 요청 관계 밖) — 기본 에이전트로 일하고 기록 · 지식은 사람의 것으로 적힌다. session_agent_detach 로 뗀다` };
     const a = (await itemsPool.query(`SELECT key, name, stage FROM agent WHERE key = $1`, [key])).rows[0] as { key: string; name: string; stage: string } | undefined;
     if (typeof input.skill === "string" && input.skill.trim()) {
-      const sk = await agentSkillOf(key, input.skill.trim());
+      const sk = await agentSkillOf(key, input.skill.trim(), { session, member });
       if (!sk) throw new HttpError(404, `에이전트 '${key}' 의 스킬 '${input.skill.trim()}' 이 없다`);
       return { session, agent: a ?? { key }, skill: sk };
     }
-    return { session, agent: a ?? { key }, default: false, usable: true, context_md: await agentContextMd(key, member) };
+    return { session, agent: a ?? { key }, default: false, usable: true, context_md: await agentContextMd(key, member, session) };
   },
 };
 
-export const sessionAgentCapabilities: Capability[] = [sessionAgentAttach, sessionAgentDetach, sessionAgent];
+// 선택 목록에서는 역할·책임자·비공개 기록을 읽지 않는다. 같은 조건을 실제로 붙일 때 다시 검사한다.
+const sessionAgents: Capability = {
+  name: "session_agents",
+  title: "대화를 맡길 수 있는 에이전트",
+  description: "현재 구성원이 새 대화 또는 기존 대화의 담당으로 선택할 수 있는 에이전트와 웍스 기본값을 확인한다.",
+  scope: "memory", mutates: false, input: {},
+  expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/session-agents"], parse: () => ({}) }] },
+  handler: async (_input, user) => {
+    await requireOn();
+    const me = user.userId;
+    if (!me || user.appId || user.appServer || user.toolCeiling != null) throw new HttpError(403, "대화를 여는 구성원만 담당을 고를 수 있습니다.");
+    const [result, teams, base] = await Promise.all([
+      itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage IN ('learning','probation','working') ORDER BY name, key"),
+      teamsOfMember(me), readDefaultAgent(),
+    ]);
+    const agents = result.rows.filter(a => personMayRequest(
+      effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), me, teams, String(a.sponsor_member),
+    )).map(a => ({ key: a.key, name: a.name, default: a.key === base?.key }));
+    return { agents };
+  },
+};
+
+export const sessionAgentCapabilities: Capability[] = [sessionAgentAttach, sessionAgentDetach, sessionAgent, sessionAgents];
 
 //  에이전트 기록이 꺼진 워크스페이스의 세션 도구 목록에는 싣지 않는다 — 기록 도구와 같은 문(격리 리뷰 4단계 R1 F6). 떼기는 핸들러가 꺼져 있어도 받는다.
-addToolGate(["session_agent_attach", "session_agent_detach", "session_agent"], agentRecordEnabled);
+addToolGate(sessionAgentCapabilities.map(cap => cap.name), agentRecordEnabled);

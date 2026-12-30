@@ -109,9 +109,14 @@ function makeClient(c) {
     const end = Math.min(st.size, from + MAX_DELTA);
     let buf;
     try {
-      const fh = await fsp.open(filePath, "r");
-      try { const want = end - from; const b = Buffer.alloc(want); const { bytesRead } = await fh.read(b, 0, want, from); buf = b.subarray(0, bytesRead); }
-      finally { await fh.close(); }
+      const bound = !extra?.parent && c.transcriptIdentity;
+      const fh = await fsp.open(filePath, bound ? fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0) : "r");
+      try {
+        if (bound && identityOf(await fh.stat({ bigint: true })) !== bound) return { size: null, bytes: null, status: 0 };
+        const want = end - from, b = Buffer.alloc(want);
+        const { bytesRead } = await fh.read(b, 0, want, from);
+        buf = b.subarray(0, bytesRead);
+      } finally { await fh.close(); }
     } catch { return { size: st.size, bytes: null, status: 0 }; }
     if (!buf || !buf.length) return { size: st.size, bytes: from, status: 200 };
     try {
@@ -267,6 +272,30 @@ const settleLastReply = async (filePath, from, want, untilMs) => {
   }
 };
 
+// 실행별 설정 폴더의 projects/sessions 링크는 하네스가 끝나면 사라진다.
+// 뒤늦게 시작한 훅과 업로더에는 이 대화가 실제로 쓰던 프로필 안의 원본 한 개만 넘긴다.
+const identityOf = st => [st.dev, st.ino, st.birthtimeNs].join(":");
+async function retainedTranscript(file, sid, harness) {
+  const profile = process.env.LIVELY_SESSION_HISTORY_ROOT;
+  const view = harness === "codex" ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR;
+  if (!profile || !view || !path.isAbsolute(view) || path.basename(path.dirname(view)) !== "session-views" ||
+      !/^[a-f0-9]{32}$/.test(path.basename(view))) return { transcriptPath: file };
+  const folder = harness === "codex" ? "sessions" : "projects";
+  if (!path.isAbsolute(profile) || path.basename(profile) !== folder || !path.isAbsolute(file)) return null;
+  const original = await fsp.realpath(profile);
+  const from = [path.join(view, folder), profile, original].find(root => file.startsWith(root + path.sep));
+  if (!from) return null;
+  const name = path.basename(file);
+  if (name !== sid + ".jsonl" && !(harness === "codex" && name.startsWith("rollout-") && name.endsWith("-" + sid + ".jsonl"))) return null;
+  const rel = path.relative(from, file);
+  if (path.isAbsolute(rel) || rel.split(path.sep).includes("..")) return null;
+  const transcriptPath = path.join(original, rel);
+  const st = await fsp.lstat(transcriptPath, { bigint: true });
+  if (!st.isFile() || st.nlink !== 1n || (process.geteuid && st.uid !== BigInt(process.geteuid())) ||
+      await fsp.realpath(transcriptPath) !== transcriptPath) return null;
+  return { transcriptPath, transcriptIdentity: identityOf(st) };
+}
+
 const main = async () => {
   const startedAt = Date.now();
   // 0) 읽기전용·인코그니토(⑥) — 네트워크를 한 번도 타지 않고 끝낸다. 구 boolean env 도 본다(전이기 dual-env, #1007+).
@@ -281,13 +310,16 @@ const main = async () => {
   let ev = {};
   try { ev = JSON.parse(stdinData || "{}") || {}; } catch { return; }
   const sessionId = String(ev.session_id || ev.sessionId || "").trim();
-  const transcriptPath = String(ev.transcript_path || ev.transcriptPath || "").trim();
-  if (!sessionId || !transcriptPath) return;   // 이 정보가 없으면(구 하네스·비Claude) 캡처 불가 — 조용히 종료.
+  const reportedPath = String(ev.transcript_path || ev.transcriptPath || "").trim();
+  if (!sessionId || !reportedPath) return;   // 이 정보가 없으면(구 하네스·비Claude) 캡처 불가 — 조용히 종료.
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(sessionId)) return;
 
   // 대화 id(sessionId)와 실행 세션 id는 별개다. 프로젝트 귀속은 cwd가 아니라 실행 세션 DB 바인딩으로 서버가 해석한다.
   const directExecution = String(process.env.LIVELY_SESSION_ID || "").trim();
   const harness = String(process.env.LIVELY_HARNESS || "claude").trim().toLowerCase();
+  const original = await retainedTranscript(reportedPath, sessionId, harness);
+  if (!original) return;
+  const { transcriptPath } = original;
   const codexExecution = String(process.env.CODEX_THREAD_ID || process.env.CODEX_SESSION_ID || "").trim();
   const claudeExecution = String(process.env.CLAUDE_SESSION_ID || "").trim();
   const executionId = directExecution
@@ -312,8 +344,8 @@ const main = async () => {
   //  없으면 안 붙인다(primary = 종전). 안 붙이면 secondary 세션의 기록이 primary 에 쌓인다(소속 불일치).
   const wsSlug = (process.env.LVLY_TENANT_SLUG || "").trim();
   const fgLeft = () => Math.max(500, Math.min(6000, BUDGET_MS - (Date.now() - startedAt)));
-  const cl = makeClient({ base, token, executionId, wsSlug, nodeId, harness });
-  const target = { base, nodeId, sessionId, transcriptPath, harness, executionId, wsSlug };
+  const target = { base, nodeId, sessionId, ...original, harness, executionId, wsSlug };
+  const cl = makeClient({ ...target, token });
   const lock = lockPath(nodeId, sessionId);
 
   //  ⑨ 세션이 내려가는 중 — 네트워크를 타기 전에 뒤에서 올리는 판부터 띄우고 끝낸다(정책 확인·올리기는 그 판이 한다).

@@ -41,6 +41,9 @@ try {
       at_offset BIGINT NOT NULL, data BYTEA NOT NULL, raw_len BIGINT, codec TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (node_id, session_id, at_offset));
   `);
+  // 실제 부팅과 같이 웍스별 복합키를 만든 뒤 append의 충돌 판정을 검증한다.
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
+  await ensureTenantColumn();
   const S = await import("../dist/v6/session-log-store.js");
   const B = (s) => Buffer.from(s, "utf8");
 
