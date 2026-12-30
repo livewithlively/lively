@@ -68,13 +68,27 @@ async function apple(){
   }
   const subs = (await api("submissions",app+"/reviewSubmissions?limit=20")).data;
   log("reviews",subs.map(s=>[s.id,s.attributes.platform,s.attributes.state]));
-  for(const v of versions.slice(0,2)){
+  const prior=versions.find(v=>v.id==="3bc7cff3-379b-49e4-b31b-63c83ae99b93");
+  let next=versions.find(v=>v.attributes.versionString===VERSION);
+  if(OP==="ios-prepare"){
+    check(current && current.attributes.processingState==="VALID" && !current.attributes.expired && current.attributes.usesNonExemptEncryption===false && current.attributes.buildAudienceType==="APP_STORE_ELIGIBLE","pending or invalid build");
+    check(prior && versions[0]===prior && !next && subs.every(s=>s.attributes.state==="COMPLETE"),"other review or draft");
+    const attributes={platform:"IOS",versionString:VERSION,releaseType:"AFTER_APPROVAL",copyright:prior.attributes.copyright};
+    next=(await api("create version","appStoreVersions","POST",{data:{type:"appStoreVersions",attributes,relationships:{app:rel("apps",APP),build:rel("builds",current.id)}}})).data;
+    log("prepared version",next.id,next.attributes.versionString,next.attributes.releaseType,next.attributes.appVersionState);
+    const loc=await api("new locale","appStoreVersions/"+next.id+"/appStoreVersionLocalizations");
+    check(loc.data.length===1 && loc.data[0].attributes.locale==="ko","Korean locale");
+    const id=loc.data[0].id;
+    await api("whats new","appStoreVersionLocalizations/"+id,"PATCH",{data:{type:"appStoreVersionLocalizations",id,attributes:{whatsNew:NOTES}}});
+    log("Korean release notes updated");
+  }
+  for(const v of [prior,next].filter(Boolean)){
     const base="appStoreVersions/"+v.id+"/";
     const loc = await api("locales",base+"appStoreVersionLocalizations");
-    log(v.attributes.versionString,"locale",loc.data.map(l=>[l.attributes.locale,!!l.attributes.whatsNew,!!l.attributes.description,!!l.attributes.supportUrl]));
+    log(v.attributes.versionString,"locale",loc.data.map(l=>[l.attributes.locale,!!l.attributes.whatsNew,!!l.attributes.description,!!l.attributes.supportUrl,l.attributes.whatsNew===NOTES]));
     const detail = await api("review details",base+"appStoreReviewDetail?include=appStoreReviewAttachments");
     const d=detail.data?.attributes;
-    log(v.attributes.versionString,"review metadata",d && {demo:d.demoAccountRequired,login:!!d.demoAccountName,pass:!!d.demoAccountPassword,notes:!!d.notes,contact:!!d.contactEmail,files:detail.included?.length});
+    log(v.attributes.versionString,"review metadata",d && {demo:d.demoAccountRequired,login:!!d.demoAccountName,pass:!!d.demoAccountPassword,notes:!!d.notes,contact:!!d.contactEmail,files:detail.included?.length,video:detail.included?.map(f=>[f.attributes.fileName.endsWith('.mp4'),f.attributes.fileSize,f.attributes.assetDeliveryState?.state])});
     const attached = await api("linked build",base+"build");
     log(v.attributes.versionString,"linked",attached.data?.attributes?.version);
   }

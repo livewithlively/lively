@@ -6,7 +6,7 @@ on:
       operation:
         description: '2.0.1 (142) 정식 배포'
         type: choice
-        options: [inspect, ios-upload, ios-inspect, play-inspect, play-release]
+        options: [inspect, ios-upload, ios-inspect, ios-prepare, play-inspect, play-release]
         default: inspect
 permissions:
   contents: read
