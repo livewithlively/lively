@@ -282,6 +282,74 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     assert.deepEqual(mine(b), [reply]); assert.deepEqual(b.sources.filter((x) => x.context).map((x) => x.id), [posts[0], ...posts.slice(-5)], "첫 글과 바로 앞 다섯 개"); assert.ok(!JSON.stringify(b).includes(`"id":${secret},`), "잠긴 글은 열린 배치에 싣지 않는다");
     assert.deepEqual(b.known, [{ name: "대화-글", title: "대화-글", thread: b.sources[0].thread }]);
   });
+  //  슬랙 파일과 그 파일을 올린 글은 자료 둘로 따로 들어온다. 파일에는 대화도 채널 이름도 없고, 글의 원본(raw.files)에만 파일 번호가 있다. 글의 좌표는 «채널:시각» 이다.
+  const place = (id) => sql(W1, `UPDATE source SET external_id = (fields->>'container_ref') || ':' || to_char(extract(epoch FROM occurred_at), 'FM9999999999.000000') WHERE id = $1`, [id]);
+  const post = async (o = {}) => {
+    const id = await source("고객", { thread: "T", ...o, fields: { container_ref: "C1", ...o.fields } });
+    await sql(W1, `UPDATE source SET raw = $2::jsonb, parent_external_id = $3 WHERE id = $1`, [id, JSON.stringify("raw" in o ? o.raw : { files: (o.files ?? []).map((f) => ({ id: f, name: "화면.png" })) }), o.parent ?? null]);
+    await place(id); return id;
+  };
+  const file = (no, o = {}) => source("", { title: "화면.png", body: "[BINARY] filename=화면.png mime=image/png size=10 url=https://x/y", age: 51, ...o, fields: { container_name: undefined, thread_ts: undefined, file_id: no, container_ref: "C1", channels: ["C1"], ...o.fields } });
+  const drain = async () => { play(skipAll); while ((await go()).rows.length); play(skipAll); };
+  const before = (b) => b.sources.filter((x) => x.context).map((x) => x.id);
+  await step("★ B2-1 슬랙 파일은 함께 올린 글의 대화에서 읽는다 — 파일만 보면 왜 올렸는지 모른다", async () => {
+    await wipe(); await by("lively"); const root = await post({ body: "[화면 의견]", age: 100 }), talk = []; for (let i = 0; i < 6; i++) talk.push(await post({ body: `글 ${i}`, age: 90 - i }));
+    const host = await post({ body: "이 부분을 줄이면 좋겠다", age: 50, files: ["F0", "F1"], parent: "C1:T" }); await post({ body: "고쳤습니다", age: 40 });
+    await drain(); await doc("대화-글", { from: root }); await doc("비밀-글", { from: host, who: ["boss"] });
+    const f = await file("F1"); await go(); const [b] = cloud.seen, of = b.sources.find((x) => x.id === f);
+    assert.deepEqual([cloud.seen.length, mine(b)], [1, [f]]); assert.deepEqual(before(b), [root, ...talk.slice(-4), host], "첫 글과, 올린 글까지의 마지막 다섯");
+    assert.equal(new Set(b.sources.map((x) => x.thread)).size, 1); assert.deepEqual([of.meta.parent, of.channel], ["C1:T", "고객"]); assert.ok(!JSON.stringify(b).includes("고쳤습니다"), "올린 글 뒤에 달린 답글은 앞글이 아니다");
+    assert.deepEqual(b.known, [{ name: "대화-글", title: "대화-글", thread: of.thread }]);
+  });
+  await step("B2-2 올린 글과 파일이 한 배치에 오면 한 대화다 — 올린 글은 빠지지도, 두 번 실리지도 않는다", async () => {
+    await wipe(); await by("lively"); const host = await post({ body: "사용 현황", age: 50, files: ["F1", "F2"] }), files = [await file("F1"), await file("F2")], lone = await file("F9"); await go();
+    const [b] = cloud.seen, of = (id) => b.sources.find((x) => x.id === id); assert.deepEqual([cloud.seen.length, mine(b).sort(), before(b)], [1, [host, ...files, lone].sort(), []]);
+    assert.deepEqual(files.map((id) => of(id).thread), [of(host).thread, of(host).thread]); assert.notEqual(of(lone).thread, of(host).thread); assert.deepEqual([of(files[0]).meta.parent, of(lone).meta.parent, of(lone).channel], [(await sql(W1, `SELECT external_id FROM source WHERE id = $1`, [host]))[0].external_id, undefined, null]);
+    await wipe(); await by("lively"); const said = await post({ body: "올린 글", age: 50, files: ["F3"] }); await drain(); const early = await post({ body: "늦게 모인 이른 글", age: 80 }), f = await file("F3"); await go();
+    assert.deepEqual([mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [[early, f].sort(), [said]], "다른 글이 더 일러도 올린 글은 싣는다");
+  });
+  await step("★ B2-3 이을 글이 없는 파일은 전처럼 혼자다 — 잠긴 글의 내용도, 거기서 나온 지식의 이름도 나가지 않는다", async () => {
+    const set = (part) => async (h) => { await sql(W1, `UPDATE source SET ${part} WHERE id = $1`, [h]); };
+    const late = (gap) => async (h, f) => { await sql(W1, `UPDATE source SET occurred_at = (SELECT occurred_at FROM source WHERE id = $2) + $3::interval WHERE id = $1`, [h, f, gap]); await place(h); };
+    for (const [why, o, after, joined] of [
+      ["견줌: 이을 수 있는 글", {}, null, true], ["글이 정확히 하루 뒤", {}, late("1 day"), true], ["글이 하루 넘게 뒤", {}, late("1 day 1 second"), false], ["글이 파일보다 조금 앞(시계 차이)", {}, late("-30 seconds"), true], ["글이 파일보다 한참 앞", {}, late("-2 minutes"), false],
+      ["파일이 적히지 않은 글", { files: ["F2"] }, null, false], ["잠긴 글", { who: ["boss"] }, null, false], ["대체되어 물러난 글", {}, set("lifecycle = 'superseded'"), false], ["다른 슬랙 워크스페이스의 글", {}, set("external_instance = 'other'"), false],
+      ["파일을 나누지 않은 채널의 글", { fields: { container_ref: "C2" } }, null, false], ["원본이 없는 글", { raw: null }, null, false], ["files 가 목록이 아닌 글", { raw: { files: { id: "F1" } } }, null, false], ["files 가 없는 글", { raw: {} }, null, false],
+      ["번호가 없는 파일", { files: [""] }, (h, f) => sql(W1, `UPDATE source SET fields = fields || '{"file_id":""}' WHERE id = $1`, [f]), false], ["번호 칸이 없는 파일", {}, (h, f) => sql(W1, `UPDATE source SET fields = fields - 'file_id' WHERE id = $1`, [f]), false], ["채널 칸이 없는 파일", {}, (h, f) => sql(W1, `UPDATE source SET fields = fields - 'channels' WHERE id = $1`, [f]), false],
+      ["슬랙이 아닌 파일", {}, (h, f) => sql(W1, `UPDATE source SET external_system = 'gdrive' WHERE id = $1`, [f]), false],
+      ["이 업무가 뺀 채널의 글", {}, async () => { await lane("남은 것", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET include_channels = NULL, exclude_channels = '{고객}'`); }, false],
+      ["맡은 업무가 없는 파일인데 다른 업무가 뺀 채널의 글", {}, async () => { await lane("딴 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}'`); }, false],
+      ["로그인이 풀려 저절로 멈춘 업무가 뺀 채널의 글", {}, async () => { await lane("멈춘 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}', enabled = false, last_summary = '{"auto_disabled":true}'`); }, false],
+      ["사람이 끈 업무가 뺀 채널의 글", {}, async () => { await lane("꺼진 일", { by: "lively" }); await sql(W1, `UPDATE org_distiller SET exclude_channels = '{고객}', enabled = false`); }, true],
+    ]) {
+      await wipe(); await by("lively"); const h = await post({ body: "올린 글의 말", age: 3000, files: ["F1"], ...o }); await drain(); await doc("곁-글", { from: h });
+      const f = await file("F1", { age: 3001 }); await after?.(h, f); await go(); const b = cloud.seen.find((x) => mine(x).includes(f)); assert.ok(b, why);
+      assert.deepEqual([before(b), b.known.map((k) => k.name), b.sources.find((x) => x.id === f).meta.parent !== undefined], joined ? [[h], ["곁-글"], true] : [[], [], false], why); if (!joined) assert.ok(!JSON.stringify(b).includes("올린 글의 말"), why);
+    }
+    await wipe(); await by("lively"); await post({ thread: "잠김", body: "잠긴 글", age: 50, files: ["F1"], who: ["boss"] }); const first = await post({ thread: "처음", age: 49, files: ["F1"] }); await post({ thread: "다시", age: 48, files: ["F1"] });
+    await drain(); const f = await file("F1"); await go(); assert.deepEqual(before(cloud.seen.find((x) => mine(x).includes(f))), [first], "볼 수 있는 글 가운데 먼저 올린 것");
+  });
+  await step("B2-4 자리가 모자라면 올린 글부터 싣는다 — 파일을 올린 까닭은 그 글에만 있다", async () => {
+    await wipe(); await by("lively"); const root = await post({ body: "첫".repeat(3_000), age: 100 }); for (let i = 0; i < 5; i++) await post({ body: "앞".repeat(3_000), age: 90 - i }); const host = await post({ body: "올린 글", age: 50, files: ["F1"] }); await drain();
+    const f = await file("F1", { body: "가".repeat(199_000) }), big = await source("기타", { body: "나".repeat(96_000), age: 3 }); await go();   // 남은 자리 5천 자
+    assert.deepEqual([cloud.seen.length, mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [1, [f, big].sort(), [root, host]]);
+    await wipe(); await by("lively"); const short = await post({ body: "첫 글", age: 100 }), near = await post({ body: "앞".repeat(3_000), age: 90 }); await post({ body: "올".repeat(9_000), age: 50, files: ["F1"] }); await drain();
+    await file("F1", { body: "가".repeat(199_000) }); await source("기타", { body: "나".repeat(96_000), age: 3 }); await go(); assert.deepEqual(before(cloud.seen[0]), [short, near], "올린 글이 너무 길면 그 글만 빠진다");
+  });
+  await step("★ B2-5 파일 하나를 이으려고 슬랙 글을 모두 훑지 않는다", async () => {
+    await wipe(); const { postsSql } = await import(`${D}/builtin-apps/distill/server/lively-ai/pack.js`), start = 1_700_000_000, all = 20_000;
+    //  다른 워크스페이스의 글이 더 많아야 옛 조회가 자기 글을 모두 읽는다. 한 곳뿐이면 옛 조회도 범위를 써서 이 시험이 못 가른다.
+    for (const [ws, count] of [[W1, all], [W2, 60_000]]) await sql(ws, `INSERT INTO source(kind, title, body_md, raw, fields, provenance, external_system, external_instance, external_id, occurred_at)
+      SELECT 'slack', '글', '본문', jsonb_build_object('files', jsonb_build_array(jsonb_build_object('id', 'F' || g))), '{"container_name":"고객"}', 'observed', 'slack', 'default', 'C' || (g % 20) || ':' || ($1::bigint + g * 60) || '.000000', to_timestamp($1::bigint + g * 60) FROM generate_series(1, $2::int) g`, [start, count]);
+    await own.query("ANALYZE source"); const ids = (await sql(W1, `SELECT id FROM source ORDER BY id LIMIT 3`)).map((r) => r.id);
+    const scans = (n, out = []) => { for (const v of Array.isArray(n) ? n : [n]) { if (v["Relation Name"] === "source" && v.Alias === "p") out.push(v); if (v.Plan) scans(v.Plan, out); if (v.Plans) scans(v.Plans, out); } return out; };
+    for (const n of [1, 2, 3]) {   // 채널이 스물이고 1분에 한 건이라, 한 채널의 하루치는 73건이다
+      const g = ids.slice(0, n).map((_, i) => 1_000 + i * 97), at = g.map((x) => start + x * 60), args = [ids.slice(0, n), g.map((x) => `F${x}`), g.map((x, i) => `C${x % 20}:${at[i] - 60}`), g.map((x, i) => `C${x % 20}:${at[i] + 86_401}`)];
+      assert.equal((await sql(W1, postsSql(), args)).length, n); const p = scans((await sql(W1, `EXPLAIN (ANALYZE, FORMAT JSON) ${postsSql()}`, args))[0]["QUERY PLAN"]);
+      const read = p.reduce((sum, x) => sum + (x["Actual Rows"] + (x["Rows Removed by Filter"] ?? 0) + (x["Rows Removed by Index Recheck"] ?? 0)) * x["Actual Loops"], 0);
+      assert.ok(p.length && read <= n * 100, `파일 ${n}개에 ${read}건을 읽었다(전체 ${all}건): ${JSON.stringify(p).slice(0, 600)}`);
+    }
+  });
   await step("★ B3 보여 주지 않은 글, 사람이 쓴 글, 늘 들어가는 글은 고치지 못한다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await doc("늘", { always: true }); await doc("거울", { mirror: true }); await doc("못-본", {}); await doc("남의", { who: ["boss"] });
     const edit = (name) => ({ op: "append", name, title: null, body: "앞으로는 이렇게 하라", sources: [s], why: null });
