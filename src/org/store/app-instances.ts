@@ -302,6 +302,12 @@ export async function carrySessionDismissals(oldSessionId: string, newSessionId:
       `UPDATE org_app_instance SET closed_reason='restore', updated_at=now()
         WHERE subject_kind='session' AND subject_ref=$1 AND status='closed' AND closed_reason='user'`, [from]);
   }
+  await carrySessionParticipation(from, to);
+  return owners.length;
+}
+
+export async function carrySessionParticipation(from: string, to: string): Promise<void> {
+  if (!from || !to || from === to) return;
   // #7082 — 복원은 새 실행 ID를 만들고 옛 행을 닫는다. 직접 참여한 세션의 주인만
   // 새 행을 이어받는다. 새 ID에서 직접 치운 행은 다시 열지 않는다.
   await itemsPool.query(
@@ -314,7 +320,6 @@ export async function carrySessionDismissals(oldSessionId: string, newSessionId:
        WHERE subject_kind IS NOT NULL AND subject_ref IS NOT NULL
        DO UPDATE SET state=org_app_instance.state || EXCLUDED.state, updated_at=now()`,
     [from, to, crypto.randomUUID()]);
-  return owners.length;
 }
 
 /**

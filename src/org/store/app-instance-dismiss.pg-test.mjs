@@ -20,7 +20,7 @@ const A = "__dismiss_pg_a__", B = "__dismiss_pg_b__";
 const S = (x) => `box-__pgtest-dismiss-${x}`;
 
 const rowsOf = async (owner, ref) => (await itemsPool.query(
-  `SELECT id, app_id, status, closed_reason, closed_at FROM org_app_instance
+  `SELECT id, app_id, status, closed_reason, closed_at, state FROM org_app_instance
     WHERE owner_member=$1 AND subject_kind='session' AND subject_ref=$2 ORDER BY created_at`, [owner, ref])).rows;
 const one = async (owner, ref) => { const r = await rowsOf(owner, ref); return r.length === 1 ? r[0] : { n: r.length }; };
 const open = (owner, ref) => inst.createAppInstance({ appId: "ai-session", owner, projectId: null, subjectKind: "session", subjectRef: ref });
@@ -161,6 +161,27 @@ try {
     await inst.closeSessionAppInstances(oldId, "restore");
     const aNew = await one(A, newId);
     chk("R4 치우지 않은 세션을 복원하면 새 id 는 목록에 둠 — 승계할 것이 없다", carried === 0 && aNew.status === "active", JSON.stringify({ carried, aNew }));
+  }
+  // #7082 — 중앙 복원은 새 행을 먼저 등록하고, 노드의 일괄 복원은 탭을 열지 않는다.
+  for (const node of [false, true]) {
+    const oldId = S("joined-old-" + node), newId = S("joined-new-" + node);
+    const old = await open(A, oldId);
+    chk("참여 전에는 열람만 기록한다", old.instance.state.sessionParticipated === false);
+    await inst.patchAppInstance(old.instance.id, A, { state: { sessionParticipated: true } });
+    await open(A, oldId);
+    await open(B, oldId);
+    if (!node) await open(A, newId);
+    await itemsPool.query("INSERT INTO org_session_state(id,owner) VALUES($1,$2)", [newId, A]);
+    try {
+      if (node) await inst.carrySessionParticipation(oldId, newId);
+      else await inst.carrySessionDismissals(oldId, newId);
+      await inst.closeSessionAppInstances(oldId, "restore");
+      const mine = await one(A, newId);
+      chk("참여한 대화를 복원한다 " + newId, mine.status === "active" && mine.state.sessionParticipated === true);
+      chk("열람만 한 계정에는 행을 만들지 않는다", (await rowsOf(B, newId)).length === 0);
+    } finally {
+      await itemsPool.query("DELETE FROM org_session_state WHERE id=$1 AND owner=$2", [newId, A]);
+    }
   }
 } catch (e) {
   bad("예외", e && e.stack || String(e));
