@@ -132,9 +132,11 @@ export async function linkTaskResult(run:RunRow):Promise<void> {
 /** 연계 업무의 자동 완료는 결과와 체크리스트가 확인되는 한 경로에서만 한다.
  * 사람이 직접 처리하는 검토와 일반 대화, 다른 과업에 대한 정상 편집은 종전 권한을 따른다. */
 export async function guardLinkedTaskCompletion(user: LivelyUser, id:number) {
-  if (!user.run) return;
+  const { appRunOrigin }=await import("./app-run-origin.js");
+  const run=await appRunOrigin(user);
+  if (!run) return;
   const { sourceTaskForRun } = await import("../agent-runtime/event-queue.js");
-  if ((await sourceTaskForRun(user.run.run)) === id) {
+  if ((await sourceTaskForRun(run)) === id) {
     throw new HttpError(409,"이 과업은 실행 결과와 완료 기준을 함께 확인합니다. 확인 항목을 갱신하고 처리 결과를 남겨 주세요.");
   }
 }

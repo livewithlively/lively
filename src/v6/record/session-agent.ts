@@ -3,7 +3,8 @@
 //  붙일 때(그리고 다시 읽을 때) 그 에이전트의 맡은 역할 · 일하는 방식 · 피드백 · 기억(주인 라벨 지식) · 자산(주인 라벨 스킬)이 세션에 실린다.
 //  담당을 고정하지 않은 대화는 웍스의 현재 기본 담당을 따른다. 명시한 담당이 멈췄을 때 다른 담당으로 바꾸지 않는다.
 import { dataStores } from "../../db/data-stores.js";
-import { itemsPool } from "../../db/client.js";
+import type { PoolClient } from "pg";
+import { itemsPool, withTx, type Db } from "../../db/client.js";
 import type { UndoSessionCarry } from "../../sessions/gateway-capabilities.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { rulesFor } from "../../org/store/harness-rules.js";
@@ -25,36 +26,27 @@ export async function sessionAgentOf(sessionId: string | null | undefined, membe
     return r?.agent_key ?? null;
   } catch (e) { if (missing(e)) return null; throw e; }
 }
-/** 붙인다 — 그 세션 · 그 사람의 앞 것을 떼고 새로 붙인다(한 트랜잭션). */
-export async function attachSessionAgent(sessionId: string, memberId: string, agentKey: string): Promise<void> {
-  const c = await itemsPool.connect();
-  try {
-    await c.query("BEGIN");
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-      [JSON.stringify(["session-agent",currentWorkspaceId(),sessionId,memberId])]);
-    await dataStores.agents(c).query(`UPDATE ${T} SET detached_at = now() WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`, [sessionId, memberId]);
-    await dataStores.agents(c).query(`INSERT INTO ${T}(session_id, member_id, agent_key) VALUES ($1, $2, $3)`, [sessionId, memberId, agentKey]);
-    await c.query("COMMIT");
-  } catch (e) { await c.query("ROLLBACK").catch(() => {}); throw e; }
-  finally { c.release(); }
-  forgetSessionAgentSection(sessionId, memberId);
+/** 담당 이력과 실행 권한을 함께 저장할 때는 호출한 쪽에서 트랜잭션을 열고 커밋 후 캐시를 비운다. */
+export async function writeSessionAgent(db: PoolClient, sessionId: string, memberId: string, key: string | null): Promise<boolean> {
+  await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+    [JSON.stringify(["session-agent",currentWorkspaceId(),sessionId,memberId])]);
+  const previous = await dataStores.agents(db).query(
+    `UPDATE ${T} SET detached_at = now() WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`, [sessionId, memberId]);
+  if (key === null) return !!previous.rowCount;
+  await dataStores.agents(db).query(`INSERT INTO ${T}(session_id, member_id, agent_key) VALUES ($1, $2, $3)`,
+    [sessionId, memberId, key]);
+  return true;
 }
-/** 뗀다 — 뗀 것이 있었나. */
+/** 새 세션을 열기 전에 미리 담당만 지정한다. */
+export async function attachSessionAgent(sessionId: string, memberId: string, agentKey: string): Promise<void> {
+  await withTx(db => writeSessionAgent(db,sessionId,memberId,agentKey));
+  forgetSessionAgentSection(sessionId,memberId);
+}
 export async function detachSessionAgent(sessionId: string, memberId: string): Promise<boolean> {
   try {
-    const c=await itemsPool.connect();
-    try {
-      await c.query("BEGIN");
-      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-        [JSON.stringify(["session-agent",currentWorkspaceId(),sessionId,memberId])]);
-      const out=await dataStores.agents(c).query(`UPDATE ${T} SET detached_at = now() WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`,[sessionId, memberId]);
-      await c.query("COMMIT");
-      forgetSessionAgentSection(sessionId,memberId);
-      return !!out.rowCount;
-    } catch (e) {
-      await c.query("ROLLBACK");
-      throw e;
-    } finally { c.release(); }
+    const changed = await withTx(db => writeSessionAgent(db,sessionId,memberId,null));
+    forgetSessionAgentSection(sessionId,memberId);
+    return changed;
   } catch (e) { if (missing(e)) return false; throw e; }
 }
 /**
@@ -108,8 +100,8 @@ export async function stampOwnerAgent(name: string, agentKey: string): Promise<b
 }
 
 /** 그 사람이 든 팀(보관하지 않은 팀) — agent-run 의 teamsOfMember 와 같다(그 모듈을 부르면 고리가 생겨 여기 둔다). */
-async function teamsOf(member: string): Promise<string[]> {
-  const rows = (await itemsPool.query(
+async function teamsOf(member: string, db: Db = itemsPool): Promise<string[]> {
+  const rows = (await db.query(
     `SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [member])).rows as Array<{ id: string }>;
   return rows.map((r) => r.id);
 }
@@ -158,11 +150,23 @@ export async function sessionAgentWhyNot(key: string, member: string): Promise<s
   const bar = await agentBar(key, member);
   return bar && WHY_NOT[bar];
 }
+/** 미리 계산한 기본 담당과 요청 관계가 담당 이력을 저장하기 직전에도 같은지 확인한다. */
+export async function confirmSessionAgent(db: PoolClient, member: string, choice: Awaited<ReturnType<typeof resolveSessionAgent>>) {
+  const row = choice.followsDefault
+    ? (await db.query(`SELECT a.key,a.stage,a.requesters,a.sponsor_member FROM agent_default d JOIN agent a ON d.agent_id=a.id
+        WHERE d.id=1 FOR SHARE OF d,a`)).rows[0]
+    : (await db.query("SELECT key,stage,requesters,sponsor_member FROM agent WHERE key=$1 FOR SHARE",[choice.key])).rows[0];
+  if ((row?.key ?? null) !== choice.key) return false;
+  const eligible = !!row && row.stage !== "paused" && row.stage !== "retired" &&
+    personMayRequest(effectiveRequesters(row.requesters),member,await teamsOf(member,db),String(row.sponsor_member));
+  return eligible === choice.usable;
+}
+
 /** 실행 세션의 맥락 리비전을 올린다 — 다음 턴에 맥락 훅(project-agents-inject)이 프로젝트 맥락과 붙은 에이전트의 글을 다시 싣는다. 실행 세션이 아니면 false. */
-export async function bumpSessionContext(sessionId: string, owner: string): Promise<boolean> {
+export async function bumpSessionContext(sessionId: string, owner: string, db: Db = itemsPool): Promise<boolean> {
   try {
-    return ((await dataStores.agents(itemsPool).query(`UPDATE execution_session SET desired_revision = desired_revision + 1 WHERE id = $1 AND owner = $2`, [sessionId, owner])).rowCount ?? 0) > 0;
-  } catch (e) { if (missing(e)) return false; throw e; }
+    return ((await dataStores.agents(db).query(`UPDATE execution_session SET desired_revision = desired_revision + 1 WHERE id = $1 AND owner = $2`, [sessionId, owner])).rowCount ?? 0) > 0;
+  } catch (e) { if (db === itemsPool && missing(e)) return false; throw e; }
 }
 
 const quote = (s: string): string => s.split("\n").map((l) => `> ${l}`).join("\n");
@@ -362,7 +366,11 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
 
 /** 선택 방식과 지금 대화를 맡을 수 있는지(스위치 · 단계 · 요청 관계)를 구별한다. */
 export async function sessionAgentState(sessionId: string, member: string) {
-  return conversationAssignment(await sessionAgentOf(sessionId, member), async () => {
+  return resolveSessionAgent(await sessionAgentOf(sessionId, member), member);
+}
+
+export async function resolveSessionAgent(fixed: string | null, member: string) {
+  return conversationAssignment(fixed, async () => {
     const { readDefaultAgent } = await import("./default-agent.js");
     return (await readDefaultAgent())?.key ?? null;
   }, key => sessionAgentUsable(key, member));

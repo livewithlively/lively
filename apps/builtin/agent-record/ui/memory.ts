@@ -206,6 +206,6 @@ export const personalMemory = (agent: string): HTMLElement => panel('나와 대�
   field.onkeydown = e => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); search.click(); }
   };
-  replaceKids(host, el('div', { class: 'ag-f-row' }, field, search), status, list, more);
+  replaceKids(host, el('div', { class: 'ag-f-row ag-memory-search' }, field, search), status, list, more);
   await page(true);
 });

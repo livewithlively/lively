@@ -10,6 +10,7 @@ import { executionSummary, managementLine, workApproval, workOptions, type Previ
 
 type Condition = string | number | boolean;
 interface Signal { kind: 'event' | 'request'; app: string; name: string }
+interface Declaration { key: string; title?: string }
 interface Spec extends Signal, Chain, TriggerTiming {
   execution?: WorkOptions;
   duty: string; match: Record<string, Condition>; delay_seconds: number; retries: number; daily_limit: number; enabled: boolean;
@@ -21,7 +22,7 @@ interface Registry {
   agent: string; editable: boolean; apply_allowed?: boolean; triggers: Rule[]; connections?: Connection[];
   connection_revision?: string;
   management?: WorkManagement;
-  sources: { app: string; events: { key: string }[]; requests: { key: string }[] }[];
+  sources: { app: string; title?: string; events: Declaration[]; requests: Declaration[] }[];
 }
 interface Duties {
   agent: string; editable: boolean; apply_allowed: boolean;
@@ -46,7 +47,31 @@ function numberField(label: string, value: number, min: number, max: number) {
   input.max = String(max);
   return input;
 }
-const describe = (s: Signal) => [s.app, s.kind === 'event' ? '사건' : '업무 요청', s.name].join(' · ');
+// 표시 이름은 선택과 미리보기에서만 쓴다. 저장할 호출에는 앱·종류·사건 키만 남긴다.
+function sourceOptions(sources: Registry['sources'] = []) {
+  const events: Signal[] = [];
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const key = (s: Signal) => JSON.stringify([s.app, s.kind, s.name]);
+  const kindName = (kind: Signal['kind']) => kind === 'event' ? '사건' : '업무 요청';
+  for (const source of sources) {
+    for (const kind of ['event', 'request'] as const) {
+      for (const item of kind === 'event' ? source.events : source.requests) {
+        const signal = { kind, app: source.app, name: item.key };
+        const title = [source.title?.trim() || source.app, kindName(kind), item.title?.trim() || item.key].join(' · ');
+        events.push(signal);
+        labels.set(key(signal), title);
+        counts.set(title, (counts.get(title) || 0) + 1);
+      }
+    }
+  }
+  const describe = (s: Signal) => {
+    const label = labels.get(key(s));
+    if (!label) return [s.app, kindName(s.kind), s.name].join(' · ');
+    return counts.get(label) === 1 ? label : label + ' (' + s.app + ', ' + s.name + ')';
+  };
+  return { events, describe };
+}
 const same = (s: Signal, t: Signal) => s.app === t.app && s.kind === t.kind && s.name === t.name;
 
 function conditions(initial: Record<string, Condition>, changed: () => void, prefix = '조건') {
@@ -119,6 +144,7 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
       if (mine !== generation) return;
       if (data.agent !== agent || tasks.agent !== agent || !Array.isArray(data.triggers) || !Array.isArray(tasks.duties)) throw new Error();
       const current = data.triggers.filter(t => !t.archived);
+      const { events, describe } = sourceOptions(data.sources);
       const dutyTitle = (id: string) => tasks.duties.find(d => d.key === id)?.title ?? id;
       const title = (t: Rule) => dutyTitle(t.spec.duty) + ' · ' + describe(t.spec);
       const editor = { agent, revision: data.connection_revision };
@@ -134,10 +160,6 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
         return;
       }
       const linked = connectionList(data.connections, editor);
-      const events: Signal[] = data.sources.flatMap(s => [
-        ...s.events.map(e => ({ kind: 'event' as const, app: s.app, name: e.key })),
-        ...s.requests.map(e => ({ kind: 'request' as const, app: s.app, name: e.key })),
-      ]);
       if (!current.length && !previous && (!events.length || !tasks.duties.length)) {
         replaceKids(body, linked, empty(!events.length ? '호출할 수 있는 앱이 없습니다.' : '먼저 업무를 등록하세요.'));
         return;

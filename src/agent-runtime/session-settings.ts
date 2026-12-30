@@ -9,7 +9,8 @@ import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
 import { toolAllowed } from "../apps/grant.js";
-import { effectiveSessionAgentOf, forgetSessionAgentSection } from "../v6/record/session-agent.js";
+import { bumpSessionContext, confirmSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
+  resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
 import { allowedAssets, appState, liveAssets, prepared } from "./session-assets.js";
@@ -31,7 +32,7 @@ export async function currentSessionSettings(user:LivelyUser,id:string) {
     credential && (credential.workspaceId !== workspace() || credential.sessionId !== id || credential.purpose !== "mcp")) throw denied();
   const [state,member] = await Promise.all([getSessionState(id),getMember(user.userId)]);
   if (state?.owner !== user.userId || member?.state !== "active" || state.app_id || state.incognito || state.read_only ||
-    state.superseded_by || state.discovered || state.harness === "shell" || state.kind && !["human","auxiliary"].includes(state.kind)) throw denied();
+    state.superseded_by || state.exited_at || state.discovered || state.harness === "shell" || state.kind && !["human","auxiliary"].includes(state.kind)) throw denied();
   const [saved,old,agentKey] = await Promise.all([readPreferences(id,state.owner),getStored(id),effectiveSessionAgentOf(id,state.owner)]);
   if (old && (old.ended || old.memberId !== state.owner || old.appId || old.harness !== state.harness)) throw denied();
   return {state,old,agentKey,view:{
@@ -131,6 +132,11 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
   if (apps.length) {
     const current=await appInstallations(apps,{client:db,lock:true});
     if(current.length!==new Set(apps).size || current.some(a=>!a.enabled || a.status!=="active" || !matchesInstallation(row,a))) throw denied();
+    // 앱을 고른 시점과 대화 설정 저장 사이에 개인 동의를 취소했을 수 있다.
+    const grants=await db.query(`SELECT app_id FROM org_app_grant WHERE tenant_id=$1 AND member_id=$2
+      AND app_id=ANY($3::text[]) AND revoked_at IS NULL FOR SHARE`,[workspaceId,memberId,apps]);
+    const active=new Set(grants.rows.map(g=>g.app_id));
+    if (current.some(app=>!app.org_grant && !active.has(app.id))) throw denied();
   }
   const common=[workspaceId,sessionId,memberId,runId,revision,harness,agentKey,selection,applied];
   const saved=old ? await dataStores.agents(db).query(`UPDATE org_session_assets SET agent_key=$7,selection=$8,applied=$9
@@ -151,44 +157,68 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
   }
 }
 
-async function apply(user:LivelyUser,change:SessionChange,refresh=false) {
+async function lockConversation(db:Tx,id:string) {
+  const state=(await db.query(`SELECT owner,harness,superseded_by,exited_at,incognito,read_only,app_id,discovered,kind
+    FROM org_session_state WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[workspace(),id])).rows[0];
+  if (state && (state.superseded_by || state.exited_at || state.incognito || state.read_only || state.app_id ||
+    state.discovered || state.harness==="shell" || state.kind && !["human","auxiliary"].includes(state.kind))) throw denied();
+  return state;
+}
+
+export async function updateSessionSettings(user:LivelyUser,change:SessionChange) {
+  if (!change.session_assets && !change.session_settings) throw new HttpError(400,"바꿀 항목을 입력해 주세요.");
   const {session_id:id,session_settings:settings,session_assets:assets}=change;
   const {state,agentKey,view,old}=await currentSessionSettings(user,id);
   if (view.revision!==change.revision) throw stale();
   const selection=applySessionPatch<AssetSelection>(view.session_assets,assets);
   if (user.sessionCredential) assertWithinSession(view.session_assets,selection);
-  const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,refresh) : old;
+  const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,false) : old;
   const saved=await withTx(async db=>{
-    const owned=await db.query(`SELECT 1 FROM org_session_state WHERE tenant_id=$1 AND id=$2 AND owner=$3
-      AND harness=$4 AND superseded_by IS NULL AND NOT incognito AND NOT read_only AND app_id IS NULL FOR UPDATE`,
-      [workspace(),id,state.owner,state.harness]);
-    if(!owned.rowCount) throw denied();
+    const owned=await lockConversation(db,id);
+    if (owned?.owner!==state.owner || owned.harness!==state.harness) throw denied();
     const prior=await readPreferences(id,state.owner,db);
     if(prior.revision!==change.revision) throw stale();
-    if(assets && row) await storeSelection(db,old,row,assets.apps!==undefined && !refresh);
+    if(assets && row) await storeSelection(db,old,row,assets.apps!==undefined);
     return savePreferences(db,id,state.owner,prior.revision,applySessionPatch(prior.values,settings));
   });
   forgetSessionAgentSection(id,state.owner);
-  if (assets?.apps!==undefined && !refresh) {
+  if (assets?.apps!==undefined) {
     const {syncSessionAppFolders}=await import("../apps/session-app-folders.js");
     await syncSessionAppFolders(id);
   }
   return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:selection,restart_required:!!row?.applied.restartRequired};
 }
 
-export async function updateSessionSettings(user:LivelyUser,change:SessionChange) {
-  if (!change.session_assets && !change.session_settings) throw new HttpError(400,"바꿀 항목을 입력해 주세요.");
-  return apply(user,change);
-}
-
-export async function refreshAssignment(sessionId:string,memberId:string) {
-  const old=await getStored(sessionId);
-  if (!old || old.ended || old.memberId !== memberId || old.appId) return {restart_required:false};
-  if (old.agentKey===await effectiveSessionAgentOf(sessionId,memberId)) return {restart_required:!!old.applied.restartRequired};
-  const member=await getMember(memberId);
-  if (member?.state!=="active") throw denied();
-  const user:LivelyUser={userId:memberId,email:member.email ?? "",scopes:member.scopes,projects:[]};
-  const previous=await readPreferences(sessionId,memberId);
-  const {restart_required}=await apply(user,{session_id:sessionId,revision:previous.revision,session_assets:{}},true);
-  return {restart_required};
+/** 담당을 바꾸는 동안에도 화면 편집과 같은 순서로 대화와 설정을 잠근다.
+ * 실행 세션만 남은 예전 대화에는 다른 사람의 실행 권한을 만들거나 바꾸지 않는다. */
+export async function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) {
+  const member=user.userId;
+  const unchanged={changed:false,bumped:false,restart_required:false};
+  if (!fixed && !await sessionAgentOf(id,member)) return unchanged;
+  const [old,choice]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member)]);
+  if (fixed && !choice.usable || old?.ended || old?.appId) throw denied();
+  const assigned=choice.usable ? choice.key : null;
+  const owned=old?.memberId===member;
+  const row=owned && old.agentKey!==assigned
+    ? await reselect(user,id,old.harness,assigned,old,{...old.selection},true) : null;
+  const result=await withTx(async db=>{
+    const state=await lockConversation(db,id);
+    if (old && (state?.owner!==old.memberId || state.harness!==old.harness)) throw denied();
+    const actor=await db.query(`SELECT 1 FROM org_member WHERE tenant_id=$1 AND id=$2 AND state='active' AND kind='human' FOR SHARE`,
+      [workspace(),member]);
+    if (!actor.rowCount) throw denied();
+    if (!await confirmSessionAgent(db,member,choice)) throw stale();
+    if (!await writeSessionAgent(db,id,member,fixed)) return unchanged;
+    const live=await getStored(id,db);
+    if (live?.ended || live?.appId || live?.memberId!==old?.memberId || live?.agentKey!==old?.agentKey) throw stale();
+    if (row) await storeSelection(db,old,row,false);
+    if (row || (!old && state?.owner===member)) {
+      const prior=await readPreferences(id,member,db);
+      await savePreferences(db,id,member,prior.revision,prior.values,true);
+    }
+    const bumped=await bumpSessionContext(id,member,db);
+    return {changed:true,bumped,restart_required:owned && !!(row??live)?.applied.restartRequired};
+  });
+  if (result.changed) forgetSessionAgentSection(id,member);
+  return result;
 }

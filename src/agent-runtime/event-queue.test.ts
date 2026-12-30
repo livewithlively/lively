@@ -82,7 +82,7 @@ function queue(t: TestContext, target = rule()) {
       return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])));
     }
     if (q.includes("FROM agent_work_trigger t ")) {
-      if (q.includes("FOR SHARE")) return rows(...f.candidates);
+      if (q.includes("ORDER BY t.agent_key, t.key")) return rows(...f.candidates);
       return rows(...f.candidates.filter(r => r.agent_key === p[0] && r.key === p[1] && r.revision === p[2]));
     }
     if (q.startsWith("SELECT count(*)")) return rows({ n:f.spent });

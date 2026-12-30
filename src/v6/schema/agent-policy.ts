@@ -34,8 +34,16 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     ALTER TABLE session_run ADD COLUMN IF NOT EXISTS request_ref TEXT;
     CREATE UNIQUE INDEX IF NOT EXISTS session_run_request_idx ON session_run(session_id,request_ref)
       WHERE request_ref IS NOT NULL;
-    -- 서로 다른 요청을 동시에 받아도 원래 세션과 과거 행은 유지한다. 같은 번호는 한 번만 접수한다.
-    DROP INDEX IF EXISTS session_run_active_idx;
+    -- 접수의 유일성은 요청 번호가 맡는다. 열린 실행을 찾는 인덱스 이름은 그대로 두어
+    -- 구판으로 복귀해도 같은 세션의 두 요청을 한 건으로 강제하거나 지우지 않는다.
+    DO $active_runs$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_index WHERE indrelid='session_run'::regclass
+        AND indexrelid=to_regclass('session_run_active_idx') AND indisunique) THEN
+        DROP INDEX IF EXISTS session_run_active_idx;
+      END IF;
+    END $active_runs$;
+    CREATE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id,id DESC) WHERE ended_at IS NULL;
     CREATE TABLE IF NOT EXISTS session_run_segment(
       id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
       harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
@@ -57,6 +65,11 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_work_trigger_source_idx
       ON agent_work_trigger((spec->>'app'),(spec->>'name'),(spec->>'kind')) WHERE NOT archived;
 
+    -- 원본을 저장한 거래와 구독별 접수 사이에만 남는 발행 기록. 처리 뒤에는 사건 번호가 실행 대기열에 남는다.
+    CREATE TABLE IF NOT EXISTS agent_event_outbox(
+      event_id TEXT PRIMARY KEY, app_id TEXT NOT NULL, signal JSONB NOT NULL, cause JSONB NOT NULL,
+      recipients JSONB NOT NULL, attempts INT NOT NULL DEFAULT 0, available_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS agent_event_outbox_ready_idx ON agent_event_outbox(available_at,event_id);
     CREATE TABLE IF NOT EXISTS agent_event_queue(
       id TEXT PRIMARY KEY, app_id TEXT NOT NULL, app_install TEXT NOT NULL, app_version TEXT NOT NULL, sender TEXT NOT NULL,
       agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, trigger_revision INT NOT NULL, duty_key TEXT NOT NULL,

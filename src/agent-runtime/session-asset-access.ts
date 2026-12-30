@@ -1,6 +1,6 @@
 // 대화가 선택한 앱·도구 범위를 읽는다. 목록, 파일, 호출에서 같은 상태를 확인한다.
 import type { LivelyUser } from "../context.js";
-import { boundTenantId, itemsPool } from "../db/client.js";
+import { boundTenantId, itemsPool, type Db } from "../db/client.js";
 import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
 import { appInstallations, listActiveGrants } from "../org/store/apps.js";
@@ -33,16 +33,16 @@ export interface SessionAppState {
   state: "connected" | "revoked" | "disabled" | "hidden" | "detached";
 }
 
-export async function getStored(sessionId: string): Promise<Stored | null> {
+export async function getStored(sessionId: string, db: Db = itemsPool): Promise<Stored | null> {
   try {
-    const { rows } = await itemsPool.query<Stored>(`
+    const { rows } = await db.query<Stored>(`
       SELECT tenant_id::text AS "workspaceId", session_id AS "sessionId", member_id AS "memberId", run_id AS "runId",
         revision, harness, agent_key AS "agentKey", app_id AS "appId", selection, applied, ended_at IS NOT NULL AS ended,
         extract(epoch FROM clock_timestamp()-ended_at)::double precision AS "secondsSinceEnd"
         FROM org_session_assets WHERE session_id=$1 AND tenant_id=$2`, [sessionId, workspace()]);
     return rows[0] ?? null;
   } catch (e) {
-    if (absentTable(e)) return null;   // 이전 판에서 시작한 일반 대화
+    if (db === itemsPool && absentTable(e)) return null;   // 이전 판에서 시작한 일반 대화
     throw e;
   }
 }
@@ -96,6 +96,14 @@ const hookReaders = new Map<string, readonly string[]>([
   ["session_app_instructions_applied", ["session-apps-inject"]],
 ]);
 
+/** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 전환·은퇴·요청 권한 회수 뒤에는
+ * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. */
+async function sameSessionAgent(row: Stored): Promise<boolean> {
+  const { sessionAgentState } = await import("../v6/record/session-agent.js");
+  const current = await sessionAgentState(row.sessionId, row.memberId);
+  return current.usable ? current.key === row.agentKey : current.followsDefault && row.agentKey === null;
+}
+
 /** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
 export async function sessionAccessFilter(
   user: LivelyUser, surface: "mcp" | "rest", requested: string | undefined,
@@ -115,8 +123,10 @@ export async function sessionAccessFilter(
     if (!hook || !await canReadSessionEnd(row, user)) return reject;
     return name => name === "org_runner_hooks";
   }
-  const member = await getMember(row.memberId);
-  if (member?.state !== "active" || (await sessionOwnerStrict(row.sessionId)) !== row.memberId) return reject;
+  const [member, owner, matches] = await Promise.all([
+    getMember(row.memberId), sessionOwnerStrict(row.sessionId), sameSessionAgent(row),
+  ]);
+  if (member?.state !== "active" || owner !== row.memberId || !matches) return reject;
   const dedicated = user.appId ?? row.appId;
   // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
   // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.
@@ -218,7 +228,7 @@ async function sessionAppIds(row: Stored): Promise<readonly string[] | undefined
 export async function sessionFolderAppIds(sessionId: string, owner: string): Promise<readonly string[] | undefined> {
   const row = await getStored(sessionId);
   if (!row) return;
-  if (row.ended || row.memberId !== owner) return [];
+  if (row.ended || row.memberId !== owner || !await sameSessionAgent(row)) return [];
   return sessionAppIds(row);
 }
 
@@ -235,7 +245,8 @@ export async function requireSessionAssetAccess(
   const ids = await sessionAppIds(row);
   if (row.ended || row.memberId !== user.userId || (appId && ids && !ids.includes(appId))
     || (tool && row.selection.tools && !toolAllowed(row.selection.tools, tool))
-    || (await getMember(row.memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId) {
+    || (await getMember(row.memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId
+    || !await sameSessionAgent(row)) {
     throw denied();
   }
   return ids;

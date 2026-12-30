@@ -13,9 +13,9 @@ import pg from "pg";
 
 export const productRoot = process.env.SRC_ROOT || fileURLToPath(new URL("../..", import.meta.url));
 const host = "127.0.0.1";
-const entry = path.join(productRoot, "dist/index.js");
 
-async function startGateway(home, dsn, inspect) {
+async function startGateway(home, dsn, inspect, { root = productRoot, skipSchema = false } = {}) {
+  const entry = path.join(root, "dist/index.js");
   const socket = createServer().listen(0, host);
   await once(socket, "listening");
   const { port } = socket.address();
@@ -33,7 +33,7 @@ async function startGateway(home, dsn, inspect) {
       TERMINAL_ROOT_PERSONAL: path.join(home, "personal"),
       LIVELY_WORKSPACE_REGISTRY: "off", LIVELY_NO_SCHEDULER: "1",
       PORT: String(port), BIND_HOST: host, PUBLIC_URL: "http://localhost:" + port,
-      ITEMS_DATABASE_URL: dsn,
+      ITEMS_DATABASE_URL: dsn, ...(skipSchema && { LIVELY_SKIP_SCHEMA_INIT: "1" }),
     },
   });
   const exited = once(child, "close");
@@ -49,7 +49,7 @@ async function startGateway(home, dsn, inspect) {
         const ready = await response.json();
         phase = "응답 " + response.status + ", 스키마 초기화 중";
         assert.notEqual(ready.schema, "failed", "첫 기동에서 스키마 초기화에 실패했습니다.");
-        if (ready.schema === "ready") {
+        if (ready.schema === "ready" || (skipSchema && ready.schema === "skipped")) {
           assert.equal(response.status, 200);
           assert.equal(ready.ok, true);
           assert.equal(ready.scheduler, "off");
@@ -66,10 +66,12 @@ async function startGateway(home, dsn, inspect) {
   }
 }
 
-export async function withProductGateway(inspect) {
+export async function withProductGateway(inspect, options) {
   const base = process.env.ITEMS_DATABASE_URL;
   assert.ok(base, "시험용 PostgreSQL 주소가 필요합니다.");
+  const errors = [];
   const owner = new pg.Client({ connectionString: base });
+  owner.on("error", error => errors.push(error));
   const db = "lively_pgt_appboot_" + randomUUID().replaceAll("-", "");
   const home = await mkdtemp(path.join(tmpdir(), "app-gateway-"));
   let created = false, client;
@@ -80,9 +82,16 @@ export async function withProductGateway(inspect) {
     const dsn = new URL(base);
     dsn.pathname = "/" + db;
     client = new pg.Client({ connectionString: dsn.toString() });
+    client.on("error", error => errors.push(error));
     await client.connect();
     await client.query("CREATE EXTENSION IF NOT EXISTS vector").catch(() => {});
-    await startGateway(home, dsn.toString(), base => inspect({ base, client, home, dsn: dsn.toString() }));
+    // 구판과 신판은 같은 시험 DB에서만 만난다. 서비스별로 빈 홈과 서로 다른 포트를 사용한다.
+    const alongside = async (opts, visit) => {
+      const other = await mkdtemp(path.join(home, "slot-"));
+      return startGateway(other, dsn.toString(), visit, opts);
+    };
+    await startGateway(home, dsn.toString(), base => inspect({ base, client, home, dsn: dsn.toString(), alongside }), options);
+    if (errors.length) throw new AggregateError(errors, "시험 데이터베이스 연결이 끊겼습니다.");
   } finally {
     await client?.end().catch(() => {});
     try {

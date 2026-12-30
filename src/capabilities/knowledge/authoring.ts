@@ -265,7 +265,7 @@ export const knowledgeSave: Capability = {
     if (input.mode !== "edit" && !String(input.body_md ?? "").trim() && input.is_folder !== true) {
       throw new HttpError(400, "body_md 가 필요합니다(폴더 is_folder=true 만 빈 본문 허용)");
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin:{user} };
     // 공개범위(#1291) — 이름을 명시해 **기존 문서를 고치는** 경우만 막는다(신규 생성은 그대로).
     //  안 그러면 이름만 알면 안 보이는 문서를 upsert 로 통째로 덮어쓸 수 있다.
     if (input.name) await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
@@ -705,12 +705,10 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
     if (k.lifecycle === "active" && Number.isSafeInteger(Number(k.version)) && Number(k.version)>0) {
-      const { publishKnowledgeSaved } = await import("../../apps/product-events.js");
       if (ctx?.session && isSessionCall(user,ctx)) {
         const { logKnowledgeSearch } = await import("../../v6/knowledge-search-log-store.js");
         void logKnowledgeSearch({tool:"save",member:user.userId,session:ctx.session,names:[name],versions:[Number(k.version)]});
       }
-      await publishKnowledgeSaved(user,name,Number(k.version));
     }
     return out;
   };

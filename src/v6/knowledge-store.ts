@@ -494,7 +494,7 @@ export async function upsertKnowledge(
   const cas = opts.expectedVersion ?? null;
   // 판 대조는 읽기·대조·쓰기를 한 트랜잭션에서 한다 — 풀로 불렸으면 트랜잭션을 열어 그 안에서 다시 부르고,
   //  임베딩·위키링크(post)는 커밋 뒤에 돌린다(deferPost 와 같은 까닭).
-  if (cas != null && !opts.db) {
+  if ((cas != null || ctx?.origin) && !opts.db) {
     const r = await withTx((client) => upsertKnowledge(input, ctx, { ...opts, db: client, deferPost: true }));
     if (opts.deferPost) return r;
     const { post, ...row } = r;
@@ -608,7 +608,14 @@ export async function upsertKnowledge(
   //  #5169 검색 제외 — 벡터를 두지 않는다(남아 있던 것은 비운다). 검색 대상으로 돌아오면 비어 있는 벡터를 스윕이 채우므로
   //   글이 그대로여도 한 번 깨운다(대상 필터 KNOWLEDGE_TARGET.activeFilter 가 searchable 을 본다).
   const wasSearchable = (before?.searchable as boolean | undefined) !== false;
+  let eventId:string|undefined;
+  if (ctx?.origin && after?.lifecycle==="active" && Number.isSafeInteger(Number(after.version)) && Number(after.version)>0) {
+    const {savedKnowledgeEvent}=await import("../apps/product-events.js");
+    const {stageProductEvent}=await import("../apps/product-outbox.js");
+    eventId=await stageProductEvent(db,"company-brain",savedKnowledgeEvent(name,Number(after.version)),ctx.origin);
+  }
   const post = async (): Promise<WikiLinkResult | undefined> => {
+    if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
     if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
     else if (newEmbedText && (!before || newEmbedText !== oldEmbedText)) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
     else if (!wasSearchable) nudgeAutoBackfill();

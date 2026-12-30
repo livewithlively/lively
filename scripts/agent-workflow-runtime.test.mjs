@@ -9,6 +9,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   "export { state } from './web/core.ts'",
 ].join('\n'), async ({ wait, reply, click, check }) => {
   const root = document.createElement('main');
+  root.className = 'ag-page ds3';
   document.body.append(root);
   UI.state.me = { userId: 'demo', scopes: ['admin'] };
   const posts = [];
@@ -24,7 +25,8 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   } };
   const triggers = { agent: 'agent-a', editable: true, apply_allowed: false, triggers: [rule],
     management: { independent: false, requested_by: 'demo' },
-    sources: [{ app: 'news', events: [{ key: 'added' }], requests: [{ key: 'review' }] }],
+    sources: [{ app: 'news', title: '새 소식', events: [{ key: 'added', title: '글이 올라왔습니다.' }],
+      requests: [{ key: 'review', title: '내용 검토' }] }],
     connections: [{ kind: 'slack', key: 'slack:member', label: '메신저 연결', on: false,
       reason: '수신 중지', href: 'https://invalid.example/path' },
       { kind: 'session', key: 'session:first', label: '내 대화', on: true, href: '#/s/abc%2Fdef' },
@@ -120,6 +122,13 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
   check([...root.querySelectorAll('button')].some(b => b.textContent === '승인 요청'), '업무·호출 승인 여부는 각각 확인');
   check(root.textContent.includes('변경 요청자') && !root.textContent.includes('독립 실행'), '직접 변경하는 주체와 업무를 맡긴 사람 구별');
+  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 사건 · 글이 올라왔습니다.' &&
+    by('호출 규칙 선택').selectedOptions[0].textContent.includes('글이 올라왔습니다.'),
+    '새 호출과 기존 호출 모두 앱과 사건의 표시 이름을 우선');
+  const more = [...root.querySelectorAll('.ag-chain > summary, .ag-work-options > summary')];
+  const marker = summary => getComputedStyle(summary, '::after').content;
+  check(more.length === 4 && more.every(s => getComputedStyle(s).display === 'flex' && marker(s) !== 'none') &&
+    new Set(more.map(marker)).size === 1, '호출 규칙의 네 접기 단추가 같은 모양으로 오른쪽에 표시됨');
   set('시험 사건 번호', 'e-1');
   click(root, '실행 전 확인'); await wait();
   check(last().purpose === 'event' && last().simulation.trigger === 'rule' && last().simulation.agent_key === 'agent-a'
@@ -160,6 +169,8 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   set('중복 확인 시간', '90');
   by('선행 업무').closest('details').open = true;
   set('앱과 호출', '1');
+  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 업무 요청 · 내용 검토',
+    '업무 요청의 표시 이름 사용');
   check(getComputedStyle(by('중복 기준 항목').closest('[hidden]')).display === 'none' &&
     getComputedStyle(by('선행 업무').closest('[hidden]')).display === 'none', '사건 전용 설정은 요청 화면에서 보이지 않음');
   check(!by('시험 사건 번호') && by('시험 요청 번호')?.value === 'e-1', '시험 번호를 유지하되 요청으로 표기');
@@ -168,6 +179,8 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   click(root, '미리보기'); await wait();
   check(last().patch.kind === 'request' && !last().patch.depends_on && !last().patch.dedupe_seconds && last().apply === false,
     '앱 요청의 미리보기와 승인 여부를 올바르게 전달');
+  check(last().patch.name === 'review' && !('title' in last().patch) && !('app' in last().patch),
+    '미리보기에는 변경한 요청의 원래 키만 전달');
   set('앱과 호출', '0');
   check(!by('선행 업무').disabled && by('선행 업무').value === 'daily' && by('중복 확인 시간').value === '90',
     '사건으로 돌아오면 작성하던 설정 복원');
@@ -198,8 +211,11 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   set('최대 연쇄 단계', '9');
   check([...root.querySelectorAll('button')].find(b => b.textContent === '미리보기').disabled, '과도한 연쇄 제한');
   triggers.triggers = [{ ...rule, key: 'ask', spec: { ...rule.spec, kind: 'request', name: 'review' } }];
+  triggers.sources.push({ app: 'other-news', title: '새 소식', events: [], requests: [{ key: 'review', title: '내용 검토' }] });
   root.replaceChildren(UI.triggerManager('agent-a', {}));
   click(root, '열기'); await wait();
+  const sameLabels = [...by('앱과 호출').options].map(o => o.textContent).filter(t => t.includes('내용 검토'));
+  check(new Set(sameLabels).size === 2 && sameLabels.some(t => t.includes('other-news')), '이름이 같은 호출은 원본으로 구별');
   set('시험 요청 번호', 'sample-request');
   click(root, '시험 항목 추가');
   set('시험 항목', 'approved');
@@ -210,6 +226,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
     && last().simulation.sample.fields.approved === false, '등록한 요청과 참거짓 값으로 결과를 받을 실행 조건 검사');
   document.querySelector('[role="dialog"] [aria-label="닫기"]').click();
   triggers.editable = false;
+  triggers.sources = [{ app: 'news', events: [{ key: 'added' }], requests: [{ key: 'review' }] }];
   root.replaceChildren(UI.triggerManager('agent-a', {}));
   click(root, '열기'); await wait();
   check(root.textContent.includes('주간 점검') && root.textContent.includes('review') && !by('호출 규칙 변경 이유'),

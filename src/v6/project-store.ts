@@ -998,16 +998,17 @@ export async function listProjectMemberIds(projectId: number): Promise<string[]>
   return rows.map((r) => r.member_id).filter((x: unknown): x is string => typeof x === "string" && x.length > 0);
 }
 
-async function afterTaskWrite(before: ProjectRow | null, task: ProjectRow, ctx?: WriteCtx) {
-  const origin = ctx?.origin;
-  if (!origin) return;
-  try {
-    const { publishTaskChange } = await import("../apps/product-events.js");
-    const projectId = await rootProjectIdOfTaskNode(task);
-    if (projectId) await publishTaskChange(before, task, projectId, origin);
-  } catch (error) {
-    logger.warn({ task: task.id, type:error instanceof Error ? error.name : "unknown" },"변경한 과업의 소속을 확인하지 못했습니다.");
-  }
+async function stageTaskWrite(db: Db, before: ProjectRow|null, task: ProjectRow, ctx?:WriteCtx) {
+  if (!ctx?.origin) return;
+  const projectId=await rootProjectIdOfTaskNode(task,db);
+  if (!projectId) return;
+  const {eventForTask}=await import("../apps/product-events.js");
+  const {stageProductEvent}=await import("../apps/product-outbox.js");
+  return stageProductEvent(db,"projects",eventForTask(before,task,projectId),ctx.origin);
+}
+
+async function sendTaskEvent(id?:string) {
+  if (id) await (await import("../apps/product-outbox.js")).flushProductEvent(id);
 }
 
 // ── 작업(task/subtask) 쓰기 ───────────────────────────────────────────────
@@ -1045,39 +1046,45 @@ export async function createTask(
      VALUES($1,$2,$3,$4,$5,'todo','unstarted',$6,$7,now(),now())
      RETURNING ${projectCols()}`,
     [level, parentId, input.name, input.description ?? null, ctx?.actor ?? null, input.name_source ?? null, assignment?.saved ?? null]);
-  const row = assignment ? await withTx(async db => {
-    await verify?.(db, []);
+  let eventId:string|undefined;
+  const row = assignment || ctx?.origin ? await withTx(async db => {
+    if (assignment) await verify?.(db, []);
     const made = await create(db);
-    await replaceTaskAssignees(db, made.id, assignment.ids);
-    return { ...made, assignees: assignment.ids };
+    if (assignment) await replaceTaskAssignees(db, made.id, assignment.ids);
+    const after=assignment ? { ...made, assignees: assignment.ids } : made;
+    eventId=await stageTaskWrite(db,null,after,ctx);
+    return after;
   }) : await create(itemsPool);
   await auditProject(String(row.id), "insert", null, row, ctx);
   await enqueueExternalPush(row.id, "upsert", ctx); // 외부 푸시(create) — 드레인이 컨테이너/부모 해소 후 ClickUp 생성+링크백.
   await markProjectEmbeddingPending(row.id); // #631/#1053 검색 임베딩 — pending 마킹(백그라운드 스윕이 채움)
-  await afterTaskWrite(null, row, ctx);
+  await sendTaskEvent(eventId);
   return row;
 }
 
 export async function updateTaskStatus(id: number, status: string, ctx?: WriteCtx, verify?: (db: import("pg").PoolClient) => Promise<void>): Promise<ProjectRow> {
   const write = async (db: Db) => {
     const before: ProjectRow | undefined = await one(db,
-      `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')${verify ? " FOR UPDATE" : ""}`, [id]);
+      `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')${verify || ctx?.origin ? " FOR UPDATE" : ""}`, [id]);
     if (!before) throw new Error(`작업 #${id} 없음`);
     const after: ProjectRow = await one(dataStores.projects(db),
-      `UPDATE project SET status=$2, status_category=$3, completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END, updated_at=now()
+      // 고유 상태 이름은 기존 단계에 속한다. 단계를 바꿀 때만 비워서 목록의 새 단계 표시를 따른다.
+      `UPDATE project SET status=$2, status_category=$3,
+       status_raw=CASE WHEN status IS DISTINCT FROM $2 THEN NULL ELSE status_raw END,
+       completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END, updated_at=now()
        WHERE id=$1 RETURNING ${projectCols()}`, [id, status, categoryOf(status)]);
-    return {before,after};
+    return {before,after,eventId:await stageTaskWrite(db,before,after,ctx)};
   };
-  const {before,after} = verify ? await withTx(async db => {
-    await verify(db);
+  const {before,after,eventId} = verify || ctx?.origin ? await withTx(async db => {
+    await verify?.(db);
     const changed=await write(db);
     await auditOrgContent("project",String(id),"set_status",changed.before,changed.after,ctx,undefined,db);
     return changed;
   }) : await write(itemsPool);
-  if (!verify) await auditProject(String(id), "set_status", before, after, ctx);
+  if (!verify && !ctx?.origin) await auditProject(String(id), "set_status", before, after, ctx);
   // 외부 푸시(status) — 드레인이 ClickUp 상태 PUT. 닫힘 전이면 근거 노트를 실어 코멘트로 남긴다.
   await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));
-  await afterTaskWrite(before, after, ctx);
+  await sendTaskEvent(eventId);
   return after;
 }
 
@@ -1167,17 +1174,24 @@ export async function updateTask(
   vals.push(id);
   const update = (db: Db): Promise<ProjectRow> => one(dataStores.projects(db),
     `UPDATE project SET ${sets.join(", ")} WHERE id=$${vals.length} AND level IN ('task','subtask') RETURNING ${projectCols()}`, vals);
-  const after = assignment ? await withTx(async db => {
-    // 대기 중 완료된 편집의 담당자별 행도 보도록 잠금과 조회를 두 문장으로 나눈다.
+  let eventId:string|undefined;
+  const after = assignment || ctx?.origin ? await withTx(async db => {
+    // 대기 중 완료된 변경도 반영한 두 상태로 사건을 계산한다.
     const current = await one(db,`SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`,[id]);
     if (!current) throw new Error(`작업 #${id} 없음`);
-    const others = await q(db, "SELECT member_id FROM task_assignee WHERE task_id=$1 ORDER BY sort,member_id", [id]);
-    const assignees = taskParticipants({ ...current, assignees:others.map(r => r.member_id) });
-    before = { ...current, assignees };
-    await verify?.(db, assignees);
+    let locked: ProjectRow=current;
+    if (assignment) {
+      const others = await q(db, "SELECT member_id FROM task_assignee WHERE task_id=$1 ORDER BY sort,member_id", [id]);
+      const assignees = taskParticipants({ ...current, assignees:others.map(r => r.member_id) });
+      locked = { ...current, assignees };
+      await verify?.(db, assignees);
+    }
     const updated = await update(db);
-    await replaceTaskAssignees(db, id, assignment.ids);
-    return { ...updated, assignees: assignment.ids };
+    if (assignment) await replaceTaskAssignees(db,id,assignment.ids);
+    const result=assignment ? { ...updated,assignees:assignment.ids } : updated;
+    before=locked;
+    eventId=await stageTaskWrite(db,locked,result,ctx);
+    return result;
   }) : await update(itemsPool);
   await auditProject(String(id), "update", before, after, ctx);
   // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.
@@ -1186,17 +1200,17 @@ export async function updateTask(
   //  편집이 잦아도(웹 blur 저장 등) 텍스트가 안 바뀌면 스킵 → 임베딩 부하 = 실제 텍스트 변경 수로 상한. #624/#631
   if (after.name !== before.name || (after.description ?? null) !== (before.description ?? null))
     await markProjectEmbeddingPending(id);
-  await afterTaskWrite(before, after, ctx);
+  await sendTaskEvent(eventId);
   return after;
 }
 
 // 작업(task/subtask) 노드의 루트 프로젝트(level='project') id 해석 — AGENTS.md 태스크 인덱스 재생성 대상.
 //  task 면 parent_id 가 곧 프로젝트, subtask 면 부모 task 를 한 단계 더 거슬러 올라간다. 해석 실패 시 undefined.
-export async function rootProjectIdOfTaskNode(node: { level: string; parent_id: number | null }): Promise<number | undefined> {
+export async function rootProjectIdOfTaskNode(node: { level: string; parent_id: number | null }, db: Db = itemsPool): Promise<number | undefined> {
   if (node.level === "task") return node.parent_id ?? undefined;
   if (node.level === "subtask") {
     if (node.parent_id == null) return undefined;
-    const parent: ProjectRow | undefined = await one(itemsPool,
+    const parent: ProjectRow | undefined = await one(db,
       `SELECT ${projectCols()} FROM project WHERE id=$1`, [node.parent_id]);
     return parent?.parent_id ?? undefined;
   }

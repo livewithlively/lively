@@ -3,11 +3,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { Signal } from "../agent-runtime/work-trigger.js";
 import type { LivelyUser } from "../context.js";
 import type { ProjectRow } from "../v6/project-store.js";
-import { itemsPool } from "../db/client.js";
-import { logger } from "../log.js";
+import { itemsPool, type Db } from "../db/client.js";
+import { stageProductEvent, flushProductEvent } from "./product-outbox.js";
 import { perTenantState } from "../org/tenant-context.js";
 
-type Product = "projects" | "company-brain";
 type Subject = { type: "task" | "source"; id: number } | { type: "knowledge"; id: string };
 type Origin = { user?: LivelyUser; runId?: string; jobId?: number; scheduled?: boolean };
 const validNumber = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0;
@@ -99,41 +98,8 @@ export function eventForTask(before: ProjectRow | null, task: ProjectRow, projec
   return event(name,[task.id,task.updated_at,keys.map(key => task[key])],fields);
 }
 
-export async function hasSubscription(app: Product, name: string) {
-  const result = await itemsPool.query(`SELECT 1 FROM agent_work_trigger WHERE NOT archived AND spec->>'kind'='event'
-    AND spec->>'enabled'='true' AND spec->>'app'=$1 AND spec->>'name'=$2 LIMIT 1`, [app,name]);
-  return !!result.rowCount;
-}
-
-async function publish(app: Product, message: Signal | null, origin: Origin, subscribed = false): Promise<void> {
-  if (!message) return;
-  try {
-    if (!subscribed && !await hasSubscription(app,message.name)) return;
-    const { publishAppEvent } = await import("../agent-runtime/event-queue.js");
-    await publishAppEvent(app,message,origin);
-  } catch (error) {
-    // 원본 저장은 끝났다. 전송 오류를 저장 실패로 알려 동일한 업무가 새로 생기는 일을 막는다.
-    logger.warn({ app, name: message.name, id: message.event_id, type: error instanceof Error ? error.name : "unknown" },
-      "앱 사건 전달을 마치지 못했습니다.");
-  }
-}
-
-export async function publishKnowledgeSaved(user: LivelyUser, name: string, revision: number | string): Promise<void> {
-  await publish("company-brain",savedKnowledgeEvent(name,revision),{ user });
-}
-export async function publishSourceCollected(id: number, origin: Origin): Promise<void> {
-  if (validNumber(id)) await publish("company-brain",event("source.collected",[id],{source_id:id}),origin);
-}
-export async function publishTaskChange(before: ProjectRow | null, task: ProjectRow, projectId: number, origin: Origin): Promise<void> {
-  await publish("projects",eventForTask(before,task,projectId),origin);
-}
-
-export async function publishCollectedBatch(ids: ReadonlySet<number>): Promise<void> {
-  if (!ids.size || !await hasSubscription("company-brain","source.collected").catch(() => false)) return;
-  for (const id of ids) if (validNumber(id)) {
-    await publish("company-brain", event("source.collected",[id],{source_id:id}), {scheduled:true}, true);
-  }
-}
+export const stageSourceCollected=(db:Db,id:number,origin:Origin) =>
+  stageProductEvent(db,"company-brain",validNumber(id) ? event("source.collected",[id],{source_id:id}) : null,origin);
 
 const scan = perTenantState(() => ({ after: 0, next: 0 }));
 /** 기한은 달력 날짜다. 구독하기 전에 이미 지난 기한을 한꺼번에 소급 청구하지 않는다.
@@ -157,7 +123,7 @@ export async function checkOverdueTasks(now = Date.now()): Promise<number> {
       ORDER BY t.id LIMIT 32`, [cursor.after, first.since, first.today])).rows;
   for (const task of rows) {
     const message = eventForTask(null,task,Number(task.project_id),first.today);
-    await publish("projects",message,{scheduled:true},true);
+    await flushProductEvent(await stageProductEvent(itemsPool,"projects",message,{scheduled:true}));
   }
   cursor.after = rows.length === 32 ? Number(rows[rows.length-1].id) : 0;
   return rows.length;

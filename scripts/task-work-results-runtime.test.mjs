@@ -1,14 +1,21 @@
 #!/usr/bin/env node
 import { checkScreen } from './product-ui-runtime.mjs';
 
-await checkScreen('과업별 실행 결과와 완료 기준', "export * from './web/taskmodal/work-results.ts'", async ({ wait, reply, check, click }) => {
+await checkScreen('과업별 실행 결과와 완료 기준', `
+  export { taskWorkResults } from './web/taskmodal/work-results.ts';
+  export { pjvtmStatusField } from './web/taskmodal/fields.ts';
+  export { pjvStatusControl } from './web/projects/task-controls.ts';
+  export { pjvSetStatusRegistry, pjvRegisterProjList } from './web/projects/status.ts';
+`, async ({ wait, reply, check, click }) => {
   const posts = [];
-  let completion = 'review', can = true, deny = false;
+  let completion = 'review', can = true, deny = false, completed = false;
   window.fetch = async (href, opts) => {
     const url = new URL(href, location.href);
     if (url.pathname === '/api/ui/v6/tasks/501/work-results') {
       if (deny) return reply({ error: '서버 정보' }, 403);
-      return reply({ completion, can_configure: can, more: false, results: [
+      return reply({ completion, can_configure: can, more: false, results: completed ? [
+        { run_id: 'c', state: 'done', agent: '검수 담당', proof: 'completed', checks: 3, total: 3 },
+      ] : [
         { run_id: 'a', state: 'done', agent: '기록 담당', ended_at: '2026-11-21T11:24:00.000Z', proof: 'review', checks: 2, total: 3 },
         { run_id: 'b', state: 'failed', agent: '비공개', ended_at: '2026-11-21T12:24:00.000Z', proof: 'restricted', checks: 30, total: 30 },
       ] });
@@ -50,4 +57,25 @@ await checkScreen('과업별 실행 결과와 완료 기준', "export * from './
   can = false;
   const view = await attach();
   check(!view.querySelector('select') && view.textContent.includes('기록 담당') && view.textContent.includes('자동 완료'), '열람만 허용하면 현재 기준과 기록만 표시');
+  completed = true;
+  const result = await attach();
+  check(result.textContent.includes('검수 담당') && result.textContent.includes('과업 완료') &&
+    result.textContent.includes('확인 3/3') && !result.textContent.includes('검토 필요'), '자동 완료 근거에 담당과 확인한 항목을 표시');
+  const pending = { key: 'review', category: 'active', label: '검토 중' };
+  const done = { key: 'verified', category: 'done', label: '검수 완료' };
+  const closed = { key: 'delivered', category: 'closed', label: '인수 완료' };
+  const task = { id: 501, status: 'done', status_raw: null };
+  function statusMatches(t, statuses, expected) {
+    const list = { statusMode: 'custom', statuses };
+    UI.pjvSetStatusRegistry([{ id: 17, settings: list }]);
+    UI.pjvRegisterProjList(50, 17);
+    const field = UI.pjvtmStatusField(t, () => {}, list);
+    const row = UI.pjvStatusControl(t, () => {}, 50);
+    return field.textContent === expected.label && field.classList.contains(expected.category) &&
+      row.getAttribute('aria-label') === '상태 ' + expected.label;
+  }
+  check(statusMatches(task, [pending, closed, done], done), '자동 완료하면 과업 목록과 상세에서 완료 분류를 먼저 선택');
+  check(statusMatches(task, [pending, closed], closed), '완료 분류가 없으면 종결 분류로 표시');
+  check(statusMatches({ ...task, status_raw: closed.key }, [pending, closed, done], closed), '명시한 종결 상태 보존');
+  check(statusMatches(task, [{ ...pending, key: 'done' }, done, closed], done), '진행 중 단계의 키가 done이어도 자동 완료와 구분');
 });

@@ -10,14 +10,14 @@ await checkScreen('에이전트 공통 설정, 대화, 업무와 기억', [
     { id: 'agent-record', enabled: true, modules: { 'ai-session': true } },
   ] };
   const writes = [], lookups = [];
-  let may = true, listed = true;
+  let may = true, listed = true, registered = false;
   window.fetch = async (href, options) => {
     const p = new URL(href, location.href).pathname;
     if (options?.method === 'POST') writes.push([p, JSON.parse(options.body)]);
     if (p === '/api/ui/record/agents/alpha') return reply({
       agent: { key: 'alpha', name: '이음', stage: 'working', sponsor: 'demo' },
       viewer_may_request: may,
-      spec: { sessions: 9, routes: [{ seq: 4, bridge_id: 1, enabled: false, match: { on: 'dm' } }], instructions_md: '먼저 사실을 확인합니다.', routines: [{ key: 'daily', title: '아침 점검', task_md: '점검', enabled: true }] },
+      spec: { identity: registered ? { member_id: 'agent-alpha' } : null, sessions: 9, routes: [{ seq: 4, bridge_id: 1, enabled: false, match: { on: 'dm' } }], instructions_md: '먼저 사실을 확인합니다.', routines: [{ key: 'daily', title: '아침 점검', task_md: '점검', enabled: true }] },
       principles: [{ statement: '검토가 끝난 지시', status: 'active', cases: [{ id: 1 }] }],
     });
     if (p === '/api/ui/record/agents/alpha/triggers') return reply({ agent: 'alpha', editable: false, triggers: [],
@@ -86,6 +86,10 @@ await checkScreen('에이전트 공통 설정, 대화, 업무와 기억', [
   await UI.renderAgentsApp(host, ['agents', 'alpha'], settingsTarget); await wait();
   check(host.textContent.includes('시험 지원 채널') && host.textContent.includes('멘션') &&
     !host.textContent.includes('다리 1 · DM'), '같은 담당과 최신 호출 조건을 바로 표시');
+  await screen('alpha', 'growth');
+  check(host.textContent.includes('나와 대화하며 남긴 기억') && !host.textContent.includes('리더 검토 현황'),
+    '아직 구성원으로 등록하지 않은 담당에게 검토 집계를 요청하지 않음');
+  registered = true;
   await screen('alpha', 'growth');
   check(host.textContent.includes('나와 대화하며 남긴 기억') && host.textContent.includes('리더 검토 현황') &&
     host.textContent.includes('검토가 끝난 지시') && !host.textContent.includes('일하는 원칙'), '개인 기억과 업무 기억 검토 이력');

@@ -246,10 +246,6 @@ export async function sessionAssetCatalog(user: LivelyUser, harness: string, age
   return { harness, assets, apps, ...sessionAssetSupport(harness) };
 }
 
-export async function refreshSessionAgentAssets(sessionId:string,memberId:string) {
-  return (await import("./session-settings.js")).refreshAssignment(sessionId,memberId);
-}
-
 export interface PrepareAssets {
   plan: LaunchPlan;
   runId: string;

@@ -8,7 +8,9 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
   const {createRuntime}=await import(D+"/agent-runtime/runtime.js");
   const {FakeExecutor}=await import(D+"/agent-runtime/examples.js");
   const {deliverSignals,sourceTaskForRun}=await import(D+"/agent-runtime/event-queue.js");
-  const {checkOverdueTasks,publishTaskChange}=await import(D+"/apps/product-events.js");
+  const {checkOverdueTasks,eventForTask}=await import(D+"/apps/product-events.js");
+  const {flushProductEvent,stageProductEvent}=await import(D+"/apps/product-outbox.js");
+  const {itemsPool}=await import(D+"/db/client.js");
   const {setTaskCompletionRule}=await import(D+"/apps/task-results.js");
   const {parseAppManifest}=await import(D+"/apps/manifest.js");
   const person=await here(()=>mintToken({userId:"u1",memberId:"u1",scopes,
@@ -68,7 +70,8 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     return id;
   };
   const task=await create("회의 변경 사항");
-  await here(()=>publishTaskChange(null,task,projectId,{user:{userId:"u1"}}));
+  await here(async()=>flushProductEvent(await stageProductEvent(itemsPool,"projects",
+    eventForTask(null,task,projectId),{user:{userId:"u1"}})));
   const events=await queued("task.created");
   chk("01 공개 과업을 만들면 재전송해도 제목 없는 사건 한 건을 접수한다",events.length===1 &&
     events[0].signal.fields.task_id===task.id && !JSON.stringify(events[0]).includes(task.name),events.map(r=>r.signal));
@@ -84,12 +87,16 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
   chk("05 결과와 담당을 남겨도 수동 검토 과업을 완료하지 않고 본문을 공개하지 않는다",recorded?.proof==="review" &&
     recorded.run_id===run && await status(task.id)==="todo" && !JSON.stringify(recorded).includes("검토 자료"),recorded);
   const auto=await create("자동 점검");
+  await q("UPDATE project SET status_raw='검수 대기' WHERE id=$1",[auto.id]);
   await addChecks(auto.id);
   const approved=await start(auto.id);
   await finish(approved);
   const completed=await proof(auto.id);
   chk("06 지정한 내용과 담당과 권한과 증빙이 모두 맞을 때에만 완료한다",await status(auto.id)==="done" &&
     completed?.proof==="completed" && completed.checks===1 && completed.total===1,completed);
+  const [closed]=await q("SELECT status,status_raw,status_category,completed_at FROM project WHERE id=$1",[auto.id]);
+  chk("06a 자동 완료한 과업에 앞서 쓰던 사용자 지정 상태가 남지 않는다",closed.status==="done" &&
+    closed.status_raw===null && closed.completed_at!=null,closed);
   const changed=await create("변경 항목 검토");
   const item=await addChecks(changed.id);
   const pending=await start(changed.id);
@@ -160,4 +167,36 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     await here(()=>deliverSignals(async()=>{requested=true;throw new Error("고친 권한을 확인하지 않았습니다.");},1));
     chk("14 전달되기 전에 지식의 권한이 바뀌면 원본을 볼 수 없는 담당에게 전달하지 않는다",!requested);
   }
+  // 원본 저장 직후 앱 접수만 실패시킨다. 업무나 원본 저장을 다시 시도하지 않는다.
+  await subscribe("done","task.completed");
+  const next=await create("접수 중단 시험");
+  await own.query("ALTER TABLE agent_event_queue ADD CONSTRAINT reject_test_receipt CHECK (false) NOT VALID");
+  let result,source2,doc2;
+  try {
+    result=await callIt(person,"task_set_status_v6",{id:next.id,status:"done",reason:"확인했습니다."});
+    source2=await callIt(person,"source_save",{name:"source-retry",title:"지연 자료",body_md:"이 본문은 대기열에 남기지 않습니다."});
+    doc2=await callIt(person,"knowledge_save",{name:"doc-retry",category:"work-docs",type:"reference",title:"지연 지식",body_md:"지식 비공개 본문"});
+  } finally {
+    await own.query("ALTER TABLE agent_event_queue DROP CONSTRAINT reject_test_receipt");
+  }
+  const completions=async()=> (await queued("task.completed")).filter(r=>r.signal.fields.task_id===next.id);
+  chk("15 전송이 중단돼도 원본을 다시 저장하지 않는다", result.ok && source2.ok && doc2.ok &&
+    await status(next.id)==="done" && !(await completions()).length);
+  const hasLog=!!(await q("SELECT to_regclass('agent_event_outbox') IS NOT NULL AS ready"))[0].ready;
+  const staged=hasLog ? await q("SELECT * FROM agent_event_outbox") : [];
+  chk("16 호출할 번호와 원인만 보존하고 본문과 실행 자격은 저장하지 않는다",staged.length===3 &&
+    !/이 본문|지식 비공개|접수 중단 시험|tokenHash|tokenSource|scopes/.test(JSON.stringify(staged)),staged.length);
+  if(hasLog) {
+    await q("UPDATE agent_event_outbox SET available_at=now()-interval '1 second'");
+    // 같은 이름으로 규칙을 바꿔도 이전 사건을 소급해서 받지 않는다.
+    await q("UPDATE agent_work_trigger SET revision=revision+1 WHERE key='collected'");
+  }
+  await here(()=>runtime.sweep());
+  await drain();
+  await here(()=>runtime.sweep());
+  await drain();
+  chk("17 재시작 후 이전에 접수하지 못한 같은 판의 후속 업무를 정확히 한 번 받는다",
+    (await completions()).length===1 && (await queued("knowledge.saved")).filter(n=>n.signal.fields.knowledge_id==="doc-retry").length===1);
+  chk("18 대상이 바뀐 구독은 보내지 않고 완료한 발행 기록을 비운다",hasLog &&
+    !(await q("SELECT 1 FROM agent_event_outbox")).length && (await queued("source.collected")).length===1);
 });

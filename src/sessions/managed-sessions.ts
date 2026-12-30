@@ -205,24 +205,25 @@ export function shouldAdoptLegacy(o: {
 /** 원격의 상시 세션은 중앙 목록에 없다. 같은 번호를 보고한 다른 컴퓨터나 사람이 연 대화는 인계하지 않는다. */
 export async function managedNode(
   m: Pick<ManagedSession, "id" | "account" | "session_id" | "harness">,
-): Promise<string | null> {
+) {
   const id = m.session_id;
   if (!id) return null;
-  const { nodeOfSession, nodeSessionGone, nodeSessionRow } = await import("../node/registry.js");
+  const { nodeOfSession, nodeCanAttach, nodeSessionRow } = await import("../node/registry.js");
   const node = nodeOfSession(id);
   if (!node) return null;
   const { getNode } = await import("../node/store.js");
-  const [machine, gone] = await Promise.all([getNode(node), nodeSessionGone(node, id)]);
-  if (gone === true) return null;
-  const row = nodeSessionRow(node, id);
   const owner = managedAccount(m);
-  if (gone !== false || !machine?.enabled || (machine.owner_member !== owner && !machine.session_host) ||
+  // 관측이 낡은 경우 그 노드의 현재 목록을 다시 받아 소유자와 권한도 함께 확인한다.
+  const [machine, access] = await Promise.all([getNode(node), nodeCanAttach(node, id, owner)]);
+  if (!access.ok && access.reason === "session-gone") return null;
+  const row = nodeSessionRow(node, id);
+  if (!access.ok || !machine?.enabled || (machine.owner_member !== owner && !machine.session_host) ||
       !row || row.owner !== owner || row.managed !== m.id || row.harness !== (m.harness || "claude") ||
       (row.kind && row.kind !== "managed") || (row.livelyMode && row.livelyMode !== "normal") ||
       row.appId || row.projectId || (row.dir && isProjectSessionDir(row.dir))) {
     throw new HttpError(409, "상시 대화가 열린 컴퓨터와 소유자, 실행 도구를 확인해 주세요.");
   }
-  return node;
+  return {node, row};
 }
 
 // 한 상시 세션의 tmux 세션 보장 — 살아있으면 재사용(+ 중복 정리), 없으면 격리 워크스페이스에 createSession 으로 재생성.

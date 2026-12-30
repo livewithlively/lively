@@ -42,9 +42,9 @@ await policyWorld("guidance",async ({ W1,W2,sql,inW,record,own,chk,define })=>{
   const row=async()=> (await sql(W1,`SELECT m.body_md,m.version,m.archived,m.history,a.instructions_md
     FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent WHERE a.key='former' AND m.origin='instruction'`))[0];
   const changed=await row();
-  chk("이후 승인한 지시를 한 원본에만 기록하고 이전 내용을 다시 덮지 않는다",changed.version===2 &&
-    changed.body_md==="현행 지시" && changed.history[0].body_md===changed.instructions_md && changed.instructions_md==="옛 지시 "+W1,changed);
+  chk("다음 승인 뒤 구판은 현행 지침을 읽고 기존 원문은 같은 기억의 이력에 남는다",changed.version===2 &&
+    changed.body_md==="현행 지시" && changed.instructions_md===changed.body_md && changed.history[0].body_md==="옛 지시 "+W1,changed);
   await change("");
   await migrateAgentGuidance(own);
-  chk("내린 지시를 다시 살리지 않는다",(await row()).archived && !(await read(W1)).some(doc=>doc.origin==="instruction"));
+  chk("내린 지시를 다시 살리지 않는다",(await row()).archived && !(await row()).instructions_md && !(await read(W1)).some(doc=>doc.origin==="instruction"));
 });

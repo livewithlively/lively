@@ -168,6 +168,13 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal((await sessionToolFilter(first.mcp))("knowledge_search"),true);
     console.log("ok  상위 설정 복귀는 웹에서 명시한 키만 적용하고 대화가 스스로 권한을 넓힐 수 없다");
     console.log("ok  두 세션의 동적 훅·권한 분리, 오래된 판 거절, 재시작 후 파일과 메모 유지");
+    const existing=(await history()).map(r=>r.run);
+    await sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1",[sid]);
+    await denied(get(sid));
+    await denied(save({session_id:sid,revision:released.revision,session_settings:{notes:"종료 뒤 변경"}},caller));
+    await denied(preview(schedule,caller));
+    assert.deepEqual((await history()).map(r=>r.run),existing);
+    console.log("ok  사용자가 끝낸 대화는 설정을 바꾸거나 예약문을 전달할 수 없고 본인의 이력은 유지한다");
   });
   await withTenant(B,()=>denied(get(sid)));
 });

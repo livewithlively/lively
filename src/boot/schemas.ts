@@ -48,6 +48,14 @@ export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: Data
   await applyDataSteps([
     { phase: "schema", owner: "core:apps", name: "servers", tables: [], apply: () => runAppBoot("schema", progress) },
     { phase: "isolate", owner: "core:storage", name: "tenant", tables: [], apply: () => isolateTables(note) },
+    { phase: "migrate", owner: "company-brain", name: "agent-guidance-origin", tables: ["knowledge_agent_memory"], apply: async () => {
+      const { prepareAgentGuidance } = await import("../v6/schema/agent-memory.js");
+      await prepareAgentGuidance(itemsPool);
+    } },
+    { phase: "migrate", owner: "agent-record", name: "agent-guidance-bridge", tables: ["change_request","agent","principle"], apply: async () => {
+      const { registerAgentGuidanceBridge } = await import("../v6/schema/agent-memory.js");
+      await registerAgentGuidanceBridge(itemsPool);
+    } },
     { phase: "migrate", owner: "company-brain", name: "agent-guidance", tables: ["knowledge_agent_memory"], apply: async () => {
       const { migrateAgentGuidance } = await import("../v6/schema/agent-memory.js");
       await migrateAgentGuidance(itemsPool);

@@ -341,6 +341,7 @@ export interface RunPolicy {
   /** 설정의 판. 지시 · 자산 · 도구 상한 · 신원이 하나라도 달라지면 값이 달라진다. */
   version: string;
   instructions: string;
+  /** 현재 역할에 배정된 자산과 판이다. 실제 적용분은 실행 환경과 도구를 확인한 뒤 runSkills와 runKit에서 받는다. */
   assets: PolicyAsset[];
   /** 쓸 수 있는 도구 이름. 빈 배열은 «도구 없음» 이다. 상한이 없다는 뜻의 값은 두지 않는다. */
   tools: string[];

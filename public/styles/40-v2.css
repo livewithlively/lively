@@ -818,7 +818,7 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
   color: var(--ink); background: var(--bg); border-bottom: 1px solid var(--line); }
 .v2-product-nav strong { flex: none; font-size: 14px; font-weight: 600; }
 .v2-product-links { display: flex; position: relative; flex: 1; min-width: 0; align-items: stretch;
-  gap: 16px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
+  flex-wrap: wrap; gap: 0 16px; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
 .v2-product-links::-webkit-scrollbar { display: none; }
 .v2-product-links a { display: flex; align-items: center; flex: none; min-height: 44px; font-size: 14px;
   color: var(--ink-sub); font-weight: 500; text-decoration: none; white-space: nowrap; }

@@ -10,7 +10,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."), chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "39-ds3.css", "40-v2.css", "../../apps/builtin/agent-record/ui/agents.css", "90-dark.css"].map((f) => path.join(ROOT, "public/styles", f));
+const CSS = ["01-base.css", "03-components.css", "39-ds3.css", "40-v2.css", "../../apps/builtin/agent-record/ui/agents.css", "90-dark.css", "91-controls.css"].map((f) => path.join(ROOT, "public/styles", f));
 const bundle = buildSync({ stdin: { contents: "import { renderAgentsApp } from './apps/builtin/agent-record/ui/app.ts'; import { mount } from './apps/builtin/agent-record/ui/main.ts'; import { state } from './web/core.ts'; export { mount, renderAgentsApp, state };", resolveDir: ROOT, loader: "ts" }, bundle: true, loader: { ".css": "empty" }, alias: LIVELY_NAMES, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent" }).outputFiles[0].text;
 
 function PAGE_SETUP() {
@@ -69,6 +69,17 @@ async function PAGE_MAIN() {
   await step("sponsor", async () => { await scene((s) => { s.account.is_admin = false; s.account.keys = false; }); return steps()[3]; });
   await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 기억") }; });
   await step("runs", async () => { await scene(null, "work"); return $$(".ag-li", tile("실행")).map((x) => txt(x.querySelector("small"))); });
+  await step("heading", async () => {
+    const head = document.querySelector(".ag-top.one");
+    const title = head.querySelector("h1");
+    const sponsor = head.querySelector(".ag-sponsor").getBoundingClientRect();
+    const names = document.createRange();
+    names.selectNodeContents(title);
+    const boxes = Array.from(names.getClientRects()).filter(rect => rect.width);
+    return { buttons: $$(".ag-btn", head).map(txt), fits: boxes.length > 0 &&
+      boxes.every(box => box.right <= sponsor.left || box.bottom <= sponsor.top || box.top >= sponsor.bottom) &&
+      title.scrollWidth <= title.clientWidth };
+  });
   const box = () => tile("업무 설정");
   const field = name => box().querySelector('[aria-label="' + name + '"]');
   const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); };
@@ -158,6 +169,9 @@ for (const size of SIZES) {
   T("B7 책임자가 아닌 사람 — 내가 할당한 것만 보고 거둔다. 쓸 수 없으면 까닭을 말한다", () => { eq(r.member.s.map((x) => [x.t, x.s[0], x.b]), [["요청한 사람의 계정", "사람이 시킨 일에만", []], ["할당된 계정", "내 Claude해제", ["해제", "내 계정 할당"]], ["워크스페이스 계정", "모든 에이전트가 함께 써요", []]]); assert.match(r.member.t, /지금은 쓸 수 없어요한도가 찼어요/); });
   T("B8 이 칸을 못 읽어도 나머지 설정은 보인다", () => { assert.match(r.down.t, /막힘|503/); eq(r.down.rest, true); });
   T("B9 실행 한 줄에 쓴 계정과 까닭 — 기록이 없으면 말하지 않는다", () => { assert.match(r.runs[0], /원준 님의 ChatGPT · 상민 님의 Claude 한도 초과/); assert.ok(!/님의/.test(r.runs[1]), r.runs[1]); });
+  T("B9a 담당 이름과 상태가 책임자 얼굴에 겹치지 않는다", () => {
+    eq(r.heading, { buttons: ["지금 실행", "새 대화"], fits: true });
+  });
   T("B10 부탁한 사람 — 남이 부탁한 일을 고치면 풀린다고 말하고, 되돌리면 그대로다", () => {
     eq(r.asker.first.slice(0, 2), ["current", "상민 님이 부탁한 일"]);
     assert.match(r.asker.first[2], /상민 님의 AI 계정/);

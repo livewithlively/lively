@@ -900,6 +900,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await each("줄", await st.stalledConversations(), startNext);
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
+      await import("../apps/product-outbox.js").then(m => m.drainProductEvents());
       await import("../apps/product-events.js").then(m => m.checkOverdueTasks())
         .catch(() => logger.warn("과업 기한 확인을 다음 정비로 미룹니다."));
       await import("./event-queue.js").then(m => m.deliverSignals(startWork,undefined,d.later));

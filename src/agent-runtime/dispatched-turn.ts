@@ -92,17 +92,22 @@ export async function dispatchProject<T>(o:Opening,spawn:()=>Promise<T>) {
 /** 상시 세션은 일반 대화의 복원 표에 없을 수 있다. 편집용 이름으로 세션 주인을 추측하지 않는다. */
 export async function scheduledSeat(sessionId:string):Promise<Seat> {
   const { managedAccount,managedNode }=await import("../sessions/managed-sessions.js");
-  const rows=(await itemsPool.query(`SELECT m.id,m.session_id,m.account,m.harness,m.flags,m.auto_approve FROM org_managed_session m
-    WHERE m.session_id=$1 AND m.enabled`,[sessionId])).rows;
-  if(rows.length>1) throw new HttpError(409,"이 세션에 연결된 상시 세션이 여러 개입니다. 연결을 확인해 주세요.");
+  const rows=(await itemsPool.query(`SELECT m.id,m.session_id,m.account,m.harness,m.flags,m.auto_approve,m.enabled FROM org_managed_session m
+    WHERE m.session_id=$1 ORDER BY m.enabled DESC`,[sessionId])).rows;
+  if(rows[1]?.enabled) throw new HttpError(409,"이 세션에 연결된 상시 세션이 여러 개입니다. 연결을 확인해 주세요.");
   const managed=rows[0];
-  if(managed) return {
-    id:sessionId,owner:managedAccount(managed),harness:managed.harness || "claude",
-    flags:managed.flags ?? {},autoApprove:!!managed.auto_approve,node:await managedNode(managed),
-  };
+  if(managed) {
+    if(!managed.enabled) throw new HttpError(409,"상시 대화가 꺼져 있습니다.");
+    const active=await managedNode(managed);
+    return {
+      id:sessionId,owner:managedAccount(managed),harness:managed.harness || "claude",
+      flags:active?.row.flags ?? managed.flags ?? {},autoApprove:active?.row.autoApprove ?? !!managed.auto_approve,
+      node:active?.node ?? null,invites:active?.row.invites,
+    };
+  }
   const {getSessionState}=await import("../sessions/session-state.js");
   const state=await getSessionState(sessionId);
-  if(!state || state.read_only || state.incognito || state.app_id || state.superseded_by ||
+  if(!state || state.read_only || state.incognito || state.app_id || state.superseded_by || state.exited_at ||
       state.harness==="shell" || state.kind==="login" || state.kind==="task")
     throw new HttpError(403,"예약한 대화의 소유자와 실행 가능 상태를 확인해 주세요.");
   return {id:sessionId,owner:state.owner,harness:state.harness,flags:state.flags,

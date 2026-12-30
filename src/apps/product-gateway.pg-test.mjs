@@ -43,14 +43,22 @@ async function seed({ home, dsn, client, base }) {
       identities: [{ system: "lvly_account", external_id: user }], scopes,
     }, "pgt");
     await appendLivProfile(user, { shareGuideSeen: true, welcomeFilmSeen: true, introSeen: true, onboarded: true });
-    const { token } = await mintToken({
-      userId: user, memberId: user, scopes, followMemberScopes: true, label: "화면 통합 시험", expiresInSec: 600,
+    const login = label => mintToken({
+      userId: user, memberId: user, scopes, followMemberScopes: true, label, expiresInSec: 600,
     }, "pgt");
+    const { token } = await login("device-cli");
     await ensureDefaultAgent({ sponsor: user });
     await record.call("agent_define", { surface: "web", member: user, admin: true }, {
       reason: "화면 시험", apply: true, key: agent, name: "검수 담당", sponsor_member: user,
       like_member: true, charter_md: "포장 기준을 확인합니다.", requesters: [{ kind: "all" }],
     });
+    // 같은 책임자도 사람의 기기 로그인 없이 화면 표식만 보내면 집계를 받지 못한다.
+    const service = await login("화면 통합 시험");
+    const denied = await fetch(base + "/api/ui/record/memory/progress?agent=" + agent, {
+      headers: { authorization: "Bearer " + service.token, "x-lively-client": "web-ui" },
+    });
+    assert.equal(denied.status, 403, "사람의 로그인 없이 리더 검토 현황을 읽을 수 없어야 합니다.");
+    await denied.body?.cancel();
     const me = await fetch(base + "/api/ui/me", { headers: { authorization: "Bearer " + token } });
     assert.equal(me.status, 200, "시험 사용자 로그인");
     const { product_apps } = await me.json();
@@ -114,7 +122,7 @@ async function inBrowser({ home, base }, login, inspect) {
   const exited = once(child, "close");
   let ws;
   const pending = new Map(), instanceLog = new Map(), seen = [], failed = [];
-  let scriptCount = 0;
+  let scriptCount = 0, progressFromWeb = false;
   try {
     const port = await waitDevtoolsPort(profile);
     const pages = await fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json());
@@ -136,6 +144,11 @@ async function inBrowser({ home, base }, login, inspect) {
       const packet = JSON.parse(event.data);
       if (packet.id) pending.get(packet.id)?.(packet);
       observeInstance(instanceLog, packet, base);
+      if (packet.method === "Network.requestWillBeSent" &&
+          packet.params.request.url === base + "/api/ui/record/memory/progress?agent=" + agent) {
+        progressFromWeb = Object.entries(packet.params.request.headers).some(([key, value]) =>
+          key.toLowerCase() === "x-lively-client" && value === "web-ui");
+      }
       if (packet.method === "Network.responseReceived") {
         const { url, status } = packet.params.response;
         if (url.startsWith(base + "/") && packet.params.type === "Script") scriptCount++;
@@ -149,14 +162,20 @@ async function inBrowser({ home, base }, login, inspect) {
       return r.result?.value;
     };
     const wait = async (name, predicate, ms = 20_000) => {
-      const until = Date.now() + ms;
+      // 첫 진입 시 기본 화면과 문서 편집기를 차례로 읽는다. 모듈이 실제로 도착할 때만 기다림을 연장한다.
+      const deadline = Date.now() + 180_000;
+      let until = Date.now() + ms, loaded = scriptCount;
       do {
         if (await predicate()) return;
+        if (loaded !== scriptCount) {
+          loaded = scriptCount;
+          until = Math.min(deadline, Math.max(until, Date.now() + 25_000));
+        }
         await delay(120);
       } while (Date.now() < until);
       const state = await evaluate(`(() => {
         const frames = Array.from(document.querySelectorAll("iframe")).map(f => f.contentDocument).filter(Boolean);
-        return [location.hash.split("?")[0].slice(0, 42), new URLSearchParams(location.hash.split("?")[1]).get("project_id"), document.readyState, frames.length, ...[document, ...frames].map(d =>
+        return [location.hash.split("?")[0].slice(0, 42), new URLSearchParams(location.hash.split("?")[1]).get("project_id"), document.readyState, frames.length, frames.map(d => d.readyState).join(","), ...[document, ...frames].map(d =>
           Array.from(d.querySelectorAll("h1,h2,h3,main,[role=dialog]")).map(n => n.className).filter(s => /^[a-zA-Z0-9 -]{1,42}$/.test(s)).slice(0, 6).join(", "))];
       })()`).catch(() => []);
       assert.fail(name + " · 시간 초과. 화면 " + state.join(" / ") + " · 스크립트 " + scriptCount + " · 오류 " + failed.slice(-4).join(", ") + " · 최근 응답 " + seen.slice(-4).map(r => r.status).join(", "));
@@ -206,7 +225,7 @@ async function inBrowser({ home, base }, login, inspect) {
     await send("Page.addScriptToEvaluateOnNewDocument", {
       source: `if (location.origin === ${JSON.stringify(base)}) localStorage.setItem("lively_ui_token", ${JSON.stringify(login)});`,
     });
-    await inspect({ send, evaluate, click, wait, go, watched, instanceLog });
+    await inspect({ send, evaluate, click, wait, go, watched, instanceLog, progressFromWeb: () => progressFromWeb });
   } finally {
     ws?.close();
     child.kill("SIGTERM");
@@ -316,6 +335,7 @@ async function agentPage({ task }, page) {
     await loaded();
     await wait(heading + " 본문", () => evaluate(tile(heading) + "?.innerText.includes(" + q(expected) + ")"));
   }
+  assert.ok(page.progressFromWeb(), "리더 검토 현황을 웹 화면에서 요청해야 합니다.");
   await click("업무와 호출", work);
   const duty = tile("업무 설정");
   const duties = watched("/api/ui/record/agents/" + agent + "/duties", "담당 업무 조회");

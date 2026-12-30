@@ -13,6 +13,7 @@ import { mintToken } from "../org/store/tokens.js";
 import { getActiveGrant } from "../org/store/apps.js";
 import { getApp } from "../org/store/apps.js";
 import { APP_OWN_RUN_TOOLS, toolAllowed } from "./grant.js";
+import { appDispatchGrant } from "./app-dispatch-grant.js";
 import { namesTool } from "../mcp/tool-names.js";
 import { canSeeApp } from "./visibility.js";
 import { getMember } from "../org/store/members.js";
@@ -121,6 +122,13 @@ export async function appToolAllowed(user: LivelyUser, toolName: string): Promis
   //  도구 상한(앱 AI 작업 토큰 — 매니페스트 ai.tools)은 무엇보다 먼저 본다: 정확한 이름이 목록에 있어야 한다. 세션 배관 면제(EXEMPT)도 상한을 넘지 못한다 —
   //   작업 AI 는 키트 훅이 꺼져(runner.claudeJobArgv) 배관을 쓰지 않는다. 상한 안이어도 아래 앱 동의를 또 통과해야 한다. 빈 상한([])은 아무것도 허락하지 않는다.
   if (user.toolCeiling != null && !namesTool(user.toolCeiling, toolName)) return false;
+  // 배차한 호출·작업은 그 행에 고정된 승인과 지금의 설치·신원을 매번 대조한다.
+  // 배정이 없는 사람의 호출은 기존 동의만 쓴다. 회수한 배정을 개인 동의 캐시로 대신할 수 없다.
+  if (user.appServer && (user.appCallId != null || user.appJobId != null)) {
+    if (!user.appId || !user.userId) return false;
+    const grant = await appDispatchGrant(user.appId, user.userId, { call: user.appCallId, job: user.appJobId });
+    return decideAppTool(user.appId, grant?.tools ?? null, toolName, false);
+  }
   if (!user.appId) return true; // DB 조회 없이 빠르게 통과(일반 세션 핫패스)
   const tools = await grantTools(user.appId, user.userId);
   //  #4483 앱 서버 주체(제3자 서버 코드가 방문자 이름으로 부른다)는 세션 배관 면제를 안 탄다 — 훅 소스·자산 본문·회사 컨텍스트를

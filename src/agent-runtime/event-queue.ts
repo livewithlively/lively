@@ -39,7 +39,11 @@ interface EventOrigin {
   job?:number;
   call?:number;
 }
-interface Cause { user?:LivelyUser; runId?:string; jobId?:number; scheduled?:boolean }
+interface Cause {
+  user?: Pick<LivelyUser,"userId"|"appId"|"appJobId"|"appCallId"|"appAddress"|"appServer"|"run">;
+  runId?:string; jobId?:number; scheduled?:boolean;
+}
+type Recipients = readonly [agent:string,key:string,revision:number,installation:string][];
 type Publisher = Omit<EventOrigin,"chain">;
 const MAX_CHAIN_WORK = 32;
 const productSource = (id:string) => id === "projects" || id === "company-brain";
@@ -164,7 +168,7 @@ export async function enqueueSignal(appId: string, sender: string, message: Sign
 }
 
 /** 앱에서 자료를 저장하는 거래를 마친 뒤 호출한다. 공개 도구는 이 함수를 노출하지 않는다. */
-export async function publishAppEvent(appId:string,message:Signal,cause:Cause) {
+export async function publishAppEvent(appId:string,message:Signal,cause:Cause,recipients?:Recipients) {
   const event=signalSchema.parse(message);
   const {user}=cause;
   const parent=cause.runId ?? (user ? await (await import("../apps/app-run-origin.js")).appRunOrigin(user) : undefined);
@@ -174,7 +178,7 @@ export async function publishAppEvent(appId:string,message:Signal,cause:Cause) {
   const sender=user?.userId || (parent ? "run:"+parent : job ? "job:"+job : "schedule:"+appId);
   const publisher:Publisher={source:"change",actor:parent ? "run" : job ? "app_job" : cause.scheduled ? "schedule"
     : user?.appServer ? "app_server" : "member",parent,job};
-  const receipt = await queueSignal(appId,sender,event,publisher);
+  const receipt = await queueSignal(appId,sender,event,publisher,recipients);
   if (receipt.ids.length && (!cause.scheduled || user || parent || job)) await wakeSignalPump().catch(wakeFailed);
   return receipt;
 }
@@ -191,13 +195,13 @@ async function timingIssue(rule:TriggerRow["spec"],includeDelay:boolean) {
   return triggerTimeIssue(rule,time,timezone) || (delay ? triggerTimeIssue(rule,time+delay*1000,timezone) : null);
 }
 
-async function selectedTargets(rows:Candidate[],app:SourceApp,message:Signal,sender:string,teams:string[]) {
+async function eligibleTargets(rows:Candidate[],app:SourceApp,message:Signal,sender:string,teams:string[]) {
   const ready:Candidate[]=[];
   for (const r of rows) {
     if (!r.locked && !r.archived && permitted(r,app,message,sender,teams) && matchTrigger(r.spec,message) &&
         !await timingIssue(r.spec,true) && await withinSubscription(r,message) && await mayReceive(app.id,message,r)) ready.push(r);
   }
-  return selectTargets(currentWorkspaceId(),app,message,ready);
+  return ready;
 }
 
 /** 실접수와 같은 출처·업무·필드·권한·한도를 평가한다. 독립 담당의 자체 사건 시험은 수신 조건만 본다. */
@@ -239,7 +243,7 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
       [target.agent_key,target.key,app.id,message.kind,message.name])).rows;
     const rows=[...others,target].sort((a,b)=>a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     try {
-      const selected=await selectedTargets(rows,app,message,sender,teams);
+      const selected=selectTargets(currentWorkspaceId(),app,message,await eligibleTargets(rows,app,message,sender,teams));
       if (!selected.some(r=>r.target===target)) {
         reasons.push("같은 업무의 다른 호출 규칙이 우선되거나 선행 업무가 서로를 기다립니다.");
       }
@@ -304,12 +308,22 @@ async function debounceDeadline(db:Db,app:SourceApp,sender:string,target:Trigger
   return Math.min(...changed.rows.map(row=>Number(row.remaining)),Infinity);
 }
 
-async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher) {
+async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients) {
   const app = await currentSource(appId,sender,message,publisher);
   const teams = message.kind === "request" ? await teamsOfMember(sender) : [];
   if (!providesSignal(app,message)) throw unavailable();
   const ref = sourceRef(app,message);
   const {root,chain:previous} = await ancestry(publisher,ref);
+  const sql=CANDIDATES + `
+      AND t.spec->>'app'=$1 AND t.spec->>'kind'=$2 AND t.spec->>'name'=$3 AND t.spec->>'enabled'='true'
+      ORDER BY t.agent_key, t.key`;
+  const args=[app.id,message.kind,message.name];
+  // 구성원·시간대·자료 접근 조회가 별도 연결을 사용한다. 연결을 점유한 채 풀을 다시 기다리지 않는다.
+  const snapshot=(await itemsPool.query<Candidate>(sql,args)).rows;
+  const subscribed = recipients && new Set(recipients.map(row=>JSON.stringify(row)));
+  const candidates = !subscribed ? snapshot : snapshot.filter(t =>
+    subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install])));
+  const allowed = await eligibleTargets(candidates,app,message,sender,teams);
   return withTx(async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-signal:" + ref]);
     const prior = (await db.query<Queued>("SELECT id,sender,signal,origin FROM agent_event_queue WHERE app_id=$1 AND source_ref=$2 ORDER BY id",[app.id,ref])).rows;
@@ -318,10 +332,10 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
         !isDeepStrictEqual(r.signal,message))) throw new HttpError(409,"이미 사용한 사건 번호입니다.");
       return { ids: prior.map(x => x.id), replayed:true, delay: null };
     }
-    const rows = (await db.query<Candidate>(CANDIDATES + `
-      AND t.spec->>'app'=$1 AND t.spec->>'kind'=$2 AND t.spec->>'name'=$3 AND t.spec->>'enabled'='true'
-      ORDER BY t.agent_key, t.key FOR SHARE OF a, t`, [app.id,message.kind,message.name])).rows;
-    const targets = await selectedTargets(rows,app,message,sender,teams);
+    // 접수할 때에는 담당·업무·구독이 위 판정과 같은지 잠근 채 대조한다. 실제 실행 전에는 자료 권한도 다시 검사한다.
+    const locked=(await db.query<Candidate>(sql+" FOR SHARE OF a, t",args)).rows;
+    if (!isDeepStrictEqual(locked,snapshot)) throw new HttpError(503,"업무나 호출 규칙이 바뀌어 다시 확인해야 합니다.");
+    const targets=selectTargets(currentWorkspaceId(),app,message,allowed);
     // 여러 자식이 동시에 같은 업무로 돌아와도 같은 원인에서는 한 건만 받는다.
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-chain:"+root]);
     const visited=(await db.query<{agent_key:string; duty_key:string}>(`SELECT agent_key,duty_key FROM agent_event_queue

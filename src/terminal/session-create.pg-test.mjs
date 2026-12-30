@@ -161,5 +161,72 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       first.includes("1. #"+a+" «먼저»") && first.includes("2. #"+b+" «나중»") && first.includes("첫 번째 본문") &&
       !first.includes("두 번째 본문") && first.split("첫 요청").length===2 && first.split("한 번만").length===2 &&
       !first.includes("휴지통의 본문"),{created,count:instructions.length});
+    const {sessionAgentCapabilities}=await at("capabilities/session-agent.js");
+    const {updateSessionSettings}=await at("agent-runtime/session-settings.js");
+    await sql(`INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES ('agent-b','기록 담당','alpha','alpha','working')`);
+    await sql("INSERT INTO org_app(id,status,content_hash) VALUES ('project-files','active','v1')");
+    await sql(`INSERT INTO org_app_grant(app_id,member_id,tools) VALUES ('project-files','alpha','["store_*"]')`);
+    const revoke=flag=>sql(`UPDATE org_app_grant SET revoked_at=CASE WHEN $1::boolean THEN now() END
+      WHERE member_id='alpha' AND app_id='project-files'`,[flag]);
+    await inT(async()=>updateSessionSettings(user,{session_id:id,revision:(await readPreferences(id,"alpha")).revision,
+      session_assets:{apps:["project-files"]}}));
+    const change=agent=>inT(()=>sessionAgentCapabilities.find(c=>c.name===(agent?"session_agent_attach":"session_agent_detach"))
+      .handler({session:id,agent},user,{source:"web",session:id}));
+    const assignment=async()=>({preferences:(await inT(()=>readPreferences(id,"alpha"))).revision,
+      ...(await sql(`SELECT a.agent_key AS asset,s.desired_revision::int AS revision,
+      (SELECT count(*)::int FROM org_session_agent WHERE session_id=s.id AND member_id='alpha') AS changes,
+      (SELECT agent_key FROM org_session_agent WHERE session_id=s.id AND member_id='alpha' AND detached_at IS NULL) AS active
+      FROM execution_session s JOIN org_session_assets a ON a.session_id=s.id WHERE s.id=$1`,[id]))[0]});
+    const before=await assignment();
+    // 동의 취소를 먼저 시작하고 담당 쓰기가 권한 재검사에 도달할 때 확정한다.
+    // 대화 설정 저장 실패가 이미 쓴 담당 이력까지 되돌리는지 확인한다.
+    const pending=await inT(async()=>{
+      const hold=await itemsPool.connect();
+      try {
+        await hold.query("BEGIN");
+        const revoking=await hold.query(`UPDATE org_app_grant SET revoked_at=now() WHERE member_id='alpha'
+          AND app_id='project-files' RETURNING pg_backend_pid() AS pid`);
+        let finished=false;
+        const switchResult=change("agent-b").then(()=>200,e=>e.status).finally(()=>{finished=true;});
+        const waiting=await until(async()=>finished || (await sql(`SELECT 1 FROM pg_stat_activity
+          WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))`,[revoking.rows[0].pid])).length>0,15000);
+        const blocked=waiting && !finished;
+        await hold.query("COMMIT");
+        return {blocked,code:await switchResult};
+      } catch (error) {
+        await hold.query("ROLLBACK");
+        throw error;
+      } finally { hold.release(); }
+    });
+    const rolledBack=await assignment();
+    chk("담당 쓰기 중 동의를 취소하면 이미 기록한 담당 이력과 실행 설정 모두 원래대로 돌아간다",
+      pending.blocked && pending.code===403 && JSON.stringify(rolledBack)===JSON.stringify(before),{pending,before,rolledBack});
+    const deniedAttach=await change("agent-b").then(()=>200,e=>e.status);
+    const failedAttach=await assignment();
+    chk("앱 동의를 회수한 뒤 담당 교체가 거절되면 담당·권한·안내문 판이 모두 유지된다",
+      deniedAttach===403 && before.active==="liv" && JSON.stringify(failedAttach)===JSON.stringify(before),{before,failedAttach,deniedAttach});
+    await revoke(false);
+    const switched=await change("agent-b"), next=await assignment();
+    chk("담당 교체가 성공하면 권한과 안내문 판이 한 번에 바뀐다",switched.attached && switched.restart_required &&
+      next.active==="agent-b" && next.asset===next.active && next.revision===before.revision+1 &&
+      Number(next.preferences)===Number(before.preferences)+1,{before,next});
+    await revoke(true);
+    const deniedDetach=await change().then(()=>200,e=>e.status), failedDetach=await assignment();
+    chk("앱 동의를 회수한 뒤 담당 해제가 거절되면 이전 담당·권한·안내문 판을 유지한다",
+      deniedDetach===403 && JSON.stringify(failedDetach)===JSON.stringify(next),{next,failedDetach,deniedDetach});
+    await revoke(false);
+    const cleared=await change(), restored=await assignment();
+    chk("담당 해제가 성공하면 기본 리브의 권한으로 돌아가고 안내문 판이 한 번 바뀐다",
+      cleared.detached && cleared.restart_required && restored.active===null && restored.asset==="liv" &&
+      restored.revision===next.revision+1 && Number(restored.preferences)===Number(next.preferences)+1,{next,restored});
+    const explicit=await change("liv"), same=await assignment();
+    const follow=await change(), final=await assignment();
+    chk("기본 리브와 지정한 리브 사이에는 자산과 권한을 다시 저장하지 않는다",
+      explicit.attached && follow.detached && same.active==="liv" && final.active===null &&
+      [same,final].every(row=>row.asset==="liv" && row.preferences===restored.preferences),{restored,same,final});
+    const staleUpdate=await inT(()=>updateSessionSettings(user,{session_id:id,revision:before.preferences,session_assets:{apps:[]}}))
+      .then(()=>200,e=>e.status);
+    chk("교체 전 열어 둔 설정으로 새 담당의 권한을 덮어쓰지 못한다",
+      staleUpdate===409 && JSON.stringify(await assignment())===JSON.stringify(final),{staleUpdate});
   } finally {await close();}
 });

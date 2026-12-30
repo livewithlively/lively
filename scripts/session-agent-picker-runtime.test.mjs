@@ -30,6 +30,7 @@ async function run() {
   const catalogs = [], searches = [];
   let finishSearch, finishAgents, pendingAgents = 0;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
+  let assignmentReads = 0, settingsReads = 0;
   let expectedAgent = 'reviewer';
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
@@ -67,7 +68,10 @@ async function run() {
         { name:'mail.read', title:'메일 읽기', app:'mail', write:false, consent:true },
       ], next:30 });
     }
-    if (path === '/api/ui/run-settings') return reply({}, 403);
+    if (path === '/api/ui/run-settings') {
+      if (new URL(input, location.href).searchParams.get('session_id') === 'my-session' && opts.cache === 'no-store') settingsReads++;
+      return reply({}, 403);
+    }
     if (path === '/api/ui/terminal/session-assets') {
       catalogs.push(new URL(input, location.href).searchParams);
       if (mode === 'catalog-denied') return reply({}, 403);
@@ -90,6 +94,7 @@ async function run() {
         excluded: [{ kind: 'skill', id: 'lost', reason: 'changed' }], restartRequired: true },
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
+    if (path === '/api/ui/session-agent' && opts.cache === 'no-store') assignmentReads++;
     if (path === '/api/ui/session-agent') return reply({
       session: 'my-session', default: !assigned || mode === 'empty', agent: assigned && assigned !== 'liv' ? agents[1] : agents[0], context_md: '내부 실행 안내문',
       usable: assigned !== 'stale',
@@ -98,7 +103,7 @@ async function run() {
       const req = JSON.parse(opts.body);
       const attach = path.endsWith('/attach');
       check(req.session === 'my-session' && (attach ? req.agent === expectedAgent : !('agent' in req)), '대상 세션과 담당만 전달');
-      if (rejectChange) return reply({ error: '비공개 담당' }, 403);
+      if (rejectChange) return reply({ error: '비공개 담당' }, rejectChange);
       assigned = attach ? req.agent : false;
       return reply({ session: req.session, ...(attach ? { attached: true, agent: agents.find(a => a.key === assigned) } : { detached: true }) });
     }
@@ -469,15 +474,32 @@ async function run() {
   check(actual.textContent.includes('다시 시작해야 함') && actual.textContent.includes('버전 변경') &&
     actual.textContent.includes('화면만 연결됨') && !actual.textContent.includes('hidden-app'), '화면 연결만 된 앱과 AI의 적용·제외·재시작 구분');
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
-  rejectChange = true;
+  rejectChange = 403;
   await save(first, 'reviewer');
   check(panel().textContent.includes('대화 내용') && panel().textContent.includes('개인 기억'), '담당 전환 뒤 대화와 개인 기억의 적용 범위를 표시');
   check(!assigned && panel().textContent.includes('권한이 없습니다') && !panel().textContent.includes('비공개 담당'), '거절된 담당 변경은 성공으로 보이지 않음');
-  rejectChange = false;
+  rejectChange = 409;
   await save(first, 'reviewer');
+  const reload = [...panel().querySelectorAll('button')].find(b => b.textContent === '다시 불러오기');
+  check(!assigned && reload && panel().textContent.includes('대화 설정') && !panel().textContent.includes('비공개 담당'),
+    '동시 변경 시 담당 변경 성공으로 안내하지 않고 다시 불러오기를 제공');
+  const before = assignmentReads;
+  if (!reload) throw new Error('담당 변경 충돌 뒤 현재 담당을 다시 불러올 수 없습니다.');
+  reload.click();
+  await until(() => panel()?.querySelector('select') !== first && panel()?.querySelector('select'), '동시 변경 뒤 담당 다시 확인');
+  const fresh = panel().querySelector('select');
+  check(assignmentReads > before && fresh.value === '' && !assigned && panel().querySelector('.st-svb').hidden,
+    '다시 불러올 때 기존 담당과 후보를 읽고 미저장 상태 해제');
+  rejectChange = false;
+  await save(fresh, 'reviewer');
   check(assigned && !panel(), '저장할 때만 기존 세션 담당 연결');
   const second = await edit();
   check(second.value === 'reviewer', '기존 세션 담당 그대로 표시');
+  const previousSettings = settingsReads;
+  control('이 대화의 앱과 도구 확인').click();
+  await until(() => control('대화의 앱과 도구')?.querySelector('.st-fb'), '담당 교체 뒤 대화 설정 확인');
+  check(settingsReads > previousSettings, '담당 교체 뒤 예전 편집판을 재사용하지 않음');
+  document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   await save(second, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '기본 담당 선택 시 연결 해제');
   expectedAgent = 'liv';

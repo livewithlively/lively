@@ -502,14 +502,22 @@ export async function upsertSource(
     await auditSource(String(input.id), "update", before, after, ctx);
     return after as SourceRow;
   }
-  const after = await one(dataStores.brain(itemsPool),
-    `INSERT INTO source(name, kind, title, body_md, provenance, external_system, external_instance, external_id, external_url, occurred_at, author, updated_by)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${S_COLS}`,
-    [input.name ?? null, input.kind ?? "other", input.title ?? null, input.body_md ?? "", input.provenance ?? "observed",
-      input.external_system ?? null, input.external_instance ?? null, input.external_id ?? null, input.external_url ?? null,
-      input.occurred_at ?? null, input.author ?? null, ctx?.actor ?? null]);
-  await auditSource(String((after as SourceRow).id), "insert", null, after, ctx);
-  return after as SourceRow;
+  const insert=async(db:import("../db/client.js").Db) => {
+    const after = await one(dataStores.brain(db),
+      `INSERT INTO source(name, kind, title, body_md, provenance, external_system, external_instance, external_id, external_url, occurred_at, author, updated_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${S_COLS}`,
+      [input.name ?? null, input.kind ?? "other", input.title ?? null, input.body_md ?? "", input.provenance ?? "observed",
+        input.external_system ?? null, input.external_instance ?? null, input.external_id ?? null, input.external_url ?? null,
+        input.occurred_at ?? null, input.author ?? null, ctx?.actor ?? null]);
+    const id=(after as SourceRow).id;
+    await auditOrgContent("source",String(id),"insert",null,after,ctx,undefined,db);
+    const eventId=ctx?.origin
+      ? await (await import("../apps/product-events.js")).stageSourceCollected(db,Number(id),ctx.origin) : undefined;
+    return { row:after as SourceRow,eventId };
+  };
+  const {row,eventId}=ctx?.origin ? await withTx(insert) : await insert(itemsPool);
+  if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
+  return row;
 }
 
 export async function deleteSource(id: number, ctx?: WriteCtx): Promise<SourceRow> {

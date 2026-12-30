@@ -115,7 +115,13 @@ async function run() {
     const active = list.querySelector('[aria-current]');
     check(nav.getBoundingClientRect().width <= width && nav.scrollWidth <= width + 1 &&
       active.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1, width + 'px에서 현재 탭과 앱 속성 단추 노출');
-    show('#/agents');
+    for (const route of ['#/trash?app=company-brain&tab=know', '#/agents', '#/projects2/all']) {
+      const menu = show(route);
+      const links = menu.querySelector('.v2-product-links');
+      check(links.scrollWidth <= links.clientWidth + 1 &&
+        [...links.children].every(a => a.getBoundingClientRect().height >= 44),
+        width + 'px에서 ' + menu.getAttribute('aria-label') + '의 전체 메뉴를 잘리지 않게 표시');
+    }
   }
   const rail = document.createElement('nav');
   rail.className = 'v2-rail closed';

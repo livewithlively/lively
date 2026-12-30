@@ -56,11 +56,85 @@ export async function initV6AgentMemory(pool: Pool): Promise<void> {
   `);
 }
 
+/**
+ * 구판과 공존하거나 일시 복귀할 때만 필요한 호환 처리다. 기존 판도 본문을 쓴 뒤 같은 거래에서
+ * change_request를 확정한다. 그때의 실제 본문과 승인자만 가져온다. 제안·반려·전사 원칙은 제외한다.
+ * 새 판은 이미 같은 문서를 저장했으므로 중복 판이 생기지 않는다. 호출자의 행 보안은 그대로 적용한다.
+ */
+export async function prepareAgentGuidance(pool: Pool):Promise<void> {
+  await pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS knowledge_agent_memory_origin
+      ON knowledge_agent_memory(tenant_id,owner_agent,origin,origin_ref) WHERE origin_ref IS NOT NULL;
+    CREATE OR REPLACE FUNCTION public.agent_guidance_from_release() RETURNS trigger
+    LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    BEGIN
+      WITH approved AS (
+        SELECT a.id AS owner_agent,'instruction' AS origin,a.id AS origin_ref,'일하는 방식' AS title,
+          CASE WHEN a.instructions_md ~ '[^[:space:]]' THEN a.instructions_md ELSE '' END AS body_md,
+          coalesce(a.instructions_md ~ '[^[:space:]]',false) AS pinned
+        FROM public.agent a
+        WHERE NEW.kind='agent_change' AND NEW.target_kind='agent' AND a.tenant_id=NEW.tenant_id AND a.id=NEW.target_id
+          AND ((NEW.payload->'patch') ? 'instructions_md' OR (NEW.payload->'create') ? 'instructions_md')
+        UNION ALL
+        SELECT p.agent_id,'principle',p.id,'업무 원칙',p.statement,p.status='active'
+        FROM public.principle p
+        WHERE NEW.kind='principle_change' AND p.tenant_id=NEW.tenant_id AND p.agent_id=NEW.agent_id
+          AND (p.change_request_id=NEW.id OR (p.status='retired' AND p.id::text IN (
+            SELECT r->>'id' FROM jsonb_array_elements(NULLIF(NEW.payload->'retire','null'::jsonb)) r
+            UNION ALL SELECT a->>'supersedes_id' FROM jsonb_array_elements(NULLIF(NEW.payload->'add','null'::jsonb)) a
+          )))
+      )
+      INSERT INTO public.knowledge_agent_memory AS m
+        (tenant_id,name,owner_agent,origin,origin_ref,title,body_md,pinned,archived,author)
+      SELECT NEW.tenant_id,'memory:'||gen_random_uuid(),x.owner_agent,x.origin,x.origin_ref,x.title,
+        x.body_md,x.pinned,NOT x.pinned,NEW.reviewed_by
+      FROM approved x
+      WHERE NOT EXISTS (SELECT 1 FROM public.knowledge_agent_memory d
+        WHERE d.tenant_id=NEW.tenant_id AND d.owner_agent=x.owner_agent AND d.origin=x.origin AND d.origin_ref=x.origin_ref
+          AND d.personal_member='' AND d.body_md=x.body_md AND d.pinned=x.pinned AND d.archived=(NOT x.pinned))
+      ON CONFLICT (tenant_id,owner_agent,origin,origin_ref) WHERE origin_ref IS NOT NULL
+      DO UPDATE SET body_md=EXCLUDED.body_md,pinned=EXCLUDED.pinned,archived=EXCLUDED.archived,
+        author=EXCLUDED.author,updated_at=now(),version=m.version+1,
+        history=m.history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id')
+      WHERE m.personal_member='' AND (m.body_md,m.pinned,m.archived)
+        IS DISTINCT FROM (EXCLUDED.body_md,EXCLUDED.pinned,EXCLUDED.archived);
+      RETURN NULL;
+    END
+    $fn$;
+  `);
+}
+
+/** 에이전트 앱은 확정한 변경만 지식 저장소에 넘긴다. 기존 표의 구판 읽기 보정은 처음 한 번만 실행한다. */
+export async function registerAgentGuidanceBridge(pool: Pool):Promise<void> {
+  await pool.query(`
+    DO $install$
+    BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.change_request'::regclass
+                     AND tgname='agent_guidance_from_release') THEN
+        CREATE TRIGGER agent_guidance_from_release AFTER UPDATE OF status ON public.change_request
+          FOR EACH ROW WHEN (NEW.status='applied' AND OLD.status IS DISTINCT FROM NEW.status
+            AND NEW.kind IN ('agent_change','principle_change'))
+          EXECUTE FUNCTION public.agent_guidance_from_release();
+
+        -- 중간 판을 이미 쓴 웍스만 보정한다. 원문과 연결이 확실한 이전 지침·문서 이름에 한정한다.
+        UPDATE public.agent a SET instructions_md=CASE WHEN m.pinned AND NOT m.archived THEN m.body_md END
+          FROM public.knowledge_agent_memory m
+          WHERE m.tenant_id=a.tenant_id AND m.owner_agent=a.id AND m.personal_member=''
+            AND m.origin='instruction' AND m.origin_ref=a.id
+            AND (a.instructions_md IS NULL OR a.instructions_md=m.history->0->>'body_md')
+            AND a.instructions_md IS DISTINCT FROM CASE WHEN m.pinned AND NOT m.archived THEN m.body_md END;
+        UPDATE public.principle p SET statement=m.body_md FROM public.knowledge_agent_memory m
+          WHERE m.tenant_id=p.tenant_id AND m.owner_agent=p.agent_id AND m.personal_member=''
+            AND m.origin='principle' AND m.origin_ref=p.id AND p.statement=m.name;
+      END IF;
+    END
+    $install$;
+  `);
+}
+
 /** 테넌트 격리를 설치한 뒤 실행한다. 기존 원문과 승인·근거 이력은 건드리지 않는다.
  *  전사 원칙, 계량 지표, 결정권은 담당 개인에게 복사하지 않는다. 동일한 출처는 해제·보관한 뒤에도 다시 살리지 않는다. */
 export async function migrateAgentGuidance(pool: Pool):Promise<void> {
-  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS knowledge_agent_memory_origin
-    ON knowledge_agent_memory(tenant_id,owner_agent,origin,origin_ref) WHERE origin_ref IS NOT NULL`);
   await pool.query(`WITH originals AS (
     SELECT a.tenant_id,a.id AS owner_agent,'instruction' AS origin,a.id AS origin_ref,
       a.created_by AS author,'일하는 방식' AS title,a.instructions_md AS body_md,true AS pinned,

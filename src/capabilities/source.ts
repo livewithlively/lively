@@ -164,11 +164,7 @@ const sourceSave: Capability = {
     // 공개범위(#1291) — 기존 자료를 고치는 경우만 막는다(신규 저장은 그대로). 지식 저장과 같은 규율.
     if (input.id) await assertSourceVisible(input.id, ctx?.viewer ?? null);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    const source = await upsertSource(input, writeCtx);
-    if (!input.id) {
-      const { publishSourceCollected } = await import("../apps/product-events.js");
-      await publishSourceCollected(Number(source.id), { user });
-    }
+    const source = await upsertSource(input, { ...writeCtx, origin: { user } });
     return { source, ...capped };
   },
 };

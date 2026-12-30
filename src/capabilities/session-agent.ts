@@ -13,7 +13,7 @@ import { executionSessionProject } from "../v6/execution-session-store.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
-import { activeConversationMember, agentContextMd, agentSkillOf, attachSessionAgent, bumpSessionContext, detachSessionAgent, sessionAgentState } from "../v6/record/session-agent.js";
+import { activeConversationMember, agentContextMd, agentSkillOf, sessionAgentState } from "../v6/record/session-agent.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { directConversation, directPersonRequest, matchesSessionHarness, personalMemoryCaller } from "./session-agent-access.js";
@@ -49,9 +49,9 @@ async function personalContext(user: LivelyUser, ctx: CapabilityCtx | undefined,
   return (await import("./record-identity.js")).isHumanSurface(user, ctx);
 }
 
-async function refreshAssets(session: string, member: string) {
-  const { refreshSessionAgentAssets } = await import("../agent-runtime/session-assets.js");
-  return refreshSessionAgentAssets(session, member);
+async function changeAssignment(user: LivelyUser, session: string, key: string | null) {
+  const { changeSessionAgent } = await import("../agent-runtime/session-settings.js");
+  return changeSessionAgent(user,session,key);
 }
 
 const sessionAgentAttach: Capability = {
@@ -74,10 +74,8 @@ const sessionAgentAttach: Capability = {
     if (!personMayRequest(reqs, member, await teamsOfMember(member), String(a.sponsor_member))) {
       throw new HttpError(403, `에이전트 '${key}' 에게 일을 맡길 수 있는 사람이 아니라 붙이지 못한다 — 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 한다`, { body: { code: "not_requester" } });
     }
-    await attachSessionAgent(session, member, key);
-    const { restart_required } = await refreshAssets(session, member);
-    // 기존 reinjects는 프로젝트 본문과 함께 주입하는지 나타낸다. 새 키트는 프로젝트가 없어도 역할만 따로 받는다.
-    const bumped = await bumpSessionContext(session, member).catch(() => false);
+    const { restart_required, bumped } = await changeAssignment(user, session, key);
+    // 프로젝트의 첫 본문을 다시 넣지 않는 대화에서도 역할은 갱신한다.
     const reinjects = bumped && (await executionSessionProject(session, member).catch(() => null))?.project_id != null;
     return { attached: true, session, agent: { key, name: a.name }, reinjects,
       role_on_change: bumped, restart_required,
@@ -95,10 +93,8 @@ const sessionAgentDetach: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/session-agent/detach"], parse: (req) => ({ session: (req.body ?? {}).session }) }] },
   handler: async (input: { session?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     //  떼기는 기능이 꺼져 있어도 된다 — 꺼진 동안 떼지 못하면 다시 켜는 순간 그 붙임이 살아난다(격리 리뷰 4단계 R1 F8).
-    const { session, member } = await sessionForChange(user, ctx, input);
-    const detached = await detachSessionAgent(session, member);
-    if (detached) await bumpSessionContext(session, member).catch(() => false);
-    const { restart_required } = detached ? await refreshAssets(session, member) : { restart_required: false };
+    const { session } = await sessionForChange(user, ctx, input);
+    const { changed: detached, restart_required } = await changeAssignment(user, session, null);
     return { detached, session, restart_required, note: "다음 요청부터 웍스 기본 담당이 맡습니다. 이전 담당의 지시와 개인 기억은 이어받지 않습니다." };
   },
 };

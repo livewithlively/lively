@@ -17,11 +17,12 @@ const bundle = await build({
   bundle: true, format: 'iife', globalName: 'Agile', write: false,
   plugins: [{ name: 'fixture-server', setup(b) {
     b.onResolve({ filter: /^@lively\// }, (a) => ({ path: a.path, namespace: 'fixture' }));
-    b.onLoad({ filter: /./, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === '@lively/ui'
+    b.onLoad({ filter: /./, namespace: 'fixture' }, ({ path: p }) => ({ resolveDir: root, contents: p === '@lively/ui'
       ? 'export const toast=()=>{}, touchOnly=()=>false, touchText=(_phone,pc)=>pc, sayPlain=(t)=>String(t);'
       : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{}, onPeopleChanged=()=>{},
           personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
-          state={me:{userId:'reviewer'}}, deviceStore=(b)=>b;` }));
+          state={me:{userId:'reviewer'}}, deviceStore=(b)=>b;
+          export { keepWorkInPlan } from './web/lib/project-navigation.js';` }));
   } }],
 });
 const css = readFileSync(path.join(root, 'apps/builtin/agile/ui/agile.css'), 'utf8');

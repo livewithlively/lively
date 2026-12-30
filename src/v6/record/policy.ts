@@ -262,7 +262,8 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
       ? list.includes("knowledge_save") ? "write" : "read" : undefined,
     installed:new Set((await runSkillsOf(key,null,setup.builtin,announced)).map(s=>s.id)) }) : "";
   const instructions = say(extra);
-  const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
+  // 정책 판에는 배정된 자산을 모두 남긴다. 적용 목록과 실제 파일은 실행 환경에서 허용한 것만 쓴다.
+  const pub = carried.assigned.map(({ kind, id, version }) => ({ kind, id, version }));
   const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup,
     source: plan.source, duty: plan.dutyId, guide: plan.revision, scope, requestedHarness }).slice(0, 24);
   // 배정한 자산 중 하네스에 보낼 수 있는 것은 작업을 준비할 때 구간마다 확정한다.
@@ -435,7 +436,7 @@ async function kitAssets({key,member,likePeople,scope,computer}:Awaited<ReturnTy
   if (omitted.some(a=>a.kind==="hook")) limitations.push("이 실행 도구와 업무에서 설정할 수 없는 기본 훅은 적용하지 않습니다.");
   if (omitted.some(a=>a.kind==="skill" && a.pairedHook)) limitations.push("함께 실행할 훅이 없는 스킬은 제외합니다.");
   if (omitted.some(a=>a.kind==="subagent" || a.kind==="command")) limitations.push("지금 실행 도구에서 읽을 수 없는 명령과 하위 에이전트는 제외합니다.");
-  return {assets,left:chosen.left,limitations,prepared};
+  return {assigned:all,assets,left:chosen.left,limitations,prepared};
 }
 /** 그 실행의 신원에 배정된 스킬. */
 export async function runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]> { const run = await kitRun(runId); return runSkillsOf(run.key, run.member, run.computer, (await kitAssets(run, can)).assets); }

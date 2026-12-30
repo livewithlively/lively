@@ -344,6 +344,9 @@ test("트리거의 앱 공개 범위와 설치 시각, 호출 허용과 책임�
   const list=await run("agent_triggers");
   assert.deepEqual(list.schedules,[{ duty:job.key, cron:job.cron,enabled:true }]);
   assert.equal(list.sources[0].app,app);
+  assert.equal(list.sources[0].title,"소식");
+  assert.equal(list.sources[0].events[0].title,"새 소식");
+  assert.equal(list.sources[0].requests[0].title,"요약");
   assert.equal((await publishedSource(app,q))?.installed_at,appInstall);
   for(const attrs of [{visibility:"me"},{enabled:false},{status:"stopped"}]){
     const original={...installed};

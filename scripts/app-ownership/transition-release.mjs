@@ -42,11 +42,15 @@ async function source() {
     for (const id of ["learn", "sources", "agent-record", "agile", "connect", "builder", "browser", "passwords", "previews"]) {
       const app = await one("SELECT enabled,status FROM org_app WHERE id=$1", [id]);
       assert.equal(app.status, "active", id);
-      assert.equal(app.enabled, !["builder", "browser", "passwords", "previews"].includes(id), id);
+      assert.equal(app.enabled, !["builder", "passwords", "previews"].includes(id), id);
     }
   } else {
+    // 기준판도 새 웍스에 안내문을 켠다. 여기서는 이전부터 안내문과 선택 앱을 따로 관리한 웍스를 재현한다.
     await rows("UPDATE org_runtime_config SET agile=false,vault=false WHERE id=1");
-    await rows("UPDATE org_app SET enabled=false WHERE id IN ('agile','passwords','connect')");
+    const prior = await one("SELECT to_jsonb(c) AS opts FROM org_runtime_config c WHERE id=1");
+    if ("use_run_guide" in prior.opts) await rows("UPDATE org_runtime_config SET use_run_guide=false WHERE id=1");
+    if ("optional_apps_start_disabled" in prior.opts) await rows("UPDATE org_runtime_config SET optional_apps_start_disabled=false WHERE id=1");
+    await rows("UPDATE org_app SET enabled=false WHERE id IN ('agile','passwords','connect','browser')");
   }
   await rows(`
     INSERT INTO org_member(id, display_name, scopes) VALUES
@@ -164,7 +168,8 @@ async function legacy() {
       FROM project p JOIN project_member m ON p.id=m.project_id JOIN task_attachment a ON p.id=a.task_id
       WHERE a.external_id='pgt-ref' ORDER BY m.member_id`,
     tools: "SELECT name,kind,enabled,auto_approve FROM org_tool WHERE name IN ('org_distiller_list','org_distill_duty_list') ORDER BY name",
-    apps: "SELECT id,enabled,status,visibility,owner_member FROM org_app ORDER BY id",
+    apps: "SELECT id,enabled,status,visibility,owner_member FROM org_app WHERE id NOT IN ('dashboard','company-brain','projects')" +
+      (fresh ? " AND id <> 'trash'" : "") + " ORDER BY id",
     override: "SELECT id,version,source FROM org_app WHERE id='browser'",
     consent: "SELECT * FROM org_app_grant WHERE app_id IN ('pgt-private','pgtnotes') ORDER BY app_id,member_id",
     paused: "SELECT id,params,enabled,run_once,last_run_at FROM org_cron WHERE id='transition-off'",
@@ -174,6 +179,7 @@ async function legacy() {
     calls: "SELECT tool,harness,actor,called_at,ok FROM mcp_call_log WHERE actor='pgt-owner' ORDER BY called_at",
   });
   assert.equal(state.override[0].version, "3.2.0");
+  assert.equal(state.apps.find(a => a.id === "browser")?.enabled, fresh, "새 웍스에서만 브라우저를 켜고 기존의 끔 설정은 보존합니다.");
   const { canSeeProjectRow, canSeeKnowledge } = await load("v6/visibility");
   const { canSeeSource } = await load("v6/source-store");
   for (const viewer of [owner, other]) {
@@ -185,6 +191,11 @@ async function legacy() {
   assert.equal(state.task[0].status, "queued");
   assert.equal(state.apps.find(a => a.id === "connect")?.enabled, fresh);
   if (fresh) {
+    const trash = await rows("SELECT status,source->>'kind' AS kind FROM org_app WHERE id='trash'");
+    if (action === "rollback" || action === "resume") {
+      // 구판이 되살려도 설치 위조나 데이터 유실이 없어야 한다. 신판 런처에는 별도 휴지통이 없다.
+      assert.deepEqual(trash, [{status: "active",kind: "builtin"}]);
+    } else assert.deepEqual(trash, []);
     assert.equal(state.apps.find(a => a.id === "builder")?.enabled, true, "사용자가 켠 앱");
     assert.equal(state.apps.find(a => a.id === "previews")?.enabled, false, "사용자가 끈 앱");
   }
@@ -219,6 +230,15 @@ async function metrics(tenant) {
 
 async function addCurrentData() {
   await rows(`
+    -- 같은 대화에 진행 중인 독립 요청 두 개와 아직 닫히지 않은 처리 구간을 남긴다.
+    WITH ongoing AS (
+      INSERT INTO session_run(session_id,owner,agent_key,source,revision,event_key,current_event,audience,state,request_ref)
+        SELECT 'box-pgt-owner-5432abcd','pgt-owner','pgt-worker','web','r1',e,e,'pgt-owner','running',e
+          FROM (VALUES ('pgt-open-a'),('pgt-open-b')) AS requests(e)
+        RETURNING id,session_id,current_event
+    )
+    INSERT INTO session_run_segment(run_id,session_id,n,harness,reason,events)
+      SELECT id,session_id,1,'claude','start',ARRAY[current_event] FROM ongoing;
     WITH memory AS (
       INSERT INTO knowledge_agent_memory(name,owner_agent,author,personal_member,title,body_md,derived_from)
         SELECT 'pgt-private-memory',a.id,'pgt-owner','pgt-owner','개인 기억','개인 기록',ARRAY[s.id]
@@ -322,6 +342,11 @@ async function run() {
     const guide = await compareGuide();
     const counts = await metrics(old.config[0].tenant_id);
     const extension = !active ? null : await snapshot({
+      requests: `SELECT r.id,r.session_id,r.request_ref,r.owner,r.agent_key,r.current_event,r.state,r.ended_at,
+                        s.id AS segment,s.n,s.events,s.ended_at AS segment_end
+                   FROM session_run r JOIN session_run_segment s ON s.run_id=r.id
+                  WHERE r.session_id='box-pgt-owner-5432abcd' ORDER BY r.request_ref,s.n`,
+      products: "SELECT id,enabled,status FROM org_app WHERE id IN ('dashboard','company-brain','projects') ORDER BY id",
       memory: "SELECT * FROM knowledge_agent_memory WHERE personal_member='pgt-owner'",
       review: "SELECT * FROM agent_memory_review WHERE actor='pgt-owner'",
       settings: "SELECT * FROM agent_run_settings WHERE subject='pgt-worker'",
@@ -331,6 +356,10 @@ async function run() {
       sent: "SELECT id,member_id,dedupe_key FROM org_app_notification WHERE dedupe_key='pgt-fired'",
     });
     if (active) {
+      assert.deepEqual(extension.requests.map(r => r.request_ref), ["pgt-open-a","pgt-open-b"]);
+      assert.ok(extension.requests.every(r => r.state === "running" && !r.ended_at && !r.segment_end));
+      assert.deepEqual(extension.products.map(a => a.id), ["company-brain","dashboard","projects"]);
+      assert.ok(extension.products.every(a => a.status === "active" && a.enabled));
       assert.equal(extension.sent.length, 1);
       assert.equal(extension.privateHook[0].enabled, false);
       assert.equal(extension.privateHook[0].app_enabled, true);

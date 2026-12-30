@@ -9,26 +9,26 @@ import type { Q, Row } from "./service.js";
  *  갱신 중 구버전이 생성한 행은 첫 이전 전에만 원래 지침 칸을 읽는다. */
 export async function agentGuidance(agent:Row, db:Db=itemsPool):Promise<string|null> {
   const doc=(await db.query(`SELECT body_md,pinned,archived FROM knowledge_agent_memory
-    WHERE owner_agent=$1 AND origin='instruction' AND origin_ref=$1`,[agent.id])).rows[0];
+    WHERE owner_agent=$1 AND personal_member='' AND origin='instruction' AND origin_ref=$1`,[agent.id])).rows[0];
   if (doc) return doc.pinned && !doc.archived ? doc.body_md : null;
   return typeof agent.instructions_md==="string" ? agent.instructions_md : null;
 }
 
 type Guideline = {
-  name?:string; agentId:number; origin:"instruction"|"principle"|"belief"; ref:number;
+  agentId:number; origin:"instruction"|"principle"|"belief"; ref:number;
   actor:string; title:string; value:string|null; sources?:number[]; pinned:boolean;
 };
 
 /** 같은 거래 안에서 원문, 변경 전 판, 승인자, 출처를 함께 보관한다. 일반 지식 검색에는 넣지 않는다. */
 async function publish(q:Q,d:Guideline) {
   const previous=await q.one(`SELECT * FROM knowledge_agent_memory
-    WHERE owner_agent=$1 AND origin=$2 AND origin_ref=$3 FOR UPDATE`,[d.agentId,d.origin,d.ref]);
-  const body=d.value?.trim() || "";
+    WHERE owner_agent=$1 AND personal_member='' AND origin=$2 AND origin_ref=$3 FOR UPDATE`,[d.agentId,d.origin,d.ref]);
+  const body=d.value?.trim() ? d.value : "";
   const refs=[...new Set<number>([...previous?.derived_from ?? [],...d.sources ?? []])].sort((a,b)=>a-b);
   const pinned=!!body && d.pinned;
   if (previous) {
     if (previous.body_md===body && previous.pinned===pinned && previous.archived===!body &&
-        previous.title===d.title && refs.join(",")===previous.derived_from.join(",")) return;
+        previous.title===d.title && refs.join(",")===previous.derived_from.join(",")) return body;
     await dataStores.brain(q.tx).query(`UPDATE knowledge_agent_memory m SET title=$2,body_md=$3,author=$4,derived_from=$5,
       pinned=$6,archived=$7,version=version+1,updated_at=now(),
       history=history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id') WHERE id=$1`,
@@ -36,31 +36,35 @@ async function publish(q:Q,d:Guideline) {
   } else {
     await dataStores.brain(q.tx).query(`INSERT INTO knowledge_agent_memory(name,owner_agent,author,title,body_md,derived_from,
       pinned,origin,origin_ref,archived) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [d.name ?? "memory:"+randomUUID(),d.agentId,d.actor,d.title,body,refs,pinned,d.origin,d.ref,!body]);
+      ["memory:"+randomUUID(),d.agentId,d.actor,d.title,body,refs,pinned,d.origin,d.ref,!body]);
   }
+  return body;
 }
 
-export const setAgentGuidance = (q:Q,id:number,actor:string,value:string|null) =>
-  publish(q,{agentId:id,origin:"instruction",ref:id,actor,title:"일하는 방식",value,pinned:true});
+export async function setAgentGuidance(q:Q,id:number,actor:string,value:string|null) {
+  const body=await publish(q,{agentId:id,origin:"instruction",ref:id,actor,title:"일하는 방식",value,pinned:true});
+  // 전환 중 구판도 현재 승인한 본문만 읽도록 같은 거래에서 맞춘다. 철회하면 옛 칸도 비운다.
+  await dataStores.agents(q.tx).query(`UPDATE agent SET instructions_md=$2
+    WHERE id=$1 AND instructions_md IS DISTINCT FROM $2`,[id,body || null]);
+}
 
-/** 원칙의 결정·사례·승격 이력은 원래 번호로 이어진다. 새 원칙 행에는 본문 대신 문서 이름만 둔다. */
+/** 원칙의 결정·사례·승격 이력은 원래 번호로 이어진다. 구판도 승인된 원문을 읽고 전사 승격에 쓴다. */
 export const principleStatement = `coalesce((SELECT m.body_md FROM knowledge_agent_memory m WHERE
-  m.owner_agent=p.agent_id AND m.origin='principle' AND m.origin_ref=p.id),p.statement)`;
+  m.owner_agent=p.agent_id AND m.personal_member='' AND m.origin='principle' AND m.origin_ref=p.id),p.statement)`;
 
 export async function addPrinciple(q:Q,entry:Row) {
   if (entry.agent_id == null) return q.ins("principle",entry);
-  const name="memory:"+randomUUID();
-  const pr=await q.ins("principle",{...entry,statement:name});
-  await publish(q,{name,agentId:entry.agent_id,origin:"principle",ref:pr.id,actor:entry.created_by,
+  const pr=await q.ins("principle",entry);
+  await publish(q,{agentId:entry.agent_id,origin:"principle",ref:pr.id,actor:entry.created_by,
     title:"업무 원칙",value:entry.statement,pinned:true});
   return pr;
 }
 
-export async function retirePrinciple(q:Q,id:number,now:string) {
+export async function retirePrinciple(q:Q,id:number,now:string,actor:string) {
   await q.upd("principle",{id},{status:"retired",valid_to:now});
-  await dataStores.brain(q.tx).query(`UPDATE knowledge_agent_memory m SET pinned=false,archived=true,version=version+1,updated_at=now(),
+  await dataStores.brain(q.tx).query(`UPDATE knowledge_agent_memory m SET author=$2,pinned=false,archived=true,version=version+1,updated_at=now(),
     history=history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id')
-    WHERE origin='principle' AND origin_ref=$1 AND NOT archived`,[id]);
+    WHERE origin='principle' AND origin_ref=$1 AND personal_member='' AND NOT archived`,[id,actor]);
 }
 
 /** 신념의 검증 수치와 과거 판은 결정·측정의 근거로 남긴다. 현재 채택된 담당의 정성적 판단만 소환한다. */

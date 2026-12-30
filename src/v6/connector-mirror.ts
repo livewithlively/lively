@@ -267,7 +267,7 @@ function isDomainWikiSlugItem(it: RawItem): boolean {
 //  external_id 부재(이론상 불가)면 멱등키가 없어 skip. 적재 시 true, skip 시 false.
 //  opts.claimKey(#4059) — 적재한 수집기 표식. external 좌표 지식 미러에만 남긴다(ingestItems 주석 참조).
 export async function mirrorExternalToV6(
-  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string; collected?: Set<number> },
+  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string; collected?: Set<string> },
 ): Promise<boolean> {
   const system = it.provenance.system;
   const externalId = it.provenance.external_id;
@@ -316,8 +316,10 @@ export async function mirrorExternalToV6(
     else if (target === "pm_view") ok = await mirrorPmViewV6(client, it, system, externalId);
     else if (target === "pm_comment") ok = await mirrorPmCommentV6(client, it, system, externalId);
     else if (target === "pm_time") ok = await mirrorPmTimeV6(client, it, system, externalId);
+    const eventId=sourceId && opts?.collected
+      ? await (await import("../apps/product-events.js")).stageSourceCollected(client,sourceId,{scheduled:true}) : undefined;
     await client.query("COMMIT");
-    if (sourceId) opts?.collected?.add(sourceId);
+    if (eventId) opts?.collected?.add(eventId);
     return ok;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

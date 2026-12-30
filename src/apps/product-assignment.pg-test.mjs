@@ -62,6 +62,8 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
 
   const sid="box-u1-39aab593",member="u1";
   await q("INSERT INTO org_session_state(id,owner) VALUES($1,$2)",[sid,member]);
+  const {attachSessionAgent}=await import(`${D}/v6/record/session-agent.js`);
+  await here(()=>attachSessionAgent(sid,member,"plain"));
   const session={userId:member,scopes,sessionCredential:{purpose:"mcp",workspaceId:W1,sessionId:sid}};
   const read=()=>here(()=>sessionToolFilter(session));
   await here(()=>upsertGrant(app,member,["memory"],["knowledge_get"],{actor:member,source:"web"}));
@@ -83,6 +85,17 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
     !empty.catalog.some(a=>a.id==="knowledge-recall") && empty.catalog.some(a=>a.id==="session-apps-inject"),empty.catalog.map(a=>a.id));
   const connected=await read();
   chk("14 세션에서 직접 고른 앱과 다른 앱의 기본 도구가 구분된다",connected("knowledge_get") && !connected("task_detail_v6") && connected("whoami"));
+  // 구판에서 배정만 반영되고 이전 담당의 자산 행이 남은 경우를 재현한다.
+  const {sessionFolderAppIds,requireSessionAssetAccess}=await import(`${D}/agent-runtime/session-asset-access.js`);
+  await here(()=>attachSessionAgent(sid,member,"closed"));
+  const staleCall=await read();
+  const staleRest=await here(()=>sessionToolFilter(session,"rest","knowledge_get"));
+  const folders=await here(()=>sessionFolderAppIds(sid,member));
+  const refused=await here(()=>requireSessionAssetAccess(session,sid,app)).then(()=>false,e=>e.status===403);
+  chk("14a 저장된 담당과 실제 담당이 어긋나면 이전 담당의 도구·앱과 폴더를 차단한다",
+    !staleCall("knowledge_get") && !staleRest("knowledge_get") && folders?.length===0 && refused);
+  await here(()=>attachSessionAgent(sid,member,"plain"));
+  chk("14b 권한을 가진 담당과 자산이 다시 일치하면 정상으로 돌아온다",(await read())("knowledge_get"));
   await here(()=>detachAppRow(sid,app));
   chk("연결을 해제하면 같은 세션의 소환 훅도 사라진다",recall && !liveAssets(row,await catalog()).some(a=>a.id==="knowledge-recall"));
   chk("15 앱을 떼면 다음 호출부터 앱에서만 온 기능이 빠진다",!(await read())("knowledge_get"));

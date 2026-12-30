@@ -286,7 +286,9 @@ export function registerTriggerTools(def: Def) {
       const app = await publishedSource(r.id,q);
       if (!app) continue;
       const { events, requests } = resolveDeclarations(app.manifest);
-      if (events.length || requests.length) sources.push({ app:r.id, events, requests });
+      const title = (app.manifest as {title?:unknown}|null)?.title;
+      if (events.length || requests.length) sources.push({ app:r.id,
+        title:typeof title==="string" && title.trim() ? title.trim() : r.id, events, requests });
     }
     const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
     const {connections,revision} = await (await import("./handover.js")).retirementPlan(q,c,agent,triggers);

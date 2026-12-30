@@ -67,11 +67,15 @@ export function openSessionAgent(session: string): void {
         } catch (e) {
           const code = e?.status;
           const message = code === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
-            : code === 409 ? '담당이 바뀌었습니다. 다시 불러오세요.'
+            : code === 409 ? '대화 설정이나 담당이 바뀌어 저장하지 못했습니다.'
             : code === 404 ? '세션이나 담당 에이전트를 찾을 수 없습니다.'
             : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
             : '담당을 바꾸지 못했습니다. 세션 담당을 다시 확인하세요.';
           error.replaceChildren(notice('bad', message));
+          if (code === 409) error.append(button('다시 불러오기', () => {
+            edit.set({ key: start });
+            void read();
+          }));
           return false;
         } finally { selector.disabled = false; }
       },
@@ -80,6 +84,7 @@ export function openSessionAgent(session: string): void {
     const impact = el('div', { role: 'status' });
     const selector = select(choices, start, key => {
       edit.set({ key });
+      error.replaceChildren();
       impact.replaceChildren();
       if (key === start || key === '@unavailable') return;
       const next = key || base?.key;

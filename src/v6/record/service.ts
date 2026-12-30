@@ -591,11 +591,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       for (const a of (p.add ?? []) as Row[]) {
         const pr = await addPrinciple(q, { agent_id: p.agent_id ?? null, statement: a.statement, rationale_md: a.rationale_md, status: "active", supersedes_id: a.supersedes_id,
           valid_from: now, review_id: cr.review_id, change_request_id: cr.id, created_by: by, created_at: now });
-        if (a.supersedes_id) await retirePrinciple(q,a.supersedes_id,now);
+        if (a.supersedes_id) await retirePrinciple(q,a.supersedes_id,now,by);
         for (const cs of (a.cases ?? []) as Row[]) await q.ins("principle_case", { principle_id: pr.id, decision_id: cs.decision_id, role: cs.role ?? "basis", note: cs.note });
         ids.push(pr.id);
       }
-      for (const r of (p.retire ?? []) as Row[]) await retirePrinciple(q,r.id,now);
+      for (const r of (p.retire ?? []) as Row[]) await retirePrinciple(q,r.id,now,by);
       for (const cs of (p.add_cases ?? []) as Row[]) await q.ins("principle_case", { principle_id: cs.principle_id, decision_id: cs.decision_id, role: cs.role, note: cs.note });
       out.principle_ids = ids;
       msg = (p.add ?? []).length ? `원칙을 더함 — ${quote((p.add as Row[])[0].statement)}${(p.add ?? []).length > 1 ? ` 외 ${(p.add ?? []).length - 1}` : ""}`

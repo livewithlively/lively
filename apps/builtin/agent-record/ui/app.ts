@@ -525,11 +525,12 @@ function tabResult(o: J): HTMLElement {
 
 function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
   const s = o.summary ?? {};
+  const canReview = !!o.spec?.identity?.member_id && (hasScope('admin') || (!!meId() && o.agent.sponsor === meId()));
   const num = (v: unknown, k: string, sub?: string): HTMLElement => el('div', { class: 'ag-stat' }, el('b', {}, String(v ?? 0)), el('span', {}, k), sub ? el('small', {}, sub) : null);
   const changes: J[] = (o.changes ?? []).slice().reverse();
   return el('div', { class: 'ag-grid' },
     personalMemory(o.agent.key),
-    hasScope('admin') || (!!meId() && o.agent.sponsor === meId()) ? memoryProgress(o.agent.key) : null,
+    canReview ? memoryProgress(o.agent.key) : null,
     tile('w3 stats',
       num(s.rights_widened, '넓어진 결정권', s.rights_narrowed ? `좁아진 것 ${s.rights_narrowed}` : undefined),
       num(s.beliefs_refuted_by_own_test, '스스로 시험해 고친 믿음'),

@@ -167,8 +167,8 @@ try {
     !!ag && JSON.stringify(ag.tools) === JSON.stringify(["knowledge_search", "knowledge_get", "knowledge_grep"])
       && JSON.stringify(ag.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && ag.sponsor_member === OWNER && ag.name === "리브"
       && (ag.writes == null || ag.writes.length === 0), ag);
-  chk("T2 승인한 업무 지침을 담당의 업무 기억에 한 번만 저장하고 원래 지식 검색 절차를 유지한다",
-    !!ag && ag.instructions_md == null && guidance.length === 1 && guidance[0].pinned && !guidance[0].archived
+  chk("T2 승인한 지침이 담당의 업무 기억 한 건과 구판에 일치하고 원래 지식 검색 절차를 유지한다",
+    !!ag && ag.instructions_md === TEAM_AGENT_INSTRUCTIONS && guidance.length === 1 && guidance[0].pinned && !guidance[0].archived
       && guidance[0].personal_member === "" && guidance[0].body_md === TEAM_AGENT_INSTRUCTIONS
       && TEAM_AGENT_INSTRUCTIONS.includes("knowledge_search") && await agentGuidance(ag) === TEAM_AGENT_INSTRUCTIONS);
   const {agentContextMd}=await import(`${D}/v6/record/session-agent.js`);

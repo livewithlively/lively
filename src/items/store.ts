@@ -335,7 +335,7 @@ export async function ingestItems(
 ): Promise<number> {
   const client = await itemsPool.connect();
   const actorCache = new Map<string, string>();
-  const collected = new Set<number>();
+  const collected = new Set<string>();
   let n = 0;
   try {
     for (const it of items) {
@@ -365,8 +365,8 @@ export async function ingestItems(
     client.release();
     // 수집 원본과 공개 범위가 함께 확정된 후 한 번만 전달한다. 접속을 쥔 채 다른 접속을 기다리지 않는다.
     if (collected.size) {
-      const { publishCollectedBatch } = await import("../apps/product-events.js");
-      await publishCollectedBatch(collected);
+      const { drainProductEvents } = await import("../apps/product-outbox.js");
+      await drainProductEvents([...collected]);
     }
   }
   return n;
