@@ -16,6 +16,25 @@ test("실행기가 허용하지 않는 코덱스 모델 이름은 에이전트 �
   assert.equal(workModelIssue(applyWorkSettings({...PLAIN_SETUP,model:"GPT-5"},"job",{model:"claude-opus-4-6",readOnly:true})),null);
 });
 
+test("독립 업무에서 코덱스를 고르면 직접 지정한 훅을 말없이 뺄 수 없다", () => {
+  const base = { ...PLAIN_SETUP, model:"gpt-5" }, hooks = ["check"];
+  for (const work of [applyWorkSettings(base,"d",{hooks}),
+    applyWorkSettings(PLAIN_SETUP,"d",{model:base.model,hooks}),
+    applyWorkSettings(base,"d",{},null,{hooks})]) {
+    assert.match(workModelIssue(work) ?? "",/훅/);
+    assert.ok(!workModelIssue(work)?.includes("check"));
+  }
+  assert.equal(workModelIssue(applyWorkSettings(base,"d",{hooks:[]})),null);
+  assert.equal(workModelIssue(applyWorkSettings(base,"d",{hooks},null,{hooks:[]})),null);
+  assert.equal(workModelIssue(applyWorkSettings(base,"d",{model:"claude-opus-4-6",hooks})),null);
+});
+test("업무와 호출이 직접 고른 훅만 필수로 바뀌고 원래 배정은 유지된다", () => {
+  const assets = [{kind:"hook" as const,id:"check"},{kind:"hook" as const,id:"base",must:true},
+    {kind:"skill" as const,id:"check"},{kind:"hook" as const,id:"other"}];
+  assert.deepEqual(carryChosen(assets,{hooks:["check","absent"]}),[{...assets[0],must:true},assets[1],assets[2]]);
+  assert.ok(!assets[0]!.must);
+  assert.deepEqual(carryChosen(assets,{}),assets);
+});
 test("업무에서 모델, 추론 강도와 완료 기준을 정할 수 있고, 트리거는 업무의 시간·도구만 더 줄인다", () => {
   const a = dutyOptions.parse({model:"m-2", effort:"high", tools:["read","note"], completion:"검산 뒤 제출", purpose:"manual"});
   const b = triggerOptions.parse({timeoutSec:60,tools:["read"],purpose:"event"});

@@ -44,11 +44,12 @@ const resumingAgent = (agent: Row, previous?: Row) =>
   ["learning","probation","working"].includes(agent.stage);
 
 // 기존 에이전트의 다른 업무를 변경할 때는 그대로 남아 있던 구판의 조합까지 한꺼번에 고치도록 요구하지 않는다.
-// 다시 켜거나 모델·읽기 전용을 바꾸는 경우와 새 호출을 등록하는 경우는 새로 검사한다.
+// 다시 켜거나 모델·읽기 전용·훅을 바꾸는 경우와 새 호출을 등록하는 경우는 새로 검사한다.
 function unchangedWorkModel(agent: Row, duty: Routine, previous?: Row) {
   if (resumingAgent(agent,previous)) return false;
   const old = (previous?.routines as Routine[] | undefined)?.find(d => d.key === duty.key);
   return !!old && old.enabled !== false && old.execution?.readOnly === duty.execution?.readOnly &&
+    JSON.stringify(old.execution?.hooks) === JSON.stringify(duty.execution?.hooks) &&
     old.execution?.model === duty.execution?.model &&
     (!!duty.execution?.model || runChoiceOf(previous?.run_setup).model === runChoiceOf(agent.run_setup).model);
 }
@@ -68,7 +69,7 @@ export function checkAgentModels(agent: Row, previous?: Row) {
     if (issue) fail("invalid",issue);
   }
   for (const duty of (agent.routines ?? []) as Routine[]) {
-    if (duty.enabled !== false && (duty.execution?.model || model)) checkedWorkSettings(agent,duty,undefined,previous);
+    if (duty.enabled !== false && (duty.execution?.model || model || duty.execution?.hooks?.length)) checkedWorkSettings(agent,duty,undefined,previous);
   }
 }
 

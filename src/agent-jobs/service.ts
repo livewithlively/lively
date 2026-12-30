@@ -130,7 +130,7 @@ export interface AgentJobDeps {
     prepared?(jobId: number, report: PreparedSettings): Promise<void>;
     received?(jobId: number): Promise<void>;
     /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). left = 이 AI 도구가 부르지 못해 뺀 훅. */
-    kit(jobId: number, can?: { hooks: boolean }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
+    kit(jobId: number, can?: { hooks: boolean; harness?: "claude" | "codex" }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
     /**
      * #6704 다른 컴퓨터에서 이을 수 있는 실행의 저장 지점(agent-runtime/run-saves) — 없으면 옮기지 않는다.
      *  boot = 판의 첫 말에 실어 줄 것(옮길 일이 없으면 null) · call = 판이 지점을 두거나 바깥 동작을 묻는 말 · point = 대화 묶음과 함께 온 지점 · leave = 지금 떠나야 하나 ·
@@ -523,7 +523,9 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps, sai
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
     if (live) {
-      kit = await d.conversation!.kit(booted.id, { hooks: booted.harness !== "codex" });
+      // 모델을 지정하지 않은 업무도 실제 선택된 계정에 맞는 파일만 받는다.
+      if (booted.harness !== "codex" && booted.harness !== "claude") throw new Error("업무를 실행할 AI 도구를 확인할 수 없습니다.");
+      kit = await d.conversation!.kit(booted.id, { harness: booted.harness, hooks: booted.harness !== "codex" });
       counts = kitCounts(kit);
     }
     if (d.paneView) view = await d.paneView(booted);

@@ -59,10 +59,13 @@ export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | nul
 }
 export type WorkSettings = ReturnType<typeof applyWorkSettings>;
 
+export const JOB_HOOK_UNAVAILABLE = "코덱스 업무에서는 지정한 훅을 실행할 수 없습니다. 이 훅이 필요한 업무는 클로드에서 실행해 주세요.";
 // 실행기의 코덱스 경로는 내장 도구가 필요하다. 읽기 전용을 풀거나 다른 모델로 몰래 바꾸지 않는다.
 export function workModelIssue({ setup, scope }: WorkSettings): string | null {
+  if (scope.readOnly && scope.hooks?.length) return "읽기 전용 업무에서는 직접 지정한 훅을 실행할 수 없습니다.";
   if (!setup.model || providerOf(setup.model) !== "openai") return null;
   if (!isCodexModelId(setup.model)) return "코덱스 모델 이름은 gpt- 뒤에 영문 소문자, 숫자, 마침표, 붙임표로 1~59자를 적어 주세요.";
+  if (scope.hooks?.length) return JOB_HOOK_UNAVAILABLE;
   return scope.readOnly
     ? "코덱스 모델은 읽기 전용 업무를 실행할 수 없습니다. 읽기 전용으로 실행하려면 업무에서 클로드 모델을 선택해 주세요."
     : null;
@@ -81,5 +84,6 @@ export function carryChosen<T extends Carried>(all: T[], scope: WorkScope): T[] 
     return !chosen || chosen.includes(a.id);
   };
   const paired = new Set(all.filter(want).map(a=>a.pairedHook).filter(Boolean));
-  return all.filter(a=>want(a) || (a.kind === "hook" && paired.has(a.id)));
+  return all.filter(a=>want(a) || (a.kind === "hook" && paired.has(a.id)))
+    .map(a=>a.kind === "hook" && scope.hooks?.includes(a.id) ? {...a,must:true} : a);
 }

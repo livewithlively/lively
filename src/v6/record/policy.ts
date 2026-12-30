@@ -20,7 +20,8 @@ import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
 import { ACCESS_TOOL, ALWAYS_TOOLS, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
-import { carryChosen, selectedTools, workModelIssue, type WorkScope } from "../../agent-runtime/work-settings.js";
+import { carryChosen, selectedTools, workModelIssue, JOB_HOOK_UNAVAILABLE, type WorkScope } from "../../agent-runtime/work-settings.js";
+import { providerOf } from "../../ai-accounts/choose.js";
 import { settingsReport } from "../../agent-runtime/settings-report.js";
 import type { Routine } from "./agent-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
@@ -165,7 +166,8 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
       return no("not_allowed", "접수한 뒤 업무나 요청자가 바뀌었습니다. 새로 요청해 주세요.");
     }
   }
-  const assets = carryChosen(await runAssetsOf(key, personal ? me : null, likePeople), scope);
+  const requestedHarness = setup.model && providerOf(setup.model) === "openai" ? "codex" : "claude";
+  const assets = carryChosen(await runAssetsOf(key, personal ? me : null, likePeople, requestedHarness), scope);
   const { runOpenings } = await import("../../org/delivery/publish.js");
   const [guide, authored] = await Promise.all([
     amongMembers(key, i.requester, i.audience) ? readGuide() : defaultGuide(true),
@@ -195,7 +197,9 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
     audience: i.audience, openings: texts, chosen: chosenTexts(agent!), extra, confirms: !confirm.size ? null : unattended(i.requester) ? "sponsor" : "me", likeMember: likesMember(agent!) && amongMembers(key, i.requester, i.audience), computer: setup.builtin ? setup.home : null,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
-  const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(key, null, setup.builtin, assets)).map((s) => s.id)) }) : "";
+  // 자동 배정은 아직 계정이 정해지지 않았다. 어느 쪽에서든 열 수 있는 스킬만 미리 안내한다.
+  const announced = setup.model ? assets : assets.filter(a => a.source && "asset" in a.source && a.source.asset.harness === "all");
+  const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(key, null, setup.builtin, announced)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = plan.settings.values.tools as string[];
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
@@ -311,21 +315,35 @@ async function kitRun(runId: string): Promise<{ key: string; member: string | nu
   const run = await loadRun(runId), agent = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !agent) throw new Error("열린 실행이 아니라 스킬 · 훅을 싣지 않습니다");
   const key = String(agent.key), { builtin } = setupOf({ agentKey: key, requester: run.requester, audience: run.audience, byMember: typeof askerOf(run.requester, key) === "object", identity: run.identity.kind, holdsPrivate: false, choice: runChoiceOf(null) });
-  return { key, member: run.identity.kind === "member" ? run.identity.memberId : null, computer: builtin && !run.execution?.readOnly, scope: run.execution ?? {}, likePeople: await likesPeople(agent, run.requester, run.audience) };
+  const computer = builtin && !run.execution?.readOnly;
+  if (!computer && run.execution?.hooks?.length) throw new Error("이 업무의 실행 환경에서는 지정한 훅을 실행할 수 없습니다.");
+  return { key, member: run.identity.kind === "member" ? run.identity.memberId : null, computer, scope: run.execution ?? {}, likePeople: await likesPeople(agent, run.requester, run.audience) };
 }
 /** 실을 자산 — 훅을 부르지 못하는 AI 도구면 기본값으로 온 훅을 뺀다. 스킬과 훅이 같은 것을 본다. */
 const kitAssets = async ({ key, member, likePeople, scope }: Awaited<ReturnType<typeof kitRun>>, can?: KitAbility): Promise<ReturnType<typeof withoutDefaultHooks>> => {
-  const all = carryChosen(await runAssetsOf(key, member, likePeople), scope);
+  const all = carryChosen(await runAssetsOf(key, member, likePeople, can?.harness), scope);
+  if (scope.hooks?.length) {
+    const granted = new Set(all.filter(a => a.kind === "hook").map(a => a.id));
+    if (scope.hooks.some(id => !granted.has(id))) throw new Error("업무에 지정한 훅을 사용할 수 없습니다. 훅의 배정을 확인해 주세요.");
+  }
+  // 계정이 자동 선택된 경우도 미리보기와 같은 기준으로 검사한다. 훅을 파일로 바꾸기 전에
+  // 검사해야 다른 도구 전용이거나 비어 있는 필수 훅도 빠뜨리지 않는다.
+  if (can?.harness === "codex") {
+    if (scope.hooks?.length || all.some(a => a.kind === "hook" && a.must)) throw new Error(JOB_HOOK_UNAVAILABLE);
+    return withoutDefaultHooks(all);
+  }
   return can?.hooks === false ? withoutDefaultHooks(all) : { assets: all, left: [] };
 };
 /** 그 실행의 신원에 배정된 스킬. */
 export async function runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]> { const run = await kitRun(runId); return runSkillsOf(run.key, run.member, run.computer, (await kitAssets(run, can)).assets); }
 /** 컴퓨터를 쓰는 실행에 더 까는 서브에이전트 · 커맨드 · 훅. */
-export async function runKit(runId: string, can?: KitAbility): Promise<RunKit> {
+export async function runKit(runId: string, can?: KitAbility, options?: { includeSkills:true }): Promise<RunKit & { skills?:RunSkill[] }> {
   const run = await kitRun(runId);
   if (!run.computer) return { files: [], hooks: null };
   const { assets, left } = await kitAssets(run, can);
-  return { ...kitOf(assets), ...(left.length ? { left } : {}) };
+  const kit = kitOf(assets);
+  const skills = options?.includeSkills ? await runSkillsOf(run.key, run.member, run.computer, assets) : undefined;
+  return { ...kit, ...(skills ? { skills } : {}), ...(left.length ? { left } : {}) };
 }
 
 /** 지금 답을 볼 수 있는 범위 — 도구가 개인 자료를 읽는 순간 좁아진 값(run-gate usedLent)을 그대로 읽는다. 기억해 두지 않는다. */

@@ -1,6 +1,6 @@
 // #7045 설치된 두 실행기의 실제 입력을 확인한다. 임시 홈과 루프백 시험 서버만 쓴다.
 // node scripts/os-regression-baseline-harness.mjs [all|claude|codex] [native|file|isolated]
-// node scripts/os-regression-baseline-harness.mjs claude job (빌드한 업무 실행기의 훅·플러그인 인자, 격리 실행)
+// node scripts/os-regression-baseline-harness.mjs [all|claude|codex] job (빌드한 업무 실행기의 인자와 배정 파일, 격리 실행)
 // isolated는 Linux의 파일·프로세스 격리와 파일 자격을 함께 쓴다. 루프백 시험 서버에 접속할 네트워크는 공유한다.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
       hits.set(session, {
         start: payload.includes(state.marker + "SessionStart"),
         prompt: payload.includes(state.marker + "UserPromptSubmit"),
-        skill: payload.includes(state.skill),
+        skill: payload.includes(state.skillFile ?? state.skill),
         peer: [...pending.values()].some(p => p !== state && (payload.includes(p.marker) || payload.includes(p.skill))),
       });
     }
@@ -92,15 +92,19 @@ function isolatedCommand(binary, args, env) {
     "--chdir", cwd, "--", "/bin/sh", "-c",
     'test ! -e "$1" && test -d "$HOME" || exit 97; shift; exec "$@"', "probe", hiddenProbe, binary, ...args];
 }
-function run(binary, args, env, mode) {
+function run(binary, args, env, mode, input) {
   if (mode === "isolated") {
     args = isolatedCommand(binary, args, env);
     binary = "bwrap";
   }
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { cwd, env, timeout: 100_000, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(binary, args, { cwd, env, timeout: 100_000, stdio: [input ? "pipe" : "ignore", "pipe", "pipe"] });
     let message = "", diagnostic = "";
     child.on("error", reject);
+    if (input) {
+      child.stdin.on("error", reject);
+      child.stdin.end(input);
+    }
     child.stdout.on("data", data => { message += data; });
     child.stderr.on("data", data => { diagnostic += data; });
     child.on("close", (status, signal) => resolve({
@@ -111,6 +115,23 @@ function run(binary, args, env, mode) {
 }
 
 async function jobArguments(state, plugin, env) {
+  env.LIVELY_SESSION_KIND = "job";
+  if (state.harness === "codex") {
+    const { skillFiles } = await import("../dist/agent-runtime/job-bridge.js");
+    const { codexScheduleArgv } = await import("../dist/agent-jobs/runner.js");
+    // 코덱스의 첫 요청에는 스킬 이름과 파일 경로가 들어간다. 본문을 여는 도구는 호출하지 않는다.
+    state.skillFile = state.skill + "/SKILL.md";
+    const files = skillFiles([{ id: state.skill, description: "Assigned " + state.skill, body: "Read the test." }], true);
+    for (const file of files) write(join(env.CODEX_HOME, file.path), file.text);
+    const [cli, ...args] = codexScheduleArgv("stub-1", null);
+    assert.equal(cli, "codex");
+    assert.equal(args.at(-1), "-");
+    // 업무처럼 표준 입력을 쓰되 시험에서는 읽기만 허용한다.
+    const permission = args.indexOf("--dangerously-bypass-approvals-and-sandbox");
+    assert.notEqual(permission, -1);
+    args.splice(permission, 1, "--sandbox", "read-only");
+    return args;
+  }
   const { kitOf } = await import("../dist/v6/record/run-kit.js");
   const { claudeJobArgv, PLUGIN_DIR_PLACEHOLDER } = await import("../dist/agent-jobs/runner.js");
   const kit = kitOf(["SessionStart", "UserPromptSubmit"].map(event => ({
@@ -121,7 +142,6 @@ async function jobArguments(state, plugin, env) {
   assert.ok(kit.hooks?.SessionStart && kit.hooks?.UserPromptSubmit);
   for (const file of kit.files) write(join(env.CLAUDE_CONFIG_DIR, file.path), file.text);
   env.LVLY_NODE = process.execPath;
-  env.LIVELY_SESSION_KIND = "job";
   const [cli, ...args] = claudeJobArgv({
     mcp: false, model: "claude-sonnet-4-5", skills: true, computer: { hooks: kit.hooks },
   });
@@ -132,8 +152,9 @@ async function jobArguments(state, plugin, env) {
     "--no-session-persistence", "--tools", "Skill", "--", state.prompt];
 }
 
-async function probe(harness, mode, home) {
+async function probe(harness, mode, home, first) {
   const claude = harness === "claude";
+  const codexJob = !claude && mode === "job";
   const tag = randomUUID().replaceAll("-", "").slice(0, 8);
   const sessionId = "box-probe-" + tag;
   const plugin = join(scratch, sessionId, "plugin");
@@ -142,13 +163,13 @@ async function probe(harness, mode, home) {
   const state = { harness, scope, token: randomUUID(), events: new Set(), marker: "HOOK_" + tag + "_", skill: "hello-" + tag,
     prompt: "TEST_INPUT_" + tag };
   pending.set(sessionId, state);
-  const config = join(home, ".codex");
+  const config = join(home, codexJob ? "job-cfg" : ".codex");
   const commands = Object.fromEntries(["SessionStart", "UserPromptSubmit"].map(event => [event, [{ hooks: [
     { type: "command", command: JSON.stringify(process.execPath) + " " + JSON.stringify(runner) + " " + event + " --harness " + harness },
   ] }]]));
   const settings = JSON.stringify({ hooks: commands });
   write(join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: "lively", version: "1.0.0" }));
-  write(join(scope.skillDir, state.skill, "SKILL.md"),
+  if (!codexJob) write(join(scope.skillDir, state.skill, "SKILL.md"),
     "---\nname: " + state.skill + "\ndescription: Verify " + state.skill + "\n---\nRead the test.\n");
   const env = {
     HOME: home, LIVELY_HOME: home, LIVELY_SESSION_ID: sessionId, LIVELY_GATEWAY_URL: local, LIVELY_SESSION_KIND: "human",
@@ -162,36 +183,45 @@ async function probe(harness, mode, home) {
   if (mode === "file" || mode === "isolated") write(join(home, ".lively/session-tokens", sessionId + ".json"),
     JSON.stringify({ assetScope: scope, hook: state.token }));
   else if (mode === "native") Object.assign(env, { LIVELY_ASSET_SCOPE: JSON.stringify(scope), LIVELY_TOKEN: state.token });
-  const hooks = join(config, "hooks.json");
-  if (!claude && mode === firstMode) {
-    write(hooks, settings);
+  const hooks = join(home, ".codex", "hooks.json");
+  if (!claude && (first || codexJob)) {
+    if (codexJob) {
+      // 같은 홈에 있는 일반 대화의 스킬과 훅을 업무용 설정에서 읽으면 안 된다.
+      const prior = [...pending.values()].find(p => p.harness === "codex" && p !== state);
+      assert.ok(prior && hits.get(prior.scope.sessionId)?.skill);
+      write(join(home, ".codex/skills", prior.skill, "SKILL.md"),
+        readFileSync(join(prior.scope.skillDir, prior.skill, "SKILL.md")));
+    } else write(hooks, settings);
     write(join(config, "config.toml"), [
-      'model_provider = "stub"', 'model = "stub-1"', '[model_providers.stub]', 'name = "Stub"',
+      'model_provider = "stub"', 'model = "stub-1"',
+      ...(codexJob ? ['[features]', 'apps = false', 'plugins = false'] : []),
+      '[model_providers.stub]', 'name = "Stub"',
       'base_url = "' + local + '/v1"', 'wire_api = "responses"', 'env_key = "STUB_API_KEY"', 'requires_openai_auth = false',
     ].join("\n"));
   }
   const args = mode === "job" ? await jobArguments(state, plugin, env) : claude ? ["-p", "--no-session-persistence", "--setting-sources", "", "--settings", settings,
     "--plugin-dir", plugin, "--model", "claude-sonnet-4-5", "--tools", "Skill", "--", state.prompt]
     : ["exec", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-hook-trust", "-s", "read-only", state.prompt];
-  const result = await run(harness, args, env, mode === "job" ? "isolated" : mode);
+  const result = await run(harness, args, env, mode === "job" ? "isolated" : mode, codexJob ? state.prompt : undefined);
   if (mode === "job") assert.equal(state.events.size, 0, "업무의 훅은 게이트웨이 요청 없이 실행 폴더에서 가져옵니다.");
   if (!claude) assert.equal(readFileSync(hooks, "utf8"), settings);
   const hit = hits.get(sessionId);
   console.log(JSON.stringify({ harness, mode, ...result, events: [...state.events], ...hit }));
-  return result.status === 0 && result.answered && hit?.start && hit.prompt && hit.skill && !hit.peer;
+  return result.status === 0 && result.answered && !result.configError && !result.hookError && hit?.skill && !hit.peer
+    && hit.start === !codexJob && hit.prompt === !codexJob;
 }
 
-const modes = process.argv[3] ? [process.argv[3]] : ["native", "file"];
-const [firstMode] = modes;
 try {
   for (const harness of process.argv[2] && process.argv[2] !== "all" ? [process.argv[2]] : ["claude", "codex"]) {
     assert.ok(harness === "claude" || harness === "codex");
     const home = join(scratch, harness);
     mkdirSync(join(home, ".lively"), { recursive: true, mode: 0o700 });
     mkdirSync(join(home, ".claude"), { mode: 0o700 });
+    const modes = process.argv[3] ? [process.argv[3]] : ["native", "file"];
+    if (harness === "codex" && modes[0] === "job") modes.unshift("isolated");
     for (const mode of modes) {
-      assert.ok((harness === "claude" && mode === "job") || ["native", "file", "isolated"].includes(mode));
-      if (!await probe(harness, mode, home)) process.exitCode = 1;
+      assert.ok(["native", "file", "isolated", "job"].includes(mode));
+      if (!await probe(harness, mode, home, mode === modes[0])) process.exitCode = 1;
     }
   }
 } finally {

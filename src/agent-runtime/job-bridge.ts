@@ -9,7 +9,7 @@ import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
-import type { KitAbility, RunKit, RunSkill } from "./contract.js";
+import type { KitAbility, RunSkill } from "./contract.js";
 import { doingText, inId, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
@@ -104,9 +104,11 @@ const NO_TOOLS_HERE = "(이 실행에는 셸 · 파일 · 웹 도구가 없다. 
 export async function conversationKit(jobId: number, can: KitAbility = { hooks: true }): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: HomeFile[]; left?: string[] }> {
   const s = await segmentOfJob(jobId);
   if (!s) return { files: [], hooks: null, browser: null };
-  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId, can), computer);
-  if (!computer) return { files: skills, hooks: null, browser: null };
-  const more: RunKit = (await p.runKit?.(s.runId, can)) ?? { files: [], hooks: null };
+  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId));
+  if (!computer) return { files: skillFiles(await p.runSkills(s.runId, can)), hooks: null, browser: null };
+  // 스킬을 고른 뒤 배정이 바뀌어 짝훅만 빠지지 않도록 같은 조회에서 만든 묶음을 쓴다.
+  const more = (await p.runKit?.(s.runId, can, { includeSkills:true })) ?? { files: [], hooks: null };
+  const skills = skillFiles(more.skills ?? await p.runSkills(s.runId, can), true);
   //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
   const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
   const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));
