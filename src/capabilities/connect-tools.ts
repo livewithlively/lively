@@ -11,3 +11,15 @@ export function toolGroupsFor(app: ConnectedApp): string[] {
   if (app !== "google") return [];
   return HTTP_TOOL_PRESETS.filter((g) => Object.hasOwn(GOOGLE_SERVICE_BY_KIND, g.auth_kind)).map((g) => g.key);
 }
+
+/** 호스트 목록을 읽고 합쳐 쓰는 설치 과정은 직렬로 실행한다. 한 묶음이 실패해도 나머지는 진행한다. */
+export async function prepareTools(
+  app: ConnectedApp,
+  install: (key: string) => Promise<unknown>,
+  onFailure: (key: string, error: unknown) => void,
+): Promise<void> {
+  for (const key of toolGroupsFor(app)) {
+    try { await install(key); }
+    catch (error) { onFailure(key, error); }
+  }
+}

@@ -10,7 +10,8 @@ const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64url");
 const text = { mimeType: "text/plain", filename: "", body: { data: b64("견적서 붙입니다.") } };
 const pdf = { mimeType: "application/pdf", filename: "견적서.pdf", body: { attachmentId: "A1" }, headers: [{ name: "Content-Disposition", value: 'attachment; filename="x"' }] };
 const logo = { mimeType: "image/png", filename: "logo.png", body: { attachmentId: "A2" }, headers: [{ name: "Content-Disposition", value: "inline" }, { name: "Content-ID", value: "<logo>" }] };
-const g = (parts: unknown[]) => gmail({ id: "m1", threadId: "m1", internalDate: "1790000000000", payload: { mimeType: "multipart/mixed", parts } } as never, { instance: "default" });
+type GmailParts = NonNullable<Parameters<typeof gmail>[0]["payload"]>["parts"];
+const g = (parts: GmailParts) => gmail({ id: "m1", threadId: "m1", internalDate: "1790000000000", payload: { mimeType: "multipart/mixed", parts } }, { instance: "default" });
 
 t("지메일 — 첨부 이름이 본문 끝과 칸에 남는다(안쪽 파트 포함)", () => {
   const it = g([{ mimeType: "multipart/alternative", parts: [text] }, { mimeType: "multipart/mixed", parts: [pdf] }]);

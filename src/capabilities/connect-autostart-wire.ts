@@ -9,8 +9,8 @@ import { effectiveScopes, grantsField } from "../auth/permissions.js";
 import { getMember } from "../org/store/members.js";
 import { axisOn } from "../v6/visibility-axes.js";
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
-import { onAppConnected, type ConnectedApp } from "../org/credentials/oauth-broker.js";
-import { toolGroupsFor } from "./connect-tools.js";
+import { onAppConnected } from "../org/credentials/oauth-broker.js";
+import { prepareTools } from "./connect-tools.js";
 import { canManageWorkspace } from "./principal.js";
 import { githubCollectCapabilities, linearCollectCapabilities, outlookCollectCapabilities } from "./member-collect-apps.js";
 import { slackCollectState, slackConnectCapabilities } from "./slack-connect.js";
@@ -65,20 +65,15 @@ export function realAutostartDeps(): AutostartDeps {
   };
 }
 
-/** 묶음을 차례로 심는다 — 묶음마다 허용 호스트 목록을 읽고 합쳐 쓰므로 함께 돌리면 서로의 호스트를 지운다. 하나가 실패해도 나머지는 간다. */
-async function prepareTools(app: ConnectedApp, memberId: string): Promise<void> {
-  for (const key of toolGroupsFor(app)) {
-    try { await ensureHttpToolPresetGroup(key, { actor: memberId, source: AUTOSTART_SOURCE }); }
-    catch (e) { logger.warn({ err: (e as Error)?.message, app, group: key }, "연결 뒤 도구 준비 실패"); }
-  }
-}
-
 // 등록 — 연결이 저장된 직후 한 번. 결과는 로그 한 줄로 남긴다(켰다 · 그대로 뒀다 · 권한 없음 …).
 //  콜백 응답(사람이 보는 «연결됐어요» 화면 · 매니지드 중계)은 AUTOSTART_TIMEOUT_MS 까지만 기다린다 — 넘으면 켜기는 뒤에서 끝까지 가고
 //  결과 로그도 그때 남는다(요청의 워크스페이스 맥락은 비동기 흐름을 따라 이어진다).
 onAppConnected(async (app, memberId, chooseRepos) => {
   // 도구 준비는 수집 권한이나 기존 수집기의 켜짐 상태와 무관하다. 꺼 둔 도구는 그대로 둔다.
-  const tools = prepareTools(app, memberId);
+  const tools = prepareTools(app,
+    (key) => ensureHttpToolPresetGroup(key, { actor: memberId, source: AUTOSTART_SOURCE }),
+    (key, e) => logger.warn({ err: (e as Error)?.message, app, group: key }, "연결 뒤 도구 준비 실패"),
+  );
   const collection = chooseRepos ? undefined : autostartCollect(app, memberId, realAutostartDeps())
     .then((r) => { logger.info({ app: r.app, member: r.member, outcome: r.outcome }, "연결 뒤 기본 수집 켜기"); })
     .catch((e) => { logger.warn({ err: (e as Error)?.message, app, member: memberId }, "연결 뒤 기본 수집 켜기 실패 — 연결은 저장됐습니다(화면의 토글로 켤 수 있습니다)"); });
