@@ -6,7 +6,7 @@ on:
       operation:
         description: '2.0.1 (142) 정식 배포'
         type: choice
-        options: [inspect, ios-upload, ios-inspect, ios-prepare, play-inspect, play-release]
+        options: [inspect, ios-upload, ios-inspect, ios-prepare, ios-submit, play-inspect, play-release]
         default: inspect
 permissions:
   contents: read
@@ -34,6 +34,7 @@ jobs:
         env:
           OP: ${{ inputs.operation }}
           SIDE: ios
+          REVIEW_CLIP: ${{ inputs.operation == 'ios-submit' && secrets.REVIEW_CLIP_7095_142 || '' }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}

@@ -90,6 +90,73 @@ async function apple(){
     await api("whats new","appStoreVersionLocalizations/"+id,"PATCH",{data:{type:"appStoreVersionLocalizations",id,attributes:{whatsNew:NOTES}}});
     log("Korean release notes updated");
   }
+  if(OP==="ios-submit"){
+    check(next && next.id==="9dac9354-17c2-4484-bc5f-73976f3d8247" && next.attributes.releaseType==="AFTER_APPROVAL" && ["PREPARE_FOR_SUBMISSION","READY_FOR_REVIEW"].includes(next.attributes.appVersionState),"unexpected version");
+    check(current?.attributes.processingState==="VALID" && current.attributes.usesNonExemptEncryption===false && current.attributes.buildAudienceType==="APP_STORE_ELIGIBLE","142 validity");
+    const base="appStoreVersions/"+next.id+"/";
+    const link=(await api("verify build",base+"build")).data;
+    check(link?.id===current.id && link.attributes.version===CODE,"linked build");
+    const locales=(await api("verify notes",base+"appStoreVersionLocalizations")).data;
+    check(locales.length===1 && locales[0].attributes.locale==="ko" && locales[0].attributes.whatsNew===NOTES,"release notes");
+    const reviewBefore=(await api("before","appStoreVersions/"+prior.id+"/appStoreReviewDetail?include=appStoreReviewAttachments"));
+    const previous=reviewBefore.data.attributes;
+    check(reviewBefore.included.length===1 && reviewBefore.included[0].attributes.fileSize===1492762,"prior video");
+    let details=(await api("review draft",base+"appStoreReviewDetail?include=appStoreReviewAttachments"));
+    check(details?.data && details.data.id!==reviewBefore.data.id,"separate draft");
+    const fields={};
+    for(const k of ["demoAccountName","demoAccountPassword","contactFirstName","contactLastName","contactEmail","contactPhone","notes"]){
+      if(!details.data.attributes[k] && previous[k]) fields[k]=previous[k];
+    }
+    if(!details.data.attributes.demoAccountRequired && previous.demoAccountRequired) fields.demoAccountRequired=true;
+    if(Object.keys(fields).length){
+      await api("preserve review fields","appStoreReviewDetails/"+details.data.id,"PATCH",{data:{type:"appStoreReviewDetails",id:details.data.id,attributes:fields}});
+      log("review metadata preserved");
+    }
+    if(!details.included?.length){
+      const url=new URL(process.env.REVIEW_CLIP);
+      check(url.protocol==="https:" && url.hostname.endsWith(".lvly.io"),"review file origin");
+      const response=await fetch(url,{signal:AbortSignal.timeout(45000)});
+      check(response.ok,"prior review video");
+      const data=Buffer.from(await response.arrayBuffer());
+      check(data.length===1492762 && createHash("sha256").update(data).digest("hex")==="f1624d4d4b5db92375a277af6a2fe8d86f82b8c353c8ca6c16e9f5dc7edbedbf","prior clip checksum");
+      const file=(await api("reserve review file","appStoreReviewAttachments","POST",{data:{type:"appStoreReviewAttachments",attributes:{fileName:reviewBefore.included[0].attributes.fileName,fileSize:data.length},relationships:{appStoreReviewDetail:rel("appStoreReviewDetails",details.data.id)}}})).data;
+      let size=0;
+      for(const part of file.attributes.uploadOperations){
+        const dest=new URL(part.url);
+        check(dest.protocol==="https:" && /\.(apple\.com|icloud\.com|amazonaws\.com)$/.test(dest.hostname) && part.method==="PUT","Apple destination");
+        const headers=Object.fromEntries(part.requestHeaders.map(h=>[h.name,h.value]));
+        const reply=await fetch(dest,{method:part.method,headers,body:data.subarray(part.offset,part.offset+part.length),redirect:"error",signal:AbortSignal.timeout(60000)});
+        check(reply.ok,"review video transport");
+        size+=part.length;
+      }
+      check(size===data.length,"complete video");
+      const path="appStoreReviewAttachments/"+file.id;
+      const checksum=createHash("md5").update(data).digest("hex");
+      let done=await api("confirm review video",path,"PATCH",{data:{type:"appStoreReviewAttachments",id:file.id,attributes:{uploaded:true,sourceFileChecksum:checksum}}});
+      for(let i=0;i<12 && done.data.attributes.assetDeliveryState.state!=="COMPLETE";i++){
+        await new Promise(r=>setTimeout(r,4000));
+        done=await api("review clip status",path);
+      }
+      log("review video",done.data.attributes.assetDeliveryState.state);
+    }
+    const review=await api("verify review",base+"appStoreReviewDetail?include=appStoreReviewAttachments");
+    const detail=review.data.attributes;
+    check(detail.demoAccountRequired && detail.demoAccountName && detail.demoAccountPassword && detail.notes && detail.contactEmail,"review metadata");
+    check(review.included?.some(a=>a.attributes.assetDeliveryState.state==="COMPLETE" && a.attributes.fileSize===1492762),"review video");
+    const inFlight=subs.filter(s=>s.attributes.platform==="IOS" && s.attributes.state!=="COMPLETE");
+    check(inFlight.length===0,"other open submission");
+    const sub=(await api("create submission","reviewSubmissions","POST",{data:{type:"reviewSubmissions",attributes:{platform:"IOS"},relationships:{app:rel("apps",APP)}}})).data;
+    log("new submission",sub.id,sub.attributes.state);
+    const item=(await api("add version","reviewSubmissionItems","POST",{data:{type:"reviewSubmissionItems",relationships:{reviewSubmission:rel("reviewSubmissions",sub.id),appStoreVersion:rel("appStoreVersions",next.id)}}})).data;
+    const items=(await api("inspect submission items","reviewSubmissions/"+sub.id+"/items?include=appStoreVersion")).data;
+    check(items.length===1 && items[0].id===item.id && items[0].relationships.appStoreVersion.data.id===next.id,"submission contains only iOS 2.0.1");
+    const submitted=await api("submit iOS for review","reviewSubmissions/"+sub.id,"PATCH",{data:{type:"reviewSubmissions",id:sub.id,attributes:{submitted:true}}});
+    log("Apple submitted",submitted.data.attributes.state,submitted.data.attributes.submittedDate);
+    const finalState=(await api("read submission","reviewSubmissions/"+sub.id)).data;
+    const versionState=(await api("read version","appStoreVersions/"+next.id)).data;
+    log("Apple status",versionState.attributes.versionString,link.attributes.version,versionState.attributes.releaseType,versionState.attributes.appVersionState,finalState.attributes.state,finalState.attributes.submittedDate);
+    check(["WAITING_FOR_REVIEW","IN_REVIEW","COMPLETE","COMPLETING"].includes(finalState.attributes.state),"review state");
+  }
   for(const v of [prior,next].filter(Boolean)){
     const base="appStoreVersions/"+v.id+"/";
     const loc = await api("locales",base+"appStoreVersionLocalizations");
