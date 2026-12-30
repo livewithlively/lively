@@ -37,8 +37,18 @@ const MAX_AREA = 12_000_000;     // 캔버스 하나의 상한(px²) — 아이�
 export async function pdfPages(data: ArrayBuffer, scroller: HTMLElement, name: string): Promise<PdfPages> {
   const lib = await pdfLib();
   const task = lib.getDocument({ data, ...pdfOpts() });
-  const doc = await task.promise;
-  const first = (await doc.getPage(1)).getViewport({ scale: 1 });
+  let doc: any, first: { width: number; height: number };
+  try {
+    doc = await task.promise;
+    const page = await doc.getPage(1);
+    first = page.getViewport({ scale: 1 });
+    //  첫 장을 아주 작게 한 번 그려 본다. 문서는 열리는데 그리기만 실패하는 브라우저가 있다 — 여기서 걸러야 흰 종이만 서지 않고 액자로 떨어진다.
+    const viewport = page.getViewport({ scale: 32 / Math.max(first.width, first.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.floor(viewport.width)); canvas.height = Math.max(1, Math.floor(viewport.height));
+    await page.render({ canvas, viewport }).promise;
+    canvas.width = 0; canvas.height = 0;
+  } catch (e) { void task.destroy(); throw e; }   // 문서마다 일꾼이 하나다 — 못 연 문서의 것도 거둔다
   const node = el('div', { class: 'pn-pdf', role: 'document', 'aria-label': name }) as HTMLElement;
   type Page = { box: HTMLElement; near: boolean; drawn: number; run: { cancel: () => void } | null };
   const pages: Page[] = Array.from({ length: doc.numPages as number }, (_, i) => {

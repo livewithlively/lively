@@ -11,12 +11,13 @@
 //   W1 [화면 폭으로 넓히기] → 곁칸이 화면 폭 · 이름이 [원래 폭으로 줄이기] 로 바뀌고 다시 누르면 400
 //   W2 넓힌 채 닫았다 열면 400
 //   D1 [문서만 크게 보기] → 곁칸이 화면 전체 · 탭 줄과 막대가 사라진다 · 닫기 단추가 손가락에 닿고 초점을 받는다
-//   D2 PDF 는 세 장이 모두 서고 첫 장이 그려진다 · 크게 보면 더 촘촘하게 다시 그린다
+//   D2 PDF 는 세 장이 모두 서고 첫 장이 그려진다(갓 나온 기능이 없는 브라우저에서도) · 크게 보면 더 촘촘하게 다시 그린다
 //   D3 닫기 → 400 으로 돌아온다 · 곁칸은 열려 있다 · 보던 자리(비율)가 남는다
 //   D4 Esc 첫 번째는 크게 보기만 끝낸다 · 두 번째가 곁칸을 닫는다
 //   D5 다른 화면으로 가면 크게 보기도 끝난다
 //   D6 크게 보는 중에 다른 파일이 새 탭으로 열리면 끝난다
 //   D7 HTML 은 크게 보고 돌아와도 액자가 다시 열리지 않는다(액자를 옮기지 않는다)
+//   D9 못 여는 PDF(깨짐 · 암호)는 브라우저의 액자로 떨어지고 pdf.js 의 일꾼이 남지 않는다
 //   D8 넓힌 곁칸에서 크게 봤다가 닫으면 넓힌 폭으로 돌아온다
 //   N1 크게 보는 동안 앱에 막대를 둘 다 걷으라고 알리고 바탕색은 곁칸의 것 · 닫으면 둘 다 돌아온다
 //   N2 크게 보는 중에 앱의 막대가 자리를 옮겨도(기기를 접거나 돌림) 보던 문서가 남는다
@@ -24,11 +25,10 @@
 //  태블릿(820px · 앱 아님) T1 두 단추가 다 있고 D1 · D3 이 같다
 //  데스크톱(1300px) X1 두 단추가 다 없다 · PDF 는 종전 액자로 연다
 //  E 페이지 오류 없음
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
 import { dumpDom, findChrome, readOut, WAIT_FOR_PAGE_RESULT_PATH } from "./headless-chrome.mjs";
-import { readFileSync } from "node:fs";
 
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
@@ -39,7 +39,7 @@ const bundle = buildSync({
   stdin: { contents: "export { mountPanes } from './web/v2/panes.ts'; export { mountMobileChrome } from './web/v2/mobile.ts'; export { phoneDocumentId } from './web/v2/phone-native.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "PN", write: false, platform: "browser", target: "es2020", logLevel: "silent", define: { "import.meta.url": "__MODULE_URL" },
 }).outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const PDFJS = path.join(ROOT, "node_modules/pdfjs-dist/build");
+const PDFJS = path.join(ROOT, /"(node_modules\/pdfjs-dist\/[\w/]*build)"/.exec(readFileSync(path.join(ROOT, "scripts/build-web.mjs"), "utf8"))[1]);   // 제품이 싣는 판을 그대로 쓴다
 
 async function PAGE(mode) {
   const R = {}, errors = [], msgs = [];
@@ -47,6 +47,10 @@ async function PAGE(mode) {
   window.addEventListener("unhandledrejection", (e) => errors.push("rej: " + String((e.reason && e.reason.stack) || e.reason)));
   const app = mode === "fold" || mode === "phone", touch = mode !== "desktop";
   let bars = mode === "fold" ? "side" : "top";
+  //  조금 오래된 아이폰 — 갓 나온 기능이 없다. pdf.js 의 새 판은 이것이 없으면 문서를 열고도 그리지 못한다.
+  for (const C of [Map, WeakMap]) for (const k of ["getOrInsertComputed", "getOrInsert"]) delete C.prototype[k];
+  const workers = { made: 0, ended: 0 }, RealWorker = window.Worker;
+  window.Worker = class extends RealWorker { constructor(...a) { super(...a); workers.made++; } terminate() { workers.ended++; super.terminate(); } };
   const real = window.matchMedia.bind(window);
   window.matchMedia = (q) => (/hover: none|pointer: coarse/.test(q) ? { matches: touch, media: q, addEventListener() {}, removeEventListener() {} } : real(q));
   const ready = (m) => window.dispatchEvent(new CustomEvent("lively:native-phone-ready", { detail: { version: 1, documentId: m.documentId, headerVisible: m.headerVisible, terminal: m.terminal, safeAreaTop: 0, keyboardInset: 0, bars } }));
@@ -60,7 +64,7 @@ async function PAGE(mode) {
     let s = "%PDF-1.4\n"; const at = obj.map((o, i) => { const p = s.length; s += `${i + 1} 0 obj\n${o}\nendobj\n`; return p; }), x = s.length;
     return s + `xref\n0 ${obj.length + 1}\n0000000000 65535 f \n${at.map((p) => String(p).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size ${obj.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
   })();
-  const FILES = { "a.pdf": ["application/pdf", pdf], "b.html": ["text/html", "<!doctype html><html><body><h1>시안</h1></body></html>"] };
+  const FILES = { "a.pdf": ["application/pdf", pdf], "bad.pdf": ["application/pdf", "%PDF-1.4\n깨진 파일"], "b.html": ["text/html", "<!doctype html><html><body><h1>시안</h1></body></html>"] };
   const J = (o, st = 200) => new Response(JSON.stringify(o), { status: st, headers: { "content-type": "application/json" } });
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, init) => {
@@ -128,9 +132,11 @@ async function PAGE(mode) {
       await press(".pn-ed-full"); await esc(); const one = [isFull(), opened()]; await esc(); R.d4 = [one, opened()];
       mc.openAside(); await sleep(60); await press(".pn-ed-full"); const on = isFull(); window.dispatchEvent(new HashChangeEvent("hashchange")); await sleep(60); R.d5 = [on, document.documentElement.classList.contains("v2-docfull"), opened()];
       mc.openAside(); await sleep(60); await press(".pn-ed-full"); const on2 = isFull(); mc.setAsideTarget(null); R.d5b = [on2, document.documentElement.classList.contains("v2-docfull")]; mc.setAsideTarget(pane); await sleep(60);
-      await press(".pn-ed-full"); open("d/b.html"); await until(() => $(".pn-ed-stage iframe")); await sleep(80); R.d6 = [isFull(), opened(), all(".pn-ed-bar").length];
+      await press(".pn-ed-full"); const on3 = isFull(); open("d/b.html"); await until(() => $(".pn-ed-stage iframe")); await sleep(80); R.d6 = [on3, isFull(), opened(), all(".pn-ed-bar").length];
       const f = $(".pn-ed-stage iframe"); await sleep(300); let loads = 0; f.addEventListener("load", () => loads++);
       await press(".pn-ed-full"); const big = f.getBoundingClientRect().width; await press(".pn-ed-exit"); await sleep(250); R.d7 = [loads, Math.round(big) >= innerWidth - 1, f.isConnected];
+      const w1 = { ...workers }; open("d/bad.pdf"); await until(() => { const v = $(".pn-ed-stage iframe"); return v && /^blob:/.test(v.src); }, 8000); await sleep(150);
+      R.d9 = [/^blob:/.test($(".pn-ed-stage iframe")?.src || ""), document.querySelectorAll(".pn-ed-stage .pn-empty").length, workers.made - w1.made, workers.ended - w1.ended];
     }
     if (mode === "fold") {
       const name = () => $(".pn-pane-wide").getAttribute("aria-label"), a = [W(), name()]; await press(".pn-pane-wide"); const b = [W() === innerWidth, name()]; await press(".pn-pane-wide"); R.w1 = [a, b, [W(), name()]];
@@ -162,13 +168,15 @@ for (const [mode, width, w, wide] of [["fold", 867, 400, 1], ["phone", 560, 560,
   same(R.start, { w: mode === "phone" ? inner : w, opened: true, wide, full: 1, pages: 3, frame: 0 }, t("P1 · T1 열면 단추가 서고 PDF 는 세 장이 다 선다"));
   same(R.color, [0, 128, 0, 255], t("D2 첫 장이 그려진다"));
   same([R.pressed, R.d1?.full, R.d1?.hit, R.d1?.focus], [true, true, true, true], t("D1 문서만 화면 전체 · 닫기가 손가락에 닿고 초점을 받는다"));
-  same(R.d2?.wider ? R.d2.after > R.d2.before : true, true, t("D2 넓어지면 더 촘촘하게 다시 그린다"));
+  if (mode === "phone") same([R.d2?.wider, R.d2?.after === R.d2?.before], [false, true], t("D2 폭이 같으면 다시 그리지 않는다"));
+  else same([R.d2?.wider, R.d2?.after > R.d2?.before], [true, true], t("D2 넓어지면 더 촘촘하게 다시 그린다"));
   same([R.exited, R.d3], [true, { w: R.d3?.was, was: R.d3?.was, opened: true, at: true, tools: 1 }], t("D3 닫으면 원래 폭 · 곁칸은 열린 채 · 보던 자리"));
   same(R.d4, [[false, true], false], t("D4 Esc 는 크게 보기부터 끝내고 그다음 곁칸을 닫는다"));
   same(R.d5, [true, false, false], t("D5 다른 화면으로 가면 끝난다"));
   same(R.d5b, [true, false], t("D5 곁칸이 다른 화면의 것으로 바뀌어도 끝난다"));
-  same(R.d6, [false, true, 1], t("D6 다른 파일이 새 탭으로 열리면 끝난다"));
+  same(R.d6, [true, false, true, 1], t("D6 다른 파일이 새 탭으로 열리면 끝난다"));
   same(R.d7, [0, true, true], t("D7 HTML 액자는 다시 열리지 않는다"));
+  same(R.d9, [true, 0, 1, 1], t("D9 못 여는 PDF 는 액자로 떨어지고 일꾼을 거둔다"));
   if (mode !== "tablet") {
     same([R.n1, R.n1bg], [[false, false], R.d1?.bg], t("N1 앱의 막대를 둘 다 걷고 바탕을 잇는다"));
     //  폰은 서랍이 열려 있으면 원래 막대가 걷혀 있다(탭 막대는 서랍 위에 서지 않는다) — 듀오만 옆 열이 돌아온다.

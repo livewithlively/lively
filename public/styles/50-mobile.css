@@ -853,6 +853,8 @@
     -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: 0 8px 30px rgba(var(--shadow-ink), .12); color: var(--ink); cursor: pointer; }
   .pn-docfull .pn-ed-exit > svg { width: 20px; height: 20px; }
 }
+/* 시험 세션(.v2-try)의 곁칸은 서랍이 아니라 넓힐 것이 없다. */
+.v2-try .pn-pane-wide { display: none; }
 @media (max-width: 640px) { .pn-pane-wide { display: none; } }
 /* 움직임 줄이기 — 곁칸 서랍 · 워크스페이스 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
    (40-v2.css 의 같은 블록은 이 파일의 규칙보다 앞에 실려 같은 특이도에서 지므로 여기 둔다.) */

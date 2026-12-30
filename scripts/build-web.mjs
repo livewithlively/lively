@@ -130,7 +130,9 @@ function pruneEmptyDirs(dir) {
 //  우리 CSS·히트테스트 밖에서 제 도구모음을 띄워 격자를 뒤덮었다 — 그림으로 그리면 그 문제가 원천 소멸한다.
 //  node_modules 에서 **빌드 때 복사**한다(정본은 package.json 의 핀 하나뿐 — 레포에 사본을 두지 않는다).
 {
-  const src = path.join(root, "node_modules/pdfjs-dist/build");
+  //  호환판(legacy)을 싣는다(#7089) — 새 판은 Map.getOrInsertComputed 처럼 갓 나온 기능을 그대로 불러, 그것이 없는 브라우저에서는
+  //   문서가 열리고도 그리기만 실패한다(흰 종이). 앱은 iOS 16 부터 돈다. 호환판은 같은 기능을 제가 채운다(두 파일 합쳐 약 110KB 크다).
+  const src = path.join(root, "node_modules/pdfjs-dist/legacy/build");
   const dst = path.join(OUT, "vendor/pdfjs");
   const files = ["pdf.min.mjs", "pdf.worker.min.mjs"];
   if (files.every((f) => existsSync(path.join(src, f)))) {
@@ -139,7 +141,7 @@ function pruneEmptyDirs(dir) {
     //  #7089 휴대폰 뷰어는 문서 전체를 이걸로 그린다 — 글꼴을 넣지 않은 한글 PDF 는 글자표(cmaps)가, 스캔본의 JPEG 2000 · JBIG2 그림은 wasm 이 있어야 보인다.
     //   pdf.js 가 그 문서를 만났을 때만 한 파일씩 받는다.
     const dirs = ["cmaps", "standard_fonts", "wasm", "iccs"];
-    for (const d of dirs) cpSync(path.join(src, "..", d), path.join(dst, d), { recursive: true });
+    for (const d of dirs) cpSync(path.join(root, "node_modules/pdfjs-dist", d), path.join(dst, d), { recursive: true });
     console.log("[build:web] vendor/pdfjs 복사 완료 (" + [...files, ...dirs].join(", ") + ")");
   } else {
     //  ⚠ 조용히 넘어가지 않는다 — 없으면 PDF 썸네일만 안 뜨는데, 그건 «되던 게 안 된다»라 찾기 어렵다.

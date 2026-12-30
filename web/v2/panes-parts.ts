@@ -1333,6 +1333,7 @@ function viewerPart(ctx: PartCtx): Part {
   type Shown = { node: HTMLElement; mode: 'px' | 'scale'; baseW: () => number };
   let shown: Shown | null = null;
   let pdf: PdfPages | null = null;   // 우리가 그린 PDF(휴대폰) — 다른 것이 서면 그린 장을 비운다
+  let pdfRun = 0;   // 여는 동안 파일이 바뀌었거나 이 칸이 닫혔으면 늦게 온 것을 버린다
   const dropPdf = (keep?: HTMLElement): void => { if (pdf && pdf.node !== keep) { pdf.destroy(); pdf = null; } };
   const zoom = makeZoom({
     stage,
@@ -1955,8 +1956,9 @@ function viewerPart(ctx: PartCtx): Part {
       shownStamp = stampFrom(r);
       //  #7089 휴대폰의 PDF — 액자 대신 모든 장을 우리가 그린다(lib/pdf-pages). 못 여는 파일(암호 · 깨짐)이면 아래 액자로 떨어진다.
       if (k.kind === 'pdf' && drawsPdfPages()) {
+        const run = ++pdfRun;
         const pages = await bl.arrayBuffer().then((b) => pdfPages(b, stage, base(p2))).catch(() => null);
-        if (path !== p2 || ctx.dead()) { pages?.destroy(); return; }
+        if (path !== p2 || run !== pdfRun || ctx.dead()) { pages?.destroy(); return; }
         if (pages) {
           const top = quiet ? stage.scrollTop : 0;   // 살아 있는 미리보기가 다시 편 것이면 보던 장을 지킨다
           dropPdf();
@@ -2096,7 +2098,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  파일 자체는 여기서 안 본다(#4135) — 전체 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
     tick: () => { if (path && !ed && visible()) void loadSibs(); },
-    destroy: () => { leaveFull(); dropPdf(); offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    destroy: () => { leaveFull(); pdfRun++; dropPdf(); offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 
