@@ -45,24 +45,17 @@ async function apple(){
   log("ios 142 uploads",uploads.map(u=>[u.attributes.state.state,u.attributes.state.errors?.map(e=>e.code)]));
   if (OP==="ios-upload") {
     check(!current && builds.data.every(b=>Number(b.attributes.version)<142),"duplicate or newer build");
-    check(uploads.length===0,"existing upload");
+    check(uploads.length===1 && uploads[0].attributes.state.state==="AWAITING_UPLOAD","expected pending 142");
     const ipa=readFileSync(process.env.RUNNER_TEMP+"/release142/ios-export/App.ipa");
     const hash=createHash("sha256").update(ipa).digest("hex");
     check(hash==="6752cda4c909a1a90c004d563013a08a1fa781b25029c65aba2eafc6ae9be302","IPA hash");
-    const u=(await api("reserve build","buildUploads","POST",{data:{type:"buildUploads",attributes:{platform:"IOS",cfBundleVersion:CODE,cfBundleShortVersionString:VERSION},relationships:{app:rel("apps",APP)}}})).data;
-    const file=(await api("reserve file","buildUploadFiles","POST",{data:{type:"buildUploadFiles",attributes:{fileName:"App.ipa",fileSize:ipa.length,uti:"com.apple.ipa",assetType:"ASSET"},relationships:{buildUpload:rel("buildUploads",u.id)}}})).data;
-    let size=0;
-    for(const part of file.attributes.uploadOperations){
-      const dest=new URL(part.url);
-      check(dest.protocol==="https:" && /\.(apple\.com|icloud\.com|amazonaws\.com)$/.test(dest.hostname) && part.method==="PUT","Apple upload destination");
-      const headers=Object.fromEntries(part.requestHeaders.map(h=>[h.name,h.value]));
-      const reply=await fetch(dest,{method:part.method,headers,body:ipa.subarray(part.offset,part.offset+part.length),redirect:"error",signal:AbortSignal.timeout(60000)});
-      log("Apple part",reply.status,part.length);
-      check(reply.ok,"upload part");
-      size+=part.length;
-    }
-    check(size===ipa.length,"all bytes uploaded");
-    const accepted=await api("confirm build file","buildUploadFiles/"+file.id,"PATCH",{data:{type:"buildUploadFiles",id:file.id,attributes:{uploaded:true,sourceFileChecksums:{file:{algorithm:"SHA_256",hash}}}}});
+    const u=uploads[0];
+    const files=(await api("pending files","buildUploads/"+u.id+"/buildUploadFiles")).data;
+    check(files.length===1 && files[0].attributes.fileSize===ipa.length && files[0].attributes.uti==="com.apple.ipa","previously uploaded IPA");
+    const file=files[0];
+    log("existing upload",file.attributes.assetDeliveryState?.state);
+    const md5=createHash("md5").update(ipa).digest("hex");
+    const accepted=await api("confirm build file","buildUploadFiles/"+file.id,"PATCH",{data:{type:"buildUploadFiles",id:file.id,attributes:{uploaded:true,sourceFileChecksums:{file:{algorithm:"MD5",hash:md5}}}}});
     log("Apple accepted IPA",accepted.data.attributes.assetDeliveryState?.state);
     for(let i=0;i<10;i++){
       await new Promise(r=>setTimeout(r,8000));
