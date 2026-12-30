@@ -25,12 +25,18 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 'system-images;android-35;google_apis;x86_64' 'emulator' >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
       - name: Build and check saved bytes in the emulator
         working-directory: mobile
         run: |
           set -e
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          emulator -list-avds
+          test -s "$ANDROID_AVD_HOME/mobile.ini"
+          adb start-server
           emulator @mobile -no-snapshot -no-window -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > /tmp/emulator.out 2>&1 &
           npm ci
           npm run sync:android
@@ -47,7 +53,7 @@ jobs:
           </script>
           EOF
           cd android && ./gradlew :app:assembleDebug --no-daemon --max-workers=3 >/tmp/build.out
-          timeout 100 adb wait-for-device || { tail -20 /tmp/emulator.out; exit 1; }
+          timeout 30 adb wait-for-device || { tail -20 /tmp/emulator.out; exit 1; }
           for i in {1..60}; do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break; sleep 2; done
           adb shell input keyevent 82
           adb install app/build/outputs/apk/debug/app-debug.apk
