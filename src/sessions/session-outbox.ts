@@ -48,7 +48,7 @@ import { localTranscriptFs, transcriptFsFor, type TranscriptFs } from "../termin
 import { sessionOsUser } from "../terminal/profiles.js";
 import { getSessionState, type SessionState } from "./session-state.js";
 import { outboxExecFor, type OutboxExec } from "./outbox-exec.js";   // #3773 — 한 걸음의 실행 자리(세션 호스트 또는 게이트웨이)
-import { oneLineOf, pastesFor } from "../terminal/send-keys.js";     // #4818 — 친 한 줄의 정본 · 붙여넣기로 싣는 하네스
+import { codexNotice, oneLineOf, pastesFor } from "../terminal/send-keys.js";     // #4818 — 친 한 줄의 정본 · 붙여넣기로 싣는 하네스
 import { submitGuard, SUBMIT_PEEK_LINES, type InputHold } from "../terminal/submit-check.js";   // #4818 — Enter 뒤 입력칸에 우리 글이 남았나(화면)
 import { logger } from "../log.js";
 import { emitSessionEvent, sessionListenerCount } from "../terminal/harness-io/runtime-bus.js";   // #4794 — «다 쳤다» 를 세션 상태 통로로 알린다
@@ -597,7 +597,7 @@ export async function sendReadyRow(
   //  #6346 매니지드 이미지(Codex 0.172.0 · tmux 3.3a)에서 키로 넣은 ASCII 물음표가 입력칸에서 빠졌다.
   //  물음표가 든 코덱스의 일반 지시는 붙여넣고, /·! 입력의 명령 처리는 키 입력에 맡긴다.
   const codexQuestion = harness === "codex" && oneLine.includes("?") && !oneLine.startsWith("!") && !looksLikeSlashCommand(oneLine);
-  const paste = row.kind === "prompt" && (pastesFor(harness) || codexQuestion);
+  const paste = row.kind === "prompt" && (pastesFor(harness) || codexQuestion || codexNotice(harness, oneLine));
   const typed = await exec.type(row.text, paste ? { paste: true } : undefined);
   if (typed.next === "stall") return { kind: "stall", verdict: typed.verdict };
   if (typed.next === "fail") return { kind: "mark", status: "failed", error: typed.error };
