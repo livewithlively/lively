@@ -26,7 +26,7 @@ export interface DelegatePolicy {
    * **실패로 종결된 위탁의 tmux 세션을 몇 건까지 남길지**(#1675 ①). 0 = 즉시 전량 회수.
    *
    * 왜 남기나: 실패 세션은 사후 검시용이다 — 워커 세션이 셸로 남아 있어 웹터미널로 열어 그 자리에서
-   *  재현·탐색할 수 있다(`tasks.ts` 의 `exec $SHELL` 이 그 목적). 이건 의도된 설계였고 실제로 쓰인다.
+   *  재현·탐색할 수 있다(`node/work-pane.ts` 의 `exec $SHELL` 이 그 목적). 이건 의도된 설계였고 실제로 쓰인다.
    *
    * 왜 상한이 필요한가(어니스트 2026-08-12): 그 보존에 **상한이 없었다.** 토큰이 폐기되자 위탁이 10분마다
    *  9건씩 전량 실패했고, 실패 세션이 24시간 동안 2,300여 개 쌓였다. 세션 1건당 프로세스 3개(sudo 2 + bash 1)
@@ -51,14 +51,6 @@ export interface DelegatePolicy {
    *  기본은 켬이다 — 이번 사고의 24시간은 "아무도 안 멈췄다"가 만든 시간이다.
    */
   auth_fail_stop_cron: boolean;
-  /**
-   * 새로 접수하는 위탁 · 정기 작업 · 정리 업무(증류 · 카테고리 붙이기 · 관리기)를 **에이전트의 실행으로 돌릴지**(#6830). 기본 켜짐. 끄면 위탁 스케줄러가 종전처럼 직접 띄운다.
-   *
-   * 접수할 때만 본다 — 이미 접수된 것은 그때 정해진 길로 끝까지 간다. 그래서 켜고 끄는 데 도는 위탁을 멈출 필요가 없다.
-   *  ⚠ 정리 업무를 이 길로 옮기기 전 버전과 게이트웨이를 교대할 때는 올릴 때도 되돌릴 때도 먼저 끄고, 이 길로 접수한 정리 업무가 모두 끝난 뒤에 한다. 그 버전은 중앙 샌드박스의 판을 지켜볼 줄 몰라, 끊긴 것으로 보고 같은 일을 다시 띄운다.
-   *  옮기는 동안만 있는 스위치다. 옛 길을 지울 때 함께 지운다.
-   */
-  agent_runs: boolean;
 }
 
 export type DelegatePolicyPatch = Partial<DelegatePolicy>;
@@ -68,7 +60,6 @@ export const DEFAULT_DELEGATE_POLICY: DelegatePolicy = {
   keep_failed_sessions: 5,
   failed_session_ttl_min: 120,
   auth_fail_stop_cron: true,
-  agent_runs: true,
 };
 
 // 관리탭·검증 노출 상수.
@@ -105,7 +96,6 @@ const policy = definePolicy<DelegatePolicy>({
     keep_failed_sessions: { env: "LIVELY_KEEP_FAILED_SESSIONS", min: KEEP_FAILED_MIN, max: KEEP_FAILED_MAX },
     failed_session_ttl_min: { env: "LIVELY_FAILED_SESSION_TTL_MIN", min: FAILED_TTL_MIN_MIN, max: FAILED_TTL_MIN_MAX },
     auth_fail_stop_cron: { kind: "bool", env: "LIVELY_AUTH_FAIL_STOP_CRON" },
-    agent_runs: { kind: "bool", env: "LIVELY_DELEGATE_AGENT_RUNS" },
   },
 });
 

@@ -266,7 +266,10 @@ export async function raiseLivForDistill(sid: string, owner: string): Promise<st
   const key = (nodeId ? nodeSessionHarness(nodeId, sid) : "") || st?.harness || await sessionHarnessKey(sid);
   const h = HARNESSES.find((x) => x.key === key);
   if (!h) return [];
-  const { cmds, set } = livDistillCommands(h.key, st?.flags ?? null);
+  const { sessionModelMenu } = await import("../../terminal/session-model-menu.js");
+  const { exactModel } = await import("../../terminal/harness-models.js");
+  const menu = await sessionModelMenu(h, nodeId, owner, "", sid).catch(() => null);
+  const { cmds, set } = livDistillCommands(h.key, st?.flags ?? null, (m) => exactModel(h.key, m, menu));
   if (!cmds.length) return [];
   if (h.key === "codex") {
     const { codexSessionCliVersion, codexSwitchPlan } = await import("../../terminal/codex-runtime-switch.js");

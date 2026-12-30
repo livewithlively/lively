@@ -877,7 +877,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "5cf464cf9060593e"
+  "input_hash": "b5676db5d5bcb48d"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1519,46 +1519,6 @@
    "POST /api/ui/me/welcome"
   ],
   "input_hash": "6fe601b08388e61a"
- },
- {
-  "name": "project_chat_turn",
-  "scope": null,
-  "mcp": false,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/v6/projects/:id/chat/turn"
-  ],
-  "input_hash": "504ec1053eab37a8"
- },
- {
-  "name": "project_chat_turn_log",
-  "scope": null,
-  "mcp": false,
-  "mutates": false,
-  "rest": [
-   "GET /api/ui/v6/projects/:id/chat/turn/:tid"
-  ],
-  "input_hash": "8150871c62a0de74"
- },
- {
-  "name": "project_chat_turn_stop",
-  "scope": null,
-  "mcp": false,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/v6/projects/:id/chat/turn/:tid/stop"
-  ],
-  "input_hash": "95e2c803c195cd3a"
- },
- {
-  "name": "project_chat_get",
-  "scope": null,
-  "mcp": false,
-  "mutates": false,
-  "rest": [
-   "GET /api/ui/v6/projects/:id/chat"
-  ],
-  "input_hash": "4953a18c8201cefc"
  },
  {
   "name": "org_connector_members",
@@ -7314,7 +7274,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "bd63d8dbeb6b40ed"
+  "input_hash": "d27e2c4e4444baa6"
  },
  {
   "name": "feedback_add",
@@ -8014,7 +7974,7 @@
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "a9a61267be3d9c7b"
+  "input_hash": "af32a0c19cb736c7"
  },
  {
   "name": "org_distill_duty_remove",
@@ -8136,7 +8096,7 @@
   "rest": [
    "POST /api/ui/org/classifiers"
   ],
-  "input_hash": "244ddcf03a93410b"
+  "input_hash": "de5d733c32eade2f"
  },
  {
   "name": "org_distill_duty_category_preview",
@@ -8186,7 +8146,7 @@
   "rest": [
    "POST /api/ui/org/managers"
   ],
-  "input_hash": "7cb50b85cc47a4a5"
+  "input_hash": "dcebba4bc6829673"
  },
  {
   "name": "org_manager_run",

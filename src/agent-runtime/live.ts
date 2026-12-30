@@ -59,7 +59,10 @@ export function agentAccounts(): Promise<AgentAccounts> {
           return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
         },
       }),
-      surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
+      surface: async (remote) => {
+        const j = await jobsLive.liveAgentJobDeps();
+        return j.homeless !== false && ((remote && j.autoDocker === true) || await j.available());
+      },
       runsOn: accountLocation,
       activeHuman: acc.activeHuman, isAdmin: acc.isAdmin, ownerOf: acc.ownerOf, loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a),
       manages: (m, k) => manages(itemsPool, m, k),

@@ -73,8 +73,7 @@ export const capabilityRules = [
     org_runner_assets org_runner_hooks org_app_chat_send org_app_launch org_app_project_file org_app_project_files
     org_app_tool_call session_project_context session_project_context_applied`),
   cap("transport", "화면에서 연결·상담을 열거나 답을 가져온다. 에이전트가 같은 대화를 재호출하지 않게 한다.",
-    `me_connect_close me_connect_open me_connect_turn me_liv_open me_liv_session project_chat_get project_chat_turn
-    project_chat_turn_log project_chat_turn_stop`),
+    `me_connect_close me_connect_open me_connect_turn me_liv_open me_liv_session`),
   cap("transport", "검색 주입과 예산 관리에서 자동으로 요청한 결과를 받는다.",
     `knowledge_recall knowledge_recall_result recall_route org_recall_v2_budget`),
   cap("ui", "화면 배치·보관 상태·개인별 보기·목록 설정을 읽거나 바꾼다.",

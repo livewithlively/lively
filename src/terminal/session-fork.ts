@@ -265,7 +265,7 @@ export function sessionForkInput(st: SessionState, convId: string, owner = st.ow
     kind: normalizeSessionKind(st.kind),
     creationOrigin: owner === st.owner ? st.creation_origin : undefined,
     label: forkLabel(st.label, st.id), rootKey: st.root_key || "personal", subpath: st.subpath || "",
-    harness: st.harness || "claude", flags: st.flags || {}, autoApprove: st.auto_approve, invites: st.invites,
+    harness: st.harness || "claude", flags: st.flags || {}, savedFlags: true, autoApprove: st.auto_approve, invites: st.invites,
     projectId: st.project_id || undefined, projectSrc: st.project_src === "org" ? "org" : "v6",
     readOnly: st.read_only, incognito: st.incognito, writeVis: st.write_vis ?? undefined,
     restrictRead: !!st.restrict_read,

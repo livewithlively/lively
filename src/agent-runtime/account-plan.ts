@@ -34,7 +34,7 @@ const no = (code: Exclude<ExecutionAvailability["code"], "ready">, message: stri
   ({ available: false, code, message, fix, until: until === null ? null : new Date(until).toISOString() });
 export const READY: ExecutionAvailability = Object.freeze({ available: true, code: "ready", message: "지금 돌 수 있어요", fix: null, until: null }) as ExecutionAvailability;
 export const UNSURE = no("unknown", "에이전트를 돌릴 계정이 준비됐는지 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요.");
-export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 에이전트 작업(LIVELY_AGENT_JOBS=docker)을 켭니다" });
+export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 도커와 에이전트 실행 설정(LIVELY_AGENT_JOBS)을 확인해 주세요." });
 export const refused = (r: Refusal): ExecutionAvailability => no(r.code, r.message, r.fix, r.until);
 
 /** plan = 로그인은 되어 있는데 구독을 쓸 수 없다(agent-jobs/plan.PLAN_FAIL_RE). */
