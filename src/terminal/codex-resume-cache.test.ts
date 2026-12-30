@@ -35,8 +35,8 @@ test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, asyn
   const data = '{"type":"session_meta","payload":{"id":"' + id + '"}}\n';
   writeFileSync(rollout, data);
   const state = new DatabaseSync(join(db, "state_5.sqlite"));
-  state.exec("PRAGMA journal_mode=WAL; CREATE TABLE remote_control_enrollments(id TEXT); CREATE TABLE threads(id TEXT, rollout_path TEXT); CREATE TABLE backfill_state(id, status, last_watermark); INSERT INTO backfill_state VALUES(1,'complete','last');");
-  state.prepare("INSERT INTO threads VALUES(?,?)").run(id, rollout);
+  state.exec("PRAGMA journal_mode=WAL; CREATE TABLE remote_control_enrollments(id TEXT); CREATE TABLE threads(id TEXT, rollout_path TEXT, history_mode TEXT DEFAULT 'paginated'); CREATE TABLE backfill_state(id, status, last_watermark); INSERT INTO backfill_state VALUES(1,'complete','last');");
+  state.prepare("INSERT INTO threads(id,rollout_path) VALUES(?,?)").run(id, rollout);
   const history = new DatabaseSync(join(db, "thread_history_1.sqlite"));
   history.exec("PRAGMA journal_mode=WAL; CREATE TABLE thread_history_projection_state(thread_id TEXT, next_rollout_byte_offset INTEGER)");
   history.prepare("INSERT INTO thread_history_projection_state VALUES(?,?)").run(id, data.length);
@@ -104,7 +104,6 @@ test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, asyn
     const screens = new DatabaseSync(join(db, "thread_history_1.sqlite"));
     const path = join(root, "rollout-2026-12-30T11-15-12-" + other + ".jsonl");
     // 변환해 온 대화에는 표시용 행이 없고 코덱스가 따로 연 대화의 행만 있다.
-    index.exec("ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'paginated'");
     index.prepare("INSERT INTO threads(id,rollout_path) VALUES(?,?)").run(other, path);
     screens.prepare("UPDATE thread_history_projection_state SET thread_id=?, next_rollout_byte_offset=0").run(other);
     screens.close();
@@ -115,6 +114,7 @@ test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, asyn
     } finally { index.close(); }
     const local = join(home, "legacy");
     assert.equal(run("restore", local), true);
+    assert.equal(existsSync(join(local, "thread_history_1.sqlite")), false, "다른 대화의 화면은 가져오지 않는다");
     const restored = new DatabaseSync(join(local, "state_5.sqlite"));
     try {
       assert.equal(restored.prepare("SELECT rollout_path FROM threads WHERE id=?").get(id)?.rollout_path, rollout);
@@ -123,5 +123,15 @@ test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, asyn
     writeFileSync(rollout, data.replace(id, other));
     assert.equal(run("restore", join(home, "stale-legacy")), false, "표시용 행이 없어도 원문 전체를 대조한다");
     assert.equal(existsSync(join(home, "stale-legacy")), false);
+    writeFileSync(rollout, data);
+  });
+  await t.test("기존 형식만 열어 화면 데이터베이스 자체가 없는 경우에도 목록을 복원한다", () => {
+    rmSync(join(db, "thread_history_1.sqlite"));
+    assert.equal(run("save", db, other), false, "페이지 형식은 여전히 화면 기록이 필요하다");
+    assert.equal(run("save", db), true);
+    const local = join(home, "legacy-only");
+    assert.equal(run("restore", local), true);
+    assert.equal(existsSync(join(local, "state_5.sqlite")), true);
+    assert.equal(existsSync(join(local, "thread_history_1.sqlite")), false);
   });
 });

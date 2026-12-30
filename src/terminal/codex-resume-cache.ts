@@ -1,6 +1,6 @@
 // 매니지드에서 코덱스는 컨테이너를 회수할 때마다 모든 대화의 색인과 긴 대화의 표시 데이터를 다시 만든다.
 // #5648 때문에 실행 중인 WAL은 공유 홈에 놓을 수 없다. 대화가 쉬는 동안 SQLite 온라인 백업을 떠 두고,
-// 같은 원본을 이어 열 때만 검증한 두 파일을 새 컨테이너에 함께 넣는다. 원본 jsonl은 읽기 전용이다.
+// 같은 원본을 이어 열 때만 검증한 목록과 필요한 화면 기록을 새 컨테이너에 넣는다. 원본 jsonl은 읽기 전용이다.
 import { nodeJsonAt, type MemberExecAt } from "./terminal-member-fs.js";
 import { CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
 
@@ -83,24 +83,33 @@ function prune() {
     }
   }
 }
-function validate(dir,id) {
+// 변환해 온 대화 등 legacy 형식은 원문에서 직접 그린다. 화면 DB가 없거나 다른 대화의 행만 있을 수 있다.
+// 복사해 둔 목록에서 형식을 읽는다. 빠진 파일이나 사본의 설명만으로는 기존 형식이라고 판단하지 않는다.
+function databases(dir,id) {
   const db = new DatabaseSync(join(dir,names[0]),{readOnly:true});
-  const history = new DatabaseSync(join(dir,names[1]),{readOnly:true});
   try {
-    for (const conn of [db,history]) check(conn.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok');
+    const mode = db.prepare('SELECT history_mode FROM threads WHERE id=?').get(id)?.history_mode;
+    check(mode === 'legacy' || mode === 'paginated');
+    return mode === 'legacy' ? names.slice(0,1) : names;
+  } finally { db.close(); }
+}
+function validate(dir,id,selected) {
+  const db = new DatabaseSync(join(dir,names[0]),{readOnly:true});
+  let history;
+  try {
+    check(db.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok');
     check(db.prepare('SELECT status FROM backfill_state WHERE id=1').get()?.status === 'complete');
     const rows = db.prepare('SELECT id, rollout_path FROM threads').all();
     const files = new Map(rows.map(r => [r.id, path.relative(root,r.rollout_path)]));
     const target = files.get(id);
     check(target?.startsWith('sessions/') && target.endsWith('-'+id+'.jsonl'));
+    const indexed = [...files.values()];
+    if (selected.length === 1) return {hashes:{[target]:digest(join(root,target))}, indexed};
+    history = new DatabaseSync(join(dir,names[1]),{readOnly:true});
+    check(history.prepare('PRAGMA quick_check(1)').get().quick_check === 'ok');
     const projections = history.prepare('SELECT thread_id, next_rollout_byte_offset FROM thread_history_projection_state').all();
+    check(projections.some(r => r.thread_id === id));
     const hashes = {};
-    if (!projections.some(r => r.thread_id === id)) {
-      // 변환해 온 대화 등 legacy 형식은 코덱스가 원문에서 직접 그린다. 표시용 행이
-      // 없어도 목록은 재사용하되, 해당 대화의 원문 검증은 그대로 한다.
-      check(db.prepare('SELECT history_mode FROM threads WHERE id=?').get(id)?.history_mode === 'legacy');
-      hashes[target] = digest(join(root,target));
-    }
     for (const row of projections) {
       const rel = files.get(row.thread_id);
       check(rel?.startsWith('sessions/') && rel.endsWith('-'+row.thread_id+'.jsonl'));
@@ -108,13 +117,13 @@ function validate(dir,id) {
       check(row.next_rollout_byte_offset <= file(p).size);
       hashes[rel] = digest(p);
     }
-    return {hashes, indexed:[...files.values()]};
-  } finally { history.close(); db.close(); }
+    return {hashes, indexed};
+  } finally { history?.close(); db.close(); }
 }
 async function save(local,id,version,tmp) {
   check(fs.lstatSync(local).isDirectory());
   let bytes = 0;
-  for (const n of names) {
+  async function copy(n) {
     const src = join(local,n);
     check(file(src).size <= maxBytes);
     const db = new DatabaseSync(src,{readOnly:true});
@@ -124,8 +133,11 @@ async function save(local,id,version,tmp) {
       await backup(db,join(tmp,n),{rate:1024});
     } finally { db.close(); }
   }
+  await copy(names[0]);
+  const selected = databases(tmp,id);
+  if (selected.length === 2) await copy(names[1]);
   const list = inventory();
-  const {hashes,indexed} = validate(tmp,id);
+  const {hashes,indexed} = validate(tmp,id,selected);
   // 보관 대상은 코덱스가 대화 파일에서 만든 색인이다. 원격 제어 등록이 든 상태 DB는 재사용하지 않는다.
   const db = new DatabaseSync(join(tmp,names[0]),{readOnly:true});
   try { check(!db.prepare("SELECT 1 FROM remote_control_enrollments LIMIT 1").get()); }
@@ -135,10 +147,10 @@ async function save(local,id,version,tmp) {
     const st = file(join(root,p));
     return list[p] === st.size + ':' + st.mtimeMs;
   }));
-  const sums = names.map(n => digest(join(tmp,n)));
+  const sums = selected.map(n => digest(join(tmp,n)));
   const dir = fs.mkdtempSync(join(cache,id+'.'+started+'.'));
   try {
-    for (const n of names) fs.copyFileSync(join(tmp,n),join(dir,n));
+    for (const n of selected) fs.copyFileSync(join(tmp,n),join(dir,n));
     fs.writeFileSync(join(dir,'ready.json'), JSON.stringify({version,hashes,list,sums}));
   } catch (err) { fs.rmSync(dir,{force:true,recursive:true}); throw err; }
   try { prune(); } catch {}
@@ -152,13 +164,18 @@ function restore(local,id,version,tmp) {
   check(m.version === version);
   const list = inventory();
   check(Object.keys(m.list).every(p => list[p]));
-  for (const [i,n] of names.entries()) {
+  function copy(i) {
+    const n = names[i];
     const src = join(e.dir,n);
     check(file(src).size <= maxBytes);
     fs.copyFileSync(src,join(tmp,n));
     check(digest(join(tmp,n)) === m.sums[i]);
   }
-  const {hashes,indexed} = validate(tmp,id);
+  copy(0);
+  const selected = databases(tmp,id);
+  check(m.sums.length === selected.length);
+  if (selected.length === 2) copy(1);
+  const {hashes,indexed} = validate(tmp,id,selected);
   check(Object.keys(hashes).every(p => list[p] && hashes[p] === m.hashes[p]));
   // 다른 세션이 만들거나 갱신한 기록은 코덱스의 원래 백필로 반영한다. 0.180의 체크포인트는
   // 홈 상대경로 순으로 마지막으로 읽은 파일이다(rollout/src/metadata.rs). 개인 사본만 바꾼다.
