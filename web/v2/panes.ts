@@ -106,6 +106,9 @@ export interface PanesOpts {
    *  파일을 열었는데 서랍이 닫혀 있으면 «눌렀는데 아무 일도 없다» 가 된다 — 곁칸에 무언가를 켤 때마다 부른다. */
   onOpenDrawer?: () => void;
   onCloseDrawer?: () => void;
+  /** 그 서랍을 화면 폭 전체로 넓히거나 원래 폭으로 줄인다(#7089) — 상태는 셸이 쥐고 watchDrawerWide 로 알린다(부르면 곧바로 한 번 · 돌려주는 함수로 뗀다). */
+  onToggleDrawerWide?: () => void;
+  watchDrawerWide?: (fn: (wide: boolean) => void) => () => void;
   /** 이 셸이 그리는 세션이 **리브 세션**이다(#4970 «리브 = 세션 하나» — 셸이 리브 좌표로 알아본다). 프로젝트 없는 세션 화면의 곁칸 맨 앞에
    *  «리브» 칸(지금 손볼 것 · 외부 앱 연결 상태)을 켜서 세운다. 다른 세션엔 세우지 않는다. */
   livSession?: boolean;
@@ -2141,6 +2144,20 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     return page;
   }
 
+  //  [넓게 보기](#7089) — 넓힘은 셸(mobile.ts)이 쥔다. 줄을 다시 그려도 같은 단추를 쓰고, 상태가 바뀌면 그림과 이름만 갈아 끼운다.
+  let wideEl: HTMLElement | null = null;
+  let drawerWide = false;
+  const paintWide = (): void => {
+    if (!wideEl) return;
+    wideEl.replaceChildren(pnIcon(drawerWide ? 'unwiden' : 'widen', 'pn-i sm'));
+    wideEl.setAttribute('aria-label', drawerWide ? '원래 폭으로 줄이기' : '화면 폭으로 넓히기');
+    wideEl.title = drawerWide ? '원래 폭으로 줄입니다' : '화면 폭 전체로 넓힙니다';
+  };
+  const offWide = opts.watchDrawerWide?.((on) => { drawerWide = on; paintWide(); }) ?? null;
+  function drawerWideBtn(): HTMLElement {
+    if (!wideEl) { wideEl = el('button', { class: 'pn-pane-wide', type: 'button', onclick: () => opts.onToggleDrawerWide?.() }) as HTMLElement; paintWide(); }
+    return wideEl;
+  }
   function paintPane(zone: Zone): void {
     const pane = panes.get(zone)!;
     const n = narrow();
@@ -2175,6 +2192,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       : zone === 'bottom'
         ? el('button', { class: 'pn-pane-hide', type: 'button', title: '아래 칸을 닫습니다', 'aria-label': '아래 칸 닫기', onclick: () => { lay.bottomOn = false; saveLayout(); saveView({ bottomOn: false }); paintAll(); } }, pnIcon('x', 'pn-i sm'))
         : null;
+    //  좁은 폭의 서랍을 화면 폭 전체로(#7089) — 폰은 서랍이 이미 화면 폭이라 CSS 가 감춘다(50-mobile.css).
+    const wideBtn = n && zone === 'side' && opts.onToggleDrawerWide ? drawerWideBtn() : null;
     // 'sessions' 는 탭 하나가 아니라 **세션마다 탭 하나**로 펼친다(그 부품이 살아 있어야 하므로 먼저 만든다).
     const tabsOf = (t: TabKey): HTMLElement[] => {
       if (tabBase(t) !== 'sessions') return [tabEl(zone, t, t === act)];
@@ -2241,6 +2260,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
         pane.tabs.childElementCount > 1 ? moreBtn(zone) : null,
         //  폰의 줄에는 더하기가 하나다(#6920) — [＋ 새 탭] 과 [＋] 가 나란히 서서 무엇이 다른지 읽히지 않았다. 같은 앱을 하나 더 여는 일도 [＋] 의 목록에 있다.
         sessionOnly || zone === 'bottom' ? null : addBtn(zone),   // #4443 아래 칸에는 새로 열지 않는다(남은 옛 탭만 보인다)
+        wideBtn,
         hideBtn,
       ].filter(Boolean) as HTMLElement[]);
       // 세션만 든 칸에는 탭도 손잡이도 없다 → 줄 자체를 감춘다(빈 띠가 남으면 그게 더 이상하다).
@@ -2806,6 +2826,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
       offWebLabels?.();
+      offWide?.();   // #7089
       offReveal?.();   // #4993
       offOpen?.();   // #6305
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건

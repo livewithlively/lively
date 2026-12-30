@@ -153,8 +153,8 @@
   .pn-tabwrap.on .pn-tab-x { opacity: 1; pointer-events: auto; }
   .pn-tabwrap.on:has(.pn-tab-x) .pn-tab-lead { visibility: hidden; }
 }
-.pn-tab-add, .pn-pane-hide, .pn-tab-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 100%; border: 0; background: none; color: var(--muted-2); cursor: pointer; }
-.pn-tab-add:hover, .pn-pane-hide:hover, .pn-tab-more:hover { color: var(--blue); background: var(--bg-punch); }
+.pn-tab-add, .pn-pane-hide, .pn-pane-wide, .pn-tab-more { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 100%; border: 0; background: none; color: var(--muted-2); cursor: pointer; }
+.pn-tab-add:hover, .pn-pane-hide:hover, .pn-pane-wide:hover, .pn-tab-more:hover { color: var(--blue); background: var(--bg-punch); }
 /* [모두 보기]는 **이름이 줄었거나 접혔거나 넘칠 때만** 나온다(다 펴져 있으면 군더더기다). 아래를 가리키는 꺾쇠 = '여기 더 있다'
    (브라우저·에디터 탭 줄의 공통 문법). ⚠ 이 줄들은 위 공용 버튼 규칙보다 **뒤**에 있어야 한다 —
    명시도가 같아 앞에 두면 display: inline-flex 가 이겨 늘 보인다(2026-08-20 실측). */
@@ -1022,6 +1022,13 @@ body.v2-splitting-x .bt-view, body.v2-splitting-y .bt-view, body.cm-dragging .bt
 /* 그림·영상 — 크기는 **가로만** 정한다(세로는 따라온다). 종전 object-fit: contain 은 칸의 세로에 걸려
    가로를 넓혀도 그대로였다(원준 2026-09-04 신고). 칸보다 좁으면 가운데에 선다. */
 .pn-ed-img { display: block; margin: 0 auto; max-width: none; background: var(--gray-bg); }
+/* 우리가 그린 PDF(#7089 휴대폰, lib/pdf-pages) — 종이를 세로로 잇는다. 폭은 배율이 정하고 장마다 제 비율로 선다. */
+.pn-pdf { display: flex; flex-direction: column; gap: 8px; margin: 0 auto; }
+.pn-pdf-p { flex: none; width: 100%; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.pn-pdf-p > canvas { display: block; width: 100%; height: 100%; }
+.pn-ed-stage:has(> .pn-pdf) { background: var(--gray-bg); }   /* 흰 종이의 경계가 보이게 */
+/* #7089 [문서만 크게 보기]와 그 닫기는 좁은 폭에서만 선다(50-mobile.css). */
+.pn-ed-full, .pn-ed-exit { display: none; }
 .pn-ed-pre { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 /* ── 고치기 (#762, 원준 2026-09-05) — 보는 화면이 그대로 고치는 화면이 된다 ────────────
    무대를 통째로 쓰는 글칸 하나. 배율 알약은 이때 숨는다(글은 칸 폭에 맞춰 흐르므로 배율이 뜻이 없다).

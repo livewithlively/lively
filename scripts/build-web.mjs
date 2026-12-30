@@ -136,7 +136,11 @@ function pruneEmptyDirs(dir) {
   if (files.every((f) => existsSync(path.join(src, f)))) {
     mkdirSync(dst, { recursive: true });
     for (const f of files) cpSync(path.join(src, f), path.join(dst, f));
-    console.log("[build:web] vendor/pdfjs 복사 완료 (" + files.join(", ") + ")");
+    //  #7089 휴대폰 뷰어는 문서 전체를 이걸로 그린다 — 글꼴을 넣지 않은 한글 PDF 는 글자표(cmaps)가, 스캔본의 JPEG 2000 · JBIG2 그림은 wasm 이 있어야 보인다.
+    //   pdf.js 가 그 문서를 만났을 때만 한 파일씩 받는다.
+    const dirs = ["cmaps", "standard_fonts", "wasm", "iccs"];
+    for (const d of dirs) cpSync(path.join(src, "..", d), path.join(dst, d), { recursive: true });
+    console.log("[build:web] vendor/pdfjs 복사 완료 (" + [...files, ...dirs].join(", ") + ")");
   } else {
     //  ⚠ 조용히 넘어가지 않는다 — 없으면 PDF 썸네일만 안 뜨는데, 그건 «되던 게 안 된다»라 찾기 어렵다.
     console.error("[build:web] ⚠ pdfjs-dist 가 없다 — PDF 썸네일이 아이콘으로만 뜬다. `npm ci` 를 먼저 돌려라.");

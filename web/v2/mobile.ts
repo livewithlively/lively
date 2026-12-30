@@ -31,6 +31,7 @@ import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } fro
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
 import { omniOpen } from './omni.js';
+import { docFullPane, exitDocFull } from './doc-full.js';   // #7089 문서만 크게 보기
 import { foldWide, nativeBarsSide, onNativeBars } from './native-bars.js';
 import { mountPhoneChrome, type PhoneMenu } from './phone-chrome.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
@@ -57,6 +58,10 @@ export interface MobileChrome {
   setAside(on: boolean): void;
   /** 우측 서랍을 연다 — 곁칸에 무언가를 실었을 때(미리보기). 데스크톱에선 상주 열이라 할 일이 없다. */
   openAside(): void;
+  /** 열려 있는 우측 서랍을 화면 폭 전체로 넓히거나 원래 폭으로 줄인다(#7089). 닫으면 원래 폭으로 돌아간다. 폰은 서랍이 이미 화면 폭이라 단추가 없다. */
+  toggleAsideWide(): void;
+  /** 우측 서랍이 넓혀졌나를 알린다 — 부르면 곧바로 한 번 알리고, 돌려주는 함수로 뗀다. */
+  watchAsideWide(fn: (wide: boolean) => void): () => void;
   /** 사이드바 서랍을 연다 — 폰 세션 화면은 맨 윗줄(☰)을 걷으므로 세션 머리줄의 ≡ 가 이걸 부른다(#4229 후속). 사이드바가 없는 앱에선 열지 않는다(setSide).
    *  펼친 접는 아이폰(#6915)은 서랍이 아니라 늘 서 있는 칸이라, 같은 단추가 그 칸을 접고 편다. */
   openSide(): void;
@@ -167,7 +172,16 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   let sheetSec: RailSection | null = null;   // 탭 바로 연 구역 목록 — 서랍을 닫거나 ☰ 로 열면 지운다
   let sideOn = true;   // 지금 화면(앱)에 사이드바가 있나(setSide) — 없으면 좁은 폭의 ☰ 를 걷는다
   const sheetEndFns = new Set<() => void>();
+  let asideWide = false;   // 우측 서랍을 화면 폭 전체로 넓혔나(#7089) — 펼친 접는 아이폰은 서랍이 400px 이라 자료 · 웹이 화면의 반에만 섰다
+  const wideFns = new Set<(wide: boolean) => void>();
+  const setAsideWide = (on: boolean): void => {
+    if (asideWide === on) return;
+    asideWide = on;
+    root.classList.toggle('m-aside-wide', on);
+    for (const fn of wideFns) fn(on);
+  };
   const paint = (byKey = false): void => {
+    if (open !== 'aside') { exitDocFull(); setAsideWide(false); }   // 서랍이 닫히면 그 안에서 크게 보던 것도 원래 크기로(#7089)
     root.classList.toggle('m-key', byKey);   // Esc 로 닫았을 때만 — 그때는 전환 없이 닫는다(안 12)
     root.classList.toggle('m-side', open === 'side');
     root.classList.toggle('m-aside', open === 'aside');
@@ -241,7 +255,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   });
   asideBtn.addEventListener('click', () => (open === 'aside' ? closeAll() : openOne('aside')));
   scrim.addEventListener('click', () => closeAll());
-  document.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && (open || meOpen)) { e.stopPropagation(); closeAll(true); } }, true);
+  document.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && exitDocFull()) { e.stopPropagation(); return; }   // 크게 보던 문서부터 — 서랍은 그대로 남는다
+    if (e.key === 'Escape' && (open || meOpen)) { e.stopPropagation(); closeAll(true); }
+  }, true);
 
   // ── 끌어서 닫기(Emil 레퍼런스 안 12) — 판정은 Vaul(emilkowalski/vaul src/constants.ts · index.tsx) 그대로 ──
   //  속도 > 0.4px/ms 또는 끈 거리 ≥ 크기의 25% 면 닫는다 · 여는 쪽으로는 로그 감쇠 · 스크롤 뒤 100ms 잠금.
@@ -402,7 +419,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const onMq = (): void => { if (!mq.matches) closeAll(); placeStrip(); for (const fn of [...changeFns]) { try { fn(); } catch (_) { /* 한 구독이 넘어져도 나머지는 간다 */ } } };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq); else (mq as any).addListener(onMq);
   //  폰 문턱을 벗어나면 내 얼굴 메뉴도 접는다 — 단추가 사라지는데 메뉴만 떠 있으면 안 된다.
-  onNativeBars(() => { closeAll(); onPmq(); });
+  //  문서를 크게 보는 중이면 닫지 않는다(#7089) — 기기를 펴고 접어도 보던 문서가 그 화면에 맞춰 남는다.
+  onNativeBars(() => { if (!docFullPane()) closeAll(); onPmq(); });
   const onPmq = (): void => { if (!pmq.matches && meOpen) closeAll(); else paintTabs(); paintFoldSide(); };
   if (typeof pmq.addEventListener === 'function') pmq.addEventListener('change', onPmq); else (pmq as any).addListener(onPmq);
 
@@ -418,6 +436,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       if (!on && open === 'aside') closeAll();
     },
     openAside(): void { if (isMobile() && !asideBtn.hidden && open !== 'aside') openOne('aside'); },
+    toggleAsideWide(): void { if (open === 'aside') setAsideWide(!asideWide); },
+    watchAsideWide(fn): () => void { wideFns.add(fn); fn(asideWide); return () => { wideFns.delete(fn); }; },
     openSide(): void { if (!sideOn) return; if (foldWide()) toggleFoldSide(); else if (open !== 'side') openOne('side'); },
     watchSide(fn): () => void { sideFns.add(fn); fn(sideState()); return () => { sideFns.delete(fn); }; },
     setSide(on: boolean): void {
@@ -432,7 +452,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       asideBtn.setAttribute('aria-label', panes ? '자료·우측 사이드바 열기' : '타임라인 열기');
       asideBtn.title = panes ? '이 세션의 자료·지식·타임라인' : '이 화면의 타임라인';
     },
-    setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target); },
+    setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target && !docFullPane()); },
     onChange(fn: () => void): () => void { changeFns.add(fn); return () => { changeFns.delete(fn); }; },
     syncTabs(): void { paintTabs(); },
     menuBtn, asideBtn, wsBtn, bellBtn, appsBtn, profileBtn,

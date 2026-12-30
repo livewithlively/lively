@@ -704,7 +704,7 @@
   .pn-wrap { --pn-head-h: 46px; }                                           /* #4443 — 줄 높이는 한 값(42-v2-panes.css). 알약은 46 - 13 = 33px */
   .pn-tab { font-size: 13.5px; }
   .pn-tab-x { width: 26px; height: 26px; margin-top: -13px; left: 4px; }   /* 아이콘 칸과 같은 중심(17px) — #3870 */
-  .pn-tab-add, .pn-pane-hide, .pn-tab-more { width: 36px; }
+  .pn-tab-add, .pn-pane-hide, .pn-pane-wide, .pn-tab-more { width: 36px; }
   /* 자료 칸 머리 — 단추 36px, 크기 슬라이더는 뺀다(62px 슬라이더는 손가락으로 못 잡는다 — 보기·정렬은 남는다). */
   .pn-fbtn { height: 36px; min-width: 36px; font-size: 13px; }
   .pn-ftools .btn-text { height: 36px; min-height: 36px; }
@@ -832,6 +832,28 @@
   .v2-appui--headless { padding-top: env(safe-area-inset-top, 0px); }
   .v2-appui--headless > .v2-appui-h { top: env(safe-area-inset-top, 0px); padding-top: 8px; }
 }
+/* ── 곁칸을 화면 가득(#7089, 원준 2026-12-30 «듀오에서 … 오른쪽 반만하게 봐야돼») ───────────────────────────────
+   · 넓게 보기(.m-aside-wide): 서랍을 화면 폭 전체로. 뒤의 세션은 폭을 바꾸지 않는다 — 터미널을 넓혔다 줄이면 글이 다시 접힌다.
+     폰은 서랍이 이미 화면 폭이라 단추를 세우지 않는다.
+   · 문서만 크게 보기(.pn-docfull, web/v2/doc-full.ts): 뷰어의 문서 하나만 남기고 탭 줄 · 독 · 단추 줄을 걷는다. 액자는 옮기면 다시
+     열리므로 곁칸을 그 자리에서 키운다. 앱에서는 상단 바와 탭 막대도 걷힌다(phone-chrome.ts). 닫기는 문서 위에 늘 떠 있다 —
+     액자 안을 누른 것은 바깥에 오지 않아 «눌러서 다시 부르기» 를 할 수 없다. */
+@media (max-width: 900px) {
+  #v2-root.m-aside.m-aside-wide .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { width: 100vw; border-left: 0; box-shadow: none; }
+  .pn-pane:not(:where(.v2-try *)) .pn-ed-bar > .pn-ed-full { display: inline-flex; }
+  #v2-root.m-aside .v2-main .pn-pane.pn-docfull[data-zone="side"]:not(:where(.v2-try *)) {
+    --pn-dock-b: env(safe-area-inset-bottom, 0px) !important;
+    inset: 0; width: 100vw; z-index: 44; box-sizing: border-box; border: 0; box-shadow: none; transition: none; touch-action: auto;
+    padding: max(env(safe-area-inset-top, 0px), var(--v2-phone-overlay-top, 0px)) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+  .pn-docfull > :not(.pn-pane-body), .pn-docfull .pn-ed-bar { display: none !important; }
+  .pn-docfull > .pn-pane-body { padding: 0 !important; }
+  .pn-docfull .pn-ed-foot { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+  .pn-docfull .pn-ed-exit { position: absolute; top: 12px; right: 12px; z-index: 4; display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+    border: 1px solid var(--line-net); border-radius: 50%; background: color-mix(in srgb, var(--surface) 82%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: 0 8px 30px rgba(var(--shadow-ink), .12); color: var(--ink); cursor: pointer; }
+  .pn-docfull .pn-ed-exit > svg { width: 20px; height: 20px; }
+}
+@media (max-width: 640px) { .pn-pane-wide { display: none; } }
 /* 움직임 줄이기 — 곁칸 서랍 · 워크스페이스 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
    (40-v2.css 의 같은 블록은 이 파일의 규칙보다 앞에 실려 같은 특이도에서 지므로 여기 둔다.) */
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) {
@@ -1042,8 +1064,8 @@
   .pn-tabbar, .pn-tabs, .pn-tabtail { min-width: 0; }
   .pn-tabs { flex: 1 1 0; overflow-x: auto; }
   .pn-tabtail { flex: 0 0 auto; padding-right: 4px; }
-  .pn-tab-add, .pn-pane-hide, .pn-tab-more { width: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; }
-  .pn-tab-add svg, .pn-pane-hide svg, .pn-tab-more svg { width: 22px; height: 22px; }
+  .pn-tab-add, .pn-pane-hide, .pn-pane-wide, .pn-tab-more { width: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; }
+  .pn-tab-add svg, .pn-pane-hide svg, .pn-pane-wide svg, .pn-tab-more svg { width: 22px; height: 22px; }
   .pn-door-r .pn-door-btn { width: 44px; min-width: 44px; height: 44px; }
   .pn-door-r .pn-door-btn svg, .pn-title-ic { width: 22px; height: 22px; }
   .pn-eyebrow { font-size: 15px; line-height: 20px; }
