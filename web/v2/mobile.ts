@@ -452,7 +452,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
       asideBtn.setAttribute('aria-label', panes ? '자료·우측 사이드바 열기' : '타임라인 열기');
       asideBtn.title = panes ? '이 세션의 자료·지식·타임라인' : '이 화면의 타임라인';
     },
-    setAsideTarget(target: HTMLElement | null): void { asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target && !docFullPane()); },
+    setAsideTarget(target: HTMLElement | null): void { if (docFullPane() !== target) exitDocFull(); asideTarget = target; if (target) bindDrag(target, 'x', 1, () => null, () => open === 'aside' && asideTarget === target && !docFullPane()); },
     onChange(fn: () => void): () => void { changeFns.add(fn); return () => { changeFns.delete(fn); }; },
     syncTabs(): void { paintTabs(); },
     menuBtn, asideBtn, wsBtn, bellBtn, appsBtn, profileBtn,
