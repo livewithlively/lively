@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync, truncateSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,76 @@ import { CODEX_CACHE_JS } from "./codex-resume-cache.js";
 
 const id = "01a23b42-392e-760b-b779-7d39a919cc99";
 const other = "01a23b42-392e-760b-b779-7d39a919dd00";
+
+test("오래된 다른 대화에 글이 붙어도 뒤에 있는 대용량 원문을 다시 읽지 않는다", { skip: process.platform !== "linux" }, async t => {
+  const home = mkdtempSync(join(tmpdir(), "codex-delta-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const db = join(home, "db");
+  const rel = "sessions/2026/12/30";
+  const dir = join(home, ".codex", rel);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(db);
+  const large = "01a23b42-392e-760b-b779-7d39a919eeee";
+  const fresh = "01a23b42-392e-760b-b779-7d39a919ffff";
+  const path = (i: number, key: string) => join(dir, "rollout-2026-12-30T10-11-1" + i + "-" + key + ".jsonl");
+  const index = new DatabaseSync(join(db, "state_5.sqlite"));
+  index.exec("CREATE TABLE remote_control_enrollments(id); CREATE TABLE threads(id PRIMARY KEY, rollout_path, history_mode, title); CREATE TABLE backfill_state(id, status, last_watermark); INSERT INTO backfill_state VALUES(1,'complete','last');");
+  for (const [i,key] of [other,large,id].entries()) {
+    writeFileSync(path(i,key), "old");
+    index.prepare("INSERT INTO threads VALUES(?,?,'legacy','old')").run(key,path(i,key));
+  }
+  index.close();
+  truncateSync(path(1,large), 300 * 1024 * 1024);
+  // 시험용 코덱스는 자기 홈에서 본 두 파일만 색인한다. 인증 정보나 실제 홈은 필요 없다.
+  const bin = join(home,"codex");
+  writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+const env = process.env;
+assert.equal(process.argv[2],"app-server");
+assert.equal(env.OPENAI_API_KEY,undefined);
+const files = fs.readdirSync(path.join(env.CODEX_HOME,"${rel}"));
+assert.equal(files.length,2);
+const db = new (require("node:sqlite").DatabaseSync)(path.join(env.CODEX_SQLITE_HOME,"state_5.sqlite"));
+for (const f of files) {
+  const p = path.join(env.CODEX_HOME,"${rel}",f);
+  db.prepare("INSERT OR REPLACE INTO threads VALUES(?,?,'legacy',?)").run(f.slice(-42,-6),p,fs.readFileSync(p,"utf8"));
+}
+db.exec("UPDATE backfill_state SET status='complete'");
+db.close();
+`, { mode: 0o700 });
+  const run = (op: string, local: string) => {
+    const result = spawnSync(process.execPath, ["-e", CODEX_CACHE_JS], {
+      input: JSON.stringify({ op, local, id, version:"0.180.0" }) + "\n",
+      env: { ...process.env, HOME: home, PATH: home + ":" + process.env.PATH, OPENAI_API_KEY:"test-only" },
+      encoding: "utf8", timeout: 5000,
+    });
+    assert.equal(result.stdout, "true", result.stderr);
+  };
+  run("save", db);
+  writeFileSync(path(0,other),"changed");
+  writeFileSync(path(3,fresh),"new");
+  await t.test("바뀐 대화와 새 대화는 원래 경로에서 검색되고 기존 항목은 유지된다", () => {
+    const out = join(home,"out");
+    run("restore",out);
+    const current = new DatabaseSync(join(out,"state_5.sqlite"));
+    try {
+      assert.equal(current.prepare("SELECT status FROM backfill_state").get()?.status,"complete");
+      const rows = current.prepare("SELECT rollout_path, title FROM threads ORDER BY rollout_path").all();
+      assert.deepEqual(rows.map(r => [r.rollout_path,r.title]),[[path(0,other),"changed"],[path(1,large),"old"],[path(2,id),"old"],[path(3,fresh),"new"]]);
+    } finally { current.close(); }
+  });
+  await t.test("일부 항목을 반영하지 못하면 코덱스가 처음 바뀐 원문부터 다시 색인한다", () => {
+    writeFileSync(bin, "#!/bin/sh\nexit 0\n");
+    const out = join(home,"fallback");
+    run("restore",out);
+    const current = new DatabaseSync(join(out,"state_5.sqlite"));
+    try {
+      assert.equal(current.prepare("SELECT status FROM backfill_state").get()?.status,"pending");
+      assert.equal(current.prepare("SELECT last_watermark FROM backfill_state").get()?.last_watermark,null);
+      assert.equal(current.prepare("SELECT count(*) AS n FROM threads").get()?.n,3);
+    } finally { current.close(); }
+  });
+});
 
 test("중계가 표준 입력을 닫지 않아도 한 줄을 읽고 응답한 뒤 끝난다", { skip: process.platform !== "linux" }, async () => {
   const child = spawn(process.execPath, ["-e", CODEX_CACHE_JS], { timeout: 2500 });
