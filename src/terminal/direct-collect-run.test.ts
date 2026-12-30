@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CollectPlan } from "../org/collect/collect-plan.js";
 import type { CaptureFile } from "../org/collect/connector-parse.js";
+import { withMailboxTrouble } from "../org/collect/outlook-trouble.js";
 import { captureLine, readDirectOutput, summaryLine } from "../org/collect/direct/job.js";
 import { HttpError } from "../http-error.js";
 import { DirectCollectLoginError } from "./direct-collect-login.js";
@@ -49,6 +50,18 @@ test("출력 상한을 기록한 온전한 요약은 남은 단위의 구간 조
   assert.equal(partial.captures.truncated, false);
   assert.match(String(partial.exit.error), /출력 상한/);
   assert.equal(directResult(plan, { ...atLimit, truncated: true }, 0, at).captures.truncated, true);
+});
+
+test("(#6921) 메일함 때문에 아웃룩을 읽지 않은 판은 그 까닭을 저장 결과에 남긴다", () => {
+  const run = (code: string | null, app = "outlook") => withMailboxTrouble<Record<string, unknown>>({ state: "failed", error: "맡긴 단위를 하나도 읽지 않았다" }, [{ app, status: "connected", code }]);
+  assert.equal(run("mailbox").mailbox, "other");
+  assert.match(String(run("mailbox").error), /아웃룩 계정이 라이블리 이메일과 다릅니다/);
+  assert.equal(run("mailbox-unknown").mailbox, "unknown");
+  assert.match(String(run("mailbox-unknown").error), /이메일 주소를 확인하지 못했습니다/);
+  for (const same of [run(null), run("other"), run("mailbox", "gmail"), withMailboxTrouble({ state: "failed", error: "맡긴 단위를 하나도 읽지 않았다" }, undefined)]) {
+    assert.deepEqual(same, { state: "failed", error: "맡긴 단위를 하나도 읽지 않았다" });
+  }
+  assert.deepEqual(withMailboxTrouble({ state: "done", listed: 0 }, [{ app: "outlook", code: "mailbox" }]), { state: "done", listed: 0, mailbox: "other" });
 });
 
 test("마감 뒤에도 조회 불명은 재시도하고, 실행 상태를 확인했을 때만 마감을 적용한다", () => {

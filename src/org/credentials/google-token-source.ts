@@ -13,6 +13,7 @@
 //    · 비움 — 종전대로(붙여넣기 칸·env). 무회귀.
 //  출처를 **명시했으면 그 출처만** 쓴다 — 금고에 없다고 붙여넣기 값으로 조용히 떨어지면 "연결한 사람이 나갔는데
 //  옛 토큰으로 계속 긁는" 꼴이 된다. 없으면 비워서 커넥터가 "연결 없음" 으로 분명히 실패하게 둔다.
+import { envOAuthClient } from "./platform-oauth-client.js";
 import { getMemberSecret, memberOwner, GATEWAY_OWNER, CLIENT_SCOPE } from "./member-secret-store.js";
 import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS } from "./google-oauth.js";
 
@@ -31,6 +32,7 @@ export interface GoogleTokenResolution {
 const LEGACY_KIND_BY_SYSTEM: Record<string, string> = {
   gmail: "google_gmail_oauth",
   gdrive: "google_drive_oauth",
+  gcalendar: "google_calendar_oauth",
 };
 
 /** 이 system 이 구글 수집기인가(=이 해소를 태울 대상인가). */
@@ -115,9 +117,7 @@ export const GOOGLE_PLATFORM_CLIENT = "platform-env";
  *  **둘 다** 있을 때만 쓴다 — 반쪽이면 교환·갱신이 invalid_client 로 죽는다.
  */
 export function envGoogleOAuthClient(env: NodeJS.ProcessEnv = process.env): { client_id: string; client_secret: string } | null {
-  const client_id = env.GOOGLE_OAUTH_CLIENT_ID?.trim();
-  const client_secret = env.GOOGLE_OAUTH_CLIENT_SECRET?.trim();
-  return client_id && client_secret ? { client_id, client_secret } : null;
+  return envOAuthClient("GOOGLE", env);
 }
 
 /**

@@ -32,7 +32,7 @@ import { collectorSettingsHref } from '@lively/shell';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './detail.js';
 import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
-  type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectionOnlyApp,
+  type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectedOnly, connectionOnlyApp,
   connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
   detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, directUseSkips, directUseTileKey, fixWord, halfGraceOver, helperFirstPage, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
@@ -1191,6 +1191,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!it || via?.provider !== 'claude' || !sid || RUN.sent !== it.key || sending || handoff || asks.length || checkingCollection === it) return;
     const route = allTiles().find((t) => t.key === via.tileKey)?.aiRoutes?.claude;
     if (route?.connectionOnly || route?.state !== 'connected' || !route.app) return;
+    //  (#6921) 지금 연결된 메일함을 읽지 못했으면 전에 읽은 기록이 있어도 끝이 아니다.
+    if (route.trouble && route.trouble !== 'stuck') return;
     // Claude의 연결 상태는 커넥터 확인 결과다. 같은 앱에서 내 Claude가 맡아 읽은 활성 단위까지 확인한다.
     checkingCollection = it;
     try {
@@ -1688,7 +1690,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     login = null; detail = null; detailRow = null; aiPage = false;
     const again = RELOGIN_WHY.has(o.why ?? '') && t.central === true && !(o.addr && (reloginSeen(o) || redone(o)));
     const app = flowApp(o);
-    const connectionOnly = !!app && connectionOnlyApp(app) && o.why !== 'distill';
+    const only = !!app && (connectionOnlyApp(app) || app.aiRoutes?.[t.icon === 'codex' ? 'chatgpt' : 'claude']?.connectionOnly === true);
+    const connectionOnly = only && o.why !== 'distill';
     const checkOnly = !connectionOnly && !again && t.central === true && !hl;
     const first: PlanItem | null = again || t.central !== true || checkOnly
       ? { ...loginItem({ ai: t.icon, label: t.label, pc: t.pc === true }), again, checkOnly, connectionOnly }
@@ -1979,7 +1982,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const first = detailTile(allTiles(), want, detailRow);
     const named = allTiles().some((t) => t.pane === want && t.key === detailRow);   // 줄을 눌러 열었나(주소로 열었으면 아니다)
     const collectionOff = first?.collectionOff === true;
-    const linked = !!first && !collectionOff && !connectionOnlyApp(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
+    const linked = !!first && !collectionOff && !connectedOnly(first) && first.kind === 'app' && want !== PANE_GIT && want !== PANE_DB && (first.linked || first.tone === 'on' || needsFix(first));
     //  연결 전용 앱은 선택한 제공자의 연결만 확인한다. 그 외 앱의 [ChatGPT 로 연결] — 앱을 정하지 않은 일감처럼 도우미에게 말로 맡긴다(차례 칸으로 올리지 않는다). 차례 칸은 «그 앱이 연결됐나»
     //   로 끝을 재는데, ChatGPT 길은 이미 다른 길로 이어진 앱에도 있고(그 칸은 올리자마자 끝난 것이 된다) 이어도 앱 칸의 연결 여부를 바꾸지 않는다.
     //   앱 안에서만(맡길 세션이 있을 때) 준다 — 웹에서는 상세의 직접 여는 링크가 남는다. AI 가 없으면 begin 이 AI 계정부터 연결하게 한다.
@@ -1990,6 +1993,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         if (item.connectionOnly) {
           const login = loginNeed(item.ai, groups!.ai);
           enqueue(login ? [{ ...loginItem(login), connectionOnly: true }, item] : [item]);
+          return;
+        }
+        //  모으는 Claude 길(아웃룩)은 차례 칸으로 세운다 — 첫 수집까지 확인하고 끝난다(checkClaudeCollection).
+        if (provider === 'claude') {
+          const login = loginNeed('claude', groups!.ai);
+          enqueue([...(login ? [loginItem(login)] : []), item]);
           return;
         }
         const job = { say: connectSayVia(first.label, provider), what: HUB_COPY.whatVia(first.label) };

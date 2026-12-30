@@ -259,7 +259,7 @@ function svcTokenForm(kind: string, reload: (verified?: any) => void, initialImp
 //  손으로 등록하는 종류(CRED_KINDS)가 아닌 것 — 연결 화면과 앱 설정이 넣은 로그인. 목록에서 내부 이름 대신 이 이름을 보인다.
 const OTHER_KINDS: Record<string, string> = {
   slack_bot: 'Slack 봇 토큰', slack_bridge_bot: 'Slack 대화 봇 토큰', slack_bridge_app: 'Slack 대화 앱 토큰', slack_signing: 'Slack 서명 시크릿', slack_oauth: 'Slack 로그인 앱',
-  github_app: 'GitHub 앱', github_app_install: 'GitHub 앱 설치', gitlab_oauth: 'GitLab 로그인 앱', google_oauth: 'Google 로그인 앱', microsoft_oauth: 'Microsoft 로그인 앱',
+  github_app: 'GitHub 앱', github_app_install: 'GitHub 앱 설치', gitlab_oauth: 'GitLab 로그인 앱', google_oauth: 'Google 로그인 앱', microsoft_oauth: 'Microsoft 로그인 앱', onedrive_oauth: '원드라이브 로그인', dropbox_oauth: '드롭박스 로그인 앱',
   notion_public: 'Notion 앱', notion_oauth: 'Notion 로그인 앱', linear_app: 'Linear 앱', linear_oauth: 'Linear 로그인 앱',
   nas_ftp: 'NAS 로그인', nas_ftp_server: 'NAS 서버', alert_webhook: '경보 보낼 주소', db_source_password: 'DB 비밀번호', lively_workspace: '연결한 워크스페이스',
 };

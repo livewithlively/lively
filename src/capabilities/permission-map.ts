@@ -125,7 +125,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_notion_workspace_disconnect", "org_app_tools", "org_app_tools_set_write", "org_figma_collect",
     "org_figma_collect_set", "org_clickup_collect", "org_clickup_collect_set", "org_github_collect", "org_github_collect_set", "org_gitlab_collect",
     "org_gitlab_collect_set", "org_linear_collect", "org_linear_collect_set", "org_linear_collect_connect", "org_collect_scope_options",
-    "org_outlook_collect", "org_outlook_collect_set", "org_outlook_connect", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
+    "org_outlook_collect", "org_outlook_collect_set", "org_outlook_connect", "org_onedrive_collect", "org_onedrive_collect_set", "org_onedrive_connect",
+    "org_dropbox_collect", "org_dropbox_collect_set", "org_dropbox_connect", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
     "org_google_collect_set", "org_google_collect_connect", "org_connect_register", "org_connect_registration", "org_connect_unregister",
     "org_connect_status", "org_app_set_enabled", "org_app_activity",
   ],
@@ -170,7 +171,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_team_onboarding_run", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_budget", "org_recall_v2_set",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
-    "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
+    "org_db_source_collect", "org_db_source_collect_set", "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",
@@ -187,7 +188,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_messenger_install_for", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
-    "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
+    "org_outlook_oauth_complete", "org_onedrive_oauth_complete", "org_dropbox_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],
   // 커스텀 훅 · AI 도구 정의 · 하네스 자산
   harness: [

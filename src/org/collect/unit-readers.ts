@@ -101,7 +101,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
       await client.query("BEGIN");
       for (const it of items) {
         const kind: UnitKind = MAIL_APPS.has(app) ? "mailbox" : it.kind;
-        const first = collectorDefaultVisibility(kind);
+        const first = collectorDefaultVisibility(kind, app);
         const vis = first === "me" && !member ? "viewers" : first;
         const up = await dataStores.brain(client).query(
           `INSERT INTO collect_unit(app, instance, ref, kind, name, route, collector_id, state, visibility, owner_member, updated_by)

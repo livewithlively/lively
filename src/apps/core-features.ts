@@ -138,7 +138,10 @@ export const coreFeatures = {
     /** 이 사람의 브라우저가 연결된 컴퓨터들. */
     computers: (member: string) => browserRelay.hostsFor(browserKey(member)),
     /** 명령이 갈 컴퓨터. 고를 수 없으면 null. */
-    pick: (member: string, session: string | null, computer: string | null) => browserRelay.pick(browserKey(member), session, computer),
+    pick: async (member: string, session: string | null, computer: string | null) => {
+      await browserRelay.recall(browserKey(member), session);   // 서버가 다시 떴으면 이 세션이 쓰던 컴퓨터를 되살린다(#6921)
+      return browserRelay.pick(browserKey(member), session, computer);
+    },
     /** 이 사람의 브라우저에 명령을 보내고 답을 기다린다(ms). */
     send: (member: string, command: Parameters<typeof browserRelay.send>[1], wait: number) => browserRelay.send(browserKey(member), command, wait),
   },

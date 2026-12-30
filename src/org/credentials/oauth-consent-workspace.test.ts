@@ -123,8 +123,8 @@ const src = readFileSync(new URL("../../../src/org/credentials/oauth-broker.ts",
 const RELAYED = [...src.matchAll(/export async function (complete\w+Install)\(/g)].map((m) => m[1]!);
 type Complete = (state: string, response: unknown, third?: unknown) => Promise<unknown>;
 
-await t("중계로 마치는 연결: 여섯 개를 모두 잰다(새로 생기면 여기서 늘어난다)", () => {
-  assert.deepEqual([...RELAYED].sort(), ["completeGithubAppInstall", "completeGoogleInstall", "completeLinearAppInstall", "completeMicrosoftInstall", "completeNotionInstall", "completeSlackInstall"]);
+await t("중계로 마치는 연결: 일곱 개를 모두 잰다(새로 생기면 여기서 늘어난다)", () => {
+  assert.deepEqual([...RELAYED].sort(), ["completeFileAppInstall", "completeGithubAppInstall", "completeGoogleInstall", "completeLinearAppInstall", "completeMicrosoftInstall", "completeNotionInstall", "completeSlackInstall"]);
   for (const name of RELAYED) {
     const body = src.slice(src.indexOf(`export async function ${name}(`)).split(/\n}\n/)[0]!;
     assert.ok(body.includes("verifyRelayState(stateToken)") && !body.includes("verifyState(stateToken)"), `${name} 이 시작한 워크스페이스를 보지 않는다`);

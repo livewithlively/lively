@@ -87,7 +87,7 @@ export const openersOf = (type: ResourceType): string[] => Object.keys(OPENS).fi
 /** 사람의 브라우저 — 그 사람이 라이블리에서 열어 둔 작업 세션이 있어야 움직인다. 세션 없이 도는 실행에는 허락해도 쓸 곳이 없어 청할 수 없다. */
 export const isBrowserCapability = (capability: string): boolean => capability === "browser" || capability.startsWith("browser_");
 /** 그 사람이 자기 계정으로 연결한 외부 앱의 도구 — 읽는 것만. 쓰기 · 보내기는 그 사람이 직접 한다. */
-const PERSONAL_READ_RE = /^(google_(calendar_(events|list)|drive_(doc_export|file_meta|file_read|search)|gmail_(labels|message|search|thread))|slack_(read|search|list)_[a-z_]+|github_(get|list|search)_[a-z_]+|gitlab_(get|list|read|search)(_[a-z_]+)?|figma_(get|list)_[a-z_]+|zotero_(get|list|search)_[a-z_]+)$/;
+const PERSONAL_READ_RE = /^(google_(calendar_(events|list)|drive_(doc_export|file_meta|file_read|search)|gmail_(labels|message|search|thread))|slack_(read|search|list)_[a-z_]+|github_(get|list|search)_[a-z_]+|gitlab_(get|list|read|search)(_[a-z_]+)?|figma_(get|list)_[a-z_]+|zotero_(get|list|search)_[a-z_]+|onedrive_(search|folder_list|file_meta)|dropbox_(search|folder_list|folder_list_more|file_meta))$/;
 export const isPersonalCapability = (capability: string): boolean => PERSONAL_READ_RE.test(capability);
 /** 허용 하나가 여는 도구 이름. */
 export const toolsOfCapability = (capability: string): readonly string[] => [capability];

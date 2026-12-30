@@ -586,11 +586,11 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
       el('p', { class: 'v2-relay-sub', say: liv ? (l.ok ? `슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.${team ? '' : ' 이 창은 닫으셔도 됩니다.'}` : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
         ? (team ? '앱으로 돌아가면 다음 단계로 이어져요.' : '라이블리를 보던 원래 탭이 자동으로 \'연결됨\'으로 바뀌었어요. 이 창은 닫아도 돼요.')
-        : l.admin ? `회사 계정이라 관리자가 먼저 허용해야 해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [Outlook 연결]을 다시 누르세요.`
+        : l.admin ? `회사 계정이라 관리자가 먼저 허용해야 해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [${l.label} 연결]을 다시 누르세요.`
         : team ? '앱으로 돌아가 다시 시도해 주세요.' : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
-      ...(l.admin && l.app === 'outlook' ? [outlookAdminConsentBox(null, { strong: true })] : []),
+      ...(l.admin && (l.app === 'outlook' || l.app === 'onedrive') ? [outlookAdminConsentBox(null, { strong: true, app: l.app })] : []),
       goApp, closeBtn,   // #6748 팀 온보딩은 앱에서 시작하니 앱으로 돌아간다. 웹만 쓰는 사람도 보는 화면이라 [이 창 닫기] 를 함께 둔다
       blocked,
       el('a', { class: 'v2-relay-alt', href: back, text: l.ok ? (team ? '이 창에서 계속하기' : '원래 탭이 없나요? 이 창에서 라이블리 계속하기') : '이 창에서 다시 시도하기' }))));
@@ -623,7 +623,7 @@ export async function bootV2(): Promise<void> {
     const team = relayTeamOf(q);
     let seen = false;
     let landing: { app: string; label: string; ok: boolean; err: string; admin?: boolean } | null = null;
-    for (const [app, label] of [['slack', team ? '슬랙' : 'Slack'], ['notion', '노션'], ['outlook', 'Outlook'], ['slack_agent', '슬랙 리브']] as const) {
+    for (const [app, label] of [['slack', team ? '슬랙' : 'Slack'], ['notion', '노션'], ['outlook', 'Outlook'], ['onedrive', '원드라이브'], ['dropbox', '드롭박스'], ['slack_agent', '슬랙 리브']] as const) {
       if (q.get(app) === 'ok') {
         seen = true; landing = { app, label, ok: true, err: '' };
         //  #2232 — 이 탭은 [허용]을 누르느라 열린 **새 탭**이다. 원래 탭(처음 설정·외부 앱 연결)이 곧바로 알게 신호를

@@ -18,6 +18,9 @@ export const directDbTools = new Set(["db_sources", "db_schema", "db_query"]);
 // 화면 등록부가 주소를 붙이는 두 지점과 /api/ui 밖의 동적 주소를 구분한다.
 // 나머지는 실제 위치를 출력하고 검토를 요구한다.
 export function knownDynamic({ file, method, expression = "" }) {
+  // 파일 연결기의 app.get은 파일 식별자를 받아 메타데이터를 읽는다.
+  if (method === "GET" && (file === "src/capabilities/connected-file.ts" && expression === "id"
+    || file === "src/connectors/resumable/file-connector.ts" && ["id", "x.external_id", "externalId"].includes(expression))) return "outside";
   if (file === "src/web.ts" && expression === "path" && ["GET", "POST", "PUT"].includes(method)) return "registry";
   if (file === "src/index.ts" && expression === "photoRoute") return "outside";
   if (file === "src/agent-jobs/routes.ts" && expression.startsWith("`/api/agent-jobs/")) return "outside";
@@ -71,7 +74,7 @@ export const capabilityRules = [
     ai_account_login_paste ai_account_login_start ai_account_login_state ai_account_login_token`),
   cap("credential", "외부 계정 서버가 검증한 인증 회신·설치를 마무리한다.",
     `org_github_oauth_complete org_google_oauth_complete org_linear_oauth_complete org_messenger_install_complete
-    org_messenger_install_for org_notion_oauth_complete org_outlook_oauth_complete org_slack_oauth_complete`),
+    org_messenger_install_for org_notion_oauth_complete org_outlook_oauth_complete org_slack_oauth_complete org_onedrive_oauth_complete org_dropbox_oauth_complete`),
   cap("transport", "앱 서버·화면·기기·실행기의 전용 자격으로 호출하거나 자료를 전달한다.",
     `org_runner_hook_report app_credential_call app_folder_limits app_folder_usage_report me_harness_report
     org_runner_assets org_runner_hooks org_app_chat_send org_app_launch org_app_project_file org_app_project_files

@@ -13,6 +13,7 @@ import { githubConnectCapabilities } from "../../../capabilities/github-connect.
 import { googleConnectCapabilities } from "../../../capabilities/google-connect.js";
 import { connectStatusCapabilities } from "../../../capabilities/connect-status.js";
 import { connectRegisterCapabilities } from "../../../capabilities/connect-register.js";
+import { connectedFileCapabilities } from "../../../capabilities/connected-file.js";
 import { memberCollectAppCapabilities } from "../../../capabilities/member-collect-apps.js";
 import { channelPolicyCapabilities } from "../../../capabilities/channel-policy.js";
 import "../../../capabilities/connect-autostart-wire.js";
@@ -28,6 +29,7 @@ export function install({ add }: Install) {
   add(570, bridgeCapabilities);
   add(590, notionConnectCapabilities);
   add(600, githubConnectCapabilities);
+  add(625, connectedFileCapabilities);
   add(630, memberCollectAppCapabilities);
   add(640, googleConnectCapabilities);
   add(650, connectRegisterCapabilities);

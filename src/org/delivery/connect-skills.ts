@@ -77,7 +77,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   {
     id: "liv-connect-google", source: "google", label: "구글 연결",
     summary: "구글 계정(드라이브·지메일·캘린더)을 라이블리에 연결합니다.",
-    description: "구글(드라이브·지메일)을 라이블리에 연결한다 — 앱 준비 확인, 계정 연결, 모을 범위, 첫 수집(캘린더는 AI 도구로만). 트리거 «구글 연결» / «지메일 연결» / «구글 드라이브 연결».",
+    description: "구글(드라이브·지메일·캘린더)을 라이블리에 연결한다 — 앱 준비 확인, 계정 연결, 모을 범위, 첫 수집. 트리거 «구글 연결» / «지메일 연결» / «구글 드라이브 연결».",
   },
   {
     id: "liv-connect-outlook", source: "outlook", label: "아웃룩 연결",
@@ -86,13 +86,13 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
   },
   {
     id: "liv-connect-onedrive", source: "onedrive", label: "원드라이브 연결",
-    summary: "클로드나 챗지피티 계정에 원드라이브를 연결합니다.",
-    description: "원드라이브(OneDrive)를 Claude의 Microsoft 365 또는 ChatGPT의 SharePoint 앱에 연결하고 상태를 확인한다. 트리거 «원드라이브 연결» / «OneDrive 연결».",
+    summary: "원드라이브를 라이블리나 내 AI 계정에 연결합니다.",
+    description: "원드라이브(OneDrive)를 라이블리에 연결해 파일을 모으거나, Claude의 Microsoft 365 · ChatGPT의 SharePoint 앱에 연결한다. 트리거 «원드라이브 연결» / «OneDrive 연결».",
   },
   {
     id: "liv-connect-dropbox", source: "dropbox", label: "드롭박스 연결",
-    summary: "클로드나 챗지피티 계정에 드롭박스를 연결합니다.",
-    description: "드롭박스(Dropbox)를 Claude의 Dropbox 커넥터 또는 ChatGPT의 Dropbox 앱에 연결하고 상태를 확인한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
+    summary: "드롭박스를 라이블리나 내 AI 계정에 연결합니다.",
+    description: "드롭박스(Dropbox)를 라이블리에 연결해 파일을 모으거나, Claude의 Dropbox 커넥터 · ChatGPT의 Dropbox 앱에 연결한다. 트리거 «드롭박스 연결» / «Dropbox 연결».",
   },
   {
     id: "liv-connect-clickup", source: "clickup", label: "클릭업 연결",
@@ -121,12 +121,12 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     summary: "AI가 조회할 데이터베이스를 등록하고 조회되는지 확인합니다.",
     description: "데이터베이스(PostgreSQL·MySQL·Supabase·Neon·RDS·Cloud SQL)를 AI 가 조회하게 등록한다 — 접속 주소 찾기, 등록, 비밀번호는 안전 입력칸으로, 조회 확인. 관리자만. 트리거 «DB 연결» / «데이터베이스 연결» / «Supabase 연결».",
   },
-  // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
+  // 앱이 아니라 «길» — 구성원 Claude 커넥터로 슬랙·지메일·노션·아웃룩 메일을 모은다(기본 길은 위 앱 스킬). 원본 파일 이름을 claude.md 로
   //  두지 않는다: 대소문자를 가리지 않는 파일시스템(macOS)에서 CLAUDE.md 로 읽혀 이 폴더를 만지는 AI 세션에 지시문으로 주입된다.
   {
     id: "liv-connect-claude", source: "claude-connector", label: "Claude 커넥터로 모으기",
-    summary: "Claude 에 연결해 둔 슬랙·지메일·노션으로 자료를 모읍니다.",
-    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
+    summary: "Claude 에 연결해 둔 슬랙·지메일·노션·아웃룩으로 자료를 모읍니다.",
+    description: "구성원이 Claude 에 이미 연결해 둔 앱(슬랙·지메일·노션·아웃룩 메일)으로 자료를 모은다 — 사람이 그 길을 골랐거나, 이미 Claude 에 연결해 둔 앱이거나, 라이블리 앱 길이 준비 중일 때. 트리거 «Claude 커넥터로 모아 줘» / «Claude 에 연결된 앱으로 모아 줘».",
   },
   // 구성원의 ChatGPT 계정에 지메일을 연결하고, 읽을 수 있는 워크스페이스에서 수집을 켠다.
   //  가져오기 상세의 [ChatGPT 로 연결] 이 «liv-connect 스킬로 ○○을 ChatGPT 로 연결해 줘» 로 부르면 앱 스킬의 «길 고르기» 가 여기로 넘긴다.

@@ -141,14 +141,14 @@ function pickScope(spec: MemberCollectSpec, config: Record<string, unknown> | un
   for (const k of memberKeys(spec)) { const v = config?.[k]; if (typeof v === "string" && v) out[k] = v; }
   return out;
 }
-/** 입력 scope 를 문자열 맵으로 — 배열은 공백 구분으로 합친다(피그마 file_keys 는 공백·줄바꿈 구분 규약). */
+/** 입력 scope 를 문자열 맵으로 — 배열은 줄바꿈으로 합친다(칸마다 공백·줄바꿈으로 나눠 읽고, 폴더 경로에는 공백이 들어간다). */
 export function normalizeScopeInput(spec: Pick<MemberCollectSpec, "scopeKeys" | "optionKeys">, raw: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
   for (const k of memberKeys(spec)) {
     const v = (raw as Record<string, unknown>)[k];
     if (v === undefined || v === null) continue;
-    out[k] = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean).join(" ") : String(v).trim();
+    out[k] = Array.isArray(v) ? v.map((x) => String(x).trim()).filter(Boolean).join("\n") : String(v).trim();
   }
   return out;
 }

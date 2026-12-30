@@ -31,6 +31,7 @@ import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import { axisOn } from "../../v6/visibility-axes.js";
+import { MAIL_APPS } from "./connector-names.js";
 import { CLAUDE_COLLECT_APPS, type LinkedRead, type PlannedLink } from "./collect-plan.js";
 import type { AppLink } from "./link-plan.js";
 import { getUnit, recordUnitListing, storeUnitItems } from "./unit-store.js";
@@ -55,9 +56,9 @@ export const LINK_KEEP_DAYS = 180;
 /** 링크를 따라 열 줄 아는 앱(수집 실행의 도구로 그 문서 하나를 연다). */
 export const LINK_READABLE_APPS: ReadonlySet<string> = new Set(["notion", "slack"]);
 /** 링크를 적지 않는 출처(단위의 앱) — 메일함. */
-const LINK_SKIP_SOURCE_APPS: ReadonlySet<string> = new Set(["gmail"]);
+const LINK_SKIP_SOURCE_APPS: ReadonlySet<string> = MAIL_APPS;
 /** 링크를 적지 않는 대상 앱 — 메일 주소는 그 사람 메일함 안의 것이라 남이 열 수 없다. */
-const LINK_SKIP_APPS: ReadonlySet<string> = new Set(["gmail"]);
+const LINK_SKIP_APPS: ReadonlySet<string> = MAIL_APPS;
 /** 앱 키 → claude.ai 커넥터 이름(소문자) — 연결 제안이 «이 사람이 연결했나» 를 잴 때. 모르는 앱은 연결 안 된 것으로 본다. */
 export const CONNECTOR_NAME: Readonly<Record<string, string>> = {
   ...Object.fromEntries(Object.entries(CLAUDE_COLLECT_APPS).map(([k, v]) => [k, v.toLowerCase()])),
