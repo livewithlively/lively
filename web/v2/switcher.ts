@@ -4,7 +4,7 @@
 //   · 승인 대기 중인 승격 요청(있으면 배지+승인/거절).
 //  워크스페이스 1개 = 게이트웨이 1개라, '전환'은 그 게이트웨이 주소를 새 탭으로 여는 것이다(개인↔팀은 서로 다른 게이트웨이).
 //  메뉴는 body 에 떠서(fixed) 사이드바 20초 재렌더에 지워지지 않는다. 데이터(연결·승격)는 **열 때** 한 번만 당긴다.
-import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
+import { api, currentWorkspace, el, sayInto, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
 import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { currentRowSlug } from '../lib/ws-status.js';
@@ -440,7 +440,7 @@ function buildCreateForm(form: HTMLElement): void {
       //  ★ 여기가 «워크스페이스 만드는 과정의 마지막»이라 처음 설정으로 **명시적으로** 보낸다(#2171).
       //   코어의 자동 진입은 전환 부팅에서 꺼지므로(main.ts wsSwitched), 안 가리키면 아무도 못 본다.
       switchTo(String(d?.workspace?.slug || ''), '#/welcome?resume=1');
-    } catch (e: any) { note.textContent = e?.message || String(e); go.removeAttribute('disabled'); }
+    } catch (e: any) { sayInto(note, e?.message || String(e)); go.removeAttribute('disabled'); }
   } });
   form.replaceChildren(name, kind, el('div', { class: 'v2-ws-formrow' }, go, note),
     el('p', { class: 'v2-ws-hint', text: '개인 워크스페이스는 관리자를 포함해 다른 사람에게 보이지 않습니다. 나중에 사람을 초대하면 팀 워크스페이스로 바뀝니다.' }));
@@ -484,10 +484,10 @@ function buildLinkForm(form: HTMLElement, onDone: () => void): void {
     go.setAttribute('disabled', ''); note.textContent = '연결 확인 중…';
     try { const d: any = await api('/api/ui/me/linked-workspaces', { method: 'POST', body: JSON.stringify({ url: url.value.trim(), token: tok.value.trim() }) });
       toast(`'${d?.link?.name || '팀 워크스페이스'}' 에 연결했습니다.`); url.value = ''; tok.value = ''; form.hidden = true; onDone(); }
-    catch (e: any) { note.textContent = e?.message || String(e); }
+    catch (e: any) { sayInto(note, e?.message || String(e)); }
     finally { go.removeAttribute('disabled'); } } });
   form.replaceChildren(url, tok, el('div', { class: 'v2-ws-formrow' }, go, note),
-    el('p', { class: 'v2-ws-hint', text: '팀 워크스페이스의 [내 토큰 발급]에서 memory와 context 권한으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
+    el('p', { class: 'v2-ws-hint', say: '팀 워크스페이스의 [내 토큰 발급]에서 memory와 context 권한으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
 }
 
 async function refreshPromos(wrap: HTMLElement): Promise<void> {

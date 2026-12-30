@@ -134,7 +134,7 @@ export const big = (n: string | number, unit: string, lead?: HTMLElement | SVGEl
   el('div', { class: 'pjh-big' }, lead || null, String(n), el('small', { text: unit }));
 export const stat = (...kids: any[]): HTMLElement => el('div', { class: 'pjh-stat' }, ...kids);
 export const row = (...kids: any[]): HTMLElement => el('div', { class: 'pjh-row' }, ...kids);
-export const emptyNote = (text: string): HTMLElement => el('div', { class: 'pjh-stat', style: 'padding:6px 2px', text });
+export const emptyNote = (text: string): HTMLElement => el('div', { class: 'pjh-stat', style: 'padding:6px 2px', say: text });
 /** 목록이 넘칠 때 마지막 줄 — «… N개 더» 를 누르면 그 도구 전폭(열기)으로. */
 export const moreNote = (text: string, onclick: () => void): HTMLElement =>
   el('button', { class: 'pjh-more', type: 'button', text: '… ' + text, onclick });

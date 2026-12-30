@@ -140,7 +140,7 @@ export async function renderStart(view: any) {
 
   let d: any;
   try { d = await api('/api/ui/me/onboarding'); }
-  catch (e: any) { slot.replaceChildren(el('p', { class: 'admin-hint', text: '현황을 불러오지 못했습니다. ' + e.message })); return; }
+  catch (e: any) { slot.replaceChildren(el('p', { class: 'admin-hint', say: '현황을 불러오지 못했습니다. ' + e.message })); return; }
   const items: any[] = (d.status && d.status.items) || [];
   const byKey: Record<string, any> = {};
   for (const it of items) byKey[it.key] = it;
@@ -225,7 +225,7 @@ export async function renderStartProject(view: any) {
   const header = el('div', { class: 'ob-journey-head' },
     el('span', { class: 'ob-journey-count' }, el('b', { text: String(total) }), ' 단계 · 약 2분'),
     el('span', { class: 'ob-journey-note' + (did ? ' ok' : ''), text: did ? '✓ 둘러봤어요' : '예시 프로젝트로 한 바퀴' }));
-  const lead = el('p', { class: 'ob-journey-lead', text: '실제 화면 위에서 지금 볼 곳을 표시하며 [다음]으로 한 단계씩 넘어갑니다. 예시 프로젝트라 실제로 만들거나 바꾸는 것은 없습니다 — 안심하고 둘러보세요. 언제든 ✕ 나 ESC 로 멈출 수 있습니다.' });
+  const lead = el('p', { class: 'ob-journey-lead', say: '실제 화면 위에서 지금 볼 곳을 표시하며 [다음]으로 한 단계씩 넘어갑니다. 예시 프로젝트라 실제로 만들거나 바꾸는 것은 없습니다 — 안심하고 둘러보세요. 언제든 ✕ 나 ESC 로 멈출 수 있습니다.' });
   const steps = el('div', { class: 'ob-journey-steps' },
     ...STEPS.map(([t, d], i) => questRowStatic(i, t, d)));
   const cta = el('div', { class: 'step-cta step-cta-center' },
@@ -239,19 +239,19 @@ export async function renderStartProject(view: any) {
     el('p', { class: 'guide-lead', text: '둘러봤다면 내 프로젝트를 하나 만들어 보세요. 만드는 곳은 두 군데이고, 어느 쪽이든 같은 프로젝트가 만들어집니다.' }),
     el('div', { class: 'step-list' },
       installStepLike(1, '프로젝트 만들기',
-        el('p', { class: 'step-p' }, el('a', { href: '#/projects2', text: '[프로젝트]' }), ' 탭 오른쪽 위 ',
-          el('b', { text: '[＋ 프로젝트]' }), ' 를 누릅니다. ', el('a', { href: '#/dashboard', text: '[홈]' }),
-          ' 오른쪽 위 ', el('b', { text: '[+ 새 프로젝트]' }), ' 로도 같은 창이 열려요.'),
+        el('p', { class: 'step-p' }, el('a', { href: '#/projects2', say: '[프로젝트]' }), ' 탭 오른쪽 위 ',
+          el('b', { say: '[＋ 프로젝트]' }), ' 를 누릅니다. ', el('a', { href: '#/dashboard', say: '[홈]' }),
+          ' 오른쪽 위 ', el('b', { say: '[+ 새 프로젝트]' }), ' 로도 같은 창이 열려요.'),
         el('p', { class: 'step-note', text: '어느 폴더·리스트에 둘지는 만들면서 고르면 되고, 나중에 옮길 수도 있습니다.' })),
       installStepLike(2, '배경과 필요한 지식 붙이기',
         el('p', { class: 'step-p' }, '프로젝트를 열고 본문에 배경을 적은 뒤, 「연결된 지식」에서 ',
-          el('b', { text: '[✨ 지식 찾기]' }), ' 로 이 일에 필요한 회사 지식을 붙입니다.'),
+          el('b', { say: '[✨ 지식 찾기]' }), ' 로 이 일에 필요한 회사 지식을 붙입니다.'),
         el('p', { class: 'step-note', text: '여기 붙인 지식은 이 프로젝트에서 여는 AI 세션에 자동으로 전달됩니다 — 배경을 다시 설명하지 않아도 됩니다.' })),
       installStepLike(3, '이 프로젝트의 AI 세션 열기',
         el('p', { class: 'step-p' }, '프로젝트 화면에서 세션을 열면, AI가 회사 공통 맥락에 더해 ',
           el('b', { text: '이 프로젝트의 본문·연결된 지식' }), ' 까지 아는 상태로 시작합니다.'))),
     el('p', { class: 'admin-hint', style: 'margin-top:12px' }, '각 부분이 무엇을 하는 곳인지 더 알고 싶으면 ',
-      el('a', { href: '#/learn/docs/projects', text: '[프로젝트] 화면 안내' }), ' 를 보세요.'));
+      el('a', { href: '#/learn/docs/projects', say: '[프로젝트] 화면 안내' }), ' 를 보세요.'));
 
   docsShell(view, 'start-project', ...head,
     el('div', { class: 'guide-cards' },

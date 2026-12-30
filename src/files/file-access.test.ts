@@ -50,11 +50,11 @@ test("F2 사람 · 공유 · 공개범위 NO → 404(존재 은닉)", async () =
 });
 test("F3 사람 · 공유 쓰기 · OK → 통과", async () => { await ok(ME, "shared/x/y.txt", "write"); });
 test("F4 사람 · 앱 폴더 쓰기 → 403(앱 폴더는 그 앱이 쓴다)", async () => {
-  await no(ME, "apps/crm/x", "write", 403, world(), /그 앱이 씁니다/);
+  await no(ME, "apps/crm/x", "write", 403, world(), /그 앱만 바꿀 수 있습니다/);
 });
 test("F5 사람 · 앱 폴더 읽기 · 동의 · 켜짐 · 보임 → 통과", async () => { await ok(ME, "apps/crm/out/a.png", "read"); });
 test("F6 사람 · 앱 폴더 읽기 · 동의 없음 → 403(동의 안내)", async () => {
-  await no(ME, "apps/crm/x", "read", 403, world({ grants: [grant("crm", "m1", ["file_url"], true)] }), /동의하지 않아/);
+  await no(ME, "apps/crm/x", "read", 403, world({ grants: [grant("crm", "m1", ["file_url"], true)] }), /동의한 사람만/);
 });
 test("F7 앱이 꺼져 있으면 409", async () => {
   await no(ME, "apps/crm/x", "read", 409, world({ apps: new Map([["crm", app("crm", { enabled: false })]]) }));

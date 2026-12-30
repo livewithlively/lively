@@ -29,6 +29,7 @@
 //
 // leaf 규약: lib/ 안(dom·markdown·zip·office)만 딛는다. 페이지 모듈을 import 하지 않는다.
 import { el } from './dom.js';
+import { sayNode } from './say.js';
 import { attachFrameBridge } from './frame-bridge.js';   // #4075 — html 격리 프레임의 저장·복사·내려받기를 셸이 대신하는 다리
 import { inlineHtmlAssets } from './html-assets.js';   // #5869 — html 의 상대경로 그림·스타일시트를 문서 안으로(격리 프레임은 옆 파일을 못 받는다)
 import { renderMarkdown } from './markdown.js';
@@ -457,7 +458,7 @@ async function buildFilePreview(host: PreviewHost): Promise<PreviewOut> {
   const name = host.name;
   const ext = fileExtOf(name);
   const cls = host.cls || {};
-  const msg = (t: any): PreviewOut => ({ body: el('div', { class: 'fp-msg' + (cls.msg ? ' ' + cls.msg : '') }, t), tools: [], wide: false });
+  const msg = (t: any): PreviewOut => ({ body: el('div', { class: 'fp-msg' + (cls.msg ? ' ' + cls.msg : '') }, typeof t === 'string' ? sayNode(t) : t), tools: [], wide: false });
 
   // 인라인 응답 수신 — 413(서버 미리보기 상한)과 그 외 실패를 구분해 안내한다.
   const readable = async (fetcher: () => Promise<Response>, what: string): Promise<Response | { fail: PreviewOut }> => {

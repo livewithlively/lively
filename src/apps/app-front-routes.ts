@@ -258,7 +258,7 @@ async function frontTarget(headers: Record<string, string | string[] | undefined
   //   (남의 초안은 없는 판 · apps/visibility.ts addressViewFor). 초안 코드가 공개 판 주소에서 돌지 않게 — 설계 §13-5.
   const view = addressViewFor(w.app, { userId: w.member.id, scopes: w.member.scopes }, act.var === "draft" ? "draft" : "pub");
   if (view === "none") {
-    return { ok: false, reply: asHtml ? { status: 404, html: appErrorHtml("화면을 찾지 못했습니다", `앱 '${w.app.id}' 에 열 수 있는 초안 판이 없습니다.`) }
+    return { ok: false, reply: asHtml ? { status: 404, html: appErrorHtml("화면을 찾지 못했습니다", `${w.app.id} 앱에 열 수 있는 비공개 버전이 없습니다.`) }
       : { status: 404, json: { error: "not_found" } } };
   }
   return { ok: true, target: { tenant: g.tenant, act, member: w.member, app: w.app, view } };

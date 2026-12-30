@@ -16,6 +16,6 @@ export function touchesAppFolderMount(p: unknown): boolean {
 /** 쓰기 대상이 앱 폴더 자리면 403. 여러 경로(원본·목적지)를 한 번에 본다. */
 export function assertNotAppFolderMount(...paths: unknown[]): void {
   if (paths.some(touchesAppFolderMount)) {
-    throw new HttpError(403, "`.lively/apps` 아래는 세션에 붙인 앱 폴더 자리라 웹·API 로 쓰지 않습니다 — 앱 폴더의 파일은 그 앱이 붙은 세션 안에서 다룹니다");
+    throw new HttpError(403, "세션에 연결한 앱 폴더(.lively/apps)의 파일은 여기서 바꿀 수 없습니다. 그 앱을 연결한 세션 안에서 바꿔 주세요.");
   }
 }

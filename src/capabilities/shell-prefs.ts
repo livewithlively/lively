@@ -44,7 +44,7 @@ const shellPrefsSet: Capability = {
     const patch = input?.patch;
     if (patch && typeof patch === "object" && !Array.isArray(patch)) return await patchShellPrefs(uid, patch);
     const out = await setShellPrefs(uid, input?.prefs);
-    if (!out) throw new HttpError(409, "이 계정의 셸 설정은 새 화면이 관리합니다 — 페이지를 새로 고친 뒤 다시 해 주세요");
+    if (!out) throw new HttpError(409, "이 계정의 화면 설정은 새 화면에서 관리합니다. 페이지를 새로고침한 뒤 다시 시도해 주세요.");
     return out;
   },
 };

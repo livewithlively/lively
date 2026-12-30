@@ -12,7 +12,7 @@
 //   그게 무엇인지는 우리가 정하는 값이 아니었다(claude 가 기본을 fable 로 올리자 무인 증류가 그대로
 //   페이블로 돌아 토큰을 태웠다 — 원준님 2026-09-16). 지금은 라이블리가 자동화 기본을 정하므로,
 //   화면도 «비우면 <그 하네스의 기본>» 이라고 이름을 대고 말한다.
-import { el } from '@lively/ui';
+import { el, sayInto } from '@lively/ui';
 import { api } from '@lively/shell';
 
 /** 하네스별 자동화 기본값 — 서버 catalog.ts AUTOMATION_DEFAULTS 와 **같은 값**을 사람 말로 적는다.
@@ -78,10 +78,10 @@ export function runConfig(cur: Partial<RunConfigValue> | null, style: string): R
     fillAxis(modelSel, '--model', want.model, (a) => a.model);
     fillAxis(effortSel, '--effort', want.effort, (a) => a.effort);
     const h = cat.find((x) => x.key === harnessSel.value);
-    hint.textContent = harnessSel.value
+    sayInto(hint, harnessSel.value
       ? `비워 두면 ${h?.label || harnessSel.value} 의 자동화 기본값으로 돕니다` +
         (AUTO_LABEL[harnessSel.value] ? ` — ${AUTO_LABEL[harnessSel.value].model} · ${AUTO_LABEL[harnessSel.value].effort}.` : '.')
-      : '제공자가 [자동]이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델과 추론 강도도 그 AI의 자동화 기본값으로 정해집니다.';
+      : '제공자가 [자동]이면 쓸 수 있는 AI 계정에 맞춰 고릅니다. 모델과 추론 강도도 그 AI의 자동화 기본값으로 정해집니다.');
   };
 
   // 제공자 칸 — 카탈로그가 오기 전에도 현재 값은 서 있어야 한다(비동기 사이에 사람이 저장할 수 있다).

@@ -294,7 +294,7 @@ export function sessAppPart(ctx: PartCtx): Part {
       if (mine !== mountSeq) return;
       mounted = null;
       body.replaceChildren(el('div', { class: 'pn-empty' }, el('b', { text: '앱 화면을 열지 못했습니다.' }),
-        el('p', { class: 'pn-fine', text: String(e && e.message ? e.message : e) })));
+        el('p', { class: 'pn-fine', say: String(e && e.message ? e.message : e) })));
     }
   }
 
@@ -368,7 +368,7 @@ export function sessAppPart(ctx: PartCtx): Part {
       unmount();
       body.replaceChildren(el('div', { class: 'pn-empty' }, pnIcon('apps', 'pn-i big'),
         el('b', { text: '이 세션에 추가한 앱이 없습니다.' }),
-        el('p', { class: 'pn-fine', text: '사이드바 [앱]에서 앱을 누르면 이 세션에 추가됩니다. AI도 그 앱을 함께 씁니다.' })));
+        el('p', { class: 'pn-fine', say: '사이드바 [앱]에서 앱을 누르면 이 세션에 추가됩니다. AI도 그 앱을 함께 씁니다.' })));
       return;
     }
     void mountApp(cur);

@@ -556,7 +556,7 @@ function renderState(kind: 'auth' | 'empty' | 'error', e?: any) {
       el('div', { class: 'row' }, el('button', { class: 'atlas-btn', type: 'button', text: '닫기', onclick: () => window.close() })));
   } else {
     card.append(el('div', { class: 'ic', text: '⚠️' }), el('h2', { text: '지도를 불러오지 못했습니다' }),
-      el('p', { text: (e && e.message) || '알 수 없는 오류' }),
+      el('p', { say: (e && e.message) || '알 수 없는 오류' }),
       el('div', { class: 'row' }, el('button', { class: 'atlas-btn', type: 'button', text: '다시 시도', onclick: () => location.reload() })));
   }
   root.replaceChildren(el('div', { class: 'atlas-state' }, card));

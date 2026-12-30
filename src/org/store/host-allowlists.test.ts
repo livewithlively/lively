@@ -118,7 +118,7 @@ test("F9b 새로 등록할 때도 거절하고, 매니지드에서는 될 수 �
     mode(true);
     await assert.rejects(async () => go(), (e) => e instanceof HttpError && e.status === 400 && /서버의 환경변수/.test(e.message) && !/먼저 추가/.test(e.message), k);
     mode(false);
-    await assert.rejects(async () => go(), (e) => e instanceof HttpError && e.status === 400 && /먼저 추가하세요/.test(e.message), k);
+    await assert.rejects(async () => go(), (e) => e instanceof HttpError && e.status === 400 && /먼저 추가해 주세요/.test(e.message), k);
   }
 });
 test("F10 라이블리 금고를 쓰는 DB 연결은 이 판정에 걸리지 않는다", () => {

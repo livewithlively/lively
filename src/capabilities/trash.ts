@@ -270,7 +270,7 @@ const contentPurge: Capability = {
     if (!before || !(await canRestore(before, input.entity, ctx?.viewer ?? null))) {
       throw new HttpError(404, `휴지통에 없는 항목입니다(entity=${input.entity}, key=${input.key})`);
     }
-    if (!(await isDeletedNow(input.entity, input.key))) throw new HttpError(409, "지금 삭제 상태가 아닙니다 — 살아 있는 항목은 먼저 지워야 완전히 지울 수 있어요");
+    if (!(await isDeletedNow(input.entity, input.key))) throw new HttpError(409, "휴지통에 없는 항목입니다. 먼저 휴지통으로 보낸 뒤 완전히 지울 수 있습니다.");
     // #5801 — 지운 세션 주입 문구의 스냅샷을 비우면 관리자가 되살릴 길과 이력이 사라진다. 복원과 같은 문(관리자).
     if (input.entity === "knowledge" && (before as Record<string, unknown>).injection === "always" && !isAdmin(user)) {
       throw new HttpError(403, INJECTED_DOC_ADMIN_ONLY);

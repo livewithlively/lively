@@ -9,7 +9,7 @@
 // 고른 값은 기억하지 않는다 — 기본값(홈의 «실행 컴퓨터» 설정)을 바꾸는 자리는 홈 칸 한 곳이다. 여기는 이번 한 번의 자리다.
 'use strict';
 
-import { anchoredPopover, el } from '../core.js';
+import { anchoredPopover, el, sayInto } from '../core.js';
 import { refreshNodes } from './run-picker.js';
 import { nodeLabel, nodesInOrder, nodeUsable, resolveNodeDefault, runPrefs, type RunNode } from './run-prefs.js';
 
@@ -127,7 +127,7 @@ export function openNodePick(anchor: HTMLElement | null, o: NodePickPanel): Prom
     const paintPick = (): void => {
       list.querySelectorAll('.nkp-opt').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.v === pick));
       go.disabled = pick === null;
-      note.textContent = o.note(pick);
+      sayInto(note, o.note(pick));
     };
     let shown = '';
     const paintRows = (rows: NodePickRow[]): void => {

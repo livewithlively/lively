@@ -33,7 +33,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
     const body = e?.body?.enterprise_required
       ? el('div', { class: 'svp-warn' },
           el('b', { text: '이 배포에는 자료 공개범위 정책 기능이 없습니다' }),
-          el('span', { text: String(e.message ?? '') }))
+          el('span', { say: String(e.message ?? '') }))
       : errorNote(e, '정책을 불러오지 못했습니다');
     replaceKids(detail, el('div', {}, head(), wrap(body)));
     return;
@@ -45,7 +45,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
   // 축이 꺼져 있으면 여기서 정한 규칙이 강제되지 않는다 — 설정만 남고 안 걸리는 상태를 만들지 않게 먼저 말한다.
   const axisWarn = axisOn ? null : el('div', { class: 'svp-warn' },
     el('b', { text: '자료 공개범위가 꺼져 있습니다' }),
-    el('span', { text: '여기서 규칙을 만들어도 지금은 강제되지 않습니다. [맥락 공개범위]에서 자료 축을 먼저 켜세요.' }));
+    el('span', { say: '여기서 규칙을 만들어도 지금은 강제되지 않습니다. [맥락 공개범위]에서 자료 축을 먼저 켜세요.' }));
 
   const addBtn = el('button', { class: 'btn btn-primary', type: 'button', glyph: '+ 규칙 추가' });
   addBtn.onclick = () => openRuleForm(null, targets, reload);
@@ -57,7 +57,7 @@ export async function sourceVisPolicyPanel(detail, opts: { bare?: boolean; onCha
     head(),
     wrap(
       axisWarn,
-      opts.bare ? null : el('p', { class: 'muted', text:
+      opts.bare ? null : el('p', { class: 'muted', say:
         '규칙은 앞으로 수집되는 자료에 적용됩니다. 채널을 지정한 규칙이 커넥터 전체 규칙보다 우선합니다. ' +
         '이미 모은 자료에도 적용하려면 [기존 자료에 소급 적용]을 누르세요.' }),
       rules.length ? el('div', { class: 'svp-list' }, ...rules.map((r) => ruleRow(r, targets, reload)))

@@ -61,7 +61,7 @@ export async function prepareSessionTermination(id: string, expected: Target = {
         run: id, attempt: l.attempt, place: { kind: "node", id: l.node_id },
       });
       if (opts.offline && !cut && !opts.forget) {
-        throw new HttpError(503, "그 컴퓨터(" + expected.nodeId + ")가 연결돼 있지 않아 이 세션을 멈출 수 없습니다. 연결되면 다시 시도해 주세요.");
+        throw new HttpError(503, "그 컴퓨터(" + expected.nodeId + ")가 연결돼 있지 않아 이 세션을 멈출 수 없습니다. 그 컴퓨터가 켜지면 다시 시도해 주세요.");
       }
       await retireSessionTokens(id, { client, tokens: now.tokens });
       // 자산의 종료 증명은 이 시점의 소유자 행이 필요하다. 완전 삭제도 이 확인 뒤에만 한다.

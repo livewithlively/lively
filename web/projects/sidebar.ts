@@ -10,7 +10,7 @@
 //   pjvContainerCmp)는 R33 이 projects/rows.ts 로 가져갔으므로 **직결**로 받는다(배럴 경유 금지).
 //   드래그 싱글턴(pjvSideDrag·pjvFolderDrag)은 #1404 에서 projects/state.ts 로 내려갔다 — 여기·board·rows·
 //   selection 넷이 함께 읽는 **보기 상태**라 리프가 원래 집이고, 그 덕에 이 모듈의 배럴 되짚기가 사라졌다.
-import { api, el, sv, toast, visAxisOn } from '../core.js';
+import { api, el, sayInto, sv, toast, visAxisOn } from '../core.js';
 import { overlayBox } from '../learn.js';
 import { pjvApplyToolbarFilters } from './filters.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 — 리스트 = 점과 줄 셋(새 화면과 한 벌)
@@ -286,7 +286,7 @@ function pjvManageFolderProjects(list, reload) {
     el('div', { class: 'ov-actions' }, el('button', { class: 'btn btn-ghost', text: '닫기', onclick: () => back.remove() })));
   inList.append(el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
   api('/api/ui/v6/projects').then((d) => { all = (d && d.projects) || []; paint(); setTimeout(() => searchIn.focus(), 0); })
-    .catch((e) => inList.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '프로젝트를 불러오지 못했습니다. ' + e.message })));
+    .catch((e) => inList.replaceChildren(el('div', { class: 'pjv-menu-empty', say: '프로젝트를 불러오지 못했습니다. ' + e.message })));
   return back;
 }
 
@@ -572,11 +572,11 @@ function pjvDeleteList(list, reload) {
 
   const hint = el('div', { class: 'pjv-dellist-note' });
   const paintHint = () => {
-    hint.textContent = count === 0
+    sayInto(hint, count === 0
       ? '이 리스트에는 프로젝트가 없습니다. 리스트만 삭제합니다.'
       : (cascade
           ? '리스트를 삭제하고, 그 안의 프로젝트 ' + count + '개는 휴지통으로 보냅니다. 휴지통에서 [복원]하면 태스크·세션까지 그대로 돌아옵니다(리스트는 돌아오지 않아 ‘기타(미분류)’로).'
-          : '리스트만 삭제하고, 프로젝트 ' + count + '개는 ‘기타(미분류)’로 옮겨 보존합니다.');
+          : '리스트만 삭제하고, 프로젝트 ' + count + '개는 ‘기타(미분류)’로 옮겨 보존합니다.'));
   };
 
   // '함께 삭제' 스위치 카드 — openListForm 공개범위 토글과 동일한 pjv-visrow/pjv-switch 결(우리 디자인).

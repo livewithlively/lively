@@ -11,7 +11,7 @@
 // ⚠ 초대는 **소유자만** 바꿀 수 있다(서버 assertManage — admin 도 예외가 아니다). 남의 세션에서는 이 창이
 //  '누가 볼 수 있나'를 읽기 전용으로 보여주고, 무엇을 눌러야 하는지(소유자에게 요청)를 말한다. 눌러 보고
 //  403 을 받게 두지 않는다.
-import { anchoredPopover, api, el, personFace, state, toast } from '../core.js';
+import { anchoredPopover, api, el, sayInto, personFace, state, toast } from '../core.js';
 import { viewersOf, type Viewer } from './presence.js';
 import { inviteAdded, inviteDirty, shareEnterAction } from '../lib/share-enter.js';   // #3870 — 빈 칸 ↵ = 초대
 import { leaveInvitedSession } from '../session-actions.js';   // #3870 — 초대받은 사람만 나간다
@@ -124,9 +124,9 @@ export function openSharePopover(anchor: HTMLElement, s: ShareSess, onSaved?: (i
       save.replaceChildren(el('span', { text: inviteAdded(s.invites, chosen).length ? '초대' : '저장' }),
         ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', glyph: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();   // 저장 중엔 꺼 둔다 — 그 사이 타이핑이 단추를 다시 켜 두 번째 요청이 나가지 않게(격리 리뷰)
-      hint.textContent = toSave
+      sayInto(hint, toSave
         ? (inviteAdded(s.invites, chosen).length ? touchText('[초대]를 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.', 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.') : touchText('[저장]을 누르면 저장합니다.', 'Enter를 누르면 저장합니다.'))
-        : '';
+        : '');
       hint.hidden = !toSave;
     };
 
