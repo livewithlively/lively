@@ -11,7 +11,7 @@ android {
     namespace = "io.lvly.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "io.lvly.app"
+        applicationId "io.lvly.app.direct7095"
         minSdkVersion rootProject.ext.minSdkVersion
         // 판 · 빌드 번호는 CI 가 태그(mobile-v1.2.3)와 실행 번호로 준다(.github/workflows/release-mobile.yml).
         //  플레이 스토어는 versionCode 가 올라가지 않으면 업로드를 거절한다 — 손으로 올리지 않게 env 에서 받는다.

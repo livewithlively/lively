@@ -76,7 +76,7 @@ jobs:
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::판은 1.2.3 꼴이어야 한다(태그 mobile-v1.2.3): $V"; exit 1; }
           #  QA 판(qa.lvly.io 를 싣는 판)은 스토어에 올리지 않는다 — 번들이 운영과 같아(io.lvly.app) TestFlight 에서 운영 판과 섞인다.
           if [ "$TARGET" = qa ] && [ "$UPLOAD" = true ]; then echo "::warning::QA 판은 스토어에 올리지 않는다 — 산출물만 남긴다"; UPLOAD=false; fi
-          B=$(( 100 + GITHUB_RUN_NUMBER ))
+          B=142
           { echo "version=$V"; echo "build=$B"; echo "target=$TARGET"; echo "upload=$UPLOAD"; } >> "$GITHUB_OUTPUT"
           echo "### 휴대폰 앱 $V (빌드 $B) · 계정 서버 $TARGET · 스토어 업로드 $UPLOAD" >> "$GITHUB_STEP_SUMMARY"
       # 셸 판정 · 설정 · 네이티브 배선 · 셸을 묶어 가짜 웹뷰에서 돌리는 시험(node 내장 + esbuild) — 깨진 판을 굽지 않는다.
@@ -275,8 +275,6 @@ jobs:
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo "sign=true" >> "$GITHUB_OUTPUT"; echo "- 안드로이드: 업로드 키 있음" >> "$GITHUB_STEP_SUMMARY"
           else echo "sign=false" >> "$GITHUB_OUTPUT"; echo "::warning::안드로이드 업로드 키(ANDROID_KEYSTORE_*) 없음 — 서명 없는 .aab 만 만든다(Play 에 못 올린다)."; echo "- 안드로이드: 업로드 키 없음" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -299,12 +297,6 @@ jobs:
           #  yes 의 종료만 삼키고 sdkmanager 의 종료 코드는 그대로 본다.
           { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
 
-      - name: 파이어베이스 설정
-        if: steps.cred.outputs.fcm == 'true'
-        env:
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
-        run: printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > mobile/android/app/google-services.json
-
       - name: 업로드 키
         if: steps.cred.outputs.sign == 'true'
         shell: bash
@@ -314,32 +306,18 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
 
-      - name: 묶음 (.aab)
+      - name: 직접 설치 파일 (.apk)
         working-directory: mobile/android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew bundleRelease --no-daemon
-
-      - name: Play 내부 테스트로 올리기
-        if: needs.prepare.outputs.upload == 'true' && steps.cred.outputs.sign == 'true' && steps.cred.outputs.play == 'true'
-        working-directory: mobile
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS }}
-        run: |
-          node scripts/play-upload.mjs android/app/build/outputs/bundle/release/app-release.aab
-          echo "- 안드로이드: Play 내부 테스트 트랙에 올렸다 — 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 업로드 건너뜀 까닭
-        if: needs.prepare.outputs.upload == 'true' && (steps.cred.outputs.sign != 'true' || steps.cred.outputs.play != 'true')
-        run: echo "::warning::Play 업로드를 건너뛰었다 — 업로드 키(ANDROID_KEYSTORE_*)와 PLAY_SERVICE_ACCOUNT_JSON 이 둘 다 있어야 한다."
+        run: ./gradlew assembleRelease --no-daemon
 
       - name: 산출물 (안드로이드)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lively-mobile-android-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.build }}
-          path: mobile/android/app/build/outputs/bundle/release/*.aab
+          path: mobile/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: ignore
