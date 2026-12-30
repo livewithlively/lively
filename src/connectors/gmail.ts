@@ -18,6 +18,7 @@ import { boundCollector, resolveConnectorConfig } from "./config.js";
 import { googleAccessToken } from "./google-auth.js";
 import { stripHtml } from "./gmail-html.js";
 import { perTenantState } from "../org/tenant-context.js";
+import { attachmentNames, withAttachmentLine } from "./mail-attachments.js";
 
 // ── 상수 ───────────────────────────────────────────────────────────────────
 const API_BASE = "https://gmail.googleapis.com/gmail/v1";
@@ -42,6 +43,7 @@ interface GmailBody {
 
 interface GmailPayload {
   mimeType?: string;
+  filename?: string; // 첨부 파트만 값이 있다(본문 파트는 빈 글자)
   headers?: GmailHeader[];
   body?: GmailBody;
   parts?: GmailPayload[]; // multipart 이면 자식 파트
@@ -94,6 +96,19 @@ export function extractBodyText(payload: GmailPayload | undefined): string {
   const html = findPartData(payload, "text/html", 0);
   if (html) return stripHtml(decodeBase64Url(html));
   return "";
+}
+
+// 첨부 이름 — 파일 이름이 있는 파트. 본문에 박힌 그림(Content-ID + inline)은 서명 · 로고라 뺀다.
+export function gmailAttachmentNames(payload: GmailPayload | undefined): string[] {
+  const out: unknown[] = [];
+  const walk = (p: GmailPayload | undefined, depth: number): void => {
+    if (!p || depth > MAX_PART_DEPTH) return;
+    const inline = /^\s*inline/i.test(getHeader(p.headers, "Content-Disposition") ?? "") && !!getHeader(p.headers, "Content-ID");
+    if (p.filename && !inline) out.push(p.filename);
+    for (const c of p.parts ?? []) walk(c, depth + 1);
+  };
+  walk(payload, 0);
+  return attachmentNames(out);
 }
 
 // payload.headers[] 에서 이름(대소문자 무시) 매치의 첫 값.
@@ -201,7 +216,8 @@ export function toRawItem(message: GmailMessage, ctx: GmailToRawItemCtx): RawIte
 
   // 본문: payload 트리에서 text/plain(→html strip) 디코드, 없으면 snippet 폴백.
   const decoded = extractBodyText(message.payload);
-  const body = decoded || message.snippet || undefined;
+  const attachments = gmailAttachmentNames(message.payload);
+  const body = withAttachmentLine(decoded || message.snippet || undefined, attachments);
 
   // 시각: internalDate(서버 권위 ms epoch)이 진실. 메시지는 불변 → updated_at = occurred_at.
   const occurredAt = internalDateToIso(message.internalDate);
@@ -237,6 +253,7 @@ export function toRawItem(message: GmailMessage, ctx: GmailToRawItemCtx): RawIte
       threadId,
       labelIds: message.labelIds,
       snippet: message.snippet,
+      ...(attachments.length ? { attachments } : {}),
     },
     raw: message, // 원본 보존
   };
