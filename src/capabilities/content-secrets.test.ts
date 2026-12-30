@@ -46,9 +46,9 @@ const call = async (name: string, input: unknown): Promise<Outcome> => {
     await cap(name).handler(input as never, user, ctx);
     return { blocked: false, message: "(성공)" };
   } catch (e) {
-    const err = e as { body?: { field?: string }; status?: number; message?: string };
+    const err = e as { body?: { code?: string; field?: string }; status?: number; message?: string };
     const message = String(err?.message ?? e);
-    return { blocked: err?.status === 400 && /형식의 값이 들어 있어 저장하지 않았습니다/.test(message), field: err?.body?.field, status: err?.status, message };
+    return { blocked: err?.status === 400 && err?.body?.code === "secret_in_content" && /형식의 값이 들어 있어 저장하지 않았습니다/.test(message), field: err?.body?.field, status: err?.status, message };
   }
 };
 

@@ -87,7 +87,7 @@ function fieldName(field: string): string {
 export function assertNoHardSecrets(text: string, field: string, hint = "토큰 값 대신 환경변수 이름(auth_env)으로 참조하세요"): void {
   for (const { re, label } of HARD_LABELS) {
     if (re.test(text)) {
-      throw new HttpError(400, `${fieldName(field)}에 ${label} 형식의 값이 들어 있어 저장하지 않았습니다. 그 값을 지우고 다시 저장해 주세요.`, { body: { field: redactString(field), hint } });
+      throw new HttpError(400, `${fieldName(field)}에 ${label} 형식의 값이 들어 있어 저장하지 않았습니다. 그 값을 지우고 다시 저장해 주세요.`, { body: { code: "secret_in_content", field: HARD_LABELS.some(({ re }) => re.test(field)) ? "입력" : redactString(field), hint } });
     }
   }
 }

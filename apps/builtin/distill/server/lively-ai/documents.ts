@@ -78,9 +78,9 @@ async function early(it: Item, b: Scope): Promise<Problem[]> {
 
 /** 저장하는 길이 던진 것을 문제의 이름으로 옮긴다. */
 function late(e: unknown): Problem {
-  const { status, message = String(e), body } = e as { status?: number; message?: string; body?: { style?: { findings?: Array<{ message: string }> } } };
+  const { status, message = String(e), body } = e as { status?: number; message?: string; body?: { code?: string; style?: { findings?: Array<{ message: string }> } } };
   if (status === 422) return problem("style", body?.style?.findings?.map((f) => f.message).join(" / ").slice(0, 800) || message.slice(0, 800));
-  return problem(/평문 시크릿|비밀값이 그대로/.test(message) ? "secret" : "cannot_edit", message.slice(0, 400));
+  return problem(body?.code === "secret_in_content" || /평문 시크릿|비밀값이 그대로/.test(message) ? "secret" : "cannot_edit", message.slice(0, 400));
 }
 
 /** 저장하는 길이 이 글을 받지 않은 것인가. 나머지는 데이터베이스나 연결의 오류다 — 글의 문제로 보면 멀쩡한 글을 버리게 된다. */

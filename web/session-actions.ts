@@ -16,6 +16,7 @@
 // ⚠ 그래서 어느 쪽으로도 **단언하면 틀린다**: "되돌릴 수 없다"도 거짓이고, "대화록은 항상 남는다"도
 //  조직이 세션 공유를 안 켰거나 그 하네스가 캡처 대상이 아니면(관리탭 [세션 공유]의 하네스 목록 — 기본 claude·codex) 거짓이다. 확인창을 그리기
 //  직전에 서버에 정책을 물어(sessionLogPolicy) 그 조직·그 세션에서 참인 문장만 쓴다.
+import { sayInto } from './lib/say.js';
 import { api, el, toast } from './core.js';
 // ⚠ confirmDialog 는 **정의처(ui-primitives)에서 직접** 가져온다 — admin.ts 배럴을 거치면 이 leaf 가
 //  페이지 모듈을 역방향으로 끌어와 순환이 된다(admin-collector-presets.ts 와 같은 이유).
@@ -487,7 +488,7 @@ async function purgeDialog(opts: {
     const message = boxes[0].box.closest('.ov-confirm')?.querySelector('.ov-confirm-msg');
     if (message) {
       message.setAttribute('aria-live', 'polite');
-      message.textContent = empty ? opts.clearedMessage : opts.message;
+      sayInto(message, empty ? opts.clearedMessage : opts.message);
     }
   };
   if (clear) {
