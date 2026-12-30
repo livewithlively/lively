@@ -99,7 +99,7 @@ function projectDangerBlock(id, p, meId, back) {
   };
   return el('section', { class: 'ps-block' },
     el('h3', { class: 'ps-block-title', text: '프로젝트 삭제' }),
-    el('p', { class: 'ps-block-hint', text: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크, 팀원, 연결까지 그대로 돌아오고, 완전히 지우는 일은 휴지통 안에서만 할 수 있습니다.' }),
+    el('p', { class: 'ps-block-hint', say: '프로젝트와 그 안의 내 세션이 함께 휴지통으로 갑니다. 휴지통에서 [복원]하면 태스크, 팀원, 연결까지 그대로 돌아오고, 완전히 지우는 일은 휴지통 안에서만 할 수 있습니다.' }),
     el('div', { class: 'ps-rules-actions' }, delBtn));
 }
 

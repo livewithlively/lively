@@ -92,7 +92,7 @@ function projectKnowledgeSection(id, p, reload) {
       children.push(el('div', { class: 'pjk-rec' }, ...show.map(recRow)));
     } else if (!cur.required.length) {
       children.push(el('div', { class: 'pjk-empty' },
-        '아직 연결된 필요지식이 없습니다. ', el('b', { text: '[＋ 지식 연결]' }), '로 시작하세요. 찾는 지식이 없으면 거기서 직접 작성할 수 있습니다.'));
+        '아직 연결된 필요지식이 없습니다. ', el('b', { say: '[＋ 지식 연결]' }), '로 시작하세요. 찾는 지식이 없으면 거기서 직접 작성할 수 있습니다.'));
     }
     boxEl.replaceChildren(...children);
     if (remeasure) requestAnimationFrame(remeasure);  // 내용이 바뀌었으니 접기 재측정.

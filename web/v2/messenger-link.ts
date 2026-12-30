@@ -1,7 +1,7 @@
 // v2/messenger-link.ts — 계정 연결(#/messenger-link/<한 번짜리 글>) (#6668 · #6709): 슬랙에서 리브가 준 주소로 온 사람이 그 슬랙 계정을 자기 라이블리 계정에 잇는 자리.
 //  규칙은 서버가 정한다(src/messenger/link.ts). 이메일이 같으면 누르는 것으로 끝나고, 다르면 여기 보인 번호를 슬랙에서 리브에게 보내야 이어진다. 그동안 이 화면은 이어졌는지 되묻는다.
 //  링크의 글은 한 번 쓰고 버리는 값이라 읽자마자 주소창에서 지운다 — 방문 기록 · 화면 공유에 남지 않게.
-import { api, el } from '../core.js';
+import { api, el, sayInto } from '../core.js';
 
 export interface LinkView {
   status: 'ready' | 'code' | 'linked' | 'email_mismatch' | 'expired'; message: string;
@@ -27,7 +27,7 @@ export function renderMessengerLink(host: HTMLElement, token: string): void {
     el('div', { class: 'ml-row' }, el('span', { class: 'ml-k', text: label }), el('span', { class: 'ml-v' }, el('b', { text: name || '이름 없음' }), ...(email ? [el('span', { class: 'ml-mail', text: email })] : [])));
   const home = (): HTMLElement => el('a', { class: 'v2-relay-alt', href: location.pathname + '#/', text: '라이블리 열기' });
   const chat = (v: LinkView, cls: string): HTMLElement[] => (v.chat_url && /^https:\/\//.test(v.chat_url) ? [el('a', { class: cls, href: v.chat_url, target: '_blank', rel: 'noopener', text: '슬랙 열기' })] : []);
-  const failed = (e: unknown): void => { title.textContent = '확인하지 못했어요'; sub.textContent = String((e as Error)?.message || e); body.replaceChildren(home()); };
+  const failed = (e: unknown): void => { title.textContent = '확인하지 못했어요'; sayInto(sub, String((e as Error)?.message || e)); body.replaceChildren(home()); };
 
   const paint = (v: LinkView): void => {
     title.textContent = TITLE[v.status] ?? '확인하지 못했어요';

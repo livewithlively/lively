@@ -200,7 +200,7 @@ function renderLocalWorkCommand(wrap, argStr, info) {
         el('pre', { style: 'flex:1;margin:0;padding:8px 10px;background:rgba(127,127,127,.1);border-radius:6px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;line-height:1.5;user-select:all' },
           el('code', { text: cmd })),
         copyBtn),
-      ...notes.map((n) => el('p', { class: 'ps-block-hint', text: n }))));
+      ...notes.map((n) => el('p', { class: 'ps-block-hint', say: n }))));
 }
 
 export { copyText, openLocalWorkModal };

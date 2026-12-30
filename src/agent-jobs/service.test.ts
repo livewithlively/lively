@@ -390,7 +390,7 @@ await t("V2 대기열이 차면 429 — 행을 남기지 않는다", async () =>
   w.policy = { ...w.policy, max_queued: 2 };
   await submitAgentJob({ prompt: "1" }, appUser("alice", "memo"), w.deps, UI);
   await submitAgentJob({ prompt: "2" }, appUser("alice", "memo"), w.deps, UI);
-  await assert.rejects(submitAgentJob({ prompt: "3" }, appUser("alice", "memo"), w.deps, UI), httpErr(429, /대기열/));
+  await assert.rejects(submitAgentJob({ prompt: "3" }, appUser("alice", "memo"), w.deps, UI), httpErr(429, /대기 중/));
   assert.equal(w.rows.size, 2);
 });
 

@@ -69,10 +69,10 @@ function publicOidc(s: OidcSettings): OidcSettingsPublic {
  * 기본 실행 멤버로 앉혀도 되는 구성원인가(#4052) — 안 되면 사람에게 보일 이유, 되면 null.
  *  운영 계정(system)·AI 구성원·나간 사람은 사람의 AI 자격이 없다 — 그 이름으로 돌면 아무도 모르게 실패한다.
  */
-export function runnerFillRefusal(id: string, m: { state?: string | null; kind?: string | null } | null): string | null {
-  if (!m) return `구성원 '${id}' 가 없습니다`;
-  if (m.state !== "active") return `'${id}' 는 활성 구성원이 아닙니다`;
-  if (m.kind !== "human") return `'${id}' 는 사람 구성원이 아닙니다(${m.kind ?? "종류 모름"})`;
+export function runnerFillRefusal(id: string, m: { state?: string | null; kind?: string | null; display_name?: string | null } | null): string | null {
+  if (!m) return `구성원을 찾을 수 없습니다: ${id}. 다른 구성원을 선택해 주세요.`;
+  if (m.state !== "active") return `활동 중인 구성원이 아닙니다: ${m.display_name || id}. 활동 중인 구성원을 선택해 주세요.`;
+  if (m.kind !== "human") return `사람 구성원이 아닙니다: ${m.display_name || id}. 사람 구성원을 선택해 주세요.`;
   return null;
 }
 
@@ -206,7 +206,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         const stored = (await getRuntimeConfig()).storage_policy;
         // 비율도 남은 공간도 0 이면 막는 기준이 없다 — normalize 가 바닥을 기본값으로 되돌리기 전에 여기서 알린다.
         if ((patchIn.disk_critical_pct ?? stored.disk_critical_pct) === 0 && (patchIn.disk_critical_free_gb ?? stored.disk_critical_free_gb) === 0) {
-          throw new HttpError(400, "위험 임계치(%)와 위험 판정 여유(GB)를 둘 다 0 으로 둘 수 없습니다 — 디스크 가드가 꺼집니다");
+          throw new HttpError(400, "저장 공간의 위험 기준과 [저장 공간이 이만큼 남으면 막지 않기]를 둘 다 0으로 둘 수 없습니다. 둘 다 0이면 저장 공간이 부족해도 새 세션을 막지 않습니다.");
         }
         const merged = normalizeStoragePolicy({ ...stored, ...patchIn });
         if (patchIn.disk_warn_pct !== undefined && merged.disk_critical_pct > 0 && patchIn.disk_warn_pct >= merged.disk_critical_pct) {
@@ -922,7 +922,7 @@ export const runtimeConfigCapabilities: Capability[] = [
       const { getMember } = await import("../../org/store/members.js");
       const m = await getMember(id);
       const refusal = runnerFillRefusal(id, m);
-      if (refusal || !m) throw new HttpError(400, `${refusal} — 기본 실행 멤버로 정할 수 없습니다`);
+      if (refusal || !m) throw new HttpError(400, refusal ?? "구성원을 찾을 수 없습니다. 다른 구성원을 선택해 주세요.");
       const { fillContextJobRunnerIfUnset, getContextJobPolicySource } = await import("../../org/store/runtime-config.js");
       const filled = await fillContextJobRunnerIfUnset(m.id, actorOf(user), "context-job-runner-fill");
       const c = await getRuntimeConfig();

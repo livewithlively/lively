@@ -9,7 +9,7 @@
 //  ⚠ myDisplayName 이 크롬도 아닌데 여기 있는 이유(#1313 R43): 소비자가 **둘**이다 — 셸의 인사줄(shell.ts)과
 //   최신 알림의 멘션 판정(widget-notifications.ts). 셸에 두면 shell → widget-notifications → shell 순환이 되므로,
 //   둘 다 이미 의존하는 이 리프에 내려 두 소비자가 같은 한 벌을 읽게 했다.
-import { el, state } from '../core.js';
+import { el, liftOverAnchorLayer, state } from '../core.js';
 import { dashGearIcon, dashArrowIcon, dashExpandIcon } from './icons.js';
 
 // 로그인한 사람의 표시 이름 — display_name → 이메일/아이디의 @ 앞 → '나'.
@@ -47,13 +47,14 @@ function dashChips(chipsEl, items, activeKey, onPick) {
   })));
   dashUpdateChipClip(chipsEl); // 렌더 직후 넘침 판정(칩 수 변동 반영)
 }
-function dashEmpty(text) { return el('div', { class: 'dash-empty', text }); }
+function dashEmpty(text) { return el('div', { class: 'dash-empty', say: text }); }
 
 // 경량 팝오버 — anchor 아래 고정 배치, 바깥클릭·Esc 로 닫힘.
 function dashPopover(anchor, panel) {
   document.querySelectorAll('.dash-pop').forEach((n) => n.remove());
   panel.classList.add('dash-pop');
   document.body.append(panel);
+  liftOverAnchorLayer(anchor, panel);   // 모달 안 앵커면 그 모달 위로(lib/overlay)
   const r = anchor.getBoundingClientRect();
   const pw = panel.offsetWidth || 260;
   panel.style.left = Math.max(8, Math.min(r.right - pw, window.innerWidth - pw - 8)) + 'px';
@@ -72,6 +73,7 @@ function dashSubMenu(anchor, panel) {
   document.querySelectorAll('.dash-submenu').forEach((n) => n.remove()); // 다른 서브메뉴만 정리
   panel.classList.add('dash-submenu');
   document.body.append(panel);
+  liftOverAnchorLayer(anchor, panel);   // 부모 팝오버가 올라가 있으면 그 위로
   const r = anchor.getBoundingClientRect();
   const pw = panel.offsetWidth || 180;
   panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)) + 'px';

@@ -28,7 +28,7 @@ function uploadCard(req: Ask, ctx: AskCtx): HTMLElement {
     try { await ctx.submit({ files: saved, failed: failedN, skipped: skippedN }); }
     catch (e) {
       input.disabled = false; retry.hidden = false;
-      msg.replaceChildren(el('span', { class: 'liv-ask-err', text: `파일 ${saved.length}개를 올렸지만 AI에게 알리지 못했습니다. ${(e as Error)?.message ?? e}` }));
+      msg.replaceChildren(el('span', { class: 'liv-ask-err', say: `파일 ${saved.length}개를 올렸지만 AI에게 알리지 못했습니다. ${(e as Error)?.message ?? e}` }));
     }
   };
   retry.onclick = () => void tell();

@@ -707,7 +707,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       // 중앙 실행은 종전대로 이 호스트에서 grant 를 재검하고 토큰·자산을 준비한다.
       const mintAppToken = gatewayCapability("mintAppToken");
       const materializeAppAssets = gatewayCapability("materializeAppAssets");
-      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 게이트웨이에서만 새로 띄울 수 있습니다");
+      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 중앙 컴퓨터에서만 새로 열 수 있습니다. 컴퓨터를 [중앙 컴퓨터]로 바꿔 주세요.");
       const { token } = await mintAppToken(memberId, appId, "app-spawn");
       const gwUrl = await gatewayUrl();
       await writeAppHome(sessionHome, token, gwUrl, writer);
@@ -720,7 +720,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   }
 
   const harness = HARNESSES.find((h) => h.key === input.harness);
-  if (!harness) throw new HttpError(400, "허용되지 않은 하네스입니다");
+  if (!harness) throw new HttpError(400, "지원하지 않는 AI 프로그램입니다. 다른 AI를 선택해 주세요.");
   const sharedHomes = onNode() && !osUser && input.hostProfile === false ? memberHomes(ownerId(user)) : null;
   if (sharedHomes) prepareMemberHomes(sharedHomes);   // 모델을 묻기 전에 있어야 한다 — codex 는 CODEX_HOME 이 없는 폴더면 답하지 않는다
   const cmd: string[] = [];
@@ -1314,6 +1314,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     await openSessionHome(id, view, launchAt, async created => {
       if (assetScope && !await checkKit(launchAt, true)) {
         throw new HttpError(409, "대화 준비 중 훅 설정이 달라졌습니다. 다시 열어 주세요.");
+      }
+      if (inside && osUser && !view && harness.key === "codex" && input.kind === "human"
+          && input.resume && !input.fork && !input.incognito && !input.readOnly) {
+        await gatewayCapability("restoreCodexCache")?.(osUser, id, input.resume);
       }
       if (deferNativeCarry) await carryFolders();
       return tmux(bindSessionHomeExit(args, launch, id, view, created));

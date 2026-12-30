@@ -578,6 +578,9 @@ a.wikicat-owner:hover { text-decoration: underline; }
 /* 단추 이름 · 메뉴 이름은 굵은 글자다 — 상자를 두르면 줄이 벌어지고 여기서 누를 수 있는 단추로 보인다 */
 .toast .md-uikey { margin: 0; padding: 0; border: 0; background: none; font-size: inherit; font-weight: 700; line-height: inherit; letter-spacing: 0; color: inherit; }
 .toast-d .md-uikey { color: var(--ink); }
+/* 화면 문장 속의 단추 · 메뉴 이름(lib/say) — 알림과 같은 굵은 글자. 대괄호는 코드에만 있다 */
+say-name { font-weight: 700; }
+say-name.solid { white-space: nowrap; }
 .toast-i { width: 20px; height: 20px; }
 .toast-i svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .toast-i circle { fill: var(--mint-fill); stroke: none; }
