@@ -181,9 +181,14 @@ export interface ZItemData {
 interface ZUser { id?: number; username?: string; name?: string }
 export interface ZItem { key: string; version?: number; meta?: { createdByUser?: ZUser; numChildren?: number }; data: ZItemData }
 
-/** 저자 한 줄 — 셋까지 쓰고 나머지는 «외 n명». */
+/** 자료 종류마다 «만든 사람» 의 이름표가 다르다 — 발표는 presenter, 프로그램은 programmer(Zotero 스키마의 primary creatorType) + 편집자. */
+const MAIN_CREATORS = new Set(["author", "editor", "presenter", "programmer", "artist", "performer", "director", "podcaster",
+  "interviewee", "inventor", "cartographer", "sponsor", "creator"]);
+
+/** 만든 사람 한 줄 — 셋까지 쓰고 나머지는 «외 n명». 번역자 같은 곁들인 사람은 만든 사람이 아무도 없을 때만 쓴다. */
 export function creatorsLine(cs: ZCreator[] | undefined): string {
-  const names = (cs ?? []).filter((c) => !c.creatorType || c.creatorType === "author" || c.creatorType === "editor")
+  const main = (cs ?? []).filter((c) => !c.creatorType || MAIN_CREATORS.has(c.creatorType));
+  const names = (main.length ? main : cs ?? [])
     .map((c) => (c.name ?? [c.firstName, c.lastName].filter(Boolean).join(" ")).trim()).filter(Boolean);
   if (names.length <= 3) return names.join(", ");
   return `${names.slice(0, 3).join(", ")} 외 ${names.length - 3}명`;
