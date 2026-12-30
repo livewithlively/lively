@@ -70,16 +70,16 @@ export function slackPlan(state: { search: { collector_id: number | null }; bot:
 /**
  * (순수) 구글 — 허용한 범위가 닿고(scope_ok) 지금 파는(offered) 서비스 중 **내 수집기가 없는 것**만 새로 켠다.
  *  구글의 켜기는 «켜 둘 전체 목록» 을 받는다(빠진 것은 끈다) — 그래서 지금 켜져 있는 것을 함께 실어 그대로 둔다. 꺼 둔 것은 싣지 않는다
- *  (꺼진 채로 남는다). 지메일은 공개범위가 적용될 때만 새로 켠다.
+ *  (꺼진 채로 남는다). 지메일과 캘린더(#6921)는 공개범위가 적용될 때만 새로 켠다.
  */
 export function googlePlan(
   state: { collectors: ReadonlyArray<{ service: string; enabled: boolean; collector_id: number | null; scope_ok: boolean; offered: boolean }> },
   o: { mailOk: boolean },
 ): AutostartPlan {
   const reach = state.collectors.filter((c) => c.collector_id == null && c.scope_ok && c.offered);
-  const fresh = reach.filter((c) => c.service !== "gmail" || o.mailOk);
+  const fresh = reach.filter((c) => c.service === "drive" || o.mailOk);
   if (!fresh.length) {
-    if (reach.length) return { skip: "mail-open" };   // 닿는 것이 메일뿐인데 메일을 켤 수 없는 워크스페이스
+    if (reach.length) return { skip: "mail-open" };   // 닿는 것이 메일 · 일정뿐인데 켤 수 없는 워크스페이스
     return { skip: state.collectors.some((c) => c.collector_id != null) ? "kept" : "nothing" };
   }
   const keep = state.collectors.filter((c) => c.enabled && c.collector_id != null).map((c) => c.service);

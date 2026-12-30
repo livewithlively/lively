@@ -25,9 +25,9 @@ t("scopeSatisfied — 범위 요구가 없으면 늘 참, 있으면 키 중 하�
   assert.equal(scopeSatisfied({ requireScope: true, scopeKeys: ["file_keys", "team_ids"] }, { file_keys: "   " }), false);
   assert.equal(scopeSatisfied({ requireScope: true, scopeKeys: ["file_keys", "team_ids"] }, { team_ids: "123" }), true);
 });
-t("normalizeScopeInput — 표에 있는 키만, 배열은 공백으로 합친다(피그마 링크 규약), 모르는 키는 버린다", () => {
+t("normalizeScopeInput — 표에 있는 키만, 배열은 줄바꿈으로 합친다(폴더 경로에는 공백이 들어간다), 모르는 키는 버린다", () => {
   const r = normalizeScopeInput({ scopeKeys: ["file_keys", "team_ids"] }, { file_keys: ["https://figma.com/file/a", " https://figma.com/file/b "], team_ids: " 9 ", token_source: "member:evil" });
-  assert.deepEqual(r, { file_keys: "https://figma.com/file/a https://figma.com/file/b", team_ids: "9" });
+  assert.deepEqual(r, { file_keys: "https://figma.com/file/a\nhttps://figma.com/file/b", team_ids: "9" });
   assert.deepEqual(normalizeScopeInput({ scopeKeys: ["x"] }, "nope"), {});
 });
 t("memberInstanceKey — 사람마다 하나인 앱은 사람마다 다른 커서 자리, 아니면 하나(종전 그대로)", () => {

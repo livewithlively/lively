@@ -78,11 +78,11 @@ export function buildMicrosoftAuthorizeUrl(p: { clientId: string; redirectUri: s
  *    관리자 동의를 줄 수 없다(v2-admin-consent: "Do not use 'common'").
  *  · scope — 사용자 동의와 같은 목록(따로 두면 한쪽만 고쳐져 «관리자는 허용했는데 사용자는 또 막힌다»가 된다).
  */
-export function buildMicrosoftAdminConsentUrl(p: { clientId: string; redirectUri: string; state: string; tenant?: string }): string {
+export function buildMicrosoftAdminConsentUrl(p: { clientId: string; redirectUri: string; state: string; tenant?: string; scope?: string }): string {
   const tenant = (p.tenant ?? "").trim() || "organizations";
   const u = new URL(`${MICROSOFT_LOGIN}/${encodeURIComponent(tenant)}/v2.0/adminconsent`);
   u.searchParams.set("client_id", p.clientId);
-  u.searchParams.set("scope", MICROSOFT_SCOPE);
+  u.searchParams.set("scope", p.scope ?? MICROSOFT_SCOPE);
   u.searchParams.set("redirect_uri", p.redirectUri);
   u.searchParams.set("state", p.state);
   return u.toString();

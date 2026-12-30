@@ -289,6 +289,64 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       { key: "folders", env: "GDRIVE_FOLDERS", secret: false, label: "폴더 id", hint: "이 폴더들만 (쉼표구분, 비우면 전체 Drive)" },
     ],
   },
+  gcalendar: {
+    system: "gcalendar",
+    label: "Google Calendar",
+    guide: {
+      intro:
+        "[가져오기 ▸ Google] 의 [자료 가져오기]에서 캘린더를 켜면 그 연결로 일정이 자료함에 쌓입니다. " +
+        "일정을 고치면 다시 읽고 지우면 자료함에서도 지웁니다. 아래는 셀프호스팅 배포용 수동 경로입니다.",
+      steps: [
+        "Gmail 가이드와 같은 OAuth 클라이언트를 쓰면 됩니다(1개 토큰이 공용)",
+        "calendar.readonly scope 를 포함해 refresh token 발급 → 아래 저장 — 또는 '토큰 출처'에 member:<구성원 id>",
+      ],
+      url: "https://console.cloud.google.com/apis/credentials",
+    },
+    fields: [
+      { key: "client_id", env: "GCALENDAR_CLIENT_ID", secret: false, required: true, label: "OAuth Client ID", hint: "xxxx.apps.googleusercontent.com" },
+      { key: "client_secret", env: "GCALENDAR_CLIENT_SECRET", secret: true, required: true, label: "OAuth Client Secret" },
+      { key: "refresh_token", env: "GCALENDAR_REFRESH_TOKEN", secret: true, required: true, label: "Refresh Token", hint: "calendar.readonly scope" },
+      { key: "token_source", env: "GCALENDAR_TOKEN_SOURCE", secret: false, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [Google 연결]로 저장한 자격 · 비우면 위 세 칸(Client ID/Secret/Refresh Token)을 씁니다" },
+      { key: "backfill_since", env: "GCALENDAR_BACKFILL_SINCE", secret: false, label: "언제부터", hint: "YYYY-MM-DD — 비우면 1년 전 일정부터" },
+    ],
+  },
+  // 파일 앱(#6921) — 토큰은 켠 사람의 연결뿐이다(붙여넣기 칸이 없다). 공통 규칙은 resumable/file-connector.ts.
+  onedrive: {
+    system: "onedrive",
+    label: "OneDrive",
+    guide: {
+      intro:
+        "[가져오기 ▸ 원드라이브]에서 [자료 가져오기]를 켜면 원드라이브 화면에서 [허용] 한 번으로 연결되고, 그 계정의 파일이 자료함에 쌓입니다" +
+        "(token_source=member:<켠 사람>). 바뀐 파일은 다시 읽고, 지운 파일은 자료함에서도 지웁니다. 권한은 읽기만 받습니다.",
+      steps: [
+        "[가져오기 ▸ 원드라이브]에서 [원드라이브 연결]을 눌러 계정을 고르고 [허용]",
+        "일부 폴더만 모으려면 '폴더'에 경로를 한 줄에 하나씩 적습니다(예: /기획/2026)",
+      ],
+      url: "https://onedrive.live.com/",
+    },
+    fields: [
+      { key: "token_source", env: "ONEDRIVE_TOKEN_SOURCE", secret: false, required: true, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [원드라이브 연결]로 저장한 계정" },
+      { key: "folders", env: "ONEDRIVE_FOLDERS", secret: false, label: "폴더", hint: "이 폴더와 그 아래만. 경로를 한 줄에 하나씩(예: /기획/2026). 비우면 전부" },
+    ],
+  },
+  dropbox: {
+    system: "dropbox",
+    label: "Dropbox",
+    guide: {
+      intro:
+        "[가져오기 ▸ 드롭박스]에서 [자료 가져오기]를 켜면 드롭박스 화면에서 [허용] 한 번으로 연결되고, 그 계정의 파일이 자료함에 쌓입니다" +
+        "(token_source=member:<켠 사람>). 바뀐 파일은 다시 읽고, 지운 파일은 자료함에서도 지웁니다. 권한은 읽기만 받습니다.",
+      steps: [
+        "[가져오기 ▸ 드롭박스]에서 [드롭박스 연결]을 눌러 계정을 고르고 [허용]",
+        "일부 폴더만 모으려면 '폴더'에 경로를 한 줄에 하나씩 적습니다(예: /기획/2026)",
+      ],
+      url: "https://www.dropbox.com/home",
+    },
+    fields: [
+      { key: "token_source", env: "DROPBOX_TOKEN_SOURCE", secret: false, required: true, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [드롭박스 연결]로 저장한 계정" },
+      { key: "folders", env: "DROPBOX_FOLDERS", secret: false, label: "폴더", hint: "이 폴더와 그 아래만. 경로를 한 줄에 하나씩(예: /기획/2026). 비우면 전부" },
+    ],
+  },
   // 도메인위키(#696) — 로컬 git 마크다운 미러(team_wiki) → 지식. 자격증명 없음(로컬 경로만). 인입 시 상대 .md·[[..]]·notion URL 링크를 #/k/ 로 정규화.
   "domain-wiki": {
     system: "domain-wiki",

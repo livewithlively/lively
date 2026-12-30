@@ -41,7 +41,7 @@ function savedToast(res: any, done: string): void {
 }
 
 const PAGE_TYPES = ['', 'decision', 'concept', 'how-to', 'reference', 'research', 'entity'];
-const KINDS = ['slack', 'email', 'discord', 'transcript', 'minutes', 'notion_doc', 'clickup_doc', 'drive_file', 'local_file', 'other'];
+const KINDS = ['slack', 'email', 'discord', 'transcript', 'minutes', 'notion_doc', 'clickup_doc', 'drive_file', 'onedrive_file', 'dropbox_file', 'calendar_event', 'local_file', 'other'];
 
 /** 목록 주소. */
 const LIST_HREF = '#/context/knowledge';
@@ -186,11 +186,11 @@ function isLivMadeDistiller(d): boolean {
 /** 자료 종류 → 사람 말 · 로고. 로고가 없는 종류(회의록·전사록·메일·그 밖)는 우리 선 글리프로 떨어진다(브랜드가 아니라 종류다). */
 const KIND_LABEL: Record<string, string> = {
   slack: '슬랙', discord: '디스코드', email: '메일', transcript: '회의 전사록', minutes: '회의록', notion_doc: '노션 문서',
-  clickup_doc: '클릭업 문서', drive_file: '드라이브 파일', local_file: '올린 파일', figma_comment: '피그마 코멘트',
+  clickup_doc: '클릭업 문서', drive_file: '드라이브 파일', onedrive_file: '원드라이브 파일', dropbox_file: '드롭박스 파일', calendar_event: '캘린더 일정', local_file: '올린 파일', figma_comment: '피그마 코멘트',
   github_issue: '깃허브 이슈', gitlab_issue: '깃랩 이슈', linear_issue: '리니어 이슈', zotero_item: 'Zotero 논문', other: '그 밖',
 };
 const KIND_SVC: Record<string, string> = {
-  slack: 'slack', notion_doc: 'notion', clickup_doc: 'clickup', drive_file: 'google-drive', figma_comment: 'figma',
+  slack: 'slack', notion_doc: 'notion', clickup_doc: 'clickup', drive_file: 'google-drive', onedrive_file: 'onedrive', dropbox_file: 'dropbox', calendar_event: 'google-calendar', figma_comment: 'figma',
   github_issue: 'github', gitlab_issue: 'gitlab', linear_issue: 'linear', email: 'google-gmail', zotero_item: 'zotero',
 };
 export function kindFace(kind: string, cls = ''): HTMLElement {

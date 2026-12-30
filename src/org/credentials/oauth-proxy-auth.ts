@@ -19,6 +19,7 @@ import { resolveGoogleOAuthClient, googleVaultReader } from "./google-token-sour
 import { LINEAR_APP_KIND, LINEAR_TOKEN_URL } from "./linear-oauth.js";
 import { GITHUB_APP_KIND, GITHUB_TOKEN_URL } from "./github-app.js";
 import { MICROSOFT_KIND, MICROSOFT_TOKEN_URL, resolveMicrosoftOAuthClient } from "./microsoft-oauth.js";
+import { FILE_APP_LIST, fileAppByKind, resolveFileAppClient } from "./file-app-oauth.js";
 import { refreshUnderSlotLock, type SlotLockDeps } from "./oauth-refresh-lock.js";
 import { logger } from "../../log.js";
 
@@ -63,10 +64,11 @@ export const GITHUB_USER_TOKEN_KIND = "github_pat";
 const DIRECT_OAUTH_TOKEN_URLS: Record<string, string> = {
   [GOOGLE_KIND]: GOOGLE_TOKEN_URL, [LINEAR_APP_KIND]: LINEAR_TOKEN_URL, [GITHUB_USER_TOKEN_KIND]: GITHUB_TOKEN_URL,
   [MICROSOFT_KIND]: MICROSOFT_TOKEN_URL, // #4211 — /common 끝점(회사·개인 계정 모두). 갱신마다 새 refresh_token 이 올 수 있다 → mergeRefreshedTokens 가 덮어쓴다
+  ...Object.fromEntries(FILE_APP_LIST.map((a) => [a.kind, a.tokenUrl])),   // #6921 원드라이브 · 드롭박스
 };
 /** 갱신에 쓸 OAuth 클라이언트가 **다른 kind 의 슬롯**에 사는 경우 — github_pat 묶음은 GitHub App(github_app/oauth:client)이 발급한 것이라 그 client 로 갱신한다.
  *  ⚠ 이 표가 없으면 [GitHub 연결] 8시간 뒤 도구·수집기가 전부 «발급처를 모릅니다» 로 죽는다(2026-08-28 dev 실측, #2247 GitHub 수집기 첫 run). */
-export const CLIENT_KIND_FOR: Record<string, string> = { [GITHUB_USER_TOKEN_KIND]: GITHUB_APP_KIND };
+export const CLIENT_KIND_FOR: Record<string, string> = { [GITHUB_USER_TOKEN_KIND]: GITHUB_APP_KIND, ...Object.fromEntries(FILE_APP_LIST.map((a) => [a.kind, a.clientKind])) };
 export function clientKindFor(authKind: string): string { return CLIENT_KIND_FOR[authKind] ?? authKind; }
 
 export function oauthTokenUrlFor(authKind: string | null | undefined): string | undefined {
@@ -186,6 +188,8 @@ export function githubRefreshClient(env: NodeJS.ProcessEnv): OAuthClientInfo | n
 async function defaultLoadClient(authKind: string): Promise<OAuthClientInfo | null> {
   if (authKind === GITHUB_USER_TOKEN_KIND) return githubRefreshClient(process.env) ?? vaultClient(authKind);
   if (authKind === MICROSOFT_KIND) return resolveMicrosoftOAuthClient(() => vaultClient(authKind));
+  const fileApp = fileAppByKind(authKind);
+  if (fileApp) return resolveFileAppClient(fileApp, () => vaultClient(authKind));
   //  [Google 연결](google_oauth) — 릴레이면 플랫폼 클라이언트(GOOGLE_OAUTH_CLIENT_*)가 먼저다(#4211). 종전엔 금고만 봐서 매니지드에선
   //   «OAuth 클라이언트 정보가 없습니다» 로 1시간 뒤 구글 도구가 끊겼다(플랫폼 클라이언트는 수집기 해소에만 걸려 있었다).
   //   구 kind(google_drive_oauth 등)는 그 kind 의 금고 client 로 발급된 토큰이라 종전대로 제 kind 를 본다.
