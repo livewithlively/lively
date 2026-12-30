@@ -67,9 +67,9 @@ check(inN.no.length === 0 && inN.runnable.join() === "claude,codex,shell", "I2 �
 // 모델 · 생각 깊이 — claude opus · 높음에 맞먹는 값
 const CLAUDE_M = ["fable", "opus", "sonnet", "haiku"], EFF = ["low", "medium", "high", "xhigh", "max"];
 check(JSON.stringify(F.studioAiFlags("claude", CLAUDE_M, () => EFF)) === JSON.stringify({ "--model": "opus", "--effort": "high" }), "F1 claude = opus · high");
-const codexEff = { "gpt-5.6-sol": ["low", "medium", "high", "xhigh", "max", "ultra"] };
-const cx = F.studioAiFlags("codex", ["gpt-5.6-sol", "gpt-5.6-terra"], (m) => codexEff[m] || []);
-check(cx["--model"] === "gpt-5.6-sol" && cx["--effort"] === "high", "F2 codex = gpt-5.6-sol · high", cx);
+const codexEff = { "gpt-6.2-sol": ["low", "medium", "high", "xhigh", "max", "ultra"] };
+const cx = F.studioAiFlags("codex", ["gpt-6.2-sol", "gpt-6.1-terra"], (m) => codexEff[m] || []);
+check(cx["--model"] === "gpt-6.2-sol" && cx["--effort"] === "high", "F2 codex = gpt-6.2-sol · high", cx);
 const ag = F.studioAiFlags("antigravity", ["gemini-3.8-flash-high", "gemini-3.8-flash-low"], () => ["low", "medium", "high"]);
 check(ag["--model"] === "gemini-3.8-flash-high" && ag["--effort"] === "high", "F3 antigravity = gemini-3.8-flash-high · high", ag);
 const gk = F.studioAiFlags("grok", ["grok-4.6"], () => ["low", "medium", "high", "xhigh"]);
@@ -79,8 +79,8 @@ check(JSON.stringify(cr) === "{}", "F4b Cursor 모델·강도는 계정 기본�
 // 카탈로그가 받지 않는 값은 그 축만 뺀다
 const noModel = F.studioAiFlags("codex", ["gpt-5.5"], () => ["low", "medium", "high"]);
 check(!("--model" in noModel) && noModel["--effort"] === "high", "F5 모델이 카탈로그에 없으면 모델만 뺀다", noModel);
-const noEff = F.studioAiFlags("codex", ["gpt-5.6-sol"], () => ["low", "medium"]);
-check(noEff["--model"] === "gpt-5.6-sol" && !("--effort" in noEff), "F6 그 모델이 high 를 안 받으면 강도만 뺀다", noEff);
+const noEff = F.studioAiFlags("codex", ["gpt-6.2-sol"], () => ["low", "medium"]);
+check(noEff["--model"] === "gpt-6.2-sol" && !("--effort" in noEff), "F6 그 모델이 high 를 안 받으면 강도만 뺀다", noEff);
 const blind = F.studioAiFlags("claude", [], () => []);
 check(blind["--model"] === "opus" && blind["--effort"] === "high", "F7 카탈로그를 못 받으면 표 값을 그대로(종전과 같다)", blind);
 check(JSON.stringify(F.studioAiFlags("opencode", ["x"], () => ["high"])) === "{}" && JSON.stringify(F.studioAiFlags("shell", [], () => [])) === "{}", "F8 표에 없는 하네스는 아무것도 안 넘긴다");

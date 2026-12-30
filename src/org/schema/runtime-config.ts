@@ -18,6 +18,12 @@ export async function initRuntimeConfigTable(pool: Pool): Promise<void> {
       version INT NOT NULL DEFAULT 1,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
+    -- 기존 웍스에는 새로운 안내문을 소급하지 않는다. 처음 만들어지는 행부터 새 기본값을 쓴다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS use_run_guide BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE org_runtime_config ALTER COLUMN use_run_guide SET DEFAULT true;
+    -- 새 웍스의 첫 설치와 그 재시도에만 쓴다. 설치된 앱마다 사용자가 고른 값은 org_app에 있다.
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS optional_apps_start_disabled BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE org_runtime_config ALTER COLUMN optional_apps_start_disabled SET DEFAULT true;
     INSERT INTO org_runtime_config(id) VALUES(1) ON CONFLICT DO NOTHING;
   `);
 }

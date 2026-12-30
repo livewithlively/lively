@@ -52,7 +52,7 @@ async function world(name, fn) {
     fs.rmSync(log, { force: true }); const from = w.hits.length;
     const child = spawn(process.execPath, [RUNNER, event], { cwd: proj, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...sandboxEnv({ home, tmp }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
       LIVELY_HOME: home, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: base, LIVELY_SESSION_ID: "box-flow", LIVELY_NODE_ID: "n1", LIVELY_HARNESS: "", LIVELY_OFF: "", LIVELY_HOOKS_OFF: "",
-      LIVELY_MODE: "", LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "cli", LIVELY_RUN_PROJECT: "", LVLY_TENANT_SLUG: "", LVLY_STORAGE_LOCALITY: "", LIVELY_HOOK_LIST_TTL_MS: "", LIVELY_HOOK_EVENT_BUDGET_MS: "", ...env } });
+      LIVELY_MODE: "", LIVELY_SESSION_KIND: "human", LIVELY_RUN_NESTED: "", CLAUDE_CODE_ENTRYPOINT: "cli", LIVELY_RUN_PROJECT: "", LVLY_TENANT_SLUG: "", LVLY_STORAGE_LOCALITY: "", LIVELY_HOOK_LIST_TTL_MS: "", LIVELY_HOOK_EVENT_BUDGET_MS: "", ...env } });
     let out = ""; child.stdout.on("data", (b) => { out += b; }); child.stderr.resume();
     child.stdin.end(JSON.stringify({ session_id: "conv-1", cwd: proj, hook_event_name: event, ...extra }));
     assert.equal(await new Promise((r) => child.on("close", r)), 0, "러너는 세션을 막지 않는다");
@@ -138,6 +138,46 @@ const cases = [
     r = await w.fire("Stop"); assert.ok(r.out.includes("k-two"), r.out);
     ok("D3 쉬던 중에 새로 생긴 지식은 턴 끝 판이 넣는다");
   }),
+  world("compact-guide", async (w) => {
+    w.hook("project-agents-inject", "project-agents-inject", "UserPromptSubmit", 10);
+    w.context = { ...w.context, changed: true, content: "프로젝트 안내", run_guide: { revision: "1", body: "웍스 공통 안내" } };
+    const prompt = async () => (await w.say()).out.includes("웍스 공통 안내");
+    assert.ok(await prompt());
+    assert.ok(!await prompt());
+    await w.fire("PreCompact", { agent_id: "child" });
+    await w.fire("PreCompact", {}, { LIVELY_SESSION_ID: "box-other" });
+    await w.fire("PreCompact", {}, { LVLY_TENANT_SLUG: "other" });
+    assert.ok(!await prompt(), "다른 대화나 하위 작업의 압축은 영향을 주지 않는다");
+    await w.fire("PreCompact");
+    for (const [input, env] of [[{ agent_id: "child" }], [{ agentId: "child" }], [{}, { LIVELY_RUN_NESTED: "1" }]]) {
+      const child = await w.fire("UserPromptSubmit", { prompt: "자식의 지시", ...input }, env);
+      assert.doesNotMatch(child.out, /웍스 공통 안내|프로젝트 안내/, "하위 작업이 부모가 받을 안내를 먼저 읽지 않는다");
+    }
+    assert.ok(await prompt(), "압축으로 사라진 안내를 다음 입력에 복구한다");
+    assert.ok(!await prompt());
+    await w.fire("SessionStart", { source: "resume" });
+    assert.ok(!await prompt(), "단순 재개에서는 반복하지 않는다");
+    await w.fire("SessionStart", { source: "compact" });
+    assert.ok(await prompt());
+    ok("압축 뒤 첫 지시에서만 같은 판의 안내를 다시 싣는다");
+    await w.fire("PreCompact");
+    w.context = null;
+    assert.equal((await w.say()).out.trim(), "", "게이트웨이 응답이 없으면 해제를 단정하지 않는다");
+    w.context = { found: true, project_id: null, changed: true, revision: 4, applied_revision: 4,
+      agent_context: "자료 정리 담당", run_guide: { revision: "2", body: "" } };
+    const detached = (await w.say()).out;
+    assert.match(detached, /프로젝트 #7 에서 떼어/);
+    assert.match(detached, /안내문을 해제/);
+    assert.match(detached, /자료 정리 담당/);
+    await w.fire("PreCompact");
+    w.context = { ...w.context, revision: 5, applied_revision: 5, agent_context: undefined };
+    const released = (await w.say()).out;
+    assert.match(released, /담당 에이전트가 해제/);
+    assert.doesNotMatch(released, /안내문을 해제|프로젝트 #7/);
+    w.context.changed = false;
+    assert.doesNotMatch((await w.say()).out, /해제|프로젝트 #7/);
+    ok("압축이 취소돼도 앞서 적용한 프로젝트·안내문·담당의 해제를 한 번씩 알린다");
+  }),
   world("turn", async (w) => {
     w.hook("project-auto-bind", "project-auto-bind", "UserPromptSubmit"); w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5); w.hook("project-agents-inject", "project-agents-inject", "UserPromptSubmit", 10);
     w.context = { ...w.context, changed: true, content: "규칙-하나" };
@@ -150,22 +190,45 @@ const cases = [
     assert.deepEqual(turn(), []); ok("E3 끝나면 나눠 쓴 답을 지운다");
     r = await w.say("/help"); assert.equal(r.ran.length, 3); assert.equal(ctx(r), 2);
     ok("E4 첫 훅이 묻지 않은 지시에선 뒤 훅들이 직접 묻는다");
+    await w.fire("PreCompact");
+    r = await w.say();
+    assert.equal(ctx(r), 1, r.hits.join("\n"));
+    assert.match(r.hits.find(h => h.includes("/project-context?")), /knownRevision=-1/);
+    assert.match(r.out, /규칙-둘/);
+    ok("압축 직후에는 자동 귀속 훅이 새 본문을 한 번만 받아 주입 훅과 나눈다");
   }),
   world("no-inject", async (w) => {   // 규칙 싣기(project-agents-inject)를 끈 조직 — 본문 revision 을 적는 훅이 없다
     w.hook("project-auto-bind", "project-auto-bind", "UserPromptSubmit"); w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5);
     const asks = (r) => r.hits.filter((h) => h.includes("/project-context?")); await w.say();
     let r = await w.say(); assert.equal(asks(r).length, 1, r.hits.join("\n")); assert.ok(asks(r)[0].includes("content=0"), asks(r)[0]);
     ok("E5 규칙을 싣는 훅이 없으면 두 번째 지시부터 본문을 청하지 않고, 답은 그대로 나눠 쓴다");
+    const refreshHooks = () => {
+      const dir = path.join(w.home, ".lively", "hook-list-cache");
+      for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f));
+    };
     w.hook("project-agents-inject", "project-agents-inject", "UserPromptSubmit", 10); w.context = { ...w.context, changed: true, content: "규칙-늦게" };
-    for (const f of fs.readdirSync(path.join(w.home, ".lively", "hook-list-cache"))) fs.rmSync(path.join(w.home, ".lively", "hook-list-cache", f));
+    refreshHooks();
     r = await w.say(); assert.ok(r.out.includes("규칙-늦게"), r.out);
     ok("E6 그 훅이 나중에 켜지면 본문 없는 답을 쓰지 않고 직접 물어 싣는다");
-  }),
-  world("slow-list", async (w) => {   // 게이트웨이가 느려도(2.2초 — 받기 상한 3초 안) 새 목록은 저장된다
-    w.hook("connect-turn-guard", "connect-turn-guard", "Stop"); fs.mkdirSync(path.join(w.proj, "liv")); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" }, liv = { cwd: path.join(w.proj, "liv") };
-    let r = await w.fire("Stop", liv, env); assert.equal(r.ran.length, 1); w.hooks = []; w.listDelay = 2200;
-    await w.fire("Stop", liv, env); r = await w.fire("Stop", liv, env); assert.deepEqual(r.ran, []);
-    ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
+    const injection = w.hooks.pop(); refreshHooks();
+    await w.fire("PreCompact");
+    w.context = { ...w.context, content: "압축 후 규칙", run_guide: { revision: "3", body: "압축 후 지침" } };
+    r = await w.say();
+    assert.equal(asks(r).length, 1);
+    assert.doesNotMatch(asks(r)[0], /content=0/);
+    await w.fire("SessionStart", { source: "compact" });
+    r = await w.say();
+    assert.equal(asks(r).length, 1);
+    assert.match(asks(r)[0], /content=0/, "주입 훅을 껐으면 압축 이후에도 본문을 한 번만 요청한다");
+    w.hooks.push(injection); refreshHooks();
+    r = await w.say();
+    assert.equal(asks(r).length, 2, r.hits.join("\n"));
+    assert.match(asks(r)[0], /content=0/);
+    assert.doesNotMatch(asks(r)[1], /content=0/);
+    assert.match(r.out, /압축 후 규칙/);
+    assert.match(r.out, /압축 후 지침/);
+    assert.doesNotMatch((await w.say()).out, /압축 후 지침/);
+    ok("E7 주입을 끈 동안 압축하면 본문을 한 번만 요청하고, 주입을 다시 켜면 그때 한 번 전달한다");
   }),
   world("list", async (w) => {
     w.hook("knowledge-recall-stop", "knowledge-recall", "Stop"); w.hook("g", "deny-write", "PreToolUse"); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" };
@@ -184,6 +247,29 @@ const cases = [
   }),
 ];
 const rs = await Promise.allSettled(cases);
+
+// F4는 다른 시나리오가 돌리는 자식 프로세스와 경쟁하지 않게 마지막에 확인한다.
+// 실제 받기 상한 3초와 서버 응답 지연 2.2초를 유지한다.
+const slowList = world("slow-list", async (w) => {
+  w.hook("connect-turn-guard", "connect-turn-guard", "Stop");
+  fs.mkdirSync(path.join(w.proj, "liv"));
+  const env = { LIVELY_HOOK_LIST_TTL_MS: "1" }, liv = { cwd: path.join(w.proj, "liv") };
+  const first = await w.fire("Stop", liv, env);
+  assert.deepEqual(first.ran, ["connect-turn-guard"]);
+  w.hooks = [];
+  w.listDelay = 2200;
+  const refresh = await w.fire("Stop", liv, env);
+  assert.equal(refresh.asked, 1, "저장본을 쓰는 동안 새 목록을 요청해야 한다");
+  const dir = path.join(w.home, ".lively", "hook-list-cache");
+  const files = fs.readdirSync(dir).filter(name => name.startsWith("Stop-"));
+  assert.equal(files.length, 1);
+  const cached = JSON.parse(fs.readFileSync(path.join(dir, files[0]), "utf8"));
+  assert.deepEqual(cached.hooks, [], "늦게 도착한 빈 목록을 저장한 뒤 종료해야 한다");
+  const next = await w.fire("Stop", liv, env);
+  assert.deepEqual(next.ran, []);
+  ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
+});
+rs.push(...await Promise.allSettled([slowList]));
 for (const r of rs) if (r.status === "rejected") console.error("FAIL", r.reason && r.reason.stack || r.reason);
 const failed = rs.filter((r) => r.status === "rejected").length;
 console.log(`hook-idle-flow tests: ${pass} passed${failed ? `, ${failed} worlds FAILED` : ""}`);

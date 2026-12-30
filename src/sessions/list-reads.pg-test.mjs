@@ -5,6 +5,7 @@
 //   S1 목록용 행의 모든 칸이 getSessionStates 와 같다(현재 · 이어진 · 정리 작업 행)     S2 이어진 행은 현재 행에 없고, 찾으면 준다 · 없는 id 는 없다
 //   S3 시킨 말 · 이름 · 대화 uuid 를 적은 직후의 목록에 바로 보인다                    S4 표시용 목록은 종전 조회와 같은 행 · 최근 순
 //   L1 실제 응답(GET /api/ui/terminal/sessions)에 도는 세션 · 지난 세션 · 위탁 세션의 값이 실리고, 이어진 옛 세션은 빠진다
+//   L2 시작하지 못하고 셸만 남은 세션은 떠 있어도 «꺼짐» 으로 나간다(#6999). 그 뒤에 일했으면 컴퓨터가 보고한 대로 나간다
 //   I1 앱 창 목록이 종전 조회와 같은 줄 · 같은 차례(마이크로초 차이까지)                 I2 연 창 · 닫은 창 · 고친 창이 바로 보인다
 //   W1 세션과 앱 창의 기억은 워크스페이스마다 따로다
 //   H1 자산 목록이 종전 조회와 같다                                                  H2 두 번째부터 본문을 다시 받지 않는다
@@ -136,7 +137,12 @@ try {
   assert.deepEqual(of(DEAD, "restorable", "lastPrompt", "livelyMode"), [true, "지난 세션에 시킨 말", "incognito"]);
   assert.deepEqual([by(WORKER).kind, by(WORKER).task.originLabel], ["task", "시킨 세션"]);
   assert.deepEqual(await list(), rows, "바뀐 것이 없으면 같은 응답이다");
-  node.close(); server.close(); ok("L1 실제 응답에 값이 실리고 이어진 옛 세션은 빠진다");
+  ok("L1 실제 응답에 값이 실리고 이어진 옛 세션은 빠진다");
+  await st.markSessionEnded(LIVE, { why: "launch_fail", code: 1, prov: true }, {}, 2000); rows = await list();
+  assert.deepEqual(of(LIVE, "agentState", "endNote"), ["exited", { why: "launch_fail", at: 2000, code: 1 }], "시작하지 못한 세션이 쉬는 중으로 나갔다");
+  await st.touchSessionBusy(LIVE, 2001); rows = await list();
+  assert.deepEqual(of(LIVE, "agentState", "endNote"), ["idle", undefined], "다시 켜서 일한 세션이 꺼짐으로 나갔다");
+  node.close(); server.close(); ok("L2 시작하지 못하고 셸만 남은 세션은 꺼짐으로 나간다");
 
   // ── 앱 창 ────────────────────────────────────────────────────────────────
   await db.query("INSERT INTO org_app(id, title, status) VALUES('pgt-memo', '메모', 'active')");

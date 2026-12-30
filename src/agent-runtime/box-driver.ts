@@ -7,7 +7,7 @@ import type { CreateInput } from "../terminal/catalog.js";
 import { carriedClaudeModel } from "../terminal/model-use-observer.js";
 import { readTalk, TALK_MAX, type Talk } from "./talk-log.js";
 import { appendSessionLog, moveSessionLogKey, sessionLogWatermark } from "../v6/session-log-store.js";
-import { captureConfirmed, logPlace, type Before, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { captureConfirmed, logPlace, NO_FILES, type Before, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, unansweredIn, unfinishedIn, waitingIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
@@ -82,8 +82,7 @@ interface Ahead { from:number; upto:number; data:Buffer; late():void }
 
 // 사람이 열었거나 자동화가 일반 생성 경로로 연 대화만 옮긴다. 상시·앱·위탁·로그인·수집은 각자의 관리자가 자리를 정한다.
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
-/** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
-export const NO_FILES=sha256("lively:no-files");
+export { NO_FILES };
 const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024, UNREAD_TAIL=2*1024*1024;
 /** 도구의 결과가 적히기를 기다리는 때와, 함께 부른 나머지가 끝나기를 기다리는 때. 한 번에 읽어 볼 만큼. */
 const RESULT_MS=3_000, REST_MS=1_000, AHEAD_MAX=32*1024*1024;
@@ -362,7 +361,8 @@ export function boxDriver(d:BoxDeps) {
       const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
         hostProfile:made.hostProfile,firstLine:first};
       await stage(seat,base,"transcript",turn.transcript);
-      const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
+      const kept=m.lost && typeof m.lost.confirmed!=="number" ? null :
+        m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) {
         const data=await sideBytes(m,kept!,f);
         await stage(seat,base,"side/"+f.name,{bytes:data.length,sha256:f.sha256,read:async (x,y)=>data.subarray(x,y)});
@@ -377,7 +377,7 @@ export function boxDriver(d:BoxDeps) {
       d.arriving(to.place,to.run);
       // 사람이 고른 대로 옮긴 것이 아니면 AI에게 할 말이 따라간다(transfer-texts). 줄여서 열지 묻는 창이 뜨면 그 말이 사람을 기다리느라 들어가지 못한다.
       const asIs=!!m.lost || !!m.redirected || !m.request.chosen;
-      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(asIs ? {resumeAsIs:true} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {reportAttempt:to.attempt})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.bytes,sha256:turn.transcript.sha256}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);

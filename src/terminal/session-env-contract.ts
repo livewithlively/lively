@@ -75,6 +75,12 @@ export const KEEP_CMNDS = [
 //  선언 순서가 곧 렌더 순서다(집합이 같아도 diff 가 튀지 않게 결정적으로).
 export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
   {
+    title: "실행별 임시 설정",
+    names: ["LIVELY_NO_AUTO_UPDATE", "LIVELY_SESSION_HISTORY_ROOT"],
+    keep: "never",
+    why: "임시 설정을 쓰는 대화는 키트 재설치를 막고 기록 원본 위치를 넘긴다. 격리된 판에서는 사용자 전환을 마친 뒤 설정한다.",
+  },
+  {
     title: "로케일",
     names: ["LANG", "LC_ALL", "LC_CTYPE"],
     keep: "sudo-default",
@@ -98,6 +104,12 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
     why:
       "#852 — 이 pane 이 어느 터미널 세션인지. 하네스가 MCP 헤더 x-lively-session 으로 되보내 게이트웨이가 " +
       "작업의 세션을 자동 기록한다. 세션 id 는 게이트웨이가 만든 공개 식별자라 비밀 아님 — 입장 권한은 따로 본다.",
+  },
+  {
+    title: "대화별 실행 정보",
+    names: ["LIVELY_SESSION_ATTEMPT", "LIVELY_SESSION_ASSET_FILE", "LIVELY_SESSION_REPORT_ID"],
+    keep: "never",
+    why: "사용자 전환 이후 하네스에 공개 시도 번호와 종료 보고 번호, 전용 자격 파일이 필요한지 여부만 넘긴다. 파일이 없으면 공용 자격으로 바꾸지 않는다.",
   },
   {
     title: "세션 종류",
@@ -292,16 +304,18 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
     why: "공유 기기에서 멤버별 Codex 폴더를 지정하고 호스트의 인증 환경 변수는 빈 값으로 가린다. 격리 세션으로 전달하지 않는다.",
   },
   {
+    title: "대화별 도구 적용 범위",
+    names: ["LIVELY_ASSET_SCOPE"],
+    keep: "never",
+    why: "비격리 세션에만 싣는다. 격리 세션은 그 대화의 자격 파일에서 같은 대화의 실행 번호와 판, 필수 훅을 읽는다.",
+  },
+  {
     title: "비격리 전용 — 보존 금지",
     names: ["CLAUDE_CONFIG_DIR", "LIVELY_TOKEN", "LIVELY_MCP_TOKEN"],
     keep: "never",
     why:
-      "셋 다 코어가 **비격리 분기에서만** 싣는다(sessions.ts else). 격리 세션은 uid 로 홈이 갈려 이 값들이 " +
-      "필요 없다 — CLAUDE_CONFIG_DIR 은 멤버 자기 $HOME/.claude 로 네이티브 격리(#346 흡수), LIVELY_TOKEN 은 " +
-      "멤버 홈의 ~/.lively/token 을 session-env.sh ⑥ 이 읽는다. " +
-      "LIVELY_MCP_TOKEN(#2234)은 **결함이 아니라 설계 차이**다(T0 판정): 격리 세션의 MCP 는 그 멤버 홈의 공유 " +
-      "토큰으로 나가므로 «남의 신원» 사고는 구조적으로 안 나고(그 홈이 이미 그 멤버 것), 잃는 것은 세션 바인딩된 " +
-      "최소권한 토큰뿐이며 세션 귀속은 LIVELY_SESSION_ID 헤더가 따로 살아 있다. " +
+      "셋 다 코어가 비격리 분기에서만 tmux에 싣는다. 격리 대화에서는 사용자 전환 뒤에만 전용 설정 폴더를 지정한다. " +
+      "실행 범위가 있는 격리 대화는 세션 자격 파일만 읽고, 일반 격리 대화는 종전대로 해당 구성원 홈의 로그인을 쓴다. " +
       "⚠ 여기 있는 이름을 env_keep 으로 옮기지 마라 — 옮기면 비격리용 값이 격리 세션의 멤버 홈 자격과 겹쳐 " +
       "«어느 신원으로 나갔나» 가 다시 두 갈래가 된다.",
   },

@@ -277,10 +277,12 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   assert.ok(other.indexOf("placeForkCopy(") > 0 && other.indexOf("placeForkCopy(") < other.indexOf("launchSession("), "기록을 옮긴 **뒤** 띄운다(중앙)");
   assert.doesNotMatch(other, /writeForkCopy\(/, "🔴 그 자리에 이미 있는 (남의) 기록을 확인 없이 덮는다 — placeForkCopy 로");
   assert.ok(other.indexOf('"forkStage"') > 0 && other.indexOf('"forkStage"') < other.indexOf("launchSession("), "기록을 보낸 **뒤** 띄운다(고른 PC)");
-  assert.match(other, /launchSession\(user, input, \{ nodeId: target, invites: await validateInvites\(shareWith, me\), nodeOp: "forkSession", hostProfile: targetHostProfile \}\)/, "🔴 고른 PC 에서 내 이름으로 · forkSession · 기록을 둔 자리와 같은 hostProfile");
-  assert.match(other, /launchSession\(user, input, \{ nodeId: "", invites: \[\] \}\)/, "중앙이면 누른 사람 이름으로 중앙에서");
+  assert.match(body, /const previousId = owner === me \? id : undefined;/, "원본 주인만 이전 대화의 자산과 권한 상한을 잇는다");
+  assert.match(body, /launchSession\(user, input, \{ previousId, nodeId, invites, \.\.\.\(nodeId \? \{ nodeOp: "forkSession" as const \} : \{\}\) \}\)/, "같은 자리에 복제할 때도 원본과의 관계를 전달한다");
+  assert.match(other, /launchSession\(user, input, \{ previousId, nodeId: target, invites: await validateInvites\(shareWith, me\), nodeOp: "forkSession", hostProfile: targetHostProfile \}\)/, "🔴 고른 PC 에서 내 이름으로 · forkSession · 기록을 둔 자리와 같은 hostProfile");
+  assert.match(other, /launchSession\(user, input, \{ previousId, nodeId: "", invites: \[\] \}\)/, "중앙이면 누른 사람 이름으로 중앙에서");
   //  고른 컴퓨터의 접근·연결·받을 줄 아는지는 기록을 옮기기 **전에** 본다.
-  assert.ok(body.indexOf("requireCreatableNode(me, place.target)") > 0 && body.indexOf("requireCreatableNode(me, place.target)") < body.indexOf("copyFrom("), "🔴 못 쓰는 컴퓨터로 기록부터 옮긴다");
+  assert.ok(body.indexOf("requireCreatableNode(me, place.target, harness)") > 0 && body.indexOf("requireCreatableNode(me, place.target, harness)") < body.indexOf("copyFrom("), "🔴 못 쓰는 컴퓨터로 기록부터 옮긴다");
   assert.ok(body.indexOf("forkTargetRefusal(") > 0 && body.indexOf("forkTargetRefusal(") < body.indexOf("copyFrom("));
   //  노드로 보낼 hostProfile 은 launchSession 이 그 PC 에 실을 값과 같은 셈이어야 한다(다르면 그 PC 의 하네스가 다른 설정 폴더를 본다).
   assert.match(body, /const targetHostProfile = place\.target \? await getNode\(place\.target\)\.then\(\(n\) => !!n && nodeHostProfile\(n, me\)\)/);

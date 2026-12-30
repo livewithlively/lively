@@ -7,6 +7,9 @@ const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",mon
 export const asideFolder=(m:Pick<Transfer,"id"|"created">)=>"이어받은 파일 "+new Date(m.created+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".")+" "+m.id.slice(0,4);
 // 하네스를 새로 띄우므로 셸도 새로 뜬다. 앞에서 cd 한 폴더를 그대로 믿으면 엉뚱한 자리에 쓴다.
 const SHELL="셸은 작업 폴더의 맨 위에서 새로 시작합니다.";
+export const talkOnlyText=(from:string,to:string)=>
+  `[라이블리] ${from} 연결이 끊겨 ${to}에서 대화를 이어갑니다. 작업 폴더의 파일은 옮기지 못했습니다. `+
+  "사용자가 보낸 요청이 곧이어 전달됩니다. 이전 작업은 반복하지 마세요. 다음 답변에서 파일을 옮기지 못했다고 알리고, 작업에 필요한 파일과 변경 사항을 먼저 확인하세요.";
 export interface Aside { folder:string; count:number; files:string[]; /** 저장소마다 새로 만든 가지. 원래 저장소에서 바로 보이는 것만 있다. */ branches?:Record<string,string|null>; /** 앞서 따로 둔 자리에 이어서 놓은 것 */ at?:Record<string,string> }
 
 // 합쳤는지는 따로 둔 것이 없어졌는지로 안다(folder-versions.ts). 남아 있으면 다음에 옮길 때 다시 겹친 것으로 본다. 저장소는 가지를 병합해도

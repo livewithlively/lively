@@ -15,7 +15,7 @@ import { pickPersonEvents, rememberSeen, streamEvent, phaseEventKind, SEEN_MAX, 
 import { pushAlertOf } from "../../kit/client-core/push.mjs";
 import { logger } from "../log.js";
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
-import { pushAccounts, pushRelayTarget, sendPush, type PushRelayTarget } from "./relay.js";
+import { pushAccounts, pushRelayTarget, sendPush, pushTenantKey, type TenantPushTarget } from "./relay.js";
 
 // ── 세션 ────────────────────────────────────────────────────────────────────
 
@@ -100,7 +100,7 @@ export async function sweepPersonPush(now: number = Date.now()): Promise<{ membe
     const account = String((m.identities ?? []).find((i) => i.system === "lvly_account")?.external_id ?? "").trim().toLowerCase();
     if (!account || !accounts.has(account)) continue;
     members++;
-    const key = `${t.slug}\u0000${m.id}`;
+    const key = `${pushTenantKey(t.tenantId, t.slug)}\u0000${m.id}`;
     const cur = cursors.get(key) ?? { since: new Date(now - PERSON_COLD_WINDOW_MS).toISOString(), seen: new Set<string>() };
     try {
       const startedAt = Date.now();
@@ -130,8 +130,9 @@ const kicks = new Map<string, { timer: ReturnType<typeof setTimeout> | null; run
 export function kickPersonPush(): void {
   const t = currentTenant();
   if (!t) return;                                             // 테넌트를 모르는 자리(단일 배포) — 매니지드가 아니면 보낼 곳도 없다
-  const k = kicks.get(t.slug) ?? { timer: null, running: false, again: false };
-  kicks.set(t.slug, k);
+  const key = pushTenantKey(t.id, t.slug);
+  const k = kicks.get(key) ?? { timer: null, running: false, again: false };
+  kicks.set(key, k);
   if (k.running) { k.again = true; return; }
   if (k.timer) return;
   k.timer = setTimeout(() => { k.timer = null; void runKick(t, k); }, PERSON_KICK_DEBOUNCE_MS);
@@ -145,6 +146,7 @@ async function runKick(t: TenantContext, k: { running: boolean; again: boolean }
   finally {
     k.running = false;
     if (k.again) { k.again = false; kickPersonPushIn(t); }
+    else kicks.delete(pushTenantKey(t.id, t.slug));
   }
 }
 
@@ -156,12 +158,13 @@ function kickPersonPushIn(t: TenantContext): void { withTenant(t, () => kickPers
 const WS_LABEL_TTL_MS = 60_000;
 const wsLabels = new Map<string, { label: WsLabelInput | null; at: number }>();
 
-async function workspaceLabel(t: PushRelayTarget): Promise<WsLabelInput | null> {
-  const hit = wsLabels.get(t.slug);
+async function workspaceLabel(t: TenantPushTarget): Promise<WsLabelInput | null> {
+  const key = pushTenantKey(t.tenantId, t.slug);
+  const hit = wsLabels.get(key);
   if (hit && Date.now() - hit.at < WS_LABEL_TTL_MS) return hit.label;
   const { hereWorkspaceLabel } = await import("../v6/notify-scope.js");
   const label = await hereWorkspaceLabel().catch(() => null);
   if (wsLabels.size >= 2_000) wsLabels.delete(wsLabels.keys().next().value!);
-  wsLabels.set(t.slug, { label, at: Date.now() });
+  wsLabels.set(key, { label, at: Date.now() });
   return label;
 }

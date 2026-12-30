@@ -34,6 +34,8 @@ const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
 const DB = "lively_pgt_node_action_6097";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-6097-nodeact-"));
+// 가상 노드의 정리 요청은 실제 하네스를 찾을 필요가 없다. 설치된 CLI가 개인 설정을 만들지 않게 한다.
+process.env.LIVELY_HARNESS_BIN_DIR = TMP;
 process.env.TERMINAL_ROOT_PERSONAL = path.join(TMP, "personal");
 process.env.TERMINAL_ROOT_SHARED = path.join(TMP, "shared");
 process.env.CONNECTOR_SECRET_KEY ??= "pgt-only-key-not-for-prod-0123456789abcdef";
@@ -211,6 +213,31 @@ try {
   await itemsPool.query(`INSERT INTO org_cron(id, action, params, interval_sec, enabled) VALUES('jl-h','agent_headless',$1,3600,true)`, [JSON.stringify({ prompt: "p", requester: OWNER })]);
   const l2 = await reasonOf();
   chk("L1 대조군 — 헤드리스 잡에 이름 → lane_names_me", l2 === "lane_names_me", l2);
+
+  // 같은 자동 정리 번호로 두 번 조회하는 사이에 담당자가 달라진 경우.
+  const oldQuery = itemsPool.query;
+  let changed = false;
+  try {
+    itemsPool.query = async function (...args) {
+      const result = await oldQuery.apply(this, args);
+      if (!changed && args[1]?.[0]===JID && /SELECT[\s\S]+FROM org_cron WHERE id=\$1/.test(args[0])) {
+        changed = true;
+        await oldQuery.call(this,"UPDATE org_cron SET params=params || $2::jsonb WHERE id=$1",[JID, { requester: OTHER }]);
+      }
+      return result;
+    };
+    r = await cron("cron_set", { id:JID, enabled:false }, U(OWNER));
+  } finally { itemsPool.query = oldQuery; }
+  const replacement = await job(JID);
+  chk("L2 정리 예약의 담당이 바뀌면 새 담당의 예약을 끄거나 덮어쓰지 않는다",
+    changed && r.status===409 && replacement.enabled && replacement.params.requester===OTHER, r.status);
+
+  // 예전에 일반 예약이 정리 전용 번호를 먼저 차지한 경우도 새 정리 예약으로 쓰지 않는다.
+  await itemsPool.query("UPDATE org_cron SET action='metric_measure',enabled=false,params=$2 WHERE id=$1",[JID, { requester: OTHER }]);
+  r = await tryit(() => setNodeEvictAuto({ nodeId:"pc-owner", actor:OWNER, admin:false, enable:true }));
+  const unrelated = await job(JID);
+  chk("L3 다른 작업이 같은 번호를 쓰면 자동 정리를 켜도 그 작업을 활성화하지 않는다",
+    r.status===409 && !unrelated.enabled && unrelated.params.requester===OTHER, r.status);
 } finally {
   await itemsPool.end().catch(() => {});
   await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});

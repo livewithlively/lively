@@ -1,5 +1,6 @@
 // #6759 — 앱 화면을 불러오는 파일(web/app-ui.ts)과 앱 화면 빌드(app-ui-build.mjs)의 약속.
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -160,15 +161,25 @@ test("셸은 새 판을 받을 때와 다시 읽은 뒤에 알리고, 지난 세
   for (const [id, draw] of [["archive", "renderPast"], ["trash", "renderTrash"]]) {
     const { outputFiles } = await build({ entryPoints: [path.join(root, `apps/builtin/${id}/ui/main.ts`)], bundle: true, format: "esm", write: false,
       plugins: [{ name: "stub", setup(b) {
+        b.onResolve({ filter: /^@lively\/shell$/ }, () => ({ path: path.join(root, "web/lib/proj-none.ts") }));
         b.onResolve({ filter: /^\.\/(app\.js|.*\.css)$/ }, (a) => ({ path: a.path, namespace: "stub" }));
-        b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: a.path === "./app.js" ? `export const ${draw} = (host, data) => { globalThis.T.drawn.push(data); };` : "", loader: "js" }));
+        b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: a.path === "./app.js" ? `export const ${draw} = (host, data, refresh, option) => { globalThis.T.drawn.push(data); globalThis.T.options.push(option); };` : "", loader: "js" }));
       } }] });
     const { mount } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
-    let now = "첫 판"; const hear = new Set(); T.drawn = [];
-    const off = mount({}, { app: id, shell: { desk: { data: () => now, onData: (f) => { hear.add(f); return () => hear.delete(f); }, refresh() {}, aside: {} } } });
+    const host = new EventTarget(), hear = new Set();
+    let now = "첫 판", route = "#/" + id;
+    T.drawn = []; T.options = [];
+    const off = mount(host, { app: id, shell: { route: () => route,
+      desk: { data: () => now, onData: (f) => { hear.add(f); return () => hear.delete(f); }, refresh() {}, aside: {} } } });
+    if (id === "trash") {
+      assert.equal(getEventListeners(host, "trash-tab").length, 1);
+      route = "#/trash?tab=src";
+    }
     now = "다음 판"; for (const f of hear) f();
     assert.deepEqual(T.drawn, ["첫 판", "다음 판"], id);
+    if (id === "trash") assert.deepEqual(T.options, [undefined, "src"], "기존 휴지통과 원본 앱에서 지정한 탭을 구분한다");
     off(); assert.equal(hear.size, 0, id);
+    assert.equal(getEventListeners(host, "trash-tab").length, 0, id);
   }
 });
 

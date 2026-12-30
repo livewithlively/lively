@@ -25,15 +25,15 @@ export async function fakeComputers({ at, inT, T1 }) {
       const data = m.op === "runTask" ? { sessionId: `box-${n.id}-${k}`, taskDir: `/w/${n.id}/t${m.args.taskId}`, workspace: "/w" } : m.op === "tailTask" ? n.log ? cut(n.log, m.args.from) : n.tail : { ok: true };
       n.ws.send(J({ t: "res", id: m.id, ok: true, data }));
     });
-    n.ws.send(J({ t: "hello", ver: PROTO_VER, node: n.id, agentVer: "test", platform: "darwin", caps: n.caps, harnesses: ["claude", "codex", "grok", "antigravity"] }));
+    n.ws.send(J({ t: "hello", ver: PROTO_VER, node: n.id, agentVer: "test", platform: n.platform, caps: n.caps, harnesses: ["claude", "codex", "grok", "antigravity"] }));
     n.ws.send(J({ t: "state", sessions: [], res: { cpus: 8, load1: 0, mem_total_mb: 32000, mem_free_mb: 16000, disk_total_mb: 900000, disk_free_mb: 500000 } }));
     if (!(await until(async () => (await inT(() => nodes.getNode(n.id)))?.agent_caps?.length === n.caps.length))) throw new Error("가짜 컴퓨터가 붙지 않았다");
   };
   return {
     OPS, join,
     /** 새 컴퓨터 — onWork = 에이전트의 실행으로 도는 위탁을 부탁받았을 때({error} 면 거절 · {} 면 답하지 않는다 · 없으면 받았다고 한다) · log = 판이 남긴 기록(글이면 진짜처럼 잘라 주고, null 이면 읽지 못한다). 비워 두면 tail 을 그대로 준다. */
-    add: async (id, owner, caps = [...OPS, CODEX_LEASE_CAP]) => {
-      const { token } = await inT(() => nodes.createNode({ id, owner, shared: true })), n = { id, token, caps, got: [], log: undefined, tail: { chunk: "", next: 0, done: false, exit: null } };
+    add: async (id, owner, caps = [...OPS, CODEX_LEASE_CAP], platform = "darwin") => {
+      const { token } = await inT(() => nodes.createNode({ id, owner, shared: true })), n = { id, token, caps, platform, got: [], log: undefined, tail: { chunk: "", next: 0, done: false, exit: null } };
       await join(n); all.push(n); return n;
     },
     /** 그 컴퓨터가 그 위탁으로 받은 판들 — 에이전트의 실행으로 도는 것(agent-runtime/delegated-live). */

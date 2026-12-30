@@ -109,6 +109,8 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
       method: 'POST',
       body: JSON.stringify({
         harness, flags, ...(t ? { initialPrompt: t } : {}),
+        ...(run?.agentKey ? { agent_key: run.agentKey } : {}),
+        ...(run?.sessionAssets ? { session_assets: run.sessionAssets } : {}),
         ...(opts && opts.label && opts.label.trim() ? { label: opts.label.trim() } : {}),
         ...(taskIds.length ? { taskIds } : taskId > 0 ? { taskId } : {}),
         // [⚙] 기본값 넷(#3778) — run 이 없으면(구 호출자) 종전대로 기억된 자동 승인만.

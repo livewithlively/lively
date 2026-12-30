@@ -307,6 +307,8 @@
 .dsl-by-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--mint-deep); }
 .dsl-by-bar.is-high > i { background: var(--warn-ink); }
 .dsl-by-note { font-weight: 500; color: var(--muted-head); }
+.dsl-ag-choice { flex: 1; min-width: 0; }
+.dsl-ag-choice > a.cxc-name { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--blue); }
 .dsl-ag-list { flex: 1; min-width: 0; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; text-align: left; }
 .dsl-ag-opt { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .dsl-ag-opt:has(input:checked) { border-color: var(--mint-deep); background: var(--bg-tint); }

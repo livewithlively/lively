@@ -5,7 +5,7 @@
 //   🔴 «봤나» 를 칸 하나 어긋나게 읽으면 — 안 본 결과가 있는데 «봤다» 로 적혀 꺼진 세션의 작업 완료 점이 사라진다(이번 신고의 바로 그 증상).
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { endNoteOf, buildEndNote, harnessEndVerdict, isLostCandidate, endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type LostCandidateFacts } from "./session-end.js";
+import { endNoteOf, buildEndNote, harnessEndVerdict, isLostCandidate, endNoteForRow, lastResultSeenFrom, markLaunchFailed, LAST_RESULT_SEEN_FMT, type LiveRowEnd, type LostCandidateFacts, type SessionEndNote } from "./session-end.js";
 
 test("E1 endNoteOf — 모양이 틀리면 null(지어내지 않는다) · 판 표식만 있는 값도 읽는다", () => {
   for (const v of [null, undefined, 3, "x", [], {}, { v: 2 }, { v: "1" }, { v: 1, why: "reclaim" }, { v: 1, why: "nope", at: 1 }, { v: 1, why: "stop", at: "1" }]) {
@@ -95,4 +95,28 @@ test("E6 lastResultSeenFrom(표 E) — 마지막 작업이 마지막 붙음·열
   assert.equal(lastResultSeenFrom("100 200 150"), undefined, "공백 구분(옛 형식)은 모름");
   assert.equal(lastResultSeenFrom(""), undefined);
   assert.equal(lastResultSeenFrom("1|2|3|4"), undefined);
+});
+
+test("E7 markLaunchFailed — 시작하지 못하고 셸만 남은 세션은 떠 있어도 «꺼짐» 이다 · 그 뒤에 일했거나 모르는 줄은 그대로", () => {
+  const FAIL: SessionEndNote = { v: 1, at: 100, why: "launch_fail", code: 1, prov: true };
+  const run = (row: Partial<LiveRowEnd>, note: SessionEndNote | null = FAIL, busy: number | null = null): LiveRowEnd => {
+    const s: LiveRowEnd = { id: "box-a", agentState: "idle", ...row };
+    markLaunchFailed([s], new Map([["box-a", { end_note: note, last_busy: busy }]]));
+    return s;
+  };
+  const off: Array<[string, LiveRowEnd]> = [
+    ["M1 보고 있는 세션", run({})], ["M1 탭이 없는 세션", run({ agentState: "offline" })], ["M4 작업 시각이 기록과 같다", run({ lastActive: 100 }, FAIL, 100)], ["M7 연결된 컴퓨터", run({ node: { online: true } })],
+  ];
+  for (const [n, s] of off) assert.deepEqual([s.agentState, s.endNote], ["exited", { why: "launch_fail", at: 100, code: 1 }], n);
+  const same: Array<[string, LiveRowEnd]> = [
+    ["M2 기록 뒤에 일했다(목록)", run({ lastActive: 101 })], ["M3 기록 뒤에 일했다(장부)", run({}, FAIL, 101)],
+    ["M5 일하는 중", run({ working: true })], ["M5 묻는 중", run({ awaiting: true })],
+    ["M6 끊긴 컴퓨터", run({ node: { online: false } })], ["M6 관측 못 함", run({ observed: false })],
+    ...([{ v: 1, at: 100, why: "launch_fail" }, { v: 1, at: 100, why: "reclaim" }, { v: 1, at: 100, why: "harness_crash", code: 1 }, { v: 1, at: 100, why: "harness_crash", code: 1, prov: true }, { v: 1 }, null] as Array<SessionEndNote | null>)
+      .map((n): [string, LiveRowEnd] => [`M8 ${JSON.stringify(n)}`, run({}, n)]),
+  ];
+  for (const [n, s] of same) assert.deepEqual([s.agentState, s.endNote], ["idle", undefined], n);
+  const alone: LiveRowEnd = { id: "box-b", agentState: "idle" };
+  markLaunchFailed([alone], new Map());
+  assert.equal(alone.agentState, "idle", "M8 장부에 없는 세션");
 });

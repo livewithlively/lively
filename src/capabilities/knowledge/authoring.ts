@@ -40,6 +40,8 @@ import { knowledgeAnchors, type AnchorCache } from "./style-resolve.js";
 import { allowedAnchorDates, changedLineFilter, normalizeHomePathsCounted } from "../../v6/writing-resolve.js";
 import { isExemptKnowledge, ruleLevel } from "../../org/policies/writing-format.js";
 import { getWritingFormat } from "../../org/store/runtime-config.js";
+import { isMemoryName } from "../../v6/knowledge-memory.js";
+import { parseMemoryOption, writeMemory } from "./memory.js";
 
 // #1442 소프트캡 — 아래 다섯 짧은 필드(name·title·supersedes·parent_name·change_note)엔 zod .max() 를 두지
 //  않는다. SDK 는 검증을 핸들러 앞에서 하므로 그 max 가 body_md(최대 200,000자)까지 통째로 튕겨 재전송을
@@ -61,6 +63,7 @@ function parseDerivedFrom(raw: unknown): number[] | undefined {
 }
 
 const knowledgeSaveInput = {
+  memory: z.boolean().optional().describe("true면 현재 담당의 개인 기억으로 남긴다. 반복되는 실수를 고치거나 다음 업무에도 쓸 결정을 할 때 제목과 교훈을 2,000자 안에 적는다. 원자료가 있으면 derived_from을 함께 보낸다. 새 기억은 name을 비우고, 수정은 name과 expected_version을 보낸다. 대화 원문과 팀 지식은 넣지 않는다."),
   name: z.string().optional()
     .describe(`지식 이름(슬러그) — 없으면 title·본문에서 자동 생성. 기존 지식을 고칠 땐 그 이름을 그대로. ${softCapHint(CAPS.name)}`),
   title: z.string().optional()
@@ -202,6 +205,7 @@ export const knowledgeSave: Capability = {
         // #5169 검색 제외 — 불리언만 받는다. 문자열 "false" 를 조용히 버리면 «검색에서 빼라» 를 실은 저장이 검색에 그대로 남는다.
         if (b.searchable != null && typeof b.searchable !== "boolean") throw new HttpError(400, "searchable 은 true|false");
         return {
+          memory: parseMemoryOption(b.memory),
           name: b.name ? String(b.name) : undefined,
           title: b.title ? String(b.title) : undefined,
           body_md, provenance, lifecycle,
@@ -225,6 +229,13 @@ export const knowledgeSave: Capability = {
   handler: async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     // #4501 평문 시크릿 차단 — 맨 앞(어떤 조회·게이트보다 먼저). edit 의 old 는 «지금 본문» 이라 건너뛴다(지우는 편집을 막지 않게).
     assertNoContentSecrets(input, new Set(["edits.*.old"]));
+    if (input.memory === true || isMemoryName(input.name)) {
+      if (input.memory === false || input.is_folder || input.lifecycle === "pending" || input.parent_name || input.supersedes || input.style_fix
+          || input.searchable === false || input.provenance === "observed") {
+        throw new HttpError(400, "개인 기억에는 제목, 내용, 원자료와 수정 정보만 지정하세요.");
+      }
+      return writeMemory(user, ctx, input);
+    }
     // #1442 짧은 메타 필드 조정 — **맨 앞에서 한 번**. 아래 경로 전체(인입 게이트·리비전 제안·store)가
     //  조정된 값을 보게 하려면 여기여야 한다. capped(조정 보고)는 성공 return 마다 실어 호출자가 반드시 본다.
     //  MCP·REST 어느 경로로 와도 같은 판정을 받는다(REST 는 zod 를 안 타므로 이 자리가 유일한 상한 지점).

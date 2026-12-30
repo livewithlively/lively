@@ -5,7 +5,7 @@
 //  이 파일의 어려운 부분은 CRUD 가 아니라 `classifierInbox` 다 — "이 분류기가 지금 맡은 지식은 무엇인가".
 //  배타 배정(한 지식은 가장 앞선 분류기 하나에만)을 SQL 한 번으로 풀어야 하고, 그게 아니면 분류기를 둘
 //  만드는 순간 둘이 같은 지식을 동시에 분류해 서로의 제안을 덮는다.
-import { audit, itemsPool, q } from "../core.js";
+import { audit, itemsPool, knowledgeVisWhere, q } from "../core.js";
 import { takeOn } from "../agent/in-charge.js";
 import { bumpCoverageVersion } from "../distill/coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
 import { isClaimingLane } from "../distill/lanes.js";
@@ -122,7 +122,7 @@ export async function getClassifier(idOrKey: number | string): Promise<Classifie
  *   (classifier-lanes.pg-test.mjs ⑦ · classifier-lane-stack.pg-test.mjs)
  *  @internal 테스트 노출(classifier-lane-stack.pg-test.mjs — 앱 역할에서 계획을 잰다).
  */
-export async function inboxWhere(r: ClassifierRow): Promise<{ where: string; params: unknown[] }> {
+export async function inboxWhere(r: ClassifierRow, viewer?: string | null): Promise<{ where: string; params: unknown[] }> {
   const params: unknown[] = [];
   const where = scopeWhere(r, params);
   //  SQL 은 상위집합만 거르고 «맡은» 판정은 isClaimingLane 한 곳에서 한다 — 크론·커버리지와 판정이 갈리지 않게.
@@ -133,8 +133,9 @@ export async function inboxWhere(r: ClassifierRow): Promise<{ where: string; par
   const aheadScopes = ahead.map((a) => scopeWhere(a, params));
   params.push(r.id);
   const seenP = `$${params.length}`;
+  const visible = viewer === undefined ? "TRUE" : await knowledgeVisWhere(viewer, params);
   return {
-    where: `${where}
+    where: `${where} AND ${visible}
        ${aheadScopes.length ? `AND NOT COALESCE((${aheadScopes.join(") OR (")}), false)` : ""}
        AND NOT EXISTS (SELECT 1 FROM org_classifier_seen s WHERE s.classifier_id=${seenP} AND s.knowledge_name=k.name)`,
     params,
@@ -143,9 +144,9 @@ export async function inboxWhere(r: ClassifierRow): Promise<{ where: string; par
 
 /** 이 레인이 지금 맡은 지식 표본(배치·미리보기) — 최근 갱신순, 상한 500. */
 export async function classifierInbox(
-  r: ClassifierRow, limit?: number,
+  r: ClassifierRow, limit?: number, viewer?: string | null,
 ): Promise<Array<{ name: string; title: string | null; type: string | null; provenance: string }>> {
-  const { where, params } = await inboxWhere(r);
+  const { where, params } = await inboxWhere(r, viewer);
   params.push(Math.min(Math.max(1, limit ?? r.batch_size), 500));
   const rows = await q(itemsPool, `
     SELECT k.name, k.title, k.type, k.provenance
@@ -160,10 +161,22 @@ export async function classifierInbox(
 }
 
 /** 이 레인이 지금 맡은 지식 **수** — 인박스와 같은 조건을 상한 없이 센다(#4194 — 종전엔 표본 500 을 세어 500 에서 멈췄다). */
-export async function classifierBacklog(r: ClassifierRow): Promise<number> {
-  const { where, params } = await inboxWhere(r);
+export async function classifierBacklog(r: ClassifierRow, viewer?: string | null): Promise<number> {
+  const { where, params } = await inboxWhere(r, viewer);
   const rows = await q(itemsPool, `SELECT count(*)::int AS n FROM knowledge k WHERE ${where}`, params);
   return Number((rows[0] as { n: number } | undefined)?.n ?? 0);
+}
+
+// 미리보기에서는 전사 집계 대신 표본과 같은 공개 범위에서 이 업무 하나만 센다.
+export async function classifierPreviewCounts(r: ClassifierRow, viewer: string | null) {
+  if (!isClaimingLane(r)) return undefined;
+  const params: unknown[] = [r.id];
+  const visible = await knowledgeVisWhere(viewer, params);
+  const rows = await q(itemsPool, `
+    SELECT count(*)::int AS n FROM org_classifier_seen s
+    JOIN knowledge k ON k.name = s.knowledge_name
+    WHERE s.classifier_id=$1 AND ${visible}`, params);
+  return { backlog: await classifierBacklog(r, viewer), reviewed: Number(rows[0]?.n ?? 0) };
 }
 
 /**

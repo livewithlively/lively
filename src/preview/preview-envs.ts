@@ -5,7 +5,8 @@
 //  ⚠ 작업 폴더 준비·빌드는 수십 초~수 분이라 ensure 는 **즉시 'preparing' 을 돌려주고 백그라운드로 진행**한다
 //   (#600 에서 동기 provision 이 504 를 낸 전례). 화면은 상태를 폴링해 '준비 중 → 실행 중'으로 바뀐다.
 import path from "node:path";
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
+import { HttpError } from "../http-error.js";
 import { itemsPool } from "../db/client.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";   // #1875 — 라우팅 조회의 primary 폴백
 import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
@@ -37,10 +38,38 @@ export interface StackProfile {
 }
 
 
-// project_id + repo → 작업 폴더의 표준 자리(provisionProjectRepos 와 같은 곳: workspace/project/<id>/<repo>).
+function invalidWorktree(): never {
+  throw new HttpError(403, "미리보기 작업 폴더가 지정한 프로젝트 또는 합치기 환경과 일치하지 않습니다. 레포와 프로젝트를 다시 선택해 주세요.");
+}
+
+function checkRepo(repo: string): void {
+  if (typeof repo !== "string" || !repo || repo.trim() !== repo || repo === "." || repo === ".."
+      || /[\\/\0]/.test(repo)) invalidWorktree();
+}
+
 export function canonicalWorktree(projectId: number | null | undefined, repo: string): string | null {
-  if (!projectId || !repo) return null;
+  checkRepo(repo);
+  if (projectId == null) return null;
+  if (!Number.isSafeInteger(Number(projectId)) || Number(projectId) < 1 || String(Number(projectId)) !== String(projectId)) invalidWorktree();
   return path.join(SHARED_BASE, "project", String(projectId), repo);
+}
+
+// 저장할 때와 실제로 쓰는 순간에 다시 확인한다. 중간 폴더도 링크일 수 있고,
+// 준비를 기다리는 동안 오래된 설정이 남거나 작업 폴더가 바뀔 수 있다.
+function checkedWorktree(p: Pick<PreviewEnv, "id" | "kind" | "repo" | "project_id" | "worktree_path">): string | null {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(p.id)) invalidWorktree();
+  const project = canonicalWorktree(p.project_id, p.repo);
+  const expected = p.kind === "stage" ? path.join(SHARED_BASE, "stage", p.id) : project;
+  if (p.worktree_path != null && p.worktree_path !== expected) invalidWorktree();
+  if (!expected) return null;
+  let current = SHARED_BASE;
+  for (const part of path.relative(SHARED_BASE, expected).split(path.sep)) {
+    current = path.join(current, part);
+    const entry = lstatSync(current, { throwIfNoEntry: false });
+    if (!entry) break;  // 아직 준비되지 않은 폴더는 생성할 수 있다.
+    if (!entry.isDirectory()) invalidWorktree();
+  }
+  return expected;
 }
 
 // ── 스택 프로필(어떻게 띄우나 — 관리자가 미리 정의, 사용자는 고르기만) ──
@@ -113,11 +142,17 @@ export async function getPreviewEnv(id: string): Promise<PreviewEnv | undefined>
  *  못 찾을 때만 primary 로 한 번 더 — 넓히는 방향이라 종전에 열리던 것이 닫히지 않는다.
  */
 export async function getPreviewEnvForRoute(id: string): Promise<PreviewEnv | undefined> {
-  const here = await getPreviewEnv(id);
-  if (here) return here;
-  const t = currentTenant();
-  if (!t || t.id === SINGLE_TENANT_ID) return undefined;   // 이미 primary 였다 — 두 번 볼 이유가 없다
-  return withTenant({ id: SINGLE_TENANT_ID, slug: PRIMARY_SLUG }, () => getPreviewEnv(id));
+  let env = await getPreviewEnv(id);
+  if (!env) {
+    const t = currentTenant();
+    if (!t || t.id === SINGLE_TENANT_ID) return undefined;
+    env = await withTenant({ id: SINGLE_TENANT_ID, slug: PRIMARY_SLUG }, () => getPreviewEnv(id));
+  }
+  if (env?.worktree_path) {
+    try { checkedWorktree(env); }
+    catch (error) { if (error instanceof HttpError) return undefined; throw error; }
+  }
+  return env;
 }
 
 const slug = (s: unknown): string =>
@@ -144,25 +179,28 @@ export async function resolvePreviewId(input: Partial<PreviewEnv>): Promise<stri
 export async function upsertPreviewEnv(p: Partial<PreviewEnv> & { id: string }, actor?: string): Promise<PreviewEnv> {
   assertPreviewHere();
   const ex = await getPreviewEnv(p.id);
+  const repo = p.repo ?? ex?.repo;
+  if (!repo) throw new HttpError(400, "어떤 레포를 미리볼지 골라 주세요.");
+  const kind = p.kind ?? ex?.kind ?? "work";
+  const project_id = p.project_id ?? ex?.project_id ?? null;
+  const worktree = checkedWorktree({ id: p.id, kind, repo, project_id, worktree_path: p.worktree_path ?? null });
   const mb = p.member_branches !== undefined ? JSON.stringify(p.member_branches) : null;
   const common = [p.label ?? null, p.kind ?? null, p.owner_member ?? null, p.project_id ?? null,
-    p.branch ?? null, p.worktree_path ?? null, p.backing_mode ?? null, p.backing_ref ?? null,
+    p.branch ?? null, worktree, p.backing_mode ?? null, p.backing_ref ?? null,
     typeof p.ttl_idle_sec === "number" ? p.ttl_idle_sec : null,
     typeof p.enabled === "boolean" ? p.enabled : null, p.note ?? null,
     mb, p.base_ref ?? null, p.merge_trigger ?? null, p.stack_profile ?? null, actor ?? null];
   if (!ex) {
-    if (!p.repo) throw new Error("어떤 레포를 미리볼지 골라 주세요");
-    const wt = p.worktree_path ?? canonicalWorktree(p.project_id, p.repo);
     const branch = p.branch ?? (p.project_id ? "project/" + p.project_id : null);
     return (await itemsPool.query(
       `INSERT INTO org_preview_env(id,label,kind,owner_member,project_id,repo,branch,worktree_path,backing_mode,backing_ref,ttl_idle_sec,enabled,note,member_branches,base_ref,merge_trigger,stack_profile,created_by,updated_by)
-       VALUES($1,$2,COALESCE($3,'work'),$4,$5,$17,COALESCE($6,$18),COALESCE($7,$19),COALESCE($8,'shared-proxy'),$9,COALESCE($10,0),COALESCE($11,true),$12,COALESCE($13,'[]')::jsonb,$14,COALESCE($15,'manual'),$16,$20,$20) RETURNING *`,
-      [p.id, ...common.slice(0, 15), p.repo, branch, wt, actor ?? null])).rows[0];
+       VALUES($1,$2,COALESCE($3,'work'),$4,$5,$17,COALESCE($6,$18),$7,COALESCE($8,'shared-proxy'),$9,COALESCE($10,0),COALESCE($11,true),$12,COALESCE($13,'[]')::jsonb,$14,COALESCE($15,'manual'),$16,$19,$19) RETURNING *`,
+      [p.id, ...common.slice(0, 15), repo, branch, actor ?? null])).rows[0];
   }
   return (await itemsPool.query(
     `UPDATE org_preview_env SET
        label=COALESCE($2,label), kind=COALESCE($3,kind), owner_member=COALESCE($4,owner_member),
-       project_id=COALESCE($5,project_id), branch=COALESCE($6,branch), worktree_path=COALESCE($7,worktree_path),
+       project_id=COALESCE($5,project_id), branch=COALESCE($6,branch), worktree_path=$7,
        backing_mode=COALESCE($8,backing_mode), backing_ref=COALESCE($9,backing_ref),
        ttl_idle_sec=COALESCE($10,ttl_idle_sec), enabled=COALESCE($11,enabled), note=COALESCE($12,note),
        member_branches=COALESCE($13::jsonb,member_branches), base_ref=COALESCE($14,base_ref),
@@ -229,6 +267,7 @@ async function runQueuedPrepare(id: string): Promise<void> {
 // 자동 합치기 stage 를 다시 빌드할까 — 합칠 입력(base·작업 끝 커밋·빌드 명령)이 마지막 성공 때와 같으면
 //  아니다(#4119 · preview-stage.stageRebuildVerdict). 워크트리나 화면 파일이 없으면 잴 것 없이 다시 빌드한다.
 async function stageRefreshVerdict(p: PreviewEnv, fetched: Set<string>): Promise<{ rebuild: boolean; reason: string }> {
+  checkedWorktree(p);
   const wt = p.worktree_path;
   if (!wt || !hasDir(wt)) return { rebuild: true, reason: "no-worktree" };
   if (!staticReady(wt).ok) return { rebuild: true, reason: "not-ready" };
@@ -242,6 +281,7 @@ async function stageRefreshVerdict(p: PreviewEnv, fetched: Set<string>): Promise
 //  background(자동 갱신)면 줄 뒤에 세우기만 하고 상태는 그대로 둔다 — 차례가 올 때까지 직전 빌드를 서빙한다.
 export async function ensurePreviewEnv(p: PreviewEnv, opts: { background?: boolean } = {}): Promise<{ id: string; status: string; url?: string; action: string; error?: string; port?: number }> {
   if (!p.enabled) return { id: p.id, status: "stopped", action: "disabled" };
+  checkedWorktree(p);
   const url = await previewUrl(p.id);
 
   // 이미 떠 있는 주소로 연결 — 준비할 게 없다.
@@ -300,6 +340,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
   const p = await getPreviewEnv(id);
   if (!p || !p.enabled) return;
   try {
+    if (!checkedWorktree(p)) invalidWorktree();
     // 1) 볼 파일이 있는 폴더 확보
     let workdir: string;
     let stageInputs: StageInputs | null = null;
@@ -324,15 +365,19 @@ export async function preparePreviewEnv(id: string): Promise<void> {
     } else {
       workdir = await ensureProjectWorktree(p.project_id as number, p.repo, p.owner_member);
     }
+    const checkCurrent = () => checkedWorktree({ ...p, worktree_path: workdir });
+    checkCurrent();
     await itemsPool.query("UPDATE org_preview_env SET worktree_path=$2 WHERE id=$1", [p.id, workdir]);
 
     // 2) 의존성 → 빌드. 설치는 실행할 명령이 걸린 프로필일 때만 한다(명령이 없으면 node_modules 도 쓸 데가 없다).
     const profile = await resolveProfile(p);
     if (profile?.build_cmd || profile?.start_cmd) {
+      checkCurrent();
       const dep = await ensureDeps(workdir);
       if (!dep.ok) { await setStatus(p.id, "error", installFailureHint(dep.out)); return; }
     }
     if (profile?.build_cmd) {
+      checkCurrent();
       const b = await runBuild(workdir, profile.build_cmd);
       if (!b.ok) { await setStatus(p.id, "error", buildFailureHint(b.out)); return; }
     }
@@ -341,6 +386,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
     if (p.kind !== "stage" && p.backing_mode === "throwaway" && profile?.start_cmd) {
       const { startProc } = await import("./preview-proc.js");
       const env = (profile.env_json && typeof profile.env_json === "object") ? profile.env_json as Record<string, string> : {};
+      checkCurrent();
       const r = await startProc(p.id, workdir, profile.start_cmd, profile.port_env || "PORT", env, profile.healthcheck_path);
       await itemsPool.query(
         "UPDATE org_preview_env SET status='running', last_error=$3, port=$2, pid=$4, last_active_at=now(), updated_at=now() WHERE id=$1",

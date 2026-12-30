@@ -141,6 +141,25 @@ function received(r, tag) {
     : bad("R3 다른 이벤트 무표시", fails.join(" / "));
 }
 
+// ── §R4 갈라진 대화면 원래 대화를 훅 stdin 에, 박스 밖 비대화 실행이면 안쪽 실행 표식을 훅 env 에 싣는다 ──
+//  판정은 claude-lineage · nested-run 의 시험이 재고, 여기서는 러너가 그 답을 훅에 넘기는지만 본다.
+//  이 시험 프로세스가 Claude 자리다(러너를 직접 띄우고 제 번호를 CLAUDE_PID 로 준다). 윈도우는 프로세스가 뜬 시각을 읽지 못해 원래 대화를 모른다.
+{
+  const id = (n) => `0000000${n}-0000-4000-8000-000000000000`;
+  const KIND = { id: "kind", src: 'process.stdout.write("<<KIND:" + (process.env.LIVELY_SESSION_KIND || "-") + ">>");\n', timeout_sec: ECHO_TIMEOUT_SEC };
+  const at = (sid, env = {}) => {
+    const r = run("UserPromptSubmit", [ECHO_HOOKS[0], KIND], { timeoutMs: RUN_TIMEOUT_MS,
+      payload: { session_id: sid, hook_event_name: "UserPromptSubmit", prompt: "이어서 해 줘", cwd: "/x", transcript_path: join(SANDBOX, `${sid}.jsonl`) },
+      env: { CLAUDE_PID: String(process.pid), CLAUDE_CODE_SESSION_ID: id(1), CLAUDE_CODE_ENTRYPOINT: "cli", ...env } });
+    return `${received(r, "PROC")?.lively_parent_session ?? "-"} ${/<<KIND:([^>]*)>>/.exec(r.stdout)?.[1] ?? "못 봄"}`;
+  };
+  const got = [at(id(1)), at(id(2)), at(id(3), { LIVELY_SESSION_ID: "box-a-00000000", LIVELY_SESSION_KIND: "human" }), at(id(4), { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })];
+  const want = ["- -", `${process.platform === "win32" ? "-" : `claude-${id(1)}`} -`, "- human", "- nested"];
+  isDeepStrictEqual(got, want)
+    ? ok("R4 첫 대화 · 갈라진 대화 · 라이블리가 띄운 창 · 박스 밖 claude -p — 훅이 받은 원래 대화와 세션 종류")
+    : bad("R4 러너가 넘긴 값", `받음 ${JSON.stringify(got)} 기대 ${JSON.stringify(want)}`);
+}
+
 // ── 시드 훅을 실제 프로세스로 띄운다 ──
 const HOOK_TMP = join(SANDBOX, "seed-tmp");
 const HOOK_HOME = join(SANDBOX, "seed-home");

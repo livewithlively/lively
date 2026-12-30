@@ -66,6 +66,7 @@ import { z } from "zod";
 import { registry, toInputSchema } from "./index.js";
 import type { Capability, RestMount } from "./types.js";
 import { joinAppTools } from "../apps/builtin-tools.js";
+import { createOptionalAppGate, inputHandlerSource } from "../apps/optional-package-gate.js";
 import { SOFT_CAPS, HARD_CAP_OK, HEAVY_PAYLOAD_CHARS } from "./soft-cap.js";
 
 /** 소스 위생 — 주석은 항상 제거(문자열 안의 '//' 는 보존해야 하므로 문자열 인식이 필요).
@@ -115,7 +116,7 @@ export function firstParam(src: string): { first: string; body: string } | null 
  *  uses  — 입력을 쓰기는 하는가(직접 접근이든 helper(input) 통째 전달이든). R1 의 근거.
  *  fields — `input.x`/`input["x"]` 로 **직접** 읽는 필드. R2 의 근거(통째 전달은 여기 안 잡힘 → 사람이 확인). */
 export function inputUsage(fn: (...a: never[]) => unknown): { uses: boolean; fields: string[] } {
-  const p = firstParam(fn.toString());
+  const p = firstParam(inputHandlerSource(fn));
   if (!p || !p.first) return { uses: false, fields: [] };                       // 파라미터 없음
   if (p.first.startsWith("{") || p.first.startsWith("[")) return { uses: true, fields: [] }; // 구조분해
   if (!/^[A-Za-z_$][\w$]*$/.test(p.first)) return { uses: true, fields: [] };   // 예상 밖 → fail-closed
@@ -138,7 +139,7 @@ export function inputUsage(fn: (...a: never[]) => unknown): { uses: boolean; fie
  *  ⚠ `?? null|""`(omit→구체값=required-nullable 정규화)·`? null`·방어가드는 잡지 않는다 — required 가 정상(오탐 0).
  *  통째전달/구조분해/미사용은 필드별 신호가 없어 빈 목록(R1/R2 와 동일 한계, 사람이 확인). */
 export function preserveOmitFields(fn: (...a: never[]) => unknown): string[] {
-  const p = firstParam(fn.toString());
+  const p = firstParam(inputHandlerSource(fn));
   if (!p || !p.first) return [];
   if (p.first.startsWith("{") || p.first.startsWith("[")) return [];       // 구조분해 — 필드별 신호 없음
   if (!/^[A-Za-z_$][\w$]*$/.test(p.first)) return [];                       // 예상 밖 파라미터
@@ -371,6 +372,20 @@ assert.equal(offenders.length, 0,
 // ── 자기검증 — 가드가 '무력화'되지 않았음을 known-bad 로 증명(#923 이전엔 35종이 다 통과했었다) ──
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; };
+
+t("선택 앱을 확인한 뒤에도 실제 입력 사용 여부·필드·생략 처리를 모두 검사한다", () => {
+  const gate = createOptionalAppGate(async () => false);
+  const guarded = (handler: Capability["handler"]) => {
+    const cap = gate.protect({ name: "browser_status", handler } as Capability);
+    assert.notEqual(cap.handler, handler);
+    return cap.handler;
+  };
+  assert.equal(inputUsage(guarded(async () => null)).uses, false);
+  const read = guarded(async (input) => input.event === undefined ? undefined : String(input.event));
+  assert.equal(inputUsage(read).uses, true);
+  assert.deepEqual(inputUsage(read).fields, ["event"]);
+  assert.deepEqual(preserveOmitFields(read), ["event"]);
+});
 
 t("R1 known-bad: input.field 직접 접근 → uses", () => {
   assert.deepEqual(inputUsage(((input: Record<string, unknown>, _u: unknown) => input.id) as never), { uses: true, fields: ["id"] });

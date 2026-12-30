@@ -8,6 +8,7 @@
 //   ③ 실행 계획·레인 몫만 — R 번호는 사양의 행. 무엇이 나갔는지는 요약 문구가 아니라 **접수된 org_task 행**으로 단언한다.
 //
 //  ⚠ 이 시험은 격리를 위해 켜진 레인을 모두 끄고 활성 자료를 모두 숨겼다가 되돌린다 — DB 이름이 `_test` 로 끝나지 않으면 시작하지 않는다.
+process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다 — 접수된 행만 본다
 const DIST = new URL("../../../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/items/store.js`);
 const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);
@@ -24,7 +25,7 @@ const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
 
 const cronRunNow = cronCapabilities.find((c) => c.name === "cron_run_now");
 const cronRunPlan = cronCapabilities.find((c) => c.name === "cron_run_plan");
-const run = (input) => cronRunNow.handler(input);
+const run = (input) => cronRunNow.handler(input, { userId: `${T}-runner` }, {});
 const plan = (input) => cronRunPlan.handler(input);
 const refused = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
 
@@ -211,6 +212,9 @@ try {
   // R4 — 옵션 없이 돌리면 종전대로 둘 다 나간다. 이게 없으면 아래 R3 의 «없다» 가 무엇을 재는지 모른다(배선 단언).
   {
     await clearRuns();
+    const anonymous = await refused(() => cronRunNow.handler({ id: JOB }));
+    const stranger = await refused(() => cronRunNow.handler({ id: JOB }, { userId: MEMBER }, {}));
+    chk("R4 다른 사람의 실행 계정은 호출할 수 없다", anonymous?.status === 401 && stranger?.status === 403 && !(await tasks()).length);
     await run({ id: JOB });
     const t = await tasks();
     const markers = t.map((x) => x.marker).sort();

@@ -17,6 +17,8 @@ export type AssignFailCode =
   | "capacity"
   /** 고른 노드가 그 사이 비활성이 됐다. */
   | "node_disabled"
+  /** 명시적으로 맡긴 에이전트가 물러났거나 그 사람에게서 더는 요청받을 수 없다. */
+  | "binding_changed"
   /** 판을 띄우다 예외가 났다(스폰 실패·RPC 오류). */
   | "spawn_error"
   /**

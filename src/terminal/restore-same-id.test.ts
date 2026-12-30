@@ -104,7 +104,22 @@ test("[W2] createSession — 같은 id 재생성의 실패 되돌림이 이 호�
   //  행 삭제는 dropOwnRow 한 자리에서만 — 그 자리는 reuseId 면 지우지 않는다.
   assert.equal(fn.split("deleteSessionState(id)").length - 1, 1, "🔴 createSession 안에 dropOwnRow 밖의 행 삭제가 생겼다");
   assert.match(fn, /const dropOwnRow = \(\): Promise<void> => \(mirrored && !reuseId \? deleteSessionState\(id\)/, "🔴 되돌림이 같은 id 재생성의 행을 지운다");
-  assert.equal(fn.split("await dropOwnRow()").length - 1, 3, "되돌림 세 자리(컨테이너 확보 · 판 · 표식)가 전부 dropOwnRow 를 지나야 한다");
+  assert.match(fn, /mirrored && reuseId && prevEnd !== undefined \? restoreSessionEndNote\(id, prevEnd\)/,
+    "기존 행이 있는 복원은 실패했을 때 원래 종료 기록을 되돌려야 한다");
+  const code = fn.replace(/\/\/[^\n]*/g, "");
+  const ensure = code.indexOf("await ensureSessionContainerViaRelay(");
+  const credentials = code.indexOf("await prepareMemberHome(user, memberAt);");
+  const pane = code.indexOf("await openSessionHome(id, view, launchAt,");
+  const meta = code.indexOf("try { await tmuxBatch(meta); }");
+  const project = code.indexOf("await setExecutionSessionProject(");
+  assert.ok(ensure > 0 && ensure < credentials && credentials < pane && pane < meta && meta < project);
+  assert.match(code.slice(ensure, credentials), /catch \(e\) \{\s*await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw seatFailure\(e, onNode\(\)\);/);
+  assert.match(code.slice(credentials, pane), /await memberWriteFile\(osUser, file,[^\n]+\s*\} catch \(err\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw err;/);
+  assert.match(code.slice(pane, meta), /catch \(e\) \{\s*if \(inside\) await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw e;/);
+  const rollback = /const gone = await tmuxKill\(id\)\.then\(\(\) => true, \(\) => false\);\s*if \(gone && inside\) await dropOwnRow\(\);\s*if \(gone\) await dropCarried\(\);/;
+  assert.match(code.slice(meta, project), rollback, "표식 기록에 실패하면 종료를 확인한 뒤에만 행과 승계를 되돌린다");
+  assert.match(code.slice(project), rollback, "프로젝트 기록에 실패해도 종료를 확인한 뒤에만 행과 승계를 되돌린다");
+  assert.equal(code.match(/await dropOwnRow\(\)/g)?.length, 5, "컨테이너 확보 · 자격 준비 · 판 열기 · 표식 · 프로젝트 실패에서 되돌린다");
 });
 
 test("[W3] createSession — 같은 id 면 «끝났다» 표식을 지우고(두 경로) 컨테이너는 새 자리로 청하고, 받아 줄 수 없는 id 면 던진다", () => {

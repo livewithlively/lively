@@ -28,6 +28,7 @@ async function startGateway() {
   const failBindOnce = new Set();
   const refuseProjects = new Set();   // 이 프로젝트로의 바인딩은 403(공개범위 밖)
   let nextProject = 100;
+  const create = { bindInline: false, hang: false };   // 새 게이트웨이 = 만들면서 붙인다 · hang = 응답을 돌려주지 않는다
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://test");
     const session = String(req.headers["x-lively-session"] || "");
@@ -44,6 +45,9 @@ async function startGateway() {
     }
     if (req.method === "POST" && url.pathname === "/api/ui/v6/projects") {
       const id = nextProject++;
+      if (create.bindInline) { states.set(session, id); revisions.set(session, (revisions.get(session) ?? 0) + 1); }
+      if (create.hang) return;
+      if (create.bindInline) { res.writeHead(200); res.end(JSON.stringify({ project: { id }, bound: true })); return; }
       res.writeHead(200); res.end(JSON.stringify({ project: { id } })); return;
     }
     const bind = /^\/api\/ui\/terminal\/sessions\/([^/]+)\/project$/.exec(url.pathname);
@@ -63,7 +67,7 @@ async function startGateway() {
     res.writeHead(404); res.end("{}");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, base: `http://127.0.0.1:${server.address().port}`, states, revisions, hits, deleted, failBindOnce, refuseProjects };
+  return { server, base: `http://127.0.0.1:${server.address().port}`, states, revisions, hits, deleted, failBindOnce, refuseProjects, create };
 }
 
 async function runHook(cwd, base, env, prompt = "이 작업을 실제 코드로 구현하고 테스트까지 완료해줘", input = {}) {
@@ -340,6 +344,52 @@ async function main() {
       const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_RUN_PROJECT: "4247", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" });
       assert.equal(out, ""); assert.equal(gw.hits.length - before, 0);
       ok("lively run 세션이 띄운 비대화형 자식 → 바인딩 0 · 게이트웨이 요청 0");
+    }
+    // ── 이어진 대화 · 만들면서 붙이기 · 주입 프롬프트 ──────────────────────────────────────────
+    {
+      const native = `thread-${process.pid}-fork`, execution = `claude-${native}`, parent = `claude-thread-${process.pid}-parent`;
+      sids.push(execution, parent); gw.states.set(parent, 515);
+      const out = await runHook(root, gw.base, {}, "계속해", { session_id: native, lively_parent_session: parent });
+      assert.equal(gw.states.get(execution), 515, "원래 대화의 프로젝트를 잇는다");
+      assert.equal(created(execution), 0);
+      assert.match(out, /프로젝트 #515/);
+      ok("★갈라진 대화 → 새 프로젝트 0 · 원래 대화의 프로젝트에 바인딩");
+    }
+    {
+      const native = `thread-${process.pid}-orphan-fork`, execution = `claude-${native}`; sids.push(execution);
+      await runHook(root, gw.base, {}, undefined, { session_id: native, lively_parent_session: `claude-thread-${process.pid}-nowhere` });
+      assert.equal(created(execution), 1);
+      ok("원래 대화가 미연결 → 종전대로 새 프로젝트");
+    }
+    {
+      const s = sid("fork-detached"); gw.states.set(s, null); gw.revisions.set(s, 2); gw.states.set("claude-p2", 516);
+      await runHook(root, gw.base, { LIVELY_SESSION_ID: s }, undefined, { lively_parent_session: "claude-p2" });
+      assert.notEqual(gw.states.get(s), 516);
+      ok("사람이 뗀 세션 → 원래 대화의 프로젝트로 되돌리지 않는다");
+    }
+    {
+      const s = sid("injected"); const before = gw.hits.length;
+      assert.equal(await runHook(root, gw.base, { LIVELY_SESSION_ID: s }, "Your claude.ai usage limit has reset. Continue", { lively_prompt_injected: true }), "");
+      assert.equal(gw.hits.length, before);
+      assert.equal(fs.existsSync(flagPath(s)), false);
+      ok("하네스가 넣은 글 → 미룸(플래그 미소모)");
+    }
+    {
+      gw.create.bindInline = true;
+      const s = sid("inline");
+      assert.match(await runHook(root, gw.base, { LIVELY_SESSION_ID: s }), /프로젝트 #\d+/);
+      assert.equal(gw.hits.filter((h) => h.session === s && h.path.endsWith("/project")).length, 0, "이미 붙었으면 다시 붙이지 않는다");
+      ok("게이트웨이가 만들면서 붙임 → 붙이기 요청 0");
+      gw.create.hang = true;
+      const t = sid("hang"), started = Date.now();
+      const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: t, LIVELY_HOOK_TIMEOUT_MS: "5000" });
+      assert.ok(Date.now() - started < 5000, "러너가 끊기 전에 스스로 끝난다");
+      assert.match(out, new RegExp(`프로젝트 #${gw.states.get(t)}`));
+      gw.create.hang = false;
+      assert.equal(await runHook(root, gw.base, { LIVELY_SESSION_ID: t }), "");
+      assert.equal(created(t), 1, "응답을 못 받아도 두 번 만들지 않는다");
+      ok("★만들기 응답이 늦어 끊김 → 붙은 프로젝트를 되물어 알리고, 다음 턴에 또 만들지 않는다");
+      gw.create.bindInline = false;
     }
     console.log(`\n${pass} passed`);
   } finally {

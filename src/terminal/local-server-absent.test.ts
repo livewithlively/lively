@@ -142,6 +142,9 @@ test("L9 타임아웃으로 죽인 오류 객체는 답이 아니다 — 목록�
 
 test("W1 배선 — tmuxKill 이 같은 확답(서버 없음 두 번)을 «이미 없음» 으로 받는다", () => {
   const src = fs.readFileSync("src/terminal/sessions.ts", "utf8");
-  assert.match(src, /async function tmuxKill\(id: string\): Promise<void> \{[\s\S]{0,1600}?catch \(err\) \{ if \(!isSessionGoneError\(err\) && \(await localServerAbsentVerdict\(err\)\) !== true\) throw err; \}/,
+  const body = /async function tmuxKill\(id: string\): Promise<void> \{([\s\S]*?)\n\}/.exec(src)?.[1];
+  assert.ok(body, "종료 함수 본문을 찾지 못했다");
+  const code = body.replace(/\/\/[^\n]*/g, "").replace(/\s+/g, " ").trim();
+  assert.match(code, /await closeSessionHome\(id, async \(\) => \{ try \{ await tmux\(\["kill-session", "-t", id\]\); return true; \} catch \(err\) \{ if \(!isSessionGoneError\(err\) && \(await localServerAbsentVerdict\(err\)\) !== true\) throw err; return false; \} \}, sessionHomeRecovery\(id\)\);$/,
     "★ 세션이 다 끝난 셀프호스트에서 [보관 ×]·관리자 회수가 \"no server running\" 으로 실패한다(killSession 이 훅 토큰·행 정리 전에 멈춘다)");
 });

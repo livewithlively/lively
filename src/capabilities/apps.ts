@@ -11,7 +11,7 @@ import { resolveGrant, grantableOf, grantGap, grantGapEmpty, describeGrantGap, t
 import { loadAppPackage } from "../apps/loader.js";
 import { declaresAiInstructions } from "../apps/app-job-instructions.js";   // #5082 지시 파일을 선언한 앱은 판 묶음을 남긴다
 import { stageAppSource, parseAppSource } from "../apps/install-source.js";
-import { installLoadedApp } from "../apps/install-run.js";
+import { installLoadedApp, requireActiveDependencies } from "../apps/install-run.js";
 import { clearAppContextCache } from "../apps/app-context.js";   // #5100 공개하면 맥락 범위 기억 비우기
 import { removeInstalledApp, dropEmptyDraft, dropStaleDrafts } from "../apps/remove-run.js";
 import {
@@ -606,11 +606,18 @@ const appSetEnabled: Capability = {
     //  #4667 남이 만들고 있는(나만 보는) 앱은 없는 앱과 같다 — 남이 끄고 켜지 못한다(격리 리뷰 NB-4).
     //  보이는 앱이어도 구성원이 만든 앱은 책임자 · 관리자만 켜고 끈다(apps/visibility enabledDenial · 리뷰 N9).
     const who = viewerOf(user);
-    const app = await requireVisibleApp(id, who);
-    const denied = enabledDenial(app, who);
-    if (denied) throw new HttpError(403, denied);
-    await store.setAppEnabled(id, !!input.enabled, wctx(user, ctx));
-    if (!input.enabled) await stopWorkersForApp(id, "app_disabled");
+    await store.withAppInstallLock(id, async () => {
+      const app = await requireVisibleApp(id, who);
+      const denied = enabledDenial(app, who);
+      if (denied) throw new HttpError(403, denied);
+      if (input.enabled && !app.enabled) {
+        const current = await viewAppFor(app, who);
+        if (current.view !== appViewFor(app, who)) throw new HttpError(409, "공개 판을 확인한 다음 다시 켜 주세요.");
+        await requireActiveDependencies(id, current.app.manifest, who);
+      }
+      await store.setAppEnabled(id, !!input.enabled, wctx(user, ctx));
+      if (!input.enabled) await stopWorkersForApp(id, "app_disabled");
+    });
     //  #4684 — 끄면 붙은 세션에서 앱 폴더가 떨어지고, 다시 켜면 다시 붙는다(판정은 folderAppsFor — 기다리지 않는다).
     resyncSessionsWithApp(id, input.enabled ? "앱 켬" : "앱 끔");
     return { ok: true, app_id: id, enabled: !!input.enabled };

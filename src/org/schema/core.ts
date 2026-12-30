@@ -198,6 +198,7 @@ export async function initOrgCore(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS auth_token_member_idx ON auth_token(member_id);
     -- email 은 토큰에 저장하지 않는다(귀속 표시용 → member_id 로 파생). 기존 DB 의 중복 컬럼 제거(멱등).
     ALTER TABLE auth_token DROP COLUMN IF EXISTS email;
+    ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS session_scope JSONB;
     -- #2174 멤버 추종 — 이 토큰의 유효권한을 발급 시점에 박제하지 않고 **멤버 라이브 scope 를 그대로** 쓴다.
     --  우리가 굽는 세션·박스 토큰에만 켠다(무엇에 켤지는 발급부가 정한다). 규칙 본문은 store/tokens.ts
     --  computeEffectiveScopes — 멤버가 상한이라는 규칙은 그대로고, 달라지는 건 '승격이 반영되는가' 하나다.

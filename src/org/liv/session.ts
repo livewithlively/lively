@@ -138,6 +138,8 @@ export async function openLivSession(user: LivelyUser, o: {
    *  리브는 제품에서 걷혔고(2026-12-12 상민), 가져오기 세션이 리브 좌표를 덮으면 남아 있는 리브 문(곁칸 · 처음 설정 2턴)이 엉뚱한 세션을 연다.
    */
   recordAsLiv?: boolean;
+  /** 처음 설정과 리브 대화는 제목 변경과 무관하게 구분한다. */
+  chat?: boolean;
   /** 띄울 컴퓨터(노드 id) — 비우면 중앙. 가져오기 세션은 켜 둔 내 컴퓨터에서 연다(connect-run.ts chooseConnectPlace). */
   nodeId?: string;
 }): Promise<OpenedLivSession> {
@@ -168,7 +170,7 @@ export async function openLivSession(user: LivelyUser, o: {
     rootKey: "personal", subpath: LIV_SUBPATH,
     harness, flags: { ...livSessionFlags(harness, o.tier ?? "chat"), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
     initialPrompt: prompt,
-  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [] });
+  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [], source: o.recordAsLiv === false || o.tier === "distill" ? "collect" : o.chat ? "web" : "onboarding" });
   if (o.recordAsLiv !== false) {
     const { setLivSession } = await import("../store.js");
     await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
@@ -224,7 +226,7 @@ export async function ensureLivSession(user: LivelyUser, text: string, o: Ensure
     if (cur) return { session_id: cur, created: false };
     const harness = o.harness ? await o.harness() : undefined;
     if (harness === null) return null;
-    const made = await openLivSession(user, { prompt: text, label: LIV_CHAT_LABEL, harness });
+    const made = await openLivSession(user, { prompt: text, label: LIV_CHAT_LABEL, chat: true, harness });
     return { session_id: made.session_id, created: true, session: made.session, harness: made.harness };
   });
 }

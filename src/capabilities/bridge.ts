@@ -237,6 +237,7 @@ export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser)
       if (r.routine && !(Array.isArray(a.routines) && (a.routines as Array<{ key?: string }>).some((x) => x.key === r.routine))) {
         throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 에 리듬 '${r.routine}' 이(가) 없습니다`);
       }
+      if (a.stage === "retired" && r.enabled) throw new HttpError(409, `에이전트 경로 ${r.seq}의 담당이 물러났습니다. 다른 담당을 지정하거나 호출을 꺼 주세요.`);
       if (a.stage === "paused" || a.stage === "retired") warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 그 글은 거른다`);
       //  다리 실행은 앱 작업의 손발 선언을 쓰지 않는다 — 에이전트의 손발 · 일하는 방식이 비면 기록 도구만으로 돈다(격리 리뷰 2단계 R2 F7).
       if (!Array.isArray(a.tools) || !(a.tools as unknown[]).length) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 손발이 비어 있어 기록 도구만으로 답한다(지식 읽기 등은 손발에 넣는다)`);

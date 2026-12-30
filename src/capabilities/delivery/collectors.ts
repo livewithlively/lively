@@ -24,6 +24,7 @@ import { ensureWikiRepoCollector } from "../../org/wiki-repo.js";
 import { emitToApps } from "../../apps/builtin-servers.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { PIPELINE_ACTIONS } from "../../scheduler/registry.js";
+import { cronJobsForCollection } from "../../org/cron-store.js";
 import { privateNetworkRefusal } from "../../connectors/generic/url-guard.js";
 import { logger } from "../../log.js";
 import { actorOf, restRead, restWork, str } from "./shared.js";
@@ -98,7 +99,7 @@ export const collectorsCapabilities: Capability[] = [
         output_config: (input.output_config ?? undefined) as Record<string, unknown> | undefined,
         sort: input.sort === undefined ? undefined : Number(input.sort),
         note: input.note === undefined ? undefined : (input.note === null || input.note === "" ? null : str(input.note, "note", 500)),
-      }, actorOf(user), "web");
+      }, actorOf(user), "web", user?.userId ?? "");
       // 인프로세스 해소 캐시 무효화 — 아래 discover·멤버 조회가 새 토큰을 즉시 쓰게(캐시는 원래 짧게 사는
       //  싱크 서브프로세스 전제라, 장수 게이트웨이에선 쓰기 시점에 리셋한다).
       resetConnectorConfigCache();
@@ -153,9 +154,7 @@ export const collectorsCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const cids = Array.from(new Set(((input.collector_ids as number[]) || []).map(Number).filter((n) => n > 0)));
       const want = Array.from(new Set(((input.distill_job_ids as string[]) || []).map(String).filter(Boolean)));
-      const jobs = want.length
-        ? (await itemsPool.query<{ id: string }>(`SELECT id FROM org_cron WHERE id = ANY($1::text[]) AND enabled=true AND action = ANY($2::text[])`, [want, [...PIPELINE_ACTIONS]])).rows.map((r) => String(r.id))
-        : [];
+      const jobs = want.length ? await cronJobsForCollection(PIPELINE_ACTIONS, want) : [];
       const runs: Array<{ collector_id: number; run_id: number | null; already_running: boolean; error?: string }> = [];
       const waits: Array<Promise<unknown>> = [];
       for (const id of cids) {
@@ -175,9 +174,12 @@ export const collectorsCapabilities: Capability[] = [
         if (!jobs.length) return;
         const { runCronById } = await import("../../scheduler/engine.js");
         //  하나씩 — 자료 → 지식이 먼저 끝나야 카테고리 붙이기가 새 지식을 본다(화면이 넘기는 순서 그대로).
-        for (const j of jobs) { try { await runCronById(j, input.lanes_only === true ? { lanes_only: true } : undefined); } catch (e) { logger.warn({ job: j, err: (e as Error)?.message }, "지금 수집 뒤 증류 실패(비치명)"); } }
+        for (const job of jobs) {
+          try { await runCronById(job.id, input.lanes_only === true ? { lanes_only: true } : undefined, job); }
+          catch (e) { logger.warn({ job: job.id, err: (e as Error)?.message }, "지금 수집 뒤 증류 실패(비치명)"); }
+        }
       })().catch(() => {});
-      return { runs, distill_after: jobs };
+      return { runs, distill_after: jobs.map(job => job.id) };
     }, {
       collector_ids: z.array(z.number().int().positive()).max(100).describe("지금 수집할 수집기 id"),
       distill_job_ids: z.array(z.string()).max(10).optional().describe("수집이 모두 끝난 뒤 돌릴 증류 자동 실행(org_cron id). 꺼진 잡과 증류가 아닌 잡은 건너뛴다"),

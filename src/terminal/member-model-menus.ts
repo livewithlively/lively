@@ -24,3 +24,10 @@ const menus = perTenantState(() => makeMenuMemo((osUser) => {   // 격리 계정
 export function memberModelMenus(osUser: string | null, o: { fresh?: boolean } = {}): Promise<ModelMenus | null> {
   return menus()(osUser || "", o);
 }
+
+/** 새 격리에 빌려주는 계정의 목록이다. 전용 홈이 없으면 서버의 공용 홈으로 대신하지 않는다. */
+export async function lentCodexMenu(memberId: string) {
+  const { memberSlug, resolveMemberOsUser } = await import("./terminal-isolation.js");
+  const osUser = await resolveMemberOsUser(memberSlug(memberId)).catch(() => null);
+  return osUser ? (await memberModelMenus(osUser))?.codex ?? null : null;
+}

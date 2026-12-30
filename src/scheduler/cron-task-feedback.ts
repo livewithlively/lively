@@ -19,6 +19,7 @@
 //  (canceled 로 닫는 두 문장은 일부러 뺀다 — 사람이 취소한 것이고, 자격 실패 취소는 그 경로가 크론을
 //   이미 멈추고 따로 알린다: node/auth-failure-response.ts.)
 import { itemsPool } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 
 /**
  * 위탁의 `requester_session` 에서 크론 잡 id 를 뽑는다(순수). 크론 유래가 아니면 null.
@@ -81,7 +82,7 @@ export function buildCronFeedbackUpdate(o: {
              SET last_status=$2,
                  last_summary=COALESCE(last_summary,'{}'::jsonb) || $3::jsonb,
                  updated_at=now()
-           WHERE id=$1
+           WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
              AND ((last_summary->>'task_id') IS NULL OR (last_summary->>'task_id')::bigint <= $4)`,
     params: [o.jobId, cronStatusOf(o.ok), JSON.stringify(patch), o.taskId],
   };
@@ -107,7 +108,7 @@ export function buildCronNodeActionUpdate(o: { jobId: string; taskId: number; no
     sql: `UPDATE org_cron
              SET last_summary=COALESCE(last_summary,'{}'::jsonb) || $2::jsonb,
                  updated_at=now()
-           WHERE id=$1
+           WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
              AND ((last_summary->>'task_id') IS NULL OR (last_summary->>'task_id')::bigint <= $3)`,
     params: [o.jobId, JSON.stringify({ node_action: o.nodeAction }), o.taskId],
   };

@@ -38,6 +38,11 @@ export interface DbSource {
 
 export const DEFAULT_SOURCE = "default";
 
+// 외부 소스가 같은 이름을 쓸 수 있으므로 요청의 이름이 아니라 해석한 소스의 출처까지 확인한다.
+export function isBuiltinSelfSource(source: Pick<DbSource, "name" | "origin">): boolean {
+  return source.name === SELF_SOURCE && source.origin === "builtin";
+}
+
 function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   const v = Number(env[name]);
   return Number.isFinite(v) && v > 0 ? v : fallback;

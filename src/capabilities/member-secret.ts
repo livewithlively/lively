@@ -18,6 +18,8 @@ import { lastAuthFailureFor } from "../node/auth-failure-response.js"; // #1675 
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
 import { GITLAB_HOST } from "../org/credentials/oauth-proxy-auth.js";
 import { logger } from "../log.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
+import { isConnectAccount } from "../org/credentials/connect-account.js";
 
 // 알려진 kind — 표면 문서/검증용(스토어는 형식만 검증하므로 신규 커넥터가 kind 를 늘려도 되지만, 오타 방지 힌트).
 const KNOWN_KINDS = [
@@ -109,6 +111,7 @@ export async function saveOwnCredential(
   }
   //  ⚠ 형식·길이 검사가 **암호화 키 확인보다 먼저**다 — 틀린 값은 어떤 배포에서든 틀린 값이다.
   const secret = validateMemberSecret(v.kind, i.secret);
+  if (isConnectAccount(v.kind)) await optionalAppGate.assertConnect();
   if (secret !== null && secret.trim() && !secretsEnabled()) {
     throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
   }
@@ -119,6 +122,8 @@ export async function saveOwnCredential(
   if (isCheckedToken(v.kind, meta)) {
     const check = secret?.trim() ? firstCheck(await verifyCredential(v.kind, secret.trim(), v.scope_key), new Date())
       : tokenCheckOf((await getMemberSecretPublic(owner, v.kind, v.scope_key))?.meta);
+    // 상류가 응답하는 사이 가져오기를 껐을 수 있다. 이전 열쇠는 그대로 둔다.
+    await optionalAppGate.assertConnect();
     if (check) meta[TOKEN_CHECK_KEY] = check;
   }
   const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta, label: i.label }, actor);
@@ -143,7 +148,7 @@ export async function saveOwnCredential(
     catch (e) { logger.warn({ err: (e as Error)?.message }, "Zotero 도구 묶음 준비 실패(무시) — org_http_tool_preset_apply {key:'zotero'} 로 다시 심을 수 있다"); }
     //  Zotero 도구는 개인 라이브러리를 userID 로 부른다(users/<id>/…). 그 id 를 아는 길은 `/keys/current` 뿐인데 그 응답엔
     //   키 원문이 실려 도구로 낼 수 없다 — 그래서 저장하는 이 자리에서 한 번 물어 비밀 아닌 meta 에 id·이름만 남긴다.
-    const who = await zoteroKeyOwner(secret).catch(() => null);
+    const who = await optionalAppGate.connectOn() ? await zoteroKeyOwner(secret).catch(() => null) : null;
     if (who) {
       const again = await setMemberSecret(owner, v.kind, v.scope_key,
         { secret, meta: { ...meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
@@ -173,8 +178,10 @@ const meCredentials: Capability = {
     // #1675 ③ — 헤드리스 자격이 **지금 살아 있나**. last_used_at 만으로는 성공/실패가 구분되지 않아,
     //  토큰이 폐기돼도 화면은 멀쩡해 보였다(사고 때 사람이 그걸 알 방법이 알림 하나뿐이었다).
     const authFailure = await lastAuthFailureFor(user.userId).catch(() => null);
+    const credentials = await listMemberSecretsPublic(memberOwner(user.userId));
+    const off = credentials.some(c => isConnectAccount(c.kind)) && !await optionalAppGate.connectOn();
     return {
-      credentials: await listMemberSecretsPublic(memberOwner(user.userId)),
+      credentials: off ? credentials.map(c => isConnectAccount(c.kind) ? { ...c, off: true } : c) : credentials,
       encryption_ready: secretsEnabled(),
       headless_auth_failure: authFailure,
     };
@@ -215,6 +222,7 @@ const meCredentialVerify: Capability = {
     const kind = s(i.kind);
     if (!kind) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(kind);
+    if (isConnectAccount(kind)) await optionalAppGate.assertConnect();
     if (!verifierExists(kind)) return { ok: null, supported: false, message: "이 종류는 자동 확인을 지원하지 않아요 — 저장은 정상입니다." };
     const cred = await getMemberSecret(memberOwner(user.userId), kind, s(i.scope_key) || "");
     if (!cred?.secret) return { ok: false, supported: true, message: "저장된 토큰이 없어요 — 먼저 토큰을 저장해 주세요." };
@@ -260,10 +268,11 @@ const orgCredentialSet: Capability = {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(i.kind);
+    const target = s(i.member); // 지정 시 구성원 오버라이드, 아니면 조직 통합
+    if (target && isConnectAccount(i.kind)) await optionalAppGate.assertConnect();
     if (i.secret !== undefined && s(i.secret) && !secretsEnabled()) {
       throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
     }
-    const target = s(i.member); // 지정 시 구성원 오버라이드, 아니면 조직 통합
     const owner = target ? memberOwner(target) : GATEWAY_OWNER;
     const cred = await setMemberSecret(
       owner, i.kind, i.scope_key,
