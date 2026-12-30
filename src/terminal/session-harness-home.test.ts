@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
@@ -22,7 +22,8 @@ const requiredPair = {
   activeHookIds: ["check"], requiredHooks: ["check"], requiredEvents: ["PreToolUse"],
   requiredByEvent: { PreToolUse: ["check"] },
 };
-const root = () => mkdtempSync(join(tmpdir(), "lively-harness-scope-"));
+// macOS의 /var 같은 임시 경로 별칭이 정리 기록용 폴더의 링크 거절 조건에 걸리지 않게 한다.
+const root = () => mkdtempSync(join(realpathSync(tmpdir()), "lively-harness-scope-"));
 function fixture(home: string, harness: string, profile?: string, ws = "primary") {
   const source = profile || join(home, "." + harness);
   const per = write(skill(source, "personal"), "내 스킬");
@@ -370,6 +371,12 @@ test("재시작 · 확인된 실행의 종료 후에만 자기 설정을 정리�
   await assert.rejects(after.closeSessionHome(id, async () => { throw Error("종료 실패"); }, recovery), /종료 실패/);
   await after.closeSessionHome(id, async () => false, recovery); // 판이 사라져 종료를 확인하지 못함
   assert.ok(existsSync(view.dir));
+  const aliasRoot = root();
+  t.after(() => rmSync(aliasRoot, { recursive: true, force: true }));
+  const alias = join(aliasRoot, "home");
+  symlinkSync(f.home, alias, "dir");
+  await after.closeSessionHome(id, ok, { ...recovery, control: join(alias, "service") });
+  assert.ok(existsSync(view.dir), "정리 기록의 상위 경로에 링크가 있으면 재시작 후 삭제하지 않는다");
   const replacement = newView();
   await after.closeSessionHome(id, async () => {
     await after.openSessionHome(id, replacement, null, ok, recovery);
