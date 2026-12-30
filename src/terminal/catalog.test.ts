@@ -6,11 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
 
-test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그가 보존한다", () => {
+test("Codex 카탈로그 — 지금 고를 수 있는 모델만 있고, 모델마다 다른 추론강도를 보존한다", () => {
   const c = HARNESSES.find((h) => h.key === "codex")!;
   const models = c.flags.find((f) => f.name === "--model")?.choices ?? [];
-  assert.ok(models.includes("gpt-5.6-sol") && models.includes("gpt-5.6-terra") && models.includes("gpt-5.6-luna"));
-  assert.ok(c.effortsByModel?.["gpt-5.6-sol"]?.includes("ultra"));
+  assert.ok(models.includes("gpt-5.6-luna"));
   assert.ok(!c.effortsByModel?.["gpt-5.6-luna"]?.includes("ultra"));
   //  #5332 — 0.166.0 `codex debug models` 실측: 6.1-sol·6-sol·6-luna 가 생기고 5.5·5.4·5.4-mini 는 빠졌다(고르면 «unavailable»).
   assert.ok(models.includes("gpt-6-sol") && models.includes("gpt-6-luna"));
@@ -22,9 +21,22 @@ test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그�
     assert.equal(c.runtimeCmd?.both?.(model, "ultra"), `/model ${model} --reasoning=ultra`);
   }
   assert.ok(!models.some((m) => m === "gpt-5.5" || m.startsWith("gpt-5.4")));
+  //  #6830 — 2026-12-02 에 OpenAI 가 뺐다. 그 이름으로 띄우면 첫 말부터 «not supported» 로 끝난다(0.180.0 실측 2026-12-29).
+  assert.ok(!models.includes("gpt-5.6-sol") && !models.includes("gpt-5.6-terra"));
   assert.ok(!c.effortsByModel?.["gpt-6-luna"]?.includes("ultra"));
   //  모든 모델이 강도 목록을 갖는다 — 없으면 화면이 강도 칸을 못 좁힌다.
   for (const m of models.filter(Boolean)) assert.ok(c.effortsByModel?.[m]?.length, m);
+});
+
+test("#6830 없앤 모델 표 — 없앤 이름은 고를 수 없고, 대신할 이름은 고를 수 있다", () => {
+  assert.deepEqual(HARNESSES.find((h) => h.key === "codex")!.movedModels, { "gpt-5.6-sol": "gpt-6.2-sol", "gpt-5.6-terra": "gpt-6.1-terra" });
+  for (const h of HARNESSES) {
+    const models = h.flags.find((f) => f.name === "--model")?.choices ?? [];
+    for (const [gone, now] of Object.entries(h.movedModels ?? {})) {
+      assert.ok(!models.includes(gone), `${h.key} — 없앤 ${gone} 이 선택지에 남아 있다(그러면 바꾸지 않고 그 이름으로 뜬다)`);
+      assert.ok(models.includes(now), `${h.key} — 대신할 ${now} 이 선택지에 없다(대신할 모델까지 없어졌으면 이 표도 고친다)`);
+    }
+  }
 });
 
 test("#5332 Codex 는 떠 있는 세션에서 /model 한 줄로 바꾼다 — 강도는 --reasoning= 로만", () => {

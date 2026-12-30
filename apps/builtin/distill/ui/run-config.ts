@@ -19,7 +19,7 @@ import { api } from '@lively/shell';
  *  ⚠ 여기는 표시 전용이다(전송되는 값이 아니다). 서버가 정본이고, 화면은 «비우면 무엇이 되는지»만 말한다. */
 const AUTO_LABEL: Record<string, { model: string; effort: string }> = {
   claude: { model: 'sonnet', effort: 'high' },
-  codex: { model: 'gpt-5.6-sol', effort: 'medium' },
+  codex: { model: 'gpt-6.2-sol', effort: 'medium' },
   antigravity: { model: 'gemini-3.8-flash-high', effort: 'high' },
   grok: { model: 'grok-4.6', effort: 'medium' },
 };
