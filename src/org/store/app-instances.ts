@@ -316,7 +316,7 @@ export async function carrySessionParticipation(from: string, to: string): Promi
        FROM org_app_instance i JOIN org_session_state st ON st.id=$2 AND st.owner=i.owner_member
       WHERE i.app_id='ai-session' AND i.subject_kind='session' AND i.subject_ref=$1
         AND i.status='active' AND i.state->'sessionParticipated'='true'::jsonb
-     ON CONFLICT (app_id,owner_member,subject_kind,subject_ref)
+     ON CONFLICT (tenant_id,app_id,owner_member,subject_kind,subject_ref)
        WHERE subject_kind IS NOT NULL AND subject_ref IS NOT NULL
        DO UPDATE SET state=org_app_instance.state || EXCLUDED.state, updated_at=now()`,
     [from, to, crypto.randomUUID()]);
