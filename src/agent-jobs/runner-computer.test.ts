@@ -89,6 +89,31 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
   assert.ok(!JSON.stringify(x.result).includes("dummy"));
 });
 
+await t("★ 코덱스 실행의 모델은 그 자리의 코덱스가 답한 목록에서 고르고, 고른 이름을 기록한다(#6830)", async () => {
+  //  진짜처럼 이름으로 부르는 실행 파일이다. 묻는 말에는 목록을, 시킨 일에는 답을 준다.
+  const fake = path.join(tmp, "fake-codex-model");
+  fs.writeFileSync(fake, [`#!${process.execPath}`,
+    'const fs = require("fs"), e = process.env, a = process.argv.slice(2), auth = fs.readFileSync(e.CODEX_HOME + "/auth.json", "utf8");',
+    'if (a[0] === "debug") { fs.writeFileSync(e.FAKE_RECORD + ".ask", JSON.stringify({ a, auth, cwd: process.cwd(), login: !!e.LVLY_JOB_CODEX_AUTH })); if (!e.FAKE_MODELS) process.exit(1); process.stdout.write(e.FAKE_MODELS); process.exit(0); }',
+    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({ a, cwd: process.cwd(), ask: JSON.parse(fs.readFileSync(e.FAKE_RECORD + ".ask", "utf8")) }));',
+    'const emit = (v) => console.log(JSON.stringify(v)); emit({ type:"item.completed", item:{type:"agent_message",text:"완료"} }); emit({ type:"turn.completed", usage:{} });'].join("\n"), { mode: 0o755 });
+  const list = JSON.stringify({ models: ["gpt-6.2-sol", "gpt-6-sol", "gpt-6.1-terra"].map((slug) => ({ slug, visibility: "list" })) });
+  const go = async (name: string, model: string | null, models: string): Promise<{ argv: string[]; ask: Record<string, any>; cwd: string; model: unknown }> => {
+    const x = await computerRun(name, { boot: { [JOB_DIR_ENV]: tmp }, extra: { codex: true, argv: [fake, ...codexScheduleArgv(model, "high").slice(1)], mcp: { mcpServers: { lively: { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer dummy" } } } },
+      env: { FAKE_RECORD: path.join(tmp, `${name}.json`), FAKE_MODELS: models, CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: '{"t":1}' } } });
+    assert.equal(x.result.result.text, "완료", name); return { argv: x.rec.a, ask: x.rec.ask, cwd: x.rec.cwd, model: x.result.model };
+  };
+  const named = (a: string[]): string | null => (a.includes("--model") ? a[a.indexOf("--model") + 1]! : null);
+  for (const [name, model, models, expected] of [
+    ["정하지 않으면 기본 계열의 가장 새 것", null, list, "gpt-6.2-sol"], ["없어진 모델", "gpt-5.6-terra", list, "gpt-6.1-terra"], ["목록에 있는 모델", "gpt-6-sol", list, "gpt-6-sol"],
+    ["목록을 못 읽으면 정하지 않은 채로 돈다", null, "", null], ["목록을 못 읽어도 버전이 든 이름은 그대로", "gpt-5.6-sol", "", "gpt-5.6-sol"],
+  ] as const) {
+    const r = await go(`model-${name}`, model, models);
+    assert.equal(named(r.argv), expected, name); assert.equal(r.model, expected, `${name} — 기록`); assert.equal(r.argv.at(-1), "-", name); assert.ok(r.argv.includes('model_reasoning_effort="high"'), name);
+    assert.deepEqual([r.ask.a, r.ask.auth, r.ask.login], [["debug", "models"], '{"t":1}', false], `${name} — 이 실행의 로그인으로 묻고, 그 값을 환경에 남기지 않는다`); assert.equal(r.ask.cwd, r.cwd, name);
+  }
+});
+
 await t("★ 코덱스가 구독이 없다고 말하고 끝나면 그 말이 게이트웨이까지 간다 — 로그인이 풀린 것과 가른다(#6830)", async () => {
   const fake = path.join(tmp, "fake-codex-fail.cjs");
   fs.writeFileSync(fake, [

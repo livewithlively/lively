@@ -13,7 +13,7 @@ const r = await build({
   absWorkingDir: root, entryPoints: ["dist/agent-jobs/work-runner-main.js"], outfile,
   bundle: true, platform: "node", format: "iife", target: "node20", minify: true, logLevel: "warning", metafile: true,
 });
-const strays = Object.keys(r.metafile.inputs).filter((p) => !/^dist\/(?:agent-jobs\/(?:work-runner(?:-main)?|pane-terms)|node\/(?:headless|run-metrics)|scheduler\/actions\/quota-hold)\.js$/.test(p));
+const strays = Object.keys(r.metafile.inputs).filter((p) => !/^dist\/(?:agent-jobs\/(?:work-runner(?:-main)?|pane-terms)|node\/(?:headless|model-line|run-metrics)|scheduler\/actions\/quota-hold)\.js$/.test(p));
 if (strays.length) {
   console.error(`✗ 위탁 본체의 묶음에 있으면 안 되는 모듈이 딸려 왔다:\n  ${strays.join("\n  ")}`);
   process.exit(1);

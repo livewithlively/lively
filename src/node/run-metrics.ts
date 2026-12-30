@@ -278,9 +278,9 @@ export function streamRunMetrics(jsonl: string, harness?: string | null): RunMet
   return h === "codex" ? codexMetrics(jsonl, h) : claudeMetrics(jsonl, h);
 }
 
-/** 판 종결 처리에서 부른다 — 무엇이 와도 던지지 않는다(못 재면 null). */
-export function tryRunMetrics(jsonl: string, harness?: string | null): RunMetrics | null {
-  try { return streamRunMetrics(jsonl, harness); } catch { return null; }
+/** 판 종결 처리에서 부른다 — 무엇이 와도 던지지 않는다(못 재면 null). model = 띄울 때 정한 모델 — 스트림에 모델을 적지 않는 하네스(codex)의 칸을 채운다. */
+export function tryRunMetrics(jsonl: string, harness?: string | null, model?: string | null): RunMetrics | null {
+  try { const m = streamRunMetrics(jsonl, harness); return m && model ? { ...m, model: m.model ?? model } : m; } catch { return null; }
 }
 
 /**

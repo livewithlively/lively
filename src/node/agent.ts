@@ -882,7 +882,7 @@ function connect(): void {
         ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
-      });
+      }, { installed: () => reported });
       //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
       if (actionCapsWatch) clearInterval(actionCapsWatch);
       if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {

@@ -104,8 +104,8 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
 }
 
 // ── S6: 판 스크립트를 실제 sh 로 ────────────────────────────────────────────
-interface Run { rc: number; argv: string; stdin: string; fd3: string; stderr: string; ran: boolean; env: string }
-function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Record<string, string>; harnessRc?: number; rotate?: boolean; writeFd3?: boolean }): Run {
+interface Run { rc: number; argv: string; stdin: string; fd3: string; stdout: string; stderr: string; ran: boolean; env: string; asked: string }
+function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Record<string, string>; harnessRc?: number; rotate?: boolean; writeFd3?: boolean; flags?: string[]; models?: string }): Run {
   const root = fs.mkdtempSync(path.join(TMP, "run-"));
   const bin = path.join(root, "bin");
   const credDir = path.join(root, "cred");
@@ -117,8 +117,11 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho "$*" >> "${root}/curl.log"\nexit ${o.curlRc ?? 0}\n`, { mode: 0o755 });
   //  가짜 하네스 — 무엇으로 불렸나(argv)·무엇을 받았나(stdin)·env 를 남긴다. rotate 면 codex 처럼 auth.json 을 다시 쓴다.
   const harness = path.join(bin, "harness");
+  fs.writeFileSync(path.join(root, "models"), o.models ?? "");
   fs.writeFileSync(harness, [
     "#!/bin/sh",
+    //  쓸 수 있는 모델을 물으면 답한다 — 물은 때의 로그인을 적는다. 하네스와 같이 반환 채널에 쓰려 해 본다.
+    `if [ "$1" = debug ]; then echo "$* $(cat "$CODEX_HOME/auth.json")" > "${root}/asked"; { printf "%s" "INJECTED" >&3; } 2>/dev/null; ${o.models ? `cat "${root}/models"; exit 0` : "exit 1"}; fi`,
     `printf '%s\\n' "$@" > "${root}/argv"`,
     `cat > "${root}/stdin"`,
     `echo "TOKEN=\${CLAUDE_CODE_OAUTH_TOKEN:-}|MCP=\${LIVELY_MCP_TOKEN:-}|CFG=\${CLAUDE_CONFIG_DIR:-}" > "${root}/env"`,
@@ -127,14 +130,14 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
     o.writeFd3 ? '{ printf "%s" "INJECTED" >&3; } 2>/dev/null || true' : ":",
     `exit ${o.harnessRc ?? 0}`,
   ].join("\n") + "\n", { mode: 0o755 });
-  const script = sandboxRunScript({ harness: o.harness, flags: [], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW })
+  const script = sandboxRunScript({ harness: o.harness, flags: o.flags ?? [], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW })
     .split("/task/").join(`${root}/task/`);
   fs.writeFileSync(path.join(root, "run.sh"), script);
   const fd3Path = path.join(root, "fd3");
   const fd3 = fs.openSync(fd3Path, "w");
   const r = spawnSync("/bin/sh", [path.join(root, "run.sh")], {
     env: {
-      PATH: `${bin}:/usr/bin:/bin`, HOME: path.join(root, "task", "work", "home"), CREDENTIALS_DIRECTORY: credDir,
+      PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(root, "task", "work", "home"), CREDENTIALS_DIRECTORY: credDir,
       LVLY_HARNESS_BIN: harness, LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: "box-x-0000abcd",
     },
     stdio: ["ignore", "pipe", "pipe", fd3],
@@ -142,7 +145,7 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   });
   fs.closeSync(fd3);
   const read = (f: string): string => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
-  return { rc: r.status ?? -1, argv: read("argv"), stdin: read("stdin"), fd3: read("fd3"), stderr: r.stderr ?? "", ran: fs.existsSync(path.join(root, "argv")), env: read("env") };
+  return { rc: r.status ?? -1, argv: read("argv"), stdin: read("stdin"), fd3: read("fd3"), stdout: r.stdout ?? "", asked: read("asked"), stderr: r.stderr ?? "", ran: fs.existsSync(path.join(root, "argv")), env: read("env") };
 }
 
 {
@@ -189,6 +192,28 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   const codexNoAuth = runScript({ harness: "codex", creds: { lively: "L" } });
   assert.equal(codexNoAuth.rc, SANDBOX_EXIT_NOCRED, "S5 codex 자격 없음 → 70");
   assert.equal(codexNoAuth.ran, false);
+
+  // ── S9: 모델(#6830) — 이 판의 codex 가 답한 목록에서 고르고, 하네스가 끝난 뒤 스트림에 적는다.
+  const list = JSON.stringify({ models: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol"].map((slug) => ({ slug, visibility: "list" })) });
+  const model = (flags: string[], models?: string, more: Partial<Parameters<typeof runScript>[0]> = {}): Run & { used: string[] } => {
+    const r = runScript({ harness: "codex", creds: { lively: "L", "codex-auth": "orig-auth" }, flags, ...(models ? { models } : {}), ...more });
+    return { ...r, used: r.argv.trim().split("\n").slice(3, -9) };
+  };
+  const EFFORT = ["--config", "model_reasoning_effort=medium"], line = (m: string): string => `{"type":"lvly_model","model":"${m}"}\n`;
+  for (const [row, flags, models, used, said] of [
+    ["없어진 모델은 같은 계열의 가장 새 것", ["--model", "gpt-5.6-sol", ...EFFORT], list, ["--model", "gpt-6.2-sol", ...EFFORT], line("gpt-6.2-sol")],
+    ["계열 이름", ["--model", "gpt-terra", ...EFFORT], list, ["--model", "gpt-6.1-terra", ...EFFORT], line("gpt-6.1-terra")],
+    ["목록에 있으면 그대로", ["--model", "gpt-6-sol"], list, ["--model", "gpt-6-sol"], line("gpt-6-sol")],
+    ["목록을 못 읽으면 계열 이름은 빼고 돈다", ["--model", "gpt-sol", ...EFFORT], undefined, EFFORT, ""],
+    ["목록을 못 읽어도 버전이 든 이름은 그대로", ["--model", "gpt-5.6-sol"], undefined, ["--model", "gpt-5.6-sol"], line("gpt-5.6-sol")],
+    ["모델을 정하지 않았으면 묻지 않는다", EFFORT, list, EFFORT, ""],
+  ] as Array<[string, string[], string | undefined, string[], string]>) {
+    const r = model(flags, models);
+    assert.equal(r.rc, 0, `S9 ${row}: ${r.stderr}`); assert.deepEqual(r.used, used, `S9 ${row}`); assert.equal(r.stdout, said, `S9 ${row} — 스트림`);
+    assert.equal(r.asked.trim(), flags.includes("--model") ? "debug models orig-auth" : "", `S9 ${row} — 이 판의 로그인으로 묻는다`); assert.equal(r.fd3, "", `S9 ${row} — 반환 채널`);
+  }
+  const died = model(["--model", "gpt-sol"], list, { harnessRc: 5, rotate: true });
+  assert.deepEqual([died.rc, died.fd3, died.stdout], [5, "rotated-auth", line("gpt-6.2-sol")], "S9 실패한 판도 종료 코드와 갱신본이 그대로다");
 }
 
 // ── M: MCP 설정 ─────────────────────────────────────────────────────────────
@@ -538,6 +563,17 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   assert.deepEqual([e14?.ok, e14?.exit, e14?.stream, e14?.endedAt], [false, null, '{"type":"system"}\n', null], "K13 사라진 판");
   const echo = `${endLine()}{"type":"result","is_error":false,"result":"끝"}\n`;   // 판이 종료 줄과 같은 글을 스스로 냈다. 맨 끝이 아니면 종료 줄이 아니다.
   assert.equal((await sandboxEnd(mk(122, echo), 5_350_000))?.stream, echo, "K13 가운데의 같은 글은 자르지 않는다");
+
+  //  K18 #6830 — 쓴 모델의 줄도 판이 한 말이 아니다. 실행 기록에만 적는다: 하네스의 스트림에는 모델이 없다.
+  const used = '{"type":"lvly_model","model":"gpt-6.2-sol"}\n', spoke = '{"type":"item.completed","item":{"type":"agent_message","text":"끝"}}';
+  for (const [i, wrote, stream] of [[123, `${spoke}\n${used}`, `${spoke}\n`], [124, spoke + used, spoke], [125, used, ""]] as const) {
+    const e = await sandboxEnd(mk(i, wrote + failed), 5_360_000); assert.deepEqual([e?.stream, e?.model], [stream, "gpt-6.2-sol"], `K18 ${wrote}`);
+  }
+  assert.deepEqual([(await sandboxEnd(mk(126, `${used}${spoke}\n${failed}`), 5_370_000))?.model, e13?.model], [null, null], "K18 맨 끝이 아니면 그 줄이 아니다");
+  const o18 = await checkSandboxTask({ taskId: 127, taskDir: mk(127, `${spoke}\n{"type":"turn.completed","usage":{}}\n${used}${endLine()}`), harness: "codex" }, 5_380_000);
+  assert.deepEqual([o18?.ok, o18?.summary, o18?.metrics?.model], [true, "끝", "gpt-6.2-sol"], "K18 실행 기록의 모델");
+  const m18 = await checkSandboxTask({ taskId: 128, taskDir: mk(128, used + failed, "Error: 401 Unauthorized\n"), harness: "codex" }, 5_390_000);
+  assert.deepEqual([m18?.summary, m18?.metrics, workedIn({ tools: null, summary: m18?.summary })], ["", null, false], "K18 한 줄도 내지 못한 판은 시작도 못 한 판이다");
 
   //  K14 #6830 — 띄웠는지 모르는 판이 떴나. 유닛이 없어도 글을 남겼으면 떴던 것이다 — op 가 답하지 않아도 안다. 글이 없는데 답도 없으면 모른다.
   const none = mk(119, ""), asked = statusCalls();
