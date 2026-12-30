@@ -18,14 +18,16 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
+import { logger } from "../log.js";
 import { sameVolume } from "../agent-runtime/file-digest.js";
 import { memberHomes } from "../node/member-ai.js";
 import { onNode } from "../exec-topology.js";
 import { ownerId, MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
-import { memberMkdir, memberMv, memberNodeJson, memberRm, memberWriteFrom } from "./terminal-member-fs.js";
+import { memberMkdir, memberMv, memberNodeJson, memberRm, memberShOut, memberWriteFrom } from "./terminal-member-fs.js";
 import { forkCopyDest } from "./session-fork.js";
 import { fileReader } from "./harness-io/window.js";
-import { codexRolloutConvId } from "./harness-io/codex.js";
+import { codexRolloutConvId, parseCodex } from "./harness-io/codex.js";
+import { RESUME_ID_RE } from "./catalog.js";
 
 /** 복사할 원본 — 크기와 구간 읽기. 짧게 돌아온 읽기는 «거기까지» 다(ByteReader 계약). */
 export interface ForkSource { size: number; read(start: number, end: number): Promise<Buffer> }
@@ -318,6 +320,56 @@ export async function adoptHostCodexRollout(o: { hostCodexHome: string; codexHom
     const created = await writeForkCopy(src, { osUser: null, file: path.join(o.codexHome, "sessions", rel) }, { preserveExisting: true });
     return created ? "adopted" : "present";                     // 그 사이 그 자리에 생겼으면 그쪽을 둔다
   } finally { await opened.close().catch(() => undefined); }
+}
+
+// ── 이어 열 codex 대화가 마지막에 쓴 모델 (#6830) ─────────────────────────────────────────
+//  `codex resume <id>` · `codex fork <id>` 는 모델을 주지 않으면 그 대화가 마지막에 쓴 모델로 뜬다. OpenAI 가 그 모델을 없앴으면 열린 대화가
+//   매 턴 «The 'gpt-5.6-sol' model is not supported …» 로 끝난다(실측 2026-12-29 · 0.180.0). 세션의 flags 로는 알 수 없다: 한 번 다시 연
+//   세션에는 모델이 적혀 있지 않고(resume-plan restoreModelPlan), 터미널에서 바꾼 것도 적히지 않는다. 그래서 대화 기록에서 읽는다.
+
+export interface LastUse { model: string; effort: string }
+const NO_USE: LastUse = { model: "", effort: "" };
+/** 기록의 끝에서 이만큼만 본다. 모델은 턴의 머리마다 적히므로(turn_context) 마지막 턴 하나가 들어오면 된다. */
+export const LAST_USE_TAIL = 8 * 1024 * 1024;
+/** 모델이 적힌 줄. 도구 출력에 글로 적힌 같은 말은 따옴표가 `\"` 로 바뀌어 있어 맞지 않는다. */
+const USE_LINE = '"type":"(turn_context|thread_settings_applied)"';
+
+/** 한 자리에서 읽는다 — 그 대화의 기록이 없으면 null 이다. */
+async function lastUseIn(where: { osUser: string | null; codexHome: string }, convId: string): Promise<LastUse | null> {
+  let text = "";   // 첫 줄(어느 회사의 서버로 연 대화인지 적혀 있다) + 끝부분
+  if (where.osUser) {   // 격리 홈은 그 사람 uid 로 읽는다. 왕복이 0.5~1초라 찾기와 읽기를 한 번에 한다
+    const root = `'${path.join(where.codexHome, "sessions").replace(/'/g, "'\\''")}'`;
+    text = await memberShOut(where.osUser, `f=$(ls -t ${root}/*/*/*/rollout-????-??-??T??-??-??-${convId}.jsonl 2>/dev/null | head -n 1); [ -z "$f" ] || { head -n 1 "$f"; tail -c ${LAST_USE_TAIL} "$f" | grep -aE '${USE_LINE}' | tail -n 3; }`);
+  } else {
+    const file = await findCodexRolloutAt(where, convId); if (!file) return null;
+    const fh = await fsp.open(file, "r");
+    try {
+      const { size } = await fh.stat(), part = async (from: number, to: number): Promise<string> => (await fileReader(fh).read(from, to)).toString("utf8");
+      text = `${(await part(0, Math.min(size, 256 * 1024))).split("\n", 1)[0]}\n${await part(Math.max(0, size - LAST_USE_TAIL), size)}`;
+    } finally { await fh.close(); }
+  }
+  const [head, ...rest] = text.split("\n"), line = new RegExp(USE_LINE), last = rest.filter((l) => line.test(l)).slice(-3).join("\n");
+  //  Codex 를 다른 회사의 서버(Azure 등)에 이어 쓰는 사람의 모델 이름은 그 서버가 정한 것이다. 없어졌는지 우리가 모르므로 읽지 않은 것으로 둔다.
+  if ([...`${head}\n${last}`.matchAll(/"model_provider(?:_id)?":"([^"]*)"/g)].some((m) => m[1] !== "openai")) return NO_USE;
+  const { state } = parseCodex(last, {});
+  return { model: String(state.model ?? ""), effort: String(state.effort ?? "") };
+}
+
+/**
+ * 그 대화가 마지막에 쓴 모델과 강도 — 못 찾거나 못 읽거나 늦으면 빈 글이다. 이어 여는 일을 이 확인이 막지 않는다.
+ *  여럿이 쓰는 컴퓨터는 그 사람 자리를 먼저 보고, 거기 기록이 없을 때만 그 컴퓨터의 기본 자리를 본다. 옛 대화는 뜨기 직전에야 그 사람 자리로
+ *  옮겨지고(adoptHostCodexRollout), 옮긴 뒤에도 기본 자리에 옛 사본이 남는다.
+ */
+export async function codexLastUse(user: LivelyUser, osUser: string | null, hostProfile: boolean | undefined, convId: string, waitMs = 3_000): Promise<LastUse> {
+  if (!RESUME_ID_RE.test(convId)) return NO_USE;   // 위 셸 한 줄에 그대로 들어간다
+  const own = forkHomes(user, osUser, hostProfile).codexHome, host = path.join(process.env.HOME || os.homedir(), ".codex");
+  const read = async (): Promise<LastUse> => await lastUseIn({ osUser, codexHome: own }, convId)
+    ?? (osUser || own === host ? null : await lastUseIn({ osUser, codexHome: host }, convId)) ?? NO_USE;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error(`${waitMs}ms 안에 읽지 못했습니다`)), waitMs); });
+  try { return await Promise.race([read(), late]); }
+  catch (e) { logger.warn({ convId, err: (e as Error).message }, "codex 이어 열기: 마지막에 쓴 모델을 읽지 못했다 — 그대로 연다(#6830)"); return NO_USE; }
+  finally { clearTimeout(timer); }
 }
 
 // ── 다른 컴퓨터에서 받기(forkStage op, #5925 후속) ─────────────────────────────────────────
