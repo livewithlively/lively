@@ -515,6 +515,7 @@ src/apps/session-app-folders.ts lanes
 src/apps/session-app-folders.ts runInfo
 src/apps/worker-service.ts starts
 src/connectors/run-tracker.ts liveRuns
+src/db/mysql-engine.ts mariadbPools 열쇠가 접속 풀 객체다
 src/mcp-sessions.ts sessions
 src/messenger/slack/installation.ts bots
 src/node/sandbox-task.ts lastStatusAt

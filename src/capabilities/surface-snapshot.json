@@ -1214,7 +1214,7 @@
   "rest": [
    "POST /api/ui/org/collectors"
   ],
-  "input_hash": "ac5204e4f6c7dd9d"
+  "input_hash": "e1f6ea5b786b7aae"
  },
  {
   "name": "org_collector_sync_run",
@@ -1906,6 +1906,26 @@
    "POST /api/ui/org/db-source/column-mask"
   ],
   "input_hash": "990048c4c5aa206c"
+ },
+ {
+  "name": "org_db_source_collect",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "5da0c17efa92edd9"
+ },
+ {
+  "name": "org_db_source_collect_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/db-source/collect"
+  ],
+  "input_hash": "fc4c598fd94975bd"
  },
  {
   "name": "org_audit_list",
@@ -2695,7 +2715,7 @@
   "rest": [
    "GET /api/ui/sources"
   ],
-  "input_hash": "726b0eca5e501ef1"
+  "input_hash": "188a0a24d4546f90"
  },
  {
   "name": "source_undistilled",
@@ -2735,7 +2755,7 @@
   "rest": [
    "POST /api/ui/sources"
   ],
-  "input_hash": "b5ecf673c69ba65b"
+  "input_hash": "6c39bce039d646f5"
  },
  {
   "name": "source_link_knowledge",

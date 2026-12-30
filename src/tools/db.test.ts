@@ -123,7 +123,7 @@ await t("결과 크기 상한: 행 수가 남아도 바이트가 차면 멈추�
 
 // ══════════ mysql 엔진(#715) — execReadQueryMysql ══════════
 interface MyCall { opts: unknown }
-function mockMysqlPool(rows: unknown[][], fields: Array<Record<string, unknown>>, opt?: { failOnSelect?: boolean; loseConnection?: boolean }) {
+function mockMysqlPool(rows: unknown[][], fields: Array<Record<string, unknown>>, opt?: { failOnSelect?: boolean; loseConnection?: boolean; mariadb?: boolean; failTimeout?: boolean }) {
   const calls: MyCall[] = [];
   let released = false;
   let destroyed = false;
@@ -133,6 +133,8 @@ function mockMysqlPool(rows: unknown[][], fields: Array<Record<string, unknown>>
   const conn: MysqlConnLike = {
     query: async (opts) => {
       calls.push({ opts });
+      if (/max_execution_time/.test(String(opts)) && opt?.mariadb) throw Object.assign(new Error("Unknown system variable 'max_execution_time'"), { errno: 1193 });
+      if (/max_execution_time/.test(String(opts)) && opt?.failTimeout) throw Object.assign(new Error("denied"), { errno: 1227 });
       return [[], []];
     },
     connection: Object.assign(link, {
@@ -179,6 +181,26 @@ await t("mysql: SET max_execution_time→RO tx→SELECT(rowsAsArray·timeout)→
   assert.equal(out.rowCount, 2);
   assert.deepEqual(out.columns, ["id"]);
   assert.deepEqual(state(), { released: true, destroyed: false });
+});
+
+// MariaDB 는 max_execution_time 을 모른다(1193) — 같은 일을 하는 max_statement_time 은 초 단위다. 한 번 알게 되면 그 풀에서는 다시 묻지 않는다.
+await t("mariadb: 제한 시간을 max_statement_time(초)로 걸고, 다음 조회부터는 곧바로 그것을 쓴다", async () => {
+  const { pool, calls, state } = mockMysqlPool([[1]], [{ name: "id", orgTable: "t", orgName: "id", schema: "hf" }], { mariadb: true });
+  const cfg = { timeoutMs: 2500, maxRows: 10, database: "hf" };
+  await execReadQueryMysql(pool, cfg, "SELECT id FROM t");
+  await execReadQueryMysql(pool, cfg, "SELECT id FROM t");
+  assert.deepEqual(calls.map((c) => myText(c.opts)), [
+    "SET SESSION max_execution_time=2500", "SET SESSION max_statement_time=2.5", "START TRANSACTION READ ONLY", "SELECT id FROM t", "ROLLBACK",
+    "SET SESSION max_statement_time=2.5", "START TRANSACTION READ ONLY", "SELECT id FROM t", "ROLLBACK",
+  ]);
+  assert.deepEqual(state(), { released: true, destroyed: false });
+});
+
+await t("mysql: 제한 시간을 못 건 까닭이 1193 이 아니면 제한 없이 조회하지 않고 그 오류로 끝난다", async () => {
+  const { pool, calls, state } = mockMysqlPool([[1]], [], { failTimeout: true });
+  await assert.rejects(() => execReadQueryMysql(pool, { timeoutMs: 1000, maxRows: 10, database: null }, "SELECT 1"), /denied/);
+  assert.equal(calls.length, 1);
+  assert.equal(state().destroyed, true);
 });
 
 await t("mysql: srcKey 매핑 — 원본(orgTable.orgName) lower / 표현식 null / 스키마 불일치 null", async () => {
