@@ -29,7 +29,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
-      - name: Verify top and bottom taps in two system navigation modes
+      - name: Verify session input through keyboard dismissal and activity resume
         working-directory: mobile
         run: |
           set -e
@@ -40,31 +40,44 @@ jobs:
           emulator @mobile -no-snapshot -no-window -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > /tmp/emulator.out 2>&1 &
           npm ci
           npm run sync:android
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('android/app/src/main/assets/public/index.html')
-          meta=Path('../public/index.html').read_text().split('<meta name="viewport"',1)[1].split('<title>',1)[0]
-          doc=p.read_text()
-          p.write_text(doc.split('<meta name="viewport"',1)[0]+'<meta name="viewport"'+meta+'<title>'+doc.split('<title>',1)[1])
-          PY
-          cat >>android/app/src/main/assets/public/index.html <<'EOF'
-          <script>
-          setTimeout(()=>{
-            if(document.querySelector('meta[name=viewport]').content.includes('viewport-fit=cover'))throw Error('viewport');
-            for(const [side,color] of [['top','#16c79a'],['bottom','#ab43ed']]){
-              const el=document.createElement('button');
-              el.style.cssText='position:fixed;z-index:2147483647;left:0;right:0;width:100vw;border:none;height:44px;background:'+color+';'+side+':0';
-              el.onclick=()=>console.log('TEST7095 tap '+side);
-              document.body.append(el);
-            }
-          },2200);
-          </script>
-          EOF
+          node <<'JS'
+          const fs=require('fs'), esbuild=require('esbuild');
+          const out=process.env.IMEDIR || 'android/app/src/main/assets/public';
+          const source=n=>fs.readFileSync('../public/'+n,'utf8');
+          const bundle=(s,dir,target)=>esbuild.buildSync({stdin:{contents:s,loader:'ts',resolveDir:dir},bundle:true,format:'iife',outfile:out+'/'+target});
+          fs.mkdirSync(out,{recursive:true});
+          const doc=source('index.html').split('<title>')[0];
+          const css=fs.readdirSync('../public/styles').filter(n=>n.endsWith('.css')).sort().map(n=>source('styles/'+n)).join('\n');
+          fs.writeFileSync(out+'/index.html',doc+'<title>Lively</title><style>'+css+'</style></head><body><div id="toasts"></div><div id="v2-root"><div class="v2-main"><div class="v2-tabpane" id="box" style="width:100%;height:100dvh"></div></div></div><script src="./session.js"></script></body></html>');
+          fs.writeFileSync(out+'/term.html',source('terminal.html').split('<body>')[0].replace(/<link[^>]*>/g,'')+'<style>'+source('styles/58-mobile-session-input.css')+' #mdock textarea.mcomp {background:#ab43ed!important} #mdock button.msend {background:#16c79a!important}</style><body><div id="ws"><div id="main"><div id="panes"></div></div></div><script src="./testdock.js"></script></body></html>');
+          const path=require('path');
+          bundle(`import {mountSessionChat} from './session-chat.ts';
+          window.fetch=async()=>new Response(JSON.stringify({items:[],apps:[],messages:[],sessions:[]}),{headers:{'content-type':'application/json'}});
+          console.log('IME7095 viewport '+document.querySelector('meta[name=viewport]').content);
+          mountSessionChat(document.querySelector('#box'),{id:'box-demo',label:'입력 검사',projectId:0,owned:true,live:true,alive:true,raw:{harness:'codex'}},{bigHead:true,terminalSrc:()=>location.origin+'/term.html',onOpenFiles(){},onOpenSidebar(){}});
+          `, path.resolve('../web'),'session.js');
+          bundle(fs.readFileSync('../web/standalone/terminal.ts','utf8')+`
+          setupMobileDock(document.getElementById('main')); setupViewportFit();
+          const input=document.querySelector('.mcomp');
+          function report7095(){
+            const r=input.getBoundingClientRect(), fr=window.frameElement.getBoundingClientRect();
+            console.log('IME7095 input '+JSON.stringify([input===document.activeElement,Math.round(fr.y+r.y),Math.round(fr.y+r.bottom),window.parent.innerHeight]));
+          }
+          input.addEventListener('focus',report7095);
+          input.addEventListener('blur',report7095);
+          window.addEventListener('resize',()=>setTimeout(report7095,200));
+          setTimeout(report7095,1200);
+          `,path.resolve('../web/standalone'),'testdock.js');
+
+          JS
           cd android && ./gradlew :app:assembleDebug --no-daemon --max-workers=3 >/tmp/build.out
           timeout 30 adb wait-for-device || { tail -20 /tmp/emulator.out; exit 1; }
           for i in {1..60}; do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break; sleep 2; done
           adb shell input keyevent 82
           adb install app/build/outputs/apk/debug/app-debug.apk
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+          adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || true
+          trap 'adb logcat -d | grep -E "IME7095|Uncaught|FATAL EXCEPTION" | cut -c1-220 | tail -26 || true' EXIT
           for mode in gestural threebutton; do
             adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$mode
             sleep 3
@@ -72,32 +85,50 @@ jobs:
             adb logcat -c
             adb shell am start -W -S -n io.lvly.app/.MainActivity
             sleep 8
-            adb exec-out screencap > /tmp/screen
-            adb shell dumpsys window displays | grep -iE 'type=(statusBars|navigationBars)' | head -6 || true
             python3 - <<'PY'
-          import struct,subprocess,time
-          raw=open('/tmp/screen','rb').read()
-          w,h,fmt=struct.unpack_from('<III',raw)
-          print(w,h,fmt)
-          data=raw[-w*h*4:]
-          def at(y):
-              i=4*(w*y+w//2)
-              return data[i:i+3]
-          def band(color):
-              rgb=bytes.fromhex(color)
-              rows=[y for y in range(h) if all(abs(a-b)<6 for a,b in zip(rgb,at(y)))]
-              assert len(rows)>40, (len(rows),at(h//2))
-              return min(rows),max(rows)
-          t,b=band('16c79a'),band('ab43ed')
-          print('top',t,'bottom',b,'system margins',t[0],h-1-b[1],flush=True)
-          assert t[0]>20 and h-1-b[1]>20
-          for y in [t[0]+8,b[1]-8]:
-              subprocess.run(['adb','shell','input','tap',str(w//2),str(y)],check=True)
-              time.sleep(1)
+          import struct,re,subprocess,time
+          def adb(*args):
+              return subprocess.check_output(['adb',*map(str,args)])
+          def measure(label,up):
+              time.sleep(1.6)
+              window=adb('shell','dumpsys','window','displays').decode()
+              raw=adb('exec-out','screencap')
+              w,h,fmt=struct.unpack_from('<III',raw)
+              data=raw[-w*h*4:]
+              def band(hex,x):
+                  rgb=bytes.fromhex(hex)
+                  rows=[]
+                  for y in range(h):
+                      pos=4*(w*y+x)
+                      if all(abs(a-b)<6 for a,b in zip(rgb,data[pos:pos+3])):
+                          rows.append(y)
+                  assert len(rows)>44,(label,x,rows[:2],rows[-2:])
+                  return min(rows),max(rows)
+              def edge(kind):
+                  m=re.search(r'type='+kind+r' frame=\[0,(\d+)\]\[\d+,\d+\] visible=true',window)
+                  return int(m.group(1)) if m else h
+              nav,ime=edge('navigationBars'),edge('ime')
+              text=band('ab43ed',w//2)
+              send=band('16c79a',w-round(27*w/340))
+              print('IME7095',label,'height',h,'nav',nav,'ime',ime,'textarea',text,'send',send,flush=True)
+              assert nav<h
+              assert max(text[1],send[1])<min(nav,ime)
+              if up:
+                  assert text[1]<nav-270
+              else:
+                  assert nav-100<text[1]<nav
+              return w//2,sum(text)//2
+          x,y=measure('initial',False)
+          for i in range(3):
+              adb('shell','input','tap',x,y)
+              measure('keyboard-'+str(i),True)
+              adb('shell','input','keyevent','KEYCODE_BACK')
+              x,y=measure('dismiss-'+str(i),False)
+          adb('shell','input','keyevent','KEYCODE_HOME')
+          time.sleep(2)
+          adb('shell','am','start','-W','-n','io.lvly.app/.MainActivity')
+          time.sleep(2)
+          measure('resumed',False)
           PY
-            adb logcat -d > /tmp/app.log
-            grep 'TEST7095 tap top' /tmp/app.log | head -1
-            grep 'TEST7095 tap bottom' /tmp/app.log | head -1
-            grep -q 'TEST7095 tap top' /tmp/app.log
-            grep -q 'TEST7095 tap bottom' /tmp/app.log
+            adb logcat -d | grep -E 'IME7095' | head -15 || true
           done
