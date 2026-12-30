@@ -110,19 +110,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→d37f5fc9c6"
@@ -201,19 +204,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→d37f5fc9c6"
@@ -269,19 +275,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→d79229ec48"
@@ -387,19 +396,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "opus",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "opus",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -460,15 +472,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "codex",
-       "flags": {
-        "--model": "gpt-sol",
-        "--effort": "medium"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "gpt-sol",
+        "--config",
+        "model_reasoning_effort=medium"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -522,19 +539,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -588,19 +608,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -776,19 +799,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -872,19 +898,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -984,19 +1013,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "low"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1050,19 +1082,22 @@
        "user": {
         "userId": "t-job"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "low"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1116,19 +1151,22 @@
        "user": {
         "userId": "t-job"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "low"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1217,19 +1255,22 @@
        "user": {
         "userId": "t-ws"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1283,19 +1324,22 @@
        "user": {
         "userId": "t-ws"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1372,19 +1416,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1482,19 +1529,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1548,19 +1598,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1670,19 +1723,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1766,19 +1822,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1920,19 +1979,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -1991,19 +2053,22 @@
        "user": {
         "userId": "t-job"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2121,19 +2186,22 @@
        "user": {
         "userId": "t-job"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2222,19 +2290,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2321,19 +2392,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2421,19 +2495,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2562,19 +2639,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2637,19 +2717,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2705,19 +2788,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2777,19 +2863,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2900,19 +2989,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -2971,19 +3063,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3097,19 +3192,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3168,19 +3266,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3252,19 +3353,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3423,19 +3527,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3489,19 +3596,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3558,19 +3668,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3631,19 +3744,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3697,19 +3813,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3763,19 +3882,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3866,19 +3988,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -3976,19 +4101,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4105,19 +4233,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4331,19 +4462,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→9ce707a6ab"
@@ -4456,19 +4590,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4553,19 +4690,22 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4661,19 +4801,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4814,19 +4957,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "opus",
-        "--effort": "low"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "opus",
+        "--effort",
+        "low",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4865,19 +5011,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "low"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "low",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -4962,19 +5111,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5043,19 +5195,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5321,19 +5476,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5417,19 +5575,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5576,19 +5737,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5679,19 +5843,22 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
-       "extraFlags": [
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high",
         "--disallowedTools",
         "→94f800d0b2"
        ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": [
@@ -5770,15 +5937,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→29668627b4"
@@ -5853,15 +6025,20 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "opus",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "opus",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→59a884160f"
@@ -5886,15 +6063,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→93d86c4751"
@@ -5983,15 +6165,20 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "opus",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "opus",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→59a884160f"
@@ -6016,15 +6203,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→93d86c4751"
@@ -6079,15 +6271,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→eed77811ed"
@@ -6132,15 +6329,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→594f1ab61d"
@@ -6206,15 +6408,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→3cef2f879d"
@@ -6239,15 +6446,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→35f97884e1"
@@ -6328,15 +6540,20 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→269034750b"
@@ -6361,21 +6578,26 @@
        "user": {
         "userId": "t-owner"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
        "repo": "app",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
-       "maxFileGb": 20,
-       "freezableScope": true,
        "repoAuth": {
         "gitUrl": null,
         "secret": null,
         "defaultBranch": null
        },
+       "maxFileGb": 20,
+       "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→3f88f0de28"
@@ -6534,15 +6756,20 @@
        "user": {
         "userId": "t-lane"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
        "maxFileGb": 20,
        "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→d8edefe658"
@@ -6567,21 +6794,26 @@
        "user": {
         "userId": "t-job"
        },
-       "rootKey": "shared",
        "subpath": "",
        "harness": "claude",
        "repo": "app",
-       "flags": {
-        "--model": "sonnet",
-        "--effort": "high"
-       },
-       "maxFileGb": 20,
-       "freezableScope": true,
        "repoAuth": {
         "gitUrl": null,
         "secret": null,
         "defaultBranch": null
        },
+       "maxFileGb": 20,
+       "freezableScope": true,
+       "borrowed": false,
+       "flags": [
+        "--model",
+        "sonnet",
+        "--effort",
+        "high"
+       ],
+       "timeoutMs": 3600000,
+       "stallMs": 300000,
+       "env": {},
        "same_prompt": true
       },
       "prompt": "→494cbea139"

@@ -9,10 +9,7 @@ import { promises as fsp } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { logger } from "../log.js";
-import { CODEX_APPS_OFF_ARGV } from "../terminal/claude-ai-connectors-off.js";
 
-/** 자격 리스의 이름 — 값은 auth.json 한 벌이다. */
-export const CODEX_LOGIN_LEASE = "CODEX_AUTH_JSON";
 const LINKED = ["*.md", "*.toml", "agents", "hooks", "hooks.json", "plugins", "prompts", "rules", "skills", "packages", "installation_id", "mcp-oauth-locks"];
 /** 세션이 통째로 죽어 남은 폴더를 치우는 때 — 위탁은 길어야 6시간이다. */
 const STALE_MIN = 24 * 60;
@@ -36,9 +33,9 @@ export function keepCodexRunsSwept(): void {
   setInterval(run, 60 * 60_000).unref();
 }
 
-/** (순수) 스크립트에 끼울 조각들. login = 받은 로그인 파일, nonce = 판마다 다른 값.
- *  setup 은 맨 앞에(함수 정의), open 은 하네스 앞에(실패하면 하네스를 띄우지 않는다), close 는 종료 코드를 적기 전에 — 적는 순간 세션이 걷힐 수 있다. */
-export function codexRunHome(login: string, nonce: string): { setup: string; open: string; env: string; flags: string; close: string } {
+/** (순수) 폴더를 여는 셸 글과 닫는 셸 글 — 판의 본체(agent-jobs/work-runner)가 하네스 앞과 뒤에 돌린다. nonce = 판마다 다른 값.
+ *  여는 글은 받은 로그인 파일(LV_LOGIN)을 옮기고 새 폴더와 원래 폴더를 한 줄씩 낸다. 0 이 아니면 하네스를 띄우지 않는다. 닫는 글은 그 둘을 LV_CH · LV_SRC 로 받는다. */
+export function codexRunHome(nonce: string): { open: string; close: string } {
   const open = [
     `lv_src=$(cd "\${CODEX_HOME:-$HOME/.codex}" 2>/dev/null && pwd)`,
     `lv_ch="$HOME/.lively/codex-run/${nonce}"`,
@@ -47,7 +44,7 @@ export function codexRunHome(login: string, nonce: string): { setup: string; ope
     `if [ -n "$lv_src" ]; then for lv_f in ${LINKED.map((n) => `"$lv_src"/${n}`).join(" ")}; do if [ -e "$lv_f" ] && [ "\${lv_f##*/}" != config.toml ]; then ln -s "$lv_f" "$lv_ch/" || return 1; fi; done`,
     `if [ -f "$lv_src/config.toml" ]; then LV_A="$lv_src/" LV_R="$(cd "$lv_src" && pwd -P)/" LV_B="$lv_ch/" awk '${RETARGET}' "$lv_src/config.toml" > "$lv_ch/config.toml" || return 1; fi`,
     `if [ -f "$lv_src/.credentials.json" ]; then cp -p "$lv_src/.credentials.json" "$lv_ch/.mcp-was" || return 1; ln "$lv_src/.credentials.json" "$lv_ch/.credentials.json" 2>/dev/null || cp -p "$lv_ch/.mcp-was" "$lv_ch/.credentials.json" || return 1; fi; fi`,
-    `mv -f "${login}" "$lv_ch/auth.json"`,
+    `mv -f "$LV_LOGIN" "$lv_ch/auth.json"`,
   ].join("; ");
   const close = [
     `[ -n "$lv_ch" ] || return 0`,
@@ -57,11 +54,9 @@ export function codexRunHome(login: string, nonce: string): { setup: string; ope
     `if [ -f "$lv_ch/.credentials.json" ] && ! cmp -s "$lv_ch/.credentials.json" "$lv_ch/.mcp-was" && cmp -s "$lv_src/.credentials.json" "$lv_ch/.mcp-was"; then chmod 600 "$lv_ch/.credentials.json" && mv -f "$lv_ch/.credentials.json" "$lv_src/.credentials.json"; fi; fi`,
     `rm -rf "$lv_ch"; lv_ch=`,
   ].join("; ");
+  const setup = `lv_ch=; lv_src=; lv_open() { ${open}; }; lv_close() { ${close}; }; `;
   return {
-    setup: `lv_ch=; lv_src=; lv_open() { ${open}; }; lv_close() { ${close}; }; `,
-    open: "lv_open", close: "lv_close",
-    //  자동 갱신을 끈다 — 킷이 곧 지울 이 폴더에 배선을 새로 깐다. 앱을 끈다 — 빌린 계정에 연결된 메일 · 드라이브는 이 판의 것이 아니다.
-    env: `CODEX_HOME="$lv_ch" LIVELY_NO_AUTO_UPDATE=1 `,
-    flags: ` -c 'cli_auth_credentials_store="file"' ${CODEX_APPS_OFF_ARGV.join(" ")}`,
+    open: `${setup}lv_open && printf "%s\\n%s\\n" "$lv_ch" "$lv_src" || { lv_close; exit 1; }`,
+    close: `${setup}lv_ch="$LV_CH"; lv_src="$LV_SRC"; lv_close`,
   };
 }

@@ -7,6 +7,17 @@ import type { AccountTarget } from "./contract.js";
 import { SegmentStartError, type SegmentStart } from "./executor.js";
 import { jobExecutor, type JobExecutorDeps } from "./job-executor.js";
 
+test("도커가 없는 설치형도 컴퓨터에서 실행하는 업무는 계정을 고른다", async () => {
+  const accounts = createAccounts({
+    surface: async (remote: boolean) => remote,
+    runsOn: async () => ({ provider:"anthropic", modelUnset:false, place:{owner:"owner",ownerIsAdmin:false} }),
+    picker: { pick: async () => ({ use: { account: { kind:"login", id:"assigned", provider:"anthropic" }, why:"assigned" } }) },
+  } as unknown as AccountDeps);
+  const ask = { agentKey:"analyst", requester:null };
+  assert.equal((await accounts.judge({ ...ask, builtin:true })).availability.available,true);
+  assert.equal((await accounts.judge({ ...ask, builtin:false })).availability.available,false);
+});
+
 test("업무 모델과 컴퓨터가 에이전트의 기본값과 다르면 적용한 설정으로만 계정을 찾는다", async () => {
   const seen: unknown[] = [];
   const accounts = createAccounts({

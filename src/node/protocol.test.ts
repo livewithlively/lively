@@ -53,9 +53,10 @@ assert.equal(nodeSessionVisible({ owner: "yoon", invites: [] }, "jang"), false);
 
   // 🔒 기준선은 얼어 있다 — 새 op 를 여기 끼우면 **구 노드가 못 하는 걸 한다고 주장**하게 된다.
   //  NODE_OPS 는 늘어나도 되지만 기준선은 v1 그대로여야 한다. 늘리려는 diff 는 여기서 걸린다.
-  assert.equal(NODE_BASELINE_OPS.length, 14, "v1 기준선이 바뀌었다 — 새 op 는 NODE_OPS_NEW 로만 넣어야 한다");
+  //  runTask 는 없앴다(#6830) — 옛 노드가 할 줄 알아도 이제 보내지 않는다.
+  assert.equal(NODE_BASELINE_OPS.length, 13, "v1 기준선이 바뀌었다 — 새 op 는 NODE_OPS_NEW 로만 넣어야 한다");
   assert.deepEqual([...NODE_BASELINE_OPS].sort(),
-    ["create", "edit", "fsLs", "fsMkdir", "fsRead", "fsWrite", "gone", "kill", "label", "list", "prompts", "runTask", "tailTask", "watchTask"]);
+    ["create", "edit", "fsLs", "fsMkdir", "fsRead", "fsWrite", "gone", "kill", "label", "list", "prompts", "tailTask", "watchTask"]);
 
   // 기준선 ⊆ NODE_OPS — 이 빌드가 기준선을 전부 안다(구 노드와 최소한 같은 일은 한다).
   for (const op of NODE_BASELINE_OPS) assert.ok((NODE_OPS as readonly string[]).includes(op), `NODE_OPS 에서 기준선 op '${op}' 가 사라졌다`);

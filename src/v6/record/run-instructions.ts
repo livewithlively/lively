@@ -34,9 +34,9 @@ export interface RunInstructionsInput {
  *  워크스페이스가 적는 문구 하나의 상한(32KiB)이 통째로 들어간다.
  */
 export const OPENINGS_MAX_BYTES = 36_000;
-/** 지시 전체 — codex 는 시스템 글을 실행 인자 하나로 받고 넘으면 접수에서 던진다(node/tasks ARGV_PROMPT_MAX 100,000바이트). 그 안에 들게 시작 문구가 남은 자리까지만 쓴다. */
+/** 지시 전체의 상한. 시작 문구는 남은 자리까지만 쓴다. */
 export const INSTRUCTIONS_MAX_BYTES = 99_000;
-/** 실행 인자에 실릴 때의 크기 — 줄바꿈 · 따옴표 · 역슬래시는 두 글자로 풀려 들어간다(node/tasks tomlBasicString). */
+/** 실행에 실릴 때의 크기 — codex 는 설정 파일의 한 줄로 받아 줄바꿈 · 따옴표 · 역슬래시가 두 글자로 풀린다(agent-jobs/runner 의 developer_instructions). */
 const argBytes = (s: string): number => Buffer.byteLength(s) + (s.match(/[\n\r\t"\\]/g)?.length ?? 0);
 const oneLine = (s: string, max: number): string => String(s ?? "").replace(/\s+/g, " ").replace(/[#>`[\]]+/g, "").trim().slice(0, max);
 

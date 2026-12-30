@@ -167,6 +167,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     store,
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
+    autoDocker: surface.autoDocker,
     homeless: surface.kind !== "host",
     agentFolders: surface.kind === "broker",
     unavailableMessage: () => surface.unavailableMessage(),

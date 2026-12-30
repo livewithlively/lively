@@ -56,7 +56,7 @@ const server = http.createServer(); await new Promise((ok) => server.listen(0, "
 //  고정 진입점(LIVELY_AGENT_JOBS_PORT)에 아무도 없는 설치다 — 중앙 컴퓨터의 판은 게이트웨이가 듣는 포트로 보고해야 한다.
 const nobody = await new Promise((ok) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => ok(port)); }); });
 Object.assign(process.env, {
-  PUBLIC_URL: GW, PORT: String(PORT), LIVELY_AGENT_JOBS_PORT: String(nobody), LIVELY_DELEGATE_AGENT_RUNS: "1", LIVELY_CENTRAL_TASK_CAP: "1", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_TASK_SANDBOX: "off", LIVELY_MULTIPROFILE: "0",
+  PUBLIC_URL: GW, PORT: String(PORT), LIVELY_AGENT_JOBS_PORT: String(nobody), LIVELY_CENTRAL_TASK_CAP: "1", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_TASK_SANDBOX: "off", LIVELY_MULTIPROFILE: "0",
   LIVELY_PROFILES_ROOT: at("profiles"), TERMINAL_ROOT_SHARED: at("here", "shared"), HOME: at("here", "home"), PATH: `${at("bin")}:${process.env.PATH}`, TMUX_BIN: at("bin", "tmux"), TMUX_TMPDIR: at("sock"), SHELL: "/bin/true",
 });
 for (const k of ["LIVELY_GATEWAY_URL", "LIVELY_SESSION_ID", "CODEX_HOME", "LIVELY_NODE_ID"]) delete process.env[k];

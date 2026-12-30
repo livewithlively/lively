@@ -39,6 +39,7 @@
 //   G21 대기·실행 중인 위탁 작업(org_agent_job)이 걸린 프로젝트  → 쓰기 직전 확인이 «활동 중» 으로 보고 건너뛴다. 끝난 작업은 아니다.
 //   G22 초안 풀기 스윕(sweepDraftReleases)과 같은 정본 — 정리가 «기록 있음» 으로 센 초안 = 스윕이 푸는 초안.
 //       정리가 한 일(닫힘 · 휴지통 · 감사)은 «남긴 것» 이 아니라, 스윕이 돌아도 정리로 닫힌 초안은 초안 그대로다.
+//   G23 없앤 프로젝트 대화 칸에 최근 활동이 있으면 오래된 프로젝트도 보존한다.
 import pg from "pg";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
@@ -162,6 +163,9 @@ try {
   await job(g21, "queued");
   const g21r = await proj({ name: "G21 실행 중인 위탁 작업" }, 20);
   await job(g21r, "running");
+  const g23 = await proj({ name: "G23 지난 프로젝트 대화" }, 40);
+  await itemsPool.query(`INSERT INTO project_chat(project_id,member_id,session_id,turns,updated_at)
+    VALUES($1,$2,'pgt-gc-chat','[{"id":"old"}]',${ago(1)})`, [g23, A]);
   await job(g1, "done");   // 끝난 작업은 «활동 중» 이 아니다 — G1 은 그대로 정리된다
   vis.invalidateVisibilityCache();
 
@@ -225,6 +229,10 @@ try {
   const res = await runProjectGc({ mode: "on" }, { id: "pgt-gc", action: "project_gc", interval_sec: 86400 });
   const st = async (id) => (await itemsPool.query(`SELECT status, trashed_at, draft FROM project WHERE id=$1`, [id])).rows[0];
   const s1 = await st(g1);
+  const past = await itemsPool.query(`SELECT turns FROM project_chat WHERE project_id=$1 AND member_id=$2`, [g23, A]);
+  const keptChat = await st(g23);
+  chk("G23 지난 대화도 최근 활동으로 센다 — 프로젝트와 기록을 보존한다",
+    !by.has(g23) && keptChat.status === "active" && keptChat.trashed_at == null && past.rows[0]?.turns[0]?.id === "old", JSON.stringify(keptChat));
   chk("G10 G1 은 완료 후 휴지통", s1.status === "done" && s1.trashed_at != null, JSON.stringify({ s1, done: res.summary.done }));
   const s13 = await st(g13);
   chk("G10 G13(세션 태스크만)도 완료 후 휴지통 · 그 세션 태스크도 완료", s13.status === "done" && s13.trashed_at != null

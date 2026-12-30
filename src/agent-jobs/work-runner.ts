@@ -9,7 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { HEADLESS, SUMMARY_CAP, extractFailure, extractResult, readTrace } from "../node/headless.js";
+import { ARGV_PROMPT_MAX, HEADLESS, SUMMARY_CAP, extractFailure, extractResult, readTrace } from "../node/headless.js";
 import { MODEL_LIST, listModels, newestModel } from "../node/model-line.js";
 import { tryRunMetrics, type RunMetrics } from "../node/run-metrics.js";
 import { CARRY_ON, RENEW_BEFORE_MS, REVIVE_MS, WORK_AT_ENV } from "./pane-terms.js";
@@ -236,6 +236,9 @@ export async function runWork(job: WorkJob): Promise<void> {
     const err = fs.openSync(file("stderr.log"), "w");
     if (!spec) throw new Error(`위탁을 지원하지 않는 하네스입니다: ${w.harness}`);
     if (!w.prompt.trim()) throw new Error("지시가 비어 있습니다");
+    //  인자 하나의 상한을 넘긴 채 띄우면 하네스가 실행조차 되지 않고 까닭이 «spawn E2BIG» 뿐이다.
+    const long = spec.promptViaArgv ? Buffer.byteLength(w.prompt) : 0;
+    if (long > ARGV_PROMPT_MAX) throw new Error(`지시가 너무 깁니다(${long.toLocaleString()}B, 상한 ${ARGV_PROMPT_MAX.toLocaleString()}B). ${w.harness} 는 지시를 실행 인자로만 받습니다. 지시를 줄이거나 claude 나 codex 에 맡기세요.`);
     if (!fs.existsSync(at.workspace)) throw new Error(`작업 폴더가 없습니다: ${at.workspace}`);
     fs.writeFileSync(prompt, w.prompt, { mode: 0o660 });
     if (w.codex) {
@@ -246,7 +249,7 @@ export async function runWork(job: WorkJob): Promise<void> {
       home = { ch, src: src ?? "" }; env.CODEX_HOME = ch; env.LIVELY_NO_AUTO_UPDATE = "1";
     }
     const use = settleModel(w.harness, w.flags, at.bin, { cwd: at.workspace, env }); model = use.model;
-    const argv = [...at.bin, ...spec.argv(use.flags, prompt, w.prompt, [spec.bypassFlag]), ...(live ? ["--input-format", "stream-json"] : [])];
+    const argv = [...at.bin, ...spec.argv(use.flags, prompt, w.prompt), ...(live ? ["--input-format", "stream-json"] : [])];
     const input = live ? "pipe" : spec.stdin ? fs.openSync(prompt, "r") : "ignore";
     //  윈도우의 하네스는 파일 번호로 받지 못한다 — 거기서만 환경으로 준다.
     const fd = !!token && !WIN;
