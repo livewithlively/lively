@@ -22,7 +22,7 @@ import { setAccessConfig } from './access-ui.js';   // #5598
 import { openProjectSessionForm, openProjectSettings, projectFolderSection, projectTerminalSection, projectTimelineSection } from './detail-sections.js';
 import { pjvGoTaskWorkspace, pjvOpenTaskFromHub, pjvTasksSection } from './detail-tasks.js';
 import { pjvSelReset } from './selection.js';
-import { clearSortCtx, consumeKeepScroll, pjvReloadKeepScroll, pjvRestoreScroll } from './state.js';
+import { clearSortCtx, consumeKeepScroll, pjvReloadKeepScroll, pjvRestoreScroll, pjvSkipNextRouteRender } from './state.js';
 import { pjvLoadStatusTemplates, pjvRegisterProjList, pjvSetStatusRegistry, pjvStatusReg } from './status.js';
 import { touchText } from '../lib/touch-only.js';
 
@@ -195,17 +195,25 @@ function pjvOpenProjectModal(projectId, pageReload?) {
     document.removeEventListener('keydown', onKey, true);
     document.body.classList.remove('pjv-pm-open');
     back.remove();
-    // URL 되돌리기(#808) — 우리가 넣은 항목을 pop 하면 원래 해시(보드·대시보드)로 돌아가고, 그 hashchange 로 라우터가
-    //  뒤 화면을 새로 그린다 → pageReload(모달 안 수정을 목록에 반영)는 그 재렌더가 대신하므로 생략한다(이중 렌더·중복
-    //  fetch 방지 — #804 가 라우터 close 에서 편 논리와 같다). 'route'(이미 다른 데로 이동)·'page'(같은 URL 에서 페이지가
+    // URL 되돌리기(#808) — 우리가 넣은 항목을 pop 하면 원래 해시(보드·대시보드)로 돌아간다. 그 hashchange 의 라우터 재렌더는
+    //  pageReload 가 있으면 건너뛰고 pageReload 로 반영한다(아래). 없을 때만 라우터 재렌더가 반영을 대신한다(이중 렌더 방지). 'route'(이미 다른 데로 이동)·'page'(같은 URL 에서 페이지가
     //  렌더됨)에서 히스토리를 되돌리면 사용자를 엉뚱한 곳으로 돌려보내게 된다 → 항목만 놓아준다. 'swap' 은 다음 모달이 이어받는다.
     let popped = false;
+    let kept = false;   // 뒤 화면을 라우터가 다시 그리지 않게 했나
     if (mode === 'user') {
-      if (_pjvPmUrl) { _pjvPmUrl = null; try { history.back(); popped = true; } catch (_) { /* noop */ } }
+      if (_pjvPmUrl) {
+        const ret = _pjvPmUrl.ret;
+        _pjvPmUrl = null;
+        try { history.back(); popped = true; } catch (_) { /* noop */ }
+        // 뒤 화면(대시보드 등)은 모달 아래에 그대로 살아 있다 — pop 의 hashchange 로 라우터가 그 화면을 처음부터 다시 그리면
+        //  Esc·✕ 한 번에 대시보드 전체가 깜빡이며 새로 뜬다. 태스크 모달(#1233)과 같이 그 렌더를 건너뛰고, 모달 안에서 고친 것은
+        //  이 모달을 연 쪽의 조용한 재조회(pageReload — 대시보드면 프로젝트 위젯만)로 반영한다. pageReload 가 없으면 종전대로 라우터에 맡긴다.
+        if (popped && pageReload) { pjvSkipNextRouteRender(ret); kept = true; }
+      }
     } else if (mode !== 'swap') {
       _pjvPmUrl = null;
     }
-    if (pageReload && mode === 'user' && !popped) pageReload(); // 모달 안에서 고친 내용이 대시보드 목록에 반영되도록
+    if (pageReload && mode === 'user' && (!popped || kept)) pageReload(); // 모달 안에서 고친 내용이 대시보드 목록에 반영되도록
   }
   // Esc — 중첩 팝업(태스크 모달·팝오버·오버레이·블록에디터 팝업)이 떠 있으면 그쪽이 먼저 처리하고 이 모달은 유지.
   function onKey(e) {
