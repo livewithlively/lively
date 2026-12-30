@@ -4,15 +4,15 @@ import {
   resolveCpTarget,
   type CpTarget,
 } from "../capabilities/delivery/managed-cp.js";
-import { currentTenant, perTenantState } from "./tenant-context.js";
-import { memberUser } from "./collect/collect-schedule.js";
-import { listMembers } from "./store/members.js";
+import { currentTenant, perTenantState } from "../org/tenant-context.js";
+import { memberUser } from "../org/collect/collect-schedule.js";
+import { listMembers } from "../org/store/members.js";
 import {
   listMemberAiConnectors,
   memberAiConnectorsAllowed,
   chatgptCollectEnabled,
-} from "./store/member-ai-connectors.js";
-import { directCollectionAvailable } from "../terminal/direct-collect-seat.js";
+} from "../org/store/member-ai-connectors.js";
+import { directCollectionAvailable } from "./direct-collect-seat.js";
 import { setTimeout as pause } from "node:timers/promises";
 
 type State = {
