@@ -385,7 +385,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const readDefaultApps = (): TabKey[] => {
     try {
       const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
-      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && !isMustApp(k)) : [];
+      //  없앤 앱은 여기서 걸러진다 — 그대로 두면 이름도 내용도 없는 탭이 곁칸에 늘 선다(#6830 «프로젝트 대화»).
+      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => isTabKey(k) && ALL.has(tabBase(k)) && !isMustApp(k)) : [];
       return [...MUST_APPS, ...xs];
     } catch (_) { return [...MUST_APPS]; }
   };
@@ -2058,7 +2059,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  «앱» 칸은 pickable:false — 세션에 앱을 붙이는 일은 아래 «이 세션에 붙이기» 묶음이 한다(원준 10-05 «애초에 어떻게 앱을 +해서 탭으로»).
     const rest = PART_DEFS.filter((d) => d.pickable !== false   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
       && !(d.type === 'sessions' && zone !== 'main')     // 세션은 가운데 칸의 것 — 여기 넣으면 뺄 수가 없다(위 불변식)
-      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
+      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
     const side: DrawerItem[] = rest.map((d) => {
       const existing = zoneTabs(zone).find((k) => tabBase(k) === d.type);
       return { id: d.type, name: d.name, hint: existing && !d.multi ? '이미 열려 있습니다. 누르면 열린 앱으로 이동합니다.' : d.hint,
@@ -2710,8 +2711,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     .filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps' && !(!narrow() && (isFileTab(k) || isKdocTab(k)) && lay.side.includes(k)));   // #5577 지식 문서 탭도 독 아래 줄 몫
   const dockApps = (): DockApp[] => PART_DEFS.filter((d) => d.type !== 'sessions').map((d) => ({
     type: d.type, name: d.name, glyph: d.icon, hint: d.hint, multi: !!d.multi,
-    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일·리브가 없다([+] 목록과 같은 규칙).
-    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')),
+    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일이 없다([+] 목록과 같은 규칙).
+    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')),
   }));
   dock = mountDock({
     pane: sidePane.root,

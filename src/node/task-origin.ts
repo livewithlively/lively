@@ -129,7 +129,7 @@ export async function taskOriginsForRows(rows: readonly WorkerRowLike[]): Promis
  * AI · 예약 작업이 연 세션인가 (#6832) — 위탁 기록이 있는 워커이거나 보조 작업(auxiliary)이다. 이 세션의 «작업을 마쳤어요» 는 알리지 않는다.
  *  원준 2026-12-24: 사이드바에서 뺀 위탁 작업의 완료 알림도 «꺼줘».
  *  ★ 화면의 isMachineOpened(web/lib/liv-work)와 같은 규칙이다 — 사이드바에 없는 세션만 조용하다.
- *  ⚠ kind="task" 로 가르지 않는다 — 리브와의 대화 · 프로젝트 대화도 kind 는 task 지만 위탁 기록이 없고, 사람이 그 답을 기다린다.
+ *  ⚠ kind="task" 로 가르지 않는다 — 옛 리브와의 대화도 kind 는 task 지만 위탁 기록이 없고, 사람이 그 답을 기다린다.
  */
 export async function isMachineOpenedSession(
   s: WorkerRowLike & { kind?: string | null }, origins: typeof taskOriginsForRows = taskOriginsForRows,

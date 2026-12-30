@@ -1,7 +1,6 @@
 // 에이전트의 실행으로 도는 위탁과 정기 작업의 판(#6830) — 자리(폴더 · 저장소)를 만들고 이 컴퓨터의 tmux 에 띄운다. 노드 에이전트와 셀프호스트의 게이트웨이가 함께 쓴다.
-//  자리 · 세션의 표시 · 환경은 옛 위탁(tasks.spawnTaskSession)과 같다. 다른 것은 둘이다.
-//   ① 판이 스스로 게이트웨이에 말한다(판 프로그램은 job-pane 의 것) — 여기서 끝을 지켜보지 않는다.
-//   ② 저장소를 받는 데 몇 분이 걸릴 수 있어, 부탁을 받으면 곧바로 답하고 뒤에서 준비한다. 준비하지 못하면 부트 비밀로 까닭을 알린다.
+//  판이 스스로 게이트웨이에 말한다(판 프로그램은 job-pane 의 것) — 여기서 끝을 지켜보지 않는다.
+//  저장소를 받는 데 몇 분이 걸릴 수 있어, 부탁을 받으면 곧바로 답하고 뒤에서 준비한다. 준비하지 못하면 부트 비밀로 까닭을 알린다.
 //  판 프로그램과 설정(부트 비밀이 든다)은 작업 폴더에 판의 계정만 읽는 파일로 두고, 판이 읽자마자 지운다 — 명령줄과 처음 환경에 싣지 않는다(#4422).
 import crypto from "node:crypto";
 import { WORK_AT_ENV } from "../agent-jobs/pane-terms.js";
@@ -14,17 +13,25 @@ import { resolveWinLaunchArgv, winLaunchFs } from "../terminal/win-launch.js";
 import { HEADLESS } from "./headless.js";
 import { PANE_PORT, PANE_SOURCE, type PaneConf } from "./job-pane.js";
 import { redactTaskError, taskSecretValues } from "./task-secrets.js";
-import { TASK_GW_URL, closeTaskPane, openTaskPane, prepareTaskDir, prepareTaskPlace, taskLeaseFile, type RunTaskInput } from "./tasks.js";
+import { TASK_GW_URL, closeTaskPane, openTaskPane, prepareTaskDir, prepareTaskPlace, taskLeaseFile, type TaskPlaceInput } from "./tasks.js";
 
-export interface WorkPaneInput extends Pick<RunTaskInput, "user" | "subpath" | "harness" | "repo" | "gitRef" | "repoAuth" | "gatewayUrl" | "tenantSlug" | "maxFileGb" | "freezableScope"> {
-  /** 위탁 번호 — 작업 폴더와 저장소 브랜치의 이름이 된다. */
-  taskId: number;
+export interface WorkPaneInput extends TaskPlaceInput {
+  harness: string;
   jobId: number;
   /** `box-<사람>-<8자리>`. 게이트웨이가 작업 행에 먼저 적고 보낸다. */
   sessionId: string;
   boot: string;
-  /** 판이 보고할 주소 — 노드는 게이트웨이의 바깥 주소, 셀프호스트의 게이트웨이는 제 루프백. gatewayUrl 은 하네스의 훅과 MCP 가 붙을 주소다. */
+  /** 판이 보고할 주소 — 노드는 게이트웨이의 바깥 주소, 셀프호스트의 게이트웨이는 제 루프백. */
   report: string;
+  /**
+   * 하네스의 훅과 MCP 가 붙을 주소와 워크스페이스(#4012 T5). 한 박스에 게이트웨이가 둘 있거나 앱 로그인이 다른 곳을 가리키면, 싣지 않은 판은 `~/.lively/gateway-url` 을 읽어
+   *  **남의 워크스페이스에 붙는다**(2026-09-16 실사고 — olddev 의 83개 테넌트 증류 배치가 운영 자료를 읽고 지식을 썼다). 노드엔 DB 가 없으므로 보낸 쪽(게이트웨이)이 싣는다.
+   */
+  gatewayUrl?: string | null;
+  tenantSlug?: string | null;
+  /** 저장소 정책 session_max_file_gb · session_disk_freeze_enabled — 이것도 보내는 쪽이 싣는다. */
+  maxFileGb?: number;
+  freezableScope?: boolean;
   /** Claude 토큰을 빌려 도는 판인가(tasks.TaskPane). */
   borrowed?: boolean;
 }
@@ -69,9 +76,9 @@ async function prepare(i: WorkPaneInput, me: Work, before: Array<[string, Work]>
   //  같은 위탁의 앞 판과는 작업 폴더와 저장소가 같다 — 그 준비가 끝나기를 기다렸다가 걷고 시작한다.
   for (const [id, w] of before) { await w.done; await closeTaskPane(id); }
   if (me.dropped) return;
-  const place = await prepareTaskPlace({ ...i, rootKey: "shared" });
+  const place = await prepareTaskPlace(i);
   if (me.dropped) return;
-  const taskDir = await prepareTaskDir(place.baseWs, place.sharedBase, i.taskId, null, place.osUser);
+  const taskDir = await prepareTaskDir(place.baseWs, place.sharedBase, i.taskId, place.osUser);
   const nonce = crypto.randomBytes(8).toString("hex"), program = taskLeaseFile(taskDir, "pane.cjs", nonce), conf = taskLeaseFile(taskDir, "pane.json", nonce);
   const win = process.platform === "win32", bin = i.harness === "codex" ? nodeCodexBin() : HARNESSES.find((h) => h.key === i.harness)!.bin;
   const at: WorkAt = { taskDir, workspace: place.workspace, bin: win ? resolveWinLaunchArgv([bin], process.env, winLaunchFs) : [bin], port: PANE_PORT, tenant: i.tenantSlug ?? null };

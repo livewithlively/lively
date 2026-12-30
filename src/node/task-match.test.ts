@@ -6,7 +6,7 @@ import { NODE_BASELINE_HARNESSES } from "./protocol.js";
 const res = (mem: number, disk = 100_000, cpus = 8, load1 = 0) =>
   ({ cpus, load1, mem_total_mb: mem * 2, mem_free_mb: mem, disk_total_mb: disk * 2, disk_free_mb: disk });
 const node = (id: string, over: Partial<SchedulableNode> = {}): SchedulableNode =>
-  ({ id, kind: "member", hasDocker: false, res: res(8000), capacity: 1, running: 0, harnesses: ["claude", "codex", "shell"], ...over });
+  ({ id, kind: "member", hasDocker: false, res: res(8000), capacity: 1, running: 0, harnesses: ["claude", "codex", "shell"], caps: ["runWork"], ...over });
 const need = (over: Record<string, unknown> = {}) =>
   ({ need_cpu: null, need_ram_mb: null, need_disk_mb: null, needs_docker: false, node_pref: null, harness: "claude", ...over }) as never;
 
@@ -44,5 +44,11 @@ assert.equal(matchNode(need({ harness: "claude" }), [node("old", { harnesses: [.
 assert.equal(matchNode(need({ harness: "codex" }), [node("old", { harnesses: [...NODE_BASELINE_HARNESSES] })])?.id, "old");
 // 하네스 없는 노드(harnesses: []) 는 어떤 위탁도 못 받는다.
 assert.equal(matchNode(need(), [node("none", { harnesses: [] })]), null);
+
+// ── 위탁을 받을 줄 아는 컴퓨터(#6830) — 옛 노드 프로그램은 다른 조건이 다 맞아도 후보가 아니다. 중앙은 게이트웨이가 곧 받는 쪽이라 알리지 않아도 된다. ──
+for (const caps of [undefined, [], ["list", "create", "watchTask", "tailTask"]])
+  assert.equal(matchNode(need(), [node("old", { caps, res: res(64000) }), node("new")])?.id, "new", `옛 노드에 보낸다: ${JSON.stringify(caps)}`);
+assert.equal(matchNode(need(), [node("old", { caps: [] })]), null);
+assert.equal(matchNode(need(), [node("central", { central: true, caps: undefined })])?.id, "central");
 
 console.log("node/task-match.test OK");

@@ -240,16 +240,12 @@ const cancel: Capability = {
     if (t.status === "done" || t.status === "failed" || t.status === "canceled") throw new HttpError(409, `이미 종결됨(${t.status})`);
     //  판을 멈추기 전에 적는다 — 멈춘 판을 스케줄러가 먼저 보면 실패로 닫아 이 취소가 «이미 종결됨» 으로 거절된다.
     if (!(await markCanceled(t.id))) throw new HttpError(409, `이미 종결됨(${(await getTask(t.id))?.status ?? "?"})`);
+    //  노드 작업(#6097)과 앞 버전이 띄워 아직 도는 위탁은 세션을 직접 끊는다.
     if (!t.agent_run && t.status === "running" && t.session_id && t.node_id) {
-      if (t.node_id === CENTRAL_NODE_ID) {
-        //  샌드박스 판(#4012)은 op 에 멈춤을 맡긴다 — 토큰 회수·폴더 정리는 실패 세션 회수기가 한다(취소 행도 그 대상이다).
-        const { isSandboxTaskDir, stopSandboxTask } = await import("../node/sandbox-task.js");
-        if (isSandboxTaskDir(t.task_dir)) await stopSandboxTask(String(t.task_dir)).catch(() => { /* noop */ });
-        else await killTaskSession(t.session_id).catch(() => { /* noop */ });
-      }
+      if (t.node_id === CENTRAL_NODE_ID) await killTaskSession(t.session_id).catch(() => { /* noop */ });
       else if (nodeOnline(t.node_id)) await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* noop */ });
     }
-    //  에이전트의 실행으로 도는 위탁(#6830)은 그 실행을 멈춘다. 닿지 못해도 취소는 된 것이다 — 틱이 다시 멈춘다.
+    //  위탁은 그 일을 하는 에이전트의 실행을 멈춘다(#6830). 닿지 못해도 취소는 된 것이다 — 틱이 다시 멈춘다.
     if (t.agent_run) await (await import("../agent-runtime/delegated-live.js")).followClosed(t.id).catch((e) => logger.warn({ task: t.id, err: (e as Error)?.message }, "취소한 위탁의 판을 아직 멈추지 못했다"));
     return { ok: true, id: t.id };
   },

@@ -330,7 +330,7 @@ CRUD 하려면, 멤버 로컬 PC 처럼 **호스트의 claude 에도 lively 키�
   **새 설치에서 기본으로 켠다**(#5031 — `install.sh` 가 `install-isolation.sh` 를 돌리고 게이트웨이를 다시 띄운다 · 끄려면 `LIVELY_MEMBER_ISOLATION=off`).
   `OFFLINE=1`·`LIVELY_SERVER_AIS=off` 박스와 기존 설치 위에 다시 돌린 경우(`FORCE=1`)는 기본으로 켜지 않는다(`LIVELY_MEMBER_ISOLATION=on` 으로 켬).
   구성원 OS 계정과 그 사람 몫 클로드·챗GPT(약 700MB)는 그 사람이 이 서버에서 세션·작업을 처음 열 때 만든다 — 웹 세션 · 처음 설정의 서버 AI [연결] ·
-  프로젝트 대화 · 에이전트 작업 등. PC 의 AI 만 쓰는 사람은 비용 0.
+  에이전트 작업 등. PC 의 AI 만 쓰는 사람은 비용 0.
   기존 박스는 업데이트해도 모드가 그대로다 — 켜려면 `sudo GATEWAY_USER=<게이트웨이 유저> bash deploy/linux/install-isolation.sh` 뒤 게이트웨이 재시작(구성원은 AI 에 다시 로그인).
   켜진 박스에서 끄려면 `.env` 에 `LIVELY_MEMBER_ISOLATION=off` 뒤 게이트웨이 재시작.
   격리를 켜면 AI 다섯(클로드·챗GPT·제미나이·그록·Cursor)의 로그인이 모두 구성원 홈에 따로 남는다.

@@ -1,6 +1,6 @@
 // 위탁을 맡은 에이전트 — 누가 맡나 · 그 에이전트로 일하나 · 누가 무엇을 보나를 진짜 저장소와 진짜 스케줄러로(#6830).
 //    npm run build && ITEMS_DATABASE_URL=… node src/v6/record/task-agent.pg-test.mjs   (실제 Postgres 필요 — run-tests --pg 가 자동 수집)
-//  가짜는 구성원의 컴퓨터(노드)뿐이다. 무엇을 받았는지 적어 둔다.
+//  가짜는 구성원의 컴퓨터(노드)와 그 위의 판뿐이다. 무엇을 받았는지 적어 둔다.
 //  이게 틀리면: 붙인 에이전트가 시킨 일을 다른 에이전트가 하거나, 멈춘 에이전트가 계속 일하거나, 남이 시킨 지시와 결과가 에이전트 화면에서 새거나, 담당을 확인하지 못해도 위탁이 실행된다.
 //
 //  사양 엣지 표
@@ -22,7 +22,6 @@ import { flowTest, J } from "../../messenger/test-world.mjs";
 import { fakeComputers } from "../../node/fake-computer.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "taskagent-"));
-process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 //  중앙 tmux 자리는 0 — 진짜 세션이 뜨지 않게 한다.
 Object.assign(process.env, { PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles"), LIVELY_TASK_SANDBOX: "off" });
 for (const k of ["LIVELY_MEMBER_TASK_CAP", "LIVELY_WORKER_TASK_CAP"]) delete process.env[k];
@@ -50,7 +49,7 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     await itemsPool.query(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled) VALUES ('daily', '아침 점검', 'agent_headless', '{}', 86400, true)`);
     for (const m of ["kim", "lee", "boss", "lead"]) await setMemberSecret(memberOwner(m), "claude_setup_token", "", { secret: `sk-ant-oat01-${m.repeat(30)}`, meta: {} }, "pgt");
   });
-  const { add, runs, close } = await fakeComputers({ at, inT, T1 }), box = await add("box", "kim"), spare = await add("spare", "lee");
+  const { add, runs, close } = await fakeComputers({ at, inT, T1 }, { talks: true }), box = await add("box", "kim"), spare = await add("spare", "lee");
   await inT(() => nodes.setNodeTaskSlots("box", 16));
 
   const cap = (n) => delegateCapabilities.find((c) => c.name === n), user = (id, scopes = ["items", "context"]) => ({ userId: id, scopes }), S = (n) => `box-kim-0000000${n}`;

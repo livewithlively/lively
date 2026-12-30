@@ -14,14 +14,14 @@ import { fakeRelay } from "../terminal/test-relay.mjs";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "boxrun-")), BIN = path.join(TMP, "bin"), ROOT = path.join(TMP, "tasks"), SOCK = path.join(TMP, "op.sock"); process.on("exit", () => fs.rmSync(TMP, { recursive: true, force: true }));
 fs.mkdirSync(BIN); for (const b of ["claude", "codex"]) fs.writeFileSync(path.join(BIN, b), "#!/bin/sh\n", { mode: 0o755 });
 Object.assign(process.env, { LIVELY_HARNESS_BIN_DIR: BIN, LIVELY_TASK_OP_SOCK: SOCK, LIVELY_TASK_DATA_ROOT: ROOT, PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles") });
-delete process.env.LIVELY_TASK_SANDBOX; delete process.env.LIVELY_DELEGATE_AGENT_RUNS;
+delete process.env.LIVELY_TASK_SANDBOX;
 const relay = fakeRelay(), box = await fakeSandbox({ sock: SOCK, root: ROOT });
 
 await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, ""), at = (p) => import(`${D}/${p}`), inT = (fn) => withTenant(T1, fn);
   const { itemsPool } = await at("db/client.js"), store = await at("ai-accounts/store.js"), manage = await at("ai-accounts/manage.js"), { logins } = await at("ai-accounts/logins.js"), sched = await at("node/task-scheduler.js"), tasks = await at("node/task-store.js");
   const { enqueueHeadlessTask } = await at("scheduler/actions/_headless.js"), { setMemberSecret, getMemberSecret, memberOwner } = await at("org/credentials/member-secret-store.js"), { upsertMember } = await at("org/store/members.js");
-  const { delegateCapabilities } = await at("capabilities/delegate.js"), svc = await at("agent-jobs/service.js"), { invalidateDelegatePolicyCache } = await at("org/policies/delegate-policy.js"), { listTokens } = await at("org/store/tokens.js"), sandboxed = await at("agent-runtime/delegated-sandbox.js"), live = await at("agent-runtime/delegated-live.js");
+  const { delegateCapabilities } = await at("capabilities/delegate.js"), svc = await at("agent-jobs/service.js"), { listTokens } = await at("org/store/tokens.js"), sandboxed = await at("agent-runtime/delegated-sandbox.js"), live = await at("agent-runtime/delegated-live.js");
   { const { currentTenant } = await at("org/tenant-context.js"); (await at("terminal/catalog.js")).installTenantSlugResolver(() => currentTenant()?.slug ?? null); }
   const deps = await inT(() => at("agent-jobs/live.js").then((m) => m.liveAgentJobDeps()));
 
@@ -31,7 +31,6 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
   const codexOf = async (id) => (await inT(() => getMemberSecret(memberOwner(id), "codex_auth_json", "")))?.secret ?? null;
   const sql = (s, p = []) => inT(() => itemsPool.query(s, p)), rows = async (s, p) => (await sql(s, p)).rows, task = async (id) => (await rows(`SELECT * FROM org_task WHERE id=$1`, [id]))[0], count = async (t) => (await rows(`SELECT count(*)::int AS n FROM ${t}`))[0].n;
   const block = (a, b) => inT(() => store.setBlock(a, b)), blockOf = (a) => inT(() => store.blockOf(a)), tick = () => inT(() => sched.tickTasksAllTenants());
-  const setting = (on) => { process.env.LIVELY_DELEGATE_AGENT_RUNS = on ? "1" : "0"; return inT(async () => invalidateDelegatePolicyCache()); };
   const runOf = async (t) => (await rows(`SELECT r.*, (SELECT json_agg(s ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=r.id) AS segs FROM org_agent_run r WHERE r.id=(SELECT agent_run FROM org_task WHERE id=$1)`, [t.id]))[0];
   const jobs = (t) => rows(`SELECT j.* FROM org_agent_job j JOIN org_agent_run_segment s ON s.id=j.run_segment WHERE s.run_id=(SELECT agent_run FROM org_task WHERE id=$1) ORDER BY j.id`, [t.id]), job = async (t) => (await jobs(t)).at(-1);
   const cronOn = async () => (await rows(`SELECT enabled FROM org_cron WHERE id='t-distill'`))[0].enabled, notices = async (m) => (await rows(`SELECT count(*)::int AS n FROM org_app_notification WHERE member_id=$1`, [m]))[0].n;
@@ -76,12 +75,14 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
   const tidy = async () => ({ open: (await rows(`SELECT r.id FROM org_agent_run r JOIN org_task t ON t.agent_run=r.id WHERE r.ended_at IS NULL AND t.status IN ('done','failed','canceled')`)).length, jobs: (await rows(`SELECT id, status, reaped FROM org_agent_job WHERE NOT reaped`)).length, live: box.left().length });
   const clean = async (why) => { const left = await tidy(); if (J(left) !== J({ open: 0, jobs: 0, live: 0 })) chk(`${why} — 남은 것이 없다`, false, left); await free(); };
 
-  // ── S1 옛 길로 가는 것 ──
-  { await setting(true); await owner(`ALTER TABLE org_task DROP COLUMN agent_run`); const a = await give(), n = await count("org_agent_run"); box.exit(a.u, [says("끝")]); await tick(); const ax = await task(a.t.id);
-    chk("S1 ★ 이관이 아직인 DB — 오류 없이 종전 길로 돈다", a.t.status === "running" && a.u.creds.anthropic === tok(2) && n === 0 && ax.status === "done", { a, ax });
+  // ── S1 이관이 아직인 DB · 앞 버전에서 접수한 것 ──
+  const legacy = async ({ harness = "claude", account = KIM, running = false } = {}) => { const t = (await rows(`INSERT INTO org_task(requester, requester_session, prompt, harness, exec_profile, agent_key, ai_account, max_attempts) VALUES ('won', $1, '앞 버전의 정리', $2, 'context', 'keeper', $3, 1) RETURNING *`, [`cron:t-distill#l${++lane}`, harness, account]))[0];
+    if (running) await sql(`UPDATE org_task SET status='running', node_id='central', session_id=$2, task_dir=$3, attempt=1, started_at=now() WHERE id=$1`, [t.id, `box-won-${String(t.id).padStart(8, "0")}`, path.join(ROOT, T1.slug, `${t.id}-a1`, "out")]); return task(t.id); };
+  { await owner(`ALTER TABLE org_task DROP COLUMN agent_run`); const a = await give().then((x) => x.r, (e) => ({ status: e.status, message: e.message })), n = await count("org_task");
+    chk("S1 ★ 이관이 아직인 DB — 정리 업무를 받지 않고 까닭을 말한다. 기록이 남지 않아 다음 차례가 다시 낸다", /업데이트/.test(J(a)) && n === 0 && (await cronOn()) === true, { a, n });
     await owner(`ALTER TABLE org_task ADD COLUMN agent_run BIGINT`); await owner(`CREATE UNIQUE INDEX IF NOT EXISTS org_task_agent_run_uniq ON org_task(agent_run) WHERE agent_run IS NOT NULL`);
-    await setting(false); const b = await give(); box.exit(b.u, [LIMIT], { code: 1 }); await tick(); const bx = await task(b.t.id);
-    chk("S1' ★ 설정이 꺼져 있으면 종전 길이다 — 실행이 생기지 않고, 계정 탓에 끝나도 잇지 않는다", b.t.agent_run === null && (await count("org_agent_run")) === 0 && bx.status === "failed" && bx.result.account_moves === undefined, { b, bx }); await free(); await setting(true); }
+    const b = await legacy(); await tick(); const t = await task(b.id), u = box.last(b.id), run = await runOf(b); box.exit(u, [says("끝")]); await tick(); const x = await task(b.id);
+    chk("B2 ★ 앞 버전에서 접수해 줄에 있던 정리 업무도 고른 계정으로 중앙 샌드박스에서 같은 길로 돈다", t.status === "running" && Number(run.work.delegated) === Number(b.id) && run.requester.trigger === "schedule" && u.creds.anthropic === tok(2) && x.status === "done" && x.result.summary === "끝" && x.attempt === 1 && (await runOf(b)).state === "done", { t, x }); await clean("B2"); }
 
   // ── S2 · S3 처음부터 끝까지 ──
   const useGuide=on=>sql("UPDATE org_runtime_config SET use_run_guide=$1 WHERE id=1",[on]);
@@ -215,20 +216,18 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     { const x = box.last(c.id) ?? box.last(d.id), y = x.task === Number(c.id) ? d : c; box.slow = true; await cap("delegate_cancel", { id: x.task }); await tick(); await tick(); const held = await task(y.id); box.slow = false; box.die(x); await tick(); const after = await task(y.id);
       chk("S20‴ ★ 취소한 판이 아직 멈추지 않았으면 같은 로그인의 다음 판을 띄우지 않는다", held.status === "queued" && /멈추는 중/.test(held.result?.last_assign?.reason ?? "") && after.status === "running", { held, after }); }
     const first = box.last(c.id)?.state ? box.last(c.id) : box.last(d.id); box.exit(first, DONE); await tick(); const second = [c, d].map((t) => box.last(t.id)).find((u) => u && u !== first); if (second) box.exit(second, DONE); await tick(); await clean("S20''");
-    //  설정을 켜기 전에 종전 길로 뜬 판이 아직 돈다 — 고를 때 읽은 뒤에 떴으면 자리를 잡는 거래만 본다.
-    await setting(false); const old = await give({ harness: "codex" }); await setting(true); const n = await inT(() => tasks.createTask({ requester: "won", requesterSession: "cron:t-distill#n", prompt: "p", harness: "codex", execProfile: "context", aiAccount: "login:openai:won" })), held = await inT(() => sandboxed.startSandboxed(n, pick));
-    chk("S20⁵ ★ 종전 길로 도는 같은 로그인의 판도 센다", old.t.status === "running" && old.t.agent_run === null && !held.assigned && held.code === "capacity" && box.of(n.id).length === 0, { old: old.t, held }); box.exit(old.u, DONE); await tick(); box.exit(box.last(n.id), DONE); await tick(); await clean("S20⁵");
+    //  앞 버전이 띄운 판이 아직 돈다 — 고를 때 읽은 뒤에 떴으면 자리를 잡는 거래만 본다.
+    const old = await legacy({ harness: "codex", account: "login:openai:won", running: true }), n = await inT(() => tasks.createTask({ requester: "won", requesterSession: "cron:t-distill#n", prompt: "p", harness: "codex", execProfile: "context", aiAccount: "login:openai:won" })), held = await inT(() => sandboxed.startSandboxed(n, pick));
+    chk("S20⁵ ★ 앞 버전이 띄운 같은 로그인의 판도 센다", old.status === "running" && old.agent_run === null && !held.assigned && held.code === "capacity" && box.of(n.id).length === 0, { old, held }); await sql(`UPDATE org_task SET status='canceled', finished_at=now() WHERE id=$1`, [old.id]); await tick(); box.exit(box.last(n.id), DONE); await tick(); await clean("S20⁵");
     //  남의 로그인에는 접근 토큰만 준다. 판이 갱신하지 못하니 함께 돌아도 풀리지 않는다.
     await codexIn("kim", chatgpt("acct-kim")); await inT(() => store.assignAccount(itemsPool, acct("kim", "openai"), { agentKey: "keeper", owner: "kim", ref: null })); const x = await give({ harness: "codex" }), y = await give({ harness: "codex" }), file = JSON.parse(x.u.creds["codex-auth"]);
     chk("S20⁶ ★ 접근 토큰만 준 로그인으로는 둘이 함께 돈다", x.t.ai_account === "login:openai:kim" && y.t.ai_account === "login:openai:kim" && [x, y].every((v) => v.t.status === "running") && file.tokens.account_id === "acct-kim" && !J(file).includes("rt-"), { x: x.t, y: y.t }); box.exit(x.u, DONE); box.exit(y.u, DONE); await tick(); await inT(() => store.unassignAccount(itemsPool, acct("kim", "openai"), "keeper")); await clean("S20⁶"); }
 
-  // ── S21 · S22 · S23 · S24 도는 동안 바뀌는 것 ──
+  // ── S21 · S22 · S24 도는 동안 바뀌는 것 ──
   { const { t, u } = await give(); box.say(u, INIT); await sql(`UPDATE org_agent_job SET last_tick_at = now() - interval '91 seconds', started_at = now() - interval '91 seconds' WHERE status='running'`); await sweep(); chk("S22 ★ 말이 없는 판을 답이 끊긴 것으로 보지 않는다", (await job(t)).status === "running" && !(await job(t)).cancel_requested);
-    await setting(false); await sql(`UPDATE member SET state='inactive' WHERE id='won'`).catch(() => undefined); await inT(async () => { const s = ["items", "context", "memory", "admin", "runtime"]; await upsertMember({ id: "won", display_name: "won", state: "inactive", identities: [{ system: "lvly_account", external_id: "boxrun-won" }], scopes: s }, "pgt"); });
+    await inT(async () => { const s = ["items", "context", "memory", "admin", "runtime"]; await upsertMember({ id: "won", display_name: "won", state: "inactive", identities: [{ system: "lvly_account", external_id: "boxrun-won" }], scopes: s }, "pgt"); });
     await sweep(); const asked = await job(t); await tick(); await tick(); const x = await task(t.id); await inT(() => upsertMember({ id: "won", display_name: "won", state: "active", identities: [{ system: "lvly_account", external_id: "boxrun-won" }], scopes: ["items", "context", "memory", "admin", "runtime"] }, "pgt"));
     chk("S21 ★ 도는 사이 의뢰자가 비활성이 되면 멈추고 그 까닭으로 닫는다", asked.cancel_requested && !u.state && x.status === "failed" && x.result.reason === "stopped" && /활성 구성원이 아닙니다/.test(x.error) && (await runOf(t)).ended_at, { asked, x }); await clean("S21");
-    await setting(true); const o = await give(); await setting(false); box.exit(o.u, [LIMIT], { code: 1 }); await tick(); const mid = await task(o.t.id); box.exit(box.last(o.t.id), [says("끝")]); await tick(); await setting(true);
-    chk("S23 ★ 도는 사이 설정을 꺼도 이미 접수한 것은 끝까지 간다", mid.status === "running" && mid.attempt === 2 && (await task(o.t.id)).status === "done", mid); await clean("S23");
     const w = await give(); box.exit(w.u, [LIMIT], { code: 1 }); await inT(() => Promise.all([live.sweepDelegated(), live.sweepDelegated(), live.sweepDelegated()])); await tick(); const wx = await task(w.t.id), wr = await runOf(w.t);
     chk("S24 ★ 두 게이트웨이가 함께 봐도 한 번만 끝나고 한 번만 잇는다", wx.attempt === 2 && wx.result.account_moves.length === 1 && wr.segs.length === 2 && box.of(w.t.id).length === 2, { wx, wr }); box.exit(box.last(w.t.id), [says("끝")]); await tick(); await clean("S24");
     box.mode = "drop"; const g = await give(); box.mode = "ok"; await lapse(g.t); await inT(() => Promise.all([sandboxed.watchSandboxed(), sandboxed.watchSandboxed()])); const gj = await job(g.t); chk("S24' 떴는지를 함께 확인해도 한 번만 적는다", gj.status === "running" && gj.reaped === false && (await runOf(g.t)).segs.length === 1, gj); box.exit(g.u, [says("끝")]); await tick(); await clean("S24'");

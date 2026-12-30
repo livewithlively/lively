@@ -118,7 +118,7 @@ async function canContinue(t: { requester: string; requester_session: string; ha
 //  (`claude -p` · `codex exec` … — 빈 컨텍스트)으로 수행한다. agent_headless·map_unmapped_headless·classify_knowledge_headless 공용.
 //  실행 하네스(#1884): 명시(o.harness) > 의뢰자가 로그인한 하네스(그 사람이 고른 기본 AI → claude) > claude. 종전엔 org_task.harness 를 안 써
 //   DB 기본 'claude' 고정이었고, codex 로만 로그인한 의뢰자의 잡이 전부 자격 없는 claude -p 로 떠서 무출력 stall 로 죽었다.
-//  러너(node/tasks.ts)·결과수집·노드분산(중앙 내장 노드 포함)은 위탁 시스템을 그대로 재사용.
+//  띄우기·결과수집·노드분산(중앙 내장 노드 포함)은 위탁 시스템을 그대로 재사용.
 //  왜 헤드리스: 상시세션은 컨텍스트 관성(옛 should 로 판단 — classify-knowledge-stale-session-inertia)이 있어 should 갱신
 //   직후 재분류 같은 작업에서 갱신을 통째로 무시한다. 헤드리스는 매번 fresh 라 매 배치 최신 SoT 대비 판단이 정합적.
 //  과금: 구독 크레딧(F5 실측 2026-07-15 — claude -p 가 공유 ~/.claude OAuth 로 실행, ANTHROPIC_API_KEY 부재 → 별도 API 과금 아님).
@@ -133,7 +133,7 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   // #5235 — 같은 일을 다른 잡도 낼 수 있을 때 그 잡들의 표식. 이 중 하나라도 대기·실행 중이면 건너뛴다(marker 는 늘 본다).
   guardMarkers?: string[];
   // #4012 T3 — 실행 프로필. 'context' = 기본 제공 맥락 잡(증류·분류·관리) — 샌드박스 op 가 있는 박스에서는 중앙 샌드박스로만 간다.
-  execProfile?: string | null;
+  execProfile?: "context" | null;
   // #6744 — 이 위탁의 판에 거는 규칙(도구 목록 · 실행 인자 · 저장 규약). 작업 행에 그대로 적힌다(node/task-rules.ts).
   runRules?: TaskRules | null;
   // #6830 — 이 업무를 맡은 에이전트. 이 에이전트에 할당된 계정 → 워크스페이스 계정 → 의뢰자의 로그인 차례로 돈다(ai-accounts/duty.ts).

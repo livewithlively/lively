@@ -1,5 +1,5 @@
 // 위탁을 에이전트의 실행으로 돌린다(#6830) — delegated.ts 의 규칙을 저장소 · 컴퓨터 · 계정에 잇는다. 정리 업무(증류 · 카테고리 · 관리기)도 같은 길이다.
-//  접수    createTask 가 접수 기록과 실행을 한 거래로 만든다(acceptDelegated).
+//  접수    createTask 가 접수 기록과 실행을 한 거래로 만든다(acceptDelegated). 앞 버전에서 접수해 아직 줄에 있는 것은 배정할 때 실행을 만들어 잇는다(adoptDelegated).
 //  띄우기  스케줄러가 컴퓨터와 계정을 고르면 자리를 잡고 그 컴퓨터에 판을 부탁한다(startDelegated). 그 뒤로는 판이 스스로 말한다(agent-jobs/service 의 seat) —
 //          첫 말에 지시와 자격을 받아 가고(bootDelegated), 박동으로 토큰을 갈고(renewDelegated), 끝을 알린다. 중앙 샌드박스의 판은 말하지 못해 게이트웨이가 지켜본다(delegated-sandbox.ts).
 //  끝      작업이 끝나면 접수 기록 · 실행 · 구간을 한 거래로 맞춘다(delegatedEnded). 접수 기록만 닫힌 것(취소 · 대기 상한 · 이을 계정이 없어짐)은 틱이 뒤따라 닫는다(followClosed).
@@ -72,15 +72,28 @@ async function migrated(): Promise<boolean> {
   }
   return ready;
 }
-/** 새로 접수하는 위탁을 에이전트의 실행으로 돌리나. 이미 접수한 것은 접수할 때 정한 대로 끝까지 간다. */
-export async function takesDelegated(harness: string): Promise<boolean> {
-  return Object.hasOwn(HEADLESS, harness) && (await effectiveDelegatePolicy(loadDelegatePolicy)).agent_runs && !!(await runnerCode()) && (await migrated());
+/** 이 서버가 위탁을 실행할 수 없으면 까닭을 던진다. */
+async function assertReady(): Promise<void> {
+  if (!(await runnerCode())) throw new HttpError(503, "이 서버에 위탁을 실행하는 파일(dist/work-runner.js)이 없습니다. 서버를 다시 빌드해야 합니다");
+  if (!(await migrated())) throw new HttpError(503, "라이블리를 업데이트하는 중입니다. 잠시 뒤 다시 맡겨 주세요");
+}
+/** 접수 기록을 적으면서 그 일을 할 실행을 함께 만든다. 지시와 조건은 접수 기록에만 있다. 띄울 수 없는 것이면 적지 않고 까닭을 던진다 — 받아 두면 대기 상한까지 줄에 남는다. */
+export async function acceptDelegated(harness: string, insert: (c: Db) => Promise<DelegateTask>): Promise<DelegateTask> {
+  if (!Object.hasOwn(HEADLESS, harness)) throw new HttpError(400, `위탁을 지원하지 않는 하네스입니다: ${harness}(지원: ${Object.keys(HEADLESS).join(", ")})`);
+  await assertReady();
+  return (await withRun(insert))!;
+}
+/** 앞 버전에서 접수해 실행 없이 줄에 있는 위탁에 실행을 만들어 준다. null = 그 사이 취소됐거나 다른 게이트웨이가 먼저 했다. */
+export async function adoptDelegated(id: number): Promise<DelegateTask | null> {
+  await assertReady();
+  return withRun((c) => one(c, `SELECT * FROM org_task WHERE id=$1 AND status='queued' AND agent_run IS NULL FOR UPDATE`, [id]) as Promise<DelegateTask | undefined>);
 }
 
-/** 접수 기록을 적으면서 그 일을 할 실행을 함께 만든다. 지시와 조건은 접수 기록에만 있다. */
-export async function acceptDelegated(insert: (c: Db) => Promise<DelegateTask>): Promise<DelegateTask> {
+async function withRun(row: (c: Db) => Promise<DelegateTask | undefined>): Promise<DelegateTask | null> {
   return withTx(async (c) => {
-    const t = await insert(c), id = Number(t.id), audience = { scope: "person" as const, placeKey: `${store.DELEGATED_PLACE}${id}`, memberId: t.requester, hasExternal: false };
+    const t = await row(c);
+    if (!t) return null;
+    const id = Number(t.id), audience = { scope: "person" as const, placeKey: `${store.DELEGATED_PLACE}${id}`, memberId: t.requester, hasExternal: false };
     const talk = await store.openConversation(c, { system: "lively", installationId: "lively-work", conversationKey: `task:${id}`, audience, kind: "work" });
     const run = await store.insertRun(c, {
       conversationId: talk.id, sourceEvent: null, mode: "personal", audience, askedAgent: t.agent_key ?? null, prompt: "", attachments: [], context: [],
@@ -268,13 +281,12 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
   if (ws && ws !== PRIMARY_TENANT_ID) await setSessionWorkspace(sessionId, ws).catch((e) => logger.warn({ task: l.task, session: sessionId, err: (e as Error)?.message }, "위탁 세션의 워크스페이스를 적지 못했다"));
   if (as) await attachTaskAgent(sessionId, t.requester, as);
   logger.info({ task: l.task, job: auth.id, node: t.node_id, session: sessionId, account: t.ai_account ?? null }, "위탁의 판이 시작했다");
-  const home = codex ? codexRunHome("$LV_LOGIN", crypto.randomBytes(8).toString("hex")) : null;
   return {
     id: auth.id, secret: callback.secret, code: runner, tickMs: TICK_MS,
     work: {
       harness: t.harness, flags, prompt, timeoutMs: t.timeout_sec * 1000, stallMs: policy.stall_ms, env,
       ...(claude ? { claude: { token: claude, until: login!.until } } : {}),
-      ...(home ? { codex: { login: codex!, open: `${home.setup}lv_open && printf "%s\\n%s\\n" "$lv_ch" "$lv_src" || { lv_close; exit 1; }`, close: `${home.setup}lv_ch="$LV_CH"; lv_src="$LV_SRC"; lv_close` } } : {}),
+      ...(codex ? { codex: { login: codex, ...codexRunHome(crypto.randomBytes(8).toString("hex")) } } : {}),
     },
   };
 }
@@ -367,9 +379,11 @@ async function conclude(jobId: number): Promise<void> {
 }
 const handsOf = (l: Link, t: DelegateTask, end: Extract<WorkEnd, { do: "finish" }>, work: WorkReport | null): TaskHands => ({
   cut: end.cut, tz: work?.tz ?? null,
-  trace: async () => (work ? { conversation: work.conversation, stop: work.said } : null),
   close: (ok, result, error) => settle(l, ok ? { status: "done", text: "" } : failed("failed", error), async (c) => (await closeTask(c, l.task, ok, result, error))!),
-  requeue: (move, node, use) => settle(l, failed(move.code, move.said), async (c) => (await requeueOnAccount(l.task, { session: t.session_id, node, move, use }, c), "resuming")),
+  move: {
+    trace: { conversation: work?.conversation ?? null, stop: work?.said ?? "" },
+    requeue: (move, node, use) => settle(l, failed(move.code, move.said), async (c) => (await requeueOnAccount(l.task, { session: t.session_id, node, move, use }, c), "resuming")),
+  },
   //  판을 걷는 것은 작업의 걷기(agent-jobs/service.reapJob)가 한다 — 실패한 판은 남긴다(keepsPane).
   clear: async () => undefined,
 });

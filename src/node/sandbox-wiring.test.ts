@@ -3,6 +3,7 @@
 //  왜 소스인가: 스케줄러·위탁 도구는 DB·노드 레지스트리에 묶여 단위로 돌리기 어렵고, 이 배선의 고장은 조용하다 —
 //   분기 하나가 빠지면 샌드박스 판 폴더를 멤버 경계로 읽어 «영원히 실행 중» 이 되거나(감시), 판을 tmux 로 죽이려다
 //   아무것도 안 하거나(취소), 맥락 잡이 다시 멤버 PC 로 샌다(경로). 판정 자체는 sandbox-task.test 가 잰다.
+//  판을 띄우고 지켜보고 걷는 것(agent-runtime/delegated-sandbox)은 진짜 저장소로 돌리는 delegated-sandbox.pg-test 가 본다 — 여기서는 보지 않는다.
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -39,7 +40,7 @@ const fn = (s: string, name: string): string => {
     "W1 샌드박스 하네스는 기준선을 합치지 않는다(없는 걸 있다고 하지 않는다)");
 }
 
-// W2 배정 — node_pref 무시 · 자격 없으면 즉시 실패 · busy 는 배압.
+// W2 배정 — node_pref 무시 · 자격 없으면 즉시 실패.
 {
   const f = fn(SCHED, "assignOne");
   assert.match(f, /on = sandboxJob \? \{ \.\.\.t, node_pref: null \} : /, "W2 맥락 잡은 고정 노드를 따르지 않는다");
@@ -47,26 +48,14 @@ const fn = (s: string, name: string): string => {
   const gate = fn(SCHED, "sandboxLogin").split("const cred = ")[1] ?? "";
   assert.match(gate, /markFinished\(t\.id, false/, "W2 자격 없음 → 접수에서 실패로 닫는다");
   assert.match(gate, /code: "no_credential"/, "W2 코드");
-  assert.match(f, /const login = sandboxJob \? await sandboxLogin\(t, own\) : null;\s*if \(login && "assigned" in login\) return login;/, "W2 자격이 없으면 띄우지 않는다");
-  assert.match(f, /e instanceof SandboxBusyError\) return \{ assigned: false, code: "capacity"/, "W2 busy 는 배압");
-  assert.match(f, /attempt: t\.attempt \+ 1/, "W2 회차는 markRunning 이 올릴 값");
-  assert.ok(f.indexOf("spawnSandboxTask(") < f.indexOf("spawnTaskSession("), "W2 샌드박스 분기가 tmux 분기보다 먼저");
 }
 
-// W3 감시·멈춤·회수·종결·도구 — 샌드박스 폴더로 가른다.
+// W3 회수·도구 — 샌드박스 폴더로 가른다. 도는 판을 멈추는 것은 agent-runtime/delegated-sandbox 가 한다(그 pg-test).
 {
-  assert.match(fn(SCHED, "progressBytes"), /isSandboxTaskDir\(dir\) \? null : await requesterOsUser/, "W3 진행 바이트는 직접 읽기");
-  assert.match(fn(SCHED, "killTaskAnywhere"), /isSandboxTaskDir\(t\.task_dir\)\) return stopSandboxTask/, "W3 멈춤은 op");
   const reap = fn(SCHED, "reapKill");
   assert.match(reap, /reapSandboxTask\(String\(t\.task_dir\), false\)/, "W3 회수는 치우기");
   assert.match(reap, /revokeSessionHookToken/, "W3 회수기가 토큰도 회수(취소 경로)");
-  const clear = fn(SCHED, "clearTask");
-  assert.match(clear, /reapSandboxTask\(String\(t\.task_dir\), !ok\)/, "W3 실패 판은 폴더를 남긴다");
-  assert.match(clear, /revokeSessionHookToken\(t\.session_id\)/, "W3 종결 때 토큰 회수");
-  const watch = fn(SCHED, "watchRunning");
-  assert.match(watch, /isSandboxTaskDir\(t\.task_dir\)\s*\?\s*await checkSandboxTask/, "W3 감시는 종료 줄 판정");
   assert.match(DELEGATE, /sandboxed = [^;]*\.isSandboxTaskDir\(t\.task_dir\);\s*if \(t\.node_id === CENTRAL_NODE_ID\) \{\s*if \(sandboxed\) \{\s*[^}]*tailTask\(t\.task_dir, from, null\)/, "W3 로그 tail 은 직접 읽기");
-  assert.match(DELEGATE, /isSandboxTaskDir\(t\.task_dir\)\) await stopSandboxTask/, "W3 취소는 op 멈춤");
   assert.match(REAPER, /SELECT id, node_id, session_id, requester, task_dir,/, "W3 회수기가 폴더 좌표를 읽는다");
 }
 
@@ -90,17 +79,11 @@ const fn = (s: string, name: string): string => {
   const reap = fn(SCHED, "reapKill");
   assert.ok(reap.indexOf("harvestSandboxReturn(") >= 0 && reap.indexOf("harvestSandboxReturn(") < reap.indexOf("reapSandboxTask("),
     "W6 회수기: 수확이 치우기보다 먼저");
-  const clear = fn(SCHED, "clearTask");
-  assert.ok(clear.indexOf("harvestSandboxReturn(t)") >= 0 && clear.indexOf("harvestSandboxReturn(t)") < clear.indexOf("reapSandboxTask("),
-    "W6 종결: 수확이 치우기보다 먼저");
   assert.match(REAPER, /task_dir, harness, finished_at/, "W6 회수기가 하네스를 읽는다");
-  const assign = fn(SCHED, "assignOne"), login = fn(SCHED, "sandboxLogin");
-  const guard = assign.indexOf("soloBusy(t, login.solo)");
-  assert.ok(guard >= 0 && guard < assign.indexOf("spawnSandboxTask("), "W7 codex 한 번에 하나 — 띄우기 전에");
+  const login = fn(SCHED, "sandboxLogin");
   assert.match(login, /solo: codex && duty\.harvest \? t\.ai_account : null/, "W7 접근 토큰만 준 판은 함께 돈다(#6830)");
   assert.match(login, /solo: codex \? `login:openai:\$\{t\.requester\}` : null/, "W7 의뢰자의 로그인");
   assert.match(fn(SCHED, "soloBusy"), /runningCountFor\(\{ account, harness: "codex", taskDirPrefix: sandboxDataRoot\(\), except: t\.id \}, db\)/, "W7 좌표 — 로그인마다 센다(#6830)");
-  assert.match(assign.slice(guard, assign.indexOf("spawnSandboxTask(")), /code: "capacity"/, "W7 기다리면 풀리는 배압");
   const cand = fn(SCHED, "candidatesFor");
   assert.match(cand, /route\.central === "sandbox" \? await sandboxLeaseFor\(t\) : await leaseEnvFor\(t\)/, "W8 자격 표 가르기");
   assert.ok(cand.indexOf("schedulingRoute(") < cand.indexOf("sandboxLeaseFor("), "W8 경로가 먼저 정해진다");
@@ -121,7 +104,7 @@ const fn = (s: string, name: string): string => {
   assert.match(fin, /if \(broken && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
   assert.match(fin, /if \(broken\) \{/, "W10 정기 작업을 끄지 않는다");
   const assign = fn(SCHED, "assignOne");
-  assert.ok(assign.indexOf("matchNode(") < assign.indexOf("sandboxLogin("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
+  assert.ok(assign.indexOf("matchNode(") >= 0 && assign.indexOf("matchNode(") < assign.indexOf("startSandboxed("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
   assert.match(SCHED, /\(t\.ai_account \? `고른 AI 계정의 로그인이나[^`]*` : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
   assert.match(REAPER, /repo, ai_account,/, "W10 회수기도 계정을 읽는다(갱신된 로그인의 주인)");
   assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT/, "W10 스키마");
@@ -131,4 +114,4 @@ const fn = (s: string, name: string): string => {
 // W5 스키마.
 assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS exec_profile TEXT/, "W5");
 
-console.log("✓ sandbox-wiring — 경로·배정·감시·멈춤·회수·도구·표지·스키마·codex 패리티 · 고른 계정 배선 (W1~W10)");
+console.log("✓ sandbox-wiring — 경로·배정·멈춤·회수·도구·표지·스키마·codex 패리티 · 고른 계정 배선 (W1~W10)");
