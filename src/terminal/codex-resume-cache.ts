@@ -187,6 +187,7 @@ async function run({op,local,id,version}) {
 }
 require('node:readline').createInterface({input:process.stdin}).once('line', line => {
   process.stdin.pause();
-  run(JSON.parse(line)).catch(() => false).then(ok => process.stdout.write(JSON.stringify(ok)));
+  // 세션 중계는 입력의 끝을 전하지 않는다. 응답이 다 나간 뒤 명시적으로 끝낸다.
+  run(JSON.parse(line)).catch(() => false).then(ok => process.stdout.write(JSON.stringify(ok), () => process.exit(0)));
 });
 `;

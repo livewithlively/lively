@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,18 @@ import { CODEX_CACHE_JS } from "./codex-resume-cache.js";
 
 const id = "01a23b42-392e-760b-b779-7d39a919cc99";
 const other = "01a23b42-392e-760b-b779-7d39a919dd00";
+
+test("중계가 표준 입력을 닫지 않아도 한 줄을 읽고 응답한 뒤 끝난다", { skip: process.platform !== "linux" }, async () => {
+  const child = spawn(process.execPath, ["-e", CODEX_CACHE_JS], { timeout: 2500 });
+  const result = once(child, "close");
+  let stdout = "";
+  child.stdout.on("data", chunk => { stdout += chunk; });
+  child.stdin.write(JSON.stringify({ op: "restore", id, local: tmpdir() }) + "\n");
+  const [code, signal] = await result;
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.equal(stdout, "false");
+});
 
 // 실행 중인 DB의 마지막 행은 WAL에만 있다. 운영과 같은 표 이름으로 실제 SQLite 복사본을 다시 연다.
 test("코덱스 회수 후 복원", { skip: process.platform !== "linux" }, async t => {
