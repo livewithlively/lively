@@ -50,7 +50,7 @@ function stateHeader(key: string): RegExp {
   const quote = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const names = [JSON.stringify(key)];
   if (!key.includes("'")) names.push(`'${key}'`);
-  return new RegExp(`^\\[hooks\\.state\\.(?:${names.map(quote).join("|")})\\][ \\t]*(?:#[^\\n]*)?\\r?$`, "m");
+  return new RegExp(String.raw`^[ \t]*\[[ \t]*hooks[ \t]*\.[ \t]*state[ \t]*\.[ \t]*(?:${names.map(quote).join("|")})[ \t]*\][ \t]*(?:#[^\n]*)?\r?$`, "m");
 }
 
 /**
