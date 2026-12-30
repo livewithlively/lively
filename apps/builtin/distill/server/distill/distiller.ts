@@ -654,6 +654,7 @@ export async function clearDistillerSeen(distillerId: number): Promise<number> {
 //  방치 배치(org_stranded_seen)도 같은 task_id 로 함께 되돌린다(task-store 의 실패 되돌리기와 같은 짝).
 export interface RequeueSelection {
   taskIds?: number[] | null;
+  sourceIds?: number[];
   requester?: string | null;
   since?: string | null;
   until?: string | null;
@@ -699,6 +700,20 @@ export function buildRequeueTaskWhere(sel: RequeueSelection, p: Params): string 
  *  그래서 «준 값은 맞는 모양이어야 한다» 로 막는다. dry_run 도 boolean 만 받는다(문자열 "false" 를 실행으로 읽지 않는다). */
 export function requeueInputFromRest(input: Record<string, unknown>): { sel: RequeueSelection; dryRun: boolean } {
   let taskIds: number[] | null = null;
+  let sourceIds: number[] | undefined;
+  // 구판이 자료 조건만 무시하고 배치 전체를 되돌릴 수 없도록 묶어서 받는다.
+  if (input.source_ids !== undefined) throw new RangeError("자료를 고를 때는 task_sources 안에 배치와 자료 번호를 함께 넣어야 한다");
+  if (input.task_sources !== undefined) {
+    if (["task_ids", "requester", "since", "until"].some((k) => input[k] !== undefined)) throw new RangeError("task_sources 는 배치 전체나 기간과 함께 고를 수 없다");
+    const pick = input.task_sources as { task_id?: unknown; source_ids?: unknown } | null;
+    const id = pick?.task_id, ids = pick?.source_ids;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 ||
+        !Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some((n) => !Number.isSafeInteger(n) || n <= 0)) {
+      throw new RangeError("task_sources 에 배치 번호 하나와 자료 번호 1~1000개를 양의 정수로 넣어야 한다");
+    }
+    taskIds = [id];
+    sourceIds = [...new Set<number>(ids)];
+  }
   if (input.task_ids !== undefined && input.task_ids !== null) {
     const raw = input.task_ids;
     if (!Array.isArray(raw) || raw.length === 0) throw new RangeError("task_ids 는 배치 id(양의 정수)를 하나 이상 담은 배열이어야 한다");
@@ -714,7 +729,7 @@ export function requeueInputFromRest(input: Record<string, unknown>): { sel: Req
   };
   if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") throw new RangeError("dry_run 은 true 또는 false 여야 한다");
   return {
-    sel: { taskIds, requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
+    sel: { taskIds, ...(sourceIds && { sourceIds }), requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
     dryRun: input.dry_run !== false,
   };
 }
@@ -731,11 +746,13 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
   if (!taskIds.length) return empty;
   const hasKnowledge = `EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = x.source_id)`;
   const noKnowledge = `NOT ${hasKnowledge}`;
+  const scope = sel.sourceIds ? " AND source_id = ANY($2::bigint[])" : "";
+  const values = sel.sourceIds ? [taskIds, sel.sourceIds] : [taskIds];
   const kept = await itemsPool.query(
     `SELECT count(DISTINCT source_id)::int AS n FROM (
        SELECT source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
        UNION ALL SELECT source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-     WHERE ${hasKnowledge}`, [taskIds]);
+     WHERE ${hasKnowledge}${scope}`, values);
   const keptN = Number(kept.rows[0]?.n ?? 0);
   let rows: Array<{ task_id: unknown; n: unknown }>;
   if (dryRun) {
@@ -743,12 +760,12 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
       `SELECT task_id, count(*)::int AS n FROM (
          SELECT source_id, task_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
          UNION ALL SELECT source_id, task_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-       WHERE ${noKnowledge} GROUP BY task_id`, [taskIds])).rows;
+       WHERE ${noKnowledge}${scope} GROUP BY task_id`, values)).rows;
   } else {
     const a = await itemsPool.query(
-      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     const b = await itemsPool.query(
-      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     //  판정 기록을 지우면 잔량이 되살아난다 — clearDistillerSeen 과 같이 커버리지 캐시의 옛 숫자를 버린다(#5147).
     //   안 하면 «requeued: N» 을 받고도 org_distill_duty_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
     if ((a.rowCount ?? 0) + (b.rowCount ?? 0) > 0) bumpCoverageVersion();
