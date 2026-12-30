@@ -41,7 +41,7 @@ import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
-import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
+import { MENU_HARNESSES, currentModel, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
 import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted, nativeHooksList } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
@@ -66,7 +66,7 @@ import { ownerId, resolveRootPath, ensureMemberOsUser, profileConfigDir, mintSes
 import { ensureMemberKitSeeded, sessionKitReady } from "./member-kit-seed.js";
 import { memberHomes, prepareMemberHomes } from "../node/member-ai.js";
 import { ensureProfileKitWired, ensureCodexHomeKitWired } from "./profile-kit-seed.js";   // #4135 · #6053 — 설정 dir 은 mkdir 만으론 빈 껍데기다
-import { adoptHostCodexRollout } from "./session-fork-copy.js";   // #6053 — 구성원 홈으로 옮기기 전의 codex 대화
+import { adoptHostCodexRollout, codexLastUse } from "./session-fork-copy.js";   // #6053 — 구성원 홈으로 옮기기 전의 codex 대화 · #6830 — 이어 열 대화의 마지막 모델
 import { logger } from "../log.js";
 import { canSeeSession } from "./write-cap.js";
 import { loadDesiredMap, loadDesiredOne, resolveDesired, resolveSessionDir } from "../sessions/session-desired.js";
@@ -723,19 +723,29 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   let resumeArgc = 0;
   const appliedFlags: Record<string, string> = {}; // 생성 시 적용한 플래그 — @box_flags 로 저장(수정 팝업 표시용).
   if (harness.bin) {
+    //  #6830 — 모델을 정하지 않고 잇거나 복제하는 codex 대화는 마지막에 쓴 모델로 뜬다. 그 모델이 없어졌으면 그 이름과 쓰던 강도를 고른 것으로
+    //   본다. 아래에서 대신할 모델로 바뀐다(이 컴퓨터의 목록에 남아 있으면 그대로 뜬다). 지금도 쓰는 모델이면 건드리지 않는다.
+    let flags = input.flags;
+    const talk = input.fork || input.resume;
+    if (harness.key === "codex" && harness.movedModels && talk && !flags?.["--model"]) {
+      const last = await codexLastUse(user, osUser, input.hostProfile, talk), to = Object.hasOwn(harness.movedModels, last.model) ? harness.movedModels[last.model]! : "";
+      const effort = flags?.["--effort"] || (harness.effortsByModel?.[to]?.includes(last.effort) ? last.effort : "");   // 새 모델이 모르는 강도로 여는 일을 막지 않는다
+      if (to) flags = { ...flags, "--model": last.model, "--effort": effort };
+    }
     // 모델을 명시해서 띄울 때는 그 모델이 받는 추론강도 조합까지 검증한다. 화면은 모델 변경 때 목록을 좁히지만,
     // API 직접 호출·오래 열린 브라우저도 있으므로 서버가 마지막 경계다(예: Luna + Ultra 는 Codex 카탈로그상 불가).
-    const selectedModel = String(input.flags?.["--model"] ?? "");
-    const selectedEffort = String(input.flags?.["--effort"] ?? "");
+    const askedModel = String(flags?.["--model"] ?? "");
+    const selectedEffort = String(flags?.["--effort"] ?? "");
     //  #5962 — 이 세션이 뜰 홈(격리 멤버 홈 · 노드면 그 PC)의 codex 가 받아 둔 모델 목록. 카탈로그는 손으로 적는 표라 새 모델
     //   (gpt-6.2-sol)이 늘 늦었다 — 그 컴퓨터의 codex 가 아는 모델이면 받는다. 카탈로그에 없는 모델이면 기억을 건너뛰고 다시 읽는다.
     //   카탈로그 모델에 강도도 안 골랐으면 읽지 않는다(물을 것이 없다 — 격리 멤버 홈은 왕복 0.5~1초).
     const catalogModels = harness.flags.find((f) => f.name === "--model")?.choices;
-    const localMenu = selectedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(selectedModel) || !!selectedEffort)
-      ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(selectedModel) }).catch(() => null))?.[harness.key] ?? null
+    const localMenu = askedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(askedModel) || !!selectedEffort)
+      ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(askedModel) }).catch(() => null))?.[harness.key] ?? null
       : null;
-    const menu = selectedModel && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER && !localMenu
+    const menu = askedModel && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER && !localMenu
       ? (await import("../node/guest-login.js")).guestCodexMenu(localMenu) : localMenu;
+    const selectedModel = currentModel(harness.movedModels, catalogModels, menu, askedModel);   // #6830 — 없앤 모델이 저장된 설정에 남아 있으면 대신할 모델로 연다
     const modelEfforts = selectedModel ? effortsFor(harness.effortsByModel, menu, selectedModel) : undefined;
     if (selectedEffort && modelEfforts && !modelEfforts.includes(selectedEffort)) {
       throw new HttpError(400, `${selectedModel} 모델은 ${selectedEffort} 추론강도를 지원하지 않습니다`);
@@ -770,10 +780,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     const resumeModel = resumeModelArg(harness.key, input);   // #6782 — 옮겨 온 대화는 별칭 대신 쓰던 모델로 잇는다
     if (resumeModel) cmd.push("--model", resumeModel);
     for (const def of harness.flags) {
-      const raw = input.flags?.[def.name];
+      const raw = flags?.[def.name];
       if (raw === undefined || raw === null || raw === "") continue;
       if (def.type === "bool") { if (raw) { cmd.push(def.name); appliedFlags[def.name] = "1"; } continue; }
-      const v = String(raw);
+      const v = def.name === "--model" ? selectedModel : String(raw);
       if (def.type === "select") {
         const ok = def.name === "--model" ? modelAllowed(def.choices, menu, v)
           : def.name === "--effort" ? effortAllowed(def.choices, menu, selectedModel, v)
