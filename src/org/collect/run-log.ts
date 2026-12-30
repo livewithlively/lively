@@ -6,6 +6,7 @@
 //    같은 판의 끝은 **처음 것이 남는다**. 단 게이트웨이 추정 뒤에 러너 끝이 오면 러너 것으로 바꾼다(더 정확하다). 그 반대는 없다.
 //  · 기록은 실행을 막지 않는다 — 둘 다 **던지지 않는다**(DB 가 죽어도 수집 실행·세션 정리는 그대로 간다).
 //  · 원문·결과 문장은 싣지 않는다. 결과 문장은 수집한 내용을 담을 수 있다(그 사람 홈의 실행 폴더에만 있다).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
@@ -24,7 +25,7 @@ async function purgeOld(now: number): Promise<void> {
   const k = currentTenant()?.id ?? " solo";
   if (now - (purgedAt.get(k) ?? 0) < 3600_000) return;
   purgedAt.set(k, now);
-  await itemsPool.query(`DELETE FROM collect_run WHERE started_at < $1
+  await dataStores.brain(itemsPool).query(`DELETE FROM collect_run WHERE started_at < $1
     AND (plan->>'execution' IS DISTINCT FROM 'direct' OR plan->>'reaped' = 'true')`, [new Date(now - COLLECT_RUN_KEEP_DAYS * 86400_000)]);
 }
 
@@ -62,7 +63,7 @@ export async function reserveCollectRun(o: CollectRunReservation): Promise<boole
          OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz >= now() - make_interval(mins => $2::int))
        ) LIMIT 1`, [o.member, INGEST_STALE_MIN]);
     if (running.rows.length) return false;
-    await q.query(
+    await dataStores.brain(q).query(
       `INSERT INTO collect_run(run_id, member_id, started_at, apps, mode, plan, deadline_at, model)
        VALUES($1,$2,$3,$4::text[],$5,$6::jsonb,$7,$8)`,
       [o.runId, o.member, o.started, appsOf(o.apps), o.mode, o.plan == null ? null : JSON.stringify(o.plan), o.deadline, o.model]);
@@ -121,7 +122,7 @@ export async function activeDirectRunsOfRoute(member: string, provider: CollectP
 
 /** 저장 결과가 확정되고 실행 파일을 회수한 뒤 붙인다. 게이트웨이가 재시작해도 회수만 이어 할 수 있다. */
 export async function markDirectRunReaped(runId: string, member: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `UPDATE collect_run SET plan=jsonb_set(plan, '{reaped}', 'true'::jsonb), updated_at=now()
       WHERE run_id=$1 AND member_id=$2 AND plan->>'execution'='direct'`, [runId, member]);
 }
@@ -138,7 +139,7 @@ export async function recordRunStart(input: {
   deadlineAt?: Date | null;
 }): Promise<void> {
   try {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       //  끝 기록이 먼저 행을 만들었으면(시작 기록이 늦은 판) 비어 있는 칸만 채운다 — 끝이 적은 결과·지표는 건드리지 않는다.
       `INSERT INTO collect_run(run_id, member_id, started_at, apps, model, cap_mb, request_mb, mode, plan, deadline_at)
        VALUES($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10)
@@ -193,12 +194,12 @@ export async function recordRunEnd(input: {
     v.outcome, v.error == null ? null : v.error.slice(0, 300), input.by, endedAt];
   const metrics = [m.mem_limit_mb, m.mem_start_mb, m.mem_peak_mb, m.duration_ms, m.cost_usd, m.turns, m.tool_calls, m.tool_errors, m.captures, m.attempts];
   try {
-    const r = await itemsPool.query(END_SQL, [...head, ...metrics]);
+    const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics]);
     return r.rowCount ? { outcome: v.outcome } : null;
   } catch (e) {
     logger.warn({ runId: input.runId, err: (e as Error)?.message }, "[collect-run] 끝 기록 실패 — 지표를 비우고 한 번 더");
     try {
-      const r = await itemsPool.query(END_SQL, [...head, ...metrics.map(() => null)]);
+      const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics.map(() => null)]);
       return r.rowCount ? { outcome: v.outcome } : null;
     } catch (e2) {
       logger.warn({ runId: input.runId, err: (e2 as Error)?.message }, "[collect-run] 끝 기록 실패 — 실행 정리는 그대로(다음 읽기가 다시 적는다)");
@@ -330,7 +331,7 @@ export const INGEST_STALE_MIN = 15;   // #4744 지속 수집 틱의 훑기·«�
  */
 export async function claimIngest(runId: string, member: string): Promise<{ member: string; mode: string; plan: unknown } | null> {
   //  그 실행의 주인만 잡는다 — 원문은 부르는 사람의 홈에서 읽으므로, 남의 실행 id 로 내 홈의 원문을 그 사람 실행으로 넣지 못하게.
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `UPDATE collect_run SET ingest = jsonb_build_object('state','running','at',now()), updated_at = now()
       WHERE run_id = $1 AND member_id = $2 AND mode IN ('listing','collect')
         AND (ingest IS NULL OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz < now() - interval '${INGEST_STALE_MIN} minutes'))
@@ -341,7 +342,7 @@ export async function claimIngest(runId: string, member: string): Promise<{ memb
 
 /** 저장 결과를 남긴다(state: done · failed). 실패도 남긴다 — 같은 원문을 끝없이 다시 넣지 않게(다시 하려면 다음 판이 읽는다). */
 export async function finishIngest(runId: string, result: Record<string, unknown>): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `UPDATE collect_run SET ingest = $2::jsonb || jsonb_build_object('at', now()), updated_at = now() WHERE run_id = $1`,
     [runId, JSON.stringify(result)]);
 }

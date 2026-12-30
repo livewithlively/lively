@@ -4,6 +4,7 @@
 //          첫 말에 지시와 자격을 받아 가고(bootDelegated), 박동으로 토큰을 갈고(renewDelegated), 끝을 알린다. 중앙 샌드박스의 판은 말하지 못해 게이트웨이가 지켜본다(delegated-sandbox.ts).
 //  끝      작업이 끝나면 접수 기록 · 실행 · 구간을 한 거래로 맞춘다(delegatedEnded). 접수 기록만 닫힌 것(취소 · 대기 상한 · 이을 계정이 없어짐)은 틱이 뒤따라 닫는다(followClosed).
 //  ⚠ 거래 안에서는 그 연결만 쓴다. 풀을 쓰는 함수를 부르면 연결을 둘 쥐어, 위탁이 몰릴 때 서로를 기다린다.
+import { dataStores } from "../db/data-stores.js";
 import { readFile } from "node:fs/promises";
 import crypto from "node:crypto";
 import { liveAgentJobDeps } from "../agent-jobs/live.js";
@@ -32,7 +33,7 @@ import {
 } from "../node/task-scheduler.js";
 import { redactTaskError, redactTaskText, taskSecretValues } from "../node/task-secrets.js";
 import {
-  afterClosed, closeTask, getTask, markCanceled, movedNote, noteAssignFailure, queuedAt, requeue, requeueOnAccount, runningCountByNode, type ClosedTask, type DelegateTask, type SchedulableNode,
+  afterClosed, closeTask, getTask, markCanceled, movedNote, assignmentFailure, queuedAt, requeue, requeueOnAccount, runningCountByNode, type ClosedTask, type DelegateTask, type SchedulableNode,
 } from "../node/task-store.js";
 import { harnessFlagArgs } from "../node/tasks.js";
 import type { WorkPaneInput } from "../node/work-pane.js";
@@ -88,8 +89,8 @@ export async function acceptDelegated(insert: (c: Db) => Promise<DelegateTask>):
       work: { agentKey: "", routine: null, title: `위탁 #${id}`, text: "", timeoutMin: null, delegated: id },
     });
     //  시킨 사람의 권한으로 돌아 신원 모듈에 물은 것이 없다 — 끝나도 알릴 것이 없다.
-    await c.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1`, [run.id]);
-    return (await one(c, `UPDATE org_task SET agent_run=$2, updated_at=now() WHERE id=$1 RETURNING *`, [id, run.id])) as DelegateTask;
+    await dataStores.agents(c).query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1`, [run.id]);
+    return (await one(dataStores.agents(c), `UPDATE org_task SET agent_run=$2, updated_at=now() WHERE id=$1 RETURNING *`, [id, run.id])) as DelegateTask;
   });
 }
 
@@ -106,10 +107,14 @@ type TaskOpening = Awaited<ReturnType<typeof promptOf>>["opening"];
 async function noteTaskOpening(c: Db, run: number, segment: number, opening: TaskOpening) {
   if (!opening) return;
   const principal = JSON.stringify(opening.principal);
-  await c.query(`UPDATE org_agent_run_segment SET identity=$2::jsonb,policy_version=$3
-    WHERE id=$1 AND run_id=$4`, [segment,principal,opening.version,run]);
+  const row = await one(dataStores.agents(c),`UPDATE org_agent_run_segment s SET identity=$2::jsonb,policy_version=$3
+    WHERE id=$1 AND run_id=$4 RETURNING to_jsonb(s) ? 'applied_settings' AS supports`,
+    [segment,principal,opening.version,run]);
+  // 새 열을 만들기 전의 실행도 중단하지 않는다. 첫 인증된 응답까지는 준비 기록이다.
+  if (row?.supports) await dataStores.agents(c).query(`UPDATE org_agent_run_segment SET applied_settings=$2::jsonb
+    WHERE id=$1 AND applied_settings IS NULL`,[segment,JSON.stringify(opening.settings)]);
   const meta = {source:opening.purpose, guide:opening.included, role:opening.actor};
-  await c.query(`UPDATE org_agent_run SET identity=$2::jsonb,policy_version=$3,
+  await dataStores.agents(c).query(`UPDATE org_agent_run SET identity=$2::jsonb,policy_version=$3,
     work=jsonb_set(work,'{opening}',$4::jsonb) WHERE id=$1 AND work ? 'delegated'`,
     [run,principal,opening.version,JSON.stringify(meta)]);
 }
@@ -137,7 +142,7 @@ export async function takeSeat(t: DelegateTask, pick: SchedulableNode, o: SeatAs
     const wait = box && (await box.wait(c));
     if (wait) return BUSY(wait);
     //  attempt 까지 같아야 한다 — 읽은 뒤 다른 게이트웨이가 띄웠다가 줄로 돌려놓은 위탁이면 계정과 폴더가 낡은 것이다.
-    if (!(await one(c,
+    if (!(await one(dataStores.agents(c),
       `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4, attempt=attempt+$5, node_lost_at=NULL, started_at=now(), updated_at=now()${next ? ", ai_account=$7, result=COALESCE(result,'{}'::jsonb) || $8::jsonb" : ""}
         WHERE id=$1 AND status='queued' AND attempt=$6 RETURNING id`,
       [id, pick.id, box ? o.sessionId : null, box?.dir ?? null, box ? 1 : 0, t.attempt, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
@@ -225,7 +230,7 @@ async function loginOf(t: DelegateTask, waitMs: number): Promise<Login | "later"
 
 /** 판이 떴다 — 구간과 실행을 도는 것으로 적는다. false = 구간이 이미 닫혔다. */
 export async function markUp(c: store.Tx, l: Link): Promise<boolean> {
-  if (!(await one(c, `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`, [l.segment, String(l.job)]))) return false;
+  if (!(await one(dataStores.agents(c), `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`, [l.segment, String(l.job)]))) return false;
   await store.setRunState(c, l.run, "running");
   return true;
 }
@@ -259,7 +264,7 @@ export async function bootDelegated(auth: AgentJobAuthRow, said: unknown): Promi
     await store.lockConversation(c, l.conversation);
     if (!(await bootAgentJob(auth.id, auth.boot_hash!, callback.hash, c))) throw new HttpError(409, "이미 시작한 작업입니다");
     //  시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다.
-    const row = await one(c, `UPDATE org_task SET session_id=$2, task_dir=$3, attempt=attempt+1, started_at=now(), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [l.task, sessionId, dir]);
+    const row = await one(dataStores.agents(c), `UPDATE org_task SET session_id=$2, task_dir=$3, attempt=attempt+1, started_at=now(), result=COALESCE(result,'{}'::jsonb) - 'relaunch', updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [l.task, sessionId, dir]);
     if (!row || !(await markUp(c, l))) throw ended410();
     await noteTaskOpening(c,l.run,l.segment,opening);
   });
@@ -310,7 +315,7 @@ export async function closePane(sessionId: string): Promise<void> {
 
 /** 실행을 끝난 것으로. 답할 자리가 없어 사건을 적지 않는다(store.endRun 은 대화의 것이다). */
 const endRow = (c: Db, runId: number, state: "done" | "failed" | "cancelled", why: string | null): Promise<unknown> =>
-  c.query(`UPDATE org_agent_run SET state=$2, error_code=$3, ended_at=now(), updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [runId, state, why]);
+  dataStores.agents(c).query(`UPDATE org_agent_run SET state=$2, error_code=$3, ended_at=now(), updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [runId, state, why]);
 
 type Change = "queued" | "resuming" | "cancelled" | ClosedTask;
 /**
@@ -358,10 +363,11 @@ async function conclude(jobId: number): Promise<void> {
     //  시도 수를 쓰지 않는다. 다음 계정으로 넘어간 기록은 남긴다 — 다시 뜰 때 그 자리에서 계정을 또 고른다. 중앙 샌드박스의 정리 업무는 접수할 때 고른 계정을 그대로 쓴다.
     const again = nextRelaunch(was, { queuedAt: queuedAt(t), startedAt: new Date(t.started_at ?? Date.now()).getTime() }, Date.now(), assignBackoffDelayMs);
     if (!again) await refuse(`${end.why}. ${was!.n + 1}번 띄워 봤습니다`);
-    else if (await settle(l, failed(end.code, end.why), async (c) => {
-      await c.query(`UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,${boxed ? "" : " ai_account=NULL,"} result=COALESCE(result,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [l.task, JSON.stringify(again)]);
+    // 대기 상태와 마지막 실패 사유가 함께 보여야 한다. 다음 배정이 먼저 시작해도 누락되지 않게 한다.
+    else await settle(l, failed(end.code, end.why), async (c) => {
+      await dataStores.agents(c).query(`UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,${boxed ? "" : " ai_account=NULL,"} result=COALESCE(result,'{}'::jsonb) || $2::jsonb, updated_at=now() WHERE id=$1`, [l.task, JSON.stringify({...again,...assignmentFailure(end.code,end.why)})]);
       return "queued";
-    })) await noteAssignFailure(l.task, end.code, end.why);
+    });
   }
   logger.info({ task: l.task, job: jobId, node: t.node_id, end: end.do, err: job.error }, "위탁의 판이 끝까지 돌지 못했다");
 }

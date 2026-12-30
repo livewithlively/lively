@@ -1,0 +1,64 @@
+{
+  "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
+  "id": "company-brain",
+  "title": "컴퍼니 브레인",
+  "version": "1.0.0",
+  "publisher": {
+    "name": "Lively"
+  },
+  "instances": {
+    "project": "global",
+    "multiplicity": "single"
+  },
+  "system": {
+    "renderer": "classic",
+    "route": "#/app/company-brain"
+  },
+  "permissions": {
+    "scopes": [],
+    "tools": ["app_signal"]
+  },
+  "provides": {
+    "events": [
+      {
+        "key": "knowledge.saved",
+        "title": "지식을 저장했습니다."
+      },
+      {
+        "key": "source.collected",
+        "title": "새 자료를 수집했습니다."
+      }
+    ],
+    "requests": [
+      {
+        "key": "knowledge.review",
+        "title": "지식 검토 요청"
+      }
+    ],
+    "agents": [
+      {
+        "key": "knowledge-keeper",
+        "title": "지식 정리",
+        "role": "웍스에 모인 자료를 지식으로 정리하고 최신 상태로 유지합니다.",
+        "duties": [
+          {
+            "key": "review",
+            "title": "지식 검토",
+            "task": "요청한 지식의 출처와 최신 여부를 확인하고 검토 결과를 남기세요."
+          }
+        ],
+        "subscriptions": [
+          {
+            "kind": "request",
+            "name": "knowledge.review",
+            "duty": "review"
+          }
+        ],
+        "permissions": [
+          "knowledge_get",
+          "knowledge_search"
+        ]
+      }
+    ]
+  }
+}

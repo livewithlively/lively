@@ -7,8 +7,11 @@ import { appInstallations, listActiveGrants } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
 import { SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";
 import { canSeeApp } from "../apps/visibility.js";
+import { productToolOwner } from "../apps/provider.js";
+import { productChoices } from "../apps/product-choices.js";
+import { toolRulesOf } from "../org/store/harness-rules.js";
 import { toolAllowed } from "../apps/grant.js";
-import { listAttachedApps, sessionOwnerStrict } from "../apps/session-apps.js";
+import { sessionOwnerStrict } from "../apps/session-apps.js";
 import type { AssetSelection, SessionAssetChoice, SessionBinding } from "./session-asset-plan.js";
 
 export const workspace = () => boundTenantId() ?? SINGLE_TENANT_ID;
@@ -16,7 +19,7 @@ export const denied = () => new HttpError(403, "이 대화의 실행 정보와 �
 export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
-  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean };
+  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
@@ -90,6 +93,7 @@ const hookReaders = new Map<string, readonly string[]>([
   ["knowledge_recall_result", ["knowledge-recall-deliver", "knowledge-recall-stop"]],
   ["recall_route", ["domain-recall", "domain-recall-action"]],
   ["session_apps", ["session-apps-inject"]],
+  ["session_app_instructions_applied", ["session-apps-inject"]],
 ]);
 
 /** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
@@ -116,24 +120,83 @@ export async function sessionAccessFilter(
   const dedicated = user.appId ?? row.appId;
   // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
   // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.
-  const readers = hook && (row.selection.tools || dedicated) && (!requested || hookReaders.has(requested))
+  const readers = hook && (!requested || hookReaders.has(requested))
     ? await workspaceHooks(row) : undefined;
-  const internal = (name: string) => hook && (hookRoutes.has(name)
-    || !!readers && hookReaders.get(name)?.some(id => readers.has(id)) === true);
-  const tool = (name: string) => !row.selection.tools || toolAllowed(row.selection.tools, name);
-  // 스킬·훅만 고른 대화에서는 기존 앱 목록의 별도 권한 판정을 유지한다.
-  if (!dedicated && row.selection.apps === undefined) return name => internal(name) || tool(name);
-  const attached = dedicated ? [dedicated] : (await listAttachedApps(row.sessionId)).map(item => item.app_id);
-  const ids = attached.filter(id => !row.selection.apps || row.selection.apps.includes(id));
-  const allowed = new Set<string>();
+  const filter = await boundTools(row, user, dedicated ?? null);
+  return (name, id) => {
+    if (!id && hook) {
+      if (hookRoutes.has(name)) return true;
+      // 훅 자격으로 요청한 자료는 그 훅을 받은 대화만 읽는다. 도구 기본값으로 다시 허용하지 않는다.
+      const allowed = hookReaders.get(name);
+      if (allowed) return !!readers && allowed.some(key => readers.has(key));
+    }
+    return filter.check(name, id).allowed;
+  };
+}
+
+export type ToolSource = "member"|"session"|"app"|"role"|"none";
+export type ToolDecision = {allowed:boolean;source:ToolSource;reason?:string};
+const controlTools = new Set(["session_apps","session_app_attach","session_app_detach","session_asset_catalog","session_assets_set",
+  "session_agents","session_agent","session_agent_attach","session_agent_detach","session_runs","app_properties"]);
+
+// 같은 규칙을 앱 속성과 실제 호출에 쓴다. 이 함수는 권한을 좁히기만 한다.
+// 사용자와 웍스 권한은 바깥 관문에서 별도로 검사한다. 세션의 도구 목록 자체는 동의의 근거가 아니다.
+export function toolDecision(scope:{
+  tools?:readonly string[]; dedicated?:string|null; explicit:boolean; active:ReadonlySet<string>;
+  detached:ReadonlySet<string>; direct:ReadonlySet<string>; denied:ReadonlySet<string>;
+  product:(name:string)=>boolean;
+},name:string,app?:string):ToolDecision {
+  if (scope.tools && !toolAllowed(scope.tools,name))
+    return {allowed:false,source:"none",reason:"이 대화에서 선택한 도구가 아닙니다."};
+  if (scope.denied.has(name)) return {allowed:false,source:"none",reason:"웍스 설정에서 사용을 제한했습니다."};
+  if (app) {
+    if (scope.dedicated && scope.dedicated!==app)
+      return {allowed:false,source:"none",reason:"다른 앱의 전용 대화입니다."};
+    if (scope.active.has(app)) return {allowed:true,source:"app"};
+    if (!scope.dedicated && !scope.explicit && !scope.detached.has(app)) return {allowed:true,source:"member"};
+    return {allowed:false,source:"none",reason:"앱 연결이나 동의가 해제되었습니다."};
+  }
+  if (scope.dedicated) return {allowed:false,source:"none",reason:"앱 전용 대화입니다."};
+  const owner=productToolOwner(name);
+  if (!owner || owner.startsWith("core:") || controlTools.has(name)) return {allowed:true,source:"role"};
+  if (!scope.product(name)) return {allowed:false,source:"none",reason:"앱이나 담당 설정에서 사용을 제한했습니다."};
+  if (scope.direct.has(name)) return {allowed:true,source:"member",reason:"웍스에서 이 도구를 직접 배정했습니다."};
+  if (scope.active.has(owner)) return {allowed:true,source:"app"};
+  if (scope.detached.has(owner)) return {allowed:false,source:"none",reason:"이 대화에서 앱 연결을 해제했습니다."};
+  // 앱과 별개로 이름까지 지정할 수 있는 기존 기본 도구다. 웍스·담당·연결 회수와 개별 권한 검사가 우선한다.
+  // 묶음 선택(*)은 직접 배정이 아니다. 설치 앱 선언은 위에서 반드시 그 앱의 동의를 확인한다.
+  if (scope.tools?.includes(name)) return {allowed:true,source:"session",reason:"이 대화에서 도구를 직접 선택했습니다."};
+  if (scope.explicit) return {allowed:false,source:"none",reason:"선택한 앱에서 이 기능을 제공하지 않습니다."};
+  return {allowed:true,source:scope.tools?"session":"role",reason:"구성원 기본 권한으로 사용할 수 있습니다."};
+}
+
+type ConnectionRow=Pick<Stored,"selection"|"memberId"|"sessionId"|"appId"|"applied">;
+export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,"userId"|"scopes">,dedicated:string|null,previewApps?:readonly string[]) {
+  const linked=dedicated?[dedicated]:previewApps;
+  const original=await itemsPool.query("SELECT app_id,detached_at IS NULL AS active FROM org_session_app WHERE session_id=$1 AND tenant_id=$2",[row.sessionId,workspace()]);
+  const requested=linked??original.rows.filter(r=>r.active).map(r=>String(r.app_id));
+  const ids=requested.filter(id=>!row.selection.apps || row.selection.apps.includes(id));
+  const active=new Set<string>();
   if (ids.length) {
-    const [apps, grants] = await Promise.all([appInstallations(ids), listActiveGrants(row.memberId)]);
-    const approved = new Set(grants.map(grant => grant.app_id));
+    const [grants,apps]=await Promise.all([listActiveGrants(row.memberId),appInstallations(ids)]);
+    const approved=new Set(grants.map(grant=>grant.app_id));
     for (const app of apps) {
-      if (approved.has(app.id) && matchesInstallation(row, app) && app.enabled && app.status === "active" && canSeeApp(app, user)) allowed.add(app.id);
+      if (approved.has(app.id) && matchesInstallation(row,app) && app.enabled && app.status==="active" && canSeeApp(app,user)) active.add(app.id);
     }
   }
-  return (name, id) => (!id && internal(name)) || (tool(name) && (id === undefined ? !dedicated : allowed.has(id)));
+  const detached=new Set<string>(original.rows.filter(r=>!r.active).map(r=>String(r.app_id)));
+  for (const id of previewApps??[]) detached.delete(id);
+  for (const id of requested) if(!active.has(id)) detached.add(id);
+  return {active,detached};
+}
+
+export async function boundTools(row:Stored,user:LivelyUser,dedicated:string|null,previewApps?:readonly string[]) {
+  const [{active,detached},rules,products]=await Promise.all([
+    currentConnections(row,user,dedicated,previewApps),toolRulesOf({member:row.memberId}),productChoices(row.agentKey),
+  ]);
+  const policy={ tools:row.selection.tools,dedicated,active,detached,explicit:row.selection.apps!==undefined,
+    direct:new Set(rules.on),denied:new Set([...rules.off,...rules.forbid]),product:products.tool };
+  return {check:(name:string,id?:string)=>toolDecision(policy,name,id)};
 }
 
 // 앱을 직접 고른 대화와 전용 대화는 설치가 바뀌면 승인된 동명 앱이라도 새로 시작한다.

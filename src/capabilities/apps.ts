@@ -18,6 +18,8 @@ import {
   archiveLeftoverAppFolder, listAppFolderArchives, clearAppFolderArchives, restoreAppFolderArchive, archiveOrphanAppFolders,
 } from "../apps/app-folder-archive.js";   // #4778 앱 폴더 보관
 import { isBuiltinSource } from "../apps/store-ddl.js";
+import { isRequiredProduct, isBuiltinModule, packageOf } from "../apps/product-packages.js";
+import { previewHere } from "../preview/preview-scope.js";
 import { restartWorkersForApp, stopWorkersForApp, stopWorkersForMemberApp } from "../apps/worker-service.js";
 import { editDenial, harnessComponentsOf, memberAppViolations } from "../apps/member-app.js";
 import { permits } from "../auth/permissions.js";
@@ -174,22 +176,24 @@ const appsIndex: Capability = {
     const all = await store.listApps();
     const byId = new Map(all.map((a) => [a.id, a]));
     const session = input.session == null ? "" : String(input.session).trim();
-    let rows = all.filter((a) => listsAppFor(a, who));
+    let rows = all.filter((a) => listsAppFor(a, who) && (a.id !== "previews" || !isBuiltinModule(a) || previewHere()));
     if (session) rows = rows.filter((a) => a.build_session === session && (isAppOwner(a, who) || isAdminViewer(who)));
     else if (input.include_empty !== true) rows = rows.filter((a) => !isEmptyDraftApp(a));
     //  공개 판을 볼 사람의 앱만 판 머리를 한 번에 읽는다 — 초안이 없는 앱(거의 전부)은 추가 조회가 없다.
     const heads = await store.listPublishedHeads(rows.filter((a) => appViewFor(a, who) === "published").map((a) => a.id));
     //  #4785 앱 폴더 상한 · 사용량 — 한 번에 읽는다(CP 가 재어 보낸 것. 셀프호스트엔 없다).
     const usage = await appFolderUsageForView(rows.map((a) => a.id));
-    return {
-      apps: rows.map((a) => {
+    const modules: Record<string, unknown>[] = [], products: Record<string, unknown>[] = [];
+    for (const a of rows) {
         const v0 = appViewFor(a, who);
         const head = v0 === "published" ? heads.get(a.id) : undefined;
         const view: AppView = v0 === "published" && !head ? "installed" : v0;
-        return { ...appRow(a, head ? asPublished(a, head) : a, who, view, a.origin_app_id ? byId.get(a.origin_app_id) ?? null : null),
+        const entry = { ...appRow(a, head ? asPublished(a, head) : a, who, view, a.origin_app_id ? byId.get(a.origin_app_id) ?? null : null),
           folder: folderFields(a, usage.get(a.id), isAppOwner(a, who) || isAdminViewer(who)) };
-      }),
-    };
+        if (isBuiltinModule(a)) modules.push({ ...entry, product: packageOf({kind: "builtin", id: a.id})?.key ?? null });
+        else products.push(entry);
+    }
+    return { apps: products, modules };
   },
 };
 
@@ -610,6 +614,9 @@ const appSetEnabled: Capability = {
       const app = await requireVisibleApp(id, who);
       const denied = enabledDenial(app, who);
       if (denied) throw new HttpError(403, denied);
+      if (!input.enabled && isRequiredProduct(app)) {
+        throw new HttpError(409, "필수 앱은 끌 수 없습니다. 앱 안에서 사용하지 않을 기능을 꺼 주세요.");
+      }
       if (input.enabled && !app.enabled) {
         const current = await viewAppFor(app, who);
         if (current.view !== appViewFor(app, who)) throw new HttpError(409, "공개 판을 확인한 다음 다시 켜 주세요.");

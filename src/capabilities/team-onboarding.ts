@@ -100,11 +100,11 @@ export interface TeamOnboardingDeps {
 
 /** 기록의 에이전트 → 이 온보딩이 보는 꼴. */
 async function agentView(key: string): Promise<OnboardingAgent | null> {
-  const [{ itemsPool }, { effectiveRequesters, externalMayRequest }, { AGENT_RECORD_APP_ID }] = await Promise.all([
-    import("../db/client.js"), import("../v6/record/agent-spec.js"), import("../v6/record/enabled.js")]);
-  const a = (await itemsPool.query(`SELECT key, name, stage, requesters, app_id FROM agent WHERE key = $1`, [key])).rows[0] as
-    { key: string; name: string; stage: string; requesters: unknown; app_id: string | null } | undefined;
-  return a ? { key: a.key, name: a.name, stage: a.stage, external: externalMayRequest(effectiveRequesters(a.requesters ?? null, a.app_id, AGENT_RECORD_APP_ID)) } : null;
+  const [{ itemsPool }, { effectiveRequesters, externalMayRequest }] = await Promise.all([
+    import("../db/client.js"), import("../v6/record/agent-spec.js")]);
+  const a = (await itemsPool.query(`SELECT key, name, stage, requesters FROM agent WHERE key = $1`, [key])).rows[0] as
+    { key: string; name: string; stage: string; requesters: unknown } | undefined;
+  return a ? { key: a.key, name: a.name, stage: a.stage, external: externalMayRequest(effectiveRequesters(a.requesters)) } : null;
 }
 
 const LIVE: TeamOnboardingDeps = {
@@ -127,10 +127,10 @@ const LIVE: TeamOnboardingDeps = {
     return r.agent ? agentView(r.agent.key) : null;
   },
   openExternal: async (agent, user, ctx) => {
-    const [{ call }, { itemsPool }, { effectiveRequesters }, { AGENT_RECORD_APP_ID }] = await Promise.all([
-      import("../v6/record/index.js"), import("../db/client.js"), import("../v6/record/agent-spec.js"), import("../v6/record/enabled.js")]);
-    const a = (await itemsPool.query(`SELECT requesters, app_id FROM agent WHERE key = $1`, [agent.key])).rows[0] as { requesters: unknown; app_id: string | null } | undefined;
-    const now = effectiveRequesters(a?.requesters ?? null, a?.app_id ?? null, AGENT_RECORD_APP_ID);
+    const [{ call }, { itemsPool }, { effectiveRequesters }] = await Promise.all([
+      import("../v6/record/index.js"), import("../db/client.js"), import("../v6/record/agent-spec.js")]);
+    const a = (await itemsPool.query(`SELECT requesters FROM agent WHERE key = $1`, [agent.key])).rows[0] as { requesters: unknown } | undefined;
+    const now = effectiveRequesters(a?.requesters);
     return (await call("agent_define", { surface: "mcp", member: user.userId, admin: true, agent: null, session_id: ctx?.session ?? null, team_onboarding: true },
       { key: agent.key, requesters: [...now, { kind: "external" }], reason: "팀 랜딩 온보딩 — 슬랙의 가입하지 않은 사람에게도 답한다(사람이 안내를 듣고 동의했다)", apply: true })) as Record<string, unknown>;
   },

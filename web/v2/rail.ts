@@ -25,7 +25,8 @@
 //   탭은 DM 에 머문다. 그래서 구역은 이 모듈의 상태이고 브라우저에 기억한다.
 import { el, focusMovedIntoFrame, navOn, personName, profileAvatar, state, toast } from '../core.js';
 import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 레일 순서는 계정, 접힘은 이 기기
-import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, setPadDockRows, type AppDef } from './apps.js';
+import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, setPadDockRows, visibleApps, type AppDef } from './apps.js';
+import { viewOf } from '../lib/product-routes.js';
 import { icon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 메뉴의 등장 · 퇴장
 import { PHONE_MQ } from '../lib/phone-layout.js';
@@ -288,7 +289,8 @@ function recentForRail(n: number): AppDef[] {
   //  #4769 설치한 앱(구성원 앱 — 팀 채널 · 장표 수정)도 선다. 앱 표 뒤에 서고, 기록(`i:` 키)에 있는 것만 들어온다(railRecentKeys 가 거른다).
   //  #5011 독에 고정한 설치 앱은 최근 칸에 또 서지 않는다(앱 표의 앱과 같은 규칙).
   //  #5319 — 구역과 같은 문(세션 목록 · 프로젝트 · 위키)도 이제 최근 칸에 선다. (#5550 부터는 기록에 있을 때만 — 아래.)
-  const eligible = [...APPS.filter((a) => appShown(a) && !order.includes(a.key)),
+  keys = keys.map(key => viewOf(key)?.key || key);
+  const eligible = [...visibleApps().filter((a) => !order.includes(a.key)),
     ...installedAppDefs().filter((a) => !order.includes(a.key))];
   //  #5550 — 기록에 있는 앱만 선다. 기록이 모자라도 표 순서로 **채우지 않는다**(원준 «최근 앱도 처음엔 아무것도 안 뜨게») —
   //   처음 로그인한 사람의 레일엔 고정한 둘(홈 · 수집·증류)만 선다. 다른 앱은 ⊞ 앱 찾기에서 열면 그때 여기 선다.
@@ -306,7 +308,10 @@ function litKey(): string {
     [...APPS.filter((a) => !a.hidden).map((a) => a.key), ...installedAppDefs().map((a) => a.key)], hooks.sideOwner?.());
 }
 /** 이 칸(앱 키)이 켜졌나 — 구역과 같은 문의 앱은 그 구역이 켜져도 켜진다(#5319 — 구역 칸이 레일에서 빠지고 최근 칸의 앱이 그 자리를 맡는다). */
-function appLit(key: string, lit: string): boolean { return lit === key || (!!SEC_OF_APP[key] && SEC_OF_APP[key] === lit); }
+function appLit(key: string, lit: string): boolean {
+  return lit === key || (!!SEC_OF_APP[key] && SEC_OF_APP[key] === lit)
+    || (!order.includes(lit) && viewOf(lit)?.key === key);
+}
 /** 레일 칸의 앱을 연다 — 구역과 같은 문이면 구역을 고르고(사이드바가 바뀐다), 아니면 그 앱 주소로 간다. */
 function openRailApp(a: AppDef): void {
   const sec = SEC_OF_APP[a.key];
@@ -737,7 +742,10 @@ function isSecKey(k: string): boolean { return (MAIN_SECS as readonly string[]).
 //   부팅마다 고정이 지워진다. 목록에 없는 키(지운 앱 · 아직 목록이 안 옴)는 순서에 남되 그리지 않는다(mainEntries).
 function canPin(k: string): boolean { return isInstalledRecentKey(k) || (!isSecKey(k) && APPS.some((a) => a.key === k && !a.hidden)); }   // #5319 구역과 같은 문(terminal …)도 독에 고정할 수 있다   // hidden 은 저장된 순서에서도 떨어진다(normalizeOrder)
 /** 앱 표의 앱 또는 설치한 앱 — 레일 칸의 키로 찾는다. */
-function appOf(key: string): AppDef | null { return APPS.find((a) => a.key === key) || installedAppDefs().find((a) => a.key === key) || null; }
+function appOf(key: string): AppDef | null {
+  return visibleApps().find(a => a.key === key) || APPS.find(a => a.key === key)
+    || installedAppDefs().find(a => a.key === key) || null;
+}
 /** 저장된 순서에서 믿을 수 있는 것만 남기고, 표에 새로 생긴 구역은 뒤에 잇는다. */
 function normalizeOrder(list: unknown): string[] {
   const seen = new Set<string>(); const out: string[] = [];

@@ -25,6 +25,7 @@
 //
 //  ⚠ 실패를 만들지 않는다 — ①은 사용자 턴 **안에서** 불리는 이름짓기의 뒤편이다. 여기서 던지면 모델이 다시 부르느라
 //   턴만 길어진다(#1979 의 전제). 소속 없음·DB 오류는 전부 null 로 돌려주고 로그만 남긴다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
 import { onNode } from "../exec-topology.js";
 import { createTask, updateTask, claimTaskName, deleteTaskNode, getProjectRow, rootProjectIdOfTaskNode } from "./project-store.js";
@@ -109,8 +110,8 @@ export async function sessionTaskIdsFor(ids: string[]): Promise<Map<string, numb
 }
 
 /** 태스크 상태를 바꾸고 AGENTS.md 태스크 인덱스를 갱신한다. 커스텀 상태 키(status_raw)가 남아 있으면 비운다 — 안 비우면 보드가 옛 상태로 그린다. */
-async function writeStatus(taskId: number, status: SessionTaskStatus, actor: string, hadRaw: boolean, projectId: number, reason?: string | null): Promise<void> {
-  await updateTask(taskId, { status, ...(hadRaw ? { status_raw: null } : {}) }, { actor, source: "web", reason: reason ?? null });
+async function writeStatus(taskId: number, status: SessionTaskStatus, actor: string, hadRaw: boolean, projectId: number, reason?: string | null, user?:import("../context.js").LivelyUser): Promise<void> {
+  await updateTask(taskId, { status, ...(hadRaw ? { status_raw: null } : {}) }, { actor, source: "web", reason: reason ?? null, origin:user ? { user } : undefined });
   await ensureAgentsMd(projectId).catch(() => { /* 인덱스의 상태 표시일 뿐 — 다음 갱신이 채운다 */ });
 }
 
@@ -155,7 +156,7 @@ export async function inheritSessionTask(sessionId: string, owner: string): Prom
   if (!(pid > 0)) return null;
   const tid = await inheritedTaskId(sessionId, owner, pid);
   if (!tid) return null;
-  const took = await itemsPool.query(
+  const took = await dataStores.agents(itemsPool).query(
     `UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2 AND task_id IS NULL RETURNING id`,
     [sessionId, owner, tid]);
   return took.rowCount ? tid : null;
@@ -221,7 +222,7 @@ export async function ensureSessionTask(args: {
     const task = await createTask({ projectId: pid, name: spec.name, description: spec.description, name_source: "session" }, { actor: args.owner, source: "web" });
     // 잇기 — **비어 있을 때만**(또는 옛 프로젝트의 태스크일 때만) 이긴다. 같은 순간 두 길(이름짓기·태스크에서 열기)이
     //  겹치면 진 쪽이 방금 만든 태스크를 치운다 — 세션 하나에 태스크 둘이 매달린 채 하나가 고아로 남지 않게.
-    const won = await itemsPool.query(
+    const won = await dataStores.agents(itemsPool).query(
       `UPDATE execution_session SET task_id=$3, updated_at=now()
         WHERE id=$1 AND owner=$2 AND (task_id IS NULL OR task_id IS NOT DISTINCT FROM $4::int)
         RETURNING id`, [args.sessionId, args.owner, task.id, existing?.id ?? null]);
@@ -245,33 +246,33 @@ export async function ensureSessionTask(args: {
  *  잇는 순간 «진행 중» — 완료된 태스크에서 세션을 열었다면 다시 하겠다는 뜻이므로 되연다. 담당자가 비었으면 연 사람.
  */
 export async function bindSessionTask(args: {
-  sessionId: string; owner: string; taskId: number;
+  sessionId: string; owner: string; taskId: number; projectId?:number;
   /** 순서 목록을 건드리지 않는다 — 목록 규칙이 이미 이 태스크를 골랐다(setSessionTaskOrder · 다음 것으로 넘기기). */
   keepOrder?: boolean;
 }): Promise<SessionTask | null> {
   if (onNode() || !args.sessionId || !args.owner || !(args.taskId > 0)) return null;
   const row = await one(itemsPool,
-    `SELECT id, name, status, status_raw, level, parent_id, assignee FROM project WHERE id=$1 AND level IN ('task','subtask')`, [args.taskId]);
+    `SELECT id, name, status, status_raw, level, parent_id, assignee FROM project WHERE id=$1 AND level IN ('task','subtask') AND trashed_at IS NULL`, [args.taskId]);
   if (!row) return null;
   const task = await toSessionTask(row);
   if (!task) return null;
   const cur = await executionSessionProject(args.sessionId, args.owner);
-  if (Number(cur?.project_id ?? 0) !== task.project_id) return null;
-  const r = await itemsPool.query(
-    `UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2 RETURNING id`,
-    [args.sessionId, args.owner, task.id]);
+  if (Number(cur?.project_id ?? 0) !== task.project_id || (args.projectId!=null && task.project_id!==args.projectId)) return null;
+  const r = await dataStores.agents(itemsPool).query(
+    `UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2 AND desired_project_id=$4 RETURNING id`,
+    [args.sessionId, args.owner, task.id,task.project_id]);
   if (!(r.rowCount ?? 0)) return null;
   // #4418 — 사람이 **이름을 보고 고른** 태스크다(태스크에서 열기 · 곁칸 목록 · 붙이기). 다른 세션이 만들어 아직 그 세션 이름을
   //  따라갈 수 있던 태스크(name_source='session')라도 이제는 사람이 고른 이름이다 — 이 세션의 이름짓기가 그 이름을 바꾸지 않게
   //  출처를 human 으로 올린다. 이름은 그대로라 감사 기록은 남기지 않는다(출처는 이름 승계의 판정 재료일 뿐이다).
-  await itemsPool.query(`UPDATE project SET name_source='human' WHERE id=$1 AND name_source='session'`, [task.id]);
+  await dataStores.projects(itemsPool).query(`UPDATE project SET name_source='human' WHERE id=$1 AND name_source='session'`, [task.id]);
   // 순서 목록(#4135)이 있는 세션이면 이 태스크를 **맨 앞**으로 — «지금 하는 것 = 목록 맨 앞의 안 끝난 것» 이 어긋나지 않게.
   //  목록이 없는 세션(행 0)은 건드리지 않는다 — task_id 하나가 곧 목록이다.
   if (!args.keepOrder) await withTx(async (db) => {
     const lo = await one(db, `SELECT MIN(pos) AS p, COUNT(*)::int AS n FROM execution_session_task WHERE session_id=$1`, [args.sessionId]);
     if (!(Number(lo?.n) > 0)) return;
-    await db.query(`DELETE FROM execution_session_task WHERE session_id=$1 AND task_id=$2`, [args.sessionId, task.id]);
-    await db.query(`INSERT INTO execution_session_task(session_id, task_id, pos) VALUES($1,$2,$3)`, [args.sessionId, task.id, Number(lo.p) - 1]);
+    await dataStores.projects(db).query(`DELETE FROM execution_session_task WHERE session_id=$1 AND task_id=$2`, [args.sessionId, task.id]);
+    await dataStores.projects(db).query(`INSERT INTO execution_session_task(session_id, task_id, pos) VALUES($1,$2,$3)`, [args.sessionId, task.id, Number(lo.p) - 1]);
   });
   const next = statusOnBind(row.status);
   const patch: { status?: string; status_raw?: null; assignee?: string } = {};
@@ -293,13 +294,13 @@ export function sessionCloseReason(reason: string | null | undefined, sessionId:
 /** 세션이 자기 태스크의 상태를 바꾼다(`session_task {status}`). 맡은 태스크가 없으면 null.
  *  끝냈고(done) 이 세션의 순서 목록에 **아직 안 끝난 다음 태스크**가 있으면 그리로 넘어간다(#4135) — `next` 로 돌려준다. */
 export async function setSessionTaskStatus(args: {
-  sessionId: string; owner: string; status: SessionTaskStatus; reason?: string | null;
+  sessionId: string; owner: string; status: SessionTaskStatus; reason?: string | null; user?:import("../context.js").LivelyUser;
 }): Promise<(SessionTask & { next?: SessionTask | null }) | null> {
   const task = await sessionTaskOf(args.sessionId, args.owner);
   if (!task) return null;
   if (task.status !== args.status) {
     const raw = await one(itemsPool, `SELECT status_raw FROM project WHERE id=$1`, [task.id]);
-    await writeStatus(task.id, args.status, args.owner, raw?.status_raw != null, task.project_id, sessionCloseReason(args.reason, args.sessionId));
+    await writeStatus(task.id, args.status, args.owner, raw?.status_raw != null, task.project_id, sessionCloseReason(args.reason, args.sessionId),args.user);
   }
   if (args.status !== "done") return { ...task, status: args.status };
   const list = await sessionTaskList(args.sessionId, args.owner);
@@ -333,17 +334,18 @@ export function nextTaskInOrder(list: Array<{ id: number; done: boolean }>): num
 }
 
 /** 이 세션의 태스크 **순서 목록**(주인만 · 휴지통 태스크 제외). 세션이 없거나 남의 것이면 빈 배열. */
-export async function sessionTaskList(sessionId: string, owner: string): Promise<Array<{ id: number; name: string; status: string; current: boolean }>> {
+export async function sessionTaskList(sessionId: string, owner: string,projectId?:number): Promise<Array<{ id: number; name: string; status: string; current: boolean }>> {
   if (onNode() || !sessionId || !owner) return [];
   const es = await one(itemsPool,
     `SELECT es.task_id,
             COALESCE((SELECT array_agg(x.task_id ORDER BY x.pos) FROM execution_session_task x WHERE x.session_id = es.id), '{}') AS ids
-       FROM execution_session es WHERE es.id=$1 AND es.owner=$2`, [sessionId, owner]);
+       FROM execution_session es WHERE es.id=$1 AND es.owner=$2 AND ($3::int IS NULL OR es.desired_project_id=$3)`, [sessionId, owner,projectId??null]);
   if (!es) return [];
   const order = mergeTaskOrder(es.task_id, es.ids || []);
   if (!order.length) return [];
   const rows = await q(itemsPool,
-    `SELECT id, name, status FROM project WHERE id = ANY($1::int[]) AND level IN ('task','subtask') AND trashed_at IS NULL`, [order]);
+    `SELECT t.id,t.name,t.status FROM project t WHERE t.id=ANY($1::int[]) AND t.level IN ('task','subtask') AND t.trashed_at IS NULL
+       AND ($2::int IS NULL OR $2=CASE WHEN t.level='task' THEN t.parent_id ELSE (SELECT p.parent_id FROM project p WHERE p.id=t.parent_id) END)`, [order,projectId??null]);
   const by = new Map(rows.map((r: any) => [Number(r.id), r]));
   return order.filter((id) => by.has(id)).map((id) => {
     const r: any = by.get(id);
@@ -357,13 +359,13 @@ export async function sessionTaskList(sessionId: string, owner: string): Promise
  *  쓰고 나서 «지금 하는 것»을 규칙대로 다시 세운다 — 바뀌었으면 새로 맡은 태스크는 bindSessionTask 와 같이 «진행 중»이 된다.
  */
 export async function setSessionTaskOrder(args: {
-  sessionId: string; owner: string; taskIds: number[];
+  sessionId: string; owner: string; taskIds: number[]; projectId?:number;
 }): Promise<Array<{ id: number; name: string; status: string; current: boolean }> | null> {
   if (onNode() || !args.sessionId || !args.owner) return null;
   const ids = mergeTaskOrder(null, (args.taskIds || []).map(Number).filter((n) => Number.isInteger(n))).slice(0, ORDER_MAX);
   const cur = await executionSessionProject(args.sessionId, args.owner);
   const pid = Number(cur?.project_id ?? 0);
-  if (!(pid > 0)) return null;
+  if (!(pid > 0) || (args.projectId!=null && pid!==args.projectId)) return null;
   const rows = ids.length ? await q(itemsPool,
     `SELECT id, name, status, level, parent_id FROM project WHERE id = ANY($1::int[]) AND level IN ('task','subtask') AND trashed_at IS NULL`, [ids]) : [];
   if (rows.length !== ids.length) return null;
@@ -374,17 +376,21 @@ export async function setSessionTaskOrder(args: {
   // 지금 하는 것 — 맨 앞의 안 끝난 것. 다 끝났으면 하던 것을 그대로(목록에 있으면), 아니면 맨 앞.
   const want = nextTaskInOrder(ids.map((id) => ({ id, done: !!doneOf.get(id) })))
     ?? (ids.includes(prevId) ? prevId : (ids[0] ?? null));
-  await withTx(async (db) => {
-    await db.query(`DELETE FROM execution_session_task WHERE session_id=$1`, [args.sessionId]);
+  const applied=await withTx(async (db) => {
+    const locked=await one(db,"SELECT task_id FROM execution_session WHERE id=$1 AND owner=$2 AND desired_project_id=$3 FOR UPDATE",[args.sessionId,args.owner,pid]);
+    if(!locked || Number(locked.task_id??0)!==prevId) return false;
+    await dataStores.projects(db).query(`DELETE FROM execution_session_task WHERE session_id=$1`, [args.sessionId]);
     for (let i = 0; i < ids.length; i++) {
-      await db.query(`INSERT INTO execution_session_task(session_id, task_id, pos) VALUES($1,$2,$3)`, [args.sessionId, ids[i], i + 1]);
+      await dataStores.projects(db).query(`INSERT INTO execution_session_task(session_id, task_id, pos) VALUES($1,$2,$3)`, [args.sessionId, ids[i], i + 1]);
     }
     if (want !== prevId) {
-      await db.query(`UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2`, [args.sessionId, args.owner, want]);
+      await dataStores.agents(db).query(`UPDATE execution_session SET task_id=$3, updated_at=now() WHERE id=$1 AND owner=$2`, [args.sessionId, args.owner, want]);
     }
+    return true;
   });
+  if(!applied) return null;
   if (want && want !== prevId) await bindSessionTask({ sessionId: args.sessionId, owner: args.owner, taskId: want, keepOrder: true });
-  return sessionTaskList(args.sessionId, args.owner);
+  return sessionTaskList(args.sessionId, args.owner,args.projectId);
 }
 
 /** 태스크 줄의 세션 한 장 — 그 세션의 목록에서 몇 번째인가(order/count)와 지금 하는 것인가(current)까지. */

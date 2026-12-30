@@ -1,6 +1,8 @@
 // 앱 표(v2/apps.ts APPS)의 한 줄이 지금 설 수 있나, 깔린 앱이 그 표의 줄과 같은 문인가 — 순수 판정(#5827).
 //  앱 찾기 · 최근 칸 · 고정 칸 · 통합검색이 같은 자를 쓴다. 화면 없이 잰다(scripts/agents-app.test.mjs).
 
+import { viewOf } from './product-routes.js';
+
 /** 앱 표의 한 줄에서 판정에 쓰는 것. */
 export interface GateApp {
   hidden?: boolean;
@@ -31,5 +33,7 @@ export function appShownBy(a: GateApp, navOn: (tab: string) => boolean, featureO
 export function shadowedByNative(a: { id: string; system?: { route?: string | null } | null }, natives: ReadonlyArray<{ key: string; route: string }>): boolean {
   if (!a.system) return false;
   const route = a.system.route || '';
-  return natives.some((n) => n.key === a.id || (!!route && route === '#/' + n.route));
+  const view = viewOf(a.id);
+  return natives.some((n) => n.key === a.id || (!!route && route === '#/' + n.route)
+    || (view?.id === a.id && route === '#/app/' + a.id && n.key === view.key));
 }

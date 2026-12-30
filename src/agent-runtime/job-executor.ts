@@ -105,6 +105,7 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       const home = setup.builtin && setup.node ? await d.nodeSeat(setup.node, s.policy.agent.sponsor) : null;
       let node = at ? at.node : home, no = await check(node);
       if (no && at && !at.attempt) no = await check(node = home);
+      if (setup.memoryMb && node) throw new SegmentStartError("옮긴 컴퓨터에서는 업무에 정한 메모리 상한을 지킬 수 없습니다.", false, "executor_off");
       //  한참 꺼져 있던 컴퓨터는 더 두드리지 않는다 — 기다리는 사람이 있다. 정해 둔 업무는 그 시각에 막 깨어나는 컴퓨터가 있어 기다린다.
       const waits = s.requester.trigger === "schedule";
       if (no) throw new SegmentStartError(no.why, no.transient && (waits || !no.long), "executor_off", null, waits ? NODE_WAIT_ATTEMPTS : null);

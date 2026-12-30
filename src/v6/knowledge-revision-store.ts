@@ -14,6 +14,7 @@
 //  진실 표시(diff 기준):
 //   · staged  → 라이브 현재본 vs new_*   (승인이 실제로 바꿀 것)
 //   · applied → base_*      vs 라이브 현재본 (에이전트가 이미 바꾼 것)
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { one, q } from "../db/client.js";
 import type { WriteCtx } from "./content-audit.js";
@@ -66,7 +67,7 @@ export interface ProposeRevisionInput {
 
 // 수정 제안 적재 — (name) 당 pending 1행 coalesce. 기존 pending 이 있으면 new_* 만 갱신하고 base_* 는 보존(누적 diff).
 export async function proposeRevision(input: ProposeRevisionInput): Promise<KnowledgeRevisionRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_revision(name, mode, status, base_version, base_title, base_body_md, base_confidence,
        new_title, new_body_md, new_summary, new_type, proposed_by, actor_kind, agent, rule_id, note)
      VALUES($1,$2,'pending',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
@@ -267,7 +268,7 @@ export async function approveRevision(id: number, ctx: WriteCtx): Promise<{ revi
 
   let applied = false;
   if (rev.mode === "staged") { await applyRevisionBody(rev, ctx); applied = true; }
-  const after = await one(itemsPool,
+  const after = await one(dataStores.brain(itemsPool),
     `UPDATE knowledge_revision SET status='approved', reviewed_by=$2, reviewed_at=now(), updated_at=now()
      WHERE id=$1 RETURNING ${REV_SEL}`, [id, ctx.actor ?? null]) as KnowledgeRevisionRow;
   return { revision: after, applied };
@@ -293,7 +294,7 @@ export async function rejectRevision(id: number, ctx: WriteCtx): Promise<{ revis
       reverted = true;
     }
   }
-  const after = await one(itemsPool,
+  const after = await one(dataStores.brain(itemsPool),
     `UPDATE knowledge_revision SET status='rejected', reviewed_by=$2, reviewed_at=now(), updated_at=now()
      WHERE id=$1 RETURNING ${REV_SEL}`, [id, ctx.actor ?? null]) as KnowledgeRevisionRow;
   return { revision: after, reverted };

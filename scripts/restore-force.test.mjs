@@ -122,7 +122,7 @@ try {
     ["C1 대화창", "web/session-chat.ts"],
     ["C2 판 목록", "web/v2/panes-parts.ts"],
     ["C3 세션 목록", "web/terminal/session-list.ts"],
-    ["C4 대시보드 카드", "web/dash/widget-sessions.ts"],
+    ["C4 대시보드 카드", "apps/builtin/dashboard/ui/widget-sessions.ts"],
     ["C5 단독 터미널 부팅 게이트", "web/standalone/terminal.ts"],
     ["C6 세션 목록 일괄 복원", "web/terminal/routes.ts"],
   ]) {
@@ -147,12 +147,12 @@ try {
   for (const [name, file] of [
     ["C2c 판 목록", "web/v2/panes-parts.ts"],
     ["C3c 세션 목록", "web/terminal/session-list.ts"],
-    ["C4c 대시보드 카드", "web/dash/widget-sessions.ts"],
+    ["C4c 대시보드 카드", "apps/builtin/dashboard/ui/widget-sessions.ts"],
   ]) {
     ok(srcOf(file).includes("confirmForceRestore"), `${name} 은 force 전에 사람에게 묻는다`);
   }
   //  일괄은 force 를 **대신 고르지 않는다**(건별 선언이라) — 대신 몇 건이 그랬는지 말한다.
-  for (const [name, file] of [["C6b", "web/terminal/routes.ts"], ["C7 대시보드 일괄", "web/dash/widget-sessions.ts"]]) {
+  for (const [name, file] of [["C6b", "web/terminal/routes.ts"], ["C7 대시보드 일괄", "apps/builtin/dashboard/ui/widget-sessions.ts"]]) {
     const s = srcOf(file);
     ok(/canForceRestore\(e\)\) unknown\+\+; else fail(ed)?\+\+/.test(s) && /개는 상태를 확인하지 못했/.test(s.includes("restoredToastText(") ? srcOf("web/session-actions.ts") : s), `${name} 일괄 복원이 «상태를 확인하지 못했다» 를 실패와 따로 센다`);
   }

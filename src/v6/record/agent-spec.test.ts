@@ -94,6 +94,8 @@ t("I3 피드백 절 — 들어온 차례로 · 번호를 돌려준다 · 없으�
   const r = feedbackSection([{ id: 3, author: "박둘", at: "2026-11-30", body_md: "보고를 짧게" }, { id: 7, author: "김하나", at: "2026-12-01", body_md: "숫자를 먼저" }], ROOM);
   assert.deepEqual(r.ids, [3, 7]);
   assert.ok(r.text.indexOf("보고를 짧게") < r.text.indexOf("숫자를 먼저") && r.text.includes("박둘") && r.text.includes("## 사람이 남긴 피드백"));
+  assert.match(r.text,/개인 기억/);
+  assert.doesNotMatch(r.text,/principle_propose/);
   assert.deepEqual(feedbackSection([], ROOM), { text: "", ids: [] });
 });
 t("I4 피드백 절 — 자리를 넘으면 오래된 것부터 뺀다 · 뺀 것의 번호는 돌려주지 않는다", () => {
@@ -206,7 +208,13 @@ t("Q3a 이전 요청자의 시간 상한 변경은 그 사람이 직접 요청�
   }
   assert.deepEqual(settle([R({ timeout_min: 5 })], now, "u2"), { by: ["u1"], errors: 0 });
 });
-t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
+t("Q4 부탁한 사람이 바뀌면 변경안에서 계정 지정·변경·해제를 구분한다", () => {
+  const summary=(from:string|null,to:string|null)=>fx({routines:[R({asked_by:to})]},{...NOW,routines:[R({asked_by:from})]});
+  assert.match(summary(null,"u1"),/리듬 고침.*요청자 계정 지정/);
+  assert.match(summary("u1","u2"),/요청자 계정 변경/);
+  assert.match(summary("u1",null),/요청자 계정 해제/);
+  assert.doesNotMatch(summary("u1","u2"),/u1|u2/);
+});
 
 // ── 스스로 바꾸는 일정(#6802) — 이게 틀리면: 때만 바꾼 척하며 할 일 · 권한이 판정 없이 바뀐다. DB · 신원 쪽은 own-schedule.pg-test.mjs. ──
 t("O1 있던 리듬은 key 와 바꿀 칸만 적어도 된다 — 적은 칸이 이긴다 · 시간 상한은 null 로 지운다 · 새 리듬은 채우지 않는다 · 목록이 아니면 그대로", () => {

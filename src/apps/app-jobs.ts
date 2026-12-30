@@ -8,9 +8,11 @@
 //  자리: 작업은 그 사람의 주소의 판(초안 주소 = cur · 공개 주소 = 남의 초안이 걸렸으면 pub)으로 돈다 — 사람 요청이 가는 별칭과 같은 규칙(app-front-server).
 //   만들 때 그 별칭의 함수 판을 못 박는다(줄에 선 동안 새 판이 올라와도 그 작업을 낸 코드로 돈다) — 배포는 열린 작업의 판 · 토큰을 정리 · 회수하지 않는다.
 import { HttpError } from "../http-error.js";
+import { appRunOrigin } from "./app-run-origin.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
-import { getApp, getActiveGrant } from "../org/store/apps.js";
+import { getApp } from "../org/store/apps.js";
+import { appDispatchGrant, type AppAssignment } from "./app-dispatch-grant.js";
 import { getMember } from "../org/store/members.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
 import { isScope } from "../auth/scopes.js";
@@ -90,7 +92,7 @@ async function personJobCeiling(user: LivelyUser): Promise<string[] | null> {
  *  막는 것: 작업 종류(agent 는 AI 실행 입구로) · 라우트 · 시간 상한(15분 너머는 작업 컨테이너로) · 본문 상한 · 앱(보임 · 켜짐 · 동의) · 서버(올라감 · 이 판의
  *  검사 층 · 멈춤) · 작업이 시작한 작업의 깊이 · 앱 대기 줄 · 하루 수.
  */
-export async function startAppJob(input: Record<string, unknown>, user: LivelyUser, ctx: { source?: string; scopeCeiling?: string[]; unattended?: boolean; automation?: boolean } = {}, deps: AppJobDeps = liveAppJobDeps()): Promise<Record<string, unknown>> {
+export async function startAppJob(input: Record<string, unknown>, user: LivelyUser, ctx: { source?: string; scopeCeiling?: string[]; unattended?: boolean; automation?: boolean; originRun?: string; assignment?: AppAssignment } = {}, deps: AppJobDeps = liveAppJobDeps()): Promise<Record<string, unknown>> {
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
   const typeErr = jobTypeError(input.type);
   if (typeErr) throw new HttpError(400, typeErr);
@@ -112,7 +114,8 @@ export async function startAppJob(input: Record<string, unknown>, user: LivelyUs
   const viewer = { userId: user.userId, scopes: user.scopes ?? [] };
   if (!app || !canSeeApp(app, viewer)) throw new HttpError(404, `앱 없음: ${appId}`);
   if (app.status !== "active" || !app.enabled) throw new HttpError(409, `앱 '${appId}' 이 활성 상태가 아닙니다`);
-  if (!(await getActiveGrant(appId, user.userId))) throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — 앱 화면에서 동의한 뒤 다시 하세요`);
+  const consent = await appDispatchGrant(appId,user.userId,{job:user.appJobId,call:user.appCallId,assignment:ctx.assignment});
+  if (!consent) throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — 앱 화면에서 동의한 뒤 다시 하세요`);
 
   //  자리 — 그 사람의 주소의 판(앱 서버 · 앱 주소 화면은 신원 · 주소가 정한 판, 라이블리 안 화면 · 사람은 그 사람에게 보이는 판).
   const variant = user.appAddress ?? addressVariantFor(app, viewer);
@@ -159,12 +162,15 @@ export async function startAppJob(input: Record<string, unknown>, user: LivelyUs
     || (user.appCallId != null && await (await import("./app-server-call-store.js")).appCallUnattended(user.appCallId));
   //  #1782 사람이 시키지 않은 작업(슬랙 다리의 run_as · 앱 v2 #121 앱 정기 작업) — 부르는 쪽이 정하거나, 그런 작업 안에서 앱이 시작한 작업이 물려받는다(개인 구독을 쓰지 못하는 표시를 벗지 못하게).
   const automation = ctx.automation === true || (user.appJobId != null && await js.appJobAutomation(user.appJobId));
+  const originRun = ctx.originRun ?? await appRunOrigin(user);
   const tokenHash = (alias === "pub" ? row.pub_token_hash : row.cur_token_hash) ?? null;
   const out = await js.insertAppJob({
     appId, requester: user.userId, variant, alias, functionName: row.function_name, lambdaVersion: version, tokenHash,
     route: String(input.route), body: enc.json, bodyBytes: enc.bytes, label: jobLabelOf(input.label), timeoutS: to.timeout,
     source: toolCeiling ? MCP_TOOL_JOB_SOURCE : actorSource(user, ctx.source), parentId, depth, ...(scopeCeiling ? { scopeCeiling } : {}), ...(unattended ? { unattended } : {}),
     ...(automation ? { automation } : {}),
+    ...(originRun ? {originRun} : {}),
+    ...(consent.assignment ? {assignment:consent.assignment} : {}),
   }, (have) => jobAdmissionError(policy, have)?.error ?? null, dispatchCapsOf(policy));
   //  줄 세우기가 세기 전에 빈 자리로 넘긴 작업(앞 요청이 받아 두고 아직 부르지 못한 것 · 끝난 작업의 자리)을 부른다 — 거절(429)이어도 넘긴 것은 부른다.
   if (out.claimed.length) {
@@ -330,7 +336,7 @@ export async function onJobClaim(id: number, caller: JobCaller, secret: string):
   if (j.status !== "dispatched") throw conflict(j.status === "running" ? "claimed" : "ended", "이미 시작했거나 끝난 작업입니다(같은 호출이 두 번 왔습니다)");
   //  작업을 시작한 사람이 지금도 이 워크스페이스에서 그 앱을 쓸 수 있어야 한다 — 아니면 시작하지 않는다(그 사람 신원으로 돈다).
   const member = await getMember(j.requester);
-  if (!member || member.state !== "active" || !(await workspaceAccessAllowed(member.id)) || !(await getActiveGrant(j.app_id, member.id))) {
+  if (!member || member.state !== "active" || !(await workspaceAccessAllowed(member.id)) || !(await appDispatchGrant(j.app_id,member.id,{job:j.id}))) {
     await js.endAppJob(id, ["dispatched"], { status: "failed", error: "작업을 시작한 사람이 이제 이 앱을 쓸 수 없어(떠남 · 동의 철회) 시작하지 않았습니다" });
     throw conflict("requester_gone", "작업을 시작한 사람이 이 앱을 쓸 수 없습니다");
   }
@@ -405,7 +411,7 @@ export async function resolveJobRunPrincipal(user: LivelyUser, raw: string): Pro
   if (!(await workspaceAccessAllowed(member.id))) throw new HttpError(403, "작업을 시작한 사람이 이 워크스페이스의 구성원이 아닙니다");
   const app = await getApp(j.app_id);
   if (!app || !canSeeApp(app, { userId: member.id, scopes: effectiveScopes(member) })) throw new HttpError(403, `이 사람은 앱 '${j.app_id}' 을(를) 쓸 수 없습니다(나만 보는 앱)`);
-  const grant = await getActiveGrant(j.app_id, member.id);
+  const grant = await appDispatchGrant(j.app_id,member.id,{job:j.id});
   if (!grant) throw new HttpError(403, `작업을 시작한 사람이 앱 '${j.app_id}' 사용 동의를 거두었습니다`);
   const allowed = new Set(effectiveScopes(member).filter(isScope));   // #5799 — 팀이 준 권한까지 비춘 값
   //  #5053 앱 선언 MCP 도구가 시작한 작업은 부른 연결의 권한까지만(동기 부르기의 돌기 신원과 같은 상한). 상한을 못 찾으면 아무 권한도 주지 않는다(닫힘).

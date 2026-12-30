@@ -799,6 +799,8 @@ export interface PreparedAppSession {
 export interface CreateInput {
   /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
   agentKey?: string;
+  sessionSettings?: import("../agent-runtime/entry-settings.js").SessionPreferences;
+  requestSettings?: import("../agent-runtime/entry-settings.js").RequestPreferences;
   /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
   sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;

@@ -82,8 +82,10 @@ test("빈 DB에 게이트웨이를 직접 띄우면 필수·기본·선택 앱�
     await client.query("CREATE EXTENSION IF NOT EXISTS vector").catch(() => {});
     await startGateway(home, dsn.toString());
     const { rows } = await client.query("SELECT id,source,status,enabled FROM org_app");
-    const on = ["learn", "sources", "agent-record", "agile", "connect"];
-    const off = ["builder", "browser", "passwords", "previews"];
+    const on = ["learn", "sources", "agent-record", "agile", "connect", "browser", "projects", "company-brain", "dashboard"];
+    const off = ["builder", "passwords", "previews"];
+    assert.deepEqual(rows.filter(row => row.id !== "previews" && !row.source.product).map(row => row.id).sort(),
+      ["agent-record","browser","builder","company-brain","connect","dashboard","learn","projects"]);
     for (const id of [...on, ...off]) {
       const app = rows.find(row => row.id === id);
       assert.equal(app?.source.kind, "builtin", id);

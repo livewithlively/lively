@@ -14,13 +14,14 @@ const code = buildSync({
 const { productEntry, trashEntry } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 for (const [key, expected] of Object.entries({
   works: '#/', 'company-brain': '#/app/knowledge', 'agent-record': '#/agents', projects: '#/app/projects2',
+  browser: '#/open/browser',
 })) {
   assert.equal(productEntry(['app', key]), expected);
   assert.equal(productEntry(['app', key], new URLSearchParams('tab=work')), expected + '?tab=work');
   for (const route of ['open', 'i', 'full', 's']) assert.equal(productEntry([route, key]), null);
   assert.equal(productEntry(['app', key, 'anything']), null);
 }
-for (const name of ['builder', 'browser', 'passwords', 'previews', 'connect', 'agile', 'sources', 'web', 'constructor', 'custom']) {
+for (const name of ['builder', 'passwords', 'previews', 'connect', 'agile', 'sources', 'web', 'constructor', 'custom']) {
   assert.equal(productEntry(['app', name]), null);
 }
 for (const [name, kind] of Object.entries({ archive: 'sess', projects2: 'proj', agile: 'proj', sources: 'src', knowledge: 'know' })) {
@@ -45,8 +46,9 @@ const bundle = buildSync({
 
 async function run() {
   const host = document.getElementById('host');
-  const writes = [], routes = [];
-  let checks = 0, failing = true, denied = true;
+  const writes = [], routes = [], reads = [];
+  let checks = 0, failing = true, denied = true, hidden = false;
+  const confirm = () => [...document.querySelectorAll('.ov-confirm')].at(-1);
   const check = (ok, msg) => { if (!ok) throw new Error(msg); checks++; };
   const wait = () => new Promise(resolve => setTimeout(resolve, 35));
   const json = (x, status = 200) => new Response(JSON.stringify(x), { status, headers: { 'content-type': 'application/json' } });
@@ -63,12 +65,16 @@ async function run() {
     { entity: 'source', key: '31', label: '시험 원문', at: stamp },
     { entity: 'source', key: '32', label: '숨긴 원문', at: stamp, locked: true },
     { entity: 'knowledge', key: 'demo', label: '시험 지식', at: stamp },
+    { entity: 'category', key: 'demo', label: '시험 분류', at: stamp },
+    { entity: 'category', key: 'hidden', label: '숨긴 분류', at: stamp, locked: true },
+    { entity: 'project', key: '18', label: '시험 과업', at: stamp, level: 'task' },
   ];
   const file = { id: 52, title: '시험 파일.txt', path: 'docs/a.txt', project_id: 73, ext: 'txt', at: stamp };
   RT.state.me = { userId: 'demo', scopes: [] };
   window.fetch = async (url, opts) => {
     const u = new URL(url, location.href);
     const path = u.pathname;
+    if (['/api/ui/deleted', '/api/ui/source-trash'].includes(path)) reads.push(u.searchParams.get('entity') || 'file');
     if (opts?.method === 'POST') {
       const body = JSON.parse(opts.body);
       writes.push({ path, body });
@@ -82,7 +88,15 @@ async function run() {
       return json({ entries: deleted });
     }
     if (path === '/api/ui/source-trash') return failing ? json({}, 503) : json({ entries: [file] });
-    if (path === '/api/ui/deleted/snapshot') return json({ title: '시험 지식', body_md: '시험 지식 본문' });
+    if (path === '/api/ui/deleted/snapshot') {
+      const entity = u.searchParams.get('entity');
+      if (hidden) return json({ error: '비공개 본문' }, 403);
+      return json({ preview: {
+        title: '시험', body_md: entity === 'knowledge' ? '시험 지식 본문' : '원본',
+        ...(entity === 'project' ? { recovery: 'row' } : { recovery: 'complete',
+          relations: [{ kind: 'links', label: '연결', count: entity === 'category' ? 5 : 2 }] }),
+      } });
+    }
     return json({});
   };
   check(RT.aliasRoute('projects', ['projects', '73']) === '#/projects2/p/73', '예전 프로젝트 주소');
@@ -121,13 +135,33 @@ async function run() {
   const item = title => [...host.querySelectorAll('.v2-trash-file')].find(x => x.textContent.includes(title));
   click(item('시험 원문'), '복원');
   await wait();
+  check(confirm()?.textContent.includes('연결 2건') && !writes.length, '원문의 연결 수를 확인하기 전에 복원하지 않음');
+  click(confirm(), '복원'); await wait();
   check(!!item('시험 원문') && writes[0].path === '/api/ui/deleted/restore', '거절된 원문은 성공으로 처리하지 않음');
   click(item('시험 원문'), '복원');
   await wait();
+  click(confirm(), '복원'); await wait();
   check(writes[1].body.entity === 'source' && writes[1].body.key === '31', '원문을 제 키로 복원');
   click(item('시험 파일'), '복원');
   await wait();
   check(writes[2].path.includes('/projects/73/') && writes[2].path.endsWith('/restore') && writes[2].body.source_id === 52, '파일은 원래 프로젝트로 복원');
+  tab(1).click(); await wait();
+  $('.v2-trash-old .v2-bin-gt').click();
+  click($('.v2-trash-old'), '복원'); await wait();
+  check(confirm()?.textContent.includes('본문만') && writes.length === 3, '옛 과업은 연결 정보 누락 표시');
+  click(confirm(), '취소'); await wait();
+  tab(3).click(); await wait();
+  check(host.textContent.includes('시험 지식 본문') && host.textContent.includes('연결 2건'), '지식 미리보기와 복구 범위');
+  tab(4).click(); await wait();
+  check(host.textContent.includes('시험 분류') && host.textContent.includes('연결 5건')
+    && !host.textContent.includes('숨긴 분류') && !host.textContent.includes('시험 지식 본문'), '같은 키의 분류와 지식을 구별하고 잠긴 분류 숨김');
+  hidden = true;
+  click($('.v2-trash-read'), '복원'); await wait();
+  check(writes.length === 3 && !document.querySelector('#toasts')?.textContent.includes('비공개 본문'), '복원 직전 권한 변경 시 비공개 상세를 노출하거나 복원하지 않음');
+  hidden = false;
+  click($('.v2-trash-read'), '복원'); await wait();
+  click(confirm(), '복원'); await wait();
+  check(writes[3].body.entity === 'category' && writes[3].body.key === 'demo', '분류를 제 키로 복원');
   check(!writes.some(w => /purge|delete$/.test(w.path)), '영구 삭제 없음');
   stop();
   check(redraw === null, '화면 종료 뒤 구독 해제');
@@ -137,6 +171,38 @@ async function run() {
   tab(0).click();
   check(active(0) && location.hash === '#/trash', '기존 통합 휴지통 주소 보존');
   leave();
+  const scoped = async (app, kind, origins, count) => {
+    reads.length = 0;
+    route = '#/trash?app=' + app + '&tab=' + kind;
+    history.replaceState(history.state, '', route);
+    const host2 = document.createElement('div');
+    document.body.append(host2);
+    const unmount = RT.mount(host2, { shell });
+    await wait();
+    const tabs = host2.querySelectorAll('[role=tab]');
+    check(tabs.length === count && [...tabs].some(t => t.getAttribute('aria-selected') === 'true'), app + ' 휴지통만 표시');
+    check(reads.slice().sort().join() === origins.slice().sort().join(), app + '에서 필요한 원본만 읽음 ' + reads.join());
+    if (app === 'company-brain') {
+      const selected = [...tabs].find(t => t.textContent.includes('자료'));
+      selected.click();
+      await wait();
+      check(route.includes('app=company-brain') && route.includes('tab=src') && host2.textContent.includes('시험 원문'), '자료와 지식만 전환');
+    }
+    unmount();
+    host2.remove();
+  };
+  await scoped('agent-record', 'sess', [], 1);
+  await scoped('projects', 'proj', ['project'], 1);
+  await scoped('company-brain', 'know', ['knowledge', 'source', 'file', 'category'], 3);
+  const classic = document.createElement('div');
+  document.body.append(classic);
+  route = '#/trash?tab=category';
+  history.replaceState(null, '', route);
+  const detach = RT.mount(classic, { shell: { classic: true, route: () => location.hash } });
+  await wait();
+  check(classic.textContent.includes('시험 분류') && classic.textContent.includes('연결 5건')
+    && ![...classic.querySelectorAll('[role="tab"]')].some(t => t.textContent.includes('세션')), '옛 주소도 같은 복원 화면에서 열림');
+  detach();
   return checks;
 }
 const html = '<!doctype html><meta charset=utf-8><div id="host"></div><pre id="out">PENDING</pre><script>' +

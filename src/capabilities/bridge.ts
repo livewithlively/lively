@@ -231,7 +231,7 @@ export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser)
     const n = normalizeAgentRoutes(agentRoutesRaw);
     if (n.errors.length) throw new HttpError(400, `에이전트 경로를 받지 못했습니다 — ${n.errors.join(" · ")}`);
     for (const r of n.routes) {
-      const a = (await itemsPool.query(`SELECT key, stage, routines, tools, instructions_md FROM agent WHERE key = $1`, [r.agent_key]).catch(() => ({ rows: [] }))).rows[0] as
+      const a = (await itemsPool.query(`SELECT id,key, stage, routines, tools, instructions_md FROM agent WHERE key = $1`, [r.agent_key]).catch(() => ({ rows: [] }))).rows[0] as
         { key: string; stage: string; routines: unknown; tools: unknown; instructions_md: string | null } | undefined;
       if (!a) throw new HttpError(400, `에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 가 없습니다`);
       if (r.routine && !(Array.isArray(a.routines) && (a.routines as Array<{ key?: string }>).some((x) => x.key === r.routine))) {
@@ -241,7 +241,7 @@ export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser)
       if (a.stage === "paused" || a.stage === "retired") warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 는 ${a.stage === "paused" ? "멈춤" : "물러남"} 상태라 그 글은 거른다`);
       //  다리 실행은 앱 작업의 손발 선언을 쓰지 않는다 — 에이전트의 손발 · 일하는 방식이 비면 기록 도구만으로 돈다(격리 리뷰 2단계 R2 F7).
       if (!Array.isArray(a.tools) || !(a.tools as unknown[]).length) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 손발이 비어 있어 기록 도구만으로 답한다(지식 읽기 등은 손발에 넣는다)`);
-      if (!a.instructions_md || !String(a.instructions_md).trim()) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 일하는 방식이 비어 있다`);
+      if (!(await (await import("../v6/record/guidance-memory.js")).agentGuidance(a))?.trim()) warnings.push(`에이전트 경로 ${r.seq} — 에이전트 '${r.agent_key}' 의 일하는 방식이 비어 있다`);
       const rt = r.routine && Array.isArray(a.routines) ? (a.routines as Array<{ key?: string; cron?: string; enabled?: boolean }>).find((x) => x.key === r.routine) : undefined;
       if (rt && rt.cron && rt.cron.trim() && rt.enabled !== false) warnings.push(`에이전트 경로 ${r.seq} — 리듬 '${r.routine}' 에 정해 둔 때(${rt.cron})도 있어 신호와 정기 실행이 둘 다 돈다 — 신호로만 돌리려면 그 리듬의 때를 비운다`);
       if (r.external) warnings.push(`에이전트 경로 ${r.seq} — 바깥 사람 요청을 켰습니다: 같은 슬랙 워크스페이스에서 라이블리 구성원으로 맞추지 못한 사람(게스트 · 연결하지 않은 사람)의 글도 에이전트 '${r.agent_key}' 가 받아, 그 에이전트가 볼 수 있는 회사 자료가 그 사람에게 닿을 수 있습니다. 다른 회사(슬랙 커넥트)의 글은 다리가 먼저 거릅니다. 그 에이전트의 책임자가 «요청할 수 있는 사람» 에 «바깥 사람» 을 넣어야 실제로 받습니다(에이전트 설정의 노출 경고를 보세요)`);

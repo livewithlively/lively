@@ -15,7 +15,6 @@ export async function rest(h, ids) {
 
   // ── 에이전트 정의 ──
   //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다(agent_define 이 거절한다). 앱에 묶인 옛 에이전트(1단계 전의 자료)를 그대로 심는다 —
-  //   박히지 않은 그 앱의 작업은 지금도 그 앱의 에이전트들의 금지 도구를 뺀다(denied-tools.forbiddenToolsOfApp).
   await blocked(who.ceo(T('2027-02-03')), 'agent_define', { key: 'conversion', app_id: 'app-conversion', reason: '화면과 정기 작업을 담은 앱을 잇는다', apply: true },
     'invalid', '«돌리는 앱»(app_id) 입력 — 앱이 부르게 하려면 요청 관계에 앱을 넣는다');
   await h.sql(`UPDATE agent SET app_id = 'app-conversion' WHERE key = 'conversion'`);
@@ -48,8 +47,8 @@ export async function rest(h, ids) {
     { area: 'goal', tier: 'sole', basis_md: '시험', reason: '목적까지 맡겨 본다' },
   ]) await call(who.growth(T('2027-02-04')), 'right_propose', { agent: 'conversion', ...x, apply: true });
   //  결정권의 강제 — 금지된 유형에 묶인 도구만 «자율 실행에서 빠질 것» 으로 읽힌다(사후 검증 층의 landing_publish 는 아니다 · 겹쳐 적은 이름은 한 번).
-  check('금지된 결정 유형에 묶인 도구가 그 에이전트의 앱에서 빠질 도구로 읽힌다 — 금지가 아닌 층의 도구는 아니다', JSON.stringify(await h.deniedTools('app-conversion')) === JSON.stringify(['refund_issue', 'store_sql']));
-  check('에이전트가 묶이지 않은 앱 · 빈 앱 이름에는 빠질 도구가 없다', (await h.deniedTools('app-other')).length === 0 && (await h.deniedTools('')).length === 0);
+  check('금지된 결정 유형에 묶인 도구가 그 담당의 자율 실행에서 빠질 도구로 읽힌다 — 금지가 아닌 층의 도구는 아니다', JSON.stringify(await h.deniedTools('conversion')) === JSON.stringify(['refund_issue', 'store_sql']));
+  check('없는 담당 · 빈 담당 이름에는 빠질 도구가 없다', (await h.deniedTools('other-agent')).length === 0 && (await h.deniedTools('')).length === 0);
   for (const bad of [{ tools: 'refund_issue' }, { tools: [7] }, { tools: [''] }, ['refund_issue']])
     await blocked(who.growth(T('2027-02-04', 12)), 'right_propose', { agent: 'conversion', area: 'legal', tier: 'forbidden', limits: bad, basis_md: '시험', reason: '틀린 꼴의 한도', apply: true }, 'invalid', `결정권의 limits 를 틀린 꼴로 준다(${JSON.stringify(bad)})`);
   await blocked(who.job(T('2027-02-05')), 'decision_record', { state: 'final', area: 'refund', weight: 'small_reversible', title: '환불 기간을 늘린다', chosen_md: '14일 → 30일', rationale_md: '환불 문의가 많다' }, 'forbidden', '금지된 유형의 결정을 정하려 한다');
@@ -248,9 +247,9 @@ export async function rest(h, ids) {
   await call(who.sys(T('2027-04-05', 23)), 'draw_docs', {});
   // ── 결정권의 강제(끝에서 본다 — 앞의 확인들을 흔들지 않게) ──
   await call(who.growth(T('2027-04-06')), 'right_propose', { agent: 'conversion', area: 'legal', tier: 'forbidden', limits: { tools: ['contract_sign', 'store_sql'] }, basis_md: '계약은 법무가 정한다', reason: '계약은 맡기지 않는다', apply: true });
-  check('금지된 유형이 둘이면 묶인 도구가 합쳐진다(겹치는 이름은 한 번)', JSON.stringify(await h.deniedTools('app-conversion')) === JSON.stringify(['contract_sign', 'refund_issue', 'store_sql']));
+  check('금지된 유형이 둘이면 묶인 도구가 합쳐진다(겹치는 이름은 한 번)', JSON.stringify(await h.deniedTools('conversion')) === JSON.stringify(['contract_sign', 'refund_issue', 'store_sql']));
   await call(who.growth(T('2027-04-07')), 'right_propose', { agent: 'conversion', area: 'refund', tier: 'pre_approval', basis_md: '환불 기준이 문서로 정리됐다', reason: '사람이 승인하면 하게 한다', apply: true });
-  check('층이 금지가 아니게 되면 그 유형의 도구는 더는 빠지지 않는다(한도에 적힌 도구 이름은 그대로 남아도)', JSON.stringify(await h.deniedTools('app-conversion')) === JSON.stringify(['contract_sign', 'store_sql']));
+  check('층이 금지가 아니게 되면 그 유형의 도구는 더는 빠지지 않는다(한도에 적힌 도구 이름은 그대로 남아도)', JSON.stringify(await h.deniedTools('conversion')) === JSON.stringify(['contract_sign', 'store_sql']));
   await call(who.ceo(T('2027-04-08')), 'agent_define', { key: 'conversion', stage: 'retired', reason: '전환 목표를 사람이 다시 맡는다', apply: true });
-  check('물러난 에이전트의 앱에는 빠질 도구가 없다(그 앱은 더는 에이전트의 손이 아니다)', (await h.deniedTools('app-conversion')).length === 0);
+  check('물러난 담당에게 빠질 도구가 없다', (await h.deniedTools('conversion')).length === 0);
 }

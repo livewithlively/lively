@@ -1,5 +1,6 @@
 // org_runtime_config — 런타임 설정 단일행(훅 on/off·화이트리스트·정책 seam 들).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. ⚠ #688 '원본 재조회' 분기·정책 seam import 는 그대로(단순화 금지).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { managedMode } from "../tenant-context.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";   // #4051 — 조건부 UPDATE 를 이 워크스페이스 행으로 못박는다
@@ -436,7 +437,7 @@ export async function updateRuntimeConfig(
     ? mergeOidcSettings(before.oidc_config, patch.oidc_config)
     : before.oidc_config;
 
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, hooks, writeback_notice, work_roots, allowed_auth_envs, url_allowlist, allowed_db_secret_refs, allowed_db_hosts, allowed_internal_hosts, write_tools, pull_tools, embedding_config, storage_policy, call_log_policy, session_memory_policy, session_reclaim_policy, delegate_policy, hook_relay_decisions, session_share, hook_grace_ms, embedding_backfill_paused, knowledge_chunk_search, inject_ontology_guide, oidc_config, ui_nav, announcement, ui_profile, usage_url, ui_mode, workspace_kind, workspace_hub_url, worker_policy, context_job_policy, writing_format, version, updated_at, updated_by)
        VALUES(1,$1::jsonb,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$20::jsonb,$18::jsonb,$19::jsonb,$22::jsonb,$14::jsonb,$15::jsonb,$16,$17,$33,$21,$27::jsonb,$23::jsonb,$24::jsonb,$25,$26,$28,$29,$30,$31::jsonb,$32::jsonb,$34::jsonb,1,now(),$13)
      ON CONFLICT (tenant_id, id) DO UPDATE SET hooks=EXCLUDED.hooks, writeback_notice=EXCLUDED.writeback_notice,
@@ -464,7 +465,7 @@ export async function updateRuntimeConfig(
   if (patch.ontology_loops !== undefined) {
     const set: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(patch.ontology_loops)) if (typeof v === "boolean" && k in ontologyLoopsSafe({})) set[k] = v;
-    await itemsPool.query(`UPDATE org_runtime_config SET ontology_loops = ontology_loops || $1::jsonb WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`, [JSON.stringify(set)]);
+    await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET ontology_loops = ontology_loops || $1::jsonb WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`, [JSON.stringify(set)]);
   }
   // 저장 즉시 반영 — /readyz 임계치·로그 재니터가 캐시를 들고 있다(게이트웨이 재시작 없이 먹어야 한다).
   if (patch.storage_policy !== undefined) invalidateStoragePolicyCache();
@@ -547,7 +548,7 @@ export async function fillContextJobRunnerIfUnset(memberId: string, actor: strin
   if (!clean) return false;
   if (contextJobPolicySource({}) === "env") return false;   // env 시드가 값이다 — 기본값 자리가 비어 있지 않다
   const before = await getRuntimeConfig();
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_runtime_config
         SET context_job_policy = $1::jsonb, version = version + 1, updated_at = now(), updated_by = $2
       WHERE id = 1 AND tenant_id = ${TENANT_DEFAULT_EXPR}
@@ -614,7 +615,7 @@ export async function getClaudeCollectRunner(): Promise<ClaudeCollectRunner> {
 
 export async function setClaudeCollectRunner(runner: ClaudeCollectRunner, ctx: { actor?: string; source?: string } = {}): Promise<void> {
   const before = await getClaudeCollectRunner();
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, collect_claude_direct, updated_at, updated_by) VALUES(1,$1,now(),$2)
      ON CONFLICT (tenant_id,id) DO UPDATE SET collect_claude_direct=EXCLUDED.collect_claude_direct,
        version=org_runtime_config.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
@@ -643,7 +644,7 @@ export async function setCollectSessionPolicy(
   const beforeRaw = await collectSessionPolicyRaw();
   const next = patch === null ? {} : normalizeCollectSessionPolicy({ ...resolveCollectSessionPolicy(beforeRaw), ...patch });
   //  행이 없는 워크스페이스(처음 저장)도 있다 — 다른 칸은 전부 컬럼 기본값으로 선다.
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, collect_session_policy, updated_at, updated_by) VALUES(1, $1::jsonb, now(), $2)
      ON CONFLICT (tenant_id, id) DO UPDATE SET collect_session_policy=EXCLUDED.collect_session_policy,
        version=org_runtime_config.version+1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
@@ -679,7 +680,7 @@ export async function setOrgRecordScope(
   if (patch.exclude_roots !== undefined) policyPatch.exclude_roots = cleanRootList(patch.exclude_roots);
   const workRoots = patch.work_roots !== undefined ? JSON.stringify(cleanRootList(patch.work_roots)) : null;
   //  행이 없는 워크스페이스(처음 저장)도 있다 — 다른 칸은 전부 컬럼 기본값으로 선다.
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, record_scope_policy, work_roots, updated_at, updated_by)
        VALUES(1, $1::jsonb, COALESCE($2::jsonb, '[]'::jsonb), now(), $3)
      ON CONFLICT (tenant_id, id) DO UPDATE SET

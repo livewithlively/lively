@@ -66,7 +66,10 @@ ok("W3 addrBlockValid — UA · 7일 경계 · 깨진 값");
 {
   const { readFileSync } = await import("node:fs");
   const main = readFileSync(join(root, "web/v2/main.ts"), "utf8");
-  const grant = main.slice(main.indexOf("page === 'app-grant'"), main.indexOf("isWikiListRoute(tab.route)"));
+  const start = main.indexOf("page === 'app-grant'");
+  const end = main.indexOf("} else if (isWikiListRoute(tab.route))", start);
+  assert.ok(start > 0 && end > start, "앱 동의 처리 전체를 찾는다");
+  const grant = main.slice(start, end);
   assert.ok(grant.length > 0 && !/params\.get\('back'\)/.test(grant), "동의 경유가 링크의 back 을 읽지 않는다");
   const callLine = grant.split("\n").find((l) => l.includes("appGrantReturn(appId")) || "";
   assert.ok(callLine.includes("workspace_registry?.current") && callLine.includes("app_domain"), "슬러그는 지금 워크스페이스(state.me.workspace_registry.current)에서");

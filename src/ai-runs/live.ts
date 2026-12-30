@@ -238,7 +238,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
 }
 
 /** #1639 이 호출이 사람이 보지 않는 자리에서 왔나(service.callerUnattended) — 앱 도구 · 백그라운드 작업의 시작이 재서 그 행에 남긴다. */
-export async function appCallerUnattended(c: { member: string; tokenHashPrefix?: string | undefined; session?: string | undefined }): Promise<boolean> {
+export async function appCallerUnattended(c: Parameters<typeof callerUnattended>[0]): Promise<boolean> {
   return callerUnattended(c, await liveAiRunDeps());
 }
 

@@ -4,6 +4,7 @@
 //   /api/ui/knowledge-view-config 라 파일명을 그 계약에 맞췄다. 소비자는 capabilities/knowledge/wiki-ui.ts 하나.
 //  org_profile(updateOrgProfile, org/store.ts) 패턴: 단일 행 UPDATE + before/after 감사(org_content_audit).
 //  의미(#592 §1): 전역 기본 노출 = 카탈로그 전체 − hidden_props. 항목 오버라이드(knowledge.props_ui show/hide)가 우선.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { one } from "../db/client.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
@@ -33,7 +34,7 @@ export async function setKnowledgeViewConfig(hiddenProps: string[], ctx?: WriteC
   )].slice(0, 64);
   const before = await getKnowledgeViewConfig();
   // 스키마가 id=1 을 시드하지만(ON CONFLICT DO NOTHING), 유실 대비 upsert(싱글턴 불변식 자가치유).
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_view_config(id, hidden_props, updated_at, updated_by)
      VALUES(1, $1::jsonb, now(), $2)
      ON CONFLICT (tenant_id, id) DO UPDATE SET hidden_props=EXCLUDED.hidden_props, updated_at=now(), updated_by=EXCLUDED.updated_by`,

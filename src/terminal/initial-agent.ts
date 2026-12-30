@@ -1,4 +1,5 @@
 // 새 세션의 담당은 첫 프롬프트를 보내기 전에 고정한다. 노드에는 권한 판정을 맡기지 않는다.
+import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { itemsPool } from "../db/client.js";
@@ -32,7 +33,7 @@ const opening: AgentOpening = {
   whyNot: sessionAgentWhyNot,
   async reserve(id, member, key, harness, node) {
     // 그러고 나서 실행 세션이 프로젝트에 묶이면 같은 행의 판이 한 번 더 오른다.
-    const row = await itemsPool.query(
+    const row = await dataStores.agents(itemsPool).query(
       `WITH fresh AS (
         INSERT INTO execution_session(id,owner,harness,managed_node_id,desired_revision)
         VALUES ($1,$2,COALESCE(NULLIF($4,''),'unknown'),$5,1)
@@ -43,7 +44,7 @@ const opening: AgentOpening = {
     if (!row.rowCount) throw new HttpError(409, "이미 사용 중인 세션입니다. 새 대화를 다시 열어 주세요.");
   },
   async release(id, member, key) {
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `WITH dropped AS (
         UPDATE org_session_agent SET detached_at = now()
         WHERE session_id=$1 AND member_id=$2 AND agent_key=$3 AND detached_at IS NULL RETURNING session_id

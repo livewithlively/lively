@@ -122,4 +122,6 @@ function thumbObserve(wrap) {
   _thumbObserver.observe(wrap);
 }
 
-export { IMG_EXTS, fileExt, fileIconSvg, fileThumb, iconFor };
+/** 파일 화면과 대시보드는 미리보기 파일을 받지 않고 같은 확장자 그림을 쓴다. */
+export const fileLabelThumb = (name: string) => docIcon(fileExt(name));
+export { IMG_EXTS, fileExt, fileIconSvg, fileThumb, folderThumb, iconFor };

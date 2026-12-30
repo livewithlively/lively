@@ -11,7 +11,7 @@ const peer: MemoryScope = { id:2, key:"news", member:"agent-2", personal:"", req
 const request = { target:"news", purpose:"출처 표기 검토" };
 const advice = { version:3, observation:"문서의 판을 모릅니다.", suggestion:"작성일을 적어 주세요.", recheck:"다음 주" };
 const doc = { id:"15", name:"memory:news", title:"출처 표시", body_md:"공개 전 확인", version:3,
-  derived_from:["71"], updated_at:new Date(0), result_count:"1" };
+  derived_from:["71"], updated_at:new Date(0), result_count:"1",origin:"memory",pinned:false };
 
 function database(t: TestContext) {
   const state = {
@@ -19,7 +19,7 @@ function database(t: TestContext) {
     policy:null as null | { leader_id:string; target_ids:string[] | null; version:number },
     live:true, conflict:false, matched:true, evidence:"write-run" as string | null,
     docs:[doc], feedback:[] as { id:string }[], reads:[] as unknown[][], pages:[] as unknown[][],
-    audits:[] as unknown[][], tx:[] as string[],
+    audits:[] as unknown[][], tx:[] as string[], previous:null as unknown,
   };
   async function query(sql: string, args: unknown[] = []) {
     const rows = (rs: unknown[]) => ({ rows:rs, rowCount:rs.length });
@@ -34,12 +34,19 @@ function database(t: TestContext) {
       return rows([{}]);
     }
     if (sql.includes("SELECT r.run_id")) return rows(state.live ? [{ trigger:"schedule" }] : []);
+    if (sql.includes("pg_advisory_xact_lock") || sql.includes("SELECT id,detail FROM agent_memory_review")) return rows([]);
     if (sql.includes("WITH visible AS")) { state.reads.push(args); return rows(state.docs); }
     if (sql.includes("SELECT run_id FROM agent_memory_review")) {
       assert.deepEqual(args, ["2", "15", 3]);
       return rows(state.evidence ? [{ run_id:state.evidence }] : []);
     }
+    if (sql.includes("SELECT m.id,m.version,(SELECT r.detail FROM agent_memory_review")) {
+      assert.deepEqual(args,[2,"","agent-2",1]);
+      assert.match(sql,/FOR SHARE OF f,m/);
+      return rows(state.matched ? [{id:doc.id,version:doc.version,previous:state.previous}] : []);
+    }
     if (sql.includes("INSERT INTO agent_memory_review")) {
+      if (sql.includes("VALUES ('reply'")) state.previous=JSON.parse(String(args[7]));
       state.audits.push(args);
       return rows(state.matched ? [{ id:"48" }] : []);
     }
@@ -99,11 +106,11 @@ test("목록에는 본문과 출처를 빼고 해당 쪽에서 읽은 문서와 
   state.docs = [{ ...doc, result_count:"27" }];
   const result = await reviewMemory(liv, { ...request, offset:25, feedback_before_id:80 });
   assert.equal(result.has_more, true);
-  assert.deepEqual(result.entries, [{ name:doc.name, title:doc.title, version:3, updated_at:doc.updated_at, memory:true }]);
+  assert.deepEqual(result.entries, [{ name:doc.name, title:doc.title, version:3, updated_at:doc.updated_at, memory:true,origin:"memory",pinned:false }]);
   assert.deepEqual(state.reads, [[2,"","agent-2","agent-1",null,[],25,25]]);
   assert.deepEqual(state.pages, [[2,"","agent-2",80,1,["15"],101]]);
   assert.deepEqual(state.audits, [["review","agent-1",null,1,"2","leader-run",request.purpose,null,null,
-    JSON.stringify({ documents:[{ id:"15", version:3 }] })]]);
+    JSON.stringify({ documents:[{ id:"15", version:3 }] }),null]]);
 });
 
 test("검토 의견에는 읽은 판의 작성 실행만 인용하고 기억 본문은 고치지 않는다", async t => {
@@ -116,7 +123,7 @@ test("검토 의견에는 읽은 판의 작성 실행만 인용하고 기억 본
     assert.deepEqual(result.entries[0]?.derived_from, [71]);
     assert.equal(result.entries[0]?.body_md, doc.body_md);
     assert.deepEqual(state.audits.at(-1), ["feedback","agent-1",null,1,"2","leader-run",request.purpose,
-      "15",3,JSON.stringify({ ...advice, evidence_run_id:evidence })]);
+      "15",3,JSON.stringify({ ...advice, evidence_run_id:evidence }),null]);
   }
   assert.equal(state.audits.length, 2);
 });
@@ -142,9 +149,15 @@ test("대상은 의견 100건 다음부터 계속 읽고 보이는 의견에만 
   const next = await memoryFeedback(peer, reply, 2);
   assert.deepEqual(next, { feedback:[{ id:1 }], next_feedback_before_id:null });
   assert.deepEqual(state.pages[1], [2,"","agent-2",2,null,null,101]);
-  assert.deepEqual(state.audits[0], [2,"","agent-2",null,"peer-run",1,JSON.stringify(reply)]);
+  assert.deepEqual(state.audits[0], ["agent-2",null,2,"peer-run","15",3,1,JSON.stringify(reply)]);
+  await memoryFeedback(peer,reply);
+  assert.equal(state.audits.length,1);
+  const changed={...reply,reason:"근거를 보완할 때까지 보류합니다."};
+  await memoryFeedback(peer,changed);
+  assert.deepEqual(state.audits[1], ["agent-2",null,2,"peer-run","15",3,1,JSON.stringify(changed)]);
   state.matched = false;
   await assert.rejects(memoryFeedback(peer, reply), { status:404 });
-  assert.equal(state.pages.length, 2);
+  assert.equal(state.pages.length, 4);
+  assert.equal(state.audits.length,2);
   assert.equal(state.tx.at(-1), "ROLLBACK");
 });

@@ -5,6 +5,7 @@
 //  끄는 것은 되돌리기다 — 저장한 칸 · 기기 · 기록은 그대로 남고 길만 닫힌다. 다시 켜면 이어서 쓴다.
 //  관리자 설정은 org_runtime_config.vault에 남긴다(워크스페이스마다 한 행). 그 표의 긴 읽기 · 쓰기 문장(org/store/runtime-config)에 끼우지 않고 여기서 따로 읽고 쓴다 —
 //   새 판이 떴는데 칸이 아직 없는 DB 에서 다른 설정의 읽기가 «없는 칸» 으로 깨지지 않게(그때 이 스위치는 꺼짐으로 읽힌다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { audit } from "../org/store/audit.js";
@@ -52,7 +53,7 @@ export async function setVaultEnabled(enabled: boolean, actor?: string, source?:
     const app = await getApp(VAULT_APP_ID);
     const updateApp = !!app && isBuiltinSource(app.source) && app.enabled !== enabled;
     // 명시적인 관리 작업에서만 기본 앱 기록도 바꾼다. 동명 웍스 앱은 그대로 둔다.
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `INSERT INTO org_runtime_config(id, vault) VALUES(1, $1)
        ON CONFLICT (tenant_id, id) DO UPDATE SET vault = EXCLUDED.vault`, [enabled]);
     if (before !== enabled) await audit("org_runtime_config", "1", "update", { vault: before }, { vault: enabled }, actor, source, meta);

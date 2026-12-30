@@ -26,6 +26,7 @@
 //  ⚠ 이 파일의 쿼리는 전부 받은 `db`(트랜잭션 클라이언트)로 낸다 — 풀(itemsPool)로 내면 트랜잭션 밖에서 읽어
 //   이 트랜잭션이 막 좁힌 대상을 못 보고(옛 대상으로 계산 = 유출), 잡은 행을 풀이 기다리면 스스로를 기다린다.
 //   예외: 축 설정(derivedEnforced — 잠그기 **전에** 읽어 넘긴다). 증류 배치 판정은 node/task-rules.ts(잠그기 전에 부른다).
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -164,16 +165,16 @@ async function applyPlan(
 ): Promise<void> {
   if (!plan.changed) return;
   const { next } = plan;
-  await db.query(`UPDATE knowledge SET visibility = $2 WHERE name = $1`, [name, next.open ? "open" : "members"]);
-  await db.query(`DELETE FROM knowledge_member WHERE name = $1`, [name]);
+  await dataStores.brain(db).query(`UPDATE knowledge SET visibility = $2 WHERE name = $1`, [name, next.open ? "open" : "members"]);
+  await dataStores.brain(db).query(`DELETE FROM knowledge_member WHERE name = $1`, [name]);
   if (next.subjects.length) {
     const kinds: string[] = [], ids: string[] = [];
     for (const s of next.subjects) { const p = splitSubject(s); kinds.push(p.kind); ids.push(p.id); }
-    await db.query(
+    await dataStores.brain(db).query(
       `INSERT INTO knowledge_member(name, subject_kind, member_id)
        SELECT $1, k, m FROM unnest($2::text[], $3::text[]) AS t(k, m) ON CONFLICT DO NOTHING`, [name, kinds, ids]);
   }
-  if (plan.dropsLists) await db.query(`DELETE FROM knowledge_list_grant WHERE name = $1`, [name]);
+  if (plan.dropsLists) await dataStores.brain(db).query(`DELETE FROM knowledge_list_grant WHERE name = $1`, [name]);
   if (plan.empty) {
     logger.warn({ knowledge: name, sources: via.sources, reason: via.reason },
       "[derived-vis] 증류 지식의 볼 수 있는 사람이 비었다 — 서로 다른 대상의 잠긴 자료가 섞였다(지금 관리자만 본다)");
@@ -239,7 +240,7 @@ export async function reconcileDerivedVisibility(
  */
 export async function linkMirrorCopies(db: Q, sourceIds: readonly number[], ctx?: WriteCtx): Promise<string[]> {
   if (!sourceIds.length) return [];
-  const r = await db.query(
+  const r = await dataStores.brain(db).query(
     `INSERT INTO knowledge_source(name, source_id, relation, created_at)
      SELECT k.name, s.id, 'derived_from', now()
        FROM source s
@@ -367,7 +368,7 @@ export async function linkDerivedSources(
     }
   }
 
-  const ins = await db.query(
+  const ins = await dataStores.brain(db).query(
     `INSERT INTO knowledge_source(name, source_id, relation, created_at)
      SELECT $1, s, 'derived_from', now() FROM unnest($2::int[]) AS s
      ON CONFLICT (name, source_id, relation) DO NOTHING RETURNING source_id`, [name, ids]);
@@ -459,14 +460,14 @@ export async function writeNewDerivedKnowledge(
   if (next.subjects.length) {
     const kinds: string[] = [], ids: string[] = [];
     for (const s of next.subjects) { const p = splitSubject(s); kinds.push(p.kind); ids.push(p.id); }
-    await db.query(
+    await dataStores.brain(db).query(
       `INSERT INTO knowledge_member(name, subject_kind, member_id)
        SELECT $1, k, m FROM unnest($2::text[], $3::text[]) AS t(k, m) ON CONFLICT DO NOTHING`, [name, kinds, ids]);
   }
   for (const listId of next.lists) {
-    await db.query(`INSERT INTO knowledge_list_grant(name, list_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [name, listId]);
+    await dataStores.brain(db).query(`INSERT INTO knowledge_list_grant(name, list_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [name, listId]);
   }
-  const ins = await db.query(
+  const ins = await dataStores.brain(db).query(
     `INSERT INTO knowledge_source(name, source_id, relation, created_at)
      SELECT $1, s, 'derived_from', now() FROM unnest($2::int[]) AS s
      ON CONFLICT (name, source_id, relation) DO NOTHING RETURNING source_id`, [name, planned.sourceIds]);

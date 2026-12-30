@@ -5,6 +5,7 @@
 //   ② 변환(이 파일) — 싱크가 돌 때 쌓인 원문을 꺼내 RawItem 으로 만든다.
 //  수신 시점에 파싱까지 하면 파서 버그가 곧 전송 실패(4xx/5xx)가 되고, 보낸 쪽은 재전송하거나 버린다.
 //  갈라 두면 파서를 고친 뒤 processed_at 을 비워 **같은 원문으로 다시 돌릴 수 있다**.
+import { dataStores } from "../../db/data-stores.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { BackfillOpts, Connector, RawItem } from "../types.js";
 import { mapToRawItem, extractAll, type FieldMap } from "./mapping.js";
@@ -100,11 +101,11 @@ export function makeWebhookConnector(
             });
             if (raw) yield raw;
           }
-          await itemsPool.query(`UPDATE collector_webhook_event SET processed_at=now(), error=NULL WHERE id=$1`, [evId]);
+          await dataStores.brain(itemsPool).query(`UPDATE collector_webhook_event SET processed_at=now(), error=NULL WHERE id=$1`, [evId]);
         } catch (e) {
           failed++;
           // 실패는 표시만 하고 **남긴다** — 파서를 고치고 processed_at 을 비우면 재처리된다.
-          await itemsPool.query(
+          await dataStores.brain(itemsPool).query(
             `UPDATE collector_webhook_event SET processed_at=now(), error=$2 WHERE id=$1`,
             [evId, String((e as Error)?.message ?? e).slice(0, 1000)]).catch(() => undefined);
         }

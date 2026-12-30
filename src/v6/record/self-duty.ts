@@ -2,9 +2,11 @@
 // 업무 본문과 일정의 원본은 agent.routines 하나다. 변경·승인·재시도·되돌리기는 기존 기록 거래에 함께 남긴다.
 import { isDeepStrictEqual } from "node:util";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
+import { DUTY_KEY } from "../../agent-runtime/duty-format.js";
 import { normalizeRoutines, settleAskers, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
-import { fail, gate, humanMayApply, judgeOf, viaOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
+import { checkDutyNodes, needsDutyNodeApproval } from "./duty-node.js";
+import { checkTaskLinks, fail, gate, humanMayApply, judgeOf, viaOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 /** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
 export const oftenerThanHourly = (cron: string): boolean => cron !== '' && parseCron(cron).min.size > 1;
@@ -61,9 +63,16 @@ export async function managedAgent(q: Q, c: RecordCtx, key: unknown, intent: "wr
 
 const sameInstruction = (a:string,b:string) => a.normalize("NFKC").trim().replace(/\s+/g," ") === b.normalize("NFKC").trim().replace(/\s+/g," ");
 
-const editFields = new Set(["title", "task_md", "cron", "enabled", "timeout_min", "execution"]);
+// 화면에서 직접 두거나, 확인한 본인 신원으로 실행 중인 경우만 자기 계정을 지정할 수 있다.
+// «지금 깨우기»의 요청자나 앱이 넘겨 준 이름은 예약에 계정을 쓰겠다는 동의가 아니다.
+export function dutyAsker(c:RecordCtx):string|null {
+  if (!c.member || c.self_run || c.agent_job_id || (c.agent && c.steered_by!==c.member)) return null;
+  return c.asker===c.member || (c.surface==="web" && c.asker===undefined) ? c.member : null;
+}
+
+const editFields = new Set(["title", "task_md", "task_id", "cron", "enabled", "timeout_min", "execution", "asked_by"]);
 function changedDuty(before: Routine[], c: RecordCtx, i: Input): { next: Routine[]; old?: Routine; item?: Routine } {
-  if (typeof i.duty !== "string" || !/^[a-z][a-z0-9-]{1,39}$/.test(i.duty)) return fail("invalid", "업무 이름은 영문 소문자로 시작하는 2~40자 식별자입니다.");
+  if (typeof i.duty !== "string" || !DUTY_KEY.test(i.duty)) return fail("invalid", "업무 이름은 영문 소문자로 시작하는 2~40자 식별자입니다.");
   const old = before.find(r => r.key === i.duty);
   if (i.remove === true) {
     if (i.patch !== undefined) fail("invalid", "보관과 수정을 동시에 요청할 수 없습니다.");
@@ -72,16 +81,22 @@ function changedDuty(before: Routine[], c: RecordCtx, i: Input): { next: Routine
   }
   const patch = i.patch;
   if (!patch || typeof patch !== "object" || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).some(k => !editFields.has(k))) {
-    return fail("invalid", "업무의 제목·지시·일정·사용 여부·실행 조건만 변경할 수 있습니다.");
+    return fail("invalid", "업무의 제목·지시·일정·사용 여부·실행 조건과 예약 요청자만 변경할 수 있습니다.");
   }
   for (const k of ["title", "task_md", "cron"]) if (Object.hasOwn(patch, k) && typeof patch[k] !== "string") fail("invalid", "제목·지시·일정은 글로 입력해 주세요.");
   const candidate = { ...old, key: i.duty, ...patch };
-  delete candidate.asked_by;
+  const asker=dutyAsker(c);
+  if (Object.hasOwn(patch,"asked_by")) {
+    if (patch.asked_by!==null && patch.asked_by!=="me") return fail("invalid","예약 요청자는 본인만 지정할 수 있습니다.");
+    if (!asker) return fail("forbidden","예약 요청자는 본인 확인을 거친 사람이 직접 지정하거나 해제할 수 있습니다.");
+    if (patch.asked_by==="me" && !candidate.cron?.trim()) return fail("invalid","예약 시각을 정한 뒤 본인 계정을 선택해 주세요.");
+  } else delete candidate.asked_by;
+  if (old?.cron && !candidate.cron?.trim()) candidate.asked_by=null;
   const check = normalizeRoutines(old ? before.map(r => r === old ? candidate : r) : [...before, candidate], isValidCron);
   if (check.errors.length) fail("invalid", check.errors.join(" · "));
   const item = check.routines.find(r => r.key === i.duty)!;
   // 지시를 바꾸거나 비용 상한을 올렸을 때 이전 요청자의 계정을 이어 쓰지 않는다.
-  const settled = settleAskers([item], before, c.self_run ? null : c.asker ?? null);
+  const settled = settleAskers([item], before, asker);
   if (settled.errors.length) fail("invalid", settled.errors.join(" · "));
   const after = settled.routines[0];
   return { old, item: after, next: old ? before.map(r => r === old ? after : r) : [...before, after] };
@@ -102,33 +117,42 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
     return fail("stale", "그 뒤에 업무를 다시 바꿨습니다. 변경 내역을 확인해 주세요.");
   }
   const was = p.before.routines.find(same);
+  const currentAsker=before.find(same)?.asked_by;
   // 설정 묶음에 들어 있던 호출만 복원한다. 한 규칙이라도 따로 수정됐다면 판 비교에서 전체가 거절된다.
   const triggers = p.duty_triggers?.map((change:Row)=>{
     const origin=p.before.duty_triggers?.find((row:Row)=>row.key===change.key);
     return {trigger:change.key,revision:change.revision+1,...(origin ? {patch:origin.spec,installation:origin.app_install} : {remove:true})};
   });
   return was ? { ...i, triggers, patch: { title: was.title, task_md: was.task_md, cron: was.cron, enabled: was.enabled,
-    timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } } : { ...i, triggers, remove: true };
+    ...(currentAsker && currentAsker!==was.asked_by ? {asked_by:null} : {}),
+    task_id:was.task_id ?? null, timeout_min: was.timeout_min ?? null, execution: was.execution ?? null } } : { ...i, triggers, remove: true };
 }
 
 /** 실제 확정 때와 같은 판정자를 쓴다. 책임자가 사전 승인 담당을 따로 지정할 수 있다. */
-export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null) {
+export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null, patch:Row={}) {
   if (by) return "apply";
   if (viaOf(c) !== "human" || !apply) return "review";
-  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {} });
+  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {patch} });
   return await humanMayApply(c, judge) ? "apply" : "review";
 }
 
-async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
+export async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
   const a = await managedAgent(q, c, i.agent, preview ? "preview" : "write");
   const revision = dutyRevision(a);
   if ((!preview || i.revision !== undefined) && i.revision !== revision) fail("stale", "업무가 변경되었습니다. agent_duties에서 최신 판을 확인해 주세요.");
   const before: Routine[] = Array.isArray(a.routines) ? a.routines : [];
+  if (i.recommendation!==undefined && (i.remove || i.undo!==undefined || before.some(d=>d.key===i.duty)))
+    return fail("invalid","추천안은 새 업무를 추가할 때만 선택해 주세요.");
+  const recommendation=i.recommendation===undefined ? null :
+    await (await import("./app-recommendation.js")).checkDutyOffer(q,a,i.duty,i.recommendation);
   const change = i.undo === undefined ? i : await restoreDuty(q,a,before,i);
   const { old, item, next } = changedDuty(before,c,change);
   const self = !!c.agent && c.self_run === true && !c.steered_by;
   if (i.remove && i.triggers !== undefined) return fail("invalid","업무를 보관할 때는 호출을 함께 변경하지 않습니다.");
   const proposed = { ...a, routines:next };
+  const patch:Row={routines:next};
+  await checkDutyNodes(a,patch,i.duty);
+  await checkTaskLinks(c,a,patch);
   const view = item ? checkedWorkSettings(a,item) : null;
   const { planDutyTriggers, checkDutyLimits } = await import("./self-trigger.js");
   const group = change.triggers === undefined ? null :
@@ -161,29 +185,42 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
       }
     }
   }
+  if (needsDutyNodeApproval(a,patch)) why="업무에 새 컴퓨터를 지정하려면 관리자 승인이 필요합니다.";
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(a.sponsor_member) : null;
-  if (preview) return { decision: await previewWorkDecision(q, c, a, i.apply, by), reason: why, revision, before: old ?? null, after: item ?? null, ...inspected };
+  if (preview) return { decision: await previewWorkDecision(q, c, a, i.apply, by,patch), reason: why, revision, before: old ?? null, after: item ?? null, ...inspected };
   if (typeof i.reason !== "string" || !i.reason.trim()) fail("reason_required", "업무를 바꾸는 이유를 적어 주세요.");
   const out = await propose(q, c, {
     kind: "agent_change", target_kind: "agent", target_id: a.id, agent: a, reason: i.reason, apply: i.apply,
     payload: { agent_id: a.id, duty: i.duty, duty_revision: revision, ...(i.undo ? { undo: i.undo } : {}),
-      ...(group?.changes.length ? {duty_triggers:group.changes} : {}), patch: { routines: next } },
+      ...(recommendation ? {duty_recommendation:recommendation} : {}),
+      ...(group?.changes.length ? {duty_triggers:group.changes} : {}), patch },
     own_schedule: c.agent ? { by, self, duty: i.duty, why: why ?? (self ? "에이전트가 자기 업무를 변경했습니다." : "책임자가 요청한 업무 변경입니다.") } : null,
   });
   const saved = out.status === "applied" ? await q.one("SELECT id, updated_at, routines FROM agent WHERE id=$1", [a.id]) : null;
   return { ...out, revision: saved ? dutyRevision(saved) : revision, decision: out.status === "applied" ? "apply" : "review" };
 }
 
+/** 업무와 호출 목록에서 같은 신원·승인 판정을 보여 준다. 개별 변경은 저장 시 다시 확인한다. */
+export async function workPermissions(q: Q, c: RecordCtx, agent: Row) {
+  const rights = c.agent ? await gate(q, agent, "authority", { change:true }) : null;
+  const editable = agent.stage !== "paused" && agent.stage !== "retired" && rights?.tier !== "forbidden";
+  const apply_allowed = editable && (c.agent ? rights?.right?.tier !== "pre_approval"
+    : c.surface === "web" && await previewWorkDecision(q,c,agent,true,null) === "apply");
+  const management = {
+    independent: !!c.agent && c.self_run === true && !c.steered_by,
+    requested_by: c.agent ? c.asker ?? c.steered_by ?? null : c.member ?? null,
+  };
+  return { editable, apply_allowed, management };
+}
+
 export function registerDutyTools(def: Def): void {
   const read = { kind: "read", surfaces: ["mcp", "web"] } as const;
   def("agent_duties", read, async (q, c, i) => {
     const a = await managedAgent(q, c, i.agent, "read");
-    const editable = a.stage !== "paused" && a.stage !== "retired";
-    const rights = c.agent ? await gate(q, a, "authority", { change: true }) : null;
-    const apps = editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];
+    const permissions = await workPermissions(q,c,a);
+    const apps = permissions.editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];
     const app_tools = apps.map(({ id,title,tools })=>({ id,title,tools }));
-    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [], editable: editable && rights?.tier !== "forbidden",
-      apply_allowed: editable && (c.agent ? rights?.tier !== "forbidden" && rights?.right?.tier !== "pre_approval" : c.surface === "web") };
+    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [], ...permissions };
   });
   def("agent_duty_preview", read, (q, c, i) => dutyChange(q, c, i, true));
   def("agent_duty_set", { kind: "write", surfaces: read.surfaces }, (q, c, i) => dutyChange(q, c, i, false));

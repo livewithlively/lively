@@ -480,7 +480,7 @@ export const knowledgeGet: Capability = {
     if (!(await getDeps.canSee(String(input.name), ctx?.viewer ?? null))) throw new Error(`지식 '${input.name}' 없음`);
     const knowledge = await getDeps.get(input.name, ctx?.viewer ?? null);
     if (!knowledge) throw new Error(`지식 '${input.name}' 없음`);
-    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "get", member: user.userId, session: ctx?.session, names: [input.name] });
+    if (isSessionCall(user, ctx)) void logKnowledgeSearch({ tool: "get", member: user.userId, session: ctx?.session, names: [input.name], versions:[knowledge.version] });
     // #783 이 지식에 검토 대기 중인 수정이 있으면 함께 알린다 — staged 면 "지금 보는 본문은 옛 승인본"이라는 뜻이라
     //  사람·에이전트가 그 사실을 모르고 덧쓰면 안 된다(웹 문서화면은 이 값으로 배너를 띄운다).
     const pendingRev = await getDeps.pendingRevision(input.name);

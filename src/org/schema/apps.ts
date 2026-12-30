@@ -359,6 +359,9 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   개인 구독을 쓰지 못한다 — 공용 시트 · 워크스페이스 API 키만(ai-runs/plan.subscriptionRefusal · 공용 시트는 상민 2026-11-22 부터 받는다). 시작할 때 정해지고 작업이 시작한 작업은 물려받는다.
   //   unattended 와 같은 까닭으로 칸 묶음(LIGHT) 밖에 두고 그 작업일 때만 적는다(롤 창).
   await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS automation BOOLEAN NOT NULL DEFAULT false;`);
+  // 앱에서 만든 사건의 연쇄 확인용이다. 작업의 권한, 실행자 및 공개 응답은 변경하지 않는다.
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS origin_run TEXT;`);
+  await pool.query(`ALTER TABLE org_app_job ADD COLUMN IF NOT EXISTS agent_assignment JSONB;`);
   //  org_app_call(#5053 앱 v2-42) — 게이트웨이가 앱 서버의 라우트 하나를 **동기로** 부른 한 건(지금은 앱이 선언한 MCP 도구 · run.kind "server").
   //   흐름: dispatched(함수를 불렀다 · call_hash = 그 부르기의 한 번 쓰는 비밀) → running(검사 층이 claim — run_hash = 도는 동안의 신원) → done · failed
   //   (게이트웨이가 답을 다 받았을 때 · 하우스키핑이 끝맺지 못한 줄을 닫는다). 판정은 apps/app-server-call-plan.ts · 흐름은 apps/app-server-call.ts.
@@ -392,6 +395,8 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   `);
   //  #1639 unattended — org_app_job 의 같은 칸과 같은 뜻(사람이 보지 않는 자리에서 부른 도구). ⚠ COLS 에 넣지 않는다(apps/app-server-call-store.ts — 롤 창).
   await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS unattended BOOLEAN NOT NULL DEFAULT false;`);
+  await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS origin_run TEXT;`);
+  await pool.query(`ALTER TABLE org_app_call ADD COLUMN IF NOT EXISTS agent_assignment JSONB;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_open_idx ON org_app_call(id) WHERE status IN ('dispatched','running');`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_call_ended_idx ON org_app_call(ended_at) WHERE ended_at IS NOT NULL;`);
   //  #4791 org_app_server_build.keep_until — 걷은 함수가 쓰던 빌드의 정리 유예(그때까지 30일 정리에서 뺀다 · 되돌리면 빌드 없이 다시 만든다).
@@ -600,6 +605,7 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
       PRIMARY KEY (session_id, app_id)
     );
   `);
+  await pool.query(`ALTER TABLE org_session_app ADD COLUMN IF NOT EXISTS instruction_receipt TEXT;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_session_app_live_idx ON org_session_app(session_id) WHERE detached_at IS NULL;`);
 
   // 세션은 공유 홈과 독립적으로 선택을 보관한다. 원본·토큰·입력 본문은 적지 않는다.

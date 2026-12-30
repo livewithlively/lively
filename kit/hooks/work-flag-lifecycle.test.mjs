@@ -318,6 +318,30 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   const moved = await submit("take-02"), pair = reports(moved);
   pair.length === 2 && pair.every(r => r.attempt_ref === "take-02") && !JSON.stringify(moved).includes("not-for-reports")
     ? ok("E13a 이동 뒤에는 공개 시도 번호만 두 보고에 싣는다") : bad("E13a 시도 번호", "단계와 입력 보고를 확인해 주세요");
+  pair.length===2 && pair.every(r=>r.request_ref && r.input_ref===r.request_ref && r.request_ref.length===64) &&
+    !JSON.stringify(moved).includes("turn-01")
+      ? ok("E13a 같은 턴의 두 보고에는 원래 번호 대신 같은 요청 참조를 넣는다")
+      : bad("E13a 요청별 독립 처리", "단계와 요청의 연결 번호가 다르거나 없습니다");
+  fresh();
+  const once = reports(await runHook({session_id:`ph${++n}`,hook_event_name:"UserPromptSubmit",turn_id:"one",
+    prompt:"질문\n\n[이번 요청에만 적용할 답변 방식]\n비공개 형식"}));
+  once.length===2 && once.some(r=>r.prompt==="질문" && /^[a-f0-9]{64}$/.test(r.response_ref)) &&
+    !JSON.stringify(once).includes("비공개 형식") && !pair.some(r=>r.response_ref)
+      ? ok("E13a 일회 답변 방식의 원문은 최근 입력으로 보고하지 않는다")
+      : bad("E13a 요청 문구", "일회 문구를 원문으로 보내거나 적용 사실을 빠뜨렸습니다");
+  const scheduledSession=`ph${++n}`,ref="schedule.06767b66-5802-4909-8afc-c651b3b2d1fb";
+  fresh();
+  const start = reports(await runHook({session_id:scheduledSession,hook_event_name:"UserPromptSubmit",prompt:`[예약 요청 ${ref}] 예약한 일`}));
+  const end = reports(await runHook({session_id:scheduledSession,hook_event_name:"Stop"}));
+  start.length===2 && end.length===1 && [...start,...end].every(r=>r.request_ref===ref && r.input_ref===ref)
+    ? ok("E13a 본문이 같은 예약 작업도 해당 요청에만 처리 결과를 연결한다")
+    : bad("E13a 예약 전달", "예약 보고가 원래 요청을 가리키지 않았습니다");
+  !JSON.stringify([...start,...end]).includes("예약한 일") && start.every(r=>!r.prompt)
+    ? ok("E13a 예약 지시와 역할 문구를 사용자 최근 입력으로 다시 보내지 않는다")
+    : bad("E13a 예약 지시", "예약 전문은 실행 번호로 연결해야 합니다");
+  const late=reports(await runHook({session_id:scheduledSession,hook_event_name:"Notification",notification_type:"idle_prompt"}));
+  !late.some(r=>r.request_ref===ref) ? ok("E13a 끝난 예약의 요청 번호는 다음 단계에 붙이지 않는다")
+    : bad("E13a 예약 마감","이미 끝난 요청으로 보고했습니다");
   const old = reports(await submit(""));
   old.length === 2 && old.every(r => !("attempt_ref" in r))
     ? ok("E13a 구판과 이동 전에는 시도 번호 없이 보고한다") : bad("E13a 구판", "구판 보고에 번호를 넣었습니다");

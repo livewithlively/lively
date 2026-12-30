@@ -3,6 +3,7 @@
 // 갱신은 그 컴퓨터가 청한다. 청을 보낸 순간부터 LEASE_MS 동안만 쓸 수 있고, 중앙은 청을 받은 순간부터 센다.
 // 받은 시각이 늘 더 늦으므로 중앙의 임대가 먼저 끝나는 일은 없다. 중앙이 밀어 주는 방식이면 잠든 사이 쌓인
 // 갱신이 깨어난 컴퓨터에 새 임대를 준다.
+import { dataStores } from "../db/data-stores.js";
 import { one, q, itemsPool, type Db } from "../db/client.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import type { Attempt, Checkpoint } from "./turn-transfer.js";
@@ -19,19 +20,19 @@ const row=(r:Record<string,any>|undefined):LeaseRow|null => r ? {run:r.run,attem
 export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,ms=LEASE_MS,state:Record<string,unknown>={}):Promise<boolean> {
   if (a.place.kind!=="node") return false;
   const v=[a.run,a.attempt,a.place.id,ms,JSON.stringify(state)];
-  return !!await one(db,`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,state)
+  return !!await one(dataStores.runtime(db),`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,state)
     VALUES ($1,$2,$3,clock_timestamp()+make_interval(secs=>$4::double precision/1000),$5::jsonb)
     ON CONFLICT DO NOTHING RETURNING id`,v) ||
-    !!await one(db,`UPDATE org_execution_lease SET attempt=$2,node_id=$3,revoked_at=NULL,renewed_at=now(),state=$5::jsonb,
+    !!await one(dataStores.runtime(db),`UPDATE org_execution_lease SET attempt=$2,node_id=$3,revoked_at=NULL,renewed_at=now(),state=$5::jsonb,
       lease_until=clock_timestamp()+make_interval(secs=>$4::double precision/1000)
     WHERE run_ref=$1 AND CASE WHEN attempt=$2 THEN revoked_at IS NULL AND node_id=$3 ELSE revoked_at IS NOT NULL END RETURNING id`,v);
 }
 /** 그 컴퓨터가 시작하지 않겠다고 답했다. 쓰는 쪽이 없으므로 지운다. 같은 시도로 다시 해 볼 수 있다. */
 export const dropLease=(a:Pick<Attempt,"run"|"attempt">,db:Db=itemsPool)=>
-  db.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+  dataStores.runtime(db).query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
 /** 그 컴퓨터가 이 시도의 이어받기를 그만두게 했다. 지금 그 컴퓨터가 맡고 있을 때만 없앤다. 없앴으면 참이다. */
 export const quitLease=async(node:string,a:{run:string;attempt:string}):Promise<boolean>=>
-  !!await one(itemsPool,"DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND node_id=$3 AND revoked_at IS NULL RETURNING id",[a.run,a.attempt,node]);
+  !!await one(dataStores.runtime(itemsPool),"DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND node_id=$3 AND revoked_at IS NULL RETURNING id",[a.run,a.attempt,node]);
 /** 노드에 묻는 길(exec). 닿지 못하면 던진다. */
 export type AskNode=(node:string,q:Record<string,unknown>)=>Promise<{state?:string;at?:number;ok?:boolean;code?:string;marked?:false}>;
 /**
@@ -56,8 +57,8 @@ export async function offerLease(a:Pick<Attempt,"run"|"attempt"|"place">,session
 export async function banLease(a:Pick<Attempt,"run"|"attempt"|"place">):Promise<void> {
   if (a.place.kind!=="node") return;
   const v=[a.run,a.attempt,a.place.id], past="clock_timestamp()-interval '1 hour'";
-  if (await one(itemsPool,`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,revoked_at) VALUES ($1,$2,$3,${past},now()) ON CONFLICT DO NOTHING RETURNING id`,v)) return;
-  await itemsPool.query(`UPDATE org_execution_lease SET revoked_at=now(),attempt=$2,node_id=$3,lease_until=CASE WHEN attempt=$2 THEN lease_until ELSE ${past} END
+  if (await one(dataStores.runtime(itemsPool),`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,revoked_at) VALUES ($1,$2,$3,${past},now()) ON CONFLICT DO NOTHING RETURNING id`,v)) return;
+  await dataStores.runtime(itemsPool).query(`UPDATE org_execution_lease SET revoked_at=now(),attempt=$2,node_id=$3,lease_until=CASE WHEN attempt=$2 THEN lease_until ELSE ${past} END
     WHERE run_ref=$1 AND CASE WHEN attempt=$2 THEN revoked_at IS NULL ELSE revoked_at IS NOT NULL END`,v);
 }
 
@@ -66,7 +67,7 @@ export async function renewLeases(node:string,asked:readonly {run:string;attempt
   const list=asked.slice(0,256);
   if (!node || !list.length) return new Set<string>();
   // 처음 열 때 넉넉히 준 임대도 첫 갱신부터는 제 길이로 줄인다. 그 컴퓨터의 임대는 청을 보낸 시각부터라 늘 이보다 먼저 끝난다.
-  const rows=await q(itemsPool,`UPDATE org_execution_lease l SET renewed_at=now(),
+  const rows=await q(dataStores.runtime(itemsPool),`UPDATE org_execution_lease l SET renewed_at=now(),
       lease_until=clock_timestamp()+make_interval(secs=>$4::double precision/1000)
     FROM unnest($2::text[],$3::text[]) AS ask(run_ref,attempt)
     WHERE l.node_id=$1 AND l.run_ref=ask.run_ref AND l.attempt=ask.attempt AND l.revoked_at IS NULL RETURNING l.attempt`,
@@ -79,7 +80,7 @@ export async function renewLeases(node:string,asked:readonly {run:string;attempt
  * 임대가 없는 자리(중앙)는 거둘 것이 없다. 끊긴 자리의 복구는 임대가 있는 시도에만 허용한다.
  */
 export async function revokeLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,onlyExpired=false):Promise<boolean> {
-  const done=await one(db,`UPDATE org_execution_lease SET revoked_at=now() WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL
+  const done=await one(dataStores.runtime(db),`UPDATE org_execution_lease SET revoked_at=now() WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL
     AND ($3::boolean=false OR lease_until+make_interval(secs=>$4::double precision/1000)<=clock_timestamp()) RETURNING id`,
     [a.run,a.attempt,onlyExpired,LEASE_GRACE_MS]);
   if (done || onlyExpired) return !!done;
@@ -117,18 +118,18 @@ export async function overdueLeases(limit=50):Promise<LeaseRow[]> {
 
 /** 화면에 보일 상태(왜 기다리는지 등)만 적는다. 실행권 판정에는 쓰지 않는다. */
 export async function noteLease(run:string,attempt:string,patch:Record<string,unknown>):Promise<void> {
-  await itemsPool.query("UPDATE org_execution_lease SET state=state||$3::jsonb WHERE run_ref=$1 AND attempt=$2",[run,attempt,JSON.stringify(patch)]);
+  await dataStores.runtime(itemsPool).query("UPDATE org_execution_lease SET state=state||$3::jsonb WHERE run_ref=$1 AND attempt=$2",[run,attempt,JSON.stringify(patch)]);
 }
 
 export interface Confirmed { id:number; attempt:string; checkpoint:Checkpoint; at:number }
 const KEEP=5;
 /** 확정 지점을 적는다. 같은 지점을 다시 적으면 시각만 새로 한다. 오래된 지점은 몇 개만 남긴다. at은 지난 때의 지점을 적을 때만 준다. */
 export async function saveConfirmed(db:Db,a:Pick<Attempt,"run"|"attempt">,p:Checkpoint,at?:number):Promise<void> {
-  const same=await one(db,`UPDATE org_execution_confirm SET confirmed_at=now() WHERE id=(SELECT id FROM org_execution_confirm
+  const same=await one(dataStores.agents(db),`UPDATE org_execution_confirm SET confirmed_at=now() WHERE id=(SELECT id FROM org_execution_confirm
     WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) AND attempt=$2 AND checkpoint->>'id'=$3 RETURNING id`,[a.run,a.attempt,p.id]);
   if (same) return;
-  await db.query("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint,confirmed_at) VALUES ($1,$2,$3::jsonb,COALESCE(to_timestamp($4::double precision/1000),now()))",[a.run,a.attempt,JSON.stringify(p),at??null]);
-  await db.query(`DELETE FROM org_execution_confirm WHERE run_ref=$1 AND id<=(SELECT id FROM org_execution_confirm
+  await dataStores.agents(db).query("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint,confirmed_at) VALUES ($1,$2,$3::jsonb,COALESCE(to_timestamp($4::double precision/1000),now()))",[a.run,a.attempt,JSON.stringify(p),at??null]);
+  await dataStores.agents(db).query(`DELETE FROM org_execution_confirm WHERE run_ref=$1 AND id<=(SELECT id FROM org_execution_confirm
     WHERE run_ref=$1 ORDER BY id DESC OFFSET $2 LIMIT 1)`,[a.run,KEEP]);
 }
 export async function lastConfirmed(a:Pick<Attempt,"run"|"attempt">,db:Db=itemsPool):Promise<Confirmed|null> {

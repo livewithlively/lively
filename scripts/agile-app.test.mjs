@@ -357,8 +357,8 @@ if (M) {
   ok(!!pkg && planTools.every((t) => pkg.permissions?.tools?.includes(t)), "S9 빌트인 패키지의 도구 목록에 계획 도구 열이 다 있다", pkg && planTools.filter((t) => !pkg.permissions?.tools?.includes(t)));
   //  계획 항목에서 세션 열기 — 세션은 홈 입력창과 같은 길(spawnSession)로 열고, 그 프로젝트를 «이 항목에서 연 세션» 으로 잇는다.
   const sess = (UI.match(/async function openItemSession[\s\S]*?\n\}/) || [""])[0];
-  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '@lively\/shell'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : \{\}\) \}\)/.test(sess)
-    && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
+  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '@lively\/shell'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : node \? \{ run: node \} : \{\}\) \}\)/.test(sess)
+    && /pickTaskRun\(/.test(sess) && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
     && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
     "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트 · #6023 먼저 실행 컴퓨터를 묻고 그만두면 멈춘다) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
   //  옮겨 온 화면은 이름마다 aj- 가 붙는다(h() 가 붙인다) — 찾는 쪽 글이 이름을 맨 채로 적으면 null 이라 화면이 통째로 죽는다(2026-12-09 프리뷰에서 실측).
@@ -552,7 +552,10 @@ if (M) {
   //  계획 칸의 차례 — 주기(날짜) 줄 → 집중할 것 → 한눈에(지표) → 보기 고르기 → 보기
   const rp = fnOf(PL, "renderPlan");
   const at = (re) => { const m = rp.search(re); return m < 0 ? Infinity : m; };
-  const ord = [at(/class: 'aj-bar' \}, cycleNav\(/), at(/aj-pl-focus/), at(/aj-pl-sum/), at(/aj-pl-viewbar/), at(/tableView\(items\)/)];
+  const ord = [at(/class: 'aj-bar' \}, cycleNav\(/), at(/aj-pl-focus/), at(/aj-pl-sum/), at(/aj-pl-viewbar/), at(/tableView\(shown\)/)];
+  ok(/shown = related\?\.only \? related\.related : items/.test(rp) &&
+    ['tableView(shown)', 'peopleGroups(shown)', 'goalGroups(shown)', 'boardView(shown, cycle, !filtered)'].every(call => rp.includes(call)),
+    "P5 프로젝트나 과업으로 거르면 네 가지 보기 모두 연결된 항목만 표시한다");
   ok(ord.every((v, k) => v < Infinity && (k === 0 || ord[k - 1] < v)), "P5 계획 칸 차례: 주기 줄 → 집중할 것 → 한눈에 → 보기 고르기 → 보기", ord);
   //  보드 칸에 색을 칠하지 않는다(스크럼 팀 보기와 같은 종이)
   const plCss = (read("apps/builtin/agile/ui/agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
@@ -716,7 +719,7 @@ if (M) {
   ok(/more: x \? itemHasMore\(x\) : false/.test(imf) && /moreBody\.hidden = !e\.more;/.test(dr) && /'aria-expanded': String\(e\.more\)/.test(dr) && /const moreKids: unknown\[\] = \[el\('div', \{ class: 'aj-md-s aj-pl-grid2' \}, field\('이어진 목적', goalSel\), measureSel \? field\('움직이려는 지표', measureSel\) : null\)\];/.test(dr) && /moreKids\.push\([^\n]*'실행'/.test(dr) && /moreKids\.push\([^\n]*'스크럼에 적힌 줄'/.test(dr) && /const moreBody = el\('div', \{ class: 'aj-md-moreb', id: 'aj-md-more' \}, \.\.\.moreKids\)/.test(dr),
     "MD14 [더 보기] 에 목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째를 접는다 — 하나라도 값이 있으면 펼친 채 연다(셈 itemHasMore)");
   ok(/const link = \(body: Record<string, unknown>, done: string\): void => \{ void post\(`\$\{ITEM_URL\}\/\$\{id\}\/links`, body\)\.then\(\(\) => \{ toast\(done\); void reloadEd\(e\); \}/.test(dr), "MD14 실행 잇기 · 떼기는 저장과 따로 바로 보낸다(고치던 칸은 그대로)");
-  ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, items, backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
+  ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, shown, filtered \? \[\] : backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
     "MD15 [앞 항목] [다음 항목] 은 지금 화면에 보이는 차례(보기 방식 · 거르기 포함)로 넘긴다(셈 stepItems · planOrder)");
   ok(/const delB = canRemove \? chipBtn\('삭제', \(\) => \{ closeMenu\(\); e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \}, 'aj-md-del'\) : null;/.test(dr) && /class: 'aj-md-foot' \}, delB, menuBtn \? el\('span', \{ class: 'aj-md-menuw' \}, menuBtn, menu\) : null,/.test(dr) && /\.aj-chip\.aj-md-del \{[^}]*border-color: transparent; background: transparent; color: var\(--red\); \}/.test(mdCss),
     "MD16 [삭제] 는 [⋯] 밖 아래 줄 왼쪽에(조용한 빨간 글씨) · 누르면 확인 창으로 한 번 더 묻는다");

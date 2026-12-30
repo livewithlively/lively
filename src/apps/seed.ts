@@ -13,7 +13,8 @@ import { logger } from "../log.js";
 import type { WriteCtx } from "../org/store/audit.js";
 import { getApp, setAppBuiltinVersion, withAppInstallLock } from "../org/store/apps.js";
 import { loadAppPackage, type LoadedApp } from "./loader.js";
-import { packageOf, planBuiltinPackages } from "./product-packages.js";
+import { optionalAtInstall, planBuiltinPackages } from "./product-packages.js";
+import { checkScreenModule, moduleOwner, needsModuleSync, syncModules, type ScreenModule } from "./screen-modules.js";
 import { optionalAppsStartDisabled } from "./install-defaults.js";
 import { installLoadedApp, persistUiAssets, persistRuntimeAsset } from "./install-run.js";
 import { removeInstalledApp } from "./remove-run.js";
@@ -24,11 +25,11 @@ import { appInUse } from "./app-in-use.js";
 import { builtinAppOn, preserveStoppedApp } from "./builtin-switches.js";
 export { builtinAppOn };
 
-export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[] }
+export interface SeedBuiltinAppsResult { seeded: string[]; skipped: string[]; updated: string[]; retired: string[]; synced?: string[] }
 
 /** 같은 키의 웍스 앱과 설치 도중 멈춘 행은 정상 설치된 기본 앱으로 세지 않는다. */
 export async function builtinInstallResult(id: string, result: SeedBuiltinAppsResult): Promise<"installed" | "unchanged" | "failed"> {
-  if (result.seeded.includes(id) || result.updated.includes(id)) return "installed";
+  if (result.seeded.includes(id) || result.updated.includes(id) || result.synced?.includes(id)) return "installed";
   const app = await getApp(id);
   return app?.status === "active" && isBuiltinSource(app.source) ? "unchanged" : "failed";
 }
@@ -50,6 +51,7 @@ export interface SeedDeps {
   /** 이 빌트인을 이 워크스페이스에 깔까(#5827) — 없으면 builtinAppOn(실제 스위치). 시험이 가짜를 준다. */
   builtinAppOn?: (id: string) => Promise<boolean>;
   optionalAppsStartDisabled?: typeof optionalAppsStartDisabled;
+  syncModules?: typeof syncModules;
 }
 
 const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion, persistUiAssets, persistRuntimeAsset, withAppInstallLock, removeInstalledApp, appInUse, optionalAppsStartDisabled };
@@ -120,13 +122,26 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
       const loaded = await loadAppPackage(dir, { builtin: true });
       const id = loaded.manifest.id;
       present.add(id);
-      if (!opts.only || opts.only.includes(id)) packages.push(loaded);
+      packages.push(loaded);
     } catch (err) {
       logger.warn({ err, dir }, "빌트인 앱 로드 실패(건너뜀)");
     }
   }
 
-  const { ordered, blocked } = planBuiltinPackages(packages);
+  const modules = new Map<string, LoadedApp[]>();
+  const products: LoadedApp[] = [];
+  const selected = opts.only && new Set(opts.only);
+  for (const app of packages) {
+    const owner = moduleOwner(app);
+    if (!owner) { products.push(app); continue; }
+    if (opts.only?.includes(app.manifest.id)) selected?.add(owner);
+    const screens = modules.get(owner) ?? [];
+    screens.push(app);
+    modules.set(owner, screens);
+  }
+  const { ordered, blocked } = planBuiltinPackages(products.filter(app => !selected || selected.has(app.manifest.id)));
+  // 하위 화면만 들어 있는 잘못된 배포도 별도 앱을 설치하지 않는다.
+  for (const owner of modules.keys()) if (!present.has(owner) && (!selected || selected.has(owner))) blocked.add(owner);
   // 정비가 여러 번 돌아도 첫 설치 기본값은 웍스별로 정해져 있다. 직접 켜는 경로(only)는 제외한다.
   let startDisabled: boolean | undefined = opts.newWorkspace || undefined;
   if (blocked.size) {
@@ -140,6 +155,8 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
     try {
       if (!await (deps.builtinAppOn ?? builtinAppOn)(id)) { skip(); continue; }
       const existing = await deps.getApp(id);
+      // 기존 휴지통 주소는 셸이 원본 앱에 연결한다. 저장된 판·인스턴스에 손대지 않는다.
+      if (!existing && id === "trash") { skip(); continue; }
       if (!existing && WITHDRAWN_BUILTIN_APPS.includes(id)) { skip(); continue; }
       if (existing && !isBuiltinSource(existing.source)) {
         logger.warn({ id }, "같은 식별자를 쓰는 웍스 앱이 있어 기본 앱 설치를 보류했습니다.");
@@ -148,30 +165,59 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
       }
       const recordVersion = () => deps.setAppBuiltinVersion(id, version)
         .catch((err) => logger.warn({ err, id }, "빌트인 판 번호 기록 실패(비치명)"));
-      // 수정판은 릴리스 번호만 알린다. 중지한 앱은 자동 설치로 다시 켜지 않는다.
-      if (seedShouldSkipOverride(existing) || (existing && preserveStoppedApp(existing))) {
+      // 중지한 제품의 하위 화면도 설치하지 않는다. 사용 중인 수정판은 그대로 두고 내부 화면만 보충한다.
+      const modified = seedShouldSkipOverride(existing);
+      if (existing && (preserveStoppedApp(existing) || (modified && existing.status !== "active"))) {
         await recordVersion();
         if (!existing?.enabled || existing.status !== "active") blocked.add(id);
         res.skipped.push(id);
         continue;
       }
-      if (existing && existing.content_hash === loaded.contentHash && existing.status === "active") {
-        if (loaded.uiAssets.length > 0) await deps.persistUiAssets(loaded);
-        if (loaded.runtimeAsset) await deps.persistRuntimeAsset(loaded);
+      const screens: ScreenModule[] = [];
+      const changed: string[] = [];
+      const product = existing && modified ? existing : loaded.manifest;
+      for (const app of modules.get(id) ?? []) {
+        checkScreenModule(id, app);
+        const key = app.manifest.id;
+        if (screens.some(s => s.app.manifest.id === key)) throw new Error(`내부 화면 식별자가 겹칩니다. ${key}`);
+        if (!await (deps.builtinAppOn ?? builtinAppOn)(key)) continue;
+        const before = await deps.getApp(key);
+        if (needsModuleSync(product, app, before)) changed.push(key);
+        let initialEnabled: boolean | undefined;
+        if (!before && optionalAtInstall(key) && !opts.only?.includes(key)) {
+          startDisabled ??= await deps.optionalAppsStartDisabled?.() ?? false;
+          if (startDisabled) initialEnabled = false;
+        }
+        screens.push({ app, initialEnabled });
+      }
+      if (existing && existing.status === "active" && (modified || existing.content_hash === loaded.contentHash)) {
+        if (changed.length) {
+          await deps.withAppInstallLock(id, async () => {
+            const current = await deps.getApp(id);
+            if (!current?.enabled || current.status !== "active" || !isBuiltinSource(current.source)
+                || current.content_hash !== existing.content_hash || current.version !== existing.version)
+              throw new Error("제품이 변경돼 내부 화면 갱신을 다음 정비로 미뤘습니다.");
+            await (deps.syncModules ?? syncModules)(current, screens, ctx);
+          });
+          (res.synced ??= []).push(...changed);
+        }
+        if (!modified && loaded.uiAssets.length > 0) await deps.persistUiAssets(loaded);
+        if (!modified && loaded.runtimeAsset) await deps.persistRuntimeAsset(loaded);
         await recordVersion();
         res.skipped.push(id);
         continue;
       }
-      const optional = packageOf({ kind: "builtin", id })?.install === "optional";
+      const optional = optionalAtInstall(id);
       let initialEnabled: boolean | undefined;
       if (optional && !existing && !opts.only) {
         startDisabled ??= await deps.optionalAppsStartDisabled?.() ?? false;
         if (startDisabled) initialEnabled = false;
       }
-      const outcome = await deps.installLoadedApp(loaded, { kind: "builtin" }, ctx, { automatic: true, initialEnabled });
+      const outcome = await deps.installLoadedApp(loaded, { kind: "builtin" }, ctx, { automatic: true, initialEnabled, screens });
       if (initialEnabled === false || existing?.enabled === false) blocked.add(id);
       await recordVersion();
       (outcome.created ? res.seeded : res.updated).push(id);
+      if (changed.length) (res.synced ??= []).push(...changed);
     } catch (err) {
       skip();
       logger.warn({ err, id }, "빌트인 앱 설치 실패(비치명 — 다음 시딩이 재시도)");

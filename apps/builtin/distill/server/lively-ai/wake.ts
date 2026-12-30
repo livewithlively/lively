@@ -29,7 +29,7 @@ export async function wake(): Promise<void> {
       const runs = (j: DistillJobRow): typeof duties => runBy(j, duties, dedicatedDistillerKeys(jobs));
       for (const j of jobs) if (j.stopped) j.enabled = (pinnedTo(j) ? runs(j).length > 0 : ours(null)) && runs(j).every(ours);
       const on = { org_cron: jobs.filter((j) => j.stopped && j.enabled).map((j) => j.id), org_distiller: duties.filter((d) => d.stopped && jobs.some((j) => j.enabled && runs(j).includes(d))).map((d) => String(d.id)) };
-      await tx.query(`UPDATE org_cron SET enabled = true, fail_streak = 0, auto_disabled_at = NULL, auto_disabled_reason = NULL, updated_at = now() WHERE id = ANY($1::text[])`, [on.org_cron]);
+      await lively.cron.resumeDistillJobs(tx, on.org_cron);
       await tx.query(`UPDATE org_distiller SET enabled = true, updated_at = now(), last_summary = last_summary - 'auto_disabled' - 'auto_disabled_reason' WHERE id = ANY($1::int[])`, [on.org_distiller]);
       return Object.entries(on).flatMap(([table, ids]) => ids.map((id) => [table, id] as const));
     });

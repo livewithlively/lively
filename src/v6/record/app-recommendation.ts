@@ -6,10 +6,22 @@ import { managedAgent } from "./self-duty.js";
 import { publishedSource } from "./self-trigger.js";
 import { fail, propose, sha256, type Def, type Q, type Row } from "./service.js";
 
-const existing = (a: Row) => effectiveRequesters(a.requesters, a.app_id ?? null, "agent-record");
+const existing = (a: Row) => effectiveRequesters(a.requesters);
 const fingerprint = (a: Row) => sha256(JSON.stringify([a.id, a.key, a.stage, a.sponsor_member, existing(a)]));
 const allowed = (a: Row, app: string) => !["retired","paused"].includes(a.stage) && !appMayCall(existing(a), app);
 const text = (s: unknown) => typeof s === "string" ? s.trim() : "";
+
+/** 별도 저장·승인을 거쳐야 하는 업무 초안이다. 도구·권한·실행 계정은 앱이 정하지 않는다. */
+export function recommendedDuties(offer:ReturnType<typeof agentRecommendations>[number]) {
+  return (offer.duties ?? []).map(item=>{
+    const triggers=(offer.subscriptions ?? []).filter(s=>s.duty===item.key).map(({kind,name,duty})=>({
+      trigger:"app-"+sha256(JSON.stringify([offer.app,offer.key,duty,kind,name])).slice(0,24),
+      revision:0,patch:{app:offer.app,kind,name,duty},
+    }));
+    return {duty:item.key,patch:{title:item.title,task_md:item.task,cron:item.cron ?? "",enabled:true},
+      ...(triggers.length ? {triggers} : {})};
+  });
+}
 
 async function recommendations(q: Q, app: string, lock = false) {
   if (!app) return fail("incomplete", "추천안을 확인할 앱을 지정해 주세요.");
@@ -22,6 +34,15 @@ async function choice(q: Q, input: Row) {
   const list = await recommendations(q, text(input.app), true);
   return list.find(r => r.key === input.template && r.revision === input.revision)
     ?? fail("stale", "추천안을 다시 확인해 주세요. 앱을 사용할 수 없거나 추천안이 바뀌었습니다.");
+}
+
+/** 설치·편집·판정 사이에 재설치되거나 요청권이 바뀐 경우 이전 제안을 적용하지 않는다. */
+export async function checkDutyOffer(q:Q,agent:Row,duty:string,rec:Row) {
+  if (!rec || typeof rec!=="object" || Array.isArray(rec)) return fail("invalid","추천 기준을 확인해 주세요.");
+  const offer=await choice(q,rec);
+  if (!appMayCall(existing(agent),offer.app)) return fail("forbidden","이 담당이 앱의 요청을 받도록 먼저 지정해 주세요.");
+  if (!offer.duties?.some(d=>d.key===duty)) return fail("stale","이 앱이 추천한 업무를 확인해 주세요.");
+  return {app:offer.app,template:offer.key,revision:offer.revision};
 }
 
 async function checkNew(q: Q, key: string, sponsor: string) {
@@ -50,11 +71,14 @@ export function registerRecommendations(def: Def) {
   def("agent_recommendations", {kind:"read",surfaces}, async (q,c,i) => {
     const app = text(i.app);
     const list = await recommendations(q, app);
-    if (!list.length || (!c.member && !c.agent)) return {recommendations:list,agents:[]};
-    const rows = await q.all(`SELECT id,key,name,stage,requesters,app_id FROM agent
+    const offers=list.map(offer=>({...offer,plans:recommendedDuties(offer)}));
+    if (!list.length || (!c.member && !c.agent)) return {recommendations:offers,agents:[],connected:[]};
+    const rows = await q.all(`SELECT id,key,name,stage,requesters FROM agent
       WHERE CASE WHEN $1::bigint IS NOT NULL THEN id=$1 ELSE $2::boolean OR sponsor_member=$3 END ORDER BY name,key`,
       [c.agent?.id ?? null, c.admin, c.member]);
-    return {recommendations:list, agents:rows.filter(a => allowed(a, app)).map(({key,name}) => ({key,name}))};
+    const connected=rows.filter(a=>!["paused","retired"].includes(a.stage) && appMayCall(existing(a),app));
+    return {recommendations:offers,agents:rows.filter(a => allowed(a, app)).map(({key,name}) => ({key,name})),
+      connected:connected.map(({key,name})=>({key,name}))};
   });
   def("agent_from_app", {kind:"write",surfaces}, async (q,c,i) => {
     const key = text(i.agent);
@@ -65,16 +89,18 @@ export function registerRecommendations(def: Def) {
     if (i.create) {
       const sponsor = text(i.sponsor_member);
       await checkNew(q, key, sponsor);
-      return propose(q,c,{...change, payload:{ recommendation, create:{
+      const out=await propose(q,c,{...change, payload:{ recommendation, create:{
         key, name:title, charter_md:role, sponsor_member:sponsor, stage:"learning", requesters:[{kind:"app",id:app}],
       }}});
+      return {...out,agent:key};
     }
     if (i.sponsor_member !== undefined) return fail("invalid","기존 담당을 연결할 때는 책임자를 바꿀 수 없습니다.");
     const a = await managedAgent(q,c,key,"write");
     if (!allowed(a,app)) return fail("bad_state", "이 담당이 이미 연결되어 있거나 지금은 일할 수 없습니다.");
     const next = normalizeRequesters([...existing(a), {kind:"app",id:app}]);
     if (next.errors.length) return fail("invalid",next.errors.join(" "));
-    return propose(q,c,{...change, target_kind:"agent",target_id:a.id, agent:a,
+    const out=await propose(q,c,{...change, target_kind:"agent",target_id:a.id, agent:a,
       payload:{recommendation:{...recommendation,before:fingerprint(a)},agent_id:a.id,patch:{requesters:next.requesters}}});
+    return {...out,agent:key};
   });
 }

@@ -82,42 +82,130 @@ export const leaderManager = (): HTMLElement => panel('기억 검토', async (ho
   show(await api(path, { cache: 'no-store' }));
 });
 
-type Entry = { name: string; title: string; body_md?: string };
-export const personalMemory = (agent: string): HTMLElement => panel('나와 대화하며 남긴 기억', async host => {
-  const query = 'memory_of=' + encodeURIComponent(agent);
+type Entry = {
+  name: string; title: string; body_md?: string; version?: number; pinned?: boolean; origin?: string;
+};
+
+export const memoryProgress = (agent: string): HTMLElement => panel('리더 검토 현황', async host => {
+  const progress = await api('/api/ui/record/memory/progress?' + new URLSearchParams({ agent }), { cache: 'no-store' });
+  const names = { feedback: '의견', answered: '응답', verified: '재확인', improved: '개선', pending: '대기' };
+  replaceKids(host, el('div', { class: 'ag-list cols' }, Object.entries(names).map(([key, title]) =>
+    el('div', { class: 'ag-li' }, el('strong', {}, title), el('span', {},
+      Number.isSafeInteger(progress?.[key]) ? progress[key] + '건' : '확인 불가')))));
+});
+
+export const personalMemory = (agent: string): HTMLElement => panel('나와 대화하며 남긴 기억', async (host, lock) => {
+  const query = new URLSearchParams({ memory_of: agent });
   const list = el('div', { class: 'ag-list' });
-  const more = button('더 보기');
-  let offset = 0;
-  const page = async (): Promise<void> => {
-    more.disabled = true;
-    try {
-      const data: { entries: Entry[]; has_more: boolean } = await api(
-        '/api/ui/knowledge?memory=true&light=true&limit=10&offset=' + offset + '&' + query, { cache: 'no-store' });
-      for (const item of data.entries) {
-        const read = button('읽기');
-        const body = el('div', { class: 'ag-memory-text', hidden: true }) as HTMLElement;
-        read.setAttribute('aria-expanded', 'false');
-        read.onclick = async () => {
-          body.hidden = !body.hidden;
-          body.textContent = '';
-          read.textContent = body.hidden ? '읽기' : '닫기';
-          read.setAttribute('aria-expanded', String(!body.hidden));
-          if (body.hidden) return;
-          read.disabled = true;
-          try {
-            const result = await api('/api/ui/knowledge/' + encodeURIComponent(item.name) + '?' + query, { cache: 'no-store' });
-            body.textContent = result.knowledge.body_md;
-          } catch { body.textContent = '이 기억을 읽을 수 없습니다.'; }
-          finally { read.disabled = false; }
-        };
-        list.append(el('div', {}, el('div', { class: 'ag-li ag-grant' }, el('span', {}, item.title), read), body));
+  const more = button('더 보기'), search = button('검색');
+  const field = el('input', { class: 'ag-in', type: 'search', 'aria-label': '기억 검색', placeholder: '이름이나 내용으로 찾기' }) as HTMLInputElement;
+  const status = el('div', { role: 'status', class: 'ag-mute' });
+  let offset = 0, word = '', serial = 0;
+  let saving = false;
+  const itemRow = (item: Entry) => {
+    const read = button('읽기'), history = button('수정 이력'), pin = button(item.pinned ? '고정 해제' : '고정');
+    const body = el('div', { class: 'ag-memory-text', hidden: true }) as HTMLElement;
+    const known = Number.isSafeInteger(item.version) && Number(item.version) > 0;
+    const own = item.origin === 'memory';
+    const box = el('div', {});
+    let request = 0;
+    const expand = async (past: boolean) => {
+      const current = ++request;
+      const active = past ? history : read;
+      const show = active.getAttribute('aria-expanded') !== 'true';
+      body.hidden = !show;
+      body.replaceChildren();
+      for (const b of [read, history]) {
+        const opened = b === active && show;
+        b.textContent = opened ? '닫기' : b === read ? '읽기' : '수정 이력';
+        b.setAttribute('aria-expanded', String(opened));
       }
-      offset += data.entries.length;
-      if (!offset) list.append(empty('아직 남긴 기억이 없습니다.'));
-      more.hidden = !data.has_more;
-    } finally { more.disabled = false; }
+      if (!show) return;
+      body.textContent = '불러오는 중입니다.';
+      try {
+        if (past) {
+          const data = await api('/api/ui/record/memory/history?' + new URLSearchParams({ agent, name: item.name }), { cache: 'no-store' });
+          if (current !== request || !body.isConnected) return;
+          if (data?.name !== item.name || !Array.isArray(data?.versions)) throw new Error();
+          body.replaceChildren(...data.versions.map((v: Entry & { updated_at: string }) => el('div', { class: 'ag-memory-version' },
+            el('strong', {}, [v.title, String(v.version) + '판', v.pinned ? '고정' : '', v.updated_at?.slice(0, 10)].filter(Boolean).join(' · ')),
+            el('div', {}, v.body_md))));
+          if (!data.versions.length) body.textContent = '수정 이력이 없습니다.';
+        } else {
+          const result = await api('/api/ui/knowledge/' + encodeURIComponent(item.name) + '?' + query, { cache: 'no-store' });
+          if (current !== request || !body.isConnected) return;
+          if (typeof result?.knowledge?.body_md !== 'string') throw new Error();
+          body.textContent = result.knowledge.body_md;
+        }
+      } catch {
+        if (current === request) body.textContent = past ? '이 기억의 이력을 읽을 수 없습니다.' : '이 기억을 읽을 수 없습니다.';
+      }
+    };
+    read.onclick = () => { void expand(false); };
+    history.onclick = () => { void expand(true); };
+    read.setAttribute('aria-expanded', 'false');
+    history.setAttribute('aria-expanded', 'false');
+    pin.onclick = async () => {
+      if (saving || !known || !own) return;
+      saving = true;
+      lock(true);
+      pin.disabled = search.disabled = more.disabled = true;
+      try {
+        await api('/api/ui/record/memory/pin', {
+          method: 'POST', body: JSON.stringify({ agent, name: item.name, expected_version: item.version, pinned: !item.pinned }),
+        });
+        await page(true);
+      } catch (error) {
+        const code = (error as { status?: number }).status;
+        if (code === 403) list.replaceChildren();
+        status.textContent = code === 409 ? '기억이 바뀌었습니다. 다시 검색한 뒤 확인하세요.'
+          : code === 403 ? '이 기억을 고정할 권한이 없습니다.' : '고정 상태를 바꾸지 못했습니다. 다시 시도하세요.';
+      } finally {
+        pin.disabled = search.disabled = more.disabled = false;
+        saving = false;
+        lock(false);
+      }
+    };
+    box.append(el('div', { class: 'ag-li ag-grant ag-memory-row' },
+      el('span', {}, el('strong', {}, item.title), item.pinned ? el('small', {}, '고정됨') : null),
+      el('div', { class: 'ag-duty-actions' }, read, known ? history : null, known && own ? pin : null)), body);
+    return box;
   };
-  more.onclick = () => { void page().catch(() => toast('기억 목록을 불러오지 못했습니다.', true)); };
-  await page();
-  replaceKids(host, list, more);
+  const page = async (reset: boolean) => {
+    const sequence = ++serial;
+    if (reset) { offset = 0; list.replaceChildren(); }
+    more.disabled = true;
+    const params = new URLSearchParams(query);
+    params.set('memory', 'true');
+    params.set('light', 'true');
+    params.set('limit', '10');
+    params.set('offset', String(offset));
+    if (word) params.set('q', word);
+    status.textContent = '기억을 불러오는 중입니다.';
+    try {
+      const data: { entries: Entry[]; has_more: boolean } = await api('/api/ui/knowledge?' + params, { cache: 'no-store' });
+      if (sequence !== serial || !host.isConnected) return;
+      if (!Array.isArray(data?.entries)) throw new Error();
+      for (const item of data.entries) if (!item.origin || item.origin === 'memory') list.append(itemRow(item));
+      offset += data.entries.length;
+      status.textContent = list.children.length ? '' : word ? '검색어에 맞는 기억이 없습니다.' : '아직 남긴 기억이 없습니다.';
+      more.hidden = !data.has_more;
+    } catch (error) {
+      if (sequence !== serial) return;
+      const code = (error as { status?: number }).status;
+      if ([401, 403, 404].includes(code || 0)) {
+        list.replaceChildren();
+        more.hidden = true;
+        status.textContent = '이 기억 목록을 볼 수 없습니다.';
+      } else status.textContent = '기억 목록을 불러오지 못했습니다. 다시 검색하세요.';
+    } finally { if (sequence === serial) more.disabled = false; }
+  };
+  more.hidden = true;
+  more.onclick = () => { void page(false); };
+  search.onclick = () => { word = field.value.trim(); void page(true); };
+  field.onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); search.click(); }
+  };
+  replaceKids(host, el('div', { class: 'ag-f-row' }, field, search), status, list, more);
+  await page(true);
 });

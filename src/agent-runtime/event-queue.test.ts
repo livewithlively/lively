@@ -37,7 +37,7 @@ function rule(message = post, options: Partial<TriggerSpec> = {}) {
   };
   return {
     spec, key:"rule", agent_key:"editor", revision:3, archived:false, locked:false, stage:"working",
-    app_install:"10.123456", app_id:null, sponsor_member:"sponsor",
+    app_install:"10.123456", sponsor_member:"sponsor",
     requesters:[{ kind:"app", id:"news" }, { kind:"team", id:"7" }],
     routines:[{ key:spec.duty, title:"소식 요약", cron:"", task_md:"요약해 주세요.", enabled:true }],
   };
@@ -49,6 +49,7 @@ type Queued = {
   id: string; app_id: string; app_install: string; app_version: string; sender: string;
   agent_key: string; trigger_key: string; trigger_revision: number; duty_key: string; duty_version: string;
   source_ref: string; signal: Signal; delay: number; attempts: number; expires_at: Date;
+  origin:{source:"app"|"change"; actor:string; chain:{path:[string,string][]; limit:number}}; chain_root:string;
   state: string; reason: string | null; run_id: string | null;
 };
 function queue(t: TestContext, target = rule()) {
@@ -76,17 +77,22 @@ function queue(t: TestContext, target = rule()) {
     }
     if (q.includes("FROM org_runtime_config ")) return rows({ agent_record:f.enabled });
     if (q.includes("FROM team_member ")) return rows(...f.teams.map(id => ({ id })));
-    if (q.startsWith("SELECT id,sender,signal ")) return rows(...f.prior.filter(r => r.app_id === p[0] && r.source_ref === p[1]));
+    if (q.startsWith("SELECT id,sender,signal,origin ")) return rows(...f.prior.filter(r => r.app_id === p[0] && r.source_ref === p[1]));
+    if (q.startsWith("SELECT agent_key,duty_key FROM agent_event_queue WHERE chain_root=")) {
+      return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])));
+    }
     if (q.includes("FROM agent_work_trigger t ")) {
       if (q.includes("FOR SHARE")) return rows(...f.candidates);
       return rows(...f.candidates.filter(r => r.agent_key === p[0] && r.key === p[1] && r.revision === p[2]));
     }
     if (q.startsWith("SELECT count(*)")) return rows({ n:f.spent });
     if (q.startsWith("INSERT INTO agent_event_queue ")) {
-      const [id,app_id,app_install,app_version,sender,agent_key,trigger_key,trigger_revision,duty_key,duty_version,source_ref,json,delay] =
-        p as [string,string,string,string,string,string,string,number,string,string,string,string,number];
+      const [id,app_id,app_install,app_version,sender,agent_key,trigger_key,trigger_revision,duty_key,duty_version,source_ref,json,delay,
+        timeout,origin,chain_root] =
+        p as [string,string,string,string,string,string,string,number,string,string,string,string,number,number,string,string];
       f.saved.push({ id,app_id,app_install,app_version,sender,agent_key,trigger_key,trigger_revision,duty_key,duty_version,
-        source_ref, signal:JSON.parse(json), delay, attempts:1, expires_at:new Date(Date.now()+86400000), state:"starting", run_id:null, reason:null });
+        source_ref, signal:JSON.parse(json), delay, attempts:1, expires_at:new Date(Date.now()+(delay+timeout)*1000),
+        origin:JSON.parse(origin),chain_root,state:"starting",run_id:null,reason:null });
       return rows();
     }
     if (q.startsWith("WITH ready AS")) return f.ready.length ? rows(f.ready.shift()) : rows();
@@ -123,7 +129,7 @@ test("같은 사건은 업무마다 한 번만 보관하고, 조건과 담당이
   const f = queue(t);
   f.teams = []; // 사건은 앱 권한만으로 전달한다.
   f.candidates.push(
-    { ...rule(post,{ delay_seconds:1 }), key:"also" },
+    { ...rule(post,{ delay_seconds:1, priority:-1 }), key:"also" },
     { ...rule(post,{ duty:"review", delay_seconds:8 }), key:"review" },
     { ...rule(), agent_key:"other", requesters:[{ kind:"member", id:"u1" }] },
     { ...rule(), agent_key:"old", app_install:"10.123455" },
@@ -133,7 +139,11 @@ test("같은 사건은 업무마다 한 번만 보관하고, 조건과 담당이
   );
   const result = await send();
   assert.deepEqual(f.saved.map(r => [r.agent_key,r.trigger_key,r.duty_key,r.delay]),
-    [["editor","rule","digest",17],["editor","review","review",8]]);
+    [["editor","review","review",8],["editor","rule","digest",17]]);
+  for (const row of f.saved) {
+    assert.equal(row.chain_root,row.source_ref);
+    assert.deepEqual(row.origin,{source:"app",actor:"member",chain:{path:[[row.agent_key,row.duty_key]],limit:8}});
+  }
   assert.deepEqual(result,{ ids:f.saved.map(r => r.id).sort(), replayed:false, delay:8 });
   assert.equal(new Set(result.ids).size,2);
   assert.equal(f.saved[0].source_ref,f.saved[1].source_ref);
@@ -149,6 +159,8 @@ test("이미 보낸 번호는 같은 사람과 같은 원문만 다시 조회하
   f.candidates[0].revision++;
   assert.deepEqual(await send({ ...post, fields:{ urgent:true, category:"work" } }),{ ids, replayed:true, delay:null });
   await assert.rejects(send({ ...post, fields:{ ...post.fields, urgent:false } }),http(409));
+  f.prior = [{ ...f.saved[0],origin:{ ...f.saved[0].origin,source:"change" } }];
+  await assert.rejects(send(),http(409));
   f.prior = [{ ...f.saved[0], sender:"u2" }];
   await assert.rejects(send(),http(409));
   await assert.rejects(send({ ...post, event_id:"p2" }),http(429));

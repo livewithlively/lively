@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PRODUCT_PACKAGES, packageOf, newWorkspacePackages } from "./product-packages.js";
 
-test("새 웍스에서는 네 앱이 필수이고 가져오기가 기본으로 들어간다", () => {
-  assert.deepEqual(newWorkspacePackages().map(p => p.key), ["works", "company-brain", "agent-record", "projects", "connect"]);
-  assert.equal(PRODUCT_PACKAGES.filter(p => p.install === "required").length, 4);
-  assert.equal(PRODUCT_PACKAGES.filter(p => p.install === "optional").length, 4);
+test("새 웍스에는 필수 세 앱과 기본 네 앱을 설치하며 앱빌더만 선택이다", () => {
+  assert.deepEqual(newWorkspacePackages().map(p => p.key), ["company-brain", "agent-record", "projects", "connect", "dashboard", "learn", "browser"]);
+  assert.equal(PRODUCT_PACKAGES.filter(p => p.install === "required").length, 3);
+  assert.deepEqual(PRODUCT_PACKAGES.filter(p => p.install === "optional").map(p => p.key), ["builder"]);
+  assert.equal(packageOf({kind:"builtin",id:"passwords"})?.key, "browser");
+  for (const id of ["works", "previews", "settings"]) assert.equal(packageOf({ kind: "builtin", id }), undefined);
 });
 
 test("기본 앱의 등록 키와 옛 화면 주소는 각각 한 앱에만 속한다", () => {

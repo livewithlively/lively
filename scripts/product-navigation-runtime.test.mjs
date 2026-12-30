@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+// #6933. 설치한 제품과 내부 화면의 구별, 수정한 앱과 같은 이름의 앱, 기존 주소와 사용 중지.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
+import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const chrome = findChrome();
+if (!chrome) {
+  console.log('skip  크롬이 없어 제품 탐색 검증 미실행 (CHROME_BIN)');
+  process.exit(0);
+}
+const bundle = buildSync({
+  stdin: { contents: [
+    "export * from './web/v2/apps.ts'",
+    "export * from './web/v2/product-nav.ts'",
+    "export * from './web/lib/product-routes.ts'",
+    "export { state } from './web/core.ts'",
+  ].join('\n'), loader: 'ts', resolveDir: root },
+  bundle: true, write: false, format: 'iife', globalName: 'P', target: 'es2022',
+  define: { 'import.meta.url': 'location.href' }, logLevel: 'silent',
+}).outputFiles[0].text;
+
+async function run() {
+  const products = ['company-brain', 'agent-record', 'projects', 'connect', 'dashboard', 'learn', 'browser', 'builder'];
+  const installed = products.map(id => ({ id, enabled: id !== 'builder', modules: {} }));
+  const config = key => installed.find(p => p.id === key);
+  const me = P.state.me = { userId: 'fixture', scopes: ['admin'], product_apps: installed,
+    developer_preview: false, agent_record: true, agile: true, vault: false };
+  const builtin = (id, route) => ({ id, status: 'active', enabled: true, title: id === 'browser' ? '웹 브라우저' : id, source: { kind: 'builtin' },
+    manifest: { system: { renderer: 'classic', route } } });
+  const entries = [builtin('company-brain', '#/app/company-brain'), builtin('projects', '#/app/projects'),
+    builtin('agent-record', '#/agents'), builtin('sources', '#/sources'), builtin('distill', '#/context'),
+    builtin('agile', '#/agile'), builtin('browser'), builtin('archive', '#/archive'), builtin('passwords', '#/passwords'),
+    { id: 'knowledge', title: '강의 자료', status: 'active', source: { kind: 'custom' }, manifest: { ui: { pages: [{ key: 'main' }] } } }];
+  window.fetch = async href => new Response(JSON.stringify({ apps: new URL(href, location.href).pathname === '/api/ui/apps' ? entries : [] }));
+  const check = (ok, msg) => { if (!ok) throw new Error(msg); };
+  P.openLaunchpad();
+  await new Promise(r => setTimeout(r, 60));
+  const tiles = () => [...document.querySelectorAll('.v2-pad-item b')].map(n => n.textContent);
+  check(tiles().includes('컴퍼니 브레인'), '컴퍼니 브레인 한 앱이 없습니다. ' + tiles());
+  check(tiles().includes('강의 자료'), '기존 화면과 키가 같은 워크스페이스 앱을 가렸습니다.');
+  check(tiles().length === 8 && ['컴퍼니 브레인','에이전트','프로젝트','가져오기','사용 가이드','대시보드','웹 브라우저'].every(x => tiles().includes(x)),
+    '활성 제품 7개와 워크스페이스 앱 1개 ' + tiles());
+  const search = word => {
+    const q = document.querySelector('.v2-pad-search');
+    q.value = word;
+    q.dispatchEvent(new Event('input'));
+  };
+  for (const [term, title, href] of [
+    ['자료', '컴퍼니 브레인', '#/sources'], ['수집', '컴퍼니 브레인', '#/context'],
+    ['스크럼', '프로젝트', '#/agile/scrum'], ['자동화', '에이전트', '#/automation'],
+    ['지난 세션', '에이전트', '#/archive'],
+  ]) {
+    search(term);
+    const tile = [...document.querySelectorAll('a.v2-pad-item')].find(n => n.querySelector('b')?.textContent === title);
+    check(tile?.getAttribute('href') === href, term + ' 검색은 담당 앱의 해당 화면을 엽니다. ' + tile?.getAttribute('href'));
+  }
+  P.closeLaunchpad();
+  const host = document.createElement('main');
+  const pane = document.createElement('div');
+  pane.className = 'v2-tabpane';
+  pane.innerHTML = '<div class="aj-page"><header class="aj-top"><div class="aj-tabs"></div><div class="aj-savestate"><span class="aj-st-t"></span></div></header></div>';
+  host.append(pane);
+  document.body.append(host);
+  const show = route => {
+    P.showProductNavigation(pane, route);
+    return host.querySelector('nav');
+  };
+  const links = () => [...host.querySelectorAll('nav a')];
+  const href = word => links().find(a => a.textContent === word)?.getAttribute('href');
+  const chosen = () => links().filter(a => a.hasAttribute('aria-current')).map(a => a.textContent).join();
+  check(show('#/k/fixture?version=3')?.getAttribute('aria-label') === '컴퍼니 브레인' && chosen() === '지식', '옛 지식 주소에서 제품 앱 탐색');
+  check(href('자료') === '#/sources' && href('분류') === '#/taxonomy' && href('수집 · 증류') === '#/context' &&
+    href('세션 기록') === '#/context/records' && href('지식 소환') === '#/context/recall', '지식과 세 흐름을 한 앱에서 이동');
+  show('#/sources/47');
+  check(chosen() === '자료' && href('지식') === '#/k/fixture?version=3', '같은 창에서 자료를 거쳐 원래 문서와 버전으로 복귀');
+  show('#/context/recall');
+  check(chosen() === '지식 소환' && href('자료') === '#/sources/47', '소환 화면에서 같은 자료로 복귀');
+  show('#/projects2/p/73');
+  check(href('스크럼') === '#/agile/scrum?project_id=73' && href('계획') === '#/agile?project_id=73' &&
+    href('회고') === '#/agile/retro?project_id=73', '프로젝트를 유지하며 계획·스크럼·회고로');
+  show('#/agile/retro?project_id=73&c=9');
+  check(chosen() === '회고' && href('프로젝트') === '#/projects2/p/73', '회고에서 원래 프로젝트로');
+  check(new URLSearchParams(href('계획').split('?')[1]).get('c') === '9', '회고에서 선택한 주기로 돌아감');
+  show('#/agile?project_id=73&c=9&i=24&v=table');
+  show(href('스크럼'));
+  check(href('계획').includes('i=24') && href('계획').includes('v=table'), '계획의 항목과 보기 방식 유지');
+  show('#/projects2/t/91');
+  check(href('계획').includes('task_id=91') && !href('계획').includes('i=24') && !href('계획').includes('project_id'),
+    '다른 과업으로 전환하면 이전 항목과 프로젝트는 제거');
+  show('#/agile?task_id=45&c=13');
+  check(href('프로젝트') === '#/projects2/t/45' && href('회고').includes('c=13'), '공유된 계획에서 과업·같은 주기의 회고로 이동');
+  check(getComputedStyle(pane.querySelector('.aj-tabs')).display === 'none' &&
+    getComputedStyle(pane.querySelector('.aj-top')).display === 'none', '중복된 계획 탭 숨김');
+  pane.querySelector('.aj-st-t').textContent = '저장 중';
+  check(getComputedStyle(pane.querySelector('.aj-top')).display !== 'none', '계획 입력의 저장 상태 유지');
+  show('#/projects2/all');
+  check(!href('계획').includes('task_id'), '전체 프로젝트로 이동하면 선택 해제');
+  for (const width of [390, 768, 1440]) {
+    host.style.width = width + 'px';
+    const nav = show('#/trash?app=company-brain&tab=know');
+    const list = nav.querySelector('.v2-product-links');
+    const active = list.querySelector('[aria-current]');
+    check(nav.getBoundingClientRect().width <= width && nav.scrollWidth <= width + 1 &&
+      active.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1, width + 'px에서 현재 탭과 앱 속성 단추 노출');
+    show('#/agents');
+  }
+  const rail = document.createElement('nav');
+  rail.className = 'v2-rail closed';
+  rail.style.width = '76px';
+  rail.innerHTML = '<button type="button" class="v2-rail-it on" data-app="knowledge"><span class="v2-rail-t" style="font-size:13px">컴퍼니 브레인</span></button>';
+  document.body.append(rail);
+  const title = rail.querySelector('.v2-rail-t');
+  check(title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight + 1,
+    '접힌 메뉴의 컴퍼니 브레인 이름 전체 표시');
+  rail.remove();
+  show('#/agents/report?tab=work');
+  check(href('세션 목록') && href('세션 이력') && href('자동화') && href('공통 설정'), '에이전트가 제공하는 대화·이력·자동화·설정');
+  show('#/automation');
+  check(chosen() === '자동화' && href('에이전트') === '#/agents/report?tab=work', '담당별 업무 복귀');
+  for (const route of ['#/i/sources', '#/app-grant/knowledge', '#/open/projects', '#/s/abc', '#/', '#/connect']) {
+    check(!show(route), route + '에서 다른 제품의 메뉴가 남았습니다.');
+  }
+  config('builder').enabled = true;
+  check(P.visibleApps().some(a => a.key === 'builder'), '선택 앱 활성화');
+  me.developer_preview = true;
+  check(P.visibleApps().some(a => a.key === 'previews'), '미리보기 허용');
+  me.scopes = [];
+  check(!P.visibleApps().some(a => a.key === 'previews'), '미리보기 권한 검사');
+  config('company-brain').modules.sources = false;
+  config('projects').modules.agile = false;
+  show('#/app/projects2');
+  check(!href('회고') && !href('계획'), '꺼진 계획 화면을 노출하지 않음');
+  show('#/app/knowledge');
+  check(!href('자료'), '꺼진 자료 화면을 노출하지 않음');
+  check(!P.appShown(P.appByKey('sources')) && !P.appShown(P.appByKey('agile')), '이전 모듈별 꺼짐 보존');
+  check(P.visibleApps().some(a => a.title === '컴퍼니 브레인'), '다른 자료 화면 사용 중지가 지식에 미치는 영향');
+  check(!P.appShown(P.appByKey('passwords')), '암호 관리 별도 허용');
+  me.vault = true;
+  config('browser').modules.passwords = true;
+  check(P.appShown(P.appByKey('passwords')), '암호 관리 허용');
+  config('browser').enabled = false;
+  check(!P.appShown(P.appByKey('passwords')), '브라우저 사용 중지 반영');
+  return true;
+}
+const styles = ['../public/styles/40-v2.css', '../public/styles/47-v2-rail.css', '../apps/builtin/agile/ui/agile.css']
+  .map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
+const html = '<!doctype html><meta charset="utf-8"><style>' + styles + '</style><pre id="out">PENDING</pre><script>' +
+  bundle.replaceAll('</script', '<\\/script') + '\n(' + run.toString() + ')().catch(e => ({ error: e.stack })).then(v => document.querySelector("#out").textContent = JSON.stringify(v) + "ENDRESULT");</script>';
+const out = readOut(await dumpDom(chrome, { html, serve: true, prefix: 'product-nav-', timeoutMs: 90000 }));
+assert(out.text, out.out);
+const result = JSON.parse(out.text);
+assert.equal(result, true, result.error);
+console.log('제품 앱 목록, 이전 화면 검색, 설치와 권한 판정 통과');

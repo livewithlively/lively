@@ -19,6 +19,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
+import { livelyNames } from "./app-ui-load.mjs";
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 팝오버 층 런타임 검증 미실행"); process.exit(0); }
@@ -26,7 +27,8 @@ if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BI
 const STYLES = path.join(ROOT, "public/styles");
 const CSS = readdirSync(STYLES).filter((f) => f.endsWith(".css")).sort().map((f) => path.join(STYLES, f));
 const js = buildSync({
-  stdin: { contents: `export { anchoredPopover } from './web/lib/overlay.ts'; export { dashPopover, dashSubMenu } from './web/dash/chrome.ts';`, resolveDir: ROOT, loader: "ts" },
+  stdin: { contents: `export { anchoredPopover } from './web/lib/overlay.ts'; export { dashPopover, dashSubMenu } from './apps/builtin/dashboard/ui/chrome.ts';`, resolveDir: ROOT, loader: "ts" },
+  alias: livelyNames(ROOT), define: { "import.meta.url": "location.href" },
   bundle: true, format: "iife", globalName: "PO", write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 

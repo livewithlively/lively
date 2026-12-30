@@ -1,4 +1,5 @@
 // #6704. 사람 세션의 이동과 복구를 게이트웨이의 사건에 잇는다: 훅의 턴 단계, 노드의 임대, 정비, 끊긴 세션에 건 말.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
@@ -197,7 +198,7 @@ export async function holdForMove(a:Attempt):Promise<void> {
 /** 옮기기를 마쳤거나 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. 다음 갱신 때 그 컴퓨터가 풀어 준다. */
 export async function letGo(a:Attempt):Promise<void> {
   if (a.place.kind!=="node" || await guarded(a)) return;
-  await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
+  await dataStores.runtime(itemsPool).query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
 }
 
 // ── 턴 ──

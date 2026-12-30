@@ -65,6 +65,14 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   const refreshed = await projectContext(human, `&knownGuideRevision=${version}`);
   chk("미지정인 채 웍스 안내가 바뀌어도 다음 지시에서 새 판을 받는다",
     refreshed.json?.run_guide?.revision === final.revision && refreshed.json?.run_guide?.body.includes(final.common));
+  // 같은 사람의 미지정 대화는 프로젝트를 만들지 않고도 현재 기본 담당의 안내를 한 번 받는다.
+  await sql(W1,"INSERT INTO org_session_state(id,owner,label,dir,harness,kind) VALUES ($1,'u1','대화','/tmp','claude','human')",[sid]);
+  const noProject=await projectContext(human);
+  const unchangedRole=await projectContext(human,"&knownGuideRevision="+noProject.json?.run_guide?.revision);
+  chk("소속을 만들지 않고도 현재 기본 담당을 적용하고 같은 판은 한 번만 보낸다",
+    noProject.status===200 && noProject.json?.found===false && noProject.json.run_guide?.body.includes("맡은 역할") &&
+    noProject.json.run_guide?.body.includes("liv") && !unchangedRole.json?.run_guide,
+    [noProject.status,noProject.json?.found,!!noProject.json?.run_guide]);
   const change = { revision:final.revision, common:"테스트용 개인 문구 812" };
   const key = "guide-save-11";
   const viaMcp=await mcp(boss,"tools/call",{name:"run_settings_set",arguments:change,_meta:{"lively/idempotencyKey":key}});

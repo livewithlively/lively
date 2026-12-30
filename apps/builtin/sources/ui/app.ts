@@ -16,7 +16,7 @@
 // 주소: `#/sources?<선택>` = 그 자리의 목록(첫 줄이 자동으로 열린다) · `#/sources/<id>?<선택>` = 그 자료를 읽는 중.
 //  선택(query)이 함께 실려 채널 하나·자료 하나를 링크로 줄 수 있다(북마크·공유).
 import {
-  TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
+  TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, confirmDeletion, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
 } from '@lively/shell';
 import { busy, confirmDialog, el, errorNote, icon, presetSvcKey, relTime, renderMarkdown, safeHref, showCtxMenu, svcLogo, toast } from '@lively/ui';
 import {
@@ -757,12 +757,14 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
     const toTrash = el('button', { class: 'btn-text v2-srd-trash', type: 'button', text: '휴지통으로',
       title: '이 자료를 휴지통으로 보냅니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
     toTrash.onclick = () => { void (async () => {
-      if (!await confirmDialog({
-        title: `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`,
-        message: '자료 목록과 AI 검색에서 빠집니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.',
-        lines: [door !== 'source' ? (door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 위치로 돌아옵니다.'
-          : (derived.length ? `이 자료에서 나온 지식 ${derived.length}건은 그대로 남지만, 출처 표시는 되살려도 돌아오지 않습니다.` : '적어 둔 본문은 되살리면 그대로 돌아옵니다.')],
-        confirmText: '휴지통으로',
+      const title = `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`;
+      const message = '자료 목록과 AI 검색에서 빠집니다.';
+      if (door === 'source') {
+        if (!await confirmDeletion('source', [s.id], { title, message, confirmText: '휴지통으로',
+          lines: derived.length ? [`이 자료에서 나온 지식 ${derived.length}건은 그대로 남습니다.`] : [] })) return;
+      } else if (!await confirmDialog({
+        title, message, confirmText: '휴지통으로',
+        lines: [(door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 위치로 돌아옵니다.'],
       })) return;
       toTrash.disabled = true;
       try {

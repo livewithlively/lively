@@ -237,12 +237,19 @@ export async function sessionProjectContext(
     if (!current && (!u.userId || (u.sessionCredential && u.sessionCredential.sessionId !== id) ||
       !await ownsUnboundConversation(id, me))) return base;
     const { readGuide } = await import("../agent-runtime/guide-store.js");
-    const { guideFor, joinGuide } = await import("../agent-runtime/guidance.js");
+    const { conversationGuide, readPreferences } = await import("../agent-runtime/conversation-settings.js");
     const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
-    const [guide, purpose] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : "conversation" as const]);
+    const [guide, purpose, preferences] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : "conversation" as const,
+      readPreferences(id, me)]);
     handled = purpose === null;
-    if (purpose && (base.changed || guide.revision !== knownGuideRevision)) {
-      base.run_guide = { revision: guide.revision, body: joinGuide(guideFor(guide, purpose)) };
+    if (purpose) {
+      // 소속이 정해지지 않은 세션은 별도 프로젝트 본문이 없다. 실제 소유자의 대화가
+      // 확인되면 역할도 같은 판에 넣어 기본 담당과 직접 지정한 담당의 전달 경로를 맞춘다.
+      const state=!current ? await getSessionState(id) : null;
+      const role=state && state.owner===me && !state.incognito && !state.read_only && !state.app_id
+        ? await (await import("../v6/record/session-agent.js")).sessionAgentSection(id,me) : "";
+      const {revision,text} = conversationGuide(guide,purpose,preferences,role);
+      if (base.changed || revision !== knownGuideRevision) base.run_guide = {revision, body:text};
     }
   }
   if (!current) return base;

@@ -5,9 +5,9 @@
 //   문서(#/k)·드래프트는 wiki-doc. 옛 홈(오로라 카드 격자 — wiki-home)은 이 경로에서 더 쓰지 않는다.
 //  URL 계약(구 딥링크 호환): #/knowledge?cats=1&category=N&folder=&type=&q=&indexed=1&all=1&peek=<name>
 //  (?tab= 은 #657 대문/문서 탭의 잔재 — 파싱 시 무시한다. 탭이라는 모드 자체를 폐지했다.)
-import { api, busy, el, errorNote, relTime, state, toast } from './core.js';
+import { api, busy, el, errorNote, state } from './core.js';
 import { skeleton, skeletonRows } from './learn.js';
-import { KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc, knInvalidateTreeCaches } from './wiki-data.js';
+import { KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc } from './wiki-data.js';
 import { KN_INDEXED } from './wiki-side.js';
 import { knFindCatIn, knLoadCats, renderCatsSurface, renderRecentSurface } from './wiki-front.js';   // #1841 안 4 — 첫 화면 = 최근(시간순) + 조건부 [검토할 것] / 카테고리는 탭 하나
 import { wkDayLabel, wkEmpty } from './wiki-ui.js';
@@ -185,62 +185,12 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
 }
 
 // ════════════════════════════════════════════
-// 휴지통 #/trash — 죽은 문서는 바랜다(전 행 dim). 복원은 본체만(cascade 링크는 안 돌아옴).
-// ════════════════════════════════════════════
-const TRASH_ENTITY_LABEL = { knowledge: '지식', project: '프로젝트', category: '카테고리', source: '자료' };
-
-async function renderWikiTrash(view) {
-  view.replaceChildren(el('div', { class: 'wk-plainpad' }, skeleton('삭제된 항목을 불러오는 중')));
-  let entries: any[] = [];
-  try {
-    //  상한을 서버 최대(500)로 — 기본 200 에선 삭제 243건이 있던 날 옛 것이 화면 밖으로 밀려 되살릴 길이 없었다(#3778 실측).
-    entries = await api('/api/ui/deleted?limit=500').then((d) => (d && d.entries) || []);
-  } catch (e) {
-    view.replaceChildren(el('div', { class: 'wk-plainpad' }, errorNote(e, '휴지통을 불러오지 못했습니다')));
-    return;
-  }
-  if (document.body.dataset.route !== 'trash') return;   // 로딩 중 라우트 이탈 — 늦은 mount 방지
-  const header = wkBoardHeader({ crumbs: [{ label: 'WIKI', href: '#/knowledge' }, { label: '휴지통' }], sub: '삭제된 지식·프로젝트·카테고리 — 본체만 복원됩니다(삭제 시 정리된 연결은 제외)', tabs: wkSurfaceTabs('trash'), left: [], right: [] });
-  const body = el('div', { class: 'wk-board-body' });
-  if (!entries.length) {
-    body.append(wkEmpty('휴지통이 비어 있습니다.'));
-  } else {
-    const restoreCell = (e) => {
-      const restoreBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '복원' });
-      restoreBtn.onclick = async (ev) => {
-        ev.stopPropagation();
-        (restoreBtn as any).disabled = true;
-        try {
-          await api('/api/ui/deleted/restore', { method: 'POST', body: JSON.stringify({ entity: e.entity, key: e.key }) });
-          if (e.entity === 'knowledge') knInvalidateTreeCaches();   // 복원 문서가 목록/트리에 바로 보이게
-          toast('복원했습니다');
-          renderWikiTrash(view);
-        } catch (err) {
-          (restoreBtn as any).disabled = false;
-          toast('되돌리지 못했습니다. ' + err.message, true);
-        }
-      };
-      return restoreBtn;
-    };
-    const cols = [
-      { key: 'kind', label: '종류', width: '88px', render: (e) => el('span', { class: 'pjv-fval', text: TRASH_ENTITY_LABEL[e.entity] || e.entity }) },
-      { key: 'who', label: '삭제한 사람', width: '140px', render: (e) => el('span', { class: 'pjv-fval', text: (e.actor ? e.actor : '') + (e.actor_kind ? ' (' + (e.actor_kind === 'ai' ? 'AI' : '사람') + ')' : '') }) },
-      { key: 'at', label: '삭제', width: '92px', render: (e) => el('span', { class: 'pjv-fval', title: e.at || '', text: relTime(e.at) }) },
-      { key: 'restore', label: '', width: '84px', render: (e) => restoreCell(e) },
-    ];
-    const rows = entries.map((e) => ({ ...e, name: e.key, title: e.label || e.key, lifecycle: 'archived' }));
-    body.append(wkTableGroup(null, rows, { cols, open: () => { /* 삭제된 문서는 열 수 없다 — 복원이 먼저 */ }, menu: () => [] }));
-  }
-  view.replaceChildren(el('div', { class: 'wk-plainpad wk-trash wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, body)));
-}
-
-// ════════════════════════════════════════════
 // 자료 #/knowledge/sources — 정제 전 원본(회의록·이메일·슬랙). 지식의 보조 입력층.
 // ════════════════════════════════════════════
 //  ?q=<검색어>&src=<id> — 통합검색(web/v2/omni.ts)이 자료 결과를 여는 자리. 자료엔 단독 주소가 없어(상세는 오버레이)
 //  '그 검색어로 연 목록 + 그 자료를 펴 둔 상태'가 곧 자료 하나의 딥링크다. 사람이 뒤로 가면 목록이 그대로 남는다.
 async function renderSources(view, params?: URLSearchParams) {
-  // #2423 — 자료는 이제 독립 앱(#/sources)이다. 이 주소는 북마크·화면 안 링크로 계속 들어오므로 넘겨준다.
+  // #2423 — 자료는 컴퍼니 브레인의 자료 화면(#/sources)에서 연다. 이 주소는 북마크·화면 안 링크로 계속 들어오므로 넘겨준다.
   //  ⚠ 이 화면은 새 셸 안에서 iframe(?embed=1)으로 실릴 수 있다 — 프레임 안 주소만 바꾸면 액자만 비고
   //   사람은 빈 화면을 본다. 그래서 **맨 위 창**을 움직인다(admin-shell 의 #/connect 이관과 같은 규율).
   const p = new URLSearchParams();
@@ -249,7 +199,7 @@ async function renderSources(view, params?: URLSearchParams) {
   const hash = src ? '#/sources/' + encodeURIComponent(src) : '#/sources' + (p.toString() ? '?' + p.toString() : '');
   try { (window.top || window).location.hash = hash; } catch (_) { location.hash = hash; }
   view.replaceChildren(el('div', { class: 'wk-plainpad' },
-    el('p', { class: 'empty', text: '자료는 「자료」 앱으로 옮겼습니다. 「자료」 앱을 엽니다.' })));
+    el('p', { class: 'empty', text: '컴퍼니 브레인에서 자료를 엽니다.' })));
 }
 
-export { renderWiki, renderWikiTrash };
+export { renderWiki };

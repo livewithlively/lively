@@ -4,6 +4,7 @@
 // 왜 이 계층인가: 이 설계의 약속 — 한 번만 시작(claim) · 끝은 한 번 · 동시 상한 안에서만 부름 · 대기 · 하루 상한을 동시에 와도 넘지 않음 ·
 //  돌기 신원은 도는 동안만 · 다시 부르면 옛 비밀은 못 씀 — 이 전부 **SQL 한 문장의 조건**이다. 가짜 저장소로는 조건을 지워도 초록이다.
 //  사양 엣지 표 C(spec-4486.md) C1~C16 · S1~S2 작업을 시작한 자리(source — 검사 층이 x-lively-job-source 로 넘긴다). Lambda 는 메모리 속 가짜(invokeAsync 를 적는다)다.
+import "../../scripts/test-app-isolation.mjs";
 import "../../scripts/test-apps-root.mjs";
 import pg from "pg";
 
@@ -94,6 +95,15 @@ const claimOf = async (id, app = "notes") => svc.onJobClaim(id, svc.jobCallerOf(
 const finish = async (id, report = { outcome: "response", status_code: 200, content_type: "application/json", body_b64: Buffer.from('{"ok":true}').toString("base64"), truncated: false, bytes: 11, duration_ms: 1234 }, run, app = "notes") =>
   svc.onJobResult(id, svc.jobCallerOf(tokUser(app)), run, report, deps);
 const resetJobs = async () => { await q(`DELETE FROM org_app_job`); invokes.length = 0; invokeMode = "ok"; await setAppServerPolicy({}, { actor: "t" }); };
+
+// 실제 도구 입구는 의존성을 인자로 받지 않는다. 출처와 신원만 검사하는 구간에선
+// 가짜 실행으로 한 자리를 채워 두고, 새 작업이 배차되지 않은 채 등록되는지 확인한다.
+const holdDispatcher = async () => {
+  await setAppServerPolicy({ jobs_running_app: 1, jobs_running_workspace: 1, jobs_queued_app: 16 }, { actor:"t" });
+  const reserved = await start({});
+  await claimOf(reserved.id);
+  if ((await jobRow(reserved.id))?.status !== "running") throw new Error("시험용 배차 자리를 예약하지 못했습니다.");
+};
 
 try {
   // ── C1 받기 → 곧바로 부름 ──
@@ -363,39 +373,43 @@ try {
 
   // ── C10 감시 ──
   await resetJobs();
+  // 각 행의 now()와 같은 시점에서 판정한다. 앞 시험에 걸린 시간이 1초를 넘어도 91초를 그대로 검사한다.
+  const sweepNow = async () => {
+    clock = Number((await q("SELECT extract(epoch FROM clock_timestamp())*1000 AS ms"))[0].ms);
+    await svc.sweepAppJobs(deps);
+  };
   await setAppServerPolicy({ job_wait_s: 60, jobs_running_app: 1 }, { actor: "t" });
   const s10a = await start({});   // dispatched
   const s10b = await start({});   // queued
   await q(`UPDATE org_app_job SET created_at = now() - interval '61 seconds' WHERE id=$1`, [s10b.id]);
-  clock = Date.now();
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   chk("C10 기다리는 시간 상한을 넘은 줄 → failed(대기 초과)", (await jobRow(s10b.id)).status === "failed" && /기다리는 시간/.test((await jobRow(s10b.id)).error), (await jobRow(s10b.id)).error);
   const oldSecret = credOf(lastInvoke(s10a.id)).secret;
   await q(`UPDATE org_app_job SET dispatched_at = now() - interval '241 seconds' WHERE id=$1`, [s10a.id]);
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   const re = await jobRow(s10a.id);
   const newSecret = credOf(lastInvoke(s10a.id)).secret;
   const oldClaim = await errOf(svc.onJobClaim(s10a.id, svc.jobCallerOf(tokUser("notes")), oldSecret));
   chk("C10b 부른 뒤 240초 넘게 시작 없음 → 새 비밀로 다시 부름(시도 2) · 늦게 온 옛 부르기는 401", re.status === "dispatched" && re.attempts === 2 && newSecret !== oldSecret && oldClaim?.status === 401,
     `${re.status} ${re.attempts} ${oldClaim?.status}`);
   await q(`UPDATE org_app_job SET dispatched_at = now() - interval '241 seconds', attempts = 3 WHERE id=$1`, [s10a.id]);
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   chk("C10c 세 번 불러도 시작 없음 → failed(시작하지 못함)", (await jobRow(s10a.id)).status === "failed" && /시작하지 못했습니다/.test((await jobRow(s10a.id)).error), (await jobRow(s10a.id)).error);
   const s10c = await start({});
   await claimOf(s10c.id);
   await q(`UPDATE org_app_job SET last_tick_at = now() - interval '91 seconds' WHERE id=$1`, [s10c.id]);
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   chk("C10d 박동이 91초 없음 → failed(응답을 멈춤)", (await jobRow(s10c.id)).status === "failed" && /응답을 멈췄습니다/.test((await jobRow(s10c.id)).error), (await jobRow(s10c.id)).error);
   const s10d = await start({});
   await claimOf(s10d.id);
   await q(`UPDATE org_app_job SET claimed_at = now() - interval '961 seconds', last_tick_at = now() WHERE id=$1`, [s10d.id]);
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   chk("C10e 시작한 지 시간 상한+60초 넘음 → failed(시간 상한)", (await jobRow(s10d.id)).status === "failed" && /시간 상한/.test((await jobRow(s10d.id)).error), (await jobRow(s10d.id)).error);
   const s10e = await start({});
   const run10e = (await claimOf(s10e.id)).run;
   await svc.cancelAppJobFor(s10e.id, srvUser("notes"), deps);
   await q(`UPDATE org_app_job SET last_tick_at = now() - interval '91 seconds' WHERE id=$1`, [s10e.id]);
-  await svc.sweepAppJobs(deps);
+  await sweepNow();
   const lateResult = await errOf(finish(s10e.id, undefined, run10e));
   chk("C10f 취소 표시된 작업이 박동 없이 → canceled · 늦게 온 결과는 409", (await jobRow(s10e.id)).status === "canceled" && lateResult?.status === 409, `${(await jobRow(s10e.id)).status} ${lateResult?.status}`);
 
@@ -559,12 +573,15 @@ try {
 
   // ── 능력 배선(MCP · REST 와 같은 handler) — 사람이 도구로(app_id 필수) ──
   await resetJobs();
+  await holdDispatcher();
   const capStart = appJobCapabilities.find((c) => c.name === "app_job_start");
   const viaCap = await capStart.handler({ app_id: "notes", route: "/api/jobs/run", body: { a: 1 } }, person(), { source: "mcp" });
+  chk("W0 외부 배차 없이 작업 등록", (await jobRow(viaCap.id))?.status === "queued");
   const noApp = await errOf(capStart.handler({ route: "/x" }, person(), { source: "mcp" }));
   chk("W1 능력 app_job_start — 사람(MCP) · app_id 로 · 출처 mcp · app_id 없으면 400", viaCap.id > 0 && (await jobRow(viaCap.id)).source === "mcp" && noApp?.status === 400, JSON.stringify(viaCap).slice(0, 200));
   // ── U 사람이 보지 않는 자리(#1639) — 시작한 자리가 작업 행에 남고 · 앱이 시작한 다음 작업이 물려받고 · 칸이 아직 없을 때(롤 창) ──
   await resetJobs();
+  await holdDispatcher();
   await q(`INSERT INTO org_session_state(id, owner, kind) VALUES('box-pgt-alice-aaaaaaaa','pgt-alice','human'),('box-pgt-alice-bbbbbbbb','pgt-alice','task')`);
   const viaOf = async (session) => (await capStart.handler({ app_id: "notes", route: "/api/jobs/run" }, person(), { source: "mcp", session })).id;
   const [noSession, humanS, taskS, unknownS, externalS] = [await viaOf(undefined), await viaOf("box-pgt-alice-aaaaaaaa"), await viaOf("box-pgt-alice-bbbbbbbb"), await viaOf("box-pgt-alice-cccccccc"), await viaOf("claude-1234")];
@@ -604,6 +621,7 @@ try {
 
   // ── S 작업을 시작한 자리(source) — 화면 두 입구가 적는 값(진짜 입구로) · 시작 확인이 행의 값을 그대로 돌려준다(검사 층이 앱에 x-lively-job-source 로 넘긴다) ──
   await resetJobs();
+  await holdDispatcher();
   const { appToolCallCapabilities } = await import(`${D}/capabilities/app-tool-call.js`);
   const { handleAppFrontApi } = await import(`${D}/apps/app-front-api.js`);
   const { appFrontLiveDepsForTest } = await import(`${D}/apps/app-front-routes.js`);

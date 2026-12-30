@@ -25,6 +25,7 @@
 //  createSession)와 중앙에서 위탁 워커를 띄울 때(spawnTaskSession), 작업 폴더가 안 보이거나 그 아래에 못 보는 곳이
 //  있으면 띄우지 않는다(sessionCwdRefusal · 게이트웨이 능력 assertSessionCwdVisible). 띄우는 순간의 판정이라 그 뒤의
 //  변화(공개범위 변경 등)는 이 판정이 다루지 않는다. 노드(사람 컴퓨터) 세션은 그 컴퓨터의 경로라 대상이 아니다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -411,13 +412,13 @@ export async function setSharedFolderAcl(
   const actor = ctx?.actor ?? null;
   const uniq = [...new Set((members || []).map((m) => String(m).trim()).filter(Boolean))];
   await withTx(async (c) => {
-    await c.query(`
+    await dataStores.storage(c).query(`
       INSERT INTO shared_folder_acl(path, visibility, updated_by, updated_at) VALUES($1,$2,$3,now())
       ON CONFLICT (tenant_id, path) DO UPDATE SET visibility = EXCLUDED.visibility, updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [path, visibility, actor]);
-    await c.query(`DELETE FROM shared_folder_member WHERE path = $1`, [path]);
+    await dataStores.storage(c).query(`DELETE FROM shared_folder_member WHERE path = $1`, [path]);
     for (const m of uniq) {
-      await c.query(
+      await dataStores.storage(c).query(
         `INSERT INTO shared_folder_member(path, subject_kind, member_id) VALUES($1,'member',$2)`, [path, m]);
     }
   });
@@ -448,8 +449,8 @@ export async function renameSharedFolderAclPrefix(fromRel: string, toRel: string
     // 목적지에 이미 ACL 이 있으면(지웠다 같은 이름으로 다시 만든 폴더 등) PK 충돌이 나므로 먼저 치운다.
     //  ⚠ 옮길 원본과 겹치는 경로는 빼고 지운다 — 안 그러면 지금 옮기려는 행을 먼저 지워 잠금이 통째로 사라진다.
     const targets = [...sources].map((p) => to + p.slice(from.length)).filter((p) => !sources.has(p));
-    if (targets.length) await c.query(`DELETE FROM shared_folder_acl WHERE path = ANY($1::text[])`, [targets]);
-    const upd = await c.query(
+    if (targets.length) await dataStores.storage(c).query(`DELETE FROM shared_folder_acl WHERE path = ANY($1::text[])`, [targets]);
+    const upd = await dataStores.storage(c).query(
       //  오프셋을 JS 에서 세지 않는다 — from.length 는 UTF-16 코드유닛인데 substring 은 **문자** 단위라
       //  이모지가 든 폴더명에서 어긋나 경로가 잘린다. 같은 쪽(PG)에서 세게 한다.
       `UPDATE shared_folder_acl SET path = $1 || substring(path from length($2) + 1) WHERE path = $2 OR path LIKE $3 ESCAPE '\\'`,

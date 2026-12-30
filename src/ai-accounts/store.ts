@@ -1,5 +1,6 @@
 // AI 계정 보관소 — 목록 · 차례 · 승격 · 할당 · 막힘의 저장(#6745). 누가 무엇을 할 수 있는지는 부르는 쪽이 본다. 고르는 규칙은 choose.ts 다.
 //  자격(토큰 · 키)은 여기 없다. 표가 아직 없는 배포 창에서는 «적힌 것이 없다» 로 읽는다 — 이미 연결한 로그인은 행이 없어도 쓰인다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one, q, type Db } from "../db/client.js";
 import { accountId, type Account, type AccountBlock } from "./choose.js";
 
@@ -31,6 +32,7 @@ const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOStrin
  *  표 · 칸 이름은 이 파일의 상수다.
  */
 async function put(db: Db, table: string, key: Record<string, unknown>, set: Record<string, unknown>): Promise<void> {
+  db=dataStores.agents(db);
   const ks = Object.keys(key), ss = Object.keys(set), args = [...Object.values(key), ...Object.values(set)];
   const update = `UPDATE ${table} SET ${[...ss.map((c, i) => `${c}=$${ks.length + i + 1}`), "updated_at=now()"].join(", ")} WHERE ${ks.map((c, i) => `${c}=$${i + 1}`).join(" AND ")}`;
   if ((await db.query(update, args)).rowCount) return;
@@ -65,8 +67,8 @@ export async function putAccount(db: Db, a: Account, set: Settable): Promise<voi
 /** 계정 하나를 목록과 할당에서 뺀다(자격은 부르는 쪽이 지운다). */
 export async function dropAccount(db: Db, a: Account): Promise<void> {
   const args = [a.kind, a.provider, a.id];
-  await db.query(`DELETE FROM org_ai_account WHERE kind=$1 AND provider=$2 AND id=$3`, args);
-  await db.query(`DELETE FROM org_ai_account_agent WHERE kind=$1 AND provider=$2 AND account_id=$3`, args);
+  await dataStores.agents(db).query(`DELETE FROM org_ai_account WHERE kind=$1 AND provider=$2 AND id=$3`, args);
+  await dataStores.agents(db).query(`DELETE FROM org_ai_account_agent WHERE kind=$1 AND provider=$2 AND account_id=$3`, args);
 }
 /** 내 계정 · 워크스페이스 계정의 차례를 통째로 적는다(앞이 0). */
 export async function orderMine(db: Db, owner: string, list: readonly Account[]): Promise<void> {
@@ -86,7 +88,7 @@ export async function assignAccount(db: Db, a: Account, o: { agentKey: string; o
   await put(db, "org_ai_account_agent", { agent_key: o.agentKey, kind: a.kind, provider: a.provider, account_id: a.id }, { owner_member: o.owner, ref: o.ref });
 }
 export async function unassignAccount(db: Db, a: Account, agentKey: string): Promise<boolean> {
-  return !!(await db.query(`DELETE FROM org_ai_account_agent WHERE agent_key=$1 AND kind=$2 AND provider=$3 AND account_id=$4`, [agentKey, a.kind, a.provider, a.id])).rowCount;
+  return !!(await dataStores.agents(db).query(`DELETE FROM org_ai_account_agent WHERE agent_key=$1 AND kind=$2 AND provider=$3 AND account_id=$4`, [agentKey, a.kind, a.provider, a.id])).rowCount;
 }
 /** 주인이 아닌 사람의 일에도 쓰이는 로그인(할당 · 승격한 것)의 id. */
 export async function lentLoginIds(db: Db = itemsPool): Promise<string[]> {
@@ -111,18 +113,18 @@ export async function blockOf(a: Account, db: Db = itemsPool): Promise<AccountBl
 export async function setBlock(a: Account, b: AccountBlock | null, db: Db = itemsPool): Promise<void> {
   const at = (ms: number | null): Date | null => (ms === null ? null : new Date(ms));
   try {
-    if (!b) await db.query(`DELETE FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]);
+    if (!b) await dataStores.agents(db).query(`DELETE FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]);
     else await put(db, "org_model_account_state", { account_key: accountId(a) }, { limited_until: at(b.limitedUntil), login_failed_at: at(b.refusedAt) });
     //  한도에 닿았으면 로그인은 살아 있었다 — 그 전에 되풀이해 거절된 것을 다음 거절에 이어서 세지 않는다.
     if (b && b.refusedAt === null) await markRefusedAgain(a, false, db);
     //  거절된 까닭 — 비어 있으면 로그인이다. 위와 따로, 맨 나중에 쓴다 — 이 칸이 아직 없는 배포 창에서도 막힘은 적힌다.
-    if (b) await db.query(`UPDATE org_model_account_state SET login_failed_why=$2 WHERE account_key=$1 AND login_failed_why IS DISTINCT FROM $2`, [accountId(a), b.refusedAt !== null && b.plan ? "plan" : null]);
+    if (b) await dataStores.agents(db).query(`UPDATE org_model_account_state SET login_failed_why=$2 WHERE account_key=$1 AND login_failed_why IS DISTINCT FROM $2`, [accountId(a), b.refusedAt !== null && b.plan ? "plan" : null]);
   } catch (e) { if (!missingTable(e)) throw e; }
 }
 
 /** setBlock 이 적은 거절이 «다시 해 봤는데 또» 인가. 따로 쓴다 — 이 칸이 아직 없는 배포 창에서도 거절은 적힌다. */
 export async function markRefusedAgain(a: Account, again: boolean, db: Db = itemsPool): Promise<void> {
-  try { await db.query(`UPDATE org_model_account_state SET login_failed_again=$2 WHERE account_key=$1`, [accountId(a), again]); } catch (e) { if (!missingTable(e)) throw e; }
+  try { await dataStores.agents(db).query(`UPDATE org_model_account_state SET login_failed_again=$2 WHERE account_key=$1`, [accountId(a), again]); } catch (e) { if (!missingTable(e)) throw e; }
 }
 
 /** 이 워크스페이스의 계정 목록을 고치는 동안 다른 쪽을 기다리게 한다(트랜잭션이 끝나면 풀린다). */

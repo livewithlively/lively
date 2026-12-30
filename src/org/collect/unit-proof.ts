@@ -17,6 +17,7 @@
 //     구성원 목록)이나 관리자 승인이 있어야 막히므로 이 장치 밖이다.
 //   · 최근 글을 알고 있는 사람 — 예전에 그 대화에 있다가 빠졌어도, 가장 새로 저장된 글이 빠지기 전 것이면 그 글로 확인된다(노션은 본문이
 //     오래 그대로라 더 그렇다). 새 글이 저장되면 창이 옮겨 가 옛 기억은 증거가 못 된다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { connectorOfApp, loadHealth, syncUnitAudience } from "./unit-store.js";
@@ -66,7 +67,7 @@ export async function guardsByUnitId(member: string, unitIds: readonly number[])
 /** 확인 대기를 건다 — 이미 있으면 시도 수는 그대로 두고, 주기 판이 띄우는 기간(PROOF_TTL_SEC)이 지났으면 그 기간만 다시 시작한다. */
 export async function requestProof(member: string, unitIds: readonly number[]): Promise<number> {
   if (!unitIds.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `INSERT INTO collect_proof(unit_id, member_id) SELECT u, $2 FROM unnest($1::int[]) AS u
      ON CONFLICT (unit_id, member_id) DO UPDATE SET requested_at = now()
        WHERE collect_proof.requested_at < now() - make_interval(secs => ${PROOF_TTL_SEC})`, [[...new Set(unitIds)], member]);
@@ -75,7 +76,7 @@ export async function requestProof(member: string, unitIds: readonly number[]): 
 
 /** 쓸모가 없어진 대기 행을 지운다 — 이 사람이 더는 그 단위의 구성원이 아님(목록에서 빠짐) · 이미 확인됨(다른 길로). 단위가 지워지면 FK 가 지운다. */
 export async function dropStaleProofs(member: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `DELETE FROM collect_proof p WHERE p.member_id = $1
        AND NOT EXISTS (SELECT 1 FROM collect_unit_member m WHERE m.unit_id = p.unit_id AND m.member_id = p.member_id AND m.verified_at IS NULL)`, [member]);
   return r.rowCount ?? 0;
@@ -188,7 +189,7 @@ export async function verifyByProof(member: string, unitId: number): Promise<"ve
     if (!m.rows.length) out = "not_member";
     else if (m.rows[0].verified_at != null) out = "already";
     else {
-      await client.query(`UPDATE collect_unit_member SET verified_at = now(), seen_at = now() WHERE unit_id=$1 AND member_id=$2`, [unitId, member]);
+      await dataStores.brain(client).query(`UPDATE collect_unit_member SET verified_at = now(), seen_at = now() WHERE unit_id=$1 AND member_id=$2`, [unitId, member]);
       await syncUnitAudience(client, [unitId]);
       out = "verified";
     }
@@ -212,11 +213,11 @@ export async function verifyByProof(member: string, unitId: number): Promise<"ve
 export async function recordProofResult(member: string, unitId: number, outcome: ProofResult): Promise<void> {
   try {
     if (outcome === "pass" || outcome === "not_member") {
-      await itemsPool.query(`DELETE FROM collect_proof WHERE unit_id=$1 AND member_id=$2`, [unitId, member]);
+      await dataStores.brain(itemsPool).query(`DELETE FROM collect_proof WHERE unit_id=$1 AND member_id=$2`, [unitId, member]);
       return;
     }
     const miss = outcome === "unreadable";
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `INSERT INTO collect_proof(unit_id, member_id, attempts, misses, last_at, last_result) VALUES($1,$2,$3,$4,now(),$5)
        ON CONFLICT (unit_id, member_id) DO UPDATE SET
          attempts = collect_proof.attempts + CASE WHEN NOT $6::boolean THEN 1 WHEN collect_proof.misses + 1 >= ${PROOF_MISS_AS_ATTEMPT} THEN 1 ELSE 0 END,

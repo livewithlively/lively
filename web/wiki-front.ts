@@ -6,6 +6,7 @@
 //  표면은 프로젝트 표 문법(wiki-table) 그대로 — 머리 3층 · 같은 행 · 같은 크롬.
 import { api, busy, el, errorNote, relTime, toast } from './core.js';
 import { confirmDialog, skeletonRows } from './ui-primitives.js';
+import { confirmKnowledgeRejection } from './deletion-preview.js';
 import { KN_TYPE_LABEL, isCategoryHomeDoc } from './wiki-data.js';
 import { wkDayLabel, wkEmpty } from './wiki-ui.js';
 import { wkBoardHeader, wkColHead, wkSurfaceTabs, wkTableGroup, wkTableRow, wkTbPill, wkTbPrimary, wkTbSearch } from './wiki-table.js';
@@ -171,8 +172,8 @@ async function paintReviewLane(host: HTMLElement, cats: any[], ctx: any) {
   for (const it of items) {
     const decide = async (ok: boolean) => {
       if (!ok) {
-        const yes = await confirmDialog({ title: it.kind === 'new' ? '이 지식을 반려할까요?' : '이 수정 제안을 반려할까요?',
-          note: it.kind === 'new' ? '반려하면 이 지식은 휴지통으로 갑니다. 휴지통에서 되살릴 수 있습니다.' : '제안이 버려지고 문서는 지금 내용 그대로 남습니다.', danger: true, confirmText: '반려' });
+        const yes = it.kind === 'new' ? await confirmKnowledgeRejection(it.e.name)
+          : await confirmDialog({ title: '이 수정 제안을 반려할까요?', note: '제안이 버려지고 문서는 지금 내용 그대로 남습니다.', danger: true, confirmText: '반려' });
         if (!yes) return;
       }
       try {

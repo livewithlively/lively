@@ -206,6 +206,19 @@ export interface RunTaskResult { sessionId: string; taskDir: string; workspace: 
 const flagWhitelist = (key: string): Map<string, { name: string; type: string; choices?: string[]; label: string }> =>
   new Map((HARNESSES.find((h) => h.key === key)?.flags ?? []).map((f) => [f.name, f]));
 
+/** 위탁의 적용값과 실제 전송 인자를 같은 허용 목록으로 정한다. */
+export function acceptedTaskFlags(harnessKey: string, flags?: Record<string, string>): Record<string,string> {
+  const whitelist = flagWhitelist(harnessKey);
+  const out: Record<string,string> = {};
+  for (const [name, raw] of Object.entries(flags ?? {})) {
+    const def = whitelist.get(name);
+    const v = name === "--model" ? movedModel(harnessKey, String(raw ?? "")) : String(raw ?? "");
+    if (!def || !v || (def.choices && !def.choices.includes(v))) continue;
+    out[name] = v;
+  }
+  return out;
+}
+
 /** 플래그 맵(--model/--effort) → 그 하네스의 argv 조각. 순수 함수 — 엣지 표로 검증한다(task-flags.test).
  *
  *  ⚠ **하네스마다 argv 문법이 다르다.** codex 는 추론강도를 일반 플래그로 받지 않는다 — 실측
@@ -219,12 +232,8 @@ const flagWhitelist = (key: string): Map<string, { name: string; type: string; c
  *   저장 상태(org_task.flags)는 다른 하네스와 같은 `--effort` 키를 유지한다 — 번역은 여기 한 곳에서만 한다.
  */
 export function harnessFlagArgs(harnessKey: string, flags?: Record<string, string>): string[] {
-  const whitelist = flagWhitelist(harnessKey);
   const out: string[] = [];
-  for (const [name, raw] of Object.entries(flags ?? {})) {
-    const def = whitelist.get(name);
-    const v = name === "--model" ? movedModel(harnessKey, String(raw ?? "")) : String(raw ?? "");   // #6830 — 없앤 모델은 대신할 모델로
-    if (!def || !v || (def.choices && !def.choices.includes(v))) continue;
+  for (const [name, v] of Object.entries(acceptedTaskFlags(harnessKey,flags))) {
     if (harnessKey === "codex" && name === "--effort") out.push("--config", `model_reasoning_effort=${v}`);
     else out.push(name, v);
   }

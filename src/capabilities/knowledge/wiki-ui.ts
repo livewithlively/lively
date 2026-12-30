@@ -1,5 +1,5 @@
-// 지식/위키 UI 표면(#1313 R57) — 전역 뷰 설정·항목 속성 오버라이드·댓글/반응. 전부 웹 전용(mcp:false)이라
-//  에이전트 툴 표면을 늘리지 않는다. 문서 '내용'이 아니라 '보여주는 방식·대화'를 다루는 축이다.
+// 보이는 지식에만 의견과 반응을 남긴다. 화면 표시 설정과 댓글의 호출 권한을 따로 둔다.
+import { requestOnce, parseRequestKey } from "../request-once.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { Capability, CapabilityCtx } from "../types.js";
@@ -58,23 +58,28 @@ export const knowledgeViewSet: Capability = {
 };
 
 // 지식 댓글 반응 토글 — {emoji}. 갱신된 emoji별 집계 반환(task_comment_reaction_v6 동형).
-const knowledgeCommentReactionInput = { id: z.number().int().positive(), emoji: z.string().min(1) };
+const knowledgeCommentReactionInput = {
+  id: z.number().int().positive(), emoji: z.string().trim().min(1).max(16),
+  active: z.boolean().optional().describe("반응을 남기려면 true, 지우려면 false를 지정합니다."),
+};
 type KnowledgeCommentReactionInput = z.infer<z.ZodObject<typeof knowledgeCommentReactionInput>>;
 export const knowledgeCommentReaction: Capability = {
   name: "knowledge_comment_reaction",
   title: "지식 댓글 반응",
-  description: "지식 댓글(knowledge_comment)에 이모지 반응을 토글한다. {emoji}. 웹 전용.",
+  description: "열람할 수 있는 글의 댓글에 반응을 남기거나 지운다. active를 지정해 다시 호출해도 같은 상태를 유지한다.",
   scope: "memory",
   input: knowledgeCommentReactionInput,
   expose: {
-    mcp: false,
+    mcp: true,
     rest: [{ method: "POST", paths: ["/api/ui/knowledge-comments/:id/reactions"],
       parse: (req) => {
         const id = Number(req.params?.id);
         if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, "id 형식이 잘못되었습니다");
         const e = String(((req.body ?? {}) as Record<string, unknown>).emoji ?? "").trim();
         if (!e) throw new HttpError(400, "emoji 가 필요합니다");
-        return { id, emoji: e };
+        const active=(req.body as {active?:unknown}|undefined)?.active;
+        if(active!==undefined && typeof active!=="boolean") throw new HttpError(400,"반응 여부를 확인해 주세요.");
+        return { id, emoji: e,active };
       } }],
   },
   handler: async (input: KnowledgeCommentReactionInput, user: LivelyUser, ctx?: CapabilityCtx) => {
@@ -85,7 +90,8 @@ export const knowledgeCommentReaction: Capability = {
     //   그 이름을 알려 주고, 없는 번호만 FK 오류(500)로 갈라지면 «숨은 문서의 댓글 번호가 있다» 가 드러난다.
     const name = await knowledgeNameOfComment(input.id);
     if (name === undefined || (viewer !== null && !(await canSeeKnowledge(name, viewer)))) throw new HttpError(404, "댓글 없음");
-    return { reactions: await toggleKnowledgeCommentReaction(input.id, input.emoji, ctx?.actor ?? user?.userId ?? "") };
+    if(ctx?.source==="mcp" && typeof input.active!=="boolean") throw new HttpError(400,"남기려면 active를 true로, 지우려면 false로 정해 주세요.");
+    return { reactions: await toggleKnowledgeCommentReaction(input.id, input.emoji, ctx?.actor ?? user?.userId ?? "",input.active) };
   },
 };
 
@@ -153,11 +159,11 @@ type KnowledgeCommentsInput = z.infer<z.ZodObject<typeof knowledgeCommentsInput>
 export const knowledgeComments: Capability = {
   name: "knowledge_comments",
   title: "지식 댓글 피드",
-  description: "지식 1건의 댓글 피드(댓글+이모지 반응, display_name 포함)를 반환한다. 웹 전용.",
+  description: "열람할 수 있는 글의 댓글과 반응, 작성자를 확인한다.",
   scope: "memory",
   input: knowledgeCommentsInput,
   expose: {
-    mcp: false,
+    mcp: true,
     rest: [{ method: "GET", paths: ["/api/ui/knowledge/:name/comments"],
       parse: (req) => ({ name: String(req.params?.name ?? "") }) }],
   },
@@ -170,18 +176,19 @@ export const knowledgeComments: Capability = {
 // 지식 댓글 작성 — {text, parent_id?(1단계 스레드)}. 작성 후 갱신된 피드 반환(task_comment_v6 동형).
 const knowledgeCommentPostInput = {
   name: z.string().min(1).max(64),
-  text: z.string().min(1),
+  text: z.string().trim().min(1),
+  request_id:z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/).optional().describe("새 댓글마다 한 번 정하는 요청 번호입니다."),
   parent_id: z.number().int().positive().nullable().optional(),
 };
 type KnowledgeCommentPostInput = z.infer<z.ZodObject<typeof knowledgeCommentPostInput>>;
 export const knowledgeCommentPost: Capability = {
   name: "knowledge_comment_post",
   title: "지식 댓글 작성",
-  description: "지식에 댓글을 단다(knowledge_comment). {text, parent_id?}. 작성 후 갱신된 피드 반환. 웹 전용.",
+  description: "지식에 댓글이나 답글을 남긴다. 요청마다 request_id를 정하고, 같은 요청을 다시 보낼 때는 같은 번호를 쓴다.",
   scope: "memory",
   input: knowledgeCommentPostInput,
   expose: {
-    mcp: false,
+    mcp: true,
     rest: [{ method: "POST", paths: ["/api/ui/knowledge/:name/comments"],
       parse: (req) => {
         const b = (req.body ?? {}) as Record<string, unknown>;
@@ -189,14 +196,20 @@ export const knowledgeCommentPost: Capability = {
         if (!text) throw new HttpError(400, "댓글 내용이 필요합니다");
         const pid = b.parent_id != null ? Number(b.parent_id) : null;
         if (pid != null && (!Number.isInteger(pid) || pid <= 0)) throw new HttpError(400, "parent_id 형식이 잘못되었습니다");
-        return { name: String(req.params?.name ?? ""), text, parent_id: pid || null };
+        return { name: String(req.params?.name ?? ""), text, parent_id: pid || null,request_id:parseRequestKey(b.request_id) };
       } }],
   },
   handler: async (input: KnowledgeCommentPostInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     assertNoContentSecrets(input);   // #4501 평문 시크릿 차단
     await assertKnowledgeAnnotatable(input.name, ctx?.viewer ?? null);   // 댓글은 문서를 바꾸지 않는다 — 주입 문구에도 구성원이 단다(#5801)
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    return { feed: await postKnowledgeComment(input.name, input.text, writeCtx, input.parent_id ?? null) };
+    const sent=parseRequestKey(ctx?.requestKey), supplied=parseRequestKey(input.request_id);
+    if(sent && supplied && sent!==supplied) throw new HttpError(400,"요청 번호를 하나로 맞춰 주세요.");
+    if(ctx?.source==="mcp" && !supplied && !sent) throw new HttpError(400,"댓글에 request_id를 지정해 주세요.");
+    const save=async()=>({feed:await postKnowledgeComment(input.name,input.text,writeCtx,input.parent_id??null)});
+    // 헤더 또는 MCP 메타데이터의 요청 번호는 어댑터에서 이미 점유했다.
+    return sent ? save() : requestOnce("knowledge_comment_post",user,
+      {name:input.name,text:input.text,parent_id:input.parent_id??null},supplied,save);
   },
 };
 

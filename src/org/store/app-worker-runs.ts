@@ -1,4 +1,5 @@
 // AppInstance worker 실행 이력(#1780 Stage B). 실행 호스트가 보내는 snapshot을 DB 정본으로 접는다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import type { WorkerRunSnapshot, WorkerRunStatus } from "../../apps/worker-host.js";
@@ -77,7 +78,7 @@ export async function prepareWorkerRun(input: {
   hostKind: WorkerHostKind; hostId: string | null; packageHash: string; memoryMb?: number | null;
 }): Promise<AppWorkerRunRow> {
   const id = crypto.randomUUID();
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_worker_run(id,instance_id,app_id,owner_member,project_id,host_kind,host_id,package_hash,memory_mb,status)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'prepared')
        ON CONFLICT (tenant_id,instance_id) WHERE status IN ('prepared','starting','ready','idle','running','stopping') DO NOTHING RETURNING *`,
@@ -90,7 +91,7 @@ export async function prepareWorkerRun(input: {
 }
 
 export async function applyWorkerSnapshot(snapshot: WorkerRunSnapshot): Promise<void> {
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `UPDATE org_app_worker_run SET status=$2,pid=$3,exit_code=$4,reason=$5,started_at=$6::timestamptz,
        ready_at=$7::timestamptz,last_active_at=$8::timestamptz,stopped_at=$9::timestamptz,updated_at=now() WHERE id=$1`,
     [snapshot.runId, snapshot.status, snapshot.pid, snapshot.exitCode, snapshot.reason, snapshot.startedAt,
@@ -99,12 +100,12 @@ export async function applyWorkerSnapshot(snapshot: WorkerRunSnapshot): Promise<
 }
 
 export async function failPreparedWorkerRun(id: string, reason: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_worker_run SET status='failed',reason=$2,stopped_at=now(),updated_at=now()
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_worker_run SET status='failed',reason=$2,stopped_at=now(),updated_at=now()
     WHERE id=$1 AND status IN ('prepared','starting')`, [id, reason.slice(0, 500)]);
 }
 
 export async function failActiveWorkerRun(id: string, reason: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_worker_run SET status='failed',reason=$2,stopped_at=now(),updated_at=now()
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_worker_run SET status='failed',reason=$2,stopped_at=now(),updated_at=now()
     WHERE id=$1 AND status IN ('prepared','starting','ready','idle','running','stopping')`, [id, reason.slice(0, 500)]);
 }
 

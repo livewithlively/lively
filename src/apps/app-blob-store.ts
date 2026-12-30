@@ -10,6 +10,7 @@
 //   저장이 먼저 찍으면 정리가 «방금 쓰임» 을 보고 건너뛰고, 정리가 먼저 잠그면 저장의 찍기가 기다렸다가 새 줄(stored=false)로 들어가
 //   다시 올린다. stored 는 객체를 실제로 올린 뒤에만 true — 올리다 실패한 줄을 «있음» 으로 믿고 건너뛰지 않는다.
 //  읽기 캐시: 지문 이름이라 바뀌지 않는다(무효화가 없다) — 작은 파일만 메모리에 둔다(앱 주소가 같은 파일을 거듭 낸다).
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { Readable } from "node:stream";
 import type pg from "pg";
@@ -111,7 +112,7 @@ export async function storeBlobs(kind: BlobStoreKind, items: ReadonlyArray<BlobT
   if (!uniq.size) return { uploaded: 0, uploadedBytes: 0, reused: 0 };
   const list = [...uniq.values()];
   //  한 문장으로 찍는다 — 있던 줄은 last_used_at 만 새로, 없던 줄은 stored=false 로. stored 를 돌려받아 올릴 것을 가린다.
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_blob(sha256, store, size, stored, created_at, last_used_at)
        SELECT x.h, $1, x.s, FALSE, now(), now() FROM unnest($2::text[], $3::bigint[]) AS x(h, s)
      ON CONFLICT (tenant_id, sha256, store) DO UPDATE SET last_used_at = now()
@@ -132,9 +133,9 @@ export async function storeBlobs(kind: BlobStoreKind, items: ReadonlyArray<BlobT
       if (kind === "s3") {
         const c = s3OrThrow();
         await viaS3("올리기", () => s3Put(c, s3BlobKey(c.prefix, tenant, it.h), bytes, {}, s3DepsForTest));
-        await itemsPool.query(`UPDATE org_app_blob SET stored = TRUE WHERE sha256 = $1 AND store = 's3'`, [it.h]);
+        await dataStores.apps(itemsPool).query(`UPDATE org_app_blob SET stored = TRUE WHERE sha256 = $1 AND store = 's3'`, [it.h]);
       } else {
-        await itemsPool.query(`UPDATE org_app_blob SET bytes = $2, stored = TRUE WHERE sha256 = $1 AND store = 'db'`, [it.h, bytes]);
+        await dataStores.apps(itemsPool).query(`UPDATE org_app_blob SET bytes = $2, stored = TRUE WHERE sha256 = $1 AND store = 'db'`, [it.h, bytes]);
       }
       cachePut(cacheKey(kind, tenant, it.h), bytes);
     }
@@ -158,7 +159,7 @@ export async function getBlob(kind: BlobStoreKind, h: string): Promise<Buffer | 
     bytes = await viaS3("읽기", () => s3Get(c, s3BlobKey(c.prefix, tenant, h), s3DepsForTest));
     //  장부엔 있는데 객체가 없다(정리 사고 · 손으로 지움) — 장부를 «안 올라감» 으로 돌려 다음 저장이 다시 올리게 한다(스스로 낫는 길).
     if (!bytes) {
-      await itemsPool.query(`UPDATE org_app_blob SET stored = FALSE WHERE sha256 = $1 AND store = 's3' AND stored`, [h])
+      await dataStores.apps(itemsPool).query(`UPDATE org_app_blob SET stored = FALSE WHERE sha256 = $1 AND store = 's3' AND stored`, [h])
         .catch((err) => logger.warn({ err: String(err), h }, "없는 판 파일의 장부 되돌리기 실패(#4481)"));
     }
   } else {
@@ -270,7 +271,7 @@ export async function gcBlobs(opts: { limit?: number; graceHours?: number } = {}
         s3FailStreak = 0;
         objectGone = true;
       }
-      await client.query(`DELETE FROM org_app_blob WHERE sha256 = $1 AND store = $2`, [h, kind]);
+      await dataStores.apps(client).query(`DELETE FROM org_app_blob WHERE sha256 = $1 AND store = $2`, [h, kind]);
       await client.query("COMMIT");
       cacheDrop(cacheKey(kind, tenant, h));
       out.removed++; out.removedBytes += Number(still.size ?? 0);
@@ -278,7 +279,7 @@ export async function gcBlobs(opts: { limit?: number; graceHours?: number } = {}
       await client.query("ROLLBACK").catch(() => { /* noop */ });
       //  객체는 지웠는데 장부 지우기가 실패했으면 장부를 «안 올라감» 으로 — stored=true 로 남으면 다음 저장이 올리기를 건너뛰어 없는 파일을 가리킨다.
       if (objectGone) {
-        await itemsPool.query(`UPDATE org_app_blob SET stored = FALSE WHERE sha256 = $1 AND store = $2`, [h, kind])
+        await dataStores.apps(itemsPool).query(`UPDATE org_app_blob SET stored = FALSE WHERE sha256 = $1 AND store = $2`, [h, kind])
           .catch((err) => logger.error({ err: String(err), h }, "정리 뒤 장부 되돌리기 실패 — 이 지문의 다음 저장이 올리기를 건너뛸 수 있다(#4481)"));
         cacheDrop(cacheKey(kind, tenant, h));
       }

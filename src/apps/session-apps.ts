@@ -14,6 +14,7 @@
 //  ★ 처음엔 «주인만» 이었다(세션 하나에 사람 하나를 전제로 만들었다). 초대받아 같이 일하는 사람이 앱을 못 붙이고 못 쓰는 것은
 //   의도가 아니라 빠진 경우였다(원준 2026-10-11 «초대받은 세션에서 못 하게 할 이유가 뭐임») — 들어갈 수 있는 사람이면 된다.
 //   ③(그 사람 자신의 동의)이 사람마다 따로라, 초대받은 사람도 제가 동의한 앱 · 범위까지만 쓴다.
+import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { itemsPool } from "../db/client.js";
@@ -57,11 +58,11 @@ export async function listAttachedApps(sessionId: string): Promise<SessionAppRow
  */
 export async function attachAppRow(sessionId: string, appId: string, memberId: string): Promise<boolean> {
   // ON CONFLICT 타깃에 tenant_id — ensureTenantColumn 이 PK 를 (tenant_id, session_id, app_id)로 재작성한다(upsertGrant 와 같은 규약).
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_app(session_id, app_id, member_id, attached_at, detached_at)
        VALUES($1,$2,$3,now(),NULL)
      ON CONFLICT (tenant_id, session_id, app_id) DO UPDATE SET
-       member_id=EXCLUDED.member_id, attached_at=now(), detached_at=NULL
+       member_id=EXCLUDED.member_id, attached_at=now(), detached_at=NULL, instruction_receipt=NULL
        WHERE org_session_app.detached_at IS NOT NULL OR org_session_app.member_id <> EXCLUDED.member_id
      RETURNING app_id`, [sessionId, appId, memberId]);
   return (r.rowCount ?? 0) > 0;
@@ -69,7 +70,7 @@ export async function attachAppRow(sessionId: string, appId: string, memberId: s
 
 /** 뗀다. 돌려주는 값 = 붙어 있던 것을 이번에 뗐나(이미 떼어져 있었으면 false). */
 export async function detachAppRow(sessionId: string, appId: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_app SET detached_at=now() WHERE session_id=$1 AND app_id=$2 AND detached_at IS NULL`, [sessionId, appId]);
   return (r.rowCount ?? 0) > 0;
 }
@@ -79,7 +80,7 @@ export async function detachAppRow(sessionId: string, appId: string): Promise<bo
  *  #4684 — 그때 **붙어 있던** 세션 id 를 돌려준다(그 세션들의 앱 폴더를 떼야 한다 — 기록이 지워진 뒤엔 찾을 길이 없다).
  */
 export async function pruneSessionApps(appId: string): Promise<string[]> {
-  const r = await itemsPool.query(`DELETE FROM org_session_app WHERE app_id=$1 RETURNING session_id, detached_at`, [appId]);
+  const r = await dataStores.agents(itemsPool).query(`DELETE FROM org_session_app WHERE app_id=$1 RETURNING session_id, detached_at`, [appId]);
   return [...new Set(r.rows.filter((x) => x.detached_at == null).map((x) => String(x.session_id)))];
 }
 
@@ -91,7 +92,7 @@ export async function pruneSessionApps(appId: string): Promise<string[]> {
 export async function carrySessionApps(fromId: string, toId: string, undo?: UndoSessionCarry[]): Promise<number> {
   if (!fromId || !toId || fromId === toId) return 0;
   // ON CONFLICT 타깃에 tenant_id — attachAppRow 와 같은 규약(ensureTenantColumn 이 PK 를 (tenant_id, session_id, app_id)로 재작성한다).
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_app(session_id, app_id, member_id, attached_at, detached_at)
        SELECT $2, app_id, member_id, attached_at, NULL FROM org_session_app WHERE session_id=$1 AND detached_at IS NULL
      ON CONFLICT (tenant_id, session_id, app_id) DO NOTHING
@@ -100,7 +101,7 @@ export async function carrySessionApps(fromId: string, toId: string, undo?: Undo
     // INSERT가 실제 추가한 행만 대상이다. 같은 키에 누군가 다시 붙였으면 xmin이 달라진다.
     const added = JSON.stringify(r.rows);
     undo.push(async () => {
-      await itemsPool.query(
+      await dataStores.agents(itemsPool).query(
         `DELETE FROM org_session_app a USING jsonb_to_recordset($2::jsonb) AS saved(tenant_id uuid, app_id text, version text)
          WHERE a.session_id=$1 AND a.tenant_id=saved.tenant_id AND a.app_id=saved.app_id
            AND a.xmin::text=saved.version AND a.detached_at IS NULL`, [toId, added]);
@@ -114,7 +115,7 @@ export async function carrySessionApps(fromId: string, toId: string, undo?: Undo
  *  안 지우면 그 id 가 다시 맞추기 묶음에 계속 끼어든다. 지운 수.
  */
 export async function dropSessionApps(sessionId: string): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_session_app WHERE session_id=$1`, [sessionId]);
+  const r = await dataStores.agents(itemsPool).query(`DELETE FROM org_session_app WHERE session_id=$1`, [sessionId]);
   return r.rowCount ?? 0;
 }
 
@@ -149,7 +150,7 @@ export async function recordAppFolderSync(
   opts: { at?: number; ifOlderThan?: number } = {},
 ): Promise<{ written: boolean; prev: { bound: string[]; state: AppFolderState } | null }> {
   // ON CONFLICT 타깃에 tenant_id — attachAppRow 와 같은 규약(ensureTenantColumn 이 PK 를 (tenant_id, session_id)로 재작성한다).
-  const q = await itemsPool.query(
+  const q = await dataStores.agents(itemsPool).query(
     `WITH prev AS (SELECT bound, state FROM org_session_app_folder WHERE session_id=$1)
      INSERT INTO org_session_app_folder(session_id, bound, state, detail, checked_at)
        VALUES($1, COALESCE($2::jsonb, '[]'::jsonb), $3, $4, to_timestamp($5::double precision / 1000))
@@ -169,7 +170,7 @@ export async function recordAppFolderSync(
 
 /** 주기 맞추기가 어긋남을 고쳤다 — 그 세션 행의 고친 횟수를 올린다(사건 경로가 놓친 것을 재는 자). */
 export async function markAppFolderFixed(sessionId: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_session_app_folder SET fixed_count=fixed_count+1, last_fixed_at=now() WHERE session_id=$1`, [sessionId]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_session_app_folder SET fixed_count=fixed_count+1, last_fixed_at=now() WHERE session_id=$1`, [sessionId]);
 }
 
 /**
@@ -208,7 +209,7 @@ export async function appFolderSyncTargets(limit: number, recheckMs: number): Pr
 
 /** 끝났거나 이어졌거나 세션 행이 없는 세션의 맞춘 기록을 지운다(그 컨테이너는 이미 없다). 지운 수. */
 export async function pruneAppFolderSyncRecords(): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_session_app_folder f WHERE NOT EXISTS (
        SELECT 1 FROM org_session_state s WHERE s.id = f.session_id AND s.exited_at IS NULL AND s.superseded_by IS NULL)`);
   return r.rowCount ?? 0;

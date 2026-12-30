@@ -10,6 +10,7 @@
 // domainmap 측 검증·change_log 기록은 코어가 단일 경로로 수행(이중 감사 = 의도된 설계).
 // actor-type 매핑: ctx.source==='mcp' → actor.type 'agent'(에이전트 쓰기는 도메인 단에서 가드),
 // 웹/기타 → 'human'(구 x-actor-type 헤더 생략과 동일 — 기존 거동 무변경).
+import { dataStores } from "../db/data-stores.js";
 import { z } from "zod";
 import { dmRead, dmWrite, webActor } from "./domainmap-compat.js";
 import { history, restore } from "../domainmap/core/changelog.js";
@@ -235,7 +236,7 @@ const dmMappingMove: Capability = {
       if (!tcat) throw new HttpError(400, "no such target category: " + input.domainId);
       const origin = ctx?.source === "mcp" ? "agent" : "human";
       try {
-        await itemsPool.query("UPDATE mapping SET category_id=$1, status='confirmed', origin=$2, updated_at=now() WHERE id=$3",
+        await dataStores.brain(itemsPool).query("UPDATE mapping SET category_id=$1, status='confirmed', origin=$2, updated_at=now() WHERE id=$3",
           [input.domainId, origin, input.id]);
       } catch (err) {
         // mapping_target_category_uq(target_kind,target_id,category_id) 충돌 → 409 한국어 번역.

@@ -10,6 +10,7 @@
 //
 //  주인(flags.owner) — 게이트웨이가 교대되는 동안 두 프로세스가 같은 행을 돌리지 않게 한다. 걸음마다 holdAppTask 로 «아직 내 것인가» 를 묻는다.
 //   아니면(취소됐거나 다른 프로세스가 이어받았으면) 멈춰야 한다. 이 물음이 살아 있다는 표시(updated_at)를 겸한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { APP_PROFILE, markFinished } from "./task-store.js";
@@ -38,7 +39,7 @@ export async function openAppTask(o: { requester: string; marker: string; busyMa
     const busy = await db.query(`SELECT id FROM org_task WHERE requester_session = ANY($1::text[]) AND status IN ('queued','running') ORDER BY id DESC LIMIT 1`,
       [[o.marker, ...(o.busyMarkers ?? [])]]);
     if (busy.rows.length) return { busy: Number(busy.rows[0].id) };
-    const r = await db.query(
+    const r = await dataStores.agents(db).query(
       `INSERT INTO org_task(requester, requester_session, prompt, harness, exec_profile, flags, node_id, status, started_at, attempt, max_attempts, timeout_sec)
        VALUES ($1, $2, $3, '${APP_PROFILE}', '${APP_PROFILE}', jsonb_build_object('owner', $4::text), $5, 'running', now(), 1, 1, $6) RETURNING id`,
       [o.requester, o.marker, o.label, o.owner, CENTRAL, LOST_SEC]);
@@ -50,7 +51,7 @@ export async function openAppTask(o: { requester: string; marker: string; busyMa
 
 /** 아직 내가 돌리는 행인가. 맞으면 살아 있다는 표시도 남긴다. db 를 주면 그 트랜잭션 안에서 묻는다(저장과 함께 확정하려고). */
 export async function holdAppTask(id: number, owner: string, db: Db = itemsPool): Promise<boolean> {
-  return (await db.query(`UPDATE org_task SET updated_at = now() WHERE ${MINE} RETURNING id`, [id, owner])).rows.length > 0;
+  return (await dataStores.agents(db).query(`UPDATE org_task SET updated_at = now() WHERE ${MINE} RETURNING id`, [id, owner])).rows.length > 0;
 }
 
 /** 돌리던 프로세스가 사라진 행들. */
@@ -63,7 +64,7 @@ export async function staleAppTasks(staleMs: number = APP_TASK_STALE_MS): Promis
 
 /** 사라진 프로세스의 행을 이어받는다. 그 사이 되살아났거나 남이 먼저 받았거나, 너무 여러 번 이어받은 행이면 false. */
 export async function takeAppTask(id: number, owner: string, staleMs: number = APP_TASK_STALE_MS, maxTakes: number | null = MAX_TAKES): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET flags = flags || jsonb_build_object('owner', $2::text), attempt = attempt + 1, updated_at = now()
       WHERE id = $1 AND exec_profile = '${APP_PROFILE}' AND status = 'running' AND ($4::int IS NULL OR attempt <= $4) AND updated_at < now() - $3::int * interval '1 millisecond' RETURNING id`, [id, owner, staleMs, maxTakes]);
   return r.rows.length > 0;

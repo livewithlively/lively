@@ -29,10 +29,14 @@ const route = (kind, why, paths) => ({
 });
 
 export const capabilityRules = [
+  cap("human", "공용 슬랙 봇에서 담당을 다시 호출하도록 허용하거나 중지할 때 관리자가 대상 규칙 한 건과 현재 권한을 확인한다.",
+    `agent_connection_set`),
+  cap("human", "과업을 자동으로 닫을 조건과 당시의 확인 항목을 사람이 직접 확정한다.",
+    `task_completion_rule_v6`),
   cap("human", "사람 관리자가 담당에게 허용할 설치 앱과 해당 판의 도구를 확인하고 정한다.",
     `agent_app_tools agent_app_tools_set`),
   cap("human", "승인·계정·자격을 정하는 사람이 직접 처리한다. 허용과 회수를 합친 동작은 자동으로 허용하지 않는다.",
-    `agent_access_decide agent_account_keys agent_personal_use_set agent_memory_leader agent_run_now
+    `agent_retirement agent_handover agent_access_decide agent_account_keys agent_personal_use_set agent_memory_leader agent_run_now
     org_agent_record_set org_record_session_apply_set org_vault_set`),
   cap("human", "담당 배정·평가·판정은 대화의 실제 신원과 판정자를 구분한다.",
     `agent_exposure agent_overview assessment_add metric_def_audit question_answer record_inbox review_confirm`),
@@ -71,7 +75,7 @@ export const capabilityRules = [
   cap("transport", "앱 서버·화면·기기·실행기의 전용 자격으로 호출하거나 자료를 전달한다.",
     `org_runner_hook_report app_credential_call app_folder_limits app_folder_usage_report me_harness_report
     org_runner_assets org_runner_hooks org_app_chat_send org_app_launch org_app_project_file org_app_project_files
-    org_app_tool_call session_project_context session_project_context_applied`),
+    org_app_tool_call session_project_context session_project_context_applied session_app_instructions_applied`),
   cap("transport", "화면에서 연결·상담을 열거나 답을 가져온다. 에이전트가 같은 대화를 재호출하지 않게 한다.",
     `me_connect_close me_connect_open me_connect_turn me_liv_open me_liv_session project_chat_get project_chat_turn
     project_chat_turn_log project_chat_turn_stop`),
@@ -106,10 +110,6 @@ export const capabilityRules = [
     `org_distill_duty_category_list slack_bridge_call`),
   cap("human", "본인의 요청 조회·권한 회수는 사람이 화면에서 확인한다. 동의를 부여하거나 다른 사람의 권한을 대리하지 않는다.",
     `agent_access agent_access_revoke`),
-  cap("review", "연결·발행·처리 도구는 있지만 연결·승격 요청을 읽는 도구가 없다. 본인 확인과 오류·원본 정보의 표시 범위를 먼저 검토한다.",
-    `workspace_links_list workspace_promotions_list`),
-  cap("review", "댓글 조회·작성·반응이 화면에만 있다. 에이전트의 작성 명의·댓글 원본 접근·중복 등록 방지를 먼저 확인한다.",
-    `knowledge_comments knowledge_comment_post knowledge_comment_reaction`),
   cap("human", "계정·외부 연결과 조직 채널의 개인별 정보는 현재의 공개 범위를 먼저 지킨다.",
     `agent_account agent_accounts agent_git_credentials me_slack_channels`),
   cap("ui", "화면의 계정·교육·설치·사용 현황을 조립하거나 개인별 선택을 미리 보여 준다.",
@@ -123,8 +123,6 @@ export const capabilityRules = [
     `dm_debt_list`, "debt_list"),
   cap("human", "담당 자산의 이름과 본인 동의 상태는 사람이 확인한다. 자산 원문과 다른 사람의 상태를 대화에 추가하지 않는다.",
     `agent_assets agent_personal_use`),
-  cap("review", "신규 프로젝트의 기본 공개 방식과 휴지통으로 옮긴 파일의 목록은 변경과 다른 읽기 동작이다. 반환 대상 범위를 먼저 확인한다.",
-    `project_access_get source_trash_list`),
   cap("related", "일반 설정은 org_runtime_update로 처리한다. 초기화 중 값이 비었을 때만 채우는 화면 경로를 구분한다.",
     `org_context_job_runner_fill`, "org_runtime_update"),
 ];
@@ -139,12 +137,20 @@ export const routeRules = [
   route("transport", "저장소 준비는 실행 위치별로 파일과 자격을 확인하는 절차다.", `
     POST:v6/projects/:id/provision GET:v6/projects/:id/provision/status
   `),
-  route("related", "활동과 세션의 업무를 다루는 도구가 있다. 화면과 요청 범위가 같은지는 따로 확인한다.", `
-    GET:v6/projects/:id/activity POST:v6/projects/:id/sessions/:sid/task
+  route("related", "활동 이력은 activity_list가 같은 프로젝트를 지정해 읽는다.", `
+    GET:v6/projects/:id/activity
   `),
-  route("review", "프로젝트 규칙·담당·다른 세션의 업무는 범위와 호출 신원을 분리해 검토한다.", `
-    GET:v6/projects/:id/rules POST:v6/projects/:id/rules GET:v6/projects/:id/agents GET:v6/projects/:id/sessions
-    POST:v6/projects/:id/sessions GET:v6/projects/:id/sessions/:sid/tasks PUT:v6/projects/:id/sessions/:sid/tasks
+  route("human", "공유 작업 규칙을 고치면 뒤에 열리는 모든 대화의 지시가 달라진다. project_rules_get_v6는 읽기만 제공한다.", `
+    POST:v6/projects/:id/rules
+  `),
+  route("transport", "실행 중인 훅이 생성한 프로젝트 안내 파일의 최신 본문과 바이트 수를 받는다. 규칙을 읽는 도구에는 자동 생성된 문서 전체가 필요하지 않다.", `
+    GET:v6/projects/:id/agents
+  `),
+  route("same", "세션을 여는 기존 화면도 session_create와 같은 담당·프로젝트·과업·초대·실행 위치 검사를 사용한다.", `
+    POST:v6/projects/:id/sessions POST:terminal/sessions
+  `),
+  route("same", "이전 PUT 주소와 project_session_tasks_set_v6의 POST는 projectQueueUpdate를 함께 쓴다.", `
+    PUT:v6/projects/:id/sessions/:sid/tasks
   `),
   route("fallback", "상용 기능이 없는 서버의 안내 응답이다. 실제 업무는 상용 기능 정의표가 맡는다.", `
     GET:source-vis-policy GET:source-vis-policy/targets POST:source-vis-policy POST:source-vis-policy/backfill
@@ -197,7 +203,7 @@ export const routeRules = [
   route("human", "대화 실행·전환·참여·삭제와 재전송은 해당 대화와 기기에서 본인 선택을 확인한다.", `
     DELETE:terminal/sessions/:id DELETE:terminal/sessions/:id/place DELETE:v6/sessions/:id GET:terminal/sessions
     GET:terminal/sessions/:id GET:terminal/sessions/:id/outbox GET:terminal/sessions/:id/place
-    GET:terminal/sessions/:id/prompts POST:terminal/session-trash POST:terminal/sessions
+    GET:terminal/sessions/:id/prompts POST:terminal/session-trash
     POST:terminal/sessions/:id POST:terminal/sessions/:id/ai-login POST:terminal/sessions/:id/effect
     POST:terminal/sessions/:id/fork POST:terminal/sessions/:id/handoff POST:terminal/sessions/:id/leave
     POST:terminal/sessions/:id/leave-invite POST:terminal/sessions/:id/outbox/:oid/discard
@@ -220,9 +226,11 @@ export const routeRules = [
     GET:terminal/browse/moved GET:terminal/browse/similar POST:terminal/browse/mkdir POST:terminal/browse/rename
     POST:terminal/browse/trash/purge POST:terminal/browse/trash/restore PUT:terminal/browse/file
   `),
-  route("review", "대화별 참가자·실행 신원과 본문 접근 확인이 필요하다. 적용 범위가 session_runs와 같다고 가정하지 않는다.", `
-    GET:terminal/session-ledger GET:v6/projects/:id/session-logs GET:v6/session-journal GET:v6/session-search
-    GET:v6/session-search/hits GET:v6/session-search/messages GET:v6/sessions GET:v6/sessions/:id/footprint
-    GET:v6/sessions/:id/subagents POST:v6/session-search/messages
+  route("ui", "사람의 세션 탐색 화면은 열람자·초대·보관 정책을 적용한 대화 원문과 부분 검색 결과를 보여 준다. 실행 번호 조회 권한으로 타인의 대화 원문을 제공하지 않는다.", `
+    GET:v6/projects/:id/session-logs GET:v6/session-journal GET:v6/session-search
+    GET:v6/session-search/hits GET:v6/session-search/messages GET:v6/sessions GET:v6/sessions/:id/subagents POST:v6/session-search/messages
+  `),
+  route("human", "내 대화 흔적의 일괄 삭제 범위와 실제 보관된 자격을 확인하는 화면이다. 작업 도구는 해당 실행과 내 과업만 확인한다.", `
+    GET:terminal/session-ledger GET:v6/sessions/:id/footprint
   `),
 ];

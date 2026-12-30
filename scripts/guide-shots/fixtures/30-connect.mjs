@@ -430,12 +430,12 @@ export default function routes(world) {
     } : undefined)],
 
     // ══ 7. 대시보드 (#/app/dashboard) ════════════════════════════════════════════════════════
-    //  화면: web/dash/shell.ts. 프로젝트, 알림, 세션 칸은 00-shell.mjs 와 10-projects.mjs 의 응답으로 선다. 여기는 나머지 칸이다.
+    //  화면: apps/builtin/dashboard/ui/shell.ts. 프로젝트, 알림, 세션 칸은 00-shell.mjs 와 10-projects.mjs 의 응답으로 선다. 여기는 나머지 칸이다.
 
-    // 인사 줄의 「시작하기 n/m」「온보딩 n/m」 칩. 둘 다 끝난 사람이라 칩이 없다(web/dash/shell.ts fillOnboarding).
+    // 인사 줄의 「시작하기 n/m」「온보딩 n/m」 칩. 둘 다 끝난 사람이라 칩이 없다(apps/builtin/dashboard/ui/shell.ts fillOnboarding).
     ['GET', '/api/ui/me/onboarding', () => ({ status: { complete: true, done: 4, total: 4, pct: 100 } })],
     ['GET', '/api/ui/org/onboarding', () => ({ complete: true, done: 5, total: 5, pct: 100 })],
-    // 대시보드 배치. 저장한 것이 없으면 기본 배치로 선다(web/dash/prefs.ts dashPrefsSync).
+    // 대시보드 배치. 저장한 것이 없으면 기본 배치로 선다(apps/builtin/dashboard/ui/prefs.ts dashPrefsSync).
     ['GET', '/api/ui/v6/dash-prefs', () => ({ saved: false })],
     // 작업 로그에 이름을 붙일 사람들. 꼴: src/activity/store.ts dashPeople.
     ['GET', '/api/ui/dash/people', () => ({
@@ -448,7 +448,7 @@ export default function routes(world) {
         project_id: x.project, session_id: null, committed_at: at(x.minutesAgo), created_at: at(x.minutesAgo),
       })),
     } : undefined)],
-    // 「라이블리 로그」. 꼴: web/dash/widget-lively-log.ts fillLivelyLogTimeline 이 읽는 칸.
+    // 「라이블리 로그」. 꼴: apps/builtin/dashboard/ui/widget-lively-log.ts fillLivelyLogTimeline 이 읽는 칸.
     ['GET', '/api/ui/me/lively-log', (req) => {
       const span = { '24h': 1440, '7d': 7 * 1440, '30d': 30 * 1440 }[req.query.get('window')] || 7 * 1440;
       const hit = MY_LOG.filter((x) => x.minutesAgo <= span).sort((x, y) => x.minutesAgo - y.minutesAgo);

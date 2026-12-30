@@ -1,5 +1,6 @@
 // 같은 도구로 온 쓰기 요청을 진입점에 관계없이 한 번만 받는다. 권한 검사 뒤, 외부 효과 전에 부른다.
 // 글·응답·비밀번호는 기록하지 않는다. 연결이 끊겨 결과를 모르는 경우도 자동으로 재시도하지 않는다.
+import { dataStores } from "../db/data-stores.js";
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { itemsPool } from "../db/client.js";
@@ -38,7 +39,7 @@ export interface RequestLog {
 const db: RequestLog = {
   async claim(key, payload) {
     // tenant_id는 이 웍스의 세션에서만 구한다. DB 소유자로 들어와도 다른 웍스 행은 보지 않는다.
-    const inserted = await itemsPool.query(
+    const inserted = await dataStores.apps(itemsPool).query(
       `INSERT INTO org_operation_request(request_key,payload_hash,state) VALUES ($1,$2,'pending')
        ON CONFLICT (tenant_id,request_key) DO NOTHING RETURNING request_key`, [key,payload]);
     if (inserted.rowCount) return "new";
@@ -47,7 +48,7 @@ const db: RequestLog = {
     return !old ? "unknown" : old.payload_hash === payload ? old.state : "conflict";
   },
   async end(key, state) {
-    await itemsPool.query(
+    await dataStores.apps(itemsPool).query(
       `UPDATE org_operation_request SET state=$2,finished_at=now()
        WHERE request_key=$1 AND tenant_id=${TENANT_DEFAULT_EXPR} AND state='pending'`, [key,state]);
   },

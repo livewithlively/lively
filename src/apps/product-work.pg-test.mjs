@@ -1,0 +1,163 @@
+// 실제 웍스 두 곳에 설치한 앱의 쓰기, 구독, 승인, 업무 접수, 결과와 과업 상태까지 잇는다.
+// 외부 계정과 하네스는 사용하지 않는다. 시험 큐의 대기 시각만 앞당기고 전용 실행기로 직접 꺼낸다.
+import { readFileSync } from "node:fs";
+import { D, policyWorld } from "../v6/record/test-world.mjs";
+
+await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,mintToken,callIt,scopes,token})=>{
+  const here=fn=>inW(W1,fn), q=(t,p)=>sql(W1,t,p);
+  const {createRuntime}=await import(D+"/agent-runtime/runtime.js");
+  const {FakeExecutor}=await import(D+"/agent-runtime/examples.js");
+  const {deliverSignals,sourceTaskForRun}=await import(D+"/agent-runtime/event-queue.js");
+  const {checkOverdueTasks,publishTaskChange}=await import(D+"/apps/product-events.js");
+  const {setTaskCompletionRule}=await import(D+"/apps/task-results.js");
+  const {parseAppManifest}=await import(D+"/apps/manifest.js");
+  const person=await here(()=>mintToken({userId:"u1",memberId:"u1",scopes,
+    followMemberScopes:true,expiresInSec:600,label:"과업 증빙 시험"},"pgt")).then(x=>x.token);
+  for(const app of ["projects","company-brain"]){
+    const manifest=parseAppManifest(JSON.parse(readFileSync(new URL("../../apps/builtin/"+app+"/lively-app.json",import.meta.url),"utf8")));
+    await q(`INSERT INTO org_app(id,version,title,manifest,status,content_hash,source,enabled)
+      VALUES ($1,$2,$3,$4,'active','test','{"kind":"builtin"}',true)`,[app,manifest.version,manifest.title,JSON.stringify(manifest)]);
+  }
+  const key="worker";
+  await define(W1,{key,name:"담당",sponsor_member:"sp",charter_md:"확인 항목을 검토한다.",
+    routines:[{key:"review",title:"변경 점검",task_md:"변경 내용을 확인한다.",enabled:true,cron:""}],
+    requesters:[{kind:"all"},{kind:"app",id:"projects"},{kind:"app",id:"company-brain"}]});
+  const [{member_id}]=await q("SELECT member_id FROM agent WHERE key=$1",[key]);
+  const [{id:projectId}]=await q("INSERT INTO project(name,created_by,invite_only) VALUES('후속 검토','u1',false) RETURNING id");
+  const subscribe=(trigger,name,app="projects",mapping={project:"project_id"},extra={})=>here(()=>
+    record.call("agent_trigger_set",{surface:"web",member:"sp",asker:"sp"},
+      {agent:key,trigger,revision:0,apply:true,reason:"변경 내용을 확인합니다.",
+        patch:{app,kind:"event",name,duty:"review",delay_seconds:600,mapping,...extra}}));
+  await subscribe("newtask","task.created");
+  const queued=async name=>q("SELECT * FROM agent_event_queue WHERE signal->>'name'=$1 ORDER BY created_at,id",[name]);
+  const quick=[],executor=new FakeExecutor(),account={kind:"workspace_key",provider:"anthropic"};
+  const runtime=createRuntime({policy:()=>P,messenger:()=>null,executor,
+    account:async()=>({account,use:account,availability:{available:true,code:"ready",message:"",fix:null,until:null}}),
+    isManager:async()=>false,later:(fn,ms)=>{if(ms<=100)quick.push(fn);},now:Date.now});
+  const drain=()=>here(async()=>{while(quick.length)await quick.shift()();});
+  const create=async title=>{
+    const res=await callIt(person,"task_create_v6",{projectId,name:title,assignees:[member_id]});
+    if(!res.ok || !res.json?.task) throw new Error("과업 생성 실패 "+res.text.slice(0,240));
+    return res.json.task;
+  };
+  const start=async id=>{
+    const row=(await queued("task.created")).find(r=>r.signal.fields.task_id===id);
+    if(!row) throw new Error("접수한 사건이 없습니다.");
+    await q("UPDATE agent_event_queue SET available_at=now()-interval '1 second' WHERE id=$1",[row.id]);
+    let launched;
+    await here(()=>deliverSignals(async r=>(launched=await runtime.startWork(r)),1));
+    await drain();
+    return launched?.runId;
+  };
+  const finish=async(runId,out={status:"done",text:"검토 자료는 원래 실행에서만 엽니다."})=>{
+    const last=executor.of(runId).at(-1);
+    if(!last){
+      const result=await q("SELECT state,work->>'agentKey' AS agent FROM org_agent_run WHERE id=$1",[runId?.slice(1)]);
+      throw new Error("업무가 시작되지 않았습니다. "+JSON.stringify(result));
+    }
+    executor.end(last.ref,out);
+    await here(()=>runtime.segmentEnded(last.ref));
+    await drain();
+  };
+  const proof=async id=>callIt(person,"task_work_results_v6",{id}).then(r=>r.json?.results?.[0]);
+  const status=async id=>(await q("SELECT status FROM project WHERE id=$1",[id]))[0].status;
+  const addChecks=async task=>{
+    const [{id:list}]=await q("INSERT INTO task_checklist(task_id,name) VALUES($1,'점검') RETURNING id",[task]);
+    const [{id}]=await q("INSERT INTO task_checklist_item(checklist_id,name,done) VALUES($1,'원문 확인',true) RETURNING id",[list]);
+    await here(()=>setTaskCompletionRule(task,"checklist",{userId:"u1"},false));
+    return id;
+  };
+  const task=await create("회의 변경 사항");
+  await here(()=>publishTaskChange(null,task,projectId,{user:{userId:"u1"}}));
+  const events=await queued("task.created");
+  chk("01 공개 과업을 만들면 재전송해도 제목 없는 사건 한 건을 접수한다",events.length===1 &&
+    events[0].signal.fields.task_id===task.id && !JSON.stringify(events[0]).includes(task.name),events.map(r=>r.signal));
+  chk("02 다른 웍스에는 같은 사건을 만들지 않는다",!(await sql(W2,"SELECT id FROM agent_event_queue")).length);
+  const run=await start(task.id);
+  chk("03 변환한 입력에서 제외한 과업 번호도 원래 사건을 통해 확인한다",
+    !!run && await here(()=>sourceTaskForRun(run))===task.id,run);
+  if(!run) { console.error((await queued("task.created")).map(r=>[r.state,r.reason])); return; }
+  const close=await callIt(await token(run),"task_set_status_v6",{id:task.id,status:"done",reason:"업무 수행 중"});
+  chk("04 접수한 담당이 자기 실행을 완료 기준으로 대신할 수 없다",!close.ok && await status(task.id)==="todo",close.text.slice(0,140));
+  await finish(run);
+  const recorded=await proof(task.id);
+  chk("05 결과와 담당을 남겨도 수동 검토 과업을 완료하지 않고 본문을 공개하지 않는다",recorded?.proof==="review" &&
+    recorded.run_id===run && await status(task.id)==="todo" && !JSON.stringify(recorded).includes("검토 자료"),recorded);
+  const auto=await create("자동 점검");
+  await addChecks(auto.id);
+  const approved=await start(auto.id);
+  await finish(approved);
+  const completed=await proof(auto.id);
+  chk("06 지정한 내용과 담당과 권한과 증빙이 모두 맞을 때에만 완료한다",await status(auto.id)==="done" &&
+    completed?.proof==="completed" && completed.checks===1 && completed.total===1,completed);
+  const changed=await create("변경 항목 검토");
+  const item=await addChecks(changed.id);
+  const pending=await start(changed.id);
+  await q("UPDATE task_checklist_item SET name='추가 원문 두 건' WHERE id=$1",[item]);
+  await finish(pending);
+  chk("07 실행 중 확인 항목을 바꾸면 체크된 수가 같아도 다시 검토한다",await status(changed.id)==="todo" && (await proof(changed.id))?.proof==="review");
+  const lost=await create("담당 변경");
+  await addChecks(lost.id);
+  const former=await start(lost.id);
+  await q("UPDATE project SET assignee=NULL WHERE id=$1",[lost.id]);
+  await q("DELETE FROM task_assignee WHERE task_id=$1",[lost.id]);
+  await finish(former);
+  chk("08 담당에서 제외된 뒤 결과가 와도 완료하지 않는다",await status(lost.id)==="todo" && (await proof(lost.id))?.proof==="restricted");
+  const retry = await create("증빙 저장 중 연결 끊김");
+  await addChecks(retry.id);
+  const delayed = await start(retry.id);
+  const { loadRun } = await import(D+"/v6/record/run-store.js");
+  // 일회용 시험 DB에서 증빙 쓰기만 실패시켜 실제 트랜잭션이 함께 취소되는지 본다.
+  await own.query("ALTER TABLE org_agent_run ADD CONSTRAINT test_task_proof CHECK (NOT (work ? 'taskProof')) NOT VALID");
+  try {
+    await finish(delayed);
+  } finally {
+    await own.query("ALTER TABLE org_agent_run DROP CONSTRAINT test_task_proof");
+  }
+  chk("08a 증빙을 쓰지 못해도 허용은 종료되며 과업 변경은 남지 않는다", (await here(()=>loadRun(delayed))).closed && await status(retry.id)==="todo" && !(await proof(retry.id)));
+  await here(()=>runtime.sweep());
+  await drain();
+  const recovered = await proof(retry.id);
+  chk("08b 정비가 증빙을 다시 연결해도 종료된 실행 권한으로 완료할 수 없다",
+    recovered?.proof==="restricted" && await status(retry.id)==="todo", recovered);
+  await subscribe("late","task.overdue");
+  await q("UPDATE project SET due_date=to_char((now() AT TIME ZONE 'Asia/Seoul')::date-1,'YYYY-MM-DD') WHERE id=$1",[task.id]);
+  await here(()=>checkOverdueTasks());
+  chk("09 구독 전에 지난 기한으로 새 업무를 시작하지 않는다",!(await queued("task.overdue")).length);
+  await q("UPDATE agent_work_trigger SET updated_at=now()-interval '2 days' WHERE key='late'");
+  await define(W1,{key:"newworker",name:"새 담당",sponsor_member:"sp",charter_md:"기한을 확인합니다.",
+    routines:[{key:"review",title:"기한 점검",task_md:"지난 기한을 확인합니다.",enabled:true,cron:""}],
+    requesters:[{kind:"app",id:"projects"}]});
+  const recent=await here(()=>record.call("agent_trigger_set",{surface:"web",member:"sp",asker:"sp"},
+    {agent:"newworker",trigger:"late",revision:0,apply:true,reason:"기한을 확인합니다.",
+      patch:{app:"projects",kind:"event",name:"task.overdue",duty:"review",delay_seconds:600}}));
+  await here(()=>checkOverdueTasks(Date.now()+70000));
+  await here(()=>checkOverdueTasks(Date.now()+140000));
+  const overdue=await queued("task.overdue");
+  chk("10 같은 기한을 여러 번 검사해도 한 번만 받는다",overdue.length===1);
+  chk("10a 기한이 지나고 합류한 담당은 같은 사건을 받지 않는다",
+    recent.status==="applied" && overdue.length===1 && overdue[0].agent_key===key);
+  await subscribe("note","knowledge.saved","company-brain",{doc:"knowledge_id"});
+  await subscribe("collected","source.collected","company-brain",{item:"source_id"});
+  await q("INSERT INTO category(key,name) VALUES ('work-docs','업무 문서') ON CONFLICT DO NOTHING");
+  const doc="brain-work-6933";
+  const saved=await callIt(person,"knowledge_save",{name:doc,category:"work-docs",type:"reference",title:"검토용 지식",body_md:"검토할 지식 본문"});
+  const notes=await queued("knowledge.saved");
+  chk("11 지식 저장 도구를 쓰면 문서 이름과 판만 구독자에게 알린다",saved.ok && notes.length===1 &&
+    notes[0].signal.fields.knowledge_id===doc && !JSON.stringify(notes).includes("검토할 지식 본문"),[saved.text.slice(0,150),notes.map(n=>n.signal)]);
+  const source=await callIt(person,"source_save",{name:"source-6933",title:"신규 자료",body_md:"공개하지 않을 원문"});
+  const collected=await queued("source.collected");
+  chk("12 원문 저장 도구를 쓰면 원본 번호만 알려준다",source.ok && collected.length===1 &&
+    collected[0].signal.fields.source_id===source.json?.source?.id && !JSON.stringify(collected).includes("공개하지 않을 원문"),[source.text.slice(0,150),collected.map(n=>n.signal)]);
+  if(source.json?.source?.id) {
+    const edited=await callIt(person,"source_save",{id:source.json.source.id,title:"수정한 자료",body_md:"새 본문"});
+    chk("13 수집한 자료를 고쳐도 새 수집으로 세지 않는다",edited.ok && (await queued("source.collected")).length===1,edited.text.slice(0,150));
+  }
+  if(notes.length) {
+    await q("UPDATE knowledge SET visibility='members' WHERE name=$1",[doc]);
+    await q("UPDATE agent_event_queue SET available_at=now()-interval '1 second' WHERE id=$1",[notes[0].id]);
+    let requested=false;
+    await here(()=>deliverSignals(async()=>{requested=true;throw new Error("고친 권한을 확인하지 않았습니다.");},1));
+    chk("14 전달되기 전에 지식의 권한이 바뀌면 원본을 볼 수 없는 담당에게 전달하지 않는다",!requested);
+  }
+});

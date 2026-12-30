@@ -1,5 +1,6 @@
 // org_connector — 커넥터 설정/토큰 레지스트리(프로젝트 #541) + #586 자동 싱크 잡(org_cron) 등록/해제.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { requireConnectionOwner } from "../../auth/member-operation.js";
 import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js";
@@ -89,7 +90,7 @@ export async function upsertConnector(input: ConnectorUpsertInput, actor?: strin
   const enabled = input.enabled ?? before?.enabled ?? false;
   const note = input.note === undefined ? (before?.note ?? null) : input.note;
 
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO org_connector(system, enabled, config, secrets, note, version, updated_at, updated_by)
        VALUES($1,$2,$3::jsonb,$4::jsonb,$5,1,now(),$6)
      ON CONFLICT (tenant_id, system) DO UPDATE SET
@@ -102,7 +103,7 @@ export async function upsertConnector(input: ConnectorUpsertInput, actor?: strin
   //  이미 있으면 enabled 만 토글(관리자가 조정한 주기·파라미터 보존). org_cron 부재 등은 비치명(커넥터 저장은 성공).
   try {
     if (enabled) {
-      await itemsPool.query(
+      await dataStores.agents(itemsPool).query(
         `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
            VALUES($1,$2,'connector_sync',$3::jsonb,600,true,$4)
          ON CONFLICT (tenant_id, id) DO UPDATE SET enabled=true`,
@@ -110,14 +111,14 @@ export async function upsertConnector(input: ConnectorUpsertInput, actor?: strin
       // 일일 full 스윕(#586, notion) — 증분 델타가 구조적으로 못 보는 것들(댓글 단독 변경·멘션 제목 캐시·
       //  아카이브 전파·search 인덱싱 장기 지연)의 수렴 경로. 주기·활성은 관리자가 조정 가능(DO NOTHING).
       if (input.system === "notion") {
-        await itemsPool.query(
+        await dataStores.agents(itemsPool).query(
           `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
              VALUES($1,$2,'connector_sync',$3::jsonb,86400,true,$4)
            ON CONFLICT (tenant_id, id) DO UPDATE SET enabled=true`, // off→on 사이클에서 되살아나야(리뷰: DO NOTHING 은 영구 비활성)
           [`sync-${input.system}-full`, `${spec.label} 일일 전체 스윕(아카이브·완결성)`, JSON.stringify({ system: input.system, full: true }), actor ?? null]);
       }
     } else {
-      await itemsPool.query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`, [[`sync-${input.system}`, `sync-${input.system}-full`]]);
+      await dataStores.agents(itemsPool).query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`, [[`sync-${input.system}`, `sync-${input.system}-full`]]);
     }
   } catch (e) {
     console.warn(`[connector] 자동 싱크 잡 등록 실패(비치명) ${input.system}:`, (e as Error)?.message);
@@ -134,6 +135,6 @@ export async function upsertConnector(input: ConnectorUpsertInput, actor?: strin
 export async function removeConnector(system: string, actor?: string, source?: string): Promise<void> {
   const cur = await itemsPool.query(`SELECT enabled, config, note FROM org_connector WHERE system=$1`, [system]);
   if (!cur.rows[0]) return;
-  await itemsPool.query(`DELETE FROM org_connector WHERE system=$1`, [system]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM org_connector WHERE system=$1`, [system]);
   await audit("org_connector", system, "delete", cur.rows[0], null, actor, source);
 }

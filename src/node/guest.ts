@@ -3,6 +3,7 @@
 //  다른 것은 수명이다. 쓰지 않으면 앱이 끄고, 세션을 열 일이 생기면 여기서 앱에 깨워 달라고 한다. 앱은 알림 스트림으로 듣고 상태를 REST 로 알린다.
 //  상태의 뜻(#6705 · #6706 과 합의): ready 켜져 있음 · idle 꺼져 있지만 깨울 수 있음 · preparing 준비 중 · needs-consent 사람의 동의가 필요함 ·
 //   needs-reboot 컴퓨터를 다시 시작해야 함 · unsupported 이 기기에서 쓸 수 없음 · off 사람이 껐거나 앱이 종료됨.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -102,9 +103,9 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   const { node, token } = existing ? await rotateNodeToken(id, member) : await createNode({ id, name: `${name} (격리)`, kind: "member", owner: member }, member);
   const host = typeof b.host_node === "string" && (await getNode(b.host_node))?.owner_member === member ? b.host_node : null;
   const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
-  const r = await itemsPool.query(`UPDATE org_node SET guest=$2::jsonb, host_node=$3, updated_at=now() WHERE id=$1 RETURNING *`, [id, JSON.stringify(info), host]);
+  const r = await dataStores.runtime(itemsPool).query(`UPDATE org_node SET guest=$2::jsonb, host_node=$3, updated_at=now() WHERE id=$1 RETURNING *`, [id, JSON.stringify(info), host]);
   //  한 컴퓨터의 격리 실행은 하나다. 앱의 자료를 지우고 다시 설치하면 기기 번호가 새로 생겨 옛 노드가 남는데, 그것을 이 컴퓨터의 것으로 보면 꺼진 자리를 고르게 된다.
-  if (host) await itemsPool.query(`UPDATE org_node SET host_node=NULL, updated_at=now() WHERE host_node=$1 AND id<>$2 AND owner_member=$3 AND guest IS NOT NULL`, [host, id, member]);
+  if (host) await dataStores.runtime(itemsPool).query(`UPDATE org_node SET host_node=NULL, updated_at=now() WHERE host_node=$1 AND id<>$2 AND owner_member=$3 AND guest IS NOT NULL`, [host, id, member]);
   return { node: r.rows[0] as OrgNode, token };
 }
 
@@ -152,7 +153,7 @@ export function onGuestReport(cb: GuestListener): () => void { listeners.add(cb)
 export async function reportGuest(member: string, id: string, b: Record<string, unknown>): Promise<void> {
   const next = { ...parseGuestReport(b), at: new Date().toISOString() };
   //  percent 는 준비 중일 때만 뜻이 있다. 지난 값을 지우고 새 값을 얹는다.
-  const r = await itemsPool.query(
+  const r = await dataStores.runtime(itemsPool).query(
     `UPDATE org_node SET guest=(guest - 'percent') || $3::jsonb, updated_at=now() WHERE id=$1 AND owner_member=$2 AND guest IS NOT NULL RETURNING guest, enabled`,
     [id, member, JSON.stringify(next)]);
   if (!r.rowCount) throw new HttpError(404, "등록하지 않은 기기입니다");
@@ -164,12 +165,12 @@ export async function reportGuest(member: string, id: string, b: Record<string, 
 /** 붙어 있는 동안 알린 로그인 표를 남긴다. 꺼진 뒤에도 «로그인 필요» 를 바르게 말하기 위해서다. 자격은 싣지 않는다. */
 export async function rememberGuestLogins(id: string, logins: Record<string, boolean | null>): Promise<void> {
   const known = Object.fromEntries(Object.entries(logins).filter(([, v]) => typeof v === "boolean"));
-  await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{logins}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(known)]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET guest=jsonb_set(guest, '{logins}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(known)]);
 }
 
 /** 중앙의 로그인을 빌려준 것을 남긴다(#6745). 화면이 «내 계정을 쓴다» 고 말하는 근거다. */
 export async function rememberGuestLent(id: string, lent: Record<string, string>): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{lent}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(lent)]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET guest=jsonb_set(guest, '{lent}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(lent)]);
 }
 
 function tell(node: OrgNode, kind: "wake" | "harness", ai?: string): number {

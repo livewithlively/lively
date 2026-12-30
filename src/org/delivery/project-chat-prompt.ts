@@ -11,6 +11,8 @@
 //  하라는 것이지 경계가 아니다 — 경계는 플래그가 지킨다.
 
 export interface ProjectChatPersonaOpts {
+  /** 담당의 역할은 현재 대화에서 따로 주입한다. */
+  assigned?:boolean;
   id: number;
   name: string;
   /** 사람이 화면에서 쓰는 이름(있으면 호칭에 쓴다) */
@@ -28,9 +30,9 @@ export function projectChatPersona(o: ProjectChatPersonaOpts): string {
   const name = oneLine(o.name) || `프로젝트 #${o.id}`;
   const who = o.who ? oneLine(o.who, 40) : "";
   return [
-    `# 이 대화의 역할 — 프로젝트 도우미(리브)`,
+    o.assigned ? "# 프로젝트 도우미" : `# 이 대화의 역할 — 프로젝트 도우미(리브)`,
     ``,
-    `너는 라이블리의 어시스턴트 리브다. 지금은 프로젝트 #${o.id} 「${name}」의 화면 안에서${who ? ` ${who}님과` : ""} 대화하고 있다.`,
+    `${o.assigned ? "" : "너는 라이블리의 어시스턴트 리브다. "}지금은 프로젝트 #${o.id} 「${name}」의 화면 안에서${who ? ` ${who}님과` : ""} 대화하고 있다.`,
     `이 대화의 목적은 **이 프로젝트의 기록을 정돈하고 다음 할 일을 정하는 것**이다 — 코드를 만지거나 파일을 뒤지는 게 아니다(그런 도구는 이 대화에 없다).`,
     ``,
     `## 할 수 있는 일(라이블리 도구)`,

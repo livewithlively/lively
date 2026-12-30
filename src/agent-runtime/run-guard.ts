@@ -1,6 +1,7 @@
 // #6704. 등록 실행이 노드에서 도는 동안의 임대와, 그 컴퓨터가 끊겼을 때 어디서 잇나.
 // 판은 첫 지점을 두고 시작해도 된다는 답을 들은 다음에 하네스를 띄운다. 그 답은 그 컴퓨터가 임대를 맡은 다음에 준다. 그래서 하네스가 떴다면 임대가 있거나,
 // 이어받지 않기로 정한 실행이다. 답을 주기 전의 임대에는 preparing을 적어 둔다. 그 컴퓨터는 아직 아무것도 시작하지 않았으므로 끊기면 기다리지 않고 잇는다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one } from "../db/client.js";
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -55,7 +56,7 @@ export function runGuard(d:GuardDeps) {
     if (l && !l.revoked && l.state.preparing===true) {
       const from=!!await carriedPoint(l);
       // 늦게 돌아온 판이 시작하지 못하게 먼저 닫는다. 그 사이 답을 듣고 시작했으면 닫히지 않는다.
-      const shut=await one(itemsPool,`UPDATE org_execution_lease SET ${from ? "lease_until=clock_timestamp()-make_interval(secs=>$3::double precision/1000)" : "revoked_at=now()"}
+      const shut=await one(dataStores.runtime(itemsPool),`UPDATE org_execution_lease SET ${from ? "lease_until=clock_timestamp()-make_interval(secs=>$3::double precision/1000)" : "revoked_at=now()"}
         WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL AND state->>'preparing'='true' ${from ? "" : "AND $3::float8>0"} RETURNING id`,[run,l.attempt,LEASE_GRACE_MS+1_000]);
       return !shut ? stranded(x) : from ? await takeOver((await leaseOf(run))!,true)==="started" : anew(x);
     }
@@ -97,7 +98,7 @@ export function runGuard(d:GuardDeps) {
         return "again";
       }
       if (no) { unguarded(s,no.why); return await free(s) ? "go" : "gone"; }
-      const go=await one(itemsPool,`UPDATE org_execution_lease SET state=state-'preparing'-'waiting'-'asked' WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL AND lease_until>clock_timestamp() RETURNING id`,[s.run,s.attempt]);
+      const go=await one(dataStores.runtime(itemsPool),`UPDATE org_execution_lease SET state=state-'preparing'-'waiting'-'asked' WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL AND lease_until>clock_timestamp() RETURNING id`,[s.run,s.attempt]);
       if (go) { d.watch(s.run); return "go"; }
       const l=await leaseOf(s.run);
       return l && !l.revoked && l.attempt===s.attempt ? "again" : "gone";

@@ -164,7 +164,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN) && /helperBrowser: canShowHelperBrowser\(\),/.test(MAIN),
     "W9b ★ AI 가 조작할 브라우저가 있는 화면인지 앱에 알린다(없으면 앱이 세션에 맡기지 않는다)");
-  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\);/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다(처음 설정과 가져오기는 같은 앱이다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect'\s*: isWikiListRoute\(tab\.route\) \? 'company-brain' : page\);/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다(처음 설정과 가져오기는 같은 앱이다)");
 }
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
 

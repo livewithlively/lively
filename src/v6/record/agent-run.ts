@@ -2,6 +2,7 @@
 //  · markFeedbackDelivered: 실린 피드백에 그 실행 번호를 적는다(전달됨).
 //  · syncRoutineCrons: 리듬을 정기 작업 행(org_cron 'agent:<key>:<리듬>')에 맞춘다 — 에이전트 변경안이 반영될 때(service.applyChange) 같은 트랜잭션에서.
 //  · runsOfAgent: 그 에이전트의 실행 기록(한눈에 보기의 «행동»).
+import { dataStores } from "../../db/data-stores.js";
 import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
@@ -24,7 +25,7 @@ export async function teamsOfMember(member: string): Promise<string[]> {
 /** 실린 피드백에 그 실행 번호를 적는다 — 이미 다른 실행에 실린 것은 건드리지 않는다(동시에 두 실행이 실었으면 먼저 적은 쪽). */
 export async function markFeedbackDelivered(ids: readonly number[], runId: number): Promise<number> {
   if (!ids.length) return 0;
-  const r = await itemsPool.query(`UPDATE agent_feedback SET delivered_run = $2, delivered_at = now() WHERE id = ANY($1::bigint[]) AND delivered_run IS NULL`, [ids, runId]);
+  const r = await dataStores.agents(itemsPool).query(`UPDATE agent_feedback SET delivered_run = $2, delivered_at = now() WHERE id = ANY($1::bigint[]) AND delivered_run IS NULL`, [ids, runId]);
   return r.rowCount ?? 0;
 }
 
@@ -153,8 +154,8 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: Sc
 
 /**
  * 옛 길(앱 AI 실행)로 돈 기록 — 실행 행(org_app_ai_run)의 record_agent 로 찾는다.
- *  record_agent 가 생기기 전의 실행(옛 실행)은 그 앱에 에이전트가 하나뿐일 때만 그 앱의 실행으로 센다(여럿이면 누구의 실행인지 모른다).
- *  칸이 아직 없는 DB(롤 창 — 42703)는 옛 실행만 본다.
+ *  담당이 없는 옛 실행은 원래 앱 실행 목록에서 기존 열람 권한으로 확인한다.
+ *  지금 앱에 남은 담당 수로 과거 실행의 담당을 추정하지 않는다.
  */
 async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
   //  대화 실행 코어로 돈 일의 손잡이(executor 'agent' · #6667)는 뺀다 — 실제 실행이 coreRunsOf 에 있다. 코어가 받지 않아 실행이 없는 것만 남긴다(왜 돌지 않았는지 볼 자리가 여기뿐이다).
@@ -162,21 +163,19 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
   const own = `(r.executor <> 'agent' OR (r.status = 'failed' AND to_jsonb(r)->>'agent_run' IS NULL))`;
   const cols = `r.id, r.executor, r.label, r.status, r.source, r.job_name, r.created_at, r.started_at, r.ended_at, r.error, r.input_tokens, r.output_tokens,
                 r.result->>'cost_usd' AS cost_usd, r.result->>'num_turns' AS turns`;
-  const soleAgent = agent.app_id
-    ? Number((await q.one(`SELECT count(*)::int AS n FROM agent WHERE app_id = $1 AND stage <> 'retired'`, [agent.app_id]))?.n ?? 0) === 1
-    : false;
   let rows: Row[];
   try {
     await q.all(`SAVEPOINT runs_of_agent`);
     rows = await q.all(
       `SELECT ${cols} FROM org_app_ai_run r
-        WHERE ${own} AND (r.record_agent = $1 OR ($2::text IS NOT NULL AND r.app_id = $2 AND r.record_agent IS NULL AND $3::boolean))
-        ORDER BY r.id DESC LIMIT $4`, [agent.key, agent.app_id ?? null, soleAgent, limit]);
+        WHERE ${own} AND r.record_agent = $1
+        ORDER BY r.id DESC LIMIT $2`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT runs_of_agent`);
   } catch (e) {
     if ((e as { code?: string })?.code !== "42703") throw e;
     await q.all(`ROLLBACK TO SAVEPOINT runs_of_agent`);
-    rows = soleAgent ? await q.all(`SELECT ${cols} FROM org_app_ai_run r WHERE r.app_id = $1 ORDER BY r.id DESC LIMIT $2`, [agent.app_id, limit]) : [];
+    await q.all(`RELEASE SAVEPOINT runs_of_agent`);
+    rows = [];
   }
   return rows.map((r) => ({
     //  손잡이의 이름표는 부탁한 사람의 말일 수 있다 — 에이전트 화면에는 싣지 않는다.

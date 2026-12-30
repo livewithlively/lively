@@ -13,7 +13,7 @@ import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
 import { assertNotAppFolderMount } from "../terminal/app-folder-guard.js";   // #4684 — `.lively/apps` 는 세션 앱 폴더 자리
-import { projectAbsPath } from "./project-fs.js";
+import { projectAbsPath, createProjectFolder } from "./project-fs.js";
 import { projectStorage, type ProjectStorage } from "./project-storage.js";
 import { canSeeProjectRow, effectiveViewer } from "../v6/visibility.js";
 import { viewerOf } from "../capabilities/principal.js";
@@ -48,7 +48,7 @@ import { writeZipStream, zipEntryName, ZipAbortedError, type ZipStreamEntry } fr
 import { projectFoldersUnder, isFolderOrAncestorOf } from "../v6/shared-folder-store.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { uploadEntryOf } from "../ingest/upload-entry.js";   // #4233: 들어온 길(up-sync 훅은 세션 헤더를 싣는다 → AI 가 만든 파일)   // #3787 D: 업로드 마무리는 브라우즈 라우트와 한 함수
-import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
+import { taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
 
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1GB (#1870 — terminal-files 와 동일해야 한다. receiveUpload 스트리밍이라 RAM 무관)
 // 폴더 내려받기(#6005) 상한 — 파일 수만 건다. 걷기 한 번이 멤버 저장소 중계 한 번이고 중앙 목록을 끝까지 쥐어야 해서다.
@@ -237,7 +237,136 @@ export async function planProjectZip(store: ProjectStorage, rels: readonly strin
 //  work.mjs 가 공유폴더 pull(자체 HTTP API: 매니페스트 + /file, 단방향·dotfile 제외)·레포·.lively 마커·실행까지 자동.
 //  (구 단계별 가이드 빌더 buildLocalWorkGuide + /local-work/guide 라우트는 그 한 줄 방식으로 대체되어 제거 — mutagen 은 미사용 placeholder 였음.)
 
-// 한 소스(org 또는 v6)에 대해 파일/세션/타임라인 라우트를 prefix 아래 등록한다.
+type ProjectSource = Pick<ProjectDeps,"getProject"|"ensureFolder">;
+
+// 홈과 프로젝트, API와 MCP 모두 동일한 공개 범위·폴더와 과업을 검증한다.
+export const projectSource: Required<ProjectSource> = {
+  async getProject(id) {
+    const {getProject}=await import("../v6/project-store.js");
+    const p=await getProject(id);
+    return p ? {id:p.id,name:p.name,folder:p.folder} : undefined;
+  },
+  async ensureFolder(project) {
+    const {setProjectFolder}=await import("../v6/project-store.js");
+    const folder=await createProjectFolder(project.id);
+    await setProjectFolder(project.id,folder,{source:"web"});
+    return folder;
+  },
+};
+async function visibleProject(user:LivelyUser,id:number,source:ProjectSource) {
+  const missing=()=>new HttpError(404,"프로젝트를 찾을 수 없습니다");
+  if(!user.userId || !Number.isInteger(id) || id<1) throw missing();
+  const viewer=await effectiveViewer(viewerOf(user));
+  if(viewer!==null && !await canSeeProjectRow(id,viewer)) throw missing();
+  const project=await source.getProject(id);
+  if(!project) throw missing();
+  const folder=project.folder || await source.ensureFolder?.({id,name:project.name});
+  if(!folder) throw new HttpError(400,"프로젝트 폴더가 없습니다");
+  return {project:{id:project.id,name:project.name,folder},base:projectAbsPath(folder)};
+}
+
+export async function projectRules(user:LivelyUser,id:number) {
+  const {project}=await visibleProject(user,id,projectSource);
+  const store=await projectStorage(project.folder,{user},{id:project.id,name:project.name});
+  return readProjectAgentsMd(store);
+}
+
+export async function projectSessions(user:LivelyUser,id:number) {
+  const {base}=await visibleProject(user,id,projectSource);
+  //  #2600 T2 d4 — AI 세션 탭(terminal/routes.ts)과 **같은 규칙**: 선언된 세션 호스트가 주인으로 서 있으면
+  //   게이트웨이는 목록을 자기 tmux 로 만들지 않는다. 두 탭이 갈리면 같은 세션이 한쪽에선 호스트가 만든
+  //   카드로, 다른 쪽에선 게이트웨이가 만든 카드로 보인다(#1746 이 적어 둔 «두 목록의 답을 같게» 규율).
+  const sessionHostOwns = gatewayDefersHere();   // #2600 T2 d6 — 스코프+판정+계수 한 자리(registry)
+  const all = sessionHostOwns ? [] : await listSessions(user);
+  const pid = id;
+  //  #4135(2026-10-04) — 판정은 projectSessionBelongs 한 자리: projectId 가 이 프로젝트면 이 프로젝트 것이다(경로는 옛 행 보조).
+  //   종전엔 경로만 봐서 중앙 세션 호스트의 중단된 세션(/work/shared/project/<id>)이 통째로 빠졌다.
+  const mine = (s: { dir?: string; projectId?: number | null; node?: unknown }): boolean => projectSessionBelongs(s, pid, base, path.sep);
+  const local = all.filter(mine);
+  // 복원 가능(#1059 E) — 재부팅·회수로 죽었으나 desired-state 가 남은 이 프로젝트 폴더의 세션(라이브 우선, 이중표기 방지).
+  // 노드 프로젝트 세션(#905 C4) 병합 — 노드에서 연 이 프로젝트 세션도 목록에 보이게(가시성=invites 스냅샷 판정).
+  //  각 항목의 .node 로 프론트가 &node= 입장/삭제를 릴레이한다. 로컬은 dir 로, 노드는 projectId 로 좁힌다.
+  const remote = nodeProjectSessions(idOf(user), id);
+  // #1791 — 복원 가능 행에 노드 세션(node_id)도 온다: 노드 경로는 이 박스의 base 아래가 아니므로 projectId 로 좁힌다.
+  //  노드 스냅샷에 살아 있는 id 는 라이브가 SoT(local ∪ remote 제외).
+  //  #4065 — AI 세션 탭과 같은 규칙: 갓 만든 세션은 «중단됨» 이 아니라 «시작 중» 이다.
+  const restorable = (await listRestorableSessions(user, new Set([...all, ...remote].map((s) => s.id)),
+    { startingGraceMs: SESSION_STARTING_GRACE_MS }))
+    .filter(mine);
+  await decorateNodeRows(restorable);
+  // AI 세션 탭과 같은 규칙으로 이중표기를 접는다(#1716) — 게이트웨이와 노드가 같은 박스면 같은 tmux 세션이
+  //  local·remote 양쪽에 잡힌다. 인자 순서 = 우선순위(로컬 라이브 > 노드 스냅샷 > 복원 가능).
+  //  #3778 — 내가 휴지통으로 보낸 세션은 뺀다(이 목록은 휴지통을 그리지 않는다). 표식 조회가 죽어도 목록은 나간다(best-effort).
+  let rows = mergeSessionViews(local, remote, restorable);
+  try { rows = dropTrashedRows(rows, await trashMapFor(idOf(user))); } catch { /* 표식 없이 나간다 */ }
+  return { sessions: rows };
+}
+
+export async function launchProjectSession(user:LivelyUser, projectId:number, b:Record<string,unknown>,
+  requestHeaders:Record<string,unknown>, source:ProjectSource=projectSource) {
+  const {project}=await visibleProject(user,projectId,source);
+  // cwd(subpath) 는 기본 프로젝트 폴더 — provision 된 레포 워크트리에서 열려면 그 하위경로를 받되 프로젝트 폴더 안으로 봉쇄
+  //  (타 프로젝트 폴더로 열어 이 프로젝트 멤버십을 도용하는 걸 차단). resolveRootPath 가 .. 탈출은 별도 차단.
+  let subpath = project.folder;
+  const want = String(b.subpath ?? "").trim().replace(/^[/\\]+|[/\\]+$/g, "");
+  if (want && (want === project.folder || want.startsWith(project.folder + "/"))) subpath = want;
+  else if (want) throw new HttpError(400, "세션 작업 경로가 프로젝트 폴더 밖입니다");
+  // #3626 — 공통 필드(하네스·플래그·테마·runtime·kind·첫 지시…)는 관문(session-launch.ts sessionInputFromBody)이
+  //  홈 입구와 **같은 표로** 읽는다. 종전엔 여기서 따로 읽어 theme·runtime 이 빠졌고, 그 차이가 «홈에서만 죽는» 사고의
+  //  모양이었다(그 파일 머리말). 여기 남는 것은 프로젝트 입구만의 것 — 봉쇄된 cwd·프로젝트 id·read 축소.
+  // rootKey="shared" + folder 라는 **좌표**를 로컬·노드 분기가 같이 쓴다. 절대경로로 푸는 건 각 자리다 — 게이트웨이
+  //  에선 격리 멤버면 멤버 저장소(SHARED_ISOLATED_BASE), 아니면 PROJECT_SHARED_BASE. 파일 라우트도 같은 해소를
+  //  쓴다(projStore → project-storage, #4064) — 그래야 세션이 만든 파일이 곁칸 [자료]에 뜬다.
+  const input: CreateInput = {
+    ...sessionInputFromBody(requestHeaders, b, user),
+    rootKey: "shared", subpath,
+    restrictRead: !!b.restrictRead,   // #1291 v2 — read 축소. writeVis 미지정이면 프로젝트 폴더에서 파생한다(= 프로젝트 공개범위).
+    // 세션에 프로젝트 id 를 박아 입장 게이트가 폴더가 아닌 멤버십(id)으로 판정하게 한다(폴더 드리프트 면역).
+    projectId: project.id, projectSrc: "v6",
+    // 초대(2026-09-09) — 홈 입구(terminal/routes.ts)와 **같은 자리에서 같은 값을** 싣는다. 중앙 세션은
+    //  createSession 이 이 값을 스스로 검증한다(validInvites). 종전엔 아예 안 실어서, 프로젝트에서 연 세션은
+    //  화면에서 누굴 고르든 **만든 사람만** 보는 세션이 됐다(#1876 D1 이후 invites 가 유일한 열쇠인데도).
+    invites: b.invites,
+  };
+  // #4084 세션 = 태스크 — 태스크에서 연 세션. 이 프로젝트 안의 태스크만 받는다(남의 프로젝트 태스크를 잇는 길을 막는다).
+  //  세션 이름 = 태스크 이름(사람이 적은 이름이라 AI 가 다시 짓지 않는다 — label 이 오면 human 출처로 박힌다),
+  //  첫 지시를 비워 보내면 «#<id> 진행해» + 본문으로 채운다. 잇기 자체는 관문이 소속을 쓴 뒤에 한다(launchSession).
+  // #4135 — 태스크 **여러 개**를 순서대로 맡겨 연다(곁칸 «프로젝트» 앱의 [담기] 뒤 [시키기]). 1번이 taskId 와 같은 길로
+  //  이어지고, 나머지는 관문이 순서 목록에 싣는다. 첫 지시 = 순서 안내 + 1번 본문 + 사람이 덧붙인 말(있으면).
+  const taskIdsRaw = Array.isArray(b.taskIds) ? (b.taskIds as unknown[]).map(Number) : [];
+  if (taskIdsRaw.length) {
+    const uniq = [...new Set(taskIdsRaw)].slice(0, 30);
+    const picked = [];
+    for (const n of uniq) {
+      const t = Number.isInteger(n) && n > 0 ? await taskForProjectSession(project.id, n) : null;
+      if (!t) throw new HttpError(400, `태스크 #${n} 는 이 프로젝트의 태스크가 아닙니다`);
+      picked.push(t);
+    }
+    input.taskId = picked[0].id;
+    input.taskIds = picked.map((t) => t.id);
+    if (!String(input.label ?? "").trim()) input.label = picked[0].name;
+    input.initialPrompt = tasksKickoffPrompt(picked, input.initialPrompt);
+  }
+  const taskIdRaw = taskIdsRaw.length || b.taskId == null || b.taskId === "" ? 0 : Number(b.taskId);
+  if (taskIdRaw) {
+    const task = Number.isInteger(taskIdRaw) && taskIdRaw > 0 ? await taskForProjectSession(project.id, taskIdRaw) : null;
+    if (!task) throw new HttpError(400, `태스크 #${b.taskId} 는 이 프로젝트의 태스크가 아닙니다`);
+    input.taskId = task.id;
+    if (!String(input.label ?? "").trim()) input.label = task.name;
+    if (!input.initialPrompt) input.initialPrompt = taskKickoffPrompt(task);
+  }
+  // 노드 프로젝트 세션(#905 C4) — body.node 면 그 원격 노드에서 연다(provision 과 같은 게이트). 노드는 프로젝트
+  //  무지(DB 없음)라 owner∪invites 로만 가시성을 판정하므로, 게이트웨이가 검증한 invites 스냅샷을 실어 보낸다.
+  //  ⚠ 그 스냅샷은 **사람이 고른 초대**다(2026-09-09). 종전엔 현재 프로젝트 멤버 전원이었다 — #452(프로젝트 세션
+  //   전원 공개) 시절의 잔재로, 그 정책은 #1876 D1 에서 폐기됐는데 이 경로만 안 따라왔다. 그 결과 같은 모달에서
+  //   실행 위치만 바꾸면 «중앙=나만 / 노드=팀 전원» 으로 갈렸다. 이제 두 경로가 같은 값을 쓴다.
+  const nodeId = String(b.node ?? "").trim();
+  const invites = nodeId ? await validateInvites(b.invites, idOf(user)) : [];   // 실제 org 멤버만·요청자(owner) 제외·중복 제거
+  //  #4906 — 서버가 넣을 첫 지시(태스크로 채운 글 포함)를 함께 답한다 — 화면이 그 글을 첫 지시로 기억한다(launchReply 머리말).
+  return launchReply(await launchSession(user,input,{nodeId,invites,requestHeaders}),input);
+}
+
+// 파일 작업과 이전 프로젝트 주소는 요청자의 저장소와 같은 공개 범위를 확인한다.
 function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, deps: ProjectDeps): void {
   const { prefix } = deps;
   const isV6 = prefix.includes("/v6/");  // AGENTS.md 생성·규칙 엔드포인트는 v6 전용(getProject 가 v6).
@@ -256,32 +385,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     });
   }
 
-  // 프로젝트 + 폴더 절대경로(검증됨). v6 는 folder 비면 ensureFolder 로 생성.
-  //  #452: 프로젝트 리소스(파일·세션·규칙·provision·타임라인)는 어사이니/멤버십 무관 **로그인 전원** 접근.
-  //  #1291: 그 전원 개방은 '공개된 리스트'에 한한다. 공개범위가 걸린 리스트의 프로젝트라면 그 대상만 — 그리고
-  //   여기 한 곳이 파일 목록·다운로드·업로드·rename·삭제·매니페스트·rules·세션 생성·provision·타임라인을 전부 덮는다.
-  //   메타(project_get_v6)만 막고 파일·세션을 열어두면 세션에 들어가 폴더를 그대로 읽을 수 있어 잠금이 무의미해진다.
-  //   거부는 404 — 존재를 숨긴다.
-  const projBase = async (id: number, req?: express.Request): Promise<{ project: { id: number; name: string; folder: string }; base: string }> => {
-    const project = await deps.getProject(id);
-    if (!project) throw new HttpError(404, "프로젝트를 찾을 수 없습니다");
-    if (req) {
-      // ⚠ v2: **admin 도 우회하지 않는다.** 이 라우트는 capability 어댑터를 안 지나 자체 판정하므로,
-      //  어댑터의 viewerOf 와 같은 규칙을 여기서도 지켜야 한다(v1 의 admin→null 정규화가 여기 남아
-      //  잠긴 프로젝트의 **파일 목록이 admin 에게 그대로 열려 있었다** — e2e 가 잡았다).
-      //  우회는 긴급 열람으로만 — effectiveViewer 가 그걸 반영한다.
-      //  ⚠ 신원 규칙도 어댑터 것을 그대로 쓴다 — `u?.userId ?? null` 은 빈 문자열을 살려 보내 viewerOf 와 갈린다.
-      const viewer = await effectiveViewer(viewerOf(userOf(req)));
-      if (viewer !== null && !(await canSeeProjectRow(id, viewer))) throw new HttpError(404, "프로젝트를 찾을 수 없습니다");
-    }
-    let folder = project.folder;
-    // ⚠ 읽기전용(#1007) 예외: folder 미설정이면 여기서 project.folder 를 지연 persist 한다(capabilities 게이트 밖의 유일한
-    //  project 테이블 쓰기). 이건 **결정적 폴더 경로 배정**이라 기밀 콘텐츠가 아니고, 이 파일 브라우징 라우트는 웹 UI 표면이라
-    //  x-lively-mode 헤더가 실리는 AI MCP 세션에선 사실상 안 탄다 → 게이트하지 않는다(막으면 폴더 없는 프로젝트 브라우징이 깨짐).
-    if (!folder && deps.ensureFolder) folder = await deps.ensureFolder({ id: project.id, name: project.name });
-    if (!folder) throw new HttpError(400, "프로젝트 폴더가 없습니다");
-    return { project: { id: project.id, name: project.name, folder }, base: projectAbsPath(folder) };
-  };
+  const projBase = (id: number, req: express.Request) => visibleProject(userOf(req),id,deps);
 
   // 파일 op 가 쓰는 입구 — 게이트는 projBase 그대로, 자리·실행 주체는 요청자 권한으로 연 저장소(#4064).
   //  base 는 그 저장소의 프로젝트 폴더다(매니지드면 세션 cwd 와 같은 멤버 저장소 경로). 세션·provision 라우트는
@@ -683,11 +787,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
 
   // ── ①-c 프로젝트 규칙(AGENTS.md 의 '규칙' 영역) — 로드/저장. digest 는 자동, 규칙만 사람이 편집. v6 전용. ──
   if (isV6) {
-    app.get(`${prefix}/:id/rules`, auth, wrap(async (req, res) => {
-      const { store } = await projStore(Number(req.params.id), req);
-      res.setHeader("Cache-Control", "no-store");
-      res.json(await readProjectAgentsMd(store));
-    }));
+
     app.post(`${prefix}/:id/rules`, auth, wrap(async (req, res) => {
       const { project, store } = await projStore(Number(req.params.id), req);
       const rules = String(((req.body ?? {}) as Record<string, unknown>).rules ?? "");
@@ -709,138 +809,20 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     }));
   }
 
-  // ── ② 터미널 세션(공동) — 목록·생성 모두 어사이니/멤버십 무관 전원(#452). projBase 가 게이트 안 함. ──
-  //  (프로젝트 상세 페이지는 #280 이후 전원 공개, 입장 게이트 canAttach 도 프로젝트 세션 전원 개방.)
-  app.get(`${prefix}/:id/sessions`, auth, wrap(async (req, res) => {
-    const { base } = await projBase(Number(req.params.id), req);
-    res.setHeader("Cache-Control", "no-store");
-    //  #2600 T2 d4 — AI 세션 탭(terminal/routes.ts)과 **같은 규칙**: 선언된 세션 호스트가 주인으로 서 있으면
-    //   게이트웨이는 목록을 자기 tmux 로 만들지 않는다. 두 탭이 갈리면 같은 세션이 한쪽에선 호스트가 만든
-    //   카드로, 다른 쪽에선 게이트웨이가 만든 카드로 보인다(#1746 이 적어 둔 «두 목록의 답을 같게» 규율).
-    const sessionHostOwns = gatewayDefersHere();   // #2600 T2 d6 — 스코프+판정+계수 한 자리(registry)
-    const all = sessionHostOwns ? [] : await listSessions(userOf(req));
-    const pid = Number(req.params.id);
-    //  #4135(2026-10-04) — 판정은 projectSessionBelongs 한 자리: projectId 가 이 프로젝트면 이 프로젝트 것이다(경로는 옛 행 보조).
-    //   종전엔 경로만 봐서 중앙 세션 호스트의 중단된 세션(/work/shared/project/<id>)이 통째로 빠졌다.
-    const mine = (s: { dir?: string; projectId?: number | null; node?: unknown }): boolean => projectSessionBelongs(s, pid, base, path.sep);
-    const local = all.filter(mine);
-    // 복원 가능(#1059 E) — 재부팅·회수로 죽었으나 desired-state 가 남은 이 프로젝트 폴더의 세션(라이브 우선, 이중표기 방지).
-    // 노드 프로젝트 세션(#905 C4) 병합 — 노드에서 연 이 프로젝트 세션도 목록에 보이게(가시성=invites 스냅샷 판정).
-    //  각 항목의 .node 로 프론트가 &node= 입장/삭제를 릴레이한다. 로컬은 dir 로, 노드는 projectId 로 좁힌다.
-    const remote = nodeProjectSessions(idOf(userOf(req)), Number(req.params.id));
-    // #1791 — 복원 가능 행에 노드 세션(node_id)도 온다: 노드 경로는 이 박스의 base 아래가 아니므로 projectId 로 좁힌다.
-    //  노드 스냅샷에 살아 있는 id 는 라이브가 SoT(local ∪ remote 제외).
-    //  #4065 — AI 세션 탭과 같은 규칙: 갓 만든 세션은 «중단됨» 이 아니라 «시작 중» 이다.
-    const restorable = (await listRestorableSessions(userOf(req), new Set([...all, ...remote].map((s) => s.id)),
-      { startingGraceMs: SESSION_STARTING_GRACE_MS }))
-      .filter(mine);
-    await decorateNodeRows(restorable);
-    // AI 세션 탭과 같은 규칙으로 이중표기를 접는다(#1716) — 게이트웨이와 노드가 같은 박스면 같은 tmux 세션이
-    //  local·remote 양쪽에 잡힌다. 인자 순서 = 우선순위(로컬 라이브 > 노드 스냅샷 > 복원 가능).
-    //  #3778 — 내가 휴지통으로 보낸 세션은 뺀다(이 목록은 휴지통을 그리지 않는다). 표식 조회가 죽어도 목록은 나간다(best-effort).
-    let rows = mergeSessionViews(local, remote, restorable);
-    try { rows = dropTrashedRows(rows, await trashMapFor(idOf(userOf(req)))); } catch { /* 표식 없이 나간다 */ }
-    res.json({ sessions: rows });
-  }));
+  // 기존 프로젝트 화면도 session_create가 사용하는 시작 절차로 들어간다.
   app.post(`${prefix}/:id/sessions`, auth, wrap(async (req, res) => {
-    const { project } = await projBase(Number(req.params.id), req);
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    // cwd(subpath) 는 기본 프로젝트 폴더 — provision 된 레포 워크트리에서 열려면 그 하위경로를 받되 프로젝트 폴더 안으로 봉쇄
-    //  (타 프로젝트 폴더로 열어 이 프로젝트 멤버십을 도용하는 걸 차단). resolveRootPath 가 .. 탈출은 별도 차단.
-    let subpath = project.folder;
-    const want = String(b.subpath ?? "").trim().replace(/^[/\\]+|[/\\]+$/g, "");
-    if (want && (want === project.folder || want.startsWith(project.folder + "/"))) subpath = want;
-    else if (want) throw new HttpError(400, "세션 작업 경로가 프로젝트 폴더 밖입니다");
-    // #3626 — 공통 필드(하네스·플래그·테마·runtime·kind·첫 지시…)는 관문(session-launch.ts sessionInputFromBody)이
-    //  홈 입구와 **같은 표로** 읽는다. 종전엔 여기서 따로 읽어 theme·runtime 이 빠졌고, 그 차이가 «홈에서만 죽는» 사고의
-    //  모양이었다(그 파일 머리말). 여기 남는 것은 프로젝트 입구만의 것 — 봉쇄된 cwd·프로젝트 id·read 축소.
-    // rootKey="shared" + folder 라는 **좌표**를 로컬·노드 분기가 같이 쓴다. 절대경로로 푸는 건 각 자리다 — 게이트웨이
-    //  에선 격리 멤버면 멤버 저장소(SHARED_ISOLATED_BASE), 아니면 PROJECT_SHARED_BASE. 파일 라우트도 같은 해소를
-    //  쓴다(projStore → project-storage, #4064) — 그래야 세션이 만든 파일이 곁칸 [자료]에 뜬다.
-    const input: CreateInput = {
-      ...sessionInputFromBody(req.headers as Record<string, unknown>, b, userOf(req)),
-      rootKey: "shared", subpath,
-      restrictRead: !!b.restrictRead,   // #1291 v2 — read 축소. writeVis 미지정이면 프로젝트 폴더에서 파생한다(= 프로젝트 공개범위).
-      // 세션에 프로젝트 id 를 박아 입장 게이트가 폴더가 아닌 멤버십(id)으로 판정하게 한다(폴더 드리프트 면역).
-      projectId: project.id, projectSrc: prefix.includes("/v6/") ? "v6" : "org",
-      // 초대(2026-09-09) — 홈 입구(terminal/routes.ts)와 **같은 자리에서 같은 값을** 싣는다. 중앙 세션은
-      //  createSession 이 이 값을 스스로 검증한다(validInvites). 종전엔 아예 안 실어서, 프로젝트에서 연 세션은
-      //  화면에서 누굴 고르든 **만든 사람만** 보는 세션이 됐다(#1876 D1 이후 invites 가 유일한 열쇠인데도).
-      invites: b.invites,
-    };
-    // #4084 세션 = 태스크 — 태스크에서 연 세션. 이 프로젝트 안의 태스크만 받는다(남의 프로젝트 태스크를 잇는 길을 막는다).
-    //  세션 이름 = 태스크 이름(사람이 적은 이름이라 AI 가 다시 짓지 않는다 — label 이 오면 human 출처로 박힌다),
-    //  첫 지시를 비워 보내면 «#<id> 진행해» + 본문으로 채운다. 잇기 자체는 관문이 소속을 쓴 뒤에 한다(launchSession).
-    // #4135 — 태스크 **여러 개**를 순서대로 맡겨 연다(곁칸 «프로젝트» 앱의 [담기] 뒤 [시키기]). 1번이 taskId 와 같은 길로
-    //  이어지고, 나머지는 관문이 순서 목록에 싣는다. 첫 지시 = 순서 안내 + 1번 본문 + 사람이 덧붙인 말(있으면).
-    const taskIdsRaw = Array.isArray(b.taskIds) ? (b.taskIds as unknown[]).map(Number) : [];
-    if (taskIdsRaw.length) {
-      const uniq = [...new Set(taskIdsRaw)].slice(0, 30);
-      const picked = [];
-      for (const n of uniq) {
-        const t = Number.isInteger(n) && n > 0 ? await taskForProjectSession(project.id, n) : null;
-        if (!t) throw new HttpError(400, `태스크 #${n} 는 이 프로젝트의 태스크가 아닙니다`);
-        picked.push(t);
-      }
-      input.taskId = picked[0].id;
-      input.taskIds = picked.map((t) => t.id);
-      if (!String(input.label ?? "").trim()) input.label = picked[0].name;
-      input.initialPrompt = tasksKickoffPrompt(picked, input.initialPrompt);
-    }
-    const taskIdRaw = taskIdsRaw.length || b.taskId == null || b.taskId === "" ? 0 : Number(b.taskId);
-    if (taskIdRaw) {
-      const task = Number.isInteger(taskIdRaw) && taskIdRaw > 0 ? await taskForProjectSession(project.id, taskIdRaw) : null;
-      if (!task) throw new HttpError(400, `태스크 #${b.taskId} 는 이 프로젝트의 태스크가 아닙니다`);
-      input.taskId = task.id;
-      if (!String(input.label ?? "").trim()) input.label = task.name;
-      if (!input.initialPrompt) input.initialPrompt = taskKickoffPrompt(task);
-    }
-    res.setHeader("Cache-Control", "no-store");
-    // 노드 프로젝트 세션(#905 C4) — body.node 면 그 원격 노드에서 연다(provision 과 같은 게이트). 노드는 프로젝트
-    //  무지(DB 없음)라 owner∪invites 로만 가시성을 판정하므로, 게이트웨이가 검증한 invites 스냅샷을 실어 보낸다.
-    //  ⚠ 그 스냅샷은 **사람이 고른 초대**다(2026-09-09). 종전엔 현재 프로젝트 멤버 전원이었다 — #452(프로젝트 세션
-    //   전원 공개) 시절의 잔재로, 그 정책은 #1876 D1 에서 폐기됐는데 이 경로만 안 따라왔다. 그 결과 같은 모달에서
-    //   실행 위치만 바꾸면 «중앙=나만 / 노드=팀 전원» 으로 갈렸다. 이제 두 경로가 같은 값을 쓴다.
-    const nodeId = String(b.node ?? "").trim();
-    const invites = nodeId ? await validateInvites(b.invites, idOf(userOf(req))) : [];   // 실제 org 멤버만·요청자(owner) 제외·중복 제거
-    //  #4906 — 서버가 넣을 첫 지시(태스크로 채운 글 포함)를 함께 답한다 — 화면이 그 글을 첫 지시로 기억한다(launchReply 머리말).
-    res.json(launchReply(await launchSession(userOf(req), input, { nodeId, invites, requestHeaders: req.headers }), input));
-  }));
-  // ── ②-a 세션을 태스크에 붙이기(#4135 허브 세션 위젯 「태스크에 붙이기」) — 이미 도는 세션에 이 프로젝트의 태스크를 잇는다.
-  //  잇기 규칙은 v6/session-task.ts bindSessionTask 그대로(세션 주인만 · 같은 프로젝트의 태스크만 · 잇는 순간 «진행 중»).
-  //  남의 세션·다른 프로젝트 태스크·없는 세션은 bindSessionTask 가 null 을 주고, 여기선 404 로 «못 이었다» 를 말한다.
-  app.post(`${prefix}/:id/sessions/:sid/task`, auth, wrap(async (req, res) => {
-    const { project } = await projBase(Number(req.params.id), req);
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    const taskIdRaw = Number(b.taskId ?? 0);
-    const task = Number.isInteger(taskIdRaw) && taskIdRaw > 0 ? await taskForProjectSession(project.id, taskIdRaw) : null;
-    if (!task) throw new HttpError(400, `태스크 #${b.taskId} 는 이 프로젝트의 태스크가 아닙니다`);
-    const sid = String(req.params.sid ?? "").trim();
-    const bound = await bindSessionTask({ sessionId: sid, owner: idOf(userOf(req)), taskId: task.id });
-    if (!bound) throw new HttpError(404, "이 세션에 태스크를 잇지 못했습니다 — 내 세션이 아니거나 이 프로젝트에 속하지 않습니다");
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, session_id: sid, task: bound });
+    res.setHeader("Cache-Control","no-store");
+    const body=(req.body ?? {}) as Record<string,unknown>;
+    res.json(await launchProjectSession(userOf(req),Number(req.params.id),body,req.headers,deps));
   }));
 
-  // ── ②-c 세션의 태스크 순서(#4135 곁칸 «프로젝트» 앱 «이 세션의 태스크» 1. 2. 3.) — 읽기 · 통째로 정하기.
-  //  담기·끌기·번호 메뉴·빼기가 전부 PUT 한 길이다(목록을 통째로 보낸다 — 부분 연산을 여러 벌 두지 않는다).
-  //  규칙은 v6/session-task.ts setSessionTaskOrder(세션 주인만 · 이 프로젝트의 태스크만 · 지금 하는 것 = 맨 앞의 안 끝난 것).
-  app.get(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
-    await projBase(Number(req.params.id), req);
-    const sid = String(req.params.sid ?? "").trim();
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ session_id: sid, tasks: await sessionTaskList(sid, idOf(userOf(req))) });
+  // 순서 변경의 옛 PUT 주소. 웹·MCP 신규 호출과 동일하게 프로젝트와 세션 소유자를 재검증한다.
+  app.put(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req,res)=>{
+    const {projectQueueUpdate}=await import("../capabilities/project-sessions.js");
+    res.setHeader("Cache-Control","no-store");
+    res.json(await projectQueueUpdate(userOf(req),Number(req.params.id),String(req.params.sid),req.body?.taskIds));
   }));
-  app.put(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
-    await projBase(Number(req.params.id), req);
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    if (!Array.isArray(b.taskIds)) throw new HttpError(400, "taskIds(순서대로 태스크 번호 배열)가 필요합니다");
-    const sid = String(req.params.sid ?? "").trim();
-    const tasks = await setSessionTaskOrder({ sessionId: sid, owner: idOf(userOf(req)), taskIds: (b.taskIds as unknown[]).map(Number) });
-    if (!tasks) throw new HttpError(404, "순서를 정하지 못했습니다 — 내 세션이 아니거나, 이 세션 프로젝트의 태스크가 아닌 것이 섞였습니다");
-    res.setHeader("Cache-Control", "no-store");
-    res.json({ ok: true, session_id: sid, tasks });
-  }));
+
 
   // ── ②-b 레포 provision — 입력 경로 확보(없으면 레지스트리 clone_url 로 clone) + 옵션 worktree(project/<id>/<repo>).
   //  기본은 게이트웨이(박스)가 직접 실행(work.mjs 의 서버측 대응). body.node 를 주면 **그 원격 노드에서** provision 한다

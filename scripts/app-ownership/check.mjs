@@ -17,7 +17,9 @@ if ((values.cloud || values.installed || values.observed) && !values.reference)
   throw new Error("관리형·설치·관측 비교에는 --reference 이전표가 필요합니다.");
 const here = path => fileURLToPath(new URL(path, import.meta.url));
 const json = path => path && JSON.parse(readFileSync(path, "utf8"));
-const owners = attachTables(json(here("../../src/apps/feature-owners.json")), json(here("../../src/db/app-data-owners.json")));
+const {tsImport} = await import("tsx/esm/api");
+const { features,tables } = await tsImport("../../src/apps/providers/definitions.ts",import.meta.url);
+const owners = attachTables(features, tables);
 const reference = values.reference && JSON.parse(execFileSync("python3", [here("./reference.py"), values.reference], { encoding: "utf8" }));
 const data = collect(here("../../"), values.cloud);
 const result = report(owners, data, values.cloud && reference.managed);
@@ -27,7 +29,8 @@ if (reference) {
 }
 if (values.json) console.log(JSON.stringify(result, null, 2));
 else {
-  console.log("기능 %d개 · 표 %d개 · 기본 앱 %d개 · 화면 %d개", result.features.length, result.tables.length, result.apps.length, result.routes.length);
+  console.log("기능 %d개 · 표 %d개 · 제품 앱 %d개 · 내부 기능을 포함한 명세 %d개 · 화면 %d개",
+    result.features.length, result.tables.length, Object.values(owners).filter(o => o.packageKey).length, result.apps.length, result.routes.length);
   console.log("여러 파일에서 쓰는 표 %d개 · 동적 이름과 별도 검토 %d곳",
     result.tables.filter(row => row.risks.includes("multipleWriters")).length, result.unresolved.length);
   if (result.changes) console.table(result.changes);

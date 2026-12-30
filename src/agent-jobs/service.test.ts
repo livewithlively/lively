@@ -2386,6 +2386,49 @@ await t("LT4 ★ 토큰을 기다리는 판에는 새 말을 주지 않는다 �
   assert.deepEqual(await onTick(id, job.secret, { live: true, read: [3], hold: true }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true }, d), { cancel: false, inputs: [{ id: 9, text: "추가" }] }); assert.deepEqual(asked, [{ read: [3], take: false }, { read: [], take: true }]);
 });
 
+await t("일반 작업에도 시작 안내를 한 번 전달하고, 세션을 만들지 않고 요청자에게만 수신 이력을 돌려준다", async () => {
+  const { defaultGuide } = await import("../agent-runtime/guidance.js");
+  const guide = defaultGuide(true);
+  const records: Array<{ id:number; report:any }> = [];
+  const standalone: NonNullable<AgentJobDeps["standalone"]> = {
+    guide: async () => guide,
+    prepared: async (id, report) => { records.push({ id, report }); },
+    read: async id => records.find(r=>r.id===id)?.report ?? null,
+  };
+  const regular = await bootedWith({ appId:null, accountMember:"alice", sharedSeat:false, projectId:42, prompt:"개인부탁", homeless:false }, { standalone });
+  assert.ok(regular.job.system?.includes(guide.common));
+  assert.ok(regular.job.system?.includes(guide.purposes.manual));
+  assert.ok(!regular.job.argv.includes("--setting-sources"), "웍스 안내만 추가할 때 폴더 설정을 그대로 쓴다");
+  assert.equal(regular.job.prompt, "개인부탁");
+  const first = records.pop()!.report;
+  assert.equal(first.identity, "member");
+  assert.equal(first.purpose, "manual");
+  assert.equal(first.decisions[62][0], "request");
+  assert.equal(Object.keys(first.decisions).length, 120);
+  assert.doesNotMatch(JSON.stringify(first),/개인부탁|alice|work\/|앞선 대화/);
+  const app = await bootedWith({ prompt:"내부 접수", timeoutSec:481 }, { standalone, jobMcpOnly:async()=>true,
+    jobToolAllowlist:async()=>["crm.read","crm.edit"], jobDeniedTools:async()=>["crm.edit"], jobSystem:async()=>guide.common });
+  assert.equal(app.job.system!.split(guide.common).length, 2,"이미 받은 문구를 거듭 싣지 않는다");
+  assert.ok(app.job.system!.includes(guide.purposes.app));
+  assert.equal(app.job.argv[app.job.argv.indexOf("--setting-sources")+1],"user");
+  const receipt = records.at(-1)!.report;
+  assert.equal(receipt.identity, "app");
+  assert.equal(receipt.timeoutSec, 481);
+  assert.equal(receipt.tool_limit, 1);
+  assert.equal(receipt.mcp_only, true);
+  assert.equal(receipt.received, undefined);
+  assert.equal(receipt.excluded[0]?.reason,"duplicate");
+  assert.doesNotMatch(JSON.stringify(receipt),/crm|boss|alice|내부 접수|확인한 사실/);
+  assert.deepEqual((await getAgentJobFor(app.id,appUser("alice","crm"),app.d)).settings, receipt);
+  const bare = await bootedWith({ bare:true }, { standalone, jobSystem: async()=> "지정한 형식만 답함" });
+  assert.equal(bare.job.system, "지정한 형식만 답함");
+  assert.equal(bare.job.mcp, null);
+  assert.equal(records.at(-1)!.report.applied.tools, 0);
+  assert.equal(records.at(-1)!.report.excluded[0].reason, "single_call");
+  await bootedWith({}, { standalone, conversation: { is:async()=>true, kit:async()=>({files:[],hooks:null,browser:null}), tick:async()=>[] } });
+  assert.equal(records.length, 2,"구간이 있는 업무를 따로 기록하지 않는다");
+});
+
 await t("실행 이력은 판에 보낸 자산만 센다. 파일·훅 원문과 공통 실행기는 기록하지 않는다", async () => {
   const sent: unknown[] = [];
   const received: number[] = [];

@@ -40,7 +40,7 @@ const { RECORD_TOOL_SPECS } = await import(`${D}/capabilities/record-spec.js`);
 //  앱이 기록 도구로 얹은 것(애자일의 계획 · 스크럼 · 회고)도 함께 잰다 — 부팅(index.ts)과 같은 길이다.
 const appTools = (await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools()).flatMap(({ server }) => server.tools ?? []);
 const RECORD_TABLES = recordTables();
-const { forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
+const { forbiddenToolsOfAgent } = await import(`${D}/v6/record/denied-tools.js`);
 const { markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
 const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
@@ -81,7 +81,7 @@ const h = {
   },
   check(what, cond) { if (!cond) throw new Error(`확인 실패: ${what}`); ok(what); },
   //  결정권의 강제 — 그 앱에 묶인 에이전트에게 금지된 결정 유형의 도구(자율 실행의 도구 상한에서 빠질 것). 표를 읽는 실제 구현 그대로.
-  deniedTools: async (appId) => [...(await forbiddenToolsOfApp(appId))].sort(),
+  deniedTools: async (key) => [...(await forbiddenToolsOfAgent(key))].sort(),
   async snap(name, now) {
     const g = who.growth(now), c = who.ceo(now);
     snaps[name] = {
@@ -141,7 +141,7 @@ async function delegatedInputs() {
 
 try {
   const wired = [...recordCapabilities, ...appTools];
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 59 &&
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 62 &&
     new Set(RECORD_TOOL_SPECS.map(s => s.name)).size === RECORD_TOOL_SPECS.length &&
     RECORD_TOOL_SPECS.every(s => wired.filter(c => c.name === s.name).length === 1),
     [recordCapabilities.length, appTools.length, RECORD_TOOL_SPECS.length]);
@@ -157,12 +157,14 @@ try {
     //  시나리오의 전환 담당은 이 자리에서 이미 물러났다 — 새 에이전트 하나로 본다(책임자 m-growth · 앱 없음 = 기본 「에이전트」 앱으로 돈다).
     await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", name: "가격 담당", sponsor_member: "m-growth", charter_md: "가격 실험을 맡는다", reason: "동적 설정 시험", apply: true });
     const dynJob = { surface: "mcp", member: "m-growth", agent: "dyn-cfg", agent_job_id: 9002, now };
-    const agentRow = async () => (await itemsPool.query(`SELECT instructions_md, tools, routines FROM agent WHERE key='dyn-cfg'`)).rows[0];
+    const agentRow = async () => (await itemsPool.query(`SELECT a.instructions_md AS legacy, m.body_md AS instructions_md, m.pinned, a.tools, a.routines
+      FROM agent a LEFT JOIN knowledge_agent_memory m ON m.owner_agent=a.id AND m.origin='instruction' AND NOT m.archived
+      WHERE a.key='dyn-cfg'`)).rows[0];
     const ROUTINE = { key: "weekly", title: "주간 점검", cron: "0 9 * * 1", task_md: "지난주 전환을 재고 다음 주에 할 실험 하나를 정한다" };
     // D1 사람(관리자)이 화면에서 바꾼다 → 바로 반영 · 변경안이 판 이력으로 남는다
     const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], like_member: true, tools_off: ["project_create_v6"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
     const r1 = await agentRow();
-    chk("D1 설정(일하는 방식 · 손발 · 리듬)을 화면에서 바꾸면 바로 반영된다", d1.status === "applied" && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
+    chk("D1 화면에서 바꾼 일하는 방식은 고정 기억 한 곳에만 반영되고 손발과 리듬은 유지된다", d1.status === "applied" && r1.legacy == null && r1.pinned && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
     const cron = (await itemsPool.query(`SELECT action, cron_expr, enabled, last_run_at FROM org_cron WHERE id='agent:dyn-cfg:weekly'`)).rows[0];
     chk("D1 리듬은 정기 작업 행이 된다 — 바로 돌지 않는다(마지막 실행 = 저장한 때)", cron?.action === "agent_routine" && cron.cron_expr === "0 9 * * 1" && cron.enabled === true && cron.last_run_at != null, cron);
     // D2 에이전트가 스스로 손발을 넓히자고 낸다 → 변경안 · 판정 주체는 책임자 · 판정 전에는 그대로 · 판정하면 반영
@@ -745,7 +747,9 @@ try {
     const now = T("2027-10-14"), sponsor = who.growth(now);
     const app = "scenario-news", agent = "news-review", template = "editor";
     const manifest = parseAppManifest({ id: app, title: "소식", version: "1.0.0", permissions: { tools: ["app_signal"] },
-      provides: { agents: [{ key: template, title: "소식 검토", role: "새 글을 검토합니다." }],
+      provides: { agents: [{ key: template, title: "소식 검토", role: "새 글을 검토합니다.",
+          permissions:["knowledge_search"], duties:[{key:"digest",title:"새 글 확인",task:"검토한 글을 요약한다",cron:"0 9 * * *"}],
+          subscriptions:[{kind:"event",name:"post",duty:"digest"}] }],
         events: [{ key: "post", title: "새 글" }], requests: [{ key: "summary", title: "요약" }] } });
     await itemsPool.query(`INSERT INTO org_app (id,version,manifest,status,title,content_hash)
       VALUES ($1,'1.0.0',$2,'active','소식','scenario')`, [app, JSON.stringify(manifest)]);
@@ -768,6 +772,17 @@ try {
     await h.blocked(self, "agent_duties", { agent: "dyn-cfg" }, "forbidden", "다른 담당의 업무를 조회한다");
     await h.blocked({ ...self, self_run: false }, "agent_triggers", { agent }, "forbidden", "외부 호출로 자기 설정을 조회한다");
     const start = await duties(), duty = "digest";
+    const recommendation={app,template,revision:offer.revision};
+    const prepared=offer.plans?.[0];
+    chk("담당 연결 뒤 업무·구독 제안을 별도 검토한다",prepared?.duty===duty && prepared?.triggers?.[0]?.patch?.name==="post" &&
+      (await h.call(sponsor,"agent_recommendations",{app})).connected?.some(x=>x.key===agent) && !start.duties.length,offer);
+    if (prepared) {
+      const suggested={...prepared,agent,revision:start.revision,recommendation,reason:"추천 구독 확인"};
+      const view=await h.call(self,"agent_duty_preview",suggested);
+      chk("추천안에는 승인되지 않은 도구를 실행 설정으로 넣지 않는다",view.after.task_md===prepared.patch.task_md &&
+        !view.after.execution?.tools && view.triggers[0].after.name==="post" && !(await duties()).duties.length,view);
+      await h.blocked(self,"agent_duty_set",{...suggested,recommendation:{...recommendation,revision:"old"}},"stale","다른 판 추천으로 업무를 저장할 수 없다");
+    }
     const task = { agent, duty, revision: start.revision, reason: "새 소식 검토를 매일 맡는다",
       patch: { title: "새 글 확인", task_md: "검토한 글을 요약한다", cron: "0 9 * * *", enabled: true } };
     const preview = await h.call(self, "agent_duty_preview", task);
@@ -795,6 +810,31 @@ try {
     chk("자기 호출은 승인 없이 적용하고 대상 업무와 지연을 보존한다", saved.status === "applied" && after?.revision === 1 &&
       after.key === trigger.trigger && after.spec.duty === duty && after.spec.delay_seconds === 90 && !after.archived, { saved, after });
     await h.blocked(self, "agent_trigger_set", trigger, "stale", "옛 판으로 호출을 다시 저장한다");
+    const manager=who.ceo(now);
+    await h.blocked(self,"agent_connection_set",{agent,connection:"slack:team:1",enabled:true,revision:"old",reason:"공유 규칙 확인"},
+      "human_only","실행 중인 담당은 슬랙의 외부 호출을 스스로 켤 수 없다");
+    await itemsPool.query("INSERT INTO org_slack_bridge(id,app_id,route) VALUES('scenario-team',$1,'/team')",[app]);
+    await itemsPool.query(`INSERT INTO org_bridge_agent_route(bridge_id,seq,agent_key,match,enabled)
+      VALUES('scenario-team',1,$1,'{"on":"mention"}',true)`,[agent]);
+    const connections=await h.call(manager,"agent_triggers",{agent});
+    const turnedOff=await h.call(manager,"agent_connection_set",{agent,connection:"slack:scenario-team:1",
+      enabled:false,revision:connections.connection_revision,reason:"외부 호출을 점검하는 동안 중지한다"});
+    chk("관리자가 지정한 호출만 중지하고 봇 자체는 켜 둔다",turnedOff.connections.some(x=>x.key==="slack:scenario-team:1" && !x.on) &&
+      (await itemsPool.query("SELECT enabled FROM org_slack_bridge WHERE id='scenario-team'")).rows[0]?.enabled);
+    const impact=await h.call(manager,"agent_retirement",{agent});
+    chk("은퇴 영향에서 업무·일정·실제 앱 호출을 함께 본다",impact.can_handover &&
+      ["duty","schedule","event"].every(kind=>impact.connections.some(x=>x.kind===kind && x.on && x.duty===duty)),impact);
+    const successor="next-reviewer";
+    await h.call(manager,"agent_define",{key:successor,name:"후임",sponsor_member:sponsor.member,
+      charter_md:"소식을 검토한다",requesters:[{kind:"app",id:app}],reason:"담당을 바꾼다",apply:true});
+    const transfer={agent,successor,revision:impact.revision,connections:["duty:"+duty],reason:"업무를 넘긴다"};
+    await h.blocked(self,"agent_handover",transfer,"human_only","실행 중인 담당은 스스로 다른 담당에게 업무를 넘길 수 없다");
+    const result=await h.call(manager,"agent_handover",transfer);
+    const next=await h.call(manager,"agent_retirement",{agent:successor});
+    chk("업무·일정·호출 이전을 함께 적용하고 같은 확인판의 중복 반영을 막는다",
+      result.moved.includes("trigger:new-post") && next.connections.some(x=>x.on && x.kind==="schedule") &&
+      !(await duties()).duties.length,result);
+    await h.blocked(manager,"agent_handover",transfer,"stale","이관한 판으로 다시 이관할 수 없다");
 
     // record.ts는 구성원의 내용 편집 권한을 검사한 뒤에만 호출 맥락에 can_manage_plan을 넣는다.
     const item = { statement: "다음 주 소식의 범위를 정한다", status: "planned" };
@@ -827,6 +867,7 @@ try {
     : t === "metric_def" && (c === "measure_error" || c === "measure_error_at") ? "계산법 실행기가 적는 칸(scheduler/actions/metric-measure — metric-measure.pg-test 가 확인)"
     : t === "agent" && c === "member_id" ? "에이전트 구성원 — 커밋 뒤 agent-member.ensureAgentMember 가 잇는다(기록 도구 밖 · agent-identity.pg-test 가 확인)"
     : t === "agent" && c === "app_id" ? "1단계 전의 «돌리는 앱» — 롤 창 · 옛 실행 해석용으로 남긴 칸(쓰는 도구 없음 · agent_define 이 거절한다)"
+    : t === "agent" && c === "instructions_md" ? "기존 자료 복구용이다. D1에서 새 저장이 이 칸을 변경하지 않는지와 기억 본문을 검사한다."
     : (t === "change_request" || t === "decision") && c === "steered_by" ? "사람이 대화 세션에서 에이전트로 부른 호출만 적는 칸(#5827 4단계 — session-agent.pg-test R1 이 확인)"
     : null;
   const uncovered = cols.filter((r) => !by[`${r.table_name}.${r.column_name}`] && !EXEMPT(r.table_name, r.column_name)).map((r) => `${r.table_name}.${r.column_name}`);

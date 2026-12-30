@@ -20,9 +20,10 @@ export async function resolveSessionTmux(sessionRef: string): Promise<string> {
 //  규약(단일라인 평탄화·flush 지연·psmux 표면 분기)은 terminal/send-keys 가, 로컬/원격 라우팅은
 //  node/session-inject 가 진다 — 웹 REST(세션 프롬프트 보내기)와 **같은 경로**를 타게 하려는 것이다.
 //  종전엔 이 함수가 tmux 를 직접 execFile 해서 게이트웨이 로컬 세션에만 닿았다.
-export async function injectToSession(sessionId: string, text: string): Promise<void> {
-  const { injectPrompt } = await import("../../node/session-inject.js");
-  await injectPrompt(sessionId, text);
+export async function injectToSession(sessionId:string,text:string) {
+  const { injectPrompt }=await import("../../node/session-inject.js");
+  const { deliverScheduled, scheduledSeat }=await import("../../agent-runtime/dispatched-turn.js");
+  return deliverScheduled(await scheduledSeat(sessionId),text,message=>injectPrompt(sessionId,message).then(()=>undefined));
 }
 
 // 헤드리스 실행 신원(의뢰자) 해소 — params.requester 우선, 없으면 잡 created_by 폴백. D1(의뢰자 시트) — 그 멤버의 클로드 로그인/프로필로 과금·귀속.
@@ -178,8 +179,8 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
     return { status: "ok", summary: { skipped, ...(stop.until ? { hold_until: new Date(stop.until).toISOString() } : {}), requester: o.requester, ...extra } };
   }
   const account = turn?.do === "run" ? turn : null;
-  //  맡은 에이전트를 적는다. 샌드박스에서 의뢰자의 자격으로 도는 정리 업무에는 적지 않는다.
-  const agentKey = context ? (account || !sandboxed ? o.agentKey ?? null : null) : o.agentKey !== undefined ? o.agentKey : await (await import("../../v6/record/task-agent.js")).agentOfTask({ requester: o.requester, session: null });
+  // 수집 담당은 격리 실행의 계정 선택과 독립적이다. 담당 연결이 없는 기존 개인 정리는 그대로 유지한다.
+  const agentKey = context ? (o.agentBinding === "collect" || account || !sandboxed ? o.agentKey ?? null : null) : o.agentKey !== undefined ? o.agentKey : await (await import("../../v6/record/task-agent.js")).agentOfTask({ requester: o.requester, session: null });
   let harness: string;
   try {
     harness = account ? account.harness : sandboxed

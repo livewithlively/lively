@@ -6,7 +6,7 @@ import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
 import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
-import { DISTILL_ACTIONS } from "../scheduler/registry.js";
+import { DISTILL_ACTIONS, jobDefinition } from "../scheduler/registry.js";
 import { askApp } from "../apps/builtin-servers.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
@@ -139,19 +139,9 @@ const cronSet: Capability = {
     if (input.action && !CRON_ACTION_KEYS.includes(input.action)) {
       throw new HttpError(400, "action 이 allowlist 밖입니다 — 등록된 액션: " + CRON_ACTION_KEYS.join(", "));
     }
-    //  앱 v2 #121 — app_server_job 은 앱 설치만 만든다(앱 매니페스트 jobs[].run.kind server). 이 도구는 일반 구성원도 부르므로(scope memory) 여기서 받으면
-    //   남의 이름(run_as · 앱 책임자)으로 앱 서버 라우트를 부르는 잡을 만들 수 있다(격리 리뷰 2026-11-22). 실행 쪽도 설치가 깐 잡만 돌린다(actions/app-server-job.ts).
-    if (input.action === "app_server_job") {
-      throw new HttpError(400, "app_server_job 은 앱 설치가 만드는 잡입니다 — 앱 매니페스트의 jobs[].run.kind server 로 깔고, 실행 신원은 org_app_job_set 으로 정합니다");
-    }
-    //  #5827 — agent_routine 도 같다. 에이전트의 리듬은 에이전트 변경안의 반영만 깐다(책임자 이름으로 그 에이전트를 돌리는 잡 — 이 도구로 만들면 남의 이름으로 돈다).
-    if (input.action === "agent_routine") {
-      throw new HttpError(400, "agent_routine 은 에이전트의 리듬이 만드는 잡입니다 — 「에이전트」 화면의 설정(리듬)에서 바꿉니다");
-    }
-    //  #5827 3단계 — metric_measure 도 같다. 행은 지표 계산법이 연다(그 계산법을 정한 신원의 권한으로 돌리는 잡).
-    if (input.action === "metric_measure") {
-      throw new HttpError(400, "metric_measure 는 지표 계산법이 만드는 잡입니다 — 시스템이 재는 계산법을 정하면 저절로 깔립니다");
-    }
+    // 실행 신원을 별도 설정에서 지정하는 업무는 일반 일정 변경으로 만들 수 없다.
+    const reserved = input.action && jobDefinition(input.action)?.reserved;
+    if (reserved) throw new HttpError(400, reserved);
     // cron_expr: ""=명시적 비움(interval 모드 복귀), 미제공=유지(수정 시), 값=검증 후 설정.
     if (input.cron_expr != null && input.cron_expr !== "" && !isValidCron(input.cron_expr)) {
       throw new HttpError(400, "cron_expr 가 올바르지 않습니다(5필드: 분 시 일 월 요일, 예: '0 9 * * 1-5' / '*/10 * * * *')");

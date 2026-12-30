@@ -69,7 +69,7 @@ const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
 const { RECORD_TOOL_SPECS, RECORD_MCP_TOOL_NAMES } = await import(`${D}/capabilities/record-spec.js`);
 const { recordSwitchCapabilities } = await import(`${D}/capabilities/record-switch.js`);
 const { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled, isAgileTool, recordSessionApplyEnabled, setAgentRecordEnabled, setAgileEnabled } = await import(`${D}/v6/record/enabled.js`);
-const { deniedToolsOfJobApp, forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
+const { deniedToolsOfJob, forbiddenToolsOfAgent } = await import(`${D}/v6/record/denied-tools.js`);
 const { listAutoApproveToolIds } = await import(`${D}/org/delivery/auto-approve.js`);
 const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
 const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
@@ -115,10 +115,10 @@ try {
   const loginA = await mint(OWNER, "device-cli", adminScopes), loginM = await mint(MEMBER, "device-cli", scopes);
   const appTok = await mint(OWNER, "app:sw-app", adminScopes, { appId: APP });
   await record.call("agent_define", { surface: "web", member: OWNER, admin: true }, { key: "sw-alpha", name: "알파", sponsor_member: MEMBER, stage: "working", charter_md: "전환을 맡는다", reason: "준비", apply: true });
-  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다. 앱에 묶인 옛 에이전트(1단계 전의 자료)로 심는다 — 박히지 않은 그 앱의 작업이 그 에이전트의 금지 도구를 뺀다.
+  //  #5827 1단계 — «돌리는 앱» 입력은 없어졌다. 앱에 묶인 옛 에이전트(1단계 전의 자료)로 심는다 — 명시한 담당의 금지 도구만 뺀다.
   await itemsPool.query(`UPDATE agent SET app_id = $1 WHERE key = 'sw-alpha'`, [APP]);
   const right = await record.call("right_propose", { surface: "web", member: MEMBER }, { agent: "sw-alpha", area: "refund", tier: "forbidden", limits: { tools: ["refund_issue"] }, basis_md: "환불은 재무가 정한다", reason: "준비", apply: true });
-  const forbidden = await forbiddenToolsOfApp(APP);
+  const forbidden = await forbiddenToolsOfAgent("sw-alpha");
   chk("준비 — 그 앱의 에이전트에 금지된 결정 유형이 있고 도구가 묶여 있다", JSON.stringify(forbidden) === JSON.stringify(["refund_issue"]), [right, forbidden]);
   const rowsNow = async () => (await itemsPool.query(`SELECT (SELECT count(*)::int FROM agent) AS agents, (SELECT count(*)::int FROM decision_right) AS rights, (SELECT count(*)::int FROM change_request) AS changes`)).rows[0];
   const rows0 = await rowsNow();
@@ -182,7 +182,7 @@ try {
     && auto0.includes("mcp__lively__knowledge_search") && !auto0.some((id) => REC.has(id.replace("mcp__lively__", ""))), [tools0.status, tools0.json?.builtins?.filter((b) => REC.has(b.name)).length, auto0.filter((id) => REC.has(id.replace("mcp__lively__", ""))).length]);
   const seed0 = await seedBuiltinApps();
   chk("W7 꺼짐 — 빌트인 앱 시딩이 agent-record 를 깔지 않고 다른 빌트인은 깐다", JSON.stringify(await appIds()) === JSON.stringify(["sw-plain"]) && seed0.seeded.includes("sw-plain") && seed0.skipped.includes("agent-record"), [seed0, await appIds()]);
-  chk("W8 꺼짐 — 금지 결정권에 도구가 묶여 있어도 자율 실행에서 뺄 도구는 없다(종전 그대로)", JSON.stringify(await deniedToolsOfJobApp(APP)) === "[]", await deniedToolsOfJobApp(APP));
+  chk("W8 꺼짐 — 금지 결정권에 도구가 묶여 있어도 자율 실행에서 뺄 도구는 없다(종전 그대로)", JSON.stringify(await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"})) === "[]", await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"}));
 
   const w9 = await setSwitch(loginM, { enabled: true });
   chk("W9 관리자가 아닌 구성원은 켜지 못한다", w9.status === 403 && (await agentRecordEnabled()) === false, w9);
@@ -220,15 +220,16 @@ try {
     "agent_trigger_set","agent_duties","agent_duty_preview","agent_duty_set"];
   const AGILE = RECORD_MCP_TOOL_NAMES.filter(isAgileTool);
   const original = RECORD_MCP_TOOL_NAMES.filter(n => !SELF_SERVICE.includes(n));
-  chk("W12 켜짐 — 이전 기록 44개·새 업무와 도구 8개·세션 담당 4개만 늘고 사람 전용 7개는 나오지 않는다",
+  const PERSONAL_MEMORY = ["agent_memory_pin", "agent_memory_history"];
+  chk("W12 켜짐 — 이전 기록 44개·새 업무와 도구 8개·세션 담당 4개·기억 2개만 늘고 사람 전용 9개는 나오지 않는다",
     original.length===44 && new Set(original).size===44 && AGILE.length===12 &&
     RECORD_MCP_TOOL_NAMES.length===52 && new Set(RECORD_MCP_TOOL_NAMES).size===52 &&
     SELF_SERVICE.every(n => REC.has(n)) && RECORD_MCP_TOOL_NAMES.every(n => t1.names.includes(n) && !t0.names.includes(n))
-    && ["agent_memory_review","agent_memory_feedback"].every(n=>!t0.names.includes(n) && !t1.names.includes(n))
-    && SESSION_AGENT_TOOLS.every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + RECORD_MCP_TOOL_NAMES.length + SESSION_AGENT_TOOLS.length
-    && humanOnly.length === 7 && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), SESSION_AGENT_TOOLS.filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
+    && ["agent_memory_review","agent_memory_feedback","agent_memory_progress"].every(n=>!t0.names.includes(n) && !t1.names.includes(n))
+    && [...SESSION_AGENT_TOOLS,...PERSONAL_MEMORY].every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + RECORD_MCP_TOOL_NAMES.length + SESSION_AGENT_TOOLS.length + PERSONAL_MEMORY.length
+    && humanOnly.length === 10 && ["agent_connection_set","agent_handover","agent_retirement"].every((n) => humanOnly.includes(n)) && !humanOnly.some((n) => t1.names.includes(n) || REC.has(n)), [t1.names.length, t0.names.length, RECORD_MCP_TOOL_NAMES.filter((n) => !t1.names.includes(n)), humanOnly.filter((n) => t1.names.includes(n)), [...SESSION_AGENT_TOOLS,...PERSONAL_MEMORY].filter((n) => t0.names.includes(n) || !t1.names.includes(n))]);
   chk("W12 켜짐 — 내 정보 true · 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 있다", me1.json?.agent_record === true && RECORD_MCP_TOOL_NAMES.every((n) => tools1.json?.builtins?.some((b) => b.name === n)) && auto1.includes("mcp__lively__goal_get"), [me1.json?.agent_record, auto1.includes("mcp__lively__goal_get")]);
-  chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJobApp(APP)) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJobApp(null)) === "[]", await deniedToolsOfJobApp(APP));
+  chk("W12 켜짐 — 금지된 결정 유형에 묶인 도구가 자율 실행에서 빠진다", JSON.stringify(await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"})) === JSON.stringify(["refund_issue"]) && JSON.stringify(await deniedToolsOfJob({app_id:APP,record_agent:null})) === "[]", await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"}));
   const seed1 = await seedBuiltinApps();
   chk("W12 켜짐 — 부팅의 시딩이 agent-record 를 그대로 둔다(바뀐 것 없음 → 건너뜀 · 지우지 않는다)", seed1.skipped.includes("agent-record") && !seed1.retired.length && (await appIds()).includes("agent-record"), seed1);
 
@@ -299,7 +300,7 @@ try {
   const offAll = await hitAll(), t3 = await toolNames(loginA), me3 = await call("GET", "/api/ui/me", loginA);
   chk("W14 끄면 기록의 행은 그대로이고 길만 닫힌다(주소 404 · 도구 0개 · 내 정보 false · 금지 도구 빼기도 멈춘다)", offAgain.status === 200 && offAgain.json?.changed === true && offAgain.json?.app === null
     && JSON.stringify(await rowsNow()) === JSON.stringify(rowsOn) && offAll.every(closed) && !t3.names.some((n) => REC.has(n)) && me3.json?.agent_record === false
-    && JSON.stringify(await deniedToolsOfJobApp(APP)) === "[]" && (await audits()) === a1 + 1, [offAgain, await rowsNow(), offAll.filter((r) => !closed(r)).length, t3.names.filter((n) => REC.has(n)).length]);
+    && JSON.stringify(await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"})) === "[]" && (await audits()) === a1 + 1, [offAgain, await rowsNow(), offAll.filter((r) => !closed(r)).length, t3.names.filter((n) => REC.has(n)).length]);
   const seed2 = await seedBuiltinApps();
   chk("W14 끈 워크스페이스에 이미 깔린 앱 행은 시딩이 건드리지 않는다(지우지 않는다)", seed2.skipped.includes("agent-record") && (await appIds()).includes("agent-record"), seed2);
   //  이 워크스페이스만 끈 꼴 — 이 워크스페이스의 행은 false, 다른 워크스페이스는 행이 없다(기본값).
@@ -321,11 +322,11 @@ try {
     try { await agentRecordEnabled(); thrown = "통과함"; } catch (e) { thrown = e.code; }
     try { safe = await agentRecordEnabledSafe(); } catch (e) { safe = `던짐: ${e.code}`; }
     reads = 0;
-    try { await deniedToolsOfJobApp(APP); deniedThrown = "통과함"; } catch (e) { deniedThrown = e.code; }
+    try { await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"}); deniedThrown = "통과함"; } catch (e) { deniedThrown = e.code; }
     const readsWhenDown = reads;
     //  잠깐의 실패 — 첫 읽기만 실패한다. 작업의 금지 도구 읽기는 한 번 더 읽어 답을 얻는다.
     failFirst = 1; reads = 0;
-    try { deniedOnce = await deniedToolsOfJobApp(APP); } catch (e) { deniedOnce = `던짐: ${e.code}`; }
+    try { deniedOnce = await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"}); } catch (e) { deniedOnce = `던짐: ${e.code}`; }
     readsOnce = reads; failFirst = 0; reads = readsWhenDown;
     recordStatus = (await call("GET", "/api/ui/record/agents", loginA)).status;
     meFail = await call("GET", "/api/ui/me", loginA);

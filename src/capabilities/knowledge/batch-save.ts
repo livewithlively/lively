@@ -1,5 +1,6 @@
 // 앱이 게이트웨이 안에서 배치의 글을 저장하는 길(#6128). knowledge_save 와 같은 처리기를 지난다 — 검토 대기, 공개범위, 비밀값 검사, 서술 형식이 모두 걸린다.
 //  세션에서 도는 배치는 그 세션의 위탁 행에서 저장 규칙을 읽는다(node/task-rules.ts). 앱이 스스로 돌리는 배치에는 세션이 없어 규칙을 직접 준다.
+import { dataStores } from "../../db/data-stores.js";
 import { HttpError } from "../../http-error.js";
 import { derivedEnforced, linkDerivedSources, withDerivedTx } from "../../v6/derived-visibility.js";
 import { canSeeSource } from "../../v6/source-store.js";
@@ -58,10 +59,10 @@ export async function citeFromBatch(name: string, sources: readonly number[], wh
  *  이은 때(created_at)를 옮기지 않는다. 증류가 만든 글인지, 사람이 쓴 글에 나중에 이은 것인지를 그 시각으로 가른다.
  */
 export async function reopenSources(ids: readonly number[], db: Db): Promise<void> {
-  await db.query(
+  await dataStores.brain(db).query(
     `UPDATE knowledge_source ks SET reopened_at = now() FROM source s WHERE s.id = ks.source_id AND s.id = ANY($1::int[]) AND ks.created_at >= s.updated_at`, [[...ids]]);
 }
 /** 다 다룬 자료의 그 표시를 지운다. 남겨 두면 판정 이력을 비웠을 때, 이미 지식이 된 자료가 다시 나간다. */
 export async function closeSources(ids: readonly number[], db: Db): Promise<void> {
-  await db.query(`UPDATE knowledge_source SET reopened_at = NULL WHERE source_id = ANY($1::int[]) AND reopened_at IS NOT NULL`, [[...ids]]);
+  await dataStores.brain(db).query(`UPDATE knowledge_source SET reopened_at = NULL WHERE source_id = ANY($1::int[]) AND reopened_at IS NOT NULL`, [[...ids]]);
 }

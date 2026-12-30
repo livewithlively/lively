@@ -252,6 +252,8 @@ export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra:
       args,
       caller: {
         userId: user.userId, name, tokenScopes,
+        ...(user.run ? { originRun: user.run.run } : {}),
+        ...(assigned ? { assignment:{ id:assigned.assignment.id, release:assigned.assignment.release } } : {}),
         grant: { scopes: [...grant.scopes], tools: [...grant.tools] },
         scopes: tokenScopes.filter((s) => grant.scopes.includes(s)),
         ...(user.oauthClientId ? { oauthClientId: user.oauthClientId } : {}),

@@ -35,6 +35,7 @@
 //  관련: session-first-prompt.ts(준비 판정의 원조 — 홈 첫 지시도 이제 이 큐를 탄다) · harness-io/locate.ts(에코 확인의
 //  파일 찾기) · terminal/routes.ts(웹 보내기 → enqueue · 복원의 큐 승계) · web/session-chat.ts(대기·실패 상태 렌더) ·
 //  outbox-exec.ts(한 걸음 — 보기·누르기·치기 — 을 어디서 실행하나: 그 세션의 호스트 또는 게이트웨이, #3773).
+import { dataStores } from "../db/data-stores.js";
 import { gatewayCapability } from "./gateway-capabilities.js";
 import path from "node:path";
 import { itemsPool } from "../db/client.js";
@@ -193,7 +194,7 @@ export function emitTypedNotice(sessionId: string, row: Pick<OutboxRow, "id" | "
 
 // ── 저장 ────────────────────────────────────────────────────────────────────────
 export async function enqueuePrompt(sessionId: string, text: string, opts?: { trustOk?: boolean; kind?: OutboxKind }): Promise<{ id: number; seq: number }> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_outbox(session_id, seq, text, trust_ok, kind)
      VALUES($1, COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1), 0) + 1, $2, $3, $4)
      RETURNING id, seq`,
@@ -248,7 +249,7 @@ export async function waitOutboxSettled(ids: number[], maxMs: number): Promise<{
 }
 
 export async function retryOutbox(sessionId: string, id: number): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_outbox SET status='queued', attempts=0, last_error=NULL, created_at=now(), updated_at=now(), stalled_since=NULL
      WHERE session_id=$1 AND id=$2 AND (status='failed' OR (status='sent' AND last_error='echo-unconfirmed'))`,
     [sessionId, id]);
@@ -272,7 +273,7 @@ export async function retryOutbox(sessionId: string, id: number): Promise<boolea
  *  반환 = 옮긴 행 수.
  */
 export async function carryOutbox(oldId: string, newId: string, wake: (id: string) => void = kickOutbox): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_outbox o
         SET session_id = $2,
             seq = COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$2), 0) + o.seq,
@@ -292,7 +293,7 @@ export async function carryOutbox(oldId: string, newId: string, wake: (id: strin
  *  delivered_at 은 기록에 적힌 그 줄의 시각(하네스가 받은 때)이고, 못 읽으면 지금이다.
  */
 export async function settleLateEcho(sessionId: string, id: number, echoedAt: string | null): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_outbox SET status='delivered', last_error='echo-late', updated_at=now(),
        delivered_at=COALESCE($3::timestamptz, now())
      WHERE session_id=$1 AND id=$2 AND kind='prompt'
@@ -302,7 +303,7 @@ export async function settleLateEcho(sessionId: string, id: number, echoedAt: st
 }
 
 export async function discardOutbox(sessionId: string, id: number): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_session_outbox WHERE session_id=$1 AND id=$2 AND (status IN ('queued','failed') OR (status='sent' AND last_error='echo-unconfirmed'))`,
     [sessionId, id]);
   return (r.rowCount ?? 0) > 0;
@@ -330,7 +331,7 @@ export async function cancelOutbox(sessionId: string, opts: { ids?: number[]; ty
   let ids = opts.ids?.filter((n) => Number.isFinite(n) && n > 0) ?? null;
   if (opts.typedOnly) ids = (ids ?? [...typedRows]).filter((n) => typedRows.has(n));
   if (ids && !ids.length) return [];
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_session_outbox
       WHERE session_id=$1 AND kind='prompt' AND status IN ('queued','sending') AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))
       RETURNING id, text`,
@@ -419,7 +420,7 @@ async function deliverLoop(sessionId: string): Promise<void> {
         if (verdict === "gone" && !restorable) {
           // 확답으로 사라졌고 되살릴 자리도 없다 — 나이와 무관하게 같은 결말이니 대기분 전부 실패로(종전과 같다).
           //  ⚠ 나이로 갈리는 실패(TTL 초과)는 여기 오면 안 된다 — 아직 어린 뒷줄까지 같이 버리게 된다.
-          const gone = await itemsPool.query(
+          const gone = await dataStores.agents(itemsPool).query(
             `UPDATE org_session_outbox SET status='failed', last_error=$2, updated_at=now()
              WHERE session_id=$1 AND status IN ('queued','sending')`, [sessionId, reason]);
           //  #4697 T7 — 측정: 되살릴 자리가 없는 세션에 묶여 있던 말(한 줄에 행 수만).
@@ -430,7 +431,7 @@ async function deliverLoop(sessionId: string): Promise<void> {
         await mark(row.id, "failed", reason);   // 입력창이 끝내 안 떴다·끝내 못 닿았다 — 화면이 사유와 함께 보여준다
         return false;                           // 다음 행은 다음 준비 판정에서 다시 본다(같은 벽이면 곧 같은 결말)
       }
-      await itemsPool.query(
+      await dataStores.agents(itemsPool).query(
         `UPDATE org_session_outbox SET status='queued', attempts=attempts+1, last_error=$2, updated_at=now(), stalled_since=$3 WHERE id=$1`,
         [row.id, reason, stalledSinceNext(row.stalled_since, reason, new Date().toISOString())]);   // #3689 — «언제부터» 를 남긴다
       const delay = verdict === "not-ready" ? retryDelayMs(row.attempts + 1) : unreachableDelayMs(row.attempts);
@@ -670,7 +671,7 @@ export async function sendReadyRow(
 
 async function mark(id: number, status: OutboxStatus, err?: string): Promise<OutboxSettledMeasure | null> {
   //  #4697 T7 — 결말(delivered·sent·failed)이면 측정 한 줄(outbox-measure.ts 머리말). 시간은 DB 의 now() 로 잰다. 글은 머리만 받아 답 문장인지만 본다.
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_outbox SET status=$2, last_error=$3, updated_at=now(),
        delivered_at=CASE WHEN $2='delivered' THEN now() ELSE delivered_at END
      WHERE id=$1
@@ -871,7 +872,7 @@ export const STALE_SENDING = "4 minutes";
  *   종전 resumeOutbox 와 같은 판단으로 attempts 를 올려, 반복되면 배달자가 실패로 떨어뜨리게 둔다.
  */
 export async function recoverStaleSending(sessionId: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_outbox SET status='queued', attempts=attempts+1, updated_at=now(), stalled_since=NULL
       WHERE session_id=$1 AND status='sending' AND updated_at < now() - interval '${STALE_SENDING}'`,
     [sessionId]);
@@ -886,10 +887,10 @@ export async function recoverStaleSending(sessionId: string): Promise<number> {
  *   보수적으로 attempts 를 올려 두 번째 재기동에선 failed 로 떨어지게 한다. */
 export async function resumeOutbox(): Promise<void> {
   // 끝난 행 청소(하루) — 진행 중(queued·failed)은 남긴다: failed 는 사람이 봐야 할 사실이다.
-  await itemsPool.query(`DELETE FROM org_session_outbox WHERE status IN ('delivered','sent') AND updated_at < now() - interval '1 day'`);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_session_outbox WHERE status IN ('delivered','sent') AND updated_at < now() - interval '1 day'`);
   // ⚠ 'sending' 을 무조건 되돌리면 **지금 배달 중인** 행을 건드린다(5분 sweep 에서도 불린다) — 준비 판정+에코까지 한 행이
   //  STALE_SENDING 을 넘지 않으므로(그 머리말), 그보다 오래 sending 인 것만 '죽은 배달자의 잔재'로 본다.
-  await itemsPool.query(`UPDATE org_session_outbox SET status='queued', attempts=attempts+1, updated_at=now(), stalled_since=NULL
+  await dataStores.agents(itemsPool).query(`UPDATE org_session_outbox SET status='queued', attempts=attempts+1, updated_at=now(), stalled_since=NULL
     WHERE status='sending' AND updated_at < now() - interval '${STALE_SENDING}'`);
   const r = await itemsPool.query(`SELECT DISTINCT session_id FROM org_session_outbox WHERE status='queued'`);
   for (const row of r.rows) kickOutbox(String(row.session_id));

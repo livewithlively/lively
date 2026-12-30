@@ -43,7 +43,9 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   const job = directJob({ plan: recorded, mailbox: member.email, timeoutSec });
   const provider = planProviderOf(recorded)!;
   const plannedApps = jobApps(job.plan);
-  const allowed = () => aiCollectionAllowed(member.id, provider, plannedApps).catch(() => false);
+  const {optionalAppGate}=await import("../apps/optional-package-gate.js");
+  const allowed = async () => await optionalAppGate.connectOn() &&
+    aiCollectionAllowed(member.id, provider, plannedApps).catch(() => false);
   if (!await allowed()) throw new HttpError(403, "켜 둔 수집 연결을 확인하지 못했습니다");
   job.timeoutSec = directCollectSeatTimeout(job.timeoutSec);
   const started = new Date();

@@ -110,8 +110,8 @@ try {
   const jobHash = createHash("sha256").update(jobTok).digest("hex");
   const job = (await itemsPool.query(
     `INSERT INTO org_agent_job(requester, cwd, prompt, timeout_sec, status, app_id, mcp_token_hash) VALUES ($1, '/tmp', '시험', 600, 'running', 'rid-app-conv', $2) RETURNING id`, [GROWTH, jobHash])).rows[0];
-  const a1 = await recordCtxOf(dbUser(GROWTH, jobTok, { appId: "rid-app-conv", toolCeiling: ["agent_brief"] }), { source: "mcp" }, {}, deny);
-  chk("A1 앱 토큰 → 그 앱에 묶인 에이전트 · 작업 토큰이면 작업 번호", a1.surface === "mcp" && a1.agent === "rid-conv" && a1.agent_job_id === Number(job.id) && a1.member === GROWTH, a1);
+  const a1 = await attempt(() => recordCtxOf(dbUser(GROWTH, jobTok, { appId: "rid-app-conv", toolCeiling: ["agent_brief"] }), { source: "mcp" }, {}, deny));
+  chk("A1 담당이 없는 앱 작업은 묶인 에이전트가 하나여도 그 신원으로 쓰지 못한다", a1.threw && a1.code === "forbidden" && !!job.id, a1);
   const a2 = await recordCtxOf(dbUser(GROWTH, login, { appId: "rid-app-none" }), { source: "mcp" }, {}, deny);
   chk("A2 에이전트가 묶이지 않은 앱의 토큰 → 에이전트 없음", a2.agent === null && a2.agent_job_id === null, a2);
 
@@ -126,14 +126,24 @@ try {
   const a3b = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-theirs"), {}, allow);
   const a3c = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-off"), {}, allow);
   const a3d = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-mine"), {}, deny);
-  chk("A3 세션에 이 구성원이 붙인 앱 → 그 에이전트(세션 좌표도 실린다)", a3a.agent === "rid-conv" && a3a.session_id === "box-rid-mine", a3a);
-  chk("A3 남이 붙인 앱 → 에이전트 없음", a3b.agent === null, a3b);
-  chk("A3 뗀 앱 → 에이전트 없음", a3c.agent === null, a3c);
+  chk("A3 세션에 붙인 앱으로 기록 신원을 고르지 않는다", a3a.agent === a3b.agent && a3a.agent !== "rid-conv" && a3a.session_id === "box-rid-mine", a3a);
+  chk("A3 남이 붙인 앱은 신원에 영향을 주지 않는다", a3b.agent === a3c.agent && a3b.agent !== "rid-conv", a3b);
+  chk("A3 뗀 앱은 신원에 영향을 주지 않는다", a3c.agent === a3a.agent && a3c.agent !== "rid-conv", a3c);
   chk("A3 들어갈 수 없는 세션 → 에이전트도 세션 좌표도 없다", a3d.agent === null && a3d.session_id === null, a3d);
+  const { currentWorkspaceId } = await import(`${D}/agent-runtime/ports.js`);
+  const bound = (workspaceId=currentWorkspaceId()) => dbUser(GROWTH, sessionTok, {
+    sessionCredential: {workspaceId,sessionId:"box-rid-mine",purpose:"mcp"},
+  });
+  const here = await recordCtxOf(bound(), mcp("box-rid-mine"), {}, allow);
+  const crossed = await attempt(() => recordCtxOf(bound(), mcp("box-rid-theirs"), {}, allow));
+  const otherWs = await attempt(() => recordCtxOf(bound("other-rid"), mcp("box-rid-mine"), {}, allow));
+  chk("A3a 세션 자격으로 원래 대화의 담당만 사용한다", here.session_id==="box-rid-mine" && here.agent===a3a.agent);
+  chk("A3b 두 대화에 모두 참여해도 다른 대화나 다른 웍스의 자격으로 기록할 수 없다",
+    crossed.code==="forbidden" && otherWs.code==="forbidden");
   const a4 = await recordCtxOf(cookie(GROWTH), { source: "web", session: "box-rid-mine" }, {}, allow);
   chk("A4 사람의 화면에서는 세션 머리글이 있어도 에이전트로 부르지 않는다", a4.surface === "web" && a4.agent === null, a4);
   const a5 = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-old"), {}, allow);
-  chk("A5 물러난 에이전트는 잡히지 않는다", a5.agent === null, a5);
+  chk("A5 물러난 에이전트는 잡히지 않는다", a5.agent === a3a.agent && a5.agent !== "rid-old", a5);
 
   // ── #5827 한 앱 · 여러 에이전트 — 실행에 박힌 에이전트(org_agent_job.record_agent)가 신원이다 ──
   const multiJob = async (recordAgent) => {
@@ -149,7 +159,7 @@ try {
   const a6 = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, {}, deny));
   const a6b = await attempt(() => recordCtxOf(mu(j0.tok), { source: "mcp" }, { askedAgent: "rid-multi-b" }, deny));
   chk("A6 에이전트가 박히지 않은 앱 토큰 · 앱에 에이전트 둘 → 입력(agent)으로 골라도 에이전트로 적지 못한다(forbidden — 결정권이 큰 다른 에이전트로 적는 길을 막는다)",
-    a6.threw && a6.code === "forbidden" && /둘 이상/.test(a6.msg) && a6b.threw && a6b.code === "forbidden", [a6, a6b]);
+    a6.threw && a6.code === "forbidden" && /담당/.test(a6.msg) && a6b.threw && a6b.code === "forbidden", [a6, a6b]);
   const ja = await multiJob("rid-multi-a");
   const a7 = await recordCtxOf(mu(ja.tok), { source: "mcp" }, {}, deny);
   chk("A7 실행에 박힌 에이전트가 신원이다 — 입력이 없어도 · 작업 번호도 실린다", a7.agent === "rid-multi-a" && a7.agent_job_id === ja.id, a7);

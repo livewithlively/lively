@@ -17,6 +17,7 @@ import { canSeeApp, isEmptyDraftApp, type Viewer } from "../apps/visibility.js";
 import { viewAppFor } from "../apps/app-view.js";
 import { appIconOf } from "../apps/builtin-decl.js";   // #4769 앱 아이콘 선언
 import { serverDeclOf } from "../apps/app-server-config.js";   // #4485 후속 — 서버가 화면을 만드는 앱도 «화면 있음»
+import { instructionMark, instructionsSelected, markInstructions, type SessionState } from "../apps/app-instructions.js";
 import { canAttach } from "../terminal/terminal-sessions.js";
 import {
   attachAppRow, detachAppRow, listAttachedApps, publishAppEventToSession, requireSessionParticipant, requireUsableApp,
@@ -125,8 +126,14 @@ export function folderNote(r: FolderSync, appId: string, attached: boolean): { s
   return { state: "error", ...(r.detail ? { why: r.detail } : {}) };
 }
 
-async function describeAll(rows: SessionAppRow[], who: Viewer): Promise<Array<Record<string, unknown>>> {
+async function describeAll(rows: SessionAppRow[], who: Viewer, live?: SessionState | null): Promise<Array<Record<string, unknown>>> {
   const descriptions = await Promise.all(rows.map(async (r) => describeOne(r, await getApp(r.app_id).catch(() => null), who)));
+  if (live) descriptions.forEach((d,i)=>{
+    const row=rows[i]!;
+    if (d.usable && typeof d.instructions==="string" && instructionsSelected(live,row.app_id))
+      d.delivery=instructionMark(live,who.userId,row,{
+        version:d.version as string,current_version_no:d.version_no as number|null},d.instructions);
+  });
   return descriptions.filter(d => !d.hidden);
 }
 
@@ -154,8 +161,9 @@ const sessionApps: Capability = {
     const ids = await requireSessionAssetAccess(user, sid);
     if (!(await canAttach(sid, me(user)))) throw new HttpError(403, "이 세션에 들어갈 수 있는 사람만 붙은 앱을 볼 수 있습니다");
     const rows = await listAttachedApps(sid);
-    const apps = await describeAll(ids ? rows.filter(row => ids.includes(row.app_id)) : rows, viewerOf(user));
     const sessionAssets = await sessionAssetsFor(user, sid);
+    const apps = await describeAll(ids ? rows.filter(row => ids.includes(row.app_id)) : rows, viewerOf(user),
+      user.sessionCredential?.purpose==="hook"?sessionAssets:null);
     return { session_id: sid, apps, ...(sessionAssets ? { session_assets: sessionAssets } : {}), ...(apps.length ? { hint: HINT } : {}) };
   },
 };
@@ -244,4 +252,34 @@ const sessionCatalog: Capability = {
   },
 };
 
-export const sessionAppsCapabilities: Capability[] = [sessionApps, sessionAppAttach, sessionAppDetach, sessionCatalog];
+const receipts = z.object({
+  session_id: z.string().min(1).max(128),
+  deliveries: z.array(z.object({app_id:APP, delivery:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).min(1).max(128),
+}).strict();
+const instructionsApplied: Capability = {
+  name:"session_app_instructions_applied", title:"앱 안내 전달 확인", scope:null,
+  description:"세션의 실행 훅이 출력한 앱 안내의 판만 기록합니다.",
+  input: receipts.shape, strictInput:true, mutates:true,
+  expose:{mcp:false,rest:[{method:"POST",paths:["/api/ui/terminal/sessions/:id/apps/instructions"],
+    parse:req=>({session_id:String(req.params?.id??""),deliveries:(req.body as {deliveries?:unknown})?.deliveries})}]},
+  handler: async (raw:unknown,user:LivelyUser,ctx?:CapabilityCtx)=>{
+    const parsed=receipts.safeParse(raw);
+    if (!parsed.success) throw new HttpError(400,"세션과 앱 안내의 판을 확인해 주세요.");
+    const sid=sidOf(parsed.data,ctx,user);
+    if (ctx?.incognito || user.sessionCredential?.purpose!=="hook" || user.sessionCredential.sessionId!==sid)
+      throw new HttpError(403,"이 세션의 실행 훅에서만 안내 전달을 확인할 수 있습니다.");
+    const ids=await requireSessionAssetAccess(user,sid);
+    const session=await sessionAssetsFor(user,sid);
+    if (!session || session.ended) throw new HttpError(403,"현재 대화를 확인할 수 없습니다.");
+    const replies=new Map(parsed.data.deliveries.map(d=>[d.app_id,d.delivery]));
+    const rows=(await listAttachedApps(sid)).filter(r=>replies.has(r.app_id) && (!ids || ids.includes(r.app_id))
+      && instructionsSelected(session,r.app_id));
+    const apps=await describeAll(rows,viewerOf(user),session);
+    const verified=apps.flatMap(a=>typeof a.delivery==="string" && typeof a.app_id==="string" &&
+      typeof a.attached_at==="string" && replies.get(a.app_id)===a.delivery ?
+      [{app_id:a.app_id,attached_at:a.attached_at,delivery:a.delivery}] : []);
+    return {recorded:await markInstructions(session,me(user),verified)};
+  },
+};
+
+export const sessionAppsCapabilities: Capability[] = [sessionApps, instructionsApplied, sessionAppAttach, sessionAppDetach, sessionCatalog];

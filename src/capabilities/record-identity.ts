@@ -16,11 +16,9 @@
 //     (2026-12-01 결정 — 채널 허용 설정 channel-policy.ts 의 «쿠키 세션만» 과 다른 선택이다). 그래서 판정마다 어느 표면으로 왔는지를 남긴다(viaOf).
 //
 // ── 에이전트 ────────────────────────────────────────────────────────────────────────────────────
-//  에이전트 하나는 앱 하나에 묶인다(agent.app_id — 앱이 그 에이전트의 손발 · 도구 상한 · 동의 · 멈춤 스위치다).
-//  · 앱 토큰(에이전트의 자율 실행 · 앱 서버가 사람 신원을 실어 부른 요청) → 그 앱에 묶인 에이전트.
-//  · 대화 세션(x-lively-session) → 그 세션에 붙은 앱(org_session_app)에 묶인 에이전트. 세션에 들어갈 수 있는 사람의 요청일 때만.
-//  · 그 밖 → 에이전트 없음(구성원 본인의 손).
-//  사람의 화면('web')에서는 에이전트로 부르지 않는다 — 화면을 누른 것은 사람이다.
+//  실행은 실행 원장과 작업에 기록한 신원을 쓰고, 일반 대화는 명시적 배정 또는 웍스 기본 담당을 따른다.
+//  앱 연결을 신원으로 해석하지 않으며 사람 화면에서는 에이전트로 기록하지 않는다.
+import { ownWorkRequest } from "../v6/record/conversation-agent.js";
 import type { LivelyUser } from "../context.js";
 import type { CapabilityCtx } from "./types.js";
 import { isAdmin } from "./principal.js";
@@ -30,6 +28,7 @@ import { canAttach } from "../terminal/terminal-sessions.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
 import { resolveSourceViewer } from "../v6/source-store.js";
 import { RecordError, type RecordCallCtx, type SessionRead, type Surface } from "../v6/record/service.js";
+import { matchesSessionCredential } from "./session-agent-access.js";
 
 /**
  * 사람이 자기 컴퓨터를 연결해 받는 로그인 토큰의 이름표.
@@ -54,22 +53,10 @@ export async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
 /** 이 요청이 사람의 화면에서 온 것인가(머리말 «사람의 화면인가»). */
 export async function isHumanSurface(user: LivelyUser | undefined, ctx: CapabilityCtx | undefined): Promise<boolean> {
   if (!user?.userId || ctx?.source === "mcp") return false;
-  if (user.oauthClientId || user.appId || user.appServer === true || user.toolCeiling != null || user.appAddress != null) return false;
+  if (user.run || user.oauthClientId || user.appId || user.appServer === true || user.toolCeiling != null || user.appAddress != null) return false;
   if (user.tokenSource === "session") return true;
   if (user.tokenSource !== "db" || ctx?.client !== WEB_UI_CLIENT) return false;
   return isPersonalLoginToken(user);
-}
-
-/**
- * 앱에 묶인 에이전트(물러난 것은 뺀다)의 key 목록 — 앱 토큰 · 세션에 붙인 앱으로 «그 에이전트로» 적는 옛 갈래가 쓴다.
- *  #5827 1단계 — 구성원이 이어진 에이전트는 빼다: 그 에이전트는 자기 신원(작업 토큰)으로만 적는다. 남기면 요청 관계 밖 사람이 앱 토큰 · 세션으로
- *   그 에이전트의 이름을 빌려 기록한다(격리 리뷰 R2 S4). 대화 세션을 에이전트로 쓰는 길은 4단계에서 연다. 칸이 아직 없는 롤 창은 to_jsonb 가 null 을 준다.
- */
-async function agentKeysOfApps(appIds: string[]): Promise<string[]> {
-  if (!appIds.length) return [];
-  const rows = (await itemsPool.query(
-    `SELECT key FROM agent a WHERE a.app_id = ANY($1) AND a.stage <> 'retired' AND to_jsonb(a)->>'member_id' IS NULL ORDER BY a.id`, [appIds])).rows as Array<{ key: string }>;
-  return rows.map((r) => r.key);
 }
 
 /** 그 에이전트가 그 앱에 묶여 있고 물러나지 않았나(구성원 연결과 무관) — 박힌 앱 토큰 작업의 확인. */
@@ -103,21 +90,13 @@ async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: strin
   const { loadRun, agentById } = await import("../v6/record/run-store.js");
   const run = await loadRun(user.run.run);
   const a = run && !run.closed ? await agentById(run.agentId) : null;
-  if (!run || !a) throw new RecordError("forbidden", "이 실행은 끝났다 — 끝난 실행으로는 기록을 적지 않는다");
+  if (!run || !a || run.identity.memberId !== user.userId) throw new RecordError("forbidden", "이 실행은 끝났다 — 끝난 실행으로는 기록을 적지 않는다");
   return { key: String(a.key), stage: String(a.stage), steeredBy: run.identity.kind === "member" ? run.identity.memberId : null,
     //  사람이 말로 맡긴 실행일 때만 — 정기 업무 · 신호 · 앱의 부탁에는 지금 부탁하는 본인이 없다.
     asker: run.requester.trigger === "message" || run.requester.trigger === "manual" ? run.requesterMember : null,
     //  누가 일정을 바꾸라고 말한 것이 아니다 — 정한 때에 돌았거나, 사람이 라이블리 화면에서 «지금 깨우기» 를 눌렀을 뿐이다(#6802).
     //   ⚠ manual 만 보면 안 된다 — 메신저에서 업무를 깨우는 사람의 글도 manual 이다(messenger/inbound.startTask · org/bridge/agent). 화면의 사람은 라이블리의 증명된 신원이다(agent-runtime/work.personHere).
-    self: run.requester.trigger === "schedule" || (run.requester.trigger === "manual" && run.requester.actor.system === "lively" && run.requester.actor.assurance === "proven") };
-}
-
-/** 후보가 여럿이면 입력의 agent 로 고른다. 하나면 그것, 없으면 null. */
-function pickAgent(keys: string[], asked: unknown, where: string): string | null {
-  if (!keys.length) return null;
-  if (keys.length === 1) return keys[0];
-  if (typeof asked === "string" && keys.includes(asked)) return asked;
-  throw new RecordError("incomplete", `${where}에 에이전트가 둘 이상이다(${keys.join(" · ")}) — agent 로 어느 에이전트인지 준다`);
+    self: ownWorkRequest(run.requester, String(a.key), run.mode, run.identity.kind) };
 }
 
 /** 이 요청의 에이전트 작업 번호 — 작업 토큰의 지문 앞자리로 찾는다(자율 실행의 MCP 요청에는 세션 머리글이 없다). */
@@ -180,7 +159,7 @@ const LIVE_DEPS: RecordIdentityDeps = {
 };
 
 export interface RecordCtxOpts {
-  /** 입력의 agent — 붙은 에이전트가 둘 이상일 때 고른다(신원을 새로 만들지는 못한다) */
+  /** 입력의 agent는 조회 또는 변경할 대상을 가리킨다. 기록 신원은 서버가 확인한다. */
   askedAgent?: unknown;
   /** 그 세션의 지식 찾기 기록을 옮겨 싣는다(결정을 정할 때만) */
   withSessionReads?: boolean;
@@ -191,6 +170,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const member = user.userId || null;
   const surface: Surface = (await isHumanSurface(user, ctx)) ? "web" : "mcp";
   const claimed = ctx?.session ? String(ctx.session) : null;
+  if (!matchesSessionCredential(user, claimed)) throw new RecordError("forbidden", "이 대화에서 발급한 자격으로는 다른 대화에 기록을 남길 수 없습니다.");
   const sessionId = claimed && member && (await deps.sessionAllowed(claimed, member)) ? claimed : null;
   let agent: string | null = null;
   let agentJobId: number | null = null;
@@ -217,7 +197,6 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
       //   박힌 에이전트가 이 앱의 것이 아니게 됐으면(그 사이 다른 앱으로 옮김 · 물러남) 에이전트 없이 두지 않고 거절한다(누구의 기록인지 모른 채 쓰지 않게).
       const jobId = await agentJobIdOf(user);
       const stamped = jobId != null ? await jobRecordAgentOf(jobId) : null;
-      const keys = await agentKeysOfApps([user.appId]);
       if (stamped) {
         //  박힌 작업은 접수 때 그 앱에 묶여 있었다는 증거다 — 그 뒤 구성원이 이어졌어도(배포 전에 구운 작업 · 롤 창 · 옛 슬롯이 접수한 작업) 끝까지 적게 둔다.
         //   이어진 에이전트를 빼는 막기(R2 S4)는 박히지 않은 앱 토큰 · 세션 갈래에만 둔다(격리 리뷰 R3 N2). 이어진 에이전트의 새 작업은 앱 토큰을 받지 않는다(작업 토큰).
@@ -227,27 +206,15 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
         agent = stamped;
         agentJobId = jobId;
       } else {
-        //  박히지 않은 앱 토큰(앱 서버 · 앱 화면이 직접 부름 · 옛 앱 실행)은 그 앱의 에이전트가 하나일 때만 그 에이전트다. 여럿이면 입력(agent)으로 고르지
-        //   못한다 — 고르게 두면 같은 앱의 결정권이 큰 다른 에이전트로 적을 수 있다(격리 리뷰 2026-12-01). 여럿인 앱은 에이전트 실행(agent_key)으로 적는다.
-        if (keys.length > 1) throw new RecordError("forbidden", `앱 '${user.appId}' 에는 에이전트가 둘 이상이다(${keys.join(" · ")}) — 에이전트로 적으려면 그 에이전트의 실행(agent_key)으로 부른다`);
-        agent = pickAgent(keys, opts.askedAgent, `앱 '${user.appId}' `);
-        if (agent) agentJobId = jobId;
+        // 예전 앱 토큰은 작업에 저장한 담당이 없으면 누구의 결정권도 대신할 수 없다.
+        if (jobId != null || opts.askedAgent) throw new RecordError("forbidden", "앱에서 업무를 맡길 담당을 지정해 다시 시작해 주세요.");
       }
-    } else if (sessionId) {
-      //  #5827 4단계 — 이 구성원이 이 세션에 붙인 에이전트가 있으면 그 에이전트다(세션 = 에이전트). 붙일 때 본 요청 관계를 지금도 본다 —
-      //   그 사이 관계가 좁혀졌거나 에이전트가 멈췄으면 그 에이전트로 적지 않는다(사람의 기록으로 적힌다).
-      const { sessionAgentOf, sessionAgentUsable } = await import("../v6/record/session-agent.js");
-      const attached = await sessionAgentOf(sessionId, member);
+    } else if (sessionId && member && user.toolCeiling == null && !user.appServer && !user.appAddress) {
+      const { effectiveSessionAgentOf } = await import("../v6/record/session-agent.js");
+      const attached = await effectiveSessionAgentOf(sessionId, member);
       const asked = typeof opts.askedAgent === "string" && opts.askedAgent ? opts.askedAgent : null;
-      if (attached && member && (await sessionAgentUsable(attached, member))) {
-        //  다른 에이전트를 가리키면(그 에이전트 읽기 · 그 에이전트에게 피드백 · 그 에이전트의 결정권 제안) 이 세션의 에이전트로 적지 않고 사람으로 부른다
-        //   (격리 리뷰 4단계 R1 F12 — 전에는 «적지 못한다» 로 읽기까지 막았다).
-        if (!asked || asked === attached) agent = attached;
-      } else {
-      //  그 세션에 «이 구성원이» 붙인 앱만 본다 — 남이 붙여 둔 앱의 에이전트로 불리지 않게.
-      const apps = (await itemsPool.query(`SELECT app_id FROM org_session_app WHERE session_id = $1 AND member_id = $2 AND detached_at IS NULL`, [sessionId, member])).rows as Array<{ app_id: string }>;
-      agent = pickAgent(await agentKeysOfApps(apps.map((a) => a.app_id)), opts.askedAgent, "이 세션");
-      }
+      // 다른 담당에게 피드백을 남기는 경우에는 사람이 직접 요청한 것으로 판정한다.
+      if (attached && (!asked || asked === attached)) agent = attached;
       //  사람이 대화에서 에이전트로 일한다 — 기록은 그 에이전트의 이름으로 적히지만 결정권(바로 확정 · 판정)은 쓰지 않는다(격리 리뷰 4단계 R1 F1).
       if (agent) steeredBy = member;
     }

@@ -1,6 +1,7 @@
 // 상시 에이전트 세션 — org_managed_session(desired state) + keep-alive(ensure). 프로젝트 터미널 생성(createSession)
 //  과 격리 워크스페이스(공유폴더 managed/<id>)를 그대로 재사용한다. 크론 'map_unmapped' 등이 이 세션을 타깃 삼아 주입.
 //  account = 라이블리 계정/프로필(=클로드 로그인). 지금 맥미니 단일 프로필, 멀티프로필 대비 필드.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { listSessions, reapCentralSession } from "../terminal/terminal-sessions.js";
 // 배럴(terminal-sessions.js)이 아니라 모듈에서 직접 — 배럴은 #1313 R15 의 재수출 집합이 계약이라 새 심볼을 늘리지 않는다.
@@ -44,7 +45,7 @@ export async function upsertManagedSession(m: Partial<ManagedSession> & { id: st
   //  ⚠ 미지정(undefined)은 null 그대로 넘긴다: 아래 UPDATE 의 COALESCE 가 '기존값 유지'로 읽는 관례다.
   const subpath = m.workspace_subpath === undefined ? null : normalizeManagedSubpath(m.workspace_subpath);
   if (!ex) {
-    const r = await itemsPool.query(
+    const r = await dataStores.agents(itemsPool).query(
       `INSERT INTO org_managed_session(id,label,account,workspace_subpath,harness,flags,auto_approve,enabled,note,created_by,updated_by)
        VALUES($1,$2,$3,$4,COALESCE($5,'claude'),COALESCE($6,'{}')::jsonb,COALESCE($7,true),COALESCE($8,true),$9,$10,$10) RETURNING *`,
       [m.id, m.label ?? null, m.account ?? null, subpath, m.harness ?? null,
@@ -52,7 +53,7 @@ export async function upsertManagedSession(m: Partial<ManagedSession> & { id: st
        typeof m.enabled === "boolean" ? m.enabled : null, m.note ?? null, actor ?? null]);
     return r.rows[0];
   }
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_managed_session SET
        label=COALESCE($2,label), account=COALESCE($3,account), workspace_subpath=COALESCE($4,workspace_subpath),
        harness=COALESCE($5,harness), flags=COALESCE($6,flags), auto_approve=COALESCE($7,auto_approve),
@@ -65,7 +66,7 @@ export async function upsertManagedSession(m: Partial<ManagedSession> & { id: st
 }
 
 export async function deleteManagedSession(id: string): Promise<{ deleted: boolean; id: string }> {
-  const r = await itemsPool.query("DELETE FROM org_managed_session WHERE id=$1", [id]);
+  const r = await dataStores.agents(itemsPool).query("DELETE FROM org_managed_session WHERE id=$1", [id]);
   return { deleted: (r.rowCount ?? 0) > 0, id };
 }
 
@@ -267,7 +268,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     // 레지스트리가 다른 id 를 가리키고 있었으면(또는 비어 있었으면) 지금 살아있는 것으로 맞춘다 —
     //  이 동기화가 없으면 다음 tick 이 같은 판단을 반복하며 계속 새로 만든다.
     if (m.session_id !== keep) {
-      await itemsPool.query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [keep, m.id])
+      await dataStores.agents(itemsPool).query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [keep, m.id])
         .catch((e) => logger.warn({ err: (e as Error)?.message, managed: m.id }, "상시세션 session_id 동기화 실패"));
     }
     return { id: m.id, session_id: keep, action: m.session_id === keep ? "alive" : "adopted", reaped };
@@ -285,7 +286,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     //  말한다. 종전 `managed: true` 가 그 둘을 한 불리언에 겹쳐 놓아 어느 쪽도 제대로 못 말했다.
     kind: "managed",
   }, { nodeId: "", invites: [], source: "schedule" });
-  await itemsPool.query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [created.id, m.id]);
+  await dataStores.agents(itemsPool).query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [created.id, m.id]);
   return { id: m.id, session_id: created.id, action: "created" };
 }
 

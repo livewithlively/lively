@@ -41,7 +41,7 @@ import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
-import { MENU_HARNESSES, currentModel, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
+import { MENU_HARNESSES, currentModel, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg, type ModelMenu } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
 import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted, nativeHooksList } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
@@ -78,6 +78,23 @@ import { sessionPrefix, acceptPreissuedId } from "./session-id.js";   // #4135 �
 export { sessionPrefix };
 const ID_RE = SESSION_ID_RE;   // 세션 id 형식의 단일 진실원천 — 게이트웨이가 헤더로 받은 세션도 같은 자로 잰다(#852)
 const SAFE_VALUE_RE = /^[A-Za-z0-9][A-Za-z0-9._\-:/]*$/;
+
+/** 실행과 미리보기에서 같은 자리의 모델 목록과 추론 강도 조합을 검사한다. */
+export function selectedLaunchModel(harness:typeof HARNESSES[number], menu:ModelMenu|null,
+  askedModel:string, selectedEffort:string):string {
+  const model=harness.flags.find(f=>f.name==="--model"), effort=harness.flags.find(f=>f.name==="--effort");
+  const selected=currentModel(harness.movedModels,model?.choices,menu,askedModel);
+  if (askedModel && (!model || (model.type==="select" ? !modelAllowed(model.choices,menu,selected)
+    : !SAFE_VALUE_RE.test(selected) || selected.length>64))) {
+    throw new HttpError(400,"선택한 모델이 이 실행 환경의 허용 목록에 없습니다. 사용 가능한 모델을 다시 골라 주세요.");
+  }
+  const allowed=selected ? effortsFor(harness.effortsByModel,menu,selected) : undefined;
+  if (selectedEffort && (!effort || !effortAllowed(effort.choices,menu,selected,selectedEffort) ||
+      (allowed && !allowed.includes(selectedEffort)))) {
+    throw new HttpError(400,"선택한 모델과 실행 도구가 지원하는 추론 강도를 골라 주세요.");
+  }
+  return selected;
+}
 const cleanLabel = (s: string): string => (s || "").replace(/[\t\n\r]/g, " ").trim().slice(0, 80);
 const SESSION_HOME_SUBDIR = "sessions"; // 앱 자격·하네스 자산용 private home. cwd와 프로젝트 소속을 표현하지 않는다.
 
@@ -745,11 +762,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       : null;
     const menu = askedModel && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER && !localMenu
       ? (await import("../node/guest-login.js")).guestCodexMenu(localMenu) : localMenu;
-    const selectedModel = currentModel(harness.movedModels, catalogModels, menu, askedModel);   // #6830 — 없앤 모델이 저장된 설정에 남아 있으면 대신할 모델로 연다
-    const modelEfforts = selectedModel ? effortsFor(harness.effortsByModel, menu, selectedModel) : undefined;
-    if (selectedEffort && modelEfforts && !modelEfforts.includes(selectedEffort)) {
-      throw new HttpError(400, `${selectedModel} 모델은 ${selectedEffort} 추론강도를 지원하지 않습니다`);
-    }
+    const selectedModel = selectedLaunchModel(harness,menu,askedModel,selectedEffort);
     cmd.push(harness.bin);
     if (appSessionHome) cmd.push(...appPluginArgs(harness.key, appSessionHome));
     // 이어받기(#905 C1 · #1711 표 구동) — 그 하네스의 이어받기 수단을 **카탈로그에서** 만든다.
@@ -785,10 +798,9 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       if (def.type === "bool") { if (raw) { cmd.push(def.name); appliedFlags[def.name] = "1"; } continue; }
       const v = def.name === "--model" ? selectedModel : String(raw);
       if (def.type === "select") {
-        const ok = def.name === "--model" ? modelAllowed(def.choices, menu, v)
-          : def.name === "--effort" ? effortAllowed(def.choices, menu, selectedModel, v)
-          : !!def.choices?.includes(v);
-        if (!ok) throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
+        if (def.name!=="--model" && def.name!=="--effort" && !def.choices?.includes(v)) {
+          throw new HttpError(400, `${def.label} 값이 허용 목록에 없습니다`);
+        }
         // Codex는 추론강도를 일반 CLI 플래그로 받지 않는다. CLI 0.149.1이 보장하는
         // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
         // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.

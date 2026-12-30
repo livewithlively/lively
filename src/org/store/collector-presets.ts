@@ -6,6 +6,7 @@
 //
 //  ⚠ 이름 충돌 규칙: 커스텀이 내장 key 를 덮지 않는다. 내장을 이기게 두면 'slack' 프리셋을 잘못 정의한
 //   순간 기존 슬랙 수집기 전부가 코드 없는 드라이버로 갈아타 조용히 멈춘다. 충돌하는 커스텀은 무시하고 경고한다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { CONNECTOR_SPECS, type ConnectorField } from "../../connectors/config.js";
 import { audit } from "./audit.js";
@@ -155,7 +156,7 @@ export async function upsertCollectorPreset(
 
   let id: number;
   if (cur) {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE org_collector_preset SET key=$2, label=$3, driver=$4, base_preset=$5, description=$6,
               fields=$7::jsonb, driver_config=$8::jsonb, guide=$9::jsonb, parser_script=$10, enabled=$11,
               version=version+1, updated_at=now(), updated_by=$12
@@ -164,7 +165,7 @@ export async function upsertCollectorPreset(
        JSON.stringify(driverConfig), guide == null ? null : JSON.stringify(guide), parserScript, enabled, actor ?? null]);
     id = Number(cur.id);
   } else {
-    const ins = await itemsPool.query(
+    const ins = await dataStores.brain(itemsPool).query(
       `INSERT INTO org_collector_preset(key, label, driver, base_preset, description, fields, driver_config,
                                         guide, parser_script, enabled, created_by, updated_by)
          VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9,$10,$11,$11) RETURNING id`,
@@ -196,6 +197,6 @@ export async function removeCollectorPreset(id: number, actor?: string, source?:
     `SELECT count(*)::int AS n FROM org_collector WHERE preset_key=$1`, [(cur as { key: string }).key]);
   const n = Number((used.rows[0] as { n: number } | undefined)?.n ?? 0);
   if (n > 0) throw new Error(`이 프리셋으로 만든 수집기가 ${n}개 있습니다 — 먼저 그 수집기들을 지우거나 다른 프리셋으로 옮기세요`);
-  await itemsPool.query(`DELETE FROM org_collector_preset WHERE id=$1`, [id]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM org_collector_preset WHERE id=$1`, [id]);
   await audit("org_collector_preset", String(id), "delete", cur, null, actor, source);
 }

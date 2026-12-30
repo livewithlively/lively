@@ -23,6 +23,7 @@
 //   화면(web/v2/pane-sync.ts)도 같은 자를 한 번 더 댄다 — 옛 서버 · 손으로 고친 행이 있어도 싣지 않는다.
 //
 //  감사 대상 아님(개인 UI 상태) · scope=null(인증만) — 셸 개인화와 같다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 
 /** 저장소 하나의 규격 — 항목 상한 · 키 모양 · 값 정리(못 받으면 null). */
@@ -212,7 +213,7 @@ export async function carryPaneStateToSession(oldId: string, newId: string): Pro
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const r = await client.query(
+    const r = await dataStores.shell(client).query(
       `INSERT INTO member_pane_state(member_id, store, k, v, updated_at)
          SELECT member_id, store, $2 || substr(k, length($1) + 1), v, now() FROM member_pane_state
           WHERE store = ANY($3::text[]) AND (k = $1 OR left(k, length($1) + 1) = $1 || '#')
@@ -226,7 +227,7 @@ export async function carryPaneStateToSession(oldId: string, newId: string): Pro
     for (const { member, store } of pairs.values()) {
       const max = PANE_STATE_STORES[store]?.max ?? 0;
       if (!max) continue;
-      await client.query(
+      await dataStores.shell(client).query(
         `DELETE FROM member_pane_state WHERE member_id = $1 AND store = $2 AND k IN (
            SELECT k FROM member_pane_state WHERE member_id = $1 AND store = $2 ORDER BY updated_at DESC, k OFFSET $3)`,
         [member, store, max]);
@@ -255,7 +256,7 @@ export async function patchPaneState(memberId: string, input: unknown): Promise<
     try {
       await client.query("BEGIN");
       if (rows.length) {
-        const r = await client.query(
+        const r = await dataStores.shell(client).query(
           `INSERT INTO member_pane_state(member_id, store, k, v, updated_at)
              SELECT $1, x.store, x.k, x.v, now() FROM jsonb_to_recordset($2::jsonb) AS x(store text, k text, v jsonb)
            ON CONFLICT (tenant_id, member_id, store, k) DO UPDATE SET v = EXCLUDED.v, updated_at = now()`,
@@ -263,7 +264,7 @@ export async function patchPaneState(memberId: string, input: unknown): Promise<
         set = r.rowCount ?? rows.length;
       }
       if (dels.length) {
-        const r = await client.query(
+        const r = await dataStores.shell(client).query(
           `DELETE FROM member_pane_state t USING jsonb_to_recordset($2::jsonb) AS x(store text, k text)
             WHERE t.member_id = $1 AND t.store = x.store AND t.k = x.k`,
           [memberId, JSON.stringify(dels)]);
@@ -272,7 +273,7 @@ export async function patchPaneState(memberId: string, input: unknown): Promise<
       for (const store of touched) {
         const max = PANE_STATE_STORES[store]?.max ?? 0;
         if (!max) continue;
-        const r = await client.query(
+        const r = await dataStores.shell(client).query(
           `DELETE FROM member_pane_state WHERE member_id = $1 AND store = $2 AND k IN (
              SELECT k FROM member_pane_state WHERE member_id = $1 AND store = $2 ORDER BY updated_at DESC, k OFFSET $3)`,
           [memberId, store, max]);

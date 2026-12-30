@@ -1,5 +1,6 @@
 // 미러 공용 해소 헬퍼 — 감사 append + external 좌표/멤버 해소(#1313 R20 — connector-mirror.ts 에서 verbatim 이관).
 //  knowledge/pm/project/source 미러가 공유한다(교차 의존을 여기 한 곳으로 모아 mirror/* 상호 순환 0 유지).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 
 /**
@@ -37,7 +38,7 @@ export async function auditConnector(
   after: unknown,
   actor: string,
 ): Promise<void> {
-  await client.query(
+  await dataStores.auth(client).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
      VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,'connector','connector','connector')`,
     [entity, entityKey, op,
@@ -77,7 +78,7 @@ export async function auditLifecycleSweep(
   to: string,
 ): Promise<void> {
   if (!names.length) return;
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
      SELECT 'knowledge', t.n, $5,
             jsonb_build_object('name', t.n, 'lifecycle', $2::text),

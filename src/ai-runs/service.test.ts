@@ -620,7 +620,8 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   assert.equal(c.w.runs.size, 0); assert.equal(c.w.submitted.length, 0);
   //  d 사람이 보지 않는 자리에서 온 신원 → 403 · 행 없음
   const dd = world({ settings: mine, key: null, unattended: true });
-  await fails(submitRun({ prompt: "x", agent: true }, srv("alice", { appCallId: 7 }), { source: "web" }, dd.d), 403, /사람이 보는 세션/, "account_unavailable");
+  await fails(submitRun({ prompt: "x", agent: false }, srv("alice", { appCallId: 7 }), { source: "web" }, dd.d), 403, /사람이 보는 세션/, "account_unavailable");
+  await fails(submitRun({ prompt: "x", agent: true }, srv("alice", { appCallId: 7 }), { source: "web" }, dd.d), 409, /담당/, "agent_required");
   assert.equal(dd.w.runs.size, 0); assert.equal(dd.w.submitted.length, 0);
   //  e 남의 구독 → 403 · 표시는 한 번 묻는다(#6745 — 지정한 계정을 못 쓰면 물은 사람 자신의 계정을 보는데, 사람이 보지 않는 자리에서 온 호출이면 그것도 쓰지 않는다)
   const e = world({ settings: mine, key: null });
@@ -628,7 +629,7 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   assert.equal(e.w.unattendedAsks, 1); assert.equal(e.w.runs.size, 0);
   //  f 사람 신원 없는 앱 서버 → 403
   const f = world({ settings: mine, key: null });
-  await fails(submitRun({ prompt: "x", agent: true }, srv("app-server:t:crm"), { source: "web" }, f.d), 403, /주인 본인일 때만/, "account_unavailable");
+  await fails(submitRun({ prompt: "x", agent: false }, srv("app-server:t:crm"), { source: "web" }, f.d), 403, /주인 본인일 때만/, "account_unavailable");
   //  g 작업 AI 자신의 토큰 → 그 전에 거절(본인 구독이어도)
   const g = world({ settings: mine, key: null });
   await fails(submitRun({ prompt: "x", agent: true }, srv("alice", { tokenHashPrefix: "jobtok" }), { source: "web" }, g.d), 403, /작업 안에서는/);
@@ -640,7 +641,7 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   const NOW = "2026-11-02T00:00:00.000Z";
   const seat = world({ settings: { default: { kind: "subscription", member: "seat" }, service_seats: { seat: { admin: { by: "root", at: NOW }, member: { at: NOW } } } }, key: null });
   await submitRun({ prompt: "x", agent: true }, srv("seat"), { source: "web" }, seat.d);
-  assert.equal(seat.w.submitted.at(-1)!.sharedSeat, true); assert.equal(seat.w.submitted.at(-1)!.appServerOwn, false); assert.equal(seat.w.unattendedAsks, 0, "공용 시트는 이 표시를 쓰지 않는다(#5081 그대로)");
+  assert.equal(seat.w.submitted.at(-1)!.sharedSeat, true); assert.equal(seat.w.submitted.at(-1)!.appServerOwn, false); assert.equal(seat.w.unattendedAsks, 1, "공용 시트로도 도구 사용 시 담당이 있는지 먼저 확인한다");
   //  j 사람이 앱 화면에서 본인 구독 — 종전 그대로(표시 없음 · 표시를 묻지 않음 · 응답 칸 없음 · 프로젝트 폴더도 됨)
   const human = world({ settings: mine, key: null });
   const rj = await submitRun({ prompt: "x", agent: true, project_id: 12 }, appUser("alice", "crm"), { source: "app-ui" }, human.d);
@@ -689,7 +690,8 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   const rn = await submitRun({ prompt: "고쳐", resume_run_id: 1 }, srv(), { source: "web" }, n.d);
   assert.equal(n.w.submitted[1]!.appServerOwn, true); assert.equal(n.w.submitted[1]!.homeless, false); assert.equal(rn.app_server_own, true);
   n.w.unattended = true;
-  await fails(submitRun({ prompt: "또", resume_run_id: 1 }, srv(), { source: "web" }, n.d), 403, /사람이 보는 세션/, "account_unavailable");
+  await fails(submitRun({ prompt: "또", resume_run_id: 1 }, srv(), { source: "web" }, n.d), 409, /담당/, "agent_required");
+  assert.equal(n.w.submitted.length, 2, "자동 업무로 바뀐 이어받기는 도구를 실행하지 않는다");
   //  o 롤 창 — 작업 칸이 아직 없으면 503(잠시 뒤 다시) · 실행 행은 DB 원문 대신 까닭을 적고 끝난다
   const o = world({ settings: mine, key: null, submitThrows: Object.assign(new Error('column "app_server_own" of relation "org_agent_job" does not exist'), { code: "42703" }) as unknown as HttpError });
   await fails(submitRun({ prompt: "x", agent: true }, srv(), { source: "web" }, o.d), 503, /잠시 뒤 다시/);
@@ -705,7 +707,8 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   const tt = await targetsFor(srv(), {}, te.d, {});
   assert.equal((tt.account as { available: boolean }).available, false, "표시를 못 읽으면 쓸 수 없음 쪽으로(대상 보기는 던지지 않는다)");
   //   접수는 표시를 못 읽으면 던진다(구독을 열지 않는다)
-  await assert.rejects(submitRun({ prompt: "x", agent: true }, srv(), { source: "web" }, te.d), /표시를 못 읽었다/);
+  await assert.rejects(submitRun({ prompt: "x", agent: false }, srv(), { source: "web" }, te.d), /표시를 못 읽었다/);
+  await fails(submitRun({ prompt: "x", agent: true }, srv(), { source: "web" }, te.d), 409, /담당/, "agent_required");
   assert.equal(te.w.runs.size, 0);
   //  q 보기 — 구독 주인(= 보낸 사람)이 지시까지 본다 · 앱 서버도 제 앱의 그 실행을 본다 · 목록 칸으로 가려 본다
   const v = await getRunFor(1, member("alice"), a.d);
@@ -723,10 +726,12 @@ const schema = { type: "object", required: ["n"], properties: { n: { type: "inte
   const { d } = world({ sessions: { "box-human": { owner: "alice", members: [] }, "box-task": { owner: "alice", members: [], human: false } } });
   let asked = 0;
   const counted = { isJobToken: d.isJobToken, sessionTie: async (s: string, m: string) => { asked++; return d.sessionTie(s, m); } };
+  assert.equal(await callerUnattended({ member: "alice", fromAgent: true }, counted), true, "앱 도구를 거친 실행도 자동 업무다");
   assert.equal(await callerUnattended({ member: "alice", tokenHashPrefix: "jobtok", session: "box-human" }, counted), true, "U1 작업 AI 의 토큰 — 사람 세션을 밝혀도");
   assert.equal(asked, 0, "U1 토큰으로 정해지면 세션을 보지 않는다");
   assert.equal(await callerUnattended({ member: "alice", session: "box-human" }, counted), false, "U2 사람 세션");
   assert.equal(await callerUnattended({ member: "alice", session: "box-task" }, counted), true, "U3 위탁 · 상시 세션");
+  assert.equal(await callerUnattended({ member: "other", session: "box-human" }, counted), true, "다른 사람의 세션을 보내도 사람이 지켜보는 요청으로 보지 않는다");
   assert.equal(await callerUnattended({ member: "alice", session: "box-nobody" }, counted), true, "U4 모르는 세션 — 막는 쪽");
   const down = { isJobToken: d.isJobToken, sessionTie: async () => { throw new Error("상태를 못 읽었다"); } };
   assert.equal(await callerUnattended({ member: "alice", session: "box-human" }, down), true, "U5 조회 실패 — 막는 쪽");
@@ -2376,6 +2381,28 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
   }
 }
 
+// 담당이 없는 도구 실행은 사람이 직접 부탁한 한 건에서만 허용한다. 실행 계정과 무관하다.
+{
+  const caller = member("alice", { appId: "crm", appServer: true, appJobId: 91 });
+  for (const input of [{ agent: true }, { files: ["brief.txt"] }, { project_id: 12 }]) {
+    const { w, d } = world();
+    d.appServerAutomation = async () => true;
+    await fails(submitRun({ prompt: "조사", ...input }, caller, { source: "web" }, d), 409, /담당/, "agent_required");
+    assert.deepEqual([w.submitted.length, w.runs.size, w.llm.length], [0, 0, 0]);
+  }
+  for (const human of [true, false]) {
+    const { w, d } = world({ sessions: { box: { owner: "bob", members: human ? [] : ["alice"], human } } });
+    await fails(submitRun({ prompt: "조사", agent: true }, appUser("alice", "crm"), { session: "box" }, d), 409, /담당/, "agent_required");
+    assert.deepEqual([w.submitted.length, w.runs.size], [0, 0]);
+  }
+  const acting = world();
+  await fails(submitRun({ prompt: "조사", agent: true }, member("alice", { appId: "crm", run: { ws: "t", run: "r-1" } }), {}, acting.d), 409, /담당/, "agent_required");
+  assert.deepEqual([acting.w.submitted.length, acting.w.runs.size], [0, 0]);
+  const once = world({ unattended: true });
+  assert.equal((await submitRun({ prompt: "요약" }, caller, { source: "web" }, once.d)).executor, "proxy");
+  ok("담당 없는 자동 업무는 파일·프로젝트·도구 실행 전 보류한다. 도구가 없는 한 번의 응답은 유지한다");
+}
+
 // ── O 정한 차례로 고르기(#6745) — 지정한 계정이 없거나 이 요청에 쓸 수 없으면 요청한 사람의 계정 → 워크스페이스 계정 → API 키. 고르는 규칙 자체는 ai-accounts/choose.test 가 본다 ──
 //  이게 틀리면: 남의 계정으로 돈 실행이 계정 주인의 홈에서 돌거나 그 사람에게 보인다 · 막힌 계정에서 멈춘 채 남은 계정을 쓰지 않는다 · 한 일을 두 번 한다.
 {
@@ -2411,16 +2438,17 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
 
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); const r = await submitRun(AGENT, srv(), { source: "web" }, d);
     assert.deepEqual(place(w), ["subscription", "alice", true, true, false], "앱 서버가 부린 일이라 그 사람의 홈을 붙이지 않는다"); assert.deepEqual(r.account, { kind: "subscription", member: "alice" }); assert.equal(((await listRunsFor({}, member("alice"), d)).runs as unknown[]).length, 1);
-    const alone = world({ logins: new Set(["alice", "boss"]), team: ["boss"], unattended: true }); await submitRun(AGENT, srv(), { source: "web" }, alone.d); assert.equal(last(alone.w).accountMember, "boss");
-    const auto = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); auto.d.appServerAutomation = async () => true; await submitRun(AGENT, srv(), { source: "web" }, auto.d); assert.equal(last(auto.w).accountMember, "boss");
-    const broken = world({ logins: new Set(["alice"]), key: null, unattendedThrows: true }); await fails(submitRun(AGENT, srv(), { source: "web" }, broken.d), 409, undefined, "account_unavailable");
+    const alone = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null, unattended: true }); await fails(submitRun(AGENT, srv(), { source: "web" }, alone.d), 409, /담당/, "agent_required"); await submitRun({ prompt: "요약" }, srv(), { source: "web" }, alone.d); assert.equal(last(alone.w).accountMember, "boss");
+    const auto = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); auto.d.appServerAutomation = async () => true; await submitRun({ prompt: "요약" }, srv(), { source: "web" }, auto.d); assert.equal(last(auto.w).accountMember, "boss");
+    const broken = world({ logins: new Set(["alice"]), key: null, unattendedThrows: true }); await fails(submitRun(AGENT, srv(), { source: "web" }, broken.d), 409, undefined, "agent_required");
     ok("O5 앱 서버가 실은 사람의 부탁이면 그 사람의 계정을 홈 없이 빌린다 · 사람이 시키지 않았거나 보지 않는 자리면 개인 계정을 쓰지 않는다(못 읽어도)"); }
 
-  { const { w, d } = world({ logins: new Set(["boss"]), team: ["boss"] }); await submitRun(AGENT, srv("app-server:t:crm"), { source: "web" }, d); assert.deepEqual(place(w), ["api_key", null, true, false, false]);
-    const none = world({ logins: new Set(["boss"]), team: ["boss"], key: null }); await fails(submitRun(AGENT, srv("app-server:t:crm"), { source: "web" }, none.d), 409, /구성원이 아닌/, "account_unavailable");
+  { const { w, d } = world({ logins: new Set(["boss"]), team: ["boss"] }); await fails(submitRun(AGENT, srv("app-server:t:crm"), { source: "web" }, d), 409, /담당/, "agent_required");
+    assert.equal((await submitRun({ prompt: "요약" }, srv("app-server:t:crm"), { source: "web" }, d)).executor, "proxy"); assert.equal(w.submitted.length, 0);
+    const none = world({ logins: new Set(["boss"]), team: ["boss"], key: null }); await fails(submitRun({ prompt: "요약" }, srv("app-server:t:crm"), { source: "web" }, none.d), 409, /구성원이 아닌/, "account_unavailable");
     ok("O6 누가 시켰는지 모르는 앱 서버의 호출은 API 키만 쓴다 — 구독은 구성원의 일에만"); }
 
-  { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"], sessions: { "box-task": { owner: "alice", members: [], human: false } } }); await submitRun(AGENT, alice, { source: "mcp", session: "box-task" }, d); assert.equal(last(w).accountMember, "boss");
+  { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null, sessions: { "box-task": { owner: "alice", members: [], human: false } } }); await fails(submitRun(AGENT, alice, { source: "mcp", session: "box-task" }, d), 409, /담당/, "agent_required"); await submitRun({ prompt: "요약" }, alice, { source: "mcp", session: "box-task" }, d); assert.equal(last(w).accountMember, "boss");
     ok("O7 사람이 보지 않는 세션에서 온 부탁은 개인 계정이 아니라 워크스페이스 계정으로"); }
 
   { const own = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun({ ...AGENT, project_id: 12 }, alice, ui, own.d); assert.deepEqual([last(own.w).accountMember, last(own.w).projectId], ["alice", 12]);
@@ -2452,13 +2480,13 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     ok("O12 ★ 이미 도구를 썼으면 게이트웨이가 보관한 대화를 이어서 한다 — 이을 수 없으면(그 사람의 홈에만 있다 · 기록이 없다) 다시 하지 않고 끝낸다"); }
 
   { //  사람이 시키지 않은 앱의 실행 — 시작하지 못하거나(계정이 없다) 도중에 남은 계정이 없어지면 알릴 것을 넘긴다. 다음 계정으로 이어 가면 알리지 않는다.
-    const none = world({ logins: new Set(["alice"]), key: null, unattended: true }); await fails(submitRun(AGENT, srv(), { source: "web" }, none.d), 409, undefined, "account_unavailable"); assert.deepEqual(none.w.stops.map((x) => [x.appId, x.code, x.expired]), [["crm", "no_account", []]]);
-    const { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true }); await submitRun(AGENT, srv(), { source: "web" }, d); end(w, 101, { text: LIMIT }); await syncRun(run1(w), d); assert.equal(w.stops.length, 0); end(w, 102, { text: LIMIT }); await syncRun(run1(w), d);
+    const none = world({ logins: new Set(["alice"]), key: null, unattended: true }); await fails(submitRun({ prompt: "요약" }, srv(), { source: "web" }, none.d), 409, undefined, "account_unavailable"); assert.deepEqual(none.w.stops.map((x) => [x.appId, x.code, x.expired]), [["crm", "no_account", []]]);
+    const { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true }); await submitRun({ prompt: "요약" }, srv(), { source: "web" }, d); end(w, 101, { text: LIMIT }); await syncRun(run1(w), d); assert.equal(w.stops.length, 0); end(w, 102, { text: LIMIT }); await syncRun(run1(w), d);
     assert.equal(run1(w).status, "failed"); assert.deepEqual(w.stops.map((x) => [x.code, x.message]), [["limit_reached", "쓸 수 있는 AI 계정의 한도가 찼어요."]]);
     ok("O12b ★ 사람이 시키지 않은 실행이 계정 때문에 멈추면 알릴 것을 한 번 넘긴다 — 다음 계정으로 이어 가면 넘기지 않는다"); }
   { //  구독이 막힌 계정(#6830) — 로그인이 풀린 것처럼 다음 계정으로 넘어가고, 남은 계정이 없으면 구독이라고 말한다.
     const OFF = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access", { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true });
-    await submitRun(AGENT, srv(), { source: "web" }, d); end(w, 101, { text: OFF }); await syncRun(run1(w), d); assert.equal(last(w).accountMember, "team2"); assert.equal(w.stops.length, 0); assert.equal(w.blocks.get("login:anthropic:boss")!.plan, true);
+    await submitRun({ prompt: "요약" }, srv(), { source: "web" }, d); end(w, 101, { text: OFF }); await syncRun(run1(w), d); assert.equal(last(w).accountMember, "team2"); assert.equal(w.stops.length, 0); assert.equal(w.blocks.get("login:anthropic:boss")!.plan, true);
     end(w, 102, { text: OFF }); await syncRun(run1(w), d); assert.equal(run1(w).status, "failed"); assert.match(run1(w).error!, /구독을 쓸 수 없/); assert.deepEqual(w.stops.map((x) => [x.code, x.message, x.expired]), [["login_required", "AI 계정의 구독을 쓸 수 없어요.", [{ member: "boss", why: "plan" }, { member: "team2", why: "plan" }]]]);
     ok("O12c ★ 구독이 막힌 계정도 다음 계정으로 넘어가고, 남은 계정이 없으면 구독이라고 말한다"); }
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); await submitRun(AGENT, alice, ui, d); for (const id of [101, 102]) { end(w, id, { text: LIMIT }); await syncRun(run1(w), d); }

@@ -1,4 +1,5 @@
 // 위탁 태스크 스토어(P2 #869) — org_task CRUD + 리소스-적합 노드 매칭(순수 함수, 테스트 대상).
+import { dataStores } from "../db/data-stores.js";
 import type { TaskRules } from "./task-rules.js";
 import { itemsPool, q, type Db } from "../db/client.js";
 import { nodeSupportsAction, type NodeResources } from "./protocol.js";
@@ -29,7 +30,7 @@ export interface DelegateTask {
   created_at: string; started_at: string | null; finished_at: string | null; updated_at: string;
 }
 
-export async function createTask(input: {
+export interface NewTask {
   requester: string; requesterSession?: string | null; prompt: string; subpath?: string;
   // 실행 하네스(#1884) — 헤드리스 규약을 아는 키(tasks.ts HEADLESS). 비우면 **DB 기본('claude')** — 구 호출자 무회귀.
   //  값 검증은 호출자(headless-harness.resolveHeadlessHarness · delegate_run 의 400)와 실행 직전 spawnTaskSession 이 한다.
@@ -46,19 +47,35 @@ export async function createTask(input: {
   /** #6830 — 이 위탁을 맡은 에이전트. 비우면 컬럼을 안 쓴다. */
   agentKey?: string | null;
   agentBinding?: DelegateTask["agent_binding"];
-}): Promise<DelegateTask> {
+}
+
+/** 접수 전에도 저장과 같은 시간·자원·배정 조건을 계산한다. 번호나 실행 상태는 만들지 않는다. */
+export function taskDraft(input:NewTask) {
+  return {
+    requester:input.requester,requester_session:input.requesterSession ?? null,prompt:input.prompt,
+    subpath:input.subpath ?? "",repo:input.repo ?? null,git_ref:input.gitRef ?? null,flags:input.flags ?? {},
+    need_cpu:input.needCpu ?? null,need_ram_mb:input.needRamMb ?? null,need_disk_mb:input.needDiskMb ?? null,
+    needs_docker:!!input.needsDocker,node_pref:input.nodePref ?? null,
+    timeout_sec:Math.min(Math.max(60,input.timeoutSec ?? 3600),6*3600),max_attempts:Math.min(Math.max(1,input.maxAttempts ?? 2),5),
+    harness:(input.harness ?? "").trim() || "claude",exec_profile:(input.execProfile ?? "").trim() || null,
+    agent_key:input.agentKey ?? null,agent_binding:input.agentKey ? input.agentBinding ?? null : null,
+  };
+}
+export type TaskDraft=ReturnType<typeof taskDraft>;
+
+export async function createTask(input:NewTask):Promise<DelegateTask> {
+  const draft=taskDraft(input);
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
   const execProfile = (input.execProfile ?? "").trim();
   const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : []), ...(input.aiAccount ? ["ai_account"] : []), ...(input.agentKey ? ["agent_key"] : []), ...(input.agentBinding && input.agentKey ? ["agent_binding"] : [])];
   const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : []), ...(input.aiAccount ? [input.aiAccount] : []), ...(input.agentKey ? [input.agentKey] : []), ...(input.agentBinding && input.agentKey ? [input.agentBinding] : [])];
-  const insert = async (db: Db): Promise<DelegateTask> => (await q(db,
+  const insert = async (db: Db): Promise<DelegateTask> => (await q(dataStores.agents(db),
     `INSERT INTO org_task(requester, requester_session, prompt, subpath, repo, git_ref, flags, need_cpu, need_ram_mb, need_disk_mb,
                           needs_docker, node_pref, timeout_sec, max_attempts${extraCols.map((c) => `, ${c}`).join("")})
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14${extraVals.map((_, i) => `,$${15 + i}`).join("")}) RETURNING *`,
-    [input.requester, input.requesterSession ?? null, input.prompt, input.subpath ?? "", input.repo ?? null, input.gitRef ?? null,
-     JSON.stringify(input.flags ?? {}), input.needCpu ?? null, input.needRamMb ?? null, input.needDiskMb ?? null,
-     !!input.needsDocker, input.nodePref ?? null,
-     Math.min(Math.max(60, input.timeoutSec ?? 3600), 6 * 3600), Math.min(Math.max(1, input.maxAttempts ?? 2), 5),
+    [draft.requester, draft.requester_session, draft.prompt, draft.subpath, draft.repo, draft.git_ref,
+     JSON.stringify(draft.flags), draft.need_cpu, draft.need_ram_mb, draft.need_disk_mb,
+     draft.needs_docker, draft.node_pref, draft.timeout_sec, draft.max_attempts,
      ...extraVals],
   ))[0] as DelegateTask;
   //  위탁과 정리 업무는 에이전트의 실행으로 돈다(#6830). 접수 기록과 실행을 한 거래로 만든다 — 실행 없는 접수 기록이 남으면 아무도 끝내지 않는다. 노드 작업과 앱의 실행은 이 길이 아니다.
@@ -147,7 +164,7 @@ export async function runningCountFor(o: { account: string; harness: string; tas
  */
 export async function markRunning(id: number, nodeId: string, sessionId: string, taskDir: string, use: { account: string; from: string } | null = null): Promise<boolean> {
   //  use(#6830) = 다음 AI 계정으로 넘어간 판이 쓰는 계정과, 그것이 어느 자리의 것인지. 배포 중에는 칸이 아직 없을 수 있어 있을 때만 쓴다.
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4,${use ? " ai_account=$5, result=COALESCE(result,'{}'::jsonb) || $6::jsonb," : ""}
         attempt=attempt+1, started_at=now(), node_lost_at=NULL, updated_at=now() WHERE id=$1 AND status='queued'
       RETURNING tenant_id`,
@@ -181,7 +198,7 @@ export async function createActionTask(input: {
   requester: string; requesterSession: string | null; nodeId: string; action: string; params: Record<string, unknown>;
   timeoutSec?: number;
 }): Promise<DelegateTask | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_task(requester, requester_session, prompt, harness, subpath, flags, node_pref, timeout_sec, max_attempts, exec_profile)
        VALUES($1, $2, $3, 'action', '', $4::jsonb, $5, $6, 1, $7)
      ON CONFLICT DO NOTHING RETURNING *`,
@@ -222,7 +239,7 @@ export async function closeTask(db: Db, id: number, ok: boolean, result: Record<
   const safeError = error == null ? null : redactTaskText(error);
   const [and, arg] = !only ? [" AND status IN ('queued','running')", []] : only === "queued" ? [" AND status='queued'", []]
     : "owner" in only ? [" AND status='running' AND flags->>'owner' = $5", [only.owner]] : [" AND status='running' AND session_id IS NOT DISTINCT FROM $5", [only.run]];
-  const [row] = await q(db,
+  const [row] = await q(dataStores.agents(db),
     `UPDATE org_task SET status=$2, result=$3::jsonb, error=$4, finished_at=now(), updated_at=now()
       WHERE id=$1${and}
       RETURNING requester_session, exec_profile`,
@@ -251,16 +268,21 @@ export async function afterClosed({ id, ok, result, error: safeError, session, p
   //  영구히 빠진다(유실). 배치를 낸 시점에 기록하는 대가로 여기서 되돌려 균형을 맞춘다.
   //  증류와 무관한 위탁이면 지울 행이 없어 no-op. 테이블 부재(구버전 스키마)는 삼킨다.
   if (!ok) {
-    try { await itemsPool.query(`DELETE FROM org_distiller_seen WHERE task_id=$1`, [id]); }
+    try { await dataStores.brain(itemsPool).query(`DELETE FROM org_distiller_seen WHERE task_id=$1`, [id]); }
     catch { /* 테이블 없음 등 — 무해 */ }
     //  방치 배치의 기록도 같은 이유로 되돌린다 — 레인이 없어 별 테이블에 남기므로 위 DELETE 가 못 지운다.
-    try { await itemsPool.query(`DELETE FROM org_stranded_seen WHERE task_id=$1`, [id]); }
+    try { await dataStores.brain(itemsPool).query(`DELETE FROM org_stranded_seen WHERE task_id=$1`, [id]); }
     catch { /* 테이블 없음 등 — 무해 */ }
     //  분류기 표식도 같은 축이다(#3994 T5 · #968) — 종전엔 이 되돌리기가 없어서, 실패한 분류 배치의
     //   지식이 «봤음» 으로 남아 인박스에서 영구히 빠졌다(실측 942건이 미분류인데 backlog 0).
-    try { await itemsPool.query(`DELETE FROM org_classifier_seen WHERE task_id=$1`, [id]); }
+    try { await dataStores.brain(itemsPool).query(`DELETE FROM org_classifier_seen WHERE task_id=$1`, [id]); }
     catch { /* 테이블 없음 등 — 무해 */ }
   }
+}
+
+/** 다음 배정을 기다리게 한 원인도 같은 거래에 기록할 수 있도록 작성과 저장을 나눈다. */
+export function assignmentFailure(code:string|null,reason:string|null) {
+  return {last_assign:{code,reason:reason==null ? null : redactTaskText(reason),at:new Date().toISOString()}};
 }
 
 /**
@@ -277,9 +299,9 @@ export async function noteAssignFailure(id: number, code: string | null, reason:
   if (code === "in_flight") return;
   //  #4422 — 이 문장은 스폰 오류 원문이다(Node execFile 의 "Command failed: <argv 전체>"). 스폰 쪽이 이미 가렸어도 **저장 직전에
   //   한 번 더** 가린다: 구 번들 노드는 가리지 않은 원문을 RPC 로 돌려준다(2026-09-22 윈도우 노드 — 토큰이 여기 평문으로 저장됐다).
-  const mark = JSON.stringify({ last_assign: { code, reason: reason == null ? null : redactTaskText(reason), at: new Date().toISOString() } });
+  const mark = JSON.stringify(assignmentFailure(code,reason));
   try {
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `UPDATE org_task SET result = COALESCE(result,'{}'::jsonb) || $2::jsonb, updated_at=now()
        WHERE id=$1 AND status='queued'`, [id, mark]);
   } catch { /* 비치명 — 배정 자체를 막지 않는다 */ }
@@ -294,7 +316,7 @@ export async function noteAssignFailure(id: number, code: string | null, reason:
 export async function requeue(id: number, orphan?: { node: string | null; session: string | null }, o: { dropAccount?: boolean } = {}, db: Db = itemsPool): Promise<void> {
   //  처음부터 다시 도는 것이라 앞에서 다음 AI 계정으로 넘어간 기록도 비운다(#6830). dropAccount = 그때 적은 계정도 비운다(배포 중에는 칸이 아직 없을 수 있어 있을 때만 쓴다).
   const mark = JSON.stringify({ requeued_at: new Date().toISOString(), ...orphanMark(orphan) });
-  await db.query(
+  await dataStores.agents(db).query(
     `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,${o.dropAccount ? " ai_account=NULL," : ""}
         result = (COALESCE(result,'{}'::jsonb) - '{account_moves,account_from,retry_on}'::text[]) || $2::jsonb,
         updated_at=now() WHERE id=$1`, [id, mark]);
@@ -307,7 +329,7 @@ const orphanMark = (o?: { node: string | null; session: string | null } | null):
  *  false = 그 사이 취소됐거나 다른 쪽이 먼저 닫았다.
  */
 export async function requeueOnAccount(id: number, o: { session: string | null; node: string; move: Move; use?: { account: string; from: string } | null; orphan?: { node: string | null; session: string | null } | null }, db: Db = itemsPool): Promise<boolean> {
-  const r = await db.query(
+  const r = await dataStores.agents(db).query(
     `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL, ai_account=$5, max_attempts=max_attempts+1,
         result = (COALESCE(result,'{}'::jsonb) - '{last_assign,account_from}'::text[]) || $3::jsonb
           || jsonb_build_object('account_moves', CASE WHEN jsonb_typeof(result->'account_moves')='array' THEN result->'account_moves' ELSE '[]'::jsonb END || $4::jsonb),
@@ -327,10 +349,10 @@ export const movedNote = (t: Pick<DelegateTask, "result">): Record<string, unkno
 };
 /** 끝나지 않은 위탁을 취소로 닫는다. 그 사이 끝났으면 false — 적힌 결과를 지우지 않는다. */
 export async function markCanceled(id: number, db: Db = itemsPool): Promise<boolean> {
-  return !!(await db.query(`UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now() WHERE id=$1 AND status IN ('queued','running')`, [id])).rowCount;
+  return !!(await dataStores.agents(db).query(`UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now() WHERE id=$1 AND status IN ('queued','running')`, [id])).rowCount;
 }
 export async function setNodeLost(id: number, lost: boolean): Promise<void> {
-  await itemsPool.query(`UPDATE org_task SET node_lost_at=${lost ? "now()" : "NULL"}, updated_at=now() WHERE id=$1`, [id]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_task SET node_lost_at=${lost ? "now()" : "NULL"}, updated_at=now() WHERE id=$1`, [id]);
 }
 
 // ── 리소스-적합 매칭(§10, 순수 함수) ──
@@ -349,7 +371,7 @@ export interface SchedulableNode {
 /** 에이전트의 실행으로 도는 위탁을 띄울 줄 아는 컴퓨터인가(#6830) — 연결한 컴퓨터는 그 연산이 든 판이어야 한다. 옛 판은 스스로 갱신한다. */
 export const runsWork = (n: Pick<SchedulableNode, "central" | "caps">): boolean => !!n.central || !!n.caps?.includes("runWork");
 export function matchNode(task: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need_disk_mb" | "needs_docker" | "node_pref" | "harness" | "agent_run"> & { exec_profile?: string | null; flags?: Record<string, string> | null },
-  nodes: SchedulableNode[]): SchedulableNode | null {
+  nodes: SchedulableNode[], requiresRunner=!!task.agent_run): SchedulableNode | null {
   const isAction = task.exec_profile === ACTION_PROFILE;
   const fit = nodes.filter((n) => {
     if (task.node_pref && n.id !== task.node_pref) return false;
@@ -358,7 +380,7 @@ export function matchNode(task: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | 
       if (n.central || !nodeSupportsAction(n.caps, String(task.flags?.action ?? ""))) return false;
       return true;   // 슬롯 상한은 DB 유니크 인덱스가 지킨다 · 자원 조건은 없다(정리는 공간을 쓰지 않고 만든다)
     }
-    if (task.agent_run && !runsWork(n)) return false;
+    if (requiresRunner && !runsWork(n)) return false;
     if (!n.harnesses.includes(task.harness)) return false;   // 그 하네스가 없는 노드 — "모르면 못 한다고 본다"(protocol.nodeHarnesses)
     if (task.needs_docker && !n.hasDocker) return false;
     if (n.running >= n.capacity) return false;

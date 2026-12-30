@@ -4,6 +4,7 @@
 //  실행은 대화와 같은 길이다(#6667 agent-runtime startWork) — 신원은 그 에이전트의 구성원, 계정은 그 에이전트에 지정한 것, 할 일 · 제한 시간은 설정에 적힌 것이다.
 //  돌리지 않음(skipped)과 고장(error)을 가른다 — 스위치 꺼짐 · 멈춘 에이전트 · 앞 실행이 아직 도는 중 · 쓸 수 없는 계정은 사람이 고칠 일이라 고장으로 세지 않는다
 //   (연속 고장은 브레이커가 잡을 끈다 — 고친 뒤 사람이 다시 켜야 하는 일을 만들지 않게).
+import { dataStores } from "../../db/data-stores.js";
 import type { CronJob } from "../registry.js";
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
@@ -27,7 +28,7 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   const rt = Array.isArray(a.routines) ? (a.routines as Array<{ key?: unknown; cron?: unknown; asked_by?: unknown }>).find((x) => x?.key === routine) : undefined;
   if (!rt || !String(rt.cron ?? "").trim()) {
     // 같은 이름의 예약을 새로 만든 경우에는 이전 차례가 새 행을 끄지 않는다.
-    const disabled = await itemsPool.query(
+    const disabled = await dataStores.agents(itemsPool).query(
       `UPDATE org_cron c SET enabled=false WHERE id=$1 AND action='agent_routine'
          AND params->>'agent_key'=$2 AND params->>'routine'=$3
          AND ($4::int IS NULL OR c.version=$4) AND ($5::text IS NULL OR c.claim_id::text=$5 AND c.claim_until>clock_timestamp())

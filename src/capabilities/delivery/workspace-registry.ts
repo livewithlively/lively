@@ -8,6 +8,7 @@
 //
 //  매니지드는 이 축을 쓰지 않는다 — CP(app.lvly.io /home)가 만들기·목록의 권위이고, 게이트웨이는
 //   CP 서명 헤더로 컨텍스트를 받는다. registry 모드가 아닐 때 상태 조회는 그 사실을 안내한다.
+import { dataStores } from "../../db/data-stores.js";
 import { z } from "zod";
 import crypto from "node:crypto";
 import type { Capability } from "../types.js";
@@ -273,7 +274,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       // ── 새 컨텍스트 안에서 기본 콘텐츠 시딩 — org_profile 싱글턴·워크스페이스 종류 노브·기본 지식/훅. ──
       //  binding 리졸버가 AsyncLocalStorage 를 읽으므로 withTenant 안의 모든 쿼리가 새 테넌트로 스코프된다.
       await withTenant({ id: wsId, slug }, async () => {
-        await itemsPool.query(`INSERT INTO org_profile(id) VALUES(1) ON CONFLICT DO NOTHING`);
+        await dataStores.identity(itemsPool).query(`INSERT INTO org_profile(id) VALUES(1) ON CONFLICT DO NOTHING`);
         await updateOrgProfile({ name }, actorOf(user), "workspace_create");
         await updateRuntimeConfig({ workspace_kind: kind }, actorOf(user), "workspace_create");
         await seedDefaultContent().catch((err) => logger.warn({ err, slug }, "새 워크스페이스 시딩 실패(비치명 — 다음 부팅 시딩이 보충하지 않으므로 수동 확인)"));

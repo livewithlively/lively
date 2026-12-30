@@ -3,6 +3,7 @@
 //  이미 있다. 이 조각들을 store 에 두면 그 둘이 store 를 되import 해 순환이 난다(#1313 게이트 check-imports 가 잡는다).
 //  담는 것은 '어느 표면이든 지식 1건을 다룰 때 필요한' 규칙뿐 — 슬러그·감사·가시성 술어·아이콘 표현식.
 //  (K_COLS/K_SEL 등 조회 컬럼 집합은 store 전용이라 그대로 knowledge-store.ts 에 남긴다.)
+import { dataStores } from "../db/data-stores.js";
 import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 import { visibleListIds, effectiveViewer, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
@@ -141,7 +142,7 @@ export const auditKnowledge = (name: string, op: string, before: unknown, after:
 export async function forgetClassifierSeen(names: string[]): Promise<void> {
   if (!names.length) return;
   try {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `DELETE FROM org_classifier_seen s
         WHERE s.knowledge_name = ANY($1::text[])
           AND NOT EXISTS (SELECT 1 FROM knowledge_category kc WHERE kc.name = s.knowledge_name)`, [names]);

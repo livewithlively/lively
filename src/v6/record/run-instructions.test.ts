@@ -27,6 +27,9 @@ const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => (
 test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다 — 사람과의 대화에는 그 말이 없고, 적힌 도구는 모두 진짜다", () => {
   const work = composeInstructions(input({ mode: "autonomous", requester: { actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "u1", appId: null } }));
   const rec = work.slice(work.indexOf("## 기록하는 법")); assert.match(rec, /시작할 때 agent_brief 로/); assert.match(rec, /금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다/); assert.match(rec, /steered_by 가 있는 것은/);
+  assert.match(rec, /교훈은 개인 기억/);
+  assert.match(rec, /공식 원칙[^\n]*principle_propose/);
+  assert.doesNotMatch(rec, /일하며 굳어진 방식은 principle_propose/);
   const named = [...new Set(rec.match(/\b(agent_brief|decision_record|metric_point_record|outcome_record|question_raise|principle_propose|agent_define)\b/g))]; assert.equal(named.length, 7); for (const n of named) assert.ok(RECORD_MCP_TOOL_NAMES.includes(n), n);
   //  사람이 화면에서 깨우거나 앱이 부탁한 일은 맡긴 쪽이 사람이라 mode 가 shared 다 — 그래도 맡은 업무다.
   for (const trigger of ["manual", "app_call", "event"] as const) assert.match(composeInstructions(input({ mode: "shared", requester: { ...input().requester, trigger } })), /## 기록하는 법[^]*시작할 때 agent_brief 로/, trigger);

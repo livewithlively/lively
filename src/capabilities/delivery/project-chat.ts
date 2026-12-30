@@ -23,7 +23,7 @@ import { restRead } from "./shared.js";
 import { livTurnArgs } from "../../org/delivery/liv-turn.js";
 import { projectChatPersona } from "../../org/delivery/project-chat-prompt.js";
 import { getProject } from "../../v6/project-store.js";
-import { appendProjectChatTurn, getProjectChat, startProjectChat } from "../../v6/project-chat-store.js";
+import { appendProjectChatTurn, getProjectChat, startProjectChat, replaceProjectConversation } from "../../v6/project-chat-store.js";
 
 /** 한 턴 프롬프트 상한 — 홈 리브의 첫 말(org/liv/session.ts LIV_PROMPT_MAX)과 같다. */
 const TURN_MAX = 8000;
@@ -72,29 +72,31 @@ export const projectChatCapabilities: Capability[] = [
 
       const restart = input.restart === true;
       const prev = restart ? null : await getProjectChat(p.id, userId);
-      const sessionId = prev?.session_id ?? crypto.randomUUID();
-      const resume = !!prev;
-
       const turnId = newTurnId();
+      const {projectOpening,dispatchProject}=await import("../../agent-runtime/dispatched-turn.js");
+      const ready=await projectOpening({member:userId,projectId:p.id,turnId,previous:prev?.session_id,
+        persona:assigned=>projectChatPersona({id:p.id,name:p.name,assigned})});
+      const {sessionId,resume}=ready;
       const { spawnTaskSession } = await import("../../node/tasks.js");
-      const spawned = await spawnTaskSession({
+      const {value:spawned,run}=await dispatchProject(ready,()=>spawnTaskSession({
         user, taskId: turnId, rootKey: "shared", subpath: projectSub(p),
         prompt: text, harness: "claude",
         extraFlags: livTurnArgs({ sessionId, resume }),
         bypassPermissions: false,   // ⚠ 홈 리브와 같은 안전선. 이 줄이 사라지면 사람 앞에서 승인 없이 돈다.
-        systemPrompt: projectChatPersona({ id: p.id, name: p.name }),
-        label: "리브 · 프로젝트 대화",
-      });
+        systemPrompt: ready.instructions,
+        label: "프로젝트 대화",
+      }));
 
       // 스폰이 성공한 뒤에 기억한다(실패한 턴의 세션 id 를 남기면 다음 턴이 없는 대화를 이어받으려 한다).
       const now = new Date().toISOString();
-      if (!resume) await startProjectChat(p.id, userId, sessionId);
+      if(!prev) await startProjectChat(p.id,userId,sessionId);
+      else if (!resume) await replaceProjectConversation(p.id,userId,prev.session_id,sessionId);
       //  턴 폴더는 격리 경로라 표지도 **그 사용자 경계로** 쓴다(저장소 분리 배포의 게이트웨이는 직접 못 쓴다).
       const { writeTaskText } = await import("../../node/tasks.js");
       const { ensureMemberOsUser } = await import("../../terminal/profiles.js");
       await writeTaskText(spawned.taskDir, "session", spawned.sessionId, await ensureMemberOsUser(user).catch(() => null)).catch(() => { /* best-effort */ });
-      await appendProjectChatTurn(p.id, userId, { id: turnId, text, at: now, sid: spawned.sessionId });
-      return { turn_id: turnId, resumed: resume };
+      await appendProjectChatTurn(p.id, userId, { id: turnId, text, at: now, sid: spawned.sessionId, conversation:sessionId });
+      return { turn_id: turnId, resumed: resume,run };
     },
     false,  // mcp:false — 화면이 리브를 부르는 문이다. 리브가 자기를 다시 부르면 턴이 겹쳐 돈다.
     {
@@ -121,6 +123,12 @@ export const projectChatCapabilities: Capability[] = [
       // 끝난 턴의 껍데기 세션(exec $SHELL)을 거둔다 — 파일이 정본이라 세션은 더 필요 없다. 멱등(이미 없으면 무시).
       //  Stop 훅의 중앙 기록 캡처는 하네스가 끝나는 순간(exit 파일보다 먼저) 이미 돌았다.
       if (tail.done) {
+        const turn=(await getProjectChat(p.id,user.userId))?.turns.find(t=>t.id===input.tid);
+        if(turn?.conversation) {
+          const {applyNotice,recordNotice}=await import("../../agent-runtime/session-ledger.js");
+          const session=turn.conversation;
+          await recordNotice(session,()=>applyNotice(session,user.userId,{action:tail.exit===0 ? "done":"failed",event:input.tid}));
+        }
         const sid = ((await readTaskText(dir, "session", osUser)) ?? "").trim();
         if (sid) await killTaskSession(sid).catch(() => { /* 이미 없음 */ });
       }
@@ -143,7 +151,8 @@ export const projectChatCapabilities: Capability[] = [
       if (!TURN_ID_RE.test(input.tid)) throw new HttpError(400, "턴 id 형식이 아닙니다");
       // 세션 id 는 **본인 대화 목차에서만** 꺼낸다 — 남의 턴을 멈추는 길이 구조상 없다. 없으면 턴 폴더의 session 파일.
       const chat = await getProjectChat(p.id, userId);
-      let sid = chat?.turns.find((t) => t.id === input.tid)?.sid ?? "";
+      const turn=chat?.turns.find(t=>t.id===input.tid);
+      let sid = turn?.sid ?? "";
       if (!sid) {
         //  턴 폴더는 격리 경로라 **그 사용자 경계로** 읽는다.
         const { readTaskText } = await import("../../node/tasks.js");
@@ -153,6 +162,11 @@ export const projectChatCapabilities: Capability[] = [
       if (!sid) return { stopped: false, reason: "이 턴의 세션을 찾지 못했습니다 — 리브는 계속 일하고, 끝나면 화면이 풀립니다." };
       const { killTaskSession } = await import("../../node/tasks.js");
       await killTaskSession(sid).catch(() => { /* 이미 끝났다 — 멈추라는 뜻은 이미 이뤄졌다 */ });
+      if(turn?.conversation) {
+        const {applyNotice,recordNotice}=await import("../../agent-runtime/session-ledger.js");
+        const session=turn.conversation;
+        await recordNotice(session,()=>applyNotice(session,userId,{action:"cancel",event:input.tid}));
+      }
       return { stopped: true };
     },
     false, { id: z.number().int().positive().describe("프로젝트 id"), tid: z.string().describe("멈출 턴 id") }),

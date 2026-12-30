@@ -290,8 +290,70 @@ const PREFIX = "/terminal";
  */
 import { SESSION_NOT_FOUND } from "./deliver-prompt.js";   // 한 벌 — 프롬프트 배달(deliverPromptForMember)과 같은 문구
 
-const userOf = (req: express.Request): LivelyUser => (req.auth?.extra ?? {}) as unknown as LivelyUser;
+const userOf = (req: { auth?: {extra?:unknown} }): LivelyUser => (req.auth?.extra ?? {}) as unknown as LivelyUser;
 const idOf = (u: LivelyUser): string => u.userId || u.email || "";
+
+/** 인증된 호출자의 세션 요청이다. REST와 MCP가 폴더·첨부·권한·첫 지시를 같이 처리한다. */
+export async function createMemberSession(req:{auth?:{extra?:unknown}; headers:Record<string,unknown>; body:unknown}) {
+  const b = (req.body ?? {}) as Record<string, unknown>;
+  // #3626 — 공통 필드는 관문(session-launch.ts sessionInputFromBody)이 프로젝트 입구와 **같은 표로** 읽는다.
+  //  여기 남는 것은 홈 입구만의 것 — 개인 루트 좌표(rootKey/subpath 는 표에 이미 있다)·초대·로그인 세션.
+  const input: CreateInput = {
+    ...sessionInputFromBody(req.headers as Record<string, unknown>, b, userOf(req)),
+    invites: b.invites, loginProfile: !!b.loginProfile,
+    // #1516 — 로그인 전용 세션(관리탭 [연결된 AI 계정] ▸ 로그인). 값 검증은 harnessLoginArgv 가 한다
+    //  (아는 하네스만 로그인 argv 를 내주고, 모르는 값은 평범한 셸 세션으로 접힌다 — 임의 문자열이 명령이 되지 않는다).
+    loginFor: String(b.loginFor ?? "") || undefined,
+  };
+  if (userOf(req).sessionCredential) {
+    const {assertChildScope}=await import("../agent-runtime/session-settings.js");
+    await assertChildScope(userOf(req),input.sessionAssets);
+  }
+  // 홈 컴포저(첫 지시를 이미 들고 여는 미소속 세션)는 **프로젝트를 먼저 만들고 그 폴더에서** 연다(#1867).
+  //  종전엔 개인 루트에서 열고 훅이 뒤늦게 소속만 붙여, 그 세션의 파일·워크트리가 개인 루트에 흩어졌다.
+  //  실패하면 그냥 종전 경로(개인 루트) — 세션 생성을 막지 않는다. 빈 세션·앱·로그인·읽기전용은 대상이 아니다(순수 판정).
+  //  #4551 — 프로젝트 폴더를 좌표로 골라 여는 세션은 그 프로젝트에 묶는다(src/project/folder-bind.ts 머리말).
+  //   사람의 작업 세션만(위탁 · 앱 · 로그인은 프로젝트를 갖지 않는다 — session-kind.ts). 실행 모드(읽기전용 · 인코그니토)는
+  //   가리지 않는다 — 프로젝트 입구도 그 모드의 세션을 그 프로젝트에 묶는다. 같은 폴더면 어느 문으로 오든 같은 소속이다.
+  //   볼 수 없는 프로젝트면 아무것도 안 한다 — 종전대로 소속 없이 열린다.
+  //   ⚠ 노드에서 여는 세션은 뺀다 — 그 좌표의 subpath 는 **그 컴퓨터의** 경로라 서버의 프로젝트 폴더와 뜻이 다르다.
+  if (!input.projectId && isWorkSession(input.kind) && !String(b.node ?? "").trim()) {
+    const pid = await projectIdForSessionCoord(input.rootKey, input.subpath, viewerOf(userOf(req)));
+    if (pid) { input.projectId = pid; input.projectSrc = "v6"; }
+  }
+  const shellSpec = firstPromptProjectPlan(input);
+  //  #4302 — 아래에서 만든 껍데기의 손잡이. 세션 띄우기가 실패하면 이걸로 프로젝트(와 옮긴 첨부)를 되돌린다.
+  let shell: ShellHandle | null = null;
+  if (shellSpec) {
+    const made = await createShellProject(shellSpec, idOf(userOf(req)));
+    if (made) {
+      shell = { projectId: made.id, actor: idOf(userOf(req)) };
+      input.projectId = made.id; input.projectSrc = "v6"; input.rootKey = "shared"; input.subpath = made.folder;
+      // 첫 지시에 **명시 첨부**가 있었다면 그 파일을 이 프로젝트 폴더로 옮긴다(#3787).
+      //  컴포저는 첨부 시점에 프로젝트가 없어서 개인 폴더로 올린다(프로젝트는 방금 위에서 생겼다) — 그대로 두면
+      //  그 자료가 프로젝트 자료함에 안 뜨고, 동기화 축 밖이라 로컬 노드 세션이 못 읽는다. 지시문의 좌표 표기도
+      //  함께 고쳐 준다(주입 훅이 그 좌표로 이 컴퓨터의 실제 경로를 찍는다).
+      if (typeof input.initialPrompt === "string" && input.initialPrompt) {
+        const moved = await relocateAttachmentsToProject({
+          prompt: input.initialPrompt, projectId: made.id, projectName: made.name, folder: made.folder, memberId: idOf(userOf(req)), memberName: userOf(req)?.email ?? null,
+        });
+        input.initialPrompt = moved.prompt;
+        shell.moves = moved.moves;
+      }
+    }
+  }
+  const nodeId = String(b.node ?? "").trim();
+  //  #4302 — 세션이 안 뜨면(디스크 가드 507 · 노드 거부 · 소속 기록 실패 …) 방금 만든 껍데기도 없앤다. 종전엔 남아서
+  //   같은 지시로 다시 누를 때마다 빈 프로젝트가 하나씩 쌓였다. 오류는 그대로 사람에게 간다.
+  const session = await launchOrDiscardShell(shell, async () => {
+    //  노드 세션의 초대는 여기서 구성원 디렉터리로 검증해 '검증된 목록'만 넘긴다(노드는 DB 가 없어 스스로 검증 불가).
+    const invites = nodeId ? await validateInvites(b.invites, idOf(userOf(req))) : [];
+    return launchSession(userOf(req), input, { nodeId, invites, requestHeaders: req.headers });
+  });
+  //  #4906 — 서버가 넣을 첫 지시(첨부를 프로젝트로 옮기며 좌표를 고친 글 포함)를 함께 답한다(launchReply 머리말).
+  return launchReply(session,input);
+}
+
 
 /** 같은 번호로 다시 열면 소유자도, 초 단위의 시작 시각도 같을 수 있다. 요청을 인증한 뒤
  *  복원·회수가 끝났다면 그때의 자격을 신뢰할 수 없다. 회수와 같은 순서(판 → 자격)로 잠그고
@@ -435,7 +497,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
  * #5962 떠 있는 세션이 도는 컴퓨터의 그 하네스 모델 목록 — 노드면 그 노드의 보고, 중앙이면 세션 주인 홈의 codex 캐시.
  *  목록을 읽을 줄 모르는 하네스면 null(카탈로그 그대로). fresh = 기억을 건너뛴다(카탈로그에 없는 모델을 검사할 때).
  */
-async function sessionModelMenu(harnessKey: string, nodeId: string, owner: string | null | undefined, fresh: boolean): Promise<ModelMenu | null> {
+export async function sessionModelMenu(harnessKey: string, nodeId: string, owner: string | null | undefined, fresh: boolean): Promise<ModelMenu | null> {
   if (!MENU_HARNESSES.includes(harnessKey)) return null;
   if (nodeId) {
     const { nodeModelMenus } = await import("../node/registry.js");
@@ -1334,7 +1396,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
 
   app.post("/api/ui/terminal/sessions/:id/prompt", auth, wrap(async (req, res) => {
     const uid = idOf(userOf(req));
-    const text = String(((req.body ?? {}) as Record<string, unknown>).text ?? "");
+    const body=(req.body ?? {}) as Record<string,unknown>;
+    const { requestMessage,requestPreferences,preferencesFor }=await import("../agent-runtime/entry-settings.js");
+    const text=requestMessage(String(body.text ?? ""),preferencesFor(requestPreferences,body.request_settings));
     //  #2600 T2 d6 — «좌표가 있다» 가 아니라 **«정말 저쪽 기계다»** 로 가른다(remoteNodeOfSession — 대화창·키 라우트와 같은 함수).
     //   세션 호스트가 상주하면 매니지드 세션 전부에 호스트 좌표가 붙는데, 그걸 노드 세션으로 읽으면 말이 아웃박스(#1753 —
     //   입력창 확인·에코 확정·재시도)를 건너뛰고 호스트 send-keys 로 곧바로 친다(2026-09-11 실측: 응답이 `queued·outbox_id`
@@ -1496,60 +1560,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     res.json(out);
   }));
   app.post("/api/ui/terminal/sessions", auth, wrap(async (req, res) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    // #3626 — 공통 필드는 관문(session-launch.ts sessionInputFromBody)이 프로젝트 입구와 **같은 표로** 읽는다.
-    //  여기 남는 것은 홈 입구만의 것 — 개인 루트 좌표(rootKey/subpath 는 표에 이미 있다)·초대·로그인 세션.
-    const input: CreateInput = {
-      ...sessionInputFromBody(req.headers as Record<string, unknown>, b, userOf(req)),
-      invites: b.invites, loginProfile: !!b.loginProfile,
-      // #1516 — 로그인 전용 세션(관리탭 [연결된 AI 계정] ▸ 로그인). 값 검증은 harnessLoginArgv 가 한다
-      //  (아는 하네스만 로그인 argv 를 내주고, 모르는 값은 평범한 셸 세션으로 접힌다 — 임의 문자열이 명령이 되지 않는다).
-      loginFor: String(b.loginFor ?? "") || undefined,
-    };
-    // 홈 컴포저(첫 지시를 이미 들고 여는 미소속 세션)는 **프로젝트를 먼저 만들고 그 폴더에서** 연다(#1867).
-    //  종전엔 개인 루트에서 열고 훅이 뒤늦게 소속만 붙여, 그 세션의 파일·워크트리가 개인 루트에 흩어졌다.
-    //  실패하면 그냥 종전 경로(개인 루트) — 세션 생성을 막지 않는다. 빈 세션·앱·로그인·읽기전용은 대상이 아니다(순수 판정).
-    //  #4551 — 프로젝트 폴더를 좌표로 골라 여는 세션은 그 프로젝트에 묶는다(src/project/folder-bind.ts 머리말).
-    //   사람의 작업 세션만(위탁 · 앱 · 로그인은 프로젝트를 갖지 않는다 — session-kind.ts). 실행 모드(읽기전용 · 인코그니토)는
-    //   가리지 않는다 — 프로젝트 입구도 그 모드의 세션을 그 프로젝트에 묶는다. 같은 폴더면 어느 문으로 오든 같은 소속이다.
-    //   볼 수 없는 프로젝트면 아무것도 안 한다 — 종전대로 소속 없이 열린다.
-    //   ⚠ 노드에서 여는 세션은 뺀다 — 그 좌표의 subpath 는 **그 컴퓨터의** 경로라 서버의 프로젝트 폴더와 뜻이 다르다.
-    if (!input.projectId && isWorkSession(input.kind) && !String(b.node ?? "").trim()) {
-      const pid = await projectIdForSessionCoord(input.rootKey, input.subpath, viewerOf(userOf(req)));
-      if (pid) { input.projectId = pid; input.projectSrc = "v6"; }
-    }
-    const shellSpec = firstPromptProjectPlan(input);
-    //  #4302 — 아래에서 만든 껍데기의 손잡이. 세션 띄우기가 실패하면 이걸로 프로젝트(와 옮긴 첨부)를 되돌린다.
-    let shell: ShellHandle | null = null;
-    if (shellSpec) {
-      const made = await createShellProject(shellSpec, idOf(userOf(req)));
-      if (made) {
-        shell = { projectId: made.id, actor: idOf(userOf(req)) };
-        input.projectId = made.id; input.projectSrc = "v6"; input.rootKey = "shared"; input.subpath = made.folder;
-        // 첫 지시에 **명시 첨부**가 있었다면 그 파일을 이 프로젝트 폴더로 옮긴다(#3787).
-        //  컴포저는 첨부 시점에 프로젝트가 없어서 개인 폴더로 올린다(프로젝트는 방금 위에서 생겼다) — 그대로 두면
-        //  그 자료가 프로젝트 자료함에 안 뜨고, 동기화 축 밖이라 로컬 노드 세션이 못 읽는다. 지시문의 좌표 표기도
-        //  함께 고쳐 준다(주입 훅이 그 좌표로 이 컴퓨터의 실제 경로를 찍는다).
-        if (typeof input.initialPrompt === "string" && input.initialPrompt) {
-          const moved = await relocateAttachmentsToProject({
-            prompt: input.initialPrompt, projectId: made.id, projectName: made.name, folder: made.folder, memberId: idOf(userOf(req)), memberName: userOf(req)?.email ?? null,
-          });
-          input.initialPrompt = moved.prompt;
-          shell.moves = moved.moves;
-        }
-      }
-    }
-    const nodeId = String(b.node ?? "").trim();
     res.setHeader("Cache-Control", "no-store");
-    //  #4302 — 세션이 안 뜨면(디스크 가드 507 · 노드 거부 · 소속 기록 실패 …) 방금 만든 껍데기도 없앤다. 종전엔 남아서
-    //   같은 지시로 다시 누를 때마다 빈 프로젝트가 하나씩 쌓였다. 오류는 그대로 사람에게 간다.
-    const session = await launchOrDiscardShell(shell, async () => {
-      //  노드 세션의 초대는 여기서 구성원 디렉터리로 검증해 '검증된 목록'만 넘긴다(노드는 DB 가 없어 스스로 검증 불가).
-      const invites = nodeId ? await validateInvites(b.invites, idOf(userOf(req))) : [];
-      return launchSession(userOf(req), input, { nodeId, invites, requestHeaders: req.headers });
-    });
-    //  #4906 — 서버가 넣을 첫 지시(첨부를 프로젝트로 옮기며 좌표를 고친 글 포함)를 함께 답한다(launchReply 머리말).
-    res.json(launchReply(session, input));
+    res.json(await createMemberSession(req));
   }));
   // #6408 — owner-confirmed repair of legacy command shells, after inspecting creation evidence.
   // Metadata only: never stop the process, remove files, or guess from its name.
@@ -2755,6 +2767,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const bg = phase === "idle" && isBgCount(rawBg) ? rawBg : null;
     //  #4695 T5 — 턴 끝의 예약(다음 깨움 epoch초 · 열린 반복 예약 수). 둘이 함께 와야 받는다 — 한쪽만이면 «모른다»(그 세션은 안 끈다).
     const body = (req.body ?? {}) as Record<string, unknown>;
+    // 상시 세션은 일반 세션 복원 표에 없다. 서버가 발급한 요청과 소유자·하네스를 다시 검사한다.
+    const scheduled=eventRef(body.request_ref);
+    if(scheduled?.startsWith("schedule.") && phase && !body.quiet) {
+      const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
+      await reportScheduled(String(id),idOf(userOf(req)),{request:scheduled,phase,harness:body.harness,
+        attempt:eventRef(body.attempt_ref),bg,hold:body.hold===true,waits:body.waits!==false});
+      // 지난 자리의 보고로 일반 대화의 다른 부탁을 종료하지 않는다.
+      res.json({ok:true});
+      return;
+    }
     const schedIn = { wake: body.wake, cron: body.cron };
     const sched = phase === "idle" && isReportedSched(schedIn) ? schedIn : null;
     //  #5964 — 턴 끝을 막은 훅(기록 게이트 · 조직 Stop 훅)의 «이어 간다». busy 와 함께만 받는다 — 구 게이트웨이는 그냥 busy 로 읽는다.
@@ -2797,7 +2819,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
       if (phase && !body.quiet && !st.incognito && !st.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2828,7 +2850,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
       if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
       if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event: eventRef(body.input_ref), attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
@@ -2842,7 +2864,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     res.setHeader("Cache-Control", "no-store");
     const id = String(req.params.id ?? "");
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
-    const prompt = cleanLastPrompt(((req.body ?? {}) as Record<string, unknown>).prompt);
+    const source=(req.body ?? {}) as Record<string,unknown>;
+    const scheduled=eventRef(source.request_ref);
+    if(scheduled?.startsWith("schedule.")) {
+      const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
+      await reportScheduled(id,idOf(userOf(req)),{request:scheduled,phase:"busy",harness:source.harness,
+        attempt:eventRef(source.attempt_ref)});
+      res.json({ok:true});
+      return;
+    }
+    const prompt = cleanLastPrompt(source.prompt);
     if (!prompt) throw new HttpError(400, "prompt 가 비어 있습니다");
     const me = idOf(userOf(req));
     const st = await getSessionState(id);
@@ -2857,7 +2888,12 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const reference = eventRef((req.body as Record<string, unknown>)?.input_ref);
     await setLastPrompt(id, prompt, me);
     const attempt = eventRef((req.body as Record<string, unknown>)?.attempt_ref);
-    void recordNotice(id, () => observeInput(st, reference, false, attempt));
+    const body=req.body as Record<string,unknown> | undefined;
+    const kind=body?.request_kind;
+    const request=eventRef(body?.request_ref);
+    void recordNotice(id,()=>observeInput(st,reference,false,attempt,{
+      request,responseRef:eventRef(body?.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
+    }));
     res.json({ ok: true });
   }));
 

@@ -19,6 +19,12 @@ export async function fakeComputers({ at, inT, T1 }) {
       const m = JSON.parse(String(raw)); if (m.t !== "req") return;
       if (m.op === "tailTask" && n.onTail) await n.onTail();
       if (m.op === "kill" && n.onKill) await n.onKill(m);
+      // 세션 예약과 첫 지시를 검증하는 시험 전용이다. 발급한 인증값은 n.got에 남기지 않는다.
+      if (m.op === "create" && n.onCreate) {
+        try { n.ws.send(J({ t:"res", id:m.id, ok:true, data:await n.onCreate(m.args) })); }
+        catch { n.ws.send(J({ t:"res", id:m.id, ok:false, error:"생성 거절" })); }
+        return;
+      }
       if (m.op === "runWork" && n.onWork) { const said = await n.onWork(m); if (said) { n.got.push(m); if (said.error) n.ws.send(J({ t: "res", id: m.id, ok: false, error: said.error })); return; } }
       n.got.push(m); const k = n.got.filter((x) => x.op === "runTask").length;
       if (m.op === "tailTask" && n.log === null) { n.ws.send(J({ t: "res", id: m.id, ok: false, error: "읽지 못했다" })); return; }

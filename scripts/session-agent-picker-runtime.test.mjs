@@ -67,6 +67,7 @@ async function run() {
         { name:'mail.read', title:'메일 읽기', app:'mail', write:false, consent:true },
       ], next:30 });
     }
+    if (path === '/api/ui/run-settings') return reply({}, 403);
     if (path === '/api/ui/terminal/session-assets') {
       catalogs.push(new URL(input, location.href).searchParams);
       if (mode === 'catalog-denied') return reply({}, 403);
@@ -151,6 +152,7 @@ async function run() {
   };
   await until(() => !select.hidden && !$('.v2-run-prov').disabled, '담당 선택기 읽기');
   check(select.value === '' && select.options[0].label.includes('리브'), '기본 담당 표시');
+  if (phone) check($('.v2-phone-home-run-toggle')?.textContent.includes('리브'), '접힌 실행 설정에도 새 대화의 실제 기본 담당 표시');
   check(select.options.length === 3 && select.options[1].value === 'reviewer' && select.options[2].value === 'liv',
     '기본값을 따르는 선택과 구별해 유효한 후보만 한 번씩 표시');
   const project = $('.v2-dest-in');
@@ -202,6 +204,12 @@ async function run() {
     await until(() => control('이번 대화의 앱'), '이번 대화의 도구 선택');
   };
   await openAssets();
+  for (const [label, text] of [['답변 방식', '간단히 설명'], ['세션 메모', '이번 대화 메모'], ['이번 요청의 답변 방식', '표로 작성']]) {
+    const field = control(label);
+    check(!!field, label + ' 입력');
+    field.value = text;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   check(chosenMode().dataset.v === originalMode.dataset.v, '취소한 설정은 다시 열 때 적용하지 않음');
   check(catalogs[0].get('harness') === 'codex' && catalogs[0].get('agent_key') === 'reviewer', '고른 AI와 담당으로 실행 목록 요청');
   change('이번 대화의 스킬', 'pick');
@@ -267,6 +275,10 @@ async function run() {
   check(select.disabled, '보내는 중 담당 변경 차단');
   await until(() => sent.length === 1 && !send.disabled, '권한 거절 뒤 복귀');
   check(sent[0].path === '/api/ui/terminal/sessions' && sent[0].agent_key === 'reviewer' && sent[0].initialPrompt === '초안 유지', '첫 지시와 담당을 함께 요청');
+  check(sent[0].session_settings?.response === '간단히 설명' && sent[0].session_settings?.notes === '이번 대화 메모' &&
+    sent[0].request_settings?.response === '표로 작성', '대화와 이번 지시가 구분됨');
+  check(!JSON.stringify(localStorage).includes('간단히 설명') && !JSON.stringify(localStorage).includes('이번 대화 메모') &&
+    !JSON.stringify(localStorage).includes('표로 작성'), '대화별 설정을 전역에 저장하지 않음');
   check(sent[0].session_assets.apps.join(',') === 'reports' && sent[0].session_assets.skills.join(',') === 'summarize' &&
     sent[0].session_assets.hooks.join(',') === 'required' && sent[0].session_assets.commands.length === 0 &&
     !('subagents' in sent[0].session_assets), '필수 항목, 선택, 모두 해제, 기본값을 구분');
@@ -278,11 +290,13 @@ async function run() {
   await until(() => sent.length === 2 && !draft.value, '보내기 완료');
   check(sent[1].agent_key === 'reviewer' && select.value === '' && savedDraft === '', '생성 성공 후 담당과 탭 초안 초기화');
   check(JSON.stringify(sent[0].session_assets) === JSON.stringify(sent[1].session_assets), '실패 후 재전송에도 같은 선택을 유지함');
+  check(sent[1].request_settings?.response === '표로 작성' && sent[1].session_settings?.notes === '이번 대화 메모', '실패 뒤 같은 대화별 설정으로 재시도');
   check(location.hash === '#/s/session-2', '새 세션으로 이동');
   draft.value = '기본 담당 호출';
   draft.dispatchEvent(new Event('input', { bubbles: true }));
   send.click();
   await until(() => sent.length === 3 && !draft.value, '기본 담당 보내기');
+  check(!Object.hasOwn(sent[2], 'session_settings') && !Object.hasOwn(sent[2], 'request_settings'), '다음 세션에는 대화·지시별 설정을 전달하지 않음');
   check(!Object.hasOwn(sent[2], 'agent_key'), '다음 세션은 서버 기본값');
   check(!Object.hasOwn(sent[2], 'session_assets'), '다음 새 세션에는 앱과 도구를 자동으로 추가하지 않음');
   const picker = SA.createRunPicker({ chooseAgent: true });
@@ -457,6 +471,7 @@ async function run() {
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   rejectChange = true;
   await save(first, 'reviewer');
+  check(panel().textContent.includes('대화 내용') && panel().textContent.includes('개인 기억'), '담당 전환 뒤 대화와 개인 기억의 적용 범위를 표시');
   check(!assigned && panel().textContent.includes('권한이 없습니다') && !panel().textContent.includes('비공개 담당'), '거절된 담당 변경은 성공으로 보이지 않음');
   rejectChange = false;
   await save(first, 'reviewer');
@@ -466,11 +481,20 @@ async function run() {
   await save(second, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '기본 담당 선택 시 연결 해제');
   expectedAgent = 'liv';
-  await save(await edit(), 'liv');
+  const pin = await edit();
+  pin.value = 'liv';
+  pin.dispatchEvent(new Event('change', { bubbles: true }));
+  check(panel().textContent.includes('기본 담당이 바뀌어도') && !panel().textContent.includes('새 담당의 권한'),
+    '같은 담당을 고정할 때는 교체 안내 대신 고정 효과만 표시');
+  await save(pin, 'liv');
   check(assigned === 'liv' && !panel() && writes.at(-1).endsWith('/attach'), '기본 담당을 직접 지정하면 세션에 고정');
   const explicit = await edit();
   check(explicit.value === 'liv' && [...explicit.options].filter(o => o.value === 'liv').length === 1,
     '리브를 직접 맡긴 대화에는 명시한 담당이 한 번만 표시된다');
+  explicit.value = '';
+  explicit.dispatchEvent(new Event('change', { bubbles: true }));
+  check(panel().textContent.includes('기본 담당을 따릅니다') && !panel().textContent.includes('새 담당의 권한'),
+    '다시 따를 때도 동일 인물 여부를 구분');
   await save(explicit, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '리브 고정을 해제하고 기본 담당을 따름');
   assigned = 'stale';

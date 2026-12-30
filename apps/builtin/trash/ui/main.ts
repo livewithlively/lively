@@ -5,8 +5,8 @@ import { isTrashTab, type TrashTab } from './tabs.js';
 import './trash.css';
 
 export const mount: MountApp = (root, { shell }) => {
-  if (!shell?.desk) throw new Error('라이블리 화면 안에서만 열립니다');
-  const { data, onData, refresh, setRoute } = shell.desk;
+  if (!shell || !shell.desk && !shell.classic) throw new Error('라이블리 화면 안에서만 열립니다');
+  const { desk } = shell;
   const params = (): URLSearchParams => new URLSearchParams(shell.route().split('?')[1] || '');
   const requested = (): TrashTab | undefined => {
     const tab = params().get('tab');
@@ -21,11 +21,20 @@ export const mount: MountApp = (root, { shell }) => {
     query.set('tab', tab);
     const route = '#/trash?' + query;
     if (location.hash === shell.route()) history.replaceState(history.state, '', location.pathname + location.search + route);
-    setRoute(route);
+    desk?.setRoute(route);
   };
-  const draw = (): void => renderTrash(root, data(), refresh, requested());
+  const draw = (): void => {
+    if (desk) renderTrash(root, desk.data(), desk.refresh, requested(), params().get('app') || '');
+    // 옛 지식 화면은 세션·프로젝트의 실시간 목록이 없다. 보관한 삭제 기록은 같은 화면에서 조회한다.
+    else renderTrash(root, { projects: [], sessions: [], loadedAt: 0 }, draw, requested(), 'classic');
+  };
   root.addEventListener('trash-tab', onTab);
   draw();
-  const stop = onData(draw);
-  return () => { stop(); root.removeEventListener('trash-tab', onTab); };
+  const stop = desk?.onData(draw);
+  if (!desk) window.addEventListener('hashchange', draw);
+  return () => {
+    stop?.();
+    if (!desk) window.removeEventListener('hashchange', draw);
+    root.removeEventListener('trash-tab', onTab);
+  };
 };

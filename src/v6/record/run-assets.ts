@@ -7,6 +7,7 @@ import { agentVisible, combineVisible, effectiveVisible, type HarnessRule } from
 import { listOrgHarnessAssets, listAssetPrefs, type OrgHarnessAsset } from "../../org/store/harness-assets.js";
 import { listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
+import { productChoices } from "../../apps/product-choices.js";
 import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
 import type { KitAbility, PolicyAsset, RunSkill } from "../../agent-runtime/contract.js";
 import { subagentTools } from "./run-kit.js";
@@ -54,13 +55,13 @@ async function candidates(agentKey: string, member: string | null, harness: JobH
 
 /** 이 실행에 실릴 자산 — 차례는 종류 · 저장된 차례 그대로. member 를 주면(본인과의 1:1) 그 사람의 것을 합친다. likePeople 이 false 면 구성원과 같은 기본값을 뺀다. */
 export async function runAssetsOf(agent: string, member: string | null, likePeople = true, harness: JobHarness = "claude"): Promise<RunAsset[]> {
-  const [list, forAgent, forMember] = await Promise.all([candidates(agent, member, harness), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
+  const [products,list, forAgent, forMember] = await Promise.all([productChoices(agent),candidates(agent, member, harness), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
   const seen = new Set<string>(), mustRun = new Set(list.filter((c) => c.kind === "hook" && (c.chosen || c.owner === agent || [forAgent, forMember].some((r) => r.get(ruleKey("hook", c.id)) === "require"))).map((c) => c.id));
   const out: RunAsset[] = [];
   const needsHook = new Map<string, string>();
   for (const c of list) {
     const k = ruleKey(c.kind, c.id);
-    if (seen.has(k)) continue;
+    if (seen.has(k) || (!c.owner && !products.asset(c.kind,c.id))) continue;
     const ar = forAgent.get(k) ?? null, mr = forMember.get(k) ?? null;
     const a = { on: agentVisible({ enabled: c.enabled, targetMembers: c.targetMembers, owner: c.owner, agent, rule: ar, likePeople }), rule: ar };
     //  주인 에이전트가 있는 자산은 사람 쪽에서는 켜지지 않는다(그 에이전트의 것이다).
@@ -100,10 +101,10 @@ export interface AgentAssetRow { kind: Candidate["kind"]; id: string; label: str
  *  rule 은 지금 먹는 규칙, own_rule 은 이 에이전트에게 직접 적은 규칙이다 — 둘이 다르면 «모두 · 에이전트 전체» 에 적은 규칙이 정한 것이다.
  */
 export async function agentAssets(agent: string): Promise<{ assets: AgentAssetRow[]; tools: { on: string[]; forbid: string[] } }> {
-  const [list, rules, direct, tools] = await Promise.all([candidates(agent, null), rulesFor({ agent, likePeople: true }, KINDS), listHarnessRules({ subject: { kind: "agent", id: agent } }), toolRulesOf({ agent })]);
+  const [products,list, rules, direct, tools] = await Promise.all([productChoices(agent),candidates(agent, null), rulesFor({ agent, likePeople: true }, KINDS), listHarnessRules({ subject: { kind: "agent", id: agent } }), toolRulesOf({ agent })]);
   const own = new Map(direct.map((r) => [ruleKey(r.asset_kind, r.asset_id), r.rule]));
   const mine = list.filter((c) => c.enabled && (c.owner === null || c.owner === agent)), ruleOf = (c: Candidate): HarnessRule | null => rules.get(ruleKey(c.kind, c.id)) ?? null;
-  const onOf = (c: Candidate): boolean => agentVisible({ enabled: c.enabled, targetMembers: c.targetMembers, owner: c.owner, agent, rule: ruleOf(c) });
+  const onOf = (c: Candidate): boolean => (c.owner!==null || products.asset(c.kind,c.id)) && agentVisible({ enabled: c.enabled, targetMembers: c.targetMembers, owner: c.owner, agent, rule: ruleOf(c) });
   const runs = new Set(mine.filter((c) => c.kind === "hook" && !c.notCarried && onOf(c)).map((c) => c.id));
   const assets = mine.map((c): AgentAssetRow => ({ kind: c.kind, id: c.id, label: c.label, description: c.description, rule: ruleOf(c), own_rule: own.get(ruleKey(c.kind, c.id)) ?? null, own: c.owner !== null, some_members: !!c.targetMembers?.length,
     not_carried: c.notCarried ?? (c.pairedHook && !runs.has(c.pairedHook) ? "paired_hook" : null), on: onOf(c) }));

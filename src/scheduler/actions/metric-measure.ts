@@ -4,6 +4,7 @@
 //   첫 계산법은 판정 없이 들어가므로, 시스템 권한이면 계산법 하나로 자기가 못 보는 데이터를 지표값으로 꺼낼 수 있다.
 //   조회는 db_query 와 같은 길(tools/db.runReadQuery — 소스 권한 · self 제한 · 언마스크 · 정책 · 안전 SELECT · 마스킹 · 접근 기록)이다.
 //  한 계산법의 고장(권한 없음 · 결과 모양)은 사람이 고칠 일이라 잡의 고장으로 세지 않는다 — 계산법에 measure_error 로 남기고 요약에 적는다.
+import { dataStores } from "../../db/data-stores.js";
 import type { CronJob } from "../registry.js";
 import type { LivelyUser } from "../../context.js";
 
@@ -41,7 +42,7 @@ export async function runMetricMeasure(_params: Record<string, unknown>, job: Cr
       ORDER BY d.id LIMIT $2`, [[...plan.SCHEDULED_GRAINS], MAX_DEFS])).rows as DefRow[];
   const setError = async (id: DefRow["id"], msg: string | null): Promise<void> => {
     try {
-      await itemsPool.query(`UPDATE metric_def SET measure_error = $2, measure_error_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END WHERE id = $1`, [id, msg]);
+      await dataStores.agents(itemsPool).query(`UPDATE metric_def SET measure_error = $2, measure_error_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END WHERE id = $1`, [id, msg]);
     } catch (e) { if ((e as { code?: string })?.code !== "42703") throw e; }   // 롤 창 — 요약에만 남긴다
   };
   let measured = 0, skipped = 0;
@@ -79,7 +80,7 @@ export async function runMetricMeasure(_params: Record<string, unknown>, job: Cr
       const out = plan.pointsOf(d.kind, r.columns, r.rows);
       if ("error" in out) { failed.push({ metric: d.metric_key, reason: out.error }); await setError(d.id, out.error); continue; }
       for (const p of out.points) {
-        await itemsPool.query(
+        await dataStores.agents(itemsPool).query(
           `INSERT INTO metric_point(metric_def_id, at, segment, value, done, evidence_ref, measured_by, note)
            VALUES($1, $2, $3, $4, $5, $6, 'system', '계산법 실행기') ON CONFLICT (metric_def_id, at, segment) DO NOTHING`,
           [d.id, period.from, p.segment, p.value ?? null, p.done ?? null, p.evidence_ref ?? null]);

@@ -1,0 +1,156 @@
+// 형식만 갖춘 모의 계정·가짜 이벤트를 신뢰하지 않는다. 실제 요청과 같은 로그인 및 저장된
+// 담당 관계를 사용하고 접수·자격 발급·세션/업무 저장·전송 전에 결과를 돌려준다.
+import type { LivelyUser } from "../context.js";
+import type { Simulation } from "../capabilities/run-settings.js";
+import { HttpError } from "../http-error.js";
+import { productToolOwner } from "../apps/provider.js";
+import { readDefaultAgent } from "../v6/record/default-agent.js";
+import { composeAgentContext, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
+import { conversationPlan } from "./admission.js";
+import { conversationGuide } from "./conversation-settings.js";
+import { sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
+import { requestMessage, conversationRuntime, applySessionPatch, type SessionPreferences } from "./entry-settings.js";
+import type { Guide, Purpose } from "./guidance.js";
+import { currentWorkspaceId } from "./ports.js";
+import { currentSessionSettings, previewSessionAssets } from "./session-settings.js";
+import { evaluateSettings } from "./settings-evaluation.js";
+import { effectiveSettings } from "./settings.js";
+import { conversationRevision } from "./settings-report.js";
+
+export function unavailable(message:string) {
+  return {text:"",parts:[],excluded:[],decision:{ok:false,message,tools:[],
+    settings:evaluateSettings(effectiveSettings({})).map(row=>({...row,status:"blocked",reason:message}))}};
+}
+
+function selectedTools(catalog:Awaited<ReturnType<typeof import("../capabilities/operation-catalog.js").sessionToolCatalog>>,
+  assets:Awaited<ReturnType<typeof previewSessionAssets>>) {
+  const tool_sources=catalog.flatMap(({name,app})=>{
+    const permit=assets.bound.check(name,app);
+    return permit.allowed ? [{name,app:app ?? productToolOwner(name) ?? undefined,source:permit.source,reason:permit.reason}] : [];
+  }).sort((a,b)=>a.name<b.name ? -1 : a.name>b.name ? 1 : 0);
+  const tools=tool_sources.map(t=>t.name);
+  return {tools,tool_sources};
+}
+
+async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:string) {
+  if(!input.prompt?.trim() || Object.keys(input).some(k=>k!=="session_id" && k!=="prompt"))
+    return unavailable("예약문을 전달할 대화와 요청문만 지정해 주세요.");
+  const {scheduledSeat,scheduledOpening}=await import("./dispatched-turn.js");
+  const {getMember}=await import("../org/store/members.js");
+  const seat=await scheduledSeat(id);
+  if(seat.owner!==user.userId || user.sessionCredential && user.sessionCredential.sessionId!==id ||
+    (await getMember(user.userId))?.state!=="active") throw new HttpError(403,"본인 대화에 전달할 일정만 확인할 수 있습니다.");
+  const {plan,current,guidance,role}=await scheduledOpening(seat,"preview",guide);
+  const session=current?.selection ?? {};
+  const {sessionToolCatalog}=await import("../capabilities/operation-catalog.js");
+  const [catalog,assets]=await Promise.all([
+    sessionToolCatalog(user,false,session.apps),
+    previewSessionAssets(user,id,seat.harness,plan.agentKey,current,session),
+  ]);
+  const {tools,tool_sources}=selectedTools(catalog,assets);
+  return {parts:guidance.parts,excluded:guidance.excluded,text:[guidance.text,input.prompt].filter(Boolean).join("\n\n"),
+    decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,
+      agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
+      recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
+      limitations:["실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
+    }};
+}
+
+async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simulation) {
+  const {session_id:id,agent_key:key,session_assets:choices,session_settings:saved,request_settings:once,prompt}=simulation;
+  const previous=id ? await currentSessionSettings(user,id) : null;
+  const harness=simulation.harness ?? previous?.state.harness ?? "claude";
+  const assignment=previous ? await sessionAgentState(previous.state.id,user.userId) : null;
+  const followsDefault=!key && (assignment?.followsDefault ?? true);
+  const agent=key ?? assignment?.key ?? (await readDefaultAgent())?.key ?? null;
+  if(agent) {
+    const why=await sessionAgentWhyNot(agent,user.userId);
+    if(why) return unavailable(why);
+  }
+  const sessionId=id ?? "preview", session=applySessionPatch<AssetSelection>(previous?.view.session_assets ?? {},choices);
+  const preferences=applySessionPatch<SessionPreferences>(previous?.view.session_settings ?? {},saved);
+  const state=previous?.state;
+  const readOnly=!!state?.read_only || !!simulation.read_only;
+  if(readOnly && saved) return unavailable("읽기 전용 대화에는 작업 메모와 답변 방식을 저장할 수 없습니다.");
+  const flags={...(state?.harness===harness ? state.flags : {}),
+    ...(simulation.model ? {"--model":simulation.model} : {}), ...(simulation.effort ? {"--effort":simulation.effort} : {})};
+  const model=String(flags["--model"] ?? ""),effort=String(flags["--effort"] ?? "");
+  let moved:string|undefined;
+  if (model || effort) {
+    const {HARNESSES}=await import("../terminal/catalog.js");
+    const target=HARNESSES.find(h=>h.key===harness);
+    if (!target) return unavailable("지원하는 실행 도구를 선택해 주세요.");
+    const known=target.flags.find(f=>f.name==="--model")?.choices?.includes(model);
+    const {sessionModelMenu}=await import("../terminal/routes.js");
+    const menu=model && (!known || effort) ? await sessionModelMenu(harness,state?.node_id ?? "",user.userId,!known).catch(()=>null) : null;
+    const {selectedLaunchModel}=await import("../terminal/sessions.js");
+    try {
+      const chosen=selectedLaunchModel(target,menu,model,effort);
+      if (chosen!==model) moved=chosen;
+    } catch(error) {
+      if (error instanceof HttpError && error.status===400) return unavailable(error.message);
+      throw error;
+    }
+  }
+  const runtime=conversationRuntime({flags,readOnly,rootKey:state?.root_key ?? undefined,subpath:state?.subpath ?? undefined,
+    projectId:state?.project_id,invites:state?.invites,autoApprove:state?.auto_approve});
+  const {sessionToolCatalog}=await import("../capabilities/operation-catalog.js");
+  const catalog=await sessionToolCatalog(user,readOnly,session.apps);
+  const available=catalog.map(c=>c.name);
+  const source=state ? (await (await import("./session-ledger.js")).sessionEntry(state)).source : "web";
+  const decision=conversationPlan({
+    workspaceId:currentWorkspaceId(),member:user.userId,sessionId,source,
+    agentKey:agent,harness,node:state?.node_id ?? null,guide,revision:guide.revision,runtime,
+    preferences,session,request:once,prompt,defaultAgent:followsDefault ? agent : null,ceilings:{tools:{allowed:available}},
+  });
+  if(!decision.ok) return unavailable(decision.field==="tools" ? "허용된 도구를 선택해 주세요."
+    : "대화와 이번 요청의 설정을 확인해 주세요.");
+  const {plan}=decision;
+  const assets=await previewSessionAssets(user,sessionId,harness,agent,previous?.old ?? null,session)
+    .catch(error=>{
+      if(error instanceof HttpError && [400,403,409].includes(error.status)) return error;
+      throw error;
+    });
+  if(assets instanceof HttpError) return unavailable(assets.status===403 ? "이 대화에서 해당 항목을 사용할 수 없습니다." : assets.message);
+  const {tools,tool_sources}=selectedTools(catalog,assets);
+  const selected=assets.included.skills ? new Set(assets.included.skills) : null;
+  const role=agent ? await composeAgentContext(agent,user.userId,selected) : "";
+  const opening=conversationGuide(guide,"conversation",{revision:previous?.view.revision ?? "0",values:preferences},role);
+  const input=prompt ? requestMessage(prompt,once) : "";
+  const text=[opening.text,input].filter(Boolean).join("\n\n");
+  return {parts:opening.parts,excluded:opening.excluded,text,
+    decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
+      revision:conversationRevision(plan.settings),guide_revision:opening.revision,
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,...(moved ? {model:moved} : {}),...(role ? {role} : {})}),
+      recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
+      limitations:[...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
+        "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],
+    }};
+}
+
+export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,input:Simulation,session?:string | null) {
+  if(user.entrustedBy || user.run || user.appId || user.appServer || user.toolCeiling!=null) {
+    throw new HttpError(403,"본인의 권한으로만 실행을 미리 확인할 수 있습니다.");
+  }
+  if(purpose==="delegate") {
+    const {previewDelegate}=await import("./delegate-preview.js");
+    return previewDelegate(user,guide,input,session);
+  }
+  if(input.delegate) return unavailable("위탁 설정은 작업을 위탁할 때만 사용할 수 있습니다.");
+  if(input.sample || input.trigger) {
+    if(!input.sample || !input.trigger || (purpose!=="event" && purpose!=="app"))
+      return unavailable("등록한 사건 또는 앱 요청의 호출 이름과 시험할 항목을 함께 입력해 주세요.");
+    const {previewWork}=await import("./work-preview.js");
+    return previewWork(user,guide,purpose,input);
+  }
+  if(purpose==="conversation" && !input.duty && !input.event_id) return previewConversation(user,guide,input);
+  if(purpose==="schedule" && input.session_id) return previewScheduled(user,guide,input,input.session_id);
+  if(purpose==="manual" || purpose==="schedule") {
+    const {previewWork}=await import("./work-preview.js");
+    return previewWork(user,guide,purpose,input);
+  }
+  return unavailable("호출한 앱과 자리, 사건의 출처가 확인된 요청에서만 이 실행을 검사할 수 있습니다.");
+}

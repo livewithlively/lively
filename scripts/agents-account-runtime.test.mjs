@@ -34,6 +34,8 @@ function PAGE_SETUP() {
     if (p === "/ai/accounts/unassign") { s.account.assigned = s.account.assigned.filter((x) => x.id !== b.id); return J({}); }
     if (p === "/dash/members") return J({ members: [{ id: "me", display_name: "원준" }, { id: "sm", display_name: "상민" }] });
     if (p === "/record/agents/define") return J({ status: "applied" });
+    if (p === "/record/agents/liv/duties") return J({ agent: "liv", revision: "one", editable: true, apply_allowed: true, duties: s.routines });
+    if (p === "/record/agents/liv/duty") return J({ revision: "two", decision: "apply" });
     if (p === "/record/agents/liv") {
       return J({ agent: { key: "liv", name: "리브", default: true, stage: "working", sponsor: "sm", charter_md: "비서" }, goals: [], decisions: [], beliefs: [], principles: [], questions: [], waiting: [], due: [], boundaries: [], rights: [], feedback: [], viewer_may_request: true,
         runs: [{ id: 1, label: "주간 정리", status: "done", at: "2026-12-22T09:00:00Z", account: { kind: "login", provider: "openai", owner_name: "원준", name: null, why: "workspace", passed: [{ kind: "login", provider: "anthropic", owner_name: "상민", name: null, code: "limit" }] } }, { id: 2, label: "1:1 대화", status: "done", at: "2026-12-22T08:00:00Z" }],
@@ -65,14 +67,57 @@ async function PAGE_MAIN() {
   await step("keys", async () => { await scene(); tile("실행 계정").querySelector(".ag-ord .ag-sw").click(); await sleep(200); return { calls: [...calls], sw: steps()[3].sw }; });
   await step("member", async () => { await scene((s) => { s.account = { agent: "liv", availability: { available: false, code: "limit_reached", message: "한도가 찼어요" }, connected: true, manages: false, is_admin: false, provider: "anthropic", assigned: [it("me", "me", "원준")] }; }); return { s: steps(), t: txt(tile("실행 계정")) }; });
   await step("sponsor", async () => { await scene((s) => { s.account.is_admin = false; s.account.keys = false; }); return steps()[3]; });
-  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("리듬") }; });
+  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 기억") }; });
   await step("runs", async () => { await scene(null, "work"); return $$(".ag-li", tile("실행")).map((x) => txt(x.querySelector("small"))); });
-  const rt = () => $$(".ag-rt").map((x) => { const a = x.querySelector(".ag-rt-a"); return [a.querySelector("input").checked, txt(a.querySelector("strong")), txt(a.querySelector("small"))]; });
-  const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); };
-  const saved = async () => { calls.length = 0; byText("저장").click(); await sleep(200); const c = calls.find((x) => x.startsWith("/record/agents/define")); return c ? JSON.parse(c.slice(c.indexOf(" "))).routines ?? null : null; };
-  await step("asker", async () => { await scene(); const first = rt(), off = byText("저장").disabled; const task = $$(".ag-rt")[0].querySelector("textarea"); type(task, "다른 일"); const lost = rt()[0]; type(task, "어제 전환을 잰다"); const back = [rt()[0], byText("저장").disabled]; type(task, "다른 일"); return { first, off, lost, back, saved: await saved() }; });
-  await step("askMe", async () => { await scene(); $$(".ag-rt")[1].querySelector(".ag-rt-a input").click(); const on = rt()[1], s = await saved(); await scene(); const box = $$(".ag-rt")[1].querySelector(".ag-rt-a input"); box.click(); box.click(); return { on, s, quiet: byText("저장").disabled }; });
-  await step("unask", async () => { await scene(); $$(".ag-rt")[0].querySelector(".ag-rt-a input").click(); return { r: rt()[0], s: await saved() }; });
+  const box = () => tile("업무 설정");
+  const field = name => box().querySelector('[aria-label="' + name + '"]');
+  const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); };
+  const edit = async (key = "r1") => {
+    await scene(null, "work");
+    byText("열기", box()).click();
+    for (let i = 0; i < 100 && !field("업무 선택"); i++) await sleep(20);
+    if (field("업무 선택").value !== key) type(field("업무 선택"), key);
+    await sleep(80);
+  };
+  const asker = () => {
+    const f = field("부탁한 사람");
+    return [f.value, txt(f.selectedOptions[0]), txt(box().querySelector(".ag-asker-note"))];
+  };
+  const saved = async () => {
+    calls.length = 0;
+    type(field("업무 변경 이유"), "담당 일정을 정리합니다.");
+    byText("저장", box()).click(); await sleep(200);
+    const c = calls.find(x => x.startsWith("/record/agents/liv/duty "));
+    const req = c && JSON.parse(c.slice(c.indexOf(" ")));
+    return req && { duty: req.duty, patch: req.patch };
+  };
+  await step("asker", async () => {
+    await edit();
+    const first = asker(), task = field("업무 내용");
+    type(task, "다른 일");
+    const lost = asker(), locked = field("부탁한 사람").querySelector('[value="current"]').disabled;
+    type(task, "어제 전환을 잰다");
+    const back = [asker(), byText("미리보기", box()).disabled];
+    type(task, "다른 일");
+    return { first, lost, locked, back, saved: await saved() };
+  });
+  await step("askMe", async () => {
+    await edit("r2");
+    type(field("부탁한 사람"), "me");
+    const on = asker(), s = await saved();
+    await edit("r2");
+    type(field("부탁한 사람"), "me"); type(field("부탁한 사람"), "none");
+    const quiet = byText("미리보기", box()).disabled;
+    type(field("업무 내용"), "고친다");
+    return { on, s, quiet, noAsker: await saved() };
+  });
+  await step("unask", async () => { await edit(); type(field("부탁한 사람"), "none"); return saved(); });
+  await step("noSchedule", async () => {
+    await edit();
+    type(field("업무 일정"), "");
+    const hidden = !!field("부탁한 사람").closest("[hidden]");
+    return { hidden, s: await saved() };
+  });
   await step("mount", async () => {
     window.srv = window.base(); const app = document.getElementById("app"); app.replaceChildren();
     let route = "#/agents/liv?tab=settings"; const hear = new Set(), seen = () => [!!tile("실행 계정"), !!tile("실행")];
@@ -90,14 +135,14 @@ if (process.env.SHOT) {
   mkdirSync(process.env.SHOT, { recursive: true });
   for (const f of CSS) writeFileSync(path.join(process.env.SHOT, path.basename(f)), readFileSync(f));
   const only = (h, also = "") => `.then(async()=>{${also}document.documentElement.dataset.theme="light";$$(".ag-tile,.ag-top,.ag-tabs,.ag-now,.ag-save").forEach((x)=>{if(x!==tile("${h}"))x.style.display="none"})})`;
-  const S = { agent: "scene()" + only("실행 계정"), assign: "scene()" + only("실행 계정", 'byText("내 계정 할당").click();await sleep(150);'), routines: "scene()" + only("리듬"), runs: 'scene(null,"work")' + only("실행") };
+  const S = { agent: "scene()" + only("실행 계정"), assign: "scene()" + only("실행 계정", 'byText("내 계정 할당").click();await sleep(150);'), duties: 'scene(null,"work")' + only("업무 설정"), runs: 'scene(null,"work")' + only("실행") };
   for (const [k, js] of Object.entries(S)) writeFileSync(path.join(process.env.SHOT, k + ".html"), html(js));
 }
 let pass = 0, fail = 0;
 const t = (name, fn) => { try { fn(); pass++; console.log(`ok  ${name}`); } catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 30).join("\n     ")}`); } };
-const eq = assert.deepEqual, SIZES = ["390,844", "1440,900"], doms = SIZES.map((size) => dumpDom(chrome, { html: html(`(${PAGE_MAIN})()`), serve: true, copy: CSS, prefix: "agents-account-", virtualTimeBudget: 60000, timeoutMs: 60000, args: [`--window-size=${size}`] }));
-for (const [i, size] of SIZES.entries()) {
-  const got = readOut(await doms[i]);
+const eq = assert.deepEqual, SIZES = ["390,844", "1440,900"];
+for (const size of SIZES) {
+  const got = readOut(await dumpDom(chrome, { html: html(`(${PAGE_MAIN})()`), serve: true, copy: CSS, prefix: "agents-account-", virtualTimeBudget: 60000, timeoutMs: 60000, args: [`--window-size=${size}`] }));
   if (!got.text) { console.log(`FAIL 결과 없음 (${size}) — ${got.out}`); process.exit(1); }
   const r = JSON.parse(got.text), T = (n, f) => t(`${n} (${size})`, f);
   if (r.pageError) { console.log("FAIL 페이지 오류 — " + r.pageError); process.exit(1); }
@@ -114,10 +159,19 @@ for (const [i, size] of SIZES.entries()) {
   T("B8 이 칸을 못 읽어도 나머지 설정은 보인다", () => { assert.match(r.down.t, /막힘|503/); eq(r.down.rest, true); });
   T("B9 실행 한 줄에 쓴 계정과 까닭 — 기록이 없으면 말하지 않는다", () => { assert.match(r.runs[0], /원준 님의 ChatGPT · 상민 님의 Claude 한도 초과/); assert.ok(!/님의/.test(r.runs[1]), r.runs[1]); });
   T("B10 부탁한 사람 — 남이 부탁한 일을 고치면 풀린다고 말하고, 되돌리면 그대로다", () => {
-    eq(r.asker.first, [[true, "상민 님이 부탁한 일", "상민 님의 AI 계정부터 써요. 할 일이나 때를 고치면 풀려요"], [false, "내가 부탁한 일", "내 AI 계정부터 써요"]]); eq(r.asker.off, true); eq(r.asker.lost[0], false); assert.match(r.asker.lost[2], /그 사람의 계정을 쓰지 않아요/); eq(r.asker.back, [r.asker.first[0], true]);
-    eq(r.asker.saved.map((x) => x.asked_by), [null, undefined], "고친 줄은 지우고, 적힌 적이 없는 줄은 보내지 않는다");
+    eq(r.asker.first.slice(0, 2), ["current", "상민 님이 부탁한 일"]);
+    assert.match(r.asker.first[2], /상민 님의 AI 계정/);
+    eq(r.asker.lost[0], "none"); eq(r.asker.locked, true); assert.match(r.asker.lost[2], /상민 님의 계정을 쓰지 않습니다/);
+    eq(r.asker.back, [r.asker.first, true]);
+    eq(r.asker.saved, { duty: "r1", patch: { task_md: "다른 일" } }, "자동 해제될 때 남의 계정을 다시 지정하지 않는다");
+    eq(r.noSchedule, { hidden: true, s: { duty: "r1", patch: { cron: "" } } });
   });
-  T("B11 ★ 내가 부탁한 일 — 켜면 내 id 를 보낸다 · 켰다 끄면 바뀐 것이 없다 · 남의 것도 풀 수 있다", () => { eq(r.askMe.on, [true, "내가 부탁한 일", "내 AI 계정부터 써요"]); eq(r.askMe.s.map((x) => x.asked_by), ["sm", "me"]); eq(r.askMe.quiet, true); eq(r.unask.r[0], false); eq(r.unask.s.map((x) => x.asked_by), [null, undefined]); });
+  T("B11 ★ 내가 부탁한 일 — 켜면 본인만 지정하고, 끄고 되돌리면 바뀌지 않는다. 남의 계정도 해제할 수 있다", () => {
+    eq(r.askMe.on.slice(0, 2), ["me", "내가 부탁한 일"]); assert.match(r.askMe.on[2], /내 AI 계정/);
+    eq(r.askMe.s, { duty: "r2", patch: { asked_by: "me" } });
+    eq(r.askMe.quiet, true); eq(r.askMe.noAsker, { duty: "r2", patch: { task_md: "고친다" } });
+    eq(r.unask, { duty: "r1", patch: { asked_by: null } });
+  });
   T("B12 ★ 셸이 다시 연 것(asked)이면 지금 주소로 그린다 — 새 판만 온 것이면 그대로 두고, 떠난 뒤에는 듣지 않는다", () => { eq(r.mount, { first: [true, false], fresh: [true, false], moved: [false, true], left: [false, true], hear: 0 }); });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

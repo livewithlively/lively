@@ -22,9 +22,10 @@ export async function runMapInject(params: Record<string, unknown>): Promise<{ s
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), session: sessionRef } }; }
 
   const prompt = (typeof params.prompt === "string" && params.prompt.trim()) ? params.prompt.trim() : buildMapPrompt(repo, inbox.length);
-  try { await injectToSession(tmuxSession, prompt); }
+  let receipt;
+  try { receipt=await injectToSession(tmuxSession, prompt); }
   catch (e) { return { status: "error", summary: { error: "세션 주입 실패(" + tmuxSession + "): " + ((e as Error)?.message ?? String(e)), session: sessionRef, tmux: tmuxSession } }; }
-  return { status: "ok", summary: { injected: true, managed_session: sessionRef, tmux: tmuxSession, unmapped: inbox.length } };
+  return { status: "ok", summary: { ...receipt,injected: true, managed_session: sessionRef, tmux: tmuxSession, unmapped: inbox.length } };
 }
 
 // #1061 map_unmapped 의 헤드리스판 — 인박스(미매핑 코드유닛) 있을 때만 헤드리스 claude -p 로 분류. buildMapPrompt(세션판과 동일) 재사용.
@@ -80,9 +81,10 @@ export async function runBootstrapInject(params: Record<string, unknown>): Promi
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), session: sessionRef } }; }
 
   const prompt = buildBootstrapPrompt(repo, clonePath, factsPath, facts.files.length, facts.module_hints.length);
-  try { await injectToSession(tmuxSession, prompt); }
+  let receipt;
+  try { receipt=await injectToSession(tmuxSession, prompt); }
   catch (e) { return { status: "error", summary: { error: "세션 주입 실패(" + tmuxSession + "): " + ((e as Error)?.message ?? String(e)), session: sessionRef, tmux: tmuxSession } }; }
-  return { status: "ok", summary: { injected: true, managed_session: sessionRef, tmux: tmuxSession, repo, facts_path: factsPath, files: facts.files.length, module_hints: facts.module_hints.length } };
+  return { status: "ok", summary: { ...receipt,injected: true, managed_session: sessionRef, tmux: tmuxSession, repo, facts_path: factsPath, files: facts.files.length, module_hints: facts.module_hints.length } };
 }
 
 // 부트스트랩 가이드 프롬프트(단일 라인 주입 — injectToSession 이 개행 평탄화). 런북 참조 + 사실파일 경로 + 판단(유닛경계·매핑) + domainmap_ingest 배치.

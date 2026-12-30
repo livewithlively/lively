@@ -2,6 +2,7 @@
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 검사 층의 claim 도 워크스페이스 주소(LIVELY_API_URL)로 와서 앞단이 그 테넌트를 붙인다.
 //  상태를 바꾸는 쓰기는 전부 «지금 상태가 이것일 때만» 조건을 단다 — claim 이 두 번 와도(재전송 · 위조) 한 번만 넘어간다.
 //  비밀은 백그라운드 작업과 같은 꼴(sha256 만 · app-jobs-store newJobSecret · jobSecretMatches)이다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { CALL_CLAIM_WINDOW_SEC, CALL_RUN_GRACE_SEC } from "./app-server-call-plan.js";
 import { newJobSecret } from "./app-jobs-store.js";
@@ -42,6 +43,8 @@ const norm = (r: Record<string, unknown> | undefined): AppCallRow | null =>
   r ? ({ ...r, id: Number(r.id), scopes: Array.isArray(r.scopes) ? (r.scopes as unknown[]).map(String) : [] } as unknown as AppCallRow) : null;
 
 export interface NewAppCall {
+  originRun?:string;
+  assignment?:import("./app-dispatch-grant.js").AppAssignment;
   appId: string; purpose: string; tool: string | null; requester: string; requesterName: string | null; variant: "pub" | "draft"; alias: "cur" | "pub";
   functionName: string; level: "L0" | "L1"; scopes: string[]; timeoutS: number;
   /** #1639 사람이 보지 않는 자리에서 부른 도구 — 그 돌기 신원으로는 구독을 쓰지 못한다(ai-runs/service.callerUnattended). 아니면 생략. */
@@ -53,10 +56,12 @@ export async function insertAppCall(c: NewAppCall): Promise<{ row: AppCallRow; s
   const s = newJobSecret();
   //  #1639 unattended 칸은 COLS 밖이고 그 부르기일 때만 적는다 — 롤 창(칸이 아직 없을 때)에 다른 부르기가 깨지지 않게. 그 부르기는 실패한다(닫힌 쪽).
   const flag = c.unattended === true;
-  const r = await itemsPool.query(
-    `INSERT INTO org_app_call(app_id, purpose, tool, requester, requester_name, variant, alias, function_name, level, scopes, timeout_s, call_hash${flag ? ", unattended" : ""})
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11,$12${flag ? ", true" : ""}) RETURNING ${COLS}`,
-    [c.appId, c.purpose, c.tool, c.requester, c.requesterName, c.variant, c.alias, c.functionName, c.level, c.scopes, c.timeoutS, s.hash]);
+  const linked = !!(c.originRun || c.assignment);
+  const r = await dataStores.apps(itemsPool).query(
+    `INSERT INTO org_app_call(app_id, purpose, tool, requester, requester_name, variant, alias, function_name, level, scopes, timeout_s, call_hash${flag ? ", unattended" : ""}${linked ? ", origin_run, agent_assignment" : ""})
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::text[],$11,$12${flag ? ", true" : ""}${linked ? ", $13, $14::jsonb" : ""}) RETURNING ${COLS}`,
+    [c.appId, c.purpose, c.tool, c.requester, c.requesterName, c.variant, c.alias, c.functionName, c.level, c.scopes, c.timeoutS, s.hash,
+      ...(linked ? [c.originRun ?? null,c.assignment ? JSON.stringify(c.assignment) : null] : [])]);
   return { row: norm(r.rows[0] as Record<string, unknown>)!, secret: s.secret };
 }
 
@@ -82,7 +87,7 @@ export async function getAppCall(id: number): Promise<AppCallRow | null> {
  *  못 넘기면 null — 까닭은 부르는 쪽이 줄을 다시 읽어 가른다(없음 · 비밀 틀림 · 이미 시작 · 끝남 · 늦음).
  */
 export async function claimAppCall(id: number, callHash: string, runHash: string): Promise<AppCallRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_call SET status='running', claimed_at=now(), run_hash=$3
       WHERE id=$1 AND status='dispatched' AND call_hash=$2 AND created_at > now() - make_interval(secs => $4) RETURNING ${COLS}`,
     [id, callHash, runHash, CALL_CLAIM_WINDOW_SEC]);
@@ -91,7 +96,7 @@ export async function claimAppCall(id: number, callHash: string, runHash: string
 
 /** 끝 — 지금 상태가 열린(dispatched · running) 때만. 끝냈으면 그 줄(이미 끝났으면 null). */
 export async function endAppCall(id: number, end: { status: "done" | "failed"; error?: string | null; statusCode?: number | null; durationMs?: number | null; bytes?: number | null }): Promise<AppCallRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_call SET status=$2, error=$3, status_code=$4, duration_ms=$5, bytes=$6, ended_at=now()
       WHERE id=$1 AND status IN ('dispatched','running') RETURNING ${COLS}`,
     [id, end.status, end.error ? end.error.slice(0, 500) : null, end.statusCode ?? null, end.durationMs ?? null, end.bytes ?? null]);
@@ -103,7 +108,7 @@ export async function endAppCall(id: number, end: { status: "done" | "failed"; e
  *  도는 줄은 요청 시간 + 여유가 지나면 failed. 돌기 신원은 그 전에도 수명 판정(app-server-call resolveCallRunPrincipal)이 막는다 — 이것은 기록 정리다.
  */
 export async function expireStaleAppCalls(): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_call SET status='failed', error='게이트웨이가 끝맺지 못한 부르기(시간 지남)', ended_at=now()
       WHERE (status='dispatched' AND created_at < now() - make_interval(secs => $1))
          OR (status='running' AND claimed_at < now() - make_interval(secs => timeout_s + $2))`,
@@ -113,7 +118,7 @@ export async function expireStaleAppCalls(): Promise<number> {
 
 /** 끝난 지 days 일이 지난 부르기 행을 지운다(한 판 limit 줄). 지운 수. */
 export async function pruneAppCalls(limit: number, days: number): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `DELETE FROM org_app_call WHERE id IN (SELECT id FROM org_app_call WHERE ended_at IS NOT NULL AND ended_at < now() - make_interval(days => $2) ORDER BY ended_at LIMIT $1)`,
     [limit, days]);
   return r.rowCount ?? 0;

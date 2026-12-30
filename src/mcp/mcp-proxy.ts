@@ -232,7 +232,8 @@ async function callUpstream(server: McpServerRow, toolName: string, args: Record
 
   //  (#5999 결정 4) 이 사람이 이 앱의 «내 계정으로 직접 사용» 을 꺼 두었으면 내보내지 않는다. 수집용 대리 호출은 보지 않는다
   //   (수집은 이 스위치와 무관하다 — callProxyToolForCollect).
-  if (!opts?.collect && appOfMcpServer(server.name)) await optionalAppGate.assertConnect();
+  // 웍스에서 가져오기를 끈 경우에는 구성원 개인 스위치와 별개로 수집도 중단한다.
+  if (opts?.collect || appOfMcpServer(server.name)) await optionalAppGate.assertConnect();
   if (callerId && !opts?.collect) {
     const app = appOfMcpServer(server.name);
     if (!(await memberToolsAllowed(callerId, app))) return { content: [{ type: "text", text: toolsOffMessage(app!) }], isError: true };

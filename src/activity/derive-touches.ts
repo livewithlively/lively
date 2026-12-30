@@ -24,6 +24,7 @@
 //  잠금 순서(교착 방지): 모든 쓰기 트랜잭션은 작업 기록 행을 FOR KEY SHARE 로 먼저 잡는다 — 작업 기록 갱신(FOR NO KEY UPDATE)과는
 //   부딪치지 않고, 작업 기록 삭제(FOR UPDATE, 상태 행·touch CASCADE)와는 첫 줄에서 만나 한쪽이 기다린다. 그다음 상태 행, 그다음
 //   touch 를 (target_kind, target_id) 순으로 — logActivity 의 호출자 touch INSERT 도 같은 순서다.
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import { logger } from "../log.js";
@@ -60,15 +61,15 @@ const lockActivity = async (c: pg.PoolClient, id: number): Promise<ActivityKey |
 async function deleteDerivedTouches(c: pg.PoolClient, id: number): Promise<void> {
   await c.query(
     `SELECT id FROM activity_touch WHERE activity_id=$1 AND derived ORDER BY target_kind, target_id FOR UPDATE`, [id]);
-  await c.query(`DELETE FROM activity_touch WHERE activity_id=$1 AND derived`, [id]);
+  await dataStores.projects(c).query(`DELETE FROM activity_touch WHERE activity_id=$1 AND derived`, [id]);
 }
 
 /** S2 의 쓰기 — 상태 행을 작업 기록 값에 맞춰 다시 열고 유도 touch 를 지운다. 커밋이 빠진 기록이면 상태 행째 지운다. */
 async function resyncIn(c: pg.PoolClient, id: number, a: ActivityKey): Promise<void> {
   if (!a.commit_sha) {
-    await c.query(`DELETE FROM activity_touch_derive WHERE activity_id=$1`, [id]);
+    await dataStores.projects(c).query(`DELETE FROM activity_touch_derive WHERE activity_id=$1`, [id]);
   } else {
-    await c.query(
+    await dataStores.projects(c).query(
       `UPDATE activity_touch_derive
           SET commit_sha=$2, repo_id=$3, status=$4, enqueued_at=now(), attempted_at=NULL,
               changed_files=NULL, unmatched_files=NULL, error=NULL
@@ -99,7 +100,7 @@ export async function reconcileDeriveRows(activityId?: number): Promise<Reconcil
       const a = await lockActivity(c, id);
       if (!a?.commit_sha) return false;
       if ((await c.query(`SELECT 1 FROM activity_touch WHERE activity_id=$1 AND target_kind='code_unit' LIMIT 1`, [id])).rowCount) return false;
-      const r = await c.query(
+      const r = await dataStores.projects(c).query(
         `INSERT INTO activity_touch_derive(activity_id, commit_sha, repo_id, status, enqueued_at)
          VALUES($1,$2,$3,$4,now()) ON CONFLICT (activity_id) DO NOTHING`,
         [id, a.commit_sha, a.repo_id, a.repo_id == null ? "no_repo" : "pending"]);
@@ -128,14 +129,14 @@ export async function reconcileDeriveRows(activityId?: number): Promise<Reconcil
   if (one) return out;
 
   // S3·S4 — 상태 행만 바꾼다(작업 기록·touch 를 안 건드린다). 잡힌 행은 건너뛰어 다른 시도와 줄 서지 않는다.
-  out.reopened = (await itemsPool.query(
+  out.reopened = (await dataStores.projects(itemsPool).query(
     `UPDATE activity_touch_derive SET status='pending', enqueued_at=now()
       WHERE activity_id IN (
         SELECT d.activity_id FROM activity_touch_derive d
          WHERE d.status='no_units'
            AND EXISTS (SELECT 1 FROM code_unit cu WHERE cu.repo_id = d.repo_id AND COALESCE(cu.state,'active')='active')
          ORDER BY d.activity_id FOR UPDATE SKIP LOCKED)`)).rowCount ?? 0;
-  out.expired = (await itemsPool.query(
+  out.expired = (await dataStores.projects(itemsPool).query(
     `UPDATE activity_touch_derive SET status='expired'
       WHERE activity_id IN (
         SELECT d.activity_id FROM activity_touch_derive d
@@ -149,7 +150,7 @@ export async function reconcileDeriveRows(activityId?: number): Promise<Reconcil
 async function claim(runStartedAt: string, limit: number, activityId?: number): Promise<Claimed[]> {
   const params: unknown[] = [runStartedAt, limit];
   if (activityId != null) params.push(activityId);
-  return (await itemsPool.query(
+  return (await dataStores.projects(itemsPool).query(
     `UPDATE activity_touch_derive d SET status='running', attempted_at=now()
       WHERE d.activity_id IN (
         SELECT x.activity_id FROM activity_touch_derive x
@@ -177,7 +178,7 @@ export async function finishDerive(cl: Claimed, outcome: DeriveOutcome): Promise
       return "resynced";
     }
     const set = async (status: DeriveStatus, changed: number | null, unmatched: number | null, error: string | null): Promise<void> => {
-      await c.query(
+      await dataStores.projects(c).query(
         `UPDATE activity_touch_derive SET status=$2, changed_files=$3, unmatched_files=$4, error=$5 WHERE activity_id=$1`,
         [cl.activity_id, status, changed, unmatched, error]);
     };
@@ -191,7 +192,7 @@ export async function finishDerive(cl: Claimed, outcome: DeriveOutcome): Promise
       `SELECT id, path FROM code_unit WHERE repo_id=$1 AND COALESCE(state,'active')='active'`, [cl.repo_id])).rows as { id: number; path: string }[];
     if (!units.length) { await set("no_units", null, null, null); return "no_units"; }
     if (outcome.kind === "retry") {
-      await c.query(`UPDATE activity_touch_derive SET status='pending' WHERE activity_id=$1`, [cl.activity_id]);
+      await dataStores.projects(c).query(`UPDATE activity_touch_derive SET status='pending' WHERE activity_id=$1`, [cl.activity_id]);
       return "pending";
     }
     if (outcome.kind === "error") {
@@ -211,7 +212,7 @@ export async function finishDerive(cl: Claimed, outcome: DeriveOutcome): Promise
       for (const id of owned) ids.add(id);
     }
     for (const id of [...ids].sort((x, y) => x - y)) {
-      await c.query(
+      await dataStores.projects(c).query(
         `INSERT INTO activity_touch(activity_id, target_kind, target_id, created_at, derived)
          VALUES($1,'code_unit',$2,now(),true) ON CONFLICT (activity_id, target_kind, target_id) DO NOTHING`,
         [cl.activity_id, id]);

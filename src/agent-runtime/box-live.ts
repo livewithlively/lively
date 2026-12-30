@@ -1,4 +1,5 @@
 // #6704. 사람 세션 이동을 실제 게이트웨이에 잇는다: 세션 행, 노드 연결, 접근 권한, 토큰, 입력함.
+import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
 import { itemsPool, one, q, type Db } from "../db/client.js";
 import { logger } from "../log.js";
@@ -172,7 +173,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 /** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
 export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
   // 중앙은 createSession이 방금 새 판의 종료 보고 번호까지 썼다. 노드로 가면 옛 중앙의 번호를 걷는다.
-  return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
+  return !!await one(dataStores.agents(db),`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
     claude_session_id=COALESCE(claude_session_id,$4),end_note=CASE WHEN $2::text IS NULL AND end_note ? 'reportId' THEN end_note ELSE NULL END,
     stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
     AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
@@ -243,17 +244,17 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   }
   const running=delivering.get(session);
   if (running) return running;
-  const back=(id:unknown,why:string|null=null)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
+  const back=(id:unknown,why:string|null=null)=>dataStores.agents(itemsPool).query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
-    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
+    await dataStores.agents(itemsPool).query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
     const {settling}=await import("./execution-watch.js");
     for (;;) {
       await settling(session).catch(()=>undefined);
       // 끊긴 자리로 보낼 수 없는 말을 잠깐이라도 sending으로 바꾸면 대화 복구가 전송 중으로 오인한다.
       if (!nodeOnline(place.id)) return;
-      const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
+      const next=await one(dataStores.agents(itemsPool),`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
         SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
       if (!next) return;
@@ -263,7 +264,7 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
       const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
       const unsent=sent!==true && sent.sent===false;
-      await itemsPool.query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
+      await dataStores.agents(itemsPool).query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
         [next.id,sent===true?"delivered":unsent?"queued":"sent",sent===true?null:sent.message.slice(0,200)]);
       if (sent!==true) return;
     }

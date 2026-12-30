@@ -106,7 +106,8 @@ const MAIN = read("web/v2/main.ts");
 const route = code(cut(MAIN, "async function renderRoute", "\nfunction markActive"));
 ok(/page === 'taxonomy'/.test(route) && /openAppScreen\(tab\.center, 'taxonomy'/.test(route) && /ensureSingletonAppInstance\('taxonomy'/.test(route) && /markActive\('taxonomy'\);\s*noteAppUse\('knowledge'\);/.test(route),
   "W1 라우터가 #/taxonomy 에 화면 · 인스턴스를 세우고, 최근 앱에는 위키로 적는다");
-ok(/const aliasTo = aliasRoute\(page, segs, params\);\s*if \(aliasTo\)/.test(route) && /export function aliasRoute\(/.test(APPS), "W2 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
+ok(/const landing = page === 'app' && segs\[1\] === 'projects2'[^;]+: null;\s*const aliasTo = landing && landing !== '#\/app\/projects2' \? landing : aliasRoute\(page, segs, params\);\s*if \(aliasTo\)/.test(route)
+  && /export function aliasRoute\(/.test(APPS), "W2 프로젝트 첫 화면 외에 라우터가 옛 주소를 새 앱 주소로 넘긴다(#/categories/<id> 는 그 분류로)");
 {
   // 분류 주소가 실제로 어느 화면으로 바뀌는지도 확인한다.
   const aliases = cut(APPS, "export const ROUTE_ALIAS", "\nexport function appIcon");

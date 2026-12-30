@@ -159,6 +159,8 @@ try {
     none: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-none" }, human(MATE), { session: SID })),
     app: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), appId: "agent-record" }, { session: SID })),
     job: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(mainId.member_id), toolCeiling: ["agent_brief"] }, { session: SID })),
+    run: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), run: { ws: currentWorkspaceId(), run: "r-1" } }, { session: SID })),
+    agent: await attempt(() => cap("session_agents").handler({}, human(mainId.member_id), {})),
     notMine: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: "claude-sa-0002" })),
   };
   await define({ key: "sa-main", stage: "paused" });
@@ -169,7 +171,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   chk("A2 붙이기 거절 — 관계 밖 403 · 없는 에이전트 404 · 앱 토큰 · 작업 토큰 403 · 들어갈 수 없는 세션 403 · 멈춘 에이전트 409 · 스위치 꺼짐 404",
     a2.other.status === 403 && a2.other.code === "not_requester" && a2.none.status === 404 && a2.app.status === 403 && a2.job.status === 403
-      && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
+      && a2.run.status === 403 && a2.agent.status === 403 && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
 
   // ── A4 기록 신원 ──
   const deps = { sessionAllowed: async () => true };
@@ -345,7 +347,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   const on8 = await gatedOffToolNames();
   chk("R1-8 멈춘 에이전트 — 새 지식은 주인 없음 · session_agent 는 기본 에이전트로 일한다고 말한다 · 꺼진 동안에도 뗀다 · 꺼지면 세 도구가 목록에서 빠진다",
-    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === true && st8.usable === false && det8.out?.detached === true
+    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === false && st8.usable === false && det8.out?.detached === true
       && ["session_agent_attach", "session_agent_detach", "session_agent"].every((n) => off8.has(n) && !on8.has(n)),
     { k8: k8.threw ? k8 : "ok", owner: await ownerOf("sa-k-paused"), st8, det8 });
   await cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: SID });

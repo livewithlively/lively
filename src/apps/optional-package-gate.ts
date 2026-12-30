@@ -3,7 +3,7 @@ import { HttpError } from "../http-error.js";
 import { appOfMcpServer, appOfToolName } from "../org/connect-tool-names.js";
 import { EXT_PREFIX, TOOL_APP_META_KEY } from "../org/policies/tool-log.js";
 import { PRODUCT_PACKAGES } from "./product-packages.js";
-import owners from "./feature-owners.json" with { type: "json" };
+import { features as owners } from "./providers/definitions.js";
 
 type Switch = (id: string) => Promise<boolean>;
 type Register = (names: readonly string[], on: () => Promise<boolean>) => void;
@@ -23,9 +23,11 @@ const recovery = new Set(["org_app_set_enabled", "org_vault_set"]);
 export function createOptionalAppGate(on: Switch) {
   const required = new Map<string, string[]>(), groups = new Map<string, Set<string>>();
   for (const product of PRODUCT_PACKAGES) {
-    if (product.install !== "optional" && product.key !== "connect") continue;
+    if (product.install === "required") continue;
     groups.set(product.key, new Set());
   }
+  groups.set("passwords", new Set());
+  groups.set("previews", new Set());
   const bind = (key: string, name: string) => {
     const group = groups.get(key);
     if (!group || group.has(name) || recovery.has(name)) return;
@@ -33,7 +35,12 @@ export function createOptionalAppGate(on: Switch) {
     required.set(name, [...(required.get(name) ?? []), key]);
   };
   for (const spec of Object.values(owners)) {
-    if (!spec.packageKey) continue;
+    if (!spec.packageKey) {
+      if ("dataOwner" in spec && spec.dataOwner === "core:runtime") for (const name of spec.features) {
+        if (/^(preview_env_|repo_|stack_profile_)/.test(name)) bind("previews", name);
+      }
+      continue;
+    }
     for (const name of spec.features) {
       // 가져오기의 도구 중 개인·조직의 직접 서비스 호출만 켜기에 묶는다.
       // 공용 봇과 연결 관리, 자격 회수는 살아 있어야 한다. DB는 실제 소스마다 판정한다.
@@ -41,7 +48,9 @@ export function createOptionalAppGate(on: Switch) {
       bind(spec.packageKey, name);
     }
   }
-  // 사용자 로그인 정보를 다루는 브라우저 도구만 두 앱을 함께 요구한다.
+  // 브라우저가 켜져 있어도 사람의 로그인 정보를 다루는 기능에는 별도 동의와 웍스 설정이 필요하다.
+  bind("passwords", "vault_list");
+  bind("passwords", "vault_save_ask");
   bind("passwords", "browser_fill_secret");
   bind("passwords", "browser_capture_secret");
   function dependenciesFor(name: string): readonly string[] {

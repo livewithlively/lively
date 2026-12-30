@@ -19,6 +19,7 @@
 //  보관 하나 = 행 하나(이름 · 앱 · 언제 · 누가 · 어느 입구 · 크기 · 파일 수). 정비는 이 표만 보고 기간이 지난 보관이 있을 때만 파일을
 //   만진다(보관이 없는 워크스페이스는 헬퍼를 깨우지 않는다). 파일 쪽이 진짜다 — 목록은 파일을 훑어 행 없는 보관(옮긴 뒤 기록이
 //   실패한 것)을 행으로 채우고, 파일이 없는 행은 «사라짐» 으로 보인다. 못 지운 보관은 행이 남아 다음 정비 · 관리자 목록이 다시 본다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -71,7 +72,7 @@ const publicOf = (r: Row): AppFolderArchive => ({ ...r, archived_at: r.archived_
 
 async function insertRow(r: Row): Promise<void> {
   // ON CONFLICT 타깃에 tenant_id — ensureTenantColumn 이 PK 를 (tenant_id, name) 으로 다시 쓴다(attachAppRow 와 같은 규약).
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_folder_archive(name, app_id, archived_at, archived_by, entry, kind, files, bytes, truncated)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (tenant_id, name) DO NOTHING`,
     [r.name, r.app_id, r.archived_at, r.archived_by, r.entry, r.kind, r.files, r.bytes, r.truncated]);
@@ -84,12 +85,12 @@ async function rowsByNames(names: string[]): Promise<Row[]> {
   return (await itemsPool.query(`SELECT * FROM org_app_folder_archive WHERE name = ANY($1::text[])`, [names])).rows.map(rowOf);
 }
 async function deleteRows(names: string[]): Promise<void> {
-  if (names.length) await itemsPool.query(`DELETE FROM org_app_folder_archive WHERE name = ANY($1::text[])`, [names]);
+  if (names.length) await dataStores.apps(itemsPool).query(`DELETE FROM org_app_folder_archive WHERE name = ANY($1::text[])`, [names]);
 }
 /** 못 지운 보관 — 마지막 시도 시각과 까닭을 남긴다(정비 차례에서 뒤로 · 목록에 까닭). */
 async function markTried(left: Array<{ name: string; why: string }>): Promise<void> {
   if (!left.length) return;
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `UPDATE org_app_folder_archive a SET last_try_at = now(), last_error = l.why
        FROM unnest($1::text[], $2::text[]) AS l(name, why) WHERE a.name = l.name`,
     [left.map((x) => x.name), left.map((x) => x.why)]).catch((err) => logger.warn({ err }, "[app-folder] 못 지운 보관의 시도를 기록하지 못했다"));

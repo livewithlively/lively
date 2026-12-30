@@ -8,6 +8,7 @@
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
 import { isSlackTransport } from "../../org/bridge/plan.js";
+import { agentGuidance, principleStatement } from "./guidance-memory.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
@@ -17,7 +18,6 @@ import { agentToolChoices } from "./agent-tools.js";
 import { agentChangeEffect, effectiveRequesters, likesMember, normalizeRequesters, normalizeWrites, personMayRequest, toolsOffOf, type Requester, type WriteScope } from "./agent-spec.js";
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
-import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -155,7 +155,7 @@ async function viewMember(c: RecordCtx, a: Row): Promise<string | null> {
  *  못 셈 · 상한). requesters · writes 를 주면 그것으로 미리 센다(저장 전 · 판정 카드). 칸이 아직 없으면 ready:false.
  */
 async function agentExposureOf(a: Row, o: { requesters?: Requester[]; writes?: WriteScope[] } = {}): Promise<Row> {
-  const reqs = o.requesters ?? effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+  const reqs = o.requesters ?? effectiveRequesters(a.requesters);
   const memberId: string | null = typeof a.member_id === 'string' && a.member_id ? a.member_id : null;
   if (!memberId) return { ready: false, requesters: reqs };
   const everyone = await workspacePeople();
@@ -254,7 +254,7 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
       break;
     }
     case 'principle_promote': {
-      const pr = await q.one(`SELECT statement FROM principle WHERE id=$1`, [p.principle_id]);
+      const pr = await q.one(`SELECT ${principleStatement} AS statement FROM principle p WHERE p.id=$1`, [p.principle_id]);
       detail = { principle_id: p.principle_id, statement: pr?.statement }; effect = `원칙 «${pr?.statement}» 을 전사 원칙으로 올린다`; break;
     }
     case 'metric_def_change': {
@@ -522,7 +522,8 @@ export function registerReads(def: Def): void {
     const boundaries = await q.all(`SELECT b.id, b.statement, b.severity, b.goal_id, (b.agent_id IS NULL) AS all_agents FROM boundary b
                                       WHERE b.status='active' AND b.valid_to IS NULL AND (b.agent_id IS NULL OR b.agent_id=$1) AND ${goalVis(c, 'b', 2)} ORDER BY b.id`, [agent.id, c.member]);
     const rights = (await q.all(`SELECT id, area, tier, ratifier, monitor, limits, valid_from FROM decision_right WHERE agent_id=$1 AND valid_to IS NULL ORDER BY area`, [agent.id])).map((r: V) => ({ ...r, since: day(r.valid_from), valid_from: undefined }));
-    const principles = await q.all(`SELECT p.id, p.statement, p.rationale_md, (p.agent_id IS NULL) AS company, (SELECT count(*)::int FROM principle_case pc WHERE pc.principle_id=p.id) AS cases
+    agent.instructions_md=await agentGuidance(agent,q.tx);
+    const principles = await q.all(`SELECT p.id, ${principleStatement} AS statement, p.rationale_md, (p.agent_id IS NULL) AS company, (SELECT count(*)::int FROM principle_case pc WHERE pc.principle_id=p.id) AS cases
                                       FROM principle p WHERE p.status='active' AND (p.agent_id IS NULL OR p.agent_id=$1) ORDER BY p.id`, [agent.id]);
     const ids = await q.all(`
       SELECT DISTINCT b.id FROM belief b
@@ -700,6 +701,7 @@ export function registerReads(def: Def): void {
   // 화면의 «한눈에» — 에이전트 한 명
   def('agent_overview', R, async (q, c, i) => {
     const a = await agentByKey(q, i.agent);
+    a.instructions_md=await agentGuidance(a,q.tx);
     const goals: Row[] = [];
     for (const g of await q.all(`SELECT * FROM goal g WHERE g.agent_id=$1 AND ${visSql(c, 'goal', 'g', 2)} ORDER BY g.id`, [a.id, c.member])) goals.push(await goalView(q, c, g));
     const decisions: Row[] = [];
@@ -716,7 +718,7 @@ export function registerReads(def: Def): void {
     const rights = (await q.all(`SELECT r.id, r.area, r.tier, r.ratifier, r.monitor, r.limits, r.basis_md, r.valid_from, r.valid_to, r.created_by FROM decision_right r WHERE r.agent_id=$1 ORDER BY r.area, r.valid_from`, [a.id]))
       .map((r: V) => ({ ...r, since: day(r.valid_from), until: day(r.valid_to), open: !r.valid_to, valid_from: undefined, valid_to: undefined }));
     const principles: Row[] = [];
-    for (const p of await q.all(`SELECT id, statement, rationale_md, status, valid_from, valid_to, (agent_id IS NULL) AS company FROM principle WHERE agent_id=$1 OR agent_id IS NULL ORDER BY id`, [a.id]))
+    for (const p of await q.all(`SELECT id, ${principleStatement} AS statement, rationale_md, status, valid_from, valid_to, (agent_id IS NULL) AS company FROM principle p WHERE agent_id=$1 OR agent_id IS NULL ORDER BY id`, [a.id]))
       principles.push({ ...p, since: day(p.valid_from), until: day(p.valid_to), valid_from: undefined, valid_to: undefined,
         cases: (await q.all(`SELECT pc.decision_id, pc.role, pc.note, d.title, ${goalVis(c, 'd', 2)} AS seen FROM principle_case pc JOIN decision d ON d.id=pc.decision_id WHERE pc.principle_id=$1`, [p.id, c.member]))
           .map(({ seen, ...x }: V) => (seen ? x : { decision_id: x.decision_id, role: x.role, hidden: true })) });
@@ -764,7 +766,7 @@ export function registerReads(def: Def): void {
     const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName).filter((t: string) => !ALWAYS_TOOLS.includes(t)) : null,
       like_member: likesMember(a), tools_off: toolsOffOf(a), member_tools: await (await import('./member-tools.js')).memberToolsView(memberId ?? ''), tool_rules: await (await import('./ceiling.js')).toolRulesView(String(a.key)),
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
-      requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
+      requesters: effectiveRequesters(a.requesters), requesters_set: Array.isArray(a.requesters),
       tool_choices: await agentToolChoices(),
       //  #6666 — 모델 · 생각 깊이 · 도는 컴퓨터와 고를 수 있는 컴퓨터(함께 쓰는 것 · 책임자의 것).
       run: { ...runChoiceOf(a.run_setup), nodes: (await (await import('../../node/store.js')).listNodes()).filter((n) => nodeUsable(n, String(a.sponsor_member))).map((n) => ({ id: n.id, name: n.name, shared: n.shared, last_seen: n.last_seen })) },

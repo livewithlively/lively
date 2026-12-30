@@ -406,7 +406,7 @@ export interface DockerLaunchDeps {
   /** 작업 폴더가 실제 폴더이고 실제 경로가 그 뿌리 아래 그 자리인가(링크 · 바꿔치기 막기). */
   checkWork(work: { abs: string; base: string }): Promise<WorkDirState>;
   /** 작업 메모리 상한(작업 정책 memory_max_mb · 0 = 없음). */
-  memoryMaxMb(): Promise<number>;
+  memoryMaxMb(jobId?:number): Promise<number>;
   /** 박스 위 Claude 관리 설정 폴더와 그 상태(claudeManagedState) — 구독 작업을 띄울 때마다 본다. */
   claudeManaged(): Promise<{ host: string; state: ClaudeManagedState }>;
   ensureImage(image: string): Promise<void>;
@@ -490,7 +490,7 @@ async function launchDockerJobIn(
   let box: DockerBox;
   try { box = await d.box(); } catch (e) { throw stepFailure("ensure", e); }
   known.push(box.claudeBin, box.gateway.home);
-  const policyMb = await d.memoryMaxMb().catch((e) => { throw stepFailure("memory", e); });
+  const policyMb = await d.memoryMaxMb(homeless ? job.id : undefined).catch((e) => { throw stepFailure("memory", e); });
   if (policyMb > 0 && !box.swapLimit) {
     throw new JobLaunchError(`작업 메모리 상한(${policyMb}MB)을 걸 수 없어 띄우지 않습니다 — 이 박스의 도커가 스왑 상한을 걸지 못합니다(docker info SwapLimit=false). ${DOCKER_CAP_FIX}`);
   }
@@ -922,10 +922,12 @@ export async function liveDockerDeps(): Promise<DockerLaunchDeps> {
       if (shared) await fsp.chmod(abs, 0o2775).catch(() => undefined);
     },
     checkWork: (work) => workDirState(work),
-    memoryMaxMb: async () => {
+    memoryMaxMb: async jobId => {
       const pol = await import("../org/policies/agent-job-policy.js");
       const store = await import("./store.js");
-      return (await pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow()))).memory_max_mb;
+      const workspace=(await pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow()))).memory_max_mb;
+      const segment=jobId ? await store.agentJobRunSegment(jobId) : null;
+      return segment ? (await import("../agent-runtime/job-memory.js")).segmentMemoryLimit(segment,workspace) : workspace;
     },
     claudeManaged: async () => ({ host: JOB_CLAUDE_MANAGED_DIR, state: await claudeManagedState(JOB_CLAUDE_MANAGED_DIR) }),
     ensureImage: (image) => ensureImageOnce(image),

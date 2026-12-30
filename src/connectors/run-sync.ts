@@ -14,6 +14,7 @@
 //  멱등: 아이템은 (system,instance,external_id) upsert — 두 번 돌려도 중복 없음(라우팅에 따라 project/knowledge/source).
 //  커서는 **모든 단계 성공 후에만** 전진 — 중도 실패 run 은 같은 윈도를 다음 run 이 재폴링한다(유실 없음 불변식, CTO wiki-sync 동일).
 //   그 판정은 sync-cursor.planCursorWrite(순수·단위테스트) 한 곳에 있고, 커넥터는 postSync 반환값으로만 개입한다.
+import { dataStores } from "../db/data-stores.js";
 import {
   ingestItems,
   getConnectorState, setConnectorState,
@@ -68,6 +69,8 @@ if (!name) {
 await loadEnterprise();
 
 await initAllSchemas({ quiet: true });
+// 큐에서 기다리는 동안 사용을 중지했을 수 있다. 자격을 읽거나 커서를 진행하기 전에 다시 확인한다.
+await (await import("../apps/optional-package-gate.js")).optionalAppGate.assertConnect();
 
 // 자기기록 — 유령 판정 임계보다 충분히 짧은 주기로 자기 생존을 적는다(#3994 T2-a).
 //  unref: 이 타이머가 프로세스 종료를 막지 않는다. 실패는 삼킨다 — 기록이 안 된다고 수집을 멈추지 않는다.
@@ -75,12 +78,12 @@ if (Number.isFinite(runRowId) && runRowId > 0) {
   const { HEARTBEAT_STALE_MS } = await import("./run-tracker.js");
   const { childHeartbeatMs } = await import("./sync-outcome.js");
   const beat = setInterval(() => {
-    void itemsPool.query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runRowId])
+    void dataStores.brain(itemsPool).query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runRowId])
       .catch(() => { /* 비치명 — 다음 주기에 다시 */ });
   }, childHeartbeatMs(HEARTBEAT_STALE_MS));
   beat.unref();
   const { LOG_CAP } = await import("./run-tracker.js");
-  orphan = installOrphanGuard({ runId: runRowId, write: (q, p) => itemsPool.query(q, p), logCap: LOG_CAP });
+  orphan = installOrphanGuard({ runId: runRowId, write: (q, p) => dataStores.brain(itemsPool).query(q, p), logCap: LOG_CAP });
 }
 
 // ── 수집기 바인딩(#1419 T1) — **첫 설정 해소보다 먼저.** 이 뒤로 모든 resolveConnectorConfig 는 이 인스턴스의

@@ -1,5 +1,6 @@
 // org_tool — 조직 정의 MCP 툴(http_proxy·빌트인 게이팅·auto-approve·주입모드 #187·권한등급 P2 #746).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { audit, type WriteCtx } from "./audit.js";
 import { builtinAutoApproveDefault } from "../../mcp/mcp-surface.js";
@@ -158,7 +159,7 @@ export async function upsertTool(input: OrgToolInput, ctx: WriteCtx = {}): Promi
   const piiScrub = isProxy ? (t.pii_scrub !== undefined ? !!t.pii_scrub : (before?.pii_scrub ?? false)) : false;
   // #1082 — 인자 값 저장 허용. 프록시(외부 통신) 툴에만 의미가 있고, 빌트인은 애초에 이 정책의 대상이 아니라 false.
   const logArgs = isProxy ? (t.log_args !== undefined ? !!t.log_args : (before?.log_args ?? false)) : false;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_tool(name,kind,enabled,title,description,scope,input_schema,method,url,auth_env,auto_approve,always_load,level,auth_kind,auth_scope_key,pii_scrub,log_args,note,sort,version,updated_at,updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,1,now(),$20)
      ON CONFLICT (tenant_id, name) DO UPDATE SET
@@ -182,6 +183,6 @@ export async function upsertTool(input: OrgToolInput, ctx: WriteCtx = {}): Promi
 export async function removeTool(name: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getTool(name);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_tool WHERE name = ANY($1)`, [[...allNamesOf(name)]]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_tool WHERE name = ANY($1)`, [[...allNamesOf(name)]]);
   await audit("org_tool", name, "delete", before, null, ctx.actor, ctx.source, ctx);
 }

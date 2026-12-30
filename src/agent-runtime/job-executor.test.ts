@@ -104,6 +104,14 @@ test("계정 확인이 끝난 뒤에도 잘못된 설정은 실행하지 않으�
   assert.equal(f.leases.at(-1),"editor-account:openai");
 });
 
+test("메모리 제한이 있는 업무는 옮긴 컴퓨터에서도 상한을 보장할 수 없으면 접수하지 않는다",async()=>{
+  const {f,executor}=world(),request=input({builtin:true,memoryMb:512});
+  await assert.rejects(executor.start({...request,at:{node:"moved",attempt:"move-2"}}),refused("executor_off"));
+  assert.equal(f.inserted.length,0);
+  await executor.start(request);
+  assert.equal(f.inserted.length,1);
+});
+
 test("일정은 잠든 컴퓨터를 더 기다리고 직접 요청은 오래 꺼진 컴퓨터에서 바로 멈춘다",async()=>{
   const { f,executor }=world();
   const request=input({builtin:true,node:"local"});

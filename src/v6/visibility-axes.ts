@@ -9,6 +9,7 @@
 //   이 파일은 '지금 켜져 있나'와 '끄면 무엇이 공개되나'만 답한다.
 //
 //  기본값은 전부 **켜짐** — 지금 동작 그대로다(끄기 전까지 아무것도 달라지지 않는다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -67,7 +68,7 @@ export function invalidateVisAxes(): void { cache.delete(currentTenant()?.id ?? 
 export async function setVisAxes(patch: Partial<Record<VisAxis, boolean>>): Promise<Record<VisAxis, boolean>> {
   const cur = await visAxes();
   const next = { ...cur, ...patch };
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_runtime_config SET visibility_axes = $1::jsonb, updated_at = now() WHERE id=1`,
     [JSON.stringify(next)]);
   invalidateVisAxes();

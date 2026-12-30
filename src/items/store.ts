@@ -1,5 +1,7 @@
 // Item store — DESIGN §5 canonical schema. 모든 소스(Slack/Discord/Notion…)가 여기로 정규화돼 들어온다.
 // 별도 Postgres(ITEMS_DATABASE_URL). 도메인/프로젝트는 (repo, key) 소프트참조로 연결(domainmap 은 별 DB).
+import { dataStores } from "../db/data-stores.js";
+import { schemaClient } from "../db/schema-programs.js";
 import pg from "pg";
 import { logger } from "../log.js";
 import { orgTimezone } from "../org/timezone.js";
@@ -57,13 +59,14 @@ export interface RawItem {
 }
 
 export async function initItemSchema(): Promise<void> {
+  const pool=schemaClient("items/store",itemsPool);
   // ── item 폐기 컷오버: item/item_domain/item_project/relation/item_mapping_audit/item_legacy CREATE 제거. ──
   //  v6 knowledge 가 단일 캐노니컬 표면(initV6Schema 가 생성). 이 함수는 더 이상 item 물리 객체를
   //  만들지 않는다 → 재기동해도 드랍된 레거시 테이블이 되살아나지 않는다(drop-item-legacy.mjs 의 '스키마
   //  재생성 방지' 요건 충족). 보존(item 무관 보조층): person/person_identity(actor 신원), connector_state
   //  (증분 커서), pm_write_audit(pm op 감사). 라이브 드랍 전까지 기존 item 테이블/데이터는 비파괴로 남아 있다
   //  (이 코드가 안 만들 뿐 — 드랍은 drop-item-legacy.mjs 의 3중 잠금 경로로만).
-  await itemsPool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS person(
       id TEXT PRIMARY KEY,
       display_name TEXT,
@@ -74,7 +77,7 @@ export async function initItemSchema(): Promise<void> {
   // person = canonical 인물(사람/에이전트/시스템 1명당 1행, id 는 알려진 인물이면 사람이 읽는 슬러그).
   // person_identity = 소스별 신원(시스템×external_id 1행) — 구 per-source person 사일로의 대체.
   // person.identities JSONB 는 레거시로 보존만(읽기/쓰기 코드 경로 전부 제거; 파괴적 DROP 금지).
-  await itemsPool.query(`
+  await pool.query(`
     ALTER TABLE person ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'human';
     CREATE TABLE IF NOT EXISTS person_identity(
       id BIGSERIAL PRIMARY KEY,
@@ -93,7 +96,7 @@ export async function initItemSchema(): Promise<void> {
     CREATE INDEX IF NOT EXISTS person_identity_email_idx ON person_identity(lower(email));
   `);
   // person/person_identity enum CHECK — pg_get_constraintdef 프로브 멱등(state CHECK 와 동일 idiom).
-  await itemsPool.query(`
+  await pool.query(`
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint
                      WHERE conrelid='person'::regclass AND conname='person_kind_chk'
@@ -116,7 +119,7 @@ export async function initItemSchema(): Promise<void> {
     END $$;
   `);
   // ── 신원 감사 로그 (append-only, FK 없음(의도) — 행 삭제 후에도 이력 보존) ──
-  await itemsPool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS person_identity_audit(
       id BIGSERIAL PRIMARY KEY,
       at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -135,7 +138,7 @@ export async function initItemSchema(): Promise<void> {
   // ── 커넥터 증분 커서 (phase B — ClickUp 등 폴링 커넥터의 상태 영속) ──
   // (system, instance) 당 1행. cursor 는 JSONB — 커넥터별 shape 확장 가능
   // (clickup: { tasks_max_updated_ms: <int> }). 멱등 CREATE IF NOT EXISTS — 두 번 실행 = no-op.
-  await itemsPool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS connector_state(
       system TEXT NOT NULL,
       instance TEXT NOT NULL,
@@ -148,7 +151,7 @@ export async function initItemSchema(): Promise<void> {
   // logger 의 pm_write 라인은 stdout 리다이렉트 위치에 좌우(휘발 /tmp 였음) — '누가 어떤 op 를
   // 언제 무슨 파라미터로' 의 내구 진실은 이 테이블. item_mapping_audit idiom: append-only,
   // FK 없음(의도 — 대상 태스크/아이템이 사라져도 이력 보존). UPDATE/DELETE 코드 경로 금지.
-  await itemsPool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS pm_write_audit(
       id BIGSERIAL PRIMARY KEY,
       at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -169,7 +172,7 @@ export async function recordPmWriteAudit(entry: {
   action: string; by: string; source?: string; outcome: "ok" | "failed";
   clickupOk?: boolean; error?: string; detail?: Record<string, unknown>;
 }): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO pm_write_audit(action, by_user, source, outcome, clickup_ok, error, detail)
      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb)`,
     [entry.action, entry.by, entry.source ?? null, entry.outcome,
@@ -191,7 +194,7 @@ export async function getConnectorState(
 export async function setConnectorState(
   system: string, instance: string, cursor: Record<string, unknown>,
 ): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO connector_state(system, instance, cursor) VALUES($1,$2,$3::jsonb)
      ON CONFLICT (tenant_id, system, instance) DO UPDATE SET cursor=EXCLUDED.cursor, updated_at=now()`,
     [system, instance, JSON.stringify(cursor)],
@@ -234,11 +237,11 @@ async function resolveActor(
     const effEmail = isManual ? null : newEmail;
     const effName = isManual && hit.display_name ? null : newName;
     if ((effEmail && effEmail !== hit.email) || (effName && effName !== hit.display_name)) {
-      await client.query(
+      await dataStores.identity(client).query(
         `UPDATE person_identity SET email=COALESCE($1, email), display_name=COALESCE($2, display_name), updated_at=now() WHERE id=$3`,
         [effEmail, effName, hit.id],
       );
-      await client.query(
+      await dataStores.identity(client).query(
         `INSERT INTO person_identity_audit(action, person_id, system, external_id, detail, source)
          VALUES('identity-updated',$1,$2,$3,$4::jsonb,'ingest')`,
         [hit.person_id, system, actor.external_id,
@@ -262,7 +265,7 @@ async function resolveActor(
     )).rows as { person_id: string }[];
     if (matches.length === 1) {
       const personId = matches[0].person_id;
-      const joined = (await client.query(
+      const joined = (await dataStores.identity(client).query(
         `INSERT INTO person_identity(person_id, system, instance, external_id, email, display_name, origin, state)
          VALUES($1,$2,$3,$4,$5,$6,'email-join','proposed')
          ON CONFLICT (tenant_id, system, external_id) DO NOTHING
@@ -270,7 +273,7 @@ async function resolveActor(
         [personId, system, instance, actor.external_id, newEmail, newName],
       )).rows[0] as { person_id: string } | undefined;
       if (joined) {
-        await client.query(
+        await dataStores.identity(client).query(
           `INSERT INTO person_identity_audit(action, person_id, system, external_id, detail, source)
            VALUES('identity-email-joined',$1,$2,$3,$4::jsonb,'ingest')`,
           [personId, system, actor.external_id, JSON.stringify({ email: newEmail, display_name: newName })],
@@ -289,12 +292,12 @@ async function resolveActor(
   // 3) 자동 생성 — 슬러그 폴백 + observed 신원(경합 안전 ON CONFLICT).
   const fallbackId = `${system}:${actor.external_id}`;
   const kind = actor.is_bot ? "agent" : "human";
-  await client.query(
+  await dataStores.identity(client).query(
     `INSERT INTO person(id, display_name, kind) VALUES($1,$2,$3)
        ON CONFLICT (tenant_id, id) DO UPDATE SET display_name = COALESCE(EXCLUDED.display_name, person.display_name)`,
     [fallbackId, newName, kind],
   );
-  const ins = (await client.query(
+  const ins = (await dataStores.identity(client).query(
     `INSERT INTO person_identity(person_id, system, instance, external_id, email, display_name, origin, state)
      VALUES($1,$2,$3,$4,$5,$6,'observed','proposed')
      ON CONFLICT (tenant_id, system, external_id) DO UPDATE SET
@@ -305,7 +308,7 @@ async function resolveActor(
     [fallbackId, system, instance, actor.external_id, newEmail, newName],
   )).rows[0] as { person_id: string; inserted: boolean };
   if (ins.inserted) {
-    await client.query(
+    await dataStores.identity(client).query(
       `INSERT INTO person_identity_audit(action, person_id, system, external_id, detail, source)
        VALUES('identity-observed',$1,$2,$3,$4::jsonb,'ingest')`,
       [ins.person_id, system, actor.external_id,
@@ -332,6 +335,7 @@ export async function ingestItems(
 ): Promise<number> {
   const client = await itemsPool.connect();
   const actorCache = new Map<string, string>();
+  const collected = new Set<number>();
   let n = 0;
   try {
     for (const it of items) {
@@ -347,7 +351,7 @@ export async function ingestItems(
       //  best-effort: 미러 실패가 인입(외부 계약·read-your-writes)을 깨면 안 되므로 try/catch 격리 —
       //  logger.warn 만 하고 다음 싱크가 멱등 수렴(external 멱등키 ON CONFLICT). 카운트는 인입 시도 단위.
       try {
-        await mirrorExternalToV6(client, it, { claimKey: opts?.claimKey });
+        await mirrorExternalToV6(client, it, { claimKey: opts?.claimKey, collected });
       } catch (err) {
         logger.warn({ err, system: it.provenance.system, externalId: it.provenance.external_id },
           "v6 외부 미러 적재 실패(무시) — 다음 싱크가 수렴");
@@ -359,6 +363,11 @@ export async function ingestItems(
     }
   } finally {
     client.release();
+    // 수집 원본과 공개 범위가 함께 확정된 후 한 번만 전달한다. 접속을 쥔 채 다른 접속을 기다리지 않는다.
+    if (collected.size) {
+      const { publishCollectedBatch } = await import("../apps/product-events.js");
+      await publishCollectedBatch(collected);
+    }
   }
   return n;
 }

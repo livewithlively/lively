@@ -6,11 +6,11 @@ import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { isHumanSurface } from "./record-identity.js";
 import { assertNoContentSecrets } from "./content-secrets.js";
-import { memoryScopeOf } from "./knowledge/memory.js";
+import { memoryScopeOf, readScope } from "./knowledge/memory.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
-import { memoryDenied } from "../v6/knowledge-memory.js";
-import { leaderSettings, memoryFeedback, reviewMemory, setLeaderSettings } from "../v6/record/memory-review.js";
+import { memoryDenied, memoryHistory, saveMemory } from "../v6/knowledge-memory.js";
+import { leaderSettings, memoryFeedback, memoryProgress, reviewMemory, runMemoryProgress, setLeaderSettings } from "../v6/record/memory-review.js";
 
 const key = z.string().trim().min(1).max(128);
 const note = z.string().trim().min(1).max(500);
@@ -31,7 +31,17 @@ const reviewInput = {
   feedback: z.object({
     version: z.number().int().positive(), observation: note, suggestion: note, recheck: note,
   }).strict().optional().describe("확인한 기억의 버전, 관찰한 사실, 제안, 다음에 확인할 조건"),
+  follow_up: z.object({
+    feedback_id:z.number().int().positive(), evidence_run_id:z.string().regex(/^r[1-9][0-9]{0,15}$/),
+    state:z.enum(["improved","unchanged","regressed"]), observation:note,
+  }).strict().optional().describe("응답한 의견과 그 뒤 완료된 담당의 next_run_id를 근거로 확인한 결과를 남깁니다."),
 };
+const pinInput = {
+  agent:key.optional(), name:z.string().regex(/^memory:[0-9a-f-]{36}$/),
+  expected_version:z.number().int().positive(),pinned:z.boolean(),
+};
+const progressInput = { agent:key, purpose:note.optional().describe("리더가 다른 담당의 현황을 확인할 때 필요한 검토 목적") };
+const historyInput={agent:pinInput.agent,name:pinInput.name,before_version:z.number().int().positive().max(2147483647).optional()};
 const feedbackInput = {
   feedback_before_id: feedbackBefore,
   reply: z.object({
@@ -48,6 +58,51 @@ async function gate(): Promise<void> {
 }
 
 export const agentMemoryCapabilities: Capability[] = [
+  {
+    name:"agent_memory_history",title:"기억의 이전 판",scope:"memory",gate,input:historyInput,strictInput:true,mutates:false,
+    description:"현재 담당의 기억을 수정한 이력을 확인합니다. 여러 판이면 next_before_version으로 이어서 읽습니다.",
+    expose:{mcp:true,rest:[{method:"GET",paths:["/api/ui/record/memory/history"],parse:req=>{
+      const {before_version,...rest}=req.query;
+      return checked(historyInput,{...rest,before_version:before_version===undefined ? undefined : Number(before_version)});
+    }}]},
+    handler:async (raw,user,ctx)=>{
+      await gate();
+      const {agent,name,before_version}=checked(historyInput,raw);
+      const scope=await readScope(user,ctx,agent);
+      if (!scope) throw memoryDenied();
+      return memoryHistory(scope,name,before_version);
+    },
+  },
+  {
+    name:"agent_memory_pin",title:"기억 고정과 해제",scope:"memory",gate,input:pinInput,strictInput:true,
+    description:"자신의 기억을 다음 실행 때마다 참고하도록 고정하거나 해제합니다. 기존 기억의 최신 판을 지정하세요.",
+    expose:{mcp:true,rest:[{method:"POST",paths:["/api/ui/record/memory/pin"],parse:req=>checked(pinInput,req.body)}]},
+    handler:async (raw,user,ctx)=>{
+      await gate();
+      if (ctx?.readOnly) throw memoryDenied();
+      const {agent,...input}=checked(pinInput,raw);
+      const scope=await readScope(user,ctx,agent);
+      if (!scope) throw memoryDenied();
+      return saveMemory(scope,input,text=>assertNoContentSecrets({body_md:text}));
+    },
+  },
+  {
+    name:"agent_memory_progress",title:"업무 기억 점검 현황",scope:"memory",gate,input:progressInput,strictInput:true,mutates:false,
+    description:"독립 업무의 의견·답변·재확인 건수를 확인합니다. 리더는 대상과 목적을 지정해 본인이 남긴 의견의 진행을 봅니다.",
+    expose:{mcp:true,rest:[{method:"GET",paths:["/api/ui/record/memory/progress"],parse:req=>checked(progressInput,req.query)}]},
+    handler:async (raw,user,ctx)=>{
+      await gate();
+      const {agent,purpose}=checked(progressInput,raw);
+      if (user.run) {
+        const scope=await memoryScopeOf(user,ctx);
+        if (!scope?.run || scope.personal) throw memoryDenied();
+        if (purpose) assertNoContentSecrets({purpose});
+        return runMemoryProgress(scope,agent,purpose);
+      }
+      if (!await isHumanSurface(user,ctx)) throw memoryDenied();
+      return memoryProgress(agent,user.userId,isAdmin(user));
+    },
+  },
   {
     name: "agent_memory_leader", title: "리더와 검토 대상",
     description: "워크스페이스 관리자가 리더와 검토 대상을 확인하거나 설정한다. 대화의 기본 담당은 바뀌지 않는다.",
@@ -101,4 +156,4 @@ export const agentMemoryCapabilities: Capability[] = [
 ];
 
 // 실행 도중 앱을 끈 경우에도 새 요청과 열려 있는 도구 목록에 같은 제한을 적용한다.
-addToolGate(["agent_memory_feedback", "agent_memory_review"], agentRecordEnabled);
+addToolGate(["agent_memory_feedback","agent_memory_review","agent_memory_progress","agent_memory_pin","agent_memory_history"], agentRecordEnabled);

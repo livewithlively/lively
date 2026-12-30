@@ -322,7 +322,7 @@ function sessionsPart(ctx: PartCtx): Part {
   tasksPick?.wire(ta);
 
   function newPane(): HTMLElement {
-    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true });
+    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true, prompt: () => ta.value });
     const pane = el('div', { class: 'pn-newpane' },
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),

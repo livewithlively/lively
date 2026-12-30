@@ -64,6 +64,7 @@ function parseDerivedFrom(raw: unknown): number[] | undefined {
 
 const knowledgeSaveInput = {
   memory: z.boolean().optional().describe("true면 현재 담당의 개인 기억으로 남긴다. 반복되는 실수를 고치거나 다음 업무에도 쓸 결정을 할 때 제목과 교훈을 2,000자 안에 적는다. 원자료가 있으면 derived_from을 함께 보낸다. 새 기억은 name을 비우고, 수정은 name과 expected_version을 보낸다. 대화 원문과 팀 지식은 넣지 않는다."),
+  pinned: z.boolean().optional().describe("개인 기억을 매번 참고하려면 true, 관련 있는 때만 찾으려면 false로 지정하세요."),
   name: z.string().optional()
     .describe(`지식 이름(슬러그) — 없으면 title·본문에서 자동 생성. 기존 지식을 고칠 땐 그 이름을 그대로. ${softCapHint(CAPS.name)}`),
   title: z.string().optional()
@@ -206,6 +207,7 @@ export const knowledgeSave: Capability = {
         if (b.searchable != null && typeof b.searchable !== "boolean") throw new HttpError(400, "searchable 은 true|false");
         return {
           memory: parseMemoryOption(b.memory),
+          pinned: parseMemoryOption(b.pinned),
           name: b.name ? String(b.name) : undefined,
           title: b.title ? String(b.title) : undefined,
           body_md, provenance, lifecycle,
@@ -236,6 +238,7 @@ export const knowledgeSave: Capability = {
       }
       return writeMemory(user, ctx, input);
     }
+    if (input.pinned !== undefined) throw new HttpError(400,"고정 여부는 개인 기억을 저장할 때 지정하세요.");
     // #1442 짧은 메타 필드 조정 — **맨 앞에서 한 번**. 아래 경로 전체(인입 게이트·리비전 제안·store)가
     //  조정된 값을 보게 하려면 여기여야 한다. capped(조정 보고)는 성공 return 마다 실어 호출자가 반드시 본다.
     //  MCP·REST 어느 경로로 와도 같은 판정을 받는다(REST 는 zod 를 안 타므로 이 자리가 유일한 상한 지점).
@@ -679,22 +682,32 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
   const save = knowledgeSave.handler;
   knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const out = await save(input, user, ctx) as Record<string, unknown>;
+    if (input.memory === true || isMemoryName(input.name) || !out?.knowledge) return out;
+    const k = out.knowledge as { name?: unknown; version?: unknown; lifecycle?:unknown };
+    const name = typeof k.name === "string" ? k.name : null;
+    if (!name || isMemoryName(name)) return out;
     try {
-      const k = (out?.knowledge ?? out) as { name?: unknown; version?: unknown } | undefined;
-      const name = typeof k?.name === "string" ? k.name : null;
-      if (name && Number(k?.version ?? 1) === 1) {
-        const [{ agentOfMember }, { sessionAgentOf, sessionAgentUsable, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
+      if (Number(k.version) === 1) {
+        const [{ agentOfMember }, { stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
         let owner: string | null = null;
         if (!user.appId && user.toolCeiling != null) owner = (await agentOfMember(user.userId))?.key ?? null;
         else if (!user.appId && ctx?.session) {
-          //  붙여 둔 에이전트로 지금도 일할 수 있을 때만(기능 꺼짐 · 멈춤 · 물러남 · 요청 관계 밖이면 사람의 지식 — 기록 신원과 같은 판정 · 격리 리뷰 4단계 R1 F8).
-          const k = await sessionAgentOf(String(ctx.session), user.userId);
-          owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
+          // 헤더로 받은 세션이 이 사람의 것인지, 현재 담당이 일을 맡아도 되는지 기록 도구와 같은 기준으로 본다.
+          const { recordCtxOf } = await import("../record-identity.js");
+          owner = (await recordCtxOf(user,ctx)).agent ?? null;
         }
         //  주인을 찍었으면 응답에 싣는다 — 세션의 AI 가 «이 지식은 그 에이전트의 기억이 됐다» 를 알게(격리 리뷰 4단계 R2 N1).
         if (owner && (await stampOwnerAgent(name, owner)) && out && typeof out === "object") out.owner_agent = owner;
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
+    if (k.lifecycle === "active" && Number.isSafeInteger(Number(k.version)) && Number(k.version)>0) {
+      const { publishKnowledgeSaved } = await import("../../apps/product-events.js");
+      if (ctx?.session && !ctx.incognito && !user.appId) {
+        const { logKnowledgeSearch } = await import("../../v6/knowledge-search-log-store.js");
+        void logKnowledgeSearch({tool:"save",member:user.userId,session:ctx.session,names:[name],versions:[Number(k.version)]});
+      }
+      await publishKnowledgeSaved(user,name,Number(k.version));
+    }
     return out;
   };
 }

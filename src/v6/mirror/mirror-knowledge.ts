@@ -1,5 +1,6 @@
 // 지식 미러(notion 등 K류 → knowledge) — #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관.
 //  external 좌표 upsert(mirrorKnowledgeV6) · domain-wiki name-키 upsert · domain-wiki 삭제 전파 스윕.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 // unitName/normalizeExternalInstance 는 external-identity 가 SoT(구 미러와 byte-identical 슬러그·정규화 공유).
@@ -31,7 +32,7 @@ async function applyCollectorTargetCategory(client: pg.PoolClient, name: string,
   //   SAVEPOINT 로 되돌려야 «비치명» 이 성립한다.
   await client.query("SAVEPOINT collector_target_category");
   try {
-    await client.query(
+    await dataStores.brain(client).query(
       `INSERT INTO knowledge_category(name, category_id, mapped_by, state)
          SELECT $1, c.id, 'rule', 'confirmed' FROM category c WHERE c.key = $2 AND c.state = 'active' FOR KEY SHARE OF c
        ON CONFLICT (name, category_id) DO NOTHING`, [name, key]);
@@ -119,13 +120,13 @@ export async function mirrorKnowledgeV6(
     occurred_at: it.occurred_at ?? null, parent_external_id: it.parent_external_id ?? null, parent_name: parentName,
     fields, raw, sort,
   })) {
-    await client.query(
+    await dataStores.brain(client).query(
       `UPDATE knowledge SET last_synced_at=now(),
               sync_state=CASE WHEN $2::text IS NULL THEN knowledge.sync_state ELSE ${claimSyncStateSql("knowledge.sync_state", "$2")} END
         WHERE name=$1`, [prevRow.name, claimKey ?? null]);
     return true;
   }
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `INSERT INTO knowledge(
         name, title, body_md, injection, provenance, lifecycle, confidence, source,
         external_system, external_instance, external_id, external_url,
@@ -201,7 +202,7 @@ export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem
     || (prevRow.title ?? null) !== (title ?? null)
     || (prevRow.body_md ?? "") !== (body ?? "");
 
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `INSERT INTO knowledge(
         name, title, body_md, injection, provenance, lifecycle, confidence, source,
         external_system, external_instance, external_id, external_url,
@@ -247,7 +248,7 @@ export async function sweepDomainWikiArchived(db: pg.Pool, runStartIso: string, 
   //   관측될 리 없으니 last_synced_at 이 안 갱신된다). 노션이 워크스페이스 다중화에서 먼저 밟은 자리라
   //   (sweepNotionArchived, #2000) 같은 방식으로 좁힌다 — 범위 없는 스윕은 애초에 부를 수 없게 막는다.
   if (!instance) throw new Error("sweepDomainWikiArchived: instance 가 비었습니다 — 범위 없는 스윕은 다른 위키 레포의 지식을 아카이브합니다");
-  const r = await db.query(
+  const r = await dataStores.brain(db).query(
     `UPDATE knowledge SET lifecycle='archived', updated_at=now(), updated_by='connector:domain-wiki'
      WHERE external_system='domain-wiki' AND external_instance=$2 AND lifecycle='active'
        AND (last_synced_at IS NULL OR last_synced_at < $1) RETURNING name`, [runStartIso, instance]);

@@ -1025,7 +1025,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     if (kindOn('app')) {
       const nq = q.toLowerCase();
       out.push(...visibleApps().filter((a) => appMatches(a, nq)).slice(0, 4)
-        .map((a) => ({ kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub: a.desc, href: appHref(a), label: '화면',
+        .map((a) => ({ kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub: a.desc, href: appHref(a, nq), label: '화면',
           pv: { t: 'text' as const, lines: [a.desc, '이 화면을 엽니다.'] } })));
       //  프로젝트 리스트 · 폴더(보드의 묶음) · 분류 — 이름으로(#4530: 종전엔 찾을 수 없었다).
       for (const l of (d.lists || []).filter((x) => matchAll(String(x.name || ''), terms)).slice(0, 4)) {

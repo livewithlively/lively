@@ -1,0 +1,59 @@
+// 앱별 선택은 기존 신원·역할·공개 범위·업무 한도를 넓히지 않는다. 적용 판정은 매 요청 새로 읽는다.
+import { itemsPool, type Db } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
+import { productAssetOwner, productToolOwner } from "./provider.js";
+import { appToolRelease } from "./app-mcp-decl.js";
+import { PRODUCT_PACKAGES } from "./product-packages.js";
+
+export type ProductChoice = {
+  app:string; live:boolean; mode:"limit"|"off"; tools:string[]; assets:string[];
+  stamp?:string;
+};
+const packages=new Set(PRODUCT_PACKAGES.map(a=>a.key));
+export function selectProducts(rows:readonly ProductChoice[], disabled:readonly string[]) {
+  const off=new Set(disabled);
+  const choices=new Map(rows.map(r=>[r.app,r]));
+  function allows(owner:string|null, field:"tools"|"assets", name:string) {
+    if (!owner || !packages.has(owner)) return true;
+    if (off.has(owner)) return false;
+    const choice=choices.get(owner);
+    return !choice || (choice.live && choice.mode==="limit" && choice[field].includes(name));
+  }
+  return {
+    tool:(name:string)=>allows(productToolOwner(name),"tools",name),
+    asset:(kind:string,id:string)=>allows(productAssetOwner(kind,id),"assets",kind+":"+id),
+    has:(name:string)=>choices.has(name), explicit:(name:string)=>choices.get(name),
+    disabled:(name:string)=>off.has(name),
+    selected:rows.filter(r=>r.live && r.mode==="limit" && !off.has(r.app)),
+  };
+}
+
+// 일반 구성원에게 전달할 때에는 앱의 설치 상태만 본다. 에이전트 모듈이 아직 설치되지 않은
+// 웍스에서도 신원 테이블이나 배정 테이블 없이 공통 보호 훅을 받을 수 있어야 한다.
+export async function productChoices(agent?:string|null, db:Db=itemsPool) {
+  if (!agent) {
+    const {rows}=await db.query(`SELECT id FROM org_app WHERE tenant_id=${TENANT_DEFAULT_EXPR}
+      AND id=ANY($1::text[]) AND source->>'kind'='builtin' AND (NOT enabled OR status<>'active')`,[[...packages]]);
+    return selectProducts([],rows.map(r=>String(r.id)));
+  }
+  const ids=[...packages];
+  const {rows}=await db.query(`SELECT a.id,a.status,a.enabled,a.current_version_no::int AS current_version_no,a.published_version_no::int AS published_version_no,a.content_hash,
+           extract(epoch FROM a.installed_at)::text AS installation,
+           g.agent_assignment AS choice
+     FROM org_app a
+     LEFT JOIN agent d ON d.tenant_id=a.tenant_id AND d.key=$1
+     LEFT JOIN org_agent_app_grant g ON d.tenant_id=g.tenant_id AND d.member_id=g.member_id AND g.app_id=a.id
+       AND g.revoked_at IS NULL AND g.agent_assignment->>'kind'='product'
+       AND g.agent_assignment->>'agent'=d.key AND g.agent_assignment->>'subject'=d.id::text
+     WHERE a.tenant_id=${TENANT_DEFAULT_EXPR} AND a.id=ANY($2::text[]) AND a.source->>'kind'='builtin'`,[agent??null,ids]);
+  const disabled:string[]=[],choices:ProductChoice[]=[];
+  for (const row of rows) {
+    if (!row.enabled || row.status!=="active") disabled.push(row.id);
+    const c=row.choice;
+    if (!c) continue;
+    const live=appToolRelease(row,false)===c.release;
+    choices.push({app:row.id,live,mode:c.mode==="limit"?"limit":"off",
+      stamp:c.id,tools:Array.isArray(c.tools)?c.tools:[],assets:Array.isArray(c.assets)?c.assets:[]});
+  }
+  return selectProducts(choices,disabled);
+}

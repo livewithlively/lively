@@ -3,11 +3,12 @@
 import type { LivelyUser } from "../../context.js";
 import type { CapabilityCtx } from "../types.js";
 import { isHumanSurface, recordCtxOf } from "../record-identity.js";
+import { personalMemoryCaller } from "../session-agent-access.js";
 import { itemsPool } from "../../db/client.js";
 import { agentRecordEnabled } from "../../v6/record/enabled.js";
 import { hasPersonalUse, loadRun } from "../../v6/record/run-store.js";
 import { runMemoryScope, type MemoryScope } from "../../v6/record/memory-scope.js";
-import { sessionAgentUsable } from "../../v6/record/session-agent.js";
+import { privateSessionScope, sessionAgentUsable } from "../../v6/record/session-agent.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView, saveMemory, type MemoryInput } from "../../v6/knowledge-memory.js";
 import { recallQueryText } from "../../v6/knowledge-chunk-search.js";
 import { parseQueryTerms } from "../../v6/query-terms.js";
@@ -22,9 +23,7 @@ export function parseMemoryOption(value: unknown): boolean | undefined {
 }
 
 export async function memoryScopeOf(user: LivelyUser, ctx?: CapabilityCtx): Promise<MemoryScope | null> {
-  if (!user?.userId || user.appId || user.appServer || user.appAddress || user.oauthClientId || user.run?.grant || ctx?.incognito
-      || ctx?.batch || ctx?.nested || ctx?.source?.startsWith("app") || user.tokenSource === "surface"
-      || (!user.run && (!ctx?.session || user.toolCeiling != null))) return null;
+  if (!personalMemoryCaller(user, ctx) || (!user.run && !ctx?.session)) return null;
   if (!(await agentRecordEnabled())) return null;
   const c = await recordCtxOf(user, ctx);
   if (!c.agent || c.member !== user.userId || c.surface !== "mcp") return null;
@@ -36,18 +35,7 @@ export async function memoryScopeOf(user: LivelyUser, ctx?: CapabilityCtx): Prom
   }
   // 세션을 같이 보게 된 뒤의 요청이나 앱이 붙여 둔 에이전트의 요청에는 개인 기억을 싣지 않는다.
   if (!c.session_id || c.steered_by !== user.userId) return null;
-  const row = (await itemsPool.query(
-    `SELECT a.id, a.member_id FROM org_session_state s
-      JOIN org_session_agent sa ON sa.session_id=s.id AND sa.member_id=s.owner AND sa.detached_at IS NULL
-      JOIN agent a ON a.key=sa.agent_key AND a.stage NOT IN ('paused','retired')
-      WHERE s.id=$1 AND s.owner=$2 AND a.key=$3 AND s.invites='[]'::jsonb AND NOT s.incognito
-      AND COALESCE(s.kind,'human')='human' AND COALESCE(to_jsonb(s)->>'app_id','')=''`, [c.session_id, user.userId, c.agent])).rows[0];
-  if (!row) return null;
-  // 구성원 연결 전의 에이전트는 대화 담당 요청권이 없어도 앱 기록을 위해 같은 이름으로 식별될 수 있다.
-  // 개인 기억을 읽고 쓸 때에는 본인이 그 담당에게 일을 맡길 수 있는지 확인한다.
-  if (row.member_id == null && !await sessionAgentUsable(c.agent, user.userId)) return null;
-  return { id: Number(row.id), key: c.agent, member: user.userId, personal: user.userId,
-    run: null, requester: user.userId, review: false };
+  return privateSessionScope(c.session_id,user.userId,c.agent);
 }
 
 export async function writeMemory(user: LivelyUser, ctx: CapabilityCtx | undefined, input: MemoryInput) {
@@ -58,9 +46,9 @@ export async function writeMemory(user: LivelyUser, ctx: CapabilityCtx | undefin
 }
 
 // 개인 화면에서 본인과 한 대화만 읽는다. 관리자도 예외가 없고 이 인자는 실행 토큰에 적용하지 않는다.
-async function readScope(user: LivelyUser, ctx: CapabilityCtx | undefined, key?: string): Promise<MemoryScope | null> {
+export async function readScope(user: LivelyUser, ctx: CapabilityCtx | undefined, key?: string): Promise<MemoryScope | null> {
   if (key === undefined) return memoryScopeOf(user, ctx);
-  if (!key || user.run || ctx?.session || ctx?.incognito || ctx?.source?.startsWith("app")
+  if (!key || user.run || user.sessionCredential || ctx?.session || !personalMemoryCaller(user, ctx)
       || !(await isHumanSurface(user, ctx)) || !(await sessionAgentUsable(key, user.userId))) return null;
   const agent = (await itemsPool.query("SELECT id FROM agent WHERE key=$1", [key])).rows[0];
   if (!agent) return null;

@@ -9,11 +9,14 @@ import { pjvReloadKeepScroll } from './state.js';
 import { pjvPatchTask } from './task-controls.js';
 import { pjvStatusMeta, pjvTaskStatusDefs } from './status.js';
 import { statusMenuRow } from './proj-menu.js';
-import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { promptDialog } from '../ui-primitives.js';
+import { confirmTaskDeletion } from '../deletion-preview.js';
 import { showRowMenu, type CtxRow } from '../v2/ctx-menu.js';
 import { copyLinkRow, windowRow } from '../v2/ctx-registry.js';
 import { rememberFirstPrompt, spawnSession, takeFirstPrompt } from '../v2/quick-session.js';   // #4084 — 세션 생성은 한 곳(생성 캐시·첫 지시 규약이 거기 묶여 있다)
 import { openRouteMsg } from '../lib/open-route.js';
+import { canChooseAgent, pickTaskRun } from '../v2/session-start.js';
+import type { RunPick } from '../v2/run-picker.js';
 import { pickRunNode } from '../v2/node-pick.js';
 import { runPrefs } from '../v2/run-prefs.js';
 import { runAi } from '../v2/ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
@@ -38,15 +41,16 @@ function pjvOpenSessionRoute(sid: string): void {
 // #6023 — 열기 전에 «어느 컴퓨터에서 열까요»(v2/node-pick.ts). 고를 컴퓨터가 중앙뿐이면 묻지 않고 undefined(node 를 안 싣는다).
 //  null = 그만두기. 띄울 AI 는 spawnSession 이 쓸 것과 같은 값(기억된 하네스 · 없으면 연결한 AI · 그것도 없으면 claude — runAi) — 그 AI 가 없는 컴퓨터는 잠근다.
 async function pjvPickTaskNode(anchor, t) {
+  if (canChooseAgent()) return pickTaskRun('이 태스크로 세션 열기', String(t?.name || ''));
   const p = runPrefs();
   return pickRunNode(anchor || null, { title: '이 태스크로 세션 열기', name: String((t && t.name) || ''), harness: await runAi(p) });
 }
 
 // node: 이미 골랐으면 그 값(태스크 모달 — 창을 닫기 전에 묻는다) · 안 줬으면 여기서 묻는다(anchor 에 붙여).
-async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string) {
+async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string | RunPick) {
   const node = picked !== undefined ? picked : await pjvPickTaskNode(anchor, t);
   if (node === null) return;                         // 창에서 그만뒀다
-  const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : {}) });
+  const made = await spawnSession('', { projectId: Number(projectId), taskId: Number(t.id), ...(typeof node === 'string' ? { node } : node ? { run: node } : {}) });
   if (!made) return;                                 // 이유는 spawnSession 이 toast 로 이미 말했다
   toast('이 태스크를 맡은 세션을 열었습니다.');
   pjvReloadKeepScroll(reload);
@@ -55,7 +59,7 @@ async function pjvOpenTaskSession(projectId, t, reload, anchor?, picked?: string
 
 // #4165 태스크 → 작업 공간(세션) 한 걸음 — 맡은 세션이 있으면 그리로(최근 것 먼저 — 서버 sessionsOfTasks 순서), 없으면 이
 //  태스크로 새 세션을 연다. ⋯ 메뉴의 «맡은 세션으로 가기»/«세션 열기» 와 같은 길을 표의 호버 단추·허브 목록·태스크 모달이 함께 쓴다.
-function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string) {
+function pjvGoTaskWorkspace(projectId, t, reload, anchor?, picked?: string | RunPick) {
   const sess = Array.isArray(t && t.sessions) ? t.sessions : [];
   if (sess.length) { pjvOpenSessionRoute(String(sess[0].id)); return; }
   void pjvOpenTaskSession(projectId, t, reload, anchor, picked);
@@ -123,18 +127,10 @@ function pjvRenameTask(anchor, t, reload) {
 
 // 삭제 — 확인 후 task_delete_v6. 하위 동반 삭제 경고. #/trash 복원 가능.
 async function pjvDeleteTask(t, reload) {
-  const nm = t.name || t.title || '이 태스크';
-  const nSub = (t.subtasks || []).length;
-  //  #3778 — «복원할 수 있습니다» 만으로는 거짓에 가깝다: 돌아오는 것은 **이름과 본문뿐**이다(체크리스트·댓글·시간 기록·태그·연결은
-  //   지울 때 함께 사라지고 스냅샷이 없다). 무엇이 돌아오고 무엇이 안 돌아오는지를 그대로 말한다(#1582 — 잃는 것을 말한다).
-  if (!await confirmDialog({
-    title: '「' + nm + '」 태스크를 삭제할까요?', danger: true, confirmText: '삭제',
-    message: '체크리스트, 댓글, 시간 기록, 태그, 연결이 함께 지워지고 되살릴 수 없습니다.' + (nSub ? ' 하위 태스크 ' + nSub + '개도 함께 삭제됩니다.' : ''),
-    lines: ['이름과 본문은 휴지통의 [프로젝트] 탭에서 되살릴 수 있습니다.'],
-  })) return;
+  if (!await confirmTaskDeletion(t)) return;
   try {
     await api('/api/ui/v6/tasks/' + t.id + '/delete', { method: 'POST', body: JSON.stringify({}) });
-    toast('태스크를 삭제했습니다. 이름과 본문은 휴지통에서 되살릴 수 있습니다.');
+    toast('태스크를 삭제했습니다.');
     pjvReloadKeepScroll(reload);  // 태스크 삭제 후 위로 튀지 않게 스크롤 보존(#459)
   } catch (e) { toast('태스크를 삭제하지 못했습니다. ' + e.message, true); }
 }

@@ -14,7 +14,7 @@
 //  (슬랙은 대화별 허용, 토큰형은 발급 안내) 그걸 목록에 다 펴면 12개가 스크롤 3배가 된다. 상세는 그 앱에
 //  대한 **모든 것이 있는 한 자리**다: 지금 상태 · 무엇을 허용하는지 · 설정 · 연결/해제.
 import {
-  aiOffConfirm, api, chatgptWhat, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
+  aiOffConfirm, api, chatgptWhat, collectorPeriod, collectorSettingsHref, intervalName, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
   openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, repositoryNotice, reposPanel, routeCollects, routeLinked,
   rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, tokenCheckOf, wireOwnAiSteps,
 } from '@lively/shell';
@@ -1239,7 +1239,6 @@ export const COLLECT_KIND_OF: Record<string, string> = {
 /** kind 를 다른 앱과 나눠 쓰는 앱의 system(#4211 — email 은 Gmail·Outlook 이 같이 쓴다). 자료 수를 셀 때 좁힌다. */
 const COLLECT_SYSTEM_OF: Record<string, string> = { outlook: 'outlook' };
 const SINCE_OPTS = [{ id: '30', label: '최근 30일' }, { id: '90', label: '90일' }, { id: '365', label: '1년' }, { id: '', label: '전부' }];
-const EVERY_OPTS = [{ id: '600', label: '10분' }, { id: '1800', label: '30분' }, { id: '3600', label: '1시간' }, { id: '10800', label: '3시간' }, { id: '86400', label: '하루 한 번' }];
 
 /** 저장된 날짜 → 세그먼트 id(가장 가까운 눈금). 비어 있으면 «전부». */
 export function sinceBucket(iso: string): string {
@@ -1255,8 +1254,9 @@ function sinceValue(id: string): string {
   if (!id) return '';
   return new Date(Date.now() - Number(id) * 86400000).toISOString().slice(0, 10);
 }
-const everyLabel = (sec: number | null): string =>
-  EVERY_OPTS.find((o) => Number(o.id) === sec)?.label ?? (sec ? Math.round(sec / 60) + '분' : '30분');
+const everyLabel = (sec: number | null): string => intervalName(sec || 1800);
+const collectorLink = (key: string, id?: number | null) =>
+  el('a', { class: 'btn-text', href: collectorSettingsHref(key, id), text: '수집기 설정' });
 
 interface SettingsCtx {
   key: string;
@@ -1299,7 +1299,8 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
   const cur = String(c.s.sync_interval_sec ?? 1800);
   const perDay = Math.round(86400 / Number(cur || 1800));
   rows.push(setRow('얼마나 자주', '다시 읽는 주기', [
-    segment(EVERY_OPTS, EVERY_OPTS.some((o) => o.id === cur) ? cur : '1800', (id) => { void c.save({ sync_interval_sec: Number(id) }); }),
+    collectorPeriod(Number(cur), (seconds) => { void c.save({ sync_interval_sec: seconds }); }),
+    ...(c.s.collector_id ? [collectorLink(c.key, c.s.collector_id)] : []),
   ], `자주 읽을수록 최신이지만 그 앱의 사용량을 더 씁니다. 지금 설정이면 하루 ${perDay}번 읽습니다.`));
 
   // ③ 언제부터
@@ -1550,6 +1551,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
         text: '노션은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
       setRow('어디서', '가져올 워크스페이스와 페이지', extra),
+      ...(s.enabled ? [collectorLink('notion', s.collector_id)] : []),
     ]);
   };
   void paint();
@@ -1705,6 +1707,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
         text: '구글은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
       ...(extra.length ? [setRow('어디서', '가져올 범위', extra)] : []),
+      ...(anyOn ? [collectorLink('google')] : []),
     ]);
   };
   void paint();

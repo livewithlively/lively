@@ -50,9 +50,10 @@ async function run() {
   window.fetch = async (href, opts) => {
     const url = new URL(href, 'https://fixture.test/');
     const q = url.searchParams, id = q.get('id'), kind = q.get('kind'), session = q.get('session_id');
-    calls.push({ path: url.pathname, kind, id, session, method: opts?.method || 'GET' });
+    calls.push({ path: url.pathname, kind, id, session, page: q.get('page'), method: opts?.method || 'GET' });
     const reply = (r, code = 200) => new Response(JSON.stringify(r), { status: code });
     if (url.pathname === '/api/ui/dash/members') return reply({ members: [{ id: 'reviewer', display_name: '팀장' }] });
+    if (url.pathname === '/api/ui/terminal/sessions') return reply({ sessions: [{ id: 'select-me', label: '선택한 대화' }] });
     if (url.pathname === '/api/ui/record/recommendations/news') {
       if (opts?.method === 'POST') {
         posts.push(JSON.parse(opts.body));
@@ -72,6 +73,7 @@ async function run() {
     const items = Array.from({ length: 18 }, (_, i) => ({
       name: '도구 ' + (i + 1), provided: true, workspace: false, allowed: null, applied: true,
       source: '시험 앱', reason: '워크스페이스에서 껐습니다.', restart_required: true,
+      settings: i === 0 ? '#/context/records' : '#/system/tools',
     }));
     return reply({
       kind, id, title: found?.title || '위키', status: found?.status || 'active',
@@ -82,7 +84,11 @@ async function run() {
       recommendations: id === 'news' ? [...recommendations, { ...recommendations[0], app: 'wrong', title: '다른 앱' }]
         : id === 'distill' ? [{ ...recommendations[0], app: 'distill', title:'지식 정리' }]
         : id === 'context' ? [{ ...recommendations[0], app: 'other', title:'다른 화면' }] : undefined,
-      groups: id === 'empty' ? [] : [{ kind: 'tools', items }, { kind: 'events', items: [{ name: '<img src=x onerror=fail()>' }] },
+      groups: id === 'company-brain' ? [
+        { kind: 'hooks', items: [{ name: '지식 소환', assigned: true, selected: false, applied: false, reason: '세션에서 껐습니다.' }] },
+        { kind: 'permissions_history', total: 2, page: Number(q.get('page')) || 1, more: q.get('page') !== '2',
+          items: [{ name: q.get('page') === '2' ? '두 번째 권한 변경' : '첫 권한 변경' }] },
+      ] : id === 'empty' ? [] : [{ kind: 'tools', items }, { kind: 'events', items: [{ name: '<img src=x onerror=fail()>' }] },
         { kind: 'subscriptions', items: [{ name: '새 글 검토', source: '편집 (editor) · 호출 규칙 post', reason: '사건 · 새 소식' }] }],
     });
   };
@@ -117,12 +123,12 @@ async function run() {
   check(!tile('꺼진 앱') && !tile('실패한 앱'), '중지 앱을 실행용 목록에서 제외');
   for (const alias of ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain']) {
     search(alias);
-    check(tile('WIKI') && tile('자료') && tile('수집 · 증류'), alias + '으로 관련 앱을 함께 찾는다');
+    check(tile('컴퍼니 브레인') && !tile('WIKI') && !tile('자료') && !tile('수집 · 증류'), alias + '으로 제품 한 개를 찾는다');
   }
   search('위키');
   const first = find('.v2-pad-item.is-first', pad);
-  const wiki = tile('WIKI');
-  openTile('WIKI');
+  const wiki = tile('컴퍼니 브레인');
+  openTile('컴퍼니 브레인');
   await wait();
   check(document.activeElement === selection(), '속성을 열면 대화상자에 초점');
   check(last().kind === 'screen' && last().id === 'knowledge' && !last().session, '기본 화면 식별');
@@ -175,6 +181,8 @@ async function run() {
   await wait();
   find('.st-fb', selection()).click();
   check(last().session === 'sid-1' && detailText().includes('세션 적용'), '현재 세션 명시');
+  check([...selection().querySelectorAll('button')].filter(b => b.textContent === '설정 열기').length === 2,
+    '앱과 같은 설정 경로를 항목마다 반복하지 않고 다른 설정은 유지');
   press('Escape');
   check(document.activeElement === input && input.value === '위키' && input.selectionStart === 0 && input.selectionEnd === 1 &&
     pad.scrollTop === before, '선택한 글과 스크롤 위치를 그대로 두고 원래 입력칸에 초점 복귀');
@@ -185,6 +193,28 @@ async function run() {
   find('[aria-label="닫기"]', lower).click();
   check(upper === selection() && document.activeElement === upper, '먼저 연 창이 닫혀도 위에 열린 창의 초점을 빼앗지 않음');
   press('Escape');
+  AP.state.me.product_apps = [{ id: 'company-brain', enabled: true, modules: {} }];
+  AP.appPropertiesRow('knowledge').run();
+  await wait();
+  check(last().kind === 'installed' && last().id === 'company-brain', '제품 앱의 속성을 읽음');
+  const push = text => {
+    const hit = [...selection().querySelectorAll('button')].find(b => b.textContent.trim() === text || b.getAttribute('aria-label') === text);
+    if (!hit) throw new Error('단추 없음 ' + text + ' ' + detailText());
+    hit.click();
+  };
+  push('세션 선택');
+  await wait();
+  push('선택한 대화');
+  await wait();
+  check(last().session === 'select-me', '세션을 직접 골라 적용 상태 조회');
+  find('.st-fb', selection()).click();
+  check(['담당 배정','세션 미선택','세션 미적용','세션에서 껐습니다.'].every(x => detailText().includes(x)), '배정과 선택 및 적용 제외 사유 구분');
+  selection().querySelectorAll('.st-fb')[1].click();
+  push('변경 이력 더 보기');
+  await wait();
+  check(last().page === '2' && last().session === 'select-me' && detailText().includes('첫 권한 변경') && detailText().includes('두 번째 권한 변경'), '세션과 이력 범위를 고정하고 다음 페이지를 이어 표시');
+  press('Escape');
+  delete AP.state.me.product_apps;
   AP.openAppProperties({ kind: 'installed', id: 'denied' });
   await wait();
   check(detailText().includes('권한이 없습니다') && !detailText().includes('비공개 제목'), '거절된 내용 숨김');
@@ -207,7 +237,8 @@ async function run() {
   pending();
   await wait();
   check(detailText().includes('표시할 항목이 없습니다.') && !detailText().includes('옛 요청'), '닫고 다시 열어도 옛 응답 무시');
-  check(calls.every(c => c.method === 'GET' && ['/api/ui/apps', '/api/ui/app-properties'].includes(c.path)), '쓰기, 앱 실행, 동의, 설치 없음');
+  check(calls.filter(c => c.path === '/api/ui/terminal/sessions').length === 1, '직접 세션을 고를 때만 목록 한 번 조회');
+  check(calls.every(c => c.method === 'GET' && ['/api/ui/apps', '/api/ui/app-properties', '/api/ui/terminal/sessions'].includes(c.path)), '쓰기, 앱 실행, 동의, 설치 없음');
   check(!location.hash && !document.querySelector('iframe'), '주소와 앱 실행 상태 유지');
   find('.st-gp header button', selection()).click();
   check(location.hash === '#/system/tools' && !selection(), '원래 담당 설정 화면 연결');

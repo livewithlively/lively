@@ -2,7 +2,7 @@
 // 하네스만 대역으로 바꿔 업무를 실제로 실행하거나 외부에 보내지 않는다.
 import { D, policyWorld } from "./test-world.mjs";
 await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record, open, callIt, token, attempt, mintToken, rest, scopes, P }) => {
-  const { enqueueSignal, deliverSignals, signalReceipt, validSignal } = await import(`${D}/agent-runtime/event-queue.js`);
+  const { enqueueSignal, deliverSignals, signalReceipt, validSignal, simulateSignal } = await import(`${D}/agent-runtime/event-queue.js`);
   const { parseAppManifest } = await import(`${D}/apps/manifest.js`);
   const { mintAppToken } = await import(D+"/apps/principal.js");
   const { workError } = await import(D+"/agent-runtime/contract.js");
@@ -53,6 +53,16 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
       JSON.stringify(effective)===JSON.stringify(api.json?.effective),[api.status,s?.queueTimeoutSec,s?.backoff]);
   }
   const before=await rules();
+  const sample={event_id:"pretend-1",fields:{tag:"work",subject:"보고",extra:"비공개 입력"}};
+  const tryRule=(field,event_id=sample.event_id)=>act("agent_trigger_preview",{agent:key,trigger:"mock",revision:0,
+    patch:{...spec,mapping:{title:"subject"}},sample:{...sample,event_id,fields:{...sample.fields,tag:field}}});
+  const positive=await tryRule("work"),negative=await tryRule("unrelated");
+  chk("가상 사건은 일치·변환·남은 횟수를 계산하고 업무를 예약하거나 시작하지 않는다",
+    positive.json?.simulation?.would_execute && positive.json.simulation.sender_check==="receipt_only" &&
+    positive.json.simulation.duplicate===false && positive.json.simulation.daily_remaining===24 &&
+    JSON.stringify(positive.json.simulation.fields)==='{"title":"보고"}' &&
+    negative.json?.simulation?.matched===false && negative.json.simulation.reasons.length>0 &&
+    !(await sql(W1,"SELECT id FROM agent_event_queue")).length,positive.text?.slice(0,160));
   chk("실제 앱의 사건·요청만 선택지에 있고 미리보기는 무효과",preview.ok && preview.json?.decision==="apply" &&
     before?.triggers.length===0 && before?.sources[0].app===app && before.sources[0].requests[0].key==="brief",preview.text?.slice(0,200));
   const created=await make("post",spec);
@@ -67,6 +77,18 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const bad = await Promise.all([make("post",{enabled:false}),make("new",{...spec,app:"another"}),make("bad",{...spec,member:"u2"}),make("missing",{...spec,name:"private"})]);
   chk("지난 판, 허용하지 않은 앱·수신자와 선언하지 않은 사건을 거절한다",bad.every(x=>!x.ok));
   const msg = { kind:"event",name:"post",event_id:"p1",fields:{tag:"work"} };
+  const verifySender=async()=>{
+    const [rule]=await sql(W1,`SELECT t.*,a.stage,a.routines,a.requesters,a.sponsor_member
+      FROM agent_work_trigger t JOIN agent a ON a.key=t.agent_key
+      WHERE t.agent_key=$1 AND t.key='overlap'`,[key]);
+    return inW(W1,()=>simulateSignal(rule,who,{...msg,event_id:"sender-check"}));
+  };
+  const verified=await verifySender();
+  const shadowed=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:1,patch:{priority:-1},sample});
+  chk("검증한 발신자의 규칙만 고르고 같은 업무의 다른 호출이 우선되면 실행하지 않는다",
+    verified.would_execute && verified.sender_check==="verified" && shadowed.json?.simulation?.matched &&
+    !shadowed.json.simulation.would_execute && shadowed.json.simulation.reasons.some(r=>r.includes("우선")) &&
+    !(await sql(W1,"SELECT id FROM agent_event_queue")).length);
   {
     const loop={...msg,event_id:"from-agent"};
     const viaTool=await act("app_signal",loop);
@@ -79,6 +101,8 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const appTicket=await inW(W1,()=>mintAppToken(who,app,who));
   const direct = await rest(appTicket.token,"POST","/api/ui/app-signal",{...msg,event_id:"two-paths"});
   const same = await callIt(appTicket.token,"app_signal",{...msg,event_id:"two-paths"});
+  const replayed=(await tryRule("work","two-paths")).json?.simulation;
+  chk("이미 받은 번호로 시험하면 중복이라고 표시하고 실행하지 않는다",replayed?.duplicate===true && !replayed.would_execute,replayed);
   chk("앱의 실제 사용자 동의와 토큰으로 API와 MCP를 함께 호출해도 중복되지 않는다",
     direct.status===200&&direct.json?.ids?.length===2&&same.ok&&same.json?.replayed&&same.json.ids[0]===direct.json.ids[0],
     [direct.status,JSON.stringify(direct.json)?.slice(0,100),same.text?.slice(0,100)]);
@@ -108,6 +132,14 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
     const first=sent.find(s=>s.routine==="digest");
     const started=await inW(W1,()=>P.resolvePolicy({...run.input,runId:"r87900",requester:first.requester,dutyId:first.routine,eventId:first.eventId}));
     const [r]=await sql(W1,"SELECT settings FROM agent_run_policy WHERE run_id='r87900'");
+    if (started.ok) {
+      const eventToken = await token("r87900");
+      const [duties,events]=await Promise.all(["agent_duties","agent_triggers"].map(name=>callIt(eventToken,name,{agent:key})));
+      const previewDuty=await callIt(eventToken,"agent_duty_preview",{agent:key,duty:"digest",patch:{title:"사건을 검토한다"}});
+      chk("앱 사건을 처리하는 독립 실행의 실제 토큰으로 자기 업무와 호출을 관리한다",
+        [duties,events].every(x=>x.json?.management?.independent && x.json.management.requested_by===null && x.json.apply_allowed) &&
+        previewDuty.json?.decision==="apply",[duties.ok,events.ok,previewDuty.ok]);
+    }
     chk("실제 사건과 미리보기의 판이 같고 기록에는 조건 본문이 남지 않는다",
       started.ok && r?.settings?.settingsRevision===preview.json?.settings_revision &&
       r.settings.sources?.delaySeconds==="trigger" && r.settings.sources?.dutyEnabled==="duty" &&
@@ -172,6 +204,10 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   chk("본인이 멈춘 호출은 같은 변경을 되돌릴 수 있다",off.json?.revision===2 && againOn.json?.revision===3,againOn.text?.slice(0,170));
   await emit("p3");
   await sql(W1,"UPDATE org_app_grant SET revoked_at=now() WHERE app_id=$1",[app]);
+  const denied=await verifySender();
+  chk("발행 권한을 철회한 사용자의 모의 호출도 실제 발송과 마찬가지로 거절한다",
+    !denied.allowed && !denied.would_execute && denied.sender_check==="denied" && !denied.fields &&
+    (await attempt(()=>emit("sender-check"))).status===403);
   await ready(); await sweep();
   chk("승인 회수 뒤 대기와 재개를 중단한다",sent.length===3 && !await inW(W1,()=>validSignal(a.ids[1],key)));
   await sql(W1,"UPDATE org_app_grant SET revoked_at=NULL WHERE app_id=$1",[app]);

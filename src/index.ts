@@ -41,16 +41,14 @@ import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 �
 import { liveSignedRouteDeps } from "./files/files-live.js";
 import { registerWebUi } from "./web.js";
 import { killAttachedPtys } from "./terminal/terminal-pty.js";
-import { registerProjectV6Routes } from "./project/project-routes.js";
+import { registerProjectV6Routes, projectSource } from "./project/project-routes.js";
 import { registerSessionLogRoutes } from "./sessions/session-log-routes.js";
 import { registerNasDownloadRoute, registerNasUploadRoute } from "./net/nas/nas-download-route.js";
 import { registerTransferRoutes } from "./transfer/routes.js";
 import { ee } from "./enterprise/registry.js"; // #1601 감사 CSV 내보내기는 Enterprise — 미탑재면 그 라우트가 없다
 import { registerPreviewRoutes } from "./preview/routes.js";
-import { getProject as v6GetProject, setProjectFolder as v6SetProjectFolder } from "./v6/project-store.js";
 import { isProjectMember as v6IsProjectMember } from "./v6/project-session-store.js";   // #1313 R21 — 멤버십 게이트는 세션 바인딩 모듈
 import { listProjectActivities } from "./v6/project-activity-store.js";
-import { createProjectFolder } from "./project/project-fs.js";
 import { stateRoot } from "./ops/state-dir.js";
 import { roots } from "./terminal/terminal-sessions.js";
 import { readyReport, gateBySchema } from "./ops/health.js";
@@ -393,17 +391,9 @@ registerWebUi(app, verifier, appServers);
 // v6(projects2) 상세 — 동일 파일/세션/타임라인 로직, 데이터만 v6 project. folder 비면 lazy 생성(데이터 쓰기, 스키마 불변).
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {
-  getProject: async (id) => {
-    const p = await v6GetProject(id);
-    return p ? { id: p.id, name: p.name, folder: p.folder } : undefined;
-  },
+  ...projectSource,
   isProjectMember: (id, m) => v6IsProjectMember(id, m),
   listProjectActivities: (id, a, l, o) => listProjectActivities(id, a, l, o),
-  ensureFolder: async (project) => {
-    const folder = await createProjectFolder(project.id);
-    await v6SetProjectFolder(project.id, folder, { source: "web" });
-    return folder;
-  },
 });
 // 세션이력 회수·수집(#905 C1) — 트랜스크립트 델타 offset-CAS append + watermark. 캡처 훅(kit)이 POST 한다.
 registerSessionLogRoutes(app, verifier);

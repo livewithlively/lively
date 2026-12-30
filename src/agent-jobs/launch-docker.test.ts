@@ -480,6 +480,16 @@ await t("C2 격리 박스 · 홈 없는 작업 — 그 사람의 계정 · 홈�
   } finally { tr.done(); }
 });
 
+await t("C2a 업무가 정한 메모리와 스왑 상한을 실행 번호로 확인하고 작업에 적용한다", async () => {
+  const tr = realTree();
+  try {
+    const { d, rec } = fakeDeps(tr, {memoryMaxMb:async id => id===42 ? 512 : 2048});
+    await launchDockerJob(row({ homeless:true, account_kind:"api_key", account_member:null, requester:"app-srv-member" }), SECRET, d);
+    assert.equal(rec.args![rec.args!.indexOf("--memory") + 1], "512m");
+    assert.equal(rec.args![rec.args!.indexOf("--memory-swap") + 1], "512m");
+  } finally { tr.done(); }
+});
+
 await t("C3 비격리 박스 · 구독 — OS 계정을 만들지 않고 그 사람의 프로필 폴더를 붙인다 · 게이트웨이 uid · 정책의 설정 폴더 = 프로필 뿌리 아래 그 폴더 하나", async () => {
   const tr = realTree();
   try {
