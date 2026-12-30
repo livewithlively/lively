@@ -83,7 +83,7 @@ jobs:
         shell: bash
         run: |
           pick() { xcrun simctl list devices available -j | NAME="$1" python3 -c 'import json,sys,os;d=json.load(sys.stdin)["devices"];r=[(k,x["udid"]) for k,v in sorted(d.items()) for x in v if x["name"]==os.environ["NAME"]];print(r[-1][1] if r else "")'; }
-          UDID="$(pick 'iPhone Duo')"
+          UDID="$(pick 'iPhone 17')"
           test -n "$UDID"; echo "UDID=$UDID" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true
           xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b >/dev/null
@@ -94,12 +94,12 @@ jobs:
           xcrun simctl status_bar "$UDID" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl openurl "$UDID" https://demo.lively.test:8443/ui/ || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
-          if true; then
+          if false; then
             git clone -q https://github.com/tatsuz0u/foldctl.git "$RUNNER_TEMP/foldctl"; git -C "$RUNNER_TEMP/foldctl" checkout -q be3846f6b7371945c7c3eda973ff02ce330c9032
             "$RUNNER_TEMP/foldctl/foldctl" "$UDID" | tee "$SHOTS/fold.txt"; xcrun simctl io "$UDID" enumerate > "$SHOTS/enumerate.txt" 2>&1 || true
           fi
 
-      - name: 옆 열 단추 누르기
+      - name: 일반 아이폰의 탭과 상단 단추 누르기
         shell: bash
         run: |
           RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"; RC=0
@@ -109,13 +109,8 @@ jobs:
             mkdir -p "$SHOTS/v$V"; xcrun simctl terminate "$UDID" io.lvly.app 2>/dev/null || true
             rm -f "$(xcrun simctl get_app_container "$UDID" io.lvly.app data)/Documents/probe.txt"
             SIMCTL_CHILD_LV_VARIANT=$V xcrun simctl launch "$UDID" io.lvly.app >/dev/null; sleep 5
-            for O in landscape-left portrait landscape-right landscape-left portrait; do
-              "$FOLD" "$UDID" --hinge open --orientation "$O"; sleep 5
-              LAST="$(probe | grep -o 'WIN [0-9]*x[0-9]*' | tail -1)"; echo "v$V $O -> $LAST"
-              [ "$LAST" = "WIN 951x669" ] && break
-            done
             TEST_RUNNER_SHOT_DIR="$SHOTS/v$V" TEST_RUNNER_CTL=https://demo.lively.test:8443 TEST_RUNNER_LV_VARIANT=$V \
-              xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:ScreenE2E/ScreenTests/testColumnTaps -resultBundlePath "$RUNNER_TEMP/v$V.xcresult" > "$RUNNER_TEMP/v$V.log" 2>&1 || RC=1
+              xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:ScreenE2E/ScreenTests/testPhoneTaps -resultBundlePath "$RUNNER_TEMP/v$V.xcresult" > "$RUNNER_TEMP/v$V.log" 2>&1 || RC=1
             grep -E "error:|^Test Case .*(passed|failed)|Testing failed" "$RUNNER_TEMP/v$V.log" | sort -u | head
             cp "$RUNNER_TEMP/v$V.log" "$RUNNER_TEMP/keep-v$V.log"; probe > "$SHOTS/v$V/probe.txt"; cat "$SHOTS/v$V/taps.txt" || true
           done
