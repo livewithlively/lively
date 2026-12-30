@@ -204,6 +204,18 @@ export async function sessionPastes(id: string, harness?: string | null): Promis
   return !SHELL_CMDS.has(fg);
 }
 
+// #7101. 코덱스는 글과 Enter를 한 번에 읽으면 Enter까지 줄바꿈으로 넣는다.
+// 이동·복구 안내는 사용자가 지켜보지 않아도 이어져야 하므로 붙여넣기의 끝을 명시한다.
+export const codexNotice = (harness: string, text: string): boolean =>
+  harness === "codex" && text.startsWith("[라이블리] ");
+
+export type SessionInput = "keys" | "claude" | "codex";
+export async function sessionInput(id: string, harness?: string | null): Promise<SessionInput> {
+  const key = harness || await getOpt(id, "@box_harness");
+  if (key === "codex") return "codex";
+  return key && await sessionPastes(id, key) ? "claude" : "keys";
+}
+
 /**
  * 리터럴 글을 싣는 argv 들(규약 ④) — 바이트 상한으로 자르고, **끝의 `;` 는 바이트(-H 3b)로** 싣는다.
  *  tmux 는 `;` 로 끝나는 인자를 명령 구분자로 읽어 그 `;` 하나를 먹는다(rc 0 · 아무 경고 없음): `foo;` → `foo` · `foo;;` → `foo;` ·
@@ -237,6 +249,8 @@ export interface SendKeysOpts {
   /** 지원이 확인된 입력창에서 글을 붙여넣기 조각으로 싣는다. psmux 는 무시한다(입력 표면이 다르다 — 규약 ③).
    *  글이 키(제어 글자)로 **시작하면** 무시한다(LEADING_KEY 머리말). */
   paste?: boolean;
+  /** 코덱스에 보내는 자동 안내. 윈도우에서도 붙여넣기 경계를 보낸다. */
+  codexNotice?: boolean;
 }
 
 export interface SendKeysPlan {
@@ -275,7 +289,11 @@ export function withoutPasteMarks(text: string): string {
 export function sendKeysPlan(id: string, text: string, bin: string, opts: SendKeysOpts = {}): SendKeysPlan {
   const oneLine = oneLineOf(text);
   if (isPsmuxBin(bin)) {
-    return { oneLine, keys: oneLine ? inputToSendKeysArgv(id, oneLine) : [], enter: ["send-keys", "-t", id, "0x0d"] };
+    // 500자에 양쪽 표지 12자를 더해도 psmux 호출 한 번의 512개 한도를 지킨다.
+    const keys = opts.codexNotice && !startsWithKey(oneLine)
+      ? piecesToPaste(withoutPasteMarks(oneLine)).flatMap(piece => inputToSendKeysArgv(id, PASTE_OPEN + piece + PASTE_CLOSE))
+      : inputToSendKeysArgv(id, oneLine);
+    return { oneLine, keys, enter: ["send-keys", "-t", id, "0x0d"] };
   }
   //  `--` — 텍스트가 `-` 로 시작하면 tmux 가 그걸 **옵션으로 읽는다**(실측: `-foo` 는 `unknown flag -f` 로 거절,
   //   `-R` 은 조용히 삼켜져 한 글자도 안 간다). 마크다운 목록(«- 이거 해 줘») 으로 시작하는 지시가 그렇게 사라지고,
@@ -286,7 +304,7 @@ export function sendKeysPlan(id: string, text: string, bin: string, opts: SendKe
   //   (2.1.301 키 읽기 — 붙여넣기 중 2초 무입력이면 흘려보냄). 조각끼리는 잇지 않는다: 한 묶음의 글 바이트를 조각 하나(≤2KB)로 묶어 둔다.
   const lead = oneLine.match(LEADING_KEYS)?.[0] ?? "";
   const keys = !oneLine ? []
-    : opts.paste && !lead
+    : (opts.paste || opts.codexNotice) && !lead
       ? piecesToPaste(withoutPasteMarks(oneLine)).flatMap((piece) => chunkTmuxCommands([hexKeys(id, PASTE_OPEN), ...literalArgv(id, piece), hexKeys(id, PASTE_CLOSE)]))
       : [...leadKeysArgv(id, lead), ...literalArgv(id, oneLine.slice(lead.length))];   // 맨 앞 키는 바이트로(위 LEADING_KEYS)
   return { oneLine, keys, enter: ["send-keys", "-t", id, "Enter"] };

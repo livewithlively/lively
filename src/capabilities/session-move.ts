@@ -27,6 +27,7 @@ export function moveRequest(i:Input):MoveRequest {
 export const sessionMoveCapabilities: Capability[]=[{
   name:"session_move",title:"현재 실행의 이동 예약",scope:"memory",mutates:true,
   description:"이 일에 꼭 필요한 기기나 사양이 지금 컴퓨터에 없고 session_resources의 조절로도 풀 수 없을 때, 이 턴이 끝난 다음 다른 컴퓨터로 옮겨 달라고 예약한다. 같은 대화와 작업 폴더가 옮긴 자리에서 이어진다. "
+    +"웹사이트나 검증 서버에 접속하려는 경우에는 먼저 현재 자리에서 브라우저나 허용된 원격 실행 경로를 쓴다. 접속이 거절됐다는 이유만으로 이동하지 않는다. "
     +"reserved면 remaining에 적은 일을 지금 하지 말고 턴을 마친다. already-planned는 이미 옮기기로 했다는 뜻이다. unsupported·unavailable은 예약되지 않은 것이니(까닭은 why), 지금 자리에서 할 수 있는 만큼 하고 무엇이 필요한지 사용자에게 알린다. "
     +"중앙과 격리된 실행 공간이 있는 컴퓨터, 이 에이전트에 정해 둔 컴퓨터만 고를 수 있다. 그 밖의 컴퓨터는 사람이 화면에서 고른다. 직접 세션을 종료하지 않는다.",
   input,expose:{mcp:true,rest:false},
