@@ -77,12 +77,12 @@ final class ScreenTests: XCTestCase {
 
     /// 듀오 옆 열의 단추를 사람 손가락 자리로 누르고 무엇이 열리는지 적는다(#7088).
     func testColumnTaps() throws {
-        app.activate(); pause(3); answerAlerts()
+        app.launchEnvironment["LV_VARIANT"] = env("LV_VARIANT"); app.launch(); pause(6); answerAlerts()
         app.open(URL(string: "lively://open?ws=00000000-0000-4000-8000-000000000001")!); pause(6); answerAlerts(); pause(2)
         var log: [String] = []
         func say(_ s: String) { log.append(s); note("taps", log.joined(separator: "\n")) }
         guard let now = get("/__ctl/scene?id=home", Now.self) else { XCTFail("scene"); return }
-        say("home done=\(waitDone(now.n, "done", 60)?.done ?? false) web=\(app.webViews.firstMatch.frame)")
+        say("home done=\(waitDone(now.n, "done", 90)?.done ?? false)"); _ = app.webViews.firstMatch.waitForExistence(timeout: 60); say("web=\(app.webViews.firstMatch.frame)")
         answerAlerts(); both("0-home")
         let web = app.webViews.firstMatch.coordinate(withNormalizedOffset: .zero)
         func at(_ x: CGFloat, _ y: CGFloat) { web.withOffset(CGVector(dx: x, dy: y)).tap() }

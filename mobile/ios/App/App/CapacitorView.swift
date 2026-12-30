@@ -49,8 +49,7 @@ private final class DockWorkspaceController: UIViewController {
         fill(view, with: overlay)
         addChild(dock)
         fill(overlay, with: dock.view)
-        overlay.tabBar = dock.tabBar
-        overlay.host = dock.view
+        overlay.dock = dock
         TapProbe.root = view; TapProbe.overlay = overlay; TapProbe.bar = dock.tabBar; TapProbe.nav = navigation
         TapProbe.log("START variant=\(TapProbe.variant)"); TapProbe.install()
         dock.didMove(toParent: self)

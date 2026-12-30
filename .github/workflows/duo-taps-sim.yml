@@ -105,7 +105,7 @@ jobs:
           RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"; RC=0
           FOLD="$RUNNER_TEMP/foldctl/foldctl"
           probe() { cat "$(xcrun simctl get_app_container "$UDID" io.lvly.app data)/Documents/probe.txt" 2>/dev/null; }
-          for V in ${VARIANTS:-0 1 2 3}; do
+          for V in ${VARIANTS:-1 0}; do
             mkdir -p "$SHOTS/v$V"; xcrun simctl terminate "$UDID" io.lvly.app 2>/dev/null || true
             rm -f "$(xcrun simctl get_app_container "$UDID" io.lvly.app data)/Documents/probe.txt"
             SIMCTL_CHILD_LV_VARIANT=$V xcrun simctl launch "$UDID" io.lvly.app >/dev/null; sleep 5
@@ -114,10 +114,10 @@ jobs:
               LAST="$(probe | grep -o 'WIN [0-9]*x[0-9]*' | tail -1)"; echo "v$V $O -> $LAST"
               [ "$LAST" = "WIN 951x669" ] && break
             done
-            TEST_RUNNER_SHOT_DIR="$SHOTS/v$V" TEST_RUNNER_CTL=https://demo.lively.test:8443 \
+            TEST_RUNNER_SHOT_DIR="$SHOTS/v$V" TEST_RUNNER_CTL=https://demo.lively.test:8443 TEST_RUNNER_LV_VARIANT=$V \
               xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:ScreenE2E/ScreenTests/testColumnTaps -resultBundlePath "$RUNNER_TEMP/v$V.xcresult" > "$RUNNER_TEMP/v$V.log" 2>&1 || RC=1
             grep -E "error:|^Test Case .*(passed|failed)|Testing failed" "$RUNNER_TEMP/v$V.log" | sort -u | head
-            probe > "$SHOTS/v$V/probe.txt"; cat "$SHOTS/v$V/taps.txt" || true
+            cp "$RUNNER_TEMP/v$V.log" "$RUNNER_TEMP/keep-v$V.log"; probe > "$SHOTS/v$V/probe.txt"; cat "$SHOTS/v$V/taps.txt" || true
           done
           tail -5 "$RUNNER_TEMP/serve.log"; exit $RC
 
