@@ -117,7 +117,10 @@ export function mountProjectHub(host: HTMLElement, o: HubOpts): void {
     //  Esc — 위에 뜬 것(태스크 모달 · 팝오버)이 있으면 그쪽 몫이다.
     //   · 이미 누가 그 Esc 를 썼으면(자료 부품의 «고르기 풀기» 등) 닫지 않는다 · 파일 뷰어(.ov-back)·우클릭 메뉴가 떠 있으면 그쪽 먼저.
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.pjv-tm-back, .pjv-menu, .ov-back, .pn-ctx')) closeToolModal(); };
-    const onHash = (): void => closeToolModal();
+    //  주소가 바뀌면 닫는다(다른 화면으로 갔다). 단 **이 프로젝트 주소로 돌아온 것**은 예외 — 이 창에서 연 태스크 창이 닫히며
+    //   제가 넣은 주소 항목을 pop(history.back) 한 것이다(taskmodal/shell.ts closeModal 'user'). 그때 같이 닫으면
+    //   태스크 창의 ✕·Esc 한 번에 이 창까지 사라져, 목록으로 돌아가지 못하고 프로젝트 화면으로 튕겼다.
+    const onHash = (): void => { if (location.hash.split('?')[0] !== '#/projects2/p/' + pid) closeToolModal(); };
     document.addEventListener('keydown', onKey);
     window.addEventListener('hashchange', onHash);
     modalOff = () => { document.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', onHash); };
