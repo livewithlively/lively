@@ -29,6 +29,7 @@ import { pushTapUrl } from "../../../kit/client-core/push.mjs";
 import { pageKind, workspaceHome, startTarget, startNotice, pendingAlive, localNotificationId } from "./pages.mjs";
 import { until, workspaceDrawn, STUCK_MS, PASSING_MS } from "./launch.mjs";
 import { newLoginKeys, newInstallationSecret, uuidv4 } from "./crypto.mjs";
+import { phones } from "../../../web/standalone/phone-platform.ts";
 import { saveDocument } from "./save-file.mjs";
 
 /* global __LIVELY_ENV__ */
@@ -68,7 +69,8 @@ const LivelySave = registerPlugin("LivelySave");
 const LivelyShare = registerPlugin("LivelyShare");
 //  iOS 의 켤 때 화면을 걷는 플러그인(LivelyLaunchCover.swift, #6916) — 안드로이드엔 없다.
 const LivelyLaunch = registerPlugin("LivelyLaunch");
-const platform = () => Capacitor.getPlatform();               // "ios" | "android"
+const platform = () => Capacitor.getPlatform();
+const device = phones[platform()];
 
 // ── 공유 창 준비 (#6565) ─────────────────────────────────────────────────────────
 //  아이폰 공유 시트의 «Lively»(공유 확장)는 앱과 **다른 프로세스**라 이 웹뷰의 로그인 쿠키 · 저장소를 보지 못한다.
@@ -93,7 +95,7 @@ function sharePrefs() {
 }
 
 async function syncShare(home) {
-  if (platform() !== "ios") return;
+  if (device.shareSession !== "extension") return;
   try { await LivelyShare.save({ url: home.url, prefs: sharePrefs() }); } catch { /* 공유 창만 못 쓸 뿐 — 앱은 그대로 */ }
 }
 
@@ -101,14 +103,14 @@ async function syncShare(home) {
 
 /** 덮개를 걷는다 — 이미 걷었으면 네이티브가 아무 일도 하지 않는다. 덮개를 모르는 옛 앱에서는 부름이 실패하고 끝난다. */
 async function hideCover() {
-  if (platform() !== "ios") return;
+  if (device.launchCover !== "native") return;
   await painted();                                            // 바꾼 화면이 칠해지기 전에 걷으면 옛 화면이 비친다
   try { await LivelyLaunch.hide(); } catch { /* 네이티브의 한도가 걷는다 */ }
 }
 
 /** 워크스페이스 문서 — 첫 화면이 다 그려지면 걷는다. 상단 바가 섰다는 알림은 문서 시작 때부터 들어야 놓치지 않는다. */
 async function hideCoverWhenDrawn() {
-  if (platform() !== "ios") return;
+  if (device.launchCover !== "native") return;
   let bar = !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.livelyPhoneChrome);
   window.addEventListener("lively:native-phone-ready", (e) => { if (e.detail && (e.detail.headerVisible || e.detail.terminal)) bar = true; });
   await workspaceDrawn(document, () => bar);
@@ -142,7 +144,7 @@ function deviceName() {
 function appOrigin() {
   const w = typeof window.WEBVIEW_SERVER_URL === "string" ? window.WEBVIEW_SERVER_URL : "";
   if (w) return w.replace(/\/+$/, "");
-  return platform() === "android" ? "https://localhost" : "capacitor://localhost";
+  return device.origin;
 }
 
 /** 시작 화면으로 — 물음표 뒤 표식(startNotice)이 무엇이 있었는지 말한다. */
@@ -244,7 +246,7 @@ async function ensurePush() {
   if (pushAsked) return;
   pushAsked = true;
   try {
-    if (platform() === "android") {
+    if (device.notifications === "channels") {
       //  파이어베이스 설정(google-services.json)이 없는 빌드(시험 빌드)는 푸시 등록에서 앱이 죽는다 — FirebaseMessaging 이
       //  예외를 던지고 Capacitor 는 플러그인 안의 예외를 다시 던진다. 그래서 권한을 묻기 전에 먼저 물어보고 건너뛴다.
       const support = await LivelyShell.pushSupport().catch(() => null);
@@ -254,7 +256,7 @@ async function ensurePush() {
     if (perm.receive === "prompt" || perm.receive === "prompt-with-rationale") perm = await PushNotifications.requestPermissions();
     pushState.permission = perm.receive;
     if (perm.receive !== "granted") return;
-    if (platform() === "android") {
+    if (device.notifications === "channels") {
       //  알림 칸(채널) — 사람이 휴대폰 설정에서 «라이블리 알림» 하나로 켜고 끈다. 중요도 높음 = 화면 위로 잠깐 내려온다.
       await PushNotifications.createChannel({ id: CHANNEL, name: "라이블리 알림", description: "AI 가 확인을 기다리거나 일을 마쳤을 때, 누가 나를 불렀을 때 옵니다.", importance: 4, visibility: 0, vibration: true });
     }
@@ -298,7 +300,7 @@ function openFromPush(data) {
 
 /** 안드로이드 — 앱이 열려 있으면 FCM 알림은 OS 가 띄우지 않는다. 같은 제목 · 본문으로 직접 띄운다(iOS 는 presentationOptions 가 한다). */
 async function showForeground(n) {
-  if (platform() !== "android") return;
+  if (device.notifications !== "channels") return;
   try {
     const data = n && n.data && typeof n.data === "object" ? n.data : {};
     await LocalNotifications.schedule({
@@ -324,7 +326,7 @@ function listen() {
   PushNotifications.addListener("pushNotificationActionPerformed", (a) => openFromPush(a && a.notification && a.notification.data));
   PushNotifications.addListener("pushNotificationReceived", (n) => { void showForeground(n); });
   LocalNotifications.addListener("localNotificationActionPerformed", (a) => openFromPush(a && a.notification && a.notification.extra));
-  if (platform() === "android") {
+  if (device.back === "activity") {
     //  뒤로 단추 — 웹 화면에 뒤로 갈 곳이 있으면 뒤로, 없으면 앱을 내린다(끄지 않는다 — 다시 열면 그 화면 그대로).
     App.addListener("backButton", ({ canGoBack }) => { if (canGoBack) history.back(); else void App.minimizeApp(); });
   }
@@ -336,7 +338,10 @@ function exposeBridge() {
     value: Object.freeze({
       platform: platform(),
       version: ENV.version,
-      ...(platform() === "android" ? { saveFile: (file) => saveDocument(LivelySave, file) } : {}),
+      saveFile: device.saveFile({
+        share: (files) => navigator.share({ files }),
+        document: (file) => saveDocument(LivelySave, file),
+      }),
       push: Object.freeze({ status: async () => ({ ...pushState }) }),
     }),
     configurable: false, writable: false,
@@ -409,7 +414,7 @@ async function onStartPage() {
 /** 계정 서버 로그인 화면에 닿았다 — 로그인이 풀렸다. 이 휴대폰의 푸시를 끊고 시작 화면으로. */
 async function onSignedOut() {
   //  공유 창 몫(로그인 쿠키 · 주소)부터 지운다 — 아래 망 요청을 기다리는 사이 앱이 꺼져도 공유 창이 옛 로그인으로 보내지 않게(#6565).
-  if (platform() === "ios") { try { await LivelyShare.clear(); } catch { /* 없다 */ } }
+  if (device.shareSession === "extension") { try { await LivelyShare.clear(); } catch { /* 없다 */ } }
   try {
     const inst = await installation();
     await CapacitorHttp.post({
@@ -427,7 +432,7 @@ async function onSignedOut() {
 async function main() {
   if (window.__livelyShell) return;                            // 같은 문서에 두 번(주입 + index.html 의 script) 들어와도 한 번만
   window.__livelyShell = true;
-  if (!Capacitor.isNativePlatform()) return;                   // 보통 브라우저에서 열린 문서 — 앱 기능이 없다
+  if (!Capacitor.isNativePlatform() || !device) return;                   // 보통 브라우저에서 열린 문서 — 앱 기능이 없다
   const kind = pageKind(location.href, CFG, [appOrigin()]);
   if (kind === "foreign") return;                              // 우리 화면이 아니다 — 앱 기능을 열지 않는다
   listen();

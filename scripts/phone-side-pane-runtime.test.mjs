@@ -337,24 +337,28 @@ ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <script>window.__MODE = ${JSON.stringify(mode)};</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
 
-async function run(mode, w, h) {
+async function run(mode, w, h, ua) {
   //  ⚠ 앱 화면은 샌드박스(불투명 오리진) 프레임이다. 사이트 격리를 켜 두면 그 프레임이 다른 프로세스로 떠서 가상 시간을 안 따르고
   //   (부모가 끝난 뒤에야 뜬다) 초점도 못 받는다(document.hasFocus() = false). 같은 프로세스로 띄운다(실측 2026-10-08).
   //  창 크기 = 보이는 영역 + 크롬 머리(맥 헤드리스 143px, 다른 곳은 다를 수 있다). 문턱(폭 ≤640 · 높이 ≤500)이 머리 크기와 무관하게 맞도록 고른다.
   //   기대값은 페이지 안의 innerWidth · innerHeight 로 잰다(폭은 크롬 최소 500).
   const dom = await dumpDom(chrome, { html: page(mode), copy: CSS, prefix: "phone-side-", virtualTimeBudget: 60000,
-    args: [`--window-size=${w},${h}`, "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"] });
+    args: [...(ua ? [`--user-agent=${ua}`] : []), `--window-size=${w},${h}`, "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process"] });
   const res = readOut(dom);
   if (res.text === null) return { fatal: `페이지가 결과를 안 냈다(out=${JSON.stringify(res.out)}): ` + dom.slice(0, 600) };
   return JSON.parse(res.text);
 }
-const [P, F, T, D] = await Promise.all([run("phone", 402, 700), run("flat", 844, 480), run("tablet", 768, 1100), run("desktop", 1440, 1000)]);
-if (process.env.DEBUG) console.log(JSON.stringify({ P, F, T, D }, null, 1));
+const [P, F, T, D, I, A] = await Promise.all([
+  run("phone", 402, 700), run("flat", 844, 480), run("tablet", 768, 1100), run("desktop", 1440, 1000),
+  run("phone", 390, 800, "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 LivelyMobile/2.0.1"),
+  run("phone", 360, 708, "Mozilla/5.0 (Linux; Android 16) Chrome/145 Mobile LivelyMobile/2.0.1"),
+]);
+if (process.env.DEBUG) console.log(JSON.stringify({ P, F, T, D, I, A }, null, 1));
 
 let pass = 0, fail = 0;
 const Js = (v) => JSON.stringify(v);
 const check = (cond, n, got) => { if (cond) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n} :: 실제 ${Js(got)}`); } };
-for (const [nm, r] of [["폰", P], ["눕힌 폰", F], ["태블릿", T], ["데스크톱", D]]) {
+for (const [nm, r] of [["아이폰 앱", I], ["안드로이드 앱", A], ["폰", P], ["눕힌 폰", F], ["태블릿", T], ["데스크톱", D]]) {
   if (r.fatal || r.err) { fail++; console.error(`FAIL  ${nm} 장면이 던졌다: ${String(r.fatal || r.err).split("\n")[0]}`); }
 }
 const p = P.p || {};
@@ -373,6 +377,11 @@ check(shows(F) && shows(T), "H4 눕힌 폰 · 태블릿 머리줄에는 [붙은 
 const fits = (a) => !!a && Js(a.labels) === Js(["세션 자료 열기", "더 보기", "메뉴와 입력창 접기"]) && !a.spill.length && a.inside && a.apart && a.vw && !a.err;
 check(fits(p.acts) && fits(p.acts1), "H8 폰 오른쪽 위 단추가 넘치거나 겹치지 않는다", { both: p.acts, move: p.acts1 });
 check(p.acts?.folded && p.acts?.restored && !D.q?.acts?.folded, "H10 폰에서만 접고 펴며 쓰던 글은 남는다", p.acts);
+for (const [os, v] of [["아이폰", I], ["안드로이드", A]]) {
+  const actions = v.p?.acts;
+  check(actions?.folded && actions?.restored && fits(actions), os + " 세션 접기와 초안 복원", actions);
+  check(Js(v.pick) === Js([true, true, true, "19"]), os + " 알림이 뜬 채 마지막 컴퓨터 선택", v.pick);
+}
 for (const v of [P, F]) check(Js(v.pick) === Js([true, true, true, "19"]), "긴 목록은 알림이 떠 있어도 마지막 컴퓨터와 바꾸기를 누를 수 있다", v.pick);
 check(!!p.acts && p.acts.row && p.acts.forks === 1 && !p.acts1.row && !!D.q && !D.q.acts.row, "H9 폰 [⋯] 창에 «세션 복제» 줄 · 누르면 onFork · 복제할 수 없는 세션과 데스크톱에는 없다", { phone: p.acts, no: p.acts1, desktop: D.q && D.q.acts });
 check(!!hp.h5 && hp.h5.hidden && hp.h5.disp === "none", "H5 null 이면 숨는다", hp.h5);

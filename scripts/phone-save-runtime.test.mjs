@@ -26,10 +26,7 @@ for (const [f, s] of makers) {
     ok(at > 0 && /body\.append(Child)?\(a\)/.test(near.slice(0, at)), `21 ${f} — 문서에 붙인 뒤 누른다`, near.slice(0, 160));
   }
 }
-const SHELL = read("web/lib/phone-save.ts"), TERM = read("web/standalone/phone-save.ts"), RT = read("web/v2/app-ui-runtime.ts");
-const pick = (s, re) => { const m = re.exec(s); assert.ok(m, "사본과 정본을 견줄 자리를 못 찾았다 " + re); return m[1]; };
-same(pick(TERM, /SAVE_MSG = '([^']+)'/), pick(SHELL, /SAVE_MSG = '([^']+)'/), "12 터미널 사본의 신호 이름이 정본과 같다");
-same(pick(TERM, /isPhoneApp\([^)]*\): boolean \{\n([^\n]+)/), pick(SHELL, /isPhoneApp\([^)]*\): boolean \{\n([^\n]+)/), "12 터미널 사본의 판정이 정본과 같다");
+const RT = read("web/v2/app-ui-runtime.ts");
 ok(/installPhoneSave\(\);/.test(read("web/main.ts")) && /installPhoneSave\(\);/.test(read("web/standalone/terminal.entry.ts")), "12 셸과 터미널이 부팅 때 단다");
 ok(/NSPhotoLibraryAddUsageDescription/.test(read("mobile/ios/App/App/Info.plist")), "아이폰 앱에 «사진에 저장» 을 묻는 문구가 있다(없으면 공유 창의 [이미지 저장] 이 사진 보관함 «전체» 접근을 묻는다 — iOS 26 실측)");
 
@@ -76,12 +73,20 @@ async function page() {
       return mode !== "cancel";
     } };
   }
+  if (window.BRIDGE && !android) {
+    window.livelyApp = { saveFile: async (file) => {
+      R.bridgeCalls = (R.bridgeCalls || 0) + 1;
+      await navigator.share({ files: [file] });
+      return true;
+    } };
+  }
   SHELL.installPhoneSave();
 
   R.stop1 = link(blobUrl("가나", "application/pdf"), "보고서.pdf");
   if (R.stop1) await until(() => calls.length || (window.NO_SHARE && text("#toasts")));
   else await sleep(120);   // 브라우저는 저장 창을 호출하지 않는다.
   R.r1 = take(); R.card1 = !!card();
+  if (window.BRIDGE && !android) return R;
   if (android) {
     if (window.NO_SHARE || !R.stop1) { R.notice = !!text("#toasts"); return R; }
     mode = "cancel"; link(blobUrl("원문"), "보존.txt"); await until(card); R.cancel = take();
@@ -168,13 +173,13 @@ async function page() {
 }
 
 const dir = mkdtempSync(path.join(tmpdir(), "phone-save-src-"));
-const run = async (ua, noShare = false) => {
+const run = async (ua, noShare = false, bridge = false) => {
   const inner = (js, call) => `<!doctype html><meta charset="utf-8"><body><script>window.shared = 0; Object.defineProperty(navigator, "share", { configurable: true, value: async () => { window.shared++; } });</script><script>${js}</script><script>${call}
     window.run = (n) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([n], { type: "text/plain" })); a.download = n; document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(a.href); };</script>`;
   writeFileSync(path.join(dir, "board.html"), inner(shellJs, "SHELL.installPhoneSave();"));
   writeFileSync(path.join(dir, "term.html"), inner(termJs, "TERM.installPhoneSave();"));
   writeFileSync(path.join(dir, "file.csv"), "a,b");
-  const html = `<!doctype html><meta charset="utf-8"><body><img id="pending" src="${WAIT_FOR_PAGE_RESULT_PATH}" alt="" hidden><div id="toasts"></div><pre id="out">PENDING</pre><script>${shellJs}</script><script>window.NO_SHARE = ${noShare}; window.RUNTIME = ${JSON.stringify(runtime).replace(/<\//g, "<\\/")};</script><script>
+  const html = `<!doctype html><meta charset="utf-8"><body><img id="pending" src="${WAIT_FOR_PAGE_RESULT_PATH}" alt="" hidden><div id="toasts"></div><pre id="out">PENDING</pre><script>${shellJs}</script><script>window.NO_SHARE = ${noShare}; window.BRIDGE = ${bridge}; window.RUNTIME = ${JSON.stringify(runtime).replace(/<\//g, "<\\/")};</script><script>
     (${page})().catch((e) => ({ error: String(e && e.stack || e) })).then((r) => { document.getElementById("out").textContent = JSON.stringify(r) + "ENDRESULT"; document.getElementById("pending").removeAttribute("src"); });</script>`;
   const o = readOut(await dumpDom(chrome, { html, serve: true, realTime: true, prefix: "phone-save-", timeoutMs: 60000, copy: ["board.html", "term.html", "file.csv"].map((n) => path.join(dir, n)), args: ua ? [`--user-agent=${ua}`] : [] }));
   assert.notEqual(o.text, null, "페이지가 결과를 내지 않았다 " + o.out);
@@ -182,6 +187,8 @@ const run = async (ua, noShare = false) => {
 };
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 LivelyMobile/2.0.1";
 try {
+  const next = await run(IPHONE, false, true);
+  same([next.bridgeCalls, next.r1], [1, [[["보고서.pdf", "application/pdf", "가나"]]]], "아이폰도 앱의 공통 저장 기능을 먼저 쓴다");
   const r = await run(IPHONE);
   same([r.stop1, r.r1, r.card1], [true, [[["보고서.pdf", "application/pdf", "가나"]]], false], "1 누르면 공유 창에 그 파일이 한 번 간다 · 원래 이동은 막는다");
   same(r.r4a, [[["늦음.txt", "text/plain", "늦음"]]], "4 늦게 끝난 파일도 먼저 공유 창을 불러 본다");
@@ -221,5 +228,5 @@ try {
   const n = await run(IPHONE, true);
   same([n.stop1, n.r1], [false, []], "18 공유 창이 없는 옛 아이폰 — 가로채지 않는다");
 } finally { rmSync(dir, { recursive: true, force: true }); }
-console.log(fail ? `실패 ${fail}` : "아이폰 앱의 내려받기 → 공유 창 통과");
+console.log(fail ? `실패 ${fail}` : "두 앱의 파일 저장 시험 통과");
 process.exitCode = fail ? 1 : 0;

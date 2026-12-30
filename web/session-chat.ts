@@ -35,7 +35,7 @@ import { creditText, killedText, specChoices, specOutcome, usageText, type SpecR
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, rejoinLine, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { bornLater, latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
-import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
+import { createChatView, TERM_PREFS_EVENT, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
 import { parseTermPrefs, serializeTermPrefs, TERM_CURSORS, TERM_FONTS, TERM_PREFS_KEY, TERM_THEMES, type TermPrefs } from './lib/term-prefs.js';   // #4707 웹 터미널 설정 = 대화창 설정
 import { CODEX_AUTO_NAME } from './standalone/codex-theme.js';
@@ -1810,10 +1810,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *  이 세션의 터미널 액자는 storage 신호로 따라온다(web/standalone/terminal.ts). 저장하지 않는 칸(폰 입력 줄·줄 선택)은 건드리지 않는다.
    */
   function termLookRows(): HTMLElement[] {
-    //  기본 글자 크기(폰 12 · 그 밖 14)는 터미널·대화창과 **같은 판정**으로 고른다(좁은 데스크톱 창을 폰으로 보면 [화면] 이 12 를 보이고
-    //   «+» 가 13 을 저장해 글자가 줄었다 — 리뷰 실측).
-    const mobile = termMobile();
-    const read = (): TermPrefs => { let s: string | null = null; try { s = localStorage.getItem(TERM_PREFS_KEY); } catch { s = null; } return parseTermPrefs(s, mobile); };
+    const read = (): TermPrefs => { let s: string | null = null; try { s = localStorage.getItem(TERM_PREFS_KEY); } catch { s = null; } return parseTermPrefs(s); };
     const save = (mut: (p: TermPrefs) => void): void => {
       const p = read(); mut(p);
       try { localStorage.setItem(TERM_PREFS_KEY, serializeTermPrefs(p)); }
