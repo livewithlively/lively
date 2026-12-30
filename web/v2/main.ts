@@ -470,6 +470,8 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
     //   (숨은 탭의 터미널이 보낸 미리보기 링크가 지금 보는 탭의 서랍을 열면 안 된다).
     onOpenDrawer: () => { if (mobile && tabsApi?.current() === tab) { applyTabChrome(tab); mobile.openAside(); } },
     onCloseDrawer: () => mobile?.closeAll(),
+    onToggleDrawerWide: () => mobile?.toggleAsideWide(),   // #7089
+    watchDrawerWide: (fn) => mobile?.watchAsideWide(fn) ?? (() => { /* 넓은 셸 — 서랍이 없다 */ }),
     // 서랍에서 세션을 갈아 끼웠다 — 셸은 살려 두고 **주소·탭 제목만** 그 세션 것으로(라우터를 다시 돌리지 않는다).
     onSessionPicked: (sid) => {
       // 세션을 고르면 그 세션 주소, 새 세션 자리로 돌아가면 **?new=1** 을 붙인 프로젝트 주소.

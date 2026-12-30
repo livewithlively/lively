@@ -30,6 +30,8 @@ import { knDocPart, knowledgePart } from './panes-knowledge.js';   // #4443 지�
 import { ED_PATH_KEY, MACHINE_FILES, NOISE_RE, TRASH_DIR, VIEWER_MOVED_EVT, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, fileSortPref, kindOf, pnIcon, seedSessName, sessNameCache, sortFileItems, type FileItem } from './panes-kit.js';
 import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch, tablePreview } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
 import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
+import { drawsPdfPages, pdfPages, type PdfPages } from '../lib/pdf-pages.js';   // #7089 휴대폰의 PDF — 모든 장을 우리가 그린다
+import { enterDocFull, exitDocFull } from './doc-full.js';   // #7089 문서만 크게 보기
 import { sessFallbackPath, viewerFailText } from '../lib/sess-file-fallback.js';   // #5869
 import { attachFrameBridge, withScrollKeeper } from '../lib/frame-bridge.js'; // #4075 — 격리 프레임 안 문서의 저장·복사·내려받기를 셸이 대신한다 · #4523 보던 자리
 import type { TabKey } from '../lib/tab-key.js';
@@ -1318,6 +1320,9 @@ function viewerPart(ctx: PartCtx): Part {
   const PAGE_BASE = 1280;   // 시안(HTML)은 데스크톱 배치가 펴지는 폭 — 웹 칸과 같은 기준
   type Shown = { node: HTMLElement; mode: 'px' | 'scale'; baseW: () => number };
   let shown: Shown | null = null;
+  let pdf: PdfPages | null = null;   // 우리가 그린 PDF(휴대폰) — 다른 것이 서면 그린 장을 비운다
+  let pdfRun = 0;   // 여는 동안 파일이 바뀌었거나 이 칸이 닫혔으면 늦게 온 것을 버린다
+  const dropPdf = (keep?: HTMLElement): void => { if (pdf && pdf.node !== keep) { pdf.destroy(); pdf = null; } };
   const zoom = makeZoom({
     stage,
     fade: false,
@@ -1332,8 +1337,11 @@ function viewerPart(ctx: PartCtx): Part {
         //  가로를 넓혀도 크기가 그대로였다(원준 신고). 폭으로 재면 칸 폭에 정확히 비례한다.
         //  ⚠ 올림이 아니라 **내림** — 맞춤에서 1px 이라도 넘치면 가로 막대가 생겨 '맞춤인데 넘친다'가 된다.
         const b = s2.baseW();
+        //  PDF 는 여러 장이라 폭이 바뀌면 보던 장이 밀려난다 — 굴린 자리를 비율로 지킨다(#7089).
+        const at = pdf && pdf.node === s2.node && stage.scrollHeight > 0 ? stage.scrollTop / stage.scrollHeight : 0;
         s2.node.style.width = b > 0 ? Math.max(1, Math.floor(b * z)) + 'px' : '100%';
         s2.node.style.height = 'auto';
+        if (at) stage.scrollTop = at * stage.scrollHeight;
         return;
       }
       //  프레임·글 — 논리 폭을 1/배율 로 키우고 그만큼 줄여 그린다(웹 칸과 같은 방법). PDF 는 제 뷰어가
@@ -1352,11 +1360,36 @@ function viewerPart(ctx: PartCtx): Part {
   const foot = el('div', { class: 'pn-ed-foot' }, flip, zoom.el);
   body.append(foot);
   const footIdle = fadeWhenIdle(foot);
+  //  ── 문서만 크게 보기(#7089, 원준 2026-12-30 «그 문서만 뷰어 전체화면으로») ─────────────────────────────
+  //   좁은 폭(휴대폰 · 펼친 접는 아이폰 · 태블릿)의 단추다 — 넓은 폭은 곁칸 경계를 끌어 넓힌다(보이기는 CSS 가 정한다).
+  //   켜져 있는 동안 막대가 없으므로, 막대가 있어야 할 일(고치기 · 빈 화면)이 시작되거나 이 탭이 가려지면 스스로 돌아간다.
+  let full = false;
+  const fullBtn = el('button', { class: 'pn-web-btn ic pn-ed-full', type: 'button', title: '이 문서만 화면 가득 봅니다', 'aria-label': '문서만 크게 보기',
+    onclick: () => enterFull() }, pnIcon('expand', 'pn-i sm')) as HTMLButtonElement;
+  const fullExit = el('button', { class: 'pn-ed-exit', type: 'button', title: '원래 크기로 돌아갑니다', 'aria-label': '크게 보기 닫기',
+    onclick: () => leaveFull() }, pnIcon('x', 'pn-i')) as HTMLButtonElement;
+  body.append(fullExit);
+  const covered = new MutationObserver(() => { if (root.hidden) leaveFull(); });
+  const leaveFull = (): void => { if (full) exitDocFull(); };
+  const enterFull = (): void => {
+    const pane = root.closest('.pn-pane') as HTMLElement | null;
+    if (!pane || full) return;
+    enterDocFull(pane, () => {
+      full = false;
+      covered.disconnect();
+      if (fullBtn.isConnected && !root.hidden) fullBtn.focus({ preventScroll: true });
+    });
+    full = true;
+    covered.observe(root, { attributes: true, attributeFilter: ['hidden'] });
+    footIdle.wake();
+    fullExit.focus({ preventScroll: true });
+  };
   //  다른 파일이 서면 맨 위부터 — 넘기는 동안 앞 그림을 잠깐 남겨 두므로(open) 굴린 자리도 따라 남는다.
   let drawnAt = '';
   const fromTop = (): void => { const at = srcKey() + '|' + path; if (at !== drawnAt) { drawnAt = at; stage.scrollTo(0, 0); } };
   /** 무대에 **배율이 걸리는 것**을 세운다 — 무엇을 세웠는지(제 크기·재는 법)를 배율이 알아야 한다. */
   const show = (node: HTMLElement, mode: 'px' | 'scale', baseW: () => number): void => {
+    dropPdf(node);
     shown = { node, mode, baseW };
     stage.classList.toggle('frame', node instanceof HTMLIFrameElement);
     stage.classList.remove('list', 'edit');
@@ -1367,6 +1400,7 @@ function viewerPart(ctx: PartCtx): Part {
   };
   /** 배율이 뜻 없는 것(목록·안내·오류)을 세운다 — 알약은 숨긴다(눌러도 아무 일 없는 단추를 켜 두지 않는다). */
   const showPlain = (node: HTMLElement, isList = false): void => {
+    dropPdf();
     shown = null;
     stage.classList.toggle('list', isList);
     stage.classList.remove('frame', 'edit');
@@ -1376,6 +1410,8 @@ function viewerPart(ctx: PartCtx): Part {
   };
   /** 글칸을 세운다 — 무대를 통째로 쓰고 제가 구른다(배율은 뜻이 없다: 글은 칸 폭에 맞춰 흐른다). */
   const showEdit = (node: HTMLElement): void => {
+    leaveFull();   // [저장]은 막대에 있다
+    dropPdf();
     shown = null;
     stage.classList.remove('list', 'frame');
     stage.classList.add('edit');
@@ -1646,6 +1682,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  «← 자료» 는 없다(#4135) — 이 칸은 목록을 그리지 않는다. 다른 파일은 자료 칸에서 두 번 눌러 제 뷰어로 연다.
     bar.replaceChildren(
       el('b', { class: 'pn-ed-name ell', text: base(path), title: path }),
+      fullBtn,
       //  고치기(#762, 원준 2026-09-05) — 브라우저가 고칠 수 있는 것(글·시안)에만 선다. 그림·PDF·영상엔 안 뜬다.
       ...(canEdit(path) ? [el('button', { class: 'pn-web-btn ic', type: 'button', title: '이 파일을 고칩니다. 저장하면 자료의 원본이 바뀝니다',
         'aria-label': '고치기', onclick: () => { void beginEdit(); } }, pnIcon('pencil', 'pn-i sm'))] : []),
@@ -1749,6 +1786,7 @@ function viewerPart(ctx: PartCtx): Part {
   /** 펴 둔 것이 없을 때 — 안내 한 장. 이 칸은 **목록을 그리지 않는다**(#4135, 원준 2026-09-25: "뷰어에서 목록을 보는 게 아닌 게
    *  좋겠음"): 종전의 목록은 8초마다 통째로 다시 그려져 미리보기가 계속 깜빡였고, 자료 칸이 이미 그 목록이다. */
   function paintEmpty(): void {
+    leaveFull();
     const noProject = !(ctx.id > 0);
     showPlain(el('div', { class: 'pn-empty' },
       pnIcon('eye', 'pn-i big'),
@@ -1904,6 +1942,20 @@ function viewerPart(ctx: PartCtx): Part {
       const bl = await r.blob();
       if (path !== p2) return;
       shownStamp = stampFrom(r);
+      //  #7089 휴대폰의 PDF — 액자 대신 모든 장을 우리가 그린다(lib/pdf-pages). 못 여는 파일(암호 · 깨짐)이면 아래 액자로 떨어진다.
+      if (k.kind === 'pdf' && drawsPdfPages()) {
+        const run = ++pdfRun;
+        const pages = await bl.arrayBuffer().then((b) => pdfPages(b, stage, base(p2))).catch(() => null);
+        if (path !== p2 || run !== pdfRun || ctx.dead()) { pages?.destroy(); return; }
+        if (pages) {
+          const top = quiet ? stage.scrollTop : 0;   // 살아 있는 미리보기가 다시 편 것이면 보던 장을 지킨다
+          dropPdf();
+          pdf = pages;
+          show(pages.node, 'px', () => pages.width);
+          if (top) stage.scrollTop = top;
+          return;
+        }
+      }
       const u = URL.createObjectURL(k.kind === 'pdf' ? new Blob([bl], { type: 'application/pdf' }) : bl);
       for (const old of urls.splice(0)) URL.revokeObjectURL(old);   // 앞 파일의 것 — 곧바로 갈아 세운다(넘길수록 그림이 메모리에 쌓이지 않게)
       urls.push(u);
@@ -2034,7 +2086,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  파일 자체는 여기서 안 본다(#4135) — 전체 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
     tick: () => { if (path && !ed && visible()) void loadSibs(); },
-    destroy: () => { offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    destroy: () => { leaveFull(); pdfRun++; dropPdf(); offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 

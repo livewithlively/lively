@@ -291,7 +291,7 @@ html .v2-mws-face.pava { color: var(--on-fill); }
   .pn-tabbar .pn-tab { font-size: 15px; line-height: 20px; }
   .pn-tabbar .pn-tab-lead { width: 24px; height: 24px; }
   .pn-tabtail { gap: 0; }
-  .pn-tabtail > :is(.pn-tab-add, .pn-pane-hide, .pn-tab-more) { width: 40px; min-width: 40px; color: var(--ink-sub); }
+  .pn-tabtail > :is(.pn-tab-add, .pn-pane-hide, .pn-pane-wide, .pn-tab-more) { width: 40px; min-width: 40px; color: var(--ink-sub); }
   .pn-fhead .pn-ftools { gap: 6px; }
   .pn-ftools :is(.btn-text, .pn-fbtn, input.pn-ffind) { box-sizing: border-box; height: 40px; min-height: 40px; min-width: 40px; border-radius: 999px; font-size: 15px; line-height: 20px; font-weight: 500; }
   .pn-ftools > .btn-text, .pn-ftools > .pn-upgrp { border: 1px solid var(--line-net); background: var(--bg); }

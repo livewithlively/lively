@@ -60,7 +60,7 @@ export const WAIT_FOR_PAGE_RESULT_PATH = "/__lv_wait_for_page_result__";
 
 /** dumpDom serve — 그 디렉터리의 파일만(이름 하나 — 하위 경로 없음) 내어 주는 정적 서버. 쿼리는 무시한다(액자 주소의 ?session=… 등). */
 async function startStatic(dir, realTime, assets) {
-  const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
+  const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
   const srv = http.createServer((q, r) => {
     //  페이지가 요청을 취소할 때까지 load 를 미룬다. 취소하지 않아도 크롬은 --timeout 에서 끝난다.
     if (realTime && q.url === WAIT_FOR_PAGE_RESULT_PATH) return;
