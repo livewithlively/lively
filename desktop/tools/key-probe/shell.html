@@ -2,7 +2,13 @@
 <textarea id="human" style="position:absolute;left:10px;top:10px;width:400px;height:60px"></textarea>
 <script type="module">
 import { createFocusGuard, createScrollKeeper } from '/browser-focus-guard.js';
-const qs=new URLSearchParams(location.search); if(qs.get('ff')!=='0') (await import('/frame-focus.js')).installFrameFocus();
+const qs=new URLSearchParams(location.search); if(qs.get('ff')!=='0') {
+  const ff=await import('/frame-focus.js');
+  ff.installFrameFocus();
+  // 실제 셸은 browser-tabs.place에서 보이는 웹 칸만 확인한다.
+  const place=()=>{ if(window.__mode==='docked') ff.checkFrameFocus(); requestAnimationFrame(place); };
+  requestAnimationFrame(place);
+}
 window.__view='real'; window.__mode='docked';
 let wv; const mk=()=>{ const v=document.createElement('webview'); v.id='wv'; v.dataset.btKey='k1'; v.setAttribute('src', new URLSearchParams(location.search).get('g')); const wb=v.blur; v.blur=function(){__log.push('CALL wv.blur');return wb.call(this);}; return v; }; window.__log=[]; wv=mk();
 window.__revive=()=>{ const old=wv; wv=mk(); old.replaceWith(wv); __setMode(window.__mode); };
@@ -18,6 +24,7 @@ guard.install(); window.__guard=guard;
 for(const ty of ['focus','blur']) window.addEventListener(ty,()=>__log.push('win-'+ty));
 for(const ty of ['focusin','focusout']) document.addEventListener(ty,(e)=>__log.push(ty+':'+(e.target.id||e.target.tagName)),true);
 document.addEventListener('keydown',(e)=>__log.push('kd:'+e.key),true);
+document.addEventListener('paste',(e)=>{e.preventDefault();__log.push('paste:shell');},true);
 const of=HTMLElement.prototype.focus, ob=HTMLElement.prototype.blur;
 document.getElementById('human').focus=function(o){__log.push('CALL human.focus');return of.call(this,o);};
 const send=(ev)=>Promise.resolve(wv.sendInputEvent(ev)).catch(()=>{}); const nap=(ms)=>new Promise(r=>setTimeout(r,ms));
