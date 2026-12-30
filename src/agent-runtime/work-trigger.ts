@@ -1,6 +1,7 @@
 // 앱에서 보낸 사건에는 앱·보낸 구성원·웍스 신원을 실을 수 없다. 서버가 확인한 신원으로만 라우팅한다.
 import { z } from "zod";
 import { resolveDeclarations } from "../apps/app-contributions.js";
+import { grantableOf } from "../apps/grant.js";
 import { workEventKey } from "./launch-plan.js";
 import { triggerOptions } from "./work-settings.js";
 import { DUTY_KEY } from "./duty-format.js";
@@ -66,9 +67,28 @@ export type TriggerRow = {
 export type SourceApp = { id: string; version: string; installed_at: string; enabled: boolean; status: string; manifest: unknown };
 type Context = { app: SourceApp | null; allowed: boolean; duties: readonly { key: string; enabled: boolean }[] };
 export class TriggerError extends Error {}
+// 두 내장 앱은 실제 변경을 저장한 서버가 사건을 발행한다. 결과를 돌려받는 요청에는 항상 발신 도구가 필요하다.
+export const productSource = (id:string) => id === "projects" || id === "company-brain";
+export function signalCatalog(app:SourceApp) {
+  const {events, requests} = resolveDeclarations(app.manifest);
+  const active = app.enabled && app.status === "active";
+  const sends = active && !!grantableOf(app.manifest)?.tools.includes("app_signal");
+  const emits = active && (productSource(app.id) || sends);
+  return {
+    events: emits ? events : [],
+    requests: sends ? requests : [],
+    issue(s: Pick<Signal,"kind" | "name">): string | null {
+      if (!active) return "앱이 중지되어 호출을 받을 수 없습니다.";
+      const event = s.kind === "event";
+      if (!(event ? events : requests).some(item => item.key === s.name)) {
+        return event ? "현재 공개된 앱은 이 사건을 제공하지 않습니다." : "현재 공개된 앱은 이 업무 요청을 제공하지 않습니다.";
+      }
+      return (event ? emits : sends) ? null : "현재 공개된 앱에 발신 도구가 없어 호출을 받을 수 없습니다.";
+    },
+  };
+}
 export function providesSignal(app: SourceApp, s: Pick<Signal,"kind" | "name">): boolean {
-  const d = resolveDeclarations(app.manifest);
-  return app.enabled && app.status === "active" && (s.kind === "event" ? d.events : d.requests).some(r => r.key === s.name);
+  return !signalCatalog(app).issue(s);
 }
 export function editTrigger(before: TriggerSpec | null, patch: unknown, ctx: Context): TriggerSpec {
   const edit = triggerPatch.safeParse(patch);
@@ -76,8 +96,11 @@ export function editTrigger(before: TriggerSpec | null, patch: unknown, ctx: Con
   const value = spec.safeParse({ ...before, ...edit.data });
   if (!value.success) throw new TriggerError("호출 종류, 앱, 사건 이름과 맡은 업무를 지정해 주세요.");
   const out = value.data;
-  if (before && !out.enabled && Object.keys(edit.data).every(k => k === "enabled")) return out;
-  if (!ctx.allowed || !ctx.app || ctx.app.id !== out.app || !providesSignal(ctx.app, out)) throw new TriggerError("이 앱에서 받을 수 있는 호출인지 확인해 주세요.");
+  // 업무와 규칙을 함께 저장하는 입구에서는 기존 업무 이름을 자동으로 덧붙인다.
+  if (before && !out.enabled && Object.keys(edit.data).every(k => k === "enabled" || (k === "duty" && before.duty === out.duty))) return out;
+  if (!ctx.allowed || !ctx.app || ctx.app.id !== out.app) throw new TriggerError("이 앱에서 받을 수 있는 호출인지 확인해 주세요.");
+  const issue = signalCatalog(ctx.app).issue(out);
+  if (issue) throw new TriggerError(issue);
   const duty = ctx.duties.find(item => item.key === out.duty);
   if (!duty || (out.enabled && !duty.enabled)) throw new TriggerError("실행할 수 있는 업무를 지정해 주세요.");
   if (out.depends_on && (out.depends_on === out.duty ||

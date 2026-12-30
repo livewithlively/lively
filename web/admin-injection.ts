@@ -15,7 +15,7 @@ import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
 //  서버가 org_section 축 감사까지 합쳐 준다(관리탭에서 한 편집과 위키에서 한 편집이 한 타임라인에 온다).
 import { openKnHistory } from './wiki-history.js';
 
-// 시점 페이지가 맡는 이벤트 — 세션 시작(SessionStart) · 작업 중(메시지마다 · 도구 직전 · 도구 직후) · 세션 종료(Stop).
+// 시점 페이지가 맡는 이벤트 — 세션 시작(SessionStart) · 작업 중(메시지마다 · 도구 직전 · 도구 직후) · 응답을 마칠 때(Stop).
 //  #5159 후속(원준 2026-10-30) — "커스텀 훅이 엄청 많았는데 왜 4·4·2 개밖에 안 보이나". 종전엔 작업 중이 PostToolUse
 //   하나만 맡아, 일하는 동안 도는 UserPromptSubmit(12)·PreToolUse(4)가 「기타 이벤트」로 빠져 있었다. 셋 다 «작업 중»이다.
 //   이 목록 밖의 이벤트(SubagentStop · Notification …)만 '기타 이벤트' 페이지로 간다 — 없으면 목차에서 숨는다.
@@ -430,7 +430,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
           hookBox(['SessionStart']))),
 
     work: () => el('div', { class: 'dlv-page' },
-      dlvHead('작업 중', '메시지를 받고 도구를 쓰는 동안 도는 것들입니다. 스위치는 작업 감지 — 도구를 쓸 때마다 라이블리 작업 세션인지 표시해 두고, 세션 종료 때 기록을 권할지 판단합니다.', {
+      dlvHead('작업 중', '메시지를 받거나 도구를 쓸 때 작업 상태를 확인합니다. 작업 감지를 끄면 세션 상태 알림과 응답을 마칠 때의 기록 요청도 멈춥니다.', {
         event: 'PostToolUse',
         right: momentToggle('work_flag', '작업 감지', '작업 감지를 켰습니다.', '작업 감지를 껐습니다.'),
       }),
@@ -445,7 +445,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         hookBox(WORK_EVENTS))),
 
     stop: () => el('div', { class: 'dlv-page' },
-      dlvHead('세션 종료', '작업했는데 라이블리에 남긴 기록이 없으면, 끝날 때 한 번 기록을 권합니다.', {
+      dlvHead('응답을 마칠 때', '파일을 고치거나 외부 자료를 가져온 뒤 기록을 남기지 않았다면, 응답을 마칠 때 세션당 한 번 기록을 요청합니다.', {
         event: 'Stop',
         right: momentToggle('stop_writeback_gate', '기록 권유', '기록 권유를 켰습니다.', '기록 권유를 껐습니다.'),
       }),

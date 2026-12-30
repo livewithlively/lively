@@ -81,7 +81,7 @@ export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
       }
     };
     const recall = kind === 'recall';
-    const settings = link(recall ? '소환 설정' : '세션 종료 설정', '#/context/deliver/' + (recall ? 'work' : 'stop'));
+    const settings = link(recall ? '소환 설정' : '기록 요청 설정', '#/context/deliver/' + (recall ? 'work' : 'stop'));
     const picker = sessionChoice(session, label, choose, signal);
     root.replaceChildren(group(recall ? '지식 소환' : '세션 기록', { right: settings }, ...picker),
       group(recall ? '소환한 지식과 제외한 지식' : '저장하고 읽은 지식', { foot: next }, list));

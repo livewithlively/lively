@@ -2,6 +2,8 @@
 // 담당 관계를 사용하고 접수·자격 발급·세션/업무 저장·전송 전에 결과를 돌려준다.
 import type { LivelyUser } from "../context.js";
 import type { Simulation } from "../capabilities/run-settings.js";
+import type { CapabilityCtx } from "../capabilities/types.js";
+import { operationRestrictions } from "./permission-preview.js";
 import { HttpError } from "../http-error.js";
 import { productToolOwner } from "../apps/provider.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
@@ -54,11 +56,11 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
       settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
-      limitations:["실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
+      limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
     }};
 }
 
-async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simulation) {
+async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simulation,callerReadOnly=false) {
   const {session_id:id,agent_key:key,session_assets:choices,session_settings:saved,request_settings:once,prompt}=simulation;
   const previous=id ? await currentSessionSettings(user,id) : null;
   const harness=simulation.harness ?? previous?.state.harness ?? "claude";
@@ -72,7 +74,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const sessionId=id ?? "preview", session=applySessionPatch<AssetSelection>(previous?.view.session_assets ?? {},choices);
   const preferences=applySessionPatch<SessionPreferences>(previous?.view.session_settings ?? {},saved);
   const state=previous?.state;
-  const readOnly=!!state?.read_only || !!simulation.read_only;
+  const readOnly=callerReadOnly || !!state?.read_only || !!simulation.read_only;
   if(readOnly && saved) return unavailable("읽기 전용 대화에는 작업 메모와 답변 방식을 저장할 수 없습니다.");
   const flags:Record<string,unknown>={...(state?.harness===harness ? state.flags : {}),
     ...(simulation.model ? {"--model":simulation.model} : {}), ...(simulation.effort ? {"--effort":simulation.effort} : {})};
@@ -131,13 +133,54 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
     }};
 }
 
-export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,input:Simulation,session?:string | null) {
+// 저장된 예약은 예약 시점의 실행 주체로, 앱 사건은 실제 등록된 호출 규칙으로 평가한다.
+// 직접 시작하는 작업은 해당 쓰기 권한으로, 슬랙·사건의 원본은 내역·규칙을 보는 권한으로 검사한다.
+function operations(purpose: Purpose, input: Simulation): string[] {
+  switch (purpose) {
+    case "slack": return ["session_runs"];
+    case "collect": return ["collect_claude_run"];
+    case "delegate": return ["delegate_run"];
+    case "manual": return ["agent_run_now"];
+    case "app": case "event": return ["agent_trigger_preview"];
+    case "conversation":
+      if (!input.session_id) return ["session_create"];
+      return [
+        ...(input.session_assets || input.session_settings ? ["session_assets_set"] : []),
+        ...(input.agent_key ? ["session_agent_attach"] : []),
+      ];
+    default: return [];
+  }
+}
+
+export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,input:Simulation,ctx?:CapabilityCtx) {
   if(user.entrustedBy || user.run || user.appId || user.appServer || user.toolCeiling!=null) {
     throw new HttpError(403,"본인의 권한으로만 실행을 미리 확인할 수 있습니다.");
   }
+  const restriction = operationRestrictions(user,ctx);
+  for (const name of operations(purpose,input)) {
+    const issue = await restriction(name);
+    if (issue) {
+      if (purpose === "delegate") throw new HttpError(403,issue);
+      return unavailable(issue);
+    }
+  }
+  if (purpose === "slack" || purpose === "collect") {
+    if (purpose === "slack" && input.slack && Object.keys(input).every(k => k === "slack" || k === "prompt")) {
+      const { previewSlack } = await import("./slack-preview.js");
+      return previewSlack(user, guide, input.slack.run_id, input.prompt);
+    }
+    if (purpose === "collect" && input.collect && Object.keys(input).length === 1) {
+      const { previewCollect } = await import("./collect-preview.js");
+      return previewCollect(user, guide, input.collect);
+    }
+    return unavailable(purpose === "slack"
+      ? "본인이 슬랙에서 요청한 실행 번호와 시험할 메시지만 입력해 주세요."
+      : "수집 방식과 앱을 확인해 주세요. 수집 지시는 서버에서 정합니다.");
+  }
+  if (input.slack || input.collect) return unavailable("선택한 실행 목적에 맞는 설정만 보내 주세요.");
   if(purpose==="delegate") {
     const {previewDelegate}=await import("./delegate-preview.js");
-    return previewDelegate(user,guide,input,session);
+    return previewDelegate(user,guide,input,ctx);
   }
   if(input.delegate) return unavailable("위탁 설정은 작업을 위탁할 때만 사용할 수 있습니다.");
   if(input.sample || input.trigger) {
@@ -146,11 +189,11 @@ export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,
     const {previewWork}=await import("./work-preview.js");
     return previewWork(user,guide,purpose,input);
   }
-  if(purpose==="conversation" && !input.duty && !input.event_id) return previewConversation(user,guide,input);
+  if(purpose==="conversation" && !input.duty && !input.event_id) return previewConversation(user,guide,input,ctx?.readOnly);
   if(purpose==="schedule" && input.session_id) return previewScheduled(user,guide,input,input.session_id);
   if(purpose==="manual" || purpose==="schedule") {
     const {previewWork}=await import("./work-preview.js");
-    return previewWork(user,guide,purpose,input);
+    return previewWork(user,guide,purpose,input,ctx);
   }
   return unavailable("호출한 앱과 자리, 사건의 출처가 확인된 요청에서만 이 실행을 검사할 수 있습니다.");
 }

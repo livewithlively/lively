@@ -122,6 +122,20 @@ export function productLocation(route: string): { view: ProductView; section: Pr
   return { view, section };
 }
 
+// 목록에서는 통합 앱이나 고른 메뉴 이름을 쓴다. 세션·문서·업무를 연 탭은 개별 제목을 유지한다.
+export function productTabTitle(route: string): string | undefined {
+  const location = productLocation(route);
+  if (!location) return;
+  const { view, section } = location;
+  const [path] = route.split('?');
+  if (section.screen === 'trash') return view.title + ' ' + section.title;
+  if (view.id === 'company-brain' && (path === '#/app/' + view.id || path === '#/app/' + view.key)) return view.title;
+  if (path === '#/agents') return section.href === '#/agents?tab=defaults' ? section.title : undefined;
+  if (section.href === path && ['context', 'terminal', 'sessions', 'agents'].includes(section.screen)) {
+    return section.title;
+  }
+}
+
 const entries = new Map([
   ['works', '#/'], ['company-brain', '#/app/knowledge'], ['agent-record', '#/agents'], ['projects', '#/app/projects2'],
   ['browser', '#/open/browser'],

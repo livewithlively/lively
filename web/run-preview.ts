@@ -2,7 +2,11 @@
 import { api, el } from './core.js';
 import { dialog, fold, group, loading, none, notice, row, search, value } from './settings-ui.js';
 
+export interface GuidePreviewPatch { revision: string; common: string; purposes: Record<string, string> }
 export interface RunSimulation {
+  slack?: { run_id: string };
+  collect?: { mode: 'collect' | 'listing' | 'probe'; provider?: 'claude' | 'chatgpt';
+    app?: 'slack' | 'gmail' | 'notion'; scheduled?: boolean; due_only?: boolean };
   agent_key?: string;
   duty?: string;
   trigger?: string;
@@ -29,6 +33,8 @@ type Decision = {
   recipient?: string;
   duplicate?: boolean;
   restart_required?: boolean;
+  session_required?: boolean;
+  account_pending?: boolean;
   limitations?: string[];
   tools: string[];
   tool_sources?: { name: string; app?: string; source: 'member' | 'session' | 'app' | 'role'; reason?: string }[];
@@ -76,7 +82,8 @@ export function decisionView(decision: Decision, text: string): HTMLElement {
   return el('div', { class: 'run-check' },
     d.message ? notice(d.ok ? 'warn' : 'bad', d.message) : null,
     group('실행 조건', null,
-      row('실행 가능 여부', null, value(d.ok ? '가능' : '불가')),
+      row('실행 가능 여부', null, value(!d.ok ? '불가' : d.account_pending ? '계정 확인 전' : '가능')),
+      typeof d.session_required === 'boolean' ? row('세션', null, value(d.session_required ? '필요함' : '필요 없음')) : null,
       identity ? row('실행 신원', null, value(identity)) : null,
       d.cost ? row('비용', null, value(d.cost)) : null,
       d.recipient ? row('결과를 받는 사람', null, value(d.recipient)) : null,
@@ -85,28 +92,31 @@ export function decisionView(decision: Decision, text: string): HTMLElement {
     ...limitations.map(text => notice('warn', text)),
     group('적용 설정과 근거', { note: d.settings.length + '개' },
       d.settings.length ? settingsList(d.settings) : none('확인할 설정이 없습니다.')),
-    fold('사용할 도구', d.tools.length + '개', () => d.tools.length
+    d.session_required === false ? null : fold('사용할 도구', d.tools.length + '개', () => d.tools.length
       ? settingsList(d.tools.map(name => {
         const detail = tools.get(name);
         return { id: name, key: name, title: name, source: detail?.source,
           reason: [detail?.app, detail?.reason].filter(Boolean).join(' · ') };
       })) : none('사용할 도구가 없습니다.')),
-    assets.length ? fold('훅과 명령, 스킬, 하위 에이전트', assets.length + '개', () => settingsList(assets.map(a => ({
+    d.session_required !== false && assets.length ? fold('훅과 명령, 스킬, 하위 에이전트', assets.length + '개', () => settingsList(assets.map(a => ({
       id: a.id, key: a.id, title: a.id, reason: [kinds[a.kind], a.app, a.required ? '필수' : ''].filter(Boolean).join(' · '),
     })))) : null,
-    text ? group('전달할 안내문', null,
+    d.session_required !== false && text ? group('전달할 안내문', null,
       row('', { wide: true }, el('pre', { class: 'run-check-text', text }))) : null);
 }
 
-export function openRunPreview(purpose: 'manual' | 'conversation' | 'event' | 'app', simulation: RunSimulation): void {
+export function openRunPreview(purpose: 'manual' | 'conversation' | 'event' | 'app' | 'schedule' | 'delegate' | 'slack' | 'collect',
+  simulation: RunSimulation, patch?: GuidePreviewPatch): void {
   const controller = new AbortController();
   const win = dialog({ title: '실행 전 확인', kind: 'side', closed: () => controller.abort() });
   const { signal } = controller;
+  const route = location.hash;
+  window.addEventListener('hashchange', () => { if (route !== location.hash) win.close(); }, { signal });
   win.body.replaceChildren(loading('실행 조건을 확인하는 중'));
-  void api('/api/ui/run-settings/preview', { method: 'POST', body: JSON.stringify({ purpose, simulation }), signal })
+  void api('/api/ui/run-settings/preview', { method: 'POST', body: JSON.stringify({ purpose, simulation, patch }), signal })
     .then(result => {
       if (signal.aborted) return;
-      if (result?.purpose !== purpose || typeof result.revision !== 'string') throw new Error();
+      if (result?.purpose !== purpose || typeof result.revision !== 'string' || (patch && result.revision !== patch.revision)) throw new Error();
       win.body.replaceChildren(decisionView(result.decision, typeof result.text === 'string' ? result.text : ''));
     }).catch(error => {
       if (signal.aborted) return;

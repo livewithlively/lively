@@ -27,6 +27,7 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   ]);
   if(!agent.usable && !agent.followsDefault) throw new HttpError(409,"이 대화를 맡은 에이전트의 상태와 요청 권한을 확인해 주세요.");
   const agentKey=agent.usable ? agent.key : null;
+  if (current?.applied.agentHandoff) throw (await import("./session-agent-handoff.js")).reopenForAgent();
   if(current && (current.ended || current.memberId!==owner || current.agentKey!==agentKey || current.appId || current.harness!==harness))
     throw new HttpError(409,"대화의 소유자와 담당 또는 실행 도구가 바뀌었습니다. 이 대화의 실행 설정을 확인해 주세요.");
   const session=current?.selection;

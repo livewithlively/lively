@@ -179,16 +179,58 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
     await sql(W1,"UPDATE org_app SET installed_at=installed_at-interval '1 microsecond' WHERE id=$1",[app]);
     chk("동일한 판으로 다시 설치한 앱에 이전 설치의 규칙과 업무 수가 보이지 않는다",
       reinstalled?.status==="active" && !rulesFor(reinstalled).length && !JSON.stringify(reinstalled).includes("호출 규칙"));
+    const connection = (info,trigger) => info?.connections?.find(c=>c.key==="trigger:"+trigger);
+    const offered = info => info?.sources?.find(s=>s.app===app);
+    const publish = source=>sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,source.version,JSON.stringify(source)]);
+    const extra = await make("temporary",{...spec,match:{tag:"temporary"}});
     const noSignal = { ...manifest, version:"1.0.1", permissions: {
       ...manifest.permissions, tools:manifest.permissions.tools.filter(name => name!=="app_signal"),
     } };
-    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,noSignal.version,JSON.stringify(noSignal)]);
+    await publish(noSignal);
     const noSender = await detail(sponsor);
     const rejected = await attempt(()=>emit("removed-signal"));
-    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,manifest.version,JSON.stringify(manifest)]);
     chk("같은 설치의 새 판이 발신 도구를 뺐으면 사건과 요청은 남아도 규칙과 중지 영향에는 세지 않는다",
       rejected.threw && group(noSender,"events").length===1 && group(noSender,"jobs").length===1 &&
       !rulesFor(noSender).length && !JSON.stringify(noSender).includes("호출 규칙"));
+    const stopped=await rules();
+    const lost=connection(stopped,"post");
+    chk("C06a 발신 도구를 뺀 앱은 선택지에서 빠지고 기존 연결은 저장값을 지킨 채 발신 중지 사유를 알린다",
+      !offered(stopped) && stopped?.triggers?.find(t=>t.key==="post")?.spec.enabled &&
+      lost?.enabled===true && lost.on===false && /발신 도구/.test(lost.reason) && connection(stopped,"answer")?.on===false &&
+      connection(stopped,"answer")?.reason===lost.reason);
+    const trial=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:1,sample});
+    const blocked=await make("missing-tool",{...spec,enabled:false});
+    const denied=await verifySender();
+    chk("C06b 발신 도구 없이 새 구독 등록과 양쪽 미리보기 및 실제 접수를 차단한다",
+      !trial.ok && !blocked.ok && lost?.reason && trial.text.includes(lost.reason) && blocked.text.includes(lost.reason) &&
+      !denied.would_execute && denied.reasons.includes(lost.reason) && rejected.status===403 &&
+      !await inW(W1,()=>validSignal(a.ids[0],key)));
+    const disable=await make("temporary",{enabled:false},1);
+    const resume=await make("temporary",{enabled:true},2);
+    const archive=await make("temporary",undefined,resume.ok ? 3 : 2,{remove:true});
+    chk("C06c 발신 불가 규칙도 끄거나 보관할 수 있고 다시 켜기는 막는다",
+      extra.ok && disable.json?.revision===2 && !resume.ok && archive.json?.revision===3);
+    const reduced=provides=>parseAppManifest({id:app,version:"1.0.2",title:"소식",permissions:{tools:["app_signal"]},provides});
+    await publish(reduced({requests:manifest.provides.requests}));
+    const requestOnly=await rules(), noEvent=connection(requestOnly,"post");
+    chk("C06d 사건만 없앤 판에서는 그 사건의 연결만 멈추고 업무 요청은 받는다",
+      noEvent?.on===false && /사건/.test(noEvent.reason) && connection(requestOnly,"answer")?.on &&
+      offered(requestOnly)?.events.length===0 && offered(requestOnly)?.requests[0]?.key==="brief" &&
+      !(await tryRule("work")).ok && (await attempt(()=>emit("removed-event"))).status===403 &&
+      rulesFor(await detail(sponsor)).length===1);
+    await publish(reduced({events:manifest.provides.events}));
+    const eventOnly=await rules(), noRequest=connection(eventOnly,"answer");
+    chk("C06e 업무 요청만 없앤 판에서는 그 요청의 연결만 멈추고 사건은 유지한다",
+      noRequest?.on===false && /업무 요청/.test(noRequest.reason) && connection(eventOnly,"post")?.on &&
+      offered(eventOnly)?.requests.length===0 && offered(eventOnly)?.events[0]?.key==="post" &&
+      (await attempt(()=>emit("removed-request",{kind:"request",name:"brief"}))).status===403);
+    await publish(manifest);
+    const restored=await rules();
+    chk("C06f 같은 설치의 발신 도구와 선언을 복구하면 보관된 규칙을 제외하고 다시 작동한다",
+      connection(restored,"post")?.on && connection(restored,"post")?.reason===null &&
+      connection(restored,"answer")?.on && !connection(restored,"temporary") &&
+      offered(restored)?.events.length===1 && offered(restored)?.requests.length===1 &&
+      (await verifySender()).would_execute && await inW(W1,()=>validSignal(a.ids[0],key)));
   }
   const receipt=await emit("q1",{kind:"request",name:"brief"});
   await sweep();

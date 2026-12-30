@@ -3,7 +3,9 @@
 import { randomUUID } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import type { Simulation } from "../capabilities/run-settings.js";
+import type { CapabilityCtx } from "../capabilities/types.js";
 import { itemsPool } from "../db/client.js";
+import { HttpError } from "../http-error.js";
 import { routineCronId } from "../v6/record/agent-run.js";
 import { agentPolicyPort, previewPolicy } from "../v6/record/policy.js";
 import { workError, runModeOf, type RunAccountRef, type WorkRequest } from "./contract.js";
@@ -35,13 +37,19 @@ async function scheduled(agentKey:string,routine:string|null):Promise<AgentWork|
     asker:r.asker || null,eventId:"cron:"+id+":"+(r.last_run_at ? +new Date(r.last_run_at) : "first")};
 }
 
-export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"schedule"|"event"|"app",input:Simulation) {
+export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"schedule"|"event"|"app",input:Simulation,ctx?:CapabilityCtx) {
   if(!input.agent_key) return unavailable("독립 업무를 맡길 담당 에이전트를 지정해 주세요.");
   if(input.session_id || input.session_assets || input.session_settings || input.harness || input.request_settings || input.model || input.effort || input.read_only!==undefined) {
     return unavailable("독립 업무에는 업무에 등록한 실행 환경과 도구를 적용합니다. 대화 설정을 빼 주세요.");
   }
   const wakeId=input.event_id ? (input.event_id.startsWith("wake:") ? input.event_id : "wake:"+input.event_id) : "wake:"+randomUUID();
-  const {work}=await wakeRequest(user,input.agent_key,input.duty ?? null,wakeId);
+  const {work}=await wakeRequest(user,input.agent_key,input.duty ?? null,wakeId).catch(error=>{
+    // 실입구의 안내에 포함된 책임자의 구성원 번호를 미리보기 거절문으로 전달하지 않는다.
+    if (error instanceof HttpError && error.status===403) {
+      throw new HttpError(403,"업무 실행 설정은 에이전트의 책임자나 관리자만 확인할 수 있습니다.",{body:{code:"not_sponsor"}});
+    }
+    throw error;
+  });
   if(purpose==="event" || purpose==="app") {
     // 사용자는 가상 사건의 번호와 필드만 제공한다. 호출 주체·수신자·변경 권한은 등록된 원본으로 확인한다.
     if(input.prompt || input.event_id || !input.sample || !input.trigger) return unavailable("시험할 사건의 번호와 필드를 입력해 주세요.");
@@ -67,7 +75,19 @@ export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"
   const chosen=purpose==="manual" ? work : await scheduled(work.agentKey,work.routine);
   if(!chosen) return unavailable("사용할 수 있는 정기 일정이 없습니다.");
   if(input.prompt && !chosen.member) return unavailable("저장된 업무의 실행 권한으로 받은 요청에 지시문을 추가할 수 없습니다.");
-  return decideWork(agentWorkRequest(input.prompt ? {...chosen,text:input.prompt} : chosen),guide);
+  const report=await decideWork(agentWorkRequest(input.prompt ? {...chosen,text:input.prompt} : chosen),guide);
+  if (!("limitations" in report.decision)) return report;
+  if (purpose==="schedule") {
+    report.decision.limitations.push("실제 정기 업무는 저장한 일정의 요청자와 권한으로 실행합니다.");
+  } else if (!(await (await import("../capabilities/record-identity.js")).isHumanSurface(user,ctx))) {
+    // 책임자는 규칙과 비용을 볼 수 있다. 직접 시작할 권한은 사람이 화면에서 누른 요청에만 있다.
+    const message="수동 업무는 사람이 에이전트 화면에서 시작할 수 있습니다.";
+    if (report.decision.message) report.decision.limitations.push(report.decision.message);
+    report.decision.ok=false;
+    report.decision.message=message;
+    report.decision.limitations.push(message);
+  }
+  return report;
 }
 
 async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec) {

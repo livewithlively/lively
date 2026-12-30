@@ -3,7 +3,8 @@ import { strict as assert } from "node:assert";
 import { editTrigger, matchTrigger, normalizedTiming, selectTargets, signalSchema, type TriggerRow, type TriggerSpec } from "./work-trigger.js";
 
 const mandatory = { kind:"event", app:"news", name:"posted", duty:"collect" } as const;
-const m = { provides:{ events:[{key:"posted",title:"등록"}], requests:[{key:"digest",title:"요약"}] } };
+const m = { id:"news",version:"1.0.0",title:"소식",permissions:{tools:["app_signal"]},
+  provides:{ events:[{key:"posted",title:"등록"}], requests:[{key:"digest",title:"요약"}] } };
 const current = { app: { id:"news", installed_at:"today", enabled:true, status:"active", version:"1", manifest:m }, allowed:true,
   duties:[{ key:"collect", enabled:true }, { key:"audit", enabled:true }, { key:"off", enabled:false }] };
 const make = (patch = {}) => editTrigger(null, { ...mandatory, ...patch }, current);
@@ -158,6 +159,24 @@ test("동일 사건은 업무 하나에 한 번만, 다른 업무와 다른 웍�
   assert.notEqual(selectTargets("ws2",current.app,source(),r)[0].id,one[0].id);
   assert.notEqual(selectTargets("ws1",{ ...current.app,installed_at:"next" },source(),r)[0].id,one[0].id);
   assert.equal(selectTargets("ws1",current.app,source(),r.map(t => ({...t,archived:true}))).length,0);
+});
+test("C06g 사용자의 발신 도구가 없어도 제품이 직접 보내는 내장 사건은 받는다. 업무 요청은 받지 않는다",()=>{
+  for(const id of ["projects","company-brain","news"]) {
+    const app={...current.app,id,manifest:{...m,id,permissions:{tools:[]}}};
+    const event={...mandatory,app:id};
+    const ask={...event,kind:"request",name:"digest"};
+    assert.throws(()=>editTrigger(null,ask,{...current,app}));
+    if(id==="news") {
+      assert.throws(()=>editTrigger(null,event,{...current,app}));
+      assert.throws(()=>selectTargets("w",app,source(),[]));
+    } else {
+      const spec=editTrigger(null,event,{...current,app});
+      assert.equal(selectTargets("w",app,source(),[row(spec,"product")]).length,1);
+      assert.throws(()=>editTrigger(null,{...event,name:"missing"},{...current,app}));
+    }
+  }
+  const missing={...current.app,manifest:{...m,permissions:undefined}};
+  assert.throws(()=>editTrigger(null,mandatory,{...current,app:missing}));
 });
 test("값과 자료형이 모두 일치하는 사건만 전달한다", () => {
   const t = make({ match:{channel:"공지",urgent:true} });

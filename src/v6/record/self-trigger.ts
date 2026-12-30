@@ -4,9 +4,8 @@ import { isDeepStrictEqual } from "node:util";
 import { appInstallations, getAppVersionHead } from "../../org/store/apps.js";
 import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
-import { resolveDeclarations } from "../../apps/app-contributions.js";
 import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
-import { editTrigger, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { managedAgent, dutyRevision, previewWorkDecision, workPermissions } from "./self-duty.js";
@@ -285,7 +284,7 @@ export function registerTriggerTools(def: Def) {
     for (const r of requesters(agent)) if (r.kind === "app" && r.id) {
       const app = await publishedSource(r.id,q);
       if (!app) continue;
-      const { events, requests } = resolveDeclarations(app.manifest);
+      const { events, requests } = signalCatalog(app);
       const title = (app.manifest as {title?:unknown}|null)?.title;
       if (events.length || requests.length) sources.push({ app:r.id,
         title:typeof title==="string" && title.trim() ? title.trim() : r.id, events, requests });

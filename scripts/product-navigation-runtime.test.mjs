@@ -38,6 +38,14 @@ async function run() {
     { id: 'knowledge', title: '강의 자료', status: 'active', source: { kind: 'custom' }, manifest: { ui: { pages: [{ key: 'main' }] } } }];
   window.fetch = async href => new Response(JSON.stringify({ apps: new URL(href, location.href).pathname === '/api/ui/apps' ? entries : [] }));
   const check = (ok, msg) => { if (!ok) throw new Error(msg); };
+  for (const [route, title] of [
+    ['#/app/knowledge','컴퍼니 브레인'], ['#/app/company-brain','컴퍼니 브레인'],
+    ['#/context/recall?source=old','지식 소환'], ['#/context/records','세션 기록'],
+    ['#/agents?tab=defaults','공통 설정'], ['#/agents/inbox','승인 요청'],
+    ['#/trash?tab=proj&app=projects','프로젝트 휴지통'], ['#/app/terminal','세션 목록'],
+    ['#/k/specific',undefined], ['#/i/knowledge',undefined], ['#/sources/94',undefined],
+    ['#/agents/my-agent',undefined], ['#/s/a',undefined], ['#/trash',undefined],
+  ]) check(P.productTabTitle(route) === title, '통합 화면 제목이 다릅니다. ' + route);
   P.openLaunchpad();
   await new Promise(r => setTimeout(r, 60));
   const tiles = () => [...document.querySelectorAll('.v2-pad-item b')].map(n => n.textContent);

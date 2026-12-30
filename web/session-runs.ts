@@ -4,6 +4,8 @@ import { effortKo } from './lib/effort.js';
 import { button, dialog, fold, group, loading, none, notice, row, value } from './settings-ui.js';
 import { receiptSummary, receiptDetails, type Receipt } from './run-receipt.js';
 
+import { openRunPreview } from './run-preview.js';
+
 interface Applied extends Receipt {
   harness?: string;
   carried?: boolean;
@@ -118,6 +120,8 @@ function runBody(r: Run, details: Details) {
   return fold([kind, scheduled ? started : '', r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
     () => group('', null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
+      r.source === 'messenger' && /^r[1-9][0-9]{0,15}$/.test(r.run) ? row('슬랙에서 다시 부를 때', null,
+        button('실행 전 확인', () => openRunPreview('slack', { slack: { run_id: r.run } }))) : null,
       scheduled || started ? row('시작 방식', null, value(started || '기록 없음')) : null,
       authority ? row('실행 권한', null, value(authority)) : null,
       identity ? row('실행 신원', null, value(identity)) : null,

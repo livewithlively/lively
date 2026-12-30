@@ -115,21 +115,36 @@ const seenViaSql = (provider: string) => `EXISTS (SELECT 1 FROM collect_unit_mem
  * 이 사람의 확인 대기 가운데 지금 실을 수 있는 것(ACTIONABLE_SQL) — 오래 안 해 본 것부터(돌아가며) · 앱을 정했으면 그 앱만(상한보다 **먼저** 거른다).
  *  (#5999) opts.provider = 어느 제공자의 판에 실을 대기인가(비우면 claude) — 그 제공자로 본 단위의 대기만(머리말). ChatGPT 판이면 관문도 본다.
  */
-export async function pendingProofs(member: string, limit: number, opts: { app?: string | null; provider?: CollectProvider; now?: number } = {}): Promise<PendingProof[]> {
+export async function pendingProofs(member: string, limit: number, opts: {
+  app?: string | null; provider?: CollectProvider; now?: number;
+  /** 저장 없이 requestProof 직후의 후보와 순서를 확인할 때만 전달한다. */
+  previewRequests?: readonly number[];
+} = {}): Promise<PendingProof[]> {
   const provider = opts.provider ?? "claude";
   if (provider !== "claude" && !(await chatgptCollectEnabled())) return [];
   //  ChatGPT 판은 건강으로 한 번 더 거른다 — 거른 뒤에도 상한만큼 남게 넉넉히 읽는다(Claude 판은 종전 상한 그대로).
   const take = provider === "claude" ? Math.max(0, limit) : Math.max(0, limit) + 200;
+  const extra = opts.previewRequests?.length ? [...new Set(opts.previewRequests)] : null;
+  // requestProof의 새 대기·기한 갱신만 조회 안에서 반영한다. 기존 시도 수와 마지막 시도 시각은 그대로다.
+  const requests = extra ? `(
+    SELECT unit_id, member_id, attempts, last_at,
+      CASE WHEN unit_id = ANY($6::int[]) AND requested_at < now() - make_interval(secs => ${PROOF_TTL_SEC})
+        THEN now() ELSE requested_at END AS requested_at
+    FROM collect_proof WHERE member_id = $1
+    UNION ALL
+    SELECT id, $1::text, 0, NULL, now() FROM unnest($6::int[]) AS candidate(id)
+    WHERE NOT EXISTS (SELECT 1 FROM collect_proof prior WHERE prior.member_id = $1 AND prior.unit_id = candidate.id)
+  )` : "collect_proof";
   const r = await itemsPool.query(
     `SELECT p.unit_id, u.app, u.instance, u.ref, u.kind, u.connector,
             COALESCE((SELECT array_agg(t ORDER BY t::numeric DESC) FROM (
                SELECT s.fields->>'ts' AS t FROM collect_unit_source us JOIN source s ON s.id = us.source_id
                 WHERE us.unit_id = p.unit_id AND s.parent_external_id IS NULL AND ${SLACK_TS_SQL}
                 ORDER BY (s.fields->>'ts')::numeric DESC LIMIT $2) x), '{}') AS newest_ts
-       FROM collect_proof p JOIN collect_unit u ON u.id = p.unit_id
+       FROM ${requests} p JOIN collect_unit u ON u.id = p.unit_id
       WHERE p.member_id = $1 AND ($4::text IS NULL OR u.app = $4) AND ${ACTIONABLE_SQL} AND ${seenViaSql("$5")} AND ${notMemberOffSql("$5")}
       ORDER BY p.last_at NULLS FIRST, p.requested_at, p.unit_id LIMIT $3`,
-    [member, PROOF_RECENT, take, opts.app ?? null, provider]);
+    [member, PROOF_RECENT, take, opts.app ?? null, provider, ...(extra ? [extra] : [])]);
   let rows = r.rows as any[];
   if (provider !== "claude" && rows.length) {
     //  담당 고르기와 같은 건강 판정 — 그 제공자의 로그인 전체(*)와 그 단위의 앱. 끊긴 계정으로 확인 읽기를 띄우면 시도만 닳는다.

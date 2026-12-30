@@ -79,8 +79,54 @@ function event(name: string, revision: unknown[], fields: Signal["fields"]): Sig
   const id = createHash("sha256").update(JSON.stringify([name, ...revision])).digest("hex");
   return { kind: "event", name, event_id: name + ":" + id, fields };
 }
-export function savedKnowledgeEvent(name: string, revision: string | number): Signal | null {
-  return validName(name) ? event("knowledge.saved", [name, revision], { knowledge_id: name, version: revision }) : null;
+type KnowledgeStamp = { created: string; changed: string | null; deletion: string | null };
+const validVersion = (v: unknown): v is number => validNumber(v) && v <= 2147483647;
+
+export function savedKnowledgeEvent(name: string, revision: string | number, stamp?: KnowledgeStamp): Signal | null {
+  // 두 인자만 쓰는 형식은 이미 발행한 사건을 판별할 때만 유지한다.
+  const identity = stamp ? [name, revision, stamp.created, stamp.changed, stamp.deletion] : [name, revision];
+  return validName(name) ? event("knowledge.saved", identity, { knowledge_id: name, version: revision }) : null;
+}
+
+// 동명 문서의 1판과 판을 올리지 않은 본문 수정을 구분한다. JS Date로 바꾸면 마이크로초가 잘린다.
+// 가져오기·복원으로 두 시각이 모두 같을 때는 마지막 삭제 기록으로 구분한다. 공개 필드는 바꾸지 않는다.
+export async function storedKnowledgeEvent(db: Db, name: string, version: number): Promise<Signal | null> {
+  if (!validName(name) || !validVersion(version)) return null;
+  const { rows: [stamp] } = await db.query<KnowledgeStamp>(`
+    SELECT extract(epoch FROM coalesce(k.created_at,k.updated_at))::text AS created,
+           extract(epoch FROM k.body_updated_at)::text AS changed,
+           (SELECT max(a.id)::text FROM org_content_audit a WHERE a.tenant_id=k.tenant_id
+              AND a.entity='knowledge' AND a.entity_key=k.name AND a.op='delete') AS deletion
+    FROM knowledge k WHERE k.name=$1 AND k.version=$2 AND k.lifecycle='active' FOR SHARE OF k`, [name, version]);
+  return stamp ? savedKnowledgeEvent(name, version, stamp) : null;
+}
+
+export async function matchesPublishedVersion(db: Db, appId: string, message: Signal, queuedId?: string): Promise<boolean> {
+  if (appId !== "company-brain" || message.kind !== "event" || message.name !== "knowledge.saved") return true;
+  const { knowledge_id: name, version } = message.fields;
+  if (!validName(name) || (typeof version !== "string" && typeof version !== "number")) return false;
+  const n = Number(version);
+  if (!validVersion(n) || String(n) !== String(version)) return false;
+  if (message.event_id !== savedKnowledgeEvent(name, version)?.event_id) {
+    return (await storedKnowledgeEvent(db, name, n))?.event_id === message.event_id;
+  }
+  // 구판은 이름과 판만 남아 있다. 이미 접수했다면 그 뒤 생성·수정된 원문을 열지 않는다.
+  // 접수 전에는 발행 시각이 없어 삭제 이력이 있는 동명 지식을 구분할 수 없다.
+  // 구판 저장·승인의 감사 기록이 있으면 당시 본문도 DB 안에서 비교한다.
+  const current = await db.query(`
+    SELECT 1 FROM knowledge k LEFT JOIN agent_event_queue q ON q.tenant_id=k.tenant_id AND q.id=$3
+    WHERE k.name=$1 AND k.version=$2 AND k.lifecycle='active'
+      AND ($3::text IS NULL OR q.created_at>=coalesce(greatest(k.created_at,k.body_updated_at),k.updated_at))
+      AND NOT EXISTS (
+        SELECT 1 FROM org_content_audit a
+        WHERE a.tenant_id=k.tenant_id AND a.entity='knowledge' AND a.entity_key=k.name AND (
+          (a.op='delete' AND ($3::text IS NULL OR a.at>=q.created_at))
+          OR ($3::text IS NULL AND a.op IN ('insert','update','set_lifecycle') AND a.after->>'lifecycle'='active'
+              AND a.after->>'version'=k.version::text AND a.after ? 'body_md'
+              AND a.after->>'body_md' IS DISTINCT FROM k.body_md)
+        )
+      ) FOR SHARE OF k`, [name, n, queuedId ?? null]);
+  return !!current.rowCount;
 }
 
 export function eventForTask(before: ProjectRow | null, task: ProjectRow, projectId: number, today?: string): Signal | null {

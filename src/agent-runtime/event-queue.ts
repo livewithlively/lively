@@ -22,7 +22,7 @@ import { currentWorkspaceId } from "./ports.js";
 import { agentItself, personHere } from "./work.js";
 import { CONTRACT_VERSION, type WorkRequest, type WorkResult } from "./contract.js";
 import { orgTimezone } from "../org/timezone.js";
-import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTiming, providesSignal, signalSchema, triggerTimeIssue, TriggerError,
+import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTiming, productSource, providesSignal, signalCatalog, signalSchema, triggerTimeIssue, TriggerError,
   type Chain, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
 import { inId } from "./plan.js";
 
@@ -46,7 +46,6 @@ interface Cause {
 }
 type Publisher = Omit<EventOrigin,"chain">;
 const MAX_CHAIN_WORK = 32;
-const productSource = (id:string) => id === "projects" || id === "company-brain";
 type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
 type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
@@ -218,6 +217,7 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
   else if (!matched) reasons.push("과업 기한이 없거나 구독을 시작한 날보다 앞섭니다.");
   let app:SourceApp|null=null;
   let allowed=false;
+  let sourceIssue:string|null=null;
   let sender_check:"verified"|"denied"|"product_event"|"receipt_only"="denied";
   let teams:string[]=[];
   try {
@@ -231,9 +231,12 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
       await mayReceive(app.id,message,target);
   } catch (error) {
     if (!(error instanceof HttpError) || error.status!==403) throw error;
+    // 모의 호출은 관리 권한을 확인한 담당의 규칙만 받는다. 실제 발신 거절 응답은 앱의 정보를 더 드러내지 않는다.
+    const source=await publishedSource(s.app);
+    sourceIssue=source && source.installed_at===target.app_install ? signalCatalog(source).issue(message) : "앱 설치 상태가 달라졌습니다.";
   }
-  if (!allowed) reasons.push(sender_check==="denied" ? "앱의 호출을 발행할 권한이나 현재 앱의 선언을 확인해 주세요." :
-    "이 요청의 발신자 또는 업무 담당에게 필요한 권한이 없습니다.");
+  if (!allowed) reasons.push(sourceIssue ?? (sender_check==="denied" ? "앱의 호출을 발행할 권한이나 현재 앱의 선언을 확인해 주세요." :
+    "이 요청의 발신자 또는 업무 담당에게 필요한 권한이 없습니다."));
   const remaining=await dailyRemaining(target);
   if (!remaining) reasons.push("하루 실행 한도에 도달했습니다.");
   if (app && allowed && matched) {
@@ -309,6 +312,12 @@ async function debounceDeadline(db:Db,app:SourceApp,sender:string,target:Trigger
   return Math.min(...changed.rows.map(row=>Number(row.remaining)),Infinity);
 }
 
+async function currentPublication(db: Db, appId: string, message: Signal, queuedId?: string) {
+  if (!productSource(appId) || message.kind !== "event") return true;
+  const { matchesPublishedVersion } = await import("../apps/product-events.js");
+  return matchesPublishedVersion(db, appId, message, queuedId);
+}
+
 async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients) {
   const app = await currentSource(appId,sender,message,publisher);
   const teams = message.kind === "request" ? await teamsOfMember(sender) : [];
@@ -333,6 +342,8 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
         !isDeepStrictEqual(r.signal,message))) throw new HttpError(409,"이미 사용한 사건 번호입니다.");
       return { ids: prior.map(x => x.id), replayed:true, delay: null };
     }
+    // 접수와 원문 확인은 같은 연결에서 한다. 이미 접수한 사건의 번호는 원문이 바뀌어도 남긴다.
+    if (!await currentPublication(db, app.id, message)) return { ids: [], replayed: false, delay: null };
     // 접수할 때에는 담당·업무·구독이 위 판정과 같은지 잠근 채 대조한다. 실제 실행 전에는 자료 권한도 다시 검사한다.
     const locked=(await db.query<Candidate>(sql+" FOR SHARE OF a, t",args)).rows;
     if (!isDeepStrictEqual(locked,snapshot)) throw new HttpError(503,"업무나 호출 규칙이 바뀌어 다시 확인해야 합니다.");
@@ -389,7 +400,7 @@ async function currentRule(row: Queued): Promise<Candidate | null> {
   if (row.state!=="accepted" && await timingIssue(target.spec,false)) return null;
   const duty = dutyOf(target);
   return duty && digest(duty) === row.duty_version && await withinSubscription(target,row.signal) &&
-    await mayReceive(app.id,row.signal,target) ? target : null;
+    await mayReceive(app.id,row.signal,target) && await currentPublication(itemsPool, app.id, row.signal, row.id) ? target : null;
 }
 
 // 재개·새 구간에도 권한·활성·담당이 유효해야 한다.

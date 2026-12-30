@@ -1,5 +1,6 @@
 // 전체 설정과 수집·증류가 여는 같은 편집창. 조직 문서나 훅 스위치를 이 설정에 복사하지 않는다.
 import { api, el } from './core.js';
+import { guideSimulation } from './run-origin-preview.js';
 import { area, button, dialog, draft, group, loading, mayLeave, notice, row, select, type Opt } from './settings-ui.js';
 
 const endpoint = '/api/ui/run-settings';
@@ -23,6 +24,10 @@ function read(data: Settings): Settings {
 export function openRunSettings(): void {
   const controller = new AbortController();
   const win = dialog({ title: '실행 안내문', kind: 'side', closed: () => controller.abort() });
+  const openedAt = location.hash;
+  window.addEventListener('hashchange', () => {
+    if (location.hash !== openedAt) mayLeave(win.root, win.close);
+  }, { signal: controller.signal });
   let selected = purposes[0][0];
   const show = (data: Settings): void => {
     const host = el('div', {}) as HTMLElement;
@@ -72,6 +77,9 @@ export function openRunSettings(): void {
       const request = new AbortController();
       const sheet = dialog({ title: name + ' 안내문 미리보기', kind: 'side',
         body: loading('안내문을 불러오는 중'), closed: () => request.abort() });
+      window.addEventListener('hashchange', () => {
+        if (location.hash !== openedAt) sheet.close();
+      }, { signal: request.signal });
       // 저장하지 않은 다른 목적의 초안은 보내지 않는다. 빈 문구와 중복은 실제 실행과 같은 규칙으로 걸러진다.
       const patch = { revision: data.revision, common: edit.cur.common, purposes: { [purpose]: edit.cur.purposes[purpose] ?? '' } };
       try {
@@ -84,7 +92,14 @@ export function openRunSettings(): void {
         const text = result.parts.map(part => part.body.trim()).join('\n\n');
         const field = area(text, () => {}, { label: '안내문 미리보기', rows: 14 });
         field.readOnly = true;
+        const excluded = Array.isArray(result.excluded) ? result.excluded.flatMap(part => {
+          if (typeof part?.id !== 'string' || !['empty', 'duplicate'].includes(part.reason)) return [];
+          return [row(part.id, null, part.reason === 'duplicate' ? '중복' : '내용 없음')];
+        }) : [];
         sheet.body.replaceChildren(group('', null, row('', { wide: true }, field))!);
+        if (excluded.length) sheet.body.append(group('제외한 문구', null, ...excluded)!);
+        const simulation = guideSimulation(purpose, patch, request.signal);
+        if (simulation) sheet.body.append(simulation);
       } catch (error) {
         if (request.signal.aborted) return;
         const code = error?.status;

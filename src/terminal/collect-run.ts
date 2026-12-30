@@ -109,11 +109,8 @@ const starting = new Set<string>();
 const ownerOf = (u: LivelyUser): string => String(u.userId || u.email || "solo");
 const inTenant = <T>(t: TenantContext | null, fn: () => Promise<T>): Promise<T> => (t ? withTenant(t, fn) : fn());
 
-/** 실행을 띄운다 — 실행 id 를 바로 돌려주고, 끝은 지켜보기·상태 읽기가 본다. 한 사람에 한 번에 하나. */
-export async function startCollectRun(user: LivelyUser, input: CollectRunStart = {}): Promise<{
-  runId: string; sessionId: string | null; model: string; apps: string[]; timeoutSec: number; mode: CollectMode; units?: number;
-}> {
-  const owner = ownerOf(user);
+/** 개인 설정과 웍스의 수집 허용, 사용할 실행기를 확인한다. 미리보기에서는 실행 자리를 잡지 않는다. */
+async function collectAccess(user: LivelyUser, input: CollectRunStart) {
   //  #4427 — 이 워크스페이스가 구성원 AI 계정(Claude) 커넥터를 막았으면 그 커넥터로 하는 수집도 돌지 않는다(상민 2026-10-16 «실제로 막는다»).
   //   정책을 못 읽었으면 띄우지 않는다(fail-closed) — 끈 워크스페이스에서 DB 가 잠깐 막힌 사이에 수집이 돌지 않게.
   const policy = await memberAiConnectorsPolicy();
@@ -133,6 +130,10 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   await refuseMemberOff(memberOf(user), input, provider);
   const { optionalAppGate } = await import("../apps/optional-package-gate.js");
   await optionalAppGate.assertConnect();
+  return { provider, direct };
+}
+
+function availableSlot(owner: string) {
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —
   //   구성원 id 는 워크스페이스 안에서만 유일하므로 워크스페이스로도 가른다.
@@ -142,11 +143,41 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   for (const r of runs.values()) {
     if (r.owner === owner && (r.tenant?.id ?? null) === tid && !r.done) throw new HttpError(409, `이미 도는 수집 실행이 있습니다(${r.runId}) — 끝난 뒤 다시 띄워 주세요`);
   }
+  return slot;
+}
+
+/** 실행을 띄운다 — 실행 id 를 바로 돌려주고, 끝은 지켜보기·상태 읽기가 본다. 한 사람에 한 번에 하나. */
+export async function startCollectRun(user: LivelyUser, input: CollectRunStart = {}): Promise<{
+  runId: string; sessionId: string | null; model: string; apps: string[]; timeoutSec: number; mode: CollectMode; units?: number;
+}> {
+  const owner = ownerOf(user);
+  const { provider, direct } = await collectAccess(user, input);
+  const slot = availableSlot(owner);
   starting.add(slot);
   try {
     return await startCollectRunHeld(user, input, owner, provider, direct);
   } finally {
     starting.delete(slot);
+  }
+}
+
+/** 본인의 수집 계획을 읽는다. 확인 요청·다음 수집 시각·접수·인증·자리 배정은 바꾸지 않는다. */
+export async function previewCollectPlan(user: LivelyUser, input: CollectRunStart) {
+  const { provider, direct } = await collectAccess(user, input);
+  try {
+    availableSlot(ownerOf(user));
+  } catch (error) {
+    // 운영 오류에는 실행 번호가 포함될 수 있다. 미리보기에는 거절 이유만 전달한다.
+    if (error instanceof HttpError && error.status === 409) return { ok: false as const, blocked: "busy" as const };
+    throw error;
+  }
+  const { collectRunBusy } = await import("../org/collect/run-log.js");
+  if (await collectRunBusy(memberOf(user))) return { ok: false as const, blocked: "busy" as const };
+  try {
+    return { ok: true as const, provider, direct, ...await planRun(user, input, provider, true) };
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409) return { ok: false as const, blocked: "no-units" as const };
+    throw error;
   }
 }
 
@@ -261,7 +292,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
  * 실행 종류 → 지시 · 허락할 앱 · 턴 · 계획. 목록·수집은 지시를 서버가 고정한다(사람이 준 prompt 는 점검에서만 쓴다).
  *  수집할 단위가 없으면 띄우지 않는다(409 — 빈 판으로 세션 컨테이너를 띄우지 않게).
  */
-async function planRun(user: LivelyUser, input: CollectRunStart, provider: CollectProvider): Promise<{
+async function planRun(user: LivelyUser, input: CollectRunStart, provider: CollectProvider, preview = false): Promise<{
   mode: CollectMode; prompt: string; apps: readonly string[] | null | undefined; maxTurns: number | undefined; plan: RunRec["plan"];
 }> {
   const mode: CollectMode = input.mode === "listing" || input.mode === "collect" ? input.mode : "probe";
@@ -276,7 +307,7 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
   const scheduled = input.trigger === "schedule";
   //  이 계정 방식으로 맡은 단위, 확인 대기, 링크만 싣는다.
   const { prompt, units, links } = await planCollectUnits(memberOf(user), {
-    app, dueOnly: input.dueOnly === true, scheduled, now, provider,
+    app, dueOnly: input.dueOnly === true, scheduled, now, provider, preview,
   });
   //  허락할 앱은 앱 키에서 고정 이름으로 — 비면 러너가 «연결된 것 전부» 를 허락하므로 여기서 비지 않음을 보장한다.
   const apps = [...new Set(units.map((u) => COLLECT_APPS[provider][u.app]))];
@@ -300,6 +331,8 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
  *   그 단위는 수집이 아니라 확인 읽기로 싣는다 — 수집 창(읽은 위치 뒤)에는 맞춰 볼 저장된 글이 없어, 수집으로 실으면 확인이 영영 안 된다.
  */
 export async function planCollectUnits(member: string, opts: {
+  /** 미리보기에서는 확인 대기를 저장하지 않고 이번 조회에만 합친다. */
+  preview?: boolean;
   app?: string | null; dueOnly?: boolean; scheduled?: boolean; now?: number;
   /** (#5999) 이 판의 제공자(비우면 claude) — 그 제공자로 맡은 단위 · 그 제공자로 본 단위의 확인 대기 · 그 제공자가 열 수 있는 링크만 싣는다. */
   provider?: CollectProvider;
@@ -317,10 +350,13 @@ export async function planCollectUnits(member: string, opts: {
   const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
-  if (held.length) await requestProof(member, held);
+  if (held.length && !opts.preview) await requestProof(member, held);
   const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app, provider });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
-  const proofs = planProofUnits(await pendingProofs(member, slots + planned.length, { app, provider, now }), planned, { app, max: slots, provider });
+  const candidates = await pendingProofs(member, slots + planned.length, {
+    app, provider, now, previewRequests: opts.preview ? held : undefined,
+  });
+  const proofs = planProofUnits(candidates, planned, { app, max: slots, provider });
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
   const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
@@ -331,7 +367,7 @@ export async function planCollectUnits(member: string, opts: {
   const unplannedHeld = assigned
     .filter((a) => guard.get(a.id) === true && a.due && (!app || a.app === app) && !r.units.some((u) => u.id === a.id))
     .map((a) => a.id);
-  if (unplannedHeld.length) {
+  if (unplannedHeld.length && !opts.preview) {
     const { noteUnitRead } = await import("../org/collect/unit-schedule.js");
     for (const id of unplannedHeld) await noteUnitRead(id, { outcome: "blocked", now }, { member, provider });
   }

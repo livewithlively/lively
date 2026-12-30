@@ -106,6 +106,8 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
     link.min = '1'; link.step = '1';
     const inspect = action('실행 전 확인');
     inspect.onclick = () => openRunPreview('manual', { agent_key: agent, duty: key });
+    const regular = action('정기 실행 확인');
+    regular.onclick = () => openRunPreview('schedule', { agent_key: agent, duty: key });
     const start = action('이 업무 실행');
     start.onclick = () => { if (current && !start.disabled) run?.(start, key); };
     const reason = input('업무 변경 이유', '');
@@ -145,6 +147,7 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
       fields.forEach(f => { f.disabled = busy || !editable; });
       options.fields.disabled = busy || !editable;
       inspect.disabled = busy || hasChanges || !valid;
+      regular.disabled = inspect.disabled;
       start.disabled = busy || hasChanges || !valid || !current?.enabled;
       preview.disabled = busy || !editable || !valid || !hasChanges;
       save.textContent = approval.direct(changes) ? '저장' : '승인 요청';
@@ -234,7 +237,8 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
       el('div', { class: 'ag-f-row' }, lab('업무 선택', chosen), current ? inspect : null,
         current && run ? start : null),
       el('div', { class: 'ag-f-row' }, lab('이름', title), lab('실행 시간 상한(분)', timeout), lab('켜기', enabled)),
-      lab('일정', schedule), custom, askerRow, note, lab('연결할 과업 번호', link), lab('할 일', task), options.view,
+      el('div', { class: 'ag-f-row' }, lab('일정', schedule), current?.cron ? regular : null),
+      custom, askerRow, note, lab('연결할 과업 번호', link), lab('할 일', task), options.view,
       editable ? lab('변경 이유(필수)', reason) : empty('읽기 전용입니다.'),
       editable && previous ? el('div', { class: 'ag-li ag-grant' }, el('span', {}, previous.title), undo) : null,
       feedback,

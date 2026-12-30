@@ -1,14 +1,13 @@
 // 앱이 제공하는 사건·요청과 지금 그 호출을 받는 업무를 구분한다.
 // 업무 지시와 사건 조건은 속성 화면으로 읽어 오지 않는다.
 import { currentWorkspaceId } from "../agent-runtime/ports.js";
+import { signalCatalog } from "../agent-runtime/work-trigger.js";
 import { itemsPool } from "../db/client.js";
 import type { OrgApp } from "../org/store/apps.js";
 import { appMayCall, effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { agentWorkDenial } from "../v6/record/self-duty.js";
 import { publishedSource } from "../v6/record/self-trigger.js";
 import type { RecordCallCtx } from "../v6/record/service.js";
-import { resolveDeclarations } from "./app-contributions.js";
-import { grantableOf } from "./grant.js";
 import { addProperty, type Group } from "./property-model.js";
 import { hasPendingDraft } from "./visibility.js";
 
@@ -20,9 +19,9 @@ interface Subscription {
 export async function addAppSubscriptions(groups: Group[], app: OrgApp, reader: RecordCallCtx, teams: readonly string[]) {
   if (!reader.member || (hasPendingDraft(app) && app.current_version_no !== app.published_version_no)) return;
   const source = await publishedSource(app.id);
-  // 사건 선언이 남아 있어도 발신 도구를 없앤 판은 실제 접수 단계에서 거절된다.
-  if (!source || source.version !== app.version || !grantableOf(source.manifest)?.tools.includes("app_signal")) return;
-  const { events, requests } = resolveDeclarations(source.manifest);
+  if (!source || source.version !== app.version) return;
+  const { events, requests } = signalCatalog(source);
+  if (!events.length && !requests.length) return;
   // 전체 설치 시각과 tenant_id를 함께 본다. 같은 이름과 버전으로 다시 설치해도 구독은 이어지지 않는다.
   const { rows } = await itemsPool.query<Subscription>(`
     SELECT a.key, a.name, a.sponsor_member, a.requesters, t.key AS rule,

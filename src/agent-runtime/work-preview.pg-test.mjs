@@ -1,7 +1,7 @@
 // 브라우저와 도구의 모의 요청에 실제 신원·업무·도구 제한을 대고 접수나 피드백 처리는 금지한다.
 import assert from "node:assert/strict";
 import { D, policyWorld } from "../v6/record/test-world.mjs";
-await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest,callIt,chk,scopes,define,open,token})=>{
+await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest,callIt,chk,scopes,define,open,token,at:baseUrl})=>{
   const auth=async id=>(await inW(W1,()=>mintToken({userId:id,memberId:id,scopes:id==="boss" ? [...scopes,"admin"]:scopes,label:"device-cli"},"pgt"))).token;
   const boss=await auth("boss"), other=await auth("u1");
   const duty={key:"daily",title:"오늘 할 일",task_md:"본문은 이 실행에서만",enabled:true,execution:{response:"세 줄",tools:[],groupBy:"duty",resultTarget:"sponsor",resources:{memoryMb:512}},timeout_min:6};
@@ -50,6 +50,21 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
     changes("timeoutSec").some(x=>x.operation==="agent_trigger_set" && x.path==="patch.execution.timeoutSec") &&
     changes("identity").length===0 && changes("account").length===0,
     changes("timeoutSec"));
+  const limited=await (await fetch(baseUrl+url,{headers:{authorization:"Bearer "+sponsor,"x-lively-mode":"readonly"}})).json();
+  chk("읽기 전용으로 조회한 업무와 호출에는 변경 단추를 제공하지 않는다",
+    limited.work?.settings_revision===saved?.settings_revision && Object.values(limited.work.editable).every(v=>!v) &&
+    !limited.fields.some(f=>f.changes.length));
+  const { upsertTool,getTool,removeTool }=await import(D+"/org/store/tools.js");
+  const name="agent_trigger_set", prior=await inW(W1,()=>getTool(name));
+  await inW(W1,()=>upsertTool({name,kind:"builtin",enabled:false}));
+  try {
+    const web=await rest(sponsor,"GET",url), tool=await callIt(sponsor,"run_settings",query);
+    chk("호출 변경 도구만 끄면 화면은 유지하고 도구에서 호출 설정 변경만 막는다",
+      web.json?.work?.editable?.trigger && tool.ok && !tool.json?.work?.editable?.trigger && tool.json?.work?.editable?.duty &&
+      !tool.json.fields.some(f=>f.changes.some(c=>c.operation===name)));
+  } finally {
+    await inW(W1,()=>prior ? upsertTool({name,kind:"builtin",enabled:prior.enabled}) : removeTool(name));
+  }
   const blocked=await rest(other,"GET",url);
   const noAgent=await rest(sponsor,"GET","/api/ui/run-settings?duty=daily");
   const conflict=await rest(sponsor,"GET",url+"&session_id=box-conflict");
@@ -61,6 +76,13 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
   const viaWeb=await rest(boss,"POST","/api/ui/run-settings/preview",input);
   const viaTool=await callIt(boss,"run_settings_preview",input);
   const d=viaWeb.json?.decision;
+  const screen=await (await fetch(baseUrl+"/api/ui/run-settings/preview",{
+    method:"POST",headers:{authorization:"Bearer "+boss,"content-type":"application/json","x-lively-client":"web-ui"},
+    body:JSON.stringify(input)})).json();
+  chk("수동 업무의 규칙을 보더라도 시작 권한은 사람의 화면에서만 인정한다",
+    [d,viaTool.json?.decision].every(r=>r?.ok===false && /사람이 에이전트 화면/.test(r.message)) &&
+    screen.decision?.revision===d?.revision && !/사람이 에이전트 화면/.test(screen.decision?.message),
+    [d?.ok,viaTool.json?.decision?.ok,screen.decision?.ok,screen.decision?.message]);
   chk("미리보기에서 실행 판정과 현재의 계정·비용 가능 여부를 함께 검사한다",viaWeb.status===200 &&
     d?.identity==="agent" && d?.cost && d.duplicate===false && d.recipient && d.settings?.length===120 &&
     viaWeb.json?.text?.includes(duty.task_md) && viaWeb.json?.text?.includes("세 줄"),[viaWeb.status,d?.message,d?.identity]);
@@ -72,7 +94,9 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
     d?.settings?.find(s=>s.key==="resources")?.value?.memoryMb===512 &&
     d?.settings?.find(s=>s.key==="groupBy")?.value==="duty" && d?.settings?.find(s=>s.key==="resultTarget")?.value==="sponsor");
   const deny=await rest(other,"POST","/api/ui/run-settings/preview",input);
-  chk("담당 책임자의 모의 실행 본문은 일반 구성원에게 보이지 않는다",deny.status===403 && !JSON.stringify(deny).includes(duty.task_md),deny.status);
+  const refused=await callIt(other,"run_settings_preview",input);
+  chk("다른 구성원은 업무 내용과 책임자 번호를 볼 수 없다",deny.status===403 && !refused.ok &&
+    [JSON.stringify(deny),refused.text].every(s=>!s.includes(duty.task_md) && !s.includes("책임자(sp)")),deny.status);
   for(const [purpose,trigger] of [["event","post"],["app","brief"]]) {
     const ask=tag=>({purpose,simulation:{agent_key:key,trigger,sample:{event_id:"example",fields:{tag,headline:"시험 소식"}}}});
     const sample=await rest(sponsor,"POST","/api/ui/run-settings/preview",ask("work"));

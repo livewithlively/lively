@@ -1,6 +1,5 @@
 // 읽기와 변경은 기존 업무·호출 규칙의 권한과 판을 공유한다. 여기서 별도 저장소나
 // 승인 절차를 만들지 않는다. 주체와 실제 수신자가 결정되는 모의 실행은 previewWork에서 한다.
-import { capAllowed } from "../capabilities/cap-permission.js";
 import { recordCapabilities } from "../capabilities/record.js";
 import type { CapabilityCtx } from "../capabilities/types.js";
 import type { LivelyUser } from "../context.js";
@@ -13,19 +12,15 @@ import { evaluateSettings } from "./settings-evaluation.js";
 import { settingsRevision } from "./settings-report.js";
 import { SettingError } from "./settings.js";
 import type { TriggerSpec } from "./work-trigger.js";
-import { sessionToolFilter } from "./session-assets.js";
+import { operationRestrictions } from "./permission-preview.js";
 
 type Duties={revision:string;editable:boolean;apply_allowed:boolean};
 type Query={agent_key:string;duty?:string;trigger?:string};
 
 export async function storedWorkSettings(user:LivelyUser,ctx:CapabilityCtx|undefined,input:Query) {
-  const allowed=await sessionToolFilter(user);
-  const access=(name:string)=>{
-    const cap=recordCapabilities.find(c=>c.name===name);
-    return cap && capAllowed(user,cap) && allowed(name) ? cap : undefined;
-  };
-  const read=access("agent_duties");
-  if (!read || (input.trigger && !access("agent_triggers"))) {
+  const restriction=operationRestrictions(user,ctx);
+  const read=recordCapabilities.find(c=>c.name==="agent_duties");
+  if (!read || await restriction(read.name) || (input.trigger && await restriction("agent_triggers"))) {
     throw new HttpError(403,"이 업무와 호출 규칙의 설정을 조회할 권한이 없습니다.");
   }
   const rights=await read.handler({agent:input.agent_key},user,ctx) as Duties;
@@ -43,9 +38,9 @@ export async function storedWorkSettings(user:LivelyUser,ctx:CapabilityCtx|undef
     throw new HttpError(404,"이 담당의 업무와 호출 규칙을 확인해 주세요.");
   }
   const editable={
-    agent:!!access("agent_define") && rights.editable,
-    ...(duty ? {duty:rights.editable && !!access("agent_duty_set")} : {}),
-    ...(spec ? {trigger:rights.editable && !row.locked && !!access("agent_trigger_set")} : {}),
+    agent:rights.editable && !await restriction("agent_define"),
+    ...(duty ? {duty:rights.editable && !await restriction("agent_duty_set")} : {}),
+    ...(spec ? {trigger:rights.editable && !row.locked && !await restriction("agent_trigger_set")} : {}),
   };
   try {
     const {effective,requestedTimeout}=await limitedWorkSettings(proposedWorkSettings(row,duty,spec));

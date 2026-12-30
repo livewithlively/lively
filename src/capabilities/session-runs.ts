@@ -12,6 +12,8 @@ const shape = {
   agent: z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/).optional(),
   session: z.string().trim().min(1).max(128).optional(),
   run: z.string().regex(/^[sr][1-9][0-9]{0,17}$/).optional(),
+  source: z.string().trim().regex(/^[a-z][a-z0-9_-]{0,39}$/).optional()
+    .describe("목록의 시작 경로로 거릅니다. 예를 들어 슬랙 실행은 messenger, 정기 실행은 schedule입니다."),
   limit: z.number().int().min(1).max(100).optional(),
   offset: z.number().int().min(0).max(1000000).optional(),
 };
@@ -28,7 +30,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
   // 대화에 붙인 에이전트는 구성원 권한으로 본인의 것만 본다. 별도 실행 토큰으로는
   // 본인의 실행 한 건만 열 수 있다. 자동 업무의 책임자는 공개 대상이 없는 경우만 본다.
   const { rows } = await itemsPool.query(`
-    WITH mine AS (
+    WITH visible AS (
       SELECT 's' AS kind,r.id, 's'||r.id AS run,r.session_id AS session,r.state,r.agent_key AS agent,
         r.source,'member' AS identity,r.revision,r.supplements,r.approvals,
         CASE WHEN r.source='schedule' THEN r.settings->>'invocation' ELSE r.source END AS invocation,
@@ -60,6 +62,8 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
         AND ($3::text IS NULL OR 'c'||r.conversation_id=$3)
         AND ($4::text IS NULL OR 'r'||r.id=$4)
         AND ($7::text IS NULL OR COALESCE(r.agent->>'key',r.asked_agent)=$7)
+    ), mine AS (
+      SELECT * FROM visible WHERE $8::text IS NULL OR source=$8
       ORDER BY started_at DESC, kind, id DESC LIMIT $5 OFFSET $6
     )
     SELECT run,session,state,agent,source,identity,revision,supplements,approvals,
@@ -74,7 +78,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
           'settings',to_jsonb(s)->'applied_settings') ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=mine.id)
         END,'[]'::jsonb) AS segments
     FROM mine ORDER BY started_at DESC, kind,id DESC`,
-    [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null]);
+    [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null,p.source ?? null]);
   for (const row of rows) {
     if (!row.run.startsWith("r")) {
       const delivery=row.settings?.delivery;

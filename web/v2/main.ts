@@ -41,7 +41,7 @@ import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-des
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, setLaunchpadContext } from './apps.js';
 import { showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, routeScreen } from '../lib/product-routes.js';
+import { productLocation, productOn, productTabTitle, routeScreen } from '../lib/product-routes.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -1658,6 +1658,8 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   const p = segs[0] || '';
   const key = routeKey(route);
   if (key.startsWith('raw:')) { const hint = routeTitleHint.get(key); if (hint) return { title: hint, noAside: true }; }
+  const productTitle = productTabTitle(route);
+  if (productTitle) return { title: productTitle, noAside: true };
   // 실험장: **어느 화면에도 상시 타임라인 열은 없다**(원준 2026-08-19 "메인 홈에도 리브에도 떠 있는데 둘 다 없애줘").
   //  돌아보기는 불러오는 것 — 프로젝트 화면은 문패 [타임라인](알림 센터)이 그 자리를 맡는다.
   if (!p || p === 'dashboard') return { title: '홈', noAside: true };

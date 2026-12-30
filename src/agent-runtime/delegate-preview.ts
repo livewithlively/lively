@@ -1,7 +1,7 @@
 // 작업을 만들거나 로그인 정보를 읽을 필요가 없는 첫 위탁만 검사한다.
 // 다른 자리의 자격·계정 전환·실제 실행 결과는 이 요청에서 판단하지 않는다.
-import { capAllowed } from "../capabilities/cap-permission.js";
-import { delegateCapabilities, delegateRequest } from "../capabilities/delegate.js";
+import type { CapabilityCtx } from "../capabilities/types.js";
+import { delegateRequest } from "../capabilities/delegate.js";
 import type { Simulation } from "../capabilities/run-settings.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
@@ -11,15 +11,10 @@ import { taskDraft } from "../node/task-store.js";
 import { acceptedTaskFlags } from "../node/tasks.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
-import { sessionToolFilter } from "./session-assets.js";
 import { currentSessionSettings } from "./session-settings.js";
 import { evaluateSettings } from "./settings-evaluation.js";
 
-export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulation,origin?:string|null) {
-  const run=delegateCapabilities.find(c=>c.name==="delegate_run");
-  if (!run || !capAllowed(user,run) || !(await sessionToolFilter(user))(run.name)) {
-    throw new HttpError(403,"이 요청에서 작업을 위탁할 수 없습니다.");
-  }
+export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulation,ctx?:CapabilityCtx) {
   const {prompt,harness,delegate,session_id:id}=input;
   if (!prompt?.trim()) return unavailable("위탁할 작업 내용을 입력해 주세요.");
   if (input.duty || input.event_id || input.trigger || input.sample || input.request_settings ||
@@ -27,7 +22,7 @@ export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulati
     return unavailable("위탁에는 담당 업무나 대화의 실행 설정을 직접 지정할 수 없습니다.");
   }
   const bound=user.sessionCredential?.sessionId;
-  const session=originSessionOf(id ?? bound ?? origin);
+  const session=originSessionOf(id ?? bound ?? ctx?.session);
   if (id && (!session || bound && bound!==id)) throw new HttpError(403,"이 대화에서 위탁할 수 없습니다.");
   if (session) await currentSessionSettings(user,session);
   const flags={...delegate?.flags,...(input.model ? {"--model":input.model} : {}),...(input.effort ? {"--effort":input.effort} : {})};
@@ -49,6 +44,7 @@ export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulati
   const {plan,parts}=context;
   const accepted=acceptedTaskFlags(task.harness,flags);
   const limitations=["실행 시점에 컴퓨터와 AI 계정의 사용 가능 여부를 다시 확인합니다."];
+  if (ctx?.readOnly) limitations.push("위탁은 읽기 전용 요청에서도 허용됩니다.");
   if (Object.keys(flags).some(name=>!Object.hasOwn(accepted,name))) {
     limitations.push("실행 도구가 받지 않는 인자는 제외했습니다.");
   }

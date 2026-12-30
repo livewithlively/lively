@@ -486,6 +486,16 @@ export class KnowledgeVersionConflictError extends Error {
   }
 }
 
+// 저장과 검토 승인이 같은 판을 알린다. 수신자 목록은 변경과 같은 거래에서 정하고 발송은 커밋 뒤에 한다.
+async function stageKnowledgeSaved(db: Db, name: string, row: Record<string, unknown> | undefined | null, ctx?: WriteCtx) {
+  if (!ctx?.origin || row?.lifecycle !== "active") return;
+  const version = Number(row.version);
+  if (!Number.isSafeInteger(version) || version < 1) return;
+  const { storedKnowledgeEvent } = await import("../apps/product-events.js");
+  const { stageProductEvent } = await import("../apps/product-outbox.js");
+  return stageProductEvent(db, "company-brain", await storedKnowledgeEvent(db, name, version), ctx.origin);
+}
+
 export async function upsertKnowledge(
   input: { name?: string; title?: string; body_md: string; injection?: string; provenance?: string; lifecycle?: string; confidence?: string; source?: string; supersedes?: string | null; summary?: string | null; sort?: number; is_wiki?: boolean; type?: string | null; category?: string | string[]; is_folder?: boolean; parent_name?: string | null; searchable?: boolean },
   ctx?: WriteCtx,
@@ -608,12 +618,7 @@ export async function upsertKnowledge(
   //  #5169 검색 제외 — 벡터를 두지 않는다(남아 있던 것은 비운다). 검색 대상으로 돌아오면 비어 있는 벡터를 스윕이 채우므로
   //   글이 그대로여도 한 번 깨운다(대상 필터 KNOWLEDGE_TARGET.activeFilter 가 searchable 을 본다).
   const wasSearchable = (before?.searchable as boolean | undefined) !== false;
-  let eventId:string|undefined;
-  if (ctx?.origin && after?.lifecycle==="active" && Number.isSafeInteger(Number(after.version)) && Number(after.version)>0) {
-    const {savedKnowledgeEvent}=await import("../apps/product-events.js");
-    const {stageProductEvent}=await import("../apps/product-outbox.js");
-    eventId=await stageProductEvent(db,"company-brain",savedKnowledgeEvent(name,Number(after.version)),ctx.origin);
-  }
+  const eventId = await stageKnowledgeSaved(db, name, after, ctx);
   const post = async (): Promise<WikiLinkResult | undefined> => {
     if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
     if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
@@ -669,7 +674,7 @@ export async function setKnowledgeLifecycle(
   if (lifecycle !== "superseded" && want != null) {
     throw new HttpError(400, "superseded_by 는 lifecycle='superseded' 로 바꿀 때만 받습니다 — 다른 상태로 바꾸면 후속 포인터는 비워집니다.");
   }
-  const after = await withDerivedTx(async (client) => {
+  const { row, eventId } = await withDerivedTx(async (client) => {
     const lockNames = lifecycle === "superseded" && want && want !== name ? [name, want] : [name];
     const rows = await q(client,
       `SELECT ${K_SEL} FROM knowledge k WHERE k.name = ANY($1::text[]) ORDER BY k.name COLLATE "C" FOR NO KEY UPDATE`, [lockNames]) as KnowledgeRow[];
@@ -702,10 +707,14 @@ export async function setKnowledgeLifecycle(
       `UPDATE knowledge SET lifecycle=$2, superseded_by=$3, updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`,
       [name, lifecycle, pointer]) as KnowledgeRow;
     await auditKnowledge(name, "set_lifecycle", before, row, ctx, client);
-    return row;
+    const eventId = before.lifecycle === "pending" && lifecycle === "active"
+      ? await stageKnowledgeSaved(client, name, row, ctx)
+      : undefined;
+    return { row, eventId };
   });
+  if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
   syncKnowledgeLexSoon(name);   // #5203 보관된 문서의 조각을 곧바로 걷는다
-  return after;
+  return row;
 }
 
 // WIKI 핀 토글 — is_wiki 만 갱신(본문·메타 불변, version 안 올림). 핀된 지식의 제목+메타가 가이드 ${wiki} 로 항상-주입된다.

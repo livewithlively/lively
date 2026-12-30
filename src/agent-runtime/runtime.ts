@@ -80,7 +80,7 @@ export const workAudience = (agentKey: string): Audience => ({ scope: "group", p
 const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && (!!run.work.handed || run.audience.placeKey.startsWith("lively:work:"));
 const STOPPED = "멈췄어요.";
 
-async function overAsked(c: Db, who: ActorRef, installationId: string): Promise<string | null> {
+export async function overAsked(c: Db, who: ActorRef, installationId: string): Promise<string | null> {
   const cap = who.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
   if ((await st.newRunsLastHour(c, st.actorKey(who))) >= cap) return `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`;
   const outside = who.kind === "person" && (who.standing === "external" || who.standing === "unknown");

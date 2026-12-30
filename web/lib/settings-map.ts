@@ -66,8 +66,8 @@ export const SETTINGS_MENUS: readonly SettingsMenu[] = [
       { key: '@links', label: '연결한 팀', gate: null, aka: ['팀 워크스페이스 연결', '팀으로 올리기', '승격', '승인 대기'] },
       { key: 'app-archives', label: '앱 보관', gate: 'app-archives', aka: ['앱이 쓰지 않는 표', '앱 폴더', '보관 비우기', '되돌리기'] },
     ] },
-  { key: 'inject', label: 'AI 주입 문구', group: 'space', layout: 'tabs', tip: 'AI 세션에 자동으로 넣는 글', hint: '',
-    parts: [{ key: '@inject', label: 'AI 주입 문구', gate: null, aka: ['세션 주입', '메모', '사용 설명서', '기록 요청', '알려주기', '자동으로 하는 일', '세션 시작', '응답을 마칠 때'] }] },
+  { key: 'inject', label: 'AI 주입 문구', group: 'space', layout: 'stack', tip: 'AI 세션에 자동으로 넣는 글', hint: '',
+    parts: [{ key: '@inject', label: 'AI 주입 문구', gate: null, aka: ['세션 주입', '메모', '사용 설명서', '기록 요청', '알려주기', '자동으로 하는 일', '세션 시작', '응답을 마칠 때', '실행 안내문', '목적별 안내문', '작업 중', 'AI 주입기 설정', '컴퍼니 브레인'] }] },
   { key: 'members', label: '구성원', group: 'space', layout: 'stack', tip: '사람 초대와 권한', hint: '',
     parts: [
       { key: '@invite', label: '초대', gate: 'members', aka: ['초대 보내기', '다시 보내기', '공동 관리자', '내보내기'] },
@@ -139,9 +139,9 @@ export const SETTINGS_ME: ReadonlyArray<{ tab: SettingsMeTab; label: string; aka
 
 /** 찾기가 다른 화면으로 보내는 것. 설정에서 앱으로 옮긴 둘과, 이미 다른 자리에 있던 것. */
 export const SETTINGS_ELSEWHERE: ReadonlyArray<{ label: string; where: string; href: string; aka: readonly string[]; gate?: string }> = [
-  { label: '자동화', where: '앱', href: '#/automation', gate: 'automation', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
+  { label: '자동화', where: '에이전트', href: '#/automation', gate: 'automation', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
   { label: '미리보기', where: '앱', href: '#/previews', gate: 'preview-envs', aka: ['미리보기 환경', '스테이지', '스택 프로필'] },
-  { label: '기본 제공 도구', where: '수집 · 증류', href: '#/context/deliver/builtin', gate: 'tools', aka: ['기본 도구', '도구 켜고 끄기', '빌트인'] },
+  { label: '기본 제공 도구', where: '컴퍼니 브레인', href: '#/context/deliver/builtin', gate: 'tools', aka: ['기본 도구', '도구 켜고 끄기', '빌트인'] },
   { label: '코드 저장소', where: '가져오기', href: '#/connect/_git', aka: ['레포', 'git', 'github', 'SSH 키'] },
   { label: '데이터베이스', where: '가져오기', href: '#/connect/_db', aka: ['DB 데이터소스', '테이블 범위', '마스킹'] },
   { label: '외부 앱 연결', where: '가져오기', href: '#/connect', aka: ['외부 서비스 관리', '슬랙', '노션', '구글', '클릭업'] },

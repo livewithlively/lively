@@ -1,6 +1,7 @@
 // 담당을 바꿀 수 있는 연결과 그대로 두어야 하는 이력을 구분한다. 대화 본문, 개인 기억,
 // 승인한 계정, 외부 쓰기 허가, 진행 중인 실행은 후임의 설정으로 복사하지 않는다.
 import { requireScheduleOwner } from "../../auth/member-operation.js";
+import { signalCatalog } from "../../agent-runtime/work-trigger.js";
 import { normalizeAgentRoutes, type AgentRouteMatch } from "../../org/bridge/agent-plan.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { audit } from "../../org/store/audit.js";
@@ -132,18 +133,22 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
     }
   }
   const {publishedSource}=await import("./self-trigger.js");
-  const apps=new Map<string, string|null>();
+  const apps=new Map<string, { installation:string; signals:ReturnType<typeof signalCatalog> } | null>();
   for (const r of triggers) {
     if (r.archived) continue;
     const spec=r.spec;
     const d=duties.find(t=>t.key===spec.duty);
-    if (!apps.has(spec.app)) apps.set(spec.app,(await publishedSource(spec.app,q))?.installed_at ?? null);
+    if (!apps.has(spec.app)) {
+      const source=await publishedSource(spec.app,q);
+      apps.set(spec.app,source ? {installation:source.installed_at,signals:signalCatalog(source)} : null);
+    }
+    const app=apps.get(spec.app);
     const reason=stopped ?? (!spec.enabled ? r.locked ? "사람이 호출을 중지했습니다." : "호출이 꺼져 있습니다." :
       !d || !d.enabled ? "연결된 업무가 꺼져 있습니다." :
       !appMayCall(requests(agent),spec.app) ? "담당이 앱의 요청을 받지 않습니다." :
-      !apps.get(spec.app) || (!!r.app_install && apps.get(spec.app)!==r.app_install) ? "앱 설치 상태가 달라졌습니다." : null);
+      !app || app.installation!==r.app_install ? "앱 설치 상태가 달라졌습니다." : app.signals.issue(spec));
     entries.push({kind:spec.kind,key:"trigger:"+r.key,duty:spec.duty,label:spec.app+" · "+spec.name,
-      on:!reason,reason,handover:false,blocks_retirement:false});
+      enabled:spec.enabled,on:!reason,reason,handover:false,blocks_retirement:false});
   }
 
   // 사람 화면에서만 외부 연결의 표시 이름을 조회한다. 에이전트 도구는 자기 업무와 승인된 앱 호출만 본다.

@@ -742,7 +742,7 @@ export const knowledgeSetLifecycle: Capability = {
     //   탄다(knowledge_link 의 to 끝과 같은 판정). 안 보이는 지식을 후속으로 걸면 그 이름이 포인터로 새고 존재 여부도 판정 문구로
     //   새므로 없는 문서와 같은 404 로 막는다. 주입 문구를 후속으로 거는 것은 그 글을 바꾸지 않으니 비관리자도 된다.
     if (input.superseded_by) await assertKnowledgeAnnotatable(input.superseded_by, ctx?.viewer ?? null);
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     return { knowledge: await setKnowledgeLifecycle(input.name, input.lifecycle, writeCtx, { supersededBy: input.superseded_by }) };
   },
 };

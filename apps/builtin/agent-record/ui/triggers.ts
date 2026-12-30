@@ -160,6 +160,7 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
         return;
       }
       const linked = connectionList(data.connections, editor);
+      const connected = new Map(data.connections?.map(item => [item.key, item.on]));
       if (!current.length && !previous && (!events.length || !tasks.duties.length)) {
         replaceKids(body, linked, empty(!events.length ? '호출할 수 있는 앱이 없습니다.' : '먼저 업무를 등록하세요.'));
         return;
@@ -167,7 +168,10 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
       const show = (rule?: Rule): void => {
         changed = false;
         const before = rule?.spec;
-        const choices = current.map(t => ({ value: t.key, label: title(t) + (t.spec.enabled ? '' : ' · 중지') }));
+        const choices = current.map(t => {
+          const on = connected.get('trigger:' + t.key) ?? t.spec.enabled;
+          return { value: t.key, label: title(t) + (on ? '' : ' · 중지') };
+        });
         if (events.length && tasks.duties.length) choices.push({ value: '', label: '새 호출 규칙' });
         const chosen = sel(choices, rule?.key ?? '', '호출 규칙 선택');
         chosen.onchange = async () => {
@@ -230,6 +234,8 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
             delay_seconds: Number(delay.value), retries: Number(retries.value), daily_limit: Number(limit.value), enabled: enabled.checked, match: values };
           const diff = Object.fromEntries(Object.entries(proposed).filter(([k,v]) => JSON.stringify(v) !== JSON.stringify(before?.[k as keyof Spec])));
           if (before && !enabled.checked && Object.keys(diff).length === 1 && 'enabled' in diff) return { enabled: false };
+          // 공개판에서 사라진 호출도 기존 판 그대로 보관할 수 있다. 발신 시험과 설정 변경에는 쓸 수 없다.
+          if (before && !event && !Object.keys(diff).length) return {};
           if (!event || !tasks.duties.some(d => d.key === duty.value && (!enabled.checked || d.enabled))) return null;
           return diff;
         };
@@ -247,7 +253,7 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
           if (clear && !delta && options.valid()) status.textContent = timing.reason() || '사용 가능한 호출과 업무를 고르고 조건과 횟수를 확인하세요.';
           undo.disabled = !previous || !reason.value.trim() || !!edited || (!previous.archived && previous.key !== rule?.key);
           archive.disabled = !rule || !reason.value.trim() || !!edited;
-          test.disabled = !delta || !trialId.value.trim() || !trial.read();
+          test.disabled = !events[Number(source.value)] || !delta || !trialId.value.trim() || !trial.read();
           inspect.disabled = test.disabled || !rule || !!edited;
           inspectNote.textContent = edited ? '변경한 규칙은 저장한 뒤 실행 설정을 확인할 수 있습니다.' : '';
           preview.disabled = !delta || !Object.keys(delta).length;
