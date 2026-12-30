@@ -3,6 +3,7 @@
 //   출력: 표준출력에 한 줄짜리 JSON. 우리 줄은 type 이 lively_collect 다 — 다른 프로그램이 같은 출력에 제 줄을 덧붙여도 된다.
 import type { CaptureFile } from "../connector-parse.js";
 import { planAppsOk, validUnitRef, type CollectPlan } from "../collect-plan.js";
+import { MAIL_APPS } from "../connector-names.js";
 import { planProviderOf, type CollectProvider } from "../run-provider.js";
 import type { StopCode } from "./access.js";
 
@@ -27,7 +28,7 @@ export function directJob(o: { plan: CollectPlan; mailbox?: string | null; timeo
   if (plan.mode === "collect" && !plan.units?.length) throw new Error("일감: 읽을 단위가 없다");
   if (!planAppsOk(provider, plan) || (plan.units ?? []).some((u) => !validUnitRef(u.app, u.ref))) throw new Error(`일감: ${provider} 로 읽을 줄 모르는 앱이나 단위가 있다`);
   const mailbox = String(o.mailbox ?? "").trim().toLowerCase() || null;
-  if (jobApps(plan).includes("gmail") && !(mailbox && MAIL.test(mailbox))) throw new Error("일감: 메일함 주소를 모른다");
+  if (jobApps(plan).some((a) => MAIL_APPS.has(a)) && !(mailbox && MAIL.test(mailbox))) throw new Error("일감: 메일함 주소를 모른다");
   const t = Number(o.timeoutSec);
   return { v: 1, plan, mailbox, timeoutSec: Number.isFinite(t) && t > 0 ? Math.min(3600, Math.max(30, Math.floor(t))) : 600 };
 }

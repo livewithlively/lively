@@ -32,7 +32,7 @@ const SAMPLE_CAP = 200;
  */
 const KIND_LABEL: Record<string, string> = {
   transcript: "회의 전사록", minutes: "회의록", email: "메일", slack: "슬랙", discord: "디스코드",
-  notion_doc: "노션 문서", clickup_doc: "클릭업 문서", drive_file: "드라이브 파일",
+  notion_doc: "노션 문서", clickup_doc: "클릭업 문서", drive_file: "드라이브 파일", onedrive_file: "원드라이브 파일", dropbox_file: "드롭박스 파일", calendar_event: "캘린더 일정",
 };
 
 /** 갈래 key — 사람이 적은 이름에서 슬러그를 뽑는다. 한글이면 해시로 떨어뜨려도 이름은 그대로 남는다. */

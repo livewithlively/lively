@@ -28,7 +28,7 @@ import { getClaudeCollectRunner, getCollectSessionPolicy } from "../org/store/ru
 import { effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js";
 import { endedByOf, gatewayExit } from "../org/collect/run-outcome.js";   // #4213 T11 — 실행 기록의 «누가 끝을 적었나» (순수)
 import {
-  COLLECT_APPS, PROOF_ONLY_PER_RUN, PROOF_PER_RUN, collectsApp, collectMaxTurns, collectPrompt, listingPrompt, pickUnitsForRun, planProofUnits, sameRunLinkUnit,
+  COLLECT_APPS, DIRECT_ONLY_APPS, PROOF_ONLY_PER_RUN, PROOF_PER_RUN, collectsApp, collectMaxTurns, collectPrompt, directOnlyApp, listingPrompt, pickUnitsForRun, planProofUnits, sameRunLinkUnit,
   unitsToLease, type CollectMode, type CollectPlan,
   type PlannedLink, type PlannedUnit,
 } from "../org/collect/collect-plan.js";
@@ -128,7 +128,8 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
     if (!await chatgptCollectEnabled()) throw new HttpError(404, "이 워크스페이스에서는 ChatGPT 앱 수집을 쓰지 않습니다");
     if (!reading) throw new HttpError(400, "ChatGPT 앱 수집은 목록이나 수집 실행을 골라 주세요");
   }
-  const direct = provider === "chatgpt" || (reading && await getClaudeCollectRunner() === "direct");
+  //  (#6921) 직접 읽기로만 모으는 앱(아웃룩)을 정한 판은 워크스페이스의 수집 방식과 상관없이 직접 읽는다.
+  const direct = provider === "chatgpt" || (reading && (directOnlyApp(provider, appOf(input)) || await getClaudeCollectRunner() === "direct"));
   if (direct && !directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
   await refuseMemberOff(memberOf(user), input, provider);
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
@@ -171,11 +172,32 @@ export async function refuseMemberOff(member: string, input: Pick<CollectRunStar
   if (aiOffHas(off, member, provider, app)) throw new HttpError(409, aiOffRunMessage(app, provider));
 }
 
+const appOf = (input: Pick<CollectRunStart, "app">): string => String(input.app ?? "").trim().toLowerCase();
+
+/**
+ * (#6921) 계획과 그 계획을 읽는 방식 — 앱을 정하지 않은 수집에서 읽을 단위가 없으면(409) 직접 읽기로만 모으는 앱의 판을 세운다. 그 앱은 다른 앱과
+ *  한 판에 싣지 않는다(planCollectUnits). 주기 판은 앱을 정해 따로 오므로(collect-schedule) 여기서 바꾸지 않는다.
+ */
+async function planFor(user: LivelyUser, input: CollectRunStart, provider: CollectProvider, direct: boolean): Promise<{
+  planned: Awaited<ReturnType<typeof planRun>>; direct: boolean;
+}> {
+  const nothing = (e: unknown): boolean => (e as HttpError)?.status === 409;
+  try {
+    return { planned: await planRun(user, input, provider), direct };
+  } catch (e) {
+    if (!nothing(e) || provider !== "claude" || input.mode !== "collect" || appOf(input) || input.trigger === "schedule" || !directCollectionAvailable()) throw e;
+    for (const app of DIRECT_ONLY_APPS) {
+      try { return { planned: await planRun(user, { ...input, app }, provider), direct: true }; } catch (x) { if (!nothing(x)) throw x; }
+    }
+    throw e;
+  }
+}
+
 /** 자리를 잡은 뒤의 띄우기(startCollectRun 의 몸통). */
-async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string, provider: CollectProvider, direct: boolean): Promise<{
+async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, owner: string, provider: CollectProvider, wantsDirect: boolean): Promise<{
   runId: string; sessionId: string | null; model: string; apps: string[]; timeoutSec: number; mode: CollectMode; units?: number;
 }> {
-  const planned = await planRun(user, input, provider);
+  const { planned, direct } = await planFor(user, input, provider, wantsDirect);
   const { mode, prompt, apps, maxTurns } = planned;
   //  (#5999) 계획에 제공자를 적는다 — 실행 기록의 이 칸이 정본이다(재기동 뒤에도 끝난 판의 결과가 제 줄로 간다). Claude 판은 칸을 적지 않아
   //   계획이 종전과 같다. 점검 판은 계획이 없다(Claude 로만 돈다 — 없는 계획은 claude 로 읽힌다).
@@ -264,7 +286,7 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
   if (app && !collectsApp(provider, app)) throw new HttpError(400, "이 계정 방식으로 수집할 수 있는 앱을 선택해 주세요");
   if (mode === "listing") {
     if (!app) throw new HttpError(400, "목록 실행에 필요한 앱을 선택해 주세요");
-    return { mode, prompt: listingPrompt(app), apps: [COLLECT_APPS[provider][app]], maxTurns: 30, plan: { mode: "listing", app } };
+    return { mode, prompt: directOnlyApp(provider, app) ? "" : listingPrompt(app), apps: [COLLECT_APPS[provider][app]], maxTurns: 30, plan: { mode: "listing", app } };
   }
   const now = Date.now();
   const scheduled = input.trigger === "schedule";
@@ -308,7 +330,8 @@ export async function planCollectUnits(member: string, opts: {
   const { guardsByUnitId, pendingProofs, requestProof } = await import("../org/collect/unit-proof.js");
   //  보호 단위는 고르기 **전에** 뺀다 — 확인을 못 받는 보호 단위가 한 판의 자리를 늘 차지해 다른 맡은 단위가 밀리지 않게.
   //   #4744 주기 판은 곧 때가 될 단위도 함께 싣는다(soon).
-  const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  const assigned = (await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider }))
+    .filter((u) => u.app === opts.app || !directOnlyApp(provider, u.app));   // (#6921) 직접 읽기로만 모으는 앱은 그 앱을 정한 판에만
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length) await requestProof(member, held);
@@ -318,7 +341,7 @@ export async function planCollectUnits(member: string, opts: {
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
   const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
-  const r = collectPrompt([...planned, ...proofs], pending);
+  const r = collectPrompt([...planned, ...proofs], pending, { direct: !!opts.app && directOnlyApp(provider, opts.app) });
   //  #4744 이 판이 맡아야 했던(때가 된 · 정한 앱의) 보호 단위 가운데 확인 읽기로도 못 실은 것(시도 상한 · 간격 안 · 확인 창 없음)은
   //   «막힘» 으로 물러서게 한다 — 안 그러면 그 단위가 계속 때가 된 단위로 남아 주기 틱이 이 사람을 매번 골라 409 로 자리만 차지한다.
   //   때가 안 된 단위 · 다른 앱의 단위는 건드리지 않는다(그 일정은 그대로).

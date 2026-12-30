@@ -20,6 +20,7 @@ import {
   type RawItem,
 } from "../items/store.js";
 import { itemsPool } from "../db/client.js";
+import { SweepProgress, parseSweepState } from "./sweep-progress.js";
 import { flushProjectEmbeds } from "../v6/connector-mirror.js"; // #624 미러 프로젝트 재임베딩(배치 후 flush)
 import { initAllSchemas } from "../boot/schemas.js";
 import { loadEnterprise } from "../enterprise/load.js";
@@ -143,7 +144,7 @@ process.exit(failed ? 1 : 0);
 //   수집기가 여럿이면 여기서 갈린다 — 같은 슬랙이라도 인스턴스마다 자기 커서를 갖는다. 갈라 두지 않으면
 //   워크스페이스 A 의 진행이 B 의 커서를 앞당겨 **B 가 그 구간을 영영 안 읽는다**(조용한 유실).
 //   마이그레이션된 기본 수집기는 instance_key='_' 를 물려받아 종전 커서를 그대로 이어 쓴다(재수집 없음).
-//  커서 max_updated_iso = 이번 run 이 관측한 아이템 updated_at(없으면 occurred_at)의 최대. 성공 후에만 전진.
+//  커서 max_updated_iso = 이번 run 이 관측한 아이템 updated_at(없으면 occurred_at)의 최대(시작한 때를 넘지 않는다). 성공 후에만 전진.
 async function runGenericSync(system: string, conn: import("./types.js").Connector): Promise<boolean> {
   const instance = collectorInstanceKey();
   // 수집기 표식(#4059) — 적재가 미러 행에 남기고, 후처리 스윕이 «내 몫» 을 가르는 값. 둘이 같은 값을 써야 한다.
@@ -154,7 +155,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   const incremental = !fullFlag && Number.isFinite(prevMs) && prevMs > 0;
   // since 는 epsilon 만큼 당겨 경계 아이템을 재수집(멱등 upsert 라 중복 무해, 유실만 방지).
   const sinceMs = incremental ? prevMs - CURSOR_EPSILON_MS : undefined;
-  let sinceOpt: { since?: string; ledger?: unknown; retryIds?: string[] } | undefined
+  let sinceOpt: { since?: string; ledger?: unknown; retryIds?: string[]; resume?: Record<string, unknown> } | undefined
     = sinceMs !== undefined ? { since: new Date(sinceMs).toISOString() } : undefined;
   // 커서에 남은 재시도 목록 — 훅 반환값과 대사해 '변경됐을 때만' 다시 기록한다(파싱은 소유 커넥터도 각자:
   //  SPI 는 커서 원문을 통째로 넘기고, 그걸 어떤 backfill 옵션으로 만들지는 커넥터가 정한다).
@@ -162,7 +163,7 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     ? ((cursor as Record<string, unknown>).retry_ids as unknown[]).filter((x): x is string => typeof x === "string")
     : [];
   // 사전 준비 훅 — 커넥터가 커서를 보고 backfill 옵션을 보탠다(notion: 미러 원장·재시도 시드). 훅 없으면 무변.
-  const prepared = conn.prepareSync ? await conn.prepareSync(cursor) : undefined;
+  const prepared = conn.prepareSync ? await conn.prepareSync(cursor, { full: fullFlag }) : undefined;
   if (prepared) sinceOpt = { ...(sinceOpt ?? {}), ...prepared };
 
   let maxMs = Number.isFinite(prevMs) ? prevMs : 0;
@@ -179,6 +180,14 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   //   표식·비게 된 시각)는 마이크로초다. 같은 밀리초 안의 앞뒤가 뒤집혀 보관 판정이 흔들린다(리뷰가 실 DB 로 재현).
   const runStartIso = String((await itemsPool.query(
     `SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS t`)).rows[0]?.t ?? new Date().toISOString());
+  //  전량 수집의 진도(#6921) — 읽던 채널과 끝낸 채널을 커서 옆에 적어, 끊겨도 다음 실행이 이어 읽는다.
+  //   커서가 이미 있는데 [전체 다시 수집]을 부른 실행은 처음부터 다 읽는 것이 목적이라 쓰지 않는다.
+  const savedSweep = parseSweepState(cursor);
+  const sweep = fullFlag && prevMs > 0 ? null : new SweepProgress(savedSweep, runStartIso, {
+    flush, failed: () => mirrorFailures > 0, maxMs: () => maxMs,
+    save: (state) => setConnectorState(system, instance, { ...(cursor ?? {}), sweep: state }),
+  });
+  if (sweep && savedSweep) maxMs = Math.max(maxMs, sweep.savedMaxMs);
 
   try {
     if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag, cursorIso: incremental && typeof prevIso === "string" ? prevIso : null });
@@ -193,7 +202,8 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     if (unitRun?.passes && passes.length === 0) logger.info({ system, collectorId }, "맡은 단위가 없어 읽지 않는다 — 다른 인증이 모으고 있거나 보이는 것이 없다");
     for (const pass of passes) {
       if (pass.overlay) setScopeOverride(pass.overlay);
-      for await (const item of conn.backfill(pass.opt)) {
+      const opt = sweep && !pass.opt?.since ? { ...(pass.opt ?? {}), sweep } : pass.opt;
+      for await (const item of conn.backfill(opt)) {
         batch.push(item);
         const t = item.updated_at ?? item.occurred_at;
         const ms = t ? Date.parse(t) : NaN;
@@ -222,14 +232,21 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     : null;
 
   // 커서 전진 판정(sync-cursor.ts) — 훅 동결 · 미러 실패 · 무진전 · 재시도 목록 변경을 한 곳에서 해소.
-  const plan = planCursorWrite({ prevIso, prevMs, maxMs, mirrorFailures, prevRetry, post });
+  //  이어 읽은 수집의 시작은 처음 시작한 때다 — 그때 끝낸 채널에 그 뒤로 달린 답글까지 다음 증분이 받는다.
+  const startIso = sweep?.used ? sweep.startedIso : runStartIso;
+  const plan = planCursorWrite({ prevIso, prevMs, maxMs, startMs: Date.parse(startIso), mirrorFailures, prevRetry, post, prevState: (cursor as { state?: unknown } | null)?.state });
   if (plan.freeze) { await unitRun?.finish(false, runStartIso).catch(() => {}); return true; } // 훅이 요구한 동결 — 커서 미기록 + run 실패(적재분은 멱등 보존)
   if (plan.write) await setConnectorState(system, instance, plan.write);
+  else if (mirrorFailures === 0 && (sweep?.used || savedSweep)) {
+    //  끝까지 읽었으면 진도를 지운다 — 남겨 두면 다음에 새로 맡은 채널을 «이미 읽었다» 로 건너뛴다.
+    const { sweep: _done, ...rest } = cursor ?? {};
+    await setConnectorState(system, instance, rest);
+  }
   // (#5999) 맡은 단위에 «여기까지 읽었다» — 적재 실패가 있었으면 적지 않는다(커서도 동결된다 — 다음 실행이 같은 구간을 다시 읽는다).
-  await unitRun?.finish(mirrorFailures === 0, runStartIso).catch(() => {});
+  await unitRun?.finish(mirrorFailures === 0, startIso).catch(() => {});
   const summary = {
     system, mode: incremental ? "incremental" : "full",
-    ingested, mirrorFailures, cursorIso: plan.advance ? new Date(maxMs).toISOString() : (typeof prevIso === "string" ? prevIso : null),
+    ingested, mirrorFailures, cursorIso: plan.advance ? String(plan.write?.max_updated_iso) : (typeof prevIso === "string" ? prevIso : null),
     cursorAdvanced: plan.advance, retryPending: post?.retryIds?.length ?? 0,
   };
   logger.info(summary, "generic 싱크 완료");

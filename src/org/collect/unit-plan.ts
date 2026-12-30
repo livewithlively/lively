@@ -17,8 +17,10 @@
 //   (공개 채널=모두 · DM=나만)은 서버가 연 목록만 쓴다(리뷰 2026-10-16 B2).
 //
 //  설계 정본: 지식 connect-collect-tobe-claude-connector-4213 §2. 사양·엣지 표: as-built 지식 «수집 단위 표».
+import { MAIL_APPS } from "./connector-names.js";
 import { detectAuthFailure, isPlanFailure } from "../../node/task-failure.js";
 import { COLLECT_PROVIDERS, isCollectProvider, type CollectProvider } from "./run-provider.js";
+export { MAIL_APPS };
 
 export const COLLECT_ROUTES = ["lively_collector", "member_ai", "liv_direct"] as const;
 export type CollectRoute = (typeof COLLECT_ROUTES)[number];
@@ -390,6 +392,8 @@ export const UNIT_VISIBILITIES = ["me", "viewers", "all"] as const;
 export type UnitVisibility = (typeof UNIT_VISIBILITIES)[number];
 
 const ME_KINDS: ReadonlySet<string> = new Set(["dm", "group_dm", "mailbox", "label"]);
+/** (#6921) 계정 하나가 곧 한 사람의 것인 앱 — 폴더 · 달력이 무엇이든 처음에는 연결한 사람만 본다. 넓히기는 사람이 단위마다 한다. */
+const PERSONAL_APPS: ReadonlySet<string> = new Set(["onedrive", "dropbox", "gcalendar"]);
 /** 리브의 첫 제안 — 공개 채널은 모두 · DM·메일함은 나만 · 그 밖(비공개 채널·페이지·폴더·저장소…)은 볼 수 있는 사람만. 사람이 검토에서 고친다. */
 export function defaultVisibilityForKind(kind: string): UnitVisibility {
   if (kind === "channel") return "all";
@@ -401,11 +405,11 @@ export function defaultVisibilityForKind(kind: string): UnitVisibility {
  * (#5999) 토큰 수집기(인증 하나에 하나)가 올리는 단위의 첫 공개범위 — **기본은 모두**다(상민님 2026-12-10).
  *  수집기로 모으는 자료는 지금까지 워크스페이스 전원에게 열려 왔고(조직 공개범위 정책이 없으면), 새 구조가 그 기본을 바꾸면 안 된다.
  *  좁히기는 사람이 단위마다 한다(collect_unit_update · 조직 공개범위 정책). 예외는 한 사람의 것이 분명한 종류뿐이다:
- *   · 메일함 · DM · 그룹 DM · 라벨 → 나만 · 비공개 채널 → 볼 수 있는 사람만.
+ *   · 메일함 · DM · 그룹 DM · 라벨 · 개인 앱(PERSONAL_APPS)의 폴더와 달력 → 나만 · 비공개 채널 → 볼 수 있는 사람만.
  *  AI 계정(Claude 커넥터) 목록의 첫 제안(defaultVisibilityForKind)과 다르다 — 그쪽은 사람이 수집 전에 단위마다 검토한다.
  */
-export function collectorDefaultVisibility(kind: string): UnitVisibility {
-  if (ME_KINDS.has(kind)) return "me";
+export function collectorDefaultVisibility(kind: string, app = ""): UnitVisibility {
+  if (ME_KINDS.has(kind) || PERSONAL_APPS.has(app)) return "me";
   if (kind === "private_channel") return "viewers";
   return "all";
 }
@@ -511,9 +515,6 @@ export function normalizeListing(items: ReadonlyArray<{ ref?: unknown; name?: un
   }
   return [...out.values()];
 }
-
-/** 메일이 단위인 앱 — 단위 = 메일함(본인 주소). 같은 메일이 여러 메일함에 들어오는 것이 정상이라 자료 합치기도 허락한다. */
-export const MAIL_APPS: ReadonlySet<string> = new Set(["gmail", "outlook"]);
 
 /**
  * 메일함 단위는 본인 주소일 때만 «본인이 볼 수 있다» 로 적는다 — 남의 메일함을 자기 것이라 적어 그 메일을 받아 보는 길을 막는다.

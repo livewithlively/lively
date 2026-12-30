@@ -45,7 +45,7 @@ function isLivMade(c: any): boolean {
  */
 const CONNECT_APP_OF: Readonly<Record<string, string>> = {
   slack: 'slack', notion: 'notion', linear: 'linear', github: 'github', gitlab: 'gitlab',
-  gdrive: 'google', gmail: 'google', outlook: 'outlook', clickup: 'clickup', figma: 'figma', zotero: 'zotero',
+  gdrive: 'google', gmail: 'google', gcalendar: 'google', outlook: 'outlook', onedrive: 'onedrive', dropbox: 'dropbox', clickup: 'clickup', figma: 'figma', zotero: 'zotero', database: '_db',
 };
 /** 가져오기에서 연결할 때 사람이 토큰을 만들어야 하는 앱 — 그 일은 도우미가 대신한다(가져오기 ▸ 앱 상세의 [연결]). */
 const TOKEN_APPS: ReadonlySet<string> = new Set(['clickup', 'gitlab', 'figma', 'zotero']);

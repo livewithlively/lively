@@ -166,6 +166,10 @@ export interface ReadNote {
   stuck?: boolean;
   /** 다 읽은 판의 글 빈도 표본. */
   sample?: ActivitySample | null;
+  /** (#6921) 이 자리에서 멈춘 까닭 — 화면이 보인다. 다음 판정에 없으면 풀린 것이다. */
+  halted?: string;
+  /** (#6921) 여러 번 안 열려 건너뛴 메일 수 · 그 가운데 가장 늦게 받은 시각. */
+  skipped?: { count: number; last: string | null };
 }
 
 /** 물러서기 간격 — k 번째 연속 실패(1부터). */

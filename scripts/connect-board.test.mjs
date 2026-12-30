@@ -161,6 +161,12 @@ eq(B.assigneeText(unit({ access: "coarse", assignee_kind: "member", state: "acti
   eq(B.unitReadText({ access: "full", state: "active", read_at: null }, rel), "아직 안 읽음", "T2 다 보는 줄 · 모으는 중 · 안 읽음");
   eq(B.unitReadText({ access: "full", state: "candidate", read_at: "2026-10-17T00:00:00Z" }, rel), "«2026-10-17T00:00:00Z» 읽음", "T3 읽은 때");
   eq(B.unitReadText({ access: "full", state: "candidate", read_at: null }, rel), "", "T4 후보 · 안 읽음 — 말할 것 없음");
+  //  (#6921) 멈춘 메일함과 건너뛴 메일은 사람에게 보인다. 모으지 않는 곳 · 겉줄에서는 말하지 않는다.
+  const halted = { why: "retry", fails: 2, at: null, halted: "메일 1통을 못 읽음" }, at = "2026-12-28T00:00:00Z";
+  eq(B.unitReadText({ access: "full", state: "active", read_at: at, schedule: halted }, rel), `«${at}» 읽음 · 멈춤: 메일 1통을 못 읽음`, "★ T5 멈춘 까닭");
+  eq(B.unitReadText({ access: "full", state: "active", read_at: null, schedule: halted }, rel), "아직 안 읽음 · 멈춤: 메일 1통을 못 읽음", "★ T5 한 번도 못 모은 채 멈춤");
+  eq(B.unitReadText({ access: "full", state: "active", read_at: at, meta: { skipped_mails: { count: 2 } } }, rel), `«${at}» 읽음 · 열리지 않아 건너뛴 메일 2통`, "★ T6 건너뛴 메일");
+  eq([B.unitReadText({ access: "full", state: "excluded", read_at: at, schedule: halted }, rel), B.unitReadText({ access: "coarse", state: "active", schedule: halted }, rel)], [`«${at}» 읽음`, ""], "T7 뺀 곳 · 겉줄");
 }
 // N — 단위 이름
 eq(B.unitDisplayName({ name: "#dev", kind: "channel", access: "full" }), "#dev", "N1 이름이 있으면 그 이름");

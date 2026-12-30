@@ -9,7 +9,7 @@
   - 라이블리 앱이 `preparing` → «라이블리가 아웃룩 연결 앱을 준비하고 있어요.»
   - 라이블리 앱이 `ask_admin` 이고 `app_ready=false` → «라이블리 관리자가 먼저 Microsoft 앱을 등록해야 해요.» 관리자에게 보낼 한 줄을 적어 준다: «라이블리 [가져오기] ▸ 아웃룩에서 ‹앱 등록›을 하면 돼요.» (`app_ready=true` 면 앱은 있고 이 사람이 수집을 켤 수 없는 것이다 — «수집을 켜는 건 관리자가 해요» 라고만 말한다.)
 - 사람이 Claude 또는 ChatGPT를 지정하면 해당 `ai` 길을 먼저 고른다. 지정한 길이 없거나 `off` 이면 이유를 알리고 다른 길로 연결하지 않는다.
-- Claude는 `liv-connect-claude` 로 Microsoft 365를, ChatGPT는 `liv-connect-chatgpt` 로 Microsoft Outlook Email을 연결한다. 원드라이브와 Claude 연결을 공유한다. AI 계정으로 연결하면 같은 제공자의 상태만 확인하고 끝낸다. 아래 메일 수집과 앱 등록 절차는 라이블리 앱 전용이다.
+- Claude는 `liv-connect-claude` 로 Microsoft 365를, ChatGPT는 `liv-connect-chatgpt` 로 Microsoft Outlook Email을 연결한다. 원드라이브와 Claude 연결을 공유한다. `connection_only:true` 인 길은 같은 제공자의 상태만 확인하고 끝낸다. Claude 길에 그 칸이 없으면 `liv-connect-claude` 절차로 메일함 확인과 첫 수집까지 한다. 아래 메일 수집과 앱 등록 절차는 라이블리 앱 전용이다.
 - 상태를 더 자세히 볼 때는 `org_outlook_collect` 다(앱 준비 `app_ready` · 내 연결 `me_connected` · 켜짐 `enabled` · 누구 연결로 도는지 `member` · 관리자에게 보낼 링크 `admin_consent_url` · 마지막 실행 `last_run`).
 
 ## 라이블리 앱

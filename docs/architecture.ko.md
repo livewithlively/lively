@@ -51,7 +51,7 @@
 | `src/org/` | 조직 설정·전달(배포/온보딩)·자격금고·인증·수집 정책 스토어 |
 | `src/db/` | **범용** `db_query` 스택(방화벽·마스킹·소스 레지스트리·접근감사). 온톨로지를 몰라야 한다 — 아는 코드는 `src/db/self/` 안에만 |
 | `src/domainmap/` | 도메인맵 엔진(`core/` + CLI + 웹훅 + git 폴링. DB 풀은 `src/db/client.ts` 공유) |
-| `src/connectors/` | 수집 커넥터(Slack·Notion·GitHub … — 레지스트리 `index.ts`) + 증분 싱크 러너(`run-sync.ts`) |
+| `src/connectors/` | 수집 커넥터(Slack·Notion·GitHub·데이터베이스 … — 레지스트리 `index.ts`) + 증분 싱크 러너(`run-sync.ts`) |
 | `src/apps/` | 앱(에이전트·도구) 패키지 로더·설치·worker 실행 호스트(#1780) |
 | `src/enterprise/`·`src/ee/` | Enterprise 경계 — `src/enterprise/` 가 코어 쪽 훅 레지스트리·동적 로더, `src/ee/` 가 선택 모듈(상용 라이선스). 코어는 `src/ee/` 를 정적 import 하지 않는다 |
 | `src/node/`·`src/terminal/`·`src/sessions/`·`src/preview/`·`src/scheduler/`·`src/broker/` | 워커 노드·터미널·세션기록·프리뷰 환경·크론·중계 |

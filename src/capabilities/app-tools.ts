@@ -37,7 +37,7 @@ export const orgAppTools: Capability = {
   description:
     "그 앱의 MCP 도구를 읽기/쓰기로 갈라 돌려준다 — 앱 상세가 «AI가 내 계정으로 하는 일»을 동사로 보여 주는 데 쓴다. " +
     "쓰기(write=true)는 org_tool.level='L2'(집행) — 그 앱에 **내 이름으로 기록이 남는** 도구다. " +
-    "읽기 전용이고 권한을 넓히지 않는다. 도구가 없는 앱(ClickUp 등)은 빈 목록으로 답한다(에러가 아니다).",
+    "읽기 전용이고 권한을 넓히지 않는다. 도구가 없는 앱은 빈 목록으로 답한다(에러가 아니다).",
   scope: "memory",
   input: { system: z.string().min(1).max(40).describe("앱 키(github · slack · gitlab · figma · linear …)") },
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/org/:system/tools"], parse: (req) => ({ system: String((req.params as Record<string, string>)?.system ?? "") }) }] },

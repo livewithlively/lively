@@ -24,6 +24,7 @@ import { activeMemberIdsAmong } from "../../org/store/members.js";
 import { existingTeamIds } from "../../v6/team-store.js";
 import { refreshPolicy, getSourcePolicy, getMaskStyleMap } from "../../db/policy.js";
 import { isSystemDeniedTable } from "../../db/firewall.js";
+import { purgeDbSourceItems, realignDbSources, stopDbCollector } from "../../org/collect/db-collect.js";
 import { actorOf, restOnly, slug, str } from "./shared.js";
 
 // DB 소스 응답 마스킹 — url 원문은 노출하지 않는다(host·user·db명·잠재 시크릿). host 만 파생 노출,
@@ -212,6 +213,7 @@ export const dbSourcesCapabilities: Capability[] = [
       forgetDbSecret(src.auth_ref);
       invalidatePool(name);
       await refreshSources(true); // 무재시작 반영
+      if (existing && existing.table_default !== "deny" && src.table_default === "deny") await purgeDbSourceItems(name, null, actorOf(user));   // #6921
       //  password_cleared — 접속 주소가 바뀌어(또는 새 소스라) 금고의 옛 비밀번호를 비웠다. 다시 받아야 한다(session_ask_secret { db_source }).
       return { source: (await maskDbSourcesWithVault([src]))[0], ...(passwordCleared ? { password_cleared: true } : {}) };
     }, {
@@ -275,6 +277,7 @@ export const dbSourcesCapabilities: Capability[] = [
         ...members.map((id) => ({ kind: "member" as const, id })),
         ...teams.map((id) => ({ kind: "team" as const, id: String(id) })),
       ], actorOf(user), allowNew ? "replace" : "revoke-only");
+      await realignDbSources(name);   // #6921 — 이미 모은 자료도 바뀐 대상만 보게
       return {
         source: name,
         members: rows.filter((r) => r.subject_kind === "member").map((r) => r.subject_id),
@@ -292,6 +295,7 @@ export const dbSourcesCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const name = slug(input.name, "name");
       const before = await getDbSource(name);
+      await stopDbCollector(name, actorOf(user));
       await removeDbSource(name, actorOf(user), "web");
       await clearDbSourceGrants(name);   // #5799 — 같은 이름으로 다시 등록한 소스가 옛 조회 대상을 물려받지 않게
       forgetDbSecret(before?.auth_ref); // 지운 소스의 기억한 시크릿도 버린다(#1764)
@@ -359,6 +363,10 @@ export const dbSourcesCapabilities: Capability[] = [
         await upsertTablePolicy({ source, table_name: table, mode, note: input.note == null ? undefined : str(input.note, "note", 500) }, actorOf(user));
       }
       await refreshPolicy(true);
+      //  #6921 — 막힌 표(정책을 지워 소스의 기본값으로 막히는 때도)의 자료는 다음 수집을 기다리지 않고 비운다.
+      await refreshSources(true);
+      const now = getSourcePolicy(source);
+      if ((now.tableMode.get(table.toLowerCase()) ?? now.tableDefault) === "deny") await purgeDbSourceItems(source, table, actorOf(user));
       return { ok: true };
     }, {
       source: z.string().describe("DB 소스 이름"),
@@ -384,6 +392,7 @@ export const dbSourcesCapabilities: Capability[] = [
         await upsertColumnMask({ source, table_name: table, column_name: column, style: style as "full" | "partial" | "email" | "hash" | "null" | "age", note: input.note == null ? undefined : str(input.note, "note", 500) }, actorOf(user));
       }
       await refreshPolicy(true);
+      if (!input.remove) await purgeDbSourceItems(source, table, actorOf(user));   // #6921 — 가리기 전에 모은 값을 비운다
       return { ok: true };
     }, {
       source: z.string().describe("DB 소스 이름"),

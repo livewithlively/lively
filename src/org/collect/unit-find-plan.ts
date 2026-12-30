@@ -109,7 +109,7 @@ export function termsNeeded(terms: number): number {
 }
 
 const APP_LABEL: Record<string, string> = {
-  slack: "슬랙", gmail: "지메일", notion: "노션", gdrive: "구글 드라이브", outlook: "아웃룩", github: "깃허브", gitlab: "깃랩",
+  slack: "슬랙", gmail: "지메일", notion: "노션", gdrive: "구글 드라이브", outlook: "아웃룩", onedrive: "원드라이브", dropbox: "드롭박스", gcalendar: "구글 캘린더", github: "깃허브", gitlab: "깃랩",
   linear: "리니어", discord: "디스코드", figma: "피그마",
 };
 const KIND_LABEL: Record<string, string> = {

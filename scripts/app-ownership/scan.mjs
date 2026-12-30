@@ -41,7 +41,7 @@ export function scanSource(file, text) {
   const exportsTools = ["src/agent-runtime/contract.ts", "src/v6/record/access-spec.ts", "src/apps/manifest.ts"].includes(file);
   const schedule = /(?:\bjobs\s*:|insertCronJobIfAbsent|upsertCronJob|setInterval\s*\()/.test(text);
   if (!provider && !exportsTools && !schedule && !sqlHint.test(text)) return { features, sql, schedules, unresolved };
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, file === "src/org/delivery/http-tool-presets.ts", ts.ScriptKind.TS);
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const constants = new Map();
   for (const statement of source.statements) {
@@ -78,7 +78,10 @@ export function scanSource(file, text) {
     return ts.isIdentifier(node) ? (constants.get(node.text) ?? "?") : "?";
   }
   function visit(node) {
-    if (provider && ts.isPropertyAssignment(node) && key(node) === "name") {
+    // 응답에서 보여 줄 필드 이름은 도구 등록이 아니다.
+    const fieldName = file === "src/org/delivery/http-tool-presets.ts" && ts.isPropertyAssignment(node)
+      && ts.isObjectLiteralExpression(node.parent) && (key(node.parent.parent) === "fields" || key(node.parent.parent) === "CLICKUP_TASK_FIELDS");
+    if (provider && ts.isPropertyAssignment(node) && key(node) === "name" && !fieldName) {
       for (const name of new Set(featureNames(node.initializer))) {
         if (name) features.push({ name, line: line(node) });
         else unresolved.push({ kind: "feature", line: line(node) });
@@ -91,6 +94,11 @@ export function scanSource(file, text) {
         const name = literal(node.arguments[0]);
         if (name) features.push({ name, line: line(node) });
         else unresolved.push({ kind: "helper", line: line(node) });
+      }
+      if (file === "src/capabilities/member-collect-apps.ts" && call === "fileAppCollect") {
+        const app = literal(node.arguments[0]);
+        if (app) for (const suffix of ["_collect", "_collect_set", "_connect", "_oauth_complete"])
+          features.push({ name: "org_" + app + suffix, line: line(node) });
       }
       if (provider && call === "makeMemberTokenCollect" && node.arguments[0] && ts.isObjectLiteralExpression(node.arguments[0])) {
         const system = literal(node.arguments[0].properties.find(p => key(p) === "system")?.initializer);
