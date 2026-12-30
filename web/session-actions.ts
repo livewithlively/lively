@@ -469,7 +469,6 @@ async function purgeDialog(opts: {
   title: string; message: string; clearedMessage?: string; lines?: string[];
   groups: FpGroup[]; keep: FpKeep[]; noFootprint?: boolean;
 }): Promise<Set<string> | null> {
-  const message = el('span', { 'aria-live': 'polite', text: opts.message });
   const rows: HTMLElement[] = [];
   const multiple = opts.groups.length > 1;
   const boxes = opts.groups.map(g => {
@@ -483,7 +482,13 @@ async function purgeDialog(opts: {
   const update = () => {
     const empty = !boxes.some(b => b.box.checked);
     if (clear) clear.disabled = empty;
-    message.textContent = empty && opts.clearedMessage ? opts.clearedMessage : opts.message;
+    // 일괄 삭제에는 필수로 지울 프로젝트나 세션이 있으므로 안내를 바꾸지 않는다.
+    if (!opts.clearedMessage) return;
+    const message = boxes[0].box.closest('.ov-confirm')?.querySelector('.ov-confirm-msg');
+    if (message) {
+      message.setAttribute('aria-live', 'polite');
+      message.textContent = empty ? opts.clearedMessage : opts.message;
+    }
   };
   if (clear) {
     rows.unshift(el('div', { class: 'sess-purge-head' }, el('strong', { text: '함께 지울 항목' }), clear));
@@ -502,7 +507,7 @@ async function purgeDialog(opts: {
   if (opts.keep.length > 8) lines.push(`그 밖의 프로젝트 ${opts.keep.length - 8}건도 남습니다.`);
   const ok = await confirmDialog({
     title: opts.title, danger: true, confirmText: '완전 삭제', cancelText: '취소',
-    message, lines,
+    message: opts.message, lines,
     extra: rows.length ? el('div', { class: 'sess-purge', role: 'group', 'aria-label': '함께 지울 항목' }, ...rows) : null,
   });
   if (!ok) return null;
