@@ -423,6 +423,9 @@ export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.n
 
 // ── T11: 담당자별 맡은 단위 · 읽은 위치 ───────────────────────────────────────
 
+/** (#6921) 판정이 적은 «멈춘 까닭»(unit-schedule noteUnitRead). */
+const haltedOf = (sched: Record<string, unknown>): { halted?: string } => (typeof sched.halted === "string" ? { halted: sched.halted } : {});
+
 export interface AssignedUnit {
   id: number; app: string; instance: string; ref: string; kind: UnitKind; name: string | null;
   connector: string; rank: number;
@@ -436,6 +439,8 @@ export interface AssignedUnit {
   from_collector: boolean;
   /** 처음 읽을 때 거슬러 갈 날 수 — meta.first_days(리브가 대화로 정한다, T13). 없거나 범위 밖이면 null(기본 FIRST_READ_DAYS). */
   first_days: number | null;
+  /** (#6921) 이 자리에서 멈춘 까닭 — 마지막 판정이 멈춤이 아니면 없다. */
+  halted?: string;
 }
 
 /**
@@ -482,7 +487,7 @@ export async function listAssignedUnits(memberId: string, opts: {
       cursor: u.cursor, read_at: u.read_at, last_item_at: u.last_item_at, interval_sec: interval, due, next_at: u.next_at,
       description: u.description, knowhow: (u.meta as Record<string, unknown>).knowhow ?? null,
       exclude_refs: kids.get(u.id) ?? [], from_collector: isCollectorRoute(u.route),
-      first_days: firstReadDaysOf(u.meta),
+      first_days: firstReadDaysOf(u.meta), ...haltedOf(u.sched),
     });
   }
   return out;
@@ -1170,7 +1175,7 @@ export async function markAssigneeHealthy(member: string, connector: string = AN
 export interface UnitView extends Omit<UnitRow, "members" | "sched"> {
   access: "full";
   /** #4744 주기 판정의 겉 — 마지막 판정(주기 뒤 · 곧바로 · 물러섬) · 연달아 진척 없는 판 수. 판정 재료(표본)는 싣지 않는다. */
-  schedule: { why: string | null; fails: number; at: string | null };
+  schedule: { why: string | null; fails: number; at: string | null; halted?: string };
   candidates: Array<{ member_id: string; priority: number; via: string; seen_at: string; verified: boolean; active: boolean; health: AssigneeState; retry_at: string | null }>;
   assignee: UnitPlan["assignee"];
   assignee_reason: UnitPlan["reason"];
@@ -1197,7 +1202,7 @@ function viewOf(u: UnitRow, plan: UnitPlan, idx: HealthIndex): UnitView {
     schedule: {
       why: typeof sched.why === "string" ? sched.why : null,
       fails: Number.isFinite(Number(sched.fails)) ? Number(sched.fails) : 0,
-      at: typeof sched.at === "string" ? sched.at : null,
+      at: typeof sched.at === "string" ? sched.at : null, ...haltedOf(sched),
     },
     candidates: members.map((m) => {
       //  (#5999) 이 표시는 아직 그 사람의 Claude 줄만 보인다 — 담당 판정은 제공자를 보지만(planUnit), 후보 줄에 제공자를 나눠 보이는 것은

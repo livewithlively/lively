@@ -14,7 +14,7 @@ import {
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; page?: string }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; page?: string; trouble?: string }>>;
 /** 라이블리 자신의 길 — linked: 이어졌다(appLinked 와 같은 잣대) · direct: 라이블리 앱의 허용 화면을 지금 바로 열 수 있다. */
 export interface OwnRoute { linked: boolean; direct: boolean }
 export interface HubTile {
@@ -151,7 +151,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
     if (a.error || !r || r.kind !== 'ai') continue;
     const pv = r.provider as string | undefined;
     if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only, ...pageOf(r) };
-    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...pageOf(r) };
+    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...pageOf(r), ...(r.trouble ? { trouble: r.trouble.code } : {}) };
   }
   const face = GOOGLE_PARTS.find((p) => p.app === a.app);
   //  (#6749) AI 계정 길이 섞인 줄 — 라이블리 자신의 길만 따로 잰다(팀 랜딩의 «Lively 앱 추가» 가 Claude 커넥터만으로 끝나지 않게).
@@ -161,6 +161,7 @@ export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
   return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), ...pageOf(routeOrder(a).first),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
     ...(v.tokenCheck ? { tokenCheck: v.tokenCheck, act: v.button ?? undefined } : {}),
+    ...((a.routes ?? []).some((r) => !!r?.trouble && r.trouble.text === v.word) ? { act: v.button ?? undefined } : {}),
     direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}), ...directUseIn(a),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
@@ -312,18 +313,16 @@ export function hubTiles(i: HubIn): HubGroups {
       tone: (a.loggedIn === true ? 'on' : a.loggedIn === false ? 'off' : 'unknown') as HubTone,
       ...(a.central !== undefined ? { central: a.central } : {}), ...(a.pc ? { pc: true } : {}),
     }));
-  //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
-  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
+  //  (#6531) 연결 전용 앱(원드라이브 · 드롭박스)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
+  //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다. 아웃룩은 ChatGPT 만 쓰는 사람만 ChatGPT 로 잇는다(chatgptOnly).
   //  (#6584) 도우미보다 먼저 열 첫 화면(page)도 함께 싣는다 — 어느 길로 잇나에 딸린 값이다.
   const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia' | 'page'> => {
     const page = a.page ? { page: a.page } : {};
-    if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
-      const via = connectorPick(a, ai);
-      if (!via) return { ...page, askVia: true };
-      const n = loginNeed(PROVIDER_AI[via], ai);
-      return { ...page, connectVia: via, ...(n ? { login: n } : {}) };
-    }
-    const n = loginNeed(a.ai, ai); return { ...page, ...(n ? { login: n } : {}) };
+    const pick = !a.direct && connectionOnlyApp(a) && connectorProviders(a).length > 0;
+    const via = pick ? connectorPick(a, ai) : !a.direct && chatgptOnly(a, ai) ? 'chatgpt' as const : null;
+    if (pick && !via) return { ...page, askVia: true };
+    const n = loginNeed(via ? PROVIDER_AI[via] : a.ai, ai);
+    return { ...page, ...(via ? { connectVia: via } : {}), ...(n ? { login: n } : {}) };
   };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
@@ -553,11 +552,29 @@ export function connectSaySeat(brand: string): string {
 // ── 고르기 · 차례(2026-12-09 원준 «처음 설정 2단계는 골라서 [다음] · 하나씩 차례로») ─────────────────────────────
 
 /**
- * 연결 전용 앱인가 — 아웃룩 · 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ * 연결 전용 앱인가 — 원드라이브 · 드롭박스처럼 Claude · ChatGPT 계정에 연결해 두고 «연결 확인» 으로 끝나는 앱(서버 길의 connection_only).
+ *  쓸 수 있는 AI 길 가운데 모으는 길이 하나라도 있으면(아웃룩의 Claude — #6921) 아니다. 그 앱은 다른 모으는 앱처럼 잇는다.
  *  이런 앱도 다른 앱과 똑같이 고른다(pickable 머리말의 규칙) — 이 판정은 «어느 AI 계정으로 이을까» 를 정할 때만 쓴다.
  */
 export function connectionOnlyApp(t: Pick<HubTile, 'aiRoutes'>): boolean {
-  return !!(t.aiRoutes?.claude?.connectionOnly || t.aiRoutes?.chatgpt?.connectionOnly);
+  const rs = Object.values(t.aiRoutes ?? {}).filter((r) => !!r);
+  return rs.some((r) => r.connectionOnly) && !rs.some((r) => !r.connectionOnly && r.state !== 'off');
+}
+/** (#6921) 이어진 것이 연결 전용 길뿐인 칸인가 — 모으는 곳이 없으니 모으는 앱의 서랍을 열지 않는다. 연결 전용 앱은 늘 그렇다. */
+export function connectedOnly(t: Pick<HubTile, 'aiRoutes'> & Partial<Pick<HubTile, 'own'>>): boolean {
+  if (connectionOnlyApp(t)) return true;
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  return !!g?.connectionOnly && g.state === 'connected' && t.own?.linked !== true && c?.state !== 'connected' && c?.state !== 'reconnect';
+}
+/**
+ * (#6921) 모으는 Claude 길이 있는 앱(아웃룩)을 그래도 ChatGPT 로 이을까 — ChatGPT 연결을 고치는 때이거나 ChatGPT 에만 로그인돼 있을 때.
+ *  그 밖에는 묻지 않고 모으는 길로 간다. Claude 로 이미 이은 사람은 늘 그 길이다.
+ */
+function chatgptOnly(t: Pick<HubTile, 'aiRoutes'>, ai: ReadonlyArray<Pick<HubTile, 'icon' | 'tone'>>): boolean {
+  const c = t.aiRoutes?.claude, g = t.aiRoutes?.chatgpt;
+  if (!g?.connectionOnly || g.state === 'off' || c?.state === 'connected' || c?.state === 'reconnect') return false;
+  const on = (p: AppAiProvider): boolean => ai.some((a) => a.icon === PROVIDER_AI[p] && a.tone === 'on');
+  return g.state === 'reconnect' || (on('chatgpt') && !on('claude'));
 }
 /** AI 계정(제공자) → 그 AI 줄의 하네스 키. ChatGPT 계정은 코덱스로 로그인한다. */
 export const PROVIDER_AI: Readonly<Record<AppAiProvider, string>> = { claude: 'claude', chatgpt: 'codex' };
@@ -1432,6 +1449,9 @@ export const TEAM_SUB = '팀이 연결함 · 바로 씁니다';
  */
 export function fixWord(word: string): string {
   const w = String(word ?? '');
+  if (/이메일과 다릅니다/.test(w)) return '다른 계정이 연결돼 있어요';
+  if (/이메일 주소를 확인하지 못/.test(w)) return '메일 주소를 확인하지 못했어요';
+  if (/이어서 모으지 못/.test(w)) return '메일을 못 모으고 있어요';
   if (/다시 (로그인|연결)/.test(w)) return '다시 로그인이 필요해요';
   if (/멈췄/.test(w)) return '자동 수집이 멈췄어요';
   return w;

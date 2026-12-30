@@ -362,6 +362,36 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.ok(blocked.routes.filter(r => r.kind === "ai").every(r => r.state === "off"));
   }
 
+  //  (#6921) 아웃룩 — Claude 의 Microsoft 365 로는 모은다. ChatGPT 의 Outlook Email 은 아직 연결 확인까지다.
+  //   OM1 직접 읽을 수 없는 워크스페이스(정책 · 자리 · 공개범위)에서는 두 길 모두 연결 전용 그대로 · OM2 읽을 수 있으면 Claude 길만 풀린다 ·
+  //   OM3 둘 다 연결됨이면 Claude 를 권한다 · OM4 Claude 만 다시 로그인이면 모으는 길을 먼저 고친다 · OM5 ChatGPT 에만 연결돼 있으면 종전대로 그 연결을 보인다 ·
+  //   OM6 Claude 길을 꺼 두었으면 ChatGPT 연결을 보인다 · OM7 라이블리 앱이 모으는 중이면 그 길 · OM8 원드라이브 · 드롭박스는 그대로 연결 전용
+  {
+    const spec = CONNECT_APPS.find((a) => a.app === "outlook")!;
+    const gptOn = on([{ app: "Microsoft Outlook Email", status: "connected" }]);
+    const claude = (status: "connected" | "needs-auth") => aiStatusByName([{ app: "Microsoft 365", status }]);
+    const route = (o: Record<string, unknown> = {}, probe = p) => decideRoutes(routeFactsOf(spec, probe, { ...base, aiMine: aiStatusByName([]), chatgpt: gptOn, canReadDirect: true, ...o }));
+    const seen = (d: ReturnType<typeof route>) => d.routes.map((r) => `${r.provider ?? r.kind}:${r.state}${r.connection_only ? "/only" : ""}`);
+    const pick = (d: ReturnType<typeof route>) => { const r = d.routes[d.recommended]!; return r.provider ?? r.kind; };
+    for (const canReadDirect of [undefined, false]) {
+      assert.deepEqual(seen(route({ aiMine: claude("connected"), canReadDirect })), ["app:preparing", "ai:connected/only", "chatgpt:connected/only"], `OM1 ${canReadDirect}`);
+    }
+    const both = route({ aiMine: claude("connected") });
+    assert.deepEqual(seen(both), ["app:preparing", "ai:connected", "chatgpt:connected/only"], "★ OM2 Claude 길만 풀린다");
+    assert.equal(both.routes.at(-1)!.ai_collect, undefined, "★ OM2 ChatGPT 아웃룩을 모을 수 있다고 말한다");
+    assert.equal(pick(both), "ai", "OM3");
+    const retry = route({ aiMine: claude("needs-auth") });
+    assert.deepEqual([seen(retry)[1], pick(retry)], ["ai:reconnect", "ai"], "★ OM4 모으던 길이 끊겼는데 모으지 못하는 길을 권한다");
+    assert.equal(pick(route()), "chatgpt", "OM5");
+    const off = route({ aiMine: claude("connected"), memberOff: { claude: true } });
+    assert.deepEqual([seen(off)[1], pick(off)], ["ai:off", "chatgpt"], "OM6");
+    assert.equal(pick(route({ aiMine: claude("connected") }, { app_ready: true, me_connected: true, collecting: true })), "app", "OM7");
+    for (const app of ["onedrive", "dropbox"]) {
+      const d = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === app)!, p, { ...base, chatgpt: gptOn, canReadDirect: true }));
+      assert.ok(d.routes.length === 2 && d.routes.every((r) => r.connection_only === true), `★ OM8 ${app} 를 모을 수 있다고 말한다`);
+    }
+  }
+
   //  (#6546) 드롭박스 — 원드라이브와 같은 «연결 전용» 앱이다. 라이블리 앱 길 · 수집기가 없고, Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 한다.
   //   엣지 표: DB1 표의 줄(이름 · 앱 등록 불요 · 길 칸) · DB2 프로브는 모두 거짓 · DB3 Claude 기록 «Dropbox» connected → Claude 길 connected(대소문자 무시) ·
   //   DB4 ChatGPT 기록 «Dropbox» connected → ChatGPT 길 connected · DB5 ChatGPT 설치 주소는 잰 적이 없어 길에 싣지 않는다 ·
