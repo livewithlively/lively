@@ -12,14 +12,14 @@ const box = (text: string) => [rule, "› " + text, "", rule, "  gpt-5.4 default
 const empty = box("Ask a follow-up question");
 const left = box(failed.slice(0, 22) + "\n  " + failed.slice(22));
 
-async function send(text: string, after: (string | null)[] = [empty], before: string[] = [empty]) {
+async function send(text: string, after: (string | null)[] = [empty], before: string[] = [empty], commands: string[] = []) {
   let now = 0, reads = 0, enters = 0;
   const plans: ReturnType<typeof sendKeysPlan>[] = [];
   const io: FirstPromptRuntime = {
     peek: async () => {
       const pane = !plans.length ? before.shift() ?? empty : after[Math.min(reads++, after.length - 1)];
       if (pane === null) throw new Error("unreadable");
-      return { pane, paneCmd: "codex" };
+      return { pane, paneCmd: commands.shift() ?? "codex" };
     },
     sleep: async ms => { now += ms; }, now: () => now,
     send: async (id, s, opts?: SendKeysOpts) => { plans.push(sendKeysPlan(id, s, "psmux.exe", opts)); },
@@ -79,6 +79,13 @@ for (const [name, pane] of Object.entries({
   assert.equal(r.enters,0);
   assert.ok(r.reads >= 2);
 });
+for (const shell of ["bash", "pwsh.exe", "powershell", "cmd.exe"]) {
+  test("이전 코덱스 화면만 남은 셸에는 쓰지 않는다 · " + shell, async () => {
+    const r = await send(failed, [left], [empty], [shell, shell, "codex", "codex", "codex", shell]);
+    assert.equal(r.result, "held");
+    assert.equal(r.enters, 0);
+  });
+}
 test("일반 지시와 명령에 추가 입력이 없다", async () => {
   for (const text of ["일반 지시", "/model", "!pwd"]) {
     const r = await send(text);

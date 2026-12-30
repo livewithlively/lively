@@ -596,6 +596,7 @@ export async function sendReadyRow(
   //   (send-keys LEADING_KEY 머리말) — #4772 가 실측으로 맞춘 그대로 둔다. 짧아서(64자 미만) 한 덩어리로 읽혀도 Enter 가 키로 남는다.
   //  #6346 매니지드 이미지(Codex 0.172.0 · tmux 3.3a)에서 키로 넣은 ASCII 물음표가 입력칸에서 빠졌다.
   //  물음표가 든 코덱스의 일반 지시는 붙여넣고, /·! 입력의 명령 처리는 키 입력에 맡긴다.
+  // #7101 중앙 리눅스는 이 경로로 붙여넣는다. 윈도우를 포함한 멤버 컴퓨터는 box-live.deliverQueued → sendKeys로 간다.
   const codexQuestion = harness === "codex" && oneLine.includes("?") && !oneLine.startsWith("!") && !looksLikeSlashCommand(oneLine);
   const paste = row.kind === "prompt" && (pastesFor(harness) || codexQuestion || codexNotice(harness, oneLine));
   const typed = await exec.type(row.text, paste ? { paste: true } : undefined);
