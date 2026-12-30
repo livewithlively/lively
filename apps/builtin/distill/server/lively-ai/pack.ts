@@ -214,6 +214,12 @@ async function workspaceOut(policy: string, review: boolean, timeZone: string): 
 export async function pack(d: DistillerRow | null, given: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
   const { buildDistillPolicySummary, reviewOn } = await import("../jobs/distill.js");
   const rows = await withPosts(d, given), timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
-  const sources = [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))];
+  // meta.parent 는 대화의 첫 글이다. 파일을 직접 올린 글은 이번 요청에 실린 경우에만 따로 가리킨다.
+  const sent = new Set([...context, ...rows].map((s) => s.id));
+  const sources = [...context, ...rows.map((r) => {
+    const out = sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone });
+    if (r.post && sent.has(r.post.id)) out.meta.slack_post = String(r.post.id);
+    return out;
+  })];
   return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), await reviewOn(), timeZone), known, sources: await namedSources(sources, "body") };
 }
