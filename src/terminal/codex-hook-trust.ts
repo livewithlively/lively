@@ -45,11 +45,12 @@ export function isOurHook(h: CodexHookRow, configFile: string): boolean {
   return OUR_COMMAND_RE.test(String(h.command || ""));
 }
 
-/** `[hooks.state."<key>"]` 테이블이 이미 있나 — 있으면 그 자리의 trusted_hash 를 본다. */
-function existingHash(toml: string, key: string): string | null {
-  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`^\\[hooks\\.state\\."${esc}"\\]\\s*\\n(?:[ \\t]*\\n)*trusted_hash = "([^"]*)"`, "m").exec(toml);
-  return m ? m[1] : null;
+// 같은 TOML 키라도 Windows 코덱스는 작은따옴표로, 우리는 큰따옴표로 쓴다. 기존 표의 형식은 유지한다.
+function stateHeader(key: string): RegExp {
+  const quote = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = [JSON.stringify(key)];
+  if (!key.includes("'")) names.push(`'${key}'`);
+  return new RegExp(`^\\[hooks\\.state\\.(?:${names.map(quote).join("|")})\\][ \\t]*(?:#[^\\n]*)?\\r?$`, "m");
 }
 
 /**
@@ -64,20 +65,22 @@ export function planCodexHookTrustPatch(current: string | null, hooks: CodexHook
   let changed = false;
   for (const h of Array.isArray(hooks) ? hooks : []) {
     if (!isOurHook(h, configFile)) continue;
-    const raw = String(h.key || "");
-    // Windows에서는 설정 파일 자체의 경로에 역슬래시가 있다. 경로 뒤의 임의 이스케이프는 받지 않는다.
-    const win = /^[a-z]:\\/i.test(configFile) && raw.startsWith(configFile + ":");
-    const key = win ? raw.replace(/\\/g, "\\\\") : raw;
-    const hash = String(h.currentHash || "");
-    if (!key || KEY_BAD_RE.test(win ? raw.slice(configFile.length) : raw) || /["\x00-\x1f\x7f]/.test(configFile) || !HASH_RE.test(hash)) continue;   // 모르는 모양은 옮겨 적지 않는다
-    const had = existingHash(text, key);
-    if (had === hash) continue;                                          // 멱등 — 같은 값이면 그대로
-    if (had !== null) {
-      const esc = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      text = text.replace(new RegExp(`(^\\[hooks\\.state\\."${esc}"\\]\\s*\\n(?:[ \\t]*\\n)*trusted_hash = ")[^"]*(")`, "m"), `$1${hash}$2`);
+    const key = String(h.key || ""), hash = String(h.currentHash || "");
+    // Windows에서는 설정 파일 경로에만 역슬래시를 허용한다.
+    const win = /^[a-z]:\\/i.test(configFile) && key.startsWith(configFile + ":");
+    if (!key || KEY_BAD_RE.test(win ? key.replaceAll("\\", "/") : key) || !HASH_RE.test(hash)) continue;
+    if (win && key.slice(configFile.length).includes("\\")) continue;
+    const header = stateHeader(key).exec(text);
+    if (header) {
+      // 비활성화했거나 모르는 형식이면 보존한다. 같은 키의 표를 더 붙이면 설정 파일이 깨진다.
+      const at = header.index + header[0].length;
+      const line = /^(\r?\n(?:[ \t]*\r?\n)*[ \t]*trusted_hash[ \t]*=[ \t]*")([^"]*)"/.exec(text.slice(at));
+      if (!line || line[2] === hash) continue;
+      const value = at + line[1].length;
+      text = text.slice(0, value) + hash + text.slice(value + line[2].length);
     } else {
       const head = text && !text.endsWith("\n") ? `${text}\n` : text;
-      text = `${head}${head ? "\n" : ""}[hooks.state."${key}"]\ntrusted_hash = "${hash}"\n`;
+      text = `${head}${head ? "\n" : ""}[hooks.state.${JSON.stringify(key)}]\ntrusted_hash = "${hash}"\n`;
     }
     changed = true;
   }

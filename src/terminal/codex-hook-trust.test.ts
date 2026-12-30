@@ -119,6 +119,13 @@ t("Windows 설정의 절대 경로만 TOML로 이스케이프해 한 번만 기�
   const first = txt(planCodexHookTrustPatch(null, [hook], f));
   assert.ok(first.includes(JSON.stringify(hook.key)));
   assert.equal(planCodexHookTrustPatch(first, [hook], f).write, false);
+  // Windows의 코덱스가 직접 적은 표는 경로를 작은따옴표로 감싸고 역슬래시를 그대로 둔다.
+  const literal = first.replace(JSON.stringify(hook.key), "'"+ hook.key + "'").replaceAll("\n", "\r\n");
+  assert.equal(planCodexHookTrustPatch(literal, [hook], f).write, false);
+  const updated = txt(planCodexHookTrustPatch(literal, [{ ...hook, currentHash: "sha256:" + "b".repeat(64) }], f));
+  assert.equal(updated, literal.replace("a".repeat(64), "b".repeat(64)));
+  const disabled = literal.replace(/trusted_hash = .*$/m, "enabled = false");
+  assert.deepEqual(planCodexHookTrustPatch(disabled, [hook], f), { write: false });
 });
 
 console.log(`codex-hook-trust: ${pass} passed`);

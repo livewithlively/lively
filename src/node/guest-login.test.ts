@@ -46,6 +46,8 @@ test("새 격리는 실제로 빌린 코덱스 계정의 목록만 쓰고, 자�
   const args = { ai: "codex", file: JSON.stringify(X("one")), menu: { ...menu, models: ["new-model", "$bad"] } };
   await lendLogin(args, run);
   assert.deepEqual(guestCodexMenu(null), menu);
+  const { withTenant } = await import("../org/tenant-context.js");
+  assert.equal(withTenant({ id: "other", slug: "other" }, () => guestCodexMenu(null)), null);
   const local = { models: ["local"], efforts: {} };
   assert.deepEqual(guestCodexMenu(local), local);
   await lend("codex", null);
