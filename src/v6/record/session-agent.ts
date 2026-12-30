@@ -150,14 +150,19 @@ export async function sessionAgentWhyNot(key: string, member: string): Promise<s
   const bar = await agentBar(key, member);
   return bar && WHY_NOT[bar];
 }
-/** 미리 계산한 기본 담당과 요청 관계가 담당 이력을 저장하기 직전에도 같은지 확인한다. */
+/** 저장 직전에도 기본 담당, 웍스의 기능 설정과 요청 관계가 같은지 확인한다. */
 export async function confirmSessionAgent(db: PoolClient, member: string, choice: Awaited<ReturnType<typeof resolveSessionAgent>>) {
   const row = choice.followsDefault
     ? (await db.query(`SELECT a.key,a.stage,a.requesters,a.sponsor_member FROM agent_default d JOIN agent a ON d.agent_id=a.id
         WHERE d.id=1 FOR SHARE OF d,a`)).rows[0]
     : (await db.query("SELECT key,stage,requesters,sponsor_member FROM agent WHERE key=$1 FOR SHARE",[choice.key])).rows[0];
   if ((row?.key ?? null) !== choice.key) return false;
-  const eligible = !!row && row.stage !== "paused" && row.stage !== "retired" &&
+  if (!row) return !choice.usable;
+  // agentRecordEnabled와 같이 설정 행이 없으면 기본값은 켜짐이다. 저장할 때까지 같은 연결에서 행을 잠근다.
+  const config = await db.query("SELECT agent_record FROM org_runtime_config WHERE tenant_id=$1 AND id=1 FOR SHARE",
+    [currentWorkspaceId()]);
+  const enabled = !config.rows.length || config.rows[0].agent_record === true;
+  const eligible = enabled && row.stage !== "paused" && row.stage !== "retired" &&
     personMayRequest(effectiveRequesters(row.requesters),member,await teamsOf(member,db),String(row.sponsor_member));
   return eligible === choice.usable;
 }

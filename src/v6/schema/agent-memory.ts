@@ -67,8 +67,10 @@ export async function prepareAgentGuidance(pool: Pool):Promise<void> {
       ON knowledge_agent_memory(tenant_id,owner_agent,origin,origin_ref) WHERE origin_ref IS NOT NULL;
     CREATE OR REPLACE FUNCTION public.agent_guidance_from_release() RETURNS trigger
     LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $fn$
+    DECLARE
+      entry record;
     BEGIN
-      WITH approved AS (
+      FOR entry IN
         SELECT a.id AS owner_agent,'instruction' AS origin,a.id AS origin_ref,'일하는 방식' AS title,
           CASE WHEN a.instructions_md ~ '[^[:space:]]' THEN a.instructions_md ELSE '' END AS body_md,
           coalesce(a.instructions_md ~ '[^[:space:]]',false) AS pinned
@@ -83,21 +85,27 @@ export async function prepareAgentGuidance(pool: Pool):Promise<void> {
             SELECT r->>'id' FROM jsonb_array_elements(NULLIF(NEW.payload->'retire','null'::jsonb)) r
             UNION ALL SELECT a->>'supersedes_id' FROM jsonb_array_elements(NULLIF(NEW.payload->'add','null'::jsonb)) a
           )))
-      )
-      INSERT INTO public.knowledge_agent_memory AS m
-        (tenant_id,name,owner_agent,origin,origin_ref,title,body_md,pinned,archived,author)
-      SELECT NEW.tenant_id,'memory:'||gen_random_uuid(),x.owner_agent,x.origin,x.origin_ref,x.title,
-        x.body_md,x.pinned,NOT x.pinned,NEW.reviewed_by
-      FROM approved x
-      WHERE NOT EXISTS (SELECT 1 FROM public.knowledge_agent_memory d
-        WHERE d.tenant_id=NEW.tenant_id AND d.owner_agent=x.owner_agent AND d.origin=x.origin AND d.origin_ref=x.origin_ref
-          AND d.personal_member='' AND d.body_md=x.body_md AND d.pinned=x.pinned AND d.archived=(NOT x.pinned))
-      ON CONFLICT (tenant_id,owner_agent,origin,origin_ref) WHERE origin_ref IS NOT NULL
-      DO UPDATE SET body_md=EXCLUDED.body_md,pinned=EXCLUDED.pinned,archived=EXCLUDED.archived,
-        author=EXCLUDED.author,updated_at=now(),version=m.version+1,
-        history=m.history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id')
-      WHERE m.personal_member='' AND (m.body_md,m.pinned,m.archived)
-        IS DISTINCT FROM (EXCLUDED.body_md,EXCLUDED.pinned,EXCLUDED.archived);
+      LOOP
+        -- 같은 출처 두 건이 처음 승인되는 경우에도 기존 판을 잃지 않는다.
+        -- 중재자를 명시하지 않아 단일 웍스와 공용 저장소에서 같은 구문을 사용한다.
+        INSERT INTO public.knowledge_agent_memory
+          (tenant_id,name,owner_agent,origin,origin_ref,title,body_md,pinned,archived,author)
+        SELECT NEW.tenant_id,'memory:'||gen_random_uuid(),entry.owner_agent,entry.origin,
+          entry.origin_ref,entry.title,entry.body_md,entry.pinned,NOT entry.pinned,NEW.reviewed_by
+        WHERE NOT EXISTS (SELECT 1 FROM public.knowledge_agent_memory d
+          WHERE d.tenant_id=NEW.tenant_id AND d.owner_agent=entry.owner_agent
+            AND d.origin=entry.origin AND d.origin_ref=entry.origin_ref)
+        ON CONFLICT DO NOTHING;
+        IF NOT FOUND THEN
+          UPDATE public.knowledge_agent_memory m
+          SET body_md=entry.body_md,pinned=entry.pinned,archived=NOT entry.pinned,
+              author=NEW.reviewed_by,updated_at=now(),version=m.version+1,
+              history=m.history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id')
+          WHERE m.tenant_id=NEW.tenant_id AND m.owner_agent=entry.owner_agent
+            AND m.origin=entry.origin AND m.origin_ref=entry.origin_ref AND m.personal_member=''
+            AND (m.body_md,m.pinned,m.archived) IS DISTINCT FROM (entry.body_md,entry.pinned,NOT entry.pinned);
+        END IF;
+      END LOOP;
       RETURN NULL;
     END
     $fn$;

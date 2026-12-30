@@ -228,5 +228,42 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       .then(()=>200,e=>e.status);
     chk("교체 전 열어 둔 설정으로 새 담당의 권한을 덮어쓰지 못한다",
       staleUpdate===409 && JSON.stringify(await assignment())===JSON.stringify(final),{staleUpdate});
+    const {setAgentRecordEnabled}=await at("v6/record/enabled.js");
+    const {sha256}=await at("org/store/audit.js");
+    const probe='process.stdout.write("검사")';
+    await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
+      VALUES('resume-check','다시 열기 확인','PreToolUse','all',$1,$2,true,1)`,[probe,sha256(probe)]);
+    await inT(()=>updateSessionSettings(user,{session_id:id,revision:final.preferences,
+      session_assets:{tools:null,hooks:["resume-check"]}}));
+    const toggle=enabled=>inT(()=>setAgentRecordEnabled(enabled,"alpha","test"));
+    const effective=()=>inT(()=>effectiveSessionAgentOf(id,"alpha"));
+    await change("agent-b");
+    const assigned=await assignment();
+    await toggle(false);
+    const inactive=await effective();
+    const detached=await change().catch(error=>({status:error.status})), off=await assignment();
+    await toggle(true);
+    const resumed=await assignment();
+    chk("기본 리브가 있어도 기능을 끈 동안 담당을 뗄 수 있고 다시 켜면 기본 리브를 따른다",
+      assigned.active==="agent-b" && inactive===null && detached.detached && off.active===null && off.asset===null &&
+      resumed.active===null && resumed.changes===assigned.changes && await effective()==="liv",
+      {assigned,inactive,detached,off,resumed});
+    const {endSessionAssets,resumeSessionAssets,sessionHooks,sessionToolFilter}=await at("agent-runtime/session-assets.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await at("terminal/profiles.js");
+    const {verifyDbToken}=await at("org/store/tokens.js");
+    const afterRestart=await inT(async()=>{
+      await endSessionAssets(id);
+      const scope=await resumeSessionAssets(id,"alpha","claude");
+      const hook=await verifyDbToken(await mintSessionHookToken("alpha",id));
+      const mcp=await verifyDbToken(await mintSessionMcpToken("alpha",id));
+      const hookAllowed=await sessionToolFilter(hook,"rest","org_runner_hooks");
+      const allowed=await sessionToolFilter(mcp);
+      const delivery=await sessionHooks(hook,{...scope,harness:"claude"});
+      return {agent:(await getStored(id)).agentKey,fetch:hookAllowed("org_runner_hooks"),
+        hooks:delivery.hooks.map(h=>h.id),own:allowed("store_query","project-files"),other:allowed("store_query","other")};
+    });
+    chk("기능을 다시 켜고 시작하면 기본 리브의 허용된 훅과 연결한 앱 도구만 돌아온다",
+      afterRestart.agent==="liv" && afterRestart.fetch && afterRestart.hooks.includes("resume-check") &&
+      afterRestart.own && !afterRestart.other,afterRestart);
   } finally {await close();}
 });

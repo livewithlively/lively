@@ -1,6 +1,7 @@
 // 실제 웍스 두 곳에 설치한 앱의 쓰기, 구독, 승인, 업무 접수, 결과와 과업 상태까지 잇는다.
 // 외부 계정과 하네스는 사용하지 않는다. 시험 큐의 대기 시각만 앞당기고 전용 실행기로 직접 꺼낸다.
 import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { D, policyWorld } from "../v6/record/test-world.mjs";
 
 await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,mintToken,callIt,scopes,token})=>{
@@ -190,6 +191,28 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     await q("UPDATE agent_event_outbox SET available_at=now()-interval '1 second'");
     // 같은 이름으로 규칙을 바꿔도 이전 사건을 소급해서 받지 않는다.
     await q("UPDATE agent_work_trigger SET revision=revision+1 WHERE key='collected'");
+    // 별도 프로세스가 접수를 완료하고 대기 기록을 치우기 직전에 끊긴다.
+    // 이전 프로세스의 메모리나 타이머 없이 같은 사건 번호를 쓰는지 확인한다.
+    const interrupted=spawnSync(process.execPath,["--input-type=module","-e",`
+      const root=process.argv[1], workspace=process.argv[2], id=process.argv[3];
+      const {itemsPool,installTenantResolver}=await import(root+"/db/client.js");
+      const {currentTenant,withTenant}=await import(root+"/org/tenant-context.js");
+      installTenantResolver(()=>currentTenant()?.id);
+      const {publishAppEvent}=await import(root+"/agent-runtime/event-queue.js");
+      await withTenant({id:workspace,slug:"w1"},async()=>{
+        const {rows:[pending]}=await itemsPool.query(
+          "UPDATE agent_event_outbox SET attempts=attempts+1,available_at=now()+interval '2 minutes' WHERE event_id=$1 RETURNING *",[id]);
+        const ack=await publishAppEvent(pending.app_id,pending.signal,pending.cause,pending.recipients);
+        process.exit(ack.ids.length===1 && !ack.replayed ? 87 : 1);
+      });
+    `, D, W1, staged.find(row=>row.signal.name==="task.completed")?.event_id ?? ""],
+    {timeout:45000,stdio:"ignore"});
+    const posted=(await completions()).map(r=>r.id);
+    chk("16a 다른 프로세스가 업무를 접수한 직후 꺼져도 대기 기록이 남는다",
+      interrupted.status===87 && posted.length===1 && (await q("SELECT * FROM agent_event_outbox")).length===3,interrupted.status);
+    await q("UPDATE agent_event_outbox SET available_at=now()-interval '1 second'");
+    await here(()=>runtime.sweep());
+    chk("16b 복구해도 같은 번호의 업무만 남는다",posted.length===1 && (await completions())[0]?.id===posted[0]);
   }
   await here(()=>runtime.sweep());
   await drain();
@@ -199,4 +222,39 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     (await completions()).length===1 && (await queued("knowledge.saved")).filter(n=>n.signal.fields.knowledge_id==="doc-retry").length===1);
   chk("18 대상이 바뀐 구독은 보내지 않고 완료한 발행 기록을 비운다",hasLog &&
     !(await q("SELECT 1 FROM agent_event_outbox")).length && (await queued("source.collected")).length===1);
+  // 저장과 같은 순간에 프로젝트 열람 대상이 결정돼야 한다.
+  const reviewer="private-reviewer";
+  await define(W1,{key:reviewer,name:"비공개 자료 담당",sponsor_member:"sp",charter_md:"정리합니다.",
+    routines:[{key:"read",title:"내부 정리",task_md:"공유된 지식만 정리합니다.",enabled:true,cron:""}],
+    requesters:[{kind:"app",id:"company-brain"}]});
+  await here(()=>record.call("agent_trigger_set",{surface:"web",member:"sp",asker:"sp"},
+    {agent:reviewer,trigger:"note",revision:0,apply:true,reason:"업무 문서를 확인합니다.",
+      patch:{app:"company-brain",kind:"event",name:"knowledge.saved",duty:"read",delay_seconds:600}}));
+  const [{id:list}]=await q("INSERT INTO project_list(name, visibility) VALUES('내부','members') RETURNING id");
+  await q(`INSERT INTO project_list_member(list_id,member_id)
+    SELECT $1::integer,member_id FROM agent WHERE key=$2 UNION ALL SELECT $1::integer,'u1'`,[list,reviewer]);
+  const [{id:folder}]=await q("INSERT INTO project(name,list_id) VALUES('내부 정리',$1) RETURNING id",[list]);
+  const session="box-u1-ab12093d";
+  await q("INSERT INTO session_project(session_id,project_id) VALUES($1,$2)",[session,folder]);
+  const {knowledgeSave}=await import(D+"/capabilities/knowledge/authoring.js");
+  const save=(name,sid)=>here(()=>knowledgeSave.handler({name,category:"work-docs",type:"reference",title:"지식 검토",body_md:"배정 확인"},
+    {userId:"u1",scopes,projects:["*"]},{actor:"u1",viewer:"u1",session:sid,source:"web"}));
+  const docEvents=async name=>(await queued("knowledge.saved")).filter(r=>r.signal.fields.knowledge_id===name).map(r=>r.agent_key);
+  const locked=await save("private-saved",session);
+  const watch=await docEvents("private-saved");
+  chk("19 원본 연결이 없어도 비공개 목록의 지식 저장은 그 목록을 읽는 담당에게만 접수된다",
+    Number(locked?.visibility?.via_project_list)===Number(list) && watch.length===1 && watch[0]===reviewer,watch);
+  // 업무 설명만 바꾼 이전 구독에는 지연된 사건을 넘기지 않는다.
+  await own.query("ALTER TABLE agent_event_queue ADD CONSTRAINT delayed_duty CHECK(false) NOT VALID");
+  try {
+    await save("old-duties");
+  } finally { await own.query("ALTER TABLE agent_event_queue DROP CONSTRAINT delayed_duty"); }
+  await q(`UPDATE agent SET routines=jsonb_set(routines,'{0,task_md}','"변경된 업무 본문"') WHERE key=$1`,[reviewer]);
+  await q("UPDATE agent_event_outbox SET available_at=now()-interval '1 second'");
+  await here(()=>runtime.sweep());
+  const previous=await docEvents("old-duties");
+  chk("20 접수 전에 업무가 바뀌면 이전 사건을 소급해서 보내지 않는다",previous.length===1 && previous[0]===key,previous);
+  await save("new-duties");
+  const current=await docEvents("new-duties");
+  chk("21 변경 뒤 생긴 사건은 두 담당에게 모두 보낸다",current.length===2 && current.includes(key) && current.includes(reviewer),current);
 });

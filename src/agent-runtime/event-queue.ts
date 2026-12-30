@@ -13,6 +13,7 @@ import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
 import { appDispatchGrant } from "../apps/app-dispatch-grant.js";
 import { grantableOf } from "../apps/grant.js";
 import { signalGrant } from "../apps/manifest.js";
+import { PRODUCT_DUTY_VERSION_SQL, type ProductRecipients as Recipients } from "../apps/product-outbox.js";
 import { publishedSource } from "../v6/record/self-trigger.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 import { appMayCall, effectiveRequesters, personMayRequest, type Routine } from "../v6/record/agent-spec.js";
@@ -43,11 +44,10 @@ interface Cause {
   user?: Pick<LivelyUser,"userId"|"appId"|"appJobId"|"appCallId"|"appAddress"|"appServer"|"run">;
   runId?:string; jobId?:number; scheduled?:boolean;
 }
-type Recipients = readonly [agent:string,key:string,revision:number,installation:string][];
 type Publisher = Omit<EventOrigin,"chain">;
 const MAX_CHAIN_WORK = 32;
 const productSource = (id:string) => id === "projects" || id === "company-brain";
-type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; subscribed_on?:string };
+type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
 type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
 const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -57,6 +57,7 @@ const repeatKey=(app:SourceApp,message:Signal,target:TriggerRow)=>target.spec.de
     [...target.spec.dedupe_fields].sort().map(k=>[k,message.fields[k]])]) : null;
 const unavailable = () => new HttpError(403, "이 앱에서 이 업무를 부를 수 없습니다.");
 const CANDIDATES = `SELECT t.*,a.stage,a.routines,a.requesters,a.sponsor_member,
+ ${PRODUCT_DUTY_VERSION_SQL} AS duty_stamp,
  to_char(t.updated_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS subscribed_on FROM agent_work_trigger t
  JOIN agent a ON a.tenant_id=t.tenant_id AND a.key=t.agent_key WHERE NOT t.archived AND NOT t.locked`;
 
@@ -322,7 +323,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
   const snapshot=(await itemsPool.query<Candidate>(sql,args)).rows;
   const subscribed = recipients && new Set(recipients.map(row=>JSON.stringify(row)));
   const candidates = !subscribed ? snapshot : snapshot.filter(t =>
-    subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install])));
+    (t.duty_stamp && subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install,t.duty_stamp]))));
   const allowed = await eligibleTargets(candidates,app,message,sender,teams);
   return withTx(async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-signal:" + ref]);

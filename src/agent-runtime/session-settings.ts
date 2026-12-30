@@ -63,7 +63,7 @@ export async function assertChildScope(user:LivelyUser,next:AssetSelection = {})
   assertWithinSession(parent.selection,next);
 }
 
-function selected(old:Stored | null,available:Awaited<ReturnType<typeof allowedAssets>>,selection:AssetSelection,harness:string,refresh:boolean) {
+export function selectSessionAssets(old:Stored | null,available:Awaited<ReturnType<typeof allowedAssets>>,selection:AssetSelection,harness:string,refresh:boolean) {
   // 담당을 바꾸면서 같은 이름의 다른 원본을 자동 배정하지 않는다.
   if (old && refresh) for (const key of ["hooks",...fileKinds] as const) {
     const matches = available.catalog.filter(a=>selectionKey[a.kind]===key &&
@@ -94,7 +94,7 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
   const available = await allowedAssets({ memberId,agentKey,harness,selection });
   const row:Stored = {
     sessionId:id, memberId, workspaceId:workspace(), runId:old?.runId ?? "session:"+id, revision:old?.revision ?? "0",
-    harness, agentKey, appId:null, ended:false, selection, applied:selected(old,available,selection,harness,refresh),
+    harness, agentKey, appId:null, ended:false, selection, applied:selectSessionAssets(old,available,selection,harness,refresh),
   };
   row.applied.installations=Object.fromEntries(installed.map(a=>[a.id,a.installation]));
   row.applied.apps=await Promise.all(apps.map(a=>appState(a,user,true,selection,row)));

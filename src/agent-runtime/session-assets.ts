@@ -471,8 +471,20 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   if (member?.state !== "active" || await sessionOwnerStrict(sessionId) !== memberId) throw denied();
   const switching = source.harness !== harness;
   if (switching && (!source.ended || !source.applied.endOwnerVerified)) throw denied();
+  // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 다시 켰을 때 기본 담당을
+  // 따르는 대화만 재판정한다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
+  const { sessionAgentState, confirmSessionAgent } = await import("../v6/record/session-agent.js");
+  const current = !source.appId && source.agentKey === null ? await sessionAgentState(sessionId, memberId) : null;
+  const restore = current?.followsDefault && current.usable ? current : null;
   const { row, available } = switching ? await switchSelection(source, harness)
-    : { row: source, available: await allowedAssets(source) };
+    : { row: { ...source }, available: await allowedAssets(source) };
+  if (restore) {
+    const { selectSessionAssets } = await import("./session-settings.js");
+    const selection = { ...row.selection };
+    row.applied = { ...row.applied, ...selectSessionAssets(row, available, selection, harness, true) };
+    row.selection = selection;
+    row.agentKey = restore.key;
+  }
   const present = liveAssets(row, available, true);
   const scope = prepared(row, available, present);
   const applied = { ...row.applied, fileKeys: appliedFileKeys(present) };
@@ -482,11 +494,12 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   const runId = targetId === sessionId ? source.runId : "session:" + targetId;
   await withTx(async db => {
     if (switching) await verifySwitch(db, source, harness);
+    if (restore && !await confirmSessionAgent(db, memberId, restore)) throw denied();
     // 설정을 읽은 뒤 같은 번호가 다시 열렸거나 소유·판·선택이 바뀌었다면 덮어쓰지 않는다.
     const same = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
         AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6 AND (ended_at IS NOT NULL)=$7
-        AND selection=$8::jsonb AND applied=$9::jsonb FOR UPDATE`,
-      [workspace(),sessionId,memberId,source.runId,source.revision,source.harness,source.ended,source.selection,source.applied]);
+        AND selection=$8::jsonb AND applied=$9::jsonb AND agent_key IS NOT DISTINCT FROM $10 FOR UPDATE`,
+      [workspace(),sessionId,memberId,source.runId,source.revision,source.harness,source.ended,source.selection,source.applied,source.agentKey]);
     if (!same.rowCount) throw denied();
     if (targetId !== sessionId) {
       const inserted = await dataStores.agents(db).query(`INSERT INTO org_session_assets
@@ -506,8 +519,8 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
         [workspace(), sessionId, { workspaceId: workspace(), sessionId, purpose: "hook" }]);
       for (const token of old.rows) await revokeToken(token.token_hash, "createSession", "terminal-sessions", db);
     }
-    await dataStores.agents(db).query(`UPDATE org_session_assets SET ended_at=NULL, harness=$3, selection=$4, applied=$5
-      WHERE tenant_id=$1 AND session_id=$2`, [workspace(), sessionId, harness, row.selection, applied]);
+    await dataStores.agents(db).query(`UPDATE org_session_assets SET ended_at=NULL, harness=$3, selection=$4, applied=$5, agent_key=$6
+      WHERE tenant_id=$1 AND session_id=$2`, [workspace(), sessionId, harness, row.selection, applied, row.agentKey]);
   });
   return { ...scope, sessionId: targetId, runId };
 }

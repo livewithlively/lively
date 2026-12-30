@@ -14,12 +14,23 @@ type Cause = {
   jobId?: number;
   user?: Pick<NonNullable<Origin["user"]>,"userId"|"appId"|"appServer"|"appAddress"|"appJobId"|"appCallId">;
 };
+// 사건을 기록하는 순간의 업무와 접수 직전 업무를 같은 표현으로 비교한다.
+// t와 a는 각 조회의 호출 규칙과 담당이다. 본문은 웍스 데이터베이스를 벗어나지 않는다.
+export const PRODUCT_DUTY_VERSION_SQL = `(
+  SELECT encode(sha256(convert_to(duty::text,'UTF8')),'hex')
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.routines)='array' THEN a.routines ELSE '[]'::jsonb END) duty
+  WHERE duty->>'key'=t.spec->>'duty' AND duty->>'enabled' IS DISTINCT FROM 'false'
+  LIMIT 1
+)`;
+
+export type ProductRecipients = readonly [agent:string,key:string,revision:number,installation:string,duty:string|null][];
+
 type Pending = {
   event_id: string;
   app_id: Product;
   signal: Signal;
   cause: Cause;
-  recipients: [string,string,number,string][];
+  recipients: ProductRecipients;
   attempts: number;
 };
 
@@ -40,8 +51,8 @@ export async function stageProductEvent(db:Db, app:Product, message:Signal|null,
   const result=await dataStores.agents(db).query(`
     INSERT INTO agent_event_outbox(event_id,app_id,signal,cause,recipients)
     SELECT $1,$2,$3::jsonb,$4::jsonb,
-      jsonb_agg(jsonb_build_array(t.agent_key,t.key,t.revision,t.app_install))
-    FROM agent_work_trigger t
+      jsonb_agg(jsonb_build_array(t.agent_key,t.key,t.revision,t.app_install,${PRODUCT_DUTY_VERSION_SQL}))
+    FROM agent_work_trigger t JOIN agent a ON a.tenant_id=t.tenant_id AND a.key=t.agent_key
     WHERE NOT t.archived AND NOT t.locked AND t.spec->>'kind'='event' AND t.spec->>'enabled'='true'
       AND t.spec->>'app'=$2 AND t.spec->>'name'=$5
     HAVING count(*)>0

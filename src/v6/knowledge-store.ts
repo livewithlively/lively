@@ -849,7 +849,7 @@ export async function moveKnowledge(name: string, parentName: string | null, sor
 //   조직의 위키가 조용히 사유화된다(비파괴 불변식 위반). '잠겼나'는 리스트 컬럼을 직접 보지 않고
 //   **아무 grant 도 없는 사람(PUBLIC_VIEWER)에게 그 리스트가 보이나** 로 판정한다 — 스페이스 상속(폴더 체인)까지
 //   자동으로 반영되고, 상속 규칙 사본을 여기 또 만들지 않는다.
-//  실패는 비치명(open 유지): 세션↔프로젝트 바인딩은 부가 정보라, 못 찾았다고 저장을 깨뜨리지 않는다.
+//  세션이 없으면 일반 저장으로 처리한다. 조회가 실패하면 공개 범위를 정할 수 없어 저장을 중단한다.
 /** 이 세션이 잠긴 리스트의 프로젝트에 붙어 있으면 그 리스트 id(스탬프할 자리), 아니면 null — 읽기만 한다.
  *  #4824 증류 저장(신규 + derived_from)이 INSERT 전에 공개범위를 정할 때도 같은 판정을 쓴다(규칙 사본을 두지 않는다). */
 export async function sessionStampListId(sessionId?: string | null): Promise<number | null> {
@@ -863,28 +863,6 @@ export async function sessionStampListId(sessionId?: string | null): Promise<num
   const openIds = await visibleListIds(PUBLIC_VIEWER);
   if (openIds === null || openIds.has(listId)) return null;   // 열린 리스트 — 종전대로 open
   return listId;
-}
-
-export async function stampSessionVisibility(name: string, sessionId?: string | null, ctx?: WriteCtx): Promise<number | null> {
-  if (!name || !sessionId) return null;
-  try {
-    const listId = await sessionStampListId(sessionId);
-    if (listId == null) return null;
-    await dataStores.brain(itemsPool).query(
-      `INSERT INTO knowledge_list_grant(name, list_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [name, listId]);
-    await dataStores.brain(itemsPool).query(`UPDATE knowledge SET visibility='members' WHERE name=$1`, [name]);
-    // #1561 감사 — 접근통제 이력. 사람이 아무것도 누르지 않았는데 문서가 잠기는 자리라 흔적이 있어야 한다.
-    //  ⚠ 실패를 여기서 따로 삼킨다: 잠금은 **이미 적용됐으므로** 아래 catch 의 '공개 상태 유지' 문구가
-    //   거짓이 되고, 감사가 안 됐다고 잠금을 되돌리면 그게 곧 유출이다(안전 방향은 잠긴 채로 두는 것).
-    await auditKnowledge(name, "set_visibility",
-      { name, visibility: "open" },
-      { name, visibility: "members", via_project_list: listId }, ctx)
-      .catch((e) => console.warn(`[visibility] '${name}' 잠금 감사 실패(잠금은 적용됨): ${(e as Error)?.message}`));
-    return listId;
-  } catch (e) {
-    console.warn(`[visibility] '${name}' 세션 스탬핑 실패(공개 상태 유지): ${(e as Error)?.message}`);
-    return null;
-  }
 }
 
 // 지식·공개 범위·원본 인용·댓글을 같은 삭제 번호로 보관한다.

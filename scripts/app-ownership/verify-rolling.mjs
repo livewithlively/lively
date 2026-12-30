@@ -6,14 +6,14 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { productRoot, withProductGateway } from "../../src/apps/product-test-gateway.mjs";
-import { TestDatabases } from "./test-database.mjs";
+import { localTestDatabase } from "./test-database.mjs";
 
 assert.ok(process.argv[2], "이전 게이트웨이 빌드가 필요합니다.");
 const previous = await realpath(process.argv[2]);
 assert.notEqual(previous, await realpath(productRoot));
 for (const release of [previous, productRoot]) await stat(join(release,"dist/index.js"));
 // 로컬 시험 관리 DB만 허용한다. 실제로는 withProductGateway가 별도로 만든 빈 DB만 사용한다.
-new TestDatabases(process.env.ITEMS_DATABASE_URL);
+localTestDatabase(process.env.ITEMS_DATABASE_URL);
 const member = "rolling-owner";
 const session = "box-rolling-owner-aacc0011";
 const measurements = new Map();
@@ -36,6 +36,11 @@ async function seed({home, dsn, client}) {
     await upsertMember({ id:member, display_name:"전환 확인", state:"active",
       identities:[{system:"lvly_account", external_id:member}], scopes }, "pgt");
     await ensureDefaultAgent({sponsor:member});
+    // 구판의 공개 조회 결과를 비어 있는 배열과 구분한다. 실행기 없이 읽기만 하는 합성 규칙이다.
+    await client.query(`INSERT INTO agent_work_trigger(agent_key,key,spec,revision,app_install,updated_by)
+      VALUES('liv','rolling-rule',$1,7,'fixture',$2)`,[JSON.stringify({
+        app:"rolling-fixture",kind:"event",name:"checked",duty:"inspect",enabled:true,delay_seconds:120,
+      }),member]);
     const {token} = await mintToken({ userId:member, memberId:member, scopes,
       followMemberScopes:true, label:"device-cli", expiresInSec:600 }, "pgt");
     await client.query(`
@@ -61,7 +66,12 @@ await withProductGateway(async fixture => {
     }
     const [rules,history] = await Promise.all([read("record/agents/liv/triggers"),read("session-runs")]);
     assert.equal(rules.agent,"liv",phase);
-    assert.ok(Array.isArray(rules.triggers),phase);
+    const linked = rules.triggers.filter(t=>t.key==="rolling-rule");
+    assert.equal(linked.length,1,phase+" 규칙");
+    assert.equal(linked[0].revision,7,phase+" 규칙 판");
+    assert.equal(linked[0].spec?.enabled,true,phase+" 활성화");
+    assert.equal(linked[0].archived,false,phase+" 보관");
+    assert.equal(linked[0].locked,false,phase+" 중지 여부");
     const runs = history.runs.filter(r=>r.session===session);
     assert.equal(runs.length,1,phase+" 접수");
     assert.equal(runs[0].state,"done",phase+" 결과");

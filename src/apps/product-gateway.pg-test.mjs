@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { findChrome, waitDevtoolsPort, withCloneOff } from "../../scripts/headless-chrome.mjs";
 import { productRoot, withProductGateway } from "./product-test-gateway.mjs";
+import { openRecallSession, withRecallEmbeddings } from "./product-recall.pg-test.mjs";
 
 const chrome = findChrome();
 const dist = p => import(pathToFileURL(path.join(productRoot, "dist", p)).href);
@@ -19,7 +20,7 @@ const agent = "package-reviewer";
 const taskTitle = "주문 수량 확인";
 
 
-async function seed({ home, dsn, client, base }) {
+async function withFixture({ home, dsn, client, base }, inspect) {
   // 웹 인증은 세션 통합 시험과 같은 내부 발급 경로다. 모든 저장소를 빈 시험 DB로 돌린 뒤 처음 불러온다.
   const scoped = {
     ITEMS_DATABASE_URL: dsn, LIVELY_WORKSPACE_REGISTRY: "off", LIVELY_NO_SCHEDULER: "1",
@@ -70,7 +71,7 @@ async function seed({ home, dsn, client, base }) {
     const { rows: [task] } = await client.query(
       "INSERT INTO project(level,name,status,created_by,parent_id) VALUES('task',$1,'todo',$2,$3) RETURNING id",
       [taskTitle, user, project.id]);
-    return { token, project: Number(project.id), task: Number(task.id) };
+    return await inspect({ token, workspaceId: SINGLE_TENANT_ID, project: Number(project.id), task: Number(task.id) });
   } finally {
     await pool?.end();
     for (const [key, value] of Object.entries(original)) {
@@ -256,7 +257,7 @@ async function brain({ client, base }, page) {
   await send("Input.insertText", { text: doc.body_md });
   await saved();
   const find = async () => (await client.query(
-    "SELECT name FROM knowledge WHERE title=$1 AND body_md LIKE $2", [doc.title, "%" + doc.body_md + "%"])).rows;
+    "SELECT name, version FROM knowledge WHERE title=$1 AND body_md LIKE $2", [doc.title, "%" + doc.body_md + "%"])).rows;
   await wait("지식 제목과 본문 저장", async () => (await find()).length > 0);
   const rows = await find();
   assert.equal(rows.length, 1);
@@ -288,6 +289,95 @@ async function brain({ client, base }, page) {
   await wait("옛 주소로 같은 지식 열기", () => evaluate(
     first("h1.wk-doc-title") + "?.textContent === " + q(doc.title) + " && " +
     first(".wk-doc-body") + "?.innerText.includes(" + q(doc.body_md) + ")"));
+  // 편집기가 보류한 저장은 화면을 옮길 때도 끝날 수 있으므로 원문까지 다시 연 뒤 판을 읽는다.
+  const latest = await find();
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0].name, key);
+  return { name: key, version: Number(latest[0].version) };
+}
+
+// A01. 저장자는 관리자, 소환은 일반 구성원 소유의 대화다. 두 사람이 같은 문서와 판을 읽는지 대조한다.
+async function checkRecall({ client, base }, { token, workspaceId }, stored) {
+  assert.ok(stored, "앞 단계 편집기에서 저장한 지식이 필요합니다.");
+  const { name, version } = stored;
+  const reader = "inspection-reader";
+  const scopes = ["items", "context", "memory"];
+  const { upsertMember } = await dist("org/store/members.js");
+  const { mintToken } = await dist("org/store/tokens.js");
+  await upsertMember({
+    id: reader, display_name: "검수 담당자", state: "active",
+    identities: [{ system: "lvly_account", external_id: reader }], scopes,
+  }, "pgt");
+  const login = await mintToken({
+    userId: reader, memberId: reader, scopes, followMemberScopes: true, label: "device-cli", expiresInSec: 600,
+  }, "pgt");
+  const api = async (actor, path, input) => {
+    const response = await fetch(base + "/api/ui/" + path, {
+      method: input ? "POST" : "GET",
+      headers: { authorization: "Bearer " + actor, "x-lively-client": "web-ui", "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    assert.equal(response.status, 200, path + " 요청 실패");
+    return response.json();
+  };
+  await api(login.token, "apps/company-brain/grant", {});
+  // 훅이 중단되거나 입력 전체가 차단된 경우도 실패해야 한다. 두 번 모두 받을 공개 지식을 함께 둔다.
+  const control = "inspection-public-label";
+  const saved = await api(token, "knowledge", {
+    name: control, category: "inspection", type: "reference", title: "상품 검수 라벨",
+    body_md: "송장 번호는 상자 윗면에 붙입니다.",
+  });
+  assert.equal(saved.knowledge?.name, control, "공개 지식 등록");
+  const query = async (sql, params) => (await client.query(sql, params)).rows;
+  await query("UPDATE knowledge SET visibility='members' WHERE name=$1", [name]);
+  await query("INSERT INTO knowledge_member(name,subject_kind,member_id) VALUES($1,'member',$2),($1,'member',$3)", [name,user,reader]);
+  const [defaultAgent] = await query("SELECT a.key FROM agent_default d JOIN agent a ON a.id=d.agent_id");
+  await withRecallEmbeddings(query, async () => {
+    const { runEmbeddingBackfill } = await dist("v6/embedding-backfill.js");
+    const indexed = await runEmbeddingBackfill();
+    assert.equal(indexed.ok, true, "시험 지식의 임베딩 저장 실패 " + (indexed.reason ?? ""));
+    const session = await openRecallSession({
+      dist, q: query, here: run => run(), workspaceId, member: reader, agent: defaultAgent.key,
+      id: "box-inspection-reader-693301a0", hook: true, base,
+      prompt: "상품 검수 전에 수량과 포장 라벨을 어떻게 확인해야 하나요?",
+    });
+    const history = async count => {
+      // 게이트웨이는 소환 응답을 먼저 보내고 기록을 비동기로 남긴다.
+      const until = Date.now() + 8_000;
+      do {
+        const result = await api(login.token, "brain/session-history?view=recall&session_id=" + session.id);
+        assert.ok(Array.isArray(result.entries), "소환 기록 목록을 받지 못했습니다.");
+        const seen = result.entries.filter(e => e.name === control && e.kind === "recalled");
+        if (seen.length >= count) return result.entries;
+        await delay(100);
+      } while (Date.now() < until);
+      assert.fail("공개 지식의 " + count + "번째 소환 기록이 없습니다.");
+    };
+    const receive = async () => {
+      const text = await session.receive();
+      assert.ok(text.includes(control), "같은 세션에서 공개 지식을 계속 받아야 합니다.");
+      return text;
+    };
+    const first = await receive();
+    assert.ok(first.includes(name) && first.includes(doc.title), "편집기에서 저장한 지식이 소환 훅에 없습니다.");
+    const recorded = await history(1);
+    const entry = recorded.find(row => row.kind === "recalled" && row.name === name);
+    assert.ok(entry, "소환 기록에 편집기에서 저장한 지식이 없습니다.");
+    assert.equal(entry.session_id, session.id, "소환이 일어난 대화");
+    assert.equal(entry.version, version, "소환 당시 지식의 판");
+    assert.equal(entry.current_version, version, "화면에서 최종 저장한 판");
+
+    const removed = await query("DELETE FROM knowledge_member WHERE name=$1 AND subject_kind='member' AND member_id=$2 RETURNING name", [name,reader]);
+    assert.equal(removed.length, 1);
+    const second = await receive();
+    assert.ok(!second.includes(name) && !second.includes(doc.title) && !second.includes(doc.body_md),
+      "열람 권한을 거둔 문서가 훅에 실렸습니다.");
+    const remaining = await history(2);
+    assert.ok(!remaining.some(entry => entry.name === name), "열람 권한을 거둔 문서가 소환 기록에 남았습니다.");
+    const original = await api(token, "knowledge/" + encodeURIComponent(name));
+    assert.equal(original.knowledge.version, version, "작성자는 같은 판을 계속 볼 수 있어야 합니다.");
+    assert.ok(original.knowledge.body_md.includes(doc.body_md));
+  }, input => input.includes("상품 검수"));
 }
 
 async function projects({ project, task }, page) {
@@ -357,13 +447,17 @@ async function agentPage({ task }, page) {
 
 test("새 웍스에서 지식 저장과 소환 조회, 프로젝트와 계획 전환, 담당별 업무 연결 미리보기를 확인한다",
   { skip: chrome ? false : "크롬이 설치된 곳에서 실행합니다." }, async t => {
-    await withProductGateway(async gateway => {
-      const fixture = await seed(gateway);
+    await withProductGateway(gateway => withFixture(gateway, async fixture => {
+      let stored;
       await inBrowser(gateway, fixture.token, async page => {
-        await t.test("편집기로 지식 저장, 자료 및 수집·증류 상태, 세션 기록과 소환 목록, 옛 주소 확인", () => brain(gateway, page));
+        await t.test("편집기로 지식 저장, 자료 및 수집·증류 상태, 세션 기록과 소환 목록, 옛 주소 확인", async () => {
+          stored = await brain(gateway, page);
+        });
         await t.test("프로젝트와 계획·스크럼 전환, 과업 완료 조건 및 결과 조회", () => projects(fixture, page));
         await t.test("담당과 업무 화면 복원, 기억 검토 화면, 과업을 연결한 업무 미리보기", () => agentPage(fixture, page));
         await t.test("세 앱 등록과 본인 소유 단일 화면 대조", () => registered(gateway.client, page));
       });
-    });
+      await t.test("A01 편집기로 저장한 지식을 대화에서 소환하고, 열람 권한을 거두면 훅과 기록에서 제외한다",
+        () => checkRecall(gateway, fixture, stored));
+    }));
   });

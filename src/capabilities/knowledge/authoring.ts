@@ -7,7 +7,7 @@ import type { Capability, CapabilityCtx } from "../types.js";
 import type { LivelyUser } from "../../context.js";
 import {
   upsertKnowledge, setKnowledgeLifecycle, getKnowledgeGateFields, setKnowledgeWiki, deleteKnowledge,
-  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, stampSessionVisibility, resolveKnowledgeName,
+  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, resolveKnowledgeName,
   applyKnowledgeEdits, type KnowledgeEdit,
   setKnowledgeTitle, sessionStampListId, KnowledgeExistsError, patchKnowledgeFields, setKnowledgeSearchable,
 } from "../../v6/knowledge-store.js";
@@ -491,54 +491,36 @@ export const knowledgeSave: Capability = {
       }
       // 서버 클램프: 에이전트가 lifecycle='active' 로 우회할 수 없다. 반대로 에이전트가 자진 pending 하면 존중(안전 방향).
       const lifecycle = (gate.create === "confirm" || input.lifecycle === "pending") ? "pending" : (input.lifecycle ?? "active");
-      let knowledge: Record<string, unknown> & { name: string; version?: unknown };
-      let wikilinks: Awaited<ReturnType<typeof upsertKnowledge>>["wikilinks"];
-      let stampedList: number | null;
-      let derivedInfo: Record<string, unknown> | null = null;
-      if (derivedIds.length) {
-        // #4824 — 저장 · 원본 연결 · 공개범위를 **한 트랜잭션**에서(사양 R6). 공개범위는 INSERT 전에 정해 그 값으로 태어난다 —
-        //  잠긴 자료로 만든 지식이 한순간도 공개로 있지 않다. 하나라도 실패하면 행·연결·감사 전부 롤백된다.
-        //  세션 스탬핑(비공개 프로젝트)도 같은 자리에서 정한다 — 잠긴 자료와 겹치면 거절(planNewDerivedKnowledge).
-        //  ⚠ 스탬프 조회가 실패하면(null) 리스트 없이 만든다 — derived_from 이 없는 저장과 같은 종전 규칙이다(프로젝트 스탬핑은
-        //   #1291 v2 의 best-effort). 잠긴 자료의 대상은 그대로 걸리므로 «잠긴 자료로 만든 지식이 공개» 는 생기지 않는다.
-        const stampList = await sessionStampListId(ctx?.session).catch(() => null);
-        let created;
-        try {
-          created = await withDerivedTx(async (client) => {
-            const planned = await planNewDerivedKnowledge(client, derivedIds, stampList, enforced);
-            const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
-              { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
-            await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
-            await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
-            return { row, planned };
-          });
-        } catch (e) {
-          if (e instanceof KnowledgeExistsError) {
-            throw new HttpError(409, `같은 이름의 지식(${e.knowledgeName})이 방금 저장되어 이번 내용은 저장하지 않았습니다. 그 지식을 확인한 뒤 다시 저장해 주세요.`);
-          }
-          throw e;
+      // 신규 지식은 원본 연결이 없어도 공개 범위와 발행 기록을 함께 확정한다.
+      // 구독자가 먼저 공개 문서를 받지 않도록 범위 조회 오류도 저장 실패로 처리한다.
+      const stampList = await sessionStampListId(ctx?.session);
+      let created;
+      try {
+        created = await withDerivedTx(async (client) => {
+          const planned = await planNewDerivedKnowledge(client, derivedIds, stampList, enforced);
+          const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
+            { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
+          if (derivedIds.length || stampList != null) await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
+          await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
+          return { row, planned };
+        });
+      } catch (e) {
+        if (e instanceof KnowledgeExistsError) {
+          throw new HttpError(409, `같은 이름의 지식(${e.knowledgeName})이 방금 저장되어 이번 내용은 저장하지 않았습니다. 그 지식을 확인한 뒤 다시 저장해 주세요.`);
         }
-        const { post, wikilinks: _unused, ...row } = created.row;
-        knowledge = row as typeof knowledge;
-        wikilinks = await post?.();   // 커밋 뒤 — 임베딩 표시·위키링크 엣지(best-effort)
-        stampedList = created.planned.plan.next.lists[0] ?? null;
-        const next = created.planned.plan.next;
-        derivedInfo = {
-          linked: created.planned.sourceIds.length, visibility: next.open ? "open" : "members", audience: next.subjects.length,
-          ...(created.planned.lockedIds.length ? {
-            locked_sources: created.planned.lockedIds,
-            note: "잠긴 자료(볼 수 있는 사람만)에서 나온 지식이라, 그 자료를 볼 수 있는 사람만 보도록 저장했습니다. 이 지식에 잠기지 않은 다른 내용을 합치지 마세요.",
-          } : {}),
-        };
-      } else {
-        const r = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx, { nameResolved: true });
-        ({ wikilinks, ...knowledge } = r);
-        // ── 세션 산출물 스탬핑(#1291 v2) — **신규 생성에만** 건다. ──
-        //  기존 문서 수정에 걸면 남의 공개 문서를 잠긴 프로젝트 세션에서 한 글자 고치는 것만으로 조직에서 사라지게 만든다
-        //  (가시성 축소가 편집의 부수효과가 되면 안 된다 — 축소는 언제나 명시적 행위여야 한다).
-        //  잠긴 리스트의 프로젝트 세션이 아니면 no-op → 종전대로 open.
-        stampedList = await stampSessionVisibility(knowledge.name, ctx?.session, writeCtx);
+        throw e;
       }
+      const { post, wikilinks: _unused, ...knowledge } = created.row;
+      const wikilinks = await post?.();
+      const next = created.planned.plan.next;
+      const stampedList = next.lists[0] ?? null;
+      const derivedInfo = derivedIds.length ? {
+        linked: created.planned.sourceIds.length, visibility: next.open ? "open" : "members", audience: next.subjects.length,
+        ...(created.planned.lockedIds.length ? {
+          locked_sources: created.planned.lockedIds,
+          note: "잠긴 자료(볼 수 있는 사람만)에서 나온 지식이라, 그 자료를 볼 수 있는 사람만 보도록 저장했습니다. 이 지식에 잠기지 않은 다른 내용을 합치지 마세요.",
+        } : {}),
+      } : null;
       const visInfo = stampedList
         ? { visibility: { level: "members", via_project_list: stampedList,
             note: "이 지식은 지금 세션이 속한 프로젝트가 비공개라, 그 프로젝트를 볼 수 있는 사람에게만 보이도록 저장됐습니다(공개 위키에는 안 뜹니다). 전 조직에 공유할 내용이라면 프로젝트 밖 세션에서 다시 쓰거나 사람에게 공개범위 변경을 요청하세요." } }
