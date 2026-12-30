@@ -114,3 +114,6 @@ try {
     try { mux(data, "kill-session", "-t", name); } catch { /* 이미 닫힌 세션 */ }
   }
 }
+
+// 위탁과 에이전트의 판도 방금 받은 psmux 로 띄워 본다(#6830).
+execFileSync(process.execPath, ["scripts/windows-work-pane.ci.mjs", bin], { stdio: "inherit" });

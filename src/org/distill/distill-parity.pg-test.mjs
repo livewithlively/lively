@@ -50,6 +50,7 @@ await boot.end();
 process.env.ITEMS_DATABASE_URL = dsnFor(DB);
 for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "LIVELY_CONTEXT_RUNNER_MEMBER"]) delete process.env[k];
 process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다
+process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 process.env.LIVELY_TASK_SANDBOX = "off";      // 격리 실행 소켓이 있는 기계에서도 노드로 간다
 process.env.CONNECTOR_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");   // 버리는 DB 의 시험용 열쇠 — 수집을 켜려면 저장된 토큰이 있어야 한다
 process.env.LIVELY_MEMBER_TASK_CAP = "100";   // 자리 부족으로 갈리지 않게

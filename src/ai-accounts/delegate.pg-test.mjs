@@ -14,6 +14,7 @@ import { fakeRelay } from "../terminal/test-relay.mjs";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "deleg-"));
 // 중앙 슬롯 비교는 아래 기본 하네스로 한다. 실제 컴퓨터의 AI 프로그램을 기동하지 않는다.
 process.env.LIVELY_HARNESS_BIN_DIR = TMP;
+process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 //  중앙 tmux 자리는 0 — 진짜 세션이 뜨지 않게 한다. 샌드박스는 없다(위탁은 어차피 구성원의 컴퓨터로 간다).
 Object.assign(process.env, { PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles"), LIVELY_TASK_OFFLINE_GRACE_MS: "3000", LIVELY_TASK_SANDBOX: "off" });
 const relay = fakeRelay();
@@ -44,7 +45,7 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
 
   // ── 가짜 컴퓨터 ──
   const { add: computer, join, runs, close, OPS } = await fakeComputers({ at, inT, T1 });
-  const mini = await computer("mini", "sang"), old = await computer("old", "sang", OPS), kims = await computer("kims", "kim");
+  const mini = await computer("mini", "sang"), old = await computer("old", "sang", OPS), kims = await computer("kims", "kim"), win = await computer("win", "sang", OPS, "win32");
   /** 그 위탁으로 받은 판들 — 실은 자격만. */
   const sent = (n, id) => runs(n, id).map((r) => r.env ?? {}), killed = (n) => n.got.filter((m) => m.op === "kill").map((m) => m.args.id);
   const accountIn = (env) => (env?.CODEX_AUTH_JSON ? JSON.parse(env.CODEX_AUTH_JSON).tokens.account_id : env?.CLAUDE_CODE_OAUTH_TOKEN?.slice(13, 15) ?? null);
@@ -130,6 +131,8 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     chk("F11 ★ 빌린 Codex 로그인을 다룰 줄 모르는 옛 컴퓨터로는 보내지 않는다 — 그 컴퓨터의 로그인으로 돌면서 남의 계정이 막혔다고 적힌다", a.status === "failed" && sent(old, a.id).length === 1 && !a.result.account_moves, a);
     await block(acct("sang", "openai"), { limitedUntil: Date.now() + H, refusedAt: null }); const z = await end(old, await give({ by: "sang", node: "old" }), LIMIT); await free();
     chk("F11‴ ★ 이을 계정은 있는데 그 컴퓨터의 라이블리가 오래되어 못 보낸 것이면 그렇게 적는다 — 이을 계정도 없을 때와 고칠 것이 다르다", /업데이트/.test(a.error) && !/업데이트/.test(z.error) && /이어서 쓸/.test(z.error), [a.error, z.error]);
+    const y = await end(win, await give({ by: "sang", node: "win" }), LIMIT);
+    chk("F11⁗ ★ 윈도우는 업데이트해도 받지 못한다 — 보내지 않고, 업데이트하라고 하지 않는다", y.status === "failed" && sent(win, y.id).length === 1 && /윈도우/.test(y.error) && !/업데이트/.test(y.error), y.error);
     await claudeIn("kim", 1); await claudeIn("sang", 2); await inT(() => manage.shareAccount("sang", "login:anthropic:sang"));
     const b = await give({ by: "kim", harness: "claude" }), c = await end(mini, b, CL_LIMIT); await tick(); const d = await task(b.id), env = sent(mini, b.id);
     chk("F11' ★ 남의 공유 컴퓨터에서 시킨 사람의 토큰이 막히면, 그 컴퓨터 주인이 워크스페이스에 내놓은 계정으로 잇는다", c.status === "queued" && accountIn(env[0]) === "11" && accountIn(env[1]) === "22" && d.ai_account === "login:anthropic:sang", { c, env: env.map(accountIn) });
