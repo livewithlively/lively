@@ -43,6 +43,7 @@ import { nodeOfflineNote } from "../node/offline-note.js";      // #1849 — 오
 import { translateNodeRpcError } from "../node/rpc-error.js";
 import { bindNodeSessionProjectOrKill, nodeProjectCreatePlan } from "../node/provision-remote.js";
 import { createAppInstance, sessionInstanceStatus } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954) · #4694 같은 id 복원
+import { assertLaunchTasks, mayWriteSessionTasks } from "../v6/session-task-access.js";
 import { bindSessionTask, ensureSessionTask, setSessionTaskOrder } from "../v6/session-task.js";   // #4084 세션 = 태스크
 import { currentTenant } from "../org/tenant-context.js";
 import { PRIMARY_TENANT_ID, setSessionWorkspace } from "../org/tenancy/registry.js";   // #1750 후속 — 세션→워크스페이스 정본
@@ -279,26 +280,29 @@ export const withChatFields = <T extends { harness?: string }>(s: T): T => Objec
  *  이름이 세션 id 그대로면(첫 지시가 없어 규칙 이름조차 못 지은 세션) 만들지 않는다 — 빈 태스크를 쌓지 않는다.
  *  **비치명**: 세션은 이미 살아 있다. 실패하면 로그만 남기고 세션은 그대로 둔다(태스크는 나중에 `session_task` 가 만든다).
  */
-async function attachLaunchTask(session: { id: string; label?: string | null }, owner: string, input: CreateInput): Promise<void> {
+async function attachLaunchTask(session: { id: string; label?: string | null }, user: LivelyUser, input: CreateInput): Promise<void> {
+  const owner = idOf(user);
+  if (!mayWriteSessionTasks(user, input)) return;
+  const projectId = Number(input.projectId);
   const taskId = Number(input.taskId ?? 0);
   if (taskId > 0) {
-    const bound = await bindSessionTask({ sessionId: session.id, owner, taskId })
+    const bound = await bindSessionTask({ sessionId: session.id, owner, taskId, user, projectId })
       .catch((e) => { logger.warn({ sessionId: session.id, taskId, err: (e as Error)?.message }, "세션 태스크 잇기 실패(비치명)"); return null; });
     if (!bound) { logger.warn({ sessionId: session.id, taskId }, "세션 태스크를 잇지 못했다 — 이름을 지을 때 새 태스크가 생긴다"); return; }
     // #4135 — 여러 개를 순서대로 맡겼다. 1번은 방금 이었다(지금 하는 것) — 나머지는 순서 목록으로.
     const ids = Array.isArray(input.taskIds) ? input.taskIds.map(Number).filter((n) => n > 0) : [];
     if (ids.length > 1) {
-      const set = await setSessionTaskOrder({ sessionId: session.id, owner, taskIds: ids })
+      const set = await setSessionTaskOrder({ sessionId: session.id, owner, taskIds: ids, user, projectId })
         .catch((e) => { logger.warn({ sessionId: session.id, err: (e as Error)?.message }, "세션 태스크 순서 싣기 실패(비치명)"); return null; });
       if (!set) logger.warn({ sessionId: session.id, ids }, "세션 태스크 순서를 싣지 못했다 — 1번만 이어졌다");
     }
     return;
   }
   // 사람의 작업 세션만(#2162) · 조직에 아무것도 안 남기는 세션은 제외(읽기전용·인코그니토 — 훅도 안 도는 자리다).
-  if (!isWorkSession(input.kind) || input.readOnly || input.incognito) return;
+  if (!isWorkSession(input.kind)) return;
   const label = String(session.label ?? "").trim();
   if (!label || label === session.id) return;
-  const task = await ensureSessionTask({ sessionId: session.id, owner, name: label })
+  const task = await ensureSessionTask({ sessionId: session.id, owner, name: label, user, projectId })
     .catch((e) => { logger.warn({ sessionId: session.id, err: (e as Error)?.message }, "세션 태스크 생성 실패(비치명)"); return null; });
   if (task?.created) logger.info({ sessionId: session.id, task: task.id, name: task.name }, "세션 = 태스크: 태스크를 만들었다");
 }
@@ -350,6 +354,7 @@ export type LaunchedSession = Omit<SessionInfo, "node"> & { node?: { id: string;
  */
 export async function launchSession(user: LivelyUser, input: CreateInput, opts: LaunchOpts): Promise<LaunchedSession> {
   const me = idOf(user);
+  if (input.taskId || input.taskIds?.length) assertLaunchTasks(user, input);
   checkAgentSession(user, input);
   checkOpening(user, input);
   if (user.sessionCredential) {
@@ -392,7 +397,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
         nodeId, sessionId: session.id, requester: me, harness: session.harness || input.harness, projectId: input.projectId, revokeIssued,
       });
       // #4084 — 소속을 쓴 **뒤**, 보류한 첫 지시를 넣기 **전**에 태스크를 붙인다(첫 턴 문맥에 태스크가 실린다).
-      await attachLaunchTask(session, me, input);
+      await attachLaunchTask(session, user, input);
     }
     // 노드에 보낸 임시 제목과 출처를 복원용 기록과 첫 화면에도 그대로 쓴다(구 노드는 출처를 돌려주지 않는다).
     await mirrorNodeSession({ ...session, invites: opts.invites }, nodeId, plan.createInput, me);
@@ -414,7 +419,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     : await createSession(user, input);
   // #4084 — 중앙 세션은 createSession 이 소속을 이미 썼다. 첫 지시는 하네스 입력창이 뜬 뒤(수 초) 들어가므로 여기서
   //  붙이면 첫 턴 문맥에 태스크가 실린다. 첫 지시 본문도 태스크 번호를 말하므로 경합해도 모델은 자기 일을 안다.
-  if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, me, input);
+  if (input.projectId && input.projectSrc !== "org") await attachLaunchTask(session, user, input);
   await recordSessionTenant(session.id, () => killSession(user, session.id, {}));
   await registerSessionInstance(session.id, me, { kind: input.kind, appId: input.appId, projectId: input.projectId, title: session.label });
   await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });

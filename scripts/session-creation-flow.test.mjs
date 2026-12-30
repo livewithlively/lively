@@ -6,11 +6,13 @@ import ts from 'typescript';
 import { tsImport } from 'tsx/esm/api';
 const { supportsSessionIsolation, sessionIsolationReason } =
   await tsImport('../src/agent-runtime/session-asset-plan.ts', import.meta.url);
+const { permits } = await tsImport('../src/auth/permissions.ts', import.meta.url);
 const text = fs.readFileSync(new URL('../src/terminal/session-launch.ts', import.meta.url), 'utf8');
 const source = ts.createSourceFile('session-launch.ts', text, ts.ScriptTarget.Latest, true);
 const functions = ['launchSession', 'attachLaunchTask'];
 const code = source.statements.filter(s => ts.isFunctionDeclaration(s) && functions.includes(s.name?.text))
   .map(s => s.getText(source).replace(/^export /, '')).concat(instanceFunctions(),
+    guards('../v6/session-task-access', ['mayWriteSessionTasks', 'assertLaunchTasks', 'requireTaskWrite']),
     guards('initial-agent', ['checkAgentSession']), guards('opening', ['checkOpening', 'needsOpening'])).join('\n');
 
 // 담당 · 세션 도구 검사는 실제 서버 함수를 거친다. 계정·DB와 실행기 호출만 모의 처리한다.
@@ -40,7 +42,7 @@ for (const nodeId of ['', 'mac']) {
       const session = { id: 'box-alice-12345678', label: 'deploy', harness: 'shell', flags: {} };
       const create = async (input) => { calls.created.push(input); return { ...session, label: input.label, harness: input.harness }; };
       const deps = {
-        HttpError, supportsSessionIsolation, sessionIsolationReason,
+        HttpError, supportsSessionIsolation, sessionIsolationReason, permits,
         openConversationSession: async (input, member, node, start) => {
           calls.opened.push({ member, node, agent: input.agentKey, assets: input.sessionAssets, prior: calls.created.length });
           return start();
@@ -64,7 +66,7 @@ for (const nodeId of ['', 'mac']) {
       const launch = new Function(...Object.keys(deps), compiled + '\nreturn launchSession;')(...Object.values(deps));
       const origin = kind === 'auxiliary' ? { actor: 'agent', purpose: 'auxiliary', parentSession: null } : undefined;
       const input = { kind, creationOrigin: origin, projectId: 6408, harness: 'shell', label: 'deploy' };
-      const result = await launch({ userId: 'alice' }, input, { nodeId, invites: [] });
+      const result = await launch({ userId: 'alice', scopes: ['memory'] }, input, { nodeId, invites: [] });
       assert.equal(calls.created.length, 1, 'real creation path must execute');
       assert.equal(calls.instances, kind === 'human' ? 1 : 0);
       assert.equal(calls.tasks, kind === 'human' ? 1 : 0);
@@ -72,7 +74,7 @@ for (const nodeId of ['', 'mac']) {
       assert.deepEqual(result.creationOrigin, origin);
       if (nodeId) assert.deepEqual(calls.mirrored[0].creationOrigin, origin);
       const withAgent = { ...input, harness: 'codex', agentKey: 'writer', sessionAssets: { hooks: [], apps: ['bulletin'] } };
-      const run = next => launch({ userId: 'alice' }, next, { nodeId, invites: [] });
+      const run = next => launch({ userId: 'alice', scopes: ['memory'] }, next, { nodeId, invites: [] });
       await assert.rejects(() => run({ ...withAgent, harness: 'shell' }), { status: 400 });
       if (kind === 'human') {
         await assert.rejects(() => run({ ...withAgent, agentKey: undefined, harness: 'grok' }),
@@ -83,7 +85,7 @@ for (const nodeId of ['', 'mac']) {
       assert.equal(calls.created.length, 1, 'invalid selections cannot start a session');
       // 기존 노드가 이름만 돌려줘도 첫 화면과 복원 기록에 임시 제목의 출처가 함께 남아야 한다.
       if (nodeId && kind === 'human') {
-        const first = await launch({ userId: 'alice' }, { ...input, harness: 'codex', label: '', initialPrompt: '배포 확인.' }, { nodeId, invites: [] });
+        const first = await launch({ userId: 'alice', scopes: ['memory'] }, { ...input, harness: 'codex', label: '', initialPrompt: '배포 확인.' }, { nodeId, invites: [] });
         for (const row of [calls.created[1], calls.mirrored[1], first]) {
           assert.equal(row.label, '배포 확인');
           assert.equal(row.labelSource, 'rule');
@@ -98,6 +100,19 @@ for (const nodeId of ['', 'mac']) {
         assert.equal(calls.created.length, prior + 1);
         assert.equal(calls.instances, prior + 1);
         assert.equal(calls.tasks, prior + 1);
+        for (const mode of [{ readOnly: true }, { incognito: true }]) {
+          await run({ ...input, ...mode });
+          assert.equal(calls.tasks, prior + 1, '내용을 쓰지 않는 세션은 이름이 있어도 과업을 만들지 않는다');
+          const count = calls.created.length;
+          await assert.rejects(() => run({ ...input, ...mode, taskId: 42 }), { status: 403 });
+          assert.equal(calls.created.length, count, '명시한 과업을 연결할 수 없으면 세션 시작 전에 거절한다');
+        }
+        const limited = next => launch({ userId: 'alice', scopes: [] }, next, { nodeId, invites: [] });
+        await limited(input);
+        assert.equal(calls.tasks, prior + 1, '내용 권한이 없으면 자동 생성하지 않는다');
+        const count = calls.created.length;
+        await assert.rejects(() => limited({ ...input, taskIds: [3, 4] }), { status: 403 });
+        assert.equal(calls.created.length, count);
       }
     });
   }
@@ -125,7 +140,9 @@ function restorePart(start, stop) {
   assert.ok(restoreAt >= 0 && i > restoreAt && j > i, '복원 구간을 찾지 못했다');
   return routes.slice(i, j)
     .replace('await import("../agent-runtime/session-assets.js")', 'assets')
-    .replace('await import("../apps/session-apps.js")', 'apps');
+    .replace('await import("../apps/session-apps.js")', 'apps')
+    .replace('await import("../v6/record/session-agent.js")', 'agents')
+    .replace('await import("../agent-runtime/session-asset-access.js")', 'stored');
 }
 const restoreSteps = {
   node: restorePart('const remoteInput = await prepareRemoteAppSession(input, owner)', 'await mirrorNodeSession({ ...session, invites }'),
@@ -159,6 +176,18 @@ for (const [host, body] of Object.entries(restoreSteps)) {
         const deps = {
           HttpError, id: original, owner: member, input, nodeId: 'node', invites: [], hostProfile: false,
           home: {}, st: {}, projRef: {}, modelPlan: {}, boxPlan: {}, mappedId: null, goneVerdict: true,
+          history: { hideOriginals: host === 'node' },
+          stored: { getStored: async sid => { assert.equal(sid, next); return { agentKey: 'reviewer' }; } },
+          agents: {
+            carrySessionAgents: async (from, to, undo) => {
+              calls.push(['agent', from, to]);
+              undo.push(async () => { calls.push(['rollback-agent', to]); });
+              return 1;
+            },
+            effectiveSessionAgentOf: async (sid, uid) => {
+              assert.equal(sid, next); assert.equal(uid, member); return 'reviewer';
+            },
+          },
           logger: { error() {}, warn() {} }, currentTenant: () => ({ id: 'w' }), PRIMARY_TENANT_ID: 'primary',
           setSessionWorkspace: async sid => {
             calls.push(['tenant', sid]);
@@ -190,6 +219,7 @@ for (const [host, body] of Object.entries(restoreSteps)) {
         if (failure === 'none') await run();
         else await assert.rejects(run(), { status: failure === 'project' ? 503 : 500 });
         const expected = same ? [] : [['carry', original, target]];
+        if (host === 'node') expected.push(['agent', original, target]);
         expected.push(['tenant', target]);
         if (host === 'node' && (failure === 'project' || failure === 'none')) expected.push(['project', target]);
         if (failure !== 'none') {
@@ -198,6 +228,7 @@ for (const [host, body] of Object.entries(restoreSteps)) {
           if (!same && reply === 'ok') {
             if (host === 'node') expected.push(['end', target, 'run']);
             expected.push(['rollback', target]);
+            if (host === 'node') expected.push(['rollback-agent', target]);
           }
           if (host === 'node' && failure === 'project') {
             expected.push(['revoke', target]);

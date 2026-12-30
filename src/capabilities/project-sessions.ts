@@ -1,10 +1,8 @@
 import { z } from "zod";
-import { permits } from "../auth/permissions.js";
+import { requireTaskWrite, sessionTaskAccess } from "../v6/session-task-access.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
-import { executionSessionProject } from "../v6/execution-session-store.js";
 import { bindSessionTask, sessionTaskList, setSessionTaskOrder, taskForProjectSession } from "../v6/session-task.js";
-import { canSeeProjectRow, effectiveViewer } from "../v6/visibility.js";
 import type { Capability } from "./types.js";
 
 const idSchema=z.number().int().positive();
@@ -20,14 +18,14 @@ function ownMember(user:LivelyUser) {
     throw new HttpError(403,"본인 권한으로만 프로젝트의 대화를 확인할 수 있습니다.");
   return user.userId;
 }
-async function checkedQueue(user:LivelyUser,id:number,sid:string) {
+async function checkedQueue(user:LivelyUser,id:number,sid:string, action?:{readOnly?:boolean}) {
   const owner=ownMember(user);
   if(!idSchema.safeParse(id).success || !sessionId.safeParse(sid).success) throw new HttpError(400,"프로젝트와 세션을 지정해 주세요.");
-  const viewer=await effectiveViewer(owner);
-  if((viewer!==null && !await canSeeProjectRow(id,viewer)) ||
-      (await executionSessionProject(sid,owner))?.project_id!==id) {
+  const access=await sessionTaskAccess(user,sid,action?.readOnly);
+  if(access.projectId!==id) {
     throw new HttpError(404,"이 프로젝트에서 내 세션을 찾을 수 없습니다.");
   }
+  if(action) requireTaskWrite(access.writable);
   return owner;
 }
 
@@ -37,23 +35,21 @@ export async function projectQueueRead(user: LivelyUser, id: number, sid: string
   return { session_id: sid, tasks: await sessionTaskList(sid, owner, id) };
 }
 
-export async function projectQueueBind(user: LivelyUser, id: number, sid: string, taskIdRaw: number) {
-  if (!permits(user, "memory", { perm: "content", level: "write" })) throw new HttpError(403, "과업을 수정할 권한이 없습니다.");
-  const owner = await checkedQueue(user, id, sid);
+export async function projectQueueBind(user: LivelyUser, id: number, sid: string, taskIdRaw: number, readOnly = false) {
+  const owner = await checkedQueue(user, id, sid, {readOnly});
   const task = Number.isInteger(taskIdRaw) && taskIdRaw > 0 ? await taskForProjectSession(id, taskIdRaw) : null;
   if (!task) throw new HttpError(400, `태스크 #${taskIdRaw} 는 이 프로젝트의 태스크가 아닙니다`);
-  const bound = await bindSessionTask({ sessionId: sid, owner, taskId: task.id, projectId: id });
+  const bound = await bindSessionTask({ sessionId: sid, owner, taskId: task.id, projectId: id, user });
   if (!bound) throw new HttpError(404, "이 세션에 태스크를 연결하지 못했습니다. 내 세션이 아니거나 이 프로젝트의 세션이 아닙니다.");
   return { ok: true, session_id: sid, task: bound };
 }
 
-export async function projectQueueUpdate(user:LivelyUser,id:number,sid:string,raw:unknown) {
-  if (!permits(user,"memory",{perm:"content",level:"write"})) throw new HttpError(403,"과업을 수정할 권한이 없습니다.");
-  const owner=await checkedQueue(user,id,sid);
+export async function projectQueueUpdate(user:LivelyUser,id:number,sid:string,raw:unknown,readOnly=false) {
+  const owner=await checkedQueue(user,id,sid,{readOnly});
   const parsed=order.safeParse(raw);
   if(!parsed.success || new Set(parsed.data).size!==parsed.data.length)
     throw new HttpError(400,"과업 번호를 중복 없이 30개까지 지정해 주세요.");
-  const tasks=await setSessionTaskOrder({ sessionId:sid,owner,taskIds:parsed.data,projectId:id });
+  const tasks=await setSessionTaskOrder({ sessionId:sid,owner,taskIds:parsed.data,projectId:id,user });
   if(!tasks) throw new HttpError(404,"순서를 바꾸지 못했습니다. 내 세션이 아니거나, 이 세션이 속한 프로젝트의 태스크가 아닌 것이 있습니다.");
   return {ok:true,session_id:sid,tasks};
 }
@@ -104,8 +100,8 @@ export const projectSessionCapabilities:Capability[]=[
         return {...parseSession(r), taskIds:ids.map(v=>typeof v==="string" && /^\d+$/.test(v) ? Number(v) : v)};
       }},
     ]},
-    async handler({id,session_id:sid,taskIds},user) {
-      return projectQueueUpdate(user,id,sid,taskIds);
+    async handler({id,session_id:sid,taskIds},user,ctx) {
+      return projectQueueUpdate(user,id,sid,taskIds,ctx?.readOnly);
     },
   },
   {
@@ -113,8 +109,8 @@ export const projectSessionCapabilities:Capability[]=[
     description:"내 세션이 같은 프로젝트의 과업을 맡아 진행하도록 합니다. 연결한 과업은 진행 중으로 바뀝니다.",
     input:{...forSession,taskId:idSchema},expose:{mcp:true,rest:[{method:"POST",paths:["/api/ui/v6/projects/:id/sessions/:sid/task"],
       parse:r=>({...parseSession(r),taskId:Number(r.body?.taskId)})}]},
-    async handler({id,session_id:sid,taskId},user) {
-      return projectQueueBind(user,id,sid,taskId);
+    async handler({id,session_id:sid,taskId},user,ctx) {
+      return projectQueueBind(user,id,sid,taskId,ctx?.readOnly);
     },
   },
 ];
