@@ -46,7 +46,7 @@ import { openConnectSession } from './run.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan, teamPercentStart, teamToolSpan } from './team-progress.js';
 import { teamBackdrop } from './team-backdrop.js';
 import { chatgptDemo, claudeDemo, type DemoPhase, type DemoStage, demoStage } from './demo.js';
-import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
+import { livFace, livWave, TEAM_UI_COPY, packTeamEnd, type TeamChannelsSeen, teamEndFlow, type TeamEndSpot, unpackTeamEnd, teamNeedCard, teamNoticeCard, teamSlackGuide, type TeamToolGroup, teamWaitPanel } from './team.js';
 import { openUploadFiles } from './upload-files.js';
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
@@ -258,6 +258,11 @@ if (typeof window !== 'undefined') {
 }
 const planOver = (): boolean => !RUN.approvalCheck && RUN.plan.length > 0 && RUN.plan.every((i) => RUN.done.has(i.key) || RUN.skipped.has(i.key));
 const planLive = (): boolean => RUN.plan.length > 0 && !planOver();
+/** (#6894 1번) 팀 차례가 AI 로그인을 모두 건너뛴 채 끝났나 — 슬랙 앱만 추가했고 리브는 들어오지 않았다. 이 끝에는 «AI 계정을 연결해 달라» 는 화면이 선다. */
+const teamNeedsAi = (): boolean => {
+  const logins = RUN.plan.filter((x) => x.kind === 'login' && !teamToolItem(RUN.plan, x.key));
+  return planOver() && RUN.skipped.has(TEAM_AGENT_ITEM_KEY) && logins.length > 0 && logins.every((l) => RUN.skipped.has(l.key));
+};
 /** 팀 온보딩의 상태를 못 읽었을 때 다시 묻기까지의 틈 — 모두 합쳐 30초쯤이다. 그동안 앱이 켜질 때의 덮개(web/v2/team-boot.ts)가 화면을 가린다. */
 const TEAM_ASK_WAITS = [600, 1200, 2500, 4000, 5000, 5000, 6000, 6000];
 /** 가져오는 동안 칸 상태를 다시 읽는 간격. */
@@ -404,6 +409,8 @@ export const HUB_COPY = {
   teamAiIdle: '나머지는 리브가 합니다', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
   //  (#6894 · 원준 2026-12-28) AI 로그인을 모두 건너뛴 사람 — 슬랙 앱 추가는 그대로 할 수 있고, 리브 초대에만 AI 계정이 있어야 한다. 추가할 수 없다는 알림은 띄우지 않는다.
   teamAiNeed: 'AI 계정을 연결하면 리브를 초대할 수 있어요',
+  //  (#6894 1번) 그 사람의 끝 화면 — 가져온 자료가 없으니 «가져오기를 마쳤어요» 라고 하지 않는다. 한 일과, 리브를 쓰려면 할 일을 말한다.
+  teamNeedT: '슬랙에 Lively를 추가했어요', teamNeedS: '리브를 쓰려면 Claude나 ChatGPT에 로그인해 주세요.', teamNeedGo: 'AI 계정 연결하기',
   teamChips: ['리브 설치', '대화 켜기', '첫 인사'],
   teamFinS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
   teamLoginS: '로그인하면 다음 단계로 넘어갑니다.',
@@ -760,7 +767,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const lost = !!RUN.sessionId && drive?.exists?.(RUN.sessionId) === false;
     const open = planLive() || (RUN.talk && RUN.plan.length === 0);
     //  (#6783 · 원준 2026-12-25) 처음 설정 중인 팀 차례는 리브 칸이 끝나도 걷지 않는다 — 끝 흐름(사원증 ~ 슬랙에서 부르기)이 남았다. 걷으면 새로고침 한 번에 일반 가져오기 화면으로 나간다.
-    const ending = firstRun && planOver() && RUN.done.has(TEAM_AGENT_ITEM_KEY);
+    const ending = firstRun && planOver() && (RUN.done.has(TEAM_AGENT_ITEM_KEY) || teamNeedsAi());   // (#6894 1번) AI 계정 없이 끝난 화면도 그대로 선다
     if (ending) { if (lost) RUN.closed = RUN.sessionId; sheet = 'open'; }
     else if (planOver() || (lost && !(drive?.alive && open))) resetHubRun();
     else if (lost && RUN.closed !== RUN.sessionId && (RUN.seen === RUN.sessionId || Date.now() - RUN.sentAt >= REST_GRACE_MS)) RUN.closed = RUN.sessionId;
@@ -1023,6 +1030,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  로그인 칸을 이미 열었으면(RUN.loginRun) 고른 것이고, 건너뛴 로그인 칸이 있으면 남은 것이 하나라 묻지 않는다.
    */
   let teamPicked = false;
+  /** (#6894 1번) AI 계정 없이 끝난 화면의 [AI 계정 연결하기] 로 고르기를 열었다 — 고르기의 [이전] 은 첫 카드가 아니라 그 끝 화면으로 돌아간다. */
+  let teamFromNeed = false;
   const teamBackBtn = el('button', { class: 'cnh-tlh-back cnh-prev', type: 'button', hidden: true, text: TEAM_UI_COPY.prev, onclick: () => teamRepick() }) as HTMLElement;
   //  로그인 칸이 아직 안 왔다 — 창이 열린 그때부터 상자와 도는 표시가 선다(#6911 «늦게 뜨고 로딩되는 느낌이 없음»). 칸이 오면 걷힌다(connect.css :has).
   loginBox.append(teamBackBtn, el('div', { class: 'cnh-tlh-sk', role: 'status', 'aria-label': HUB_COPY.teamPrep }, ...[0, 1, 2].map((i) => el('span', {}, el('i'), i ? el('u') : el('b', { text: HUB_COPY.teamPrep })))));
@@ -1132,8 +1141,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   };
   //  끝났나를 재는 칸 — AI 줄은 목록이 따로 잰 답(물어봐야 아는 AI)까지 얹어 본다 — 이 화면의 칸 목록은 그 AI 를 «모름» 으로 준다.
   const doneTiles = (): HubTile[] => [...runTiles(), ...(groups ? groups.ai.map((t) => (aiList?.row(t.icon)?.loggedIn === true ? { ...t, central: true } : t)) : [])];
+  /** (#6894 1번) AI 로그인을 모두 건너뛴 사람이 다른 화면에서 AI 계정을 연결하고 돌아왔다 — 그 로그인 칸을 끝내고 함께 건너뛴 리브 칸을 되살린다(끝 화면에 «로그인해 주세요» 가 남지 않게). 되살렸으면 참. */
+  const teamAiCame = (tiles: HubTile[]): boolean => {
+    const logins = teamLogins();
+    if (!RUN.skipped.has(TEAM_AGENT_ITEM_KEY) || !logins.length || !logins.every((l) => RUN.skipped.has(l.key))) return false;
+    const came = logins.find((l) => planItemDone(l, tiles, hl, false));
+    if (!came) return false;
+    RUN.skipped.delete(came.key); RUN.done.add(came.key); RUN.skipped.delete(TEAM_AGENT_ITEM_KEY); RUN.told.delete(TEAM_AGENT_ITEM_KEY);
+    return true;
+  };
   const syncDone = (): void => {
     const tiles = doneTiles();
+    teamAiCame(tiles);
     promoteSkipped(tiles);
     for (const it of RUN.plan) {
       if (RUN.done.has(it.key) || RUN.skipped.has(it.key) || (it.kind === 'login' && it !== curItem())) continue;
@@ -2587,7 +2606,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    *  하나만 남았으면(다른 하나를 건너뛰었다 · 목록에 하나뿐이다) 묻지 않고 그 로그인으로 간다.
    */
   const teamPickNow = (): boolean => {
-    if (!teamRun()) { teamPicked = false; return false; }   // 차례가 끝났다 · 걷혔다 — 다음 팀 차례는 다시 묻는다
+    if (!teamRun()) { teamPicked = false; teamFromNeed = false; return false; }   // 차례가 끝났다 · 걷혔다 — 다음 팀 차례는 다시 묻는다
     if (teamPicked || RUN.approvalCheck) return false;
     const c = curItem();
     return !!c && c.kind === 'login' && !teamTool(c) && RUN.loginRun !== c.key && teamOpenLogins().length > 1;
@@ -2640,6 +2659,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     for (const l of RUN.plan) if (l.kind === 'login' && !teamTool(l) && RUN.skipped.has(l.key)) { RUN.skipped.delete(l.key); RUN.told.delete(l.key); RUN.later.delete(l.key); RUN.why.delete(l.key); }
     paint();
   }
+  /** [AI 계정 연결하기] — 건너뛴 로그인 칸과 리브 칸을 되살려 고르기부터 다시 한다. 로그인하면 리브 초대까지 이어진다(슬랙은 이미 끝났다). */
+  function teamNeedGo(): void {
+    if (gone || !teamNeedsAi()) return;
+    for (const k of [...teamLogins().map((l) => l.key), TEAM_AGENT_ITEM_KEY]) { RUN.skipped.delete(k); RUN.told.delete(k); RUN.later.delete(k); RUN.why.delete(k); }
+    teamPicked = false; teamFromNeed = true; RUN.loginRun = ''; RUN.sent = ''; RUN.note = '';
+    void advance();
+  }
+  function teamNeedBack(): void {
+    teamFromNeed = false;
+    for (const l of teamLogins()) if (!RUN.done.has(l.key)) { RUN.skipped.add(l.key); RUN.told.add(l.key); }
+    void advance();   // 리브 칸은 syncTeamLanding 이 함께 건너뛴다
+  }
   /** 고르기 칸 — 로그인 칸마다 카드 하나. */
   /** 지금 첫 카드를 보일 차례인가 — 고르기가 설 자리(아무것도 시작하지 않았다)이고 아직 [초대하기] 를 누르지 않았다. */
   const teamIntroNow = (): boolean => !teamIntroSeen && teamPickNow();
@@ -2667,7 +2698,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('h3', { class: 'cnh-tpick-h', text: HUB_COPY.teamPickH }),
       el('p', { class: 'cnh-tpick-p', text: HUB_COPY.teamPickP }),
       el('div', { class: 'cnh-tpick-cs' }, ...cards),
-      el('button', { class: 'cnh-prev', type: 'button', text: TEAM_UI_COPY.prev, onclick: () => { if (teamReview) teamReview = false; else teamIntroSeen = false; if (!gone) paint(); } }));
+      el('button', { class: 'cnh-prev', type: 'button', text: TEAM_UI_COPY.prev, onclick: () => { if (gone) return; if (teamReview) teamReview = false; else if (teamFromNeed) { teamNeedBack(); return; } else teamIntroSeen = false; paint(); } }));
   }
   /** 로그인 칸의 머리 — 평소 쓰는 브라우저의 창 그림(그 AI 의 이름 · 주소 · 허용 단추 모양)과 한 줄 안내. */
   let teamHeadFor = '';
@@ -3250,6 +3281,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       teamToolErr = '';
       if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
       teamEnd.refresh();   // 붙인 뒤에 — 창에 맞추려면 자리의 높이를 재야 한다
+      return;
+    }
+    //  (#6894 1번) AI 계정 없이 끝났다 — 창을 다시 그려도 같은 화면이면 그대로 둔다(누르려던 단추가 바뀌지 않게).
+    if (b.finished && teamNeedsAi()) {
+      if (!planHost.querySelector('.cnh-tneed')) planHost.replaceChildren(teamNeedCard({ t: HUB_COPY.teamNeedT, s: HUB_COPY.teamNeedS, go: HUB_COPY.teamNeedGo, close: HUB_COPY.close }, teamNeedGo, closeFinished));
       return;
     }
     if (teamRun()) { paintTeamPlan(b, end); return; }
@@ -4202,7 +4238,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 앱이 켜질 때 셸이 씌운 덮개를 걷는다(web/v2/team-boot.ts) — 온보딩 창이 섰거나 세울 차례가 없을 때. */
   function teamBootOff(): void { document.body.classList.remove('team-boot'); }
   async function teamLandingStart(): Promise<void> {
-    if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive()) return;
+    if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive() || teamNeedsAi()) return;   // AI 계정 없이 끝난 화면에 있으면 차례를 다시 세우지 않는다(#6894 1번)
     teamLandingAsked = true;
     let view: unknown = null;
     //  (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 서버가 잠깐 늦거나 실패한 것과 «대상이 아님» 은 다르다 — 팀 온보딩으로 온 사람이면 읽힐 때까지
@@ -4323,6 +4359,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       releaseHeld();   // (#6324) 팝업이 끝났으면 미뤄 둔 차례를 이어서 세운다
       if (planLive()) void advance();
       //  (#6505) 차례가 끝난 뒤에도 건너뛴 칸이 연결되면(도우미가 마저 끝냈다) «완료» 로 고친다 — 다시 읽을 때마다(창으로 돌아옴 등).
+      else if (teamAiCame(doneTiles())) void advance();
       else if (RUN.plan.length && promoteSkipped(doneTiles())) { paintSheet(); paintQbar(); }
       void checkClaudeCollection();
       //  (#5999) 주소로 온 로그인 — 방금 새로 읽은 상태로 연다.
@@ -4353,7 +4390,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const ok = await confirmDialog({ title: HUB_COPY.laterT, lines: [HUB_COPY.laterL1, HUB_COPY.laterL2], confirmText: HUB_COPY.laterGo, cancelText: HUB_COPY.laterBack, primary: 'cancel' });
       if (!ok || gone) return;
     }
-    if (!later && groups && hubCounts(groups).ai === 0) {
+    //  팀 차례의 끝 화면이 이미 AI 계정을 연결해 달라고 했고 사람이 [닫기] 를 골랐다 — 같은 것을 창으로 또 묻지 않는다(#6894 1번).
+    if (!later && groups && hubCounts(groups).ai === 0 && !(team && teamNeedsAi())) {
       team?.();
       const ok = await confirmDialog({ title: HUB_COPY.noAiTitle, lines: [...HUB_COPY.noAiLines], confirmText: HUB_COPY.home, cancelText: 'AI 계정 연결하기' });
       if (!ok) { needAi(); return; }

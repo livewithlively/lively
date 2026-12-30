@@ -4069,6 +4069,49 @@ async function PAGE_MAIN() {
     const out = { turn: planNow(), toast: toasts(), liv: liv.textContent, inside: t.right <= box.right + 1 && liv.scrollWidth <= liv.clientWidth + 1, go: vis(".cnh-sg-go") };
     srv = base(); return out;
   });
+  //  (#6894 1번) AI 계정 없이 슬랙 앱만 추가하고 끝난 사람 — «가져오기를 마쳤어요» 대신 할 일을 말하고, 단추로 AI 계정 고르기부터 이어 리브 초대까지 간다.
+  await step("tl2need", async () => {
+    const until = async (f, n = 240) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(120); };
+    const who = () => String(location.host) + ":" + String(HUB.state.me.userId || "");
+    const face = () => { const n = q(".cnh-tneed"), box = q(".cnh-sh-left"); return !n ? null : { t: n.querySelector(".cnh-plan-end-t").textContent, s: n.querySelector(".cnh-plan-end-s").textContent, btns: Array.from(n.querySelectorAll("button")).map((b) => b.textContent),
+      only: q(".cnh-plan").childElementCount === 1, fits: box.scrollHeight <= box.clientHeight + 1, old: q(".cnh-sheet").textContent.includes("가져오기를 마쳤어요") }; };
+    const skipBoth = async () => {
+      await sleep(300); await introGo();
+      await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+      for (const k of ["claude", "codex"]) { await sleep(900); await press(q(`.cnh-tp[data-key="login:${k}"] .cnh-plan-skip`), 900); }
+    };
+    const start = async (o) => {
+      const D = mkDriveP(); srv = base(); srv.claude = false; srv.codex = false; srv.team = { ...TEAM_ON, slack_app: { unified: true } };
+      if (o.signup) { srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a)); srv.team = { ...TEAM_ON, slack_app: { installed: true, signup: true, unified: true } }; }
+      me(true); localStorage.setItem("lively_team_slack_ack", who());
+      const log = await mount("onboarding", { drive: D, admin: true }); await skipBoth();
+      const before = face();
+      if (!o.signup) { srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(1500); }
+      return { D, log, before };
+    };
+    const a = await start({});
+    const end = face(), plan = a.D.start.length;
+    const same = q(".cnh-tneed"); window.dispatchEvent(new Event("focus")); await sleep(600); const kept = q(".cnh-tneed") === same;
+    await press(q('.cnh-tneed [data-act="ai"]'), 300);
+    const pick = { on: vis(".cnh-tpick-h"), cards: qa(".cnh-tpick-c").map((c) => c.dataset.ai), gone: !q(".cnh-tneed") };
+    await press(q(".cnh-tpick .cnh-prev, .cnh-tpick-h ~ .cnh-prev"), 300);
+    const back = { need: !!face(), intro: vis(".cnh-tintro-go") };
+    await press(q('.cnh-tneed [data-act="ai"]'), 300); await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    const login = planNow();
+    srv.teamRunAns = { done: true }; srv.claude = true; window.dispatchEvent(new Event("focus")); await until(() => q(".cnh-idc"), 240);
+    const joined = { card: !!q(".cnh-idc"), runs: srv.teamRuns || 0 };
+    //  화면을 새로 세워도(새로고침) 끝 화면이 그대로 서고, 그 사이 다른 화면에서 AI 계정을 연결했으면 리브 초대로 이어진다.
+    const c = await start({});
+    await mount("onboarding", { drive: c.D, admin: true, keepRun: true }); await until(() => q(".cnh-tneed")); const reload = face();
+    srv.teamRunAns = { done: true }; srv.claude = true; window.dispatchEvent(new Event("focus")); await until(() => q(".cnh-idc"), 400);
+    const elsewhere = { card: !!q(".cnh-idc"), need: !!q(".cnh-tneed") };
+    const b = await start({ signup: true });
+    const signup = { face: face(), before: b.before };
+    await press(q('.cnh-tneed [data-act="close"]'), 700);
+    const close = { ask: !!document.querySelector(".ov-confirm"), done: b.log.done, hash: location.hash };
+    localStorage.removeItem("lively_team_slack_ack"); srv = base();
+    return { early: a.before, end, starts: plan, kept, pick, back, login, joined, reload, elsewhere, signup, close };
+  });
   //  (원준 2026-12-25 «슬랙 연결을 나중에 하는 선택지는 없어야») 슬랙 추가 단계에는 미루거나 닫는 길이 없다 — 누르기 전 · 허용을 기다리는 동안 · Esc · 창 바깥.
   await step("tl7", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON; srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
@@ -4695,6 +4738,20 @@ t("TL2SKIP ★ 팀 차례의 슬랙 앱 추가는 건너뛸 수 없다", () => {
 });
 t("TL2NOAI ★ AI 로그인을 모두 건너뛰면 슬랙 추가 화면의 말이 서로 어긋나지 않는다 — 알림 없음 · 왼쪽 리브 칸이 필요한 것을 말한다(#6894)", () => {
   assert.deepEqual(got("tl2noai"), { turn: ["login:claude:skip", "login:codex:skip", "app:slack:turn", "agent:slack:skip"], toast: "", liv: "AI 계정을 연결하면 리브를 초대할 수 있어요", inside: true, go: true });
+});
+t("TL2NEED ★ AI 계정 없이 끝나면 «가져오기를 마쳤어요» 대신 할 일을 말하고, 단추 하나로 AI 계정 고르기 → 로그인 → 리브 초대까지 이어진다(#6894 1번)", () => {
+  const r = got("tl2need");
+  const face = { t: "슬랙에 Lively를 추가했어요", s: "리브를 쓰려면 Claude나 ChatGPT에 로그인해 주세요.", btns: ["AI 계정 연결하기", "닫기"], only: true, fits: true, old: false };
+  assert.equal(r.early, null, "슬랙 앱을 추가하기 전에 끝 화면이 섰다");
+  assert.deepEqual([r.end, r.starts, r.kept], [face, 0, true], "★ 끝 화면의 글 · 단추가 다르거나 다시 그리며 갈렸다");
+  assert.deepEqual(r.pick, { on: true, cards: ["claude", "codex"], gone: true }, "★ [AI 계정 연결하기] 가 고르기를 열지 않는다");
+  assert.deepEqual(r.back, { need: true, intro: false }, "★ 고르기의 [이전] 이 끝 화면으로 돌아가지 않는다");
+  assert.deepEqual(r.login, ["login:claude:turn", "login:codex:wait", "app:slack:done", "agent:slack:wait"]);
+  assert.deepEqual(r.joined, { card: true, runs: 1 }, "★ 로그인한 뒤 리브 초대로 이어지지 않는다");
+  assert.deepEqual(r.reload, face, "★ 새로고침하면 끝 화면이 사라진다");
+  assert.deepEqual(r.elsewhere, { card: true, need: false }, "★ 다른 화면에서 AI 계정을 연결하고 돌아와도 로그인해 달라고 한다");
+  assert.deepEqual(r.signup.face, face, "가입하며 슬랙에 추가한 사람의 끝 화면이 다르다");
+  assert.deepEqual(r.close, { ask: false, done: 1, hash: "#/" }, "★ [닫기] 가 같은 것을 또 묻거나 홈으로 가지 않는다");
 });
 //  ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 엣지 표 ──
 //   TL1i  첫 카드가 고르기보다 먼저 선다 — 손 흔드는 리브 · 한 문장 · 단추 하나 · 왼쪽 칸 없음 · 로그인 요청 0

@@ -122,6 +122,15 @@ export function teamNoticeCard(onOk: () => void): HTMLElement {
       el('button', { class: 'cnh-tnotice-ok', type: 'button', text: C.noticeOk, onclick: onOk }))) as HTMLElement;
 }
 
+/** (#6894 1번) AI 계정 없이 슬랙 앱만 추가하고 끝난 사람의 끝 화면 — 리브 · 한 일 · 할 일 한 줄 · [AI 계정 연결하기] · [닫기]. 글은 app.ts 가 준다. */
+export function teamNeedCard(c: { t: string; s: string; go: string; close: string }, onGo: () => void, onClose: () => void): HTMLElement {
+  return el('div', { class: 'cnh-tend cnh-tneed' }, livFace('cnh-tneed-liv'),
+    el('h3', { class: 'cnh-tend-t cnh-plan-end-t', text: c.t }),
+    el('p', { class: 'cnh-tend-s cnh-plan-end-s', text: c.s }),
+    el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'ai', text: c.go, onclick: () => onGo() }),
+    el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'close', text: c.close, onclick: () => onClose() })) as HTMLElement;
+}
+
 /** 화살표 커서 — 컴퓨터에서 보는 그 모양이다(원준 2026-12-25 «커서가 도형이 웃김»). 끝점은 그림의 왼쪽 위다. */
 function cursorArt(): HTMLElement {
   const n = el('span', { class: 'cnh-tnotice-cur' }) as HTMLElement;
