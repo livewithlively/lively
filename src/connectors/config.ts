@@ -289,6 +289,64 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       { key: "folders", env: "GDRIVE_FOLDERS", secret: false, label: "폴더 id", hint: "이 폴더들만 (쉼표구분, 비우면 전체 Drive)" },
     ],
   },
+  gcalendar: {
+    system: "gcalendar",
+    label: "Google Calendar",
+    guide: {
+      intro:
+        "[가져오기 ▸ Google] 의 [자료 가져오기]에서 캘린더를 켜면 그 연결로 일정이 자료함에 쌓입니다. " +
+        "일정을 고치면 다시 읽고 지우면 자료함에서도 지웁니다. 아래는 셀프호스팅 배포용 수동 경로입니다.",
+      steps: [
+        "Gmail 가이드와 같은 OAuth 클라이언트를 쓰면 됩니다(1개 토큰이 공용)",
+        "calendar.readonly scope 를 포함해 refresh token 발급 → 아래 저장 — 또는 '토큰 출처'에 member:<구성원 id>",
+      ],
+      url: "https://console.cloud.google.com/apis/credentials",
+    },
+    fields: [
+      { key: "client_id", env: "GCALENDAR_CLIENT_ID", secret: false, required: true, label: "OAuth Client ID", hint: "xxxx.apps.googleusercontent.com" },
+      { key: "client_secret", env: "GCALENDAR_CLIENT_SECRET", secret: true, required: true, label: "OAuth Client Secret" },
+      { key: "refresh_token", env: "GCALENDAR_REFRESH_TOKEN", secret: true, required: true, label: "Refresh Token", hint: "calendar.readonly scope" },
+      { key: "token_source", env: "GCALENDAR_TOKEN_SOURCE", secret: false, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [Google 연결]로 저장한 자격 · 비우면 위 세 칸(Client ID/Secret/Refresh Token)을 씁니다" },
+      { key: "backfill_since", env: "GCALENDAR_BACKFILL_SINCE", secret: false, label: "언제부터", hint: "YYYY-MM-DD — 비우면 1년 전 일정부터" },
+    ],
+  },
+  // 파일 앱(#6921) — 토큰은 켠 사람의 연결뿐이다(붙여넣기 칸이 없다). 공통 규칙은 resumable/file-connector.ts.
+  onedrive: {
+    system: "onedrive",
+    label: "OneDrive",
+    guide: {
+      intro:
+        "[가져오기 ▸ 원드라이브]에서 [자료 가져오기]를 켜면 원드라이브 화면에서 [허용] 한 번으로 연결되고, 그 계정의 파일이 자료함에 쌓입니다" +
+        "(token_source=member:<켠 사람>). 바뀐 파일은 다시 읽고, 지운 파일은 자료함에서도 지웁니다. 권한은 읽기만 받습니다.",
+      steps: [
+        "[가져오기 ▸ 원드라이브]에서 [원드라이브 연결]을 눌러 계정을 고르고 [허용]",
+        "일부 폴더만 모으려면 '폴더'에 경로를 한 줄에 하나씩 적습니다(예: /기획/2026)",
+      ],
+      url: "https://onedrive.live.com/",
+    },
+    fields: [
+      { key: "token_source", env: "ONEDRIVE_TOKEN_SOURCE", secret: false, required: true, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [원드라이브 연결]로 저장한 계정" },
+      { key: "folders", env: "ONEDRIVE_FOLDERS", secret: false, label: "폴더", hint: "이 폴더와 그 아래만. 경로를 한 줄에 하나씩(예: /기획/2026). 비우면 전부" },
+    ],
+  },
+  dropbox: {
+    system: "dropbox",
+    label: "Dropbox",
+    guide: {
+      intro:
+        "[가져오기 ▸ 드롭박스]에서 [자료 가져오기]를 켜면 드롭박스 화면에서 [허용] 한 번으로 연결되고, 그 계정의 파일이 자료함에 쌓입니다" +
+        "(token_source=member:<켠 사람>). 바뀐 파일은 다시 읽고, 지운 파일은 자료함에서도 지웁니다. 권한은 읽기만 받습니다.",
+      steps: [
+        "[가져오기 ▸ 드롭박스]에서 [드롭박스 연결]을 눌러 계정을 고르고 [허용]",
+        "일부 폴더만 모으려면 '폴더'에 경로를 한 줄에 하나씩 적습니다(예: /기획/2026)",
+      ],
+      url: "https://www.dropbox.com/home",
+    },
+    fields: [
+      { key: "token_source", env: "DROPBOX_TOKEN_SOURCE", secret: false, required: true, label: "토큰 출처", hint: "member:<구성원 id> = 그 사람이 [드롭박스 연결]로 저장한 계정" },
+      { key: "folders", env: "DROPBOX_FOLDERS", secret: false, label: "폴더", hint: "이 폴더와 그 아래만. 경로를 한 줄에 하나씩(예: /기획/2026). 비우면 전부" },
+    ],
+  },
   // 도메인위키(#696) — 로컬 git 마크다운 미러(team_wiki) → 지식. 자격증명 없음(로컬 경로만). 인입 시 상대 .md·[[..]]·notion URL 링크를 #/k/ 로 정규화.
   "domain-wiki": {
     system: "domain-wiki",
@@ -366,6 +424,22 @@ export const CONNECTOR_SPECS: Record<string, ConnectorSpec> = {
       { key: "include_notes", env: "ZOTERO_INCLUDE_NOTES", secret: false, label: "노트", hint: "논문 노트·독립 노트 — on/off (기본 on)" },
       { key: "include_fulltext", env: "ZOTERO_INCLUDE_FULLTEXT", secret: false, label: "전문 색인", hint: "Zotero 가 색인한 본문 텍스트 — on/off (기본 off · 논문당 3만 자까지)" },
       { key: "include_auto_tags", env: "ZOTERO_INCLUDE_AUTO_TAGS", secret: false, label: "자동 태그", hint: "DB 에서 가져올 때 붙은 주제어 — on/off (기본 off · 손으로 단 태그는 늘 모읍니다)" },
+    ],
+  },
+  // 데이터베이스(#6921) — 접속은 등록한 DB 소스(org_db_source)가 갖는다. 여기 칸은 «무엇을 가져올지» 뿐이고 화면은 가져오기 ▸ 데이터베이스의 «자동 수집» 이다.
+  database: {
+    system: "database",
+    label: "데이터베이스",
+    guide: {
+      intro: "등록한 데이터베이스의 표 구조(설명, 칸, 관계, 대략의 줄 수)를 모읍니다. 줄은 고른 표와 저장한 조회만 가져옵니다. 그 데이터베이스를 조회할 수 있는 사람에게만 보입니다.",
+      steps: ["가져오기 ▸ 데이터베이스에서 데이터베이스를 등록하고 조회할 수 있는 사람을 정합니다", "같은 화면의 [자동 수집]에서 켭니다"],
+    },
+    fields: [
+      { key: "source", env: "DB_COLLECT_SOURCE", secret: false, label: "DB 소스", hint: "등록한 DB 소스 이름" },
+      { key: "tables", env: "DB_COLLECT_TABLES", secret: false, label: "구조를 모을 표", hint: "공백으로 구분, * 무늬 가능. 비우면 조회가 허용된 표 전부" },
+      { key: "row_tables", env: "DB_COLLECT_ROW_TABLES", secret: false, label: "줄까지 가져올 표", hint: "공백으로 구분, * 무늬 가능. 비우면 줄을 가져오지 않습니다" },
+      { key: "queries", env: "DB_COLLECT_QUERIES", secret: false, label: "저장한 조회", hint: '[{"title":"제목","sql":"SELECT …"}]' },
+      { key: "row_limit", env: "DB_COLLECT_ROW_LIMIT", secret: false, label: "줄 수 상한", hint: "표나 조회마다 1~500 (기본 100)" },
     ],
   },
 };

@@ -7,6 +7,9 @@ export const CONNECTOR_OF_APP: Readonly<Record<string, string>> = {
   slack: "Slack", notion: "Notion", gmail: "Gmail", gdrive: "Google Drive", outlook: "Microsoft 365",
 };
 
+/** 메일이 단위인 앱 — 단위 = 메일함(본인 주소). 같은 메일이 여러 메일함에 들어오는 것이 정상이라 자료 합치기도 허락한다. */
+export const MAIL_APPS: ReadonlySet<string> = new Set(["gmail", "outlook"]);
+
 export function connectorOfApp(app: string): string {
   return CONNECTOR_OF_APP[app] ?? app;
 }

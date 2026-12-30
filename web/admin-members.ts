@@ -175,7 +175,7 @@ function openMemberModal(m, data, detail) {
   };
   const w = dialog({ title, kind: 'side', tabs: [{ key: 'base', label: '기본 정보', body: mk(base) }, { key: 'access', label: '권한', body: mk(access) }, { key: 'account', label: '계정', body: mk(account) }] });
 }
-const SYSTEMS: Record<string, string> = { slack: '슬랙', github: '깃허브', gitlab: '깃랩', notion: '노션', google: '구글', gmail: '지메일', linear: '리니어', clickup: '클릭업', figma: '피그마', discord: '디스코드', outlook: '아웃룩', zotero: 'Zotero', lvly_account: '라이블리 계정', oidc: '회사 계정' };
+const SYSTEMS: Record<string, string> = { slack: '슬랙', github: '깃허브', gitlab: '깃랩', notion: '노션', google: '구글', gmail: '지메일', linear: '리니어', clickup: '클릭업', figma: '피그마', discord: '디스코드', outlook: '아웃룩', onedrive: '원드라이브', dropbox: '드롭박스', gcalendar: '구글 캘린더', zotero: 'Zotero', lvly_account: '라이블리 계정', oidc: '회사 계정' };
 
 /** 구성원 추가 창. */
 function openMemberAdd(data, detail): void {

@@ -30,9 +30,12 @@
 //  ④ 처음 고르기는 «그 세션 탭이 있는 컴퓨터 › 사람이 가장 최근에 만진 컴퓨터 › AI 가 마지막으로 일한 컴퓨터 › 앞에 있는 창» 이다
 //  (2026-12-15 에 «사람이 만진 컴퓨터» 가 «AI 가 마지막으로 일한 컴퓨터» 앞으로 왔다 — rank 머리말). AI 는 browser_status 로 컴퓨터마다
 //  탭을 한 번에 보고 고른다.
+//  ⑤ 고른 컴퓨터는 세션 행에도 적는다(#6921 — pin-store.ts). 서버가 다시 떠도 그 컴퓨터를 기다리고, 남은 컴퓨터가 하나뿐이어도 저절로 옮기지 않는다.
 //
 // ⚠ 이 모듈은 **명령의 뜻을 모른다.** op·args 는 그대로 나르고, 판정(무엇을 할 수 있나)은 화면이 한다.
 //  여기가 지키는 것은 셋뿐이다 — 주소(남의 브라우저로 가지 않는다) · 시간(답이 안 오면 끝낸다) · 끊김(기다리던 것을 깨운다).
+
+import { sessionPinStore } from "./pin-store.js";
 
 /** 화면과 주고받는 규약 판 — 화면이 hello 의 이 값으로 자기가 아는 판인지 본다. */
 export const BROWSER_PROTOCOL = 1;
@@ -126,8 +129,15 @@ export interface HostSummary {
 export interface Delivery {
   result: unknown;
   host: HostSummary;
-  /** 이 세션이 쓰던 컴퓨터가 끊겨 하나 남은 컴퓨터로 옮겼으면 그 옛 컴퓨터 이름. */
-  moved_from?: string;
+}
+
+/**
+ * 세션이 쓰는 컴퓨터를 프로세스 밖에 적어 두는 자리(#6921). 서버가 새 판으로 다시 뜨면 메모리의 기억(pins)이 비고, 그때 먼저 붙은 다른 컴퓨터로
+ *  명령이 갔다(2026-12-28 운영 실측: 23:46:57 재기동 → 맥북에서 하던 외부 앱 연결의 다음 누르기가 윈도우 컴퓨터의 다른 계정에 적용됐다).
+ */
+export interface PinStore {
+  load(key: string, session: string): Promise<{ id: string; name: string } | null>;
+  save(key: string, session: string, computer: { id: string; name: string }): Promise<void>;
 }
 
 /** 화면에 미는 명령 한 건. */
@@ -214,6 +224,7 @@ export const NO_HOST_MESSAGE =
 export interface RelayOpts {
   now?: () => number;
   newId?: () => string;
+  pinStore?: PinStore;
 }
 
 /** 한 사람이 기억해 둘 «세션이 쓰는 컴퓨터» 수의 상한 — 넘으면 그 사람의 가장 오래 안 쓴 세션부터 잊는다(잊은 세션은 다음 명령이 다시 고른다).
@@ -236,7 +247,7 @@ export const RESUME_GRACE_MS = 12_000;
 
 /** 명령을 어디로 보낼지 — send 와 pick 이 같은 판정을 쓴다(#6211). */
 type Route =
-  | { ok: true; order: Host[]; peek: boolean; movedFrom?: string }
+  | { ok: true; order: Host[]; peek: boolean }
   | { ok: false; error: BrowserRelayError }
   | { ok: false; wait: string };
 
@@ -262,8 +273,10 @@ export class BrowserRelay {
   private seq = 0;
   private readonly now: () => number;
   private readonly newId: () => string;
+  private readonly pinStore: PinStore | null;
 
   constructor(opts: RelayOpts = {}) {
+    this.pinStore = opts.pinStore ?? null;
     this.now = opts.now ?? (() => Date.now());
     this.newId = opts.newId ?? (() => `c${Date.now().toString(36)}${(++this.seq).toString(36)}${Math.random().toString(36).slice(2, 6)}`);
   }
@@ -391,6 +404,22 @@ export class BrowserRelay {
     return r.ok && r.order[0] ? this.summary(r.order[0], this.keyHosts(key)) : null;
   }
 
+  /**
+   * (#6921) 이 세션이 쓰던 컴퓨터를 메모리가 잊었으면(서버가 다시 떴다) 적어 둔 것을 되살린다. pick · pinnedComputer 를 부르기 전에 한 번 부른다(send 는 스스로 부른다).
+   *  그 컴퓨터가 아직 안 붙었으면 «방금 끊겼다» 로 적는다 — 그러면 명령이 다른 컴퓨터로 가지 않고 다시 붙기를 기다린다(route ③).
+   *  적어 둔 것을 읽지 못하면 종전처럼 고른다(저장소 고장이 브라우저를 막지 않는다).
+   */
+  async recall(key: string, session: string | null): Promise<void> {
+    if (!session || !this.pinStore || this.pins.get(key)?.has(session)) return;
+    let c: { id: string; name: string } | null = null;
+    try { c = await this.pinStore.load(key, session); } catch { return; }
+    if (!c?.id || this.pins.get(key)?.has(session)) return;   // 읽는 사이 다른 명령이 정했으면 그것을 지킨다
+    this.setPin(key, session, c.id);
+    const k = pairKey(key, c.id);
+    if (!this.known.has(k)) { this.known.set(k, c.name || c.id); trim(this.known, MAX_KEYS); }
+    if (!this.goneAt.has(k) && !this.keyHosts(key).some((h) => computerOf(h) === c.id)) { this.goneAt.set(k, this.now()); trim(this.goneAt, MAX_KEYS); }
+  }
+
   /** 이 세션이 고른 컴퓨터(#6211) — { id, name }. 아직 고르지 않았으면 null. 그 컴퓨터가 지금 연결돼 있지 않아도 돌려준다. */
   pinnedComputer(key: string, session: string | null): { id: string; name: string } | null {
     if (!session) return null;
@@ -413,6 +442,7 @@ export class BrowserRelay {
    */
   async send(key: string, cmd: SendCmd, timeoutMs: number): Promise<Delivery> {
     const want = { computer: cmd.computer ?? null, host: cmd.host ?? null };
+    if (!want.computer && !want.host) await this.recall(key, cmd.session);
     let route = this.route(key, cmd.session, want);
     //  고른 컴퓨터의 앱이 방금 끊겼다(화면을 다시 싣는 중) — 잠깐 기다렸다 다시 고른다. 기다리지 않으면 그 몇 초 사이의 명령이
     //   «하나 남은 다른 컴퓨터» 로 가서 그 세션이 엉뚱한 컴퓨터로 옮겨 앉는다.
@@ -423,7 +453,6 @@ export class BrowserRelay {
     if (!route.ok) throw "error" in route ? route.error : new BrowserRelayError("disconnected", "브라우저 연결이 방금 끊겼습니다 — 잠시 뒤 다시 시도하세요.");
     const order = route.order;
     const peek = route.peek;
-    const movedFrom = route.movedFrom;
     let mine = 0;
     for (const p of this.pending.values()) if (p.key === key) mine++;
     if (mine >= MAX_PENDING_PER_KEY) {
@@ -448,7 +477,7 @@ export class BrowserRelay {
       }, ms);
       const done = (v: unknown) => {
         const all = this.keyHosts(key);
-        resolve({ result: v, host: this.summary(sentTo as Host, all.includes(sentTo as Host) ? all : [...all, sentTo as Host]), ...(movedFrom ? { moved_from: movedFrom } : {}) });
+        resolve({ result: v, host: this.summary(sentTo as Host, all.includes(sentTo as Host) ? all : [...all, sentTo as Host]) });
       };
       // unref 하지 않는다 — 기다리는 명령이 있는 동안은 그 기다림이 곧 할 일이다(끝나면 위 콜백·reply·detach 가 지운다).
       //  밀기가 실패한 화면은 끊긴 것이다 — 떼어 내고 **다음 순서의 화면**에 민다(같은 사람의 다른 화면이 살아 있으면 첫 시도가 헛되지 않게).
@@ -553,8 +582,9 @@ export class BrowserRelay {
       //  방금 끊겼다 — 화면을 다시 싣는 중일 수 있다. 잠깐 기다린다(send).
       const gone = this.goneAt.get(pairKey(key, pinned)) ?? 0;
       if (!want.noWait && gone && this.now() - gone < RECENT_GONE_MS) return { ok: false, wait: pinned };
-      //  연결된 컴퓨터가 하나뿐이면 고를 것이 없다 — 그 컴퓨터로 옮기고 옮겼다고 알린다(결과의 moved_from).
-      if (namedComputers(ranked).length === 1) return { ok: true, order: ranked, peek: false, movedFrom: this.known.get(pairKey(key, pinned)) ?? pinned };
+      //  남은 컴퓨터가 하나뿐이어도 옮기지 않는다(#6921). 그 브라우저에는 다른 계정이 로그인돼 있을 수 있고, 하던 일의 다음 누르기가
+      //   그 계정에 적용된다(2026-12-28 실측: 외부 앱 연결 중 컴퓨터가 끊기자 다른 컴퓨터의 노션 계정으로 [계속하기] 가 눌렸다).
+      //   종전엔 옮긴 뒤 결과의 moved_from 으로 알렸는데, 알림이 온 때는 이미 누른 뒤다. AI 가 computer 로 고르면 그때 옮긴다.
       return { ok: false, error: new BrowserRelayError("computer_gone",
         `이 세션이 쓰던 컴퓨터(«${this.known.get(pairKey(key, pinned)) ?? pinned}»)의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 꺼졌거나 다시 실리는 중입니다(몇 초 뒤 다시 해 보세요). ` +
         `다른 컴퓨터를 쓰려면 computer 에 이름을 주세요 — 지금 연결된 컴퓨터: ${this.namesOf(ranked)}. 사이트 로그인은 컴퓨터마다 따로입니다.`) };
@@ -574,6 +604,14 @@ export class BrowserRelay {
     this.lastUsed.set(key, c);
     trim(this.lastUsed, MAX_KEYS);
     if (!session) return;
+    const before = this.pins.get(key)?.get(session);
+    this.setPin(key, session, c);
+    //  화면 id 로 묶은 것(컴퓨터 표시가 없는 옛 화면)은 적지 않는다 — 화면을 다시 실으면 없는 id 가 된다.
+    if (before !== c && h.computer && this.pinStore) void this.pinStore.save(key, session, { id: c, name: displayName(h) }).catch(() => { /* 다음에 바뀔 때 다시 적는다 */ });
+  }
+
+  /** 세션 → 컴퓨터를 적는다(최근에 쓴 순서 · 상한). */
+  private setPin(key: string, session: string, c: string): void {
     let mine = this.pins.get(key);
     if (mine) this.pins.delete(key);
     else mine = new Map();
@@ -711,7 +749,7 @@ function namedComputers(hs: Host[]): Array<{ id: string; name: string; keys: str
 }
 
 /** 프로세스 하나에 하나 — 라우트(화면 쪽)와 능력(AI 쪽)이 같은 인스턴스를 본다. */
-export const browserRelay = new BrowserRelay();
+export const browserRelay = new BrowserRelay({ pinStore: sessionPinStore });
 
 /** 중계 열쇠 — `<테넌트 slug | ->|<구성원>`. 단일 테넌트 배포는 slug 가 없으므로 '-'. */
 export function relayKey(tenantSlug: string | null | undefined, member: string): string {

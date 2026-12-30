@@ -48,6 +48,16 @@ const ID_SECRET = (idLabel: string, secretLabel: string): RegField[] => [
   { key: "client_secret", label: secretLabel, secret: true },
 ];
 
+/** 아웃룩과 원드라이브가 함께 쓰는 Entra 앱의 등록 걸음 — 앱은 하나고 권한은 연결할 때 앱마다 따로 묻는다. */
+const ENTRA_STEPS: RegStep[] = [
+    { text: "Microsoft Entra 관리 센터를 열고 «앱 등록 ▸ [새 등록]» 을 누릅니다.", link: { label: "Entra 관리 센터", kind: "url", url: "https://entra.microsoft.com" } },
+    { text: "«지원되는 계정 유형» 은 «모든 조직 디렉터리의 계정 및 개인 Microsoft 계정» 을 고릅니다 — 다른 것을 고르면 연결이 실패해요." },
+    { text: "«리디렉션 URI» 는 플랫폼 «웹» 을 고르고, 아래 주소를 그대로 붙여 넣은 뒤 [등록] 을 누릅니다.", copy: "callback_url" },
+    { text: "«개요» 의 «애플리케이션(클라이언트) ID» 를 복사합니다." },
+    { text: "«인증서 및 비밀 ▸ [새 클라이언트 암호]» 를 만들고, 나온 «값» 을 바로 복사합니다(ID 가 아니라 값이에요 — 화면을 떠나면 다시 안 보입니다)." },
+    { text: "두 값을 아래 칸에 넣고 [등록] 을 누릅니다." },
+  ];
+
 export const APP_REGISTRATIONS: Readonly<Record<string, AppRegistration>> = Object.freeze({
   slack: {
     app: "slack", who: "슬랙 워크스페이스 관리자", minutes: 5, what: "이 회사의 슬랙 앱",
@@ -79,7 +89,7 @@ export const APP_REGISTRATIONS: Readonly<Record<string, AppRegistration>> = Obje
     app: "google", who: "회사 구글 클라우드 프로젝트 관리자", minutes: 15, what: "이 회사의 구글 OAuth 클라이언트",
     steps: [
       { text: "구글 클라우드 콘솔을 열고 회사 프로젝트를 고릅니다(없으면 [새 프로젝트]).", link: { label: "구글 클라우드 콘솔", kind: "url", url: "https://console.cloud.google.com" } },
-      { text: "«API 및 서비스 ▸ 라이브러리» 에서 «Google Drive API» 와 «Gmail API» 를 찾아 각각 [사용] 을 누릅니다. AI 가 캘린더도 보게 하려면 «Google Calendar API» 도 켭니다." },
+      { text: "«API 및 서비스 ▸ 라이브러리» 에서 «Google Drive API» 와 «Gmail API» 를 찾아 각각 [사용] 을 누릅니다. 캘린더도 쓰려면 «Google Calendar API» 도 켭니다." },
       { text: "«OAuth 동의 화면» 을 만듭니다. 회사 구글 계정만 연결한다면 사용자 유형을 «내부» 로 고르세요 — 구글 검증과 인원 제한이 없어요. «외부» 로 만들었다면 [앱 게시] 로 «프로덕션» 상태로 두세요(테스트 상태면 7일마다 연결이 끊깁니다)." },
       { text: "«사용자 인증 정보 ▸ 사용자 인증 정보 만들기 ▸ OAuth 클라이언트 ID» 를 누르고, 유형은 «웹 애플리케이션» 을 고릅니다." },
       { text: "«승인된 리디렉션 URI» 에 아래 주소를 그대로 붙여 넣고 [만들기] 를 누릅니다.", copy: "callback_url" },
@@ -102,15 +112,27 @@ export const APP_REGISTRATIONS: Readonly<Record<string, AppRegistration>> = Obje
   },
   outlook: {
     app: "outlook", who: "회사 Microsoft 365 관리자(앱 등록 권한)", minutes: 10, what: "이 회사의 Microsoft Entra 앱",
+    steps: ENTRA_STEPS,
+    fields: ID_SECRET("애플리케이션(클라이언트) ID", "클라이언트 암호 값"),
+  },
+  onedrive: {
+    app: "onedrive", who: "회사 Microsoft 365 관리자(앱 등록 권한)", minutes: 10, what: "이 회사의 Microsoft Entra 앱",
+    steps: ENTRA_STEPS,
+    fields: ID_SECRET("애플리케이션(클라이언트) ID", "클라이언트 암호 값"),
+    notes: ["아웃룩과 같은 앱 하나를 씁니다. 아웃룩에서 이미 등록했으면 여기서 다시 등록하지 않아도 됩니다."],
+  },
+  dropbox: {
+    app: "dropbox", who: "드롭박스 계정이 있는 관리자", minutes: 5, what: "이 회사의 드롭박스 앱",
     steps: [
-      { text: "Microsoft Entra 관리 센터를 열고 «앱 등록 ▸ [새 등록]» 을 누릅니다.", link: { label: "Entra 관리 센터", kind: "url", url: "https://entra.microsoft.com" } },
-      { text: "«지원되는 계정 유형» 은 «모든 조직 디렉터리의 계정 및 개인 Microsoft 계정» 을 고릅니다 — 다른 것을 고르면 연결이 실패해요." },
-      { text: "«리디렉션 URI» 는 플랫폼 «웹» 을 고르고, 아래 주소를 그대로 붙여 넣은 뒤 [등록] 을 누릅니다.", copy: "callback_url" },
-      { text: "«개요» 의 «애플리케이션(클라이언트) ID» 를 복사합니다." },
-      { text: "«인증서 및 비밀 ▸ [새 클라이언트 암호]» 를 만들고, 나온 «값» 을 바로 복사합니다(ID 가 아니라 값이에요 — 화면을 떠나면 다시 안 보입니다)." },
+      { text: "드롭박스 앱 콘솔을 열고 [Create app] 을 누릅니다.", link: { label: "드롭박스 앱 콘솔", kind: "url", url: "https://www.dropbox.com/developers/apps" } },
+      { text: "«Scoped access» 와 «Full Dropbox» 를 고르고, 회사가 알아볼 이름을 넣은 뒤 [Create app] 을 누릅니다." },
+      { text: "«Permissions» 탭에서 account_info.read · files.metadata.read · files.content.read 만 켜고 [Submit] 을 누릅니다. 쓰기 권한은 켜지 않습니다." },
+      { text: "«Settings» 탭의 «Redirect URIs» 에 아래 주소를 그대로 붙여 넣고 [Add] 를 누릅니다.", copy: "callback_url" },
+      { text: "같은 탭의 «App key» 를 복사하고, «App secret» 은 [Show] 를 누른 뒤 복사합니다." },
       { text: "두 값을 아래 칸에 넣고 [등록] 을 누릅니다." },
     ],
-    fields: ID_SECRET("애플리케이션(클라이언트) ID", "클라이언트 암호 값"),
+    fields: ID_SECRET("App key", "App secret"),
+    notes: ["앱이 «Development» 상태면 드롭박스가 연결할 수 있는 사람 수를 제한합니다. 구성원이 연결하지 못하면 «Settings» 탭에서 [Enable additional users] 나 [Apply for production] 을 누르세요."],
   },
   github: {
     app: "github", who: "깃허브 조직 Owner", minutes: 10, what: "이 회사의 GitHub App",

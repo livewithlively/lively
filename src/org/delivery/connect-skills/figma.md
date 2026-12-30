@@ -12,7 +12,7 @@
 
 ## 연결 — 개인 액세스 토큰
 
-허용 범위는 이것들을 켠다(나중에 바꿀 수 없어 빠지면 토큰을 새로 만들어야 한다): `file_comments:read` · `file_content:read` · `file_metadata:read` · `current_user:read` · 팀 전체를 훑으려면 `folders:read`. 만료는 가장 길게 잡는다.
+허용 범위는 이것들을 켠다(나중에 바꿀 수 없어 빠지면 토큰을 새로 만들어야 한다): `file_comments:read` · `file_content:read` · `file_metadata:read` · `current_user:read` · 팀 전체를 훑으려면 `folders:read`. 만료는 처음에 1일로 잡혀 있다. 그대로 만들면 다음 날 연결이 끊기니 가장 긴 90일로 바꾼다(2026-12-28 실측). 연결이 끝나면 «피그마 토큰은 90일까지만 쓸 수 있어서, 그때 새 토큰으로 한 번 더 연결해야 해요»라고 알린다.
 
 브라우저가 있으면 토큰은 당신이 만들어 저장한다(사람 몫은 로그인뿐):
 1. `browser_navigate { url:"https://www.figma.com/settings" }` 로 열고 Security ▸ Personal access tokens 의 [Generate new token]을 누른다. 로그인 화면이면 로그인만 `browser_handoff` 로 넘긴다.
@@ -21,7 +21,7 @@
 3. 아래 4로 확인하고 `browser_navigate { url:"about:blank" }`.
 
 브라우저가 없으면:
-1. 사람에게: «피그마에서 Settings ▸ Security ▸ Personal access tokens 로 가서 새 토큰을 만들어 주세요. 만료는 길게 잡아 주세요.» 위 허용 범위를 켜게 한다.
+1. 사람에게: «피그마에서 Settings ▸ Security ▸ Personal access tokens 로 가서 새 토큰을 만들어 주세요. 만료는 처음에 1일로 돼 있으니 90일로 바꿔 주세요.» 위 허용 범위를 켜게 한다.
 2. 토큰 넣기 — 라이블리 [가져오기] 화면의 피그마 칸에 넣게 안내한다(공통 «지키는 것» 6 — 주소는 `whoami` 의 `org.gateway_url` 뒤에 `/ui/#/connect/figma`). 사람이 대화에 붙이겠다고 하면 그 경고를 먼저 하고: `me_credential_set { kind:"figma_token", scope_key:"", secret:"figd_…", meta:{ auth_header:"X-Figma-Token", token_prefix:"" } }`.
 
 4. `me_credential_verify { kind:"figma_token" }` 로 확인한다(토큰이 살아 있는지만 본다 — `current_user:read` 가 빠졌을 때만 그 이름이 돌아온다). 다른 허용 범위가 빠졌으면 첫 수집이 403 으로 알려 준다 — 그대로 전하고 새 토큰을 만든다(브라우저가 있으면 당신이).

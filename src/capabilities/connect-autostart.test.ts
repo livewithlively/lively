@@ -43,7 +43,7 @@ const t = async (name: string, fn: () => void | Promise<void>) => {
   catch (e) { fail++; console.log(`FAIL ${name}\n     ${(e as Error).message.split("\n")[0]}`); }
 };
 
-const APPS = ["slack", "linear", "github", "google", "outlook"] as const;
+const APPS = ["slack", "linear", "github", "google", "outlook", "onedrive", "dropbox"] as const;
 type App = (typeof APPS)[number];
 const USER = { userId: "u1", email: "u1@example.invalid", scopes: ["memory"], projects: ["*"] } as never;
 
@@ -65,7 +65,7 @@ function fake(o: {
     principal: async () => { log.principal++; return o.member === false ? null : (o.email === undefined ? USER : ({ ...(USER as object), email: o.email } as never)); },
     canCollect: () => o.can !== false,
     visibilityOn: async () => { log.vis++; return o.vis !== false; },
-    apps: { slack: mk("slack"), linear: mk("linear"), github: mk("github"), google: mk("google"), outlook: mk("outlook") },
+    apps: { slack: mk("slack"), linear: mk("linear"), github: mk("github"), google: mk("google"), outlook: mk("outlook"), onedrive: mk("onedrive"), dropbox: mk("dropbox") },
   };
   return { deps, log };
 }
@@ -171,6 +171,12 @@ await t("C7 구글 — 지금 팔지 않는 서비스는 켜지 않는다", () =
 await t("C8 ★ 구글 — 드라이브를 꺼 뒀고 지메일이 새로 닿는다 → 지메일만", () => {
   const p = googlePlan({ collectors: [G("drive", { scope_ok: true, collector_id: 2 }), G("gmail", { scope_ok: true })] }, { mailOk: true });
   assert.deepEqual(p, { input: { enabled: true, services: ["gmail"] } }, "★ 꺼 둔 드라이브를 함께 켠다");
+});
+
+await t("C9 ★ 구글 캘린더(#6921) — 개인 일정이라 메일과 같은 조건이다: 공개범위 미적용이면 저절로 켜지 않는다", () => {
+  const only = { collectors: [G("drive"), G("calendar", { scope_ok: true })] };
+  assert.deepEqual(googlePlan(only, { mailOk: false }), { skip: "mail-open" }, "★ 모두에게 보이는 워크스페이스에서 일정을 저절로 켠다");
+  assert.deepEqual(googlePlan(only, { mailOk: true }), { input: { enabled: true, services: ["calendar"] } });
 });
 
 await t("D 켜기 응답 풀이 — ok+enabled 만 started", () => {
