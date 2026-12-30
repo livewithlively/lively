@@ -21,7 +21,7 @@ import { restoreModelPlan } from "../terminal/resume-plan.js";
 import { prepareRemoteAppSession, requireCreatableNode } from "../terminal/session-launch.js";
 import { tell, type BoxRow } from "./box-driver.js";
 import { boxes, boxRow, deliverQueued, discarded, launch, listedAt, MOVABLE_HARNESSES, noteSeat, settledAt } from "./box-live.js";
-import { dropLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
+import { dropLease, leaseOf, noteLease, observedPhaseAt, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { holdConfirm, lastHeard, pendingWork, phaseState, restoreGate, stopReach } from "./execution-watch.js";
 import { REOPENED, reopenedText, suddenEnd, type SuddenEnd } from "./transfer-texts.js";
 import type { Attempt } from "./turn-transfer.js";
@@ -96,7 +96,8 @@ async function working(a:Attempt,l:LeaseRow|null,seen:SessionInfo):Promise<boole
   if (!last || last.settled===true || last.resting===true) return !!last && await pendingWork(a,{state:last}) ||
     await fromTalk(a.run,async run=>await boxes.unfinished(run,said.find(x=>x.cancelled)?.cancelled)===true && !await left(run))===true;
   const cut=await fromTalk(a.run,async run=>(await boxes.stopped(run,true))?.end===true || !!await left(run));
-  return pendingWork(a,{state:cut ? {...last,resting:true,phaseAt:Date.now()} : last});
+  const at=cut ? await observedPhaseAt(a.run) : null;
+  return pendingWork(a,{state:at!==null ? {...last,resting:true,phaseAt:at} : last});
 }
 
 /** 사라진 까닭이 그대로면 다시 열어도 또 사라진다. 한 시간에 두 번까지만 되살린다. */
@@ -156,7 +157,10 @@ async function reopen(node:string,seen:SessionInfo,since:number,quiet:(ms:number
   if (!STOP_RULE_HARNESSES.has(r.harness)) return none("unreported");
   if (l && (l.node!==node || a && l.attempt!==a.attempt)) return none("moved");
   // 다시 할 일이 없으면 임대에도 그렇게 적는다. «일하는 중»으로 남으면 임대가 끝난 다음 중앙이 이어받아 그 일을 한다.
-  const rest=async()=>{ if (l) await noteLease(id,l.attempt,{resting:true,phaseAt:Date.now()}); };
+  const rest=async()=>{
+    const at=l && await observedPhaseAt(id);
+    if (l && at!==null) await noteLease(id,l.attempt,{resting:true,phaseAt:at});
+  };
   if (why!=="harness_crash" && (why || seen.agentState==="exited")) {
     if (!why || why==="harness_exit") await rest(); // 뜨지 못한 것과 앞서 다시 열지 못한 것은 하던 일이 남아 있을 수 있다. 중앙에 맡긴다.
     return none("ended");

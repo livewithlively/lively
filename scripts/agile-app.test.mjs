@@ -577,7 +577,8 @@ if (M) {
   ok(/priorityPill\(x\.priority\)/.test(meta) && !/priority !== 'normal'/.test(PL), "Q4 항목 곁말의 우선순위 알약은 셈(priorityPill)대로 — 보통을 빼지 않는다", meta.match(/[^\n]*priority[^\n]*/)?.[0]);
   eq([...(SR.match(/var TABS[^\n]*/)?.[0] ?? "").matchAll(/key: '([a-z]+)', id: '[A-Za-z]+', label: '([^']+)'/g)].map((m) => [m[1], m[2]]), [["plan", "계획"], ["scrum", "스크럼"], ["retro", "회고"], ["backlog", "백로그"]],
     "BL1 탭 차례: 계획 · 스크럼 · 회고 · 백로그(백로그가 회고보다도 오른쪽)");
-  ok(/function navTab\(t: string\): void \{ location\.hash = '#\/agile' \+ \(t === 'plan' \? '' : '\/' \+ t\); \}/.test(SR), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog");
+  ok(SR.includes("function navTab(t: string): void { location.hash = keepWorkInPlan('#/agile' + (t === 'plan' ? '' : '/' + t), P.params); }") &&
+    PL.includes("return keepWorkInPlan(") && PL.includes("cur?.params);"), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog · 현재 프로젝트를 유지");
   const app = fnOf(PL, "renderAgileApp"), show = fnOf(SR, "showAgile");
   ok(/const tab = tabOf\(segs\);/.test(app) && /t === 'backlog'/.test(fnOf(PL, "tabOf")) && /renderBacklog: async \(host, p\) =>/.test(app), "BL2 들머리가 backlog 탭을 고르고 백로그 그리기를 틀에 넘긴다", app.match(/const tab[^\n]*/)?.[0]);
   ok(/if \(tab === 'backlog'\) \{ await hooks\.renderBacklog\(\$\('#aj-backlogView'\), params\);/.test(show) && /if \(tab === 'plan'\) \{ await hooks\.renderPlan\(\$\('#aj-planView'\), params\);/.test(show),
@@ -591,7 +592,7 @@ if (M) {
   ok(/\/api\/ui\/record\/plan\?backlog=true/.test(rb) && /backlogStackers\(/.test(rb) && /backlogFilter\(/.test(rb) && /backlogCounts\(items, today\)/.test(rb) && /pickTargetCycle\(/.test(rb) && /backlogMove\(/.test(rb) && /backlogUseLanes\(/.test(rb) && /backlogAge\(/.test(rb) && /itemModalFor\(params, \{/.test(rb) && /itemModalFor\(params, \{/.test(rp),
     "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 계획 탭과 같은 항목 모달을 연다");
   const put = fnOf(PL, "putInCycle");
-  ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(put) && /label: '계획에서 보기', run: \(\) => go\(`#\/agile\?c=\$\{c\.id\}`\)/.test(put) && /putInCycle\(xs, target, btn\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
+  ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(put) && put.includes("label: '계획에서 보기', run: () => go(href({ c: String(c.id) }, ''))") && /putInCycle\(xs, target, btn\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
   ok(!/owner/.test(put), "BL7 주기에 넣을 때 맡은 쪽은 건드리지 않는다(비어 있으면 빈 채로 계획 탭으로 간다)", put.match(/[^\n]*owner[^\n]*/)?.[0]);
   ok(/post\('\/api\/ui\/record\/plan\/items', \{ id: ch\.id, sort: ch\.sort \}\)/.test(rb) && !/priority:/.test(rb) && !/clear: \['priority'\]/.test(rb), "BL8 끌어다 놓기는 셈이 돌려준 차례(sort)만 보낸다(우선순위는 안 바꾼다)");
   ok(/if \(!changes\.length \|\| bl\.busy\) return;/.test(rb) && /catch \(err\) \{ toast\('[^']+못했어요\. ' \+ errText\(err\), true\); \}[\s\S]{0,260}await renderBacklog\(cur\.host, cur\.params\); \} finally \{ bl\.busy = false; \}/.test(rb) && /if \(bl\.busy\) \{ e\.preventDefault\(\); return; \}/.test(rb) && /bl\.drag = null;[^\n]*\n\s*swapKids\(host, kids/.test(rb),
@@ -599,7 +600,7 @@ if (M) {
   ok(/const here = \(\): boolean => bl\.drag != null && String\(items\.find\(\(x\) => x\.id === bl\.drag\)\?\.created_by \?\? ''\) === c\.key;/.test(rb) && /'dragover', \(e: DragEvent\) => \{\s*if \(!here\(\)\) return;\s*e\.preventDefault\(\);/.test(rb) && /if \(id == null \|\| !here\(\)\) return;/.test(rb),
     "BL8 다른 사람 칸 위에서는 놓기를 받지 않는다(dragover 를 막지 않아 브라우저가 놓을 수 없음을 보인다)");
   ok(/cur\?\.tab === 'backlog' && bl\.drag != null/.test(PL), "BL8 끌기 상태는 백로그 탭의 다시 읽기만 멈춘다(계획 탭은 그대로)");
-  ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
+  ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && rp.includes("href: href({}, 'backlog') }, '백로그에서 보기'") && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
   ok(/label: '백로그\(주기에 추가하지 않음\)'/.test(PL) && /el\('span', \{\}, cy \? cy\.title : '백로그'\)/.test(PL), "BL9 항목 모달의 주기 첫 칸과 머리의 주기 자리도 «백로그»");
   //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
   const labels = (src) => [...src.matchAll(/label: ([^,]+?), (?:kbd|danger|disabled|run)/g)].map((m) => m[1].trim());

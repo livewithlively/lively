@@ -12,7 +12,7 @@ import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
-import { dropLease, leaseOf, noteLease, offerLease, quitLease, renewLeases, revokeLease, type AskNode, type LeaseRow } from "./execution-lease.js";
+import { dropLease, leaseOf, noteLease, observedPhaseAt, offerLease, quitLease, renewLeases, revokeLease, type AskNode, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
@@ -338,9 +338,9 @@ async function follow(session:string,p:Phase,came:number,begun:()=>void):Promise
     if (p.phase==="idle" && !p.stopped && restingTurn(p) && !settledTurn(p)) serving.add(session); else serving.delete(session);
   }
   // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
-  if (!await one(itemsPool,`SELECT 1 FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
-    EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='reserved'))`,[session])) return;
-  if (!late()) { if (heard.size>5_000) heard.clear(); heard.set(session,{cancelled:heard.get(session)?.cancelled,...p,came,at:Date.now()}); }
+  const at=await observedPhaseAt(session);
+  if (at===null) return;
+  if (!late()) { if (heard.size>5_000) heard.clear(); heard.set(session,{cancelled:heard.get(session)?.cancelled,...p,came,at}); }
   else if (p.phase!=="idle") return;
   const a=await boxes.resolve(session);
   if (!a) {
@@ -352,7 +352,7 @@ async function follow(session:string,p:Phase,came:number,begun:()=>void):Promise
   let lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
   if (lease && !lease.revoked && lease.attempt===a.attempt) lease=await retell(a,lease);
   const mark=async()=>{
-    const n=heard.get(session) ?? {...p,at:Date.now()};
+    const n=heard.get(session) ?? {...p,at};
     if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{...phaseState(n),waiting:null,...(n.phase==="idle" ? {endedAt:n.at} : {}),...(n.phase==="idle" && !n.stopped ? {bg:n.bg,wake:n.wake,cron:n.cron} : {})});
   };
   await mark();

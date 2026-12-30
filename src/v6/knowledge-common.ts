@@ -136,7 +136,7 @@ export const auditKnowledge = (name: string, op: string, before: unknown, after:
  * 카테고리를 **잃은** 지식의 '봤다' 기록을 지운다(#4194) — 증류기의 카테고리 붙이기 레인이 그 지식을 다시 보게.
  *  org_classifier_seen 은 «이 레인이 이미 판정했다» 는 뜻인데, 그 판정의 결과(카테고리)가 사라졌으면 기록은 거짓이 된다.
  *  남겨 두면 그 레인은 영영 다시 안 보고, 사각지대로 세어져 «영영 못 받는다» 고 경보만 난다(#4194 적대검증).
- *  카테고리를 잃는 길: 제안 반려(unlink) · 카테고리 삭제(FK CASCADE) · 휴지통 복원(링크 미복원).
+ *  카테고리를 잃는 길: 제안 반려(unlink) · 카테고리 삭제(FK CASCADE) · 연결 기록 없이 보관했던 문서의 복원.
  *  ⚠ 아직 카테고리가 남은 지식은 건드리지 않는다(NOT EXISTS) · 실패는 저장을 깨지 않는다(재방문이 늦을 뿐) — 로그만 남긴다.
  */
 export async function forgetClassifierSeen(names: string[]): Promise<void> {

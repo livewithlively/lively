@@ -74,21 +74,21 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const state=previous?.state;
   const readOnly=!!state?.read_only || !!simulation.read_only;
   if(readOnly && saved) return unavailable("읽기 전용 대화에는 작업 메모와 답변 방식을 저장할 수 없습니다.");
-  const flags={...(state?.harness===harness ? state.flags : {}),
+  const flags:Record<string,unknown>={...(state?.harness===harness ? state.flags : {}),
     ...(simulation.model ? {"--model":simulation.model} : {}), ...(simulation.effort ? {"--effort":simulation.effort} : {})};
   const model=String(flags["--model"] ?? ""),effort=String(flags["--effort"] ?? "");
-  let moved:string|undefined;
   if (model || effort) {
     const {HARNESSES}=await import("../terminal/catalog.js");
     const target=HARNESSES.find(h=>h.key===harness);
     if (!target) return unavailable("지원하는 실행 도구를 선택해 주세요.");
-    const known=target.flags.find(f=>f.name==="--model")?.choices?.includes(model);
-    const {sessionModelMenu}=await import("../terminal/routes.js");
-    const menu=model && (!known || effort) ? await sessionModelMenu(harness,state?.node_id ?? "",user.userId,!known).catch(()=>null) : null;
-    const {selectedLaunchModel}=await import("../terminal/sessions.js");
+    const {sessionModelMenu}=await import("../terminal/session-model-menu.js");
+    const menu=model ? await sessionModelMenu(target,state?.node_id ?? "",user.userId,model).catch(()=>null) : null;
+    const {checkModel,settleModel}=await import("../terminal/launch-model.js");
     try {
-      const chosen=selectedLaunchModel(target,menu,model,effort);
-      if (chosen!==model) moved=chosen;
+      const asked=checkModel(target,{model,effort},menu,!!state && !simulation.model && !simulation.effort);
+      const resolved=settleModel(target,asked,null,menu);
+      flags["--model"]=resolved.model;
+      flags["--effort"]=resolved.effort;
     } catch(error) {
       if (error instanceof HttpError && error.status===400) return unavailable(error.message);
       throw error;
@@ -123,7 +123,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   return {parts:opening.parts,excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,...(moved ? {model:moved} : {}),...(role ? {role} : {})}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,...(role ? {role} : {})}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
       limitations:[...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),

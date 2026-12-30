@@ -18,7 +18,7 @@ export const directDbTools = new Set(["db_sources", "db_schema", "db_query"]);
 // 화면 등록부가 주소를 붙이는 두 지점과 /api/ui 밖의 동적 주소를 구분한다.
 // 나머지는 실제 위치를 출력하고 검토를 요구한다.
 export function knownDynamic({ file, method, expression = "" }) {
-  if (file === "src/web.ts" && expression === "path" && ["GET", "POST"].includes(method)) return "registry";
+  if (file === "src/web.ts" && expression === "path" && ["GET", "POST", "PUT"].includes(method)) return "registry";
   if (file === "src/index.ts" && expression === "photoRoute") return "outside";
   if (file === "src/agent-jobs/routes.ts" && expression.startsWith("`/api/agent-jobs/")) return "outside";
   if (file === "src/preview/routes.ts" && expression.startsWith('new RegExp("^/preview/')) return "outside";
@@ -147,9 +147,6 @@ export const routeRules = [
   `),
   route("same", "세션을 여는 기존 화면도 session_create와 같은 담당·프로젝트·과업·초대·실행 위치 검사를 사용한다.", `
     POST:v6/projects/:id/sessions POST:terminal/sessions
-  `),
-  route("same", "이전 PUT 주소와 project_session_tasks_set_v6의 POST는 projectQueueUpdate를 함께 쓴다.", `
-    PUT:v6/projects/:id/sessions/:sid/tasks
   `),
   route("fallback", "상용 기능이 없는 서버의 안내 응답이다. 실제 업무는 상용 기능 정의표가 맡는다.", `
     GET:source-vis-policy GET:source-vis-policy/targets POST:source-vis-policy POST:source-vis-policy/backfill

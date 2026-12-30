@@ -597,3 +597,21 @@ test("앱 v2 #121 J8 server 잡의 route 규칙은 app_job_start 와 같다(/_li
 test("앱 v2 #121 J9 web.server 가 true 여도 서버 선언", () => {
   assert.doesNotThrow(() => parseAppManifest(serverApp({ run: { kind: "server", route: "/api/jobs/x" } }, { server: true })));
 });
+
+test("저장된 사건·요청의 동의 키는 도구 글롭을 넓히지 않고 재구성한다", () => {
+  const source = { ...base(), permissions: { tools: ["app_signal"] }, provides: {
+    events: [{key:"task.created",title:"새 과업"},{key:"task-created",title:"다른 사건"}],
+    requests: [{key:"task.created",title:"과업 요청"}],
+  }};
+  const created = parseAppManifest(source);
+  const saved = JSON.parse(JSON.stringify(created));
+  assert.deepEqual(parseAppManifest(saved), created);
+  assert.deepEqual(saved.permissions.tools, ["app_signal","app_signal_get","app_signal_cancel",
+    "app_signal__event__task.created","app_signal__event__task-created","app_signal__request__task.created"]);
+  for (const tools of [["not.a.tool"], ["app_signal","app_signal__event__task.updated"],
+    ["app_signal__event__task.created"], ["app_signal","app_signal__request__task-created"],
+    ["app_signal","app_signal__event__*"]]) {
+    assert.throws(() => parseAppManifest({...source, permissions:{tools}}), /permissions.tools/);
+  }
+  assert.throws(() => parseAppManifest({...source,permissions:{ext_tools:["app_signal__event__task.created"]}}), /ext_tools/);
+});

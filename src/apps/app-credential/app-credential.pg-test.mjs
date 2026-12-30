@@ -6,6 +6,7 @@
 //  엣지 표(spec-app-credential): N1~N5 관리자 저장 · C1~C12 앱의 호출 · G1 앱 동의 관문 · S1 비밀.
 import "../../../scripts/test-apps-root.mjs";
 import pg from "pg";
+import { mock } from "node:test";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -202,9 +203,13 @@ try {
     respond = () => ({ status: 200, headers: { "content-type": "application/json" }, body: "{}", truncated: false });
     await setCred({ id: "rate", app_id: "cx", hosts: ["api.channel.io"], headers: [{ name: "x-access-key", secret_ref: "channeltalk_key:prod" }] });
     let okCount = 0, limited = null;
-    for (let i = 0; i < 305 && !limited; i++) {
-      try { await call({ credential: "rate", url: "https://api.channel.io/x" }, srv()); okCount++; } catch (e) { limited = e; }
-    }
+    // 느린 DB에서도 요청 301건이 한 분 안에 들어오도록 시계만 고정한다. DB·권한·호출 기록은 그대로 사용한다.
+    mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    try {
+      for (let i = 0; i < 305 && !limited; i++) {
+        try { await call({ credential: "rate", url: "https://api.channel.io/x" }, srv()); okCount++; } catch (e) { limited = e; }
+      }
+    } finally { mock.timers.reset(); }
     chk("C8 자격마다 분당 300번 · 301번째 429", okCount === 300 && limited?.status === 429, `${okCount} ${limited?.status}`);
   }
 

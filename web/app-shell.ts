@@ -17,7 +17,7 @@ export { confirmDeletion, inspectDeletion, confirmRestore, recoveryError, recove
 export { openRunSettings } from './run-settings.js';
 export { openSessionRuns } from './session-runs.js';
 export { productOn } from './lib/product-routes.js';
-export { selectedWork } from './lib/project-navigation.js';
+export { keepWorkInPlan, selectedWork } from './lib/project-navigation.js';
 export { openCategoryForm } from './category-form.js';
 export { knInvalidateTreeCaches } from './wiki-data.js';
 export { distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine, type RunsByMachine } from './context-machine-runs.js';   // 카드 안의 최근 실행

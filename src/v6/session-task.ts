@@ -447,7 +447,7 @@ export function sessionTaskSection(task: SessionTask | null, list?: Array<{ id: 
 export async function taskForProjectSession(projectId: number, taskId: number): Promise<{ id: number; name: string; description: string | null } | null> {
   if (!(projectId > 0) || !(taskId > 0)) return null;
   const row = await one(itemsPool,
-    `SELECT id, name, description, level, parent_id FROM project WHERE id=$1 AND level IN ('task','subtask')`, [taskId]);
+    `SELECT id, name, description, level, parent_id FROM project WHERE id=$1 AND level IN ('task','subtask') AND trashed_at IS NULL`, [taskId]);
   if (!row) return null;
   const root = await rootProjectIdOfTaskNode(row);
   if (root !== projectId) return null;

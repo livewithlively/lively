@@ -12,7 +12,7 @@
 //   틀(크게 선 페이지 탭) · 스크럼 · 회고는 scrum-retro.ts 가, 계획은 여기서 같은 부품(판 · 칩 · 단추 묶음 · 주 옮기기 · 지표 판)으로 그린다.
 //  보기 방식은 프로젝트 화면의 뷰(보드 · 표 · 묶어 보기)를 계획 층으로 옮긴 것이다 — 실행 쪽에 붙어 있던 뷰가 정작 필요한 곳은 계획이다(대표 2026-12-07).
 //  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
-import { canChooseAgent, pickTaskRun, selectedWork } from '@lively/shell';
+import { canChooseAgent, keepWorkInPlan, pickTaskRun, selectedWork } from '@lively/shell';
 import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
 import { el, icon, replaceKids, sayInto, sayPlain, toast, touchText } from '@lively/ui';
 import { barMore, clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
@@ -43,7 +43,7 @@ function href(patch: Record<string, string | null>, tab?: string): string {
   for (const [k, v] of Object.entries(patch)) { if (v == null) p.delete(k); else p.set(k, v); }
   const t = tab === undefined ? (cur?.segs[1] ?? '') : tab;
   const qs = p.toString();
-  return `#/agile${t ? `/${t}` : ''}${qs ? `?${qs}` : ''}`;
+  return keepWorkInPlan(`#/agile${t ? `/${t}` : ''}${qs ? `?${qs}` : ''}`, cur?.params);
 }
 const go = (hash: string): void => { location.hash = hash; };
 /** 지금 보는 탭(계획 또는 백로그)을 다시 그린다(쓰기 뒤) — 틀과 다른 페이지는 그대로 두고 그 칸만. */
@@ -191,7 +191,7 @@ async function putInCycle(xs: ReadonlyArray<Pick<PlanItem, 'id' | 'status'>>, c:
   let n = 0;
   try {
     for (const x of xs) { await post('/api/ui/record/plan/items', { id: x.id, cycle_id: c.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) }); bl.picked.delete(x.id); n++; }
-    toast(`${n}개를 ${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
+    toast(`${n}개를 ${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(href({ c: String(c.id) }, '')) } });
   } catch (e) { toast(n ? `${n}개만 추가했어요. ${errText(e)}` : '주기에 추가하지 못했어요. ' + errText(e), true); }
   after();
   return n;
@@ -755,7 +755,7 @@ function mountEd(e: Ed): void {
   const putIn = async (c: Cycle): Promise<void> => {
     if (!x || !(await sendDraft(e, (base) => putInBody(e.orig, base, c.id)))) return;
     bl.picked.delete(x.id);
-    toast(`${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(`#/agile?c=${c.id}`) } });
+    toast(`${c.title} 주기에 추가했어요`, { ms: 8000, action: { label: '계획에서 보기', run: () => go(href({ c: String(c.id) }, '')) } });
     leave();
   };
   const saveB = chipBtn('저장', () => { void save(); }, 'aj-primary') as HTMLButtonElement;
@@ -763,7 +763,7 @@ function mountEd(e: Ed): void {
   const live = !!x && ['proposed', 'planned', 'active'].includes(e.orig.status);
   const target = e.ctx.target;
   const putB = x && inBacklog && live
-    ? (target ? chipBtn(`${target.title} 주기에 추가`, () => { void putIn(target); }, '', 'plus') : chipBtn('새 주기 만들기', () => tryClose('#/agile?new=cycle'), '', 'plus'))
+    ? (target ? chipBtn(`${target.title} 주기에 추가`, () => { void putIn(target); }, '', 'plus') : chipBtn('새 주기 만들기', () => tryClose(href({ new: 'cycle' }, '')), '', 'plus'))
     : null;
   const againB = x ? null : chipBtn('저장 후 추가', () => { void create(true); });
   const foot = el('div', { class: 'aj-md-foot' }, delB, menuBtn ? el('span', { class: 'aj-md-menuw' }, menuBtn, menu) : null,
@@ -1064,7 +1064,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
     if (!filtered) kids.push(unlinkedSection(cycle));
   }
   if (!filtered) kids.push(el('section', { class: 'aj-card aj-scard aj-pl-backlog', 'aria-label': '백로그' },
-    el('h3', {}, '백로그', el('span', {}, `${backlog.length}개 · 아직 주기에 넣지 않은 일`), el('a', { class: 'aj-pl-link aj-bl-more', href: '#/agile/backlog' }, '백로그에서 보기')),
+    el('h3', {}, '백로그', el('span', {}, `${backlog.length}개 · 아직 주기에 넣지 않은 일`), el('a', { class: 'aj-pl-link aj-bl-more', href: href({}, 'backlog') }, '백로그에서 보기')),
     backlog.length ? el('div', { class: 'aj-pl-rows' }, backlog.map((x) => el('div', { class: `aj-pl-row aj-s-${x.status}`, 'data-item': String(x.id) }, dot(statusTone(x.status)), face(x.owner),
       el('a', { class: 'aj-pl-rt', href: href({ i: String(x.id) }) }, x.statement, x.goal && !x.goal.hidden ? el('small', {}, ` · ${x.goal.statement}`) : null),
       cycle && cycle.status !== 'closed' ? el('button', { type: 'button', class: 'aj-mini', onclick: () => { void send(null, () => post('/api/ui/record/plan/items', { id: x.id, cycle_id: cycle.id, ...(x.status === 'proposed' ? {} : { status: 'planned' }) })); } }, icon('plus'), '이 주기에 넣기') : null)))
@@ -1290,7 +1290,7 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
         (v) => { bl.target = Number(v) || null; target = open.find((c) => c.id === bl.target) ?? target; paintCols(); }, '넣을 주기');
       sel.classList.add('aj-bl-sel');
       pickTarget = el('label', { class: `aj-bl-target${open.length === 1 ? ' one' : ''}` }, el('span', { class: 'aj-pl-fl' }, '넣을 주기'), sel);
-    } else pickTarget = chipBtn('새 주기 만들기', () => go('#/agile?new=cycle'), '', 'plus');
+    } else pickTarget = chipBtn('새 주기 만들기', () => go(href({ new: 'cycle' }, '')), '', 'plus');
     //  한눈에 보기 — 기본은 숨김. 켜면 판이 칸들 위에 나오고, 켠 것은 사람마다 기억한다.
     const n = backlogCounts(items, today);
     const sumSec = el('section', { class: 'aj-card aj-scard aj-pl-sum', 'aria-label': '백로그 요약' },

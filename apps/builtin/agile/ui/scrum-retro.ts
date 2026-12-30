@@ -11,7 +11,7 @@
 //  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 shared/model.ts(규칙 — AI 를 쓰지 않는다).
 //  CSS 는 agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
-import { api as netApi, deviceStore, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
+import { api as netApi, deviceStore, keepWorkInPlan, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
 import { sayPlain, toast as shellToast, touchOnly, touchText } from '@lively/ui';
 import { scrumSlackControls } from './slack-publish.js';
 import {
@@ -2252,7 +2252,7 @@ function doneCard(m: string): any {
   var q = isCurCycle(cy) ? '' : 'c=' + cy.id + '&';
   if (items.length) card.appendChild(h('ul', { class: 'ck dlist' }, items.map(function (x: any) {
     return h('li', { class: 'ck-i done' }, h('span', { class: 'tick', html: ICON.check }),
-      h('div', { class: 'ck-b' }, h('a', { class: 'ck-t', href: '#/agile?' + q + 'i=' + x.id }, x.statement), x.owner ? h('div', { class: 'd-who' }, person(String(x.owner.id))) : null));
+      h('div', { class: 'ck-b' }, h('a', { class: 'ck-t', href: keepWorkInPlan('#/agile?' + q + 'i=' + x.id, P.params) }, x.statement), x.owner ? h('div', { class: 'd-who' }, person(String(x.owner.id))) : null));
   })));
   else card.appendChild(h('p', { class: 'empty' }, '이 주기에 끝냄으로 적힌 계획 항목이 없습니다.'));
   // 내 스크럼에서 끝낸 일
@@ -2272,7 +2272,7 @@ function doneCard(m: string): any {
 
 // ───────── 페이지 — 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 백로그는 맨 뒤다(#6639 · 원준 2026-12-21 «회고보다도 오른쪽»)
 var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }, { key: 'backlog', id: 'Backlog', label: '백로그' }];
-function navTab(t: string): void { location.hash = '#/agile' + (t === 'plan' ? '' : '/' + t); }
+function navTab(t: string): void { location.hash = keepWorkInPlan('#/agile' + (t === 'plan' ? '' : '/' + t), P.params); }
 function buildPage(): any {
   var page = h('div', { class: 'page ds3' });
   var tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': '애자일 페이지' }, TABS.map(function (t) {

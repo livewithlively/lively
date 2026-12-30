@@ -1,0 +1,349 @@
+// #6933 실제 제품 화면 검사. 외부 계정이나 실행기를 연결하지 않는다.
+// 새 시험 DB와 격리한 로그인만 쓴다. 화면의 요청은 가로채지 않는다.
+import "../../scripts/test-apps-root.mjs";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import path from "node:path";
+import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
+import { findChrome, waitDevtoolsPort, withCloneOff } from "../../scripts/headless-chrome.mjs";
+import { productRoot, withProductGateway } from "./product-test-gateway.mjs";
+
+const chrome = findChrome();
+const dist = p => import(pathToFileURL(path.join(productRoot, "dist", p)).href);
+const user = "product-tester";
+const doc = { title: "상품 검수 기준", body_md: "포장에 앞서 수량을 확인합니다." };
+const agent = "package-reviewer";
+const taskTitle = "주문 수량 확인";
+
+
+async function seed({ home, dsn, client, base }) {
+  // 웹 인증은 세션 통합 시험과 같은 내부 발급 경로다. 모든 저장소를 빈 시험 DB로 돌린 뒤 처음 불러온다.
+  const scoped = {
+    ITEMS_DATABASE_URL: dsn, LIVELY_WORKSPACE_REGISTRY: "off", LIVELY_NO_SCHEDULER: "1",
+    TERMINAL_ROOT_SHARED: path.join(home, "shared"), TERMINAL_ROOT_PERSONAL: path.join(home, "personal"),
+  };
+  const original = Object.fromEntries(Object.keys(scoped).map(k => [k, process.env[k]]));
+  Object.assign(process.env, scoped);
+  let pool;
+  try {
+    const { itemsPool, installTenantResolver } = await dist("db/client.js");
+    pool = itemsPool;
+    const { SINGLE_TENANT_ID } = await dist("db/tenant-column.js");
+    installTenantResolver(() => SINGLE_TENANT_ID);
+    const { upsertMember, appendLivProfile } = await dist("org/store/members.js");
+    const { mintToken } = await dist("org/store/tokens.js");
+    const { ensureDefaultAgent } = await dist("v6/record/default-agent.js");
+    const record = await dist("v6/record/index.js");
+    const scopes = ["items", "context", "memory", "admin", "runtime"];
+    await upsertMember({
+      id: user, display_name: "시험 관리자", state: "active",
+      identities: [{ system: "lvly_account", external_id: user }], scopes,
+    }, "pgt");
+    await appendLivProfile(user, { shareGuideSeen: true, welcomeFilmSeen: true, introSeen: true, onboarded: true });
+    const { token } = await mintToken({
+      userId: user, memberId: user, scopes, followMemberScopes: true, label: "화면 통합 시험", expiresInSec: 600,
+    }, "pgt");
+    await ensureDefaultAgent({ sponsor: user });
+    await record.call("agent_define", { surface: "web", member: user, admin: true }, {
+      reason: "화면 시험", apply: true, key: agent, name: "검수 담당", sponsor_member: user,
+      like_member: true, charter_md: "포장 기준을 확인합니다.", requesters: [{ kind: "all" }],
+    });
+    const me = await fetch(base + "/api/ui/me", { headers: { authorization: "Bearer " + token } });
+    assert.equal(me.status, 200, "시험 사용자 로그인");
+    const { product_apps } = await me.json();
+    assert.equal(product_apps.filter(p => p.enabled).length, 7);
+    await client.query("INSERT INTO category(key,name) VALUES ('inspection','상품 검수')");
+    const { rows: [project] } = await client.query(
+      "INSERT INTO project(level,name,status,created_by) VALUES('project','포장 검사','active',$1) RETURNING id", [user]);
+    await client.query("INSERT INTO project_member(project_id,member_id) VALUES($1,$2) ON CONFLICT DO NOTHING", [project.id, user]);
+    const { rows: [task] } = await client.query(
+      "INSERT INTO project(level,name,status,created_by,parent_id) VALUES('task',$1,'todo',$2,$3) RETURNING id",
+      [taskTitle, user, project.id]);
+    return { token, project: Number(project.id), task: Number(task.id) };
+  } finally {
+    await pool?.end();
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+// 요청과 응답의 본문은 보관하지 않는다. 세 제품의 식별자와 상태만 대조한다.
+const products = ["agent-record", "company-brain", "projects"];
+const instancePath = "/api/ui/app-instances";
+function observeInstance(log, packet, base) {
+  if (packet.method === "Network.requestWillBeSent") {
+    const { request, requestId } = packet.params;
+    if (!request.url.startsWith(base + instancePath) || new URL(request.url).pathname !== instancePath) return;
+    const appId = request.method === "POST" && request.postData ? JSON.parse(request.postData).app_id : null;
+    log.set(requestId, { method: request.method, app: products.includes(appId) ? appId : null, status: null });
+  }
+  if (packet.method === "Network.responseReceived") {
+    const entry = log.get(packet.params.requestId);
+    if (entry) entry.status = packet.params.response.status;
+  }
+}
+
+async function registered(client, { wait, instanceLog }) {
+  const finished = () => [...instanceLog.values()].filter(r => r.status !== null);
+  await wait("앱 목록과 제품별 화면 등록 응답", () => finished().some(r => r.method === "GET") &&
+    products.every(id => finished().some(r => r.app === id)));
+  const failed = finished().filter(r => ![200, 201, 304].includes(r.status));
+  assert.deepEqual(failed, [], instancePath + " · " + failed.map(r => [r.method, r.app || "목록", r.status].join(" ")).join(", "));
+  const { rows } = await client.query(
+    "SELECT app_id, subject_kind, subject_ref FROM org_app_instance WHERE owner_member=$1 ORDER BY app_id", [user]);
+  assert.deepEqual(rows, products.map(id => ({ app_id: id, subject_kind: "singleton", subject_ref: id })));
+}
+
+// 한 번만 쓰는 프로필에서 게이트웨이가 실제로 내려 준 화면과 응답을 확인한다.
+// 개발자 도구로 전역 값을 바꾸거나 응답을 꾸미지 않는다. 시험용 로그인만 먼저 설정한다.
+async function inBrowser({ home, base }, login, inspect) {
+  const profile = path.join(home, "profile");
+  const child = spawn(chrome, withCloneOff([
+    "--headless", "--remote-debugging-port=0", "--no-sandbox", "--disable-dev-shm-usage",
+    "--no-first-run", "--disable-default-apps", "--disable-background-networking", "--disable-extensions",
+    "--no-default-browser-check", "--disable-sync", "--disable-component-update", "--disable-gpu",
+    "--use-mock-keychain", "--password-store=basic", "--user-data-dir=" + profile,
+    "--proxy-server=http://127.0.0.1:1", "--proxy-bypass-list=127.0.0.1", "--window-size=1280,870", "about:blank",
+  ]), { env: { PATH: process.env.PATH, HOME: home, TMPDIR: home, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
+     FONTCONFIG_PATH: process.env.FONTCONFIG_PATH, LANG: process.env.LANG }, stdio: "ignore" });
+  const exited = once(child, "close");
+  let ws;
+  const pending = new Map(), instanceLog = new Map(), seen = [], failed = [];
+  let scriptCount = 0;
+  try {
+    const port = await waitDevtoolsPort(profile);
+    const pages = await fetch("http://127.0.0.1:" + port + "/json/list").then(r => r.json());
+    ws = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
+    await once(ws, "open");
+    let n = 0;
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++n;
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error("크롬 응답 시간 초과 · " + method)); }, 20_000);
+      pending.set(id, packet => {
+        clearTimeout(timer);
+        pending.delete(id);
+        if (packet.error) reject(new Error("크롬 명령 실패 · " + method));
+        else resolve(packet.result);
+      });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    ws.addEventListener("message", event => {
+      const packet = JSON.parse(event.data);
+      if (packet.id) pending.get(packet.id)?.(packet);
+      observeInstance(instanceLog, packet, base);
+      if (packet.method === "Network.responseReceived") {
+        const { url, status } = packet.params.response;
+        if (url.startsWith(base + "/") && packet.params.type === "Script") scriptCount++;
+        if (url.startsWith(base + "/") && status >= 400) failed.push(packet.params.type + " " + status + " " + new URL(url).pathname.split("/").slice(0, 4).join("/"));
+        if (url.startsWith(base + "/api/ui/")) seen.push({ path: new URL(url).pathname, view: new URL(url).searchParams.get("view"), status });
+      }
+    });
+    const evaluate = async expression => {
+      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+      if (r.exceptionDetails) throw new Error("브라우저에서 확인할 요소를 찾지 못했습니다.");
+      return r.result?.value;
+    };
+    const wait = async (name, predicate, ms = 20_000) => {
+      const until = Date.now() + ms;
+      do {
+        if (await predicate()) return;
+        await delay(120);
+      } while (Date.now() < until);
+      const state = await evaluate(`(() => {
+        const frames = Array.from(document.querySelectorAll("iframe")).map(f => f.contentDocument).filter(Boolean);
+        return [location.hash.split("?")[0].slice(0, 42), new URLSearchParams(location.hash.split("?")[1]).get("project_id"), document.readyState, frames.length, ...[document, ...frames].map(d =>
+          Array.from(d.querySelectorAll("h1,h2,h3,main,[role=dialog]")).map(n => n.className).filter(s => /^[a-zA-Z0-9 -]{1,42}$/.test(s)).slice(0, 6).join(", "))];
+      })()`).catch(() => []);
+      assert.fail(name + " · 시간 초과. 화면 " + state.join(" / ") + " · 스크립트 " + scriptCount + " · 오류 " + failed.slice(-4).join(", ") + " · 최근 응답 " + seen.slice(-4).map(r => r.status).join(", "));
+    };
+    const click = async (name, selector) => {
+      // 글꼴이나 왼쪽 목록이 표시되며 좌표가 이동하는 도중에 다음 화면을 누르지 않는다.
+      const locate = () => evaluate(`(async () => {
+        const el = ${selector};
+        if (!el || el.disabled) return;
+        el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+        const center = () => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return { x: x + width / 2, y: y + height / 2 };
+        };
+        const before = center();
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        const hit = center();
+        if (el.isConnected && hit.x === before.x && hit.y === before.y &&
+            el.contains(document.elementFromPoint(hit.x, hit.y))) return hit;
+      })()`);
+      let point;
+      await wait(name, async () => {
+        point = await locate();
+        if (!point) return false;
+        await send("Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
+        const final = await locate();
+        return final && point.x === final.x && point.y === final.y;
+      });
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", { ...point, type, buttons: type === "mousePressed" ? 1 : 0, button: "left", clickCount: 1 });
+      }
+    };
+    const go = async hash => {
+      await evaluate("location.hash = " + JSON.stringify(hash));
+    };
+    const watched = (path, name, view) => {
+      const start = seen.length;
+      return async () => {
+        const received = () => seen.slice(start).find(r => r.path === path && (!view || r.view === view));
+        await wait(name, received);
+        assert.ok(received().status >= 200 && received().status < 300, name + " · " + received().status);
+      };
+    };
+    await send("Network.enable");
+    await send("Page.enable");
+    await send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `if (location.origin === ${JSON.stringify(base)}) localStorage.setItem("lively_ui_token", ${JSON.stringify(login)});`,
+    });
+    await inspect({ send, evaluate, click, wait, go, watched, instanceLog });
+  } finally {
+    ws?.close();
+    child.kill("SIGTERM");
+    const grace = setTimeout(() => child.kill("SIGKILL"), 4000);
+    try { await exited; } finally { clearTimeout(grace); }
+  }
+}
+
+// 프로덕션 코드와 같은 편집기를 사용해 지식 한 건을 저장하고, 제품을 나가지 않은 채 원문과 처리 기록을 조회한다.
+const q = JSON.stringify;
+const docs = "[document,...Array.from(document.querySelectorAll('iframe')).filter(f => f.getClientRects().length).map(f => f.contentDocument).filter(Boolean)]";
+const first = selector => docs + ".flatMap(d => [...d.querySelectorAll(" + q(selector) + ")]).find(e => e.getClientRects().length)";
+const named = (selector, name) => "Array.from(document.querySelectorAll(" + q(selector) + ")).find(e => e.getClientRects().length && e.textContent.trim() === " + q(name) + ")";
+const nav = (page, label) => page.click(label, named(".v2-product-nav a", label));
+
+async function brain({ client, base }, page) {
+  const { send, evaluate, click, wait, go, watched } = page;
+  const title = first("h1.wk-doc-title[contenteditable=true]");
+  await send("Page.navigate", { url: base + "/ui/#/knowledge/new?category=inspection" });
+  // 첫 화면은 모듈과 편집기를 함께 읽는다.
+  await wait("새 지식 작성", () => evaluate("!!(" + title + ")"), 75_000);
+  await evaluate(title + ".focus()");
+  const saved = watched("/api/ui/knowledge", "지식 저장");
+  await send("Input.insertText", { text: doc.title });
+  for (const type of ["keyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  }
+  await send("Input.insertText", { text: doc.body_md });
+  await saved();
+  const find = async () => (await client.query(
+    "SELECT name FROM knowledge WHERE title=$1 AND body_md LIKE $2", [doc.title, "%" + doc.body_md + "%"])).rows;
+  await wait("지식 제목과 본문 저장", async () => (await find()).length > 0);
+  const rows = await find();
+  assert.equal(rows.length, 1);
+  const key = rows[0].name;
+  await go("#/app/company-brain");
+  const row = "Array.from(document.querySelectorAll('.v2-wk-row')).find(r => r.dataset.doc === " + q(key) + " && r.textContent.includes(" + q(doc.title) + "))";
+  const opened = watched("/api/ui/knowledge/" + encodeURIComponent(key), "저장한 지식 본문");
+  await click("방금 저장한 지식", row + "?.querySelector('.c-name a')");
+  await opened();
+  const selected = () => wait("지식 본문과 선택 유지", () => evaluate(
+    "Array.from(document.querySelectorAll('.v2-wk-peek')).some(e => e.dataset.doc === " + q(key) + " && e.innerText.includes(" + q(doc.body_md) + "))"));
+  await selected();
+  for (const [section, path, view] of [
+    ["자료", "/api/ui/sources"], ["수집 · 증류", "/api/ui/org/pipeline"],
+    ["세션 기록", "/api/ui/brain/session-history", "records"], ["지식 소환", "/api/ui/brain/session-history", "recall"],
+  ]) {
+    const received = watched(path, section, view);
+    await nav(page, section);
+    await received();
+    if (section === "자료") await wait("원문 자료 목록", () => evaluate("!!(" + first(".v2-src-empty, .v2-srd-none") + ")"));
+    if (section === "수집 · 증류") await wait("수집과 증류 현황", () => evaluate(
+      docs + ".some(d => d.body?.innerText.includes('수집기') && d.body?.innerText.includes('증류'))"));
+    if (view) await wait(section + " 본문", () => evaluate(
+      first(".ctx-history") + "?.innerText.includes(" + q(view === "records" ? "저장하고 읽은 지식" : "소환한 지식과 제외한 지식") + ")"));
+  }
+  await nav(page, "지식");
+  await selected();
+  await go("#/k/" + encodeURIComponent(key));
+  await wait("옛 주소로 같은 지식 열기", () => evaluate(
+    first("h1.wk-doc-title") + "?.textContent === " + q(doc.title) + " && " +
+    first(".wk-doc-body") + "?.innerText.includes(" + q(doc.body_md) + ")"));
+}
+
+async function projects({ project, task }, page) {
+  const { wait, go, evaluate, watched } = page;
+  const detail = "#/projects2/p/" + project;
+  const work = () => wait("프로젝트에서 과업 확인", () => evaluate(
+    docs + ".some(d => Array.from(d.querySelectorAll('.pjv-trow-title')).some(el => el.innerText.includes(" + q(taskTitle) + ")))"));
+  await go(detail);
+  await work();
+  for (const [label, route, ready] of [["계획", "#/agile", "#aj-planView .aj-bar"], ["스크럼", "#/agile/scrum", "#aj-scrumView:not([hidden])"]]) {
+    await wait(label + "에 연결된 프로젝트", () => evaluate(named(".v2-product-nav a", label) + "?.getAttribute('href') === " + q(route + "?project_id=" + project)));
+    await nav(page, label);
+    await wait(label + "에서 프로젝트 선택 유지", () => evaluate(
+      "location.hash.split('?')[0] === " + q(route) + " && new URLSearchParams(location.hash.split('?')[1]).get('project_id') === " +
+      q(String(project)) + " && !!(" + first(ready) + ")"));
+  }
+  await nav(page, "프로젝트");
+  await work();
+  const read = watched("/api/ui/v6/tasks/" + task + "/work-results", "과업의 완료 조건과 실행 결과");
+  await go("#/projects2/t/" + task);
+  await read();
+  await wait("과업 옛 주소와 실행 결과", () => evaluate(
+    docs + ".some(d => d.body?.innerText.includes(" + q(taskTitle) + ") && d.querySelector('.pjv-tm-work')?.innerText.includes('기록된 실행 결과가 없습니다.'))"));
+}
+
+async function agentPage({ task }, page) {
+  const { wait, go, evaluate, click, watched, send } = page;
+  await go("#/app/agent-record");
+  await click("담당 선택", first("a.ag-card[href*='" + agent + "']"));
+  const work = named(".ag-tabs button", "업무와 호출");
+  await click("업무와 호출", work);
+  await nav(page, "세션 이력");
+  await wait("세션 이력", () => evaluate("location.hash.startsWith('#/app/sessions')"));
+  await nav(page, "에이전트");
+  await wait("담당과 선택한 업무 화면 복원", () => evaluate(
+    "location.hash.startsWith('#/agents/" + agent + "?tab=work') && !!(" + work + ")"));
+  await click("기억과 성장", named(".ag-tabs button", "기억과 성장"));
+  const tile = title => "Array.from(document.querySelectorAll('.ag-tile')).find(n => n.querySelector('h3')?.textContent === " + q(title) + ")";
+  for (const [heading, endpoint, expected] of [
+    ["나와 대화하며 남긴 기억", "/api/ui/knowledge", "아직 남긴 기억이 없습니다."],
+    ["리더 검토 현황", "/api/ui/record/memory/progress", "0건"],
+  ]) {
+    const loaded = watched(endpoint, heading);
+    await click(heading, tile(heading) + "?.querySelector('button')");
+    await loaded();
+    await wait(heading + " 본문", () => evaluate(tile(heading) + "?.innerText.includes(" + q(expected) + ")"));
+  }
+  await click("업무와 호출", work);
+  const duty = tile("업무 설정");
+  const duties = watched("/api/ui/record/agents/" + agent + "/duties", "담당 업무 조회");
+  await click("업무 설정", duty + "?.querySelector('button')");
+  await duties();
+  for (const [field, value] of [
+    ["업무 이름", "수량 검토"], ["업무 내용", "상품 검수 기준에 맞춰 수량을 확인합니다."],
+    ["연결할 과업 번호", String(task)], ["업무 변경 이유", "업무와 과업 연결 확인"],
+  ]) {
+    await click(field, first("[aria-label='" + field + "']"));
+    await send("Input.insertText", { text: value });
+  }
+  const check = watched("/api/ui/record/agents/" + agent + "/duty/preview", "과업에 연결할 업무 미리보기");
+  await click("미리보기", "Array.from(" + duty + ".querySelectorAll('button')).find(e => e.textContent === '미리보기')");
+  await check();
+  await wait("승인 여부와 연결된 과업", () => evaluate(
+    "((tile) => /바로 반영|승인 필요/.test(tile.innerText) && tile.innerText.includes(" + q("과업 #" + task) + "))(" + duty + ")"));
+}
+
+test("새 웍스에서 지식 저장과 소환 조회, 프로젝트와 계획 전환, 담당별 업무 연결 미리보기를 확인한다",
+  { skip: chrome ? false : "크롬이 설치된 곳에서 실행합니다." }, async t => {
+    await withProductGateway(async gateway => {
+      const fixture = await seed(gateway);
+      await inBrowser(gateway, fixture.token, async page => {
+        await t.test("편집기로 지식 저장, 자료 및 수집·증류 상태, 세션 기록과 소환 목록, 옛 주소 확인", () => brain(gateway, page));
+        await t.test("프로젝트와 계획·스크럼 전환, 과업 완료 조건 및 결과 조회", () => projects(fixture, page));
+        await t.test("담당과 업무 화면 복원, 기억 검토 화면, 과업을 연결한 업무 미리보기", () => agentPage(fixture, page));
+        await t.test("세 앱 등록과 본인 소유 단일 화면 대조", () => registered(gateway.client, page));
+      });
+    });
+  });

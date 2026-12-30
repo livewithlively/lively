@@ -38,7 +38,10 @@ export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulati
   if(request instanceof HttpError) return unavailable(request.message);
   const task=taskDraft(request);
   if(input.agent_key && input.agent_key!==task.agent_key) return unavailable("위탁은 이 대화에 배정된 담당에게만 맡길 수 있습니다.");
-  const place=await previewDelegatePlace(task);
+  const place=await previewDelegatePlace(task).catch(error=>{
+    if(error instanceof HttpError && [400,403,409,503].includes(error.status)) return {ok:false as const,reason:error.message};
+    throw error;
+  });
   if(!place.ok) return unavailable(place.reason);
   const delivery=await taskDelivery({...task,id:0},place.node,guide);
   const {opening,context}=delivery;

@@ -331,7 +331,7 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     const session={source:"mcp",session:sid};
     const show=(user,ctx=session)=>inW(W1,()=>context.handler({session:sid},user,ctx));
     const privateNote="개인용-고정문구";
-    const own=await show(direct);
+    const own=await show(direct,{...session,agent:"codex"});
     const web=await show({userId:"u1",tokenSource:"session",scopes},{source:"rest"});
     chk("20 인증된 현재 대화와 사람이 직접 연 화면은 개인 기억을 같은 규칙으로 받는다",
       own.context_md?.includes(privateNote) && web.context_md?.includes(privateNote));
@@ -340,7 +340,7 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
       [{sessionCredential:{...credential,workspaceId:W2}}],
       [{entrustedBy:"u2"}],[{appAddress:"draft"}],[{appCallId:1}],[{appJobId:1}],
       [{oauthClientId:"external"}],[{tokenSource:"surface"}],
-      [{},{incognito:true}],[{},{batch:true}],[{},{nested:true}],[{},{source:"app-server"}],
+      [{},{incognito:true}],[{},{batch:true}],[{},{nested:true}],[{},{agent:"claude-code"}],[{},{source:"app-server"}],
     ];
     const revealed=[];
     for (const [index,[identity,flags]] of blocked.entries()) {
@@ -359,6 +359,37 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
       {...direct,sessionCredential:{...credential,sessionId:"different"}},session)));
     chk("20 다른 대화의 자격으로 담당 이력을 변경할 수 없다",
       !!before && changed.status===403 && before===await attachedId(),changed.status);
+    const {knowledgeGet}=await import(D+"/capabilities/knowledge/read.js");
+    const {knowledgeSave}=await import(D+"/capabilities/knowledge/authoring.js");
+    const {isSessionCall}=await import(D+"/capabilities/knowledge/shared.js");
+    const logCtx={...session,actor:"u1",viewer:"u1"};
+    const otherSession="box-u1-ffeeccaa";
+    const elsewhere={...logCtx,session:otherSession};
+    const otherTenant={...direct,sessionCredential:{...credential,workspaceId:W2}};
+    const valid=inW(W1,async()=>isSessionCall(direct,logCtx)
+      && isSessionCall(direct,{...logCtx,source:"web"})
+      && !isSessionCall(direct,elsewhere) && !isSessionCall(otherTenant,logCtx)
+      && !isSessionCall(direct,{...logCtx,incognito:true}) && !isSessionCall({...direct,appServer:true},logCtx));
+    chk("20a 지식 이력은 현재 대화에서 직접 부른 경우에만 남긴다",await valid);
+    await sql(W1,"INSERT INTO category(key,name) VALUES ('guide-docs','업무 지침') ON CONFLICT DO NOTHING");
+    const doc="memory-session-history";
+    const saveDoc=(name,actor,ctx)=>attempt(()=>inW(W1,()=>knowledgeSave.handler({
+      name,category:"guide-docs",type:"reference",title:"저장 이력 확인",body_md:"현재 대화에 남긴 팀 문서입니다.",
+    },actor,ctx)));
+    const opened=await inW(W1,()=>knowledgeGet.handler({name:"doc-open"},direct,logCtx));
+    const stored=await saveDoc(doc,direct,logCtx);
+    const wrongSession=await saveDoc(doc+"-cross",direct,elsewhere);
+    const wrongWorkspace=await saveDoc(doc+"-other",otherTenant,logCtx);
+    await inW(W1,()=>knowledgeGet.handler({name:"doc-open"},direct,elsewhere));
+    const rows=await sql(W1,`SELECT tool,session_id,names FROM knowledge_search_log
+      WHERE member='u1' AND session_id=ANY($1) AND tool IN ('save','get')`,[[sid,otherSession]]);
+    chk("20b 팀 지식을 현재 대화에 저장하고 읽으면 그 대화에 저장·조회 이력이 남는다",
+      opened.knowledge?.name==="doc-open" && stored.out?.knowledge?.name===doc
+      && rows.some(r=>r.tool==="save" && r.session_id===sid && r.names.includes(doc))
+      && rows.some(r=>r.tool==="get" && r.session_id===sid && r.names.includes("doc-open")),stored.status);
+    chk("20c 대화 자격을 바꿔 주장해도 다른 세션에 저장하거나 이력을 섞지 못한다",
+      wrongSession.status===403 && wrongWorkspace.status===403 && !rows.some(r=>r.session_id===otherSession)
+      && !(await sql(W1,"SELECT 1 FROM knowledge WHERE name=ANY($1)",[[doc+"-cross",doc+"-other"]])).length);
   }
   await attach("liv");
   const reassigned=await pinSection();

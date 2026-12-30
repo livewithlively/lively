@@ -7,6 +7,8 @@
 //  · 기록은 실행을 막지 않는다 — 둘 다 **던지지 않는다**(DB 가 죽어도 수집 실행·세션 정리는 그대로 간다).
 //  · 원문·결과 문장은 싣지 않는다. 결과 문장은 수집한 내용을 담을 수 있다(그 사람 홈의 실행 폴더에만 있다).
 import { dataStores } from "../../db/data-stores.js";
+import type { CollectSettings } from "../../agent-runtime/collect-opening.js";
+import { runnerMeasurements } from "../../agent-runtime/execution-evidence.js";
 import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
@@ -49,10 +51,13 @@ export interface DirectRunRow {
 interface CollectRunReservation {
   runId: string; member: string; mode: CollectMode; plan: DirectRunPlan | CollectPlan | null;
   apps: readonly string[]; model: string; started: Date; deadline: Date;
+  settings?: CollectSettings;
 }
 
 /** 모델 실행과 직접 실행 모두 같은 구성원 예약을 쓴다. 시작하기 전부터 저장 차례가 끝날 때까지 다른 게이트웨이의 시작도 기다린다. */
 export async function reserveCollectRun(o: CollectRunReservation): Promise<boolean> {
+  // 모델 수집은 이미 예약한 수집 계획과 같은 기록에 남긴다. 직접 수집과 과거 계획의 형태는 유지한다.
+  const plan = o.settings && o.model !== "direct" ? {...o.plan, settings:o.settings} : o.plan;
   const lock = JSON.stringify(["collect-run", currentTenant()?.id ?? null, o.member]);
   const reserved = await withTx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
@@ -66,7 +71,7 @@ export async function reserveCollectRun(o: CollectRunReservation): Promise<boole
     await dataStores.brain(q).query(
       `INSERT INTO collect_run(run_id, member_id, started_at, apps, mode, plan, deadline_at, model)
        VALUES($1,$2,$3,$4::text[],$5,$6::jsonb,$7,$8)`,
-      [o.runId, o.member, o.started, appsOf(o.apps), o.mode, o.plan == null ? null : JSON.stringify(o.plan), o.deadline, o.model]);
+      [o.runId, o.member, o.started, appsOf(o.apps), o.mode, plan == null ? null : JSON.stringify(plan), o.deadline, o.model]);
     return true;
   });
   if (reserved) void purgeOld(o.started.getTime()).catch(() => logger.warn({ runId: o.runId }, "[collect-run] 이전 기록 정리 실패"));
@@ -167,7 +172,11 @@ const END_SQL = `INSERT INTO collect_run(run_id, member_id, started_at, apps, ca
          tool_calls=EXCLUDED.tool_calls, tool_errors=EXCLUDED.tool_errors, captures=EXCLUDED.captures, attempts=EXCLUDED.attempts, updated_at=now(),
          apps = CASE WHEN cardinality(collect_run.apps) = 0 THEN EXCLUDED.apps ELSE collect_run.apps END,
          cap_mb = COALESCE(collect_run.cap_mb, EXCLUDED.cap_mb), request_mb = COALESCE(collect_run.request_mb, EXCLUDED.request_mb),
-         mode = COALESCE(collect_run.mode, EXCLUDED.mode), plan = COALESCE(collect_run.plan, EXCLUDED.plan)
+         mode = COALESCE(collect_run.mode, EXCLUDED.mode),
+         plan = CASE WHEN EXCLUDED.ended_by = 'runner' AND EXCLUDED.member_id = collect_run.member_id
+                           AND collect_run.plan#>>'{settings,settingsRevision}' = $23::text
+                THEN jsonb_set(collect_run.plan, '{settings}', (collect_run.plan->'settings') || $24::jsonb)
+                ELSE COALESCE(collect_run.plan, EXCLUDED.plan) END
        WHERE collect_run.outcome IS NULL OR (collect_run.ended_by = 'gateway' AND EXCLUDED.ended_by = 'runner')
        RETURNING outcome`;
 
@@ -192,14 +201,20 @@ export async function recordRunEnd(input: {
   const head = [input.runId, input.member, input.startedAt ?? endedAt, appsOf(input.summary?.apps), input.capMb ?? null, input.requestMb ?? null,
     input.mode ?? null, input.plan == null ? null : JSON.stringify(input.plan),
     v.outcome, v.error == null ? null : v.error.slice(0, 300), input.by, endedAt];
+  // 구성원 홈에서 읽은 요약은 신원과 권한·계획에 쓸 수 없다. 서버가 예약한 설정판과 일치할 때만 수신과 모델 이름을 기록한다.
+  const revision = input.summary?.settingsRevision, init = input.summary?.init;
+  const received = typeof revision === "string" && /^[0-9a-f]{24}$/.test(revision) && init && typeof init === "object"
+    ? revision : null;
+  const model = received ? runnerMeasurements({ model: (init as Record<string,unknown>).model }) : {};
+  const evidence = [received, JSON.stringify({ delivery: "received", ...model })];
   const metrics = [m.mem_limit_mb, m.mem_start_mb, m.mem_peak_mb, m.duration_ms, m.cost_usd, m.turns, m.tool_calls, m.tool_errors, m.captures, m.attempts];
   try {
-    const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics]);
+    const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics, ...evidence]);
     return r.rowCount ? { outcome: v.outcome } : null;
   } catch (e) {
     logger.warn({ runId: input.runId, err: (e as Error)?.message }, "[collect-run] 끝 기록 실패 — 지표를 비우고 한 번 더");
     try {
-      const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics.map(() => null)]);
+      const r = await dataStores.brain(itemsPool).query(END_SQL, [...head, ...metrics.map(() => null), ...evidence]);
       return r.rowCount ? { outcome: v.outcome } : null;
     } catch (e2) {
       logger.warn({ runId: input.runId, err: (e2 as Error)?.message }, "[collect-run] 끝 기록 실패 — 실행 정리는 그대로(다음 읽기가 다시 적는다)");
@@ -233,6 +248,7 @@ export interface CollectRunListRow {
   duration_ms: number | null; cost_usd: number | null; turns: number | null;
   tool_calls: number | null; tool_errors: number | null; captures: number | null;
   mode: string | null; attempts: number | null;
+  settings?: { settingsRevision:string; guideRevision:string; delivery:"prepared"|"received"; reportedModel?:string };
   /** #4744 누가 띄웠나 — schedule = 기본 주기 틱 · null = 사람·리브가 직접. */
   trigger: string | null;
   /** 저장 단계 결과의 요약(목록·수집 실행만) — 화면은 수만 쓴다. */
@@ -275,7 +291,9 @@ export async function collectRunStats(input: { since: Date; until: Date; tz: str
   const r = await itemsPool.query(
     `SELECT run_id, member_id, started_at, ended_at, apps, model, cap_mb, request_mb, outcome, error, ended_by,
             mem_limit_mb, mem_start_mb, mem_peak_mb, duration_ms, cost_usd, turns, tool_calls, tool_errors, captures,
-            mode, attempts, ingest, plan->>'trigger' AS trigger
+            mode, attempts, ingest, plan->>'trigger' AS trigger,
+            plan#>>'{settings,settingsRevision}' AS settings_revision, plan#>>'{settings,guideRevision}' AS guide_revision,
+            plan#>>'{settings,delivery}' AS delivery, plan#>>'{settings,reportedModel}' AS reported_model
        FROM collect_run
       WHERE started_at >= $1 AND started_at < $2
       ORDER BY started_at DESC
@@ -294,6 +312,13 @@ export async function collectRunStats(input: { since: Date; until: Date; tz: str
     tool_calls: num(x.tool_calls), tool_errors: num(x.tool_errors), captures: num(x.captures),
     mode: (x.mode as string | null) ?? null, attempts: num(x.attempts), ingest: ingestBrief(x.ingest),
     trigger: typeof x.trigger === "string" ? x.trigger : null,
+    ...(typeof x.settings_revision==="string" && /^[0-9a-f]{24}$/.test(x.settings_revision) ? {
+      settings: {
+        settingsRevision:x.settings_revision, guideRevision:String(x.guide_revision ?? "0"),
+        delivery:x.delivery==="received" ? "received" as const : "prepared" as const,
+        ...runnerMeasurements({model:x.reported_model}),
+      },
+    } : {}),
   }));
   const statRows: RunStatRow[] = rows.map((x) => ({
     started_at: x.started_at, outcome: x.outcome, cap_mb: x.cap_mb, mem_limit_mb: x.mem_limit_mb, mem_peak_mb: x.mem_peak_mb,

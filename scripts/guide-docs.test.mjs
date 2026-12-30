@@ -307,6 +307,13 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   for (const m of APPS_SRC.matchAll(/^\s*\{ key: '([a-z0-9]+)', title: (?:'([^']+)'|(CTX_APP_NAME)), desc: [^\n]*?route: '([^']+)'[^\n]*$/gm)) {
     shellApps.set(m[1], { title: m[2] || ctxName, href: /kind: 'native'/.test(m[0]) ? "#/" + m[4] : "#/app/" + m[1] });
   }
+  const brainApp = JSON.parse(read("apps/builtin/company-brain/lively-app.json"));
+  const browserApp = JSON.parse(read("apps/builtin/browser/lively-app.json"));
+  const productRoutes = read("web/lib/product-routes.ts");
+  if (productRoutes.includes("['company-brain', '#/app/knowledge']"))
+    shellApps.set("knowledge", { title: brainApp.title, href: "#/app/knowledge" });
+  if (productRoutes.includes("['browser', '#/open/browser']"))
+    shellApps.set("browser", { title: browserApp.title, href: "#/open/browser" });
   const c4bad = [];
   for (const a of APP_CARDS) {
     if (!APP_GROUPS.includes(a.group)) c4bad.push(`${a.id}: 없는 묶음 ${a.group}`);
@@ -320,6 +327,18 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   for (const g of APP_GROUPS) if (!APP_CARDS.some((a) => a.group === g)) c4bad.push(`묶음 ${g}: 카드가 없다`);
   const tryBad = LESSONS.filter((l) => l.tryIt && ![...shellApps.values()].some((s) => s.href === l.tryIt.href) && l.tryIt.href !== "#/").map((l) => `걸음 ${l.id}: 직접 해 보기 주소 ${l.tryIt.href} 가 셸의 앱 주소가 아니다`);
   ok(shellApps.size >= 15 && c4bad.length === 0 && tryBad.length === 0, `C4 앱 카드 ${APP_CARDS.length}장의 이름과 주소가 셸의 앱 목록(${shellApps.size}개)과 같다`, "  " + [...c4bad, ...tryBad].join("\n  "));
+  const appsGuide = bySlug.get("apps").md;
+  const catalog = appsGuide.split("{#builtin}")[1].split("## ")[0];
+  const expected = ["컴퍼니 브레인", "에이전트", "프로젝트", "가져오기", "대시보드", "사용 가이드", "웹 브라우저", "앱빌더"];
+  const rows = Array.from(catalog.matchAll(/^\| ([^|]+?) \|/gm), m => m[1]).filter(name => name !== "앱");
+  ok(rows.length === expected.length && expected.every(name => rows.includes(name)),
+    "C4a 가이드의 제품 목록에는 필수 세 개와 기본 네 개, 선택 한 개가 보인다", rows.join(", "));
+  ok(bySlug.get("cleanup").md.includes("컴퍼니 브레인") && bySlug.get("cleanup").md.includes("에이전트") &&
+    appsGuide.includes("업무와 호출") && appsGuide.includes("기억과 성장") && appsGuide.includes("웹 브라우저") && appsGuide.includes("암호 관리"),
+    "C4b 제품별 복원 위치와 현재 담당 설정 화면을 안내한다");
+  const visible = guide.PRODUCT_CARDS || APP_CARDS;
+  ok(visible.length === expected.length && expected.every(name => visible.some(card => card.title === name)),
+    "C4c 가이드 첫 화면에는 제품 여덟 개만 보이며 옛 기능 주소는 유지한다", visible.map(a => a.title).join(", "));
 
   const upper = [...TRACKS.flatMap((t) => [["묶음 " + t.id, t.title], ["묶음 " + t.id, t.lead]]),
     ...LESSONS.flatMap((l) => [["걸음 " + l.id, l.title], ["걸음 " + l.id, l.goal], ["걸음 " + l.id, l.md], ["걸음 " + l.id, l.tryIt ? l.tryIt.label : ""], ...(l.clip ? [["걸음 " + l.id, l.clip.label]] : []), ...l.more.map((m) => ["걸음 " + l.id, m.label])]),
@@ -461,8 +480,12 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
   const l0 = LESSONS[1];
   const f1 = f(l0.title);
   ok(f1.length > 0 && f1[0].kind === "단계" && f1[0].href === "#/learn/start/" + l0.id, "R8 걸음 제목으로 찾으면 그 걸음이 맨 앞에 온다", JSON.stringify(f1.slice(0, 3).map((h) => [h.kind, h.title])));
-  const f2 = f("휴지통", 30);
-  ok(f2.some((h) => h.kind === "앱") && f2.some((h) => h.kind === "설명서") && f2.findIndex((h) => h.kind === "앱") < f2.findIndex((h) => h.kind === "설명서"), "R8 짧은 글(앱 카드)이 설명서보다 앞에 온다", JSON.stringify(f2.slice(0, 5).map((h) => [h.kind, h.title])));
+  for (const [name, kind] of [["휴지통", "기능"], ["컴퍼니 브레인", "앱"]]) {
+    const results = f(name, 30);
+    const index = results.findIndex(h => h.kind === kind && h.title === name);
+    ok(index >= 0 && index < results.findIndex(h => h.kind === "설명서"),
+      "R8 " + name + "의 " + kind + " 카드가 설명서보다 앞에 온다", JSON.stringify(results.slice(0, 5).map(h => [h.kind, h.title])));
+  }
   const all = ["세션", "프로젝트", "가져오기", "맥락", "컴퓨터", "AI"].flatMap((w) => f(w, 30));
   ok(all.length > 20 && all.every((h) => route.guideWhereOfHash(h.href) && h.title), "R8 찾은 결과의 주소는 전부 가이드 안 주소다", JSON.stringify(all.filter((h) => !route.guideWhereOfHash(h.href)).slice(0, 3)));
   ok(f("").length === 0 && f("없는말없는말없는말").length === 0 && f("세션", 2).length === 2, "R8 빈 검색어 · 없는 말은 결과가 없고 상한을 지킨다");

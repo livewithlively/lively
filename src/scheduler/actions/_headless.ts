@@ -23,7 +23,9 @@ export async function resolveSessionTmux(sessionRef: string): Promise<string> {
 export async function injectToSession(sessionId:string,text:string) {
   const { injectPrompt }=await import("../../node/session-inject.js");
   const { deliverScheduled, scheduledSeat }=await import("../../agent-runtime/dispatched-turn.js");
-  return deliverScheduled(await scheduledSeat(sessionId),text,message=>injectPrompt(sessionId,message).then(()=>undefined));
+  const seat=await scheduledSeat(sessionId);
+  // 확인한 위치를 고정한다. 빈 문자열은 중앙으로 보내라는 뜻이고 미지정하면 같은 번호를 다시 검색한다.
+  return deliverScheduled(seat,text,message=>injectPrompt(sessionId,message,{nodeId:seat.node ?? "",harness:seat.harness}));
 }
 
 // 헤드리스 실행 신원(의뢰자) 해소 — params.requester 우선, 없으면 잡 created_by 폴백. D1(의뢰자 시트) — 그 멤버의 클로드 로그인/프로필로 과금·귀속.

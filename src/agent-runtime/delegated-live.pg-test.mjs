@@ -147,16 +147,16 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const prompt="이 요청의 결과를 한 줄로 정리해 주세요.";
     const input={prompt,harness:"codex",delegate:{node:"mini",timeout_sec:60,subpath:"a/b"}};
     const read=async()=>J([await count("org_task"),await count("org_agent_run"),await count("org_agent_job"),mini.got.length]);
-    const before=await read();
+    const before=await read(), offset=mini.got.length;
     const denied=await simulate(input,{...user,scopes:["memory"]}).then(()=>false,e=>e.status===403);
     const busy=await simulate({...input,delegate:{node:"mini",need_cpu:64}});
     const invalid=await simulate({...input,harness:"cursor"});
-    const dry=await simulate(input);
+    const dry=await simulate(input), after=await read();
     chk("위탁 모의 실행은 권한·가용량·미지원 도구를 검사하고 작업과 실행을 만들지 않는다",
       denied && busy.decision.ok===false && invalid.decision.ok===false && dry.decision.ok===true &&
       dry.decision.identity==="member" && dry.decision.settings.length===120 && !dry.decision.duplicate &&
-      !!dry.decision.cost && !!dry.decision.recipient && before===await read() && !J(dry).includes("rt-acct"),
-      {denied,busy:busy.decision.message,invalid:invalid.decision.message,dry:dry.decision.message});
+      !!dry.decision.cost && !!dry.decision.recipient && before===after && !J(dry).includes("rt-acct"),
+      {denied,busy:busy.decision.message,invalid:invalid.decision.message,dry:dry.decision.message,before,after,identity:dry.decision.identity,added:mini.got.slice(offset).map(m=>m.op)});
     const reply=await inT(()=>delegateCapabilities.find(c=>c.name==="delegate_run").handler(
       {prompt,harness:input.harness,...input.delegate,wait:false},user,{}));
     const t=await task(reply.task.id), p=last(mini,t), w=await boot(p), run=await runOf(t);

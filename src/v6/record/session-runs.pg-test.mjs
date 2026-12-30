@@ -339,6 +339,18 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   const restoredManual=(await runs(owner,W1,resumed))[0];
   chk("복원 뒤 사람이 새로 보낸 부탁은 별도 대화 요청으로 남긴다",
     restoredManual?.run!==two.run && restoredManual?.source==="web" && restoredManual.settings.purpose==="conversation");
+  const project = "box-u1-99999019", projectTask = "project-101-task-4";
+  await entry(project,"project");
+  await inW(W1,()=>attachSessionAgent(project,me,"a2"));
+  const taskState={id:project,project_id:101,invites:["u2"]};
+  await Promise.all([submit(projectTask,taskState),submit(projectTask,taskState)]);
+  const requests=await runs(owner,W1,project), [activeProject]=requests;
+  chk("프로젝트 과업 대화는 프로젝트의 경로와 담당을 확인하고 첫 입력을 한 번만 기록한다",
+    requests.length===1 && activeProject?.source==="project" && activeProject?.settings?.purpose==="conversation" &&
+      activeProject.identity==="member" && activeProject.state==="running" && activeProject.segments.length===1 && activeProject.agent==="a2");
+  await inW(W1,()=>applyNotice(project,me,{action:"phase",phase:"idle",event:projectTask}));
+  const [finishedProject]=await runs(owner,W1,project);
+  chk("프로젝트 과업의 종료 보고를 첫 입력에 연결한다",finishedProject?.state==="done" && finishedProject.run===activeProject.run);
   const trial=await inW(W1,()=>projectOpening({member:me,projectId:101,turnId:"t1234567890abcdef",persona:"프로젝트 도우미"}));
   await inW(W1,()=>dispatchProject(trial,async()=>({sessionId:"box-u1-99999019"})));
   const [pr]=await runs(owner,W1,trial.sessionId);

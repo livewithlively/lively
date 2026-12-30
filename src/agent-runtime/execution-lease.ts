@@ -116,6 +116,15 @@ export async function overdueLeases(limit=50):Promise<LeaseRow[]> {
   return rows.map(r=>row(r)!);
 }
 
+/** 대기 입력의 created_at, delivered_at과 비교할 시각도 같은 DB에서 얻는다.
+ * 게이트웨이 시계로 재면 수 ms 먼저 도착한 입력이 끝난 턴 뒤의 새 요청으로 바뀔 수 있다. */
+export async function observedPhaseAt(session:string):Promise<number|null> {
+  const row=await one(itemsPool,`SELECT EXTRACT(epoch FROM clock_timestamp())*1000 AS observed
+    FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
+      EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='reserved'))`,[session]);
+  return row ? Number(row.observed) : null;
+}
+
 /** 화면에 보일 상태(왜 기다리는지 등)만 적는다. 실행권 판정에는 쓰지 않는다. */
 export async function noteLease(run:string,attempt:string,patch:Record<string,unknown>):Promise<void> {
   await dataStores.runtime(itemsPool).query("UPDATE org_execution_lease SET state=state||$3::jsonb WHERE run_ref=$1 AND attempt=$2",[run,attempt,JSON.stringify(patch)]);

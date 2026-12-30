@@ -339,7 +339,10 @@ async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefine
 /** 바로 확정을 요청한 사람에게만 적용한다. 미리보기에서도 같은 조건에서 같은 거절 사유를 돌려준다. */
 export async function humanMayApply(c: RecordCtx, judge: string, onboarding = false): Promise<boolean> {
   if (c.surface !== "web") {
-    const adminSession = c.surface === "mcp" && !!c.admin && !c.agent && !steeredBy(c);
+    // 내부 온보딩은 요청자 칸을 생략한다. 인증 계층이 null을 보냈다면 본인의 요청임을 확인하지 못했다.
+    const ownRequest = !!c.member && (c.asker === undefined || c.asker === c.member);
+    const adminSession = c.surface === "mcp" && !!c.admin && ownRequest && !c.agent
+      && !c.steered_by && !c.self_run && c.agent_job_id == null;
     if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
     if (!onboarding && !(await recordSessionApplyEnabled())) {
       fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");

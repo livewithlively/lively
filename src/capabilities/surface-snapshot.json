@@ -4098,7 +4098,8 @@
   "mcp": true,
   "mutates": true,
   "rest": [
-   "POST /api/ui/v6/projects/:id/sessions/:sid/tasks"
+   "POST /api/ui/v6/projects/:id/sessions/:sid/tasks",
+   "PUT /api/ui/v6/projects/:id/sessions/:sid/tasks"
   ],
   "input_hash": "8d44076f9a45f5b0"
  },
@@ -7404,7 +7405,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty/preview"
   ],
-  "input_hash": "d70602efb9feefcd"
+  "input_hash": "051f2d207002f08c"
  },
  {
   "name": "agent_duty_set",
@@ -7414,7 +7415,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty"
   ],
-  "input_hash": "7c0a318c37938b63"
+  "input_hash": "090626f0cb4cbd53"
  },
  {
   "name": "agent_define",

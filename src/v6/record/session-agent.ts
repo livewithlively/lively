@@ -8,7 +8,7 @@ import type { UndoSessionCarry } from "../../sessions/gateway-capabilities.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { rulesFor } from "../../org/store/harness-rules.js";
 import { knowledgeVisWhere } from "../knowledge-common.js";
-import { effectiveRequesters, personMayRequest } from "./agent-spec.js";
+import { effectiveRequesters, personMayRequest, workStyleSection } from "./agent-spec.js";
 import { agentRecordEnabled } from "./enabled.js";
 import { conversationAssignment } from "./conversation-agent.js";
 import { agentGuidance } from "./guidance-memory.js";
@@ -341,7 +341,7 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
     "", "## 맡은 역할", String(a.charter_md ?? "").trim() || "(적지 않음)",
   ];
   const instructions=await agentGuidance(a);
-  if (instructions?.trim()) out.push("", "## 일하는 방식", instructions.trim());
+  if (instructions?.trim()) out.push("", workStyleSection(instructions));
   try {
     const fb = (await itemsPool.query(
       `SELECT f.body_md, f.author_member, COALESCE(m.display_name, f.author_member) AS author FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member

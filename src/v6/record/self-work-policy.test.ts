@@ -8,7 +8,7 @@ import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { workSettings } from "./work-brief.js";
 import { registerWrites } from "./tools-write.js";
 import { checkAgentModels } from "./work-limits.js";
-import { applyChange, RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
+import { applyChange, humanMayApply, RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
 import { dutyRevision, managedAgent, registerDutyTools, turnedOffByItself } from "./self-duty.js";
 import { applyDutyTriggers, applyTriggerChange, checkDutyLimits, planDutyTriggers, publishedSource,
   registerTriggerTools, suspendTriggers } from "./self-trigger.js";
@@ -101,6 +101,16 @@ test("대화에서 사용한 신원과 본인의 정기 실행, 책임자의 승
     assert.equal((await run("agent_duties")).editable,false);
     await assert.rejects(managedAgent(q,self,agentKey,"preview"),denied("agent_stopped"));
     await assert.rejects(managedAgent(q,self,agentKey,"write"),denied("agent_stopped"));
+  }
+});
+
+test("관리자가 직접 요청한 대화와 온보딩만 관리자 세션의 바로 확정을 사용할 수 있다",async()=>{
+  const admin:RecordCtx={...owner,surface:"mcp",admin:true};
+  // 온보딩에서 조직의 스위치 검사를 생략할 때에도 요청자 본인 확인은 생략하지 않는다.
+  assert.equal(await humanMayApply(admin,"sponsor",true),true);
+  assert.equal(await humanMayApply({...admin,asker:undefined,team_onboarding:true},"sponsor",true),true);
+  for(const caller of [{...admin,asker:null},{...admin,asker:"other"},{...admin,agent_job_id:1},{...admin,self_run:true}]) {
+    await assert.rejects(humanMayApply(caller,"sponsor",true),denied("human_only"));
   }
 });
 

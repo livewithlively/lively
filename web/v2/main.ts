@@ -3740,7 +3740,7 @@ function drawAsideSession(tab: ShellTab, s: Sess | null): TimelineHandle | null 
 //  ⚠ 바꾼 뒤 **좌측 사이드바·우패널·탭 제목이 곧바로 그 이름**이어야 한다 — 20초 폴링을 기다리게 하면 "안 바뀌었다"로 읽힌다.
 //   그래서 손에 든 목록을 먼저 고쳐 다시 그리고(낙관), 서버 목록은 뒤따라 당겨 사실로 덮는다.
 /** 세션 보관(#1719) — 터미널만 내리고 좌표·대화는 DB 에 남긴다(DELETE ?reclaim=1 = restorable).
- *  세션 탭 줄을 없애면서 입구가 [⋯ ▸ 이 세션 보관] 하나로 모였다. 확인창 정의는 session-actions.ts(#1582 규약). */
+ *  세션 탭 줄을 없애면서 입구가 [⋯ ▸ 보관] 하나로 모였다. 확인창 정의는 session-actions.ts(#1582 규약). */
 async function archiveSession(sessionId: string): Promise<void> {
   const s = findSess(sessionId);
   const name = s ? (sessText(s, projName(data, s.projectId)).main || sessionId) : sessionId;
@@ -3748,7 +3748,7 @@ async function archiveSession(sessionId: string): Promise<void> {
   if (!await confirmSessionArchive({ title: `「${name}」 세션을 보관할까요?`, working })) return;
   try {
     await api('/api/ui/terminal/sessions/' + encodeURIComponent(sessionId) + '?reclaim=1' + (s && s.node ? '&node=' + encodeURIComponent(s.node) : ''), { method: 'DELETE' });
-    toast('세션을 보관했습니다. [보관한 세션]에서 되살릴 수 있습니다.');
+    toast('세션을 보관했습니다. [에이전트]의 [지난 세션]에서 이어서 열 수 있습니다.');
     await loadData();
     drawSide(); tabsApi?.paint();
   } catch (e: any) {

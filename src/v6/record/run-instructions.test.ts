@@ -23,6 +23,14 @@ const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => (
   requesterName: "유하나", audience: { scope: "channel", placeKey: "slack:C1", memberId: null, hasExternal: false }, openings: [], ...o,
 });
 
+test("승인된 업무 기억에 제목이 있어도 일하는 방식은 한 번만 안내한다", () => {
+  for (const instructions_md of ["방식 글", "## 일하는 방식\n방식 글", "## 일하는 방식\r\n방식 글"]) {
+    const text = composeInstructions(input({agent:{...input().agent,instructions_md}}));
+    assert.equal(text.match(/^## 일하는 방식\r?$/gm)?.length, 1);
+    assert.equal(text.split("방식 글").length, 2);
+  }
+});
+
 test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다 — 사람과의 대화에는 그 말이 없고, 적힌 도구는 모두 진짜다", () => {
   const work = composeInstructions(input({ mode: "autonomous", requester: { actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "u1", appId: null } }));
   const rec = work.slice(work.indexOf("## 기록하는 법")); assert.match(rec, /시작할 때 agent_brief 로/); assert.match(rec, /금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다/); assert.match(rec, /steered_by 가 있는 것은/);

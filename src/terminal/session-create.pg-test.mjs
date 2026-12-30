@@ -1,7 +1,7 @@
 // 세션 생성은 실제 계정·권한·도구·저장소와 등록된 노드 중계를 거친다.
 // 기기에서 create를 받는 지점만 대신한다. 외부 하네스 자체의 실행 검증과는 별개다.
 import "../../scripts/test-apps-root.mjs";
-import { flowTest } from "../messenger/test-world.mjs";
+import { flowTest, until } from "../messenger/test-world.mjs";
 import { fakeComputers } from "../node/fake-computer.mjs";
 
 await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
@@ -26,13 +26,52 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       ('liv','리브','alpha','alpha','working'),('away','자리 비움','alpha','alpha','paused')`);
     await itemsPool.query(`INSERT INTO agent_default(id,agent_id,source,set_by)
       SELECT 1,id,'created','alpha' FROM agent WHERE key='liv'`);
-    await (await at("apps/seed.js")).seedBuiltinApps(undefined,undefined,{only:["ai-session","agent-record"]});
+    await (await at("apps/seed.js")).seedBuiltinApps(undefined,undefined,{only:["ai-session","agent-record","projects"]});
   });
 
   const {add,close,OPS}=await fakeComputers({at,inT,T1});
   try {
     const node=await add("station","alpha");
     const old=await add("outdated","alpha",OPS.filter(op=>op!=="sessionAssetsV2"));
+    const {resolveSessionTmux,injectToSession}=await at("scheduler/actions/_headless.js");
+    const {scheduledSeat}=await at("agent-runtime/dispatched-turn.js");
+    const {nodeSessionRow}=await at("node/registry.js");
+    const pinned="box-alpha-managed";
+    await sql("INSERT INTO org_managed_session(id,account,session_id) VALUES('daily','alpha',$1)",[pinned]);
+    async function snapshot(patch={}) {
+      const row={id:pinned,owner:"alpha",harness:"claude",kind:"managed",managed:"daily",
+        flags:{"--model":"registered"},autoApprove:false,invites:["beta"],...patch};
+      node.ws.send(JSON.stringify({t:"state",sessions:[row]}));
+      if (!await until(()=>inT(()=>{
+        const current=nodeSessionRow(node.id,pinned);
+        return current && ["owner","harness","managed","livelyMode"].every(k=>current[k]===row[k]);
+      }))) throw Error("상시 대화 보고를 받지 못했습니다.");
+    }
+    await snapshot();
+    const schedule=await inT(()=>scheduledSeat(pinned));
+    chk("등록된 원격 상시 세션의 실제 노드와 소유자를 확인한다",
+      schedule.node===node.id && schedule.owner==="alpha",schedule);
+    chk("상시 대화의 실제로 공유한 사람과 실행 옵션을 확인한다",
+      schedule.invites?.join()==="beta" && schedule.flags?.["--model"]==="registered" && schedule.autoApprove===false,schedule);
+    for (const [name,patch] of [["다른 소유자",{owner:"beta"}],["다른 하네스",{harness:"codex"}],
+      ["등록 해제",{managed:"other"}],["읽기 전용",{livelyMode:"readonly"}]]) {
+      await snapshot(patch);
+      const denied=await inT(()=>scheduledSeat(pinned)).then(()=>0,e=>e.status);
+      chk("상시 대화의 예약 요청을 보류한다 "+name,denied===409,denied);
+    }
+    await snapshot();
+    {
+      const seat=await inT(()=>resolveSessionTmux("daily"));
+      await inT(()=>injectToSession(seat,"예약한 내용"));
+      const sends=node.got.filter(m=>m.op==="sendKeys");
+      chk("원격에서 살아 있는 상시 대화를 다시 열지 않고 그 컴퓨터에 한 번만 보낸다",
+        seat===pinned && sends.length===1 && sends[0].args.id===pinned &&
+        sends[0].args.harness==="claude" && sends[0].args.text.endsWith("예약한 내용"),{seat,count:sends.length});
+    }
+    await sql("UPDATE org_managed_session SET enabled=false WHERE id='daily'");
+    await sql("INSERT INTO org_session_state(id,owner,harness,node_id,created) VALUES($1,'alpha','claude',$2,1)",[pinned,node.id]);
+    const stopped=await inT(()=>scheduledSeat(pinned)).then(()=>0,e=>e.status);
+    chk("상시 대화를 꺼 두면 같은 번호의 일반 세션으로 바꾸어 보내지 않는다",stopped===409,stopped);
     const openings=[];
     const receive=async({input,invites})=>{
       const id=input.preissued.id;
@@ -40,7 +79,7 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
         effectiveSessionAgentOf(id,user.userId),getStored(id),readPreferences(id,user.userId),
       ]));
       openings.push({id,agent,harness:input.harness,tools:stored?.selection?.tools,notes:prefs.values.notes,label:input.label,projectName:input.projectName,
-        once:prefs.values.response,prompt:input.initialPrompt,invites,
+        once:prefs.values.response,prompt:input.initialPrompt,invites,subpath:input.subpath,restrictRead:input.restrictRead,
         repeated:!!input.requestSettings || !!input.sessionSettings});
       if(input.label==="실패") throw new Error("실패");
       return {id,owner:user.userId,dir:"/work",harness:input.harness,label:"제목",flags:{},created:Math.floor(Date.now()/1000)};
@@ -85,5 +124,42 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       const code=await ask({[field]:"a".repeat(max+1)}).then(()=>200,e=>e.status);
       chk("실행 위치·담당 식별자는 자르지 않고 시작 전에 거부한다 "+field,code===400 && openings.length===5);
     }
+    for (const [name, patch] of [
+      ["과업 한 개", {taskId:1}], ["과업 여러 개", {taskIds:[1,2]}], ["프로젝트 읽기 제한", {restrictRead:true}],
+      ["개인 폴더", {projectId:1,rootKey:"home"}], ["프로젝트 이름", {projectId:1,projectName:"다른 프로젝트"}],
+      ["과업 번호 중복 입력", {projectId:1,taskId:1,taskIds:[1]}],
+    ]) {
+      const code=await ask(patch).then(()=>200,e=>e.status);
+      chk(name+" 설정은 프로젝트 번호와 맞지 않으면 시작하지 않는다",code===400 && openings.length===5);
+    }
+    const project=Number((await sql(`INSERT INTO project(level,name,status,created_by)
+      VALUES('project','첫 과업 연결 시험','active','alpha') RETURNING id`))[0].id);
+    const folder="project/"+project;
+    await sql("UPDATE project SET folder=$1 WHERE id=$2",[folder,project]);
+    const task=async (title,body,trashed=false)=>Number((await sql(`INSERT INTO project(level,parent_id,name,status,created_by,assignee,description,trashed_at)
+      VALUES('task',$1,$2,'in_progress','alpha','alpha',$3,CASE WHEN $4::boolean THEN now() END) RETURNING id`,
+      [project,title,body,trashed]))[0].id);
+    const a=await task("먼저","첫 번째 본문"), b=await task("나중","두 번째 본문"), removed=await task("폐기","휴지통의 본문",true);
+    const target={projectId:project,subpath:folder};
+    const outside=await ask({...target,subpath:folder+"9"}).then(()=>200,e=>e.status);
+    const gone=await ask({...target,taskId:removed,initialPrompt:undefined,request_settings:undefined}).then(()=>200,e=>e.status);
+    chk("프로젝트 밖 경로와 휴지통의 과업을 거부하고 첫 지시를 전달하지 않는다",
+      outside===400 && gone===400 && openings.length===5,{outside,gone});
+    const projectSession=await ask({...target,taskIds:[a,b,a],restrictRead:true,agent_key:"liv"});
+    const created=openings.at(-1), id=projectSession.session.id;
+    const [linked]=await sql(`SELECT s.owner,s.desired_project_id,s.task_id,e.source,
+      ARRAY(SELECT task_id FROM execution_session_task q WHERE q.session_id=s.id ORDER BY q.pos) AS ids
+      FROM execution_session s JOIN session_entry e ON e.session_id=s.id WHERE s.id=$1`,[id]);
+    const instructions=node.got.filter(m=>m.op==="injectFirstPrompt" && m.args.id===id).map(m=>m.args.text);
+    const first=instructions[0] ?? "";
+    chk("프로젝트와 과업을 확인한 요청은 같은 프로젝트 안에서 본인이 고른 순서로 연결된다",
+      linked?.owner==="alpha" && Number(linked.desired_project_id)===project && Number(linked.task_id)===a &&
+      linked.source==="project" && linked.ids.map(Number).join()===a+","+b,linked);
+    chk("원격 생성 전에 담당·초대·작업 폴더·도구가 확정되고 과업을 연결한 뒤 첫 지시를 한 번만 받는다",
+      created.id===id && created.agent==="liv" && created.invites.join()==="beta" && created.tools?.length===0 &&
+      created.subpath===folder && created.restrictRead===true && !created.prompt && instructions.length===1 &&
+      first.includes("1. #"+a+" «먼저»") && first.includes("2. #"+b+" «나중»") && first.includes("첫 번째 본문") &&
+      !first.includes("두 번째 본문") && first.split("첫 요청").length===2 && first.split("한 번만").length===2 &&
+      !first.includes("휴지통의 본문"),{created,count:instructions.length});
   } finally {await close();}
 });

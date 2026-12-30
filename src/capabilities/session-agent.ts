@@ -16,7 +16,7 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 import { activeConversationMember, agentContextMd, agentSkillOf, attachSessionAgent, bumpSessionContext, detachSessionAgent, sessionAgentState } from "../v6/record/session-agent.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
-import { directConversation, personalMemoryCaller } from "./session-agent-access.js";
+import { directConversation, directPersonRequest, matchesSessionHarness, personalMemoryCaller } from "./session-agent-access.js";
 
 async function requireOn(): Promise<void> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
@@ -34,8 +34,17 @@ async function sessionOf(user: LivelyUser, ctx: CapabilityCtx | undefined, input
   return { session, member };
 }
 
+async function sessionForChange(user: LivelyUser, ctx: CapabilityCtx | undefined, input: { session?: unknown }) {
+  const place = await sessionOf(user, ctx, input);
+  if (ctx?.readOnly || user.sessionCredential?.purpose === "hook" || !directPersonRequest(user, ctx)
+      || !await matchesSessionHarness(ctx)) {
+    throw new HttpError(403, "담당을 바꾸려면 직접 연 대화나 담당 설정 화면에서 요청해 주세요.");
+  }
+  return place;
+}
+
 async function personalContext(user: LivelyUser, ctx: CapabilityCtx | undefined, session: string): Promise<boolean> {
-  if (!personalMemoryCaller(user, ctx)) return false;
+  if (!personalMemoryCaller(user, ctx) || !await matchesSessionHarness(ctx)) return false;
   if (ctx?.session === session || user.sessionCredential?.sessionId === session) return true;
   return (await import("./record-identity.js")).isHumanSurface(user, ctx);
 }
@@ -56,7 +65,7 @@ const sessionAgentAttach: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/session-agent/attach"], parse: (req) => ({ agent: (req.body ?? {}).agent, session: (req.body ?? {}).session }) }] },
   handler: async (input: { agent?: unknown; session?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     await requireOn();
-    const { session, member } = await sessionOf(user, ctx, input);
+    const { session, member } = await sessionForChange(user, ctx, input);
     const key = typeof input.agent === "string" ? input.agent.trim() : "";
     const a = key ? (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [key])).rows[0] as Record<string, unknown> | undefined : undefined;
     if (!a) throw new HttpError(404, `에이전트 '${key}' 가 없습니다`);
@@ -86,7 +95,7 @@ const sessionAgentDetach: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/session-agent/detach"], parse: (req) => ({ session: (req.body ?? {}).session }) }] },
   handler: async (input: { session?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     //  떼기는 기능이 꺼져 있어도 된다 — 꺼진 동안 떼지 못하면 다시 켜는 순간 그 붙임이 살아난다(격리 리뷰 4단계 R1 F8).
-    const { session, member } = await sessionOf(user, ctx, input);
+    const { session, member } = await sessionForChange(user, ctx, input);
     const detached = await detachSessionAgent(session, member);
     if (detached) await bumpSessionContext(session, member).catch(() => false);
     const { restart_required } = detached ? await refreshAssets(session, member) : { restart_required: false };

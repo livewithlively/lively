@@ -87,6 +87,17 @@ try {
   const h6 = [];
   for (const extra of [{ appId: "some-app" }, { oauthClientId: "c1" }, { toolCeiling: ["agent_brief"] }, { appServer: true }, { appAddress: "pub" }]) h6.push(await isHumanSurface(dbUser(GROWTH, login, extra), WEB));
   chk("H6 로그인 토큰 + 화면 표식이어도 앱 · OAuth · 도구 상한 · 앱 서버 · 앱 주소 자격은 사람의 화면이 아니다", h6.every((x) => x === false), h6);
+  const indirect=[
+    [{appCallId:1}], [{appJobId:1}], [{entrustedBy:OWNER}],
+    [{sessionCredential:{workspaceId:"indirect",sessionId:"box-rid-mine",purpose:"mcp"}}],
+    [{},{source:"app-server"}], [{},{nested:true}], [{},{batch:true}],
+  ];
+  let approved=0;
+  for (const [extra,ctx] of indirect) {
+    if (await isHumanSurface(dbUser(GROWTH,login,extra),{...WEB,...ctx})) approved++;
+    if (await isHumanSurface({...cookie(GROWTH),...extra},{...WEB,...ctx})) approved++;
+  }
+  chk("H6a 앱의 대리 호출·작업·대화 자격과 일괄·안쪽 실행은 사람의 화면에서 승인한 요청이 아니다",approved===0,approved);
   chk("H7 남의 로그인 토큰 지문을 실은 주체는 사람의 화면이 아니다", await isHumanSurface(dbUser(GROWTH, otherLogin), WEB) === false);
   chk("H8 회수된 로그인 토큰은 사람의 화면이 아니다", await isHumanSurface(dbUser(GROWTH, revoked), WEB) === false);
 
@@ -140,6 +151,22 @@ try {
   chk("A3a 세션 자격으로 원래 대화의 담당만 사용한다", here.session_id==="box-rid-mine" && here.agent===a3a.agent);
   chk("A3b 두 대화에 모두 참여해도 다른 대화나 다른 웍스의 자격으로 기록할 수 없다",
     crossed.code==="forbidden" && otherWs.code==="forbidden");
+  const { dutyAsker } = await import(`${D}/v6/record/self-duty.js`);
+  const hook=bound();
+  hook.sessionCredential.purpose="hook";
+  const hooked=await recordCtxOf(hook,mcp("box-rid-mine"),{},allow);
+  chk("A3e 같은 대화의 훅에서 담당 안내를 읽어도 예약 요청자 본인으로 승인하지 않는다",
+    hooked.agent===here.agent && hooked.asker===null && dutyAsker(hooked)===null);
+  const imposters=[];
+  const indirectActors=[...indirect, [{appAddress:"pub"}], [{appServer:true}], [{oauthClientId:"client"}],
+    [{tokenSource:"surface"}], [{toolCeiling:["agent_duties"]}]];
+  for(const [n,[extra,ctx]] of indirectActors.entries()){
+    const request=await attempt(()=>recordCtxOf(dbUser(GROWTH,login,extra),{...mcp("box-rid-mine"),...ctx}, {}, allow));
+    if(request.out && (request.out.asker || request.out.steered_by || dutyAsker(request.out))) imposters.push(n);
+  }
+  chk("A3c 대리 호출·작업 자격은 대화 상대가 예약 계정 지정을 부탁한 것으로 보지 않는다",imposters.length===0,imposters);
+  chk("A3d 직접 연 대화와 화면만 예약 요청자 본인을 확인한다",dutyAsker(here)===GROWTH
+    && dutyAsker(await recordCtxOf(cookie(GROWTH),WEB,{},deny))===GROWTH);
   const a4 = await recordCtxOf(cookie(GROWTH), { source: "web", session: "box-rid-mine" }, {}, allow);
   chk("A4 사람의 화면에서는 세션 머리글이 있어도 에이전트로 부르지 않는다", a4.surface === "web" && a4.agent === null, a4);
   const a5 = await recordCtxOf(dbUser(GROWTH, sessionTok), mcp("box-rid-old"), {}, allow);
@@ -203,6 +230,24 @@ try {
   const getParse = cap("decision_list").expose.rest[0].parse;
   const gp = getParse({ params: {}, query: { goal_id: "7", limit: "5", q: "가격" }, body: {} });
   chk("E5 REST 입력 — GET 의 수 입력은 글자에서 수로 읽힌다", gp.goal_id === 7 && gp.limit === 5 && gp.q === "가격", gp);
+
+  // 조직이 관리자의 대화에서 바로 확정을 켰어도 관리자와 같은 이름으로 동작하는 앱에 그 권한을 주지 않는다.
+  const {setRecordSessionApply}=await import(`${D}/v6/record/enabled.js`);
+  await setRecordSessionApply(true,GROWTH,"pgt");
+  const createAsAdmin=(key,extra={})=>attempt(()=>cap("agent_define").handler({
+    key,name:"승인 검사",sponsor_member:GROWTH,charter_md:"본인 요청만 확인합니다.",reason:"승인 경로 시험",apply:true,
+  },{...dbUser(GROWTH,sessionTok),scopes:adminScopes,...extra},{source:"mcp"}));
+  const directApproval=await createAsAdmin("rid-direct");
+  chk("E6 바로 확정을 켜면 관리자가 자기 대화에서 직접 낸 변경은 승인된다",
+    directApproval.out?.status==="applied" && directApproval.out?.confirmed_via==="session",directApproval.status);
+  const rejected=[];
+  for(const [n,identity] of [{appServer:true},{entrustedBy:OWNER},{oauthClientId:"other"},{sessionCredential:hook.sessionCredential}].entries()){
+    const request=await createAsAdmin("rid-indirect-"+n,identity);
+    if(request.status!==403) rejected.push(n);
+  }
+  chk("E6 관리자 명의의 앱·대리·외부·훅 요청은 바로 확정되지 않고 담당을 만들지 않는다",
+    !rejected.length && !(await itemsPool.query("SELECT 1 FROM agent WHERE key LIKE 'rid-indirect-%'")).rowCount,rejected);
+  await setRecordSessionApply(false,GROWTH,"pgt");
 } catch (e) {
   fail++;
   console.error("FAIL 예외 —", e?.stack || e);

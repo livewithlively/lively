@@ -18,6 +18,12 @@ export const AGENT_TOOLS_MAX = 60;
 /** 기본 도구에서 뺄 수 있는 수 — 기본 도구 전부(약 400개)를 하나씩 끌 수 있게. 거의 다 뺄 것이면 «구성원과 같은 기본 도구» 를 끄고 고르는 편이 낫다. */
 export const AGENT_TOOLS_OFF_MAX = 600;
 export const INSTRUCTIONS_MAX = 12000;
+
+/** 기존 팀 온보딩 문서에는 제목까지 들어 있다. 승인 원문을 바꾸지 않고 빠진 제목만 채운다. */
+export function workStyleSection(body: string): string {
+  const text = body.trim();
+  return /^##[ \t]+일하는 방식[ \t]*(?:\r?\n|$)/u.test(text) ? text : "## 일하는 방식\n" + text;
+}
 /** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
 export const CHARTER_MAX = 4000;
 export const FEEDBACK_MAX = 4000;

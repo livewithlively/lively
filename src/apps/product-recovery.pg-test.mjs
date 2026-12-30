@@ -6,7 +6,7 @@ await policyWorld("os_recover",async({W1,W2,attempt,chk,inW,scopes,sql})=>{
   const {registry}=await import(`${D}/capabilities/index.js`);
   const {deleteProject,deleteTaskNode}=await import(`${D}/v6/project-store.js`);
   const {deleteSource}=await import(`${D}/v6/source-store.js`);
-  const {deleteKnowledge}=await import(`${D}/v6/knowledge-store.js`);
+  const {deleteKnowledge,restoreKnowledge}=await import(`${D}/v6/knowledge-store.js`);
   const {deleteCategory}=await import(`${D}/v6/category-store.js`);
   const who={source:"web",actor:"u1"};
   const call=(name,input,ws=W1,viewer="u1")=>inW(ws,()=>registry.get(name).handler(input,{userId:viewer,memberId:viewer,scopes,tokenSource:"session"},{...who,viewer}));
@@ -72,7 +72,16 @@ await policyWorld("os_recover",async({W1,W2,attempt,chk,inW,scopes,sql})=>{
   chk("07 원본 세부 자료와 인용을 보존하며 응답으로 원본 필드를 더 공개하지 않는다",
     (await q("SELECT s.raw->>'detail' AS raw FROM source s JOIN knowledge_source k ON k.source_id=s.id WHERE s.id=$1",[src]))[0]?.raw==="보존할 원문" && !JSON.stringify(applied).includes("보존할 원문"));
   chk("15 지식은 이름, 원문과 분류는 번호로 조회한다",(await attempt(()=>impact("knowledge","os-item"))).out?.relations?.some(r=>r.kind==="knowledge_source" && r.count===1));
-  await inW(W1,()=>deleteKnowledge("os-item",who));
+  const deleted=await inW(W1,()=>deleteKnowledge("os-item",who));
+  const {recoveryPreview}=await import(`${D}/apps/recovery.js`);
+  const previewFor=before=>inW(W1,()=>recoveryPreview("knowledge","os-item",before));
+  const changedDocument={...deleted,body_md:"바뀐 본문"};
+  chk("19 삭제 당시 시각을 포함한 원본도 감사 기록과 같은 방식으로 비교한다",
+    (await attempt(()=>previewFor(deleted))).out?.recovery==="complete");
+  chk("20 본문이 바뀐 사본의 미리보기와 복구를 모두 거부하고 삭제 상태를 유지한다",
+    (await attempt(()=>previewFor(changedDocument))).status===409 &&
+    (await attempt(()=>inW(W1,()=>restoreKnowledge(changedDocument,who)))).status===409 &&
+    !(await q("SELECT 1 FROM knowledge WHERE name='os-item'")).length);
   await restore("knowledge","os-item");
   chk("08 같은 인용을 지식 쪽에서 복원해도 중복되지 않는다",(await q("SELECT * FROM knowledge_source WHERE name='os-item'")).length===1);
   const cat=await getId("INSERT INTO category(key,name) VALUES ('os-6933','분류')");

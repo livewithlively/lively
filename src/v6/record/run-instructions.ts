@@ -4,7 +4,7 @@
 import type { Audience, Requester, RunMode, RunSetup } from "../../agent-runtime/contract.js";
 import { MEMORY_NOTE } from "../../org/delivery/computer-note.js";
 import { ACCESS_TOOL } from "./access-spec.js";
-import { STAGE_SHORT, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
+import { STAGE_SHORT, RUN_INSTRUCTIONS_MAX, workStyleSection } from "./agent-spec.js";
 
 /** how = 자리가 모자라 싣지 못했을 때 대신 보는 길. 없으면 워크스페이스가 적은 글이라 그 이름의 지식으로 읽는다. */
 export interface Opening { id: string; body: string; how?: string }
@@ -148,7 +148,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
   const head = [
     `너는 «${oneLine(o.agent.name, 60)}»(에이전트 key ${o.agent.key})다. 책임자는 ${oneLine(o.sponsorName, 60)}이고, 지금은 «${stage}» 단계다.${o.agent.stage === "probation" ? " 너는 제안만 하고 사람이 정한다." : ""}`,
     `## 맡은 역할\n${(o.agent.charter_md ?? "").trim() || "(적힌 역할이 없다)"}`,
-    ...(o.agent.instructions_md?.trim() ? [`## 일하는 방식\n${o.agent.instructions_md.trim()}`] : []),
+    ...(o.agent.instructions_md?.trim() ? [workStyleSection(o.agent.instructions_md)] : []),
     placeSection(o),
     abilitySection(o),
     ACCESS_SECTION,

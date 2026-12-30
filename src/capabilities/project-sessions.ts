@@ -12,7 +12,7 @@ const sessionId=z.string().trim().min(1).max(256);
 const order=z.array(idSchema).max(30);
 const forSession={id:idSchema,session_id:sessionId};
 const queuePath="/api/ui/v6/projects/:id/sessions/:sid/tasks";
-const parseSession=(req:{params:Record<string,unknown>})=>({id:Number(req.params.id),session_id:String(req.params.sid??"")});
+const parseSession=(req:{params:Record<string,unknown>})=>({id:Number(req.params.id),session_id:String(req.params.sid??"").trim()});
 
 // 세션의 목록·과업은 본인의 신원으로만 확인한다. 프로젝트를 읽을 수 있어도 남의 세션 순서를 고치지 못한다.
 function ownMember(user:LivelyUser) {
@@ -95,8 +95,15 @@ export const projectSessionCapabilities:Capability[]=[
   {
     name:"project_session_tasks_set_v6",title:"세션의 과업 순서",scope:"memory",mutates:true,strictInput:true,
     description:"내 세션에 맡길 이 프로젝트의 과업 번호를 순서대로 최대 30개 지정합니다. 빈 배열은 할당 목록을 비웁니다.",
-    input:{...forSession,taskIds:order},expose:{mcp:true,rest:[{method:"POST",paths:[queuePath],
-      parse:r=>({...parseSession(r),taskIds:r.body?.taskIds})}]},
+    input:{...forSession,taskIds:order},expose:{mcp:true,rest:[
+      {method:"POST", paths:[queuePath], parse:r=>({...parseSession(r),taskIds:r.body?.taskIds})},
+      // 기존 프로젝트 화면에서는 번호를 문자열로도 보낸다. 실제 권한·중복·소속 검사는 같다.
+      {method:"PUT", paths:[queuePath], parse:r=>{
+        const ids: unknown = r.body?.taskIds;
+        if (!Array.isArray(ids)) throw new HttpError(400,"taskIds(순서대로 태스크 번호 배열)가 필요합니다");
+        return {...parseSession(r), taskIds:ids.map(v=>typeof v==="string" && /^\d+$/.test(v) ? Number(v) : v)};
+      }},
+    ]},
     async handler({id,session_id:sid,taskIds},user) {
       return projectQueueUpdate(user,id,sid,taskIds);
     },

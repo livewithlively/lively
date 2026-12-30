@@ -187,6 +187,11 @@ try {
     eq("C1 사람이 화면에서 답하면 그 이름과 종류로 저장되고 요청이 끝난다", [done.ask.status, done.ask.result.env, (await values("ann")).filter((s) => s[0] === "DEPLOY_KEY"), await open()], ["done", "DEPLOY_KEY", [["DEPLOY_KEY", "file", true, `${V5}\n끝`]], []]);
     const b = await ask({ env: "NPM_TOKEN" }), c = await ask({ env: "LATER" });
     eq("C3 걸기 전부터 있던 값이면 열려 있고, 저장 위치가 «바꿉니다» 를 말한다", [(await open()).sort(), b.payload.dest.endsWith("이미 저장된 값을 바꿉니다."), c.payload.dest.includes("바꿉니다")], [[b.id, c.id].sort(), true, false]);
+    // 앱의 시계가 DB의 앞이나 뒤에 있어도 채워 둔 값과 새로 입력한 값을 구별해야 한다.
+    await q(`UPDATE org_session_ask SET payload=jsonb_set(payload,'{at}',to_jsonb(
+      created_at + CASE WHEN id=$1 THEN interval '-1 day' ELSE interval '1 day' END
+    )) WHERE id IN ($1,$2)`,[b.id,c.id]);
+    eq("C3 앱 시각이 DB보다 빠르거나 느려도 요청 전 저장은 교체를 기다린다", (await open()).sort(), [b.id, c.id].sort());
     await set("ann", "LATER", V2);
     eq("C3 건 뒤 다른 화면에서 저장하면 닫힌다", await open(), [b.id]);
     eq("C3 저장할 수 없는 이름은 요청이 생기지 않는다", [await refused(ask({ env: "PATH" })), (await q(`SELECT count(*)::int AS n FROM org_session_ask`))[0].n], [400, 3]);

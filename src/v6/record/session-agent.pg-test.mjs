@@ -134,6 +134,24 @@ try {
   const ownerOnly = await sessionProjectContext(human(OTHER), openingId, -1);
   chk("프로젝트가 없는 첫 입력 전에 역할을 결정하고 다른 사람과 다음 입력에는 다시 싣지 않는다",
     starts === 1 && /가온/.test(role) && !next.agent_context && !ownerOnly.agent_context && !ownerOnly.found);
+  await sql("INSERT INTO org_session_state(id,owner,harness,dir) VALUES($1,$2,'codex','/tmp') ON CONFLICT DO NOTHING",[openingId,MATE]);
+  const currentAttachment=async()=> (await sql(`SELECT id FROM org_session_agent
+    WHERE session_id=$1 AND member_id=$2 AND detached_at IS NULL`,[openingId,MATE]))[0]?.id;
+  const firstAttachment=await currentAttachment();
+  const indirect=[
+    [{},{nested:true}],[{},{agent:"claude-code"}],[{},{readOnly:true}],
+    [{sessionCredential:{workspaceId:currentWorkspaceId(),sessionId:openingId,purpose:"hook"}}],
+    [{tokenSource:"surface"}],[{oauthClientId:"external"}],
+  ];
+  const applied=[];
+  for(const [n,[identity,flags]] of indirect.entries()){
+    const actor={...human(MATE),...identity},ctx={source:"mcp",session:openingId,...flags};
+    const drop=await attempt(()=>cap("session_agent_detach").handler({},actor,ctx));
+    const add=await attempt(()=>cap("session_agent_attach").handler({agent:"sa-main"},actor,ctx));
+    if(drop.status!==403 || add.status!==403) applied.push(n);
+  }
+  chk("안쪽 실행·다른 하네스·읽기 전용·훅·대리 호출은 바깥 대화 담당을 교체하거나 해제할 수 없다",
+    !applied.length && !!firstAttachment && await currentAttachment()===firstAttachment,applied);
   await cap("session_agent_detach").handler({}, human(MATE), { session: openingId });
   const failed = "box-sa-mate-5639abcf";
   const broken = await attempt(() => withInitialAgent({ ...launchInput, preissued: { ...launchInput.preissued, id: failed } }, MATE, "test-node",

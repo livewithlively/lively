@@ -92,8 +92,9 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
   await wait();
   check(calls.length === 2 && calls[1].session_assets.skills === null && rendered().includes('다시 시작해야 함'),
     '상속 복귀는 null로 전송하고 재시작 필요를 알림');
-  check(rendered().includes('작업이 끝나면') && rendered().includes('[보관]') && rendered().includes('[지난 세션]') &&
-    rendered().includes('[이어서 열기]'), '새 대화를 만들지 않고 변경한 설정을 적용하는 순서 안내');
+  const guide = [...document.querySelectorAll('[role="dialog"] .st-nt')].find(node => node.textContent.includes('작업이 끝나면'));
+  check(guide && [...guide.querySelectorAll('say-name')].map(n => n.textContent).join('/') === '보관/지난 세션/이어서 열기',
+    '새 대화를 만들지 않고 변경한 설정을 적용하는 순서 안내');
   dismiss();
   await wait();
   assetsEditable = false;

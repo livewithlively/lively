@@ -11,6 +11,17 @@ export function selectedWork(params: URLSearchParams): WorkSelection | null {
   return task ? { kind: 't', id: task } : project ? { kind: 'p', id: project } : null;
 }
 
+/** 업무 목록과 주기 안에 있는 링크도 같은 프로젝트·과업에 남는다. 다른 화면의 주소나 명시된 선택은 바꾸지 않는다. */
+export function keepWorkInPlan(hash: string, current?: URLSearchParams | null): string {
+  const selected = current && selectedWork(current);
+  if (!selected || !/^#\/agile(?:\/(?:scrum|retro|backlog))?(?:\?|$)/.test(hash)) return hash;
+  const [path, query] = hash.split('?');
+  const target = new URLSearchParams(query);
+  if (target.has('project_id') || target.has('task_id')) return hash;
+  target.set(selected.kind === 'p' ? 'project_id' : 'task_id', String(selected.id));
+  return path + '?' + target;
+}
+
 function selectedInProject(route: string): WorkSelection | null {
   const path = /^#\/(?:app\/)?projects2\/(p|t)\/(\d+)(?:[/?]|$)/.exec(route);
   const id = numberOf(path?.[2]);

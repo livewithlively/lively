@@ -28,8 +28,9 @@ import { denyLifecycleChange } from "./lifecycle-guard.js";
 import { denyMirrorContentWrite } from "./mirror-guard.js";
 import { proposeRevision, pendingStagedRevisionId } from "../../v6/knowledge-revision-store.js";
 import {
-  assertKnowledgeWritable, assertKnowledgeAnnotatable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo, withPointerMask,
+  assertKnowledgeWritable, assertKnowledgeAnnotatable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo, withPointerMask, isSessionCall,
 } from "./shared.js";
+import { matchesSessionCredential } from "../session-agent-access.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 body_md 전체를 튕기지 않게 한다(서버 조정 + 응답 capped).
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "../soft-cap.js";
 import { assertNoContentSecrets, assertNoSecretKeys } from "../content-secrets.js";
@@ -238,6 +239,9 @@ export const knowledgeSave: Capability = {
       }
       return writeMemory(user, ctx, input);
     }
+    // 대화에 지정한 저장 규약·공개 범위도 바뀌므로 저장 전에 자격과 대화가 같은지 확인한다.
+    if (!matchesSessionCredential(user,ctx?.session))
+      throw new HttpError(403,"이 자격을 발급한 대화에서 지식을 저장해 주세요.");
     if (input.pinned !== undefined) throw new HttpError(400,"고정 여부는 개인 기억을 저장할 때 지정하세요.");
     // #1442 짧은 메타 필드 조정 — **맨 앞에서 한 번**. 아래 경로 전체(인입 게이트·리비전 제안·store)가
     //  조정된 값을 보게 하려면 여기여야 한다. capped(조정 보고)는 성공 return 마다 실어 호출자가 반드시 본다.
@@ -702,7 +706,7 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
     if (k.lifecycle === "active" && Number.isSafeInteger(Number(k.version)) && Number(k.version)>0) {
       const { publishKnowledgeSaved } = await import("../../apps/product-events.js");
-      if (ctx?.session && !ctx.incognito && !user.appId) {
+      if (ctx?.session && isSessionCall(user,ctx)) {
         const { logKnowledgeSearch } = await import("../../v6/knowledge-search-log-store.js");
         void logKnowledgeSearch({tool:"save",member:user.userId,session:ctx.session,names:[name],versions:[Number(k.version)]});
       }

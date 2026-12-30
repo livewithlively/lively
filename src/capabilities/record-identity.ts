@@ -28,7 +28,7 @@ import { canAttach } from "../terminal/terminal-sessions.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
 import { resolveSourceViewer } from "../v6/source-store.js";
 import { RecordError, type RecordCallCtx, type SessionRead, type Surface } from "../v6/record/service.js";
-import { matchesSessionCredential } from "./session-agent-access.js";
+import { directPersonRequest, matchesSessionCredential, matchesSessionHarness } from "./session-agent-access.js";
 
 /**
  * 사람이 자기 컴퓨터를 연결해 받는 로그인 토큰의 이름표.
@@ -53,7 +53,7 @@ export async function isPersonalLoginToken(user: LivelyUser): Promise<boolean> {
 /** 이 요청이 사람의 화면에서 온 것인가(머리말 «사람의 화면인가»). */
 export async function isHumanSurface(user: LivelyUser | undefined, ctx: CapabilityCtx | undefined): Promise<boolean> {
   if (!user?.userId || ctx?.source === "mcp") return false;
-  if (user.run || user.oauthClientId || user.appId || user.appServer === true || user.toolCeiling != null || user.appAddress != null) return false;
+  if (user.sessionCredential || !directPersonRequest(user, ctx)) return false;
   if (user.tokenSource === "session") return true;
   if (user.tokenSource !== "db" || ctx?.client !== WEB_UI_CLIENT) return false;
   return isPersonalLoginToken(user);
@@ -172,6 +172,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const claimed = ctx?.session ? String(ctx.session) : null;
   if (!matchesSessionCredential(user, claimed)) throw new RecordError("forbidden", "이 대화에서 발급한 자격으로는 다른 대화에 기록을 남길 수 없습니다.");
   const sessionId = claimed && member && (await deps.sessionAllowed(claimed, member)) ? claimed : null;
+  const direct = directPersonRequest(user, ctx) && (!claimed || (!!sessionId && await matchesSessionHarness(ctx)));
   let agent: string | null = null;
   let agentJobId: number | null = null;
   let steeredBy: string | null = null;
@@ -209,7 +210,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
         // 예전 앱 토큰은 작업에 저장한 담당이 없으면 누구의 결정권도 대신할 수 없다.
         if (jobId != null || opts.askedAgent) throw new RecordError("forbidden", "앱에서 업무를 맡길 담당을 지정해 다시 시작해 주세요.");
       }
-    } else if (sessionId && member && user.toolCeiling == null && !user.appServer && !user.appAddress) {
+    } else if (sessionId && member && direct) {
       const { effectiveSessionAgentOf } = await import("../v6/record/session-agent.js");
       const attached = await effectiveSessionAgentOf(sessionId, member);
       const asked = typeof opts.askedAgent === "string" && opts.askedAgent ? opts.askedAgent : null;
@@ -223,7 +224,8 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const srcAll = member ? (await resolveSourceViewer(member)) === null : false;
   return {
     surface, member, admin: isAdmin(user), agent,
-    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy, asker: inRun ? inRun.asker : own || user.appId ? null : member, self_run: inRun?.self ?? false, src_all: srcAll,
+    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy,
+    asker: inRun ? inRun.asker : direct && user.sessionCredential?.purpose !== "hook" ? member : null, self_run: inRun?.self ?? false, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
   };
 }

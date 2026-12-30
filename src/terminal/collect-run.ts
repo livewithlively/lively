@@ -196,13 +196,16 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
   const osUser = await resolveMemberOsUser(userSlug(user));
   const home = loginHomeOf(osUser);
   const dir = collectRunDir(home, runId);
-  const job = collectJob({
+  const configured = collectJob({
     runId, home, prompt,
     model: input.model, maxTurns: input.maxTurns ?? maxTurns, timeoutSec: input.timeoutSec, apps,
   });
+  const { collectOpening } = await import("../agent-runtime/collect-opening.js");
+  const { readGuide } = await import("../agent-runtime/guide-store.js");
+  const { job, report } = collectOpening(configured, mode, await readGuide(), mode === "collect" && input.trigger === "schedule");
   const started = new Date();
   const deadline = started.getTime() + job.timeoutSec * 1000 + GRACE_MS;
-  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan };
+  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan, settings: report };
   if (!await reserveCollectRun(reservation)) throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   const rec: RunRec = {
     runId, owner, user, osUser, dir, deadline,

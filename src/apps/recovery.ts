@@ -1,6 +1,5 @@
 // 복구 순서와 대상은 앱이 선언한다. DELETE와 같은 트랜잭션에서 원본을 잠근 뒤 사본을 만든다.
 // 이전 판의 감사 기록만 있으면 그때 보관한 열만 되살린다. 화면과 감사 조회로 복구용 사본을 반환하지 않는다.
-import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { registeredTable } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
@@ -89,14 +88,15 @@ export async function preserveDeletion(db:PoolClient,entity:TrashEntity,key:stri
 // 목록에 제목을 보일 수 있어도 연결된 다른 원문의 내용·이름은 보여 주지 않는다.
 export async function recoveryPreview(entity:TrashEntity,key:string,before:Snapshot) {
   const plan=recoveries[entity];
-  const result=await itemsPool.query<{before:Snapshot,op:string,counts:Record<string,number>|null}>(`
-    SELECT a.before,a.op,
+  // 삭제 함수가 반환한 Date도 감사 기록과 동일하게 JSON으로 직렬화해 대조한다.
+  const result=await itemsPool.query<{matches:boolean,op:string,counts:Record<string,number>|null}>(`
+    SELECT a.before=$3::jsonb AS matches,a.op,
       (SELECT jsonb_object_agg(k,jsonb_array_length(v)) FROM jsonb_each(b.data) e(k,v)
          WHERE jsonb_typeof(v)='array') AS counts
     FROM org_content_audit a LEFT JOIN ${plan.archive} b ON a.id=b.audit_id AND b.tenant_id=a.tenant_id
-    WHERE a.entity=$1 AND a.entity_key=$2 ORDER BY a.at DESC,a.id DESC LIMIT 1`,[entity,key]);
+    WHERE a.entity=$1 AND a.entity_key=$2 ORDER BY a.at DESC,a.id DESC LIMIT 1`,[entity,key,JSON.stringify(before)]);
   const current=result.rows[0];
-  if(current?.op!=="delete" || !isDeepStrictEqual(current.before,before))
+  if(current?.op!=="delete" || !current.matches)
     throw new HttpError(409,"삭제 기록이 바뀌었습니다. 목록을 다시 열어 주세요.");
   const counts=current.counts;
   return describeImpact(entity,counts);
@@ -144,10 +144,10 @@ export async function restoreOwned<T>(db:PoolClient, entity:TrashEntity,key:stri
   before:Snapshot,ctx?:WriteCtx,repair?:{lifecycle:"archived",superseded_by:null}):Promise<T> {
   const plan=recoveries[entity];
   const {rows,pointers}=inventory(plan);
-  const locked=(await db.query<{id:string,op:string,before:Snapshot}>(`
-    SELECT id::text,op,before FROM org_content_audit WHERE entity=$1 AND entity_key=$2
-    ORDER BY at DESC,id DESC LIMIT 1 FOR UPDATE`,[entity,key])).rows[0];
-  if(locked && (locked.op!=="delete" || !isDeepStrictEqual(locked.before,before)))
+  const locked=(await db.query<{id:string,op:string,matches:boolean}>(`
+    SELECT id::text,op,before=$3::jsonb AS matches FROM org_content_audit WHERE entity=$1 AND entity_key=$2
+    ORDER BY at DESC,id DESC LIMIT 1 FOR UPDATE`,[entity,key,JSON.stringify(before)])).rows[0];
+  if(locked && (locked.op!=="delete" || !locked.matches))
     throw new HttpError(409,"삭제 기록이 바뀌었습니다. 목록을 다시 열어 주세요.");
   const id=locked?.id;
   const saved=await db.query<{kind:string,cols:string}>(`

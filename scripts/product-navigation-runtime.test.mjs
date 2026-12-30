@@ -17,6 +17,7 @@ const bundle = buildSync({
     "export * from './web/v2/apps.ts'",
     "export * from './web/v2/product-nav.ts'",
     "export * from './web/lib/product-routes.ts'",
+    "export * from './web/lib/project-navigation.ts'",
     "export { state } from './web/core.ts'",
   ].join('\n'), loader: 'ts', resolveDir: root },
   bundle: true, write: false, format: 'iife', globalName: 'P', target: 'es2022',
@@ -82,6 +83,14 @@ async function run() {
   show('#/projects2/p/73');
   check(href('스크럼') === '#/agile/scrum?project_id=73' && href('계획') === '#/agile?project_id=73' &&
     href('회고') === '#/agile/retro?project_id=73', '프로젝트를 유지하며 계획·스크럼·회고로');
+  const fromProject = new URLSearchParams('project_id=73&i=23&copy=plan');
+  const fromTask = new URLSearchParams('task_id=95&c=3');
+  check(P.keepWorkInPlan('#/agile/scrum', fromProject) === '#/agile/scrum?project_id=73' &&
+    P.keepWorkInPlan('#/agile?new=cycle', fromTask) === '#/agile?new=cycle&task_id=95',
+    '계획의 내부 링크에서도 선택을 옮기되 이전 편집 내용은 보내지 않음');
+  check(P.keepWorkInPlan('#/agile?task_id=123', fromProject) === '#/agile?task_id=123' &&
+    P.keepWorkInPlan('#/agile/backlog', new URLSearchParams('project_id=1&task_id=2')) === '#/agile/backlog' &&
+    P.keepWorkInPlan('#/p/34', fromProject) === '#/p/34', '다른 선택과 다른 화면은 보존하고 모호한 선택은 무시');
   show('#/agile/retro?project_id=73&c=9');
   check(chosen() === '회고' && href('프로젝트') === '#/projects2/p/73', '회고에서 원래 프로젝트로');
   check(new URLSearchParams(href('계획').split('?')[1]).get('c') === '9', '회고에서 선택한 주기로 돌아감');

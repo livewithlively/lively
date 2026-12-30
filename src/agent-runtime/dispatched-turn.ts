@@ -91,14 +91,14 @@ export async function dispatchProject<T>(o:Opening,spawn:()=>Promise<T>) {
 
 /** 상시 세션은 일반 대화의 복원 표에 없을 수 있다. 편집용 이름으로 세션 주인을 추측하지 않는다. */
 export async function scheduledSeat(sessionId:string):Promise<Seat> {
-  const { managedAccount }=await import("../sessions/managed-sessions.js");
-  const rows=(await itemsPool.query(`SELECT m.account,m.harness,m.flags,m.auto_approve FROM org_managed_session m
+  const { managedAccount,managedNode }=await import("../sessions/managed-sessions.js");
+  const rows=(await itemsPool.query(`SELECT m.id,m.session_id,m.account,m.harness,m.flags,m.auto_approve FROM org_managed_session m
     WHERE m.session_id=$1 AND m.enabled`,[sessionId])).rows;
   if(rows.length>1) throw new HttpError(409,"이 세션에 연결된 상시 세션이 여러 개입니다. 연결을 확인해 주세요.");
   const managed=rows[0];
   if(managed) return {
     id:sessionId,owner:managedAccount(managed),harness:managed.harness || "claude",
-    flags:managed.flags ?? {},autoApprove:!!managed.auto_approve,
+    flags:managed.flags ?? {},autoApprove:!!managed.auto_approve,node:await managedNode(managed),
   };
   const {getSessionState}=await import("../sessions/session-state.js");
   const state=await getSessionState(sessionId);

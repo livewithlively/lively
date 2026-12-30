@@ -9,6 +9,7 @@ import express from "express";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import { sessionOrBearer } from "../auth/http-auth.js";
+import { registerCapabilityHttp } from "../web.js";
 import type { BearerVerifier } from "../auth/bearer.js";
 import type { LivelyUser } from "../context.js";
 import { wrap, HttpError } from "../http/rest-util.js";
@@ -102,8 +103,6 @@ const contentTypeFor = previewContentType;
 // 프로젝트 소스 의존성 — org / v6 가 같은 라우트 로직을 공유하되 데이터 접근만 갈아끼운다.
 interface ProjectDeps {
   prefix: string;
-  /** 전체 게이트웨이는 GET/POST를 registerWebUi에 등록한다. 독립 등록도 같은 주소를 제공한다. */
-  sessionRoutesMounted?: boolean;
   getProject: (id: number) => Promise<{ id: number; name: string; folder: string | null } | undefined | null>;
   isProjectMember: (id: number, memberId: string) => Promise<boolean>;
   listProjectActivities: (id: number, authorPerson?: string, limit?: number, offset?: number) => Promise<unknown[]>;
@@ -819,32 +818,7 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     res.json(await launchProjectSession(userOf(req), Number(req.params.id), b, req.headers, deps));
   }));
 
-  // GET/POST는 웹 등록부가 같은 주소에 연결한다. 독립 등록 때에도 기존 프로젝트 주소와 응답을 지킨다.
-  if (!deps.sessionRoutesMounted) {
-    app.post(`${prefix}/:id/sessions/:sid/task`, auth, wrap(async (req, res) => {
-      const { project } = await projBase(Number(req.params.id), req);
-      const { projectQueueBind } = await import("../capabilities/project-sessions.js");
-      const sid = String(req.params.sid ?? "").trim();
-      res.setHeader("Cache-Control", "no-store");
-      res.json(await projectQueueBind(userOf(req), project.id, sid, Number(req.body?.taskId ?? 0)));
-    }));
-    app.get(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
-      const { project } = await projBase(Number(req.params.id), req);
-      const { projectQueueRead } = await import("../capabilities/project-sessions.js");
-      const sid = String(req.params.sid ?? "").trim();
-      res.setHeader("Cache-Control", "no-store");
-      res.json(await projectQueueRead(userOf(req), project.id, sid));
-    }));
-  }
-  app.put(`${prefix}/:id/sessions/:sid/tasks`, auth, wrap(async (req, res) => {
-    const { project } = await projBase(Number(req.params.id), req);
-    const { projectQueueUpdate } = await import("../capabilities/project-sessions.js");
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    if (!Array.isArray(b.taskIds)) throw new HttpError(400, "taskIds(순서대로 태스크 번호 배열)가 필요합니다");
-    const sid = String(req.params.sid ?? "").trim();
-    res.setHeader("Cache-Control", "no-store");
-    res.json(await projectQueueUpdate(userOf(req), project.id, sid, b.taskIds.map(Number)));
-  }));
+  // 과업의 연결·목록과 순서 변경(GET, POST, PUT)은 projectSessionCapabilities가 한 번만 등록한다.
 
   // ── ②-b 레포 provision — 입력 경로 확보(없으면 레지스트리 clone_url 로 clone) + 옵션 worktree(project/<id>/<repo>).
   //  기본은 게이트웨이(박스)가 직접 실행(work.mjs 의 서버측 대응). body.node 를 주면 **그 원격 노드에서** provision 한다
@@ -913,9 +887,16 @@ export function registerProjectV6Routes(
     isProjectMember: ProjectDeps["isProjectMember"];
     listProjectActivities: ProjectDeps["listProjectActivities"];
     ensureFolder: NonNullable<ProjectDeps["ensureFolder"]>;
+    /** 전체 웹 등록부가 이미 프로젝트 세션 API를 등록했는지 나타낸다. */
     sessionRoutesMounted?: boolean;
   },
 ): void {
   const auth = sessionOrBearer(verifier); // 세션 쿠키(웹 로그인) OR bearer(에이전트) — 둘 다 수용
+  if (!deps.sessionRoutesMounted) {
+    registerCapabilityHttp(app, verifier, new Set([
+      "project_rules_get_v6", "project_sessions_v6", "project_session_bind_v6",
+      "project_session_tasks_v6", "project_session_tasks_set_v6",
+    ]));
+  }
   mountProjectRoutes(app, auth, { prefix: "/api/ui/v6/projects", ...deps });
 }

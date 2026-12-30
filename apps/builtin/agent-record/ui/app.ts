@@ -377,7 +377,7 @@ async function wake(btn: HTMLButtonElement, key: string, _host: string, after: (
   btn.disabled = true;
   try {
     await api(`/api/ui/record/agents/${encodeURIComponent(key)}/run`, { method: 'POST', body: JSON.stringify(routine ? { routine } : {}) });
-    toast('실행했어요. [행동]에서 진행을 볼 수 있어요');
+    toast('실행을 요청했어요. [업무와 호출]의 [실행 이력]에서 진행 상황을 확인하세요.');
     after();
   } catch (e) {
     //  워크스페이스 API 키가 없다 — 에이전트는 사람의 구독으로 돌지 않는다. 고칠 사람(관리자)과 할 일만 말한다.

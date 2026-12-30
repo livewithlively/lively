@@ -202,6 +202,29 @@ export function shouldAdoptLegacy(o: {
   return s.id;
 }
 
+/** 원격의 상시 세션은 중앙 목록에 없다. 같은 번호를 보고한 다른 컴퓨터나 사람이 연 대화는 인계하지 않는다. */
+export async function managedNode(
+  m: Pick<ManagedSession, "id" | "account" | "session_id" | "harness">,
+): Promise<string | null> {
+  const id = m.session_id;
+  if (!id) return null;
+  const { nodeOfSession, nodeSessionGone, nodeSessionRow } = await import("../node/registry.js");
+  const node = nodeOfSession(id);
+  if (!node) return null;
+  const { getNode } = await import("../node/store.js");
+  const [machine, gone] = await Promise.all([getNode(node), nodeSessionGone(node, id)]);
+  if (gone === true) return null;
+  const row = nodeSessionRow(node, id);
+  const owner = managedAccount(m);
+  if (gone !== false || !machine?.enabled || (machine.owner_member !== owner && !machine.session_host) ||
+      !row || row.owner !== owner || row.managed !== m.id || row.harness !== (m.harness || "claude") ||
+      (row.kind && row.kind !== "managed") || (row.livelyMode && row.livelyMode !== "normal") ||
+      row.appId || row.projectId || (row.dir && isProjectSessionDir(row.dir))) {
+    throw new HttpError(409, "상시 대화가 열린 컴퓨터와 소유자, 실행 도구를 확인해 주세요.");
+  }
+  return node;
+}
+
 // 한 상시 세션의 tmux 세션 보장 — 살아있으면 재사용(+ 중복 정리), 없으면 격리 워크스페이스에 createSession 으로 재생성.
 export async function ensureManagedSession(m: ManagedSession): Promise<{ id: string; session_id?: string; action: string; reaped?: number }> {
   if (!m.enabled) return { id: m.id, action: "disabled" };
@@ -214,6 +237,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     //   크론 주입(resolveSessionTmux)이 그 id 를 받으면 사람의 세션에 프롬프트를 밀어 넣는다 — 조용히 틀리느니 실패한다.
     return { id: m.id, action: "invalid_subpath", reaped: 0 };
   }
+  if (m.session_id && await managedNode(m)) return { id: m.id, session_id: m.session_id, action: "alive", reaped: 0 };
   const user = asUser(managedAccount(m));
   // ⚠ **조회 실패를 빈 목록으로 삼키면 안 된다**(#1675 ⑥ 근본원인). 종전엔 `.catch(() => [])` 라
   //  tmux 가 잠깐 안 잡히는 것만으로 "살아있는 세션이 없다" → **새로 만든다** 가 됐다. 이 함수는 2분마다
