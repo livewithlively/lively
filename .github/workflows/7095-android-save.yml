@@ -1,4 +1,4 @@
-name: Android document picker smoke
+name: Android system bars smoke
 on:
   push:
     branches: [test/7095-android-save]
@@ -29,7 +29,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
-      - name: Build and check saved bytes in the emulator
+      - name: Verify top and bottom taps in two system navigation modes
         working-directory: mobile
         run: |
           set -e
@@ -40,16 +40,24 @@ jobs:
           emulator @mobile -no-snapshot -no-window -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > /tmp/emulator.out 2>&1 &
           npm ci
           npm run sync:android
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('android/app/src/main/assets/public/index.html')
+          meta=Path('../public/index.html').read_text().split('<meta name="viewport"',1)[1].split('<title>',1)[0]
+          doc=p.read_text()
+          p.write_text(doc.split('<meta name="viewport"',1)[0]+'<meta name="viewport"'+meta+'<title>'+doc.split('<title>',1)[1])
+          PY
           cat >>android/app/src/main/assets/public/index.html <<'EOF'
           <script>
-          setTimeout(async () => {
-            const bytes=new Uint8Array(900001);
-            for(let i=0;i<bytes.length;i++)bytes[i]=i%251;
-            try {
-              const saved=await window.livelyApp.saveFile(new File([bytes],"document7095.bin",{type:"application/octet-stream"}));
-              console.log("TEST7095 result "+saved);
-            }catch(e){console.log("TEST7095 error "+e.message);}
-          },2500);
+          setTimeout(()=>{
+            if(document.querySelector('meta[name=viewport]').content.includes('viewport-fit=cover'))throw Error('viewport');
+            for(const [side,color] of [['top','#16c79a'],['bottom','#ab43ed']]){
+              const el=document.createElement('button');
+              el.style.cssText='position:fixed;z-index:2147483647;left:0;right:0;width:100vw;border:none;height:44px;background:'+color+';'+side+':0';
+              el.onclick=()=>console.log('TEST7095 tap '+side);
+              document.body.append(el);
+            }
+          },2200);
           </script>
           EOF
           cd android && ./gradlew :app:assembleDebug --no-daemon --max-workers=3 >/tmp/build.out
@@ -57,24 +65,39 @@ jobs:
           for i in {1..60}; do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break; sleep 2; done
           adb shell input keyevent 82
           adb install app/build/outputs/apk/debug/app-debug.apk
-          adb shell am start -W -n io.lvly.app/.MainActivity
-          for i in {1..10}; do
+          for mode in gestural threebutton; do
+            adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$mode
             sleep 3
-            adb shell uiautomator dump /sdcard/window.xml >/dev/null || continue
-            adb exec-out cat /sdcard/window.xml >/tmp/window.xml
-            pos=$(python3 - <<'PY'
-          import xml.etree.ElementTree as E,re
-          nodes=list(E.parse('/tmp/window.xml').iter('node'))
-          for n in nodes:
-              if n.get('package','').endswith('documentsui') and (n.get('text','').lower()=='save' or n.get('resource-id','').endswith(':id/button1')) and n.get('enabled')=='true':
-                  a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
-                  print((a+c)//2,(b+d)//2)
-                  break
+            adb shell cmd overlay list | grep -F "[x] com.android.internal.systemui.navbar.$mode"
+            adb logcat -c
+            adb shell am start -W -S -n io.lvly.app/.MainActivity
+            sleep 8
+            adb exec-out screencap > /tmp/screen
+            adb shell dumpsys window displays | grep -iE 'type=(statusBars|navigationBars)' | head -6 || true
+            python3 - <<'PY'
+          import struct,subprocess,time
+          raw=open('/tmp/screen','rb').read()
+          w,h,fmt=struct.unpack_from('<III',raw)
+          print(w,h,fmt)
+          data=raw[-w*h*4:]
+          def at(y):
+              i=4*(w*y+w//2)
+              return data[i:i+3]
+          def band(color):
+              rgb=bytes.fromhex(color)
+              rows=[y for y in range(h) if all(abs(a-b)<6 for a,b in zip(rgb,at(y)))]
+              assert len(rows)>40, (len(rows),at(h//2))
+              return min(rows),max(rows)
+          t,b=band('16c79a'),band('ab43ed')
+          print('top',t,'bottom',b,'system margins',t[0],h-1-b[1],flush=True)
+          assert t[0]>20 and h-1-b[1]>20
+          for y in [t[0]+8,b[1]-8]:
+              subprocess.run(['adb','shell','input','tap',str(w//2),str(y)],check=True)
+              time.sleep(1)
           PY
-            )
-            if [ -n "$pos" ]; then adb shell input tap $pos; break; fi
+            adb logcat -d > /tmp/app.log
+            grep 'TEST7095 tap top' /tmp/app.log | head -1
+            grep 'TEST7095 tap bottom' /tmp/app.log | head -1
+            grep -q 'TEST7095 tap top' /tmp/app.log
+            grep -q 'TEST7095 tap bottom' /tmp/app.log
           done
-          sleep 5
-          adb logcat -d | grep -E 'TEST7095|FATAL EXCEPTION|SaveFilePlugin' | cut -c1-200 || true
-          adb pull /sdcard/Download/document7095.bin /tmp/saved.bin
-          python3 -c 'assert open("/tmp/saved.bin","rb").read()==bytes(i%251 for i in range(900001)); print("900001 bytes verified")'
