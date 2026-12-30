@@ -3006,9 +3006,11 @@ function sideInstances(): SideInstance[] {
   const unobserved = new Set<string>();
   // #7082 — 보기만 한 자동 작업과 기록은 열린 탭·초대 경로로도 다시 세우지 않는다.
   const hiddenRows = new Set<string>();
+  const pendingRows = new Set<string>();
   for (const s of data.sessions) {
     if (s.raw && s.raw.observed === false) unobserved.add('sess:' + s.id);
     if (hiddenFromHome(s)) hiddenRows.add('sess:' + s.id);
+    if (s.pendingAsk) pendingRows.add('sess:' + s.id);
   }
   interface Row extends SideInstance { at: number; rank: number }
   const rows = new Map<string, Row>();
@@ -3018,6 +3020,8 @@ function sideInstances(): SideInstance[] {
     // 열린 탭과 고정 항목도 도우미를 다시 세우지 않는다.
     if (key.startsWith('sess:') && isHelperSession(key.slice(5))) return;
     if (hiddenRows.has(key) && !isAppPinned(key)) return;   // #6832 — 줄기마다 거르지 않고 여기 한 곳에서 막는다(보고 있는 창도 같다)
+    // 요청이 남아 있으면 초대·고정·열린 탭에서도 응답 대기로 표시한다.
+    if (pendingRows.has(key)) { stateKey = 'waiting'; past = false; }
     const prev = rows.get(key);
     //  기준값은 **그 행을 처음 세우는 줄기**(세션이면 ①)가 든 원본 stateKey 에서 뜬다. ③은 prev 의 것을 잇는다 —
     //   ③이 넘기는 stateKey 는 이미 그려진 status.key(표시용 가공을 거친 값)라, 여기서 다시 뜨면 자가 어긋난다.
@@ -3089,7 +3093,7 @@ function sideInstances(): SideInstance[] {
       const liveNow = s.live && s.alive;
       const hostVerdict = sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: false, lastSeen: 0, dayStart: 0, kept, dismissed: gone });
       const dismissedNow = hostVerdict === 'dismissed';
-      if (!invitedRowStands({ live: liveNow, lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
+      if (!invitedRowStands({ live: liveNow || needsReply(s), lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
       put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0, liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false, false, true);
     }
   }
@@ -3116,7 +3120,7 @@ function sideInstances(): SideInstance[] {
     //   그 둘은 흐리지도 접지도 않는다. 사유를 모르는 판(이 기록 전에 끝난 옛 판 · 끝을 보고하지 않는 판)도 접지 않는다 — 점 없는 보통 줄
     //   (상민님 2026-10-16 «점없는 보통줄로» · views.ts stopDot·stopPast).
     put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0,   // lastSeen 은 ms(views.ts)
-      s.pendingAsk ? 'waiting' : liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !s.pendingAsk && !liveNow && s.stopPast !== false);
+      liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false);
   }
   //  ①′ **고정한 세션은 끝나도 남는다**(원준 2026-08-27 "지난 세션 되면 핀까지 날려버리는 거야?"). 머리말의 "끝난 세션은
   //   세우지 않는다"는 지난 세션이 목록을 덮지 않게 하려는 규칙이고, 압정은 사람이 "이건 계속 여기 두라"고 고른 자리다 —
@@ -3129,7 +3133,7 @@ function sideInstances(): SideInstance[] {
       if (s.owned || isTrashedSess(s) || !isInvitedSess(s)) continue;
       const liveNow = s.live && s.alive;
       const dismissedNow = sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: false, lastSeen: 0, dayStart: 0, kept, dismissed: gone }) === 'dismissed';
-      if (!invitedRowStands({ live: liveNow, lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
+      if (!invitedRowStands({ live: liveNow || needsReply(s), lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
       put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0, liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false, true);   // #4783 — ① 과 같은 규칙
     }
   }
