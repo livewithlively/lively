@@ -29,6 +29,7 @@ import { pushTapUrl } from "../../../kit/client-core/push.mjs";
 import { pageKind, workspaceHome, startTarget, startNotice, pendingAlive, localNotificationId } from "./pages.mjs";
 import { until, workspaceDrawn, STUCK_MS, PASSING_MS } from "./launch.mjs";
 import { newLoginKeys, newInstallationSecret, uuidv4 } from "./crypto.mjs";
+import { saveDocument } from "./save-file.mjs";
 
 /* global __LIVELY_ENV__ */
 //  빌드 때 정한 환경(scripts/app-env.mjs) — esbuild define 이 이 자리에 값을 박는다.
@@ -62,6 +63,7 @@ async function installation() {
 
 //  안드로이드의 셸 주입 플러그인(LivelyShellPlugin.java) — 그 빌드에 파이어베이스 설정이 들었는지도 답한다. iOS 엔 없다.
 const LivelyShell = registerPlugin("LivelyShell");
+const LivelySave = registerPlugin("LivelySave");
 //  iOS 의 공유 창 준비 플러그인(LivelySharePlugin.swift, #6565) — 안드로이드엔 없다.
 const LivelyShare = registerPlugin("LivelyShare");
 //  iOS 의 켤 때 화면을 걷는 플러그인(LivelyLaunchCover.swift, #6916) — 안드로이드엔 없다.
@@ -334,6 +336,7 @@ function exposeBridge() {
     value: Object.freeze({
       platform: platform(),
       version: ENV.version,
+      ...(platform() === "android" ? { saveFile: (file) => saveDocument(LivelySave, file) } : {}),
       push: Object.freeze({ status: async () => ({ ...pushState }) }),
     }),
     configurable: false, writable: false,

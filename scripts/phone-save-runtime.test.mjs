@@ -29,7 +29,7 @@ for (const [f, s] of makers) {
 const SHELL = read("web/lib/phone-save.ts"), TERM = read("web/standalone/phone-save.ts"), RT = read("web/v2/app-ui-runtime.ts");
 const pick = (s, re) => { const m = re.exec(s); assert.ok(m, "사본과 정본을 견줄 자리를 못 찾았다 " + re); return m[1]; };
 same(pick(TERM, /SAVE_MSG = '([^']+)'/), pick(SHELL, /SAVE_MSG = '([^']+)'/), "12 터미널 사본의 신호 이름이 정본과 같다");
-same(pick(TERM, /isIosApp\([^)]*\): boolean \{\n([^\n]+)/), pick(SHELL, /isIosApp\([^)]*\): boolean \{\n([^\n]+)/), "12 터미널 사본의 판정이 정본과 같다");
+same(pick(TERM, /isPhoneApp\([^)]*\): boolean \{\n([^\n]+)/), pick(SHELL, /isPhoneApp\([^)]*\): boolean \{\n([^\n]+)/), "12 터미널 사본의 판정이 정본과 같다");
 ok(/installPhoneSave\(\);/.test(read("web/main.ts")) && /installPhoneSave\(\);/.test(read("web/standalone/terminal.entry.ts")), "12 셸과 터미널이 부팅 때 단다");
 ok(/NSPhotoLibraryAddUsageDescription/.test(read("mobile/ios/App/App/Info.plist")), "아이폰 앱에 «사진에 저장» 을 묻는 문구가 있다(없으면 공유 창의 [이미지 저장] 이 사진 보관함 «전체» 접근을 묻는다 — iOS 26 실측)");
 
@@ -67,10 +67,34 @@ async function page() {
   addEventListener("click", (e) => { if (e.target.closest?.("a")) { stopped = e.defaultPrevented; e.preventDefault(); } });
   const link = (href, name) => { const a = document.createElement("a"); a.href = href; if (name !== null) a.download = name; document.body.append(a); a.click(); a.remove(); return stopped; };
   const blobUrl = (s, type = "text/plain") => URL.createObjectURL(new Blob([s], { type }));
+  const android = /Android/.test(navigator.userAgent) && /LivelyMobile/.test(navigator.userAgent);
+  if (android && !window.NO_SHARE) {
+    Object.defineProperty(navigator, "share", { value: undefined });
+    window.livelyApp = { saveFile: async (file) => {
+      calls.push([[file.name, file.type, await file.text()]]);
+      if (mode === "fail") throw new Error("저장 공간 부족");
+      return mode !== "cancel";
+    } };
+  }
   SHELL.installPhoneSave();
 
   R.stop1 = link(blobUrl("가나", "application/pdf"), "보고서.pdf");
-  await until(() => calls.length); R.r1 = take(); R.card1 = !!card();
+  if (R.stop1) await until(() => calls.length || (window.NO_SHARE && text("#toasts")));
+  else await sleep(120);   // 브라우저는 저장 창을 호출하지 않는다.
+  R.r1 = take(); R.card1 = !!card();
+  if (android) {
+    if (window.NO_SHARE || !R.stop1) { R.notice = !!text("#toasts"); return R; }
+    mode = "cancel"; link(blobUrl("원문"), "보존.txt"); await until(card); R.cancel = take();
+    mode = "fail"; cardBtn("저장").click(); await until(() => text("#toasts").includes("저장 공간 부족")); R.fail = take();
+    mode = "ok"; cardBtn("저장").click(); await until(() => !card()); R.retry = take();
+    for (const k of ["board", "term"]) {
+      const f = document.createElement("iframe"); f.src = k + ".html";
+      await new Promise((r) => { f.onload = r; document.body.append(f); });
+      f.contentWindow.run(k + ".txt"); await until(() => calls.length); R[k] = take(); f.remove();
+    }
+    R.frame = await appFrame();
+    return R;
+  }
   if (window.NO_SHARE) return R;
   if (!R.stop1) { R.frame = await appFrame(); return R; }   // 보통 브라우저 — 여기까지만
 
@@ -183,7 +207,14 @@ try {
   same([r.frame.native, r.frame.attached, r.frame.loose, r.frame.event], [[false, false], t("attached"), t("loose"), t("event")], "14 붙은 앱 — 붙인 a · 안 붙인 a.click() · dispatchEvent");
   same([r.frame.data, r.frame.b64, r.frame.sent], [t("data", "가,나", "text/csv;charset=utf-8"), t("b64", "PNG+/", "image/png"), 5], "15 붙은 앱 — data: 주소");
   same([r.frame.opened, r.frame.named, r.frame.tail], [["https://files.example/s/%EA%B0%80.csv?x=1", 0], ["서버가 준 이름.pdf"], ["가.csv"]], "25 붙은 앱의 서버 주소 — 막히면 사파리로 · 받으면 서버가 준 이름, 없으면 주소의 끝 이름");
-  for (const [ua, name] of [[null, "2 · 16 보통 브라우저"], [IPHONE.replace("iPhone; CPU iPhone OS 26_3 like Mac OS X", "Linux; Android 16; Pixel 9"), "3 안드로이드 앱"]]) {
+  const uaApp = IPHONE.replace("iPhone; CPU iPhone OS 26_3 like Mac OS X", "Linux; Android 16; Pixel 9");
+  const android = await run(uaApp);
+  same([android.stop1, android.r1, android.card1], [true, r.r1, false], "안드로이드 공유 API 없이 저장 창에 파일을 한 번 전달한다");
+  same([android.cancel, android.fail, android.retry], Array(3).fill(t("보존", "원문")), "취소와 쓰기 오류 뒤에 같은 자료로 재시도한다");
+  same([android.board, android.term, android.frame?.loose, android.frame?.data], [t("board", "board.txt"), t("term", "term.txt"), r.frame.loose, r.frame.data], "안드로이드 보드·터미널·붙은 앱에서 저장한다");
+  const old = await run(uaApp, true);
+  same([old.notice, old.r1], [true, []], "저장 창이 없는 옛 앱은 안내한다");
+  for (const [ua, name] of [[null, "2 · 16 보통 브라우저"], ["Mozilla/5.0 (Linux; Android 16; Pixel 9) Chrome/140", "안드로이드 브라우저"]]) {
     const q = await run(ua);
     same([q.stop1, q.r1, q.frame.native], [false, [], [true, true]], `${name} — 가로채지 않는다 · SDK 가 함수를 바꾸지 않는다`);
   }
