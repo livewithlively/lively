@@ -16,6 +16,7 @@ fs.mkdirSync(BIN); for (const b of ["claude", "codex"]) fs.writeFileSync(path.jo
 //  중앙 tmux 자리를 0 으로 — 샌드박스를 끈 장면에서 진짜 세션이 뜨지 않게 한다.
 Object.assign(process.env, { LIVELY_HARNESS_BIN_DIR: BIN, LIVELY_TASK_OP_SOCK: SOCK, LIVELY_TASK_DATA_ROOT: ROOT, PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles") });
 delete process.env.LIVELY_TASK_SANDBOX;
+process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 const relay = fakeRelay();
 
 // ── 가짜 창구 ──
