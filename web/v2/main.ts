@@ -34,7 +34,9 @@ import { renderLiv } from '../liv.js';   // #4970 — 리브 화면(단독). 리
 import { linkTokenOf, renderMessengerLink } from './messenger-link.js';   // #6668 메신저 본인 확인(#/messenger-link/<글>)
 import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 주소(#/ask/<id>): 로컬 터미널의 AI 가 주는 링크가 오는 자리
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
-import { getAsk } from '../asks/api.js';
+import { ALL_ASKS, getAsk, watchAsks } from '../asks/api.js';
+import { SESSION_SUBMITTED } from '../session-submitted.js';
+import { createParticipation } from './session-participation.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, setLaunchpadContext } from './apps.js';
@@ -121,7 +123,7 @@ import { installFrameFocus } from './frame-focus.js';
 import { NO_PROJECT_NAME, isSpentLoginSess, isLoginSeatRow, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
 import { helperRoute, isHelperSession, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
-import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { hiddenFromHome, isLooseLivWork, needsReply, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { touchText } from '../lib/touch-only.js';
 
 // 팝아웃 창(#1744) — 세션 화면 [⋯ ▸ 새 창]이 `?solo=1` 로 여는 같은 앱. **좌측(과 탭 줄)만 없다**:
@@ -359,6 +361,7 @@ async function primeBootSession(id: string): Promise<boolean> {
 
 function adoptSessionLocalState(oldId: string, newId: string): void {
   if (!oldId || !newId || oldId === newId) return;
+  if (findSess(oldId)?.participated) participation.submit(newId);
   movePinnedSession(oldId, newId);
   const kept = recallSessName(oldId);
   if (kept) rememberSessName(newId, kept);
@@ -1048,6 +1051,18 @@ export async function bootV2(): Promise<void> {
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).
+  window.addEventListener(SESSION_SUBMITTED, (e) => {
+    const id = (e as CustomEvent).detail?.id;
+    if (!id) return;
+    participation.submit(id);
+    participation.apply(data.sessions, appInstances, instTruthSeen ? dismissedSess : undefined);
+    refreshSideSoon();
+  });
+  watchAsks(ALL_ASKS, (asks) => {
+    participation.setRequests(asks.flatMap(a => a.status === 'open' && a.session_id ? [a.session_id] : []));
+    participation.apply(data.sessions, appInstances);
+    applyShell();
+  });
   window.addEventListener(ASK_EVENT, (e) => { const d = (e as CustomEvent).detail || {}; onAskSaid(String(d.id || ''), d.state === 'open'); });
   window.addEventListener(SESSION_VIEW_EVENT, () => { setTimeout(() => markViewedSessionSeen(true), 0); });
   for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) window.addEventListener(t, noteActivity, { capture: true, passive: true });
@@ -1256,6 +1271,11 @@ const openImport = (tab: ShellTab, seq: number): void => {
 
 // ── 데이터 ──
 // 마지막으로 **성공한** 세션 응답(라이브·기록) — 실패한 판이 화면을 비우지 않게 이 값을 다시 쓴다(loadData 주석).
+const participation = createParticipation(
+  id => updateAppInstance(id, { state: { sessionParticipated: true } }),
+  // 요청 화면에서 곧바로 답하면 아직 이 세션을 한 번도 열지 않았을 수 있다.
+  s => ensureSessionAppInstance(s.raw?.appId || 'ai-session', s.id, { projectId: s.projectId }),
+);
 let appInstances: AppInstanceRecord[] = [];   // #1883 — 서버가 아는 내 활성 인스턴스(창 유무와 무관)
 //  #3855·#3857 — **내가 목록에서 치운 세션 id**(서버 정본: org_app_instance closed·사유 user). 인스턴스 목록과 한 왕복에 온다.
 //   실패한 판은 직전 값을 그대로 쓴다 — 빈 집합으로 덮으면 치운 세션이 한 틱에 전부 되살아난다(#869 와 같은 모양).
@@ -1457,6 +1477,7 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   const hidden = listed.filter((s) => isHelperSessRow(s.raw));
   setHelperSessions(hidden.flatMap((s) => [s.id, s.logId || '', ...(s.altIds || [])]));
   //  위탁 워커가 사이드바에서 설 프로젝트를 적는다(#4551) — 소속은 안 건드린다(lib/liv-work sideProjectId 머리말).
+  participation.apply(sessions, appInstances, instTruthSeen ? dismissedSess : undefined);
   placeLivWork(sessions, new Set(projects.map((p) => Number(p.id))));
   applyRenamePins(sessions);   // 방금 고친 이름을 **떠 있던 응답이 되덮지 않게**(아래 renamePins)
   applyArchivePins(sessions);  // 방금 보관한 세션을 **되살리지 않게**(아래 archivePins)
@@ -2971,7 +2992,7 @@ function homeVisFacts(now: number): { kept: Set<string>; gone: Set<string>; dayS
 /** 내 세션 하나가 홈 목록에서 어디 있나 — **세션의 모든 이름으로**(박스 id · 대화 uuid · 되살리기 전 옛 박스 id) 잰다. */
 function homeRowVerdict(s: Sess, f: { kept: Set<string>; gone: Set<string>; dayStart: number }): SessRowVerdict {
   const { kept, gone, dayStart } = f;
-  return sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: s.live && s.alive, lastSeen: s.lastSeen || 0, dayStart, kept, dismissed: gone });
+  return sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: (s.live && s.alive) || needsReply(s), lastSeen: s.lastSeen || 0, dayStart, kept, dismissed: gone });
 }
 
 function sideInstances(): SideInstance[] {
@@ -2983,13 +3004,13 @@ function sideInstances(): SideInstance[] {
   sideRowRoute.clear(); sideRowInstance.clear(); dismissBasis.clear();
   //  중계가 못 본 판의 세션(#869 observed:false) — «모름» 으로 자리를 옮기지 않게 자리 규칙에 알린다(#3856).
   const unobserved = new Set<string>();
-  //  #6832(원준 2026-12-24 «사이드바에 위탁작업같은거 아예 안띄우기로 하지 않았어?») — AI · 예약 작업이 연 세션의 줄.
-  //   종전(#5579)엔 «사람이 한 번 연 것» 은 세웠는데, 완료 알림을 한 번 눌러 보기만 해도 그 줄이 끝난 뒤까지 남았다.
-  //   이제 어느 줄기(내 세션 · 초대 · 열린 창)로도 안 선다. 사람이 직접 고정한 것만 예외다. 찾는 곳은 [AI 세션] 의 「AI가 연 세션」 칩.
-  const machineRows = new Set<string>();
+  // #7082 — 보기만 한 자동 작업과 기록은 열린 탭·초대 경로로도 다시 세우지 않는다.
+  const hiddenRows = new Set<string>();
+  const pendingRows = new Set<string>();
   for (const s of data.sessions) {
     if (s.raw && s.raw.observed === false) unobserved.add('sess:' + s.id);
-    if (isMachineOpened(s)) machineRows.add('sess:' + s.id);
+    if (hiddenFromHome(s)) hiddenRows.add('sess:' + s.id);
+    if (s.pendingAsk) pendingRows.add('sess:' + s.id);
   }
   interface Row extends SideInstance { at: number; rank: number }
   const rows = new Map<string, Row>();
@@ -2998,7 +3019,9 @@ function sideInstances(): SideInstance[] {
     if (homeRowExcluded(route)) return;
     // 열린 탭과 고정 항목도 도우미를 다시 세우지 않는다.
     if (key.startsWith('sess:') && isHelperSession(key.slice(5))) return;
-    if (machineRows.has(key) && !isAppPinned(key)) return;   // #6832 — 줄기마다 거르지 않고 여기 한 곳에서 막는다(보고 있는 창도 같다)
+    if (hiddenRows.has(key) && !isAppPinned(key)) return;   // #6832 — 줄기마다 거르지 않고 여기 한 곳에서 막는다(보고 있는 창도 같다)
+    // 요청이 남아 있으면 초대·고정·열린 탭에서도 응답 대기로 표시한다.
+    if (pendingRows.has(key)) { stateKey = 'waiting'; past = false; }
     const prev = rows.get(key);
     //  기준값은 **그 행을 처음 세우는 줄기**(세션이면 ①)가 든 원본 stateKey 에서 뜬다. ③은 prev 의 것을 잇는다 —
     //   ③이 넘기는 stateKey 는 이미 그려진 status.key(표시용 가공을 거친 값)라, 여기서 다시 뜨면 자가 어긋난다.
@@ -3070,7 +3093,7 @@ function sideInstances(): SideInstance[] {
       const liveNow = s.live && s.alive;
       const hostVerdict = sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: false, lastSeen: 0, dayStart: 0, kept, dismissed: gone });
       const dismissedNow = hostVerdict === 'dismissed';
-      if (!invitedRowStands({ live: liveNow, lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
+      if (!invitedRowStands({ live: liveNow || needsReply(s), lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
       put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0, liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false, false, true);
     }
   }
@@ -3110,7 +3133,7 @@ function sideInstances(): SideInstance[] {
       if (s.owned || isTrashedSess(s) || !isInvitedSess(s)) continue;
       const liveNow = s.live && s.alive;
       const dismissedNow = sessRowVerdict({ ids: [s.id, s.logId || '', ...(s.altIds || [])], live: false, lastSeen: 0, dayStart: 0, kept, dismissed: gone }) === 'dismissed';
-      if (!invitedRowStands({ live: liveNow, lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
+      if (!invitedRowStands({ live: liveNow || needsReply(s), lastSeen: s.lastSeen || 0, now, dismissed: dismissedNow })) continue;
       put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0, liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false, true);   // #4783 — ① 과 같은 규칙
     }
   }

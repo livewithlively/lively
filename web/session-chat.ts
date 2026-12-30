@@ -20,6 +20,7 @@
 //   대화 uuid 를 추측하지 않는다(서버 원칙) — 매핑이 없으면 '기록 아직 없음'으로 말하고 터미널을 권한다.
 import { anchoredPopover, api, apiUrl, el, personDisplayName, personFace, replaceKids, sayPlain, spin12, state, sv, toast, TOKEN_KEY } from './core.js';
 import { copyText } from './v2/ctx-menu.js';
+import { noteSubmitted } from './session-submitted.js';
 import { faceRoster } from './lib/face-roster.js';   // #3870 — 얼굴 줄 = 초대 명단(보는 사람은 진하게)
 import { ICONS, MOBILE_HOME_PATH } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { josa } from './lib/studio-flow.js';
@@ -1708,6 +1709,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return;
     }
     //  #4794 — 숨겨 붙여 둔 액자가 «하네스가 처음 그렸다» 를 알렸다 → 이제 터미널로 넘긴다(termWarm 머리말).
+    if (m && m.type === 'lively-term-submitted' && m.id === target.id) { noteSubmitted(target.id); return; }
     if (m && m.type === 'lively-term-painted') { if (String(m.id || '') === target.id) { termInk = true; if (termWarm) onWarmPainted(); } return; }
     //  #5835 — 사람이 터미널에서 Esc 를 눌렀다. 대화창에서 보낸 말이 아직 배달 중이면(쳤는데 확인 전) 그 말을 거둔다 — 안 그러면 서버의
     //   제출 지킴이가 Esc 로 입력칸에 되돌아온 글에 Enter 를 다시 누른다. 거둘 말이 없으면 아무 요청도 안 나간다.
@@ -3156,6 +3158,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (r?.outbox_id) pd.obId = Number(r.outbox_id);
       //  #5835 — 넣는 사이에 사람이 거뒀다(말풍선은 이미 걷고 글은 입력칸에 돌려줬다) — 방금 생긴 큐 행을 거둔다. 첨부는 돌려준 글에 꼬리로 들어 있다.
       if (pd.cancelled) { onSent?.(); if (r?.outbox_id) await cancelLateRow(target.id, Number(r.outbox_id)); return; }
+      noteSubmitted(target.id);
       view.setNote('');
       if (!caps().read) {   // 큐엔 들어갔지만(배달자가 전달) 답은 여기 안 온다(파서 전) — 도는 척 두지 않고 그 자리에 말한다
         dropPending(pd);
@@ -3290,6 +3293,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   async function sendKey(action: 'approve' | 'deny' | 'interrupt', quiet = false, by?: string): Promise<void> {
     try {
       await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/keys`, { method: 'POST', body: JSON.stringify({ action, by }) });
+      if (action !== 'interrupt') noteSubmitted(target.id);
       if (quiet) return;
       view.setNote(action === 'interrupt' ? '멈추라고 보냈습니다.' : action === 'deny' ? '질문을 취소했습니다.' : '기본 답을 골랐습니다.');
       window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500);
@@ -3432,6 +3436,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       try {
         const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(newId)}/prompt`, { method: 'POST', body: JSON.stringify({ text }) }) as { outbox_id?: number };
         pd.posting = false; reviveLater.shift();
+        if (!pd.cancelled) noteSubmitted(newId);
         if (r?.outbox_id) pd.obId = Number(r.outbox_id);
         if (pd.cancelled) { if (r?.outbox_id) await cancelLateRow(newId, Number(r.outbox_id)); } else pd.state.textContent = '전달 대기 중입니다. AI 입력창이 열리면 전달됩니다';
       } catch { return takeReviveLater(); }
@@ -3496,6 +3501,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
             await sendLater(newId, stay, stay ? '' : text);
             return;
           }
+          noteSubmitted(newId);
           //  #4996 — 그 자리에서 이어 가는 화면은 이 말을 서버 큐 행에 잇고(대기·실패·다시 보내기 줄) 지켜볼 곳을 정해 읽기를 건다 —
           //   보통 보내기(sendPrompt)와 같다. 다시 마운트되던 시절엔 새 화면의 open() 이 syncOutbox 로 이 일을 했다.
           if (stay && !destroyed) {
