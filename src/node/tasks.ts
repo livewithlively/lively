@@ -11,6 +11,8 @@ import { promisify } from "node:util";
 import { constants as fsConstants } from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { exactModel } from "../terminal/harness-models.js";
+import { menuAtSeat } from "../terminal/member-model-menus.js";
 import { nodeCodexBin } from "../terminal/node-codex-bin.js";
 import os from "node:os";
 import crypto from "node:crypto";
@@ -30,7 +32,7 @@ import { provisionTaskRepo, type RepoProvisionAuth } from "../project/project-pr
 import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.js";
 import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
-import { movedModel } from "../terminal/catalog.js";
+import { flagAccepts } from "../terminal/catalog.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
@@ -201,13 +203,10 @@ export function taskGatewayEnvArgs(gatewayUrl: string | null | undefined, tenant
 }
 export interface RunTaskResult { sessionId: string; taskDir: string; workspace: string }
 
-// 플래그 화이트리스트는 **그 하네스의 것**이다(#1710) — 종전엔 claude 것 하나로 모든 위탁을 검사해,
-//  다른 하네스의 유효한 값이 거부되거나 그 하네스에 없는 플래그가 통과할 수 있었다.
-const flagWhitelist = (key: string): Map<string, { name: string; type: string; choices?: string[]; label: string }> =>
-  new Map((HARNESSES.find((h) => h.key === key)?.flags ?? []).map((f) => [f.name, f]));
-
 /** 플래그 맵(--model/--effort) → 그 하네스의 argv 조각. 순수 함수 — 엣지 표로 검증한다(task-flags.test).
  *
+ *  화이트리스트는 **그 하네스의 것**이다(#1710, catalog.flagAccepts) — 종전엔 claude 것 하나로 모든 위탁을 검사해,
+ *   다른 하네스의 유효한 값이 거부되거나 그 하네스에 없는 플래그가 통과할 수 있었다.
  *  ⚠ **하네스마다 argv 문법이 다르다.** codex 는 추론강도를 일반 플래그로 받지 않는다 — 실측
  *   (`codex exec --help`, CLI 0.149.1): `-m/--model <MODEL>` 은 있고 `--effort` 는 **없다**. 대신
  *   `-c/--config key=value` 로 `model_reasoning_effort` 를 준다. 세션 경로는 이 번역을 이미 하고 있었는데
@@ -219,12 +218,10 @@ const flagWhitelist = (key: string): Map<string, { name: string; type: string; c
  *   저장 상태(org_task.flags)는 다른 하네스와 같은 `--effort` 키를 유지한다 — 번역은 여기 한 곳에서만 한다.
  */
 export function harnessFlagArgs(harnessKey: string, flags?: Record<string, string>): string[] {
-  const whitelist = flagWhitelist(harnessKey);
   const out: string[] = [];
   for (const [name, raw] of Object.entries(flags ?? {})) {
-    const def = whitelist.get(name);
-    const v = name === "--model" ? movedModel(harnessKey, String(raw ?? "")) : String(raw ?? "");   // #6830 — 없앤 모델은 대신할 모델로
-    if (!def || !v || (def.choices && !def.choices.includes(v))) continue;
+    const v = String(raw ?? "");
+    if (!flagAccepts(harnessKey, name, v)) continue;
     if (harnessKey === "codex" && name === "--effort") out.push("--config", `model_reasoning_effort=${v}`);
     else out.push(name, v);
   }
@@ -691,7 +688,9 @@ async function spawnTaskSessionUnguarded(input: RunTaskInput): Promise<RunTaskRe
 
   // 플래그 화이트리스트(--model/--effort, 카탈로그 choices 만) — createSession 과 동일 원칙. **그 하네스의 표**로
   //  검사하고(#1710), 그 하네스의 argv 문법으로 옮긴다(codex 의 --effort → --config, harnessFlagArgs 주석 참조).
-  const flags = harnessFlagArgs(harness.key, input.flags);
+  //  모델은 이 자리의 목록에서 고른 이름으로 바꾼다. 그 계열이 없으면 정하지 않는다(#6830).
+  const wanted = input.flags?.["--model"], model = wanted && exactModel(harness.key, wanted, await menuAtSeat(harness, { osUser }, wanted));
+  const flags = harnessFlagArgs(harness.key, { ...input.flags, ...(wanted ? { "--model": model! } : {}) });
   // 화이트리스트 밖 인자(리브 전용). ⚠ 리브의 거부 목록은 **가변인자**(<tools...>)라 뒤에 오는 첫 `--플래그`
   //  에서 끊긴다 — 목록이 배열 끝에 오면 taskScript 가 뒤에 붙이는 --output-format 까지 도구 이름으로 먹혀
   //  **안전선이 조용히 반쪽이 된다**(그래도 실행은 되고 답도 나온다 = 무증상). 그래서 livTurnArgs 가 거부 목록

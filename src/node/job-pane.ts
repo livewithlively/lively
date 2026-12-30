@@ -9,8 +9,7 @@ import path from "node:path";
 import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_DIR_ENV, JOB_HARNESS_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV } from "../agent-jobs/runner.js";
 import { tmux } from "../terminal/tmux-exec.js";
 import { PANE_LOCALE, paneLaunchArgv, seatArgv } from "../terminal/catalog.js";
-import { winLaunchFs } from "../terminal/sessions.js";
-import { resolveWinLaunchArgv } from "../terminal/win-launch.js";
+import { resolveWinLaunchArgv, winLaunchFs } from "../terminal/win-launch.js";
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
 
 export interface JobPaneInput {

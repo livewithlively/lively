@@ -17,6 +17,7 @@
 //   JSON 의 따옴표와 cmd 특수문자(& | ^ %)가 다시 해석된다(#3626 — psmux 의 따옴표 운반 결함과 같은 경계). 검증 안 된
 //   래퍼를 끼우는 것보다 종전대로 두는 편이 낫다(catalog.harnessLaunchArgv 머리말과 같은 판단).
 //  ⚠ 인자(argv[1..])는 손대지 않는다 — 첫 칸만 바뀐다. 사람 텍스트가 이 경로로 들어오지 않는다.
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface WinLaunchFs {
@@ -25,6 +26,12 @@ export interface WinLaunchFs {
   /** 텍스트로 읽기 — 못 읽으면 null. */
   readText(p: string): string | null;
 }
+
+/** 이 컴퓨터의 파일(동기 — 세션 생성마다 PATH 폴더 몇 개를 stat 할 뿐이다). */
+export const winLaunchFs: WinLaunchFs = {
+  isFile: (p) => { try { return statSync(p, { throwIfNoEntry: false })?.isFile() ?? false; } catch { return false; } },
+  readText: (p) => { try { return readFileSync(p, "utf8"); } catch { return null; } },
+};
 
 const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD";
 const DIRECT_EXT = new Set([".exe", ".com"]);

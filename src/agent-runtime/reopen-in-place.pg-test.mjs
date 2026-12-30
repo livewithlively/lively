@@ -254,7 +254,7 @@ try {
     vanish(s); await reopened(s);
     assert.equal(g.rows.get(s.id).runtimeRaw,"terminal");
     assert.equal(heard(s,"sendKeys").length,1,"복원 안내를 터미널로 딱 한 번 보낸다");
-    assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"});
+    const {flags,savedFlags}=heard(s,"create")[0].args.input; assert.deepEqual([flags,savedFlags],[{"--sandbox":"x"},true],"저장해 둔 값이라고 알린다(#6830)");
   });
   test("N10b 새 격리 환경에서 코덱스의 중앙 로그인이 끊겼으면 자동으로 다시 열지 않는다",async()=>{
     const {guestLogins,createGuestLogins}=await import(D+"/ai-accounts/guest-login.js");

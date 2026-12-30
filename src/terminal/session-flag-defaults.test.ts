@@ -4,19 +4,22 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AUTOMATION_DEFAULTS, HARNESSES, livDistillCommands, livDistillRaise, livSessionFlags, sessionFlagDefaults, type Harness } from "./catalog.js";
+import { newestModel } from "../node/model-line.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
+/** 그 컴퓨터의 codex 가 아는 것에서 고른 이름(second-turn-sweep 이 exactModel 로 준다). */
+const now = (m: string): string => newestModel(m, ["gpt-6.2-sol", "gpt-6-sol", "gpt-6-luna"]);
 
 //  #4940 — 기본 모델은 opus(상민님 2026-10-23 «기본 모델 opus high로 해. 클로드의 경우.»). 종전 fable · high.
 t("C1 claude — 새 세션 화면과 같은 opus · high", () => {
   assert.deepEqual(sessionFlagDefaults("claude"), { "--model": "opus", "--effort": "high" });
 });
 
-//  #5332 2차 — codex 화면 기본은 배포된 두 판(0.157.1·0.166.0) 모두의 맨 윗줄 gpt-6-sol(1차의 gpt-6.1-sol 은 0.157.1 에서 매 턴 400).
-t("C2 codex — gpt-6-sol · medium, 그 모델이 그 강도를 받는다", () => {
+//  #6830 — 버전은 세션이 뜰 때 그 컴퓨터의 codex 가 아는 것에서 고른다(전에는 판마다 아는 버전이 달라 옛 판에도 있는 gpt-6-sol 로 두었다).
+t("C2 codex — gpt-sol · medium, 그 모델이 그 강도를 받는다", () => {
   const f = sessionFlagDefaults("codex");
-  assert.deepEqual(f, { "--model": "gpt-6-sol", "--effort": "medium" });
+  assert.deepEqual(f, { "--model": "gpt-sol", "--effort": "medium" });
   const codex = HARNESSES.find((h) => h.key === "codex")!;
   assert.ok(codex.effortsByModel?.[f["--model"]!]?.includes(f["--effort"]!), "모델이 받지 않는 강도를 고르면 createSession 이 400 이다");
 });
@@ -25,8 +28,8 @@ t("C3 antigravity — 모델 기본이 없으면 싣지 않는다(계정 기본)
   assert.deepEqual(sessionFlagDefaults("antigravity"), { "--effort": "medium" });
 });
 
-t("C4 grok — 모델만(grok-4.6) · 강도 기본이 없으면 싣지 않는다", () => {
-  assert.deepEqual(sessionFlagDefaults("grok"), { "--model": "grok-4.6" });
+t("C4 grok — 모델만(grok) · 강도 기본이 없으면 싣지 않는다", () => {
+  assert.deepEqual(sessionFlagDefaults("grok"), { "--model": "grok" });
 });
 
 t("C5·C6 기본을 선언하지 않은 하네스·셸·모르는 하네스는 빈 값", () => {
@@ -123,29 +126,32 @@ t("E10 떠 있는 채로 못 바꾸는 하네스(runtimeCmd 없음 — antigravi
   //  codex 는 명령이 있다 — 다만 판이 그 명령을 알 때만(≥0.166.0) 스윕이 친다(second-turn-sweep raiseLivForDistill — liv-session.test 가 잰다).
 });
 // ── E12~ codex(#6302 · #6830) — 0.166 부터 떠 있는 채로 `/model <모델> --reasoning=<강도>` 한 줄로 바뀐다(catalog runtimeCmd · 판 문은
-//  codex-runtime-switch). 대화 등급이던 gpt-5.6-sol 이 없어져 두 등급을 합쳤다 — 그 전에 그 모델로 열어 둔 세션은 2턴 직전에 올라간다(E13 · E14).
-t("E12 ★codex 는 두 등급이 같다 — 새 세션 화면 기본(gpt-6-sol · medium). 방금 연 세션에는 2턴 직전에 칠 것이 없다", () => {
-  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": "gpt-6-sol", "--effort": "medium" });
+//  codex-runtime-switch). 두 등급이 같으므로 다른 모델로 바꿔 둔 세션만 올라간다. 떠 있는 codex 는 계열 이름을 모르니 그 컴퓨터의 이름으로 친다.
+t("E12 ★codex 는 두 등급이 같다 — 새 세션 화면 기본(gpt-sol · medium). 방금 연 세션에는 2턴 직전에 칠 것이 없다", () => {
+  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": "gpt-sol", "--effort": "medium" });
   assert.deepEqual(livSessionFlags("codex", "chat"), livSessionFlags("codex", "distill"));
   assert.deepEqual(livSessionFlags("codex", "distill"), sessionFlagDefaults("codex"));
-  assert.deepEqual(livDistillCommands("codex", livSessionFlags("codex", "chat")), { cmds: [], set: {} });
+  for (const opened of ["gpt-sol", "gpt-6.2-sol", "gpt-6-sol"]) assert.deepEqual(livDistillCommands("codex", { "--model": opened, "--effort": "medium" }, now), { cmds: [], set: {} }, `🔴 버전만 다른 ${opened} 에서 다시 바꿨다`);
 });
 t("E12b claude 의 대화 등급 = 무인 자동화 수준 — 두 값이 갈리면 한쪽만 바꾼 것이다", () => {
   assert.deepEqual(livSessionFlags("claude", "chat"), { "--model": AUTOMATION_DEFAULTS.claude!.model, "--effort": AUTOMATION_DEFAULTS.claude!.effort });
 });
-t("E13 없어진 모델(gpt-5.6-sol)로 열어 둔 codex 리브 세션 → 2턴 직전 모델 축만 다르다(강도는 이미 medium)", () => {
-  assert.deepEqual(livDistillRaise("codex", { "--model": "gpt-5.6-sol", "--effort": "medium", "@auto_mode": "1" }), [{ axis: "model", value: "gpt-6-sol" }]);
+t("E13 다른 계열로 바꿔 둔 codex 리브 세션 → 2턴 직전 모델 축만 다르다(강도는 이미 medium)", () => {
+  assert.deepEqual(livDistillRaise("codex", { "--model": "gpt-6-luna", "--effort": "medium", "@auto_mode": "1" }), [{ axis: "model", value: "gpt-sol" }]);
 });
 t("E14 ★codex 는 모델을 올릴 때 강도를 함께 적은 한 줄만 친다 — `/model <모델>` 만 치면 강도가 그 모델 기본으로 되돌아간다(실측 0.166.0)", () => {
-  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-5.6-sol", "--effort": "medium", "@auto_mode": "1" }),
-    { cmds: ["/model gpt-6-sol --reasoning=medium"], set: { "--model": "gpt-6-sol", "--effort": "medium" } });
-  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "low" }),
-    { cmds: ["/model gpt-6-sol --reasoning=medium"], set: { "--model": "gpt-6-sol", "--effort": "medium" } });
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "medium", "@auto_mode": "1" }, now),
+    { cmds: ["/model gpt-6.2-sol --reasoning=medium"], set: { "--model": "gpt-6.2-sol", "--effort": "medium" } });
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "low" }, now),
+    { cmds: ["/model gpt-6.2-sol --reasoning=medium"], set: { "--model": "gpt-6.2-sol", "--effort": "medium" } });
 });
-t("E15 codex 강도만 낮으면 강도만 바꾸는 한 줄(모델은 그대로) · 이미 증류 등급이거나 장부가 없으면 아무것도 안 친다", () => {
-  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-sol", "--effort": "low" }), { cmds: ["/model --reasoning=medium"], set: { "--effort": "medium" } });
-  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-sol", "--effort": "medium" }), { cmds: [], set: {} });
-  assert.deepEqual(livDistillCommands("codex", null), { cmds: [], set: {} });
+t("E14b ★그 컴퓨터의 모델을 모르면 모델은 올리지 않는다 — 계열 이름을 치면 떠 있는 codex 가 거절한다", () => {
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "medium" }, () => ""), { cmds: [], set: {} });
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-luna", "--effort": "low" }, () => ""), { cmds: ["/model --reasoning=medium"], set: { "--effort": "medium" } });
+});
+t("E15 codex 강도만 낮으면 강도만 바꾸는 한 줄(모델은 그대로) · 장부가 없으면 아무것도 안 친다", () => {
+  assert.deepEqual(livDistillCommands("codex", { "--model": "gpt-6-sol", "--effort": "low" }, now), { cmds: ["/model --reasoning=medium"], set: { "--effort": "medium" } });
+  assert.deepEqual(livDistillCommands("codex", null, now), { cmds: [], set: {} });
 });
 t("E16 claude 는 종전 그대로 축마다 한 줄(두 축을 한 줄로 바꾸는 명령이 없다)", () => {
   assert.deepEqual(livDistillCommands("claude", { "--model": "sonnet", "--effort": "high" }), { cmds: ["/model opus"], set: { "--model": "opus" } });

@@ -24,6 +24,7 @@ import {
   type RunTaskInput, type RunTaskResult, type TaskOutcome,
 } from "./tasks.js";
 import { sessionPrefix } from "../terminal/terminal-sessions.js";
+import { MODEL_LINE_JS, MODEL_LIST, newestModel } from "./model-line.js";
 import { tryRunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록 — 성공한 판은 폴더째 치워지므로 끝나는 이 자리가 유일한 기회다
 
 // ── 자리 ────────────────────────────────────────────────────────────────────
@@ -214,9 +215,12 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
     );
   } else {
     if (i.systemPrompt === true) throw new Error("codex 판의 시스템 프롬프트는 본문(문자열)이 있어야 한다 — run.sh 에 -c developer_instructions 로 싣는다");
+    //  모델은 띄우기 직전에 이 판의 codex 에게 물어 정하고(model-line.ts), 하네스가 끝난 뒤 스트림에 적는다. 먼저 적으면 한 줄도 내지 않는 판을 알아보지 못한다.
+    const at = i.flags.indexOf("--model"), want = at < 0 ? "" : i.flags[at + 1]!;
+    const pick = `const m=${MODEL_LINE_JS};process.stdout.write(m.newestModel(process.argv[2],m.listModels(require("child_process"),[process.argv[1]],${JSON.stringify(MODEL_LIST.codex)})))`;
     //  codex 는 MCP 를 명령줄 설정(-c)으로 받는다 — url·bearer env·세션 헤더(env 에서)·하네스 헤더(정적). 실측 0.154.0 해석 확인.
     const f = [
-      ...i.flags,
+      ...(want ? [...i.flags.slice(0, at), '${M:+--model "$M"}', ...i.flags.slice(at + 2)] : i.flags),
       "--skip-git-repo-check",
       `-c 'mcp_servers.lively.url="${i.gatewayUrl}/mcp"'`,
       `-c 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"'`,
@@ -232,8 +236,10 @@ export function sandboxRunScript(i: SandboxScriptInput): string {
       'export CODEX_HOME="$HOME/.codex"',
       'mkdir -p "$CODEX_HOME"',
       `install -m 600 "$CREDENTIALS_DIRECTORY/codex-auth" "$CODEX_HOME/auth.json" 2>/dev/null || { echo "lvly-task: 판에 codex 자격이 없다" >&2; exit ${SANDBOX_EXIT_NOCRED}; }`,
+      ...(want ? [`M=$(node -e ${shq(pick)} ${bin} ${shq(want)}) || M=${shq(newestModel(want, []))}`] : []),
       `${spec.run(bin, f, "/task/in/prompt.txt", bypass)} 3>&-`,
       "rc=$?",
+      ...(want ? [`[ -z "$M" ] || printf '{"type":"lvly_model","model":"%s"}\\n' "$M"`] : []),
       //  codex 는 토큰을 갱신하면 auth.json 을 다시 쓴다 — 버리면 저장된 자격이 낡는다. 달라졌을 때만 반환 채널(fd 3)로.
       'if ! cmp -s "$CREDENTIALS_DIRECTORY/codex-auth" "$CODEX_HOME/auth.json"; then cat "$CODEX_HOME/auth.json" >&3 2>/dev/null; fi',
       'exit "$rc"',
@@ -471,13 +477,14 @@ async function readOut(dir: string): Promise<{ tail: string; nonce: string | nul
   return { tail: got.tail ? got.tail.buf.toString("utf8") : "", nonce };
 }
 
-/** 종료 줄은 op 가 붙인 것이다. 남겨 두면 한 줄도 내지 못한 판의 요약이 이 줄이 되어, 일을 한 판으로 읽힌다(ai-accounts/delegate.workedIn). */
-const withoutEnd = (stream: string): string => {
-  const at = stream.lastIndexOf('{"type":"lvly_task_end"');
-  return at >= 0 && !stream.slice(at).trim().includes("\n") ? stream.slice(0, at) : stream;
+/** 끝의 두 줄은 하네스가 쓴 것이 아니다 — 쓴 모델(run.sh)과 종료 줄(op). 남겨 두면 한 줄도 내지 못한 판의 요약이 그 줄이 되어, 일을 한 판으로 읽힌다(ai-accounts/delegate.workedIn). */
+const withoutEnd = (stream: string): { stream: string; model: string | null } => {
+  const at = stream.lastIndexOf('{"type":"lvly_task_end"'), own = at >= 0 && !stream.slice(at).trim().includes("\n") ? stream.slice(0, at) : stream;
+  const m = /\{"type":"lvly_model","model":"([^"]*)"\}\s*$/.exec(own);
+  return m ? { stream: own.slice(0, m.index), model: m[1]! } : { stream: own, model: null };
 };
-/** 끝난 판이 남긴 것(종료 줄은 뺀다). endedAt = 종료 줄이 적힌 때(ms) — 종료 줄 없이 사라졌으면 null, 확인하지 못한 채 끝난 것으로 보면 그때다. */
-export interface SandboxEnd { ok: boolean; exit: number | null; reason: string | null; stream: string; stderr: string; endedAt: number | null }
+/** 끝난 판이 남긴 것(stream 은 하네스가 쓴 것만). endedAt = 종료 줄이 적힌 때(ms) — 종료 줄 없이 사라졌으면 null, 확인하지 못한 채 끝난 것으로 보면 그때다. */
+export interface SandboxEnd { ok: boolean; exit: number | null; reason: string | null; stream: string; model: string | null; stderr: string; endedAt: number | null }
 /**
  * 끝났으면 그 판이 남긴 것, 아니면 null(= 계속 본다).
  *  순서: 스트림 꼬리(싸다) → 종료 줄이면 끝. 없으면(간격을 두고) 상태 → 스트림을 **다시** 읽고 판정.
@@ -506,7 +513,7 @@ export async function sandboxEnd(taskDir: string, now: number = Date.now(), give
   ]).catch(() => ({} as Record<string, { buf: Buffer } | null>));
   return {
     ok, exit, reason, endedAt: written,
-    stream: withoutEnd(rest.stream ? rest.stream.buf.toString("utf8") : ""), stderr: rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "",
+    ...withoutEnd(rest.stream ? rest.stream.buf.toString("utf8") : ""), stderr: rest.stderr ? rest.stderr.buf.toString("utf8").trim().slice(-2048) : "",
   };
 }
 
@@ -519,7 +526,7 @@ export async function checkSandboxTask(
   if (!end) return null;
   const { ok, exit, stream, stderr } = end, harness = w.harness ?? undefined;
   const summary = extractResult(stream, harness).slice(0, SUMMARY_CAP);
-  const metrics = tryRunMetrics(stream, harness);
+  const metrics = tryRunMetrics(stream, harness, end.model);
   if (ok) return { taskId: w.taskId, ok: true, exit, summary, metrics };
   return { taskId: w.taskId, ok: false, exit, summary, error: [end.reason, stderr].filter(Boolean).join(" — "), metrics, failure: extractFailure(stream, harness) || undefined };
 }
