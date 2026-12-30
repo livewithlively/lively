@@ -159,6 +159,8 @@ console.log(`[boot] ${installTenantBinding()}`);
     leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
   };
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
+    restoreCodexCache: async (osUser, sessionId, conversation) =>
+      (await import("./terminal/codex-resume-cache.js")).codexResumeCache({ osUser, sessionId }, "restore", conversation),
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     sessionAssets: {
       controlRoot: stateRoot,
