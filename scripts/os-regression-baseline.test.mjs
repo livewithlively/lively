@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { compare, controlResults, coverage, runnerResults, tapCounts, totals } from "./os-regression-baseline.mjs";
 import controlReport from "./os-regression-baseline-control.mjs";
 import { serialLog } from "./os-regression-baseline-serial.mjs";
@@ -63,6 +63,15 @@ test("대상 밖 소스와 개인 환경은 수집에서 제외한다", () => {
   assert.match(collectionMethod("lively", "10.1.3").coverage, /c8@10\.1\.3/);
   assert.match(collectionMethod("lvly-cloud").coverage, /test-coverage/);
   assert.throws(() => collectionMethod("other"));
+});
+
+test("별도로 설치한 Node와 함께 제공된 npm을 찾고 사용자의 검색 경로는 이어받지 않는다", () => {
+  const bin = join(tmpdir(), "node 22", "bin");
+  const env = isolatedEnv("/tmp/local", join(bin, "node"));
+  assert.deepEqual(env.PATH.split(delimiter), [bin, "/usr/local/bin", "/usr/bin", "/bin"]);
+  assert.equal(isolatedEnv("/tmp/local").PATH.split(delimiter)[0], dirname(process.execPath));
+  assert.throws(() => isolatedEnv("/tmp/local", "node"), /실행 경로/);
+  assert.throws(() => isolatedEnv("/tmp/local", join(bin + delimiter + "other", "node")), /실행 경로/);
 });
 
 test("실행기의 축약·상세·실패 출력을 파일별로 나누고 원본 경로로 되돌린다", () => {
