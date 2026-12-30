@@ -717,10 +717,9 @@ export async function sandboxLogin(t: DelegateTask, own?: Record<string, string>
 async function assignOne(row: DelegateTask, counts: Map<string, number>, extra: Map<string, number>): Promise<AssignResult> {
   const r = await withAssignClaim(row.id, async () => (await getTask(row.id))?.status === "queued", async (): Promise<AssignResult> => {
     if (row.exec_profile === ACTION_PROFILE) return assignAction(row, counts, extra);
-    //  #6830 — 앞 버전에서 접수해 아직 줄에 있던 위탁에는 실행이 없다. 여기서 만들어 잇는다.
-    const { adoptDelegated, startDelegated } = await import("../agent-runtime/delegated-live.js");
-    const t = row.agent_run ? row : await adoptDelegated(Number(row.id));
-    if (!t) return NOT_QUEUED;
+    const { assertDelegateReady, startDelegated } = await import("../agent-runtime/delegated-live.js");
+    const t = row;
+    if (!t.agent_run) await assertDelegateReady();
     if (t.agent_binding) {
       const reason = await (await import("../v6/record/task-agent.js")).taskAgentBlock(t);
       if (reason) {
@@ -935,6 +934,10 @@ async function watchRunning(): Promise<void> {
   const STALL_MS = (await effectiveDelegatePolicy(loadDelegatePolicy)).stall_ms;
   for (const t of running) {
     try {
+      if (t.node_id === CENTRAL_NODE_ID && isSandboxTaskDir(t.task_dir)) {
+        await (await import("../agent-runtime/delegated-live.js")).claimRunningTask(Number(t.id), false);
+        continue; // 바로 뒤의 followRuns가 이 작업의 종료와 시간 상한을 본다.
+      }
       // 타임아웃(모든 노드 공통) — 세션 kill 후 실패 확정.
       if (t.started_at && now - new Date(t.started_at).getTime() > t.timeout_sec * 1000) {
         await killTaskAnywhere(t);

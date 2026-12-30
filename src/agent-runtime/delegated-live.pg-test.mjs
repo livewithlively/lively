@@ -105,10 +105,19 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
   { const a = await legacy({ marker: "cron:keeper#z" }), n = await count("org_agent_run"); await tick(); const t = await task(a.id), r = await runOf(a), p = last(mini, a), w = await boot(p), x = await end({ t, p, w, n: mini }, OK);
     chk("B1 ★ 배정할 때 실행을 만들어 새로 접수한 것과 같은 길로 돈다", t.status === "running" && Number(r.work.delegated) === Number(a.id) && r.requester.trigger === "schedule" && r.policy_closed && (await count("org_agent_run")) === n + 1 && J(asked(mini, a)) === '["runWork"]' && w.work.prompt.endsWith("앞 버전의 일"), { t, r });
     chk("B1' ★ 끝도 같은 곳에서 맺는다", x.status === "done" && x.result.summary === "끝" && x.attempt === 1 && (await runOf(a)).state === "done", x); await clear();
-    const b = await legacy(), row = await inT(() => tasks.getTask(b.id)), m = await count("org_agent_run"); await inT(() => tasks.markCanceled(b.id)); const got = await inT(() => live.adoptDelegated(Number(b.id))), said = await inT(() => sched.tryAssignNow(row));
-    chk("B3 ★ 집는 사이 취소했으면 실행도 부탁도 없다", got === null && !said.assigned && (await count("org_agent_run")) === m && asked(mini, b).length === 0 && (await task(b.id)).status === "canceled", { got, said });
-    const c = await legacy(), other = await import(`${D}/agent-runtime/delegated-live.js?adopt`), k = await count("org_agent_run"), both = await Promise.all([live, other, live, other].map((g) => inT(() => g.adoptDelegated(Number(c.id)))));
-    chk("B4 ★ 여러 게이트웨이가 함께 집어도 실행은 하나다", both.filter(Boolean).length === 1 && (await count("org_agent_run")) === k + 1 && Number((await task(c.id)).agent_run) === Number(both.find(Boolean).agent_run), both.map((t) => t?.agent_run ?? null)); await clear();
+    const pick = { id: "mini", central: false, capacity: 4, running: 0, harnesses: ["codex"], caps: OPS, res: null };
+    const b = await legacy(), m = await count("org_agent_run"); await inT(() => tasks.markCanceled(b.id));
+    const said = await inT(() => live.startDelegated(b, pick, null));
+    chk("B3 ★ 집는 사이 취소했으면 실행도 부탁도 없다", !said.assigned && (await count("org_agent_run")) === m && asked(mini, b).length === 0 && (await task(b.id)).status === "canceled", said);
+    const c = await legacy(), other = await import(`${D}/agent-runtime/delegated-live.js?adopt`), k = await count("org_agent_run");
+    const both = await Promise.all([live, other, live, other].map((g) => inT(() => g.startDelegated(c, pick, null))));
+    chk("B4 ★ 여러 게이트웨이가 함께 집어도 실행과 부탁은 하나다", both.filter(r => r.assigned).length === 1 && (await count("org_agent_run")) === k + 1 && Number((await task(c.id)).agent_run) > 0 && J(asked(mini, c)) === '["runWork"]', both); await clear();
+    const old = await legacy(), before = await count("org_agent_run");
+    for (let i = 0; i < 3; i++) await legacy({ on: "mini" });
+    const busy = await inT(() => sched.tryAssignNow(old)), pending = await task(old.id);
+    const won = await rows("UPDATE org_task SET status='running', node_id='mini', attempt=1, started_at=now(), session_id='box-sang-11111111', task_dir='/w/old' WHERE id=$1 AND status='queued' RETURNING *", [old.id]);
+    const stale = await inT(() => live.startDelegated(old, pick, null));
+    chk("B4' ★ 자리가 없을 때는 실행을 붙이지 않는다. 앞 버전이 먼저 잡으면 새 버전은 물러난다", !busy.assigned && pending.agent_run === null && won.length === 1 && won[0].agent_run === null && !stale.assigned && (await count("org_agent_run")) === before && !asked(mini, old).length, { busy, stale, run: pending.agent_run }); await clear();
     const d = await legacy(), e = await legacy(); await sql(`UPDATE org_task SET created_at = now() - interval '10 minutes 1 second' WHERE id=$1`, [d.id]); await sql(`UPDATE org_task SET created_at = now() - interval '9 minutes 50 seconds' WHERE id=$1`, [e.id]); await tick(); const y = await task(d.id);
     chk("B5 대기 상한을 넘긴 것은 종전대로 까닭과 함께 끝난다", y.status === "failed" && y.result.reason === "no_capacity_timeout" && asked(mini, d).length === 0 && (await task(e.id)).status === "running", y); await clear(); }
 
@@ -305,6 +314,8 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
   { const r = await running(), x = await end(r, LIMIT), run = await runOf(r.t);
     chk("12 ★ 한도로 아무것도 못 하고 끝나면 같은 컴퓨터에서 다음 계정으로 잇는다 — 위탁은 하나다", x.status === "queued" && x.result.account_moves?.length === 1 && x.result.retry_on === "mini" && run.state === "resuming" && !run.ended_at, { x, run });
     const b = await again(r), file = b.w.work.codex; chk("12' ★ 다음 계정의 접근 토큰은 첫 말의 답으로만 간다 — 갱신 토큰은 나가지 않는다", b.t.ai_account === "login:openai:sang" && b.t.attempt === 2 && J(b.w.work.env) === "{}" && JSON.parse(file.login).tokens.account_id === "acct-sang" && !file.login.includes("rt-") && b.w.work.flags.join(" ").includes('cli_auth_credentials_store="file"') && b.p.borrowed === false && !J(b.p).includes("acct-sang"), { t: b.t, flags: b.w.work.flags });
+    const flags = b.w.work.flags;
+    chk("12″ 계정을 바꾼 Codex는 파일에만 로그인하고 앱 연결을 끈다", ['cli_auth_credentials_store="file"', 'features.apps=false'].every(v => flags[flags.indexOf(v) - 1] === "-c"), flags);
     const run2 = await runOf(r.t); chk("12'' 어느 계정으로 왜 돌았는지 구간에 남는다", run2.segs.length === 2 && run2.segs[1].why === "continue" && run2.segs[1].account?.account?.id === "sang", run2.segs[1]);
     await sweep(); chk("27'' 넘어간 위탁의 앞 판은 닫는다", stops(mini).includes(r.p.sessionId) && !stops(mini).includes(b.p.sessionId));
     const y = await end(b, OK); chk("12‴ ★ 이어 간 판이 끝나면 넘어간 까닭이 남는다", y.status === "done" && y.result.account_moves.length === 1 && y.result.account_from && y.ai_account === "login:openai:sang", y.result); await free(); }

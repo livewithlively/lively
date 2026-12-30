@@ -84,6 +84,28 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     const b = await legacy(); await tick(); const t = await task(b.id), u = box.last(b.id), run = await runOf(b); box.exit(u, [says("끝")]); await tick(); const x = await task(b.id);
     chk("B2 ★ 앞 버전에서 접수해 줄에 있던 정리 업무도 고른 계정으로 중앙 샌드박스에서 같은 길로 돈다", t.status === "running" && Number(run.work.delegated) === Number(b.id) && run.requester.trigger === "schedule" && u.creds.anthropic === tok(2) && x.status === "done" && x.result.summary === "끝" && x.attempt === 1 && (await runOf(b)).state === "done", { t, x }); await clean("B2"); }
 
+  // 앞 서버가 이미 띄운 격리 작업을 재현한다. 도는 동안 새 서버로 교대한다.
+  const launchOld = async (t) => {
+    const { spawnSandboxTask } = await at("node/sandbox-task.js");
+    const env = t.harness === "claude" ? { CLAUDE_CODE_OAUTH_TOKEN: tok(2) } : { CODEX_AUTH_JSON: await codexOf("won") };
+    await inT(() => spawnSandboxTask({ user: { userId: t.requester }, taskId: Number(t.id), prompt: t.prompt, harness: t.harness, flags: {}, env, gatewayUrl: process.env.PUBLIC_URL, tenantSlug: T1.slug, attempt: t.attempt, timeoutSec: t.timeout_sec, sessionId: t.session_id }));
+    return box.last(t.id);
+  };
+  {
+    const t = await legacy({ running: true }), u = await launchOld(t);
+    box.slow = true;
+    await cap("delegate_cancel", { id: Number(t.id) }); await tick();
+    const mid = await job(t); box.slow = false; box.die(u); await tick();
+    chk("B2' ★ 첫 확인 전에 취소해도 앞 서버가 띄운 격리 작업을 멈추고 실제로 끝난 뒤 거둔다",
+      box.did("stop", u).length === 1 && mid?.status === "running" && mid.cancel_requested && (await job(t)).reaped && (await runOf(t)).state === "cancelled" && await revoked(t.session_id), { status: mid?.status });
+    await clean("B2'");
+    const a = await legacy({ running: true }), v = await launchOld(a);
+    box.say(v, INIT, USED); await sql("UPDATE org_task SET started_at = now() - interval '601 seconds', timeout_sec=600 WHERE id=$1", [a.id]);
+    await tick(); await tick();
+    chk("B2″ 이전 서버에서 시작한 때부터 시간 상한을 잰다", box.did("stop", v).length === 1 && (await job(a))?.status === "timeout" && (await task(a.id)).status === "failed", { stops: box.did("stop", v).length });
+    await clean("B2″");
+  }
+
   // ── S2 · S3 처음부터 끝까지 ──
   const useGuide=on=>sql("UPDATE org_runtime_config SET use_run_guide=$1 WHERE id=1",[on]);
   await useGuide(false); // 기존 웍스는 이전과 같은 본문
@@ -218,7 +240,13 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     const first = box.last(c.id)?.state ? box.last(c.id) : box.last(d.id); box.exit(first, DONE); await tick(); const second = [c, d].map((t) => box.last(t.id)).find((u) => u && u !== first); if (second) box.exit(second, DONE); await tick(); await clean("S20''");
     //  앞 버전이 띄운 판이 아직 돈다 — 고를 때 읽은 뒤에 떴으면 자리를 잡는 거래만 본다.
     const old = await legacy({ harness: "codex", account: "login:openai:won", running: true }), n = await inT(() => tasks.createTask({ requester: "won", requesterSession: "cron:t-distill#n", prompt: "p", harness: "codex", execProfile: "context", aiAccount: "login:openai:won" })), held = await inT(() => sandboxed.startSandboxed(n, pick));
-    chk("S20⁵ ★ 앞 버전이 띄운 같은 로그인의 판도 센다", old.status === "running" && old.agent_run === null && !held.assigned && held.code === "capacity" && box.of(n.id).length === 0, { old, held }); await sql(`UPDATE org_task SET status='canceled', finished_at=now() WHERE id=$1`, [old.id]); await tick(); box.exit(box.last(n.id), DONE); await tick(); await clean("S20⁵");
+    chk("S20⁵ ★ 앞 버전이 띄운 같은 로그인의 판도 센다", old.status === "running" && old.agent_run === null && !held.assigned && held.code === "capacity" && box.of(n.id).length === 0, { old, held });
+    const prev = await launchOld(old), newer = chatgpt("acct-won", "2026-12-25T00:00:00Z");
+    box.exit(prev, DONE, { ret: newer }); await tick();
+    const next = box.last(n.id), done = await task(old.id);
+    chk("S20⁷ ★ 앞 서버의 판을 다시 띄우지 않고 종료를 받아 갱신된 로그인으로 다음 일을 시작한다",
+      done.status === "done" && done.attempt === 1 && done.result.summary === "끝" && box.of(old.id).length === 1 && (await job(old))?.reaped && await revoked(old.session_id) && (await codexOf("won")) === newer && next?.creds["codex-auth"] === newer, { status: done.status, started: !!next });
+    if (next) box.exit(next, DONE); await tick(); await clean("S20⁵");
     //  남의 로그인에는 접근 토큰만 준다. 판이 갱신하지 못하니 함께 돌아도 풀리지 않는다.
     await codexIn("kim", chatgpt("acct-kim")); await inT(() => store.assignAccount(itemsPool, acct("kim", "openai"), { agentKey: "keeper", owner: "kim", ref: null })); const x = await give({ harness: "codex" }), y = await give({ harness: "codex" }), file = JSON.parse(x.u.creds["codex-auth"]);
     chk("S20⁶ ★ 접근 토큰만 준 로그인으로는 둘이 함께 돈다", x.t.ai_account === "login:openai:kim" && y.t.ai_account === "login:openai:kim" && [x, y].every((v) => v.t.status === "running") && file.tokens.account_id === "acct-kim" && !J(file).includes("rt-"), { x: x.t, y: y.t }); box.exit(x.u, DONE); box.exit(y.u, DONE); await tick(); await inT(() => store.unassignAccount(itemsPool, acct("kim", "openai"), "keeper")); await clean("S20⁶"); }

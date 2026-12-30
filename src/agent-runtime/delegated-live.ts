@@ -1,5 +1,5 @@
 // 위탁을 에이전트의 실행으로 돌린다(#6830) — delegated.ts 의 규칙을 저장소 · 컴퓨터 · 계정에 잇는다. 정리 업무(증류 · 카테고리 · 관리기)도 같은 길이다.
-//  접수    createTask 가 접수 기록과 실행을 한 거래로 만든다(acceptDelegated). 앞 버전에서 접수해 아직 줄에 있는 것은 배정할 때 실행을 만들어 잇는다(adoptDelegated).
+//  접수    createTask 가 접수 기록과 실행을 한 거래로 만든다(acceptDelegated). 앞 버전에서 접수해 아직 줄에 있는 것은 배정할 때 실행을 만들어 잇는다(takeSeat).
 //  띄우기  스케줄러가 컴퓨터와 계정을 고르면 자리를 잡고 그 컴퓨터에 판을 부탁한다(startDelegated). 그 뒤로는 판이 스스로 말한다(agent-jobs/service 의 seat) —
 //          첫 말에 지시와 자격을 받아 가고(bootDelegated), 박동으로 토큰을 갈고(renewDelegated), 끝을 알린다. 중앙 샌드박스의 판은 말하지 못해 게이트웨이가 지켜본다(delegated-sandbox.ts).
 //  끝      작업이 끝나면 접수 기록 · 실행 · 구간을 한 거래로 맞춘다(delegatedEnded). 접수 기록만 닫힌 것(취소 · 대기 상한 · 이을 계정이 없어짐)은 틱이 뒤따라 닫는다(followClosed).
@@ -24,6 +24,7 @@ import { codexRunHome } from "../node/codex-run-home.js";
 import { HEADLESS } from "../node/headless.js";
 import { remoteDelegateAllowed } from "../node/node-access.js";
 import { nodeOnline, nodeRpc } from "../node/registry.js";
+import { sandboxCoordsOfDir } from "../node/sandbox-task.js";
 import { getNode } from "../node/store.js";
 import { cronJobIdFromMarker } from "../node/task-failure.js";
 import { taskHarnessArgs } from "../node/task-rules.js";
@@ -73,36 +74,55 @@ async function migrated(): Promise<boolean> {
   return ready;
 }
 /** 이 서버가 위탁을 실행할 수 없으면 까닭을 던진다. */
-async function assertReady(): Promise<void> {
+export async function assertDelegateReady(): Promise<void> {
   if (!(await runnerCode())) throw new HttpError(503, "이 서버에 위탁을 실행하는 파일(dist/work-runner.js)이 없습니다. 서버를 다시 빌드해야 합니다");
   if (!(await migrated())) throw new HttpError(503, "라이블리를 업데이트하는 중입니다. 잠시 뒤 다시 맡겨 주세요");
 }
 /** 접수 기록을 적으면서 그 일을 할 실행을 함께 만든다. 지시와 조건은 접수 기록에만 있다. 띄울 수 없는 것이면 적지 않고 까닭을 던진다 — 받아 두면 대기 상한까지 줄에 남는다. */
 export async function acceptDelegated(harness: string, insert: (c: Db) => Promise<DelegateTask>): Promise<DelegateTask> {
   if (!Object.hasOwn(HEADLESS, harness)) throw new HttpError(400, `위탁을 지원하지 않는 하네스입니다: ${harness}(지원: ${Object.keys(HEADLESS).join(", ")})`);
-  await assertReady();
-  return (await withRun(insert))!;
-}
-/** 앞 버전에서 접수해 실행 없이 줄에 있는 위탁에 실행을 만들어 준다. null = 그 사이 취소됐거나 다른 게이트웨이가 먼저 했다. */
-export async function adoptDelegated(id: number): Promise<DelegateTask | null> {
-  await assertReady();
-  return withRun((c) => one(c, `SELECT * FROM org_task WHERE id=$1 AND status='queued' AND agent_run IS NULL FOR UPDATE`, [id]) as Promise<DelegateTask | undefined>);
+  await assertDelegateReady();
+  return withTx(async (c) => attachRun(c, await insert(c)));
 }
 
-async function withRun(row: (c: Db) => Promise<DelegateTask | undefined>): Promise<DelegateTask | null> {
+/** 새로 접수했거나, 앞 서버가 접수한 일을 이 거래에서 확보한 뒤에만 호출한다. */
+async function attachRun(c: store.Tx, t: DelegateTask): Promise<DelegateTask> {
+  const id = Number(t.id), audience = { scope: "person" as const, placeKey: `${store.DELEGATED_PLACE}${id}`, memberId: t.requester, hasExternal: false };
+  const talk = await store.openConversation(c, { system: "lively", installationId: "lively-work", conversationKey: `task:${id}`, audience, kind: "work" });
+  const run = await store.insertRun(c, {
+    conversationId: talk.id, sourceEvent: null, mode: "personal", audience, askedAgent: t.agent_key ?? null, prompt: "", attachments: [], context: [],
+    requester: { actor: personHere(t.requester), trigger: cronJobIdFromMarker(t.requester_session) ? "schedule" : "manual", createdBy: null, appId: null },
+    work: { agentKey: "", routine: null, title: `위탁 #${id}`, text: "", timeoutMin: null, delegated: id },
+  });
+  //  시킨 사람의 권한으로 돌아 신원 모듈에 물은 것이 없다 — 끝나도 알릴 것이 없다.
+  await c.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1`, [run.id]);
+  return (await one(c, `UPDATE org_task SET agent_run=$2, updated_at=now() WHERE id=$1 RETURNING *`, [id, run.id])) as DelegateTask;
+}
+
+/** 교대 전에 이미 뜬 격리 작업을 같은 세션과 시작 시각으로 이어 본다. 취소할 때도 행을 잠근 채 인계부터 한다.
+ *  옛 서버의 배정이 먼저 끝났다면 그 판을 멈춰야 하고, 취소가 앞섰다면 배정 자체가 실패해야 한다. */
+export async function claimRunningTask(id: number, cancel: boolean): Promise<DelegateTask | null> {
   return withTx(async (c) => {
-    const t = await row(c);
+    let t = await one(c, `SELECT * FROM org_task WHERE id=$1 AND status IN ('queued','running') FOR UPDATE`, [id]) as DelegateTask | undefined;
     if (!t) return null;
-    const id = Number(t.id), audience = { scope: "person" as const, placeKey: `${store.DELEGATED_PLACE}${id}`, memberId: t.requester, hasExternal: false };
-    const talk = await store.openConversation(c, { system: "lively", installationId: "lively-work", conversationKey: `task:${id}`, audience, kind: "work" });
-    const run = await store.insertRun(c, {
-      conversationId: talk.id, sourceEvent: null, mode: "personal", audience, askedAgent: t.agent_key ?? null, prompt: "", attachments: [], context: [],
-      requester: { actor: personHere(t.requester), trigger: cronJobIdFromMarker(t.requester_session) ? "schedule" : "manual", createdBy: null, appId: null },
-      work: { agentKey: "", routine: null, title: `위탁 #${id}`, text: "", timeoutMin: null, delegated: id },
-    });
-    //  시킨 사람의 권한으로 돌아 신원 모듈에 물은 것이 없다 — 끝나도 알릴 것이 없다.
-    await c.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1`, [run.id]);
-    return (await one(c, `UPDATE org_task SET agent_run=$2, updated_at=now() WHERE id=$1 RETURNING *`, [id, run.id])) as DelegateTask;
+    const coords = !t.agent_run && t.status === "running" && t.node_id === CENTRAL_NODE_ID && sandboxCoordsOfDir(t.task_dir);
+    if (coords) {
+      if (coords.slug !== tenantSlug() || coords.taskId !== id || coords.attempt !== t.attempt || !t.session_id || !t.task_dir || !t.started_at) {
+        throw new Error("기존 격리 작업의 세션이나 실행 위치를 확인할 수 없습니다");
+      }
+      const { session_id, task_dir, started_at } = t;
+      t = await attachRun(c, t);
+      const run = Number(t.agent_run), seg = await store.insertSegment(c, run, "start", WORK_EXECUTOR, START_LEASE_SEC);
+      const boot = newJobSecret();
+      const job = await insertWorkJob(c, { memberId: t.requester, harness: t.harness, label: `위탁 #${id}`, timeoutSec: t.timeout_sec,
+        sessionId: session_id, segment: seg.id, node: CENTRAL_NODE_ID, bootHash: boot.hash, dir: task_dir });
+      if (!(await bootAgentJob(job, boot.hash, newJobSecret().hash, c)) || !(await markUp(c, { job, segment: seg.id, run }))) {
+        throw new Error("기존 격리 작업의 실행 기록을 잇지 못했습니다");
+      }
+      await c.query(`UPDATE org_agent_job SET started_at=$2 WHERE id=$1`, [job, started_at]);
+    }
+    if (cancel) await markCanceled(id, c);
+    return t;
   });
 }
 
@@ -137,12 +157,15 @@ interface SeatAsk {
 }
 /** 자리를 잡는다 — 접수 기록 · 구간 · 작업을 한 거래로 적는다. 띄워 달라는 부탁은 그다음이다. */
 export async function takeSeat(t: DelegateTask, pick: SchedulableNode, o: SeatAsk): Promise<{ seg: number; job: number } | AssignResult> {
-  const id = Number(t.id), runId = Number(t.agent_run), { next, box } = o;
+  const id = Number(t.id), { next, box } = o;
   //  고를 때 센 수에서 이 워크스페이스의 것을 뺀 나머지 — 다른 워크스페이스가 그 컴퓨터에서 돌리는 위탁이다. 거래 안에서는 이 워크스페이스의 행만 보인다.
   const others = Math.max(0, pick.running - ((await runningCountByNode()).get(pick.id) ?? 0));
   const seat = await withTx(async (c) => {
-    const run = await store.getRun(c, runId);
-    if (!run || !(await store.lockConversation(c, run.conversation_id))) return GONE;
+    let runId = Number(t.agent_run);
+    if (runId) {
+      const run = await store.getRun(c, runId);
+      if (!run || !(await store.lockConversation(c, run.conversation_id))) return GONE;
+    }
     //  마지막 한 자리를 두 위탁이 함께 가져가지 않게 컴퓨터마다 줄을 세우고 다시 센다. 물러나지 않고 기다린다 — 줄을 서지 않는 위탁(queue:false)은 물러나면 취소된다.
     await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('delegate-node:' || $1::text, 0))`, [pick.id]);
     const busy = others + Number((await one(c, `SELECT count(*)::int AS n FROM org_task WHERE status='running' AND node_id=$1 AND id<>$2 AND COALESCE(exec_profile,'') NOT IN ('action','app')`, [pick.id, id]))!.n);
@@ -151,9 +174,11 @@ export async function takeSeat(t: DelegateTask, pick: SchedulableNode, o: SeatAs
     if (wait) return BUSY(wait);
     //  attempt 까지 같아야 한다 — 읽은 뒤 다른 게이트웨이가 띄웠다가 줄로 돌려놓은 위탁이면 계정과 폴더가 낡은 것이다.
     if (!(await one(c,
-      `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4, attempt=attempt+$5, node_lost_at=NULL, started_at=now(), updated_at=now()${next ? ", ai_account=$7, result=COALESCE(result,'{}'::jsonb) || $8::jsonb" : ""}
-        WHERE id=$1 AND status='queued' AND attempt=$6 RETURNING id`,
-      [id, pick.id, box ? o.sessionId : null, box?.dir ?? null, box ? 1 : 0, t.attempt, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
+      `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4, attempt=attempt+$5, node_lost_at=NULL, started_at=now(), updated_at=now()${next ? ", ai_account=$8, result=COALESCE(result,'{}'::jsonb) || $9::jsonb" : ""}
+        WHERE id=$1 AND status='queued' AND attempt=$6 AND agent_run IS NOT DISTINCT FROM $7::bigint RETURNING id`,
+      [id, pick.id, box ? o.sessionId : null, box?.dir ?? null, box ? 1 : 0, t.attempt, t.agent_run ?? null, ...(next ? [next.account, JSON.stringify({ account_from: next.from })] : [])]))) return GONE;
+    //  앞 서버가 queued 상태에서 먼저 배정할 수 있다. 자리를 잡은 거래 안에서만 실행을 붙인다.
+    if (!runId) runId = Number((await attachRun(c, t)).agent_run);
     const seg = await store.insertSegment(c, runId, next ? "continue" : "start", WORK_EXECUTOR, box?.leaseSec ?? START_LEASE_SEC);
     const job = await insertWorkJob(c, { memberId: t.requester, harness: t.harness, label: `위탁 #${id}`, timeoutSec: t.timeout_sec, sessionId: o.sessionId, segment: seg.id, node: pick.id, bootHash: o.bootHash, dir: box?.dir });
     if (o.opening) await noteTaskOpening(c,runId,seg.id,o.opening);
@@ -237,7 +262,7 @@ async function loginOf(t: DelegateTask, waitMs: number): Promise<Login | "later"
 }
 
 /** 판이 떴다 — 구간과 실행을 도는 것으로 적는다. false = 구간이 이미 닫혔다. */
-export async function markUp(c: store.Tx, l: Link): Promise<boolean> {
+export async function markUp(c: store.Tx, l: Pick<Link, "job" | "segment" | "run">): Promise<boolean> {
   if (!(await one(c, `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`, [l.segment, String(l.job)]))) return false;
   await store.setRunState(c, l.run, "running");
   return true;

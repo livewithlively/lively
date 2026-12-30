@@ -234,19 +234,20 @@ const cancel: Capability = {
     rest: [{ method: "POST", paths: ["/api/ui/delegate/:id/cancel"], parse: (req) => ({ id: Number(req.params?.id) }) }],
   },
   handler: async (input: any, user: any) => {
-    const t = await getTask(Number(input.id));
-    if (!t) throw new HttpError(404, "위탁 작업 없음");
-    if (t.requester !== uid(user) && !isAdmin(user)) throw new HttpError(403, "본인 위탁만 취소할 수 있습니다");
-    if (t.status === "done" || t.status === "failed" || t.status === "canceled") throw new HttpError(409, `이미 종결됨(${t.status})`);
-    //  판을 멈추기 전에 적는다 — 멈춘 판을 스케줄러가 먼저 보면 실패로 닫아 이 취소가 «이미 종결됨» 으로 거절된다.
-    if (!(await markCanceled(t.id))) throw new HttpError(409, `이미 종결됨(${(await getTask(t.id))?.status ?? "?"})`);
+    const row = await getTaskRow(Number(input.id));
+    if (!row) throw new HttpError(404, "위탁 작업 없음");
+    if (row.requester !== uid(user) && !isAdmin(user)) throw new HttpError(403, "본인 위탁만 취소할 수 있습니다");
+    //  조회 뒤 배정됐어도 그 판을 멈춘다. 취소를 먼저 적어야 스케줄러가 실패로 닫지 않는다.
+    const { claimRunningTask, followClosed } = await import("../agent-runtime/delegated-live.js");
+    const t = await claimRunningTask(Number(row.id), true);
+    if (!t) throw new HttpError(409, `이미 종결됨(${(await getTask(row.id))?.status ?? "?"})`);
     //  노드 작업(#6097)과 앞 버전이 띄워 아직 도는 위탁은 세션을 직접 끊는다.
     if (!t.agent_run && t.status === "running" && t.session_id && t.node_id) {
       if (t.node_id === CENTRAL_NODE_ID) await killTaskSession(t.session_id).catch(() => { /* noop */ });
       else if (nodeOnline(t.node_id)) await nodeRpc(t.node_id, "kill", { user: { userId: t.requester }, id: t.session_id }).catch(() => { /* noop */ });
     }
     //  위탁은 그 일을 하는 에이전트의 실행을 멈춘다(#6830). 닿지 못해도 취소는 된 것이다 — 틱이 다시 멈춘다.
-    if (t.agent_run) await (await import("../agent-runtime/delegated-live.js")).followClosed(t.id).catch((e) => logger.warn({ task: t.id, err: (e as Error)?.message }, "취소한 위탁의 판을 아직 멈추지 못했다"));
+    if (t.agent_run) await followClosed(t.id).catch((e) => logger.warn({ task: t.id, err: (e as Error)?.message }, "취소한 위탁의 판을 아직 멈추지 못했다"));
     return { ok: true, id: t.id };
   },
 };
