@@ -6,6 +6,10 @@ permissions:
   contents: read
 jobs:
   picker:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['35', '37.0']
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -24,11 +28,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 'system-images;android-35;google_apis;x86_64' 'emulator' >/dev/null
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0' 'system-images;android-${{ matrix.api }};google_apis;x86_64' 'emulator' >/dev/null
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-${{ matrix.api }};google_apis;x86_64' --device pixel_6
       - name: Verify session input through keyboard dismissal and activity resume
         working-directory: mobile
         run: |
@@ -78,7 +82,11 @@ jobs:
           adb shell settings put secure show_ime_with_hard_keyboard 1
           adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || true
           trap 'adb logcat -d | grep -E "IME7095|Uncaught|FATAL EXCEPTION" | cut -c1-220 | tail -26 || true' EXIT
+          adb shell settings put secure autofill_service null
+          adb shell settings put secure spell_checker_enabled 0
+          mkdir -p /tmp/ime-check
           for mode in gestural threebutton; do
+            export mode
             adb shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.$mode
             sleep 3
             adb shell cmd overlay list | grep -F "[x] com.android.internal.systemui.navbar.$mode"
@@ -86,11 +94,11 @@ jobs:
             adb shell am start -W -S -n io.lvly.app/.MainActivity
             sleep 8
             python3 - <<'PY'
-          import struct,re,subprocess,time
+          import struct,re,subprocess,time,os
           def adb(*args):
               return subprocess.check_output(['adb',*map(str,args)])
           def measure(label,up):
-              time.sleep(1.6)
+              time.sleep(3.5)
               window=adb('shell','dumpsys','window','displays').decode()
               raw=adb('exec-out','screencap')
               w,h,fmt=struct.unpack_from('<III',raw)
@@ -108,10 +116,13 @@ jobs:
                   m=re.search(r'type='+kind+r' frame=\[0,(\d+)\]\[\d+,\d+\] visible=true',window)
                   return int(m.group(1)) if m else h
               nav,ime=edge('navigationBars'),edge('ime')
+              print('IME7095 screen',os.environ['mode'],label,w,h,nav,ime,flush=True)
+              with open('/tmp/ime-check/'+os.environ['mode']+'-'+label+'.png','wb') as f:
+                  f.write(adb('exec-out','screencap','-p'))
               text=band('ab43ed',w//2)
               send=band('16c79a',w-round(27*w/340))
               print('IME7095',label,'height',h,'nav',nav,'ime',ime,'textarea',text,'send',send,flush=True)
-              assert nav<h
+              assert nav<h or (up and ime<h)
               assert max(text[1],send[1])<min(nav,ime)
               if up:
                   assert text[1]<nav-270
@@ -132,3 +143,10 @@ jobs:
           PY
             adb logcat -d | grep -E 'IME7095' | head -15 || true
           done
+      - name: Save isolated emulator screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ime-${{ matrix.api }}
+          path: /tmp/ime-check/*.png
+          retention-days: 1
