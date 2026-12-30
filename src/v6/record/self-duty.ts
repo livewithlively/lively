@@ -3,10 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
 import { normalizeRoutines, settleAskers, type Routine } from "./agent-spec.js";
-import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
-import { settingsRevision } from "../../agent-runtime/settings-report.js";
-import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
-import { runChoiceOf } from "./run-setup.js";
+import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { fail, gate, humanMayApply, judgeOf, viaOf, OWN_SCHEDULE_REVIEWER, propose, sha256, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 /** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
@@ -132,13 +129,12 @@ async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promi
   const self = !!c.agent && c.self_run === true && !c.steered_by;
   if (i.remove && i.triggers !== undefined) return fail("invalid","업무를 보관할 때는 호출을 함께 변경하지 않습니다.");
   const proposed = { ...a, routines:next };
+  const view = item ? checkedWorkSettings(a,item) : null;
   const { planDutyTriggers, checkDutyLimits } = await import("./self-trigger.js");
   const group = change.triggers === undefined ? null :
     await planDutyTriggers(q,proposed,i.duty,change.triggers,self,i.undo!==undefined);
   if (item?.enabled) await checkDutyLimits(q,proposed,item.key,group?.changes);
-  const view = item ? applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, item.key, item.execution, item.timeout_min) : null;
-  const inspected = preview ? { effective:view?.effective ?? null,
-    ...(view ? {settings_revision:settingsRevision(view.effective)} : {}),
+  const inspected = preview ? { ...await previewSettings(q,view),
     ...(group ? {triggers:group.preview} : {}) } : {};
   if (old && isDeepStrictEqual(old, item) && !group?.changes.length) {
     return { status:"unchanged",decision:"unchanged",revision,...inspected };

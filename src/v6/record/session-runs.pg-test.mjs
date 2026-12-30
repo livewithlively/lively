@@ -141,6 +141,55 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   const w=await open({conv:"c314"});
   const switched=await inW(W1,()=>P.resolvePolicy({...w.input,audience:{...w.input.audience,hasExternal:!w.input.audience.hasExternal}}));
   chk("실제 정책 재확인에서도 공개 범위가 바뀌면 재개를 거절한다",w.r.ok&&!switched.ok);
+  // 정책이 선택한 것과 실행기가 지원해 실제 전달한 것은 다를 수 있다.
+  const { recordPreparedJob, confirmPreparedJob }=await import(D+"/agent-runtime/job-bridge.js");
+  const [run]=await sql(W1,`INSERT INTO org_agent_run(id,conversation_id,requester,requester_key,requester_member,mode,audience,prompt)
+    VALUES($1,314,$2::jsonb,'person:u1','u1','shared',$3::jsonb,'비공개 업무') RETURNING id`,
+    [w.id.slice(1),JSON.stringify(w.input.requester),JSON.stringify(w.input.audience)]);
+  const addSegment=async n=>{
+    const [s]=await sql(W1,`INSERT INTO org_agent_run_segment(run_id,n,why,executor)
+      VALUES($1,$2,'retry','job') RETURNING id`,[run.id,n]);
+    const [j]=await sql(W1,`INSERT INTO org_agent_job(requester,cwd,prompt,timeout_sec,status,run_segment)
+      VALUES('u1','/tmp','비공개 업무',600,'running',$1) RETURNING id`,[s.id]);
+    return Number(j.id);
+  };
+  const j1=await addSegment(1);
+  const before=(await runs(owner,W1,"c314"))[0];
+  chk("준비 전에는 선택한 자산을 전달된 것으로 표시하지 않는다",
+    before?.settings?.settingsRevision && before.settings.applied.skills===undefined && before.settings.applied.hooks===undefined);
+  const report={harness:"claude",timeoutSec:600,extra:"비공개",
+    applied:{tools:2,skills:1,commands:1,subagents:0,hooks:1,secret:"비공개"}};
+  const prepare=(ws,id,r)=>inW(ws,()=>recordPreparedJob(id,r));
+  await prepare(W2,j1,{...report,timeoutSec:1200});
+  chk("다른 웍스에서 같은 번호의 작업을 준비해도 이력이 섞이지 않는다",
+    (await sql(W1,"SELECT applied_settings FROM org_agent_run_segment WHERE id=(SELECT run_segment FROM org_agent_job WHERE id=$1)",[j1]))[0]?.applied_settings===null);
+  await prepare(W1,j1,report);
+  await inW(W2,()=>confirmPreparedJob(j1));
+  chk("다른 웍스가 수신을 확인해도 준비한 수량을 표시하지 않는다",!(await runs(owner,W1,"c314"))[0].segments[0].settings);
+  await prepare(W1,j1,{...report,timeoutSec:900});
+  await sql(W1,`UPDATE agent_run_policy SET settings=jsonb_set(settings,'{applied,skills}','55'::jsonb) WHERE run_id=$1`,[w.id]);
+  chk("아직 응답이 없으면 구판의 배정 수와 준비 수량을 모두 숨긴다",
+    (await runs(owner,W1,"c314"))[0].settings.applied.skills===undefined &&
+    !(await runs(owner,W1,"c314"))[0].segments[0].settings);
+  await inW(W1,()=>confirmPreparedJob(j1));
+  const [prepared]=await runs(owner,W1,"c314");
+  const preparedMcp=await callIt(owner,"session_runs",{session:"c314"});
+  chk("처음 실행기에 넘긴 시간과 수량만 보존하고, 이름·내용과 추가 열은 저장하지 않는다",
+    prepared.settings.timeoutSec===600 && prepared.settings.applied.tools===2 && prepared.settings.applied.hooks===1 &&
+    prepared.segments[0]?.settings?.applied?.skills===1 && prepared.segments[0].settings.harness==="claude" &&
+    !JSON.stringify((await sql(W1,"SELECT applied_settings FROM org_agent_run_segment WHERE run_id=$1",[run.id]))).includes("비공개"));
+  chk("실행 이력의 화면과 도구에서 같은 자료만 응답한다",
+    preparedMcp.ok && preparedMcp.json.runs[0].settings.applied.hooks===1 && !preparedMcp.text.includes("비공개")
+    && !(await runs(other,W1,"c314")).length);
+  const j2=await addSegment(2);
+  chk("재시도 준비 중에는 전 구간의 자산 수를 이번 구간에 표시하지 않는다",
+    (await runs(owner,W1,"c314"))[0].settings.applied.skills===undefined);
+  await prepare(W1,j2,{harness:"codex",timeoutSec:300,applied:{tools:1,skills:0,commands:0,subagents:0,hooks:0}});
+  await inW(W1,()=>confirmPreparedJob(j2));
+  const [retry]=await runs(owner,W1,"c314");
+  chk("재시도에는 새 구간의 수량과 시간을 쓰고 앞 구간을 유지한다",
+    retry.settings.timeoutSec===300 && retry.settings.applied.hooks===0 && retry.segments[0].settings.applied.hooks===1 &&
+    retry.segments[1].settings.harness==="codex" && retry.settings.settingsRevision===before.settings.settingsRevision);
   const rows=await sql(W1,"SELECT id FROM session_run");
   chk("다른 웍스에 기록되지 않았다",rows.length===6&&(await sql(W2,"SELECT id FROM session_run")).length===0);
 

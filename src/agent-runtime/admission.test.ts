@@ -100,6 +100,14 @@ test("독립 실행의 앱 요청·수집·수동·사건·예약에서 목적�
 });
 
 test("업무와 호출의 적용값 출처를 지키고 금지한 도구는 되살리지 않는다", () => {
+  const capped = admittedWork({...sample,overrides:{workspace:{timeoutSec:300}}});
+  assert.ok(capped.ok);
+  assert.equal(capped.plan.settings.sources.timeoutSec,"workspace");
+  assert.equal(capped.plan.settings.values.timeoutSec,300);
+  const shorter = admittedWork({...sample,overrides:{workspace:{timeoutSec:600}}});
+  assert.ok(shorter.ok);
+  assert.equal(shorter.plan.settings.sources.timeoutSec,"agent");
+  assert.equal(shorter.plan.settings.values.timeoutSec,300);
   const duty = {purpose:"manual",readOnly:true,tools:["read","blocked"],apps:["a","b"],goals:["분류"]};
   const base = {...sample,overrides:{duty}};
   const r = admittedWork(base);

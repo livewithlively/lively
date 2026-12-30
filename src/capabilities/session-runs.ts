@@ -1,6 +1,7 @@
 // 기존 위탁과 정기·대화 업무는 기존 실행 번호를 유지한다. 한 요청의 여러
 // 구간을 합칠 때 인증값, 지시문, 답변, 개인 계정 번호와 파일 위치는 조회하지 않는다.
 import { z } from "zod";
+import { preparedSettings } from "../agent-jobs/prepared.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
@@ -58,10 +59,32 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
           'ended_at',s.ended_at) ORDER BY s.n) FROM session_run_segment s WHERE s.run_id=mine.id)
         ELSE (SELECT jsonb_agg(jsonb_build_object('n',s.n,'reason',s.why,'executor',s.executor,
           'identity',s.identity->>'kind','revision',s.policy_version,'account',s.account->>'kind',
-          'started_at',s.created_at,'ended_at',s.ended_at) ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=mine.id)
+          'started_at',s.created_at,'ended_at',s.ended_at,
+          'settings',to_jsonb(s)->'applied_settings') ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=mine.id)
         END,'[]'::jsonb) AS segments
     FROM mine ORDER BY started_at DESC, kind,id DESC`,
     [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0]);
+  for (const row of rows) {
+    if (!row.run.startsWith("r")) continue;
+    // 구판 저장소·준비 전 구간은 비어 있다. 앞 구간의 수량을 대신 표시하지 않는다.
+    for (const segment of row.segments) {
+      const parsed = preparedSettings.safeParse(segment.settings?.received === true ? segment.settings : null);
+      if (parsed.success) segment.settings = parsed.data;
+      else delete segment.settings;
+    }
+    // 구판의 배정 수가 실행기에 전달된 수량으로 표시되지 않도록 한다.
+    // 앱 배정과 허용 도구 수는 최초 정책의 판정이다.
+    if (row.settings?.applied) {
+      const { apps, tools } = row.settings.applied;
+      row.settings.applied = typeof apps === "number" ? { apps } : {};
+      if (typeof tools === "number") row.settings.allowedTools = tools;
+    }
+    const latest = row.segments.at(-1)?.settings;
+    if (latest) row.settings = {
+      ...row.settings, timeoutSec: latest.timeoutSec,
+      applied: { ...row.settings?.applied, ...latest.applied },
+    };
+  }
   return { runs: rows };
 }
 

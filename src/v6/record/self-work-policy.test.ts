@@ -3,7 +3,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseAppManifest } from "../../apps/manifest.js";
-import { RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
+import { effectiveAgentJobPolicy, invalidateAgentJobPolicyCache, normalizeAgentJobPolicy } from "../../org/policies/agent-job-policy.js";
+import { settingsRevision } from "../../agent-runtime/settings-report.js";
+import { workSettings } from "./work-brief.js";
+import { registerWrites } from "./tools-write.js";
+import { checkAgentModels } from "./work-limits.js";
+import { applyChange, RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
 import { dutyRevision, managedAgent, registerDutyTools, turnedOffByItself } from "./self-duty.js";
 import { applyDutyTriggers, applyTriggerChange, checkDutyLimits, planDutyTriggers, publishedSource,
   registerTriggerTools, suspendTriggers } from "./self-trigger.js";
@@ -39,7 +44,9 @@ function fixture() {
     async one(sql, args = []) {
       reads.push(sql);
       if (sql.startsWith("SELECT * FROM agent WHERE")) return [agent.key,agent.id].includes(args[0]) ? agent : null;
+      if (sql.startsWith("SELECT 1 AS ok FROM org_member WHERE id=$1")) return args[0]==="sponsor" ? {ok:1} : null;
       if (sql.includes("FROM decision_right")) return state.right;
+      if (sql.includes("FROM org_runtime_config")) return { agent_job_policy:{} };
       if (sql.includes("to_regclass")) return { ready:state.ready };
       if (sql.includes("FROM org_cron")) return state.paused ? {} : null;
       if (sql.includes("SELECT payload FROM change_request")) return state.undo;
@@ -116,6 +123,131 @@ test("업무 미리보기에서 새 업무의 실행 조건을 계산하고 원�
   assert.equal((await duty({patch})).decision,"review");
   state.right={tier:"forbidden"};
   await assert.rejects(duty({patch}),denied("forbidden"));
+  assert.equal(saves.length,0);
+});
+
+test("업무와 호출의 미리보기는 설정한 시간과 웍스에서 허용한 시간을 구분해 실행과 같은 판을 돌려준다",async t=>{
+  const {agent,duty,trigger}=fixture();
+  invalidateAgentJobPolicyCache();
+  t.after(invalidateAgentJobPolicyCache);
+  await effectiveAgentJobPolicy(async()=>normalizeAgentJobPolicy({max_timeout_min:30,default_timeout_min:12}));
+  const compare=async (preview:Row,timeoutSec:number,source:string,condition?:{timeoutSec:number})=>{
+    if (condition) assert.deepEqual(preview.after.execution,condition);
+    const work=await workSettings(agent,agent.routines[0],condition ? preview.after : undefined,{
+      actor:{kind:"person",system:"lively",externalId:"sp",memberId:"sp",standing:"member",assurance:"proven"},
+      trigger:"manual",createdBy:null,appId:null,
+    },{scope:"person",memberId:"sp",placeKey:"lively:work:writer",hasExternal:false},"agent",false);
+    assert.equal(preview.effective.values.timeoutSec,timeoutSec);
+    assert.equal(preview.effective.sources.timeoutSec,source);
+    assert.equal(preview.settings_revision,settingsRevision(work.effective));
+    assert.deepEqual(preview.effective,work.effective);
+    assert.equal(work.setup.timeoutMin,agent.routines[0].timeout_min ? timeoutSec/60 : null);
+    assert.deepEqual(preview.requested_timeout,work.requestedTimeout);
+  };
+  const view=await duty({patch:{timeout_min:60},triggers:[{trigger:row.key,revision:0,patch:{...spec,execution:{timeoutSec:2400}}}]});
+  assert.equal(view.after.timeout_min,60);
+  agent.routines=[view.after];
+  await compare(view,1800,"workspace");
+  assert.deepEqual(view.requested_timeout,{timeoutSec:3600,source:"duty"});
+  await compare(view.triggers[0],1800,"workspace",{timeoutSec:2400});
+  assert.deepEqual(view.triggers[0].requested_timeout,{timeoutSec:2400,source:"trigger"});
+  for (const timeoutSec of [1200,1800,2400]) {
+    const execution={timeoutSec},call=await trigger({patch:{...spec,execution}});
+    assert.deepEqual(call.after.execution,execution);
+    await compare(call,Math.min(timeoutSec,1800),timeoutSec>1800?"workspace":"trigger",execution);
+  }
+  await assert.rejects(trigger({patch:{...spec,execution:{timeoutSec:4200}}}),denied("invalid"));
+  agent.routines=[job];
+  await compare(await duty({patch:{title:job.title}}),720,"workspace");
+});
+
+test("에이전트를 등록할 때 잘못된 모델이나 읽기 전용 충돌이 있으면 변경안을 만들기 전에 거절한다",async()=>{
+  const {q}=fixture();
+  let define:ToolFn | undefined;
+  registerWrites((name,_meta,fn)=>{if (name==="agent_define") define=fn;});
+  for (const execution of [{model:"gpt-5.4",readOnly:true},{model:"GPT-5.4"},{model:"gpt-5[1m]"}]) {
+    const create={key:"new-writer",name:"작성자",sponsor_member:"sponsor",stage:"learning",
+      charter_md:"모은 문서를 정리한다",routines:[{...job,execution}]};
+    const invalid=(e:unknown)=>e instanceof RecordError && e.code==="invalid" && /읽기 전용|모델 이름/.test(e.message);
+    await assert.rejects(async()=>define!(q,owner,{...create,reason:"등록"}),invalid);
+    // 검증이 없던 판에서 이미 올라온 변경안도 확정 직전에 걸러야 한다.
+    await assert.rejects(applyChange(q,owner,{kind:"agent_change",payload:{create}},"boss",{},null),invalid);
+  }
+});
+
+test("구판의 모델 충돌은 다른 업무 변경을 막지 않고, 다시 켜거나 모델을 바꾸면 재검사한다",async()=>{
+  const {q,agent,state,trigger}=fixture();
+  const bad={...job,execution:{model:"GPT-5.4"}};
+  const old={...agent,routines:[bad]};
+  const stopped={...old,routines:[{...bad,enabled:false}]};
+  const another={...old,routines:[bad,{...job,key:"weekly"}]};
+  assert.throws(()=>checkAgentModels(old),denied("invalid"));
+  assert.throws(()=>checkAgentModels({...agent,run_setup:{model:"gpt-5[1m]"},routines:[]}),denied("invalid"));
+  assert.throws(()=>checkAgentModels({...agent,run_setup:{model:"gpt-5.4"},routines:[{...job,execution:{readOnly:true}}]}),denied("invalid"));
+  checkAgentModels(another,old);
+  await checkDutyLimits(q,another,undefined,[],old);
+  checkAgentModels(stopped,old);
+  assert.throws(()=>checkAgentModels(old,stopped),denied("invalid"));
+  checkAgentModels(agent,old);
+  const base={...agent,run_setup:{model:"gpt-5.4"}};
+  state.stored={...row,spec:(await trigger({patch:{...spec,execution:{readOnly:true}}})).after};
+  await checkDutyLimits(q,base,undefined,[],base);
+  await assert.rejects(checkDutyLimits(q,base,undefined,[],agent),denied("invalid"));
+  state.stored.spec.execution.timeoutSec=600;
+  await assert.rejects(checkDutyLimits(q,{...base,routines:[{...job,timeout_min:5}]},undefined,[],base),denied("invalid"));
+});
+
+test("중지하거나 은퇴한 에이전트를 다시 켜면 구판의 기본 모델과 업무·호출의 충돌을 모두 재검사한다",async()=>{
+  const {q,agent,state,trigger}=fixture();
+  state.stored={...row,spec:(await trigger({patch:{...spec,execution:{readOnly:true}}})).after};
+  const base={...agent,run_setup:{model:"gpt-5.4"}};
+  const direct={...agent,run_setup:{model:"GPT-5.4"},routines:[]};
+  const inherited={...base,routines:[{...job,execution:{readOnly:true}}]};
+  for (const stage of ["paused","retired"]) {
+    assert.throws(()=>checkAgentModels(direct,{...direct,stage}),denied("invalid"));
+    assert.throws(()=>checkAgentModels(inherited,{...inherited,stage}),denied("invalid"));
+    await assert.rejects(checkDutyLimits(q,base,undefined,[],{...base,stage}),denied("invalid"));
+    checkAgentModels(agent,{...inherited,stage});
+    await checkDutyLimits(q,agent,undefined,[],{...base,stage});
+  }
+});
+
+test("코덱스 모델과 읽기 전용을 함께 설정하면 업무와 호출의 미리보기·저장 모두에서 이유를 알린다",async()=>{
+  const {agent,duty,trigger,run,saves,state,q}=fixture();
+  const invalid=(e:unknown)=>e instanceof RecordError && e.code==="invalid" && /읽기 전용/.test(e.message);
+  const model="gpt-5.4",readOnly=true;
+  for (const badName of ["GPT-5.4","gpt-5[1m]"]) {
+    const wrong=(e:unknown)=>e instanceof RecordError && e.code==="invalid" && /모델 이름/.test(e.message);
+    const patch={execution:{model:badName}};
+    await assert.rejects(duty({patch}),wrong);
+    await assert.rejects(run("agent_duty_set",{duty:job.key,revision:dutyRevision(agent),patch,reason:"확인"}),wrong);
+    agent.run_setup={model:badName};
+    await assert.rejects(trigger({patch:spec}),wrong);
+    await assert.rejects(run("agent_trigger_set",{trigger:row.key,revision:0,patch:spec,reason:"확인"}),wrong);
+    assert.equal((await duty({patch:{execution:{model}}})).decision,"apply");
+    agent.run_setup=null;
+  }
+  const patch={execution:{model,readOnly}};
+  await assert.rejects(duty({patch}),invalid);
+  await assert.rejects(run("agent_duty_set",{duty:job.key,revision:dutyRevision(agent),patch,reason:"확인"}),invalid);
+  assert.equal((await duty({patch:{execution:{readOnly}}})).decision,"apply");
+  agent.run_setup={model};
+  await assert.rejects(duty({patch:{execution:{readOnly}}}),invalid);
+  await assert.rejects(checkDutyLimits(q,{...agent,routines:[{...job,execution:{readOnly}}]},job.key),invalid);
+  assert.equal((await duty({patch:{execution:{model:"claude-sonnet",readOnly}}})).decision,"apply");
+  assert.equal((await duty({patch:{execution:{model}}})).decision,"apply");
+  const call={...spec,execution:{readOnly}};
+  await assert.rejects(trigger({patch:call}),invalid);
+  await assert.rejects(run("agent_trigger_set",{trigger:row.key,revision:0,patch:call,reason:"확인"}),invalid);
+  agent.run_setup=null;
+  await assert.rejects(duty({patch:{execution:{model}},triggers:[{trigger:row.key,revision:0,patch:call}]}),invalid);
+  state.stored={...row,spec:(await trigger({patch:call})).after};
+  await assert.rejects(duty({patch:{execution:{model}}}),invalid);
+  agent.routines=[{...job,...patch}];
+  assert.equal((await duty({patch:{enabled:false}})).after.enabled,false);
+  assert.equal((await duty({remove:true})).after,null);
+  assert.equal((await trigger({patch:{enabled:false},revision:row.revision})).after.enabled,false);
+  assert.equal((await trigger({remove:true,revision:row.revision})).after,null);
   assert.equal(saves.length,0);
 });
 

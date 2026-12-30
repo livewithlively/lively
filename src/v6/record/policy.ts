@@ -20,7 +20,7 @@ import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
 import { ACCESS_TOOL, ALWAYS_TOOLS, actorKey, isPersonalCapability, josa, plainText, provenMember, toolsOfCapability, unattended } from "./access-spec.js";
-import { carryChosen, selectedTools, type WorkScope } from "../../agent-runtime/work-settings.js";
+import { carryChosen, selectedTools, workModelIssue, type WorkScope } from "../../agent-runtime/work-settings.js";
 import { settingsReport } from "../../agent-runtime/settings-report.js";
 import type { Routine } from "./agent-spec.js";
 import { askConfirm, authorize, decide, endRunAccess, liveGrantById } from "./access.js";
@@ -154,9 +154,11 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
     return no("not_allowed", "맡았던 업무가 중지되었거나 보관되었습니다.");
   }
   const condition = i.requester.signalId
-    ? await (await import("../../agent-runtime/event-queue.js")).signalOptions(i.requester.signalId,key,i.dutyId ?? null) : undefined;
+    ? await (await import("../../agent-runtime/event-queue.js")).signalRule(i.requester.signalId,key,i.dutyId ?? null) : undefined;
   //  맡긴 사람이 지금도 활성인지 · 맡길 수 있는지는 위(mayAsk)에서 봤다.
-  const work = workSettings(agent, duty, condition, i.requester, i.audience, identity.kind, borrows || !!run?.privateOwner);
+  const work = await workSettings(agent, duty, condition, i.requester, i.audience, identity.kind, borrows || !!run?.privateOwner);
+  const modelIssue = workModelIssue(work);
+  if (modelIssue) return no("policy_denied", modelIssue);
   const { setup, scope } = work;
   if (i.dutyRevision !== undefined) {
     if (!i.dutyRevision || i.dutyRevision !== await scheduleRevision(agent, duty, i, setup, adminNow)) {
@@ -199,11 +201,11 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));
   const version = sha({ agent: agent.id, identity, instructions, tools: list, assets: pub, mode: i.mode, setup,
     source: plan.source, duty: plan.dutyId, guide: plan.revision, scope }).slice(0, 24);
-  const settings = settingsReport(plan,work.effective,{
-    apps:scope.assigned?.length ?? 0,tools:list.length,skills:pub.filter(a=>a.kind==="skill").length,
-    hooks:pub.filter(a=>a.kind==="hook").length,commands:pub.filter(a=>a.kind==="command").length,
-    subagents:pub.filter(a=>a.kind==="subagent").length,
-  });
+  // 배정한 자산 중 하네스에 보낼 수 있는 것은 작업을 준비할 때 구간마다 확정한다.
+  const settings = {
+    ...settingsReport(plan, work.effective, { apps: scope.assigned?.length ?? 0, tools: list.length }),
+    ...(work.requestedTimeout ? { requestedTimeout: work.requestedTimeout } : {}),
+  };
   const saved = await saveRun({ ...facts, execution:scope, settings, mode: i.mode, requester: i.requester, audience: i.audience, version });
   if (!saved) return no("no_such_run", "실행이 끝났거나 실행 범위가 바뀌었습니다. 새로 부탁해 주세요.");
   return { ok: true, policy: {
@@ -216,7 +218,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
  * 그 실행만 쓰는 토큰 — 정책이 정한 신원과 지금의 도구 상한으로 굽는다. grantId 를 주면 그 허용을 빌려준 본인의 신원으로, 그 허용이 여는 도구만 된다(격리해서 돌릴 단계).
  *  상한은 구울 때 한 번 싣고, 부를 때마다 실행과 허용을 다시 본다(run-gate). 끝난 실행 · 거둔 허용으로는 굽지 않는다.
  */
-export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0]): Promise<{ token: string; tokenHash: string }> {
+export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0]): ReturnType<PolicyPort["mintRunToken"]> {
   const run = await loadRun(i.runId);
   const agent = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !agent || !RUNS_IN.has(String(agent.stage))) throw new Error("열린 실행이 아니라 토큰을 굽지 않습니다");
@@ -239,7 +241,7 @@ export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0])
     userId: member, memberId: member, scopes: effectiveScopes(m).filter((s) => !DANGEROUS_SCOPES.has(s as never)), followMemberScopes: true, toolCeiling: ceiling, expiresInSec: ttl,
     label: `agent-run:${run.runId}`, runRef: { ws: currentWorkspaceId(), run: run.runId, ...(i.execution ? { execution: i.execution } : {}), ...(i.grantId !== undefined ? { grant: i.grantId } : {}) },
   }, "agent-run", "agent-policy");
-  return { token: t.token, tokenHash: t.tokenHash };
+  return { token: t.token, tokenHash: t.tokenHash, toolCount: new Set(ceiling).size };
 }
 
 /** 실행이 끝났다 — 먼저 닫고(그 순간부터 도구가 막힌다) 허용 · 기다리던 요청 · 토큰을 거둔다. 여러 번 불러도 같다. */

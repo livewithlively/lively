@@ -19,6 +19,7 @@ export function settingsRevision(settings:EffectiveSettings) {
 }
 
 const publicFields:readonly SettingKey[]=[
+  "dutyEnabled","schedule","triggerEnabled","delaySeconds","queueTimeoutSec","backoff","retries","trigger","source","event","filter",
   "harness","model","effort","node","sessionAgent","workspaceGuide","purpose","purposeGuides",
   "completion","response","feedback","goals","timeoutSec","readOnly","apps","skills","commands","subagents","hooks","tools",
 ];

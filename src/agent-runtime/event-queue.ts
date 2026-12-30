@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { itemsPool, withTx } from "../db/client.js";
+import { logger } from "../log.js";
 import { HttpError } from "../http-error.js";
 import { getMember } from "../org/store/members.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
@@ -16,7 +17,7 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 import { currentWorkspaceId } from "./ports.js";
 import { agentItself, personHere } from "./work.js";
 import { CONTRACT_VERSION, type WorkRequest, type WorkResult } from "./contract.js";
-import { selectTargets, matchTrigger, providesSignal, TriggerError, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
+import { selectTargets, matchTrigger, normalizedTiming, providesSignal, TriggerError, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
 import { inId } from "./plan.js";
 
 interface Queued {
@@ -25,6 +26,7 @@ interface Queued {
   signal: Signal; state: string; attempts: number; expires_at: Date; run_id: string | null; reason: string | null;
 }
 type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; app_id: string | null; sponsor_member: string };
+type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
 const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const unavailable = () => new HttpError(403, "이 앱에서 이 업무를 부를 수 없습니다.");
@@ -73,12 +75,13 @@ export async function enqueueSignal(appId: string, sender: string, message: Sign
         WHERE agent_key=$1 AND trigger_key=$2 AND created_at > now() - interval '1 day'`,[target.agent_key,target.key])).rows[0].n;
       if (spent >= s.daily_limit) throw new HttpError(429,"호출 규칙의 하루 실행 한도에 도달했습니다.");
       const duty = dutyOf(target as Candidate);
+      const { delaySeconds, queueTimeoutSec } = normalizedTiming(s);
       await db.query(`INSERT INTO agent_event_queue (id,app_id,app_install,app_version,sender,agent_key,trigger_key,
           trigger_revision,duty_key,duty_version,source_ref,signal,available_at,expires_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb, now()+make_interval(secs=>$13),
-          now()+make_interval(secs=>$13)+interval '1 day')`,
-        [id,app.id,app.installed_at,app.version,sender,target.agent_key,target.key,target.revision,s.duty,digest(duty),ref,JSON.stringify(message),s.delay_seconds]);
-      delay = Math.min(s.delay_seconds, delay ?? Infinity);
+          now()+make_interval(secs=>$13)+make_interval(secs=>$14))`,
+        [id,app.id,app.installed_at,app.version,sender,target.agent_key,target.key,target.revision,s.duty,digest(duty),ref,JSON.stringify(message),delaySeconds,queueTimeoutSec]);
+      delay = Math.min(delaySeconds, delay ?? Infinity);
     }
     return { ids: targets.map(t=>t.id).sort(), replayed:false, delay };
   });
@@ -102,13 +105,13 @@ export async function validSignal(id: string, agentKey: string): Promise<boolean
   try { return !!await currentRule(row); } catch { return false; }
 }
 
-export async function signalOptions(id: string, agent: string, duty: string | null) {
+export async function signalRule(id: string, agent: string, duty: string | null) {
   const target = (await itemsPool.query<Candidate>(`SELECT t.* FROM agent_event_queue q JOIN agent_work_trigger t
     ON q.agent_key=t.agent_key AND q.trigger_key=t.key AND q.trigger_revision=t.revision
     WHERE q.id=$1 AND q.agent_key=$2 AND q.duty_key=$3 AND q.state IN ('starting','accepted')
       AND NOT t.locked AND NOT t.archived AND t.spec->>'enabled'='true'`,[id,agent,duty])).rows[0];
   if (!target) throw unavailable();
-  return target.spec.execution;
+  return target.spec;
 }
 
 function requestOf(row: Queued): WorkRequest {
@@ -124,21 +127,37 @@ function requestOf(row: Queued): WorkRequest {
   };
 }
 
-async function deliver(row: Queued, start: Start) {
+async function deliver(row: Claimed, start: Start, later?: Later) {
   const finish = async (state: string, reason: string | null, runId?: string | null, wait = 0) => {
-    await itemsPool.query(`UPDATE agent_event_queue SET state=$3,reason=$4,run_id=$5,lease_until=NULL,
-      available_at=now()+make_interval(secs=>$6),updated_at=now() WHERE id=$1 AND attempts=$2 AND state='starting'`,
+    const result = await itemsPool.query<{ ms:number }>(`UPDATE agent_event_queue SET state=$3,reason=$4,run_id=$5,lease_until=NULL,
+      available_at=CASE WHEN $3='queued' THEN LEAST(now()+make_interval(secs=>$6),expires_at) ELSE now() END,
+      updated_at=now() WHERE id=$1 AND attempts=$2 AND state='starting'
+      RETURNING ${REMAINING_MS} AS ms`,
       [row.id,row.attempts,state,reason,runId ?? null,wait]);
+    // 바로 뒤 업무의 시작 확인이 길어져도 방금 쓴 재시도 시각은 놓치지 않는다.
+    if (later && state==="queued" && result.rows[0]) {
+      await scheduleSignals(start,later,result.rows[0].ms).catch(wakeFailed);
+    }
   };
-  if (+new Date(row.expires_at) <= Date.now()) return finish("canceled","expired");
-  let retries = 2;
-  const retry = (reason: string) => row.attempts <= retries ? finish("queued",reason,null,Math.min(300,5*2**row.attempts)) : finish("failed",reason);
+  const expires = +new Date(row.expires_at);
+  if (expires <= Date.now()) return finish("canceled","expired");
+  // 권한을 다시 확인하는 중 장애가 나도 접수한 판의 재시도 횟수를 지킨다.
+  let rule = row.trigger_spec;
+  const retry = (reason: string) => {
+    if (!rule) return finish("canceled","changed");
+    if (expires <= Date.now()) return finish("canceled","expired");
+    const { retries, backoff } = normalizedTiming(rule);
+    if (row.attempts > retries) return finish("failed",reason);
+    return finish("queued",reason,null,Math.min(300,backoff * 2 ** (row.attempts - 1)));
+  };
   try {
     const current = await currentRule(row);
     if (!current) return finish("canceled","changed");
-    retries = current.spec.retries;
+    if (expires <= Date.now()) return finish("canceled","expired");
+    rule = current.spec;
     const result = await start(requestOf(row));
     if (result.status === "accepted" || result.status === "duplicate") return finish("accepted",null,result.runId);
+    if (expires <= Date.now()) return finish("canceled","expired");
     if (result.status === "busy") return retry("busy");
     if (result.status === "refused") {
       if (["policy_unavailable","account_unavailable","limit"].includes(result.code)) return retry(result.code);
@@ -146,24 +165,63 @@ async function deliver(row: Queued, start: Start) {
     }
     return finish("failed","not_accepted");
   } catch (e) {
+    if (expires <= Date.now()) return finish("canceled","expired");
     if (e instanceof HttpError || e instanceof TriggerError) return finish("canceled","access");
     return retry("unavailable");
   }
 }
 
-export async function deliverSignals(start: Start, max = 12) {
+type Later = (fn: () => Promise<unknown>, ms: number, signal?: AbortSignal) => void | Promise<void>;
+const REMAINING_MS = "ceil(extract(epoch FROM (available_at-clock_timestamp()))*1000)::double precision";
+const wakeFailed = () => logger.warn("앱 호출의 다음 시각을 예약하지 못했습니다. 정기 점검에서 다시 확인합니다.");
+const wakes = new Map<string,{ at: number; controller: AbortController }>();
+
+// 웍스마다 가장 가까운 시각 하나만 남긴다. 실제 접수와 중복 방지는 계속 DB가 맡는다.
+async function scheduleSignals(start: Start, later: Later, ms: number) {
+  const workspace = currentWorkspaceId(), at = Date.now()+ms;
+  const prior = wakes.get(workspace);
+  if (prior && prior.at <= at) return;
+  prior?.controller.abort();
+  const wake = { at, controller:new AbortController() };
+  wakes.set(workspace,wake);
+  try {
+    await later(async () => {
+      if (wakes.get(workspace) !== wake) return;
+      wakes.delete(workspace);
+      if (currentWorkspaceId() !== workspace) return;
+      await deliverSignals(start,undefined,later);
+    },ms,wake.controller.signal);
+  } catch (e) {
+    if (wakes.get(workspace) === wake) wakes.delete(workspace);
+    throw e;
+  }
+}
+
+// 첫 업무를 시작하는 동안에도 다음 지연 업무의 시간이 갈 수 있다.
+// 한 묶음이 끝나면 갓 생긴 재시도와 묶음 한도 밖에 남은 업무도 다시 본다.
+export async function scheduleNext(start: Start, later: Later, futureOnly = false) {
+  const next = (await itemsPool.query<{ ms:number }>(`SELECT ${REMAINING_MS} AS ms
+    FROM agent_event_queue WHERE state='queued' ${futureOnly ? "AND available_at>now()" : ""}
+    ORDER BY available_at LIMIT 1`)).rows[0];
+  if (next) await scheduleSignals(start,later,Math.max(20,next.ms));
+}
+
+export async function deliverSignals(start: Start, max = 12, later?: Later) {
   let handled=0;
   while (handled < max) {
-    const row = (await itemsPool.query<Queued>(`WITH ready AS (
-      SELECT id FROM agent_event_queue WHERE (state='queued' AND available_at<=now())
-         OR (state='starting' AND lease_until<=now())
-      ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+    const row = (await itemsPool.query<Claimed>(`WITH ready AS (
+      SELECT q.id,t.spec FROM agent_event_queue q LEFT JOIN agent_work_trigger t
+        ON t.tenant_id=q.tenant_id AND t.agent_key=q.agent_key AND t.key=q.trigger_key AND t.revision=q.trigger_revision
+      WHERE (q.state='queued' AND q.available_at<=now()) OR (q.state='starting' AND q.lease_until<=now())
+      ORDER BY q.available_at,q.id FOR UPDATE OF q SKIP LOCKED LIMIT 1)
       UPDATE agent_event_queue q SET state='starting',attempts=q.attempts+1,lease_until=now()+interval '2 minutes',updated_at=now()
-      FROM ready WHERE q.id=ready.id RETURNING q.*`)).rows[0];
+      FROM ready WHERE q.id=ready.id RETURNING q.*,ready.spec AS trigger_spec`)).rows[0];
     if (!row) break;
-    await deliver(row,start);
+    if (later && !handled) await scheduleNext(start,later,true).catch(wakeFailed);
+    await deliver(row,start,later);
     handled++;
   }
+  if (later) await scheduleNext(start,later,false);
   return handled;
 }
 

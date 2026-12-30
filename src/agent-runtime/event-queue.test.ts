@@ -7,7 +7,7 @@ import { parseAppManifest, signalGrant } from "../apps/manifest.js";
 import { appSignalCapabilities } from "../capabilities/app-signal.js";
 import { workBrief } from "../v6/record/work-brief.js";
 import { workError, type WorkRequest, type WorkResult } from "./contract.js";
-import { deliverSignals, enqueueSignal, signalOptions, signalReceipt, validSignal } from "./event-queue.js";
+import { deliverSignals, enqueueSignal, signalRule, signalReceipt, validSignal } from "./event-queue.js";
 import { agentRuntime } from "./live.js";
 import { currentWorkspaceId } from "./ports.js";
 import type { Signal, TriggerSpec } from "./work-trigger.js";
@@ -56,6 +56,7 @@ function queue(t: TestContext, target = rule()) {
     member:{ id:"u1", kind:"human", state:"active" }, tools:[...manifest.permissions.tools], teams:["7"], enabled:true,
     candidates:[target], spent:0, feedbackReads:0, prior:[] as Queued[], saved:[] as Queued[], ready:[] as Queued[],
     transaction:[] as string[], finishes:[] as unknown[][], runReads:[] as unknown[][], run:null as Record<string, unknown> | null,
+    wakeAfter:[] as (number|Error)[],
   };
   const rows = (...rows: unknown[]) => ({ rows, rowCount:rows.length });
   const unexpected: string[] = [];
@@ -88,7 +89,15 @@ function queue(t: TestContext, target = rule()) {
       return rows();
     }
     if (q.startsWith("WITH ready AS")) return f.ready.length ? rows(f.ready.shift()) : rows();
-    if (q.startsWith("UPDATE agent_event_queue SET state=$3")) { f.finishes.push(p); return rows(); }
+    if (q.startsWith("SELECT ceil(extract(epoch FROM (available_at-clock_timestamp()")) {
+      const ms = f.wakeAfter.shift();
+      if (ms instanceof Error) throw ms;
+      return ms == null ? rows() : rows({ ms });
+    }
+    if (q.startsWith("UPDATE agent_event_queue SET state=$3")) {
+      f.finishes.push(p);
+      return p[2] === "queued" ? rows({ ms:Number(p[5])*1000 }) : rows();
+    }
     const r = f.saved.find(r => r.id === p[0]);
     if (q.startsWith("SELECT t.* FROM agent_event_queue")) {
       return r && r.agent_key === p[1] && r.duty_key === p[2] ? rows(target) : rows();
@@ -197,6 +206,7 @@ test("도구로 보낸 사건은 지정한 초가 지난 뒤 한 번만 실행�
   t.mock.method(await agentRuntime(),"startWork",async (req: WorkRequest) => { calls.push(req); return accepted; });
   t.mock.timers.enable({ apis:["setTimeout"] });
   const { invoke } = capability("app_signal");
+  f.wakeAfter.push(17000);
   const result = await invoke(post,person);
   const row = f.saved[0];
   assert.deepEqual(result,{ ids:[row.id], replayed:false });
@@ -219,6 +229,68 @@ test("도구로 보낸 사건은 지정한 초가 지난 뒤 한 번만 실행�
   assert.deepEqual(f.finishes,[[row.id,1,"accepted",null,"r42",0]]);
 });
 
+test("접수 중에 지난 시간은 한 번만 기다리고 다음 예약 조회가 실패해도 현재 업무를 처리한다", async t => {
+  const f = queue(t);
+  const calls: string[] = [];
+  t.mock.method(await agentRuntime(),"startWork",async (req: WorkRequest) => { calls.push(req.eventId); return accepted; });
+  t.mock.timers.enable({ apis:["setTimeout"] });
+  f.wakeAfter.push(1500,new Error("다음 시각 조회 실패"));
+  await capability("app_signal").invoke(post,person);
+  const row = f.saved[0];
+  f.ready.push(row);
+  t.mock.timers.tick(1499);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length,0);
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls,[row.id]);
+  assert.deepEqual(f.finishes,[[row.id,1,"accepted",null,"r42",0]]);
+});
+
+test("접수 직후 예약 조회가 끊기면 같은 사건을 다시 보내 한 업무만 깨운다", async t => {
+  const f = queue(t);
+  const calls: string[] = [];
+  t.mock.method(await agentRuntime(),"startWork",async (req: WorkRequest) => { calls.push(req.eventId); return accepted; });
+  t.mock.timers.enable({ apis:["setTimeout"] });
+  const { invoke } = capability("app_signal");
+  f.wakeAfter.push(new Error("일시 장애"),3500);
+  await assert.rejects(invoke(post,person),/일시 장애/);
+  const row = f.saved[0];
+  f.prior.push(row);
+  f.ready.push(row);
+  assert.deepEqual(await invoke(post,person),{ ids:[row.id], replayed:true });
+  assert.equal(f.saved.length,1);
+  t.mock.timers.tick(3500);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls,[row.id]);
+  assert.deepEqual(f.finishes,[[row.id,1,"accepted",null,"r42",0]]);
+});
+
+test("첫 업무의 재시도를 다른 업무의 접수 완료까지 미루지 않는다", async t => {
+  const f = queue(t,rule(post,{ retry_seconds:1 }));
+  await send();
+  await send({ ...post,event_id:"p2" });
+  const [first,slow] = f.saved;
+  f.ready.push(first,slow);
+  const pending: Array<{ run:()=>Promise<unknown>; ms:number }> = [];
+  const calls: string[] = [];
+  let scheduled = false;
+  const n = await deliverSignals(async req => {
+    calls.push(req.eventId);
+    if (calls.length === 1) return { status:"busy",runId:"r7" };
+    if (req.eventId === slow.id && pending.length) {
+      scheduled = pending[0].ms === 1000;
+      f.ready.push({ ...first,attempts:2 });
+      await pending[0].run();
+    }
+    return accepted;
+  },12,(run,ms) => { pending.push({ run,ms }); });
+  assert.equal(n,2);
+  assert.equal(scheduled,true);
+  assert.deepEqual(calls,[first.id,slow.id,first.id]);
+  assert.deepEqual(f.finishes.map(x=>[x[0],x[2]]),[[first.id,"queued"],[first.id,"accepted"],[slow.id,"accepted"]]);
+});
+
 test("요청은 사람의 업무로 접수하고, 같은 앱의 같은 호출에서만 읽을 수 있도록 전달한다", async t => {
   const f = queue(t,rule(ask,{ execution:{ timeoutSec:120, readOnly:true } }));
   const { ids:[id] } = await send(ask);
@@ -238,9 +310,11 @@ test("요청은 사람의 업무로 접수하고, 같은 앱의 같은 호출에
   assert.deepEqual(f.finishes,[[id,1,"accepted",null,"r42",0]]);
   assert.equal(await validSignal(id,"editor"),true);
   assert.equal(await validSignal(id,"other"),false);
-  assert.deepEqual(await signalOptions(id,"editor","digest"),{ timeoutSec:120, readOnly:true });
-  await assert.rejects(signalOptions(id,"other","digest"),http(403));
-  await assert.rejects(signalOptions(id,"editor","other"),http(403));
+  const activeRule = await signalRule(id,"editor","digest");
+  assert.deepEqual(activeRule.execution,{ timeoutSec:120, readOnly:true });
+  assert.equal(activeRule.delay_seconds,17);
+  await assert.rejects(signalRule(id,"other","digest"),http(403));
+  await assert.rejects(signalRule(id,"editor","other"),http(403));
   f.teams = [];
   assert.equal(await validSignal(id,"editor"),false);
   f.tools = [];
@@ -292,6 +366,26 @@ test("재시도 횟수와 지연은 해당 규칙을 따르고, 영구 거절과
   assert.equal(await deliverSignals(start),cases.length-2);
   assert.equal(calls,cases.length);
   assert.deepEqual(f.finishes,cases.map(([attempts,,state,reason,delay]) => [id,attempts,state,reason,null,delay]));
+});
+
+test("시작을 확인하는 도중 기한이 지나면 실제 접수는 남기고 거절은 만료로 기록한다", async t => {
+  const f = queue(t);
+  const { ids:[id] } = await send();
+  let now = Date.now();
+  t.mock.method(Date,"now",() => now);
+  for (const result of [accepted,{ status:"refused",code:"not_allowed",message:"기한 경과" } as const,new HttpError(403,"기한 경과")]) {
+    f.ready.push({ ...f.saved[0], expires_at:new Date(now+1) });
+    await deliverSignals(async () => {
+      now++;
+      if (result instanceof Error) throw result;
+      return result;
+    });
+  }
+  assert.deepEqual(f.finishes,[
+    [id,1,"accepted",null,"r42",0],
+    [id,1,"canceled","expired",null,0],
+    [id,1,"canceled","expired",null,0],
+  ]);
 });
 
 test("기한 만료, 재설치, 담당·업무 변경과 권한 회수는 실행기를 부르지 않고 취소한다", async t => {

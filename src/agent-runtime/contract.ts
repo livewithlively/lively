@@ -417,7 +417,7 @@ export interface PolicyPort {
   authorize(input: AuthorizeInput): Promise<AuthorizeResult>;
   decide(approvalId: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult>;
   /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
-  mintRunToken(input: { runId: string; ttlSec: number; grantId?: string; execution?: ExecutionBinding }): Promise<{ token: string; tokenHash: string }>;
+  mintRunToken(input: { runId: string; ttlSec: number; grantId?: string; execution?: ExecutionBinding }): Promise<{ token: string; tokenHash: string; toolCount?: number }>;
   /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
   runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]>;
   /**

@@ -7,12 +7,9 @@ import { asPublished } from "../../apps/app-view.js";
 import { resolveDeclarations } from "../../apps/app-contributions.js";
 import { editTrigger, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
-import { applyWorkSettings } from "../../agent-runtime/work-settings.js";
-import { settingsRevision } from "../../agent-runtime/settings-report.js";
-import { PLAIN_SETUP } from "../../agent-runtime/contract.js";
-import { runChoiceOf } from "./run-setup.js";
+import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { managedAgent, dutyRevision, previewWorkDecision } from "./self-duty.js";
-import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
+import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, RecordError, type Def, type Input, type Q, type RecordCtx, type Row } from "./service.js";
 
 export async function publishedSource(id: string, q?: Q, lock = false): Promise<SourceApp | null> {
   const [app] = await appInstallations([id], q ? {client:q.tx,lock} : undefined);
@@ -34,16 +31,11 @@ interface Change {
   archived: boolean;
   app_install: string;
 }
-function inheritedSettings(a: Row, spec: TriggerSpec) {
+function inheritedSettings(a: Row, spec: TriggerSpec, previous?: Row) {
   if (!spec.enabled) return null;
   const duty = ((a.routines ?? []) as Routine[]).find(d => d.key === spec.duty);
   if (!duty) return fail("not_found", "호출할 업무를 찾지 못했습니다.");
-  return applyWorkSettings({ ...PLAIN_SETUP, ...runChoiceOf(a.run_setup) }, duty.key, duty.execution, duty.timeout_min, spec.execution).effective;
-}
-
-function previewSettings(agent: Row, spec: TriggerSpec) {
-  const effective=inheritedSettings(agent,spec);
-  return {effective,...(effective ? {settings_revision:settingsRevision(effective)} : {})};
+  return checkedWorkSettings(a,duty,spec,previous);
 }
 
 async function validated(q: Q, agent: Row, before: Entry | null, i: Input, restore?: {installation: string}): Promise<Change> {
@@ -108,9 +100,11 @@ async function checkReceiver(q:Q, agent:Row, next:Change, lock:boolean) {
 
 // 한 업무의 조건을 바꾸면 함께 보내지 않은 규칙에도 새 상한이 적용된다.
 // 에이전트 행을 잠근 뒤 승인 시점에도 다시 검사한다. 함께 바꿀 규칙은 별도로 검사한다.
-export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: readonly Change[] = []) {
+export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: readonly Change[] = [], previous?: Row) {
   const duties = ((agent.routines ?? []) as Routine[]).filter(d => d.enabled !== false && (!duty || d.key === duty));
   if (!duties.length || !active(agent)) return;
+  // 승인 대기 중 에이전트의 모델이 바뀔 수 있으므로 확정할 때 상속 결과를 다시 검사한다.
+  for (const d of duties) if (duty || d.execution?.readOnly || d.execution?.model) checkedWorkSettings(agent,d,undefined,previous);
   if (!(await q.one("SELECT to_regclass('agent_work_trigger') IS NOT NULL AS ready"))?.ready) return;
   const replaced = new Set(changes.map(c => c.key));
   // 한 번 지운 앱은 같은 이름·같은 판을 다시 설치해도 이전 요청을 이을 수 없다.
@@ -121,8 +115,9 @@ export async function checkDutyLimits(q: Q, agent: Row, duty?: string, changes: 
   for (const row of rows) {
     if (replaced.has(row.key)) continue;
     try {
-      inheritedSettings(agent, row.spec);
-    } catch {
+      inheritedSettings(agent, row.spec, previous);
+    } catch (e) {
+      if (e instanceof RecordError && e.code === "invalid") return fail("invalid", `호출 규칙 ‘${row.key}’의 설정을 확인해 주세요. ${e.message}`);
       return fail("invalid", `호출 규칙 ‘${row.key}’의 실행 조건이 업무 범위를 벗어납니다. 이 규칙도 함께 변경해 주세요.`);
     }
   }
@@ -155,7 +150,7 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
     const same=before && before.archived===next.archived && before.app_install===next.app_install && isDeepStrictEqual(before.spec,next.spec);
     if (!same) changes.push(next);
     preview.push({ trigger:next.key,revision:next.revision,changed:!same,before:before?.spec ?? null,
-      after:next.archived ? null : next.spec,...previewSettings(agent,next.spec) });
+      after:next.archived ? null : next.spec,...await previewSettings(q,inheritedSettings(agent,next.spec)) });
   }
   return {changes,preview,locked};
 }
@@ -167,7 +162,7 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   const next = await validated(q,agent,before,i);
   if (before && isDeepStrictEqual(before.spec,next.spec) && before.archived === next.archived && before.app_install === next.app_install) {
     return { decision: "unchanged", status: "unchanged", revision: before.revision,
-      ...(preview ? { before: before.spec, after: next.archived ? null : next.spec, ...previewSettings(agent,next.spec) } : {}) };
+      ...(preview ? { before: before.spec, after: next.archived ? null : next.spec, ...await previewSettings(q,inheritedSettings(agent,next.spec)) } : {}) };
   }
   const check = c.agent ? await gate(q, agent,"authority",{ change:true }) : null;
   if (check?.tier === "forbidden") return fail("forbidden", "호출 규칙을 변경할 수 없습니다.");
@@ -177,7 +172,7 @@ async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean) {
   await checkReceiver(q,agent,next,false);
   const by = c.agent && !why ? self ? OWN_SCHEDULE_REVIEWER : String(agent.sponsor_member) : null;
   if (preview) return { decision: await previewWorkDecision(q, c, agent, i.apply, by),
-    ...previewSettings(agent,next.spec), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
+    ...await previewSettings(q,inheritedSettings(agent,next.spec)), reason: why, before: before?.spec ?? null, after: next.archived ? null : next.spec, revision: next.revision };
   if (typeof i.reason !== "string" || !i.reason.trim()) return fail("reason_required", "호출 규칙을 바꾸는 이유를 적어 주세요.");
   const response = await propose(q,c,{
     kind:"agent_change", target_kind:"agent", target_id:agent.id, reason:i.reason, agent, apply:i.apply,

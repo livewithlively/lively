@@ -43,7 +43,8 @@ const isValue = (f: SettingField, v: unknown): v is SettingValue => {
     case "number": return numeric(v) && (f.key === "cpu" || Number.isInteger(v)) && (!positive.has(f.key) || v > 0);
     case "list": return list(v);
     case "limits": return limits(v);
-    case "fields": return record(v) && Object.keys(v).length <= 128 && Object.entries(v).every(([k, x]) => safeKey(k) && (string(x) || typeof x === "boolean" || numeric(x)));
+    case "fields": return record(v) && Object.keys(v).length <= 128 && Object.entries(v).every(([k, x]) =>
+      safeKey(k) && (string(x) || typeof x === "boolean" || (f.key === "filter" ? Number.isFinite(x) : numeric(x))));
     case "text": return string(v);
   }
 };

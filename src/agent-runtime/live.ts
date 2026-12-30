@@ -10,11 +10,17 @@ import { leaving, nextPlace } from "./run-place.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 
 /** 지금 워크스페이스 문맥을 이어 뒤에서 돈다. 던지면 적어 두고, 정비가 다시 본다. */
-export async function later(fn: () => Promise<unknown>, ms: number): Promise<void> {
+export async function later(fn: () => Promise<unknown>, ms: number, signal?: AbortSignal): Promise<void> {
   const { currentTenant, withTenant } = await import("../org/tenant-context.js");
+  if (signal?.aborted) return;
   const t = currentTenant();
   const run = (): void => { void Promise.resolve().then(() => (t ? withTenant(t, fn) : fn())).catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "[agent-runtime] 뒤로 미룬 일 실패 — 정비가 다시 본다")); };
-  if (ms <= 0) setImmediate(run); else setTimeout(run, ms).unref?.();
+  if (ms <= 0) setImmediate(run);
+  else {
+    const timer = setTimeout(run, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", () => clearTimeout(timer), { once:true });
+  }
 }
 
 /** 그 에이전트의 책임자이거나 관리자인가. 에이전트가 없으면 null. */
@@ -111,7 +117,7 @@ export function agentRuntime(): Promise<Runtime> {
         const a = await one(itemsPool, `SELECT name, sponsor_member FROM agent WHERE key=$1`, [x.agentKey]);
         if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "agent", key: x.agentKey, name: String(a.name) }, sponsor: String(a.sponsor_member) });
       }, 0),
-      later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
+      later, now: () => Date.now(),
       places: { next: nextPlace, leaving, strand: async (x) => (await import("./execution-watch.js")).runs.strand(x) },
     });
   })().catch((e) => { runtimeOnce = null; throw e; }));
