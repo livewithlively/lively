@@ -81,6 +81,8 @@ const meSlackChannels: Capability = {
     const rows = await listChannelPolicyRows(me, system);
     let listed;
     try {
+      // 직접 연결을 끈 동안은 슬랙에 새로 묻지 않고 이미 저장한 차단·허용만 보여 준다.
+      await (await import("../apps/optional-package-gate.js")).optionalAppGate.assertConnect();
       listed = await listMySlackConversations(me);
     } catch (err) {
       // 목록을 못 받아도 이미 저장된 정책은 보여 준다 — 그래야 사람이 잘못 걸어 둔 차단을 풀 수 있다.

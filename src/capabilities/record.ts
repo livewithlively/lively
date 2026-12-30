@@ -101,8 +101,11 @@ function capOf(spec: RecordToolSpec): Capability {
         if (["plan_cycle_set", "plan_item_set", "plan_item_link"].includes(spec.tool)) {
           if (!permits(user, "memory", { perm: "content", level: "write" }))
             throw new HttpError(403, "계획을 고치려면 내용 편집 권한이 필요합니다.");
-          // 앱 자체·앱에서 빌린 자격은 구성원의 계획 관리 권한을 넘겨받지 않는다.
-          if (actor.member && !user.appId && !user.appServer) actor.can_manage_plan = true;
+          // 담당 없는 앱에는 제안을 쓸 주체도 없다. 구성원 번호만 넘기면 계획 서비스가
+          // 사람의 직접 편집으로 기록하므로 이 경계에서 막는다. 앱의 담당에게 구성원의 계획 관리 권한을 주지 않는다.
+          if (user.appId || user.appServer) {
+            if (!actor.agent) throw new HttpError(403, "앱에서 계획을 편집하려면 담당 에이전트로 요청해 주세요.");
+          } else if (actor.member) actor.can_manage_plan = true;
         }
         const out = await call(spec.tool, actor, input ?? {});
         //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).

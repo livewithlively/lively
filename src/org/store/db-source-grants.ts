@@ -8,6 +8,7 @@ import { itemsPool } from "../../db/client.js";
 import { canAccessDbSource, type LivelyUser } from "../../context.js";
 import { SELF_SOURCE } from "../../db/self-source.js";
 import { allows } from "../../auth/permissions.js";
+import { HttpError } from "../../http-error.js";
 
 export interface DbSourceSubject { kind: "member" | "team"; id: string }
 export interface DbSourceGrantRow { source: string; subject_kind: "member" | "team"; subject_id: string; granted_at: string | null; granted_by: string | null }
@@ -40,17 +41,23 @@ export async function listDbSourceGrants(source?: string): Promise<DbSourceGrant
  * 한 소스의 지정을 통째로 바꾼다 — 빠진 대상은 지우고 새 대상은 더한다(남는 대상의 granted_at · granted_by 는 그대로).
  *  한 문장이라 중간 상태(전부 지워진 순간)가 밖에서 보이지 않는다.
  */
-export async function setDbSourceGrants(source: string, subjects: readonly DbSourceSubject[], actor: string | null): Promise<DbSourceGrantRow[]> {
+export async function setDbSourceGrants(source: string, subjects: readonly DbSourceSubject[], actor: string | null,
+  mode: "replace" | "revoke-only" = "replace"): Promise<DbSourceGrantRow[]> {
   const clean = normalizeSubjects(subjects);
-  await itemsPool.query(
+  // 회수만 허용될 때는 같은 문장 안에서 새 대상이 있는지 판정한다. 회수 도중
+  // 다른 요청이 지운 대상을 다시 추가하거나, 거절할 요청의 일부만 반영하지 않는다.
+  const r = await itemsPool.query(
     `WITH want AS (SELECT * FROM unnest($2::text[], $3::text[]) AS u(k, i)),
+          missing AS (SELECT w.* FROM want w WHERE NOT EXISTS(
+            SELECT 1 FROM org_db_source_grant g WHERE g.source=$1 AND g.subject_kind=w.k AND g.subject_id=w.i)),
           gone AS (DELETE FROM org_db_source_grant g WHERE g.source=$1
-                     AND NOT EXISTS(SELECT 1 FROM want w WHERE w.k = g.subject_kind AND w.i = g.subject_id) RETURNING 1)
-     INSERT INTO org_db_source_grant(source, subject_kind, subject_id, granted_at, granted_by)
-       SELECT $1, w.k, w.i, now(), $4 FROM want w
-        WHERE NOT EXISTS(SELECT 1 FROM org_db_source_grant g WHERE g.source=$1 AND g.subject_kind=w.k AND g.subject_id=w.i)
-     ON CONFLICT DO NOTHING`,
-    [source, clean.map((s) => s.kind), clean.map((s) => s.id), actor]);
+                     AND ($5::boolean OR NOT EXISTS(SELECT 1 FROM missing))
+                     AND NOT EXISTS(SELECT 1 FROM want w WHERE w.k = g.subject_kind AND w.i = g.subject_id)),
+          added AS (INSERT INTO org_db_source_grant(source, subject_kind, subject_id, granted_at, granted_by)
+                     SELECT $1, k, i, now(), $4 FROM missing WHERE $5::boolean ON CONFLICT DO NOTHING)
+     SELECT NOT $5::boolean AND EXISTS(SELECT 1 FROM missing) AS refused`,
+    [source, clean.map((s) => s.kind), clean.map((s) => s.id), actor, mode === "replace"]);
+  if (r.rows[0].refused) throw new HttpError(409, "가져오기 앱을 켜야 조회 대상을 추가할 수 있습니다. 기존 대상은 그대로입니다.");
   return listDbSourceGrants(source);
 }
 

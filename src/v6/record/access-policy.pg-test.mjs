@@ -331,6 +331,17 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   chk("★ A16 허락한 뒤에는 정말 쓸 수 있다 — 빌려준 사람의 자격으로 나간다(에이전트 자신에게는 자격이 없다)", !before32.includes("github_list_issues") && after32.includes("github_list_issues") && /자격 없음/.test(bare32.msg ?? "") && sent.length > 0 && !/자격 없음|쓸 수 없습니다|권한/.test(sent), [sent, bare32.msg]);
   const rec32 = await mcp(g32, "tools/call", { name: "question_raise", arguments: { question: "이 이슈는 누가 맡나", reason: "unknown" } }), u2in = await open({ actor: U2, conv: "c32" }), again32 = await open({ conv: "c32" });
   chk("★ A16 빌린 계정으로 읽은 실행은 공용 기록에 적지 못한다 · 같은 스레드의 다른 사람에게는 열리지 않고, 본인의 다음 부탁에는 열린다", rec32.result?.isError === true && /개인 자료를 읽었습니다/.test(rec32.result.content[0].text) && !u2in.r.policy.tools.includes("github_list_issues") && again32.r.policy.tools.includes("github_list_issues"), [rec32.result, u2in.r.policy?.tools?.length]);
+  // 이미 승인된 개인 계정 사용도 현재의 직접 호출 조건을 따라야 한다.
+  await sql(W1, `INSERT INTO org_app(id, title, manifest, source, status, enabled)
+    VALUES ('connect','가져오기','{}','{"kind":"builtin"}','active',false)
+    ON CONFLICT (tenant_id,id) DO UPDATE SET enabled=false`);
+  const reask32 = () => inW(W1, () => requestAccess(r32.id, { capability: "github_list_issues", reason: "이슈 확인" }));
+  const paused32 = await reask32(), pausedRun32 = await open({ actor: U1, conv: r32.input.conversationId });
+  chk("A16 가져오기를 끄면 기존 개인 허용으로도 도구 사용을 안내하거나 새 실행에 싣지 않는다",
+    paused32.effect !== "allow" && paused32.effect !== "approval_required" && pausedRun32.r.ok
+    && !pausedRun32.r.policy.tools.includes("github_list_issues") && !(await listed(g32)).includes("github_list_issues"), paused32.effect);
+  await sql(W1, `UPDATE org_app SET enabled=true WHERE id='connect'`);
+  chk("A16 가져오기를 다시 켜면 아직 유효한 개인 허용을 그대로 쓴다", (await reask32()).effect === "allow");
   await sql(W1, `UPDATE org_tool SET level = 'L1' WHERE name = 'github_list_issues'`);
   const wrote = await mcp(g32, "tools/call", { name: "github_list_issues", arguments: {} });
   await sql(W1, `UPDATE org_tool SET level = NULL WHERE name = 'github_list_issues'`);

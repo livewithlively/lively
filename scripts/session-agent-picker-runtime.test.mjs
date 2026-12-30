@@ -29,6 +29,7 @@ async function run() {
   const catalogs = [], searches = [];
   let finishSearch, finishAgents, pendingAgents = 0;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
+  let expectedAgent = 'reviewer';
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
   const until = async (condition, why) => {
@@ -88,21 +89,22 @@ async function run() {
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent') return reply({
-      session: 'my-session', default: !assigned || mode === 'empty', agent: assigned ? agents[1] : agents[0], context_md: '내부 실행 안내문',
+      session: 'my-session', default: !assigned || mode === 'empty', agent: assigned && assigned !== 'liv' ? agents[1] : agents[0], context_md: '내부 실행 안내문',
       usable: assigned !== 'stale',
     });
     if (path === '/api/ui/session-agent/attach' || path === '/api/ui/session-agent/detach') {
       const req = JSON.parse(opts.body);
       const attach = path.endsWith('/attach');
-      check(req.session === 'my-session' && (attach ? req.agent === 'reviewer' : !('agent' in req)), '대상 세션과 담당만 전달');
+      check(req.session === 'my-session' && (attach ? req.agent === expectedAgent : !('agent' in req)), '대상 세션과 담당만 전달');
       if (rejectChange) return reply({ error: '비공개 담당' }, 403);
-      assigned = attach;
-      return reply({ session: req.session, ...(attach ? { attached: true, agent: agents[1] } : { detached: true }) });
+      assigned = attach ? req.agent : false;
+      return reply({ session: req.session, ...(attach ? { attached: true, agent: agents.find(a => a.key === assigned) } : { detached: true }) });
     }
     if (path === '/api/ui/session-agents') {
       if (mode === 'old') return reply({}, 404);
       if (mode === 'denied') return reply({ agents }, 403);
       if (mode === 'empty') return reply({ agents: [] });
+      if (mode === 'only-default') return reply({ agents: [agents[0]] });
       if (mode === 'retry') { mode = 'normal'; return reply({}, 503); }
       if (mode === 'pending') {
         pendingAgents++;
@@ -125,12 +127,12 @@ async function run() {
   const composer = SA.launchComposer(host, { text: '초안 유지' });
   host.append(composer.destWrap, composer.card);
   const select = $('.v2-run-agent'), send = $('.v2-launch-send'), draft = $('.v2-launch-in');
-  const choose = (i) => {
+  const choose = (i, expected = 3) => {
     if (phone) {
       $('.v2-phone-home-run-toggle')?.click();
       $('[data-run-axis="v2-run-agent"]').click();
       const choices = document.querySelectorAll('.v2-run-phone-menu [role=menuitemradio]');
-      check(choices.length === 2 && choices[0].getAttribute('aria-checked') === 'true', '휴대폰 담당 선택 표시');
+      check(choices.length === expected && choices[0].getAttribute('aria-checked') === 'true', '휴대폰 담당 선택 표시');
       choices[i].click();
     } else {
       const current = $('.v2-run-agent');
@@ -140,7 +142,8 @@ async function run() {
   };
   await until(() => !select.hidden && !$('.v2-run-prov').disabled, '담당 선택기 읽기');
   check(select.value === '' && select.options[0].label.includes('리브'), '기본 담당 표시');
-  check(select.options.length === 2 && select.options[1].value === 'reviewer', '유효한 후보만 한 번 표시');
+  check(select.options.length === 3 && select.options[1].value === 'reviewer' && select.options[2].value === 'liv',
+    '기본값을 따르는 선택과 구별해 유효한 후보만 한 번씩 표시');
   choose(1);
   check(select.value === 'reviewer', '담당 지정');
   check(!JSON.stringify(localStorage).includes('reviewer'), '브라우저 설정에 담당을 저장하지 않음');
@@ -238,6 +241,21 @@ async function run() {
   picker.resetAgent();
   check(!Object.hasOwn(picker.value(), 'agentKey'), '프로젝트도 이전 담당 초기화');
   picker.destroy();
+  // 리브만 있는 새 웍스에서도 이 대화를 리브에게 직접 배정할 수 있다.
+  mode = 'only-default';
+  const solo = SA.createRunPicker({ chooseAgent: true });
+  host.replaceChildren(solo.el);
+  await until(() => !$('.v2-run-agent').hidden, '기본 담당만 있는 웍스');
+  const options = $('.v2-run-agent').options;
+  check(options.length === 2 && options[0].label !== options[1].label && !Object.hasOwn(solo.value(), 'agentKey'),
+    '기본 담당을 따르거나 지금의 리브를 직접 지정할 수 있다');
+  choose(1, 2);
+  await SA.spawnSession('리브에게 직접 요청', { run: solo.value() });
+  check(sent[4].agent_key === 'liv' && sent[4].path === '/api/ui/terminal/sessions', '직접 고른 기본 담당을 명시적으로 전달');
+  solo.resetAgent();
+  check(!Object.hasOwn(solo.value(), 'agentKey'), '리브 지정이 다음 세션으로 이어지지 않음');
+  solo.destroy();
+  mode = 'normal';
   let changed = '보존';
   const different = SA.sessionAssetEditor('codex', 'liv', { harness:'codex', agent:'reviewer', values:{ skills:[] } },
     next => { changed = next; });
@@ -347,7 +365,7 @@ async function run() {
   host.replaceChildren(retry.el);
   await until(() => !$('.v2-run-agent').hidden, '목록 다시 시도');
   mode = 'pending';
-  choose(1);
+  choose(1, 2);
   await until(() => finishAgents, '첫 재시도 접수');
   const retrySelect = $('.v2-run-agent');
   retrySelect.selectedIndex = 1;
@@ -359,7 +377,7 @@ async function run() {
   await until(() => $('.v2-run-agent').options[1]?.value === 'reviewer', '다시 시도 후 후보를 받음');
   check(!Object.hasOwn(retry.value(), 'agentKey'), '목록을 다시 받아도 자동 지정하지 않음');
   retry.destroy();
-  check(writes.length === 4 && sent.length === 4, '세션 생성 이외의 계정·담당 변경 없음');
+  check(writes.length === 5 && sent.length === 5, '세션 생성 이외의 계정·담당 변경 없음');
   const panel = () => document.querySelector('[role="dialog"][aria-label="세션 담당"]');
   async function edit() {
     SA.openSessionAgent('my-session');
@@ -374,7 +392,7 @@ async function run() {
     await pause();
   };
   const first = await edit();
-  check(writes.length === 4 && !panel().textContent.includes('내부 실행 안내문'), '기존 세션 열 때 담당을 바꾸거나 실행 안내를 노출하지 않음');
+  check(writes.length === 5 && !panel().textContent.includes('내부 실행 안내문'), '기존 세션 열 때 담당을 바꾸거나 실행 안내를 노출하지 않음');
   control('이 대화의 앱과 도구 확인').click();
   await until(() => control('대화의 앱과 도구')?.querySelector('.st-fb'), '이 대화에 적용한 항목 확인');
   const actual = control('대화의 앱과 도구');
@@ -394,6 +412,14 @@ async function run() {
   check(second.value === 'reviewer', '기존 세션 담당 그대로 표시');
   await save(second, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '기본 담당 선택 시 연결 해제');
+  expectedAgent = 'liv';
+  await save(await edit(), 'liv');
+  check(assigned === 'liv' && !panel() && writes.at(-1).endsWith('/attach'), '기본 담당을 직접 지정하면 세션에 고정');
+  const explicit = await edit();
+  check(explicit.value === 'liv' && [...explicit.options].filter(o => o.value === 'liv').length === 1,
+    '리브를 직접 맡긴 대화에는 명시한 담당이 한 번만 표시된다');
+  await save(explicit, '');
+  check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '리브 고정을 해제하고 기본 담당을 따름');
   assigned = 'stale';
   const stale = await edit();
   check(stale.selectedOptions[0].disabled && !panel().textContent.includes('내부 실행 안내문'), '요청할 수 없는 이전 담당은 선택지에서 구분');

@@ -68,9 +68,9 @@ function database(t: TestContext) {
     if (before === undefined) delete process.env.ITEMS_DATABASE_URL;
     else process.env.ITEMS_DATABASE_URL = before;
   });
-  function start(selection: AssetSelection = {}, id = sessionId) {
+  function start(selection: AssetSelection = {}, id = sessionId, agentKey: string | null = null) {
     const result = conversationPlan({
-      workspaceId, sessionId: id, member: memberId, agentKey: null, source: "web",
+      workspaceId, sessionId: id, member: memberId, agentKey, source: "web",
       harness, node: null, guide: defaultGuide(true), revision: "1",
       session: selection, ceilings: { tools: { allowed: ["list", "save"] } },
     });
@@ -94,7 +94,15 @@ function database(t: TestContext) {
     answers.set("FROM org_app_grant", [{ app_id: app.id, member_id: memberId, tools: ["list", "save"] }]);
     answers.set("FROM org_session_app WHERE", [{ app_id: app.id, member_id: memberId, session_id: sessionId }]);
   }
-  return { start, saved, connect, answers, calls, all, identities };
+  function enableAgents() {
+    answers.set("FROM org_member WHERE id=", [{ id: memberId, state: "active" }]);
+    answers.set("FROM org_runtime_config", [{ agent_record: true }]);
+    answers.set("FROM agent WHERE", [{ stage: "active", sponsor_member: memberId }]);
+    answers.set("FROM team_member", []);
+    answers.set("FROM knowledge WHERE injection=", []);
+    answers.set("FROM org_asset_pref WHERE", []);
+  }
+  return { start, saved, connect, enableAgents, answers, calls, all, identities };
 }
 
 test("미지정 대화는 기존 동작을 따르고, 빈 선택을 명시하면 파일과 도구를 이어받지 않는다", async t => {
@@ -416,12 +424,7 @@ test("다른 담당의 자산과 현재 담당이 쓰지 못하는 공용 자산
   const agent = { agent_key: "liv" };
   const own = { ...file("own"), ...agent };
   const common = file("shared");
-  db.answers.set("FROM org_member WHERE id=", [{ id: memberId, state: "active" }]);
-  db.answers.set("FROM org_runtime_config", [{ agent_record: true }]);
-  db.answers.set("FROM agent WHERE", [{ stage: "active", sponsor_member: memberId }]);
-  db.answers.set("FROM team_member", []);
-  db.answers.set("FROM knowledge WHERE injection=", []);
-  db.answers.set("FROM org_asset_pref WHERE", []);
+  db.enableAgents();
   db.answers.set("FROM org_hook t", [{ ...guard, ...agent }]);
   db.answers.set("FROM org_harness_asset t", [common, own, { ...file("other"), agent_key: "else" }]);
   db.answers.set("FROM org_harness_asset a", [common]);
@@ -447,4 +450,175 @@ test("필수 검사를 지원하지 않는 실행 도구와 자격을 읽지 못
   db.answers.set("SELECT session_scope FROM auth_token", Object.assign(new Error("구판"), { code: "42703" }));
   await assert.rejects(resumeSessionAssets(sessionId, memberId, harness), conflict);
   assert.deepEqual(db.all("UPDATE org_session_assets"), []);
+});
+
+test("공용 훅의 읽기 예외는 해당 훅과 호출 경로에만 적용하고, 훅을 거두면 다음 요청에서 닫는다", async t => {
+  const db = database(t);
+  const guide = { ...guard, id: "project-agents-inject", event: "UserPromptSubmit" };
+  const bind = { ...guide, id: "project-auto-bind" };
+  const recall = { ...guide, id: "knowledge-recall" };
+  db.answers.set("FROM org_hook h", [guide, bind, recall]);
+  await prepareSessionAssets(db.start({ hooks: [guide.id, bind.id], tools: [] }));
+  db.saved();
+  const may = async (name: string) => (await sessionToolFilter(hook, "rest", name))(name);
+  assert.equal(await may("session_project_context"), true);
+  assert.equal(await may("session_project_context_applied"), true);
+  assert.equal(await may("knowledge_recall"), false, "웍스에 있지만 선택하지 않은 훅");
+  assert.equal((await sessionToolFilter(mcp, "rest"))("session_project_context"), false);
+  assert.equal((await sessionToolFilter(hook, "mcp"))("session_project_context"), false);
+  db.answers.set("FROM org_hook h", [bind, recall]);
+  assert.equal(await may("session_project_context"), true, "자동 귀속도 같은 원본을 읽는다");
+  assert.equal(await may("session_project_context_applied"), false, "안내문을 적용했다고 보고할 수는 없다");
+  db.answers.set("FROM org_hook h", []);
+  assert.equal(await may("session_project_context"), false);
+  assert.equal(await may("org_runner_hook_report"), true);
+});
+
+test("전용 대화는 같은 이름의 앱을 다시 설치해도 새 도구와 폴더를 물려받지 않는다", async t => {
+  const db = database(t);
+  db.connect();
+  db.answers.set("FROM org_session_app WHERE", []); // 전용 앱은 일반 대화의 연결 목록에 없다.
+  await prepareSessionAssets({ ...db.start({ tools: ["list"] }), appId: app.id });
+  const row = db.saved();
+  assert.equal(row.selection.apps, undefined);
+  assert.deepEqual(db.all("INSERT INTO org_session_app"), []);
+  assert.deepEqual(await sessionFolderAppIds(sessionId, memberId), [app.id]);
+  assert.deepEqual(await requireSessionAssetAccess(mcp, sessionId, app.id, "list"), [app.id]);
+  const allowed = await sessionToolFilter(mcp);
+  assert.ok(allowed("list", app.id) && !allowed("list") && !allowed("list", "other"));
+  assert.equal((await sessionToolFilter({ ...mcp, appId: "other" }))("list", app.id), false);
+  assert.equal((await sessionAssetsFor(member, sessionId))?.startAppId, app.id);
+  assert.equal(await sessionAssetsFor({ ...mcp, appId: app.id }, sessionId), null);
+  db.answers.set("FROM org_app WHERE", [{ ...app, installation: "100.000002" }]);
+  assert.deepEqual(await sessionFolderAppIds(sessionId, memberId), []);
+  await assert.rejects(requireSessionAssetAccess(mcp, sessionId, app.id), denied);
+  assert.equal((await sessionToolFilter(mcp))("list", app.id), false);
+  const view = await sessionAssetsFor(member, sessionId);
+  assert.equal(view?.apps[0].state, "detached");
+  assert.equal(view?.restartRequired, true);
+  assert.deepEqual(view?.apps[0].tools, []);
+});
+
+test("앱에 보이는 도구는 현재 동의와 대화 선택, 조회 자격이 모두 허용하는 이름만 남긴다", async t => {
+  const db = database(t);
+  db.connect();
+  await prepareSessionAssets(db.start({ apps: [app.id], tools: ["list", "save"] }));
+  db.saved();
+  const tools = async (toolCeiling: string[]) =>
+    (await sessionAssetsFor({ ...mcp, toolCeiling }, sessionId))?.apps[0]?.tools;
+  assert.deepEqual(await tools(["save", "remove"]), ["save"]);
+  db.answers.set("FROM org_app_grant", [{ app_id: app.id, member_id: memberId, tools: ["list", "remove"] }]);
+  assert.deepEqual(await tools(["save", "remove"]), []);
+  assert.deepEqual(await tools(["list", "save", "remove"]), ["list"]);
+  assert.deepEqual(await tools([]), []);
+});
+
+test("출처가 둘인 파일과 같은 이름으로 설치되는 스킬은 거절하고, 다른 종류의 같은 이름은 보존한다", async t => {
+  const db = database(t);
+  db.connect();
+  const component = { app_id: app.id, ref: "notes-read", orig_name: "read" };
+  const selected = { apps: [app.id], skills: ["notes-read", "read"] };
+  db.answers.set("FROM org_harness_asset", [file("notes-read"), file("read")]);
+  db.answers.set("FROM org_app_component", [component, { ...component, app_id: "other" }]);
+  await assert.rejects(prepareSessionAssets(db.start(selected)), denied);
+  db.answers.set("FROM org_app_component", [component]);
+  await assert.rejects(prepareSessionAssets(db.start(selected)), denied);
+  assert.deepEqual(db.all("INSERT INTO org_session_assets"), []);
+  db.answers.set("FROM org_harness_asset", [file("notes-read"), file("read", "command")]);
+  const scope = await prepareSessionAssets(db.start({ apps: [app.id], skills: ["notes-read"], commands: ["read"] }));
+  assert.deepEqual(scope?.files?.slice(1).map(f => f.path), ["plugin/skills/read/SKILL.md", "plugin/commands/read.md"]);
+  assert.deepEqual(db.saved().applied.fileKeys, ["skill:notes-read", "command:read"]);
+});
+
+test("이어 열 때 바뀐 스킬의 본문과 새로 생긴 스킬은 보내지 않고 기존 선택만 이어간다", async t => {
+  const db = database(t);
+  const keep = file("keep"), prior = file("prior");
+  db.answers.set("FROM org_harness_asset", [keep, prior]);
+  await prepareSessionAssets(db.start({ skills: [keep.id, prior.id], tools: ["list"] }));
+  const original = db.saved();
+  db.calls.length = 0;
+  const changed = { ...prior, body: "바뀐 본문", content_hash: sha256("바뀐 본문") };
+  db.answers.set("FROM org_harness_asset", [keep, changed, file("added")]);
+  db.answers.set("SELECT 1 FROM org_session_assets", [{}]);
+  const carry = (selection: AssetSelection) => handoffSessionAssets({ ...db.start(selection, "next"), previousId: sessionId });
+  await assert.rejects(carry({ skills: [prior.id] }), { status: 400 });
+  await assert.rejects(carry({ skills: ["added"] }), { status: 400 });
+  const scope = await carry({});
+  assert.ok(scope?.files);
+  assert.deepEqual(scope.files.slice(1).map(f => f.path), ["plugin/skills/keep/SKILL.md"]);
+  assert.match(scope.files[1].body, /비공개 본문 keep/);
+  const next = db.saved();
+  assert.deepEqual(next.selection.skills, ["workspace/keep"]);
+  assert.deepEqual(next.selection.tools, ["list"]);
+  assert.deepEqual(next.applied.fileKeys, ["skill:keep"]);
+  assert.deepEqual(original.selection.skills, ["keep", "prior"]);
+  assert.deepEqual(db.all("UPDATE org_session_assets"), []);
+});
+
+test("담당을 바꾸면 이름과 판이 같은 다른 담당의 훅과 스킬도 현재 실행에는 넣지 않는다", async t => {
+  const db = database(t);
+  db.enableAgents();
+  function assign(key: string) {
+    db.answers.set("FROM org_session_agent", [{ agent_key: key }]);
+    db.answers.set("FROM org_hook t", [{ ...guard, agent_key: key }]);
+    db.answers.set("FROM org_harness_asset t", [{ ...file("notes"), agent_key: key }]);
+  }
+  assign("liv");
+  const input = db.start({ skills: ["notes"], hooks: [guard.id] }, sessionId, "liv");
+  await prepareSessionAssets(input);
+  const row = db.saved();
+  assert.deepEqual(await selectedSessionSkillIds(sessionId, memberId, "liv"), new Set(["notes"]));
+  assert.deepEqual((await sessionHooks(hook, row))?.hooks.map(h => h.id), [guard.id]);
+  assign("reviewer");
+  assert.deepEqual(await selectedSessionSkillIds(sessionId, memberId, "liv"), new Set());
+  assert.deepEqual(await selectedSessionSkillIds(sessionId, memberId, "reviewer"), new Set());
+  assert.deepEqual((await sessionHooks(hook, row))?.hooks, []);
+  const view = await sessionAssetsFor(member, sessionId);
+  assert.deepEqual(view?.active, []);
+  assert.equal(view?.restartRequired, true);
+});
+
+test("복원할 번호가 선점됐으면 이전 실행의 종료 상태와 유예 자격을 건드리지 않는다", async t => {
+  const db = database(t);
+  await prepareSessionAssets(db.start({ tools: [] }));
+  const previous = db.saved();
+  previous.ended = true;
+  previous.applied.endOwnerVerified = true;
+  db.calls.length = 0;
+  db.answers.set("SELECT 1 FROM org_session_assets", [{}]);
+  db.answers.set("INSERT INTO org_session_assets", []);
+  const target = db.start({}, "claimed");
+  await assert.rejects(resumeSessionAssets(sessionId, memberId, harness, "claimed", true, target.preissued), denied);
+  assert.deepEqual(db.all("ROLLBACK"), [[]]);
+  assert.deepEqual(db.all("COMMIT"), []);
+  assert.deepEqual(db.all("UPDATE auth_token SET revoked_at"), []);
+  assert.deepEqual(db.all("UPDATE org_session_assets"), []);
+  assert.deepEqual(await sessionFolderAppIds(sessionId, memberId), []);
+  await assert.rejects(requireSessionAssetAccess(mcp, sessionId), denied);
+});
+
+test("종료 유예 중에도 마지막 녹취는 발급받은 구성원과 제품 훅으로 한정한다", async t => {
+  const db = database(t);
+  const end = { ...guard, id: "session-log-capture-end", event: "SessionEnd" };
+  const extra = { ...end, id: "extra-end" };
+  db.answers.set("FROM org_hook h", [end, extra]);
+  await prepareSessionAssets(db.start({ hooks: [end.id, extra.id] }));
+  const row = db.saved();
+  row.ended = true;
+  row.applied.endOwnerVerified = true;
+  row.secondsSinceEnd = SESSION_HOOK_END_GRACE_SEC - 0.01;
+  db.answers.set("JOIN auth_token t ON", [{}]);
+  const claim = { ...row, event: "SessionEnd" };
+  const read = (user: LivelyUser = hook) => sessionHooks(user, claim);
+  assert.deepEqual((await read())?.hooks.map(h => h.id), [end.id]);
+  await assert.rejects(read({ ...hook, appId: app.id }), denied);
+  await assert.rejects(read({ ...hook, appServer: true }), denied);
+  db.answers.set("FROM org_member WHERE", [{ id: memberId, state: "suspended" }]);
+  await assert.rejects(read(), denied);
+  db.answers.delete("FROM org_member WHERE");
+  db.answers.set("FROM org_session_state WHERE id=", [{ id: sessionId, owner: "other" }]);
+  await assert.rejects(read(), denied);
+  db.answers.delete("FROM org_session_state WHERE id=");
+  db.answers.set("FROM org_hook h", [extra]);
+  await assert.rejects(read(), denied);
 });

@@ -37,8 +37,11 @@ export function newWorkspacePackages(): readonly ProductPackage[] {
 export function registeredProduct<T extends { id: string; source: unknown }>(
   product: ProductPackage, screen: string, candidates: readonly T[],
 ): T | null {
-  const ids = [product.key, ...product.aliases];
-  if (product.aliases.includes(screen)) ids.unshift(screen);
+  // 묶음 안에서 화면에 대응하는 설치가 없으면 다른 화면의 상태를 대신 보여 주지 않는다.
+  const ids = product.aliases.includes(screen) ? [screen, product.key]
+    : product.key === "company-brain" && screen === "context" ? ["distill", product.key]
+    : product.key === "company-brain" && screen === "knowledge" ? [product.key, "sources"]
+    : [product.key, ...product.aliases];
   const rows = new Map(candidates.filter(r => isBuiltinSource(r.source)).map(r => [r.id, r]));
   for (const id of ids) {
     const row = rows.get(id);

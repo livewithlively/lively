@@ -78,6 +78,47 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const request=await make("answer",call);
   const conflict=await make("another-answer",{...call,duty:"check"});
   chk("결과가 필요한 업무 요청은 한 담당만 받는다",request.ok && !conflict.ok);
+  {
+    const memberToken = async userId => (await inW(W1, () => mintToken({ userId, memberId:userId, scopes, label:"device-cli" }, "pgt"))).token;
+    const sponsor = await memberToken("sp"), colleague = await memberToken(who);
+    const group = (info, kind) => info?.groups?.find(g => g.kind === kind)?.items ?? [];
+    const rulesFor = info => group(info, "subscriptions");
+    const detail = async tok => (await rest(tok, "GET", "/api/ui/app-properties?kind=installed&id=" + app)).json;
+    const info = await detail(sponsor);
+    const viaMcp = await callIt(sponsor, "app_properties", {kind:"installed",id:app});
+    const visible = rulesFor(info);
+    chk("앱 속성에서 책임자가 연결한 사건과 업무 요청은 선언과 구분하고 같은 업무의 규칙도 살린다",
+      visible.length===4 && visible.filter(i=>i.name==="digest").length===3 &&
+      visible.some(i=>i.reason==="업무 요청 · 요약") && visible.some(i=>i.reason==="사건 · 새 소식") &&
+      group(info,"impact").some(i=>i.name.includes("업무 2개의 호출 규칙 4개")) &&
+      !/공유 문서를 확인한다|delay_seconds|"match"|task_md/.test(JSON.stringify(info)),visible);
+    chk("속성의 업무와 규칙은 화면과 도구에 같은 범위로 보인다",
+      viaMcp.ok && visible.length>0 && JSON.stringify(visible)===JSON.stringify(rulesFor(viaMcp.json)));
+    const hidden = await detail(colleague);
+    chk("담당을 부를 수 있는 동료에게도 업무 열람 권한이 없으면 이름과 개수를 모두 숨긴다",
+      group(hidden,"agents").some(i=>i.name==="편집") && !rulesFor(hidden).length &&
+      !/digest|호출 규칙|overlap/.test(JSON.stringify(hidden)));
+    await sql(W1,"UPDATE agent_work_trigger SET archived=true WHERE agent_key=$1 AND key='overlap'",[key]);
+    const afterArchive = await detail(sponsor);
+    await sql(W1,"UPDATE agent_work_trigger SET archived=false WHERE agent_key=$1 AND key='overlap'",[key]);
+    chk("보관한 규칙은 실제 호출과 중지 영향에서 제외한다",rulesFor(afterArchive).length===3 &&
+      group(afterArchive,"impact").some(i=>i.name.includes("업무 2개의 호출 규칙 3개")));
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at+interval '1 microsecond' WHERE id=$1",[app]);
+    const reinstalled = await detail(sponsor);
+    await sql(W1,"UPDATE org_app SET installed_at=installed_at-interval '1 microsecond' WHERE id=$1",[app]);
+    chk("동일한 판으로 다시 설치한 앱에 이전 설치의 규칙과 업무 수가 보이지 않는다",
+      reinstalled?.status==="active" && !rulesFor(reinstalled).length && !JSON.stringify(reinstalled).includes("호출 규칙"));
+    const noSignal = { ...manifest, version:"1.0.1", permissions: {
+      ...manifest.permissions, tools:manifest.permissions.tools.filter(name => name!=="app_signal"),
+    } };
+    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,noSignal.version,JSON.stringify(noSignal)]);
+    const noSender = await detail(sponsor);
+    const rejected = await attempt(()=>emit("removed-signal"));
+    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,manifest.version,JSON.stringify(manifest)]);
+    chk("같은 설치의 새 판이 발신 도구를 뺐으면 사건과 요청은 남아도 규칙과 중지 영향에는 세지 않는다",
+      rejected.threw && group(noSender,"events").length===1 && group(noSender,"jobs").length===1 &&
+      !rulesFor(noSender).length && !JSON.stringify(noSender).includes("호출 규칙"));
+  }
   const receipt=await emit("q1",{kind:"request",name:"brief"});
   await sweep();
   const got=sent.at(-1);

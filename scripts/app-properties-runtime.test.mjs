@@ -82,7 +82,8 @@ async function run() {
       recommendations: id === 'news' ? [...recommendations, { ...recommendations[0], app: 'wrong', title: '다른 앱' }]
         : id === 'distill' ? [{ ...recommendations[0], app: 'distill', title:'지식 정리' }]
         : id === 'context' ? [{ ...recommendations[0], app: 'other', title:'다른 화면' }] : undefined,
-      groups: id === 'empty' ? [] : [{ kind: 'tools', items }, { kind: 'events', items: [{ name: '<img src=x onerror=fail()>' }] }],
+      groups: id === 'empty' ? [] : [{ kind: 'tools', items }, { kind: 'events', items: [{ name: '<img src=x onerror=fail()>' }] },
+        { kind: 'subscriptions', items: [{ name: '새 글 검토', source: '편집 (editor) · 호출 규칙 post', reason: '사건 · 새 소식' }] }],
     });
   };
   AP.openLaunchpad();
@@ -121,6 +122,9 @@ async function run() {
   check(detailText().includes('도구 15') && !detailText().includes('도구 14'), '종류별 검색');
   selection().querySelectorAll('.st-fb')[1].click();
   check(!find('img', selection()) && detailText().includes('<img'), '본문을 텍스트로 표시');
+  check(detailText().includes('연결된 업무와 호출 규칙') && !detailText().includes('새 글 검토'), '업무와 규칙은 사건 선언과 따로 접어서 표시');
+  selection().querySelectorAll('.st-fb')[2].click();
+  check(['새 글 검토', '편집 (editor)', '호출 규칙 post', '사건 · 새 소식'].every(s => detailText().includes(s)), '담당과 연결된 업무 및 호출 규칙 표시');
   press('Escape');
   check(!selection() && pad.isConnected && input.value === '위키', '앱 검색 유지');
   openTile('회사 위키');

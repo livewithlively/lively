@@ -19,6 +19,9 @@ export async function sessionAgentOptions(signal: AbortSignal): Promise<AgentOpt
   const base = agents.find(a => a.default);
   const choices: Opt[] = [['', base ? '기본 담당 · ' + base.name : '기본 담당']];
   for (const a of agents) if (a !== base) choices.push([a.key, '담당 · ' + a.name]);
+  // 기본값을 따르는 대화는 배정을 저장하지 않는다. 담당이 한 명뿐인 웍스에서도
+  // 해당 에이전트를 직접 지정할 수 있어야 기본 담당이 바뀐 뒤에도 같은 배정을 유지한다.
+  if (base) choices.push([base.key, '직접 지정 · ' + base.name]);
   return { agents, base, choices };
 }
 
@@ -40,7 +43,6 @@ export function openSessionAgent(session: string): void {
     const unusable = current.usable === false || (!current.default && !assigned);
     const active = unusable ? undefined : current.default ? base : assigned;
     const name = unusable ? '요청 불가' : active?.name || '기본 담당';
-    if (!current.default && assigned && assigned === base) choices.push([assigned.key, '담당 · ' + assigned.name]);
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
     // 서버가 실제로는 기본 담당으로 응답해도 usable=false와 함께 이전 배정의 키를 남긴다.
     const stale = unusable && (!current.default || !!current.agent?.key);

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { D, policyWorld } from "./test-world.mjs";
 
 await policyWorld("planning_" + randomBytes(4).toString("hex"), async ({
-  W1, open, token, scopes, sql, own, callIt, chk, inW, mintToken, rest, verifyDbToken,
+  W1, open, token, scopes, sql, own, callIt, chk, inW, mintToken, rest, verifyDbToken, attempt,
 }) => {
   await (await import(D + "/apps/builtin-tools.js")).joinAppTools();
   (await import(D + "/mcp/mcp-surface.js")).setToolCandidates((await import(D + "/capabilities/index.js")).buildToolCandidates());
@@ -141,6 +141,25 @@ await policyWorld("planning_" + randomBytes(4).toString("hex"), async ({
   chk("다른 사람은 감춘 연결이 이미 없어도 같은 응답을 받는다", !hiddenRemoval.ok);
   const noImport = await submit(agent, "plan_import", { source: "시험", scrums: [] });
   chk("다른 사람 이름으로 옮겨 적는 권한은 별도로 검사한다", !noImport.ok);
+  // 구성원의 편집 권한이 있더라도 담당이 없는 앱이 그 사람으로 확정할 수 없다.
+  // 앱의 도구 허용 목록을 통과한 뒤 실제로 불리는 공통 핸들러에서 확인한다.
+  const { registry } = await import(D + "/capabilities/index.js");
+  const editor = await inW(W1, () => verifyDbToken(user));
+  for (const [who, credential] of [["앱", { appId: "no-agent" }], ["앱 서버", { appId: "no-agent", appServer: true }]]) {
+    for (const [name, input] of [
+      ["plan_cycle_set", { period_start: "2031-02-03", status: "active" }],
+      ["plan_item_set", { statement: "다른 신원으로 확정할 수 없는 항목", status: "planned", track: "fundamental" }],
+      ["plan_item_link", { id, add_project_ids: [task] }],
+    ]) {
+      const caller = { ...editor, tokenSource: "db", ...credential, toolCeiling: [name] };
+      const result = await attempt(() => inW(W1, () => registry.get(name).handler(input, caller, { source: "mcp" })));
+      chk(who + " 자체 자격은 " + name + "에서 사람의 계획 편집 권한을 빌릴 수 없다",
+        result.status === 403, [result.status, result.code, result.msg]);
+    }
+  }
+  chk("담당 없는 앱으로 주기나 계획 항목을 추가하지 않았다",
+    !(await query("SELECT 1 FROM plan_cycle WHERE period_start='2031-02-03'")).length &&
+    !(await query("SELECT 1 FROM plan_item WHERE statement='다른 신원으로 확정할 수 없는 항목'")).length);
   await own.query(`UPDATE org_member SET role='guest', grants='{"content":"read"}'::jsonb WHERE id=ANY($1::text[])`,
     [["u1", actorId]]);
   for (const [name, auth] of [["에이전트는", agent], ["사람은", user]]) {

@@ -37,17 +37,27 @@ export async function turnedOffByItself(q: Q, cur: Row, key: string): Promise<bo
 
 export const dutyRevision = (a: Row): string => sha256(JSON.stringify([a.id, a.updated_at, a.routines ?? []])).slice(0, 24);
 
+// 도구에서는 기록 거래 안에서 읽은 행, 앱 속성에서는 같은 신원 판정이 돌려준 키를 받는다.
+// 업무 본문을 불러오지 않아도 업무와 호출 규칙을 볼 수 있는지 같은 조건으로 확인한다.
+type WorkReader = Pick<RecordCtx, "member" | "admin" | "self_run" | "steered_by" | "asker"> & { agent?: Row | string | null };
+export function agentWorkDenial(c: WorkReader, a: Row): string | null {
+  if (!c.agent) {
+    return c.member && (c.admin || c.member === a.sponsor_member) ? null : "이 에이전트의 업무를 관리할 수 없습니다.";
+  }
+  if ((typeof c.agent === "string" ? c.agent : c.agent.key) !== a.key) return "자기 업무만 관리할 수 있습니다.";
+  if (typeof c.agent !== "string" && Number(c.agent.id) !== Number(a.id)) return "이 에이전트의 업무를 관리할 수 없습니다.";
+  if ((!c.self_run || c.steered_by) && c.asker !== a.sponsor_member) return "자기 업무를 실행 중이거나 확인된 책임자가 요청한 경우에만 설정을 관리할 수 있습니다.";
+  return null;
+}
+
 export async function managedAgent(q: Q, c: RecordCtx, key: unknown, intent: "write" | "preview" | "read"): Promise<Row> {
   const target = key ?? c.agent?.key;
   if (typeof target !== "string" || !target.trim()) fail("incomplete", "업무를 맡은 에이전트를 지정해 주세요.");
   if (c.agent && target !== c.agent.key) fail("forbidden", "자기 업무만 관리할 수 있습니다.");
   const a = await q.one(`SELECT * FROM agent WHERE key=$1${intent === "write" ? " FOR NO KEY UPDATE" : ""}`, [target]);
-  if (!a || (c.agent ? Number(c.agent.id) !== Number(a.id) : !c.member || (!c.admin && c.member !== a.sponsor_member))) {
-    return fail("forbidden", "이 에이전트의 업무를 관리할 수 없습니다.");
-  }
-  if (c.agent && (!c.self_run || c.steered_by) && c.asker !== a.sponsor_member) {
-    return fail("forbidden", "자기 업무를 실행 중이거나 확인된 책임자가 요청한 경우에만 설정을 관리할 수 있습니다.");
-  }
+  if (!a) return fail("forbidden", "이 에이전트의 업무를 관리할 수 없습니다.");
+  const denial = agentWorkDenial(c, a);
+  if (denial) return fail("forbidden", denial);
   if (intent !== "read" && (a.stage === "paused" || a.stage === "retired")) fail("agent_stopped", "멈췄거나 물러난 에이전트입니다.");
   return a;
 }

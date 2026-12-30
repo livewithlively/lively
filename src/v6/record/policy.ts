@@ -14,7 +14,6 @@ import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
-import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type KitAbility, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
@@ -275,8 +274,9 @@ export async function requestAccess(runId: string, i: { capability: string; reso
   if (run.mode === "autonomous") return { effect: "deny", code: "unattended", message: "사람이 지켜보고 있지 않은 업무라 지금은 허락을 받을 수 없습니다. 가진 권한으로 할 수 있는 만큼 하고, 필요한 권한은 question_raise 로 책임자에게 남깁니다" };
   const real = new Map(toolCandidates().map((t) => [t.name, t])), line = (s: unknown): string => String(s ?? "").split("\n")[0].slice(0, 160);
   //  손발로 가질 수 있는 도구와, 부탁한 사람이 연결한 앱을 읽는 도구(그 사람이 허락해야 한다 — 빌려줄 수 없는 사람에게는 보이지 않는다). 금지된 것은 뺀다.
+  const personal = run.requesterMember ? await (await import("../../mcp/dynamic-tools.js")).directProxyTools() : [];
   const can = [...(await agentToolChoices()).map((t) => ({ name: t.name, title: t.title, about: t.description, reads: real.get(t.name)?.mutates === false })),
-    ...(run.requesterMember ? await listEnabledProxyTools() : []).filter((t) => t.level === "L0" && isPersonalCapability(t.name)).map((t) => ({ name: t.name, title: t.title || t.name, about: line(t.description), reads: true })),
+    ...personal.filter((t) => t.level === "L0" && isPersonalCapability(t.name)).map((t) => ({ name: t.name, title: t.title || t.name, about: line(t.description), reads: true })),
     //  지우기 · 누가 보는지 바꾸기 — 하려는 일을 말로 적어도 맞는 이름을 찾게. 할 수 있는 자리인지는 authorize 가 답한다.
     ...toolCandidates().filter((t) => CONFIRM_ONLY.has(t.name)).map((t) => ({ name: t.name, title: t.title, about: line(t.description), reads: false })),
   ].filter((t) => !forbidden.has(t.name));

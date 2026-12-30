@@ -44,6 +44,10 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
     const main = ["learn", "sources", "agent-record", "agile", "connect"];
 
     await t.test("빈 설치 목록에서 새 웍스·구판과 타 웍스의 선택을 혼동하지 않는다", async () => {
+      const missing = await detail("context", "screen");
+      assert.equal(missing.status, null, "설치 기록이 없는데 사용 가능으로 표시했다.");
+      assert.equal(missing.groups.find(g => g.kind === "screens")?.items.find(i => i.name === "#/context")?.workspace, null);
+      assert.equal((await call("app_properties", {})).apps.find(a => a.kind === "screen" && a.id === "company-brain")?.status, null);
       const foreign = randomUUID();
       await pool.query(`INSERT INTO org_app(tenant_id,id,title,manifest,source,status,enabled)
         VALUES ($1,'browser','다른 웍스의 앱','{}','{"kind":"builtin"}','active',true)`, [foreign]);
@@ -88,6 +92,41 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       await toggle("builder", false);
       await seedBuiltinApps();
       assert.equal(await appIsOn("builder"), false);
+    });
+
+    await t.test("자료와 수집·증류의 속성은 화면별 상태와 직접 도구의 허용 여부가 서로 같다", async () => {
+      const ids = ["sources", "distill"];
+      const original = (await pool.query("SELECT id,enabled FROM org_app WHERE id=ANY($1)", [ids])).rows;
+      const tool = (await pool.query("SELECT enabled FROM org_tool WHERE name='source_get' AND kind='builtin'")).rows[0];
+      assert.equal(tool?.enabled, true, "새 웍스의 자료 조회 기본 도구");
+      assert.equal(original.length, 2);
+      const item = (info, kind, name) => info.groups.find(g => g.kind === kind)?.items.find(i => i.name === name);
+      try {
+        for (const [sources, distill] of [[false,true], [true,false]]) {
+          await pool.query("UPDATE org_app SET enabled=CASE WHEN id='sources' THEN $2::boolean ELSE $3::boolean END WHERE id=ANY($1)", [ids,sources,distill]);
+          const fromSources = await detail("sources", "screen");
+          const fromDistill = await detail("context", "screen");
+          assert.equal(fromSources.status, sources ? "active" : "disabled");
+          assert.equal(fromDistill.status, distill ? "active" : "disabled");
+          for (const info of [fromSources, fromDistill]) {
+            assert.equal(item(info,"screens","#/sources")?.workspace, sources);
+            assert.equal(item(info,"screens","#/context")?.workspace, distill);
+            // 자료와 증류 화면을 닫아도 자료 직접 조회와 지식 검색은 계속 제공된다.
+            for (const name of ["source_get", "knowledge_search"]) assert.equal(item(info,"mcp",name)?.allowed, true, name);
+            assert.equal(item(info,"api","GET /api/ui/sources/:id")?.workspace, true);
+          }
+        }
+        await pool.query("UPDATE org_tool SET enabled=false WHERE name='source_get' AND kind='builtin'");
+        for (const route of ["sources","context"]) {
+          const info = await detail(route, "screen");
+          assert.equal(item(info,"mcp","source_get")?.allowed, false);
+          assert.equal(item(info,"mcp","knowledge_search")?.allowed, true);
+          assert.equal(item(info,"api","GET /api/ui/sources/:id")?.workspace, true);
+        }
+      } finally {
+        await pool.query("UPDATE org_tool SET enabled=$1 WHERE name='source_get' AND kind='builtin'", [tool.enabled]);
+        for (const row of original) await pool.query("UPDATE org_app SET enabled=$2 WHERE id=$1", [row.id, row.enabled]);
+      }
     });
 
     await t.test("필요한 전개가 실패한 앱은 다음 등록 때 상태만 복구하고 사용을 켜지 않는다", async () => {

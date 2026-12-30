@@ -52,7 +52,8 @@ const groups = new Map(Object.entries({
   screens: '화면', data: '데이터 종류', tools: '도구', api: 'API', mcp: 'MCP',
   events: '사건', jobs: '요청할 업무', hooks: '훅', skills: '스킬', subagents: '하위 에이전트',
   commands: '명령', instructions: '사용 안내', permissions: '권한', dependencies: '필요한 앱',
-  agents: '담당 에이전트', triggers: '호출 조건', sessions: '연결된 세션', history: '변경 이력', impact: '앱을 중지하거나 지울 때의 영향',
+  agents: '담당 에이전트', triggers: '호출 조건', subscriptions: '연결된 업무와 호출 규칙',
+  sessions: '연결된 세션', history: '변경 이력', impact: '앱을 중지하거나 지울 때의 영향',
 }));
 
 /** 화면이나 전용 세션을 실행하지 않는다. 꺼진 앱은 기존 실행 목록에 넣지 않는다. */
