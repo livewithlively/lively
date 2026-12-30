@@ -8,6 +8,7 @@ import { agentFolder, isEnded, appFolderCwd, timeoutSecOf, usedTools, LABEL_MAX 
 import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
+import { movedModel } from "../terminal/catalog.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
 import { providerOf } from "../ai-accounts/choose.js";
 import { seatKey, troubleOf } from "./account-plan.js";
@@ -97,7 +98,7 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
         if (lease === "none") throw new SegmentStartError("AI 계정의 로그인이 풀렸어요. 환경설정의 AI 계정에서 다시 로그인해 주세요.", false, "login_required", seatKey(s.account));
       }
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
-      const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model, setup.effort);
+      const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model && movedModel(harness, setup.model), setup.effort);
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
       //  옮긴 실행은 옮긴 자리에서 이어진다. 같은 대화의 다음 실행은 파일이 있는 그 자리를 먼저 찾고, 쓸 수 없으면 정해 둔 자리에서 돈다(#6704).
       const check = (n: string | null) => (n ? d.nodeCheck(n, { sponsor: s.policy.agent.sponsor, account: s.account }) : null), at = setup.builtin && harness === "claude" ? s.at : null;

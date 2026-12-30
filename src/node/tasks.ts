@@ -30,6 +30,7 @@ import { provisionTaskRepo, type RepoProvisionAuth } from "../project/project-pr
 import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.js";
 import type { NodeResources } from "./protocol.js";
 import { deriveWriteCap } from "../terminal/terminal-sessions.js";
+import { movedModel } from "../terminal/catalog.js";
 import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js";   // #4931 — 노드 tmux 세대
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
@@ -222,7 +223,7 @@ export function harnessFlagArgs(harnessKey: string, flags?: Record<string, strin
   const out: string[] = [];
   for (const [name, raw] of Object.entries(flags ?? {})) {
     const def = whitelist.get(name);
-    const v = String(raw ?? "");
+    const v = name === "--model" ? movedModel(harnessKey, String(raw ?? "")) : String(raw ?? "");   // #6830 — 없앤 모델은 대신할 모델로
     if (!def || !v || (def.choices && !def.choices.includes(v))) continue;
     if (harnessKey === "codex" && name === "--effort") out.push("--config", `model_reasoning_effort=${v}`);
     else out.push(name, v);
