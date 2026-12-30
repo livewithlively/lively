@@ -71,8 +71,17 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
 /// Let the web view receive touches everywhere outside the system tab bar.
 final class LivelyDockOverlay: UIView {
     weak var tabBar: UITabBar?
+    weak var host: UIView?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if TapProbe.variant == 2 { return nil }
+        if TapProbe.variant == 1 || TapProbe.variant == 3 {
+            guard let tabBar, let host, let hit = super.hitTest(point, with: event), hit !== self else { return nil }
+            if hit.isDescendant(of: tabBar) { return hit }
+            var v: UIView? = hit
+            while let c = v, c !== host { if c is UIControl || String(describing: type(of: c)).contains("TabBar") { return hit }; v = c.superview }
+            return nil
+        }
         guard let tabBar, !tabBar.isHidden, !tabBar.isDescendantHidden,
               tabBar.point(inside: convert(point, to: tabBar), with: event),
               let hit = super.hitTest(point, with: event), hit !== self else { return nil }
@@ -82,4 +91,75 @@ final class LivelyDockOverlay: UIView {
 
 private extension UIView {
     var isDescendantHidden: Bool { isHidden || (superview?.isDescendantHidden ?? false) }
+}
+
+/// Test branch only (#7088): records where a finger lands in the side column.
+enum TapProbe {
+    static let variant: Int = {
+        let d = UserDefaults.standard
+        if let v = ProcessInfo.processInfo.environment["LV_VARIANT"], let n = Int(v) { d.set(n, forKey: "lv.variant") }
+        return d.integer(forKey: "lv.variant")
+    }()
+    private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("probe.txt")
+    static func log(_ s: String) {
+        let line = String(format: "%.2f ", CACurrentMediaTime()) + s + "\n"
+        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(line.data(using: .utf8)!); try? h.close() }
+        else { try? line.write(to: file, atomically: true, encoding: .utf8) }
+    }
+    static func name(_ v: UIView) -> String {
+        let f = v.convert(v.bounds, to: nil)
+        return "\(String(describing: type(of: v)).prefix(70))[\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))\(v.isUserInteractionEnabled ? "" : " noUI")]"
+    }
+    static func chain(_ v: UIView?) -> String {
+        var out: [String] = [], c = v
+        while let x = c { out.append(name(x)); c = x.superview }
+        return out.joined(separator: " < ")
+    }
+    static weak var root: UIView?
+    static weak var overlay: LivelyDockOverlay?
+    static weak var bar: UITabBar?
+    static weak var nav: UINavigationController?
+    static func tree(_ v: UIView, _ depth: Int = 0, _ max: Int = 16) -> String {
+        var s = String(repeating: " ", count: depth) + name(v) + (v.isHidden ? " HIDDEN" : "") + ((v.gestureRecognizers ?? []).isEmpty ? "" : " G:" + v.gestureRecognizers!.map { String(describing: type(of: $0)) }.joined(separator: ",")) + "\n"
+        if depth < max, !(String(describing: type(of: v)).hasPrefix("WK")) { for c in v.subviews { s += tree(c, depth + 1, max) } }
+        return s
+    }
+    static func install() {
+        swizzle(UIWindow.self, #selector(UIWindow.sendEvent(_:)), #selector(UIWindow.lv_sendEvent(_:)))
+        swizzle(UIControl.self, #selector(UIControl.sendAction(_:to:for:)), #selector(UIControl.lv_sendAction(_:to:for:)))
+        var last = ""
+        Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+            guard let root, let w = root.window else { return }
+            var s = "WIN \(Int(w.bounds.width))x\(Int(w.bounds.height)) bar=\(bar.map(name) ?? "-") barHidden=\(bar?.isHidden ?? false) navbar=\(nav.map { name($0.navigationBar) } ?? "-") navHidden=\(nav?.isNavigationBarHidden ?? false)"
+            if w.bounds.width > w.bounds.height {
+                for y in [148, 208, 260, 320, 414, 464, 514, 564, 614] {
+                    let p = CGPoint(x: w.bounds.width - 48, y: CGFloat(y))
+                    s += "\n  y\(y) window=\(chain(w.hitTest(p, with: nil)))\n    overlay=\(overlay.flatMap { $0.hitTest($0.convert(p, from: nil), with: nil) }.map { chain($0) } ?? "nil")"
+                }
+                s += "\nTREE\n" + tree(w)
+            }
+            if s != last { last = s; log(s) }
+        }
+    }
+    private static func swizzle(_ c: AnyClass, _ a: Selector, _ b: Selector) {
+        guard let x = class_getInstanceMethod(c, a), let y = class_getInstanceMethod(c, b) else { return }
+        method_exchangeImplementations(x, y)
+    }
+}
+extension UIWindow {
+    @objc func lv_sendEvent(_ e: UIEvent) {
+        if e.type == .touches { for t in e.allTouches ?? [] where t.phase != .moved && t.phase != .stationary {
+            TapProbe.log("TOUCH phase=\(t.phase.rawValue) at=\(t.location(in: nil)) win=\(type(of: self)) view=\(TapProbe.chain(t.view))\n    gestures=\((t.gestureRecognizers ?? []).map { "\(type(of: $0)):\($0.state.rawValue)" }.joined(separator: ", "))")
+        } }
+        lv_sendEvent(e)
+        if e.type == .touches { for t in e.allTouches ?? [] where t.phase == .ended || t.phase == .cancelled {
+            TapProbe.log("AFTER phase=\(t.phase.rawValue) gestures=\((t.gestureRecognizers ?? []).map { "\(type(of: $0)):\($0.state.rawValue)" }.joined(separator: ", "))")
+        } }
+    }
+}
+extension UIControl {
+    @objc func lv_sendAction(_ a: Selector, to t: Any?, for e: UIEvent?) {
+        TapProbe.log("ACTION \(a) control=\(type(of: self)) target=\(t.map { "\(type(of: $0))" } ?? "nil")")
+        lv_sendAction(a, to: t, for: e)
+    }
 }

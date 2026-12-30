@@ -69,4 +69,39 @@ final class ScreenTests: XCTestCase {
         }
         XCTAssertTrue(log.allSatisfy { $0.contains("done=true") }, "끝나지 않은 장면이 있다")
     }
+
+    private func both(_ name: String) {
+        let dir = URL(fileURLWithPath: env("SHOT_DIR"))
+        for (i, s) in XCUIScreen.screens.enumerated() where i == XCUIScreen.screens.count - 1 { try? s.screenshot().pngRepresentation.write(to: dir.appendingPathComponent("\(name)-s\(i).png")) }
+    }
+
+    /// 듀오 옆 열의 단추를 사람 손가락 자리로 누르고 무엇이 열리는지 적는다(#7088).
+    func testColumnTaps() throws {
+        app.activate(); pause(3); answerAlerts()
+        app.open(URL(string: "lively://open?ws=00000000-0000-4000-8000-000000000001")!); pause(6); answerAlerts(); pause(2)
+        var log: [String] = []
+        func say(_ s: String) { log.append(s); note("taps", log.joined(separator: "\n")) }
+        guard let now = get("/__ctl/scene?id=home", Now.self) else { XCTFail("scene"); return }
+        say("home done=\(waitDone(now.n, "done", 60)?.done ?? false) web=\(app.webViews.firstMatch.frame)")
+        answerAlerts(); both("0-home")
+        let web = app.webViews.firstMatch.coordinate(withNormalizedOffset: .zero)
+        func at(_ x: CGFloat, _ y: CGFloat) { web.withOffset(CGVector(dx: x, dy: y)).tap() }
+        for (key, label, expect) in [("menu", "탐색과 앱 메뉴", "모든 앱 찾기"), ("face", "내 프로필과 설정", "사용 가이드"), ("ws", "봄날커피 워크스페이스 전환", "")] {
+            let b = app.buttons[label].firstMatch
+            guard b.exists else { say("\(key) 단추 없음"); continue }
+            let f = b.frame; at(f.midX, f.midY); pause(1.6); both("1-\(key)")
+            say("\(key) frame=\(f) opened=\(expect.isEmpty ? "-" : String(app.buttons[expect].firstMatch.exists || app.staticTexts[expect].firstMatch.exists))")
+            if key == "ws" { at(f.midX, f.midY) } else { at(420, 640) }; pause(1.2)
+        }
+        for (key, label) in [("sessions", "세션"), ("projects", "프로젝트"), ("sources", "자료"), ("search", "검색"), ("home", "홈")] {
+            let f = app.toolbars.buttons[label].firstMatch.exists ? app.toolbars.buttons[label].firstMatch.frame : app.buttons[label].firstMatch.frame
+            at(f.midX, f.midY); pause(2); both("2-\(key)"); say("tab \(key) frame=\(f)")
+        }
+        if let s = get("/__ctl/scene?id=session", Now.self) {
+            _ = waitDone(s.n, "done", 60); both("3-session")
+            let b = app.webViews.buttons["사이드바 접기"].firstMatch
+            say("fold exists=\(b.exists) frame=\(b.exists ? "\(b.frame)" : "-")")
+            if b.exists { at(b.frame.midX, b.frame.midY); pause(1.2); both("3-session-folded"); say("after fold open=\(app.webViews.buttons["사이드바 펴기"].firstMatch.exists)") }
+        }
+    }
 }

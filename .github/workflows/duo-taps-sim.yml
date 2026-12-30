@@ -1,23 +1,19 @@
-name: duo-band-sim
-# 아이폰 듀오의 맨 위 띠(#7016)를 수정 전과 후의 앱으로 찍어 비교한다. 화면 자료는 이 브랜치의 시험 서버가 준다 — 비밀값 · 실제 계정 · 실제 서버를 쓰지 않는다.
+name: duo-taps-sim
+# 아이폰 듀오 옆 열의 단추가 눌리지 않는 것(#7088)을 재현하고 고칠 방법을 견준다. 화면 자료는 이 브랜치의 시험 서버가 준다 — 비밀값 · 실제 계정 · 실제 서버를 쓰지 않는다.
 #  ⚠ 공개 저장소라 산출물을 누구나 볼 수 있다. 지어낸 매장 자료만 싣는다. xcresult 와 xcodebuild 원문 기록은 올리지 않는다.
 on:
   push:
-    branches: ['test/7016-duo-band']
+    branches: ['test/7088-duo-taps']
 
 permissions:
   contents: read
 
 concurrency:
-  group: duo-band-sim-${{ github.ref }}
+  group: duo-taps-sim-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   shots:
-    strategy:
-      fail-fast: false
-      matrix:
-        app: [before, after]
     runs-on: xcode-27        # 스토어에 올리는 앱과 같은 맥 · 같은 도구(release-mobile.yml)
     timeout-minutes: 90
     env:
@@ -30,10 +26,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: 수정 전 앱 코드로 되돌리기
-        if: matrix.app == 'before'
-        run: git fetch -q --depth 1 origin main && git checkout FETCH_HEAD -- mobile/ios/App/App && git status --short
 
       - name: 도구 확인
         shell: bash
@@ -107,31 +99,32 @@ jobs:
             "$RUNNER_TEMP/foldctl/foldctl" "$UDID" | tee "$SHOTS/fold.txt"; xcrun simctl io "$UDID" enumerate > "$SHOTS/enumerate.txt" 2>&1 || true
           fi
 
-      - name: 화면 찍기
+      - name: 옆 열 단추 누르기
         shell: bash
         run: |
           RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"; RC=0
-          one() {   # 이름 · 접힘 · 방향
-            mkdir -p "$SHOTS/$1"
-            if [ -n "$2" ]; then xcrun simctl launch "$UDID" io.lvly.app >/dev/null || true; sleep 4; for k in 1 2; do "$RUNNER_TEMP/foldctl/foldctl" "$UDID" --hinge "$2" --orientation "$3" | tee "$SHOTS/$1/posture.txt"; sleep 4; done; for d in 1 3; do xcrun simctl io "$UDID" screenshot --display=$d "$SHOTS/$1/posture-d$d.png" >/dev/null 2>&1 || true; done; fi
-            xcrun simctl terminate "$UDID" io.lvly.app 2>/dev/null || true; rm -rf "$SHOTS/state"
-            TEST_RUNNER_SHOT_DIR="$SHOTS/$1" TEST_RUNNER_CTL=https://demo.lively.test:8443 TEST_RUNNER_ONLY="${ONLY:-}" \
-              xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -resultBundlePath "$RUNNER_TEMP/$1.xcresult" > "$RUNNER_TEMP/$1.log" 2>&1 || RC=1
-            grep -E "error:|^Test Case .*(passed|failed)|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Testing failed" "$RUNNER_TEMP/$1.log" | sort -u | head -20
-            [ -d "$SHOTS/state" ] && mv "$SHOTS/state" "$SHOTS/$1/state"; ls "$SHOTS/$1"/*.png | wc -l
-          }
-          one inner open landscape-left; ONLY=home,session,sessions,projects one outer closed landscape-left; ONLY=home,session,projects one upright open portrait; ONLY=home,session one again open landscape-left
+          FOLD="$RUNNER_TEMP/foldctl/foldctl"
+          probe() { cat "$(xcrun simctl get_app_container "$UDID" io.lvly.app data)/Documents/probe.txt" 2>/dev/null; }
+          for V in ${VARIANTS:-0 1 2 3}; do
+            mkdir -p "$SHOTS/v$V"; xcrun simctl terminate "$UDID" io.lvly.app 2>/dev/null || true
+            rm -f "$(xcrun simctl get_app_container "$UDID" io.lvly.app data)/Documents/probe.txt"
+            SIMCTL_CHILD_LV_VARIANT=$V xcrun simctl launch "$UDID" io.lvly.app >/dev/null; sleep 5
+            for O in landscape-left portrait landscape-right landscape-left portrait; do
+              "$FOLD" "$UDID" --hinge open --orientation "$O"; sleep 5
+              LAST="$(probe | grep -o 'WIN [0-9]*x[0-9]*' | tail -1)"; echo "v$V $O -> $LAST"
+              [ "$LAST" = "WIN 951x669" ] && break
+            done
+            TEST_RUNNER_SHOT_DIR="$SHOTS/v$V" TEST_RUNNER_CTL=https://demo.lively.test:8443 \
+              xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:ScreenE2E/ScreenTests/testColumnTaps -resultBundlePath "$RUNNER_TEMP/v$V.xcresult" > "$RUNNER_TEMP/v$V.log" 2>&1 || RC=1
+            grep -E "error:|^Test Case .*(passed|failed)|Testing failed" "$RUNNER_TEMP/v$V.log" | sort -u | head
+            probe > "$SHOTS/v$V/probe.txt"; cat "$SHOTS/v$V/taps.txt" || true
+          done
           tail -5 "$RUNNER_TEMP/serve.log"; exit $RC
-
-      - name: 앱 상태 시험 (XCTest)
-        if: ${{ !cancelled() && matrix.app == 'after' && env.UDID != '' }}
-        shell: bash
-        run: LIVELY_NATIVE_TEST_SIMULATOR="$UDID" bash mobile/scripts/test-native-chrome.sh 2>&1 | grep -E "error:|Test Case .*(passed|failed)|Executed" | tee "$SHOTS/xctest.txt"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: shots-${{ matrix.app }}
+          name: shots
           path: shots
           if-no-files-found: warn
           retention-days: 3

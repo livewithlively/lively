@@ -70,6 +70,10 @@ final class LivelyDimView: UIControl {
     }
 }
 
+final class LivelyPassView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { let h = super.hitTest(point, with: event); return h === self ? nil : h }
+}
+
 /// A single bridge view, constrained below system chrome except in a full-height terminal
 /// and beside a vertical bar, where nothing lies above the page.
 @available(iOS 26.0, *)
@@ -105,6 +109,7 @@ final class LivelyPhoneContentController: UIViewController {
     /// The page background (web --bg) until a page reports its own: the plain system black showed as a band above it.
     static let canvas = UIColor(named: "LaunchBackground") ?? .systemBackground
 
+    override func loadView() { view = TapProbe.variant == 3 ? LivelyPassView() : UIView() }
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Self.canvas
@@ -289,7 +294,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             // Reported from inside a layout pass; the bars are changed after it.
             DispatchQueue.main.async { self?.placementDidChange() }
         }
-        dock.onSelect = { [weak self] page in self?.emit("lively:native-dock-select", detail: ["page": page]) }
+        dock.onSelect = { [weak self] page in TapProbe.log("DOCK \(page)"); self?.emit("lively:native-dock-select", detail: ["page": page]) }
         // Deliberately no livelyPhoneDock: old web builds keep their compatible web dock.
         webView.configuration.userContentController.add(LivelyWeakChromeHandler(self), name: Self.channel)
         observations.append(webView.observe(\.url, options: [.old, .new]) { [weak self] _, change in
@@ -358,6 +363,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         guard let navigation, let content, let dock else { return }
         lastSeq = state.seq
         latestState = state
+        TapProbe.log("STATE seq=\(state.seq) ws=\(state.workspaceOpen) sameHeader=\(lastHeader == state.header)")
         if !state.search.open { closingSearch = false }
         // UIKit owns the bar throughout its dismissal animation. Coalesce web
         // echoes until that transition has completely left its delegate stack.
@@ -588,6 +594,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     }
 
     private func emitAction(_ action: String) {
+        TapProbe.log("EMIT \(action) visible=\(actualHeaderVisible) wanted=\(headerWanted) hidden=\(navigation?.isNavigationBarHidden ?? true)")
         guard actualHeaderVisible else { return }
         emit("lively:native-phone-action", detail: ["action": action])
     }

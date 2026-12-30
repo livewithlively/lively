@@ -50,6 +50,9 @@ private final class DockWorkspaceController: UIViewController {
         addChild(dock)
         fill(overlay, with: dock.view)
         overlay.tabBar = dock.tabBar
+        overlay.host = dock.view
+        TapProbe.root = view; TapProbe.overlay = overlay; TapProbe.bar = dock.tabBar; TapProbe.nav = navigation
+        TapProbe.log("START variant=\(TapProbe.variant)"); TapProbe.install()
         dock.didMove(toParent: self)
         chrome = LivelyPhoneChromeController(webView: webView, navigation: navigation, content: content, dock: dock) { [weak bridge] url in
             guard url.scheme == "https", let host = url.host, url.path == "/ui" || url.path.hasPrefix("/ui/") else { return false }
