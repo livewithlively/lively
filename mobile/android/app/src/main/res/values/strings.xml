@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Lively</string>
-    <string name="title_activity_main">Lively</string>
-    <string name="package_name">io.lvly.app</string>
-    <string name="custom_url_scheme">io.lvly.app</string>
+    <string name="app_name">Lively 7095</string>
+    <string name="title_activity_main">Lively 7095</string>
+    <string name="package_name">io.lvly.app.direct7095</string>
+    <string name="custom_url_scheme">io.lvly.app.direct7095</string>
 </resources>

@@ -275,7 +275,6 @@ jobs:
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo "sign=true" >> "$GITHUB_OUTPUT"; echo "- 안드로이드: 업로드 키 있음" >> "$GITHUB_STEP_SUMMARY"
           else echo "sign=false" >> "$GITHUB_OUTPUT"; echo "::warning::안드로이드 업로드 키(ANDROID_KEYSTORE_*) 없음 — 서명 없는 .aab 만 만든다(Play 에 못 올린다)."; echo "- 안드로이드: 업로드 키 없음" >> "$GITHUB_STEP_SUMMARY"; fi
@@ -297,12 +296,6 @@ jobs:
           #  pipefail 아래에서 `yes |` 는 sdkmanager 가 끝나 파이프가 닫히면 SIGPIPE(141)로 죽어 스텝을 실패시킨다(mobile-v2.0.0 첫 실행 실측).
           #  yes 의 종료만 삼키고 sdkmanager 의 종료 코드는 그대로 본다.
           { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
-
-      - name: 파이어베이스 설정
-        if: steps.cred.outputs.fcm == 'true'
-        env:
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
-        run: printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > mobile/android/app/google-services.json
 
       - name: 업로드 키
         if: steps.cred.outputs.sign == 'true'
