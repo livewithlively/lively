@@ -256,6 +256,25 @@ try {
     assert.equal(heard(s,"sendKeys").length,1,"복원 안내를 터미널로 딱 한 번 보낸다");
     assert.deepEqual(heard(s,"create")[0].args.input.flags,{"--sandbox":"x"});
   });
+  test("N10b 새 격리 환경에서 코덱스의 중앙 로그인이 끊겼으면 자동으로 다시 열지 않는다",async()=>{
+    const {guestLogins,createGuestLogins}=await import(D+"/ai-accounts/guest-login.js");
+    const c=await computer(), s=await live(c,{cols:{harness:"codex"},recorded:false,phase:null,seen:{working:true}});
+    const logins=await guestLogins(), before=logins.beforeSession;
+    // 이 컴퓨터에만 중앙 로그인을 빌려준 상황을 만든다. 실제 계정 파일과 중앙 확인 서비스는 쓰지 않는다.
+    const lent=createGuestLogins({
+      file:async(_,provider)=>provider==="openai" ? {text:"{}",token:"시험",until:null} : null,
+      send:async(_,ai)=>ai==="codex" ? "lent" : "none",online:()=>true,remember:async()=>{},
+      workspace:()=>P,later:()=>{},now:Date.now,
+    });
+    let checked=0;
+    logins.beforeSession=(node,member,check)=>node!==c.id ? before(node,member,check)
+      : lent.beforeSession(node,member,check && (async()=>{ checked++; return "dead"; }));
+    try {
+      vanish(s); await left(s,"lost");
+      assert.equal(checked,1,"세션을 만들기 전에 중앙 로그인을 확인한다");
+      assert.ok(!c.heard.some(h=>h.op==="create" || h.op==="createAppSession"),"생성 요청을 보내지 않는다");
+    } finally { logins.beforeSession=before; }
+  });
   test("N11 기록은 남아도 이어 열 줄 모르는 AI는 까닭만 적는다",async()=>{ const s=await live(g,{cols:{harness:"antigravity"},recorded:false}); vanish(s); await lost(s); });
   test("N12 여럿이 한꺼번에 사라져도 저마다 한 번씩 연다",async()=>{ const c=await computer(), all=await Promise.all([live(c),live(c),live(c)]); c.rows.clear(); c.push(); await Promise.all(all.map(reopened)); for (const s of all) assert.equal(heard(s,"create").length,1); });
   const crash=s=>set(s.id,"end_note",{v:1,why:"harness_crash",at:1,code:137});

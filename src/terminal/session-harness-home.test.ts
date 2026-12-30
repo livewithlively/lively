@@ -87,6 +87,31 @@ test("사용자 전환 뒤 이 대화의 자격 파일 표시와 시도 번호�
   assert.ok(sessionHomeLaunch(null, read, "", id).includes("LIVELY_SESSION_REPORT_ID=" + id));
 });
 
+test("코덱스 훅의 윈도우 경로와 작은따옴표를 세션 설정 사본으로 옮긴다", async t => {
+  const base = root();
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // 윈도우 밖에서도 TOML의 이중 역슬래시와 작은따옴표 리터럴을 모두 거친다.
+  const home = join(base, process.platform === "win32" ? "사용자 폴더" : "C:\\Users\\사용자 폴더");
+  const profile = join(home, "코덱스 프로필");
+  const block = (dir: string) => {
+    const key = join(dir, "config.toml");
+    return "[hooks.state." + JSON.stringify(key + ":PreToolUse:0:0") + "]\r\n"
+      + 'trusted_hash = "first"\r\n'
+      + "  [ hooks . state . '" + key + ":Stop:1:0' ]\t# 비활성 유지\r\n"
+      + "enabled = false\r\n";
+  };
+  const unrelated = "[hooks.state." + JSON.stringify(join(profile + "-other", "config.toml") + ":Stop:1:0") + "]\r\n"
+    + 'trusted_hash = "other"\r\n';
+  const original = block(profile) + unrelated;
+  const file = write(join(profile, "config.toml"), original);
+  const view = sessionHarnessHome({ home, profile, harness: "codex", scope: {} })!;
+  const close = await prepareSessionHome(view, null);
+  try {
+    assert.equal(readFileSync(join(view.dir, "config.toml"), "utf8"), block(view.dir) + unrelated);
+    assert.equal(readFileSync(file, "utf8"), original);
+  } finally { await close(); }
+});
+
 test("구형 코덱스의 도구 설정은 대화 안에서만 자격과 범위를 함께 전달한다", { skip: process.platform === "win32" }, async t => {
   const home = root();
   t.after(() => rmSync(home, { recursive: true, force: true }));

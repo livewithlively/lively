@@ -216,6 +216,24 @@ function codexServers(text) {
   }).join("");
 }
 
+// 코덱스는 설정 파일의 경로를 훅 상태의 키에 넣는다. 윈도우의 역슬래시는
+// TOML 큰따옴표 안에서만 이스케이프된다. 기존 지문·비활성 설정과 다른 프로필은 그대로 둔다.
+function codexHookState(text, source, dir) {
+  const roots = [source, fs.realpathSync(source)].map(root => root + path.sep);
+  const header = /^([ \t]*\[[ \t]*hooks[ \t]*\.[ \t]*state[ \t]*\.[ \t]*)("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')([ \t]*\][ \t]*(?:#[^\r\n]*)?\r?)$/gm;
+  return text.replace(header, (line, start, quoted, end) => {
+    const literal = quoted[0] === "'";
+    let key;
+    try { key = literal ? quoted.slice(1, -1) : JSON.parse(quoted); }
+    catch { return line; }
+    const root = roots.find(prefix => key.startsWith(prefix));
+    if (!root) return line;
+    const moved = dir + path.sep + key.slice(root.length);
+    const name = literal && !/['\x00-\x1f\x7f]/.test(moved) ? "'" + moved + "'" : JSON.stringify(moved);
+    return start + name + end;
+  });
+}
+
 function populate(plan) {
   const { harness, source, dir } = plan;
   const files = inventory(plan);
@@ -234,12 +252,7 @@ function populate(plan) {
       // 다른 프로필을 연결하거나 훅을 갱신해도 이미 시작한 대화의 설정은 그대로 둔다.
       fs.writeFileSync(to, read(from), { mode: 0o600, flag: "wx" });
     } else if (!claude && name === "config.toml") {
-      // codex-run-home.ts의 규칙. 같은 훅의 이미 신뢰한 지문만 새 설정 경로로 옮긴다.
-      const roots = [source, fs.realpathSync(source)].map(root => '[hooks.state."' + root + path.sep);
-      const body = codexServers(read(from)).split("\n").map(line => {
-        const prefix = roots.find(root => line.startsWith(root));
-        return prefix ? '[hooks.state."' + dir + path.sep + line.slice(prefix.length) : line;
-      }).join("\n");
+      const body = codexHookState(codexServers(read(from)), source, dir);
       fs.writeFileSync(to, body, { mode: 0o600, flag: "wx" });
     } else link(from, to);
   }
