@@ -333,6 +333,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     await wipe(); await by("lively"); const root = await post({ body: "첫".repeat(3_000), age: 100 }); for (let i = 0; i < 5; i++) await post({ body: "앞".repeat(3_000), age: 90 - i }); const host = await post({ body: "올린 글", age: 50, files: ["F1"] }); await drain();
     const f = await file("F1", { body: "가".repeat(199_000) }), big = await source("기타", { body: "나".repeat(96_000), age: 3 }); await go();   // 남은 자리 5천 자
     assert.deepEqual([cloud.seen.length, mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [1, [f, big].sort(), [root, host]]);
+    await wipe(); await by("lively"); const short = await post({ body: "첫 글", age: 100 }), near = await post({ body: "앞".repeat(3_000), age: 90 }); await post({ body: "올".repeat(9_000), age: 50, files: ["F1"] }); await drain();
+    await file("F1", { body: "가".repeat(199_000) }); await source("기타", { body: "나".repeat(96_000), age: 3 }); await go(); assert.deepEqual(before(cloud.seen[0]), [short, near], "올린 글이 너무 길면 그 글만 빠진다");
   });
   await step("★ B2-5 파일 하나를 이으려고 슬랙 글을 모두 훑지 않는다", async () => {
     await wipe(); const { postsSql } = await import(`${D}/builtin-apps/distill/server/lively-ai/pack.js`), start = 1_700_000_000, all = 20_000;

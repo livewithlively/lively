@@ -170,7 +170,8 @@ async function around(rows: readonly Row[], hide: ReadonlySet<string>, timeZone:
   const context: SourceOut[] = [], first = [...picked.filter((id) => posts.has(id)), ...picked.filter((id) => !posts.has(id))];
   for (const r of await readSources(first.slice(0, Math.max(0, room)), CONTEXT_CHARS)) {
     const out = sourceOut(r, { context: true, chars: CONTEXT_CHARS, timeZone });
-    if (room < 1 || out.body.length > chars) break;
+    if (room < 1 || (out.body.length > chars && !posts.has(r.id))) break;
+    if (out.body.length > chars) continue;   // 올린 글 하나가 길다고 앞글까지 빼지 않는다
     context.push(out); room--; chars -= out.body.length;
   }
   context.sort((a, b) => picked.indexOf(a.id) - picked.indexOf(b.id));
