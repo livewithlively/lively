@@ -6,7 +6,7 @@
 //
 //  자리마다 고치지 않고 **누르는 순간 한 곳에서** 받는다 — 내려받기 자리가 열 곳이 넘고 붙은 앱(남이 만든 화면)에도 있다.
 //   · 이 문서          document 의 click(캡처)에서 `a[download]` 를 받는다. 코드가 부른 a.click() 도 문서에 붙어 있으면 여기를 지난다.
-//   · 같은 출처 액자    프로젝트 보드(?embed=1)는 이 모듈이, 터미널은 사본(standalone/phone-save.ts)이 바깥 화면에 넘긴다(SAVE_MSG).
+//   · 같은 출처 액자    프로젝트 보드(?embed=1)는 이 모듈이, 터미널은 standalone/phone-save.ts이 바깥 화면에 넘긴다(SAVE_MSG).
 //   · 붙은 앱 액자      SDK 런타임(v2/app-ui-runtime.ts)이 다리(ui/saveFile)로 넘긴다.
 //  보통 브라우저 · 데스크톱 앱에서는 아무것도 하지 않는다.
 //
@@ -14,13 +14,8 @@
 import { el } from './dom.js';
 import { toast } from './overlay.js';
 
-/** 액자 → 바깥 화면 «이 파일을 저장해 줘». standalone/phone-save.ts 와 같은 값이다(scripts/phone-save-runtime.test.mjs 가 본다). */
-export const SAVE_MSG = 'lively:save-file';
-
-/** 앱은 UA 꼬리에 LivelyMobile/<판> 을 단다. 액자 안에서도 보인다. */
-export function isPhoneApp(ua: string = navigator.userAgent): boolean {
-  return /LivelyMobile\//.test(ua);
-}
+import { forwardDownload, handlesDownloads, phonePlatform, phones, SAVE_MSG } from '../standalone/phone-platform.js';
+export { isPhoneApp } from '../standalone/phone-platform.js';
 
 const NAME_MAX = 60;   // 글자 하나가 많아야 4바이트다 — iOS 의 이름 한도(255바이트) 안에 든다
 
@@ -46,40 +41,39 @@ let timer = 0, since = 0;
 let card: HTMLElement | null = null;
 
 type PhoneWindow = Window & { livelyApp?: { saveFile?: (file: File) => Promise<boolean> } };
-let saving = false;
+type Destination = {
+  single: boolean;
+  send: (files: File[]) => Promise<boolean>;
+};
 
-/** 안드로이드에서는 문서마다 저장 위치를 고른다. 취소하거나 실패하면 나머지는 저장 카드에서 재개한다. */
-async function saveAndroid(save: (file: File) => Promise<boolean>): Promise<void> {
-  if (saving) return;
-  saving = true;
-  try {
-    while (ready.length) {
-      const file = ready[0];
-      if (!await save(file)) break;
-      ready.shift();
-      toast('파일을 저장했습니다. ' + file.name);
-    }
-  } catch (e: any) {
-    toast('파일을 저장하지 못했습니다. ' + (e?.message || e), true);
-  } finally {
-    saving = false;
-    draw(true);
-  }
+function destination(): Destination | null {
+  const platform = phonePlatform();
+  if (!platform) return null;
+  const single = phones[platform].filePicker === 'single';
+  const save = (window as PhoneWindow).livelyApp?.saveFile;
+  // 앱 업데이트 전에도 아이폰 공유 창과 기존 안드로이드 저장 창을 그대로 쓴다.
+  if (single && save) return { single, send: ([file]) => save(file) };
+  if (typeof navigator.share !== 'function') return null;
+  return {
+    single: false,
+    async send(files) {
+      if (files.length === 1 && save) return save(files[0]);
+      await navigator.share({ files });
+      return true;
+    },
+  };
 }
 
 /** 다 받은 파일을 사람에게 건넨다. */
 export function savePhoneFile(name: string, blob: Blob): void {
-  if (window.parent !== window) {
-    window.parent.postMessage({ type: SAVE_MSG, name, blob }, location.origin);
-    return;
-  }
-  const save = (window as PhoneWindow).livelyApp?.saveFile;
-  if (!save && typeof navigator.share !== 'function') {
+  if (window.parent !== window) return forwardDownload(name, blob);
+  const target = destination();
+  if (!target) {
     toast('이 버전에는 파일 저장 기능이 없습니다. 앱을 업데이트하거나 브라우저에서 내려받아 주세요.', true);
     return;
   }
   ready.push(new File([blob], phoneFileName(name), { type: blob.type || 'application/octet-stream' }));
-  if (save) { void offer(); return; }
+  if (target.single) { void offer(); return; }
   if (!timer) { since = Date.now(); timer = window.setTimeout(auto, 0); }
 }
 
@@ -91,19 +85,36 @@ function auto(): void {
   void offer();
 }
 
+let saving = false;
+
+/** 두 앱이 한 대기열을 쓴다. 저장 창이 떠 있는 동안 새로 받은 파일을 지우거나 창을 겹쳐 열지 않는다. */
 async function offer(): Promise<void> {
-  const save = (window as PhoneWindow).livelyApp?.saveFile;
-  if (save) { draw(false); return saveAndroid(save); }
-  const files = ready.slice();
-  try { await navigator.share({ files }); }
-  catch (e: any) {
-    //  NotAllowedError = 누른 지 오래됐다 · InvalidStateError = 앞의 공유 창이 아직 떠 있다 → 단추로 남긴다.
-    //  AbortError = 사람이 공유 창을 닫았다 → 카드에서 열었으면 카드는 그대로 둔다(버리는 단추는 [닫기]다).
-    if (e?.name === 'NotAllowedError' || e?.name === 'InvalidStateError' || (e?.name === 'AbortError' && card)) { draw(true); return; }
-    if (e?.name !== 'AbortError') toast('파일을 저장하지 못했습니다. ' + (e?.message || e), true);
+  const target = destination();
+  if (!target || !ready.length) return;
+  if (saving) { if (!target.single) draw(true); return; }
+  saving = true;
+  const retry = !!card;
+  draw(false);
+  try {
+    while (ready.length) {
+      const files = target.single ? ready.slice(0, 1) : ready.slice();
+      try {
+        const done = await target.send(files);
+        if (!done && (target.single || retry)) break;
+        if (done && target.single) toast('파일을 저장했습니다. ' + files[0].name);
+      } catch (e: any) {
+        // 공유 창을 바로 열 수 없으면 사용자가 다시 누를 수 있게 둔다.
+        if (e?.name === 'NotAllowedError' || e?.name === 'InvalidStateError' || (e?.name === 'AbortError' && retry)) break;
+        if (e?.name !== 'AbortError') toast('파일을 저장하지 못했습니다. ' + (e?.message || e), true);
+        if (target.single) break;
+      }
+      ready = ready.filter((file) => !files.includes(file));
+      if (!target.single) break;
+    }
+  } finally {
+    saving = false;
+    draw(true);
   }
-  ready = ready.filter((f) => !files.includes(f));
-  draw(!!card);
 }
 
 /** 저장을 기다리는 파일의 카드 — 내려받기 진행 줄과 같은 자리에 선다. */
@@ -151,7 +162,7 @@ function linkOf(t: EventTarget | null): HTMLAnchorElement | null {
 
 /** 부팅 때 한 번. 공유 창이 없는 옛 아이폰에서는 원래 동작을 따른다. */
 export function installPhoneSave(): void {
-  if (!isPhoneApp() || (!/Android/.test(navigator.userAgent) && typeof navigator.share !== 'function')) return;
+  if (!handlesDownloads()) return;
   document.addEventListener('click', (e) => {
     const a = linkOf(e.target);
     if (!a) return;
