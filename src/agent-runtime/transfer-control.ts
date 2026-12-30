@@ -8,7 +8,8 @@ import { HttpError } from "../http-error.js";
 import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, picking, replayedEffects, sessionPoint, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { dropLease, lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
-import { movedText, recoveredText } from "./transfer-texts.js";
+import { movedText, recoveredText, talkOnlyText } from "./transfer-texts.js";
+import { queuedTalk } from "./transfer-checkpoint.js";
 import { logger } from "../log.js";
 import { one, itemsPool } from "../db/client.js";
 
@@ -126,7 +127,9 @@ async function push(h:TransferBackend,id:string):Promise<string> {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], {aside=null,left=null}=await moveNote(m.id) ?? {};
-    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside,left}) : m.lost.idle && !effects.length && !aside && !left?.broken && !o.replay && !o.queued ? null :
+    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside,left}) :
+      typeof m.lost.confirmed!=="number" ? (o.queued ? talkOnlyText(from,to) : null) :
+      m.lost.idle && !effects.length && !aside && !left?.broken && !o.replay && !o.queued ? null :
       recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,left,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
   }
   return result;
@@ -411,7 +414,7 @@ async function reroute(h:TransferBackend,id:string) {
 /** 끝난 턴이 둘 이상 중앙에 남지 않았다. 하나까지는 다시 해도 되지만, 그보다 많으면 끝낸 일을 되풀이하지 않고 그 컴퓨터를 기다린다. */
 export const behind=(l:LeaseRow)=>Number(l.state.missed ?? 0)>=2;
 /**
- * 갱신이 끊긴 시도를 중앙이 이어받는다. 하던 일이 있을 때만 한다. 쉬던 세션은 그 컴퓨터가 돌아오면 그대로 이어지므로 표시만 남긴다.
+ * 갱신이 끊긴 시도를 다른 컴퓨터가 이어받는다. 하던 일이 있을 때만 한다. 쉬던 세션은 그 컴퓨터가 돌아오면 그대로 이어지므로 표시만 남긴다.
  * force는 사람이 끊긴 세션에 말을 걸었거나 직접 이어받기를 고른 경우다.
  */
 export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"behind"|"login"|"unavailable"|"stale"> {
@@ -439,11 +442,12 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   if (!leaving && picking(l.run)) return "idle"; // 사람이 지금 컴퓨터를 고르고 있다. 자리를 잡으면 그곳에서 잇는다.
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const last=await sessionPoint(a);
-  if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
-  if (!force && behind(l) && !(leaving && await knewCut(leaving,l))) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  const checkpoint=last?.checkpoint ?? await queuedTalk(a,l);
+  if (!checkpoint) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed",waitingAt:h.now()}); return "unconfirmed"; }
+  if (last && !force && behind(l) && !(leaving && await knewCut(leaving,l))) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
   // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
-  const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
-  const lost:Lost={at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+  const {halfway,bytes}=checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
+  const lost:Lost={at:h.now(),leaseUntil:l.leaseUntil,confirmed:last?.id??checkpoint,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
     ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})};
   const ways=transfers(transferJournal(),h), plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>ways.plan(randomUUID(),randomUUID(),a,{reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},lost);
   // 잡아 둔 자리를 그대로 쓴다. 그 자리를 더 쓸 수 없으면 접고 다시 고른다.
@@ -453,7 +457,9 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     if (now?.lost && now.from.attempt===a.attempt) { await drive(h,now.id); return "started"; }
     if (await finishTransferSource(a,leaving,h)!=="source") return "stale";
   }
-  const m=kept || leaving && await plan({destination:leaving.to.place,...(leaving.request.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
+  // 사람 세션의 후보는 중앙이 먼저다. 중앙이 받지 못하면 허용된 격리 컴퓨터까지 본다.
+  const m=kept || leaving && await plan({destination:leaving.to.place,...(leaving.request.chosen?{chosen:true as const}:{})}) ||
+    await plan(a.run.startsWith("box-") ? {} : {destination:{kind:"central"}});
   if (!m) {
     // 같은 끊김을 다른 확인이 먼저 이어받고 있으면 자리를 잡지 못한다. 이동은 실행마다 하나다. 이을 수 없다고 답하면 부른 쪽이 그 실행을 실패로 끝낸다.
     const other=await lastTransfer(l.run);
@@ -464,7 +470,7 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     return waiting;
   }
   await noteLease(l.run,l.attempt,{waiting:null});
-  logger.warn({session:l.run,node:l.node,move:m.id,confirmed:last.at},"노드가 끊겨 마지막 확정 지점에서 중앙이 이어받는다");
+  logger.warn({session:l.run,node:l.node,move:m.id,to:m.to.place,confirmed:last?.at,talkOnly:!last},"노드가 끊겨 다른 컴퓨터가 이어받는다");
   await drive(h,m.id);
   return "started";
 }

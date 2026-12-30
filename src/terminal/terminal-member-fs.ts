@@ -148,7 +148,7 @@ export function memberLs(osUser: string, absPath: string): Promise<LsEntry[]> {
 //   로 돌려줬고, 그 결과 화면이 답이 쓰인 파일을 못 찾아 «답이 안 온다» 가 됐다. 타입이 void 라
 //   컴파일러도 안 잡는 자리다(String(undefined ?? "") 는 합법). 그래서 통로를 따로 둔다.
 //  스크립트는 우리 코드의 **고정 리터럴**만(사용자 입력 X → 인젝션 없음) — memberSh 와 같은 계약이다.
-export function memberShOut(osUser: string, script: string): Promise<string> {
+export function memberShOut(osUser: ExecAt, script: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const c = memberSpawn(osUser, ["sh", "-c", script], ["ignore", "pipe", "pipe"]);
     const err = collectErr(c);

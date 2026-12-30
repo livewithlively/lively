@@ -32,7 +32,7 @@ const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } ca
  * @param {{ dir:string, source:string, releaseFile:string, platform:string, arch:string, hostname:()=>string, hostNode:()=>string|null,
  *   currentAuth:()=>Promise<{gw:string,headers:object}|null>, authFor:(gateway:string)=>Promise<object|null>, viewing?:()=>string|null,
  *   confirm:(spec:object)=>Promise<boolean>, ask:(spec:object)=>Promise<number>, pickFolder:()=>Promise<string|null>,
- *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:(tools:boolean)=>void, restart?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string, version?:string }} o
+ *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:(tools:boolean)=>void, restart?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, hostMemory?:Function, kernel?:string, version?:string }} o
  */
 export function createGuestApp(o) {
   const request = o.request ?? fetch, key = `${o.platform}-${o.arch}`;
@@ -47,7 +47,7 @@ export function createGuestApp(o) {
   }
   //  윈도우의 업데이트 설치기는 앱 폴더 안의 프로그램을 모두 끈다. 실행기를 앱 밖에 복사하지 못했으면 가상 머신을 켜 둔 채 떠날 수 없다.
   const runner = runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), stays = o.platform !== "win32" || runner !== o.source;
-  const guest = createGuest({ dir: o.dir, runner, stays, sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
+  const guest = createGuest({ dir: o.dir, runner, stays, sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree, hostMemory: o.hostMemory,
     deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(state().harnesses.some((h) => h.wanted)), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */

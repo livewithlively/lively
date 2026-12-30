@@ -183,14 +183,14 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     const sid = logSid(s);
     try {
       if (sid) {
-        const choice = await confirmSessionPurge({ sid, node: logNode(s), title: `「${name}」${eulReul(name)} 완전히 지울까요?`, remoteNode: logNode(s) || null });
+        const choice = await confirmSessionPurge({ sid, node: logNode(s), title: `“${name}”${eulReul(name)} 완전히 지울까요?`, remoteNode: logNode(s) || null });
         if (!choice) return;
         const r = await purgeSessionRecord(sid, logNode(s), choice);
         const m = bySession(await sessionTrashOp('purge', sessionNames(s)), [s]);
         if (!m.ok.length) { toast('대화 기록은 지웠지만 휴지통에서 빼지 못했어요. ' + m.why, true); refresh(); return; }
         toast(purgedToast(r));
       } else {
-        if (!await confirmSessionPurgeLocal({ title: `「${name}」${eulReul(name)} 완전히 지울까요?` })) return;
+        if (!await confirmSessionPurgeLocal({ title: `“${name}”${eulReul(name)} 완전히 지울까요?` })) return;
         await purgeLocal(s); return;
       }
       refresh();

@@ -398,6 +398,11 @@ export const codexIo: HarnessSessionAdapter = {
       open: /^\s*›\s*\d+[.)]\s|press (enter|t) to (continue|confirm|review|trust)|esc to (cancel|close|go back)|enter continue|Would you like to run|Trust this folder|Hooks need review/im,
       none: /^\s*›(?!\s*\d+[.)])/im,
     },
+    //  #6999 — 실측(0.180.0 · 2026-12-29, 모델 요청에만 401 을 주는 가짜 서버). 오류 칸(■) 하나로 남고 턴이 끝난다:
+    //   직접 한 로그인 «Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.»
+    //   빌려 쓰는 로그인 «unexpected status 401 Unauthorized: Your authentication token has been invalidated. Please try signing in again., url: …»
+    //  로그인이 아예 없으면 꺼지지 않고 시작 화면 대신 로그인 고르기를 띄운다(이어 열어도 같다 — 너비 44 · 60 · 100 · 150 실측).
+    loginLost: { error: /\bsign(?:ing)? in again\b|\b401 Unauthorized\b/i, menu: /^[\s>]*1\. Sign in with ChatGPT$/i },
     //  판마다 문구가 바뀌므로(0.153.4 → 0.157.0 에서 신뢰 창이 통째로 다시 쓰였다) **번호 메뉴**를 첫 줄에 둔다.
     startDialogRe: /›\s*\d+[.)]\s|Do you trust the contents|Trust this folder|Folder access|Hooks need review|Update available|Press enter to (continue|confirm)|enter continue/i,
   },
