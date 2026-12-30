@@ -79,7 +79,9 @@ async function page() {
   SHELL.installPhoneSave();
 
   R.stop1 = link(blobUrl("가나", "application/pdf"), "보고서.pdf");
-  await until(() => calls.length); R.r1 = take(); R.card1 = !!card();
+  if (R.stop1) await until(() => calls.length || (window.NO_SHARE && text("#toasts")));
+  else await sleep(120);   // 브라우저는 저장 창을 호출하지 않는다.
+  R.r1 = take(); R.card1 = !!card();
   if (android) {
     if (window.NO_SHARE || !R.stop1) { R.notice = !!text("#toasts"); return R; }
     mode = "cancel"; link(blobUrl("원문"), "보존.txt"); await until(card); R.cancel = take();
