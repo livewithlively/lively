@@ -18,6 +18,7 @@ import { logger } from "../log.js";
 import { HttpError } from "../http-error.js";
 import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { initConnectorRunSchema } from "./run-schema.js";
+import { takeChildRoom } from "./child-room.js";
 import type { JobRoute } from "./run-unit.js";   // 타입만 — run-unit 은 동적으로 부른다(아래 unitMod)
 
 export const LOG_CAP = 400_000;   // connector_run.log tail 캡(문자)
@@ -50,6 +51,9 @@ async function killIfRunSync(pid: number | null | undefined, system: string): Pr
 //  진행 로그를 찍으므로 **정체(stall) 감지**가 올바른 liveness 가드다 — 출력이 STALL_MS 동안 0이면 행 걸림으로
 //  판정해 종료, 진행 중이면 몇 시간이든 완주시킨다. HARD_CAP 은 폭주 백스톱(정상 도달 불가).
 const STALL_MS = 15 * 60_000;      // 로그 무출력 15분 = 행 걸림(레이트리밋 대기도 재시도 로그가 남는다)
+/** 자리를 기다리는 시간(#6921) — 예약은 넉넉히, 사람이 누른 것은 화면이 답을 기다린다. */
+const ROOM_WAIT_CRON_MS = 10 * 60_000;
+const ROOM_WAIT_MANUAL_MS = 20_000;
 const HARD_CAP_MS = 12 * 3_600_000; // 12시간 — 런어웨이 백스톱
 
 let schemaReady: Promise<void> | null = null;
@@ -354,35 +358,42 @@ async function startRunAsChild(
   scope: { scopeSql: string; scopeVal: string | number },
 ): Promise<StartRunResult> {
   const mode = opts.full ? "full" : "incremental";
-  const claim = await withTx(async (client): Promise<{ runningId: number } | { runId: number }> => {
-    const runningId = await lockScopeAndFindRunning(client, scope);
-    if (runningId !== null) return { runningId };
-    const ins = await dataStores.brain(client).query(
-      `INSERT INTO connector_run(system, mode, trigger, started_by, collector_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,
-      [system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null]);
-    return { runId: Number((ins.rows[0] as { id: string | number }).id) };
-  });
-  if ("runningId" in claim) return { runId: claim.runningId, alreadyRunning: true, done: Promise.resolve({ ok: true, exitCode: null }) };
-  const runId = claim.runId;
-  if (note) await appendRunLog(runId, `${note}\n`);
+  //  #6921 — 게이트웨이와 메모리 상한을 나눠 쓰는 길이라 자리가 있을 때만 띄운다. 행을 만들기 전에 기다린다(판의 busy 와 같은 배압).
+  const leave = await takeChildRoom(opts.trigger === "manual" ? ROOM_WAIT_MANUAL_MS : ROOM_WAIT_CRON_MS);
+  if (!leave) throw new RunCapacityError("지금 다른 수집이 돌고 있어 메모리가 모자랍니다. 도는 수집이 끝나면 다음 주기에 시작합니다.");
+  let started = false;
+  try {
+    const claim = await withTx(async (client): Promise<{ runningId: number } | { runId: number }> => {
+      const runningId = await lockScopeAndFindRunning(client, scope);
+      if (runningId !== null) return { runningId };
+      const ins = await dataStores.brain(client).query(
+        `INSERT INTO connector_run(system, mode, trigger, started_by, collector_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,
+        [system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null]);
+      return { runId: Number((ins.rows[0] as { id: string | number }).id) };
+    });
+    if ("runningId" in claim) return { runId: claim.runningId, alreadyRunning: true, done: Promise.resolve({ ok: true, exitCode: null }) };
+    const runId = claim.runId;
+    if (note) await appendRunLog(runId, `${note}\n`);
 
-  //  #3994 T2-a — 자식에게 자기 run 번호를 넘긴다. 하트비트(생존 증거)를 자식이 직접 찍어야
-  //   부모(게이트웨이)가 재시작해도 «살아 있는 수집» 이 유령으로 오판되지 않는다.
-  const args = ["--env-file-if-exists=.env", "dist/connectors/run-sync.js", system, "--run", String(runId)];
-  // 수집기 바인딩을 자식에게 넘긴다 — 자식은 이 id 로 config·커서 네임스페이스를 해소한다(config.bindCollector).
-  if (opts.collectorId) args.push("--collector", String(opts.collectorId));
-  if (opts.full) args.push("--full");
-  const child = spawn("node", args, { cwd: process.cwd(), env: connectorChildEnv(system), stdio: ["ignore", "pipe", "pipe"] });
-  liveRuns.set(runId, { child, canceled: false });
-  if (child.pid) {
-    await dataStores.brain(itemsPool).query(`UPDATE connector_run SET pid=$2 WHERE id=$1`, [runId, child.pid])
-      .catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run pid 기록 실패(무시)"));
-  }
-  const done = trackRunChild(runId, child, {
-    isCanceled: () => liveRuns.get(runId)?.canceled === true,
-    onClose: () => { liveRuns.delete(runId); },
-  });
-  return { runId, alreadyRunning: false, done };
+    //  #3994 T2-a — 자식에게 자기 run 번호를 넘긴다. 하트비트(생존 증거)를 자식이 직접 찍어야
+    //   부모(게이트웨이)가 재시작해도 «살아 있는 수집» 이 유령으로 오판되지 않는다.
+    const args = ["--env-file-if-exists=.env", "dist/connectors/run-sync.js", system, "--run", String(runId)];
+    // 수집기 바인딩을 자식에게 넘긴다 — 자식은 이 id 로 config·커서 네임스페이스를 해소한다(config.bindCollector).
+    if (opts.collectorId) args.push("--collector", String(opts.collectorId));
+    if (opts.full) args.push("--full");
+    const child = spawn("node", args, { cwd: process.cwd(), env: connectorChildEnv(system), stdio: ["ignore", "pipe", "pipe"] });
+    liveRuns.set(runId, { child, canceled: false });
+    if (child.pid) {
+      await dataStores.brain(itemsPool).query(`UPDATE connector_run SET pid=$2 WHERE id=$1`, [runId, child.pid])
+        .catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run pid 기록 실패(무시)"));
+    }
+    const done = trackRunChild(runId, child, {
+      isCanceled: () => liveRuns.get(runId)?.canceled === true,
+      onClose: () => { liveRuns.delete(runId); leave(); },
+    });
+    started = true;
+    return { runId, alreadyRunning: false, done };
+  } finally { if (!started) leave(); }
 }
 
 export interface TrackOpts {
