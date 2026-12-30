@@ -7,6 +7,7 @@
 //   v2/session-app-pane.ts watchSessionApps). 서버가 요청이 걸리고 끝나는 순간을 민다(live-sync onAskEvent) — 그때 다시 읽는다.
 //   스트림이 끊긴 사이를 메우려고 느린 되묻기(15초 · 화면이 보일 때만)를 곁에 둔다.
 import { api } from '../core.js';
+import { noteSubmitted } from '../session-submitted.js';
 import { onAskEvent } from '../v2/live-sync.js';
 
 /** 요청 하나 — 서버 AskView 와 같은 모양. payload 에 값은 없다(무엇을 받을지만 있다). */
@@ -40,6 +41,7 @@ export async function getAsk(id: string): Promise<Ask | null> {
 /** 답을 보낸다 — 몸통은 종류가 정한다. 돌아오는 say = 요청을 건 세션에 넣을 한 마디(없을 수 있다). */
 export async function submitAsk(id: string, body: Record<string, unknown>): Promise<{ ask: Ask; say: string | null }> {
   const out: any = await api(item(id, '/submit'), { method: 'POST', body: JSON.stringify(body) });
+  if (out?.ask?.status === 'done' && out.ask.session_id) noteSubmitted(out.ask.session_id);
   return { ask: out?.ask, say: out?.say ?? null };
 }
 
@@ -67,7 +69,7 @@ const entries = new Map<string, Entry>();
 const POLL_MS = 15_000;
 
 /** 그리는 쪽이 «같은 요청인가» 를 가르는 표 — 요청의 내용이 바뀌면(같은 id 로는 안 바뀌지만 방어) 다시 그린다. */
-export const askSignature = (a: Ask): string => a.id + ':' + a.status + ':' + JSON.stringify(a.payload);
+export const askSignature = (a: Ask): string => a.id + ':' + a.session_id + ':' + a.status + ':' + JSON.stringify(a.payload);
 
 /** 목록이 바뀐 만큼만 알린다 — 새로 생긴 요청 id(첫 판은 비교할 게 없어 빈 목록: 화면을 열자마자 탭을 뺏지 않게). 순수. */
 export function asksDiff(prev: readonly Ask[] | null, next: readonly Ask[]): { added: string[]; changed: boolean } {

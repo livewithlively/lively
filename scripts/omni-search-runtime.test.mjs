@@ -271,9 +271,11 @@ async function PAGE_MAIN() {
     { id: "box-a", label: "슬랙 검색 고치기", projectId: null, node: null, live: true, alive: true, owned: true, stateKey: "idle", stateLabel: "대기",
       lastSeen: putMs("슬랙 검색 고치기", TODAY + 1000), raw: { claudeSessionId: "conv-a", harness: "claude" } },
     { id: "conv-b", label: "지난 대화 B", projectId: null, node: null, live: false, alive: false, owned: true, stateKey: "log", stateLabel: "기록",
-      lastSeen: NOW - 3 * D - H, raw: {} },
+      participated: true, lastSeen: NOW - 3 * D - H, raw: {} },
+    { id: "conv-auto", label: "자동 시험 기록", projectId: null, node: null, live: false, alive: false, owned: true, stateKey: "log", stateLabel: "기록",
+      lastSeen: NOW - 30_000, raw: {} },
     { id: "box-t", label: "슬랙 휴지통 세션", projectId: null, node: null, live: false, alive: false, owned: true, stateKey: "log", stateLabel: "기록",
-      lastSeen: NOW - 60_000, raw: {}, trashedAt: iso(NOW - 1000) },
+      participated: true, lastSeen: NOW - 60_000, raw: {}, trashedAt: iso(NOW - 1000) },
     { id: "box-o", label: "슬랙 팀원 세션", projectId: null, node: null, live: true, alive: true, owned: false, stateKey: "idle", stateLabel: "대기",
       lastSeen: putMs("슬랙 팀원 세션", TODAY - 1000), raw: { owner: "sangmin", owner_name: "상민" } },
   ] };
@@ -1138,7 +1140,7 @@ check(R.reopenValue === "다른말", "G14 결과를 열고 다시 열면 그 검
   check(heads.includes("최근 검색") && group(R.empty, "최근 검색").rows.some((r) => r.t === "다른말"), "G14 빈 칸 — 최근 검색", JSON.stringify(R.empty));
   check(heads.includes("최근 연 것") && group(R.empty, "최근 연 것").rows.some((r) => r.t === "다른말 문서"), "G14 빈 칸 — 최근 연 것", JSON.stringify(R.empty));
   const mine = group(R.empty, "내 최근 세션");
-  check(!!mine && !mine.rows.some((r) => /휴지통|팀원/.test(r.t)), "G14 빈 칸 — 내 최근 세션(휴지통·팀원 제외)", JSON.stringify(mine));
+  check(mine?.rows.some((r) => r.t === "지난 대화 B") && !mine.rows.some((r) => /휴지통|팀원|자동 시험 기록/.test(r.t)), "G14 빈 칸 — 참여한 대화는 표시하고 휴지통·팀원·자동 시험 기록 제외", JSON.stringify(mine));
 }
 // G11
 check(!!R.selKeep && R.selKeep.before && R.selKeep.before === R.selKeep.after && R.selKeep.simArrived, "G11 고른 줄은 늦게 온 채널이 끼어들어도 그대로", JSON.stringify(R.selKeep));

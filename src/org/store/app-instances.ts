@@ -130,12 +130,15 @@ export async function createAppInstance(input: CreateAppInstanceInput): Promise<
 async function createAppInstanceTx(client: pg.PoolClient, input: CreateAppInstanceInput): Promise<{ instance: AppInstanceRow; created: boolean }> {
   const subject = !!input.subjectKind && !!input.subjectRef;
   const id = crypto.randomUUID();
+  // #7082 — 새 대화 화면은 미참여로 시작한다. 예전 화면(표시 없음)과 구분한다.
+  const initialState = input.subjectKind === "session" && input.appId === "ai-session"
+    ? { ...input.state, sessionParticipated: false } : input.state;
   const inserted = await client.query(
     `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,page_key,title,state,execution_host_kind,execution_host_id,status,closed_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,'active',NULL)
      ON CONFLICT DO NOTHING RETURNING *`,
     [id, input.appId, input.owner, input.projectId, input.subjectKind ?? null, input.subjectRef ?? null,
-     input.pageKey ?? null, input.title ?? null, JSON.stringify(input.state ?? {}), input.executionHostKind ?? null, input.executionHostId ?? null],
+     input.pageKey ?? null, input.title ?? null, JSON.stringify(initialState ?? {}), input.executionHostKind ?? null, input.executionHostId ?? null],
   );
   if (inserted.rows[0]) {
     const instance = row(inserted.rows[0]);
@@ -145,7 +148,11 @@ async function createAppInstanceTx(client: pg.PoolClient, input: CreateAppInstan
   if (!subject) throw new Error("앱 인스턴스를 만들지 못했습니다");
   const found = await client.query(
     `UPDATE org_app_instance SET status='active', closed_at=NULL, closed_reason=NULL, updated_at=now(),
-        project_id=$5, page_key=COALESCE($6,page_key), title=COALESCE($7,title), state=$8::jsonb,
+        project_id=$5, page_key=COALESCE($6,page_key), title=COALESCE($7,title),
+        -- 세션을 다시 열 때도 해당 구성원의 대화 참여 여부를 유지한다.
+        state=CASE WHEN subject_kind='session' AND app_id='ai-session' AND state ? 'sessionParticipated'
+                   THEN $8::jsonb || jsonb_build_object('sessionParticipated',state->'sessionParticipated')
+                   ELSE $8::jsonb END,
         execution_host_kind=CASE WHEN $11 THEN execution_host_kind ELSE $9 END,
         execution_host_id=CASE WHEN $11 THEN execution_host_id ELSE $10 END
       WHERE app_id=$1 AND owner_member=$2 AND subject_kind=$3 AND subject_ref=$4 RETURNING *`,
@@ -295,7 +302,24 @@ export async function carrySessionDismissals(oldSessionId: string, newSessionId:
       `UPDATE org_app_instance SET closed_reason='restore', updated_at=now()
         WHERE subject_kind='session' AND subject_ref=$1 AND status='closed' AND closed_reason='user'`, [from]);
   }
+  await carrySessionParticipation(from, to);
   return owners.length;
+}
+
+export async function carrySessionParticipation(from: string, to: string): Promise<void> {
+  if (!from || !to || from === to) return;
+  // #7082 — 복원은 새 실행 ID를 만들고 옛 행을 닫는다. 직접 참여한 세션의 주인만
+  // 새 행을 이어받는다. 새 ID에서 직접 치운 행은 다시 열지 않는다.
+  await itemsPool.query(
+    `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,state,status)
+     SELECT $3, 'ai-session', i.owner_member, st.project_id, 'session', $2, '{"sessionParticipated":true}'::jsonb, 'active'
+       FROM org_app_instance i JOIN org_session_state st ON st.id=$2 AND st.owner=i.owner_member
+      WHERE i.app_id='ai-session' AND i.subject_kind='session' AND i.subject_ref=$1
+        AND i.status='active' AND i.state->'sessionParticipated'='true'::jsonb
+     ON CONFLICT (tenant_id,app_id,owner_member,subject_kind,subject_ref)
+       WHERE subject_kind IS NOT NULL AND subject_ref IS NOT NULL
+       DO UPDATE SET state=org_app_instance.state || EXCLUDED.state, updated_at=now()`,
+    [from, to, crypto.randomUUID()]);
 }
 
 /**
