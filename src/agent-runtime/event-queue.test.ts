@@ -2,12 +2,13 @@ import { test, type TestContext } from "node:test";
 import { strict as assert } from "node:assert";
 import type { LivelyUser } from "../context.js";
 import { itemsPool } from "../db/client.js";
+import { withTenant } from "../org/tenant-context.js";
 import { HttpError } from "../http-error.js";
 import { parseAppManifest, signalGrant } from "../apps/manifest.js";
 import { appSignalCapabilities } from "../capabilities/app-signal.js";
 import { workBrief } from "../v6/record/work-brief.js";
 import { workError, type WorkRequest, type WorkResult } from "./contract.js";
-import { deliverSignals, enqueueSignal, signalRule, signalReceipt, validSignal } from "./event-queue.js";
+import { deliverSignals, enqueueSignal, scheduleNext, signalRule, signalReceipt, validSignal } from "./event-queue.js";
 import { agentRuntime } from "./live.js";
 import { currentWorkspaceId } from "./ports.js";
 import type { Signal, TriggerSpec } from "./work-trigger.js";
@@ -289,6 +290,49 @@ test("첫 업무의 재시도를 다른 업무의 접수 완료까지 미루지 
   assert.equal(scheduled,true);
   assert.deepEqual(calls,[first.id,slow.id,first.id]);
   assert.deepEqual(f.finishes.map(x=>[x[0],x[2]]),[[first.id,"queued"],[first.id,"accepted"],[slow.id,"accepted"]]);
+});
+
+test("두 웍스의 예약은 서로 덮지 않으며 같은 웍스에서는 가까운 시각만 남긴다", async t => {
+  const f = queue(t);
+  const later: Array<{ run:()=>Promise<unknown>; delay:number; signal?:AbortSignal }> = [];
+  const inWorkspace = (id:string, fn:()=>Promise<unknown>) => withTenant({id,slug:id},fn);
+  const calls: string[] = [];
+  const arm = (workspace:string, delay:number) => inWorkspace(workspace,async () => {
+    f.wakeAfter.push(delay);
+    await scheduleNext(async req => { calls.push(req.workspaceId); return accepted; },
+      (run,ms,signal)=>{ later.push({run,delay:ms,signal}); });
+  });
+  await arm("alpha",4000);
+  await arm("beta",2000);
+  await arm("alpha",5000);
+  await arm("alpha",1000);
+  assert.deepEqual(later.map(x=>[x.delay,x.signal?.aborted]),[[4000,true],[2000,false],[1000,false]]);
+  await inWorkspace("beta",()=>send());
+  f.ready.push(f.saved[0]);
+  await inWorkspace("alpha",later[0].run); // 교체된 예약은 호출돼도 무효다.
+  await inWorkspace("beta",later[2].run);  // 실행 문맥이 바뀐 예약도 소비하지 않는다.
+  assert.deepEqual(calls,[]);
+  await inWorkspace("beta",later[1].run);
+  assert.deepEqual(calls,["beta"]);
+  assert.equal(f.finishes.length,1);
+});
+
+test("한 묶음의 한도에 걸려 남은 업무와 예약 실패 후의 업무를 다시 처리한다", async t => {
+  const f = queue(t);
+  await send();
+  await send({...post,event_id:"next"});
+  f.ready.push(...f.saved);
+  const calls:string[] = [], pending:Array<()=>Promise<unknown>> = [];
+  const start = async (req: WorkRequest) => { calls.push(req.eventId); return accepted; };
+  f.wakeAfter.push(3000);
+  await assert.rejects(scheduleNext(start,async()=>{ throw new Error("예약 실패"); }),/예약 실패/);
+  f.wakeAfter.push(5000,0);
+  assert.equal(await deliverSignals(start,1,(run)=>{ pending.push(run); }),1);
+  assert.equal(pending.length,2);
+  assert.equal(f.ready.length,1);
+  await pending[1]();
+  await pending[0]();
+  assert.deepEqual(calls,f.saved.map(s=>s.id));
 });
 
 test("요청은 사람의 업무로 접수하고, 같은 앱의 같은 호출에서만 읽을 수 있도록 전달한다", async t => {

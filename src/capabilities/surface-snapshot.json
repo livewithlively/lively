@@ -7264,7 +7264,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger/preview"
   ],
-  "input_hash": "6255ba210382201b"
+  "input_hash": "424b04b11ac0e9df"
  },
  {
   "name": "agent_trigger_set",
@@ -7274,7 +7274,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger"
   ],
-  "input_hash": "a564f5cbdc804e07"
+  "input_hash": "17996967a818d6f9"
  },
  {
   "name": "agent_duties",
@@ -7294,7 +7294,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty/preview"
   ],
-  "input_hash": "9244bd492b362cbd"
+  "input_hash": "2df4c2a036a636d4"
  },
  {
   "name": "agent_duty_set",
@@ -7304,7 +7304,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/duty"
   ],
-  "input_hash": "7d0e89c5e3db6b3b"
+  "input_hash": "e6d00c5e3a1944e7"
  },
  {
   "name": "agent_define",

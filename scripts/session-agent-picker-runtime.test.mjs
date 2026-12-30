@@ -15,6 +15,7 @@ const bundle = buildSync({
   stdin: { resolveDir: root, loader: 'ts', contents: [
     "export { createRunPicker } from './web/v2/run-picker.ts'",
     "export { launchComposer } from './web/v2/launch-composer.ts'",
+    "export { bindOmniKey, setOmniHooks } from './web/v2/omni.ts'",
     "export { spawnSession } from './web/v2/quick-session.ts'",
     "export { openSessionAgent } from './web/v2/session-agent.ts'",
     "export { sessionAssetEditor } from './web/v2/session-assets.ts'",
@@ -124,9 +125,16 @@ async function run() {
     }
     return reply({});
   };
-  const composer = SA.launchComposer(host, { text: '초안 유지' });
+  let savedDraft = '';
+  const composer = SA.launchComposer(host, {
+    text: '초안',
+    draft: { text: '', onChange: text => { savedDraft = text; } },
+    dests: [{ proj: { id: 73, name: '검토 프로젝트' }, done: false }],
+  });
   host.append(composer.destWrap, composer.card);
   const select = $('.v2-run-agent'), send = $('.v2-launch-send'), draft = $('.v2-launch-in');
+  const press = (key, init = {}) => document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
   const choose = (i, expected = 3) => {
     if (phone) {
       $('.v2-phone-home-run-toggle')?.click();
@@ -136,6 +144,7 @@ async function run() {
       choices[i].click();
     } else {
       const current = $('.v2-run-agent');
+      current.focus();
       current.selectedIndex = i;
       current.dispatchEvent(new Event('change', { bubbles: true }));
     }
@@ -144,10 +153,34 @@ async function run() {
   check(select.value === '' && select.options[0].label.includes('리브'), '기본 담당 표시');
   check(select.options.length === 3 && select.options[1].value === 'reviewer' && select.options[2].value === 'liv',
     '기본값을 따르는 선택과 구별해 유효한 후보만 한 번씩 표시');
+  const project = $('.v2-dest-in');
+  project.focus();
+  project.value = '#73';
+  project.dispatchEvent(new Event('input', { bubbles: true }));
+  press('Enter');
+  draft.focus();
+  draft.value += ' 유지';
+  draft.dispatchEvent(new Event('input', { bubbles: true }));
+  draft.setSelectionRange(0, 2);
+  const preserved = () => $('.v2-launch-in') === draft && draft.value === '초안 유지' && savedDraft === draft.value &&
+    draft.selectionStart === 0 && draft.selectionEnd === 2 && $('.v2-dest-chip')?.textContent.includes('검토 프로젝트') &&
+    select.value === 'reviewer' && !sent.length && !location.hash;
   choose(1);
-  check(select.value === 'reviewer', '담당 지정');
+  check(preserved(), '프로젝트를 Enter로 고르고 담당을 지정해도 초안과 선택한 글을 유지');
   check(!JSON.stringify(localStorage).includes('reviewer'), '브라우저 설정에 담당을 저장하지 않음');
-  if (phone) check($('.v2-phone-home-run-toggle').textContent.includes('검토 담당'), '접힌 상태에서 담당 확인');
+  if (phone) {
+    const toggle = $('.v2-phone-home-run-toggle');
+    const agent = $('[data-run-axis="v2-run-agent"]');
+    agent.click();
+    const rows = document.querySelectorAll('.v2-run-phone-menu [role=menuitemradio]');
+    press('ArrowDown');
+    check(document.activeElement === rows[2], '휴대폰 담당 메뉴에서 방향키로 다른 후보에 이동');
+    press('Escape');
+    check(document.activeElement === agent && !document.querySelector('.v2-run-phone-menu') && preserved(),
+      '후보 선택을 취소하면 담당과 초안을 유지하고 원래 단추로 복귀');
+    press('Escape');
+    check(toggle.getAttribute('aria-expanded') === 'false' && toggle.textContent.includes('검토 담당'), '접힌 상태에서 담당 확인');
+  }
   const control = label => document.querySelector('[aria-label="' + label + '"]');
   const change = (label, key) => {
     const target = control(label);
@@ -155,12 +188,21 @@ async function run() {
     target.dispatchEvent(new Event('change', { bubbles: true }));
   };
   check(!catalogs.length, '기본 설정에서 앱과 도구 목록을 불필요하게 조회하지 않음');
+  const chosenMode = () => control('라이블리 모드').querySelector('[aria-checked="true"]');
+  $('.v2-launch-gear').click();
+  const originalMode = chosenMode();
+  originalMode.focus();
+  press('ArrowDown');
+  check(chosenMode() !== originalMode && document.activeElement === chosenMode(), '방향키로 실행 설정 변경');
+  press('Escape');
+  check(!document.querySelector('.v2-def-box') && preserved(), '설정을 취소해도 담당과 프로젝트, 작성 중인 초안을 유지');
   const openAssets = async () => {
     $('.v2-launch-gear').click();
     document.querySelector('.v2-def-body summary[data-session-assets]').click();
     await until(() => control('이번 대화의 앱'), '이번 대화의 도구 선택');
   };
   await openAssets();
+  check(chosenMode().dataset.v === originalMode.dataset.v, '취소한 설정은 다시 열 때 적용하지 않음');
   check(catalogs[0].get('harness') === 'codex' && catalogs[0].get('agent_key') === 'reviewer', '고른 AI와 담당으로 실행 목록 요청');
   change('이번 대화의 스킬', 'pick');
   check(!control('스킬 · 요약'), '연결되지 않은 앱의 스킬은 고르지 못함');
@@ -210,7 +252,17 @@ async function run() {
   check(!document.querySelector('.v2-session-assets').textContent.includes('숨긴 업무') && found('reports.post').checked, '권한 오류 때 도구 선택 보존과 내부 문구 숨김');
   document.querySelector('.v2-def-acts .btn-primary').click();
   await pause();
+  check(!document.querySelector('.v2-def-box') && preserved(), '도구를 저장해도 담당과 프로젝트, 작성 중인 초안을 유지');
   check(!JSON.stringify(localStorage).includes('summarize'), '이번 대화의 선택을 다음 대화의 기본값에 저장하지 않음');
+  SA.setOmniHooks({ data: () => ({ projects: [], sessions: [], lists: [], folders: [] }),
+    open: () => check(false, '단축키만으로 다른 화면을 열지 않음') });
+  SA.bindOmniKey();
+  draft.focus();
+  press('ㅏ', { code: 'KeyK', ctrlKey: true });
+  check(document.activeElement.matches('[role="combobox"][aria-label="통합검색"]'), '한글 입력 중에도 Ctrl+K로 통합검색에 이동');
+  press('Escape');
+  check(!control('통합검색') && document.activeElement === draft && preserved(), '검색을 닫으면 쓰던 글과 선택 위치, 프로젝트와 담당 유지');
+  control('프로젝트 지우기').click();
   send.click();
   check(select.disabled, '보내는 중 담당 변경 차단');
   await until(() => sent.length === 1 && !send.disabled, '권한 거절 뒤 복귀');
@@ -220,10 +272,11 @@ async function run() {
     !('subagents' in sent[0].session_assets), '필수 항목, 선택, 모두 해제, 기본값을 구분');
   check(sent[0].session_assets.tools.join(',') === 'knowledge_search,reports.post' && !JSON.stringify(localStorage).includes('knowledge_search'),
     '직접 선택한 도구 이름만 세션 요청에 포함하고 브라우저 기억에는 남기지 않음');
-  check(select.value === 'reviewer' && draft.value === '초안 유지' && !location.hash, '실패 시 다른 담당으로 자동 전환 금지');
+  check(select.value === 'reviewer' && draft.value === '초안 유지' && savedDraft === draft.value && !location.hash,
+    '실패 시 탭 초안을 복구하고 다른 담당으로 자동 전환 금지');
   send.click();
   await until(() => sent.length === 2 && !draft.value, '보내기 완료');
-  check(sent[1].agent_key === 'reviewer' && select.value === '', '생성 성공 후 담당 초기화');
+  check(sent[1].agent_key === 'reviewer' && select.value === '' && savedDraft === '', '생성 성공 후 담당과 탭 초안 초기화');
   check(JSON.stringify(sent[0].session_assets) === JSON.stringify(sent[1].session_assets), '실패 후 재전송에도 같은 선택을 유지함');
   check(location.hash === '#/s/session-2', '새 세션으로 이동');
   draft.value = '기본 담당 호출';

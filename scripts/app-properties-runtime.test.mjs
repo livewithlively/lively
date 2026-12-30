@@ -92,13 +92,27 @@ async function run() {
   const input = find('.v2-pad-search');
   const search = q => { input.value = q; input.dispatchEvent(new Event('input')); };
   const tile = name => find('[aria-label="「' + name + '」 더 보기"]');
-  const openTile = name => {
-    tile(name).focus();
-    tile(name).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const openTile = (name, mouse = false) => {
+    const more = tile(name);
+    const click = button => {
+      button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+      button.focus();
+      button.click();
+    };
+    if (mouse) click(more);
+    else {
+      more.focus();
+      more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
     const menu = [...document.querySelectorAll('.pn-ctx:not(.pop-out) .pn-ctx-i')];
     const props = menu.filter(b => b.textContent === '앱 속성');
     check(props.length === 1 && menu[0].textContent === '열기', name + ' 메뉴');
-    props[0].click();
+    if (mouse) click(props[0]);
+    else {
+      props[0].focus();
+      props[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    return props[0];
   };
   check(!tile('꺼진 앱') && !tile('실패한 앱'), '중지 앱을 실행용 목록에서 제외');
   for (const alias of ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain']) {
@@ -106,8 +120,11 @@ async function run() {
     check(tile('WIKI') && tile('자료') && tile('수집 · 증류'), alias + '으로 관련 앱을 함께 찾는다');
   }
   search('위키');
+  const first = find('.v2-pad-item.is-first', pad);
+  const wiki = tile('WIKI');
   openTile('WIKI');
   await wait();
+  check(document.activeElement === selection(), '속성을 열면 대화상자에 초점');
   check(last().kind === 'screen' && last().id === 'knowledge' && !last().session, '기본 화면 식별');
   check(detailText().includes('별도 서버 없음'), '서버가 필요 없는 기본 화면');
   check(detailText().includes('선택 안 함') && !detailText().includes('도구 1'), '세션 미선택과 접힌 목록');
@@ -126,12 +143,18 @@ async function run() {
   selection().querySelectorAll('.st-fb')[2].click();
   check(['새 글 검토', '편집 (editor)', '호출 규칙 post', '사건 · 새 소식'].every(s => detailText().includes(s)), '담당과 연결된 업무 및 호출 규칙 표시');
   press('Escape');
-  check(!selection() && pad.isConnected && input.value === '위키', '앱 검색 유지');
-  openTile('회사 위키');
+  check(!selection() && pad.isConnected && input.value === '위키' && first?.matches('.is-first') &&
+    first === find('.v2-pad-item.is-first', pad) && document.activeElement === wiki, '키보드로 닫으면 검색과 첫 결과를 유지하고 더 보기로 복귀');
+  const company = tile('회사 위키');
+  const row = openTile('회사 위키', true);
+  // 마우스로 연 메뉴는 닫히는 동안에도 문서에 남아 있다.
   await wait();
+  for (let i = 0; i < 30 && row.isConnected; i++) await wait();
+  check(!row.isConnected && document.activeElement === selection(), '메뉴가 사라진 뒤에도 속성 창에 초점 유지');
   check(last().kind === 'installed' && last().id === 'knowledge' && detailText().includes('수정한 앱'), '같은 키의 수정 앱 구분');
   check(!detailText().includes('별도 서버 없음') && detailText().includes('확인하지 못함'), '서버 정보가 없는 구판은 미확인');
-  press('Escape');
+  find('[aria-label="닫기"]', selection()).click();
+  check(!selection() && document.activeElement === company, '마우스로 연 속성을 닫으면 사라진 메뉴 대신 원래 더 보기로 복귀');
   search('');
   for (const a of apps.slice(0, 3)) {
     find('[aria-label="' + a.title + ' 앱 속성"]').click();
@@ -140,10 +163,27 @@ async function run() {
     if (a.id === 'bad') check(detailText().includes('기동에 실패') && !detailText().includes('설정 열기'), '실패 원인과 외부 설정 주소 차단');
     press('Escape');
   }
+  search('위키');
+  input.focus();
+  input.setSelectionRange(0, 1);
+  pad.style.cssText = 'height:96px;overflow:auto';
+  find('.v2-pad-body', pad).style.minHeight = '480px';
+  pad.scrollTop = pad.scrollHeight;
+  const before = pad.scrollTop;
+  check(before > 0 && input.getBoundingClientRect().bottom < pad.getBoundingClientRect().top, '검색칸이 보이지 않는 위치까지 스크롤');
   AP.appPropertiesRow('i:knowledge', 'sid-1').run();
   await wait();
   find('.st-fb', selection()).click();
   check(last().session === 'sid-1' && detailText().includes('세션 적용'), '현재 세션 명시');
+  press('Escape');
+  check(document.activeElement === input && input.value === '위키' && input.selectionStart === 0 && input.selectionEnd === 1 &&
+    pad.scrollTop === before, '선택한 글과 스크롤 위치를 그대로 두고 원래 입력칸에 초점 복귀');
+  AP.openAppProperties({ kind: 'installed', id: 'empty' });
+  const lower = selection();
+  AP.openAppProperties({ kind: 'installed', id: 'knowledge' });
+  const upper = document.activeElement;
+  find('[aria-label="닫기"]', lower).click();
+  check(upper === selection() && document.activeElement === upper, '먼저 연 창이 닫혀도 위에 열린 창의 초점을 빼앗지 않음');
   press('Escape');
   AP.openAppProperties({ kind: 'installed', id: 'denied' });
   await wait();
@@ -239,5 +279,5 @@ assert(out.text, out.out);
 const result = JSON.parse(out.text);
 assert(!result.error, result.error);
 assert.deepEqual(result.failures, []);
-assert(result.checks >= 39);
+assert(result.checks >= 52);
 console.log('앱 속성', result.checks, '건 통과');

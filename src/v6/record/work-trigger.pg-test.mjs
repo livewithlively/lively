@@ -67,6 +67,14 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
   const bad = await Promise.all([make("post",{enabled:false}),make("new",{...spec,app:"another"}),make("bad",{...spec,member:"u2"}),make("missing",{...spec,name:"private"})]);
   chk("지난 판, 허용하지 않은 앱·수신자와 선언하지 않은 사건을 거절한다",bad.every(x=>!x.ok));
   const msg = { kind:"event",name:"post",event_id:"p1",fields:{tag:"work"} };
+  {
+    const loop={...msg,event_id:"from-agent"};
+    const viaTool=await act("app_signal",loop);
+    const viaApi=await rest(credential,"POST","/api/ui/app-signal",loop);
+    const pending=await sql(W1,"SELECT id FROM agent_event_queue WHERE signal->>'event_id'=$1",[loop.event_id]);
+    chk("업무 실행 자격으로 원래 앱의 사건을 다시 발행해 자기 자신을 호출할 수 없다",
+      !viaTool.ok && [401,403].includes(viaApi.status) && !pending.length,[viaTool.ok,viaApi.status,pending.length]);
+  }
   const emit = (event_id,props={})=>inW(W1,()=>enqueueSignal(app,who,{...msg,event_id,...props}));
   const appTicket=await inW(W1,()=>mintAppToken(who,app,who));
   const direct = await rest(appTicket.token,"POST","/api/ui/app-signal",{...msg,event_id:"two-paths"});

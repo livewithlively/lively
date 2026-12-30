@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { itemsPool, withTx } from "../db/client.js";
 import { logger } from "../log.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { HttpError } from "../http-error.js";
 import { getMember } from "../org/store/members.js";
 import { workspaceAccessAllowed } from "../org/tenancy/gate.js";
@@ -174,25 +175,25 @@ async function deliver(row: Claimed, start: Start, later?: Later) {
 type Later = (fn: () => Promise<unknown>, ms: number, signal?: AbortSignal) => void | Promise<void>;
 const REMAINING_MS = "ceil(extract(epoch FROM (available_at-clock_timestamp()))*1000)::double precision";
 const wakeFailed = () => logger.warn("앱 호출의 다음 시각을 예약하지 못했습니다. 정기 점검에서 다시 확인합니다.");
-const wakes = new Map<string,{ at: number; controller: AbortController }>();
+const deliveryTimer = perTenantState((): { next?: { at: number; controller: AbortController } } => ({}));
 
 // 웍스마다 가장 가까운 시각 하나만 남긴다. 실제 접수와 중복 방지는 계속 DB가 맡는다.
 async function scheduleSignals(start: Start, later: Later, ms: number) {
   const workspace = currentWorkspaceId(), at = Date.now()+ms;
-  const prior = wakes.get(workspace);
+  const timer = deliveryTimer(), prior = timer.next;
   if (prior && prior.at <= at) return;
   prior?.controller.abort();
   const wake = { at, controller:new AbortController() };
-  wakes.set(workspace,wake);
+  timer.next = wake;
   try {
     await later(async () => {
-      if (wakes.get(workspace) !== wake) return;
-      wakes.delete(workspace);
+      if (timer.next !== wake) return;
+      delete timer.next;
       if (currentWorkspaceId() !== workspace) return;
       await deliverSignals(start,undefined,later);
     },ms,wake.controller.signal);
   } catch (e) {
-    if (wakes.get(workspace) === wake) wakes.delete(workspace);
+    if (timer.next === wake) delete timer.next;
     throw e;
   }
 }
