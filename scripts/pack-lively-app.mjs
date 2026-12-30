@@ -3,7 +3,7 @@
 //  ui/index.html → dist/index.html    화면 입구 · `@lively/ui` · 스타일을 한 장에 담는다. 앱 주소가 없는 셀프호스팅은 한 장짜리 화면만 연다.
 //  server/index.ts → dist/server.mjs  SDK 의 lively-server.mjs 가 띄운다. 서버가 있는 앱은 화면도 서버가 내므로 `/` 에 위의 한 장을 건다.
 //  기본 앱도 폴더 모양이 같지만 이 도구를 쓰지 않는다 — 게이트웨이와 셸이 그 코드를 바로 부른다(build-apps.mjs · app-ui-build.mjs).
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { build, transform } from "esbuild";
@@ -54,9 +54,15 @@ export default async (lively) => {
 };
 `;
 
-const packServer = async (dir) => (await build({
-  stdin: { contents: SERVER, resolveDir: dir, sourcefile: "server.mjs", loader: "ts" }, ...COMMON, packages: "external", platform: "node", target: "node22", outfile: "server.mjs", absWorkingDir: dir,
-})).outputFiles[0].text;
+async function packServer(dir) {
+  // 서버 진입점과 묶는 기준 폴더를 같은 실제 경로로 맞춰 설치 파일에 별칭이 남지 않게 한다.
+  const root = realpathSync(dir);
+  const { outputFiles } = await build({
+    stdin: { contents: SERVER, resolveDir: root, sourcefile: "server.mjs", loader: "ts" },
+    ...COMMON, packages: "external", platform: "node", target: "node22", outfile: "server.mjs", absWorkingDir: root,
+  });
+  return outputFiles[0].text;
+}
 
 /** 앱 폴더 안에 dist/ 를 짓는다. 폴더째로 설치하면 된다. 하나라도 못 지으면 아무것도 쓰지 않는다. */
 export async function packApp(dir) {
