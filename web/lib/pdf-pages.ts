@@ -5,7 +5,7 @@
 //   그래서 손가락 기기에서는 모든 장을 세로로 이어 그린다. 무대(스크롤 상자)가 굴리므로 배율 · 넘기기 · 크게 보기가 그림과 똑같이 듣는다.
 //
 //  pdf.js 는 **필요할 때만** 받는다(1.7MB). 일꾼(worker)과 글자표까지 같은 벤더 폴더로 못박는다: 기본값은 CDN 을 보는데 이 제품은 제 오리진만 쓴다.
-import { el } from '../core.js';
+import { el } from './dom.js';
 import { touchOnly } from './touch-only.js';
 
 const vendor = (): string => new URL('../vendor/pdfjs/', import.meta.url).href;
