@@ -68,6 +68,7 @@ async function fakeQuery(sqlIn: unknown, p: unknown[] = []): Promise<{ rows: Arr
   const sql = String(sqlIn).replace(/\s+/g, " ").trim();
   const done = (rows: Array<Record<string, unknown>> = []) => ({ rows, rowCount: rows.length });
   if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(sql)) return done();
+  if (sql.startsWith("SELECT id, enabled, status FROM org_app WHERE")) return done([{id:"connect",enabled:true,status:"active"}]);
   // ── collect_assignee_state ──
   if (sql.startsWith("SELECT state, fails, last_run_id, updated_at FROM collect_assignee_state WHERE member_id=$1 AND connector=$2")) {
     const h = hOf(p[0], p[1]);

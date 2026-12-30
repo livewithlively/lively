@@ -2,6 +2,7 @@
 //  별도 휴지통 테이블/TTL 없음: append-only 감사가 before 스냅샷을 보존하므로 그게 곧 휴지통이다.
 //  "현재 삭제 상태" = (entity, entity_key) 별 마지막 op 이 'delete' 인 것(이후 insert/restore 가 없는 것).
 //  복원은 capability(content_restore)가 getDeleteSnapshot → 엔티티별 restore* 로 재적재한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { labelOf, purgeAxesOf, TRASHABLE_SOURCE_SYSTEMS } from "./trash-shape.js";
@@ -95,7 +96,7 @@ export async function listDeleted(limit = 200, offset = 0, entity?: TrashEntity 
 export const TRASH_COUNT_CAP = 500;
 export async function countDeleted(opts: { gate: boolean; visibleListIds: number[] | null;
   /** #5522 · #5598 — 지운 비공개 프로젝트(초안 · 초대제)는 만든 사람에게만 센다. null = 거르지 않는다(특권 · 프로젝트 축 꺼짐). */
-  privateViewer?: string | null }): Promise<{ knowledge: number; project: number; source: number }> {
+  privateViewer?: string | null }): Promise<{ knowledge: number; project: number; source: number; category: number }> {
   await ensureInviteOnlyColumn();   // 아래 조회가 뿌리 프로젝트의 칸을 읽는다(롤 창 — 없으면 false 로 읽는다)
   const rows = await q(itemsPool,
     `SELECT latest.entity, LEAST(count(*), $5)::int AS n
@@ -113,7 +114,7 @@ export async function countDeleted(opts: { gate: boolean; visibleListIds: number
       WHERE latest.op = 'delete'
         AND latest.before IS NOT NULL
         AND (latest.entity <> 'source' OR COALESCE(latest.before->>'external_system', '') = ANY($2))
-        AND (NOT $3::boolean
+        AND (NOT $3::boolean OR latest.entity='category'
              OR (latest.entity IN ('knowledge', 'source') AND COALESCE(latest.before->>'visibility', '') <> 'members')
              -- 프로젝트 행 — 제 스냅샷의 list_id · 초안 · 초대제로.
              OR (latest.entity = 'project' AND COALESCE(latest.before->>'level', 'project') NOT IN ('task', 'subtask')
@@ -133,9 +134,9 @@ export async function countDeleted(opts: { gate: boolean; visibleListIds: number
                          OR EXISTS (SELECT 1 FROM project_member tpm WHERE tpm.project_id = troot.id AND tpm.member_id = $6::text)))
                    OR (troot.id IS NULL AND $6::text IS NOT NULL AND latest.before->>'created_by' IS NOT DISTINCT FROM $6::text))))
       GROUP BY latest.entity`,
-    [["knowledge", "project", "source"], TRASHABLE_SOURCE_SYSTEMS as unknown as string[], !!opts.gate, opts.visibleListIds, TRASH_COUNT_CAP,
+    [["knowledge", "project", "source", "category"], TRASHABLE_SOURCE_SYSTEMS as unknown as string[], !!opts.gate, opts.visibleListIds, TRASH_COUNT_CAP,
      opts.privateViewer ?? null]);
-  const out = { knowledge: 0, project: 0, source: 0 };
+  const out = { knowledge: 0, project: 0, source: 0, category: 0 };
   for (const r of rows as Array<{ entity: string; n: number }>) if (r.entity in out) (out as Record<string, number>)[r.entity] = Number(r.n) || 0;
   return out;
 }
@@ -175,7 +176,7 @@ export async function getDeleteSnapshot(entity: string, key: string): Promise<Re
 //   한 축만 비우면 «완전히 지웠다» 는 문서의 본문이 다른 축의 before/after 에 그대로 남는다(지식 변경이력도 두 축을 함께 읽는다 — HISTORY_ENTITIES).
 //   어느 축들인지는 trash-shape.purgeAxesOf(순수 — 값으로 시험한다).
 export async function purgeDeleted(entity: string, key: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `UPDATE org_content_audit SET before = NULL, after = NULL
       WHERE entity = ANY($1) AND entity_key = $2 AND (before IS NOT NULL OR after IS NOT NULL)`,
     [purgeAxesOf(entity), key]);

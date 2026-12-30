@@ -17,6 +17,7 @@
 //  구성원 토큰 수집기가 단위를 봤으면 그 토큰 주인은 그 단위의 확인된 볼 수 있는 사람이다(via 'collector' · ai=false —
 //   AI 계정 후보 줄에는 서지 않는다). 조직 토큰(봇 등)은 «읽을 수 있다» 만 증명하고 누가 보는지는 말하지 못한다 —
 //   그래서 조직 토큰 수집기가 넣은 자료는 종전대로 수집기 쪽 정책(조직 공개범위 정책)만 따른다.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
 import type { RawItem } from "../../items/store.js";
@@ -102,7 +103,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
         const kind: UnitKind = MAIL_APPS.has(app) ? "mailbox" : it.kind;
         const first = collectorDefaultVisibility(kind, app);
         const vis = first === "me" && !member ? "viewers" : first;
-        const up = await client.query(
+        const up = await dataStores.brain(client).query(
           `INSERT INTO collect_unit(app, instance, ref, kind, name, route, collector_id, state, visibility, owner_member, updated_by)
            VALUES($1,$2,$3,$4,$5,'lively_collector',$6,'active',$7,$8,$9)
            ON CONFLICT (tenant_id, app, instance, ref) DO UPDATE SET
@@ -118,21 +119,21 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
         const id = Number(up.rows[0].id);
         res.unit_ids.push(id);
         if (up.rows[0].created) res.created++;
-        const rd = await client.query(
+        const rd = await dataStores.brain(client).query(
           `INSERT INTO collect_unit_reader(unit_id, collector_id, verified_at) VALUES($1,$2,now())
            ON CONFLICT (unit_id, collector_id) DO UPDATE SET seen_at = now(),
               verified_at = COALESCE(collect_unit_reader.verified_at, EXCLUDED.verified_at)
            RETURNING (xmax = 0) AS added`, [id, collectorId]);
         if (rd.rows[0].added) res.readers_added++;
         if (member) {
-          const ins = await client.query(
+          const ins = await dataStores.brain(client).query(
             `INSERT INTO collect_unit_member(unit_id, member_id, priority, via, verified_at, ai)
              VALUES($1, $2, COALESCE((SELECT max(priority) FROM collect_unit_member WHERE unit_id=$1), 0) + 10, 'collector', now(), false)
              ON CONFLICT (unit_id, member_id) DO NOTHING RETURNING 1`, [id, member]);
           let fresh = ins.rows.length > 0;
           if (!fresh) {
             //  이미 있던 사람(AI 계정 목록 · 본인 신고) — 토큰으로 실제로 봤으니 확인됨으로 올린다. AI 후보 여부(ai)는 건드리지 않는다.
-            const upd = await client.query(
+            const upd = await dataStores.brain(client).query(
               `UPDATE collect_unit_member SET seen_at = now(), verified_at = COALESCE(verified_at, now())
                 WHERE unit_id = $1 AND member_id = $2 RETURNING (verified_at = now()) AS just`, [id, member]);
             fresh = upd.rows[0]?.just === true;
@@ -147,7 +148,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
           `SELECT u.id FROM collect_unit u JOIN collect_unit_reader r ON r.unit_id = u.id
             WHERE r.collector_id = $1 AND u.app = $2 AND u.instance = $3 AND NOT (u.ref = ANY($4::text[]))
             ORDER BY u.id FOR UPDATE OF u`, [collectorId, app, instance, refs]);
-        const gone = await client.query(
+        const gone = await dataStores.brain(client).query(
           `DELETE FROM collect_unit_reader r USING collect_unit u
             WHERE r.unit_id = u.id AND r.collector_id = $1 AND u.app = $2 AND u.instance = $3 AND NOT (u.ref = ANY($4::text[]))
           RETURNING r.unit_id`, [collectorId, app, instance, refs]);
@@ -159,7 +160,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
             `SELECT u.id FROM collect_unit u JOIN collect_unit_member m ON m.unit_id = u.id
               WHERE m.member_id = $1 AND m.via = 'collector' AND u.app = $2 AND u.instance = $3 AND NOT (u.ref = ANY($4::text[]))
               ORDER BY u.id FOR UPDATE OF u`, [member, app, instance, seen]);
-          const left = await client.query(
+          const left = await dataStores.brain(client).query(
             `DELETE FROM collect_unit_member m USING collect_unit u
               WHERE m.unit_id = u.id AND m.member_id = $1 AND m.via = 'collector' AND u.app = $2 AND u.instance = $3
                 AND NOT (u.ref = ANY($4::text[]))
@@ -167,7 +168,7 @@ export async function recordCollectorListing(input: CollectorListingInput, ctx?:
           for (const r of left.rows as any[]) if (r.verified_at != null) touched.add(Number(r.unit_id));
         }
       }
-      if (input.authoritative) await client.query(`UPDATE org_collector SET unit_listed_at = now() WHERE id = $1`, [collectorId]);
+      if (input.authoritative) await dataStores.brain(client).query(`UPDATE org_collector SET unit_listed_at = now() WHERE id = $1`, [collectorId]);
       res.audience_changed = await syncUnitAudience(client, [...touched], ctx);
       await client.query("COMMIT");
     } catch (e) {
@@ -250,7 +251,7 @@ export async function markCollectorRead(
     const still = new Set((await collectorAssignedUnits(collectorId)).map((u) => u.id));
     const mine = ids.filter((id) => still.has(id));
     if (mine.length) {
-      const r = await itemsPool.query(
+      const r = await dataStores.brain(itemsPool).query(
         `UPDATE collect_unit SET
             read_at = GREATEST(COALESCE(read_at, $2::timestamptz), $2::timestamptz),
             read_by = $3, updated_at = now()
@@ -260,7 +261,7 @@ export async function markCollectorRead(
   }
   //  맡은 단위가 없던 실행도 적는다 — «이 시각까지 내 몫은 다 읽었다» 가 기준이라, 그 뒤 돌아온 단위를 가려낸다.
   if (opts.stamp !== false) {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE org_collector SET unit_read_at = GREATEST(COALESCE(unit_read_at, $2::timestamptz), $2::timestamptz) WHERE id = $1`, [collectorId, readAt]);
   }
   return n;
@@ -333,7 +334,7 @@ export function makeCollectorSourceLinker(opts: CollectorLinkerOpts): SourceMirr
       //   조직 토큰이 읽는 그릇을 좁히려면 조직 공개범위 정책(그 앱·그릇)을 건다 — 정책은 어느 쪽이 넣든 적용된다.
       const owned = !!opts.member && (src.isInsert
         || (await client.query(`SELECT 1 FROM collect_unit_source WHERE source_id=$1 AND audience LIMIT 1`, [src.id])).rows.length > 0);
-      await client.query(
+      await dataStores.brain(client).query(
         `INSERT INTO collect_unit_source(unit_id, source_id, audience) VALUES($1,$2,$3)
          ON CONFLICT (unit_id, source_id) DO UPDATE SET audience = collect_unit_source.audience OR EXCLUDED.audience`,
         [t.unitId, src.id, owned]);

@@ -2,6 +2,7 @@ import type { OrgApp } from "../org/store/apps.js";
 import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled, agileEnabled } from "../v6/record/enabled.js";
 import { VAULT_APP_ID, vaultEnabled, vaultAvailable } from "../vault/enabled.js";
 import { isBuiltinSource } from "./store-ddl.js";
+import { previewHere } from "../preview/preview-scope.js";
 
 // 최초 설치 때에는 설치 행이 아직 없으므로 웍스 설정만 확인한다.
 // 웍스에서 끄면 기존 설치는 그대로 두고 정비·조회·의존성 검사에서 사용하지 않는다.
@@ -10,6 +11,7 @@ const switches = new Map<string, () => Promise<boolean>>([
 ]);
 
 export async function builtinAppOn(id: string): Promise<boolean> {
+  if (id === "previews") return previewHere();
   return switches.get(id)?.() ?? true;
 }
 

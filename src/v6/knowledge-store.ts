@@ -3,13 +3,15 @@
 //  knowledge_category(n:n)로 카테고리 매핑. 감사 org_content_audit(entity='knowledge'). 갱신 시 version+1.
 //  검색(grep·하이브리드)은 knowledge-search.ts, 유사·추천은 knowledge-similar.ts, 링크·위키링크·그래프는 knowledge-links.ts 로 분리(#1313 R21).
 //  둘 다 아래에서 **재수출**한다 — 이 모듈이 지식 표면의 배럴이라 기존 호출부(40+)는 무수정이다.
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../db/client.js";
 import { q, one, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { isJsonObject, jsonEqual, mergeFieldsPatch } from "./knowledge-fields.js";
-import { restoreSnapshot, type WriteCtx } from "./content-audit.js";
+import { preserveDeletion, restoreOwned } from "../apps/recovery.js";
+import { type WriteCtx } from "./content-audit.js";
 import { embeddingInputText } from "./embedding-provider.js";
 // 쓰기 경로 임베딩 비동기화(#1053) — 저장 시 인라인 임베딩 대신 pending 마킹 후 백그라운드 스윕에 위임.
 import { markEmbeddingPending, clearEmbedding, nudgeAutoBackfill, KNOWLEDGE_TARGET } from "./embedding-backfill.js";
@@ -492,7 +494,7 @@ export async function upsertKnowledge(
   const cas = opts.expectedVersion ?? null;
   // 판 대조는 읽기·대조·쓰기를 한 트랜잭션에서 한다 — 풀로 불렸으면 트랜잭션을 열어 그 안에서 다시 부르고,
   //  임베딩·위키링크(post)는 커밋 뒤에 돌린다(deferPost 와 같은 까닭).
-  if (cas != null && !opts.db) {
+  if ((cas != null || ctx?.origin) && !opts.db) {
     const r = await withTx((client) => upsertKnowledge(input, ctx, { ...opts, db: client, deferPost: true }));
     if (opts.deferPost) return r;
     const { post, ...row } = r;
@@ -567,7 +569,7 @@ export async function upsertKnowledge(
   }
   // #4824 $17 visibility — INSERT 때만(ON CONFLICT DO UPDATE 는 안 건드린다). 미지정이면 종전 DDL 기본값과 같은 'open'.
   //  insertOnly 면 겹친 이름을 덮어쓰지 않는다(DO NOTHING → 행 없음 → KnowledgeExistsError).
-  const ins = await db.query(
+  const ins = await dataStores.brain(db).query(
     `INSERT INTO knowledge(name, title, body_md, injection, provenance, lifecycle, supersedes, confidence, source, summary, sort, is_wiki, type, is_folder, parent_name, version, updated_at, updated_by, visibility, searchable)
      VALUES($1,$2,$3,$4,$5,$16,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,now(),$15,$17,$18)
      ${opts.insertOnly ? "ON CONFLICT (tenant_id, name) DO NOTHING RETURNING name" : `ON CONFLICT (tenant_id, name) DO UPDATE SET
@@ -606,7 +608,14 @@ export async function upsertKnowledge(
   //  #5169 검색 제외 — 벡터를 두지 않는다(남아 있던 것은 비운다). 검색 대상으로 돌아오면 비어 있는 벡터를 스윕이 채우므로
   //   글이 그대로여도 한 번 깨운다(대상 필터 KNOWLEDGE_TARGET.activeFilter 가 searchable 을 본다).
   const wasSearchable = (before?.searchable as boolean | undefined) !== false;
+  let eventId:string|undefined;
+  if (ctx?.origin && after?.lifecycle==="active" && Number.isSafeInteger(Number(after.version)) && Number(after.version)>0) {
+    const {savedKnowledgeEvent}=await import("../apps/product-events.js");
+    const {stageProductEvent}=await import("../apps/product-outbox.js");
+    eventId=await stageProductEvent(db,"company-brain",savedKnowledgeEvent(name,Number(after.version)),ctx.origin);
+  }
   const post = async (): Promise<WikiLinkResult | undefined> => {
+    if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
     if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
     else if (newEmbedText && (!before || newEmbedText !== oldEmbedText)) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
     else if (!wasSearchable) nudgeAutoBackfill();
@@ -689,7 +698,7 @@ export async function setKnowledgeLifecycle(
         pointer = want;
       }
     }
-    const row = await one(client,
+    const row = await one(dataStores.brain(client),
       `UPDATE knowledge SET lifecycle=$2, superseded_by=$3, updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`,
       [name, lifecycle, pointer]) as KnowledgeRow;
     await auditKnowledge(name, "set_lifecycle", before, row, ctx, client);
@@ -703,7 +712,7 @@ export async function setKnowledgeLifecycle(
 export async function setKnowledgeWiki(name: string, isWiki: boolean, ctx?: WriteCtx): Promise<KnowledgeRow> {
   const before = await one(itemsPool, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
   if (!before) throw new Error(`지식 '${name}' 없음`);
-  const after = await one(itemsPool,
+  const after = await one(dataStores.brain(itemsPool),
     `UPDATE knowledge SET is_wiki=$2, updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`, [name, isWiki]);
   await auditKnowledge(name, "set_wiki", before, after, ctx);
   return after;
@@ -722,7 +731,7 @@ export async function setKnowledgeSearchable(name: string, searchable: boolean, 
     const before = await one(client, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1 FOR UPDATE`, [name]) as KnowledgeRow | undefined;
     if (!before) throw new Error(`지식 '${name}' 없음`);
     if (before.searchable === searchable) return { knowledge: before, changed: false };
-    const after = await one(client,
+    const after = await one(dataStores.brain(client),
       `UPDATE knowledge SET searchable=$2 WHERE name=$1 RETURNING ${K_COLS}`, [name, searchable]) as KnowledgeRow;
     await auditKnowledge(name, "set_searchable", before, after, ctx, client);
     return { knowledge: after, changed: true };
@@ -747,7 +756,7 @@ export async function setKnowledgeTitle(name: string, title: string, ctx?: Write
   //  confidence 도 upsertKnowledge 처럼 저장 출처로 덮는다(mcp→ai, 그 밖→human) — 제목도 내용이라 «마지막으로 어느 쪽이 고쳤나» 에 든다.
   //   안 덮으면 에이전트 저장 뒤 같은 계정의 사람이 웹에서 제목을 고쳐도 'ai' 로 남아, 형식 정리 저장의 사람 편집 보호 창
   //   (capabilities/knowledge/save-guard.ts)이 그 편집을 «본인 에이전트의 마지막 저장» 으로 보고 비켜선다.
-  const after = await one(itemsPool,
+  const after = await one(dataStores.brain(itemsPool),
     `UPDATE knowledge SET title=$2, version=version+1, updated_at=now(), updated_by=$3, confidence=$4
       WHERE name=$1 RETURNING ${K_COLS}`, [name, title, ctx?.actor ?? null, ctx?.source === "mcp" ? "ai" : "human"]);
   await auditKnowledge(name, "set_title", before, after, ctx);
@@ -776,7 +785,7 @@ export async function patchKnowledgeFields(
     const merged = mergeFieldsPatch(beforeFields, patch);
     opts.check?.(before, merged);
     if (jsonEqual(beforeFields, merged)) return { found: true as const, knowledge: { ...before, fields: beforeFields }, changed: false };
-    const after = await one(client,
+    const after = await one(dataStores.brain(client),
       `UPDATE knowledge SET fields=$2::jsonb, version=version+1, updated_at=now(), updated_by=$3
         WHERE name=$1 RETURNING ${K_COLS}, fields`, [name, JSON.stringify(merged), ctx?.actor ?? null]) as
       KnowledgeRow & { fields: Record<string, unknown> };
@@ -806,7 +815,7 @@ export async function setKnowledgePropsUi(name: string, patch: KnowledgePropsUiP
     else merged[key] = v;
   }
   const value = Object.keys(merged).length ? JSON.stringify(merged) : null;
-  await itemsPool.query(`UPDATE knowledge SET props_ui=$2::jsonb WHERE name=$1`, [name, value]);
+  await dataStores.brain(itemsPool).query(`UPDATE knowledge SET props_ui=$2::jsonb WHERE name=$1`, [name, value]);
   await auditKnowledge(name, "set_props_ui", { props_ui: beforeUi ?? null }, { props_ui: value ? merged : null }, ctx);
   return merged;
 }
@@ -821,7 +830,7 @@ export async function moveKnowledge(name: string, parentName: string | null, sor
     throw new Error("외부 미러(observed) 지식은 이동이 허용되지 않습니다 — 원본(노션 등)에서 옮기세요");
   }
   if (parentName != null) await assertTreeParent(name, parentName);
-  const after = await one(itemsPool,
+  const after = await one(dataStores.brain(itemsPool),
     `UPDATE knowledge SET parent_name=$2, sort=COALESCE($3, sort), updated_at=now() WHERE name=$1 RETURNING ${K_COLS}`,
     [name, parentName, sort ?? null]);
   await auditKnowledge(name, "move",
@@ -840,7 +849,7 @@ export async function moveKnowledge(name: string, parentName: string | null, sor
 //   조직의 위키가 조용히 사유화된다(비파괴 불변식 위반). '잠겼나'는 리스트 컬럼을 직접 보지 않고
 //   **아무 grant 도 없는 사람(PUBLIC_VIEWER)에게 그 리스트가 보이나** 로 판정한다 — 스페이스 상속(폴더 체인)까지
 //   자동으로 반영되고, 상속 규칙 사본을 여기 또 만들지 않는다.
-//  실패는 비치명(open 유지): 세션↔프로젝트 바인딩은 부가 정보라, 못 찾았다고 저장을 깨뜨리지 않는다.
+//  세션이 없으면 일반 저장으로 처리한다. 조회가 실패하면 공개 범위를 정할 수 없어 저장을 중단한다.
 /** 이 세션이 잠긴 리스트의 프로젝트에 붙어 있으면 그 리스트 id(스탬프할 자리), 아니면 null — 읽기만 한다.
  *  #4824 증류 저장(신규 + derived_from)이 INSERT 전에 공개범위를 정할 때도 같은 판정을 쓴다(규칙 사본을 두지 않는다). */
 export async function sessionStampListId(sessionId?: string | null): Promise<number | null> {
@@ -856,38 +865,14 @@ export async function sessionStampListId(sessionId?: string | null): Promise<num
   return listId;
 }
 
-export async function stampSessionVisibility(name: string, sessionId?: string | null, ctx?: WriteCtx): Promise<number | null> {
-  if (!name || !sessionId) return null;
-  try {
-    const listId = await sessionStampListId(sessionId);
-    if (listId == null) return null;
-    await itemsPool.query(
-      `INSERT INTO knowledge_list_grant(name, list_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [name, listId]);
-    await itemsPool.query(`UPDATE knowledge SET visibility='members' WHERE name=$1`, [name]);
-    // #1561 감사 — 접근통제 이력. 사람이 아무것도 누르지 않았는데 문서가 잠기는 자리라 흔적이 있어야 한다.
-    //  ⚠ 실패를 여기서 따로 삼킨다: 잠금은 **이미 적용됐으므로** 아래 catch 의 '공개 상태 유지' 문구가
-    //   거짓이 되고, 감사가 안 됐다고 잠금을 되돌리면 그게 곧 유출이다(안전 방향은 잠긴 채로 두는 것).
-    await auditKnowledge(name, "set_visibility",
-      { name, visibility: "open" },
-      { name, visibility: "members", via_project_list: listId }, ctx)
-      .catch((e) => console.warn(`[visibility] '${name}' 잠금 감사 실패(잠금은 적용됨): ${(e as Error)?.message}`));
-    return listId;
-  } catch (e) {
-    console.warn(`[visibility] '${name}' 세션 스탬핑 실패(공개 상태 유지): ${(e as Error)?.message}`);
-    return null;
-  }
-}
-
-// 삭제 — 활성 테이블에서 제거하되 감사(org_content_audit op='delete')에 before 전문 스냅샷을 남긴다.
-//  = "감사로그를 휴지통 삼는 소프트삭제" — restoreKnowledge 로 복원 가능. knowledge_category/project_knowledge/
-//  activity_knowledge 는 FK ON DELETE CASCADE 라 링크가 동반 삭제된다(복원 시 링크는 돌아오지 않음 — project 와 동형).
+// 지식·공개 범위·원본 인용·댓글을 같은 삭제 번호로 보관한다.
 //  사람전용 게이트(에이전트 403)는 capability 계층(knowledge_delete)에서 선행한다(여기는 순수 데이터).
 //  대체된 지식이 후속으로 가리키는(superseded_by) 지식은 지우지 않는다(409) — 포인터는 FK 가 없어 끊긴 채 남는다.
 //   행을 잠그고 센다: superseded 전환(setKnowledgeLifecycle)도 후속 행을 같은 모드로 잠그므로 «셈 뒤 전환 커밋 → 삭제» 틈이 없다.
 export async function deleteKnowledge(name: string, ctx?: WriteCtx): Promise<KnowledgeRow> {
   return withDerivedTx(async (client) => {
     //  fields 도 스냅샷에 싣는다 — knowledge_set_fields 로 사람·에이전트가 쓴 값은 커넥터 재싱크로 되살아나지 않는다.
-    const before = await one(client, `SELECT ${K_SEL}, k.fields FROM knowledge k WHERE k.name=$1 FOR NO KEY UPDATE`, [name]) as KnowledgeRow | undefined;
+    const before = await one(client, `SELECT ${K_SEL}, k.fields FROM knowledge k WHERE k.name=$1 FOR UPDATE`, [name]) as KnowledgeRow | undefined;
     if (!before) throw new Error(`지식 '${name}' 없음`);
     //  이름은 싣지 않고 건수만 — 이 함수는 보는 사람을 모르고, 가리키는 쪽이 잠긴 문서일 수 있다.
     const refs = Number((await one(client,
@@ -895,8 +880,8 @@ export async function deleteKnowledge(name: string, ctx?: WriteCtx): Promise<Kno
     if (refs > 0) {
       throw new HttpError(409, `이 지식으로 대체된 지식이 ${refs}건 있어 지울 수 없습니다. 그 지식들을 대체할 지식을 다른 것으로 바꾸거나 그 지식들을 보관한 뒤 지워 주세요.`);
     }
-    await client.query(`DELETE FROM knowledge WHERE name=$1`, [name]);
-    await auditKnowledge(name, "delete", before, null, ctx, client);
+    await preserveDeletion(client,"knowledge",name,before,ctx);
+    await dataStores.brain(client).query(`DELETE FROM knowledge WHERE name=$1`, [name]);
     return before;
   });
 }
@@ -908,19 +893,15 @@ export async function deleteKnowledge(name: string, ctx?: WriteCtx): Promise<Kno
 //   포인터가 없는 옛 superseded 스냅샷(이 칸이 생기기 전 삭제분)은 그대로 되살린다 — 가리키는 대상이 없으니 끊긴 것도 없다.
 export async function restoreKnowledge(before: Record<string, unknown>, ctx?: WriteCtx): Promise<KnowledgeRow> {
   const after = await withDerivedTx(async (client) => {
-    let snap = before;
-    const ptr = before.lifecycle === "superseded" && typeof before.superseded_by === "string" ? before.superseded_by : null;
+    let repair: {lifecycle:"archived",superseded_by:null}|undefined;
+    const ptr=before.lifecycle==="superseded" && typeof before.superseded_by==="string" ? before.superseded_by : null;
     if (ptr) {
       const succ = await one(client, `SELECT lifecycle FROM knowledge WHERE name=$1 FOR NO KEY UPDATE`, [ptr]) as { lifecycle: string } | undefined;
-      if (succ?.lifecycle !== "active") snap = { ...before, superseded_by: null, lifecycle: "archived" };
+      if (succ?.lifecycle !== "active") repair={superseded_by:null,lifecycle:"archived"};
     }
-    //  fields 는 스냅샷에 있을 때만 되살린다(restoreSnapshot 은 스냅샷에 있는 키만 쓴다 — fields 를 싣기 전의 옛 삭제분은 기본값).
-    //  jsonb 칸에 객체를 그대로 넘기면 pg 가 직렬화한다.
-    const row = await restoreSnapshot<KnowledgeRow>("knowledge", `${K_COLS}, fields`, "name", snap, client);
-    await auditKnowledge(row.name, "restore", null, row, ctx, client);
-    return row;
+    return restoreOwned<KnowledgeRow>(client,"knowledge",String(before.name),`${K_COLS}, fields`,before,ctx,repair);
   });
-  await forgetClassifierSeen([after.name]);   // #4194 — 링크 없이 돌아온다(위 주석) → 카테고리 붙이기 레인이 다시 봐야 한다
+  await forgetClassifierSeen([after.name]);   // 예전 스냅샷 등 분류가 사라진 문서만 다시 검토한다.
   return after;
 }
 
@@ -957,8 +938,8 @@ export async function linkKnowledgeCategory(name: string, categoryId: number, st
     throw new HttpError(400, inactiveCategoryMessage(cat.key, cat.state));
   }
   // #290 단일 카테고리: 기존 다른 카테고리 매핑을 먼저 제거(replace) — knowledge_category_single_uq 와 정합(앱이 단일 강제, 인덱스 위반 대신 교체).
-  await db.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, categoryId]);
-  await db.query(
+  await dataStores.brain(db).query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, categoryId]);
+  await dataStores.brain(db).query(
     `INSERT INTO knowledge_category(name, category_id, mapped_by, state, created_at)
      VALUES($1,$2,'manual',$3,now())
      ON CONFLICT (name, category_id) DO UPDATE SET state=EXCLUDED.state`,
@@ -990,8 +971,8 @@ export async function moveKnowledgeCategory(client: pg.PoolClient, m: { name: st
     logger.info({ name, from, to, current: cur?.category_id ?? null, target: target?.state ?? null }, "분류 옮기기 건너뜀 — 그 사이 분류가 바뀌었다");
     return "stale";
   }
-  await client.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, to]);
-  await client.query(
+  await dataStores.brain(client).query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, to]);
+  await dataStores.brain(client).query(
     `INSERT INTO knowledge_category(name, category_id, mapped_by, state, evidence)
        VALUES($1,$2,'rule','confirmed',$3)
      ON CONFLICT (name, category_id) DO UPDATE SET state='confirmed', mapped_by='rule', evidence=EXCLUDED.evidence`,
@@ -1003,7 +984,7 @@ export async function moveKnowledgeCategory(client: pg.PoolClient, m: { name: st
 }
 
 export async function unlinkKnowledgeCategory(name: string, categoryId: number, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id=$2`, [name, categoryId]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id=$2`, [name, categoryId]);
   await forgetClassifierSeen([name]);   // #4194 — 카테고리를 잃었으면 카테고리 붙이기 레인이 다시 본다
   await auditKnowledge(name, "unlink_category", { category_id: categoryId }, null, ctx);
 }
@@ -1102,7 +1083,7 @@ export async function proposeKnowledgeCategory(
   if (ex.rowCount) return { applied: false, state, threshold, skipped: "already_has_category" };
   //  비활성 분류에는 제안도 넣지 않는다 — 비활성 전환 검사는 proposed 도 세므로, 넣으면 «비활성 분류는 비어 있다» 가 깨진다.
   //   FOR KEY SHARE 로 고르면 진행 중인 비활성 전환(FOR UPDATE)을 기다렸다가 바뀐 state 로 다시 거른다.
-  const ins = await itemsPool.query(
+  const ins = await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_category(name, category_id, mapped_by, confidence, state, evidence, created_at)
      SELECT $1, c.id, 'llm', $3, $4, $5, now() FROM category c WHERE c.id=$2 AND c.state='active' FOR KEY SHARE OF c
      ON CONFLICT (name, category_id) DO UPDATE SET state=EXCLUDED.state, confidence=EXCLUDED.confidence, evidence=EXCLUDED.evidence, mapped_by='llm'`,
@@ -1139,7 +1120,7 @@ export async function recordKnowledgePublication(
   p: { name: string; system: string; instance?: string | null; targetId: string;
        pageId: string; url?: string | null; contentHash: string; publishedBy?: string | null },
 ): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_publication(name, system, instance, target_id, page_id, url, content_hash, state, last_error, published_at, published_by, created_at, updated_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,'published',NULL,now(),$8,now(),now())
      ON CONFLICT (tenant_id, name, system, target_id) DO UPDATE SET
@@ -1153,7 +1134,7 @@ export async function recordKnowledgePublication(
 export async function markKnowledgePublicationFailed(
   name: string, system: string, targetId: string, err: string,
 ): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_publication(name, system, target_id, state, last_error, created_at, updated_at)
      VALUES($1,$2,$3,'failed',$4,now(),now())
      ON CONFLICT (tenant_id, name, system, target_id) DO UPDATE SET

@@ -28,6 +28,7 @@ import {
 } from '@lively/shell';
 import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, sayInto, svcTile, toast, touchText } from '@lively/ui';
 import { KIND_LABEL, unitDisplayName, type UnitIn } from './board-model.js';
+import { collectorSettingsHref } from '@lively/shell';
 import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './detail.js';
 import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
@@ -800,7 +801,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   welcome.hidden = true;
 
   //  머리 — 웹에서는 고급 설정을 걷는다(시안 «브라우저에서 연 가져오기» — 보기와 파일 올리기만).
-  const advLink = el('a', { class: 'btn btn-ghost btn-sm cnh-adv', href: '#/context', text: HUB_COPY.advanced }) as HTMLElement;
+  const advLink = el('a', { class: 'btn btn-ghost btn-sm cnh-adv', href: collectorSettingsHref(), text: HUB_COPY.advanced }) as HTMLElement;
   advLink.hidden = !drive;
   const head = el('header', { class: 'cnh-hd' }, el('h1', { class: 'cnh-title', tabindex: '-1', text: HUB_COPY.title }), el('div', { class: 'cnh-hd-r' }, advLink)) as HTMLElement;
   const lede = el('p', { class: 'cnh-lede', text: HUB_COPY.lede }) as HTMLElement;
@@ -2068,7 +2069,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           onclick: () => { closeDetail(); void begin(null, `${t.label}에서 모으는 범위를 바꾸고 싶어요. 지금 모으는 곳을 보여 주고, 무엇을 더하거나 뺄지 물어봐 주세요.`, HUB_COPY.whatScope(t.label)); } }),
         el('div', { class: 'cnh-d-ex', text: HUB_COPY.dScopeEx })) as HTMLElement : null,
       el('div', { class: 'cnh-d-links' },
-        el('a', { class: 'cnh-d-link cnh-d-adv', href: '#/context' }, HUB_COPY.dAdv, arrow()),
+        el('a', { class: 'cnh-d-link cnh-d-adv', href: collectorSettingsHref(t.pane) }, HUB_COPY.dAdv, arrow()),
         el('button', { class: 'cnh-d-link', type: 'button', onclick: () => { closeDetail(); if (drive) void begin(t); else openInApp([t], webNoteSub); } }, HUB_COPY.dRe, arrow()),
         offLink) as HTMLElement,
     ].filter((x): x is HTMLElement => !!x);

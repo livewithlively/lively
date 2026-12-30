@@ -13,7 +13,7 @@ import { withDistillDispatch } from "../distill/dispatch-lock.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import { nextCategoryBatches } from "../jobs/classify.js";
 import { mailLaneForRun, nextDistillBatches } from "../jobs/distill.js";
-import { DEFAULT_DUTY, DUTY_TABLES, LIVE_DUTY, settleDuties, type DutyTable } from "./in-charge.js";
+import { DEFAULT_DUTY, DUTY_TABLES, dutyUpdate, LIVE_DUTY, settleDuties, type DutyTable } from "./in-charge.js";
 
 /** 새로 세우는 증류 에이전트. 증류 업무만 맡는다 — 정기 업무를 따로 갖지 않고, 책임자만 말을 걸 수 있다. */
 export const DISTILL_AGENT: AppAgentDef = {
@@ -109,7 +109,7 @@ const setAgent = (c: Pick<typeof itemsPool, "query">, agent: string | null, join
 const assign = (agent: string, duties: Duty[], was: string | null, at: string): Promise<void> => withTx(async (c) => {
   await setAgent(c, agent, { ok: false, at, duties: duties.length, doing: { duties, was } });   // 먼저 — 되돌리기 · 넘기기와 같은 순서로 잠가야 서로 기다리지 않는다
   for (const d of duties) {
-    await c.query(`UPDATE ${d.table} SET agent_key = $2 WHERE id = $1`, [d.id, agent]);
+    await c.query(dutyUpdate[d.table] + `agent_key = $2 WHERE id = $1`, [d.id, agent]);
     if (d.requester) await c.query(`UPDATE org_distiller SET requester = $2, mail_owner = $2 WHERE id = $1 AND COALESCE(btrim(requester), '') = ''`, [d.id, d.requester]);
   }
 });
@@ -120,7 +120,7 @@ const stillDoing = async (c: Pick<typeof itemsPool, "query">, at: string): Promi
 const undo = (agent: string, { duties, was }: { duties: Duty[]; was: string | null }, at: string): Promise<boolean> => withTx(async (c) => {
   if (!await stillDoing(c, at)) return false;
   for (const d of duties) {
-    await c.query(`UPDATE ${d.table} SET agent_key = $2 WHERE id = $1 AND agent_key = $3`, [d.id, d.was, agent]);
+    await c.query(dutyUpdate[d.table] + `agent_key = $2 WHERE id = $1 AND agent_key = $3`, [d.id, d.was, agent]);
     if (d.requester) await c.query(`UPDATE org_distiller SET requester = NULL, mail_owner = NULL WHERE id = $1 AND requester = $2 AND mail_owner = $2`, [d.id, d.requester]);
   }
   await setAgent(c, was, null);
@@ -221,7 +221,7 @@ export async function handOverTo(agent: string, by: string | null, expected?: st
       const locked = (await c.query("SELECT stage FROM agent WHERE key=$1 FOR SHARE",[agent])).rows[0];
       if (!locked || ["retired","paused"].includes(locked.stage)) throw lively.error(409, "담당이 멈췄거나 물러났습니다. 다른 담당을 선택해 주세요.");
       await setAgent(c, agent, null, by);
-      if (was && was !== agent) for (const table of DUTY_TABLES) await c.query(`UPDATE ${table} SET agent_key = $1 WHERE agent_key = $2`, [agent, was]);
+      if (was && was !== agent) for (const table of DUTY_TABLES) await c.query(dutyUpdate[table] + `agent_key = $1 WHERE agent_key = $2`, [agent, was]);
     });
     return { was };
   }, { waitMs: 15_000 });

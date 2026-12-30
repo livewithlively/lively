@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import definitions from "./app-data-owners.json" with { type: "json" };
+import { tables as definitions } from "../apps/providers/definitions.js";
 import { applyDataSteps, appStorePolicy, dataPolicy, registeredTables, tablePolicies, type DataStep } from "./app-data.js";
 
 assert.equal(new Set(registeredTables().map(t => t.table)).size, Object.values(definitions).flat().length);
@@ -15,9 +15,9 @@ assert.equal(appStorePolicy(false).restore, "snapshot");
 assert.equal(appStorePolicy(true).protectColumns, "existing");
 assert.equal(dataPolicy("app:browser/bookmarks")?.files, "app-folder");
 assert.equal(dataPolicy("app:other/bookmarks"), undefined);
-assert.throws(() => tablePolicies({ ...definitions, works: ["project"] }));
-assert.throws(() => tablePolicies({ ...definitions, works: [""] }));
-assert.throws(() => tablePolicies({ ...definitions, works: ["app:browser/new"] }));
+assert.throws(() => tablePolicies({ ...definitions, dashboard: ["project"] }));
+assert.throws(() => tablePolicies({ ...definitions, dashboard: [""] }));
+assert.throws(() => tablePolicies({ ...definitions, dashboard: ["app:browser/new"] }));
 
 const applied: string[] = [];
 const step = (name: string, phase: DataStep["phase"], tables: readonly string[] = ["project"]): DataStep => ({

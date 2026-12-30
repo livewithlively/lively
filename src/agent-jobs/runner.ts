@@ -809,7 +809,9 @@ export const TOOL_SEARCH_MIN = 100;
 export const COMPUTER_DENIED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendMessage", "ListAgents",
   "EnterWorktree", "ExitWorktree", "ReportFindings", "SendToProject", "SendToProjectContext"];
 export function claudeJobArgv(o: {
-  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
+  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean;
+  /** 웍스 안내만 추가할 때는 기존 작업 폴더의 설정 출처를 바꾸지 않는다. */
+  guideOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
   /**
    * #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 열고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다.
    *  하네스가 설정 파일을 하나도 읽지 않는다(`--setting-sources ""`). 셸이 있는 실행은 설정 파일을 고칠 수 있고, 하네스는 고친 것을 도는 중에도 따른다.
@@ -831,7 +833,7 @@ export function claudeJobArgv(o: {
     ...(o.computer ? ["--disallowedTools", COMPUTER_DENIED.join(",")] : o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
-    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
+    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : (o.system && !o.guideOnly) || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),

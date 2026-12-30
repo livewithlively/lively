@@ -120,12 +120,13 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
       id: "beta", kind: "installed", session_id: session.scope.sessionId,
     }, session.mcp, { source: "mcp" })).groups.find(group => group.kind === "hooks");
     assert.equal((await shownHook(explicit))?.items[0]?.applied, true);
-    assert.equal(await shownHook(defaultHooks), undefined);
-    assert.equal(await shownHook(one), undefined);
+    assert.doesNotMatch(JSON.stringify(await shownHook(explicit)),/content_hash|source_code|[a-f0-9]{64}/);
+    assert.equal((await shownHook(defaultHooks))?.items[0]?.applied, false);
+    assert.equal((await shownHook(one))?.items[0]?.applied, false);
     await assert.rejects(start("box-one-31003000", "alpha", harness, [appHook]), e => e.status === 400);
     await sql("UPDATE org_hook SET version=2 WHERE id=$1", [appHook]);
     assert.deepEqual(await hooks(explicit), ["beta"]);
-    assert.equal(await shownHook(explicit), undefined);
+    assert.equal((await shownHook(explicit))?.items[0]?.applied, false);
     await sql("UPDATE org_hook SET version=1, source_code='다른 내용' WHERE id=$1", [appHook]);
     assert.deepEqual(await hooks(explicit), ["beta"]);
     await sql("UPDATE org_hook SET source_code=$1 WHERE id=$2", [body, appHook]);
@@ -156,7 +157,7 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     }
     await detachAppRow(explicit.scope.sessionId, "beta");
     assert.deepEqual(await hooks(explicit), ["beta"]);
-    assert.equal(await shownHook(explicit), undefined);
+    assert.equal((await shownHook(explicit))?.items[0]?.applied, false);
     console.log("ok  앱 속성은 승인 판을 쓰는 대화에서만 전용 훅이 적용됐다고 표시한다");
     console.log("ok  파일 없는 앱도 승인된 판과 원문이 맞고 명시한 대화에 연결돼 있을 때만 전용 훅을 보낸다");
     await r(sessionHooks(one.hook, two.scope));
@@ -195,6 +196,10 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
         assert.equal(rest(name),false,name);
       await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
         VALUES ('knowledge-recall','소환','UserPromptSubmit','all',$1,$2,true,1)`,[body,hash]);
+      // 브레인을 선택하지 않은 대화에서 이름만 적으면 사용할 수 없다. 독립적인 웍스 배정이 있을 때만 허용한다.
+      await assert.rejects(start("box-one-3100400d","alpha",harness,["knowledge-recall"],[]),e=>e?.status===400);
+      await sql(`INSERT INTO org_harness_rule(asset_kind,asset_id,subject_kind,subject_id,rule)
+        VALUES('hook','knowledge-recall','member',$1,'on')`,[memberId]);
       const recall = await start("box-one-3100400e","alpha",harness,["knowledge-recall"],[]);
       const live = await sessionToolFilter(recall.hook,"rest");
       assert.equal(live("knowledge_recall"),true);
@@ -207,6 +212,37 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     }
     assert.equal((await sessionToolFilter({ ...one.mcp, userId: "other" }))("store_query"), false);
     await withTenant(B, async () => assert.equal((await sessionToolFilter(one.mcp))("store_query"), false));
+    {
+      await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
+        VALUES ('session-apps-inject','앱 안내','UserPromptSubmit','all',$1,$2,true,1)`,[body,hash]);
+      await sql(`UPDATE org_app SET manifest='{"agent":{"instructions":"알림 확인"}}' WHERE id='alpha'`);
+      const id="box-one-31441117";
+      const live=await start(id,"alpha",harness,["session-apps-inject"],[]);
+      const read = async () => (await reading.handler({id:"alpha",kind:"installed",session_id:id}, live.mcp))
+        .groups.find(g=>g.kind==="instructions").items[0];
+      const call = name => sessionAppsCapabilities.find(c=>c.name===name).handler;
+      const guide = async () => (await call("session_apps")({session_id:id},live.hook)).apps[0].delivery;
+      const delivery = await guide();
+      assert.match(delivery,/^[a-f0-9]{64}$/);
+      const reply = (who,tag=delivery)=>call("session_app_instructions_applied")({session_id:id,deliveries:[{app_id:"alpha",delivery:tag}]},who);
+      assert.equal((await read()).applied,null);
+      await r(reply(live.mcp));
+      await r(reply(one.hook));
+      assert.equal((await reply(live.hook,"b".repeat(64))).recorded,0);
+      assert.equal((await read()).applied,null);
+      assert.equal((await reply(live.hook)).recorded,1);
+      assert.equal((await read()).applied,true);
+      await sql(`UPDATE org_app SET manifest='{"agent":{"instructions":"고친 안내"}}' WHERE id='alpha'`);
+      assert.equal((await read()).applied,false);
+      assert.equal((await reply(live.hook)).recorded,0);
+      assert.equal((await reply(live.hook,await guide())).recorded,1);
+      await detachAppRow(id,"alpha");
+      assert.equal((await read()).applied,false);
+      assert.equal((await reply(live.hook)).recorded,0);
+      await sql("UPDATE org_hook SET enabled=false WHERE id='session-apps-inject'");
+      await sql(`UPDATE org_app SET manifest='{}' WHERE id='alpha'`);
+      console.log("ok  선택한 앱의 현재 지침을 같은 실행의 허용된 훅이 회신해야 적용으로 보인다");
+    }
     const limited = await start("box-one-88c9dd11", "alpha", "claude", ["alpha"], ["store_tables", "file_address"]);
     const limitedId = limited.scope.sessionId;
     const { attachAppRow } = await import("../../dist/apps/session-apps.js");
@@ -272,7 +308,16 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     await r(open("box-guest-39000002", "guest", sid));
     assert.equal(started.includes("box-guest-39000002"), false);
     const guestCopy = await open("box-guest-39000003", "guest", undefined, {});
-    assert.equal(guestCopy.scope, undefined);
+    // 새 대화는 비어 있는 선택에도 자기 자격을 갖는다. 주인의 앱, 스킬과 도구 선택은 복사하지 않는다.
+    assert.equal(guestCopy.scope.sessionId,guestCopy.id);
+    assert.equal(guestCopy.mcp.sessionCredential.sessionId,guestCopy.id);
+    assert.equal(guestCopy.mcp.userId,"guest");
+    const guestState=await sessionAssetsFor(guestCopy.mcp,guestCopy.id);
+    assert.deepEqual(guestState.apps,[]);
+    assert.equal(guestState.tools,undefined);
+    assert.equal(guestState.active.some(a=>a.source.startsWith("app:")),false);
+    assert.deepEqual((await hooks(guestCopy)).sort(),["alpha","beta"]);
+    await r(requireSessionAssetAccess(guestCopy.mcp,sid));
     assert.deepEqual(await listAttachedApps(guestCopy.id), []);
     const empty = await open("box-one-39000004", memberId, undefined, { apps: [], hooks: [], skills: [] });
     const emptyCopy = await open("box-one-39000005", memberId, empty.id);

@@ -10,6 +10,7 @@
 //   · 이미 깔았으면(시각이 있으면) 다시 깔지 않는다 — 사람이 끄거나 지운 잡을 hello 마다 되살리지 않는다.
 //   · 잡 id 가 이미 있으면(예전에 깐 것) 손대지 않는다(insertCronJobIfAbsent).
 //  실행 신원 = 그 노드의 주인(enabled_by = "default"). 공유를 끄면 이 잡은 끄지 않는다(node-pin-store.disablePinnedJobsOnUnshare).
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { insertCronJobIfAbsent } from "../org/cron-store.js";
@@ -41,7 +42,7 @@ export async function ensureNodeActionDefaults(nodeId: string, caps: readonly st
   const node = await getNode(nodeId);
   if (!node) return "no_node";
   if (!node.owner_member) return "no_owner";
-  const claimed = await itemsPool.query(
+  const claimed = await dataStores.runtime(itemsPool).query(
     `UPDATE org_node SET action_defaults_at=now(), updated_at=now() WHERE id=$1 AND action_defaults_at IS NULL RETURNING id`, [nodeId]);
   if (!claimed.rowCount) return "already";
   try {
@@ -59,7 +60,7 @@ export async function ensureNodeActionDefaults(nodeId: string, caps: readonly st
     });
   } catch (e) {
     //  잡을 못 만들었으면 표시를 되돌린다 — 다음 hello 가 다시 시도한다(표시만 남으면 영영 안 깔린다).
-    await itemsPool.query(`UPDATE org_node SET action_defaults_at=NULL WHERE id=$1`, [nodeId]).catch(() => { /* 다음 hello 에서 «already» 로 남는다 */ });
+    await dataStores.runtime(itemsPool).query(`UPDATE org_node SET action_defaults_at=NULL WHERE id=$1`, [nodeId]).catch(() => { /* 다음 hello 에서 «already» 로 남는다 */ });
     throw e;
   }
   return "installed";

@@ -6,7 +6,8 @@
 //  안쪽이 객체인 입력(선택지 · 예상 · 근거 …)은 꼴을 설명 글에 적는다(코어의 입력 스키마는 맨 위가 평평한 객체여야 한다 — capabilities/types.ts).
 //  쓰는 도구는 모두 op_key(재시도 열쇠)를 받는다. 정의에 없는 입력은 구현이 거절한다.
 import { z } from "zod";
-import { triggerPatch } from "../agent-runtime/work-trigger.js";
+import { signalSample, triggerPatch } from "../agent-runtime/work-trigger.js";
+import { DUTY_TRIGGERS_MAX } from "../agent-runtime/duty-format.js";
 import { dutyOptions } from "../agent-runtime/work-settings.js";
 
 export interface RecordToolSpec {
@@ -32,6 +33,8 @@ const ints = (d: string) => z.array(z.number().int()).optional().describe(d);
 const strs = (d: string) => z.array(z.string()).optional().describe(d);
 
 const dutyEdit = {
+  recommendation:z.object({app:z.string().min(1),template:z.string().min(1),revision:z.string().min(1)}).strict()
+    .optional().describe("앱의 제안에서 시작한 업무는 추천 앱과 추천안의 이름·판을 함께 확인합니다."),
   undo: int("되돌릴 업무 변경 번호. patch와 remove를 함께 쓰지 않습니다."),
   reason: str("바꾸는 이유"),
   agent: str("에이전트 이름. 자신의 실행에서는 생략할 수 있습니다."),
@@ -39,13 +42,15 @@ const dutyEdit = {
   revision: str("agent_duties에서 받은 최신 판. 저장할 때 필요합니다."),
   patch: z.object({
     title: str("업무 제목"), task_md: str("일할 때 할 일"), cron: str("정기 실행 시각. 비우면 예약만 해제합니다."),
+    task_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional().describe("결과를 연결할 과업 번호입니다. null로 해제합니다."),
+    asked_by: z.literal("me").nullable().optional().describe("예약을 직접 부탁한 본인이면 me로 지정합니다. 그 사람의 AI 계정부터 사용하며 null로 해제합니다. 에이전트가 대신 지정할 수 없습니다."),
     enabled: bool("업무 활성화 여부"), timeout_min: z.number().int().nullable().optional().describe("실행 제한 시간(분), null은 기본값"),
     execution: dutyOptions.nullable().optional().describe("모델·추론 강도·도구와 자산 선택, 읽기 전용, 완료 조건과 응답 방식을 지정합니다. null은 전체 초기화입니다."),
   }).strict().optional(),
   triggers: z.array(z.object({
     trigger: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/), revision:z.number().int().min(0),
     patch: triggerPatch,
-  }).strict()).min(1).max(24).optional().describe("함께 만들거나 변경할 앱 호출 규칙입니다. trigger는 규칙 이름, revision은 첫 등록 시 0, patch에 kind·app·name·조건을 적습니다. 이 업무에만 연결하며 한 건이라도 실패하면 모두 적용하지 않습니다."),
+  }).strict()).min(1).max(DUTY_TRIGGERS_MAX).optional().describe("함께 만들거나 변경할 앱 호출 규칙입니다. trigger는 규칙 이름, revision은 첫 등록 시 0, patch에 kind·app·name·조건을 적습니다. 이 업무에만 연결하며 한 건이라도 실패하면 모두 적용하지 않습니다."),
   remove: bool("이 업무와 연결된 일정을 함께 보관합니다. patch와 함께 쓸 수 없습니다."),
   apply: bool("책임자가 직접 확정할 때 씁니다. 에이전트의 자기 업무에는 필요 없습니다."),
 };
@@ -407,8 +412,8 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "principle_propose", tool: "principle_propose", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/principles/propose" },
-    title: "일하는 방식(원칙) 고치기",
-    description: "원칙을 더하거나(add), 옛 원칙을 대신하거나(add 의 supersedes_id), 내리거나(retire), 있는 원칙에 반대되는 경험 · 선례로 치지 않는 경험을 붙이거나(add_cases), 전사 원칙으로 올리자고 낸다(promote). 에이전트가 내는 원칙에는 그것이 나온 결정(cases)이 하나 이상 있어야 한다 — 원칙은 교훈만 담고 경험은 따로 남는다.",
+    title: "공식 원칙 변경 제안",
+    description: "결정에 근거한 공식 원칙을 추가(add)·교체(add의 supersedes_id)·철회(retire)하거나, 반례와 예외를 연결(add_cases)하고 전사 원칙으로 제안한다(promote). 에이전트는 근거가 된 결정(cases)을 하나 이상 적는다. 승인된 담당 원칙은 업무 기억에 남는다. 개인 교훈은 기억을 허용한 자리에서 knowledge_save(memory:true)로 남긴다.",
     input: {
       agent: str("에이전트 key(생략 = 이 세션의 에이전트)"),
       company: bool("전사 원칙이면 true"),
@@ -473,8 +478,8 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "agent_trigger_preview", tool: "agent_trigger_preview", face: "mcp", kind: "read", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger/preview" },
-    title: "호출 규칙 미리보기", description: "설정의 변경 전후와 승인 필요 여부를 확인합니다. 저장하거나 실행하지 않습니다.",
-    input: triggerEdit,
+    title: "호출 규칙 미리보기", description: "설정의 변경 전후와 승인 필요 여부를 확인합니다. sample을 주면 가상 사건의 조건·업무 권한·중복·남은 횟수를 확인합니다. 저장하거나 실행하지 않습니다.",
+    input: {...triggerEdit,sample:signalSample.optional().describe("가상 사건의 event_id와 fields입니다. 기존 규칙을 시험할 때는 patch를 생략해도 됩니다.")},
   },
   {
     name: "agent_trigger_set", tool: "agent_trigger_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger" },
@@ -573,6 +578,26 @@ const specs: RecordToolSpec[] = [
       all: bool("관리자가 전부 볼 때"),
       member: str("관리자가 다른 사람의 판정함을 볼 때"),
     },
+  },
+  {
+    name: "agent_retirement", tool: "agent_retirement", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/retirement" },
+    title: "은퇴 전에 확인할 연결",
+    description: "담당 업무와 호출, 예약, 진행 중인 위탁과 대화, 후임에게 옮길 수 있는 연결을 확인합니다.",
+    input: { agent: str("현재 담당의 키") },
+  },
+  {
+    name: "agent_connection_set", tool: "agent_connection_set", face: "human", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/connection" },
+    title: "슬랙 호출 승인 변경",
+    description: "관리자가 확인한 슬랙 호출 한 건을 켜거나 끕니다. 봇과 채널, 다른 호출은 유지합니다.",
+    input: { agent: str("담당의 키"), connection: str("확인한 슬랙 호출의 키"), revision: str("연결 목록의 판"),
+      enabled: z.boolean().describe("호출 허용 여부"), reason: str("허용 여부를 바꾸는 이유") },
+  },
+  {
+    name: "agent_handover", tool: "agent_handover", face: "human", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/handover" },
+    title: "후임에게 업무와 호출 넘기기",
+    description: "확인한 연결만 후임의 기존 권한으로 옮깁니다. 대화·기억과 자격은 이전하지 않습니다.",
+    input: { agent: str("현재 담당의 키"), successor: str("새 담당의 키"),
+      revision: str("은퇴 전에 확인한 연결의 판"), connections: strs("옮기기로 고른 연결의 키"), reason: str("담당을 바꾸는 이유") },
   },
   {
     name: "agent_exposure", tool: "agent_exposure", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/exposure" },

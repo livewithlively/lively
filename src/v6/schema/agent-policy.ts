@@ -31,12 +31,25 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     ALTER TABLE session_run ADD COLUMN IF NOT EXISTS settings JSONB;
     CREATE INDEX IF NOT EXISTS session_run_owner_idx ON session_run(owner,started_at DESC,id DESC);
     CREATE INDEX IF NOT EXISTS session_run_session_idx ON session_run(session_id,id DESC);
-    CREATE UNIQUE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id) WHERE ended_at IS NULL;
+    ALTER TABLE session_run ADD COLUMN IF NOT EXISTS request_ref TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS session_run_request_idx ON session_run(session_id,request_ref)
+      WHERE request_ref IS NOT NULL;
+    -- 접수의 유일성은 요청 번호가 맡는다. 열린 실행을 찾는 인덱스 이름은 그대로 두어
+    -- 구판으로 복귀해도 같은 세션의 두 요청을 한 건으로 강제하거나 지우지 않는다.
+    DO $active_runs$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pg_index WHERE indrelid='session_run'::regclass
+        AND indexrelid=to_regclass('session_run_active_idx') AND indisunique) THEN
+        DROP INDEX IF EXISTS session_run_active_idx;
+      END IF;
+    END $active_runs$;
+    CREATE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id,id DESC) WHERE ended_at IS NULL;
     CREATE TABLE IF NOT EXISTS session_run_segment(
       id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
       harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
       started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ended_at TIMESTAMPTZ, UNIQUE(run_id,n));
     ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS attempt_ref TEXT;
+    ALTER TABLE session_run_segment ADD COLUMN IF NOT EXISTS applied_settings JSONB;
     CREATE INDEX IF NOT EXISTS session_run_segment_session_idx ON session_run_segment(session_id,run_id);
     CREATE INDEX IF NOT EXISTS session_run_segment_events_idx ON session_run_segment USING gin(events);
 
@@ -52,6 +65,11 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_work_trigger_source_idx
       ON agent_work_trigger((spec->>'app'),(spec->>'name'),(spec->>'kind')) WHERE NOT archived;
 
+    -- 원본을 저장한 거래와 구독별 접수 사이에만 남는 발행 기록. 처리 뒤에는 사건 번호가 실행 대기열에 남는다.
+    CREATE TABLE IF NOT EXISTS agent_event_outbox(
+      event_id TEXT PRIMARY KEY, app_id TEXT NOT NULL, signal JSONB NOT NULL, cause JSONB NOT NULL,
+      recipients JSONB NOT NULL, attempts INT NOT NULL DEFAULT 0, available_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS agent_event_outbox_ready_idx ON agent_event_outbox(available_at,event_id);
     CREATE TABLE IF NOT EXISTS agent_event_queue(
       id TEXT PRIMARY KEY, app_id TEXT NOT NULL, app_install TEXT NOT NULL, app_version TEXT NOT NULL, sender TEXT NOT NULL,
       agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, trigger_revision INT NOT NULL, duty_key TEXT NOT NULL,
@@ -62,6 +80,14 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS agent_event_queue_ready_idx ON agent_event_queue(available_at) WHERE state IN ('queued','starting');
     CREATE INDEX IF NOT EXISTS agent_event_queue_source_idx ON agent_event_queue(app_id,source_ref);
     CREATE INDEX IF NOT EXISTS agent_event_queue_trigger_idx ON agent_event_queue(agent_key,trigger_key,created_at);
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS origin JSONB;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS chain_root TEXT;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+    ALTER TABLE agent_event_queue ADD COLUMN IF NOT EXISTS priority INT NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_chain_idx ON agent_event_queue(chain_root,agent_key,duty_key)
+      WHERE chain_root IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_repeat_idx ON agent_event_queue(dedupe_key,created_at)
+      WHERE dedupe_key IS NOT NULL;
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_default(

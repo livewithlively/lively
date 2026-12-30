@@ -1,6 +1,8 @@
 // 작업 컨테이너 작업 행(org_agent_job) — 읽고 쓰기만 한다 (#4490 앱 v2-11). 판정은 plan.ts, 흐름은 service.ts.
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 판의 콜백도 그 테넌트의 mcp.sock 으로 오므로 남의 작업 행은 안 보인다.
 //  상태를 바꾸는 쓰기는 전부 «지금 상태가 이것일 때만» 조건을 단다 — 청/녹 두 슬롯·감시·판 보고가 겹쳐도 한 번만 넘어간다.
+import { dataStores } from "../db/data-stores.js";
+import type { StandaloneJobReport } from "../agent-runtime/standalone-job.js";
 import crypto from "node:crypto";
 import { itemsPool, q, withTx } from "../db/client.js";
 import { planClaims, PRUNE_BATCH, type AgentJobStatus, type AgentJobStep, type ClaimCandidate } from "./plan.js";
@@ -193,7 +195,7 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const nodeRef = j.nodeId ? param(j.nodeId) : null;   // #6667 agentJobNode 머리말(롤 창)
     const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}${nodeRef ? `, node_id` : ""}`;
     const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}${nodeRef ? `, ${nodeRef}` : ""}`;
-    const rows = await q(c,
+    const rows = await q(dataStores.agents(c),
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15${extraVals}) RETURNING ${COLS}`,
@@ -209,7 +211,7 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
  *  dir = 게이트웨이가 지켜보는 판의 폴더(plan.isWatched). 스스로 말하는 판에는 없다.
  */
 export async function insertWorkJob(c: Db, j: { memberId: string; harness: string; label: string; timeoutSec: number; sessionId: string; segment: number; node: string; bootHash: string; dir?: string }): Promise<number> {
-  const rows = await q(c,
+  const rows = await q(dataStores.agents(c),
     `INSERT INTO org_agent_job(status, requester, account_kind, cwd, harness, label, prompt, timeout_sec, session_id, boot_hash, fail_hash, claimed_at, attempts, ${RUN_SEGMENT_COL}, node_id)
      VALUES('starting', 'lively:' || $1::text, 'subscription', $9, $2, $3, '', $4, $5, $6, $6, now(), 1, $7, $8) RETURNING id`,
     [j.memberId, j.harness, j.label, j.timeoutSec, j.sessionId, j.bootHash, j.segment, j.node, j.dir ?? "."]);
@@ -302,6 +304,28 @@ export async function agentJobRunSegment(id: number): Promise<number | null> {
     throw e;
   }
 }
+/**
+ * 한 번 실행하는 작업은 기존 작업으로 추적한다. 대화·위탁에 이미 구간이 있으면 그쪽의 수신 기록만 쓴다.
+ * 전환 중 새 칸이 없던 판에서도 기존 작업 조회와 수신 처리는 계속할 수 있다.
+ */
+export async function recordStandaloneJob(id: number, report: StandaloneJobReport): Promise<void> {
+  const { received: _received, ...prepared } = report;
+  await dataStores.agents(itemsPool).query(
+    `UPDATE org_agent_job SET standalone_settings=$2::jsonb
+      WHERE id=$1 AND status='running' AND run_segment IS NULL AND standalone_settings IS NULL`,
+    [id, JSON.stringify(prepared)]);
+}
+
+export async function standaloneJobReport(id: number): Promise<StandaloneJobReport | null> {
+  try {
+    const row = await q(itemsPool, `SELECT standalone_settings FROM org_agent_job WHERE id=$1 AND run_segment IS NULL`, [id]);
+    return (row[0]?.standalone_settings as StandaloneJobReport | null) ?? null;
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42703") return null;
+    throw e;
+  }
+}
+
 /** 그 구간을 돌리는 작업(없으면 null). */
 export async function agentJobOfSegment(segmentId: number): Promise<number | null> {
   const v = (await q(itemsPool, `SELECT id FROM org_agent_job WHERE ${RUN_SEGMENT_COL}=$1`, [segmentId]))[0]?.id;
@@ -406,7 +430,7 @@ const undefinedColumn = (e: unknown): boolean => (e as { code?: string })?.code 
 export async function setAgentJobTranscript(id: number, conv: string, gz: Buffer, rawBytes: number, o: { subscription?: boolean } = {}): Promise<boolean> {
   try {
     //  구독 작업은 o.subscription(#5082 도커 실행면 — 대화가 홈에 남지 않는다)이거나 홈 없는 작업(#6667 — 빈 설정 폴더에서 돈다)일 때만 적는다.
-    const r = await q(itemsPool,
+    const r = await q(dataStores.agents(itemsPool),
       `UPDATE org_agent_job SET transcript=$2, transcript_conv=$3, transcript_bytes=$4, updated_at=now()
         WHERE id=$1 AND status='running' AND (account_kind='api_key' OR (account_kind='subscription' AND ($5::boolean OR homeless))) AND transcript IS NULL RETURNING id`, [id, gz, conv, rawBytes, o.subscription === true]);
     return r.length > 0;
@@ -446,7 +470,7 @@ export async function agentJobTranscriptConv(id: number): Promise<string | null>
 export const STEPS_COL = "steps";
 export async function setAgentJobSteps(id: number, steps: AgentJobStep[]): Promise<boolean> {
   try {
-    const r = await q(itemsPool, `UPDATE org_agent_job SET ${STEPS_COL}=$2::jsonb, updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [id, JSON.stringify(steps)]);
+    const r = await q(dataStores.agents(itemsPool), `UPDATE org_agent_job SET ${STEPS_COL}=$2::jsonb, updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [id, JSON.stringify(steps)]);
     return r.length > 0;
   } catch (e) {
     if (undefinedColumn(e)) return false;   // 마이그레이션 전(머리말)
@@ -473,7 +497,7 @@ export async function pruneAgentJobTranscripts(keepDays: number, batch: number =
   const days = Math.floor(keepDays);
   if (!(days >= 0)) return 0;
   try {
-    const r = await itemsPool.query(
+    const r = await dataStores.agents(itemsPool).query(
       `UPDATE org_agent_job SET transcript=NULL, transcript_conv=NULL, transcript_bytes=NULL WHERE id IN (
          SELECT id FROM org_agent_job
           WHERE transcript IS NOT NULL AND status IN ('done','failed','timeout','canceled') AND ended_at < now() - make_interval(days => $1)
@@ -525,7 +549,7 @@ export async function claimAgentJobs(
       const m = mint(id);
       //  «대기 중이고 취소 요청이 없을 때만» — 고른 뒤 다른 쪽(취소 · 감시 — 잠금 밖)이 끝냈거나 취소를 걸었으면 넘기지 않는다.
       //   지난 띄우기 실패 사유(error)는 비운다(도는 작업에 «다시 기다립니다» 가 남지 않게) · 시도 횟수를 센다.
-      const rows = await q(c,
+      const rows = await q(dataStores.agents(c),
         `UPDATE org_agent_job SET status='starting', claimed_at=now(), session_id=$2, boot_hash=$3, fail_hash=$3, error=NULL, attempts=attempts+1, updated_at=now()
           WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING ${COLS}`, [id, m.sessionId, m.boot.hash]);
       const row = norm(rows[0]);
@@ -562,7 +586,7 @@ export async function getAgentJobAuth(id: number): Promise<AgentJobAuthRow | nul
  *  문장에 붙는다). 돌려주는 것: 되돌렸나(false 면 부르는 쪽이 그 작업을 실패로 끝낸다).
  */
 export async function requeueAgentJob(id: number, why: string, maxAttempts: number): Promise<boolean> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_agent_job SET status='queued', session_id=NULL, boot_hash=NULL, fail_hash=NULL, claimed_at=NULL, error=$2, updated_at=now()
       WHERE id=$1 AND status='starting' AND NOT cancel_requested AND attempts < $3 RETURNING id`, [id, why, maxAttempts]);
   return rows.length > 0;
@@ -584,7 +608,7 @@ export async function isAgentJobToken(hashPrefix: string): Promise<boolean> {
  *  ⚠ 대조(secretMatches)는 부르는 쪽이 이 문장 **앞**에서 한다 — 여기선 «아직 starting 이고 부트 비밀이 남아 있나» 만 본다.
  */
 export async function bootAgentJob(id: number, bootHash: string, secretHash: string, db: Db = itemsPool): Promise<AgentJobRow | null> {
-  const rows = await q(db,
+  const rows = await q(dataStores.agents(db),
     `UPDATE org_agent_job SET status='running', started_at=now(), last_tick_at=now(), boot_hash=NULL, secret_hash=$3, updated_at=now()
       WHERE id=$1 AND status='starting' AND boot_hash=$2 RETURNING ${COLS}`, [id, bootHash, secretHash]);
   return norm(rows[0]);
@@ -594,7 +618,7 @@ export async function bootAgentJob(id: number, bootHash: string, secretHash: str
  * 판에 줄 라이블리 토큰의 해시를 단다(끝날 때 폐기한다). 도는 작업에만 — 그 사이 끝났으면 false(부르는 쪽이 그 토큰을 바로 폐기한다).
  */
 export async function setAgentJobMcpToken(id: number, tokenHash: string): Promise<boolean> {
-  const rows = await q(itemsPool, `UPDATE org_agent_job SET mcp_token_hash=$2, updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [id, tokenHash]);
+  const rows = await q(dataStores.agents(itemsPool), `UPDATE org_agent_job SET mcp_token_hash=$2, updated_at=now() WHERE id=$1 AND status='running' RETURNING id`, [id, tokenHash]);
   return rows.length > 0;
 }
 
@@ -603,7 +627,7 @@ export async function setAgentJobMcpToken(id: number, tokenHash: string): Promis
  *  첫 박동이 시작 실패 보고 비밀(fail_hash)을 지운다(#4829) — 박동한 판은 살아 있으니 «시작하지 못했다» 로 끝낼 길을 닫는다.
  */
 export async function tickAgentJob(id: number, o: { tail: string; conversationId: string | null }): Promise<{ cancel: boolean } | null> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_agent_job SET last_tick_at=now(), output_tail=$2, conversation_id=COALESCE($3, conversation_id), fail_hash=NULL, updated_at=now()
       WHERE id=$1 AND status='running' RETURNING cancel_requested`, [id, o.tail, o.conversationId]);
   return rows.length ? { cancel: rows[0].cancel_requested === true } : null;
@@ -627,7 +651,7 @@ export async function finishAgentJob(id: number, o: {
 }): Promise<AgentJobRow | null> {
   const from = (o.from ?? ["queued", "starting", "running"]) as string[];
   const silent = o.silentSec != null && Number.isFinite(o.silentSec) ? Math.max(0, Math.floor(o.silentSec)) : null;
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_agent_job SET status=$2,
             error = CASE WHEN $2 = 'canceled' AND cancel_reason IS NOT NULL THEN cancel_reason ELSE $3 END,
             result=COALESCE($4::jsonb, result), exit_code=COALESCE($5, exit_code),
@@ -648,7 +672,7 @@ export async function finishAgentJob(id: number, o: {
  *  result = 끝난 모양의 표시(위탁의 판만 — agent-runtime/delegated.endOf 가 읽는다).
  */
 export async function failBootAgentJob(id: number, failHash: string, error: string, result: object | null = null): Promise<AgentJobRow | null> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_agent_job SET status='failed', error=$3, result=COALESCE($4::jsonb, result), ended_at=now(), boot_hash=NULL, fail_hash=NULL, updated_at=now(),
             reaped = (session_id IS NULL AND mcp_token_hash IS NULL)
       WHERE id=$1 AND fail_hash=$2 AND status IN ('starting','running')
@@ -661,7 +685,7 @@ export async function failBootAgentJob(id: number, failHash: string, error: stri
  *  reason: 사람이 아닌 쪽이 멈출 때의 사유(앱 동의를 거둠 등) — 끝날 때 오류 문장이 된다. 사람이 누른 취소는 비운다.
  */
 export async function requestCancelAgentJob(id: number, reason: string | null = null): Promise<AgentJobRow | null> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_agent_job SET cancel_requested=true, cancel_reason=COALESCE($2, cancel_reason), updated_at=now()
       WHERE id=$1 AND status IN ('queued','starting','running') RETURNING ${COLS}`, [id, reason]);
   return norm(rows[0]);
@@ -669,7 +693,7 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
 
 /** 걷은 것으로 적은 작업을 다시 걷게 한다(#6830) — 닫힌 뒤에야 판이 떴다. 열린 작업이면 손대지 않는다. */
 export async function unreapAgentJob(id: number): Promise<boolean> {
-  return (await q(itemsPool, `UPDATE org_agent_job SET reaped=false, updated_at=now() WHERE id=$1 AND status NOT IN ('queued','starting','running') RETURNING id`, [id])).length > 0;
+  return (await q(dataStores.agents(itemsPool), `UPDATE org_agent_job SET reaped=false, updated_at=now() WHERE id=$1 AND status NOT IN ('queued','starting','running') RETURNING id`, [id])).length > 0;
 }
 
 /**
@@ -696,7 +720,7 @@ export async function openAgentJobs(limit = 1000): Promise<AgentJobSweepRow[]> {
 export async function pruneAgentJobs(keepDays: number, batch: number = PRUNE_BATCH): Promise<number> {
   const days = Math.floor(keepDays);
   if (!(days >= 1)) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_agent_job WHERE id IN (
        SELECT id FROM org_agent_job
         WHERE reaped = true AND status IN ('done','failed','timeout','canceled') AND ended_at < now() - make_interval(days => $1)
@@ -707,7 +731,7 @@ export async function pruneAgentJobs(keepDays: number, batch: number = PRUNE_BAT
 
 /** 걷기를 마쳤다 — 종료 신호(kill-session 성공 또는 이미 없다는 확답)를 보냈고 토큰을 폐기했다. 컨테이너 철거 자체는 브로커(#4696) 몫이다. */
 export async function markAgentJobReaped(id: number): Promise<void> {
-  await q(itemsPool, `UPDATE org_agent_job SET reaped=true, updated_at=now() WHERE id=$1 AND status IN ('done','failed','timeout','canceled')`, [id]);
+  await q(dataStores.agents(itemsPool), `UPDATE org_agent_job SET reaped=true, updated_at=now() WHERE id=$1 AND status IN ('done','failed','timeout','canceled')`, [id]);
 }
 
 export interface AgentJobListFilter { requester?: string | null; appId?: string | null; status?: string | null; limit: number }
@@ -751,8 +775,8 @@ export async function agentJobPolicyRow(): Promise<Record<string, unknown>> {
   return row && typeof row === "object" && !Array.isArray(row) ? row as Record<string, unknown> : {};
 }
 export async function writeAgentJobPolicyRow(next: Record<string, number>): Promise<void> {
-  const args = [JSON.stringify(next)], put = async (): Promise<boolean> => !!(await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, args)).rowCount;
+  const args = [JSON.stringify(next)], put = async (): Promise<boolean> => !!(await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, args)).rowCount;
   if (await put()) return;
   //  설정 줄이 아직 없는 새 워크스페이스 — 고치기만 하면 저장했다고 답하고 값은 어디에도 남지 않는다(계정 서버는 전달했다고 적는다).
-  if (!(await itemsPool.query(`INSERT INTO org_runtime_config(id, agent_job_policy) VALUES(1, $1::jsonb) ON CONFLICT DO NOTHING`, args)).rowCount) await put();
+  if (!(await dataStores.agents(itemsPool).query(`INSERT INTO org_runtime_config(id, agent_job_policy) VALUES(1, $1::jsonb) ON CONFLICT DO NOTHING`, args)).rowCount) await put();
 }

@@ -22,9 +22,10 @@ export async function runAgentInject(params: Record<string, unknown>, job?: { cr
   }
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), session: sessionRef } }; }
 
-  try { await injectToSession(tmuxSession, prompt); }
+  let receipt;
+  try { receipt=await injectToSession(tmuxSession, prompt); }
   catch (e) { return { status: "error", summary: { error: "세션 주입 실패(" + tmuxSession + "): " + ((e as Error)?.message ?? String(e)), session: sessionRef, tmux: tmuxSession } }; }
-  return { status: "ok", summary: { injected: true, managed_session: sessionRef, tmux: tmuxSession, prompt_chars: prompt.length } };
+  return { status: "ok", summary: { ...receipt,injected: true, managed_session: sessionRef, tmux: tmuxSession, prompt_chars: prompt.length } };
 }
 
 // #1058 agent_inject 의 헤드리스판 — 임의 프롬프트를 헤드리스 claude -p 로. 인박스 체크 없음(스케줄될 때마다 접수).

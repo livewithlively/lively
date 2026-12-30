@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SETTING_FIELDS, SETTING_LAYERS, type SettingKind } from "./setting-fields.js";
-import { effectiveSettings, patchSettings, SettingError } from "./settings.js";
+import { effectiveSettings, patchSettings, SettingError, type SettingLayers } from "./settings.js";
+import { decisionsByNumber, evaluateSettings } from "./settings-evaluation.js";
 
 // 기획표 순서대로 7칸씩, 각 층의 편집 허용/거절과 유형을 고정한다.
 const expected = `
@@ -43,6 +44,38 @@ for (const [i, f] of SETTING_FIELDS.entries()) test(`${i + 1}. ${f.title}의 일
       assert.throws(() => patchSettings(layer, {}, { [f.key]: [42] }), { code: "type" });
     }
   }
+});
+
+test("모든 단계의 실제 계산 결과와 항목별 판정·실행 이력의 번호가 일치한다",()=>{
+  let cells=0;
+  for(const field of SETTING_FIELDS) {
+    const {kind,key,id,modes}=field;
+    const exampleValue = kind==="flag" ? key==="readOnly" : example[kind];
+    for(const layer of SETTING_LAYERS) {
+      const input:SettingLayers={ [layer]:{ [key]:exampleValue } };
+      const label=key+" "+layer;
+      cells++;
+      const mode=modes[layer];
+      if (mode==="inherit" || mode==="none") {
+        assert.throws(()=>effectiveSettings(input),{code:"readonly"},label);
+        continue;
+      }
+      if(mode==="narrow") {
+        const top=SETTING_LAYERS.slice(0,SETTING_LAYERS.indexOf(layer)).find(k=>!["none","inherit","narrow"].includes(modes[k]));
+        if(top) input[top]={ [key]:exampleValue };
+      }
+      const effective=effectiveSettings(input);
+      const evaluated=evaluateSettings(effective)[id-1];
+      assert.equal(effective.sources[key],layer,label);
+      assert.deepEqual(effective.values[key],exampleValue,label);
+      assert.equal(evaluated.status,"resolved",label);
+      assert.ok(evaluated.consumer && (evaluated.value!==undefined || evaluated.reason),label);
+      assert.deepEqual(decisionsByNumber(effective)[id],[layer],label);
+      const removed=effectiveSettings({...input,[layer]:patchSettings(layer,input[layer]!,{[key]:null})});
+      assert.notEqual(removed.sources[key],layer,label);
+    }
+  }
+  assert.equal(cells,840);
 });
 
 test("빈 입력, 상속 복귀, 끄기와 명시적인 빈 목록을 구분한다", () => {

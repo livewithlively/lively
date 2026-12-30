@@ -36,7 +36,7 @@ function fixture(t: TestContext, ...jobs: CronJobState[]) {
   const db = {
     writes: [] as unknown[][], reads: [] as string[], result: {} as object, changed: false,
     run: { identity_kind: "agent", identity_member: other.userId, closed_at: null as string | null },
-    appOn: true, execute: false, checked: [] as unknown[][],
+    appOn: true, execute: false, checked: [] as unknown[][], memberActive: true,
   };
   invalidateOrgTimezone();
   t.after(invalidateOrgTimezone);
@@ -64,6 +64,7 @@ function fixture(t: TestContext, ...jobs: CronJobState[]) {
     if (/FROM org_managed_session\b/.test(sql)) return rows({ id, account: owner.userId });
     if (/FROM agent_run_policy\b/.test(sql)) return id === "active" ? rows(db.run) : rows();
     if (/FROM agent\b/.test(sql)) return id === "helper" ? rows({ key: id, sponsor_member: owner.userId, requesters: [] }) : rows();
+    if (/FROM org_member\b/.test(sql)) return rows({id, kind:"human", state:db.memberActive ? "active" : "inactive", scopes:[]});
     if (/FROM team_member\b/.test(sql)) return rows();
     if (/FROM org_app\b/.test(sql)) return rows({ enabled: db.appOn, status: "active" });
     assert.fail("예상하지 않은 질의 " + sql);
@@ -371,5 +372,13 @@ test("즉시 실행의 업무 한정은 참일 때만 이번 요청에 적용하
   assert.deepEqual(run.mock.calls.map(c => c.arguments[0]), [{ batch: 4, lanes_only: true }, { batch: 4 }]);
   assert.deepEqual(current.params, { batch: 4 });
   assert.deepEqual(db.checked, Array(2).fill(["daily", cronDefinition(current)]));
+  assert.equal(db.writes.length, 0);
+});
+
+test("책임자라도 웍스에서 비활성화된 사람은 지정한 담당을 실행하지 못한다", async t => {
+  const db = fixture(t);
+  db.memberActive = false;
+  await assert.rejects(set({id:"inactive",action:"agent_headless",interval_sec:600,params:{agent_key:"helper",prompt:"점검"}}),
+    {status:403,message:/맡길/});
   assert.equal(db.writes.length, 0);
 });

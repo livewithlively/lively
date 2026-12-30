@@ -1,35 +1,48 @@
 import { isBuiltinSource } from "./store-ddl.js";
+import { isOverrideSource } from "./app-versions.js";
 
-// 제품의 담당 영역과 설치한 앱의 식별자는 다르다. 이 표로 권한을 부여하거나
-// 웍스의 꺼짐·수정판을 덮어쓰지 않는다. 출처는 서버에 저장된 값으로만 구분한다.
-export interface ProductPackage {
-  readonly key: string;
-  readonly label: string;
-  readonly install: "required" | "default" | "optional";
-  readonly aliases: readonly string[];
-  readonly routes: readonly string[];
-}
-
-export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
-  { key: "works", label: "웍스 관리", install: "required", aliases: ["learn"], routes: ["home", "dashboard", "system", "learn"] },
-  { key: "company-brain", label: "컴퍼니 브레인", install: "required", aliases: ["sources", "taxonomy", "distill"], routes: ["knowledge", "context", "sources", "taxonomy"] },
-  { key: "agent-record", label: "에이전트", install: "required", aliases: ["ai-session", "archive", "automation"], routes: ["agents", "s", "archive", "automation", "terminal", "sessions"] },
-  { key: "projects", label: "프로젝트", install: "required", aliases: ["agile"], routes: ["projects2", "agile"] },
-  { key: "connect", label: "가져오기", install: "default", aliases: [], routes: ["connect"] },
-  { key: "builder", label: "앱빌더", install: "optional", aliases: [], routes: ["builder"] },
-  { key: "browser", label: "웹 브라우저", install: "optional", aliases: [], routes: ["browser"] },
-  { key: "passwords", label: "암호 관리", install: "optional", aliases: [], routes: ["passwords"] },
-  { key: "previews", label: "개발 도구", install: "optional", aliases: [], routes: ["previews"] },
-];
-
-export function packageOf(app: { kind: "screen" | "builtin" | "custom"; id: string }): ProductPackage | undefined {
-  if (app.kind === "screen") return PRODUCT_PACKAGES.find(p => p.routes.includes(app.id));
-  if (app.kind === "builtin") return PRODUCT_PACKAGES.find(p => p.key === app.id || p.aliases.includes(app.id));
-  return undefined;
-}
+import { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
+export { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
 
 export function newWorkspacePackages(): readonly ProductPackage[] {
   return PRODUCT_PACKAGES.filter(p => p.install !== "optional");
+}
+
+type Registration = { id: string; source: unknown; enabled: boolean; status: string };
+
+// 하위 기능의 기존 동의·인스턴스·판을 가리키는 키는 보존한다. 사람이 고친 판은 목록에서도 사라지지 않는다.
+export function isBuiltinModule(app: Pick<Registration, "id" | "source">): boolean {
+  if (!isBuiltinSource(app.source) || isOverrideSource(app.source)) return false;
+  const { id } = app;
+  return id === "trash" || id === "previews" || PRODUCT_PACKAGES.some(p => p.aliases.includes(id));
+}
+
+export function isRequiredProduct(app:Pick<Registration,"id"|"source">):boolean {
+  return isBuiltinSource(app.source) && PRODUCT_PACKAGES.some(p=>p.key===app.id && p.install==="required");
+}
+
+export function optionalAtInstall(id: string): boolean {
+  // 브라우저 설치가 로그인 정보 접근을 켜지 않는다.
+  return id === "passwords" || id === "previews" || packageOf({ kind: "builtin", id })?.install === "optional";
+}
+
+export function productStates(rows: readonly Registration[],
+  flags: { vault: boolean; agentRecord: boolean; agile: boolean; optionalOff: boolean }) {
+  const byId = new Map(rows.filter(a => isBuiltinSource(a.source)).map(a => [a.id, a]));
+  const on = (id: string) => {
+    const app = byId.get(id);
+    if (app && (!app.enabled || app.status !== "active")) return false;
+    if (!app && optionalAtInstall(id) && flags.optionalOff) return false;
+    if (id === "passwords") return flags.vault;
+    if (id === "agent-record") return flags.agentRecord;
+    if (id === "agile") return flags.agile;
+    return true;
+  };
+  return PRODUCT_PACKAGES.map(product => {
+    const enabled = on(product.key);
+    const modules = Object.fromEntries(product.aliases.map(id => [id, enabled && on(id)]));
+    return { id: product.key, enabled, modules, install: product.install };
+  });
 }
 
 /** 화면 열기에는 그 화면의 옛 식별자를 우선한다. 현재 패키지 키가 없는

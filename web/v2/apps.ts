@@ -19,7 +19,7 @@ import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
 import { appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
-import { productEntry } from '../lib/product-routes.js';
+import { matchedSection, productEntry, productOn, viewOf, type ProductSection } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
@@ -57,6 +57,9 @@ export interface AppDef {
   aka?: readonly string[];
   /** 앱 찾기에서 서는 묶음(#4554). 없으면 'base'(기본 앱) — 아래 PAD_GROUPS. */
   group?: PadGroup;
+  /** 제품의 각 화면은 원래 주소를 유지한다. 검색어로 바로 갈 때만 해당 주소를 고른다. */
+  sections?: readonly ProductSection[];
+  href?: string;
 }
 
 // 앱 찾기의 두 묶음(#4554, 원준 2026-10-04 "기본 앱과 직접 만든 앱 … 둘로 나눠서 보여줘").
@@ -119,7 +122,7 @@ export const APPS: AppDef[] = [
   { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디, 비밀번호, 2단계 인증)을 저장해 두면 AI가 값을 보지 않고 입력', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
   //  자동화 · 미리보기(#6702, 원준 2026-12-23) — [고급 설정] 안에 있던 두 화면. 한 번 정해 두는 값이 아니라 만들고 돌리고 결과를 보는 자리라 앱으로 꺼냈다.
   { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 자동으로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
-  { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' },
+  { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' && productOn(state.me, 'previews') },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨다. 그때 「워크스페이스 앱」 묶음에 두었다가 기본 앱으로 되돌렸다(#6805, 상민 2026-12-24) —
   //   모든 워크스페이스에 처음부터 있는 제품의 화면이라, 묶음이 출처와 어긋나 있었다.
   //   표의 맨 끝에 둔다: 최근 연 앱이 모자랄 때 채우는 순서가 표 순서라(recentApps · 레일), 맨 앞에 두면 처음 온 사람의
@@ -131,8 +134,42 @@ export const APPS: AppDef[] = [
 export { CLASSIC_PAGES };
 
 /** 이 줄이 지금 설 수 있나 — hidden · 탭(navOn) · 워크스페이스 스위치(featureOn). 앱 찾기 · 최근 · 고정 · 통합검색이 같은 자를 쓴다(lib/app-gate). */
-export function appShown(a: AppDef): boolean { return appShownBy(a, navOn, featureOn); }
-export function visibleApps(): AppDef[] { return APPS.filter(appShown); }
+export function appShown(a: AppDef): boolean {
+  return appShownBy(a, navOn, featureOn) && productOn(state.me, a.key);
+}
+
+/** hidden은 독립된 바로가기를 숨긴 값이다. 분류 편집처럼 앱 안에서만 여는 화면은 여전히 쓸 수 있다. */
+export function sectionShown(section: ProductSection): boolean {
+  const screen = appByKey(section.screen);
+  return !!screen && appShown({ ...screen, hidden: false });
+}
+
+/** 옛 화면 키를 지우면 계정에 고정한 주소도 사라진다. 찾기와 최근 목록에서만 제품별로 하나씩 보인다. */
+export function visibleApps(): AppDef[] {
+  const shown = APPS.filter(appShown);
+  const out: AppDef[] = [];
+  for (const app of APPS) {
+    const product = viewOf(app.key);
+    if (!product) {
+      if (shown.includes(app) && app.key !== 'trash' && app.key !== 'passwords') out.push(app);
+      continue;
+    }
+    if (app.key !== product.key) continue;
+    const sections = product.sections.filter(sectionShown);
+    if (!sections.length) continue;
+    const aliases = sections.flatMap(s => [s.title, ...s.terms || []]);
+    const href = sections[0].screen !== app.key || app.key === 'agents' ? sections[0].href : '#/app/' + product.id;
+    out.push({ ...app, title: product.title, desc: sections.map(s => s.title).join(' · '),
+      aka: [...(app.key === 'knowledge' ? BRAIN_NAMES : app.aka || []), ...aliases], sections, href });
+  }
+  return out;
+}
+
+function separateApp(app: SessionApp): boolean {
+  if (app.source.kind !== 'builtin') return true;
+  if (app.id === 'ai-session') return false;
+  return productOn(state.me, app.id) && !shadowedByNative(app, APPS);
+}
 
 /**
  * 설치된 앱 하나를 연다 — 앱 찾기의 칸을 누를 때의 규칙 한 벌(자료 보기 #4672 의 «앱 열기» 도 이것을 쓴다).
@@ -150,7 +187,7 @@ export function openAppEntry(a: SessionApp, go?: (hash: string) => void, onError
  *  앱빌더의 「앱 화면으로 보기」 · 「지금 써 보기」 도 이 길이다(원준 2026-10-28 «앱 들어가서 그 회의록 앱 눌렀을 때랑 똑같은 게 실행되게»).
  *  go — 주소를 바꾸는 법(없으면 location.hash). 앱빌더 ③ 은 그 주소를 받아 코멘트 층이 그리로 간다 — 열지 못했으면 go 가 안 불린다. */
 export async function openAppById(appId: string, go?: (hash: string) => void, onError?: (why: string) => void): Promise<boolean> {
-  const a = (await listSessionApps()).find((x) => x.id === appId);
+  const a = (await listSessionApps({ modules: true })).find((x) => x.id === appId);
   if (!a) return false;
   //  열다 실패하면(서버 오류) 그쪽이 말한다 — onError 를 주면 그리로(부른 쪽이 제 말로) · 동의 거절은 조용히. 여기선 «목록에 있었다» 만 돌려준다.
   //   화면이 없는 앱(세션 앱)은 앱 화면으로 볼 수 없다 — onError 를 준 쪽(앱빌더 ③)에는 세션을 열지 않고 그렇다고 말한다.
@@ -200,6 +237,7 @@ function installedDefOf(a: { id: string; title: string; hasUi: boolean; icon: Ap
 }
 /** 이 설치 앱이 지금 최근 줄 · 레일 최근 칸에 설 수 있나 — 앱 찾기가 앱으로 세우는 것만(만드는 중인 앱은 앱빌더 「만들던 앱」 에만 선다, #4878). */
 function installedRecentOk(a: SessionApp): boolean {
+  if (!separateApp(a)) return false;
   return installedRecentEligible({ id: a.id, hasUi: hasAppScreen(a), systemRoute: a.system?.route || null, visibility: a.visibility, studio: a.studio }, buildingNow(a));
 }
 /** 최근 줄에 설 수 있는 설치 앱(앱 표 뒤에 선다) — 받아 둔 행에서 **부를 때마다** 거른다. hasUi 는 installedRecentOk 가 이미 걸렀으니 참. */
@@ -239,6 +277,7 @@ export function forgetAppUse(key: string): void {
 /** 앱을 열었다 — 맨 앞으로. 같은 앱을 되풀이 열어도 줄이 늘지 않는다. */
 export function noteAppUse(key: string): void {
   if (!key) return;
+  key = viewOf(key)?.key || key;
   if (!isInstalledRecentKey(key)) {   // #4769 설치 앱의 키(`i:…`)는 표에 없어도 적는다 — 설 수 있는지는 그릴 때 목록(installedAppDefs)이 가른다
     const a = appByKey(key);
     if (!a || a.hidden) return;   // 문이 없는 앱은 '최근'에도 안 선다 — 서면 최근 줄이 문 없는 앱을 만든다
@@ -255,13 +294,16 @@ export function recentApps(n: number): AppDef[] {
   const vis = [...visibleApps(), ...installedAppDefs()];   // #4769 설치한 앱도(표 뒤에) — 홈의 「최근에 연 앱」 한 줄
   const byKey = new Map(vis.map((a) => [a.key, a]));
   const out: AppDef[] = [];
-  for (const k of readRecent()) { const a = byKey.get(k); if (a && !out.includes(a)) out.push(a); if (out.length >= n) return out; }
+  for (const k of readRecent()) { const a = byKey.get(viewOf(k)?.key || k); if (a && !out.includes(a)) out.push(a); if (out.length >= n) return out; }
   for (const a of vis) { if (!out.includes(a)) out.push(a); if (out.length >= n) break; }
   return out;
 }
 export function appByKey(key: string): AppDef | null { return APPS.find((a) => a.key === key) || null; }
 /** 이 앱을 여는 주소 — native 는 셸이 직접 그리는 제 주소(`#/sources`), 나머지는 액자(`#/app/<key>`). */
-export function appHref(a: AppDef): string { return a.kind === 'native' ? '#/' + a.route : '#/app/' + a.key; }
+export function appHref(a: AppDef, query = ''): string {
+  return (a.sections && matchedSection(a.sections, query)?.href) || a.href ||
+    (a.kind === 'native' ? '#/' + a.route : '#/app/' + a.key);
+}
 /** 주소 첫 세그먼트로 native 앱을 되찾는다 — '지금 이 앱이 떠 있나'(레일 실행 중 점)를 판정하는 자리에서 쓴다. */
 export function nativeAppByRoute(seg: string): AppDef | null { return APPS.find((a) => a.kind === 'native' && a.route === seg) || null; }
 
@@ -338,6 +380,14 @@ export { appGlassIcon };
 //  설치된 앱(org_app) 중 **우리가 만든 빌트인**은 제 아이콘을 갖는다(glass-icon.ts builtinAppIcon). 남의 앱은 기본 그림이고, 세션 앱에만 배지가 붙는다.
 
 let padEl: HTMLElement | null = null;
+let refreshPad: (() => void) | null = null;
+window.addEventListener('lively:app-enabled', (event: Event) => {
+  const change = (event as CustomEvent).detail;
+  if (!change?.id) return;
+  installedPrimed = null;
+  if (!change.enabled) installedRows = installedRows.filter(item => item.id !== change.id);
+  refreshPad?.();
+});
 let closingPad: HTMLElement | null = null;
 //  #4632 셸이 아는 세션 · 프로젝트 — 앱 찾기가 «앱빌더가 새로 만드는 중인 앱» 을 가르는 데 쓴다(그 앱의 만들기 세션이 앱빌더 세션인가). 셸(main.ts)이 건다.
 type PadCtx = { sessions: ReadonlyArray<{ id: string; label: string; projectId: number | null; owned?: boolean; task?: unknown }>; projects: ReadonlyArray<{ id: number; name: string }> };
@@ -408,7 +458,8 @@ export function openLaunchpad(): void {
   closeLaunchpad();
   const phone = matchMedia('(max-width: 640px)').matches;
   const dismiss = (): void => closeLaunchpad(phone && lastInput === 'pointer');
-  const apps = visibleApps();
+  let apps = visibleApps();
+  let canBuild = productOn(state.me, 'builder');
   let sApps: SessionApp[] = [];
   //  묶음 둘(#4554) — 「기본 앱」 · 「워크스페이스 앱」. 묶음마다 제목 한 줄 + 격자 하나. 빈 묶음은 제목째 안 선다.
   const body = el('div', { class: 'v2-pad-body' });
@@ -444,20 +495,20 @@ export function openLaunchpad(): void {
     const decorate = (node: HTMLElement, tid: string, title: string, ws?: SessionApp, app?: AppDef): HTMLElement => {
       const isHidden = hidden.has(tid);
       //  만들던 앱이면 「이어서 만들기」 가 맨 위에 선다(#4592 앱 만들기) — 이 브라우저의 기록, 없으면 서버가 아는 만들기 세션(#4667 · 다른 기기에서 만든 것도).
-      const draft = tid.startsWith('i:') ? (studioRecForApp(tid.slice(2)) || (ws && myBuildSession(ws) ? { sid: myBuildSession(ws) } : null)) : null;
+      const draft = canBuild && tid.startsWith('i:') ? (studioRecForApp(tid.slice(2)) || (ws && myBuildSession(ws) ? { sid: myBuildSession(ws) } : null)) : null;
       //  워크스페이스 앱(남이 만든 것 포함)은 「내 사본을 만들어 고치기」 · 「원본 고치기」 — ⑧ 남이 만든 앱을 내게 맞게(#4592 원준 2026-10-11).
       const forApp = ws ? { id: ws.id, title: ws.title, by: ws.madeBy, place: (ws.studio && (ws.studio.place === 'side' || ws.studio.place === 'full' || ws.studio.place === 'both') ? ws.studio.place : undefined) as any } : null;
       const menu = (x: number, y: number) => ctxMenu(x, y, [
         { label: '열기', icon: MENU_ICON.open, run: () => node.click() },
-        ...(app ? windowRow(appHref(app)) : []),
+        ...(app ? windowRow(appHref(app, q)) : []),
         appPropertiesRow(tid, undefined, closeLaunchpad),
         ...(draft ? [{ label: '이어서 만들기', icon: MENU_ICON.resume, run: () => { closeLaunchpad(); location.hash = builderRoute('resume', draft.sid); } }] : []),
-        ...(forApp ? [
+        ...(canBuild && forApp ? [
           { label: '내 사본을 만들어 고치기', icon: MENU_ICON.copy, run: () => { closeLaunchpad(); location.hash = builderRoute('app', forApp.id, 'copy'); } },
           ...(ws && ws.canEdit ? [{ label: '원본 고치기', icon: MENU_ICON.edit, run: () => { closeLaunchpad(); location.hash = builderRoute('app', forApp.id, 'edit'); } }] : []),
         ] : []),
         { sep: true, label: '' },
-        ...(app ? [...(padDockRows ? padDockRows(app.key) : []), copyLinkRow(appHref(app)), { sep: true, label: '' }] : []),
+        ...(app ? [...(padDockRows ? padDockRows(app.key) : []), copyLinkRow(appHref(app, q)), { sep: true, label: '' }] : []),
         { label: isHidden ? '앱 찾기에 다시 표시' : '앱 찾기에서 숨기기', icon: isHidden ? 'eye' : 'x', run: () => { togglePadHidden(tid); draw(); } },
       ], { title });
       bindPadTileMenu(node, menu, phone);
@@ -475,7 +526,7 @@ export function openLaunchpad(): void {
         const tid = padTileId('screen', a.key);
         return {
         rank: appRank(a, q), group: a.group || 'base', tid,
-        node: decorate(el('a', { class: 'v2-pad-item', role: 'listitem', href: appHref(a), title: a.desc, onclick: () => closeLaunchpad() },
+        node: decorate(el('a', { class: 'v2-pad-item', role: 'listitem', href: appHref(a, q), title: a.desc, onclick: () => closeLaunchpad() },
           el('span', { class: 'v2-pad-ico' }, appGlassIcon(a.icon)),
           el('b', { text: a.title })), tid, a.title, undefined, a) };
       });
@@ -485,7 +536,7 @@ export function openLaunchpad(): void {
     //   만들기 세션이 앱빌더의 새 앱 세션. 그 앱은 앱빌더 「만들던 앱」 에 선다(같은 자 — lib/builder-flow isAppInProgress). 넣거나 공개하면 여기 선다.
     //   보통 AI 세션이 저장한 앱 · 앱빌더에서 고치는 중인 쓰던 앱은 그대로 선다.
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
-    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, APPS))
+    const session: Tile[] = sApps.filter(separateApp)
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {
@@ -524,7 +575,7 @@ export function openLaunchpad(): void {
       onclick: () => { closeLaunchpad(); location.hash = builderRoute('new'); } },   // #/builder/new — ① 이 바로 선다(앱빌더 틀 안) · 새로고침해도 그 자리
       el('span', { class: 'v2-pad-ico v2-pad-ico--new', 'aria-hidden': 'true' }, lineIcon('plus', 'v2-ic')),
       el('b', { text: '새 앱' }));
-    const showNew = !q || '새 앱 만들기 추가 new'.includes(q);
+    const showNew = canBuild && (!q || '새 앱 만들기 추가 new'.includes(q));
     const hubTiles = (hub || []).filter((h) => !q || h.title.toLowerCase().includes(q));
     const hubSec = hubTiles.length ? el('section', { class: 'v2-pad-sec v2-pad-hub', 'data-group': 'hub', 'aria-label': '바로가기' },
       el('h3', { class: 'v2-pad-sec-h', text: '바로가기' }),
@@ -583,10 +634,23 @@ export function openLaunchpad(): void {
   //  #5820 폰(바로가기 줄이 선 때)은 검색칸에 초점을 주지 않는다 — 주면 키보드가 올라와 바로가기 · 격자를 가린다. 찾으려면 칸을 누르면 된다.
   padEl = pad;
   document.body.append(pad); draw(); if (!phone && !hub) input.focus();
-  void listSessionApps().then((a) => { if (padEl === pad) { sApps = a; draw(); } });
-  // 등록부가 늦게 오더라도 이미 입력 중인 검색, 메뉴 초점, 숨긴 앱 펼침 상태는 그대로 둔다.
-  void inactiveApps().then(a => { if (padEl === pad) { unavailable = a; drawUnavailable(); } })
-    .catch(() => { /* 이전 서버에서도 기존 앱 찾기는 유지한다. */ });
+  let revision = 0;
+  const refresh = () => {
+    const current = ++revision;
+    void listSessionApps().then(a => {
+      if (padEl !== pad || current !== revision) return;
+      apps = visibleApps();
+      canBuild = productOn(state.me, 'builder');
+      sApps = a;
+      draw();
+    });
+    // 검색어와 펼쳐 둔 목록을 보존하고 가장 최근 조회만 반영한다.
+    void inactiveApps().then(a => {
+      if (padEl === pad && current === revision) { unavailable = a; drawUnavailable(); }
+    }).catch(() => { /* 이전 서버에서도 기존 앱 찾기는 유지한다. */ });
+  };
+  refreshPad = refresh;
+  refresh();
   document.addEventListener('keydown', padKey);
 }
 function padKey(e: KeyboardEvent): void { if (e.key === 'Escape') closeLaunchpad(); }
@@ -594,6 +658,7 @@ export function closeLaunchpad(animate = false): void {
   closingPad?.remove(); closingPad = null;
   const pad = padEl;
   padEl = null;
+  refreshPad = null;
   document.removeEventListener('keydown', padKey);
   if (!pad) return;
   if (animate !== true || matchMedia('(prefers-reduced-motion: reduce)').matches) { pad.remove(); return; }

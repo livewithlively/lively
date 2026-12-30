@@ -5,6 +5,7 @@ export interface SessionAsset {
   kind: AssetKind;
   id: string;
   version: string;
+  provider?: string; // 제품이 제공하고 웍스에서 편집한 원본도 제공자를 유지한다.
   source: "workspace" | `agent:${string}` | `app:${string}`;
   harness: string;
   event?: string;
@@ -93,6 +94,14 @@ export function inheritedSessionAssets(input: {
 // kit/setup/user-install.mjs의 CODEX_RUNNER_EVENTS. PermissionRequest는 Notification으로 전달된다.
 const codexEvents = new Set(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
   "Stop", "SubagentStop", "PreCompact", "PostCompact", "Notification"]);
+/** 세션별 자격·훅·파일을 모두 격리하는 실행기만 명시적 선택을 받는다. */
+export function supportsSessionIsolation(harness:string):harness is "claude"|"codex" {
+  return harness==="claude" || harness==="codex";
+}
+export const sessionIsolationReason = "이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.";
+export function sessionAssetSupport(harness:string) {
+  return supportsSessionIsolation(harness) ? {assets_editable:true} : {assets_editable:false,assets_reason:sessionIsolationReason};
+}
 export function supportsSessionAsset(a: SessionAsset, harness: string): boolean {
   if (a.harness !== "all" && a.harness !== harness) return false;
   if (a.kind === "hook" && !a.event) return false;
@@ -111,6 +120,21 @@ export function protectPairedAssets(assets: readonly SessionAsset[]): SessionAss
 
 export const pairedHookIds = (assets: readonly SessionAsset[]) =>
   new Set(assets.filter(a => a.kind === "hook" && a.source === "workspace").map(a => a.id));
+
+/** 새 대화와 열린 대화에서 명시한 선택이 빠지면 시작 전에 알린다.
+ * 기존 대화 복귀는 inheritedSessionAssets가 이전 배정과 변경 사유를 보존한다. */
+export function chosenForLaunch(input:Parameters<typeof chooseSessionAssets>[0]):SessionAssetChoice {
+  if (!supportsSessionIsolation(input.harness) && Object.keys(input.selection).length) throw new Error(sessionIsolationReason);
+  const chosen=chooseSessionAssets(input);
+  for(const item of chosen.excluded) {
+    if(item.reason==="not_selected") continue;
+    const asked=input.selection[keys[item.kind]];
+    if(asked?.some(name=>name===item.id || name===item.source+"/"+item.id)) {
+      throw new Error("이 실행 도구에서는 선택한 항목을 적용할 수 없습니다. 지원되는 항목을 선택해 주세요.");
+    }
+  }
+  return chosen;
+}
 
 export function chooseSessionAssets(input: {
   harness: string;

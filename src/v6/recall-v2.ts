@@ -35,6 +35,7 @@ const SECTION_CHARS = 60;
 const SNIPPET_CHARS = 100;
 
 export interface Stage1Cand extends RecallCand {
+  version?: number;
   title: string; summary: string | null; line: number | null; section: string; body: string;
 }
 
@@ -136,15 +137,15 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
       SELECT DISTINCT ON (c.name) c.name, c.id, c.start_line, c.path, c.body
         FROM knowledge_chunk c WHERE c.name = ANY($2::text[]) AND c.embedding_vector IS NOT NULL
        ORDER BY c.name, c.embedding_vector <=> $1::${ix.cast}`, [toVectorLiteral(vecs[0]), names]);
-    const meta = await q(db, `SELECT name, title, summary FROM knowledge WHERE name = ANY($1::text[])`, [names]);
+    const meta = await q(db, `SELECT name, version, title, summary FROM knowledge WHERE name = ANY($1::text[])`, [names]);
     return { best: new Map(best.map((r) => [String(r.name), r])), meta: new Map(meta.map((r) => [String(r.name), r])) };
   });
   const cands: Stage1Cand[] = fused.map((f) => {
     const b = detail.best.get(f.name) as { id: number; start_line: number; path: string; body: string } | undefined;
-    const m = detail.meta.get(f.name) as { title: string | null; summary: string | null } | undefined;
+    const m = detail.meta.get(f.name) as { version:number; title: string | null; summary: string | null } | undefined;
     return {
       name: f.name, score: f.score, vec: f.vec, bm25: f.bm25, chunk_id: b ? Number(b.id) : null,
-      title: String(m?.title ?? ""), summary: m?.summary ?? null,
+      version:m?.version, title: String(m?.title ?? ""), summary: m?.summary ?? null,
       line: b ? Number(b.start_line) : null, section: String(b?.path ?? "").slice(0, SECTION_CHARS), body: String(b?.body ?? ""),
     };
   });
@@ -186,7 +187,7 @@ export const DECISION_SYNC_MS = 3_000;
 /** 후보 → 훅이 넣는 한 줄. similarity = 즉시 넣기는 벡터 점수, 고른 것은 읽는 모델 눈금/100(나중 전달과 같다). */
 function entryOf(c: Stage1Cand, similarity: number): KnowledgeRecallRow {
   return {
-    name: c.name, title: c.title, similarity,
+    name: c.name, title: c.title, version:c.version, similarity,
     ...(c.line != null ? { line: c.line, section: c.section } : {}),
     snippet: c.body.replace(/\s+/g, " ").trim().slice(0, SNIPPET_CHARS),
   };
@@ -445,13 +446,18 @@ export const DELIVER_WAIT_MAX_MS = 3_000;
  *  o.waitMs — 아직 고르는 중이면 그만큼(최대 3초) 기다려 본다. o.via — 넣은 자리(기록용).
  */
 export async function recallV2Deliver(
-  id: number, member: string, viewer: Viewer | null, o: { via?: "tool" | "stop"; waitMs?: number } = {},
+  id: number, member: string, viewer: Viewer | null, o: { via?: "tool" | "stop"; waitMs?: number; session?: string | null } = {},
 ): Promise<RecallV2Delivery> {
-  let row = await getRecallAttempt(id, member);
+  // 나중에 도착한 결과도 소환을 시작한 대화에만 한 번 전달한다.
+  const read = async () => {
+    const attempt = await getRecallAttempt(id, member);
+    return o.session === undefined || attempt?.session_id === o.session ? attempt : null;
+  };
+  let row = await read();
   const deadline = Date.now() + Math.max(0, Math.min(DELIVER_WAIT_MAX_MS, Number(o.waitMs) || 0));
   while (row && row.status === "pending" && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 200));
-    row = await getRecallAttempt(id, member);
+    row = await read();
   }
   if (!row) return { status: "gone", entries: [] };
   if (row.status !== "done") return { status: row.status, entries: [] };
@@ -464,23 +470,23 @@ export async function recallV2Deliver(
     const params: unknown[] = [picked, picked.map((n) => byName.get(n)?.c.chunk_id ?? null)];
     const vis = await knowledgeVisWhere(viewer, params);
     const rows = await q(itemsPool, `
-      SELECT k.name, k.title, c.start_line, c.path, c.body
+      SELECT k.name, k.title, k.version, c.start_line, c.path, c.body
         FROM unnest($1::text[], $2::bigint[]) AS p(name, chunk_id)
         JOIN knowledge k ON k.name = p.name
         LEFT JOIN knowledge_chunk c ON c.id = p.chunk_id AND c.name = p.name
        WHERE k.lifecycle='active' AND ${vis}`, params);
     const got = new Map(rows.map((r) => [String(r.name), r]));
     entries = picked.filter((n) => got.has(n)).map((n) => {
-      const r = got.get(n) as { name: string; title: string | null; start_line: number | null; path: string | null; body: string | null };
+      const r = got.get(n) as { version:number; name: string; title: string | null; start_line: number | null; path: string | null; body: string | null };
       const s = byName.get(n)?.score;
       return {
-        name: n, title: String(r.title ?? ""), similarity: s != null ? s / 100 : 0,
+        name: n, title: String(r.title ?? ""), version:r.version, similarity: s != null ? s / 100 : 0,
         ...(r.start_line != null ? { line: Number(r.start_line), section: String(r.path ?? "").slice(0, SECTION_CHARS) } : {}),
         snippet: String(r.body ?? "").replace(/\s+/g, " ").trim().slice(0, SNIPPET_CHARS),
       };
     });
   }
   //  한 번만 — 두 도구 호출이 동시에 물어도 먼저 적은 쪽만 넣는다.
-  if (!(await markDelivered(id, member, entries.map((e) => e.name), o.via))) return { status: "done", entries: [] };
+  if (!(await markDelivered(id, member, entries.map((e) => e.name), o.via, entries.map(e=>e.version)))) return { status: "done", entries: [] };
   return { status: "done", entries };
 }

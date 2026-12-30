@@ -3,6 +3,7 @@ import type {Transfer} from "./turn-transfer.js";
 export interface RunningTurn {
   state: "running" | "waiting" | "finishing";
   event: string;
+  request?:string;
   attempt?: string;
   inputHere?: boolean;
   agent: string | null;
@@ -10,9 +11,10 @@ export interface RunningTurn {
   harness: string;
   audience: string;
 }
+export type RequestLink = {responseRef?:string; request?:string; kind?:"request"|"supplement"|"approval"};
 export type TurnNotice =
-  | { action: "submit"; event: string; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
-  | { action: "phase"; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
+  | { action: "submit"; event: string; responseRef?:string; request?:string; kind?:RequestLink["kind"]; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
+  | { action: "phase"; request?:string; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
   | { action: "cancel" | "failed" | "done"; event?: string }
   | { action: "move" | "retry"; event: string; node: string | null; harness: string; repeated?: boolean;
       boundary?: { from?: string | null; before?: string; attempt?: string; created: number } };
@@ -41,13 +43,21 @@ export function turnTransition(current: RunningTurn | null, n: TurnNotice): Turn
     return "ignore";
   if (n.action === "submit" || n.action === "move" || n.action === "retry") {
     if (n.repeated || current?.event === n.event) return "ignore";
-    if (!current) return n.action === "submit" ? "start" : "ignore";
+    if (!current) return n.action==="submit" && (!n.kind || n.kind==="request") ? "start" : "ignore";
     if (n.action !== "submit") return n.action;
-    if (current.audience !== n.audience || current.agent !== n.agent || current.state === "finishing") return "replace";
+    const other=!!n.request && n.request!==current.request;
+    const reply=n.kind==="approval" || n.kind==="supplement";
+    if(reply && (other || (n.kind==="approval" && current.state!=="waiting"))) return "ignore";
+    if (current.audience !== n.audience || current.agent !== n.agent) return reply ? "ignore" : "replace";
+    // 번호가 없는 이전 훅은 하던 대화를 계속한다. 대기·마무리 중에도 새 번호는 독립 요청이다.
+    if (other) return "start";
+    if (current.state==="finishing") return reply ? "ignore" : "replace";
+    if (n.kind==="request" && n.request && n.request===current.request) return "ignore";
     if (current.node !== n.node || current.harness !== n.harness) return "move";
-    return current.state === "waiting" ? "approval" : "supplement";
+    return n.kind==="supplement" ? "supplement" : current.state === "waiting" ? "approval" : "supplement";
   }
-  if (!current || (n.event && current.event !== n.event)) return "ignore";
+  if (n.action==="phase" && n.request && current?.request && n.request!==current.request) return "ignore";
+  if (!current || (n.event && current.event !== n.event && current.request!==n.event)) return "ignore";
   if (n.action !== "phase") return n.action;
   if (n.hold) return "running";
   if (n.phase === "idle") return n.bg && n.bg > 0 && n.waits !== false ? "finishing" : "done";

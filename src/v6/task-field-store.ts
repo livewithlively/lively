@@ -3,6 +3,7 @@
 //  Website·Email·Phone·Rating·Progress·T-shirt·Location)을 우리 프로젝트 탭 <태스크> 박스에 그대로 옮긴 것.
 //  field.config = 타입별 설정 JSONB(dropdown/labels=options[], money=currency, rating=max …),
 //  value = 타입별 형태 JSONB(text=string, number=number, checkbox=bool, dropdown=optionId, labels=optionId[] …).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { type WriteCtx } from "./content-audit.js";
@@ -59,7 +60,7 @@ export async function createField(
   }
   const sortRow = await one(itemsPool,
     `SELECT COALESCE(MAX(sort), -1) + 1 AS s FROM task_field WHERE project_id=$1 AND list_id IS NOT DISTINCT FROM $2`, [projectId, listId]);
-  return one(itemsPool,
+  return one(dataStores.projects(itemsPool),
     `INSERT INTO task_field(project_id, field_type, name, config, sort, created_by, list_id)
      VALUES($1, $2, $3, $4::jsonb, $5, $6, $7)
      RETURNING ${FIELD_COLS}`,
@@ -85,14 +86,14 @@ export async function updateField(
     params.push(JSON.stringify(patch.config ?? {})); sets.push(`config=$${params.length}::jsonb`);
   }
   if (!sets.length) return before;
-  return one(itemsPool, `UPDATE task_field SET ${sets.join(", ")} WHERE id=$1 RETURNING ${FIELD_COLS}`, params);
+  return one(dataStores.projects(itemsPool), `UPDATE task_field SET ${sets.join(", ")} WHERE id=$1 RETURNING ${FIELD_COLS}`, params);
 }
 
 // 필드 삭제 — 값(task_field_value)은 FK CASCADE 로 함께 제거(컬럼 통째 삭제).
 export async function deleteField(fieldId: number, _ctx?: WriteCtx): Promise<{ id: number }> {
   const before = await one(itemsPool, `SELECT id FROM task_field WHERE id=$1`, [fieldId]);
   if (!before) throw new Error(`필드 #${fieldId} 없음`);
-  await itemsPool.query(`DELETE FROM task_field WHERE id=$1`, [fieldId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_field WHERE id=$1`, [fieldId]);
   return { id: fieldId };
 }
 
@@ -121,10 +122,10 @@ export async function setFieldValue(
     || (typeof value === "string" && value.trim() === "")
     || (Array.isArray(value) && value.length === 0);
   if (empty) {
-    await itemsPool.query(`DELETE FROM task_field_value WHERE field_id=$1 AND task_id=$2`, [fieldId, taskId]);
+    await dataStores.projects(itemsPool).query(`DELETE FROM task_field_value WHERE field_id=$1 AND task_id=$2`, [fieldId, taskId]);
     return { field_id: fieldId, task_id: taskId, value: null };
   }
-  return one(itemsPool,
+  return one(dataStores.projects(itemsPool),
     `INSERT INTO task_field_value(field_id, task_id, value, updated_at)
      VALUES($1, $2, $3::jsonb, now())
      ON CONFLICT(field_id, task_id) DO UPDATE SET value=EXCLUDED.value, updated_at=now()

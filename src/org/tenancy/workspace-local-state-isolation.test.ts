@@ -42,6 +42,7 @@ function repoRoot(): string {
 const ROOT = repoRoot();
 const readSrc = (rel: string): string => readFileSync(path.join(ROOT, rel), "utf8");
 const NET = readSrc("web/lib/net.ts");
+const DASH_PREFS = "apps/builtin/dashboard/ui/prefs.ts";
 
 /** wsKey 본문을 **소스에서 그대로 떼어** 실행한다 — 테스트에 사본을 두면 그 사본만 맞을 수 있다. */
 function loadWsKey(): (base: string, ws: string) => string {
@@ -97,9 +98,9 @@ const SCOPED: Array<[string, string]> = [
   ["web/v2/pane-sync.ts", "pn_ed_tabs"],
   ["web/v2/pane-sync.ts", "pn_kdoc_v1"],
   ["web/v2/pane-sync.ts", "v2.side.defaultApps"],
-  ["web/dash/prefs.ts", "dash_list_order_v1"],
-  ["web/dash/prefs.ts", "dash_ov_hidden_v1"],
-  ["web/dash/prefs.ts", "dash_ov_pinned_v1"],
+  [DASH_PREFS, "dash_list_order_v1"],
+  [DASH_PREFS, "dash_ov_hidden_v1"],
+  [DASH_PREFS, "dash_ov_pinned_v1"],
 ];
 
 // #2460 — v2 셸의 저장소는 wsKey 를 **직접** 부르지 않고 shell-prefs.ts 의 두 선언을 지난다.
@@ -132,7 +133,7 @@ test("★ E6b shell-prefs 의 두 선언은 **반드시** wsKey 를 지난다(E6
 
 test("★ E7 스코프 대상 키를 두 파일이 각자 적지 않는다(한쪽만 접미사가 붙는 사고 방지)", () => {
   const FILES = ["web/v2/tabs.ts", "web/v2/side.ts", "web/v2/main.ts", "web/v2/apps.ts", "web/v2/rail.ts",
-    "web/v2/last-ask.ts", "web/v2/notifications.ts", "web/v2/panes.ts", "web/dash/prefs.ts",
+    "web/v2/last-ask.ts", "web/v2/notifications.ts", "web/v2/panes.ts", DASH_PREFS,
     //  #6256 곁칸 상태 열쇠를 읽고 쓰는 곳 — 열쇠는 pane-sync.ts 에서 가져다 쓴다(제 문자열을 다시 적으면 그쪽만 워크스페이스를 안 가른다).
     //  (browser-tabs.ts 는 노드 시험이 읽는 모듈이라 꽂기 전 기본값으로 옛 열쇠를 들고 있다 — 곁칸 동기가 부팅 때 워크스페이스별 열쇠로 꽂는다.)
     "web/v2/pane-sync.ts", "web/v2/panes-kit.ts", "web/v2/panes-parts.ts", "web/v2/session-app-pane.ts"];

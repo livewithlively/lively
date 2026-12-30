@@ -4,7 +4,7 @@
 //  순환 import 금지: 이 모듈은 core/learn 과 잎(lib/wiki-list)만 import 한다(wiki-*.ts → wiki-data.ts 단방향).
 import { absTime, api, busy, el, errorNote, LIFECYCLE_LABEL, personFace, relTime, renderInline, renderMarkdown, safeHref, selectFilter, state, toast, withTip } from './core.js';
 import { overlayBox, skeletonRows } from './learn.js';
-import { confirmDialog } from './ui-primitives.js';
+import { confirmDeletion } from './deletion-preview.js';
 import { WIKI_TYPE_LABEL } from './lib/wiki-list.js';   // #4233 유형 이름 사전은 한 벌 — 셸의 위키 목록(v2/wiki-main)과 같은 것
 import { touchText } from './lib/touch-only.js';
 
@@ -744,11 +744,10 @@ function knSimilarItem(e) {
 // 지식 삭제(휴지통) — 활성 목록·검색·주입에서 제거하되 감사 스냅샷으로 보존(#/trash 에서 복원). 연결은 cascade 정리.
 //  after(#592): 피크/인라인 모드의 후처리(패널 닫기+목록 새로고침) — 없으면 기존처럼 목록으로 이동.
 async function knDelete(name, after?: () => void, title?: string) {
-  if (!(await confirmDialog({
+  if (!await confirmDeletion('knowledge', [name], {
     title: `「${title || name}」 문서를 휴지통으로 보낼까요?`,
-    note: '목록과 검색에서 빠지고 AI도 읽지 않습니다. 휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.',
-    confirmText: '휴지통으로', danger: true,
-  }))) return;
+    message: '목록과 검색에서 빠지고 AI도 읽지 않습니다.', confirmText: '휴지통으로',
+  })) return;
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
     knInvalidateTreeCaches();   // 사이드바 트리/폴더 캐시에 죽은 행이 남지 않게(#592)

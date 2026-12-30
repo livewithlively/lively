@@ -1,0 +1,144 @@
+{
+  "agent-record": {
+    "org/runtime-config": [
+      "org_runtime_config"
+    ],
+    "org/mcp-tools": [
+      "org_asset_pref",
+      "org_harness_asset",
+      "org_hook",
+      "org_mcp_server",
+      "org_tool"
+    ],
+    "org/sessions-infra": [
+      "org_agent_job",
+      "org_cron",
+      "org_login_job",
+      "org_managed_session",
+      "org_session_outbox",
+      "org_session_state",
+      "org_session_trash",
+      "org_task"
+    ],
+    "org/ai-runs": [
+      "org_app_ai_run",
+      "org_app_llm_call"
+    ],
+    "org/session-conv": [
+      "org_session_conv"
+    ],
+    "org/apps": [
+      "org_agent_app_grant",
+      "org_session_agent",
+      "org_session_app",
+      "org_session_app_folder",
+      "org_session_assets",
+      "org_session_state"
+    ],
+    "org/bridge": [
+      "org_bridge_agent_route",
+      "org_bridge_agent_run",
+      "org_messenger_contact",
+      "org_messenger_conversation",
+      "org_messenger_inbox",
+      "org_messenger_prompt",
+      "org_messenger_run",
+      "org_messenger_send"
+    ],
+    "org/session-ask": [
+      "org_session_ask"
+    ],
+    "org/agent-runtime": [
+      "org_agent_account",
+      "org_agent_conversation",
+      "org_agent_event",
+      "org_agent_inbound",
+      "org_agent_job",
+      "org_agent_run",
+      "org_agent_run_input",
+      "org_agent_run_segment",
+      "org_agent_wait",
+      "org_ai_account",
+      "org_ai_account_agent",
+      "org_ai_agent_setting",
+      "org_app_llm_call",
+      "org_execution_blob",
+      "org_execution_confirm",
+      "org_execution_effect",
+      "org_execution_files",
+      "org_execution_folder",
+      "org_model_account_state"
+    ],
+    "v6/project-org": [
+      "execution_session",
+      "search_log",
+      "session",
+      "session_card",
+      "session_log",
+      "session_log_chunk",
+      "session_msg",
+      "session_msg_cursor",
+      "session_purged"
+    ],
+    "v6/record": [
+      "agent",
+      "agent_feedback",
+      "assessment",
+      "belief",
+      "belief_candidate",
+      "belief_evidence",
+      "belief_version",
+      "boundary",
+      "change_request",
+      "decision",
+      "decision_belief",
+      "decision_option",
+      "decision_outcome",
+      "decision_prediction",
+      "decision_project",
+      "decision_ref",
+      "decision_right",
+      "goal",
+      "goal_link",
+      "goal_measure",
+      "goal_profile",
+      "metric",
+      "metric_def",
+      "metric_link",
+      "metric_point",
+      "open_question",
+      "principle",
+      "principle_case",
+      "record_audience",
+      "record_doc",
+      "record_doc_line",
+      "record_op",
+      "review",
+      "review_item",
+      "state_release"
+    ],
+    "v6/agent-policy": [
+      "agent",
+      "agent_access_grant",
+      "agent_access_request",
+      "agent_default",
+      "agent_event_outbox",
+      "agent_event_queue",
+      "agent_personal_use",
+      "agent_run_policy",
+      "agent_run_settings",
+      "agent_work_trigger",
+      "org_harness_rule",
+      "session_entry",
+      "session_run",
+      "session_run_segment"
+    ],
+    "v6/agent-memory": [
+      "agent_memory_leadership",
+      "agent_memory_review"
+    ],
+    "v6/ui-vis": [
+      "session_card"
+    ]
+  }
+}

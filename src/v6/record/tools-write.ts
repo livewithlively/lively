@@ -5,19 +5,21 @@
 //  · 빠진 것은 한 번에 전부 알려 준다(오류 문구에 목록을 싣는다 — 코어의 MCP 어댑터는 오류의 body 를 싣지 않는다).
 //  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 믿음의 그때 판 · 본 지식.
 // =====================================================================
+import { dataStores } from "../../db/data-stores.js";
 import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
-  gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional,
+  checkTaskLinks, gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
+import { principleStatement } from "./guidance-memory.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { choiceDiff, nextChoice, runChoiceOf, withChoice, type RunChoice } from "./run-setup.js";
 import { checkAgentModels } from "./work-limits.js";
+import { checkDutyNodes } from "./duty-node.js";
 import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
-import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
-import { registerDutyTools, SELF_STARTS_PER_DAY, oftenerThanHourly, growsPastDailyCap, turnedOffByItself } from "./self-duty.js";
+import { registerDutyTools, dutyAsker, SELF_STARTS_PER_DAY, oftenerThanHourly, growsPastDailyCap, turnedOffByItself } from "./self-duty.js";
 import { registerTriggerTools } from "./self-trigger.js";
 import { registerRecommendations } from "./app-recommendation.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
@@ -197,9 +199,8 @@ export function registerWrites(def: Def): void {
     //  key 는 화면 주소(#/agents/<key>) · REST 주소 · 부른 쪽 표기(agent:<key>)에 그대로 쓰인다 — 새로 만들 때 꼴을 정한다. 'inbox' 는 판정함의 주소다.
     if (!cur && (!/^[a-z][a-z0-9-]{1,39}$/.test(String(i.key)) || i.key === 'inbox'))
       fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 판정함의 주소라 비워 둔다`);
-    //  앱(app_id)은 그 에이전트를 돌리는 자리다 — 한 앱이 에이전트 여럿을 돌린다. 실행마다 어느 에이전트인지는 플랫폼이 박는다(ai-runs agent_key → record_agent).
-    //   그래서 종전의 «에이전트 하나에 앱 하나» 거절을 두지 않는다(2026-12-01 결정 — 앱 하나가 에이전트 여럿을 돌린다).
-    //  설정(일하는 방식 · 손발 · 리듬)은 여기서 받는다 — 바꾸면 다음 실행부터 먹는다(앱 판을 올리지 않는다). 손발을 넓히는 것은 권한이라 사람이 판정한다(authority).
+    // 앱은 requesters의 허용된 요청자다. 담당은 실행을 접수할 때마다 별도로 확인한다.
+    // 승인한 지침은 담당의 기억에 남기며 도구 권한 확대는 사람이 판정한다.
     const bad: string[] = [], nowName = (n: unknown): unknown => (typeof n === 'string' ? currentToolName(n) : n), always = (n: unknown): boolean => (ALWAYS_TOOLS as readonly unknown[]).includes(n);
     let tools: string[] | undefined;
     //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다. 어느 실행이나 갖는 도구(ALWAYS_TOOLS)를 적으면 적지 않은 것과 같다.
@@ -218,7 +219,7 @@ export function registerWrites(def: Def): void {
       toolsOff = r.tools; bad.push(...r.errors);
     }
     let routines: unknown[] | undefined;
-    if (i.routines !== undefined) { const r = normalizeRoutines(fillRoutines(i.routines, cur?.routines), isValidCron), s = settleAskers(r.routines, cur?.routines, c.asker ?? null); routines = s.routines; bad.push(...r.errors, ...s.errors); }
+    if (i.routines !== undefined) { const r = normalizeRoutines(fillRoutines(i.routines, cur?.routines), isValidCron), s = settleAskers(r.routines, cur?.routines, dutyAsker(c)); routines = s.routines; bad.push(...r.errors, ...s.errors); }
     if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
@@ -260,11 +261,13 @@ export function registerWrites(def: Def): void {
       checkAgentModels({ stage:i.stage ?? cur?.stage, run_setup:withChoice(cur?.run_setup,runSetup), routines:routines ?? cur?.routines },cur ?? undefined);
     }
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
-    const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
+    const patch: Row = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
       ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}), ...(toolsOff !== undefined ? { tools_off: toolsOff } : {}), ...(runSetup !== undefined ? { run_setup: runSetup } : {}) };
     if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · tools_off · routines · requesters · writes · model · effort · node 가운데 하나 이상(지금과 다른 값으로)');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
+    await checkDutyNodes(cur ?? null,patch);
+    await checkTaskLinks(c,cur ?? null,patch);
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     const own_schedule = cur && routines && Object.keys(patch).length === 1 ? await ownSchedule(q, c, cur, routines as Routine[]) : null;
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply, own_schedule });
@@ -273,7 +276,7 @@ export function registerWrites(def: Def): void {
   // ---------- 피드백 — 사람이 에이전트에게 남기는 한마디(다음 실행의 지시에 실린다) ----------
   def('feedback_add', W, async (q, c, i) => {
     //  대화에서 에이전트로 일하는 사람은 사람으로 남긴다(격리 리뷰 4단계 R1 F12 — 붙인 세션에서 피드백 · 회고 길이 막혔다).
-    if (c.agent && !steeredBy(c)) fail('forbidden', '피드백은 사람이 남긴다 — 에이전트는 일하며 굳어진 방식을 principle_propose 로, 돌아본 것을 review_record 로 남긴다');
+    if (c.agent && !steeredBy(c)) fail('forbidden', '피드백은 사람이 남깁니다. 에이전트는 허용된 개인 기억에 교훈을 남기고 업무 회고는 review_record로 작성하세요.');
     if (!c.member) fail('forbidden', '피드백은 구성원이 남긴다');
     const m = missing();
     m.req(i.agent, 'agent', '어느 에이전트에게');
@@ -285,7 +288,7 @@ export function registerWrites(def: Def): void {
     if (a.stage === 'retired') fail('bad_state', `에이전트 ${a.key} 는 물러났다`);
     //  #5827 1단계 — 피드백은 다음 실행의 지시에 실린다(방향 · 우선순위). 그래서 이 에이전트에게 일을 맡길 수 있는 사람(요청 관계 · 책임자)만 남긴다.
     //   관계 밖 사람이 남기면 요청을 좁혀도 무엇을 읽고 어디에 적을지 조종된다(격리 리뷰 R2 S2). 고치자는 제안은 누구나 agent_define 으로 낸다(책임자가 판정).
-    const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID);
+    const reqs = effectiveRequesters(a.requesters);
     const teams = (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id));
     if (!personMayRequest(reqs, c.member, teams, String(a.sponsor_member)))
       fail('forbidden', `피드백은 에이전트 ${a.key} 에게 일을 맡길 수 있는 사람이 남긴다 — 고치자는 제안은 agent_define 으로 내면 책임자가 판정한다`);
@@ -591,9 +594,9 @@ export function registerWrites(def: Def): void {
       await q.upd('decision_prediction', { id: p.id }, { metric_def_id: (await openDef(q, p.metric_id))?.id });
     const dues = (await q.all(`SELECT max(due_at) AS due FROM decision_prediction WHERE decision_id=$1 AND kind <> 'none'`, [d.id]))[0]?.due;
     // 작업 기록(종류 decision) 한 줄 — 결정이 그것을 가리킨다. 코어의 activity 표에 얇게 넣는다(없는 프로젝트 번호는 비운다 — activity/store logActivity 와 같은 처리).
-    const act = await q.one(`INSERT INTO activity (type, title, summary, project_id, author_person, author_agent, session_id)
+    const act = (await dataStores.projects(q.tx).query(`INSERT INTO activity (type, title, summary, project_id, author_person, author_agent, session_id)
                                VALUES ('decision', $1, $2, (SELECT id FROM project WHERE id=$3), $4, $5, $6) RETURNING id`,
-      [String(v.title).slice(0, 300), `결정 - ${String(v.title)}`.slice(0, 200), (i.project_ids ?? [])[0] ?? null, c.member, self ? `agent:${self.key}` : null, c.session_id ?? null]);
+      [String(v.title).slice(0, 300), `결정 - ${String(v.title)}`.slice(0, 200), (i.project_ids ?? [])[0] ?? null, c.member, self ? `agent:${self.key}` : null, c.session_id ?? null])).rows[0];
     await q.upd('decision', { id: d.id }, { status, tier_used: tier, right_id: right?.id, release_id: await maxRelease(q), decided_at: status === 'decided' ? i.decided_at ?? c.now : undefined,
       result_due_at: i.result_due_at ?? dues ?? undefined, activity_id: act.id, updated_at: c.now });
     // 결정할 때 본 것 — 세션의 지식 찾기 기록에서 서버가 옮긴다(넣어 준 것 · 꺼낸 것 · 검색으로 받은 것)
@@ -610,7 +613,7 @@ export function registerWrites(def: Def): void {
     }
     const check = self ? {       // 정하는 순간 다시 보여 주는 것 — 넘으면 안 되는 선과 일하는 방식
       boundaries: await q.all(`SELECT id, statement, severity FROM boundary WHERE status='active' AND valid_to IS NULL AND (agent_id IS NULL OR agent_id=$1) AND (goal_id IS NULL OR goal_id=$2)`, [self.id, v.goal_id ?? 0]),
-      principles: await q.all(`SELECT id, statement FROM principle WHERE status='active' AND (agent_id IS NULL OR agent_id=$1) ORDER BY id`, [self.id]),
+      principles: await q.all(`SELECT id, ${principleStatement} AS statement FROM principle p WHERE status='active' AND (agent_id IS NULL OR agent_id=$1) ORDER BY id`, [self.id]),
     } : undefined;
     return { decision_id: d.id, status, tier, right_id: right?.id ?? null, monitor: tier === 'post_review' ? g?.monitor : undefined,
       change_request_id: crOut?.change_request_id, judge: crOut?.judge, result_due_at: i.result_due_at ?? dues ?? null, check, hints };
@@ -734,7 +737,7 @@ export function registerWrites(def: Def): void {
     if (!left.length && !untold.length && status !== 'measured') { status = 'measured'; await q.upd('decision', { id: d.id }, { status, updated_at: c.now }); }
     return { outcome_id: o.id, read, judged: judgedOut, in_range: inRange, range_note: rangeNote, decision_status: status,
       remaining: { predictions_without_outcome: left.map((x) => x.id), tested_beliefs_without_evidence: untold }, changes,
-      next: status === 'measured' ? '결과가 다 나왔다. 다음 실행이 이어받을 것(이어 갈지 · 되돌릴지 · 남은 것)은 decision_update 의 review_md 나 검토의 summary_md 에 적는다 — 깨어날 때 받는 글에 실린다. 일하는 방식으로 남길 교훈이면 principle_propose' : undefined };
+      next: status === 'measured' ? '결과를 모두 확인했습니다. 다음 실행에 전할 판단과 남은 일은 decision_update의 review_md나 검토의 summary_md에 적으세요. 다시 쓸 교훈이 있으면 허용된 개인 기억을 먼저 검색하고 달라진 내용만 남기세요.' : undefined };
   });
 
   // ---------- 믿음 ----------

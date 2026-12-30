@@ -171,7 +171,7 @@ AI가 하던 일을 바로 멈춥니다.
 |---|---|
 | 프로젝트의 파일 | 우측 사이드바의 「자료」 탭 |
 | 세션이 맡은 태스크와 상태 | 우측 사이드바의 「프로젝트」 탭 |
-| 세션이 쓰고 고친 지식 | 우측 사이드바의 「지식」 탭과 「WIKI」 앱 |
+| 세션이 쓰고 고친 지식 | 우측 사이드바의 「지식」 탭과 「컴퍼니 브레인」의 「지식」 |
 
 :::steps
 :::step 「자료」 탭을 엽니다
@@ -185,7 +185,7 @@ AI가 하던 일을 바로 멈춥니다.
 :::
 :::
 `,
-    tryIt: { label: 'WIKI 열기', href: '#/app/knowledge' },
+    tryIt: { label: '지식 열기', href: '#/app/knowledge' },
     more: [{ label: '우측 사이드바', href: doc('side-panel') }, { label: '세션과 태스크', href: doc('session-task', 'pane') }, { label: '위키', href: doc('wiki') }] },
 
   { id: 'project', title: '프로젝트로 일을 묶습니다', minutes: 3,
@@ -243,8 +243,8 @@ AI가 하던 일을 바로 멈춥니다.
     md: `지식은 위키에 저장된 문서 한 건입니다. 오래 두고 쓸 사실, 결정, 절차가 적혀 있고, AI는 일할 때 이 문서를 찾아 읽습니다.
 
 :::steps
-:::step 「WIKI」를 엽니다
-레일의 [앱]을 누르고 「WIKI」를 고릅니다. 사이드바에 「전체 문서」, 「인덱스」, 분류 목록이 보입니다. 분류를 누르면 그 주제의 문서만 보입니다.
+:::step 「컴퍼니 브레인」에서 「지식」을 엽니다
+레일의 [앱]을 누르고 「컴퍼니 브레인」을 고른 뒤 「지식」을 누릅니다. 사이드바에 「전체 문서」, 「인덱스」, 분류 목록이 보입니다. 분류를 누르면 그 주제의 문서만 보입니다.
 :::
 :::step 문서를 열어 읽습니다
 문서 줄을 한 번 누르면 오른쪽에 미리 보기가 열리고, 두 번 누르면 문서 화면이 열립니다.
@@ -258,7 +258,7 @@ AI가 하던 일을 바로 멈춥니다.
 모든 세션이 꼭 알아야 하는 문서는 문서 화면의 [핀]을 누릅니다. 고정한 문서의 제목은 세션이 시작할 때마다 AI에게 전달됩니다.
 :::
 `,
-    tryIt: { label: 'WIKI 열기', href: '#/app/knowledge' },
+    tryIt: { label: '지식 열기', href: '#/app/knowledge' },
     more: [{ label: '위키', href: doc('wiki') }, { label: '분류', href: doc('taxonomy') }, { label: '자료와 지식의 차이', href: doc('sources', 'vs') }] },
 
   { id: 'find', title: '무엇이든 찾습니다', minutes: 1,
@@ -317,9 +317,9 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 
 | 보고 싶은 것 | 여는 화면 |
 |---|---|
-| 가져온 원문 | 「자료」 |
-| 만들어진 지식 | 「WIKI」 |
-| 수집과 증류가 지금 실행 중인지 | 「수집 · 증류」 |
+| 가져온 원문 | 「컴퍼니 브레인」의 「자료」 |
+| 만들어진 지식 | 「컴퍼니 브레인」의 「지식」 |
+| 수집과 증류가 지금 실행 중인지 | 「컴퍼니 브레인」의 「수집 · 증류」 |
 `,
     more: [{ label: '수집 · 증류', href: doc('context') }, { label: '자료', href: doc('sources') }, { label: '분류', href: doc('taxonomy') }] },
 
@@ -429,49 +429,53 @@ AI를 쓰려면 그 AI의 계정이 필요합니다. 레일의 「가져오기�
 ];
 
 // ════════════════════════ 앱 한눈에 보기 ════════════════════════
-//  이름과 주소는 web/v2/apps.ts 의 APPS 와 같다. 액자에 실리는 앱은 #/app/<key>, 셸이 직접 그리는 앱은 #/<route> 다.
-export const APP_GROUPS: string[] = ['AI에게 일 시키기', '맥락 모으기', '기록과 정리', '만들기와 자동화', '관리'];
+// 사용 가이드 첫 화면은 현재 제품을 보여 준다. 예전 안내 주소와 검색 결과는 각 기능 설명으로 연결한다.
+export const APP_GROUPS = ['필수 앱', '기본 앱', '선택 앱', '에이전트의 기능', '컴퍼니 브레인의 기능', '프로젝트의 기능', '웹 브라우저의 기능', '화면과 설정'];
+
+export const PRODUCT_CARDS: AppCard[] = [
+  { id: 'knowledge', title: '컴퍼니 브레인', icon: 'wiki', group: '필수 앱', open: '#/app/knowledge', doc: 'wiki',
+    what: '지식과 원문 자료를 분류하고 수집과 증류를 관리합니다.', when: '지식을 찾거나 대화에 어떤 지식을 불러왔는지 확인할 때 엽니다.' },
+  { id: 'agents', title: '에이전트', icon: 'agent', group: '필수 앱', open: '#/agents', doc: 'apps', sec: 'agents',
+    what: '담당을 정하고 업무와 호출 규칙을 관리합니다.', when: '에이전트에게 일을 맡기거나 대화와 실행 이력을 확인할 때 엽니다.' },
+  { id: 'projects2', title: '프로젝트', icon: 'proj', group: '필수 앱', open: '#/app/projects2', doc: 'project-board',
+    what: '프로젝트와 태스크를 여러 보기로 확인하고 주기별로 계획합니다.', when: '일의 진행 상황과 담당을 볼 때 엽니다.' },
+  { id: 'connect', title: '가져오기', icon: 'import', group: '기본 앱', open: '#/connect', doc: 'connect',
+    what: '쓰던 AI 계정이나 외부 앱을 연결하고 파일을 가져옵니다.', when: '팀의 자료를 처음 가져오거나 새 앱을 연결할 때 엽니다.' },
+  { id: 'dashboard', title: '대시보드', icon: 'home', group: '기본 앱', open: '#/app/dashboard', doc: 'apps', sec: 'dashboard',
+    what: '내 프로젝트, 알림, 세션과 팀 작업 로그를 한 화면에 모아 봅니다.', when: '오늘 볼 것을 한 화면에서 훑을 때 엽니다.' },
+  { id: 'learn', title: '사용 가이드', icon: 'learn', group: '기본 앱', open: '#/learn', doc: 'apps', sec: 'builtin',
+    what: '라이블리 사용법을 순서대로 따라 하거나 설명서를 찾습니다.', when: '처음 쓰는 기능의 사용법을 볼 때 엽니다.' },
+  { id: 'browser', title: '웹 브라우저', icon: 'web', group: '기본 앱', open: '#/open/browser', doc: 'apps', sec: 'browser',
+    what: '웹 페이지를 열고 사이트 로그인을 관리합니다.', when: '작업하던 곳에서 웹 페이지를 볼 때 엽니다.' },
+  { id: 'builder', title: '앱빌더', icon: 'builder', group: '선택 앱', open: '#/builder', doc: 'apps', sec: 'builder',
+    what: '워크스페이스에서 쓸 앱을 AI와 대화하며 만들고 고칩니다.', when: '팀에 맞는 화면이나 도구가 필요할 때 엽니다.', note: '관리자가 앱빌더를 켜면 쓸 수 있습니다.' },
+];
 
 export const APP_CARDS: AppCard[] = [
-  { id: 'home', title: '홈', icon: 'home', group: 'AI에게 일 시키기', open: '#/', doc: 'new-work',
+  ...PRODUCT_CARDS,
+  { id: 'home', title: '홈', icon: 'home', group: '화면과 설정', open: '#/', doc: 'new-work',
     what: '새 작업을 시키는 입력창과 열어 둔 세션 목록이 있습니다.', when: 'AI에게 새 일을 시킬 때 엽니다.' },
-  { id: 'terminal', title: '세션 목록', icon: 'chat', group: 'AI에게 일 시키기', open: '#/app/terminal', doc: 'session-list',
+  { id: 'terminal', title: '세션 목록', icon: 'chat', group: '에이전트의 기능', open: '#/app/terminal', doc: 'session-list',
     what: '지금까지 만든 세션 전체를 묶고, 정렬하고, 찾습니다.', when: '세션이 많아져 한눈에 보고 싶을 때 엽니다.' },
-  { id: 'projects2', title: '프로젝트', icon: 'proj', group: 'AI에게 일 시키기', open: '#/app/projects2', doc: 'project-board',
-    what: '프로젝트와 태스크를 리스트, 태스크, 보드, 테이블, 타임라인 뷰로 봅니다.', when: '일의 진행 상황과 담당을 볼 때 엽니다.' },
-  { id: 'agile', title: '애자일', icon: 'agile', group: 'AI에게 일 시키기', open: '#/agile', doc: 'project-board', sec: 'agile',
+  { id: 'agile', title: '애자일', icon: 'agile', group: '프로젝트의 기능', open: '#/agile', doc: 'project-board', sec: 'agile',
     what: '이번 주기에 끝내기로 한 일, 날마다의 스크럼, 주기 끝의 회고를 적습니다.', when: '주기 단위로 계획하고 돌아볼 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
-
-  { id: 'connect', title: '가져오기', icon: 'import', group: '맥락 모으기', open: '#/connect', doc: 'connect',
-    what: '쓰던 AI 계정, 내 파일, 슬랙과 노션 같은 쓰던 앱을 라이블리로 가져옵니다.', when: '팀의 자료를 처음 가져오거나 새 앱을 연결할 때 엽니다.' },
-  { id: 'sources', title: '자료', icon: 'src', group: '맥락 모으기', open: '#/sources', doc: 'sources',
+  { id: 'sources', title: '자료', icon: 'src', group: '컴퍼니 브레인의 기능', open: '#/sources', doc: 'sources',
     what: '가져온 원문을 출처별로 봅니다. 대화, 파일, 이슈, 직접 적은 글이 있습니다.', when: '원문을 확인하거나 파일을 찾을 때 엽니다.' },
-  { id: 'knowledge', title: 'WIKI', icon: 'wiki', group: '맥락 모으기', open: '#/app/knowledge', doc: 'wiki',
-    what: 'AI가 읽는 지식 문서를 분류별로 보고, 쓰고, 고칩니다.', when: '팀이 정한 것을 찾거나 고칠 때 엽니다.' },
-  { id: 'context', title: '수집 · 증류', icon: 'ctx', group: '맥락 모으기', open: '#/app/context', doc: 'context',
+  { id: 'context', title: '수집 · 증류', icon: 'ctx', group: '컴퍼니 브레인의 기능', open: '#/app/context', doc: 'context',
     what: '자료가 모이고 지식으로 정리되는 과정을 실시간으로 보고 설정합니다.', when: '자료가 잘 수집되는지, 지식이 만들어지는지 확인할 때 엽니다.' },
-
-  { id: 'sessions', title: '세션 이력', icon: 'sess', group: '기록과 정리', open: '#/app/sessions', doc: 'session-list', sec: 'history',
+  { id: 'sessions', title: '세션 이력', icon: 'sess', group: '에이전트의 기능', open: '#/app/sessions', doc: 'session-list', sec: 'history',
     what: '지난 대화에서 글을 찾고, 한 일의 기록을 봅니다.', when: '예전에 시킨 일이나 주고받은 글을 찾을 때 엽니다.' },
-  { id: 'archive', title: '지난 세션', icon: 'archive', group: '기록과 정리', open: '#/archive', doc: 'cleanup', sec: 'past',
+  { id: 'archive', title: '지난 세션', icon: 'archive', group: '에이전트의 기능', open: '#/archive', doc: 'cleanup', sec: 'past',
     what: '멈춘 세션과 목록에서 숨긴 세션이 있습니다. 그대로 이어서 열 수 있습니다.', when: '숨긴 세션을 다시 열 때 엽니다.' },
-  { id: 'trash', title: '휴지통', icon: 'trash', group: '기록과 정리', open: '#/trash', doc: 'cleanup', sec: 'trash',
+  { id: 'trash', title: '휴지통', icon: 'trash', group: '화면과 설정', open: '#/trash', doc: 'cleanup', sec: 'trash',
     what: '지운 세션, 프로젝트, 자료, 지식을 되돌리거나 완전히 지웁니다.', when: '지운 것을 되돌릴 때 엽니다.' },
-
-  { id: 'builder', title: '앱빌더', icon: 'builder', group: '만들기와 자동화', open: '#/builder', doc: 'apps', sec: 'builder',
-    what: '워크스페이스에서 쓸 앱을 AI와 대화하며 만들고 고칩니다.', when: '팀에 맞는 화면이나 도구가 필요할 때 엽니다.' },
-  { id: 'automation', title: '자동화', icon: 'clock', group: '만들기와 자동화', open: '#/automation', doc: 'apps', sec: 'automation',
+  { id: 'automation', title: '자동화', icon: 'clock', group: '에이전트의 기능', open: '#/automation', doc: 'apps', sec: 'automation',
     what: '정해진 시각이나 간격에 맞춰 실행되는 예약을 만듭니다.', when: '같은 일을 주기적으로 시키고 싶을 때 엽니다.' },
-  { id: 'agents', title: '에이전트', icon: 'agent', group: '만들기와 자동화', open: '#/agents', doc: 'apps', sec: 'agents',
-    what: '맡은 일과 책임자가 정해진 에이전트를 만들고, 한 일을 보고 승인하거나 반려합니다.', when: '반복되는 일을 AI에게 통째로 맡길 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
-  { id: 'previews', title: '미리보기', icon: 'preview', group: '만들기와 자동화', open: '#/previews', doc: 'apps', sec: 'preview',
-    what: '아직 반영하지 않은 화면을 시험용으로 띄워 봅니다.', when: '고친 화면을 반영하기 전에 확인할 때 엽니다.', note: '코드 권한이나 관리자 권한이 있는 구성원에게만 보입니다.' },
-
-  { id: 'dashboard', title: '대시보드', icon: 'home', group: '관리', open: '#/app/dashboard', doc: 'apps', sec: 'dashboard',
-    what: '내 프로젝트, 알림, 세션, 팀 작업 로그를 한 화면에 모아 봅니다.', when: '오늘 볼 것을 한 화면에서 훑을 때 엽니다.' },
-  { id: 'passwords', title: '암호 관리', icon: 'lock', group: '관리', open: '#/passwords', doc: 'apps', sec: 'passwords',
+  { id: 'previews', title: '미리보기', icon: 'preview', group: '화면과 설정', door: '앱 찾기에서 [미리보기]를 엽니다.', doc: 'apps', sec: 'preview',
+    what: '아직 반영하지 않은 화면을 시험용으로 띄워 봅니다.', when: '고친 화면을 반영하기 전에 확인할 때 엽니다.', note: '직접 설치한 워크스페이스와 라이블리 내부 워크스페이스에서 미리보기를 켜고 코드 권한이나 관리자 권한이 있어야 쓸 수 있습니다.' },
+  { id: 'passwords', title: '암호 관리', icon: 'lock', group: '웹 브라우저의 기능', open: '#/passwords', doc: 'apps', sec: 'passwords',
     what: '사이트 로그인 정보를 저장해 두고, AI가 값을 보지 않고 입력하게 합니다.', when: 'AI에게 로그인이 필요한 사이트 일을 시킬 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
-  { id: 'system', title: '설정', icon: 'sys', group: '관리', door: '레일 맨 아래의 내 프로필 사진을 누르고, 열린 창 아래쪽의 [전체 설정]을 누릅니다.', doc: 'settings',
+  { id: 'system', title: '설정', icon: 'sys', group: '화면과 설정', door: '레일 맨 아래의 내 프로필 사진을 누르고, 열린 창 아래쪽의 [전체 설정]을 누릅니다.', doc: 'settings',
     what: '내 프로필, 워크스페이스, 구성원, AI 계정을 설정합니다.', when: '사람을 초대하거나 권한을 바꿀 때 엽니다.' },
 ];
 

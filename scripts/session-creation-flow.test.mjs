@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
+import { tsImport } from 'tsx/esm/api';
+const { supportsSessionIsolation, sessionIsolationReason } =
+  await tsImport('../src/agent-runtime/session-asset-plan.ts', import.meta.url);
 const text = fs.readFileSync(new URL('../src/terminal/session-launch.ts', import.meta.url), 'utf8');
 const source = ts.createSourceFile('session-launch.ts', text, ts.ScriptTarget.Latest, true);
 const functions = ['launchSession', 'attachLaunchTask'];
@@ -37,7 +40,7 @@ for (const nodeId of ['', 'mac']) {
       const session = { id: 'box-alice-12345678', label: 'deploy', harness: 'shell', flags: {} };
       const create = async (input) => { calls.created.push(input); return { ...session, label: input.label, harness: input.harness }; };
       const deps = {
-        HttpError,
+        HttpError, supportsSessionIsolation, sessionIsolationReason,
         openConversationSession: async (input, member, node, start) => {
           calls.opened.push({ member, node, agent: input.agentKey, assets: input.sessionAssets, prior: calls.created.length });
           return start();
@@ -71,6 +74,10 @@ for (const nodeId of ['', 'mac']) {
       const withAgent = { ...input, harness: 'codex', agentKey: 'writer', sessionAssets: { hooks: [], apps: ['bulletin'] } };
       const run = next => launch({ userId: 'alice' }, next, { nodeId, invites: [] });
       await assert.rejects(() => run({ ...withAgent, harness: 'shell' }), { status: 400 });
+      if (kind === 'human') {
+        await assert.rejects(() => run({ ...withAgent, agentKey: undefined, harness: 'grok' }),
+          { status: 400, message: sessionIsolationReason });
+      }
       await assert.rejects(() => run({ ...withAgent, agentKey: undefined, resume: 'existing' }), { status: 400 });
       if (kind === 'auxiliary') await assert.rejects(() => run(withAgent), { status: 400 });
       assert.equal(calls.created.length, 1, 'invalid selections cannot start a session');

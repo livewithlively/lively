@@ -1,5 +1,6 @@
 // #6704. 등록 에이전트의 실행(r…)이 지금 어디에서 도나. 이동 장부는 실행의 시도를 알고, 구간과 작업(job-…)은 그 시도로 띄운 프로세스다. 둘을 잇는다.
 // 옮긴 적이 없는 실행의 시도는 그 작업의 세션 번호다. 옮긴 뒤에는 장부가 준 번호이고, 이어지는 구간들이 같은 번호를 쓴다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, one, type Db } from "../db/client.js";
 import type { Placement } from "./executor.js";
 import { agentOfFolder } from "../agent-jobs/plan.js";
@@ -102,12 +103,12 @@ export async function mayRun(run:string,session:string):Promise<boolean> {
   return !!j && jobOf(j).attempt===want;
 }
 /** 돌던 작업이 끝났다. 임대도 여기서 끝낸다. 답을 기다리는 사이 그 컴퓨터가 꺼지면, 답이 왔을 때 중앙이 곧바로 이을 수 있다. 그때까지 정비는 이 임대를 보지 않는다. */
-export const restLease=(run:string,attempt:string)=>itemsPool.query(`UPDATE org_execution_lease SET lease_until=clock_timestamp()-make_interval(secs=>$3::double precision/1000),state=state||'{"waiting":"idle"}'::jsonb
+export const restLease=(run:string,attempt:string)=>dataStores.runtime(itemsPool).query(`UPDATE org_execution_lease SET lease_until=clock_timestamp()-make_interval(secs=>$3::double precision/1000),state=state||'{"waiting":"idle"}'::jsonb
   WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL`,[run,attempt,LEASE_GRACE_MS+1_000]).then(()=>undefined);
 /** 이 실행에 남은 앞 시도의 임대. 그 작업이 끝난 것을 확인한 다음에만 부른다. */
 export const clearLease=async(run:string,attempt:string):Promise<void>=>{
   const l=await leaseOf(run);
-  if (l && !l.revoked && l.attempt!==attempt) await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[run,l.attempt]);
+  if (l && !l.revoked && l.attempt!==attempt) await dataStores.runtime(itemsPool).query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[run,l.attempt]);
 };
 /** 이 실행이 쓰는 작업 폴더의 이름. 자리마다 경로가 달라도 이름은 같다. named가 아니면 구간마다 새로 만드는 빈 폴더라 늘 다시 받는다. */
 export function folderOf(s:RunSeat):{name:string;named:boolean} {

@@ -6,6 +6,12 @@ import { capAllowed } from "./cap-permission.js";
 import { recordCtxOf } from "./record-identity.js";
 import { RecordError } from "../v6/record/service.js";
 import { addAppSubscriptions } from "../apps/app-property-triggers.js";
+import { appPermissionHistory, connectedSessions, sliceGroups } from "../apps/app-access-history.js";
+import { productSession,describeProductAssets } from "../apps/product-properties.js";
+import { instructionStatus } from "../apps/app-instructions.js";
+import { productChoices } from "../apps/product-choices.js";
+import { toolAllowed } from "../apps/grant.js";
+import type { sessionAssetsFor } from "../agent-runtime/session-assets.js";
 import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { HttpError } from "../http-error.js";
 import { getApp, getAppsByIds, getActiveGrant, listApps, listAppVersions, type OrgApp } from "../org/store/apps.js";
@@ -15,14 +21,14 @@ import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 import { registeredTables } from "../db/app-data.js";
 import { itemsPool } from "../db/client.js";
 import { viewAppFor } from "../apps/app-view.js";
-import { appViewFor, isAppOwner, isAdminViewer, listsAppFor, viewerOfUser, type Viewer } from "../apps/visibility.js";
+import { appViewFor, enabledDenial, isAppOwner, isAdminViewer, listsAppFor, viewerOfUser, type Viewer } from "../apps/visibility.js";
 import { serverDeclOf } from "../apps/app-server-config.js";
 import { getServerRow } from "../apps/app-server-store.js";
 import { isBuiltinSource } from "../apps/store-ddl.js";
-import { listAttachedApps, requireSessionParticipant, sessionsWithApp } from "../apps/session-apps.js";
-import { PRODUCT_PACKAGES, packageOf, registeredProduct, type ProductPackage } from "../apps/product-packages.js";
+import { listAttachedApps, requireSessionParticipant } from "../apps/session-apps.js";
+import { isBuiltinModule, isRequiredProduct, PRODUCT_PACKAGES, packageOf, registeredProduct, type ProductPackage } from "../apps/product-packages.js";
 import { describeApp, featureOwner, addProperty, summary, type AppDetail, type AppInfo } from "../apps/property-model.js";
-import { resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
+import { dependingApps, resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
 import { agentRecordEnabledSafe } from "../v6/record/enabled.js";
 import { effectiveAppState } from "../apps/builtin-switches.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
@@ -31,11 +37,12 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 const shape = {
   kind: z.enum(["screen", "installed"]).optional(),
   id: z.string().trim().min(1).max(96).optional(),
+  page: z.number().int().min(1).max(1000000).optional(),
   session_id: z.string().trim().min(1).max(200).optional(),
 };
 function parse(raw: unknown) {
   const result = z.object(shape).strict().safeParse(raw);
-  if (!result.success || !!result.data.id !== !!result.data.kind || (!result.data.id && result.data.session_id)) {
+  if (!result.success || !!result.data.id !== !!result.data.kind || (!result.data.id && (result.data.session_id || result.data.page != null))) {
     throw new HttpError(400, "목록은 입력 없이, 상세는 앱 종류와 이름을 함께 지정해 주세요.");
   }
   return result.data;
@@ -76,38 +83,74 @@ async function screenStates(product: ProductPackage, rows: OrgApp[], who: Viewer
   }
   return result;
 }
-async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser, candidates?: OrgApp[]) {
+async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser, candidates?: OrgApp[],session?:Awaited<ReturnType<typeof sessionAssetsFor>>) {
   const rows = candidates ?? await getAppsByIds([product.key, ...product.aliases]);
   const screens = await screenStates(product, rows, viewerOfUser(user));
-  const overrides = await listBuiltinOverrides(), gated = await gatedOffToolNames();
-  const ceiling = user.toolCeiling ? new Set(user.toolCeiling) : null;
-  const opts = { source: product.label, provided: true };
-  for (const [route, workspace] of screens) addProperty(info.groups, "screens", { ...opts, name: "#/" + route, workspace });
-  // 자료·증류 화면을 꺼도 직접 조회는 살아 있다. 등록한 도구별 관문과 MCP 스위치를 따로 확인한다.
-  const readable = [...caps.values()].filter(cap => featureOwner(cap.name) === product.key &&
-    capAllowed(user, cap) && (!ceiling || ceiling.has(cap.name)));
-  const available = new Set(await optionalAppGate.visibleTools(readable));
-  for (const cap of readable) {
-    const enabled = available.has(cap) && !gated.has(cap.name);
-    // 속성 조회에서 임의의 앱 핸들러를 실행하지 않는다. 확인하지 않은 전용 검사 결과는 비운다.
-    const rest = enabled && cap.gate ? null : enabled;
-    const allowed = cap.expose.mcp ? enabled && overrides.get(cap.name) !== false : rest;
-    const state = { ...opts, allowed, workspace: allowed };
-    addProperty(info.groups, "tools", { ...state, name: cap.title ?? cap.name });
-    if (cap.expose.mcp) addProperty(info.groups, "mcp", { ...state, name: cap.name });
-    for (const mount of cap.expose.rest || []) for (const path of mount.paths) {
-      addProperty(info.groups, "api", { ...opts, name: mount.method + " " + path, workspace: rest });
-    }
-  }
-  if (isAdminViewer(user)) {
-    for (const def of registeredTables()) {
-      if (def.owner === product.key) addProperty(info.groups, "data", { ...opts, name: def.table });
-    }
-  }
   if (product.key === "agent-record") info.settings = "#/agents";
-  if (product.key === "works") info.settings = "#/system";
+  if (product.key === "company-brain") info.settings = "#/app/company-brain";
+  if (product.key === "projects") info.settings = "#/app/projects";
+  if (product.key === "browser") info.settings = "#/app/browser";
   if (product.key === "connect") info.settings = "#/connect";
+  info.settings??="#/app/"+product.key;
+  const [overrides,gated,current]=await Promise.all([listBuiltinOverrides(),gatedOffToolNames(),productSession(info,user,session)]);
+  const ceiling=user.toolCeiling ? new Set(user.toolCeiling):null;
+  const opts={source:product.label,provided:true,settings:info.settings,version:info.version??undefined};
+  for(const [route,workspace] of screens) addProperty(info.groups,"screens",{...opts,name:"#/"+route,workspace});
+  const readable=[...caps.values()].filter(cap=>featureOwner(cap.name)===product.key &&
+    (!ceiling || ceiling.has(cap.name)) && (capAllowed(user,cap) || (cap.expose.mcp && cap.scope!=="admin" && !user.appId)));
+  const available=new Set(await optionalAppGate.visibleTools(readable));
+  const assigned=current?.row.agentKey ? await productChoices(current.row.agentKey):null;
+  for(const cap of readable) {
+    const workspace=available.has(cap) && !gated.has(cap.name);
+    const permits=capAllowed(user,cap);
+    const picked=current?.tools.check(cap.name);
+    const disabled=!workspace || (cap.expose.mcp && overrides.get(cap.name)===false);
+    const allowed=permits && !disabled;
+    const selected=current?.row.selection.tools ? toolAllowed(current.row.selection.tools,cap.name)
+      : current?.row.selection.apps?.includes(product.key) ?? null;
+    const connection=assigned ? assigned.tool(cap.name):null;
+    const applied=!info.session_id ? null : session?.ended || !allowed || connection===false ? false :
+      !picked || cap.gate && picked.allowed ? null : picked.allowed;
+    const reason=!workspace ? "웍스에서 앱을 사용할 수 없습니다." :
+      disabled ? "웍스에서 이 도구를 껐습니다." : !permits ? "이 구성원에게 허용되지 않았습니다." :
+      session?.ended ? "대화가 끝났습니다." : connection===false ? "담당 에이전트 설정에서 제외했습니다." :
+      picked?.reason ?? (info.session_id && applied===null ? "호출하는 시점에 추가 조건을 확인합니다." : undefined);
+    const state={...opts,workspace,allowed,selected,assigned:connection,applied,reason};
+    addProperty(info.groups,"tools",{...state,name:cap.title??cap.name});
+    if(cap.expose.mcp) addProperty(info.groups,"mcp",{...state,name:cap.name});
+    for(const mount of cap.expose.rest||[]) for(const path of mount.paths) {
+      addProperty(info.groups,"api",{...opts,name:mount.method+" "+path,workspace,allowed:permits&&workspace,
+        applied:cap.gate?null:applied,assigned:connection,selected,reason});
+    }
+  }
+  await describeProductAssets(info,product,user,current,session);
+  if (isAdminViewer(user)) {
+    for(const def of registeredTables()) {
+      if(def.owner===product.key) addProperty(info.groups,"data",{...opts,name:def.table});
+    }
+  }
 }
+async function describeDeclaredTools(info:AppDetail,app:OrgApp,user:LivelyUser,session:Awaited<ReturnType<typeof sessionAssetsFor>>|null) {
+  const declared=info.groups.find(g=>g.kind==="mcp")?.items;
+  if(!declared?.length || user.appId || user.appServer) return;
+  const {sessionToolCatalog}=await import("./operation-catalog.js");
+  const [available,bound]=await Promise.all([sessionToolCatalog(user,false),productSession(info,user,session)]);
+  const allowedTools=new Set(available.filter(t=>t.app===app.id).map(t=>t.name));
+  for(const item of declared) {
+    const decision=bound?.tools.check(item.name,app.id);
+    const choice=bound?.row.selection;
+    item.allowed=info.status==="active" && allowedTools.has(item.name);
+    item.selected=choice?.tools ? toolAllowed(choice.tools,item.name) : choice?.apps?.includes(app.id) ?? null;
+    item.applied=!info.session_id ? null : session?.ended || !item.allowed ? false : decision?.allowed ?? null;
+    if(info.status!=="active") item.reason="앱을 사용할 수 없습니다.";
+    else if(session?.ended) item.reason="대화가 끝났습니다.";
+    else if(!item.allowed) item.reason="현재 계정과 앱의 허용 범위에서 사용할 수 없습니다.";
+    else if(decision?.reason) item.reason=decision.reason;
+    else if(decision?.source==="member") item.reason="구성원이 동의한 앱입니다.";
+    else if(!decision && info.session_id) item.reason="이 대화에 적용된 도구를 확인하지 못했습니다.";
+  }
+}
+
 async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: ReadonlyMap<string, Capability>, ctx?: CapabilityCtx) {
   const who = viewerOfUser(user);
   const { dependencies: deps, events, requests } = resolveDeclarations(app.manifest);
@@ -120,11 +163,11 @@ async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: Rea
   const canListAgents = caps.get("session_agents");
   if (canListAgents && capAllowed(user, canListAgents) && await agentRecordEnabledSafe()) {
     const [agents, teams] = await Promise.all([
-      itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage IN ('learning','probation','working') ORDER BY name, key"),
+      itemsPool.query("SELECT key, name, requesters, sponsor_member FROM agent WHERE stage IN ('learning','probation','working') ORDER BY name, key"),
       teamsOfMember(who.userId),
     ]);
     for (const a of agents.rows) {
-      const reqs = effectiveRequesters(a.requesters, a.app_id, "agent-record");
+      const reqs = effectiveRequesters(a.requesters);
       if (!reqs.some(r => r.kind === "app" && r.id === app.id) || !personMayRequest(reqs, who.userId, teams, a.sponsor_member)) continue;
       addProperty(info.groups, "agents", { name: a.name, reason: "이 앱의 업무 요청을 받을 수 있습니다." });
     }
@@ -141,7 +184,18 @@ async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: Rea
       }
     }
   }
-  const count = ["agents","triggers","sessions"].reduce((n,k) => n + (info.groups.find(g => g.kind === k)?.items.length ?? 0), 0);
+  if(info.status==="active" && (isAppOwner(app,who) || isAdminViewer(who)) && !user.run && !user.sessionCredential) {
+    const visible:OrgApp[]=[app];
+    for(const row of await listApps()) {
+      if(row.id===app.id || !listsAppFor(row,who)) continue;
+      const shown=await accessible(row,who);
+      if(shown) visible.push(shown.app);
+    }
+    for (const other of dependingApps(app.id,visible)) addProperty(info.groups,"dependents",{
+      name:other.title,source:other.id,version:other.version,reason:"이 앱을 사용하려면 "+app.title+" 앱이 필요합니다.",
+    });
+  }
+  const count = ["agents","triggers","sessions","subscriptions","dependents"].reduce((n,k) => n + (info.groups.find(g => g.kind === k)?.items.length ?? 0), 0);
   if (count) addProperty(info.groups, "impact", { name: "사용을 중지하면 보이는 연결 " + count + "건에서 앱을 쓸 수 없습니다." });
 }
 
@@ -154,6 +208,7 @@ async function indexFor(user: LivelyUser) {
     const visible = await accessible(row, who);
     if (!visible) continue;
     if (isBuiltinSource(row.source)) installed.push(visible.app);
+    if (!user.appId && isBuiltinModule(row)) continue;
     const stopped = !!serverDeclOf(visible.app.manifest) && !!(await getServerRow(row.id))?.stopped_at;
     list.push(summary(visible.app, stopped));
   }
@@ -171,9 +226,9 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
     name: "app_properties", title: "앱 속성",
     description: "볼 수 있는 앱 목록이나 특정 앱의 기능과 권한을 조회합니다. 앱을 시작하지 않습니다. kind와 id, 필요한 경우 참여한 session_id를 지정합니다.",
     input: shape, strictInput: true, scope: null,
-    expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/app-properties"], parse: req => parse(req.query) }] },
+    expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/app-properties"], parse: req => parse({...req.query, ...(req.query?.page !== undefined ? {page:Number(req.query.page)} : {})}) }] },
     handler: async (input: unknown, user: LivelyUser, ctx?: CapabilityCtx) => {
-      const { id, kind, session_id } = parse(input);
+      const { id, kind, session_id, page=1 } = parse(input);
       if (!user.userId || ctx?.incognito) throw new HttpError(403, "로그인한 구성원만 앱 속성을 볼 수 있습니다.");
       if (!id || !kind) return indexFor(user);
       const who = viewerOfUser(user), caps = registry();
@@ -201,28 +256,35 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       const session = session_id
         ? await (await import("../agent-runtime/session-assets.js")).sessionAssetsFor(user, session_id) : null;
       const [grant, components, linked, server] = await Promise.all([
-        getActiveGrant(app.id, who.userId), view === "installed" ? visibleInstalledComponents(app.id, who.userId, session) : [],
+        getActiveGrant(app.id, who.userId), view === "installed" ? visibleInstalledComponents(app.id, who.userId) : [],
         session_id && !session ? listAttachedApps(session_id).then(rows => rows.some(a => a.app_id === app.id)) : null,
         serverDeclOf(app.manifest) ? getServerRow(app.id) : null,
       ]);
       // 실행 기록이 있으면 그 대화에 실제로 선택한 앱만 적용된다. 사람이 따로 연 화면과 구분한다.
       const attached = session ? session.apps.some(a => a.id === app.id && a.state === "connected") : linked;
-      const info = describeApp({ app, view, components, grant, scopes: user.scopes, sessionId: session_id ?? null, attached, server, session });
+      const info = describeApp({ app, view, components, grant, scopes: user.scopes, sessionId: session_id ?? null, attached, server, session,
+        instruction:attached && grant ? await instructionStatus(session,who.userId,app):undefined });
+      const toggle=caps.get("org_app_set_enabled");
+      info.enabled=row?.enabled ?? app.enabled;
+      info.can_toggle=kind==="installed" && app.id===id && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling==null
+        && !isRequiredProduct(app) && !isBuiltinModule(app) && !!toggle && capAllowed(user,toggle)
+        && enabledDenial(app,who)===null;
       info.kind = kind;
       info.id = id;
       if (product) info.title = product.label;
       if (isBuiltinSource(app.source)) product ??= packageOf({ kind: "builtin", id: app.id });
-      if (product && !user.appId) await describeProduct(info, product, caps, user, candidates);
+      await describeDeclaredTools(info,app,user,session);
+      if (product && !user.appId) await describeProduct(info,product,caps,user,candidates,session);
       if (!user.appId && user.toolCeiling == null) {
         if (view === "installed" && (isAppOwner(app, who) || isAdminViewer(who))) {
-          for (const head of (await listAppVersions(app.id)).slice(0, 20)) {
+          for (const head of await listAppVersions(app.id)) {
             addProperty(info.groups, "history", { name: "제" + head.version_no + "판 · " + head.saved_at, version: head.version });
           }
         }
-        if (!session_id) for (const sid of (await sessionsWithApp(app.id, who.userId)).slice(0, 30)) {
-          if (await requireSessionParticipant(sid, who.userId).then(() => true, () => false)) addProperty(info.groups, "sessions", { name: sid });
-        }
+        if (!session_id) await connectedSessions(info.groups,app.id,who.userId);
+        await appPermissionHistory(info.groups,app.id,who.userId,isAdminViewer(who) && !user.run && !user.sessionCredential,page);
         await related(info, app, user, caps, ctx);
+        sliceGroups(info.groups,page);
       }
       return { ...info, checked_at };
     },

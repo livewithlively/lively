@@ -2,6 +2,7 @@
 //  즐겨찾기(member_favorite)와 같은 성격의 개인 UI 상태 — 감사 대상 아님, scope=null(인증만).
 //  기존엔 localStorage(dash_list_order_v1 / dash_ov_hidden_v1 / dash_ov_pinned_v1, 기기별)라
 //  다른 기기·브라우저·시크릿창으로 들어오면 정리가 사라져 전체 리스트가 다시 떴다 — 계정에 묶어 어디서든 유지.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 
@@ -43,7 +44,7 @@ export async function getDashPrefs(memberId: string): Promise<DashPrefs> {
 export async function setDashPrefs(memberId: string, prefs: Partial<DashPrefs>): Promise<DashPrefs> {
   if (!memberId) throw new Error("no member");
   const clean = normalize(prefs);
-  await q(itemsPool,
+  await q(dataStores.dashboard(itemsPool),
     `INSERT INTO member_dash_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
     [memberId, JSON.stringify(clean)]);

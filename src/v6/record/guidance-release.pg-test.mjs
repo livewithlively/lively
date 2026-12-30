@@ -1,0 +1,149 @@
+// 전환·복귀 시험. 구판 빌드를 함께 주면 같은 임시 DB에서 실제 이전 판으로도 읽고 승인한다.
+import "../../../scripts/test-app-isolation.mjs";
+import { pathToFileURL } from "node:url";
+import { D,policyWorld } from "./test-world.mjs";
+
+await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,define,itemsPool })=>{
+  const {migrateAgentGuidance,prepareAgentGuidance,registerAgentGuidanceBridge}=await import(D+"/v6/schema/agent-memory.js");
+  const upgrade=async ()=>{
+    await prepareAgentGuidance(own);
+    await registerAgentGuidanceBridge(own);
+    await migrateAgentGuidance(own);
+  };
+  const key="release-editor", agent={key,name:"교정 담당",sponsor_member:"sp",charter_md:"글을 읽습니다."};
+  const web={surface:"web",member:"boss",admin:true};
+  const reviewer={surface:"web",member:"sp"};
+  const call=(ws,tool,args,user=web)=>inW(ws,()=>record.call(tool,user,args));
+  const update=(ws,value)=>call(ws,"agent_define",{key,instructions_md:value,reason:"지침을 바꿉니다.",apply:true});
+  const brief=ws=>call(ws,"agent_brief",{agent:key});
+  const rows=(ws,origin)=>sql(ws,`SELECT m.* FROM knowledge_agent_memory m JOIN agent a ON m.owner_agent=a.id
+    WHERE a.key=$1 AND m.origin=$2 AND m.personal_member='' ORDER BY m.id`,[key,origin]);
+  const doc=async ws=>(await rows(ws,"instruction"))[0];
+  const oldRead=async ws=>(await sql(ws,"SELECT instructions_md FROM agent WHERE key=$1",[key]))[0].instructions_md;
+  const principle=(ws,statement)=>call(ws,"principle_propose",{agent:key,reason:"원칙을 정합니다.",apply:true,
+    add:[{statement,rationale_md:"검토한 근거입니다."}]});
+
+  // 이전 판에는 개인 기억 원본에 대한 쓰기가 없다. agent·principle을 바꾸고 같은 거래에서 변경안을 확정했다.
+  const oldApply=async (ws,tool,args,write)=>{
+    const proposed=await call(ws,tool,{...args,reason:"이전 판에서 제안합니다."});
+    return inW(ws,async ()=>{
+      const tx=await itemsPool.connect();
+      try {
+        await tx.query("BEGIN");
+        await write(tx,proposed.change_request_id);
+        await tx.query(`UPDATE change_request SET status='applied',reviewed_by='sp',reviewed_at=now(),applied_at=now()
+          WHERE id=$1 AND status='proposed'`,[proposed.change_request_id]);
+        await tx.query("COMMIT");
+      } catch(e) { await tx.query("ROLLBACK");throw e; }
+      finally { tx.release(); }
+    });
+  };
+  const oldUpdate=(ws,value)=>oldApply(ws,"agent_define",{key,instructions_md:value},tx=>tx.query(
+    "UPDATE agent SET instructions_md=$1,updated_at=now() WHERE key=$2",[value,key]));
+  // 이전부터 존재하는 웍스와 새 코드에서 처음 만든 웍스. 두 웍스의 에이전트 키는 같다.
+  await define(W1,agent);
+  await sql(W1,"UPDATE agent SET instructions_md='원래 지침' WHERE key=$1",[key]);
+  await upgrade();
+  await define(W2,{...agent,instructions_md:"새 웍스의 지침"});
+  await sql(W1,`INSERT INTO knowledge_agent_memory(name,owner_agent,author,personal_member,title,body_md,pinned)
+    SELECT 'memory:'||gen_random_uuid(),id,'u1','u1','내 메모','개인만 읽는 내용',true FROM agent WHERE key=$1`,[key]);
+  chk("이전 지침이 한 번만 옮겨지고 새 웍스에서 승인한 지침은 구판에도 전달된다",
+    (await doc(W1))?.body_md==="원래 지침" && await oldRead(W2)==="새 웍스의 지침");
+  await update(W1,"바꾼 지침");
+  const current=await doc(W1);
+  chk("구판의 읽기와 신규 담당의 지침·수정 이력이 일치한다",
+    await oldRead(W1)==="바꾼 지침" && (await brief(W1)).agent.instructions_md==="바꾼 지침" &&
+    current.version===2 && current.history[0].body_md==="원래 지침");
+  const proposal=await call(W1,"agent_define",{key,instructions_md:"제안만 한 내용",reason:"검토를 요청합니다."});
+  await call(W1,"change_review",{id:proposal.change_request_id,action:"reject",note:"기존 지침을 유지합니다."},reviewer);
+  chk("반려한 문구를 어느 판에서도 적용하지 않는다",await oldRead(W1)==="바꾼 지침" && (await doc(W1)).version===2);
+  await update(W1,"");
+  await migrateAgentGuidance(own);
+  chk("철회하고 다시 갱신한 뒤에도 구판에서 전 지침이 살아나지 않는다",
+    !(await oldRead(W1)) && !(await brief(W1)).agent.instructions_md && (await doc(W1)).archived);
+  await oldUpdate(W1,"복귀 후 지침");
+  const revised=await doc(W1);
+  chk("복귀한 구판의 승인은 다음 부팅 전에도 현행 지침과 승인자·이력에 반영된다",
+    revised?.version===4 && revised.author==="sp" && !revised.archived && revised.pinned &&
+    revised.history[2].archived && (await brief(W1)).agent.instructions_md==="복귀 후 지침");
+  await oldUpdate(W2,"");
+  await upgrade();
+  await upgrade();
+  chk("새 웍스에서 구판으로 철회한 뒤 다시 갱신해도 다른 웍스나 사적인 기억이 섞이지 않는다",
+    (await doc(W2))?.archived && (await doc(W2)).version===2 && (await doc(W1)).version===4 &&
+    await oldRead(W1)==="복귀 후 지침" && !(await oldRead(W2)) &&
+    (await sql(W1,"SELECT body_md,version FROM knowledge_agent_memory WHERE personal_member='u1'"))
+      .some(x=>x.body_md==="개인만 읽는 내용" && x.version===1));
+  const created=await principle(W1,"원문과 수치를 대조합니다.");
+  const id=created.principle_ids[0];
+  const original=(await sql(W1,"SELECT statement FROM principle WHERE id=$1",[id]))[0];
+  chk("신판이 승인한 원칙은 구판에도 문서 번호 대신 원문으로 보인다",
+    original.statement==="원문과 수치를 대조합니다." && (await rows(W1,"principle"))[0].body_md===original.statement);
+  // 호환 처리 도입 전 중간 판을 쓴 DB의 모습도 별도 거래에서 재현한 뒤 되돌린다.
+  await own.query("BEGIN");
+  try {
+    await own.query("ALTER TRIGGER agent_guidance_from_release ON change_request RENAME TO pgt_old_install");
+    await own.query("UPDATE agent SET instructions_md='원래 지침' WHERE key=$1 AND tenant_id=$2",[key,W1]);
+    await own.query(`UPDATE principle p SET statement=m.name FROM knowledge_agent_memory m
+      WHERE p.id=$1 AND p.tenant_id=$2 AND m.tenant_id=p.tenant_id AND m.owner_agent=p.agent_id
+        AND m.origin='principle' AND m.origin_ref=p.id`,[id,W1]);
+    await upgrade();
+    await upgrade();
+    const [fixed]=(await own.query(`SELECT a.instructions_md,p.statement FROM agent a JOIN principle p
+      ON p.tenant_id=a.tenant_id AND p.agent_id=a.id WHERE p.id=$1 AND p.tenant_id=$2`,[id,W1])).rows;
+    chk("중간 판의 오래된 지침과 문서 번호는 원래 승인한 본문으로 한 번만 복원한다",
+      fixed.instructions_md==="복귀 후 지침" && fixed.statement===original.statement);
+  } finally { await own.query("ROLLBACK"); }
+  const replace={statement:"원문과 기간을 대조합니다.",rationale_md:"기간이 중요합니다.",supersedes_id:id};
+  await oldApply(W1,"principle_propose",{agent:key,add:[replace]},async(tx,change)=>{
+    await tx.query(`INSERT INTO principle(agent_id,statement,rationale_md,status,supersedes_id,valid_from,change_request_id,created_by)
+      SELECT id,$1,$2,'active',$3,now(),$4,'sp' FROM agent WHERE key=$5`,[replace.statement,replace.rationale_md,id,change,key]);
+    await tx.query("UPDATE principle SET status='retired',valid_to=now() WHERE id=$1",[id]);
+  });
+  const after=await rows(W1,"principle");
+  chk("구판에서 교체한 원칙은 바로 한 번만 고정하고 내린 원문·이력을 보존한다",
+    after.length===2 && after[0].archived && !after[0].pinned && after[0].version===2 &&
+    after[0].history[0].body_md===original.statement && after[1].version===1 && after[1].pinned &&
+    after[1].body_md===replace.statement && (await brief(W1)).principles.some(p=>p.statement===replace.statement));
+  const active=(await sql(W1,"SELECT id FROM principle WHERE supersedes_id=$1",[id]))[0];
+  await call(W1,"principle_propose",{agent:key,retire:[{id:active.id,note:"검토 완료"}],reason:"원칙을 내립니다.",apply:true});
+  await call(W1,"principle_propose",{company:true,reason:"전사 원칙",apply:true,add:[{statement:"전사 공통입니다.",rationale_md:"공통입니다."}]});
+  await migrateAgentGuidance(own);
+  const retired=await rows(W1,"principle");
+  chk("다시 갱신해도 전사 원칙은 개인 기억이 되지 않고 철회된 원칙은 이력으로만 남는다",
+    retired.length===2 && retired.every(r=>r.archived && r.version===2) &&
+    !(await sql(W1,"SELECT id FROM knowledge_agent_memory WHERE body_md='전사 공통입니다.'")).length &&
+    !(await rows(W2,"principle")).length);
+  await Promise.all([update(W1,"신판 동시 승인"),oldUpdate(W1,"구판 동시 승인")]);
+  const concurrent=await doc(W1);
+  chk("동시 승인 두 건에도 중복 문서나 유실 없이 구판과 신판의 마지막 판이 같다",
+    concurrent.version===6 && (await rows(W1,"instruction")).length===1 && concurrent.body_md===await oldRead(W1) &&
+    [concurrent.body_md,concurrent.history.at(-1).body_md].sort().join("|")==="구판 동시 승인|신판 동시 승인");
+
+  // 전환 시험에서 제공한 구판 서비스는 같은 임시 DB와 같은 비특권 역할에 연결한다.
+  if (process.env.PGT_PREVIOUS_DIST) {
+    const old=pathToFileURL(process.env.PGT_PREVIOUS_DIST).href;
+    const client=await import(old+"/db/client.js");
+    const tenant=await import(old+"/org/tenant-context.js");
+    client.installTenantResolver(()=>tenant.currentTenant()?.id);
+    const previous=await import(old+"/v6/record/index.js");
+    const invoke=(ws,tool,args)=>tenant.withTenant({id:ws,slug:"old"},()=>previous.call(tool,web,args));
+    try {
+      await update(W1,"실제 구판에서 읽습니다.");
+      const added=await principle(W1,"보존할 승인 원칙입니다.");
+      const v=await invoke(W1,"agent_brief",{agent:key});
+      chk("이전 판 서비스가 읽은 지침과 원칙에 본문이 있고 개인 메모는 표시되지 않는다",
+        v.agent.instructions_md==="실제 구판에서 읽습니다." && !JSON.stringify(v).includes("개인만 읽는 내용") &&
+        v.principles.some(p=>p.statement==="보존할 승인 원칙입니다."));
+      await update(W1,"");
+      chk("실제 구판 서비스도 철회한 지침을 주입하지 않는다",!(await invoke(W1,"agent_brief",{agent:key})).agent.instructions_md);
+      await invoke(W2,"agent_define",{key,instructions_md:"구판의 새 승인",reason:"복귀 검토",apply:true});
+      await invoke(W1,"principle_propose",{agent:key,reason:"복귀 검토",apply:true,add:[
+        {statement:"실제 구판에서 교체했습니다.",rationale_md:"복귀 검토",supersedes_id:added.principle_ids[0]}]});
+      await upgrade();
+      chk("실제 구판에서 수정하고 재갱신한 지침과 교체한 원칙이 한 번씩 남는다",
+        (await doc(W2)).body_md==="구판의 새 승인" && (await doc(W2)).version===3 &&
+        (await rows(W1,"principle")).filter(m=>m.pinned).map(m=>m.body_md).join("")==="실제 구판에서 교체했습니다.");
+    } finally { await client.itemsPool.end(); }
+  }
+});

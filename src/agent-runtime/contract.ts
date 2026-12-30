@@ -21,7 +21,7 @@ export const CONVERSATION_ASK_TOOL = "conversation_ask";
 /** 앱의 자격으로만 부르는 도구(capabilities/app-call) — 사람의 세션 도구 목록에는 싣지 않는다. */
 export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get", "app_signal", "app_signal_get", "app_signal_cancel"]) as readonly string[];
 /** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
-export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request", "agent_memory_review", "agent_memory_feedback"]) as readonly string[];
+export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request", "agent_memory_review", "agent_memory_feedback", "agent_memory_progress"]) as readonly string[];
 
 // ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
 
@@ -175,6 +175,10 @@ export type WorkTrigger = Exclude<Requester["trigger"], "message">;
  *   사람이 화면에서 누르거나 스레드에서 업무를 부르면 trigger 는 manual 이고 actor 는 그 사람이다.
  *  reply 의 대화에 다른 사람이 이어 쓴 글은 그 사람이 맡긴 새 일이 된다(같은 대화라 앞 답을 안다). 이 일의 권한을 물려받지 않는다.
  */
+/** 관리자가 요청 관계 밖에서 직접 깨운 경우 등록 업무의 권한을 사용한다. */
+export const manualWake = (r:Requester,eventId?:string|null) => r.trigger==="schedule" &&
+  !r.createdBy && !!r.asker && r.actor.kind==="automation" && !!eventId?.startsWith("wake:");
+
 export interface WorkRequest {
   v: typeof CONTRACT_VERSION;
   workspaceId: string;
@@ -274,8 +278,14 @@ export interface DeliveryTarget { workspaceId: string; installationId: string; c
 // ── B → A 판정 ─────────────────────────────────────────────────────────────────────────────
 
 export interface PolicyInput {
+  /** 접수된 요청의 원문과 자료 식별자는 이번 실행에만 적용한다. 정책 이력에는 원문을 남기지 않는다. */
+  input?: { prompt:string; attachments:readonly AttachmentRef[]; taskId?:number };
   /** 접수 지점에서 이미 확정한 업무와 원사건. 사용자의 설정 입력과 분리한다. */
   dutyId?: string | null;
+  /** 접수할 때 고정한 대화와 전달 범위. 요청 본문의 수신자 값으로 대체할 수 없다. */
+  delivery?:WorkDelivery;
+  /** 실행 계정을 배정할 때 서버가 확인한 하네스. */
+  boundHarness?: NonNullable<KitAbility["harness"]>;
   /** 구간 시작 직전에만 대조할 정기 업무의 판. 이전 접수라 판을 모르면 null. */
   dutyRevision?: string | null;
   eventId?: string | null;
@@ -312,6 +322,8 @@ export interface RunSetup {
   effort: string | null;
   /** 도는 컴퓨터(노드 id). null 이면 워크스페이스의 실행 자리다. 그 컴퓨터가 꺼져 있으면 멈추고 알린다 — 다른 곳으로 바꾸지 않는다. */
   node: string | null;
+  /** 업무·호출에서 웍스보다 더 작게 제한한 격리 실행 메모리 상한. */
+  memoryMb?: number;
   /** 제한 시간(분). null 이면 워크스페이스의 기본값. */
   timeoutMin: number | null;
 }
@@ -321,12 +333,15 @@ export const PLAIN_SETUP: Readonly<RunSetup> = Object.freeze({ builtin: false, h
 export interface PolicyAsset { kind: "opening" | "skill" | "hook" | "subagent" | "command" | "mcp"; id: string; version: string }
 
 export interface RunPolicy {
+  /** 계정 배정 전에는 null이다. 실행기는 배정한 계정으로 자산과 안내문을 다시 확인한다. */
+  kitHarness?: NonNullable<KitAbility["harness"]>|null;
   agent: { key: string; name: string; memberId: string; sponsor: string | null };
   /** 도구 호출 · 데이터 접근 · 귀속의 기준. personal 이면 그 사람, 아니면 에이전트다. */
   identity: { kind: "member" | "agent"; memberId: string };
   /** 설정의 판. 지시 · 자산 · 도구 상한 · 신원이 하나라도 달라지면 값이 달라진다. */
   version: string;
   instructions: string;
+  /** 현재 역할에 배정된 자산과 판이다. 실제 적용분은 실행 환경과 도구를 확인한 뒤 runSkills와 runKit에서 받는다. */
   assets: PolicyAsset[];
   /** 쓸 수 있는 도구 이름. 빈 배열은 «도구 없음» 이다. 상한이 없다는 뜻의 값은 두지 않는다. */
   tools: string[];
@@ -347,7 +362,13 @@ export interface RunKit { files: Array<{ path: string; text: string }>; hooks: R
 export interface KitAbility { hooks: boolean; harness?: "claude" | "codex" }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
-export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
+export interface WorkDelivery {
+  groupBy:"request"|"duty";
+  groupKey?:string;
+  resultTarget:"record"|"source"|"sponsor";
+  resultMember?:string;
+}
+export interface WorkBrief { delivery?:WorkDelivery; taskId?: number; title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
 export interface ScheduleClaim { version: number; cron: string; token: string }
 export interface WorkBriefInput {
   agentKey: string;

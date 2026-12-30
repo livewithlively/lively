@@ -250,7 +250,7 @@ if (M) {
   ok(/ensureSingletonAppInstance\('agent-record'/.test(branch) && /openAppScreen\(tab\.center, 'agent-record', shellFor\(tab\)/.test(branch) && /markActive\('agents'\)/.test(branch), "S5 라우터 — #/agents 갈래가 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/'agent-record': '#\/agents'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agents");
   ok(/s0 === 'agents'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agents 를 안다");
-  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect'\s*: isWikiListRoute\(tab\.route\) \? 'company-brain' : page\)/.test(MAIN), "S7 에이전트·가져오기·지식 목록 안의 이동에서는 해당 제품 화면을 치우지 않는다");
   const CSS = read("apps/builtin/agent-record/ui/agents.css");
   ok(CSS.length > 2000 && !/#[0-9a-fA-F]{6}\b/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, "")), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.replace(/\/\*[\s\S]*?\*\//g, "").match(/#[0-9a-fA-F]{6}\b/g) || []).slice(0, 5));
 
@@ -315,14 +315,14 @@ if (M) {
   ok(/needs: 'agent_record'/.test(row), "A1 앱 표의 에이전트 줄이 스위치(agent_record)에 묶여 있다", row.slice(0, 160));
   //  #5918 — 암호 관리(vault)도 스위치에 묶였다(scripts/vault-switch.test.mjs). 그 밖의 줄은 종전 그대로다.
   ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'agile'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 애자일(#5975 — 제 스위치) · 암호 관리 셋이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
-  ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
-  ok(/!shadowedByNative\(a, APPS\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  ok(/return appShownBy\(a, navOn, featureOn\) && productOn\(state.me, a.key\)/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{\s+const shown = APPS\.filter\(appShown\)/.test(APPS) && /product\.sections\.filter\(sectionShown\)/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
+  ok(/!shadowedByNative\(app, APPS\)/.test(APPS) && /sApps\.filter\(separateApp\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
   {
     const rows = [...APPS.matchAll(/\{ key: '([a-z0-9]+)',[^\n]*? route: '([a-z0-9]+)'/g)].map(([, key, route]) => ({ key, route }));
     const twice = readdirSync(join(root, "apps/builtin")).map((d) => JSON.parse(read(`apps/builtin/${d}/lively-app.json`) || "{}")).filter((a) => a.system?.route?.startsWith("#/") && !a.system.route.includes("{") && !G.shadowedByNative(a, rows));
     ok(rows.length > 10 && !twice.length, "A8 주소가 앱 표에 있는 기본 앱은 앱 찾기에 두 번 서지 않는다(액자로 그리는 줄도)", twice.map((a) => a.id));
   }
-  ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
+  ok(/visibleApps\(\)\.filter\(/.test(RAIL) && /if \(a && appShown\(a\)\)/.test(RAIL) && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
   ok(/return !!state\.me && \(state\.me as any\)\[name\] === true;/.test(STATE), "A1 화면의 스위치 읽기는 true 일 때만 참이다(값을 못 받으면 꺼짐)");
   const branch = (MAIN.match(/else if \(page === 'agents'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
   const gated = (branch.match(/if \(featureOn\('agent_record'\)\) \{[\s\S]*?\n {6}\}/) || [""])[0];
@@ -339,7 +339,7 @@ if (M) {
 //   D1 때의 말 — 고르기 쉬운 때는 그 이름 · 매일 · 평일 · 매주 하루 · 매시간(분 포함) · 낮 12시 · 밤 12시 · 겹빈칸 · 그 밖은 cron 그대로 · 빈 값
 //   D2 새 리듬 key — 겹치지 않는 가장 작은 r<n> · 빈 목록이면 r1
 //   D3 새 에이전트 key — 서버 꼴(소문자로 시작 · 2~40자 · 소문자 · 숫자 · 하이픈) · 때마다 다르다
-//   D4 바뀐 칸만 — 같으면 빈 것 · 도구는 차례 무관 · 빈 글은 «없음» 과 같다 · 리듬은 한 줄만 달라도 통째로 · 도구를 처음 고르면(null → []) 바뀐 것
+//   D4 바뀐 칸만 — 같으면 빈 것 · 도구는 차례 무관 · 빈 글은 «없음» 과 같다 · 역할과 업무의 저장 경로를 분리 · 도구를 처음 고르면(null → []) 바뀐 것
 //   D5 실행 상태 — 도는 중 · 기다리는 중은 살아 있음 · 실패는 나쁨 · 그 밖은 꺼짐 · 상태 말
 //   D6 실행 비용 — 토큰 · 달러(있는 것만) · 만 토큰 이상은 «천» 으로 · 1센트 아래는 셋째 자리
 //   D7 때 — 빈 값 · 틀린 값은 빈 글
@@ -356,7 +356,10 @@ if (M) {
   const R = (o = {}) => ({ key: "r1", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "어제 전환을 잰다", enabled: true, ...o });
   const base = { name: "전환 담당", charter_md: "전환을 맡는다", instructions_md: null, tools: ["b", "a"], routines: [R()], stage: "working", sponsor_member: "m1", app_id: null };
   eq(M.specPatch(base, { ...base, tools: ["a", "b"], instructions_md: "  ", routines: [R({ cron: "0  9 * * 1-5" })] }), {}, "D4 같으면 빈 것 — 도구 차례 · 빈 글 · cron 의 겹빈칸은 바뀐 것이 아니다");
-  eq(M.specPatch(base, { ...base, routines: [R({ enabled: false })] }), { routines: [R({ enabled: false })] }, "D4 리듬은 한 줄만 달라도 통째로");
+  eq(M.specPatch(base, { ...base, routines: [R({ enabled: false })] }), {}, "D4 설정 저장은 업무와 일정을 변경하지 않는다");
+  const old = R({ timeout_min: 17, task_id: 23, asked_by: "m2", execution: { model: "test" } });
+  eq(M.specPatch({ routines: [old] }, { routines: [{ ...old, enabled: false }], name: "담당" }),
+    { name: "담당" }, "D4 옛 업무의 시간 상한과 과업, 부탁한 사람, 실행 설정을 통째로 덮지 않는다");
   eq(M.specPatch({ ...base, tools: null }, { ...base, tools: [] }), { tools: [] }, "D4 도구를 처음 고르면(null → []) 바뀐 것");
   const pc = { ...base, model: "", effort: "high", node: "mac-1" };
   eq([M.specPatch(pc, { ...pc }), M.specPatch(pc, { ...pc, model: "opus" }), M.specPatch(pc, { ...pc, node: "", effort: "" })], [{}, { model: "opus" }, { effort: "", node: "" }], "D4 모델 · 생각 깊이 · 컴퓨터 — 바뀐 칸만 보내고, 기본값으로 되돌리는 것은 빈 글이다");
@@ -405,7 +408,10 @@ if (M) {
   ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(r\.name, spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
   //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
-  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /timeout_min: r\.timeout_min/.test(UI) && /따로 골라요\. 바꾸면 관리자가 승인해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
+  const duties = code(read("apps/builtin/agent-record/ui/duties.ts"));
+  ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /current\?\.timeout_min/.test(duties) &&
+    /timeout_min: timeout\.value \? Number\(timeout\.value\) : null/.test(duties) && !/routines: routinesOf/.test(UI) &&
+    /따로 골라요\. 바꾸면 관리자가 승인해요/.test(UI) && !/바꾸면 책임자가 판정해요/.test(UI),
     "X7 쓰기 범위 카드의 노출 · 리듬 시간 상한 지킴 · 관리자 판정 문구");
   //  X8(#5827 4단계 R1) — 기본 에이전트 카드는 만든 에이전트가 없어도 보인다 · 세션 수는 최근 7일 · 판정 카드는 대화에서 낸 사람을 보인다
   ok(/el\('div', \{\}, el\('div', \{ class: 'ag-cards' \}, base\)/.test(UI) && /최근 7일 이 에이전트로 일한 세션/.test(UI) && /님의 대화 세션/.test(UI) && !/지금 붙은 세션/.test(UI),

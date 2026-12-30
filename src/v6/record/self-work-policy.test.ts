@@ -8,7 +8,7 @@ import { settingsRevision } from "../../agent-runtime/settings-report.js";
 import { workSettings } from "./work-brief.js";
 import { registerWrites } from "./tools-write.js";
 import { checkAgentModels } from "./work-limits.js";
-import { applyChange, RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
+import { applyChange, humanMayApply, RecordError, OWN_SCHEDULE_REVIEWER, type Q, type Row, type RecordCtx, type ToolFn } from "./service.js";
 import { dutyRevision, managedAgent, registerDutyTools, turnedOffByItself } from "./self-duty.js";
 import { applyDutyTriggers, applyTriggerChange, checkDutyLimits, planDutyTriggers, publishedSource,
   registerTriggerTools, suspendTriggers } from "./self-trigger.js";
@@ -59,6 +59,7 @@ function fixture() {
       throw Error("예상하지 않은 단일 조회 " + sql);
     },
     async all(sql,args = []) {
+      if (sql.includes("FROM org_cron") && sql.includes("agent_headless")) return [];
       reads.push(sql);
       if (sql.includes("FROM change_request")) return state.history;
       if (sql.includes("FROM agent_work_trigger")) return state.stored ? [state.stored] : [];
@@ -70,7 +71,10 @@ function fixture() {
   };
   const tools = new Map<string,ToolFn>();
   for (const define of [registerDutyTools,registerTriggerTools])
-    define((name, meta, fn) => { assert.deepEqual(meta.surfaces, ["mcp","web"]); tools.set(name, fn); });
+    define((name, meta, fn) => {
+      assert.deepEqual(meta.surfaces,["agent_retirement","agent_connection_set","agent_handover"].includes(name) ? ["web"] : ["mcp","web"]);
+      tools.set(name, fn);
+    });
   const run = async (key:string, input:Row = {}, ctx:RecordCtx = self) => await tools.get(key)!(q,ctx,input) as Row;
   const duty = (change:Row, ctx?:RecordCtx) => run("agent_duty_preview",{ duty:job.key,...change },ctx);
   const trigger = (change:Row) => run("agent_trigger_preview",{ trigger:row.key,revision:0,...change });
@@ -82,6 +86,9 @@ test("대화에서 사용한 신원과 본인의 정기 실행, 책임자의 승
   const listing = await run("agent_duties");
   assert.deepEqual(listing.duties,[job]);
   assert.equal(listing.apply_allowed,true);
+  assert.deepEqual(listing.management,{independent:true,requested_by:null});
+  const sponsored=await run("agent_duties",{},{...self,self_run:false,asker:"sponsor"});
+  assert.deepEqual(sponsored.management,{independent:false,requested_by:"sponsor"});
   assert.equal(reads.some(s=>s.includes("FOR NO KEY UPDATE")),false);
   for (const c of [{ ...self,agent:{ key:agentKey,id:70 } }, { ...self,steered_by:"someone" },
     { ...self,self_run:false },{ ...owner,member:"other" }])
@@ -95,6 +102,40 @@ test("대화에서 사용한 신원과 본인의 정기 실행, 책임자의 승
     await assert.rejects(managedAgent(q,self,agentKey,"preview"),denied("agent_stopped"));
     await assert.rejects(managedAgent(q,self,agentKey,"write"),denied("agent_stopped"));
   }
+});
+
+test("관리자가 직접 요청한 대화와 온보딩만 관리자 세션의 바로 확정을 사용할 수 있다",async()=>{
+  const admin:RecordCtx={...owner,surface:"mcp",admin:true};
+  // 온보딩에서 조직의 스위치 검사를 생략할 때에도 요청자 본인 확인은 생략하지 않는다.
+  assert.equal(await humanMayApply(admin,"sponsor",true),true);
+  assert.equal(await humanMayApply({...admin,asker:undefined,team_onboarding:true},"sponsor",true),true);
+  for(const caller of [{...admin,asker:null},{...admin,asker:"other"},{...admin,agent_job_id:1},{...admin,self_run:true}]) {
+    await assert.rejects(humanMayApply(caller,"sponsor",true),denied("human_only"));
+  }
+});
+
+test("예약을 부탁한 본인만 계정을 지정하고, 독립 실행은 요청자의 계정 지정이나 해제를 대신하지 않는다",async()=>{
+  const {agent,duty,saves}=fixture();
+  const preview=(patch:Row,context=owner)=>duty({agent:agentKey,patch},context);
+  assert.equal((await preview({asked_by:"me"})).after.asked_by,"sponsor");
+  await assert.rejects(preview({asked_by:"other"}),denied("invalid"));
+  await assert.rejects(preview({asked_by:"me",cron:""}),denied("invalid"));
+  for(const caller of [self,{...self,asker:"sponsor"},{...self,self_run:false,asker:"sponsor"},
+    {...owner,asker:null},{...owner,asker:"other"}]) {
+    await assert.rejects(preview({asked_by:"me"},caller),denied("forbidden"));
+    await assert.rejects(preview({asked_by:null},caller),denied("forbidden"));
+  }
+  agent.routines=[{...job,asked_by:"sponsor"}];
+  const admin={...owner,admin:true,member:"boss",asker:"boss"};
+  assert.equal((await preview({title:"이름 변경"},admin)).after.asked_by,"sponsor");
+  assert.equal((await preview({asked_by:"me"},admin)).after.asked_by,"boss");
+  assert.equal((await preview({asked_by:null},admin)).after.asked_by,undefined);
+  assert.equal((await preview({cron:""})).after.asked_by,undefined);
+  assert.equal((await preview({task_md:"주기 점검"},admin)).after.asked_by,undefined);
+  assert.equal((await preview({task_md:"주기 점검"})).after.asked_by,"sponsor");
+  assert.equal((await preview({cron:"0 9 * * 1"},self)).after.asked_by,undefined);
+  assert.equal(agent.routines[0].asked_by,"sponsor");
+  assert.equal(saves.length,0);
 });
 
 test("업무 미리보기에서 새 업무의 실행 조건을 계산하고 원본을 바꾸지 않는다", async () => {
@@ -303,6 +344,9 @@ test("트리거의 앱 공개 범위와 설치 시각, 호출 허용과 책임�
   const list=await run("agent_triggers");
   assert.deepEqual(list.schedules,[{ duty:job.key, cron:job.cron,enabled:true }]);
   assert.equal(list.sources[0].app,app);
+  assert.equal(list.sources[0].title,"소식");
+  assert.equal(list.sources[0].events[0].title,"새 소식");
+  assert.equal(list.sources[0].requests[0].title,"요약");
   assert.equal((await publishedSource(app,q))?.installed_at,appInstall);
   for(const attrs of [{visibility:"me"},{enabled:false},{status:"stopped"}]){
     const original={...installed};
@@ -329,7 +373,9 @@ test("트리거의 앱 공개 범위와 설치 시각, 호출 허용과 책임�
   agent.requesters=[{kind:"app",id:app}];
   state.right={tier:"forbidden"};
   await assert.rejects(trigger({patch:spec}),denied("forbidden"));
+  assert.equal((await run("agent_triggers")).editable,false);
   state.right={tier:"pre_approval"};
+  assert.equal((await run("agent_triggers")).apply_allowed,false);
   assert.equal((await trigger({patch:spec})).decision,"review");
   await assert.rejects(run("agent_trigger_set",{trigger:row.key,revision:0,patch:spec}),denied("reason_required"));
 });

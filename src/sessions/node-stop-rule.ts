@@ -21,6 +21,7 @@
 //  · **다시 열 수 없는 세션은 끄지 않는다**: 장부 행이 없거나 · 그 컴퓨터에서 직접 띄워 나중에 발견된 행(discovered — 복원 좌표가 없어
 //    복원이 거절된다, session-state.ts) · 행의 노드가 이 컴퓨터가 아님 → 판정 재료에서 장부 행을 빼 «장부 행 없음» 으로 남긴다.
 //  ⚠ 파괴적 갈래다(#2258) — 모르면 안 끈다: 그 PC 터미널 클라이언트를 못 가르면 그 컴퓨터를 이번 판에 통째로 건너뛴다.
+import { dataStores } from "../db/data-stores.js";
 import { logger } from "../log.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
@@ -149,7 +150,7 @@ function defaultDeps(): NodeStopDeps {
     dropStrayReminders: async () => {
       const { itemsPool } = await import("../db/client.js");
       const { STALE_REMINDER_TEXT } = await import("./session-stop-rule.js");
-      const r = await itemsPool.query(`DELETE FROM org_session_outbox WHERE text=$1 AND status IN ('queued','sending','failed')`, [STALE_REMINDER_TEXT]);
+      const r = await dataStores.agents(itemsPool).query(`DELETE FROM org_session_outbox WHERE text=$1 AND status IN ('queued','sending','failed')`, [STALE_REMINDER_TEXT]);
       return r.rowCount ?? 0;
     },
     sweep: (over) => sweepSessionStopRule(over),

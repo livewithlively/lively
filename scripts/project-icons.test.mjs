@@ -70,6 +70,7 @@ const loadWithStubs = async (rel) => {
   const src = read(rel);
   if (!src) return null;
   const js = transpile(src)
+    .replace(/import \{[^}]*\} from '@lively\/ui';/, "const { el, sv } = globalThis.__stub; const { ICONS } = globalThis.__paths;")
     .replace(/import \{[^}]*\} from '\.\.\/core\.js';/, "const { el, sv } = globalThis.__stub;")
     .replace(/import \{[^}]*\} from '\.\.\/lib\/icon-paths\.js';/, "const { ICONS, projGlyph, iconPath } = globalThis.__paths;");
   return load(js).catch((e) => { console.error(`  (${rel} 를 불러오지 못했다: ${e.message})`); return null; });
@@ -251,7 +252,7 @@ let pjv = null, dash = null;
   ok(/\{ label: '새 세션', icon: 'sessNew'/.test(cut(read("web/projects/proj-menu.ts"), "export function projectMenuRows(", "\n}\n")) && /return projectMenuRows\(p, \{/.test(cut(SIDE, "export function projectCtxRows(", "\n}\n")), "Q10 프로젝트 우클릭 「새 세션」 = sessNew(메뉴 한 벌 proj-menu.ts)");
   ok(/kind === 'new' \? \[ICONS\.sessNew\]/.test(TABS), "Q10 새 세션 탭 = sessNew");
   ok(/pnIcon\('sessNew', 'pn-i sm'\), el\('span', \{ text: '새 세션' \}\)/.test(PANES), "Q10 프로젝트 문패의 [새 세션] = sessNew");   // #5319 [세션] → [새 세션]
-  dash = await loadWithStubs("web/dash/icons.ts");
+  dash = await loadWithStubs("apps/builtin/dashboard/ui/icons.ts");
   ok(!!dash && typeof dash.dashSessAddIcon === "function" && dOf(dash.dashSessAddIcon()) === ICONS.sessNew, "Q10 대시보드 [새 세션] = sessNew(값으로 불러 본다)");
   const SEL = read("web/projects/selection.ts");
   ok(/if \(kind === 'session'\) return svg\(sv\('path', \{ d: ICONS\.sessNew \}\)\)/.test(cut(SEL, "function pjvActIcon(", "\n}\n")), "Q10 클래식 프로젝트 줄 [새 세션] = sessNew");
@@ -272,7 +273,7 @@ let pjv = null, dash = null;
     ok(d && d.attrs.d === ICONS.folder && d.attrs.stroke === "var(--muted-2)", "Q11 색이 없는 클래식 폴더는 회색 선(var(--muted-2))");
   }
   ok(!!dash && typeof dash.dashProjFolderIcon === "function" && dOf(dash.dashProjFolderIcon()) === ICONS.folder, "Q11 대시보드 「내 프로젝트 설정」 폴더 = 둥근 선 폴더");
-  const POP = read("web/dash/widget-projects-popovers.ts");
+  const POP = read("apps/builtin/dashboard/ui/widget-projects-popovers.ts");
   ok(/dashProjFolderIcon\(\)/.test(POP) && !/dashFolderThumb\(\)/.test(POP), "Q11 프로젝트 팝오버는 채운 파일 폴더(dashFolderThumb)를 쓰지 않는다");
 }
 
@@ -300,7 +301,7 @@ let pjv = null, dash = null;
   if (dash && dash.dashStarIcon) {
     ok(dOf(dash.dashStarIcon(true)) === ICONS.star && dash.dashStarIcon(true).attrs.fill === "currentColor" && dash.dashStarIcon(false).attrs.fill === "none", "Q13 대시보드 별 = 표의 별, 켠 것은 채우고 끈 것은 선만");
   } else ok(false, "Q13 대시보드 dashStarIcon 을 값으로 부를 수 있다");
-  ok(!/text: '⭐/.test(read("web/dash/widget-projects-popovers.ts")) && /el\('span', \{ class: 'dash-pop-fav', title: '즐겨찾기' \}, dashStarIcon\(true\)\)/.test(read("web/dash/widget-projects-popovers.ts")), "Q13 대시보드 프로젝트 팝오버의 즐겨찾기 표시는 별 그림이고 ⭐ 이모지 글이 없다");
+  ok(!/text: '⭐/.test(read("apps/builtin/dashboard/ui/widget-projects-popovers.ts")) && /el\('span', \{ class: 'dash-pop-fav', title: '즐겨찾기' \}, dashStarIcon\(true\)\)/.test(read("apps/builtin/dashboard/ui/widget-projects-popovers.ts")), "Q13 대시보드 프로젝트 팝오버의 즐겨찾기 표시는 별 그림이고 ⭐ 이모지 글이 없다");
 }
 
 // ── Q14 프로젝트 자료 ──
@@ -328,12 +329,12 @@ let pjv = null, dash = null;
   const CLASSIC = "M3 6.7C3 5.8 3.72 5.1 4.6 5.1h3.55c.46 0 .9.22 1.18.58l.86 1.1h8.2c.88 0 1.6.72 1.6 1.6v8.42c0 .88-.72 1.6-1.6 1.6H4.6C3.72 18.9 3 18.2 3 17.3V6.7z";
   const CHECK_LIST = "M4 7l1.6 1.6L8.4 5.6";
   const TERM_PLUS = "M20.6 2.6v5";
-  const files = ["web/session-chat.ts", "web/projects/icons.ts", "web/projects/detail-meta.ts", "web/projects/sidebar.ts", "web/dash/icons.ts", "web/projects/selection.ts"];
+  const files = ["web/session-chat.ts", "web/projects/icons.ts", "web/projects/detail-meta.ts", "web/projects/sidebar.ts", "apps/builtin/dashboard/ui/icons.ts", "web/projects/selection.ts"];
   for (const f of files) {
     const s = read(f);
     ok(!s.includes(LUCIDE) && !s.includes(CLASSIC) && !s.includes(CHECK_LIST), `A ${f}: 옛 폴더(Lucide · 채운 클래식) · 체크 두 줄 리스트 그림이 없다`);
   }
-  ok(!read("web/dash/icons.ts").includes(TERM_PLUS) && !cut(read("web/projects/selection.ts"), "if (kind === 'session')", "\n").includes(TERM_PLUS), "A 새 세션 단추에 옛 터미널과 더하기 그림이 없다");
+  ok(!read("apps/builtin/dashboard/ui/icons.ts").includes(TERM_PLUS) && !cut(read("web/projects/selection.ts"), "if (kind === 'session')", "\n").includes(TERM_PLUS), "A 새 세션 단추에 옛 터미널과 더하기 그림이 없다");
   ok(!/glyph\(g\.open \? 'folder-open' : 'folder', 'v2-pg-ic'\)|glyph\(isOpen \? 'folder-open' : 'folder', 'v2-pj-ic'\)/.test(SIDE), "A 사이드바 프로젝트 줄에 폴더(열림 · 닫힘) 그림이 남지 않는다");
 }
 

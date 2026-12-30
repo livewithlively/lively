@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { constants, promises as fsp, type BigIntStats } from "node:fs";
-import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
+import { sessionIsolationReason, supportsSessionIsolation, type SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import type { ExecAt } from "./terminal-member-fs.js";
 import { HARNESS_EXIT } from "./catalog.js";
 
@@ -29,9 +29,7 @@ export function sessionHarnessHome({ harness, home, sessionId, profile, workspac
   const requiredPairs = activeHookIds.filter(id => requiredHooks.includes(id) && (requiredByEvent
     ? requiredEvents.some(event => requiredByEvent[event]?.includes(id))
     : requiredEvents.length === 1));
-  if (harness !== "claude" && harness !== "codex") {
-    throw new Error("이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.");
-  }
+  if (!supportsSessionIsolation(harness)) throw new Error(sessionIsolationReason);
   const source = profile || path.join(home, "." + harness);
   const key = harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
   const nonce = crypto.randomBytes(16).toString("hex");

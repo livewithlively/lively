@@ -10,10 +10,11 @@ import { appJob, appLog, askApp, assertNoOverlap, emitToApps, loadBuiltinServers
 
 let installed: Record<string, boolean> = {};
 let appStatus = "active";
-(itemsPool as unknown as { query: unknown }).query = async (sql: string, [id]: [string]) => {
-  assert.match(sql, /SELECT enabled, status FROM org_app WHERE id=\$1/);
-  assert.match(sql, /source->>'kind' = 'builtin'/);
-  return { rows: id in installed ? [{ enabled: installed[id], status: appStatus }] : [] };
+(itemsPool as unknown as { query: unknown }).query = async (sql: string, [ids]: [string[]]) => {
+  assert.match(sql, /SELECT id, enabled, status FROM org_app WHERE id=ANY\(\$1::text\[\]\)/);
+  assert.match(sql, /source->>'kind'\s*=\s*'builtin'/);
+  assert.match(sql, /tenant_id=/);
+  return { rows: ids.filter(id => id in installed).map(id => ({ id, enabled: installed[id], status: appStatus })) };
 };
 beforeEach(() => { installed = {}; appStatus = "active"; });
 
@@ -106,4 +107,12 @@ test("앱이 넘긴 오류의 까닭이 기록에 남는다", () => {
     log.warn("실패", new Error("디스크가 찼다")); log.warn("실패", { err: new Error("끊김"), lane: 3 }); log.warn("참고", { lane: 3 }); log.warn("참고");
   } finally { out.write = real; }
   assert.deepEqual(lines.map((l) => [l.app, l.err?.message, l.detail]), [["notes", "디스크가 찼다", undefined], ["notes", "끊김", { lane: 3 }], ["notes", undefined, { lane: 3 }], ["notes", undefined, undefined]]);
+});
+
+test("제품과 내부 기능 중 어느 하나가 꺼져도 그 기능으로 다시 시작하지 않는다", async () => {
+  use({ distill: { functions: { run: async () => "ok" } } });
+  for (const [brain, distill] of [[false,true], [true,false], [true,true]]) {
+    installed = { "company-brain": brain, distill };
+    assert.equal(await ask("run",null), brain && distill ? "ok" : null);
+  }
 });

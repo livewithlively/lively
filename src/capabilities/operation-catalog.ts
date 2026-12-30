@@ -51,11 +51,16 @@ async function candidates(user:LivelyUser,only:boolean,caps:ReadonlyMap<string,C
   return { builtin,apps };
 }
 
-export async function sessionToolNames(user:LivelyUser,readOnly:boolean,selectedApps?:readonly string[]) {
+export async function sessionToolCatalog(user:LivelyUser,readOnly:boolean,selectedApps?:readonly string[])
+  :Promise<{name:string;app?:string}[]> {
   const { registry } = await import("./index.js");
   const { builtin,apps } = await candidates(user,readOnly,registry);
-  return [...builtin.map(c=>c.name),...apps.flatMap(a=>a.agreed &&
-    (!selectedApps || selectedApps.includes(a.row.id)) ? a.decls.map(d=>d.name) : [])];
+  return [...builtin.map(c=>({name:c.name})),...apps.flatMap(a=>a.agreed &&
+    (!selectedApps || selectedApps.includes(a.row.id)) ? a.decls.map(d=>({name:d.name,app:a.row.id})) : [])];
+}
+
+export async function sessionToolNames(user:LivelyUser,readOnly:boolean,selectedApps?:readonly string[]) {
+  return (await sessionToolCatalog(user,readOnly,selectedApps)).map(item=>item.name);
 }
 
 export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, schema:(input:unknown)=>unknown):Capability {

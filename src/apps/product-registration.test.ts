@@ -8,8 +8,9 @@ const product = (id: string) => packageOf({ kind: "screen", id })!;
 
 test("기본 앱은 현재 화면을 맡은 실제 등록과 연결한다", () => {
   const rows = ["learn", "sources", "taxonomy", "distill", "agile", "agent-record", "archive", "browser"].map(id => row(id));
+  assert.equal(product("system"), undefined);
   for (const [screen, record] of [
-    ["system", "learn"], ["projects2", "agile"], ["agile", "agile"], ["knowledge", "sources"],
+    ["learn", "learn"], ["home", "agent-record"], ["projects2", "agile"], ["agile", "agile"], ["knowledge", "sources"],
     ["taxonomy", "taxonomy"], ["sessions", "agent-record"], ["archive", "archive"], ["browser", "browser"],
   ]) assert.equal(registeredProduct(product(screen), screen, rows)?.id, record);
 });
@@ -46,4 +47,30 @@ test("같은 이름의 고객 앱으로 대체하지 않고 등록한 수정판�
   const override = { ...row("agile"), source: { kind: "builtin", overrides_builtin: true } };
   assert.equal(registeredProduct(product("projects2"), "projects2", [row("projects", "inline"), override]), override);
   assert.equal(registeredProduct(product("browser"), "browser", [row("browser", "inline")]), null);
+});
+
+test("숨긴 하위 기능과 직접 만든 앱을 구분하고 제품 앱의 상태와 별개로 보존한다", async () => {
+  const { isBuiltinModule, productStates } = await import("./product-packages.js");
+  const rows = [row("company-brain"), row("sources", "builtin",false),row("distill"),row("browser"),row("passwords", "builtin",false)];
+  const state = productStates(rows, { vault: true, agile: true, agentRecord: true, optionalOff: true });
+  assert.equal(state.length, 8);
+  assert.equal(state.find(p => p.id === "company-brain")?.enabled, true);
+  assert.equal(state.find(p => p.id === "company-brain")?.modules.sources, false);
+  assert.equal(state.find(p => p.id === "company-brain")?.modules.distill, true);
+  assert.equal(state.find(p => p.id === "browser")?.enabled, true);
+  assert.equal(state.find(p => p.id === "browser")?.modules.passwords, false);
+  for (const id of ["agile","passwords","ai-session","archive","taxonomy","distill","sources","trash","previews"]) {
+    assert.equal(isBuiltinModule(row(id)), true);
+    assert.equal(isBuiltinModule(row(id, "inline")), false);
+    assert.equal(isBuiltinModule({ ...row(id), source: { kind:"builtin", overrides_builtin:true } }), false);
+  }
+});
+test("브라우저를 끄거나 기존 암호 설정을 끄면 암호 기능을 허용하지 않는다", async () => {
+  const { productStates } = await import("./product-packages.js");
+  for (const [browser,vault,passwords] of [[false,true,true],[true,false,true],[true,true,false],[true,true,true]]) {
+    const rows = [row("browser","builtin",browser), row("passwords","builtin",passwords)];
+    const p = productStates(rows, {vault,agentRecord:true,agile:true,optionalOff:false}).find(a => a.id === "browser")!;
+    assert.equal(p.enabled,browser);
+    assert.equal(p.modules.passwords,browser && vault && passwords);
+  }
 });

@@ -1,3 +1,4 @@
+import { dataStores } from "../db/data-stores.js";
 import { randomUUID } from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
@@ -18,7 +19,7 @@ export async function claimCron(job: StoredCron, manual: boolean) {
   const key = [job.id, job.tenant_id, token];
   // 앞선 위탁의 결과가 도착하면 상태와 updated_at만 바뀐다. 수동 요청은 그 사이에도
   // 같은 설정·같은 마지막 실행이라면 진행한다. 시계는 예약 시각 판정에 쓴 updated_at도 대조한다.
-  const acquired = await itemsPool.query(
+  const acquired = await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET claim_id=$3, claim_until=clock_timestamp()+$4*interval '1 second'
        WHERE id=$1 AND tenant_id=$2 AND tenant_id=${TENANT_DEFAULT_EXPR}
          AND (claim_until IS NULL OR claim_until<=clock_timestamp())
@@ -34,7 +35,7 @@ export async function claimCron(job: StoredCron, manual: boolean) {
     if (pending) return;
     pending = true;
     try {
-      const result = await itemsPool.query(
+      const result = await dataStores.agents(itemsPool).query(
         `UPDATE org_cron SET claim_until=clock_timestamp()+$4*interval '1 second'
            WHERE id=$1 AND tenant_id=$2 AND claim_id=$3`, [...key, LEASE_SECONDS]);
       if (!result.rowCount) clearInterval(timer);
@@ -52,7 +53,7 @@ export async function claimCron(job: StoredCron, manual: boolean) {
     async release() {
       clearInterval(timer);
       try {
-        await itemsPool.query("UPDATE org_cron SET claim_id=NULL, claim_until=NULL WHERE id=$1 AND tenant_id=$2 AND claim_id=$3", key);
+        await dataStores.agents(itemsPool).query("UPDATE org_cron SET claim_id=NULL, claim_until=NULL WHERE id=$1 AND tenant_id=$2 AND claim_id=$3", key);
       } catch (err) {
         logger.warn({ err, job: job.id }, "일정 점유 반환 실패 — 기한이 지나면 다시 실행할 수 있습니다");
       }

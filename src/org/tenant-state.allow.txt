@@ -68,7 +68,8 @@ src/apps/grant.ts toolScopeOf
 src/apps/optional-package-gate.ts optionalAppGate — 기능별 필수 앱 목록은 배포판에 고정한다. 켜짐 여부는 매 호출 시 현재 웍스에서 확인한다.
 src/apps/optional-package-gate.ts protectedHandlers — 입력 규격 검사에 쓰는 함수와 원본 함수의 대응표다.
 src/apps/principal.ts nowMs
-src/apps/property-model.ts features — 배포판의 feature-owners.json에서 읽는 기능 담당 목록이다.
+src/apps/provider.ts features — 배포판의 앱별 기능 담당 목록이다.
+src/apps/provider.ts assets — 배포판의 앱별 훅과 스킬 목록이다.
 src/apps/session-app-folders.ts periodicSlots
 src/apps/session-app-folders.ts resyncSlots
 src/apps/session-apps.ts seq
@@ -115,6 +116,12 @@ src/db/client.ts QUERY_TIMEOUT_MS
 src/db/client.ts itemsPool
 src/db/client.ts rawPool
 src/db/client.ts resolver
+src/apps/providers/builder/assets.ts assets — 앱의 정적 제공 목록
+src/apps/providers/dashboard/assets.ts assets — 앱의 정적 제공 목록
+src/db/data-client.ts cache — SQL의 대상 표와 작업 종류만 보관하고 권한은 호출 시 다시 검사
+src/db/data-client.ts base — 같은 트랜잭션에서 호출한 저장소별 연결을 약한 참조로 식별
+src/db/schema-programs.ts programs — 배포 시 앱이 등록한 표별 초기화 순서
+src/node/no-store.ts dataStores — 실행 노드에서 저장소 직접 사용 거절
 src/db/firewall.ts parser
 src/db/secret-store.ts deps
 src/db/secret-store.ts gcpMetadataSeen
@@ -289,6 +296,7 @@ src/v6/record/service.ts TRACE
 src/v6/record/service.ts colTypesP
 
 # 열쇠에 워크스페이스가 들어 있다
+src/v6/record/session-agent.ts pending — 웍스·세션·구성원이 모두 같은 첫 안내 작업만 합친다.
 apps/builtin/distill/server/distill/coverage-cache.ts slots
 apps/builtin/distill/server/distill/dispatch-lock.ts tails
 apps/builtin/distill/server/distill/distill-tools.ts jobActions

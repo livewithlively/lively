@@ -3,6 +3,8 @@
 //  병합 없음 — 지식 문서 하단 댓글 섹션은 **댓글+이모지 반응만**(태스크 피드와 달리 편집 이력은 감사 탭 몫).
 //  reply_to = 1단계 스레드(부모가 이 지식의 최상위 댓글일 때만 인정 — 과허용·중첩 평탄화, task_comment 와 동일 가드).
 //  사람 식별자(author/member)=org_member.id 문자열(FK 없음 — 미러/외부 신원 허용, 태스크 댓글 관례).
+import { dataStores } from "../db/data-stores.js";
+import { HttpError } from "../http-error.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { type WriteCtx } from "./content-audit.js";
@@ -24,9 +26,10 @@ export async function postKnowledgeComment(name: string, text: string, ctx?: Wri
   let parent: number | null = null;
   if (parentId) {
     const ok = await one(itemsPool, `SELECT 1 AS x FROM knowledge_comment WHERE id=$1 AND name=$2 AND reply_to IS NULL`, [parentId, name]);
-    if (ok) parent = parentId;
+    if (!ok) throw new HttpError(404, "답글을 달 댓글을 찾을 수 없습니다.");
+    parent = parentId;
   }
-  const ins = await itemsPool.query(
+  const ins = await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_comment(name, author, body, reply_to, created_at) VALUES($1, $2, $3, $4, now()) RETURNING id`,
     [name, ctx?.actor ?? null, body, parent]);
   //  #4180 — 태스크 댓글과 같은 배선: 언급된 사람·쓴 사람에게 「확인할 것」 알림(best-effort, 응답을 막지 않는다).
@@ -71,11 +74,11 @@ export async function knowledgeNameOfComment(commentId: number): Promise<string 
 }
 
 // 댓글 반응 토글 — (comment_id, emoji, member) 있으면 제거, 없으면 추가. 갱신된 emoji별 집계 반환(toggleCommentReaction 동형).
-export async function toggleKnowledgeCommentReaction(commentId: number, emoji: string, member: string): Promise<KnowledgeCommentReaction[]> {
+export async function toggleKnowledgeCommentReaction(commentId: number, emoji: string, member: string, active?: boolean): Promise<KnowledgeCommentReaction[]> {
   const e = String(emoji).slice(0, 16);
-  const ex = await one(itemsPool, `SELECT 1 AS x FROM knowledge_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
-  if (ex) await itemsPool.query(`DELETE FROM knowledge_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
-  else await itemsPool.query(`INSERT INTO knowledge_comment_reaction(comment_id, emoji, member) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [commentId, e, member]);
+  const ex = active===undefined ? await one(itemsPool, `SELECT 1 AS x FROM knowledge_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]) : !active;
+  if (ex) await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
+  else await dataStores.brain(itemsPool).query(`INSERT INTO knowledge_comment_reaction(comment_id, emoji, member) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [commentId, e, member]);
   return q(itemsPool,
     `SELECT emoji, COUNT(*)::int AS count, BOOL_OR(member=$2) AS mine FROM knowledge_comment_reaction
      WHERE comment_id=$1 GROUP BY emoji ORDER BY MIN(created_at)`, [commentId, member]);

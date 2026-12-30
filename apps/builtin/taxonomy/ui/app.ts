@@ -20,7 +20,7 @@
 //   묶음 옮기기 = 같은 경로 {group}, 치우기·되살리기 = {state}, 지우기 = /delete(비었을 때만 연다), 묶음 = /api/ui/category-groups.
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
 //  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 map.ts(순수. scripts/taxonomy-app.test.mjs).
-import { api, hasScope, navOn, openCategoryForm, type Proj } from '@lively/shell';
+import { api, confirmDeletion, hasScope, navOn, openCategoryForm, type Proj } from '@lively/shell';
 import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast, touchText } from '@lively/ui';
 import { createCachedLoader } from './loader.js';
 import {
@@ -455,7 +455,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const saveBtn = el('button', { class: 'v2-tx-btn pri', type: 'button', text: isNew ? '만들기' : '저장', onclick: (ev: MouseEvent) => void save(ev.currentTarget as HTMLButtonElement) }) as HTMLButtonElement;
     const del = async (): Promise<void> => {
       if (!c) return;
-      if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
+      if (!await confirmDeletion('category', [id], { title: `「${c.name}」 분류를 지울까요?`, confirmText: '지우기' })) return;
       try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); map.sel = null; reload(); }
       catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
     };
@@ -617,7 +617,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
         ], { title: c.name });
       } }, icon('more', 'v2-tx-ic'));
   const del = async (): Promise<void> => {
-    if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
+    if (!await confirmDeletion('category', [id], { title: `「${c.name}」 분류를 지울까요?`, confirmText: '지우기' })) return;
     try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); location.hash = '#/taxonomy'; reload(); }
     catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
   };

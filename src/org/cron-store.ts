@@ -4,6 +4,7 @@
 //  ⚠ 실행 엔진(scheduler/engine.ts)의 상태 갱신(last_run_at·next_run_at)과 커넥터 자동싱크 잡 등록
 //   (org/store/connectors.ts)은 여전히 각자 SQL 을 갖는다 — 관리 CRUD 와 다른 생명주기라 이 파일 범위 밖.
 //  감사 없음: org_cron 은 org-content(org_content_audit 대상)가 아니라 게이트웨이 운영 설정이다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
@@ -92,7 +93,7 @@ export async function cronJobsForCollection(actions: ReadonlySet<string>, ids?: 
 export const cronChanged = () => new HttpError(409, "확인한 뒤 예약이 바뀌었습니다. 최신 설정을 확인하고 다시 시도해 주세요.");
 
 export async function insertCronJob(v: CronJobInsert): Promise<CronJobRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,max_fail_streak,created_by,updated_by)
      VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),COALESCE($11,5),$10,$10) RETURNING *`,
     [v.id, v.label, v.action, v.params,
@@ -103,7 +104,7 @@ export async function insertCronJob(v: CronJobInsert): Promise<CronJobRow> {
 // 없을 때만 만든다(#4052) — 같은 id 가 이미 있으면 **아무것도 바꾸지 않고** null. 기본값 시딩용:
 //  사람이 꺼 둔 잡·주기를 바꾼 잡을 되살리거나 덮지 않는다(upsert 와 다른 점). 충돌 대상은 테넌트 복합 키라 비워 둔다.
 export async function insertCronJobIfAbsent(v: CronJobInsert): Promise<CronJobRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by)
      VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10)
      ON CONFLICT DO NOTHING RETURNING *`,
@@ -119,7 +120,7 @@ export async function insertCronJobIfAbsent(v: CronJobInsert): Promise<CronJobRo
 //  ⚠ 충돌 키는 (tenant_id, id) — CREATE TABLE 은 `id PRIMARY KEY` 지만 부팅 체인이 테넌트 복합 PK 로 다시 쓴다
 //   (connectors.ts 의 org_cron upsert 와 동일; `ON CONFLICT (id)` 는 실-DB 에서 "no unique constraint" 로 죽는다 — itest 실측).
 export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by)
      VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -142,7 +143,7 @@ export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
 // 부분 수정 — COALESCE($n, col) 로 미제공 키는 보존. cron_expr 만 3상태(미제공=보존 / ""=해제 / 값=설정)라
 //  $6(제공 여부) 플래그로 CASE 분기한다(COALESCE 로는 '명시적 NULL' 을 표현할 수 없다).
 export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Promise<CronJobRow & CronJobState> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET
        label=COALESCE($2,label), action=COALESCE($3,action),
        params=COALESCE($4,params), interval_sec=COALESCE($5,interval_sec),
@@ -172,15 +173,33 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
 
 /** 잡의 params 에서 칸 하나만 뺀다 — 나머지 설정은 그대로다. */
 export async function dropCronJobParam(id: string, param: string, actor: string | null): Promise<void> {
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET params = COALESCE(params,'{}'::jsonb) - $3::text, updated_at=now(), updated_by=$2
       WHERE id=$1`, [id, actor, param]);
 }
 
 // 삭제 — 지운 행이 있었으면 true(없는 id 도 에러가 아니다: 관리탭은 멱등 삭제).
 export async function deleteCronJob(id: string, checked?: CronJobState): Promise<boolean> {
-  const r = await itemsPool.query(`DELETE FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
+  const r = await dataStores.agents(itemsPool).query(`DELETE FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
     AND ($2::jsonb IS NULL OR ${CRON_DEFINITION}=$2::jsonb)`, [id, checked ? cronDefinition(checked) : null]);
   if (!r.rowCount && checked) throw cronChanged();
   return (r.rowCount ?? 0) > 0;
+}
+
+// 정기 작업의 변경은 예약 저장소만 맡는다. 증류 앱은 기존 문구와 자신이 멈춘 작업 번호만 제공한다.
+type CronDb = Pick<typeof itemsPool,"query">;
+export async function migrateDistillJobText(db:CronDb,was:readonly string[],next:readonly string[],oldLabel:string,label:string) {
+  if(was.length!==next.length) throw new Error("바꿀 정기 작업의 설명 개수가 맞지 않습니다.");
+  const notes=await dataStores.agents(db).query(`UPDATE org_cron c SET note=m.now FROM unnest($1::text[],$2::text[]) AS m(old,now)
+    WHERE c.note=m.old AND c.action IN ('distill_sources_headless','classify_knowledge_headless')`,[was,next]);
+  const labels=await dataStores.agents(db).query(`UPDATE org_cron SET label=$2 WHERE label=$1 AND action='distill_sources_headless'`,[oldLabel,label]);
+  return (notes.rowCount??0)+(labels.rowCount??0);
+}
+
+export async function resumeDistillJobs(db:CronDb,ids:readonly string[]) {
+  if(!ids.length) return;
+  await dataStores.agents(db).query(`UPDATE org_cron SET enabled=true,fail_streak=0,auto_disabled_at=NULL,
+    auto_disabled_reason=NULL,updated_at=now()
+    WHERE action='distill_sources_headless' AND NOT enabled AND auto_disabled_reason LIKE '위탁 #% 자격 실패:%'
+      AND id=ANY($1::text[])`,[ids]);
 }

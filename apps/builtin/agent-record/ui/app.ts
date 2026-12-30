@@ -1,6 +1,6 @@
 // app.ts — 「에이전트」 앱(#5827). 사업 목표를 맡은 에이전트를 한자리에서 본다: 무엇을 향해 일하나 · 무엇을 정했고 무엇이 나왔나 · 어떻게 나아지나.
 //  재료는 에이전트 기록의 읽기(GET /api/ui/record/…) 한 번씩이다. 이 화면에서 사람이 하는 일 —
-//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 일하는 방식 · 손발 · 리듬),
+//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 업무 기억 · 도구 · 업무와 호출),
 //  피드백, 지금 깨우기, 새 에이전트 만들기. 설정은 저장하면 다음 실행부터 먹는다 — 앱 판을 올리지 않는다(#5827 대표 결정 2026-12-01).
 //  (목적 · 결정 · 믿음을 적는 것은 에이전트와 세션의 일이다.)
 //
@@ -12,25 +12,25 @@
 //  권한 요청 · 허용 · 실행 계정 · 받는 것의 칸은 access.ts 에 있다(#6666).
 //  디자인은 3판 «잉크와 민트»(39-ds3.css)다 — 회색 종이 위 흰 판, 주 행동만 잉크, 민트는 살아 있는 것, 색은 상태 점과 아이콘 타일에만. 화면의 말은 적게.
 //  셈과 말(달성률 · 추이선 · 예상과 결과 한 줄 · 무엇이 내 차례인가)은 model.ts 에 두어 화면 없이 잰다(scripts/agents-app.test.mjs).
-import { api, featureOn, hasScope, personDisplayName, personFace, runAccountText, state } from '@lively/shell';
+import { api, canChooseAgent, featureOn, hasScope, openAgentConversation, openRunSettings, openSessionRuns, personDisplayName, personFace, runAccountText, state } from '@lively/shell';
 import { confirmDialog, el, icon, replaceKids, sv, toast } from '@lively/ui';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './atoms.js';
-import { josa } from './access-model.js';
 import { handsTile } from './hands.js';
 import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
+import { retirementReview, slackConditions } from './connections.js';
 import { dutyManager } from './duties.js';
 import { triggerManager } from './triggers.js';
-import { leaderManager, personalMemory } from './memory.js';
+import { leaderManager, memoryProgress, personalMemory } from './memory.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
 import { appAccountsTile } from './app-accounts.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './access.js';
 import {
-  AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
-  attainment, beliefRows, changeDays, changeTitle, cronLabel, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
-  measureCaption, mineFor, newAgentKey, nextRoutineKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
-  type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm,
+  AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
+  attainment, beliefRows, changeDays, changeTitle, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
+  measureCaption, mineFor, newAgentKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
+  type Measure, type Prediction, type SpecLike, exposureLines, requestersNorm,
   type Requester, type ExposureLike,
 } from './model.js';
 
@@ -38,7 +38,7 @@ import {
 type J = any;   // 읽기 응답 — 꼴은 서버(v6/record/tools-read)가 정한다
 
 const TABS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: 'overview', label: '개요' }, { key: 'goal', label: '목표' }, { key: 'work', label: '행동' }, { key: 'result', label: '성과' }, { key: 'growth', label: '성장' },
+  { key: 'overview', label: '개요' }, { key: 'goal', label: '목표' }, { key: 'work', label: '업무와 호출' }, { key: 'result', label: '성과' }, { key: 'growth', label: '기억과 성장' },
   { key: 'settings', label: '설정' },
 ];
 /** 실행되는 단계 — 멈춤 · 물러남은 깨우지 않는다(서버도 같은 규칙 · v6/record/agent-run). */
@@ -99,15 +99,16 @@ function goalsSection(goals: J[]): HTMLElement {
       : empty('아직 목표가 없어요. 에이전트나 사람에게 목표를 맡기면 여기 모여요.')));
 }
 
-async function renderList(host: HTMLElement, params: URLSearchParams): Promise<void> {
+async function renderList(host: HTMLElement, params: URLSearchParams, approvalTab: boolean): Promise<void> {
   const [list, inbox, goals, access] = await Promise.all([api('/api/ui/record/agents'), api('/api/ui/record/inbox').catch(() => ({ to_judge: [], others: [] })),
     api('/api/ui/record/goals').catch(() => ({ goals: [] })), loadAccess()]);
   const agents: J[] = list?.agents ?? [];
   const mine = (inbox?.to_judge?.length ?? 0) + (inbox?.others?.length ?? 0) + access.pending.length;
   const top = el('header', { class: 'ag-top' },
-    el('div', {}, el('h1', {}, '에이전트'), el('p', {}, '사업 목표를 맡아 결정하고, 결과로 배우는 팀원')),
-    el('a', { class: `ag-btn${mine ? ' primary' : ''}`, href: '#/agents/inbox' }, icon('check'), '승인 요청', mine ? el('b', {}, String(mine)) : null),
-    el('a', { class: 'ag-btn', href: '#/agents?new=1' }, icon('plus'), '새 에이전트'));
+    el('div', {}, el('h1', {}, '에이전트'), el('p', {}, '담당을 선택하면 업무와 대화 기록을 확인할 수 있습니다.')),
+    mine || !approvalTab ? el('a', { class: `ag-btn${mine ? ' primary' : ''}`, href: '#/agents/inbox' },
+      icon('check'), mine ? '확인할 요청' : '승인 요청', mine ? el('b', {}, String(mine)) : null) : null,
+    agents.length ? el('a', { class: 'ag-btn', href: '#/agents?new=1' }, icon('plus'), '새 에이전트') : null);
   const cards = agents.map((a) => {
     const p = primaryOf(a.goals), g = (a.goals ?? [])[0];
     const guards = guardsOf(a.goals).map((m) => ({ m, ok: guardrailOk(m) })).filter((x) => x.ok !== null);
@@ -129,19 +130,18 @@ async function renderList(host: HTMLElement, params: URLSearchParams): Promise<v
         a.last_run ? el('span', { class: 'last' }, `${RUN_STATUS[a.last_run.status] ?? ''} · ${whenLabel(a.last_run.at)}`)
           : a.last_decision ? el('span', { class: 'last' }, a.last_decision.title) : null));
   });
-  //  기본 에이전트(#6666) — 워크스페이스마다 하나 있는 정식 에이전트다(따로 고르지 않은 대화를 맡는다). 서버가 맨 앞에 준다. 아직 세워지기 전이면(켠 직후 · 배포 중) 자리만 말한다.
+  // 기본 담당의 이름은 서버에서 기본으로 지정한 항목이 있을 때만 표시한다.
   const base = agents.some((a) => a.default) ? null : el('div', { class: 'ag-card ag-card-base' },
     el('div', { class: 'ag-card-h' },
       el('span', { class: 'ag-ava' }, icon('agent')),
-      el('div', { class: 'ag-card-n' }, el('strong', {}, '리브'), chip('기본'))),
-    el('p', { class: 'ag-card-g' }, '따로 고르지 않은 대화를 맡는 기본 에이전트예요. 곧 만들어져요.'),
-    el('div', { class: 'ag-card-f' }, el('span', {}, '관리자가 정해지면 자동으로 만들어요.')));
+      el('div', { class: 'ag-card-n' }, el('strong', {}, '기본 담당'))),
+    el('p', { class: 'ag-card-g' }, '목록에서 기본 담당을 확인할 수 없어요.'));
   replaceKids(host, top, goalsSection(goals?.goals ?? []),
     el('h2', { class: 'ag-sh' }, '에이전트', agents.length ? el('small', {}, String(agents.length)) : null),
     //  만든 에이전트가 없어도 기본 에이전트의 자리는 보인다(격리 리뷰 4단계 R1 F10).
     agents.length ? el('div', { class: 'ag-cards' }, base, cards)
       : el('div', {}, el('div', { class: 'ag-cards' }, base), el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('agent')), el('h2', {}, '아직 에이전트가 없어요'),
-        el('p', { say: '목표 하나를 맡길 에이전트를 만들어 보세요. 일하는 방식, 쓸 도구, 실행 시간은 만든 뒤 [설정]에서 언제든 바꿀 수 있어요.' }),
+        el('p', {}, '에이전트를 만들고 업무와 호출 규칙을 정하세요.'),
         el('a', { class: 'ag-btn primary', href: '#/agents?new=1' }, icon('plus'), '새 에이전트'))),
     params.get('new') ? newAgentDrawer(() => go('#/agents')) : null);
 }
@@ -249,19 +249,25 @@ function identityTile(o: J, teams: J[], after: () => void): HTMLElement {
 }
 
 /**
- * 바깥 앱(#5827 2단계) — 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다)와 에이전트가 글을 쓸 수 있는 채널(다리마다 고른다 — 관리자가 판정).
+ * 바깥 앱(#5827 2단계) — 채널 쓰기 권한은 여기서 관리한다. 들어오는 요청은 담당의 업무와 호출에서 같은 원본을 확인한다.
  *  채널 목록은 «채널 고르기» 를 누를 때 그 다리의 봇으로 읽는다(봇이 든 채널만).
  */
-function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
+function outsideTile(o: J, now: SpecLike, dirty: () => void, hasChanges: () => boolean): HTMLElement {
   const routes: J[] = o.spec?.routes ?? [];
   const bridges: J[] = o.spec?.bridges ?? [];
-  const onWord = (m: J): string => (m?.on === 'mention' ? '멘션' : m?.on === 'dm' ? 'DM' : '글');
-  const routeList = routes.length
-    ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
-      el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
-        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `"${r.match.text_has}"가 들어 있는 글` : null, r.match?.from_bot ? (r.match.bots?.length ? '고른 봇의 글이에요. 정해 둔 업무로 실행하고 컴퓨터도 써요' : '봇 글이에요. 봇을 고르지 않아서 라이블리 도구로만 실행해요') : null,
-          r.external ? '라이블리 밖 사람의 요청도 받아요' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
-    : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 봇 연결이 없어요. 관리자가 AI에게 "이 에이전트를 봇 연결에 추가해 줘"라고 말하면 돼요.');
+  const manageable = hasScope('admin') || (!!meId() && o.agent.sponsor === meId());
+  const target = '#/agents/' + encodeURIComponent(o.agent.key) + '?tab=work&connections=1';
+  const routeList = manageable && Array.isArray(state.me?.product_apps)
+    ? el('a', { class: 'ag-btn', href: target, onclick: async (e: MouseEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || !hasChanges()) return;
+      e.preventDefault();
+      if (await confirmDialog({ title: '저장하지 않은 설정을 버릴까요?', message: '호출 규칙으로 이동하면 변경한 설정이 사라집니다.',
+        confirmText: '버리고 이동', cancelText: '계속 편집', danger: true })) go(target);
+    } }, '호출 규칙 열기')
+    : routes.length ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
+      el('span', {}, el('strong', {}, '봇 연결 ' + r.bridge_id),
+        el('small', {}, [r.routine && '업무 ' + r.routine, slackConditions(r.match, r.external)].filter(Boolean).join(' · '))))))
+    : el('p', { class: 'ag-mute' }, '이 에이전트를 부르는 봇 연결이 없습니다.');
   const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;
   replaceKids(writeBox, bridges.map((b) => {
     const placesOf = (): string[] => (now.writes ?? []).find((w) => w.bridge === b.id)?.places ?? [];
@@ -293,28 +299,10 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
     return el('div', { class: 'ag-tool-g' }, el('small', { class: 'ag-mute' }, `봇 연결 ${b.id}${b.note ? ` · ${b.note}` : ''}`), load, list);
   }));
   return tile('', head('바깥 앱', 'link', ''),
-    el('p', { class: 'ag-mute', say: '슬랙 같은 바깥 앱에서 이 에이전트를 부르는 곳과, 에이전트가 글을 쓸 수 있는 곳이에요. 글을 쓰려면 도구 설정에 [바깥 앱에 쓰기]도 있어야 해요.' }),
-    el('div', {}, el('small', { class: 'ag-mute' }, '부르는 곳(관리자가 정해요)'), routeList),
+    el('div', { class: 'ag-li ag-grant' }, el('span', {}, el('strong', {}, '부르는 곳')), routeList),
     bridges.length ? el('div', {}, el('small', { class: 'ag-mute' }, '쓸 수 있는 채널이에요. 봇 연결마다 따로 골라요. 바꾸면 관리자가 승인해요. 비공개 채널은 관리자만 고를 수 있어요'), writeBox) : null);
 }
 
-/**
- * 대화에서 쓰기(#5827 4단계) — 사람의 대화 세션도 이 에이전트로 일할 수 있다. 붙이면 그 세션의 기록은 이 에이전트의 것으로 적히고 맡은 역할 · 일하는 방식 · 기억이
- *  세션에 실린다(도구 권한은 그 사람의 것). 일을 맡길 수 있는 사람만 붙인다.
- */
-function chatTile(o: J): HTMLElement {
-  const n = Number(o.spec?.sessions ?? 0);
-  const may = o.viewer_may_request !== false;
-  if (o.agent?.default) {
-    return tile('', head('대화에서 쓰기', 'chat', ''),
-      el('p', { class: 'ag-mute' }, `에이전트를 따로 고르지 않은 대화는 ${String(o.agent.name)}${josa(String(o.agent.name), '이', '가')} 맡아요. 라이블리 대화 세션의 도구 권한은 그 사람의 것이에요.`));
-  }
-  return tile('', head('대화에서 쓰기', 'chat', '', n ? `최근 7일 이 에이전트로 일한 세션 ${n}개` : '연결한 세션 없음'),
-    el('p', { class: 'ag-mute' }, '라이블리 대화 세션에서 "이 세션을 ' + String(o.agent?.name ?? '') + josa(String(o.agent?.name ?? ''), '으로', '로') + ' 일하게 해 줘"라고 말하면 그 세션이 이 에이전트로 일해요. 세션의 결정과 결과는 이 에이전트의 기록으로 남고, 맡은 역할, 일하는 방식, 기억이 세션에 적용돼요. 도구 권한은 그 사람의 것이에요.'),
-    may ? null : el('p', { class: 'ag-mute', say: '이 에이전트에게 일을 맡길 수 있는 사람만 할 수 있어요. 책임자에게 [요청할 수 있는 사람]에 추가해 달라고 하세요.' }));
-}
-
-/** 새 에이전트 — 이름 · 맡은 일 · 책임자만 묻는다(나머지는 만든 뒤 «설정»). 관리자가 아니면 관리자의 판정을 기다린다. */
 function newAgentDrawer(onClose: () => void): HTMLElement {
   const name = el('input', { class: 'ag-in', placeholder: '예) 전환 담당', 'aria-label': '이름', maxlength: '60' }) as HTMLInputElement;
   const charter = field('예) 유료 전환율을 맡아 실험을 정하고, 결과로 배운다', 3);
@@ -337,7 +325,7 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
     const key = newAgentKey();
     try {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key, name: n, charter_md: c, sponsor_member: sponsor.value || meId(), requesters, reason: '「에이전트」 화면에서 만듦', apply: true }) });
-      if (r?.status === 'applied') { toast('만들었어요. 일하는 방식과 실행 시간을 정해 주세요'); go(`#/agents/${encodeURIComponent(key)}?tab=settings`); }
+      if (r?.status === 'applied') { toast('에이전트를 만들었습니다. 역할과 업무를 확인하세요.'); go(`#/agents/${encodeURIComponent(key)}?tab=settings`); }
       else { toast('관리자가 확인하면 만들어져요'); onClose(); }
     } catch (e) { make.disabled = false; toast('에이전트를 만들지 못했어요. ' + errText(e), true); }
   });
@@ -389,7 +377,7 @@ async function wake(btn: HTMLButtonElement, key: string, _host: string, after: (
   btn.disabled = true;
   try {
     await api(`/api/ui/record/agents/${encodeURIComponent(key)}/run`, { method: 'POST', body: JSON.stringify(routine ? { routine } : {}) });
-    toast('실행했어요. [행동]에서 진행을 볼 수 있어요');
+    toast('실행을 요청했어요. [업무와 호출]의 [실행 이력]에서 진행 상황을 확인하세요.');
     after();
   } catch (e) {
     //  워크스페이스 API 키가 없다 — 에이전트는 사람의 구독으로 돌지 않는다. 고칠 사람(관리자)과 할 일만 말한다.
@@ -415,7 +403,7 @@ function nowBand(o: J, mine: J[], tabTo: (t: string) => void): HTMLElement {
   return el('section', { class: 'h3-now ag-now' },
     cell('m', p ? p.label : '대표 지표',
       p ? [ring(att), el('span', { class: 'h3-num' }, fmtVal(p.latest?.value), el('small', {}, p.unit ?? ''))] : el('span', { class: 'h3-num' }, '–'),
-      el('span', {}, p ? measureCaption(p).text || '아직 잰 값이 없어요' : '목적에 지표를 연결하면 여기에 보여요'), 'result'),
+      el('span', {}, p ? measureCaption(p).text || '아직 잰 값이 없어요' : '연결한 지표가 없어요'), 'result'),
     cell(`turn${mine.length ? ' has' : ''}`, '내 차례',
       mine.length ? el('div', { class: 'h3-turn-l' }, mine.slice(0, 2).map((x) => el('button', { class: 'h3-turn-i session', type: 'button', onclick: (e: Event) => { e.stopPropagation(); go('#/agents/inbox'); } }, el('i', {}), el('span', {}, turnLabel(x)), el('em', {}, '열기'))))
         : el('div', { class: 'h3-nc-v' }, el('span', { class: 'h3-num' }, '0')),
@@ -507,16 +495,22 @@ function tabGoal(o: J): HTMLElement {
   ]));
 }
 
-function tabWork(o: J, openD: (id: number) => void): HTMLElement {
+function tabWork(o: J, openD: (id: number) => void, redraw: () => void, connections: boolean): HTMLElement {
   const ds: J[] = (o.decisions ?? []).slice().reverse();
   const rights: J[] = (o.rights ?? []).filter((r: J) => r.open);
   const runs: J[] = o.runs ?? [];
   const mayManage = hasScope('admin') || (!!meId() && o.agent.sponsor === meId());
+  const sessions = o.spec?.sessions;
+  const spec = { ...o.spec, sponsor_member: o.agent.sponsor, node: o.spec?.run?.node };
   return el('div', { class: 'ag-grid' },
-    tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null), runs.length ? el('div', { class: 'ag-list' }, runs.map(runRow)) : empty('아직 실행한 적이 없어요. [지금 실행]을 누르거나 정해 둔 시간이 되면 실행돼요.')),
+    tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null),
+      Number.isInteger(sessions) ? el('small', { class: 'ag-mute' }, `최근 7일 이 에이전트로 일한 세션 ${sessions}개`) : null,
+      el('button', { class: 'ag-btn', type: 'button', onclick: () => openSessionRuns({ agent: o.agent.key }) }, '실행 이력'),
+      runs.length ? el('div', { class: 'ag-list' }, runs.map(runRow)) : empty('최근 실행한 업무가 없습니다.')),
     tile('w2 h3', head('결정', 'bolt', 'blue', `${ds.length}건`), ds.length ? el('div', { class: 'ag-rows' }, ds.map((d) => decisionRow(d, openD))) : empty('아직 결정이 없어요.')),
-    mayManage ? dutyManager(o.agent.key, o.spec) : null,
-    mayManage ? triggerManager(o.agent.key, o.spec) : null,
+    mayManage ? dutyManager(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
+      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined) : null,
+    mayManage ? triggerManager(o.agent.key, spec, connections) : null,
     tile('w3', head('무엇을 혼자 정하나', 'sliders', ''),
       rights.length ? el('div', { class: 'ag-list' }, rights.map((r) => el('div', { class: 'ag-li' }, dot(r.tier === 'sole' || r.tier === 'post_review' ? 'live' : r.tier === 'forbidden' ? 'bad' : 'watch'),
         el('span', {}, el('strong', {}, area(r.area)), el('small', {}, `${TIER_LABEL[r.tier] ?? r.tier}${r.ratifier ? ` · ${who(r.ratifier)} 승인` : ''}${r.monitor ? ` · ${who(r.monitor)} 확인` : ''}`)))))
@@ -531,15 +525,16 @@ function tabResult(o: J): HTMLElement {
 
 function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
   const s = o.summary ?? {};
+  const canReview = !!o.spec?.identity?.member_id && (hasScope('admin') || (!!meId() && o.agent.sponsor === meId()));
   const num = (v: unknown, k: string, sub?: string): HTMLElement => el('div', { class: 'ag-stat' }, el('b', {}, String(v ?? 0)), el('span', {}, k), sub ? el('small', {}, sub) : null);
   const changes: J[] = (o.changes ?? []).slice().reverse();
   return el('div', { class: 'ag-grid' },
     personalMemory(o.agent.key),
+    canReview ? memoryProgress(o.agent.key) : null,
     tile('w3 stats',
       num(s.rights_widened, '넓어진 결정권', s.rights_narrowed ? `좁아진 것 ${s.rights_narrowed}` : undefined),
       num(s.beliefs_refuted_by_own_test, '스스로 시험해 고친 믿음'),
       num(s.overrides_absorbed, '사람이 뒤집은 이유를 배움', `뒤집힌 결정 ${s.overridden_by_human ?? 0}`),
-      num(s.principles_active, '일하는 원칙'),
       num(s.exploratory, '시험하려고 내린 결정', `전체 ${s.decisions ?? 0}`)),
     tile('w2 h3', head('달라진 것', 'timeline', 'mint'),
       changes.length ? el('div', { class: 'ag-tl' }, changes.map((c) => el('div', { class: 'ag-tl-i' }, el('time', {}, day(c.at)), el('span', {}, el('strong', {}, c.note), el('small', {}, `${who(c.proposed_by)} 제안 · ${who(c.reviewed_by)} 판정`)))))
@@ -550,79 +545,26 @@ function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
         el('span', {}, el('strong', {}, b.current ? (b.current.state === 'unknown' ? '모름' : b.current.claim) : b.question),
           el('small', {}, `${b.question}${(b.history ?? []).length ? ` · ${b.history.length}번 고침` : ''}`)))))
         : empty('이 에이전트가 쓰거나 고친 믿음이 없어요.')),
-    (o.principles ?? []).length ? tile('w3', head('일하는 원칙', 'note', ''), el('div', { class: 'ag-list cols' }, o.principles.map((p: J) => el('div', { class: 'ag-li' }, dot(p.status === 'active' ? 'live' : 'off'),
-      el('span', {}, el('strong', {}, p.statement), el('small', {}, `${p.company ? '전사 원칙 · ' : ''}${(p.cases ?? []).length ? `결정 ${p.cases.length}건에서 나옴` : p.rationale_md ?? ''}`)))))) : null);
+    (o.principles ?? []).length ? tile('w3', head('업무 기억 검토 이력', 'note', ''), el('div', { class: 'ag-list cols' }, o.principles.map((p: J) => el('div', { class: 'ag-li' }, dot(p.status === 'active' ? 'live' : 'off'),
+      el('span', {}, el('strong', {}, p.statement), el('small', {}, `${p.company ? '웍스 공통 · ' : ''}${(p.cases ?? []).length ? `결정 ${p.cases.length}건에서 나옴` : p.rationale_md ?? ''}`)))))) : null);
 }
 
 // ── 설정 ────────────────────────────────────────────────────────────────────────────────────────
-//  역할 · 일하는 방식 · 손발 · 리듬 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
+//  역할 · 업무 기억 · 손발 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
 //  책임자 · 관리자면 바로 반영, 아니면 책임자의 판정을 기다린다. 바뀐 칸만 보낸다(model.ts specPatch).
-/** 리듬 한 줄 — 켜고 끄기 · 이름 · 때(고르기 쉬운 때 또는 직접) · 할 일 · 지금 상태(다음 때 · 지난번). r 을 그 자리에서 고친다. */
-function routineEditor(r: Routine, status: J | null, onChange: () => void, onRemove: () => void): HTMLElement {
-  const on = el('input', { type: 'checkbox', class: 'ag-sw', 'aria-label': '켜기' }) as HTMLInputElement;
-  on.checked = r.enabled !== false;
-  on.addEventListener('change', () => { r.enabled = on.checked; onChange(); });
-  const title = el('input', { class: 'ag-in', value: r.title, placeholder: '이름 (예: 아침 확인)', 'aria-label': '리듬 이름', maxlength: '60' }) as HTMLInputElement;
-  title.addEventListener('input', () => { r.title = title.value; onChange(); });
-  const preset = CRON_PRESETS.some((x) => x.cron === r.cron);
-  const when = sel([...CRON_PRESETS.map((x) => ({ value: x.cron, label: x.label })), { value: 'custom', label: '직접 정하기' }], preset ? r.cron : 'custom', '도는 때');
-  const cron = el('input', { class: 'ag-in mono', value: r.cron, placeholder: '분 시 일 월 요일 (예: 30 8 * * 1-5)', 'aria-label': '도는 때(cron)' }) as HTMLInputElement;
-  const cronHint = el('small', { class: 'ag-rt-c' }, cronLabel(r.cron)) as HTMLElement;
-  cron.hidden = preset; cronHint.hidden = preset;
-  when.addEventListener('change', () => {
-    const custom = when.value === 'custom';
-    cron.hidden = !custom; cronHint.hidden = !custom;
-    if (!custom) { r.cron = when.value; cron.value = r.cron; }
-    else cron.focus();
-    edited();
-  });
-  cron.addEventListener('input', () => { r.cron = cron.value; cronHint.textContent = cronLabel(cron.value); edited(); });
-  const task = el('textarea', { class: 'ag-why', rows: '2', placeholder: '그때 할 일 (예: 어제 전환율을 재고, 떨어졌으면 원인을 찾아 결정으로 남긴다)', 'aria-label': '할 일' }, r.task_md) as HTMLTextAreaElement;
-  task.addEventListener('input', () => { r.task_md = task.value; edited(); });
-  //  부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 본인만 적을 수 있고, 남이 부탁한 일을 고치면 풀린다(서버 agent-spec.settleAskers 와 같은 규칙).
-  const was = { by: r.asked_by ?? null, cron: r.cron, task: r.task_md }, other = !!was.by && was.by !== meId();
-  const mine = el('input', { type: 'checkbox' }) as HTMLInputElement, said = el('strong', {}) as HTMLElement, changedBy = el('small', {}) as HTMLElement;
-  const drawAsk = (): void => {
-    const lost = other && r.asked_by === null && (r.cron !== was.cron || r.task_md !== was.task);
-    mine.checked = !!r.asked_by;
-    said.textContent = other && !lost && (r.asked_by === was.by || r.asked_by === null) ? `${who(was.by)} 님이 부탁한 일` : '내가 부탁한 일';
-    changedBy.textContent = lost ? `${who(was.by)} 님이 부탁한 일을 고쳐서, 저장하면 그 사람의 계정을 쓰지 않아요` : other && r.asked_by === was.by ? `${who(was.by)} 님의 AI 계정부터 써요. 할 일이나 때를 고치면 풀려요` : '내 AI 계정부터 써요';
-  };
-  //  적힌 적이 없으면 보내지 않는다. 적혀 있던 것을 지울 때만 null 을 보낸다(안 보내면 서버가 그대로 둔다).
-  const ask = (by: string | null): void => { r.asked_by = by ?? (was.by ? null : undefined); };
-  const same = (): boolean => r.cron === was.cron && r.task_md === was.task;
-  const edited = (): void => { if (other) ask(same() ? was.by : r.asked_by === was.by ? null : r.asked_by ?? null); drawAsk(); onChange(); };
-  mine.addEventListener('change', () => { ask(!mine.checked ? null : other && same() ? was.by : meId()); drawAsk(); onChange(); });
-  drawAsk();
-  const del = el('button', { class: 'ag-x', type: 'button', 'aria-label': '이 리듬 빼기', title: '빼기', onclick: onRemove }, icon('x'));
-  const st = status
-    ? [r.enabled !== false && status.next_at ? `다음 ${whenLabel(status.next_at)}` : r.enabled === false ? '꺼 둠' : null,
-      status.last_at ? `지난번 ${whenLabel(status.last_at)} ${status.last_status === 'ok' ? '시작함' : status.last_status === 'skipped' ? '건너뜀' : status.last_status === 'error' ? '고장' : ''}${status.last_note && status.last_status !== 'ok' ? ` — ${status.last_note}` : ''}` : '아직 실행한 적 없음',
-      status.stopped ? '연속으로 실패해 멈췄어요. 고쳐서 저장하면 다시 켜져요' : null].filter(Boolean).join(' · ')
-    : '저장하면 정한 때부터 돌아요';
-  return el('div', { class: `ag-rt${r.enabled === false ? ' off' : ''}` },
-    el('div', { class: 'ag-rt-h' }, on, title, when, del), cron, cronHint, task,
-    el('label', { class: 'ag-tool ag-rt-a' }, mine, el('span', {}, said, changedBy)),
-    el('small', { class: `ag-rt-s${status?.last_status === 'error' || status?.stopped ? ' bad' : ''}` }, st));
-}
-
 async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const a = o.agent, spec = o.spec ?? {};
   const [people, apps, teamsRes] = await Promise.all([api('/api/ui/dash/members').catch(() => ({ members: [] })), api('/api/ui/apps').catch(() => ({ apps: [] })),
     api('/api/ui/teams').catch(() => ({ teams: [] }))]);
   const teams: J[] = teamsRes?.teams ?? [];
-  //  timeout_min(한 번 실행의 시간 상한)은 화면에서 고치지 않지만 지킨다 — 빼면 설정 저장이 그 칸을 지운다(#5827 2단계).
-  const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
-    ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}), ...(typeof r.asked_by === 'string' ? { asked_by: r.asked_by } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
-  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member, tools_off: spec.tools_off ?? [] } : {}), routines: routinesOf(spec.routines),
+  const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member, tools_off: spec.tools_off ?? [] } : {}),
     ...(spec.run ? { model: spec.run.model ?? '', effort: spec.run.effort ?? '', node: spec.run.node ?? '' } : {}), stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
-  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
+  const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], requesters: [...(before.requesters ?? [])],
     writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
-  const status: Record<string, J> = Object.fromEntries((spec.routines ?? []).map((r: J) => [r.key, r.status ?? null]));
   const save = el('button', { class: 'ag-btn primary', type: 'button', disabled: 'true' }, '저장') as HTMLButtonElement;
   const changed = el('small', { class: 'ag-save-n' }, '') as HTMLElement;
-  const dirty = (): void => { const n = Object.keys(specPatch(before, now)).length; save.disabled = n === 0; changed.textContent = n ? '저장하지 않은 바뀐 것이 있어요' : ''; };
+  const dirty = (): void => { const n = Object.keys(specPatch(before, now)).length; save.disabled = n === 0 || (before.stage !== 'retired' && now.stage === 'retired' && !review.ready()); changed.textContent = n ? '저장하지 않은 바뀐 것이 있어요' : ''; };
 
   // 역할
   const name = el('input', { class: 'ag-in', value: a.name, 'aria-label': '이름', maxlength: '60' }) as HTMLInputElement;
@@ -634,11 +576,12 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   sponsor.addEventListener('change', () => { now.sponsor_member = sponsor.value; dirty(); });
   //  기본 에이전트는 물러나게 할 수 없다(서버도 막는다) — 멈출 수는 있다.
   const stage = sel(['learning', 'probation', 'working', 'paused', ...(a.default ? [] : ['retired'])].map((k) => ({ value: k, label: STAGE_LABEL[k] ?? k })), a.stage, '단계');
-  stage.addEventListener('change', () => { now.stage = stage.value; dirty(); });
+  const review = retirementReview(a.key, dirty);
+  stage.addEventListener('change', () => { now.stage = stage.value; review.show(before.stage !== 'retired' && now.stage === 'retired'); });
 
-  // 일하는 방식
-  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '일하는 방식',
-    placeholder: '예) 결정하기 전에 지난 결과를 먼저 본다. 실험은 한 번에 하나. 보고는 세 줄로, 숫자부터.' }, spec.instructions_md ?? '') as HTMLTextAreaElement;
+  // 승인된 업무 기억은 에이전트의 지시 원본에 한 번만 저장한다.
+  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '업무 기억',
+    placeholder: '업무를 맡을 때마다 참고할 지시를 입력하세요.' }, spec.instructions_md ?? '') as HTMLTextAreaElement;
   instr.addEventListener('input', () => { now.instructions_md = instr.value; dirty(); });
 
   // 요청할 수 있는 사람 · 노출 경고
@@ -647,26 +590,14 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next, now.writes ?? null); });
   exp.recount(null);
 
-  // 리듬
-  const list = el('div', { class: 'ag-rts' }) as HTMLElement;
-  const drawRoutines = (): void => {
-    replaceKids(list, (now.routines ?? []).map((r) => routineEditor(r, status[r.key] ?? null, dirty, () => { now.routines = (now.routines ?? []).filter((x) => x !== r); drawRoutines(); dirty(); })));
-  };
-  drawRoutines();
-  const add = el('button', { class: 'ag-btn', type: 'button' }, icon('plus'), '리듬 더하기') as HTMLButtonElement;
-  add.addEventListener('click', () => {
-    if ((now.routines ?? []).length >= 12) { toast('실행 시간은 12개까지 정할 수 있어요.', true); return; }
-    now.routines = [...(now.routines ?? []), { key: nextRoutineKey((now.routines ?? []).map((r) => r.key)), title: '', cron: CRON_PRESETS[0].cron, task_md: '', enabled: true }];
-    drawRoutines(); dirty();
-    (list.lastElementChild?.querySelector('input.ag-in') as HTMLInputElement | null)?.focus();
-  });
   const reason = el('input', { class: 'ag-in', placeholder: '바꾸는 이유(선택). 버전 이력에 남아요', 'aria-label': '바꾸는 까닭' }) as HTMLInputElement;
   save.addEventListener('click', async () => {
     const patch = specPatch(before, now);
     if (!Object.keys(patch).length) return;
-    //  물러나게 하기는 되돌리기 어렵다 — 리듬이 모두 꺼지고 그 에이전트는 기록을 쓰지 못한다. 한 번 묻는다.
+    if (patch.stage === 'retired' && !review.ready()) return;
+    // 남은 연결을 먼저 확인하고, 은퇴는 인수인계와 별도로 승인한다.
     if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name} 에이전트의 일을 끝낼까요?`, danger: true, confirmText: '일 끝내기', cancelText: '취소',
-      message: '정해 둔 때가 모두 꺼지고, 이 에이전트는 더 기록을 쓰지 못해요. 지난 기록은 그대로 남아요.' }))) return;
+      message: '남은 예약을 중지하고 새 실행을 막습니다. 지난 기록은 유지합니다.' }))) return;
     save.disabled = true;
     try {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
@@ -678,10 +609,11 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   return el('div', { class: 'ag-set' },
     tile('', head('역할', 'person', ''),
       el('div', { class: 'ag-f-row' }, lab('이름', name), lab('책임자', sponsor), lab('단계', stage)),
+      review.view,
       //  기본 에이전트의 역할은 사람의 세션에도 실린다(서버 org/delivery/publish.defaultAgentRole) — 고치기 전에 알 수 있게 적는다.
       lab('맡은 일', charter, a.default ? '구성원의 AI 세션이 시작될 때도 전달돼요. 관리 화면의 공통 문구에 페르소나를 적어 두었으면 그 글이 대신 쓰여요. 이름과 맡은 일을 바꾸면 관리자가 확정해요.' : undefined)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
-    tile('', head('일하는 방식', 'note', ''), lab('', instr, '실행할 때마다 지시에 포함돼요. 사람이 남긴 피드백은 따로 추가돼요.')),
+    tile('', head('업무 기억', 'note', ''), lab('', instr)),
     handsTile(spec, now, dirty),
     appToolsTile(String(a.key), String(a.name)),
     identityTile(o, teams, redraw),
@@ -692,13 +624,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     gitTile(String(a.key), spec.run),
     appAccountsTile(String(a.key), String(a.name)),
     assetsTile(o),
-    outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
-    chatTile(o),
-    tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
-      list,
-      el('p', { class: 'ag-mute', say: (now.routines ?? []).length ? '에이전트가 스스로 때를 바꾸거나 켜고 끌 수 있어요. 한 시간에 한 번, 모두 합쳐 하루 24번까지예요. 사람이 끈 리듬은 스스로 켜지 못해요.'
-        : '정해 둔 시간이 없으면 [지금 실행]을 누르거나 앱이 부를 때만 실행돼요.' }),
-      el('div', {}, add)),
+    outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }, () => Object.keys(specPatch(before, now)).length > 0),
     el('div', { class: 'ag-save' }, reason, changed, save));
 }
 
@@ -753,7 +679,7 @@ function beliefDrawer(b: J, onClose: () => void): HTMLElement {
     b.open_question ? sec('열린 질문', para(b.open_question.question)) : null);
 }
 
-async function renderAgent(host: HTMLElement, key: string, params: URLSearchParams): Promise<void> {
+async function renderAgent(host: HTMLElement, key: string, params: URLSearchParams, redraw: () => void): Promise<void> {
   const [o, inbox, access] = await Promise.all([api(`/api/ui/record/agents/${encodeURIComponent(key)}`), api('/api/ui/record/inbox').catch(() => ({ to_judge: [], others: [] })), loadAccess(key)]);
   const a = o.agent;
   //  권한 요청이 앞이다 — 에이전트가 그 답을 기다리며 멈춰 있다.
@@ -764,13 +690,13 @@ async function renderAgent(host: HTMLElement, key: string, params: URLSearchPara
   const openD = (id: number): void => go(`${base}?tab=${tab}&d=${id}`);
   const openB = (id: number): void => go(`${base}?tab=${tab}&b=${id}`);
   const close = (): void => tabTo(tab);
-  //  다시 그리기 — 지금 주소 그대로(저장 · 피드백 · 깨우기 뒤 새 값을 읽는다).
-  const redraw = (): void => { if (shellCenter) void renderAgentsApp(shellCenter, ['agents', encodeURIComponent(key)], new URLSearchParams(location.hash.split('?')[1] ?? '')); };
-  const body = tab === 'goal' ? tabGoal(o) : tab === 'work' ? tabWork(o, openD) : tab === 'result' ? tabResult(o) : tab === 'growth' ? tabGrowth(o, openB)
+  const body = tab === 'goal' ? tabGoal(o) : tab === 'work' ? tabWork(o, openD, redraw, params.get('connections') === '1') : tab === 'result' ? tabResult(o) : tab === 'growth' ? tabGrowth(o, openB)
     : tab === 'settings' ? await tabSettings(o, redraw) : tabOverview(o, mine, openD, redraw);
   //  지금 깨우기 — 책임자 · 관리자에게만(서버도 같은 규칙). 멈춤 · 물러남은 깨우지 않는다.
   const canWake = (hasScope('admin') || a.sponsor === meId()) && RUNNING_STAGES.has(a.stage);
-  const wakeBtn = canWake ? el('button', { class: 'ag-btn primary', type: 'button' }, icon('play'), '지금 실행') as HTMLButtonElement : null;
+  const start = canChooseAgent() && o.viewer_may_request !== false && RUNNING_STAGES.has(a.stage)
+    ? el('button', { class: 'ag-btn primary', type: 'button', onclick: () => openAgentConversation(a.key, a.name) }, icon('chat'), '새 대화') : null;
+  const wakeBtn = canWake ? el('button', { class: start ? 'ag-btn' : 'ag-btn primary', type: 'button' }, icon('play'), '지금 실행') as HTMLButtonElement : null;
   wakeBtn?.addEventListener('click', () => void wake(wakeBtn, a.key, '', () => (tab === 'work' ? redraw() : tabTo('work'))));
   const d = params.get('d') ? (o.decisions ?? []).find((x: J) => String(x.id) === params.get('d')) : null;
   const b = params.get('b') ? (o.beliefs ?? []).find((x: J) => String(x.id) === params.get('b')) : null;
@@ -780,7 +706,7 @@ async function renderAgent(host: HTMLElement, key: string, params: URLSearchPara
       el('span', { class: 'ag-ava' }, initial(a.name)),
       el('div', {}, el('h1', {}, a.name, a.default ? chip('기본') : null, stageChip(a.stage)), el('p', {}, a.charter_md ?? '')),
       a.sponsor ? el('span', { class: 'ag-sponsor' }, personFace(a.sponsor, 'ag-face', personDisplayName(a.sponsor)), el('small', {}, `${who(a.sponsor)} 책임`)) : null,
-      wakeBtn),
+      wakeBtn, start),
     nowBand(o, mine, tabTo),
     el('nav', { class: 'ag-tabs', role: 'tablist' }, TABS.map((t) => el('button', { class: t.key === tab ? 'on' : '', type: 'button', role: 'tab', 'aria-selected': String(t.key === tab), onclick: () => tabTo(t.key) }, t.label))),
     body,
@@ -951,6 +877,16 @@ function auditCard(x: J, redraw: () => void): HTMLElement {
     el('div', { class: 'ag-judge-f' }, ok));
 }
 
+function renderDefaults(host: HTMLElement): void {
+  const open = el('button', { class: 'ag-btn', type: 'button', 'aria-label': '실행 안내문 열기', onclick: openRunSettings }, '열기');
+  replaceKids(host,
+    el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
+      el('div', {}, el('h1', {}, '공통 설정'))),
+    el('div', { class: 'ag-grid' },
+      tile('w3', head('실행 안내문', 'note', '', open)),
+      hasScope('admin') ? leaderManager() : null));
+}
+
 async function renderInbox(host: HTMLElement): Promise<void> {
   const redraw = (): void => { void renderInbox(host); };
   const [inbox, access] = await Promise.all([api('/api/ui/record/inbox'), loadAccess()]);
@@ -968,7 +904,6 @@ async function renderInbox(host: HTMLElement): Promise<void> {
     el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '승인 요청'), el('p', {}, cards.length ? `${cards.length}건이 나를 기다려요` : '승인, 반려, 평가를 여기에서 해요'))),
     sessionApplyCard(redraw),
-    hasScope('admin') ? leaderManager() : null,
     cards.length ? el('div', { class: 'ag-judges' }, cards)
       : el('div', { class: 'ag-blank' }, el('span', { class: 'ag-ava big' }, icon('check')), el('h2', {}, '기다리는 것이 없어요'), el('p', {}, '에이전트가 승인을 구하거나 물어볼 것이 생기면 여기 올라와요.')),
     access.grants.length ? el('section', { class: 'ag-sect ag-grants' }, el('h2', { class: 'ag-sh' }, '지금 열려 있는 허용', el('small', {}, String(access.grants.length))),
@@ -976,15 +911,16 @@ async function renderInbox(host: HTMLElement): Promise<void> {
 }
 
 // ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
-/** `#/agents…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agents'). 늦게 도착한 응답이 새 화면을 덮지 않게 그리기마다 번호를 센다. */
-let seq = 0;
-let shellCenter: HTMLElement | null = null;
+/** 한 탭의 응답이 다른 탭의 화면이나 새 주소를 덮지 않도록, 현재 요청과 새로고침 대상도 창마다 관리한다. */
+const current = new WeakMap<HTMLElement, symbol>();
 export async function renderAgentsApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
-  const mine = ++seq;
-  shellCenter = center;
+  const mine = Symbol();
+  current.set(center, mine);
+  const redraw = () => { if (current.get(center) === mine) void renderAgentsApp(center, segs, params); };
   let page = center.querySelector(':scope > .ag-page') as HTMLElement | null;
   if (!page) { page = el('div', { class: 'ag-page ds3' }) as HTMLElement; replaceKids(center, page); }
   const stage = el('div', { class: 'ag-wrap' }) as HTMLElement;
+  let historyAgent: string | undefined;
   //  에이전트 기록이 꺼진 워크스페이스(기본) — 기록을 부르지 않는다(주소가 없다 · 404). 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
   if (!featureOn('agent_record')) {
     replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '이 워크스페이스는 에이전트를 꺼 두었어요'),
@@ -994,16 +930,33 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   }
   try {
     const s1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-    if (!s1) await renderList(stage, params);
+    if (!s1 && params.get('tab') === 'defaults') renderDefaults(stage);
+    else if (!s1) {
+      const approvalTab = center.parentElement?.parentElement?.querySelector(':scope > .v2-product-nav[data-product="agent-record"] a[href="#/agents/inbox"]');
+      await renderList(stage, params, !!approvalTab);
+    }
     else if (s1 === 'inbox') await renderInbox(stage);
-    else await renderAgent(stage, s1, params);
+    else {
+      await renderAgent(stage, s1, params, redraw);
+      if (params.get('tab') === 'work') historyAgent = s1;
+    }
   } catch (e) {
     replaceKids(stage, el('div', { class: 'ag-blank' }, el('h2', {}, '불러오지 못했어요'), el('p', { say: errText(e) }), el('a', { class: 'ag-btn', href: '#/agents' }, '목록으로')));
   }
-  if (mine !== seq) return;
+  if (current.get(center) !== mine) return;
   replaceKids(page, stage);
+  const run = params.get('run');
+  if (historyAgent && run && /^(?:r\d+|all)$/.test(run) && !stage.querySelector('.ag-drawer')) {
+    const address = location.hash;
+    const query = new URLSearchParams(params);
+    query.delete('run');
+    const back = '#/agents/' + encodeURIComponent(historyAgent) + '?' + query;
+    openSessionRuns({ agent: historyAgent, ...(run === 'all' ? {} : { run }) }, () => {
+      if (location.hash === address && page.isConnected) go(back);
+    });
+  }
   //  서랍이 열려 있으면 초점을 서랍에 둔다 — Esc 가 바로 닫고, 화면 낭독기가 서랍부터 읽는다(붙은 뒤라야 초점이 간다).
   (page.querySelector('.ag-drawer') as HTMLElement | null)?.focus({ preventScroll: true });
 }
 /** 셸이 그 칸을 다른 화면에 내주거나 창을 닫았다 — 아직 오는 응답과 다시 그리기를 버린다. */
-export function leaveAgents(center: HTMLElement): void { if (shellCenter === center) { shellCenter = null; seq++; } }
+export function leaveAgents(center: HTMLElement): void { current.delete(center); }

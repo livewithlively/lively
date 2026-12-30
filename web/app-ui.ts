@@ -3,7 +3,8 @@
 //  커스텀 앱은 같은 mount 를 제 ui/index.html 이 부른다.
 import type { LivelyApp } from '../apps/sdk/lively-app.js';
 import './app-kit.js';   // 앱을 열 때 한 번 더 다녀오지 않게 셸과 함께 받아 둔다. 안의 것은 셸이 이미 쓰는 것들이다
-import './app-shell.js';
+import { state } from './lib/state.js';
+import { productOn, rendererOwner } from './lib/product-routes.js';
 import { TEAM_BOOT_CLASS } from './lib/team-boot-rules.js';
 import { errorNote } from './lib/widgets.js';
 import type { V2Data } from './v2/views.js';
@@ -43,6 +44,8 @@ export type UiLively = Pick<LivelyApp, 'app'> & { shell?: ShellHost };
 
 /** root 에 화면을 그리고, 앱이 걸어 둔 것(듣개 · 타이머)을 치우는 함수를 돌려준다. root 는 앱만 쓰는 자리라 통째로 갈아 그려도 된다. */
 export type MountApp = (root: HTMLElement, lively: UiLively) => () => void;
+/** 첫 화면을 다 그려야 다음 동작(예: 사용 가이드)을 진행할 수 있는 앱. */
+export type AsyncMountApp = (root: HTMLElement, lively: UiLively) => Promise<() => void>;
 /** 앱이 사이드바 칸에 내는 것. 틀(맨 위 줄 · 이름 · 발치)과, 줄이 많을 때 칸 높이에 맞춰 나누는 일은 셸이 한다. */
 export interface AppSide {
   /** 이름 옆의 수. 아직 모르면 null. */
@@ -61,7 +64,7 @@ export interface AppSide {
   findApps?: string;
 }
 export interface AppUi {
-  mount: MountApp;
+  mount: MountApp | AsyncMountApp;
   /** 그 주소를 연 창의 이름. 주소마다 이름이 다른 앱만 낸다. */
   titleOf?(route: string): string;
   /** 제 사이드바가 있는 앱(lib/side-owner.ts)만 낸다. 셸이 사이드바를 그릴 때마다 부른다 — 화면(mount)이 서기 전에도 부른다. redraw — 줄이 바뀌었으니 다시 그리라고 셸에 알린다. */
@@ -88,8 +91,10 @@ export interface UiFunctions {
 /** 그 물음에 답하는 앱. */
 const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill', setupSteps: 'connect', finishSetup: 'connect' };
 
-/** 화면이 있는 기본 앱. */
-const SCREENS = ['connect', 'learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder', 'agent-record', 'automation', 'previews'];
+/** 빌드된 화면 파일의 키. 제품의 설치 목록은 /me에서 별도로 받는다. */
+const SCREENS = ['company-brain', 'projects', 'agent-record', 'dashboard', 'connect', 'learn', 'builder',
+  'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'automation', 'previews'];
+const enabled = (id: string): boolean => SCREENS.includes(id) && productOn(state.me, id);
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
@@ -123,7 +128,7 @@ function once<T>(get: (id: string) => Promise<T>): (id: string) => Promise<T> {
 const loadCode = once(async (id) => {
   const ui = await import(builtFile(id, 'main.js')) as AppUi;
   ready.set(id, ui);
-  if (mainWindow) begin(ui);
+  if (mainWindow && enabled(id)) begin(ui);
   if (asked.delete(id)) for (const f of watchers) f();
   return ui;
 });
@@ -136,6 +141,7 @@ const sideWaits = new Map<string, () => void>();
 const sideFailed = new Set<string>();
 /** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을, 받지 못했으면 'failed' 를 준다. 받거나 처음 실패하면 redraw 를 부른다. */
 export function appScreenSide(id: string, redraw: () => void, data: V2Data): AppSide | 'failed' | null {
+  if (!enabled(id)) return null;
   if (drawable.has(id)) return ready.get(id)?.side?.(redraw, data) ?? null;
   const again = (): void => sideWaits.get(id)?.();
   if (!sideWaits.has(id)) {
@@ -147,6 +153,7 @@ export function appScreenSide(id: string, redraw: () => void, data: V2Data): App
 
 /** 그 주소의 창 이름. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 onAppScreenReady 로 알린다. */
 export function appScreenTitle(id: string, route: string): string | null {
+  if (!enabled(id)) return null;
   const ui = ready.get(id);
   if (ui) return ui.titleOf?.(route) ?? null;
   asked.add(id);
@@ -157,6 +164,7 @@ export function onAppScreenReady(f: () => void): void { watchers.push(f); }
 
 /** 앱에 묻는다. 아직 받지 않은 앱이면 받아서 묻고, 받지 못하면 던진다. */
 export async function askAppUi<K extends keyof UiFunctions>(name: K, ...a: Parameters<UiFunctions[K]>): Promise<Awaited<ReturnType<UiFunctions[K]>>> {
+  if (!enabled(ANSWERS[name])) throw new Error('이 워크스페이스에서 사용할 수 없는 기능입니다.');
   const answer = (await loadCode(ANSWERS[name])).functions?.[name] as ((...x: Parameters<UiFunctions[K]>) => ReturnType<UiFunctions[K]>) | undefined;
   if (!answer) throw new Error(`앱이 ${name} 에 답하지 않습니다`);
   return await answer(...a);
@@ -164,15 +172,17 @@ export async function askAppUi<K extends keyof UiFunctions>(name: K, ...a: Param
 
 /** 셸의 본 창이 뜬 뒤에 부른다. 앱 화면을 한가할 때 하나씩 미리 받고(처음 여는 사람이 파일을 기다리지 않게), 화면 없이 도는 일을 시작한다. */
 export async function warmAppScreens(): Promise<void> {
-  if (!mainWindow) { mainWindow = true; for (const ui of ready.values()) begin(ui); }
+  if (!mainWindow) { mainWindow = true; for (const [id, ui] of ready) if (enabled(id)) begin(ui); }
   for (const id of SCREENS) {
+    if (!enabled(id)) continue;
     await new Promise<void>((ok) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(() => ok(), { timeout: 3000 }); else setTimeout(ok, 1000); });   // 사파리엔 앞의 것이 없다
     await warm(id);
   }
 }
 
 /** 받지 못하면 이 창에 돌아올 때 다시 받는다 — 화면 없이 도는 일이 끝까지 시작되지 않은 채로 남지 않게. */
-const warm = (id: string): Promise<unknown> => load(id).catch(() => { window.addEventListener('focus', () => { void warm(id); }, { once: true }); });
+const warm = (id: string): Promise<unknown> => !enabled(id) ? Promise.resolve() :
+  load(id).catch(() => { window.addEventListener('focus', () => { void warm(id); }, { once: true }); });
 
 const standing = new WeakMap<HTMLElement, { id: string; box: HTMLElement; off: () => void; onData: Set<(asked: boolean) => void> }>();
 /** root 에 선 앱을 치운다. next 가 그 앱이면 둔다. */
@@ -191,18 +201,29 @@ export function tellAppScreen(root: HTMLElement, asked = false): void { for (con
 
 /** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 다시 세우지 않고 다시 열었다고 알린다. */
 export async function openAppScreen(root: HTMLElement, id: string, shell: ShellGives, mine: () => boolean): Promise<void> {
+  if (!enabled(id)) {
+    if (mine()) {
+      leaveAppScreen(root);
+      root.replaceChildren(errorNote(new Error('이 워크스페이스에서 사용할 수 없는 기능입니다.'), '화면을 열 수 없습니다.'));
+    }
+    return;
+  }
   if (appScreenUp(root, id)) { tellAppScreen(root, true); return; }
   leaveAppScreen(root);
   root.replaceChildren();
   try {
     const ui = await load(id);
     if (!mine() || appScreenUp(root, id)) return;   // 받는 사이 같은 앱을 또 열었으면 먼저 온 쪽이 이미 그렸다
+    if (!enabled(id)) throw new Error('이 워크스페이스에서 사용할 수 없는 기능입니다.');
     const box = document.createElement('div');
     box.style.display = 'contents';   // 모양은 앱이 칸에 바로 선 것과 같다. 앱이 제 화면을 통째로 갈아 그려도 자리는 남는다
     root.replaceChildren(box);
     const onData = new Set<(asked: boolean) => void>();
     const desk = shell.desk && { ...shell.desk, onData: (f: (asked: boolean) => void) => { onData.add(f); return () => { onData.delete(f); }; } };
-    const off = ui.mount(box, { app: id, shell: { ...shell, desk, films: { list: FILMS, open: openWelcomeFilm } } });
+    const app = Array.isArray(state.me?.product_apps) ? rendererOwner(id, shell.route()) : id;
+    const mounted = ui.mount(box, { app, shell: { ...shell, desk, films: { list: FILMS, open: openWelcomeFilm } } });
+    const off = typeof mounted === 'function' ? mounted : await mounted;
+    if (!mine() || root.firstChild !== box) { off(); return; }
     standing.set(root, { id, box, off, onData });
   } catch (e) { if (mine()) { root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); document.body.classList.remove(TEAM_BOOT_CLASS); } }
 }

@@ -1,13 +1,15 @@
 // 기존 위탁과 정기·대화 업무는 기존 실행 번호를 유지한다. 한 요청의 여러
 // 구간을 합칠 때 인증값, 지시문, 답변, 개인 계정 번호와 파일 위치는 조회하지 않는다.
 import { z } from "zod";
-import { preparedSettings } from "../agent-jobs/prepared.js";
+import { delegatedSettings } from "../agent-runtime/task-report.js";
+import { receivedJobSettings } from "../agent-jobs/prepared.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 
 const shape = {
+  agent: z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f]+$/).optional(),
   session: z.string().trim().min(1).max(128).optional(),
   run: z.string().regex(/^[sr][1-9][0-9]{0,17}$/).optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -29,20 +31,26 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
     WITH mine AS (
       SELECT 's' AS kind,r.id, 's'||r.id AS run,r.session_id AS session,r.state,r.agent_key AS agent,
         r.source,'member' AS identity,r.revision,r.supplements,r.approvals,
+        CASE WHEN r.source='schedule' THEN r.settings->>'invocation' ELSE r.source END AS invocation,
+        CASE WHEN r.source='schedule' THEN 'schedule' ELSE 'member' END AS authority,
         's'||r.parent_run AS parent,r.started_at,r.ended_at,r.settings
       FROM session_run r WHERE r.owner=$1 AND $2::text IS NULL
         AND ($3::text IS NULL OR r.session_id=COALESCE(
           (SELECT origin_id FROM session_entry e WHERE e.session_id=$3 AND e.owner=$1),$3))
         AND ($4::text IS NULL OR 's'||r.id=$4)
+        AND ($7::text IS NULL OR r.agent_key=$7)
       UNION ALL
       SELECT 'r' AS kind,r.id, 'r'||r.id,'c'||r.conversation_id,r.state,COALESCE(r.agent->>'key',r.asked_agent),
         CASE WHEN r.work->>'delegated' IS NOT NULL THEN COALESCE(r.work->'opening'->>'source','delegate')
+          WHEN r.requester->>'trigger'='schedule' AND r.source_event LIKE 'wake:%'
+            AND r.requester->>'createdBy' IS NULL AND r.requester->>'asker' IS NOT NULL
+            AND r.requester->'actor'->>'kind'='automation' THEN 'manual'
           WHEN r.requester->>'trigger'='message' THEN 'messenger'
           WHEN r.requester->>'appId'='distill' THEN 'collect'
           ELSE r.requester->>'trigger' END,
         CASE WHEN r.work->>'delegated' IS NOT NULL THEN 'member' ELSE r.identity->>'kind' END,
         r.policy_version, (SELECT count(*)::int FROM org_agent_run_input i WHERE i.run_id=r.id AND i.kind='followup'),
-        r.approvals,NULL,COALESCE(r.started_at,r.created_at),r.ended_at,
+        r.approvals,r.requester->>'invocation',r.requester->>'trigger',NULL,COALESCE(r.started_at,r.created_at),r.ended_at,
         (SELECT p.settings FROM agent_run_policy p WHERE p.tenant_id=r.tenant_id AND p.run_id='r'||r.id)
       FROM org_agent_run r WHERE
         (($2::text IS NULL AND ((r.requester_member=$1 AND r.requester->'actor'->>'assurance'='proven')
@@ -51,24 +59,32 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
         OR ('r'||r.id=$2 AND r.identity->>'memberId'=$1 AND r.ended_at IS NULL))
         AND ($3::text IS NULL OR 'c'||r.conversation_id=$3)
         AND ($4::text IS NULL OR 'r'||r.id=$4)
+        AND ($7::text IS NULL OR COALESCE(r.agent->>'key',r.asked_agent)=$7)
       ORDER BY started_at DESC, kind, id DESC LIMIT $5 OFFSET $6
     )
-    SELECT run,session,state,agent,source,identity,revision,supplements,approvals,parent,started_at,ended_at,settings,
+    SELECT run,session,state,agent,source,identity,revision,supplements,approvals,
+       CASE WHEN authority='schedule' AND source<>'manual' THEN invocation ELSE COALESCE(invocation,source) END AS invocation,
+       authority,parent,started_at,ended_at,settings,
       COALESCE(CASE WHEN kind='s' THEN (SELECT jsonb_agg(jsonb_build_object(
           'n',s.n,'reason',s.reason,'harness',s.harness,'node',s.node_id,'started_at',s.started_at,
-          'ended_at',s.ended_at) ORDER BY s.n) FROM session_run_segment s WHERE s.run_id=mine.id)
+          'ended_at',s.ended_at,'settings',to_jsonb(s)->'applied_settings') ORDER BY s.n) FROM session_run_segment s WHERE s.run_id=mine.id)
         ELSE (SELECT jsonb_agg(jsonb_build_object('n',s.n,'reason',s.why,'executor',s.executor,
-          'identity',s.identity->>'kind','revision',s.policy_version,'account',s.account->>'kind',
+          'identity',s.identity->>'kind','revision',s.policy_version,'account',COALESCE(s.account->'account'->>'kind',s.account->>'kind'),
           'started_at',s.created_at,'ended_at',s.ended_at,
           'settings',to_jsonb(s)->'applied_settings') ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=mine.id)
         END,'[]'::jsonb) AS segments
     FROM mine ORDER BY started_at DESC, kind,id DESC`,
-    [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0]);
+    [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null]);
   for (const row of rows) {
-    if (!row.run.startsWith("r")) continue;
+    if (!row.run.startsWith("r")) {
+      const delivery=row.settings?.delivery;
+      if(delivery==="accepted" || delivery==="delivered" || delivery==="received") row.delivery=delivery;
+      continue;
+    }
     // 구판 저장소·준비 전 구간은 비어 있다. 앞 구간의 수량을 대신 표시하지 않는다.
     for (const segment of row.segments) {
-      const parsed = preparedSettings.safeParse(segment.settings?.received === true ? segment.settings : null);
+      const actual = segment.settings?.received === true ? segment.settings : null;
+      const parsed = actual?.kind === "delegated" ? delegatedSettings.safeParse(actual) : receivedJobSettings.safeParse(actual);
       if (parsed.success) segment.settings = parsed.data;
       else delete segment.settings;
     }
@@ -80,7 +96,8 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
       if (typeof tools === "number") row.settings.allowedTools = tools;
     }
     const latest = row.segments.at(-1)?.settings;
-    if (latest) row.settings = {
+    if (latest?.kind === "delegated") row.settings = latest;
+    else if (latest) row.settings = {
       ...row.settings, timeoutSec: latest.timeoutSec,
       applied: { ...row.settings?.applied, ...latest.applied },
     };

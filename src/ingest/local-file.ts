@@ -6,6 +6,7 @@
 //   구버전 오피스(.doc/.xls/.ppt)는 "읽을 수 없음" 스텁, 실행파일·아카이브·미디어는 자료를 만들지 않는다(파일은 폴더에 남는다).
 //  ⚠ 경로 가드: 점파일·node_modules·provision 워크트리(.git 보유 조상) 하위는 자료 아님 — 코드는 git 소유(#714·#828).
 //  ⚠ 실패해도 업로드는 성공이다 — 호출부는 catch 해 로그만 남긴다(자료 등록은 best-effort).
+import { dataStores } from "../db/data-stores.js";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -207,7 +208,7 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
     const row = r.rows[0] as { id: number; lifecycle: string } | undefined;
     if (!row) throw new Error("자료 행을 찾지 못했습니다(upsert 직후)");
     // 지웠다가 다시 올린 파일 — mirror 의 upsert 는 lifecycle 을 안 건드리므로 여기서 되살린다.
-    if (row.lifecycle !== "active") await client.query(`UPDATE source SET lifecycle='active', updated_at=now() WHERE id=$1`, [row.id]);
+    if (row.lifecycle !== "active") await dataStores.brain(client).query(`UPDATE source SET lifecycle='active', updated_at=now() WHERE id=$1`, [row.id]);
     // ⚠ (#4007) 여기서 «올린 사람만» 으로 잠그지 않는다 — 되살리지 마라.
     //  종전(#1436·#1631)엔 개인 루트 업로드를 무조건 업로더 1인으로 잠갔다. 그런데 **자료·지식은 이미
     //  워크스페이스로 갈린다**(tenant_id + RLS `tenant_isolation`; db/tenant-column.ts 의 IDENTITY_GLOBAL_TABLES 에
@@ -234,7 +235,7 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
 /** 파일/폴더 삭제 전파 — 그 경로(폴더면 하위 전부)의 자료를 superseded 로. 파생 지식은 그대로(지식은 사람 결정). */
 export async function supersedeLocalPath(root: LocalRoot, rel: string): Promise<number> {
   const key = localExternalId(root, rel);
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `UPDATE source SET lifecycle='superseded', updated_at=now()
       WHERE external_system=$1 AND external_instance=$2 AND lifecycle='active'
         AND (external_id=$3 OR starts_with(external_id, $3 || '/'))
@@ -276,7 +277,7 @@ export async function moveLocalPath(m: LocalMove): Promise<{ moved: number; asid
     const aside = await setLocalRowsAside(client, plans.map((p) => p.next.external_id), ids);
     //  ⚠ updated_at 은 그대로 — 증류기는 그 값을 «내용이 바뀐 시각» 으로 읽는다(distiller.ts). 이름·자리만 바뀌었다.
     //  본문 고치기는 그 자리가 글자 그대로 같을 때만(applyBodyEdits 와 같은 규칙) — 그새 본문이 바뀌었으면 손대지 않는다.
-    await client.query(
+    await dataStores.brain(client).query(
       `UPDATE source s SET external_id = v.eid, external_url = v.url, title = v.title, fields = v.fields::jsonb,
               body_md = CASE
                 WHEN v.head_from IS NOT NULL AND split_part(s.body_md, E'\\n', 1) = v.head_from
@@ -302,7 +303,7 @@ export async function moveLocalPath(m: LocalMove): Promise<{ moved: number; asid
  */
 async function setLocalRowsAside(client: PoolClient, externalIds: string[], except: number[]): Promise<number> {
   if (!externalIds.length) return 0;
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `UPDATE source SET external_id = $5 || id::text, lifecycle = 'superseded',
             fields = COALESCE(fields, '{}'::jsonb) || jsonb_build_object('aside_from', external_id)
       WHERE external_system=$1 AND external_instance=$2 AND external_id = ANY($3::text[]) AND id <> ALL($4::int[])`,
@@ -316,7 +317,7 @@ async function setLocalRowsAside(client: PoolClient, externalIds: string[], exce
  */
 export async function reactivateLocalPath(root: LocalRoot, rel: string): Promise<number> {
   const key = localExternalId(root, rel);
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `UPDATE source SET lifecycle='active', updated_at=now()
       WHERE external_system=$1 AND external_instance=$2 AND external_id=$3 AND lifecycle='superseded'
         AND NOT (COALESCE(fields, '{}'::jsonb) ? 'trash')
@@ -348,7 +349,7 @@ export async function countActiveLocalUnder(root: LocalRoot, rel: string): Promi
 /** 옮긴 뒤에 찍는 도장 — supersedeLocalPath 와 같은 대상에 lifecycle='superseded' + fields.trash. 돌려주는 값 = 도장 찍힌 자료 수. */
 export async function stampTrashedLocalPath(root: LocalRoot, rel: string, stamp: FileTrashStamp): Promise<number> {
   const key = localExternalId(root, rel);
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `UPDATE source SET lifecycle='superseded', updated_at=now(),
             fields = COALESCE(fields, '{}'::jsonb) || jsonb_build_object('trash', $4::jsonb)
       WHERE external_system=$1 AND external_instance=$2 AND lifecycle='active'
@@ -391,11 +392,11 @@ export async function reviveTrashedFile(sourceId: number): Promise<void> {
     const r = await client.query(`SELECT fields->>'aside_from' AS back FROM source WHERE id=$1 FOR UPDATE`, [sourceId]);
     const back = (r.rows[0] as { back?: string | null } | undefined)?.back ?? null;
     if (!back) {
-      await client.query(`UPDATE source SET lifecycle='active', updated_at=now(), fields = fields - 'trash' WHERE id=$1`, [sourceId]);
+      await dataStores.brain(client).query(`UPDATE source SET lifecycle='active', updated_at=now(), fields = fields - 'trash' WHERE id=$1`, [sourceId]);
       return;
     }
     await setLocalRowsAside(client, [back], [sourceId]);
-    await client.query(
+    await dataStores.brain(client).query(
       `UPDATE source SET lifecycle='active', updated_at=now(), external_id=$2, fields = fields - 'trash' - 'aside_from' WHERE id=$1`,
       [sourceId, back]);
   });

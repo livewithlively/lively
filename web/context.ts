@@ -25,6 +25,7 @@ import { stageHealthDetails } from './context-pipeline.js';
 import { inboxCount, renderContextInbox, renderContextMapScreen } from './context-map.js';   // #762 표지(흐름 지도) + 확인할 것
 import { renderRunsPage } from './context-runs-page.js';   // #4135 3판 — 자동 실행 기록(현황의 「자세히 보기」)
 import { renderCollectors } from './context-collectors.js';
+import { renderBrainHistory } from './context-history.js';
 import { renderClaudeRunsScreen } from './context-claude-runs.js';   // #4213 T11 Claude 커넥터 수집 — 지표 + 수집 세션 크기
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 카테고리 탭은 분류체계 앱으로 나갔다
 import { collectorPresetEditor } from './admin-collector-presets.js';  // 새 소스 만들기 — 수집기 화면의 하위 갈래
@@ -159,6 +160,7 @@ const LEGACY_ITEM: Record<string, string> = {
 };
 
 export async function renderContext(view: HTMLElement, sub?: string | null, sub2?: string | null): Promise<void> {
+  if (sub === 'records' || sub === 'recall') { await renderBrainHistory(view, sub); return; }
   // 증류기 설정(#/context/distill/<key>)은 **이 셸 밖**의 전용 페이지다(#1564).
   if (isDistillerDetailPath(sub, sub2)) { await openDistill(view); return; }
 

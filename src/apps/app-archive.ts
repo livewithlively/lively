@@ -22,6 +22,7 @@
 //  지울 때 CASCADE 를 쓰지 않는다 — 지금 쓰는 표가 보관 표를 외래키로 가리키면 그 제약을 말없이 걷지 않고 «지우지 못함» 으로 남긴다.
 //   보관 표끼리 가리키면(부모 · 자식을 함께 보관한 경우) 못 지운 것을 다시 시도해 자식부터 지워지게 한다(격리 리뷰 #4733).
 //  이름은 카탈로그에서 읽은 그대로 표준 인용한다(사람이 손으로 옮겨 둔 `old-backup` 같은 표 하나가 목록 전체를 죽이지 않게 — 격리 리뷰).
+import { dataStores } from "../db/data-stores.js";
 import pg from "pg";
 import { withTx } from "../db/client.js";
 import { logger } from "../log.js";
@@ -171,7 +172,7 @@ export async function clearAppArchives(names: string[], opts: { reason: Extract<
 /** 보관 표 하나를 백업 묶음에 담는다(정수 id 면 1,000행씩 — 읽기는 소유자 연결, 쓰기는 주어진 런타임 트랜잭션). 반환 = 담은 행 수. */
 async function backupArchive(db: Q, client: pg.PoolClient, schema: string, a: ArchiveRow, now: Date, reason: SnapshotReason): Promise<number> {
   const rel = `${qc(schema)}.${qc(a.name)}`;
-  const put = (chunk: number, n: number, rows: string): Promise<unknown> => client.query(
+  const put = (chunk: number, n: number, rows: string): Promise<unknown> => dataStores.apps(client).query(
     `INSERT INTO org_app_snapshot(app_id, taken_at, table_name, chunk, reason, row_count, rows) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
     [a.app_id ?? ARCHIVE_UNKNOWN_APP, now, archiveSnapshotTable(a.name), chunk, reason, n, rows]);
   //  정수 id 가 없거나, 있어도 겹치거나 빈 표(사람이 손으로 만든 것 등)는 한 묶음으로 — id 로 조각을 나누면 겹친 · 빈 id 의 행이

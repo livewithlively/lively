@@ -34,7 +34,7 @@ export const LEFT_OUT: readonly Left[] = [
     names: ["delegate_run", "preview_env_set", "preview_env_ensure", "preview_env_stop", "preview_env_delete", "app_job_start", "me_app_grant", "me_app_revoke"] },
   { why: "워크스페이스를 만들거나 드나들거나 다른 워크스페이스와 잇는 일은 사람이 한다",
     names: ["workspace_create", "workspace_update", "workspace_delete", "workspace_leave", "workspace_people", "workspace_member_add", "workspace_member_remove", "workspace_invite", "workspace_invite_resend", "workspace_invite_resolve",
-      "workspace_link_set", "workspace_link_remove", "workspace_promote", "workspace_promotion_resolve"] },
+      "workspace_links_list", "workspace_link_set", "workspace_link_remove", "workspace_promotions_list", "workspace_promote", "workspace_promotion_resolve"] },
   { why: "볼 사람을 정해 둔 자료나 지식의 이름이 가려지지 않은 채 나온다",
     names: ["org_source_channels", "org_manager_findings", "org_distill_duty_category_preview"] },
 ];

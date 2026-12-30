@@ -13,7 +13,7 @@ import { trashProjectsFlow } from '../session-actions.js';   // #3778 — 프로
 import { modelDefault } from '../lib/last-used-model.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
 import { overlayBox } from '../learn.js';
-import { confirmDialog } from '../ui-primitives.js';
+import { confirmDeletion } from '../deletion-preview.js';
 //  ⚠ 배럴(../projects.js) 경유 — copyText·openLocalWorkModal 의 소유는 projects/detail-sections.ts(R35) 지만
 //   그쪽은 detail.ts 를 되짚는 상세 서브트리라, 직결하면 selection→detail-sections→detail→selection 순환이
 //   새로 생긴다. 그래서 이 둘만은 배럴을 거친다(scripts/check-imports.mjs 실측 참조).
@@ -29,6 +29,7 @@ import { pjvFolderDrag, pjvLocalSortOverride, pjvSortCtx } from './state.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, pjvStatusIconStd } from './status.js';
 import { pjvAssigneeWrite, pjvSaveProjMembers } from './task-controls.js';
 import { termAutoApprovePref } from '../terminal.js';
+import { canChooseAgent, sessionFields } from '../v2/session-fields.js';
 import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type RunHarness } from '../v2/run-picker.js';
 import { nodePickDefault, nodePickNeeded, pickRunNode } from '../v2/node-pick.js';   // #6023 «클로드로 실행» 의 컴퓨터 칩
 import { runPrefs, type RunNode } from '../v2/run-prefs.js';   // #1758 — 제공자·모델·추론강도(홈 입력창과 같은 말·같은 표)
@@ -51,6 +52,7 @@ function pjvSelDomClear() {
 // #6023 «클로드로 실행» 옆 컴퓨터 칩 — 이번 선택 동안만 고른 자리를 쥔다(선택을 풀면 잊는다 · 기본값은 홈 «실행 컴퓨터» 설정).
 //  pjvBulkNodes 는 칩을 그리려고 받아 둔 목록(처음 바를 그릴 때 한 번 받는다). 고를 컴퓨터가 중앙뿐이면 칩을 세우지 않는다.
 let pjvBulkNode: string | undefined;
+let runFields: ReturnType<typeof sessionFields> | undefined;
 let pjvBulkNodes: RunNode[] = [];
 let pjvBulkNodesAsked = false;
 function pjvBulkRd() {
@@ -79,6 +81,7 @@ function pjvBulkNodeChip() {
 }
 function pjvSelReset() {
   pjvBulkNode = undefined;
+  runFields = undefined;
   pjvSelDomClear();
   pjvSel.kind = null; pjvSel.ids.clear(); pjvSel.items.clear(); pjvSel.ctx = null;
   pjvSelLastEl = null;
@@ -95,8 +98,7 @@ function pjvSelToggle(kind, item, ctx) {
 function pjvSelReloadAfter() { const r = pjvSel.ctx && pjvSel.ctx.reload; pjvSelReset(); if (r) r(); }
 const pjvSelIds = () => [...pjvSel.ids];
 const pjvSelPatchUrl = (id) => (pjvSel.kind === 'task' ? '/api/ui/v6/tasks/' + id : '/api/ui/v6/projects/' + id);
-async function pjvBulkApply(perId, okMsg) {
-  const ids = pjvSelIds();
+async function pjvBulkApply(perId, okMsg, ids = pjvSelIds()) {
   const res = await Promise.allSettled(ids.map(perId));
   const ok = res.filter((r) => r.status === 'fulfilled').length;
   const fail = res.length - ok;
@@ -107,6 +109,11 @@ async function pjvBulkApply(perId, okMsg) {
 // 하단 일괄작업 바 — 선택 1개 이상일 때만. document.body 에 고정.
 let pjvBulkBarEl: any = null;
 function pjvSelRenderBar() {
+  if (!pjvSel.ids.size || pjvSel.kind !== 'task' || pjvBulkRd().where === 'local') runFields = undefined;
+  else if (canChooseAgent()) {
+    runFields ??= sessionFields(pjvBulkRd, true);
+    runFields.refresh();
+  }
   if (!pjvBulkBarEl) {
     pjvBulkBarEl = el('div', { class: 'pjv-bulkbar' });
     document.body.append(pjvBulkBarEl);
@@ -144,6 +151,7 @@ function pjvSelRenderBar() {
       onclick: (e) => { e.stopPropagation(); pjvBulkRunClaude(e.currentTarget); } },
       pjvBulkIcon('run'), el('span', { text: '클로드로 실행' })) : null,
     isTask ? pjvBulkNodeChip() : null,
+    isTask ? runFields?.opener : null,
     // '클로드로 실행' 오른쪽의 보조 버튼 — 원클릭 실행이 쓰는 기본값(레포·워크트리·실행기·모델·실행 위치)을 보고 수정. 실행 버튼보다 덜 강조.
     isTask ? el('button', { class: 'pjv-bulk-cfg', type: 'button', title: '클로드로 실행할 때의 기본값(저장소, AI, 모델, 컴퓨터)',
       onclick: (e) => { e.stopPropagation(); pjvBulkRunDefaultsModal(pjvSel.ctx); } },
@@ -169,6 +177,8 @@ function pjvBulkIcon(kind) {
 //  세션은 autoApprove(=claude --dangerously-skip-permissions)로 만들어 멈춤 없이 실행. 프롬프트 주입은 terminal.js 가 부팅 후 1회(localStorage 핸드오프).
 async function pjvBulkRunClaude(btn?) {
   if (pjvSel.kind !== 'task' || !pjvSel.ids.size) return;
+  const launch = runFields ? runFields.read() : {};
+  if (!launch) return;
   const ctx = pjvSel.ctx || {};
   const pid = ctx.projectId;
   if (!pid) { toast('프로젝트를 찾을 수 없습니다', true); return; }
@@ -266,7 +276,7 @@ async function pjvBulkRunClaude(btn?) {
   //  결과(성공·실패)는 폴링 토스트 + 세션 컨텍스트 주입(#1155 마커)으로 표면화된다.
   if (labelSpan) labelSpan.textContent = '세션 여는 중…';
   try {
-    const sbody: any = { label, harness: rd.harness || 'claude', autoApprove: rd.autoApprove === true };   // #782 기본 꺼짐 — 켠 사람만 켜짐
+    const sbody: any = { label, harness: rd.harness || 'claude', autoApprove: rd.autoApprove === true, ...launch };   // #782 기본 꺼짐 — 켠 사람만 켜짐
     // 모델·추론강도는 **고른 것만** 넘긴다 — 빈 값은 '지난번 그대로'(그 AI 가 자기 설정으로 뜬다)라서 안 넘기는 게 곧 그 뜻이다(#1758).
     const rdFlags: Record<string, string> = {};
     if (rd.model) rdFlags['--model'] = rd.model;
@@ -584,12 +594,10 @@ function pjvBulkDuplicate() {
 async function pjvBulkDelete() {
   const n = pjvSel.ids.size;
   if (pjvSel.kind === 'task') {
-    //  태스크엔 아직 휴지통이 없다 — 지우면 [휴지통] ▸ [프로젝트] 탭 아래 «이름과 본문만 되살릴 수 있는 것» 에 선다. 그 사실을 그대로 말한다.
-    if (!await confirmDialog({
-      title: '고른 태스크 ' + n + '개를 삭제할까요?', danger: true, confirmText: '삭제', message: '하위 태스크, 체크리스트, 댓글이 함께 삭제됩니다.',
-      lines: ['휴지통에서는 이름과 본문만 되살릴 수 있습니다.'],
-    })) return;
-    pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id + '/delete', { method: 'POST', body: JSON.stringify({}) }), '삭제됨');
+    const ids = pjvSelIds();
+    if (!await confirmDeletion('project', ids, { title: '고른 태스크 ' + n + '개를 삭제할까요?' })) return;
+    if (pjvSel.kind !== 'task' || pjvSel.ids.size !== n || ids.some(id => !pjvSel.ids.has(id))) return;
+    pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id + '/delete', { method: 'POST', body: JSON.stringify({}) }), '삭제했습니다.', ids);
     return;
   }
   //  프로젝트는 휴지통으로(#3778) — 확인 한 번, 되돌릴 수 있다. 끝나면 고른 것을 풀고 보드를 다시 그린다(pjvBulkApply 와 같은 뒷정리).

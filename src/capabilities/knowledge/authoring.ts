@@ -7,7 +7,7 @@ import type { Capability, CapabilityCtx } from "../types.js";
 import type { LivelyUser } from "../../context.js";
 import {
   upsertKnowledge, setKnowledgeLifecycle, getKnowledgeGateFields, setKnowledgeWiki, deleteKnowledge,
-  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, stampSessionVisibility, resolveKnowledgeName,
+  findSimilarKnowledge, moveKnowledge, appendBody, isDuplicateAppend, resolveKnowledgeName,
   applyKnowledgeEdits, type KnowledgeEdit,
   setKnowledgeTitle, sessionStampListId, KnowledgeExistsError, patchKnowledgeFields, setKnowledgeSearchable,
 } from "../../v6/knowledge-store.js";
@@ -28,8 +28,9 @@ import { denyLifecycleChange } from "./lifecycle-guard.js";
 import { denyMirrorContentWrite } from "./mirror-guard.js";
 import { proposeRevision, pendingStagedRevisionId } from "../../v6/knowledge-revision-store.js";
 import {
-  assertKnowledgeWritable, assertKnowledgeAnnotatable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo, withPointerMask,
+  assertKnowledgeWritable, assertKnowledgeAnnotatable, BODY_MD_MAX, DEDUP_WARN_SIMILARITY, classificationInfo, seedSyncWarning, wikiLinkInfo, withPointerMask, isSessionCall,
 } from "./shared.js";
+import { matchesSessionCredential } from "../session-agent-access.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 body_md 전체를 튕기지 않게 한다(서버 조정 + 응답 capped).
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "../soft-cap.js";
 import { assertNoContentSecrets, assertNoSecretKeys } from "../content-secrets.js";
@@ -64,6 +65,7 @@ function parseDerivedFrom(raw: unknown): number[] | undefined {
 
 const knowledgeSaveInput = {
   memory: z.boolean().optional().describe("true면 현재 담당의 개인 기억으로 남긴다. 반복되는 실수를 고치거나 다음 업무에도 쓸 결정을 할 때 제목과 교훈을 2,000자 안에 적는다. 원자료가 있으면 derived_from을 함께 보낸다. 새 기억은 name을 비우고, 수정은 name과 expected_version을 보낸다. 대화 원문과 팀 지식은 넣지 않는다."),
+  pinned: z.boolean().optional().describe("개인 기억을 매번 참고하려면 true, 관련 있는 때만 찾으려면 false로 지정하세요."),
   name: z.string().optional()
     .describe(`지식 이름(슬러그) — 없으면 title·본문에서 자동 생성. 기존 지식을 고칠 땐 그 이름을 그대로. ${softCapHint(CAPS.name)}`),
   title: z.string().optional()
@@ -206,6 +208,7 @@ export const knowledgeSave: Capability = {
         if (b.searchable != null && typeof b.searchable !== "boolean") throw new HttpError(400, "searchable 은 true|false");
         return {
           memory: parseMemoryOption(b.memory),
+          pinned: parseMemoryOption(b.pinned),
           name: b.name ? String(b.name) : undefined,
           title: b.title ? String(b.title) : undefined,
           body_md, provenance, lifecycle,
@@ -236,6 +239,10 @@ export const knowledgeSave: Capability = {
       }
       return writeMemory(user, ctx, input);
     }
+    // 대화에 지정한 저장 규약·공개 범위도 바뀌므로 저장 전에 자격과 대화가 같은지 확인한다.
+    if (!matchesSessionCredential(user,ctx?.session))
+      throw new HttpError(403,"이 자격을 발급한 대화에서 지식을 저장해 주세요.");
+    if (input.pinned !== undefined) throw new HttpError(400,"고정 여부는 개인 기억을 저장할 때 지정하세요.");
     // #1442 짧은 메타 필드 조정 — **맨 앞에서 한 번**. 아래 경로 전체(인입 게이트·리비전 제안·store)가
     //  조정된 값을 보게 하려면 여기여야 한다. capped(조정 보고)는 성공 return 마다 실어 호출자가 반드시 본다.
     //  MCP·REST 어느 경로로 와도 같은 판정을 받는다(REST 는 zod 를 안 타므로 이 자리가 유일한 상한 지점).
@@ -258,7 +265,7 @@ export const knowledgeSave: Capability = {
     if (input.mode !== "edit" && !String(input.body_md ?? "").trim() && input.is_folder !== true) {
       throw new HttpError(400, "body_md 가 필요합니다(폴더 is_folder=true 만 빈 본문 허용)");
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin:{user} };
     // 공개범위(#1291) — 이름을 명시해 **기존 문서를 고치는** 경우만 막는다(신규 생성은 그대로).
     //  안 그러면 이름만 알면 안 보이는 문서를 upsert 로 통째로 덮어쓸 수 있다.
     if (input.name) await assertKnowledgeWritable(input.name, ctx?.viewer ?? null, user);
@@ -484,54 +491,36 @@ export const knowledgeSave: Capability = {
       }
       // 서버 클램프: 에이전트가 lifecycle='active' 로 우회할 수 없다. 반대로 에이전트가 자진 pending 하면 존중(안전 방향).
       const lifecycle = (gate.create === "confirm" || input.lifecycle === "pending") ? "pending" : (input.lifecycle ?? "active");
-      let knowledge: Record<string, unknown> & { name: string; version?: unknown };
-      let wikilinks: Awaited<ReturnType<typeof upsertKnowledge>>["wikilinks"];
-      let stampedList: number | null;
-      let derivedInfo: Record<string, unknown> | null = null;
-      if (derivedIds.length) {
-        // #4824 — 저장 · 원본 연결 · 공개범위를 **한 트랜잭션**에서(사양 R6). 공개범위는 INSERT 전에 정해 그 값으로 태어난다 —
-        //  잠긴 자료로 만든 지식이 한순간도 공개로 있지 않다. 하나라도 실패하면 행·연결·감사 전부 롤백된다.
-        //  세션 스탬핑(비공개 프로젝트)도 같은 자리에서 정한다 — 잠긴 자료와 겹치면 거절(planNewDerivedKnowledge).
-        //  ⚠ 스탬프 조회가 실패하면(null) 리스트 없이 만든다 — derived_from 이 없는 저장과 같은 종전 규칙이다(프로젝트 스탬핑은
-        //   #1291 v2 의 best-effort). 잠긴 자료의 대상은 그대로 걸리므로 «잠긴 자료로 만든 지식이 공개» 는 생기지 않는다.
-        const stampList = await sessionStampListId(ctx?.session).catch(() => null);
-        let created;
-        try {
-          created = await withDerivedTx(async (client) => {
-            const planned = await planNewDerivedKnowledge(client, derivedIds, stampList, enforced);
-            const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
-              { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
-            await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
-            await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
-            return { row, planned };
-          });
-        } catch (e) {
-          if (e instanceof KnowledgeExistsError) {
-            throw new HttpError(409, `같은 이름의 지식(${e.knowledgeName})이 방금 저장되어 이번 내용은 저장하지 않았습니다. 그 지식을 확인한 뒤 다시 저장해 주세요.`);
-          }
-          throw e;
+      // 신규 지식은 원본 연결이 없어도 공개 범위와 발행 기록을 함께 확정한다.
+      // 구독자가 먼저 공개 문서를 받지 않도록 범위 조회 오류도 저장 실패로 처리한다.
+      const stampList = await sessionStampListId(ctx?.session);
+      let created;
+      try {
+        created = await withDerivedTx(async (client) => {
+          const planned = await planNewDerivedKnowledge(client, derivedIds, stampList, enforced);
+          const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
+            { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
+          if (derivedIds.length || stampList != null) await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
+          await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
+          return { row, planned };
+        });
+      } catch (e) {
+        if (e instanceof KnowledgeExistsError) {
+          throw new HttpError(409, `같은 이름의 지식(${e.knowledgeName})이 방금 저장되어 이번 내용은 저장하지 않았습니다. 그 지식을 확인한 뒤 다시 저장해 주세요.`);
         }
-        const { post, wikilinks: _unused, ...row } = created.row;
-        knowledge = row as typeof knowledge;
-        wikilinks = await post?.();   // 커밋 뒤 — 임베딩 표시·위키링크 엣지(best-effort)
-        stampedList = created.planned.plan.next.lists[0] ?? null;
-        const next = created.planned.plan.next;
-        derivedInfo = {
-          linked: created.planned.sourceIds.length, visibility: next.open ? "open" : "members", audience: next.subjects.length,
-          ...(created.planned.lockedIds.length ? {
-            locked_sources: created.planned.lockedIds,
-            note: "잠긴 자료(볼 수 있는 사람만)에서 나온 지식이라, 그 자료를 볼 수 있는 사람만 보도록 저장했습니다. 이 지식에 잠기지 않은 다른 내용을 합치지 마세요.",
-          } : {}),
-        };
-      } else {
-        const r = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx, { nameResolved: true });
-        ({ wikilinks, ...knowledge } = r);
-        // ── 세션 산출물 스탬핑(#1291 v2) — **신규 생성에만** 건다. ──
-        //  기존 문서 수정에 걸면 남의 공개 문서를 잠긴 프로젝트 세션에서 한 글자 고치는 것만으로 조직에서 사라지게 만든다
-        //  (가시성 축소가 편집의 부수효과가 되면 안 된다 — 축소는 언제나 명시적 행위여야 한다).
-        //  잠긴 리스트의 프로젝트 세션이 아니면 no-op → 종전대로 open.
-        stampedList = await stampSessionVisibility(knowledge.name, ctx?.session, writeCtx);
+        throw e;
       }
+      const { post, wikilinks: _unused, ...knowledge } = created.row;
+      const wikilinks = await post?.();
+      const next = created.planned.plan.next;
+      const stampedList = next.lists[0] ?? null;
+      const derivedInfo = derivedIds.length ? {
+        linked: created.planned.sourceIds.length, visibility: next.open ? "open" : "members", audience: next.subjects.length,
+        ...(created.planned.lockedIds.length ? {
+          locked_sources: created.planned.lockedIds,
+          note: "잠긴 자료(볼 수 있는 사람만)에서 나온 지식이라, 그 자료를 볼 수 있는 사람만 보도록 저장했습니다. 이 지식에 잠기지 않은 다른 내용을 합치지 마세요.",
+        } : {}),
+      } : null;
       const visInfo = stampedList
         ? { visibility: { level: "members", via_project_list: stampedList,
             note: "이 지식은 지금 세션이 속한 프로젝트가 비공개라, 그 프로젝트를 볼 수 있는 사람에게만 보이도록 저장됐습니다(공개 위키에는 안 뜹니다). 전 조직에 공유할 내용이라면 프로젝트 밖 세션에서 다시 쓰거나 사람에게 공개범위 변경을 요청하세요." } }
@@ -679,22 +668,30 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
   const save = knowledgeSave.handler;
   knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const out = await save(input, user, ctx) as Record<string, unknown>;
+    if (input.memory === true || isMemoryName(input.name) || !out?.knowledge) return out;
+    const k = out.knowledge as { name?: unknown; version?: unknown; lifecycle?:unknown };
+    const name = typeof k.name === "string" ? k.name : null;
+    if (!name || isMemoryName(name)) return out;
     try {
-      const k = (out?.knowledge ?? out) as { name?: unknown; version?: unknown } | undefined;
-      const name = typeof k?.name === "string" ? k.name : null;
-      if (name && Number(k?.version ?? 1) === 1) {
-        const [{ agentOfMember }, { sessionAgentOf, sessionAgentUsable, stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
+      if (Number(k.version) === 1) {
+        const [{ agentOfMember }, { stampOwnerAgent }] = await Promise.all([import("../../v6/record/agent-member.js"), import("../../v6/record/session-agent.js")]);
         let owner: string | null = null;
         if (!user.appId && user.toolCeiling != null) owner = (await agentOfMember(user.userId))?.key ?? null;
         else if (!user.appId && ctx?.session) {
-          //  붙여 둔 에이전트로 지금도 일할 수 있을 때만(기능 꺼짐 · 멈춤 · 물러남 · 요청 관계 밖이면 사람의 지식 — 기록 신원과 같은 판정 · 격리 리뷰 4단계 R1 F8).
-          const k = await sessionAgentOf(String(ctx.session), user.userId);
-          owner = k && (await sessionAgentUsable(k, user.userId)) ? k : null;
+          // 헤더로 받은 세션이 이 사람의 것인지, 현재 담당이 일을 맡아도 되는지 기록 도구와 같은 기준으로 본다.
+          const { recordCtxOf } = await import("../record-identity.js");
+          owner = (await recordCtxOf(user,ctx)).agent ?? null;
         }
         //  주인을 찍었으면 응답에 싣는다 — 세션의 AI 가 «이 지식은 그 에이전트의 기억이 됐다» 를 알게(격리 리뷰 4단계 R2 N1).
         if (owner && (await stampOwnerAgent(name, owner)) && out && typeof out === "object") out.owner_agent = owner;
       }
     } catch { /* 주인 라벨은 주입 대상일 뿐 — 저장의 결과를 막지 않는다 */ }
+    if (k.lifecycle === "active" && Number.isSafeInteger(Number(k.version)) && Number(k.version)>0) {
+      if (ctx?.session && isSessionCall(user,ctx)) {
+        const { logKnowledgeSearch } = await import("../../v6/knowledge-search-log-store.js");
+        void logKnowledgeSearch({tool:"save",member:user.userId,session:ctx.session,names:[name],versions:[Number(k.version)]});
+      }
+    }
     return out;
   };
 }

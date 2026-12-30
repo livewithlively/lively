@@ -91,7 +91,8 @@ const sessionTask: Capability = {
     }
     let next: SessionTask | null | undefined;
     if (input.status) {
-      const after = await setSessionTaskStatus({ sessionId: sid, owner: me, status: input.status, reason: input.reason });
+      if (input.status === "done") await (await import("../apps/task-results.js")).guardLinkedTaskCompletion(user,task.id);
+      const after = await setSessionTaskStatus({ sessionId: sid, owner: me, status: input.status, reason: input.reason, user });
       if (after) { task = { ...task, status: after.status }; next = after.next; }
     }
     const order = await sessionTaskList(sid, me).catch(() => []);

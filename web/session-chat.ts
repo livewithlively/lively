@@ -204,7 +204,7 @@ export function sessionChatLook(label: string, chatHome: boolean): 'tui' | 'desk
 //  붙이기·떼기의 실행·갱신은 그쪽 몫이고, 여기는 바뀐 target 을 update() 로 받는다(메뉴는 열 때마다 다시 그린다).
 // opts.onRename — 제목을 눌러 이름을 고쳤을 때 서버에 반영하는 콜백(#1719). 실패는 throw 로 알려 주면 여기서 말한다.
 export interface SessionChatOpts {
-  /** [⋯ ▸ 이 세션 보관] — 세션 탭 줄을 없애면서(원준 2026-08-20) 보관의 입구가 여기로 옮겨 왔다. 실행은 main.ts 가 쥔다. */
+  /** [⋯ ▸ 보관] — 세션 탭 줄을 없애면서(원준 2026-08-20) 보관의 입구가 여기로 옮겨 왔다. 실행은 main.ts 가 쥔다. */
   onArchive?: () => void;
   /**
    * 이 세션에 붙일 터미널 주소 — **값이 아니라 물음**이다(호출자가 `지금의 행`으로 답한다).
@@ -2029,7 +2029,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   지난 세션 화면은 사이드바가 아니라 앱 찾기에서 연다(#5568).
     const tidy: (HTMLElement | null)[] = [
       opts.onArchive && target.owned && target.live && !target.raw?.restorable
-        ? row('보관', '멈추고 지난 세션으로 옮깁니다. 앱 찾기의 지난 세션에서 다시 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
+        ? row('보관', '실행을 멈춥니다. 에이전트의 지난 세션에서 대화를 이어서 열 수 있습니다.', '보관', () => opts.onArchive!()) : null,
       //  도는 세션도 지운다 — 사이드바 우클릭과 같은 길(멈춘다는 것을 늘 묻고 stopLive 로 보낸다 · trashThis).
       target.owned ? row('휴지통으로', '이 세션을 휴지통으로 옮깁니다. 휴지통에서 되돌릴 수 있습니다.', '옮기기', () => void trashThis(), true) : null,
     ];

@@ -53,8 +53,8 @@ ok(/export const vaultEnabledSafe = \(\): Promise<boolean> => vaultAvailable\(\)
 ok(/"org_vault_set"/.test((PERM.match(/admin: \[[\s\S]*?\],/) || [""])[0]), "S5 권한표의 admin 에 있다");
 
 // S6
-ok(/vaultEnabledSafe\(\),/.test(WHO) && /vault: vaultOn === true,/.test(WHO), "S6 내 정보의 vault 는 Safe 읽기의 === true 다(읽기 실패 = false)");
-ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false(?:, false)*\];/.test(WHO), "S6 로그인 전(구성원 없음)에는 false 다");   // #6107 — 뒤에 스위치(관리자 세션의 바로 확정)가 더 붙어도 모두 false
+ok(/vaultEnabledSafe\(\),/.test(WHO) && WHO.includes('vault: products?.find(entry => entry.id === "browser")?.modules.passwords ?? (vaultOn === true),'), "S6 브라우저와 암호 설정을 함께 확인하고, 목록이 없으면 안전한 읽기 결과만 쓴다");
+ok(/: \[\[\], null, null, null, \{ firstRun: false, pending: false, lockSession: null \}, false, false, false, false, null, true\];/.test(WHO), "S6 로그인 전에는 암호가 꺼져 있고 앱 목록을 보내지 않는다");
 
 // S7
 ok(/\[VAULT_APP_ID, vaultEnabled\]/.test(SWITCHES) && /return switches\.get\(id\)\?\.\(\) \?\? true;/.test(SWITCHES)
@@ -84,19 +84,20 @@ if (G && ST) {
 
 // W2
 const branch = (MAIN.match(/else if \(page === 'passwords'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
-const gatedBlk = (branch.match(/if \(featureOn\('vault'\)\) \{[\s\S]*?\n {6}\}/) || [""])[0];
+const gatedBlk = (branch.match(/if \(featureOn\('vault'\)\) void noteInstalledAppOpened\('browser'\);/) || [""])[0];
 const outside = branch.replace(gatedBlk, "");
-ok(!!branch && /noteAppUse\('passwords'\)/.test(gatedBlk) && /ensureSingletonAppInstance\('passwords'/.test(gatedBlk) && !/noteAppUse\(/.test(outside) && !/ensureSingletonAppInstance/.test(outside),
+ok(!!branch && !!gatedBlk && /browserSurface\(\{ url: '', passwordRoute: tab\.route \}\)/.test(branch) &&
+  !/noteAppUse\(|noteInstalledAppOpened\(/.test(outside) && !/ensureSingletonAppInstance/.test(branch),
   "W2 꺼진 채 주소로 들어오면 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(라우터)", branch.slice(0, 160));
 
 // W3
 const render = (PW.match(/export async function renderPasswords[\s\S]*?\n\}/) || [""])[0];
-const pwOff = render.indexOf("if (!featureOn('vault'))"), firstLoad = render.indexOf("vapi(");
+const pwOff = render.indexOf("if (!featureOn('vault') || !productOn(state.me, 'passwords'))"), firstLoad = render.indexOf("vapi(");
 const pwOffBlk = pwOff >= 0 && firstLoad > pwOff ? render.slice(pwOff, firstLoad) : "";
 ok(pwOff > 0 && firstLoad > pwOff && /return;/.test(pwOffBlk) && /켜져 있지 않습니다/.test(pwOffBlk) && !/api\(|vapi\(/.test(pwOffBlk), "W3 꺼진 채 들어오면 칸을 부르기 전에 «켜져 있지 않다» 를 보이고 끝낸다", [pwOff, firstLoad]);
 
 // W4
-ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*name: '사이트 로그인'[^\n]*goTo\('#\/passwords'\)/.test(ME) && (ME.match(/#\/passwords/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 켜졌을 때만 선다");
+ok(/if \(featureOn\('vault'\) && productOn\(state\.me, 'passwords'\)\) kids\.push\([^\n]*name: '사이트 로그인'[^\n]*goTo\('#\/passwords'\)/.test(ME) && (ME.match(/#\/passwords/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 브라우저와 암호 관리가 허용된 때만 선다");
 
 // W5
 const AS = code(read("apps/builtin/passwords/ui/autosave.ts"));

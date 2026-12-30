@@ -8,6 +8,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AppLog } from "../../public/sdk/lively-server.mjs";
 import { itemsPool } from "../db/client.js";
+import * as client from "../db/client.js";
+import { providerDatabase } from "../db/data-client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -16,7 +18,7 @@ import type {
   AppEvents, AppFunctions, BuiltinAppServer, BuiltinLively, CreateBuiltinServer, EventAnswer, EventPayload, FunctionInput, FunctionOutput,
 } from "./builtin-contract.js";
 import { builtinAppsRoot } from "./builtin-root.js";
-import { packageOf } from "./product-packages.js";
+import { optionalAtInstall, packageOf } from "./product-packages.js";
 import { optionalAppsStartDisabled } from "./install-defaults.js";
 import { bootAppData } from "./app-data-boot.js";
 import type { DataProgress } from "../db/app-data.js";
@@ -56,11 +58,13 @@ export function appLog(app: string): AppLog {
 
 /** 앱에 건네는 손잡이. 앱의 시험도 이것을 받아 쓴다. */
 export async function livelyFor(app: string): Promise<BuiltinLively> {
-  const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
+  const { coreFeaturesFor } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
+  const owner = packageOf({ kind: "builtin", id: app })?.key ?? app;
   return {
     app, log: appLog(app), isOn: () => appIsOn(app),
     error: (status, message, body) => new HttpError(status, message, { body }),
-    ...coreFeatures,
+    ...coreFeaturesFor(owner),
+    ...providerDatabase(owner, client),
   };
 }
 
@@ -97,11 +101,15 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
 
 /** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled, status FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'
-    AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id]);
-  const row = r.rows[0];
-  if (!row && packageOf({ kind: "builtin", id })?.install === "optional") return !await optionalAppsStartDisabled();
-  return !row || (row.enabled === true && row.status === "active");
+  const owner = packageOf({ kind: "builtin", id })?.key;
+  const ids = owner && owner !== id ? [owner, id] : [id];
+  // 꺼진 상위 앱의 하위 기능을 별도 식별자로 시작할 수 없다. 다른 웍스나 같은 키의 개인 앱 상태는 참조하지 않는다.
+  const r = await itemsPool.query<{ id: string; enabled: boolean; status: string }>(
+    `SELECT id, enabled, status FROM org_app WHERE id=ANY($1::text[]) AND source->>'kind'='builtin'
+      AND tenant_id=${TENANT_DEFAULT_EXPR}`, [ids]);
+  if (r.rows.some(row => !row.enabled || row.status !== "active")) return false;
+  if (optionalAtInstall(id) && !r.rows.some(row => row.id === id)) return !await optionalAppsStartDisabled();
+  return true;
 }
 
 /** 이 앱이 이 사건이나 조회를 지금 받나. */

@@ -11,7 +11,7 @@ import { transfers } from "../../dist/agent-runtime/turn-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, holdPick, inputClosed, lastTransfer, moveNote, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
-import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
+import { grantLease, lastConfirmed, leaseOf, noteLease, observedPhaseAt, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { appendSessionLog, purgeSessionLog, readSessionLog, sessionLogWatermark } from "../../dist/v6/session-log-store.js";
@@ -154,7 +154,7 @@ async function lostFolder() {
   w.mac.fail.files=()=>({state:"done",result:{ok:false,code:"root-repo"}});
   const held=await w.driver.confirm(w.id);
   assert.deepEqual(held,{code:"files",detail:{code:"root-repo"}});
-  await noteLease(w.id,w.id,{phase:"idle",phaseAt:Date.now(),settled:true,missed:3,confirmHeld:held,talk:w.conv});
+  await noteLease(w.id,w.id,{phase:"idle",phaseAt:await observedPhaseAt(w.id),settled:true,missed:3,confirmHeld:held,talk:w.conv});
   w.mac.online=false; await w.lease(-60_000);
   w.backend.pendingWork=async()=>!!(await w.inbox()).some(([status])=>status==="queued");
   return w;
@@ -927,7 +927,7 @@ const lost={
       {type:"event_msg",payload:{type:"item_completed"}},
     ].map(x=>JSON.stringify(x)+"\n").join(""));
     await appendSessionLog({nodeId:w.mac.place.id,sessionId:w.conv,atOffset:0,data:text,harness:"codex",owner:w.owner});
-    await grantLease(itemsPool,a,-60_000,{phase:"idle",phaseAt:Date.now(),settled:true,missed:2,talk:w.conv,confirmHeld:{code:"files",detail:{code:"root-repo"}}});
+    await grantLease(itemsPool,a,-60_000,{phase:"idle",phaseAt:await observedPhaseAt(w.id),settled:true,missed:2,talk:w.conv,confirmHeld:{code:"files",detail:{code:"root-repo"}}});
     w.mac.online=false; w.phases.idle=false;
     const seats=w.backend.seats; w.backend.seats=async x=>(await seats(x)).map(c=>({...c,harnesses:["codex"]}));
     await w.say("첫 말","queued"); await w.say("둘째 말","queued");
@@ -947,6 +947,15 @@ const lost={
     release(); await moving; await recoverTransfers();
     assert.equal((await leaseOf(w.id)).revoked,false); assert.deepEqual(w.where(),["mac"]);
     assert.deepEqual(await w.inbox(),[["queued","이어서"]]);
+  },
+  "폴더 저장 실패 뒤 이전 단계에 이미 대기하던 말은 새 요청으로 이어받지 않는다":async()=>{
+    const w=await lostFolder();
+    await w.say("지난 단계에서 보낸 말","queued");
+    await sql("UPDATE org_session_outbox SET created_at=to_timestamp($2::float8/1000)-interval '1 millisecond' WHERE session_id=$1",
+      [w.id,(await leaseOf(w.id)).state.phaseAt]);
+    assert.equal(await takeOver(await leaseOf(w.id),true),"unconfirmed");
+    assert.equal(await w.stage(),undefined);
+    assert.deepEqual(await w.inbox(),[["queued","지난 단계에서 보낸 말"]]);
   },
   "폴더 저장 실패만으로 끝나지 않은 대화나 취소한 말을 다시 실행하지 않는다":async()=>{
     for (const reason of ["cancelled","busy","deleted","incomplete","sending","different","renew"]) {

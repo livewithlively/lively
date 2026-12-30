@@ -6,6 +6,7 @@
 //
 //  ⚠ org_connector 와의 관계 — 지우지 않고 **폴백원으로 남긴다**. 마이그레이션이 그 행을 여기로 복사하되
 //   원본을 삭제하지 않으므로, 롤백(구 코드 배포)해도 종전 그대로 동작한다. 이 되돌릴 수 있음이 무중단의 실체다.
+import { dataStores } from "../../db/data-stores.js";
 import { failReason } from "./run-fail-reason.js";
 import type { PoolClient } from "pg";
 import { itemsPool } from "../../db/client.js";
@@ -270,7 +271,7 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
 
   let id: number;
   if (cur) {
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE org_collector SET key=$2, label=$3, enabled=$4, config=$5::jsonb, secrets=$6::jsonb,
               sync_interval_sec=$7, output_mode=$8, output_config=$9::jsonb, sort=$10, note=$11,
               unit_managed=$13, version=version+1, updated_at=now(), updated_by=$12
@@ -279,7 +280,7 @@ export async function upsertCollector(input: CollectorUpsertInput, actor?: strin
        interval, outputMode, JSON.stringify(outputConfig), sort, note, actor ?? null, unitManaged]);
     id = Number(cur.id);
   } else {
-    const ins = await itemsPool.query(
+    const ins = await dataStores.brain(itemsPool).query(
       `INSERT INTO org_collector(key, preset_key, instance_key, label, enabled, config, secrets,
                                  sync_interval_sec, output_mode, output_config, sort, note, created_by, updated_by, unit_managed)
          VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9,$10::jsonb,$11,$12,$13,$13,$14) RETURNING id`,
@@ -341,14 +342,14 @@ export async function pauseGithubCollectors(db: PoolClient, owner: string, insta
     `SELECT meta->>'github_installation_id' AS installation FROM member_secret
       WHERE owner=$1 AND kind='github_pat' AND scope_key='' FOR UPDATE`, [owner]);
   if (installation && previous.rows[0]?.installation === installation) return [];
-  const changed = await db.query(
+  const changed = await dataStores.brain(db).query(
     `UPDATE org_collector SET enabled=false, version=version+1, updated_at=now(), updated_by=$2
       WHERE preset_key='github' AND enabled AND config->>'token_source'=$1
         AND lower(coalesce(nullif(trim(config->>'host'), ''), 'github.com'))='github.com'
       RETURNING id`, [owner, member]);
   const ids = changed.rows.map(r => Number(r.id));
   if (!ids.length) return [];
-  await db.query("UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])",
+  await dataStores.agents(db).query("UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])",
     [ids.flatMap(id => [collectorJobId(id), collectorJobId(id) + "-full"])]);
   for (const id of ids) await audit("org_collector", String(id), "update", { enabled: true }, { enabled: false },
     member, "github-account-changed", db);
@@ -368,7 +369,7 @@ async function syncCollectorJob(
       //  ⚠ 켤 때 서킷 브레이커도 함께 푼다(#5040 — cron-store upsertCronJob·updateCronJob 과 같은 규칙).
       //   종전엔 enabled 만 true 로 돌려 fail_streak 이 임계 위에 남았다 → 저장 직후 한 번만 실패해도 곧바로
       //   다시 자동 정지됐다(셀프호스트 실측 2026-10-26: 관리자가 슬랙 수집기를 저장 → 20초 뒤 6번째 실패로 재정지).
-      const up = await itemsPool.query(
+      const up = await dataStores.agents(itemsPool).query(
         `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
            VALUES($1,$2,'connector_sync',$3::jsonb,$4,true,$5)
          ON CONFLICT (tenant_id, id) DO UPDATE SET label=EXCLUDED.label, params=EXCLUDED.params,
@@ -389,7 +390,7 @@ async function syncCollectorJob(
       // 주기 full 스윕 — 증분 델타가 구조적으로 못 보는 것들의 수렴 경로(#586). 인스턴스마다 따로 돈다.
       const full = fullSweepOf(spec.presetKey, managedMode());
       if (full) {
-        await itemsPool.query(
+        await dataStores.agents(itemsPool).query(
           `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by)
              VALUES($1,$2,'connector_sync',$3::jsonb,$4,true,$5)
            ON CONFLICT (tenant_id, id) DO UPDATE SET label=EXCLUDED.label, params=EXCLUDED.params, enabled=true,
@@ -398,7 +399,7 @@ async function syncCollectorJob(
            JSON.stringify({ collector_id: id, full: true }), full.intervalSec, actor ?? null]);
       }
     } else {
-      await itemsPool.query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`, [[jobId, `${jobId}-full`]]);
+      await dataStores.agents(itemsPool).query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`, [[jobId, `${jobId}-full`]]);
     }
   } catch (e) {
     console.warn(`[collector] 자동 싱크 잡 등록 실패(비치명) id=${id}:`, (e as Error)?.message);
@@ -409,10 +410,10 @@ export async function removeCollector(id: number, actor?: string, source?: strin
   const cur = (await itemsPool.query(
     `SELECT key, preset_key, instance_key, enabled, config, note FROM org_collector WHERE id=$1`, [id])).rows[0];
   if (!cur) return;
-  await itemsPool.query(`DELETE FROM org_collector WHERE id=$1`, [id]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM org_collector WHERE id=$1`, [id]);
   // 잡도 함께 지운다 — 남으면 없는 수집기를 가리키는 크론이 매 주기 실패한다.
   try {
-    await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[collectorJobId(id), `${collectorJobId(id)}-full`]]);
+    await dataStores.agents(itemsPool).query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[collectorJobId(id), `${collectorJobId(id)}-full`]]);
   } catch { /* 비치명 */ }
   await stopRunningCollectorRuns(id, actor);
   // ⚠ connector_state(커서)는 **남긴다** — 같은 instance_key 로 다시 만들면 이어받는다. 실수 삭제의 복구 여지.
@@ -475,7 +476,7 @@ export async function migrateConnectorsToCollectors(actor = "system:migration"):
       `SELECT interval_sec FROM org_cron WHERE id=$1`, [`sync-${system}`]).catch(() => ({ rows: [] as unknown[] }));
     const interval = Number((prevJob.rows[0] as { interval_sec?: number } | undefined)?.interval_sec ?? 600) || 600;
 
-    const ins = await itemsPool.query(
+    const ins = await dataStores.brain(itemsPool).query(
       `INSERT INTO org_collector(key, preset_key, instance_key, label, enabled, config, secrets,
                                  sync_interval_sec, sort, note, created_by, updated_by)
          VALUES($1,$1,'_',$2,$3,$4::jsonb,$5::jsonb,$6,0,$7,$8,$8)
@@ -489,7 +490,7 @@ export async function migrateConnectorsToCollectors(actor = "system:migration"):
     await syncCollectorJob(id, { presetKey: system, label: CONNECTOR_SPECS[system]?.label ?? system, enabled, interval }, actor);
     // 구 잡 정지 — 새 잡이 같은 일을 한다(원본 행은 ③에 따라 보존하지만, 잡이 둘일 이유는 없다).
     try {
-      await itemsPool.query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`,
+      await dataStores.agents(itemsPool).query(`UPDATE org_cron SET enabled=false WHERE id = ANY($1::text[])`,
         [[`sync-${system}`, `sync-${system}-full`]]);
     } catch { /* 비치명 */ }
     migrated.push(system);

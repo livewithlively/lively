@@ -139,6 +139,7 @@ function assertNoForbiddenFunctions(ast: unknown, forbidden: Set<string> = FORBI
 //   PII(person*/org_member)는 여기 넣지 않는다 — 고객이 등록한 제품 DB 에 동명 테이블이 있으면 정당한 조회를
 //   막게 되므로. self 소스에서의 PII 차단은 allow-list(콘텐츠 미포함)로 처리한다.
 const DENIED_TABLES = new Set([
+  "brain_recovery", "project_recovery", // 앱별 복원 전용. 원문·과업 내용은 기존 접근 검사 뒤에만 되살린다.
   "auth_token", "org_content_audit", "org_hook", "org_tool", "org_harness_asset", "org_asset_pref", "org_mcp_server", "org_db_source",
   "member_credential", "web_session", "git_credential", "org_connector", "mcp_call_log",
   "db_access_log", "org_db_subject_key", // P5(#746) 감사 기록·감사 설정 — 조회는 전용 표면(db_audit_list)으로만
@@ -154,7 +155,7 @@ const DENIED_TABLES = new Set([
   "collect_link",          // #4744 수집한 글 속 앱 링크 — 비공개 채널·DM 글에 있던 주소가 남는다. 밖으로는 앱별 개수만(collect_units 의 link_suggestions)
   "vault_item", "vault_device", "vault_use", "vault_group", "vault_group_member", "vault_pair", "vault_mail", "vault_mail_gap", // #5918 암호 관리 — 잠근 로그인 값 · 기기 공개 열쇠 · 쓴 기록 · 공유 그룹(조회는 사람 화면 · vault_list 로만)
   "agent_run_policy", "agent_access_request", "agent_access_grant", "agent_personal_use", // #6666 누가 어떤 비공개 자료 · 계정을 에이전트에게 열려 했나 — 조회는 본인 · 책임자 · 관리자 화면(agent_access)으로만
-  "agent_run_settings", "agent_work_trigger", "agent_event_queue", "session_entry", "session_run", "session_run_segment",
+  "agent_run_settings", "agent_work_trigger", "agent_event_queue", "agent_event_outbox", "session_entry", "session_run", "session_run_segment",
   "agent_memory_review", "knowledge_agent_memory", "agent_memory_leadership",
   "file_move",             // #4688 옛 경로 → 새 경로 — 잠긴 폴더·가려진 프로젝트 안의 파일 이름이 남는다. 읽기는 판정을 거치는 탐색기 «옛 링크 풀기» 로만
 ]);

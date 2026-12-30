@@ -26,6 +26,7 @@
 //   ① 넘치면 **새것 쪽**을 남긴다(KEEP_FRONT 가 아니면 뒤가 새것) · ② 버렸으면 응답에 개수를 싣는다 ·
 //   ③ 행 키 저장소는 형식이 깨진 키를 받지 않는다(실측 `sess:box-…](https:` · `route:raw:activate?code=…`).
 //  그리고 기기끼리 문서를 통째로 덮던 것을 **저장소 단위 병합**(patchShellPrefs)으로 좁혔다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 
 /** 저장소의 모양 — list=순서 있는 문자열 목록 · map=문자열→문자열 · str=문자열 하나. */
@@ -271,7 +272,7 @@ const PATCHED_KEY = "~patched";
 export async function setShellPrefs(memberId: string, prefs: unknown): Promise<ShellPrefs | null> {
   if (!memberId) throw new Error("no member");
   const { prefs: clean, dropped } = normalizeShellPrefsReport(prefs);
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.shell(itemsPool),
     `INSERT INTO member_shell_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()
        WHERE NOT (jsonb_typeof(member_shell_pref.prefs) = 'object' AND member_shell_pref.prefs ? '${PATCHED_KEY}')
@@ -307,7 +308,7 @@ export async function patchShellPrefs(memberId: string, patch: unknown): Promise
   if (!Object.keys(sets).length && !clears.length) return { ...(await getShellPrefs(memberId)), merged: true };
   sets[PATCHED_KEY] = true;   // 이 행은 이제 patch 로 관리된다 — 옛 번들의 통째 교체를 받지 않는다(PATCHED_KEY 머리말)
   //  저장된 값이 객체가 아니면(과거 손상·손으로 고친 행) {} 로 보고 병합한다 — `배열 || 객체` 는 배열로 굳어 영영 안 풀린다.
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.shell(itemsPool),
     `INSERT INTO member_shell_pref(member_id, prefs, updated_at) VALUES ($1, $2::jsonb, now())
      ON CONFLICT (tenant_id, member_id) DO UPDATE
        SET prefs = ((CASE WHEN jsonb_typeof(member_shell_pref.prefs) = 'object' THEN member_shell_pref.prefs ELSE '{}'::jsonb END)

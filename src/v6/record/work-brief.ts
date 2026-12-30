@@ -3,18 +3,21 @@
 //  피드백은 구성원 누구나 남긴다. 그래서 지시가 아니라 인용한 의견으로 싣고, 실을 때 지금의 요청 관계로 다시 거른다(agent-spec.feedbackSection).
 import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
+import { manualWake } from "../../agent-runtime/contract.js";
 import type { Audience, PolicyInput, Requester, RunSetup, ScheduleClaim, WorkBrief, WorkBriefInput, WorkBriefResult, WorkTrigger } from "../../agent-runtime/contract.js";
+import { workDelivery } from "../../agent-runtime/work-delivery.js";
 import { workModelIssue } from "../../agent-runtime/work-settings.js";
 import type { TriggerSpec } from "../../agent-runtime/work-trigger.js";
-import { limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
+import { checkWorkNode, limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
 import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
 import { askerOf } from "./member-tools.js";
 import { inId } from "../../agent-runtime/plan.js";
 import { josa, plainText } from "./access-spec.js";
 import { effectiveRequesters, feedbackSection, personMayRequest, type Routine } from "./agent-spec.js";
 import { markFeedbackDelivered, routineCronId, teamsOfMember } from "./agent-run.js";
-import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
-import type { Row } from "./service.js";
+import { agentRecordEnabled } from "./enabled.js";
+import { RecordError, type Row } from "./service.js";
+import { SettingError } from "../../agent-runtime/settings.js";
 
 const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
 /** 피드백까지 합친 할 일의 상한 — 넘치면 책임자가 아닌 사람의 오래된 피드백부터 다음 실행으로 미룬다. */
@@ -36,18 +39,35 @@ async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string
     `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author
        FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])
     .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows as Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string }>;   // 배포 중 — 표가 아직 없으면 실을 피드백도 없다
-  const reqs = effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), ok = new Map<string, boolean>();
+  const reqs = effectiveRequesters(a.requesters), ok = new Map<string, boolean>();
   for (const f of rows) if (!ok.has(f.author_member)) ok.set(f.author_member, personMayRequest(reqs, f.author_member, await teamsOfMember(f.author_member), String(a.sponsor_member)));
   return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));
 }
 
 /** 접수와 구간 시작에서 실제로 쓸 모델·컴퓨터를 같은 설정으로 계산한다. */
 export async function workSettings(agent: Row, duty: Routine | null | undefined, condition: TriggerSpec | undefined,
-  requester: Requester, audience: Audience, identity: "agent" | "member", holdsPrivate: boolean) {
+  requester: Requester, audience: Audience, identity: "agent" | "member", holdsPrivate: boolean,eventId?:string|null) {
   const agentKey = String(agent.key);
   const inherited = setupOf({ agentKey, requester, audience, byMember: typeof askerOf(requester, agentKey) === "object",
     identity, holdsPrivate, choice: runChoiceOf(agent.run_setup) });
-  return limitedWorkSettings(routineSettings(inherited, duty, condition));
+  if (duty?.execution?.node?.startsWith("node:")) {
+    await checkWorkNode(String(agent.sponsor_member),duty.execution.node);
+    if (!inherited.builtin) throw new RecordError("invalid","이 호출에서는 업무에 지정한 컴퓨터를 사용할 수 없습니다.");
+  }
+  // 사건 번호 없이 등록값만 확인할 때는 지정한 예약도 포함한다. 수동 실행에서는 이 예약이 시작 원인이 아니다.
+  const cause=eventId ? (manualWake(requester,eventId) ? "manual" : requester.trigger) : undefined;
+  const work=await limitedWorkSettings(routineSettings(inherited,duty,condition,cause));
+  const delivery=duty ? workDelivery({id:String(agent.id),key:agentKey,sponsor:String(agent.sponsor_member ?? "")},
+    duty.key,work.effective.values,requester,audience) : undefined;
+  return {...work,delivery};
+}
+
+/** 접수 후 컴퓨터 접근이나 웍스 상한이 바뀌면 실행을 보류한다. 저장소 오류는 정상 거절로 숨기지 않는다. */
+export function workSettingError(e:unknown) {
+  if (e instanceof RecordError) return {ok:false as const,code:"policy_denied" as const,message:e.message};
+  if (e instanceof SettingError) return {ok:false as const,code:"policy_denied" as const,
+    message:e.key==="resources" ? "정해 둔 메모리 사용량이 현재 허용량을 넘습니다." : "상위 설정의 제한을 넘는 업무입니다."};
+  throw e;
 }
 
 /** 정기 실행에서 비용을 부담할 수 있는 사람은 부탁자와 일정을 만든 사람이다.
@@ -82,7 +102,8 @@ export async function scheduleRevision(agent: Row, duty: Routine | null | undefi
   return createHash("sha256").update(JSON.stringify(accepted)).digest("hex");
 }
 
-export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Promise<boolean> = async () => false): Promise<WorkBriefResult> {
+export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Promise<boolean> = async () => false,
+  trial?:TriggerSpec): Promise<WorkBriefResult> {
   if (!(await agentRecordEnabled())) return { ok: false, code: "off", message: "이 워크스페이스에는 에이전트가 켜져 있지 않습니다" };
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [i.agentKey])).rows[0] as Row | undefined;
   if (!a) return { ok: false, code: "policy_denied", message: `에이전트 '${i.agentKey}' 가 없습니다` };
@@ -90,12 +111,19 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
   const routines = Array.isArray(a.routines) ? (a.routines as Routine[]) : [], r = i.routine === null ? null : routines.find((x) => x.key === i.routine) ?? null;
   if (i.routine !== null && !r) return { ok: false, code: "bad_input", message: `에이전트 '${i.agentKey}' 에 리듬 '${i.routine}' 이(가) 없습니다. 있는 리듬: ${routines.map((x) => x.key).join(", ") || "(없음)"}` };
   if (r?.enabled === false && i.trigger !== "manual") return { ok: false, code: "policy_denied", message: "사용을 중지한 업무입니다." };
-  const byWords = !r && i.trigger === "manual" && i.asked === true, task = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[i.trigger];
-  const condition = i.signalId
-    ? await (await import("../../agent-runtime/event-queue.js")).signalRule(i.signalId,i.agentKey,i.routine) : undefined;
+  if (r?.task_id && !await (await import("../../agent-runtime/event-queue.js")).canWorkOnTask(i.agentKey,r.task_id)) {
+    return {ok:false,code:"policy_denied",message:"이 과업을 맡을 권한이 없습니다."};
+  }
+  const byWords = !r && i.trigger === "manual" && i.asked === true;
+  const cause = i.request && manualWake(i.request.requester,i.request.eventId) ? "manual" : i.trigger;
+  const body = r ? r.task_md.trim() : byWords ? ASKED : NO_ROUTINE[cause];
+  const task = r?.task_id && !i.signalId ? "과업 #" + r.task_id + "\n\n" + body : body;
+  const condition=trial ?? (i.signalId
+    ? await (await import("../../agent-runtime/event-queue.js")).signalRule(i.signalId,i.agentKey,i.routine) : undefined);
   // 신원과 개인 정보가 바꾸는 작업 폴더는 구간 시작 때 정한다.
-  const work = i.request ? await workSettings(a, r, condition, i.request.requester, i.request.audience, "agent", false)
-    : proposedWorkSettings(a,r,condition);
+  const work = i.request ? await workSettings(a, r, condition, i.request.requester, i.request.audience, "agent", false,i.request.eventId).catch(workSettingError)
+    : {...proposedWorkSettings(a,r,condition),delivery:undefined};
+  if ("ok" in work) return work;
   const issue = workModelIssue(work);
   if (issue) return { ok:false, code:"policy_denied", message:issue };
   const setup = i.request ? work.setup : undefined;
@@ -108,7 +136,7 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
   }
   const fb = feedbackSection(r?.execution?.feedback === false || condition?.execution?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
   return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),
-    brief: { title: r ? r.title : i.trigger === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
+    brief: { ...(work.delivery ? {delivery:work.delivery} : {}), ...(r?.task_id ? {taskId:r.task_id} : {}), title: r ? r.title : cause === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
 }
 
 export async function workTaken(runId: string, brief: WorkBrief): Promise<void> {

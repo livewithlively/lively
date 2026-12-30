@@ -159,10 +159,21 @@ try {
   chk("T2 다리 실패 까닭이 토큰 저장 길을 알려 준다", /금고 칸/.test(t2.steps[2].reason ?? "") && /browser_capture_secret/.test(t2.steps[2].reason ?? ""), t2.steps[2]);
   chk("T2 에이전트 스위치가 켜졌다", (await agentRecordEnabled()) === true);
   const ag = await one(`SELECT * FROM agent WHERE key = 'team-agent'`);
+  const { agentGuidance } = await import(`${D}/v6/record/guidance-memory.js`);
+  const { TEAM_AGENT_INSTRUCTIONS } = await import(`${D}/org/team-onboarding/plan.js`);
+  const guidance = await sql(`SELECT body_md,pinned,archived,personal_member FROM knowledge_agent_memory
+    WHERE owner_agent=$1 AND origin='instruction' AND origin_ref=$1`, [ag?.id]);
   chk("T2 기본 팀 에이전트 — 손발은 지식 읽기 · 요청 관계는 모두와 바깥 사람 · 책임자는 부른 관리자",
     !!ag && JSON.stringify(ag.tools) === JSON.stringify(["knowledge_search", "knowledge_get", "knowledge_grep"])
       && JSON.stringify(ag.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && ag.sponsor_member === OWNER && ag.name === "리브"
-      && String(ag.instructions_md ?? "").includes("knowledge_search") && (ag.writes == null || ag.writes.length === 0), ag);
+      && (ag.writes == null || ag.writes.length === 0), ag);
+  chk("T2 승인한 지침이 담당의 업무 기억 한 건과 구판에 일치하고 원래 지식 검색 절차를 유지한다",
+    !!ag && ag.instructions_md === TEAM_AGENT_INSTRUCTIONS && guidance.length === 1 && guidance[0].pinned && !guidance[0].archived
+      && guidance[0].personal_member === "" && guidance[0].body_md === TEAM_AGENT_INSTRUCTIONS
+      && TEAM_AGENT_INSTRUCTIONS.includes("knowledge_search") && await agentGuidance(ag) === TEAM_AGENT_INSTRUCTIONS);
+  const {agentContextMd}=await import(`${D}/v6/record/session-agent.js`);
+  const oneGuidance=md=>md.split(TEAM_AGENT_INSTRUCTIONS).length===2 && md.match(/^## 일하는 방식\r?$/gm)?.length===1;
+  chk("T2 일반 대화에 승인 지침과 제목을 한 번만 전달한다",oneGuidance(await agentContextMd(ag.key,OWNER)));
   chk("T2 에이전트는 하나뿐", Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1);
   const def = await one(`SELECT d.source, a.key FROM agent_default d JOIN agent a ON a.id = d.agent_id`);
   chk("★ T2 온보딩이 만든 에이전트가 워크스페이스의 기본 에이전트다(기본 에이전트가 따로 또 생기지 않는다)", def?.key === "team-agent" && def.source === "onboarding", def);
@@ -244,6 +255,8 @@ try {
   chk("T7 같은 슬랙의 가입하지 않은 사람 — 받는다 · 손발은 지식 읽기", ext.ok === true && ext.policy.agent.key === "team-agent" && KNOW.every((t) => ext.policy.tools.includes(t)), ext.ok ? ext.policy.tools : ext);
   const mem = await asked({ externalId: "U_MATE", memberId: MATE, standing: "member", assurance: "matched" });
   chk("T7 구성원의 글 — 받는다", mem.ok === true && mem.policy.agent.key === "team-agent", mem);
+  chk("T7 구성원과 같은 슬랙의 승인된 외부 요청에 동일한 팀 지침을 전달한다",
+    [mem,ext].every(r => r.ok && oneGuidance(r.policy.instructions)));
 
   // ── T7b 이미 기본 에이전트가 있던 워크스페이스에서 온보딩(#6666) ──
   await sql(`TRUNCATE agent_default, agent_access_grant, agent_access_request, agent_run_policy, agent_personal_use, state_release, change_request, agent CASCADE`);
@@ -252,8 +265,10 @@ try {
   const { ensureDefaultAgent } = await import(`${D}/v6/record/default-agent.js`);
   await ensureDefaultAgent({ sponsor: OWNER });
   const livBefore = await one(`SELECT * FROM agent WHERE key = 'liv'`);
+  const original = await agentGuidance(livBefore);
   const t7b = await run.handler(INPUT, admin, ctx);
   const livAfter = await one(`SELECT * FROM agent WHERE key = 'liv'`);
+  chk("T7b 기존 담당의 업무 기억을 온보딩 지침으로 덮어쓰지 않는다", await agentGuidance(livAfter) === original);
   chk("T7b 기본 에이전트가 있던 워크스페이스 — 온보딩이 끝까지 돈다", st(t7b) === "agent_record:done agent:done bridge:done greeting:done" && t7b.agent?.key === "liv", t7b);
   chk("★ T7b 에이전트는 여전히 하나 · 바깥 사람 요청만 더해졌고 손발 · 역할 · 신원은 그대로", Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1
     && JSON.stringify(livAfter.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && JSON.stringify(livAfter.tools) === JSON.stringify(livBefore.tools)

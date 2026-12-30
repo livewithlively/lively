@@ -28,7 +28,7 @@
 //   Q5 노출 — 에이전트가 팀원인 비공개 프로젝트를 센다 · 책임자가 바뀌는 변경안 카드에도 노출(R4 F8 · F1)
 //   S2 피드백 — 관계 밖 사람 거절 · 팀원 · 책임자 받음
 //   N7 관계를 좁힌 뒤 실행 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다
-//   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로
+//   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원 연결과 관계없이 앱만으로 기록 담당을 정하지 않는다
 //   N2 앱 토큰(박힘 — 배포 전 · 롤 창 · 옛 슬롯이 접수한 작업)의 기록 신원 — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 다른 앱에 묶인 에이전트는 거절
 //   S9 책임자 · 요청 member 에 에이전트 구성원 — 거절
 //   E1 에이전트만 팀 X · 요청 모두 → 지식 1 · 사람 = 팀 X 밖 사람 · 바로 받는 사람도 같다
@@ -261,7 +261,7 @@ try {
   const appUser = (appId) => ({ userId: OTHER, email: "", scopes, appId, projects: ["*"] });
   const deps = { sessionAllowed: async () => false };
   const s4 = { linked: await recordCtxOf(appUser("s4-app"), { source: "mcp" }, {}, deps), old: await recordCtxOf(appUser("s4-old-app"), { source: "mcp" }, {}, deps) };
-  chk("S4 박히지 않은 앱 토큰 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로", s4.linked.agent === null && s4.old.agent === "id-s4-old", { linked: s4.linked.agent, old: s4.old.agent });
+  chk("S4 박히지 않은 앱 토큰 — 구성원 연결과 관계없이 앱만으로 기록 담당을 정하지 않는다", s4.linked.agent === null && s4.old.agent === null, { linked: s4.linked.agent, old: s4.old.agent });
 
   // ── N2 박힌 앱 토큰 작업 — 구성원이 이어진 뒤에도 ──
   const N2_HASH = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";

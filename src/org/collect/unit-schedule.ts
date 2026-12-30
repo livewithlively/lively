@@ -10,6 +10,7 @@
 //  ── 지금 담당만 ──
 //   다음 확인 시각 · 실패 수 · 주기 · 활동량은 **지금 담당의 판**만 쓴다(T10 «읽은 위치는 지금 담당만» 과 같은 규칙). 담당이 바뀐 뒤 늦게 끝난
 //   옛 담당의 판은 아무것도 안 쓰고, 그 판이 건 임대만 풀어 새 담당이 곧바로 이어받게 한다.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
@@ -56,7 +57,7 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
       if (!plan || !canAdvanceCursor(plan, { member: by.member, provider: by.provider })) {
         //  지금 담당이 아니다 — 아무것도 안 쓴다. 이 판이 건 임대만 풀어 새 담당이 곧바로 이어받게 한다.
         if (by.runId && lease?.run === by.runId) {
-          await client.query(`UPDATE collect_unit SET next_at = now(), sched = sched - 'lease' WHERE id = $1`, [unitId]);
+          await dataStores.brain(client).query(`UPDATE collect_unit SET next_at = now(), sched = sched - 'lease' WHERE id = $1`, [unitId]);
         }
         await client.query("COMMIT");
         return null;
@@ -83,7 +84,7 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
       ...(note.skipped ? { skipped_mails: { count: (Number(row.skipped?.count) || 0) + note.skipped.count, last_received_at: note.skipped.last, at } } : {}),
     };
     //  sched 는 통째로 다시 쓴다 — 이 판이 건 임대(lease)는 이 판정이 대신한다.
-    await client.query(
+    await dataStores.brain(client).query(
       `UPDATE collect_unit SET
           next_at = $2::timestamptz,
           sched = $3::jsonb,
@@ -110,7 +111,7 @@ export async function leaseUnits(unitIds: readonly number[], runId: string, unti
   const ids = [...new Set(unitIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
   if (!ids.length || !runId || !Number.isFinite(untilMs)) return 0;
   try {
-    const r = await itemsPool.query(
+    const r = await dataStores.brain(itemsPool).query(
       `UPDATE collect_unit SET
           next_at = GREATEST(COALESCE(next_at, '-infinity'::timestamptz), $3::timestamptz),
           sched = sched || jsonb_build_object('lease', jsonb_build_object('run', $2::text))
@@ -130,7 +131,7 @@ export async function leaseUnits(unitIds: readonly number[], runId: string, unti
 export async function releaseRunLeases(runId: string, nowMs = Date.now()): Promise<number> {
   if (!runId) return 0;
   try {
-    const r = await itemsPool.query(
+    const r = await dataStores.brain(itemsPool).query(
       `UPDATE collect_unit SET
           next_at = LEAST(COALESCE(next_at, 'infinity'::timestamptz), $2::timestamptz),
           sched = sched - 'lease'

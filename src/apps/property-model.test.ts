@@ -98,19 +98,26 @@ test("현재 앱의 등록한 자산과 실행에서 확인한 항목을 종류�
   assert.equal(group(stopped.groups, "skills")[0]?.applied, false);
 });
 
-test("훅은 이 앱의 승인된 판을 실제 세션에서 적용한 경우에만 보인다", () => {
-  const components = [{ app_id: "agents", kind: "hook", orig_name: "검사", ref: "check", fingerprint: "2:hash" }];
-  const hook = { id: "check", kind: "hook" as const, source: "app:agents" as const, version: "2:hash", harness: "all", approved: true };
+test("공개 제목은 보이되 현재 승인된 훅을 실제 세션에서 적용한 경우만 적용으로 보인다", () => {
+  const fp = "2:" + "a".repeat(64);
+  const app = sample().app;
+  app.manifest = { provides: { hooks: [{key:"check",title:"검사",version:2,content_hash:"a".repeat(64)}] } };
+  const components = [{ app_id: "agents", kind: "hook", orig_name: "내부 이름", ref: "check", fingerprint: fp }];
+  const hook = { id: "check", kind: "hook" as const, source: "app:agents" as const, version: fp, harness: "all", approved: true };
   const session = { ended: false, restartRequired: false, active: [hook], excluded: [] };
-  const base = { components, attached: true, sessionId: "mine", session };
+  const base = { app, components, attached: true, sessionId: "mine", session };
   const hooks = (override: Partial<PropertyInput>) => group(describeApp(sample({ ...base, ...override })).groups, "hooks");
   assert.equal(hooks({})[0]?.applied, true);
   for (const change of [{ source: "app:other" as const }, { source: "workspace" as const }, { approved: false },
     { version: "3:different" }, { kind: "skill" as const }]) {
-    assert.deepEqual(hooks({ session: { ...session, active: [{ ...hook, ...change }] } }), []);
+    assert.equal(hooks({ session: { ...session, active: [{ ...hook, ...change }] } })[0]?.applied, false);
   }
-  assert.deepEqual(hooks({ session: { ...session, ended: true } }), []);
-  assert.deepEqual(hooks({ session: null }), []);
-  assert.deepEqual(hooks({ attached: false }), []);
-  assert.deepEqual(hooks({ components: [{ ...components[0]!, fingerprint: undefined }] }), []);
+  assert.equal(hooks({ session: { ...session, ended: true } })[0]?.applied, false);
+  assert.equal(hooks({ session: null })[0]?.applied, null);
+  assert.equal(hooks({ attached: false })[0]?.applied, false);
+  assert.equal(hooks({ components: [{ ...components[0]!, fingerprint: undefined }] })[0]?.allowed, false);
+  assert.equal(hooks({ components: [{ ...components[0]!, permitted: false }] })[0]?.applied, false);
+  assert.equal(hooks({})[0]?.name, "검사");
+  assert.doesNotMatch(JSON.stringify(hooks({})), /내부 이름|[a-f0-9]{64}/);
+  assert.deepEqual(hooks({ app:sample().app }), []);
 });

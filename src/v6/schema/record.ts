@@ -840,7 +840,7 @@ ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS defined_by text`,
   `ALTER TABLE metric_def ADD COLUMN IF NOT EXISTS measure_error_at timestamptz`,
   `-- 에이전트 신원(#5827 1단계 · 대표 결정 2026-12-02) — 에이전트마다 워크스페이스 구성원 하나(org_member kind 'agent')로 일한다.
 --   member_id: 이어진 구성원(커밋 뒤에 만들어 한 번만 잇는다 — v6/record/agent-member.ensureAgentMember). «에이전트 구성원» 판정은 이 연결이다(kind 가 아니라).
---   requesters: 일을 맡길 수 있는 쪽 [{kind:'all'} | {kind:'member',id} | {kind:'team',id} | {kind:'app',id}] · null = 정하기 전(종전 — 모두 + 그 에이전트를 돌리던 앱).
+--   requesters: 일을 맡길 수 있는 쪽. 옛 담당 앱은 migrateAgentRequesters가 기존 요청 권한으로 한 번만 옮긴다.
 --   보기는 모두 · 고치기 제안은 누구나 · 책임자는 sponsor_member(늘 요청할 수 있다).
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
   `CREATE UNIQUE INDEX IF NOT EXISTS agent_member_uq ON agent (member_id) WHERE member_id IS NOT NULL`,
@@ -954,4 +954,14 @@ export const RECORD_TABLES: readonly string[] = [
 
 export async function initV6Record(pool: Pool): Promise<void> {
   for (const sql of RECORD_DDL) await pool.query(sql);
+}
+
+/** 과거의 기본 관계를 확정한다. 이미 정한 목록(빈 목록 포함)과 이전 앱·실행 기록은 그대로 둔다.
+ *  'all'은 웍스의 사람뿐이다. 외부 요청이나 다른 앱·봇은 이관으로 추가하지 않는다. */
+export async function migrateAgentRequesters(pool: Pool): Promise<void> {
+  await pool.query(`UPDATE agent SET requesters =
+    CASE WHEN app_id IS NOT NULL AND app_id<>'' AND app_id=btrim(app_id) AND app_id<>'agent-record'
+      THEN jsonb_build_array(jsonb_build_object('kind','all'),jsonb_build_object('kind','app','id',app_id))
+      ELSE '[{"kind":"all"}]'::jsonb END
+    WHERE requesters IS NULL`);
 }

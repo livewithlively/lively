@@ -9,6 +9,7 @@ import { pjvFmtClock, pjvtmSafeUrl } from './util.js';
 import { pjvtmAssigneeField, pjvtmCustomFields, pjvtmDatesField, pjvtmFieldRow, pjvtmPriorityField, pjvtmStatusField, pjvtmTimeField } from './fields.js';
 import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
+import { taskWorkResults } from './work-results.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
 import { touchText } from '../lib/touch-only.js';
@@ -351,6 +352,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
 
     // 체크리스트
     main.append(pjvtmChecklists(d, t, members, refresh));
+    main.append(taskWorkResults(t.id));
     main.append(pjvtmAttachments(d, t, refresh));
 
     return main;

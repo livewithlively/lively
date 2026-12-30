@@ -4,6 +4,7 @@
 //   글이 바뀌었으면 벡터를 비워 임베딩 대기(embedding_vector IS NULL)로 돌린다 — 채우는 것은 임베딩 백필(runAutoBackfillSweep)이다.
 //  ⚠ 카드는 대화의 사본이다 — 지우기를 따라가야 한다. 완전 삭제(purgeSessionLog)·보존 정리(reap)가 함께 지운다(session-log-store).
 //  ⚠ 카드 글은 화면으로 나가지 않는다(검색은 «어느 세션이 비슷한가» 만 돌려준다). 볼 수 있는가는 검색 쪽이 따로 잰다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { buildSessionCard, CARD_VER, type CardMsg } from "./session-card.js";
 import { SESSION_CARD_TARGET, markEmbeddingPending, runAutoBackfillSweep } from "./embedding-backfill.js";
@@ -70,7 +71,7 @@ export async function buildCardFor(nodeId: string, sessionId: string): Promise<"
     project: meta.project, msgs, lastAnswer: last?.body ?? null,
   });
   const id = cardId(nodeId, sessionId);
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO session_card(node_id, session_id, card_id, card, src_bytes, ver)
      VALUES($1, $2, $3, $4, $5, $6)
      ON CONFLICT (tenant_id, node_id, session_id) DO UPDATE

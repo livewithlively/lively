@@ -164,7 +164,8 @@ const sourceSave: Capability = {
     // 공개범위(#1291) — 기존 자료를 고치는 경우만 막는다(신규 저장은 그대로). 지식 저장과 같은 규율.
     if (input.id) await assertSourceVisible(input.id, ctx?.viewer ?? null);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    return { source: await upsertSource(input, writeCtx), ...capped };
+    const source = await upsertSource(input, { ...writeCtx, origin: { user } });
+    return { source, ...capped };
   },
 };
 
@@ -326,11 +327,11 @@ const sourceTree: Capability = {
 const sourceTrashList: Capability = {
   name: "source_trash_list",
   title: "휴지통의 파일 자료",
-  description: "프로젝트 파일을 지워 휴지통으로 간 자료 목록(되살릴 수 있는 것). 본문은 싣지 않는다. 화면 전용.",
+  description: "열람할 수 있는 휴지통 파일의 이름과 크기, 프로젝트를 확인한다. 도구에는 파일 경로와 본문을 싣지 않는다.",
   scope: "memory",
   input: { limit: z.number().int().min(1).max(500).optional() },
   expose: {
-    mcp: false,
+    mcp: true,
     rest: [{ method: "GET", paths: ["/api/ui/source-trash"],
       parse: (req) => ({ limit: req.query?.limit ? Number(req.query.limit) : undefined }) }],
   },
@@ -340,6 +341,11 @@ const sourceTrashList: Capability = {
       entries: rows.map((r) => {
         const f = (r.fields ?? {}) as Record<string, unknown>;
         const t = (f.trash ?? {}) as Record<string, unknown>;
+        if (ctx?.source==="mcp") {
+          const display=String(r.title || r.name || f.path || "").split(/[\\/]/).pop();
+          return { id:Number(r.id),title:display || "파일",bytes:Number(f.bytes??0)||0,
+            project_id:Number(t.project_id??0)||null,at:String(t.at??r.updated_at??""),has_knowledge:!!r.has_knowledge };
+        }
         return {
           id: Number(r.id), title: (r.title as string) || (r.name as string) || String(f.path ?? ""),
           path: String(f.path ?? ""), ext: String(f.ext ?? ""), bytes: Number(f.bytes ?? 0) || 0,

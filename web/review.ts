@@ -9,6 +9,7 @@
 //   · 손이 안 떠난다 — j/k 이동 · Enter 펼침 · a 승인 · r 반려 · x 선택 → 일괄 승인.
 //   · 되돌릴 수 있다 — 신규 반려=휴지통(복원 가능) · 수정 반려=수정 전으로 되돌리기.
 import { api, busy, cardHead, el, errorNote, relTime, renderMarkdown, toast } from './core.js';
+import { confirmKnowledgeRejection } from './deletion-preview.js';
 import { skeleton } from './learn.js';
 import { knHref } from './lib/kn-links.js';
 
@@ -493,12 +494,11 @@ async function approve(it: QItem, drop: (k: string) => void): Promise<void> {
 }
 
 async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
-  const msg = it.kind === 'new'
-    ? '이 지식을 반려할까요? 휴지통으로 이동하며 복원할 수 있습니다.'
-    : it.mode === 'staged'
-      ? '이 수정 제안을 반려할까요? 라이브 본문은 바뀌지 않습니다(제안만 폐기).'
-      : '이 수정을 되돌릴까요? 라이브 본문이 수정 전 상태로 복구됩니다.';
-  if (!confirm(msg)) return;
+  if (it.kind === 'new') {
+    if (!await confirmKnowledgeRejection(it.name)) return;
+  } else if (!confirm(it.mode === 'staged'
+    ? '이 수정 제안을 반려할까요? 라이브 본문은 바뀌지 않습니다(제안만 폐기).'
+    : '이 수정을 되돌릴까요? 라이브 본문이 수정 전 상태로 복구됩니다.')) return;
   try {
     if (it.kind === 'new') {
       await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/delete', { method: 'POST' });

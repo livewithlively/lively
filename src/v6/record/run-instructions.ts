@@ -4,7 +4,7 @@
 import type { Audience, Requester, RunMode, RunSetup } from "../../agent-runtime/contract.js";
 import { MEMORY_NOTE } from "../../org/delivery/computer-note.js";
 import { ACCESS_TOOL } from "./access-spec.js";
-import { STAGE_SHORT, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
+import { STAGE_SHORT, RUN_INSTRUCTIONS_MAX, workStyleSection } from "./agent-spec.js";
 
 /** how = 자리가 모자라 싣지 못했을 때 대신 보는 길. 없으면 워크스페이스가 적은 글이라 그 이름의 지식으로 읽는다. */
 export interface Opening { id: string; body: string; how?: string }
@@ -18,6 +18,8 @@ export interface RunInstructionsInput {
   audience: Audience;
   /** 워크스페이스가 적은 시작 문구(차례대로 · 자리표시를 채운 글). */
   openings: ReadonlyArray<Opening>;
+  /** 분량을 초과해 전달하지 않은 안내문만 미리보기에 표시한다. */
+  excluded?:(part:Opening)=>void;
   /** 역할 · 일하는 방식을 누군가 이 에이전트에게 정했나(default-agent.chosenTexts). 생략하면 둘 다 정한 것으로 본다. */
   chosen?: { charter: boolean; instructions: boolean };
   /** 그 에이전트의 기억 · 스킬 절(session-agent.agentMemorySkillsMd). */
@@ -117,7 +119,7 @@ const abilitySection = (o: Pick<RunInstructionsInput, "confirms" | "likeMember" 
  * 시작 문구 절 — 정기 업무 · 지금 깨우기의 지시(agent-run)도 이것을 쓴다. 실을 것이 없으면 빈 글. chars 를 주면 그 글자 수도 넘지 않는다(옛 길은 지시 전체의 상한이 따로 있다).
  *  자리의 주의 · 권한은 늘 이 글보다 앞선다. 역할 · 일하는 방식은 누군가 정한 것만 앞선다 — 제품이 넣은 기본 글은 워크스페이스가 적은 글에 양보한다.
  */
-export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: number; bytes?: number; chosen?: { charter: boolean; instructions: boolean } } = {}): string {
+export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: number; bytes?: number; excluded?:(part:Opening)=>void; chosen?: { charter: boolean; instructions: boolean } } = {}): string {
   const chosen = o.chosen ?? { charter: true, instructions: true };
   const above = [...(chosen.charter ? ["역할"] : []), ...(chosen.instructions ? ["일하는 방식"] : []), "자리의 주의", "할 수 있는 일", "권한"].join(" · ");
   const head = `## 이 워크스페이스에서 일하는 법(워크스페이스가 적은 글 — 위의 ${above}과 어긋나면 위가 먼저다. 그 밖의 말투와 일하는 법은 이 글대로 한다)`;
@@ -128,7 +130,7 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
     if (!body) continue;
     const text = `### ${oneLine(x.id, 80)}\n${body}`, size = argBytes(text) + 4;
     //  중간에서 자른 규칙은 뜻이 뒤집힐 수 있다 — 통째로 싣거나, 싣지 못했다고 이름을 밝힌다(말없이 빠지면 워크스페이스는 적용된 줄 안다).
-    if (size > bytes || text.length + 2 > chars) { left.push(x); continue; }
+    if (size > bytes || text.length + 2 > chars) { left.push(x); o.excluded?.(x); continue; }
     shown.push(text); bytes -= size; chars -= text.length + 2;
   }
   const read = left.filter((x) => !x.how).map((x) => `«${oneLine(x.id, 80)}»`).join(", "), look = left.filter((x) => x.how).map((x) => `«${oneLine(x.id, 80)}» — ${x.how}`).join(" · ");
@@ -146,7 +148,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
   const head = [
     `너는 «${oneLine(o.agent.name, 60)}»(에이전트 key ${o.agent.key})다. 책임자는 ${oneLine(o.sponsorName, 60)}이고, 지금은 «${stage}» 단계다.${o.agent.stage === "probation" ? " 너는 제안만 하고 사람이 정한다." : ""}`,
     `## 맡은 역할\n${(o.agent.charter_md ?? "").trim() || "(적힌 역할이 없다)"}`,
-    ...(o.agent.instructions_md?.trim() ? [`## 일하는 방식\n${o.agent.instructions_md.trim()}`] : []),
+    ...(o.agent.instructions_md?.trim() ? [workStyleSection(o.agent.instructions_md)] : []),
     placeSection(o),
     abilitySection(o),
     ACCESS_SECTION,
@@ -157,7 +159,8 @@ export function composeInstructions(o: RunInstructionsInput): string {
       : o.requester.trigger !== "message" ? ["## 기록하는 법(라이블리 에이전트 기록 — 다음 실행과 사람이 이것을 읽는다)",
         "- 시작할 때 agent_brief 로 목적 · 결정권 · 밀린 것 · 원칙 · 최근 결과를 읽는다.",
         "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
-        "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise, 일하며 굳어진 방식은 principle_propose.",
+        "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise로 적는다.",
+        "- 업무에서 얻은 교훈은 개인 기억을 쓸 수 있을 때만 남긴다. 결정에 근거한 공식 원칙을 바꿀 때는 principle_propose로 승인을 요청한다.",
         "- agent_brief 의 결정 · 변경안 중 steered_by 가 있는 것은 사람이 대화 세션에서 이 에이전트로 낸 것이다 — 잇거나 접거나 거두지 않는다.",
         SCHEDULE_LINE, "- 네 역할이나 쓸 수 있는 도구를 바꾸려면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n")
       : ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",
@@ -165,6 +168,6 @@ export function composeInstructions(o: RunInstructionsInput): string {
         SCHEDULE_LINE, "- 네 역할이나 쓸 수 있는 도구를 바꾸려면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n"),
   ].join("\n\n");
   const more = (o.extra ?? "").trim(), extra = more && head.length + more.length + 2 <= RUN_INSTRUCTIONS_MAX ? more : "";
-  const openings = openingsSection(o.openings, { chosen: o.chosen, bytes: INSTRUCTIONS_MAX_BYTES - argBytes(head) - argBytes(extra) - 8 });
+  const openings = openingsSection(o.openings, { chosen: o.chosen, excluded:o.excluded, bytes: INSTRUCTIONS_MAX_BYTES - argBytes(head) - argBytes(extra) - 8 });
   return [head, openings, extra].filter(Boolean).join("\n\n");
 }

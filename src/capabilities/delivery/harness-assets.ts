@@ -1,4 +1,5 @@
 // delivery ▸ harness-assets — 스킬·서브에이전트·슬래시커맨드 CRUD + 개인 오버라이드(runtime 권한).
+import { dataStores } from "../../db/data-stores.js";
 import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
@@ -118,7 +119,7 @@ export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id:
   let before: string | null = null;
   try {
     before = ((await itemsPool.query(`SELECT agent_key FROM ${table} WHERE id = $1`, [id])).rows[0]?.agent_key as string | null | undefined) ?? null;
-    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
+    await dataStores.agents(itemsPool).query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
   } catch (e) {
     if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
     throw e;
@@ -277,7 +278,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       const kind = typeof input.kind === "string" && input.kind ? input.kind : undefined;
       const memberId = user?.userId || null;
       // #4970 — 잠긴 연결 스킬은 DB 행(켜짐·대상·개인 설정)과 무관하게 이 게이트웨이 판(매니지드/셀프호스트)으로 **항상** 내려간다.
-      const assets = withLockedAssets(await listEnabledAssets(harness, kind, memberId), { harness, kind });
+      const { productChoices } = await import("../../apps/product-choices.js");
+      const [choices,rows] = await Promise.all([productChoices(),listEnabledAssets(harness, kind, memberId)]);
+      const assets = withLockedAssets(rows, { harness, kind }).filter(a=>choices.asset(a.kind,a.id));
       return { assets: assets.map((a) => ({
         id: a.id, kind: a.kind, harness: a.harness, description: a.description,
         body: a.body, frontmatter: a.frontmatter, content_hash: a.content_hash, paired_hook_id: a.paired_hook_id,

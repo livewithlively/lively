@@ -1,0 +1,192 @@
+// 브라우저와 도구의 모의 요청에 실제 신원·업무·도구 제한을 대고 접수나 피드백 처리는 금지한다.
+import assert from "node:assert/strict";
+import { D, policyWorld } from "../v6/record/test-world.mjs";
+await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest,callIt,chk,scopes,define,open,token})=>{
+  const auth=async id=>(await inW(W1,()=>mintToken({userId:id,memberId:id,scopes:id==="boss" ? [...scopes,"admin"]:scopes,label:"device-cli"},"pgt"))).token;
+  const boss=await auth("boss"), other=await auth("u1");
+  const duty={key:"daily",title:"오늘 할 일",task_md:"본문은 이 실행에서만",enabled:true,execution:{response:"세 줄",tools:[],groupBy:"duty",resultTarget:"sponsor",resources:{memoryMb:512}},timeout_min:6};
+  await sql(W1,"UPDATE agent SET routines=$1 WHERE key='plain'",[JSON.stringify([duty])]);
+  const {parseAppManifest}=await import(D+"/apps/manifest.js");
+  const app="news",key="editor",who="sp";
+  const manifest=parseAppManifest({id:app,version:"1.0.0",title:"소식",permissions:{tools:["app_signal"]},
+    provides:{events:[{key:"post",title:"새 소식"}],requests:[{key:"brief",title:"요약"}]}});
+  await sql(W1,"INSERT INTO org_app(id,version,manifest,status,title,content_hash,installed_at) VALUES ($1,'1.0.0',$2,'active','소식','source',date_trunc('second',now()))",[app,JSON.stringify(manifest)]);
+  await sql(W1,"INSERT INTO org_app_grant(app_id,member_id,tools) VALUES ($1,$2,$3)",[app,who,JSON.stringify(manifest.permissions.tools)]);
+  await define(W1,{key,name:"편집",sponsor_member:who,charter_md:"공개 정보 관리",routines:[duty],
+    requesters:[{kind:"all"},{kind:"app",id:app}]});
+  const run=await open({run:"r700001",agent:key,conv:null,mode:"autonomous",requester:{
+    actor:{system:"lively",externalId:"agent:"+key,kind:"automation",memberId:null,standing:"unknown",assurance:"none"},
+    trigger:"schedule",createdBy:null,appId:null},audience:{scope:"group",placeKey:"lively:work:"+key,memberId:null,hasExternal:false}});
+  const credential=await token(run.id);
+  for(const [name,kind] of [["post","event"],["brief","request"]]) {
+    const rule=await callIt(credential,"agent_trigger_set",{agent:key,trigger:name,revision:0,
+      patch:{kind,app,name,duty:"daily",delay_seconds:90,match:{tag:"work"},execution:{response:"표로 보고"},
+        ...(kind==="event" ? {description:"새 소식 검토",active_window:{start:"2020-01-01T00:00:00Z",end:"2099-01-01T00:00:00Z"},
+          exceptions:["2001-11-27"],debounce_seconds:17,queue_timeout_sec:600} : {})},
+      reason:"요청을 받을 때 실행한다"});
+    chk("사건 모의 실행을 위한 호출을 등록한다 "+name,rule.ok,rule.text?.slice(0,150));
+  }
+  const sponsor=await auth(who);
+  const counts=async()=>await sql(W1,`SELECT (SELECT count(*) FROM agent_run_policy) policies,
+    (SELECT count(*) FROM org_agent_run) runs,(SELECT count(*) FROM org_agent_inbound) inbound,
+    (SELECT count(*) FROM agent_event_queue) signals,(SELECT count(*) FROM org_member) members,(SELECT count(*) FROM agent_feedback WHERE delivered_run IS NOT NULL) sent`);
+  const before=await counts();
+  const query={agent_key:key,duty:"daily",trigger:"post",fields:true};
+  const url="/api/ui/run-settings?agent_key=editor&duty=daily&trigger=post&fields=1";
+  const stored=await rest(sponsor,"GET",url);
+  const storedTool=await callIt(sponsor,"run_settings",query);
+  const saved=stored.json?.work;
+  chk("설정 조회는 같은 담당의 업무와 호출 규칙을 합치고 원본·적용 판과 실제 시간 제한은 API와 MCP가 같다",
+    stored.status===200 && storedTool.ok && saved?.settings?.length===120 && saved.settings_revision &&
+    saved.settings_revision===storedTool.json?.work?.settings_revision && saved.duty_revision && saved.trigger_revision===1 &&
+    saved.settings.find(s=>s.key==="timeoutSec")?.value===360 && saved.settings.find(s=>s.key==="delaySeconds")?.value===90 &&
+    saved.settings.find(s=>s.key==="response")?.source==="trigger" && !JSON.stringify(saved).includes(duty.task_md),
+    [stored.status,storedTool.ok,saved?.settings_revision,saved?.trigger_revision]);
+  const fields=stored.json?.fields;
+  const changes=k=>fields?.find(f=>f.key===k)?.changes ?? [];
+  chk("각 항목에 저장 경로 또는 비적용 이유가 있고, 업무와 호출은 지정한 입력에서만 변경한다",
+    fields?.length===120 && fields.every(f=>f.consumer && (f.changes.length || f.reason)) &&
+    changes("timeoutSec").some(x=>x.operation==="agent_duty_set" && x.path==="patch.timeout_min") &&
+    changes("timeoutSec").some(x=>x.operation==="agent_trigger_set" && x.path==="patch.execution.timeoutSec") &&
+    changes("identity").length===0 && changes("account").length===0,
+    changes("timeoutSec"));
+  const blocked=await rest(other,"GET",url);
+  const noAgent=await rest(sponsor,"GET","/api/ui/run-settings?duty=daily");
+  const conflict=await rest(sponsor,"GET",url+"&session_id=box-conflict");
+  const wrongDuty=await rest(sponsor,"GET",url.replace("daily","unknown"));
+  chk("타인의 업무 설정, 소유자를 섞은 요청과 다른 업무의 호출은 조회할 수 없다",
+    blocked.status===403 && !JSON.stringify(blocked).includes(duty.task_md) && noAgent.status===400 &&
+    conflict.status===400 && wrongDuty.status===404,[blocked.status,noAgent.status,conflict.status,wrongDuty.status]);
+  const input={purpose:"manual",simulation:{agent_key:"plain",duty:"daily",event_id:"test-preview"}};
+  const viaWeb=await rest(boss,"POST","/api/ui/run-settings/preview",input);
+  const viaTool=await callIt(boss,"run_settings_preview",input);
+  const d=viaWeb.json?.decision;
+  chk("미리보기에서 실행 판정과 현재의 계정·비용 가능 여부를 함께 검사한다",viaWeb.status===200 &&
+    d?.identity==="agent" && d?.cost && d.duplicate===false && d.recipient && d.settings?.length===120 &&
+    viaWeb.json?.text?.includes(duty.task_md) && viaWeb.json?.text?.includes("세 줄"),[viaWeb.status,d?.message,d?.identity]);
+  chk("도구와 화면에 같은 담당·시간·공개 범위를 표시한다",viaTool.ok && !!d &&
+    d?.settings?.find(s=>s.key==="timeoutSec")?.value===360 &&
+    JSON.stringify(viaTool.json?.decision?.tools)===JSON.stringify(d?.tools) &&
+    viaTool.json?.decision?.revision===d?.revision, [viaTool.ok,d?.revision,viaTool.json?.decision?.revision]);
+  chk("모의 실행은 업무 대화 묶음과 결과 알림 수신자, 적용할 메모리 상한을 보여준다",
+    d?.settings?.find(s=>s.key==="resources")?.value?.memoryMb===512 &&
+    d?.settings?.find(s=>s.key==="groupBy")?.value==="duty" && d?.settings?.find(s=>s.key==="resultTarget")?.value==="sponsor");
+  const deny=await rest(other,"POST","/api/ui/run-settings/preview",input);
+  chk("담당 책임자의 모의 실행 본문은 일반 구성원에게 보이지 않는다",deny.status===403 && !JSON.stringify(deny).includes(duty.task_md),deny.status);
+  for(const [purpose,trigger] of [["event","post"],["app","brief"]]) {
+    const ask=tag=>({purpose,simulation:{agent_key:key,trigger,sample:{event_id:"example",fields:{tag,headline:"시험 소식"}}}});
+    const sample=await rest(sponsor,"POST","/api/ui/run-settings/preview",ask("work"));
+    const outcome=sample.json?.decision;
+    chk("등록한 앱의 조건과 출처·수신처·비용·최종 입력을 한꺼번에 검사한다 "+trigger,
+      sample.status===200 && outcome?.identity==="agent" && outcome?.cost && outcome?.duplicate===false &&
+      outcome?.settings?.find(s=>s.key==="delaySeconds")?.value===90 &&
+      outcome?.source===(purpose==="app"?"app_call":"event") &&
+      sample.json?.text?.includes("시험 소식") && sample.json?.text?.includes("표로 보고"),
+      [sample.status,outcome?.message,sample.json?.error]);
+    if (purpose==="app") {
+      chk("앱 요청은 원래 수신처를 유지하여 업무 대화와 섞이지 않는다",
+        outcome?.settings?.find(s=>s.key==="resultTarget")?.value==="source" &&
+        outcome?.settings?.find(s=>s.key==="groupBy")?.value==="request");
+    }
+    const fail=await callIt(sponsor,"run_settings_preview",ask("private"));
+    chk("조건이 맞지 않으면 업무 원문을 전달하지 않는다 "+trigger,fail.ok &&
+      fail.json?.decision?.ok===false && !fail.text?.includes("시험 소식") && !fail.text?.includes(duty.task_md));
+  }
+  assert.deepEqual(await counts(),before);
+  const {enqueueSignal,deliverSignals}=await import(D+"/agent-runtime/event-queue.js");
+  const send=(event_id,headline="새 소식")=>inW(W1,()=>enqueueSignal(app,who,{kind:"event",name:"post",event_id,fields:{tag:"work",headline}}));
+  const queryWindow=await callIt(sponsor,"run_settings_preview",{purpose:"event",simulation:{agent_key:key,
+    trigger:"post",sample:{event_id:"example",fields:{tag:"work",headline:"새 소식"}}}});
+  const visibleWindow=k=>queryWindow.json?.decision?.settings?.find(s=>s.key===k);
+  chk("미리보기와 저장값에 실제 기간·제외일·묶음 시간을 표시한다",
+    visibleWindow("debounce")?.value===17 && visibleWindow("activeWindow")?.value?.end==="2099-01-01T00:00:00Z" &&
+    visibleWindow("exceptions")?.value?.[0]==="2001-11-27" && visibleWindow("description")?.source==="trigger" &&
+    saved?.settings?.find(s=>s.key==="debounce")?.value===17);
+  const e0=await send("event-0"),e1=await send("event-1"),e2=await send("event-2","별도 사건");
+  const ids=[...e0.ids,...e1.ids,...e2.ids];
+  const pending=await sql(W1,`SELECT id,state,reason,available_at,expires_at FROM agent_event_queue WHERE id=ANY($1)`,[ids]);
+  const at=event=>pending.find(e=>e.id===event.ids[0]);
+  chk("같은 발행자와 내용의 사건은 마지막 것만 기다리고 첫 수신의 만료 시각과 다른 내용의 사건을 보존한다",
+    ids.length===3 && e0.delay===107 && e1.delay===107 && at(e0)?.reason==="debounced" && at(e0)?.state==="canceled" &&
+    at(e1)?.state==="queued" && at(e2)?.state==="queued" && +new Date(at(e1).expires_at)===+new Date(at(e0).expires_at),pending);
+  const replay=await send("event-0");
+  chk("묶인 사건의 번호를 다시 보내도 최신 대기를 취소하거나 시간을 늘리지 않는다",replay.replayed && replay.ids[0]===e0.ids[0]);
+  await sql(W1,"UPDATE agent_event_queue SET available_at=now() WHERE id=$1",[e1.ids[0]]);
+  const received=[];
+  const pump=()=>inW(W1,()=>deliverSignals(async req=>{
+    received.push(req); return {status:"accepted",runId:"r88501",conversationId:"c1",ahead:0};
+  }));
+  await pump();
+  chk("최신 사건을 원래 입력과 한 번만 전달한다",received.length===1 && received[0].eventId===e1.ids[0]);
+  // 저장한 규칙의 판과 권한은 그대로 둔다. 시간이 흐른 상황만 재현한다.
+  await sql(W1,`UPDATE agent_work_trigger SET spec=jsonb_set(spec,'{active_window,end}','"2021-01-01T00:00:00Z"')
+    WHERE agent_key=$1 AND key='post'`,[key]);
+  await sql(W1,"UPDATE agent_event_queue SET available_at=now() WHERE id=$1",[e2.ids[0]]);
+  const again=await callIt(sponsor,"run_settings_preview",{purpose:"event",simulation:{agent_key:key,
+    trigger:"post",sample:{event_id:"example",fields:{tag:"work",headline:"새 소식"}}}});
+  const deniedTime=await send("event-3");
+  await pump();
+  const stopped=(await sql(W1,"SELECT state,reason FROM agent_event_queue WHERE id=$1",[e2.ids[0]]))[0];
+  chk("기간 만료 뒤 새 접수와 모의 요청은 거절하고 대기하던 업무도 중단한다",
+    received.length===1 && stopped?.state==="canceled" && stopped.reason==="window" && !deniedTime.ids.length &&
+    again.json?.decision?.ok===false && again.json?.decision.message.includes("종료"),stopped);
+  const {segmentMemoryLimit}=await import(D+"/agent-runtime/job-memory.js");
+  const [segment]=await sql(W1,"INSERT INTO org_agent_run_segment(run_id,n,why,executor) VALUES ($1,1,'start','job') RETURNING id",[Number(run.id.slice(1))]);
+  await sql(W1,"UPDATE agent_run_policy SET execution=$1 WHERE run_id=$2",[JSON.stringify({memoryMb:512}),run.id]);
+  for(const [limit,actual] of [[0,512],[4096,512],[256,256]]) {
+    assert.equal(await inW(W1,()=>segmentMemoryLimit(segment.id,limit)),actual);
+  }
+  await sql(W1,"UPDATE org_agent_run_segment SET ended_at=now() WHERE id=$1",[segment.id]);
+  await assert.rejects(inW(W1,()=>segmentMemoryLimit(segment.id,4096)),/실행 구간/);
+  console.log("ok  이미 종료된 실행의 승인값을 재사용하지 않고 현재 웍스와 승인한 한도를 모두 지킨다");
+  console.log("ok  모의 실행 뒤 계정·처리 이력·접수 번호와 피드백 상태를 유지한다");
+  // 실제 접수·저장·권한은 그대로 쓰고, 작업 프로세스를 띄우기 직전의 계정과 시간을 고정한다.
+  const {createRuntime}=await import(D+"/agent-runtime/runtime.js");
+  const {agentWorkRequest}=await import(D+"/agent-runtime/work.js");
+  const {getRun,endRun,withTx}=await import(D+"/agent-runtime/store.js");
+  const {notifyWorkResult}=await import(D+"/agent-runtime/work-delivery.js");
+  const {setNotifyPrefs}=await import(D+"/v6/notify-pref-store.js");
+  const appManifest=parseAppManifest({id:"ai-session",title:"대화",version:"1.0.0",permissions:{notifications:true}});
+  await sql(W1,`INSERT INTO org_app(id,version,manifest,status,title,content_hash,installed_at,source)
+    VALUES ('ai-session','1.0.0',$1,'active','대화','builtin',now(),'{"kind":"builtin"}') ON CONFLICT DO NOTHING`,[JSON.stringify(appManifest)]);
+  const runtime=createRuntime({policy:()=>P,account:async()=>({availability:{available:true}}),later:()=>{},now:Date.now});
+  const submit=async(member,eventId)=>inW(W1,async()=>{
+    const compared=member===who ? (await callIt(sponsor,"run_settings_preview",{purpose:"manual",simulation:{
+      agent_key:key,duty:"daily",prompt:"개인 입력",event_id:eventId}})).json?.decision : null;
+    const req=agentWorkRequest({agentKey:key,routine:"daily",trigger:"manual",eventId:"wake:"+eventId,member:{id:member},text:"개인 입력"});
+    const r=await runtime.startWork(req);
+    assert.equal(r.status,"accepted",JSON.stringify(r));
+    const run=await getRun(itemsPool,Number(r.runId.slice(1)));
+    assert.equal(run.work.delivery.resultMember,who);
+    const decision=await P.resolvePolicy({workspaceId:W1,runId:r.runId,conversationId:r.conversationId,agentKey:key,
+      dutyId:"daily",requester:run.requester,audience:run.audience,mode:run.mode,eventId:req.eventId,delivery:run.work.delivery,
+      input:{prompt:req.text,attachments:[]}});
+    assert.equal(decision.ok,true,decision.message);
+    if(member===who) {
+      const [actual]=await sql(W1,"SELECT settings FROM agent_run_policy WHERE run_id=$1",[r.runId]);
+      chk("같은 요청을 미리 보고 실행하면 대화가 바뀌어도 적용한 업무 설정판이 일치한다 "+eventId,
+        !!compared?.revision && compared.revision===actual.settings.settingsRevision,
+        [compared?.revision,actual.settings?.settingsRevision]);
+    }
+    await withTx(c=>endRun(c,run,"completed",{text:"기록에만 남기는 본문",visibleTo:run.audience,files:[]}));
+    return r;
+  });
+  const first=await submit(who,"test:one"),second=await submit(who,"test:two"),foreign=await submit("u1","test:three");
+  chk("반복 업무는 같은 대화를 잇고 다른 구성원의 대화는 분리한다",
+    first.conversationId===second.conversationId && first.conversationId!==foreign.conversationId);
+  const notifications=()=>sql(W1,"SELECT title,href,body,member_id FROM org_app_notification WHERE app_id='ai-session'");
+  await inW(W1,()=>Promise.all([notifyWorkResult(first.runId),notifyWorkResult(first.runId)]));
+  const notes=await notifications();
+  chk("완료 알림은 실행 이력만 연결하고 같은 실행을 중복 알리지 않는다",notes.length===1 &&
+    notes[0].href==="#/agents/editor?tab=work&run="+first.runId && notes[0].member_id===who &&
+    !/개인 입력|본문|오늘 할 일/.test(JSON.stringify(notes)));
+  await inW(W1,async()=>{
+    await setNotifyPrefs(who,{session_done:false});
+    await notifyWorkResult(second.runId);
+    await setNotifyPrefs(who,{session_done:true});
+    await sql(W1,"UPDATE agent SET sponsor_member='u1' WHERE key=$1",[key]);
+    await notifyWorkResult(foreign.runId);
+  });
+  chk("종료 알림을 끈 사람과 바뀐 책임자에게는 보내지 않는다",(await notifications()).length===1);
+
+});

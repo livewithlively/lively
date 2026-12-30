@@ -18,6 +18,7 @@
 //      정책·API 버전…)으로 가른다. 어느 칸이 기본인지는 아래 `isBasicField` 한 자리가 정한다.
 //   ⑤ 켜고 끄기는 스위치 하나(DS §6.4 — 같은 화면에서 스위치와 켜기/끄기 버튼을 섞지 않는다).
 import { api, busy, el, sayInto, relTime, sv, toast, uiText } from './core.js';
+import { collectorPeriod } from './collector-settings.js';
 import { confirmDialog } from './admin.js';
 import { overlay } from './ui-primitives.js';
 import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
@@ -68,6 +69,17 @@ function intervalLabel(sec: number): string {
 }
 
 export async function renderCollectors(host: HTMLElement): Promise<void> {
+  const query = new URLSearchParams(location.hash.split('?')[1]);
+  const target = query.get('collector');
+  const service = target ? '' : query.get('service');
+  editingId = null;
+  historyId = null;
+  creatingPreset = null;
+  choosingPreset = false;
+  await loadCollectors(host, service, target);
+}
+
+async function loadCollectors(host: HTMLElement, service: string | null, target?: string | null): Promise<void> {
   busy(host, el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '수집기를 불러오는 중…' })));
   let d: any;
   //  최근 실행(어제 0시 ~ 지금)을 같이 받는다 — 행의 「마지막 15:30 · 새 자료 3 · 바뀐 자료 1」과 [기록] 펼침이 쓴다(#4135).
@@ -78,13 +90,16 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
       el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + (e as Error).message })));
     return;
   }
-  const collectors: any[] = d.collectors || [];
+  const all: any[] = d.collectors || [];
+  const collectors = service ? all.filter(c => (connectAppOf(c.preset_key) || c.preset_key) === service) : all;
+  const focused = target && collectors.find(c => String(c.id) === target);
   const presets: any[] = (d.presets || []).filter((p: any) => p.enabled !== false);
   // 편집 가능 여부는 **서버 판정을 그대로 받는다**(scope 를 프론트가 재해석하지 않는다) — 어긋나면
   //  버튼은 있는데 눌러야 403 이 나고, 사용자는 '고장'으로 읽는다.
   const canEdit = !!d.canEdit;
   const runs = await runsP;
-  const reload = () => { void renderCollectors(host); };
+  if (focused && canEdit) editingId = focused.id;
+  const reload = () => { void loadCollectors(host, service); };
 
   const body = el('div', { class: 'cxc' });
 
@@ -106,6 +121,8 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
     head.append(el('div', { class: 'cxc-head-acts' }, el('span', { class: 'cxc-ro', text: '읽기 전용' })));
   }
   body.append(head);
+  if (target && !focused) body.append(el('p', { class: 'admin-hint', role: 'status', text: '연결한 수집기를 찾을 수 없습니다.' }));
+  if (service) body.append(el('a', { class: 'btn-text', href: '#/context/sources', text: '전체 수집기 보기' }));
 
   // 만들기 흐름은 목록 **위**에 선다 — 스크롤 끝에 붙이면 버튼을 눌렀는데 아무 일도 안 일어난 것처럼 보인다.
   if (canEdit && choosingPreset) body.append(presetChooser(presets, reload));
@@ -117,8 +134,10 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
 
   // ── 목록 — 한 상자. 첫 행은 '내 컴퓨터'(#1881 L5: 수집기 인스턴스가 아니라 올리는 순간이 곧 수집). ──
   const list = el('div', { class: 'cxc-list' });
-  list.append(await localRow());
-  if (!collectors.length) {
+  if (!service) list.append(await localRow());
+  if (!collectors.length && service) {
+    list.append(el('div', { class: 'cxc-empty', text: '이 서비스에 연결한 수집기가 없습니다.' }));
+  } else if (!collectors.length) {
     list.append(el('div', { class: 'cxc-empty' },
       el('p', { class: 'cxc-empty-t', text: '아직 수집기가 없습니다' }),
       el('p', { class: 'cxc-empty-d', say: canEdit
@@ -127,11 +146,12 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
       canEdit ? el('a', { class: 'btn btn-ghost btn-sm', href: '#/connect', text: '가져오기 열기' }) : null));
   }
   for (const c of collectors) {
-    list.append(collectorRow(c, collectors, presets, reload, canEdit, runs));
+    list.append(collectorRow(c, all, presets, reload, canEdit, runs));
   }
   body.append(list);
 
   host.replaceChildren(body);
+  if (focused) list.querySelector('.cxc-row.is-editing')?.scrollIntoView({ block: 'nearest' });
   // '언제 도나'(#1618) — 이 단계만 잡을 스스로 소유한다(수집기를 켜면 syncCollectorJob 이 크론을 만들고
   //  켠다). 그래서 만들기 버튼은 주지 않되, **주기·지금 실행·마지막 실행 결과**는 다른 세 단계와 같은
   //  자리·같은 말로 보여 준다 — 네 단계의 실행 상태를 같은 시각 언어로 읽을 수 있어야 '어디가 막혔나'가
@@ -420,6 +440,8 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
   const inputs: Record<string, { el: HTMLInputElement; secret: boolean }> = {};
   const basicEls: any[] = [], advEls: any[] = [];
   for (const f of (preset.fields || [])) {
+    // 연결한 계정의 자격과 동의는 가져오기에서 한 번만 관리한다.
+    if (liv && (f.secret || f.key === 'token_source')) continue;
     const isSet = c?.secretsSet?.[f.key];
     const basic = isBasicField(f, { liv, builtin });
     const fr = (basic && FRIENDLY[f.key]) || {};
@@ -441,11 +463,7 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
   }
 
   // 주기
-  const intervalSel = el('select', { class: 'cxc-in' }) as HTMLSelectElement;
-  for (const [v, t] of [[300, '5분마다'], [600, '10분마다'], [1800, '30분마다'], [3600, '1시간마다'], [21600, '6시간마다'], [86400, '하루에 한 번']] as Array<[number, string]>) {
-    intervalSel.append(el('option', { value: String(v), text: t }));
-  }
-  intervalSel.value = String(c?.sync_interval_sec ?? 600);
+  const intervalSel = collectorPeriod(c?.sync_interval_sec ?? 600);
 
   // 산출 정책(T3) — 고급. 기본값이면 사람이 알 필요가 없다.
   const outSel = el('select', { class: 'cxc-in' }) as HTMLSelectElement;

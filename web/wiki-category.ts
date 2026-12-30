@@ -18,6 +18,7 @@ import { wkBoardHeader, wkSurfaceTabs } from './wiki-table.js';   // #1841 — �
 import { openWikiPeek, setWikiPeekList } from './wiki-doc.js';
 import { wkColHead, wkDocCols, wkTableRow } from './wiki-table.js';   // #1841 프로젝트 표 문법
 import { confirmDialog } from './ui-primitives.js';
+import { confirmDeletion } from './deletion-preview.js';
 import { showRowMenu } from './v2/ctx-menu.js';
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 분류 정의는 분류체계 앱에서 고친다
 import { setGlyph } from './lib/glyph-icon.js';
@@ -233,9 +234,13 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
         } }) }) : null;
     const delBtn = hasMemoryScope() ? el('button', { class: 'btn btn-ghost btn-sm wk-bulk-del', text: '휴지통으로',
       onclick: async () => {
-        if (!n || !(await confirmDialog({ title: `고른 문서 ${n}개를 휴지통으로 보낼까요?`, note: '휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.', confirmText: '휴지통으로', danger: true }))) return;
+        const names = Array.from(sel.names);
+        if (!names.length || !await confirmDeletion('knowledge', names, {
+          title: `고른 문서 ${names.length}개를 휴지통으로 보낼까요?`, confirmText: '휴지통으로',
+        })) return;
+        if (names.length !== sel.names.size || names.some(name => !sel.names.has(name))) return;
         try {
-          await Promise.all(Array.from(sel.names).map((nm) => api('/api/ui/knowledge/' + encodeURIComponent(nm) + '/delete', { method: 'POST' })));
+          await Promise.all(names.map((nm) => api('/api/ui/knowledge/' + encodeURIComponent(nm) + '/delete', { method: 'POST' })));
           toast('문서 ' + n + '개를 휴지통으로 보냈습니다.');
           sel.mode = false; sel.names.clear();
           refresh();

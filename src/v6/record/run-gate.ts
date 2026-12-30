@@ -104,6 +104,12 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
   const name = tool === "knowledge_get" ? (facts.args as { name?: unknown } | null)?.name : null;
   const memory = typeof name === "string" && isMemoryName(name);
   if (ref.grant) {
+    const { productChoices } = await import("../../apps/product-choices.js");
+    const { productToolOwner } = await import("../../apps/provider.js");
+    const app=productToolOwner(tool), products=await productChoices(String(agent.key));
+    const stamp=app && run.execution?.productGrants?.[app];
+    if (!products.tool(tool) || (stamp && products.explicit(app!)?.stamp!==stamp))
+      return refuse("not_in_ceiling", "이 실행에서 사용할 수 없는 앱 기능입니다.");
     if (memory) return refuse("not_visible", "다른 사람의 허용으로 개인 기억을 읽을 수 없습니다.");
     const g = await liveGrantById(ref.grant, run);
     if (!g || !g.lender || g.lender !== user.userId) return refuse("grant_ended", "허용이 끝났거나 거둬졌습니다");

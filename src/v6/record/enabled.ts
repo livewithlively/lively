@@ -6,6 +6,7 @@
 //  끄는 것은 되돌리기다 — 기록은 그대로 남고 길만 닫힌다. 끈 동안에는 결정권의 강제(금지 도구 빼기)도 멈춘다. 다시 켜면 이어서 쓴다.
 //  값은 org_runtime_config.agent_record 한 칸이다(워크스페이스마다 한 행). 그 표의 긴 읽기 · 쓰기 문장(org/store/runtime-config)에 끼우지 않고 여기서 따로 읽고 쓴다 —
 //   새 판이 떴는데 칸이 아직 없는 DB 에서 다른 설정의 읽기가 «없는 칸» 으로 깨지지 않게(그때 이 스위치는 꺼짐으로 읽힌다).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { audit } from "../../org/store/audit.js";
@@ -60,7 +61,7 @@ export const agileEnabledSafe = (): Promise<boolean> => agileEnabled().catch(() 
 /** 「애자일」 을 쓰거나 그만 쓴다. 값이 바뀌었을 때만 감사 기록에 남긴다. 누가 바꿀 수 있는가는 부르는 쪽(capabilities/record-switch)이 본다. */
 export async function setAgileEnabled(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
   const before = await agileSwitch();
-  await itemsPool.query(`INSERT INTO org_runtime_config(id, agile) VALUES(1, $1) ON CONFLICT (tenant_id, id) DO UPDATE SET agile = EXCLUDED.agile`, [enabled]);
+  await dataStores.agents(itemsPool).query(`INSERT INTO org_runtime_config(id, agile) VALUES(1, $1) ON CONFLICT (tenant_id, id) DO UPDATE SET agile = EXCLUDED.agile`, [enabled]);
   if (before !== enabled) await audit("org_runtime_config", "1", "update", { agile: before }, { agile: enabled }, actor, source, meta);
   return { enabled, changed: before !== enabled };
 }
@@ -71,13 +72,13 @@ export async function setAgileEnabled(enabled: boolean, actor?: string, source?:
  */
 export async function setAgentRecordEnabled(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
   const before = await agentRecordEnabled();
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, agent_record) VALUES(1, $1)
      ON CONFLICT (tenant_id, id) DO UPDATE SET agent_record = EXCLUDED.agent_record`, [enabled]);
   if (before !== enabled) await audit("org_runtime_config", "1", "update", { agent_record: before }, { agent_record: enabled }, actor, source, meta);
   //  #5827 4단계 — 에이전트를 붙인 대화 세션에 다시 싣는다(꺼지면 «그 에이전트로 일하지 않는다» · 켜지면 그 에이전트의 글 · 격리 리뷰 4단계 R2 N3). 비치명.
   if (before !== enabled) {
-    await itemsPool.query(`UPDATE execution_session SET desired_revision = desired_revision + 1
+    await dataStores.agents(itemsPool).query(`UPDATE execution_session SET desired_revision = desired_revision + 1
                             WHERE id::text IN (SELECT session_id FROM org_session_agent WHERE detached_at IS NULL)`).catch(() => {});
   }
   return { enabled, changed: before !== enabled };
@@ -98,7 +99,7 @@ export async function recordSessionApplyEnabled(): Promise<boolean> {
 /** (#6107) 관리자 세션의 바로 확정을 켜거나 끈다. 값이 바뀌었을 때만 감사 기록에 남긴다. 누가 바꿀 수 있는가(관리자 · 사람의 화면)는 부르는 쪽(capabilities/record-switch)이 본다. */
 export async function setRecordSessionApply(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
   const before = await recordSessionApplyEnabled();
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, record_session_apply) VALUES(1, $1)
      ON CONFLICT (tenant_id, id) DO UPDATE SET record_session_apply = EXCLUDED.record_session_apply`, [enabled]);
   if (before !== enabled) await audit("org_runtime_config", "1", "update", { record_session_apply: before }, { record_session_apply: enabled }, actor, source, meta);

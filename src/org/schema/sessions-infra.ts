@@ -7,38 +7,10 @@
 import type { Pool } from "pg";
 import { OLD_LIV_LABELS } from "../liv/labels.js";
 
-/**
- * org_cron.action 허용목록 — **이 배열이 유일한 출처**다. 아래 CHECK 제약을 여기서 조립한다.
- *
- * ⚠ 왜 상수로 뺐나(#1419): 같은 목록이 여기(DB 제약)와 scheduler/registry.ts(CRON_ACTIONS — 화면
- *  드롭다운의 출처)에 **손으로 두 번** 적혀 있었다. 그래서 T5 가 registry 에 'run_managers' 를
- *  추가하고 이쪽을 안 고쳤고, 결과는 **화면이 제공하는 액션을 저장하면 제약 위반으로 실패**였다 —
- *  관리기 4종에 자동 실행 경로가 아예 없었는데, 실패가 크론 저장 시점에만 나므로 아무도 몰랐다.
- *  이제 scheduler/cron-action-allowlist.test.ts 가 두 목록의 일치를 잠근다(한쪽만 늘리면 red).
- *
- * 확장 절차: 이 배열에 키를 넣는다. 아래가 DROP+ADD 라 기존 박스도 다음 부팅에 제약이 갱신된다
- *  (ADD CONSTRAINT IF NOT EXISTS 만으론 라이브 제약이 안 바뀐다).
- */
-export const CRON_ACTION_ALLOWLIST = [
-  "refresh_all", "refresh_repo", "refresh_bases",
-  "connector_sync", "connector_push", "wiki_push",
-  "eval_domain_debt",
-  "map_unmapped", "map_unmapped_headless",
-  "classify_knowledge", "classify_knowledge_headless",
-  "bootstrap_is",
-  "distill_sources", "distill_sources_headless",
-  "run_managers",          // #1419 T5 — 관리기 실행(어긋남·아웃데이티드·모순·코드괴리)
-  "agent_inject", "agent_headless",
-  "ensure_managed_sessions", "wikilink_sweep", "preview_reconcile",
-  "run_canary",            // #1657 — 상류 회귀 자동탐지(카나리)
-  "project_gc",            // 자동 생성 프로젝트 정리(방치·장기 미활동)
-  "app_server_job",        // 앱 v2 #121 — 앱 매니페스트 정기 작업의 server 갈래(행은 앱 설치만 만든다 — 부팅이 시드하지 않는다: 아래 #1289 롤백 메모)
-  "agent_routine",         // #5827 — 에이전트의 리듬(에이전트 기록 agent.routines). 행은 에이전트 변경안의 반영만 만든다(v6/record/agent-run.syncRoutineCrons — id agent:<key>:<리듬>).
-  "metric_measure",        // #5827 3단계 — 시스템이 재는 지표의 계산법 실행기. 행은 지표 계산법이 연다(v6/record/measure.ensureMeasureCron — id record:metric_measure).
-  "derive_activity_touches", // 커밋 작업 기록 → activity_touch 유도(ontology_loops.l3_derive)
-  "node_action",           // #6097 — 노드 작업(노드에서 도는 등록 작업 · 첫 작업 저장소 정리). 행은 노드 화면만 만든다(cron_set 은 거절).
-                           //  ⚠ 값 추가(이 줄)와 행을 만드는 화면은 **다른 릴리스**다 — 이 줄이 먼저 나가야 그 뒤 롤백이 구버전 부팅을 깨지 않는다(아래 #1289 메모).
-] as const;
+import { jobs } from "../../apps/providers/jobs.js";
+
+// 허용되는 키는 앱의 예약 선언이 정한다. 기존 예약이 있는 키는 앱을 꺼도 남겨 둔다.
+export const CRON_ACTION_ALLOWLIST: readonly string[] = jobs.map(job=>job.key);
 
 /**
  * 정적(shared-proxy) 프리뷰가 화면을 갖추기 위해 돌려야 하는 빌드 — **두 단계 다**여야 한다.
@@ -725,6 +697,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS transcript_bytes INT`);
   //  #5806 작업의 권한 상한 — 좁힌 토큰으로 시작한 작업만 적는다(agent-jobs/store.ts SCOPE_CEILING_COL · 롤 창에 COLS 밖).
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS scope_ceiling TEXT[]`);
+  // 직접 실행하는 작업은 대화 구간을 만들지 않고 설정 출처와 수신 여부만 자기 행에 기록한다.
+  await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS standalone_settings JSONB`);
   //  감시가 보는 것 — 열린 작업과, 끝났는데 아직 걷지 않은 작업만.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_job_open_idx ON org_agent_job(id) WHERE status IN ('queued','starting','running') OR reaped = false`);
   //  내 작업 · 그 앱의 작업 목록(최근 것부터).

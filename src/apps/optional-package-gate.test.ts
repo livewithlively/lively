@@ -97,3 +97,16 @@ test("선택 앱을 끄면 이미 등록한 호출과 다음 도구 목록에서
     assert.deepEqual(await gate.visibleTools(original), original);
   }
 });
+
+test("브라우저를 끈 뒤에는 비밀정보 목록과 자동 입력을 모두 차단하며 복구와 설정은 남긴다", async () => {
+  const gate = createOptionalAppGate(async id => id !== "browser");
+  for (const name of ["browser_status","browser_fill_secret","vault_list","vault_save_ask"]) {
+    await assert.rejects(gate.assertEnabled(name), /꺼져/);
+  }
+  for (const name of ["org_vault_set","org_app_set_enabled","org_profile","session_list"]) await gate.assertEnabled(name);
+});
+test("대시보드와 가이드의 중지 상태가 공용 설정이나 로그인을 막지 않는다",async () => {
+  const gate = createOptionalAppGate(async id => id !== "learn" && id !== "dashboard");
+  for (const name of ["learn","dash_people","dash_prefs_set"]) await assert.rejects(gate.assertEnabled(name), /꺼져/);
+  for (const name of ["me","me_onboarding_get","org_update_profile","favorites_index"]) await gate.assertEnabled(name);
+});

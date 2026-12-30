@@ -15,6 +15,7 @@
 //
 //  감사는 org_content_audit — category-store.ts 와 같은 append-only 패턴(entity='category_group',
 //   카테고리의 소속이 바뀌는 쓰기는 entity='category' 로 남긴다 — 바뀐 것이 카테고리 행이기 때문).
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool, q, one, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -214,11 +215,11 @@ export async function upsertCategoryGroup(
   const before = await getCategoryGroup(key);
   // COALESCE($n, col): undefined→null→기존값 보존(category-store.updateCategory 와 같은 부분 수정 idiom).
   const row: CategoryGroupRow = before
-    ? await one(itemsPool,
+    ? await one(dataStores.brain(itemsPool),
       `UPDATE category_group SET name=COALESCE($2,name), hint=COALESCE($3,hint), sort=COALESCE($4,sort), updated_at=now()
          WHERE id=$1 RETURNING ${GROUP_COLS}`,
       [before.id, input.name ?? null, input.hint ?? null, input.sort ?? null])
-    : await one(itemsPool,
+    : await one(dataStores.brain(itemsPool),
       `INSERT INTO category_group(key, name, hint, sort, state, origin, created_at, updated_at)
          VALUES($1,$2,$3,COALESCE($4,0),'active',$5,now(),now()) RETURNING ${GROUP_COLS}`,
       [key, input.name ?? key, input.hint ?? null, input.sort ?? null,
@@ -235,7 +236,7 @@ export async function setCategoryGroup(
     `SELECT id, key, group_key FROM category WHERE key=$1 AND state<>'merged'`, [categoryKey]);
   if (!cat) throw new HttpError(404, `카테고리 '${categoryKey}' 없음`);
   const plan = await resolveGroupKey(groupKey);
-  const row = await one(itemsPool,
+  const row = await one(dataStores.brain(itemsPool),
     `UPDATE category SET group_key=$2, updated_at=now() WHERE id=$1 RETURNING key, group_key`,
     [cat.id, plan.groupKey]);
   //  바뀐 것은 카테고리 행이다 — 감사도 그 엔티티로 남긴다(묶음 표는 한 줄도 안 바뀌었다).
@@ -280,11 +281,11 @@ export async function removeCategoryGroup(
 
     let moved = 0;
     if (plan.reassignTo) {
-      const r = await client.query(
+      const r = await dataStores.brain(client).query(
         `UPDATE category SET group_key=$2, updated_at=now() WHERE group_key=$1 AND state<>'merged'`, [key, plan.reassignTo]);
       moved = r.rowCount ?? 0;
     }
-    await client.query(`DELETE FROM category_group WHERE id=$1`, [before.id]);
+    await dataStores.brain(client).query(`DELETE FROM category_group WHERE id=$1`, [before.id]);
     return { before, moved, reassignTo: plan.reassignTo };
   });
 
@@ -310,7 +311,7 @@ export async function placeUngroupedCategories(ctx?: WriteCtx): Promise<Array<{ 
     `SELECT key, name, group_key FROM category WHERE state<>'merged' ORDER BY key`);
   const placed: Array<{ key: string; group_key: string }> = [];
   for (const p of planGroupPlacement({ categories: cats, groupKeys })) {
-    const row = await one(itemsPool,
+    const row = await one(dataStores.brain(itemsPool),
       `UPDATE category SET group_key=$2, updated_at=now()
          WHERE key=$1 AND state<>'merged'
            AND (group_key IS NULL OR group_key NOT IN (SELECT key FROM category_group WHERE state='active'))

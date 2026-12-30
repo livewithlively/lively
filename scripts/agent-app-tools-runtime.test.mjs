@@ -53,6 +53,7 @@ async function run() {
         return json({ error: '비공개 진단 정보' }, 409);
       }
       app.allowed = body.allow;
+      if (app.builtin) app.inherited = body.inherit === true;
       app.stale = false;
       revision = 'two';
       return json({ ok: true });
@@ -123,6 +124,41 @@ async function run() {
   await mount();
   check(host.textContent.includes('보고서 (reports)') && host.textContent.includes('보고서 (monthly)'),
     '설치 앱 이름이 같으면 권한을 바꾸기 전부터 앱을 구분할 수 있음');
+  editable = true;
+  Object.assign(app, { builtin: true, allowed: true, inherited: true, selected_tools: ['report_read'],
+    assets: [{ kind: 'skill', id: 'memo', title: '정리하기' }], selected_assets: ['skill:memo'], reason: '담당 설정을 따릅니다.' });
+  await mount();
+  await click('권한 확인');
+  const by = label => host.querySelector('[aria-label="' + label + '"]');
+  const mode = (value) => {
+    const picker = by('보고서 (reports) 사용 범위');
+    picker.value = value;
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  check(by('보고서 (reports) 사용 범위')?.value === 'inherit' && host.textContent.includes('담당 설정을 따릅니다.'), '기본 앱의 상속 상태와 근거');
+  mode('pick');
+  check(by('도구 · report_read').checked && !by('도구 · report_post').checked && by('스킬 · 정리하기').checked, '기본 앱의 실제 선택 복원');
+  by('스킬 · 정리하기').click();
+  await click('저장');
+  await click('저장', dialog());
+  const subset = writes.at(-1)[1];
+  check(subset.allow === true && subset.tools.join() === 'report_read' && subset.assets.length === 0, '선택한 도구와 모두 제외한 스킬을 구분');
+  app.inherited = false;
+  await mount();
+  await click('권한 확인');
+  mode('inherit');
+  await click('저장'); await click('저장', dialog());
+  const inherited = writes.at(-1)[1];
+  check(inherited.allow === false && inherited.inherit && !Object.hasOwn(inherited, 'tools'), '상위 설정을 따르도록 복원');
+  await click('권한 확인');
+  mode('exclude');
+  await click('저장'); await click('저장', dialog());
+  const off = writes.at(-1)[1];
+  check(off.allow === false && !off.inherit && !off.tools, '앱 단위 제외');
+  app.disabled = true;
+  await mount();
+  await click('권한 확인');
+  check(!by('보고서 (reports) 사용 범위') && !host.textContent.includes('report_read'), '비활성화된 기본 앱에서 선택을 허용하지 않음');
   return checks.length;
 }
 const html = '<!doctype html><meta charset=utf-8><div id="host"></div><pre id="out">PENDING</pre><script>' +

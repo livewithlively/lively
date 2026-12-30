@@ -59,18 +59,19 @@ async function startBreather() {
 export const WAIT_FOR_PAGE_RESULT_PATH = "/__lv_wait_for_page_result__";
 
 /** dumpDom serve — 그 디렉터리의 파일만(이름 하나 — 하위 경로 없음) 내어 주는 정적 서버. 쿼리는 무시한다(액자 주소의 ?session=… 등). */
-async function startStatic(dir, realTime) {
+async function startStatic(dir, realTime, assets) {
   const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
   const srv = http.createServer((q, r) => {
     //  페이지가 요청을 취소할 때까지 load 를 미룬다. 취소하지 않아도 크롬은 --timeout 에서 끝난다.
     if (realTime && q.url === WAIT_FOR_PAGE_RESULT_PATH) return;
-    let name = "";
-    try { name = path.basename(decodeURIComponent(new URL(q.url || "/", "http://x").pathname)); } catch (_) { name = ""; }
+    let pathname = "";
+    try { pathname = decodeURIComponent(new URL(q.url || "/", "http://x").pathname); } catch (_) { pathname = ""; }
+    const name = path.basename(pathname);
     const f = name ? path.join(dir, name) : "";
     //  파일만 내준다 — 같은 디렉터리에 크롬 프로필(profile/)이 있어 그 이름을 물으면 readFileSync 가 EISDIR 로 던진다(요청 콜백 안이라 시험 프로세스가 죽는다).
-    let body = null;
-    try { if (f && statSync(f).isFile()) body = readFileSync(f); } catch (_) { body = null; }
-    if (!body) { r.writeHead(404); r.end(); return; }
+    let body = Object.hasOwn(assets, pathname) ? assets[pathname] : null;
+    try { if (body == null && f && statSync(f).isFile()) body = readFileSync(f); } catch (_) { body = null; }
+    if (body == null) { r.writeHead(404); r.end(); return; }
     r.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream", "cache-control": "no-store" });
     r.end(body);
   });
@@ -88,6 +89,7 @@ async function startStatic(dir, realTime) {
  *  serve — 참이면 그 임시 디렉터리를 127.0.0.1 의 작은 정적 서버로 내어 http 로 싣는다(#4794). file:// 로 실으면 크롬이
  *   문서마다 출처를 갈라(액자의 location.origin 은 "file://" · 받는 쪽 ev.origin 은 "null") 같은 출처 액자·대상 출처를 지정한
  *   postMessage 를 잴 수 없다 — 세션 화면과 터미널 액자가 주고받는 시험이 그렇다. 기본은 종전 그대로(file://).
+ *  assets — serve 에서만 쓴다. 동적으로 받는 화면 파일의 절대 주소 경로를 본문과 짝짓는다. 디스크에서 하위 경로를 읽지 않는다.
  *  realTime — 가상 시간 없이 실제 프레임을 기다린다. serve 와 함께 쓰면 WAIT_FOR_PAGE_RESULT_PATH 로 페이지 load 를 미룰 수 있다.
  *  timeoutMs — 크롬의 **실시간** 상한(--timeout, 기본 20초). 장면이 많고 액자(xterm)를 여럿 싣는 시험은 가상시간이 남아도 이 상한에
  *   먼저 걸려 결과 없이 끝난다(term-warm-runtime: 이 박스 실시간 13~15초, 동시 실행 3개면 «결과를 안 냄» — #4794 격리 검토).
@@ -116,7 +118,7 @@ export function withCloneOff(args) {
   return [...rest, `--disable-features=${feats.join(",")}`];
 }
 
-export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", prefix = "headless-", virtualTimeBudget = 15000, args = [], serve = false, realTime = false, timeoutMs = 20000, signal = null }) {
+export async function dumpDom(chrome, { html, copy = [], assets = {}, marker = "ENDRESULT", prefix = "headless-", virtualTimeBudget = 15000, args = [], serve = false, realTime = false, timeoutMs = 20000, signal = null }) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   let closed = Promise.resolve();
   let breather = null;
@@ -125,7 +127,7 @@ export async function dumpDom(chrome, { html, copy = [], marker = "ENDRESULT", p
     if (html.includes(BREATHE_URL)) { breather = await startBreather(); html = html.split(BREATHE_URL).join(breather.url); }
     for (const src of copy) copyFileSync(src, path.join(dir, path.basename(src)));
     writeFileSync(path.join(dir, "page.html"), html);
-    if (serve) server = await startStatic(dir, realTime);
+    if (serve) server = await startStatic(dir, realTime, assets);
     const pageUrl = server ? server.url + "page.html" : `file://${path.join(dir, "page.html")}`;
     const aborted = () => new Error("크롬 띄우기를 거뒀다(abort)");
     if (signal?.aborted) throw aborted();

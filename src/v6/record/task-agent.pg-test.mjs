@@ -139,12 +139,26 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     } finally { await owner("ALTER TABLE before_session_agent RENAME TO org_session_agent"); }
     await owner("ALTER TABLE org_runtime_config RENAME COLUMN agent_record TO before_agent_record");
     try {
-      const current = await check(), job = await inT(() => agentOfJob("scout","kim"));
-      chk("A6d ★ 에이전트 기능이 없던 구판은 위탁·예약을 담당 없이 유지한다",
-        current.agentKey === null && !current.agentBinding && job.key === null && !job.rest && !job.broken, [current,job]);
+      const current = await inT(() => taskAssignment({session:S(8),requester:"kim"}));
+      const fixed = await check().then(()=>0,err=>err.status);
+      const job = await inT(() => agentOfJob("scout","kim"));
+      chk("A6d ★ 구판의 미지정 위탁은 유지하고 지정된 담당을 확인할 수 없으면 중지한다",
+        current.agentKey===null && !current.agentBinding && fixed===409 && job.key===null && !!job.rest && !job.broken,[current,fixed,job]);
     } finally { await owner("ALTER TABLE org_runtime_config RENAME COLUMN before_agent_record TO agent_record"); }
   }
-  { await inT(() => setAgentRecordEnabled(false, "pgt")); const { r, t } = await ask({ session: S(1) }); await inT(() => setAgentRecordEnabled(true, "pgt")); chk("A5 ★ 에이전트 기능을 끈 워크스페이스에서는 적지 않는다. 위탁은 돈다", t.agent_key === null && t.status === "running" && J(prompts(t.id)) === J(["경쟁사 가격을 표로 정리해"]) && r.task.agent === null, t); }
+  {
+    await inT(() => setAgentRecordEnabled(false, "pgt"));
+    try {
+      const count=async()=>Number((await sql("SELECT count(*)::int AS n FROM org_task")).rows[0].n);
+      const before=await count();
+      const fixed=await ask({session:S(1)}).then(()=>null,err=>err);
+      chk("A5 ★ 에이전트 앱을 끄면 지정한 담당을 빼고 위탁을 넣지 않는다",
+        fixed?.status===409 && /에이전트/.test(fixed.message) && await count()===before);
+      const {r,t}=await ask({session:S(8)});
+      chk("A5' ★ 처음부터 담당을 지정하지 않은 위탁은 원래의 사람 요청으로 실행한다",
+        t.agent_key===null && t.status==="running" && J(prompts(t.id))===J(["경쟁사 가격을 표로 정리해"]) && r.task.agent===null,t);
+    } finally { await inT(() => setAgentRecordEnabled(true, "pgt")); }
+  }
   { dflt = null; const { t } = await ask(); dflt = "liv"; chk("A8 기본 에이전트가 없으면 적지 않는다", t.agent_key === null && t.status === "running", t); }
   await clear();
 
@@ -221,7 +235,21 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     await stage("paused"); const rest = await engine(false), wait = await engine(true); await stage("working"); const went = await again(); await stage("retired"); const bad = await engine(false), badOnce = await engine(true); await stage("working");
     chk("H2' ★ 1회성은 에이전트가 멈춰 있는 동안 미룬다 — 한 번도 돌지 못하고 꺼지지 않고, 다시 일하면 한 번 돌고 꺼진다", wait.row.enabled === true && wait.row.last_run_at === null && went.r.status === "ok" && went.row.enabled === false, { wait, went });
     chk("H3' ★ 멈춘 것은 연속 실패로 세지 않고, 사람이 고쳐야 하는 것은 센다 — 쉰 것으로 적으면 아무도 모른 채 영영 돌지 않는다", J([rest.row.last_status, Number(rest.row.fail_streak)]) === J(["skipped", 0]) && J([bad.row.last_status, Number(bad.row.fail_streak)]) === J(["error", 1]) && badOnce.row.last_status === "error" && badOnce.row.enabled === false, { rest, bad, badOnce });
-    await inT(() => setAgentRecordEnabled(false, "pgt")); const g = await fire(); await inT(() => setAgentRecordEnabled(true, "pgt")); chk("H4 ★ 에이전트 기능을 끄면 에이전트 없이 돈다", g.t?.status === "running" && g.t.agent_key === null && J(prompts(g.t.id)) === J([PARAMS.prompt]), g);
+    await inT(() => setAgentRecordEnabled(false, "pgt"));
+    try {
+      const g=await fire(), personal=await fire({agent_key:undefined});
+      chk("H4 ★ 에이전트 앱이 꺼졌으면 지정된 업무를 다른 신원으로 실행하지 않고 사유를 적는다",
+        g.r.status==="skipped" && g.n===0 && !g.t && /에이전트/.test(g.r.summary.skipped) && g.r.summary.agent==="scout",g);
+      chk("H4' ★ 담당 미지정 개인 일정은 원래 요청자와 지시를 유지한다",
+        personal.t?.status==="running" && personal.t.requester==="kim" && personal.t.agent_key===null &&
+        J(prompts(personal.t.id))===J([PARAMS.prompt]),personal);
+      const later=await engine(true);
+      chk("H4'' ★ 담당이 필요했던 일회 일정은 앱을 다시 켤 때까지 실행을 미룬다",
+        later.row.enabled && later.row.last_run_at===null && Number(later.row.fail_streak)===0,later);
+    } finally { await inT(() => setAgentRecordEnabled(true, "pgt")); }
+    const restored=await again();
+    chk("H4''' ★ 앱을 다시 켜면 미룬 일정이 원래 담당으로 한 번 실행된다",
+      restored.r.status==="ok" && restored.r.summary.agent==="scout" && !restored.row.enabled,restored);
     // #6933 담당을 확인하지 못한 예약을 무담당으로 대신 실행하지 않는다. 1회성은 다음 확인 때까지 보류한다.
     const h = await without("SELECT", "agent", fire);
     chk("H5 ★ 지정한 담당을 읽지 못하면 정기 작업을 시작하지 않는다", h.r.status === "skipped" && h.n === 0 && !h.t, h);

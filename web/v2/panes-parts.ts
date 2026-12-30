@@ -320,7 +320,7 @@ function sessionsPart(ctx: PartCtx): Part {
   tasksPick?.wire(ta);
 
   function newPane(): HTMLElement {
-    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true });
+    if (!runPicker) runPicker = createRunPicker({ chooseAgent: true, prompt: () => ta.value });
     const pane = el('div', { class: 'pn-newpane' },
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),
@@ -563,7 +563,7 @@ function archivePart(ctx: PartCtx): Part {
       root.replaceChildren(el('div', { class: 'pn-empty' },
         pnIcon('box', 'pn-i big'),
         el('b', { text: '보관한 세션이 아직 없습니다.' }),
-        el('p', { class: 'pn-fine', say: '세션 위쪽 [⋯]의 [이 세션 보관]으로 보관합니다. 대화는 그대로 남고 언제든 되살릴 수 있습니다.' })));
+        el('p', { class: 'pn-fine', say: '세션 위쪽 [⋯]에서 [보관]을 누르세요. 대화는 [에이전트]의 [지난 세션]에서 이어서 열 수 있습니다.' })));
       return;
     }
     const rows = ss.map((s) => {

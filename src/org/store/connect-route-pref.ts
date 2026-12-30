@@ -3,6 +3,7 @@
 //  기본은 정하지 않음 — 앱마다 지금 쓸 수 있는 길 중 앞선 것 하나가 구성원에게 보인다(org/connect-routes.pickMemberTokenRoute).
 //  길이 둘 이상인 앱(지금은 깃허브: 라이블리 앱 · 개인 토큰)에서 관리자가 «우리는 이 길로 연결한다» 를 정할 수 있다.
 //  org_runtime_config.connect_route_pref 한 칸만 읽고 쓴다(앱 키 → "app" | "token"). 비어 있는 앱 = 정하지 않음.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { audit } from "./audit.js";
 import { isMemberTokenRoute, type MemberTokenRoute } from "../connect-routes.js";
@@ -32,9 +33,9 @@ export async function setConnectRoutePref(
   if ((before[key] ?? null) === route) return false;
   //  그 앱의 칸만 고친다(원자적) — 읽고 합쳐 통째로 덮으면 두 관리자가 다른 앱을 함께 바꿀 때 한쪽이 사라진다.
   const r = route
-    ? await itemsPool.query(
+    ? await dataStores.agents(itemsPool).query(
       `UPDATE org_runtime_config SET connect_route_pref = COALESCE(connect_route_pref, '{}'::jsonb) || jsonb_build_object($1::text, $2::text) WHERE id=1`, [key, route])
-    : await itemsPool.query(`UPDATE org_runtime_config SET connect_route_pref = COALESCE(connect_route_pref, '{}'::jsonb) - $1::text WHERE id=1`, [key]);
+    : await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET connect_route_pref = COALESCE(connect_route_pref, '{}'::jsonb) - $1::text WHERE id=1`, [key]);
   if (!(r.rowCount ?? 0)) throw new Error("워크스페이스 설정 행이 없어 연결 길을 저장하지 못했습니다");
   const after = { ...before };
   if (route) after[key] = route; else delete after[key];

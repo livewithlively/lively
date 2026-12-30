@@ -1,6 +1,7 @@
 // 자동 소환 v2 회수 기록(#6183) — knowledge_recall_log 한 줄이 요청 하나다. 소환의 결과를 나중 전달(첫 도구 호출)에 넘기는 자리이기도 하다.
 //  누가 읽나 — 그 요청을 한 구성원만(member 가 같아야 한다). 표는 db_query 내장 소스 목록에 없어 기본 차단이다.
 //  프롬프트 원문 · 대화는 남기지 않는다. 후보 이름 · 점수 · 시간만 남긴다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { type ArmKey, type GateStatsRow, type ImmediateGateStats, type QualityRow, type QualityStats, armQualityStats, immediateGateStats } from "./recall-v2-logic.js";
@@ -23,18 +24,18 @@ const isMissingColumn = (e: unknown): boolean => String((e as { code?: string })
 
 /** on 의 견주기 — 같은 요청에 지금 소환(v1)이 넣었을 것. 넣지 않고 적기만 한다. */
 export async function saveV1Names(id: number, names: readonly string[]): Promise<void> {
-  await itemsPool.query(`UPDATE knowledge_recall_log SET v1_names=$2 WHERE id=$1`, [id, [...names]]);
+  await dataStores.brain(itemsPool).query(`UPDATE knowledge_recall_log SET v1_names=$2 WHERE id=$1`, [id, [...names]]);
 }
 
 /** 요청 즉시 넣은 것을 적는다. 칸이 아직 없으면 넘어간다(그때는 훅의 «이미 넣음» 기록이 겹침을 뺀다). */
 export async function saveImmediate(id: number, names: readonly string[]): Promise<void> {
-  try { await itemsPool.query(`UPDATE knowledge_recall_log SET immediate=$2 WHERE id=$1`, [id, [...names]]); }
+  try { await dataStores.brain(itemsPool).query(`UPDATE knowledge_recall_log SET immediate=$2 WHERE id=$1`, [id, [...names]]); }
   catch (e) { if (!isMissingColumn(e)) throw e; }
 }
 
 /** 요청 하나를 연다 — 진행 중으로. id 를 돌려준다. */
 export async function openRecallAttempt(i: { member: string | null; session: string | null; mode: "shadow" | "on"; v1Names?: readonly string[] | null }): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_recall_log(member, session_id, mode, status, v1_names) VALUES($1,$2,$3,'pending',$4) RETURNING id`,
     [i.member, i.session, i.mode, i.v1Names ? [...i.v1Names] : null]);
   return Number(r.rows[0].id);
@@ -42,7 +43,7 @@ export async function openRecallAttempt(i: { member: string | null; session: str
 
 /** 첫 단계 결과. note = 첫 단계가 덜 선 사유(낱말 채널 실패 등) — 없으면 비운다. */
 export async function saveStage1(id: number, s: { cands: RecallCand[]; pieces: number; ms: number; reader: string; note?: string | null }): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `UPDATE knowledge_recall_log SET cands=$2::jsonb, pieces=$3, stage1_ms=$4, reader=$5, stage1_note=$6 WHERE id=$1`,
     [id, JSON.stringify(s.cands), s.pieces, Math.round(s.ms), s.reader, s.note ? String(s.note).slice(0, 300) : null]);
 }
@@ -66,14 +67,14 @@ export async function finishRecallAttempt(id: number, f: {
   const params: unknown[] = [id, f.status, [...f.picked], f.readerStatus ?? null, f.readerError ? String(f.readerError).slice(0, 300) : null,
     f.readerMs != null ? Math.round(f.readerMs) : null, f.usage ? JSON.stringify(f.usage) : null,
     f.scores ? f.scores.map((x) => Math.max(0, Math.min(100, Math.round(x)))) : null, f.reader ?? null];
-  if (credits === null) { await itemsPool.query(sql(false), params); return; }
+  if (credits === null) { await dataStores.brain(itemsPool).query(sql(false), params); return; }
   //  칸이 아직 없는 DB(게이트웨이가 스키마보다 먼저 바뀐 사이)면 크레딧만 빼고 닫는다 — 회상 기록을 잃지 않는다(그 회상은 세지 않는다).
   //   조용히 빠지지 않게 프로세스마다 한 번 알린다(운영이 «안 센 회상» 을 볼 수 있게).
-  try { await itemsPool.query(sql(true), [...params, credits]); }
+  try { await dataStores.brain(itemsPool).query(sql(true), [...params, credits]); }
   catch (e) {
     if (!isMissingColumn(e)) throw e;
     if (!warnedNoCreditColumn) { warnedNoCreditColumn = true; logger.warn("[recall-v2] knowledge_recall_log.ai_credits 칸이 아직 없다 — 스키마가 따라올 때까지 우리 키 회상을 AI 크레딧으로 세지 못한다"); }
-    await itemsPool.query(sql(false), params);
+    await dataStores.brain(itemsPool).query(sql(false), params);
   }
 }
 let warnedNoCreditColumn = false;
@@ -123,15 +124,15 @@ export async function getRecallAttempt(id: number, member: string, nowMs = Date.
  *  names = 실제로 넣을 것(훅이 이미 넣은 것을 빼기 전 — 빼는 것은 훅이 한다).
  *  via = 넣은 자리('tool' 도구 결과 뒤 · 'stop' 턴 끝 · 'prompt' 요청 시점 — 결정모델이 요청 안에 고른 것).
  */
-export async function markDelivered(id: number, member: string, names: readonly string[], via?: "tool" | "stop" | "prompt"): Promise<boolean> {
-  const sql = (withVia: boolean) => `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now()${withVia ? ", delivered_via=$4" : ""}
+export async function markDelivered(id: number, member: string, names: readonly string[], via?: "tool" | "stop" | "prompt", versions?:readonly (number | undefined)[]): Promise<boolean> {
+  const sql = (withVia: boolean) => `UPDATE knowledge_recall_log SET delivered=$3, delivered_at=now()${withVia ? ", delivered_via=$4, delivered_versions=$5" : ""}
      WHERE id=$1 AND member=$2 AND delivered_at IS NULL RETURNING id`;
   try {
-    const r = await itemsPool.query(sql(true), [id, member, [...names], via ?? null]);
+    const r = await dataStores.brain(itemsPool).query(sql(true), [id, member, [...names], via ?? null, versions ?? null]);
     return (r.rowCount ?? 0) > 0;
   } catch (e) {
     if (!isMissingColumn(e)) throw e;
-    const r = await itemsPool.query(sql(false), [id, member, [...names]]);
+    const r = await dataStores.brain(itemsPool).query(sql(false), [id, member, [...names]]);
     return (r.rowCount ?? 0) > 0;
   }
 }
@@ -154,14 +155,14 @@ export interface JudgeRecord {
 /** 방식 하나를 적는다 — 같은 줄의 다른 방식은 그대로 둔다(동시에 적어도 한 문장 안의 합치기라 서로 지우지 않는다). 칸이 없는 DB 면 넘어간다. */
 export async function saveArm(id: number, arm: ArmKey, rec: ArmRecord): Promise<void> {
   const r = { ...rec, error: rec.error ? String(rec.error).slice(0, 300) : rec.error ?? null };
-  try { await itemsPool.query(`UPDATE knowledge_recall_log SET arms = COALESCE(arms, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1`, [id, arm, JSON.stringify(r)]); }
+  try { await dataStores.brain(itemsPool).query(`UPDATE knowledge_recall_log SET arms = COALESCE(arms, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1`, [id, arm, JSON.stringify(r)]); }
   catch (e) { if (!isMissingColumn(e)) throw e; }
 }
 
 /** 표본 판정을 적는다. 칸이 없는 DB 면 넘어간다. */
 export async function saveJudge(id: number, j: JudgeRecord): Promise<void> {
   const r = { ...j, error: j.error ? String(j.error).slice(0, 300) : j.error ?? null };
-  try { await itemsPool.query(`UPDATE knowledge_recall_log SET judge=$2::jsonb WHERE id=$1`, [id, JSON.stringify(r)]); }
+  try { await dataStores.brain(itemsPool).query(`UPDATE knowledge_recall_log SET judge=$2::jsonb WHERE id=$1`, [id, JSON.stringify(r)]); }
   catch (e) { if (!isMissingColumn(e)) throw e; }
 }
 
@@ -183,7 +184,7 @@ export async function recallV2QualityStats(days = 7): Promise<QualityStats & { d
 
 /** 묵은 기록을 지운다 — 세션 기록 보존 정리(session-log-reap, 6시간)에 얹혀 돈다. */
 export async function reapRecallLog(days: number = RECALL_LOG_KEEP_DAYS): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM knowledge_recall_log WHERE ts < now() - ($1 || ' days')::interval`, [String(Math.max(1, Math.round(days)))]);
+  const r = await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_recall_log WHERE ts < now() - ($1 || ' days')::interval`, [String(Math.max(1, Math.round(days)))]);
   return r.rowCount ?? 0;
 }
 

@@ -1,5 +1,6 @@
 // 프로젝트/태스크 미러(clickup task → project) — 3-way 머지·부속 동기·재임베딩 큐.
 //  #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관. flushProjectEmbeds 는 connector-mirror.js 배럴이 재수출.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 import { normalizeExternalInstance } from "../../org/ingest/external-identity.js";
@@ -35,14 +36,14 @@ async function syncProjectMembers(
 ): Promise<void> {
   let sort = 100; // 사람 추가분(보통 0~) 뒤에 붙임 — 정렬 충돌 회피
   for (const m of merged) {
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO project_member(project_id, member_id, role, sort) VALUES($1,$2,'member',$3)
        ON CONFLICT (project_id, member_id) DO NOTHING`,
       [projectId, m, sort++]);
   }
   const removed = prevConnectorSet.filter((m) => !merged.includes(m));
   for (const m of removed) {
-    await client.query(`DELETE FROM project_member WHERE project_id=$1 AND member_id=$2`, [projectId, m]);
+    await dataStores.projects(client).query(`DELETE FROM project_member WHERE project_id=$1 AND member_id=$2`, [projectId, m]);
   }
 }
 
@@ -138,7 +139,7 @@ export async function mirrorProjectV6(client: pg.PoolClient, it: RawItem, system
       priority, start_date: startDate, due_date: dueDate, assignee: theirsAssigneeCol,
       list_ext: listExt, tags: theirsTags.map((t) => String(t.name).trim().toLowerCase()),
     });
-    const ins = await client.query(
+    const ins = await dataStores.projects(client).query(
       `INSERT INTO project(
           level, parent_id, name, description, status, status_raw, status_category, created_by,
           priority, start_date, due_date, assignee, list_id,
@@ -155,7 +156,7 @@ export async function mirrorProjectV6(client: pg.PoolClient, it: RawItem, system
     id = (ins.rows[0] as { id: number }).id;
     let asort = 0;
     for (const m of theirsAssignees) {
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_assignee(task_id, member_id, sort) VALUES($1,$2,$3) ON CONFLICT (task_id, member_id) DO NOTHING`,
         [id, m, asort++]);
     }
@@ -232,7 +233,7 @@ export async function mirrorProjectV6(client: pg.PoolClient, it: RawItem, system
     //  #4418 — 머지 결과로 이름이 **실제로 바뀌면** 그건 바깥(ClickUp 등)에서 사람이 고친 이름이다 → 출처 human. 안 올리면 세션이
     //   만든 태스크(session)·자동 생성 프로젝트(rule·session)를 바깥에서 고친 이름을 세션의 이름 승계가 다시 덮고, 아웃박스가 그걸
     //   바깥으로 되민다. 출처가 비어 있는 행(바깥에서 온 것 · 이 칸 이전)은 이미 사람 이름으로 읽히므로 그대로 둔다.
-    await client.query(
+    await dataStores.projects(client).query(
       `UPDATE project SET
           level=$2, parent_id=COALESCE($3, parent_id),
           name_source=CASE WHEN name IS DISTINCT FROM $4 AND name_source IS NOT NULL THEN 'human' ELSE name_source END,
@@ -255,10 +256,10 @@ export async function mirrorProjectV6(client: pg.PoolClient, it: RawItem, system
       try { const arr = JSON.parse(mAssignee); return Array.isArray(arr) ? arr.filter(Boolean) : [String(mAssignee)]; }
       catch { return [String(mAssignee)]; }
     })();
-    await client.query(`DELETE FROM task_assignee WHERE task_id=$1`, [id]);
+    await dataStores.projects(client).query(`DELETE FROM task_assignee WHERE task_id=$1`, [id]);
     let asort = 0;
     for (const m of mergedAssignees) {
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_assignee(task_id, member_id, sort) VALUES($1,$2,$3) ON CONFLICT (task_id, member_id) DO NOTHING`,
         [id, m, asort++]);
     }
@@ -276,7 +277,7 @@ export async function mirrorProjectV6(client: pg.PoolClient, it: RawItem, system
     //  priority/dates 포함(#541) — mkBody 가 싣는 필드는 전부: base=merged 규칙(위)의 전제가 '우세 시 반드시 푸시'이므로.
     if (mName !== name || (mDesc ?? null) !== (theirsDesc ?? null) || mCat !== statusCategory
       || (mPriority ?? null) !== (priority ?? null) || (mStart ?? null) !== (startDate ?? null) || (mDue ?? null) !== (dueDate ?? null)) {
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO external_outbox(entity_id, system, op) VALUES($1,$2,'upsert')
          ON CONFLICT (tenant_id, system, entity_id) WHERE done_at IS NULL
          DO UPDATE SET op='upsert', updated_at=now(), attempts=0, last_error=NULL`,

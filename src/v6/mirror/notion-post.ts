@@ -1,5 +1,6 @@
 // 노션 후처리(#551/#586) — run-sync 가 적재 뒤 호출하는 set 기반 수렴 연산 + 델타 증분 원장 로더.
 //  #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관(connector-mirror.js 배럴이 그대로 재수출).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { auditLifecycleSweep, claimSyncStateSql } from "./mirror-common.js";
 
@@ -13,8 +14,8 @@ export async function materializeNotionLinks(db: pg.Pool): Promise<number> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM knowledge_link WHERE origin='connector:notion'`);
-    const r = await client.query(
+    await dataStores.brain(client).query(`DELETE FROM knowledge_link WHERE origin='connector:notion'`);
+    const r = await dataStores.brain(client).query(
     `INSERT INTO knowledge_link(from_name, to_name, relation, origin, created_at, updated_at)
      SELECT DISTINCT k.name, t.name, 'related', 'connector:notion', now(), now()
      FROM knowledge k
@@ -40,7 +41,7 @@ export async function materializeNotionLinks(db: pg.Pool): Promise<number> {
 /** 부모의 fields.notion.children_order → 자식 knowledge.sort 수렴.
  *  증분에서 부모만 변경돼도(자식 재정렬) 자식 행 재적재 없이 순서가 맞는다. updated_at 은 건드리지 않는다(노이즈 방지). */
 export async function applyNotionChildrenOrder(db: PgRunner): Promise<number> {
-  const r = await db.query(
+  const r = await dataStores.brain(db).query(
     `UPDATE knowledge c SET sort = ord.idx
      FROM (
        SELECT p.name AS pname, p.external_instance AS inst, elem.value AS child_ext, (elem.ordinality - 1)::int AS idx
@@ -101,7 +102,7 @@ export async function releaseNotionClaims(
 ): Promise<{ released: number; orphanedNames: string[] }> {
   if (!input.instance) throw new Error("releaseNotionClaims: instance 가 비었습니다");
   if (!input.claimKey) throw new Error("releaseNotionClaims: claimKey 가 비었습니다");
-  const r = await db.query(
+  const r = await dataStores.brain(db).query(
     `UPDATE knowledge
         SET sync_state = CASE
               WHEN (sync_state->'seen_by') - $3::text = '{}'::jsonb
@@ -137,7 +138,7 @@ export async function sweepNotionArchived(
   }
   // 이번에 뗀 마지막 표식은 **혼자일 때만** 곧바로 보관 대상이다 — 다른 수집기가 있으면 그들의 다음 점검이 증명한다.
   const justOrphaned = plan.sole ? rel.orphanedNames : [];
-  const r = await db.query(
+  const r = await dataStores.brain(db).query(
     `UPDATE knowledge SET lifecycle='archived', updated_at=now(), updated_by='connector:notion'
      WHERE external_system='notion' AND external_instance=$2 AND lifecycle='active'
        AND (last_synced_at IS NULL OR last_synced_at < $1::timestamptz)
@@ -158,7 +159,7 @@ export async function observeNotionRows(
   db: PgRunner, input: { instance: string; ids: string[]; claimKey: string },
 ): Promise<void> {
   for (let i = 0; i < input.ids.length; i += 5000) {
-    await db.query(
+    await dataStores.brain(db).query(
       `UPDATE knowledge SET last_synced_at = now(),
               sync_state = ${claimSyncStateSql("sync_state", "$3")}
         WHERE external_system='notion' AND external_instance=$2 AND external_id = ANY($1::text[])`,

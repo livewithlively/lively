@@ -145,7 +145,9 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
 const MOVED: End = { end: "rest", reason: "moved", until: null, message: "자료를 볼 수 있는 사람이 바뀌어 다시 냅니다" };
 
 const unsee = async (db: pg.PoolClient, task: number, ids?: readonly number[]): Promise<void> => {
-  for (const t of ["org_distiller_seen", "org_stranded_seen"]) await db.query(`DELETE FROM ${t} WHERE task_id = $1 AND ($2::int[] IS NULL OR source_id = ANY($2::int[]))`, [task, ids ?? null]);
+  const where = "task_id = $1 AND ($2::int[] IS NULL OR source_id = ANY($2::int[]))";
+  await db.query("DELETE FROM org_distiller_seen WHERE " + where, [task, ids ?? null]);
+  await db.query("DELETE FROM org_stranded_seen WHERE " + where, [task, ids ?? null]);
 };
 
 /** 다루지 못한 자료를 대기열로 되돌린다. 이 배치가 글을 하나 이은 자료도 다시 보게 한다 — 다음 배치에는 그 글이 «이미 나온 지식» 으로 실려 나머지만 쓰게 된다. */

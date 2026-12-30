@@ -298,6 +298,13 @@ body.pjv-tm-open { overflow: hidden; }
 .pjv-tm-block-count { font-size: 12px; color: var(--muted-2); }
 .pjv-tm-block-add { border: none; background: none; cursor: pointer; color: var(--ink-sub); font-size: 13px; padding: 7px 0; display: block; }
 .pjv-tm-block-add:hover { color: var(--blue); }
+.pjv-tm-work { color: var(--ink-sub); font-size: 13px; line-height: 1.55; }
+.pjv-tm-work-row { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; padding: 5px 0; overflow-wrap: anywhere; }
+.pjv-tm-work-row time { margin-inline-start: auto; color: var(--muted-2); }
+.pjv-tm-work-row select { flex: 1 1 160px; width: auto; min-width: 0; }
+.pjv-tm-work-row button[hidden] { display: none; }
+.pjv-tm-work-row button { color: var(--blue); }
+.pjv-tm-work-hint { color: var(--muted-2); }
 /* 태스크 모달 안 하위태스크 표(#497) — 모달은 우측 Activity 패널 탓에 폭이 좁다. 담당자·마감일·우선순위 칸을
    기본(96/92/112)보다 좁히고 이름칸 floor 를 키워(220px) 하위태스크 이름이 잘리지 않게 한다.
    (pjvGridTemplate 이 이 CSS 변수를 읽어 grid-template-columns 를 만든다.) */

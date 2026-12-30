@@ -41,7 +41,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "category_group_upsert", "category_group_remove", "category_edge_list", "category_edge_set", "category_edge_remove", "team_list", "team_get",
     "knowledge_list", "knowledge_grep", "knowledge_search", "knowledge_similar", "knowledge_graph", "knowledge_tree", "knowledge_screen_search",
     "knowledge_view_get", "knowledge_view_set", "knowledge_comment_reaction", "knowledge_revisions", "knowledge_revision_get",
-    "knowledge_revision_review", "review_queue_summary", "knowledge_unmapped", "knowledge_classifications", "knowledge_get", "knowledge_save",
+    "knowledge_revision_review", "review_queue_summary", "knowledge_unmapped", "knowledge_classifications", "knowledge_get", "brain_session_history", "knowledge_save",
     "knowledge_set_lifecycle", "knowledge_set_wiki", "knowledge_delete", "knowledge_set_title", "knowledge_set_fields", "knowledge_set_searchable",
     "knowledge_link_category", "knowledge_propose_category", "knowledge_link", "knowledge_props_ui", "knowledge_comments", "knowledge_comment_post",
     "knowledge_history", "knowledge_history_entry", "knowledge_revert", "knowledge_move", "source_list", "source_undistilled", "source_tree",
@@ -57,10 +57,11 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "project_status_template_index_v6", "project_status_template_create_v6", "project_status_template_set_default_v6",
     "project_status_template_update_v6", "project_status_template_delete_v6", "project_folder_index_v6", "project_folder_create_v6",
     "project_folder_update_v6", "project_folder_delete_v6", "project_list_set_folder_v6", "project_folder_reorder_v6", "shared_folder_acl_get",
-    "shared_folder_acl_set", "project_view_index_v6", "task_detail_v6", "task_tag_list_v6", "task_tags_v6", "task_tag_update_v6",
+    "shared_folder_acl_set", "project_view_index_v6", "task_detail_v6", "task_work_results_v6", "task_completion_rule_v6", "task_tag_list_v6", "task_tags_v6", "task_tag_update_v6",
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
-    "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
+    "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_delete_impact", "content_snapshot", "content_purge",
+    "project_rules_get_v6", "project_session_bind_v6", "project_session_tasks_set_v6", "project_session_tasks_v6", "project_sessions_v6",
     "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources_of", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
@@ -84,10 +85,11 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
-    "session_agent_attach", "session_agent_detach", "session_agent", "session_agents", "session_asset_catalog",
+    "session_agent_attach", "session_agent_detach", "session_agent", "session_agents", "session_asset_catalog", "session_assets_set",
     "run_settings", "run_settings_preview",
     "session_runs",
-    "agent_memory_review", "agent_memory_feedback",
+    "agent_memory_review", "agent_memory_feedback", "agent_memory_history", "agent_memory_pin", "agent_memory_progress",
+    "agent_retirement", "agent_handover",
     // 앱 기능의 목록·호출도 같은 사람이 쓰며, 실제 호출은 대상 도구의 권한과 쓰기 여부를 다시 확인한다.
     "app_operations", "app_operation_read", "app_operation_write",
     "agent_recommendations", "agent_from_app",
@@ -139,6 +141,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   ],
   // 브라우저 도구 — 웹 터미널 세션은 등록부 밖이다(terminal/routes)
   session: [
+    "session_create",
     // #6338 본인 기기의 Slack 게시 — 브라우저와 같은 권한, 스크럼 열람은 핸들러에서 함께 확인한다.
     "agile_slack_publish_settings", "agile_slack_publish_settings_set", "agile_slack_publish_status", "agile_slack_publish", "agile_slack_publish_resolve",
     "browser_status", "browser_tabs", "browser_navigate", "browser_screenshot", "browser_act", "browser_read", "browser_fill", "browser_upload",
@@ -157,7 +160,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
     "run_settings_set",
-    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set",
+    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set",
     "org_github_app_register",
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",

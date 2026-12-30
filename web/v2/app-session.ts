@@ -10,6 +10,7 @@
 //   **한 번** 재시도한다. 거절하면 조용히 멈춘다(세션 안 뜸).
 import { appIconSpecOf, type AppIconSpec } from './glass-icon.js';   // #4769 앱 아이콘 선언
 import { api, el, state, toast } from '../core.js';
+import { productOn } from '../lib/product-routes.js';
 import { runPrefs } from './run-picker.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
@@ -59,17 +60,20 @@ export interface SessionApp {
 }
 
 /** 설치된 세션 앱 = status 'active' + enabled. 런치패드·앱서랍이 격자에 싣는다. 못 받으면 조용히 빈 목록(아래 fetchSessionApps 가 던지는 것을 삼킨다). */
-export async function listSessionApps(): Promise<SessionApp[]> {
+export async function listSessionApps(options?: { modules: boolean }): Promise<SessionApp[]> {
   // 앱 레지스트리가 아직 없는 배포(구버전)·권한 없음 등 — 조용히 빈 목록(런치패드는 화면앱만 보인다).
-  return fetchSessionApps().catch(() => []);
+  return fetchSessionApps(options).catch(() => []);
 }
 /** listSessionApps 와 같은 목록인데 **못 받으면 던진다**(#4878) — «빈 워크스페이스» 와 «못 받음» 을 갈라야 하는 자리(최근 줄 · 레일의 설치 앱 목록 — 못 받았다고 받아 둔 목록을 비우면 안 된다)가 쓴다. */
-export async function fetchSessionApps(): Promise<SessionApp[]> {
+export async function fetchSessionApps(options?: { modules: boolean }): Promise<SessionApp[]> {
   {
     const out: any = await api('/api/ui/apps');
-    const rows: any[] = Array.isArray(out?.apps) ? out.apps : [];
+    const rows: any[] = Array.isArray(out?.apps) ? [...out.apps] : [];
+    // 앱 목록과 새로 부여할 권한에는 제품만 보인다. 기존 인스턴스·저장한 주소를 열 때만 옛 모듈을 함께 읽는다.
+    if (options?.modules && Array.isArray(out?.modules)) rows.push(...out.modules);
     return rows
-      .filter((a) => a && a.status === 'active' && a.enabled !== false)
+      .filter((a) => a && a.status === 'active' && a.enabled !== false &&
+        (a.source?.kind !== 'builtin' || productOn(state.me, a.id)))
       .map((a) => {
         const perm = (a.manifest && a.manifest.permissions) || {};
         const tools = [...(perm.tools || []), ...(perm.ext_tools || [])].map(String);
@@ -137,7 +141,7 @@ export function ensureAppGrant(appId: string, title?: string): Promise<boolean> 
   const cur = grantInFlight.get(appId);
   if (cur) return cur;
   const run = (async (): Promise<boolean> => {
-    const app = (await listSessionApps()).find((a) => a.id === appId)
+    const app = (await listSessionApps({ modules: true })).find((a) => a.id === appId)
       || { id: appId, title: title || appId, version: '', scopes: [], tools: [], pages: [], server: false, tables: [], sites: [], net: [], notifications: false, chatSend: false, appCalls: [], projectFiles: [], workspaceFiles: [], appFolder: false,
         editMode: 'all' as const, editMembers: [], canEdit: false, installedBy: '', installedAt: 0, studio: null, ...appStateOf(null),
         instances: { project: 'optional' as const, multiplicity: 'multiple' as const }, system: null, source: {}, icon: null };

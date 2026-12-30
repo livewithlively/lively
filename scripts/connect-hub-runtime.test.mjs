@@ -4550,7 +4550,7 @@ t("repo-availability 처음 설정은 개발 도구가 꺼져 있으면 계정 �
 });
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
-  assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context", welcome: null, panels: ["ai", "files"] });
+  assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context/sources", welcome: null, panels: ["ai", "files"] });
   //  #6065 시안 — 코드 저장소는 같은 칸 안 작은 이름표 아래에 선다 · (#6539) 관리자가 아니면 데이터베이스 묶음은 없다
   assert.deepEqual([s.gals.map((g) => g.join(":")), s.data, s.chips], [["apps:쓰던 앱"], ["코드 저장소"], ["all", "work", "code"]]);
   assert.equal(s.cols, 4);

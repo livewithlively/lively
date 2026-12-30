@@ -12,6 +12,7 @@ const entries = [
   { entity: 'knowledge', key: 'two', label: '지난 안내', at: '2026-01-02', locked: true },
   { entity: 'source', key: '3', label: '자료', at: '2026-01-01' },
   { entity: 'project', key: '4', label: '기존 프로젝트', at: '2026-01-01' },
+  { entity: 'category', key: 'one', label: '분류', at: '2026-01-01' },
 ];
 const rows = createTrashSources(async (url, opts) => {
   const path = new URL(url,'https://trash.test');
@@ -29,8 +30,8 @@ const rows = createTrashSources(async (url, opts) => {
 }, badge => badges.push(badge), () => now);
 
 await rows.ensure(() => paints.push('처음'));
-assert.deepEqual(requests, [['knowledge','500','no-store'],['source','500','no-store'],['project','500','no-store'],['file',null,'no-store']]);
-assert.deepEqual(rows.extras.deleted.map(x=>x.key), ['3']);
+assert.deepEqual(requests, [['knowledge','500','no-store'],['source','500','no-store'],['project','500','no-store'],['category','500','no-store'],['file',null,'no-store']]);
+assert.deepEqual(rows.extras.deleted.map(x=>x.key), ['3','one']);
 assert.equal(rows.failure('know'), '지식 목록을 볼 권한이 없습니다.');
 assert.equal(rows.failure('proj'), '예전 프로젝트 목록을 보려면 다시 로그인하세요.');
 assert.equal(rows.failure('src'), '파일 자료 목록을 불러오지 못했습니다.');
@@ -38,13 +39,13 @@ assert.equal(rows.incomplete('sess'), false);
 assert.deepEqual(badges, []);
 now += 60_000;
 await rows.ensure(() => paints.push('이전 목록 사용'));
-assert.equal(requests.length, 4);
+assert.equal(requests.length, 5);
 now++;
 scenario = 'ok';
 await rows.ensure(() => paints.push('갱신'));
-assert.deepEqual(badges, [{knowledge:1,project:1,source:1,files:1}]);
+assert.deepEqual(badges, [{knowledge:1,project:1,source:1,files:1,category:1}]);
 assert.equal(rows.incomplete('src'), false);
-assert.equal(rows.extras.deleted.length, 4);
+assert.equal(rows.extras.deleted.length, 5);
 assert.equal(rows.extras.files.length, 1);
 const before = rows.previews;
 before.set('knowledge:one', {title:'이전 제목',body_md:'이전 본문',truncated:false});
@@ -61,7 +62,7 @@ scenario = 'delayed';
 const started = rows.ensure(() => paints.push('떠난 화면'));
 assert.equal(rows.loading, true);
 await rows.ensure(() => paints.push('마지막 화면'));
-assert.equal(requests.length, 16);
+assert.equal(requests.length, 20);
 rows.invalidate();
 complete({ entries });
 await started;
@@ -70,7 +71,7 @@ assert.equal(badges.length, 1);
 assert.ok(rows.incomplete('know'));
 scenario = 'ok';
 await rows.ensure(() => paints.push('복원 후 새로고침'));
-assert.equal(requests.length, 20);
+assert.equal(requests.length, 25);
 assert.equal(rows.failure('know'), '');
 assert.equal(badges.length, 2);
 console.log('원본별 휴지통 목록·권한·배지·복원 뒤 갱신 검증 통과');

@@ -1,6 +1,7 @@
 // #6704. 등록 에이전트의 실행이 도는 동안 중앙에 두는 저장 지점. 판(agent-jobs/runner)이 도구가 모두 끝난 사이에 작업 폴더를 담아 올리고 대화 묶음과
 // 읽은 말을 함께 보낸다. 셋을 한 트랜잭션에서 적는다. 컴퓨터가 끊기면 중앙은 이 지점에서 잇고, 옮길 때도 이 지점을 넘긴다.
 // 담고 푸는 일은 판이 한다. 중앙의 컨테이너든 사람의 컴퓨터든 판은 이미 그 폴더와 계정으로 돌고 있어 따로 들어갈 길이 필요 없다.
+import { dataStores } from "../db/data-stores.js";
 import { gunzipSync } from "node:zlib";
 import type { RunnerJob } from "../agent-jobs/runner.js";
 import { one, q, withTx, itemsPool, type Db } from "../db/client.js";
@@ -134,11 +135,11 @@ export async function savePoint(session:string,p:Point,gz:Buffer|null,rawBytes:n
     if (!files) return false;
     if (gz) await pinTalk(c,Number(files.id),talk);
     // 작업의 기록에는 끝났을 때의 것만 둔다. 도중의 것을 두면, 마지막 지점을 담지 못했을 때 같은 자리의 다음 구간이 옛 대화로 돌아간다.
-    if (gz && p.last && !await one(c,`UPDATE org_agent_job SET transcript=$2,transcript_conv=$3,transcript_bytes=$4,conversation_id=$3,updated_at=now() WHERE id=$1 AND status='running' RETURNING id`,
+    if (gz && p.last && !await one(dataStores.agents(c),`UPDATE org_agent_job SET transcript=$2,transcript_conv=$3,transcript_bytes=$4,conversation_id=$3,updated_at=now() WHERE id=$1 AND status='running' RETURNING id`,
       [s.job,gz,p.conversation,rawBytes])) return false;
     await markRead(c,s.id,s.segment,p.read);
     // 하네스가 끝났으면 끝을 적지 않은 바깥 동작도 더는 돌고 있지 않고, 그 결과는 기록에 있다.
-    if (p.last) await c.query("UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[s.run,a.attempt]);
+    if (p.last) await dataStores.agents(c).query("UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[s.run,a.attempt]);
     const read=gz ? (await q(c,"SELECT id FROM org_agent_run_input WHERE run_id=$1 AND sent_segment=$2 AND read_at IS NOT NULL AND (read_at=sent_at OR id=ANY($3::bigint[])) ORDER BY id",[s.id,s.segment,p.read])).map(r=>Number(r.id)) : [];
     await saveConfirmed(c,a,await pointOf(c,s,p,talk,gz?.length ?? 0,read));
     return true;
@@ -152,7 +153,7 @@ export async function savePoint(session:string,p:Point,gz:Buffer|null,rawBytes:n
 export async function restoreTalk(job:number,p:Checkpoint):Promise<void> {
   if (p.transcript===NO_TALK || !p.seal?.talk) return;
   const gz=await readTalk(p.transcript);
-  await itemsPool.query("UPDATE org_agent_job SET transcript=$2,transcript_conv=$3,transcript_bytes=$4,conversation_id=$3,updated_at=now() WHERE id=$1",[job,gz,p.seal.talk,gunzipSync(gz).length]);
+  await dataStores.agents(itemsPool).query("UPDATE org_agent_job SET transcript=$2,transcript_conv=$3,transcript_bytes=$4,conversation_id=$3,updated_at=now() WHERE id=$1",[job,gz,p.seal.talk,gunzipSync(gz).length]);
 }
 
 /** 사람이 고른 이동이 기다리고 있나. 판은 도구가 모두 끝난 사이에 하네스를 멈추고 떠난다. 에이전트가 스스로 청한 것은 그 턴이 끝나기를 기다린다. */
@@ -183,7 +184,7 @@ export async function leaveAtEnd(session:string,o:{ok:boolean;cut:boolean;tried:
     return stay();
   }
   // 떠나는 구간이 남긴 답은 작업의 행에 둔다. 옮기는 도중 서버가 다시 떠도 잃지 않는다.
-  await itemsPool.query("UPDATE org_agent_job SET result=$2::jsonb,updated_at=now() WHERE id=$1 AND status='running'",[s.job,JSON.stringify(o.result ?? null)]);
+  await dataStores.agents(itemsPool).query("UPDATE org_agent_job SET result=$2::jsonb,updated_at=now() WHERE id=$1 AND status='running'",[s.job,JSON.stringify(o.result ?? null)]);
   return await transferAtBoundary({job:s.job}) ? "moved" : stay();
 }
 

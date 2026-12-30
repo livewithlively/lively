@@ -33,6 +33,8 @@ await su.query(`CREATE DATABASE ${DB}`);
 { const u = new URL(BASE); u.pathname = "/" + DB; process.env.ITEMS_DATABASE_URL = u.toString(); }
 for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "MCP_SESSIONED"]) delete process.env[k];
 const relay = fakeRelay();
+// 이 시험이 사용자의 실제 프로필에 기대지 않게 한다.
+process.env.LIVELY_PROFILES_ROOT = path.join(process.env.LIVELY_MEMBER_HOME_BASE,"profiles");
 
 const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
@@ -245,8 +247,25 @@ try {
       await setMemberSecret("member:gil", "claude_setup_token", "", { secret: CLAUDE, label: null, meta: {} }, "test"); assert.equal(await own(), null, "T4 따로 로그인했다");
       await refused("-1 minute"); assert.deepEqual(await own(), { state: "expired", needed: true }, "T3 ★ 따로 한 로그인이 거절됐다");
       await clear(); await deleteMemberSecret("member:gil", "claude_setup_token", ""); await allow(true); assert.equal(await own(), null);
-      relay.off(); process.env.LIVELY_MEMBER_ISOLATION = "off"; assert.deepEqual(await own(), { state: "none", needed: false }, "T11 ★ Claude 만 구성원마다 로그인이 나뉘는 서버 — «내 계정» 의 Claude 에 로그인하면 되므로 따로 하라고 먼저 말하지 않는다");
-      process.env.LIVELY_MULTIPROFILE = "0"; assert.deepEqual(await own(), NEED, "T10 ★ 로그인을 모두가 함께 쓰는 서버 — 거기 로그인은 이 사람의 것이 아니다");
+      relay.off();
+      process.env.LIVELY_MEMBER_ISOLATION = "off";
+      process.env.LIVELY_MULTIPROFILE = "1";
+      const { recentAiAccounts }=await import(`${D}/terminal/profiles.js`);
+      const scopes=async()=>Object.fromEntries((await recentAiAccounts({userId:"gil",email:"",scopes:[],projects:[]}))
+        .filter(a=>a.key==="claude" || a.key==="codex").map(a=>[a.key,a.scope]));
+      if (process.platform==="darwin") {
+        // 비격리 맥의 Claude는 OS 사용자 단위 키체인을 쓴다. 프로필을 켜도 개인 로그인이 아니다.
+        assert.deepEqual(await scopes(),{claude:"shared",codex:"shared"});
+        assert.deepEqual(await connect.sessionLoginsOf("gil"),{claude:false,codex:false});
+        assert.deepEqual(await own(), NEED, "T11 맥 공유 키체인을 구성원의 개인 로그인으로 보지 않는다");
+      } else {
+        assert.deepEqual(await scopes(),{claude:"profile",codex:"shared"});
+        assert.deepEqual(await own(), { state: "none", needed: false }, "T11 ★ Claude 만 구성원마다 로그인이 나뉘는 서버 — «내 계정» 의 Claude 에 로그인하면 되므로 따로 하라고 먼저 말하지 않는다");
+      }
+      process.env.LIVELY_MULTIPROFILE = "0";
+      assert.deepEqual(await scopes(),{claude:"shared",codex:"shared"});
+      assert.deepEqual(await connect.sessionLoginsOf("gil"),{claude:false,codex:false});
+      assert.deepEqual(await own(), NEED, "T10 ★ 로그인을 모두가 함께 쓰는 서버 — 거기 로그인은 이 사람의 것이 아니다");
     } finally { relay.off(); delete process.env.LIVELY_MEMBER_ISOLATION; delete process.env.LIVELY_MULTIPROFILE; await allow(true); }
   });
   console.log(`headless-choice pg: ${pass} 통과`);

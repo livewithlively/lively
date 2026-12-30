@@ -154,6 +154,11 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
       h8.r.ok && h8.r.policy.setup.model === null && h8.r.policy.instructions.includes("h8-all")
       && !/h8-claude|h8-codex/.test(h8.r.policy.instructions), h8.r.ok && h8.r.policy.setup.model);
     const claude = { harness: "claude", hooks: true }, codex = { harness: "codex", hooks: false };
+    const evaluate=(runId,harness)=>inW(W1,()=>P.resolvePolicy({...h8.input,runId,boundHarness:harness}));
+    const fixed=await evaluate("h8-auto-codex","codex");
+    chk("H8f 배정한 계정의 하네스를 확인하고 실제 실을 스킬만 안내한다",
+      fixed.ok && fixed.policy.kitHarness==="codex" && fixed.policy.instructions.includes("h8-codex") &&
+      !fixed.policy.instructions.includes("h8-claude") && !fixed.policy.instructions.includes("h8-guarded"));
     const selected = async (can) => (await inW(W1, () => P.runSkills(h8.id, can)))
       .map((s) => s.id).filter((id) => id.startsWith("h8-")).sort().join();
     const lists = [await selected(claude), await selected(codex), await selected(claude)];
@@ -171,6 +176,9 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
       let blocked;
       try {
         // 실행 정책이 거절하거나, 남은 훅을 본 작업 실행기가 시작을 거절한다.
+        const first=await evaluate("h8-required-"+id,"codex");
+        chk("H8f 지정한 훅 없이는 계정이 정해진 순간부터 실행을 거절한다 "+id,
+          !first.ok && first.code==="policy_denied" && /훅/.test(first.message));
         const next = await files(codex);
         blocked = !!next.hooks && Object.keys(next.hooks).length > 0;
       } catch (e) {

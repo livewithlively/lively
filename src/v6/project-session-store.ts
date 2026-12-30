@@ -5,6 +5,7 @@
 //   여기는 db/client 와 project-origin 만 의존하는 얇은 잎이라, 세션 경로는 이 모듈만 import 하면 된다.
 //  ⚠ 방향: project-store → 이 모듈(재수출). 되import 금지(순환 — check-imports 가 잡는다).
 //  기존 호출부 호환: project-store.ts 가 아래 심볼을 전부 재수출한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 import { originKey } from "../project/project-origin.js";
@@ -67,7 +68,7 @@ export async function sessionInvitesMember(sessionId: string, memberId: string):
 //   - 같은 시각 동시삽입 충돌은 DO NOTHING(멱등). 재바인딩 자체가 드물어 경쟁은 사실상 없다.
 export async function recordSessionProject(sessionId: string, projectId: number | null, bindingEpoch?: number): Promise<void> {
   if (!sessionId) return;
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO session_project(session_id, project_id, binding_epoch)
      SELECT $1::text, $2::int, COALESCE($3::bigint,
        (SELECT COALESCE(MAX(sp2.binding_epoch),0)+1 FROM session_project sp2 WHERE sp2.session_id=$1))
@@ -178,13 +179,13 @@ export async function upsertProjectFolderBinding(b: {
     // 이 락이 없으면 두 트랜잭션이 모두 "기존 canonical 없음"을 본 뒤 유니크 인덱스에서 한쪽이 실패한다.
     await client.query("SELECT id FROM project WHERE id=$1 FOR UPDATE", [b.projectId]);
     if (kind === "canonical") {
-      await client.query(
+      await dataStores.projects(client).query(
         `UPDATE project_folder_binding SET binding_kind='ephemeral'
           WHERE project_id=$1 AND node_id=$2 AND binding_kind='canonical'
             AND NOT (member_id=$3 AND abs_path=$4)`,
         [b.projectId, b.nodeId, b.memberId ?? SHARED_BINDING_MEMBER, b.absPath]);
     }
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO project_folder_binding(project_id, member_id, node_id, abs_path, sync, origin_key, binding_kind)
          VALUES($1,$2,$3,$4,$5,$6,$7)
        ON CONFLICT (project_id, member_id, node_id, abs_path) DO UPDATE   -- PK 는 project_id(대리키 FK) 포함이라 tenant_id 로 재작성되지 않는다(tenant-column.isNaturalKey ⓑ) — 중재자에 tenant_id 를 넣으면 42P10
@@ -242,7 +243,7 @@ export async function listProjectFolderBindings(projectId: number): Promise<Proj
 export async function removeProjectFolderBinding(
   projectId: number, memberId: string | null, nodeId: string, absPath: string,
 ): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.projects(itemsPool).query(
     `DELETE FROM project_folder_binding WHERE project_id=$1 AND member_id=$2 AND node_id=$3 AND abs_path=$4`,
     [projectId, memberId ?? SHARED_BINDING_MEMBER, nodeId, absPath]);
   return (r.rowCount ?? 0) > 0;

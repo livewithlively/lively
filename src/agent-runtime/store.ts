@@ -1,5 +1,6 @@
 // 대화 · 실행의 행 — 읽고 쓰기만 한다(#6667). 판정은 plan.ts, 흐름은 runtime.ts.
 //  ⚠ 모든 조회는 요청 워크스페이스의 행만 본다(행 보안). 상태를 바꾸는 함수는 lockConversation 을 쥔 트랜잭션 안에서만 부른다.
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import type {
@@ -7,6 +8,7 @@ import type {
 } from "./contract.js";
 import { CONTRACT_VERSION, sameAudience } from "./contract.js";
 import { outId, type PastRun } from "./plan.js";
+import { requesterAtAdmission } from "./invocation.js";
 import type { Placement, SegmentOutcome } from "./executor.js";
 import type { AccountNote } from "../ai-accounts/pick.js";
 
@@ -18,7 +20,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { delivery?:import("./contract.js").WorkDelivery; taskId?:number; /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];
@@ -66,7 +68,7 @@ export const notMigrated = (e: unknown): boolean => ["42P01", "42703"].includes(
 // ── 받은 이벤트 ──────────────────────────────────────────────────────────────────────────────
 /** 이 이벤트를 처음 받았으면 그 행 번호, 이미 받았으면 null. 같은 이벤트가 동시에 오면 뒤의 것은 앞의 것이 커밋할 때까지 기다린다. */
 export async function claimInbound(c: Tx, r: { installationId: string; eventId: string; kind: string }): Promise<number | null> {
-  const row = await one(c, `INSERT INTO org_agent_inbound(installation_id, event_id, kind) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, [r.installationId, r.eventId, r.kind]);
+  const row = await one(dataStores.agents(c), `INSERT INTO org_agent_inbound(installation_id, event_id, kind) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, [r.installationId, r.eventId, r.kind]);
   return row ? Number(row.id) : null;
 }
 export async function priorInbound(db: Db, r: { installationId: string; eventId: string }): Promise<{ conversationId: number | null; runId: number | null } | null> {
@@ -74,20 +76,20 @@ export async function priorInbound(db: Db, r: { installationId: string; eventId:
   return row ? { conversationId: row.conversation_id == null ? null : Number(row.conversation_id), runId: row.run_id == null ? null : Number(row.run_id) } : null;
 }
 export async function finishInbound(c: Tx, id: number, conversationId: number, runId: number | null, result: ReceiveResult): Promise<void> {
-  await c.query(`UPDATE org_agent_inbound SET conversation_id=$2, run_id=$3, result=$4::jsonb WHERE id=$1`, [id, conversationId, runId, J(result)]);
+  await dataStores.agents(c).query(`UPDATE org_agent_inbound SET conversation_id=$2, run_id=$3, result=$4::jsonb WHERE id=$1`, [id, conversationId, runId, J(result)]);
 }
 /** 받지 않은 것으로 되돌린다 — 같은 이벤트를 다시 보내면 처음부터 처리한다(판정을 못 물은 승인). */
-export async function forgetInbound(id: number, db: Db = itemsPool): Promise<void> { await db.query(`DELETE FROM org_agent_inbound WHERE id=$1`, [id]); }
+export async function forgetInbound(id: number, db: Db = itemsPool): Promise<void> { await dataStores.agents(db).query(`DELETE FROM org_agent_inbound WHERE id=$1`, [id]); }
 /** 그 사람이 지난 한 시간에 새로 맡긴 일. */
-export async function newRunsLastHour(c: Tx, key: string): Promise<number> {
+export async function newRunsLastHour(c: Db, key: string): Promise<number> {
   return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE requester_key=$1 AND created_at > now() - interval '1 hour' AND ${NOT_DELEGATED("org_agent_run")}`, [key]))?.n ?? 0);
 }
 /** 지난 하루에 신호(봇 글)로 깨운 그 에이전트의 일. */
-export async function signalsLastDay(c: Tx, agentKey: string): Promise<number> {
+export async function signalsLastDay(c: Db, agentKey: string): Promise<number> {
   return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE work->>'agentKey'=$1 AND requester->>'trigger'='event' AND created_at > now() - interval '1 day'`, [agentKey]))?.n ?? 0);
 }
 /** 지난 하루에 그 연결에서 구성원으로 확인되지 않은 사람들이 맡긴 일(모두 합해서). */
-export async function outsideLastDay(c: Tx, installationId: string): Promise<number> {
+export async function outsideLastDay(c: Db, installationId: string): Promise<number> {
   return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run r JOIN org_agent_conversation v ON v.id=r.conversation_id
     WHERE v.installation_id=$1 AND r.requester->'actor'->>'standing' IN ('external','unknown') AND r.requester->'actor'->>'kind'='person' AND r.created_at > now() - interval '1 day'`, [installationId]))?.n ?? 0);
 }
@@ -96,11 +98,11 @@ export async function outsideLastDay(c: Tx, installationId: string): Promise<num
 /** 대화를 찾거나 만들고 그 행을 잠근다. 이 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다. */
 export async function openConversation(c: Tx, r: { system: string; installationId: string; conversationKey: string; audience: Audience; kind: InboundRequest["kind"] | "work" }): Promise<ConversationRow> {
   const args = [r.installationId, r.conversationKey];
-  await c.query(`INSERT INTO org_agent_conversation(system, installation_id, conversation_key, audience) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
+  await dataStores.agents(c).query(`INSERT INTO org_agent_conversation(system, installation_id, conversation_key, audience) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
     [r.system, ...args, J(r.audience)]);
   const row = await one(c, `SELECT id, system, installation_id, conversation_key, agent_key, audience FROM org_agent_conversation WHERE installation_id=$1 AND conversation_key=$2 FOR UPDATE`, args);
   //  자리는 글을 받을 때만 고친다 — 버튼은 본인 DM 에서도 눌린다(비공개 물음 · 비공개 승인).
-  if (r.kind === "message" || r.kind === "followup") await c.query(`UPDATE org_agent_conversation SET audience=$2::jsonb, updated_at=now() WHERE id=$1`, [row.id, J(r.audience)]);
+  if (r.kind === "message" || r.kind === "followup") await dataStores.agents(c).query(`UPDATE org_agent_conversation SET audience=$2::jsonb, updated_at=now() WHERE id=$1`, [row.id, J(r.audience)]);
   return num(row, ["id"]) as ConversationRow;
 }
 export async function lockConversation(c: Tx, id: number): Promise<ConversationRow | null> {
@@ -113,7 +115,7 @@ export async function findConversation(installationId: string, key: string): Pro
   return num(await one(itemsPool, `SELECT id, system, installation_id, conversation_key, agent_key, audience FROM org_agent_conversation WHERE installation_id=$1 AND conversation_key=$2`, [installationId, key]), ["id"]) as ConversationRow | null;
 }
 export async function pinAgent(c: Tx, conversationId: number, agentKey: string): Promise<void> {
-  await c.query(`UPDATE org_agent_conversation SET agent_key=$2, updated_at=now() WHERE id=$1`, [conversationId, agentKey]);
+  await dataStores.agents(c).query(`UPDATE org_agent_conversation SET agent_key=$2, updated_at=now() WHERE id=$1`, [conversationId, agentKey]);
 }
 
 // ── 실행 ──────────────────────────────────────────────────────────────────────────────────
@@ -124,14 +126,14 @@ export interface NewRun {
 export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
   const a = n.requester.actor;
   //  work 칸은 맡긴 일일 때만 적는다 — 이관 전에도 대화의 말은 그대로 받는다(RUN_COLS 머리말). 맡긴 일은 이관이 끝난 뒤에 시작한다.
-  return runOf(await one(c,
+  return runOf(await one(dataStores.agents(c),
     `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context${n.work ? ", work" : ""})
      VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb${n.work ? ",$12::jsonb" : ""}) RETURNING ${RUN_COLS}`,
-    [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
+    [n.conversationId, n.sourceEvent, J(requesterAtAdmission(n.requester,n.sourceEvent)), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
 }
 /** 실행을 만든 거래에서 대기 중인 호출도 접수한다. 중지가 먼저 기록되면 실행까지 롤백한다. */
 export async function acceptSignal(c: Tx, signalId: string, agentKey: string, duty: string | null, runId: string): Promise<boolean> {
-  const accepted = await c.query(`UPDATE agent_event_queue SET state='accepted',run_id=$4,reason=NULL,
+  const accepted = await dataStores.agents(c).query(`UPDATE agent_event_queue SET state='accepted',run_id=$4,reason=NULL,
     lease_until=NULL,updated_at=now() WHERE id=$1 AND agent_key=$2 AND duty_key=$3 AND state='starting'
       AND lease_until>clock_timestamp() AND expires_at>clock_timestamp()`, [signalId,agentKey,duty,runId]);
   return accepted.rowCount === 1;
@@ -139,11 +141,14 @@ export async function acceptSignal(c: Tx, signalId: string, agentKey: string, du
 /** 그 에이전트의 그 업무에서 끝나지 않은 실행. 트랜잭션이 끝날 때까지 같은 업무를 시작하는 다른 쪽을 세워 둔다(정기 실행과 깨우기가 겹쳐도 하나만). */
 export async function openWork(c: Tx, agentKey: string, routine: string): Promise<number | null> {
   await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('agent-work:' || COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), '-') || ':' || $1 || ':' || $2, 0))`, [agentKey, routine]);
+  return currentWork(c,agentKey,routine);
+}
+export async function currentWork(c:Db,agentKey:string,routine:string):Promise<number|null> {
   const r = await one(c, `SELECT id FROM org_agent_run WHERE ended_at IS NULL AND work->>'agentKey'=$1 AND work->>'routine'=$2 ORDER BY id LIMIT 1`, [agentKey, routine]);
   return r ? Number(r.id) : null;
 }
 export async function setRelay(c: Tx, id: number, relay: Relay | null) {
-  await c.query("UPDATE org_agent_run SET relay=$2::jsonb, updated_at=now() WHERE id=$1 AND ended_at IS NULL", [id, relay && J(relay)]);
+  await dataStores.agents(c).query("UPDATE org_agent_run SET relay=$2::jsonb, updated_at=now() WHERE id=$1 AND ended_at IS NULL", [id, relay && J(relay)]);
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
 /**
@@ -163,18 +168,18 @@ export async function openRuns(db: Db, conversationId: number): Promise<RunRow[]
   return (await q(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE conversation_id=$1 AND ended_at IS NULL ORDER BY id`, [conversationId])).map((r) => runOf(r)!);
 }
 export async function setRunState(c: Tx, id: number, state: Exclude<RunState, "done" | "failed" | "cancelled">): Promise<void> {
-  await c.query(`UPDATE org_agent_run SET state=$2, started_at=CASE WHEN $2='starting' THEN COALESCE(started_at, now()) ELSE started_at END, updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [id, state]);
+  await dataStores.agents(c).query(`UPDATE org_agent_run SET state=$2, started_at=CASE WHEN $2='starting' THEN COALESCE(started_at, now()) ELSE started_at END, updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [id, state]);
 }
 /** 첫 구간이 정한 것을 굳힌다. account 는 한 번 적히면 바뀌지 않는다. */
 export async function bindRun(c: Tx, id: number, p: RunPolicy, account: AccountRef): Promise<void> {
-  await c.query(`UPDATE org_agent_run SET agent=$2::jsonb, identity=$3::jsonb, policy_version=$4, account=COALESCE(account, $5::jsonb), updated_at=now() WHERE id=$1 AND ended_at IS NULL`,
+  await dataStores.agents(c).query(`UPDATE org_agent_run SET agent=$2::jsonb, identity=$3::jsonb, policy_version=$4, account=COALESCE(account, $5::jsonb), updated_at=now() WHERE id=$1 AND ended_at IS NULL`,
     [id, J({ key: p.agent.key, name: p.agent.name, ...(p.setup ? { home: p.setup.home } : {}) }), J(p.identity), p.version, J(account)]);
 }
 export async function requestCancel(c: Tx, id: number, by: string): Promise<void> {
-  await c.query(`UPDATE org_agent_run SET cancel_requested_at=COALESCE(cancel_requested_at, now()), cancel_by=COALESCE(cancel_by, $2), updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [id, by]);
+  await dataStores.agents(c).query(`UPDATE org_agent_run SET cancel_requested_at=COALESCE(cancel_requested_at, now()), cancel_by=COALESCE(cancel_by, $2), updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [id, by]);
 }
-export async function holdAnswer(c: Tx, id: number, text: string): Promise<void> { await c.query(`UPDATE org_agent_run SET held_text=$2 WHERE id=$1`, [id, text]); }
-export async function countApproval(c: Tx, id: number): Promise<void> { await c.query(`UPDATE org_agent_run SET approvals=approvals+1 WHERE id=$1`, [id]); }
+export async function holdAnswer(c: Tx, id: number, text: string): Promise<void> { await dataStores.agents(c).query(`UPDATE org_agent_run SET held_text=$2 WHERE id=$1`, [id, text]); }
+export async function countApproval(c: Tx, id: number): Promise<void> { await dataStores.agents(c).query(`UPDATE org_agent_run SET approvals=approvals+1 WHERE id=$1`, [id]); }
 
 type EndKind = "completed" | "failed" | "cancelled";
 const END_STATE: Readonly<Record<EndKind, RunState>> = { completed: "done", failed: "failed", cancelled: "cancelled" };
@@ -185,12 +190,12 @@ const END_STATE: Readonly<Record<EndKind, RunState>> = { completed: "done", fail
 export async function endRun<K extends EndKind>(c: Tx, run: RunRow, kind: K, payload: OutboundPayloads[K]): Promise<boolean> {
   const done = kind === "completed" ? (payload as OutboundPayloads["completed"]) : null;
   const bad = kind === "failed" ? (payload as OutboundPayloads["failed"]) : null;
-  const r = await one(c,
+  const r = await one(dataStores.agents(c),
     `UPDATE org_agent_run SET state=$2, result_text=$3, visible_to=$4::jsonb, error_code=$5, error_message=$6, last_seq=last_seq+1, ended_at=now(), updated_at=now()
       WHERE id=$1 AND ended_at IS NULL RETURNING last_seq`,
     [run.id, END_STATE[kind], done?.text ?? null, done ? J(done.visibleTo) : null, bad?.code ?? null, bad?.message ?? null]);
   if (!r) return false;
-  await c.query(`UPDATE org_agent_wait SET state='closed', updated_at=now() WHERE run_id=$1 AND state IN ('open','deciding')`, [run.id]);
+  await dataStores.agents(c).query(`UPDATE org_agent_wait SET state='closed', updated_at=now() WHERE run_id=$1 AND state IN ('open','deciding')`, [run.id]);
   // 자문은 대화에 게시하지 않는다. 결과 저장과 요청한 실행을 다시 깨우는 일은 같은 트랜잭션이다.
   if (run.relay?.returnTo) {
     const parent = await getRun(c, run.relay.returnTo);
@@ -209,12 +214,12 @@ export async function endRun<K extends EndKind>(c: Tx, run: RunRow, kind: K, pay
 // ── 사건 ──────────────────────────────────────────────────────────────────────────────────
 async function putEvent(c: Tx, conversationId: number, runId: number, seq: number, kind: OutboundKind, payload: unknown): Promise<void> {
   //  아직 못 보낸 지난 진행 문구는 버린다 — 번호는 건너뛰어도 된다(contract seq).
-  await c.query(`UPDATE org_agent_event SET dropped=true WHERE run_id=$1 AND kind='progress' AND delivered_at IS NULL AND NOT dropped`, [runId]);
-  await c.query(`INSERT INTO org_agent_event(conversation_id, run_id, seq, kind, payload) VALUES ($1,$2,$3,$4,$5::jsonb)`, [conversationId, runId, seq, kind, J(payload)]);
+  await dataStores.agents(c).query(`UPDATE org_agent_event SET dropped=true WHERE run_id=$1 AND kind='progress' AND delivered_at IS NULL AND NOT dropped`, [runId]);
+  await dataStores.agents(c).query(`INSERT INTO org_agent_event(conversation_id, run_id, seq, kind, payload) VALUES ($1,$2,$3,$4,$5::jsonb)`, [conversationId, runId, seq, kind, J(payload)]);
 }
 /** 끝이 아닌 사건 — 열린 실행에만 적힌다. 끝난 실행이면 아무것도 하지 않는다. */
 export async function emit<K extends Exclude<OutboundKind, EndKind>>(c: Tx, run: Pick<RunRow, "id" | "conversation_id" | "relay">, kind: K, payload: OutboundPayloads[K]): Promise<void> {
-  const r = await one(c, `UPDATE org_agent_run SET last_seq=last_seq+1, updated_at=now() WHERE id=$1 AND ended_at IS NULL RETURNING last_seq`, [run.id]);
+  const r = await one(dataStores.agents(c), `UPDATE org_agent_run SET last_seq=last_seq+1, updated_at=now() WHERE id=$1 AND ended_at IS NULL RETURNING last_seq`, [run.id]);
   if (r && !run.relay?.returnTo) await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
 }
 /** 도는 실행의 행을 잠근다 — 부분 답을 두 박동이 함께 내지 않게. 끝났거나 멈추는 중이면 false. */
@@ -236,13 +241,13 @@ export async function eventsAfter(workspaceId: string, runId: number, seq: numbe
 
 /** 이 대화의 사건을 내보낼 차례를 쥔다. 다른 쪽이 쥐고 있으면 false. */
 export async function takeDelivery(conversationId: number, leaseSec: number): Promise<boolean> {
-  return !!(await one(itemsPool,
+  return !!(await one(dataStores.agents(itemsPool),
     `UPDATE org_agent_conversation SET deliver_lease = now() + make_interval(secs => $2) WHERE id=$1 AND (deliver_lease IS NULL OR deliver_lease < now()) RETURNING id`, [conversationId, leaseSec]));
 }
 export async function extendDelivery(conversationId: number, leaseSec: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = now() + make_interval(secs => $2) WHERE id=$1`, [conversationId, leaseSec]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_conversation SET deliver_lease = now() + make_interval(secs => $2) WHERE id=$1`, [conversationId, leaseSec]);
 }
-export async function dropDelivery(conversationId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease=NULL WHERE id=$1`, [conversationId]); }
+export async function dropDelivery(conversationId: number): Promise<void> { await dataStores.agents(itemsPool).query(`UPDATE org_agent_conversation SET deliver_lease=NULL WHERE id=$1`, [conversationId]); }
 export interface PendingEvent { rowId: number; event: OutboundEvent; attempts: number; waitMs: number; ageMs: number }
 /** 못 보낸 사건 하나(가장 먼저 난 것). 아직 기다릴 때면 waitMs > 0 이다 — 뒤의 사건이 앞지르지 않게 그대로 돌려준다. */
 export async function nextPending(workspaceId: string, conversationId: number): Promise<PendingEvent | null> {
@@ -252,16 +257,16 @@ export async function nextPending(workspaceId: string, conversationId: number): 
        FROM org_agent_event WHERE conversation_id=$1 AND delivered_at IS NULL AND NOT dropped ORDER BY id LIMIT 1`, [conversationId]);
   return r ? { rowId: Number(r.id), event: eventOf(workspaceId, r), attempts: Number(r.attempts), waitMs: Number(r.wait_ms ?? 0), ageMs: Number(r.age_ms) } : null;
 }
-export async function markDelivered(rowId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_event SET delivered_at=now(), last_error=NULL WHERE id=$1`, [rowId]); }
+export async function markDelivered(rowId: number): Promise<void> { await dataStores.agents(itemsPool).query(`UPDATE org_agent_event SET delivered_at=now(), last_error=NULL WHERE id=$1`, [rowId]); }
 export async function markDeliveryFailed(rowId: number, error: string, retryMs: number | null): Promise<void> {
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_agent_event SET attempts=attempts+1, last_error=$2, dropped=($3::float8 IS NULL), next_try_at=CASE WHEN $3::float8 IS NULL THEN NULL ELSE now() + make_interval(secs => $3::float8 / 1000) END WHERE id=$1`,
     [rowId, error.slice(0, 500), retryMs]);
 }
 
 // ── 구간 ──────────────────────────────────────────────────────────────────────────────────
 export async function insertSegment(c: Tx, runId: number, why: string, executor: string, leaseSec: number, at: Placement | null = null): Promise<SegmentRow> {
-  return segOf(await one(c,
+  return segOf(await one(dataStores.agents(c),
     `INSERT INTO org_agent_run_segment(run_id, n, why, executor, attempts, lease_until${at ? ", moved" : ""})
      VALUES ($1, COALESCE((SELECT max(n) FROM org_agent_run_segment WHERE run_id=$1), 0) + 1, $2, $3, 1, now() + make_interval(secs => $4)${at ? ", $5::jsonb" : ""}) RETURNING ${SEG_COLS}`,
     [runId, why, executor, leaseSec, ...(at ? [J(at)] : [])]))!;
@@ -274,21 +279,21 @@ export async function segmentByRef(executor: string, ref: string): Promise<Segme
   return segOf(await one(itemsPool, `SELECT ${SEG_COLS} FROM org_agent_run_segment WHERE exec_ref=$2 AND executor=$1 ORDER BY id DESC LIMIT 1`, [executor, ref]));
 }
 export async function segmentStarted(c: Tx, id: number, ref: string, p: RunPolicy, resumedFrom: string | null): Promise<boolean> {
-  return !!(await one(c,
+  return !!(await one(dataStores.agents(c),
     `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, policy_version=$3, identity=$4::jsonb, resumed_from=$5, tools=$6::jsonb, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`,
     [id, ref, p.version, J(p.identity), resumedFrom, J(p.tools)]));
 }
 /** 그 구간을 돌린 계정 · 고른 까닭 · 앞에서 넘긴 계정. 칸이 아직 없는 배포 창이면 적지 않는다. */
 export async function noteAccount(id: number, note: AccountNote): Promise<void> {
-  await itemsPool.query(`UPDATE org_agent_run_segment SET account=$2::jsonb WHERE id=$1`, [id, J(note)]).catch((e) => { if (!notMigrated(e)) throw e; });
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_run_segment SET account=$2::jsonb WHERE id=$1`, [id, J(note)]).catch((e) => { if (!notMigrated(e)) throw e; });
 }
 /** 구간을 닫는다 — 열려 있을 때 한 번만. */
 export async function endSegment(c: Tx, id: number, outcome: SegmentOutcome): Promise<boolean> {
-  return !!(await one(c, `UPDATE org_agent_run_segment SET state='ended', outcome=$2::jsonb, ended_at=now(), lease_until=NULL, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [id, J(outcome)]));
+  return !!(await one(dataStores.agents(c), `UPDATE org_agent_run_segment SET state='ended', outcome=$2::jsonb, ended_at=now(), lease_until=NULL, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [id, J(outcome)]));
 }
 /** 이 구간의 프록시 토큰을 바꾼다 — 판이 뜰 때마다 새로 굽는다. */
 export async function setProxyToken(segmentId: number, hash: string): Promise<boolean> {
-  return !!(await one(itemsPool, `UPDATE org_agent_run_segment SET proxy_token_hash=$2, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [segmentId, hash]));
+  return !!(await one(dataStores.agents(itemsPool), `UPDATE org_agent_run_segment SET proxy_token_hash=$2, updated_at=now() WHERE id=$1 AND state<>'ended' RETURNING id`, [segmentId, hash]));
 }
 /** 프록시 토큰 → 열린 구간의 실행. 끝난 구간이면 null. */
 export async function runByProxyToken(hash: string): Promise<{ runId: number; identity: string | null } | null> {
@@ -297,18 +302,18 @@ export async function runByProxyToken(hash: string): Promise<{ runId: number; id
 }
 /** 띄우기를 뒤로 미룬다 — retryMs 뒤에 다시 쥘 수 있다. */
 export async function postponeSegment(id: number, retryMs: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until=now() + make_interval(secs => $2::float8 / 1000), updated_at=now() WHERE id=$1 AND state='starting'`, [id, retryMs]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_run_segment SET lease_until=now() + make_interval(secs => $2::float8 / 1000), updated_at=now() WHERE id=$1 AND state='starting'`, [id, retryMs]);
 }
 /** 띄우다 멈춘 구간을 이어받는다(임대가 지난 것만). 쥔 쪽 하나만 돌려받는다. */
 export async function reclaimSegment(id: number, leaseSec: number): Promise<SegmentRow | null> {
-  return segOf(await one(itemsPool,
+  return segOf(await one(dataStores.agents(itemsPool),
     `UPDATE org_agent_run_segment SET attempts=attempts+1, lease_until=now() + make_interval(secs => $2), updated_at=now()
       WHERE id=$1 AND state='starting' AND (lease_until IS NULL OR lease_until < now()) RETURNING ${SEG_COLS}`, [id, leaseSec]));
 }
 
 // ── 더 들어갈 말 ───────────────────────────────────────────────────────────────────────────
 export async function addInput(c: Tx, runId: number, kind: InputRow["kind"], text: string, attachments: AttachmentRef[] = []): Promise<void> {
-  await c.query(`INSERT INTO org_agent_run_input(run_id, kind, text, attachments) VALUES ($1,$2,$3,$4::jsonb)`, [runId, kind, text, J(attachments)]);
+  await dataStores.agents(c).query(`INSERT INTO org_agent_run_input(run_id, kind, text, attachments) VALUES ($1,$2,$3,$4::jsonb)`, [runId, kind, text, J(attachments)]);
 }
 /** 이 실행에 들어온 말 — unreadOnly 면 모델이 아직 안 읽은 것만. */
 export async function inputsOf(db: Db, runId: number, unreadOnly: boolean): Promise<InputRow[]> {
@@ -317,22 +322,22 @@ export async function inputsOf(db: Db, runId: number, unreadOnly: boolean): Prom
 }
 /** 이 구간에 아직 안 보낸 말을 보낸 것으로 적고 돌려준다. */
 export async function takeInputs(c: Tx, runId: number, segmentId: number): Promise<InputRow[]> {
-  return (await q(c,
+  return (await q(dataStores.agents(c),
     `UPDATE org_agent_run_input SET sent_segment=$2, sent_at=now() WHERE run_id=$1 AND read_at IS NULL AND sent_segment IS DISTINCT FROM $2
      RETURNING id, run_id, kind, text, attachments, sent_segment, sent_at`, [runId, segmentId]))
     .map((r) => num(r, ["id", "run_id", "sent_segment"]) as unknown as InputRow).sort((a, b) => a.id - b.id);
 }
 /** 구간의 첫 말에 실은 것 — 보낸 때와 읽은 때를 같게 적는다. 도는 중에 건넨 말과 이것으로 가른다(run-saves 의 저장 지점). */
 export async function loadInputs(c: Db, runId: number, segmentId: number, ids: readonly number[]): Promise<void> {
-  if (ids.length) await c.query(`UPDATE org_agent_run_input SET read_at=now(), sent_at=now(), sent_segment=$3 WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
+  if (ids.length) await dataStores.agents(c).query(`UPDATE org_agent_run_input SET read_at=now(), sent_at=now(), sent_segment=$3 WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
 }
 export async function markRead(c: Db, runId: number, segmentId: number, ids: readonly number[]): Promise<void> {
-  if (ids.length) await c.query(`UPDATE org_agent_run_input SET read_at=now(), sent_segment=$3, sent_at=COALESCE(sent_at, now()) WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
+  if (ids.length) await dataStores.agents(c).query(`UPDATE org_agent_run_input SET read_at=now(), sent_segment=$3, sent_at=COALESCE(sent_at, now()) WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
 }
 
 /** 이 구간이 받아 간 말을 못 읽은 것으로 돌려놓는다 — 한 일 없이 끝난 구간을 없던 것으로 치고 다시 할 때. except 는 이어 갈 기록에 이미 든 말이다. */
 export async function unreadInputs(c: Tx, runId: number, segmentId: number, except: readonly number[] = []): Promise<void> {
-  await c.query(`UPDATE org_agent_run_input SET read_at=NULL, sent_segment=NULL, sent_at=NULL WHERE run_id=$1 AND sent_segment=$2 AND NOT id = ANY($3::bigint[])`, [runId, segmentId, except as number[]]);
+  await dataStores.agents(c).query(`UPDATE org_agent_run_input SET read_at=NULL, sent_segment=NULL, sent_at=NULL WHERE run_id=$1 AND sent_segment=$2 AND NOT id = ANY($3::bigint[])`, [runId, segmentId, except as number[]]);
 }
 
 /** 띄웠지만 아무 일도 하지 않은 구간을 닫는다 — 실어 보낸 말은 다음 구간이 다시 싣는다. */
@@ -344,7 +349,7 @@ export async function dropSegment(c: Tx, runId: number, segmentId: number): Prom
 const waitOf = (r: Record<string, unknown> | undefined): WaitRow | null => num(r, ["id", "run_id"]) as unknown as WaitRow | null;
 const WAIT_COLS = `id, run_id, kind, state, ask, approval_id, answer_by`;
 export async function insertWait(c: Tx, runId: number, kind: WaitRow["kind"], ask: unknown, approvalId: string | null, answerBy: Date): Promise<WaitRow> {
-  return waitOf(await one(c, `INSERT INTO org_agent_wait(run_id, kind, ask, approval_id, answer_by) VALUES ($1,$2,$3::jsonb,$4,$5) RETURNING ${WAIT_COLS}`, [runId, kind, J(ask), approvalId, answerBy]))!;
+  return waitOf(await one(dataStores.agents(c), `INSERT INTO org_agent_wait(run_id, kind, ask, approval_id, answer_by) VALUES ($1,$2,$3::jsonb,$4,$5) RETURNING ${WAIT_COLS}`, [runId, kind, J(ask), approvalId, answerBy]))!;
 }
 export async function getWait(db: Db, id: number): Promise<WaitRow | null> { return waitOf(await one(db, `SELECT ${WAIT_COLS} FROM org_agent_wait WHERE id=$1`, [id])); }
 export async function openWait(db: Db, runId: number): Promise<WaitRow | null> {
@@ -354,7 +359,7 @@ export async function waitByApproval(approvalId: string): Promise<WaitRow | null
   return waitOf(await one(itemsPool, `SELECT ${WAIT_COLS} FROM org_agent_wait WHERE kind='approval' AND approval_id=$1 AND state IN ('open','deciding') ORDER BY id DESC LIMIT 1`, [approvalId]));
 }
 export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["state"]>, to: WaitRow["state"], answer?: { by: string; value: unknown }): Promise<boolean> {
-  return !!(await one(c, `UPDATE org_agent_wait SET state=$3, answer=COALESCE($4::jsonb, answer), answered_by=COALESCE($5, answered_by), updated_at=now() WHERE id=$1 AND state = ANY($2::text[]) RETURNING id`,
+  return !!(await one(dataStores.agents(c), `UPDATE org_agent_wait SET state=$3, answer=COALESCE($4::jsonb, answer), answered_by=COALESCE($5, answered_by), updated_at=now() WHERE id=$1 AND state = ANY($2::text[]) RETURNING id`,
     [id, from as string[], to, answer ? J(answer.value) : null, answer?.by ?? null]));
 }
 
@@ -384,7 +389,7 @@ export async function overdueWaits(limit = 100): Promise<WaitRow[]> {
 }
 /** 판정을 묻다가 멈춘 승인을 다시 연다. */
 export async function reopenStuckDecisions(): Promise<number> {
-  return (await itemsPool.query(`UPDATE org_agent_wait SET state='open', updated_at=now() WHERE state='deciding' AND updated_at < now() - interval '1 minute'`)).rowCount ?? 0;
+  return (await dataStores.agents(itemsPool).query(`UPDATE org_agent_wait SET state='open', updated_at=now() WHERE state='deciding' AND updated_at < now() - interval '1 minute'`)).rowCount ?? 0;
 }
 export async function undeliveredConversations(limit = 100): Promise<number[]> {
   return (await q(itemsPool, `SELECT DISTINCT conversation_id AS id FROM org_agent_event WHERE delivered_at IS NULL AND NOT dropped AND (next_try_at IS NULL OR next_try_at <= now()) LIMIT $1`, [limit])).map((r) => Number(r.id));
@@ -393,12 +398,20 @@ export async function undeliveredConversations(limit = 100): Promise<number[]> {
 export async function unclosedPolicies(limit = 100): Promise<number[]> {
   return (await q(itemsPool, `SELECT id FROM org_agent_run WHERE ended_at IS NOT NULL AND NOT policy_closed ORDER BY id LIMIT $1`, [limit])).map((r) => Number(r.id));
 }
-export async function markPolicyClosed(runId: number): Promise<void> { await itemsPool.query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1 AND ended_at IS NOT NULL`, [runId]); }
+export async function markPolicyClosed(runId: number): Promise<void> { await dataStores.agents(itemsPool).query(`UPDATE org_agent_run SET policy_closed=true WHERE id=$1 AND ended_at IS NOT NULL`, [runId]); }
 /** 보낸 사건 · 받은 이벤트 열쇠 · 앱 사이의 부름은 30일. 실행과 답은 대화의 기록이라 남긴다. */
 export async function pruneRuntime(days = 30): Promise<number> {
   if (!(await one(itemsPool, `SELECT to_regclass('org_agent_event') AS t`))?.t) return 0;   // 이관 전
-  const a = (await itemsPool.query(`DELETE FROM org_agent_event WHERE at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
-  const b = (await itemsPool.query(`DELETE FROM org_agent_inbound WHERE received_at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
-  const c = (await itemsPool.query(`DELETE FROM org_app_function_call WHERE created_at < now() - make_interval(days => $1)`, [days]).catch((e) => { if (notMigrated(e)) return { rowCount: 0 }; throw e; })).rowCount ?? 0;
+  const a = (await dataStores.agents(itemsPool).query(`DELETE FROM org_agent_event WHERE at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
+  const b = (await dataStores.agents(itemsPool).query(`DELETE FROM org_agent_inbound WHERE received_at < now() - make_interval(days => $1)`, [days])).rowCount ?? 0;
+  const c = (await dataStores.apps(itemsPool).query(`DELETE FROM org_app_function_call WHERE created_at < now() - make_interval(days => $1)`, [days]).catch((e) => { if (notMigrated(e)) return { rowCount: 0 }; throw e; })).rowCount ?? 0;
   return a + b + c;
+}
+
+/** 원래 결과와 같은 실행에 과업 증빙을 붙인다. 중복 정비가 앞선 완료를 검토 상태로 되돌리지 않는다. */
+export async function storeTaskProof(run:number, task:number, evidence:import("../apps/task-proof.js").TaskProof, db:Db=itemsPool) {
+  const result=await dataStores.agents(db).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskProof}',$2::jsonb)
+    WHERE id=$1 AND ended_at IS NOT NULL AND work IS NOT NULL
+      AND NOT (work ? 'taskProof')`, [run,JSON.stringify({id:task,...evidence})]);
+  return result.rowCount===1;
 }

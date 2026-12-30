@@ -1,17 +1,15 @@
-// v6 휴지통 capability — 삭제됨 조회 + 복원(공통 경로). 삭제는 엔티티별(knowledge_delete·category_delete·
-//  project_delete_v6)이 담당하고, 여기는 그것들이 남긴 감사 스냅샷을 한곳에서 보여주고 되돌린다.
+// 옛 주소와 도구는 그대로 유지하고, 각 앱이 등록한 복구 범위와 복원 절차를 호출한다.
 //  scope='memory'(공유 평면). 복원은 ⚠ 사람(웹)만 — 에이전트(MCP)는 403(파괴/되돌리기는 사람 큐레이션).
 import { z } from "zod";
 import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
 import { listDeleted, countDeleted, getDeleteSnapshot, purgeDeleted, isDeletedNow, previewOf, deletedTaskRootId, TRASH_ENTITIES, type DeletedRow, type TrashEntity } from "../v6/trash-store.js";
 import { auditOrgContent } from "../v6/content-audit.js";
-import { restoreSource, countTrashedFileSources } from "../v6/source-store.js";
-import { restoreKnowledge } from "../v6/knowledge-store.js";
+import { canSeeSource, countTrashedFileSources } from "../v6/source-store.js";
+import { deletionImpact, recoveries, recoveryPreview } from "../apps/recovery.js";
 import { withPointerMask } from "./knowledge/shared.js";
-import { restoreProject } from "../v6/project-store.js";
-import { restoreCategory } from "../v6/category-store.js";
-import { canSeeProjectRowVis, projectVisFor, type ProjectVis, type Viewer } from "../v6/visibility.js";
+
+import { canSeeKnowledge, canSeeProjectRow, canSeeProjectRowVis, projectVisFor, type ProjectVis, type Viewer } from "../v6/visibility.js";
 import { isAdmin } from "./principal.js";
 import { permits } from "../auth/permissions.js";
 import { INJECTED_DOC_ADMIN_ONLY } from "./knowledge/shared.js";
@@ -97,6 +95,29 @@ export async function canRestore(before: Record<string, unknown>, entity: string
   return true;   // 카테고리 — 조직 공용 분류축
 }
 
+const deleteImpact: Capability = {
+  name:"content_delete_impact",
+  title:"삭제 영향 확인",
+  description:"현재 항목을 지우면 함께 지워지거나 연결이 풀리는 항목의 종류와 개수를 확인한다.",
+  scope:"memory",
+  input:{entity_type:z.enum(ENTITIES),entity_key:z.string().min(1)},
+  expose:{mcp:true,rest:[{method:"GET",paths:["/api/ui/deleted/impact"],parse:req=>({
+    entity_type:entityOf(req.query?.entity_type),entity_key:String(req.query?.entity_key??""),
+  })}]},
+  handler:async(input:any,_user:any,ctx:any)=>{
+    const entity=entityOf(input.entity_type) as TrashEntity;
+    const key=String(input.entity_key??"");
+    if(!key || (entity!=="knowledge" && (!/^[1-9][0-9]*$/.test(key) || Number(key)>2147483647)))
+      throw new HttpError(400,"삭제할 항목을 선택해 주세요.");
+    const viewer:Viewer=ctx?.viewer??null;
+    const visible=entity==="knowledge" ? await canSeeKnowledge(key,viewer)
+      : entity==="project" ? await canSeeProjectRow(Number(key),viewer)
+      : entity==="source" ? await canSeeSource(Number(key),viewer) : true;
+    if(!visible) throw new HttpError(404,"삭제할 항목을 찾을 수 없습니다.");
+    return deletionImpact(entity,key);
+  },
+};
+
 const deletedList: Capability = {
   name: "deleted_list",
   title: "삭제됨(휴지통)",
@@ -155,7 +176,7 @@ const trashCounts: Capability = {
       countDeleted({ gate: viewer !== null, visibleListIds: pv?.lists ? [...pv.lists] : null, privateViewer: pv?.privateViewer ?? null }),
       countTrashedFileSources(ctx?.viewer, undefined, personalRootMember(_user ?? {})),
     ]);
-    return { knowledge: c.knowledge, project: c.project, source: c.source, files };
+    return { ...c, files };
   },
 };
 
@@ -164,8 +185,8 @@ const contentRestore: Capability = {
   title: "삭제 복원",
   description:
     "삭제된 항목을 감사 스냅샷(마지막 delete 의 before)으로 재적재한다. entity=knowledge|project|category|source, " +
-    "key=name(지식)|id(프로젝트/카테고리/자료). 본문/메타는 삭제 시점 그대로 복구되고, 복원 사실은 감사 op='restore' 로 남는다. " +
-    "⚠ 자식·연결(카테고리/프로젝트/활동 링크 등)은 삭제 시 cascade 됐으므로 복원되지 않는다(본체만). " +
+    "key=name(지식)|key(분류)|id(프로젝트/자료). 본문과 함께 보관된 과업·댓글·분류·인용 관계도 복원한다. " +
+    "연결 기록이 없는 이전 삭제분은 본문만 복구한다. 새 항목과 충돌하면 전체를 취소한다. " +
     "⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 판정함에 남는다. 허락하면 되살아난다. 카테고리 복원은 context 권한이 필요하다.",
   scope: "memory",
   input: { entity: z.enum(ENTITIES), key: z.string().min(1) },
@@ -203,11 +224,7 @@ const contentRestore: Capability = {
       throw new HttpError(403, INJECTED_DOC_ADMIN_ONLY);
     }
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    let item: unknown;
-    if (input.entity === "knowledge") item = await restoreKnowledge(before, writeCtx);
-    else if (input.entity === "project") item = await restoreProject(before, writeCtx);
-    else if (input.entity === "source") item = await restoreSource(before, writeCtx);
-    else item = await restoreCategory(before, writeCtx);
+    const item = await recoveries[input.entity as TrashEntity].restore(before,writeCtx);
     return { restored: true, entity: input.entity, key: input.key, item };
   },
 };
@@ -237,7 +254,8 @@ const contentSnapshot: Capability = {
     if (!before || !(await canRestore(before, input.entity, ctx?.viewer ?? null)) || !(await isDeletedNow(input.entity, input.key))) {
       throw new HttpError(404, `휴지통에 없는 항목입니다(entity=${input.entity}, key=${input.key})`);
     }
-    return { preview: previewOf(input.entity, input.key, before) };
+    const recovery = await recoveryPreview(input.entity, input.key, before);
+    return { preview: { ...previewOf(input.entity, input.key, before),...recovery } };
   },
 };
 
@@ -282,4 +300,4 @@ const contentPurge: Capability = {
   },
 };
 
-export const trashCapabilities: Capability[] = [deletedList, trashCounts, ...withPointerMask([contentRestore], "item"), contentSnapshot, contentPurge];
+export const trashCapabilities: Capability[] = [deletedList, trashCounts, deleteImpact, ...withPointerMask([contentRestore], "item"), contentSnapshot, contentPurge];

@@ -18,7 +18,7 @@ import {
   wkTrackEditor,
 } from './wiki-data.js';
 import { wkMarkRead, wkRecordVisit, wkTick } from './wiki-ui.js';
-import { confirmDialog } from './ui-primitives.js';
+import { confirmKnowledgeRejection } from './deletion-preview.js';
 import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
 import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
@@ -332,7 +332,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       acts.push(el('button', {
         class: 'btn btn-ghost btn-sm', text: '✕ 반려',
         onclick: async () => {
-          if (!(await confirmDialog({ title: '이 지식을 반려할까요?', note: '반려하면 휴지통으로 갑니다. 휴지통에서 복원할 수 있습니다.', confirmText: '반려', danger: true }))) return;
+          if (!await confirmKnowledgeRejection(k.name)) return;
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/delete', { method: 'POST' });
             toast('반려하고 휴지통으로 보냈습니다.'); location.hash = '#/knowledge';

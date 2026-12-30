@@ -5,6 +5,7 @@
 //     이 다리에는 단추가 없어 에이전트가 되묻지 못한다. 단추 · 진행 표시 · 중단은 메신저 모듈(대화 방식을 켠 다리)의 것이다.
 //  ② 답 보내기: 실행마다 답할 자리(채널 · 스레드)를 적어 두고, 받는 쪽이 3초마다 끝난 실행을 훑어 임대(next_try_at)를 조건부로 잡은 쪽 하나만 그 스레드에 보내고 replied_at 을 적는다
 //     (실행의 끝은 다른 프로세스에서 날 수 있어 끝 갈고리 대신 훑는다 — 청/녹 두 슬롯이 함께 훑어도 잡기가 하나로 묶는다).
+import { dataStores } from "../../db/data-stores.js";
 import { isDeepStrictEqual } from "node:util";
 import { itemsPool } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
@@ -86,16 +87,16 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
         keep.push(r.seq);
       }
     }
-    await c.query(`DELETE FROM ${T_ROUTE} WHERE bridge_id=$1 AND seq <> ALL($2::int[])`, [bridgeId, keep]);
+    await dataStores.agents(c).query(`DELETE FROM ${T_ROUTE} WHERE bridge_id=$1 AND seq <> ALL($2::int[])`, [bridgeId, keep]);
     for (const r of routes) {
       if (keep.includes(r.seq)) continue;
-      await c.query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
+      await dataStores.agents(c).query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
         [bridgeId, r.seq, r.agent_key, JSON.stringify(r.match), r.routine, r.external, r.enabled, actor]);
       // 순서가 바뀌었어도 은퇴로 꺼진 호출이면 다시 지정할 때까지 일반 대화로 넘기지 않는다.
       const stopped = !r.enabled && previous.find(x => x.tracks_retirement && same(x, r)
         && (x.retired_at || (x.enabled && retired.has(r.agent_key))));
       if (stopped) {
-        await c.query(`UPDATE ${T_ROUTE} SET retired_at=COALESCE($3::timestamptz, now()) WHERE bridge_id=$1 AND seq=$2`,
+        await dataStores.agents(c).query(`UPDATE ${T_ROUTE} SET retired_at=COALESCE($3::timestamptz, now()) WHERE bridge_id=$1 AND seq=$2`,
           [bridgeId, r.seq, stopped.retired_at]);
         r.retired = true;
       }
@@ -107,7 +108,7 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
 }
 /** 다리를 지울 때 그 경로도 지운다. */
 export async function removeAgentRoutes(bridgeId: string): Promise<void> {
-  try { await itemsPool.query(`DELETE FROM ${T_ROUTE} WHERE bridge_id = $1`, [bridgeId]); } catch (e) { if (!missing(e)) throw e; }
+  try { await dataStores.agents(itemsPool).query(`DELETE FROM ${T_ROUTE} WHERE bridge_id = $1`, [bridgeId]); } catch (e) { if (!missing(e)) throw e; }
 }
 
 /** 그 자리에 맞는 경로(없으면 null). */
@@ -260,7 +261,7 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   }
   //  실행은 접수됐다 — 답할 자리를 적지 못해도 «넘기지 못함» 으로 남기지 않는다(실행은 돈다 · 다시 묻게 하면 겹친다 — R1 F10). 답이 안 올라갈 수 있음을 상태에 남긴다.
   try {
-    await itemsPool.query(`INSERT INTO ${T_RUN}(run_id, bridge_id, agent_key, event_key, channel, thread_ts, external, signal, private, sender, route_seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    await dataStores.agents(itemsPool).query(`INSERT INTO ${T_RUN}(run_id, bridge_id, agent_key, event_key, channel, thread_ts, external, signal, private, sender, route_seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [runId, r.bridge.id, agent.key, key, place.channel, place.thread_ts, external, signal, priv, place.sender, route.seq]);
   } catch (e) {
     setError(r, `실행 #${runId}(에이전트 '${agent.key}')의 답할 자리를 적지 못했습니다 — 답이 스레드에 안 올라갈 수 있습니다: ${shortError(e)}`);
@@ -300,14 +301,14 @@ export async function sweepAllReplies(): Promise<number> {
 
 /** 그 다리의 아직 보내지 않은 답을 닫는다(다리를 껐거나 지웠다 — 다시 켰을 때 묵은 답이 늦게 올라가지 않게 · R1 F12). 닫은 수. */
 export async function closeOpenReplies(bridgeId: string, why: string): Promise<number> {
-  try { return (await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE bridge_id = $1 AND replied_at IS NULL`, [bridgeId, why.slice(0, 500)])).rowCount ?? 0; }
+  try { return (await dataStores.agents(itemsPool).query(`UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE bridge_id = $1 AND replied_at IS NULL`, [bridgeId, why.slice(0, 500)])).rowCount ?? 0; }
   catch (e) { if (missing(e)) return 0; throw e; }
 }
 
 async function sweepReceiver(r: Receiver): Promise<number> {
   //  기한이 지난 것은 닫는다(받는 쪽이 오래 내려가 있었다 — 흔적 없이 남기지 않는다 · R1 F12).
   try {
-    const expired = (await itemsPool.query(
+    const expired = (await dataStores.agents(itemsPool).query(
       `UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE bridge_id = $1 AND replied_at IS NULL AND created_at < now() - make_interval(hours => $3::int)`,
       [r.bridge.id, `기한 지남 — 실행 뒤 ${REPLY_EXPIRE_HOURS}시간 안에 보내지 못했습니다`, REPLY_EXPIRE_HOURS])).rowCount ?? 0;
     if (expired) setError(r, `에이전트의 답 ${expired}개를 기한(${REPLY_EXPIRE_HOURS}시간) 안에 보내지 못해 닫았습니다`);
@@ -324,11 +325,11 @@ async function sweepReceiver(r: Receiver): Promise<number> {
   for (const x of rows) {
     //  한 번만 — 잡은 쪽만 보낸다(두 슬롯 · 두 받는 쪽이 함께 훑어도).
     //   잡기는 임대다(2분) — 보내고 나서야 «보냄»(replied_at)을 적는다. 보내는 중에 프로세스가 죽으면(롤 · 재시작) 임대가 끝난 뒤 남은 조각부터 다시 보낸다(격리 리뷰 2단계 R3 F11).
-    const won = (await itemsPool.query(`UPDATE ${T_RUN} SET next_try_at = now() + interval '2 minutes' WHERE run_id = $1 AND replied_at IS NULL AND (next_try_at IS NULL OR next_try_at <= now()) RETURNING run_id`, [x.run_id])).rowCount;
+    const won = (await dataStores.agents(itemsPool).query(`UPDATE ${T_RUN} SET next_try_at = now() + interval '2 minutes' WHERE run_id = $1 AND replied_at IS NULL AND (next_try_at IS NULL OR next_try_at <= now()) RETURNING run_id`, [x.run_id])).rowCount;
     if (!won) continue;
     //  멈춘 · 물러난(지운) 에이전트의 답은 보내지 않는다 — 멈추기 전에 모은 자료로 만든 답이 그 뒤에 나가지 않게(R1 F13).
     if (x.stage !== "working" && x.stage !== "learning" && x.stage !== "probation") {
-      await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE run_id = $1`, [x.run_id, `에이전트가 ${x.stage === "paused" ? "멈춤" : x.stage === "retired" ? "물러남" : "없음"} 상태라 답을 보내지 않았습니다`]).catch(() => {});
+      await dataStores.agents(itemsPool).query(`UPDATE ${T_RUN} SET replied_at = now(), reply_error = $2 WHERE run_id = $1`, [x.run_id, `에이전트가 ${x.stage === "paused" ? "멈춤" : x.stage === "retired" ? "물러남" : "없음"} 상태라 답을 보내지 않았습니다`]).catch(() => {});
       continue;
     }
     const body = x.status === "done"
@@ -341,17 +342,17 @@ async function sweepReceiver(r: Receiver): Promise<number> {
       for (; done < chunks.length; done++) {
         const t = await r.hooks.postReply!(r, x.channel, x.thread_ts, chunks[done]);
         //  조각마다 보낸 수를 적는다 — 이어 보낼 때 이미 올린 조각을 다시 올리지 않게.
-        await itemsPool.query(`UPDATE ${T_RUN} SET sent_chunks = $2, reply_ts = reply_ts || $3::text[] WHERE run_id = $1`, [x.run_id, done + 1, t ? [t] : []]).catch(() => {});
+        await dataStores.agents(itemsPool).query(`UPDATE ${T_RUN} SET sent_chunks = $2, reply_ts = reply_ts || $3::text[] WHERE run_id = $1`, [x.run_id, done + 1, t ? [t] : []]).catch(() => {});
         if (t) ts.push(t);
       }
-      await itemsPool.query(`UPDATE ${T_RUN} SET replied_at = now(), next_try_at = NULL, reply_error = NULL WHERE run_id = $1`, [x.run_id]).catch(() => {});
+      await dataStores.agents(itemsPool).query(`UPDATE ${T_RUN} SET replied_at = now(), next_try_at = NULL, reply_error = NULL WHERE run_id = $1`, [x.run_id]).catch(() => {});
       sent++;
     } catch (e) {
       //  잠깐의 막힘(속도 · 슬랙 고장 · 시간 초과)이면 보낸 조각 수를 적고 잡기를 풀어 뒤에 이어 보낸다. 다시 보내도 같은 실패이거나 다섯 번째면 포기하고 다리 상태에 남긴다(R1 F7).
       const why = shortError(e);
       const attempts = (Number(x.attempts) || 0) + 1;
       const again = retryableReplyError(why) && attempts < REPLY_MAX_ATTEMPTS;
-      await itemsPool.query(
+      await dataStores.agents(itemsPool).query(
         `UPDATE ${T_RUN} SET attempts = $2, sent_chunks = $3, reply_error = $4,
                 replied_at = CASE WHEN $5::boolean THEN NULL ELSE now() END, next_try_at = CASE WHEN $5::boolean THEN now() + make_interval(secs => $6::int) ELSE NULL END
           WHERE run_id = $1`,
@@ -365,7 +366,7 @@ async function sweepReceiver(r: Receiver): Promise<number> {
 
 /** 보존 — 답할 자리 기록은 30일. */
 export async function pruneAgentRuns(days = 30): Promise<number> {
-  try { return (await itemsPool.query(`DELETE FROM ${T_RUN} WHERE created_at < now() - make_interval(days => $1::int)`, [days])).rowCount ?? 0; }
+  try { return (await dataStores.agents(itemsPool).query(`DELETE FROM ${T_RUN} WHERE created_at < now() - make_interval(days => $1::int)`, [days])).rowCount ?? 0; }
   catch (e) { if (missing(e)) return 0; throw e; }
 }
 

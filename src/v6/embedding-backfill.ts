@@ -7,6 +7,7 @@
 //
 //  재진입/재실행 안전: 기본 모드는 embedding_vector IS NULL 잔여만 집어 갱신 → 중단/재실행해도 채운 행은 안 건드린다.
 //  config: org_runtime_config.embedding_config(DB) 우선, 비면 env(EMBEDDINGS_*) 시드 — 모든 타깃 공유(같은 모델·차원).
+import { registeredTable } from "../db/data-stores.js";
 import { boundTenantId, itemsPool } from "../db/client.js";
 import { perTenantState } from "../org/tenant-context.js";
 import {
@@ -237,7 +238,7 @@ export async function runEmbeddingBackfill(opts: {
         if (!vec || !vec.length) continue;
         //  쓰는 순간에도 대상인지 다시 본다(#5169) — 임베딩은 CPU 백엔드에서 배치당 수십 초가 걸려, 그 사이 대상에서 빠진 행
         //   (검색 제외로 바뀌어 벡터를 비운 지식 · 보관된 지식)에 벡터를 도로 써 넣으면 아무도 다시 비우지 않는다.
-        const res = await itemsPool.query(
+        const res = await embeddingStore(target).query(
           `UPDATE ${target.table} SET embedding_vector=$2::vector, embedding_model=$3, embedding_updated_at=now()
              WHERE ${target.idCol}=$1 AND (${target.activeFilter})`,
           [(rows[i] as Record<string, unknown>)[target.idCol], toVectorLiteral(vec), provider.model],
@@ -434,14 +435,14 @@ async function embedOneChunk(provider: EmbeddingProvider, row: Record<string, un
   try {
     const [vec] = await provider.embed([t.buildText(row)]);
     if (!vec?.length || !vec.every(Number.isFinite) || !vec.some((x) => x !== 0)) throw new ChunkVectorInvalid("벡터가 비었거나 수가 아니다");
-    const res = await itemsPool.query(
+    const res = await embeddingStore(t).query(
       `UPDATE ${t.table} SET embedding_vector=$2::vector, embedding_model=$3, embedding_updated_at=now() WHERE id=$1 AND (${t.activeFilter})`,
       [row.id, toVectorLiteral(vec), provider.model]);
     return res.rowCount ?? 0;
   } catch (e) {
     if (!isRejectedInput(e) || !(await provider.isAvailable())) throw e;
     console.warn(`[embeddings] 조각 건너뜀 ${String(row.name)}#${String(row.seq)}: ${(e as Error)?.message}`);
-    await itemsPool.query(`UPDATE ${t.table} SET embedding_model=$2 WHERE id=$1`, [row.id, CHUNK_REJECTED]);
+    await embeddingStore(t).query(`UPDATE ${t.table} SET embedding_model=$2 WHERE id=$1`, [row.id, CHUNK_REJECTED]);
     return 0;
   }
 }
@@ -533,7 +534,7 @@ export async function markEmbeddingPending(
   const cfg = await resolveConfigFromDb();
   if (cfg.provider === "off") return;
   try {
-    await itemsPool.query(
+    await embeddingStore(target).query(
       `UPDATE ${target.table} SET embedding_vector=NULL, embedding_model=NULL, embedding_updated_at=NULL
          WHERE ${target.idCol}=$1 AND embedding_vector IS NOT NULL`,
       [id],
@@ -551,7 +552,7 @@ export async function markEmbeddingPending(
 //  어긋남)이 이 행을 계속 본다. best-effort: 벡터 칸이 없는 DB(임베딩 스키마 건너뜀)에선 할 일이 없다.
 export async function clearEmbedding(target: EmbeddingTarget, id: string | number): Promise<void> {
   try {
-    await itemsPool.query(
+    await embeddingStore(target).query(
       `UPDATE ${target.table} SET embedding_vector=NULL, embedding_model=NULL, embedding_updated_at=NULL
          WHERE ${target.idCol}=$1 AND embedding_vector IS NOT NULL`,
       [id],
@@ -565,7 +566,7 @@ export async function clearEmbedding(target: EmbeddingTarget, id: string | numbe
 async function purgeExcludedVectors(target: EmbeddingTarget): Promise<void> {
   if (!target.purgeFilter) return;
   try {
-    await itemsPool.query(
+    await embeddingStore(target).query(
       `UPDATE ${target.table} SET embedding_vector=NULL, embedding_model=NULL, embedding_updated_at=NULL
          WHERE (${target.purgeFilter}) AND embedding_vector IS NOT NULL`,
     );
@@ -589,3 +590,7 @@ export function nudgeAutoBackfill(): void {
 }
 /** 시험 전용 — 걸어 둔 nudge 도 도는 자동 스윕도 없나. 앞 단계 저장이 깨운 스윕(NUDGE_DELAY_MS 뒤)이 다음 단계의 측정과 겹치지 않게 기다릴 때 쓴다. */
 export function __autoBackfillIdle(): boolean { const own = autoSweep(); return !own.nudged && !own.queued; }
+
+function embeddingStore(target:EmbeddingTarget) {
+  return registeredTable(itemsPool,target.table,["knowledge","project","category","session_card","collect_unit","knowledge_chunk"]);
+}

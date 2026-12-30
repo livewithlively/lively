@@ -2,6 +2,7 @@
 //  ⚠ #4233(원준 2026-09-25): 분류를 팀에 할당하는 개념(team_category · 담당/이해관계)은 폐기했다 — 표도 부팅 때 지운다.
 //   권한은 scopes[]/projects[] 와 team_member 로 따로 정해진다(처음부터 분류 담당과 무관했다).
 //  itemsPool 직접 + q/one 헬퍼(domainmap/db) 재사용. 감사 org_content_audit(entity='team', entity_key=id) — category-store 동형.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { auditOrgContent, restoreSnapshot, type WriteCtx } from "./content-audit.js";
@@ -107,7 +108,7 @@ export async function createTeam(
   input: { key: string; name?: string; description?: string; body_md?: string; lead_member_id?: string },
   ctx?: WriteCtx,
 ): Promise<TeamRow> {
-  const row: TeamRow = await one(itemsPool, `
+  const row: TeamRow = await one(dataStores.identity(itemsPool), `
     INSERT INTO team(key, name, description, body_md, lead_member_id, state, created_at, updated_at)
     VALUES($1,$2,$3,$4,$5,'active',now(),now()) RETURNING ${TEAM_COLS}`,
     [input.key, input.name ?? null, input.description ?? null, input.body_md ?? null, input.lead_member_id ?? null]);
@@ -123,7 +124,7 @@ export async function updateTeam(
   const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS} FROM team WHERE id=$1`, [id]);
   if (!before) throw new Error(`팀 #${id} 없음`);
   // COALESCE($n, col): undefined→null→기존값 보존(부분 수정). lead_member_id 만 명시적 null 해제 허용($6 분기).
-  const row: TeamRow = await one(itemsPool, `
+  const row: TeamRow = await one(dataStores.identity(itemsPool), `
     UPDATE team SET
       key=COALESCE($2,key), name=COALESCE($3,name), description=COALESCE($4,description),
       body_md=COALESCE($5,body_md),
@@ -140,7 +141,7 @@ export async function updateTeam(
 export async function setTeamKind(id: number, kind: TeamKind, ctx?: WriteCtx): Promise<TeamRow> {
   const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
   if (!before) throw new Error(`팀 #${id} 없음`);
-  const row: TeamRow = await one(itemsPool, `UPDATE team SET kind=$2, updated_at=now() WHERE id=$1 RETURNING ${TEAM_COLS}, ${KIND("team")}`, [id, kind]);
+  const row: TeamRow = await one(dataStores.identity(itemsPool), `UPDATE team SET kind=$2, updated_at=now() WHERE id=$1 RETURNING ${TEAM_COLS}, ${KIND("team")}`, [id, kind]);
   await auditTeam(String(id), "update", before, row, ctx);
   return row;
 }
@@ -150,7 +151,7 @@ export async function setTeamAccess(id: number, access: { role: string | null; g
   const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS}, ${KIND("team")} FROM team WHERE id=$1`, [id]);
   if (!before) throw new Error(`팀 #${id} 없음`);
   const grants = Object.keys(access.grants).length ? JSON.stringify(access.grants) : null;
-  const row: TeamRow = await one(itemsPool,
+  const row: TeamRow = await one(dataStores.identity(itemsPool),
     `UPDATE team SET access_role=$2, access_grants=$3::jsonb, updated_at=now() WHERE id=$1 RETURNING ${TEAM_COLS}, ${KIND("team")}`, [id, access.role, grants]);
   await auditTeam(String(id), "update", before, row, ctx);
   return row;
@@ -160,7 +161,7 @@ export async function setTeamAccess(id: number, access: { role: string | null; g
 export async function deleteTeam(id: number, ctx?: WriteCtx): Promise<{ deleted: boolean; id: number }> {
   const before: TeamRow | undefined = await one(itemsPool, `SELECT ${TEAM_COLS} FROM team WHERE id=$1`, [id]);
   if (!before) throw new Error(`팀 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM team WHERE id=$1`, [id]);
+  await dataStores.identity(itemsPool).query(`DELETE FROM team WHERE id=$1`, [id]);
   await auditTeam(String(id), "delete", before, null, ctx);
   return { deleted: true, id };
 }
@@ -182,10 +183,10 @@ export async function setTeamMembers(
   const dedup = new Map<string, string>();
   for (const m of clean) dedup.set(m.member_id, m.role);
   const before = await q(itemsPool, `SELECT member_id, role FROM team_member WHERE team_id=$1`, [teamId]);
-  await itemsPool.query(`DELETE FROM team_member WHERE team_id=$1`, [teamId]);
+  await dataStores.identity(itemsPool).query(`DELETE FROM team_member WHERE team_id=$1`, [teamId]);
   let i = 0;
   for (const [member_id, role] of dedup) {
-    await itemsPool.query(
+    await dataStores.identity(itemsPool).query(
       `INSERT INTO team_member(team_id, member_id, role, sort) VALUES($1,$2,$3,$4)`, [teamId, member_id, role, i++]);
   }
   await auditTeam(String(teamId), "set_members", { members: before }, { members: [...dedup].map(([member_id, role]) => ({ member_id, role })) }, ctx);

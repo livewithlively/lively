@@ -6,7 +6,9 @@
 //   · 잠긴 자료에서 나온 근거 줄은 더 넓게 열린 문서에 싣지 않는다.
 //  지식 올리기는 코어의 저장 함수(upsertKnowledge)를 같은 트랜잭션에서 부른다 — 판(이력) · 감사가 다른 지식과 같은 길로 남는다.
 //   임베딩 표시와 본문의 [[연결]] 은 커밋 뒤로 미룬다(그 함수의 deferPost — 아직 커밋 안 된 행을 스스로 기다리지 않게).
+import { dataStores } from "../../db/data-stores.js";
 import { upsertKnowledge } from "../knowledge-store.js";
+import { principleStatement } from "./guidance-memory.js";
 import { sha256, day, num, maxRelease, TIER_KO, type Def, type ToolMeta, type Q, type RecordCtx, type Row } from "./service.js";
 
 const SYS: ToolMeta = { kind: "write", surfaces: ["system", "web"] };
@@ -28,7 +30,7 @@ const RECORD_CATEGORY = {
 async function recordCategoryKey(q: Q, now: string): Promise<string> {
   const hit = await q.one(`SELECT key FROM category WHERE key=$1 AND state='active'`, [RECORD_CATEGORY.key]);
   if (hit) return hit.key;
-  await q.all(`INSERT INTO category(key, name, should, origin, status, state, created_at, updated_at) VALUES ($1, $2, $3, 'system', 'confirmed', 'active', $4::timestamptz, $4::timestamptz)`,
+  await dataStores.brain(q.tx).query(`INSERT INTO category(key, name, should, origin, status, state, created_at, updated_at) VALUES ($1, $2, $3, 'system', 'confirmed', 'active', $4::timestamptz, $4::timestamptz)`,
     [RECORD_CATEGORY.key, RECORD_CATEGORY.name, RECORD_CATEGORY.should, now]);
   return RECORD_CATEGORY.key;
 }
@@ -61,11 +63,11 @@ async function publish(q: Q, c: RecordCtx, release: number | null, doc: Doc, dra
     { actor: "system", source: "record-draw" }, { db: q.tx, visibility: vis, deferPost: true, nameResolved: true });
   if (saved.post) c.after.push(saved.post);
   // 그린 문서의 표식과 공개범위 — 저장 함수는 고칠 때 공개범위를 바꾸지 않으므로 여기서 맞춘다(자리의 공개범위가 좁아지면 문서도 좁아진다).
-  await q.all(`UPDATE knowledge SET drawn_from=$2, visibility=$3 WHERE name=$1`, [name, `record:${kind}`, vis]);
+  await dataStores.brain(q.tx).query(`UPDATE knowledge SET drawn_from=$2, visibility=$3 WHERE name=$1`, [name, `record:${kind}`, vis]);
   q.note("knowledge", ["drawn_from"]);
-  await q.all(`DELETE FROM knowledge_member WHERE name=$1`, [name]);
+  await dataStores.brain(q.tx).query(`DELETE FROM knowledge_member WHERE name=$1`, [name]);
   if (vis === "members" && doc.audience) {
-    await q.all(`INSERT INTO knowledge_member(name, subject_kind, member_id)
+    await dataStores.brain(q.tx).query(`INSERT INTO knowledge_member(name, subject_kind, member_id)
                    SELECT $1, ra.subject_kind, ra.subject_id FROM record_audience ra WHERE ra.record_kind=$2 AND ra.record_id=$3 ON CONFLICT DO NOTHING`,
       [name, doc.audience.kind, doc.audience.id]);
   }
@@ -74,8 +76,8 @@ async function publish(q: Q, c: RecordCtx, release: number | null, doc: Doc, dra
   await q.del("record_doc_line", { doc_name: name });
   const seqs: Record<string, number> = {};
   for (const l of lines) if (l.label) { seqs[l.label] = (seqs[l.label] ?? 0) + 1; await q.ins("record_doc_line", { doc_name: name, label: l.label, seq: seqs[l.label], record_kind: l.kind, record_id: l.id }); }
-  for (const sid of new Set(sources)) await q.all(`INSERT INTO knowledge_source (name, source_id, relation) VALUES ($1, $2, 'cites') ON CONFLICT DO NOTHING`, [name, sid]);
-  for (const pid of new Set(projects)) await q.all(`INSERT INTO project_knowledge (project_id, name, relation) VALUES ($1, $2, 'required') ON CONFLICT DO NOTHING`, [pid, name]);
+  for (const sid of new Set(sources)) await dataStores.brain(q.tx).query(`INSERT INTO knowledge_source (name, source_id, relation) VALUES ($1, $2, 'cites') ON CONFLICT DO NOTHING`, [name, sid]);
+  for (const pid of new Set(projects)) await dataStores.projects(q.tx).query(`INSERT INTO project_knowledge (project_id, name, relation) VALUES ($1, $2, 'required') ON CONFLICT DO NOTHING`, [pid, name]);
   drawn.push(name);
 }
 
@@ -160,7 +162,7 @@ export function registerDraw(def: Def): void {
 
     // ── 일하는 방식 문서(에이전트마다) ──
     for (const a of await q.all(`SELECT * FROM agent WHERE stage <> 'retired' ORDER BY id`)) {
-      const ps = await q.all(`SELECT * FROM principle WHERE status='active' AND agent_id=$1 ORDER BY id`, [a.id]);
+      const ps = await q.all(`SELECT p.id, p.rationale_md, ${principleStatement} AS statement FROM principle p WHERE status='active' AND agent_id=$1 ORDER BY id`, [a.id]);
       const bs = await q.all(`SELECT * FROM boundary WHERE status='active' AND (agent_id=$1 OR agent_id IS NULL) ORDER BY id`, [a.id]);
       const rs = await q.all(`SELECT * FROM decision_right WHERE agent_id=$1 AND valid_to IS NULL ORDER BY area`, [a.id]);
       if (!ps.length && !bs.length && !rs.length) continue;

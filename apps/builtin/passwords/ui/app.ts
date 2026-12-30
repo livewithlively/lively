@@ -21,7 +21,7 @@
 //  ⚠ 모든 요청은 사람 문(apps/builtin/passwords/server/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
 //   데스크톱 앱이면 화면이 메인에 서명을 받아 싣는다(vapi). 서명 열쇠는 메인 밖으로 나오지 않는다.
 import { confirmDialog, copyText, el, icon, relTime, replaceKids, sayInto, sayPlain, secretInput, showCtxMenu, toast } from '@lively/ui';
-import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace } from '@lively/shell';
+import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, productOn, state } from '@lively/shell';
 import { connectState as connectStateOf, type ConnectAction, type ConnectState } from './connect.js';
 import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browserVault)
 import { syncThisComputer } from './sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
@@ -297,7 +297,7 @@ let ctx: { host: HTMLElement; st: VState; app: HTMLElement; detail: HTMLElement 
 
 export async function renderPasswords(host: HTMLElement): Promise<void> {
   //  암호 관리가 꺼진 워크스페이스(서버 vault/enabled.ts)는 주소로 들어온 사람에게 안내를 보여 준다.
-  if (!featureOn('vault')) {
+  if (!featureOn('vault') || !productOn(state.me, 'passwords')) {
     ctx = null;
     replaceKids(host, el('div', { class: 'pw-app pw-app-msg' }, el('div', { class: 'pw-locked' },
       el('span', { class: 'pw-locked-ic' }, icon('lock', 'pw-ic-lg')),

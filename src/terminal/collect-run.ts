@@ -132,6 +132,8 @@ export async function startCollectRun(user: LivelyUser, input: CollectRunStart =
   const direct = provider === "chatgpt" || (reading && (directOnlyApp(provider, appOf(input)) || await getClaudeCollectRunner() === "direct"));
   if (direct && !directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
   await refuseMemberOff(memberOf(user), input, provider);
+  const { optionalAppGate } = await import("../apps/optional-package-gate.js");
+  await optionalAppGate.assertConnect();
   //  한 사람(같은 워크스페이스)에 한 번에 하나 — 확인과 자리 잡기를 **같은 동기 구간**에서 한다. 사이에 await 이 끼면 사람이 누른
   //   «지금 수집» 과 기본 주기 틱(#4744)이 겹쳐 둘 다 통과한다(리뷰 2026-10-17). 중앙 모드는 한 프로세스가 여러 워크스페이스를 돈다 —
   //   구성원 id 는 워크스페이스 안에서만 유일하므로 워크스페이스로도 가른다.
@@ -216,13 +218,16 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
   const osUser = await resolveMemberOsUser(userSlug(user));
   const home = loginHomeOf(osUser);
   const dir = collectRunDir(home, runId);
-  const job = collectJob({
+  const configured = collectJob({
     runId, home, prompt,
     model: input.model, maxTurns: input.maxTurns ?? maxTurns, timeoutSec: input.timeoutSec, apps,
   });
+  const { collectOpening } = await import("../agent-runtime/collect-opening.js");
+  const { readGuide } = await import("../agent-runtime/guide-store.js");
+  const { job, report } = collectOpening(configured, mode, await readGuide(), mode === "collect" && input.trigger === "schedule");
   const started = new Date();
   const deadline = started.getTime() + job.timeoutSec * 1000 + GRACE_MS;
-  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan };
+  const reservation = { runId, member: memberOf(user), apps: job.apps, model: job.model, started, deadline: new Date(deadline), mode, plan, settings: report };
   if (!await reserveCollectRun(reservation)) throw new HttpError(409, "이미 도는 수집 실행이 있습니다. 끝난 뒤 다시 시작해 주세요");
   const rec: RunRec = {
     runId, owner, user, osUser, dir, deadline,
@@ -234,6 +239,7 @@ async function startCollectRunHeld(user: LivelyUser, input: CollectRunStart, own
       "job.json": JSON.stringify(job), "run.cjs": COLLECT_RUNNER_JS, "gate.cjs": COLLECT_GATE_JS, "cap.cjs": COLLECT_CAPTURE_JS,
     }));
     if (!/written/.test(wrote)) throw new HttpError(500, "수집 실행 파일을 쓰지 못했습니다");
+    await (await import("../apps/optional-package-gate.js")).optionalAppGate.assertConnect();
     const { createSession } = await import("./sessions.js");
     const s = await createSession(user, {
       kind: "collect", label: COLLECT_SESSION_LABEL, rootKey: "personal", subpath: "",

@@ -112,6 +112,10 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
 
   { const { r, t, u } = await give({ runRules: RULES }), run = await runOf(t), j = await job(t), dir = path.join(ROOT, T1.slug, `${t.id}-a1`, "out");
     chk("S2 ★ 접수 기록 · 실행 · 작업 · 판이 같은 폴더와 세션을 가리킨다", r.status === "ok" && t.status === "running" && t.attempt === 1 && t.task_dir === dir && u.dir === dir && j.cwd === dir && t.session_id === j.session_id && u.env.LIVELY_SESSION_ID === t.session_id && /^box-won-[0-9a-f]{8}$/.test(t.session_id) && Number(run.work.delegated) === Number(t.id), { r, t, j });
+    chk("S2a 격리한 중앙 실행기가 떠야 실제 전송한 시간 제한·안내 판·하네스를 확정한다",
+      run.segs[0].applied_settings?.kind === "delegated" && run.segs[0].applied_settings.received &&
+      run.segs[0].applied_settings.harness === t.harness && run.segs[0].applied_settings.timeoutSec === t.timeout_sec &&
+      run.segs[0].applied_settings.purpose === "collect",run.segs[0].applied_settings);
     chk("S2' ★ 접수할 때 고른 계정의 토큰으로 돌고, 실행과 작업이 도는 것으로 적힌다", t.ai_account === KIM && u.creds.anthropic === tok(2) && run.state === "running" && run.segs.length === 1 && run.segs[0].state === "running" && run.segs[0].why === "start" && run.segs[0].lease_until === null && j.status === "running" && j.boot_hash === null && j.node_id === "central", { run, j });
     chk("S2'' 지시와 실행 인자는 종전대로 간다 — 실행과 작업의 행에는 지시가 없다", u.files["prompt.txt"] === "자료를 정리해" && u.files["run.sh"].includes("--strict-mcp-config") && u.limits.runtime_sec === t.timeout_sec + 60 && !J([run, j]).includes("자료를 정리해"), { limits: u.limits, run: u.files["run.sh"].slice(-900) });
     chk("S2''' ★ 그 판의 라이블리 호출이 이 워크스페이스로 온다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [t.session_id]))[0]?.workspace_id === T1.id && (await revoked(t.session_id)) === false);
@@ -125,6 +129,25 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     await useGuide(true);
     const n = await give(); box.exit(n.u, [says("끝\u0000났다 \ud83d")]); await tick(); const nx = await task(n.t.id);
     chk("S3'' ★ 저장할 수 없는 글자(NUL · 반쪽 이모지)가 섞여도 끝을 적는다", nx.status === "done" && nx.result.summary.startsWith("끝났다"), nx); await clean("S3''"); }
+
+  { // 증류 앱이 현재 지정한 담당의 승인된 역할만 넣는다. 예전 수집 위탁에는 위의 원문을 유지한다.
+    await sql("INSERT INTO org_distill_agent(id,agent_key) VALUES(1,'keeper') ON CONFLICT (tenant_id,id) DO UPDATE SET agent_key='keeper'");
+    await sql("UPDATE agent SET charter_md='출처를 검토하고 원문과 판단을 구분한다.' WHERE key='keeper'");
+    const {t,u}=await give({agentBinding:"collect",runRules:RULES});
+    const run=await runOf(t);
+    chk("S3a 격리 수집 위탁은 확인한 담당의 역할과 원래 업무를 함께 전하고 수신 뒤에만 기록한다",
+      t.agent_key==="keeper" && t.agent_binding==="collect" && !!u &&
+      u.files["prompt.txt"].includes("출처를 검토하고 원문과 판단을 구분한다.") && u.files["prompt.txt"].endsWith("자료를 정리해") &&
+      run.segs[0].applied_settings.roleIncluded && run.segs[0].applied_settings.received,
+      {state:t.status,key:t.agent_key,binding:t.agent_binding,role:run.segs[0].applied_settings?.roleIncluded});
+    if (u) {box.exit(u,[says("끝")]); await tick();}
+    await clean("S3a");
+    await sql("UPDATE org_distill_agent SET agent_key=NULL WHERE id=1");
+    const stale=await give({agentBinding:"collect",runRules:RULES});
+    chk("S3b 증류 담당 권한을 잃으면 같은 입력을 다시 띄우지 않는다",
+      !stale.u && stale.t?.status==="failed",{state:stale.t?.status,reason:stale.r?.summary?.error});
+    await clean("S3b");
+  }
 
   // ── S4 실패 ──
   { const { t, u } = await give(); await sql(`INSERT INTO org_stranded_seen(source_id, task_id) VALUES (1, $1)`, [t.id]);

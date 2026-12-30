@@ -13,6 +13,18 @@ test("한 실행에 보충과 승인 결과를 합치고 같은 사건은 끝난
   assert.equal(turnTransition(active,{ ...submit, event: "01" }), "ignore");
   assert.equal(turnTransition(null,{ ...submit, repeated: true }), "ignore");
 });
+test("신규 요청은 서로 독립이고 응답은 앞선 요청의 상태에만 적용한다",()=>{
+  const current={...active,request:"r1"};
+  assert.equal(turnTransition(current,{...submit,request:"r2",kind:"request"}),"start");
+  assert.equal(turnTransition({...current,state:"waiting"},{...submit,request:"r2"}),"start");
+  assert.equal(turnTransition({...current,state:"finishing"},{...submit,request:"r2"}),"start");
+  assert.equal(turnTransition(current,{...submit,request:"r1",kind:"supplement"}),"supplement");
+  assert.equal(turnTransition({...current,state:"waiting"},{...submit,request:"r1",kind:"approval"}),"approval");
+  assert.equal(turnTransition(current,{...submit,request:"r2",kind:"supplement"}),"ignore");
+  assert.equal(turnTransition(current,{...submit,request:"r1",kind:"approval"}),"ignore");
+  assert.equal(turnTransition(null,{...submit,request:"r1",kind:"supplement"}),"ignore");
+  assert.equal(turnTransition(current,{action:"phase",request:"r2",phase:"idle"}),"ignore");
+});
 test("자리를 옮기거나 재시도하면 구간만 바꾼다. 끝난 일을 되살리지 않는다", () => {
   assert.equal(turnTransition(active,{ ...submit, harness: "codex" }), "move");
   for (const action of ["move","retry"] as const) {

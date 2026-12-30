@@ -4,6 +4,7 @@
 //  세션·프로젝트 조작은 side.ts(sessionCtxRows·projectCtxRows), 항해는 main.ts 가 hooks 로 준다.
 import { featureOn, state } from '../core.js';
 import { openSessionAgent } from './session-agent.js';
+import { openSessionRuns } from '../session-runs.js';
 import { type CtxRow } from './ctx-menu.js';
 import { copyLinkRow, copyRow, registerCtx, registerCtxCommon, registerCtxSurface, windowRow, type CtxEvent, type CtxPlace } from './ctx-registry.js';
 import { folderCtxRows, isInstancePinned, listCtxRows, projectCtxRows, sessText, sessionCtxRows, sideInstanceById, toggleInstancePin } from './side.js';
@@ -88,6 +89,7 @@ export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o
     isLiveSess(s) && !s.raw?.appId && !s.raw?.app_id;
   const mid: CtxRow[] = [
     ...(manageAgent ? [{ label: '세션 담당', icon: 'person', run: () => openSessionAgent(s.id) }] : []),
+    ...(isMineSess(s) && !s.raw?.incognito ? [{ label: '실행 이력', icon: 'clock', run: () => openSessionRuns({ session: s.id }) }] : []),
     ...(canMoveSess(s) ? [{ label: s.projectId ? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(at, s.id) }] : []),
     ...(canForkSess(s) ? [{ label: '세션 복제', icon: 'copy', run: () => hooks?.forkSession(at, s.id) }] : []),
     ...(share ? [{ label: '공유', icon: 'share', run: () => { openSharePopover(at, share); } }] : []),

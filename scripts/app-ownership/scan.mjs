@@ -35,13 +35,26 @@ function key(node) {
 }
 
 // sourceFile.getLineAndCharacterOfPosition은 파일 전체를 다시 나누지 않는다.
-export function scanSource(file, text) {
+// 실행 시점에는 저장소 연결이 실제 SQL을 해석한다. 여기서는 그 연결을 빠뜨린 직접 호출도 검출한다.
+// 동적으로 조립된 표와 초기화 절차는 실행 시점의 별도 검사 결과를 사용한다.
+function writeReceiver(node, source) {
+  for (let p = node.parent; p; p = p.parent) {
+    if (ts.isFunctionLike(p) || ts.isStatement(p)) return;
+    if (!ts.isCallExpression(p)) continue;
+    const call = p.expression;
+    if (ts.isPropertyAccessExpression(call) && call.name.text === "query") return call.expression.getText(source);
+    if (ts.isIdentifier(call) && ["q", "one", "single"].includes(call.text))
+      return p.arguments[0]?.getText(source);
+  }
+}
+
+export function scanSource(file, text, onWrite) {
   const features = [], sql = [], schedules = [], unresolved = [];
   const provider = /^(?:src\/(?:(?:ee\/)?capabilities|asks\/kinds)\/|apps\/builtin\/[^/]+\/server\/|src\/(?:tools\/db|org\/delivery\/http-tool-presets)\.ts$)/.test(file);
   const exportsTools = ["src/agent-runtime/contract.ts", "src/v6/record/access-spec.ts", "src/apps/manifest.ts"].includes(file);
   const schedule = /(?:\bjobs\s*:|insertCronJobIfAbsent|upsertCronJob|setInterval\s*\()/.test(text);
   if (!provider && !exportsTools && !schedule && !sqlHint.test(text)) return { features, sql, schedules, unresolved };
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, file === "src/org/delivery/http-tool-presets.ts", ts.ScriptKind.TS);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, !!onWrite || file === "src/org/delivery/http-tool-presets.ts", ts.ScriptKind.TS);
   const line = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
   const constants = new Map();
   for (const statement of source.statements) {
@@ -114,7 +127,15 @@ export function scanSource(file, text) {
     }
     if (!joined.has(node) && (isJoin(node) || ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) {
       const raw = isJoin(node) ? fragment(node) : node.getText(source).slice(1, -1);
-      if (sqlHint.test(raw)) sql.push(...scanSql(raw, line(node), constants));
+      if (sqlHint.test(raw)) {
+        const refs = scanSql(raw, line(node), constants);
+        sql.push(...refs);
+        if (onWrite) for (const row of refs) {
+          if (row.kind !== "write" || row.temporary || !row.table) continue;
+          const receiver = writeReceiver(node, source);
+          if (receiver) onWrite({file, table:row.table, line:row.line, receiver});
+        }
+      }
     }
     ts.forEachChild(node, visit);
   }

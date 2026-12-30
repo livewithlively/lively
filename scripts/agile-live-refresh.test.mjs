@@ -15,7 +15,9 @@ if (!chrome) { console.log('SKIP: Chrome unavailable; agile live refresh regress
 const STUBS = {
   '@lively/shell': (api) => `export const api=(...a)=>window[${JSON.stringify(api)}](...a), loadPeopleAvatars=async()=>{}, onPeopleChanged=()=>{}, peopleFaces=async()=>[],
     personDisplayName=()=>'검토자', personFace=()=>document.createElement('span'), state={me:{userId:'reviewer'}}, featureOn=()=>true,
-    spawnSession=async()=>null, pickRunNode=async()=>null, runPrefs=()=>({}), runAi=()=>null, deviceStore=(b)=>b;`,
+    spawnSession=async()=>null, pickRunNode=async()=>null, runPrefs=()=>({}), runAi=()=>null, deviceStore=(b)=>b,
+    canChooseAgent=()=>false, pickTaskRun=async()=>null;
+    export { selectedWork, keepWorkInPlan } from './lib/project-navigation.js';`,
   '@lively/ui': () => `export const toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, icon=()=>document.createElement('i');
     export { touchOnly, touchText } from './lib/touch-only.js';
     export { sayInto, sayPlain } from './lib/say.js';

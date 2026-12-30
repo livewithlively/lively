@@ -1,3 +1,4 @@
+import { preferencesFor, requestMessage, requestPreferences, sessionPreferences } from "../agent-runtime/entry-settings.js";
 import { rememberUsedModel } from "./last-used-model.js";
 // 세션 생성의 **단일 관문**(#3626 후속, 2026-09-08) — 홈(POST /api/ui/terminal/sessions)과 프로젝트
 //  (POST /api/ui/{v6/,}projects/:id/sessions)가 여기 한 곳을 지난다.
@@ -79,6 +80,8 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
     creationOrigin,
     agentKey: initialAgentKey(b.agent_key),
     sessionAssets: sessionChoices(b.session_assets),
+    sessionSettings: preferencesFor(sessionPreferences,b.session_settings),
+    requestSettings: preferencesFor(requestPreferences,b.request_settings),
     label: String(b.label ?? ""),
     rootKey: String(b.rootKey ?? ""), subpath: String(b.subpath ?? ""),
     harness: String(b.harness ?? ""),
@@ -349,6 +352,15 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   const me = idOf(user);
   checkAgentSession(user, input);
   checkOpening(user, input);
+  if (user.sessionCredential) {
+    const {assertChildScope}=await import("../agent-runtime/session-settings.js");
+    await assertChildScope(user,input.sessionAssets);
+  }
+  // 태스크·첨부를 반영한 뒤 노드와 중앙이 갈라지기 전에 한 번만 적용한다.
+  if (input.requestSettings) {
+    input.initialPrompt = requestMessage(input.initialPrompt ?? "", input.requestSettings);
+    if (input.initialPrompt.length > 20000) throw new HttpError(400,"답변 방식을 포함한 첫 요청은 20,000자까지 입력해 주세요.");
+  }
   if (opts.requestHeaders) await resolveCreationParent(input, opts.requestHeaders, me);
   const nodeId = String(opts.nodeId || "").trim();
   if (nodeId) {
@@ -363,8 +375,12 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     const session = await withPreissuedIdentity(relayUser, plan.createInput, (created, revoke) => {
       revokeIssued = revoke;
       return openConversationSession(created, me, nodeId,
-        () => relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites: opts.invites }),
-        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId);
+        () => {
+          // 대화 메모는 게이트웨이의 안내에서만 읽고 이번 답변 방식은 이미 첫 지시에 들어갔다.
+          const {sessionSettings:_session,requestSettings:_request,...remote}=created;
+          return relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...remote, invites: [], hostProfile }, invites: opts.invites });
+        },
+        (id) => relayNodeOp(nodeId, "kill", { user: { userId: me }, id }), opts.source, opts.previousId, plan.deferredPrompt ?? undefined);
     });
     await recordSessionTenant(session.id, async () => {
       const stopped = await relayNodeOp<{ ok?: boolean }>(nodeId, "kill", { user: { userId: me }, id: session.id });

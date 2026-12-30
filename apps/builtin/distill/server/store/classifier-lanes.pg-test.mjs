@@ -194,13 +194,20 @@ try {
     try { await cs.deleteCategory(cat2, { actor: "test", source: "test" }); } catch (e) { delStatus = e && e.status; }
     chk("④-c 지식이 붙은 분류는 지울 수 없다(409) · 기록은 그대로", delStatus === 409 && (await seenRows(laneA.id, n("b1"))) === 1);
 
-    // (d) 휴지통 복원 — 링크 없이 돌아온다
+    // (d) 분류까지 돌아오는 삭제분과 분류 없이 돌아오는 예전 삭제분을 구분한다.
     await mkKnowledge(n("restore"), SYS_A);
     await ks.linkKnowledgeCategory(n("restore"), cat, "confirmed");
     await cls.markClassifierSeen(laneA.id, [n("restore")], null);
     const before = await ks.deleteKnowledge(n("restore"), { actor: "test", source: "test" });
     await ks.restoreKnowledge(before, { actor: "test", source: "test" });
-    chk("④-d 휴지통 복원(링크 미복원)이면 기록이 지워진다", (await seenRows(laneA.id, n("restore"))) === 0);
+    const classified = (await itemsPool.query("SELECT category_id FROM knowledge_category WHERE name=$1", [n("restore")])).rows;
+    chk("④-d 분류와 함께 복원하면 같은 분류기가 다시 보지 않는다",
+      classified.length === 1 && Number(classified[0].category_id) === Number(cat) && (await seenRows(laneA.id, n("restore"))) === 1);
+    const old = {name: n("legacy"), title: "이전 문서", body_md: "본문", provenance: "observed", lifecycle: "active", external_system: SYS_A};
+    await itemsPool.query("INSERT INTO org_content_audit(entity,entity_key,op,before) VALUES('knowledge',$1,'delete',$2)",[old.name, JSON.stringify(old)]);
+    await cls.markClassifierSeen(laneA.id, [old.name], null);
+    await ks.restoreKnowledge(old, { actor: "test", source: "test" });
+    chk("④-e 분류 없이 복원한 예전 문서의 판정 기록은 지워진다", (await seenRows(laneA.id, old.name)) === 0);
   }
 
   // ── ⑤ 부팅 이관 — 옛 기본 이름만 새 말로(사람이 고친 것은 그대로) ──

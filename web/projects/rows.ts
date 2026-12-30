@@ -33,7 +33,7 @@ import { pjvMeMode, pjvTaskIsMine } from './filters.js';
 import { openListForm } from './list-forms.js';
 import { pjvGroupCheck, pjvGroupReorderTarget, pjvRowActions, pjvRowCheck, pjvRowGrip, pjvRowTagsEl, pjvTagPopover } from './selection.js';
 import { pjvFolderDrag, pjvLocalSortOverride, pjvProjClosedView, pjvReloadKeepScroll } from './state.js';
-import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
+import { PJV_STATUS_CATS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvListIsCustomStatus, pjvListStatusDefs, pjvNativeStatusColor, pjvNativeStatusOf, pjvProjStatusMeta, pjvRegisterProjList, pjvResolveProjStatus, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusReg } from './status.js';
 import { pjvAssigneeControl, pjvDueControl, pjvMemberDirectory, pjvPatchTask, pjvPriorityControl, pjvSaveProjMembers, pjvSaveTask, pjvStatusControl } from './task-controls.js';
 import { touchText } from '../lib/touch-only.js';
 import { setGlyph } from '../lib/glyph-icon.js';
@@ -172,11 +172,8 @@ function pjvRenderStatusGroups(main, shownProjects, selList, opts) {
     // 프로젝트를 상태 def 로 분배 — status_raw/status 매칭, 미스매치는 카테고리 첫 def 로 흡수.
     const byKey = new Map<string, any[]>();
     for (const d of defs) byKey.set(d.key, []);
-    const firstOfCat = (cat) => defs.find((d) => d.category === cat);
     for (const p of shownProjects) {
-      let d = defs.find((x) => x.key === (p.status_raw || p.status));
-      // 미스매치는 네이티브 status 로 흡수 — done 은 Done(없으면 Closed), 그 외는 Active 첫 상태.
-      if (!d) d = (p.status === 'done' ? (firstOfCat('done') || firstOfCat('closed')) : firstOfCat('active')) || defs[0];
+      const d = pjvResolveStatusDef(p.status_raw, p.status, defs) || defs[0];
       const arr = d ? byKey.get(d.key) : null; if (arr) arr.push(p);
     }
     // 카테고리 순서로, 각 카테고리 안에서는 정의 순서. dir=-1(내림)이면 전체 역순(ClickUp group by status descending 동형).

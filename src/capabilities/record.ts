@@ -13,7 +13,8 @@ import { addRecordSpecs, RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordTo
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
 import { call, allowInputs } from "../v6/record/index.js";
-import { addRecordTables, def, type Def } from "../v6/record/service.js";
+import { addRecordTables, recordDefinition, type Def } from "../v6/record/service.js";
+import { dataPolicy } from "../db/app-data.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 
 type Kind = "number" | "boolean" | "string" | "array" | "object";
@@ -83,7 +84,7 @@ function capOf(spec: RecordToolSpec): Capability {
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    scope: "memory",
+    scope: spec.tool === "agent_connection_set" ? "admin" : "memory",
     mutates: spec.kind === "write",
     input: spec.input,
     strictInput: true,
@@ -107,7 +108,15 @@ function capOf(spec: RecordToolSpec): Capability {
             if (!actor.agent) throw new HttpError(403, "앱에서 계획을 편집하려면 담당 에이전트로 요청해 주세요.");
           } else if (actor.member) actor.can_manage_plan = true;
         }
+        if (["agent_handover","agent_retirement","agent_connection_set"].includes(spec.tool)) {
+          if (user.appId || user.appServer || user.appAddress || user.toolCeiling != null || actor.surface !== "web")
+            throw new HttpError(403, "사람이 화면에서 연결을 확인해 주세요.");
+          if (!permits(user, "memory", { perm: "pipeline", level: spec.tool === "agent_retirement" ? "read" : "write" }))
+            throw new HttpError(403, "이 연결을 확인하거나 바꿀 권한이 없습니다.");
+        }
         const out = await call(spec.tool, actor, input ?? {});
+        if (spec.tool === "agent_triggers" && !permits(user, "memory", { perm: "pipeline", level: "read" }))
+          return { ...(out as object), connections: [],connection_revision:undefined };
         //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).
         return spec.tool === "agent_overview" && !permits(user, "memory", { perm: "pipeline", level: "read" }) ? { ...(out as object), duties: [] } : out;
       }
@@ -126,10 +135,16 @@ addToolGate([...RECORD_MCP_TOOL_NAMES], agentRecordEnabled);
  * 앱이 제 도구를 기록 도구로 얹는다(#6760) — 정의 · 구현 · 표. 얹은 도구는 기록 도구와 똑같이 돈다: 호출 하나가 트랜잭션 하나, 재시도 열쇠, 멈춘 에이전트의 거절,
  *  모르는 입력의 거절. 돌려준 능력은 앱의 tools 에 싣는다. 세션에는 에이전트 기록이 켜져 있고 앱의 toolsOn 도 참일 때 보인다. 주소(REST)는 에이전트 기록의 스위치를 따른다.
  */
-export function addRecordTools(app: { specs: readonly RecordToolSpec[]; tables: readonly string[]; register(def: Def): void }): Capability[] {
+export function addRecordTools(owner: string, app: { specs: readonly RecordToolSpec[]; tables: readonly string[]; register(def: Def): void }): Capability[] {
+  for (const table of app.tables) {
+    const policy = dataPolicy(table);
+    if (!owner || policy?.owner !== owner || policy.storage !== "public")
+      throw new Error("앱에 등록되지 않은 기록 표입니다. " + table);
+  }
+  if (!owner) throw new Error("기록 도구를 등록할 앱이 없습니다.");
   addRecordSpecs(app.specs);
   addToolGate(app.specs.filter((x) => x.face === "mcp").map((x) => x.name), agentRecordEnabled);
   addRecordTables(app.tables);
-  app.register(def);
+  app.register(recordDefinition(owner));
   return app.specs.map(capOf);
 }

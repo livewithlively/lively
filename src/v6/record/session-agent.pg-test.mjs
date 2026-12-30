@@ -134,6 +134,24 @@ try {
   const ownerOnly = await sessionProjectContext(human(OTHER), openingId, -1);
   chk("프로젝트가 없는 첫 입력 전에 역할을 결정하고 다른 사람과 다음 입력에는 다시 싣지 않는다",
     starts === 1 && /가온/.test(role) && !next.agent_context && !ownerOnly.agent_context && !ownerOnly.found);
+  await sql("INSERT INTO org_session_state(id,owner,harness,dir) VALUES($1,$2,'codex','/tmp') ON CONFLICT DO NOTHING",[openingId,MATE]);
+  const currentAttachment=async()=> (await sql(`SELECT id FROM org_session_agent
+    WHERE session_id=$1 AND member_id=$2 AND detached_at IS NULL`,[openingId,MATE]))[0]?.id;
+  const firstAttachment=await currentAttachment();
+  const indirect=[
+    [{},{nested:true}],[{},{agent:"claude-code"}],[{},{readOnly:true}],
+    [{sessionCredential:{workspaceId:currentWorkspaceId(),sessionId:openingId,purpose:"hook"}}],
+    [{tokenSource:"surface"}],[{oauthClientId:"external"}],
+  ];
+  const applied=[];
+  for(const [n,[identity,flags]] of indirect.entries()){
+    const actor={...human(MATE),...identity},ctx={source:"mcp",session:openingId,...flags};
+    const drop=await attempt(()=>cap("session_agent_detach").handler({},actor,ctx));
+    const add=await attempt(()=>cap("session_agent_attach").handler({agent:"sa-main"},actor,ctx));
+    if(drop.status!==403 || add.status!==403) applied.push(n);
+  }
+  chk("안쪽 실행·다른 하네스·읽기 전용·훅·대리 호출은 바깥 대화 담당을 교체하거나 해제할 수 없다",
+    !applied.length && !!firstAttachment && await currentAttachment()===firstAttachment,applied);
   await cap("session_agent_detach").handler({}, human(MATE), { session: openingId });
   const failed = "box-sa-mate-5639abcf";
   const broken = await attempt(() => withInitialAgent({ ...launchInput, preissued: { ...launchInput.preissued, id: failed } }, MATE, "test-node",
@@ -159,6 +177,8 @@ try {
     none: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-none" }, human(MATE), { session: SID })),
     app: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), appId: "agent-record" }, { session: SID })),
     job: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(mainId.member_id), toolCeiling: ["agent_brief"] }, { session: SID })),
+    run: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, { ...human(MATE), run: { ws: currentWorkspaceId(), run: "r-1" } }, { session: SID })),
+    agent: await attempt(() => cap("session_agents").handler({}, human(mainId.member_id), {})),
     notMine: await attempt(() => cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: "claude-sa-0002" })),
   };
   await define({ key: "sa-main", stage: "paused" });
@@ -169,7 +189,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   chk("A2 붙이기 거절 — 관계 밖 403 · 없는 에이전트 404 · 앱 토큰 · 작업 토큰 403 · 들어갈 수 없는 세션 403 · 멈춘 에이전트 409 · 스위치 꺼짐 404",
     a2.other.status === 403 && a2.other.code === "not_requester" && a2.none.status === 404 && a2.app.status === 403 && a2.job.status === 403
-      && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
+      && a2.run.status === 403 && a2.agent.status === 403 && a2.notMine.status === 403 && a2.paused.status === 409 && a2.off.status === 404, a2);
 
   // ── A4 기록 신원 ──
   const deps = { sessionAllowed: async () => true };
@@ -345,7 +365,7 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   const on8 = await gatedOffToolNames();
   chk("R1-8 멈춘 에이전트 — 새 지식은 주인 없음 · session_agent 는 기본 에이전트로 일한다고 말한다 · 꺼진 동안에도 뗀다 · 꺼지면 세 도구가 목록에서 빠진다",
-    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === true && st8.usable === false && det8.out?.detached === true
+    !k8.threw && (await ownerOf("sa-k-paused")) === null && st8.default === false && st8.usable === false && det8.out?.detached === true
       && ["session_agent_attach", "session_agent_detach", "session_agent"].every((n) => off8.has(n) && !on8.has(n)),
     { k8: k8.threw ? k8 : "ok", owner: await ownerOf("sa-k-paused"), st8, det8 });
   await cap("session_agent_attach").handler({ agent: "sa-main" }, human(MATE), { session: SID });

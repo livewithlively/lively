@@ -47,6 +47,10 @@ export interface SoftCapReport {
 //  상한 값이 zod .max() 에 흩어져 있던 것을 여기 모은다 — capability 는 이 표에서 상한을 읽어 describe 를
 //  만들고(softCapHint) 핸들러에서 같은 표로 조정한다(applySoftCaps). #1442 가드가 읽는 표도 이것이다.
 export const SOFT_CAPS: Readonly<Record<string, Readonly<Record<string, SoftCapSpec>>>> = {
+  session_create: {
+    label: { limit: 80, policy: "clamp", effect: "대화 제목이 길어 앞부분만 남겼습니다. 첫 요청은 그대로 전달했습니다." },
+    projectName: { limit: 60, policy: "clamp", effect: "새 프로젝트의 이름이 길어 앞부분만 남겼습니다. 첫 요청은 그대로 전달했습니다." },
+  },
   //  #4490 — 에이전트 작업(prompt 최대 10만 자)의 이름표. 목록에 보이는 짧은 이름이라 앞부분만 남겨도 뜻이 산다.
   agent_job_run: {
     label: { limit: 120, policy: "clamp", effect: "작업 이름이 상한을 넘어 앞부분만 남기고 잘라 적었습니다(작업은 그대로 보냈습니다)." },
@@ -107,6 +111,7 @@ export const SOFT_CAPS: Readonly<Record<string, Readonly<Record<string, SoftCapS
 //  없다 — 초과는 조정할 값이 아니라 입력 오류라서 거부가 맞다. #1442 가드는 이 목록에 있는 필드를 통과시킨다.
 //  ⚠ 여기 넣는 건 "본문 전체가 함께 튕겨도 괜찮다"는 판단이다. 모델이 자연어로 채우는 필드는 넣지 말 것.
 export const HARD_CAP_OK: Readonly<Record<string, readonly string[]>> = {
+  session_create: ["rootKey", "subpath", "node", "agent_key"], // 일부만 전달하면 작업 위치나 담당이 달라진다.
   activity_log: [
     "commit_sha", "committed_at", "repo",                                  // 커밋 좌표 — 형식값
     "author_agent", "session_id",                                          // 게이트웨이가 자동 식별(보통 미전송)

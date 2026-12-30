@@ -36,6 +36,7 @@
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
 import { api, closeOverlay, el, sayInto, featureOn, logout, markShellSwitch, openOverlay, personName, profileAvatar, setUiModeOverride, state, sv, toast } from '../core.js';
+import { productOn } from '../lib/product-routes.js';
 import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { area, ask, button, dialog, draft, failed, group, input, item, loading, mayLeave, notice, pageHead, paint, row, saveBar, segment, select, toggle, value, type Draft, type Kid } from '../settings-ui.js';
 import { listSessionApps, type SessionApp } from './app-session.js';   // #4769 [알림] 의 앱 줄 — 알림을 보내는 앱마다 on/off
@@ -468,7 +469,7 @@ function accountPane(data: any, logins: any, goTo: (hash: string) => void): HTML
     logins && logins.oidcAvailable ? row('회사 계정 로그인', { help: '연결하면 다음 로그인부터 회사 계정으로 로그인할 수 있습니다. 회사 계정 이메일이 라이블리 이메일과 달라도 연결할 수 있습니다.' }, companyLoginRow(logins)) : null)];
   //  사이트 로그인(#5918) — 값과 설정은 [암호 관리] 앱 한 곳에 있다. 이 창은 그리로 잇기만 한다(사본을 두지 않는다).
   //   암호 관리가 켜진 워크스페이스에서만 선다(featureOn('vault') — 기본 켜짐).
-  if (featureOn('vault')) kids.push(group('', null, item({ name: '사이트 로그인', open: () => goTo('#/passwords') })));
+  if (featureOn('vault') && productOn(state.me, 'passwords')) kids.push(group('', null, item({ name: '사이트 로그인', open: () => goTo('#/passwords') })));
 
   // ── 회원 탈퇴(#1876) — **이 창 안에서 끝난다.**
   //  종전엔 app.lvly.io 로 새 탭을 띄웠는데, 로그인해서 쓰고 있는 사람이 탈퇴하려면 밖에서 다시

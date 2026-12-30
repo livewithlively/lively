@@ -454,7 +454,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id);
   const { RUN_ONLY_TOOLS } = await import(D+"/agent-runtime/contract.js");
   // 실행 전용 예외를 늘릴 때는 이 목록과 역할 시험을 함께 검토한다.
-  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback"];
+  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback", "agent_memory_progress"];
   chk("★ L1 실행 전용 도구가 따로 있고 사람의 새 대화에는 나타나지 않는다",
     RUN_ONLY_TOOLS.length===runOnly.length && runOnly.every(t=>RUN_ONLY_TOOLS.includes(t) && !theirs.includes(t)),RUN_ONLY_TOOLS);
   const over = rl2.r.policy.tools.filter(t => !theirs.includes(t) && !runOnly.includes(t) && t!=="session_move");

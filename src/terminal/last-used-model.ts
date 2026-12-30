@@ -1,6 +1,7 @@
 // #6336 — 실행에 성공한 사람 세션만 개인별·하네스별 기본값으로 기억한다.
 // 기존 member_shell_pref의 서버 전용 칸을 사용한다. 브라우저 개인화 허용목록에 넣지 않아
 // 단순 선택/오래된 탭의 설정 동기가 실행 이력을 덮지 못한다. ~patched는 전체 교체도 막는다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
 import { logger } from "../log.js";
 
@@ -31,7 +32,7 @@ export async function getLastUsedModels(member: string): Promise<LastUsedModels>
 
 export async function saveLastUsedModel(member: string, harness: "claude" | "codex", flags: UsedModelFlags, at = Date.now()): Promise<void> {
   // 한 문장으로 한 하네스만 병합한다. 다른 기기의 다른 하네스/셸 설정을 지우지 않는다.
-  await q(itemsPool, `INSERT INTO member_shell_pref(member_id, prefs, updated_at)
+  await q(dataStores.shell(itemsPool), `INSERT INTO member_shell_pref(member_id, prefs, updated_at)
     VALUES ($1, jsonb_build_object('~patched', true, $2::text, jsonb_build_object($3::text, $4::jsonb)), now())
     ON CONFLICT (tenant_id, member_id) DO UPDATE SET
       prefs = jsonb_set(

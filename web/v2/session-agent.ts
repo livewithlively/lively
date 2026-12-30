@@ -1,6 +1,6 @@
 // 새 대화와 기존 대화는 같은 후보 목록을 쓴다. 기존 담당은 사람이 이 창에서 저장할 때만 바뀐다.
-import { api, el } from '../core.js';
-import { openSessionAssets } from './session-assets.js';
+import { api, el, toast } from '../core.js';
+import { openSessionAssets, restartGuide } from './session-assets.js';
 import { button, dialog, draft, group, loading, mayLeave, none, notice, row, select, value, type Opt } from '../settings-ui.js';
 
 interface Agent { key: string; name: string; default: boolean }
@@ -62,20 +62,40 @@ export function openSessionAgent(session: string): void {
           if (result?.session !== session || (key ? result.attached !== true || result.agent?.key !== key
             : typeof result.detached !== 'boolean')) throw new Error('담당 응답 오류');
           win.close();
+          if (result.restart_required) toast('담당을 변경했습니다. ' + restartGuide);
           return true;
         } catch (e) {
           const code = e?.status;
           const message = code === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
+            : code === 409 ? '대화 설정이나 담당이 바뀌어 저장하지 못했습니다.'
             : code === 404 ? '세션이나 담당 에이전트를 찾을 수 없습니다.'
             : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
             : '담당을 바꾸지 못했습니다. 세션 담당을 다시 확인하세요.';
           error.replaceChildren(notice('bad', message));
+          if (code === 409) error.append(button('다시 불러오기', () => {
+            edit.set({ key: start });
+            void read();
+          }));
           return false;
         } finally { selector.disabled = false; }
       },
       redraw() { if (!signal.aborted) show(current, options); },
     });
-    const selector = select(choices, start, key => edit.set({ key }), { label: '담당 에이전트' });
+    const impact = el('div', { role: 'status' });
+    const selector = select(choices, start, key => {
+      edit.set({ key });
+      error.replaceChildren();
+      impact.replaceChildren();
+      if (key === start || key === '@unavailable') return;
+      const next = key || base?.key;
+      if (active && active.key === next) {
+        impact.append(notice('', key ? '워크스페이스의 기본 담당이 바뀌어도 이 대화의 담당은 유지됩니다.'
+          : '이 대화도 워크스페이스의 기본 담당을 따릅니다.'));
+        return;
+      }
+      impact.append(notice('warn',
+        '볼 수 있는 대화 내용은 이어집니다. 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 다시 적용합니다.'));
+    }, { label: '담당 에이전트' });
     if (stale) selector.options[0].disabled = true;
     const open = (tab: string): void => {
       if (!active) return;
@@ -92,7 +112,7 @@ export function openSessionAgent(session: string): void {
       active ? row('담당 설정', null, button('열기', () => open('settings'))) : null,
     )!);
     if (unusable) host.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
-    host.append(error);
+    host.append(impact, error);
     win.body.replaceChildren(host);
   };
   const read = async (): Promise<void> => {

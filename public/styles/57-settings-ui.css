@@ -22,6 +22,8 @@
 /* ── 묶음: 제목 하나와 상자 하나 ── */
 .st-gp { margin: 0 0 32px; font-size: 14px; color: var(--ink); word-break: keep-all; overflow-wrap: anywhere; }
 .st-gp:last-child { margin-bottom: 0; }
+.run-check-text { margin: 0; font: inherit; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-check .st-rc { white-space: normal; overflow-wrap: anywhere; }
 .st-gp > header { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 0 8px; padding: 0 2px; }
 .st-gt { display: flex; align-items: center; gap: 6px; }
 .st-gt h3 { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.4; color: var(--ink); }
