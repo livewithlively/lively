@@ -139,7 +139,10 @@ jobs:
           time.sleep(2)
           adb('shell','am','start','-W','-n','io.lvly.app/.MainActivity')
           time.sleep(2)
-          measure('resumed',False)
+          # The focused input restores the IME on returning to this activity.
+          measure('resumed',True)
+          adb('shell','input','keyevent','KEYCODE_BACK')
+          measure('dismiss-after-resume',False)
           PY
             adb logcat -d | grep -E 'IME7095' | head -15 || true
           done
