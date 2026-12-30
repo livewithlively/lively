@@ -122,16 +122,18 @@ t("E10 떠 있는 채로 못 바꾸는 하네스(runtimeCmd 없음 — antigravi
   assert.deepEqual(livDistillRaise("opencode", {}), []);
   //  codex 는 명령이 있다 — 다만 판이 그 명령을 알 때만(≥0.166.0) 스윕이 친다(second-turn-sweep raiseLivForDistill — liv-session.test 가 잰다).
 });
-// ── E12~ codex 도 두 등급(#6302) — codex 는 0.166 부터 떠 있는 채로 `/model <모델> --reasoning=<강도>` 한 줄로 바뀐다(catalog runtimeCmd ·
-//  판 문은 codex-runtime-switch). 대화 등급은 claude 와 같은 자리 — «무인 자동화 수준»(AUTOMATION_DEFAULTS)이다.
-t("E12 ★codex 대화 등급 = 무인 자동화 수준(gpt-5.6-sol · medium) · 증류 등급 = 새 세션 화면 기본(gpt-6-sol · medium)", () => {
-  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": "gpt-5.6-sol", "--effort": "medium" });
-  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": AUTOMATION_DEFAULTS.codex!.model, "--effort": AUTOMATION_DEFAULTS.codex!.effort },
-    "대화 등급이 무인 자동화 기본과 갈렸다 — 한쪽만 바꿨다");
+// ── E12~ codex(#6302 · #6830) — 0.166 부터 떠 있는 채로 `/model <모델> --reasoning=<강도>` 한 줄로 바뀐다(catalog runtimeCmd · 판 문은
+//  codex-runtime-switch). 대화 등급이던 gpt-5.6-sol 이 없어져 두 등급을 합쳤다 — 그 전에 그 모델로 열어 둔 세션은 2턴 직전에 올라간다(E13 · E14).
+t("E12 ★codex 는 두 등급이 같다 — 새 세션 화면 기본(gpt-6-sol · medium). 방금 연 세션에는 2턴 직전에 칠 것이 없다", () => {
+  assert.deepEqual(livSessionFlags("codex", "chat"), { "--model": "gpt-6-sol", "--effort": "medium" });
+  assert.deepEqual(livSessionFlags("codex", "chat"), livSessionFlags("codex", "distill"));
   assert.deepEqual(livSessionFlags("codex", "distill"), sessionFlagDefaults("codex"));
-  assert.notDeepEqual(livSessionFlags("codex", "chat"), livSessionFlags("codex", "distill"), "나누지 않으면 올릴 것도 없다");
+  assert.deepEqual(livDistillCommands("codex", livSessionFlags("codex", "chat")), { cmds: [], set: {} });
 });
-t("E13 codex 대화 등급 세션 → 2턴 직전 모델 축만 다르다(강도는 이미 medium)", () => {
+t("E12b claude 의 대화 등급 = 무인 자동화 수준 — 두 값이 갈리면 한쪽만 바꾼 것이다", () => {
+  assert.deepEqual(livSessionFlags("claude", "chat"), { "--model": AUTOMATION_DEFAULTS.claude!.model, "--effort": AUTOMATION_DEFAULTS.claude!.effort });
+});
+t("E13 없어진 모델(gpt-5.6-sol)로 열어 둔 codex 리브 세션 → 2턴 직전 모델 축만 다르다(강도는 이미 medium)", () => {
   assert.deepEqual(livDistillRaise("codex", { "--model": "gpt-5.6-sol", "--effort": "medium", "@auto_mode": "1" }), [{ axis: "model", value: "gpt-6-sol" }]);
 });
 t("E14 ★codex 는 모델을 올릴 때 강도를 함께 적은 한 줄만 친다 — `/model <모델>` 만 치면 강도가 그 모델 기본으로 되돌아간다(실측 0.166.0)", () => {
