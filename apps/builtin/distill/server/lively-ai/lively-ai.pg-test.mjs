@@ -299,11 +299,13 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     const f = await file("F1"); await go(); const [b] = cloud.seen, of = b.sources.find((x) => x.id === f);
     assert.deepEqual([cloud.seen.length, mine(b)], [1, [f]]); assert.deepEqual(before(b), [root, ...talk.slice(-4), host], "첫 글과, 올린 글까지의 마지막 다섯");
     assert.equal(new Set(b.sources.map((x) => x.thread)).size, 1); assert.deepEqual([of.meta.parent, of.channel], ["C1:T", "고객"]); assert.ok(!JSON.stringify(b).includes("고쳤습니다"), "올린 글 뒤에 달린 답글은 앞글이 아니다");
+    assert.equal(of.meta.slack_post, String(host), "대화의 첫 글과 직접 파일을 올린 글을 구분한다");
     assert.deepEqual(b.known, [{ name: "대화-글", title: "대화-글", thread: of.thread }]);
   });
   await step("B2-2 올린 글과 파일이 한 배치에 오면 한 대화다 — 올린 글은 빠지지도, 두 번 실리지도 않는다", async () => {
     await wipe(); await by("lively"); const host = await post({ body: "사용 현황", age: 50, files: ["F1", "F2"] }), files = [await file("F1"), await file("F2")], lone = await file("F9"); await go();
     const [b] = cloud.seen, of = (id) => b.sources.find((x) => x.id === id); assert.deepEqual([cloud.seen.length, mine(b).sort(), before(b)], [1, [host, ...files, lone].sort(), []]);
+    assert.deepEqual([...files, lone, host].map((id) => of(id).meta.slack_post), [String(host), String(host), undefined, undefined]);
     assert.deepEqual(files.map((id) => of(id).thread), [of(host).thread, of(host).thread]); assert.notEqual(of(lone).thread, of(host).thread); assert.deepEqual([of(files[0]).meta.parent, of(lone).meta.parent, of(lone).channel], [(await sql(W1, `SELECT external_id FROM source WHERE id = $1`, [host]))[0].external_id, undefined, null]);
     await wipe(); await by("lively"); const said = await post({ body: "올린 글", age: 50, files: ["F3"] }); await drain(); const early = await post({ body: "늦게 모인 이른 글", age: 80 }), f = await file("F3"); await go();
     assert.deepEqual([mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [[early, f].sort(), [said]], "다른 글이 더 일러도 올린 글은 싣는다");
@@ -325,6 +327,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
       await wipe(); await by("lively"); const h = await post({ body: "올린 글의 말", age: 3000, files: ["F1"], ...o }); await drain(); await doc("곁-글", { from: h });
       const f = await file("F1", { age: 3001 }); await after?.(h, f); await go(); const b = cloud.seen.find((x) => mine(x).includes(f)); assert.ok(b, why);
       assert.deepEqual([before(b), b.known.map((k) => k.name), b.sources.find((x) => x.id === f).meta.parent !== undefined], joined ? [[h], ["곁-글"], true] : [[], [], false], why); if (!joined) assert.ok(!JSON.stringify(b).includes("올린 글의 말"), why);
+      assert.equal(b.sources.find((x) => x.id === f).meta.slack_post, joined ? String(h) : undefined, why);
     }
     await wipe(); await by("lively"); await post({ thread: "잠김", body: "잠긴 글", age: 50, files: ["F1"], who: ["boss"] }); const first = await post({ thread: "처음", age: 49, files: ["F1"] }); await post({ thread: "다시", age: 48, files: ["F1"] });
     await drain(); const f = await file("F1"); await go(); assert.deepEqual(before(cloud.seen.find((x) => mine(x).includes(f))), [first], "볼 수 있는 글 가운데 먼저 올린 것");
@@ -335,6 +338,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     assert.deepEqual([cloud.seen.length, mine(cloud.seen[0]).sort(), before(cloud.seen[0])], [1, [f, big].sort(), [root, host]]);
     await wipe(); await by("lively"); const short = await post({ body: "첫 글", age: 100 }), near = await post({ body: "앞".repeat(3_000), age: 90 }); await post({ body: "올".repeat(9_000), age: 50, files: ["F1"] }); await drain();
     await file("F1", { body: "가".repeat(199_000) }); await source("기타", { body: "나".repeat(96_000), age: 3 }); await go(); assert.deepEqual(before(cloud.seen[0]), [short, near], "올린 글이 너무 길면 그 글만 빠진다");
+    assert.ok(cloud.seen[0].sources.every((s) => !s.meta.slack_post), "함께 보내지 못한 글의 번호도 보내지 않는다");
   });
   await step("★ B2-5 파일 하나를 이으려고 슬랙 글을 모두 훑지 않는다", async () => {
     await wipe(); const { postsSql } = await import(`${D}/builtin-apps/distill/server/lively-ai/pack.js`), start = 1_700_000_000, all = 20_000;
