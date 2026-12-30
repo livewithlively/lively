@@ -1,0 +1,60 @@
+name: Android direct install verification
+on:
+  push:
+    branches: [test/7095-install-both]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-37.0;google_apis;x86_64' 'emulator' >/dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n mobile -k 'system-images;android-37.0;google_apis;x86_64' --device pixel_6
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb start-server
+          emulator @mobile -no-snapshot -no-window -no-boot-anim -gpu swiftshader_indirect -no-audio -no-metrics > /tmp/emulator.out 2>&1 &
+          timeout 60 adb wait-for-device
+          for i in {1..60}; do [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break; sleep 2; done
+          adb shell input keyevent 82
+      - name: Fetch two signed app packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in 52812426797 52812656815; do
+            for i in {1..60}; do
+              status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
+              if [[ "$status" == completed ]]; then break; fi
+              sleep 8
+            done
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n 'lively-mobile-android-2.0.1-'$((run==52812426797 ? 140 : 141)) -D "/tmp/$run"
+          done
+      - name: Install and launch both packages
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          for run in 52812426797 52812656815; do
+            pkg=io.lvly.app
+            if [[ "$run" == 52812656815 ]]; then pkg=io.lvly.app.direct7095; fi
+            app=/tmp/$run/app-release.apk
+            sha256sum "$app"
+            adb install "$app"
+            adb shell am start -W -n "$pkg/io.lvly.app.MainActivity"
+            sleep 7
+            adb shell pidof "$pkg"
+            adb shell dumpsys activity activities | grep -F "$pkg/" | head -3 || true
+            adb shell dumpsys package "$pkg" | grep 'versionCode=' | head -1
+            adb shell input keyevent KEYCODE_HOME
+          done
+          adb shell pm list packages | grep 'package:io.lvly.app' | tee /tmp/packages
+          test "$(wc -l </tmp/packages)" -eq 2
+          adb shell cmd package query-activities -a android.intent.action.VIEW -d 'lively://auth' --brief | grep -F 'io.lvly.app'
