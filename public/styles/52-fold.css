@@ -117,14 +117,27 @@ html.v2-fold-split #v2-root .pn-door.in-sess { display: none; }
 html.v2-fold-split #v2-root .sc-head--big .sc-sub { flex: none; }
 html.v2-fold-split #v2-root .sc-head--big :is(.sc-files-label, .sc-faces) { display: none; }   /* 371폭 — [화면 복구]와 이름이 먼저다. [자료]는 그림만 남는다 */
 
-/* ── 5-1. 세션 머리줄 맨 앞의 사이드바 단추 — 늘 서 있는 목록을 접고 편다. 그림은 데스크톱의 사이드바 단추(패널)와 같다 ── */
-.sc-side-ic--fold { display: none; }
-html.v2-fold .sc-side { display: inline-flex; align-items: center; justify-content: center; position: relative; flex: none; width: 36px; height: 36px; margin: -4px 2px -4px -10px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink-sub); }
-html.v2-fold .sc-side::after { content: ""; position: absolute; inset: -4px; }   /* 손가락이 누르는 자리는 44px */
-html.v2-fold .sc-side:active { background: var(--bg-sel); }
+/* ── 5-1. 왼쪽 목록을 접고 펴는 단추(#7088) — 목록이 있는 화면마다 왼쪽 위 끝 같은 자리다. 그림은 데스크톱의 사이드바 단추(패널)와 같다 ──
+   펴져 있으면 목록 제목 앞에, 접으면 본문 제목 앞에 선다(자리는 그대로다). 접은 세션 화면에서는 세션 이름 앞의 .sc-side 가 맡는다. */
+.v2-foldbtn, .sc-side-ic--fold { display: none; }
+html.v2-fold #v2-root > .v2-foldbtn:not([hidden]) { position: absolute; z-index: 5; left: 8px; top: 16px; }
+html.v2-fold .v2-foldbtn:not([hidden]), html.v2-fold .sc-side { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--ink-sub); }
+html.v2-fold .sc-side { position: relative; margin: -4px 2px -4px -10px; }
+html.v2-fold :is(.v2-foldbtn, .sc-side)::after { content: ""; position: absolute; inset: -4px; }   /* 손가락이 누르는 자리는 44px */
+html.v2-fold :is(.v2-foldbtn, .sc-side):active { background: var(--bg-sel); }
 html.v2-fold .sc-side > .sc-side-ic { display: none; }
-html.v2-fold .sc-side > .sc-side-ic--fold { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-html.v2-fold #v2-root.m-aside .sc-side { display: none; }   /* 자료 칸이 목록 자리를 쓰는 동안 */
+html.v2-fold :is(.v2-foldbtn > svg, .sc-side > .sc-side-ic--fold) { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+html.v2-fold:not(.v2-side-shut) #v2-root .sc-side { display: none; }   /* 목록이 서 있으면 접는 단추는 목록 제목 앞에 있다. 자료 칸이 목록 자리를 쓰는 동안에도 없다 */
+html.v2-side-shut #v2-root.fold-sess:has(> .v2-main > .v2-tabpane:not([hidden]) .sc-side) > .v2-foldbtn { display: none; }
+html.v2-fold .v2-side .v2-app-space-head { padding-left: 36px; }   /* 카드 왼쪽 끝(12) + 36 = 단추 다음 */
+/* 접은 화면의 첫 줄 — 단추 자리(왼쪽 48px)를 비운다. 본문이 굴러 단추 밑으로 들어가도 단추가 읽히게 바탕을 깐다. */
+html.v2-side-shut #v2-root > .v2-foldbtn:not(:active) { background: var(--bg); }
+/*  셸이 그리는 제목 줄 */
+html.v2-side-shut #v2-root:not(.fold-sess) > .v2-main :is(.v2-sa > .v2-sa-top, .v2-tx-top, .v2-bld-top, .v2-studio-top) { padding-left: 52px; }
+html.v2-side-shut #v2-root:not(.fold-sess) > .v2-main .v2-srl-crumb { padding-left: 36px; box-sizing: border-box; }
+/*  액자 안에 있는 제목 줄 — 세션 이력 · 프로젝트 목록 · 프로젝트 상세 · 위키 문서(native-bars.ts 가 액자에도 표지를 단다) */
+html.v2-side-shut :is(.shx > .shx-crumb.v2-sa-top, .pjv-board-header > .pjv-crumbbar, .h3-page .proj-detail-back) { padding-left: 28px; }
+html.v2-side-shut .wk-doc-page > .wk-folio { padding-left: 52px; padding-top: 0; }
 @container schead (max-width: 440px) { html.v2-fold .sc-wrap .sc-head .sc-pair:has(> .sc-termstat.ok) { display: none; } }   /* 반쯤 접으면 머리줄이 368폭이라 세션 이름이 두 글자만 남았다. 연결이 끊기면 다시 보인다(휴대폰과 같다) */
 html.v2-fold .sc-wrap .sc-title-pen { display: none; }   /* 손을 얹어야 보이는 연필의 빈자리가 세션 이름을 줄였다. 이름을 누르면 바꾼다(휴대폰과 같다) */
 html.v2-fold #v2-root .sc-wrap .sc-head > .sc-run-top { display: none; }   /* 목록을 접은 867폭에서 화면 밖으로 3px 나갔다. 하네스 · 모델은 ⋯ 의 세션 정보에 있다(휴대폰과 같다) */
@@ -148,6 +161,7 @@ html.v2-phone-app .cxm-kn-m { display: none; }   /* 100폭 칸에서 시각이 �
 /* 펼친 화면의 모서리는 55pt 로 둥글다 — 왼쪽 위 끝에 서는 칸의 제목이 모서리에 걸리지 않게 위를 비운다(목록 칸의 18px 는 ② 에 있다). */
 html.v2-fold #v2-root:is(.app-ctx, .fold-side-off, .side-off, .m-aside) > .v2-main,
 html.v2-fold #v2-root:not(.fold-side-own):has(> .v2-main > .v2-tabpane:not([hidden]) .v2-src) > .v2-main { padding-top: 14px; box-sizing: border-box; }
+html.v2-side-shut #v2-root:not(.fold-sess) > .v2-main { padding-top: 6px; }   /* 왼쪽 위 끝에는 단추가 서고 제목은 그 오른쪽이라 모서리에 걸리지 않는다 — 제목 줄의 가운데를 단추에 맞춘다(#7088) */
 html.v2-fold #v2-root:has(> .v2-main > .v2-tabpane:not([hidden]) .ag-page) > .v2-main { padding-top: 0; }   /* 에이전트는 바탕이 회색이고 제 위 여백이 있다 */
 
 /* ── 7. 접은 화면 — 맨 윗줄 · 독이 비운 자리까지 쓴다 ── */

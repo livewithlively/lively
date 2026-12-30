@@ -276,10 +276,26 @@ function withTip(node, text) {
 
 // 앵커에 붙는 팝오버 — 아래 공간이 모자라면 **위로 뒤집는다**(하단 플로팅 바처럼 화면 바닥에 붙은 앵커용).
 //  스타일은 대시보드 팝오버(.dash-pop / .dash-pop-panel)를 그대로 쓴다 — 화면마다 다른 팝오버가 되지 않게.
+// 앵커가 얹힌 «층» 위로 팝오버를 올린다. 팝오버는 body 에 붙으므로 body 에서 겨루는 상대는 앵커의 **가장 바깥** z-index 조상
+//  (프로젝트 창 .pjv-pm-back · 허브 도구 창 · 태스크 창 등 210~220)이다. .dash-pop 기본값(80)이 그보다 낮으면 팝오버가 제 앵커의
+//  창 밑에 깔려 안 보였다(프로젝트 창 안 [공유]). 앵커가 그런 층에 없으면 아무것도 바꾸지 않는다 — 지금 보이는 화면은 그대로다.
+//  중첩 서브메뉴(.dash-submenu)도 같은 식으로 부모 팝오버 위에 선다.
+function liftOverAnchorLayer(anchor: Element, panel: HTMLElement): void {
+  panel.style.zIndex = '';
+  let z = NaN;
+  for (let n: Element | null = anchor; n && n !== document.body; n = n.parentElement) {
+    const v = parseInt(getComputedStyle(n).zIndex, 10);
+    if (!Number.isNaN(v)) z = v;   // 바깥으로 갈수록 덮어써 — 마지막에 남는 게 가장 바깥 층
+  }
+  const own = parseInt(getComputedStyle(panel).zIndex, 10);
+  if (!Number.isNaN(z) && (Number.isNaN(own) || z >= own)) panel.style.zIndex = String(z + 1);
+}
+
 function anchoredPopover(anchor: any, panel: any): () => void {
   document.querySelectorAll('.dash-pop').forEach((n) => n.remove());
   panel.classList.add('dash-pop');
   document.body.append(panel);
+  liftOverAnchorLayer(anchor, panel);
   const r = anchor.getBoundingClientRect();
   const pw = panel.offsetWidth || 264, ph = panel.offsetHeight || 240;
   const below = window.innerHeight - r.bottom - 8;
@@ -340,6 +356,7 @@ function closeOverlay(back: HTMLElement): void {
 
 export {
   anchoredPopover,
+  liftOverAnchorLayer,
   closeOverlay,
   focusMovedIntoFrame,
   infoPop,

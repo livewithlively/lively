@@ -561,7 +561,10 @@ function bindPinnedMenuOutside(): void {
   if (pinnedMenuOutsideBound) return;
   pinnedMenuOutsideBound = true;
   document.addEventListener('pointerdown', (e) => {
-    if ((e.target as Element | null)?.closest?.('.v2-app-inst-more')) return;
+    const at = e.target as Element | null;
+    if (at?.closest?.('.v2-app-inst-more')) return;
+    //  #7088 — 메뉴를 연 줄의 압정은 메뉴와 함께 뜬다(47-v2-rail.css). 누르기 시작할 때 메뉴를 닫으면 압정도 함께 사라져, 사파리는 그 누름을 버렸다(고정이 안 됐다).
+    if (at?.closest?.('.v2-app-inst-pin')?.parentElement?.querySelector('.v2-app-inst-more[open]')) return;
     document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((menu) => { menu.open = false; });
   });
   document.addEventListener('keydown', (e) => {
@@ -650,7 +653,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
             sv('path', { d: ICONS.trash }))
         : sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' }))),
     //  휴대폰은 ✓ · 휴지통 두 단추 대신 ⋯ 하나다 — 길게 누를 때와 같은 메뉴(완료 · 숨기기 · 휴지통으로)를 연다.
-    pinnedMenu || (!acts && !canClose) ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
+    //   고정 칸을 쓰는 줄(pinnedMenu)도 손가락 기기에서는 아래 작은 메뉴(완료 · 휴지통) 대신 이 단추다(#7088) — 고정할 길이 메뉴 안에 있어야 한다.
+    !acts && !canClose ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
       onclick: (e: Event) => {
         e.preventDefault(); e.stopPropagation();
         const b = e.currentTarget as HTMLElement, r = b.getBoundingClientRect();

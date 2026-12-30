@@ -917,7 +917,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-ed-foot > .pn-zoom:not(.pn-flip) { margin-left: auto; }
 /* #6629 안 쓸 때 걷힌다(fadeWhenIdle) — 가리던 글·그림이 드러난다. 그 자리에 손을 얹으면 다시 선다. */
 .pn-zoom, .pn-ed-foot > .pn-zoom { transition: opacity .25s ease; }
-.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: 0; }
+/*  0 이 아니라 .001 이다(#7089) — 아이폰의 사파리 엔진은 누르는 동안 투명도 0 이던 단추가 나타나면 그 누름을 «마우스를 올린 것»
+    으로 보고 클릭을 버린다. 손이 닿으면 이 알약이 다시 서므로, 0 이면 1.8초 넘게 본 문서에서 뷰어의 단추가 첫 누름에 안 먹는다. */
+.pn-zoom.pn-idle:not(:hover):not(:focus-within), .pn-ed-foot.pn-idle > .pn-zoom:not(:hover):not(:focus-within) { opacity: .001; }
 .pn-flip .pn-zoom-b { width: 34px; }
 .pn-flip .pn-zoom-b .pn-i { width: 17px; height: 17px; stroke-width: 2.2; }
 .pn-flip-lbl { min-width: 44px; padding: 0 2px; text-align: center; font-size: 11.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
