@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync,
   readlinkSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { userInfo } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -30,8 +30,12 @@ export function collectionMethod(repository, c8Version, jobs = 2) {
 }
 
 // 모든 실행에서 새 홈을 사용한다. 원래 터미널의 접속 정보·주소·비밀번호·프로그램 설정은 전달하지 않는다.
-export function isolatedEnv(home) {
-  const env = { HOME: home, PATH: "/usr/local/bin:/usr/bin:/bin", USER: userInfo().username,
+export function isolatedEnv(home, nodePath = process.execPath) {
+  // 활성 Node와 같은 디렉터리의 npm을 쓴다. 로그인 셸의 PATH는 가져오지 않는다.
+  const bin = dirname(nodePath);
+  if (!isAbsolute(bin) || bin.includes(delimiter)) throw Error("Node 실행 경로를 확인하세요.");
+  const path = [...new Set([bin, "/usr/local/bin", "/usr/bin", "/bin"])].join(delimiter);
+  const env = { HOME: home, PATH: path, USER: userInfo().username,
     LANG: "C.UTF-8", TZ: "Asia/Seoul", CI: "true", GOMAXPROCS: "2" };
   for (const key of ["CHROME_BIN", "LD_LIBRARY_PATH"]) if (process.env[key]) env[key] = process.env[key];
   return env;
