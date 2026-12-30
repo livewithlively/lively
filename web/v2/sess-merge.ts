@@ -9,6 +9,8 @@ import { taskMarkOf, type TaskMark } from '../lib/liv-work.js';   // #4551 â€” ì
 import { isWinNodePlatform, nodePlatformOf } from '../lib/node-platform.js';
 
 export interface Sess {
+  participated?: boolean;
+  pendingAsk?: boolean;
   kind?: string;
   id: string; label: string; projectId: number | null; node: string | null;
   live: boolean; alive: boolean; owned: boolean; stateKey: string; stateLabel: string; lastSeen: number; raw: any;

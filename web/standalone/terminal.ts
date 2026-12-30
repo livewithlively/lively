@@ -3236,7 +3236,18 @@ function emitInput(d: string): void {
   if (opBusy) { opQueue.push(d); return; }
   rawInput(d);
 }
-function rawInput(d: string): void { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: 'i', d })); } catch (_) { /* noop */ } } }
+// #7082 — 키 내용은 부모에게 보내지 않는다. 터미널을 열거나 스크롤한 일도 참여로 세지 않는다.
+let submittedToShell = false;
+function rawInput(d: string): void {
+  if (!ws || ws.readyState !== 1) return;
+  try {
+    ws.send(JSON.stringify({ t: 'i', d }));
+    if (!submittedToShell && userTyped && d.endsWith('\r') && !isAutoReply(d) && window.parent !== window) {
+      window.parent.postMessage({ type: 'lively-term-submitted', id: SESSION_ID }, location.origin);
+      submittedToShell = true;
+    }
+  } catch (_) { /* 소켓 또는 부모 창이 닫혔다 */ }
+}
 //  맡아 둔 입력을 순서대로 내보낸다(#6694). Enter 앞뒤로는 잠깐 띄운다 — 글과 한 덩어리로 읽히면 제출이 아니라 줄바꿈이 된다(#4990 · #5332).
 //   내보내는 동안 새로 친 글은 op 처럼 뒤에 줄 세운다.
 const PLAY_GAP_MS = 80;

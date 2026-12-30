@@ -247,21 +247,21 @@ else {
       "export { workDayStart } from '../lib/sess-fold.js';", "export { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';",
       "export { PINNED_GROUP, PRIORITY_GROUP, QUIET_RANK, dayGroup, pruneHolds, stepRowHold } from './hold-rules.js';",
       "export { keptSessionRefs, sessRowVerdict, verdictStands } from './sess-visibility.js';",
-      "export { isMachineOpened } from '../lib/liv-work.js';", "export { sessRowKey } from '../lib/sess-find.js';" ].join("\n") },
+      "export { hiddenFromHome, needsReply } from '../lib/liv-work.js';", "export { sessRowKey } from '../lib/sess-find.js';" ].join("\n") },
       bundle: true, write: false, format: "esm", platform: "neutral" });
     const M = await import("data:text/javascript;base64," + Buffer.from(lib.outputFiles[0].text).toString("base64"));
     const js = (await transform(src, { loader: "ts" })).code;
     //  sessions = 목록 행 · kept = 한 번 연 세션 id · open = 열린 창의 세션 id(첫 번째가 보고 있는 창) · pins = 고정한 세션 id
-    run = ({ sessions, kept = [], open = [], pins = [], invitedUp = false }) => {
+    run = ({ sessions, kept = [], open = [], pins = [], gone = [], invitedUp = false }) => {
       const find = (id) => sessions.find((s) => s.id === id || s.logId === id);
       const tabs = open.map((id) => ({ route: "#/s/" + id })), pinKeys = new Set(pins.map((id) => "sess:" + id));
       const env = { ...M,
         data: { sessions }, tabsApi: { current: () => tabs[0] || null, tabs }, appInstances: kept.map((id) => ({ id: "i-" + id, status: "active", subject_kind: "session", subject_ref: id })),
-        instTruthSeen: true, dismissedSess: new Set(), dismissed: {}, sideRowRoute: new Map(), sideRowInstance: new Map(), dismissBasis: new Map(), holds: new Map(), orderPin: new Map(),
+        instTruthSeen: true, dismissedSess: new Set(gone), dismissed: {}, sideRowRoute: new Map(), sideRowInstance: new Map(), dismissBasis: new Map(), holds: new Map(), orderPin: new Map(),
         PRIORITY_ST: { waiting: { label: "w", rank: 0 }, done: { label: "d", rank: 1 }, busy: { label: "b", rank: 2 } }, CANON_ROUTE_APP: {},
         sideRowKey: (r) => M.sessRowKey(r.slice(4), find), findSess: find, dismissKey: (k) => k || "", homeRowExcluded: () => false, isHelperSession: () => false,
         isAppPinned: (k) => pinKeys.has(k), appPinnedKeys: () => [...pinKeys], standsHere: () => true, pinnedAt: (_k, _g, v) => v, sideRowFace: () => ({}), tabTargetAlive: () => true,
-        isTrashedSess: () => false, isHostingSess: (s) => !!s.hosting, isInvitedSess: (s) => !!s.invited, sideInvitedUp: () => invitedUp };
+        isTrashedSess: (s) => !!s.trashedAt, isHostingSess: (s) => !!s.hosting, isInvitedSess: (s) => !!s.invited, sideInvitedUp: () => invitedUp };
       return new Function(...Object.keys(env), js + "\nreturn sideInstances();")(...Object.values(env)).map((r) => r.id.slice(5)).sort();
     };
   } catch (error) { console.error(error.message); }
@@ -279,9 +279,24 @@ else {
     eq(run({ sessions: [{ ...W, live: false, alive: false }, H], kept: ids }), ["human"], "X1d 끝난 워커도 안 선다");
     eq(run({ sessions: [{ ...W, hosting: true }, { ...C, owned: false, invited: true }, H], kept: ids, invitedUp: true }), ["human"], "X1e 초대한 세션 · 초대받은 세션 층으로도 안 선다");
     eq(run({ sessions: all, pins: ["worker"] }), ["human", "worker"], "X1f 사람이 직접 고정한 것만 선다");
+    // #7082 — 자동 작업의 출처와 사람이 참여하는 대화를 구분한다.
+    const joined = { ...A, participated: true, stateKey: "busy" };
+    eq(run({ sessions: [joined, W, C] }), ["aux"], "X2a 보조 세션에 사람이 말을 보냈다");
+    eq(run({ sessions: [{ ...W, participated: true, alive: false }], kept: ids }), ["worker"], "X2b 대화에 참여한 위탁 작업은 멈춰도 남는다");
+    eq(run({ sessions: [{ ...C, stateKey: "waiting" }, W] }), ["cron"], "X2c 승인 대기 중");
+    eq(run({ sessions: [{ ...W, pendingAsk: true }, C] }), ["worker"], "X2d 요청에 답해야 한다");
+    eq(run({ sessions: [{ ...A, stopDot: "waiting", alive: false, lastSeen: 1 }] }), ["aux"], "X2e 답을 기다리다 멈췄다");
+    eq(run({ sessions: [{ ...W, pendingAsk: false }, C] }), [], "X2f 답하지 않은 요청이 만료됐다");
+    eq(run({ sessions: [joined], gone: ["aux"] }), [], "X2g 직접 치운 세션은 다시 세우지 않는다");
+    eq(run({ sessions: [{ ...joined, trashedAt: "now" }] }), [], "X2h 휴지통에 있는 세션은 안 보인다");
+    const log = S("unlinked", { live: false, alive: false, stateKey: "log" });
+    eq(run({ sessions: [log, H] }), ["human"], "X3a 오늘 올라온 기록만으로는 홈에 세우지 않는다");
+    eq(run({ sessions: [log], open: [log.id], kept: [log.id] }), [], "X3b 기록을 열어만 보았다");
+    eq(run({ sessions: [log], pins: [log.id] }), [log.id], "X3c 직접 고정한 기록");
+    eq(run({ sessions: [{ ...log, participated: true }], kept: [log.id] }), [log.id], "X3d 참여했던 기록");
   }
-  ok(/if \(isTrashedSess\(s\) \|\| isMachineOpened\(s\)\) continue;/.test(SIDE) && /data\.sessions\.filter\(\(s\) => !isTrashedSess\(s\) && !isMachineOpened\(s\)\)/.test(SIDE)
-    && /last\?\.data\.sessions\?\.filter\(\(s\) => !isMachineOpened\(s\)\)/.test(SIDE),
+  ok(/if \(isTrashedSess\(s\) \|\| hiddenFromHome\(s\)\) continue;/.test(SIDE) && /data\.sessions\.filter\(\(s\) => !isTrashedSess\(s\) && !isMachineOpened\(s\)\)/.test(SIDE)
+    && /last\?\.data\.sessions\?\.filter\(\(s\) => !hiddenFromHome\(s\)\)/.test(SIDE),
     "X2 ★ 사이드바의 다른 길(프로젝트 트리 · 카드 수 · 「지난 세션」 접힘)도 같은 술어로 거른다");
   const CHAT = code(read("web/session-chat.ts"));
   ok(CHAT.includes("text: '열린 까닭'") && CHAT.includes('machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })'),

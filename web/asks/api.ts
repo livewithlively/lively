@@ -7,6 +7,7 @@
 //   v2/session-app-pane.ts watchSessionApps). 서버가 요청이 걸리고 끝나는 순간을 민다(live-sync onAskEvent) — 그때 다시 읽는다.
 //   스트림이 끊긴 사이를 메우려고 느린 되묻기(15초 · 화면이 보일 때만)를 곁에 둔다.
 import { api } from '../core.js';
+import { noteSubmitted } from '../session-submitted.js';
 import { onAskEvent } from '../v2/live-sync.js';
 
 /** 요청 하나 — 서버 AskView 와 같은 모양. payload 에 값은 없다(무엇을 받을지만 있다). */
@@ -40,6 +41,7 @@ export async function getAsk(id: string): Promise<Ask | null> {
 /** 답을 보낸다 — 몸통은 종류가 정한다. 돌아오는 say = 요청을 건 세션에 넣을 한 마디(없을 수 있다). */
 export async function submitAsk(id: string, body: Record<string, unknown>): Promise<{ ask: Ask; say: string | null }> {
   const out: any = await api(item(id, '/submit'), { method: 'POST', body: JSON.stringify(body) });
+  if (out?.ask?.status === 'done' && out.ask.session_id) noteSubmitted(out.ask.session_id);
   return { ask: out?.ask, say: out?.say ?? null };
 }
 
