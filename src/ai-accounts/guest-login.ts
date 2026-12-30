@@ -4,6 +4,7 @@
 //  · Claude 는 중앙이 갱신하는 순간 앞 토큰이 끊긴다(실측 2026-12-23). 도구는 2초쯤만 다시 해 보므로, 갱신할 때가 되면 1초마다 보고 새 토큰을 곧바로 보낸다.
 //  언제 주나: 게스트가 붙을 때 · 세션을 만들기 직전 · 토큰이 끝나 갈 때 · 중앙에서 로그인하거나 로그아웃했을 때 · 빌려준 것이 게스트에서 지워졌을 때. 꺼진 게스트에는 다음에 붙을 때 준다.
 import { createHash } from "node:crypto";
+import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type { LentAi, LentState } from "../node/guest-login.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
@@ -12,7 +13,7 @@ import type { Provider } from "./choose.js";
 export interface GuestLoginDeps {
   /** 그 사람의 중앙 로그인에서 접근 토큰만 든 파일. needMs 보다 적게 남았으면 갱신을 시도한다. 로그인이 없으면 null, 잠깐 읽지 못하면 던진다. */
   file(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null } | null>;
-  send(nodeId: string, ai: LentAi, file: string | null): Promise<LentState>;
+  send(nodeId: string, ai: LentAi, file: string | null, member: string): Promise<LentState>;
   /** 붙어 있고, 로그인을 받을 줄 아는 게스트인가. */
   online(nodeId: string): boolean;
   /** 꺼진 동안에도 화면이 말할 수 있게 남긴다. */
@@ -38,11 +39,12 @@ const forGuest = (ai: LentAi, text: string): string => (ai === "codex" ? JSON.st
 
 interface Given { mark: string | null; until: number | null; state: LentState }
 interface Seat { node: string; member: string; given: Partial<Record<LentAi, Given>>; going: Promise<void> | null; turn: number; renewing: Set<LentAi> }
+type CheckCodex = () => Promise<import("../terminal/codex-login-probe.js").AiLoginAlive | "checking">;
 export interface GuestLogins {
   /** 게스트가 붙었다 — 지금 로그인을 주고, 떠날 때까지 이어서 돌본다. */
   attached(nodeId: string, memberId: string): Promise<void>;
-  /** 세션을 만들기 직전 — 줄 것이 있으면 준다. 오래 기다리지 않고, 못 줘도 세션은 만든다(그 안에서 로그인할 수 있다). */
-  beforeSession(nodeId: string, memberId: string): Promise<void>;
+  /** 세션을 만들기 직전 — 줄 것이 있으면 준다. 새 격리에서 코덱스를 빌릴 때만 확인 실패를 알린다. */
+  beforeSession(nodeId: string, memberId: string, checkCodex?: CheckCodex): Promise<void>;
   /** 그 사람이 중앙에서 로그인하거나 로그아웃했다. */
   changed(memberId: string): Promise<void>;
   /** 게스트의 로그인 표(AI → 있나) — 빌려준 것이 없어졌으면 곧바로 다시 준다. 다른 계정으로 로그인하려다 그만두면 도구가 앞 로그인을 지운 채 끝난다(#6999). */
@@ -60,7 +62,7 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
   async function giveOne(s: Seat, ai: LentAi, needMs: number, fresh: boolean): Promise<void> {
     const f = await d.file(s.member, PROVIDER[ai], needMs), mark = f ? markOf(f.token) : null, was = s.given[ai];
     if (!fresh && was && was.mark === mark) { was.until = f?.until ?? null; return; }
-    const state = await d.send(s.node, ai, f && forGuest(ai, f.text));
+    const state = await d.send(s.node, ai, f && forGuest(ai, f.text), s.member);
     s.given[ai] = { mark, until: f?.until ?? null, state };
     if (state !== was?.state) await d.remember(s.node, Object.fromEntries(LENT_AIS.flatMap((k) => (s.given[k] ? [[k, s.given[k]!.state]] : [])))).catch((e) => logger.warn({ node: s.node, err: (e as Error)?.message }, "[guest-login] 빌려준 것을 적지 못했다"));
     if (state === "lent" && mark !== was?.mark) logger.info({ node: s.node, ai, until: f?.until ? new Date(f.until).toISOString() : null }, "[guest-login] 격리 실행에 중앙의 로그인을 빌려줬다");
@@ -95,18 +97,45 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
       await give(s, false, waits.filter((x) => x.at <= d.now()).map((x) => x.ai)); plan(s);
     }, Math.min(...waits.map((x) => x.at)) - d.now());
   }
-  const start = async (nodeId: string, memberId: string, again: boolean): Promise<void> => {
+  const start = async (nodeId: string, memberId: string, again: boolean): Promise<LentState | undefined> => {
     const k = keyOf(nodeId), had = seats.get(k), s: Seat = !again && had?.member === memberId ? had : { node: nodeId, member: memberId, given: {}, going: null, turn: 0, renewing: new Set() };
     if (had && had !== s) had.turn++;
-    seats.set(k, s); await s.going; await give(s, true); plan(s);
+    seats.set(k, s);
+    while (s.going) await s.going;
+    if (seats.get(k) !== s) return;
+    const prev = s.given.codex;
+    await give(s, true);
+    plan(s);
+    // 이번 전달에 실패했다면 앞서 보관한 상태를 성공으로 오인하지 않는다.
+    if (seats.get(k) === s && prev !== s.given.codex) return s.given.codex?.state;
   };
   return {
-    attached: (nodeId, memberId) => start(nodeId, memberId, true),
-    async beforeSession(nodeId, memberId) {
+    attached: async (nodeId, memberId) => { await start(nodeId, memberId, true); },
+    async beforeSession(nodeId, memberId, checkCodex) {
       if (!d.online(nodeId)) return;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try { await Promise.race([start(nodeId, memberId, false), new Promise<void>((r) => { timer = setTimeout(r, 15_000); })]); }
-      catch (e) { logger.warn({ node: nodeId, err: (e as Error)?.message }, "[guest-login] 세션을 만들기 전에 로그인을 주지 못했다"); } finally { clearTimeout(timer); }
+      const deliver = async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([start(nodeId, memberId, false), new Promise<undefined>((r) => {
+            timer = setTimeout(() => r(undefined), checkCodex ? 30_000 : 15_000);
+          })]);
+        } catch {
+          logger.warn({ node: nodeId }, "[guest-login] 세션을 만들기 전에 로그인을 주지 못했다");
+          return undefined;
+        } finally { clearTimeout(timer); }
+      };
+      const state = await deliver();
+      if (!checkCodex || state === "own" || state === "none") return;
+      const failed = () => new HttpError(503, "분리된 공간에 ChatGPT 로그인을 전달하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      if (!state) throw failed();
+      // 파일 만료 전에도 로그인이 취소될 수 있다. 중앙 확인 중 갱신된 파일까지 보낸 뒤 시작한다.
+      let status = await checkCodex();
+      // 같은 중앙 확인을 이어 기다린다(한 번에 최대 8초). 확인 지연과 로그인 거부는 구분한다.
+      for (let i = 0; i < 2 && status === "checking"; i++) status = await checkCodex();
+      if (status === "checking" || status === "unknown") throw new HttpError(503, "중앙 컴퓨터의 ChatGPT 로그인을 아직 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      if (status === "dead" || status === "none") throw new HttpError(409, "중앙 컴퓨터에서 ChatGPT에 다시 로그인한 뒤 분리된 공간을 열어 주세요.");
+      const latest = await deliver();
+      if (!latest || latest === "none") throw failed();
     },
     async changed(memberId) {
       const w = `${d.workspace()}|`;
@@ -145,7 +174,11 @@ export const guestLogins = (): Promise<GuestLogins> => (once ??= (async () => {
   const [reg, { centralLoginFile }, { rememberGuestLent }] = await Promise.all([import("../node/registry.js"), import("./logins.js"), import("../node/guest.js")]);
   return createGuestLogins({
     file: centralLoginFile,
-    send: async (nodeId, ai, file) => (await reg.nodeRpc<{ state: LentState }>(nodeId, "lendLogin", { ai, file }, 20_000)).state,
+    send: async (nodeId, ai, file, member) => {
+      const menu = ai === "codex" && file && !reg.nodeModelMenus(nodeId)?.codex
+        ? await (await import("../terminal/member-model-menus.js")).lentCodexMenu(member).catch(() => null) : null;
+      return (await reg.nodeRpc<{ state: LentState }>(nodeId, "lendLogin", { ai, file, menu }, 20_000)).state;
+    },
     online: (id) => reg.nodeOnline(id) && reg.nodeSupports(id, "lendLogin"),
     remember: rememberGuestLent,
     workspace: () => currentTenant()?.id ?? "",
