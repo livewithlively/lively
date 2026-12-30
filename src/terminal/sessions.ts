@@ -43,7 +43,7 @@ import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo }
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
 import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
 import { memberModelMenus } from "./member-model-menus.js";
-import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
+import { ensureCodexHooksTrusted, nativeHooksList } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
@@ -702,9 +702,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   (gpt-6.2-sol)이 늘 늦었다 — 그 컴퓨터의 codex 가 아는 모델이면 받는다. 카탈로그에 없는 모델이면 기억을 건너뛰고 다시 읽는다.
     //   카탈로그 모델에 강도도 안 골랐으면 읽지 않는다(물을 것이 없다 — 격리 멤버 홈은 왕복 0.5~1초).
     const catalogModels = harness.flags.find((f) => f.name === "--model")?.choices;
-    const menu = selectedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(selectedModel) || !!selectedEffort)
+    const localMenu = selectedModel && MENU_HARNESSES.includes(harness.key) && (!catalogModels?.includes(selectedModel) || !!selectedEffort)
       ? (await memberModelMenus(osUser, { fresh: !catalogModels?.includes(selectedModel) }).catch(() => null))?.[harness.key] ?? null
       : null;
+    const menu = selectedModel && harness.key === "codex" && process.env.LIVELY_GUEST_MEMBER && !localMenu
+      ? (await import("../node/guest-login.js")).guestCodexMenu(localMenu) : localMenu;
     const modelEfforts = selectedModel ? effortsFor(harness.effortsByModel, menu, selectedModel) : undefined;
     if (selectedEffort && modelEfforts && !modelEfforts.includes(selectedEffort)) {
       throw new HttpError(400, `${selectedModel} 모델은 ${selectedEffort} 추론강도를 지원하지 않습니다`);
@@ -1191,8 +1193,11 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       //   그건 이미지의 계약(업데이트 = 이미지 재빌드)이라 사람의 폴더 선택과 다른 축이다.
       await ensureCodexUpdateCheckOff(io, configFile);
       //  격리면 그 멤버로 중계해 돌리고, 아니면 이 호스트에서 그대로 돌린다(그 홈의 codex 가 답한다).
+      // 파일 도우미에는 codex가 없다. 복원할 때도 방금 확보한 세션의 실행 파일을 쓴다.
       const sh = osUser
-        ? (cmd: string) => memberShOut(osUser, cmd)
+        ? (cmd: string) => memberShOut(inside ? { osUser, sessionId: id } : osUser, cmd)
+        : process.platform === "win32"
+        ? () => nativeHooksList(codexHome, resolveWinLaunchArgv(["codex", "app-server"], process.env, winLaunchFs))
         : (cmd: string) => new Promise<string>((res) => {
           void import("node:child_process").then(({ execFile }) => {
             execFile("/bin/sh", ["-c", cmd], { timeout: 20_000, maxBuffer: 8 * 1024 * 1024 }, (_e, out) => res(String(out || "")));
