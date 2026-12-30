@@ -444,7 +444,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
       }
       // B5: 회수 불가한 정적 토큰(AUTH_TOKENS_JSON)으로는 fleet 제어·정책 변경(admin/runtime) 금지(세션·DB 토큰은 허용).
       if (cap.scope && DANGEROUS_SCOPES.has(cap.scope) && user.tokenSource === "static") {
-        throw new HttpError(403, "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. 접속을 해제할 수 있는 발급 토큰(lvk_)을 써 주세요.");
+        throw new HttpError(403, "서버에 고정된 토큰으로는 관리 설정을 바꿀 수 없습니다. [전체 설정]의 [로그인과 계정]에서 발급한 접속 토큰(lvk_)을 사용해 주세요.");
       }
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
       //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).

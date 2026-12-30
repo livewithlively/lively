@@ -374,7 +374,7 @@ export const workspaceRegistryCapabilities: Capability[] = [
       const n = await countWorkspaceMembers(ws.id);
       if (n >= 2) {
         throw new HttpError(400,
-          `함께 쓰는 구성원이 ${n - 1}명 있어 보관할 수 없습니다. 나만 나가려면 워크스페이스에서 나가고, 보관하려면 구성원이 모두 나간 뒤 다시 시도해 주세요.`);
+          `함께 쓰는 구성원이 ${n - 1}명 있어 보관할 수 없습니다. 구성원이 모두 나간 뒤 보관할 수 있습니다. 나만 빠지려면 이 워크스페이스에서 나가 주세요.`);
       }
       await archiveWorkspace(ws.id);
       // 보관된 워크스페이스로 가는 초대는 갈 곳이 없다 — 함께 거둬야 받는 사람 화면에 유령이 남지 않는다.

@@ -218,15 +218,16 @@ export async function relayNodeOp<T>(nodeId: string, op: NodeOp, args: Record<st
 //   노드 **관리**(토글·회전·삭제)의 admin 권한은 그대로다 — 관리 ≠ 사용.
 export async function requireCreatableNode(requesterId: string, nodeId: string, harness?: string): Promise<void> {
   const n = await getNode(nodeId);
-  if (!n || !n.enabled) throw new HttpError(404, `컴퓨터를 찾을 수 없거나 사용이 꺼져 있습니다: ${nodeId}`);
+  if (!n) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다. 다른 컴퓨터를 선택해 주세요.");
+  if (!n.enabled) throw new HttpError(404, "선택한 컴퓨터는 사용이 꺼져 있습니다. 다른 컴퓨터를 선택해 주세요.");
   // #2108 — 이 노드가 게이트웨이 자신이면 거절한다(피커에선 이미 빠졌고, 여기는 옛 화면·북마크·API 용).
   //  ⚠ 조용히 '중앙'으로 옮기지 않는다 — 노드와 박스는 같은 머신이어도 워크스페이스 뿌리가 다를 수 있어,
   //   말없이 옮기면 사람이 고른 것과 **다른 폴더**에서 세션이 열린다(#2022 가 세운 원칙: 모르면 멈춘다).
   if (isSelfNode(nodeId)) {
-    throw new HttpError(409, `${nodeId}은(는) 라이블리 서버를 실행하는 컴퓨터입니다. 목록에서 [중앙 컴퓨터]를 선택해 주세요. 그 컴퓨터에서 lively node stop을 실행하면 이 목록에서 빠집니다.`);
+    throw new HttpError(409, `${nodeId} 컴퓨터는 라이블리 서버를 실행하고 있습니다. 목록에서 [중앙 컴퓨터]를 선택해 주세요.`);
   }
   if (!nodeOpenTo(n, requesterId)) {
-    throw new HttpError(403, "내가 연결한 컴퓨터도, 팀에 공유된 컴퓨터도 아닙니다. 관리자가 공유한 컴퓨터만 함께 쓸 수 있습니다.");
+    throw new HttpError(403, "쓸 수 없는 컴퓨터입니다. 내가 연결했거나 관리자가 팀에 공유한 컴퓨터를 선택해 주세요.");
   }
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.

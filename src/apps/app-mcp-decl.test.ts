@@ -102,7 +102,7 @@ await t("I3 모르는 칸은 거부 — 실행기 설정은 run 안에(오타가
 await t("I4 이름 꼴 · ext__ 자리 · 빌트인 이름 · 같은 이름 두 번", async () => {
   await rejects(assertAppMcpToolsInstallable(m([tool({ name: "Bad" })])), /\[mcp_tools\.0\.name\]/);
   await rejects(assertAppMcpToolsInstallable(m([tool({ name: "ext__a__b" })])), /\[mcp_tools\.0\]: name 은 'ext__'/);
-  await rejects(assertAppMcpToolsInstallable(m([tool({ name: "knowledge_search" })])), /\[mcp_tools\.0\]: .*기본 도구의 이름입니다/);
+  await rejects(assertAppMcpToolsInstallable(m([tool({ name: "knowledge_search" })])), /\[mcp_tools\.0\]: .*기본 도구가 쓰는 이름입니다/);
   await rejects(assertAppMcpToolsInstallable(m([tool(), tool()])), /\[mcp_tools\.1\]: 도구 이름 'policy_lookup' 이\(가\) 두 번/);
 });
 await t("I4b 이름 64자는 통과 · 65자는 거부(경계)", async () => {

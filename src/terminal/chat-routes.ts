@@ -158,9 +158,9 @@ function actionOf(body: Record<string, unknown>): ChatAction | null {
 async function pressOnNode(nodeId: string, id: string, key: ChatKey): Promise<void> {
   const r = !nodeSupports(nodeId, "outboxStep") ? null : await nodeRpc<OutboxStepOutcome>(nodeId, "outboxStep", { step: "press", id, key }).catch(() => ({ ok: false as const }));
   if (r?.ok) return;
-  if (!r || "unsupported" in r) throw new HttpError(409, "그 컴퓨터의 세션에는 아직 키를 보낼 수 없습니다. 터미널에서 직접 눌러 주세요.");
-  if ("reach" in r && r.reach === "gone") throw new HttpError(404, "끝난 세션입니다.");
-  throw new HttpError(503, "그 컴퓨터가 응답하지 않았습니다. 키가 눌렸는지 화면에서 확인한 뒤 다시 시도해 주세요.");
+  if (!r || "unsupported" in r) throw new HttpError(409, "이 세션을 실행하는 컴퓨터의 라이블리가 옛 버전이라 여기서 승인하거나 중단할 수 없습니다. 터미널에서 직접 누르거나 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
+  if ("reach" in r && r.reach === "gone") throw new HttpError(404, "이미 끝난 세션이라 승인하거나 중단할 수 없습니다.");
+  throw new HttpError(503, "그 컴퓨터가 응답하지 않아 승인이나 중단이 전달됐는지 확인하지 못했습니다. 화면에서 확인한 뒤 다시 시도해 주세요.");
 }
 
 /**
@@ -180,11 +180,11 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   //   상주하면 매니지드 세션 **전부**에 호스트 좌표가 붙어(스냅샷에서 되찾는다), 종전 `nodeOfSession(id)` 검사는 이
   //   게이트웨이의 세션에도 409 를 냈다 — 대화창의 승인·거부·중단이 전 테넌트 켜기(2026-09-11) 뒤로 전부 막히는 모양이다.
   const nodeId = await remoteNodeOfSession(id, sessionGone), v = nodeId ? await nodeCanAttach(nodeId, id, uid) : { ok: await canAttach(id, uid), code: 0 };
-  if (!v.ok) throw v.code === 4410 ? new HttpError(404, "끝난 세션입니다.") : v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼습니다.") : new HttpError(403, "세션에 접근할 수 없습니다");
+  if (!v.ok) throw v.code === 4410 ? new HttpError(404, "이미 끝난 세션이라 승인하거나 중단할 수 없습니다.") : v.code === 4462 ? new HttpError(503, "이 세션을 실행하는 컴퓨터가 꺼져 있거나 연결이 끊겼습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요.") : new HttpError(403, "세션에 접근할 수 없습니다");
   const st = await getSessionState(id);
   const harness = await harnessOf(id, st?.harness || (nodeId ? nodeSessionHarness(nodeId, id) : null));
   const io = harnessIo(harness);
-  if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"}에서는 아직 여기서 승인하거나 중단할 수 없습니다. 터미널에서 눌러 주세요.`);
+  if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이"} 세션은 아직 이 화면에서 승인하거나 중단할 수 없습니다. 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
   const press = (): Promise<void> => nodeId ? pressOnNode(nodeId, id, key) : sendKeyToSession(id, key);
   const seat = `${currentTenant()?.id ?? ""}|${id}`, last = action === "interrupt" ? stops.get(seat) : undefined, again = !!last && came < last.at + STOP_AGAIN_MS;

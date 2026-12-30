@@ -98,7 +98,7 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   const name = String(b.name ?? "").replace(/[\0-\x1f\x7f]/g, " ").trim().slice(0, 80) || (os === "darwin" ? "내 맥" : "내 윈도우");
   const existing = await getNode(id);
   if (existing && existing.owner_member !== member) throw new HttpError(403, "다른 사람의 기기입니다");
-  if (existing && !existing.enabled) throw new HttpError(403, "연결을 끊은 기기입니다. 설정의 [내 컴퓨터]에서 다시 허용해 주세요.");
+  if (existing && !existing.enabled) throw new HttpError(403, "연결을 끊은 컴퓨터입니다. [전체 설정]의 [내 컴퓨터]에서 [다시 연결 허용]을 눌러 주세요.");
   const { node, token } = existing ? await rotateNodeToken(id, member) : await createNode({ id, name: `${name} (격리)`, kind: "member", owner: member }, member);
   const host = typeof b.host_node === "string" && (await getNode(b.host_node))?.owner_member === member ? b.host_node : null;
   const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
@@ -156,7 +156,7 @@ export async function reportGuest(member: string, id: string, b: Record<string, 
     `UPDATE org_node SET guest=(guest - 'percent') || $3::jsonb, updated_at=now() WHERE id=$1 AND owner_member=$2 AND guest IS NOT NULL RETURNING guest, enabled`,
     [id, member, JSON.stringify(next)]);
   if (!r.rowCount) throw new HttpError(404, "등록하지 않은 기기입니다");
-  if (!r.rows[0].enabled) throw new HttpError(403, "연결을 끊은 기기입니다. 설정의 [내 컴퓨터]에서 다시 허용해 주세요.");
+  if (!r.rows[0].enabled) throw new HttpError(403, "연결을 끊은 컴퓨터입니다. [전체 설정]의 [내 컴퓨터]에서 [다시 연결 허용]을 눌러 주세요.");
   const guest = guestOf(r.rows[0].guest);
   if (guest && guestStopped(guest)) endNodeSessions(id);
   if (guest) for (const cb of listeners) try { cb(id, guest); } catch (err) { logger.warn({ err, node: id }, "기기 상태를 듣는 쪽이 실패했다"); }

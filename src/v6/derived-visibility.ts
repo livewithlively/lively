@@ -444,7 +444,7 @@ export async function planNewDerivedKnowledge(
   const plan = planDerivedAudience(base, locked, new Map());
   if (!plan.next.open && plan.empty) {
     throw new HttpError(409,
-      `잠긴 자료 ${locked.map((s) => `#${s.id}`).join(",")}을(를) 모두 볼 수 있는 사람이 없어, 한 지식으로 합치면 아무도 볼 수 없습니다. 볼 수 있는 사람이 같은 자료끼리 나눠 저장해 주세요.`,
+      `잠긴 자료(${locked.map((s) => `#${s.id}`).join(", ")})를 모두 볼 수 있는 사람이 없어, 한 지식으로 합치면 아무도 볼 수 없습니다. 볼 수 있는 사람이 같은 자료끼리 나눠 저장해 주세요.`,
       { body: { code: "derived_empty_audience", locked_sources: locked.map((s) => s.id) } });
   }
   return { plan, sourceIds: ids, lockedIds: locked.map((s) => s.id) };

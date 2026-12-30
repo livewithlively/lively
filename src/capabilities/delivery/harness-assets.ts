@@ -229,9 +229,10 @@ export const harnessAssetsCapabilities: Capability[] = [
       if (isLockedSkill(newId)) throw new HttpError(409, lockedSkillMessage(newId));
       const draft = await getOrgHarnessAsset(draftId);
       if (!draft) throw new HttpError(404, "초안을 찾을 수 없습니다");
-      if (draft.enabled || !draft.created_by) throw new HttpError(400, "구성원이 올린 초안이 아닙니다. 올린 사람이 있고 아직 꺼져 있는 초안만 배포할 수 있습니다.");
+      if (draft.enabled) throw new HttpError(400, "이미 켜져 있는 항목입니다. 아직 꺼져 있는 초안만 배포할 수 있습니다.");
+      if (!draft.created_by) throw new HttpError(400, "구성원이 올린 초안이 아닙니다. 구성원이 올린 초안만 배포할 수 있습니다.");
       if (newId === draftId) throw new HttpError(400, "배포할 이름은 초안의 이름과 달라야 합니다. 다른 이름을 입력해 주세요.");
-      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `${newId}은(는) 이미 쓰고 있는 이름입니다. 다른 이름을 입력해 주세요.`);
+      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `이미 쓰고 있는 이름입니다: ${newId}. 다른 이름을 입력해 주세요.`);
       // 초안은 비활성이라 올릴 때 검사하지 않는다 — 배포가 시작되는 승격에서 본다(enabled:false 로 승격해도 같은 검사).
       const riskAck = parseRiskAck(input.risk_ack);
       const gate = await gateHarnessAssetRisk(newId, { description: draft.description, body: draft.body, frontmatter: draft.frontmatter }, null, riskAck, wctx(user, ctx));

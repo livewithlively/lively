@@ -258,7 +258,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const n = await getNode(String(req.params.id ?? ""));
     if (!n) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
     const u = userOf(req);
-    if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "내가 연결한 컴퓨터가 아닙니다.");
+    if (n.owner_member !== idOf(u) && !isAdmin(u)) throw new HttpError(403, "내가 연결한 컴퓨터의 설정만 바꿀 수 있습니다.");
     return n;
   };
 
@@ -436,7 +436,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const t = await getTask(taskId);
     if (!t || t.node_pref !== n.id || t.exec_profile !== ACTION_PROFILE) throw new HttpError(404, "이 컴퓨터의 작업이 아닙니다.");
     if (!nodeOnline(n.id)) throw new HttpError(409, "컴퓨터가 연결돼 있지 않습니다. 자세한 내용은 그 컴퓨터에 남아 있습니다.");
-    if (!nodeSupports(n.id, "actionArtifact")) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 볼 수 없습니다. 곧 자동으로 업데이트됩니다.");
+    if (!nodeSupports(n.id, "actionArtifact")) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 자세한 내용을 볼 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
     const action = String((t.flags as Record<string, unknown> | null)?.action ?? "");
     const r = await nodeRpc<{ content: unknown }>(n.id, "actionArtifact", { action, taskId, name } as never);
     res.setHeader("Cache-Control", "no-store");

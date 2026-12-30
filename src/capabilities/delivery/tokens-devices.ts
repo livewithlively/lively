@@ -147,7 +147,7 @@ export const deviceAuthCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
       if (user.tokenSource === "static") throw new HttpError(403, "정적 토큰으로는 승인할 수 없습니다");
-      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "요청이 너무 잦습니다. 잠시 뒤 다시 시도해 주세요.");
+      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "로그인 승인 요청을 1분에 60번 넘게 보냈습니다. 1분 뒤 다시 시도해 주세요.");
       const r = await lookupDeviceAuth(String(input.code ?? ""));
       if (!r) throw new HttpError(404, "해당 코드의 대기 중인 로그인이 없습니다(만료됐거나 잘못된 코드).");
       return r;
@@ -160,7 +160,7 @@ export const deviceAuthCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
       if (user.tokenSource === "static") throw new HttpError(403, "정적 토큰으로는 승인할 수 없습니다");
-      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "요청이 너무 잦습니다. 잠시 뒤 다시 시도해 주세요.");
+      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "로그인 승인 요청을 1분에 60번 넘게 보냈습니다. 1분 뒤 다시 시도해 주세요.");
       const userCode = str(input.user_code, "user_code", 20);
       const includeControlPlane = input.include_control_plane === true;
       // step-up: control-plane 을 실제로 실을 수 있는 멤버(위험 scope 보유)만 비밀번호 재확인. 비번 없는 멤버
@@ -187,7 +187,7 @@ export const deviceAuthCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
       if (user.tokenSource === "static") throw new HttpError(403, "정적 토큰으로는 거부할 수 없습니다");
-      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "요청이 너무 잦습니다. 잠시 뒤 다시 시도해 주세요.");
+      if (!checkDeviceRate(user.userId)) throw new HttpError(429, "로그인 승인 요청을 1분에 60번 넘게 보냈습니다. 1분 뒤 다시 시도해 주세요.");
       await denyDeviceAuth(str(input.user_code, "user_code", 20));
       return { ok: true };
     }),

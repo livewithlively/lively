@@ -356,7 +356,7 @@ try {
   const e12f = await errOf(install("crm", "고객 관리", CRM));
   chk("E12 설치 거부 — 남 앱 이름 409 · 조직 도구 이름 409 · 빌트인 이름 400 · 모르는 실행기 400 · 구성원 저장(app_save)도 409 · 아무 앱도 안 생김 · 자기 재설치는 통과",
     e12a?.status === 409 && /'lookup'/.test(e12a.message) && e12b?.status === 409 && /'proxy_name'/.test(e12b.message)
-      && e12c?.status === 400 && /기본 도구의 이름/.test(e12c.message) && e12d?.status === 400 && /모르는 실행기/.test(e12d.message)
+      && e12c?.status === 400 && /기본 도구가 쓰는 이름/.test(e12c.message) && e12d?.status === 400 && /모르는 실행기/.test(e12d.message)
       && e12e?.status === 409 && /'shared_q'/.test(e12e.message) && gone12.length === 0 && e12f === null,
     J({ a: [e12a?.status, e12a?.message], b: [e12b?.status, e12b?.message], c: [e12c?.status, e12c?.message], d: [e12d?.status, e12d?.message], e: [e12e?.status, e12e?.message], gone12, f: e12f?.message }));
 

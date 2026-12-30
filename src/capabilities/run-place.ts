@@ -70,7 +70,7 @@ export const runPlaceCapabilities: Capability[] = [{
       throw refuse(409, got, "중앙 컴퓨터에 저장된 내용이 없어 다른 컴퓨터에서 계속할 수 없습니다. 원래 컴퓨터가 다시 연결되면 이어집니다.");
     }
     const pick = now.choices.find((x) => (x.place.kind === "node" ? x.place.id === to : central));
-    if (!pick) throw refuse(404, "no_such_node", "선택한 컴퓨터를 찾지 못했습니다.");
+    if (!pick) throw refuse(404, "no_such_node", "선택한 컴퓨터를 찾지 못했습니다. 화면을 새로고침한 뒤 다시 선택해 주세요.");
     if (!pick.fit) throw refuse(409, pick.why ?? "unfit", t.cannotPick(pick.why, central));
     const human = await isHumanSurface(user, ctx);
     if (!human && !pick.isolated) throw refuse(403, "human_only", "이 컴퓨터는 사람이 화면에서 골라야 합니다");

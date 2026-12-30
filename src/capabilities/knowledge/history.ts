@@ -162,7 +162,7 @@ export const knowledgeRevert: Capability = {
       if (!isAdmin(user)) throw new HttpError(403, "AI가 항상 읽는 문서는 관리자만 되돌릴 수 있습니다. 되돌리면 모든 구성원의 세션에 적용됩니다.");
       // (#1245) 제품 소유 가이드는 편집 자체가 막혀 있다 — 되돌리기도 같은 문에서 막는다(우회 경로 금지).
       if (GUIDE_SECTION_DEFAULTS[name] !== undefined) {
-        throw new HttpError(409, `${name}은(는) 라이블리가 제공하는 안내 문서라 고치거나 되돌릴 수 없습니다.`);
+        throw new HttpError(409, `${name} 문서는 라이블리가 제공하는 안내 문서라 고치거나 되돌릴 수 없습니다.`);
       }
     }
 

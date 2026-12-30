@@ -281,7 +281,7 @@ const SESSION_UNGATED_ROOT_KEYS: ReadonlySet<string> = new Set(["personal"]);
  */
 export function sessionCwdRefusal(gate: SharedFolderGate, rootKey: string, subpath: string): HttpError | null {
   if (SESSION_UNGATED_ROOT_KEYS.has(rootKey)) return null;
-  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 폴더에서는 세션을 열 수 없습니다.");
+  if (rootKey !== SESSION_SHARED_ROOT_KEY) return new HttpError(400, "이 폴더에서는 세션을 열 수 없습니다. 다른 폴더를 선택해 주세요.");
   if (!gate.ok(subpath)) return new HttpError(404, "경로를 찾을 수 없습니다");
   if (!gate.subtreeOk(subpath)) return new HttpError(403, "이 폴더에서는 세션을 열 수 없습니다. 더 안쪽 폴더에서 새 세션을 여세요.");
   return null;

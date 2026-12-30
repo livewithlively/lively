@@ -494,7 +494,7 @@ try {
   } catch (e) { await holder.query("ROLLBACK").catch(() => {}); throw e; } finally { holder.release(); }
   const afterRace = await st.aiAccountRow();
   chk("T15b 잠금을 기다리는 사이 지정이 풀리면 — 409 · 기본 실행 계정은 그대로(API 키)",
-    raced?.status === 409 && /공용 시트 지정이 해제되었습니다/.test(raced?.msg ?? "") && afterRace.default?.kind === "api_key",
+    raced?.status === 409 && /공용 시트에서 빠졌습니다/.test(raced?.msg ?? "") && afterRace.default?.kind === "api_key",
     JSON.stringify({ status: raced?.status, msg: raced?.msg, dflt: afterRace.default }));
   await tryIt({ member: SEAT, on: true }, ADM); await tryIt({ member: SEAT, on: true }, SEATU);   // T16 이 쓸 켜진 지정을 되돌린다
 

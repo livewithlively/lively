@@ -235,7 +235,7 @@ try {
     keep(await call("org_runtime_update", { allowed_db_secret_refs: ["OPS_DB_PW"] }));
     const envOk = keep(await call("org_db_source_upsert", { name: "ops", driver: "postgres", url: "postgres://ro@1.1.1.1:5432/app", auth_ref: "OPS_DB_PW" }));
     chk("U3 환경변수 참조는 종전 그대로 — 허용 목록에 없으면 400(종전 문장), 넣으면 저장",
-      envNo?.status === 400 && /허용 목록에 없습니다/.test(envNo.message) && envOk.source?.auth_ref === "OPS_DB_PW" && envOk.source?.password_in_vault === false, J([envNo?.message, envOk.source]));
+      envNo?.status === 400 && /허용 목록에 없는 비밀번호 참조/.test(envNo.message) && envOk.source?.auth_ref === "OPS_DB_PW" && envOk.source?.password_in_vault === false, J([envNo?.message, envOk.source]));
     chk("U4 런타임 설정 허용 목록에 lively: 는 적지 못한다 — 400(몇 번째 항목인지 말한다)", listNo?.status === 400 && /2번째 항목/.test(listNo.message) && /lively:/.test(listNo.message), String(listNo?.message));
 
     await SP.saveDbSourcePassword("not-yet", V3, "boss", "1.2.3.4");   // 비밀번호만 받고 아직 등록하지 않은 이름

@@ -144,7 +144,7 @@ export const meSelfCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
-      if (user.tokenSource === "static") throw new HttpError(403, "서버에 고정된 토큰으로 접속해 설정을 바꿀 수 없습니다. 관리자에게 문의해 주세요.");
+      if (user.tokenSource === "static") throw new HttpError(403, "서버에 고정된 토큰으로 접속한 상태에서는 설정을 바꿀 수 없습니다. 관리자에게 문의해 주세요.");
       const targetKind = assertPrefKind(input.target_kind);
       const refId = targetKind === "org_hook" ? assertHookId(input.ref_id) : assertAssetId(input.ref_id);
       if (targetKind === "harness_asset" && isLockedSkill(refId)) throw new HttpError(409, lockedSkillMessage(refId));

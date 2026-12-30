@@ -194,8 +194,13 @@ const appAiAccountSet: Capability = {
     const store = await import("../ai-runs/store.js");
     //  #5081 — 남의 구독이면 그 구독이 지금 공용 시트로 켜져 있나(두 동의 · 활성 · 기본 권한뿐). 켜져 있으면 관리자가 건다(plan.accountSetRefusal).
     let nextShared = false;
+    let sharedName: string | null = null;
     if (next?.kind === "subscription" && next.member !== user.userId && serviceSeatConsented(parseAccountSettings(await store.aiAccountRow()), next.member)) {
       nextShared = seatShared({ consented: true, ...(await (await deps()).memberFacts(next.member)) });
+    }
+    if (nextShared && next?.kind === "subscription") {
+      const { getMember } = await import("../org/store/members.js");
+      sharedName = (await getMember(next.member))?.display_name ?? null;
     }
     const refusal = accountSetRefusal(next, { member: user.userId, admin }, { appId, appOwner }, nextShared);
     if (refusal) throw new HttpError(403, refusal);
@@ -209,7 +214,7 @@ const appAiAccountSet: Capability = {
       const before = parseAccountSettings(cur);
       //  남의 구독을 공용 시트로 거는 판정(nextShared)은 잠금 밖에서 했다 — 그 사이 지정이 풀렸으면 걸지 않는다(그 구독은 이제 본인 · 초대받은 사람만).
       if (nextShared && next?.kind === "subscription" && !serviceSeatConsented(before, next.member)) {
-        throw new HttpError(409, `그사이 ${next.member} 계정의 공용 시트 지정이 해제되었습니다. 상태를 다시 확인해 주세요.`);
+        throw new HttpError(409, `그사이 ${sharedName || next.member} 님의 계정이 공용 시트에서 빠졌습니다. 화면을 새로고침한 뒤 다른 계정을 선택해 주세요.`);
       }
       const s: AiAccountSettings = parseAccountSettings(cur);
       if (appId) {

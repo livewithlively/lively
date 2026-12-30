@@ -260,10 +260,11 @@ const appInstanceOpen: Capability = {
     catch (error) { throw new HttpError(400, error instanceof Error ? error.message : "worker placement 오류"); }
     if (placement?.kind === "remote") {
       const node = await getNode(placement.nodeId!);
-      if (!node || !node.enabled) throw new HttpError(409, "선택한 컴퓨터는 사용이 꺼져 있습니다.");
-      if (!nodeOpenTo(node, actorOf(user))) throw new HttpError(403, "내가 연결한 컴퓨터도, 팀에 공유된 컴퓨터도 아닙니다. 관리자가 공유한 컴퓨터만 함께 쓸 수 있습니다.");
+      if (!node) throw new HttpError(409, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다. 다른 컴퓨터를 선택해 주세요.");
+      if (!node.enabled) throw new HttpError(409, "선택한 컴퓨터는 사용이 꺼져 있습니다. 다른 컴퓨터를 선택해 주세요.");
+      if (!nodeOpenTo(node, actorOf(user))) throw new HttpError(403, "쓸 수 없는 컴퓨터입니다. 내가 연결했거나 관리자가 팀에 공유한 컴퓨터를 선택해 주세요.");
       if (!nodeOnline(placement.nodeId!) || !nodeSupports(placement.nodeId!, "startWorker") || !nodeSupports(placement.nodeId!, "stageWorkerChunk")) {
-        throw new HttpError(409, !nodeOnline(placement.nodeId!) ? "선택한 컴퓨터가 연결돼 있지 않습니다." : "선택한 컴퓨터의 라이블리가 옛 버전이라 앱을 실행할 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
+        throw new HttpError(409, !nodeOnline(placement.nodeId!) ? "선택한 컴퓨터가 연결돼 있지 않습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요." : "선택한 컴퓨터의 라이블리가 옛 버전이라 앱을 실행할 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
       }
     }
 

@@ -71,7 +71,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   const id = normalizeNodeId(input.id);
   const kind = input.kind === "worker" ? "worker" : "member";
   if (!(await getMember(input.owner))) throw new HttpError(400, `존재하지 않는 구성원입니다: ${input.owner}`);
-  if (await getNode(id)) throw new HttpError(409, `이미 등록된 컴퓨터입니다: ${id}`);
+  if (await getNode(id)) throw new HttpError(409, `이미 등록된 컴퓨터 이름입니다: ${id}. 다른 이름을 입력해 주세요.`);
   try {
     return await withTx(async (client) => {
       const { token, tokenHash } = await mintToken(
@@ -90,7 +90,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   } catch (e) {
     // 위 getNode 체크와 INSERT 사이의 경합(같은 노드를 두 번 등록) — PK 위반은 '이미 있다'가 맞는 답이다.
     //  종전엔 이게 500 으로 나가 호출부(CLI)가 rotate 폴백을 못 타고 죽었다.
-    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 등록된 컴퓨터입니다: ${id}`);
+    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 등록된 컴퓨터 이름입니다: ${id}. 다른 이름을 입력해 주세요.`);
     throw e;
   }
 }

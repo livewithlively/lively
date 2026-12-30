@@ -102,7 +102,7 @@ export async function saveOwnCredential(
     // ⚠ aws_role_arn 은 멤버 개인 등록 금지(관리자 org_credential 전용) — 게이트웨이 공용 신원이 가정할 role 을
     //  멤버가 지정하면 confused-deputy/권한상승. AWS 단기자격은 me_aws_credentials 로 발급받는다(role 은 org 만).
     if (v.reason === "admin-only") {
-      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()}은(는) 개인 인증 정보로 등록할 수 없습니다. 관리자가 [공용 로그인]에 등록해야 합니다. AWS 임시 인증 정보는 AI에게 발급을 요청해 주세요.`);
+      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()} 인증 정보는 개인이 등록할 수 없습니다. 관리자가 [공용 로그인]에 등록해야 합니다. AWS 임시 인증 정보는 AI에게 발급을 요청해 주세요.`);
     }
     throw new HttpError(400, v.reason === "bad-kind"
       ? "자격 kind 형식 오류(소문자·숫자·_ 1~40자)"

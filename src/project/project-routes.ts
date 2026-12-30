@@ -630,8 +630,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const sourceId = Number((req.body as { source_id?: unknown } | undefined)?.source_id);
     if (!Number.isInteger(sourceId) || sourceId <= 0) throw new HttpError(400, "source_id 가 필요합니다");
     const row = await getTrashedFile(sourceId);
-    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료입니다.");
-    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료입니다.");
+    if (!row || Number(row.stamp.project_id) !== project.id) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
+    if (!(await canSeeSource(sourceId, viewerOf(userOf(req))))) throw new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
     const heldAbs = resolveIn(base, heldPathOf(row.stamp, row.path), true);
     await jailIfMember(store, heldAbs);
     return { project, store, base, row, heldAbs };

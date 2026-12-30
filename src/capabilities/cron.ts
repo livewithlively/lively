@@ -44,7 +44,7 @@ async function assertPinHandle(job: { action: string; params: Record<string, unk
   const requester = typeof job.params?.requester === "string" ? job.params.requester.trim() : "";
   if (!pinHandleAllowed({ action: job.action, node, actor, admin: isAdmin(user), requester, kind })) {
     throw new HttpError(403, kind === "widen"
-      ? `${target}은(는) 공유하지 않은 개인 컴퓨터입니다. 이 컴퓨터에서 실행하는 예약은 컴퓨터 주인만 실행하거나 바꿀 수 있습니다.`
+      ? `공유하지 않은 개인 컴퓨터입니다: ${target}. 이 컴퓨터에서 실행하는 예약은 컴퓨터 주인만 실행하거나 바꿀 수 있습니다.`
       : `${target}에서 실행하는 예약은 그 컴퓨터의 주인, 관리자, 예약을 요청한 사람만 끄거나 지울 수 있습니다.`);
   }
 }
@@ -180,7 +180,7 @@ const cronSet: Capability = {
       return { job, ...(await firstRunOf(job)) };
     }
     if (input.action === "node_action" || existing?.action === "node_action" || (!existing && id.startsWith(NODE_ACTION_ID_PREFIX))) {
-      throw new HttpError(400, "컴퓨터 화면에서 만든 저장 공간 정리 예약입니다. 여기서는 켜고 끌 수만 있습니다.");
+      throw new HttpError(400, "[전체 설정]의 [내 컴퓨터]나 [컴퓨터]에서 만든 저장 공간 정리 예약입니다. 여기서는 켜거나 끌 수만 있습니다.");
     }
     //  #6097 — 노드를 지정한 잡(node-pin.ts 머리말). 개인 노드는 그 주인만 만들고 고치며 주인 이름으로만 돈다 · 공유 노드는
     //   위탁과 같은 술어. 실행 신원(requester)과 켠 사람(enabled_by)은 서버가 다시 쓴다(입력값을 믿지 않는다).
@@ -308,7 +308,7 @@ const cronDelete: Capability = {
 async function distillJob(id: string): Promise<{ action: string; params: Record<string, unknown> | null; created_by: string | null }> {
   const job = await getCronJobState(id);
   if (!job) throw new HttpError(404, `잡 '${id}' 이(가) 없습니다`);
-  if (!DISTILL_ACTIONS.has(job.action)) throw new HttpError(400, `증류 예약에만 쓸 수 있습니다. ${id}은(는) 증류 예약이 아닙니다.`);
+  if (!DISTILL_ACTIONS.has(job.action)) throw new HttpError(400, `증류 설정은 증류 예약에만 쓸 수 있습니다. ${id} 예약은 증류 예약이 아닙니다.`);
   return job;
 }
 
@@ -344,7 +344,7 @@ const cronRunNow: Capability = {
     const agentKey = agentOnJob(state.action, state.params);
     if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
     if (input.lanes_only === true && !DISTILL_ACTIONS.has(state.action))
-      throw new HttpError(400, `증류 잡에만 쓸 수 있습니다 — '${id}' 의 액션은 ${state.action} 입니다`);
+      throw new HttpError(400, `증류 설정은 증류 예약에만 쓸 수 있습니다. ${id} 예약은 증류 예약이 아닙니다.`);
     return runCronById(id, input.lanes_only === true ? { lanes_only: true } : undefined, state);
   },
 };

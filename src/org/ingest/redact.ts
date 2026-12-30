@@ -73,11 +73,21 @@ export function redactDeep<T>(v: T): T {
   return v;
 }
 
+const FIELD_NAMES = new Map(Object.entries({
+  body_md: "본문", body: "본문", title: "제목", name: "이름", description: "설명", should: "정의",
+  append_description: "추가 설명", note: "메모", label: "표시 이름", alias: "별명", url: "주소",
+  welcome: "온보딩 답변", "welcome-progress": "온보딩 답변", liv_profile: "리브 프로필",
+  source_code: "소스 코드", frontmatter: "문서 설정", text: "글", edits: "수정 내용", value: "입력값", patch: "변경 내용",
+}));
+function fieldName(field: string): string {
+  return FIELD_NAMES.get(field.split(".")[0]) ?? "입력한 내용";
+}
+
 /** hint = 무엇을 대신 하라는 안내(자리마다 다르다 — 연결 설정은 env 이름, 콘텐츠는 자격 금고). */
 export function assertNoHardSecrets(text: string, field: string, hint = "토큰 값 대신 환경변수 이름(auth_env)으로 참조하세요"): void {
   for (const { re, label } of HARD_LABELS) {
     if (re.test(text)) {
-      throw new HttpError(400, `${field}에 ${label}(으)로 보이는 비밀값이 그대로 들어 있습니다. ${hint}`);
+      throw new HttpError(400, `${fieldName(field)}에 ${label} 형식의 값이 들어 있어 저장하지 않았습니다. 그 값을 지우고 다시 저장해 주세요.`, { body: { field: redactString(field), hint } });
     }
   }
 }

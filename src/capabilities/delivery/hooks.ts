@@ -167,7 +167,7 @@ export const hooksCapabilities: Capability[] = [
       const rmId = assertHookId(input.id);
       // 시드 훅은 지울 수 없다(#1836) — 지워도 다음 부팅 시딩이 되살리므로 '지웠다'가 거짓말이 된다. 끄는 것이 올바른 표현.
       if (isSeedHook(rmId)) {
-        throw new HttpError(409, `${rmId}은(는) 라이블리가 제공하는 기본 훅이라 지울 수 없습니다. 지워도 다음 업데이트 때 다시 설치됩니다. 쓰지 않으려면 꺼 주세요. 꺼 둔 상태는 업데이트해도 유지됩니다.`);
+        throw new HttpError(409, `${rmId} 훅은 라이블리가 제공하는 기본 훅이라 지울 수 없습니다. 쓰지 않으려면 꺼 주세요. 업데이트해도 꺼진 상태가 유지됩니다.`);
       }
       await removeOrgHook(rmId, wctx(user, ctx), await hookOwner(input.app_id, user, true));
       return { ok: true };

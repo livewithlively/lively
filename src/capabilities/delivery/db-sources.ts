@@ -130,7 +130,7 @@ export const dbSourcesCapabilities: Capability[] = [
           } else {
             // pg 파서 기준 검사(검증=접속 일치) — new URL 이 못 보는 ?host=/?password=/?hostaddr= 쿼리파라미터 우회 차단.
             const ins = inspectConnString(url);
-            if (ins.hasPassword) throw new HttpError(400, "접속 주소에 비밀번호를 넣지 마세요. 비밀번호는 비밀번호 참조(auth_ref) 칸에 따로 지정해 주세요.");
+            if (ins.hasPassword) throw new HttpError(400, "접속 주소에는 비밀번호를 입력하지 마세요. 비밀번호는 비밀번호 참조(auth_ref) 칸에 따로 지정해 주세요.");
             if (ins.hasHostAddr) throw new HttpError(400, "url 에 hostaddr 파라미터는 허용되지 않습니다");
             if (!ins.host) throw new HttpError(400, "url 이 올바른 접속문자열이 아닙니다(host 없음)");
             host = ins.host;
@@ -150,13 +150,13 @@ export const dbSourcesCapabilities: Capability[] = [
           if (!pr.ok) throw new HttpError(400, `auth_ref — ${pr.error}`);
           const verdict = secretRefVerdict(name, authRef, cfg.allowed_db_secret_refs);
           if (!verdict.ok && verdict.reason === "name-mismatch") {
-            throw new HttpError(400, `${authRef}은(는) 다른 데이터베이스의 비밀번호입니다. ${name}에는 ${livelyRefOf(name)}만 쓸 수 있습니다.`);
+            throw new HttpError(400, `다른 데이터베이스의 비밀번호입니다: ${authRef}. ${name}에는 ${livelyRefOf(name)}만 쓸 수 있습니다.`);
           }
           if (!verdict.ok && verdict.reason === "bad-ref") throw new HttpError(400, "비밀번호 참조(auth_ref)는 lively:소스이름 형식으로 입력해 주세요.");
           if (!verdict.ok) {
             throw new HttpError(400, managedMode()
               ? `이 라이블리에서는 서버의 환경변수나 시크릿 저장소를 비밀번호로 쓸 수 없습니다. auth_ref 를 ${livelyRefOf(name)} 로 적고 비밀번호는 안전 입력칸에 넣어 주세요.`
-              : `비밀번호 참조 ${authRef}이(가) 허용 목록에 없습니다. [허용 비밀번호 참조]에 먼저 추가해 주세요.`);
+              : `허용 목록에 없는 비밀번호 참조입니다: ${authRef}. [허용 비밀번호 참조]에 먼저 추가해 주세요.`);
           }
           // 금고가 꺼진 배포에서는 lively: 를 받지 않는다 — 받아 두면 접속할 때마다 실패하는 소스가 «등록됨» 으로 보인다.
           if (verdict.vault && !dbSourceVaultReady()) {

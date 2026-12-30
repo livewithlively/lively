@@ -26,7 +26,7 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.equal(fn.match(/await carryFolders\(\);/g)?.length, 2, "네이티브 전용 자격 여부에 따라 정확히 한 자리에서 승계해야 한다");
   assert.ok(transfer > 0 && carry > transfer && inside > carry, "격리·일반 세션은 컨테이너 분기 전에 승계해야 한다");
   //  검증(작업 폴더 공개범위 · 하네스 · 초대)에서 막힌 복원이 한 번도 안 뜬 id 에 붙은 앱을 남기지 않게 — 승계는 검증 뒤다.
-  for (const gate of ["await assertCwdVisible(user, rootKeyUsed, subpathUsed)", '"지원하지 않는 AI 프로그램입니다."', "await validInvites("]) {
+  for (const gate of ["await assertCwdVisible(user, rootKeyUsed, subpathUsed)", '"지원하지 않는 AI 프로그램입니다. 다른 AI를 선택해 주세요."', "await validInvites("]) {
     const g = fn.indexOf(gate);
     assert.ok(g > 0 && carry > g, `승계가 검증(${gate})보다 앞이다`);
   }

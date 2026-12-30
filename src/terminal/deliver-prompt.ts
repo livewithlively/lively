@@ -96,7 +96,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
-    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼습니다.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
+    if (!v.ok) throw v.code === 4462 ? new HttpError(503, "이 세션을 실행하는 컴퓨터가 꺼져 있거나 연결이 끊겼습니다. 컴퓨터가 켜져 있고 라이블리가 실행 중인지 확인해 주세요.") : new HttpError(v.code === 4410 ? 404 : 403, v.reason);
   } else if (!(await canAttach(sessionId, memberId))) {
     throw new HttpError(404, SESSION_NOT_FOUND);
   }

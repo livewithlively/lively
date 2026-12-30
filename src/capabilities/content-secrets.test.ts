@@ -40,15 +40,15 @@ const OPROJ = "sk" + "-proj-" + "Ab3_dE-f".repeat(6);
 const PKH = "-----BEGIN " + "PRIVATE KEY-----";
 const PKB = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC".repeat(2);
 
-type Outcome = { blocked: boolean; status?: number; message: string };
+type Outcome = { field?: string; blocked: boolean; status?: number; message: string };
 const call = async (name: string, input: unknown): Promise<Outcome> => {
   try {
     await cap(name).handler(input as never, user, ctx);
     return { blocked: false, message: "(성공)" };
   } catch (e) {
-    const err = e as { status?: number; message?: string };
+    const err = e as { body?: { field?: string }; status?: number; message?: string };
     const message = String(err?.message ?? e);
-    return { blocked: err?.status === 400 && /비밀값이 그대로/.test(message), status: err?.status, message };
+    return { blocked: err?.status === 400 && /형식의 값이 들어 있어 저장하지 않았습니다/.test(message), field: err?.body?.field, status: err?.status, message };
   }
 };
 
@@ -86,7 +86,7 @@ for (const [name, input, field] of ENTRIES) {
   await t(`E1 ${name} — ${field} 의 토큰을 DB 전에 400 으로 거부한다(칸 경로 O · 값 X)`, async () => {
     const r = await call(name, input);
     assert.ok(r.blocked, `막지 않았다(또는 검사보다 조회가 먼저다): status=${r.status} ${r.message.slice(0, 160)}`);
-    assert.match(r.message, new RegExp(`\\b${field}\\b`), `어느 칸인지 말하지 않는다: ${r.message}`);
+    assert.match(r.field ?? "", new RegExp(`\\b${field}\\b`), `어느 칸인지 말하지 않는다: ${r.message}`);
     assert.ok(!r.message.includes(GH), "오류 메시지에 시크릿 값이 실렸다");
   });
 }
@@ -107,7 +107,7 @@ await t("E2 append 조각의 토큰은 400", async () => {
 await t("E3 edit 의 new 에 든 토큰은 400", async () => {
   const r = await call("knowledge_save", { name: "k", mode: "edit", edits: [{ old: "옛 문장", new: `새 문장 ${GH}` }] });
   assert.ok(r.blocked, r.message);
-  assert.match(r.message, /edits\.0\.new/);
+  assert.match(r.field ?? "", /edits\.0\.new/);
 });
 await t("E4 edit 의 old 에만 든 토큰(= 시크릿을 지우는 편집)은 막지 않는다", async () => {
   const r = await call("knowledge_save", { name: "k", mode: "edit", edits: [{ old: `토큰 ${GH}`, new: "(지움)" }] });
@@ -124,7 +124,7 @@ await t("E5 description_base(옛 본문)에만 든 토큰은 막지 않는다 �
 await t("E6 중첩 값(객체·배열 안)의 토큰도 400", async () => {
   const r = await call("task_field_value_set_v6", { taskId: 2, fieldId: 3, value: { rows: [{ note: GH }] } });
   assert.ok(r.blocked, r.message);
-  assert.match(r.message, /value\.rows\.0\.note/);
+  assert.match(r.field ?? "", /value\.rows\.0\.note/);
 });
 await t("E7 새로 넣은 종류 — Anthropic sk-ant-… · GitHub gho_ 도 400", async () => {
   assert.ok((await call("task_comment_v6", { id: 2, text: `키 ${ANT}` })).blocked, "Anthropic 키를 못 막았다");
@@ -137,7 +137,7 @@ await t("E8 경계 — 낱말 안의 «sk-» 는 키가 아니다(긴 산문 저
 await t("E6-b 자유 형식 객체의 키에 든 토큰도 400 — knowledge_set_fields patch(메시지엔 키를 싣지 않는다)", async () => {
   const r = await call("knowledge_set_fields", { name: "k", patch: { domain_wiki: { [GH]: 1 } } });
   assert.ok(r.blocked, r.message);
-  assert.match(r.message, /patch\.domain_wiki 의 키/);
+  assert.match(r.field ?? "", /patch\.domain_wiki 의 키/);
   assert.ok(!r.message.includes(GH), "오류 메시지에 시크릿 키가 실렸다");
 });
 await t("E9 빈 문자열·null·숫자는 검사 대상이 아니다", async () => {

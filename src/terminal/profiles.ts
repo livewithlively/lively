@@ -882,10 +882,10 @@ export async function aiAccountLogout(user: LivelyUser, key: string): Promise<vo
   if (!acct) throw new HttpError(404, `모르는 AI: ${key}`);
   if (acct.loggedIn === false) throw new HttpError(409, `${acct.label}에 로그인돼 있지 않습니다.`);
   if (acct.loggedIn === null) {
-    throw new HttpError(409, `${acct.label}의 로그인 상태를 여기서 확인할 수 없습니다. 인증 정보가 이 서버의 키체인에 저장돼 있습니다. 세션에서 ${key}을(를) 실행해 직접 로그아웃해 주세요.`);
+    throw new HttpError(409, `${acct.label}의 로그인 상태를 확인할 수 없어 로그아웃하지 못했습니다. 세션에서 ${key} 명령을 실행해 직접 로그아웃해 주세요.`);
   }
   if (!acct.canLogout) {
-    throw new HttpError(409, `${acct.label}은(는) 이 서버의 공유 계정으로 실행됩니다. 로그아웃하면 다른 구성원의 세션도 끊깁니다. 서버에 계정을 나누는 기능을 설치하면 구성원마다 자기 계정을 씁니다.`);
+    throw new HttpError(409, `${acct.label} 계정은 이 서버의 구성원이 함께 쓰고 있어 여기서 로그아웃할 수 없습니다. 로그아웃하면 다른 구성원의 세션도 끊깁니다.`);
   }
   const rel = HARNESS_CRED[key];
   if (acct.scope === "isolated") {

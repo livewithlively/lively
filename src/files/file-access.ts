@@ -106,7 +106,7 @@ export async function authorizeFileAccess(p: FilePrincipal, a: FileAddress, op: 
 export function assertWritableTarget(a: FileAddress): void {
   const app = appOfAddress(a);
   if (a.root === "shared" ? !a.rel : !app || !app.rest) {
-    throw new HttpError(400, `${formatAddress(a)}은(는) 파일 경로가 아닙니다. 올릴 파일 이름까지 입력해 주세요.`);
+    throw new HttpError(400, `파일 이름이 없는 경로입니다: ${formatAddress(a)}. 올릴 파일 이름까지 입력해 주세요.`);
   }
 }
 

@@ -528,7 +528,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
     const u = userOf(req);
     const sourceId = Number((req.body as { source_id?: unknown } | undefined)?.source_id);
     if (!Number.isInteger(sourceId) || sourceId <= 0) throw new HttpError(400, "source_id 가 필요합니다");
-    const gone = (): HttpError => new HttpError(404, "휴지통에 없는 자료입니다.");
+    const gone = (): HttpError => new HttpError(404, "휴지통에 없는 자료입니다. 이미 되돌렸거나 완전히 지워졌을 수 있습니다. 목록을 새로고침해 주세요.");
     const row = await getTrashedFile(sourceId);
     const root = row ? trashStampRoot(row.stamp) : null;
     if (!row || !root || root.kind === "project") throw gone();
@@ -854,7 +854,7 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
         req.on("data", (c: Buffer) => { total += c.length; if (total > NODE_RELAY_MAX) { over = true; req.destroy(); return; } bufs.push(c); });
         req.on("end", () => resolve()); req.on("error", reject);
       });
-      if (over) throw new HttpError(413, "파일이 너무 큽니다. 내 컴퓨터에서 실행하는 세션에는 50MB까지 올릴 수 있습니다. 더 큰 파일은 그 컴퓨터에 직접 넣어 주세요.");
+      if (over) throw new HttpError(413, "파일이 너무 큽니다. 내 컴퓨터에서 실행하는 세션에는 50MB까지 올릴 수 있습니다. 더 큰 파일은 그 컴퓨터의 폴더에 직접 복사해 주세요.");
       const bodyBuf = Buffer.concat(bufs);
       let offset = 0;
       // ★ #3870 — 노드가 돌려준 **절대경로**를 그대로 싣는다(종전엔 버리고 상대경로 `rel` 로 답했다).

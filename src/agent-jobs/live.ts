@@ -67,8 +67,8 @@ async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_m
   if (!job.app_id || !job.account_member || job.project_id != null || job.cwd !== appFolderCwd(job.app_id)) throw new HttpError(409, "빌린 AI 계정으로는 앱 폴더에서 도는 앱의 작업만 돕니다");
   if (!(await memberFactsOf(job.requester)).active) throw new HttpError(409, `보낸 사람(${job.requester})이 이 워크스페이스의 활성 구성원이 아닙니다`);
   const picker = livePicker({ dailyLimitUntil: async () => null }), a = { kind: "login", provider: "anthropic", id: job.account_member } as const, q = { asker: { kind: "person", memberId: job.requester }, agentKey: null, provider: "anthropic" } as const;
-  if (!(await picker.entitled(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정의 승격이 해제되어 작업을 멈췄습니다.");
-  if (lending && !(await picker.lendable(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다.");
+  if (!(await picker.entitled(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정이 워크스페이스 계정에서 빠져 작업을 멈췄습니다. 다시 실행해 주세요.");
+  if (lending && !(await picker.lendable(a, q))) throw new HttpError(409, "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다. 다시 실행해 주세요.");
   const r = await getMember(job.requester);
   await assertAppUsableFor({ userId: job.requester, scopes: Array.isArray(r?.scopes) ? r!.scopes : [] } as LivelyUser, job.app_id);
 }
@@ -204,7 +204,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const agentMember = await agentJobMember(job);
       if (agentMember) {
         const am = await getMember(agentMember);
-        if (!am || am.state !== "active") throw new HttpError(409, `에이전트(${agentMember})가 멈춤 또는 물러남 상태라 실행할 수 없습니다.`);
+        if (!am || am.state !== "active") throw new HttpError(409, `${am?.display_name || agentMember} 에이전트가 멈춤이나 물러남 상태라 실행할 수 없습니다. 에이전트의 상태를 확인해 주세요.`);
         return;
       }
       //  #6745 앱의 AI 실행이 빌린 계정 — 계정 주인이 아니라 보낸 사람의 일이다. 자리에 구성원의 홈이 없으므로 아래의 판정(실행 계정 = 자리의 구성원)을 타지 않는다.

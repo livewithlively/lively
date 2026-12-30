@@ -70,7 +70,7 @@ export async function setNodeEvictAuto(o: {
 }, checked?: CronJobState): Promise<CronJobRow> {
   const node = await getNode(o.nodeId);
   if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
-  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터입니다.");
+  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터라 저장 공간을 정리할 수 없습니다. 관리자에게 문의해 주세요.");
   // 목록에서 고른 예약을 다시 읽으면 같은 번호에 새로 저장한 담당의 설정까지 바꿀 수 있다.
   const existing = checked ?? await evictJobOf(node.id);
   if (existing && (existing.id !== evictJobId(node.id) || existing.action !== "node_action" ||
@@ -116,7 +116,7 @@ export async function setNodeActionJobEnabled(o: { jobId: string; enable: boolea
   if (!node) {
     //  노드가 지워졌다 — 끄기만 받는다(관리자 ∪ 의뢰자). 켤 대상이 없다.
     const requester = typeof job.params?.requester === "string" ? String(job.params.requester) : "";
-    if (o.enable || !(o.admin || (requester && requester === o.actor))) throw new HttpError(403, "지워진 컴퓨터의 자동 정리는 관리자나 처음 요청한 사람이 끌 수만 있습니다.");
+    if (o.enable || !(o.admin || (requester && requester === o.actor))) throw new HttpError(403, "지워진 컴퓨터의 자동 정리는 다시 켤 수 없습니다. 끄는 것은 관리자나 처음 요청한 사람만 할 수 있습니다.");
     return updateCronJob({ id: o.jobId, label: null, action: null, params: null, interval_sec: null, cron_provided: false, cron_expr: null, enabled: false, note: null, run_once: null, actor: o.actor }, job);
   }
   if (job.params?.action_key === "storage.evict" && o.jobId === evictJobId(node.id)) {
@@ -138,13 +138,13 @@ export async function runNodeActionNow(o: {
 }): Promise<{ task_id: number; assigned: boolean }> {
   const node = await getNode(o.nodeId);
   if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
-  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터입니다.");
+  if (!node.owner_member) throw new HttpError(409, "주인이 정해지지 않은 컴퓨터라 저장 공간을 정리할 수 없습니다. 관리자에게 문의해 주세요.");
   if (o.kind === "report") {
     //  보고(수치만)는 보기와 같은 권한 — 주인 ∪ 관리자.
     if (!(node.owner_member === o.actor || o.admin)) throw new HttpError(403, "이 컴퓨터의 저장 공간을 볼 권한이 없습니다");
   } else assertHandle(node, o.actor, o.admin, "widen");
   const action = o.kind === "report" ? "storage.report" : "storage.evict";
-  if (!nodeSupportsAction(node.agent_caps, action)) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 저장 공간을 정리할 수 없습니다. 그 컴퓨터에서 lively update를 실행해 주세요.");
+  if (!nodeSupportsAction(node.agent_caps, action)) throw new HttpError(409, "이 컴퓨터의 라이블리가 옛 버전이라 저장 공간을 정리할 수 없습니다. 그 컴퓨터에서 라이블리를 업데이트해 주세요.");
   if (o.kind === "apply_plan") {
     const planId = Number(o.planTaskId);
     if (!Number.isInteger(planId) || planId <= 0) throw new HttpError(400, "적용할 미리보기(plan_task_id)가 없습니다");

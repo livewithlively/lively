@@ -115,7 +115,7 @@ const categoryCreateInput = {
   //   그 이름의 어감으로만 판정하게 된다 — 실측에서 한 워크스페이스는 축 3개가 전부 정의 0자였고
   //   다른 워크스페이스는 81~114자였다. 같은 코드가 같은 일을 두 가지로 하면 그건 규정이 빈 자리다.
   //   40자 하한은 «한 문장은 쓰게» 하는 최소치일 뿐이고, 권장 분량은 아래 설명에 적는다.
-  should: z.string().trim().min(40, "정의를 40자 이상 입력해 주세요. 이 분류에 무엇을 넣고 무엇을 넣지 않는지 적어야 지식을 분류할 수 있습니다.").max(8000),
+  should: z.string().trim().min(40, "정의를 40자 이상 입력해 주세요. 이 분류에 포함할 지식과 포함하지 않을 지식을 적어야 지식을 분류할 수 있습니다.").max(8000),
   cross_cutting: z.boolean().optional(),
   group: z.string().max(64).nullable().optional()
     .describe("어느 묶음에 둘지(category_group 의 key). 빈 문자열·null 이면 어느 묶음에도 안 든다. "
@@ -142,7 +142,7 @@ const categoryCreate: Capability = {
         const name = String(b.name ?? "").trim();
         if (!name) throw new HttpError(400, "name 이 필요합니다");
         const should = String(b.should ?? "").trim();
-        if (should.length < 40) throw new HttpError(400, "정의를 40자 이상 입력해 주세요. 이 분류에 무엇을 넣고 무엇을 넣지 않는지 적어야 지식을 분류할 수 있습니다.");
+        if (should.length < 40) throw new HttpError(400, "정의를 40자 이상 입력해 주세요. 이 분류에 포함할 지식과 포함하지 않을 지식을 적어야 지식을 분류할 수 있습니다.");
         return {
           key, name,
           description: b.description ? String(b.description) : undefined,

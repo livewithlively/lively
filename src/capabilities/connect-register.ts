@@ -107,7 +107,7 @@ const orgConnectRegister: Capability = {
     const values: Record<string, string> = {};
     for (const f of reg.fields) {
       const v = typeof raw[f.key] === "string" ? String(raw[f.key]).trim() : "";
-      if (!v && !f.optional) throw new HttpError(400, `[${f.label}] 칸을 입력해 주세요.`);
+      if (!v && !f.optional) throw new HttpError(400, `[${f.label}] 칸이 비어 있습니다. 값을 입력해 주세요.`);
       if (v) values[f.key] = v;
     }
     if (save.github) {

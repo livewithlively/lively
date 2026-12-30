@@ -823,7 +823,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));
     if (!op) throw new HttpError(403, "이 컴퓨터에서는 로그인할 수 없습니다. 내가 연결했거나 팀에 공유된 컴퓨터인지 확인해 주세요.");
     if ((req.body.memberProfile === true) !== (op === "pcAiMember"))
-      throw new HttpError(409, "기기 설정이 바뀌었습니다. 기기를 다시 선택해 주세요.");
+      throw new HttpError(409, "그사이 컴퓨터 설정이 바뀌었습니다. 컴퓨터를 다시 선택해 주세요.");
     if (!nodeSupports(node, op)) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
     //  #6707 — 격리 실행 환경에 AI 도구를 까는 일은 그 기기의 앱이 한다(공급사에서 직접 받고 해시를 확인한다). 깔리면 노드가 하네스 목록을 다시 알린다.
     if (guestOf(row?.guest) && (action === "install" || (action === "poll" && guestInstalls.has(`${me}:${node}:${id}`)))) {
@@ -845,7 +845,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
       op === "pcAiMember" ? { ...args, member: me } : args)
       .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼습니다. 연결을 확인한 뒤 다시 시도해 주세요."); });
     if (!result || !["running", "done", "busy", "failed", "expired"].includes(result.state)) {
-      throw new HttpError(502, "기기에서 진행 상태를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+      throw new HttpError(502, "컴퓨터에서 로그인 진행 상태를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
     }
     if (result.state === "failed" || result.state === "expired")
       void lent?.reported(node, me, { [ai]: false }).catch((e) => logger.warn({ node, err: (e as Error)?.message }, "격리 실행에 중앙의 로그인을 되돌리지 못했다(비치명 — 세션을 만들 때 다시 준다)"));
@@ -1383,7 +1383,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const cmds: string[] = [];
     for (const w of want) {
       const make = h.runtimeCmd?.[w.axis];
-      if (!make) throw new HttpError(409, `${h.label} 세션에서는 ${w.ko}을(를) 여기서 바꿀 수 없습니다. 터미널에서 바꿔 주세요.`);
+      if (!make) throw new HttpError(409, `${h.label} 세션에서는 여기서 ${w.ko} 설정을 바꿀 수 없습니다. 터미널에서 바꿔 주세요.`);
       const choices = (h.flags.find((f) => f.name === w.flag)?.choices ?? []).filter(Boolean);
       const known = w.axis === "model" ? modelAllowed(choices, menu, w.v)
         : effortAllowed(choices, menu, wantModel || String(st?.flags?.["--model"] ?? ""), w.v);
@@ -1471,7 +1471,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       return;
     }
     //  #5332 — 아웃박스가 «넣지 않은 까닭» 을 사람 말로 적어 둔 경우(codex 입력칸에 치던 글 등)는 그 문장 그대로 보인다.
-    if (sent.failed) throw new HttpError(409, /[가-힣]/.test(sent.failed) ? sent.failed : `바꾸지 못했습니다. (${sent.failed})`);
+    if (sent.failed) throw new HttpError(409, /[가-힣]/.test(sent.failed) ? sent.failed : `AI 설정을 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주세요. (${sent.failed})`);
     //  #5332 — 들어갔으면 장부에도 적는다(위 노드 갈래와 같은 까닭). 아직 대기 중이면 적지 않는다 — 안 들어갈 수도 있다.
     if (codexFlags && sent.settled) await updateSessionStateMeta(req.params.id, { flags: codexFlags }).catch(() => undefined);
     res.json({ ok: true, harness: h.key, sent: cmds, pending: !sent.settled });
@@ -1601,7 +1601,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #6024 — 전환 창의 «어느 컴퓨터에서 열까요»(b.node — '' = 중앙 · 노드 id · 안 보냄 = 종전대로 원래 자리). 판정은 session-handoff.handoffPlace.
     const { target: nodeId, moved } = handoffPlace({ source, requested: b.node });
     if (!nodeId && !moved && !(await canAttach(id, me))) {
-      throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다 — 이어서 열기를 사용해 주세요.");
+      throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다. [이어서 열기]를 눌러 주세요.");
     }
     const session = await launchSession(userOf(req), input, { nodeId, invites: st.invites ?? [], previousId: id });
     const reply = nodeId ? { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } : session;
@@ -1950,7 +1950,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const [m, { cannotPick, moveRefused }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
     //  양쪽에서 고친 파일이 있어 멈춘 이동을, 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하고 잇는다.
     if (beside === true) {
-      if (!await m.moveBeside(id, me)) throw new HttpError(409, "남길 파일을 고르려고 멈춘 이동이 없습니다. 화면을 새로고침해 주세요.");
+      if (!await m.moveBeside(id, me)) throw new HttpError(409, "이 세션은 지금 남길 파일을 고르는 단계가 아닙니다. 화면을 새로고침해 주세요.");
       res.json({ ok: true }); return;
     }
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
@@ -1966,7 +1966,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (stranded) throw new HttpError(409, stranded === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 다른 컴퓨터에서 계속할 수 없습니다. 원래 컴퓨터가 다시 연결되면 이어집니다."
         : "이 세션의 파일은 원래 컴퓨터에만 있어 다른 컴퓨터에서 계속할 수 없습니다. 원래 컴퓨터가 다시 연결되면 이어집니다.", { body: { status: stranded } });
       const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
-      if (!pick) throw new HttpError(404, "선택한 컴퓨터를 찾지 못했습니다.");
+      if (!pick) throw new HttpError(404, "선택한 컴퓨터를 찾지 못했습니다. 화면을 새로고침한 뒤 다시 선택해 주세요.");
       if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
       const r = await m.requestTransfer(id, undefined, me, {
         reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
@@ -2046,7 +2046,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const invites = await validateInvites(b.invites, me);
       // 명부를 못 읽어 검증 결과가 비어도 기존 초대를 지우거나 성공을 알리지 않는다.
       if (!Array.isArray(b.invites) || b.invites.some((id) => id !== me && !invites.includes(id))) {
-        throw new HttpError(400, "초대할 구성원을 확인하지 못했습니다. 명단을 다시 확인해 주세요.");
+        throw new HttpError(400, "초대할 사람 가운데 구성원으로 확인되지 않은 사람이 있어 저장하지 않았습니다. 화면을 새로고침한 뒤 다시 선택해 주세요.");
       }
       if (!(await saveStoredSessionInvites(before, me, invites, label))) {
         throw new HttpError(409, "세션 정보가 바뀌었습니다. 새로고침한 뒤 다시 공유해 주세요.");
@@ -2173,10 +2173,10 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       //  '죽었다'고 오판해 **행만 지우고 tmux 는 남기는** 고아를 만든다 — 그게 이 과업이 없애려던 사고 그 자체다.
       const st = desired;
       const snap = nodeSessionsFor(me).find((x) => x.node?.id === nodeId && x.id === id);
-      if (!st && !snap) throw new HttpError(404, "그 컴퓨터에 이 세션이 없습니다.");
+      if (!st && !snap) throw new HttpError(404, "그 컴퓨터에 이 세션이 없습니다. 이미 종료됐거나 다른 컴퓨터로 옮겨졌을 수 있습니다. 목록을 새로고침해 주세요.");
       // 행이 있으면 그 행의 노드여야 한다 — 박스 세션(node_id NULL)에 ?node= 를 붙여 오면 엉뚱한 노드가 '없다'고 답해
       //  kill 없이 행만 지워지는 구멍이 된다(리뷰 지적). 행이 없는 옛 노드 세션(#1791 이전 생성)만 스냅샷으로 진행.
-      if (st && st.node_id !== nodeId) throw new HttpError(404, "그 컴퓨터에 이 세션이 없습니다.");
+      if (st && st.node_id !== nodeId) throw new HttpError(404, "그 컴퓨터에 이 세션이 없습니다. 이미 종료됐거나 다른 컴퓨터로 옮겨졌을 수 있습니다. 목록을 새로고침해 주세요.");
       const admin = !!userOf(req).scopes?.includes("admin");
       if (st && st.owner !== me && !admin) throw new HttpError(403, "본인 세션이 아닙니다");
       // 재기동이 끝나기 전에 이 요청의 답을 기다리는 경우가 있다. 복원 줄은 잡지 않는다.

@@ -446,7 +446,7 @@ function confineRepoInputPath(abs: string): string {
   if (keyed ? !insideDir(resolved, own) : insideDir(resolved, others)) {
     throw new HttpError(400, keyed
       ? `저장소 경로는 이 워크스페이스의 저장소 폴더 안이어야 합니다: ${abs}. 경로를 비우면 그 폴더에 받습니다.`
-      : `다른 워크스페이스의 저장소 폴더입니다: ${abs}`);
+      : `다른 워크스페이스의 저장소 폴더입니다: ${abs}. 다른 경로를 입력해 주세요.`);
   }
   return resolved;
 }
@@ -512,7 +512,7 @@ async function ensureBaseClone(
       }
       if (!c.ok) {
         if (isAuthError(c.err)) {
-          throw new HttpError(401, `${name}을(를) 받지 못했습니다. ${host}의 git 계정이 등록되지 않았거나 접속 방식이 맞지 않습니다. [가져오기]의 [코드 저장소]에서 계정을 등록해 주세요. HTTPS가 막힌 서버라면 저장소 주소를 git@${host}:그룹/저장소.git 형식으로 등록하고 SSH 키를 써 주세요. (${c.err})`);
+          throw new HttpError(401, `${name} 저장소를 받지 못했습니다. ${host}의 git 계정이 등록되지 않았거나 접속 방식이 맞지 않습니다. [가져오기]의 [코드 저장소]에서 계정을 등록해 주세요. HTTPS가 막힌 서버라면 저장소 주소를 git@${host}:그룹/저장소.git 형식으로 등록하고 SSH 키를 써 주세요. (${c.err})`);
         }
         throw new HttpError(502, `git clone 실패(${name}): ${c.err}`);
       }
@@ -605,7 +605,7 @@ export async function provisionTaskRepo(
     if (!w.ok) {
       const at = await worktreeHolding(repoPath, branch);
       throw delegateRepoError(new HttpError(502, `위탁 워크트리 생성 실패(${repo}): ${w.err}`
-        + (at ? `. 브랜치 ${branch}을(를) 다른 작업 폴더(${at})에서 쓰고 있습니다.` : "")), repo);
+        + (at ? `. ${branch} 브랜치를 다른 작업 폴더(${at})에서 쓰고 있습니다.` : "")), repo);
     }
   } else {
     verifyWorktreeOwnership(wtPath); // #3678 — 남의 admin 을 잇고 있는 자리에 위탁을 앉히지 않는다
@@ -726,9 +726,9 @@ export async function provisionProjectRepos(
             //  말해주지만 왜/어떻게 빠져나오는지는 안 알려준다. 슬롯 밖 워크트리가 project/<id> 를 선점한 상태라
             //  사람이 그 워크트리를 정리하거나 branch 를 지정해야 풀린다.
             const at = await worktreeHolding(repoPath, branch);
-            throw new HttpError(502, `${name}의 작업 폴더를 만들지 못했습니다. (${w.err})`
-              + (at ? ` 브랜치 ${branch}을(를) 다른 작업 폴더(${at})에서 쓰고 있습니다.`
-                + " 그 폴더를 정리하거나 다른 브랜치 이름을 지정해 주세요." : ""));
+            throw new HttpError(502, at
+              ? `${branch} 브랜치를 다른 작업 폴더(${at})에서 쓰고 있어 ${name}의 작업 폴더를 만들지 못했습니다. 그 폴더를 정리하거나 다른 브랜치 이름을 지정해 주세요. (${w.err})`
+              : `${name}의 작업 폴더를 만들지 못했습니다. (${w.err})`);
           }
         } else {
           verifyWorktreeOwnership(wtPath); // #3678 — 있는 워크트리를 재사용하기 전에 admin 이 자기 것인지(남의 것을 잇고 있으면 409)

@@ -371,7 +371,7 @@ export async function openConnectRun(
     //  세션을 못 연 이유를 사람에게 그대로 말한다(#4032 — 500 «internal_error» 로 뭉개지면 원인을 못 찾는다).
     const failed = (e: unknown): never => {
       if (e instanceof HttpError) throw e;
-      throw new HttpError(503, `가져오기를 시작하지 못했습니다. (${(e as Error)?.message ?? e})`, { cause: e });
+      throw new HttpError(503, `가져오기를 시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요. (${(e as Error)?.message ?? e})`, { cause: e });
     };
     let made: { session_id: string; harness: string; session?: unknown };
     try {
@@ -455,7 +455,7 @@ export async function closeConnectRun(
     throw new HttpError(400, "session_id 꼴이 아닙니다");
   }
   const r = await d.close(userId, asked || null, `${d.tenant()}|${userId}`);
-  if (r.why === "not-helper") throw new HttpError(403, "연결을 돕는 세션이 아닙니다. 여기서는 내 연결을 돕는 세션만 닫을 수 있습니다.");
+  if (r.why === "not-helper") throw new HttpError(403, "여기서는 내 연결을 돕는 세션만 닫을 수 있습니다.");
   //  (상민 2026-12-17) 닫힌 도우미의 «지금 칸» 은 걷는다 — 같은 세션이 다시 쓰여도(이어 하기) 지난 칸으로 턴을 붙들지 않게(격리 리뷰).
   if ((r.closed || r.why === "gone") && r.id) dropStep(stepKey(d.tenant(), userId, r.id));
   if (r.closed) return { closed: true, session_id: r.id };

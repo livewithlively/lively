@@ -126,13 +126,13 @@ export function uploadError(e: unknown, maxBytes?: number): HttpError | null {
   // 정지(#1272) — 요청은 살아 있는데 본문이 오지 않는다. 취소와 달리 **응답할 상대가 있으므로** 말해 준다.
   //  전형적 원인: 사내 PC 문서보안(DLP) 에이전트나 프록시가 본문 중계를 멈춘 것(브라우저엔 그쪽이 403 을 준다).
   if (m === UPLOAD_STALLED) {
-    return new HttpError(408, "업로드가 중간에 멈췄습니다. 파일 내용이 서버에 도착하지 않았습니다. PC 보안 프로그램이나 회사 네트워크가 파일 전송을 막고 있을 수 있습니다.");
+    return new HttpError(408, "업로드가 중간에 멈춰 파일을 저장하지 못했습니다. 다시 올려 주세요. 계속 멈추면 PC 보안 프로그램이나 회사 네트워크가 파일 전송을 막는지 확인해 주세요.");
   }
   if (/aborted|ECONNRESET|socket hang up|premature close/i.test(m)) return null;
   // 이름이 상한을 넘음(#1278) — 임시파일명은 이제 잘라서 지키므로 여기 오는 건 **목적지 이름 자체가** 255바이트 초과.
   //  500 으로 뭉개면 사용자가 원인을 못 찾는다(무엇을 줄여야 하는지 말해 준다). 격리 경로는 mv 의 stderr 로 오므로 문구도 함께 본다.
   if ((e as NodeJS.ErrnoException)?.code === "ENAMETOOLONG" || /ENAMETOOLONG|name too long/i.test(m)) {
-    return new HttpError(400, `파일 이름이 너무 깁니다. ${NAME_MAX}바이트보다 짧게 줄여 다시 올려 주세요. 맥에서 올리는 한글은 한 글자가 최대 9바이트입니다.`);
+    return new HttpError(400, `파일 이름이 너무 깁니다. 이름은 ${NAME_MAX}바이트까지 쓸 수 있습니다. 이름을 줄여 다시 올려 주세요. 맥에서 올리는 한글은 한 글자가 최대 9바이트입니다.`);
   }
   // 디스크 부족(#813 T5) — '업로드 실패'(500)로 뭉뚱그리면 사용자가 파일 탓/네트워크 탓을 하며 계속 재시도한다.
   //  원인이 디스크면 그렇게 말하고 무엇을 해야 하는지 알려준다. (격리 멤버 경로는 자식 프로세스 stderr 로 온다.)
