@@ -297,7 +297,7 @@ else {
   }
   ok(/if \(isTrashedSess\(s\) \|\| hiddenFromHome\(s\)\) continue;/.test(SIDE) && /data\.sessions\.filter\(\(s\) => !isTrashedSess\(s\) && !isMachineOpened\(s\)\)/.test(SIDE)
     && /last\?\.data\.sessions\?\.filter\(\(s\) => !hiddenFromHome\(s\)\)/.test(SIDE),
-    "X2 ★ 사이드바의 다른 길(프로젝트 트리 · 카드 수 · 「지난 세션」 접힘)도 같은 술어로 거른다");
+    "X2 홈 트리와 지난 세션은 참여 여부를 보고, 세션 목록의 카드 수는 생성 주체 필터를 따른다");
   const CHAT = code(read("web/session-chat.ts"));
   ok(CHAT.includes("text: '열린 까닭'") && CHAT.includes('machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })'),
     "X3 세션 설정 창 «열린 까닭» 줄 — 위탁과 보조 세션 판정을 공유한다");

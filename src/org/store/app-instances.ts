@@ -302,6 +302,18 @@ export async function carrySessionDismissals(oldSessionId: string, newSessionId:
       `UPDATE org_app_instance SET closed_reason='restore', updated_at=now()
         WHERE subject_kind='session' AND subject_ref=$1 AND status='closed' AND closed_reason='user'`, [from]);
   }
+  // #7082 — 복원은 새 실행 ID를 만들고 옛 행을 닫는다. 직접 참여한 세션의 주인만
+  // 새 행을 이어받는다. 새 ID에서 직접 치운 행은 다시 열지 않는다.
+  await itemsPool.query(
+    `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,state,status)
+     SELECT $3, 'ai-session', i.owner_member, st.project_id, 'session', $2, '{"sessionParticipated":true}'::jsonb, 'active'
+       FROM org_app_instance i JOIN org_session_state st ON st.id=$2 AND st.owner=i.owner_member
+      WHERE i.app_id='ai-session' AND i.subject_kind='session' AND i.subject_ref=$1
+        AND i.status='active' AND i.state->'sessionParticipated'='true'::jsonb
+     ON CONFLICT (app_id,owner_member,subject_kind,subject_ref)
+       WHERE subject_kind IS NOT NULL AND subject_ref IS NOT NULL
+       DO UPDATE SET state=org_app_instance.state || EXCLUDED.state, updated_at=now()`,
+    [from, to, crypto.randomUUID()]);
   return owners.length;
 }
 

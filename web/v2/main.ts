@@ -361,6 +361,7 @@ async function primeBootSession(id: string): Promise<boolean> {
 
 function adoptSessionLocalState(oldId: string, newId: string): void {
   if (!oldId || !newId || oldId === newId) return;
+  if (findSess(oldId)?.participated) participation.submit(newId);
   movePinnedSession(oldId, newId);
   const kept = recallSessName(oldId);
   if (kept) rememberSessName(newId, kept);
@@ -1054,7 +1055,7 @@ export async function bootV2(): Promise<void> {
     const id = (e as CustomEvent).detail?.id;
     if (!id) return;
     participation.submit(id);
-    participation.apply(data.sessions, appInstances);
+    participation.apply(data.sessions, appInstances, instTruthSeen ? dismissedSess : undefined);
     refreshSideSoon();
   });
   watchAsks(ALL_ASKS, (asks) => {
@@ -1270,7 +1271,11 @@ const openImport = (tab: ShellTab, seq: number): void => {
 
 // ── 데이터 ──
 // 마지막으로 **성공한** 세션 응답(라이브·기록) — 실패한 판이 화면을 비우지 않게 이 값을 다시 쓴다(loadData 주석).
-const participation = createParticipation(id => updateAppInstance(id, { state: { sessionParticipated: true } }));
+const participation = createParticipation(
+  id => updateAppInstance(id, { state: { sessionParticipated: true } }),
+  // 요청 화면에서 곧바로 답하면 아직 이 세션을 한 번도 열지 않았을 수 있다.
+  s => ensureSessionAppInstance(s.raw?.appId || 'ai-session', s.id, { projectId: s.projectId }),
+);
 let appInstances: AppInstanceRecord[] = [];   // #1883 — 서버가 아는 내 활성 인스턴스(창 유무와 무관)
 //  #3855·#3857 — **내가 목록에서 치운 세션 id**(서버 정본: org_app_instance closed·사유 user). 인스턴스 목록과 한 왕복에 온다.
 //   실패한 판은 직전 값을 그대로 쓴다 — 빈 집합으로 덮으면 치운 세션이 한 틱에 전부 되살아난다(#869 와 같은 모양).
@@ -1472,7 +1477,7 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
   const hidden = listed.filter((s) => isHelperSessRow(s.raw));
   setHelperSessions(hidden.flatMap((s) => [s.id, s.logId || '', ...(s.altIds || [])]));
   //  위탁 워커가 사이드바에서 설 프로젝트를 적는다(#4551) — 소속은 안 건드린다(lib/liv-work sideProjectId 머리말).
-  participation.apply(sessions, appInstances);
+  participation.apply(sessions, appInstances, instTruthSeen ? dismissedSess : undefined);
   placeLivWork(sessions, new Set(projects.map((p) => Number(p.id))));
   applyRenamePins(sessions);   // 방금 고친 이름을 **떠 있던 응답이 되덮지 않게**(아래 renamePins)
   applyArchivePins(sessions);  // 방금 보관한 세션을 **되살리지 않게**(아래 archivePins)
@@ -3111,7 +3116,7 @@ function sideInstances(): SideInstance[] {
     //   그 둘은 흐리지도 접지도 않는다. 사유를 모르는 판(이 기록 전에 끝난 옛 판 · 끝을 보고하지 않는 판)도 접지 않는다 — 점 없는 보통 줄
     //   (상민님 2026-10-16 «점없는 보통줄로» · views.ts stopDot·stopPast).
     put('sess:' + s.id, '#/s/' + encodeURIComponent(s.id), s.lastSeen || 0,   // lastSeen 은 ms(views.ts)
-      liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !liveNow && s.stopPast !== false);
+      s.pendingAsk ? 'waiting' : liveNow ? s.stateKey : (s.stopDot || ''), false, undefined, !s.pendingAsk && !liveNow && s.stopPast !== false);
   }
   //  ①′ **고정한 세션은 끝나도 남는다**(원준 2026-08-27 "지난 세션 되면 핀까지 날려버리는 거야?"). 머리말의 "끝난 세션은
   //   세우지 않는다"는 지난 세션이 목록을 덮지 않게 하려는 규칙이고, 압정은 사람이 "이건 계속 여기 두라"고 고른 자리다 —

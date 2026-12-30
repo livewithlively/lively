@@ -8,7 +8,7 @@ const bundle = await build({ stdin: { resolveDir: process.cwd(), contents: `
 const { createParticipation, hiddenFromHome, isMachineOpened } =
   await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"));
 const opened = Date.parse("2026-12-23T05:37:15Z") / 1000;
-const aux = (patch = {}) => ({ id: "a", owned: true, kind: "auxiliary", stateKey: "busy", raw: { lastPromptAt: opened + 1 }, ...patch });
+const aux = (patch = {}) => ({ id: "a", owned: true, live: true, kind: "auxiliary", stateKey: "busy", raw: { lastPromptAt: opened + 1 }, ...patch });
 const instance = (patch = {}) => ({ id: "mine", subject_ref: "a", status: "active", subject_kind: "session",
   created_at: new Date(opened * 1000).toISOString(), state: {}, ...patch });
 const saved = [];
@@ -47,3 +47,43 @@ assert.equal(visible(aux({ id: "b", altIds: ["a"] }), [personal, instance({ id: 
 assert.deepEqual(saved, ["mine", "new"]);
 assert.equal(visible(aux({ id: "b", logId: "a" }), [personal], next), true, "대화 번호로 열었다");
 console.log("세션 대화 참여, 이전 기록, 요청 대기, 사용자 분리, 이어 열기 통과");
+
+// 실행 ID를 복원할 때 옛 행은 이미 닫혔다. 서버가 옮긴 내 표시를 새 행에서 읽는다.
+const restored = aux({ id: "restored", raw: {}, altIds: [] });
+assert.equal(visible(restored, [{ ...personal, status: "closed" }, { ...personal, id: "new", subject_ref: "restored" }], next), true);
+const made = [], written = [];
+const reply = createParticipation(async id => written.push(id), async s => { made.push(s.id); return fresh; });
+reply.submit("a");
+reply.apply([aux()], [], new Set(["a"]));
+reply.apply([aux({ trashedAt: "now" })], [], new Set());
+assert.deepEqual(made, [], "숨김과 휴지통을 풀지 않는다");
+reply.apply([aux()], [], new Set());
+reply.apply([aux()], [], new Set());
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(made, ["a"], "요청에 직접 답할 때 한 번만 등록한다");
+assert.deepEqual(written, ["mine"], "세션을 먼저 열지 않아도 답변을 저장한다");
+const failed = [];
+const retry = createParticipation(async id => { failed.push(id); if (failed.length === 1) throw Error("network"); });
+retry.submit("a");
+retry.apply([aux({ kind: "human" })], [fresh]);
+await new Promise(resolve => setImmediate(resolve));
+retry.apply([aux({ kind: "human" })], [fresh]);
+assert.deepEqual(failed, ["mine", "mine"], "저장 실패 후 다시 시도한다");
+
+// 전체 터미널과 앱을 띄우지 않고 실제 입력 판정과 요청 비교 함수를 실행한다.
+const { readFileSync } = await import('node:fs');
+const { transform } = await import('esbuild');
+const part = async (file, left, right) => {
+  const src = readFileSync(file, 'utf8');
+  const start = src.indexOf(left), end = src.indexOf(right, start);
+  assert.ok(start >= 0 && end > start);
+  const js = await transform(src.slice(start, end), { loader: 'ts' });
+  return import("data:text/javascript;base64," + Buffer.from(js.code).toString("base64"));
+};
+const { submitsAnswer } = await part("web/standalone/terminal.ts", "export function submitsAnswer", "let submittedToShell");
+for (const [value, count, expected] of [["\r", 0, true], ["\x1b\r", 2, false], ["1", 0, false], ["1", 2, true],
+  ["2\r", 2, true], ["3", 2, false], ["\x1b[D", 1, false]]) assert.equal(submitsAnswer(value, count), expected);
+const { asksDiff } = await part("web/asks/api.ts", "export const askSignature", "export function refreshAsks");
+const q = { id: "ask", status: "open", session_id: "old", payload: {} };
+assert.equal(asksDiff([q], [{ ...q, session_id: "new" }]).changed, true);
+console.log("실행 복원, 미등록 세션 응답, 실패 후 재시도, 질문 승계, 직접 입력 판정 통과");

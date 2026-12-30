@@ -69,7 +69,7 @@ const entries = new Map<string, Entry>();
 const POLL_MS = 15_000;
 
 /** 그리는 쪽이 «같은 요청인가» 를 가르는 표 — 요청의 내용이 바뀌면(같은 id 로는 안 바뀌지만 방어) 다시 그린다. */
-export const askSignature = (a: Ask): string => a.id + ':' + a.status + ':' + JSON.stringify(a.payload);
+export const askSignature = (a: Ask): string => a.id + ':' + a.session_id + ':' + a.status + ':' + JSON.stringify(a.payload);
 
 /** 목록이 바뀐 만큼만 알린다 — 새로 생긴 요청 id(첫 판은 비교할 게 없어 빈 목록: 화면을 열자마자 탭을 뺏지 않게). 순수. */
 export function asksDiff(prev: readonly Ask[] | null, next: readonly Ask[]): { added: string[]; changed: boolean } {

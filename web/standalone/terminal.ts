@@ -3237,12 +3237,16 @@ function emitInput(d: string): void {
   rawInput(d);
 }
 // #7082 — 키 내용은 부모에게 보내지 않는다. 터미널을 열거나 스크롤한 일도 참여로 세지 않는다.
+// Shift/Option+Enter(ESC CR)는 줄바꿈이다. 번호로 고르는 질문은 Enter 없이 답이 전송되기도 한다.
+export function submitsAnswer(d: string, choiceCount: number): boolean {
+  return d === '\r' || (/^[1-9]\r?$/.test(d) && Number(d[0]) <= choiceCount);
+}
 let submittedToShell = false;
 function rawInput(d: string): void {
   if (!ws || ws.readyState !== 1) return;
   try {
     ws.send(JSON.stringify({ t: 'i', d }));
-    if (!submittedToShell && userTyped && d.endsWith('\r') && !isAutoReply(d) && window.parent !== window) {
+    if (!submittedToShell && userTyped && submitsAnswer(d, questionRows?.childElementCount || pickN) && window.parent !== window) {
       window.parent.postMessage({ type: 'lively-term-submitted', id: SESSION_ID }, location.origin);
       submittedToShell = true;
     }
