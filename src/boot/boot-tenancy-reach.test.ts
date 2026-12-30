@@ -154,9 +154,8 @@ test("[R1] 테넌트 스코프 주기 정비는 전부 순회에 실려 있다 �
  *   영영 못 닿는다. 줄 단위 검사도 같은 이유로 약하다(호출이 두 줄로 갈리면 놓친다).
  *   균형 세기만이 실제로 잰다 — 그리고 아래 R5 가 그 성질을 직접 못 박는다.
  */
-export function perTenantCalls(src: string): string[] {
+export function perTenantCalls(src: string, needle: "perTenant(" | "withTenant(" = "perTenant("): string[] {
   const out: string[] = [];
-  const needle = "perTenant(";
   for (let i = src.indexOf(needle); i >= 0; i = src.indexOf(needle, i + 1)) {
     let depth = 0;
     for (let j = i + needle.length - 1; j < src.length; j++) {
@@ -197,7 +196,10 @@ test("[R5] 순회 탐지 파서가 중첩 괄호·줄바꿈을 뚫는다", () =>
 
 test("[R3] registry 프로비저닝이 빌트인 앱을 심는다 — 신규 워크스페이스가 앱 없이 태어나지 않게", () => {
   const src = readFileSync("src/capabilities/delivery/workspace-registry.ts", "utf8");
-  assert.match(src, /seedBuiltinApps\(\)/,
+  const creation = perTenantCalls(src, "withTenant(").find((call) =>
+    /^withTenant\(\{\s*id:\s*wsId,\s*slug\s*\},\s*async\s*\(\)\s*=>\s*\{/.test(call));
+  assert.ok(creation, "새 워크스페이스 범위에서 초기화를 실행해야 한다");
+  assert.match(creation, /^\s*await seedBuiltinApps\(undefined,\s*undefined,\s*\{\s*newWorkspace:\s*true\s*\}\)/m,
     "새 워크스페이스에 빌트인 앱이 안 심기면 getApp('ai-session') 이 null 이라 "
     + "「답을 기다려요」 알림이 notify-app-inactive 로 전량 거절된다(#2246 이 매니지드에서 겪은 그 회귀).");
 });

@@ -118,7 +118,7 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
     rt.availability = async () => ({ available: true, code: "ready", message: "", fix: null, until: null }); await inT(() => bridges.setBridgeEnabled("liv-t77ab", false, "t"));
     await cap("org_messenger_install_complete", { state: await state(), access: access() }, admin); const hello = slack.visible("D0000001").at(-1).text; chk("I2 지웠다 다시 설치하면 켜지고 인사한다", hello.includes("할 일을 적어 주세요") && (await inT(() => bridges.getBridge("liv-t77ab"))).enabled, hello);
     connectRuntime(null); const e = await err(cap("org_messenger_install", {}, admin)); chk("I4 실행 코어가 없으면 설치를 시작하지 않는다", e?.status === 409); connectRuntime(rt);
-    delete process.env.SLACK_AGENT_RELAY_URL; const e2 = await err(cap("org_messenger_install", {}, admin)); chk("I4 라이블리의 슬랙 앱이 없는 배포는 다른 길을 알려 준다", e2?.status === 409 && e2.message.includes("org_bridges"));
+    delete process.env.SLACK_AGENT_RELAY_URL; const e2 = await err(cap("org_messenger_install", {}, admin)); chk("I4 라이블리의 슬랙 앱이 없는 배포는 다른 길을 알려 준다", e2?.status === 409 && e2.message.includes("직접 만들어 연결"));
     await inT(() => bridges.upsertBridge({ ...b, id: "liv-t77ab", slack_app: { ...b.slack_app, mode: "direct" } }, "u1")); const e3 = await err(cap("org_messenger_install_complete", { state: await state(), access: access() }, admin)); chk("I4 같은 이름의 다른 다리를 덮지 않는다", e3?.status === 409, e3?.message);
     await cap("org_bridge_remove", { id: "liv-t77ab" }, admin); }
 

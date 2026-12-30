@@ -133,7 +133,7 @@ function pjvProjTagsField(p, reload) {
           list.append(row);
         }
         // 새 태그 생성은 '모든 태그 관리'에서만 — 검색창은 검색·토글 전용(Create 행 없음).
-        if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', text: qq ? '검색 결과가 없습니다. 새 태그는 아래 [모든 태그 관리]에서 만드세요.' : '태그가 없습니다. [모든 태그 관리]에서 만드세요.' }));
+        if (!list.children.length) list.append(el('div', { class: 'pjv-menu-empty', say: qq ? '검색 결과가 없습니다. 새 태그는 아래 [모든 태그 관리]에서 만드세요.' : '태그가 없습니다. [모든 태그 관리]에서 만드세요.' }));
       };
       input.addEventListener('input', renderList);
       input.addEventListener('keydown', (e) => {
@@ -275,7 +275,7 @@ function pjvProjListField(p, reload) {
         el('span', { class: 'pjv-sess-add-ico', glyph: '＋' }), el('span', { text: '새 리스트…' }));
       addNew.onclick = (ev) => { ev.stopPropagation(); close(); openListForm(reload); };
       menu.append(el('div', { class: 'pjv-bulk-sep-h' }), addNew);
-    }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', text: '리스트를 불러오지 못했습니다. ' + err.message })));
+    }).catch((err) => menu.replaceChildren(headEl, el('div', { class: 'pjv-menu-empty', say: '리스트를 불러오지 못했습니다. ' + err.message })));
   };
   return btn;
 }

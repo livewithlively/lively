@@ -25,6 +25,8 @@ export interface UnitIn {
   access: 'full' | 'coarse';
   owner_member?: string | null; connector?: string | null; read_at?: string | null; read_by?: string | null; last_item_at?: string | null;
   description?: string | null; meta?: Record<string, unknown> | null;
+  /** 마지막 판정 — halted 는 이 자리에서 멈춘 까닭(#6921). */
+  schedule?: { halted?: string } | null;
   candidates?: Array<{ member_id: string; verified: boolean; active?: boolean; health?: string }>;
   assignee?: { kind: 'collector' | 'member'; member_id?: string; provider?: 'claude' | 'chatgpt' } | null;
   assignee_kind?: 'collector' | 'member' | null;
@@ -122,10 +124,15 @@ export function unitDisplayName(u: Pick<UnitIn, 'name' | 'kind' | 'access'>): st
  * 마지막으로 읽은 때 — 다 보는 줄(full)만 말한다. 겉줄(coarse)에는 서버가 읽은 위치를 주지 않는다(UnitCoarseView) —
  *  거기서 «아직 안 읽음» 이라고 하면 이미 읽은 수집기 단위를 안 읽었다고 지어낸다(격리 리뷰 2026-10-17).
  */
-export function unitReadText(u: Pick<UnitIn, 'access' | 'read_at' | 'state'>, rel: (iso: string) => string): string {
+export function unitReadText(u: Pick<UnitIn, 'access' | 'read_at' | 'state' | 'schedule' | 'meta'>, rel: (iso: string) => string): string {
   if (u.access !== 'full') return '';
-  if (u.read_at) return `${rel(u.read_at)} 읽음`;
-  return u.state === 'active' ? '아직 안 읽음' : '';
+  const active = u.state === 'active';
+  const skipped = Number((u.meta?.skipped_mails as { count?: unknown } | undefined)?.count) || 0;
+  return [
+    u.read_at ? `${rel(u.read_at)} 읽음` : active ? '아직 안 읽음' : '',
+    active && u.schedule?.halted ? `멈춤: ${u.schedule.halted}` : '',
+    active && skipped ? `열리지 않아 건너뛴 메일 ${skipped}통` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 const UNIT_ORDER: Record<UnitStateName, number> = { active: 0, candidate: 1, excluded: 2 };

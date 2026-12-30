@@ -167,6 +167,8 @@ delete process.env.LIVELY_TOKEN;
 //   실측 2026-08-28: E11 이 `Bearer lvk_…`(실 토큰)로 실패했다. CI 는 깨끗한 env 라 안 잡혔다 —
 //   env 를 읽는 테스트는 **자기가 읽는 변수를 전부** 스크럽해야 한다.
 delete process.env.LIVELY_MCP_TOKEN;
+delete process.env.LIVELY_SESSION_ASSET_FILE;
+delete process.env.LIVELY_ASSET_SCOPE;
 delete process.env.LIVELY_MCP_CONNECTION;   // E37~E39 가 연결 방식의 우선순위를 잰다
 
 const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, sessionInstructions, nestedRunNow } = await import("./lively-mcp-gateway.mjs");

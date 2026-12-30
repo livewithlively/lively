@@ -14,6 +14,7 @@ import { secretsEnabled } from "../org/credentials/secret-box.js";
 import { verifierExists, verifyCredential } from "../org/credentials/credential-verify.js";
 import { CODEX_AUTH_KIND } from "../org/credentials/codex-auth.js";
 import { GOOGLE_KIND, GOOGLE_SERVER } from "../org/credentials/google-oauth.js";
+import { FILE_APP_LIST } from "../org/credentials/file-app-oauth.js";
 import { MICROSOFT_KIND, MICROSOFT_SERVER } from "../org/credentials/microsoft-oauth.js";
 import { serverWrites } from "../mcp/mcp-proxy.js";
 import { ensureAgentMember, memberOfAgentKey } from "../v6/record/agent-member.js";
@@ -21,6 +22,8 @@ import { agentForOwner, retiredMeanwhile, retiredRefusal, type OwnedAgent } from
 import { saveOwnCredential } from "./member-secret.js";
 import { resolveOAuthConnectors } from "./oauth-connect.js";
 import { HttpError } from "./rest-util.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
+import { isConnectAccount } from "../org/credentials/connect-account.js";
 
 const ENTITY = "agent_account", WHAT = "바깥 앱 계정";
 const agentFor = (input: { agent?: unknown }, user: LivelyUser, ctx: CapabilityCtx | undefined): Promise<OwnedAgent> => agentForOwner(input, user, ctx, WHAT);
@@ -56,7 +59,7 @@ const RUN_KEYS: ReadonlySet<string> = new Set(["claude_setup_token", CODEX_AUTH_
 async function turnedOff(apps: readonly OutsideApp[], mine: readonly MemberSecretPublic[]): Promise<OutsideApp[]> {
   const left = mine.filter((c) => c.has_secret && !RUN_KEYS.has(c.kind) && selfCredentialTargetVerdict(c.kind, c.scope_key).ok && !apps.some((a) => sameSlot(a, c)));
   if (!left.length) return [];
-  const servers = await listMcpServers(), DIRECT: Record<string, string> = { [GOOGLE_KIND]: GOOGLE_SERVER, [MICROSOFT_KIND]: MICROSOFT_SERVER };
+  const servers = await listMcpServers(), DIRECT: Record<string, string> = { [GOOGLE_KIND]: GOOGLE_SERVER, [MICROSOFT_KIND]: MICROSOFT_SERVER, ...Object.fromEntries(FILE_APP_LIST.map((a) => [a.kind, a.server])) };
   return left.map((c) => {
     const s = servers.find((x) => x.auth_kind === c.kind && (x.auth_scope_key ?? "") === c.scope_key);
     return { server: DIRECT[c.kind] ?? (s?.auth_mode === "oauth" ? s.name : null), name: s?.name, kind: c.kind, scope_key: c.scope_key, aliases: [], tools: 0, writes: 0, off: true as const, sharable: false };
@@ -64,7 +67,7 @@ async function turnedOff(apps: readonly OutsideApp[], mine: readonly MemberSecre
 }
 /** 어느 계정으로 붙었나 — 로그인한 앱이 알려 준 이름. 모르면 null. */
 function accountOf(meta: Record<string, unknown>): string | null {
-  for (const k of ["ms_email", "google_email", "username", "team_name"]) if (typeof meta[k] === "string" && meta[k]) return String(meta[k]);
+  for (const k of ["ms_email", "google_email", "account_email", "username", "team_name"]) if (typeof meta[k] === "string" && meta[k]) return String(meta[k]);
   return null;
 }
 /** 부른 앱 — 켜져 있는 것만. mine 을 주면(끊기) 넣어 둔 뒤에 꺼진 앱도 받는다. */
@@ -72,6 +75,8 @@ const appOf = async (input: Record<string, unknown>, mine?: readonly MemberSecre
   const kind = typeof input.kind === "string" ? input.kind.trim() : "", scope = typeof input.scope_key === "string" ? input.scope_key.trim() : "";
   const apps = await outsideApps(), a = [...apps, ...(mine ? await turnedOff(apps, mine) : [])].find((x) => x.kind === kind && x.scope_key === scope);
   if (!a) throw new HttpError(404, "이 워크스페이스에 켜져 있는 바깥 앱이 아닙니다");
+  // 끊기만 저장된 칸(mine)을 넘긴다. 중지 중에는 새 로그인·저장·확인을 모두 막는다.
+  if (!mine && isConnectAccount(a.kind, a.server ?? a.name)) await optionalAppGate.assertConnect();
   return a;
 };
 const facts = (a: OutsideApp, how: "login" | "key"): Record<string, unknown> => ({ kind: a.kind, scope_key: a.scope_key, how, ...(a.server ? { server: a.server } : {}) });
@@ -89,12 +94,21 @@ const list: Capability = {
   expose: { mcp: false, rest: [{ method: "GET", paths: [at("")], parse: (req) => ({ agent: req.params?.agent }) }] },
   handler: async (input: { agent?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     const a = await agentFor(input, user, ctx), member = await memberOfAgentKey(a.key);
-    const [apps, mine, shared] = await Promise.all([outsideApps(), member ? listMemberSecretsPublic(memberOwner(member)) : [], listMemberSecretsPublic(GATEWAY_OWNER)]);
+    const [apps, mine, shared, connectOn] = await Promise.all([
+      outsideApps(), member ? listMemberSecretsPublic(memberOwner(member)) : [],
+      listMemberSecretsPublic(GATEWAY_OWNER), optionalAppGate.connectOn(),
+    ]);
+    // 구글 옛 칸·깃허브 호스트 칸이 있어도 원래의 연결 단위로 끊을 수 있도록 별칭을 유지한다.
+    const accounts = [...apps, ...(await turnedOff(apps, mine))];
     return {
       agent: a.key, encryption_ready: secretsEnabled(),
-      accounts: [...apps, ...(await turnedOff(apps, mine))].map((x) => {
+      accounts: accounts.flatMap((x) => {
         const own = mine.find((c) => c.has_secret && sameSlot(x, c));
-        return { server: x.server, name: x.name ?? null, kind: x.kind, scope_key: x.scope_key, tools: x.tools, writes: x.writes, off: x.off === true, shared: x.sharable && shared.some((c) => c.has_secret && sameSlot(x, c)),
+        const off = x.off === true || (!connectOn && isConnectAccount(x.kind, x.server ?? x.name));
+        if (off && !own) return [];
+        return { server: x.server, name: x.name ?? null, kind: x.kind, scope_key: x.scope_key,
+          tools: off ? 0 : x.tools, writes: off ? 0 : x.writes, off,
+          shared: !off && x.sharable && shared.some((c) => c.has_secret && sameSlot(x, c)),
           own: own ? { account: accountOf(own.meta), label: own.label, at: own.updated_at, last_used_at: own.last_used_at } : null };
       }),
     };
@@ -129,7 +143,7 @@ const key: Capability = {
     if (a.stage === "retired") throw retiredRefusal(a, WHAT);
     const app = await appOf(input);
     if (app.server) throw new HttpError(400, "로그인해서 연결하는 앱입니다");
-    if (typeof input.secret !== "string" || !input.secret.trim()) throw new HttpError(400, "열쇠 값을 넣어 주세요");
+    if (typeof input.secret !== "string" || !input.secret.trim()) throw new HttpError(400, "키를 입력해 주세요.");
     if (input.meta !== undefined && (input.meta === null || typeof input.meta !== "object" || Array.isArray(input.meta))) throw new HttpError(400, "meta 는 객체여야 합니다");
     const member = await ensureAgentMember(a), owner = memberOwner(member), had = (await listMemberSecretsPublic(owner)).some((c) => c.has_secret && sameSlot(app, c));
     await saveOwnCredential(member, { kind: app.kind, scope_key: app.scope_key, secret: input.secret, meta: (input.meta ?? {}) as Record<string, unknown>, label: typeof input.label === "string" && input.label.trim() ? input.label.trim() : null }, user.userId);

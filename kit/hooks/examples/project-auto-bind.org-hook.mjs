@@ -4,6 +4,7 @@
 // 갈라진 대화(/branch · 다른 계정으로 이어받기)는 원래 대화의 프로젝트를 잇는다(러너가 lively_parent_session 으로 알려 준다).
 // 어떤 실패든 무출력 exit 0. 생성 후 바인딩 실패 시 방금 만든 프로젝트만 휴지통으로 보내고 다음 턴에 재시도한다.
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 
@@ -136,6 +137,7 @@ async function request(base, token, executionId, url, method = "GET", body) {
   if (!isWorkSessionEnv(process.env)) return;
   const stdinData = await readStdin();
   let input = {}; try { input = JSON.parse(stdinData || "{}"); } catch { return; }
+  if (process.env.LIVELY_RUN_NESTED === "1" || input?.agent_id || input?.agentId) return;
   const executionId = executionSessionId(input);
   if (!executionId) return;
   const prompt = String(input.prompt || "").trim();
@@ -162,17 +164,25 @@ async function request(base, token, executionId, url, method = "GET", body) {
   //   소속이 그대로인 턴엔 서버가 본문을 만들지 않는다. 이미 붙은 세션일 때만 둔다 — 아래에서 새로 붙이면 답이 달라진다.
   const turnFile = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
   const node = String(process.env.LIVELY_NODE_ID || "");
-  const known = (() => { try { const r = JSON.parse(fs.readFileSync(path.join(FLAG_DIR, `${executionId}.projagents`), "utf8"))?.revision; return Number.isSafeInteger(r) ? r : -1; } catch { return -1; } })();
+  // project-agents-inject 와 같은 판을 묻는다. 압축 뒤에는 앞선 판을 보관한 채 본문을 다시 받는다.
+  const tenant = String(process.env.LVLY_TENANT_SLUG || "").trim();
+  const scope = createHash("sha256").update(JSON.stringify([base, tenant, executionId])).digest("hex");
+  const statePath = path.join(FLAG_DIR, `${scope}.projagents`);
+  const refresh = fs.existsSync(statePath + ".refresh");
+  const known = refresh ? -1 : (() => {
+    try { const r = JSON.parse(fs.readFileSync(statePath, "utf8"))?.revision; return Number.isSafeInteger(r) ? r : -1; }
+    catch { return -1; }
+  })();
   //  본문까지 청했는데도 revision 이 안 적힌 세션 = 규칙을 싣는 훅이 없는 조직이다 → 다음 지시부터 본문을 청하지 않는다(매니지드 0.99초).
   //   그때 두는 답은 known 을 비워, 그 훅이 나중에 켜져도 본문 없는 답을 쓰지 않고 직접 묻게 한다.
-  const askedFile = path.join(FLAG_DIR, `${executionId}.projasked`);
+  const askedFile = path.join(FLAG_DIR, `${scope}.projasked`);
   const light = known < 0 && fs.existsSync(askedFile);
   const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
     + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}` : "?knownRevision=-1&content=0"));
   if (!current) return;
   if (current.found && Number(current.project_id) > 0) {
     if (turnFile) {
-      try { fs.writeFileSync(turnFile, JSON.stringify({ exec: executionId, node, known: light ? null : known, body: current }), { mode: 0o600 }); } catch { /* 뒤 훅이 직접 묻는다 */ }
+      try { fs.writeFileSync(turnFile, JSON.stringify({ scope, exec: executionId, node, known: light ? null : known, body: current }), { mode: 0o600 }); } catch { /* 뒤 훅이 직접 묻는다 */ }
       if (known < 0 && !light) { try { fs.writeFileSync(askedFile, "1", { mode: 0o600 }); } catch { /* 다음 지시에 한 번 더 청할 뿐이다 */ } }
     }
     return;

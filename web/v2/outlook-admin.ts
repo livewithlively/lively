@@ -11,6 +11,10 @@ import { copyText } from '../ui-primitives.js';
 export const OUTLOOK_ADMIN_TIP =
   '회사 계정(Microsoft 365)은 회사 관리자가 [조직 전체 허용]을 한 번 해야 연결돼요. Microsoft 화면에 "관리자 승인 필요"가 나오면 아래 링크를 회사 관리자에게 보내 주세요. 개인 outlook.com 계정은 바로 연결돼요.';
 
+/** 원드라이브(#6921) — 파일 읽기는 회사 설정에 따라 본인이 허용할 수도 있다. */
+const ONEDRIVE_ADMIN_TIP =
+  '회사 계정(Microsoft 365)은 회사 관리자가 [조직 전체 허용]을 먼저 해야 할 수 있어요. Microsoft 화면에 "관리자 승인 필요"가 나오면 아래 링크를 회사 관리자에게 보내 주세요.';
+
 /** 관리자가 허용한 **뒤**에 할 일 — 연결을 다시 누르면 끝난다(관리자 허용은 Microsoft 쪽에 기록돼 자동으로 이어지지 않는다). */
 export const OUTLOOK_ADMIN_AFTER = '관리자가 허용하면 여기서 [Outlook 연결]을 다시 누르세요. 이번에는 연결돼요.';
 
@@ -18,7 +22,8 @@ export const OUTLOOK_ADMIN_AFTER = '관리자가 허용하면 여기서 [Outlook
  * 관리자에게 보낼 링크 상자. url 을 모르면(아직 안 받았으면) 서버에 묻는다. 끝내 없으면(앱 미준비) 아무것도 안 그린다 —
  *  보낼 수 없는 링크 자리를 내밀지 않는다.
  */
-export function outlookAdminConsentBox(url: string | null | undefined, opts: { strong?: boolean } = {}): HTMLElement {
+export function outlookAdminConsentBox(url: string | null | undefined, opts: { strong?: boolean; app?: string } = {}): HTMLElement {
+  const one = opts.app === 'onedrive';
   const host = el('div', { class: 'cn-help' + (opts.strong ? ' cn-arrived off' : '') });
   const paint = (u: string | null): void => {
     if (!u) { host.replaceChildren(); host.hidden = true; return; }
@@ -30,13 +35,13 @@ export function outlookAdminConsentBox(url: string | null | undefined, opts: { s
       else toast('복사하지 못했습니다. [관리자로 직접 열기]의 주소를 보내 주세요', true);
     });
     host.replaceChildren(
-      el('span', { text: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${OUTLOOK_ADMIN_AFTER}` : OUTLOOK_ADMIN_TIP }),
+      el('span', { say: opts.strong ? `회사 관리자의 허용이 먼저 필요해요. ${one ? OUTLOOK_ADMIN_AFTER.replace('Outlook', '원드라이브') : OUTLOOK_ADMIN_AFTER}` : one ? ONEDRIVE_ADMIN_TIP : OUTLOOK_ADMIN_TIP }),
       el('div', { class: 'cn-acts', style: 'margin-top:6px' }, copy, link));
   };
   if (url) paint(url);
   else {
     host.hidden = true;
-    void api('/api/ui/org/outlook/admin-consent').then((r: any) => paint(r && typeof r.url === 'string' ? r.url : null)).catch(() => paint(null));
+    void api('/api/ui/org/outlook/admin-consent' + (one ? '?app=onedrive' : '')).then((r: any) => paint(r && typeof r.url === 'string' ? r.url : null)).catch(() => paint(null));
   }
   return host;
 }

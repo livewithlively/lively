@@ -9,7 +9,8 @@
 //  ⚠ 서버 빌드(dist)가 필요하다 — 없으면 이 시험은 실패한다(run-tests 는 빌드 뒤에 돈다).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
+import { loginTestServer } from "../desktop/testlib/login-server.mjs";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -53,7 +54,7 @@ test("G5 앱 ↔ 회사 서버 한 판 — [계속] 뒤에만 코드가 앱으�
   let tabDone = Promise.resolve();
   try {
     const r = await browserLogin({
-      base: gw.origin, path: GATEWAY_LOGIN_PATH, createServer, randomBytes, createHash, timeoutMs: 10_000,
+      base: gw.origin, path: GATEWAY_LOGIN_PATH, createServer: loginTestServer, randomBytes, createHash, timeoutMs: 10_000,
       //  앱이 실제로 쓴 코드 · verifier 를 붙잡아 둔다(G5d — 같은 것으로 다시 바꿔 본다).
       exchange: ({ code, verifier }) => { seen.used = { code, verifier }; return exchangeGatewayCode({ gateway: gw.origin, code, verifier, fetchImpl: fetch }); },
       //  «브라우저» — 로그인된 사람의 탭(쿠키 lively_sess=human). 진짜 openExternal 처럼 곧장 돌아오고, 탭은 따로 흘러간다

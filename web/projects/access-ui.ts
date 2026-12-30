@@ -8,7 +8,7 @@
 //
 //  말과 판정은 lib/proj-access.ts 한 벌이다 — 이 파일은 그리기만 한다.
 //  서버 규칙(src/v6/project-invite.ts): 넣기(초대)는 그 프로젝트를 보는 사람 누구나 · 남을 빼기와 공개 범위 바꾸기는 만든 사람만.
-import { anchoredPopover, api, el, personFace, state, sv, toast } from '../core.js';
+import { anchoredPopover, api, el, sayInto, personFace, state, sv, toast } from '../core.js';
 import { ICONS } from '../lib/icon-paths.js';
 import {
   ACCESS_CONFIG_DEFAULT, ACCESS_LABEL_INVITE, ACCESS_LABEL_OPEN, isPendingOpen, isPrivateProj, projAccessBadge, projAudience, showAccessBadge,
@@ -217,9 +217,9 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
       save.replaceChildren(el('span', { text: inviteAdded(invited, chosen).length ? '초대' : '저장' }),
         ...(toSave && !touchOnly() ? [el('span', { class: 'pn-share-kbd pn-share-kbd--btn', 'aria-hidden': 'true', glyph: '↵' })] : []));   // replaceChildren 은 null 을 글자 «null» 로 붙인다 — 없는 조각은 넘기지 않는다
       save.disabled = saving || !dirty();
-      hint.textContent = toSave
+      sayInto(hint, toSave
         ? (inviteAdded(invited, chosen).length ? touchText('[초대]를 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.', 'Enter를 한 번 더 누르면 초대합니다. 더 초대하려면 이름을 이어서 입력하세요.') : touchText('[저장]을 누르면 저장합니다.', 'Enter를 누르면 저장합니다.'))
-        : '';
+        : '');
       hint.hidden = !toSave;
     };
     //  빼기 — 만든 사람은 누구든, 그 밖의 사람은 이번에 자기가 담은 사람만(서버가 남을 빼는 저장을 403 으로 거절한다).

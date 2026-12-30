@@ -68,7 +68,7 @@ t("J1 목록 지시 — 슬랙은 모든 대화 종류·limit 200·cursor 끝까
   assert.match(listingPrompt("gmail"), /search_threads 를 pageSize=1/);
   for (const p of [s, n]) assert.match(p, /보내기·만들기·고치기·지우기 도구는 부르지 않는다/);
   assert.throws(() => listingPrompt("jira"));
-  assert.deepEqual(Object.keys(CLAUDE_COLLECT_APPS).sort(), ["gmail", "notion", "slack"]);
+  assert.deepEqual(Object.keys(CLAUDE_COLLECT_APPS).sort(), ["gmail", "notion", "outlook", "slack"]);
 });
 t("J3 수집 지시 — 단위마다 정확한 도구·인자 · 끝이 있을 때만 latest/before · 모르는 앱·모양 밖 ref 는 지시에도 계획에도 없다", () => {
   const { prompt, units } = collectPrompt([

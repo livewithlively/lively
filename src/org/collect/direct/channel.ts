@@ -83,7 +83,7 @@ const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 
 /** 원문 기록의 도구 이름 — Claude 는 종전 훅이 적던 이름 그대로(저장 단계가 이 이름으로 푼다). ChatGPT 는 Codex 의 서버 · 도구 이름. */
 export function captureToolName(provider: CollectProvider, app: string, tool: string): string {
-  return provider === "claude" ? `mcp__claude_ai_${COLLECT_APPS.claude[app]}__${tool}` : `mcp__codex_apps__${app}.${tool}`;
+  return provider === "claude" ? `mcp__claude_ai_${String(COLLECT_APPS.claude[app]).replace(/ /g, "_")}__${tool}` : `mcp__codex_apps__${app}.${tool}`;
 }
 
 /** 도구 설명의 «읽기» 표시 — MCP 표준 이름(readOnlyHint)과 Claude 가 줄여 주는 이름(readOnly). 정확히 true 일 때만이다. */

@@ -25,7 +25,7 @@ const chk = (n, c, why) => (c ? ok(n) : bad(n, why || ""));
 
 const cronRunNow = cronCapabilities.find((c) => c.name === "cron_run_now");
 const cronRunPlan = cronCapabilities.find((c) => c.name === "cron_run_plan");
-const run = (input) => cronRunNow.handler(input);
+const run = (input) => cronRunNow.handler(input, { userId: `${T}-runner` }, {});
 const plan = (input) => cronRunPlan.handler(input);
 const refused = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
 
@@ -212,6 +212,9 @@ try {
   // R4 — 옵션 없이 돌리면 종전대로 둘 다 나간다. 이게 없으면 아래 R3 의 «없다» 가 무엇을 재는지 모른다(배선 단언).
   {
     await clearRuns();
+    const anonymous = await refused(() => cronRunNow.handler({ id: JOB }));
+    const stranger = await refused(() => cronRunNow.handler({ id: JOB }, { userId: MEMBER }, {}));
+    chk("R4 다른 사람의 실행 계정은 호출할 수 없다", anonymous?.status === 401 && stranger?.status === 403 && !(await tasks()).length);
     await run({ id: JOB });
     const t = await tasks();
     const markers = t.map((x) => x.marker).sort();

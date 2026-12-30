@@ -3,9 +3,8 @@
 //  표: plan_cycle(주기) · plan_item(계획 항목) · plan_item_project(계획 항목의 실행) · scrum_entry · scrum_line(스크럼) · retro_note(회고)
 //   — schema.ts. 변경안 · 판정을 거치지 않는다: 매주 수십 줄이 생기고 날마다 고치는 기록이라 바로 적는다.
 //  누가 무엇을 하나
-//   · 사람(구성원): 주기를 열고 닫는다 · 계획 항목을 적고 고친다 · 에이전트의 제안을 계획으로 받는다 · 실행을 잇고 뗀다.
-//   · 에이전트: 계획 항목을 «제안»으로 적는다(자기 것 · 남의 것) · 자기 항목을 진행 · 끝냄으로 옮긴다 · 실행을 잇는다(뗄 수 있는 것은 자기가 이은 것).
-//     제안을 계획으로 받는 것 · 주기를 열고 닫는 것은 하지 못한다 — 에이전트는 자기 약속을 스스로 확정하지 않는다(목적과 같은 규칙).
+//   · 계획 편집 권한을 확인한 구성원은 사람과 에이전트 모두 주기와 항목을 만들고 확정하고 닫는다.
+//   · 구성원 권한을 확인하지 못한 구형 에이전트 호출에는 제안과 자기 항목 관리만 허용한다.
 //   · 스크럼 · 회고는 저마다 자기 것만 적는다(사람은 사람의 것, 에이전트는 에이전트의 것). 에이전트를 붙인 대화 세션에서는 그 에이전트의 것으로 적힌다.
 //  주체 표기는 이 기록의 관례다 — 구성원 id 또는 'agent:<key>'(actorOf).
 //  입력은 도구 함수 안에서 `i.이름` 으로 읽는다 — 정의(specs.ts)와 구현을 대조하는 시험(C2)이 그 꼴을 본다.
@@ -27,9 +26,9 @@ const PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const ITEM_CLEARABLE = ['detail_md', 'goal_id', 'measure_id', 'priority', 'due_on', 'cycle_id', 'owner'];
 /** 함께 하는 쪽의 수 — 맡은 쪽 말고 같이 하는 주체들. 두 사람이 같이 하는 검수 같은 일이 대부분이다. */
 const CO_OWNERS_MAX = 8;
-/** 에이전트가 스스로 옮길 수 있는 길 — 출발 상태 → 도착 상태. 제안은 거둘 수만 있고(사람이 받는다), 닫힌 항목을 다시 여는 것 · 계획으로 받는 것은 사람의 일이다.
- *  «제안 → 버림 → 계획» 처럼 돌아가는 길로 자기 제안을 스스로 계획으로 만들지 못하게, 막을 것을 적지 않고 되는 것만 적는다(격리 검토 2026-12-07). */
-const AGENT_MOVES: Readonly<Record<string, readonly string[]>> = { proposed: ['dropped'], planned: ['active', 'done', 'dropped', 'carried_over'], active: ['done', 'dropped', 'carried_over'] };
+// 권한 확인을 거치지 않은 예전 호출도 계속 받되, 자기 제안을 되돌리는 식으로 확정할 수는 없다.
+const proposalOnly = (c: RecordCtx): boolean => !!c.agent && !c.can_manage_plan;
+const PROPOSAL_MOVES: Readonly<Record<string, readonly string[]>> = { proposed: ['dropped'], planned: ['active', 'done', 'dropped', 'carried_over'], active: ['done', 'dropped', 'carried_over'] };
 const LINES_MAX = 200, LINE_BODY_MAX = 2000;
 /** 옮겨 적기 한 번에 받는 스크럼 · 회고의 수 — 넉 달 치 한 팀(사람 다섯 × 영업일 90)이 한 번에 들어간다. */
 const IMPORT_MAX = 500;
@@ -371,7 +370,7 @@ export function registerPlan(def: Def): void {
 
   // 주기 — 만들기 · 고치기 · 열기(진행 중) · 닫기. 닫으면서 못 끝낸 항목을 다음 주기로 넘길 수 있다.
   def('plan_cycle_set', W, async (q, c, i) => {
-    const me = actorOf(c), agent = !!c.agent;
+    const me = actorOf(c), limited = proposalOnly(c);
     const cur: Row | null = i.id != null ? await cycleById(q, i.id) : null;
     const m = missing();
     if (!cur) m.req(isDay(i.period_start), 'period_start', '주기의 첫날 YYYY-MM-DD');
@@ -389,13 +388,13 @@ export function registerPlan(def: Def): void {
       if (hit) fail('exists', `그 기간은 주기 «${hit.title}»(${hit.id})와 겹친다`);
       const status = i.status ?? 'planned';
       if (status === 'closed') fail('invalid', '새 주기를 닫힌 채로 만들지 않는다');
-      if (agent && status !== 'planned') fail('forbidden', '주기를 여는 것(진행 중으로 넘기기)은 사람이 한다 — 에이전트는 계획 중인 주기를 만들어 둘 수 있다');
+      if (limited && status !== 'planned') fail('forbidden', '주기를 시작하려면 계획 편집 권한이 필요합니다.');
       const made: Row = await q.ins('plan_cycle', { title: i.title?.trim() || `${md(start)} ~ ${md(end)}`, period_start: start, period_end: end, status, note_md: i.note_md,
         planned_at: status === 'active' ? c.now : null, planned_by: status === 'active' ? me : null, created_by: me, created_at: c.now, updated_at: c.now });
       return { cycle_id: made.id, title: made.title, period: [day(made.period_start), day(made.period_end)], status: made.status };
     }
     const moving = i.status !== undefined && i.status !== cur.status;
-    if (agent && (moving || cur.status !== 'planned')) fail('forbidden', '주기를 열고 닫는 것은 사람이 한다 — 에이전트는 계획 중인 주기의 이름 · 메모만 고친다');
+    if (limited && (moving || cur.status !== 'planned')) fail('forbidden', '주기를 시작하거나 닫으려면 계획 편집 권한이 필요합니다.');
     const patch: Row = {};
     if (i.title !== undefined) patch.title = i.title.trim();
     if (i.note_md !== undefined) patch.note_md = i.note_md;
@@ -443,7 +442,7 @@ export function registerPlan(def: Def): void {
 
   // 계획 항목 — 적기 · 고치기 · 상태 옮기기(끝냄 · 버림 · 다음 주기로 넘김).
   def('plan_item_set', W, async (q, c, i) => {
-    const me = actorOf(c), agent = !!c.agent;
+    const me = actorOf(c), limited = proposalOnly(c);
     const it = i.id != null ? (await q.one(`SELECT * FROM plan_item WHERE id=$1`, [i.id])) ?? fail('not_found', `계획 항목 ${i.id} 없음`) : null;
     const clear: string[] = i.clear ?? [];
     const m = missing();
@@ -457,7 +456,7 @@ export function registerPlan(def: Def): void {
     if (i.status === 'carried_over') m.req(it && i.carry_to != null, 'carry_to', '넘겨받을 주기 id(있는 항목만 넘긴다)');
     if (i.copied_from_id != null) m.req(!it && isId(i.copied_from_id), 'copied_from_id', '복사해 온 원래 계획 항목 id — 새로 적을 때만 단다');
     m.stop(it ? '계획 항목을 고치려면' : '계획 항목을 적으려면');
-    if (it && agent && it.owner !== me && it.created_by !== me) fail('not_yours', '에이전트는 자기가 맡았거나 자기가 적은 계획 항목만 고친다');
+    if (it && limited && it.owner !== me && it.created_by !== me) fail('not_yours', '직접 맡았거나 작성한 항목만 고칠 수 있습니다.');
 
     const patch: Row = {};
     if (i.statement !== undefined) patch.statement = String(i.statement).trim();
@@ -498,19 +497,18 @@ export function registerPlan(def: Def): void {
     if (i.copied_from_id != null) patch.copied_from_id = ((await q.one(`SELECT id FROM plan_item WHERE id=$1`, [i.copied_from_id])) ?? fail('not_found', `계획 항목 ${i.copied_from_id} 없음`)).id;
 
     if (!it) {
-      if (agent && i.status !== undefined && i.status !== 'proposed') fail('forbidden', '에이전트가 적는 계획 항목은 제안(proposed)으로 들어간다 — 사람이 계획으로 받는다');
-      const status = agent ? 'proposed' : i.status ?? 'planned';
+      if (limited && i.status !== undefined && i.status !== 'proposed') fail('forbidden', '계획 편집 권한이 없어 제안만 등록할 수 있습니다.');
+      const status = limited ? 'proposed' : i.status ?? 'planned';
       const closed = ITEM_CLOSED.includes(status);
       const row = await q.ins('plan_item', { ...patch, owner: patch.owner === undefined ? me : patch.owner, status, closed_at: closed ? c.now : null, close_note: closed ? i.close_note : null,
         created_by: me, created_at: c.now, updated_at: c.now });
       return { item_id: row.id, status: row.status, cycle_id: row.cycle_id, owner: row.owner,
-        note: agent ? '제안으로 적혔다 — 사람이 계획으로 받으면(plan_item_set {id, status:\'planned\'}) 그 주기의 계획이 된다' : undefined };
+        note: limited ? '제안으로 등록했습니다. 계획 편집 권한이 있는 구성원이 확정할 수 있습니다.' : undefined };
     }
 
     const moving = i.status !== undefined && i.status !== it.status;
-    if (moving && agent && !(AGENT_MOVES[it.status] ?? []).includes(i.status)) fail('forbidden', it.status === 'proposed'
-      ? '제안을 계획으로 받는 것은 사람이 한다 — 에이전트는 자기 제안을 거둘(dropped) 수만 있다'
-      : `에이전트는 ${it.status} 인 항목을 ${i.status} 로 옮기지 못한다 — 계획으로 받는 것 · 닫힌 항목을 다시 여는 것은 사람이 한다(에이전트가 옮기는 길: 계획 → 진행 · 끝냄 · 버림 · 넘김, 진행 → 끝냄 · 버림 · 넘김)`);
+    if (moving && limited && !(PROPOSAL_MOVES[it.status] ?? []).includes(i.status))
+      fail('forbidden', '이 항목의 상태를 바꾸려면 계획 편집 권한이 필요합니다.');
     const carrying = moving && i.status === 'carried_over';
     if (carrying && !['planned', 'active'].includes(it.status)) fail('bad_state', `${it.status} 인 항목은 다음 주기로 넘기지 못한다 — 계획 · 진행인 항목만 넘긴다`);
     if (moving && !carrying) {
@@ -552,9 +550,10 @@ export function registerPlan(def: Def): void {
       added.push(pid);
     }
     for (const pid of rem) {
+      if (!(await lively.projects.canSeeProjectRowVis(pid, vis))) fail('not_found', `프로젝트 · 태스크 ${pid} 없음`);
       const l = await q.one(`SELECT linked_by FROM plan_item_project WHERE plan_item_id=$1 AND project_id=$2`, [it.id, pid]);
       if (!l) continue;
-      if (agent && l.linked_by !== me) fail('not_yours', `에이전트는 자기가 이은 연결만 뗀다 — ${pid} 는 ${l.linked_by} 가 이었다`);
+      if (proposalOnly(c) && l.linked_by !== me) fail('not_yours', '직접 연결한 항목만 뗄 수 있습니다.');
       await q.del('plan_item_project', { plan_item_id: it.id, project_id: pid });
       removed.push(pid);
     }

@@ -29,7 +29,8 @@ import { isGithubAppToken } from "../org/credentials/github-token-source.js";
 import { GITHUB_APP_KIND, GITHUB_APP_KEY_SCOPE } from "../org/credentials/github-app.js";
 import { envGoogleOAuthClient } from "../org/credentials/google-token-source.js";
 import { envMicrosoftOAuthClient } from "../org/credentials/microsoft-oauth.js";
-import { githubAppReady, googleReady, linearAppReady, microsoftReady, notionPublicReady, slackAppReady } from "../org/credentials/oauth-broker.js";
+import { FILE_APPS } from "../org/credentials/file-app-oauth.js";
+import { fileAppReady, githubAppReady, googleReady, linearAppReady, microsoftReady, notionPublicReady, slackAppReady } from "../org/credentials/oauth-broker.js";
 import { connectVariant } from "../org/delivery/connect-skills.js";
 import { CONNECT_APPS, routeFactsOf } from "./connect-status.js";
 import { getOrgProfile } from "../org/store.js";
@@ -42,7 +43,9 @@ export const REGISTER_SAVE: Readonly<Record<string, { cred?: string; slackServer
   google: { cred: "google_oauth", by: "admin" },
   linear: { cred: "linear_app", by: "admin" },
   outlook: { cred: "microsoft_oauth", by: "admin" },
-  github: { github: true, by: "manage" },
+  onedrive: { cred: "microsoft_oauth", by: "admin" },   // (#6921) 아웃룩과 같은 Entra 앱
+  dropbox: { cred: "dropbox_oauth", by: "admin" },
+  github: { github: true, by: "admin" },
 });
 
 const capOf = (caps: Capability[], name: string): Capability => {
@@ -70,15 +73,15 @@ export function slackServerPayload(): Record<string, unknown> {
   };
 }
 
-/** 등록·보기·지우기 권한은 하나다 — org_connect_status 의 registerBy(admin · 깃허브만 manage)와 같다. 화면이 사람 말로 보이게 403. */
+/** 등록·보기·지우기 권한은 org_connect_status의 registerBy와 같다. */
 function assertCanRegister(user: LivelyUser, save: { by: "admin" | "manage" }, verb: string): void {
   if (save.by === "admin") {
-    if (!isAdmin(user)) throw new HttpError(403, `라이블리 관리자만 ${verb} 수 있습니다 — 관리자에게 이 화면을 열어 달라고 부탁해 주세요`);
+    if (!isAdmin(user)) throw new HttpError(403, `라이블리 관리자만 ${verb} 수 있습니다. 관리자에게 요청해 주세요.`);
   } else if (!canManageWorkspace(user)) throw new HttpError(403, `워크스페이스 관리 권한이 있어야 ${verb} 수 있습니다`);
 }
 
 const registerInput = {
-  app: z.enum(Object.keys(REGISTER_SAVE) as [string, ...string[]]).describe("등록할 앱 — slack · notion · google · linear · outlook · github"),
+  app: z.enum(Object.keys(REGISTER_SAVE) as [string, ...string[]]).describe("등록할 앱 — slack · notion · google · linear · outlook · onedrive · dropbox · github"),
   values: z.record(z.string(), z.string()).describe("앱마다 넣을 값 — client_id·client_secret(깃허브는 + app_id·app_slug·private_key PEM 전문)"),
 };
 
@@ -86,7 +89,7 @@ const orgConnectRegister: Capability = {
   name: "org_connect_register", title: "외부 앱 앱 등록 값 저장(관리자)",
   description:
     "셀프호스트에서 외부 앱의 «앱 등록» 값(OAuth 클라이언트 · GitHub App)을 금고에 저장한다 — [가져오기] ▸ 그 앱 ▸ 앱 등록 칸과 같은 저장. " +
-    "app: slack(+ 슬랙 연결 창구도 함께) · notion · google · linear · outlook(관리자) · github(워크스페이스 관리, App ID·Client ID·Client secret·Private key·앱 주소 이름). " +
+    "관리자가 등록할 수 있는 앱은 slack(연결 창구 포함) · notion · google · linear · outlook · onedrive(아웃룩과 같은 앱) · dropbox · github(App ID·Client ID·Client secret·Private key·앱 주소 이름)입니다. " +
     "⚠ 비밀 값은 화면에서 넣게 하는 것이 원칙이다 — 대화로 받을 때는 사람에게 먼저 경고한다(연결 스킬 공통 규칙 6). 저장된 값은 다시 볼 수 없다. " +
     "이미 등록돼 있으면 덮어쓴다(바꾸기) — 그 전에 org_connect_registration 의 impact.replace 를 말한다. 매니지드·릴레이는 409. " +
     "REST 등가: POST /api/ui/org/connect/register {app, values}.",
@@ -101,13 +104,13 @@ const orgConnectRegister: Capability = {
     if (!save || !reg) throw new HttpError(400, `앱 등록을 받지 않는 앱입니다: ${app}`);
     assertCanRegister(user, save, "앱을 등록할");
     //  (#4991) 매니지드·릴레이는 라이블리 클라우드가 앱을 쥔다 — 이 서버 금고의 값은 쓰이지 않고(릴레이·플랫폼 값이 먼저다) 사람만 헷갈린다.
-    if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 앱을 쥐고 있어요 — 앱을 등록할 필요가 없습니다");
-    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드로 연결해요 — 이 서버에 앱을 등록할 필요가 없습니다");
+    if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 준비한 앱으로 연결합니다. 앱을 따로 등록하지 않아도 됩니다.");
+    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드를 통해 연결합니다. 이 서버에 앱을 등록하지 않아도 됩니다.");
     const raw = (i.values && typeof i.values === "object" ? i.values : {}) as Record<string, unknown>;
     const values: Record<string, string> = {};
     for (const f of reg.fields) {
       const v = typeof raw[f.key] === "string" ? String(raw[f.key]).trim() : "";
-      if (!v && !f.optional) throw new HttpError(400, `«${f.label}» 칸을 채워 주세요`);
+      if (!v && !f.optional) throw new HttpError(400, `[${f.label}] 칸을 입력해 주세요.`);
       if (v) values[f.key] = v;
     }
     if (save.github) {
@@ -134,12 +137,14 @@ const orgConnectRegister: Capability = {
 /** 앱마다 준비 판정 — 지운 뒤 «등록 칸이 다시 열리나» 를 같은 판정으로 잰다(org_connect_status 의 app_ready 와 같은 함수). */
 const APP_READY: Readonly<Record<string, () => Promise<boolean>>> = {
   slack: slackAppReady, notion: notionPublicReady, google: googleReady, linear: linearAppReady, outlook: microsoftReady, github: githubAppReady,
+  onedrive: () => fileAppReady("onedrive"), dropbox: () => fileAppReady("dropbox"),
 };
 
-/** 금고 값을 지운 뒤에도 서버 설정(환경 변수)의 앱으로 연결하는가 — 직결 모드의 해소 순서가 금고 → 서버 설정인 앱(구글·아웃룩). */
+/** 금고 값을 지운 뒤에도 서버 설정(환경 변수)의 앱으로 연결하는가 — 직결 모드의 해소 순서가 금고 → 서버 설정인 앱(구글·아웃룩·파일 앱). */
 function envFallbackOf(app: string): boolean {
   if (app === "google") return !!envGoogleOAuthClient();
-  if (app === "outlook") return !!envMicrosoftOAuthClient();
+  if (app === "outlook" || app === "onedrive") return !!envMicrosoftOAuthClient();
+  if (app === "dropbox") return !!(process.env[FILE_APPS.dropbox.env.clientId]?.trim() && process.env[FILE_APPS.dropbox.env.clientSecret]?.trim());
   return false;
 }
 
@@ -202,7 +207,7 @@ async function registrationLinks(app: string, user: LivelyUser): Promise<Registr
   return { members: memberLinks(memberRows), places, collecting, envFallback: envFallbackOf(app) };
 }
 
-const appInput = { app: z.enum(Object.keys(REGISTER_SAVE) as [string, ...string[]]).describe("앱 — slack · notion · google · linear · outlook · github") };
+const appInput = { app: z.enum(Object.keys(REGISTER_SAVE) as [string, ...string[]]).describe("앱 — slack · notion · google · linear · outlook · onedrive · dropbox · github") };
 
 /** 보기·지우기 공통 관문 — 앱 · 신원 · 권한 · 배포(매니지드는 라이블리가 앱을 쥔다). */
 function gate(input: unknown, user: LivelyUser, verb: string): { app: string; label: string } {
@@ -211,7 +216,7 @@ function gate(input: unknown, user: LivelyUser, verb: string): { app: string; la
   const save = REGISTER_SAVE[app];
   if (!save || !REGISTRATION_SLOTS[app]) throw new HttpError(400, `앱 등록이 없는 앱입니다: ${app}`);
   assertCanRegister(user, save, verb);
-  if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 앱을 쥐고 있어요 — 바꾸거나 지울 앱 등록이 없습니다");
+  if (connectVariant() === "managed") throw new HttpError(409, "이 워크스페이스는 라이블리가 준비한 앱으로 연결합니다. 바꾸거나 지울 앱 등록이 없습니다.");
   return { app, label: CONNECT_APPS.find((a) => a.app === app)?.label ?? app };
 }
 
@@ -254,7 +259,7 @@ const orgConnectUnregister: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/connect/unregister"], parse: (req) => req.body ?? {} }] },
   handler: async (input, user: LivelyUser) => {
     const { app } = gate(input, user, "앱 등록을 지울");
-    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드로 연결해요 — 이 서버에는 지울 앱 등록이 없습니다");
+    if (relayHeld(app)) throw new HttpError(409, "이 앱은 라이블리 클라우드를 통해 연결합니다. 이 서버에는 지울 앱 등록이 없습니다.");
     let deleted = 0;
     for (const s of REGISTRATION_SLOTS[app]!) if (await deleteMemberSecret(GATEWAY_OWNER, s.kind, s.scope_key)) deleted++;
     const appReady = await APP_READY[app]!().catch(() => false);

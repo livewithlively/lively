@@ -297,7 +297,10 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   ok(/el\('div', \{ class: 'v2-run' \}, nodeSel, sep0, provSel,/.test(codeOnly), "K5a 실행 컴퓨터 칸이 줄 맨 앞(제공자 칸 왼쪽)에 선다");
   ok(/sel\('v2-run-node',/.test(codeOnly), "K5b 다른 칸과 같은 셀렉트(v2-run-sel — 같은 글꼴·크기·드롭다운)로 만든다");
   ok(/nodeSel\.addEventListener\('change', \(\) => \{[\s\S]{0,120}saveRunPrefs\(\{ nodeDefault: nodeSel\.value \}\)/.test(codeOnly), "K5c 칸에서 고르면 nodeDefault 에 쓴다");
-  ok(/for \(const s of \[nodeSel, provSel, modelSel, effortSel\]\)/.test(codeOnly), "K5d 칸 폭 = 고른 값 규칙(fit)이 실행 컴퓨터 칸에도 걸린다");
+  ok(/const selects = \[nodeSel, provSel, modelSel, effortSel\]/.test(codeOnly) &&
+    /function fit\(\)[\s\S]{0,180}for \(const s of selects\)[\s\S]{0,370}s\.style\.width = width/.test(codeOnly),
+  "K5d 칸 폭 = 고른 값 규칙(fit)이 실행 컴퓨터 칸에도 걸린다");
+  ok(/if \(opts\?\.chooseAgent\) selects\.push\(agentSel\)/.test(codeOnly), "K5f 새 세션의 담당 선택도 같은 폭 규칙을 쓴다");
   ok(!/nodeDefault|실행 컴퓨터'|HELP\.node/.test(DEFAULTS), "K5e [⚙] 창은 실행 컴퓨터 항목을 더 이상 들고 있지 않다");
 }
 

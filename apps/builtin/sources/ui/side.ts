@@ -67,7 +67,7 @@ export function sourcesSide(redraw: () => void): AppSide {
   const order = Object.keys(sizes).filter((k) => !srcMore.has(k));
 
   const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!p) return [el('p', { class: 'v2-empty', text: d.error ? '자료를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.' : '불러오는 중…' })];
+    if (!p) return [el('p', { class: 'v2-empty', say: d.error ? '자료를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.' : '불러오는 중…' })];
     //  ① 올린 자료: 사람 줄. 올린 사람이 기록되지 않은 파일은 누를 수 없는 끝 줄(「기록 없음」, 거르개가 빈 값을 못 받는다).
     const upFull = srcMore.has('up');
     const upShown = upFull ? people : people.slice(0, alloc.up ?? people.length);
@@ -79,7 +79,7 @@ export function sourcesSide(redraw: () => void): AppSide {
     if (upMore) upKids.push(upMore);
     else if (p.uploaded.unnamed) upKids.push(el('span', { class: 'v2-wcat v2-ptl v2-kcat v2-ss-none', title: '올린 사람이 기록되지 않은 파일: 「올린 자료」에서 함께 보입니다' },
       icon('person', 'v2-ptl-ic'), el('span', { class: 'n', text: '기록 없음' }), cnt(p.uploaded.unnamed)));
-    if (!p.uploaded.n) upKids.push(el('p', { class: 'v2-ksp-empty', text: '아직 올린 파일이 없습니다. 위쪽 [＋]로 올리면 여기에 보입니다.' }));
+    if (!p.uploaded.n) upKids.push(el('p', { class: 'v2-ksp-empty', say: '아직 올린 파일이 없습니다. 위쪽 [＋]로 올리면 여기에 보입니다.' }));
 
     //  ② 수집한 자료: 앱 줄, 그 아래 자리 줄(채널 · 저장소).
     const colKids: HTMLElement[] = [];

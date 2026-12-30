@@ -62,7 +62,7 @@ export async function renderLiv(view: HTMLElement | null, opts: RenderLivOpts = 
   const paintDoor = (): void => {
     if (sessionId) {
       door.replaceChildren(el('a', { class: 'btn btn-primary', href: '#/s/' + encodeURIComponent(sessionId), text: '리브와 대화 이어 가기' }),
-        el('span', { class: 'liv-door-note', text: '대화 화면 오른쪽 [리브] 칸에 이 내용이 함께 보입니다.' }));
+        el('span', { class: 'liv-door-note', say: '대화 화면 오른쪽 [리브] 칸에 이 내용이 함께 보입니다.' }));
       return;
     }
     const start = el('button', { class: 'btn btn-primary', type: 'button', text: '리브와 대화 시작' }) as HTMLButtonElement;

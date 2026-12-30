@@ -7,7 +7,7 @@ import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/se
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { logger } from "./log.js";
 
-export interface McpSession { transport: StreamableHTTPServerTransport; server: McpServer }
+export interface McpSession { transport: StreamableHTTPServerTransport; server: McpServer; binding?: string }
 
 const sessions = new Map<string, McpSession>();
 

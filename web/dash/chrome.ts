@@ -47,7 +47,7 @@ function dashChips(chipsEl, items, activeKey, onPick) {
   })));
   dashUpdateChipClip(chipsEl); // 렌더 직후 넘침 판정(칩 수 변동 반영)
 }
-function dashEmpty(text) { return el('div', { class: 'dash-empty', text }); }
+function dashEmpty(text) { return el('div', { class: 'dash-empty', say: text }); }
 
 // 경량 팝오버 — anchor 아래 고정 배치, 바깥클릭·Esc 로 닫힘.
 function dashPopover(anchor, panel) {

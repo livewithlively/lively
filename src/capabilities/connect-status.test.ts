@@ -65,40 +65,28 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(r.apps.length, CONNECT_APPS.length, "앱 하나의 실패가 목록을 줄이면 안 된다");
   assert.equal(r.variant, "selfhost", "테넌트 헤더 비밀이 없는 테스트 환경 = selfhost");
   assert.equal(r.can_collect, true, "memory scope = 워크스페이스 관리(수집 켜기) 가능");
-  //  AI 계정 연결만 있는 앱(원드라이브 · 드롭박스 #6546) — 라이블리 앱 자격 · 수집기를 조회하지 않으니 DB 가 없어도 실패하지 않는다.
-  const AI_ONLY = ["onedrive", "dropbox"];
-  assert.deepEqual(r.apps.filter((a) => AI_ONLY.includes(a.app)).map((a) => a.app), AI_ONLY, "N12 AI 계정 연결만 있는 앱이 목록에 있다");
   for (const a of r.apps) {
     assert.equal(a.skill, `liv-connect-${a.app}`);
-    if (AI_ONLY.includes(a.app)) {
-      assert.equal(a.can_register, false);
-      assert.equal(a.error, undefined);
-      continue;
-    }
     assert.ok(a.error && a.error.length > 0, `DB 없는 환경에서 '${a.app}' 는 error 가 있어야 한다(배선이 진짜 조회를 탔는지)`);
     assert.equal(a.next, null, `조회 실패한 '${a.app}' 는 다음 걸음을 지어내지 않는다`);
   }
-  // 등록 권한: admin 이 아닌 memory 사용자는 admin 등록 앱(슬랙·노션·리니어·구글·아웃룩)은 못 하고, 워크스페이스 관리 앱(깃허브 등)은 한다.
+  // 조직 앱 등록은 관리자만 한다. 깃허브의 개인 연결과 토큰 경로는 아래 G2에서 별도로 확인한다.
   const byApp = new Map(r.apps.map((a) => [a.app, a]));
   assert.equal(byApp.get("slack")!.can_register, false);
-  assert.equal(byApp.get("github")!.can_register, true);
+  assert.equal(byApp.get("github")!.can_register, false);
   //  (#4970 길) 조회가 실패한 앱은 길을 지어내지 않는다.
   for (const a of r.apps as unknown as Array<{ app: string; routes: unknown; recommended: unknown }>) {
-    if (AI_ONLY.includes(a.app)) {
-      assert.ok(Array.isArray(a.routes) && a.routes.every((r) => r.kind === "ai" && r.state === "off"));
-      continue;
-    }
     assert.equal(a.routes, null, `조회 실패한 '${a.app}' 의 길은 null`);
     assert.equal(a.recommended, null, a.app);
   }
   await assert.rejects(cap!.handler({}, undefined as never), (e: unknown) => (e as { status?: number }).status === 401, "신원 없는 호출은 401");
-  ok("N12 자체 앱 조회 실패와 AI 전용 앱 구분 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
+  ok("N12 앱 조회 실패 — 도구는 성공, 앱마다 error·next=null · 권한별 can_register · 신원 없으면 401");
 }
 
 // ── (#4970 길) 앱마다 길 구성 — 사양 표 1 ──
 {
   const want: Record<string, string[]> = {
-    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["ai"], dropbox: ["ai"],
+    slack: ["app", "ai"], notion: ["app", "ai"], google: ["app", "ai"], linear: ["app"], outlook: ["app", "ai"], onedrive: ["app", "ai"], dropbox: ["app", "ai"],
     github: ["app"], gitlab: ["token"], clickup: ["token"], figma: ["token"], zotero: ["token"],
   };
   //  (#5999 결정 6) 구성원 토큰 길(app · token)은 한 사람에게 하나만 보인다 — 깃허브는 둘을 가졌지만 보이는 것은 앞선 하나다.
@@ -246,7 +234,14 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   const st = (p: Promise<unknown>) => p.then(() => 200, (e) => (e as { status?: number }).status ?? 500);
   assert.equal(await st(cap!.handler({ app: "nope", values: {} }, admin)), 400, "모르는 앱");
   assert.equal(await st(cap!.handler({ app: "slack", values: { client_id: "x", client_secret: "y" } }, member)), 403, "★ 슬랙은 관리자만(금고 등록 권한)");
-  assert.equal(await st(cap!.handler({ app: "github", values: {} }, reader)), 403, "깃허브는 워크스페이스 관리 권한");
+  const github = registry.get("org_github_app_register")!;
+  for (const user of [reader, member, { ...admin as object, grants: { admin: "read" } } as never]) {
+    assert.equal(await st(cap!.handler({ app: "github", values: {} }, user)), 403);
+    assert.equal(await st(github.handler({}, user)), 403);
+  }
+  assert.equal(await st(github.handler({}, admin)), 400, "관리자만 값 검사에 도달한다");
+  assert.equal(await st(github.handler({}, undefined as never)), 401);
+  assert.equal(registry.get("org_github_connect")!.scope, "items");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "x" } }, admin)), 400, "빠진 값은 저장 전에 거른다");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "  ", client_secret: "y" } }, admin)), 400, "공백뿐인 값");
   assert.equal(await st(cap!.handler({ app: "notion", values: { client_id: "x", client_secret: "y" } }, undefined as never)), 401);
@@ -266,7 +261,7 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
   assert.equal(slackServerUsable(null), false, "없으면 만든다");
   assert.equal(slackServerUsable({ mode: "proxy", auth_mode: "oauth", auth_kind: "slack_oauth", enabled: false } as never), true, "★ 꺼 둔 행이라도 모양이 맞으면 덮지 않는다");
   assert.equal(slackServerUsable({ mode: "client", auth_mode: "oauth", auth_kind: "slack_oauth" } as never), false, "모양이 틀리면 만든다");
-  ok("G5 앱 등록 저장 문 — 모르는 앱 400 · 슬랙 관리자만 · 깃허브 관리 권한 · 빠진 값 400 · 신원 없음 401 · 권한 세 벌 일치 · 슬랙 창구 모양");
+  ok("G5 앱 등록 저장 문 — 모르는 앱 400 · 슬랙과 깃허브 관리자만 · 빠진 값 400 · 신원 없음 401 · 권한 세 벌 일치 · 슬랙 창구 모양");
 }
 
 // ── (#5040) 자동 수집 멈춤 — 수집기는 켜져 있는데 주기 잡이 연속 실패로 꺼졌다. 셀프호스트에서 이틀 동안 «수집 중» 으로 보였다. ──
@@ -362,6 +357,36 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     assert.ok(blocked.routes.filter(r => r.kind === "ai").every(r => r.state === "off"));
   }
 
+  //  (#6921) 아웃룩 — Claude 의 Microsoft 365 로는 모은다. ChatGPT 의 Outlook Email 은 아직 연결 확인까지다.
+  //   OM1 직접 읽을 수 없는 워크스페이스(정책 · 자리 · 공개범위)에서는 두 길 모두 연결 전용 그대로 · OM2 읽을 수 있으면 Claude 길만 풀린다 ·
+  //   OM3 둘 다 연결됨이면 Claude 를 권한다 · OM4 Claude 만 다시 로그인이면 모으는 길을 먼저 고친다 · OM5 ChatGPT 에만 연결돼 있으면 종전대로 그 연결을 보인다 ·
+  //   OM6 Claude 길을 꺼 두었으면 ChatGPT 연결을 보인다 · OM7 라이블리 앱이 모으는 중이면 그 길 · OM8 원드라이브 · 드롭박스는 그대로 연결 전용
+  {
+    const spec = CONNECT_APPS.find((a) => a.app === "outlook")!;
+    const gptOn = on([{ app: "Microsoft Outlook Email", status: "connected" }]);
+    const claude = (status: "connected" | "needs-auth") => aiStatusByName([{ app: "Microsoft 365", status }]);
+    const route = (o: Record<string, unknown> = {}, probe = p) => decideRoutes(routeFactsOf(spec, probe, { ...base, aiMine: aiStatusByName([]), chatgpt: gptOn, canReadDirect: true, ...o }));
+    const seen = (d: ReturnType<typeof route>) => d.routes.map((r) => `${r.provider ?? r.kind}:${r.state}${r.connection_only ? "/only" : ""}`);
+    const pick = (d: ReturnType<typeof route>) => { const r = d.routes[d.recommended]!; return r.provider ?? r.kind; };
+    for (const canReadDirect of [undefined, false]) {
+      assert.deepEqual(seen(route({ aiMine: claude("connected"), canReadDirect })), ["app:preparing", "ai:connected/only", "chatgpt:connected/only"], `OM1 ${canReadDirect}`);
+    }
+    const both = route({ aiMine: claude("connected") });
+    assert.deepEqual(seen(both), ["app:preparing", "ai:connected", "chatgpt:connected/only"], "★ OM2 Claude 길만 풀린다");
+    assert.equal(both.routes.at(-1)!.ai_collect, undefined, "★ OM2 ChatGPT 아웃룩을 모을 수 있다고 말한다");
+    assert.equal(pick(both), "ai", "OM3");
+    const retry = route({ aiMine: claude("needs-auth") });
+    assert.deepEqual([seen(retry)[1], pick(retry)], ["ai:reconnect", "ai"], "★ OM4 모으던 길이 끊겼는데 모으지 못하는 길을 권한다");
+    assert.equal(pick(route()), "chatgpt", "OM5");
+    const off = route({ aiMine: claude("connected"), memberOff: { claude: true } });
+    assert.deepEqual([seen(off)[1], pick(off)], ["ai:off", "chatgpt"], "OM6");
+    assert.equal(pick(route({ aiMine: claude("connected") }, { app_ready: true, me_connected: true, collecting: true })), "app", "OM7");
+    for (const app of ["onedrive", "dropbox"]) {
+      const d = decideRoutes(routeFactsOf(CONNECT_APPS.find((a) => a.app === app)!, p, { ...base, chatgpt: gptOn, canReadDirect: true }));
+      assert.ok(d.routes.length === 2 && d.routes.every((r) => r.connection_only === true), `★ OM8 ${app} 를 모을 수 있다고 말한다`);
+    }
+  }
+
   //  (#6546) 드롭박스 — 원드라이브와 같은 «연결 전용» 앱이다. 라이블리 앱 길 · 수집기가 없고, Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 한다.
   //   엣지 표: DB1 표의 줄(이름 · 앱 등록 불요 · 길 칸) · DB2 프로브는 모두 거짓 · DB3 Claude 기록 «Dropbox» connected → Claude 길 connected(대소문자 무시) ·
   //   DB4 ChatGPT 기록 «Dropbox» connected → ChatGPT 길 connected · DB5 ChatGPT 설치 주소는 잰 적이 없어 길에 싣지 않는다 ·
@@ -371,9 +396,19 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     const db = CONNECT_APPS.find((a) => a.app === "dropbox");
     assert.ok(db, "DB1 서버 연결 표에 드롭박스가 없다");
     assert.deepEqual({ label: db!.label, needsApp: db!.needsApp, registerBy: db!.registerBy, routes: db!.routes },
-      { label: "드롭박스", needsApp: false, registerBy: "admin", routes: { aiApp: "dropbox", chatgptApp: "dropbox", connectionOnly: true } }, "DB1 표의 줄");
+      { label: "드롭박스", needsApp: false, registerBy: "admin", routes: { app: true, appWhenReady: true, aiApp: "dropbox", chatgptApp: "dropbox", connectionOnly: true } }, "DB1 표의 줄");
     assert.equal(CONNECT_APPS.findIndex((a) => a.app === "dropbox"), CONNECT_APPS.findIndex((a) => a.app === "onedrive") + 1, "DB1 원드라이브 바로 뒤");
-    assert.deepEqual(await db!.probe({ userId: "__dropbox__" } as never), { app_ready: false, me_connected: false, collecting: false }, "DB2 라이블리 앱 자격 · 수집기를 보지 않는다");
+    //  DB2 (#6921) — 라이블리 앱 길: 라이블리가 앱을 쥐는데 준비 전이면 길을 싣지 않는다(AI 계정 길만 있던 때와 같다). 준비되면 맨 앞에 선다. 셀프호스트는 준비 전에도 «앱 등록» 이 보인다.
+    for (const app of ["onedrive", "dropbox"]) {
+      const spec = CONNECT_APPS.find((a) => a.app === app)!;
+      const first = (ready: boolean, heldBy: "lively" | "workspace", canRegister = false) =>
+        decideRoutes(routeFactsOf(spec, { app_ready: ready, me_connected: false, collecting: false }, { ...base, heldBy, canRegister })).routes.map((r) => `${r.kind}:${r.state}`)[0];
+      assert.equal(first(false, "lively"), "ai:connect", `★ DB2 ${app} 준비 전 매니지드`);
+      assert.equal(first(true, "lively"), "app:connect", `★ DB2 ${app} 준비된 매니지드`);
+      assert.equal(first(false, "workspace", true), "app:register", `★ DB2 ${app} 셀프호스트`);
+      const on = decideRoutes(routeFactsOf(spec, { app_ready: true, me_connected: true, collecting: true }, base)).routes[0]!;
+      assert.equal(`${on.kind}:${on.state}:${on.connection_only ?? false}`, "app:collecting:false", `★ DB2 ${app} 모으는 중`);
+    }
     //  DB3 — aiStatusOf 는 커넥터 이름 표(connectorOfApp)에 없는 앱 키를 그 키 그대로 찾는다: «dropbox» 와 Claude 의 «Dropbox» 가 대소문자 무시로 맞는다.
     assert.equal(aiStatusOf(aiStatusByName([{ app: "Dropbox", status: "connected" }]), "dropbox"), "connected", "★ DB3 Claude 기록의 Dropbox 를 찾지 못한다");
     assert.equal(aiStatusOf(aiStatusByName([{ app: " DROPBOX ", status: "needs-auth" }]), "dropbox"), "needs-auth", "DB3 대소문자 · 공백을 접는다");
@@ -394,8 +429,9 @@ const f = (variant: ConnectFacts["variant"], needsApp: boolean, appReady: boolea
     for (const st of ["connected", "needs-auth", "failed"] as const) for (const login of [null, false, true]) {
       const d = decideRoutes(routeFactsOf(db!, { app_ready: true, me_connected: true, collecting: true },
         { ...base, aiLogin: login, aiMine: aiStatusByName([{ app: "Dropbox", status: st }]), chatgpt: on([{ app: "Dropbox", status: st }], login) }));
-      assert.ok(d.routes.length === 2 && d.routes.every((r) => r.kind === "ai" && r.connection_only === true), `DB6 ${st}/${login} 두 길 모두 연결 전용`);
-      assert.ok(d.routes.every((r) => r.state !== "collecting"), `★ DB6 ${st}/${login} 연결 전용 앱이 «모으는 중» 이 됐다`);
+      const ai = d.routes.filter((r) => r.kind === "ai");
+      assert.ok(ai.length === 2 && ai.every((r) => r.connection_only === true), `DB6 ${st}/${login} AI 길 둘 모두 연결 전용`);
+      assert.ok(ai.every((r) => r.state !== "collecting"), `★ DB6 ${st}/${login} 연결 전용 앱이 «모으는 중» 이 됐다`);
     }
     //  DB7 — 원드라이브의 연결 증명(Microsoft 365 · SharePoint)을 빌려 쓰지 않는다.
     const msOnly = decideRoutes(routeFactsOf(db!, p, { ...base, aiMine: aiStatusByName([{ app: "Microsoft 365", status: "connected" }]),

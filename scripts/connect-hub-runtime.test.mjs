@@ -266,6 +266,9 @@ async function PAGE_MAIN() {
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
+    if (p === "/api/ui/app-properties") return srv.developerTools
+      ? J({ apps: [{ kind: srv.developerTools === "uninstalled" ? "screen" : "installed", id: "previews", title: "개발 도구", status: srv.developerTools }] })
+      : J({}, 404);
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
     if (p === "/api/ui/me/ai-accounts" && srv.aiDown > 0) { srv.aiDown--; return J({ error: "Gateway Timeout" }, 504); }
     if (p === "/api/ui/me/ai-accounts" && srv.deviceReadFails) return J({}, 503);
@@ -704,6 +707,18 @@ async function PAGE_MAIN() {
     srv = base();
     return { cardCopy, actionCopy, fromTile, fromNotice, writesBeforeEnable, canRetry, enabled, keptScopeOpen, focusedAfterEnable, headingAfterEnable, noticeRemains,
       starts: D2.start.length, browsers: D2.browser.length, changes: posts(GC).slice(before) };
+  });
+  await step("repo-availability", async () => {
+    const result = [];
+    for (const developerTools of ["uninstalled", "disabled", "active", null]) {
+      srv = { ...base(), developerTools, apps: [APP("github", "깃허브", "connect")], repos: [] };
+      const before = calls.length;
+      await mount("onboarding", { userId: "tools-" + developerTools });
+      result.push([developerTools, calls.slice(before).some(c => c.p === "/api/ui/repos"),
+        !!tile("code:github"), !!tile("code:other"), !!tile("code:_")]);
+    }
+    srv = base();
+    return result;
   });
   await step("code-web-direct", async () => {
     const rows = [];
@@ -1664,6 +1679,21 @@ async function PAGE_MAIN() {
         srv = base(); return result;
       });
     }
+    //  (#6921) 아웃룩 — Claude 길은 모으는 길, ChatGPT 길은 연결 전용. 앱이 준비 중인 워크스페이스의 상세와 [Claude로 연결].
+    await step("mxOutlook", async () => {
+      const D = mkDrive(); srv = base(); srv.codex = true; srv.claude = true;
+      srv.apps = srv.apps.filter(a => a.app !== "outlook").concat({ app: "outlook", label: "아웃룩", app_ready: false, recommended: 1, blocked_before: [0], routes: [
+        { kind: "app", state: "preparing" }, { kind: "ai", state: "connect", ai_app: "outlook" },
+        GPT("connect", { ai_app: "outlookmail", ai_connect_url: "https://chatgpt.com/apps/outlook/connector_x", connection_only: true })] });
+      await mount("normal", { drive: D, userId: "u-mx-outlook" });
+      await press(tile("app:outlook"), 120);
+      await press(q(".cnh-sel-manual"), 250);
+      const box = q("#cn-routes");
+      const seen = { desc: q(".v2-connect-app .v2-desc")?.textContent ?? null, text: box?.textContent, btns: [btnOf(box, "Claude로 연결"), btnOf(box, "ChatGPT로 연결")].map(Boolean), tools: !!q("#cn-tool") };
+      await press(btnOf(box, "Claude로 연결"), 400);
+      const r = { seen, starts: D.start.map(x => x.text) };
+      srv = base(); return r;
+    });
     await step("msNative", async () => {
       const D = mkDrive(); srv = base(); srv.claude = true;
       srv.apps = srv.apps.filter(a => a.app !== "outlook").concat({
@@ -2406,8 +2436,12 @@ async function PAGE_MAIN() {
       const otherProvider = plan();
       srv.myUnits = [{ ...unit, ...read, read_by: "previous-assignee" }]; await focus(700);
       const previousAssignee = plan();
+      //  (#6921) 전에 읽은 단위가 있어도 지금 다른 계정의 메일함이 연결돼 있으면 «연결됨» 이 아니다.
+      const sound = srv.apps, trouble = { code: "mailbox", text: "Claude에 연결한 아웃룩 계정이 라이블리 이메일과 다릅니다." };
+      srv.apps = srv.apps.map((a) => a.app === "google" ? AIR(a.app, a.label, { state: "connected", trouble }) : a);
       srv.myUnits = [{ ...unit, ...read }]; await focus(700);
-      const r = { linked, unread, otherProvider, previousAssignee, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
+      const otherMailbox = plan(); srv.apps = sound; await focus(700);
+      const r = { linked, unread, otherProvider, previousAssignee, otherMailbox, collected: plan(), reads: srv.unitReads || [] }; srv = base(); return r;
     });
     await step("lg12", async () => {
       const one = async (head, text, o, uid) => {
@@ -4465,6 +4499,12 @@ const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, 
 const SLACK_RELAY = "https://app.lvly.io/oauth/slack/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io";
 const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1.2&scope=channels%3Ahistory&state=r&granular_bot_scope=1&team=");
 
+t("repo-availability 처음 설정은 개발 도구가 꺼져 있으면 계정 연결만 남기고 저장소를 조회하지 않는다", () => {
+  assert.deepEqual(got("repo-availability"), [
+    ["uninstalled", false, true, false, false], ["disabled", false, true, false, false],
+    ["active", true, true, true, false], [null, true, true, true, false],
+  ]);
+});
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
   assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context", welcome: null, panels: ["ai", "files"] });
@@ -4603,8 +4643,8 @@ t("TL3E ★ 끝 흐름의 어느 장에서 새로고침해도 같은 장이 같�
 });
 t("TL3F ★ 연결을 맡기지 못해도 온보딩 창이 닫히지 않는다 — 고른 도구를 켠 채 까닭을 말하고 다시 누를 수 있다 · 리브 칸은 다음 읽기에 이어진다", () => {
   const r = got("tl3f"); const on = { sheet: true, stage: "tools", on: ["app:notion"], off: false };
-  assert.deepEqual(r.noai.held, { ...on, why: "리브가 쓸 AI 계정을 확인하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.", toasts: "" }, "★ 서버가 AI 가 없다고 하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
-  assert.deepEqual(r.fail.held, { ...on, why: "도구 연결을 시작하지 못했습니다. [연결하기]를 다시 누르거나 [건너뛰기]를 누르세요.", toasts: "" }, "★ 서버가 실패하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.noai.held, { ...on, why: "리브가 쓸 AI 계정을 확인하지 못했습니다. 연결하기를 다시 누르거나 건너뛰기를 누르세요.", toasts: "" }, "★ 서버가 AI 가 없다고 하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
+  assert.deepEqual(r.fail.held, { ...on, why: "도구 연결을 시작하지 못했습니다. 연결하기를 다시 누르거나 건너뛰기를 누르세요.", toasts: "" }, "★ 서버가 실패하자 온보딩 밖으로 나갔거나 고른 것이 사라졌다");
   assert.deepEqual(r.fail.back, on, "★ 실패한 뒤 새로고침하자 고른 것이 사라졌다");
   assert.deepEqual([r.noai.again, r.fail.again], [[true, ["app:notion:doing"]], [true, ["app:notion:doing"]]], "★ 다시 눌러도 연결이 시작되지 않는다");
   assert.equal(r.liv.held.sheet, true, "★ 리브 칸을 맡기지 못하자 가져오기 화면이 드러났다");
@@ -4652,7 +4692,7 @@ t("TL2D4 서버가 거절하거나 끝나지 않았다고 하면 끝났다고 �
 t("TL2APP ★ 슬랙 앱 추가는 평소 브라우저에서 연다 — 안내가 서고 · 이 창의 브라우저 칸은 없고 · 실제 연결된 뒤에만 다음으로 간다", () => {
   const r = got("tl2app");
   assert.deepEqual(r.before, { on: true, phase: "ask", go: "슬랙에 추가하기", more: [], frame: false, nowT: "슬랙에 Lively를 추가해 주세요", calls: 0, pages: 0, starts: 0 }, "★ 누르기 전에 주소를 받거나 화면을 열었다");
-  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["이전", "브라우저 다시 열기"], frame: false, nowT: "브라우저에서 [허용]을 누르세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
+  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["이전", "브라우저 다시 열기"], frame: false, nowT: "브라우저에서 허용을 누르세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
   assert.deepEqual(r.again, [SLACK_RELAY], "다시 열기가 브라우저를 다시 열지 않는다");
   assert.equal(r.unverified, 0, "★ 연결되기 전에 다음 일을 시작했다");
   assert.deepEqual(r.after, { on: false, calls: 2, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] }, "★ 앱으로 돌아왔는데 다음 단계로 넘어가지 않았다");
@@ -5031,7 +5071,7 @@ t("S17 ★ 바로 연결만 고른 차례 — 승인 칸을 얹지 않고 · 시
   const r = got("s17");
   assert.deepEqual(r.plan, ["app:slack:turn"], "★ 바로 연결만 골랐는데 AI 가 하는 승인 칸을 얹었다");
   assert.equal(r.start, 0);
-  assert.deepEqual(r.pts, ["앱의 허용 화면이 바로 열려요", "로그인하고 [허용]을 눌러 주세요"], "★ AI 가 하지 않는 차례인데 시작 전 창이 «AI가 페이지를 열고 …» 라고 한다");
+  assert.deepEqual(r.pts, ["앱의 허용 화면이 바로 열려요", "로그인하고 허용을 눌러 주세요"], "★ AI 가 하지 않는 차례인데 시작 전 창이 «AI가 페이지를 열고 …» 라고 한다");
 });
 t("S18 ★ 떠났다 돌아온다 — 허용 화면 탭은 떠날 때 닫히고 · 세션 없는 차례도 접힌 띠로 서고 · 펴면 허용 화면이 다시 선다", () => {
   const r = got("s18");
@@ -5437,6 +5477,15 @@ for (const app of ["outlook", "onedrive"]) for (const ai of ["Claude", "ChatGPT"
 }
 t("클로드만 연결된 아웃룩에서 자체 연결을 누르면 허용 절차를 시작한다", () => {
   assert.deepEqual(got("msNative"), { starts: 0, consent: 1 });
+});
+t("MX6921 ★ 아웃룩 상세 — Claude 로는 모으고 ChatGPT 로는 연결만이라고 말한다 · [Claude로 연결] 은 도우미에게 맡긴다", () => {
+  const r = got("mxOutlook");
+  assert.equal(r.seen.desc, "연결할 AI 계정을 선택하세요. Claude로 연결하면 내 메일을 수집할 수 있습니다. ChatGPT로 연결하면 수집은 하지 않습니다.", "★ 모으는 길이 있는데 수집하지 않는다고 말한다");
+  assert.match(r.seen.text, /Microsoft 365 커넥터로 내 아웃룩 메일을 모읍니다/);
+  assert.match(r.seen.text, /Microsoft Outlook Email/);
+  assert.deepEqual({ btns: r.seen.btns, tools: r.seen.tools }, { btns: [true, true], tools: false });
+  assert.equal(r.starts.length, 1);
+  assert.match(r.starts[0], /liv-connect-claude 스킬로 아웃룩을 Claude 로 연결해 줘/);
 });
 const MS_VIA = (app, ai) => (ai === "Claude" ? "라이블리 liv-connect-claude 스킬로 " : "라이블리 liv-connect 스킬로 ") + app + (app === "아웃룩" ? "을 " : "를 ") + ai + " 로 연결해 줘." + HOW;
 t("MS6531a ★ Claude 만 연결 — 아웃룩 칸은 체크칸 · 슬랙과 함께 골라 한 번에 · 아웃룩 차례에 묻지 않고 Claude 로 맡긴다", () => {
@@ -6114,7 +6163,7 @@ t("LG17 Claude 연결 뒤 그 경로에서 자료를 읽어야 연결 차례가 
   const r = got("lg17");
   const doing = ["login:claude:done", "app:google:claude:doing"];
   assert.deepEqual(r.linked, { starts: [GOOGLE_CLAUDE], plan: doing });
-  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee], [doing, doing, doing]);
+  assert.deepEqual([r.unread, r.otherProvider, r.previousAssignee, r.otherMailbox], [doing, doing, doing, doing]);
   assert.deepEqual(r.collected, ["login:claude:done", "app:google:claude:done"]);
   assert.ok(r.reads.some((x) => x.app === "gmail" && x.state === "active"));
 });
@@ -6528,7 +6577,7 @@ t("TK1 ★ 차례 없는 연결 — 대화 머리에 ✕ · 누르면 진행 화
   assert.deepEqual([r.open.talk, r.open.x, r.open.term], [true, true, true], "★ 차례 없는 연결의 대화에 ✕ 가 없다 — 진행 화면으로 바꿀 길이 없다(상민 신고)");
   assert.deepEqual({ talk: r.closed.talk, term: r.closed.term, now: r.closed.now, help: r.closed.help, who: r.closed.who, nowT: r.closed.nowT, nowS: r.closed.nowS },
     { talk: false, term: false, now: true, help: true, who: "ai", nowT: "지라 연결", nowS: r.want.ai }, "★ ✕ 를 눌러도 진행 화면(지금 할 일)으로 바뀌지 않는다");
-  assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
+  assert.deepEqual({ talk: r.hand.talk, who: r.hand.who, nowT: r.hand.nowT, nowS: r.hand.nowS }, { talk: false, who: "me", nowT: "지라 연결", nowS: r.want.me.replace(/\[([^\]]+)\]/g, "$1") }, "진행 화면에서 넘김이 내 차례로 보이지 않는다");
   assert.deepEqual({ talk: r.asked.talk, who: r.asked.who, nowT: r.asked.nowT, ask: r.asked.ask }, { talk: false, who: "me", nowT: "지라 연결: 골라 주세요", ask: true }, "진행 화면에서 물음이 «골라 주세요» 로 보이지 않는다");
   assert.deepEqual([r.reopened.talk, r.reopened.term, r.reopened.now], [true, true, false], "[AI에게 물어보기] 가 대화를 다시 열지 않는다");
   assert.deepEqual([r.remount.talk, r.remount.x], [true, true], "창을 새로 세웠을 때의 기본(대화가 먼저)이 바뀌었다");

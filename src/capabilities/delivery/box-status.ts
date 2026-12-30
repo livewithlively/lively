@@ -91,7 +91,7 @@ export const boxStatusCapabilities: Capability[] = [
         text: "이 메시지가 보이면 경보 채널이 정상입니다. 실제 경보는 디스크 위험·DB 다운 등 상태가 바뀔 때만 옵니다(같은 상태를 반복 발송하지 않습니다).",
         detail: { test: true },
       });
-      if (!r.sent) throw new HttpError(502, `전송 실패 — ${r.reason ?? "알 수 없는 오류"}`);
+      if (!r.sent) throw new HttpError(502, `시험 알림을 보내지 못했습니다. (${r.reason ?? "알 수 없는 오류"})`);
       return { sent: true };
     }),
 

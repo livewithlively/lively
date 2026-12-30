@@ -10,6 +10,7 @@ import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { movedModel } from "../terminal/catalog.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
+import { providerOf } from "../ai-accounts/choose.js";
 import { seatKey, troubleOf } from "./account-plan.js";
 import { PLAIN_SETUP, type ModelProvider, type RunAccountRef } from "./contract.js";
 import { SegmentStartError, type SegmentEnd, type SegmentExecutor, type SegmentStart } from "./executor.js";
@@ -87,7 +88,9 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       if (harness === "codex") {
         //  내장 도구를 끄고 라이블리 도구만 쓰게 하는 자리가 Codex 실행에는 아직 없다 — 셸을 쓰는 에이전트만 돈다.
         if (!own || !s.policy.setup?.builtin || s.resumeRef) throw new SegmentStartError("ChatGPT로는 컴퓨터를 쓰는 에이전트만 돌 수 있어요. 에이전트 설정에서 모델이나 실행 환경을 바꿔 주세요.", false, "executor_off");
-        if (s.policy.setup.model && !s.policy.setup.model.startsWith("gpt-")) throw new SegmentStartError("ChatGPT 계정에 맞는 모델을 고르거나 모델 지정을 해제해 주세요.", false, "start_failed");
+      }
+      if (s.policy.setup?.model && providerOf(s.policy.setup.model) !== s.account.provider) {
+        throw new SegmentStartError("선택한 모델과 실행 계정이 맞지 않습니다. 모델 설정을 확인해 주세요.", false, "start_failed");
       }
       if (own) {
         const lease = await d.leaseState(own, s.account.provider);

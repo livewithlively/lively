@@ -33,7 +33,7 @@ export function assertToolName(name: unknown, kind: string): string {
   const s = name.trim().toLowerCase();
   if (!STRICT_SLUG.test(s)) throw new HttpError(400, "name 은 소문자 영숫자/_/- 1~64자(소문자·숫자로 시작)여야 합니다");
   if (kind !== "builtin" && isBuiltinToolName(s)) {
-    throw new HttpError(400, `name '${s}' 는 빌트인 도구와 충돌합니다 — 다른 이름을 쓰세요`);
+    throw new HttpError(400, `${s}은(는) 라이블리 기본 도구의 이름입니다. 다른 이름을 입력해 주세요.`);
   }
   if (kind === "builtin" && !isBuiltinToolName(s)) {
     throw new HttpError(400, `'${s}' 는 빌트인 도구가 아닙니다(kind=builtin 은 빌트인 토글 전용)`);

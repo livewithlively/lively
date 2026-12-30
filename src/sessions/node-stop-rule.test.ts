@@ -362,7 +362,7 @@ function reapRig(o: { gone?: Array<boolean | null>; killThrows?: boolean; seen?:
     kill: async (nodeId, id, owner) => { calls.push(`kill:${nodeId}/${id}/${owner}`); if (o.killThrows) throw new Error("kill 실패"); },
     markEnded: async (id, e) => { calls.push(`ended:${id}:${e.why}:${"seen" in e ? e.seen : "-"}`); return o.wrote ?? true; },
     revertEnded: async (id, why) => { calls.push(`revert:${id}:${why}`); return true; },
-    revokeTokens: async (id) => { calls.push(`revoke:${id}`); },
+    prepareEnd: async (_node, id) => async () => { calls.push(`revoke:${id}`); },
     now: () => NOW * 1000,
   };
   return { calls, deps };

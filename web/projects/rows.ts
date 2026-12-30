@@ -451,7 +451,7 @@ function pjvProjSessionCell(p, reload) {
         }
         menu.append(addItem);
       })
-      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '불러오지 못했습니다. ' + err.message })); });
+      .catch((err) => { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', say: '불러오지 못했습니다. ' + err.message })); });
   };
   return btn;
 }
@@ -571,7 +571,7 @@ function pjvProjRow(p, reload, select, canDelete, fields, anchorId, taskCtx) {
         if (!tasks.length) subBox.append(el('div', { class: 'pjv-proj-subnote', text: pjvMeMode.tasks && all.length ? '내가 담당인 태스크가 없습니다.' : '태스크가 없습니다.' }));
         else for (const t of tasks) subBox.append(pjvProjTaskRow(p.id, t, d.members, localReload, 1, fields));
         loaded = true;
-      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', text: '태스크를 불러오지 못했습니다. ' + e.message })); }
+      } catch (e) { subBox.replaceChildren(el('div', { class: 'pjv-proj-subnote', say: '태스크를 불러오지 못했습니다. ' + e.message })); }
       loading = false;
     };
     const setOpen = (o) => {

@@ -8,7 +8,7 @@ import { linkedSource } from "../ai-runs/plan.js";
 import { accountId, BRAND, sameLogin, troubleShown, type Account, type Ask, type Candidate, type Provider, type StuckOwner } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
-import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
+import type { AccountRef, AccountTarget, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, UNSURE } from "./account-plan.js";
 
 export interface AccountDeps {
@@ -16,7 +16,7 @@ export interface AccountDeps {
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
   surface(): Promise<boolean>;
   /** 이 에이전트가 어느 회사의 모델로, 누구의 컴퓨터에서 도나. */
-  runsOn(agentKey: string | null): Promise<{ provider: Provider; modelUnset: boolean; place: Ask["place"] }>;
+  runsOn(agentKey: string | null, target?: AccountTarget): Promise<{ provider: Provider; modelUnset: boolean; place: Ask["place"] }>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
   activeHuman(memberId: string): Promise<boolean>;
   /** 그 로그인의 주인(구성원). 없는 계정이면 null. */
@@ -40,6 +40,8 @@ interface JudgeInput {
   requester: Requester | null;
   not?: readonly string[];
   builtin?: boolean;
+  /** 실행 정책이 확정한 모델과 컴퓨터. 휴면 상태나 설정 화면의 조회에는 없다. */
+  target?: AccountTarget;
   /** 이어가는 실행에서는 첫 구간에서 고른 회사의 계정만 쓴다. */
   bound?: AccountRef | null;
 }
@@ -63,16 +65,20 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
   const askOf = (r: Requester | null): Pick<PickAsk, "asker" | "scheduleBy"> => ({ asker: askerOf(r), scheduleBy: r?.trigger === "schedule" ? r.createdBy : null });
 
   async function judge(x: JudgeInput): Promise<Judged> {
-    const agentKey = x.agentKey ?? (await d.defaultAgent()), at = await d.runsOn(agentKey);
+    const agentKey = x.agentKey ?? (await d.defaultAgent()), at = await d.runsOn(agentKey, x.target);
+    const builtin = x.target?.builtin ?? x.builtin;
     const ask = askOf(x.requester);
-    const provider = at.modelUnset && x.bound?.kind === "auto" ? x.bound.provider : at.provider;
+    const provider = at.modelUnset && x.bound ? x.bound.provider : at.provider;
     const account: AccountRef = { kind: "auto", provider }, none = (availability: ExecutionAvailability): Judged => ({ account, use: null, note: null, availability });
+    if (x.bound && x.bound.provider !== provider) {
+      return none({ available: false, code: "use_not_allowed", message: "모델이 바뀌어 이전 실행을 이어갈 수 없습니다. 새로 요청해 주세요.", fix: null, until: null });
+    }
     const surface = await d.surface().catch(() => null);
     if (surface !== true) return none(surface === false ? NO_SURFACE : UNSURE);
     // 기본 에이전트에게 직접 보낸 메시지에만 적용한다. 첫인사는 실행 전이라 builtin이 아직 없다.
-    const autoPersonal = at.modelUnset && !x.bound && x.builtin !== false && x.requester?.trigger === "message"
+    const autoPersonal = at.modelUnset && !x.bound && builtin !== false && x.requester?.trigger === "message"
       && ask.asker.kind === "person" && !!ask.asker.memberId && !!agentKey && (!x.agentKey || agentKey === await d.defaultAgent());
-    const got = await d.picker.pick({ ...ask, agentKey, provider, autoPersonal, place: x.builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
+    const got = await d.picker.pick({ ...ask, agentKey, provider, autoPersonal, place: builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
     return got.use ? { account: { kind: "auto", provider: got.use.account.provider }, use: runRefOf(got.use), note: got.note, availability: READY } : { ...none(refused(got.refusal!)), expired: got.expired ?? [] };
   }
 
@@ -157,7 +163,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       //  그 사이 에이전트의 모델을 다른 회사 것으로 바꿨어도 도는 실행은 끝까지 둔다 — 그 계정을 쓸 자격만 본다.
       const a = aiAccountOf(x.account), q = { ...ask, provider: x.account.provider };
       if (!(await d.picker.entitled(a, q))) return "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
-      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.";
+      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 작업에 쓰던 AI 계정이 다른 계정으로 바뀌어 작업을 멈췄습니다.";
     },
     async note(account, o) {
       const b = blockFrom(o, d.now());

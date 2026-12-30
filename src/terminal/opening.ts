@@ -1,0 +1,102 @@
+import { z } from "zod";
+import { resolveUser, type LivelyUser } from "../context.js";
+import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
+import { conversationPlan, entrySource } from "../agent-runtime/admission.js";
+import type { LaunchSource } from "../agent-runtime/launch-plan.js";
+import { currentWorkspaceId } from "../agent-runtime/ports.js";
+import { readGuide } from "../agent-runtime/guide-store.js";
+import { conversationAgent, recordEntry, releaseEntry } from "../agent-runtime/session-ledger.js";
+import { withInitialAgent } from "./initial-agent.js";
+import { nodeSupports } from "../node/registry.js";
+import type { CreateInput, SessionInfo } from "./catalog.js";
+
+const ids = z.array(z.string().trim().min(1).max(128).regex(/^[^\x00-\x1f]+$/)).max(256).optional();
+const choices = z.object({
+  hooks: ids, skills: ids, subagents: ids, commands: ids, apps: ids,
+  tools: z.array(z.string().trim().regex(/^[a-zA-Z0-9_.-]{1,160}$/)).max(256).optional(),
+}).strict();
+
+export function sessionChoices(raw: unknown): CreateInput["sessionAssets"] {
+  if (raw === undefined) return undefined;
+  const r = choices.safeParse(raw);
+  if (!r.success) throw new HttpError(400, "이 대화에 넣을 앱과 도구의 목록을 확인하세요.");
+  return Object.keys(r.data).length ? r.data : undefined;
+}
+
+export function needsOpening(input: CreateInput): boolean {
+  return !(input.incognito || input.loginFor || input.reuseId || input.kind === "login" || input.harness === "shell");
+}
+
+export function checkOpening(user: LivelyUser, input: CreateInput): void {
+  if (!input.sessionAssets) return;
+  if (!needsOpening(input) || input.resume || input.appId) throw new HttpError(400, "새 대화에서 사용할 앱과 도구를 선택해 주세요.");
+  if (!user.userId || user.run || user.appServer || user.appId || user.toolCeiling != null) {
+    throw new HttpError(403, "대화를 여는 구성원만 앱과 도구를 선택할 수 있습니다.");
+  }
+}
+
+export async function openConversationSession(input: CreateInput, member: string, node: string | null,
+  launch: () => Promise<SessionInfo>, stop: (id: string) => Promise<unknown>, source?: LaunchSource, previousId?: string): Promise<SessionInfo> {
+  const pre = input.preissued;
+  if (!needsOpening(input) || !pre) {
+    if (input.sessionAssets || input.agentKey) throw new HttpError(400, "새 대화의 신원을 확인해 주세요.");
+    return launch();
+  }
+  if (previousId) {
+    // 호출자가 소유를 확인한 원본만 잇는다. 초대받은 사람이 사본을 만들면 자기 설정으로 연다.
+    if (input.sessionAssets || input.agentKey || previousId === pre.id) throw new HttpError(400, "이어 열 대화를 확인해 주세요.");
+    if (!input.appId && input.kind === "human") {
+      const { sessionAgentOf } = await import("../v6/record/session-agent.js");
+      input.agentKey = await sessionAgentOf(previousId,member) ?? undefined;
+    }
+  }
+  return withInitialAgent(input,member,node,async () => {
+    const [guide, agentKey] = await Promise.all([readGuide(),input.agentKey ?? conversationAgent(pre.id,member)]);
+    let ceilings;
+    if (input.sessionAssets?.tools !== undefined) {
+      const { BearerVerifier } = await import("../auth/bearer.js");
+      const user = pre.mcpToken && resolveUser({ authInfo: await new BearerVerifier().verifyAccessToken(pre.mcpToken) });
+      if (!user || user.userId !== member || user.sessionCredential?.sessionId !== pre.id) {
+        throw new HttpError(403,"이 대화에 발급한 자격을 확인해 주세요.");
+      }
+      const { sessionToolNames } = await import("../capabilities/operation-catalog.js");
+      ceilings = { tools: { allowed: await sessionToolNames(user,input.readOnly ?? false,input.sessionAssets.apps) } };
+    }
+    const decision = conversationPlan({
+      workspaceId: currentWorkspaceId(), member, sessionId: pre.id, agentKey,
+      source: source ?? entrySource({ ...input, viaToken: !!input.creationOrigin }), harness: input.harness,
+      node, guide, ceilings, revision: guide.revision, appId: input.appId, session: input.sessionAssets,
+    });
+    if (!decision.ok) throw new HttpError(400, "이 대화에 적용할 실행 설정을 확인해 주세요.");
+    const runId = "session:" + pre.id;
+    const { prepareSessionAssets, handoffSessionAssets, endSessionAssets } = await import("../agent-runtime/session-assets.js");
+    let noted = false;
+    try {
+      const preparation = { plan: decision.plan, runId, memberId: member,
+        harness: input.harness, preissued: pre, appId: input.appId };
+      input.assetScope = previousId ? await handoffSessionAssets({ ...preparation, previousId })
+        : await prepareSessionAssets(preparation);
+      if (input.assetScope && node && !nodeSupports(node,"sessionAssetsV2")) {
+        throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 실행 설정을 적용할 수 있습니다.");
+      }
+      if (!input.readOnly) {
+        await recordEntry(decision.plan, previousId ?? input.creationOrigin?.parentSession ?? input.carryAppsFrom, input.appId);
+        noted = true;
+      }
+      const result = await launch();
+      if (result.id === pre.id) return result;
+      // 선택한 범위를 무시하는 예전 노드에서는 시작하지 않는다. 선택 없는 예전 대화의 호환성은 유지한다.
+      if (input.assetScope) {
+        await stop(result.id);
+        throw new HttpError(409, "실행 컴퓨터가 대화의 도구 설정을 적용하지 못했습니다.");
+      }
+      if (noted) await releaseEntry(pre.id,member);
+      return result;
+    } catch (error) {
+      if (input.assetScope) await endSessionAssets(pre.id,runId).catch(() => logger.warn({ id: pre.id }, "시작하지 못한 도구 배정을 닫지 못했습니다."));
+      if (noted) await releaseEntry(pre.id,member).catch(() => logger.warn({ id: pre.id }, "시작하지 못한 대화의 이력을 정리하지 못했습니다."));
+      throw error;
+    }
+  },stop);
+}

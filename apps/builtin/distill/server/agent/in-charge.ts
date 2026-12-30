@@ -33,7 +33,7 @@ export const filledMailOwners = (): Promise<Map<number, string>> => orNone(new M
   new Map(((await itemsPool.query(`SELECT id, mail_owner FROM org_distiller WHERE mail_owner IS NOT NULL`)).rows as Array<{ id: unknown; mail_owner: string }>).map((r) => [Number(r.id), r.mail_owner])));
 /** 이 워크스페이스의 증류를 맡은 에이전트. */
 export const agentInCharge = (): Promise<InCharge | null> => orNone(null, async () =>
-  ((await itemsPool.query(`SELECT a.key, a.name, a.stage, a.member_id AS member FROM org_distill_agent d JOIN agent a ON a.key = d.agent_key WHERE d.id = 1`)).rows[0] as InCharge | undefined) ?? null);
+  ((await itemsPool.query(`SELECT d.agent_key AS key, coalesce(a.name,d.agent_key) AS name, coalesce(a.stage,'retired') AS stage, a.member_id AS member FROM org_distill_agent d LEFT JOIN agent a ON a.key = d.agent_key WHERE d.id = 1 AND d.agent_key IS NOT NULL`)).rows[0] as InCharge | undefined) ?? null);
 
 /** 맡은 에이전트의 key — 업무가 쓸 AI 계정을 고를 때 이 에이전트에 할당된 것을 본다(#6830). 못 읽으면 없는 것으로 본다 — 계정 하나를 덜 보는 것이 증류를 멈추는 것보다 낫다. */
 export const agentKeyInCharge = (): Promise<string | null> => agentInCharge().then((a) => a?.key ?? null, (err) => { lively.log.warn("담당 에이전트를 읽지 못해 할당된 AI 계정 없이 고른다", { err }); return null; });
@@ -42,7 +42,7 @@ export const agentKeyInCharge = (): Promise<string | null> => agentInCharge().th
 export async function pausedAgent(): Promise<InCharge | null> {
   try {
     const a = await agentInCharge();
-    return a?.stage === "paused" && (await lively.agents.agentRecordEnabledSafe()) ? a : null;
+    return a?.stage === "retired" || a?.stage === "paused" && (await lively.agents.agentRecordEnabledSafe()) ? a : null;
   } catch (err) { lively.log.warn("담당 에이전트를 읽지 못해 그대로 증류한다", { err }); return null; }
 }
 
@@ -78,12 +78,12 @@ export async function settleDuties(): Promise<void> {
       const hold = agentsOn && await itemsPool.query(
         `UPDATE ${table} t SET enabled = false, updated_at = now(),
                 last_summary = (CASE WHEN jsonb_typeof(t.last_summary) = 'object' THEN t.last_summary ELSE '{}'::jsonb END) || $1::jsonb
-           FROM agent a WHERE a.key = t.agent_key AND a.stage = 'paused' AND t.enabled RETURNING t.id`,
+           FROM agent a WHERE a.key = t.agent_key AND a.stage IN ('paused','retired') AND t.enabled RETURNING t.id`,
         [JSON.stringify({ auto_disabled: true, auto_disabled_reason: HELD_BY_AGENT })]);
       const resume = await itemsPool.query(
         `UPDATE ${table} t SET enabled = true, updated_at = now(), last_summary = t.last_summary - 'auto_disabled' - 'auto_disabled_reason'
           WHERE NOT t.enabled AND t.last_summary->'auto_disabled' = 'true'::jsonb AND t.last_summary->>'auto_disabled_reason' = $1
-            AND NOT ($2::boolean AND EXISTS (SELECT 1 FROM agent a WHERE a.key = t.agent_key AND a.stage = 'paused')) RETURNING t.id`, [HELD_BY_AGENT, agentsOn]);
+            AND NOT (EXISTS (SELECT 1 FROM agent a WHERE a.key = t.agent_key AND (a.stage = 'retired' OR ($2::boolean AND a.stage = 'paused')))) RETURNING t.id`, [HELD_BY_AGENT, agentsOn]);
       for (const [rows, enabled] of [[hold ? hold.rows : [], false], [resume.rows, true]] as Array<[Array<{ id: unknown }>, boolean]>) {
         changed += rows.length;
         for (const r of rows) await audit(table, String(r.id), "update", { enabled: !enabled }, { enabled, why: HELD_BY_AGENT }, undefined, "distill-agent");

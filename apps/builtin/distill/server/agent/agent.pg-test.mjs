@@ -20,6 +20,8 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   const step = async (name, fn) => { let why = null; try { await fn(); } catch (e) { why = String(e?.stack ?? e).slice(0, 900); } chk(name, why === null, why); };
 
   const upkeep = (ws = W1) => inW(ws, () => emitToApps("workspace.upkeep", null));
+  const setup = (ws = W1) => inW(ws, () => registry.get("org_distill_agent_set")
+    .handler({initial_setup:true}, {...user,tokenSource:"session"}, {source:"web",actor:"boss"}));
   const charge = async (ws = W1) => (await sql(ws, `SELECT agent_key, joined FROM org_distill_agent`))[0] ?? null;
   const lanes = async (ws = W1) => Object.fromEntries((await sql(ws, `SELECT key, enabled, agent_key AS agent, requester, last_summary->'auto_disabled' AS held FROM org_distiller UNION ALL
     SELECT key, enabled, agent_key, requester, last_summary->'auto_disabled' FROM org_classifier`)).map(({ key, ...r }) => [key, r]));
@@ -42,6 +44,12 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   // ── 맡길 것이 없거나 맡길 수 없는 곳 ──
   await step("★ 증류기도 증류 정기 작업도 없는 곳에는 에이전트를 만들지 않는다", async () => {
     await upkeep();
+    const cap = registry.get("org_distill_agent_set");
+    for (const [caller,ctx] of [[user,{source:"mcp"}],[user,{source:"web",tokenHashPrefix:"token"}],
+        [{...user,tokenSource:"surface"},{source:"web"}],[{...user,tokenSource:"static"},{source:"web"}],
+        [{...user,appId:"distill"},{source:"web"}],[{...user,run:{run:"1"}},{source:"web"}]]) {
+      await assert.rejects(inW(W1,() => cap.handler({initial_setup:true},caller,ctx)), e => e.status === 403);
+    }
     assert.deepEqual([await agents(), await charge()], [[], null]);
   });
   await source(W1, 9001, "가"); await source(W1, 9002, "나"); await source(W1, 9003, "다");
@@ -66,8 +74,12 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   });
 
   // ── 잇기 ──
-  await step("★ 정비를 함께 여러 번 불러도 에이전트는 하나고, 모든 업무에 담당이 생긴다. 켜고 끔은 그대로다", async () => {
+  await step("★ 정비만으로 담당이 생기지 않는다. 관리자가 생성을 확인하면 여럿이 정비해도 업무와 담당은 한 벌이다", async () => {
     const was = await lanes();
+    await upkeep();
+    assert.deepEqual([await agents(),await charge()],[[],null]);
+    const answers = await Promise.allSettled([setup(),setup()]);
+    assert.ok(answers.some(r=>r.status==="fulfilled"), String(answers[0]?.reason));
     await Promise.all([upkeep(), upkeep(), upkeep()]);
     const [a, ...more] = await agents();
     assert.deepEqual([more.length, a.stage, a.sponsor, a.requesters, a.routines ?? []], [0, "working", "boss", [], []]);
@@ -84,6 +96,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   await step("다른 워크스페이스에는 손대지 않고, 거기서는 거기 에이전트를 세운다", async () => {
     await lane(W2, "w2"); await job(W2, "all-w2");
     assert.deepEqual([await agents(W2), await charge(W2)], [[], null]);
+    await setup(W2);
     await upkeep(W2);
     const [a] = await agents(W2);
     assert.equal((await lanes(W2)).w2.agent, a.key);
@@ -160,6 +173,8 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     await sql(W1, `INSERT INTO org_app(id, title, version, enabled, source) VALUES('distill','증류','0.1.0',false,'{"kind":"builtin"}')`);
     await define(W1, { key: KEY, stage: "paused" });
     await power(true);
+    assert.deepEqual((await sent("all")).out, {}, "설치가 끝나지 않은 앱에서는 실행하지 않는다.");
+    await sql(W1, "UPDATE org_app SET status='active' WHERE id='distill'");
     assert.deepEqual((await sent("all")).out, {});
     await define(W1, { key: KEY, stage: "working" });
     assert.deepEqual((await sent("all")).out, plain.out);
@@ -304,7 +319,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
   });
   await step("앱은 옛 이름으로도 제 도구를 만들지 못한다 — 부르면 새 이름의 도구로 바뀌는 이름이다", async () => {
     const { assertToolName } = await import(`${D}/org/asset-id.js`);
-    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /빌트인 도구와 충돌/, n);
+    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /기본 도구의 이름/, n);
   });
 
   // ── 물러남 ──
@@ -312,7 +327,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     await assert.rejects(define(W1, { key: KEY, stage: "retired" }), /맡은 일이 \d+개 있다\(.*a.*붙이기/);
     assert.equal((await agents())[0].stage, "working");
   });
-  await step("업무를 다 끄고 물러나게 하면 새 에이전트를 세우지 않는다. 업무를 다시 켜면 세워 맡긴다", async () => {
+  await step("업무를 다시 켜도 은퇴를 되돌리거나 다른 담당을 만들지 않는다. 직접 후임을 정해야 이어진다", async () => {
     await call("org_distill_duty_upsert", { key: "a", enabled: false }); await call("org_distill_duty_upsert", { key: "login", enabled: true }); await call("org_distill_duty_upsert", { key: "login", enabled: false });
     await call("org_distill_duty_category_upsert", { key: "cat", enabled: false });
     //  카테고리 붙이기 정기 작업은 켜 둔다 — 새 워크스페이스에서 기본으로 켜져 있고, 맡은 업무로 세지 않는다.
@@ -322,7 +337,11 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     assert.equal((await agents()).filter((a) => a.stage !== "retired").length, 0);
     await sql(W1, `UPDATE org_cron SET enabled = true`); await call("org_distill_duty_upsert", { key: "a", enabled: true });
     await upkeep();
-    const [next] = (await agents()).filter((a) => a.stage !== "retired");
+    assert.equal((await agents()).filter(a => a.stage !== "retired").length, 0);
+    assert.equal((await charge()).agent_key, KEY);
+    assert.deepEqual((await sent("all")).out, {});
+    const {agent:next} = await setup();
+    await upkeep();
     assert.notEqual(next.key, KEY);
     assert.deepEqual([(await charge()).agent_key, (await lanes()).a.agent, (await lanes()).off.agent], [next.key, next.key, next.key]);
     assert.deepEqual((await sent("all")).out, plain.out);

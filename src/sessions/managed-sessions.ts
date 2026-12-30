@@ -2,7 +2,7 @@
 //  과 격리 워크스페이스(공유폴더 managed/<id>)를 그대로 재사용한다. 크론 'map_unmapped' 등이 이 세션을 타깃 삼아 주입.
 //  account = 라이블리 계정/프로필(=클로드 로그인). 지금 맥미니 단일 프로필, 멀티프로필 대비 필드.
 import { itemsPool } from "../db/client.js";
-import { createSession, listSessions, reapCentralSession } from "../terminal/terminal-sessions.js";
+import { listSessions, reapCentralSession } from "../terminal/terminal-sessions.js";
 // 배럴(terminal-sessions.js)이 아니라 모듈에서 직접 — 배럴은 #1313 R15 의 재수출 집합이 계약이라 새 심볼을 늘리지 않는다.
 import { stampManagedMarker } from "../terminal/sessions.js";
 import { isProjectSessionDir } from "../project/project-fs.js";
@@ -110,9 +110,7 @@ export function normalizeManagedSubpath(raw: unknown): string | null {
   }
   if (isProjectSubpath(seg.join("/"))) {
     throw new HttpError(400,
-      "프로젝트 폴더(project/… · legacy-project/…)는 상시세션의 작업 폴더로 쓸 수 없습니다 — " +
-      "프로젝트 폴더 세션은 전원 공동 세션이라(#452) 상시세션의 정리·가시성·첫 지시 규칙과 맞지 않습니다. " +
-      "비워서 managed/<id> 를 쓰거나 다른 하위 폴더를 지정하세요");
+      "프로젝트 폴더는 항상 켜 두는 AI의 작업 폴더로 쓸 수 없습니다. 프로젝트 폴더의 세션은 구성원 모두가 함께 쓰기 때문입니다. 칸을 비워 기본 폴더를 쓰거나 다른 하위 폴더를 입력해 주세요.");
   }
   return seg.join("/");
 }
@@ -272,7 +270,8 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     }
     return { id: m.id, session_id: keep, action: m.session_id === keep ? "alive" : "adopted", reaped };
   }
-  const created = await createSession(user, {
+  const { launchSession } = await import("../terminal/session-launch.js");
+  const created = await launchSession(user, {
     label: m.label || m.id, rootKey: "shared", subpath: m.workspace_subpath || ("managed/" + m.id),
     harness: m.harness || "claude", flags: (m.flags || {}) as Record<string, unknown>, autoApprove: !!m.auto_approve,
     // #1059 E — 상시 세션은 desired-state DB 미러 skip: keep-alive(ensureAllManagedSessions)가 영속을 소유하므로
@@ -283,7 +282,7 @@ export async function ensureManagedSession(m: ManagedSession): Promise<{ id: str
     // #2162 — 위의 `managed`(**누구의 것인가** — 정리기용 신원)와 이건 **직교**다: kind 는 **무엇인가**(종류)를
     //  말한다. 종전 `managed: true` 가 그 둘을 한 불리언에 겹쳐 놓아 어느 쪽도 제대로 못 말했다.
     kind: "managed",
-  });
+  }, { nodeId: "", invites: [], source: "schedule" });
   await itemsPool.query("UPDATE org_managed_session SET session_id=$1, updated_at=now() WHERE id=$2", [created.id, m.id]);
   return { id: m.id, session_id: created.id, action: "created" };
 }

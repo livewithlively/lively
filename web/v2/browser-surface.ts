@@ -264,7 +264,7 @@ async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void
       if (!r.ok) throw new Error(r.error || '목록을 읽지 못했습니다');
       items = r.items || [];
     } catch (e: any) {
-      body.append(el('p', { class: 'v2-bs-ext-p', text: (e && e.message) || String(e) }));
+      body.append(el('p', { class: 'v2-bs-ext-p', say: (e && e.message) || String(e) }));
     }
     if (!items.length) {
       body.append(el('p', { class: 'v2-bs-ext-p', text: '설치된 확장이 없습니다. .crx 나 .zip 파일을 고르면 이 브라우저에만 설치됩니다.' }));

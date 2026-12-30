@@ -64,16 +64,15 @@ export function relayHttpError(e: unknown): unknown {
 
 /**
  * (#6211) 컴퓨터가 둘 이상 연결돼 있으면 결과에 «어느 컴퓨터에서 했나» 를 싣는다 — AI 가 다른 컴퓨터 브라우저에서 한 일로 착각하지 않게.
- *  쓰던 컴퓨터가 끊겨 하나 남은 컴퓨터로 옮겼으면 그 사실도 싣는다(그 컴퓨터엔 로그인이 없을 수 있다). 결과가 객체가 아니면 그대로.
+ *  결과가 객체가 아니면 그대로.
  */
 export function withComputer(d: Delivery, key: string): unknown {
   const r = d.result;
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const many = new Set(browserRelay.hostsFor(key).map((h) => h.computer)).size > 1;
-  if (!many && !d.moved_from) return r;
+  if (!many) return r;
   return {
     computer: d.host.name,
-    ...(d.moved_from ? { moved_from: d.moved_from, moved_note: `이 세션이 쓰던 컴퓨터 «${d.moved_from}» 의 데스크톱 앱이 끊겨, 지금 연결된 «${d.host.name}» 에서 했습니다 — 이 컴퓨터 브라우저엔 그 사이트 로그인이 없을 수 있습니다.` } : {}),
     ...(r as Record<string, unknown>),
   };
 }
@@ -152,6 +151,7 @@ const browserStatus: Capability = {
   handler: async (_input, user: LivelyUser, ctx?: CapabilityCtx) => {
     const key = guard(user);
     const session = ctx?.session ?? null;
+    await browserRelay.recall(key, session);   // (#6921) 서버가 다시 떴으면 이 세션이 쓰던 컴퓨터를 되살린다
     await browserRelay.settle(key);   // (#6584) 방금 끊긴 화면이면 다시 붙기를 잠깐 기다린다
     const hosts = browserRelay.hostsFor(key);
     if (!hosts.length) return { connected: false, message: NO_HOST_MESSAGE };
@@ -173,8 +173,8 @@ const browserStatus: Capability = {
         computer: c.name,
         //  active_at = 사람이 그 화면을 실제로 만진 시각 — 붙은 뒤로 만졌다는 보고가 없으면 null(모름).
         hosts: hosts.map((h) => ({ focused: h.focused, active_at: isoOrNull(h.active_at), app: h.app, platform: h.platform, ...(h.silent ? { responding: false } : {}) })),
-        //  이 세션이 쓰던 컴퓨터가 지금 없다 — 다음 명령은 남은 이 컴퓨터로 간다(그 컴퓨터가 방금 끊겼으면 몇 초 기다렸다가).
-        ...(pinned && pinned.id !== c.computer ? { note: `이 세션이 쓰던 «${pinned.name}» 의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 다음 명령은 «${c.name}» 로 갑니다(그 브라우저엔 로그인이 없을 수 있습니다).` } : {}),
+        //  이 세션이 쓰던 컴퓨터가 지금 없다 — 저절로 옮기지 않는다(#6921). 옮길지는 AI 가 정해 computer 로 고른다.
+        ...(pinned && pinned.id !== c.computer ? { note: `이 세션이 쓰던 «${pinned.name}» 의 데스크톱 앱이 지금 연결돼 있지 않습니다 — 다시 연결될 때까지 기다리거나, «${c.name}» 에서 이어 하려면 browser_* 에 computer: "${c.name}" 을 주세요. 사이트 로그인은 컴퓨터마다 따로라 다른 계정일 수 있습니다.` } : {}),
         ...tabsPart(tabsOf[0]),
       };
     }

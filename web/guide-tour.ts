@@ -5,7 +5,7 @@
 //  장면 전환 자체가 '실제 상단 탭을 직접 누르기'라, 투어가 끝나면 이동법이 몸에 남는다.
 //  막다른 길 0 원칙: 단계 목록은 장면 시작 시점의 실제 DOM 을 보고 만든다(build) — 행/노드가 없으면 그 단계를
 //  빼고, 예상 밖 화면으로 가면(딤 밖은 안 눌리므로 피크 [전체 화면]·뒤로가기 정도) 플랜을 조용히 접는다.
-import { el, navOn, toast } from './core.js';
+import { el, navOn, sayNode, toast } from './core.js';
 import { isTourActive, startTour } from './tour.js';
 
 const PLAN_KEY = 'lively_gtour_plan_v1'; // sessionStorage — 진행 중 플랜(새로고침에도 이어짐, 탭 단위)
@@ -26,10 +26,10 @@ const TOUR_ONLY = (c: any) => c.key !== 'project-do'; // 'Lively 둘러보기'(�
 const courseLabel = (k: string) => (COURSES.find((c) => c.key === k) || { label: k }).label;
 
 const q = (sel: string) => document.querySelector(sel);
-function p(text: string) { return el('p', { class: 'tour-p', text }); }
+function p(text: string) { return el('p', { class: 'tour-p', say: text }); }
 // 코치마크 본문 가독성(#761 피드백): 긴 문단 대신 짧은 줄 + 핵심만 굵게. b()=굵은 조각, pb(lead, rest)=굵은 리드 + 설명 한 줄.
-function b(text: string) { return el('b', { text }); }
-function pb(lead: string, rest: any) { return el('p', { class: 'tour-p' }, b(lead), rest); }
+function b(text: string) { return el('b', { say: text }); }
+function pb(lead: string, rest: any) { return el('p', { class: 'tour-p' }, b(lead), typeof rest === 'string' ? sayNode(rest) : rest); }
 
 // 상단 탭으로 이동시키는 스텝 — 실제 내비 링크를 스포트라이트, 직접 눌러야 진행(advanceOn:'click').
 function navStep(tab: string, title?: string) {
@@ -190,7 +190,7 @@ const SCENES: any[] = [
       if (q('.wikicat-drift')) steps.push({ target: () => q('.wikicat-drift'), title: '정의가 낡았는지 보기',
         body: el('p', { class: 'tour-p' }, '정의를 마지막으로 고친 날과, ', b('그 뒤 이 갈래에 쌓인 기록 수'), '예요. 숫자가 크면 정의가 현실을 못 따라가고 있다는 신호입니다.') });
       if (q('.wikicat-row-acts')) steps.push({ target: () => q('.wikicat-row-acts'), title: '정의 손보기',
-        body: el('p', { class: 'tour-p' }, '[수정]에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
+        body: el('p', { class: 'tour-p' }, b('수정'), '에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
       return steps.concat(tail(ctx));
     },
   },

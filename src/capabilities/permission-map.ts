@@ -73,7 +73,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "agent_brief", "record_due", "goal_get", "metric_get", "decision_get", "decision_list", "belief_find", "belief_get", "change_get", "review_get",
     "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "belief_evidence_add", "belief_evidence_mark", "question_raise",
     "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
-    "boundary_propose", "agent_define", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
+    "boundary_propose", "agent_define", "agent_duties", "agent_duty_preview", "agent_duty_set", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
     //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — apps/builtin/agile/server/plan.ts).
     "plan_board", "plan_item_get", "plan_unlinked", "scrum_get", "retro_get", "plan_cycle_set", "plan_item_set", "plan_item_link", "scrum_write", "retro_write", "plan_import",
@@ -84,7 +84,14 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     //  #5827 2단계 — 에이전트의 바깥 앱 쓰기(핸들러가 에이전트 작업 토큰 · 쓰기 범위만 받는다) · 쓰기 범위를 고를 채널 목록(관리자 · 그 에이전트의 책임자).
     "bridge_post", "bridge_places",
     //  #5827 4단계 — 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기 — 핸들러가 사람의 세션 · 요청 관계를 본다).
-    "session_agent_attach", "session_agent_detach", "session_agent",
+    "session_agent_attach", "session_agent_detach", "session_agent", "session_agents", "session_asset_catalog",
+    "run_settings", "run_settings_preview",
+    "session_runs",
+    "agent_memory_review", "agent_memory_feedback",
+    // 앱 기능의 목록·호출도 같은 사람이 쓰며, 실제 호출은 대상 도구의 권한과 쓰기 여부를 다시 확인한다.
+    "app_operations", "app_operation_read", "app_operation_write",
+    "agent_recommendations", "agent_from_app",
+    "agent_triggers", "agent_trigger_preview", "agent_trigger_set",
     //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
     "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
     "agent_account", "agent_account_keys", "ai_accounts", "ai_account_order", "ai_account_rename", "ai_account_share", "ai_account_unshare", "ai_account_assign", "ai_account_unassign", "ai_account_login_start", "ai_account_login_state", "ai_account_login_paste", "ai_account_login_cancel", "ai_account_login_token", "ai_account_remove", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
@@ -113,10 +120,11 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "cron_run_now", "cron_run_plan", "collect_claude_run", "collect_claude_run_get", "collect_units", "collect_unit_find", "collect_unit_listing",
     "collect_units_sync", "collect_unit_update", "collect_unit_split", "member_ai_connectors_refresh", "org_slack_collect",
     "org_slack_collect_set", "org_slack_app_manifest", "org_notion_collect", "org_notion_collect_set", "org_notion_collect_connect",
-    "org_notion_workspace_disconnect", "org_github_app_register", "org_app_tools", "org_app_tools_set_write", "org_figma_collect",
+    "org_notion_workspace_disconnect", "org_app_tools", "org_app_tools_set_write", "org_figma_collect",
     "org_figma_collect_set", "org_clickup_collect", "org_clickup_collect_set", "org_github_collect", "org_github_collect_set", "org_gitlab_collect",
     "org_gitlab_collect_set", "org_linear_collect", "org_linear_collect_set", "org_linear_collect_connect", "org_collect_scope_options",
-    "org_outlook_collect", "org_outlook_collect_set", "org_outlook_connect", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
+    "org_outlook_collect", "org_outlook_collect_set", "org_outlook_connect", "org_onedrive_collect", "org_onedrive_collect_set", "org_onedrive_connect",
+    "org_dropbox_collect", "org_dropbox_collect_set", "org_dropbox_connect", "org_zotero_collect", "org_zotero_collect_set", "org_google_collect",
     "org_google_collect_set", "org_google_collect_connect", "org_connect_register", "org_connect_registration", "org_connect_unregister",
     "org_connect_status", "org_app_set_enabled", "org_app_activity",
   ],
@@ -148,6 +156,9 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   db: [],
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
+    "run_settings_set",
+    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set",
+    "org_github_app_register",
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",
     "org_distill_by_set",   // #6128 누가 증류하나 — 워크스페이스의 AI 크레딧을 쓰기 시작하는 자리라 관리자만
@@ -157,7 +168,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_member_upsert", "org_member_reset_password", "org_member_remove", "org_runtime_update", "org_agent_record_set", "org_record_session_apply_set", "org_team_onboarding_run", "org_vault_set", "org_context_job_runner_fill", "org_recall_v2", "org_recall_v2_budget", "org_recall_v2_set",
     "org_record_scope_get", "org_record_scope_set", "org_storage_status", "org_workspace_status", "org_workspace_analyze", "org_workspace_reclaim",
     "org_canary_status", "org_canary_run", "org_canary_probes", "org_db_sources", "org_db_source_upsert", "org_db_source_remove",
-    "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
+    "org_db_source_collect", "org_db_source_collect_set", "org_db_source_schema", "org_db_table_policy_set", "org_db_column_mask_set", "org_audit_list", "workspace_activate",
     "vis_axis_list", "vis_axis_set", "project_access_set", "project_access_existing",
     "project_access_existing_close", "org_app_job_set", "managed_session_list", "managed_session_set", "managed_session_delete",
     "managed_session_ensure", "collect_claude_run_stats", "collect_session_policy_set", "member_ai_connectors_policy_set", "org_context_job_session_login_set", "org_connect_route_set", "stack_profile_set",
@@ -174,7 +185,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_messenger_install_for", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
-    "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
+    "org_outlook_oauth_complete", "org_onedrive_oauth_complete", "org_dropbox_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],
   // 커스텀 훅 · AI 도구 정의 · 하네스 자산
   harness: [

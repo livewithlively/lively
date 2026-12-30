@@ -297,7 +297,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       el('ul', { class: 'v2mc-help-opts' }, ...h.items.map((i) => el('li', { 'data-opt': i.value, ...(i.current ? { 'aria-current': 'true' } : {}) },
         el('span', { class: 'v2mc-help-name' }, el('b', { text: i.title }), i.current ? el('span', { class: 'v2mc-help-now', text: '지금 설정' }) : null),
         el('span', { class: 'v2mc-help-what', text: i.text })))));
-    if (h.notes.length) tip.append(el('div', { class: 'v2mc-help-notes' }, ...h.notes.map((text) => el('p', { text }))));
+    if (h.notes.length) tip.append(el('div', { class: 'v2mc-help-notes' }, ...h.notes.map((say) => el('p', { say }))));
     const pending = changingPower.has(p.id);
     const { options, selected } = awakeOptions(p.awake);
     const sel = el('select', { 'aria-label': p.name + ' 잠자기 설정', 'data-awake': p.id },
@@ -347,7 +347,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     return li;
   }
   function listEl(): HTMLElement {
-    if (!pcs) return el('p', { class: 'v2mc-none', text: pcsErr || '불러오는 중' });
+    if (!pcs) return el('p', { class: 'v2mc-none', say: pcsErr || '불러오는 중' });
     if (!pcs.length) return el('p', { class: 'v2mc-none', text: '연결한 컴퓨터 없음' });
     const list = el('ul', { class: 'v2mc-pcs' }, ...sortMyComputers(pcs, bridge ? cur?.node.id ?? null : null).map(pcRow));
     return list;

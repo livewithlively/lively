@@ -222,7 +222,7 @@ async function runBuild(input: BuildInput, key: string, deps: BuildDeps): Promis
       const beat = setInterval(() => { void touchServerBuild(input.appId, key, LEASE_SEC).catch(() => { /* 다음 박동에서 */ }); }, 30_000);
       try {
         let child: ChildProcess;
-        try { child = runner ? await runner.spawn(["node", "-e", SERVER_BUILDER_JS]) : await (deps.spawnInSession ?? defaultSpawnInSession)(input.seat!, ["node", "-e", SERVER_BUILDER_JS]); }
+        try { child = runner ? await runner.spawn(["node", "-e", SERVER_BUILDER_JS], deadlineMs) : await (deps.spawnInSession ?? defaultSpawnInSession)(input.seat!, ["node", "-e", SERVER_BUILDER_JS]); }
         catch (e) { return await fail("session", `${runner ? "빌드 컨테이너를" : "빌드할 세션에서 프로그램을"} 띄우지 못했습니다: ${(e as Error)?.message ?? e}`); }
         //  stdout 은 조각을 모았다가 한 번에 푼다 — 조각마다 글자로 바꾸면 경계에 걸린 한글이 깨진다(#4135 stream-text 와 같은 까닭).
         const outParts: Buffer[] = [];
@@ -237,7 +237,7 @@ async function runBuild(input: BuildInput, key: string, deps: BuildDeps): Promis
         child.stdin?.on("error", () => { /* 빌더가 먼저 끝나 파이프가 닫힌 것 — 결과 줄이 말한다 */ });
         //  빌더도 deadline 에 스스로 멈추지만, 중계가 매달리면 우리가 끊는다(빌더 상한 + 2분). 로컬은 컨테이너째 걷는다(docker CLI 만 죽이면 컨테이너가 남는다).
         const killAll = (): void => { try { child.kill("SIGKILL"); } catch { /* 이미 끝 */ } void runner?.kill(); };
-        const hard = setTimeout(killAll, input.policy.build_timeout_s * 1000 + 120_000);
+        const hard = setTimeout(killAll, Math.max(0, deadlineMs + 120_000 - now()));
         let pumpErr: unknown = null;
         if (child.stdin) {
           await pump(child.stdin, encodeBuildHeader(header), files, (h) => (deps.readBlob ?? getBlob)(input.store, h)).catch((e) => {

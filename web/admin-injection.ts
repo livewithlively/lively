@@ -8,6 +8,7 @@
 //   context-deliver.ts 가 그리고, 여기는 `only` 로 받은 시점 하나만 2단으로 그린다. 저장 경로·필드는 그대로다.
 import { api, busy, el, errorNote, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
 import { overlay } from './ui-primitives.js';
+import { openRunSettings } from './run-settings.js';
 import { harnessRulesField } from './admin-harness-rules.js';
 import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
 // 변경 이력(#1562) — 위키 문서 패널을 그대로 쓴다. 섹션은 knowledge 행이라 같은 엔드포인트가 덮고,
@@ -418,6 +419,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
           dlvBox([el('span', { text: '주입 문서' }), docCount], null, sectionsWrap,
             el('div', { class: 'dlv-box-acts' },
               el('button', { class: 'btn btn-text', type: 'button', text: '실제 주입 전문 보기', onclick: openPreview }),
+              el('button', { class: 'btn btn-text', type: 'button', text: '공통·목적별 실행 안내문', onclick: openRunSettings }),
               canText ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 문서 추가', onclick: () => openSectionEditor('', { isNew: true }) }) : adminOnlyNote())),
           dlvBox('자동으로 채워지는 값', '문서 본문의 ${ } 자리에 매 세션 실제 데이터가 들어갑니다.',
             el('div', { class: 'dlv-tokens' },
@@ -449,7 +451,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
       }),
       el('div', { class: 'dlv-col' },
         dlvBox('언제 뜨나', null, el('ol', { class: 'dlv-steps dlv-steps-row' },
-          el('li', { text: '[작업 중] 감지가 이 세션을 라이블리 작업으로 표시했고' }),
+          el('li', { say: '[작업 중] 감지가 이 세션을 라이블리 작업으로 표시했고' }),
           el('li', { text: '기록으로 치는 툴을 한 번도 쓰지 않았으면' }),
           el('li', { text: '세션이 끝날 때 아래 문구를 한 번 보여 줍니다.' }))),
         writebackEditor(),
@@ -482,7 +484,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         }),
         other.length
           ? el('div', { class: 'dlv-box dlv-hooks' }, ...other.map((h) => hookRow(h, locked, true)))
-          : el('div', { class: 'dlv-box' }, el('p', { class: 'dlv-empty', text: '세 시점 밖의 커스텀 훅은 없습니다. 필요하면 [스킬 · 훅]에서 정의합니다.' })));
+          : el('div', { class: 'dlv-box' }, el('p', { class: 'dlv-empty', say: '세 시점 밖의 커스텀 훅은 없습니다. 필요하면 [스킬 · 훅]에서 정의합니다.' })));
     },
   };
 

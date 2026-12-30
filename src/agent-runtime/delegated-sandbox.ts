@@ -46,10 +46,10 @@ export async function startSandboxed(t: DelegateTask, pick: SchedulableNode, own
   if ("assigned" in login) return login;
   const slug = tenantSlug(), id = Number(t.id), attempt = t.attempt + 1;
   if (!slug) return { assigned: false, code: "spawn_error", reason: "워크스페이스를 알 수 없어 중앙 샌드박스에 띄우지 못합니다" };
-  const [{ prompt }, extraFlags, gateway] = await Promise.all([promptOf(t), taskHarnessArgs(t), gatewayUrl().catch(() => null)]);
+  const [{ prompt, opening }, extraFlags, gateway] = await Promise.all([promptOf(t,pick.id), taskHarnessArgs(t), gatewayUrl().catch(() => null)]);
   const sessionId = workSessionId(t.requester), from = t.result?.account_from as Why | undefined, { solo } = login;
   const seat = await takeSeat(t, pick, {
-    sessionId, bootHash: newJobSecret().hash, next: t.ai_account && from ? { account: t.ai_account, from } : null,
+    sessionId, opening, bootHash: newJobSecret().hash, next: t.ai_account && from ? { account: t.ai_account, from } : null,
     box: { dir: sandboxTaskDir(slug, id, attempt), leaseSec: LEASE_SEC, wait: async (c) => solo && ((await soloBusy(t, solo, c)) ?? (await stillOpen(c, solo))) },
   });
   if ("assigned" in seat) return seat;

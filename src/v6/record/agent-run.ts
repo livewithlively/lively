@@ -6,7 +6,7 @@ import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { redactTaskText } from "../../node/task-secrets.js";
-import type { Routine } from "./agent-spec.js";
+import { sameExecution, type Routine } from "./agent-spec.js";
 import type { Q, Row } from "./service.js";
 
 /** 리듬 행의 id — 앱 설치의 'app:<앱>:<key>' 와 같은 앵커. 일반 크론 도구(cron_set)는 콜론 id 를 받지 않는다. */
@@ -47,7 +47,7 @@ export async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fall
 }
 
 /** 일정만 바꾸는 반영(#6802) — before = 바뀌기 전의 리듬. self 면 에이전트가 스스로 바꾼 것, 아니면 책임자가 시킨 것이다. */
-export interface ScheduleOnly { before: readonly Routine[]; self: boolean }
+export interface ScheduleOnly { before: readonly Routine[]; self: boolean; duty?: string }
 /**
  * 때 · 켬 · 끔만 바뀐 리듬의 행만 맞춘다 — 할 일을 정한 사람은 그대로이므로 고친 쪽(updated_by)을 바꾸지 않는다. 바꾸면 그 사람의 권한과 계정으로 돌던 일이
  *  판정 없이 다른 권한과 계정으로 돌고, 떠난 사람이 만들어 멈춰 있던 일이 되살아난다(scheduler/actions/agent-routine 의 createdBy).
@@ -82,7 +82,7 @@ async function syncScheduleOnly(q: Q, agent: Row, own: ScheduleOnly): Promise<nu
  *   시각이 바뀌면 지난 결과(last_status · last_summary)도 지운다 — 예전 시각의 결과를 새 시각의 «지난번» 으로 보이지 않게(routineStatusOf).
  */
 export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: ScheduleOnly): Promise<{ upserted: number; removed: number }> {
-  if (own) return { upserted: await syncScheduleOnly(q, agent, own), removed: 0 };
+  if (own && !own.duty) return { upserted: await syncScheduleOnly(q, agent, own), removed: 0 };
   const prefix = `agent:${agent.key}:`;
   const routines = Array.isArray(agent.routines) ? (agent.routines as Routine[]) : [];
   const live = RUNS_IN.has(String(agent.stage));
@@ -98,24 +98,44 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: Sc
     } catch (e) {
       if ((e as { code?: string; constraint?: string })?.code === "23514" && /action/.test(String((e as { constraint?: string }).constraint ?? ""))) {
         await q.all(`ROLLBACK TO SAVEPOINT routine_row`);
-        throw new HttpError(503, "리듬을 받을 준비가 아직 안 됐습니다(배포 중) — 잠시 뒤 다시 저장하세요", { body: { code: "not_ready" } });
+        throw new HttpError(503, "새 버전을 적용하는 중이라 리듬을 저장할 수 없습니다. 잠시 뒤 다시 저장해 주세요.", { body: { code: "not_ready" } });
       }
       throw e;
     }
   };
   //  정해 둔 때가 없는 리듬(cron 빈 글 — 바깥 앱 신호 · 지금 깨우기로만)은 정기 작업 행을 두지 않는다(있던 행은 지운다).
-  const scheduled = routines.filter((r) => typeof r.cron === "string" && r.cron.trim() !== "");
+  const scheduled = routines.filter((r) => (!own?.duty || own.duty === r.key) && typeof r.cron === "string" && r.cron.trim() !== "");
+  const targetId = own?.duty ? routineCronId(String(agent.key), own.duty) : null;
   const want = new Set(scheduled.map((r) => routineCronId(String(agent.key), r.key)));
   let removed = 0;
-  for (const row of existing) if (!want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
+  for (const row of existing) if ((!targetId || row.id === targetId) && !want.has(row.id)) { await q.all(`DELETE FROM org_cron WHERE id = $1`, [row.id]); removed++; }
   for (const r of scheduled) {
     const id = routineCronId(String(agent.key), r.key);
     const prev = existing.find((x) => x.id === id);
     const params = JSON.stringify({ agent_key: agent.key, routine: r.key });
     const label = `에이전트 ${agent.name} · ${r.title}`.slice(0, 200);
     const enabled = live && r.enabled !== false;
+    const prior = own?.before.find(d => d.key === r.key);
+    if (prev && own?.self && prior) {
+      // 일정을 바꾸는 동안 사용자가 멈춘 행과 연속 실패는 되살리지 않는다.
+      const bodyChanged = prior.asked_by !== r.asked_by || prior.task_md !== r.task_md || prior.timeout_min !== r.timeout_min || !sameExecution(prior.execution, r.execution);
+      await q.all(`UPDATE org_cron SET label=$2, cron_expr=$3,
+                      enabled=$4 AND auto_disabled_at IS NULL AND (enabled OR $5),
+                      last_run_at=CASE WHEN cron_expr IS DISTINCT FROM $3 THEN
+                        GREATEST(now(), (SELECT date_trunc('minute', max(x.created_at)) + interval '59 minutes'
+                          FROM org_agent_run x WHERE x.work IS NOT NULL AND x.work->>'agentKey'=$6)) ELSE last_run_at END,
+                      last_status=CASE WHEN cron_expr IS DISTINCT FROM $3 THEN NULL ELSE last_status END,
+                      last_summary=CASE WHEN cron_expr IS DISTINCT FROM $3 THEN NULL ELSE last_summary END,
+                      updated_by=CASE WHEN $7 THEN $8 ELSE updated_by END,
+                      version=version+1, updated_at=now()
+                   WHERE id=$1 AND action='agent_routine'`, [id, label, r.cron, enabled, prior.enabled === false, String(agent.key), bodyChanged, actor]);
+      continue;
+    }
     if (!prev) {
       await insertRow([id, label, params, r.cron, enabled, "에이전트의 리듬 — 「에이전트」 화면의 설정에서 바꾼다", actor]);
+      if (own?.self) await q.all(`UPDATE org_cron SET last_run_at = GREATEST(last_run_at,
+        (SELECT date_trunc('minute', max(created_at)) + interval '59 minutes' FROM org_agent_run WHERE work->>'agentKey'=$2))
+        WHERE id=$1`, [id, String(agent.key)]);
     } else {
       //  연속 실패로 멈춘 것(브레이커)은 시각이 바뀌거나 꺼진 것을 켤 때만 되살린다 — 이름만 고친 저장이 멈춘 리듬을 다시 켜지 않게(격리 리뷰 2026-12-01).
       await q.all(`UPDATE org_cron SET label = $2, params = $3::jsonb, cron_expr = $4, enabled = $5,
@@ -128,7 +148,7 @@ export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: Sc
                     WHERE id = $1`, [id, label, params, r.cron, enabled, actor]);
     }
   }
-  return { upserted: routines.length, removed };
+  return { upserted: scheduled.length, removed };
 }
 
 /**

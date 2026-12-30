@@ -90,6 +90,12 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("A14 작업 폴더의 꼴이 아니면 받지 않는다 — 부트 비밀은 남아 있다", J(dirs) === "[400,400,400,400]", dirs);
     const bad = await boot({ ...p, boot: "x".repeat(64) }).catch((e) => e.status), w = await boot(p, "/w/x/t1"), t1 = await task(t.id), r1 = await runOf(t), j1 = await job(p.jobId);
     chk("A4 ★ 첫 말 — 할 일을 받고, 그때부터 도는 것으로 적는다", bad === 401 && w.work.harness === "codex" && w.work.prompt.endsWith("할 일") && w.work.timeoutMs === 60_000 && w.work.stallMs === 300_000 && w.code.length > 1000 && J(w.work.env) === "{}" && !w.work.codex && !w.work.claude && t1.session_id === p.sessionId && t1.task_dir === "/w/x/t1" && t1.attempt === 1 && r1.state === "running" && r1.segs[0].state === "running" && r1.segs[0].exec_ref === String(p.jobId) && r1.segs[0].lease_until === null && j1.status === "running", { t1, r1, w: { ...w, code: 0 } });
+    const g = (await at("agent-runtime/guidance.js")).defaultGuide(true);
+    chk("A4a 위탁의 공통·전용 안내가 한 번씩만 들어가고 원문은 별도 보관한다",
+      [g.common,g.purposes.delegate].every(s => w.work.prompt.split(s).length === 2) && t1.prompt === "할 일" && !J(r1).includes("할 일"), r1.work);
+    chk("A4b 실행과 구간에는 실제 요청자의 신원과 안내 판을 남긴다",
+      r1.identity.kind === "member" && r1.identity.memberId === t1.requester && r1.work.opening?.source === "delegate" &&
+      r1.work.opening.guide && J(r1.segs[0].identity) === J(r1.identity) && String(r1.segs[0].policy_version) === g.revision, r1.work);
     chk("A4' 시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다", Date.now() - new Date(t1.started_at) < 30_000, t1.started_at);
     chk("A12 ★ 그 판의 라이블리 호출이 이 워크스페이스로 오게 묶는다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [p.sessionId]))[0]?.workspace_id === T1.id);
     chk("A5 부트 비밀은 한 번뿐이다", (await boot(p).catch((e) => e.status)) === 401 && (await task(t.id)).attempt === 1);

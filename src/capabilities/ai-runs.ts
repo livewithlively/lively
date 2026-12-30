@@ -209,7 +209,7 @@ const appAiAccountSet: Capability = {
       const before = parseAccountSettings(cur);
       //  남의 구독을 공용 시트로 거는 판정(nextShared)은 잠금 밖에서 했다 — 그 사이 지정이 풀렸으면 걸지 않는다(그 구독은 이제 본인 · 초대받은 사람만).
       if (nextShared && next?.kind === "subscription" && !serviceSeatConsented(before, next.member)) {
-        throw new HttpError(409, `${next.member} 계정의 공용 시트 지정이 그 사이 풀렸습니다 — 상태를 다시 확인하세요`);
+        throw new HttpError(409, `그사이 ${next.member} 계정의 공용 시트 지정이 해제되었습니다. 상태를 다시 확인해 주세요.`);
       }
       const s: AiAccountSettings = parseAccountSettings(cur);
       if (appId) {

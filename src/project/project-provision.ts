@@ -172,15 +172,15 @@ function verifyWorktreeOwnership(wtPath: string): void {
   if (!st.isFile()) return;
   const m = fs.readFileSync(gitfile, "utf8").match(/^gitdir:\s*(.+?)\s*$/m);
   const admin = m ? (path.isAbsolute(m[1]) ? m[1] : path.resolve(wtPath, m[1])) : "";
-  const help = "이 워크트리에서 git 을 쓰지 말고 다른 경로에 새 워크트리를 떠 내 변경만 옮기세요(지식 shared-worktree-hijacked-by-other-session).";
+  const help = "이 폴더에서 git을 쓰지 말고, 새 작업 폴더를 만들어 바꾼 내용만 옮겨 주세요.";
   if (!admin) throw new HttpError(409, `워크트리 '${wtPath}' 의 .git 파일이 파손됐습니다(gitdir 줄 없음). ${help}`);
   if (!fs.existsSync(admin)) throw new HttpError(409, `워크트리 '${wtPath}' 의 git 등록(admin '${admin}')이 지워졌습니다(다른 세션의 worktree prune 등). 파일과 커밋은 그대로 있습니다.`);
   let back = "";
   try { back = fs.readFileSync(path.join(admin, "gitdir"), "utf8").split("\n")[0].trim(); } catch { /* 없음 */ }
   const backAbs = back ? (path.isAbsolute(back) ? back : path.resolve(admin, back)) : "";
   if (!backAbs || normPath(backAbs) !== normPath(gitfile)) {
-    throw new HttpError(409, `워크트리 '${wtPath}' 가 다른 워크트리의 git 등록을 잇고 있습니다 — admin '${admin}' 은 '${backAbs ? path.dirname(backAbs) : "(불명)"}' 의 것입니다`
-      + `(같은 base 에서 같은 basename 으로 다시 뜬 admin 을 둘이 가리키는 상태). 여기서 커밋하면 그쪽 브랜치에 얹힙니다. ${help}`);
+    throw new HttpError(409, `${wtPath}의 git 정보가 다른 작업 폴더(${backAbs ? path.dirname(backAbs) : "확인하지 못함"})와 섞여 있어 멈췄습니다. `
+      + `여기서 커밋하면 그 폴더의 브랜치에 저장됩니다. ${help}`);
   }
 }
 
@@ -341,8 +341,7 @@ export async function refreshSharedRepo(name: string, memberId?: string | null, 
     const f = await git(["fetch", "--prune"], repoPath, auth.env);
     if (!f.ok) {
       if (isAuthError(f.err)) {
-        throw new HttpError(401, `레포 '${clean}' fetch 인증 실패 — 호스트 '${host}' 자격이 없습니다. `
-          + `멤버는 내 프로필 ▸ git 인증에, 관리자는 관리탭 ▸ 게이트웨이 git 계정에 '${host}' 자격을 등록하세요.`);
+        throw new HttpError(401, `${clean}의 최신 코드를 받을 권한이 없습니다. [가져오기]의 [코드 저장소]에서 ${host}의 git 계정을 등록해 주세요.`);
       }
       return { repo: clean, status: "error", before, advanced: false, branch: curBranch, detail: `fetch 실패: ${describeGitError(f.err, row?.git_url)}` };
     }
@@ -394,7 +393,7 @@ export async function checkGitRemote(gitUrl: string, memberId?: string | null): 
   const url = String(gitUrl ?? "").trim();
   if (!url) throw new HttpError(400, "git 주소가 필요합니다");
   const host = hostOf(url);
-  if (!host) throw new HttpError(400, "git 주소를 해석할 수 없습니다 — https://호스트/그룹/레포.git 또는 git@호스트:그룹/레포.git 형식이어야 합니다");
+  if (!host) throw new HttpError(400, "git 주소의 형식이 맞지 않습니다. https://호스트/그룹/저장소.git 또는 git@호스트:그룹/저장소.git 형식으로 입력해 주세요.");
 
   const secret = await (gatewayCapability("resolveGitSecret")?.(memberId ?? null, host) ?? Promise.resolve(null)).catch(() => null);
   const auth = await prepareGitAuth(secret);
@@ -446,8 +445,8 @@ function confineRepoInputPath(abs: string): string {
   const others = path.join(PROJECT_SHARED_BASE, REPOS_SUBDIR, WORKSPACE_DIR_MARK);
   if (keyed ? !insideDir(resolved, own) : insideDir(resolved, others)) {
     throw new HttpError(400, keyed
-      ? `레포 경로는 이 워크스페이스의 공유 클론 폴더 안이어야 합니다: ${abs} — 경로를 비우면 그 자리에 받습니다`
-      : `레포 경로가 다른 워크스페이스의 공유 클론 자리입니다: ${abs}`);
+      ? `저장소 경로는 이 워크스페이스의 저장소 폴더 안이어야 합니다: ${abs}. 경로를 비우면 그 폴더에 받습니다.`
+      : `다른 워크스페이스의 저장소 폴더입니다: ${abs}`);
   }
   return resolved;
 }
@@ -493,7 +492,7 @@ async function ensureBaseClone(
     if (!existed) {
       if (!allowClone) throw new HttpError(409, `레포가 '${repoPath}' 에 없습니다(클론 비활성).`);
       const url = sanitizeCloneUrl(row?.git_url ?? null);
-      if (!url) throw new HttpError(409, `레포 '${name}' 의 git 주소가 레지스트리에 없습니다 — 관리탭 ▸ 레포(git) 관리에서 연결하세요.`);
+      if (!url) throw new HttpError(409, `${name}의 git 주소가 등록되지 않았습니다. [가져오기]의 [코드 저장소]에서 주소를 등록해 주세요.`);
       // #5564 — 세션 가드와 같은 기준으로 판정한다. 종전엔 임계를 안 넘겨 코드 폴백(95% · 5GB)으로만 막아서, 관리탭이나
       //  노드 env 로 기준을 바꿔도 클론만 옛 기준에 남았다.
       const sp = await effectiveStoragePolicy(loadStoragePolicy).catch(() => null);
@@ -513,9 +512,7 @@ async function ensureBaseClone(
       }
       if (!c.ok) {
         if (isAuthError(c.err)) {
-          throw new HttpError(401, `레포 '${name}' 클론 인증 실패 — 호스트 '${host}' 자격이 없거나 프로토콜이 안 맞습니다. `
-            + `내 프로필 ▸ git 인증(또는 관리탭 ▸ 게이트웨이 git 계정)에 '${host}' 자격을 등록하세요. `
-            + `HTTPS 가 막힌 셀프호스팅(GitLab 등)은 레포 주소를 SSH 형(git@${host}:그룹/레포.git)으로 등록하고 SSH 키를 쓰세요. (git: ${c.err})`);
+          throw new HttpError(401, `${name}을(를) 받지 못했습니다. ${host}의 git 계정이 등록되지 않았거나 접속 방식이 맞지 않습니다. [가져오기]의 [코드 저장소]에서 계정을 등록해 주세요. HTTPS가 막힌 서버라면 저장소 주소를 git@${host}:그룹/저장소.git 형식으로 등록하고 SSH 키를 써 주세요. (${c.err})`);
         }
         throw new HttpError(502, `git clone 실패(${name}): ${c.err}`);
       }
@@ -566,13 +563,13 @@ function delegateRepoError(e: unknown, repo: string): HttpError {
   const msg = e instanceof Error ? e.message : String(e);
   const status = e instanceof HttpError ? e.status : 502;
   const advice =
-    /인증 실패|Authentication failed|could not read Username|could not read Password|Permission denied|403 Forbidden|401 Unauthorized/i.test(msg)
+    /인증 실패|코드를 받을 권한이 없|git 계정이 등록되지 않|Authentication failed|could not read Username|could not read Password|Permission denied|403 Forbidden|401 Unauthorized/i.test(msg)
       ? "git 자격 문제 — 내 프로필 ▸ git 인증에 이 레포 호스트 자격을 등록한 뒤 다시 위탁하세요."
-    : /레지스트리에 없|클론 비활성/.test(msg)
+    : /레지스트리에 없|git 주소가 등록되지 않|클론 비활성/.test(msg)
       ? "레포 등록 문제 — 관리탭 ▸ 레포(git) 관리에서 git 주소를 연결한 뒤 다시 위탁하세요."
     : /Could not resolve host|Connection refused|Connection timed out|network is unreachable|Operation timed out|SSL certificate|timeout/i.test(msg)
       ? "네트워크 문제 — 실행 노드에서 이 git 호스트에 닿는지 확인하세요(사내망·VPN 전용이면 그 망에 있는 노드를 --node 로 지정)."
-    : /워크트리|worktree/i.test(msg)
+    : /워크트리|다른 작업 폴더|worktree/i.test(msg)
       ? "워크트리 점유 — 위 경로의 워크트리를 정리하거나, 태스크를 새로 만들어 다시 위탁하세요."
       : "위 오류를 해결한 뒤 다시 위탁하세요.";
   // 위탁이 '레포 없이 그냥 시작'하지 않는 이유를 함께 밝힌다 — 대화형과 동작이 다른 게 의도임을 사용자가 알아야 한다.
@@ -608,7 +605,7 @@ export async function provisionTaskRepo(
     if (!w.ok) {
       const at = await worktreeHolding(repoPath, branch);
       throw delegateRepoError(new HttpError(502, `위탁 워크트리 생성 실패(${repo}): ${w.err}`
-        + (at ? ` — 브랜치 '${branch}' 는 이미 '${at}' 워크트리가 쥐고 있습니다(git 은 한 브랜치를 두 워크트리에 못 겁니다).` : "")), repo);
+        + (at ? `. 브랜치 ${branch}을(를) 다른 작업 폴더(${at})에서 쓰고 있습니다.` : "")), repo);
     }
   } else {
     verifyWorktreeOwnership(wtPath); // #3678 — 남의 admin 을 잇고 있는 자리에 위탁을 앉히지 않는다
@@ -633,16 +630,16 @@ function provisionHint(msg: string, name: string, expect: string): string {
   if (/등록\(admin .*지워졌습니다/.test(msg)) {
     return `세션 안에서 \`lively repo worktree ${name} --path '${expect}' --branch <거기서 쓰던 브랜치>\` 를 실행하면 그 자리에서 되살립니다.`;
   }
-  if (/인증 실패|Authentication failed|could not read Username|Permission denied|403 Forbidden|401 Unauthorized/i.test(msg)) {
+  if (/인증 실패|코드를 받을 권한이 없|git 계정이 등록되지 않|Authentication failed|could not read Username|Permission denied|403 Forbidden|401 Unauthorized/i.test(msg)) {
     return `git 자격 문제로 보입니다 — 내 프로필 ▸ git 인증에 이 레포 호스트 자격을 등록한 뒤, ${recover}`;
   }
-  if (/레지스트리에 없|클론 비활성/.test(msg)) {
+  if (/레지스트리에 없|git 주소가 등록되지 않|클론 비활성/.test(msg)) {
     return `레포 등록 문제 — 관리탭 ▸ 레포(git) 관리에서 git 주소를 연결한 뒤, ${recover}`;
   }
   if (/Could not resolve host|Connection refused|Connection timed out|network is unreachable|Operation timed out|SSL certificate/i.test(msg)) {
     return `네트워크 문제로 보입니다 — 이 호스트에서 git 서버에 닿는지 확인한 뒤, ${recover}`;
   }
-  if (/워크트리가 쥐고|worktree/i.test(msg)) {
+  if (/워크트리가 쥐고|다른 작업 폴더|worktree/i.test(msg)) {
     return `브랜치 점유 — 위 워크트리를 정리하거나 이 레포의 branch 를 다른 이름으로 지정하세요.`;
   }
   return recover;
@@ -729,9 +726,9 @@ export async function provisionProjectRepos(
             //  말해주지만 왜/어떻게 빠져나오는지는 안 알려준다. 슬롯 밖 워크트리가 project/<id> 를 선점한 상태라
             //  사람이 그 워크트리를 정리하거나 branch 를 지정해야 풀린다.
             const at = await worktreeHolding(repoPath, branch);
-            throw new HttpError(502, `git worktree add 실패(${name}): ${w.err}`
-              + (at ? ` — 브랜치 '${branch}' 는 이미 '${at}' 워크트리가 쥐고 있습니다(git 은 한 브랜치를 두 워크트리에 못 겁니다).`
-                + ` 그 워크트리를 정리하거나, 이 레포의 branch 를 다른 이름으로 지정하세요.` : ""));
+            throw new HttpError(502, `${name}의 작업 폴더를 만들지 못했습니다. (${w.err})`
+              + (at ? ` 브랜치 ${branch}을(를) 다른 작업 폴더(${at})에서 쓰고 있습니다.`
+                + " 그 폴더를 정리하거나 다른 브랜치 이름을 지정해 주세요." : ""));
           }
         } else {
           verifyWorktreeOwnership(wtPath); // #3678 — 있는 워크트리를 재사용하기 전에 admin 이 자기 것인지(남의 것을 잇고 있으면 409)

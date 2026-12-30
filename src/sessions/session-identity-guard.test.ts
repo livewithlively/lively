@@ -78,16 +78,37 @@ test("G6 부르는 자리 — MCP 어댑터와 REST 어댑터가 둘 다, 핸들
     assert.ok(hit, `${rel} 원문을 찾지 못했다`);
     return fs.readFileSync(hit!, "utf8");
   };
-  const mcp = read("capabilities/index.ts");
-  const iGuard = mcp.indexOf("if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);");
-  //  #4993 — 결과를 조각(그림)으로도 낼 수 있게 핸들러 결과를 변수로 받는다(cap.mcpContent). 부르는 자리는 그대로 하나다.
-  const iHandler = mcp.indexOf("const out = await cap.handler(");
-  assert.ok(iGuard > 0, "MCP 어댑터에 판정 호출이 없다");
-  assert.ok(iHandler > iGuard, "MCP 어댑터: 판정이 핸들러보다 앞이어야 한다");
-  const rest = read("web.ts");
-  const rGuard = rest.indexOf("if (claimed && isReadOnlyBlocked(cap)) await requireSessionWriter(user.userId, claimed);");
-  //  #5100 — 핸들러 호출은 앱 맥락 범위 감싸기(runWithAppReadScope) 안에 있다. 부르는 자리는 그대로 하나라 «cap.handler(input, user,» 로 찾는다.
-  const rHandler = rest.indexOf("cap.handler(input, user, {");
-  assert.ok(rGuard > 0, "REST 어댑터에 판정 호출이 없다");
-  assert.ok(rHandler > rGuard, "REST 어댑터: 판정이 핸들러보다 앞이어야 한다");
+  const verify = (source: string, name: string, binding: string, actor: string, call: string) => {
+    const code = source.split("\n").map(line => line.split("//")[0]).join("\n").replace(/\s+/g, " ");
+    const session = code.indexOf(binding);
+    const guard = code.indexOf(`if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(${actor}.userId, session);`);
+    const dispatch = code.indexOf(call);
+    assert.ok(session > 0, name + " 어댑터에서 요청과 대화 자격의 일치를 확인하지 않습니다.");
+    assert.ok(guard > session, name + " 어댑터에서 해당 대화의 쓰기 신원을 확인하지 않습니다.");
+    // 중복 요청이 이전 결과를 받는 경우도 세션 쓰기 판정을 먼저 거친다.
+    assert.ok(dispatch > guard, name + " 어댑터의 쓰기 검사가 중복 처리와 도구 실행보다 앞에 있어야 합니다.");
+    assert.equal(code.match(/\bcap\.handler\(/g)?.length, 1, name + " 어댑터에 별도 도구 실행 경로가 있습니다.");
+  };
+  verify(read("capabilities/index.ts"), "MCP", "const session = boundSession(caller,sessionFromExtra(extra));", "u",
+    "const out = await withRequestKey(cap, u, args, requestKey, () => cap.handler(args, u, {");
+  verify(read("web.ts"), "REST", "const session = boundSession(caller,sessionFromHeaders(req.headers));", "user",
+    "const out = await runWithAppReadScope(user, () => withRequestKey(cap, user, input, req.headers['idempotency-key'], () => cap.handler(input, user, {");
+});
+
+test("G7 대화 자격과 다른 번호는 거절하고 번호를 생략해도 발급 대상의 쓰기 신원을 확인한다", async () => {
+  const { boundSession } = await import("../mcp/current-tools.js");
+  const account = { userId: "writer", email: "", scopes: [], projects: [] };
+  const caller = { ...account, sessionCredential: { workspaceId: "sample", sessionId: SID, purpose: "mcp" as const } };
+  assert.equal(boundSession(account, SID), SID);
+  assert.equal(boundSession(account, undefined), undefined);
+  assert.equal(boundSession(caller, SID), SID);
+  assert.throws(() => boundSession(caller, "another-session"), { status: 403 });
+  resetSessionIdentityGuardCache();
+  const loaded: string[] = [];
+  const load = async (id: string) => { loaded.push(id); return row({ owner: "owner" }); };
+  const deps = { load, now: () => 1_000 };
+  const session = boundSession(caller, undefined);
+  await assert.rejects(requireSessionWriter(caller.userId, session, deps), { status: 409 });
+  await requireSessionWriter("owner", session, deps);
+  assert.deepEqual(loaded, [SID]);
 });

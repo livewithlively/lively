@@ -129,7 +129,7 @@ export async function sendFromApp(q: ChatSendInput, deps: ChatSendDeps, rate: Ra
   }
   const message = composeAppMessage(app.title || app.id, text);
   if (await deps.isGone(sessionId)) {
-    throw new HttpError(409, "세션이 멈춰 있어 보내지 못했습니다 — 입력칸에 넣어 두었어요. 보내면 세션이 깨어납니다",
+    throw new HttpError(409, "세션이 멈춰 있어 보내지 못했습니다. 내용은 입력칸에 넣어 두었습니다. 보내기를 누르면 세션이 다시 실행됩니다.",
       { body: { draft: true, session: sessionId, draft_text: message } });
   }
   const r = await deps.deliver(sessionId, q.member, message);

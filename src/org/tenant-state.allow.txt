@@ -65,7 +65,10 @@ src/apps/builtin-decl.ts released
 src/apps/builtin-root.ts rootForTest
 src/apps/builtin-servers.ts loading
 src/apps/grant.ts toolScopeOf
+src/apps/optional-package-gate.ts optionalAppGate — 기능별 필수 앱 목록은 배포판에 고정한다. 켜짐 여부는 매 호출 시 현재 웍스에서 확인한다.
+src/apps/optional-package-gate.ts protectedHandlers — 입력 규격 검사에 쓰는 함수와 원본 함수의 대응표다.
 src/apps/principal.ts nowMs
+src/apps/property-model.ts features — 배포판의 feature-owners.json에서 읽는 기능 담당 목록이다.
 src/apps/session-app-folders.ts periodicSlots
 src/apps/session-app-folders.ts resyncSlots
 src/apps/session-apps.ts seq
@@ -200,6 +203,7 @@ src/org/collect/unit-store.ts NO_OFF
 src/org/credentials/credential-verify.ts VERIFIERS
 src/org/credentials/oauth-broker.ts appConnectedHook
 src/org/credentials/oauth-broker.ts serverConsentedHook
+src/org/credentials/oauth-broker.ts fileAppInstalledHook
 src/org/credentials/oauth-broker.ts microsoftInstalledHook
 src/org/credentials/oauth-broker.ts notionInstalledHook
 src/org/credentials/oauth-refresh-lock.ts heldSlotLocks
@@ -295,6 +299,7 @@ src/agent-runtime/box-live.ts caps
 src/agent-runtime/box-live.ts logins
 src/agent-runtime/execution-watch.ts takeovers
 src/agent-runtime/execution-watch.ts tidied
+src/agent-runtime/session-ledger.ts pending — 웍스와 대화 번호를 함께 묶은 키로 보고 순서를 보존한다.
 src/agent-runtime/talk-log.ts points
 src/agent-runtime/turn-transfer-store.ts picks
 src/ai-accounts/guest-login.ts unreached
@@ -415,6 +420,7 @@ src/push/dispatch.ts cursors
 src/push/dispatch.ts kicks
 src/push/dispatch.ts wsLabels
 src/push/relay.ts accountsCache
+src/scheduler/engine.ts claiming — 실행 중인 일정과 같은 키로 웍스·자동화 종류·일정 번호를 구분한다.
 src/scheduler/engine.ts running
 src/scheduler/index-work.ts idleUntil
 src/sessions/connect-helper-close.ts helperGate
@@ -462,6 +468,9 @@ src/terminal/session-login-lease.ts refreshing
 src/terminal/session-presence.ts lastLeaveAt
 src/terminal/session-presence.ts lastStampAt
 src/terminal/session-presence.ts pushed
+src/terminal/session-harness-home.ts active 웍스와 세션 번호의 조합으로 현재 실행의 정리 함수를 찾는다.
+src/terminal/session-harness-home.ts watching 실행마다 별도 객체로 추적하고 목록을 받은 웍스의 기록만 확인한다.
+src/terminal/session-harness-home.ts probing 누락된 실행의 폴더를 한 웍스당 한 번에 하나씩 확인한다.
 src/terminal/session-presence.ts stamps
 src/terminal/tmux-exec.ts recentLists 명령이 갈 곳을 정하는 것과 같은 값(tenantSlug)이 열쇠다
 src/v6/agents-md.ts ensured
@@ -515,6 +524,7 @@ src/apps/session-app-folders.ts lanes
 src/apps/session-app-folders.ts runInfo
 src/apps/worker-service.ts starts
 src/connectors/run-tracker.ts liveRuns
+src/db/mysql-engine.ts mariadbPools 열쇠가 접속 풀 객체다
 src/mcp-sessions.ts sessions
 src/messenger/slack/installation.ts bots
 src/node/sandbox-task.ts lastStatusAt
@@ -573,6 +583,9 @@ src/v6/record/session-agent.ts sectionCache
 
 # 다른 프로세스에서만 쓴다 — 노드가 도는 컴퓨터 · 수집기의 자식 프로세스
 src/broker/mcp.ts clients
+src/connectors/dropbox.ts dropboxConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/gcalendar.ts gcalendarConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
+src/connectors/onedrive.ts onedriveConnector — 바뀌는 것은 수집 한 번의 결과뿐이고 수집기 자식 프로세스만 쓴다. 게이트웨이가 부르는 fetchArtifact 는 쓰지 않는다
 src/connectors/config.ts _boundCollector
 src/connectors/config.ts _scopeOverride
 src/connectors/job-entry.ts *
@@ -595,6 +608,7 @@ src/v6/mirror/mirror-source.ts _hook
 apps/builtin/distill/server/distill/coverage-version.ts version — 섞여도 한 번 더 셀 뿐이다
 src/capabilities/link-preview.ts cache — 열쇠가 같으면 값도 같다(주소의 공개 내용)
 src/connectors/config.ts _warnedConfigRead — 같은 로그를 되풀이하지 않는 데만 쓴다
+src/connectors/slack.ts lastWaitLog — 속도 제한 안내를 1분에 한 줄로 줄이는 데만 쓴다
 src/connectors/google-auth.ts cache — 열쇠가 같으면 값도 같다(계정의 갱신 토큰)
 src/ee/auth/oidc.ts discoveryCache — 발급자 주소를 견준 뒤에만 쓴다
 src/ee/auth/oidc.ts jwksCache — 발급자 주소를 견준 뒤에만 쓴다

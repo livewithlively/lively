@@ -21,7 +21,7 @@
 //   · **채널은 고르는 것** — 실재하는 채널 목록(건수·잔량 포함)에서 눌러 담는다(오타 원천 차단).
 //   · **반사판은 늘 곁에** — 설정을 만지는 내내 "지금 이게 무엇을 집는가"가 오른쪽에 붙어 있다.
 import {
-  busy, confirmDialog, countLiv, CTX_APP_NAME, CTX_TAB, el, icon as lineIcon, ICONS, LIV_CARD, LIV_ROW, livMark, livSum, madeBy, relTime, replaceKids, skeleton, sv,
+  busy, confirmDialog, countLiv, CTX_APP_NAME, CTX_TAB, el, sayInto, icon as lineIcon, ICONS, LIV_CARD, LIV_ROW, livMark, livSum, madeBy, relTime, replaceKids, skeleton, sv,
   svcLogo, svcTile, toast,
 } from '@lively/ui';
 import { api, type AutoRun, distillerToday, fetchRecentRuns, machineRuns, machineSum, personSelect, recentLine, type RunsByMachine, stageJobCard } from '@lively/shell';
@@ -41,7 +41,7 @@ function savedToast(res: any, done: string): void {
 }
 
 const PAGE_TYPES = ['', 'decision', 'concept', 'how-to', 'reference', 'research', 'entity'];
-const KINDS = ['slack', 'email', 'discord', 'transcript', 'minutes', 'notion_doc', 'clickup_doc', 'drive_file', 'local_file', 'other'];
+const KINDS = ['slack', 'email', 'discord', 'transcript', 'minutes', 'notion_doc', 'clickup_doc', 'drive_file', 'onedrive_file', 'dropbox_file', 'calendar_event', 'local_file', 'other'];
 
 /** 목록 주소. */
 const LIST_HREF = '#/context/knowledge';
@@ -84,7 +84,7 @@ export async function distillersPanel(detail) {
   const showBy = (v: ByView | null) => { by = v ?? by; const card = whoAt.parentNode ? byCard(by, rerender) : null; if (card) whoAt.replaceWith(card); };
   let first: ByView | null = null;
   try { [res, catRes, runs, first] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
-  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다. ' + e.message }))); return; }
+  catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', say: '불러오지 못했습니다. ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
   const distillers = res.distillers || [];
@@ -178,7 +178,7 @@ function categoryNames(catRes: any): (key: string | null | undefined) => string 
 }
 
 /** 리브가 만든 증류기인가 — 온보딩이 카테고리마다 세운 레인(`liv-` 접두)과 제품이 준비해 두는 프리셋 셋. */
-const PRESET_DISTILLERS = new Set(['local-files', 'figma-comments', 'issue-threads', 'zotero-papers']);
+const PRESET_DISTILLERS = new Set(['local-files', 'figma-comments', 'issue-threads', 'zotero-papers', 'database-structure']);
 function isLivMadeDistiller(d): boolean {
   return String(d.key || '').startsWith('liv-') || PRESET_DISTILLERS.has(String(d.key || ''));
 }
@@ -186,11 +186,11 @@ function isLivMadeDistiller(d): boolean {
 /** 자료 종류 → 사람 말 · 로고. 로고가 없는 종류(회의록·전사록·메일·그 밖)는 우리 선 글리프로 떨어진다(브랜드가 아니라 종류다). */
 const KIND_LABEL: Record<string, string> = {
   slack: '슬랙', discord: '디스코드', email: '메일', transcript: '회의 전사록', minutes: '회의록', notion_doc: '노션 문서',
-  clickup_doc: '클릭업 문서', drive_file: '드라이브 파일', local_file: '올린 파일', figma_comment: '피그마 코멘트',
-  github_issue: '깃허브 이슈', gitlab_issue: '깃랩 이슈', linear_issue: '리니어 이슈', zotero_item: 'Zotero 논문', other: '그 밖',
+  clickup_doc: '클릭업 문서', drive_file: '드라이브 파일', onedrive_file: '원드라이브 파일', dropbox_file: '드롭박스 파일', calendar_event: '캘린더 일정', local_file: '올린 파일', figma_comment: '피그마 코멘트',
+  github_issue: '깃허브 이슈', gitlab_issue: '깃랩 이슈', linear_issue: '리니어 이슈', zotero_item: 'Zotero 논문', database: '데이터베이스', other: '그 밖',
 };
 const KIND_SVC: Record<string, string> = {
-  slack: 'slack', notion_doc: 'notion', clickup_doc: 'clickup', drive_file: 'google-drive', figma_comment: 'figma',
+  slack: 'slack', notion_doc: 'notion', clickup_doc: 'clickup', drive_file: 'google-drive', onedrive_file: 'onedrive', dropbox_file: 'dropbox', calendar_event: 'google-calendar', figma_comment: 'figma',
   github_issue: 'github', gitlab_issue: 'gitlab', linear_issue: 'linear', email: 'google-gmail', zotero_item: 'zotero',
 };
 export function kindFace(kind: string, cls = ''): HTMLElement {
@@ -478,7 +478,7 @@ export async function distillerPage(view: HTMLElement, rawKey: string): Promise<
     try { res = await api('/api/ui/org/distillers'); }
     catch (e) {
       view.replaceChildren(pageShell(el('div', { class: 'card' },
-        el('p', { class: 'admin-hint', text: '증류 업무를 불러오지 못했습니다. ' + e.message }))));
+        el('p', { class: 'admin-hint', say: '증류 업무를 불러오지 못했습니다. ' + e.message }))));
       return;
     }
     d = (res.distillers || []).find((x) => x.key === key) || null;
@@ -500,7 +500,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   // 한 줄 필드 — 라벨·설명·입력을 묶어 일관되게. 설명은 '왜 이 값을 정하나'를 말한다.
   const F = (label, hint, ctrl) => el('div', { class: 'dst-field' },
     el('div', { class: 'field-label', text: label }),
-    hint ? el('p', { class: 'admin-hint', text: hint }) : null, ctrl);
+    hint ? el('p', { class: 'admin-hint', say: hint }) : null, ctrl);
   // 짧은 필드 둘을 나란히 — 넓어진 폼을 실제로 쓰려면 이게 필요하다(실측: 260px 짜리 숫자칸이
   //  세로로만 쌓여 오른쪽 500px 이 통째로 비었다). 좁은 화면에서는 CSS 가 1열로 되돌린다.
   const row2 = (a, b) => el('div', { class: 'dst-row2' }, a, b);
@@ -725,7 +725,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       rows.push(el('div', { class: 'dst-sec' },
         el('div', { class: 'mini-meta' },
           el('span', { class: 'pill', text: v.label }),
-          el('span', { class: 'admin-hint', text: ' ' + (SECTION_HINT[v.id] || '') })),
+          el('span', { class: 'admin-hint', say: ' ' + (SECTION_HINT[v.id] || '') })),
         ta,
         el('details', { style: 'margin-top:4px' },
           el('summary', { class: 'admin-hint', text: '기본값 보기' }), pre)));
@@ -801,12 +801,12 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       paint(r);
     } catch (e) {
       if (my !== seq) return;
-      rState.textContent = '미리보기 실패: ' + e.message;
+      sayInto(rState, '미리보기 실패: ' + e.message);
       // ⑤ 지시문 조각도 **이 응답 하나**에서 온다 — 실패를 그 단계에도 알리지 않으면
       //  "설명 문구만 있고 편집란이 없는" 텅 빈 화면이 되어 사람이 원인을 못 짚는다(#1557).
       if (!sectionsLoaded.v) {
         sectionsHost.replaceChildren(el('p', { class: 'admin-hint',
-          text: '지시문 조각을 불러오지 못했습니다(미리보기 실패: ' + e.message + '). 설정을 바꾸면 다시 시도합니다.' }));
+          say: '지시문 조각을 불러오지 못했습니다(미리보기 실패: ' + e.message + '). 설정을 바꾸면 다시 시도합니다.' }));
       }
     }
   }
@@ -864,7 +864,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const mCat = modeOpt('category', '카테고리만 붙입니다', '노션처럼 지식으로 바로 들어온 문서에 씁니다. 본문은 그대로 두고 카테고리 정의를 읽어 칸만 정합니다. 2단계는 접힙니다.', '카테고리만 붙이기', false, !isNew);
   const modeBox = el('div', { class: 'dst-field dst-mode-f' },
     el('p', { class: 'field-label', text: '이 업무가 하는 일' }),
-    isNew ? null : el('p', { class: 'admin-hint', text: '만든 뒤에는 바꿀 수 없습니다. 카테고리만 붙이는 업무는 [+ 증류 업무 만들기]에서 새로 만들 때 고릅니다.' }),
+    isNew ? null : el('p', { class: 'admin-hint', say: '만든 뒤에는 바꿀 수 없습니다. 카테고리만 붙이는 업무는 [+ 증류 업무 만들기]에서 새로 만들 때 고릅니다.' }),
     el('div', { class: 'dst-mode', role: 'radiogroup', 'aria-label': '이 업무가 하는 일' }, mSrc.lab, mCat.lab));
   const catHost = el('div', { class: 'dst-cat-host', hidden: true });
   const destFields = el('div', { class: 'dst-dest-fields' });
@@ -889,7 +889,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
       F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
     run.hint);
-  const promptNote = el('p', { class: 'dst-callout', hidden: true, text: '라이블리 AI로 실행할 때는 지시문을 라이블리가 만듭니다. 아래에서는 [무엇을 지식화하나]와 [결과 문서 형식]만 쓰입니다.' });
+  const promptNote = el('p', { class: 'dst-callout', hidden: true, say: '라이블리 AI로 실행할 때는 지시문을 라이블리가 만듭니다. 아래에서는 [무엇을 지식화하나]와 [결과 문서 형식]만 쓰입니다.' });
   const paintBy = (): void => {
     const lively = byF?.now() === 'lively';
     (promptNote as HTMLElement).hidden = !lively;

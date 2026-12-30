@@ -18,6 +18,7 @@ const notifyInput = {
   body: z.string().optional().describe("한 줄 설명(400자까지)"),
   href: z.string().optional().describe("누르면 갈 곳 — **우리 화면 안 상대경로만**(`#/…` 또는 `/…`). 외부 URL 은 버려지고 알림만 남는다"),
   dedupe_key: z.string().optional().describe("같은 key 를 60초 안에 다시 쏘면 새 알림을 만들지 않는다(상태 떨림 방어). 비우면 억제 없음"),
+  event_id: z.string().trim().min(1).max(200).optional().describe("앱에서 정한 사건 번호입니다. 같은 사람에게 보낸 알림이 이력에 남아 있으면 다시 보내지 않습니다."),
   member_id: z.string().optional().describe("받을 사람(구성원 id). 생략하면 이 앱 토큰의 주인. 다른 사람에게 보내려면 그 사람이 이 앱에 동의(grant)했고 [나 ▸ 알림] 에서 이 앱을 끄지 않았어야 한다 — 아니면 알림이 남지 않는다(#4769)"),
 };
 
@@ -41,14 +42,14 @@ const appNotify: Capability = {
     const me = actorOf(user);
     const target = String(input.member_id || "").trim() || me;
     //  ⚠ 입력을 통째로 펼치지 않는다(#4051) — REST 경로는 본문을 그대로 넘기므로(zod 로 거르지 않는다), 펼치면 앱이
-    //   서버 전용 칸(now·cooldownMs)을 실어 **중복 억제를 풀 수 있다.** 스키마에 있는 네 칸만 옮긴다.
+    //   서버 전용 칸(now·cooldownMs)을 실어 **중복 억제를 풀 수 있다.** 스키마에 있는 알림 값만 옮긴다.
     const r = await notifyMember({
       appId: user?.appId ?? null, memberId: target,
-      title: input.title, body: input.body, href: input.href, dedupe_key: input.dedupe_key,
+      title: input.title, body: input.body, href: input.href, dedupe_key: input.dedupe_key, event_id: input.event_id,
       actor: target !== me ? me : null,
     });
     if (!r.ok) {
-      const status = r.denial === "notify-title-required" ? 400 : 403;
+      const status = r.denial === "notify-title-required" || r.denial === "notify-event-invalid" ? 400 : 403;
       throw new HttpError(status, r.denial);
     }
     if ("muted" in r) return { ok: true, muted: true };

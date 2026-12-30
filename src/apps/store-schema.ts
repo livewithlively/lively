@@ -7,6 +7,7 @@
 //  appId__table 로 강제해서 얻는다(store-ddl.physicalTableName) — RLS(테넌트) ⟂ 네임스페이스(앱), 둘 다 필요.
 import pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
+import { appStorePolicy } from "../db/app-data.js";
 import { appRoleName } from "../org/tenancy/activate.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { physicalTableName, physicalAppPrefix, columnDefs, parseColumnType, assertIdent, appSchemaName, archiveSchemaName, archivedTableName, columnArchiveName, SHARED_APP_SCHEMA, appSqlRoleName, appIndexName, APP_INDEX_PREFIX,
@@ -993,7 +994,8 @@ export async function ensureAppTables(appId: string, tables: AppTableSpec[], opt
       error: (err as Error)?.message ?? String(err), ...(after?.length ? { after } : {}) });
   };
   //  공유 표는 늘 "existing" — 초안이 걸린 기본 앱의 지연 복구가 공개 판의 칸(Map)을 줘도 다른 워크스페이스의 칸까지 지킨다(격리 리뷰).
-  const protect: ProtectColumns | undefined = opts.tenantScopedIndexes ? "existing" : opts.protect;
+  const storage = appStorePolicy(!!opts.tenantScopedIndexes);
+  const protect: ProtectColumns | undefined = storage.protectColumns === "existing" ? "existing" : opts.protect;
   const shared = protect === "existing";
   const oneTx = !!(opts.atomic || opts.dryRun);
   //  한 트랜잭션이면 끝까지 성공했을 때만 보고서에 싣는다(되돌린 일을 «했다» 로 적지 않게) — 걸어 보기(dryRun)는 «했을 일» 을 싣는다.

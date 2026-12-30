@@ -18,7 +18,7 @@
 //  · 원문(도구 입출력)은 버리지 않고 접는다 — 펼치면 그게 '진짜 했다'의 증거.
 //  · innerHTML 을 쓰지 않는다(모델 출력을 그린다 — 마크다운도 textContent 기반 렌더러 lib/markdown.ts).
 //  클래스 이름은 리브 시절의 `livc-*` 를 그대로 둔다(35-liv.css 가 이미 그 이름으로 그린다 — 접두어를 바꾸면 얻는 게 없다).
-import { el, renderInline, renderMarkdown, toast } from './core.js';
+import { el, renderInline, renderMarkdown, sayInto, toast } from './core.js';
 import { setGlyph } from './lib/glyph-icon.js';
 import { toolGroupSummary } from './chat-tool-group.js';
 import { codexActivity, codexAgent, codexCall, codexGroup, codexResult, openCodexGroup } from './chat-codex.js';
@@ -1839,10 +1839,10 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     root, list, input, form, noteEl: note, style,
     turn, unpin, event, stream, settle, running, busy, scroll,
     scrollToBottom: () => { stick = true; toBottom(); },
-    setNote: (text: string) => { note.textContent = text; restickSoon(); },   // 안내 줄이 서면 목록 칸이 준다 — 바닥에 붙어 있었으면 그대로 붙어 있게
+    setNote: (text: string) => { sayInto(note, text); restickSoon(); },   // 안내 줄이 서면 목록 칸이 준다 — 바닥에 붙어 있었으면 그대로 붙어 있게
     error: (t, text) => {
       //  tui — 빨간 `⎿` 덩이(Claude Code 가 도구·API 오류를 그리는 자리). 그 밖은 종전 오류 줄.
-      const n = tui ? el('div', { class: 'livc-err tui-res tui-err' }, ...splitLinesForErr(text).map((l) => rl(l))) : el('div', { class: 'livc-err', text });
+      const n = tui ? el('div', { class: 'livc-err tui-res tui-err' }, ...splitLinesForErr(text).map((l) => rl(l))) : el('div', { class: 'livc-err', say: text });
       if (t) appendWork(t, n); else appendEnd(n);
       scroll();
     },

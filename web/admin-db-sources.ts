@@ -54,6 +54,12 @@ function dbSourceEditor(detail, data) {
     const panel = el('div', { class: 'card', style: 'margin-top:12px' });
     right.append(panel);
     void renderDbPolicyPanel(panel, sel);
+    //  자동 수집(#6921)은 막을 표와 가릴 칸을 정한 다음에 켜는 것이라 정책 바로 아래에 둔다.
+    if (editing.enabled !== false) {
+      const cpanel = el('div', { class: 'card', style: 'margin-top:12px' });
+      right.append(cpanel);
+      void renderDbCollectPanel(cpanel, sel);
+    }
     const gpanel = el('div', { class: 'card', style: 'margin-top:12px' });
     right.append(gpanel);
     void renderUnmaskGrantPanel(gpanel, sel, data);
@@ -164,7 +170,7 @@ async function renderDbPolicyPanel(panel, source) {
   busy(panel, el('p', { class: 'admin-hint' }, ...uiText('스키마 불러오는 중…')));
   let ov;
   try { ov = await api('/api/ui/org/db-source/schema?source=' + encodeURIComponent(source)); }
-  catch (e) { panel.replaceChildren(el('p', { class: 'admin-hint', text: '스키마 로드 실패: ' + e.message })); return; }
+  catch (e) { panel.replaceChildren(el('p', { class: 'admin-hint', say: '스키마 로드 실패: ' + e.message })); return; }
   const openT = state.admin.dbPolTable || null;
   panel.replaceChildren(
     sectionTitle('테이블 정책 · 컬럼 마스킹', '이 소스에서 조회 가능한 테이블과 개인정보 컬럼 마스킹을 관리합니다 — 고객 DB 무수정, 게이트웨이가 결정론적으로 집행.'),
@@ -204,7 +210,7 @@ async function renderColumnMasks(cell, panel, source, table) {
   busy(cell, el('span', { class: 'admin-hint' }, ...uiText('컬럼 불러오는 중…')));
   let ov;
   try { ov = await api('/api/ui/org/db-source/schema?source=' + encodeURIComponent(source) + '&table=' + encodeURIComponent(table)); }
-  catch (e) { cell.replaceChildren(el('span', { class: 'admin-hint', text: '컬럼 로드 실패: ' + e.message })); return; }
+  catch (e) { cell.replaceChildren(el('span', { class: 'admin-hint', say: '컬럼 로드 실패: ' + e.message })); return; }
   const STYLES = [['', '(마스킹 없음)'], ['full', 'full — 전체 ***'], ['partial', 'partial — 앞1·뒤1'], ['email', 'email — 로컬부 가림'], ['hash', 'hash — sha256'], ['null', 'null — 널'], ['age', 'age — 만나이(생년월일 · 조건 질의로는 출생 연·월까지 드러남)']];
   const ct = el('table', { class: 'fields-table', style: 'margin:6px 0 0 12px' });
   for (const c of (ov.columns || [])) {
@@ -333,6 +339,57 @@ async function renderSubjectKeyPanel(panel, source, data) {
 // ── raw-PII 언마스크 권한(grant) 패널(#746 P4) — 이 소스의 마스킹을 특정 구성원이 우회(raw 조회)하도록 허가. ──
 //  직무상 raw PII 가 필요한 사람(심사역·CS 등)용. 만료(JIT) 드롭다운·승인자 기록(maker-checker). 텍스트 최소.
 const GRANT_EXPIRY: Array<[string, string]> = [['72h', '3일 (권장)'], ['24h', '1일'], ['7d', '7일'], ['30d', '30일'], ['', '무기한 (지양)']];
+// 자동 수집(#6921) — 구조는 늘 모으고, 줄은 여기 적은 표와 저장한 조회만 가져온다. 이 소스를 조회할 수 있는 사람에게만 보인다.
+const COLLECT_EVERY: ReadonlyArray<[number, string]> = [[3600, '1시간마다'], [10800, '3시간마다'], [86400, '하루마다']];
+async function renderDbCollectPanel(panel, source) {
+  busy(panel, el('p', { class: 'admin-hint', text: '자동 수집 설정을 불러오는 중입니다.' }));
+  let s: any;
+  try { s = await api('/api/ui/org/db-source/collect?source=' + encodeURIComponent(source)); }
+  catch (e: any) { panel.replaceChildren(errorNote(e, '자동 수집 설정을 불러오지 못했습니다')); return; }
+  const tables = el('input', { class: 'input', type: 'text', value: (s.tables || []).join(' '), placeholder: '비우면 조회가 허용된 표 전부' }) as HTMLInputElement;
+  const rowTables = el('input', { class: 'input', type: 'text', value: (s.row_tables || []).join(' '), placeholder: '비우면 줄을 가져오지 않습니다' }) as HTMLInputElement;
+  const limit = el('input', { class: 'input', type: 'number', min: '1', max: '500', value: String(s.row_limit || 100) }) as HTMLInputElement;
+  const every = el('select', { class: 'input' }, ...COLLECT_EVERY.map(([sec, label]) => el('option', { value: String(sec), text: label }))) as HTMLSelectElement;
+  every.value = String(s.sync_interval_sec || 86400);
+  const list = el('div', {});
+  const queries: Array<{ title: HTMLInputElement; sql: HTMLTextAreaElement }> = [];
+  const addQuery = (q?: { title: string; sql: string }) => {
+    const row = {
+      title: el('input', { class: 'input', type: 'text', value: q?.title || '', placeholder: '제목', 'aria-label': '저장한 조회 제목' }) as HTMLInputElement,
+      sql: el('textarea', { class: 'input', rows: '3', placeholder: 'SELECT …', 'aria-label': '저장한 조회문' }) as HTMLTextAreaElement,
+    };
+    row.sql.value = q?.sql || '';
+    queries.push(row);
+    const box = el('div', { class: 'item' }, row.title, row.sql, el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '빼기', onclick: () => { queries.splice(queries.indexOf(row), 1); box.remove(); } }));
+    list.append(box);
+  };
+  for (const q of s.queries || []) addQuery(q);
+  const split = (v: string) => v.split(/[\s,]+/).filter(Boolean);
+  const save = async (enabled: boolean, btn: HTMLButtonElement) => {
+    btn.disabled = true;
+    try {
+      const r = await api('/api/ui/org/db-source/collect', { method: 'POST', body: JSON.stringify({
+        source, enabled, tables: split(tables.value), row_tables: split(rowTables.value), row_limit: Number(limit.value), sync_interval_sec: Number(every.value),
+        queries: queries.map((q) => ({ title: q.title.value.trim(), sql: q.sql.value.trim() })).filter((q) => q.title || q.sql),
+      }) });
+      if (r.ok === false) { toast(r.message, true); btn.disabled = false; return; }
+      toast(enabled ? '저장했습니다. 다음 수집부터 적용됩니다.' : '자동 수집을 껐습니다. 모은 자료는 남아 있습니다.');
+      void renderDbCollectPanel(panel, source);
+    } catch (e: any) { toast('자동 수집 설정을 저장하지 못했습니다. ' + e.message, true); btn.disabled = false; }
+  };
+  const onBtn: HTMLButtonElement = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: s.enabled ? '저장' : '켜기', onclick: () => { void save(true, onBtn); } }) as HTMLButtonElement;
+  const offBtn: HTMLButtonElement = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '끄기', onclick: () => { void save(false, offBtn); } }) as HTMLButtonElement;
+  const last = s.last_run;
+  const status = s.stalled || (!last ? '아직 모은 적이 없습니다.' : last.status === 'error' ? '마지막 수집이 실패했습니다. ' + (last.error || '')
+    : last.status === 'running' ? '지금 모으는 중입니다.' : '마지막 수집: ' + relTime(last.finished_at || last.started_at));
+  panel.replaceChildren(
+    sectionTitle('자동 수집 — ' + source, '표의 설명, 칸, 관계와 대략의 줄 수를 모읍니다. 줄은 아래에 적은 표와 저장한 조회만 가져옵니다. 이 데이터베이스를 조회할 수 있는 사람에게만 보이고, 막은 표와 가린 칸은 여기서도 같습니다.'),
+    el('p', { class: 'admin-hint', text: (s.enabled ? '켜져 있습니다. ' : '꺼져 있습니다. ') + status }),
+    field('구조를 모을 표', tables), field('줄까지 가져올 표', rowTables), field('저장한 조회', el('div', {}, list, el('button', { class: 'btn btn-sm', type: 'button', text: '조회 추가', onclick: () => addQuery() }))),
+    field('표나 조회마다 가져올 줄 수 (최대 500)', limit), field('얼마나 자주', every),
+    el('div', { class: 'admin-actions' }, onBtn, s.enabled ? offBtn : null));
+}
+
 async function renderUnmaskGrantPanel(panel, source, data) {
   busy(panel, el('p', { class: 'admin-hint' }, ...uiText('언마스크 권한 불러오는 중…')));
   let grants: any[] = [];

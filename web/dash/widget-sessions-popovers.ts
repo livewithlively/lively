@@ -11,7 +11,7 @@
 //    자기 패널만 render() 로 다시 그린다 — draw() 로 위젯을 갈아끼우면 앵커(헤더 칩)가 끊긴다(#1098).
 //    그 앵커 노드가 재생성되지 않는다는 짝 계약은 widget-sessions.ts 헤더에 있다.
 //  · 상태 어휘(STATE_OPTS)는 AI 세션 탭과 **한 벌**(web/session-status.ts) — 여기서 따로 만들지 않는다(#1059 P1).
-import { api, el, toast } from '../core.js';
+import { api, el, sayInto, toast } from '../core.js';
 import { overlay } from '../admin.js';            // 세션 이름 수정 팝업 — 다른 모달과 같은 프리미티브(#853)
 import { openSessPrompts } from '../terminal.js'; // 세션 '내 질문' 팝업 재사용(#745) — 두 벌 만들지 않는다(#853)
 import { SESS_STATES, SESS_STATE_KEYS } from '../session-status.js';
@@ -190,7 +190,7 @@ function openSessRename(s, onChange) {
       await api('/api/ui/terminal/sessions/' + encodeURIComponent(s.id), { method: 'POST', body: JSON.stringify({ label: to }) });
       toast('이름을 바꿨어요'); close(); onChange && onChange();
     } catch (e: any) {
-      err.textContent = '이름을 바꾸지 못했어요. ' + ((e && e.message) || e); err.hidden = false;
+      sayInto(err, '이름을 바꾸지 못했어요. ' + ((e && e.message) || e)); err.hidden = false;
       save.disabled = false; save.textContent = '저장';
     }
   };
@@ -206,7 +206,7 @@ function openSessMenu(anchor, s, onChange) {
   let close = () => { /* dashPopover 반환값으로 대체 */ };
   const item = (label, desc, danger, fn) => {
     const b = el('button', { class: 'dash-pop-opt' + (danger ? ' danger' : ''), type: 'button' },
-      el('span', { class: 'dash-pop-txt' }, el('span', { class: 'dash-pop-name', text: label }), desc ? el('span', { class: 'dash-pop-desc', text: desc }) : null));
+      el('span', { class: 'dash-pop-txt' }, el('span', { class: 'dash-pop-name', text: label }), desc ? el('span', { class: 'dash-pop-desc', say: desc }) : null));
     b.onclick = () => { close(); fn(); }; panel.append(b);
   };
   if (s.owned) item('이름 수정', null, false, () => openSessRename(s, onChange));

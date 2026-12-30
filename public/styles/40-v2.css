@@ -2357,6 +2357,30 @@ input.v2-pad-search::-webkit-search-cancel-button { -webkit-appearance: none; ap
 .v2-seg-b:disabled { opacity: .5; cursor: default; }
 .v2-seg-b:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
 .v2-def-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-row); }
+.v2-session-assets { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-row); }
+.v2-session-assets > summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+.v2-session-assets > summary span { float: right; font-size: 13px; font-weight: 400; color: var(--ink-sub); }
+.v2-session-assets .v2-def-hint:empty { display: none; }
+.v2-session-asset-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.v2-session-asset-mode, .v2-session-asset-item { display: flex; align-items: center; gap: 8px; font-size: 13px; min-height: 32px; }
+.v2-session-asset-mode { justify-content: space-between; margin-top: 10px; }
+.v2-session-asset-mode .v2-def-sel { width: 8.5em; max-width: 62%; margin: 0; }
+.v2-session-asset-item span { min-width: 0; overflow-wrap: anywhere; }
+.v2-session-asset-item small { display: block; color: var(--ink-sub); }
+.v2-session-tool-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.v2-session-tool-line:empty, .v2-session-asset-list:empty { display: none; }
+.v2-session-tool-line input { flex: 1; min-width: 0; margin: 0; }
+.v2-session-tool-line button { flex-shrink: 0; }
+/* 도구 선택을 펼치면 긴 결과 목록만 내리고 닫기와 저장은 유지한다. */
+@media (min-width: 641px) {
+  .ov-box.v2-def-box:has(.v2-session-assets[open]) { display: flex; flex-direction: column; max-height: 100%; overflow: hidden; }
+  .v2-def-box:has(.v2-session-assets[open]) > :is(.ov-head, .v2-def-acts) { flex: none; }
+  .v2-def-body:has(.v2-session-assets[open]) { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+}
+.v2-launch-gear.has-assets { color: var(--mint-deep); }
+@media (pointer: coarse) {
+  .v2-session-asset-item { min-height: 44px; }
+}
 @media (max-width: 640px) {
   .v2-dest-grid { grid-template-columns: 1fr; margin-top: 18px; }
   .v2-launch-gear { width: 38px; height: 38px; }

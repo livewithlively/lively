@@ -13,7 +13,7 @@ import { appFolderUsageOf, folderFields, fmtBytes, isSchemaNotReady, parseFolder
 /** CP 전용 두 길 — 표 · 열이 아직 없으면(롤 중 마이그레이션 전 창) 이 기능 전 코어와 같은 404 를 준다(CP 가 경보 없이 건너뛴다). */
 async function orNotReady<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); }
-  catch (e) { if (isSchemaNotReady(e)) throw new HttpError(404, "앱 폴더 상한 표가 아직 없습니다(마이그레이션 전) — 다음 정비에 다시 오세요"); throw e; }
+  catch (e) { if (isSchemaNotReady(e)) throw new HttpError(404, "새 버전을 적용하는 중이라 앱 폴더의 상한을 저장할 수 없습니다. 잠시 뒤 다시 시도해 주세요."); throw e; }
 }
 
 const actorOf = (u: { userId?: string; email?: string } | undefined): string => u?.userId || u?.email || "unknown";

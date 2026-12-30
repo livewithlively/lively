@@ -439,6 +439,10 @@ test("PC10 토큰 수집기 단위의 첫 공개범위 — 기본은 모두 · �
   for (const k of ["channel", "repo", "project", "team", "folder", "file", "page", "database", "other"]) assert.equal(collectorDefaultVisibility(k), "all", k);
   for (const k of ["mailbox", "dm", "group_dm", "label"]) assert.equal(collectorDefaultVisibility(k), "me", k);
   assert.equal(collectorDefaultVisibility("private_channel"), "viewers");
+  //  (#6921) 개인 앱의 폴더 · 달력은 연결한 사람만 — 드라이브의 폴더는 종전대로 모두.
+  for (const app of ["onedrive", "dropbox"]) assert.equal(collectorDefaultVisibility("folder", app), "me", app);
+  assert.equal(collectorDefaultVisibility("other", "gcalendar"), "me");
+  assert.equal(collectorDefaultVisibility("folder", "gdrive"), "all");
   //  AI 계정 목록의 첫 제안은 종전 그대로다(사람이 수집 전에 단위마다 검토하는 길).
   assert.equal(defaultVisibilityForKind("repo"), "viewers");
 });

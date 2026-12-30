@@ -66,4 +66,4 @@ export function appLabel(key: string, fallback?: string | null): string {
 export const NOT_WORK_APPS: ReadonlySet<string> = new Set(['claude-docs']);
 
 /** 지금 수집 실행(collect_claude_run)이 목록·수집을 아는 앱 — 서버 org/collect/collect-plan.ts CLAUDE_COLLECT_APPS 의 키와 같다(계약 시험). */
-export const CLAUDE_COLLECT_APP_KEYS: readonly string[] = ['slack', 'gmail', 'notion'];
+export const CLAUDE_COLLECT_APP_KEYS: readonly string[] = ['slack', 'gmail', 'notion', 'outlook'];
