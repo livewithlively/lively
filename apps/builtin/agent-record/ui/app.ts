@@ -1,6 +1,6 @@
 // app.ts — 「에이전트」 앱(#5827). 사업 목표를 맡은 에이전트를 한자리에서 본다: 무엇을 향해 일하나 · 무엇을 정했고 무엇이 나왔나 · 어떻게 나아지나.
 //  재료는 에이전트 기록의 읽기(GET /api/ui/record/…) 한 번씩이다. 이 화면에서 사람이 하는 일 —
-//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 업무 기억 · 도구 · 업무와 호출),
+//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 업무 지침 · 도구 · 업무와 호출),
 //  피드백, 지금 깨우기, 새 에이전트 만들기. 설정은 저장하면 다음 실행부터 먹는다 — 앱 판을 올리지 않는다(#5827 대표 결정 2026-12-01).
 //  (목적 · 결정을 적는 것은 에이전트와 세션의 일이다. 옛 믿음과 원칙은 읽기만 한다.)
 //
@@ -548,7 +548,7 @@ function tabGrowth(o: J, openB: (id: number) => void, old: boolean): HTMLElement
 }
 
 // ── 설정 ────────────────────────────────────────────────────────────────────────────────────────
-//  역할 · 업무 기억 · 손발 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
+//  역할 · 업무 지침 · 손발 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
 //  책임자 · 관리자면 바로 반영, 아니면 책임자의 판정을 기다린다. 바뀐 칸만 보낸다(model.ts specPatch).
 async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const a = o.agent, spec = o.spec ?? {};
@@ -577,8 +577,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const review = retirementReview(a.key, dirty);
   stage.addEventListener('change', () => { now.stage = stage.value; review.show(before.stage !== 'retired' && now.stage === 'retired'); });
 
-  // 승인된 업무 기억은 에이전트의 지시 원본에 한 번만 저장한다.
-  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '업무 기억',
+  // 승인한 업무 지침은 에이전트의 기억 한 건으로 저장하고 고정한다. 고정을 풀면 이 칸은 비고 글은 «기억과 성장» 의 업무 기억에 남는다.
+  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '업무 지침',
     placeholder: '업무를 맡을 때마다 참고할 지시를 입력하세요.' }, spec.instructions_md ?? '') as HTMLTextAreaElement;
   instr.addEventListener('input', () => { now.instructions_md = instr.value; dirty(); });
 
@@ -611,7 +611,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
       //  기본 에이전트의 역할은 사람의 세션에도 실린다(서버 org/delivery/publish.defaultAgentRole) — 고치기 전에 알 수 있게 적는다.
       lab('맡은 일', charter, a.default ? '구성원의 AI 세션이 시작될 때도 전달돼요. 관리 화면의 공통 문구에 페르소나를 적어 두었으면 그 글이 대신 쓰여요. 이름과 맡은 일을 바꾸면 관리자가 확정해요.' : undefined)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
-    tile('', head('업무 기억', 'note', ''), lab('', instr)),
+    tile('', head('업무 지침', 'note', ''), lab('', instr), spec.instructions_unpinned && canReview(o)
+      ? el('p', { class: 'ag-mute' }, '고정을 푼 업무 지침이 있어요. 실행에는 싣지 않고, 여기에 새로 저장하면 그 글을 대신해요. ',
+        el('a', { class: 'ag-link', href: `#/agents/${encodeURIComponent(a.key)}?tab=growth` }, '업무 기억에서 보기')) : null),
     handsTile(spec, now, dirty),
     appToolsTile(String(a.key), String(a.name)),
     identityTile(o, teams, redraw),

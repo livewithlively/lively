@@ -9,7 +9,7 @@
 // =====================================================================
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { orgTimezone } from "../../org/timezone.js";
-import { agentGuidance, pinnedEntry, principleHeld, principleStatement, standingPrinciples } from "./guidance-memory.js";
+import { agentGuidance, guidanceUnpinned, pinnedEntry, principleHeld, principleStatement, standingPrinciples } from "./guidance-memory.js";
 import { guidanceGiven } from "./run-instructions.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, goalVis, questionVis, srcVisSql, sha256, steeredBy,
@@ -754,7 +754,7 @@ export function registerReads(def: Def): void {
     //   «돌리는 앱» · 책임자 동의는 없어졌다(에이전트는 책임자 이름으로 돌지 않는다).
     const memberId: string | null = await viewMember(c, a);
     //  #6818 — 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(통째로 끄거나 하나씩 뺀다). 지금 무엇이 거기 드는지 이름으로 보인다.
-    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName).filter((t: string) => !ALWAYS_TOOLS.includes(t) && !isRemovedTool(t)) : null,
+    const spec = { instructions_md: a.instructions_md ?? null, ...(await guidanceUnpinned(a.id, q.tx) ? { instructions_unpinned: true } : {}), tools: Array.isArray(a.tools) ? a.tools.map(currentToolName).filter((t: string) => !ALWAYS_TOOLS.includes(t) && !isRemovedTool(t)) : null,
       like_member: likesMember(a), tools_off: toolsOffOf(a).filter((t) => !isRemovedTool(t)), member_tools: await (await import('./member-tools.js')).memberToolsView(memberId ?? ''), tool_rules: await (await import('./ceiling.js')).toolRulesView(String(a.key)),
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters), requesters_set: Array.isArray(a.requesters),

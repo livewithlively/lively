@@ -18,6 +18,11 @@ export async function agentGuidance(agent:Row, db:Db=itemsPool):Promise<string|n
   if (doc) return doc.pinned && !doc.archived ? doc.body_md : null;
   return typeof agent.instructions_md==="string" ? agent.instructions_md : null;
 }
+/** 고정을 풀어 실행에 싣지 않는 업무 지침이 기억에 남아 있나. */
+export async function guidanceUnpinned(agentId:unknown, db:Db):Promise<boolean> {
+  return await memoryReady(db) && (await db.query(`SELECT 1 FROM knowledge_agent_memory
+    WHERE owner_agent=$1 AND personal_member='' AND origin='instruction' AND origin_ref=$1 AND NOT pinned AND NOT archived`,[agentId])).rows.length>0;
+}
 
 type Guideline = {
   agentId:number; origin:"instruction"|"principle"|"belief"; ref:number;

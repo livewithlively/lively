@@ -137,12 +137,15 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
   chk("P6 옮겨 온 지침·원칙·판단 기준이 종류와 함께 목록에 있고 고정을 바꿀 수 있다", k.instruction?.pinned && k.principle?.pinned && k.belief?.pinned === false && Object.values(k).every((e) => e.can_pin) && given.includes(STYLE) && given.includes(`[원칙 ${pr}]`) && !given.includes("공지의 날짜를 먼저"), k);
   await sql(W1, "INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES('people-chat','u1','codex',7)");
   await sql(W1, "UPDATE agent_default SET agent_id=$1 WHERE id=1", [agents.plain.id]);
-  const old = await row(k.instruction.name), off = await pin("sp2", k.instruction.name, k.instruction.version, false), offRow = await row(k.instruction.name);
+  const shown = async () => { const spec = (await inW(W1, () => record.call("agent_overview", admin, { agent: "plain" }))).spec; return [spec.instructions_md, spec.instructions_unpinned]; };
+  const pinned = await shown();
+  const old = await row(k.instruction.name), off = await pin("sp2", k.instruction.name, k.instruction.version, false), offRow = await row(k.instruction.name), loosened = await shown();
   const column = async () => (await sql(W1, "SELECT instructions_md FROM agent WHERE key='plain'"))[0].instructions_md;
   const revision = async () => Number((await sql(W1, "SELECT desired_revision AS r FROM execution_session WHERE id='people-chat'"))[0].r);
   const less = (await work("plain")).text, { agentContextMd } = await import(D + "/v6/record/session-agent.js");
   chk("★ P6 지침을 해제하면 다음 업무와 대화의 글에서 빠지고, 구판이 읽는 칸도 비며, 본문과 승인자는 남는다", off.out?.knowledge?.pinned === false && !less.includes(STYLE) && !(await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE)
     && await column() === null && offRow.body_md === STYLE && !offRow.archived && offRow.author === old.author && offRow.old === old.old + 1, [off, offRow]);
+  chk("P6 설정 화면은 고정을 푼 지침이 따로 있음을 안다", pinned[0] === STYLE && pinned[1] === undefined && loosened[0] === null && loosened[1] === true, [pinned, loosened]);
   chk("★ P6 열려 있는 대화에도 바뀐 지침을 다시 보내게 한다", await revision() === 8, await revision());
   await pin("sp2", k.instruction.name, offRow.version, true);
   chk("★ P6 다시 고정하면 같은 지침이 돌아온다", (await work("plain")).text.includes(STYLE) && await column() === STYLE && (await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE));
