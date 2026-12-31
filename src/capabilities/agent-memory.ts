@@ -6,11 +6,15 @@ import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
 import { isHumanSurface } from "./record-identity.js";
 import { assertNoContentSecrets } from "./content-secrets.js";
-import { memoryScopeOf, readScope } from "./knowledge/memory.js";
+import type { LivelyUser } from "../context.js";
+import type { CapabilityCtx } from "./types.js";
+import { memoryScopeOf, readScope, workScope } from "./knowledge/memory.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
-import { memoryDenied, memoryHistory, saveMemory } from "../v6/knowledge-memory.js";
-import { leaderSettings, memoryFeedback, memoryProgress, reviewMemory, runMemoryProgress, setLeaderSettings } from "../v6/record/memory-review.js";
+import { hasMemory, memoryDenied, memoryHistory, saveMemory } from "../v6/knowledge-memory.js";
+import { checkRequest, leaderCheck, leaderOpinions, leaderSettings, memoryFeedback, memoryProgress, reviewMemory, runMemoryProgress, setLeaderSettings, workMemory } from "../v6/record/memory-review.js";
+import { pinWorkMemory } from "../v6/record/guidance-memory.js";
+import { startByPerson, type Launch } from "./record-run.js";
 
 const key = z.string().trim().min(1).max(128);
 const note = z.string().trim().min(1).max(500);
@@ -42,6 +46,15 @@ const pinInput = {
 };
 const progressInput = { agent:key, purpose:note.optional().describe("리더가 다른 담당의 현황을 확인할 때 필요한 검토 목적") };
 const historyInput={agent:pinInput.agent,name:pinInput.name,before_version:z.number().int().positive().max(2147483647).optional()};
+const workInput = { agent: key, name: pinInput.name.optional(), q: z.string().trim().max(200).optional(), offset: z.number().int().min(0).optional() };
+const opinionsInput = { agent: key, before_id: feedbackBefore };
+const checkInput = { agent: key, target: key.optional().describe("리더의 화면에서 고른 검토 대상. 생략하면 agent 를 점검한다."), purpose: note.optional() };
+const CHECK_STOP = {
+  no_leader: "활동 중인 리더가 없습니다. 「공통 설정」의 «기억 검토»에서 리더를 정하세요.",
+  not_target: "리더의 검토 대상이 아닙니다. 「공통 설정」의 «기억 검토»에서 대상을 확인하세요.",
+  not_sponsor: "리더의 책임자나 관리자가 점검을 시작합니다.",
+  not_requester: "리더가 요청을 받는 사람이 아닙니다. 리더의 설정에서 요청할 수 있는 사람에 더한 뒤 시작하세요.",
+} as const;
 const feedbackInput = {
   feedback_before_id: feedbackBefore,
   reply: z.object({
@@ -52,6 +65,22 @@ function checked<T extends z.ZodRawShape>(shape: T, value: unknown) {
   const out = z.object(shape).strict().safeParse(value);
   if (!out.success) throw new HttpError(400, "기억 검토 요청의 항목과 길이를 확인하세요.");
   return out.data;
+}
+/** 화면에서 이름으로 고른 기억의 범위. 본인과 대화하며 남긴 기억이 아니면 책임자·관리자가 여는 독립 업무 기억에서 찾는다. */
+async function namedScope(user: LivelyUser, ctx: CapabilityCtx | undefined, agent: string | undefined, name: string) {
+  const own = await readScope(user, ctx, agent);
+  if (agent === undefined || (own && await hasMemory(own, name))) return { own, work: null };
+  return { own, work: await workScope(user, ctx, agent) };
+}
+/** 대상과 목적을 다시 확인하고 리더의 실행으로 점검을 시작한다. */
+export async function startCheck(user: LivelyUser, input: { agent: string; target: string; purpose: string },
+  launch?: Launch) {
+  const { leader, targets, why } = await leaderCheck(input.agent, user.userId, isAdmin(user));
+  if (why) throw new HttpError(why === "not_sponsor" ? 403 : 409, CHECK_STOP[why], { body: { code: why } });
+  const target = targets.find(t => t.key === input.target);
+  if (!target) throw new HttpError(409, CHECK_STOP.not_target, { body: { code: "not_target" } });
+  assertNoContentSecrets({ purpose: input.purpose });
+  return { ...await startByPerson(user, leader.key, null, { label: `${target.name} 기억 점검`, text: checkRequest(target, input.purpose), launch }), target: target.key };
 }
 async function gate(): Promise<void> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "에이전트 앱이 꺼져 있습니다.");
@@ -68,9 +97,10 @@ export const agentMemoryCapabilities: Capability[] = [
     handler:async (raw,user,ctx)=>{
       await gate();
       const {agent,name,before_version}=checked(historyInput,raw);
-      const scope=await readScope(user,ctx,agent);
-      if (!scope) throw memoryDenied();
-      return memoryHistory(scope,name,before_version);
+      const {own,work}=await namedScope(user,ctx,agent,name);
+      if (work) return memoryHistory(work,name,before_version,user.userId,true);
+      if (!own) throw memoryDenied();
+      return memoryHistory(own,name,before_version);
     },
   },
   {
@@ -81,9 +111,10 @@ export const agentMemoryCapabilities: Capability[] = [
       await gate();
       if (ctx?.readOnly) throw memoryDenied();
       const {agent,...input}=checked(pinInput,raw);
-      const scope=await readScope(user,ctx,agent);
-      if (!scope) throw memoryDenied();
-      return saveMemory(scope,input,text=>assertNoContentSecrets({body_md:text}));
+      const {own,work}=await namedScope(user,ctx,agent,input.name);
+      if (work) return pinWorkMemory(work,user.userId,isAdmin(user),input);
+      if (!own) throw memoryDenied();
+      return saveMemory(own,input,text=>assertNoContentSecrets({body_md:text}));
     },
   },
   {
@@ -101,6 +132,52 @@ export const agentMemoryCapabilities: Capability[] = [
       }
       if (!await isHumanSurface(user,ctx)) throw memoryDenied();
       return memoryProgress(agent,user.userId,isAdmin(user));
+    },
+  },
+  {
+    name: "agent_memory_work", title: "담당의 업무 기억 열람", scope: "memory", gate, input: workInput, strictInput: true, mutates: false,
+    description: "책임자와 관리자가 화면에서 담당의 독립 업무 기억을 찾아 읽는다. 사람과 대화하며 남긴 개인 기억은 나오지 않는다. 원자료가 잠겨 있으면 그 자료를 볼 수 있는 사람에게만 보인다.",
+    expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/memory/work"], parse: req => {
+      const { offset, ...rest } = req.query;
+      return checked(workInput, { ...rest, offset: offset === undefined ? undefined : Number(offset) });
+    } }] },
+    handler: async (raw, user, ctx) => {
+      await gate();
+      const { agent, ...input } = checked(workInput, raw);
+      const scope = await workScope(user, ctx, agent);
+      if (!scope) throw memoryDenied();
+      return workMemory(scope, user.userId, isAdmin(user), input);
+    },
+  },
+  {
+    name: "agent_memory_opinions", title: "리더의 의견과 답변 열람", scope: "memory", gate, input: opinionsInput, strictInput: true, mutates: false,
+    description: "책임자와 관리자가 화면에서 리더의 의견, 담당의 답변, 재확인 결과와 근거 실행을 읽는다.",
+    expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/memory/opinions"], parse: req => {
+      const { before_id, ...rest } = req.query;
+      return checked(opinionsInput, { ...rest, before_id: before_id === undefined ? undefined : Number(before_id) });
+    } }] },
+    handler: async (raw, user, ctx) => {
+      await gate();
+      const { agent, before_id } = checked(opinionsInput, raw);
+      const scope = await workScope(user, ctx, agent);
+      if (!scope) throw memoryDenied();
+      return leaderOpinions(scope, user.userId, before_id);
+    },
+  },
+  {
+    name: "agent_memory_check", title: "리더 점검 시작", scope: "memory", gate, input: checkInput, strictInput: true,
+    description: "사람이 화면에서 대상과 목적을 정해 리더의 기억 점검을 시작한다. purpose 를 빼면 지금 시작할 수 있는 대상만 돌려준다.",
+    expose: { mcp: false, rest: [
+      { method: "GET", paths: ["/api/ui/record/memory/check"], parse: req => checked({ agent: key }, req.query) },
+      { method: "POST", paths: ["/api/ui/record/memory/check"], parse: req => checked({ ...checkInput, purpose: note }, req.body) },
+    ] },
+    handler: async (raw, user, ctx) => {
+      await gate();
+      const { agent, target = agent, purpose } = checked(checkInput, raw);
+      if (!await workScope(user, ctx, agent)) throw memoryDenied();
+      if (!purpose) return leaderCheck(agent, user.userId, isAdmin(user));
+      if (ctx?.readOnly) throw memoryDenied();
+      return startCheck(user, { agent, target, purpose });
     },
   },
   {

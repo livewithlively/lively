@@ -5987,6 +5987,37 @@
   "input_hash": "55f6ed77c8042ccd"
  },
  {
+  "name": "agent_memory_work",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/work"
+  ],
+  "input_hash": "901dcf8d5f5df94b"
+ },
+ {
+  "name": "agent_memory_opinions",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/opinions"
+  ],
+  "input_hash": "0f4b22a30a9bdb45"
+ },
+ {
+  "name": "agent_memory_check",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/check",
+   "POST /api/ui/record/memory/check"
+  ],
+  "input_hash": "39b94e21a01f862f"
+ },
+ {
   "name": "agent_memory_leader",
   "scope": "admin",
   "mcp": false,
