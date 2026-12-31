@@ -282,7 +282,7 @@ try {
   // ── R1(격리 리뷰 4단계 R1) ──
   const memberOf = async (k) => (await sql(`SELECT member_id FROM agent WHERE key = $1`, [k]))[0]?.member_id;
   const auto = async (k, jobId) => ({ surface: "mcp", member: await memberOf(k), admin: false, agent: k, agent_job_id: jobId });
-  for (const [agent, area, tier, extra] of [["sa-main", "ops", "sole", {}], ["sa-main", "principle", "sole", {}], ["sa-other", "ops2", "pre_approval", { ratifier: "agent:sa-main" }]])
+  for (const [agent, area, tier, extra] of [["sa-main", "ops", "sole", {}], ["sa-main", "metric_link", "sole", {}], ["sa-other", "ops2", "pre_approval", { ratifier: "agent:sa-main" }]])
     await record.call("right_propose", web, { agent, area, tier, basis_md: "시험", reason: "시험", apply: true, ...extra });
   const SID2 = "claude-sa-0003";
   await es.claimExecutionSession(SID2, SPONSOR, "claude");
@@ -298,9 +298,11 @@ try {
   chk("R1-1 대화에서 에이전트로 정한 결정은 단독 결정권 영역이어도 사전 승인(책임자 판정) · 그 사람이 적힌다 · 자율 실행은 바로 정한다",
     dAuto.out?.status === "decided" && dSteer.out?.status === "proposed" && dSteer.out?.judge === SPONSOR && dRow?.tier_used === "pre_approval" && dRow?.steered_by === MATE,
     { dAuto, dSteer, dRow });
-  const P = (statement, extra = {}) => ({ add: [{ statement, rationale_md: "시험", cases: [{ decision_id: dAuto.out?.decision_id }] }], reason: "시험", ...extra });
-  const pAuto = await attempt(() => record.call("principle_propose", autoMain, P("숫자를 먼저 본다")));
-  const pSteer = await attempt(() => record.call("principle_propose", mateCtx, P("짧게 보고한다")));
+  for (const n of [0, 1, 2, 3, 4]) await record.call("metric_define", web, { key: `sa_m${n}`, label: `지표 ${n}`, unit: "%", concept_md: "시험", def: { kind: "numeric", measured_by: "member", how_md: "센다", grain: "week" } });
+  /** 지표 n 이 다음 지표를 움직인다는 가설을 잇자는 변경안. */
+  const P = (n, extra = {}) => ({ intent: "link", add: [{ from: `sa_m${n}`, to: `sa_m${n + 1}`, kind: "hypothesis", basis_md: "시험" }], reason: "시험", ...extra });
+  const pAuto = await attempt(() => record.call("metric_propose", autoMain, P(0)));
+  const pSteer = await attempt(() => record.call("metric_propose", mateCtx, P(1)));
   const crRow = pSteer.out ? (await sql(`SELECT status, steered_by, proposed_by FROM change_request WHERE id = $1`, [pSteer.out.change_request_id]))[0] : null;
   chk("R1-2 대화에서 낸 변경안은 단독 결정권이어도 바로 확정하지 않는다 · 낸 쪽은 에이전트 · 그 사람이 적힌다 · 자율 실행은 바로 확정",
     pAuto.out?.status === "applied" && pSteer.out?.status === "proposed" && crRow?.status === "proposed" && crRow?.steered_by === MATE && crRow?.proposed_by === "agent:sa-main",
@@ -322,8 +324,8 @@ try {
   chk("R1-4 실행이 정한 결정은 대화에서 고치지 못한다", upd.code === "not_yours", upd);
 
   // 5 — 열쇠 · 거두기
-  const pK = await record.call("principle_propose", mateCtx, P("한 줄로 답한다", { op_key: "sa-op-1" }));
-  const replay = await attempt(() => record.call("principle_propose", sponsorCtx, P("한 줄로 답한다", { op_key: "sa-op-1" })));
+  const pK = await record.call("metric_propose", mateCtx, P(2, { op_key: "sa-op-1" }));
+  const replay = await attempt(() => record.call("metric_propose", sponsorCtx, P(2, { op_key: "sa-op-1" })));
   const wSponsor = await attempt(() => record.call("change_withdraw", sponsorCtx, { id: pK.change_request_id, note: "남의 것" }));
   const wMate = await attempt(() => record.call("change_withdraw", mateCtx, { id: pK.change_request_id, note: "내가 거둔다" }));
   chk("R1-5 같은 에이전트를 붙인 다른 사람에게 열쇠 응답이 재생되지 않는다 · 대화에서는 그 사람이 낸 변경안만 거둔다",
@@ -399,13 +401,14 @@ try {
   const brief = await attempt(() => (async () => record.call("agent_brief", await ctxOf(MATE, SID, "sa-other"), { agent: "sa-other" }))());
   const fb = await attempt(() => record.call("feedback_add", mateCtx, { agent: "sa-main", body_md: "대화에서 남긴 말" }));
   const fbRow = (await sql(`SELECT author_member FROM agent_feedback WHERE body_md = '대화에서 남긴 말'`))[0];
-  const catId = (await sql(`SELECT id FROM category WHERE key = 'sa-cat'`))[0]?.id;
-  const q13 = await attempt(() => record.call("question_raise", mateCtx, { slot: { question: "이탈의 첫 신호는 무엇인가", kind: "fact", category_id: catId, visibility: "members" },
-    question: "첫 신호를 무엇으로 볼까", reason: "unknown", ask_whom: SPONSOR, confirm_new_slot: true }));
-  const aud13 = (await sql(`SELECT ra.subject_id FROM record_audience ra JOIN belief b ON b.id = ra.record_id WHERE ra.record_kind = 'belief' AND b.question = '이탈의 첫 신호는 무엇인가'`)).map((r) => r.subject_id);
+  const g13 = await attempt(() => record.call("goal_propose", mateCtx, { statement: "이탈의 첫 신호를 찾는다", criteria_md: "첫 신호를 정한다", owner: { agent: "sa-main" }, expectation: "learning", visibility: "members",
+    measures: [{ metric: "sa_m0", role: "primary", proxy_rationale_md: "시험", baseline: 1, target: 2, direction: "up", due_on: "2027-12-31" }], reason: "시험" }));
+  const aud13 = (await sql(`SELECT ra.subject_id FROM record_audience ra WHERE ra.record_kind = 'goal' AND ra.record_id = $1`, [g13.out?.goal_id ?? 0])).map((r) => r.subject_id);
   chk("R1-13 붙인 세션에서 다른 에이전트를 읽는다 · 피드백은 사람으로 남는다 · 회원 공개 기록은 그 에이전트(구성원) · 책임자도 대상",
-    !brief.threw && !fb.threw && fbRow?.author_member === MATE && !q13.threw && [MATE, SPONSOR, mainId.member_id].every((m) => aud13.includes(m)),
-    { brief: brief.threw ? brief : "ok", fb, fbRow, q13: q13.threw ? q13 : "ok", aud13 });
+    !brief.threw && !fb.threw && fbRow?.author_member === MATE && !g13.threw && [MATE, SPONSOR, mainId.member_id].every((m) => aud13.includes(m)),
+    { brief: brief.threw ? brief : "ok", fb, fbRow, g13: g13.threw ? g13 : "ok", aud13 });
+  const q13 = await record.call("question_raise", mateCtx, { question: "첫 신호를 무엇으로 볼까" }), row13 = (await sql(`SELECT created_by, ask_whom FROM open_question WHERE id = $1`, [q13.question_id]))[0];
+  chk("R1-13 대화에서 낸 질문은 그 에이전트의 질문으로 남고, 물을 사람을 적지 않으면 책임자에게 간다", row13?.created_by === "agent:sa-main" && row13.ask_whom === SPONSOR, { q13, row13 });
 
   // ── R2(격리 리뷰 4단계 R2) ──
   //  1 — 쓰기 응답 · 지식 응답
@@ -433,7 +436,7 @@ try {
     off5.status === 409 && made5.length === 0 && rev5b === rev5a + 1, { off5, made5, rev5a, rev5b });
   //  6 — 실행은 대화의 것을 접거나 거두지 못한다 · 밀린 초안 · 브리프
   const dSteer6 = await record.call("decision_record", mateCtx, DEC("대화에서 정한 것 — 실행이 못 접는다"));
-  const pSteer6 = await record.call("principle_propose", mateCtx, P("대화에서 낸 원칙 — 실행이 못 거둔다"));
+  const pSteer6 = await record.call("metric_propose", mateCtx, P(3));
   const draft6 = await record.call("decision_record", mateCtx, DRAFT("오래된 대화 초안"));
   await sql(`UPDATE decision SET created_at = now() - interval '4 days' WHERE id = $1`, [draft6.decision_id]);
   const cancel6 = await attempt(() => record.call("decision_update", autoMain, { id: dSteer6.decision_id, status: "cancelled", note: "실행이 접어 본다" }));

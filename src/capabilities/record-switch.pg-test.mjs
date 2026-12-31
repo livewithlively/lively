@@ -221,9 +221,10 @@ try {
   const AGILE = RECORD_MCP_TOOL_NAMES.filter(isAgileTool);
   const original = RECORD_MCP_TOOL_NAMES.filter(n => !SELF_SERVICE.includes(n));
   const PERSONAL_MEMORY = ["agent_memory_pin", "agent_memory_history"];
-  chk("W12 켜짐 — 이전 기록 44개·새 업무와 도구 8개·세션 담당 4개·기억 2개만 늘고 사람 전용 9개는 나오지 않는다",
-    original.length===44 && new Set(original).size===44 && AGILE.length===12 &&
-    RECORD_MCP_TOOL_NAMES.length===52 && new Set(RECORD_MCP_TOOL_NAMES).size===52 &&
+  const REMOVED = ["belief_propose", "belief_evidence_add", "belief_evidence_mark", "principle_propose"];
+  chk("W12 켜짐 — 이전 기록 40개·공통 원칙 내리기 1개·새 업무와 도구 8개·세션 담당 4개·기억 2개만 늘고 사람 전용 9개와 없앤 4개는 나오지 않는다",
+    original.length===41 && new Set(original).size===41 && original.includes("principle_retire") && AGILE.length===12 &&
+    RECORD_MCP_TOOL_NAMES.length===49 && new Set(RECORD_MCP_TOOL_NAMES).size===49 && !REMOVED.some(n => REC.has(n) || t1.names.includes(n)) &&
     SELF_SERVICE.every(n => REC.has(n)) && RECORD_MCP_TOOL_NAMES.every(n => t1.names.includes(n) && !t0.names.includes(n))
     && ["agent_memory_review","agent_memory_feedback","agent_memory_progress"].every(n=>!t0.names.includes(n) && !t1.names.includes(n))
     && [...SESSION_AGENT_TOOLS,...PERSONAL_MEMORY].every((n) => t1.names.includes(n) && !t0.names.includes(n)) && t1.names.length === t0.names.length + RECORD_MCP_TOOL_NAMES.length + SESSION_AGENT_TOOLS.length + PERSONAL_MEMORY.length

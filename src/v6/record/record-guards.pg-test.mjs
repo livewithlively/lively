@@ -22,8 +22,8 @@
 //    G12 지표 변경에 약속되지 않은 칸(goal_id · status)을 실어도 그 칸은 쓰이지 않는다(목표치만 바뀐다)
 //    G13 목적 A 의 변경안으로 목적 B 의 지표를 뺀다 → invalid
 //    G14 한 에이전트의 경계 변경안으로 다른 에이전트의 선을 내린다 → invalid · 자기 선은 내려진다
-//    G15 한 에이전트의 원칙 변경안으로 다른 에이전트의 원칙을 내리거나 대신한다 → invalid
-//    G16 전사 원칙에 경험을 덧붙이는 것은 받는다
+//    G15 대기 중이던 한 에이전트의 원칙 변경안으로 다른 에이전트의 원칙을 내리거나 대신한다 → 판정할 때 invalid
+//    G16 전사 원칙에 경험을 덧붙이자는 대기 중이던 변경안은 받는다
 //   판정 주체
 //    G17 자기 목적 · 잣대 · 권한 유형의 승인 주체로 에이전트를 적는다 → invalid
 //    G18 승인 주체로 없는 에이전트 · 자기 자신을 적는다 → invalid · 다른 유형에 있는 에이전트를 적는 것은 된다
@@ -44,7 +44,8 @@
 //    G30 잠긴 목적의 결정은 그 목적을 볼 수 없는 사람의 어떤 읽기에도 제목이 실리지 않는다 — 에이전트의 밀린 것(record_due agent) · 한눈에 보기 · 목록 · 결정 목록 · 결정 읽기.
 //        그 에이전트 자신과 책임자에게는 실린다. 잠긴 목적에 딸린 선, 잠긴 목적의 결정에서 나온 원칙의 경험(결정의 제목 · 메모)도 같다.
 //        걸러진 것이 있으면 밀린 것에 «몇 건은 싣지 않았다» 한 줄이 남는다(에이전트가 «밀린 것이 없다» 로 읽지 않게)
-//    G31 한 에이전트가 다른 에이전트의 원칙을 전사 원칙으로 올리자고 내지 못한다 — 자기 원칙은 낸다
+//        볼 사람을 정해 낸 질문의 글과, 잠긴 목적의 결정을 뒤집은 이유(피드백)도 같다
+//    G31 자기 원칙을 전사 원칙으로 올리자는 대기 중이던 변경안은 그 에이전트가 아니라 사람이 판정한다
 import pg from "pg";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
@@ -63,6 +64,7 @@ const { itemsPool } = await import(`${D}/db/client.js`);
 await import(`${D}/capabilities/record.js`);   // 능력 모듈을 올리면 정의의 입력 이름이 구현의 허용 목록으로 들어간다(실제 배선 그대로)
 const record = await import(`${D}/v6/record/index.js`);
 const service = await import(`${D}/v6/record/service.js`);
+const { oldRecords } = await import("./testdata/old-records.mjs");
 
 let pass = 0, fail = 0;
 const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : JSON.stringify(why ?? "")}`); } };
@@ -70,6 +72,7 @@ const attempt = async (c, tool, input) => { try { return { out: await record.cal
 const must = async (c, tool, input) => { const r = await attempt(c, tool, input); if (r.code) throw new Error(`준비 실패 — ${tool}: ${r.code} ${r.msg}`); return r.out; };
 const sql = async (text, params = []) => (await itemsPool.query(text, params)).rows;
 const count = async (text, params = []) => Number((await sql(text, params))[0].n);
+const old = oldRecords((text, params) => itemsPool.query(text, params));   // 믿음 · 원칙은 새로 쓰는 도구가 없다 — 옛 판이 남긴 것을 심고 판정과 읽기만 본다
 
 const OWNER = "g-owner", GROWTH = "g-growth", OTHER = "g-other";
 //  #5827 1단계 — 에이전트의 책임자는 활성 사람 구성원이어야 한다(agent_define). 사람들을 구성원으로 심는다.
@@ -97,7 +100,8 @@ try {
   const boundary = async (agent) => { await must(admin, "boundary_propose", { agent, add: [{ statement: `${agent} 는 넘지 않는다`, risk_md: "준비" }], reason: "준비", apply: true });
     return Number((await sql(`SELECT b.id FROM boundary b JOIN agent a ON a.id=b.agent_id WHERE a.key=$1 ORDER BY b.id DESC LIMIT 1`, [agent]))[0].id); };
   const boundaryA = await boundary("g-alpha"), boundaryB = await boundary("g-beta");
-  const principle = async (input) => (await must(admin, "principle_propose", { add: [{ statement: "준비한 원칙", rationale_md: "준비" }], reason: "준비", apply: true, ...input })).principle_ids[0];
+  const judge = async (c, id) => attempt(c, "change_review", { id: await id, action: "approve" });
+  const principle = async (input) => (await judge(admin, old.principle(admin, { add: [{ statement: "준비한 원칙", rationale_md: "준비" }], ...input }))).out.principle_ids[0];
   const principleA = await principle({ agent: "g-alpha" }), principleB = await principle({ agent: "g-beta" }), principleCo = await principle({ company: true });
 
   // ── 누구의 결정인가 ──
@@ -148,11 +152,11 @@ try {
   const bStatus = async (id) => (await sql(`SELECT status FROM boundary WHERE id=$1`, [id]))[0].status;
   chk("G14 한 에이전트의 변경안으로 다른 에이전트의 선을 내리지 못한다 — 자기 선은 내려진다", r.code === "invalid" && r14.code === "invalid" && (await bStatus(boundaryB)) === "active" && r14own.out?.status === "applied" && (await bStatus(boundaryA)) === "retired", [r, r14, r14own.code]);
   const dA = gated.out?.decision_id;
-  r = await attempt(jobA, "principle_propose", { retire: [{ id: principleB, note: "남의 원칙" }], reason: "다른 에이전트의 원칙을 내린다" });
-  const r15 = await attempt(jobA, "principle_propose", { add: [{ statement: "대신하는 원칙", rationale_md: "남의 원칙을 대신한다", supersedes_id: principleB, cases: [{ decision_id: dA, role: "basis" }] }], reason: "다른 에이전트의 원칙을 대신한다" });
+  r = await judge(admin, old.principle(jobA, { retire: [{ id: principleB, note: "남의 원칙" }], reason: "다른 에이전트의 원칙을 내린다" }));
+  const r15 = await judge(admin, old.principle(jobA, { add: [{ statement: "대신하는 원칙", rationale_md: "남의 원칙을 대신한다", supersedes_id: principleB, cases: [{ decision_id: dA, role: "basis" }] }], reason: "다른 에이전트의 원칙을 대신한다" }));
   chk("G15 한 에이전트의 변경안으로 다른 에이전트의 원칙을 내리거나 대신하지 못한다", r.code === "invalid" && r15.code === "invalid" && (await sql(`SELECT status FROM principle WHERE id=$1`, [principleB]))[0].status === "active", [r, r15]);
-  r = await attempt(jobA, "principle_propose", { add_cases: [{ principle_id: principleCo, decision_id: dA, role: "counter", note: "이 경우에는 맞지 않았다" }], reason: "전사 원칙에 반대되는 경험" });
-  chk("G16 전사 원칙에 경험을 덧붙이는 것은 받는다", ["proposed", "applied"].includes(r.out?.status), r);
+  r = await judge(growthWeb, old.principle(jobA, { add_cases: [{ principle_id: principleCo, decision_id: dA, role: "counter", note: "이 경우에는 맞지 않았다" }], reason: "전사 원칙에 반대되는 경험" }));
+  chk("G16 전사 원칙에 경험을 덧붙이는 것은 받는다", r.out?.status === "applied" && (await count(`SELECT count(*)::int AS n FROM principle_case WHERE principle_id=$1 AND decision_id=$2 AND role='counter'`, [principleCo, dA])) === 1, r);
 
   // ── 판정 주체 ──
   const right = (o) => attempt(admin, "right_propose", { agent: "g-alpha", tier: "pre_approval", basis_md: "준비", reason: "승인 주체를 적는다", apply: true, ...o });
@@ -172,9 +176,10 @@ try {
   const byBeta = obj.out ? await attempt(jobB, "change_review", { id: obj.out.change_request_id, action: "approve" }) : { code: "no-change-request" };
   chk("G19 그런 행이 있어도 자기 목적의 변경안은 책임자가 판정하고, 적힌 에이전트는 판정하지 못한다", obj.out?.judge === GROWTH && byBeta.code === "human_only"
     && (await sql(`SELECT status FROM change_request WHERE id=$1`, [obj.out?.change_request_id ?? 0]))[0]?.status === "proposed", [obj.out?.judge ?? obj, byBeta]);
-  const bel = await attempt(jobA, "belief_propose", { slot: { question: "G20 무엇이 전환을 깎나", kind: "causal" }, claim: "가격이다", confidence: 0.4, origin: "agent_inference",
+  const bel = await old.belief(jobA, { slot: { question: "G20 무엇이 전환을 깎나", kind: "causal" }, claim: "가격이다", confidence: 0.4, origin: "agent_inference",
     evidence: [{ kind: "rationale", stance: "support", body: "추론" }], reason: "다른 에이전트가 판정하는 유형" });
-  chk("G20 그 밖의 유형은 적힌 에이전트가 판정 주체다(무회귀)", bel.out?.judge === "agent:g-beta", bel);
+  r = await attempt(growthWeb, "change_get", { id: bel.change_request_id });
+  chk("G20 그 밖의 유형은 적힌 에이전트가 판정 주체다(무회귀)", r.out?.status === "proposed" && r.out?.judge === "agent:g-beta", r);
 
   // ── 재시도 열쇠 ──
   const first = await must(sessGrowth, "decision_record", small({ state: "draft", area: "ops", title: "G21 열쇠를 쓴 초안", op_key: "g-key-1" }));
@@ -220,19 +225,24 @@ try {
   const stale = await must({ ...jobA, now: fiveDaysAgo }, "decision_record", small({ state: "draft", goal_id: goalL, area: "ops", title: "G30 잠긴 목적의 묵은 초안" }));
   //  잠긴 목적에 딸린 것을 더 둔다 — 검토 하나, 그리고 누구나 보는 믿음에 기댄 결정 하나(그 믿음을 읽을 때 «이 믿음에 기댄 결정» 으로 새지 않는지 본다).
   const revL = (await must(jobA, "review_record", { kind: "checkin", goal_id: goalL, participants: ["agent:g-alpha"], summary_md: "G30 잠긴 목적의 검토 요약" })).review_id;
-  await must(jobB, "change_review", { id: bel.out.change_request_id, action: "approve" });
-  await must(jobA, "decision_record", small({ state: "final", goal_id: goalL, area: "landing", title: "G30 잠긴 목적의 믿음을 쓴 결정", beliefs: [{ belief_id: bel.out.belief_id, role: "assumed" }] }));
+  await must(jobB, "change_review", { id: bel.change_request_id, action: "approve" });
+  await old.decisionBeliefs((await must(jobA, "decision_record", small({ state: "final", goal_id: goalL, area: "landing", title: "G30 잠긴 목적의 믿음을 쓴 결정" }))).decision_id, [{ belief_id: bel.belief_id, role: "assumed" }]);
   await must(admin, "boundary_propose", { agent: "g-alpha", add: [{ goal_id: goalL, statement: "G30 잠긴 목적의 선", risk_md: "준비" }], reason: "준비", apply: true });
-  const prin = await must(jobA, "principle_propose", { add: [{ statement: "실험 전에 일정을 본다", rationale_md: "준비", cases: [{ decision_id: lockedDec.decision_id, role: "basis", note: "G30 잠긴 목적의 경험 메모" }] }], reason: "준비" });
-  const prinPending = prin.status === "proposed" ? await must(otherWeb, "change_get", { id: prin.change_request_id }) : null;
-  if (prin.status === "proposed") await must(growthWeb, "change_review", { id: prin.change_request_id, action: "approve" });
+  const prin = await old.principle(jobA, { add: [{ statement: "실험 전에 일정을 본다", rationale_md: "준비", cases: [{ decision_id: lockedDec.decision_id, role: "basis", note: "G30 잠긴 목적의 경험 메모" }] }] });
+  const prinPending = await must(otherWeb, "change_get", { id: prin });
+  await must(growthWeb, "change_review", { id: prin, action: "approve" });
+  //  볼 사람을 정한 질문 하나와, 책임자가 잠긴 목적의 결정을 뒤집은 이유 하나.
+  const asked = await must(jobA, "question_raise", { question: "G30 잠긴 목적의 숫자는 어디에 있나", ask_whom: GROWTH, visibility: "members" });
+  const turned = (await must(jobA, "decision_record", small({ state: "final", goal_id: goalL, area: "pricing", title: "G30 잠긴 목적의 뒤집힐 결정" }))).change_request_id;
+  await must(growthWeb, "change_review", { id: turned, action: "reject", note: "G30 잠긴 목적의 까닭" });
   const lineCr = (await must(jobA, "boundary_propose", { add: [{ goal_id: goalL, statement: "G30 잠긴 목적의 둘째 선", risk_md: "준비" }], reason: "G30 잠긴 목적의 선을 더하는 이유" })).change_request_id;
   const has = (v) => /G(28|29|30) 잠긴 목적/.test(JSON.stringify(v ?? null));
-  const selfDue = await must(jobA, "record_due", {}), sponsorView = await must(growthWeb, "agent_overview", { agent: "g-alpha" }), sponsorBelief = await must(growthWeb, "belief_get", { id: bel.out.belief_id });
+  const selfDue = await must(jobA, "record_due", {}), sponsorView = await must(growthWeb, "agent_overview", { agent: "g-alpha" }), sponsorBelief = await must(growthWeb, "belief_get", { id: bel.belief_id });
   chk("G30 책임자와 그 책임자의 이름으로 도는 에이전트에게는 잠긴 목적의 결정 · 검토 · 달라진 것이 실린다(관측 장치)",
     has(selfDue.agent?.due) && has(sponsorView.due) && has(sponsorView.decisions) && has(sponsorView.reviews) && has(sponsorView.changes) && has(sponsorBelief.used_by) && has(await must(jobA, "agent_brief", {}))
-    && has(sponsorView.boundaries) && has(sponsorView.principles) && !selfDue.agent.due.some((x) => x.kind === "hidden"),
-    [has(selfDue.agent?.due), has(sponsorView.due), has(sponsorView.decisions), has(sponsorView.reviews), has(sponsorView.changes), has(sponsorBelief.used_by), has(sponsorView.boundaries), has(sponsorView.principles)]);
+    && has(sponsorView.boundaries) && has(sponsorView.principles) && !selfDue.agent.due.some((x) => x.kind === "hidden") && has(sponsorView.questions) && has(sponsorView.feedback)
+    && has((await must(growthWeb, "record_inbox", {})).others.filter((x) => x.kind === "question")),
+    [has(selfDue.agent?.due), has(sponsorView.due), has(sponsorView.decisions), has(sponsorView.reviews), has(sponsorView.changes), has(sponsorBelief.used_by), has(sponsorView.boundaries), has(sponsorView.principles), has(sponsorView.questions), has(sponsorView.feedback)]);
   const leaks = {
     "record_due(agent)": has(await must(sessOther, "record_due", { agent: "g-alpha" })),
     agent_overview: has(await must(otherWeb, "agent_overview", { agent: "g-alpha" })),
@@ -240,7 +250,10 @@ try {
     decision_list: has(await must(sessOther, "decision_list", { agent: "g-alpha" })),
     "agent_brief(다른 에이전트)": has(await attempt(jobB, "agent_brief", { agent: "g-alpha" })),
     "agent_brief(다른 구성원의 세션)": has(await attempt(sessOther, "agent_brief", { agent: "g-alpha" })),
-    "belief_get.used_by": has(await must(sessOther, "belief_get", { id: bel.out.belief_id })),
+    "belief_get.used_by": has(await must(sessOther, "belief_get", { id: bel.belief_id })),
+    "question_raise(남의 질문 번호)": (await attempt(sessOther, "question_raise", { id: asked.question_id })).code !== "not_found",
+    "question_answer(남의 질문)": (await attempt(otherWeb, "question_answer", { id: asked.question_id, answer: "시험" })).code !== "not_found",
+    "record_inbox(관리자가 책임자의 것)": has(await must(admin, "record_inbox", { member: GROWTH }).then((x) => x.others.filter((o) => o.kind === "question"))),
     decision_get: (await attempt(sessOther, "decision_get", { id: stale.decision_id })).code !== "not_found",
     review_get: (await attempt(sessOther, "review_get", { id: revL })).code !== "not_found",
     goal_get: (await attempt(sessOther, "goal_get", { id: goalL })).code !== "not_found",
@@ -255,9 +268,9 @@ try {
   const ovOther = await must(otherWeb, "agent_overview", { agent: "g-alpha" });
   chk("G30 볼 수 없는 변경은 «달라졌다» 는 것만 남는다 — 줄 수는 책임자가 보는 것과 같다", ovOther.changes.length === sponsorView.changes.length && ovOther.changes.some((x) => x.hidden === true) && !sponsorView.changes.some((x) => x.hidden),
     [ovOther.changes.length, sponsorView.changes.length]);
-  const promoteTheirs = await attempt(jobA, "principle_propose", { promote: { principle_id: principleB }, reason: "다른 에이전트의 원칙을 전사로 올린다" });
-  const promoteOwn = await attempt(jobA, "principle_propose", { promote: { principle_id: principleA }, reason: "자기 원칙을 전사로 올리자고 낸다" });
-  chk("G31 한 에이전트가 다른 에이전트의 원칙을 전사 원칙으로 올리자고 내지 못한다 — 자기 원칙은 낸다", promoteTheirs.code === "invalid" && promoteOwn.out?.status === "proposed" && promoteOwn.out?.judge !== "agent:g-alpha", [promoteTheirs, promoteOwn]);
+  const promoteOwn = await old.promote(jobA, principleA, "자기 원칙을 전사로 올리자고 낸다"), waits = await must(growthWeb, "change_get", { id: promoteOwn });
+  const bySelf = await judge(jobA, promoteOwn), bySponsor = await judge(growthWeb, promoteOwn);
+  chk("G31 자기 원칙을 전사로 올리자는 변경안은 그 에이전트가 아니라 책임자가 판정한다", waits.judge === GROWTH && bySelf.code === "human_only" && bySponsor.out?.principle_id > 0, [waits.judge, bySelf, bySponsor]);
 } catch (e) {
   fail++; console.error(`FAIL 예외 — ${e?.stack ?? e}`);
 } finally {

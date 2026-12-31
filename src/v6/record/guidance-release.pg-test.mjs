@@ -2,6 +2,7 @@
 import "../../../scripts/test-app-isolation.mjs";
 import { pathToFileURL } from "node:url";
 import { D,policyWorld } from "./test-world.mjs";
+import { oldRecords } from "./testdata/old-records.mjs";
 
 await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,define,itemsPool })=>{
   const {migrateAgentGuidance,prepareAgentGuidance,registerAgentGuidanceBridge}=await import(D+"/v6/schema/agent-memory.js");
@@ -20,25 +21,30 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
     WHERE a.key=$1 AND m.origin=$2 AND m.personal_member='' ORDER BY m.id`,[key,origin]);
   const doc=async ws=>(await rows(ws,"instruction"))[0];
   const oldRead=async ws=>(await sql(ws,"SELECT instructions_md FROM agent WHERE key=$1",[key]))[0].instructions_md;
-  const principle=(ws,statement)=>call(ws,"principle_propose",{agent:key,reason:"원칙을 정합니다.",apply:true,
-    add:[{statement,rationale_md:"검토한 근거입니다."}]});
+  // 원칙을 새로 내는 도구는 없다. 옛 판이 남긴 변경안을 심고 판정만 한다.
+  const old=oldRecords((text,params)=>itemsPool.query(text,params));
+  const decided=async (ws,input)=>{
+    const id=await inW(ws,()=>old.principle(web,{...input,reason:"원칙을 정합니다."}));
+    return call(ws,"change_review",{id,action:"approve"});
+  };
+  const principle=(ws,statement)=>decided(ws,{agent:key,add:[{statement,rationale_md:"검토한 근거입니다."}]});
 
   // 이전 판에는 개인 기억 원본에 대한 쓰기가 없다. agent·principle을 바꾸고 같은 거래에서 변경안을 확정했다.
-  const oldApply=async (ws,tool,args,write)=>{
-    const proposed=await call(ws,tool,{...args,reason:"이전 판에서 제안합니다."});
+  const oldApply=(ws,propose,write)=>{
     return inW(ws,async ()=>{
+      const proposed=await propose();
       const tx=await itemsPool.connect();
       try {
         await tx.query("BEGIN");
-        await write(tx,proposed.change_request_id);
+        await write(tx,proposed);
         await tx.query(`UPDATE change_request SET status='applied',reviewed_by='sp',reviewed_at=now(),applied_at=now()
-          WHERE id=$1 AND status='proposed'`,[proposed.change_request_id]);
+          WHERE id=$1 AND status='proposed'`,[proposed]);
         await tx.query("COMMIT");
       } catch(e) { await tx.query("ROLLBACK");throw e; }
       finally { tx.release(); }
     });
   };
-  const oldUpdate=(ws,value)=>oldApply(ws,"agent_define",{key,instructions_md:value},tx=>tx.query(
+  const oldUpdate=(ws,value)=>oldApply(ws,async ()=>(await record.call("agent_define",web,{key,instructions_md:value,reason:"이전 판에서 제안합니다."})).change_request_id,tx=>tx.query(
     "UPDATE agent SET instructions_md=$1,updated_at=now() WHERE key=$2",[value,key]));
   // 이전부터 존재하는 웍스와 새 코드에서 처음 만든 웍스. 두 웍스의 에이전트 키는 같다.
   await define(W1,agent);
@@ -95,7 +101,7 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
       fixed.instructions_md==="복귀 후 지침" && fixed.statement===original.statement);
   } finally { await own.query("ROLLBACK"); }
   const replace={statement:"원문과 기간을 대조합니다.",rationale_md:"기간이 중요합니다.",supersedes_id:id};
-  await oldApply(W1,"principle_propose",{agent:key,add:[replace]},async(tx,change)=>{
+  await oldApply(W1,()=>old.principle(web,{agent:key,add:[replace]}),async(tx,change)=>{
     await tx.query(`INSERT INTO principle(agent_id,statement,rationale_md,status,supersedes_id,valid_from,change_request_id,created_by)
       SELECT id,$1,$2,'active',$3,now(),$4,'sp' FROM agent WHERE key=$5`,[replace.statement,replace.rationale_md,id,change,key]);
     await tx.query("UPDATE principle SET status='retired',valid_to=now() WHERE id=$1",[id]);
@@ -106,8 +112,8 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
     after[0].history[0].body_md===original.statement && after[1].version===1 && after[1].pinned &&
     after[1].body_md===replace.statement && (await brief(W1)).principles.some(p=>p.statement===replace.statement));
   const active=(await sql(W1,"SELECT id FROM principle WHERE supersedes_id=$1",[id]))[0];
-  await call(W1,"principle_propose",{agent:key,retire:[{id:active.id,note:"검토 완료"}],reason:"원칙을 내립니다.",apply:true});
-  await call(W1,"principle_propose",{company:true,reason:"전사 원칙",apply:true,add:[{statement:"전사 공통입니다.",rationale_md:"공통입니다."}]});
+  await decided(W1,{agent:key,retire:[{id:active.id,note:"검토 완료"}]});
+  await decided(W1,{company:true,add:[{statement:"전사 공통입니다.",rationale_md:"공통입니다."}]});
   await migrateAgentGuidance(own);
   const retired=await rows(W1,"principle");
   chk("다시 갱신해도 전사 원칙은 개인 기억이 되지 않고 철회된 원칙은 이력으로만 남는다",
@@ -122,11 +128,11 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
 
   // 전환 시험에서 제공한 구판 서비스는 같은 임시 DB와 같은 비특권 역할에 연결한다.
   if (process.env.PGT_PREVIOUS_DIST) {
-    const old=pathToFileURL(process.env.PGT_PREVIOUS_DIST).href;
-    const client=await import(old+"/db/client.js");
-    const tenant=await import(old+"/org/tenant-context.js");
+    const dist=pathToFileURL(process.env.PGT_PREVIOUS_DIST).href;
+    const client=await import(dist+"/db/client.js");
+    const tenant=await import(dist+"/org/tenant-context.js");
     client.installTenantResolver(()=>tenant.currentTenant()?.id);
-    const previous=await import(old+"/v6/record/index.js");
+    const previous=await import(dist+"/v6/record/index.js");
     const invoke=(ws,tool,args)=>tenant.withTenant({id:ws,slug:"old"},()=>previous.call(tool,web,args));
     try {
       await update(W1,"실제 구판에서 읽습니다.");
