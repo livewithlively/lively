@@ -187,6 +187,10 @@ const VERB: Record<string, string> = {
   workspace_reclaim: '작업 공간을 정리했어요',
   map_code_unit: '코드 구조를 기록했어요',
   delegate_run: '무거운 작업을 다른 컴퓨터에 맡겼어요',
+  agent_define: '에이전트 설정을 바꿨어요',
+  agent_duty_set: '에이전트 업무를 바꿨어요',
+  agent_trigger_set: '호출 규칙을 바꿨어요',
+  run_start: '에이전트에게 업무를 맡겼어요',
 };
 function verbOf(tool: string): string {
   if (VERB[tool]) return VERB[tool];
@@ -220,7 +224,8 @@ async function fillLivelyLogTimeline(zone) {
     try { d = await api(`/api/ui/me/lively-log?window=${encodeURIComponent(win)}&limit=${shown}`); }
     catch (e) { zone.body.replaceChildren(errorNote(e, '로그를 불러오지 못했습니다')); return; }
 
-    const events = d.events || [];
+    // 번호만 있는 대상은 무엇인지 알 수 없어 적지 않는다.
+    const events = (d.events || []).map((e: any) => /^\d+$/.test(String(e.label ?? '')) ? { ...e, label: null } : e);
     const total = Number(d.event_total || 0);
     zone.countEl.textContent = n(total);
     dashChips(zone.chipsEl, LVL_WINDOWS, win, (k) => { win = k; shown = PAGE; draw(); });

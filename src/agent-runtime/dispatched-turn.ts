@@ -1,4 +1,4 @@
-// 별도 프로젝트 대화와 이미 열린 예약 세션에 보내는 지시도 같은 요청 이력을 남긴다.
+// 이미 열린 대화에 예약과 서버가 보내는 지시도 같은 요청 이력을 남긴다.
 // 예약기가 보낸 데 성공한 것은 작업이 끝났다는 뜻이 아니다. 그 실행기의 보고를 받은 뒤에만 상태를 닫는다.
 import { dataStores } from "../db/data-stores.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -18,15 +18,14 @@ import type { Guide } from "./guidance.js";
 import { getStored } from "./session-asset-access.js";
 import { selectedSessionSkillIds } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
-import { applyNotice,audienceOf,eventKey,observedPlan,receiveOwn,recordScheduledPhase,recordEntry,recordNotice } from "./session-ledger.js";
+import { applyNotice,audienceOf,eventKey,observedPlan,receiveOwn,recordScheduledPhase,recordNotice } from "./session-ledger.js";
 import { unheard } from "./turn-life.js";
 
 type Seat={
   owner:string;id:string;harness:string;flags?:Record<string,unknown>;autoApprove?:boolean;
-  projectId?:number|null;node?:string|null;invites?:string[];resume?:string;rootKey?:string;subpath?:string;
+  projectId?:number|null;node?:string|null;invites?:string[];rootKey?:string;subpath?:string;
 };
-type Persona=string|((assigned:boolean)=>string);
-async function opening(st:Seat,event:string,source:"project"|"schedule",persona:Persona="",previewGuide?:Guide) {
+export async function scheduledOpening(st:Seat,event:string,previewGuide?:Guide) {
   const {id,owner,harness}=st;
   const [guide,agent,prefs,current]=await Promise.all([
     previewGuide ?? readGuide(),sessionAgentState(id,owner),readPreferences(id,owner),getStored(id),
@@ -38,7 +37,7 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
     throw new HttpError(409,"대화의 소유자와 담당 또는 실행 도구가 바뀌었습니다. 이 대화의 실행 설정을 확인해 주세요.");
   const session=current?.selection;
   const choice=conversationPlan({
-    workspaceId:currentWorkspaceId(),member:owner,sessionId:id,eventId:event,agentKey,source,
+    workspaceId:currentWorkspaceId(),member:owner,sessionId:id,eventId:event,agentKey,source:"schedule",
     harness,node:st.node ?? null,guide,revision:guide.revision,preferences:prefs.values,
     runtime:conversationRuntime(st),defaultAgent:agent.followsDefault ? agentKey : null,
     session,ceilings:session?.tools ? {tools:{allowed:session.tools}} : undefined,
@@ -46,20 +45,17 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   if(!choice.ok) throw new HttpError(409,"이 대화의 실행 설정을 적용할 수 없습니다.");
   const role=agentKey ? await composeAgentContext(agentKey,owner,await selectedSessionSkillIds(id,owner,agentKey)) : "";
   // 이미 열린 대화에는 첫 요청 때 담당의 글이 한 번 실린다. 예약문마다 되풀이하지 않는다.
-  const carried=source==="schedule" && !!role && await (await import("../terminal/session-project-routes.js")).hookCarriesAgent(id,owner,harness);
-  const guidance=conversationGuide(guide,source==="schedule" ? source : "conversation",prefs,
-    [role,typeof persona==="function" ? persona(!!role) : persona].filter(Boolean).join("\n\n"),carried);
+  const carried=!!role && await (await import("../terminal/session-project-routes.js")).hookCarriesAgent(id,owner,harness);
+  const guidance=conversationGuide(guide,"schedule",prefs,role,carried);
   return {sessionId:id,owner,event,harness,plan:choice.plan,instructions:guidance.text,guidance,current,role,carried,node:st.node ?? null,
     audience:audienceOf({owner,project_id:st.projectId ?? null,invites:st.invites ?? []})};
 }
 
-type Opening=Awaited<ReturnType<typeof opening>>;
+type Opening=Awaited<ReturnType<typeof scheduledOpening>>;
 type Dispatch=Pick<Opening,"sessionId"|"owner"|"event"|"plan"|"harness"|"node"|"audience">;
 /** 보내기 전에 접수를 적는다. */
 async function accept(o:Dispatch,extra:{told?:string}={}):Promise<string> {
   const {sessionId,owner,event,plan,harness,node,audience}=o;
-  // 예약문을 받은 기존 대화가 다음 사람의 요청까지 예약으로 분류되지 않게 한다.
-  if(plan.source==="project") await recordEntry(plan);
   await applyNotice(sessionId,owner,{action:"submit",event,request:event,kind:"request",agent:plan.agentKey,harness,node,audience},plan);
   const started=await dataStores.agents(itemsPool).query(`UPDATE session_run SET settings=settings||$3::jsonb
     WHERE owner=$1 AND event_key=$2 AND ended_at IS NULL AND NOT (settings ? 'delivery') RETURNING id`,
@@ -68,7 +64,7 @@ async function accept(o:Dispatch,extra:{told?:string}={}):Promise<string> {
   return started.rows[0].id;
 }
 /** 접수한 요청을 보내고 어디까지 전했는지 적는다. 대기열에 넣기만 했으면 아직 접수다. */
-async function carry<T>({sessionId,owner,event}:Dispatch,id:string,send:()=>Promise<T>,sent:(value:T)=>{delivery:"accepted"|"delivered"|"received";outbox?:number}) {
+async function carry<T>({sessionId,owner,event}:Dispatch,id:string,send:()=>Promise<T>,sent:(value:T)=>{delivery:"accepted"|"delivered";outbox?:number}) {
   let value:T;
   try {value=await send();}
   catch(error) {
@@ -81,30 +77,6 @@ async function carry<T>({sessionId,owner,event}:Dispatch,id:string,send:()=>Prom
       WHERE id=$1 AND settings->>'delivery'='accepted' AND ended_at IS NULL`,[id,JSON.stringify(sent(value))]);
   });
   return {value,run:"s"+id};
-}
-async function dispatch<T>(o:Opening,send:()=>Promise<T>,immediate:boolean) {
-  return carry(o,await accept(o),send,()=>({delivery:immediate ? "received" : "delivered"}));
-}
-
-export async function projectOpening(o:{member:string;projectId:number;turnId:string;persona:Persona;previous?:string}) {
-  const prior=o.previous;
-  const st={owner:o.member,id:prior ?? randomUUID(),projectId:o.projectId,harness:"claude",autoApprove:false,resume:prior};
-  let chosen=await opening(st,o.turnId,"project",o.persona);
-  let resume=!!prior;
-  if(prior) {
-    const last=(await itemsPool.query(`SELECT agent_key FROM session_run WHERE session_id=$1 AND owner=$2
-      AND source='project' ORDER BY id DESC LIMIT 1`,[prior,o.member])).rows[0];
-    // 담당이 바뀌면 원래 사용자의 대화 목차는 유지한다. 이전 담당의 내부 지시·기억은 새 실행기에 넘기지 않는다.
-    if(!last || last.agent_key!==chosen.plan.agentKey) {
-      chosen=await opening({...st,id:randomUUID(),resume:undefined},o.turnId,"project",o.persona);
-      resume=false;
-    }
-  }
-  return {...chosen,resume};
-}
-
-export async function dispatchProject<T>(o:Opening,spawn:()=>Promise<T>) {
-  return dispatch(o,spawn,true);
 }
 
 /** 상시 세션은 일반 대화의 복원 표에 없을 수 있다. 편집용 이름으로 세션 주인을 추측하지 않는다. */
@@ -133,15 +105,11 @@ export async function scheduledSeat(sessionId:string):Promise<Seat> {
     autoApprove:state.auto_approve,projectId:state.project_id,node:state.node_id,invites:state.invites};
 }
 
-export async function scheduledOpening(st:Seat,event:string,guide?:Guide) {
-  return opening(st,event,"schedule","",guide);
-}
-
 export async function deliverScheduled(st:Seat,text:string,send:(message:string)=>Promise<void>) {
   const request_id="schedule."+randomUUID();
   const ready=await scheduledOpening(st,request_id);
   const prompt=["[예약 요청 "+request_id+"]",ready.instructions,text].filter(Boolean).join("\n\n");
-  const {run}=await dispatch(ready,()=>send(prompt),false);
+  const {run}=await carry(ready,await accept(ready),()=>send(prompt),()=>({delivery:"delivered"}));
   return {request_id,run,delivered:true};
 }
 

@@ -302,7 +302,7 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
     cancelled.length===2 && cancelled.every(r=>r.state==="cancelled"));
 
   {
-  const {deliverScheduled,reportScheduled,projectOpening,dispatchProject}=await import(D+"/agent-runtime/dispatched-turn.js");
+  const {deliverScheduled,reportScheduled}=await import(D+"/agent-runtime/dispatched-turn.js");
   const managed="box-u1-99999018", setup={owner:me,id:managed,harness:"claude",flags:{"--model":"sonnet"}};
   const sent=[];
   const fire=()=>inW(W1,()=>deliverScheduled(setup,"예약한 일",async message=>{sent.push(message);}));
@@ -351,15 +351,6 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   await inW(W1,()=>applyNotice(project,me,{action:"phase",phase:"idle",event:projectTask}));
   const [finishedProject]=await runs(owner,W1,project);
   chk("프로젝트 과업의 종료 보고를 첫 입력에 연결한다",finishedProject?.state==="done" && finishedProject.run===activeProject.run);
-  const trial=await inW(W1,()=>projectOpening({member:me,projectId:101,turnId:"t1234567890abcdef",persona:"프로젝트 도우미"}));
-  await inW(W1,()=>dispatchProject(trial,async()=>({sessionId:"box-u1-99999019"})));
-  const [pr]=await runs(owner,W1,trial.sessionId);
-  chk("별도 프로젝트 대화도 권한과 안내를 판정하고 실제 한 턴만 기록한다",
-    trial.instructions.includes("프로젝트 도우미") && pr?.source==="project" && pr?.settings?.purpose==="conversation" &&
-      pr.identity==="member" && pr.state==="running" && pr.segments.length===1 && pr.agent===trial.plan.agentKey);
-  await inW(W1,()=>applyNotice(trial.sessionId,me,{action:"done",event:"t1234567890abcdef"}));
-  const [ended]=await runs(owner,W1,trial.sessionId);
-  chk("프로젝트 처리 결과를 원래 요청에만 저장한다",ended?.state==="done");
   }
 
   {
