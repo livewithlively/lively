@@ -66,7 +66,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
       SELECT * FROM visible WHERE $8::text IS NULL OR source=$8
       ORDER BY started_at DESC, kind, id DESC LIMIT $5 OFFSET $6
     )
-    SELECT run,session,state,agent,source,identity,revision,supplements,approvals,
+    SELECT run,session,state,agent,(SELECT a.name FROM agent a WHERE a.key=mine.agent) AS agent_name,source,identity,revision,supplements,approvals,
        CASE WHEN authority='schedule' AND source<>'manual' THEN invocation ELSE COALESCE(invocation,source) END AS invocation,
        authority,parent,started_at,ended_at,settings,
       COALESCE(CASE WHEN kind='s' THEN (SELECT jsonb_agg(jsonb_build_object(
@@ -88,6 +88,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
     [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null,p.source ?? null]);
   for (const row of rows) {
     if (row.open_session === null) delete row.open_session;
+    if (row.agent_name === null) delete row.agent_name;
     if (!row.run.startsWith("r")) {
       const {delivery,closed}=row.settings ?? {};
       if(row.settings) { delete row.settings.told; delete row.settings.outbox; }

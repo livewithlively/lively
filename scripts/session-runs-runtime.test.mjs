@@ -32,12 +32,14 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
         i === 4 ? { state: 'running', source: 'system', delivery: 'accepted', invocation: 'system', authority: 'member', ended_at: null } :
         i === 5 ? { state: 'failed', source: 'event', delivery: 'accepted', closed: 'unsent', invocation: 'event', authority: 'member' } :
         i === 6 ? { state: 'interrupted', source: 'local', closed: 'silent', invocation: 'local', authority: 'member' } :
-        i === 2 ? { invocation: null, authority: null } : {}) })) });
+        i === 2 ? { invocation: null, authority: null, agent: 'gone' } : i === 0 ? { agent: 'liv', agent_name: '리브' } : {}) })) });
   };
   UI.openSessionRuns({ session: 's-private' }); await wait();
   const dialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1);
   const content = () => dialog()?.textContent || '';
   check(sent[0].session === 's-private' && !sent[0].agent && content().includes('s45'), '현재 대화로 한정');
+  const named = run => [...dialog().querySelectorAll('button')].find(b => b.textContent.includes(run))?.textContent || '';
+  check(named('s45').includes('리브') && !named('s45').includes('liv') && named('s43').includes('gone'), '담당은 이름으로 보이고, 이름을 찾을 수 없는 담당은 식별자로 보임');
   const inFlight = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s44'));
   check(inFlight?.textContent.includes('지시 전달') && !inFlight.textContent.includes('완료'), '지시를 전달한 실행은 완료와 구별');
   const queued = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s41'));

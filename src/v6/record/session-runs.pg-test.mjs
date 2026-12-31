@@ -87,7 +87,7 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   const byStranger=await rest(other,"GET","/api/ui/session-runs?agent=a2",undefined,W1);
   chk("실제 담당을 고르면 본인이 볼 수 있는 그 담당의 실행만 조회한다",
     byAgent.status===200 && byTool.ok && byAgent.json.runs.some(r=>r.run===parent.run) &&
-    byAgent.json.runs.every(r=>r.agent==="a2") && byTool.json.runs.every(r=>r.agent==="a2") &&
+    byAgent.json.runs.every(r=>r.agent==="a2"&&r.agent_name==="새 담당") && byTool.json.runs.every(r=>r.agent==="a2") &&
     byStranger.status===200 && byStranger.json.runs.length===0);
   const moving = {workspace:W1,run:session,conversation:session,attempt:"1",identity:me,account:"own",
     audience:"private",harness:"claude",place:{kind:"central"}};

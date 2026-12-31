@@ -4,7 +4,7 @@ import { area, button, fold, loading, none, notice, row, select, type Opt } from
 import { openRunPreview, type RunSimulation, type GuidePreviewPatch } from './run-preview.js';
 
 type Collect = NonNullable<RunSimulation['collect']>;
-type PastRun = { run: string; started_at?: string; source: string; agent?: string };
+type PastRun = { run: string; started_at?: string; source: string; agent?: string; agent_name?: string };
 
 export function guideSimulation(purpose: string, patch: GuidePreviewPatch, signal: AbortSignal): HTMLElement | null {
   switch (purpose) {
@@ -44,7 +44,7 @@ function slackForm(patch: GuidePreviewPatch, signal: AbortSignal): HTMLElement {
       for (const r of rows) {
         const at = Date.parse(r.started_at ?? '');
         const date = Number.isFinite(at) ? new Date(at).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' }) : '';
-        choices.set(r.run, [date, r.agent, r.run].filter(Boolean).join(' · '));
+        choices.set(r.run, [date, r.agent_name || r.agent, r.run].filter(Boolean).join(' · '));
       }
       offset += rows.length;
       more.replaceChildren();

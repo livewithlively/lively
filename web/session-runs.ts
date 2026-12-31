@@ -44,6 +44,8 @@ interface Run extends Span {
   authority?: string | null;
   source: string;
   agent?: string;
+  /** 담당의 지금 이름. 없어진 담당이면 오지 않는다. */
+  agent_name?: string;
   supplements?: number;
   approvals?: number;
   /** 이 실행이 이루어진 대화. 서버가 본인이 열 수 있다고 판단한 경우에만 온다. */
@@ -136,7 +138,7 @@ function runBody(r: Run, details: Details, here: boolean) {
   const authority = authorityNames.get(r.authority || '');
   const identity = r.identity === 'member' ? '구성원' : r.identity === 'agent' ? '에이전트' : '';
   const allowed = r.settings?.allowedTools;
-  return fold([kind, scheduled ? started : '', r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
+  return fold([kind, scheduled ? started : '', r.agent_name || r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
     () => group('', null,
       r.open_session && !here ? row('대화', null, talkLink(r.open_session)) : null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
