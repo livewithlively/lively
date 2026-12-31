@@ -7,8 +7,7 @@
 //  (?tab= 은 #657 대문/문서 탭의 잔재 — 파싱 시 무시한다. 탭이라는 모드 자체를 폐지했다.)
 import { api, busy, el, errorNote, state } from './core.js';
 import { skeleton, skeletonRows } from './learn.js';
-import { KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc } from './wiki-data.js';
-import { KN_INDEXED } from './wiki-side.js';
+import { KN_INDEXED, KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc } from './wiki-data.js';
 import { knFindCatIn, knLoadCats, renderCatsSurface, renderRecentSurface } from './wiki-front.js';   // #1841 안 4 — 첫 화면 = 최근(시간순) + 조건부 [검토할 것] / 카테고리는 탭 하나
 import { wkDayLabel, wkEmpty } from './wiki-ui.js';
 import { wkBoardHeader, wkDocCols, wkSurfaceTabs, wkTableGroup, wkTbPill, wkTbPrimary, wkTbSearch } from './wiki-table.js';   // #1841 프로젝트 표 문법
@@ -35,7 +34,7 @@ async function renderWiki(view, sub, params) {
 async function renderReviewQueue(view) {
   const host = el('div', {});
   // #1841 — 보조 표면도 같은 머리 3층(빵부스러기 · 문서/자료/검토 대기/휴지통 탭 · 툴바). 패널 자체(행·승인·diff)는 그대로.
-  const header = wkBoardHeader({ crumbs: [{ label: 'WIKI', href: '#/knowledge' }, { label: '검토 대기' }], sub: '인입 게이트에 걸린 지식·수정 제안을 승인·반려합니다', tabs: wkSurfaceTabs('review'), left: [], right: [] });
+  const header = wkBoardHeader({ crumbs: [{ label: '지식', href: '#/knowledge' }, { label: '검토 대기' }], sub: '인입 게이트에 걸린 지식·수정 제안을 승인·반려합니다', tabs: wkSurfaceTabs('review'), left: [], right: [] });
   view.replaceChildren(el('div', { class: 'wk-plainpad wk-board-pad' }, el('div', { class: 'card pjv-listboard wk-board' }, header, el('div', { class: 'wk-board-body' }, host))));
   await reviewQueuePanel(host);
 }
@@ -60,7 +59,7 @@ async function renderWikiSpace(view, params) {
   }
   if (!f.category) f.folder = '';   // 폴더는 카테고리 컨텍스트에서만
 
-  view.replaceChildren(el('div', { class: 'wk-plainpad' }, skeleton('위키를 여는 중')));
+  view.replaceChildren(el('div', { class: 'wk-plainpad' }, skeleton('지식을 여는 중')));
 
   // URL 동기화 — replaceState(피크 파라미터는 승계). 피크 기준 해시 재앵커.
   function syncHash() {
@@ -167,7 +166,7 @@ async function renderFilterList(box: HTMLElement, ctx: any) {
     el('span', { class: 'pjv-tb-sep', 'aria-hidden': 'true' }),
     wkTbPrimary('새 페이지', () => { location.hash = '#/knowledge/new' + (f.category && !uncat ? '?category=' + encodeURIComponent(f.category) : ''); }),
   ];
-  const header = wkBoardHeader({ crumbs: [{ label: 'WIKI', href: '#/knowledge' }, { label: title }], sub: hint, tabs: wkSurfaceTabs('docs'), left, right });
+  const header = wkBoardHeader({ crumbs: [{ label: '지식', href: '#/knowledge' }, { label: title }], sub: hint, tabs: wkSurfaceTabs('docs'), left, right });
 
   const body = el('div', { class: 'wk-board-body' });
   const cols = wkDocCols({ category: !cat || uncat, catName: (e) => e.category_name || '' });

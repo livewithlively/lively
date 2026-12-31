@@ -1,8 +1,12 @@
 // 승인한 업무 지침과 판단 기준은 지식 저장소의 담당별 문서다. 승인은 기존 변경안으로 받는다.
 // 문서의 출처를 고정해 두면 판을 바꾸거나 원칙을 내린 뒤에도 같은 출처로 새 문서가 생기지 않는다.
+import type pg from "pg";
 import { dataStores } from "../../db/data-stores.js";
 import { randomUUID } from "node:crypto";
-import { itemsPool, type Db } from "../../db/client.js";
+import { itemsPool, withTx, type Db } from "../../db/client.js";
+import { HttpError } from "../../http-error.js";
+import { findMemories, memoryDenied, memoryMissing, memoryView } from "../knowledge-memory.js";
+import { markAgentContextChanged } from "./context-revision.js";
 import type { MemoryScope } from "./memory-scope.js";
 import type { Q, Row } from "./service.js";
 
@@ -26,7 +30,8 @@ async function publish(q:Q,d:Guideline) {
     WHERE owner_agent=$1 AND personal_member='' AND origin=$2 AND origin_ref=$3 FOR UPDATE`,[d.agentId,d.origin,d.ref]);
   const body=d.value?.trim() ? d.value : "";
   const refs=[...new Set<number>([...previous?.derived_from ?? [],...d.sources ?? []])].sort((a,b)=>a-b);
-  const pinned=!!body && d.pinned;
+  // 판단 기준은 고정하지 않고 저장하되, 사람이 고정해 둔 것은 새 판에서도 고정한다.
+  const pinned=!!body && (d.pinned || (!!previous?.pinned && !previous.archived));
   if (previous) {
     if (previous.body_md===body && previous.pinned===pinned && previous.archived===!body &&
         previous.title===d.title && refs.join(",")===previous.derived_from.join(",")) return body;
@@ -47,6 +52,44 @@ export async function setAgentGuidance(q:Q,id:number,actor:string,value:string|n
   // 전환 중 구판도 현재 승인한 본문만 읽도록 같은 거래에서 맞춘다. 철회하면 옛 칸도 비운다.
   await dataStores.agents(q.tx).query(`UPDATE agent SET instructions_md=$2
     WHERE id=$1 AND instructions_md IS DISTINCT FROM $2`,[id,body || null]);
+}
+
+/** 승인을 거친 기억의 출처와 그 내용을 바꾸는 변경안. 고정은 그 변경을 판정하는 사람이 바꾼다. */
+const CHANGE_OF:Readonly<Record<string,string>> = { instruction:"agent_change", principle:"principle_change", belief:"belief_decision" };
+/** 이 사람이 담당의 독립 업무 기억을 고정하거나 해제할 수 있는 출처. 멈추거나 물러난 담당의 기억은 바꾸지 않는다. */
+export async function mayPin(db:pg.PoolClient,agentId:number,person:string,admin:boolean) {
+  const { judgeOf, wrap } = await import("./service.js");
+  const q=wrap(db,{},"agent_memory_pin");
+  const a=await q.one("SELECT sponsor_member FROM agent WHERE id=$1 AND stage NOT IN ('paused','retired')",[agentId]);
+  const by=new Map<string,boolean>([["memory",!!a && (admin || a.sponsor_member===person)]]);
+  for (const [origin,kind] of Object.entries(CHANGE_OF)) by.set(origin,!!a && (admin ||
+    await judgeOf(q,{kind,agent_id:agentId,payload:{patch:{instructions_md:null}}})===person));
+  return (origin:string)=>by.get(origin)===true;
+}
+
+/** 사람이 화면에서 담당의 업무 기억을 고정하거나 해제한다. 본문·출처·승인 이력은 그대로 두고 이전 판을 남긴다. */
+export async function pinWorkMemory(scope:MemoryScope,person:string,admin:boolean,input:{name:string;expected_version:number;pinned:boolean}) {
+  return withTx(async db=>{
+    const live=await db.query("SELECT id FROM agent WHERE id=$1 AND stage NOT IN ('paused','retired') FOR UPDATE",[scope.id]);
+    if (!live.rowCount) throw memoryDenied();
+    const old=(await findMemories(scope,{name:input.name},db,person)).rows[0];
+    if (!old) throw memoryMissing();
+    if (!(await mayPin(db,scope.id,person,admin))(old.origin)) throw new HttpError(403,"이 지침의 변경을 판정하는 사람만 고정을 바꿀 수 있습니다.");
+    if (old.version!==input.expected_version) throw new HttpError(409,"최신 기억을 읽고 그 버전으로 저장하세요.");
+    if (old.pinned===input.pinned) return {knowledge:memoryView(old,true),unchanged:true};
+    const doc=(await dataStores.brain(db).query(`UPDATE knowledge_agent_memory m SET pinned=$2,version=version+1,updated_at=now(),
+      history=history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id') WHERE id=$1 AND version=$3 RETURNING *`,
+      [old.id,input.pinned,old.version])).rows[0];
+    if (!doc) throw new HttpError(409,"최신 기억을 다시 읽어 주세요.");
+    if (old.origin==="instruction") {
+      // 구판 서버는 옛 칸을 읽는다. 해제하면 비우고 다시 고정하면 같은 본문을 되돌린다.
+      await dataStores.agents(db).query("UPDATE agent SET instructions_md=$2 WHERE id=$1",[scope.id,input.pinned ? doc.body_md : null]);
+      await markAgentContextChanged(db,scope.key);
+    }
+    await dataStores.agents(db).query(`INSERT INTO agent_memory_review (kind,actor,requester,agent_id,target_id,purpose,memory_id,memory_version)
+      VALUES ('save',$1,$1,$2,$2,$3,$4,$5)`,[person,scope.id,input.pinned ? "사람이 화면에서 고정" : "사람이 화면에서 고정 해제",doc.id,doc.version]);
+    return {knowledge:memoryView(doc,true)};
+  });
 }
 
 /** 시작 글에 싣는 고정 기억 한 건. 원칙은 번호를 밝힌다 — agent_brief 가 같은 번호로 가리킨다. */
@@ -72,7 +115,6 @@ export async function standingPrinciples(q:Q,agent:Row,scope?:MemoryScope|null):
       (SELECT count(*)::int FROM principle_case pc WHERE pc.principle_id=p.id) AS cases
     FROM principle p WHERE p.status='active' AND (p.agent_id IS NULL OR p.agent_id=$1) AND ${principleHeld} ORDER BY p.agent_id NULLS FIRST, p.id`,[agent.id]) as Standing[];
   if (!scope || scope.personal || Number(scope.id)!==Number(agent.id)) return rows;
-  const { findMemories }=await import("../knowledge-memory.js");
   const pinned=(await findMemories(scope,{pinnedOnly:true,limit:500},q.tx)).rows;
   const [company,mine]=[true,false].map(all=>rows.filter(p=>p.company===all)), docs=new Map(pinned.map(m=>[m.origin==="principle" ? Number(m.origin_ref) : m.name,m]));
   // 승인한 원칙을 같은 순서로 먼저 둔다. 다른 자리의 목록과 순서가 다르면 지문이 달라진다.

@@ -63,6 +63,9 @@ export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: Data
     { phase: "migrate", owner: "agent-record", name: "requesters", tables: ["agent"], apply: async () => {
       const { migrateAgentRequesters } = await import("../v6/schema/record.js");
       await migrateAgentRequesters(itemsPool);
+      const { legacyIdentity, legacyIdentityLine } = await import("../v6/record/legacy-identity.js");
+      const left = legacyIdentityLine(await legacyIdentity(itemsPool).catch(() => null));   // 세지 못해도 부팅은 계속한다
+      if (left) note(left);
     } },
     { phase: "migrate", owner: "agent-record", name: "measured-decisions", tables: ["decision"], apply: async () => {
       const { migrateMeasuredDecisions } = await import("../v6/schema/record.js");

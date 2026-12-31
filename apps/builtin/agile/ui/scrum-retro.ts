@@ -2275,7 +2275,7 @@ var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id
 function navTab(t: string): void { location.hash = keepWorkInPlan('#/agile' + (t === 'plan' ? '' : '/' + t), P.params); }
 function buildPage(): any {
   var page = h('div', { class: 'page ds3' });
-  var tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': '애자일 페이지' }, TABS.map(function (t) {
+  var tabs = h('div', { class: 'tabs', role: 'tablist', 'aria-label': '계획 화면' }, TABS.map(function (t) {
     return h('button', { type: 'button', role: 'tab', id: 'tab' + t.id, 'data-tab': t.key, 'aria-selected': 'false', onclick: function () { if (S.tab !== t.key) navTab(t.key); } }, t.label, h('span', { class: 'nudge', hidden: true }));
   }));
   tabs.addEventListener('keydown', function (e: any) {

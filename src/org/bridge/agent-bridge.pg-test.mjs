@@ -37,6 +37,7 @@
 //   G9 에이전트만 받는 다리 — 직접 부른 글(맞는 경로 없음)은 까닭을 따로 남기고 부른 사람에게 알린다
 //   S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다   S5 신호가 설정 고장(없는 에이전트)으로 실패해도 그 스레드에 한 줄
 //   R4 답 보내기 잡기는 임대 — 보내는 동안 replied_at 은 비고 임대가 앞에 있다 · 보낸 뒤 replied_at · 죽은 잡기는 임대가 끝나면 다시 보낸다
+//   G11 담당이 정한 기간 · 제외일 · 하루 횟수 → 거름 · 안내(신호면 그 스레드에) · 새 실행 없음 · 관리자가 다리를 다시 저장해도 남는다
 //   S1' 리듬의 시간 상한(timeout_min)이 작업에 실린다 · S3' 신호가 거절되면 그 스레드에 한 줄
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -506,6 +507,33 @@ try {
   const changed = await fwd(oldRoute, member("U_MATE"), oldPlace);
   chk("G10 외부 허용이 바뀐 뒤에는 예전 호출 규칙을 넘기지 않는다",
     /^filtered:.*호출 중단/.test(changed ?? "") && (await runRows()).length === beforeChange, { changed });
+
+  // G11 담당이 정한 기간 · 제외일 · 하루 횟수(#6933) — 대화 방식의 수신과 같은 판정이다.
+  const { orgTimezone } = await import(`${D}/org/timezone.js`), zone = await orgTimezone(), dayAt = (ms) => new Date(Date.now() + ms).toLocaleDateString("sv-SE", { timeZone: zone });
+  const ruled = (seq, rule) => sql("UPDATE org_bridge_agent_route SET rule=$2::jsonb WHERE bridge_id='ab' AND seq=$1", [seq, rule && JSON.stringify(rule)]);
+  const today = [...new Set([dayAt(0), dayAt(600_000)])], held = { runs: (await runRows()).length, notices: notices.length };
+  await ruled(rMention.seq, { exceptions: today });
+  const dayOff = await fwd(rMention, member("U_MATE"), place({ thread_ts: "507.1" }));
+  await ruled(rMention.seq, { active_window: { end: "2026-01-01T00:00:00Z" } });
+  const ended = await fwd(rMention, member("U_MATE"), place({ thread_ts: "507.2" }));
+  const usedNow = Number((await sql("SELECT count(*)::int AS n FROM org_bridge_agent_run WHERE bridge_id='ab' AND route_seq=$1 AND created_at > now()-interval '1 day'", [rMention.seq]))[0].n);
+  await ruled(rMention.seq, { daily_limit: usedNow });
+  const usedUp = await fwd(rMention, member("U_MATE"), place({ thread_ts: "507.3" }));
+  chk("G11 제외일 · 끝난 기간 · 다 쓴 횟수에는 돌지 않고, 직접 부른 사람에게 까닭을 알린다",
+    [dayOff, ended, usedUp].every(o => /^filtered:/.test(o ?? "")) && (await runRows()).length === held.runs && usedNow > 0 && notices.length === held.notices + 3
+      && /«가온».*제외한 날/.test(notices.at(-3)) && /기간이 끝났/.test(notices.at(-2)) && new RegExp(`24시간에 ${usedNow}번까지`).test(notices.at(-1)), { dayOff, ended, usedUp, usedNow, notices: notices.slice(held.notices) });
+  await ruled(rSignal.seq, { exceptions: today });
+  const quietDay = await fwd(rSignal, { kind: "bot", external_id: "B0REMIND1", type: null }, place({ on: "message", from_bot: true, thread_ts: "507.4", in_thread: false, top_level: true, text: "스크럼 시작", sender: "B0REMIND1" }), false);
+  await sweepAllReplies();
+  chk("G11 신호로 시작하는 업무도 쉬고, 안내할 사람이 없으면 그 스레드에 까닭을 남긴다", /^filtered:.*제외/.test(quietDay ?? "") && (await runRows()).length === held.runs && posts.some(x => x.thread === "507.4" && /제외/.test(x.text)), { quietDay, posts: posts.slice(-2) });
+  //  관리자가 다리를 다시 저장해도 이어진다 — 다른 줄을 지워 차례가 바뀌어도 같은 호출의 것이다.
+  await ruled(rMention.seq, { daily_limit: 7, exceptions: ["2027-01-01"] }); await ruled(rSignal.seq, { daily_limit: 3, off: { by: "self", at: "0" } });
+  await cap("org_bridge_set").handler({ id: "ab", agent_routes: routes.slice(1) }, admin); const moved = await agentRoutesOf("ab");
+  await cap("org_bridge_set").handler({ id: "ab", agent_routes: [{ ...routes[1], match: { ...routes[1].match, places: ["C0ROUTE02"] } }, routes[2], routes[0]] }, admin); const edited = await agentRoutesOf("ab");
+  await cap("org_bridge_set").handler({ id: "ab", agent_routes: edited.map(r => ({ agent: r.agent_key, match: r.match, routine: r.routine, external: r.external, enabled: r.enabled })) }, admin); const again = await agentRoutesOf("ab");
+  chk("G11 관리자가 다리를 다시 저장해도 정한 횟수가 남고, 지운 줄의 것은 다른 줄에 붙지 않는다",
+    moved.length === 2 && moved[0].rule?.daily_limit === 3 && moved[1].rule === undefined && edited[0].rule?.daily_limit === 3 && edited[1].rule === undefined && edited[2].rule === undefined && again[0].rule?.daily_limit === 3, { moved, edited, again });
+  await cap("org_bridge_set").handler({ id: "ab", agent_routes: routes }, admin);
 
   // ── C1 다리를 끄면 아직 보내지 않은 답을 닫는다 ──
   const openRun = await run("running");

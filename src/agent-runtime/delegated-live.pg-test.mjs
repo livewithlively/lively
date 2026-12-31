@@ -154,9 +154,15 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const dry=await simulate(input), after=await read();
     chk("위탁 모의 실행은 권한·가용량·미지원 도구를 검사하고 작업과 실행을 만들지 않는다",
       denied && busy.decision.ok===false && invalid.decision.ok===false && dry.decision.ok===true &&
-      dry.decision.identity==="member" && dry.decision.settings.length===120 && !dry.decision.duplicate &&
+      dry.decision.identity==="member" && dry.decision.settings.length===120 && dry.decision.duplicate===null &&
       !!dry.decision.cost && !!dry.decision.recipient && before===after && !J(dry).includes("rt-acct"),
       {denied,busy:busy.decision.message,invalid:invalid.decision.message,dry:dry.decision.message,before,after,identity:dry.decision.identity,added:mini.got.slice(offset).map(m=>m.op)});
+    const {sessionToolNames}=await at("capabilities/operation-catalog.js");
+    const own=await inT(()=>sessionToolNames(user,false));
+    chk("위탁은 맡긴 사람의 도구를 쓴다. 미리보기도 같은 목록과 근거를 보인다",
+      own.length>0 && J(dry.decision.tools)===J([...own].sort()) &&
+      dry.decision.tool_sources.every(t=>t.source==="member") && busy.decision.tools.length===0,
+      {own:own.length,shown:dry.decision.tools.length});
     const reply=await inT(()=>delegateCapabilities.find(c=>c.name==="delegate_run").handler(
       {prompt,harness:input.harness,...input.delegate,wait:false},user,{}));
     const t=await task(reply.task.id), p=last(mini,t), w=await boot(p), run=await runOf(t);

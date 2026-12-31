@@ -8,7 +8,7 @@
 //   ⑤ 처음 설 탭은 기억한 탭 → 무언가 든 첫 탭 → 'sess'. 열 때마다 자리가 바뀌지 않는다.
 //  배선(W*)은 «그 잣대를 화면이 실제로 쓴다» 와 «서버의 문이 열려 있다» 를 소스로 확인한다.
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_PROJECT_NAME } from "../public/app/lib/proj-none.js";
@@ -111,7 +111,15 @@ const preview = read("web/deletion-preview.ts");
 ok(/\/api\/ui\/deleted\/snapshot\?/.test(preview) && /URLSearchParams\(\{ entity, key \}\)/.test(preview)
   && /inspectDeletion\(cur\)/.test(trash) && /renderMarkdown\(/.test(trash), "W6 지식·분류 읽기 칸이 각 종류와 키로 본문을 받아 그린다");
 ok(/extrasFailed \? '목록을 불러오지 못했어요/.test(trash), "W7 못 받았으면 «불러오지 못했어요» — 빈 목록을 «없다» 로 단언하지 않는다");
-ok(/if \(p === 'trash'\) return \{ title: '휴지통', noAside: true \}/.test(read("web/v2/main.ts")), "W8 안 D 는 곁칸이 없다");
+ok(/if \(p === 'trash'\) return \{ title: '전체 휴지통', noAside: true \}/.test(read("web/v2/main.ts")), "W8 안 D 는 곁칸이 없다");
+//  앱마다 제 휴지통을 연다(#6933). 통합 주소를 직접 적거나 없는 자리(사이드바의 [휴지통])를 알려 주는 글이 다시 생기지 않게 화면 코드를 모두 본다.
+const uiFiles = ["web", "apps/builtin"].flatMap((dir) => readdirSync(new URL("../" + dir, import.meta.url), { recursive: true })
+  .map((f) => dir + "/" + String(f).replaceAll("\\", "/"))).filter((f) => f.endsWith(".ts") && !f.startsWith("apps/builtin/trash/"));
+const codeOf = (f) => read(f).split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+ok(uiFiles.length > 300, "W8b 화면 코드를 찾았다 " + uiFiles.length);
+eq(uiFiles.filter((f) => /(?:href:|hash =) '#\/trash'/.test(codeOf(f))), [], "W8c 앱 안의 링크는 통합 주소를 직접 적지 않는다(trashHref)");
+eq(uiFiles.filter((f) => /사이드바의 \[휴지통\]|(?<!브레인[\]’」] )휴지통\]?의 [\[‘「](?:자료|지식)[\]’」] 탭|휴지통 ▸/.test(codeOf(f))), [], "W8d 지운 파일의 안내는 컴퍼니 브레인 휴지통의 [자료] 탭을 말한다");
+ok(/\^#\\\/trash/.test(read("web/main.ts")) && /window\.parent\.location\.hash = to/.test(read("web/main.ts")), "W8e 액자 안의 휴지통 링크는 셸의 지금 탭에서 연다");
 
 const trashCap = read("src/capabilities/trash.ts");
 ok(/TRASH_ENTITIES = \["knowledge", "project", "category", "source"\]/.test(read("src/v6/trash-store.ts"))

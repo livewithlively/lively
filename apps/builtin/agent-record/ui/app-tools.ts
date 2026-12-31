@@ -11,9 +11,10 @@ interface AppGrant extends WorkApp {
   available: boolean;
   stale?: boolean;
   builtin?: boolean;
-  disabled?: boolean;
   inherited?: boolean;
   reason?: string;
+  /** 저장한 뒤 달라져 확인이 필요한 기능. 도구 이름이나 종류:이름이다. */
+  review?: { added: string[]; changed: string[]; removed: string[] };
   assets?: { kind: string; id: string; title: string }[];
   selected_tools?: string[];
   selected_assets?: string[];
@@ -21,6 +22,9 @@ interface AppGrant extends WorkApp {
 }
 interface Registry { agent: string; revision: string; editable: boolean; apps: AppGrant[] }
 
+const MODES = { inherit: '일반 설정', pick: '직접 선택', exclude: '제외' };
+/** 저장한 사용 범위. 확인이 필요한 앱도 직접 선택한 상태다. */
+const modeOf = (app: AppGrant): keyof typeof MODES => app.inherited ? 'inherit' : app.allowed || app.stale ? 'pick' : 'exclude';
 const button = (label: string, primary = false): HTMLButtonElement =>
   el('button', { type: 'button', class: 'ag-btn' + (primary ? ' primary' : '') }, label) as HTMLButtonElement;
 
@@ -80,11 +84,11 @@ export function appToolsTile(agent: string, name: string): HTMLElement | null {
   }
   function builtin(app: AppGrant, data: Registry, details: HTMLElement): void {
     if (app.reason) details.append(el('small', { class: 'ag-mute' }, app.reason));
-    if (app.disabled || !app.available) {
+    if (!app.available) {
       details.append(empty('현재 이 앱을 사용할 수 없습니다.'));
       return;
     }
-    const initial = app.inherited ? 'inherit' : app.allowed ? 'pick' : 'exclude';
+    const initial = modeOf(app);
     const mode = sel([{ value: 'inherit', label: '일반 설정 따르기' }, { value: 'pick', label: '직접 선택' },
       { value: 'exclude', label: '이 앱 제외' }], initial, app.title + ' 사용 범위');
     const tools = app.tools ?? [], assets = app.assets ?? [];
@@ -92,6 +96,10 @@ export function appToolsTile(agent: string, name: string): HTMLElement | null {
     const fromAssets = app.selected_assets ?? assets.map(a => a.kind + ':' + a.id);
     const selectedTools = new Set(fromTools), selectedAssets = new Set(fromAssets);
     const labels = new Map([['skill', '스킬'], ['hook', '훅'], ['command', '명령'], ['subagent', '하위 에이전트']]);
+    const added = new Set(app.review?.added), widened = new Set(app.review?.changed);
+    const note = (key: string) => added.has(key) ? ' · 새로 추가됨' : widened.has(key) ? ' · 읽기에서 쓰기로 바뀜' : '';
+    // 확인할 기능을 목록 앞에 둔다.
+    const ahead = <T>(items: T[], key: (item: T) => string): T[] => [...items.filter(i => note(key(i))), ...items.filter(i => !note(key(i)))];
     const save = button('저장', true);
     const list = el('div', { class: 'ag-app-decls' });
     const changed = (keys: Set<string>, prior: string[]) => keys.size !== prior.length || prior.some(k => !keys.has(k));
@@ -99,7 +107,7 @@ export function appToolsTile(agent: string, name: string): HTMLElement | null {
       list.hidden = mode.value === 'exclude';
       list.querySelectorAll('input').forEach((i: HTMLInputElement) => { i.disabled = mode.value !== 'pick' || !data.editable; });
       save.disabled = !data.editable || (mode.value === initial && !(mode.value === 'pick' &&
-        (changed(selectedTools, fromTools) || changed(selectedAssets, fromAssets))));
+        (app.stale || changed(selectedTools, fromTools) || changed(selectedAssets, fromAssets))));
     };
     const choose = (keys: Set<string>, key: string, label: string, title: string, meta: string) => {
       const input = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
@@ -107,13 +115,19 @@ export function appToolsTile(agent: string, name: string): HTMLElement | null {
       input.onchange = () => { if (input.checked) keys.add(key); else keys.delete(key); update(); };
       return el('label', { class: 'ag-li' }, input, el('span', {}, el('strong', {}, title), el('small', {}, meta)));
     };
-    for (const t of tools) list.append(choose(selectedTools, t.name, '도구 · ' + t.name, t.title || t.name,
-      t.name + ' · ' + (t.write ? '쓰기' : '읽기')));
-    for (const a of assets) {
+    for (const t of ahead(tools, t => t.name)) list.append(choose(selectedTools, t.name, '도구 · ' + t.name, t.title || t.name,
+      t.name + ' · ' + (t.write ? '쓰기' : '읽기') + note(t.name)));
+    const assetKey = (a: { kind: string; id: string }) => a.kind + ':' + a.id;
+    for (const a of ahead(assets, assetKey)) {
       const kind = labels.get(a.kind) || a.kind;
-      list.append(choose(selectedAssets, a.kind + ':' + a.id, kind + ' · ' + a.title, a.title, kind + ' · ' + a.id));
+      list.append(choose(selectedAssets, assetKey(a), kind + ' · ' + a.title, a.title, kind + ' · ' + a.id + note(assetKey(a))));
     }
     if (!tools.length && !assets.length) list.append(empty('이 앱에서 고를 수 있는 항목이 없습니다.'));
+    const gone = (app.review?.removed ?? []).map(key => {
+      const [kind, id] = key.split(':');
+      return id ? (labels.get(kind) || kind) + ' ' + id : key;
+    });
+    if (gone.length) details.append(el('small', {}, '앱에서 없어진 기능 · ' + gone.join(', ')));
     mode.onchange = update;
     mode.disabled = !data.editable;
     save.onclick = () => {
@@ -129,7 +143,9 @@ export function appToolsTile(agent: string, name: string): HTMLElement | null {
     update();
   }
   function row(app: AppGrant, data: Registry): HTMLElement {
-    const state = app.disabled || !app.available ? '사용 불가' : app.builtin ? app.inherited ? '일반 설정' : app.allowed ? '직접 선택' : '제외' : app.stale ? '다시 허용 필요' : app.allowed ? '허용됨' : '미허용';
+    const state = !app.available ? '사용 불가'
+      : app.builtin ? MODES[modeOf(app)] + (app.stale ? ' · 확인 필요' : '')
+      : app.stale ? '다시 허용 필요' : app.allowed ? '허용됨' : '미허용';
     const reveal = button('권한 확인');
     reveal.setAttribute('aria-label', app.title + ' 권한 확인');
     reveal.setAttribute('aria-expanded', 'false');

@@ -11,6 +11,7 @@
 import { api, el, sayPlain, toast } from '../core.js';
 import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — 창이 닫힌 뒤 실패한 본문 저장의 글을 글칸 밖에
 import { autoSaveCore } from '../lib/autosave.js';
+import { trashHref } from '../lib/product-routes.js';
 import { pnIcon } from './panes-parts.js';
 import { confirmProjectArchive, trashProjectFlow } from '../session-actions.js';   // #1851 — [보관] 확인창(사이드바 우클릭과 같은 문구)
 import { touchText } from '../lib/touch-only.js';
@@ -216,7 +217,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
       if (!sent) { trashBtn.disabled = false; return; }
       opts.onChanged?.();
       close();
-      location.hash = '#/trash';
+      location.hash = trashHref('projects2');
     })();
   };
 

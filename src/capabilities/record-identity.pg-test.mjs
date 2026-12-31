@@ -107,7 +107,9 @@ try {
   const admin = { surface: "web", member: OWNER, admin: true };
   //  #5827 1단계 — «돌리는 앱» 입력은 없어졌고, 새 에이전트는 자기 구성원(신원)을 갖는다. 아래 A1~A8 은 앱 · 세션으로 에이전트를 고르는 옛 갈래를 잰다 —
   //   그 갈래는 구성원이 이어지지 않은 에이전트(1단계 전의 자료)만 고른다. 그래서 만든 뒤 앱을 잇고 구성원 연결을 걷어 옛 자료로 심는다.
-  const legacy = (keys, app) => itemsPool.query(`UPDATE agent SET app_id = $2, member_id = NULL WHERE key = ANY($1::text[])`, [keys, app]);
+  //   요청 목록이 없던 옛 행의 담당 앱은 부팅의 이전 절차가 요청 목록으로 옮긴다(#6933 — 신원 판정은 그 목록과 구성원만 본다).
+  const { migrateAgentRequesters } = await import(`${D}/v6/schema/record.js`);
+  const legacy = async (keys, app) => { await itemsPool.query(`UPDATE agent SET app_id = $2, member_id = NULL, requesters = NULL WHERE key = ANY($1::text[])`, [keys, app]); await migrateAgentRequesters(itemsPool); };
   await call("agent_define", admin, { key: "rid-conv", name: "전환 담당", sponsor_member: GROWTH, charter_md: "유료 전환을 책임진다", reason: "시험", apply: true });
   await call("agent_define", admin, { key: "rid-old", name: "물러난 담당", sponsor_member: GROWTH, charter_md: "시험", reason: "시험", apply: true });
   await call("agent_define", admin, { key: "rid-old", stage: "retired", reason: "물러남", apply: true });
@@ -198,7 +200,24 @@ try {
   chk("A7 같은 에이전트를 입력으로 주면 그대로 받는다", a7c.agent === "rid-multi-a", a7c);
   const jx = await multiJob("rid-conv");
   const a8 = await attempt(() => recordCtxOf(mu(jx.tok), { source: "mcp" }, {}, deny));
-  chk("A8 박힌 에이전트가 그 앱의 것이 아니다(그 사이 옮김 · 물러남) → 거절(forbidden) — 에이전트 없이 적지 않는다", a8.threw && a8.code === "forbidden" && /rid-conv/.test(a8.msg), a8);
+  chk("A8 박힌 에이전트가 그 앱의 요청을 받지 않는다 → 거절(forbidden) — 에이전트 없이 적지 않는다", a8.threw && a8.code === "forbidden" && /rid-conv/.test(a8.msg), a8);
+  //  #6933 — 예전 담당 앱(agent.app_id)이 아니라 구성원 신원과 요청 목록으로 판정한다.
+  const of = async (key) => (await itemsPool.query(`SELECT member_id, app_id FROM agent WHERE key = $1`, [key])).rows[0];
+  const linked = await of("rid-multi-a"), unread = await of("rid-multi-b");
+  chk("A9 구성원이 없던 옛 에이전트는 그 작업이 처음 기록할 때 구성원 신원을 갖는다 · 예전 값은 지우지 않는다", !!linked.member_id && linked.app_id === "rid-app-multi" && unread.member_id === null, [linked, unread]);
+  await call("agent_define", admin, { key: "rid-new", name: "새 담당", sponsor_member: GROWTH, charter_md: "시험", reason: "시험", apply: true, stage: "working" });
+  const receives = (reqs) => itemsPool.query(`UPDATE agent SET requesters = $1::jsonb WHERE key = 'rid-new'`, [JSON.stringify(reqs)]);   // 앱은 여기 설치하지 않아 정의 도구로는 고르지 못한다
+  await receives([{ kind: "app", id: "rid-app-multi" }]);
+  const jn = await multiJob("rid-new"), ask = () => attempt(() => recordCtxOf(mu(jn.tok), { source: "mcp" }, {}, deny));
+  const fresh = await ask();
+  chk("A10 예전 담당 앱이 없는 새 에이전트도 앱의 요청을 받기로 했으면 그 작업의 신원이다", fresh.out?.agent === "rid-new" && (await of("rid-new")).app_id === null, fresh);
+  await call("agent_define", admin, { key: "rid-new", stage: "paused", reason: "멈춤", apply: true });
+  const halted = await ask();
+  await call("agent_define", admin, { key: "rid-new", stage: "working", reason: "다시 일함", apply: true });
+  await receives([{ kind: "all" }]);
+  await itemsPool.query(`UPDATE agent SET app_id = 'rid-app-multi' WHERE key = 'rid-new'`);
+  const cut = await ask();
+  chk("A11 멈춘 에이전트와 그 앱의 요청을 더 받지 않는 에이전트로는 적지 못한다 — 예전 담당 앱 값이 남아 있어도 같다", halted.code === "forbidden" && cut.code === "forbidden", [halted, cut]);
 
   // ── 능력을 거쳐 ──
   const cap = (name) => recordCapabilities.find((c) => c.name === name);

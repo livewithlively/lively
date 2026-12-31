@@ -186,7 +186,7 @@ AI가 하던 일을 바로 멈춥니다.
 :::
 `,
     tryIt: { label: '지식 열기', href: '#/app/knowledge' },
-    more: [{ label: '우측 사이드바', href: doc('side-panel') }, { label: '세션과 태스크', href: doc('session-task', 'pane') }, { label: '위키', href: doc('wiki') }] },
+    more: [{ label: '우측 사이드바', href: doc('side-panel') }, { label: '세션과 태스크', href: doc('session-task', 'pane') }, { label: '지식', href: doc('wiki') }] },
 
   { id: 'project', title: '프로젝트로 일을 묶습니다', minutes: 3,
     goal: '하나의 일에 필요한 세션과 기록을 프로젝트 한 곳에서 봅니다.',
@@ -239,8 +239,8 @@ AI가 하던 일을 바로 멈춥니다.
 
   { id: 'wiki', title: '지식을 찾고 고칩니다', minutes: 3,
     goal: 'AI가 읽는 지식이 어디에 있는지 알고, 틀린 내용을 고칩니다.',
-    clip: { name: 'wiki', label: 'WIKI에서 문서 보기', seconds: 27 },
-    md: `지식은 위키에 저장된 문서 한 건입니다. 오래 두고 쓸 사실, 결정, 절차가 적혀 있고, AI는 일할 때 이 문서를 찾아 읽습니다.
+    clip: { name: 'wiki', label: '지식 문서 보기', seconds: 27 },
+    md: `지식은 컴퍼니 브레인에 저장된 문서 한 건입니다. 오래 두고 쓸 사실, 결정, 절차가 적혀 있고, AI는 일할 때 이 문서를 찾아 읽습니다.
 
 :::steps
 :::step 「컴퍼니 브레인」에서 「지식」을 엽니다
@@ -259,7 +259,7 @@ AI가 하던 일을 바로 멈춥니다.
 :::
 `,
     tryIt: { label: '지식 열기', href: '#/app/knowledge' },
-    more: [{ label: '위키', href: doc('wiki') }, { label: '분류', href: doc('taxonomy') }, { label: '자료와 지식의 차이', href: doc('sources', 'vs') }] },
+    more: [{ label: '지식', href: doc('wiki') }, { label: '분류', href: doc('taxonomy') }, { label: '자료와 지식의 차이', href: doc('sources', 'vs') }] },
 
   { id: 'find', title: '무엇이든 찾습니다', minutes: 1,
     goal: '세션, 프로젝트, 지식, 화면을 한 칸에서 찾습니다.',
@@ -303,7 +303,7 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 ## 네 단계로 진행됩니다 {#steps}
 
 - **수집**: 연결한 외부 앱의 대화와 문서, 직접 올린 파일을 「자료」로 가져옵니다. 원문은 그대로 둡니다.
-- **증류**: 자료에서 사실과 결정을 골라 「지식」으로 만들고, 분류에 맞춰 위키에 저장합니다.
+- **증류**: 자료에서 사실과 결정을 골라 「지식」으로 만들고, 분류에 맞춰 저장합니다.
 - **전달**: 세션이 시작될 때 워크스페이스의 규칙과 그 프로젝트의 본문을 AI에게 전달합니다. 고정한 지식의 제목도 함께 전달하고, AI는 일하는 중에 필요한 문서를 직접 검색해 읽습니다.
 - **다시 저장**: 세션이 일하면서 내린 결정과 만든 문서를 지식과 프로젝트 기록으로 남깁니다. 다음 세션은 이 기록을 읽고 시작합니다.
 
@@ -311,7 +311,7 @@ AI 모델은 일반 지식은 알지만 우리 팀의 제품, 지난주의 결�
 
 사람은 AI에게 지시를 보냅니다. 자료를 모으고 지식으로 정리하는 일은 라이블리가 자동으로 합니다.
 
-처음에 한 번 해 둘 일은 「가져오기」에서 팀이 쓰는 앱을 연결하는 것입니다. 지식을 나누는 분류는 위키에서 보고 고칩니다.
+처음에 한 번 해 둘 일은 「가져오기」에서 팀이 쓰는 앱을 연결하는 것입니다. 지식을 나누는 분류는 「컴퍼니 브레인」의 「분류」에서 보고 고칩니다.
 
 ## 화면에서 확인합니다 {#see}
 
@@ -446,7 +446,7 @@ export const PRODUCT_CARDS: AppCard[] = [
   { id: 'learn', title: '사용 가이드', icon: 'learn', group: '기본 앱', open: '#/learn', doc: 'apps', sec: 'builtin',
     what: '라이블리 사용법을 순서대로 따라 하거나 설명서를 찾습니다.', when: '처음 쓰는 기능의 사용법을 볼 때 엽니다.' },
   { id: 'browser', title: '웹 브라우저', icon: 'web', group: '기본 앱', open: '#/open/browser', doc: 'apps', sec: 'browser',
-    what: '웹 페이지를 열고 사이트 로그인을 관리합니다.', when: '작업하던 곳에서 웹 페이지를 볼 때 엽니다.' },
+    what: '웹 페이지를 엽니다. 사이트의 아이디와 비밀번호는 「암호 관리」에 저장합니다.', when: '작업하던 곳에서 웹 페이지를 볼 때 엽니다.' },
   { id: 'builder', title: '앱빌더', icon: 'builder', group: '선택 앱', open: '#/builder', doc: 'apps', sec: 'builder',
     what: '워크스페이스에서 쓸 앱을 AI와 대화하며 만들고 고칩니다.', when: '팀에 맞는 화면이나 도구가 필요할 때 엽니다.', note: '관리자가 앱빌더를 켜면 쓸 수 있습니다.' },
 ];
@@ -457,7 +457,7 @@ export const APP_CARDS: AppCard[] = [
     what: '새 작업을 시키는 입력창과 열어 둔 세션 목록이 있습니다.', when: 'AI에게 새 일을 시킬 때 엽니다.' },
   { id: 'terminal', title: '세션 목록', icon: 'chat', group: '에이전트의 기능', open: '#/app/terminal', doc: 'session-list',
     what: '지금까지 만든 세션 전체를 묶고, 정렬하고, 찾습니다.', when: '세션이 많아져 한눈에 보고 싶을 때 엽니다.' },
-  { id: 'agile', title: '애자일', icon: 'agile', group: '프로젝트의 기능', open: '#/agile', doc: 'project-board', sec: 'agile',
+  { id: 'agile', title: '계획', icon: 'agile', group: '프로젝트의 기능', open: '#/agile', doc: 'project-board', sec: 'agile',
     what: '이번 주기에 끝내기로 한 일, 날마다의 스크럼, 주기 끝의 회고를 적습니다.', when: '주기 단위로 계획하고 돌아볼 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
   { id: 'sources', title: '자료', icon: 'src', group: '컴퍼니 브레인의 기능', open: '#/sources', doc: 'sources',
     what: '가져온 원문을 출처별로 봅니다. 대화, 파일, 이슈, 직접 적은 글이 있습니다.', when: '원문을 확인하거나 파일을 찾을 때 엽니다.' },
@@ -468,7 +468,7 @@ export const APP_CARDS: AppCard[] = [
   { id: 'archive', title: '지난 세션', icon: 'archive', group: '에이전트의 기능', open: '#/archive', doc: 'cleanup', sec: 'past',
     what: '멈춘 세션과 목록에서 숨긴 세션이 있습니다. 그대로 이어서 열 수 있습니다.', when: '숨긴 세션을 다시 열 때 엽니다.' },
   { id: 'trash', title: '휴지통', icon: 'trash', group: '화면과 설정', open: '#/trash', doc: 'cleanup', sec: 'trash',
-    what: '지운 세션, 프로젝트, 자료, 지식을 되돌리거나 완전히 지웁니다.', when: '지운 것을 되돌릴 때 엽니다.' },
+    what: '지운 세션, 프로젝트, 자료, 지식을 되돌리거나 완전히 지웁니다. 지운 분류도 되돌립니다.', when: '지운 것을 되돌릴 때 엽니다.' },
   { id: 'automation', title: '자동화', icon: 'clock', group: '에이전트의 기능', open: '#/automation', doc: 'apps', sec: 'automation',
     what: '정해진 시각이나 간격에 맞춰 실행되는 예약을 만듭니다.', when: '같은 일을 주기적으로 시키고 싶을 때 엽니다.' },
   { id: 'previews', title: '미리보기', icon: 'preview', group: '화면과 설정', door: '앱 찾기에서 [미리보기]를 엽니다.', doc: 'apps', sec: 'preview',
@@ -496,7 +496,7 @@ export const TASK_GROUPS: TaskGroup[] = [
   { title: '자료와 지식', icon: 'wiki', links: [
     { label: '슬랙이나 노션을 연결하고 싶어요', href: doc('connect', 'do') },
     { label: '파일을 올리고 싶어요', href: doc('sources', 'upload') },
-    { label: '위키에 문서를 직접 쓰고 싶어요', href: doc('wiki', 'write') },
+    { label: '지식 문서를 직접 쓰고 싶어요', href: doc('wiki', 'write') },
     { label: '분류를 만들거나 고치고 싶어요', href: doc('taxonomy', 'create') },
   ] },
   { title: '내 환경', icon: 'sys', links: [

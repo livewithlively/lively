@@ -15,7 +15,7 @@
 //
 // ⚠ 게이트웨이 전용이다 — profiles(DB·drop-priv)를 읽는다. 노드 번들(tasks.ts 가 끌려가는 쪽)에서 import 하지 말 것.
 import { HEADLESS } from "./tasks.js";
-import { memberUsableHarnesses } from "../terminal/profiles.js";   // #1631 — 자격 파일 없는 하네스(제미나이)를 잃지 않는다
+import { memberLoggedInHarnessesAny, memberUsableHarnesses } from "../terminal/profiles.js";   // #1631 — 자격 파일 없는 하네스(제미나이)를 잃지 않는다
 import { logger } from "../log.js";
 
 /** 헤드리스 규약을 아는 하네스 — 표 순서가 곧 동률 판정 순서다(claude, codex, antigravity, grok, cursor). */
@@ -106,18 +106,26 @@ async function entrusted(memberId: string): Promise<string[]> {
   return spare ? [spare] : [];
 }
 
+/** 저장된 로그인만 본다. 확인하려고 세션을 열지 않는다. 하나도 없으면 로그인하지 않은 것인지 알 수 없으므로 unsure 를 부른다. */
+export const savedLogins = (unsure: () => void) => async (memberId: string): Promise<string[]> => {
+  const list = await memberLoggedInHarnessesAny(memberId).catch(() => [] as string[]);
+  if (!list.length) unsure();
+  return list;
+};
+
 /**
  * 의뢰자(멤버 id/이메일) 기준으로 실행 하네스를 정한다. 명시가 있으면 프로브 없이 검증만 한다(무효면 던진다).
  *  프로브(로그인 확인)가 실패해도 던지지 않는다 — 종전 기본(claude)으로 접어 잡이 멈추지 않게 한다.
  *  context — 맥락 잡(증류 · 분류 · 관리)인가. 한도를 같은 부류의 지난 실행으로 읽는다(headless-choice.readLimits).
+ *  logins — 무엇에 로그인했는지 보는 방법. 모의 실행은 savedLogins 를 준다.
  */
-export async function resolveHeadlessHarness(memberId: string, explicit?: string | null, context = false): Promise<string> {
+export async function resolveHeadlessHarness(memberId: string, explicit?: string | null, context = false, logins: (memberId: string) => Promise<string[]> = memberUsableHarnesses): Promise<string> {
   const ex = String(explicit ?? "").trim();
   if (ex) return pickHeadlessHarness({ explicit: ex, loggedIn: [] });
   let loggedIn: string[] = [];
   let why: string;
   try {
-    loggedIn = await memberUsableHarnesses(memberId);
+    loggedIn = await logins(memberId);
     why = loggedIn.length ? `로그인 [${loggedIn.join(",")}]` : "로그인 확인된 하네스 없음 → 기본";
   } catch (e) {
     why = `로그인 프로브 실패(${(e as Error)?.message ?? String(e)}) → 기본`;

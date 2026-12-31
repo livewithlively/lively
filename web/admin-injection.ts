@@ -6,9 +6,11 @@
 //  #5159(원준 2026-10-29) — "세로로 쭉 늘어져 있다 · 스크롤 안 해도 되게 · 레이아웃을 다시". 다섯 시점을 한 판에
 //   세로로 쌓던 것(실측 1440 폭에서 이 패널만 2,900px)을 **시점 하나 = 세부 페이지 하나**로 갈랐다. 왼쪽 목차는
 //   context-deliver.ts 가 그리고, 여기는 `only` 로 받은 시점 하나만 2단으로 그린다. 저장 경로·필드는 그대로다.
-import { api, busy, el, errorNote, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
+import { api, busy, el, errorNote, featureOn, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
 import { overlay } from './ui-primitives.js';
 import { openRunSettings } from './run-settings.js';
+import { RECALL_HOOK } from './admin-hooks-assets.js';
+import { EMBEDDED } from './v2/embed.js';
 import { harnessRulesField } from './admin-harness-rules.js';
 import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
 // 변경 이력(#1562) — 위키 문서 패널을 그대로 쓴다. 섹션은 knowledge 행이라 같은 엔드포인트가 덮고,
@@ -88,6 +90,8 @@ function hookRow(h, locked: Set<string>, withEvent = false) {
     el('div', { class: 'dlv-hook-a' },
       el('span', { class: 'dlv-tag', text: locked.has(h.id) ? '제품 기본' : '조직 정의',
         title: locked.has(h.id) ? '라이블리가 넣은 훅 — 본문은 코드가 관리합니다(켜고 끄기만 가능)' : '이 조직이 직접 정의한 훅' }),
+      //  이 훅의 켬과 끔은 지식 소환 화면에서만 정한다.
+      h.id === RECALL_HOOK ? el('a', { class: 'dlv-link', href: '#/context/recall', text: '지식 소환에서 설정' }) : null,
       el('span', { class: 'dlv-hook-st' + (off ? ' off' : ''), text: off ? '꺼짐' : '켜짐' })));
 }
 // 목록 순서 — 켜진 것 먼저, 그다음 정의 순(sort) · 이름순.
@@ -363,7 +367,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
   async function deleteSectionUi(s) {
     // #1245 — 가이드 행 삭제는 이제 무영향(본문은 코드 소유·행 무시)이라 특수 경고 불요. 가이드 행엔 삭제 버튼 자체를 안 그린다.
     //  #3778 — 이 말이 이제 참이다: 서버가 지식과 같은 길로 지워 휴지통 ▸ 지식 탭에 선다(종전엔 말만 하고 휴지통에 안 섰다).
-    if (!confirm("'" + s.name + "' 문서를 삭제할까요?\n\n매 세션 주입에서 사라집니다. 휴지통 ▸ 지식 탭에서 되살릴 수 있어요(되살리면 다시 주입됩니다).")) return;
+    if (!confirm("'" + s.name + "' 문서를 삭제할까요?\n\n매 세션 주입에서 사라집니다. ‘컴퍼니 브레인’ 휴지통의 ‘지식’ 탭에서 되살릴 수 있어요(되살리면 다시 주입됩니다).")) return;
     try { await api('/api/ui/org/section/delete', { method: 'POST', body: JSON.stringify({ section: s.name }) }); toast('문서를 삭제했습니다.'); await reloadSections(); }
     catch (e) { toast('문서를 삭제하지 못했습니다. ' + e.message, true); }
   }
@@ -419,13 +423,15 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
           dlvBox([el('span', { text: '주입 문서' }), docCount], null, sectionsWrap,
             el('div', { class: 'dlv-box-acts' },
               el('button', { class: 'btn btn-text', type: 'button', text: '실제 주입 전문 보기', onclick: openPreview }),
-              el('button', { class: 'btn btn-text', type: 'button', text: '공통·목적별 실행 안내문', onclick: openRunSettings }),
+              //  실행 안내문은 에이전트의 공통 설정에서 고친다. 클래식 화면과 에이전트를 끈 워크스페이스에는 그 화면이 없어 여기서 연다.
+              EMBEDDED && featureOn('agent_record') ? el('a', { class: 'btn btn-text', href: '#/agents?tab=defaults', text: '실행 안내문' })
+                : el('button', { class: 'btn btn-text', type: 'button', text: '실행 안내문', onclick: openRunSettings }),
               canText ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 문서 추가', onclick: () => openSectionEditor('', { isNew: true }) }) : adminOnlyNote())),
           dlvBox('자동으로 채워지는 값', '문서 본문의 ${ } 자리에 매 세션 실제 데이터가 들어갑니다.',
             el('div', { class: 'dlv-tokens' },
               tokenRow('${team}', '우리 팀', '보는 사람이 속한 팀 이름'),
               tokenRow('${categories}', '카테고리 지도', '전 카테고리(주제) 목록'),
-              tokenRow('${wiki}', 'WIKI 인덱스', '핀 꽂은 지식의 제목·소환키(본문 제외)',
+              tokenRow('${wiki}', '지식 인덱스', '핀 꽂은 지식의 제목·소환키(본문 제외)',
                 el('a', { class: 'dlv-link', href: '#/knowledge?indexed=1', glyph: '핀 보기 →' })))),
           hookBox(['SessionStart']))),
 

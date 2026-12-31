@@ -14,6 +14,9 @@ import { getMember } from "../org/store/members.js";
 import { supportsSessionCredentials, verifyDbToken, revokeToken } from "../org/store/tokens.js";
 import { canSeeApp, listsAppFor, isEmptyDraftApp } from "../apps/visibility.js";
 import { productAssetOwner } from "../apps/provider.js";
+import { currentProductStates } from "../apps/builtin-switches.js";
+import { productChoices } from "../apps/product-choices.js";
+import { PRODUCT_KEYS, PRODUCT_PACKAGES } from "../apps/product-keys.js";
 import { currentConnections } from "./session-asset-access.js";
 import { confirmAgentResume, reopenForAgent } from "./session-agent-handoff.js";
 import { toolAllowed } from "../apps/grant.js";
@@ -21,7 +24,7 @@ import { appPluginManifest, APP_PLUGIN_MANIFEST_REL, assetDiskPath, assertOrigNa
   composeAssetFile, splitLeadingFrontmatter, type PreparedAppAsset } from "../apps/session-assets.js";
 import { subagentTools } from "../v6/record/run-kit.js";
 import { viewAppFor } from "../apps/app-view.js";
-import { listAttachedApps, sessionOwnerStrict } from "../apps/session-apps.js";
+import { listAttachedApps, listProductsOff, saveProductsOff, sessionOwnerStrict } from "../apps/session-apps.js";
 import type { LaunchPlan } from "./launch-plan.js";
 import {
   chosenForLaunch, checkSessionBinding, inheritedSessionAssets, pairedHookIds, protectPairedAssets, sameSessionAsset, supportsSessionAsset, type AssetSelection, type SessionAsset,
@@ -50,7 +53,7 @@ function selectionOf(plan: LaunchPlan): AssetSelection {
 }
 
 
-export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" | "harness" | "selection"> & { sessionId?: string; appId?: string | null; applied?: Stored["applied"]; catalogOnly?: boolean }) {
+export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" | "harness" | "selection"> & { sessionId?: string; appId?: string | null; applied?: Stored["applied"]; catalogOnly?: boolean; off?: readonly string[] }) {
   const { memberId, harness, selection } = input;
   // 담당 변경·은퇴 후에는 이전 담당의 전용 원본을 다시 읽지 않는다.
   // 새 담당의 원본은 최초 선택한 출처·판과 일치하는 경우에만 liveAssets에서 통과한다.
@@ -119,9 +122,9 @@ export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" 
     if (blocked || h.agent_key || isSeedHook(h.id) || sha256(h.source_code) !== h.content_hash) return false;
     return approved.some(a => a.appId === h.app_id && a.id === h.id && a.version === h.version + ":" + h.content_hash);
   });
-  // 앱을 지정한 대화에서는 제공받은 제품 자산도 해당 연결을 따라간다. 독립 배정은 별도로 확인한다.
+  // 기본 앱의 자산은 앱 선택과 상관없이 쓰고, 이 대화에서 끈 앱의 것만 뺀다. 독립 배정은 별도로 확인한다.
   // 시작 전에는 선택한 앱을 아래 준비 단계에서 검증하고, 실행 중에는 매번 동의·설치·연결을 다시 확인한다.
-  let active = new Set(selection.apps), detached = new Set<string>();
+  let active = new Set(selection.apps), detached = new Set(input.off);
   if (input.sessionId && input.applied) {
     const member=await getMember(memberId);
     if (member?.state!=="active") throw denied();
@@ -146,8 +149,7 @@ export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" 
     if(input.catalogOnly || !a.provider || a.provider==="core" || a.required) return true;
     const key=ruleKey(a.kind,a.id);
     if(rules.get(key)==="on" || agentRules?.get(key)==="on") return true;
-    if(active.has(a.provider)) return true;
-    return selection.apps===undefined && !detached.has(a.provider);
+    return active.has(a.provider) || !detached.has(a.provider);
   });
   return { hooks: activeHooks, files, components, catalog };
 }
@@ -240,11 +242,15 @@ export async function sessionAssetCatalog(user: LivelyUser, harness: string, age
     const source = (shown.source as { kind?: unknown } | null)?.kind;
     return { id: a.id, title: shown.title || a.id, source: typeof source === "string" ? source : null, version: shown.version };
   }));
+  // 켜진 기본 앱은 고르지 않아도 쓴다. 담당에서 뺀 앱은 이 대화에서 다시 켤 수 없으므로 싣지 않는다.
+  const [products, choices] = await Promise.all([getAppsByIds(PRODUCT_KEYS).then(currentProductStates), productChoices(agentKey)]);
+  const product_apps = PRODUCT_PACKAGES.filter(p => products.find(s => s.id === p.key)?.enabled && !choices.disabled(p.key)
+    && choices.explicit(p.key)?.mode !== "off").map(p => ({ id: p.key, title: p.label }));
   const selection = { apps: apps.map(a => a.id), skills: [], subagents: [], commands: [] };
   const available = await allowedAssets({ memberId: user.userId, agentKey, harness, selection, catalogOnly:true });
   const assets = available.catalog.map(a => ({ ...a, label: currentLabel(a, available),
     required: !!a.required, supported: supportsSessionAsset(a, harness) }));
-  return { harness, assets, apps, ...sessionAssetSupport(harness) };
+  return { harness, assets, apps, product_apps, ...sessionAssetSupport(harness) };
 }
 
 export interface PrepareAssets {
@@ -257,6 +263,8 @@ export interface PrepareAssets {
   isolated?: boolean;
   /** 선택하지 않은 새 대화도 실행 중 변경을 받을 수 있도록 자격의 범위를 고정한다. */
   pinScope?:boolean;
+  /** 이 대화에서만 끌 기본 앱. */
+  off?:readonly string[];
 }
 
 /** 시작 전 확정. 선택이 비어 있는 일반 대화·기존 전용 앱 세션에는 기존 경로가 그대로 적용된다. */
@@ -315,7 +323,10 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
       selection.tools ??= ceiling;
     }
   }
-  if (!Object.keys(selection).length && !old && !from?.apps.length && !input.pinScope) return undefined;
+  // 이어서 연 대화에서도 원래 대화에서 끈 기본 앱은 꺼 둔다.
+  const off = appId ? [] : from ? await listProductsOff(from.previousId) : input.off ?? [];
+  if (off.length && !from && !supportsSessionIsolation(harness)) throw new HttpError(400, sessionIsolationReason);
+  if (!Object.keys(selection).length && !old && !from?.apps.length && !off.length && !input.pinScope) return undefined;
   if (!runId || !plan.revision || plan.workspaceId !== workspace() || plan.sessionId !== preissued.id || !memberId) throw denied();
   // 전용 앱의 사전 동의·도구 상한을 일반 대화의 선택으로 넓히지 않는다.
   if (appId && (selection.apps?.some(id => id !== appId) || selection.hooks?.length || selection.guards?.length
@@ -333,7 +344,7 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   const installations = await appInstallations(bound);
   if (installations.length !== bound.length || old && installations.some(a => !matchesInstallation(old, a))) throw denied();
   const snapshot = Object.fromEntries(installations.map(a => [a.id, a.installation]));
-  const available = await allowedAssets({ memberId, agentKey, harness, selection: inspect });
+  const available = await allowedAssets({ memberId, agentKey, harness, selection: inspect, off });
   const visible = old ? liveAssets(old, await allowedAssets(old)) : [];
   let applied: Stored["applied"];
   try {
@@ -374,6 +385,7 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
         WHERE org_session_assets.member_id=EXCLUDED.member_id AND org_session_assets.ended_at IS NOT NULL
       RETURNING session_id`, [row.sessionId, memberId, runId, row.revision, harness, agentKey, row.appId, selection, applied]);
     if (!stored.rowCount) throw denied();
+    if (off.length) await saveProductsOff(db, row.sessionId, memberId, off);
     // 사람이 뗀 것은 다시 붙이지 않는다. 전용 앱은 자기 토큰만 사용한다.
     if (!appId && from && apps.length) {
       // 전환을 검사하는 동안 뗀 앱을 다시 붙이지 않는다. 원래 붙인 사람과 연결 시각을 유지한다.
@@ -473,21 +485,22 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   if (member?.state !== "active" || await sessionOwnerStrict(sessionId) !== memberId) throw denied();
   const switching = source.harness !== harness;
   if (switching && (!source.ended || !source.applied.endOwnerVerified)) throw denied();
-  // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 다시 켰을 때 기본 담당을
-  // 따르는 대화만 재판정한다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
+  // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 기본 담당을 따르는 대화는 다시 열 때 재판정한다.
+  // 담당을 쓸 수 있으면 그 담당으로, 쓸 수 없으면 담당 없이 연다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
   const { sessionAgentState, confirmSessionAgent } = await import("../v6/record/session-agent.js");
   const pending = source.applied.agentHandoff;
-  const current = !source.appId && (source.agentKey === null || pending) ? await sessionAgentState(sessionId, memberId) : null;
+  const current = !source.appId ? await sessionAgentState(sessionId, memberId) : null;
   const restore = source.agentKey === null && current?.followsDefault && current.usable ? current : null;
+  const release = !pending && source.agentKey !== null && current?.followsDefault && !current.usable && current.key === source.agentKey;
   if (pending && (!current || !restore && (current.usable ? current.key : null) !== source.agentKey)) throw denied();
   const { row, available } = switching ? await switchSelection(source, harness)
     : { row: { ...source }, available: await allowedAssets(source) };
-  if (restore) {
+  if (restore || release) {
     const { selectSessionAssets } = await import("./session-settings.js");
     const selection = { ...row.selection };
     row.applied = { ...row.applied, ...selectSessionAssets(row, available, selection, harness, true) };
     row.selection = selection;
-    row.agentKey = restore.key;
+    row.agentKey = restore?.key ?? null;
   }
   const present = liveAssets(row, available, true);
   const scope = prepared(row, available, present);
@@ -503,7 +516,7 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   await withTx(async db => {
     if (source.applied.agentHandoff) await confirmAgentResume(db,sessionId,memberId,source.applied.agentHandoff,targetId,restore?.key);
     if (switching) await verifySwitch(db, source, harness);
-    if ((restore || pending) && current && !await confirmSessionAgent(db, memberId, current)) throw denied();
+    if ((restore || release || pending) && current && !await confirmSessionAgent(db, memberId, current)) throw denied();
     // 설정을 읽은 뒤 같은 번호가 다시 열렸거나 소유·판·선택이 바뀌었다면 덮어쓰지 않는다.
     const same = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
         AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6 AND (ended_at IS NOT NULL)=$7
@@ -638,6 +651,7 @@ export async function sessionAssetsFor(user: LivelyUser, sessionId: string) {
 async function currentAssets(row: Stored,user: LivelyUser) {
   const sessionId=row.sessionId;
   const attached = new Set((await listAttachedApps(sessionId)).map(a => a.app_id));
+  const off = row.appId ? [] : await listProductsOff(sessionId);
   const ids = row.appId ? [row.appId] : row.selection.apps ?? [...attached];
   const states = await Promise.all(ids.map(id => appState(id, user, attached.has(id) || id === row.appId, row.selection, row)));
   const apps = states.filter(a => a.state !== "hidden");
@@ -655,6 +669,7 @@ async function currentAssets(row: Stored,user: LivelyUser) {
   return { sessionId, runId: row.runId, revision: row.revision, harness: row.harness, ended: row.ended,
     startAppId: apps.some(a => a.id === row.appId) ? row.appId : null, appsRestricted: row.selection.apps !== undefined,
     ...(row.selection.tools === undefined ? {} : { tools: row.selection.tools }),
+    ...(off.length ? { apps_off: PRODUCT_PACKAGES.filter(p => off.includes(p.key)).map(p => ({ id: p.key, title: p.label })) } : {}),
     apps, active: active.filter(visible).map(a => ({ ...a, label: currentLabel(a, available) })), excluded, restartRequired };
 }
 

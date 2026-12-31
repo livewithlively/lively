@@ -67,3 +67,9 @@ test("D1~D3 처음 수집 끝 — 칸이 없으면 그대로 · 처음 시각만
   const first = W({ collect_done_at: "2026-10-17T01:00:00.000Z" });
   assert.equal(withCollectDone(first, at), first, "D3 이미 찍힌 표식은 그대로(같은 값)");
 });
+
+test("K5 (#6933) 받았는지 확인하는 중인 지시도 옮긴다 — 안 옮기면 리브가 받기 전에 시작했다고 말한다", () => {
+  const distill_sent = { run: "s1", outbox: 2 };
+  assert.deepEqual(carryWelcomeProgress(W({ session_id: "s1", distill_at: "d", distill_sent })).distill_sent, distill_sent);
+  assert.equal("distill_sent" in carryWelcomeProgress(W({ session_id: "s1", distill_at: "d", distill_sent: null })), false);
+});

@@ -41,6 +41,10 @@ export async function loadRun(runId: string): Promise<RunRow | null> {
   return r ? viewOf(r) : null;
 }
 
+/** 그 실행을 맡은 에이전트의 키. */
+export const runAgentKey = async (run: Pick<RunRow, "agentId">): Promise<string | null> =>
+  ((await itemsPool.query("SELECT key FROM agent WHERE id=$1", [run.agentId])).rows[0] as { key: string } | undefined)?.key ?? null;
+
 /**
  * 같은 신원과 자리에서만 판을 다시 쓴다. 동시에 들어온 판정도 이 조건을 건너뛰지 못한다.
  *  답을 볼 범위(output)는 개인 자료를 읽지 않은 실행만 자리를 따라간다 — 읽은 뒤에 좁아진 범위를 다시 부르기로 넓히지 못한다.

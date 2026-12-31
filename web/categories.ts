@@ -48,7 +48,7 @@ async function renderCategories(view: any) {
 
 async function renderCategoriesInner(view: any, withHead: boolean) {
   const canEdit = hasScope('context');
-  view.replaceChildren(skeleton('분류체계를 불러오는 중'));
+  view.replaceChildren(skeleton('분류를 불러오는 중'));
 
   let cats: any[] = [], repos: string[] = [], groups: CatGroup[] = [];
   try {
@@ -63,16 +63,16 @@ async function renderCategoriesInner(view: any, withHead: boolean) {
     repos = repoRes; groups = grpRes;
   } catch (e) {
     view.replaceChildren(...[
-      withHead ? pageHead('분류체계', null, [], '분류체계') : null,
-      errorNote(e, '분류체계를 불러오지 못했습니다'),
+      withHead ? pageHead('분류', null, [], '분류') : null,
+      errorNote(e, '분류를 불러오지 못했습니다'),
     ].filter(Boolean));
     return;
   }
 
   const reload = () => renderCategoriesInner(view, withHead);
   const head = withHead
-    ? pageHead('분류체계',
-        '지식과 프로젝트를 어떤 갈래로 나눌지 정합니다. 정의가 오래되면 여기서 먼저 드러납니다.', [], '분류체계')
+    ? pageHead('분류',
+        '지식과 프로젝트를 어떤 갈래로 나눌지 정합니다. 정의가 오래되면 여기서 먼저 드러납니다.', [], '분류')
     : el('p', { class: 'admin-hint' },
         '지식과 프로젝트를 어떤 칸으로 나눌지 정합니다. 자료를 증류할 때 여기 적힌 정의(범위·규칙)를 기준으로 칸을 고르므로, 정의가 비면 그 기준도 없습니다.');
 

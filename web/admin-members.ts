@@ -264,7 +264,7 @@ function openRoleMigration(detail) {
     paint(host, group('남은 구성원 ' + plan.total + '명', { note: migrationSummary(plan.counts).replace('옮기지 않음', '그대로 둠') }, plan.members.length ? clip(plan.members.map(person), 30) : none()),
       group('전환하면', { help: '데이터베이스는 지금 조회하던 범위 그대로 지정됩니다. 모두로 지정되면 나중에 등록하는 것도 조회합니다.' },
         row('빠지는 권한을 개인 권한으로 남기기', null, toggle(keep, (on) => { keep = on; return load(); })),
-        row('더 많은 자료를 읽게 되는 앱', { help: '구성원이 연결한 앱은 전환한 뒤 지식과 메모리, 분류체계와 공유폴더를 함께 읽습니다. 둘 중 하나만 허락했어도 둘 다 읽습니다.' }, value(apps ? apps + '명이 연결한 앱' : '없음'))));
+        row('더 많은 자료를 읽게 되는 앱', { help: '구성원이 연결한 앱은 전환한 뒤 지식과 메모리, 분류와 공유폴더를 함께 읽습니다. 둘 중 하나만 허락했어도 둘 다 읽습니다.' }, value(apps ? apps + '명이 연결한 앱' : '없음'))));
   };
   const w = dialog({ title: '옛 권한 전환', kind: 'side', body: host, foot: () => button('고른 구성원 전환', () => move([...picked]), 'primary') });
   paint(host, loading());

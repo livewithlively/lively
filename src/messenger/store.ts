@@ -55,13 +55,18 @@ export async function claimAndPut(c: Conv, key: string, altKey: string | null, k
     }
     if (opens) await dataStores.agents(db).query(`INSERT INTO ${T_CONV}(installation_id, conversation_key) VALUES ($1,$2) ON CONFLICT (tenant_id, installation_id, conversation_key) DO NOTHING`, [c.install, c.key]);
     const p = inbound.signal.place;
+    const route = inbound.routeSeq && await countsRoutes(db) ? [inbound.agentKey, inbound.routeSeq] : [];
     await dataStores.agents(db).query(
-      `INSERT INTO ${T_IN}(installation_id, event_key, conversation_key, channel, ts, root, scope, sender, signal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
+      `INSERT INTO ${T_IN}(installation_id, event_key, conversation_key, channel, ts, root, scope, sender, signal${route.length ? ", agent_key, route_seq" : ""}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb${route.length ? ",$10,$11" : ""})
        ON CONFLICT (tenant_id, installation_id, event_key) DO NOTHING`,
-      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);   // 봇 글이면 보낸 쪽은 그 봇의 id 다
+      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound), ...route]);   // 봇 글이면 보낸 쪽은 그 봇의 id 다
     return "stored";
   });
 }
+/** 어느 규칙의 글인지 적는 칸이 있나 — 배포 중에는 칸을 만들기 전의 표로 먼저 돈다. 그때도 글은 받는다. 한 번 보이면 다시 묻지 않는다. */
+let routeColumns = false;
+const countsRoutes = async (db: Db): Promise<boolean> => (routeColumns ||= ((await db.query(
+  `SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('${T_IN}') AND attname = 'route_seq' AND NOT attisdropped`)).rowCount ?? 0) > 0);
 /** 규칙을 선택한 뒤 수신함에 넣기 전과 실제 실행 직전에 확인한다.
  * 구판에서 이미 받은 요청은 규칙 번호·판이 없을 수 있으므로 생성 시각과 당시의 외부 허용도 대조한다. */
 async function checkRoute(db: Db, install: string, inbound: Inbound, row?: InboxRow): Promise<boolean> {
@@ -82,6 +87,9 @@ async function checkRoute(db: Db, install: string, inbound: Inbound, row?: Inbox
   return !!found[0] && (!routeVersion || routeRevision(found[0]) === routeVersion);
 }
 export const routeStillAssigned = (row: InboxRow): Promise<boolean> => checkRoute(itemsPool,row.install,row.inbound,row);
+
+/** 안내에 적을 에이전트 이름. */
+export const agentName = async (key: string): Promise<string> => str((await rows(`SELECT name FROM agent WHERE key = $1`, [key]))[0]?.name) ?? key;
 
 export async function conversationExists(c: Conv): Promise<boolean> {
   return (await rows(`SELECT 1 FROM ${T_CONV} WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key])).length > 0;

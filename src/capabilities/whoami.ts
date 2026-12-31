@@ -101,7 +101,7 @@ const me: Capability = {
       // #5827 — 에이전트가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 「에이전트」 앱을 세운다(web/lib/state.ts featureOn).
       product_apps: products,
       developer_preview: previewHere() && preview?.enabled === true && preview.status === "active",
-      agent_record: products?.find(entry => entry.id === "agent-record")?.enabled ?? (agentRecord === true),
+      agent_record: products?.find(entry => entry.id === "agent-record")?.modules.agents ?? (agentRecord === true),
       // #5975 — 「애자일」 앱을 쓰나(기본 켜짐). 화면은 true 일 때만 그 앱을 세운다(featureOn).
       agile: products?.find(entry => entry.id === "projects")?.modules.agile ?? (agileOn === true),
       // #5918, #6283 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 앱 · [나] 창의 줄을 세운다(featureOn).

@@ -6753,6 +6753,11 @@ export async function connectNow() {
     if (AUTOSEND && !autosendDone) { autosendDeadline = Date.now() + 12000; autosendLastOut = Date.now(); scheduleAutosend(); }
   };
   sock.onmessage = (e) => {
+    //  #6933 — 담당이 바뀐 대화라 서버가 Enter를 넘기지 않았다(서버의 submit-gate). 하네스의 출력은 바이너리로만 온다.
+    if (typeof e.data === 'string' && e.data.startsWith('{"t":"held"')) {
+      toast('담당이 바뀌어 보내지 않았습니다. 세션 담당에서 대화를 다시 열어야 합니다. 쓴 글은 입력칸에 남아 있으니 다시 열기 전에 복사하세요.');
+      return;
+    }
     const bytes = (e.data instanceof ArrayBuffer) ? new Uint8Array(e.data) : (typeof e.data === 'string' ? new TextEncoder().encode(e.data) : null);
     if (!bytes) return;
     denyRetries = 0;   // 서버가 실제로 바이트를 보냈다 = 입장 허가 확정(onopen 은 4403 거부에서도 뜬다 — 위 머리말)

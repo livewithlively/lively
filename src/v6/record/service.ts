@@ -302,6 +302,8 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
     //  #6666 — 도는 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 된다. 책임자 혼자 정하지 않는다. 모델 · 생각 깊이만 바꾸는 것은 종전대로 책임자가 정한다.
     if (cr.kind === "agent_change" && cr.payload?.patch && "run_setup" in cr.payload.patch && withChoice(agent.run_setup, cr.payload.patch.run_setup).node !== runChoiceOf(agent.run_setup).node) return "role:admin";
     if (cr.kind === "agent_change" && cr.payload?.patch && needsDutyNodeApproval(agent,cr.payload.patch)) return "role:admin";
+    // 관리자가 끈 슬랙 호출을 다시 켜는 일은 관리자가 판정한다.
+    if (cr.kind === "agent_change" && cr.payload?.slack_rule?.admin) return "role:admin";
     //  #6666 — 기본 에이전트의 이름 · 맡은 역할은 구성원 모두의 세션 첫머리에도 실린다(org/delivery/publish). 공통 문구를 고치는 것과 같은 일이라, 그것과 같이 관리자가 판정한다.
     if (cr.kind === "agent_change" && cr.payload?.patch && ["name", "charter_md"].some((k) => k in cr.payload.patch) && (await (await import("./default-agent.js")).isDefaultAgent(q, agent.id))) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
@@ -674,6 +676,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const applied = await applyTriggerChange(q, cr, by);
         await setBefore({ work_trigger: applied.before });
         return { out: { trigger: applied.after, agent_id: cr.target_id }, note: "업무 호출 규칙을 변경했습니다." };
+      }
+      if (p.slack_rule) {
+        const applied = await (await import("./slack-rule.js")).applySlackRule(q, c, cr, by);
+        await setBefore({ slack_rule: applied.before });
+        return { out: { trigger: applied.after, agent_id: cr.target_id }, note: "슬랙 호출 규칙을 변경했습니다." };
       }
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
       const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "tools", "like_member", "tools_off", "routines", "requesters", "writes", "run_setup"];

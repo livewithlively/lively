@@ -219,7 +219,21 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     chk("앱 동의를 회수한 뒤 담당 교체가 거절되면 담당·권한·안내문 판이 모두 유지된다",
       deniedAttach===403 && before.active==="liv" && JSON.stringify(failedAttach)===JSON.stringify(before),{before,failedAttach,deniedAttach});
     await revoke(false);
+    // 사람이 답변을 멈춰 끝났다는 보고 없이 남은 요청이다. 하네스가 쉬는 것이 보이면 닫고 담당을 바꾼다.
+    await inT(async()=>observeInput(await getSessionState(id),"stopped-by-person"));
+    await sql("UPDATE session_run SET updated_at=now()-interval '1 minute' WHERE session_id=$1 AND ended_at IS NULL",[id]);
+    const reports=async phase=>{
+      node.ws.send(JSON.stringify({t:"state",sessions:[{id,owner:"alpha",harness:"claude",kind:"human",invites:[],agentState:"offline",
+        working:phase==="busy",lastReport:{phase,at:Math.floor(Date.now()/1000),bg:0,wake:0,cron:0}}]}));
+      if (!await until(()=>inT(()=>nodeSessionRow(node.id,id)?.lastReport?.phase===phase))) throw Error("단계 보고를 받지 못했습니다.");
+    };
+    await reports("busy");
+    const working=await change("agent-b").then(()=>200,e=>e.status);
+    await reports("idle");
     const switched=await change("agent-b"), next=await assignment();
+    const left=await sql("SELECT state,settings->>'closed' AS why FROM session_run WHERE session_id=$1 ORDER BY id DESC LIMIT 1",[id]);
+    chk("끝났다는 보고 없이 남은 요청은 하네스가 쉴 때만 중단으로 닫고 담당을 바꾼다",
+      working===409 && left[0]?.state==="interrupted" && left[0].why==="quiet",{working,left});
     let sent=false;
     const lateInput=await inT(()=>acceptPrompt(id,async()=>{sent=true;})).then(()=>200,e=>e.status);
     const reclaimAs=agent=>inT(()=>requireHandoffReclaim(id,"alpha",agent)).then(()=>200,e=>e.status);
@@ -332,6 +346,30 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
         undo.detached && !undo.handoff_pending && kept.ended && kept.agentKey==="liv" && !kept.applied.agentHandoff && !undo.context_md);
       await sql("UPDATE agent SET stage='working' WHERE key='agent-b'");
       chk("복귀를 마친 보관 세션에 일반 변경을 다시 허용하지 않는다",await change("agent-b").then(()=>false,e=>e.status===403));
+    }
+    {
+      const {listProductsOff}=await at("apps/session-apps.js");
+      const inside=async session=>inT(async()=>verifyDbToken(await mintSessionMcpToken("alpha",session)));
+      const toolsOf=async session=>{const caller=await inside(session);return inT(()=>sessionToolFilter(caller));};
+      const pick={apps:["project-files"]};
+      await ask({session_assets:pick});
+      const usual=await toolsOf(openings.at(-1).id);
+      chk("설치 앱을 골라 연 새 대화에서도 켜진 기본 앱의 도구를 쓴다",
+        usual("knowledge_get") && usual("project_get_v6") && usual("store_query","project-files") && !usual("store_query","other"));
+      const parsed=route.parse({body:{...body,session_assets:{...pick,apps_off:["projects"]}}});
+      await inT(()=>create.handler(parsed,user));
+      const narrowed=openings.at(-1).id, limited=await toolsOf(narrowed);
+      chk("새 대화를 열 때 끈 기본 앱만 그 대화에서 빠진다",
+        limited("knowledge_get") && !limited("project_get_v6") && limited("store_query","project-files") &&
+        (await inT(()=>listProductsOff(narrowed))).join()==="projects");
+      const parent=await inside(narrowed);
+      await inT(()=>create.handler({...body,session_assets:pick},parent,{session:narrowed}));
+      const child=openings.at(-1).id;
+      chk("그 대화의 AI가 연 새 대화에서도 끈 앱은 꺼져 있다",child!==narrowed && !(await toolsOf(child))("project_get_v6") &&
+        (await inT(()=>listProductsOff(child))).join()==="projects");
+      const total=openings.length;
+      const rejected=await ask({harness:"cursor",session_assets:{apps_off:["projects"]}}).then(()=>200,e=>e.status);
+      chk("대화별로 도구를 제한할 수 없는 실행 도구에서는 끈 앱을 무시하고 열지 않는다",rejected===400 && openings.length===total,rejected);
     }
   } finally {await close();}
 });

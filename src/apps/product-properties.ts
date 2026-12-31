@@ -9,6 +9,7 @@ import type { LivelyUser } from "../context.js";
 import type { SessionAsset,Exclusion } from "../agent-runtime/session-asset-plan.js";
 import { supportsSessionAsset } from "../agent-runtime/session-asset-plan.js";
 import { getStored,boundTools } from "../agent-runtime/session-asset-access.js";
+import { listProductsOff } from "./session-apps.js";
 import type { sessionAssetsFor } from "../agent-runtime/session-assets.js";
 
 type Actual=NonNullable<Awaited<ReturnType<typeof sessionAssetsFor>>>;
@@ -26,8 +27,8 @@ export async function productSession(info:AppDetail,user:LivelyUser,session?:Act
   const row=await getStored(info.session_id);
   if (!row || row.memberId!==user.userId || row.ended || row.runId!==session.runId ||
       row.revision!==session.revision) return null;
-  const tools=await boundTools(row,user,row.appId);
-  return {row,tools};
+  const [tools,off]=await Promise.all([boundTools(row,user,row.appId),listProductsOff(row.sessionId)]);
+  return {row,tools,off:new Set(off)};
 }
 
 // 목록에는 공개된 이름과 판만 싣고, 실제 내용과 해시는 이 자리에서만 대조한다.
@@ -50,7 +51,7 @@ export async function describeProductAssets(info:AppDetail,product:ProductPackag
   for(const r of rows.rows) {
     if (productAssetOwner(r.kind,r.id)!==product.key) continue;
     const rule=rules.get(ruleKey(r.kind,r.id))??null;
-    const workspace=info.status==="active" && r.enabled && !choices.disabled(product.key);
+    const workspace=(product.install==="required" || info.status==="active") && r.enabled && !choices.disabled(product.key);
     const permitted=effectiveVisible({enabled:workspace,targetMembers:r.target_members,memberId:user.userId,
       override:typeof r.pref==="boolean"?r.pref:null,rule});
     const assigned=current?.row.agentKey ? choices.asset(r.kind,r.id) : null;
@@ -67,6 +68,11 @@ export async function describeProductAssets(info:AppDetail,product:ProductPackag
       if (session?.ended) Object.assign(item,{applied:false,reason:"대화가 끝났습니다."});
       else if (!current) item.reason??="이 대화에서 적용한 판을 확인하지 못했습니다.";
       else if (!allowed) item.applied=false;
+      else if (current.off.has(product.key)) {
+        // 훅은 바로 멈춘다. 대화마다 따로 고르지 않은 스킬 파일은 실행 도구의 공용 폴더에 남아 있을 수 있다.
+        const key=names[r.kind] as "hooks"|"skills"|"subagents"|"commands";
+        Object.assign(item,{selected:false,applied:r.kind==="hook"||current.row.selection[key] ? false : null,reason:"이 대화에서 앱을 껐습니다."});
+      }
       else if (active) {
         item.selected=true;
         item.applied=active.version===version;

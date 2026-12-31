@@ -464,7 +464,7 @@ async function peers(requester: Requester) {
   if (requester.trigger !== "message" || requester.actor.kind !== "person" || requester.actor.standing !== "member" || !member || !await livePerson(member)) return [];
   const { teamsOfMember } = await import("./agent-run.js");
   const teams = await teamsOfMember(member);
-  const { rows } = await itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
+  const { rows } = await itemsPool.query("SELECT key, name, requesters, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
   return rows.filter(a => personMayRequest(effectiveRequesters(a.requesters), member, teams, a.sponsor_member))
     .map(a => ({ key: String(a.key), name: plainText(a.name, 100) }));
 }

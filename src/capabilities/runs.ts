@@ -6,6 +6,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
 import { itemsPool, q } from "../db/client.js";
 import { inId, outId } from "../agent-runtime/plan.js";
+import { requestPreferences } from "../agent-runtime/entry-settings.js";
 import { cancelRun, fromConversation, getRun, listRuns, sayToRun, startRun, type RunInfo, type RunsDeps } from "../agent-runtime/runs.js";
 import { requireAppTool, requireMcpTool } from "../apps/principal.js";
 import { capAllowed, capDenialText } from "./cap-permission.js";
@@ -56,7 +57,8 @@ const startInput = {
   to: z.string().max(200).describe("맡길 곳 — agent(워크스페이스의 기본 에이전트를 지금 깨운다) · agent:<key> · node(빈 노드) · node:<노드 id> · schedule:<정기 업무 id>(지금 한 번) · session:<세션 id>(그 세션에 말하기)"),
   prompt: z.string().max(100_000).optional().describe("할 일 — node · session 에만 준다. 에이전트는 깨어나 스스로 정하고, 정기 업무는 적어 둔 지시로 돈다"),
 };
-const sayInput = { ref: REF, text: z.string().min(1).max(100_000).describe("보낼 말") };
+const sayInput = { ref: REF, text: z.string().min(1).max(100_000).describe("보낼 말"),
+  request_settings: requestPreferences.optional().describe("이번 말에만 적용할 답변 방식. 다음 말에는 남지 않는다") };
 const refInput = { ref: REF };
 const parseRefOf = (req: { params?: unknown }): Record<string, unknown> => ({ ref: String((req.params as Record<string, string> | undefined)?.ref ?? "") });
 
@@ -85,8 +87,8 @@ export const runsCapabilities: Capability[] = [{
   name: "run_say", title: "도는 실행에 말 보태기",
   description: "도는 실행에 말을 보탠다. 지금은 내 세션만 받는다 — 그 밖의 길은 can.say 의 까닭을 그대로 돌려준다(메신저에서 맡긴 일은 그 대화에서 이어 말한다).",
   scope: null, mutates: true, input: sayInput,
-  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/runs/:ref/say"], parse: (req) => ({ ...parseBody({ text: sayInput.text })(req), ...parseRefOf(req) }) }] },
-  handler: async (i: any, user: LivelyUser, ctx) => sayToRun(i.ref, i.text, depsFor(user, ctx)),
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/runs/:ref/say"], parse: (req) => ({ ...parseBody({ text: sayInput.text, request_settings: sayInput.request_settings })(req), ...parseRefOf(req) }) }] },
+  handler: async (i: any, user: LivelyUser, ctx) => sayToRun(i.ref, i.text, depsFor(user, ctx), i.request_settings),
 }, {
   name: "run_cancel", title: "실행 멈추기",
   description: "도는 일을 멈춘다. 세션이면 지금 하던 턴만 끊는다(세션은 남는다). 곧바로 멈추지 않으면 state 가 stopping 이다 — 멈춘 뒤에 cancelled 가 된다.",

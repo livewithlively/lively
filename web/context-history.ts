@@ -1,8 +1,10 @@
 // 세션과 지식을 함께 읽을 수 있는 기록만 서버가 돌려준다. 개인 기억과 실행 원문은 조회하지 않는다.
 import { api, el, relTime } from './core.js';
+import { RECALL_HOOK, openHookAudience } from './admin-hooks-assets.js';
+import { loadAdmin } from './admin-rerender.js';
 import { openRouteMsg } from './lib/open-route.js';
 import { sessionChoice } from './session-choice.js';
-import { button, group, loading, none, notice, row } from './settings-ui.js';
+import { button, group, loading, none, notice, row, toggle, value } from './settings-ui.js';
 
 type HistoryView = 'records' | 'recall';
 interface Entry {
@@ -36,6 +38,20 @@ function historyRow(item: Entry) {
   return row(name, { sub: status }, el('time', { datetime: item.at, title: item.at, text: relTime(item.at) }), session);
 }
 
+/** 자동 소환을 켜고 끄는 줄. 훅을 고칠 수 있는 사람에게만 서버가 훅 목록을 보내므로 그 밖에는 줄이 없다. */
+async function recallRows(redraw: () => void): Promise<HTMLElement[]> {
+  const hook = ((await loadAdmin().catch(() => null))?.orgHooks || []).find((h: any) => h.id === RECALL_HOOK);
+  if (!hook) return [];
+  const name = '요청에 맞는 지식 자동 소환', n = hook.target_members?.length || 0;
+  return [
+    row(name, { help: '요청을 보내면 관련된 지식을 찾아 AI에게 함께 보냅니다. 구성원의 다음 대화부터 적용됩니다.' }, toggle(hook.enabled !== false, async (on) => {
+      await api('/api/ui/org/hook', { method: 'POST', body: JSON.stringify({ id: RECALL_HOOK, enabled: on }) });
+      hook.enabled = on;
+    }, { label: name })),
+    row('받는 사람', null, value(n ? n + '명' : '모두', 'mut'), button('바꾸기', () => openHookAudience(RECALL_HOOK, redraw), '', { label: '받는 사람 바꾸기' })),
+  ];
+}
+
 export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
   requests.get(view)?.abort();
   const controller = new AbortController();
@@ -44,6 +60,7 @@ export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
   const root = el('div', { class: 'ctx-history' });
   view.replaceChildren(root);
   let ticket = 0;
+  const fromSettings = new URLSearchParams(location.hash.split('?')[1]).get('from') === 'settings';
   const show = async (session: string, label: string) => {
     const current = ++ticket;
     const list = el('div', {});
@@ -81,9 +98,11 @@ export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
       }
     };
     const recall = kind === 'recall';
-    const settings = link(recall ? '소환 설정' : '기록 요청 설정', '#/context/deliver/' + (recall ? 'work' : 'stop'));
+    const right = !recall ? link('기록 요청 설정', '#/context/deliver/stop') : fromSettings ? link('전체 설정으로 돌아가기', '#/system/inject') : null;
+    const rows = recall ? await recallRows(() => void show(session, label)) : [];
+    if (signal.aborted || ticket !== current) return;
     const picker = sessionChoice(session, label, choose, signal);
-    root.replaceChildren(group(recall ? '지식 소환' : '세션 기록', { right: settings }, ...picker),
+    root.replaceChildren(group(recall ? '지식 소환' : '세션 기록', { right }, ...rows, ...picker),
       group(recall ? '소환한 지식과 제외한 지식' : '저장하고 읽은 지식', { foot: next }, list));
     await load(1);
   };

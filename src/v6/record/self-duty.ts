@@ -130,10 +130,10 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
 }
 
 /** 실제 확정 때와 같은 판정자를 쓴다. 책임자가 사전 승인 담당을 따로 지정할 수 있다. */
-export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null, patch:Row={}) {
+export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null, patch:Row={}, more:Row={}) {
   if (by) return "apply";
   if (viaOf(c) !== "human" || !apply) return "review";
-  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {patch} });
+  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {patch,...more} });
   return await humanMayApply(c, judge) ? "apply" : "review";
 }
 

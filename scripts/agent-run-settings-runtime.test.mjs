@@ -140,14 +140,27 @@ async function run() {
   const shortcuts = RS.injectionShortcuts(() => { closes++; });
   document.body.append(shortcuts);
   check(!shortcuts.querySelector('textarea,input,select,[role=switch]'), '전체 설정에는 두 번째 주입 편집기가 없음');
-  for (const [label, page] of [['세션 시작', 'start'], ['작업 중', 'work'], ['응답을 마칠 때', 'stop'], ['키트 자동 업데이트', 'kit'], ['기타 이벤트', 'events']]) {
+  for (const [label, page] of [['세션 시작', 'start'], ['작업 중', 'work'], ['응답을 마칠 때', 'stop'], ['기타 이벤트', 'events']]) {
     const before = closes;
     byLabel(label + ' 열기')?.click();
     check(closes === before + 1 && location.hash === '#/context/deliver/' + page + '?from=settings', label + '은 브레인에서 열기');
   }
+  byLabel('지식 소환 열기')?.click();
+  check(location.hash === '#/context/recall?from=settings', '지식 소환은 브레인에서 열기');
+  check(!byLabel('키트 자동 업데이트 열기'), '키트 자동 업데이트는 전체 설정의 일반에만 있음');
+  RS.state.me = { agent_record: true };
+  const linked = RS.injectionShortcuts(() => { closes++; });
+  document.body.append(linked);
+  linked.querySelector('[aria-label="실행 안내문 열기"]')?.click();
+  check(location.hash === '#/agents?tab=defaults&from=settings' && !win(), '실행 안내문은 에이전트의 공통 설정에서 열기');
+  linked.remove();
+  RS.state.me = { agent_record: false };
   check(!writes.length, '설정 이동은 조직의 문구나 훅을 저장하지 않음');
-  byLabel('공통·목적별 실행 안내문 열기')?.click();
   shortcuts.remove();
+  const off = RS.injectionShortcuts(() => { closes++; });
+  document.body.append(off);
+  off.querySelector('[aria-label="실행 안내문 열기"]')?.click();
+  off.remove();
   await wait();
   check(byLabel('공통 안내문').value === '공통' && byLabel('실행 목적').options.length === 8, '공통과 여덟 목적');
   set('공통 안내문', '수정한 공통');

@@ -11,7 +11,7 @@ const code = buildSync({
   stdin: { contents: "export * from './web/lib/product-routes.ts'", resolveDir: root, loader: 'ts' },
   bundle: true, write: false, format: 'esm',
 }).outputFiles[0].text;
-const { productEntry, trashEntry } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const { productEntry, productTabTitle, trashEntry, trashHref } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 for (const [key, expected] of Object.entries({
   works: '#/', 'company-brain': '#/app/knowledge', 'agent-record': '#/agents', projects: '#/app/projects2',
   browser: '#/open/browser',
@@ -28,6 +28,15 @@ for (const [name, kind] of Object.entries({ archive: 'sess', projects2: 'proj', 
   assert.equal(trashEntry(name).href, '#/trash?tab=' + kind);
 }
 assert.equal(trashEntry('builder'), null);
+// 앱 안의 [휴지통]은 그 화면에서 지운 것이 있는 앱별 휴지통을 연다. 앱이 없는 화면만 전체 휴지통을 연다.
+for (const [app, screens] of Object.entries({
+  'company-brain': { knowledge: 'know', context: 'know', sources: 'src', taxonomy: 'category' },
+  'agent-record': { agents: 'sess', terminal: 'sess', sessions: 'sess', archive: 'sess', automation: 'sess' },
+  projects: { projects2: 'proj', agile: 'proj' },
+})) for (const [screen, kind] of Object.entries(screens)) assert.equal(trashHref(screen), `#/trash?tab=${kind}&app=${app}`);
+for (const screen of ['builder', 'trash', 'home', '']) assert.equal(trashHref(screen), '#/trash');
+assert.deepEqual(['company-brain', 'agent-record', 'projects', ''].map(app => productTabTitle('#/trash?tab=src&app=' + app)),
+  ['컴퍼니 브레인 휴지통', '에이전트 휴지통', '프로젝트 휴지통', undefined]);
 console.log('대표키·이전 주소·원본 앱 구분 통과');
 const chrome = findChrome();
 if (!chrome) {
@@ -39,6 +48,9 @@ const bundle = buildSync({
     "export { mount } from './apps/builtin/trash/ui/main.ts'",
     "export { aliasRoute } from './web/v2/apps.ts'",
     "export { state } from './web/core.ts'",
+    "export { buildWikiDoc } from './web/wiki-doc.ts'",
+    "export { wkSurfaceTabs } from './web/wiki-table.ts'",
+    "export { trashProject } from './web/v2/side.ts'",
   ].join('\n') },
   alias: LIVELY_NAMES, loader: { '.css': 'empty' }, bundle: true, write: false, format: 'iife',
   globalName: 'RT', target: 'es2022', define: { 'import.meta.url': 'location.href' }, logLevel: 'silent',
@@ -81,6 +93,7 @@ async function run() {
       if (denied) { denied = false; return json({ error: '복원 권한이 없습니다.' }, 403); }
       return json({ ok: true });
     }
+    if (path === '/api/ui/knowledge/gone') return json({ error: '없음' }, 404);
     if (path === '/api/ui/deleted') {
       const origin = u.searchParams.get('entity');
       if (failing && origin === 'knowledge') return json({ error: '비공개 제목' }, 403);
@@ -152,9 +165,17 @@ async function run() {
   click(confirm(), '취소'); await wait();
   tab(3).click(); await wait();
   check(host.textContent.includes('시험 지식 본문') && host.textContent.includes('연결 2건'), '지식 미리보기와 복구 범위');
+  const names = () => [...host.querySelectorAll('button')].filter(b => !b.hidden).map(b => b.textContent);
+  const choose = () => { const box = $('.v2-trash-klist input[type=checkbox]'); box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); };
+  choose();
+  check(names().includes('완전 삭제…') && names().includes('지식 비우기') && names().includes('완전 삭제'), '지식은 하나씩, 골라서, 한꺼번에 완전 삭제');
   tab(4).click(); await wait();
   check(host.textContent.includes('시험 분류') && host.textContent.includes('연결 5건')
     && !host.textContent.includes('숨긴 분류') && !host.textContent.includes('시험 지식 본문'), '같은 키의 분류와 지식을 구별하고 잠긴 분류 숨김');
+  // 서버는 분류의 완전 삭제를 받지 않는다(content_purge). 늘 실패하는 단추를 두지 않고 복원만 둔다.
+  choose();
+  check(names().includes('선택 해제') && names().filter(x => x === '복원').length === 2, '분류는 하나씩, 골라서 복원');
+  check(!names().some(x => /완전 삭제|비우기/.test(x)), '분류에는 완전 삭제와 비우기를 두지 않음 ' + names().join());
   hidden = true;
   click($('.v2-trash-read'), '복원'); await wait();
   check(writes.length === 3 && !document.querySelector('#toasts')?.textContent.includes('비공개 본문'), '복원 직전 권한 변경 시 비공개 상세를 노출하거나 복원하지 않음');
@@ -170,8 +191,9 @@ async function run() {
   const leave = RT.mount(host, { shell });
   tab(0).click();
   check(active(0) && location.hash === '#/trash', '기존 통합 휴지통 주소 보존');
+  check($('h1').textContent === '전체 휴지통' && !host.textContent.includes('undefined'), '통합 휴지통의 이름 ' + $('h1').textContent);
   leave();
-  const scoped = async (app, kind, origins, count) => {
+  const scoped = async (app, kind, origins, count, name) => {
     reads.length = 0;
     route = '#/trash?app=' + app + '&tab=' + kind;
     history.replaceState(history.state, '', route);
@@ -180,6 +202,8 @@ async function run() {
     const unmount = RT.mount(host2, { shell });
     await wait();
     const tabs = host2.querySelectorAll('[role=tab]');
+    check(host2.querySelector('h1').textContent === name, app + ' 휴지통의 이름 ' + host2.querySelector('h1').textContent);
+    check([...host2.querySelectorAll('a')].some(a => a.textContent === '전체 휴지통' && a.getAttribute('href') === '#/trash'), app + '에서 전체 휴지통으로 가는 길');
     check(tabs.length === count && [...tabs].some(t => t.getAttribute('aria-selected') === 'true'), app + ' 휴지통만 표시');
     check(reads.slice().sort().join() === origins.slice().sort().join(), app + '에서 필요한 원본만 읽음 ' + reads.join());
     if (app === 'company-brain') {
@@ -191,9 +215,20 @@ async function run() {
     unmount();
     host2.remove();
   };
-  await scoped('agent-record', 'sess', [], 1);
-  await scoped('projects', 'proj', ['project'], 1);
-  await scoped('company-brain', 'know', ['knowledge', 'source', 'file', 'category'], 3);
+  await scoped('agent-record', 'sess', [], 1, '에이전트 휴지통');
+  await scoped('projects', 'proj', ['project'], 1, '프로젝트 휴지통');
+  await scoped('company-brain', 'know', ['knowledge', 'source', 'file', 'category'], 3, '컴퍼니 브레인 휴지통');
+  // 앱 안의 링크와 버린 뒤의 이동은 그 앱의 휴지통을 연다.
+  check(RT.wkSurfaceTabs('recent').find(t => t.key === 'trash').href === '#/trash?tab=know&app=company-brain', '지식 목록의 휴지통');
+  const missing = document.createElement('div');
+  document.body.append(missing);
+  await RT.buildWikiDoc(missing, 'gone');
+  check([...missing.querySelectorAll('a')].some(a => a.textContent.includes('휴지통') && a.getAttribute('href') === '#/trash?tab=know&app=company-brain'), '없는 문서의 휴지통 ' + missing.innerHTML.slice(0, 400));
+  missing.remove();
+  const trashed = RT.trashProject({ id: 73, name: '시험 프로젝트' });
+  await wait();
+  click(confirm(), '휴지통으로'); await trashed;
+  check(writes.at(-1).path === '/api/ui/v6/projects/73/trash' && location.hash === '#/trash?tab=proj&app=projects', '버린 프로젝트의 휴지통 ' + location.hash);
   const classic = document.createElement('div');
   document.body.append(classic);
   route = '#/trash?tab=category';

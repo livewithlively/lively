@@ -3,6 +3,7 @@
 import type { LivelyUser } from "../../context.js";
 import type { CapabilityCtx } from "../types.js";
 import { isHumanSurface, recordCtxOf } from "../record-identity.js";
+import { isAdmin } from "../principal.js";
 import { personalMemoryCaller } from "../session-agent-access.js";
 import { itemsPool } from "../../db/client.js";
 import { agentRecordEnabled } from "../../v6/record/enabled.js";
@@ -61,6 +62,18 @@ export async function readScope(user: LivelyUser, ctx: CapabilityCtx | undefined
   const agent = (await itemsPool.query("SELECT id FROM agent WHERE key=$1", [key])).rows[0];
   if (!agent) return null;
   return { id: Number(agent.id), key, member: user.userId, personal: user.userId, run: null, requester: user.userId, review: false };
+}
+
+/** 담당의 업무 기억은 사람이 보는 화면에서만 연다. 실행과 세션의 자격, 도구 호출에는 열지 않는다.
+ *  일반 대화에는 늘 담당이 있어 다른 에이전트가 읽는 길이 되기 때문이다. */
+export const workViewer = async (user: LivelyUser, ctx?: CapabilityCtx): Promise<boolean> => !ctx?.session && isHumanSurface(user, ctx);
+
+/** 책임자와 관리자가 화면에서 여는 담당의 독립 업무 기억. 대화 상대가 있는 개인 기억은 이 범위에 들어가지 않는다. */
+export async function workScope(user: LivelyUser, ctx: CapabilityCtx | undefined, key: string): Promise<MemoryScope | null> {
+  if (!(await workViewer(user, ctx))) return null;
+  const agent = (await itemsPool.query(`SELECT id,member_id FROM agent WHERE key=$1 AND member_id IS NOT NULL
+    AND (sponsor_member=$2 OR $3::boolean)`, [key, user.userId, isAdmin(user)])).rows[0];
+  return agent ? { id: Number(agent.id), key, member: agent.member_id, personal: "", run: null, requester: user.userId, review: false } : null;
 }
 
 export async function getMemory(user: LivelyUser, ctx: CapabilityCtx | undefined, name: string, agent?: string) {

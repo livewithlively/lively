@@ -104,14 +104,14 @@ check(/padGroupOfInstalled\(a\.source\.kind, !!a\.system\)/.test(body) && /padBe
   const inactive = body.match(/const drawUnavailable = \(\): void => \{[\s\S]*?\n  \};/)?.[0] ?? "";
   const launchable = body.replace(inactive, "");
   const labels = badges(launchable);
-  check(labels.length === 1 && labels[0] === "'세션 앱'", "K1 실행할 수 있는 앱의 배지는 「세션 앱」 하나뿐이다(「앱」 배지 없음)", JSON.stringify(labels));
+  check(labels.length === 1 && labels[0] === "'대화'", "K1 실행할 수 있는 앱의 배지는 「대화」 하나뿐이다(「앱」 배지 없음)", JSON.stringify(labels));
   check(inactive.includes("'data-group': 'inactive'") && inactive.includes("onclick: () => openAppProperties(a, undefined, closeLaunchpad)") &&
     badges(inactive).length === 1 && badges(inactive)[0] === "appState(a)",
     "K1a 실행할 수 없는 앱은 별도 목록에 상태를 표시하고 속성을 연다", JSON.stringify(badges(inactive)));
-  check(/isScreen \? null : el\('span', \{ class: 'v2-pad-badge', text: '세션 앱'/.test(launchable), "K2 화면이 뜨는 앱에는 배지를 달지 않는다");
+  check(/isScreen \? null : el\('span', \{ class: 'v2-pad-badge', text: '대화'/.test(launchable), "K2 화면이 뜨는 앱에는 배지를 달지 않는다");
   const docs = read("apps/builtin/learn/ui/docs-content.ts");
   check(!docs.includes("안녕 앱") && /\|\s*표시 없음\s*\|/.test(docs) && !/\n\| 앱 \| 그 앱의 화면이 열립니다/.test(docs),
-    "K3 가이드: 「안녕 앱」 언급이 없고, 표시 표가 「표시 없음 · 세션 앱」 이다");
+    "K3 가이드: 「안녕 앱」 언급이 없고, 표시 표가 「표시 없음 · 대화」 이다");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -467,7 +467,7 @@ export function defaultQuotaWait(read: typeof readQuotaWait = readQuotaWait): St
 
 /**
  * #6174 — 중앙(매니지드) 세션에 확인 글을 보낸다. 사람이 대화창에서 보낸 글과 같은 통로(deliverPrompt → 아웃박스)로 넣는다 — 배달자가 입력창을
- *  확인하고 넣는다. ⚠ 그 통로에는 작성자 칸이 없다: 글은 대화에 사람의 말과 같은 모양으로 남고, 구분은 본문 머리말 «[라이블리 자동 확인]» 뿐이다.
+ *  확인하고 넣는다. 실행 이력에는 «자동 확인» 으로 따로 남지만, 대화 원문에서는 사람의 말과 같은 모양이고 구분은 본문 머리말 «[라이블리 자동 확인]» 뿐이다.
  *  · 장부에 주인이 없는 세션엔 보내지 않는다(던진다 — 부르는 쪽이 «remind-failed» 로 세고 대기 뒤 다시 본다). 주인은 «장부 행이 있는 세션» 의 가드다.
  *  · 같은 글이 그 세션의 큐에 **아직 남아 있으면**(넣지 못한 채 대기 · 실패) 새로 넣지 않는다. 재전송을 막는 기억(remindHold)은 프로세스 메모리라
  *    게이트웨이를 다시 띄우거나 두 프로세스가 함께 돌면 지워진다 — 로그인 화면에 멈춘 세션에 같은 글이 판마다 쌓이지 않게 큐를 본다.
@@ -487,7 +487,7 @@ export async function remindCentralSession(
     logger.info({ id }, "하네스 종료 규칙: 같은 확인 글이 이미 큐에 있다 — 새로 넣지 않는다(#6174)");
     return;
   }
-  const deliver = io.deliver ?? (async (sid: string, t: string) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t));
+  const deliver = io.deliver ?? (async (sid: string, t: string) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t, { source: "system" }));
   await deliver(id, text);
 }
 

@@ -1,10 +1,15 @@
 // 별도 프로젝트 대화와 이미 열린 예약 세션에 보내는 지시도 같은 요청 이력을 남긴다.
 // 예약기가 보낸 데 성공한 것은 작업이 끝났다는 뜻이 아니다. 그 실행기의 보고를 받은 뒤에만 상태를 닫는다.
 import { dataStores } from "../db/data-stores.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
+import { echoComparable, ECHO_HEAD_CHARS } from "../sessions/outbox-echo-scan.js";
+import type { DeliverResult } from "../terminal/deliver-prompt.js";
+import type { LaunchSource } from "./launch-plan.js";
 import { sessionAgentState,composeAgentContext } from "../v6/record/session-agent.js";
+import { keepsSelection } from "../v6/record/conversation-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide,readPreferences } from "./conversation-settings.js";
 import { conversationRuntime } from "./entry-settings.js";
@@ -13,7 +18,8 @@ import type { Guide } from "./guidance.js";
 import { getStored } from "./session-asset-access.js";
 import { selectedSessionSkillIds } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
-import { applyNotice,audienceOf,recordScheduledPhase,recordEntry,recordNotice } from "./session-ledger.js";
+import { applyNotice,audienceOf,eventKey,observedPlan,receiveOwn,recordScheduledPhase,recordEntry,recordNotice } from "./session-ledger.js";
+import { unheard } from "./turn-life.js";
 
 type Seat={
   owner:string;id:string;harness:string;flags?:Record<string,unknown>;autoApprove?:boolean;
@@ -25,10 +31,10 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   const [guide,agent,prefs,current]=await Promise.all([
     previewGuide ?? readGuide(),sessionAgentState(id,owner),readPreferences(id,owner),getStored(id),
   ]);
-  if(!agent.usable && !agent.followsDefault) throw new HttpError(409,"이 대화를 맡은 에이전트의 상태와 요청 권한을 확인해 주세요.");
+  if(!agent.usable && !agent.followsDefault && !agent.off) throw new HttpError(409,"이 대화를 맡은 에이전트의 상태와 요청 권한을 확인해 주세요.");
   const agentKey=agent.usable ? agent.key : null;
   if (current?.applied.agentHandoff) throw (await import("./session-agent-handoff.js")).reopenForAgent();
-  if(current && (current.ended || current.memberId!==owner || current.agentKey!==agentKey || current.appId || current.harness!==harness))
+  if(current && (current.ended || current.memberId!==owner || !keepsSelection(current.agentKey,agent) || current.appId || current.harness!==harness))
     throw new HttpError(409,"대화의 소유자와 담당 또는 실행 도구가 바뀌었습니다. 이 대화의 실행 설정을 확인해 주세요.");
   const session=current?.selection;
   const choice=conversationPlan({
@@ -48,15 +54,21 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
 }
 
 type Opening=Awaited<ReturnType<typeof opening>>;
-async function dispatch<T>(o:Opening,send:()=>Promise<T>,immediate:boolean) {
+type Dispatch=Pick<Opening,"sessionId"|"owner"|"event"|"plan"|"harness"|"node"|"audience">;
+/** 보내기 전에 접수를 적는다. */
+async function accept(o:Dispatch,extra:{told?:string}={}):Promise<string> {
   const {sessionId,owner,event,plan,harness,node,audience}=o;
   // 예약문을 받은 기존 대화가 다음 사람의 요청까지 예약으로 분류되지 않게 한다.
   if(plan.source==="project") await recordEntry(plan);
   await applyNotice(sessionId,owner,{action:"submit",event,request:event,kind:"request",agent:plan.agentKey,harness,node,audience},plan);
-  const started=await dataStores.agents(itemsPool).query(`UPDATE session_run SET settings=settings||'{"delivery":"accepted"}'::jsonb
-    WHERE owner=$1 AND event_key=$2 AND ended_at IS NULL AND NOT (settings ? 'delivery') RETURNING id`,[owner,plan.eventKey]);
+  const started=await dataStores.agents(itemsPool).query(`UPDATE session_run SET settings=settings||$3::jsonb
+    WHERE owner=$1 AND event_key=$2 AND ended_at IS NULL AND NOT (settings ? 'delivery') RETURNING id`,
+    [owner,plan.eventKey,JSON.stringify({delivery:"accepted",...extra})]);
   if(!started.rowCount) throw new HttpError(409,"이 요청의 실행 상태가 바뀌었습니다.");
-  const id=started.rows[0].id;
+  return started.rows[0].id;
+}
+/** 접수한 요청을 보내고 어디까지 전했는지 적는다. 대기열에 넣기만 했으면 아직 접수다. */
+async function carry<T>({sessionId,owner,event}:Dispatch,id:string,send:()=>Promise<T>,sent:(value:T)=>{delivery:"accepted"|"delivered"|"received";outbox?:number}) {
   let value:T;
   try {value=await send();}
   catch(error) {
@@ -65,10 +77,13 @@ async function dispatch<T>(o:Opening,send:()=>Promise<T>,immediate:boolean) {
   }
   // 수신 보고가 더 빨랐다면 이미 바뀐 상태를 절대 되돌리지 않는다. 전달 뒤의 기록 실패도 재발송하지 않는다.
   await recordNotice(sessionId,async()=>{
-    await dataStores.agents(itemsPool).query(`UPDATE session_run SET settings=jsonb_set(settings,'{delivery}',to_jsonb($2::text))
-      WHERE id=$1 AND settings->>'delivery'='accepted' AND ended_at IS NULL`,[id,immediate ? "received" : "delivered"]);
+    await dataStores.agents(itemsPool).query(`UPDATE session_run SET settings=settings||$2::jsonb
+      WHERE id=$1 AND settings->>'delivery'='accepted' AND ended_at IS NULL`,[id,JSON.stringify(sent(value))]);
   });
   return {value,run:"s"+id};
+}
+async function dispatch<T>(o:Opening,send:()=>Promise<T>,immediate:boolean) {
+  return carry(o,await accept(o),send,()=>({delivery:immediate ? "received" : "delivered"}));
 }
 
 export async function projectOpening(o:{member:string;projectId:number;turnId:string;persona:Persona;previous?:string}) {
@@ -137,4 +152,53 @@ export async function reportScheduled(session:string,owner:string,message:{
   const {request,phase,harness,bg,hold,waits,attempt}=message;
   if(!request || !scheduled.test(request) || typeof harness!=="string" || !["busy","waiting","idle"].includes(phase)) return false;
   return recordScheduledPhase(session,owner,harness,{action:"phase",phase,request,event:request,bg,hold,waits,attempt});
+}
+
+/** 서버와 앱이 열린 대화에 넣는 글의 계기. 사람이 단추로 답한 것은 사람의 요청이라 여기 들지 않는다. */
+export type OwnSource=Extract<LaunchSource,"system"|"event"|"collect"|"app_call">;
+// 훅은 받은 글을 한 줄로 펴서 앞부분만 알린다. 대기열이 대화 기록과 맞출 때와 같은 방법으로 견준다.
+const printOf=(text:string)=>createHash("sha256").update(echoComparable(text).slice(0,ECHO_HEAD_CHARS)).digest("hex");
+/**
+ * 서버나 앱이 열린 대화에 넣는 글을 보낸다. 사람이 시킨 말로 남지 않게 번호와 계기를 붙여 따로 적는다.
+ * 글은 고치지 않는다. 하네스가 그 글을 받았다고 알리면(heardOwn) 수신으로 바꾼다. 이력을 적지 못해도 글은 보낸다.
+ */
+export async function dispatchOwn(session:string,text:string,source:OwnSource,send:()=>Promise<DeliverResult>):Promise<DeliverResult> {
+  const ready=await (async()=>{
+    const {getSessionState}=await import("../sessions/session-state.js");
+    const event="own."+randomUUID(), st=await getSessionState(session), plan=st && await observedPlan(st,event);
+    if(!st || !plan) return;
+    const o:Dispatch={sessionId:session,owner:st.owner,event,harness:st.harness,node:st.node_id ?? null,plan:{...plan,source},audience:audienceOf(st)};
+    return {o,id:await accept(o,{told:printOf(text)})};
+  })().catch((e:unknown)=>{ logger.warn({session,source,err:(e as Error).message},"서버가 넣는 글의 실행 이력을 적지 못했다"); });
+  if(!ready) return send();
+  const {value,run}=await carry(ready.o,ready.id,send,v=>"queued" in v ? {delivery:"accepted",outbox:v.outbox_id} : {delivery:"delivered"});
+  return {...value,run};
+}
+/** 하네스가 받은 글이 서버나 앱이 보낸 것이면 그 요청의 수신으로 적고 계기를 준다. 사람이 한 말이면 null이다. 같은 수신을 두 번 알려도 사람의 말로 읽지 않는다. */
+export async function heardOwn(session:string,owner:string,text:unknown,n:{event?:string;request?:string;harness?:unknown;attempt?:string;cut:()=>Promise<boolean>}):Promise<OwnSource|null> {
+  if(typeof text!=="string" || !text.trim()) return null;
+  const {rows}=await itemsPool.query(`SELECT r.id::text AS id,r.source,r.session_id AS root,s.events,r.settings->>'delivery' AS delivery,
+      r.ended_at IS NULL OR r.settings->>'closed' IN ('no_receipt','unsent') AS waits
+    FROM session_run r JOIN LATERAL (SELECT session_id,harness,events FROM session_run_segment WHERE run_id=r.id ORDER BY n DESC LIMIT 1) s ON true
+    WHERE r.owner=$1 AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE session_id=$2 AND owner=$1),$2)
+      AND r.settings->>'told'=$3 AND s.session_id=$2 AND s.harness=COALESCE($4,s.harness) ORDER BY r.id`,
+    [owner,session,printOf(text),typeof n.harness==="string" ? n.harness : null]);
+  const row=rows.find(r=>unheard(r.delivery) ? r.waits : n.event && r.events.includes(eventKey(r.root,n.event)));
+  if(!row) return null;
+  void recordNotice(session,async()=>receiveOwn(session,owner,row.id,{...n,cut:await n.cut()}));
+  return row.source;
+}
+/** 서버가 보낸 글이 어디까지 갔나. failed와 cancelled는 대화에 들어가지 않은 것이고, unknown은 넣었지만 받았는지 확인할 길이 없는 것이다. */
+export type OwnReceipt="received"|"waiting"|"failed"|"cancelled"|"unknown";
+export async function ownReceipt(o:{run?:string|null;outbox?:number|null}):Promise<OwnReceipt> {
+  const run=o.run ? (await itemsPool.query("SELECT settings->>'delivery' AS delivery,ended_at IS NULL AS open FROM session_run WHERE id=$1",[o.run.slice(1)])).rows[0] : null;
+  if(run?.delivery==="received") return "received";
+  if(o.outbox) {
+    const status=(await itemsPool.query("SELECT status FROM org_session_outbox WHERE id=$1",[o.outbox])).rows[0]?.status;
+    if(!status) return "cancelled";
+    if(status==="delivered") return "received";
+    if(status==="failed") return "failed";
+    if(status!=="sent") return "waiting";
+  }
+  return run?.open ? "waiting" : "unknown";
 }

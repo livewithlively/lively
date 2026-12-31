@@ -151,7 +151,7 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
 /** 리더의 의견에 답하는 법 — 시작 글과 agent_brief 가 함께 쓴다. */
 export const ANSWER_OPINION = "agent_memory_feedback 으로 읽고, reply 에 feedback_id · state(accept · hold · disagree) · reason 을 넣어 하나씩 답한다.";
 /** 자기 일정은 스스로 바꾼다(#6802 tools-write.ownSchedule 과 같은 규칙) — 수습 중에도 같다. */
-export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청은 agent_triggers에서 확인한다. 함께 만들 때는 triggers에 넣고 따로 고칠 때는 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
+export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청과 배정된 슬랙 호출은 agent_triggers에서 확인한다. 함께 만들 때는 triggers에 넣고 따로 고칠 때는 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
 
 /** 수습에게 다시 알리는 것 — 저장할 때의 판정은 단계와 관계없이 같다(self-duty · self-trigger · service.gate). */
 const PROBATION = " 결정권을 받지 않은 결정과 역할·도구 변경은 제안하고 사람이 정한다.";

@@ -268,11 +268,15 @@ try {
   await sql(`INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, record_agent, app_id, mcp_token_hash)
     VALUES ('running', $1, 'api_key', '/work/apps/s4-app', 'p', 600, 'id-s4', 's4-app', $2)`, [SPONSOR, N2_HASH]);
   const stampedUser = (appId) => ({ ...appUser(appId), tokenHashPrefix: N2_HASH.slice(0, 16) });
+  //  옛 담당 앱은 부팅의 이전 절차가 요청 목록으로 옮긴다. 판정은 그 목록과 구성원 신원만 본다(#6933).
+  const { migrateAgentRequesters } = await import(D + "/v6/schema/record.js");
+  const from = async (app) => { await sql(`UPDATE agent SET app_id = $1, requesters = NULL WHERE key = 'id-s4'`, [app]); await migrateAgentRequesters(itemsPool); };
+  await from("s4-app");
   const n2 = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-moved' WHERE key = 'id-s4'`);
+  await from("s4-moved");
   const n2moved = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-app' WHERE key = 'id-s4'`);
-  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱으로 옮겼으면 거절",
+  await from("s4-app");
+  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱의 요청만 받게 됐으면 거절",
     !!(await linkOf("id-s4")) && n2.out?.agent === "id-s4" && n2moved.code === "forbidden", { n2: n2.out?.agent ?? n2, moved: n2moved });
 
   // ── S11 팀으로 들어온 관리 권한 ──

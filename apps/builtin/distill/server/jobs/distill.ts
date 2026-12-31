@@ -1,6 +1,6 @@
 // 크론 액션: 자료 distill(distill_sources·distill_sources_headless, #541/#1289) — R16 원문 이동.
 //  미증류 source(slack/gmail 등 raw)를 LLM 이 지식으로 자동증류 — 증류기(#1289) 스코프·기준·형식 + 배치 선정 로직 포함.
-import { countUndistilledSources, currentTenant, derivedEnforced, enqueueHeadlessTask, explicitRunner, getWritingFormat, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, listIngestPolicies, listLivSecondTurnCandidates, listUndistilledSources, lively, resolveJobRunner, resolveSessionTmux, setupHoldsDistill } from "../core.js";
+import { countUndistilledSources, currentTenant, derivedEnforced, enqueueHeadlessTask, explicitRunner, getWritingFormat, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, itemsPool, listIngestPolicies, listLivSecondTurnCandidates, listUndistilledSources, lively, resolveJobRunner, resolveSessionTmux, setupHoldsDistill } from "../core.js";
 import { agentInCharge, agentKeyInCharge, filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
 import { BINARY_TRIAGE_RULE } from "../distill/binary-triage.js";
 import { DISTILL_RULES } from "../distill/distill-tools.js";
@@ -128,13 +128,17 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
 async function openLively(b: DistillBatch, params: Record<string, unknown>, jobId: string, createdBy: string | null, jobs: readonly string[]): Promise<Record<string, unknown>> {
   const { laneMarker } = await import("../distill/lanes.js");
   const marker = (id: string): string => (b.key ? laneMarker(id, b.key) : "cron:" + id);
-  const member = (await agentInCharge())?.member ?? (await resolveJobRunner(explicitRunner(b.requester, params.requester), createdBy)) ?? "system";
+  const member = await livelyMember(b, params, createdBy);
   const r = await start({ duty: b.duty, ids: b.ids, member, marker: marker(jobId), busyMarkers: jobs.map(marker) });
   const summary = "task" in r ? { enqueued: true, by: "lively", task_id: r.task, undistilled: r.ids.length, backlog: b.backlog }
     : { by: "lively", skipped: "busy" in r ? "이전 배치가 아직 돌고 있습니다" : "고른 자료가 그 사이 지워졌습니다", ...("busy" in r ? { task_id: r.busy } : {}) };
   if (b.distillerId) await recordDistillerRunSafe(b.distillerId, "ok", summary);
   return summary;
 }
+
+/** 라이블리 AI로 도는 배치의 글쓴이. */
+const livelyMember = async (b: DistillBatch, params: Record<string, unknown>, createdBy: string | null): Promise<string> =>
+  (await agentInCharge())?.member ?? (await resolveJobRunner(explicitRunner(b.requester, params.requester), createdBy)) ?? "system";
 
 /** 이 배치를 누가 무엇으로 돌리나. */
 async function runOf(b: DistillBatch, params: Record<string, unknown>, createdBy: string | null):
@@ -166,6 +170,31 @@ export interface DistillRunPlan {
   notice: string | null; skipped: string | null; error: string | null;
   /** 배치 준비에 실패해 이번 실행에서 빠질 레인. 나머지 레인은 그대로 나간다. */
   lane_errors: LaneError[];
+  /** 배치마다 누구의 권한으로 무엇이 도는지. */
+  runs: DistillRunner[];
+  /** 증류를 맡은 에이전트. */
+  agent: string | null;
+  recipient: string;
+}
+/**
+ * distiller = 증류 업무(null 이면 맡은 업무가 없는 자료) · by = 새 AI 세션 · 라이블리 AI · 켜 둔 세션 가운데 무엇으로 도나.
+ *  runner = 이 사람의 권한으로 읽고 쓴다. 켜 둔 세션이면 그 세션의 주인이라 여기서는 모른다(null) · harness 가 null 이면 실행할 때 정한다.
+ *  busy = 같은 업무의 앞선 배치가 남아 있어 이번에는 나가지 않는다. 켜 둔 세션은 앞선 배치가 끝났는지 알 수 없다(null).
+ */
+export interface DistillRunner { distiller: string | null; by: "ai" | "lively" | "session"; runner: string | null; harness: string | null; model: string | null; busy: boolean | null }
+
+async function runnersOf(batches: readonly DistillBatch[], action: string, params: Record<string, unknown>, createdBy: string | null): Promise<DistillRunner[]> {
+  const { laneMarker } = await import("../distill/lanes.js"), jobs = await distillJobIdsSafe();
+  const markers = (b: DistillBatch): string[] => jobs.map((id) => (b.key ? laneMarker(id, b.key) : "cron:" + id));
+  const open = new Set((await itemsPool.query(`SELECT DISTINCT requester_session AS marker FROM org_task WHERE requester_session = ANY($1::text[]) AND status IN ('queued','running')`,
+    [batches.flatMap(markers)])).rows.map((r: { marker: unknown }) => String(r.marker)));
+  return Promise.all(batches.map(async (b): Promise<DistillRunner> => {
+    const busy = markers(b).some((m) => open.has(m));
+    if (b.by === "lively") return { distiller: b.key, by: "lively", runner: await livelyMember(b, params, createdBy), harness: null, model: null, busy };
+    if (action === "distill_sources") return { distiller: b.key, by: "session", runner: null, harness: null, model: null, busy: null };
+    const { requester, harness, model } = await runOf(b, params, createdBy);
+    return { distiller: b.key, by: "ai", runner: requester || null, harness, model, busy };
+  }));
 }
 
 /**
@@ -193,7 +222,8 @@ export async function planDistillRun(action: string, params: Record<string, unkn
     notice = `맡은 증류 업무가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류 업무 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
   }
   if (pick.waiting) notice = [notice, `라이블리 AI가 맡은 업무는 지금 쉽니다: ${pick.waiting}`].filter(Boolean).join(" ");
-  return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [] };
+  return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [],
+    runs: await runnersOf(pick.batches, action, params, createdBy), agent: await agentKeyInCharge(), recipient: "컴퍼니 브레인의 지식" };
 }
 
 interface DistillBatch {

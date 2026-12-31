@@ -354,6 +354,55 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       assert.equal((await detail("client-test")).version, "2.0.0");
     });
 
+    await t.test("예전에 끄거나 설치가 끝나지 않은 필수 앱이 화면·도구·정기 작업을 막지 않는다", async () => {
+      const { productChoices } = await import("../../dist/apps/product-choices.js");
+      const { seedDefaultContent } = await import("../../dist/org/delivery/seed-content.js");
+      await seedDefaultContent();
+      const member = { userId: "member-test", scopes: ["memory"], projects: ["*"] };
+      const offered = app => app.groups.filter(g => ["hooks", "skills"].includes(g.kind)).flatMap(g => g.items.map(i => [i.name, i.workspace]));
+      const assets = offered(await detail("agent-record"));
+      assert.ok(assets.some(([, on]) => on), "에이전트 앱의 훅과 스킬");
+      const screens = async id => Object.fromEntries((await detail(id)).groups.find(g => g.kind === "screens").items.map(i => [i.name, i.workspace]));
+      const sessions = { "#/home": true, "#/s": true, "#/archive": true, "#/automation": true, "#/terminal": true, "#/sessions": true };
+      const check = async (agents, why) => {
+        const app = await detail("agent-record");
+        assert.equal(app.status, "active", why);
+        assert.equal(app.enabled, true, why);
+        assert.deepEqual(await screens("agent-record"), { ...sessions, "#/agents": agents }, why);
+        assert.deepEqual(app.modules.find(m => m.id === "agents"),
+          { id: "agents", title: "담당 에이전트와 업무", enabled: agents, ...(agents ? {} : { can: "enable" }) }, why);
+        assert.deepEqual(offered(app), assets, why + " 훅과 스킬");
+        assert.equal((await call("app_properties", {})).apps.find(a => a.id === "agent-record").status, "active", why);
+        for (const id of ["agent-record", "ai-session", "archive", "automation"]) assert.equal(await appIsOn(id), true, why + " " + id);
+        assert.equal((await productChoices()).disabled("agent-record"), false, why);
+      };
+      await check(true, "사용 중");
+      await pool.query("UPDATE org_app SET enabled=false WHERE id='agent-record'");
+      await check(false, "앱 등록부에서 끔");
+      assert.equal((await detail("agent-record", "installed", member)).modules.find(m => m.id === "agents").can, undefined, "구성원");
+      await seedBuiltinApps();
+      assert.equal((await getApp("agent-record")).enabled, false, "정비가 꺼 둔 값을 켰다");
+      await call("org_agent_record_set", { enabled: true });
+      assert.equal((await getApp("agent-record")).enabled, true);
+      await check(true, "다시 켬");
+      await call("org_agent_record_set", { enabled: false });
+      await check(false, "에이전트를 끔");
+      await call("org_agent_record_set", { enabled: true });
+
+      const brain = { "#/company-brain": true, "#/knowledge": true, "#/context": true, "#/sources": true, "#/taxonomy": true };
+      for (const status of ["installing", "failed"]) {
+        await pool.query("UPDATE org_app SET status=$1 WHERE id IN ('company-brain','connect')", [status]);
+        assert.deepEqual(await screens("company-brain"), brain, status);
+        assert.equal(await appIsOn("distill"), true, status);
+        const choices = await productChoices();
+        assert.equal(choices.disabled("company-brain"), false, status);
+        assert.equal(choices.disabled("connect"), true, status + " 끌 수 있는 앱");
+        assert.equal(await appIsOn("connect"), false, status);
+      }
+      assert.equal((await detail("company-brain")).status, "failed", "설치 실패는 그대로 알린다");
+      await pool.query("UPDATE org_app SET status='active' WHERE id IN ('company-brain','connect')");
+    });
+
     await t.test("웍스 앱을 실행한 채로 선택 앱마다 독립적으로 중지하고 갱신한다", async () => {
       const { appStoreCapabilities } = await import("../../dist/capabilities/app-store.js");
       const appId = "sales-test";

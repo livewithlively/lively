@@ -676,7 +676,7 @@ async function renderCategorySurface(box: HTMLElement, cat: any, ctx: any) {
   // #1841 — ① 오로라 커버 폐지(카테고리마다 다른 그라디언트가 표면을 제각각으로 만들었다. 아이콘·제목·설명은 그대로)
   //  ② 머리 3층을 인다 — 좌측 사이드바가 없어졌으니 여기서 나가는 길(WIKI › 스페이스 › 이 카테고리 · 표면 탭)이 화면 안에 있어야 한다.
   const catHeader = wkBoardHeader({
-    crumbs: [{ label: '위키', href: '#/knowledge' }, { label: '카테고리', href: '#/knowledge?cats=1' }, { label: cat.name || cat.key }],
+    crumbs: [{ label: '지식', href: '#/knowledge' }, { label: '카테고리', href: '#/knowledge?cats=1' }, { label: cat.name || cat.key }],
     sub: Number.isFinite(Number(cat.knowledge_count)) ? '문서 ' + Number(cat.knowledge_count) + '건' : '',
     tabs: wkSurfaceTabs('cats'),
   });

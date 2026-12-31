@@ -34,6 +34,7 @@ import { DELIVER_ALIAS, DELIVER_PAGES, renderDeliver } from './context-deliver.j
 import { phoneWidth } from './lib/phone-layout.js';
 import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
 import { isDistillerDetailPath } from './lib/distiller-path.js';
+import { PRODUCT_MARKS_MSG, type ProductMark } from './lib/product-routes.js';
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 
 type CtxItem = {
@@ -159,6 +160,9 @@ const LEGACY_ITEM: Record<string, string> = {
   overview: 'home', 'ingest-policy': 'distillers', classifiers: 'categories', findings: 'inbox',
 };
 
+/** 셸의 액자 안인가(#6933). 이 앱의 화면은 셸의 제품 메뉴가 고른다 — 머리를 한 번 더 세우지 않는다. */
+const inShell = (): boolean => document.body.classList.contains('embed') && window.parent !== window;
+
 export async function renderContext(view: HTMLElement, sub?: string | null, sub2?: string | null): Promise<void> {
   if (sub === 'records' || sub === 'recall') { await renderBrainHistory(view, sub); return; }
   // 증류기 설정(#/context/distill/<key>)은 **이 셸 밖**의 전용 페이지다(#1564).
@@ -196,7 +200,7 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
     host);
   //  data-stage — 화면별 여백을 CSS 가 고를 수 있게(#5159: 실시간 현황은 한 화면에 들게 바닥 여백을 줄인다).
   view.replaceChildren(el('div', { class: 'pjv-board-wrap ctx-board-wrap', 'data-stage': stage.key },
-    el('div', { class: 'card pjv-listboard ctx-board' }, buildHeader(stage), body)));
+    el('div', { class: 'card pjv-listboard ctx-board' }, inShell() ? null : buildHeader(stage), body)));
   void paintStageHealth(view);
 
   // 화면 본문. 실패는 자기 자리에서 처리한다(내비까지 죽이지 않는다 — 다른 화면으로는 갈 수 있어야 한다).
@@ -258,25 +262,34 @@ const HEALTH_TAB: Record<string, 'collect' | 'distill'> = {
   sources: 'collect', distill: 'distill',
 };
 
-/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). */
+/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). 액자 안이면 셸의 제품 메뉴가 그리게 알린다. */
 async function paintStageHealth(view: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/pipeline'); } catch { return; }
   const hs = stageHealthDetails(d);
+  const n = inboxCount(d);
+  const marks = new Map<string, ProductMark>();
   for (const [tabKey, stageKey] of Object.entries(HEALTH_TAB)) {
-    const dotEl = view.querySelector('.ctx-vtab[data-stage="' + tabKey + '"] .ctx-vtab-dot') as HTMLElement | null;
-    if (!dotEl || !dotEl.isConnected) continue;
     const h = hs[stageKey];
-    if (h.level === 'ok') { dotEl.remove(); continue; }
-    dotEl.classList.add('is-' + h.level);
+    if (h.level === 'ok') continue;
     //  툴팁은 **그 문장** — 증류 탭은 두 종류(자료 → 지식 · 카테고리 붙이기)를 함께 판정하므로 어느 쪽 사정인지 말해야 한다(#4194).
-    dotEl.title = h.line || (h.level === 'note' ? '살펴볼 것이 있습니다' : h.level === 'warn' ? '확인이 필요합니다' : '멈춰 있습니다');
+    marks.set(tabKey, { href: '#/context/' + tabKey, level: h.level,
+      title: h.line || (h.level === 'note' ? '살펴볼 것이 있습니다' : h.level === 'warn' ? '확인이 필요합니다' : '멈춰 있습니다') });
+  }
+  if (inShell()) {
+    window.parent.postMessage({ type: PRODUCT_MARKS_MSG, marks: [...marks.values(), ...(n > 0 ? [{ href: '#/context/inbox', n }] : [])] }, location.origin);
+    return;
+  }
+  for (const tabKey of Object.keys(HEALTH_TAB)) {
+    const dotEl = view.querySelector('.ctx-vtab[data-stage="' + tabKey + '"] .ctx-vtab-dot') as HTMLElement | null;
+    const mark = marks.get(tabKey);
+    if (!dotEl || !dotEl.isConnected) continue;
+    if (!mark) { dotEl.remove(); continue; }
+    dotEl.classList.add('is-' + mark.level);
+    dotEl.title = mark.title!;
   }
   const trayN = view.querySelector('.ctx-vtab-tray .ctx-tray-n') as HTMLElement | null;
-  if (trayN) {
-    const n = inboxCount(d);
-    if (n > 0) { trayN.textContent = n > 999 ? '999+' : String(n); trayN.hidden = false; }
-  }
+  if (trayN && n > 0) { trayN.textContent = n > 999 ? '999+' : String(n); trayN.hidden = false; }
 }
 
 function ctxAppIcon(): SVGElement {

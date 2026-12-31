@@ -43,6 +43,25 @@ test("껐거나 세션에 붙지 않은 앱은 적용으로 표시하지 않는�
     assert.equal(group(info.groups, "instructions")[0]?.applied, false);
   }
 });
+test("필수 앱에 남은 꺼짐 값은 앱 전체의 상태가 아니고, 설치 실패는 그대로 알린다", () => {
+  const { app } = sample();
+  const read = (id: string, kind: string, extra: Partial<OrgApp>) =>
+    describeApp(sample({ app: { ...app, id, source: { kind }, ...extra } as OrgApp })).status;
+  assert.equal(read("agent-record", "builtin", { enabled: false }), "active");
+  assert.equal(read("agent-record", "builtin", { status: "failed" }), "failed");
+  assert.equal(read("connect", "builtin", { enabled: false }), "disabled");
+  assert.equal(read("agent-record", "inline", { enabled: false }), "disabled", "같은 이름의 웍스 앱");
+});
+test("기본 앱의 제공자는 라이블리이고, 큰 앱으로 합친 옛 앱은 소속 앱을 보여 준다", () => {
+  const { app } = sample();
+  const read = (id: string, source: OrgApp["source"]) => describeApp(sample({ app: { ...app, id, source } as OrgApp })).provider;
+  for (const id of ["projects", "company-brain", "agent-record", "connect", "builder"]) {
+    assert.equal(read(id, { kind: "builtin" } as OrgApp["source"]), "라이블리", id);
+  }
+  assert.equal(read("agile", { kind: "builtin" } as OrgApp["source"]), "프로젝트");
+  assert.equal(read("distill", { kind: "builtin" } as OrgApp["source"]), "컴퍼니 브레인");
+  assert.equal(read("projects", { kind: "inline" } as OrgApp["source"]), "워크스페이스", "같은 이름의 웍스 앱");
+});
 test("연결은 설치된 스킬의 로드 증거가 아니다. 공개 판에는 미공개 설치 자산을 섞지 않는다", () => {
   const installed = describeApp(sample({ attached: true, sessionId: "mine" }));
   assert.equal(group(installed.groups,"skills")[0]?.applied, null);

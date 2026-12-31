@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tsImport } from "tsx/esm/api";
 import { appWrites, attachTables, checkOwners, nativeWrites, risks } from "./ownership.mjs";
 import { compareReference } from "./compare.mjs";
 import { scanSource } from "./scan.mjs";
-import { report } from "./inventory.mjs";
+import { collect, report } from "./inventory.mjs";
 
 const owners = {
   K1: { label: "신원", features: ["who"], tables: ["person"] },
@@ -155,4 +156,9 @@ for (const pkg of PRODUCT_PACKAGES) {
   assert.deepEqual(new Set(owner.aliases), new Set(pkg.aliases), pkg.key);
   assert.deepEqual(new Set(owner.routes), new Set(pkg.routes), pkg.key);
 }
-console.log("기능·표·앱 담당과 동적 SQL 탐지 확인");
+// check.mjs 와 같은 검사를 이 저장소에 한다. 담당이 없는 기능 · 표 · 화면과 담당 밖의 직접 쓰기가 없어야 한다.
+const repo = report(all, collect(fileURLToPath(new URL("../../", import.meta.url))));
+assert.ok(repo.features.length > 800 && repo.tables.length > 300 && repo.apps.length > 15 && repo.routes.length > 20,
+  "저장소를 읽었다 " + [repo.features.length, repo.tables.length, repo.apps.length, repo.routes.length]);
+assert.deepEqual(repo.issues, []);
+console.log("기능·표·앱 담당과 동적 SQL 탐지, 이 저장소의 담당 확인");

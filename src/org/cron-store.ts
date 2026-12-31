@@ -186,20 +186,21 @@ export async function deleteCronJob(id: string, checked?: CronJobState): Promise
   return (r.rowCount ?? 0) > 0;
 }
 
-// 정기 작업의 변경은 예약 저장소만 맡는다. 증류 앱은 기존 문구와 자신이 멈춘 작업 번호만 제공한다.
+// 정기 작업의 변경은 예약 저장소만 맡는다. 앱은 자기 종류와 바꿀 글, 자신이 멈춘 작업 번호를 준다.
 type CronDb = Pick<typeof itemsPool,"query">;
-export async function migrateDistillJobText(db:CronDb,was:readonly string[],next:readonly string[],oldLabel:string,label:string) {
+/** 앱이 심은 글이 글자 그대로 남아 있는 행만 새 글로 바꾼다. */
+export async function retextCronJobs(db:CronDb,column:"label"|"note",actions:readonly string[],was:readonly string[],next:readonly string[]) {
   if(was.length!==next.length) throw new Error("바꿀 정기 작업의 설명 개수가 맞지 않습니다.");
-  const notes=await dataStores.agents(db).query(`UPDATE org_cron c SET note=m.now FROM unnest($1::text[],$2::text[]) AS m(old,now)
-    WHERE c.note=m.old AND c.action IN ('distill_sources_headless','classify_knowledge_headless')`,[was,next]);
-  const labels=await dataStores.agents(db).query(`UPDATE org_cron SET label=$2 WHERE label=$1 AND action='distill_sources_headless'`,[oldLabel,label]);
-  return (notes.rowCount??0)+(labels.rowCount??0);
+  const col=column==="note" ? "note" : "label";
+  return (await dataStores.agents(db).query(`UPDATE org_cron c SET ${col}=m.now FROM unnest($1::text[],$2::text[]) AS m(old,now)
+    WHERE c.${col}=m.old AND c.action=ANY($3::text[])`,[was,next,actions])).rowCount??0;
 }
 
-export async function resumeDistillJobs(db:CronDb,ids:readonly string[]) {
+/** AI 계정을 쓸 수 없어 서버가 멈춘 행만 다시 켠다. 사람이 끈 것과 거듭 실패해 멈춘 것은 그대로 둔다. */
+export async function resumeLoginStoppedJobs(db:CronDb,actions:readonly string[],ids:readonly string[]) {
   if(!ids.length) return;
   await dataStores.agents(db).query(`UPDATE org_cron SET enabled=true,fail_streak=0,auto_disabled_at=NULL,
     auto_disabled_reason=NULL,updated_at=now()
-    WHERE action='distill_sources_headless' AND NOT enabled AND auto_disabled_reason LIKE '위탁 #% 자격 실패:%'
-      AND id=ANY($1::text[])`,[ids]);
+    WHERE action=ANY($2::text[]) AND NOT enabled AND auto_disabled_reason LIKE '위탁 #% 자격 실패:%'
+      AND id=ANY($1::text[])`,[ids,actions]);
 }

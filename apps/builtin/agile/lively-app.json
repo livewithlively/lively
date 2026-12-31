@@ -1,7 +1,7 @@
 {
   "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
   "id": "agile",
-  "title": "애자일",
+  "title": "계획",
   "version": "0.1.0",
   "publisher": {
     "name": "Lively"

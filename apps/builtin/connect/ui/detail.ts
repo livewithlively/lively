@@ -837,7 +837,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       el('b', { class: 'cn-more-h', text: gptRoute ? `내 ChatGPT 계정으로 ${chatgptWhat(gptRoute, svc.label)} 모으기` : '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
   }
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
-  if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
+  if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 지식을 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
   if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));
   if (parts?.admin) moreKids.push(parts.admin);
   if (gone) moreKids.push(gone);

@@ -14,6 +14,7 @@ import { parseConversationKey, placeKeyOf } from "../messenger/keys.js";
 import { assignSlack } from "../messenger/slack/assignment.js";
 import { conversationOn, slackConversationRoute } from "../messenger/slack/receive.js";
 import { agentRoutesOf } from "../org/bridge/agent.js";
+import { routeHoldNow } from "../org/bridge/route-use.js";
 import { memberByIdentity, memberGate } from "../org/bridge/core.js";
 import { isSlackTransport } from "../org/bridge/plan.js";
 import { SLACK_CHANNEL_RE } from "../org/bridge/slack/plan.js";
@@ -141,6 +142,9 @@ export async function previewSlack(user: LivelyUser, guide: Guide, runId: string
       return unavailable("진행 중인 요청에 대한 추가 지시입니다. 새 실행은 요청이 끝난 뒤 확인해 주세요.");
     }
   }
+  // 새로 시작할 때만 호출 규칙의 기간·제외일·하루 횟수를 본다. 실제 수신과 같은 판정이다.
+  const held = route && action.do === "message" ? await routeHoldNow(bridge.id, route.seq, route.agent_key) : null;
+  if (held) return unavailable(held.why);
   if (pending.size >= MAX_OPEN_PER_CONVERSATION) return unavailable("이 대화에서 진행 중인 작업이 끝난 뒤 다시 확인해 주세요.");
   const limit = await overAsked(itemsPool, requester.actor, bridge.id);
   if (limit) return unavailable(limit);

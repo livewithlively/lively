@@ -3,17 +3,18 @@ import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/session-assets.ts'", async ({ wait, reply, check, click }) => {
   const calls = [], previews = [];
-  let assetsEditable = true, editable = true, deny = false, conflict = false, ended = false;
+  let assetsEditable = true, editable = true, deny = false, conflict = false, ended = false, off = null;
   window.fetch = async (href, opts) => {
     const url = new URL(href, location.href);
     const path = url.pathname;
     if (path === '/api/ui/terminal/sessions/chat-a/apps') return reply({ apps: [], session_assets: { sessionId: 'chat-a',
-      harness: 'codex', ended, restartRequired: false, apps: [], active: [], excluded: [] } });
+      harness: 'codex', ended, restartRequired: false, apps: [], active: [], excluded: [],
+      ...(off ? { apps_off: off.map(id => ({ id, title: '웹 브라우저' })) } : {}) } });
     if (path === '/api/ui/session-agent') return reply({ session: 'chat-a', default: false, agent: { key: 'liv' } });
     if (path === '/api/ui/run-settings' && url.searchParams.get('session_id') === 'chat-a') {
       return reply({ revision: 'global', session: { editable, revision: 's1', restart_required: false,
         assets_editable: assetsEditable, assets_reason: !assetsEditable ? '이 대화의 실행 도구는 앱과 도구를 따로 고를 수 없습니다.' : undefined,
-        session_settings: { response: '표로 작성', notes: '이 대화에만 적용' }, session_assets: { skills: ['write'] } } });
+        session_settings: { response: '표로 작성', notes: '이 대화에만 적용' }, session_assets: { skills: ['write'], ...(off ? { apps_off: off } : {}) } } });
     }
     if (path === '/api/ui/terminal/session-assets') {
       if (opts?.method === 'POST') {
@@ -22,13 +23,14 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
         if (conflict) return reply({ error: '상세 정보' }, 409);
         return reply({ revision: 's2', session_settings: request.session_settings, session_assets: request.session_assets, restart_required: true });
       }
-      return reply({ harness: 'codex', assets: [{ id: 'write', kind: 'skill', source: 'workspace', label: '기록하기', supported: true }], apps: [] });
+      return reply({ harness: 'codex', assets: [{ id: 'write', kind: 'skill', source: 'workspace', label: '기록하기', supported: true }], apps: [],
+        product_apps: [{ id: 'company-brain', title: '컴퍼니 브레인' }, { id: 'browser', title: '웹 브라우저' }] });
     }
     if (path === '/api/ui/run-settings/preview') {
       previews.push(JSON.parse(opts.body));
       if (deny) return reply({ error: '비공개 메시지' }, 403);
       return reply({ revision: 'global', purpose: 'conversation', parts: [], text: '최종 안내문', decision: {
-        ok: true, tools: ['project_list'], identity: 'agent', cost: '공용 계정', duplicate: false, recipient: '본인',
+        ok: true, tools: ['project_list'], identity: 'agent', cost: '공용 계정', duplicate: null, recipient: '본인',
         tool_sources: [{ name: 'project_list', source: 'app', app: 'projects', reason: '역할에서 허용한 도구입니다.' }],
         asset_sources: [{ kind: 'hook', id: 'before-write', app: 'notes', required: true }],
         settings: [{ id: 'response', key: 'response', title: '답변 형식', source: 'session', value: '요약해 주세요.', reason: '직접 지정' }],
@@ -63,7 +65,7 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
   const rendered = () => [...document.querySelectorAll('[role="dialog"]')].map(node => node.textContent).join(' ');
   const page = rendered();
   check(page.includes('최종 안내문') && page.includes('공용 계정') && page.includes('직접 지정') && page.includes('답변 형식') &&
-    page.includes('적용은 다시 시작한 뒤에 가능합니다.'), '설정 근거와 한계와 전달문을 함께 확인');
+    page.includes('적용은 다시 시작한 뒤에 가능합니다.') && page.includes('확인하지 않음') && !page.includes('중복 없음'), '설정 근거와 한계와 전달문을 함께 확인하고, 확인하지 않은 중복을 없다고 하지 않는다');
   const expanded = document.querySelector('[role="dialog"][aria-label="실행 전 확인"]');
   for (const elem of expanded.querySelectorAll('summary,button[aria-expanded="false"]')) elem.click();
   await wait();
@@ -121,6 +123,19 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
   click(document, '다시 열기'); await wait();
   check(reopened.length === 3 && !document.querySelector('[role="dialog"]'), '다시 연 뒤 설정 창을 닫음');
   UI.setSessionReopen(() => undefined);
+  off = ['browser'];
+  await open();
+  check(rendered().includes('웹 브라우저') && rendered().includes('이 대화에서 끔'), '끈 기본 앱을 적용 상태에 표시');
+  click(document, '세션 설정 변경'); await wait();
+  document.querySelector('summary[data-session-assets]').click(); await wait();
+  check(input('이번 대화의 앱').value === 'default' && !input('앱 · 웹 브라우저').checked && input('앱 · 컴퍼니 브레인').checked,
+    '앱을 직접 고르지 않은 대화에서도 끈 기본 앱을 바로 보여 줌');
+  input('앱 · 웹 브라우저').click();
+  check(input('앱 · 웹 브라우저').checked, '다시 켠 앱을 목록에서 숨기지 않음');
+  click(document, '저장'); await wait();
+  check(calls.length === 3 && JSON.stringify(calls[2].session_assets) === '{"apps_off":null}', '다시 켤 때 다른 앱 선택을 바꾸지 않음');
+  calls.length = 2; off = null;
+  dismiss(); await wait();
   assetsEditable = false;
   await open(); click(document, '세션 설정 변경'); await wait();
   check(!document.querySelector('summary[data-session-assets]') && rendered().includes('따로 고를 수 없습니다') && input('답변 방식'),

@@ -29,6 +29,10 @@
         "title": "과업을 수정했습니다."
       },
       {
+        "key": "task.assigned",
+        "title": "과업을 맡았습니다."
+      },
+      {
         "key": "task.overdue",
         "title": "과업 기한이 지났습니다."
       },

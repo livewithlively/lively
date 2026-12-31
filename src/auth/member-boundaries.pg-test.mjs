@@ -77,8 +77,10 @@ test("두 수집 설정 모두 연결 주체가 다르면 저장하기 전에 �
 });
 
 test("정기 작업은 본인의 실행 자격만 지정하고 다른 실행자의 기존 작업도 바꿀 수 없다", async () => {
+  for (const { userId } of [member, other]) await query("INSERT INTO org_member(id,display_name,kind,state) VALUES($1,$1,'human','active') ON CONFLICT DO NOTHING", [userId]);
+  await query("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES('bounds','담당',$1,$1,'working') ON CONFLICT DO NOTHING", [other.userId]);
   const id = "test-" + randomUUID();
-  const create = { id, action: "agent_headless", enabled: false, params: { requester: other.userId, prompt: "시험" } };
+  const create = { id, action: "agent_headless", enabled: false, params: { requester: other.userId, prompt: "시험", agent_key: "bounds" } };
   await assert.rejects(call("cron_set", create), { status: 403 });
   assert.equal((await query("SELECT 1 FROM org_cron WHERE id=$1", [id])).rowCount, 0);
   await call("cron_set", create, other);
@@ -90,7 +92,7 @@ test("정기 작업은 본인의 실행 자격만 지정하고 다른 실행자�
 
 test("직접 만든 새 작업에는 로그인한 사람의 실행 계정을 기록한다", async () => {
   const id = "test-" + randomUUID();
-  await call("cron_set", { id, action: "agent_headless", enabled: false, params: { prompt: "시험" } });
+  await call("cron_set", { id, action: "agent_headless", enabled: false, params: { prompt: "시험", agent_key: "bounds" } });
   const stored = (await query("SELECT params FROM org_cron WHERE id=$1", [id])).rows[0];
   assert.equal(stored.params.requester, member.userId);
 });

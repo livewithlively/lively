@@ -875,10 +875,11 @@ function auditCard(x: J, redraw: () => void): HTMLElement {
     el('div', { class: 'ag-judge-f' }, ok));
 }
 
-function renderDefaults(host: HTMLElement): void {
+function renderDefaults(host: HTMLElement, fromSettings: boolean): void {
   const open = el('button', { class: 'ag-btn', type: 'button', 'aria-label': '실행 안내문 열기', onclick: openRunSettings }, '열기');
   replaceKids(host,
-    el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
+    el('header', { class: 'ag-top one' }, fromSettings ? el('a', { class: 'ag-back', href: '#/system/inject', 'aria-label': '전체 설정으로 돌아가기', title: '전체 설정으로 돌아가기' }, icon('chevL'))
+      : el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '공통 설정'))),
     el('div', { class: 'ag-grid' },
       tile('w3', head('실행 안내문', 'note', '', open)),
@@ -928,7 +929,7 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   }
   try {
     const s1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-    if (!s1 && params.get('tab') === 'defaults') renderDefaults(stage);
+    if (!s1 && params.get('tab') === 'defaults') renderDefaults(stage, params.get('from') === 'settings');
     else if (!s1) {
       const approvalTab = center.parentElement?.parentElement?.querySelector(':scope > .v2-product-nav[data-product="agent-record"] a[href="#/agents/inbox"]');
       await renderList(stage, params, !!approvalTab);
