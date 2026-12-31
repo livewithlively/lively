@@ -235,8 +235,27 @@ export async function canSeeRecord(q: Q, c: RecordCtx, kind: string, row: Row | 
   return !!(await q.one(`SELECT 1 FROM record_audience ra WHERE ra.record_kind=$1 AND ra.record_id=$2 AND ${subjectSql("ra.subject_kind", "ra.subject_id", 3)}`, [kind, row.id, c.member]));
 }
 // 목록 조회에 붙이는 조건(별칭의 visibility 를 본다). $p 는 보는 사람의 구성원 id.
-export const visSql = (_c: RecordCtx, kind: string, alias: string, p: number): string =>
+export const visSql = (_c: RecordCtx | null, kind: string, alias: string, p: number): string =>
   `(${alias}.visibility = 'open' OR EXISTS (SELECT 1 FROM record_audience ra WHERE ra.record_kind='${kind}' AND ra.record_id=${alias}.id AND ${subjectSql("ra.subject_kind", "ra.subject_id", p)})${ownerAgentSql(kind, alias, p)})`;
+/**
+ * 목적에 딸린 행(결정 · 검토 · 선)을 보는 사람의 공개범위로 거르는 조건 — 잠긴 목적에 딸린 것은 그 목적을 볼 수 있는 사람에게만, 목적이 없는 것은 누구에게나.
+ *  alias 는 goal_id 칸이 있는 표의 별칭, $p 는 보는 사람의 구성원 id. 에이전트 자신의 실행도 그 실행을 돌리는 구성원의 공개범위를 따른다.
+ */
+export const goalVis = (c: RecordCtx | null, alias: string, p: number): string =>
+  `(${alias}.goal_id IS NULL OR EXISTS (SELECT 1 FROM goal vg WHERE vg.id = ${alias}.goal_id AND ${visSql(c, "goal", "vg", p)}))`;
+/** 질문을 보는 조건 — 옛 질문은 그 믿음의 자리를, 새 질문은 자기 공개범위를 따른다. members 는 물은 쪽 · 그 책임자 · 물음을 받은 사람이다. */
+export const questionVis = (alias: string, p: number): string =>
+  `(CASE WHEN ${alias}.belief_id IS NOT NULL THEN EXISTS (SELECT 1 FROM belief vb WHERE vb.id = ${alias}.belief_id AND ${visSql(null, "belief", "vb", p)})
+     ELSE coalesce(to_jsonb(${alias})->>'visibility', 'open') = 'open' OR $${p}::text IN (${alias}.ask_whom, ${alias}.created_by)
+       OR EXISTS (SELECT 1 FROM agent qa WHERE 'agent:' || qa.key = ${alias}.created_by AND $${p}::text IN (qa.sponsor_member, to_jsonb(qa)->>'member_id')) END)`;
+/** 피드백을 보는 조건 — 질문의 답은 그 질문을, 뒤집은 결정의 이유는 그 결정을 볼 수 있는 사람과 쓴 사람만 본다. 그 밖의 피드백은 누구나 본다. */
+export const feedbackVis = (alias: string, p: number): string => {
+  const ref = (col: string): string => `(to_jsonb(${alias})->>'${col}')::bigint`;
+  return `(${alias}.author_member = $${p}::text OR (
+     (${ref("question_id")} IS NULL OR EXISTS (SELECT 1 FROM open_question vq WHERE vq.id = ${ref("question_id")} AND ${questionVis("vq", p)}))
+     AND (${ref("decision_id")} IS NULL OR EXISTS (SELECT 1 FROM decision vd WHERE vd.id = ${ref("decision_id")} AND ${goalVis(null, "vd", p)}))))`;
+};
+//  자료(source)는 코어의 표 그대로 본다(v6/source-store sourceVisSql 과 같은 조건): visibility 가 'members' 면 source_member 에 그 구성원(또는 그 구성원의 팀)이 있어야 한다.
 //  자료를 거르지 않는 맥락(src_all)에서도 $p 를 한 번은 가리킨다 — 안 쓰는 매개변수가 있으면 Postgres 가 문장을 받지 않는다.
 export const srcVisSql = (c: RecordCtx, alias: string, p: number): string => (c.src_all
   ? `($${p}::text IS NULL OR TRUE)`
