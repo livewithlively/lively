@@ -1,6 +1,6 @@
 // 실제 변경안 판정, 호출 잠금, 후임 이관과 감사 기록까지 같은 트랜잭션에서 확인한다.
 import { D, policyWorld } from "./test-world.mjs";
-await policyWorld("handover",async ({W1, inW, sql, chk, define, record, attempt})=>{
+await policyWorld("handover",async ({W1, W2, inW, sql, chk, define, record, attempt})=>{
   const app="publishing";
   const {parseAppManifest}=await import(D+"/apps/manifest.js");
   const manifest=parseAppManifest({id:app,version:"1.0.0",title:"게시판",permissions:{tools:["app_signal"]},
@@ -45,6 +45,15 @@ await policyWorld("handover",async ({W1, inW, sql, chk, define, record, attempt}
     managed.every(row=>!row.href) && managedAdmin.length===2 &&
     managedAdmin.every(row=>!row.handover && row.href==="#/automation/sessions"));
   chk("일정·앱 호출과 업무를 한 판으로 확인한다",["duty","schedule","event"].every(kind=>before.connections.some(r=>r.kind===kind && r.on)));
+  const rows=(view,kind)=>view.connections.filter(row=>row.kind===kind);
+  const eventLabel=async (surface="web")=>rows(await go("agent_triggers",{},{surface}),"event").map(row=>row.label).join();
+  const shown=[rows(before,"event")[0].label,await eventLabel(),await eventLabel("mcp")];
+  await sql(W1,"UPDATE org_app SET enabled=false WHERE id=$1",[app]);
+  const gone=rows(await plan(),"event")[0];
+  await sql(W1,"UPDATE org_app SET enabled=true WHERE id=$1",[app]);
+  chk("앱 호출은 앱 이름과 선언한 제목으로 보이고 앱을 쓸 수 없으면 원래 값을 둔다",
+    shown.every(label=>label==="게시판 · 새 글") && gone.label==="publishing · post" && !gone.on &&
+    (await plan()).revision===before.revision,[shown,gone]);
   chk("독립 실행과 타인의 화면에서 이관할 수 없다",
     (await attempt(()=>transfer(before.revision,"editor",undefined,{surface:"mcp",agent:"author",self_run:true}))).code==="human_only" &&
     (await attempt(()=>transfer(before.revision,"editor",undefined,{member:"u2"}))).code==="forbidden");
@@ -55,8 +64,51 @@ await policyWorld("handover",async ({W1, inW, sql, chk, define, record, attempt}
   chk("거절한 이관은 원래 업무와 호출을 바꾸지 않는다",(await plan()).revision===before.revision);
   await sql(W1,"UPDATE agent_work_trigger SET revision=revision+1 WHERE agent_key='author'");
   chk("영향을 확인한 뒤 호출을 수정하면 거절한다",(await attempt(()=>transfer(before.revision,"editor"))).code==="stale");
-  const changed=await transfer((await plan()).revision,"editor");
+  // 담당을 고르지 않은 요청은 기본 담당의 시작 원인이고, 열린 과업과 검토 리더는 물러날 때만 확인한다.
+  const liv=await go("agent_retirement",{agent:"liv"}), livList=await go("agent_triggers",{agent:"liv"});
+  const unassigned={kind:"default",key:"default",label:"담당을 고르지 않은 대화와 메신저 요청",
+    on:true,reason:null,handover:false,blocks_retirement:false};
+  chk("기본 담당에게만 담당을 고르지 않은 대화와 메신저 요청을 읽기 전용으로 보인다",
+    [liv,livList].every(view=>JSON.stringify(rows(view,"default").map(row=>Object.entries(row).sort()))===JSON.stringify([Object.entries(unassigned).sort()])) &&
+    !rows(before,"default").length && !rows(await go("agent_triggers",{agent:"liv"},{surface:"mcp"}),"default").length &&
+    rows(await inW(W2,()=>record.call("agent_retirement",{surface:"web",member:"boss",asker:"boss",admin:true},{agent:"liv"})),"default").length===1,
+    [rows(liv,"default"),rows(livList,"default")]);
+  const seen=await plan();
+  const [{member_id:me}]=await sql(W1,"SELECT member_id FROM agent WHERE key='author'");
+  const add=async (row,ws=W1)=>{
+    const o={name:"과업",level:"task",status:"todo",created_by:"sp",...row}, keys=Object.keys(o);
+    return (await sql(ws,`INSERT INTO project(${keys.join()}) VALUES(${keys.map((_,i)=>"$"+(i+1)).join()}) RETURNING id`,Object.values(o)))[0].id;
+  };
+  const project={level:"project",status:"active"}, root=await add(project), away=await add({...project,trashed_at:new Date()});
+  const single=await add({parent_id:root,assignee:me});
+  await add({parent_id:root,assignee:JSON.stringify(["u1",me]),status:"in_progress",status_category:"started"});
+  await add({parent_id:single,level:"subtask",assignee:me});
+  // 외부에서 가져온 과업은 담당 칸에 바깥 이름이 남고 연결된 구성원은 별도 표에만 있다.
+  await sql(W1,"INSERT INTO task_assignee(task_id,member_id) VALUES($1,$2)",[await add({parent_id:root,assignee:"바깥 이름"}),me]);
+  for (const closed of [{status:"done"},{status:"done",status_category:"canceled"},{trashed_at:new Date()},{archived_at:new Date()},
+    {parent_id:away},{assignee:me+"-2"},{assignee:"u1"}]) await add({parent_id:root,assignee:me,...closed});
+  await add({parent_id:await add(project,W2),assignee:me},W2);
+  const {setLeaderSettings}=await import(D+"/v6/record/memory-review.js");
+  await inW(W1,()=>setLeaderSettings("boss",{leader:"author",targets:null,version:0}));
+  const impact=await plan(), list=await go("agent_triggers"), byAdmin=await go("agent_retirement",{},{admin:true});
+  chk("물러날 때 맡은 열린 과업의 수와 기억 검토 리더 지정을 함께 보인다",
+    !rows(before,"task").length && rows(impact,"task").map(row=>row.label).join()==="담당으로 지정된 열린 과업 4건" &&
+    rows(liv,"memory_review").length===1 && !rows(before,"memory_review").length &&
+    rows(impact,"memory_review").map(row=>row.label).join()==="기억 검토 리더" && !rows(await go("agent_retirement",{agent:"liv"}),"memory_review").length &&
+    [...rows(impact,"task"),...rows(impact,"memory_review")].every(row=>row.on && !row.href && !row.handover && !row.blocks_retirement) &&
+    rows(byAdmin,"memory_review")[0].href==="#/agents?tab=defaults",impact.connections);
+  chk("과업과 검토 리더는 시작 원인이 아니며 바뀌어도 확인한 판은 그대로다",
+    !rows(list,"task").length && !rows(list,"memory_review").length &&
+    impact.revision===seen.revision && list.connection_revision===seen.revision && livList.connection_revision===liv.revision);
+  const refused=[];
+  for (const key of ["task:open","memory_review"]) refused.push(await attempt(()=>transfer(seen.revision,"editor",["duty:follow",key])));
+  refused.push(await attempt(()=>go("agent_handover",{agent:"liv",revision:liv.revision,successor:"editor",connections:["default"],reason:"업무를 넘긴다"})));
+  chk("안내로 보인 줄은 이관 대상으로 고를 수 없다",refused.every(r=>r.code==="forbidden" && /이전할 수 있는 연결만/.test(r.msg)),refused);
+  const changed=await transfer(seen.revision,"editor");
   const recipient=await go("agent_retirement",{agent:"editor"});
+  chk("업무를 넘겨도 과업의 담당과 검토 리더는 바꾸지 않는다",
+    ["task","memory_review"].every(kind=>!rows(recipient,kind).length) &&
+    rows(await plan(),"task")[0]?.label===rows(impact,"task")[0].label && rows(await plan(),"memory_review").length===1);
   const events=await sql(W1,"SELECT agent_key,archived,spec->>'enabled' AS enabled FROM agent_work_trigger ORDER BY agent_key");
   chk("한 번의 이관으로 후임의 현재 권한에서만 규칙·일정이 유효하다",changed.moved.includes("trigger:new-post") &&
     recipient.connections.filter(e=>e.on && e.duty==="follow").length===3 && events.length===2 &&
@@ -119,4 +171,8 @@ await policyWorld("handover",async ({W1, inW, sql, chk, define, record, attempt}
   await sql(W1,`INSERT INTO org_cron(id,action,params,created_by) VALUES('old','agent_headless','{"agent_key":"author","requester":12}','sp')`);
   chk("옛 예약의 소유자 형식이 잘못되면 확인은 가능해도 담당을 바꿀 수 없다",
     (await plan()).connections.some(x=>x.key==="cron:old" && !x.handover));
+  await sql(W1,"UPDATE agent SET stage='paused' WHERE key IN ('author','liv')");
+  const halted=[...["task","memory_review"].map(kind=>[kind,"author"]),["default","liv"]];
+  const idle=await Promise.all(halted.map(async ([kind,agent])=>rows(await go("agent_retirement",{agent}),kind)[0]));
+  chk("담당이 멈춰도 물러날 때의 영향은 남고 지금 중지된 이유를 보인다",idle.every(row=>row && !row.on && row.reason==="담당이 멈췄습니다."),idle);
 });

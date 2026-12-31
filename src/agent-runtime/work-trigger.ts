@@ -69,6 +69,10 @@ type Context = { app: SourceApp | null; allowed: boolean; duties: readonly { key
 export class TriggerError extends Error {}
 // 두 내장 앱은 실제 변경을 저장한 서버가 사건을 발행한다. 결과를 돌려받는 요청에는 항상 발신 도구가 필요하다.
 export const productSource = (id:string) => id === "projects" || id === "company-brain";
+export function appTitle(app:SourceApp):string {
+  const title = (app.manifest as {title?:unknown}|null)?.title;
+  return (typeof title === "string" && title.trim()) || app.id;
+}
 export function signalCatalog(app:SourceApp) {
   const {events, requests} = resolveDeclarations(app.manifest);
   const active = app.enabled && app.status === "active";
@@ -84,6 +88,11 @@ export function signalCatalog(app:SourceApp) {
         return event ? "현재 공개된 앱은 이 사건을 제공하지 않습니다." : "현재 공개된 앱은 이 업무 요청을 제공하지 않습니다.";
       }
       return (event ? emits : sends) ? null : "현재 공개된 앱에 발신 도구가 없어 호출을 받을 수 없습니다.";
+    },
+    /** 사람이 읽는 «앱 이름 · 선언한 제목»이다. 지금 선언에 없으면 원래 값을 그대로 준다. */
+    label(s: Pick<Signal,"kind" | "name">): string {
+      const declared = (s.kind === "event" ? events : requests).find(item => item.key === s.name);
+      return declared ? `${appTitle(app)} · ${declared.title}` : `${app.id} · ${s.name}`;
     },
   };
 }

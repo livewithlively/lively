@@ -25,7 +25,8 @@ export function productSubject(appId: string, fields: Signal["fields"]): Subject
   return null;
 }
 
-const liveTask = `FROM project t JOIN project p ON p.id=t.parent_id AND p.tenant_id=t.tenant_id
+/** 보관하거나 휴지통에 있는 것을 뺀 과업(t)과 그 프로젝트(root)다. 뒤에 AND 조건을 이어 쓴다. */
+export const liveTask = `FROM project t JOIN project p ON p.id=t.parent_id AND p.tenant_id=t.tenant_id
   JOIN project root ON root.id=CASE WHEN t.level='subtask' THEN p.parent_id ELSE p.id END AND root.tenant_id=t.tenant_id
   WHERE t.level IN ('task','subtask') AND root.level='project'
     AND t.trashed_at IS NULL AND p.trashed_at IS NULL AND root.trashed_at IS NULL

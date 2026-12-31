@@ -6,7 +6,7 @@ import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
 import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
 import { blockedCalls, clearBlocked } from "../../agent-runtime/blocked-calls.js";
-import { editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { appTitle, editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { managedAgent, dutyRevision, previewWorkDecision, workPermissions } from "./self-duty.js";
@@ -272,7 +272,7 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
 export function registerTriggerTools(def: Def) {
   def("agent_retirement",{kind:"read",surfaces:["web"]},async (q,c,i) => {
     const agent=await managedAgent(q,c,i.agent,"read");
-    return (await import("./handover.js")).retirementPlan(q,c,agent);
+    return (await import("./handover.js")).retirementImpact(q,c,agent);
   });
   def("agent_connection_set",{kind:"write",surfaces:["web"]},async (q,c,i) =>
     (await import("./handover.js")).setConnection(q,c,{agent:i.agent,connection:i.connection,
@@ -289,9 +289,7 @@ export function registerTriggerTools(def: Def) {
       const app = await publishedSource(r.id,q);
       if (!app) continue;
       const { events, requests } = signalCatalog(app);
-      const title = (app.manifest as {title?:unknown}|null)?.title;
-      if (events.length || requests.length) sources.push({ app:r.id,
-        title:typeof title==="string" && title.trim() ? title.trim() : r.id, events, requests });
+      if (events.length || requests.length) sources.push({ app:r.id, title:appTitle(app), events, requests });
     }
     const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
     const {connections,revision} = await (await import("./handover.js")).retirementPlan(q,c,agent,triggers);
