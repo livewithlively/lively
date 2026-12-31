@@ -59,7 +59,7 @@ function fixture() {
       throw Error("예상하지 않은 단일 조회 " + sql);
     },
     async all(sql,args = []) {
-      if (sql.includes("FROM org_cron") && sql.includes("agent_headless")) return [];
+      if (sql.includes("FROM org_cron") && sql.includes("params->>'agent_key'")) return [];
       if (sql.includes("FROM org_bridge_agent_route")) return [];   // 배정된 슬랙 호출은 slack-rule.pg-test 가 실제 표로 잰다
       reads.push(sql);
       if (sql.includes("FROM change_request")) return state.history;
