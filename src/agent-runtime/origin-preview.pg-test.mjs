@@ -20,7 +20,7 @@ await policyWorld("origin_preview", async ({ W1, inW, sql, rest, callIt, at, sco
       api.json.text === mcp.json?.text && d.recipient === m.recipient && d.identity === m.identity &&
       d.session_required === m.session_required && JSON.stringify(d.settings)===JSON.stringify(m.settings) &&
       JSON.stringify(d.tools)===JSON.stringify(m.tools) && JSON.stringify(api.json.parts)===JSON.stringify(mcp.json.parts) &&
-      d.revision === m.revision && d.message === m.message &&
+      d.revision === m.revision && d.message === m.message && d.agent === m.agent &&
       (ok || (d.message && !api.json.text && !d.tools.length)),
       [api.status, mcp.ok, d?.ok, m?.ok, d?.message, m?.message]);
     return api.json;
@@ -90,8 +90,8 @@ await policyWorld("origin_preview", async ({ W1, inW, sql, rest, callIt, at, sco
         mode,audience,prompt,state,ended_at) VALUES ($1,$2,$3,'u1',$4,$5,'PRIVATE_ORIGIN_TEXT','done',now()) RETURNING id`,
         [id,{actor:U1,trigger:"message",createdBy:null,appId:null},"slack:"+person,isDM?"personal":"shared",where]);
       const run_id = "r"+run.id;
-      await query(`INSERT INTO org_messenger_run(run_id,installation_id,conversation_key,channel,thread,source_ts,scope,requester,stop_token,view,shown)
-        VALUES ($1,'preview',$2,$3,$4,$4,$5,$6,'NO_TRANSMISSION','{}','{}')`,[run_id,key,channel,thread,where.scope,person]);
+      await query(`INSERT INTO org_messenger_run(run_id,installation_id,conversation_key,channel,thread,source_ts,scope,requester,stop_token,view,shown,ended_at,settled_at)
+        VALUES ($1,'preview',$2,$3,$4,$4,$5,$6,'NO_TRANSMISSION','{}','{}',now(),now())`,[run_id,key,channel,thread,where.scope,person]);
       return {purpose:"slack",simulation:{slack:{run_id},prompt:"새 시험 문장"}};
     };
     const dm = await slack(D1,"D0000001","1.01");
@@ -177,10 +177,99 @@ await policyWorld("origin_preview", async ({ W1, inW, sql, rest, callIt, at, sco
     await check("기록 사이의 공개 범위가 달라졌으면 거절",dm,false);
     await query("UPDATE org_messenger_run SET outside=false WHERE run_id=$1",[dm.simulation.slack.run_id]);
     await check("존재하지 않는 실행은 거절",{purpose:"slack",simulation:{slack:{run_id:"r999888"}}},false);
+    // 실제 원장은 두 곳에서 따로 끝난다. 반영 시차에는 새 담당의 안내문·도구를 보여 주지 않는다.
+    const running = async (sample,on,asReply=false) => {
+      const rid=sample.simulation.slack.run_id;
+      await query(`UPDATE org_agent_run SET state=CASE WHEN $2 THEN 'running' ELSE 'done' END,
+        ended_at=CASE WHEN $2 THEN NULL ELSE now() END WHERE id=$1`,[rid.slice(1),on]);
+      await query(`UPDATE org_messenger_run SET stage=CASE WHEN $2 THEN 'working' ELSE 'queued' END,
+        ended_at=CASE WHEN $2 THEN NULL ELSE now() END,settled_at=CASE WHEN $2 THEN NULL ELSE now() END,
+        source_ts=CASE WHEN $3 THEN thread||'1' ELSE thread END WHERE run_id=$1`,[rid,on,asReply]);
+    };
+    const sawNoPrivateInfo = report => report?.decision?.ok===false && !report.decision.agent &&
+      !report.text && !report.parts?.length && !report.decision.tools?.length &&
+      ![person,"PRIVATE_ORIGIN_TEXT","PRIVATE_OFFER","PRIVATE_OPTION","PRIVATE_REF","NO_TRANSMISSION","C0000001"]
+        .some(s=>JSON.stringify(report).includes(s));
+    const withheld = async (label,input,why) => {
+      const result=await check(label,input,false);
+      chk(label+" — 상태만 알림",sawNoPrivateInfo(result) && why.test(result.decision.message));
+    };
+    const mid=mention.simulation.slack.run_id;
+    // 관리자 규칙이 없는 내부 스레드에서만 새 담당을 직접 지정할 수 있다.
+    await running(mention,true,true);
+    await query("UPDATE org_agent_run SET agent=$2,asked_agent='closed' WHERE id=$1",[mid.slice(1),{key:"plain"}]);
+    const changed=await check("진행 중인 스레드에서 다른 담당을 명시하면 새 실행을 검사",
+      say("<@U0000077> [closed] 새 작업"),true);
+    chk("새 담당과 새 문장만 전달하며 진행 중인 작업은 표시하지 않음",
+      changed?.decision?.agent==="closed" && changed.text.includes("새 작업") &&
+      !["[closed]","U0000077","PRIVATE_ORIGIN_TEXT",person].some(s=>JSON.stringify(changed).includes(s)));
+    await withheld("배정된 담당을 다시 지정하면 기존 요청의 추가 지시",say("[plain] 계속"),/추가 지시/);
+    await withheld("잘못 지정한 담당은 추가 지시로 분류하지 않음",say("[missing] 새 작업"),/찾지 못/);
+    await query("UPDATE org_agent_run SET cancel_requested_at=now() WHERE id=$1",[mid.slice(1)]);
+    const restart=await check("중단 중인 같은 담당에게도 새로 요청",say("[plain] 새 작업"),true);
+    chk("중단 중에 명시한 담당을 적용",restart?.decision?.agent==="plain" && !restart.text.includes("[plain]"));
+    await query("UPDATE org_agent_run SET cancel_requested_at=NULL WHERE id=$1",[mid.slice(1)]);
+    await query("UPDATE org_agent_run SET agent=NULL WHERE id=$1",[mid.slice(1)]);
+    await withheld("담당 확정 전에는 요청한 담당과 비교",say("[closed] 계속"),/추가 지시/);
+    await query("UPDATE org_agent_run SET agent=$2,asked_agent='plain' WHERE id=$1",[mid.slice(1),{key:"plain"}]);
+    await running(mention,false);
     const { setAgentRoutes } = await import(D+"/org/bridge/agent.js");
     await here(() => setAgentRoutes("preview", [{ agent:"closed", match:{on:"mention",places:["C0000001"]} }],"boss"));
     const routed = await check("현재 채널의 호출 규칙이 담당을 정함",mention,true);
     chk("지정된 담당을 슬랙 정책에서 다시 확인",routed?.decision?.agent==="closed");
+
+    await query("UPDATE org_messenger_run SET ended_at=NULL,settled_at=NULL WHERE run_id=$1",[mid]);
+    await withheld("수신 원장에만 남은 실행은 새 호출로 확정하지 않음",mention,/상태/);
+    await running(mention,true);
+    await withheld("첫 멘션의 기존 스레드에서 다시 부르면 새 담당 대신 진행 중인 요청에 보탬",mention,/추가 지시/);
+    await running(mention,true,true);
+    await withheld("본인이 맡긴 실행이 진행 중이면 다른 호출 규칙을 적용하지 않음",say("[closed] PRIVATE_ORIGIN_TEXT"),/추가 지시/);
+    await withheld("문장을 생략해도 기존 진행 중인 요청부터 확인",say(undefined),/추가 지시/);
+    // 진행 중인 실행에 더 보낸 글은 관리자 규칙을 다시 지정하지 않는다. 중단 중이면 대화에 저장된 담당을 쓴다.
+    await query("UPDATE org_agent_conversation SET agent_key='plain' WHERE id=(SELECT conversation_id FROM org_agent_run WHERE id=$1)",[mid.slice(1)]);
+    await query("UPDATE org_agent_run SET cancel_requested_at=now() WHERE id=$1",[mid.slice(1)]);
+    const retry=await check("중단 처리 중인 스레드는 대화의 담당으로 새 실행",mention,true);
+    chk("새 멘션 규칙의 담당은 추가 지시에 적용하지 않음",retry?.decision?.agent==="plain");
+    await query("UPDATE org_agent_run SET cancel_requested_at=NULL WHERE id=$1",[mid.slice(1)]);
+    await query("UPDATE org_agent_conversation SET agent_key=NULL WHERE id=(SELECT conversation_id FROM org_agent_run WHERE id=$1)",[mid.slice(1)]);
+    await query("UPDATE org_messenger_run SET ended_at=now() WHERE run_id=$1",[mid]);
+    await withheld("실행 원장에만 남은 실행도 새 호출로 확정하지 않음",mention,/상태/);
+    await running(mention,false);
+
+    // 새 DM 글은 기존 스레드와 별개의 요청이지만, 답할 수 있는 질문이 있으면 먼저 대조한다.
+    await running(dm,true);
+    await check("진행 중인 DM에 새 최상위 글을 쓰면 새 요청",dm,true);
+    const replyDm=prompt=>({...dm,simulation:{...dm.simulation,prompt}});
+    const did=dm.simulation.slack.run_id;
+    await query(`INSERT INTO org_messenger_prompt(token,run_id,installation_id,conversation_key,kind,wait_id,body,
+      options,allow_text,answerers,thread,state) SELECT 'PRIVATE_REF',run_id,installation_id,conversation_key,
+      'choice','preview-wait',$2::jsonb,$3::jsonb,false,ARRAY[requester],thread,'open'
+      FROM org_messenger_run WHERE run_id=$1`,[did,JSON.stringify({text:"PRIVATE_OFFER"}),JSON.stringify([{id:"choice",label:"PRIVATE_OPTION"}])]);
+    await withheld("선택지 번호는 질문에 대한 답변",replyDm("1번"),/답변/);
+    await withheld("봇 멘션을 먼저 제거하고 답변에 해당하는지 확인",replyDm("<@U0000077> PRIVATE_OPTION"),/답변/);
+    await check("답변이 아닌 새 최상위 DM은 새 요청",dm,true);
+    await query("UPDATE org_messenger_prompt SET allow_text=true WHERE run_id=$1",[did]);
+    await withheld("자유롭게 답하는 질문에 쓴 말도 새 요청이 아님",dm,/답변/);
+    await withheld("질문에 대한 자유 답변이 명시한 담당보다 우선",replyDm("[closed] 새 작업"),/답변/);
+    await withheld("문장 생략 시 열린 질문의 답변 여부를 보류",replyDm(undefined),/답변/);
+    await query("UPDATE org_messenger_prompt SET kind='approval',allow_text=false,options=$2 WHERE run_id=$1",
+      [did,JSON.stringify([{id:"once",label:"이번만 허용"}])]);
+    await withheld("기존 승인은 승인 처리나 새 호출 없이 안내만 제공",replyDm("이번만 허용"),/답변|승인/);
+    await query("UPDATE org_messenger_prompt SET body=body || $2::jsonb WHERE run_id=$1",[did,{confirm:true}]);
+    await withheld("글로 답할 수 없는 질문은 단추 안내만 제공",replyDm("이번만 허용"),/단추/);
+    await query("UPDATE org_messenger_prompt SET private=true WHERE run_id=$1",[did]);
+    await running(dm,true,true);
+    await withheld("따로 물은 승인에 대한 응답에는 비공개 단추·질문을 표시하지 않음",replyDm("이번만 허용"),/답변|승인/);
+    await query("UPDATE org_messenger_prompt SET private=false,answerers=ARRAY['someone_else'] WHERE run_id=$1",[did]);
+    await running(dm,true);
+    await check("다른 사람에게 열린 질문은 내 요청을 가로채지 않음",replyDm("이번만 허용"),true);
+    await query("UPDATE org_messenger_prompt SET answerers=ARRAY[$2::text],expires_at=now()-interval '1 minute' WHERE run_id=$1",[did,person]);
+    await check("기한이 지난 질문은 새 요청을 막지 않음",replyDm("이번만 허용"),true);
+    const [untouched]=await query("SELECT state,answer,answered_by,closed_at FROM org_messenger_prompt WHERE run_id=$1",[did]);
+    chk("모든 응답 판정 뒤 질문은 원래대로 미응답",untouched.state==="open" && !untouched.answer && !untouched.answered_by && !untouched.closed_at);
+    await query("DELETE FROM org_messenger_prompt WHERE run_id=$1",[did]);
+    await running(dm,false);
+    await check("기존 실행이 끝나면 현재 호출 규칙으로 복귀",mention,true);
     await query("UPDATE org_bridge_agent_route SET retired_at=now(),enabled=false WHERE bridge_id='preview'");
     await check("물러난 담당을 다른 에이전트로 바꾸지 않음",mention,false);
     await here(() => setAgentRoutes("preview", [], "boss"));

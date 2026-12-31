@@ -60,7 +60,8 @@ async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true)
   nodes.push(id);
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]);
   await sql("INSERT INTO org_node(id,name,owner_member,token_hash,guest) VALUES ($1,$1,$2,$3,$4::jsonb)",[id,P,sha(token),id.startsWith("guest-") ? JSON.stringify({state:"ready",at:new Date().toISOString()}) : null]);
-  const start=a=>{
+  const start=async a=>{
+    await c.beforeCreate?.(a.input);
     if (c.rejectCreate) throw Error("열기 거절");
     const at=a.input.preissued.id, row=shown(at,{harness:a.input.harness,runtimeRaw:stampForNew(a.input.harness)});
     c.rows.set(at,row); c.push(); return {...row,dir:"/다시/"+at};
@@ -593,6 +594,180 @@ try {
       }
     } finally {
       await sql("DELETE FROM org_hook WHERE id=ANY($1::text[])",[added]);
+    }
+  });
+  test("N42 담당이 바뀌면 예전 대화에 새 지시를 보내지 않고 문답만 새 번호로 이어간다",async()=>{
+    const {prepareSessionAssets,resumeSessionAssets,sessionToolFilter,sessionHooks}=await import(D+"/agent-runtime/session-assets.js");
+    const {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {agentHistory}=await import(D+"/agent-runtime/session-agent-handoff.js");
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {boxRow,launch}=await import(D+"/agent-runtime/box-live.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {getSessionState,nodeSessionMapFor}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-change"), key="agent-"+P, prior="prior-"+P, harness="claude";
+    for (const agent of [key,prior]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[agent,P]);
+    try {
+      for (const [switchAi,undo] of [[false,false],[true,false],[false,true],[true,true]]) {
+        const body=Buffer.from([line("user","사용자의 기존 질문"),{...line("user","개인기억"),isMeta:true},
+          using,{type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"t",content:"도구비공개"}]}},
+          line("assistant","보이던 답변")].map(row=>JSON.stringify(row)+"\n").join(""));
+        const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:{
+          chatTranscriptStored:({offset,len})=>({found:true,size:body.length,offset,
+            data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length}),
+        }});
+        const {id}=s, before=await boxRow(id);
+        const {effectiveSessionAgentOf,sessionAgentOf,attachSessionAgent}=await import(D+"/v6/record/session-agent.js");
+        if (undo) await attachSessionAgent(id,P,prior);
+        const started=[];
+        pc.beforeCreate=async input=>started.push([input.preissued.id,await effectiveSessionAgentOf(input.preissued.id,P)]);
+        const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+        const plan={sessionId:id,agentKey:undo ? prior : null,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}};
+        const scope=await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+        const old=await verifyDbToken(preissued.mcpToken), oldHook=await verifyDbToken(preissued.hookToken);
+        assert.ok((await sessionToolFilter(old))("session_agent"));
+        const chosen=await changeSessionAgent({userId:P},id,key);
+        assert.ok(chosen.handoff_pending && chosen.restart_required);
+        assert.equal((await sessionToolFilter(old))("session_agent"),false);
+        await assert.rejects(sessionHooks(oldHook,{...scope,harness}),e=>e.status===403);
+        await assert.rejects(press("POST","sessions/"+id+"/prompt",{text:"새 요청"}),/담당이 바뀌었습니다/);
+        assert.equal(heard(s,"sendKeys").length,0);
+        assert.equal(await boxRow(id),null);
+        await assert.rejects(launch(before,{place:{kind:"central"}},s.conv),e=>e.status===409);
+        await assert.rejects(resumeSessionAssets(id,P,harness),e=>e.status===409);
+        await assert.rejects(agentHistory(await getSessionState(id),"other"),e=>e.status===403);
+        await set(id,"invites",'["other"]');
+        await assert.rejects(agentHistory(await getSessionState(id),P),e=>e.status===409);
+        await set(id,"invites","[]");
+        if (switchAi) await press("POST","sessions/"+id+"/switch-ai",{harness:"codex"});
+        else await shelve(s);
+        const restore=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
+        pc.rejectCreate=true;
+        try { await assert.rejects(restore()); } finally { pc.rejectCreate=false; }
+        const prepared=(await getStored(id)).applied.agentHandoff.prepared;
+        assert.ok(prepared && prepared!==s.conv);
+        if (undo) {
+          await sql("UPDATE agent SET stage='paused' WHERE key=$1",[key]);
+          await assert.rejects(changeSessionAgent({userId:P,sessionCredential:{sessionId:id}},id,prior),e=>e.status===403);
+          const undone=await changeSessionAgent({userId:P},id,prior);
+          assert.ok(undone.changed && !undone.handoff_pending && undone.archived);
+          assert.ok((await getStored(id)).applied.agentBoundary);
+          await sql("UPDATE agent SET stage='working' WHERE key=$1",[key]);
+        }
+        const restored=(await restore()).session;
+        const input=pc.heard.find(r=>r.at===restored.id && r.op==="create").args.input;
+        assert.equal(input.resume,prepared);
+        assert.deepEqual(started.map(([,agent])=>agent),[key,undo ? prior : key],"처음 여는 순간부터 선택한 담당이다");
+        assert.equal(await sessionAgentOf(started[0][0],P),null,"열기 거절 뒤 임시 담당 연결을 되돌린다");
+        assert.equal(input.resumePick,undefined);
+        assert.ok(!JSON.stringify(input).includes("/private/old.jsonl"));
+        const chunks=pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===prepared && r.args.data);
+        assert.equal(chunks.length,1,"실패 후 재시도도 같은 새 파일로 연다");
+        const stored=Buffer.concat(chunks.map(r=>Buffer.from(r.args.data,"base64"))).toString();
+        assert.match(stored,/사용자의 기존 질문/);
+        assert.match(stored,/보이던 답변/);
+        assert.doesNotMatch(stored,/개인기억|도구비공개|old\.jsonl|tool_use|function_call/);
+        assert.equal((await nodeSessionMapFor([restored.id])).get(restored.id)?.conv_uuid,prepared);
+        assert.equal((await getStored(restored.id)).agentKey,undo ? prior : key);
+        assert.ok((await agentHistory(await getSessionState(restored.id),P)).hideOriginals);
+        const moved=await boxRow(restored.id);
+        assert.equal(moved.conversation,prepared);
+        const central={place:{kind:"central"}};
+        assert.equal((await launch(moved,central,prepared)).input.resume,prepared);
+        await assert.rejects(launch(moved,central,s.conv),e=>e.status===409);
+        const kept=await sql("SELECT 1 FROM org_session_conv WHERE box_id=$1 AND owner=$2 AND conv_uuid=$3 AND transcript_path=$4",
+          [id,P,s.conv,"/private/old.jsonl"]);
+        assert.equal(kept.rowCount,1);
+      }
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1::text[])",[[key,prior]]);
+      await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[key,prior]]);
+    }
+  });
+  test("N43 중앙에서 같은 세션 번호로 다시 열 때 이전 자격을 닫고 새 담당만 허용한다",async()=>{
+    const {prepareSessionAssets,resumeSessionAssets,sessionToolFilter}=await import(D+"/agent-runtime/session-assets.js");
+    const {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {confirmAgentCopy}=await import(D+"/agent-runtime/session-agent-handoff.js");
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const {verifyDbToken}=await import(D+"/org/store/tokens.js");
+    const {getSessionState,switchSessionAi}=await import(D+"/sessions/session-state.js");
+    const id="box-"+P+"-"+(++n), key="agent-center-"+P, harness="claude";
+    const oldId=randomUUID(), next=randomUUID(), path="/private/"+oldId+".jsonl";
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    try {
+      await sql("INSERT INTO org_session_state(id,owner,harness,kind,dir,claude_session_id,transcript_path) VALUES($1,$2,$3,'human','/w',$4,$5)",
+        [id,P,harness,oldId,path]);
+      const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+      const plan={sessionId:id,agentKey:null,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}};
+      await prepareSessionAssets({plan,runId:"session:"+id,preissued,memberId:P,harness});
+      await changeSessionAgent({userId:P},id,key);
+      const stored=await getStored(id), original=await getSessionState(id);
+      const commit=()=>switchSessionAi(id,P,{harness,flags:{},convId:next,transcriptPath:"/public/"+next+".jsonl",
+        nodeId:null,whole:true,prev:{convId:oldId,transcriptPath:path},
+        confirmCopy:confirmAgentCopy(original,stored.applied.agentHandoff,oldId,next)});
+      await set(id,"invites",'["other"]');
+      await assert.rejects(commit(),e=>e.status===409);
+      assert.equal((await getSessionState(id)).claude_session_id,oldId);
+      assert.equal((await getStored(id)).applied.agentHandoff.prepared,undefined);
+      await set(id,"invites","[]");
+      assert.ok(await commit());
+      await sql("UPDATE agent SET stage='paused' WHERE key=$1",[key]);
+      await assert.rejects(resumeSessionAssets(id,P,harness),e=>e.status===403);
+      await sql("UPDATE agent SET stage='working' WHERE key=$1",[key]);
+      await resumeSessionAssets(id,P,harness);
+      assert.equal(await verifyDbToken(preissued.mcpToken),null);
+      assert.equal(await verifyDbToken(preissued.hookToken),null);
+      const active=await verifyDbToken(await mintSessionMcpToken(P,id));
+      assert.ok((await sessionToolFilter(active))("session_agent"));
+      assert.equal((await getStored(id)).agentKey,key);
+      assert.equal((await getSessionState(id)).claude_session_id,next);
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]);
+      await sql("DELETE FROM agent WHERE key=$1",[key]);
+    }
+  });
+  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
+    const {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const pc=await computer(P+"-empty"), key="empty-"+P;
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    try {
+      for (const kind of ["no-id","empty","missing","history","offline","bad-stat","unreadable"]) {
+        const missing=kind==="missing" || kind==="history", unreadable=kind==="unreadable";
+        const body=Buffer.from(unreadable ? "{broken-json\n" : "");
+        const s=await live(pc,{phase:null,recorded:kind==="history",cols:{dir:"/w",...(kind==="no-id"?{claude_session_id:null}:{})},said:{
+          chatTranscriptStored:({offset,len})=>{
+            if(kind==="offline") throw Error("연결 끊김");
+            if(kind==="bad-stat") return {};
+            return {found:!missing,size:body.length,offset,data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length};
+          }
+        }});
+        const {id}=s, original=(await state(s)).claude_session_id;
+        const chosen=await changeSessionAgent({userId:P},id,key);
+        assert.ok(chosen.handoff_pending);
+        await shelve(s);
+        const open=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
+        const already=pc.heard.filter(r=>r.op==="create").length;
+        if(["history","offline","bad-stat","unreadable"].includes(kind)) {
+          await assert.rejects(open(),undefined,kind);
+          assert.equal(pc.heard.filter(r=>r.op==="create").length,already,kind);
+          assert.ok((await getStored(id)).applied.agentHandoff);
+        } else {
+          const opened=(await open()).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input;
+          assert.notEqual(opened.id,id);
+          assert.equal(await effectiveSessionAgentOf(opened.id,P),key,kind);
+          assert.equal(input.resume,undefined);
+          assert.equal(input.resumePick,undefined);
+          assert.ok(!JSON.stringify(input).includes(s.conv));
+          assert.ok((await getStored(opened.id)).applied.agentBoundary);
+        }
+        assert.equal((await state(s)).claude_session_id,original,kind);
+      }
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]);
+      await sql("DELETE FROM agent WHERE key=$1",[key]);
     }
   });
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{

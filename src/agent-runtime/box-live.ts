@@ -33,6 +33,8 @@ import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-f
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
+import { getStored } from "./session-asset-access.js";
+import { reopenForAgent } from "./session-agent-handoff.js";
 import { inputClosed } from "./turn-transfer-store.js";
 import type { Candidate, Location } from "./turn-transfer.js";
 
@@ -115,6 +117,9 @@ const ENDED="exited_at IS NOT NULL OR COALESCE(end_note->>'why','')='stop'";
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
+  // 파일과 대화 번호를 묶어 확인하는 이동에서는 원본을 보내기 전에 멈춘다.
+  // 보관 후 다시 열어 새 번호를 확정하면 그 번호로 이동할 수 있다.
+  if ((await getStored(id))?.applied.agentHandoff) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,`WITH RECURSIVE w AS (SELECT $1::text AS id UNION SELECT s.id FROM org_session_state s JOIN w ON s.superseded_by=w.id WHERE s.owner=$2)
@@ -129,6 +134,9 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
 export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
+  const applied=(await getStored(r.id))?.applied;
+  if (applied?.agentHandoff || applied?.agentBoundary && (s.claude_session_id ?? r.conversation)!==conversation)
+    throw reopenForAgent();
   const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
   const input:CreateInput={

@@ -28,7 +28,8 @@ const md = (at: string): string => { const d = new Date(at); return d.getMonth()
 const go = (href: string): void => { location.hash = href; };
 
 // ── 예약 ──
-interface CronCtx { actions: CronAction[]; jobs: any[]; tz: string; again: () => void }
+interface CronPanel { request?: AbortController; refreshResult?: (jobs: any[]) => void }
+interface CronCtx { actions: CronAction[]; jobs: any[]; tz: string; panel: CronPanel; again: () => void }
 /** 수집기를 켜서 저절로 생긴 예약이면 그 수집기를 부르는 말(#837). collector-<번호>는 지금 방식, sync-<앱>은 수집기 이전 방식이다. */
 const autoSystemOf = (j: any): string | null => {
   if (j.action !== 'connector_sync') return null;
@@ -48,10 +49,47 @@ const stopWords = (j: any): string => {
   const n = /연속 실패 (\d+)회/.exec(j.auto_disabled_reason || '')?.[1];
   return n || !j.auto_disabled_reason ? (n || streakMax(j)) + '번 연속 실패해 ' + md(j.auto_disabled_at) + '에 멈춤' : md(j.auto_disabled_at) + '에 멈춤. ' + j.auto_disabled_reason;
 };
-const RESULT: Record<string, string> = { skipped: '건너뜀', deferred: '미룸', running: '실행 중', queued: '실행 중' };
-const cronResult = (j: any): HTMLElement => (!j.last_run_at ? status('실행 전')
-  : j.last_status === 'error' ? status(Number(j.fail_streak) > 1 ? j.fail_streak + '번 연속 실패' : '실패', 'bad')
-    : j.last_status === 'ok' ? status('성공', 'ok') : status(RESULT[j.last_status] || '실행함'));
+const RESULT = new Map(Object.entries({ skipped: '건너뜀', deferred: '미룸', running: '실행 중', queued: '실행 중' }));
+const EXECUTION = new Map(Object.entries({
+  queued: '대기', running: '실행 중', waiting: '응답 대기', stopping: '중지 중', cancelled: '취소',
+  delivered: '전달 완료', idle: '대기',
+}));
+const TASK_ACTIONS = new Set(['agent_headless', 'node_action', 'map_unmapped_headless', 'classify_knowledge_headless']);
+const SEND_ACTIONS = new Set(['agent_inject', 'map_unmapped', 'bootstrap_is', 'classify_knowledge', 'distill_sources']);
+const validNumber = (n: unknown): boolean => typeof n === 'number' ? Number.isSafeInteger(n) && n > 0
+  : typeof n === 'string' && /^[1-9][0-9]{0,15}$/.test(n) && Number.isSafeInteger(Number(n));
+
+// 예약의 ok는 따로 실행되는 일의 접수까지만 보장한다. 현재 권한으로 예약 목록에 실린 상태만 읽는다.
+function executionState(action: string, summary: any, execution?: { ref: string; state: string }): string | null {
+  if (action === 'agent_routine') {
+    const ref = summary?.run;
+    const prefix = 'conversation:r';
+    if (typeof ref !== 'string' || !ref.startsWith(prefix) || !validNumber(ref.slice(prefix.length)) ||
+        execution?.ref !== ref) return 'accepted';
+    const state = execution.state;
+    return state === 'done' || state === 'failed' || EXECUTION.has(state) ? state : 'accepted';
+  }
+  if (action === 'app_server_job') return 'accepted';
+  if (!TASK_ACTIONS.has(action) && !SEND_ACTIONS.has(action) && action !== 'distill_sources_headless') return null;
+  // 이전 위탁이 아직 진행 중이면 이번 차례의 skipped에도 이전 task_id가 따라온다.
+  if (typeof summary?.skipped === 'string' && summary.skipped.trim()) return 'skipped';
+  if (SEND_ACTIONS.has(action) && summary?.injected === true) return 'delivered';
+  // 위탁 종결 시 cron-task-feedback이 해당 작업 번호에 덧붙이는 값이다. 여러 배치 중 하나의 결과를 전체에 쓰지 않는다.
+  if (TASK_ACTIONS.has(action) && validNumber(summary?.task_id) &&
+      (summary.task_status === 'done' || summary.task_status === 'failed')) return summary.task_status;
+  return 'accepted';
+}
+
+function cronResult(j: any): HTMLElement {
+  if (!j.last_run_at) return status('실행 전');
+  if (j.last_status === 'error') return status(Number(j.fail_streak) > 1 ? j.fail_streak + '번 연속 실패' : '실패', 'bad');
+  if (j.last_status !== 'ok') return status(RESULT.get(j.last_status) || '실행함');
+  const state = executionState(j.action, j.last_summary, j.last_execution);
+  if (state === null || state === 'done') return status('성공', 'ok');
+  if (state === 'failed') return status('실패', 'bad');
+  if (state === 'skipped') return status('건너뜀');
+  return status(EXECUTION.get(state) || '접수');
+}
 const plan = (j: any): { cron: string; interval: number; once: boolean; last: string | null } => ({ cron: j.cron_expr || '', interval: Number(j.interval_sec), once: !!j.run_once, last: j.last_run_at });
 /** 다음 실행을 문장으로. saved 가 아니면 «저장하면» 을 붙인다. */
 function nextWords(p: ReturnType<typeof plan>, tz: string, saved: boolean): string {
@@ -67,12 +105,26 @@ function nextTail(j: any, tz: string): string {
 }
 
 async function cronPanel(detail, _data?) { await drawCron(detail, true); }
+const cronPanels = new WeakMap<HTMLElement, CronPanel>();
 async function drawCron(detail: HTMLElement, first = false): Promise<void> {
+  const panel: CronPanel = cronPanels.get(detail) || {};
+  cronPanels.set(detail, panel);
+  panel.request?.abort();
+  const request = new AbortController();
+  panel.request = request;
   if (first) detail.replaceChildren(loading());
   let r: any;
-  try { r = await api('/api/ui/cron?view=workspace'); }
-  catch (e) { paint(detail, failed(e, '예약을 불러오지 못했습니다', () => void drawCron(detail, true))); return; }
-  const jobs: any[] = r?.jobs || [], ctx: CronCtx = { jobs, actions: r?.actions || [], tz: r?.timezone || 'Asia/Seoul', again: () => void drawCron(detail) };
+  try { r = await api('/api/ui/cron?view=workspace', { signal: request.signal, cache: 'no-store' }); }
+  catch (e) {
+    if (request.signal.aborted) return;
+    panel.refreshResult?.([]);
+    paint(detail, failed(e, '예약을 불러오지 못했습니다', () => void drawCron(detail, true)));
+    return;
+  }
+  if (request.signal.aborted) return;
+  const jobs: any[] = Array.isArray(r?.jobs) ? r.jobs : [];
+  const ctx: CronCtx = { jobs, panel, actions: r?.actions || [], tz: r?.timezone || 'Asia/Seoul', again: () => void drawCron(detail) };
+  panel.refreshResult?.(jobs);
   const line = (j: any): HTMLElement => {
     const name = j.label || j.id, owner = cronOwner(j.action, j.id), stopped = !j.enabled && j.auto_disabled_at;
     //  다른 화면이 만든 예약(에이전트 일정 등)은 서버가 여기서 켜고 끄는 것을 받지 않는다. 켜져 있는지만 보인다.
@@ -100,9 +152,25 @@ async function runCron(j: any, ctx: CronCtx): Promise<void> {
   toast('실행하고 있습니다.');
   const r = await post('/api/ui/cron/' + enc(j.id) + '/run'), s = r?.summary || {};
   const why = [s.error, s.skipped, s.deferred].find((x) => typeof x === 'string' && /[가-힣]/.test(x)), tail = why ? ' ' + why : '';
-  if (r?.status === 'error') toast('실행하지 못했습니다.' + tail, true, 9000);
-  else toast(r?.status === 'skipped' || r?.status === 'deferred' ? '이번에는 실행하지 않았습니다.' + (tail || ' 이미 실행하고 있습니다.') : '실행했습니다.');
+  const state = r?.status === 'ok' ? executionState(j.action, s) : null;
+  if (r?.status === 'error' || state === 'failed') toast('실행하지 못했습니다.' + tail, true, 9000);
+  else if (r?.status === 'skipped' || r?.status === 'deferred' || state === 'skipped') toast('이번에는 실행하지 않았습니다.' + tail);
+  else if (r?.status !== 'ok') toast('실행 결과를 확인하지 못했습니다. 예약에서 최근 실행을 확인해 주세요.', true);
+  else toast(state === 'accepted' ? '실행 요청을 접수했습니다.' : state === 'delivered' ? '지시를 전달했습니다.' : '실행했습니다.');
   ctx.again();
+}
+
+function cronResultGroup(j: any, ctx: CronCtx): HTMLElement {
+  const part = 'cron-result';
+  if (!j) return group('실행 결과', { part }, row('최근 실행', null, status('확인 불가')))!;
+  // 새 세션이 하는 일은 나중에 끝나므로 이유가 task_error에 적힌다(cron-task-feedback).
+  const err = j.last_status === 'error' ? String(j.last_summary?.error || j.last_summary?.task_error || '').replace(/^timeout\((\d+)s\)$/, (_m, s) => intervalWords(s).replace(/마다$/, '') + ' 안에 끝나지 않아 멈췄습니다.') : '';
+  const n = Number(j.fail_streak) || 0, max = streakMax(j);
+  return group('실행 결과', { part, right: ID.test(j.id) ? button('지금 실행', () => runCron(j, ctx)) : null },
+    !j.enabled && j.auto_disabled_at ? notice('warn', stopWords(j) + '. 원인을 고친 뒤 다시 켜면 실패 횟수를 0부터 셉니다.') : null,
+    row('최근 실행', null, j.last_run_at ? when(j.last_run_at) : null, cronResult(j)),
+    err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
+    row(executionState(j.action, j.last_summary) === null ? '연속 실패' : '연속 접수 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')))!;
 }
 
 //  고르는 칸이 부르는 목록. 창 하나가 한 번만 받는다.
@@ -122,6 +190,13 @@ const tidy = (p: Record<string, unknown>): Record<string, string> =>
 function openCron(job: any, ctx: CronCtx): void {
   let j = job, renew = false, typed = '';
   const isNew = !job, host = el('div', {}) as HTMLElement, { tz } = ctx;
+  // 목록과 같은 응답으로 실행 결과만 바꿔서 입력 중인 이름과 설정을 유지한다.
+  let latest = job;
+  const refreshResult = (jobs: any[]): void => {
+    latest = jobs.find(next => next.id === job.id);
+    host.querySelector('[data-part="cron-result"]')?.replaceWith(cronResultGroup(latest, ctx));
+  };
+  if (!isNew) ctx.panel.refreshResult = refreshResult;
   const allParams = (action: string): CronParam[] => ctx.actions.find((a) => a.key === action)?.params || [];
   /** 화면에 칸이 없는 값(수집기 번호 등). 같은 일을 하는 한 저장할 때 그대로 돌려준다. enabled_by 는 서버만 적는다. */
   const kept = (action: string): Record<string, unknown> => (isNew || j.action !== action ? {}
@@ -224,17 +299,7 @@ function openCron(job: any, ctx: CronCtx): void {
       const say = auto === '수집기' ? '수집기를 켤 때 자동으로 만들어진 예약입니다. ' + owner?.why : owner?.why;
       return say ? notice('', say, owner?.href ? link(owner.label + ' 열기', owner.href) : null) : null;
     };
-    const result = (): Kid => {
-      if (isNew) return null;
-      //  새 세션이 하는 일은 나중에 끝나므로 이유가 task_error 에 적힌다(cron-task-feedback).
-      const err = j.last_status === 'error' ? String(j.last_summary?.error || j.last_summary?.task_error || '').replace(/^timeout\((\d+)s\)$/, (_m, s) => intervalWords(s).replace(/마다$/, '') + ' 안에 끝나지 않아 멈췄습니다.') : '';
-      const n = Number(j.fail_streak) || 0, max = streakMax(j);
-      return group('실행 결과', { right: ID.test(j.id) ? button('지금 실행', () => runCron(j, ctx)) : null },
-        !j.enabled && j.auto_disabled_at ? notice('warn', stopWords(j) + '. 원인을 고친 뒤 다시 켜면 실패 횟수를 0부터 셉니다.') : null,
-        row('최근 실행', null, j.last_run_at ? when(j.last_run_at) : null, cronResult(j)),
-        err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
-        row('연속 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')));
-    };
+    const result = (): Kid => isNew ? null : cronResultGroup(latest, ctx);
     if (fixed) {
       //  에이전트 일정의 이름은 «에이전트 <이름> · <할 일>» 이다. 안쪽 값(키) 대신 그 말을 보인다.
       const said = j.action === 'agent_routine' ? /^에이전트 (.+?) · (.+)$/.exec(j.label || '') : null;
@@ -285,7 +350,9 @@ function openCron(job: any, ctx: CronCtx): void {
       }, 'danger'))));
     tick();
   };
-  const win = dialog({ kind: 'side', title: isNew ? '예약 추가' : job.label || job.id, body: host, foot: !isNew ? undefined : (close) => [button('취소', () => close()), button('추가', async () => {
+  const win = dialog({ kind: 'side', title: isNew ? '예약 추가' : job.label || job.id, body: host,
+    closed: () => { if (ctx.panel.refreshResult === refreshResult) delete ctx.panel.refreshResult; },
+    foot: !isNew ? undefined : (close) => [button('취소', () => close()), button('추가', async () => {
     const why = check(box.cur);
     if (why) { toast(why, true); return; }
     const r = await send(box.cur);

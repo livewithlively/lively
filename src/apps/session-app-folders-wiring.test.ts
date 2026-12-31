@@ -90,7 +90,7 @@ test("W2 복원 — 같은 id 는 넘길 것이 없고, 새 id 는 옛 id 에서
   assert.match(r, /\.\.\.\(sameId \? \{\} : \{ carryAppsFrom: id \}\),/);
   assert.match(r, /\.\.\.\(sameId \? \{ reuseId: id \} : \{\}\),/);
   const remote = slice(r, "created.assetScope = await resumeSessionAssets(id, owner", "await mirrorNodeSession({ ...session, invites }");
-  assert.match(remote, /if \(created\.assetScope\) \{\s*const \{ carrySessionApps \} = await import\("\.\.\/apps\/session-apps\.js"\);\s*carried = await stageSessionCarry\(id, pre\.id, carrySessionApps\);\s*\}\s*const opened = await relayNodeOp/);
+  assert.match(remote, /if \(created\.assetScope\) \{\s*const \{ carrySessionApps \} = await import\("\.\.\/apps\/session-apps\.js"\);\s*const \{ carrySessionAgents, effectiveSessionAgentOf \} = await import\("\.\.\/v6\/record\/session-agent\.js"\);\s*carried = await stageSessionCarry\(id, pre\.id, carrySessionApps, carrySessionAgents\);\s*if \(history\.hideOriginals\) \{[\s\S]*?assigned\.agentKey !== await effectiveSessionAgentOf\(pre\.id, owner\)[\s\S]*?\}\s*\}\s*const opened = await relayNodeOp/);
   assert.match(remote, /const undo = async \(\) => \{[\s\S]*?await endSessionAssets\(pre\.id, created\.assetScope\.runId\)[\s\S]*?if \(carried\) await carried\.rollback\(\)[\s\S]*?if \(created\.assetScope && opened\.id !== pre\.id\) throw[\s\S]*?if \(created\.assetScope\) undoNodeRestore = undo;\s*return opened;\s*\} catch \(error\) \{\s*await undo\(\);\s*throw error;/);
   assert.match(remote, /if \(stopped\?\.ok === true\) \{\s*await revokeIssued\?\.\(\);\s*await undoNodeRestore\?\.\(\);\s*\}[\s\S]*?await bindNodeSessionProjectOrKill\(\{[\s\S]*?onKilled: undoNodeRestore, revokeIssued,/);
   assert.doesNotMatch(remote, /dropSessionApps\(|dropSessionAgents\(/);

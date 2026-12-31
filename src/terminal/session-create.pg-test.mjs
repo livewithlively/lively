@@ -178,6 +178,19 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       (SELECT agent_key FROM org_session_agent WHERE session_id=s.id AND member_id='alpha' AND detached_at IS NULL) AS active
       FROM execution_session s JOIN org_session_assets a ON a.session_id=s.id WHERE s.id=$1`,[id]))[0]});
     const before=await assignment();
+    const {observeInput,applyNotice,requireHandoffReclaim}=await at("agent-runtime/session-ledger.js");
+    const {acceptPrompt,getSessionState}=await at("sessions/session-state.js");
+    const accepting=await inT(()=>acceptPrompt(id,()=>change("agent-b").then(()=>200,e=>e.status)));
+    chk("노드에 직접 보내는 요청을 접수 중이면 큐가 비어 있어도 담당을 바꾸지 않는다",
+      accepting===409 && JSON.stringify(await assignment())===JSON.stringify(before),{accepting});
+    const pendingRequest=await sql("INSERT INTO org_session_outbox(session_id,seq,text,kind) VALUES($1,909,'예정 요청','prompt') RETURNING id",[id]);
+    const delivering=await change("agent-b").then(()=>200,e=>e.status);
+    await sql("DELETE FROM org_session_outbox WHERE id=$1 AND session_id=$2",[pendingRequest[0].id,id]);
+    await inT(async()=>observeInput(await getSessionState(id),"request-during-assignment"));
+    const busy=await change("agent-b").then(()=>200,e=>e.status);
+    chk("보내는 중이거나 처리 중인 요청이 있으면 담당과 권한을 유지한다",
+      delivering===409 && busy===409 && JSON.stringify(await assignment())===JSON.stringify(before),{delivering,busy});
+    await inT(()=>applyNotice(id,"alpha",{action:"cancel"}));
     // 동의 취소를 먼저 시작하고 담당 쓰기가 권한 재검사에 도달할 때 확정한다.
     // 대화 설정 저장 실패가 이미 쓴 담당 이력까지 되돌리는지 확인한다.
     const pending=await inT(async()=>{
@@ -207,6 +220,17 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       deniedAttach===403 && before.active==="liv" && JSON.stringify(failedAttach)===JSON.stringify(before),{before,failedAttach,deniedAttach});
     await revoke(false);
     const switched=await change("agent-b"), next=await assignment();
+    let sent=false;
+    const lateInput=await inT(()=>acceptPrompt(id,async()=>{sent=true;})).then(()=>200,e=>e.status);
+    const reclaimAs=agent=>inT(()=>requireHandoffReclaim(id,"alpha",agent)).then(()=>200,e=>e.status);
+    const stale=await reclaimAs("liv"), current=await reclaimAs("agent-b");
+    chk("전환이 먼저 확정되면 이전 탭의 입력과 보관을 거절하고 새 담당만 재개할 수 있다",
+      lateInput===409 && !sent && stale===409 && current===200,{lateInput,sent,stale,current});
+    const {sessionAgentSection}=await at("v6/record/session-agent.js");
+    const pendingCopy=()=>inT(async()=>(await getStored(id)).applied.agentHandoff);
+    chk("대기 중에는 이전 담당에게 다음 담당의 안내를 응답이나 맥락 훅으로 전달하지 않는다",
+      switched.handoff_pending && !switched.context_md && !!await pendingCopy() &&
+      !await inT(()=>sessionAgentSection(id,"alpha")));
     chk("담당 교체가 성공하면 권한과 안내문 판이 한 번에 바뀐다",switched.attached && switched.restart_required &&
       next.active==="agent-b" && next.asset===next.active && next.revision===before.revision+1 &&
       Number(next.preferences)===Number(before.preferences)+1,{before,next});
@@ -219,10 +243,11 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     chk("담당 해제가 성공하면 기본 리브의 권한으로 돌아가고 안내문 판이 한 번 바뀐다",
       cleared.detached && cleared.restart_required && restored.active===null && restored.asset==="liv" &&
       restored.revision===next.revision+1 && Number(restored.preferences)===Number(next.preferences)+1,{next,restored});
+    chk("다시 열기 전에 교체를 취소하면 원래 대화를 이어간다",!cleared.handoff_pending && !await pendingCopy());
     const explicit=await change("liv"), same=await assignment();
     const follow=await change(), final=await assignment();
     chk("기본 리브와 지정한 리브 사이에는 자산과 권한을 다시 저장하지 않는다",
-      explicit.attached && follow.detached && same.active==="liv" && final.active===null &&
+      explicit.attached && follow.detached && !await pendingCopy() && same.active==="liv" && final.active===null &&
       [same,final].every(row=>row.asset==="liv" && row.preferences===restored.preferences),{restored,same,final});
     const staleUpdate=await inT(()=>updateSessionSettings(user,{session_id:id,revision:before.preferences,session_assets:{apps:[]}}))
       .then(()=>200,e=>e.status);
@@ -265,5 +290,45 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     chk("기능을 다시 켜고 시작하면 기본 리브의 허용된 훅과 연결한 앱 도구만 돌아온다",
       afterRestart.agent==="liv" && afterRestart.fetch && afterRestart.hooks.includes("resume-check") &&
       afterRestart.own && !afterRestart.other,afterRestart);
+    {
+      const showAgent=()=>inT(()=>sessionAgentCapabilities.find(c=>c.name==="session_agent")
+        .handler({session:id,skill:"비공개"},user,{source:"web",session:id}));
+      await change("agent-b");
+      const pendingView=await showAgent();
+      chk("담당 교체 대기는 이전 담당과 복귀 가능 여부만 제공하고 새 안내문·스킬은 주지 않는다",
+        pendingView.previous_agent===null && pendingView.can_restore_agent && !pendingView.archived &&
+        pendingView.handoff_pending && !pendingView.context_md && !pendingView.skill);
+      const {withTx}=await at("db/client.js");
+      const {tryLockPromptChange}=await at("sessions/session-state.js");
+      const busyUndo=await inT(()=>withTx(async db=>{
+        if (!await tryLockPromptChange(db,id)) throw new Error("입력 잠금을 먼저 잡지 못했습니다.");
+        return change("liv").then(()=>200,e=>e.body?.code);
+      }));
+      chk("수신이 끝나기 전에는 이전 담당으로도 되돌리지 않는다",busyUndo==="agent_busy" && !!await pendingCopy());
+      await inT(()=>endSessionAssets(id));
+      await sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1",[id]);
+      await sql("UPDATE agent SET stage='paused' WHERE key='agent-b'");
+      const pausedView=await showAgent();
+      chk("다시 열지 못한 새 담당이 멈춘 뒤에도 대화 소유자가 이전 담당을 볼 수 있다",
+        pausedView.agent.key==="agent-b" && !pausedView.usable && pausedView.archived && pausedView.previous_agent===null &&
+        pausedView.can_restore_agent && !pausedView.context_md && !pausedView.skill);
+      const {requireAgentReady}=await at("agent-runtime/session-agent-handoff.js");
+      const stopped=await inT(()=>requireAgentReady(id,"alpha")).then(()=>null,e=>e.body);
+      chk("옛 탭으로 보관한 대화에 입력하면 초안을 유지하며 다시 열 수 있다",
+        stopped?.stopped && stopped.canRevive && stopped.moved===false);
+      await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES ('agent-c','다른 담당','alpha','alpha','working')");
+      const deniedNew=await change("agent-c").then(()=>200,e=>e.status);
+      chk("보관 중에는 이전 담당으로만 복귀할 수 있다",deniedNew===403 && !!await pendingCopy());
+      await sql("UPDATE org_session_state SET superseded_by='another' WHERE id=$1",[id]);
+      const deniedMoved=await change("liv").then(()=>200,e=>e.status);
+      chk("이미 다른 대화로 이어진 경우에는 이전 연결을 되살릴 수 없다",deniedMoved===403 && !!await pendingCopy());
+      await sql("UPDATE org_session_state SET superseded_by=NULL WHERE id=$1",[id]);
+      const undo=await change();
+      const kept=await inT(()=>getStored(id));
+      chk("복귀는 담당만 되돌리고 보관 상태와 권한을 유지한다",
+        undo.detached && !undo.handoff_pending && kept.ended && kept.agentKey==="liv" && !kept.applied.agentHandoff && !undo.context_md);
+      await sql("UPDATE agent SET stage='working' WHERE key='agent-b'");
+      chk("복귀를 마친 보관 세션에 일반 변경을 다시 허용하지 않는다",await change("agent-b").then(()=>false,e=>e.status===403));
+    }
   } finally {await close();}
 });

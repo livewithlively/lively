@@ -29,20 +29,95 @@ interface CurrentAgent {
   session: string;
   default: boolean;
   usable?: boolean;
+  handoff_pending?: boolean;
+  previous_agent?: string | null;
+  can_restore_agent?: boolean;
+  archived?: boolean;
   agent: { key: string } | null;
 }
 
-export function openSessionAgent(session: string): void {
+interface SessionAgentActions {
+  archived?: boolean;
+  reopen?: (agent: string, archived: boolean) => Promise<void>;
+}
+
+export function openSessionAgent(session: string, actions: SessionAgentActions = {}): void {
   const controller = new AbortController();
   const win = dialog({ title: '세션 담당', kind: 'small', closed: () => controller.abort() });
   const signal = controller.signal;
-  const show = (current: CurrentAgent, options: AgentOptions): void => {
+  const getCurrent = async (): Promise<CurrentAgent> => {
+    const current = await api('/api/ui/session-agent?' + new URLSearchParams({ session }), { signal, cache: 'no-store' });
+    if (current?.session !== session || typeof current.default !== 'boolean') throw new Error('세션 응답 오류');
+    return current;
+  };
+  const assign = async (key: string) => {
+    const result = await api(key ? '/api/ui/session-agent/attach' : '/api/ui/session-agent/detach', {
+      method: 'POST', body: JSON.stringify({ session, ...(key ? { agent: key } : {}) }),
+    });
+    if (result?.session !== session || (key ? result.attached !== true || result.agent?.key !== key
+      : typeof result.detached !== 'boolean')) throw new Error('담당 응답 오류');
+    return result;
+  };
+  const busy = '보내는 중이거나 진행 중인 요청이 있습니다.';
+  const show = (current: CurrentAgent, options: AgentOptions, failure?: string): void => {
     const { agents, base } = options;
     const choices = [...options.choices];
     const assigned = agents.find(a => a.key === current.agent?.key);
     const unusable = current.usable === false || (!current.default && !assigned);
     const active = unusable ? undefined : current.default ? base : assigned;
     const name = unusable ? '요청 불가' : active?.name || '기본 담당';
+    const archived = current.archived ?? !!actions.archived;
+    // 보관한 대화는 읽기만 한다. 아직 새 담당으로 열지 못한 대화에만 재개와 원래 배정 복구를 제공한다.
+    if (current.handoff_pending || archived) {
+      const previous = current.previous_agent;
+      const prior = previous === null ? base : agents.find(a => a.key === previous);
+      const canUndo = current.handoff_pending && current.can_restore_agent === true &&
+        (previous === null || (typeof previous === 'string' && !!previous));
+      const status = el('div', { role: 'status' });
+      const apply = async (undo: boolean): Promise<void> => {
+        reopen.disabled = restore.disabled = true;
+        status.textContent = undo ? '이전 담당으로 되돌리고 있습니다.' : '새 담당으로 대화를 다시 열고 있습니다.';
+        try {
+          // 저장 뒤 다른 창에서 이미 되돌렸거나 담당이 바뀌었을 수 있다. 보관 여부도 지금 다시 확인한다.
+          const latest = await getCurrent();
+          if (signal.aborted) return;
+          if (!latest.handoff_pending || latest.agent?.key !== current.agent?.key || latest.default !== current.default ||
+              (undo ? !latest.can_restore_agent || latest.previous_agent !== previous : latest.usable === false)) {
+            await read('대화 설정이 바뀌었습니다. 담당을 다시 확인하세요.');
+            return;
+          }
+          if (undo) {
+            const result = await assign(previous ?? '');
+            if (result.handoff_pending) { await read(); return; }
+            toast('이전 담당으로 되돌렸습니다.');
+          } else {
+            await actions.reopen!(latest.agent?.key ?? '', latest.archived ?? archived);
+          }
+          win.close();
+        } catch (e) {
+          if (signal.aborted) return;
+          const message = e?.agentHint || (e?.status === 409 && e?.body?.code === 'agent_busy'
+            ? busy + (undo ? ' 답변을 마친 뒤 되돌리세요.' : ' 답변을 마친 뒤 대화를 다시 여세요.')
+            : e?.status === 409 ? '대화 상태가 바뀌어 요청을 마치지 못했습니다. 담당을 다시 확인하세요.'
+            : e?.status === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
+            : e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
+            : e?.status === 404 ? '세션이나 담당 에이전트를 찾을 수 없습니다.'
+            : undo ? '이전 담당으로 되돌리지 못했습니다. 담당을 다시 확인하세요.'
+            : '대화를 다시 열지 못했습니다. 세션 담당을 확인하고 다시 여세요.');
+          await read(message);
+        }
+      };
+      const reopen = button('다시 열기', () => apply(false), 'primary');
+      const restore = button('되돌리기', () => apply(true));
+      win.body.replaceChildren(group('', null,
+        row(current.handoff_pending ? '새 담당' : '현재 담당', null, value(name)),
+        current.handoff_pending && !unusable && actions.reopen ? row('이 대화', null, reopen) : null,
+        canUndo ? row(prior ? '이전 담당 · ' + prior.name : '이전 담당', null, restore) : null,
+      )!, status);
+      if (unusable) win.body.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
+      if (failure) win.body.append(notice('bad', failure));
+      return;
+    }
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
     // 서버가 실제로는 기본 담당으로 응답해도 usable=false와 함께 이전 배정의 키를 남긴다.
     const stale = unusable && (!current.default || !!current.agent?.key);
@@ -56,17 +131,15 @@ export function openSessionAgent(session: string): void {
         if (key && !agents.some(a => a.key === key)) return false;
         selector.disabled = true;
         try {
-          const result = await api(key ? '/api/ui/session-agent/attach' : '/api/ui/session-agent/detach', {
-            method: 'POST', body: JSON.stringify({ session, ...(key ? { agent: key } : {}) }),
-          });
-          if (result?.session !== session || (key ? result.attached !== true || result.agent?.key !== key
-            : typeof result.detached !== 'boolean')) throw new Error('담당 응답 오류');
+          const result = await assign(key);
+          if (result.handoff_pending) { await read(); return true; }
           win.close();
           if (result.restart_required) toast('담당을 변경했습니다. ' + restartGuide);
           return true;
         } catch (e) {
           const code = e?.status;
           const message = code === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
+            : code === 409 && e?.body?.code === 'agent_busy' ? busy + ' 답변을 마친 뒤 담당을 바꿔 주세요.'
             : code === 409 ? '대화 설정이나 담당이 바뀌어 저장하지 못했습니다.'
             : code === 404 ? '세션이나 담당 에이전트를 찾을 수 없습니다.'
             : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
@@ -79,7 +152,7 @@ export function openSessionAgent(session: string): void {
           return false;
         } finally { selector.disabled = false; }
       },
-      redraw() { if (!signal.aborted) show(current, options); },
+      redraw() { if (!signal.aborted && host.isConnected) show(current, options); },
     });
     const impact = el('div', { role: 'status' });
     const selector = select(choices, start, key => {
@@ -94,7 +167,7 @@ export function openSessionAgent(session: string): void {
         return;
       }
       impact.append(notice('warn',
-        '볼 수 있는 대화 내용은 이어집니다. 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 다시 적용합니다.'));
+        '대화를 다시 열면 볼 수 있는 문답만 이어집니다. 원본은 보관되며 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 다시 적용합니다.'));
     }, { label: '담당 에이전트' });
     if (stale) selector.options[0].disabled = true;
     const open = (tab: string): void => {
@@ -112,19 +185,17 @@ export function openSessionAgent(session: string): void {
       active ? row('담당 설정', null, button('열기', () => open('settings'))) : null,
     )!);
     if (unusable) host.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
+    if (failure) host.append(notice('bad', failure));
     host.append(impact, error);
     win.body.replaceChildren(host);
   };
-  const read = async (): Promise<void> => {
+  const read = async (failure?: string): Promise<void> => {
+    if (signal.aborted) return;
     win.body.replaceChildren(loading('세션 담당을 불러오는 중'));
     try {
-      const [current, options] = await Promise.all([
-        api('/api/ui/session-agent?' + new URLSearchParams({ session }), { signal, cache: 'no-store' }),
-        sessionAgentOptions(signal),
-      ]);
+      const [current, options] = await Promise.all([getCurrent(), sessionAgentOptions(signal)]);
       if (signal.aborted) return;
-      if (current?.session !== session || typeof current.default !== 'boolean') throw new Error('세션 응답 오류');
-      show(current, options);
+      show(current, options, failure);
     } catch (e) {
       if (signal.aborted) return;
       const code = e?.status;
@@ -132,7 +203,7 @@ export function openSessionAgent(session: string): void {
         : code === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
         : code === 404 ? '이 세션의 담당을 확인할 수 없습니다.'
         : '세션 담당을 불러오지 못했습니다. 다시 시도하세요.'));
-      if (![401, 403, 404].includes(code)) win.body.append(button('다시 시도', read));
+      if (![401, 403, 404].includes(code)) win.body.append(button('다시 시도', () => read(failure)));
     }
   };
   void read();

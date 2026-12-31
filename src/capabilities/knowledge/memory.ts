@@ -8,7 +8,7 @@ import { itemsPool } from "../../db/client.js";
 import { agentRecordEnabled } from "../../v6/record/enabled.js";
 import { hasPersonalUse, loadRun } from "../../v6/record/run-store.js";
 import { runMemoryScope, type MemoryScope } from "../../v6/record/memory-scope.js";
-import { privateSessionScope, sessionAgentUsable } from "../../v6/record/session-agent.js";
+import { memoryReceipt, privateSessionScope, sessionAgentUsable } from "../../v6/record/session-agent.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView, saveMemory, type MemoryInput } from "../../v6/knowledge-memory.js";
 import { recallQueryText } from "../../v6/knowledge-chunk-search.js";
 import { parseQueryTerms } from "../../v6/query-terms.js";
@@ -81,8 +81,10 @@ export async function memoryHits(user: LivelyUser, ctx: CapabilityCtx | undefine
   const q = input.recall ? recallQueryText(input.q) : input.q;
   const { rows } = await findMemories(scope, { q, limit: input.limit ?? 10 });
   const terms = parseQueryTerms(q).flatMap(t => [t.t, t.stem]).filter(Boolean).map(t => t.toLowerCase());
-  return rows.map(({ name, title, body_md }) => {
-    const entry = { name, title, memory: true };
+  return rows.map(doc => {
+    const { name, title, body_md } = doc;
+    const entry = { name, title, memory: true, ...(input.recall && !scope.run && scope.personal
+      ? { memory_receipt: memoryReceipt(scope,doc) } : {}) };
     if (input.mode === "names") return entry;
     const lines = body_md.split("\n");
     const from = Math.max(0, lines.findIndex(s => terms.some(t => s.toLowerCase().includes(t))));

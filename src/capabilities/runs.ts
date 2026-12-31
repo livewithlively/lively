@@ -12,8 +12,6 @@ import { capAllowed, capDenialText } from "./cap-permission.js";
 import { isAdmin } from "./principal.js";
 import { parseBody } from "./parse-body.js";
 
-const RUNTIME_STATE: Record<string, string> = { queued: "queued", starting: "queued", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "cancelled" };
-
 function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
   if (user.appId) throw new HttpError(403, "앱의 자격으로는 쓰지 않습니다 — 앱은 제 실행을 app_ai_runs · app_jobs 로 봅니다", { body: { code: "person_only" } });
   const me = user.userId, store = () => import("../agent-runtime/store.js");
@@ -23,7 +21,7 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
     return [...new Map(all.map((s) => [s.id, s])).values()].filter((s) => s.owned) as unknown as Array<Record<string, unknown>>;
   };
   const conversation = async (o: { open: boolean; limit: number; id?: number }): Promise<RunInfo[]> => (await (await store()).seenRuns(me, { admin: isAdmin(user), ...o })).map((r) => fromConversation({
-    id: outId("r", r.id), state: RUNTIME_STATE[r.state] ?? "running", stopping: !!r.cancel_requested_at, title: r.work ? `${r.agent?.name ?? r.asked_agent ?? "에이전트"} · ${r.work.title}` : r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
+    id: outId("r", r.id), state: r.state, stopping: !!r.cancel_requested_at, title: r.work ? `${r.agent?.name ?? r.asked_agent ?? "에이전트"} · ${r.work.title}` : r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
     startedAt: r.started_at?.toISOString() ?? null, endedAt: r.ended_at?.toISOString() ?? null, note: r.error_message, ...(o.id && r.mine ? { result: r.result_text } : {}),
   }));
   return {

@@ -5,7 +5,11 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
   const auth=async id=>(await inW(W1,()=>mintToken({userId:id,memberId:id,scopes:id==="boss" ? [...scopes,"admin"]:scopes,label:"device-cli"},"pgt"))).token;
   const boss=await auth("boss"), other=await auth("u1");
   const duty={key:"daily",title:"오늘 할 일",task_md:"본문은 이 실행에서만",enabled:true,execution:{response:"세 줄",tools:[],groupBy:"duty",resultTarget:"sponsor",resources:{memoryMb:512}},timeout_min:6};
-  await sql(W1,"UPDATE agent SET routines=$1 WHERE key='plain'",[JSON.stringify([duty])]);
+  const scheduledDuty={...duty,cron:"0 9 * * *",asked_by:"boss"};
+  await sql(W1,"UPDATE agent SET routines=$1 WHERE key='plain'",[JSON.stringify([scheduledDuty])]);
+  await sql(W1,`INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,created_by,updated_by,last_run_at)
+    VALUES ('agent:plain:daily','정기 확인','agent_routine',$1,600,$2,true,'boss','boss',now())`,
+    [{agent_key:"plain",routine:"daily"},scheduledDuty.cron]);
   const {parseAppManifest}=await import(D+"/apps/manifest.js");
   const app="news",key="editor",who="sp";
   const manifest=parseAppManifest({id:app,version:"1.0.0",title:"소식",permissions:{tools:["app_signal"]},
@@ -72,50 +76,148 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
   chk("타인의 업무 설정, 소유자를 섞은 요청과 다른 업무의 호출은 조회할 수 없다",
     blocked.status===403 && !JSON.stringify(blocked).includes(duty.task_md) && noAgent.status===400 &&
     conflict.status===400 && wrongDuty.status===404,[blocked.status,noAgent.status,conflict.status,wrongDuty.status]);
+  // 전환을 기다리는 옛 구독 한 줄과 전환 시각·감사·새 계정 표를 함께 대조한다.
+  const oldAccount={id:"shared-claude-dcba4321",name:"PRIVATE_OLD_SUBSCRIPTION",by:"boss",at:"2026-01-01T00:00:00.000Z"};
+  await sql(W1,"INSERT INTO org_runtime_config(id) VALUES (1) ON CONFLICT DO NOTHING");
+  await sql(W1,"UPDATE org_runtime_config SET app_ai_account=$1 WHERE id=1",[{shared_subscriptions:[oldAccount]}]);
+  const accountState=async()=>JSON.stringify((await sql(W1,`SELECT
+    (SELECT app_ai_account FROM org_runtime_config WHERE id=1) AS previous,
+    (SELECT count(*) FROM org_ai_account) AS accounts,
+    (SELECT count(*) FROM org_content_audit WHERE entity='org_ai_account' AND op='import_shared') AS moves`))[0]);
+  const untouched=await accountState();
+  assert.equal(JSON.parse(untouched).previous.shared_subscriptions[0].id,oldAccount.id);
+  assert.equal(JSON.parse(untouched).previous.shared_moved_at,undefined);
+  // 실행기는 가용 상태로만 흉내 낸다. 실제 로그인 파일·실행기에는 접근하지 않는다.
+  const {agentAccounts}=await import(D+"/agent-runtime/live.js");
+  const {liveAgentJobDeps}=await import(D+"/agent-jobs/live.js");
+  const {logins}=await import(D+"/ai-accounts/logins.js");
+  const jobs=await liveAgentJobDeps(),accounts=await agentAccounts();
+  const initial={judge:accounts.judge,available:jobs.available,homeless:jobs.homeless,loggedIn:logins.loggedIn,refOf:logins.refOf};
+  let judged=0,checked=0;
+  jobs.available=async()=>true;
+  jobs.homeless=true;
+  logins.loggedIn=async()=>{ checked++;return true; };
+  logins.refOf=async()=>{ checked++;return null; };
+  accounts.judge=async (...args)=>{judged++;return initial.judge(...args);};
   const input={purpose:"manual",simulation:{agent_key:"plain",duty:"daily",event_id:"test-preview"}};
-  const viaWeb=await rest(boss,"POST","/api/ui/run-settings/preview",input);
-  const viaTool=await callIt(boss,"run_settings_preview",input);
-  const d=viaWeb.json?.decision;
-  const screen=await (await fetch(baseUrl+"/api/ui/run-settings/preview",{
-    method:"POST",headers:{authorization:"Bearer "+boss,"content-type":"application/json","x-lively-client":"web-ui"},
-    body:JSON.stringify(input)})).json();
-  chk("수동 업무의 규칙을 보더라도 시작 권한은 사람의 화면에서만 인정한다",
-    [d,viaTool.json?.decision].every(r=>r?.ok===false && /사람이 에이전트 화면/.test(r.message)) &&
-    screen.decision?.revision===d?.revision && !/사람이 에이전트 화면/.test(screen.decision?.message),
-    [d?.ok,viaTool.json?.decision?.ok,screen.decision?.ok,screen.decision?.message]);
-  chk("미리보기에서 실행 판정과 현재의 계정·비용 가능 여부를 함께 검사한다",viaWeb.status===200 &&
-    d?.identity==="agent" && d?.cost && d.duplicate===false && d.recipient && d.settings?.length===120 &&
-    viaWeb.json?.text?.includes(duty.task_md) && viaWeb.json?.text?.includes("세 줄"),[viaWeb.status,d?.message,d?.identity]);
-  chk("도구와 화면에 같은 담당·시간·공개 범위를 표시한다",viaTool.ok && !!d &&
-    d?.settings?.find(s=>s.key==="timeoutSec")?.value===360 &&
-    JSON.stringify(viaTool.json?.decision?.tools)===JSON.stringify(d?.tools) &&
-    viaTool.json?.decision?.revision===d?.revision, [viaTool.ok,d?.revision,viaTool.json?.decision?.revision]);
-  chk("모의 실행은 업무 대화 묶음과 결과 알림 수신자, 적용할 메모리 상한을 보여준다",
-    d?.settings?.find(s=>s.key==="resources")?.value?.memoryMb===512 &&
-    d?.settings?.find(s=>s.key==="groupBy")?.value==="duty" && d?.settings?.find(s=>s.key==="resultTarget")?.value==="sponsor");
-  const deny=await rest(other,"POST","/api/ui/run-settings/preview",input);
-  const refused=await callIt(other,"run_settings_preview",input);
-  chk("다른 구성원은 업무 내용과 책임자 번호를 볼 수 없다",deny.status===403 && !refused.ok &&
-    [JSON.stringify(deny),refused.text].every(s=>!s.includes(duty.task_md) && !s.includes("책임자(sp)")),deny.status);
-  for(const [purpose,trigger] of [["event","post"],["app","brief"]]) {
-    const ask=tag=>({purpose,simulation:{agent_key:key,trigger,sample:{event_id:"example",fields:{tag,headline:"시험 소식"}}}});
-    const sample=await rest(sponsor,"POST","/api/ui/run-settings/preview",ask("work"));
-    const outcome=sample.json?.decision;
-    chk("등록한 앱의 조건과 출처·수신처·비용·최종 입력을 한꺼번에 검사한다 "+trigger,
-      sample.status===200 && outcome?.identity==="agent" && outcome?.cost && outcome?.duplicate===false &&
-      outcome?.settings?.find(s=>s.key==="delaySeconds")?.value===90 &&
-      outcome?.source===(purpose==="app"?"app_call":"event") &&
-      sample.json?.text?.includes("시험 소식") && sample.json?.text?.includes("표로 보고"),
-      [sample.status,outcome?.message,sample.json?.error]);
-    if (purpose==="app") {
-      chk("앱 요청은 원래 수신처를 유지하여 업무 대화와 섞이지 않는다",
-        outcome?.settings?.find(s=>s.key==="resultTarget")?.value==="source" &&
-        outcome?.settings?.find(s=>s.key==="groupBy")?.value==="request");
+  const periodic={purpose:"schedule",simulation:{agent_key:"plain",duty:"daily"}};
+  try {
+    const viaWeb=await rest(boss,"POST","/api/ui/run-settings/preview",input);
+    const viaTool=await callIt(boss,"run_settings_preview",input);
+    const d=viaWeb.json?.decision;
+    const screen=await (await fetch(baseUrl+"/api/ui/run-settings/preview",{
+      method:"POST",headers:{authorization:"Bearer "+boss,"content-type":"application/json","x-lively-client":"web-ui"},
+      body:JSON.stringify(input)})).json();
+    chk("수동 업무의 규칙을 보더라도 시작 권한은 사람의 화면에서만 인정한다",
+      [d,viaTool.json?.decision].every(r=>r?.ok===false && /사람이 에이전트 화면/.test(r.message)) &&
+      screen.decision?.revision===d?.revision && !/사람이 에이전트 화면/.test(screen.decision?.message),
+      [d?.ok,viaTool.json?.decision?.ok,screen.decision?.ok,screen.decision?.message]);
+    chk("미리보기에서 실행 판정과 계정 확인 시점·비용을 함께 안내한다",viaWeb.status===200 &&
+      d?.identity==="agent" && d?.cost && d.duplicate===false && d.recipient && d.settings?.length===120 &&
+      viaWeb.json?.text?.includes(duty.task_md) && viaWeb.json?.text?.includes("세 줄"),[viaWeb.status,d?.message,d?.identity]);
+    chk("도구와 화면에 같은 담당·시간·공개 범위를 표시한다",viaTool.ok && !!d &&
+      d?.settings?.find(s=>s.key==="timeoutSec")?.value===360 &&
+      JSON.stringify(viaTool.json?.decision?.tools)===JSON.stringify(d?.tools) &&
+      viaTool.json?.decision?.revision===d?.revision, [viaTool.ok,d?.revision,viaTool.json?.decision?.revision]);
+    chk("모의 실행은 업무 대화 묶음과 결과 알림 수신자, 적용할 메모리 상한을 보여준다",
+      d?.settings?.find(s=>s.key==="resources")?.value?.memoryMb===512 &&
+      d?.settings?.find(s=>s.key==="groupBy")?.value==="duty" && d?.settings?.find(s=>s.key==="resultTarget")?.value==="sponsor");
+    const schedule=await callIt(boss,"run_settings_preview",periodic);
+    chk("업무를 읽을 수 있는 요청자는 정기 실행의 등록된 지시를 확인",schedule.ok &&
+      schedule.json?.text?.includes(duty.task_md) && schedule.json?.decision?.source==="schedule",
+      [schedule.ok,schedule.json?.decision?.message,schedule.json?.decision?.source]);
+    chk("실행 계정·비용은 실제 접수 때 확인하며 시험에서 특정 계정을 확정하지 않는다",
+      [d,viaTool.json?.decision,screen.decision,schedule.json?.decision].every(x=>x?.account_pending===true &&
+        x.limitations.some(s=>s.includes("계정") && s.includes("도구") && s.includes("하네스"))) &&
+        !JSON.stringify([viaWeb.json,viaTool.json,screen,schedule.json]).includes(oldAccount.name));
+
+    // 실제 세션에서 미리보기만 고른다. 기본 도구를 끈 경우와 발급된 대화의 상한을 각각 검사한다.
+    const {mintSessionMcpToken,mintSessionHookToken}=await import(D+"/terminal/profiles.js");
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js");
+    const {sessionAgentState}=await import(D+"/v6/record/session-agent.js");
+    const sid="box-boss-b1234567";
+    await sql(W1,"INSERT INTO org_session_state(id,owner,label,dir,harness) VALUES($1,'boss',$1,'/tmp','claude')",[sid]);
+    const narrowed=await inW(W1,async()=>{
+      const preissued={id:sid,hookToken:await mintSessionHookToken("boss",sid),mcpToken:await mintSessionMcpToken("boss",sid)};
+      const agentKey=(await sessionAgentState(sid,"boss")).key;
+      const plan={sessionId:sid,revision:"0",workspaceId:W1,agentKey,settings:{values:{tools:["run_settings_preview"]}}};
+      await prepareSessionAssets({plan,memberId:"boss",harness:"claude",preissued,runId:"session:"+sid});
+      return preissued.mcpToken;
+    });
+    const deniedReport=x=>x?.decision?.ok===false && /도구|권한/.test(x.decision.message) &&
+      !x.text && !x.parts.length && !x.decision.tools.length && !JSON.stringify(x).includes(duty.task_md);
+    const narrowTool=await callIt(narrowed,"run_settings_preview",periodic);
+    const narrowWeb=await rest(narrowed,"POST","/api/ui/run-settings/preview",periodic);
+    chk("업무 읽기가 빠진 세션 자격으로는 정기 업무 지시를 조회할 수 없다",
+      narrowTool.ok && deniedReport(narrowTool.json) && narrowWeb.status===200 && deniedReport(narrowWeb.json),
+      [narrowWeb.status,narrowTool.ok,narrowTool.json?.decision?.ok,narrowWeb.json?.decision?.ok]);
+    const turn=await callIt(narrowed,"run_settings_preview",{purpose:"schedule",simulation:{session_id:sid,prompt:"예약문만 시험"}});
+    chk("본인 대화로 보내는 예약문에는 독립 업무 읽기 권한이 필요하지 않다",
+      turn.ok && turn.json?.decision?.ok && turn.json.text.includes("예약문만 시험") && !turn.json.text.includes(duty.task_md),
+      [turn.ok,turn.json?.decision?.message]);
+    const oldDuties=await inW(W1,()=>getTool("agent_duties"));
+    await inW(W1,()=>upsertTool({name:"agent_duties",kind:"builtin",enabled:false}));
+    try {
+      const hidden=await callIt(boss,"run_settings_preview",periodic);
+      const hiddenManual=await callIt(boss,"run_settings_preview",input);
+      const hiddenEvent=await callIt(sponsor,"run_settings_preview",{purpose:"event",simulation:{agent_key:key,
+        trigger:"post",sample:{event_id:"hidden-preview",fields:{tag:"work",headline:"시험 소식"}}}});
+      chk("읽기 제한은 등록 업무를 사용하는 수동 요청과 앱 사건에도 적용",hiddenManual.ok &&
+        deniedReport(hiddenManual.json) && hiddenEvent.ok && deniedReport(hiddenEvent.json));
+      const visible=await rest(boss,"POST","/api/ui/run-settings/preview",periodic);
+      chk("웍스의 업무 도구를 끄면 일반 웹 화면은 유지하고 MCP로 정기 업무 조회 거절",
+        hidden.ok && deniedReport(hidden.json) && visible.status===200 && visible.json?.text?.includes(duty.task_md));
+    } finally {
+      await inW(W1,()=>oldDuties ? upsertTool({name:"agent_duties",kind:"builtin",enabled:oldDuties.enabled}) : removeTool("agent_duties"));
     }
-    const fail=await callIt(sponsor,"run_settings_preview",ask("private"));
-    chk("조건이 맞지 않으면 업무 원문을 전달하지 않는다 "+trigger,fail.ok &&
-      fail.json?.decision?.ok===false && !fail.text?.includes("시험 소식") && !fail.text?.includes(duty.task_md));
+    const deny=await rest(other,"POST","/api/ui/run-settings/preview",input);
+    const refused=await callIt(other,"run_settings_preview",input);
+    chk("다른 구성원은 업무 내용과 책임자 번호를 볼 수 없다",deny.status===403 && !refused.ok &&
+      [JSON.stringify(deny),refused.text].every(s=>!s.includes(duty.task_md) && !s.includes("책임자(sp)")),deny.status);
+    for(const [purpose,trigger] of [["event","post"],["app","brief"]]) {
+      const ask=tag=>({purpose,simulation:{agent_key:key,trigger,sample:{event_id:"example",fields:{tag,headline:"시험 소식"}}}});
+      const sample=await rest(sponsor,"POST","/api/ui/run-settings/preview",ask("work"));
+      const outcome=sample.json?.decision;
+      chk("등록한 앱의 조건과 출처·수신처·비용·최종 입력을 한꺼번에 검사한다 "+trigger,
+        sample.status===200 && outcome?.identity==="agent" && outcome?.cost && outcome?.duplicate===false &&
+        outcome?.settings?.find(s=>s.key==="delaySeconds")?.value===90 &&
+        outcome?.source===(purpose==="app"?"app_call":"event") &&
+        sample.json?.text?.includes("시험 소식") && sample.json?.text?.includes("표로 보고"),
+        [sample.status,outcome?.message,sample.json?.error]);
+      if (purpose==="app") {
+        chk("앱 요청은 원래 수신처를 유지하여 업무 대화와 섞이지 않는다",
+          outcome?.settings?.find(s=>s.key==="resultTarget")?.value==="source" &&
+          outcome?.settings?.find(s=>s.key==="groupBy")?.value==="request");
+      }
+      const fail=await callIt(sponsor,"run_settings_preview",ask("private"));
+      chk("조건이 맞지 않으면 업무 원문을 전달하지 않는다 "+trigger,fail.ok &&
+        fail.json?.decision?.ok===false && !fail.text?.includes("시험 소식") && !fail.text?.includes(duty.task_md));
+    }
+    chk("미전환 공유 계정·이전 시각·새 계정·감사 기록을 그대로 유지",untouched===await accountState());
+    // 전환 완료 표시가 있는 웍스는 이전할 필요가 없다. 저장된 제약만 대조하며 로그인은 확인하지 않는다.
+    await sql(W1,"UPDATE org_runtime_config SET app_ai_account=$1 WHERE id=1",
+      [{shared_subscriptions:[oldAccount],shared_moved_at:"2026-06-01T00:00:00.000Z"}]);
+    const store=await import(D+"/ai-accounts/store.js");
+    await inW(W1,()=>store.setKeys(itemsPool,"plain",false,"boss"));
+    const afterMove=await accountState();
+    const loginsOfBoss=["anthropic","openai"].map(provider=>({kind:"login",provider,id:"boss"}));
+    for (const account of loginsOfBoss) await inW(W1,()=>store.setBlock(account,{limitedUntil:Date.now()+3_600_000,refusedAt:null}));
+    const limited=await callIt(boss,"run_settings_preview",periodic);
+    for (const account of loginsOfBoss) await inW(W1,()=>store.setBlock(account,null));
+    const available=await callIt(boss,"run_settings_preview",periodic);
+    chk("전환 뒤 정기 업무의 요청자 계정 한도가 모두 소진되면 거절하고 해제하면 확인을 기다림",
+      limited.ok && limited.json?.decision?.ok===false && limited.json.decision.account_pending===false &&
+        /계정/.test(limited.json.decision.message) && available.ok && available.json?.decision?.ok &&
+        available.json.decision.account_pending===true, [limited.json?.decision?.message,available.json?.decision?.message]);
+    chk("전환 이후에도 공유 계정 설정·감사·이전 시각은 바뀌지 않음",afterMove===await accountState());
+  } finally {
+    jobs.available=initial.available;
+    jobs.homeless=initial.homeless;
+    accounts.judge=initial.judge;
+    logins.loggedIn=initial.loggedIn;
+    logins.refOf=initial.refOf;
   }
+  chk("수동·정기·사건·앱 요청을 모두 시험해도 계정 선택·로그인을 실행하지 않음",judged===0 && checked===0,[judged,checked]);
   assert.deepEqual(await counts(),before);
   const {enqueueSignal,deliverSignals}=await import(D+"/agent-runtime/event-queue.js");
   const send=(event_id,headline="새 소식")=>inW(W1,()=>enqueueSignal(app,who,{kind:"event",name:"post",event_id,fields:{tag:"work",headline}}));

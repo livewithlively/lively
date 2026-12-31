@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+// #6933 실제 세션 메뉴와 대화창을 연다. 서버 응답만 시험에서 바꾸며 보관·복원·담당 요청을 따로 센다.
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
+import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
+
+const chrome = findChrome();
+if (!chrome) {
+  console.log('skip  크롬이 없어 세션 담당 전환 검증 미실행 (CHROME_BIN)');
+  process.exit(0);
+}
+const bundle = buildSync({
+  stdin: { resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'ts', contents: [
+    "export { sessionMenu } from './web/v2/ctx-shell.ts'",
+    "export { mountSessionChat } from './web/session-chat.ts'",
+    "export { takeUnsentDraft } from './web/v2/quick-session.ts'",
+    "export { state } from './web/core.ts'",
+  ].join('\n') },
+  bundle: true, write: false, format: 'iife', globalName: 'SA', target: 'es2022',
+  define: { 'import.meta.url': 'location.href' }, logLevel: 'silent',
+}).outputFiles[0].text;
+
+async function run() {
+  let checks = 0;
+  const check = (ok, message) => { if (!ok) throw new Error(message); checks++; };
+  const until = async (ready, why) => {
+    for (let i = 0; i < 80; i++) {
+      if (ready()) return;
+      await new Promise(end => setTimeout(end, 20));
+    }
+    throw new Error(why);
+  };
+  const host = document.getElementById('host');
+  const id = 'box-owner';
+  const target = { id, live: true, alive: true, owned: true, node: null, stateKey: 'idle', label: '대화',
+    projectId: null, projectName: '', raw: { owner: 'owner', harness: 'claude' } };
+  const past = { ...target, alive: false, stateKey: 'restorable', raw: { ...target.raw, restorable: true } };
+  const menu = s => SA.sessionMenu(s, id, host).rows.find(row => row.label === '세션 담당');
+  const panel = () => document.querySelector('[role="dialog"][aria-label="세션 담당"]');
+  const button = name => [...(panel()?.querySelectorAll('button') || [])].find(b => b.textContent === name);
+  const close = () => panel().querySelector('[aria-label="닫기"]').click();
+  const show = async s => {
+    menu(s).run();
+    await until(() => panel()?.textContent.includes('현재 담당') || panel()?.textContent.includes('새 담당'), '담당 창이 열리지 않음');
+  };
+  const agents = [{ key: 'liv', name: '리브', default: true }, { key: 'writer', name: '작성 담당' }];
+  let fixed = null, previous = null, pending = false, canUndo = true, archived = false, usable = true;
+  let busy = false, failRestore = false, already = false, failSave = false;
+  const archives = [], restores = [], changes = [], prompts = [], delivered = [], routes = [];
+  const reply = (value, status = 200) => new Response(JSON.stringify(value), { status });
+  SA.state.me = { userId: 'owner', scopes: [], agent_record: true };
+  window.fetch = async (input, opts = {}) => {
+    const { pathname, searchParams } = new URL(input, location.href);
+    if (pathname === '/api/ui/session-agents') return reply({ agents: usable ? agents : [agents[0]] });
+    if (pathname === '/api/ui/session-agent') return reply({
+      session: id, default: !fixed, agent: { key: fixed || 'liv' }, usable, archived,
+      handoff_pending: pending, can_restore_agent: canUndo, previous_agent: previous, context_md: '비공개 안내문',
+    });
+    if (pathname.startsWith('/api/ui/session-agent/')) {
+      const data = JSON.parse(opts.body);
+      changes.push([pathname, data]);
+      if (failSave) return reply({ code: 'agent_busy', error: '내부 오류' }, 409);
+      previous = fixed;
+      fixed = data.agent || null;
+      pending = !pending;
+      usable = true;
+      return reply({ session: id, handoff_pending: pending, ...(fixed ? { attached: true, agent: { key: fixed } } : { detached: true }) });
+    }
+    if (pathname === '/api/ui/terminal/sessions/' + id && opts.method === 'DELETE') {
+      archives.push(Object.fromEntries(searchParams));
+      if (busy) return reply({ code: 'agent_busy', error: '내부 오류' }, 409);
+      archived = true;
+      return reply({ ok: true });
+    }
+    if (pathname.endsWith('/restore')) {
+      restores.push([pathname, JSON.parse(opts.body)]);
+      if (failRestore) return reply({ error: '내부 오류' }, 409);
+      if (already) return reply({ ok: true, already: true, id });
+      pending = archived = false;
+      return reply({ session: { id }, resumed: 'precise' });
+    }
+    if (pathname.endsWith('/prompt')) {
+      const { text } = JSON.parse(opts.body);
+      prompts.push(text);
+      if (pending) return reply({ error: '담당 변경 대기 중', stopped: archived, canRevive: archived }, 409);
+      delivered.push(text);
+      return reply({ outbox_id: 19 });
+    }
+    if (pathname.endsWith('/transcript')) return new Response('');
+    if (pathname.endsWith('/outbox')) return reply({ items: [] });
+    return reply({});
+  };
+  check(!!menu(past) && !menu({ ...past, live: false }) && !menu({ ...past, trashedAt: 'now' }) &&
+    !menu({ ...past, raw: { ...past.raw, owner: 'other' } }), '소유자가 보관한 대화에서만 담당을 확인');
+  archived = true;
+  await show(past);
+  check(!panel().querySelector('select') && !button('되돌리기') && !button('다시 열기'), '전환 중이 아닌 보관본은 읽기 전용');
+  close();
+  archived = false;
+  const chat = SA.mountSessionChat(host, target, { terminalSrc: () => null, onResumed: next => routes.push(next) });
+  const field = host.querySelector('textarea');
+  const draft = '   아직 보내지 않은 글\n  ';
+  field.value = draft;
+  field.dispatchEvent(new Event('input'));
+  await show(target);
+  const pick = panel().querySelector('select');
+  pick.value = 'writer';
+  pick.dispatchEvent(new Event('change', { bubbles: true }));
+  failSave = true;
+  button('저장').click();
+  await until(() => panel()?.textContent.includes('진행 중인 요청'), '저장 중 진행 중인 요청 안내');
+  check(!pending && !archives.length && !panel().textContent.includes('내부 오류'), '진행 중인 요청을 그대로 둠');
+  failSave = false;
+  button('저장').click();
+  await until(() => button('다시 열기'), '저장 직후 재개 단추');
+  check(pending && !archives.length && !restores.length && !!button('되돌리기') &&
+    !panel().querySelector('select') && panel().querySelector('.st-svb').hidden, '저장만으로 멈추지 않고 재개와 복구만 제시');
+  const act = async (name, condition, why) => {
+    const b = button(name);
+    b.click();
+    b.click();
+    await until(() => !b.isConnected && condition(), why);
+  };
+  chat.update({ ...target, stateKey: 'busy' });
+  await act('다시 열기', () => panel()?.textContent.includes('진행 중인 요청'), '화면에서 확인한 진행 중인 요청');
+  check(!archives.length && !restores.length, '진행 중에는 보관을 요청하지 않음');
+  chat.update(target);
+  busy = true;
+  await act('다시 열기', () => panel()?.textContent.includes('진행 중인 요청'), '서버가 확인한 진행 중인 요청');
+  check(archives.length === 1 && !restores.length && archives[0].handoff === '1' &&
+    archives[0].agent === 'writer' && archives[0].reclaim === '1', '선택한 담당이 아직 대기 중인 경우에만 한 번 보관 요청');
+  busy = false;
+  failRestore = true;
+  await act('다시 열기', () => !!button('되돌리기'), '복원 실패 후 원래 담당');
+  check(archives.length === 2 && restores.length === 1 && archived && !routes.length &&
+    !panel().textContent.includes('내부 오류') && field.value === draft, '보관 뒤 재개 실패 시 입력 보존');
+  close();
+  usable = false;
+  await show(past);
+  check(!button('다시 열기') && !!button('되돌리기') && !panel().textContent.includes('비공개 안내문'), '새 담당이 멈추어도 이전 담당으로 복귀 가능');
+  await act('되돌리기', () => !panel(), '기본 담당으로 복귀');
+  check(!fixed && changes.at(-1)[0].endsWith('/detach') && !('agent' in changes.at(-1)[1]), '이전 배정이 없으면 기본값을 따름');
+  pending = true; previous = 'writer'; canUndo = false;
+  await show(past);
+  check(!button('되돌리기') && !panel().textContent.includes('작성 담당'), '복귀 권한이 없으면 이전 담당을 노출하지 않음');
+  close();
+  canUndo = true;
+  await show(past);
+  await act('되돌리기', () => !panel(), '직접 지정했던 담당으로 복귀');
+  check(changes.at(-1)[0].endsWith('/attach') && changes.at(-1)[1].agent === 'writer', '직전 담당만 다시 지정');
+  pending = true; previous = null;
+  await show(past);
+  pending = false;
+  await act('다시 열기', () => panel()?.textContent.includes('다시 확인'), '다른 창에서 이미 변경됨');
+  check(restores.length === 1 && archives.length === 2, '이미 바뀐 대화를 다시 멈추지 않음');
+  close();
+  pending = true; failRestore = false; already = true;
+  await show(past);
+  await act('다시 열기', () => panel()?.textContent.includes('확인하지 못했습니다'), '옛 실행이 남아 있는 경우');
+  check(!routes.length && !prompts.length && !!button('되돌리기'), '이미 실행 중이라는 응답을 새 담당으로 재개한 것으로 보지 않음');
+  already = false;
+  await act('다시 열기', () => !panel(), '보관한 대화 다시 열기');
+  check(archives.length === 2 && restores.length === 3 && restores.at(-1)[0].endsWith('/' + id + '/restore') &&
+    routes.join(',') === id && !prompts.length, '보관을 반복하지 않고 같은 대화를 한 번만 열며 초안을 보내지 않음');
+  chat.destroy();
+  host.replaceChildren();
+  const next = SA.mountSessionChat(host, target, { terminalSrc: () => 'about:blank', draft: SA.takeUnsentDraft(id) });
+  check(next.viewMode() === 'chat' && host.querySelector('textarea').value === draft &&
+    !host.textContent.includes('보내지 못한 글'), '새로 연 화면에서 쓰던 글과 공백을 그대로 보여 주며 전송 실패로 알리지 않음');
+  next.destroy();
+  pending = true; fixed = null; previous = 'writer';
+  await show(target);
+  await act('다시 열기', () => !panel(), '목록에서 대화 다시 열기');
+  check(archives.length === 3 && archives.at(-1).agent === 'liv' && restores.length === 4 &&
+    location.hash === '#/s/' + id, '기본값을 따를 때도 실제 담당 키를 보내고 같은 대화를 엶');
+  // 목록은 이전 실행이 살아 있다고 표시하지만 서버는 담당을 바꿀 때의 실제 보관 상태를 안다.
+  host.replaceChildren();
+  const stale = SA.mountSessionChat(host, target, { terminalSrc: () => null });
+  const input = host.querySelector('textarea');
+  const text = '다시 연 뒤 첫 요청';
+  input.value = text;
+  input.dispatchEvent(new Event('input'));
+  pending = true;
+  input.closest('form').requestSubmit();
+  await until(() => prompts.length === 1 && input.value === text && host.textContent.includes('담당 변경 대기 중'),
+    '아직 보관하지 않은 대화에 쓴 글을 돌려줌');
+  check(restores.length === 4 && !delivered.length, '일반 충돌은 다시 열지 않고 첫 요청을 입력칸에 남김');
+  archived = true;
+  input.closest('form').requestSubmit();
+  await until(() => delivered.length, '보관했지만 목록 반영이 늦은 대화에서 첫 요청을 전달');
+  check(restores.length === 5 && archives.length === 3 && delivered.length === 1 &&
+    delivered[0] === text && !input.value, '복원이 가능한 충돌만 다시 열고 사용자가 보낸 첫 요청을 한 번 전달');
+  stale.destroy();
+  return { checks };
+}
+
+const html = '<!doctype html><meta charset=utf-8><div id="host"></div><pre id="out">PENDING</pre><script>' +
+  bundle.replaceAll('</script', '<\\/script') + '\n(' + run.toString() + ')().catch(e => ({error:e.stack})).then(v => document.querySelector("#out").textContent=JSON.stringify(v)+"ENDRESULT");</script>';
+for (const width of [1440, 390]) {
+  const out = readOut(await dumpDom(chrome, { html, serve: true, timeoutMs: 90_000, prefix: 'agent-handoff-', args: ['--window-size=' + width + ',960'] }));
+  assert(out.text, out.out?.slice(0, 1200));
+  const result = JSON.parse(out.text);
+  assert(!result.error, result.error);
+  console.log(width, '세션 담당 전환', result.checks, '건 통과');
+}

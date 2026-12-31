@@ -49,6 +49,28 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     await assert.rejects(save({...patch,revision:a.revision,session_assets:{hooks:["missing"]}},caller));
     assert.equal((await get(sid)).revision,a.revision);
     const preview=runSettingsCapabilities.find(c=>c.name==="run_settings_preview").handler;
+    for (const source of ["web","mcp"]) {
+      const mode={source,readOnly:true};
+      const access=await read({session_id:sid,fields:true},caller,mode);
+      assert.equal(access.session.editable,false);
+      assert.equal(access.session.assets_editable,false);
+      assert.equal(access.fields.some(f=>f.changes.length),false);
+      const onExisting=await preview({purpose:"conversation",simulation:{session_id:sid,read_only:false}},caller,mode);
+      assert.equal(onExisting.decision.settings.find(s=>s.key==="readOnly")?.value,true);
+      const input={purpose:"conversation",simulation:{session_id:sid,session_settings:{notes:"바꾸기"}}};
+      const deniedChange=await preview(input,caller,mode);
+      assert.equal(deniedChange.decision.ok,false);
+      assert.match(deniedChange.decision.message,/읽기 전용/);
+      const narrowed=await preview(input,first.mcp,{source,session:sid});
+      assert.equal(narrowed.decision.ok,false);
+      assert.match(narrowed.decision.message,/이 대화에 허용된 도구/);
+      const select=await read({fields:true},caller,mode);
+      assert.equal(select.fields.some(f=>f.changes.some(c=>c.operation==="session_create")),false);
+    }
+    const newChat=runSettingsCapabilities.find(c=>c.name==="session_create").handler;
+    // 필수 입력을 생략해 읽기 전용 검사가 퇴행하더라도 실제 하네스를 열지 않는다.
+    await assert.rejects(newChat({},caller,{readOnly:true}),e=>e?.status===403 && /읽기 전용/.test(e.message));
+    console.log("ok  읽기 전용 요청과 세션별 도구 허용 범위를 화면·도구 미리보기와 편집 항목에 반영한다");
     const simulate={purpose:"conversation",simulation:{session_id:sid,request_settings:{response:"한 번만"},prompt:"예시 입력"}};
     const dry=await preview(simulate,caller);
     assert.equal(dry.decision.settings.length,120);

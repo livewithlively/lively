@@ -128,7 +128,7 @@ test("첫 입력은 사건·참여자·실행 시도를 요약하고 접근을 �
   for (const v of ["a".repeat(129), "본문 한 줄", "", {}, 42]) assert.equal(eventRef(v), undefined);
   db.answers.set("SELECT source,parent_run", { source: "project", parent_run: 77 });
   db.answers.set("FROM org_member",false);
-  db.answers.set("FROM org_session_assets", {
+  db.answers.set("FROM org_session_assets WHERE session_id", {
     memberId: owner, agentKey: null, ended: false,
     selection: { apps: ["private-app"], skills: [], tools: ["private-tool"] },
     applied: { apps: [{ state: "connected" }, { state: "revoked" }],
@@ -175,7 +175,7 @@ test("다른 웍스·세션·사용자·담당의 판정은 조회 전 거부하
     await assert.rejects(applyNotice(session, owner, submit, other), /다른 실행/);
   assert.deepEqual(db.calls, []);
   for (const diff of [{ memberId: "other" }, { agentKey: "other" }, { ended: true }]) {
-    db.answers.set("FROM org_session_assets", { memberId: owner, agentKey: null, ...diff });
+    db.answers.set("FROM org_session_assets WHERE session_id", { memberId: owner, agentKey: null, ...diff });
     await applyNotice(session, owner, submit, plan);
     assert.equal(JSON.parse(String(db.one("INSERT INTO session_run(")[9])).applied, undefined);
     assert.equal(db.one("INSERT INTO session_run_segment")[5], "start");
@@ -183,18 +183,18 @@ test("다른 웍스·세션·사용자·담당의 판정은 조회 전 거부하
   }
 });
 
-test("소유권이 바뀌거나 잠금 대기 중 복원됐거나 이미 처리한 사건이면 다시 쓰지 않는다", async t => {
+test("소유권이 바뀌거나 잠금 대기 중 복원·담당 변경이 일어났거나 이미 처리한 사건이면 다시 쓰지 않는다", async t => {
   const db = database(t);
   for (const [match, row] of [
     ["SELECT origin_id", { owner: "other" }], ["SELECT origin_id", { owner, continued_by: "new" }],
-    ["SELECT 1 FROM session_entry", {}], ["FROM session_run_segment s JOIN", {}],
+    ["SELECT 1 FROM session_entry", {}], ["FROM org_session_assets a WHERE", {}], ["FROM session_run_segment s JOIN", {}],
   ] as const) {
     db.answers.set(match, row);
     await applyNotice(session, owner, submit, launch());
     db.answers.delete(match);
   }
   assert.deepEqual(db.writes(), []);
-  assert.equal(db.all("pg_advisory").length, 2);
+  assert.equal(db.all("pg_advisory").length, 3);
   assert.deepEqual(db.one("FROM session_run_segment s JOIN"), [session, hash(workspace, session, submit.event)]);
 });
 

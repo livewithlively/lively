@@ -131,6 +131,44 @@ export interface SessionChatHandle {
   destroy(): void;
 }
 
+// 세션 메뉴는 열린 대화와 지난 세션 목록에 모두 있다. 대화가 열려 있다면 그 화면에서
+// 작성 중인 글을 보존하고 기존 복원 절차를 거친다. 목록에서 열 때도 같은 보관 조건을 보낸다.
+type AgentReopen = { agent: string; archived: boolean };
+type AgentScreen = { id: () => string; visible: () => boolean; reopen: (change: AgentReopen) => Promise<void> };
+const agentScreens = new Set<AgentScreen>();
+const changingAgent = new Set<string>();
+const agentDrafts = new Map<string, string>();
+const cannotReopen = (message: string) => Object.assign(new Error(message), { agentHint: message });
+const agentBusy = () => cannotReopen('보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 대화를 다시 여세요.');
+type AgentTarget = Pick<SessionChatTarget, 'id' | 'stateKey' | 'node'>;
+async function archiveForAgent(target: AgentTarget, change: AgentReopen): Promise<void> {
+  if (change.archived) return;
+  if (target.stateKey === 'busy' || target.stateKey === 'waiting') throw agentBusy();
+  const query = new URLSearchParams({ reclaim: '1', handoff: '1', agent: change.agent });
+  const node = remoteNodeOf(target.node);
+  if (node) query.set('node', node);
+  const result = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?${query}`, { method: 'DELETE' });
+  if (result?.ok !== true) throw cannotReopen('대화를 보관했는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
+}
+
+export async function reopenForAgent(target: AgentTarget, change: AgentReopen, open: (id: string) => void): Promise<void> {
+  const id = target.id;
+  if (changingAgent.has(id)) throw cannotReopen('이 대화를 이미 다시 열고 있습니다.');
+  changingAgent.add(id);
+  try {
+    const screens = [...agentScreens].filter(chat => chat.id() === id);
+    const chat = screens.find(screen => screen.visible()) ?? screens[0];
+    if (chat) { await chat.reopen(change); return; }
+    await archiveForAgent(target, change);
+    const result = await withRetry(() => api(`/api/ui/terminal/sessions/${encodeURIComponent(id)}/restore`, {
+      method: 'POST', body: '{"fresh":true}',
+    }));
+    if (!result?.session?.id) throw cannotReopen('새 담당으로 대화를 열었는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
+    rememberCreated(result.session);
+    open(result.session.id);
+  } finally { changingAgent.delete(id); }
+}
+
 const WINDOW = 1_500_000;          // 첫 로드·위로 더 불러오기 한 번에 읽는 바이트(긴 세션은 30MB — 꼬리부터)
 const POLL_RUN_MS = 700;           // 도는 중(블록 단위로 즉시 쌓인다 — 이 값이 체감 지연)
 const POLL_IDLE_MS = 3000;         // 살아 있고 안 도는 중(다음 지시를 터미널에서 칠 수도 있다)
@@ -294,6 +332,10 @@ export interface SessionChatOpts {
 const MISSING_GRACE = 10;
 export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, opts: SessionChatOpts): SessionChatHandle {
   let target = first;
+  // 보내지 않은 초안은 전송 실패와 구분한다. 저장소 길이 제한과 앞뒤 공백 제거가 적용되기 전 글을 한 번만 넘긴다.
+  const agentDraft = agentDrafts.get(first.id);
+  agentDrafts.delete(first.id);
+  if (agentDraft && !opts.draft) opts = { ...opts, draft: agentDraft };
   // ── 터미널이 지금 이 세션에 붙나 — **매 물음마다 지금의 행으로** 답한다(opts.terminalSrc 머리말) ──
   //  ⚠ 얼리지 마라. 여기 세 술어가 터미널로 가는 모든 문의 자물쇠라, 한 번 잘못 잠기면 그 탭은 대화창에
   //   갇힌 채 스스로 못 빠져나온다(2026-09-08 재현: blip 한 틱 → 40초 정상 폴링에도 복구 안 됨).
@@ -786,6 +828,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //  #5835 — 올리는 중엔 보내지 않는다(아직 안 올라간 파일이 지시에서 조용히 빠진다). 이 판정은 **입력칸을 비우기 전**에 한다 —
     //   종전엔 onSend 안에서 돌아가, 대화창이 이미 비운 입력칸의 글이 사라졌다(상민님 2026-11-30 신고).
     beforeSend: () => {
+      if (changingAgent.has(target.id)) {
+        toast('새 담당으로 대화를 여는 중입니다. 열린 뒤 보내세요.');
+        return false;
+      }
       if (!attachments.busy()) return true;
       toast('파일을 올리고 있습니다. 다 올라가면 보내 주세요. 쓰던 글은 그대로 있습니다.');
       return false;
@@ -3554,7 +3600,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *  돌려주는 값 = **옮겨 갔나**(#3891) — 부른 쪽이 실패를 제자리에서 마감할 수 있게 한다. 종전엔 실패를 토스트로
    *  삼키고 아무것도 안 돌려줘서, 말로 되살리던 화면(reviveWithPrompt)이 «여는 중…» 에 영영 멈췄다.
    */
-  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean; newSession?: boolean; onError?: (why: string) => void }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
+  async function resumeSession(btn?: HTMLButtonElement | null, hint?: { canRestore?: boolean; onRetry?: () => void; stayIfSame?: boolean; fresh?: boolean; newSession?: boolean; onError?: (why: string) => void; agentChange?: boolean }, beforeRoute?: (newId: string, stay: boolean) => Promise<void>): Promise<boolean> {
+    if (changingAgent.has(target.id) && !hint?.agentChange) return false;
     //  #6706 — 컴퓨터를 바꾸는 중이다. 되살리면 같은 대화가 두 곳에서 돈다 — 끝나면 이 화면이 따라간다(followPlace).
     if (moving()) { view.setNote(''); return false; }
     const orig = btn ? btn.textContent : '';
@@ -3581,6 +3628,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           //  #5332 — fresh: 이어 열 대화를 정확히 모르면 피커 대신 새 대화(드롭다운의 «새 설정으로 이어 열기» — routes freshInsteadOfPicker).
           () => api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/restore`, { method: 'POST', body: hint?.fresh ? '{"fresh":true}' : '{}' }),
           { stop: () => destroyed, onRetry: () => { hint?.onRetry?.(); if (btn) btn.textContent = '다시 여는 중…'; } });
+        if (hint?.agentChange && !r?.session?.id) throw cannotReopen('새 담당으로 대화를 열었는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
         if (r?.session) rememberCreated(r.session);
         if (r?.already) void askPlace();   // #6706 — 다른 창에서 컴퓨터를 바꾼 사이였을 수 있다(서버는 끝나기를 기다렸다 답한다). 그러면 새 자리로 따라간다
         //  «같은 대화를 이었다» 는 서버가 그 대화를 짚어 띄웠을 때(precise)뿐이다 — 새 대화(fresh)도, 대화 고르기 화면(picker — 사람이 다른 대화를
@@ -3659,6 +3707,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       else location.hash = '#/s/' + encodeURIComponent(nextId);
       return true;
     } catch (e: any) {
+      if (hint?.agentChange) throw e; // 담당 창이 원인을 표시하고, 보관 여부와 복구 권한을 다시 읽는다.
       if (waitForPlace(e)) { if (btn) { btn.disabled = false; btn.textContent = orig; } return false; }
       if (hint?.onError) hint.onError(e?.message || ''); else toast('이어서 대화할 세션을 만들지 못했습니다. ' + (e?.message || ''));
       //  #6089 — 그 대화가 있던 컴퓨터에서 못 열었고(꺼짐 · 열려 있음 · 파일 없음 …) 같은 프로젝트에 새 세션을 둘 자리가 있으면,
@@ -3682,6 +3731,31 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     let why = '';
     //  fresh 는 이어 열 대화가 없을 때만 — 대화 목록 대신 새 대화로 연다. 대화가 있는데 주면 그 대화에서 바꿔 쓰던 모델이 세션을 만들 때의 것으로 돌아간다(restoreModelPlan).
     if (!await resumeSession(null, { canRestore: true, fresh: !target.raw?.claudeSessionId, onError: (m) => { why = m; } })) throw new Error(why);
+  }
+
+  async function reopenWithAgent(change: AgentReopen): Promise<void> {
+    if (!isBox()) throw cannotReopen('기록만 남은 대화입니다. 지난 세션에서 원래 대화를 열어 주세요.');
+    if (moving()) throw cannotReopen('이 세션의 컴퓨터를 바꾸고 있습니다. 끝나면 다시 여세요.');
+    if (attachments.busy()) throw cannotReopen('파일을 올리고 있습니다. 다 올라가면 다시 여세요.');
+    if (switching || reviving) throw cannotReopen('이 대화의 실행 설정을 바꾸고 있습니다. 끝나면 다시 여세요.');
+    if ((!change.archived && running) || cancellable().length) throw agentBusy();
+    const id = target.id;
+    switching = true;
+    try {
+      // 대화를 다시 그리기 전 입력칸을 보존한다. 첨부는 평소 보내기와 같은 경로 표기로만 이어 두고 보내지 않는다.
+      const keep = (next?: string): void => {
+        const text = view.input.value + attachments.tail();
+        window.clearTimeout(composeTimer);
+        saveComposeDraft(id, text);
+        if (text && next) agentDrafts.set(next, text);
+      };
+      keep();
+      await archiveForAgent(target, change);
+      if (destroyed || id !== target.id) throw cannotReopen('보고 있는 대화가 바뀌었습니다. 원래 대화에서 다시 여세요.');
+      // 이전 담당의 도구 기록을 그대로 보여 주지 않도록 설정 변경과 같이 화면을 다시 연다.
+      if (!await resumeSession(null, { canRestore: true, fresh: true, agentChange: true },
+        async next => keep(next))) throw cannotReopen('이 세션의 컴퓨터를 바꾸고 있습니다. 끝나면 다시 여세요.');
+    } finally { switching = false; }
   }
 
   /** #6089 — 이어 열기에 실패한 바에 [대화 없이 새 세션 열기]를 한 번만 단다(같은 프로젝트 폴더 · 이전 대화는 이어지지 않는다). */
@@ -3948,7 +4022,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   void open();
   //  open() 은 시작하자마자 안내를 비운다 — 그 뒤에 적어야 남는다.
   if (firstDrawn) view.setNote('세션을 열고 있습니다. AI가 켜지면 첫 지시를 전달합니다.');
-  if (draftBack) view.setNote('보내지 못한 글을 입력칸에 되돌려 놓았습니다. 보내면 이 세션에 전달됩니다.');
+  if (draftBack && !agentDraft) view.setNote('보내지 못한 글을 입력칸에 되돌려 놓았습니다. 보내면 이 세션에 전달됩니다.');
   //  비켜 선다는 안내도 open() 이 안내를 비운 뒤에 적어야 남는다 — 그래서 막 온 얼굴 줄의 판정은 여기서 한다.
   if (holdForViewers && viewersFresh(target.id)) settleTermHold();
   void askPlace();   // #6706 — 컴퓨터를 바꾸는 도중에 연 화면일 수 있다
@@ -4030,6 +4104,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     return (revivedAt && Date.now() - revivedAt < REVIVE_TRUST_MS && t.id === target.id && (!t.alive || t.raw?.restorable) && !goneByFrame) ? aliveRow(t) : t;
   };
 
+  const agentScreen: AgentScreen = { id: () => target.id, visible: visibleNow, reopen: reopenWithAgent };
+  agentScreens.add(agentScreen);
   return {
     get id() { return target.id; },   // #6165 — 그 자리에서 새 id 를 이어받으면(adoptRevivedId) 그 id
     setFilesOn(on) { filesBtn.classList.toggle('sc-act-on', !!on); },
@@ -4039,6 +4115,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
     destroy() { destroyed = true; loginBar.destroy(); if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offSidebar?.(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
     phoneHeadMq.removeEventListener('change', placeHead); phoneHeadMq.removeEventListener('change', resetReading);
+    agentScreens.delete(agentScreen);
     duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }

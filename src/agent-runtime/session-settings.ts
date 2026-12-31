@@ -4,7 +4,9 @@ import type { LivelyUser } from "../context.js";
 import { withTx } from "../db/client.js";
 import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
-import { getSessionState } from "../sessions/session-state.js";
+import { getSessionState, rowToState } from "../sessions/session-state.js";
+import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
+import { agentAudience, confirmAgentUndo } from "./session-agent-handoff.js";
 import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
@@ -13,8 +15,8 @@ import { bumpSessionContext, confirmSessionAgent, effectiveSessionAgentOf, forge
   resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
-import { allowedAssets, appState, liveAssets, prepared } from "./session-assets.js";
-import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, type AssetSelection } from "./session-asset-plan.js";
+import { allowedAssets, appState, liveAssets, prepared, verifySwitch } from "./session-assets.js";
+import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
 import { productAssetOwner } from "../apps/provider.js";
 import { boundTools, denied, getStored, matchesInstallation, workspace, type Stored } from "./session-asset-access.js";
 
@@ -59,7 +61,7 @@ export async function assertChildScope(user:LivelyUser,next:AssetSelection = {})
   if (credential.workspaceId!==workspace() || credential.purpose!=="mcp" || user.appId || user.appServer || user.entrustedBy || user.run) throw denied();
   const parent=await getStored(credential.sessionId);
   if(!parent) return;
-  if(parent.ended || parent.memberId!==user.userId || parent.appId) throw denied();
+  if(parent.ended || parent.applied.agentHandoff || parent.memberId!==user.userId || parent.appId) throw denied();
   assertWithinSession(parent.selection,next);
 }
 
@@ -79,8 +81,8 @@ export function selectSessionAssets(old:Stored | null,available:Awaited<ReturnTy
 }
 
 async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string|null,old:Stored|null,
-  selection:AssetSelection,refresh:boolean) {
-  if (old?.ended || !await supportsSessionCredentials()) throw denied();
+  selection:AssetSelection,refresh:boolean,undo=false) {
+  if ((old?.ended && !undo) || !await supportsSessionCredentials()) throw denied();
   const memberId=user.userId;
   if (selection.tools?.length && !refresh) {
     const {sessionToolNames}=await import("../capabilities/operation-catalog.js");
@@ -94,8 +96,11 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
   const available = await allowedAssets({ memberId,agentKey,harness,selection });
   const row:Stored = {
     sessionId:id, memberId, workspaceId:workspace(), runId:old?.runId ?? "session:"+id, revision:old?.revision ?? "0",
-    harness, agentKey, appId:null, ended:false, selection, applied:selectSessionAssets(old,available,selection,harness,refresh),
+    harness, agentKey, appId:null, ended:!!old?.ended, selection, applied:selectSessionAssets(old,available,selection,harness,refresh),
   };
+  if (old?.applied.agentHandoff) row.applied.agentHandoff=old.applied.agentHandoff;
+  if (old?.ended && old.applied.endOwnerVerified) row.applied.endOwnerVerified=true;
+  if (old?.applied.agentBoundary) row.applied.agentBoundary=true;
   row.applied.installations=Object.fromEntries(installed.map(a=>[a.id,a.installation]));
   row.applied.apps=await Promise.all(apps.map(a=>appState(a,user,true,selection,row)));
   if (row.applied.apps.some(a=>a.state !== "connected")) throw denied();
@@ -141,8 +146,8 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
   const common=[workspaceId,sessionId,memberId,runId,revision,harness,agentKey,selection,applied];
   const saved=old ? await dataStores.agents(db).query(`UPDATE org_session_assets SET agent_key=$7,selection=$8,applied=$9
     WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6
-    AND ended_at IS NULL AND selection=$10::jsonb AND applied=$11::jsonb AND agent_key IS NOT DISTINCT FROM $12`,
-    [...common,old.selection,old.applied,old.agentKey]) :
+    AND (ended_at IS NOT NULL)=$13 AND selection=$10::jsonb AND applied=$11::jsonb AND agent_key IS NOT DISTINCT FROM $12`,
+    [...common,old.selection,old.applied,old.agentKey,old.ended]) :
     await dataStores.agents(db).query(`INSERT INTO org_session_assets(tenant_id,session_id,member_id,run_id,revision,harness,agent_key,selection,applied)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,common);
   if (!saved.rowCount) throw stale();
@@ -157,10 +162,11 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
   }
 }
 
-async function lockConversation(db:Tx,id:string) {
-  const state=(await db.query(`SELECT owner,harness,superseded_by,exited_at,incognito,read_only,app_id,discovered,kind
+async function lockConversation(db:Tx,id:string,undo=false) {
+  const state=(await db.query(`SELECT id,owner,harness,superseded_by,exited_at,incognito,read_only,app_id,discovered,kind,
+      invites,project_id,project_src,write_vis,restrict_read
     FROM org_session_state WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[workspace(),id])).rows[0];
-  if (state && (state.superseded_by || state.exited_at || state.incognito || state.read_only || state.app_id ||
+  if (state && (state.superseded_by || (state.exited_at && !undo) || state.incognito || state.read_only || state.app_id ||
     state.discovered || state.harness==="shell" || state.kind && !["human","auxiliary"].includes(state.kind))) throw denied();
   return state;
 }
@@ -191,33 +197,66 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
 
 /** 담당을 바꾸는 동안에도 화면 편집과 같은 순서로 대화와 설정을 잠근다.
  * 실행 세션만 남은 예전 대화에는 다른 사람의 실행 권한을 만들거나 바꾸지 않는다. */
-export async function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) {
+export function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) {
+  return restoreSerial.run(restoreKey(id),()=>changeAssignment(user,id,fixed));
+}
+
+async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
   const member=user.userId;
-  const unchanged={changed:false,bumped:false,restart_required:false};
-  if (!fixed && !await sessionAgentOf(id,member)) return unchanged;
-  const [old,choice]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member)]);
-  if (fixed && !choice.usable || old?.ended || old?.appId) throw denied();
+  const unchanged={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
+  const priorFixed=await sessionAgentOf(id,member);
+  if (!fixed && !priorFixed) return unchanged;
+  const [old,choice,initial]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member),getSessionState(id)]);
   const assigned=choice.usable ? choice.key : null;
-  const owned=old?.memberId===member;
-  const row=owned && old.agentKey!==assigned
-    ? await reselect(user,id,old.harness,assigned,old,{...old.selection},true) : null;
+  const pending=old?.applied.agentHandoff;
+  // 보관한 뒤 재개에 실패해도 대화를 연 본인이 원래 배정으로 돌아갈 수 있다. 보관·종료 상태는 바꾸지 않는다.
+  const undo=!!pending && pending.from===assigned && (assigned!==null || choice.key===null);
+  if (fixed && !choice.usable || old?.appId || old && old.memberId!==member || initial && initial.owner!==member ||
+      (old?.ended || initial?.exited_at) && (!undo || !initial || user.sessionCredential || user.run || user.appId ||
+        user.appServer || user.entrustedBy || user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface")) throw denied();
+  // 대화 설정이 도입되기 전에 열린 세션도 복원할 파일이 있으면 담당이 바뀌었음을 저장한다.
+  const previous=old ? old.agentKey : priorFixed ?? (initial ? await effectiveSessionAgentOf(id,member) : null);
+  // 문답을 다른 하네스에 옮긴 직후에는 원래 실행 설정이 보관 중이다. 담당만 되돌리고
+  // 새 하네스의 설정과 필수 훅은 보통의 재개 절차에서 다시 판정한다.
+  const switched=undo && pending.prepared && old && initial && old.harness!==initial.harness;
+  const row=initial && previous!==assigned
+    ? await reselect(user,id,switched ? old.harness : initial.harness,assigned,old,{...old?.selection},true,undo) : null;
   const result=await withTx(async db=>{
-    const state=await lockConversation(db,id);
-    if (old && (state?.owner!==old.memberId || state.harness!==old.harness)) throw denied();
+    const state=await lockConversation(db,id,undo && !user.sessionCredential);
+    if (!!state?.exited_at!==!!initial?.exited_at || state?.owner!==initial?.owner || state?.harness!==initial?.harness ||
+        old && (state?.owner!==old.memberId || (!switched && state.harness!==old.harness))) throw denied();
     const actor=await db.query(`SELECT 1 FROM org_member WHERE tenant_id=$1 AND id=$2 AND state='active' AND kind='human' FOR SHARE`,
       [workspace(),member]);
     if (!actor.rowCount) throw denied();
     if (!await confirmSessionAgent(db,member,choice)) throw stale();
+    if (row) {
+      const {lockAgentChange}=await import("./session-ledger.js");
+      if (!await lockAgentChange(db,id,member)) throw new HttpError(409,"보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 담당을 바꿔 주세요.",{body:{code:"agent_busy"}});
+      if (undo) {
+        // 문답을 이미 옮겼다면 그 사본만 잇는다. 예전 실행 기록이나 다른 대화가 후보로 섞이면 안 된다.
+        if (pending.prepared) {
+          await confirmAgentUndo(db,id,member,pending);
+          if (switched) await verifySwitch(db,old,state.harness);
+          row.applied.agentBoundary=true;
+        }
+        delete row.applied.agentHandoff;
+      } else {
+        if (!supportsSessionIsolation(row.harness)) throw new HttpError(409,"이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
+        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),
+          ...(!priorFixed ? {followedDefault:true} : {})};
+      }
+    }
     if (!await writeSessionAgent(db,id,member,fixed)) return unchanged;
     const live=await getStored(id,db);
-    if (live?.ended || live?.appId || live?.memberId!==old?.memberId || live?.agentKey!==old?.agentKey) throw stale();
+    if (live?.ended!==old?.ended || live?.appId || live?.memberId!==old?.memberId || live?.agentKey!==old?.agentKey) throw stale();
     if (row) await storeSelection(db,old,row,false);
     if (row || (!old && state?.owner===member)) {
       const prior=await readPreferences(id,member,db);
       await savePreferences(db,id,member,prior.revision,prior.values,true);
     }
     const bumped=await bumpSessionContext(id,member,db);
-    return {changed:true,bumped,restart_required:owned && !!(row??live)?.applied.restartRequired};
+    const applied=(row ?? live)?.applied;
+    return {changed:true,bumped,archived:!!(state?.exited_at || live?.ended),restart_required:!!applied?.restartRequired,handoff_pending:!!applied?.agentHandoff};
   });
   if (result.changed) forgetSessionAgentSection(id,member);
   return result;

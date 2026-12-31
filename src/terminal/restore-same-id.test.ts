@@ -84,7 +84,7 @@ function blockAfter(src: string, start: string): string {
 
 test("[W1] 복원 라우트의 같은 id 갈래 — 옮길 것이 없다: 승계·옛 id 정리를 하지 않고, 실패해도 행을 남긴다", () => {
   const routes = read(join(SRC, "terminal", "routes.ts"));
-  assert.match(routes, /const sameId = await sameIdRestoreOn\(goneVerdict\);/, "판정이 옛 판의 생사 확답(goneVerdict)으로 이뤄져야 한다");
+  assert.match(routes, /const sameId = await sameIdRestoreOn\(goneVerdict\) && !\(history\.pending && !mappedId\);/, "옛 실행 종료 확인 뒤에도 문답 없는 인계는 원래 번호를 다시 쓰지 않는다");
   assert.match(routes, /\.\.\.\(sameId \? \{ reuseId: id \} : \{\}\)/, "같은 id 면 createSession 에 그 id 를 넘겨야 한다");
   //  주석은 호출이 아니다 — 왜 안 부르는지를 적은 주석까지 걸리지 않게 줄 주석을 떼고 잰다.
   const blk = blockAfter(routes, "if (sameId) {").split("\n").map((l) => l.replace(/\/\/.*$/, "")).join("\n");
@@ -146,4 +146,16 @@ test("[W5] 매니지드 스위치 — 관리 창구가 그 값을 받는다(검�
   const rc = read(join(SRC, "capabilities", "delivery", "runtime-config.ts"));
   assert.match(rc, /if \(s\.restore_same_id !== undefined\) patchIn\.restore_same_id = Boolean\(s\.restore_same_id\);/, "🔴 검증 블록에 없으면 저장 버튼이 200 을 받고도 값이 사라진다");
   assert.match(rc, /restore_same_id: z\.boolean\(\)\.optional\(\)/, "🔴 스키마(zod)에 없으면 미선언 키로 지워진다");
+});
+
+test("중앙에서 같은 번호로 다시 열거나 새 번호로 옮겨도 원래 기록 범위와 읽기 제한을 유지한다", () => {
+  const routes = read(join(SRC, "terminal", "routes.ts"));
+  const start = routes.indexOf("const sameId = await sameIdRestoreOn(goneVerdict) && !(history.pending && !mappedId);");
+  const open = routes.indexOf("const session = await createSession(owner, {", start);
+  const end = routes.indexOf("}, rollback => { undoBoxCarry", open);
+  assert.ok(start > 0 && open > start && end > open);
+  const input = routes.slice(open, end);
+  assert.match(input, /sameId \? \{ reuseId: id \} : \{\}/);
+  assert.match(input, /sameId \? \{\} : \{ carryAppsFrom: id \}/);
+  assert.match(input, /^\s+writeVis: st\.write_vis \?\? undefined, restrictRead: !!st\.restrict_read,/m);
 });

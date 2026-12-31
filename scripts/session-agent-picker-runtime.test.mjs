@@ -476,7 +476,8 @@ async function run() {
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   rejectChange = 403;
   await save(first, 'reviewer');
-  check(panel().textContent.includes('대화 내용') && panel().textContent.includes('개인 기억'), '담당 전환 뒤 대화와 개인 기억의 적용 범위를 표시');
+  check(panel().textContent.includes('볼 수 있는 문답만') && panel().textContent.includes('원본은 보관') &&
+    panel().textContent.includes('개인 기억'), '담당 전환 뒤 문답의 공개 범위와 원본 보관, 개인 기억 적용을 표시');
   check(!assigned && panel().textContent.includes('권한이 없습니다') && !panel().textContent.includes('비공개 담당'), '거절된 담당 변경은 성공으로 보이지 않음');
   rejectChange = 409;
   await save(first, 'reviewer');

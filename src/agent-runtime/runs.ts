@@ -71,9 +71,14 @@ export const fromSession = (s: Row): RunInfo => {
     can: { cancel: state === "idle" ? "지금 하는 일이 없습니다" : s.node ? "다른 컴퓨터의 세션은 여기서 멈추지 못합니다 — 그 터미널에서 멈춥니다" : true, say: gone ? "AI 가 끝나 있어 말을 받지 못합니다 — 세션을 다시 엽니다" : true },
   };
 };
+const RUNTIME_STATE: Record<string, RunState> = { queued: "queued", starting: "queued", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "cancelled" };
+export function conversationState(raw: string, stopping: boolean): RunState {
+  const state=Object.hasOwn(RUNTIME_STATE,raw) ? RUNTIME_STATE[raw]! : "running";
+  return stopping && !ENDED.has(state) ? "stopping" : state;
+}
 const CONV_SAY = "맡긴 메신저의 그 대화에서 이어 말합니다";
 export const fromConversation = (r: { id: string; state: string; stopping: boolean; title: string | null; agent: string | null; requester: string | null; where: string; startedAt: string | null; endedAt: string | null; note: string | null; result?: string | null }): RunInfo => {
-  const state = (r.stopping && !ENDED.has(r.state as RunState) ? "stopping" : r.state) as RunState;
+  const state = conversationState(r.state,r.stopping);
   return {
     ref: `conversation:${r.id}`, source: "conversation", kind: "agent", state, title: r.title ?? `${r.agent ?? "에이전트"} 와의 대화(내용은 맡긴 사람만 봅니다)`, requester: r.requester, where: r.where, started_at: r.startedAt, ended_at: r.endedAt,
     ...(r.result === undefined ? {} : { result: r.result }), note: r.note,

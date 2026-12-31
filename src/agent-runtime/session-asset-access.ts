@@ -17,9 +17,11 @@ import type { AssetSelection, SessionAssetChoice, SessionBinding } from "./sessi
 export const workspace = () => boundTenantId() ?? SINGLE_TENANT_ID;
 export const denied = () => new HttpError(403, "이 대화의 실행 정보와 설정이 맞지 않습니다. 대화를 다시 시작해 주세요.");
 export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
+import type { AgentHandoff } from "./session-agent-handoff.js";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
-  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean };
+  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean;
+    agentHandoff?: AgentHandoff; agentBoundary?: true };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
@@ -99,6 +101,7 @@ const hookReaders = new Map<string, readonly string[]>([
 /** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 전환·은퇴·요청 권한 회수 뒤에는
  * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. */
 async function sameSessionAgent(row: Stored): Promise<boolean> {
+  if (row.applied.agentHandoff) return false;
   const { sessionAgentState } = await import("../v6/record/session-agent.js");
   const current = await sessionAgentState(row.sessionId, row.memberId);
   return current.usable ? current.key === row.agentKey : current.followsDefault && row.agentKey === null;

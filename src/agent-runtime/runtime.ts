@@ -65,6 +65,16 @@ const refused = (code: RefusalCode, message: string): ReceiveResult => ({ status
 const short = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 400);
 const sameActor = (a: Pick<ActorRef, "system" | "externalId">, b: Pick<ActorRef, "system" | "externalId">): boolean => a.system === b.system && a.externalId === b.externalId;
 export const kst = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+
+/** 추가 지시는 본인의 진행 중인 실행에만 붙인다. 중단 중이거나 담당이 바뀌면 신원과 권한을 새로 확인한다. */
+export function followupStartsRun(
+  run: Pick<RunRow, "ended_at" | "cancel_requested_at" | "requester_key" | "asked_agent"> & { agent: { key: string | null } | null },
+  actor: ActorRef, assignedAgent?: string,
+): boolean {
+  return !!run.ended_at || !!run.cancel_requested_at || run.requester_key !== st.actorKey(actor)
+    || (!!assignedAgent && assignedAgent !== (run.agent?.key ?? run.asked_agent));
+}
+
 /** 이 실행에서 이미 막힌 계정 — 다시 고르지 않는다. */
 const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatMap((s) => (s.outcome?.status === "failed" && s.outcome.seat ? [s.outcome.seat] : []));
 /** 구독이 막혀 도구 하나 쓰지 않고 끝났거나, 저장된 것 없이 컴퓨터가 끊긴 구간 — 없던 것으로 친다. */
@@ -301,10 +311,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
 
   async function followup(c: Tx, conv: ConversationRow, req: Extract<InboundRequest, { kind: "followup" }>): Promise<Handled> {
     const run = await target(c, conv, req.targetRunId);
-    //  끝났거나 · 멈추는 중이거나 · 남의 실행이면 이 사람의 새 일이다. 남의 실행의 권한 · 승인 상태를 바꾸지 않는다.
-    if (!run || run.ended_at || run.cancel_requested_at || run.requester_key !== st.actorKey(req.actorRef)) return newRun(c, conv, req, req.payload);
-    // 담당자가 바뀌면 실행 신원과 권한을 새로 확인한다. 기존 작업에 다른 담당자의 요청을 주입하지 않는다.
-    if (req.payload.assignedAgent && req.payload.assignedAgent !== (run.agent?.key ?? run.asked_agent)) return newRun(c, conv, req, req.payload);
+    if (!run || followupStartsRun(run, req.actorRef, req.payload.assignedAgent)) return newRun(c, conv, req, req.payload);
     const ids = { conversationId: outId("c", conv.id), runId: outId("r", run.id) };
     //  버튼 대신 말로 답했다 — 보기에 맞는지 따지지 않고 그 말을 그대로 전한다. 승인은 말로 대신하지 못한다(누가 무엇을 허용했는지 남아야 한다).
     const w = run.state === "waiting" && req.payload.text.trim() ? await st.openWait(c, run.id) : null;

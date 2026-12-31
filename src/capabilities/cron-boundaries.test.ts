@@ -36,6 +36,7 @@ function fixture(t: TestContext, ...jobs: CronJobState[]) {
   const db = {
     writes: [] as unknown[][], reads: [] as string[], result: {} as object, changed: false,
     run: { identity_kind: "agent", identity_member: other.userId, closed_at: null as string | null },
+    executions: [] as object[], statusReads: [] as unknown[][], unavailable: false,
     appOn: true, execute: false, checked: [] as unknown[][], memberActive: true,
   };
   invalidateOrgTimezone();
@@ -57,6 +58,11 @@ function fixture(t: TestContext, ...jobs: CronJobState[]) {
     if (/^(INSERT INTO|UPDATE|DELETE FROM) org_cron\b/.test(sql)) {
       db.writes.push(args);
       return db.changed ? rows() : rows(db.result);
+    }
+    if (/FROM org_agent_run\b/.test(sql)) {
+      db.statusReads.push(args);
+      if (db.unavailable) throw new Error("상태를 확인할 수 없습니다.");
+      return rows(...db.executions);
     }
     if (/FROM org_profile\b/.test(sql)) return rows({ timezone: "America/New_York" });
     if (/FROM org_node\b/.test(sql)) return id === "gone" ? rows() :
@@ -381,4 +387,36 @@ test("책임자라도 웍스에서 비활성화된 사람은 지정한 담당을
   await assert.rejects(set({id:"inactive",action:"agent_headless",interval_sec:600,params:{agent_key:"helper",prompt:"점검"}}),
     {status:403,message:/맡길/});
   assert.equal(db.writes.length, 0);
+});
+
+test("예약 접수는 실행 성공이 아니다. 담당과 업무가 같은 마지막 실행의 상태만 한꺼번에 읽는다", async t => {
+  const routine = (name:string,run:string,patch:Partial<CronJobState>={}) => job({
+    id:"agent:helper:"+name,action:"agent_routine",params:{agent_key:"helper",routine:name},
+    last_status:"ok",last_summary:{run,agent:"helper",routine:name},...patch,
+  });
+  const db=fixture(t,routine("daily","conversation:r1209"),routine("morning","conversation:r2"),
+    routine("moved","conversation:r3"),routine("wrong","conversation:r4"),
+    routine("invalid","conversation:r0005"),routine("task","node:1209"),
+    routine("skipped","conversation:r6",{last_status:"skipped"}),routine("missing","conversation:r7"));
+  db.executions=[
+    {id:"1209",state:"failed",agent_key:"helper",routine:"daily",error_message:"비공개 사유",prompt:"비공개 지시"},
+    {id:"2",state:"running",agent_key:"helper",routine:"morning",cancel_requested_at:new Date()},
+    {id:"3",state:"done",agent_key:"before",routine:"moved"},
+    {id:"4",state:"done",agent_key:"helper",routine:"other"},
+  ];
+  const read=async(user=owner)=> (await call("cron_list",{},user) as {jobs:Array<CronJobState & {last_execution?:unknown}>}).jobs;
+  const jobs=await read();
+  assert.deepEqual(jobs.map(j=>j.last_execution),[
+    {ref:"conversation:r1209",state:"failed"},{ref:"conversation:r2",state:"stopping"},
+    undefined,undefined,undefined,undefined,undefined,undefined]);
+  assert.equal(jobs[0].last_status,"ok");
+  assert.doesNotMatch(JSON.stringify(jobs),/비공개/);
+  assert.deepEqual(db.statusReads,[[owner.userId,false,[1209,2,3,4,7]]]);
+  for (const user of [{...owner,toolCeiling:["cron_list"]},{...owner,appId:"other"}]) {
+    assert.ok((await read(user)).every(j=>!("last_execution" in j)));
+  }
+  assert.equal(db.statusReads.length,1,"실행을 볼 수 없는 호출로는 조회하지 않는다");
+  db.unavailable=true;
+  assert.ok((await read()).every(j=>!("last_execution" in j)),"실행 조회에 실패해도 예약은 표시한다");
+  assert.equal(db.writes.length,0);
 });

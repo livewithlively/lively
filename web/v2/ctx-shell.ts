@@ -4,6 +4,7 @@
 //  세션·프로젝트 조작은 side.ts(sessionCtxRows·projectCtxRows), 항해는 main.ts 가 hooks 로 준다.
 import { featureOn, state } from '../core.js';
 import { openSessionAgent } from './session-agent.js';
+import { reopenForAgent } from '../session-chat.js';
 import { openSessionRuns } from '../session-runs.js';
 import { type CtxRow } from './ctx-menu.js';
 import { copyLinkRow, copyRow, registerCtx, registerCtxCommon, registerCtxSurface, windowRow, type CtxEvent, type CtxPlace } from './ctx-registry.js';
@@ -85,10 +86,18 @@ export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o
   const text = sessText(s, pn);
   const st = SESS_STATES[s.stateKey];
   const share = shareSessOf(s);
-  const manageAgent = featureOn('agent_record') && (isMineSess(s) || isInvitedSess(s)) &&
-    isLiveSess(s) && !s.raw?.appId && !s.raw?.app_id;
+  const owner = s.raw?.owner && state.me?.userId ? s.raw.owner === state.me.userId : isMineSess(s);
+  const manageAgent = featureOn('agent_record') && !s.raw?.appId && !s.raw?.app_id &&
+    !s.trashedAt && !s.raw?.trashedAt && (isLiveSess(s) ? isMineSess(s) || isInvitedSess(s) : owner && s.live && s.raw?.restorable);
   const mid: CtxRow[] = [
-    ...(manageAgent ? [{ label: '세션 담당', icon: 'person', run: () => openSessionAgent(s.id) }] : []),
+    ...(manageAgent ? [{ label: '세션 담당', icon: 'person', run: () => openSessionAgent(s.id, {
+      archived: !!s.raw?.restorable,
+      reopen: owner ? (agent, archived) => reopenForAgent(s, { agent, archived }, id => {
+        const route = '#/s/' + encodeURIComponent(id);
+        if (hooks) hooks.openRoute(route);
+        else location.hash = route;
+      }) : undefined,
+    }) }] : []),
     ...(isMineSess(s) && !s.raw?.incognito ? [{ label: '실행 이력', icon: 'clock', run: () => openSessionRuns({ session: s.id }) }] : []),
     ...(canMoveSess(s) ? [{ label: s.projectId ? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(at, s.id) }] : []),
     ...(canForkSess(s) ? [{ label: '세션 복제', icon: 'copy', run: () => hooks?.forkSession(at, s.id) }] : []),

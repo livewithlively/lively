@@ -21,6 +21,8 @@ import { dataStores } from "../db/data-stores.js";
 import { changedRowsCache } from "../db/changed-rows.js";
 import { boundTenantId, itemsPool, withTx, type Db } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
+import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
+import { HttpError } from "../http-error.js";
 import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
 import { type LabelSource } from "./session-label-source.js";
 // 노드 에이전트 프로세스 판별자 — #2599 T2 이후 실행 토폴로지가 그 판정의 단일 출처다(자리마다 되묻지 않는다).
@@ -367,9 +369,11 @@ export async function switchedFromFiles(convId: string, owner: string): Promise<
 export async function switchSessionAi(id: string, owner: string, to: {
   harness: string; flags: Record<string, string>; convId: string; transcriptPath: string; nodeId: string | null; whole: boolean;
   prev: { convId: string; transcriptPath: string | null };
+  confirmCopy?: (db: Db) => Promise<void>;
 }): Promise<boolean> {
   if (onNode()) return false;
   const ok = await withTx(async (db) => {
+    await to.confirmCopy?.(db);
     const r = await dataStores.agents(db).query(
       `UPDATE org_session_state SET harness=$3, flags=$4::jsonb, claude_session_id=$5, transcript_path=$6, updated_at=now()
         WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
@@ -601,6 +605,33 @@ export async function sessionStateByClaudeUuid(uuid: string): Promise<SessionSta
 export async function getSessionState(id: string): Promise<SessionState | undefined> {
   const r = await itemsPool.query("SELECT * FROM org_session_state WHERE id=$1", [id]);
   return r.rows[0] ? rowToState(r.rows[0]) : undefined;
+}
+
+// 입력을 받거나 담당을 바꿀 때 한쪽이 먼저 시작했으면 같은 대화의 다른 쪽에서 결과를 재확인한다.
+const promptWorkspace = () => currentTenant()?.id ?? SINGLE_TENANT_ID;
+const promptKey = (session: string) => JSON.stringify(["prompt", promptWorkspace(), session]);
+
+export const reopenForAgent = () => new HttpError(409,
+  "담당이 바뀌었습니다. 이 대화를 보관한 뒤 지난 세션에서 이어서 열고 다시 요청해 주세요.");
+
+/** 노드 직접 전송은 큐에 흔적이 남지 않는다. 접수 중이면 끝나길 기다렸다가 담당을 바꾸지 않는다. */
+export async function tryLockPromptChange(db: Db, session: string): Promise<boolean> {
+  const { rows } = await db.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired", [promptKey(session)]);
+  return rows[0]?.acquired === true;
+}
+
+/** 앞선 변경이 확정된 뒤 새 스냅샷으로 대기를 검사한다. 큐에 기록하거나 노드가 받을 때까지 잠금을 유지한다. */
+export function acceptPrompt<T>(session: string, accept: (db: Db) => Promise<T>): Promise<T> {
+  return withTx(async db => {
+    const { rows } = await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1,0)),
+      to_regclass('org_session_assets') IS NOT NULL AS supported`, [promptKey(session)]);
+    if (rows[0]?.supported) {
+      const pending = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
+        AND applied->'agentHandoff' IS NOT NULL`, [promptWorkspace(), session]);
+      if (pending.rowCount) throw reopenForAgent();
+    }
+    return accept(db);
+  });
 }
 
 /** Explicit owner repair after checking creation evidence. Does not touch the process or its files. */

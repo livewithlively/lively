@@ -195,6 +195,8 @@ export interface SessionProjectContext {
   name?: string; content?: string;
   /** 프로젝트가 없어도 대화에 배정된 역할은 세션 소유자에게 전달한다. */
   agent_context?: string;
+  /** 실제로 역할에 들어간 고정 기억만 표시한다. 훅에서 역할이 잘리면 이 값을 쓰지 않는다. */
+  agent_pins?: { length: number; receipts: string[] };
   run_guide?: { revision: string; body: string };
 }
 
@@ -232,6 +234,13 @@ export async function sessionProjectContext(
   } : {
     found: false, changed: known !== 0, session_id: id, project_id: null, revision: 0, applied_revision: 0, binding_epoch: 0,
   };
+  const roleForSession = async () => {
+    const { sessionAgentSection } = await import("../v6/record/session-agent.js");
+    const receipts:string[]=[];
+    const text = await sessionAgentSection(id,me,receipts);
+    if (text && receipts.length) base.agent_pins = { length: text.trim().length, receipts };
+    return text;
+  };
   let handled = !!u.run;
   if ((base.changed || !current) && includeContent && !handled && !u.appId && !u.appServer && u.toolCeiling == null) {
     if (!current && (!u.userId || (u.sessionCredential && u.sessionCredential.sessionId !== id) ||
@@ -247,7 +256,7 @@ export async function sessionProjectContext(
       // 확인되면 역할도 같은 판에 넣어 기본 담당과 직접 지정한 담당의 전달 경로를 맞춘다.
       const state=!current ? await getSessionState(id) : null;
       const role=state && state.owner===me && !state.incognito && !state.read_only && !state.app_id
-        ? await (await import("../v6/record/session-agent.js")).sessionAgentSection(id,me) : "";
+        ? await roleForSession() : "";
       const {revision,text} = conversationGuide(guide,purpose,preferences,role);
       if (base.changed || revision !== knownGuideRevision) base.run_guide = {revision, body:text};
     }
@@ -255,8 +264,7 @@ export async function sessionProjectContext(
   if (!current) return base;
   if (current.project_id == null) {
     if (handled || !includeContent || !base.changed) return base;
-    const { sessionAgentSection } = await import("../v6/record/session-agent.js");
-    const role = await sessionAgentSection(id, me);
+    const role = await roleForSession();
     return role ? { ...base, agent_context: role } : base;
   }
   const project = await loadProject(current.project_id);
@@ -302,7 +310,7 @@ export async function sessionProjectContext(
   //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
   //   맥락 훅은 앞 24KB 만 싣는다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
   //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
-  const agentMd = handled ? "" : await import("../v6/record/session-agent.js").then((m) => m.sessionAgentSection(id, me)).catch(() => "");
+  const agentMd = handled ? "" : await roleForSession().catch(() => "");
   const body = section ? `${content}\n\n${section}` : content;
   return { ...base, name: project.name, content: agentMd ? `${agentMd}\n\n---\n\n${body}` : body };
 }

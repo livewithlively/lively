@@ -4,7 +4,7 @@ import { dataStores } from "../db/data-stores.js";
 import { createHash, randomUUID } from "node:crypto";
 import { itemsPool, withTx, type Db } from "../db/client.js";
 import { logger } from "../log.js";
-import type { SessionState } from "../sessions/session-state.js";
+import { tryLockPromptChange, type SessionState } from "../sessions/session-state.js";
 import { effectiveSessionAgentOf, sessionAgentState } from "../v6/record/session-agent.js";
 import { readPreferences, releaseOpeningPreferences } from "./conversation-settings.js";
 import { conversationRuntime } from "./entry-settings.js";
@@ -17,6 +17,7 @@ import { getStored } from "./session-asset-access.js";
 import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
+import { HttpError } from "../http-error.js";
 import { transferNotice, turnTransition, type RunningTurn, type TurnNotice,type RequestLink } from "./turn-life.js";
 import type { Transfer } from "./turn-transfer.js";
 
@@ -77,6 +78,7 @@ async function observedPlan(st:TurnState,event:string,local=false):Promise<Launc
   const [agent, guide, preferences, current] = await Promise.all([
     sessionAgentState(id,owner), readGuide(), readPreferences(id,owner), getStored(id),
   ]);
+  if (current?.applied?.agentHandoff) return;
   const agentKey = agent.usable ? agent.key : null;
   const session = current && !current.ended && current.memberId === owner && current.agentKey === agentKey
     ? current.selection : undefined;
@@ -117,6 +119,33 @@ export const audienceOf = (st: Pick<SessionState,"owner"|"invites"|"project_id">
 const lockTurn = async (c: Db, root: string) => {
   await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify(["turn",currentWorkspaceId(),root])]);
 };
+
+/** 복원된 대화도 원래 입력을 여는 줄에 선다. 배달 중인 요청은 이전 담당에게 보낸 상태일 수 있다. */
+export async function lockAgentChange(c:Db, session:string, owner:string): Promise<boolean> {
+  if (!await tryLockPromptChange(c,session)) return false;
+  const entry=await single(c,"SELECT origin_id FROM session_entry WHERE session_id=$1 AND owner=$2",[session,owner]);
+  const root=entry?.origin_id ?? session;
+  await lockTurn(c,root);
+  const busy=await single(c,`SELECT 1 FROM session_run_segment p JOIN session_run r ON r.id=p.run_id
+    WHERE p.session_id=$1 AND r.owner=$2 AND p.ended_at IS NULL AND r.ended_at IS NULL
+      AND r.state IN ('running','waiting')
+    UNION ALL SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status IN ('queued','sending')
+    LIMIT 1`,[session,owner]);
+  return !busy;
+}
+
+/** 오래 열린 탭이 담당을 되돌렸거나 이미 재개한 세션을 닫지 않게 보관 직전에 재확인한다. */
+export function requireHandoffReclaim(session: string, owner: string, agent: unknown): Promise<void> {
+  return withTx(async db => {
+    if (!await lockAgentChange(db,session,owner)) {
+      throw new HttpError(409, "보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 다시 열어 주세요.", { body: { code: "agent_busy" } });
+    }
+    const row = await getStored(session,db);
+    if (!row?.applied.agentHandoff || row.ended || row.memberId !== owner || (row.agentKey ?? "") !== agent) {
+      throw new HttpError(409, "담당이나 대화 상태가 바뀌었습니다. 새로고침한 뒤 다시 확인해 주세요.");
+    }
+  });
+}
 
 // 같은 대화를 계속하는 경우에만 최초 세션을 찾아 붙인다. 분기는 별도 실행이다.
 // 별칭은 업무 원문을 복제하지 않으며, 이미 열려 있는 다른 세션의 과거 실행을 덮을 수 없다.
@@ -201,6 +230,7 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
     || plan.identity.memberId !== owner || plan.agentKey !== notice.agent)) throw new Error("다른 실행의 판정입니다.");
   // 세션에서 고른 항목의 출처와 적용 개수만 보존한다. 권한 판정에는 쓰지 않는다.
   const stored = plan ? await getStored(session) : null;
+  if (submitted && stored?.applied?.agentHandoff) return;
   const currentAssets = stored && !stored.ended && stored.memberId===owner && stored.agentKey===plan?.agentKey ? stored : null;
   const counts = currentAssets && await observedAssetCounts(currentAssets).catch((e:unknown)=>{
     logger.warn({session,code:(e as {code?:string})?.code},"이 구간에 적용한 자산 수를 확인하지 못했습니다.");
@@ -212,7 +242,9 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
     await lockTurn(c,root);
     // 잠금을 기다리는 동안 다른 기기에서 복원이 확정됐으면 지난 구간의 보고를 버린다.
     if (await single(c,`SELECT 1 FROM session_entry WHERE session_id=$1
-        AND (continued_by IS NOT NULL OR owner<>$2 OR coalesce(origin_id,session_id)<>$3)`,[session,owner,root])) return;
+        AND (continued_by IS NOT NULL OR owner<>$2 OR coalesce(origin_id,session_id)<>$3)
+      UNION ALL SELECT 1 FROM org_session_assets a WHERE $4::boolean AND a.session_id=$1 AND a.tenant_id=$5 AND a.applied ? 'agentHandoff'`,
+      [session,owner,root,submitted,currentWorkspaceId()])) return;
     const event = notice.event ? eventKey(root,notice.event) : undefined;
     const attempt = "attempt" in notice ? eventRef(notice.attempt) : undefined;
     const rawRequest="request" in notice ? eventRef(notice.request) : undefined;

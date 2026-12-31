@@ -15,6 +15,7 @@ import { supportsSessionCredentials, verifyDbToken, revokeToken } from "../org/s
 import { canSeeApp, listsAppFor, isEmptyDraftApp } from "../apps/visibility.js";
 import { productAssetOwner } from "../apps/provider.js";
 import { currentConnections } from "./session-asset-access.js";
+import { confirmAgentResume, reopenForAgent } from "./session-agent-handoff.js";
 import { toolAllowed } from "../apps/grant.js";
 import { appPluginManifest, APP_PLUGIN_MANIFEST_REL, assetDiskPath, assertOrigNameSafe,
   composeAssetFile, splitLeadingFrontmatter, type PreparedAppAsset } from "../apps/session-assets.js";
@@ -275,6 +276,7 @@ export async function handoffSessionAssets(input: PrepareAssets & { previousId: 
   if (!previousId || !memberId || previousId === preissued.id || (await sessionOwnerStrict(previousId)) !== memberId) throw denied();
   const original = await (await import("../sessions/session-state.js")).getSessionState(previousId);
   const row = await getStored(previousId);
+  if (row?.applied.agentHandoff) throw reopenForAgent();
   if ((original?.app_id ?? null) !== (input.appId ?? null) || row &&
     (row.ended || row.memberId !== memberId || row.appId !== (input.appId ?? null))) throw denied();
   const member = await getMember(memberId);
@@ -430,7 +432,7 @@ async function switchSelection(source: Stored, harness: string) {
 
 // AI 전환은 먼저 대화 기록을 옮기고 복원할 때 실행 설정을 넘긴다. 복원에 실패한 동안에는
 // 두 AI가 다를 수 있다. 마지막 실행이 끝난 뒤 중앙이 같은 소유자의 기록을 옮긴 경우만 인정한다.
-async function verifySwitch(db: Db, source: Stored, harness: string) {
+export async function verifySwitch(db: Db, source: Stored, harness: string) {
   if (!source.ended || !source.applied.endOwnerVerified) throw denied();
   const changed = await db.query(`SELECT 1 FROM org_session_state s JOIN org_session_conv c
       ON c.tenant_id=s.tenant_id AND c.box_id=s.id AND c.conv_uuid=s.claude_session_id AND c.owner=s.owner
@@ -474,8 +476,10 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 다시 켰을 때 기본 담당을
   // 따르는 대화만 재판정한다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
   const { sessionAgentState, confirmSessionAgent } = await import("../v6/record/session-agent.js");
-  const current = !source.appId && source.agentKey === null ? await sessionAgentState(sessionId, memberId) : null;
-  const restore = current?.followsDefault && current.usable ? current : null;
+  const pending = source.applied.agentHandoff;
+  const current = !source.appId && (source.agentKey === null || pending) ? await sessionAgentState(sessionId, memberId) : null;
+  const restore = source.agentKey === null && current?.followsDefault && current.usable ? current : null;
+  if (pending && (!current || !restore && (current.usable ? current.key : null) !== source.agentKey)) throw denied();
   const { row, available } = switching ? await switchSelection(source, harness)
     : { row: { ...source }, available: await allowedAssets(source) };
   if (restore) {
@@ -491,10 +495,15 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   delete applied.endOwnerVerified;
   delete applied.restartRequired;
   delete applied.liveSelection;
+  if (source.applied.agentHandoff) {
+    delete applied.agentHandoff;
+    applied.agentBoundary=true;
+  }
   const runId = targetId === sessionId ? source.runId : "session:" + targetId;
   await withTx(async db => {
+    if (source.applied.agentHandoff) await confirmAgentResume(db,sessionId,memberId,source.applied.agentHandoff,targetId,restore?.key);
     if (switching) await verifySwitch(db, source, harness);
-    if (restore && !await confirmSessionAgent(db, memberId, restore)) throw denied();
+    if ((restore || pending) && current && !await confirmSessionAgent(db, memberId, current)) throw denied();
     // 설정을 읽은 뒤 같은 번호가 다시 열렸거나 소유·판·선택이 바뀌었다면 덮어쓰지 않는다.
     const same = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
         AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6 AND (ended_at IS NOT NULL)=$7
@@ -510,13 +519,17 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
       if (!inserted.rowCount) throw denied();
       return;
     }
-    if (source.ended) {
-      // 같은 번호를 열 때 발급 전까지 직전 판의 유예 자격이 새 판의 훅을 읽지 못하게 한다.
+    if (source.ended || pending) {
+      // 같은 번호로 다시 열 때는 새 판을 활성화하기 전에 직전 판의 자격을 거둔다.
+      // 종료 보고가 빠진 담당 교체라면 유예 훅 외에 예전 도구 자격도 이 순간에 함께 닫는다.
+      const keep = issued ? [issued.hookToken, issued.mcpToken].filter((t): t is string => !!t).map(t => sha256(t)) : [];
+      const scope = { workspaceId: workspace(), sessionId };
       const old = await db.query<{ token_hash: string }>(`SELECT t.token_hash FROM auth_token t
-        JOIN org_session_assets a ON a.member_id=t.member_id AND t.created_at<=a.ended_at
-        WHERE a.tenant_id=$1 AND a.session_id=$2 AND t.revoked_at IS NULL
-          AND to_jsonb(t)->'session_scope'=$3::jsonb FOR UPDATE OF t`,
-        [workspace(), sessionId, { workspaceId: workspace(), sessionId, purpose: "hook" }]);
+        JOIN org_session_assets a ON a.member_id=t.member_id
+        WHERE a.tenant_id=$1 AND a.session_id=$2 AND t.revoked_at IS NULL AND NOT (t.token_hash=ANY($6::text[]))
+          AND ((t.created_at<=a.ended_at AND to_jsonb(t)->'session_scope'=$3::jsonb)
+            OR ($4::boolean AND to_jsonb(t)->'session_scope' IN ($3::jsonb,$5::jsonb))) FOR UPDATE OF t`,
+        [workspace(), sessionId, { ...scope, purpose: "hook" }, !!pending, { ...scope, purpose: "mcp" }, keep]);
       for (const token of old.rows) await revokeToken(token.token_hash, "createSession", "terminal-sessions", db);
     }
     await dataStores.agents(db).query(`UPDATE org_session_assets SET ended_at=NULL, harness=$3, selection=$4, applied=$5, agent_key=$6
@@ -540,6 +553,7 @@ export async function sessionHooks(
     if (explicit) throw denied();
     return null;
   }
+  if (row.applied.agentHandoff && !row.ended) throw denied();
   if (row.applied.liveSelection && !row.ended && !explicit && credential.purpose === "hook" &&
       credential.workspaceId===row.workspaceId && row.memberId===user.userId && row.sessionId===claim.sessionId &&
       row.harness===(claim.harness || "claude") && await sessionOwnerStrict(row.sessionId)===row.memberId) {
@@ -593,7 +607,7 @@ export async function appState(id: string, user: Pick<LivelyUser, "userId" | "sc
 export async function selectedSessionSkillIds(sessionId: string, memberId: string, agentKey: string | null): Promise<Set<string> | null> {
   const row = await getStored(sessionId);
   if (!row || row.selection.skills === undefined) return null;
-  if (row.ended || row.memberId !== memberId || row.agentKey !== agentKey
+  if (row.ended || row.applied.agentHandoff || row.memberId !== memberId || row.agentKey !== agentKey
     || (await getMember(memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId)
     return new Set();
   const active = liveAssets(row, await allowedAssets(row));

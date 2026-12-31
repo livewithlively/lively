@@ -47,7 +47,7 @@ import { codexComposerState, CODEX_DRAFT_REFUSAL, CODEX_NOT_READY_REFUSAL } from
 import { locateTranscript, ownerHomes } from "../terminal/harness-io/locate.js";
 import { localTranscriptFs, transcriptFsFor, type TranscriptFs } from "../terminal/harness-io/transcript-fs.js";
 import { sessionOsUser } from "../terminal/profiles.js";
-import { getSessionState, type SessionState } from "./session-state.js";
+import { acceptPrompt, getSessionState, type SessionState } from "./session-state.js";
 import { outboxExecFor, type OutboxExec } from "./outbox-exec.js";   // #3773 — 한 걸음의 실행 자리(세션 호스트 또는 게이트웨이)
 import { codexNotice, oneLineOf, pastesFor } from "../terminal/send-keys.js";     // #4818 — 친 한 줄의 정본 · 붙여넣기로 싣는 하네스
 import { submitGuard, SUBMIT_PEEK_LINES, type InputHold } from "../terminal/submit-check.js";   // #4818 — Enter 뒤 입력칸에 우리 글이 남았나(화면)
@@ -194,11 +194,11 @@ export function emitTypedNotice(sessionId: string, row: Pick<OutboxRow, "id" | "
 
 // ── 저장 ────────────────────────────────────────────────────────────────────────
 export async function enqueuePrompt(sessionId: string, text: string, opts?: { trustOk?: boolean; kind?: OutboxKind }): Promise<{ id: number; seq: number }> {
-  const r = await dataStores.agents(itemsPool).query(
+  const r = await acceptPrompt(sessionId, db => dataStores.agents(db).query(
     `INSERT INTO org_session_outbox(session_id, seq, text, trust_ok, kind)
      VALUES($1, COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1), 0) + 1, $2, $3, $4)
      RETURNING id, seq`,
-    [sessionId, text, !!opts?.trustOk, opts?.kind ?? "prompt"]);
+    [sessionId, text, !!opts?.trustOk, opts?.kind ?? "prompt"]));
   kickOutbox(sessionId);
   return { id: Number(r.rows[0].id), seq: Number(r.rows[0].seq) };
 }
@@ -249,10 +249,10 @@ export async function waitOutboxSettled(ids: number[], maxMs: number): Promise<{
 }
 
 export async function retryOutbox(sessionId: string, id: number): Promise<boolean> {
-  const r = await dataStores.agents(itemsPool).query(
+  const r = await acceptPrompt(sessionId, db => dataStores.agents(db).query(
     `UPDATE org_session_outbox SET status='queued', attempts=0, last_error=NULL, created_at=now(), updated_at=now(), stalled_since=NULL
      WHERE session_id=$1 AND id=$2 AND (status='failed' OR (status='sent' AND last_error='echo-unconfirmed'))`,
-    [sessionId, id]);
+    [sessionId, id]));
   if ((r.rowCount ?? 0) > 0) { kickOutbox(sessionId); return true; }
   return false;
 }

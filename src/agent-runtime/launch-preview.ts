@@ -140,8 +140,10 @@ function operations(purpose: Purpose, input: Simulation): string[] {
     case "slack": return ["session_runs"];
     case "collect": return ["collect_claude_run"];
     case "delegate": return ["delegate_run"];
-    case "manual": return ["agent_run_now"];
-    case "app": case "event": return ["agent_trigger_preview"];
+    // 독립 업무의 최종 지시에는 저장한 업무 본문이 포함된다. 대화로 예약문만 보낼 때는 읽지 않는다.
+    case "schedule": return input.session_id ? [] : ["agent_duties"];
+    case "manual": return input.duty ? ["agent_run_now", "agent_duties"] : ["agent_run_now"];
+    case "app": case "event": return ["agent_trigger_preview", "agent_duties"];
     case "conversation":
       if (!input.session_id) return ["session_create"];
       return [

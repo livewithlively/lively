@@ -36,6 +36,8 @@ export interface ResumePlanInput {
   harness: string;
   check: ResumeCheck;
   branch: ResumeBranch;
+  /** 이전 담당의 원본을 고를 수 있는 하네스 목록을 열지 않는다. */
+  protectedHistory?: boolean;
 }
 
 /**
@@ -50,6 +52,7 @@ export interface ResumePlanInput {
  *     · claude + 박스 갈래: 종전에 확인 실패를 «없다» 로 접어 피커로 갔다 → 그대로 피커.
  */
 export function resumePlan(i: ResumePlanInput): ResumePlan {
+  if (i.protectedHistory) return i.mappedId && i.check !== "absent" ? { resume:i.mappedId } : {};
   if (!i.mappedId) return { resumePick: true };                        // ①
   if (i.check === "present") return { resume: i.mappedId };            // ②
   if (i.check === "absent") return {};                                 // ③ — 피커를 열지 않는다

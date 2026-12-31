@@ -2,6 +2,8 @@
 //  사람의 대화 세션도 특정 에이전트다. 붙이면 그 세션의 기록 도구는 그 에이전트로 적고(member 는 그 사람 · 도구 권한도 그 사람의 것),
 //  붙일 때(그리고 다시 읽을 때) 그 에이전트의 맡은 역할 · 일하는 방식 · 피드백 · 기억(주인 라벨 지식) · 자산(주인 라벨 스킬)이 세션에 실린다.
 //  담당을 고정하지 않은 대화는 웍스의 현재 기본 담당을 따른다. 명시한 담당이 멈췄을 때 다른 담당으로 바꾸지 않는다.
+import { createHash } from "node:crypto";
+import type { MemoryDocument } from "../knowledge-memory.js";
 import { dataStores } from "../../db/data-stores.js";
 import type { PoolClient } from "pg";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
@@ -304,11 +306,18 @@ export async function privateSessionScope(session:string,member:string,key:strin
     JOIN agent a ON a.key=$3 AND a.stage NOT IN ('paused','retired')
     WHERE s.id=$1 AND s.owner=$2 AND s.invites='[]'::jsonb AND NOT s.incognito AND NOT s.read_only
       AND COALESCE(s.kind,'human')='human' AND COALESCE(to_jsonb(s)->>'app_id','')=''`,[session,member,key])).rows[0];
-  if (!row || await effectiveSessionAgentOf(session,member)!==key) return null;
+  if (!row || await effectiveSessionAgentOf(session,member)!==key ||
+      (await (await import("../../agent-runtime/session-asset-access.js")).getStored(session))?.applied.agentHandoff) return null;
   return {id:Number(row.id),key,member,personal:member,run:null,requester:member,review:false};
 }
 
-async function pinnedMemory(scope:MemoryScope,base:string,budget:number) {
+/** 고정 본문과 같은 판을 확인하는 용도다. 다른 웍스·담당·사용자의 같은 문장에는 적용하지 않는다. */
+export function memoryReceipt(scope: MemoryScope, doc: MemoryDocument): string {
+  return createHash("sha256").update(JSON.stringify([currentWorkspaceId(), scope.id, scope.key, scope.member, scope.personal,
+    doc.name, doc.version, doc.body_md])).digest("hex");
+}
+
+async function pinnedMemory(scope:MemoryScope,base:string,budget:number,receipts?: string[]) {
   const { findMemories } = await import("../knowledge-memory.js");
   const {rows}=await findMemories(scope,{pinnedOnly:true,limit:MEMORY_MAX});
   const normalize = (s:string)=>s.normalize("NFKC").replace(/\s+/g," ").trim();
@@ -322,16 +331,17 @@ async function pinnedMemory(scope:MemoryScope,base:string,budget:number) {
     const item=quote(doc.body_md);
     if (item.length+1>room) continue;
     parts.push(item);
+    receipts?.push(memoryReceipt(scope,doc));
     known+=" "+text;
     room-=item.length+1;
   }
   return parts.length ? [header,...parts].join("\n") : "";
 }
 
-async function withPersonalPins(base:string,session:string,member:string,key:string) {
+async function withPersonalPins(base:string,session:string,member:string,key:string,receipts?:string[]) {
   const scope=await privateSessionScope(session,member,key);
   if (!scope) return base;
-  const pins=await pinnedMemory(scope,base,SESSION_EXTRA_BUDGET);
+  const pins=await pinnedMemory(scope,base,SESSION_EXTRA_BUDGET,receipts);
   return [base,MEMORY_WRITE,pins].filter(Boolean).join("\n\n");
 }
 
@@ -388,25 +398,31 @@ export async function effectiveSessionAgentOf(sessionId?: string | null, member?
 }
 
 // 같은 요청에서 훅이 동시에 읽으면 한 번 계산한다. 이후 요청에는 스킬·의견·기억의 현재 권한을 다시 확인한다.
-const pending = new Map<string,Promise<string>>();
+const pending = new Map<string,Promise<{text:string; receipts:string[]}>>();
 const sectionKey = (sessionId: string, member: string): string => JSON.stringify([currentWorkspaceId(),sessionId,member]);
 export function forgetSessionAgentSection(sessionId: string, member: string): void { pending.delete(sectionKey(sessionId, member)); }
 
-export async function sessionAgentSection(sessionId:string, member:string):Promise<string> {
+export async function sessionAgentSection(sessionId:string, member:string, delivered?:string[]):Promise<string> {
   const id=sectionKey(sessionId,member);
-  const existing=pending.get(id);
-  if (existing) return existing;
-  const work=readSessionAgentSection(sessionId,member);
-  pending.set(id,work);
-  try { return await work; }
-  finally { if (pending.get(id)===work) pending.delete(id); }
+  let work=pending.get(id);
+  if (!work) {
+    const receipts:string[]=[];
+    work=readSessionAgentSection(sessionId,member,receipts).then(text=>({text,receipts}));
+    pending.set(id,work);
+  }
+  try {
+    const {text,receipts}=await work;
+    delivered?.push(...receipts);
+    return text;
+  } finally { if (pending.get(id)===work) pending.delete(id); }
 }
-async function readSessionAgentSection(sessionId: string, member: string): Promise<string> {
+async function readSessionAgentSection(sessionId: string, member: string, receipts:string[]): Promise<string> {
   const { key, followsDefault, usable } = await sessionAgentState(sessionId, member);
   if (followsDefault && !usable) return "";
   if (!key) return "";
   //  붙였지만 지금 일할 수 없으면 빈 글이 아니라 «그 에이전트로 일하지 않는다(까닭)» — 앞서 받은 글을 계속 따르지 않게(격리 리뷰 4단계 R2 N3).
   const why = await sessionAgentWhyNot(key, member);
+  if (!why && (await (await import("../../agent-runtime/session-asset-access.js")).getStored(sessionId))?.applied.agentHandoff) return "";
   // 세션에서 스킬 범위를 직접 정했다면 해제·갱신 직후에도 이전 본문을 다시 보내지 않는다.
   const selected = why ? null : await sessionSkills(sessionId, member, key);
   const md = why ? [
@@ -415,5 +431,5 @@ async function readSessionAgentSection(sessionId: string, member: string): Promi
     "- 이 세션의 기록 · 지식은 너와 대화하는 사람의 것으로 적힌다. 앞서 받은 그 에이전트의 역할 · 일하는 방식은 더 따르지 않는다.",
     "- 떼려면 session_agent_detach · 다시 그 에이전트로 일하려면 책임자에게 묻는다.",
   ].join("\n") : await composeAgentContext(key, member, selected);
-  return why ? md : withPersonalPins(md,sessionId,member,key);
+  return why ? md : withPersonalPins(md,sessionId,member,key,receipts);
 }

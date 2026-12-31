@@ -151,16 +151,29 @@ export async function setRelay(c: Tx, id: number, relay: Relay | null) {
   await dataStores.agents(c).query("UPDATE org_agent_run SET relay=$2::jsonb, updated_at=now() WHERE id=$1 AND ended_at IS NULL", [id, relay && J(relay)]);
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
+// 본문과 상태의 공개 범위는 다르다. 예약 목록도 실행 목록과 같은 사람에게만 상태를 준다.
+const REQUESTED_BY_ME = "COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)";
+const SPONSORED_BY_ME = "COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)";
+const VISIBLE_RUN = `${NOT_DELEGATED("org_agent_run")} AND (${REQUESTED_BY_ME} OR $2::boolean OR ${SPONSORED_BY_ME})`;
+
+/** 예약에 기록한 번호만 한 번에 조회한다. 입력·오류·결과 본문은 읽지 않는다. */
+export async function seenRoutineStates(memberId: string, admin: boolean, ids: readonly number[]) {
+  if (!ids.length) return [];
+  return q(itemsPool, `SELECT id,state,cancel_requested_at,work->>'agentKey' AS agent_key,work->>'routine' AS routine
+    FROM org_agent_run WHERE ${VISIBLE_RUN} AND id=ANY($3::bigint[]) AND work->>'routine' IS NOT NULL`,
+    [memberId,admin,ids]).catch(e=>{ if (notMigrated(e)) return []; throw e; });
+}
+
 /**
  * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 내용까지 본다: 본인으로 증명된 요청자(이메일만 맞은 사람(matched)의 것은 세지 않는다)이거나, 답할 자리가 없는 업무(정기 업무 · 깨우기 — 답이 실행 기록에만 남는다)의 책임자다. 비공개 채널에 올라간 신호의 답처럼 볼 사람이 따로 있는 것은 책임자에게도 상태까지다.
  *  책임지는 에이전트가 사람과 나눈 대화, 그리고 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
  */
 export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
   return (await q(itemsPool,
-    `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)
-          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run WHERE ${NOT_DELEGATED("org_agent_run")}) r
-      WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
-        AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
+    `SELECT ${RUN_COLS}, ${REQUESTED_BY_ME}
+          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND ${SPONSORED_BY_ME}) AS mine
+       FROM org_agent_run WHERE ${VISIBLE_RUN}
+         AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
     [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });
 }
 /** 그 대화에서 끝나지 않은 실행(먼저 생긴 것부터). */

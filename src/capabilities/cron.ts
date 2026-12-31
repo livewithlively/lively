@@ -3,7 +3,9 @@
 //  실행 엔진은 scheduler/index.ts(인프로세스). 여기는 정의(org_cron 행)만 관리 + run_now 위임.
 import { z } from "zod";
 import { HttpError } from "./rest-util.js";
-import type { Capability } from "./types.js";
+import type { Capability, CapabilityCtx } from "./types.js";
+import type { LivelyUser } from "../context.js";
+import { withLastExecution } from "./cron-execution.js";
 import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
 import { DISTILL_ACTIONS, jobDefinition } from "../scheduler/registry.js";
@@ -70,14 +72,14 @@ const cronList: Capability = {
   },
   // timezone(#778): cron_expr 이 '서버 로컬 TZ' 가 아니라 조직 시간대로 해석된다는 걸 호출자(웹 폼·MCP)가 알아야
   //  '0 9 * * *' 를 UTC 로 오해하지 않는다. 폼이 이 값을 그대로 힌트로 띄운다.
-  handler: async (input: { view?: AutomationView }) => {
+  handler: async (input: { view?: AutomationView }, user: LivelyUser, ctx?: CapabilityCtx) => {
     const view = input?.view ?? "workspace";
     const jobs = schedulesFor(await listCronJobs(), view);
     // 기존에 직접 등록해 둔 동명 액션은 수정할 수 있게 하되 신규 목록에는 넣지 않는다.
     const actions = CRON_ACTIONS.filter(a => view === "all" || jobs.some(j => j.action === a.key)
       || (view === "workspace" && !isSystemAction(a.key)))
       .map(a => ({ ...a, system: isSystemAction(a.key) }));
-    return { jobs, actions, timezone: await orgTimezone() };
+    return { jobs:await withLastExecution(jobs,user,ctx), actions, timezone: await orgTimezone() };
   },
 };
 

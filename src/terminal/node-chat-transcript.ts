@@ -57,10 +57,17 @@ const asChunk = (raw: unknown): NodeRolloutChunk | null => {
   return { found: o.found, size: Math.floor(size), offset: Math.floor(offset), data: o.data, eof: o.eof === true };
 };
 
+/** 파일이 없다는 확인과 끊긴 연결·잘못된 응답을 구분한다. */
+export async function nodeTranscriptStat(o: NodeTranscriptSource): Promise<number | "absent" | null> {
+  const stat = asChunk(await readChunk(o, 0, 0));
+  if (!stat || stat.offset !== 0) return null;
+  return stat.found ? stat.size : stat.size === 0 && !stat.data ? "absent" : null;
+}
+
 /** 노드 대화 파일 크기(len=0 조회). 없거나 답이 어긋나면 null. */
 export async function nodeTranscriptSize(o: NodeTranscriptSource): Promise<number | null> {
-  const stat = asChunk(await readChunk(o, 0, 0));
-  return stat?.found ? stat.size : null;
+  const stat = await nodeTranscriptStat(o);
+  return typeof stat === "number" ? stat : null;
 }
 
 /**

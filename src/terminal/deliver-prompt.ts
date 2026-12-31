@@ -11,7 +11,7 @@ import { HttpError } from "../http/rest-util.js";
 import { CHAT_MODE_GONE, openedInChatMode, STAMP_TERMINAL, STAMP_UNREAD } from "./legacy-chat-session.js";
 import type { SessionInfo } from "./catalog.js";
 import { sessionGone } from "./terminal-sessions.js";
-import { getSessionState } from "../sessions/session-state.js";
+import { acceptPrompt, getSessionState } from "../sessions/session-state.js";
 
 /**
  * 그 세션의 표식 **원시값**(tmux 옵션 `@box_runtime`) — «안 적힘»(undefined)과 «못 읽음»(STAMP_UNREAD)을 가른다(#5332).
@@ -85,6 +85,9 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const { remoteNodeOfSession, nodeCanAttach, nodeOnline } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
+  const { requireAgentReady } = await import("../agent-runtime/session-agent-handoff.js");
+  // 이전 실행을 보관했거나 위치가 아직 확인되지 않아도 본인에게는 이어서 여는 방법을 알린다.
+  await requireAgentReady(sessionId, memberId);
   //  #6704 — 옮기는 사이이거나 그 컴퓨터가 꺼져 있으면 붙어 볼 세션이 없다. 거절하지 않고 적어 둔다 — 도착하거나 이어받은 자리에서 이 순서대로 전한다.
   const at = await gatewayCapability("trackedSession")?.at(sessionId).catch(() => null);
   if (at && (at === "moving" || !nodeOnline(at.node))) {
@@ -238,7 +241,7 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   };
   // 로컬은 살아 있는 tmux 옵션이 정본이고, 원격 노드는 노드 스냅샷이 정본이다. 종전에는 원격 세션에도 로컬
   // tmux 옵션만 물어 빈 하네스를 얻었다.
-  // 노드 스냅샷에 값이 있으면 DB를 읽지 않는다 — 원격 전달은 DB 장애 때도 기존처럼 동작해야 한다.
+  // 노드 스냅샷에 값이 있으면 하네스 확인을 위해 장부를 다시 읽지 않는다. 담당은 전송 직전에 확인한다.
   const createdStamp = nodeId ? createdCodexStamp(sessionId, opts?.createdNodeSession) : undefined;
   const observedHarness = createdStamp ? "codex" : nodeId
     ? (await import("../node/registry.js")).nodeSessionHarness(nodeId, sessionId)
@@ -264,9 +267,11 @@ export async function sendToNode(nodeId: string, sessionId: string, text: string
   const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
   const { injectPrompt } = await import("../node/session-inject.js");
   return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) },
-    opts.firstPromptTrustOk === undefined
-      ? () => injectPrompt(sessionId, text, { harness: harnessKey, nodeId })
-      : async () => {
+    () => acceptPrompt(sessionId, async () => {
+      if (opts.firstPromptTrustOk === undefined) {
+        await injectPrompt(sessionId, text, { harness: harnessKey, nodeId });
+      } else {
         await nodeRpc(nodeId, "injectFirstPrompt", { id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk });
-      });
+      }
+    }));
 }

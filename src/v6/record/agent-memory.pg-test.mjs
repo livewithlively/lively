@@ -323,6 +323,24 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   const privatePin=await rest(member,"POST","/api/ui/knowledge",{memory:true,title:"고정 검사",body_md:"개인용-고정문구",pinned:true},W1,sid);
   const pinnedOnce=await pinSection();
   {
+    const pin=privatePin.json?.knowledge?.name, receipts=[];
+    const withRefs=await inW(W1,()=>sectionFor(sid,"u1",receipts));
+    const match=async()=> (await rest(member,"POST","/api/ui/knowledge/recall",
+      {text:"고정문구"},W1,sid)).json?.entries?.find(x=>x.name===pin);
+    const ordinary=await rest(member,"GET","/api/ui/knowledge/semantic?memory=true&q="+encodeURIComponent("고정문구"),null,W1,sid);
+    const hit=await match();
+    chk("20 고정문구를 실은 판과 자동 소환의 지문이 같고 일반 검색에는 지문 없이 남는다",
+      withRefs===pinnedOnce && receipts.length===1 && /^[a-f0-9]{64}$/.test(receipts[0]) &&
+      hit?.memory_receipt===receipts[0] && ordinary.json?.entries?.some(x=>x.name===pin && !("memory_receipt" in x)));
+    const updated=await rest(member,"POST","/api/ui/knowledge",
+      {memory:true,name:pin,body_md:"개인용-고정문구 수정본",expected_version:1,pinned:true},W1,sid);
+    const next=await match(), fresh=[];
+    const revised=await inW(W1,()=>sectionFor(sid,"u1",fresh));
+    chk("20 같은 이름의 개인 기억도 본문이 바뀌면 지난번 자동 소환에서 읽었다고 간주하지 않는다",
+      updated.status===200 && revised.includes("고정문구 수정본") &&
+      fresh.length===1 && next?.memory_receipt===fresh[0] && fresh[0]!==receipts[0]);
+  }
+  {
     const {sessionAgentCapabilities}=await import(D+"/capabilities/session-agent.js");
     const {memoryScopeOf}=await import(D+"/capabilities/knowledge/memory.js");
     const context=sessionAgentCapabilities.find(c=>c.name==="session_agent");

@@ -8,22 +8,18 @@ import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { routineCronId } from "../v6/record/agent-run.js";
 import { agentPolicyPort, previewPolicy } from "../v6/record/policy.js";
-import { workError, runModeOf, type RunAccountRef, type WorkRequest } from "./contract.js";
+import { workError, runModeOf, type WorkRequest } from "./contract.js";
 import { workBrief } from "../v6/record/work-brief.js";
 import type { TriggerSpec } from "./work-trigger.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
-import { agentAccounts } from "./live.js";
+import { accountLimitation, previewAccount } from "./account-preview.js";
 import { composePrompt } from "./plan.js";
 import { kst, workAudience, workBriefFor, workLimit, WORK_INSTALLATION } from "./runtime.js";
 import { evaluateSettings } from "./settings-evaluation.js";
 import { currentWork, priorInbound } from "./store.js";
 import { wakeRequest } from "./wake.js";
 import { agentWorkRequest, type AgentWork } from "./work.js";
-
-const billing:Record<RunAccountRef["kind"],string>={
-  workspace_key:"웍스 API 사용량",service_seat:"배정된 서비스 계정의 사용량",member:"요청자의 AI 계정 사용량",
-};
 
 async function scheduled(agentKey:string,routine:string|null):Promise<AgentWork|null> {
   if(!routine) return null;
@@ -99,16 +95,15 @@ async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec
   const incoming=workBriefFor(request,audience);
   const brief=condition ? await workBrief(incoming,undefined,condition) : await agentPolicyPort.workBrief(incoming);
   if(!brief.ok) return unavailable(brief.message);
-  const {availability,use}=await (await agentAccounts()).judge({agentKey,requester,target:brief.target});
   const {result,projection}=await previewPolicy({
-    ...(use ? {boundHarness:use.provider==="openai" ? "codex" : "claude"} : {}),
     workspaceId,eventId,runId:"preview:"+randomUUID(),conversationId:null,
     requester,agentKey,audience,mode,dutyId:routine,dutyRevision:brief.dutyRevision,
     input:{prompt:request.text,attachments:request.attachments ?? [],taskId:brief.brief.taskId},
   },guide,condition);
   if(!result.ok) return unavailable(result.message);
   if(!projection) return unavailable("현재 업무의 설정을 확인할 수 없습니다.");
-  const [prior,busy,limit]=await Promise.all([
+  const [{blocked,cost},prior,busy,limit]=await Promise.all([
+    previewAccount(agentKey,requester,brief.target),
     priorInbound(itemsPool,{installationId:WORK_INSTALLATION,eventId}),
     routine ? currentWork(itemsPool,agentKey,routine) : null,
     workLimit(itemsPool,request,WORK_INSTALLATION),
@@ -116,17 +111,15 @@ async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec
   const {policy}=result,{plan,parts,excluded,applied}=projection;
   const duplicate=!!prior || !!busy;
   const message = prior ? "같은 요청이 이미 접수되었습니다." : busy ? "이 업무가 이미 실행 중입니다."
-    : limit ?? (availability.available ? undefined : availability.message);
+    : limit ?? (blocked ? "이 업무에 사용할 수 있는 AI 계정이 없습니다. 계정 설정과 사용 한도를 확인해 주세요." : undefined);
   const task=composePrompt({requester,audience,eventId,mode,text:request.text,attachments:request.attachments ?? [],past:[],inputs:[],
     nowText:kst(Date.now()),work:{text:brief.brief.text,title:brief.brief.title,placed:!!request.reply,handed:request.handed?.how}});
-  const cost=use ? billing[use.kind] : availability.message;
-  const extra=use ? {billing:use.kind,account:use.kind,harness:use.provider==="openai" ? "codex" : "claude"} : {};
   return {parts,excluded,text:[policy.instructions,task].join("\n\n"),
-    decision:{ok:!message, message, tools:policy.tools,settings:evaluateSettings(plan.settings,{...applied,...extra}),
+    decision:{ok:!message, message, account_pending:!blocked, tools:policy.tools,settings:evaluateSettings(plan.settings,applied),
       identity:plan.identity.kind,source:plan.source,agent:agentKey,revision:projection.settingsRevision,
       guide_revision:guide.revision,cost,duplicate,recipient:request.handed ? "요청한 앱" :
         brief.brief.delivery?.resultMember ? "담당 업무의 실행 기록과 책임자 알림" : "담당 업무의 실행 기록",
       tool_sources:projection.tool_sources,asset_sources:projection.asset_sources,
-      limitations:[...projection.limitations,"담당자의 개인 고정 기억은 실제 실행에서만 전달합니다."],
+      limitations:[...projection.limitations,...(blocked ? [] : [accountLimitation]),"담당자의 개인 고정 기억은 실제 실행에서만 전달합니다."],
     }};
 }
