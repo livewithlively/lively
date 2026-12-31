@@ -9,11 +9,11 @@
 //   D  가짜 슬랙으로 끝까지: 검색·users.conversations 를 안 부르고 공개 채널 목록(types=public_channel)에서 대상만 읽는다 ·
 //      스레드 답글을 받는다(부모는 한 번) · 시스템 메시지는 뺀다 · 파일은 대상 공개 채널 공유분만 · 대상이 없으면 원인을 말한다.
 //   E  결정: 권한을 몰랐던 토큰이 채널 목록에서 missing_scope 면 옛 검색으로 · 권한을 알고 고른 history 의 실패는 던진다 ·
-//      옛 토큰은 채널 목록을 부르지 않는다.
+//      옛 토큰은 채널 목록을 부르지 않는다. 파일에도 채널 이름을 적는다(D5 · D6 · E4).
 //  실행: npm run build && node dist/connectors/slack-user-history.test.js  (DB·네트워크 불요 — fetch 를 가짜로 바꾼다)
 import assert from "node:assert/strict";
 import {
-  pickUserTokenSweep, scopeHint, selectPublicChannels, historyBackfill, decideUserSweep, type SlackConversation,
+  pickUserTokenSweep, scopeHint, selectPublicChannels, historyBackfill, decideUserSweep, slackConnector, type SlackConversation,
 } from "./slack.js";
 import type { RawItem } from "./types.js";
 
@@ -125,6 +125,8 @@ function fakeSlack(opts: {
           { type: "message", ts: "1790000200.000100", user: "U1", text: "답글 하나", thread_ts: "1790000100.000100" },
           { type: "message", ts: "1790000300.000100", user: "U1", text: "답글 둘", thread_ts: "1790000100.000100" },
         ] });
+      case "search.messages":
+        return json({ ok: true, messages: { paging: { pages: 1 }, matches: u.searchParams.get("page") === "1" ? [{ ts: String(Math.floor(Date.now() / 1000) - 60) + ".000100", user: "U1", text: "공지", channel: { id: "C1", name: "1_공지" } }] : [] } });
       case "files.list":
         return json({ ok: true, paging: { pages: 1 }, files: [
           { id: "F_PUB", name: "a.png", filetype: "png", channels: ["C1"], created: 1790000000 },
@@ -182,6 +184,15 @@ await t("D1 공개채널 모드 — 검색·가입 채널 목록을 안 부르�
   assert.ok(raw.includes("C1"), "배선: 공개 공유분은 남는다");
   for (const leak of ["G1", "D1", "\"groups\"", "\"ims\"", "\"private\""]) assert.ok(!raw.includes(leak), `원본에 비공개 흔적 ${leak}: ${raw}`);
   assert.deepEqual((mix!.fields as Record<string, unknown>).channels, ["C1"]);
+  //  D5 파일에도 메시지처럼 채널 이름이 있어야 «이 채널은 빼기» 와 채널별 증류 업무가 듣는다. 번호만 있으면 뺀 채널의 파일이 안전망 업무로 간다.
+  for (const f of ["file:F_PUB", "file:F_MIX"]) assert.deepEqual([items.find((i) => i.provenance.external_id === f)!.container_ref, items.find((i) => i.provenance.external_id === f)!.container_name], ["C1", "1_공지"], f);
+});
+
+await t("D6 봇 모드의 비공개 채널 파일에도 채널 이름이 있다 — 이름을 모르는 채널이면 번호만 남긴다", async () => {
+  const f = fakeSlack({ memberChannels: [ch("G1", "임원방", { is_private: true }), { id: "C9" } as SlackConversation] });
+  const items = await withFetch(f.fetchImpl, () => collect(historyBackfill("xoxb-test", {}, undefined, "bot")));
+  const at = (id: string): Array<string | undefined> => { const i = items.find((x) => x.provenance.external_id === id); return [i?.container_ref, i?.container_name]; };
+  assert.deepEqual(at("file:F_PRIV"), ["G1", "임원방"]); assert.deepEqual(at("file:F_OTHER"), ["C9", undefined]);
 });
 
 await t("D2 대상이 공개 채널에 하나도 없으면(비공개만 적음) 원인을 말하고 실패한다", async () => {
@@ -236,6 +247,15 @@ await t("E3 옛 토큰(search:read 만)은 채널 목록을 부르지 않고 sea
   assert.equal(d.sweep, "search");
   assert.ok(f.calls.some((c) => c.method === "auth.test"), "배선: 권한을 읽었다");
   assert.ok(!f.calls.some((c) => c.method === "conversations.list"));
+});
+
+await t("E4 옛 검색 스윕의 파일 — 메시지에서 본 채널이면 이름이 있고, 처음 보는 채널이면 번호만 남긴다", async () => {
+  const f = fakeSlack({ scopes: "search:read,users:read" });
+  process.env.SLACK_USER_TOKEN = "xoxp-test";
+  const items = await withFetch(f.fetchImpl, () => collect(slackConnector.backfill({ since: new Date(Date.now() - 3600_000).toISOString() })));
+  assert.ok(f.calls.some((c) => c.method === "search.messages"), "배선: 검색으로 읽었다");
+  const at = (id: string): Array<string | undefined> => { const i = items.find((x) => x.provenance.external_id === id); return [i?.container_ref, i?.container_name]; };
+  assert.deepEqual(at("file:F_PUB"), ["C1", "1_공지"]); assert.deepEqual(at("file:F_OTHER"), ["C9", undefined]);
 });
 
 console.log(`\n${pass} passed`);

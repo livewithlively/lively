@@ -504,6 +504,8 @@ interface SweepBase {
   instance: string;
   teamDomain?: string;
   userMap?: Map<string, SlackUser>;
+  /** 채널 id → 이름. 파일 목록(files.list)은 채널을 번호로만 준다. */
+  channelNames?: Map<string, string>;
 }
 
 // search match 1건 → RawItem. 공개채널만 통과(DM/비공개/mpim 제외). 스레드는 permalink 의 thread_ts 로 부모 링크.
@@ -513,6 +515,7 @@ function searchMatchToRawItem(m: SearchMatch, base: SweepBase): RawItem | null {
   const c = m.channel!;
   // 전체 공개채널만 — 유저 DM/비공개/mpim/그룹 제외(토큰 소유자 개인 대화 유입 방지).
   if (c.is_private || c.is_im || c.is_mpim || c.is_group) return null;
+  if (c.name) base.channelNames?.set(channel, c.name);
 
   // 스레드 답글이면 permalink 쿼리에 thread_ts 가 있다(search match 엔 thread_ts 필드 부재) → 부모 링크 복원.
   let thread_ts: string | undefined;
@@ -724,6 +727,8 @@ async function fileToRawItem(
       ? { external_id: f.user, display_name: displayName, email, is_bot: Boolean(resolvedUser?.is_bot) }
       : undefined,
     container_ref: publicChannels[0],
+    //  채널 이름이 없으면 «이 채널은 빼기» 도, 채널별 증류 업무도 파일에는 듣지 않는다(distiller.ts 는 이름으로 견준다).
+    container_name: base.channelNames?.get(publicChannels[0]),
     title: f.title?.trim() || f.name?.trim() || undefined,
     body,
     occurred_at,
@@ -1027,6 +1032,7 @@ export async function* historyBackfill(
   const allow = parseNoise(cfg.channels);
   const noise = parseNoise(cfg.noise_exclude);
   const targets = kind === "bot" ? selectBotChannels(all, allow, noise) : selectPublicChannels(all, allow, noise);
+  base.channelNames = new Map(targets.flatMap((c) => (c.name ? [[c.id, c.name] as const] : [])));
   const mode = kind === "bot" ? "봇 모드" : "공개채널 모드";
   const range = sinceMs !== undefined
     ? `증분 since=${new Date(sinceMs).toISOString()}`
@@ -1209,7 +1215,7 @@ export const slackConnector: Connector = {
     // ── (옛 호환) 검색 스윕 — 워크스페이스 메타는 위에서 받았다. 작성자 맵 선적재(스윕 전 1회). ──
     const { instance, teamDomain } = decided.meta;
     const userMap = await loadUserMap(token);
-    const base: SweepBase = { instance, teamDomain, userMap };
+    const base: SweepBase = { instance, teamDomain, userMap, channelNames: new Map() };
     const noise = parseNoise(cfg.noise_exclude);
     //  #2243 — 검색 모드에도 **포함 지정**을 준다. 종전엔 allowlist 가 봇 모드 전용이라 개인 연결(유저 토큰)로는
     //   «내가 고른 채널만»이 성립하지 않았다(제외만 가능). search.messages 는 여러 채널을 OR 로 묶는 문법이 없어
