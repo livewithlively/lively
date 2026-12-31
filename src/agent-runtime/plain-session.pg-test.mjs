@@ -3,7 +3,7 @@
 //
 //  사양(경우 → 기대):
 //   H1  고른 것 없음 · 새 대화, 복제, 이어 열기, AI 바꾸기         → 실행기에 범위를 보내지 않고 실행 설정도 저장하지 않는다
-//   H2  고른 것 없음 + 꼭 실행할 훅                             → 구성원의 폴더를 그대로 쓰라는 범위를 보낸다
+//   H2  고른 것 없음 + 꼭 실행할 훅                             → 구성원의 폴더를 그대로 쓰라는 범위를 보낸다. 그 범위를 모르는 컴퓨터에는 새로 열 때도 옮겨 열 때도 보내지 않는다
 //   H3  하나라도 고름(빈 목록 포함)                             → 폴더를 따로 쓰는 범위를 보낸다
 //   H4  기본 앱만 끔                                          → H1과 같다. 끈 앱의 훅과 도구는 받지 않는다
 //   H5  고른 것 없음 · 대화별 설정을 모르는 컴퓨터                → 새 대화도 이어 열기도 된다
@@ -11,12 +11,16 @@
 //   H7  실행 번호가 없는 훅 요청                                → 고른 것 없이 연 대화는 지금의 훅, 대화 중에 고르면 고른 것만. 범위를 보낸 대화는 403
 //   H8  연 뒤에 훅을 켬 / 고침 / 끔                             → 다음 이벤트부터 따르고, 다시 열라고 하지 않는다
 //   H9  고른 것 없음 · 복제                                    → 새 대화에도 고른 것이 없고, 끈 앱은 꺼진 채다
-//   H10 대화 안에서 띄운 다른 AI의 훅 요청                       → 고른 것 없음: 공통 훅 / 고름: 403
+//   H10 대화 안에서 띄운 다른 AI의 훅 요청                       → 고른 것 없음(되돌린 대화 포함): 공통 훅, 꼭 실행할 훅에는 필수 표시 / 고름: 403
 //   H11 끝낸 직후의 종료 훅 요청                                → 저장한 설정이 없는 대화: 종료 훅 모두 / 있는 대화: 마지막 기록 훅 하나
 //   H12 꼭 실행할 훅을 연 뒤에 고침 / 끔 / 새로 정함               → 고친 것을 필수로 전한다 / 403 / 이미 연 대화에는 필수라고 알리지 않는다
 //   H14 구성원의 공용 로그인으로 도는 대화의 설정을 바꿈            → 다시 열어야 적용된다고 알린다
-//   G1  담당에서 에이전트 앱을 뺀 대화의 훅 자격으로 스킬 목록을 받음  → 받는다
+//   H17 끝났거나 새 번호로 이어진 대화에 남은 자격               → 끈 앱과 담당에서 뺀 앱은 계속 막고, 나머지 도구와 훅은 받는다
+//   H18 이 대화에서 끈 기본 앱을 다시 붙임                       → 대화 안의 AI는 403 / 사람은 된다
+//   G1  담당에서 에이전트 앱을 뺀 대화의 훅 자격으로 스킬 목록을 받음  → 구성원의 폴더를 쓰는 대화는 받고, 폴더를 따로 쓰는 대화는 받지 못한다
+//   G2  훅이 자료를 읽음                                       → 쓸 수 있는 앱의 자료만 받는다. 읽을 때마다 모든 훅의 본문을 꺼내지 않는다
 import "../../scripts/test-apps-root.mjs";
+import pg from "pg";
 import { flowTest } from "../messenger/test-world.mjs";
 import { fakeComputers } from "../node/fake-computer.mjs";
 
@@ -26,7 +30,8 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
   const {runSettingsCapabilities} = await at("capabilities/run-settings.js"), {hooksCapabilities} = await at("capabilities/delivery/hooks.js");
   const {getStored} = await at("agent-runtime/session-asset-access.js");
   const {sessionToolFilter, sessionAssetsFor, endSessionAssets, resumeSessionAssets, checkSessionHarnessSwitch} = await at("agent-runtime/session-assets.js");
-  const {openConversationSession} = await at("terminal/opening.js");
+  const {openConversationSession} = await at("terminal/opening.js"), {boxRow, launch} = await at("agent-runtime/box-live.js");
+  const {sessionAppsCapabilities} = await at("capabilities/session-apps.js"), {upsertGrant} = await at("org/store/apps.js");
   const {listProductsOff} = await at("apps/session-apps.js");
   const {agentAppsForAdmin, setAgentApp} = await at("apps/agent-assignment.js");
   const {mintSessionHookToken, mintSessionMcpToken, retireSessionTokens} = await at("terminal/profiles.js");
@@ -55,7 +60,9 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
   const {add, close, OPS} = await fakeComputers({at, inT, T1});
   try {
     const issued = new Map(), station = await add("station", "alpha"), outdated = await add("outdated", "alpha", OPS.filter(op => !/^sessionAssets/.test(op)));
-    station.onCreate = outdated.onCreate = async ({input}) => {
+    // 폴더를 따로 쓰는 범위까지만 아는 컴퓨터. 이번 변경 전의 라이블리가 그렇다.
+    const earlier = await add("earlier", "alpha", OPS.filter(op => op !== "sessionAssetsV3"));
+    station.onCreate = outdated.onCreate = earlier.onCreate = async ({input}) => {
       issued.set(input.preissued.id, {...input.preissued, scope:input.assetScope, harness:input.harness});
       return {id:input.preissued.id, owner:"alpha", dir:"/work", harness:input.harness, label:"제목", flags:{}, created:Math.floor(Date.now() / 1000)};
     };
@@ -150,6 +157,10 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     await change(later, {skills:null});
     chk("H6 ★ 되돌리고 다시 열면 범위가 없다", await reopen(later) === undefined && (await heard(later)).names === "everyone");
 
+    const reset = await open();
+    await change(reset, {hooks:[]}); await change(reset, {hooks:null});
+    chk("H10 ★ 골랐다가 되돌린 대화에서도 다른 AI는 공통 훅을 받는다", !!await stored(reset) && (await heard(reset, {harness:"codex"})).names === "everyone" && (await heard(later, {harness:"codex"})).names === "everyone",
+      [await heard(reset, {harness:"codex"}), await heard(later, {harness:"codex"})]);
     chk("H10 ★ 대화 안에서 띄운 다른 AI는 공통 훅을 받는다", (await heard(live, {harness:"codex"})).names === "everyone" && (await heard(live, {harness:"grok"})).names === "everyone");
     const fixed = await open({session_assets:{hooks:["everyone"]}});
     chk("H10 고른 대화에서는 다른 AI의 요청을 거절한다", await heard(fixed, {harness:"codex"}) === 403);
@@ -162,6 +173,29 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     const starts = async (id, name) => inT(async () => (await sessionToolFilter(await verifyDbToken(issued.get(id).hookToken), "rest", name))(name));
     chk("G1 ★ 담당에서 에이전트 앱을 뺀 대화도 훅 자격으로 팀 스킬 목록과 훅을 받는다", await starts(live, "org_runner_assets") && await starts(live, "org_runner_hooks") && !await tools(live, "run_list") && await tools(live, "knowledge_get"));
     chk("G1 담당에서 뺀 앱의 업무 도구는 훅 자격으로도 쓰지 못한다", !await starts(live, "run_list"));
+    const midway = await open();
+    await change(midway, {tools:[]});
+    chk("G1 ★ 스킬 목록은 구성원의 폴더를 그대로 쓰는 대화만 받는다", await starts(midway, "org_runner_assets") && !await starts(empty, "org_runner_assets") && await starts(empty, "org_runner_hooks"));
+
+    chk("G2 ★ 훅은 쓸 수 있는 앱의 자료만 읽는다", await starts(mind, "knowledge_recall") && !await starts(quiet, "knowledge_recall"));
+    const query = pg.Client.prototype.query, bodies = [];
+    pg.Client.prototype.query = function (q, ...rest) { if (/source_code/.test(q?.text ?? q)) bodies.push(q?.text ?? q); return query.call(this, q, ...rest); };
+    try { await starts(mind, "knowledge_recall"); chk("G2 ★ 훅이 자료를 읽을 때마다 모든 훅의 본문을 꺼내지 않는다", bodies.length === 0, bodies.length); await heard(mind); chk("G2 훅 목록을 달라고 할 때는 본문을 꺼낸다", bodies.length > 0); }
+    finally { pg.Client.prototype.query = query; }
+
+    // 사람이 대화에서 끈 기본 앱. 동의가 남아 있어도 대화 안의 AI가 다시 켜지 못한다.
+    await inT(() => upsertGrant("company-brain", "alpha", ["memory"], ["*"], {}));
+    const attach = async (id, by) => why(inT(async () => (await sessionAppsCapabilities.find(c => c.name === "session_app_attach").handler({app_id:"company-brain", session_id:id}, by ?? await verifyDbToken(issued.get(id).mcpToken))).attached));
+    chk("H18 ★ 대화 안의 AI는 이 대화에서 끈 기본 앱을 다시 붙이지 못한다", await attach(quiet) === 403 && !await tools(quiet, "knowledge_get"));
+    chk("H18 사람은 같은 앱을 다시 켤 수 있다", await attach(quiet, user) === true && await tools(quiet, "knowledge_get"));
+
+    for (const [name, end] of [["보관한", id => sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1", [id])], ["새 번호로 이어진", id => sql("UPDATE org_session_state SET superseded_by='box-alpha-0b0b0b0b' WHERE id=$1", [id])]]) {
+      const past = await open({session_assets:{apps_off:["company-brain"]}});
+      const has = async () => [...await Promise.all(["knowledge_get", "run_list", "project_get_v6"].map(t => tools(past, t))), ...await Promise.all(["UserPromptSubmit", "PreToolUse", "SessionEnd"].map(async event => (await heard(past, {event})).names))].join(" ");
+      const open3 = await has();
+      await end(past);
+      chk(`H17 ★ ${name} 대화에 남은 자격으로도 끈 앱과 담당에서 뺀 앱은 쓰지 못하고, 나머지 도구와 훅은 끝나기 전과 같다`, open3 === "false false true  everyone tidy" && await has() === open3, [open3, await has()]);
+    }
 
     // 꼭 실행할 훅이 생기면 새로 여는 대화부터 실행기가 그 훅을 확인한다.
     const before = await open();
@@ -174,6 +208,18 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     chk("H2 ★ 그 대화는 지금의 훅을 모두 받고 꼭 실행할 훅에만 필수 표시가 있다", first.names === "everyone,must" && first.must === "must" && first.scoped, first);
     const unaware = await open({}, outdated);
     chk("H2 그 범위를 모르는 컴퓨터에는 보내지 않는다", await plain(unaware) && (await heard(unaware)).names === "everyone,must");
+    const before3 = await open({}, earlier);
+    chk("H2 ★ 폴더를 따로 쓰는 범위까지만 아는 컴퓨터에도 보내지 않고, 고른 대화의 범위는 보낸다", await plain(before3) && (await heard(before3)).names === "everyone,must" && issued.get(await open({session_assets:{tools:[]}}, earlier)).scope.requiredHooks.join() === "must",
+      issued.get(before3).scope);
+    const inner = await heard(guard, {harness:"codex"});
+    chk("H10 ★ 꼭 실행할 훅이 있는 대화 안의 다른 AI도 그 훅을 필수로 받는다", inner.names === "everyone,must" && inner.must === "must" && inner.scoped, inner);
+    await sql("UPDATE org_hook SET harness='claude' WHERE id='must'");
+    chk("H10 다른 AI가 그 훅을 실행하지 못하면 거절한다", await heard(guard, {harness:"codex"}) === 403 && (await heard(guard)).must === "must");
+    await sql("UPDATE org_hook SET harness='all' WHERE id='must'");
+    const moving = await open();
+    const moved = async to => { await inT(() => endSessionAssets(moving)); return inT(async () => (await launch(await boxRow(moving), {place:{kind:"node", id:to.id}}, "00000000-0000-4000-8000-00000000c0de")).input.assetScope); };
+    const [old, now] = [await moved(earlier), await moved(station)];
+    chk("H2 ★ 다른 컴퓨터로 옮겨 열 때도 그 범위를 아는 컴퓨터에만 보낸다", old === undefined && now?.sharedHome === true && now.requiredHooks.join() === "must", {old, now});
     await sql("UPDATE org_hook SET source_code=$1,content_hash=$2,version=2 WHERE id='must'", [newer, sha256(newer)]);
     const fresh = await heard(guard);
     chk("H12 ★ 꼭 실행할 훅을 고치면 고친 것을 필수로 전한다", fresh.must === "must" && fresh.code.filter(c => c === newer).length === 2, fresh);

@@ -31,6 +31,8 @@ export interface Stored extends SessionBinding {
   secondsSinceEnd?: number | null;
   /** 저장한 설정이 없는 대화다. 세션 상태로 그때그때 만들고 표에는 남기지 않는다. */
   plain?: true;
+  /** 저장한 설정이 없는 대화를 지금 맡아 일할 수 있는 담당. 이 행을 만들 때 확인했으므로 같은 요청에서 다시 묻지 않는다. */
+  usableAgent?: string | null;
 }
 export interface SessionAppState {
   id: string;
@@ -58,22 +60,25 @@ export async function getStored(sessionId: string, db: Db = itemsPool): Promise<
 export const nothingChosen = (row: Pick<Stored, "appId" | "selection">): boolean => !row.appId && !Object.keys(row.selection).length;
 
 /** 고른 것이 없는 대화에는 설정을 저장하지 않는다. 연 사람과 하네스를 세션 상태에서 읽어 지금의 권한으로 판정한다.
- * 노드는 대화를 띄운 뒤에 상태를 적으므로, 그 전에 온 첫 요청은 띄우기 전에 남긴 기록으로 확인한다. */
-export async function plainRow(sessionId: string, memberId: string, harness?: string): Promise<Stored | null> {
-  const { rows: [at] } = await itemsPool.query<{ harness: string | null; usable: boolean }>(`
-    SELECT s.harness, s.owner=$3 AND s.app_id IS NULL AND s.superseded_by IS NULL AND s.exited_at IS NULL
-        AND coalesce(s.kind,'human') IN ('human','auxiliary') AS usable
+ * 노드는 대화를 띄운 뒤에 상태를 적으므로, 그 전에 온 첫 요청은 띄우기 전에 남긴 기록으로 확인한다.
+ * 끝난 대화는 past일 때만 읽는다. 끝난 뒤에 온 요청에도 이 대화에서 끈 앱과 담당에서 뺀 앱을 그대로 막는다. */
+export async function plainRow(sessionId: string, memberId: string,
+  { harness, past = false }: { harness?: string; past?: boolean } = {}): Promise<Stored | null> {
+  const { rows: [at] } = await itemsPool.query<{ harness: string | null; usable: boolean; open: boolean }>(`
+    SELECT s.harness, s.owner=$3 AND s.app_id IS NULL AND coalesce(s.kind,'human') IN ('human','auxiliary') AS usable,
+        s.superseded_by IS NULL AND s.exited_at IS NULL AS open
       FROM org_session_state s WHERE s.tenant_id=$1 AND s.id=$2
     UNION ALL
-    SELECT NULL, e.owner=$3 AND e.app_id IS NULL AND e.purpose='conversation' AND e.continued_by IS NULL
+    SELECT NULL, e.owner=$3 AND e.app_id IS NULL AND e.purpose='conversation', e.continued_by IS NULL
       FROM session_entry e WHERE e.tenant_id=$1 AND e.session_id=$2
        AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=$1 AND s.id=$2)`, [workspace(), sessionId, memberId]);
   const tool = at?.harness || harness || "claude";
-  if (!at?.usable || tool === "shell") return null;
+  if (!at?.usable || !past && !at.open || tool === "shell") return null;
   // 담당이 쉬어도 그 담당에서 뺀 앱은 계속 뺀다.
-  const { key } = await (await import("../v6/record/session-agent.js")).sessionAgentState(sessionId, memberId);
+  const { key, usable } = await (await import("../v6/record/session-agent.js")).sessionAgentState(sessionId, memberId);
   return { plain: true, workspaceId: workspace(), sessionId, memberId, runId: "session:" + sessionId, revision: "0", harness: tool,
-    agentKey: key, appId: null, selection: {}, applied: { active: [], excluded: [], liveSelection: true }, ended: false };
+    agentKey: key, usableAgent: usable ? key : null, appId: null, selection: {},
+    applied: { active: [], excluded: [], liveSelection: true }, ended: false };
 }
 /** 이 대화에 지금 적용하는 설정. 저장한 것이 없으면 세션 상태로 만든다. */
 export const conversationRow = async (sessionId: string, memberId: string): Promise<Stored | null> =>
@@ -132,7 +137,7 @@ export async function canReadSessionEnd(row: Stored, user: LivelyUser): Promise<
 
 // 대화 시작·실행 보고는 훅 자격으로만 호출한다. 업무 도구를 이 목록에 넣지 않는다.
 const hookRoutes = new Set([
-  "org_runner_hooks", "org_runner_hook_report", "org_runner_assets", "org_preview", "org_runtime_config",
+  "org_runner_hooks", "org_runner_hook_report", "org_preview", "org_runtime_config",
   "me_harness_report", "me_harness_local_pref_plan", "me_local_scope_get",
 ]);
 const hookReaders = new Map<string, readonly string[]>([
@@ -170,7 +175,7 @@ export async function sessionAccessFilter(
   if (!credential) return legacy;
   const hook = credential.purpose === "hook" && surface === "rest";
   if ((!hook && credential.purpose !== "mcp") || credential.workspaceId !== workspace() || !user.userId) return reject;
-  const row = await getStored(credential.sessionId) ?? (user.appId ? null : await plainRow(credential.sessionId, user.userId));
+  const row = await getStored(credential.sessionId) ?? (user.appId ? null : await plainRow(credential.sessionId, user.userId, { past: true }));
   if (!row) return legacy;
   if (row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
   if (row.ended) {
@@ -181,17 +186,20 @@ export async function sessionAccessFilter(
   const [member, owned, matches] = await Promise.all([getMember(row.memberId), stillOwned(row), sameSessionAgent(row)]);
   if (member?.state !== "active" || !owned || !matches) return reject;
   const dedicated = user.appId ?? row.appId;
+  const filter = await boundTools(row, user, dedicated ?? null);
+  // 고른 것이 없는 대화는 본인 권한으로 자료를 읽는다. 앱이나 담당 설정에서 막은 자료만 훅을 따로 배정했는지 확인한다.
+  const own = hook && !!requested && nothingChosen(row) && filter.check(requested).allowed;
   // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
   // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.
-  const readers = hook && (!requested || hookReaders.has(requested))
+  const readers = hook && !own && (!requested || hookReaders.has(requested))
     ? await workspaceHooks(row) : undefined;
-  const filter = await boundTools(row, user, dedicated ?? null);
   return (name, id) => {
     if (!id && hook) {
-      if (hookRoutes.has(name)) return true;
+      // 스킬 목록은 구성원의 설정 폴더를 그대로 쓰는 대화만 받아 그 폴더를 맞춘다.
+      if (hookRoutes.has(name) || name === "org_runner_assets" && (nothingChosen(row) || row.applied.liveSelection)) return true;
       // 훅 자격으로 요청한 자료는 그 훅을 받은 대화만 읽는다. 도구 기본값으로 다시 허용하지 않는다.
       const allowed = hookReaders.get(name);
-      if (allowed) return !!readers && allowed.some(key => readers.has(key));
+      if (allowed) return own && name === requested || !!readers && allowed.some(key => readers.has(key));
     }
     return filter.check(name, id).allowed;
   };
@@ -261,7 +269,8 @@ export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,
 
 export async function boundTools(row:Stored,user:LivelyUser,dedicated:string|null,preview?:PreviewConnections) {
   // 담당 없이 연 대화에 뒤늦게 기본 담당이 생기면 그 담당에서 뺀 앱도 뺀다.
-  const agentKey=row.agentKey ?? await (await import("../v6/record/session-agent.js")).effectiveSessionAgentOf(row.sessionId,row.memberId);
+  const agentKey=row.plain ? row.agentKey
+    : row.agentKey ?? await (await import("../v6/record/session-agent.js")).effectiveSessionAgentOf(row.sessionId,row.memberId);
   const [{active,detached},rules,products]=await Promise.all([
     currentConnections(row,user,dedicated,preview),toolRulesOf({member:row.memberId}),productChoices(agentKey),
   ]);

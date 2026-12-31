@@ -20,7 +20,7 @@ import { serverDeclOf } from "../apps/app-server-config.js";   // #4485 후속 �
 import { instructionMark, instructionsSelected, markInstructions, type SessionState } from "../apps/app-instructions.js";
 import { canAttach } from "../terminal/terminal-sessions.js";
 import {
-  attachAppRow, detachAppRow, listAttachedApps, publishAppEventToSession, requireSessionParticipant, requireUsableApp,
+  attachAppRow, detachAppRow, listAttachedApps, listProductsOff, publishAppEventToSession, requireSessionParticipant, requireUsableApp,
   type SessionAppRow,
 } from "../apps/session-apps.js";
 import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/session-app-folders.js";   // #4684 — 앱 폴더
@@ -196,6 +196,10 @@ const sessionAppAttach: Capability = {
     const found = await getApp(appId);
     if (found && (!canSeeApp(found, who) || isEmptyDraftApp(found))) throw new HttpError(404, `앱 없음: ${appId}`);
     const app = requireUsableApp(found, appId);
+    // 이 대화에서 끈 기본 앱을 대화 안의 AI가 다시 켜지 못한다. session_assets_set 과 같은 규칙이다.
+    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId)) {
+      throw new HttpError(403, "이 대화에서 끈 앱입니다. 대화의 앱과 도구에서 다시 켜 주세요.");
+    }
     if (!(await getActiveGrant(appId, member))) {
       throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — 사람이 앱을 한 번 열어 동의해야 붙일 수 있습니다`);
     }
@@ -214,7 +218,7 @@ const sessionAppDetach: Capability = {
   description:
     "이 세션에서 앱을 뗀다 — 그 순간부터 이 세션은 그 앱의 테이블을 못 쓰고, 세션 오른쪽 앱 칸이 닫힌다. 앱의 데이터는 그대로 남는다. "
     + "세션 주인만. 이미 떼어져 있으면 detached:false. session_id 생략 = 이 세션 자신. "
-    + "컴퍼니 브레인·프로젝트 같은 기본 앱은 붙이지 않아도 쓰므로, 떼면 이 대화에서만 꺼진다(다시 켜기 = session_assets_set 의 apps_off 에서 빼기).",
+    + "컴퍼니 브레인·프로젝트 같은 기본 앱은 붙이지 않아도 쓰므로, 떼면 이 대화에서만 꺼진다. 다시 켜는 것은 사람이 대화의 앱과 도구에서 한다.",
   scope: null,
   input: { app_id: APP, session_id: SID },
   expose: {

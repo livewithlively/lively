@@ -126,13 +126,13 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
   const by=agent=>({surface:"mcp",member:"sp",agent});
   const belief=async(ws)=>(await sql(ws,`SELECT m.*,a.key FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent WHERE m.origin='belief' ORDER BY m.id`));
   const oldBelief=(who,input,decide=true)=>oldApply(W1,async()=>{ const b=await old.belief(by(who),input); return b.change_request_id; },async(tx,change)=>{
-    const {rows:[c]}=await tx.query("SELECT * FROM belief_candidate WHERE change_request_id=$1",[change]);
+    const {rows:[c]}=await tx.query("SELECT * FROM belief_candidate WHERE change_request_id=$1",[change]), now=new Date(); // 구판도 판의 시작과 끝을 서버의 시계로 적었다
     if (!decide) return;
     await tx.query("UPDATE belief SET status='active' WHERE id=$1",[c.belief_id]);
-    await tx.query("UPDATE belief_version SET valid_to=now(),closed_as='superseded' WHERE belief_id=$1 AND valid_to IS NULL",[c.belief_id]);
+    await tx.query("UPDATE belief_version SET valid_to=$2,closed_as='superseded' WHERE belief_id=$1 AND valid_to IS NULL",[c.belief_id,now]);
     await tx.query("UPDATE belief_candidate SET status='adopted',decided_by='sp',decided_at=now() WHERE id=$1",[c.id]);
     await tx.query(`INSERT INTO belief_version(belief_id,candidate_id,state,claim,valid_from,change_request_id,created_by)
-      VALUES($1,$2,$3,$4,clock_timestamp(),$5,'sp')`,[c.belief_id,c.id,c.state,c.claim,change]);
+      VALUES($1,$2,$3,$4,$6,$5,'sp')`,[c.belief_id,c.id,c.state,c.claim,change,now]);
   });
   await oldBelief(key,{slot:{question:"공지에서 무엇을 먼저 보나",kind:"criterion"},claim:"날짜를 먼저 본다.",
     evidence:[{kind:"excerpt",stance:"support",body:"날짜가 틀린 공지",source_id:9301}]});

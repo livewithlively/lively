@@ -55,12 +55,12 @@ function selectionOf(plan: LaunchPlan): AssetSelection {
 }
 
 
-export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" | "harness" | "selection"> & { sessionId?: string; appId?: string | null; applied?: Stored["applied"]; catalogOnly?: boolean; off?: readonly string[] }) {
+export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" | "harness" | "selection" | "usableAgent"> & { sessionId?: string; appId?: string | null; applied?: Stored["applied"]; catalogOnly?: boolean; off?: readonly string[] }) {
   const { memberId, harness, selection } = input;
   // 담당 변경·은퇴 후에는 이전 담당의 전용 원본을 다시 읽지 않는다.
   // 새 담당의 원본은 최초 선택한 출처·판과 일치하는 경우에만 liveAssets에서 통과한다.
-  const agentKey = input.sessionId
-    ? await (await import("./session-ledger.js")).conversationAgent(input.sessionId, memberId)
+  const agentKey = input.usableAgent !== undefined ? input.usableAgent
+    : input.sessionId ? await (await import("./session-ledger.js")).conversationAgent(input.sessionId, memberId)
     : input.agentKey;
   const wantsFiles = selection.skills || selection.subagents || selection.commands;
   const [hooks, visibleFiles, rules, agentRules] = await Promise.all([
@@ -73,7 +73,7 @@ export async function allowedAssets(input: Pick<Stored, "memberId" | "agentKey" 
   // 담당에게만 배정한 항목은 그 담당이 이 대화를 맡았을 때만 포함한다. 금지된 항목은 다시 합치지 않는다.
   if (agentKey) {
     const { runAssetsOf } = await import("../v6/record/run-assets.js");
-    const combined = await runAssetsOf(agentKey, memberId);
+    const combined = await runAssetsOf(agentKey, memberId, true, "claude", wantsFiles ? undefined : hooks.filter(h => !h.app_id));
     const allowed = new Set(combined.map(a => ruleKey(a.kind, a.id)));
     for (const h of [...hooks]) if (!h.app_id && !allowed.has(ruleKey("hook", h.id))) hooks.splice(hooks.indexOf(h), 1);
     for (const a of [...files]) if (!allowed.has(ruleKey(a.kind, a.id))) files.splice(files.indexOf(a), 1);
@@ -619,9 +619,9 @@ function lastCapture(active: readonly SessionAsset[], available: Available): Org
 async function unscopedHooks(user: LivelyUser, claim: HookClaim, stored: Stored | null): Promise<{ hooks: OrgHook[] } | null> {
   const credential = user.sessionCredential!, harness = claim.harness || "claude";
   const own = credential.purpose === "hook" && credential.workspaceId === workspace() && !!user.userId && claim.sessionId === credential.sessionId;
-  const row = stored ?? (own && supportsSessionIsolation(harness) ? await plainRow(credential.sessionId, user.userId, harness) : null);
-  // 대화 안에서 띄운 다른 AI는 종전처럼 공통 훅을 받는다.
-  if (!stored && row?.harness !== harness) return null;
+  const row = stored ?? (own && supportsSessionIsolation(harness) ? await plainRow(credential.sessionId, user.userId, { harness, past: true }) : null);
+  // 고른 것이 없는 대화 안에서 띄운 다른 AI는 종전처럼 공통 훅을 받는다.
+  if ((!stored || nothingChosen(stored) && !stored.ended) && row?.harness !== harness) return null;
   if (!row || !own || row.memberId !== user.userId || row.harness !== harness) throw denied();
   if (row.ended) {
     if (claim.event !== "SessionEnd" || !await canReadSessionEnd(row, user)) throw denied();
@@ -643,11 +643,13 @@ export async function sessionHooks(
     if (explicit) throw denied();
     return null;
   }
-  const row = await getStored(credential.sessionId);
-  if (!explicit && (!row || row.applied.liveSelection)) return unscopedHooks(user, claim, row);
-  if (!row || row.applied.agentHandoff && !row.ended) throw denied();
+  const stored = await getStored(credential.sessionId);
+  if (!explicit && (!stored || stored.applied.liveSelection)) return unscopedHooks(user, claim, stored);
+  if (!stored || stored.applied.agentHandoff && !stored.ended) throw denied();
   const received = { memberId: user.userId, workspaceId: credential.workspaceId, sessionId: claim.sessionId ?? "",
     runId: claim.runId ?? "", revision: claim.revision ?? "", harness: claim.harness || "claude" };
+  // 고른 것이 없는 대화 안에서 띄운 다른 AI에는 그 AI가 받는 훅을 준다. 꼭 실행할 훅을 그 AI가 실행하지 못하면 아래에서 거절한다.
+  const row = nothingChosen(stored) && !stored.ended ? { ...stored, harness: received.harness } : stored;
   if (credential.purpose !== "hook" || !checkSessionBinding(row, received)) throw denied();
   if (row.ended) {
     if (claim.event !== "SessionEnd" || claim.harness !== row.harness || !await canReadSessionEnd(row, user)) throw denied();
