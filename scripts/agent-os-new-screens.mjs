@@ -34,7 +34,7 @@ const sheets = [...read('public/index.html').matchAll(/<link rel="stylesheet" hr
 const origin = 'https://screens.test';
 const agent = { key: 'qa', stage: 'working', name: '검토 담당', charter_md: '공유된 자료를 점검하고 주간 보고서를 작성합니다.' };
 const member = { userId: 'demo', display_name: '시험 사용자', scopes: ['admin','context'], agent_record: true, ui_mode: 'v2' };
-const recommendations = [{ key: 'knowledge-keeper', title: '지식 정리', role: '새 자료를 확인하고 공통 지식을 정리합니다.', app: 'distill', revision: '1' }];
+const recommendations = [{ key: 'knowledge-keeper', title: '지식 정리', role: '새 자료를 확인하고 공통 지식을 정리합니다.', app: 'company-brain', revision: '1' }];
 const duty = { key: 'review', title: '주간 보고', cron: '0 9 * * 1', enabled: true, task_md: '지난주 공지와 결정 사항을 정리해 공유합니다.',
   execution: { model: 'claude-sonnet-5-5', effort: 'medium', completion: '월요일 회의 전까지 보고서를 등록합니다.', readOnly: true } };
 const app = { id: 'reports', title: '보고서', version: '1.2' };
@@ -67,9 +67,9 @@ const data = {
     agents: [{ key: 'liv', name: '리브' }, agent, { key: 'summary', name: '정리 담당' }] },
   '/api/ui/knowledge': { entries: [{ name: 'memory:sample', title: '주간 보고서 작성 순서' }], has_more: false },
   '/api/ui/knowledge/memory%3Asample': { knowledge: { body_md: '주간 보고서를 쓸 때는 지난주 공지와 결정 사항의 날짜를 먼저 확인합니다.' } },
-  '/api/ui/record/recommendations/distill': { recommendations, agents: [agent] },
+  '/api/ui/record/recommendations/company-brain': { recommendations, agents: [agent] },
   '/api/ui/dash/members': { members: [{ id: 'demo', display_name: member.display_name }] },
-  '/api/ui/app-properties': { id: 'distill', kind: 'installed', title: '자료 증류', status: 'active', running: true, provider: '시험 웍스',
+  '/api/ui/app-properties': { id: 'company-brain', kind: 'installed', title: '컴퍼니 브레인', status: 'active', running: true, provider: '시험 웍스',
     version: '1.0', origin: 'builtin', session_id: null, recommendations, groups: [{ kind: 'tools', items: [{ name: '자료 읽기' }] }] },
   '/api/ui/terminal/session-assets': { harness: 'codex', apps: [app], assets: [checkbox,
     { kind: 'hook', source: 'workspace', id: 'check', label: '권한 확인', required: true, supported: true, version: '4' }] },
@@ -217,7 +217,7 @@ async function check(width, theme) {
     assert.equal(await leader.getByRole('checkbox', { name: '리브' }).count(), 0);
     await leader.evaluate(e => e.scrollIntoView({ block: 'center' }));
     await save('leader');
-    await page.evaluate(() => ui.openAppProperties({ kind: 'installed', id: 'distill' }));
+    await page.evaluate(() => ui.openAppProperties({ kind: 'installed', id: 'company-brain' }));
     await page.getByRole('button', { name: '지식 정리 검토' }).click();
     await page.getByLabel('담당 선택 방식').selectOption('existing');
     await page.getByLabel('연결할 에이전트').selectOption('qa');

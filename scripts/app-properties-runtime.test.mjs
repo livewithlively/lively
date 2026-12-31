@@ -40,11 +40,17 @@ async function run() {
   ];
   AP.state.me = { userId: 'fixture', scopes: [] };
   const recommendations = [
-    { app: 'news', key: 'writer', title: '공지 작성', role: '<i>새 소식을 정리합니다.</i>', revision: 'v2' },
+    { app: 'news', key: 'writer', title: '공지 작성', role: '<i>새 소식을 정리합니다.</i>', revision: 'v2',
+      duties: [{ key: 'digest', title: '새 글 요약', task: '새 글을 요약한다' }],
+      subscriptions: [{ kind: 'event', name: 'post.created', duty: 'digest', title: '새 글이 올라왔습니다.' }],
+      needs: [{ name: 'knowledge_get', title: '지식 조회' }],
+      plans: [{ duty: 'digest', patch: { title: '새 글 요약', task_md: '새 글을 요약한다', cron: '', enabled: true },
+        triggers: [{ trigger: 'app-1', revision: 0, patch: { kind: 'event', name: 'post.created', app: 'news', duty: 'digest' } }] }] },
     { app: 'news', key: 'reader', title: '공지 검토', role: '공지를 검토합니다.', revision: 'v2' },
   ];
-  let outdated = false, distill = 'builtin', removed = '', mine = false;
+  let outdated = false, removed = '', mine = false;
   const posts = [];
+  let connected = [];
   let rejected = false;
   let pending;
   window.fetch = async (href, opts) => {
@@ -60,13 +66,12 @@ async function run() {
         return reply({ status: posts.at(-1).create ? 'proposed' : 'applied' });
       }
       return reply({ recommendations: outdated ? recommendations.map(t => ({ ...t, revision: 'new' })) : recommendations,
-        agents: [{ key: 'reporter', name: '기존 담당' }] });
+        agents: [{ key: 'reporter', name: '기존 담당' }], connected });
     }
     if (/^\/api\/ui\/apps\/crm\/(remove|discard)$/.test(url.pathname) && opts?.method === 'POST') { removed = url.pathname.split('/').pop(); return reply({ ok: true, removed: 'crm' }); }
     if (url.pathname === '/api/ui/apps') return reply({ apps: apps.map(a => ({ ...a, enabled: a.status === 'active' })) });
     if (url.pathname !== '/api/ui/app-properties') return reply({}, 404);
     if (!id) return reply({ apps });
-    if (id === 'distill' && distill === 'denied') return reply({ error:'비공개 추천' }, 403);
     if (id === 'slow') return new Promise(resolve => { pending = () => resolve(reply({ title: '옛 요청' })); });
     if (id === 'denied') return reply({ error: '비공개 제목' }, 403);
     if (id === 'crm') {
@@ -89,13 +94,13 @@ async function run() {
     }));
     return reply({
       kind, id, title: found?.title || '위키', status: found?.status || 'active',
-      provider: '시험', origin: id === 'distill' ? distill : found ? 'modified' : 'builtin', version: '1.0', running: null,
+      provider: '시험', origin: found ? 'modified' : 'builtin', version: '1.0', running: null,
       ...(id === 'knowledge' && kind === 'screen' ? { has_server:false } : {}),
       checked_at: null, session_id: session, error: id === 'bad' ? '기동에 실패했습니다.' : null,
       settings: id === 'bad' ? 'https://forbidden.test/' : '#/system/tools',
       recommendations: id === 'news' ? [...recommendations, { ...recommendations[0], app: 'wrong', title: '다른 앱' }]
-        : id === 'distill' ? [{ ...recommendations[0], app: 'distill', title:'지식 정리' }]
-        : id === 'context' ? [{ ...recommendations[0], app: 'other', title:'다른 화면' }] : undefined,
+        : id === 'context' || id === 'off' ? [{ ...recommendations[0], app: id, title:'다른 화면' }]
+        : id === 'company-brain' ? [{ ...recommendations[0], app: id, title: '지식 정리' }] : undefined,
       groups: id === 'company-brain' ? [
         { kind: 'hooks', items: [{ name: '지식 소환', assigned: true, selected: false, applied: false, reason: '세션에서 껐습니다.' }] },
         { kind: 'permissions_history', total: 2, page: Number(q.get('page')) || 1, more: q.get('page') !== '2',
@@ -261,16 +266,19 @@ async function run() {
     field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
   const review = async (name) => { label(name + ' 검토').click(); await wait(); };
-  for (distill of ['builtin', 'custom', 'denied']) {
-    AP.openAppProperties({ kind: 'screen', id: 'context' }, 'trial');
-    await wait();
-    check(last().kind === 'installed' && last().id === 'distill' && last().session === 'trial' && !posts.length,
-      '수집·증류 화면과 같은 세션에서 증류 앱의 현재 판을 읽음');
-    check(!!label('지식 정리 검토') === (distill === 'builtin') && !detailText().includes('다른 화면')
-      && !detailText().includes('비공개 추천') && detailText().includes('설치 상태'),
-      '설치한 증류 앱의 공개 추천만 노출하고 거절된 경우에도 상위 화면은 유지');
-    press('Escape');
-  }
+  AP.openAppProperties({ kind: 'screen', id: 'context' }, 'trial');
+  await wait();
+  check(last().kind === 'screen' && last().id === 'context' && !find('[aria-label$=" 검토"]') && !calls.some(c => c.id === 'distill'),
+    '합친 옛 화면의 속성에서는 추천 담당을 따로 찾지 않음');
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'off' });
+  await wait();
+  check(detailText().includes('설치 상태') && !find('[aria-label$=" 검토"]'), '꺼진 앱의 추천은 검토할 수 없음');
+  press('Escape');
+  AP.openAppProperties({ kind: 'installed', id: 'company-brain' });
+  await wait();
+  check(document.querySelectorAll('[aria-label="지식 정리 검토"]').length === 1 && !posts.length, '지식 정리 담당은 컴퍼니 브레인의 속성에서 한 번만 추천');
+  press('Escape');
   AP.openAppProperties({ kind: 'installed', id: 'news' });
   await wait();
   check(detailText().includes('공지 작성') && detailText().includes('공지 검토') && !detailText().includes('다른 앱') &&
@@ -285,6 +293,8 @@ async function run() {
   check(label('담당 추천 검토').textContent.includes('<i>새 소식') && !find('i', label('담당 추천 검토')),
     '추천 역할에 있는 태그를 실행하지 않음');
   change('담당 선택 방식', 'existing');
+  check(['새 글 요약', '앱 사건 · 새 글이 올라왔습니다.', '지식 조회'].every(x => label('담당 추천 검토').textContent.includes(x))
+    && !/post\.created|knowledge_get/.test(label('담당 추천 검토').textContent), '담당을 만들기 전에 업무, 사건, 권한을 앱이 선언한 이름으로 표시');
   change('연결할 에이전트', 'reporter');
   change('담당 변경 이유', '공지 검토를 맡깁니다.');
   label('담당 변경 확인').click();
@@ -301,9 +311,17 @@ async function run() {
     posts[0].revision === 'v2' && !('sponsor_member' in posts[0]) && posts[0].apply && posts[0].op_key &&
     label('담당 추천 검토').textContent.includes('연결했습니다.'), '기존 담당에는 앱 요청 권한만 연결');
   press('Escape');
+  connected = [{ key: 'reporter', name: '기존 담당' }];
+  await review('공지 작성');
+  check(label('업무를 맡을 에이전트') && label('담당 추천 검토').textContent.includes('앱 사건 · 새 글이 올라왔습니다.')
+    && label('담당 추천 검토').textContent.includes('지식 조회') && !/post\.created|knowledge_get/.test(label('담당 추천 검토').textContent),
+    '연결된 담당의 추천 업무에도 사건과 권한을 이름으로 표시');
+  press('Escape');
+  connected = [];
   await review('공지 검토');
   change('담당 선택 방식', 'new');
   await wait();
+  check(!/추천 업무|필요한 권한/.test(label('담당 추천 검토').textContent), '앱이 업무와 권한을 적지 않은 추천에는 빈 줄을 만들지 않음');
   change('새 담당의 책임자', 'reviewer');
   change('담당 변경 이유', '새 담당을 만듭니다.');
   label('담당 변경 확인').click();

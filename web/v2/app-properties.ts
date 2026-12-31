@@ -133,30 +133,6 @@ function propertyList(items: AppProperty[], app: AppProperties, navigate: (href:
   return [row('', { wide: true }, search('이름으로 찾기', draw)), list];
 }
 
-function recommendationSection(p: AppProperties, navigate: (href: string) => void, signal: AbortSignal): HTMLElement | null {
-  const card = (item: AppProperties) => item.status === 'active' && Array.isArray(item.recommendations)
-    ? recommendedAgents(item.id, item.title, item.recommendations, navigate) : null;
-  if (p.kind === 'installed') return card(p);
-  // 수집·증류는 앱 찾기에서 하나의 화면이다. 추천의 원본과 판은 그중 증류 앱에서 직접 확인한다.
-  // 같은 이름의 독립 앱이나 수집·증류 화면을 열 권한만으로는 추천을 표시하지 않는다.
-  if (p.id !== 'context' || p.status !== 'active') return null;
-  const slot = document.createElement('div');
-  const query = new URLSearchParams({ kind: 'installed', id: 'distill' });
-  if (p.session_id) query.set('session_id', p.session_id);
-  void api(path + '?' + query, { signal, cache: 'no-store' }).then((detail: AppProperties) => {
-    if (signal.aborted || detail?.kind !== 'installed' || detail.id !== 'distill' ||
-        (detail.origin !== 'builtin' && detail.origin !== 'modified') ||
-        (detail.session_id ?? null) !== (p.session_id ?? null)) return;
-    const group = card(detail);
-    if (group) slot.replaceWith(group);
-  }).catch(() => { /* 원본 앱이 없거나 비공개이면 현재 화면의 속성은 그대로 유지한다. */ })
-    .finally(() => { if (!signal.aborted && slot.isConnected) {
-      if (p.groups.some(g => g.items.length)) slot.remove();
-      else slot.replaceWith(none('표시할 항목이 없습니다.'));
-    } });
-  return slot;
-}
-
 /** 이력은 서버의 쪽 단위로 읽는다. 새 쪽을 받아도 지금까지 읽은 항목과 검색어를 유지한다. */
 function propertyGroup(p: AppProperties, group: AppProperties['groups'][number], navigate: (href: string) => void, signal: AbortSignal) {
   if (!group.more) return propertyList(group.items, p, navigate);
@@ -209,7 +185,8 @@ function render(p: AppProperties, navigate: (href: string) => void, signal: Abor
   const settings = p.enabled !== false && settingsRoute(p.settings), home = !settings && p.enabled !== false && settingsRoute(p.home);
   const scope = p.origin === 'builtin' && p.kind === 'installed' ? scopedTrash(p.id) : null;
   const trash = p.kind === 'screen' ? trashEntry(p.id) : scope ? { href: scope.href, name: p.title + ' 휴지통' } : null;
-  const recommendations = recommendationSection(p, navigate, signal);
+  const recommendations = p.kind === 'installed' && p.status === 'active' && Array.isArray(p.recommendations)
+    ? recommendedAgents(p.id, p.title, p.recommendations, navigate) : null;
   const manage = p.kind === 'installed' && p.can_toggle === true && typeof p.enabled === 'boolean';
   const action = manage ? button(p.enabled ? '끄기' : '켜기', async (b) => {
     const current = () => b.isConnected && !signal.aborted;

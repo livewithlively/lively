@@ -10,6 +10,8 @@ export interface DutyList {
   revision: string;
   duties: Routine[];
   app_tools?: WorkApp[];
+  /** 앱의 추천으로 만든 업무와 그 앱. 지운 앱은 이름이 없다. */
+  offers?: Record<string, { title: string | null }>;
   editable: boolean;
   apply_allowed: boolean;
   management?: WorkManagement;
@@ -235,8 +237,10 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
     save.onclick = () => { void request('save'); };
     remove.onclick = () => { void request('remove'); };
     undo.onclick = () => { void request('undo'); };
+    const offer = current && data.offers?.[current.key];
     replaceKids(body, el('div', { class: 'ag-rts' },
       managementLine(data.management),
+      offer ? el('div', { class: 'ag-rt-s' }, '추천한 앱: ' + (offer.title || '지운 앱')) : null,
       el('div', { class: 'ag-f-row' }, lab('업무 선택', chosen), current ? inspect : null,
         current && run ? start : null),
       el('div', { class: 'ag-f-row' }, lab('이름', title), lab('실행 시간 상한(분)', timeout), lab('켜기', enabled)),
