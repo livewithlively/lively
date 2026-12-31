@@ -64,6 +64,13 @@ test("종료된 구간의 뒤늦은 신호는 현재 구간을 닫지 않는다"
     assert.equal(turnTransition(active,{ action }), action);
     assert.equal(turnTransition(null,{ action }), "ignore");
   }
+  // 대화가 통째로 닫혀도 답을 마치고 맡긴 작업만 남은 요청은 끝난 것이다. 그 요청 하나를 멈춘 것은 다르다.
+  const answered={...active,state:"finishing"} as const;
+  for (const action of ["cancel","failed","done"] as const) {
+    assert.equal(turnTransition(answered,{ action }), "done");
+    assert.equal(turnTransition(answered,{ action, event: active.event }), action);
+    assert.equal(turnTransition({...active,state:"waiting"},{ action }), action);
+  }
   assert.equal(turnTransition(active, { action: "phase", event: "old", phase: "idle" }), "ignore");
   assert.equal(turnTransition(active,phase("waiting")), "waiting");
   assert.equal(turnTransition(active,phase("busy")), "ignore");

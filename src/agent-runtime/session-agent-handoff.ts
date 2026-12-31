@@ -8,6 +8,7 @@ import { getSessionState, reopenForAgent, rowToState, type SessionState } from "
 import { convIdFromTranscriptPath } from "../sessions/conv-mapping.js";
 import { getMember } from "../org/store/members.js";
 import { getStored, workspace } from "./session-asset-access.js";
+import { openingTask } from "../node/task-origin.js";
 
 /** viewers는 담당을 고를 때 대화를 볼 수 있던 사람을 가리는 재료다. 원래 담당으로 돌아갈 때 원본을 새로 보게 되는 사람이 있는지 견준다. */
 export type AgentHandoff = { from: string | null; followedDefault?: true; audience: string; viewers?: { invites: string[]; project: number | null }; prepared?: string; emptySource?: string };
@@ -123,7 +124,8 @@ async function checkUnused(db: Db, s: SessionState, mapped: string | null, reope
     [workspace(),s.id,s.owner])).rows[0];
   const again = reopened || !!known?.reopened;
   const busy = !again && !known?.recorded && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
-  if (busy || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
+  // 위탁은 지시를 받고 열렸지만 그 요청을 업무 실행에 적는다.
+  if (busy || await openingTask(s, db) !== null || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
       AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3),$2)
     UNION ALL SELECT 1 FROM org_session_state WHERE tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
     UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT (status='queued' AND attempts=0)

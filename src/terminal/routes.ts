@@ -2151,6 +2151,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       }
       //  #6706 — 닿지 않는 컴퓨터면 실행권도 거둔다. 남겨 두면 그 컴퓨터가 돌아왔을 때 지운 세션이 이어서 돈다.
       await finish({ forget: true, cutLease: !killed, offline: !online });
+      if (st) void recordNotice(String(id), () => applyNotice(String(id), st.owner, { action: "cancel" }));
       //  이 경로는 노드에 kill 을 **릴레이**하므로 게이트웨이 killSession 을 안 거친다 — 인스턴스는 여기서 닫는다(#1954 후속).
       await closeSessionAppInstances(id, "kill").catch((e) => logger.warn({ err: e, id }, "앱 인스턴스 닫기 실패(비치명)"));
       forgetTenantMap();
@@ -2172,6 +2173,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         const finish = await prepareSessionTermination(st.id, { owner: st.owner, nodeId: st.node_id ?? null, created: st.created });
         if (!await sessionGone(st.id)) throw new HttpError(409, "이 대화가 다시 열렸습니다. 새로고침한 뒤 다시 시도해 주세요.");
         await finish(reclaim ? { stopBy: idOf(u) } : { forget: true });
+        void recordNotice(st.id, () => applyNotice(st.id, st.owner, { action: "cancel" }));
         if (reclaim) { res.json({ ok: true, reclaimed: true }); return; }
         await closeSessionAppInstances(req.params.id, "kill").catch((e) => logger.warn({ err: e, id: req.params.id }, "앱 인스턴스 닫기 실패(비치명)"));
         forgetTenantMap();
@@ -2186,6 +2188,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #4783 — 보관(회수)은 **사람이 멈춘 것**이다(세션 [종료]·보관 · 프로젝트 아카이브·정리 · 관리 화면 [회수]). 끝난 사유로 남긴다 —
     //   화면이 이 세션을 «지난 세션» 으로 접는 근거다(시스템이 끈 세션은 끄기 직전 모습 그대로 둔다). 완전 삭제는 행이 사라지니 안 적는다.
     await killSession(u, req.params.id, { admin, preserveState: reclaim, ...(reclaim ? { end: { why: "stop" as const, by: idOf(u) } } : {}) });
+    // 끝난 사유를 먼저 적었으므로 런처가 뒤늦게 보내는 종료 보고는 하던 요청을 닫지 않는다.
+    if (desired) void recordNotice(desired.id, () => applyNotice(desired.id, desired.owner, { action: "cancel" }));
     if (!reclaim) forgetTenantMap(); // 회수(복원 가능)는 소속을 남긴다 — 복원 세션이 제 워크스페이스로 돌아가야 한다
     res.json({ ok: true });
   })));

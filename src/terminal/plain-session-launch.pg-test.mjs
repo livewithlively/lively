@@ -14,6 +14,7 @@
 //        · 파일은 없는데 요청한 기록이 있다 / 파일이 있는지 확인하지 못했다 → 409. 아무것도 띄우지 않는다
 //        · 복제하거나 이어 연 대화에서 아직 말을 하지 않았다   → 원래 대화에 이력이 없어도, 초대받은 사람이 복제했어도 409. 이어받은 문답을 잃지 않는다
 //        · 코덱스는 말을 하기 전에 번호를 알리지 않는다        → 담당을 저장하는 자리에서 409. 대화는 켜진 채로 둔다
+//   E   요청을 처리하는 중에 사람이 대화를 종료하거나 지우거나 휴지통으로 보낸다. 이미 꺼진 대화도 같다 → 그 요청을 바로 닫는다. 답을 마쳤으면 완료다
 import "../../scripts/test-apps-root.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -212,5 +213,26 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
     const no = await inT(() => changeSessionAgent({userId:"alpha"}, codex, "liv")).then(() => null, e => e), entry = await entryOf(codex), [row] = await sql("SELECT exited_at FROM org_session_state WHERE id=$1", [codex]);
     chk("A2 ★ 지난 기록에서 이어 연 코덱스 대화는 말을 하기 전에 담당을 저장하는 자리에서 막고 켜진 채로 둔다", no?.status === 409 && no.body?.code === "handoff_history" && /말을 한 번 주고받은 뒤/.test(no.message)
       && entry.parent_id === talk && row.exited_at === null && !(await sql("SELECT 1 FROM org_session_assets WHERE session_id=$1", [codex])).length, {no:no?.message, entry, row});
+    // 하네스가 끝 보고를 하지 못한 채 꺼져도 하던 요청이 «실행 중»으로 남지 않는다.
+    const {applyNotice, observeInput} = await mod("agent-runtime/session-ledger.js"), {getSessionState} = await mod("sessions/session-state.js");
+    const ledger = id => sql("SELECT r.state,r.settings->>'closed' AS why,(SELECT bool_and(s.ended_at IS NOT NULL) FROM session_run_segment s WHERE s.run_id=r.id) AS segments FROM session_run r WHERE r.session_id=$1", [id]);
+    const {applySessionTrashOp} = await mod("sessions/session-trash-ops.js");
+    for (const [name, off, query, phase, want] of [
+      ["E1 ★ 켜져 있는 대화를 종료하면", false, "?reclaim=1", null, "cancelled"], ["E1 ★ 켜져 있는 대화를 지우면", false, "", null, "cancelled"],
+      ["E2 ★ 이미 꺼진 대화를 종료하면", true, "?reclaim=1", null, "cancelled"], ["E2 ★ 이미 꺼진 대화를 지우면", true, "", null, "cancelled"],
+      ["E4 ★ 답을 마치고 맡긴 작업만 남은 대화를 종료하면", false, "?reclaim=1", {action:"phase", phase:"idle", bg:1}, "done"],
+      ["E5 ★ 켜져 있는 대화를 멈추고 휴지통으로 보내면", false, {op:"trash", stopLive:true}, null, "cancelled"],
+      ["E5 ★ 이미 꺼진 대화를 완전히 지우면", true, {op:"purge"}, null, "cancelled"],
+    ]) {
+      const id = number(), input = {kind:"human", label:"하던 대화", rootKey:"personal", subpath:"", harness:"codex", autoApprove:false, flags:{}, preissued:await issue(id)};
+      await inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web"));
+      await inT(async () => observeInput(await getSessionState(id), "m1", false, undefined, {request:"m1"}));
+      if (phase) await inT(() => applyNotice(id, "alpha", {...phase, event:"m1", request:"m1"}));
+      const before = (await ledger(id)).map(r => r.state).join(); if (off) fs.rmSync(path.join(at("alive"), id));
+      const {status} = typeof query === "string" ? await press("DELETE", id + query)
+        : {status:(await inT(() => applySessionTrashOp(user, "alpha", query.op, [id], query))).done.includes(id) ? 200 : 409};
+      const closed = await until(async () => (await ledger(id)).every(r => r.segments), 4_000), now = await ledger(id);
+      chk(`${name} 하던 요청을 바로 ${want === "done" ? "완료로" : "취소로"} 닫는다`, status === 200 && before === (phase ? "finishing" : "running") && closed && now.length === 1 && now[0].state === want && now[0].why === null, {status, before, now});
+    }
   } finally { server.closeAllConnections?.(); server.close(); }
 }).finally(() => fs.rmSync(root, {recursive:true, force:true}));

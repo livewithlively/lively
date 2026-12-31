@@ -897,6 +897,19 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
+  test("E3 노드에서 도는 대화를 종료하거나 지우면 하던 요청도 바로 닫는다. 컴퓨터가 꺼져 있어도 지운 대화의 요청은 닫는다",async()=>{
+    const {observeInput}=await import(D+"/agent-runtime/session-ledger.js"), {getSessionState}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-closing"), erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`), rows=id=>sql("SELECT state,ended_at IS NOT NULL AS over FROM session_run WHERE session_id=$1",[id]).then(r=>r.rows);
+    const asked=async()=>{ const s=await live(pc); await observeInput(await getSessionState(s.id),"m1",false,undefined,{request:"m1"}); assert.deepEqual(await rows(s.id),[{state:"running",over:false}]); return s; };
+    try {
+      for (const [name,close] of [["종료",shelve],["삭제",erase]]) {
+        const s=await asked(); await close(s); await until(name+" 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
+        assert.deepEqual(await rows(s.id),[{state:"cancelled",over:true}],name);
+      }
+      const s=await asked(); pc.ws.terminate(); await until("끊김",()=>!nodeSupports(pc.id,"exec"));
+      await erase(s); await until("꺼진 컴퓨터의 대화를 지운 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
+    } finally { await sql("DELETE FROM session_run_segment WHERE run_id IN (SELECT id FROM session_run WHERE owner=$1)",[P]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+  });
   test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다. 번호가 없으면 대화를 닫기 전에 막는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const pc=await computer(P+"-idle"), key="idle-"+P, next="idle2-"+P; for (const k of [key,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[k,P]);

@@ -71,6 +71,7 @@ const closedNames = new Map(Object.entries({
   stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
   quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
   unsent: '대화에 전달되지 않았습니다.', silent: '내 컴퓨터에서 오던 보고가 끊겼습니다.',
+  ended: '끝났다는 보고 없이 대화가 종료됐습니다.',
 }));
 // Antigravity에는 요청을 받은 때 알리는 훅이 없다. 요청마다 나누어 적을 수 없는 까닭을 보인다.
 const noReceipt = (harness?: string) => harness === 'antigravity' ? 'Antigravity는 요청을 받았다는 신호를 보내지 않습니다.' : '';
