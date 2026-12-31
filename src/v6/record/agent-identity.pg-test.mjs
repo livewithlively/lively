@@ -418,6 +418,13 @@ try {
   const names = { plain: await listDashMembers(), withAgents: await listDashMembers({ agents: true }) };
   chk("F10 이름 맵 — 기본은 사람만 · agents=1 이면 에이전트 구성원(kind agent)도",
     !names.plain.some((m) => m.id === "agent-id-a") && names.withAgents.some((m) => m.id === "agent-id-a" && m.kind === "agent" && m.display_name === "에이전트 가"), names.withAgents.map((m) => m.id));
+  //  새로 맡길 수 있는 상대만 고르게 하는 값이다 — 멈추거나 물러난 에이전트의 이름은 지난 기록에 필요해 계속 싣는다.
+  const listed = async () => (await listDashMembers({ agents: true })).find((m) => m.id === "agent-id-a");
+  const stages = {};
+  for (const stage of ["paused", "retired", "working"]) { await define({ key: "id-a", stage }); stages[stage] = await listed(); }
+  chk("F10a 이름 맵 — 멈춤 · 물러남이면 active 가 false · 되살리면 true · 이름은 계속 싣고 사람에게는 붙이지 않는다",
+    stages.paused?.active === false && stages.retired?.active === false && stages.working?.active === true && stages.retired?.display_name === "에이전트 가"
+      && names.withAgents.filter((m) => m.kind !== "agent").every((m) => !("active" in m)), stages);
 
   // ── W2 · W1 롤 창 ──
   await sql(`ALTER TABLE agent RENAME COLUMN requesters TO requesters_gone`);

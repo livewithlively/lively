@@ -78,7 +78,8 @@ async function run() {
     P.showProductNavigation(pane, route);
     return host.querySelector('nav');
   };
-  const links = () => [...host.querySelectorAll('nav a')];
+  const links = () => [...host.querySelectorAll('.v2-product-links a')];
+  const views = () => [...host.querySelectorAll('.v2-product-views a')];
   const href = word => links().find(a => a.textContent === word)?.getAttribute('href');
   const chosen = () => links().filter(a => a.hasAttribute('aria-current')).map(a => a.textContent).join();
   check(show('#/k/fixture?version=3')?.getAttribute('aria-label') === '컴퍼니 브레인' && chosen() === '지식', '옛 지식 주소에서 제품 앱 탐색');
@@ -141,9 +142,34 @@ async function run() {
     '접힌 메뉴의 컴퍼니 브레인 이름 전체 표시');
   rail.remove();
   show('#/agents/report?tab=work');
-  check(href('세션 목록') && href('세션 이력') && href('자동화') && href('공통 설정'), '에이전트가 제공하는 대화·이력·자동화·설정');
+  check(href('세션') === '#/app/terminal' && href('자동화') && href('공통 설정') && !views().length, '에이전트가 제공하는 세션·자동화·설정');
+  check(['세션 목록', '세션 이력', '지난 세션'].every(x => !href(x)), '세션 화면은 메뉴 한 칸에 모음');
+  show('#/app/sessions');
+  check(chosen() === '세션' && views().map(a => a.textContent).join() === '목록,이력,지난 세션' &&
+    views().filter(a => a.getAttribute('aria-current') === 'page').map(a => a.textContent).join() === '이력', '세션 안에서 목록·이력·지난 세션을 고름');
+  check(views().map(a => a.getAttribute('href')).join() === '#/app/terminal,#/app/sessions,#/archive', '세션의 기존 주소 유지');
+  views()[2].focus();
+  show('#/archive?q=report');
+  check(document.activeElement === views()[2] && views()[2].getAttribute('href') === '#/archive?q=report', '보기를 바꿔도 같은 자리에 초점 유지');
   show('#/automation');
   check(chosen() === '자동화' && href('에이전트') === '#/agents/report?tab=work', '담당별 업무 복귀');
+  check(href('세션') === '#/archive?q=report' && !views().length, '다른 화면에 다녀오면 마지막으로 본 세션 화면으로');
+  config('agent-record').modules.archive = false;
+  show('#/app/terminal');
+  check(views().map(a => a.textContent).join() === '목록,이력', '꺼진 화면은 보기에서도 제외');
+  config('agent-record').modules.archive = undefined;
+  config('agent-record').modules['ai-session'] = false;
+  show('#/agents');
+  check(href('지난 세션') === '#/archive?q=report' && !href('세션'), '하나만 남으면 그 화면의 이름으로 표시');
+  config('agent-record').modules['ai-session'] = undefined;
+  for (const width of [390, 768, 1440]) {
+    host.style.width = width + 'px';
+    const menu = show('#/app/sessions'), choice = menu.querySelector('.v2-product-views');
+    const box = choice.getBoundingClientRect();
+    check(menu.scrollWidth <= width + 1 && box.right <= width + 1 && [...choice.children].every(a => a.scrollWidth <= a.clientWidth + 1) &&
+      [...menu.querySelectorAll('.v2-product-links a')].every(a => a.getBoundingClientRect().height >= 44), width + 'px에서 세션 보기가 잘리지 않음');
+    menu.remove();
+  }
   for (const route of ['#/i/sources', '#/app-grant/knowledge', '#/open/projects', '#/s/abc', '#/', '#/connect']) {
     check(!show(route), route + '에서 다른 제품의 메뉴가 남았습니다.');
   }
@@ -169,7 +195,7 @@ async function run() {
   check(!P.appShown(P.appByKey('passwords')), '브라우저 사용 중지 반영');
   return true;
 }
-const styles = ['../public/styles/40-v2.css', '../public/styles/47-v2-rail.css', '../apps/builtin/agile/ui/agile.css']
+const styles = ['../public/styles/40-v2.css', '../public/styles/47-v2-rail.css', '../public/styles/91-controls.css', '../apps/builtin/agile/ui/agile.css']
   .map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
 const html = '<!doctype html><meta charset="utf-8"><style>' + styles + '</style><pre id="out">PENDING</pre><script>' +
   bundle.replaceAll('</script', '<\\/script') + '\n(' + run.toString() + ')().catch(e => ({ error: e.stack })).then(v => document.querySelector("#out").textContent = JSON.stringify(v) + "ENDRESULT");</script>';

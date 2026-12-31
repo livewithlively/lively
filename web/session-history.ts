@@ -406,6 +406,6 @@ export type HistTab = 'find' | 'journal' | 'list';
 export const HIST_TABS: ReadonlyArray<{ key: HistTab; label: string; hint: string; icon: string }> = [
   { key: 'find', label: '대화 찾기', hint: '지난 대화에서 그 말을 찾아 그 자리로 갑니다', icon: 'search' },
   { key: 'journal', label: '작업 일지', hint: '언제 무슨 일을 했고 무엇이 남았는지 봅니다', icon: 'timeline' },
-  { key: 'list', label: '세션 목록', hint: '실행 중인 세션과 기록만 남은 세션을 한 목록으로 봅니다', icon: 'list' },
+  { key: 'list', label: '모든 세션', hint: '실행 중인 세션과 기록만 남은 세션을 한 목록으로 봅니다', icon: 'list' },
 ];
 export const readHistTab = (v: unknown): HistTab => (v === 'journal' || v === 'list' ? v : 'find');

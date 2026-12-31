@@ -19,8 +19,7 @@ import { handsTile } from './hands.js';
 import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
 import { retirementReview, slackConditions } from './connections.js';
-import { dutyManager } from './duties.js';
-import { triggerManager } from './triggers.js';
+import { workList, workView } from './work-list.js';
 import { leaderManager, memoryProgress, personalMemory } from './memory.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
@@ -503,14 +502,13 @@ function tabWork(o: J, openD: (id: number) => void, redraw: () => void, connecti
   const sessions = o.spec?.sessions;
   const spec = { ...o.spec, sponsor_member: o.agent.sponsor, node: o.spec?.run?.node };
   return el('div', { class: 'ag-grid' },
+    ...(mayManage ? workList(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
+      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined, connections) : [workView(o.spec?.routines)]),
     tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null),
       Number.isInteger(sessions) ? el('small', { class: 'ag-mute' }, `최근 7일 이 에이전트로 일한 세션 ${sessions}개`) : null,
       el('button', { class: 'ag-btn', type: 'button', onclick: () => openSessionRuns({ agent: o.agent.key }) }, '실행 이력'),
       runs.length ? el('div', { class: 'ag-list' }, runs.map(runRow)) : empty('최근 실행한 업무가 없습니다.')),
     tile('w2 h3', head('결정', 'bolt', 'blue', `${ds.length}건`), ds.length ? el('div', { class: 'ag-rows' }, ds.map((d) => decisionRow(d, openD))) : empty('아직 결정이 없어요.')),
-    mayManage ? dutyManager(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
-      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined) : null,
-    mayManage ? triggerManager(o.agent.key, spec, connections) : null,
     tile('w3', head('무엇을 혼자 정하나', 'sliders', ''),
       rights.length ? el('div', { class: 'ag-list' }, rights.map((r) => el('div', { class: 'ag-li' }, dot(r.tier === 'sole' || r.tier === 'post_review' ? 'live' : r.tier === 'forbidden' ? 'bad' : 'watch'),
         el('span', {}, el('strong', {}, area(r.area)), el('small', {}, `${TIER_LABEL[r.tier] ?? r.tier}${r.ratifier ? ` · ${who(r.ratifier)} 승인` : ''}${r.monitor ? ` · ${who(r.monitor)} 확인` : ''}`)))))

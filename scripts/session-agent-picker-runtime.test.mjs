@@ -141,7 +141,7 @@ async function run() {
   const select = $('.v2-run-agent'), send = $('.v2-launch-send'), draft = $('.v2-launch-in');
   const press = (key, init = {}) => document.activeElement.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
-  const choose = (i, expected = 3) => {
+  const choose = (i, expected = 2) => {
     if (phone) {
       $('.v2-phone-home-run-toggle')?.click();
       $('[data-run-axis="v2-run-agent"]').click();
@@ -158,8 +158,8 @@ async function run() {
   await until(() => !select.hidden && !$('.v2-run-prov').disabled, '담당 선택기 읽기');
   check(select.value === '' && select.options[0].label.includes('리브'), '기본 담당 표시');
   if (phone) check($('.v2-phone-home-run-toggle')?.textContent.includes('리브'), '접힌 실행 설정에도 새 대화의 실제 기본 담당 표시');
-  check(select.options.length === 3 && select.options[1].value === 'reviewer' && select.options[2].value === 'liv',
-    '기본값을 따르는 선택과 구별해 유효한 후보만 한 번씩 표시');
+  check(select.options.length === 2 && select.options[1].value === 'reviewer',
+    '기본 담당을 포함해 유효한 후보를 한 번씩만 표시');
   const project = $('.v2-dest-in');
   project.focus();
   project.value = '#73';
@@ -181,7 +181,7 @@ async function run() {
     agent.click();
     const rows = document.querySelectorAll('.v2-run-phone-menu [role=menuitemradio]');
     press('ArrowDown');
-    check(document.activeElement === rows[2], '휴대폰 담당 메뉴에서 방향키로 다른 후보에 이동');
+    check(rows.length === 2 && document.activeElement === rows[0], '휴대폰 담당 메뉴에서 방향키로 다른 후보에 이동');
     press('Escape');
     check(document.activeElement === agent && !document.querySelector('.v2-run-phone-menu') && preserved(),
       '후보 선택을 취소하면 담당과 초안을 유지하고 원래 단추로 복귀');
@@ -313,19 +313,16 @@ async function run() {
   picker.resetAgent();
   check(!Object.hasOwn(picker.value(), 'agentKey'), '프로젝트도 이전 담당 초기화');
   picker.destroy();
-  // 리브만 있는 새 웍스에서도 이 대화를 리브에게 직접 배정할 수 있다.
+  // 리브만 있는 새 웍스에서도 담당 칸은 리브로 정해져 있다.
   mode = 'only-default';
   const solo = SA.createRunPicker({ chooseAgent: true });
   host.replaceChildren(solo.el);
   await until(() => !$('.v2-run-agent').hidden, '기본 담당만 있는 웍스');
   const options = $('.v2-run-agent').options;
-  check(options.length === 2 && options[0].label !== options[1].label && !Object.hasOwn(solo.value(), 'agentKey'),
-    '기본 담당을 따르거나 지금의 리브를 직접 지정할 수 있다');
-  choose(1, 2);
-  await SA.spawnSession('리브에게 직접 요청', { run: solo.value() });
-  check(sent[4].agent_key === 'liv' && sent[4].path === '/api/ui/terminal/sessions', '직접 고른 기본 담당을 명시적으로 전달');
-  solo.resetAgent();
-  check(!Object.hasOwn(solo.value(), 'agentKey'), '리브 지정이 다음 세션으로 이어지지 않음');
+  check(options.length === 1 && options[0].label.includes('리브') && !Object.hasOwn(solo.value(), 'agentKey'),
+    '담당이 한 명이면 리브 한 줄만 보인다');
+  await SA.spawnSession('리브에게 요청', { run: solo.value() });
+  check(!Object.hasOwn(sent[4], 'agent_key') && sent[4].path === '/api/ui/terminal/sessions', '기본 담당은 배정을 따로 싣지 않는다');
   solo.destroy();
   mode = 'normal';
   let changed = '보존';
@@ -503,23 +500,15 @@ async function run() {
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   await save(second, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '기본 담당 선택 시 연결 해제');
-  expectedAgent = 'liv';
-  const pin = await edit();
-  pin.value = 'liv';
-  pin.dispatchEvent(new Event('change', { bubbles: true }));
-  check(panel().textContent.includes('기본 담당이 바뀌어도') && !panel().textContent.includes('새 담당의 권한'),
-    '같은 담당을 고정할 때는 교체 안내 대신 고정 효과만 표시');
-  await save(pin, 'liv');
-  check(assigned === 'liv' && !panel() && writes.at(-1).endsWith('/attach'), '기본 담당을 직접 지정하면 세션에 고정');
+  // 이전 판에서 리브를 직접 지정한 대화도 같은 한 줄로 보이고, 고르지 않으면 바뀌지 않는다.
+  assigned = 'liv';
   const explicit = await edit();
-  check(explicit.value === 'liv' && [...explicit.options].filter(o => o.value === 'liv').length === 1,
-    '리브를 직접 맡긴 대화에는 명시한 담당이 한 번만 표시된다');
-  explicit.value = '';
-  explicit.dispatchEvent(new Event('change', { bubbles: true }));
-  check(panel().textContent.includes('기본 담당을 따릅니다') && !panel().textContent.includes('새 담당의 권한'),
-    '다시 따를 때도 동일 인물 여부를 구분');
-  await save(explicit, '');
-  check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '리브 고정을 해제하고 기본 담당을 따름');
+  check(explicit.value === '' && explicit.selectedOptions[0].label.includes('리브') && ![...explicit.options].some(o => o.value === 'liv'),
+    '리브를 직접 맡긴 대화에도 리브는 한 줄로 표시된다');
+  const written = writes.length;
+  document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  await until(() => !panel(), '바꾸지 않고 닫기');
+  check(writes.length === written && assigned === 'liv', '열어 보기만 하면 저장한 담당이 그대로다');
   assigned = 'stale';
   const stale = await edit();
   check(stale.selectedOptions[0].disabled && !panel().textContent.includes('내부 실행 안내문'), '요청할 수 없는 이전 담당은 선택지에서 구분');

@@ -101,7 +101,7 @@ export const APPS: AppDef[] = [
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES.concat(BRAIN_NAMES) },
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).
-  { key: 'sessions', title: '세션 이력', desc: '지난 대화에서 말 찾기 · 한 일 일지 · 세션 목록', route: 'sessions', tab: 'terminal', icon: 'sess', aka: ['대화 찾기', '작업 일지', '대화 기록'] },
+  { key: 'sessions', title: '세션 이력', desc: '지난 대화에서 말 찾기 · 한 일 일지 · 모든 세션', route: 'sessions', tab: 'terminal', icon: 'sess', aka: ['대화 찾기', '작업 일지', '대화 기록'] },
   // 설정 — 앱 목록에서 **뺐다**(#2199, 원준 2026-08-27 "앱에 설정을 없애고 … 모달 사이드바에 고급설정 하나 만들어서").
   //  설정은 할 일이 있는 화면이 아니라 환경을 손보는 자리라, 문은 [나] 창 발치의 [전체 설정] 하나다(#6702. 같은 문이 둘이면 어느 쪽이
   //  진짜인지 화면이 말하지 못한다). 줄은 남긴다 — 위 hidden 주석. 주소(#/system…)는 탭이 아니라 창으로 열린다(v2/main.ts onHash).
@@ -476,11 +476,11 @@ export function openLaunchpad(): void {
     if (!rows.length) return;
     body.querySelector('.v2-pad-empty')?.remove();
     body.append(el('details', { class: 'v2-pad-sec v2-pad-hid', 'data-group': 'inactive', open: !!q },
-      el('summary', { class: 'v2-pad-sec-h v2-pad-hid-sum', text: '실행할 수 없는 앱 ' + rows.length }),
+      el('summary', { class: 'v2-pad-sec-h v2-pad-hid-sum', text: (rows.every(a => a.status === 'disabled') ? '꺼진 앱 ' : '실행할 수 없는 앱 ') + rows.length }),
       el('div', { class: 'v2-pad-grid' }, rows.map(a =>
         el('button', { class: 'v2-pad-item', type: 'button', 'aria-label': a.title + ' 앱 속성', title: '앱 속성',
           onclick: () => openAppProperties(a, undefined, closeLaunchpad) },
-        el('span', { class: 'v2-pad-ico' }, lineIcon('info')), el('b', { text: a.title }),
+        el('span', { class: 'v2-pad-ico' }, appGlassIcon(appByKey(a.id)?.icon ?? builtinAppIcon(a.id, true))), el('b', { text: a.title }),
         el('span', { class: 'v2-pad-badge', text: appState(a) }))))));
   };
   const draw = () => {

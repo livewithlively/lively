@@ -332,7 +332,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     // 필드 그리드(2열): 좌(상태·기간·시간추적) 우(담당자·우선순위·태그)
     main.append(el('div', { class: 'pjv-tm-fields' },
       pjvtmFieldRow('◎', '상태', pjvtmStatusField(t, refresh, d.list)),
-      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, refresh)),
+      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, d.project?.id, refresh)),
       pjvtmFieldRow('🗓', '기간', pjvtmDatesField(t, refresh)),
       pjvtmFieldRow('⚑', '우선순위', pjvtmPriorityField(t, refresh)),
       pjvtmFieldRow('⏱', '시간 추적', pjvtmTimeField(d, t, refresh)),

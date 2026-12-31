@@ -226,6 +226,9 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     const stale=await reclaimAs("liv"), current=await reclaimAs("agent-b");
     chk("전환이 먼저 확정되면 이전 탭의 입력과 보관을 거절하고 새 담당만 재개할 수 있다",
       lateInput===409 && !sent && stale===409 && current===200,{lateInput,sent,stale,current});
+    const restartAs=owner=>inT(()=>requireHandoffReclaim(id,owner,undefined,true)).then(()=>200,e=>e.status);
+    const [mine,other]=[await restartAs("alpha"),await restartAs("beta")];
+    chk("바꾼 설정을 적용하는 재개는 대화를 연 사람만 요청할 수 있다",mine===200 && other===409,{mine,other});
     const {sessionAgentSection}=await at("v6/record/session-agent.js");
     const pendingCopy=()=>inT(async()=>(await getStored(id)).applied.agentHandoff);
     chk("대기 중에는 이전 담당에게 다음 담당의 안내를 응답이나 맥락 훅으로 전달하지 않는다",

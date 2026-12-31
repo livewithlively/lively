@@ -18,7 +18,7 @@ const bundle = buildSync({
     "export { injectionShortcuts } from './web/v2/me-auto.ts'",
     "export { setRequestGuard } from './web/lib/net.ts'",
     "export { dutyManager } from './apps/builtin/agent-record/ui/duties.ts'",
-    "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
+    "export { workList } from './apps/builtin/agent-record/ui/work-list.ts'",
     "export { agentCard } from './apps/builtin/distill/ui/agent-card.ts'",
     "export { leaderManager, personalMemory } from './apps/builtin/agent-record/ui/memory.ts'",
     "export { state } from './web/core.ts'",
@@ -327,8 +327,9 @@ async function run() {
   check(!win() && !byLabel('안내문 미리보기'), '다른 앱으로 넘어가면 읽기 전용 안내문과 미리보기가 화면을 가리지 않는다');
   const mount = async () => {
     const host = document.querySelector('#host');
-    host.replaceChildren(RS.dutyManager('agent-a', spec));
-    click('열기', host);
+    const editor = RS.dutyManager('agent-a', spec);
+    host.replaceChildren(editor.root);
+    await editor.open();
     await wait();
     return host;
   };
@@ -473,8 +474,10 @@ async function run() {
   check(!('apps' in last().body.patch.execution) && last().body.patch.execution.tools.includes('report_read'),
     '앱만 기본값으로 복원해도 도구 선택은 유지');
   const openTriggers = async () => {
-    host.replaceChildren(RS.triggerManager('agent-a', spec));
-    click('열기', host);
+    host.replaceChildren(...RS.workList('agent-a', spec));
+    await wait();
+    const saved = [...host.querySelectorAll('.ag-btn')].find(b => b.innerText === '수정' && host.children[1].contains(b));
+    (saved ?? byLabel('새 호출 규칙')).click();
     await wait();
   };
   const canEditTrigger = () => !byLabel('재시도 횟수').matches(':disabled') &&

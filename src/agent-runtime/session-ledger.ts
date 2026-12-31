@@ -134,14 +134,16 @@ export async function lockAgentChange(c:Db, session:string, owner:string): Promi
   return !busy;
 }
 
-/** 오래 열린 탭이 담당을 되돌렸거나 이미 재개한 세션을 닫지 않게 보관 직전에 재확인한다. */
-export function requireHandoffReclaim(session: string, owner: string, agent: unknown): Promise<void> {
+/** 오래 열린 탭이 담당을 되돌렸거나 이미 재개한 세션을 닫지 않게 보관 직전에 재확인한다.
+ * restart 는 담당을 그대로 두고 바꾼 설정을 적용하는 재개다. 본인이 연 대화가 살아 있고 처리할 요청이 없으면 된다. */
+export function requireHandoffReclaim(session: string, owner: string, agent: unknown, restart = false): Promise<void> {
   return withTx(async db => {
     if (!await lockAgentChange(db,session,owner)) {
       throw new HttpError(409, "보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 다시 열어 주세요.", { body: { code: "agent_busy" } });
     }
     const row = await getStored(session,db);
-    if (!row?.applied.agentHandoff || row.ended || row.memberId !== owner || (row.agentKey ?? "") !== agent) {
+    if (!row || row.ended || row.memberId !== owner ||
+        !restart && (!row.applied.agentHandoff || (row.agentKey ?? "") !== agent)) {
       throw new HttpError(409, "담당이나 대화 상태가 바뀌었습니다. 새로고침한 뒤 다시 확인해 주세요.");
     }
   });

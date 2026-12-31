@@ -676,7 +676,7 @@ for (const k of ["fatal", "err"]) if (R[k]) bad(`장면 오류 ${k}`, String(R[k
 const param = (u, k) => new URL(u || "/", "http://x").searchParams.get(k);
 
 // R1
-same(R.tabs, [["대화 찾기", "true"], ["작업 일지", "false"], ["세션 목록", "false"]], "R1 가로탭 셋 · 처음엔 「대화 찾기」");
+same(R.tabs, [["대화 찾기", "true"], ["작업 일지", "false"], ["모든 세션", "false"]], "R1 가로탭 셋 · 처음엔 「대화 찾기」");
 same(R.panelsHidden, [false, true, true], "R1 켜진 탭의 칸만 보인다");
 same(R.lazy, { journal: 0, live: 0, journalKids: 0, listKids: 0 }, "R1 안 연 탭은 그리지도 부르지도 않는다");
 // R2

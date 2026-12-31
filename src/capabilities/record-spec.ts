@@ -489,7 +489,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_duties", tool: "agent_duties", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/duties" },
     title: "맡은 업무",
-    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다.",
+    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다. 예약이 있는 업무의 다음 시각과 지난 결과는 schedule에 업무 이름별로 있습니다.",
     input: { agent: dutyEdit.agent },
   },
   {
@@ -561,7 +561,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "change_review", tool: "change_review", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/changes/:id/judge" },
     title: "변경안 판정",
-    description: "대기 중인 변경안을 승인 · 반려한다. 사람은 화면(판정함)에서 한다 — 판정 주체(결정권 표의 승인 주체 · 책임자)나 관리자가 승인 · 반려하며, 반려에는 이유가 있어야 한다. 믿음은 주장 · 확신을 고쳐서 채택할 수 있고, 결정은 다른 선택지를 골라 승인할 수 있다(이유 필수). 세션에서는 결정권 표에 승인 주체로 지정된 에이전트만 부른다 — 다른 에이전트가 낸 변경안을 근거와 견주어 판정하고, 자기가 낸 변경안은 판정하지 못한다. 그 밖의 세션에서는 거절된다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(이미 낸 변경안이면 같은 내용을 apply 로 다시 내고 앞의 것은 거둔다).",
+    description: "대기 중인 변경안을 승인 · 반려한다. 사람은 화면(에이전트 ▸ 승인 요청)에서 한다 — 판정 주체(결정권 표의 승인 주체 · 책임자)나 관리자가 승인 · 반려하며, 반려에는 이유가 있어야 한다. 믿음은 주장 · 확신을 고쳐서 채택할 수 있고, 결정은 다른 선택지를 골라 승인할 수 있다(이유 필수). 세션에서는 결정권 표에 승인 주체로 지정된 에이전트만 부른다 — 다른 에이전트가 낸 변경안을 근거와 견주어 판정하고, 자기가 낸 변경안은 판정하지 못한다. 그 밖의 세션에서는 거절된다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(이미 낸 변경안이면 같은 내용을 apply 로 다시 내고 앞의 것은 거둔다).",
     input: {
       id: int("변경안 id"),
       action: str("approve | reject"),
@@ -572,11 +572,11 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "record_inbox", tool: "record_inbox", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/inbox" },
-    title: "판정함",
+    title: "승인 요청",
     description: "내가 판정할 변경안을 «무엇이 무엇으로 바뀌는지 · 근거 · 낸 쪽»과 함께 돌려준다. 사후 검증 · 내게 온 질문 · 확정할 검토 · 확인할 계산법도 함께.",
     input: {
       all: bool("관리자가 전부 볼 때"),
-      member: str("관리자가 다른 사람의 판정함을 볼 때"),
+      member: str("관리자가 다른 사람의 승인 요청을 볼 때"),
     },
   },
   {

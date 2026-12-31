@@ -11,18 +11,18 @@
 @media (max-width: 640px) { :root { --ctl-h: 40px; --ctl-fs: 15px; --seg-h: 44px; --seg-fs: 15px; --seg-px: 12px; } }
 
 /* 1) 선택 탭 ─────────────────────────────── */
-:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) {
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav, .v2-product-views) {
   position: relative; isolation: isolate; display: inline-flex; flex-wrap: nowrap; align-items: stretch; gap: 0; box-sizing: border-box; width: auto; max-width: 100%; min-width: 0;
   height: var(--seg-h); min-height: 0; padding: 2px; border: 0; border-radius: 999px; background: var(--seg-track); box-shadow: none; overflow: visible; touch-action: pan-y;
 }
-:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) > :is(button, a, [role="tab"], [role="radio"]) {
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav, .v2-product-views) > :is(button, a, [role="tab"], [role="radio"]) {
   position: relative; z-index: 1; display: inline-flex; flex: 1 0 auto; align-items: center; justify-content: center; gap: 5px; box-sizing: border-box; width: auto; min-width: 0; height: auto; min-height: 0; margin: 0;
   padding: 0 var(--seg-px); border: 0; border-radius: 999px; background: none; box-shadow: none; color: var(--ink-sub); font: inherit; font-size: var(--seg-fs); font-weight: 600; line-height: 1; letter-spacing: -.01em; white-space: nowrap; cursor: pointer;
 }
-:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav) > :is(button, a, [role="tab"], [role="radio"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current="true"]) {
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav, .v2-product-views) > :is(button, a, [role="tab"], [role="radio"]):is(.on, .is-on, .active, [aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current="true"]) {
   color: var(--ink); background: var(--seg-thumb); box-shadow: 0 1px 3px rgba(var(--shadow-ink), .1), 0 3px 8px rgba(var(--shadow-ink), .08);
 }
-:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav)[hidden] { display: none; }
+:is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-seg, .shx-fchips, .cxr-seg, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .cnh-fchips, .pjv-gt-scales, .dash-wh-chips, .pn-tk-seg, .dlv-seg, .pjh-seg, .dmx-seg, .tm-seg, .pjv-groupseg, .v2-bld-seg, .cn-seg, .ag-seg, .v2set-seg, .v2set-nav, .v2-product-views)[hidden] { display: none; }
 @media (max-width: 1200px) { :is(#lv-ctl, .cnh-fchips) { display: none; } }   /* 가져오기의 거르기 칩은 넓은 화면에서만 선다(connect.css) */
 /* 휴대폰에서만 선택 탭 — 컴퓨터에서는 쪽을 가르는 밑줄 탭이다 */
 @media (max-width: 640px) {
@@ -67,7 +67,7 @@
 :is(#lv-ctl, .lv-selection-motion).is-long > :is(button, a, [role="tab"], [role="radio"]) { flex: none; padding: 0 13px; font-size: var(--seg-fs); letter-spacing: -.01em; }
 /* 폭을 채우는 자리 */
 @media (max-width: 640px) {
-  :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .v2set-seg, .pn-tk-seg) { display: flex; width: 100%; }
+  :is(#lv-ctl, .v2-omni-tabs, .aj-seg, .ag-tabs, .shx-tabs, .shx-fchips, .st-sg, .v2ac-tabs, .v2-trash-seg, .v2-bin-chips, .v2set-seg, .pn-tk-seg, .v2-product-views) { display: flex; width: 100%; }
 }
 /* 제목 줄에 붙는 작은 것 */
 :is(#lv-ctl, .dash-wh-chips, .pjv-gt-scales) { --seg-h: 28px; --seg-fs: 12.5px; --seg-px: 10px; flex: 0 1 auto; }

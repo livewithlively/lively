@@ -63,15 +63,15 @@ const agentRecordSet: Capability = {
 const sessionApplySet: Capability = {
   name: "org_record_session_apply_set",
   title: "관리자 세션의 바로 확정 켜기/끄기",
-  description: "켜면 관리자가 대화 세션에서 «바로 확정»(apply:true)으로 낸 변경안(에이전트 · 목적 · 지표 · 결정권 …)이 판정함을 거치지 않고 바로 반영된다 — 기록에는 «관리자가 대화 세션에서 바로 확정» 이 남는다. "
-    + "에이전트의 실행 · 에이전트로 일하는 세션이 낸 변경은 이 스위치와 상관없이 판정을 받는다. 기본 꺼짐. 관리자가 화면(「에이전트 ▸ 판정함」)에서만 바꾼다 — 세션 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 record_session_apply.",
+  description: "켜면 관리자가 대화 세션에서 «바로 확정»(apply:true)으로 낸 변경안(에이전트 · 목적 · 지표 · 결정권 …)이 승인 요청을 거치지 않고 바로 반영된다 — 기록에는 «관리자가 대화 세션에서 바로 확정» 이 남는다. "
+    + "에이전트의 실행 · 에이전트로 일하는 세션이 낸 변경은 이 스위치와 상관없이 판정을 받는다. 기본 꺼짐. 관리자가 화면(「에이전트 ▸ 승인 요청」)에서만 바꾼다 — 세션 · 앱의 자격으로는 못 바꾼다. 지금 값은 GET /api/ui/me 의 record_session_apply.",
   scope: "admin",
   mutates: true,
   input: { enabled: z.boolean().describe("true = 켠다 · false = 끈다") },
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/record-session-apply"], parse: (req) => req.body ?? {} }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     if (user?.appId) throw new HttpError(403, "앱의 자격으로는 바꿀 수 없습니다 — 관리자가 화면에서 바꿉니다");
-    if (!(await isHumanSurface(user, ctx))) throw new HttpError(403, "관리자 세션의 바로 확정은 사람이 화면(「에이전트 ▸ 판정함」)에서 켜고 끕니다", { body: { code: "human_only" } });
+    if (!(await isHumanSurface(user, ctx))) throw new HttpError(403, "관리자 세션의 바로 확정은 사람이 화면(「에이전트 ▸ 승인 요청」)에서 켜고 끕니다", { body: { code: "human_only" } });
     if (typeof input?.enabled !== "boolean") throw new HttpError(400, "enabled 는 true · false 형식이어야 합니다");
     return setRecordSessionApply(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
   },

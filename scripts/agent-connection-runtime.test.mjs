@@ -1,6 +1,6 @@
 import { checkScreen } from './product-ui-runtime.mjs';
 
-await checkScreen('담당의 슬랙 연결 관리', "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
+await checkScreen('담당의 슬랙 연결 관리', "export { workList } from './apps/builtin/agent-record/ui/work-list.ts'",
 async ({ wait, reply, click, check }) => {
   const root = document.createElement('main');
   document.body.append(root);
@@ -30,7 +30,7 @@ async ({ wait, reply, click, check }) => {
     }
     throw new Error(path);
   };
-  async function open() { root.replaceChildren(UI.triggerManager('first', {})); click(root, '열기'); await wait(); }
+  async function open() { root.replaceChildren(...UI.workList('first', {})); await wait(); }
   const reasons = () => root.querySelector('[aria-label="슬랙 연결 변경 이유"]');
   const find = text => Array.from(root.querySelectorAll('button')).find(b => b.textContent === text);
   const reason = text => { const r = reasons(); r.value = text; r.dispatchEvent(new Event('input')); };
@@ -58,6 +58,8 @@ async ({ wait, reply, click, check }) => {
   reason('수신 재개'); click(root, '변경'); await wait();
   check(posts.at(-1).revision === 'r2' && root.textContent.includes('다시 불러') && !enabled,
     '충돌한 판을 적용하지 않고 새로 조회하도록 안내');
+  click(root, '다시 불러오기'); await wait();
+  check(!reasons() && find('켜기') && root.textContent.includes('변경 후 대화'), '다시 불러오면 현재 상태를 표시');
   editable = false; await open();
   check(!find('끄기') && !find('켜기'), '권한 없는 연결을 볼 때는 변경 버튼 없음');
   editable = true; revision = ''; await open();

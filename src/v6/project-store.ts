@@ -1214,6 +1214,7 @@ export async function stageTaskUpdate(
   const assignees = assignment?.ids ?? before.assignees;
   const after = assignees ? { ...updated, assignees } : updated;
   const eventId = await stageTaskWrite(db, before, after, ctx);
+  if (ctx?.origin) await (await import("../apps/task-results.js")).keepTaskBasis(db, before, after, ctx.origin);
   return { task: after, afterCommit: async () => {
     await auditProject(String(id), "update", before, after, ctx);
     // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.

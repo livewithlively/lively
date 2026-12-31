@@ -38,6 +38,10 @@ function validConnectionLink(href: string): boolean {
 interface ConnectionEditor {
   agent: string;
   revision?: string;
+  /** 바꾼 뒤 서버가 전체를 돌려줘도 이 목록에 보이던 종류만 다시 그린다. */
+  only?: (item: Connection) => boolean;
+  /** 다른 사람이 먼저 바꿨거나 결과를 모를 때 목록을 다시 읽는다. */
+  reload?: () => void;
 }
 
 /** 호출 규칙의 작성 중인 내용과 별도로, 관리자에게 허용한 슬랙 원본만 바꾼다. */
@@ -92,16 +96,19 @@ export function connectionList(items: Connection[] = [], editor?: ConnectionEdit
             }) });
             if (result?.connection !== item.key || result.enabled !== enabled || !result.revision ||
                 !Array.isArray(result.connections)) throw new Error();
-            draw(result.connections, result.revision);
+            draw(editor?.only ? result.connections.filter(editor.only) : result.connections, result.revision);
           } catch (error: any) {
             cancel.disabled = false;
             if (error?.status === 400) {
               reason.disabled = false;
               status.textContent = error.message || '변경 이유를 확인하세요.';
             } else {
-              status.textContent = error?.status === 409 ? '연결 상태가 바뀌었습니다. 호출 규칙을 닫고 다시 불러오세요.'
-                : error?.status === 403 ? '이 연결을 바꿀 권한이 없습니다.'
-                : '변경 여부를 확인하지 못했습니다. 호출 규칙을 닫고 다시 불러오세요.';
+              const again = action('다시 불러오기');
+              again.onclick = () => editor?.reload?.();
+              const denied = error?.status === 403;
+              replaceKids(status, denied ? '이 연결을 바꿀 권한이 없습니다.'
+                : error?.status === 409 ? '연결 상태가 바뀌었습니다.' : '변경 여부를 확인하지 못했습니다.',
+              !denied && editor?.reload ? again : null);
             }
           }
         };

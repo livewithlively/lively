@@ -80,8 +80,11 @@ function executionState(action: string, summary: any, execution?: { ref: string;
   return 'accepted';
 }
 
+/** 마지막 실행 시각. 에이전트 업무의 예약은 만든 시각부터 다음 차례를 세므로, 결과가 없으면 아직 실행하지 않은 것이다. */
+const ranAt = (j: any): string | null => j.last_status ? j.last_run_at : null;
+
 function cronResult(j: any): HTMLElement {
-  if (!j.last_run_at) return status('실행 전');
+  if (!ranAt(j)) return status('실행 전');
   if (j.last_status === 'error') return status(Number(j.fail_streak) > 1 ? j.fail_streak + '번 연속 실패' : '실패', 'bad');
   if (j.last_status !== 'ok') return status(RESULT.get(j.last_status) || '실행함');
   const state = executionState(j.action, j.last_summary, j.last_execution);
@@ -130,7 +133,7 @@ async function drawCron(detail: HTMLElement, first = false): Promise<void> {
     //  다른 화면이 만든 예약(에이전트 일정 등)은 서버가 여기서 켜고 끄는 것을 받지 않는다. 켜져 있는지만 보인다.
     const mine = ID.test(j.id), agent = j.action === 'agent_routine' && j.params?.agent_key;
     return item({ name, one: true, sub: stopped ? stopWords(j) : cronKind(j, ctx.actions) + ' · ' + whenWords(j), open: () => openCron(j, ctx),
-      right: [stopped ? status('멈춤', 'warn') : [j.last_run_at ? el('span', { class: 'st-x-auto-hm' }, when(j.last_run_at)) : null, cronResult(j)],
+      right: [stopped ? status('멈춤', 'warn') : [ranAt(j) ? el('span', { class: 'st-x-auto-hm' }, when(ranAt(j))) : null, cronResult(j)],
         toggle(!!j.enabled, async (on) => {
           const res = await post('/api/ui/cron', { view: 'workspace', id: j.id, enabled: on });
           toast(on ? '켰습니다.' + nextTail({ ...j, ...res?.job }, ctx.tz) : '껐습니다.');
@@ -168,7 +171,7 @@ function cronResultGroup(j: any, ctx: CronCtx): HTMLElement {
   const n = Number(j.fail_streak) || 0, max = streakMax(j);
   return group('실행 결과', { part, right: ID.test(j.id) ? button('지금 실행', () => runCron(j, ctx)) : null },
     !j.enabled && j.auto_disabled_at ? notice('warn', stopWords(j) + '. 원인을 고친 뒤 다시 켜면 실패 횟수를 0부터 셉니다.') : null,
-    row('최근 실행', null, j.last_run_at ? when(j.last_run_at) : null, cronResult(j)),
+    row('최근 실행', null, ranAt(j) ? when(ranAt(j)) : null, cronResult(j)),
     err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
     row(executionState(j.action, j.last_summary) === null ? '연속 실패' : '연속 접수 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')))!;
 }

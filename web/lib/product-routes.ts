@@ -12,6 +12,9 @@ export interface ProductSection {
   title: string;
   href: string;
   terms?: readonly string[];
+  /** 메뉴 한 칸에 모으는 이름과 그 안에서 고르는 보기. */
+  group?: string;
+  view?: string;
 }
 
 export interface ProductView {
@@ -32,9 +35,9 @@ export const productViews: readonly ProductView[] = [
   ] },
   { id: 'agent-record', key: 'agents', title: '에이전트', sections: [
     { screen: 'agents', title: '에이전트', href: '#/agents', terms: ['담당', '업무', '호출 규칙', '기억'] },
-    { screen: 'terminal', title: '세션 목록', href: '#/app/terminal', terms: ['대화 목록'] },
-    { screen: 'sessions', title: '세션 이력', href: '#/app/sessions', terms: ['대화 찾기', '작업 일지', '대화 기록'] },
-    { screen: 'archive', title: '지난 세션', href: '#/archive', terms: ['아카이브', '보관함', '치운 세션'] },
+    { screen: 'terminal', title: '세션 목록', href: '#/app/terminal', terms: ['대화 목록'], group: '세션', view: '목록' },
+    { screen: 'sessions', title: '세션 이력', href: '#/app/sessions', terms: ['대화 찾기', '작업 일지', '대화 기록'], group: '세션', view: '이력' },
+    { screen: 'archive', title: '지난 세션', href: '#/archive', terms: ['아카이브', '보관함', '치운 세션'], group: '세션', view: '지난 세션' },
     { screen: 'automation', title: '자동화', href: '#/automation', terms: ['예약', '스케줄', '예약 실행', '크론', '상시 세션', '상시 에이전트', '항상 켜 두는 AI'] },
     { screen: 'agents', title: '승인 요청', href: '#/agents/inbox' },
     { screen: 'agents', title: '공통 설정', href: '#/agents?tab=defaults', terms: ['실행 안내문', '리더', '실행 설정'] },

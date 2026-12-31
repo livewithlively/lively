@@ -559,6 +559,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   async function tryLaunch(seg: SegmentRow): Promise<void> {
     const run = await st.getRun(itemsPool, seg.run_id);
     if (!run || run.ended_at || run.cancel_requested_at) return settle(seg.id, { status: "cancelled", reason: null });
+    if (run.work && !run.work.taskBasis && (run.work.taskId || run.requester.signalId)) {
+      // 적지 못해도 일은 시작한다. 끝난 뒤 마지막 수정 시각으로 판단하고, 달라졌으면 사람이 검토한다.
+      await import("../apps/task-results.js").then((m) => m.rememberTask(run)).catch((e) => logger.warn({ run: run.id, err: short(e) }, "시작할 때의 과업 내용을 적지 못했습니다."));
+    }
     let pr = await d.policy().resolvePolicy(policyInput(run, true));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);

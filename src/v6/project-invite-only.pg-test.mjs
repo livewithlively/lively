@@ -384,6 +384,18 @@ try {
     chk("R2d 알림 주소 — 프로젝트 화면", invite.projectHref(42) === "#/projects2/p/42");
   }
 
+  // ── R3 — 에이전트를 팀원으로 넣어도 알림함이 없는 상대에게 초대 알림을 쌓지 않는다 ──
+  {
+    const pick = `${TAG}pick`;
+    await itemsPool.query(`INSERT INTO org_member(id, display_name, kind, updated_by) VALUES($1, '초대시험 담당', 'agent', 'pg-test')`, [pick]);
+    const id = await mk("R3 에이전트를 넣는 프로젝트");
+    const sent = await invite.notifyProjectInvitees({ projectId: id, name: "R3 에이전트를 넣는 프로젝트", actor: A, invitees: [pick, B] });
+    const [toAgent, toPerson] = [await notesFor(pick), (await notesFor(B)).filter((r) => r.href === invite.projectHref(id))];
+    chk("R3 ★에이전트에게는 초대 알림을 남기지 않는다 · 함께 넣은 사람에게는 남긴다", sent === 1 && toAgent.length === 0 && toPerson.length === 1, JSON.stringify({ sent, toAgent, toPerson }));
+    await itemsPool.query(`DELETE FROM org_app_notification WHERE member_id LIKE $1`, [`${TAG}%`]);
+    await itemsPool.query(`DELETE FROM org_member WHERE id = $1`, [pick]);
+  }
+
   // ── T1 ──
   {
     const id = await mk("T1 지울 초대제");
