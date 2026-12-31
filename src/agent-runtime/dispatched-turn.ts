@@ -157,7 +157,7 @@ export async function reportScheduled(session:string,owner:string,message:{
 /** 서버와 앱이 열린 대화에 넣는 글의 계기. 사람이 단추로 답한 것은 사람의 요청이라 여기 들지 않는다. */
 export type OwnSource=Extract<LaunchSource,"system"|"event"|"collect"|"app_call">;
 // 훅은 받은 글을 한 줄로 펴서 앞부분만 알린다. 대기열이 대화 기록과 맞출 때와 같은 방법으로 견준다.
-const printOf=(text:string)=>createHash("sha256").update(echoComparable(text).slice(0,ECHO_HEAD_CHARS)).digest("hex");
+export const printOf=(text:string)=>createHash("sha256").update(echoComparable(text).slice(0,ECHO_HEAD_CHARS)).digest("hex");
 /**
  * 서버나 앱이 열린 대화에 넣는 글을 보낸다. 사람이 시킨 말로 남지 않게 번호와 계기를 붙여 따로 적는다.
  * 글은 고치지 않는다. 하네스가 그 글을 받았다고 알리면(heardOwn) 수신으로 바꾼다. 이력을 적지 못해도 글은 보낸다.

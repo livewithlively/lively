@@ -90,7 +90,7 @@ function segmentUsage(s?: Applied) {
   if (!s) return [];
   const amount = (n?: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const tokens = [
-    amount(s.tokensIn) && '입력 ' + s.tokensIn.toLocaleString('ko-KR') + '개',
+    amount(s.tokensIn) && '캐시 제외 입력 ' + s.tokensIn.toLocaleString('ko-KR') + '개',
     amount(s.tokensOut) && '출력 ' + s.tokensOut.toLocaleString('ko-KR') + '개',
   ].filter(Boolean).join(' · ');
   return [

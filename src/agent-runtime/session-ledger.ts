@@ -14,6 +14,7 @@ import { PURPOSES, type Purpose } from "./guidance.js";
 import { readGuide } from "./guide-store.js";
 import type { LaunchPlan, LaunchSource } from "./launch-plan.js";
 import { conversationReport } from "./settings-report.js";
+import { withoutMeasurements } from "./execution-evidence.js";
 import { getStored } from "./session-asset-access.js";
 import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
@@ -111,12 +112,18 @@ export async function observeInput(st: TurnState, raw: unknown, local = false, a
   }, plan);
 }
 
+/** 끝난 요청이 실제로 쓴 모델과 토큰을 대화 원문에서 센다. 기다리지 않고, 세지 못해도 끝 처리는 그대로다. */
+const measure = (run: string) => void import("./turn-usage.js").then(m => m.measureLater(run)).catch(e => {
+  logger.warn({ run, code: (e as { code?: string })?.code }, "끝난 요청이 쓴 모델과 토큰을 확인하지 못했습니다.");
+});
 async function finish(c: Db, id: string, state: string, why?: ClosedWhy) {
   await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL`,[id]);
   // 끝 보고 없이 닫은 까닭을 남긴다. 그 요청의 끝 보고가 늦게 오면 이것을 보고 바로잡는다.
   if (why) await dataStores.agents(c).query(`UPDATE session_run SET settings=settings||jsonb_build_object('closed',$2::text) WHERE id=$1 AND ended_at IS NULL`,[id,why]);
-  await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
+  const ended = await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
     WHERE id=$1 AND ended_at IS NULL`,[id,state]);
+  // 하네스가 받지 않은 지시와 서버가 원문을 볼 수 없는 직접 연 대화는 셀 것이 없다.
+  if (ended.rowCount && why !== "no_receipt" && why !== "unsent" && why !== "silent") measure(id);
 }
 
 export const audienceOf = (st: Pick<SessionState,"owner"|"invites"|"project_id">) =>
@@ -313,6 +320,7 @@ async function correctClosed(c:Db,root:string,owner:string,request:string,n:Extr
   if (late) await dataStores.agents(c).query("UPDATE session_run_segment SET ended_at=CASE WHEN $2::boolean THEN clock_timestamp() END WHERE id=$1",[row.segment,over]);
   await dataStores.agents(c).query(`UPDATE session_run SET state=$2,settings=(settings-'closed')||CASE WHEN $3::boolean THEN '{"delivery":"received"}'::jsonb ELSE '{}'::jsonb END,
     ended_at=CASE WHEN NOT $3::boolean THEN ended_at WHEN $4::boolean THEN clock_timestamp() END,updated_at=clock_timestamp() WHERE id=$1`,[row.id,state,late,over]);
+  if (over) measure(row.id);
   return true;
 }
 
@@ -426,7 +434,7 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
       const currentPlan = continuedSchedule && plan ? {...plan,settings:{...plan.settings,
         values:{...plan.settings.values,purpose:"schedule"}}} : plan;
       const settings=currentPlan ? conversationReport(currentPlan,notice.action==="submit",notice.action==="submit" ? notice.responseRef : undefined)
-        : boundary && row?.previous_settings ? {...row.previous_settings,carried:true} : undefined;
+        : boundary && row?.previous_settings ? {...withoutMeasurements(row.previous_settings),carried:true} : undefined;
       if (settings && (continuedSchedule || plan?.source==="schedule"))
         Object.assign(settings,{invocation:continuedSchedule ? row.invocation : scheduleInvocation()});
       if (settings && currentAssets) {
