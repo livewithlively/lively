@@ -755,7 +755,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   const door = trashDoorOf(s, co, (state.me || {}) as { userId?: string; email?: string });
   if (door) {
     const toTrash = el('button', { class: 'btn-text v2-srd-trash', type: 'button', text: '휴지통으로',
-      title: '이 자료를 휴지통으로 보냅니다. 휴지통의 ‘자료’ 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
+      title: '이 자료를 휴지통으로 보냅니다. ‘컴퍼니 브레인’ 휴지통의 ‘자료’ 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
     toTrash.onclick = () => { void (async () => {
       const title = `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`;
       const message = '자료 목록과 AI 검색에서 빠집니다.';
@@ -771,7 +771,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
         if (door === 'project' && projFile) await api('/api/ui/v6/projects/' + projFile.projectId + '/file?path=' + encodeURIComponent(projFile.path), { method: 'DELETE' });
         else if (door === 'browse' && co) await api('/api/ui/terminal/browse?root=' + encodeURIComponent(co.root) + '&path=' + encodeURIComponent(co.path), { method: 'DELETE' });
         else await api('/api/ui/sources/' + encodeURIComponent(String(s.id)) + '/delete', { method: 'POST' });
-        toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.');
+        toast('휴지통으로 보냈습니다. [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.');
         toTrash.closest('.v2-srd-sheet')?.replaceChildren(el('p', { class: 'v2-src-empty', text: '휴지통으로 보낸 자료입니다.' }));
         if (view) void loadList(view, true);
       } catch (e: any) { toTrash.disabled = false; toast('휴지통으로 보내지 못했습니다. ' + (e?.message || e), true); }

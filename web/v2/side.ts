@@ -74,6 +74,7 @@ import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { sessionLivelyMode, unassignedSessionCopy, type SessionLivelyMode } from '../lib/session-project-copy.js';
 import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } from '../lib/proj-draft.js';
 import { compareProjRows, freshMs } from '../lib/proj-order.js';
+import { trashHref } from '../lib/product-routes.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
 import { LIV_BUCKET_NAME, hiddenFromHome, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -3716,7 +3717,7 @@ export async function trashProject(p: Proj, r?: { live: Sess[]; past: Sess[] }):
     const sk = Array.isArray(res?.sessions?.skipped) ? res.sessions.skipped : [];
     toast('휴지통으로 보냈습니다. 휴지통에서 [복원]을 누르면 세션도 함께 돌아옵니다.' + (sk.length ? ` 세션 ${sk.length}개는 보내지 못했습니다. ${sk[0].why}` : ''));
     hooks.onArchived?.();
-    location.hash = '#/trash';
+    location.hash = trashHref('projects2');
   } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
@@ -3734,7 +3735,7 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
       }
     }
     await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived }) });
-    toast(archived ? '아카이브로 보냈습니다. 사이드바 아래 [아카이브]에서 볼 수 있습니다' : '보관을 해제했습니다. 원래 위치로 돌아왔습니다');
+    toast(archived ? '보관했습니다. [에이전트]의 [지난 세션]에 있는 [보관한 프로젝트]에서 볼 수 있습니다' : '보관을 해제했습니다. 원래 위치로 돌아왔습니다');
     hooks.onArchived?.();
     if (archived) location.hash = '#/archive';
   } catch (e: any) { toast((archived ? '프로젝트를 보관하지 못했습니다. ' : '보관을 해제하지 못했습니다. ') + ((e && e.message) || ''), true); }

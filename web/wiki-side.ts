@@ -8,6 +8,7 @@ import { reviewNavBadge } from './review.js';   // #837 검토 대기 배지(대
 import { catGroupName, fetchCategoryGroups, type CatGroup } from './category-form.js';
 import { isCategoryHomeDoc, KN_UNCAT, knFetchAuthoredTree, knFetchCategoryIndex, knFetchUncategorizedCount, knFolderFirstSort, knPageIcon } from './wiki-data.js';
 import { setGlyph } from './lib/glyph-icon.js';
+import { trashHref } from './lib/product-routes.js';
 
 // WIKI 인덱스(#336) — '전체' 하위 '인덱스(핀)' 필터의 가짜 카테고리 센티넬. data-cat-val 위임에 실린다.
 const KN_INDEXED = '__indexed__';
@@ -345,7 +346,7 @@ function knSideTools() {
   //  워킹레벨(memory)인데 관리탭에 있어 정작 검토할 사람이 못 보고 방치됐다. 배지는 대기가 0보다 클 때만 뜬다.
   const reviewBtn = el('a', { class: 'kn-side-toolitem', href: '#/knowledge/review',
     title: '자동 인입 게이트에 걸린 지식·수정 제안 — 승인하거나 반려합니다', text: '📥 검토 대기' }, reviewNavBadge());
-  const trashBtn = el('a', { class: 'kn-side-toolitem', href: '#/trash', title: '삭제한 지식·카테고리 복원', glyph: '🗑 휴지통' });
+  const trashBtn = el('a', { class: 'kn-side-toolitem', href: trashHref('knowledge'), title: '삭제한 지식·카테고리 복원', glyph: '🗑 휴지통' });
   return el('div', { class: 'kn-side-tools' },
     el('div', { class: 'eyebrow kn-side-tools-eyebrow', text: '도구' }),
     graphBtn, sourcesBtn, reviewBtn, trashBtn);

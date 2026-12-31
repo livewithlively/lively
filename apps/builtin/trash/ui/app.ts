@@ -3,7 +3,7 @@
 //  파괴 동사는 행 안 코랄 글자(진입점) → 확인창의 코랄 채움(확정) 하나뿐. 채운 파랑은 화면에 0개(P1 컬러 예산).
 //  완전 삭제가 무엇까지 지우는지는 셸의 확인창과 서버가 정한다(web/session-actions.ts · #1850 P2~P4) — 여기는 그 창을 부를 뿐이다.
 import {
-  api, confirmRestore, inspectDeletion, knInvalidateTreeCaches, recoveryText, recoveryError, confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, eulReul, invalidateTrashCounts, isLooseTrashedSess, isTrashedProj, isTrashedSess, projName,
+  api, confirmRestore, inspectDeletion, knInvalidateTreeCaches, productTabTitle, recoveryText, recoveryError, confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, eulReul, invalidateTrashCounts, isLooseTrashedSess, isTrashedProj, isTrashedSess, projName,
   purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp, sessText, setTrashConfirmSkipped, setTrashCounts, trashConfirmSkipped, type Proj, type Sess, type V2Data,
 } from '@lively/shell';
 import {
@@ -493,7 +493,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   replaceKids(host, el('div', { class: 'v2-center v2-binpage wide v2-trash' },
     el('div', { class: 'v2-bin-top' },
       el('div', {},
-        el('h1', { class: 'v2-title', text: '휴지통' }),
+        el('h1', { class: 'v2-title', text: ui.scope === 'classic' ? '휴지통' : productTabTitle('#/trash?app=' + ui.scope) || '전체 휴지통' }),
         tabs ? el('a', { class: 'btn-text', href: ui.scope === 'classic' ? location.pathname + '?ui=v2#/trash' : '#/trash', text: '전체 휴지통' }) :
           el('p', { class: 'v2-desc', text: '지운 것을 종류별로 보여 줘요. 되돌리면 원래 위치로 가고, 완전히 지우는 일은 여기서만 할 수 있어요.' }),
         // '다음부터 묻지 않기'(confirmSessionTrash)를 켜 둔 사람에게 되돌리는 문 — 확인창이 더는 안 뜨니 여기가 유일한 자리다.

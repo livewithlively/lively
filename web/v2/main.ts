@@ -1682,7 +1682,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
-  if (p === 'trash') return { title: '휴지통', noAside: true };
+  if (p === 'trash') return { title: '전체 휴지통', noAside: true };   // 앱별 휴지통의 이름은 productTabTitle
   if (p === 'automation') return { title: '자동화', noAside: true };   // #6702
   if (p === 'previews') return { title: '미리보기', noAside: true };   // #6702
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)

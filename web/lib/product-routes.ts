@@ -100,12 +100,16 @@ export function routeScreen(route: string): string {
   return page;
 }
 
-export function scopedTrash(key: string): ProductSection | undefined {
-  const view = viewOf(key);
-  const trash = view && trashEntry(view.key);
+/** 그 화면이 속한 앱의 휴지통. 자료와 분류처럼 제 탭이 있는 화면은 그 탭을 연다. */
+export function scopedTrash(screen: string): ProductSection | undefined {
+  const view = viewOf(screen);
+  const trash = view && (trashEntry(screen) || trashEntry(view.key));
   if (!view || !trash) return undefined;
   return { screen: 'trash', title: '휴지통', href: trash.href + '&app=' + view.id };
 }
+
+/** 앱 안의 [휴지통] 링크. 앱이 없는 화면은 전체 휴지통을 연다. */
+export const trashHref = (screen: string): string => scopedTrash(screen)?.href || '#/trash';
 
 export function productLocation(route: string): { view: ProductView; section: ProductSection } | null {
   if (!route.startsWith('#/')) return null;

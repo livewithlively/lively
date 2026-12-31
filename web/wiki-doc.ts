@@ -23,6 +23,7 @@ import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
 import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
+import { trashHref } from './lib/product-routes.js';
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
 import { touchText } from './lib/touch-only.js';
 
@@ -64,7 +65,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있습니다.' }),
         el('div', { class: 'wk-doc-missing-actions' },
           el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 위키 홈' }),
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', glyph: '🗑 휴지통' }))));
+          el('a', { class: 'btn btn-ghost btn-sm', href: trashHref('knowledge'), glyph: '🗑 휴지통' }))));
       return;
     }
     container.replaceChildren(errorNote(e, '문서를 불러오지 못했습니다'));
