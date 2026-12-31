@@ -349,12 +349,12 @@ export function sourcesUploadPick(): void {
 /** 사이드바 재료(#4233): 나무 · 올린 사람 · 그걸로 세운 카드 계획 + 지금 켜질 줄. 조립은 side.ts.
  *  캐시가 없거나 1분이 지났으면 불러오고, 도착하면 redraw 를 한 번 부른다(분류체계 사이드바의 loadTaxonomy 와 같은 틀).
  *  redraw 는 기억해 둔다: 올린 뒤 · 접힌 줄을 주소로 골랐을 때 사이드바를 다시 세우는 손잡이다. */
-export function sourcesSideData(redraw: () => void): { plan: SourcesSidePlan | null; error: unknown; cur: string; sel: SrcSel } {
+export function sourcesSideData(redraw: () => void): { plan: SourcesSidePlan | null; error: unknown; cur: string | null; sel: SrcSel } {
   sideRedraw = redraw;
   loadSide();
   const at = parseHash(location.hash);
   const sel = at ? at.sel : {};
-  return { plan: treeCache ? treeCache.plan : null, error: treeCache ? null : treeErr, cur: selKey(sideSel(sel)), sel };
+  return { plan: treeCache ? treeCache.plan : null, error: treeCache ? null : treeErr, cur: at ? selKey(sideSel(sel)) : null, sel };   // 자료 화면이 아니면 켜질 줄이 없다
 }
 
 /** 나무를 (다시) 불러온다: 없거나 1분이 지났을 때만. 도착하면 사이드바를 한 번 다시 세운다. 돌려주는 약속은 목록 머리(올린 사람)도 기다린다. */
@@ -382,7 +382,7 @@ async function fetchTree(): Promise<SideCache> {
 function paintSideActive(): void {
   const box = document.querySelector<HTMLElement>('.v2-app-space[data-app="sources"]');
   const at = parseHash(location.hash);
-  const cur = at ? selKey(sideSel(at.sel)) : '';
+  const cur = at ? selKey(sideSel(at.sel)) : null;
   if (box) {
     let hit = false;
     for (const r of box.querySelectorAll<HTMLElement>('[data-sel]')) {

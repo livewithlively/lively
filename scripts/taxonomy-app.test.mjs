@@ -121,7 +121,7 @@ ok(/const landing = page === 'app' && segs\[1\] === 'projects2'[^;]+: null;\s*co
 ok(/if \(p === 'taxonomy'\) return 'taxonomy';/.test(read("web/v2/tabs.ts")), "W1 분류체계는 한 창(탭 키 하나)");
 const SIDE = read("web/v2/side.ts");
 //  #6689 — 분류 편집은 위키 구역의 화면이다(lib/side-owner DOOR). 줄은 앱 폴더가 준다. 실제로 서는 모양은 app-side-foot-phone.test.mjs F8 이 브라우저로 잰다.
-ok(/if \(sec === 'wiki' && last\.activeKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류 편집'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
+ok(/if \(sec === 'wiki' && sideKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류 편집'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
   "W4 분류 편집은 위키 구역에 서고 사이드바 줄은 앱이 준다");
 ok(/aka:\s*\[[^\]]*'분류체계'/.test(appsTable.split("\n").find((l) => /key:\s*'knowledge'/.test(l)) || ""), "W4 「분류체계」 로 찾으면 위키가 나온다(aka)");
 const LF = code(read("web/projects/list-forms.ts"));

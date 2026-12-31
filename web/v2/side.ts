@@ -317,9 +317,11 @@ export interface SideHooks {
   section?: () => RailSection;
   /** #4632 — 이 사이드바의 주인(lib/side-owner): 구역이면 위 section 의 목록, 앱이면 그 앱의 사이드바. 없으면 활성 키로 잰다(셸이 아닌 임베더 · 시험). */
   owner?: () => SideOwner;
+  /** 지금 서는 목록의 활성 키(lib/side-owner sideKeyOfRoute) — 통합한 앱의 목록 없는 화면에서는 그 앱에서 보던 목록의 것. 없으면 활성 키. */
+  sideKey?: () => string;
   /** #4158 · #4233 2안 — [AI 세션] 사이드바에서 묶기 기준 · 카드 · 줄을 골랐다(sess-scope.ts). 셸이 가운데 전체 목록을 그 값으로 다시 그린다 — 없으면 그리로 간다. */
   onSessProject?: (opts?: { keepDrawer?: boolean }) => void;
-  /** #4553 — 「세션 이력」 사이드바에서 골랐다(범위는 hist-side.ts 가 액자에 알린다). 셸은 폰 서랍만 닫는다 — keepDrawer 면 그대로 둔다. */
+  /** #4553 — 「세션 이력」 사이드바에서 골랐다(범위는 hist-side.ts 가 액자에 알린다). 셸은 폰 서랍을 닫고, 다른 화면이면 이력을 연다 — keepDrawer 면 그대로 둔다. */
   onHistPick?: (opts?: { keepDrawer?: boolean }) => void;
   /** #2016 — 레일 여닫기. 슬랙처럼 **맨 윗줄 맨 왼쪽**(패널 아이콘)에 선다 — navHost 가 없는 브라우저에서만 여기 그린다
    *  (데스크톱은 창 맨 윗줄의 ☰ 자리가 이미 그 단추다). */
@@ -417,7 +419,11 @@ export function drawSide(host: HTMLElement, data: V2Data, activeKey: () => strin
 }
 function redraw(): void { if (last) render(); }
 /** 이 사이드바의 주인 — 셸이 알려 주면 그것, 아니면 활성 키로(lib/side-owner). */
-function ownerNow(): SideOwner { return hooks.owner ? hooks.owner() : sideOwnerOf(last ? last.activeKey() : ''); }
+function ownerNow(): SideOwner { return hooks.owner ? hooks.owner() : sideOwnerOf(sideKey()); }
+/** 지금 서는 목록의 활성 키. */
+function sideKey(): string { return hooks.sideKey ? hooks.sideKey() : last ? last.activeKey() : ''; }
+/** 목록만 남은 화면인가(#6933) — 본문은 같은 앱의 다른 메뉴다. 이 목록이 거르는 화면이 아니니 고른 줄을 켜지 않는다. */
+function listAway(): boolean { return !!last && sideKey() !== last.activeKey(); }
 watchTrashCounts(redraw);   // 「휴지통 N」의 서버 몫이 도착·변경되면 다시 그린다(#3778)
 //  '내 마지막 말'이 도착했다 — 홈이면 목록만(검색칸은 살아 있는 IME 조합), 다른 구역은 그 구역을 다시 그린다.
 //  ⚠ 홈만 목록 갈아 끼우기로 끝내는 이유: 홈의 붓은 hooks.instances() 를 그때 다시 읽지만, 다른 구역의
@@ -1460,7 +1466,7 @@ function render(): void {
   if (sec === 'sess') { renderSessions(); return; }
   if (sec === 'proj') { renderProjects(); return; }
   //  #6689 분류 편집(#/taxonomy)은 위키의 한 화면이다 — 구역은 위키 그대로고(레일도 위키가 켜진다), 줄은 앱 폴더(apps/builtin/taxonomy)가 준다.
-  if (sec === 'wiki' && last.activeKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류 편집'); return; }
+  if (sec === 'wiki' && sideKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류 편집'); return; }
   if (sec === 'wiki') { renderWiki(); return; }
   renderHomeApps();
 }
@@ -1480,7 +1486,7 @@ function secHead(title: string, count: number | null, ...acts: Array<HTMLElement
  *  왼쪽은 레일 맨 위의 그 문패(같은 팝오버), 오른쪽은 구역 드롭다운(여섯 행 + 레일 펼치기). 앱·나는 발치 한 줄로(appFoot 의 footRow). */
 function wsHead(): HTMLElement {
   const sec = hooks.section?.() || 'home';
-  const ak = last ? last.activeKey() : '';
+  const ak = sideKey();
   //  구역 아닌 화면의 특례 — 리브('갈 곳')와 자료(앱, #2423). 여기 있는데 머리가 «홈»이면 거짓말이다.
   const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
   return el('div', { class: 'v2-side-wshd' },
@@ -1531,7 +1537,7 @@ function renderAppSection(id: 'sources' | 'taxonomy' | 'builder', name: string):
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
   //  앱을 아직 받지 못했으면 틀만 세운다. 받으면 셸이 다시 그린다.
-  const got = hooks.appSide?.(id, () => { if (last && last.activeKey() === id) redraw(); }, last.data);
+  const got = hooks.appSide?.(id, () => { if (sideKey() === id) redraw(); }, last.data);
   const s: AppSide = got && got !== 'failed' ? got
     : { count: null, acts: [], top: [], label: name, order: [], sizes: {}, forced: {}, build: () => [el('p', { class: 'v2-empty', text: got ? '불러오지 못했어요. 새로고침해 주세요.' : '불러오는 중…' })] };
   const keep = listBefore();
@@ -1684,7 +1690,7 @@ function bindSessResize(): void {
   let t = 0;
   window.addEventListener('resize', () => {
     window.clearTimeout(t);
-    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'sess' || last.activeKey() === 'app:sessions')) redraw(); }, 150);
+    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'sess' || sideKey() === 'app:sessions')) redraw(); }, 150);
   });
 }
 /** 사람 key('me' · 사람 id)를 이름으로 — 카드 머리 · 본문 빵부스러기가 같은 말을 쓴다. */
@@ -1720,6 +1726,7 @@ function renderSessions(): void {
   const settled = settleScope(sc, cards, lines);
   if (settled !== sc) { setSessScope(settled); sc = settled; }
   //  keepDrawer — 묶기 기준을 바꿀 때는 폰 서랍을 닫지 않는다(새 카드를 봐야 한다). 카드 · 줄을 고를 때만 닫고 목록을 보인다.
+  const away = listAway();
   const pick = (next: SessScope, keepDrawer = false): void => { setSessScope(next); redraw(); hooks.onSessProject?.({ keepDrawer }); };
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
   const byLabel = (SESS_GROUP_BYS.find((b) => b.key === sc.by) || SESS_GROUP_BYS[0]).label;
@@ -1742,14 +1749,14 @@ function renderSessions(): void {
     sv('svg', { viewBox: '0 0 24 24', class: 'v2-sgb-car', 'aria-hidden': 'true' }, sv('path', { d: 'M6 9l6 6 6-6' })));
 
   //  고정 줄 「전체」 — 거르개를 푼다(기준은 그대로).
-  const allOn = sc.group === null && sc.proj === null;
+  const allOn = !away && sc.group === null && sc.proj === null;
   const allRow = el('button', { class: 'v2-wcat v2-ptl v2-kview v2-sproj' + (allOn ? ' on' : ''), type: 'button', 'aria-pressed': String(allOn),
     title: '모든 세션 보기', onclick: () => pick({ by: sc.by, group: null, proj: null }) },
     icon('chat', 'v2-ptl-ic'), el('span', { class: 'n', text: '전체' }), ready ? el('span', { class: 'v2-cnt', text: fmtN(total) }) : null);
 
   //  카드 안 줄 — 프로젝트. 누르면 그 묶음 × 그 프로젝트(묶지 않음이면 그 프로젝트).
   const lineRow = (group: string | null, l: SideCardProj): HTMLElement => {
-    const on = sc.group === group && sc.proj === l.pid;
+    const on = !away && sc.group === group && sc.proj === l.pid;
     return el('button', { class: 'v2-wcat v2-ptl v2-kcat v2-sproj' + (l.pid ? '' : ' v2-ptl--none') + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
       title: `${pname(l.pid)} 프로젝트의 세션만 보기`,
       onclick: () => pick({ by: sc.by, group, proj: l.pid }) },
@@ -1782,7 +1789,7 @@ function renderSessions(): void {
     const more = moreRow(`${sc.by}:${x.key}`, x.lines.length - shown.length, isFull);
     if (more) kids.push(more);
     if (sc.by === 'none') return el('section', { class: 'v2-ksp open', 'aria-label': '프로젝트', 'data-grp': 'none' }, el('div', { class: 'v2-ksp-b' }, ...kids));
-    const headOn = sc.group === x.key && sc.proj === null;
+    const headOn = !away && sc.group === x.key && sc.proj === null;
     return el('section', { class: 'v2-ksp v2-pcard v2-scard open', 'aria-label': x.name, 'data-grp': x.key },
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 세션만 보기`,
@@ -1860,7 +1867,7 @@ function renderHistorySection(): void {
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
   bindSessResize();
-  bindHistSide(() => { if (last && last.activeKey() === 'app:sessions') redraw(); });
+  bindHistSide(() => { if (sideKey() === 'app:sessions') redraw(); });
 
   const now = Date.now();
   const got = histSideRows();
@@ -1877,6 +1884,7 @@ function renderHistorySection(): void {
     const settled = settleHistScope(sc, cards, lines);
     if (settled !== sc) { setHistSideScope(settled); sc = settled; }
   }
+  const away = listAway();
   const pick = (next: HistScope, keepDrawer = false): void => { setHistSideScope(next, true); redraw(); hooks.onHistPick?.({ keepDrawer }); };
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
   const byLabel = histByLabel(sc.by);
@@ -1904,14 +1912,14 @@ function renderHistorySection(): void {
         sv('circle', { cx: '11', cy: '11', r: '6.5' }), sv('path', { d: 'M16 16l4.5 4.5' }))));
 
   //  고정 줄 「전체」 — 고른 것을 푼다(기준은 그대로).
-  const allOn = sc.group === null && sc.proj === null;
+  const allOn = !away && sc.group === null && sc.proj === null;
   const allRow = el('button', { class: 'v2-wcat v2-ptl v2-kview v2-sproj' + (allOn ? ' on' : ''), type: 'button', 'aria-pressed': String(allOn),
     title: '모든 기록 보기', onclick: () => pick({ by: sc.by, group: null, proj: null }) },
     icon('sess', 'v2-ptl-ic'), el('span', { class: 'n', text: '전체' }), ready ? el('span', { class: 'v2-cnt', text: fmtN(total) }) : null);
 
   //  카드 안 줄 — 프로젝트. 누르면 그 묶음 × 그 프로젝트(묶지 않음이면 그 프로젝트), 고른 줄을 다시 누르면 풀린다.
   const lineRow = (group: string | null, l: HistLine): HTMLElement => {
-    const on = sc.group === group && sc.proj === l.pid;
+    const on = !away && sc.group === group && sc.proj === l.pid;
     return el('button', { class: 'v2-wcat v2-ptl v2-kcat v2-sproj' + (l.pid ? '' : ' v2-ptl--none') + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
       title: `${pname(l)} 프로젝트의 기록만 보기`,
       onclick: () => pick(pickHistScope(histSideScope(), group, l.pid)) },
@@ -1943,7 +1951,7 @@ function renderHistorySection(): void {
     const more = moreRow(`${sc.by}:${x.key}`, x.lines.length - shown.length, isFull);
     if (more) kids.push(more);
     if (sc.by === 'none') return el('section', { class: 'v2-ksp open', 'aria-label': '프로젝트', 'data-grp': 'none' }, el('div', { class: 'v2-ksp-b' }, ...kids));
-    const headOn = sc.group === x.key && sc.proj === null;
+    const headOn = !away && sc.group === x.key && sc.proj === null;
     return el('section', { class: 'v2-ksp v2-pcard v2-scard open', 'aria-label': x.name, 'data-grp': x.key },
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 기록만 보기`,
@@ -2488,7 +2496,7 @@ function bindWikiResize(): void {
   let t = 0;
   window.addEventListener('resize', () => {
     window.clearTimeout(t);
-    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'wiki' || last.activeKey() === 'taxonomy')) redraw(); }, 150);
+    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'wiki' || sideKey() === 'taxonomy')) redraw(); }, 150);
   });
 }
 
