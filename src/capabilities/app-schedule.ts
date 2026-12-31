@@ -87,9 +87,11 @@ const appJobSet: Capability = {
     const assigned = assigning || input.run_as !== undefined;
     if (byAgent && input.run_now === true) await assertMayRun({ ...row, params }, user, ctx);
     if (assigned || input.enabled !== undefined) {
+      //  담당이 없어 멈춰 둔 작업에 담당만 정했으면 이제는 관리자가 아직 켜지 않은 작업이다.
+      const settled = input.enabled !== undefined || (row.params?.needs_agent === true && params.needs_agent === undefined);
       checked = await updateCronJob({
         id, label: null, action: null, params: assigned ? JSON.stringify(params) : null, interval_sec: null,
-        cron_provided: false, cron_expr: null, enabled: input.enabled ?? null, note: null, run_once: null, actor: user.userId,
+        cron_provided: false, cron_expr: null, enabled: input.enabled ?? null, note: null, run_once: null, actor: user.userId, settled,
       }, row);
     }
     const ran = input.run_now === true ? await runCronById(id, undefined, checked) : null;

@@ -148,6 +148,20 @@ try {
   liv = "survey"; await withJobs("일곱째 판", "daily", "nightly", "later");
   chk("E9 요청할 수 있는 기본 담당은 새 예약을 맡는다", (await state("later")).who === "survey" && (await state("later")).enabled === true, JSON.stringify(await state("later")));
   chk("E9 에이전트가 하는 작업에는 실행할 구성원을 정하지 않는다", await set("later", { run_as: "pgt-installer" }) === 400);
+  //  담당이 없어 꺼진 작업에 관리자가 담당만 정하거나 끈다. 켠 적이 없으므로 다시 설치해도 꺼져 있어야 한다.
+  const all = ["daily", "nightly", "later", "draft", "paused"];
+  liv = "closed"; await withJobs("여덟째 판", ...all);
+  const waiting = [await state("draft"), await state("paused")];
+  const picked = await set("draft", { agent: "survey" }), drafted = await state("draft"), off = await set("paused", { enabled: false }), paused = await state("paused");
+  await withJobs("아홉째 판", ...all); const again = await state("paused");
+  liv = "survey"; await withJobs("열째 판", ...all);
+  chk("★ E9 담당만 정하고 켜지 않은 작업은 멈춘 까닭이 사라지고 다시 설치해도 켜지지 않는다", waiting.every((x) => x.stopped && !x.enabled) && picked === 200 && drafted.who === "survey" && drafted.enabled === false && !drafted.stopped && drafted.why === null
+    && (await state("draft")).enabled === false && (await state("draft")).who === "survey", JSON.stringify([waiting, drafted, await state("draft")]));
+  chk("★ E9 관리자가 끈 작업은 나중에 맡을 담당이 생겨도 다시 설치할 때 켜지지 않는다", off === 200 && !paused.stopped && !again.enabled && !again.stopped && (await state("paused")).enabled === false && (await state("paused")).who === "survey", JSON.stringify([paused, again, await state("paused")]));
+  const broke = (key) => itemsPool.query(`UPDATE org_cron SET enabled = false, auto_disabled_at = now(), auto_disabled_reason = '연속 실패 3회' WHERE id = $1`, ["app:job-app:" + key]);
+  await broke("later"); await broke("nightly"); const ended = await set("nightly", { enabled: false });
+  await withJobs("열한째 판", ...all);
+  chk("E9 연속 실패로 멈춘 작업은 다시 설치하면 켜지고, 그 뒤 관리자가 끈 것은 꺼져 있다", (await state("later")).enabled === true && !(await state("later")).stopped && ended === 200 && (await state("nightly")).enabled === false, JSON.stringify([await state("later"), await state("nightly")]));
 } catch (e) { fail++; console.error("FAIL 예외 —", e); }
 finally {
   await itemsPool.end().catch(() => {});

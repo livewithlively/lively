@@ -123,6 +123,7 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
       const state = await getCronJobState(item.comp.ref), prev = state?.action === "agent_headless" ? state : null;
       const { agent, held }: { agent: unknown; held?: true } = prev && (prev.params?.agent_key || !prev.params?.needs_agent)
         ? { agent: prev.params?.agent_key } : await agentForNewJob(prev ? prev.created_by : ctx.actor ?? null);
+      const on = !prev || prev.enabled || prev.auto_disabled_at != null;   // 관리자가 꺼 둔 것만 끈 채로 둔다(위 서버 잡과 같다)
       await upsertCronJob({
         id: item.comp.ref,
         label: item.comp.orig_name ? `앱 잡: ${item.comp.orig_name}` : item.comp.ref,
@@ -132,8 +133,8 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
           ...(prev?.params?.requester ? { requester: prev.params.requester } : {}) }),
         interval_sec: 600,          // cron_expr 이 있으면 스케줄러가 그걸 우선(interval 은 미사용 폴백값)
         cron_expr: p.schedule,
-        enabled: !held && (!prev || prev.enabled || prev.auto_disabled_at != null),
-        stopped: held ? NO_AGENT : null,
+        enabled: on && !held,
+        stopped: on && held ? NO_AGENT : null,   // 꺼 둔 것에 멈춘 표시를 남기면 다음 설치 때 켜진다
         note: null,
         run_once: false,
         actor: ctx.actor ?? null,

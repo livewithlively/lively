@@ -42,6 +42,8 @@ export interface CronJobUpdate {
   /** #1675 ④ — null=변경 안 함(기존 유지). */
   max_fail_streak?: number | null;
   actor: string | null;
+  /** 사람이 켬 · 끔을 정했다 — 저절로 멈춘 표시를 지운다. 앱 예약은 이 표시로 «다시 설치하면 켤 것» 과 «꺼 둔 것» 을 가른다(apps/deploy). */
+  settled?: boolean;
 }
 
 // 전체 목록 — 관리탭 표시 순서(sort, id). 정의 전체를 그대로 싣는다(액션·주기·마지막 실행 상태).
@@ -153,10 +155,10 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
        max_fail_streak=COALESCE($12,max_fail_streak),
        -- #1675 ④ — **사람이 다시 켜면 서킷 브레이커를 초기화한다.** 안 그러면 streak 가 임계 직전인 채로
        --  재개되어 한 번만 더 실패해도 즉시 다시 꺼진다(사람 눈엔 "켜도 안 켜진다"로 보인다).
-       --  끄는 방향(enabled=false)에는 손대지 않는다 — 자동 정지 흔적을 사람 조작이 지우면 안 된다.
+       --  끄는 방향(enabled=false)에는 손대지 않는다 — 자동 정지 흔적을 사람 조작이 지우면 안 된다(settled 를 준 앱 예약만 지운다).
        fail_streak = CASE WHEN $8::boolean IS TRUE THEN 0 ELSE fail_streak END,
-       auto_disabled_at = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_at END,
-       auto_disabled_reason = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_reason END,
+       auto_disabled_at = CASE WHEN $8::boolean IS TRUE OR $14::boolean THEN NULL ELSE auto_disabled_at END,
+       auto_disabled_reason = CASE WHEN $8::boolean IS TRUE OR $14::boolean THEN NULL ELSE auto_disabled_reason END,
        -- 실행이 달라지는 경우만 새 판을 만든다. 제목이나 메모를 쓴 뒤에도 이미 시작한 1회 작업의 완료가 남아야 한다.
        version=version + CASE WHEN (action,params,interval_sec,cron_expr,enabled,run_once,max_fail_streak)
          IS DISTINCT FROM (COALESCE($3,action),COALESCE($4,params),COALESCE($5,interval_sec),
@@ -167,7 +169,7 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
     [v.id, v.label, v.action,
      v.params,
      v.interval_sec, v.cron_provided, v.cron_expr,
-     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null, cronDefinition(checked)]);
+     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null, cronDefinition(checked), v.settled === true]);
   if (!r.rowCount) throw cronChanged();
   return r.rows[0];
 }
