@@ -18,7 +18,7 @@ import { PJV_LIST_COLORS, PJV_LIST_ICONS, pjvLocationField } from './list-forms-
 // 리스트 멤버 저장(조용히 — 팝오버 안에서 연속 토글, reload 없음). 멤버십 변화는 다음 렌더에 펼침/접힘으로 반영.
 function pjvSaveListMembers(id, ids) {
   return api('/api/ui/v6/project-lists/' + id + '/members', { method: 'POST', body: JSON.stringify({ members: ids }) })
-    .catch((e) => toast('리스트 멤버를 저장하지 못했습니다. ' + e.message, true));
+    .then(() => true, (e) => { toast('리스트 멤버를 저장하지 못했습니다. ' + e.message, true); return false; });
 }
 
 // 리스트 카테고리 단일 선택 필드(#541 후속) — 카테고리는 리스트 소유, 소속 프로젝트가 상속.
@@ -125,7 +125,7 @@ function openListForm(reload, list?, opts?) {
   //  #1128 — 전체 명단을 폼에 그대로 펼치면 사람 수만큼 세로로 늘어져 모달이 스크롤 덩어리가 된다.
   //  새 프로젝트 폼 '팀원'과 같은 컴팩트 피커로: 평소엔 선택된 사람만 칩으로 요약하고, 누르면 팝오버에서 검색·토글.
   const picker = compactPicker('참여 멤버',
-    (onChange) => memberPicker(editing ? (list.members || []).map((m) => m.member_id) : [], { includeMe: !editing, onChange }),
+    (onChange) => memberPicker(editing ? (list.members || []).map((m) => m.member_id) : [], { includeMe: !editing, agents: true, onChange }),
     { emptyText: '참여 멤버 없음', avatars: true, maxChips: 6 });
   // 공개 대상 팀(#1291 v2) — 사람을 한 명씩 고르는 대신 부서로 잠근다. 팀원이 바뀌면 대상도 따라간다.
   //  잠갔을 때만 의미가 있어 토글에 연동해 보였다 숨긴다(열려 있으면 '참여 멤버'가 표시용인 것과 같은 맥락).

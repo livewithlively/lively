@@ -172,7 +172,7 @@ try {
   ok("H2 못 받으면 실패하고, 표준 출력은 비고, 서버가 말한 까닭을 한 줄로 전한다");
 
   serve({ credential_process_json: CREDS }); const app = await ask([], { LIVELY_APP_ID: "sales" });
-  assert.deepEqual([app.code, app.out, /앱 세션/.test(app.err), seen], [1, "", true, []]);
+  assert.deepEqual([app.code, app.out, /이 앱의 도구만 쓰는 대화/.test(app.err), seen], [1, "", true, []]);
   ok("H3 앱 세션에서는 서버를 부르지 않고 실패한다");
 
   addProfiles([role(), role("prod")], home);

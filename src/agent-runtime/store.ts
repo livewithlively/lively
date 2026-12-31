@@ -20,7 +20,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { delivery?:import("./contract.js").WorkDelivery; taskId?:number; /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { delivery?:import("./contract.js").WorkDelivery; taskId?:number; /** 시작할 때 읽은 과업의 내용(apps/task-results.ts). */ taskBasis?:import("../apps/task-proof.js").TaskBasis; /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];
@@ -421,6 +421,16 @@ export async function pruneRuntime(days = 30): Promise<number> {
   return a + b + c;
 }
 
+/** 시작할 때 읽은 과업의 내용. 이어 가거나 다시 시작해도 처음 값을 지킨다. */
+export async function storeTaskBasis(run:number, basis:import("../apps/task-proof.js").TaskBasis) {
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskBasis}',$2::jsonb)
+    WHERE id=$1 AND ended_at IS NULL AND work IS NOT NULL AND NOT (work ? 'taskBasis')`, [run,JSON.stringify(basis)]);
+}
+/** 그 실행이 직접 고친 내용으로 옮긴다. 고치기 전 내용이 시작할 때와 다르면 그대로 둔다. */
+export async function moveTaskBasis(run:number, from:string, to:string, db:Db) {
+  await dataStores.agents(db).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskBasis,content}',to_jsonb($3::text))
+    WHERE id=$1 AND ended_at IS NULL AND work->'taskBasis'->>'content'=$2`, [run,from,to]);
+}
 /** 원래 결과와 같은 실행에 과업 증빙을 붙인다. 중복 정비가 앞선 완료를 검토 상태로 되돌리지 않는다. */
 export async function storeTaskProof(run:number, task:number, evidence:import("../apps/task-proof.js").TaskProof, db:Db=itemsPool) {
   const result=await dataStores.agents(db).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskProof}',$2::jsonb)

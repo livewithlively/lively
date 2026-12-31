@@ -120,13 +120,13 @@ function refreshPeopleAvatars(): Promise<Record<string, any>> {
   });
 }
 /** 앱에 주는 얼굴 — 워크스페이스가 그리는 것과 같은 값(사진 · 또는 글자 + 색). 서버의 같은 규칙: src/org/face.ts faceOf. */
-interface Face { id: string; name: string; image: string | null; char: string; color: string; kind?: 'agent' }
+interface Face { id: string; name: string; image: string | null; char: string; color: string; kind?: 'agent'; /** 에이전트만 — 멈췄거나 물러났으면 false */ active?: boolean }
 function faceFor(id: string, fallbackName?: string): Face {
   const m = _peopleAvatars[String(id)] || {};
   const name = String(m.display_name || fallbackName || id || '');
   const ch = m.avatar_char != null ? String(m.avatar_char).trim() : '';
   const color = (m.avatar_color && /^#[0-9a-fA-F]{6}$/.test(m.avatar_color)) ? m.avatar_color : avatarColor(id || name);
-  return { id: String(id), name, image: m.avatar ? String(m.avatar) : null, char: ch || initials(name), color, ...(m.kind === 'agent' ? { kind: 'agent' as const } : {}) };
+  return { id: String(id), name, image: m.avatar ? String(m.avatar) : null, char: ch || initials(name), color, ...(m.kind === 'agent' ? { kind: 'agent' as const, active: m.active !== false } : {}) };
 }
 /** 워크스페이스의 얼굴 명부 전체(사람 · 에이전트) — 아직 안 읽었으면 읽고 준다. */
 function peopleFaces(): Promise<Face[]> {

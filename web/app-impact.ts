@@ -84,18 +84,47 @@ export async function changeAppEnabled(app: AppForChange, enabled: boolean, curr
       : '앱 사용 상태를 확인하지 못했습니다. 목록을 새로고침하세요.', true);
     return false;
   }
-  if (app.builtin && Array.isArray(state.me?.product_apps)) {
-    const viewer = state.me;
-    const item = viewer.product_apps.find((row: { id: string }) => row.id === app.id);
-    if (item) item.enabled = enabled;
-    // 다른 기능도 함께 바뀔 수 있다. 같은 로그인에서만 현재 권한을 갱신한다.
-    const latest = await api('/api/ui/me', { cache: 'no-store' }).catch(() => null);
-    if (state.me === viewer && latest?.userId === viewer.userId && Array.isArray(latest.product_apps)) {
-      viewer.product_apps = latest.product_apps;
-      viewer.developer_preview = latest.developer_preview === true;
-    }
-  }
+  if (app.builtin) await refreshProducts(item => { if (item.id === app.id) item.enabled = enabled; });
   window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: app.id, enabled } }));
   toast(enabled ? '앱을 켰습니다.' : '앱을 껐습니다.');
+  return true;
+}
+
+/** 바꾼 값을 먼저 반영하고 내 정보를 다시 읽는다. 다른 기능도 함께 바뀔 수 있다. 같은 로그인에서만 현재 권한을 갱신한다. */
+async function refreshProducts(apply: (item: { id: string; enabled: boolean; modules: Record<string, boolean> }) => void): Promise<void> {
+  const viewer = state.me;
+  if (!Array.isArray(viewer?.product_apps)) return;
+  viewer.product_apps.forEach(apply);
+  const latest = await api('/api/ui/me', { cache: 'no-store' }).catch(() => null);
+  if (state.me !== viewer || latest?.userId !== viewer.userId || !Array.isArray(latest.product_apps)) return;
+  viewer.product_apps = latest.product_apps;
+  for (const key of ['developer_preview', 'agent_record', 'agile', 'vault']) viewer[key] = latest[key] === true;
+}
+
+export interface AppModule { id: string; title: string; enabled: boolean; can?: 'enable' | 'disable' }
+
+// 하위 기능마다 이미 있는 저장 창구를 그대로 쓴다. 누가 바꿀 수 있는지는 그 창구가 정한다.
+const moduleWrites: Record<string, { path: string; field: string }> = {
+  agents: { path: '/api/ui/org/agent-record', field: 'enabled' },
+};
+
+/** 앱 안의 기능 하나를 켜거나 끈다. 앱과 다른 기능은 그대로 둔다. */
+export async function changeModule(product: string, module: AppModule, current: () => boolean): Promise<boolean> {
+  const write = moduleWrites[module.id];
+  if (!module.can || !write || checking || !current()) return false;
+  const enabled = module.can === 'enable';
+  const ok = await ask({ title: '「' + module.title + '」 기능을 ' + (enabled ? '켤까요?' : '끌까요?'), yes: enabled ? '켜기' : '끄기', danger: !enabled,
+    body: el('p', { text: '이 워크스페이스의 모든 구성원에게 적용합니다.' }) });
+  if (!ok || !current()) return false;
+  try {
+    const result = await api(write.path, { method: 'POST', body: JSON.stringify({ [write.field]: enabled }) });
+    if (result?.[write.field] !== enabled) throw new Error();
+  } catch (error: any) {
+    toast(error?.status === 403 ? '이 기능의 사용 설정을 바꿀 권한이 없습니다.' : '기능의 사용 상태를 확인하지 못했습니다. 앱 속성을 다시 여세요.', true);
+    return false;
+  }
+  await refreshProducts(item => { if (item.id === product && item.modules) item.modules[module.id] = enabled; });
+  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: module.id, enabled } }));
+  toast(enabled ? '기능을 켰습니다.' : '기능을 껐습니다.');
   return true;
 }

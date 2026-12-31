@@ -3971,6 +3971,7 @@ window.addEventListener('lively:app-enabled', (event: Event) => {
     if (change.enabled ? open && tab.center.querySelector(':scope > [data-blocked]') : !open || tab.appId === change.id) void renderRoute(tab);
   }
 });
+
 export function v2Toast(msg: string): void { toast(msg); }
 // 지금 열려 있는 **세션 탭**의 세션 id 들(#1683 후속2) — '현재 열린 탭 모두 적용' 이 이걸 대상으로 삼는다.
 //  세션 탭만 골라낸다(홈·프로젝트·앱 탭은 하네스가 없다). chat 핸들이 곧 그 탭이 붙어 있는 세션이다.

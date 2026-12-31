@@ -10,13 +10,13 @@
 //   W2  설정 행이 없는 워크스페이스 → 켜짐 · 끄면 행이 생기고 감사 기록 한 줄
 //   W3  꺼짐: 기록의 주소 전부(정의에 있는 것 전부) → 404 · DB 에 쓰인 것 없음 · 입력이 틀려도(모르는 이름 · 수가 아닌 번호 · 선언에 없는 값) 404 다(켜져 있으면 400)
 //   W4  꺼짐: 세션의 도구 목록 → 기록 도구 0개 · 다른 도구는 그대로
-//   W5  꺼짐: 내 정보 → agent_record = false
+//   W5  꺼짐: 내 정보 → agent_record = false · 「에이전트」 앱은 켜진 채이고 그 안의 세션 · 지난 세션 · 자동화가 열린다(#6933) — 담당(agents)만 닫힌다
 //   W6  꺼짐: 관리 화면의 도구 목록 · 자동 승인 목록 → 기록 도구 없음
-//   W7  꺼짐: 빌트인 앱 시딩 → agent-record 앱 행이 생기지 않는다 · 다른 빌트인은 깔린다
+//   W7  꺼짐: 빌트인 앱 시딩 → 세션 화면이 든 필수 앱이라 agent-record 도 깔린다(#6933) · 스위치는 꺼진 채다
 //   W8  꺼짐: 자율 실행의 금지 도구 → 금지 결정권에 도구가 묶여 있어도 빈 목록
 //   W9  켜기: 관리자가 아닌 구성원 → 403 · 그대로 꺼짐
 //   W10 켜기: 앱의 자격(관리자 권한이 실려 있어도) → 거절 · 그대로 꺼짐
-//   W11 켜기: 관리자 → 200 · 켜짐 · 감사 기록 한 줄 · agent-record 앱 행이 생긴다
+//   W11 켜기: 관리자 → 200 · 켜짐 · 감사 기록 한 줄 · agent-record 앱 행이 없던 곳이면 생긴다
 //   W11b 켰는데 앱 패키지를 깔지 못함(패키지 폴더가 없는 배포) → 스위치는 켜지고 기록의 주소가 열린다 · 앱은 «failed» 로 답한다(«그대로» 가 아니다)
 //   W12 켜짐: 기록의 주소 · 도구 목록 · 내 정보 · 관리 화면 · 자동 승인 · 금지 도구 → 전부 선다
 //   W13 켜짐: 관리자가 기록 도구 하나를 따로 꺼 둠 → 그 도구만 목록에 없다
@@ -29,6 +29,8 @@
 //   W22 「애자일」 은 제 스위치가 따로 있다(#6666) — 기본은 켜짐(#6805): 내 정보 true · 계획 도구 열둘이 세션에 선다 · 슬랙에서 가져오기 주소가 열린다
 //   W23 관리자가 애자일만 끈다 → 내 정보 false · 계획 도구 열둘만 빠진다 · 주소는 404 · 감사 기록 한 줄 · 에이전트 스위치는 그대로. 불이 아닌 값은 400
 //   W24 애자일이 켜진 채 에이전트를 끄면 애자일도 꺼짐으로 읽힌다(계획의 기록이 함께 닫힌다)
+//   W26 예전에 앱 등록부에서 끈 agent-record(#6933) → 담당만 닫히고 다른 화면은 열린다 · 정비가 꺼 둔 값을 덮지 않는다 · 스위치를 켜면 함께 켜진다 · 같은 이름의 웍스 앱은 건드리지 않는다
+//   W27 agile 만 보냄 → 에이전트 스위치는 그대로 · 등록부에서 끈 애자일 행도 함께 켜진다
 //   W25 설정 행이 없는 워크스페이스에서 애자일을 끔 → 바뀐 것으로 치고 감사 기록이 남는다(직접 끈 것을 뒤에 알아본다) · 다른 워크스페이스는 그대로
 import "../../scripts/test-apps-root.mjs";
 import "../../scripts/test-tmux-isolation.mjs";   // 터미널 모듈보다 먼저 — 시험이 실제 tmux 자리를 건드리지 않게
@@ -177,11 +179,16 @@ try {
   chk("W4 꺼짐 — 세션의 도구 목록에 기록 도구가 하나도 없고 다른 도구는 그대로다", t0.status === 200 && t0.names.length > 50 && t0.names.includes("knowledge_search") && t0.names.includes("whoami") && !t0.names.some((n) => REC.has(n)), [t0.status, t0.names.length, t0.names.filter((n) => REC.has(n)), t0.raw]);
   const me0 = await call("GET", "/api/ui/me", loginA);
   chk("W5 꺼짐 — 내 정보의 agent_record 가 false 다", me0.status === 200 && me0.json?.agent_record === false, [me0.status, me0.json?.agent_record]);
+  const agentApp = (me) => me.json?.product_apps?.find((p) => p.id === "agent-record");
+  const screensOpen = (me, agents) => agentApp(me)?.enabled === true && JSON.stringify(agentApp(me).modules) === JSON.stringify({ "ai-session": true, archive: true, automation: true, agents });
+  chk("★ W5 꺼짐 — 세션 · 지난 세션 · 자동화는 열린 채이고 담당 화면만 닫힌다", screensOpen(me0, false), agentApp(me0));
   const tools0 = await call("GET", "/api/ui/org/tools", loginA), auto0 = await listAutoApproveToolIds();
   chk("W6 꺼짐 — 관리 화면의 도구 목록 · 자동 승인 목록에 기록 도구가 없다(다른 도구는 있다)", tools0.status === 200 && tools0.json?.builtins?.length > 50 && !tools0.json.builtins.some((b) => REC.has(b.name))
     && auto0.includes("mcp__lively__knowledge_search") && !auto0.some((id) => REC.has(id.replace("mcp__lively__", ""))), [tools0.status, tools0.json?.builtins?.filter((b) => REC.has(b.name)).length, auto0.filter((id) => REC.has(id.replace("mcp__lively__", ""))).length]);
   const seed0 = await seedBuiltinApps();
-  chk("W7 꺼짐 — 빌트인 앱 시딩이 agent-record 를 깔지 않고 다른 빌트인은 깐다", JSON.stringify(await appIds()) === JSON.stringify(["sw-plain"]) && seed0.seeded.includes("sw-plain") && seed0.skipped.includes("agent-record"), [seed0, await appIds()]);
+  const me00 = await call("GET", "/api/ui/me", loginA);
+  chk("★ W7 꺼짐 — 세션 화면이 든 agent-record 도 다른 빌트인과 함께 깔리고, 스위치와 담당 화면은 꺼진 채다", JSON.stringify(await appIds()) === JSON.stringify(["agent-record", "sw-plain"]) && seed0.seeded.includes("sw-plain") && seed0.seeded.includes("agent-record")
+    && (await agentRecordEnabled()) === false && screensOpen(me00, false), [seed0, await appIds(), agentApp(me00)]);
   chk("W8 꺼짐 — 금지 결정권에 도구가 묶여 있어도 자율 실행에서 뺄 도구는 없다(종전 그대로)", JSON.stringify(await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"})) === "[]", await deniedToolsOfJob({app_id:APP,record_agent:"sw-alpha"}));
 
   const w9 = await setSwitch(loginM, { enabled: true });
@@ -193,6 +200,7 @@ try {
   chk("W16 enabled 가 불이 아니면(문자열 · 없음) 400 이고 그대로 꺼짐이다", w16a.status === 400 && w16b.status === 400 && (await agentRecordEnabled()) === false && (await audits()) === baseAudits, [w16a, w16b]);
 
   // ══════════ 켰는데 앱 패키지를 깔지 못한 경우 — 스위치와 앱 설치는 따로다 ══════════
+  await itemsPool.query(`DELETE FROM org_app WHERE id = 'agent-record'`);   // 앱 행이 아직 없는 워크스페이스
   const EMPTY = fs.mkdtempSync(path.join(os.tmpdir(), "pgt-5827-empty-"));
   setBuiltinAppsRootForTest(EMPTY);
   const onNoPkg = await setSwitch(loginA, { enabled: true }), openNoPkg = await call("GET", "/api/ui/record/agents", loginA);
@@ -253,6 +261,25 @@ try {
   await setSwitch(loginA, { enabled: false });
   const meOff = await call("GET", "/api/ui/me", loginA);
   chk("W24 애자일을 다시 켜면 돌아온다 · 에이전트를 끄면 애자일도 꺼짐으로 읽히고 에이전트를 켜면 함께 돌아온다", agileBack === true && meOff.json?.agent_record === false && meOff.json?.agile === false && (await setSwitch(loginA, { enabled: true })).json?.enabled === true && (await agileEnabled()) === true, [agileBack, meOff.json?.agent_record, meOff.json?.agile]);
+
+  // ══════════ 예전에 앱 등록부에서 끈 값(#6933) ══════════
+  const appRow = async (id) => (await itemsPool.query(`SELECT enabled, status, source->>'kind' AS kind FROM org_app WHERE id = $1`, [id])).rows[0];
+  await itemsPool.query(`UPDATE org_app SET enabled = false WHERE id = 'agent-record'`);
+  const seedOff = await seedBuiltinApps(), meRow = await call("GET", "/api/ui/me", loginA);
+  chk("★ W26 앱 등록부에서 끈 에이전트 — 담당만 닫히고 세션 · 지난 세션 · 자동화는 열린다 · 정비가 꺼 둔 값을 덮지 않는다", screensOpen(meRow, false) && meRow.json?.agent_record === false && seedOff.skipped.includes("agent-record") && (await appRow("agent-record")).enabled === false, [agentApp(meRow), seedOff, await appRow("agent-record")]);
+  const rowOn = await setSwitch(loginA, { enabled: true }), meRowOn = await call("GET", "/api/ui/me", loginA);
+  chk("★ W26 스위치를 켜면 등록부의 꺼짐도 함께 풀려 담당 화면이 돌아온다", rowOn.status === 200 && rowOn.json?.changed === true && (await appRow("agent-record")).enabled === true && screensOpen(meRowOn, true) && meRowOn.json?.agent_record === true, [rowOn, agentApp(meRowOn)]);
+  await itemsPool.query(`INSERT INTO org_app(id, title, manifest, source, status, enabled) VALUES('agile', '우리 애자일', '{}', '{"kind":"inline"}', 'active', false)`);
+  const own = await setSwitch(loginA, { agile: true });
+  chk("W26 같은 이름으로 만든 웍스 앱의 꺼짐은 그대로 둔다", own.status === 200 && (await appRow("agile")).enabled === false && (await appRow("agile")).kind === "inline", [own, await appRow("agile")]);
+  await itemsPool.query(`UPDATE org_app SET source = '{"kind":"builtin"}' WHERE id = 'agile'`);
+  await setSwitch(loginA, { enabled: false });
+  const agileOnly = await setSwitch(loginA, { agile: true });
+  chk("★ W27 agile 만 보내면 에이전트는 끈 채로 두고 애자일의 꺼짐만 푼다", agileOnly.status === 200 && agileOnly.json?.enabled === false && agileOnly.json?.changed === true && (await agentRecordEnabled()) === false && (await appRow("agile")).enabled === true, [agileOnly, await appRow("agile")]);
+  const agileOff = await setSwitch(loginA, { agile: false });
+  chk("W27 애자일만 끈다 — 에이전트 스위치를 따로 보내지 않아도 된다", agileOff.status === 200 && agileOff.json?.changed === true && (await itemsPool.query(`SELECT agile FROM org_runtime_config WHERE id=1`)).rows[0].agile === false, agileOff);
+  await setSwitch(loginA, { enabled: true, agile: true });
+  await itemsPool.query(`DELETE FROM org_app WHERE id = 'agile'`);
   const a1 = await audits();
 
   // ══════════ 다른 워크스페이스 ══════════

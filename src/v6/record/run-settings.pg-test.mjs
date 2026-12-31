@@ -13,6 +13,9 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   chk("API와 도구가 같은 안내와 7개 층, 120개 항목을 읽는다", first.status === 200 && first.json?.editable &&
     same.ok && same.json?.revision === first.json.revision && same.json.common === first.json.common &&
     same.json.layers?.length === 7 && same.json.fields?.length === 120, [first.status, same.ok]);
+  chk("대상을 정하지 않은 조회도 항목 전체 대신 지금 바꿀 수 있는 것만 안내한다", first.json?.fields === undefined && first.json?.layers === undefined &&
+    first.json?.changes?.some(g => g.operation === "run_settings_set" && g.settings.some(s => s.path === "common")) &&
+    first.json.changes.some(g => g.operation === "session_create" && g.layer === "request" && g.settings.some(s => s.path === "request_settings.response")), first.json?.changes?.length);
   const patch = { revision: first.json?.revision, common: "공통-621", purposes: { slack: "슬랙-622", manual: "직접-623", conversation: "대화-624" } };
   const denied = await api(human,patch), unknown = await api(boss,{ ...patch, newField: true });
   chk("일반 구성원의 수정과 잘못된 입력을 저장하지 않는다", denied.status === 403 && unknown.status === 400, [denied.status,unknown.status]);

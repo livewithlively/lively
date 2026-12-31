@@ -182,7 +182,7 @@ export const knowledgeRevert: Capability = {
     if (!isAdmin(user) && (entity === "org_section" || snapshot.injection === "always")) {
       throw new HttpError(403, INJECTED_DOC_ADMIN_ONLY);
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
 
     // ── org_section 축 스냅샷은 **모양이 다르다** → 섹션 경로로 되돌린다(#1562). ──
     //  담긴 컬럼이 좁을 뿐 아니라(injection·provenance·type 이 없다) **키 이름부터 다르다** — 섹션 스토어는

@@ -3,11 +3,13 @@
 import type { LivelyUser } from "../../context.js";
 import type { CapabilityCtx } from "../types.js";
 import { isHumanSurface, recordCtxOf } from "../record-identity.js";
+import { isAdmin } from "../principal.js";
 import { personalMemoryCaller } from "../session-agent-access.js";
 import { itemsPool } from "../../db/client.js";
 import { agentRecordEnabled } from "../../v6/record/enabled.js";
 import { hasPersonalUse, loadRun } from "../../v6/record/run-store.js";
 import { runMemoryScope, type MemoryScope } from "../../v6/record/memory-scope.js";
+import { unansweredFeedback } from "../../v6/record/memory-review.js";
 import { memoryReceipt, privateSessionScope, sessionAgentUsable } from "../../v6/record/session-agent.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView, saveMemory, type MemoryInput } from "../../v6/knowledge-memory.js";
 import { recallQueryText } from "../../v6/knowledge-chunk-search.js";
@@ -38,6 +40,13 @@ export async function memoryScopeOf(user: LivelyUser, ctx?: CapabilityCtx): Prom
   return privateSessionScope(c.session_id,user.userId,c.agent);
 }
 
+/** 지금 실행이 답할 리더 의견의 수. 담당 본인의 독립 업무가 아니거나 답할 도구가 없으면 0. */
+export async function opinionsToAnswer(user: LivelyUser, ctx?: CapabilityCtx): Promise<number> {
+  if (!user.run || (user.toolCeiling && !user.toolCeiling.includes("agent_memory_feedback"))) return 0;
+  const scope = await memoryScopeOf(user, ctx);
+  return scope?.run && !scope.personal ? unansweredFeedback(scope.id, scope.member) : 0;
+}
+
 export async function writeMemory(user: LivelyUser, ctx: CapabilityCtx | undefined, input: MemoryInput) {
   if (ctx?.readOnly) throw memoryDenied();
   const scope = await memoryScopeOf(user, ctx);
@@ -53,6 +62,18 @@ export async function readScope(user: LivelyUser, ctx: CapabilityCtx | undefined
   const agent = (await itemsPool.query("SELECT id FROM agent WHERE key=$1", [key])).rows[0];
   if (!agent) return null;
   return { id: Number(agent.id), key, member: user.userId, personal: user.userId, run: null, requester: user.userId, review: false };
+}
+
+/** 담당의 업무 기억은 사람이 보는 화면에서만 연다. 실행과 세션의 자격, 도구 호출에는 열지 않는다.
+ *  일반 대화에는 늘 담당이 있어 다른 에이전트가 읽는 길이 되기 때문이다. */
+export const workViewer = async (user: LivelyUser, ctx?: CapabilityCtx): Promise<boolean> => !ctx?.session && isHumanSurface(user, ctx);
+
+/** 책임자와 관리자가 화면에서 여는 담당의 독립 업무 기억. 대화 상대가 있는 개인 기억은 이 범위에 들어가지 않는다. */
+export async function workScope(user: LivelyUser, ctx: CapabilityCtx | undefined, key: string): Promise<MemoryScope | null> {
+  if (!(await workViewer(user, ctx))) return null;
+  const agent = (await itemsPool.query(`SELECT id,member_id FROM agent WHERE key=$1 AND member_id IS NOT NULL
+    AND (sponsor_member=$2 OR $3::boolean)`, [key, user.userId, isAdmin(user)])).rows[0];
+  return agent ? { id: Number(agent.id), key, member: agent.member_id, personal: "", run: null, requester: user.userId, review: false } : null;
 }
 
 export async function getMemory(user: LivelyUser, ctx: CapabilityCtx | undefined, name: string, agent?: string) {

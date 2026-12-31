@@ -230,6 +230,7 @@ export const WORK_ASIS_SEP = " · ";
 /** 처음 설정의 결과. 무엇을 만들었는지까지 남긴다 — "왜 이 서랍이 있죠?" 에 답할 유일한 근거다. */
 //  session_id(#1631) — 처음 설정 직후 열린 **리브 세션**. 다시 반영해도 세션을 또 열지 않는 근거(멱등)이자 화면이 그리로 보내는 좌표.
 //  distill_at / distill_gave_up_at / distill_note — 2턴(증류 지시)을 그 세션에 넣었나·포기했나·왜(second-turn-sweep). 둘 다 없으면 대기 중.
+//   넣은 것과 받은 것은 다르다 — distill_sent 가 남아 있으면 넣었지만 아직 받지 않았다.
 export interface LivWelcome {
   done_at: string; drawers?: string[]; first_order?: string | null; session_id?: string | null;
   /** 이 워크스페이스를 무엇에 쓰는가(company|solo|study, #1631). **자리** 축이라 워크스페이스 칸에 산다 —
@@ -237,6 +238,8 @@ export interface LivWelcome {
    *  뒤가 앞을 덮는다(#2265 가 고친 바로 그 사고). */
   stage?: string | null;
   distill_at?: string | null; distill_gave_up_at?: string | null; distill_note?: string | null;
+  /** 넣은 증류 지시를 리브가 받았는지 아직 모르는 동안의 실행 번호와 대기열 번호(#6933). 결말이 나면 비운다. 없으면 확인할 것이 없다. */
+  distill_sent?: { run?: string | null; outbox?: number | null } | null;
   /** 세션이 사라져 **다시 연** 시각(#1631). 딱 한 번만 다시 연다 — 이 값이 있으면 다음엔 포기한다. */
   distill_reopened_at?: string | null;
   /**
@@ -262,7 +265,7 @@ export interface LivWelcome {
 }
 
 /**
- * (#1631) 2턴 대기 중인 사람 — 리브 세션(session_id)은 열렸는데 증류 지시를 아직 안 넣었고 포기도 안 한 구성원.
+ * (#1631) 2턴 대기 중인 사람 — 리브 세션(session_id)은 열렸는데 증류 지시를 아직 안 넣었거나 받았는지 모르고, 포기도 안 한 구성원.
  *  신원 전역 표라 테넌트 컨텍스트 없이 **모든 워크스페이스를 한 번에** 훑는다(스윕이 워크스페이스마다 돌지 않는다).
  *
  * ⚠ welcome 은 #2265 이후 **워크스페이스 칸**(by_workspace)에 산다. 옛 최상위 자리도 아직 남아 있을 수
@@ -287,7 +290,7 @@ export async function listLivSecondTurnCandidates(): Promise<Array<{ id: string;
      SELECT id, display_name, ws, welcome FROM cand
       WHERE (welcome->>'session_id' IS NOT NULL OR welcome->>'flow' = 'files'
              OR (welcome->>'flow' = 'connect' AND welcome->>'upload_started_at' IS NOT NULL))
-        AND welcome->>'distill_at' IS NULL
+        AND (welcome->>'distill_at' IS NULL OR jsonb_typeof(welcome->'distill_sent') = 'object')
         AND welcome->>'distill_gave_up_at' IS NULL
         AND COALESCE(welcome->>'flow', '') <> 'join'
       ORDER BY welcome->>'done_at' ASC LIMIT 200`);

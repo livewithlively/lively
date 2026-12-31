@@ -13,6 +13,7 @@
 //   G 한 컴퓨터가 한꺼번에 맡는 수 — 1 기본값  2 정한 수 · 0  3 잘못된 값  4 주인과 관리자만  5 칸이 없는 DB  6 되돌리기
 //   H 정기 작업에 맡을 에이전트를 정한다 — 1 그 에이전트로 돌고 그 에이전트의 화면에 남는다  2 멈추면 쉬고(1회성은 미룬다) 다시 일하면 돈다  3 없거나 물러났거나 맡길 수 없는 사람이면 고장으로 적는다
 //     4 기능을 끄면 담당 없이 실행 · 5 지정 확인 실패는 보류  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
+//   J 정기 작업의 실행 기간 · 제외일 · 하루 상한 — 1 거른 차례는 까닭을 남긴다  2 지금 실행은 막지 않는다  3 최근 24시간을 센다  4 저장할 때 확인한다
 //   I 정기 작업의 시간 상한 — 1 정한 분이 위탁의 상한이 된다(경계 1 · 360)  2 비우면 60분  3 저장된 값이 깨졌어도 60분으로 돈다  4 받을 수 없는 값은 저장하지 않는다  5 글자로 온 값과 비운 값  6 다른 칸과 켬 · 끔은 그대로
 import fs from "node:fs";
 import os from "node:os";
@@ -277,13 +278,14 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     const put = async (key, by = "kim") => { await sql(`UPDATE org_cron SET params = $1::jsonb, created_by = $2 WHERE id='watch'`, [J({ prompt: "p", ...(key ? { agent_key: key } : {}) }), by]); };
     const drop = by => set(by, { id: "watch", params: { prompt: "p" } });
     const foreignBoss = await drop("boss"), unchanged = await state();
-    await put("scout", "boss"); const boss = await drop("boss");
-    await put("gone"); const foreignLost = await set("lee", { id: "watch", params: { prompt: "새 지시" } });
-    await put("gone", "lee"); const lost = await set("lee", { id: "watch", params: { prompt: "새 지시" } });
-    chk("H7⁗' 관리자도 타인 계정의 예약은 바꾸지 않는다. 자기 예약에서는 관리자가 담당을 빼고 구성원이 삭제된 담당을 정리한다",
-      foreignBoss === 403 && J(unchanged.params) === J(BOUND) && J(boss.params) === J({ prompt: "p", requester: "boss" })
-      && foreignLost === 403 && lost.params?.prompt === "새 지시" && lost.params?.requester === "lee",
-      { foreignBoss, unchanged, boss, foreignLost, lost });
+    const move = (by, prompt) => set(by, { id: "watch", params: { prompt, agent_key: "liv" } });
+    await put("scout", "boss"); const bossDrop = await drop("boss"), boss = await move("boss", "p");
+    await put("gone"); const foreignLost = await move("lee", "새 지시");
+    await put("gone", "lee"); const lostDrop = await drop("lee"), lost = await move("lee", "새 지시");
+    chk("H7⁗' ★ 관리자도 타인 계정의 예약은 바꾸지 않는다. 자기 예약에서는 관리자가 담당을 바꾸고 구성원이 삭제된 담당을 다른 에이전트로 바꾼다. 담당을 비우지는 못한다",
+      foreignBoss === 403 && J(unchanged.params) === J(BOUND) && bossDrop === 400 && boss.params?.agent_key === "liv" && boss.params?.requester === "boss"
+      && foreignLost === 403 && lostDrop === 400 && lost.params?.prompt === "새 지시" && lost.params?.agent_key === "liv" && lost.params?.requester === "lee",
+      { foreignBoss, unchanged, bossDrop, boss, foreignLost, lostDrop, lost });
     await put("scout", "lee");
     const ownNoAsk = await drop("lee"), direct = await cron("cron_run_now", "lee", { id: "watch" });
     chk("H7⁗-1 자기 계정이어도 맡길 수 없는 담당을 빼거나 지금 돌리지 못한다",
@@ -307,10 +309,69 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     const text = await set("kim", { id: "watch", params: { ...MINE, agent_key: " scout ", timeout_min: " 120 " } }), toggled = await set("kim", { id: "watch", enabled: false }), blank = await set("kim", { id: "watch", enabled: true, params: { ...MINE, timeout_min: "" } });
     chk("I5 ★ 화면이 보낸 글자는 수로 저장하고, 비우면 칸을 지운다", text.params.timeout_min === 120 && J(blank.params) === J(BOUND), { text, blank }); chk("I6 켜고 끄는 것과 다른 칸은 그대로다", toggled.params.timeout_min === 120 && toggled.params.agent_key === "scout" && toggled.params.prompt === "p", toggled);
 
+    //  ── J 실행 기간 · 제외일 · 하루 상한(#6933) — 앱 호출 규칙과 같은 항목 ──
+    const { withScheduleInvocation } = await at("agent-runtime/invocation.js"), { orgTimezone } = await at("org/timezone.js");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: await inT(orgTimezone) }).format(new Date()), timed = (over) => withScheduleInvocation(false, () => fire(over)), old = () => sql(`UPDATE org_task SET created_at = created_at - interval '2 days' WHERE requester_session = 'cron:watch'`);
+    const shut = [await timed({ exceptions: [today] }), await timed({ active_window: { start: "2099-01-01T00:00:00Z" } }), await timed({ active_window: { end: "2026-01-01T00:00:00Z" } })], free = await timed({ exceptions: ["2026-01-01"], active_window: { start: "2026-01-01T00:00:00Z", end: "2099-01-01T00:00:00Z" } });
+    chk("J1 ★ 제외한 날과 정한 기간 밖의 차례는 까닭을 적고 건너뛴다", shut.every((x) => x.r.status === "skipped" && x.n === 0) && /제외/.test(shut[0].r.summary.reason) && /시작되지 않았/.test(shut[1].r.summary.reason) && /종료/.test(shut[2].r.summary.reason) && free.r.status === "ok" && free.t?.status === "running", { shut, free });
+    const byHand = await fire({ exceptions: [today], daily_limit: 1 }); chk("J2 ★ 사람이 누른 [지금 실행]은 막지 않는다", byHand.r.status === "ok" && byHand.t?.status === "running", byHand);
+    await old(); const daily = []; for (let i = 0; i < 3; i++) daily.push((await timed({ daily_limit: 2 })).r); await old(); const next = await timed({ daily_limit: 2 }); await clear();
+    chk("J3 ★ 하루 상한을 채우면 최근 24시간이 지날 때까지 건너뛴다", J(daily.map((r) => r.status)) === J(["ok", "ok", "skipped"]) && /한도/.test(daily[2].summary.reason) && next.r.status === "ok", { daily, next });
+    const RULE = { active_window: { start: "2027-01-04T00:00:00Z" }, exceptions: ["2027-01-05"], daily_limit: 3 }, saved = await set("kim", { id: "watch", params: { ...MINE, ...RULE, daily_limit: "3" } });
+    const refused = []; for (const x of [{ exceptions: ["2027-02-30"] }, { active_window: { start: "내일" } }, { daily_limit: 0 }, { tools: ["knowledge_get"] }]) refused.push(await set("kim", { id: "watch", params: { ...MINE, ...x } })); refused.push(await set("kim", { id: "watch", run_once: true }));
+    const now = await state(), cleared = await set("kim", { id: "watch", params: { ...MINE, active_window: null, exceptions: "", daily_limit: "" } });
+    chk("J4 ★ 받을 수 없는 값과 지킬 수 없는 도구 선택은 저장하지 않고, 한 번만 실행하는 예약에는 걸지 않는다", J(refused) === "[400,400,400,400,400]" && Object.entries(RULE).every(([k, v]) => J(saved.params?.[k]) === J(v) && J(now.params[k]) === J(v)) && now.run_once === false && J(cleared.params) === J(BOUND), { saved, refused, now, cleared });
+
     const duty = async () => (await view("kim")).duties, retire = async () => { try { return (await inT(() => record.call("agent_define", { surface: "web", member: "lead", admin: true }, { key: "scout", stage: "retired", reason: "시험", apply: true }))).status; } catch (err) { return String(err.message); } };
     const held = await duty(), stay = await retire(); await set("kim", { id: "watch", enabled: false }); const idle = await duty(), go = await retire();
     chk("H8 ★ 맡은 정기 작업이 그 에이전트의 «맡은 업무»에 보인다", J(held.map((x) => [x.key, x.label, x.on])) === J([["cron:watch", "밤 점검", true]]) && idle.length === 1 && idle[0].on === false, { held, idle });
-    chk("H8' ★ 켜진 정기 작업을 맡은 채로는 물러나지 못한다 — 끄면 물러난다", /맡은 일이 1개/.test(stay) && go === "applied", { stay, go }); }
+    chk("H8' ★ 켜진 정기 작업을 맡은 채로는 물러나지 못한다 — 끄면 물러난다", /맡은 일이 1개/.test(stay) && go === "applied", { stay, go });
+
+    //  ── K 새 반복 예약의 담당 ──
+    { await stage("working"); await sql(`DELETE FROM org_cron WHERE id='watch'`); await clear();
+    const told = async (input) => { try { await inT(() => cronCapabilities.find((x) => x.name === "cron_set").handler(input, user("kim"), { actor: "kim" })); return null; } catch (err) { return [err.status, err.message]; } };
+    const loose = { ...NEW, params: { prompt: "p" } }, bare = await told(loose), nothing = await state(), onceJob = await set("kim", { ...loose, run_once: true }), again2 = await set("kim", { id: "watch", run_once: false });
+    chk("K1 ★ 담당 없는 새 반복 예약은 저장하지 않고 무엇을 정할지 기본 에이전트와 함께 알린다. 한 번만 실행하는 일정은 그대로 만든다", bare?.[0] === 400 && /agent_key.*liv/.test(bare[1]) && !nothing && onceJob?.run_once === true && !onceJob.params.agent_key && again2 === 400, { bare, nothing, onceJob, again2 });
+    await sql(`DELETE FROM org_cron WHERE id='watch'`); await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES ('watch', '옛 점검', 'agent_headless', '{"prompt":"p"}'::jsonb, 86400, true, 'kim')`);
+    const old = await set("kim", { id: "watch", params: { prompt: "고친 지시" }, interval_sec: 7200 }), ran = await cron("cron_run_now", "kim", { id: "watch" }), oldTask = await task(ran.summary?.task_id);
+    chk("K2 ★ 담당 없이 이미 돌던 예약은 그대로 고치고 돌린다. 실행 신원과 지시도 그대로다", old?.params?.prompt === "고친 지시" && !old.params.agent_key && old.interval_sec === 7200 && oldTask.requester === "kim" && oldTask.agent_key === "liv" && J(prompts(oldTask.id)) === J(["고친 지시"]), { old, ran, oldTask }); await clear();
+    await inT(() => setAgentRecordEnabled(false, "pgt")); const without2 = await set("kim", { ...loose, id: "no-agents" }); await inT(() => setAgentRecordEnabled(true, "pgt")); await sql(`DELETE FROM org_cron WHERE id='no-agents'`);
+    chk("K3 에이전트 앱을 끈 워크스페이스에는 고를 담당이 없으므로 종전대로 저장한다", without2?.id === "no-agents", without2);
+
+    //  코드 분류도 코드를 읽고 판단하는 일이라 같은 규칙이다.
+    await sql(`INSERT INTO repo(name) VALUES('app')`); await sql(`INSERT INTO code_unit(repo_id, kind, path) SELECT id, 'dir', 'src/pay' FROM repo WHERE name='app'`);
+    const { runMapHeadless } = await at("scheduler/actions/map-bootstrap.js"), CODE = { id: "code", label: "코드 분류", action: "map_unmapped_headless", interval_sec: 86400 }, mapRun = async (params, once) => { await clear(); const r = await inT(() => runMapHeadless(params, "code", "kim", once)); return { r, t: r.summary?.task_id && !r.summary.skipped ? await task(r.summary.task_id) : null }; };
+    const noOne = await told({ ...CODE, params: { repo: "app" } }), codeJob = await set("kim", { ...CODE, params: { repo: "app", harness: "claude", agent_key: "scout" } });
+    const by = await mapRun(codeJob.params), persona = prompts(by.t?.id)[0] ?? "", duties2 = await duty(); await stage("paused"); const rest2 = await mapRun(codeJob.params), rest1 = await mapRun(codeJob.params, true); await stage("working"); const legacy = await mapRun({ repo: "app", harness: "claude" });
+    chk("K4 ★ 코드 분류의 새 반복 예약도 담당을 정한다. 그 에이전트로 일하고 멈추면 쉰다. 담당 없는 옛 예약은 종전대로 돈다", noOne?.[0] === 400 && by.t?.agent_key === "scout" && persona.includes("조사원") && persona.includes("app") && rest2.r.status === "skipped" && !rest2.t && rest1.r.status === "deferred" && legacy.t?.agent_key === "liv" && !(prompts(legacy.t?.id)[0] ?? "").includes("조사원"), { noOne, codeJob, by, rest2, rest1, legacy, persona: persona.slice(0, 200) });
+    chk("K4' ★ 그 예약도 «맡은 업무»에 보이고, 켜 둔 채로는 물러나지 못한다", duties2.some((x) => x.key === "cron:code" && x.on) && /맡은 일이 1개/.test(await retire()), duties2);
+    const kept2 = await told({ id: "old-way", action: "agent_inject", params: { session: "s", prompt: "p" }, interval_sec: 3600 }), sessions = (await sql(`SELECT count(*)::int AS n FROM org_cron WHERE id='old-way'`)).rows[0].n;
+    chk("K5 항상 켜 둔 세션에 지시를 넣는 예약은 새로 만들지 않는다", (kept2?.[0] === 400 || kept2?.[0] === 403) && sessions === 0, kept2); }
+
+    //  ── L 모의 실행(#6933) — 예약과 같은 판정으로 답하고, 저장하거나 보내지 않는다 ──
+    { const { runSettingsCapabilities } = await at("capabilities/run-settings.js"), preview = runSettingsCapabilities.find((c) => c.name === "run_settings_preview"), { sessionToolNames } = await at("capabilities/operation-catalog.js");
+    const member = (id) => ({ userId: id, email: `${id}@example.test`, projects: [], scopes: ["items", "context", "memory"], tokenSource: "session" });
+    const dry = (id = "watch", by = "kim", more = {}) => inT(() => preview.handler({ purpose: "schedule", simulation: { cron_id: id, ...more } }, member(by), {})).catch((err) => err.status);
+    //  무엇이든 새로 적히거나 컴퓨터로 나가면 달라지는 값.
+    const trace = async () => J([(await sql(`SELECT (SELECT count(*) FROM org_task) t, (SELECT count(*) FROM org_agent_run) r, (SELECT count(*) FROM org_agent_job) j, (SELECT count(*) FROM org_agent_event) e, (SELECT count(*) FROM org_app_notification) n,
+      (SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM org_cron c) c`)).rows, box.got.length, spare.got.length]);
+    const put = async (over = {}, on = true) => { await clear(); await sql(`DELETE FROM org_cron WHERE id='watch'`); await sql(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES ('watch', '밤 점검', 'agent_headless', $1::jsonb, 86400, $2, 'kim')`, [J({ ...PARAMS, ...over }), on]); };
+    const quiet = async (fn) => { const was = await trace(), r = await fn(); return { r, same: was === await trace() }; };
+    await stage("working"); await put({ timeout_min: 90 });
+    const plan = await quiet(dry), d = plan.r?.decision, told2 = await quiet(() => dry("watch", "lee")), ran2 = await cron("cron_run_now", "kim", { id: "watch" }), real = await task(ran2.summary?.task_id), mine2 = await inT(() => sessionToolNames(member("kim"), false));
+    const applied = (key) => d?.settings.find((x) => x.key === key);
+    chk("L1 ★ 정기 위탁을 미리 보면 실제로 맡길 지시와 담당 · 시간 · 도구 · 비용 · 받는 곳을 말하고, 아무것도 저장하거나 보내지 않는다", plan.same && d?.ok === true && d.agent === "scout" && real.agent_key === "scout" && plan.r.text === prompts(real.id)[0] && real.timeout_sec === 5400
+      && applied("timeoutSec")?.value === 5400 && applied("node")?.status === "resolved" && real.node_id === "box" && d.duplicate === false && mine2.length > 0 && J(d.tools) === J([...mine2].sort()) && /사람이 등록한 AI 계정/.test(d.cost) && !!d.recipient && d.settings.length === 120, { same: plan.same, d: d && { ...d, settings: [applied("timeoutSec"), applied("node")], tools: d.tools.length, tool_sources: 0 }, text: plan.r?.text?.slice(0, 80), real });
+    const busy = await quiet(dry); await clear();
+    chk("L2 ★ 앞선 실행이 남아 있으면 겹친다고 말한다", busy.same && busy.r?.decision?.ok === false && busy.r.decision.duplicate === true && /끝나지 않아/.test(busy.r.decision.message), busy);
+    const stops = {}; for (const [name, over] of [["day", { exceptions: [today] }], ["used", { daily_limit: 1 }], ["empty", { prompt: " " }], ["gone", { agent_key: "gone" }]]) { await put(over); if (name === "used") { await cron("cron_run_now", "kim", { id: "watch" }); await clear(); } stops[name] = await quiet(dry); }
+    await put(); await stage("paused"); stops.paused = await quiet(dry); await stage("working");
+    chk("L3 ★ 제외한 날 · 하루 상한 · 비어 있는 지시 · 없거나 멈춘 담당이면 실제로 도는 때와 같은 까닭으로 막힌다", Object.values(stops).every((x) => x.same && x.r?.decision?.ok === false && !x.r.text && !x.r.decision.tools.length)
+      && [["day", /제외/], ["used", /한도/], ["empty", /지시 내용/], ["gone", /없습니다/], ["paused", /멈춰/]].every(([k, re]) => re.test(stops[k].r.decision.message)), Object.fromEntries(Object.entries(stops).map(([k, x]) => [k, x.same, x.r?.decision?.message])));
+    await put({}, false); const off = await quiet(dry), mixed = await quiet(() => dry("watch", "kim", { prompt: "다른 지시" })), none = await quiet(() => dry("no-such")), notMine = await quiet(() => dry("daily", "kim"));
+    chk("L4 ★ 남의 예약은 볼 수 없고, 저장된 지시를 바꿔 넣을 수 없다. 꺼 둔 예약은 켜야 돈다고 알린다", told2.r === 403 && told2.same && off.r?.decision?.ok === true && off.r.decision.limitations.some((x) => /꺼 둔 예약/.test(x)) && mixed.r?.decision?.ok === false && none.r === 404 && notMine.r?.decision?.ok === false && [off, mixed, none, notMine].every((x) => x.same), { told2, off: off.r?.decision?.limitations, mixed: mixed.r?.decision?.message, none, notMine: notMine.r?.decision?.message ?? notMine.r });
+    await put({ requester: "", harness: "" }); await sql(`UPDATE org_cron SET params = params - 'node' WHERE id='watch'`); const guess = await quiet(dry);
+    chk("L5 ★ AI를 정하지 않았고 로그인을 확인하지 못했으면 가정한 값이라고 알린다. 확인하려고 세션을 열지 않는다", guess.same && guess.r?.decision && (guess.r.decision.ok === false || guess.r.decision.limitations.some((x) => /로그인을 확인하지 못해/.test(x))), { same: guess.same, m: guess.r?.decision?.message, l: guess.r?.decision?.limitations }); await clear(); } }
   await close();
 });
 fs.rmSync(TMP, { recursive: true, force: true });

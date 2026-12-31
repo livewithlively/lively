@@ -13,6 +13,7 @@ import type { SessionInfo } from "./catalog.js";
 import { sessionGone } from "./terminal-sessions.js";
 import { acceptPrompt, getSessionState } from "../sessions/session-state.js";
 import { withNodeSend } from "./node-send-limit.js";
+import type { OwnSource } from "../agent-runtime/dispatched-turn.js";
 
 /**
  * 그 세션의 표식 **원시값**(tmux 옵션 `@box_runtime`) — «안 적힘»(undefined)과 «못 읽음»(STAMP_UNREAD)을 가른다(#5332).
@@ -49,9 +50,13 @@ export async function sessionHarnessKey(id: string): Promise<string> {
   catch { return ""; }
 }
 
-export type DeliverResult =
+export type DeliverResult = (
   | { ok: true; queued: true; outbox_id: number; seq: number; transport?: "outbox"; fallback?: string }
-  | { ok: true };
+  | { ok: true }) & { run?: string };
+
+/** 사람이 보낸 말은 그대로 보내고, 서버나 앱이 넣는 글(source)은 번호와 계기를 붙여 보낸다. */
+const sendAs = async (sessionId: string, text: string, source: OwnSource | undefined, send: () => Promise<DeliverResult>): Promise<DeliverResult> =>
+  source ? (await import("../agent-runtime/dispatched-turn.js")).dispatchOwn(sessionId, text, source, send) : send();
 
 /**
  * 노드 세션에 말을 보내는 마지막 갈래. 없앤 대화 모드로 열린 세션의 판은 **셸**이라, 거기 치면 사람의 말이 zsh/PowerShell 명령이 된다(#3982).
@@ -68,13 +73,15 @@ export const SESSION_NOT_FOUND = "없거나 접근할 수 없는 세션입니다
  * #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
  *  꺼진 컴퓨터의 쉬던 세션이면 이 말이 중앙이 이어받는 계기다. 그런 세션이 아니면 null.
  */
-async function queueTracked(sessionId: string, text: string): Promise<DeliverResult | null> {
+async function queueTracked(sessionId: string, text: string, source?: OwnSource): Promise<DeliverResult | null> {
   const tracked = gatewayCapability("trackedSession"), at = await tracked?.at(sessionId).catch(() => null);
   if (!tracked || !at) return null;
   const [{ enqueuePrompt }, { nodeOnline }] = await Promise.all([import("../sessions/session-outbox.js"), import("../node/registry.js")]);
-  const q = await enqueuePrompt(sessionId, text);
-  if (at !== "moving" && !nodeOnline(at.node)) void tracked.lost(sessionId).catch(() => undefined);
-  return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+  return sendAs(sessionId, text, source, async () => {
+    const q = await enqueuePrompt(sessionId, text);
+    if (at !== "moving" && !nodeOnline(at.node)) void tracked.lost(sessionId).catch(() => undefined);
+    return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+  });
 }
 
 /**
@@ -82,7 +89,7 @@ async function queueTracked(sessionId: string, text: string): Promise<DeliverRes
  *  접근 판정이 여기 있다(deliverPrompt 는 서버 내부 호출도 타므로 판정이 없다): «정말 저쪽 기계인가»(remoteNodeOfSession — #2600 T2 d6)로
  *  갈라 노드면 nodeCanAttach, 아니면 canAttach. 두 호출부가 판정을 따로 베끼면 하나만 고쳐지는 날이 온다 — 그래서 한 함수다.
  */
-export async function deliverPromptForMember(sessionId: string, memberId: string, text: string): Promise<DeliverResult> {
+export async function deliverPromptForMember(sessionId: string, memberId: string, text: string, source?: OwnSource): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const { remoteNodeOfSession, nodeCanAttach, nodeOnline } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
@@ -94,7 +101,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (at && (at === "moving" || !nodeOnline(at.node))) {
     const st = await getSessionState(sessionId);
     if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
-    const queued = await queueTracked(sessionId, text);
+    const queued = await queueTracked(sessionId, text, source);
     if (queued) return queued;   // 그사이 고르기가 그만됐으면 평소 길로 보낸다
   }
   let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
@@ -110,7 +117,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (gate.verdict !== "deliver") throw promptStopError(gate);
   if (gate.nodeId) nodeId = gate.nodeId;   // 방금 연 세션이라 목록에 없었고, 그 컴퓨터가 살아 있다고 답했다
   try {
-    return await deliverPrompt(sessionId, text, { nodeId });
+    return await deliverPrompt(sessionId, text, { nodeId, source });
   } catch (e) {
     //  스냅샷엔 있었는데 넣지 못했다 — 세션이 방금 멈췄고 그 컴퓨터의 다음 보고가 아직 안 온 틈일 수 있다. 그때만 그 컴퓨터에 직접 묻는다.
     const after = nodeId ? await stoppedAfterNodeFailure(sessionId, memberId, nodeId, deps) : null;
@@ -227,6 +234,8 @@ export function createdCodexStamp(sessionId: string, created?: CreatedNodeSessio
 export async function deliverPrompt(sessionId: string, text: string, opts?: {
   nodeId?: string | null; firstPromptTrustOk?: boolean;
   createdNodeSession?: CreatedNodeSession;
+  /** 사람이 아니라 서버나 앱이 넣는 글이면 그 계기. 실행 이력에 사람의 요청과 따로 적는다. */
+  source?: OwnSource;
 }): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   //  #2600 T2 d6 — 좌표를 안 준 호출(리브 2턴 등)도 «정말 저쪽 기계인가» 로 가른다(remoteNodeOfSession — 라우트와 같은 함수).
@@ -254,12 +263,14 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
     // 이 박스 세션 — 아웃박스(#1753)로. 곧바로 send-keys 하지 않는다: 로그인·대화상자에 멈춘 세션이면 글자가 조용히
     //  사라진다(실측). 배달자가 입력창을 확인하고 넣고, 트랜스크립트 에코로 delivered 를 확정한다. 화면은 seq 로 상태를 따라간다.
     const { enqueuePrompt } = await import("../sessions/session-outbox.js");
-    const q = await enqueuePrompt(sessionId, text);
-    return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+    return sendAs(sessionId, text, opts?.source, async () => {
+      const q = await enqueuePrompt(sessionId, text);
+      return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+    });
   }
-  const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text) : null;
+  const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text, opts?.source) : null;
   if (kept) return kept;
-  return sendToNode(nodeId, sessionId, text, { harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk });
+  return sendAs(sessionId, text, opts?.source, () => sendToNode(nodeId, sessionId, text, { harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk }));
 }
 
 /** 노드 세션에 말을 보낸다 — 보내도 되는 세션인지는 위 헬퍼(deliverPromptToNode)가 가른다. */

@@ -66,6 +66,7 @@ async function run() {
         { name:'reports.post', title:'보고서 쓰기', app:'reports', write:true, consent:true },
         { name:'helper.read', title:'도우미', app:'helper', write:false, consent:false },
         { name:'mail.read', title:'메일 읽기', app:'mail', write:false, consent:true },
+        { name:'browser_tabs', title:'탭 목록', app:'browser', write:false },
       ], next:30 });
     }
     if (path === '/api/ui/run-settings') {
@@ -75,8 +76,10 @@ async function run() {
     if (path === '/api/ui/terminal/session-assets') {
       catalogs.push(new URL(input, location.href).searchParams);
       if (mode === 'catalog-denied') return reply({}, 403);
-      return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }], assets: [
+      return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }, { id: 'browser', title: '웹 브라우저' }],
+        product_apps: [{ id: 'company-brain', title: '컴퍼니 브레인' }, { id: 'browser', title: '웹 브라우저' }], assets: [
         { kind: 'skill', source: 'app:reports', id: 'summarize', label: '요약', supported: true },
+        { kind: 'skill', source: 'workspace', id: 'chrome-ops', label: '브라우저 조작', supported: true, provider: 'browser' },
         ...(mode.startsWith('paired') ? [
           { kind: 'skill', source: 'workspace', id: 'summarize', label: '웍스 요약', supported: true, pairedHook: 'notice' },
         ] : []),
@@ -96,8 +99,9 @@ async function run() {
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent' && opts.cache === 'no-store') assignmentReads++;
     if (path === '/api/ui/session-agent') return reply({
-      session: 'my-session', default: !assigned || mode === 'empty', agent: assigned && assigned !== 'liv' ? agents[1] : agents[0], context_md: '내부 실행 안내문',
-      usable: assigned !== 'stale',
+      session: 'my-session', default: !assigned, context_md: '내부 실행 안내문',
+      agent: assigned && assigned !== 'liv' ? agents[1] : mode === 'no-default' ? null : agents[0],
+      usable: assigned ? assigned !== 'stale' : !['default-stopped', 'no-default'].includes(mode),
     });
     if (path === '/api/ui/session-agent/attach' || path === '/api/ui/session-agent/detach') {
       const req = JSON.parse(opts.body);
@@ -112,6 +116,7 @@ async function run() {
       if (mode === 'denied') return reply({ agents }, 403);
       if (mode === 'empty') return reply({ agents: [] });
       if (mode === 'only-default') return reply({ agents: [agents[0]] });
+      if (['default-stopped', 'no-default'].includes(mode)) return reply({ agents: [agents[1]] });
       if (mode === 'retry') { mode = 'normal'; return reply({}, 503); }
       if (mode === 'pending') {
         pendingAgents++;
@@ -141,7 +146,7 @@ async function run() {
   const select = $('.v2-run-agent'), send = $('.v2-launch-send'), draft = $('.v2-launch-in');
   const press = (key, init = {}) => document.activeElement.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
-  const choose = (i, expected = 3) => {
+  const choose = (i, expected = 2) => {
     if (phone) {
       $('.v2-phone-home-run-toggle')?.click();
       $('[data-run-axis="v2-run-agent"]').click();
@@ -158,8 +163,8 @@ async function run() {
   await until(() => !select.hidden && !$('.v2-run-prov').disabled, '담당 선택기 읽기');
   check(select.value === '' && select.options[0].label.includes('리브'), '기본 담당 표시');
   if (phone) check($('.v2-phone-home-run-toggle')?.textContent.includes('리브'), '접힌 실행 설정에도 새 대화의 실제 기본 담당 표시');
-  check(select.options.length === 3 && select.options[1].value === 'reviewer' && select.options[2].value === 'liv',
-    '기본값을 따르는 선택과 구별해 유효한 후보만 한 번씩 표시');
+  check(select.options.length === 2 && select.options[1].value === 'reviewer',
+    '기본 담당을 포함해 유효한 후보를 한 번씩만 표시');
   const project = $('.v2-dest-in');
   project.focus();
   project.value = '#73';
@@ -181,7 +186,7 @@ async function run() {
     agent.click();
     const rows = document.querySelectorAll('.v2-run-phone-menu [role=menuitemradio]');
     press('ArrowDown');
-    check(document.activeElement === rows[2], '휴대폰 담당 메뉴에서 방향키로 다른 후보에 이동');
+    check(rows.length === 2 && document.activeElement === rows[0], '휴대폰 담당 메뉴에서 방향키로 다른 후보에 이동');
     press('Escape');
     check(document.activeElement === agent && !document.querySelector('.v2-run-phone-menu') && preserved(),
       '후보 선택을 취소하면 담당과 초안을 유지하고 원래 단추로 복귀');
@@ -219,7 +224,13 @@ async function run() {
   check(catalogs[0].get('harness') === 'codex' && catalogs[0].get('agent_key') === 'reviewer', '고른 AI와 담당으로 실행 목록 요청');
   change('이번 대화의 스킬', 'pick');
   check(!control('스킬 · 요약'), '연결되지 않은 앱의 스킬은 고르지 못함');
+  check(!!control('스킬 · 브라우저 조작') && !control('앱 · 컴퍼니 브레인'), '기본값에서는 기본 앱의 스킬을 함께 제공');
   change('이번 대화의 앱', 'pick');
+  check(['컴퍼니 브레인', '웹 브라우저'].every(name => control('앱 · ' + name)?.checked) && !control('앱 · 보고서').checked &&
+    control('앱 · 웹 브라우저').closest('label').textContent.includes('기본 앱') &&
+    document.querySelectorAll('[aria-label="앱 · 웹 브라우저"]').length === 1, '켜진 기본 앱은 고르지 않아도 켜진 상태로 한 번만 표시');
+  control('앱 · 웹 브라우저').click();
+  check(!control('앱 · 웹 브라우저').checked && !control('스킬 · 브라우저 조작'), '이 대화에서 끈 기본 앱의 스킬은 고를 수 없음');
   control('앱 · 보고서').click();
   control('스킬 · 요약').click();
   change('이번 대화의 훅', 'pick');
@@ -254,6 +265,8 @@ async function run() {
     '동의하지 않은 앱 도구는 동의가 필요함을 안내하며 선택 불가');
   check(found('mail.read').disabled && found('mail.read').closest('label').textContent.includes('연결'),
     '앱을 직접 선택한 경우 연결 목록 밖의 앱 도구는 선택 불가');
+  check(found('browser_tabs').disabled && found('browser_tabs').closest('label').textContent.includes('이 대화에서 끈 앱'),
+    '이 대화에서 끈 기본 앱의 도구는 선택 불가');
   found('knowledge_search').click();
   found('reports.post').click();
   control('라이블리 도구 다음 결과').click();
@@ -287,6 +300,7 @@ async function run() {
   check(sent[0].session_assets.apps.join(',') === 'reports' && sent[0].session_assets.skills.join(',') === 'summarize' &&
     sent[0].session_assets.hooks.join(',') === 'required' && sent[0].session_assets.commands.length === 0 &&
     !('subagents' in sent[0].session_assets), '필수 항목, 선택, 모두 해제, 기본값을 구분');
+  check(sent[0].session_assets.apps_off.join(',') === 'browser', '이 대화에서 끈 기본 앱만 따로 전달');
   check(sent[0].session_assets.tools.join(',') === 'knowledge_search,reports.post' && !JSON.stringify(localStorage).includes('knowledge_search'),
     '직접 선택한 도구 이름만 세션 요청에 포함하고 브라우저 기억에는 남기지 않음');
   check(select.value === 'reviewer' && draft.value === '초안 유지' && savedDraft === draft.value && !location.hash,
@@ -313,19 +327,16 @@ async function run() {
   picker.resetAgent();
   check(!Object.hasOwn(picker.value(), 'agentKey'), '프로젝트도 이전 담당 초기화');
   picker.destroy();
-  // 리브만 있는 새 웍스에서도 이 대화를 리브에게 직접 배정할 수 있다.
+  // 리브만 있는 새 웍스에서도 담당 칸은 리브로 정해져 있다.
   mode = 'only-default';
   const solo = SA.createRunPicker({ chooseAgent: true });
   host.replaceChildren(solo.el);
   await until(() => !$('.v2-run-agent').hidden, '기본 담당만 있는 웍스');
   const options = $('.v2-run-agent').options;
-  check(options.length === 2 && options[0].label !== options[1].label && !Object.hasOwn(solo.value(), 'agentKey'),
-    '기본 담당을 따르거나 지금의 리브를 직접 지정할 수 있다');
-  choose(1, 2);
-  await SA.spawnSession('리브에게 직접 요청', { run: solo.value() });
-  check(sent[4].agent_key === 'liv' && sent[4].path === '/api/ui/terminal/sessions', '직접 고른 기본 담당을 명시적으로 전달');
-  solo.resetAgent();
-  check(!Object.hasOwn(solo.value(), 'agentKey'), '리브 지정이 다음 세션으로 이어지지 않음');
+  check(options.length === 1 && options[0].label.includes('리브') && !Object.hasOwn(solo.value(), 'agentKey'),
+    '담당이 한 명이면 리브 한 줄만 보인다');
+  await SA.spawnSession('리브에게 요청', { run: solo.value() });
+  check(!Object.hasOwn(sent[4], 'agent_key') && sent[4].path === '/api/ui/terminal/sessions', '기본 담당은 배정을 따로 싣지 않는다');
   solo.destroy();
   mode = 'normal';
   let changed = '보존';
@@ -473,6 +484,7 @@ async function run() {
     '대화에서 선택한 도구를 표시하고 현재 권한과 구분');
   check(actual.textContent.includes('다시 시작해야 함') && actual.textContent.includes('버전 변경') &&
     actual.textContent.includes('화면만 연결됨') && !actual.textContent.includes('hidden-app'), '화면 연결만 된 앱과 AI의 적용·제외·재시작 구분');
+  check(actual.textContent.includes('준비한 항목') && !actual.textContent.includes('적용 항목'), 'AI 프로그램이 읽었는지는 확인하지 못하므로 서버가 준비한 항목이라고 표시');
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   rejectChange = 403;
   await save(first, 'reviewer');
@@ -503,23 +515,15 @@ async function run() {
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   await save(second, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '기본 담당 선택 시 연결 해제');
-  expectedAgent = 'liv';
-  const pin = await edit();
-  pin.value = 'liv';
-  pin.dispatchEvent(new Event('change', { bubbles: true }));
-  check(panel().textContent.includes('기본 담당이 바뀌어도') && !panel().textContent.includes('새 담당의 권한'),
-    '같은 담당을 고정할 때는 교체 안내 대신 고정 효과만 표시');
-  await save(pin, 'liv');
-  check(assigned === 'liv' && !panel() && writes.at(-1).endsWith('/attach'), '기본 담당을 직접 지정하면 세션에 고정');
+  // 이전 판에서 리브를 직접 지정한 대화도 같은 한 줄로 보이고, 고르지 않으면 바뀌지 않는다.
+  assigned = 'liv';
   const explicit = await edit();
-  check(explicit.value === 'liv' && [...explicit.options].filter(o => o.value === 'liv').length === 1,
-    '리브를 직접 맡긴 대화에는 명시한 담당이 한 번만 표시된다');
-  explicit.value = '';
-  explicit.dispatchEvent(new Event('change', { bubbles: true }));
-  check(panel().textContent.includes('기본 담당을 따릅니다') && !panel().textContent.includes('새 담당의 권한'),
-    '다시 따를 때도 동일 인물 여부를 구분');
-  await save(explicit, '');
-  check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '리브 고정을 해제하고 기본 담당을 따름');
+  check(explicit.value === '' && explicit.selectedOptions[0].label.includes('리브') && ![...explicit.options].some(o => o.value === 'liv'),
+    '리브를 직접 맡긴 대화에도 리브는 한 줄로 표시된다');
+  const written = writes.length;
+  document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  await until(() => !panel(), '바꾸지 않고 닫기');
+  check(writes.length === written && assigned === 'liv', '열어 보기만 하면 저장한 담당이 그대로다');
   assigned = 'stale';
   const stale = await edit();
   check(stale.selectedOptions[0].disabled && !panel().textContent.includes('내부 실행 안내문'), '요청할 수 없는 이전 담당은 선택지에서 구분');
@@ -533,6 +537,16 @@ async function run() {
   check(orphan?.value === '@unavailable' && orphan.options.length === 2, '다른 후보가 없어도 현재 배정을 구분해서 표시');
   if (orphan) await save(orphan, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '다른 후보가 없어도 기존 배정을 해제');
+  // 기본 담당을 따르는 대화는 그 담당이 멈춰도 막히지 않는다. 막힌 담당처럼 적지 않고 담당 없이 이어진다고 알린다.
+  for (const [state, why] of [['default-stopped', '기본 담당에게 지금은 요청할 수 없습니다.'], ['no-default', '이 워크스페이스에 기본 담당이 없습니다.']]) {
+    mode = state;
+    const none = await edit(), wrote = writes.length, text = panel().textContent;
+    check(text.includes('현재 담당없음') && text.includes(why + ' 이 대화는 담당 없이 본인 권한으로 이어집니다.') && !text.includes('요청 불가'), state + ' 표시 ' + text);
+    check(none.value === '' && [...none.options].map(o => o.value).join() === ',reviewer', state + '에서도 다른 담당을 고를 수 있음');
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    await until(() => !panel(), '바꾸지 않고 닫기');
+    check(writes.length === wrote && !assigned, state + '에서 열어 보기만 하면 바뀌지 않음');
+  }
   return { phone, checks, failures };
 }
 

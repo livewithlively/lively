@@ -20,6 +20,7 @@ export interface SetupWelcome {
   upload_started_at?: string | null;
   upload_done_at?: string | null;
   distill_at?: string | null;
+  distill_sent?: object | null;
   distill_gave_up_at?: string | null;
   distill_note?: string | null;
   collect_done_at?: string | null;
@@ -29,7 +30,7 @@ export interface SetupWelcome {
 /**
  * 지금 단계.
  *  · uploading — 화면이 아직 올리는 중(서버는 끝 신호를 못 받았다).
- *  · waiting   — 다 올렸고 리브가 곧 연다(파일 갈래) · 연결 대화를 끝내면 시작한다(연결 갈래 — connecting).
+ *  · waiting   — 다 올렸고 리브가 곧 연다(파일 갈래) · 연결 대화를 끝내면 시작한다(연결 갈래 — connecting) · 증류 지시를 보냈고 리브가 아직 받지 않았다.
  *  · working   — 리브가 정리 규칙을 세우는 중(켜진 정리가 아직 없다).
  *  · organizing— 켜진 정리가 자료를 지식으로 바꾸는 중(남은 수 backlog).
  *  · needs-ai  — 정리 잡이 자격 없음·인증 실패로 멈췄다. 사람이 [내 AI 계정]에서 승인해야 이어진다.
@@ -66,6 +67,7 @@ export function setupStatus(i: {
   if (w.flow !== "files" && w.flow !== "connect") return null;
   if (w.distill_gave_up_at) return { ...base, phase: "stopped", note: w.distill_note ?? null };
   if (!w.upload_done_at) return { ...base, phase: "uploading" };
+  if (w.distill_sent) return { ...base, phase: "waiting" };
   if (!w.distill_at) return { ...base, phase: w.flow === "files" ? "waiting" : "connecting" };
   if (i.credentialBlocked) return { ...base, phase: "needs-ai" };
   if (i.backlog == null) return { ...base, phase: "working" };
@@ -81,7 +83,7 @@ export function setupStatus(i: {
 export function setupHoldsDistill(w: SetupWelcome | null | undefined, now: number): boolean {
   if (!w || !w.done_at || !w.upload_started_at) return false;
   if (w.flow !== "files" && w.flow !== "connect") return false;
-  if (w.distill_at || w.distill_gave_up_at) return false;
+  if ((w.distill_at && !w.distill_sent) || w.distill_gave_up_at) return false;
   const done = Date.parse(w.done_at);
   return Number.isFinite(done) && now - done < SECOND_TURN_STALE_MS;
 }

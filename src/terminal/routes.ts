@@ -2054,12 +2054,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     logger.info({ id, requester: me, owner, node: nodeId || null }, "세션 나가기");
     res.json({ ok: true, invites_left: next.length });
   }));
-  // 담당 교체 후 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
+  // 담당이나 대화 설정을 바꾼 뒤의 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
   const guardHandoff = (close: Parameters<typeof wrap>[0]): Parameters<typeof wrap>[0] => async (req, res) => {
-    if (req.query.handoff !== "1") return close(req, res);
-    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "새 담당에게 넘기려면 먼저 대화를 보관해 주세요.");
+    const handoff = req.query.handoff === "1", restart = !handoff && req.query.restart === "1";
+    if (!handoff && !restart) return close(req, res);
+    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "대화를 다시 열려면 먼저 보관해 주세요.");
     return restoreSerial.run(sessionEditKey(req), async () => {
-      await requireHandoffReclaim(req.params.id, idOf(userOf(req)), req.query.agent);
+      const me = idOf(userOf(req));
+      await (await import("../agent-runtime/execution-watch.js")).settleTurns(req.params.id, me);
+      await requireHandoffReclaim(req.params.id, me, req.query.agent, restart);
       return close(req, res);
     });
   };
@@ -2554,6 +2557,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // 노드 복원은 중앙 복원의 인스턴스 등록·치움 승계 단계를 지나지 않는다.
       if (carried) await carrySessionParticipation(id, session.id).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 대화 참여 승계 실패"));
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
+      // 앱이 연 대화는 실행 범위를 따로 저장하지 않으므로 위의 승계를 지나지 않는다.
+      if (carried && input.appId) await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+        .catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 담당 승계 실패"));
       //  컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고 옛 id 의 줄에 남아 있을 수 있다(box-live deliverQueued). 새 id 로 넘기고 그 컴퓨터로 전한다.
       try {
         const [{ carryOutbox }, { deliverQueued }] = await Promise.all([import("../sessions/session-outbox.js"), import("../agent-runtime/box-live.js")]);
@@ -2821,15 +2827,13 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const bg = phase === "idle" && isBgCount(rawBg) ? rawBg : null;
     //  #4695 T5 — 턴 끝의 예약(다음 깨움 epoch초 · 열린 반복 예약 수). 둘이 함께 와야 받는다 — 한쪽만이면 «모른다»(그 세션은 안 끈다).
     const body = (req.body ?? {}) as Record<string, unknown>;
-    // 상시 세션은 일반 세션 복원 표에 없다. 서버가 발급한 요청과 소유자·하네스를 다시 검사한다.
-    const scheduled=eventRef(body.request_ref);
-    if(scheduled?.startsWith("schedule.") && phase && !body.quiet) {
+    // 예약문을 받은 턴은 서버가 발급한 요청과 소유자·하네스를 다시 검사해 그 예약의 이력에만 적는다. 단계·알림·자료 등록은 여느 턴과 같다.
+    const request=eventRef(body.request_ref);
+    const scheduled=!!request?.startsWith("schedule.") && !!phase && !body.quiet;
+    if(scheduled) {
       const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
-      await reportScheduled(String(id),idOf(userOf(req)),{request:scheduled,phase,harness:body.harness,
+      await reportScheduled(String(id),idOf(userOf(req)),{request,phase:String(phase),harness:body.harness,
         attempt:eventRef(body.attempt_ref),bg,hold:body.hold===true,waits:body.waits!==false});
-      // 지난 자리의 보고로 일반 대화의 다른 부탁을 종료하지 않는다.
-      res.json({ok:true});
-      return;
     }
     const schedIn = { wake: body.wake, cron: body.cron };
     const sched = phase === "idle" && isReportedSched(schedIn) ? schedIn : null;
@@ -2839,6 +2843,13 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       phase, bg, wake: sched ? sched.wake : null, at: change?.at ?? Math.floor(Date.now() / 1000), raw: change ?? null, hold,
     });
     const me = idOf(userOf(req));
+    //  코덱스는 하던 턴에 예약문이 끼어들면 그 턴의 번호(turn_ref)를 함께 보낸다. 그 턴의 끝은 앞서 받은 요청의 끝이기도 하다.
+    const turnRequest = scheduled ? eventRef(body.turn_ref) : request;
+    const recordTurnPhase = (): void => {
+      if (scheduled && !turnRequest) return;
+      void recordNotice(String(id), () => applyNotice(String(id), me, { action: "phase", phase: String(phase),
+        event: scheduled ? turnRequest : eventRef(body.input_ref), request: turnRequest, attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+    };
     const st = await getSessionState(id);
     //  #6123 — 박스 안에서 띄운 다른 하네스의 단계 보고(그 하네스의 턴 시작·끝)는 박스의 단계가 아니다. 받으면 일하는 박스가
     //   «대기» 로 보이거나 «작업 중» 이 엉뚱하게 남는다(sessions/nested-harness.ts 머리말). 훅이 하네스를 밝혔을 때만 가린다 —
@@ -2872,8 +2883,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
-      if (phase && !body.quiet && !st.incognito && !st.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+      if (phase && !body.quiet && !st.incognito && !st.read_only) recordTurnPhase();
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2884,6 +2894,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  이게 없으면 노드 세션은 훅을 배선해도 영영 404 라 화면 스크래핑에 묶인다 — 하네스 보고가 중앙에서만 되면
     //  같은 세션이 어디서 도느냐에 따라 상태 품질이 갈린다.
     const ns = nodeSessionsFor(me).find((x) => x.id === id);
+    // 상시 세션은 복원 표에도 노드 목록에도 없을 수 있다. 위에서 예약의 이력을 적었으므로 훅이 다시 보내지 않게 한다.
+    if (!ns?.node && scheduled) { res.json({ ok: true }); return; }
     if (!ns?.node) throw new HttpError(404, "세션 상태 기록이 없습니다");   // #2592 — 좌표 없는 행 = 이 박스 세션(릴레이 대상 아님)
     if (ns.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
     const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id, workDir: ns.dir, kind: ns.kind };
@@ -2903,8 +2915,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
       if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
-      if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+      if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) recordTurnPhase();
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
@@ -2919,17 +2930,19 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const id = String(req.params.id ?? "");
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
     const source=(req.body ?? {}) as Record<string,unknown>;
-    const scheduled=eventRef(source.request_ref);
-    if(scheduled?.startsWith("schedule.")) {
-      const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
-      await reportScheduled(id,idOf(userOf(req)),{request:scheduled,phase:"busy",harness:source.harness,
-        attempt:eventRef(source.attempt_ref)});
+    const me = idOf(userOf(req)), request=eventRef(source.request_ref), reference=eventRef(source.input_ref), attempt=eventRef(source.attempt_ref);
+    const {reportScheduled,heardOwn}=await import("../agent-runtime/dispatched-turn.js");
+    if(request?.startsWith("schedule.")) {
+      await reportScheduled(id,me,{request,phase:"busy",harness:source.harness,attempt});
       res.json({ok:true});
       return;
     }
+    const cut = async (): Promise<boolean> => (await import("../agent-runtime/execution-watch.js")).cutBefore(id).catch(() => false);
+    // 서버나 앱이 넣은 글이면 그 요청의 수신으로 적는다. 사람이 시킨 말이 아니므로 최근 지시를 바꾸지 않는다. 앱 화면에서 보낸 글은 사람이 누른 것이라 최근 지시에 둔다.
+    const own = await heardOwn(id, me, source.prompt, { event: reference, request, harness: source.harness, attempt, cut: async () => !request && await cut() });
+    if (own && own !== "app_call") { res.json({ ok: true }); return; }
     const prompt = cleanLastPrompt(source.prompt);
     if (!prompt) throw new HttpError(400, "prompt 가 비어 있습니다");
-    const me = idOf(userOf(req));
     const st = await getSessionState(id);
     if (!st) throw new HttpError(404, "세션 상태 기록이 없습니다");
     if (st.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
@@ -2939,14 +2952,11 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (foreign) { res.json(foreign); return; }
     //  #5048 — 읽기전용·인코그니토 세션의 말은 저장하지 않는다(훅도 안 보내지만, env 가 빠진 경로의 둘째 겹). 판정은 대화 기록과 한 벌.
     if (captureMode(modeFromHeaders(req.headers), st) !== "normal") throw new HttpError(403, "읽기전용·인코그니토 세션은 지시를 기록하지 않습니다");
-    const reference = eventRef((req.body as Record<string, unknown>)?.input_ref);
     await setLastPrompt(id, prompt, me);
-    const attempt = eventRef((req.body as Record<string, unknown>)?.attempt_ref);
-    const body=req.body as Record<string,unknown> | undefined;
-    const kind=body?.request_kind;
-    const request=eventRef(body?.request_ref);
-    void recordNotice(id,()=>observeInput(st,reference,false,attempt,{
-      request,responseRef:eventRef(body?.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
+    const kind=source.request_kind;
+    if (!own) void recordNotice(id,async()=>observeInput(st,reference,false,attempt,{
+      request,responseRef:eventRef(source.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
+      cut:!request && !kind && await cut(),
     }));
     res.json({ ok: true });
   }));

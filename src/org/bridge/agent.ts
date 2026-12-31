@@ -23,6 +23,8 @@ import {
   normalizeAgentRoutes, matchAgentRoute, routeRevision, splitReply, quietBroadcasts, retryableReplyError, replyBackoffMs,
   SENDER_PER_HOUR, ROUTE_PER_DAY, EXTERNAL_ROUTE_PER_DAY, REPLY_MAX_ATTEMPTS, REPLY_EXPIRE_HOURS, type AgentRoute, type AgentPlace, type ThreadLine,
 } from "./agent-plan.js";
+import { carriedRule, holdNotice, routeItems, routeState, ruleOf, stoppedBy, type RouteRule } from "./route-rule.js";
+import { routeHoldNow } from "./route-use.js";
 
 const T_ROUTE = "org_bridge_agent_route";
 const T_RUN = "org_bridge_agent_run";
@@ -32,13 +34,16 @@ const missing = (e: unknown): boolean => ["42P01", "42703"].includes((e as { cod
 // 새 칸을 만들기 전의 판에서도 읽는다. 예전 판에서 이미 은퇴한 담당은 저장된 켬 상태와 무관하게 중단한다.
 const routesSql = `SELECT r.bridge_id, r.seq, r.agent_key, r.match, r.routine, r.external, r.enabled,
   r.created_by, extract(epoch FROM r.created_at)::text AS created_epoch,
-  ((to_jsonb(r)->>'retired_at') IS NOT NULL OR (r.enabled AND a.stage='retired')) AS retired
+  ((to_jsonb(r)->>'retired_at') IS NOT NULL OR (r.enabled AND a.stage='retired')) AS retired, to_jsonb(r)->'rule' AS rule
   FROM ${T_ROUTE} r LEFT JOIN agent a ON a.key=r.agent_key AND a.tenant_id=r.tenant_id`;
-const routeOf = (x: Record<string, unknown>): AgentRoute => ({
-  seq: Number(x.seq), agent_key: String(x.agent_key), match: (x.match ?? { on: "mention" }) as AgentRoute["match"],
-  routine: (x.routine as string | null) ?? null, external: x.external === true, enabled: x.enabled !== false && x.retired !== true,
-  ...(x.retired === true ? { retired: true as const } : {}),
-});
+const routeOf = (x: Record<string, unknown>): AgentRoute => {
+  const rule = routeItems(ruleOf(x.rule));
+  return {
+    seq: Number(x.seq), agent_key: String(x.agent_key), match: (x.match ?? { on: "mention" }) as AgentRoute["match"],
+    routine: (x.routine as string | null) ?? null, external: x.external === true, enabled: x.enabled !== false && x.retired !== true,
+    ...(x.retired === true ? { retired: true as const } : {}), ...(Object.keys(rule).length ? { rule } : {}),
+  };
+};
 // 만든 관리자는 봇을 정하지 않은 신호를 허락한 사람이다. 그 사람의 도구·컴퓨터·계정을 사용하지 않는다.
 type DeliveryRoute = AgentRoute & { revision: string; maker: string | null };
 /** 그 다리의 경로를 차례대로 읽는다. 접수용 조회에서만 판과 만든 사람을 함께 읽는다. */
@@ -57,6 +62,13 @@ export async function routesOfAgent(agentKey: string): Promise<Array<AgentRoute 
       .map((x) => ({ ...routeOf(x), bridge_id: String(x.bridge_id) }));
   } catch (e) { if (missing(e)) return []; throw e; }
 }
+/** 다시 저장한 규칙에 이어 줄 설정 — 차례만 옮겼으면 그대로, 조건을 바꿨으면 기간 · 제외일 · 하루 횟수만 잇는다. */
+function keptRule(previous: Record<string, unknown>[], r: AgentRoute, same: (old: Record<string, unknown>, r: AgentRoute) => boolean): RouteRule | null {
+  const moved = previous.find(x => x.rule && same(x, r));
+  if (moved) { const { off, ...rule } = ruleOf(moved.rule), by = stoppedBy(routeState(moved)); return !r.enabled && off && by && by !== "admin" ? { ...rule, off } : rule; }
+  const old = previous.find(x => Number(x.seq) === r.seq && x.agent_key === r.agent_key && x.routine === r.routine && (x.match as AgentRoute["match"] | null)?.on === r.match.on);
+  return old ? carriedRule(old, r) : null;
+}
 /** 그 다리의 경로를 통째로 갈아 끼운다(트랜잭션 하나). 입력 검사는 부르는 쪽(capabilities/bridge saveBridge)이 normalizeAgentRoutes 로 먼저 한다. */
 export async function setAgentRoutes(bridgeId: string, input: unknown, actor: string): Promise<AgentRoute[]> {
   const { routes, errors } = normalizeAgentRoutes(input);
@@ -74,7 +86,7 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
     // 공용 봇의 다른 규칙을 저장해도 그대로인 호출의 생성 시각·담당·중단 이유를 건드리지 않는다.
     // 생성 시각은 이미 받은 일을 실행할 때 그때 그 규칙이 맞는지 다시 확인하는 데도 쓰인다.
     const previous = (await c.query(
-      `SELECT r.*, to_jsonb(r) ? 'retired_at' AS tracks_retirement FROM ${T_ROUTE} r
+      `SELECT r.*, extract(epoch FROM r.created_at)::text AS created_epoch, to_jsonb(r) ? 'retired_at' AS tracks_retirement FROM ${T_ROUTE} r
         WHERE bridge_id=$1 ORDER BY seq FOR UPDATE`, [bridgeId],
     )).rows;
     const same = (old: Record<string, unknown>, r: AgentRoute) => old.agent_key === r.agent_key
@@ -92,6 +104,9 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
       if (keep.includes(r.seq)) continue;
       await dataStores.agents(c).query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
         [bridgeId, r.seq, r.agent_key, JSON.stringify(r.match), r.routine, r.external, r.enabled, actor]);
+      const rule = keptRule(previous, r, same);
+      if (rule) await dataStores.agents(c).query(`UPDATE ${T_ROUTE} SET rule = CASE WHEN $3::jsonb ? 'off'
+        THEN jsonb_set($3::jsonb, '{off,at}', to_jsonb(extract(epoch FROM created_at)::text)) ELSE $3::jsonb END WHERE bridge_id=$1 AND seq=$2`, [bridgeId, r.seq, JSON.stringify(rule)]);
       // 순서가 바뀌었어도 은퇴로 꺼진 호출이면 다시 지정할 때까지 일반 대화로 넘기지 않는다.
       const stopped = !r.enabled && previous.find(x => x.tracks_retirement && same(x, r)
         && (x.retired_at || (x.enabled && retired.has(r.agent_key))));
@@ -133,8 +148,10 @@ const EXPECTED_REFUSALS: ReadonlySet<string> = new Set(["not_allowed", "policy_d
 /** 거절 까닭 → 부른 사람에게 보일 안내(직접 부른 것만). 코어의 까닭은 이미 사람에게 보여도 되는 글이다. */
 const refusalNotice = (agentName: string, why: string): string => `지금 «${agentName}» 에게 일을 맡기지 못했어요 — ${why}`;
 
-/** 이 다리의 상한 · 같은 스레드의 겹침 — 걸리면 까닭과 부른 사람에게 보일 안내. 같은 스레드 · 같은 에이전트의 앞 질문이 아직이면 기다리게 한다(답의 차례 · 맥락 — R1 F8). */
+/** 이 호출의 기간 · 제외일 · 하루 횟수와 이 다리의 상한 · 같은 스레드의 겹침 — 걸리면 까닭과 부른 사람에게 보일 안내. 같은 스레드 · 같은 에이전트의 앞 질문이 아직이면 기다리게 한다(답의 차례 · 맥락 — R1 F8). */
 async function limitOf(r: Receiver, agentKey: string, agentName: string, place: AgentPlace, route: AgentRoute, external: boolean): Promise<{ why: string; notice: string | null } | null> {
+  const held = await routeHoldNow(r.bridge.id, route.seq, agentKey);
+  if (held) return { why: held.why, notice: holdNotice(agentName, held) };
   const one = async (sql: string, params: unknown[]): Promise<Record<string, unknown> | undefined> => (await itemsPool.query(sql, params)).rows[0] as Record<string, unknown> | undefined;
   const busy = await one(
     `SELECT b.run_id FROM ${T_RUN} b JOIN org_app_ai_run x ON x.id = b.run_id

@@ -16,12 +16,28 @@ test("생략은 허용한다. 명시한 빈 값과 40자를 넘긴 담당은 거
   assert.equal(initialAgentKey("  a-b  "), "a-b");
 });
 
-test("다른 권한이 있는 앱·기존 세션과 라이블리를 쓰지 않는 세션에는 새 담당을 붙이지 않는다", () => {
+test("기존 세션과 라이블리를 쓰지 않는 세션에는 새 담당을 붙이지 않는다", () => {
   checkAgentSession(user, input);
-  for (const changed of [{ appId: "test" }, { incognito: true }, { loginFor: "test" }, { harness: "shell" }, { resume: "old" }, { reuseId: "old" }]) {
+  for (const changed of [{ appId: "test" }, { kind: "app" as const }, { incognito: true }, { loginFor: "test" }, { harness: "shell" }, { resume: "old" }, { reuseId: "old" }]) {
     assert.throws(() => checkAgentSession(user, { ...input, ...changed }), { status: 400 });
   }
   assert.throws(() => checkAgentSession({ ...user, appId: "test" }, input), { status: 403 });
+});
+
+test("앱이 연 대화는 사람이 고른 담당을 기록하고 앱의 자격으로는 고르지 못한다", async () => {
+  const app: CreateInput = { ...input, kind: "app", appId: "crm" };
+  checkAgentSession(user, app);
+  for (const changed of [{ resume: "old" }, { reuseId: "old" }, { incognito: true }, { harness: "shell" }]) {
+    assert.throws(() => checkAgentSession(user, { ...app, ...changed }), { status: 400 });
+  }
+  assert.throws(() => checkAgentSession({ ...user, appId: "crm" }, app), { status: 403 });
+  // 앱 대화에는 구성원의 도구 자격을 발급하지 않는다. 훅 자격으로 여는 사람을 확인한다.
+  const { calls, deps, launch, stop } = simulate();
+  const issued = { ...app, preissued: { ...app.preissued!, mcpToken: null } };
+  await withInitialAgent(issued, "me", null, launch, stop, deps);
+  assert.deepEqual(calls, ["check-me-writing", "bind-box-demo-abcd1234-me-writing", "start"]);
+  await assert.rejects(withInitialAgent({ ...issued, preissued: { ...issued.preissued, hookToken: null } }, "me", null, launch, stop, deps), { status: 503 });
+  await assert.rejects(withInitialAgent({ ...issued, appId: undefined }, "me", null, launch, stop, deps), { status: 503 });
 });
 
 function simulate() {

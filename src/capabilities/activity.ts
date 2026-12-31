@@ -235,9 +235,9 @@ const dashPeopleCap: Capability = {
 const dashMembersCap: Capability = {
   name: "dash_members",
   title: "작업 현황 — 구성원 후보",
-  description: "내 목록 편집 팝업에서 고를 수 있는 활성 '사람' 구성원 전체. 웹 대시보드 전용. agents=1 이면 이름 맵을 위해 에이전트 구성원도 싣는다(kind: agent — 고르는 목록에는 쓰지 않는다).",
+  description: "내 목록 편집 팝업에서 고를 수 있는 활성 '사람' 구성원 전체. 웹 대시보드 전용. agents=1 이면 에이전트 구성원도 싣는다(kind: agent). active=true 인 에이전트만 프로젝트 팀원과 과업 담당으로 고를 수 있다.",
   scope: "memory",
-  input: { agents: z.string().optional().describe("1 이면 에이전트 구성원도 싣는다(이름 맵 전용)") },
+  input: { agents: z.string().optional().describe("1 이면 에이전트 구성원도 싣는다") },
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/dash/members"], parse: (req) => ({ agents: typeof req.query?.agents === "string" ? req.query.agents : undefined }) }] },
   handler: async (input: { agents?: string }) => ({ members: await listDashMembers({ agents: input?.agents === "1" }) }),
 };

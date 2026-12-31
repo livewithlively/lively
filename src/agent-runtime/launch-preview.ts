@@ -10,8 +10,10 @@ import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { composeAgentContext, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide } from "./conversation-settings.js";
-import { sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
-import { requestMessage, conversationRuntime, applySessionPatch, type SessionPreferences } from "./entry-settings.js";
+import { AGENT_TEXT_HOOK, readsHookText, sessionIsolationReason, supportsSessionIsolation } from "./session-asset-plan.js";
+import { requestMessage, conversationRuntime, applySessionPatch, splitChoices, type SessionChoices, type SessionPreferences } from "./entry-settings.js";
+import { PRODUCT_PACKAGES } from "../apps/product-keys.js";
+import { listProductsOff } from "../apps/session-apps.js";
 import type { Guide, Purpose } from "./guidance.js";
 import { currentWorkspaceId } from "./ports.js";
 import { currentSessionSettings, previewSessionAssets } from "./session-settings.js";
@@ -34,6 +36,9 @@ function selectedTools(catalog:Awaited<ReturnType<typeof import("../capabilities
   return {tools,tool_sources};
 }
 
+const offNote=(off:readonly string[]) => off.length
+  ? ["이 대화에서 끈 앱: "+PRODUCT_PACKAGES.filter(p=>off.includes(p.key)).map(p=>p.label).join(", ")] : [];
+
 async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:string) {
   if(!input.prompt?.trim() || Object.keys(input).some(k=>k!=="session_id" && k!=="prompt"))
     return unavailable("예약문을 전달할 대화와 요청문만 지정해 주세요.");
@@ -42,12 +47,12 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   const seat=await scheduledSeat(id);
   if(seat.owner!==user.userId || user.sessionCredential && user.sessionCredential.sessionId!==id ||
     (await getMember(user.userId))?.state!=="active") throw new HttpError(403,"본인 대화에 전달할 일정만 확인할 수 있습니다.");
-  const {plan,current,guidance,role}=await scheduledOpening(seat,"preview",guide);
+  const {plan,current,guidance,role,carried}=await scheduledOpening(seat,"preview",guide);
   const session=current?.selection ?? {};
   const {sessionToolCatalog}=await import("../capabilities/operation-catalog.js");
   const [catalog,assets]=await Promise.all([
     sessionToolCatalog(user,false,session.apps),
-    previewSessionAssets(user,id,seat.harness,plan.agentKey,current,session),
+    previewSessionAssets(user,id,seat.harness,plan.agentKey,current,{...session,apps_off:await listProductsOff(id)}),
   ]);
   const {tools,tool_sources}=selectedTools(catalog,assets);
   return {parts:guidance.parts,excluded:guidance.excluded,text:[guidance.text,input.prompt].filter(Boolean).join("\n\n"),
@@ -55,8 +60,9 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
       agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
       settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
-      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
-      limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
+      limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다.",...offNote(assets.off),
+        ...(carried ? ["담당의 역할과 기억은 이 대화의 첫 요청 때 한 번 전달하므로 예약문에는 넣지 않습니다."] : [])],
     }};
 }
 
@@ -71,7 +77,8 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
     const why=await sessionAgentWhyNot(agent,user.userId);
     if(why) return unavailable(why);
   }
-  const sessionId=id ?? "preview", session=applySessionPatch<AssetSelection>(previous?.view.session_assets ?? {},choices);
+  const sessionId=id ?? "preview", chosen=applySessionPatch<SessionChoices>(previous?.view.session_assets ?? {},choices);
+  const {selection:session}=splitChoices(chosen);
   const preferences=applySessionPatch<SessionPreferences>(previous?.view.session_settings ?? {},saved);
   const state=previous?.state;
   const readOnly=callerReadOnly || !!state?.read_only || !!simulation.read_only;
@@ -110,7 +117,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   if(!decision.ok) return unavailable(decision.field==="tools" ? "허용된 도구를 선택해 주세요."
     : "대화와 이번 요청의 설정을 확인해 주세요.");
   const {plan}=decision;
-  const assets=await previewSessionAssets(user,sessionId,harness,agent,previous?.old ?? null,session)
+  const assets=await previewSessionAssets(user,sessionId,harness,agent,previous?.old ?? null,chosen)
     .catch(error=>{
       if(error instanceof HttpError && [400,403,409].includes(error.status)) return error;
       throw error;
@@ -118,17 +125,22 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   if(assets instanceof HttpError) return unavailable(assets.status===403 ? "이 대화에서 해당 항목을 사용할 수 없습니다." : assets.message);
   const {tools,tool_sources}=selectedTools(catalog,assets);
   const selected=assets.included.skills ? new Set(assets.included.skills) : null;
-  const role=agent ? await composeAgentContext(agent,user.userId,selected) : "";
+  // 훅의 글을 버리는 하네스에는 안내문과 담당의 글이 가지 않는다.
+  const reads=readsHookText(harness);
+  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected) : "";
   const opening=conversationGuide(guide,"conversation",{revision:previous?.view.revision ?? "0",values:preferences},role);
   const input=prompt ? requestMessage(prompt,once) : "";
-  const text=[opening.text,input].filter(Boolean).join("\n\n");
-  return {parts:opening.parts,excluded:opening.excluded,text,
+  const text=[reads ? opening.text : "",input].filter(Boolean).join("\n\n");
+  return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
       settings:evaluateSettings(plan.settings,{...assets.included,tools,...(role ? {role} : {})}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
-      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
-      limitations:[...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
+      limitations:[...offNote(assets.off),...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
+        ...(!reads ? ["이 실행 도구는 대화에 보내는 안내문과 담당의 역할을 읽지 못합니다. 라이블리를 설치할 때 만든 안내 파일만 읽습니다."]
+          : assets.sources.some(a=>a.kind==="hook" && a.id===AGENT_TEXT_HOOK) ? []
+          : ["안내문을 전달하는 훅이 이 대화에 없어 위 안내문과 담당의 역할은 전달되지 않습니다."]),
         "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],
     }};
 }
@@ -141,7 +153,7 @@ function operations(purpose: Purpose, input: Simulation): string[] {
     case "collect": return ["collect_claude_run"];
     case "delegate": return ["delegate_run"];
     // 독립 업무의 최종 지시에는 저장한 업무 본문이 포함된다. 대화로 예약문만 보낼 때는 읽지 않는다.
-    case "schedule": return input.session_id ? [] : ["agent_duties"];
+    case "schedule": return input.cron_id ? ["cron_list"] : input.session_id ? [] : ["agent_duties"];
     case "manual": return input.duty ? ["agent_run_now", "agent_duties"] : ["agent_run_now"];
     case "app": case "event": return ["agent_trigger_preview", "agent_duties"];
     case "conversation":
@@ -185,6 +197,11 @@ export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,
     return previewDelegate(user,guide,input,ctx);
   }
   if(input.delegate) return unavailable("위탁 설정은 작업을 위탁할 때만 사용할 수 있습니다.");
+  if(input.cron_id) {
+    if(purpose!=="schedule" || Object.keys(input).length!==1) return unavailable("예약은 번호만 지정해 주세요. 지시와 담당, 실행 설정은 저장된 예약에서 읽습니다.");
+    const {previewJob}=await import("./delegate-preview.js");
+    return previewJob(user,guide,input.cron_id,ctx);
+  }
   if(input.sample || input.trigger) {
     if(!input.sample || !input.trigger || (purpose!=="event" && purpose!=="app"))
       return unavailable("등록한 사건 또는 앱 요청의 호출 이름과 시험할 항목을 함께 입력해 주세요.");

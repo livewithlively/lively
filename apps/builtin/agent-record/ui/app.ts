@@ -19,7 +19,7 @@ import { handsTile } from './hands.js';
 import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
 import { retirementReview, slackConditions } from './connections.js';
-import { workList } from './work-list.js';
+import { workList, workView } from './work-list.js';
 import { leaderManager, memoryProgress, personalMemory } from './memory.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
@@ -503,7 +503,7 @@ function tabWork(o: J, openD: (id: number) => void, redraw: () => void, connecti
   const spec = { ...o.spec, sponsor_member: o.agent.sponsor, node: o.spec?.run?.node };
   return el('div', { class: 'ag-grid' },
     ...(mayManage ? workList(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
-      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined, connections) : []),
+      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined, connections) : [workView(o.spec?.routines)]),
     tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null),
       Number.isInteger(sessions) ? el('small', { class: 'ag-mute' }, `최근 7일 이 에이전트로 일한 세션 ${sessions}개`) : null,
       el('button', { class: 'ag-btn', type: 'button', onclick: () => openSessionRuns({ agent: o.agent.key }) }, '실행 이력'),

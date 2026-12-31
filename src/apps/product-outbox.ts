@@ -44,10 +44,16 @@ function safeCause(origin: Origin): Cause {
   };
 }
 
-/** 같은 이름으로 다시 설치·재구독한 앱은 변경 전에 발행된 사실을 뒤늦게 받지 않는다. */
-export async function stageProductEvent(db:Db, app:Product, message:Signal|null, origin?:Origin):Promise<string | undefined> {
+// 새 판이 표를 만들기 전에 요청을 받는 동안에는 알릴 것을 남기지 않고 저장만 한다.
+const ready=async(db:Db)=>!!(await db.query("SELECT to_regclass('agent_event_outbox') IS NOT NULL AS ready")).rows[0]?.ready;
+
+/** 같은 이름으로 다시 설치·재구독한 앱은 변경 전에 발행된 사실을 뒤늦게 받지 않는다.
+ * 동기화는 바뀐 뒤에 도착하므로 바깥에서 바뀐 시각(changedAt)을 준다. 그보다 늦게 만든 구독에는 보내지 않는다.
+ * 바깥 시계는 분 단위로 잘리기도 해 1분의 차이는 넘긴다. 담당(assignee)이 있는 사건은 그 담당 에이전트의 구독만 남긴다. */
+export async function stageProductEvent(db:Db, app:Product, message:Signal|null, origin?:Origin, changedAt?:string):Promise<string | undefined> {
   if (!message || !origin || origin.user?.appAddress==="draft" ||
     !(origin.user?.userId || origin.runId || origin.jobId || origin.scheduled)) return;
+  if (!await ready(db)) return;
   const result=await dataStores.agents(db).query(`
     INSERT INTO agent_event_outbox(event_id,app_id,signal,cause,recipients)
     SELECT $1,$2,$3::jsonb,$4::jsonb,
@@ -55,9 +61,11 @@ export async function stageProductEvent(db:Db, app:Product, message:Signal|null,
     FROM agent_work_trigger t JOIN agent a ON a.tenant_id=t.tenant_id AND a.key=t.agent_key
     WHERE NOT t.archived AND NOT t.locked AND t.spec->>'kind'='event' AND t.spec->>'enabled'='true'
       AND t.spec->>'app'=$2 AND t.spec->>'name'=$5
+      AND ($6::timestamptz IS NULL OR t.updated_at<=$6::timestamptz+interval '1 minute')
+      AND ($7::text IS NULL OR to_jsonb(a)->>'member_id'=$7)
     HAVING count(*)>0
     ON CONFLICT DO NOTHING RETURNING event_id`,
-    [message.event_id,app,JSON.stringify(message),JSON.stringify(safeCause(origin)),message.name]);
+    [message.event_id,app,JSON.stringify(message),JSON.stringify(safeCause(origin)),message.name,changedAt ?? null,message.fields.assignee ?? null]);
   return result.rows[0]?.event_id;
 }
 

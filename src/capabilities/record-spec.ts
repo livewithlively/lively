@@ -9,6 +9,8 @@ import { z } from "zod";
 import { signalSample, triggerPatch } from "../agent-runtime/work-trigger.js";
 import { DUTY_TRIGGERS_MAX } from "../agent-runtime/duty-format.js";
 import { dutyOptions } from "../agent-runtime/work-settings.js";
+import { slackConditions } from "../org/bridge/route-rule.js";
+import { ROUTE_PER_DAY } from "../org/bridge/agent-plan.js";
 
 export interface RecordToolSpec {
   /** 능력 이름(MCP 도구 이름) */
@@ -57,10 +59,13 @@ const dutyEdit = {
 
 const triggerEdit = {
   agent: dutyEdit.agent,
-  trigger: str("이 호출 규칙의 고정 이름"),
+  trigger: str("이 호출 규칙의 고정 이름. 슬랙 호출은 agent_triggers의 slack에 있는 key(slack:연결:순번)입니다."),
   revision: int("agent_triggers에서 받은 최신 판. 처음 만들 때는 0"),
-  patch: triggerPatch.optional().describe("kind(event 또는 request), app, name, duty를 지정합니다. 조건은 match에 값으로 적습니다. delay_seconds만큼 지연한 뒤 queue_timeout_sec 동안 시작을 기다립니다(1~86400초, 기본 86400초). retries는 재시도 횟수, retry_seconds는 첫 재시도 간격입니다(1~300초, 기본 10초). 간격은 매번 두 배로 늘리고 300초를 넘지 않습니다. 일일 상한은 daily_limit입니다."),
-  undo: int("되돌릴 변경 번호"), remove: bool("호출 규칙을 보관합니다."),
+  patch: triggerPatch.extend({
+    daily_limit: z.number().int().min(1).max(ROUTE_PER_DAY).nullable().optional().describe("하루 상한. 앱 호출은 24회, 슬랙 호출은 300회(외부 요청은 50회)까지입니다. 슬랙 호출에서만 null로 비웁니다."),
+    slack: slackConditions.optional().describe("슬랙 호출의 받는 조건입니다. places(채널), text_has(글에 든 말), top_level(새 글만), bots(봇), external(외부 사람)을 agent_triggers의 allowed 안에서만 바꿉니다."),
+  }).optional().describe("앱 호출은 kind(event 또는 request), app, name, duty를 지정합니다. 조건은 match에 값으로 적습니다. delay_seconds만큼 지연한 뒤 queue_timeout_sec 동안 시작을 기다립니다(1~86400초, 기본 86400초). retries는 재시도 횟수, retry_seconds는 첫 재시도 간격입니다(1~300초, 기본 10초). 간격은 매번 두 배로 늘리고 300초를 넘지 않습니다. 슬랙 호출에서는 enabled, description, active_window, exceptions, daily_limit, slack만 바꿉니다."),
+  undo: int("되돌릴 변경 번호"), remove: bool("앱 호출 규칙을 보관합니다. 슬랙 호출은 enabled를 false로 바꿉니다."),
   reason: str("바꾸는 이유"), apply: dutyEdit.apply,
 };
 
@@ -68,7 +73,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_brief", tool: "agent_brief", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/brief" },
     title: "깨어날 때 받는 글",
-    description: "에이전트가 일을 시작할 때 가장 먼저 부른다. 맡은 목적과 잣대(지금 값 포함) · 넘으면 안 되는 선 · 유형별 결정권 · 일하는 방식(원칙) · 관련 믿음의 지금 판과 틀렸던 판 · 열린 결정 · 끝난 결정 셋의 결과와 돌아본 글 · 마지막 검토의 요약 · 사람의 판정을 기다리는 것 · 밀린 것을 한 번에 돌려준다. 앞선 실행이 남긴 «이어 갈 것»은 끝난 결정의 돌아본 글과 마지막 검토의 요약에 있다. 세션에 에이전트가 붙어 있으면 agent 를 생략한다. sha 는 다스려지는 부분의 지문이다 — 지난번과 같으면 목적 · 결정권 · 원칙 · 믿음은 그대로다.",
+    description: "에이전트가 일을 시작할 때 가장 먼저 부른다. 맡은 목적과 잣대(지금 값 포함) · 넘으면 안 되는 선 · 유형별 결정권 · 일하는 방식(원칙) · 관련 믿음의 지금 판과 틀렸던 판 · 열린 결정 · 끝난 결정 셋의 결과와 돌아본 글 · 마지막 검토의 요약 · 사람의 판정을 기다리는 것 · 밀린 것을 한 번에 돌려준다. 자신의 독립 업무에서는 아직 답하지 않은 리더 의견의 수(memory_feedback)도 준다. 앞선 실행이 남긴 «이어 갈 것»은 끝난 결정의 돌아본 글과 마지막 검토의 요약에 있다. 역할 · 일하는 방식 · 원칙의 문장 자리에 in_start_text 가 있으면 이 실행의 시작 글에 같은 글이 있다는 뜻이다. 세션에 에이전트가 붙어 있으면 agent 를 생략한다. sha 는 다스려지는 부분의 지문이다 — 지난번과 같으면 목적 · 결정권 · 원칙 · 믿음은 그대로다.",
     input: {
       agent: str("에이전트 key(생략 = 이 세션에 붙은 에이전트)"),
     },
@@ -167,7 +172,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_list", tool: "agent_list", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents" },
     title: "에이전트 목록",
-    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다.",
+    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다. 관리자에게는 구성원 신원으로 옮기기 전의 참조 건수(legacy_identity: 구성원이 없는 에이전트 · 예전 담당 앱이 적힌 에이전트 · 앱 토큰으로 돈 작업)도 준다.",
     input: {
 
     },
@@ -473,23 +478,23 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "agent_triggers", tool: "agent_triggers", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/triggers" },
-    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙을 조회합니다.",
+    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙(triggers)과 배정된 슬랙 호출(slack), 최근 7일 동안 시작하지 못한 호출과 이유(blocked)를 조회합니다. slack의 allowed는 바꿀 수 있는 범위입니다.",
     input: { agent: dutyEdit.agent },
   },
   {
     name: "agent_trigger_preview", tool: "agent_trigger_preview", face: "mcp", kind: "read", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger/preview" },
     title: "호출 규칙 미리보기", description: "설정의 변경 전후와 승인 필요 여부를 확인합니다. sample을 주면 가상 사건의 조건·업무 권한·중복·남은 횟수를 확인합니다. 저장하거나 실행하지 않습니다.",
-    input: {...triggerEdit,sample:signalSample.optional().describe("가상 사건의 event_id와 fields입니다. 기존 규칙을 시험할 때는 patch를 생략해도 됩니다.")},
+    input: {...triggerEdit,sample:signalSample.optional().describe("가상 사건의 event_id와 fields입니다. 기존 규칙을 시험할 때는 patch를 생략해도 됩니다. 슬랙 호출의 fields에는 text, channel, bot, in_thread를 적습니다.")},
   },
   {
     name: "agent_trigger_set", tool: "agent_trigger_set", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/agents/:agent/trigger" },
-    title: "업무 호출 규칙 변경", description: "자기 업무를 언제 어떤 앱이 부르는지 설정합니다. 허용된 앱과 업무 안에서 만들고 변경하고 끄고 켜는 일은 기본으로 바로 적용됩니다. 예약 시각은 agent_duty_set에서 설정합니다.",
+    title: "업무 호출 규칙 변경", description: "자기 업무를 언제 어떤 앱이 부르는지 설정합니다. 허용된 앱과 업무 안에서 만들고 변경하고 끄고 켜는 일은 기본으로 바로 적용됩니다. 배정된 슬랙 호출의 조건·기간·상한과 켬·끔도 여기서 바꿉니다. 예약 시각은 agent_duty_set에서 설정합니다.",
     input: { ...triggerEdit, op_key: str("재시도 열쇠") },
   },
   {
     name: "agent_duties", tool: "agent_duties", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/duties" },
     title: "맡은 업무",
-    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다.",
+    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다. 예약이 있는 업무의 다음 시각과 지난 결과는 schedule에 업무 이름별로 있습니다.",
     input: { agent: dutyEdit.agent },
   },
   {
@@ -582,7 +587,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_retirement", tool: "agent_retirement", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/retirement" },
     title: "은퇴 전에 확인할 연결",
-    description: "담당 업무와 호출, 예약, 진행 중인 위탁과 대화, 후임에게 옮길 수 있는 연결을 확인합니다.",
+    description: "담당 업무와 호출, 예약, 진행 중인 위탁과 대화, 맡은 열린 과업, 기억 검토 리더 지정과 후임에게 옮길 수 있는 연결을 확인합니다.",
     input: { agent: str("현재 담당의 키") },
   },
   {

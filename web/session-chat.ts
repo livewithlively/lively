@@ -133,22 +133,24 @@ export interface SessionChatHandle {
 
 // 세션 메뉴는 열린 대화와 지난 세션 목록에 모두 있다. 대화가 열려 있다면 그 화면에서
 // 작성 중인 글을 보존하고 기존 복원 절차를 거친다. 목록에서 열 때도 같은 보관 조건을 보낸다.
-type AgentReopen = { agent: string; archived: boolean };
+// agent 가 없으면 담당은 그대로 두고 바꾼 대화 설정만 적용한다.
+type AgentReopen = { agent?: string; archived: boolean };
 type AgentScreen = { id: () => string; visible: () => boolean; reopen: (change: AgentReopen) => Promise<void> };
 const agentScreens = new Set<AgentScreen>();
 const changingAgent = new Set<string>();
 const agentDrafts = new Map<string, string>();
 const cannotReopen = (message: string) => Object.assign(new Error(message), { agentHint: message });
+const lookAgain = (change: AgentReopen): string => change.agent === undefined ? '새로고침한 뒤 확인하세요.' : '세션 담당을 다시 확인하세요.';
 const agentBusy = () => cannotReopen('보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 대화를 다시 여세요.');
 type AgentTarget = Pick<SessionChatTarget, 'id' | 'stateKey' | 'node'>;
 async function archiveForAgent(target: AgentTarget, change: AgentReopen): Promise<void> {
   if (change.archived) return;
   if (target.stateKey === 'busy' || target.stateKey === 'waiting') throw agentBusy();
-  const query = new URLSearchParams({ reclaim: '1', handoff: '1', agent: change.agent });
+  const query = new URLSearchParams({ reclaim: '1', ...(change.agent === undefined ? { restart: '1' } : { handoff: '1', agent: change.agent }) });
   const node = remoteNodeOf(target.node);
   if (node) query.set('node', node);
   const result = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?${query}`, { method: 'DELETE' });
-  if (result?.ok !== true) throw cannotReopen('대화를 보관했는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
+  if (result?.ok !== true) throw cannotReopen('대화를 보관했는지 확인하지 못했습니다. ' + lookAgain(change));
 }
 
 export async function reopenForAgent(target: AgentTarget, change: AgentReopen, open: (id: string) => void): Promise<void> {
@@ -163,7 +165,7 @@ export async function reopenForAgent(target: AgentTarget, change: AgentReopen, o
     const result = await withRetry(() => api(`/api/ui/terminal/sessions/${encodeURIComponent(id)}/restore`, {
       method: 'POST', body: '{"fresh":true}',
     }));
-    if (!result?.session?.id) throw cannotReopen('새 담당으로 대화를 열었는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
+    if (!result?.session?.id) throw cannotReopen('대화를 다시 열었는지 확인하지 못했습니다. ' + lookAgain(change));
     rememberCreated(result.session);
     open(result.session.id);
   } finally { changingAgent.delete(id); }
@@ -3628,7 +3630,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           //  #5332 — fresh: 이어 열 대화를 정확히 모르면 피커 대신 새 대화(드롭다운의 «새 설정으로 이어 열기» — routes freshInsteadOfPicker).
           () => api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/restore`, { method: 'POST', body: hint?.fresh ? '{"fresh":true}' : '{}' }),
           { stop: () => destroyed, onRetry: () => { hint?.onRetry?.(); if (btn) btn.textContent = '다시 여는 중…'; } });
-        if (hint?.agentChange && !r?.session?.id) throw cannotReopen('새 담당으로 대화를 열었는지 확인하지 못했습니다. 세션 담당을 다시 확인하세요.');
+        if (hint?.agentChange && !r?.session?.id) throw cannotReopen('대화를 다시 열었는지 확인하지 못했습니다. 새로고침한 뒤 확인하세요.');
         if (r?.session) rememberCreated(r.session);
         if (r?.already) void askPlace();   // #6706 — 다른 창에서 컴퓨터를 바꾼 사이였을 수 있다(서버는 끝나기를 기다렸다 답한다). 그러면 새 자리로 따라간다
         //  «같은 대화를 이었다» 는 서버가 그 대화를 짚어 띄웠을 때(precise)뿐이다 — 새 대화(fresh)도, 대화 고르기 화면(picker — 사람이 다른 대화를

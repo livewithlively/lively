@@ -59,6 +59,7 @@ const sessionProjectContextInput = {
   // #3787 — 동기화 훅이 자기 노드를 밝히면 그 노드에서의 폴더·모드까지 답한다. 안 밝히면 종전 응답(하위호환).
   node_id: z.string().max(128).optional().describe("호출한 세션이 도는 노드 id(LIVELY_NODE_ID). 주면 folder·sync·folder_abs_path 를 함께 돌려준다"),
   include_content: z.boolean().optional().describe("AGENTS.md 본문을 실을지(기본 true). 동기화 훅은 폴더·모드만 필요하므로 false — REST 는 ?content=0"),
+  refresh: z.boolean().optional().describe("대화가 요약되거나 새로 시작돼 앞서 받은 글이 남아 있지 않다. 시작 글에 있던 역할까지 다시 받는다 — REST 는 ?refresh=1"),
 };
 type SessionProjectContextInput = z.infer<z.ZodObject<typeof sessionProjectContextInput>>;
 
@@ -77,13 +78,14 @@ const sessionProjectContextCap: Capability = {
       known_guide_revision: req.query?.knownGuideRevision == null ? undefined : String(req.query.knownGuideRevision),
       node_id: req.query?.node == null ? undefined : String(req.query.node),
       include_content: req.query?.content == null ? undefined : String(req.query.content) !== "0",
+      refresh: req.query?.refresh == null ? undefined : String(req.query.refresh) === "1",
     }) }],
   },
   handler: async (input: SessionProjectContextInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const sid = input.session_id.trim();
     // 외부 실행 id는 그 id를 x-lively-session으로 보낸 자기 요청만 조회할 수 있다. 관리형/web은 아래 owner gate가 한 번 더 막는다.
     if (isExternalExecutionSessionId(sid) && ctx?.session !== sid) throw new HttpError(403, "외부 실행 세션은 자기 문맥만 조회할 수 있습니다");
-    return await sessionProjectContext(user, sid, input.known_revision, input.node_id, input.include_content ?? true, input.known_guide_revision);
+    return await sessionProjectContext(user, sid, input.known_revision, input.node_id, input.include_content ?? true, input.known_guide_revision, input.refresh);
   },
 };
 

@@ -2,10 +2,13 @@ import { type JobSpec, lazy } from "../job.js";
 import { GC_DEFAULTS } from "../../../scheduler/actions/project-gc-plan.js";
 
 export const jobs: JobSpec[] = [
-  { key: "connector_push", order:50, requires:["connect"], label: "커넥터 push (우리→외부)", params: [{ name: "system", label: "커넥터 system", kind: "system", hint: "비우면 active 전체(run-push 는 clickup 전용)" }], run: lazy(() => import("../../../scheduler/actions/connector.js").then(m=>m.runConnectorPush)) },
+  { key: "connector_push", order:50, requires:["connect"], outbound:true, label: "커넥터 push (우리→외부)", seeds:[
+    { id:"push-clickup", on:"boot", label:"ClickUp 아웃바운드 푸시 (우리 편집→ClickUp)", params:{system:"clickup"}, interval_sec:120, enabled:false,
+      note:"external_outbox(pending) 드레인 → ClickUp create/update/delete. 로컬 편집을 미러에 반영(멱등, 부모 미푸시면 다음 틱 수렴). 검증 후 enabled=true." },
+  ], params: [{ name: "system", label: "커넥터 system", kind: "system", hint: "비우면 active 전체(run-push 는 clickup 전용)" }], run: lazy(() => import("../../../scheduler/actions/connector.js").then(m=>m.runConnectorPush)) },
   //  ⚠ 이 액션의 크론 행이 있는 DB 에서는 이 액션을 모르는 이전 릴리스가 부팅하지 못한다(org_cron_action_chk 를 다시 걸다 실패).
   //   이전 릴리스로 돌아갈 때는 이 크론 행을 먼저 지운다.
-  { key: "derive_activity_touches", order:80, label: "작업 기록 커밋 → 코드 단위 연결(activity_touch) 유도", params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runDeriveActivityTouches)) },
+  { key: "derive_activity_touches", order:80, serverOnly:true, system:{ids:["derive-touches"]}, label: "작업 기록 커밋 → 코드 단위 연결(activity_touch) 유도", params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runDeriveActivityTouches)) },
   // 세션 첫 지시로 자동 생성된 프로젝트 중 방치된 것을 닫거나(기록 있음 · 초안에서 풀림) 닫고 휴지통에 넣는다(남긴 것 없는 초안·기계 이름). 기본은 report(쓰기 0).
   //  판정은 actions/project-gc-plan.ts, 기록·손길의 정의는 actions/project-gc.ts CANDIDATE_SQL.
   { key: "project_gc", order:210, label: "자동 생성 프로젝트 정리 (방치·장기 미활동)", params: [

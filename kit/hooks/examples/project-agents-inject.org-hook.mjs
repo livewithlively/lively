@@ -220,7 +220,7 @@ export function executionSessionId(input = {}, env = process.env) {
     try {
       // node — 이 세션이 도는 노드. 주면 서버가 그 노드에서의 폴더(folder·folder_abs_path)까지 답한다(#3787).
       const r = await fetch(`${base}/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}`, { signal: ctl.signal, headers });
+        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}${refresh ? "&refresh=1" : ""}`, { signal: ctl.signal, headers });
       if (!r.ok) return;
       body = await r.json();
     } finally { clearTimeout(t); }

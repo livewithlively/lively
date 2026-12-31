@@ -14,32 +14,11 @@
 //     만든 사람을 그 자리에 앉히는 것은 호출부 몫이다(fillContextJobRunnerIfUnset — 정해진 적 없을 때만).
 //   · **새 워크스페이스에서만** 부른다. 기존 워크스페이스의 켜짐/꺼짐은 바꾸지 않는다(모르는 새 AI 비용을 만들지 않는다).
 //  비용: 할 일이 없으면(자료·미분류 지식 0건) 두 잡은 AI 를 부르지 않고 끝난다(apps/builtin/distill/server/jobs).
+import { jobSeeds } from "../../apps/providers/jobs.js";
 import { insertCronJobIfAbsent } from "../cron-store.js";
 
-export interface DefaultContextJob {
-  id: string;
-  label: string;
-  action: "distill_sources_headless" | "classify_knowledge_headless";
-  interval_sec: number;
-  note: string;
-}
-
-export const DEFAULT_CONTEXT_JOBS: readonly DefaultContextJob[] = [
-  {
-    id: "distill-sources-headless",
-    label: "자료 증류 (수집된 원본→지식, 헤드리스)",
-    action: "distill_sources_headless",
-    interval_sec: 1800,
-    note: "켜진 증류 업무별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류 업무가 없으면 전 자료 공통 기본 증류. 새 워크스페이스는 켠 채로 시작(#4052).",
-  },
-  {
-    id: "classify-knowledge-headless",
-    label: "카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)",
-    action: "classify_knowledge_headless",
-    interval_sec: 3600,
-    note: "켜진 카테고리 붙이기 업무별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준. 새 워크스페이스는 켠 채로 시작(#4052).",
-  },
-];
+/** 무엇을 심을지는 앱의 예약 선언(seeds)이 정한다. */
+export const DEFAULT_CONTEXT_JOBS = jobSeeds("workspace");
 
 /** 없는 것만 켠 채로 만든다. 만든 잡 id 목록을 돌려준다(이미 있던 것은 빠진다). */
 export async function seedDefaultContextJobs(
@@ -49,8 +28,8 @@ export async function seedDefaultContextJobs(
   const created: string[] = [];
   for (const j of DEFAULT_CONTEXT_JOBS) {
     const row = await insert({
-      id: j.id, label: j.label, action: j.action, params: "{}",
-      interval_sec: j.interval_sec, cron_expr: null, enabled: true,
+      id: j.id, label: j.label, action: j.action, params: JSON.stringify(j.params ?? {}),
+      interval_sec: j.interval_sec, cron_expr: null, enabled: j.enabled,
       note: j.note, run_once: null, actor,
     });
     if (row) created.push(j.id);

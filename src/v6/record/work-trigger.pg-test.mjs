@@ -431,4 +431,29 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
         [preview.decision,submitted.status,submitted.judge,admin.decision]);
     }
   }
+  {
+    // 수습의 첫 줄이 실제 판정과 같은지 같은 실행 토큰으로 확인한다.
+    const trainee="trainee",change=(name,body)=>callIt(own,name,{agent:trainee,reason:"수습 중 변경",...body});
+    await define(W1,{key:trainee,name:"수습 담당",stage:"probation",sponsor_member:"sp",charter_md:"정보 관리",
+      routines:[duties[0]],requesters:[{kind:"all"},{kind:"app",id:app}]});
+    const work=await open({agent:trainee,conv:null,mode:"autonomous",
+      requester:{...run.input.requester,actor:{...run.input.requester.actor,externalId:"agent:"+trainee}},
+      audience:{...run.input.audience,placeKey:"lively:work:"+trainee}});
+    const own=await token(work.id),text=work.r.policy?.instructions ?? "";
+    const {revision}=(await callIt(own,"agent_duties",{agent:trainee})).json;
+    const duty=await change("agent_duty_set",{duty:"digest",revision,patch:{task_md:"공유 문서의 바뀐 곳을 확인한다"}});
+    const trigger=await change("agent_trigger_set",{trigger:"own",revision:0,patch:spec});
+    chk("수습 담당도 자기 업무와 호출 규칙은 승인 없이 바꾸고, 시작 글도 그렇게 알린다",
+      duty.json?.status==="applied" && trigger.json?.status==="applied" && text.includes("네 업무와 호출 규칙은 스스로 바꾼다") && !text.includes("제안만"),
+      [duty.text?.slice(0,160),trigger.text?.slice(0,160),text.slice(0,240)]);
+    const role=await callIt(own,"agent_define",{key:trainee,charter_md:"다른 역할",reason:"역할을 넓힌다"});
+    const tools=await callIt(own,"agent_define",{key:trainee,tools_off:["knowledge_delete"],reason:"도구를 바꾼다"});
+    const decision=await callIt(own,"decision_record",{state:"final",area:"ops",weight:"small_reversible",title:"정리 순서를 바꾼다",
+      chosen_md:"새 자료부터 정리한다",rationale_md:"되돌리기 쉽다"});
+    const [kept]=await sql(W1,"SELECT charter_md,tools_off FROM agent WHERE key=$1",[trainee]);
+    chk("수습 담당의 역할·도구 변경과 결정권이 없는 결정은 책임자의 판정을 기다린다",
+      [role,tools,decision].every(r=>r.json?.status==="proposed" && r.json.judge==="sp") &&
+      kept.charter_md==="정보 관리" && !kept.tools_off?.length && /결정권을 받지 않은 결정과 역할·도구 변경은 제안하고 사람이 정한다/.test(text),
+      [role.text?.slice(0,200),tools.text?.slice(0,200),decision.text?.slice(0,300)]);
+  }
 });

@@ -12,6 +12,21 @@ assert.deepEqual(await logic.conversationAssignment("stopped", async () => { thr
 assert.deepEqual(await logic.conversationAssignment(null,async () => null,available),
   { key:null, usable:false, followsDefault:true });
 
+// 저장한 담당 × 지금의 담당. 본인의 대화는 이어가고 담당이 달라졌거나 직접 고른 담당을 쓸 수 없을 때만 멈춘다.
+for (const [name,stored,now,expected] of [
+  ["기본 담당 그대로","liv",implicit,true],
+  ["지정한 담당 그대로","liv",fixed,true],
+  ["기본 담당을 쓸 수 없음","liv",{...implicit,usable:false},true],
+  ["담당 없이 연 뒤 기본 담당이 생김",null,implicit,true],
+  ["담당 없이 연 뒤에도 기본 담당이 없음",null,{key:null,usable:false,followsDefault:true},true],
+  ["담당 없이 열었지만 다른 담당을 지정함",null,{...fixed,key:"other"},false],
+  ["기본 담당이 다른 담당으로 바뀜","old",implicit,false],
+  ["바뀐 기본 담당을 쓸 수 없음","old",{...implicit,usable:false},false],
+  ["지정한 담당이 멈춤","liv",{...fixed,usable:false,off:false},false],
+  ["담당 기능을 끔","liv",{...fixed,usable:false,off:true},true],
+  ["기능을 끄기 전에 다른 담당으로 바뀜","old",{...fixed,usable:false,off:true},false],
+] as const) assert.equal(logic.keepsSelection(stored,now),expected,name);
+
 const event = { trigger:"event", actor:{ system:"lively", externalId:"agent:liv", kind:"automation" },
   appId:null, signalId:"work:" + "a".repeat(64) };
 assert.equal(logic.ownWorkRequest(event,"liv","autonomous","agent"),true);

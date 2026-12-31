@@ -25,12 +25,14 @@ import { appViewFor, enabledDenial, isAppOwner, isAdminViewer, listsAppFor, view
 import { serverDeclOf } from "../apps/app-server-config.js";
 import { getServerRow } from "../apps/app-server-store.js";
 import { isBuiltinSource } from "../apps/store-ddl.js";
-import { listAttachedApps, requireSessionParticipant } from "../apps/session-apps.js";
+import { listAttachedApps, openerApp, requireSessionParticipant } from "../apps/session-apps.js";
+import { decideAppTool } from "../apps/principal.js";
 import { isBuiltinModule, isRequiredProduct, PRODUCT_PACKAGES, packageOf, registeredProduct, type ProductPackage } from "../apps/product-packages.js";
 import { describeApp, featureOwner, addProperty, summary, type AppDetail, type AppInfo } from "../apps/property-model.js";
 import { dependingApps, resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
 import { agentRecordEnabledSafe } from "../v6/record/enabled.js";
-import { effectiveAppState } from "../apps/builtin-switches.js";
+import { currentProductStates, effectiveAppState } from "../apps/builtin-switches.js";
+import { productModules } from "../apps/product-modules.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
 
@@ -55,37 +57,35 @@ async function accessible(row: OrgApp, who: Viewer) {
   if (view !== pick.view) return null; // 공개 판이 없을 때도 남의 초안을 읽지 않는다.
   return { app: await effectiveAppState(pick.app), view };
 }
-async function absentStatus(product: ProductPackage): Promise<AppInfo["status"]> {
-  if (product.install === "optional") return "uninstalled";
-  if (product.key === "agent-record" && !(await agentRecordEnabledSafe())) return "disabled";
-  return null;
-}
+const absentStatus = (product: ProductPackage): AppInfo["status"] => product.install === "optional" ? "uninstalled" : null;
 
 // 화면 상태는 같은 묶음의 어느 앱에서 속성을 열어도 그 화면을 맡은 설치에서 읽는다.
-async function screenStates(product: ProductPackage, rows: OrgApp[], who: Viewer) {
+async function screenStates(product: ProductPackage, rows: OrgApp[], who: Viewer, modules: Readonly<Record<string, boolean>>) {
   const cache = new Map<string, boolean | null>();
   const result = new Map<string, boolean | null>();
-  let absent: Promise<AppInfo["status"]> | undefined;
   for (const route of product.routes) {
-    const row = registeredProduct(product, route, rows);
-    if (!row) {
-      absent ??= absentStatus(product);
-      result.set(route, (await absent) === null ? null : false);
-      continue;
-    }
+    // 담당 화면은 설치가 아니라 에이전트의 켬·끔을 따른다. 세션 목록과 이력은 세션 기능의 화면이다.
+    if (route === "agents" && modules.agents === false) { result.set(route, false); continue; }
+    const row = registeredProduct(product, route === "terminal" || route === "sessions" ? "ai-session" : route, rows);
+    if (!row) { result.set(route, absentStatus(product) === null ? null : false); continue; }
     if (!cache.has(row.id)) {
       const visible = await accessible(row, who);
       const stopped = !!visible && !!serverDeclOf(visible.app.manifest) && !!(await getServerRow(row.id))?.stopped_at;
-      const status = visible && summary(visible.app, stopped).status;
+      const status = visible && (isRequiredProduct(row) ? "active" : summary(visible.app, stopped).status);
       cache.set(row.id, status === null ? null : status === "active");
     }
     result.set(route, cache.get(row.id) ?? null);
   }
   return result;
 }
-async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser, candidates?: OrgApp[],session?:Awaited<ReturnType<typeof sessionAssetsFor>>) {
+async function describeProduct(info: AppDetail, product: ProductPackage, caps: ReadonlyMap<string, Capability>, user: LivelyUser, candidates?: OrgApp[],
+  session?:Awaited<ReturnType<typeof sessionAssetsFor>>,opener?:{id:string}|null) {
   const rows = candidates ?? await getAppsByIds([product.key, ...product.aliases]);
-  const screens = await screenStates(product, rows, viewerOfUser(user));
+  const state = (await currentProductStates(rows)).find(p => p.id === product.key)!;
+  const screens = await screenStates(product, rows, viewerOfUser(user), state.modules);
+  // 켬·끔은 사람이 화면에서 바꾼다. 실행 중인 에이전트와 앱에는 바꿀 수 있는 동작을 알리지 않는다.
+  const person = isAdminViewer(viewerOfUser(user)) && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling == null;
+  info.modules = productModules(product.key, state, name => person && !!caps.get(name) && capAllowed(user, caps.get(name)!));
   if (product.key === "agent-record") info.settings = "#/agents";
   if (product.key === "company-brain") info.settings = "#/app/company-brain";
   if (product.key === "projects") info.settings = "#/app/projects";
@@ -100,20 +100,24 @@ async function describeProduct(info: AppDetail, product: ProductPackage, caps: R
     (!ceiling || ceiling.has(cap.name)) && (capAllowed(user,cap) || (cap.expose.mcp && cap.scope!=="admin" && !user.appId)));
   const available=new Set(await optionalAppGate.visibleTools(readable));
   const assigned=current?.row.agentKey ? await productChoices(current.row.agentKey):null;
+  // 앱이 연 대화의 AI는 그 앱이 허용받은 도구만 쓴다.
+  const ceilingTools=opener ? (await getActiveGrant(opener.id,user.userId ?? ""))?.tools ?? null:null;
+  const outside=(name:string)=>!!opener && !decideAppTool(opener.id,ceilingTools,name);
   for(const cap of readable) {
     const workspace=available.has(cap) && !gated.has(cap.name);
     const permits=capAllowed(user,cap);
     const picked=current?.tools.check(cap.name);
     const disabled=!workspace || (cap.expose.mcp && overrides.get(cap.name)===false);
     const allowed=permits && !disabled;
-    const selected=current?.row.selection.tools ? toolAllowed(current.row.selection.tools,cap.name)
-      : current?.row.selection.apps?.includes(product.key) ?? null;
+    const selected=current?.off.has(product.key) ? false : current?.row.selection.tools ? toolAllowed(current.row.selection.tools,cap.name)
+      : current?.row.selection.apps?.includes(product.key) || null;
     const connection=assigned ? assigned.tool(cap.name):null;
-    const applied=!info.session_id ? null : session?.ended || !allowed || connection===false ? false :
+    const applied=!info.session_id ? null : session?.ended || !allowed || connection===false || outside(cap.name) ? false :
       !picked || cap.gate && picked.allowed ? null : picked.allowed;
     const reason=!workspace ? "웍스에서 앱을 사용할 수 없습니다." :
       disabled ? "웍스에서 이 도구를 껐습니다." : !permits ? "이 구성원에게 허용되지 않았습니다." :
       session?.ended ? "대화가 끝났습니다." : connection===false ? "담당 에이전트 설정에서 제외했습니다." :
+      outside(cap.name) ? "이 앱의 도구만 쓰는 대화입니다." :
       picked?.reason ?? (info.session_id && applied===null ? "호출하는 시점에 추가 조건을 확인합니다." : undefined);
     const state={...opts,workspace,allowed,selected,assigned:connection,applied,reason};
     addProperty(info.groups,"tools",{...state,name:cap.title??cap.name});
@@ -215,7 +219,7 @@ async function indexFor(user: LivelyUser) {
   if (!user.appId) for (const pkg of PRODUCT_PACKAGES) {
     const record = registeredProduct(pkg, pkg.key, installed);
     if (record?.id === pkg.key) continue;
-    const status = record ? summary(record).status : await absentStatus(pkg);
+    const status = record ? summary(record).status : absentStatus(pkg);
     list.push({ kind: "screen", id: pkg.key, title: pkg.label, status });
   }
   return { apps: list };
@@ -238,6 +242,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
           || (user.sessionCredential && user.sessionCredential.sessionId !== session_id)) throw new HttpError(403, "해당 세션을 확인할 수 없습니다.");
         await requireSessionParticipant(session_id, who.userId);
       }
+      const opener = session_id ? await openerApp(session_id) : null;
       let product = kind === "screen" ? packageOf({ kind, id }) ?? PRODUCT_PACKAGES.find(p => p.key === id) : undefined;
       if (kind === "screen" && !product && id !== "trash") throw missing();
       const candidates = product ? await getAppsByIds([product.key, ...product.aliases]) : undefined;
@@ -246,10 +251,10 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       const checked_at = new Date().toISOString();
       if (!active) {
         if (!product) throw missing();
-        const status = await absentStatus(product);
+        const status = absentStatus(product);
         const info: AppDetail = { kind, id, title: product.label, status, provider: "라이블리", origin: "builtin", version: null,
           session_id: session_id ?? null, has_server: false, running: null, error: null, groups: [] };
-        await describeProduct(info, product, caps, user, candidates);
+        await describeProduct(info, product, caps, user, candidates, null, opener);
         return { ...info, checked_at };
       }
       const { app, view } = active;
@@ -257,7 +262,8 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
         ? await (await import("../agent-runtime/session-assets.js")).sessionAssetsFor(user, session_id) : null;
       const [grant, components, linked, server] = await Promise.all([
         getActiveGrant(app.id, who.userId), view === "installed" ? visibleInstalledComponents(app.id, who.userId) : [],
-        session_id && !session ? listAttachedApps(session_id).then(rows => rows.some(a => a.app_id === app.id)) : null,
+        session_id && !session ? opener ? opener.id === app.id
+          : listAttachedApps(session_id).then(rows => rows.some(a => a.app_id === app.id)) : null,
         serverDeclOf(app.manifest) ? getServerRow(app.id) : null,
       ]);
       // 실행 기록이 있으면 그 대화에 실제로 선택한 앱만 적용된다. 사람이 따로 연 화면과 구분한다.
@@ -265,7 +271,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       const info = describeApp({ app, view, components, grant, scopes: user.scopes, sessionId: session_id ?? null, attached, server, session,
         instruction:attached && grant ? await instructionStatus(session,who.userId,app):undefined });
       const toggle=caps.get("org_app_set_enabled");
-      info.enabled=row?.enabled ?? app.enabled;
+      info.enabled=isRequiredProduct(app) || (row?.enabled ?? app.enabled);
       info.can_toggle=kind==="installed" && app.id===id && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling==null
         && !isRequiredProduct(app) && !isBuiltinModule(app) && !!toggle && capAllowed(user,toggle)
         && enabledDenial(app,who)===null;
@@ -274,7 +280,7 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       if (product) info.title = product.label;
       if (isBuiltinSource(app.source)) product ??= packageOf({ kind: "builtin", id: app.id });
       await describeDeclaredTools(info,app,user,session);
-      if (product && !user.appId) await describeProduct(info,product,caps,user,candidates,session);
+      if (product && !user.appId) await describeProduct(info,product,caps,user,candidates,session,opener);
       if (!user.appId && user.toolCeiling == null) {
         if (view === "installed" && (isAppOwner(app, who) || isAdminViewer(who))) {
           for (const head of await listAppVersions(app.id)) {

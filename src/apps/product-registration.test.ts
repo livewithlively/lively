@@ -74,3 +74,41 @@ test("브라우저를 끄거나 기존 암호 설정을 끄면 암호 기능을 
     assert.equal(p.modules.passwords,browser && vault && passwords);
   }
 });
+
+const states = async (rows: ReturnType<typeof row>[], flags = {}) => {
+  const { productStates } = await import("./product-packages.js");
+  return productStates(rows, { vault: true, agile: true, agentRecord: true, optionalOff: false, ...flags });
+};
+test("에이전트를 꺼 둔 웍스에서는 담당 화면만 닫고 세션·지난 세션·자동화는 계속 연다", async () => {
+  const cases: [string, ReturnType<typeof row>[], boolean, boolean][] = [
+    ["에이전트를 끔", [row("agent-record")], false, false],
+    ["끈 채로 설치 기록이 없음", [], false, false],
+    ["예전에 앱 등록부에서 끔", [row("agent-record", "builtin", false)], true, false],
+    ["갱신하는 중", [row("agent-record", "builtin", true, "installing")], true, true],
+    ["설치 실패", [row("agent-record", "builtin", true, "failed")], true, true],
+    ["사용 중", [row("agent-record")], true, true],
+  ];
+  for (const [why, rows, agentRecord, agents] of cases) {
+    const app = (await states(rows, { agentRecord })).find(p => p.id === "agent-record")!;
+    assert.equal(app.enabled, true, why);
+    assert.deepEqual(app.modules, { "ai-session": true, archive: true, automation: true, agents }, why);
+  }
+  // 하위 화면을 따로 끈 값은 그대로 따른다.
+  const picked = (await states([row("agent-record"), row("archive", "builtin", false)], { agentRecord: false })).find(p => p.id === "agent-record")!;
+  assert.deepEqual(picked.modules, { "ai-session": true, archive: false, automation: true, agents: false });
+});
+test("필수 앱에 남은 꺼짐과 설치 상태는 화면을 닫지 않고, 끌 수 있는 앱은 그 상태를 따른다", async () => {
+  const { productStopped } = await import("./product-packages.js");
+  for (const [enabled, status] of [[false, "active"], [true, "installing"], [true, "failed"]] as const) {
+    for (const id of ["company-brain", "agent-record", "projects"]) {
+      assert.equal(productStopped(row(id, "builtin", enabled, status)), false, id + " " + status);
+      assert.equal((await states([row(id, "builtin", enabled, status)])).find(p => p.id === id)?.enabled, true, id + " " + status);
+    }
+    for (const id of ["connect", "dashboard", "learn", "browser", "builder", "sources", "distill", "archive"]) {
+      assert.equal(productStopped(row(id, "builtin", enabled, status)), true, id + " " + status);
+    }
+    assert.equal((await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")?.enabled, false);
+    // 같은 이름으로 만든 웍스 앱은 필수 앱이 아니다.
+    assert.equal(productStopped(row("projects", "inline", enabled, status)), true);
+  }
+});

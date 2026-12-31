@@ -13,7 +13,7 @@ import { overlayBox, skeletonRows } from '../learn.js';
 import { memberPicker } from './files.js';
 import { compactPicker } from './popover.js';
 import { repoPicker } from './project-form.js';
-import { pjvMemberDirectory } from './task-controls.js';
+import { memberDirectory } from './people-pick.js';
 
 // ── 프로젝트 세부 설정 팝업 — 팀원 · 분류 · 레포 · 규칙 · 삭제. 헤더 '⚙ 프로젝트 세부 설정'에서 연다. ──
 //  (필요/산출 지식은 본문 아래 '지식 흐름' 섹션으로 이관 — #245.)
@@ -60,7 +60,7 @@ function openProjectSettings(id, p, reload, meId, base) {
     () => api(B + id + '/repos', { method: 'POST', body: JSON.stringify({ repos: repoField.getSelected() }) }),
     '관련 저장소를 저장했습니다.');
   const memberField = autoField('팀원',
-    (onChange) => memberPicker(((p.members) || []).map((m) => m.member_id), { onChange }),
+    (onChange) => memberPicker(((p.members) || []).map((m) => m.member_id), { agents: true, onChange }),
     { emptyText: '나만 참여', avatars: true, maxChips: 6 },
     () => api(B + id + '/members', { method: 'POST', body: JSON.stringify({ members: memberField.getSelected() }) }),
     '팀원을 저장했습니다.');
@@ -156,7 +156,7 @@ function companyTimelineSection() {
     el('button', { class: 'proj-tl-chip' + (st.type === v ? ' active' : ''), text: label, onclick: () => { st.type = v; paintChips(); load(); } })));
   paintChips();
   card.append(chipsBar, body);
-  api('/api/ui/dash/members').then((d) => { members = (d && d.members) || []; if (acts.length) render(); }).catch(() => {});
+  memberDirectory().then((all) => { members = all; if (acts.length) render(); }).catch(() => {});
   load();
   return card;
 
@@ -233,7 +233,7 @@ function projectTimelineSection(id, members, base) {
     const found: string[] = [];
     for (const a of acts) { const p = a.author_person; if (p && !known.has(p)) { known.add(p); found.push(p); } }
     if (found.some((p) => !guestNames[p])) {
-      try { for (const m of await pjvMemberDirectory()) if (m && m.id) guestNames[m.id] = m.display_name || m.id; }
+      try { for (const m of await memberDirectory()) if (m && m.id) guestNames[m.id] = m.display_name || m.id; }
       catch (_) { /* 디렉터리 조회 실패 — id 로 표시 */ }
     }
     guests = found;

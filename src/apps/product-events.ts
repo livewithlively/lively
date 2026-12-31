@@ -6,6 +6,7 @@ import type { ProjectRow } from "../v6/project-store.js";
 import { itemsPool, type Db } from "../db/client.js";
 import { stageProductEvent, flushProductEvent } from "./product-outbox.js";
 import { perTenantState } from "../org/tenant-context.js";
+import { taskParticipants } from "../v6/task-assignees.js";
 
 type Subject = { type: "task" | "source"; id: number } | { type: "knowledge"; id: string };
 type Origin = { user?: LivelyUser; runId?: string; jobId?: number; scheduled?: boolean };
@@ -24,7 +25,8 @@ export function productSubject(appId: string, fields: Signal["fields"]): Subject
   return null;
 }
 
-const liveTask = `FROM project t JOIN project p ON p.id=t.parent_id AND p.tenant_id=t.tenant_id
+/** 보관하거나 휴지통에 있는 것을 뺀 과업(t)과 그 프로젝트(root)다. 뒤에 AND 조건을 이어 쓴다. */
+export const liveTask = `FROM project t JOIN project p ON p.id=t.parent_id AND p.tenant_id=t.tenant_id
   JOIN project root ON root.id=CASE WHEN t.level='subtask' THEN p.parent_id ELSE p.id END AND root.tenant_id=t.tenant_id
   WHERE t.level IN ('task','subtask') AND root.level='project'
     AND t.trashed_at IS NULL AND p.trashed_at IS NULL AND root.trashed_at IS NULL
@@ -39,9 +41,13 @@ async function mayRead(subject: Subject, actor: LivelyUser, fields: Signal["fiel
   if (!cap || !capAllowed(actor, cap)) return false;
   const viewer = actor.userId;
   if (subject.type === "task") {
-    const row = (await itemsPool.query(`SELECT root.id AS project_id,t.status_category,t.due_date ${liveTask} AND t.id=$1`, [subject.id])).rows[0];
+    const row = (await itemsPool.query(`SELECT root.id AS project_id,t.status,t.status_category,t.due_date,t.assignee,
+      ARRAY(SELECT member_id FROM task_assignee WHERE task_id=t.id) AS assignees ${liveTask} AND t.id=$1`, [subject.id])).rows[0];
     if (!row || (fields.project_id !== undefined && fields.project_id !== Number(row.project_id))) return false;
-    if (fields.due_date !== undefined && (row.due_date !== fields.due_date || ["done","canceled"].includes(row.status_category))) return false;
+    // 기한이 지났거나 새로 맡은 과업은 아직 끝나지 않았고 그 기한과 담당이 그대로일 때만 시작한다.
+    if ((fields.due_date !== undefined || fields.assignee !== undefined) && isClosed(row)) return false;
+    if (fields.due_date !== undefined && row.due_date !== fields.due_date) return false;
+    if (fields.assignee !== undefined && !taskParticipants(row).includes(String(fields.assignee))) return false;
     const { canSeeProjectRow } = await import("../v6/visibility.js");
     return canSeeProjectRow(subject.id, viewer);
   }
@@ -60,7 +66,9 @@ export async function canReceiveProductEvent(appId: string, fields: Signal["fiel
   if (!subject) return false;
   const { memberOfAgentKey, agentMemberUser } = await import("../v6/record/agent-member.js");
   const member = await memberOfAgentKey(agentKey);
-  const user = member && await agentMemberUser(member);
+  // 과업을 맡았다는 사건은 그 담당 자신만 받는다.
+  if (!member || (fields.assignee !== undefined && fields.assignee !== member)) return false;
+  const user = await agentMemberUser(member);
   return user ? mayRead(subject, user, fields) : false;
 }
 
@@ -129,19 +137,33 @@ export async function matchesPublishedVersion(db: Db, appId: string, message: Si
   return !!current.rowCount;
 }
 
+// 외부에서 취소한 과업은 상태 칸이 done이고 분류만 canceled다. 분류가 있으면 분류로 완료를 가린다.
+const phaseOf = (task: Pick<ProjectRow, "status" | "status_category">) => task.status_category ?? task.status;
+const isDone = (task: ProjectRow) => phaseOf(task) === "done";
+const isClosed = (task: Pick<ProjectRow, "status" | "status_category">) => ["done","canceled"].includes(phaseOf(task));
+const isListed = (task: ProjectRow, projectId: number) =>
+  ["task","subtask"].includes(task.level) && !task.trashed_at && !task.archived_at && validNumber(projectId);
+const taskFields = (task: ProjectRow, projectId: number) => ({ task_id: Number(task.id), project_id: projectId, status: task.status });
+
 export function eventForTask(before: ProjectRow | null, task: ProjectRow, projectId: number, today?: string): Signal | null {
-  if (!["task","subtask"].includes(task.level) || task.trashed_at || task.archived_at || !validNumber(projectId)) return null;
-  const fields = { task_id: Number(task.id), project_id: projectId, status: task.status };
-  const done = task.status_category === "done" || task.status === "done";
+  if (!isListed(task,projectId)) return null;
+  const fields = taskFields(task,projectId);
   if (today) {
-    if (done || task.status_category === "canceled" || !task.due_date || task.due_date >= today) return null;
+    if (isClosed(task) || !task.due_date || task.due_date >= today) return null;
     return event("task.overdue", [task.id,task.due_date], { ...fields, due_date: task.due_date });
   }
   const keys = ["name","description","status","status_raw","priority","start_date","due_date","assignee","assignees","parent_id"] as const;
   if (before && keys.every(key => isDeepStrictEqual(before[key],task[key]))) return null;
-  const finished = done && before && before.status !== "done" && before.status_category !== "done";
-  const name = !before ? "task.created" : finished ? "task.completed" : "task.updated";
+  const name = !before ? "task.created" : isDone(task) && !isDone(before) ? "task.completed" : "task.updated";
   return event(name,[task.id,task.updated_at,keys.map(key => task[key])],fields);
+}
+
+/** 담당에 새로 들어온 구성원마다 한 건이다. 받을 수 있는 쪽은 그 담당뿐이라 사람의 것은 발행할 때 걸러진다. */
+export function eventsForAssignees(before: ProjectRow | null, task: ProjectRow, projectId: number): Signal[] {
+  if (!isListed(task,projectId) || isClosed(task)) return [];
+  const previous = before ? taskParticipants(before) : [];
+  return taskParticipants(task).filter(id => !previous.includes(id)).map(assignee =>
+    event("task.assigned",[task.id,task.updated_at,assignee],{ ...taskFields(task,projectId), assignee }));
 }
 
 export const stageSourceCollected=(db:Db,id:number,origin:Origin) =>

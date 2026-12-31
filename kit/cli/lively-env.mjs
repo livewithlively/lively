@@ -101,7 +101,7 @@ const USAGE = "사용법: lively env · lively env -- <명령> [인자…]";
 export async function envCommand({ say, die, dim, api, hostEffects, platform = process.platform, home = homedir() }, args) {
   //  샌드박스의 홈은 언제나 box_<이름> 이다(src/terminal/terminal-isolation.ts). 그 밖의 컴퓨터에서는 그 컴퓨터의 설정을 그대로 쓴다.
   if (platform !== "linux" || !basename(home).startsWith("box_")) die("이 명령은 라이블리의 샌드박스 세션에서 씁니다. 여기서는 이 컴퓨터의 설정을 그대로 씁니다.");
-  if (process.env.LIVELY_APP_ID) die("앱 세션에서는 비밀값을 쓸 수 없습니다. 일반 세션에서 실행해 주세요.");
+  if (process.env.LIVELY_APP_ID) die("이 앱의 도구만 쓰는 대화에서는 비밀값을 쓸 수 없습니다. 일반 세션에서 실행해 주세요.");
   if (!args.length) {
     const { secrets } = await api("/api/ui/me/session-secrets", { inWorkspace: true });
     if (!secrets.length) return say("저장해 둔 비밀값이 없습니다. 라이블리의 [나 ▸ 비밀값]에서 저장합니다.");
