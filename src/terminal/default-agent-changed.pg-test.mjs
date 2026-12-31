@@ -9,7 +9,7 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
   const {itemsPool}=await at("db/client.js"), {upsertMember}=await at("org/store/members.js");
   const {runSettingsCapabilities}=await at("capabilities/run-settings.js");
   const {sessionAgentCapabilities}=await at("capabilities/session-agent.js");
-  const {effectiveSessionAgentOf,sessionAgentSection,keepsSessionSelection,carrySessionAgents,detachSessionAgent}=await at("v6/record/session-agent.js");
+  const {effectiveSessionAgentOf,sessionAgentSection,keepsSessionSelection,carrySessionAgents,carryHeldAgent,detachSessionAgent}=await at("v6/record/session-agent.js");
   const {setDefaultAgent}=await at("v6/record/default-agent-choice.js");
   const {getStored}=await at("agent-runtime/session-asset-access.js");
   const {sessionToolFilter,endSessionAssets,resumeSessionAssets}=await at("agent-runtime/session-assets.js");
@@ -131,6 +131,13 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     await inT(async()=>{ await carrySessionAgents(old,"box-alpha-moved001"); await carrySessionAgents(old,"box-alpha-moved002"); });
     chk("★ 새 번호로 다시 연 대화도 리브가 맡고, 주인이 다른 대화에는 넘기지 않는다",
       await heldIn("box-alpha-moved001")==="liv" && await inT(()=>effectiveSessionAgentOf("box-alpha-moved001","alpha"))==="liv" && await heldIn("box-alpha-moved002")===null);
+
+    // 중앙의 복원은 새 번호의 행이 서기 전에 붙인 앱과 담당을 넘긴다. 적을 자리가 없던 담당은 행이 선 자리에서 적는다.
+    await inT(()=>carrySessionAgents(old,"box-alpha-moved003"));
+    await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES('box-alpha-moved003','alpha','claude','/work',1)");
+    const noRow=await heldIn("box-alpha-moved003");
+    await inT(()=>carryHeldAgent(old,"box-alpha-moved003"));
+    chk("새 번호의 행이 선 뒤에 맡아 온 담당을 적는다",noRow===null && await heldIn("box-alpha-moved003")==="liv");
 
     // 문답을 넘길 준비와 되돌리기.
     const ai=await follow(mine,{...user,sessionCredential:{sessionId:mine}});

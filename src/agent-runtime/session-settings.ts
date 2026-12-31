@@ -4,6 +4,7 @@ import type { LivelyUser } from "../context.js";
 import { itemsPool, withTx } from "../db/client.js";
 import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
 import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
 import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo } from "./session-agent-handoff.js";
@@ -249,7 +250,8 @@ export async function followDefaultAgent(user:LivelyUser,id:string):Promise<(()=
       return !!undone.rowCount;
     };
   } catch(error) {
-    if (!(error instanceof HttpError)) throw error;
+    // 담당을 넘기지 못한 것이 대화를 다시 여는 일을 막지 않는다. 거래는 되돌려졌고 지금까지의 담당이 잇는다.
+    if (!(error instanceof HttpError)) logger.warn({err:error,id},"바뀐 기본 담당에게 대화를 넘기지 못했습니다.");
     return null;
   }
 }

@@ -988,6 +988,11 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   const deferNativeCarry = !osUser && !!assetScope;
   if (!deferNativeCarry) await carryFolders();
   const dropCarried = (): Promise<void> => carried?.rollback().catch(() => undefined) ?? Promise.resolve();
+  //  #6933 — 직접 고르지 않은 담당은 새 번호의 행에 적으므로 행이 선 뒤에 넘긴다. 늦으면 첫 요청이 바뀐 기본 담당의 글을 받는다. 못 넘기면 복원 뒷정리가 다시 적는다.
+  const carryHeldNow = async (): Promise<void> => {
+    if (input.carryAppsFrom && input.carryAppsFrom !== id) await appFolders?.carryHeld(input.carryAppsFrom, id)
+      .catch((e) => { console.warn(`[terminal] 담당 승계 실패(${input.carryAppsFrom} → ${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
+  };
   // 실행 모드 세션(#1007+) — 이 pane 의 하네스만 그 모드로. MCP 헤더 `x-lively-mode: ${LIVELY_MODE:-}` 가 이 env 를 확장해
   //  게이트웨이가 이 세션의 요청에만 모드를 강제한다(readonly=쓰기 툴 소거 · incognito=lively 전체 차단). **per-session env 라 동시 실행 세션 중 이것만, 나머지는 정상**(사용자 요구).
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션부터** 적용(LANG #633·TZ #778·SESSION_ID #852 와 동일 성질).
@@ -1056,6 +1061,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
         try { await upsertSessionState(desiredRow()); mirrored = true; }
         catch (e) { console.warn(`[terminal] 세션 desired-state 미러 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e); }
         if (mirrored) await carryConvNow();   // #3891 — 판을 띄우기 **전에** 대화까지 적어 둔다
+        if (mirrored) await carryHeldNow();
         //  #4694 — 같은 id 복원: 지난 판의 «끝났다» 표식을 컨테이너를 청하기 **전에** 지운다 — 장부가 이 세션을 처음부터
         //   «원한다» 로 보게(바로 위 ① 과 같은 이유 · reviveSessionState 머리말).
         if (mirrored && reuseId) await reviveSessionState(id, ownerId(user)).catch((e) => console.warn(`[terminal] 같은 id 복원 표식 정리 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e));
@@ -1421,6 +1427,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       upserted = true;
     } catch (e) { console.warn(`[terminal] 세션 desired-state 미러 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e); }
     if (upserted) await carryConvNow();   // #3891 — 옛 경로도 행이 서는 자리에서(이 경로는 판·메타 뒤라 창이 좁을 뿐 규칙은 같다)
+    if (upserted) await carryHeldNow();
     //  #4694 — 같은 id 복원: 지난 판의 «끝났다» 표식을 지운다(새 경로와 같은 규칙 · reviveSessionState 머리말).
     if (upserted && reuseId) await reviveSessionState(id, ownerId(user)).catch((e) => console.warn(`[terminal] 같은 id 복원 표식 정리 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e));
   }

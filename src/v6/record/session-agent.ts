@@ -81,7 +81,7 @@ export async function carrySessionAgents(fromId: string, toId: string, undo?: Un
   } catch (e) { if (missing(e)) return 0; throw e; }
 }
 /** 담당을 직접 고르지 않은 대화를 맡던 담당도 같은 주인의 새 번호로 넘긴다. 새 번호에 실행 설정을 저장했으면 거기에 담당이 있어 이 값은 읽지 않는다. */
-async function carryHeldAgent(fromId: string, toId: string): Promise<void> {
+export async function carryHeldAgent(fromId: string, toId: string): Promise<void> {
   const owner = (await itemsPool.query("SELECT owner FROM org_session_state WHERE id = $1", [fromId])).rows[0]?.owner as string | undefined;
   const held = owner && await heldAgentOf(fromId, owner);
   if (!held || !await columnReady("org_session_state", "held_agent")) return;

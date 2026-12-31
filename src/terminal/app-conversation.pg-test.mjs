@@ -22,13 +22,13 @@ try {
     const { mintAppToken, appToolAllowed, _clearAppToolCache } = await load("apps/principal.js");
     const { materializeAppAssets } = await load("apps/session-assets-gateway.js");
     const { carrySessionApps } = await load("apps/session-apps.js");
-    const { carrySessionAgents, effectiveSessionAgentOf, privateSessionScope, sessionAgentOf } = await load("v6/record/session-agent.js");
+    const { carrySessionAgents, carryHeldAgent, effectiveSessionAgentOf, privateSessionScope, sessionAgentOf } = await load("v6/record/session-agent.js");
     const { verifyDbToken } = await load("org/store/tokens.js");
     const { getSessionState } = await load("sessions/session-state.js");
     const { observeInput } = await load("agent-runtime/session-ledger.js");
     const { sessionProjectContext } = await load("terminal/session-project-routes.js");
     registerGatewayCapabilities({ mintAppToken, materializeAppAssets, sessionAppFolders: { listFor: async () => [],
-      carry: (from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents), afterCreate() {} } });
+      carry: (from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents), afterCreate() {}, carryHeld: carryHeldAgent } });
 
     const member = "alpha", scopes = ["items", "context", "memory"];
     const user = { userId: member, scopes, email: "alpha@example.test", tokenSource: "session", projects: [] };

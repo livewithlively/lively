@@ -65,7 +65,11 @@ test("W1 세션을 만들 때 — 새 id 복원이면 (어느 경로든) 검증 
   assert.match(routesSrc, /async function carryAsksToRestored\(oldId: string, newId: string\)[\s\S]{0,900}carrySessionAgents\(oldId, newId\)/, "복원 승계 자리에서 붙인 에이전트를 넘긴다");
   assert.match(routesSrc, /"세션 복제"\);[\s\S]{0,500}carrySessionAgents\(id, session\.id\)/, "세션 복제가 붙인 에이전트를 넘긴다");
   //  #5827 4단계 — 새 id 복원은 붙은 앱과 함께 세션에 붙인 에이전트도 넘기고 · 걷는다(앱이 먼저 · 에이전트 넘기기 실패는 복원을 막지 않는다).
-  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: \(from, to\) => stageSessionCarry\(from, to, carrySessionApps, carrySessionAgents\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*\}/);
+  assert.match(idx, /sessionAppFolders: \{\s*listFor: \(id\) => folderAppsFor\(id\),\s*carry: \(from, to\) => stageSessionCarry\(from, to, carrySessionApps, carrySessionAgents\),\s*afterCreate: \(id, sent, made, at\) => \{ void afterSessionCreate\(id, sent, made, at\); \},\s*carryHeld: carryHeldAgent,\s*\}/);
+  //  #6933 — 직접 고르지 않은 담당은 새 번호의 행에 적는다. 두 경로 모두 행을 쓴 바로 다음이고, 컨테이너를 쓰는 경로는 판을 띄우기 전이다.
+  assert.match(fn, /if \(mirrored\) await carryConvNow\(\);[^\n]*\n\s*if \(mirrored\) await carryHeldNow\(\);/);
+  assert.match(fn, /if \(upserted\) await carryConvNow\(\);[^\n]*\n\s*if \(upserted\) await carryHeldNow\(\);/);
+  assert.ok(fn.indexOf("if (mirrored) await carryHeldNow();") < ensure, "컨테이너를 청하기 전에 담당을 적는다");
 });
 
 test("W1b 승계 순서와 예외 — 담당 승계가 안 돼도 앱 승계는 유지하고, 판 생성 실패 시 되돌릴 수 있다", async () => {

@@ -48,6 +48,15 @@ async function holdOpenConversations(db: Db, agent: string): Promise<void> {
 
 /** was — 화면이 보고 있던 기본 담당. 그사이 다른 관리자가 바꿨으면 덮어쓰지 않는다. */
 export async function setDefaultAgent(member: string, choice: { agent: string; was: string | null }): Promise<DefaultAgentSettings> {
+  try { return await change(member, choice); }
+  catch (e) {
+    // 여러 대화의 행을 한 번에 잠그므로 같은 대화를 저장하던 쪽과 서로 기다릴 수 있다. 되돌려진 뒤 한 번 더 한다.
+    if ((e as { code?: string })?.code !== "40P01") throw e;
+    return change(member, choice);
+  }
+}
+
+async function change(member: string, choice: { agent: string; was: string | null }): Promise<DefaultAgentSettings> {
   return withTx(async db => {
     await lockDefaultAgent(db);
     const { agents, now } = await read(db);

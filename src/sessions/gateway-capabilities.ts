@@ -128,6 +128,8 @@ export interface GatewayCapabilities {
   sessionAppFolders?: {
     listFor: (sessionId: string) => Promise<string[]>;
     carry: (fromId: string, toId: string) => Promise<SessionCarry>;
+    /** 새 번호의 행이 선 뒤, 담당을 직접 고르지 않은 옛 대화를 맡던 담당을 적는다. carry 는 행이 서기 전에 불려 적을 자리가 없다. */
+    carryHeld: (fromId: string, toId: string) => Promise<void>;
     /** 만든 직후 — 확보 응답의 앱 폴더 결과를 남기고(#4786 — 못 읽은 목록은 undefined), 실은 목록과 지금 목록이 다르면 한 번 더 맞춘다(기다리지 않는다). */
     afterCreate: (sessionId: string, sent: readonly string[] | undefined, madeApps?: unknown, ensureStartedAt?: number) => void;
   };
