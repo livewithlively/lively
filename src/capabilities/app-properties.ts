@@ -22,7 +22,7 @@ import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
 import { registeredTables } from "../db/app-data.js";
 import { itemsPool } from "../db/client.js";
 import { viewAppFor } from "../apps/app-view.js";
-import { appViewFor, enabledDenial, isAppOwner, isAdminViewer, listsAppFor, viewerOfUser, type Viewer } from "../apps/visibility.js";
+import { appViewFor, enabledDenial, hasPendingDraft, isAppOwner, isAdminViewer, listsAppFor, viewerOfUser, type Viewer } from "../apps/visibility.js";
 import { serverDeclOf } from "../apps/app-server-config.js";
 import { getServerRow } from "../apps/app-server-store.js";
 import { isBuiltinSource } from "../apps/store-ddl.js";
@@ -30,12 +30,13 @@ import { listAttachedApps, openerApp, requireSessionParticipant } from "../apps/
 import { decideAppTool } from "../apps/principal.js";
 import { isBuiltinModule, isRequiredProduct, PRODUCT_PACKAGES, packageOf, registeredProduct, type ProductPackage } from "../apps/product-packages.js";
 import { describeApp, featureOwner, addProperty, summary, type AppDetail, type AppInfo } from "../apps/property-model.js";
-import { dependingApps, resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
+import { agentRecommendations, dependingApps, resolveDeclarations, meetsVersion } from "../apps/app-contributions.js";
 import { agentRecordEnabledSafe } from "../v6/record/enabled.js";
 import { currentProductStates, effectiveAppState } from "../apps/builtin-switches.js";
 import { productModules } from "../apps/product-modules.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
+import { publishedSource } from "../v6/record/self-trigger.js";
 
 const shape = {
   kind: z.enum(["screen", "installed"]).optional(),
@@ -294,6 +295,9 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       const attached = session ? session.apps.some(a => a.id === app.id && a.state === "connected") : linked;
       const info = describeApp({ app, view, components, grant, scopes: user.scopes, sessionId: session_id ?? null, attached, server, session,
         instruction:attached && grant ? await instructionStatus(session,who.userId,app):undefined });
+      // 담당 추천은 검토와 승인이 확인하는 판에서 읽는다. 고치는 중인 판의 추천은 보이지 않는다.
+      const offered=view==="published" || !hasPendingDraft(app) ? await publishedSource(app.id) : null;
+      if(offered) info.recommendations=agentRecommendations(offered);
       const toggle=caps.get("org_app_set_enabled");
       info.enabled=isRequiredProduct(app) || (row?.enabled ?? app.enabled);
       info.can_toggle=kind==="installed" && app.id===id && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling==null

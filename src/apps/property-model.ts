@@ -3,8 +3,7 @@ export { productToolOwner as featureOwner } from "./provider.js";
 import type { OrgApp, AppComponentRow, AppGrantRow } from "../org/store/apps.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { isOverrideSource } from "./app-versions.js";
-import { agentRecommendations, resolveDeclarations } from "./app-contributions.js";
-import { hasPendingDraft } from "./visibility.js";
+import { resolveDeclarations, type agentRecommendations } from "./app-contributions.js";
 import { appMcpToolsOf } from "./app-mcp-decl.js";
 import { serverDeclOf } from "./app-server-config.js";
 import { toolAllowed } from "./grant.js";
@@ -169,8 +168,6 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
   return {
     ...base, groups, origin, version: app.version, session_id: sessionId, running, error,
     has_server: !!server || serverDeclOf(manifest) !== null,
-    ...(enabled && app.visibility === "all" && (view === "published" || !hasPendingDraft(app))
-      ? { recommendations: agentRecommendations(app) } : {}),
     provider: origin === "custom" ? "워크스페이스" : parent && parent.key !== app.id ? parent.label : "라이블리",
   };
 }

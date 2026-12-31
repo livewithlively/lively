@@ -19,6 +19,9 @@ await policyWorld("agent_recommend", async ({ W1,W2,inW,sql,chk,callIt,mintToken
   const {recommendations,agents}=restOffers.json??{};
   chk("같은 선언을 REST와 MCP에서 보고, 조회만으로 에이전트는 생기지 않는다",restOffers.status===200&&offers.ok&&
     JSON.stringify(recommendations)===JSON.stringify(offers.json?.recommendations)&&recommendations?.[0]?.role===role&&!(await get(agent)),[restOffers.text,offers.text?.slice(0,125)]);
+  const properties = await rest(sp,"GET","/api/ui/app-properties?kind=installed&id="+app);
+  chk("앱 속성에서 고른 추천이 검토할 때와 같은 판이다",properties.status===200&&!!recommendations?.[0]?.revision&&
+    properties.json?.recommendations?.[0]?.revision===recommendations[0].revision,[properties.status,properties.json?.recommendations?.[0]?.revision,recommendations?.[0]?.revision]);
   chk("관리할 수 있는 담당만 연결 대상으로 나온다",agents?.some(a=>a.key===key)&&!(await rest(other,"GET",path)).json?.agents?.some(a=>a.key===key));
   const args={app,template,revision:recommendations[0].revision,agent,reason:"검토",create:true,sponsor_member:"sp"};
   const created=await callIt(sp,"agent_from_app",args);
