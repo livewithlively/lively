@@ -163,6 +163,8 @@ export interface RecordCtxOpts {
   askedAgent?: unknown;
   /** 그 세션의 지식 찾기 기록을 옮겨 싣는다(결정을 정할 때만) */
   withSessionReads?: boolean;
+  /** 이 실행의 시작 글을 함께 읽는다(agent_brief 만) */
+  withStartText?: boolean;
 }
 
 /** 요청 → 기록 서비스의 호출 맥락. */
@@ -227,5 +229,6 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
     session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy,
     asker: inRun ? inRun.asker : direct && user.sessionCredential?.purpose !== "hook" ? member : null, self_run: inRun?.self ?? false, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
+    ...(opts.withStartText && inRun && user.run ? { start_text: await (await import("../v6/record/run-store.js")).startTextOf(user.run.run) } : {}),
   };
 }

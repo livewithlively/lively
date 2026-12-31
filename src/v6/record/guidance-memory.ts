@@ -48,6 +48,10 @@ export async function setAgentGuidance(q:Q,id:number,actor:string,value:string|n
     WHERE id=$1 AND instructions_md IS DISTINCT FROM $2`,[id,body || null]);
 }
 
+/** 시작 글에 싣는 고정 기억 한 건. 원칙은 번호를 밝힌다 — agent_brief 와 원칙 변경 제안이 같은 번호로 가리킨다. */
+export const pinnedEntry = (body:string,principle:unknown=null):string =>
+  (principle == null ? body : `[원칙 ${principle}] ${body}`).split("\n").map(line=>"> "+line).join("\n");
+
 /** 원칙의 결정·사례·승격 이력은 원래 번호로 이어진다. 구판도 승인된 원문을 읽고 전사 승격에 쓴다. */
 export const principleStatement = `coalesce((SELECT m.body_md FROM knowledge_agent_memory m WHERE
   m.owner_agent=p.agent_id AND m.personal_member='' AND m.origin='principle' AND m.origin_ref=p.id),p.statement)`;

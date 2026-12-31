@@ -14,7 +14,7 @@ import { knowledgeVisWhere } from "../knowledge-common.js";
 import { effectiveRequesters, personMayRequest, workStyleSection } from "./agent-spec.js";
 import { agentRecordEnabled } from "./enabled.js";
 import { conversationAssignment } from "./conversation-agent.js";
-import { agentGuidance } from "./guidance-memory.js";
+import { agentGuidance, pinnedEntry } from "./guidance-memory.js";
 import type { MemoryScope } from "./memory-scope.js";
 
 const T = "org_session_agent";
@@ -328,7 +328,7 @@ async function pinnedMemory(scope:MemoryScope,base:string,budget:number,receipts
   for (const doc of rows) {
     const text=normalize(doc.body_md);
     if (!text || known.includes(text)) continue;
-    const item=quote(doc.body_md);
+    const item=pinnedEntry(doc.body_md,doc.origin==="principle" ? doc.origin_ref : null);
     if (item.length+1>room) continue;
     parts.push(item);
     receipts?.push(memoryReceipt(scope,doc));

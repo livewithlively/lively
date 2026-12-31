@@ -4,6 +4,7 @@
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import type { Audience, Requester, RunMode } from "../../agent-runtime/contract.js";
+import { inId } from "../../agent-runtime/plan.js";
 import type { Row } from "./service.js";
 import type { WorkScope } from "../../agent-runtime/work-settings.js";
 
@@ -63,6 +64,17 @@ export async function saveRun(r: Omit<RunRow, "output" | "privateOwner" | "close
      RETURNING ${COLS}`,
     [r.runId, r.conversationId, r.agentId, r.mode, r.identity.kind, r.identity.memberId, JSON.stringify(r.requester), r.requesterKey, r.requesterMember, JSON.stringify(r.audience), r.version, JSON.stringify(r.execution ?? {}), r.settings ? JSON.stringify(r.settings) : null])).rows[0] as Row | undefined;
   return row ? viewOf(row) : null;
+}
+
+/** 지금 도는 구간에 보낸 시작 글. 작업 행에 적힌 것이 실제로 보낸 글이다. 적힌 것이 없으면 null. */
+export async function startTextOf(runId: string): Promise<string | null> {
+  const run = inId("r", runId);
+  if (run === null) return null;
+  try {
+    const text = (await itemsPool.query(`SELECT j.app_instructions AS text FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id
+      WHERE s.run_id = $1 AND s.state <> 'ended' ORDER BY s.n DESC LIMIT 1`, [run])).rows[0]?.text;
+    return typeof text === "string" && text ? text : null;
+  } catch (e) { if (["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) return null; throw e; }   // 배포 중 — 칸이 아직 없다
 }
 
 /** 개인 자료를 읽었다고 적고 답을 볼 범위를 정한다. 이미 더 좁으면 그대로 둔다 — 넓히는 것은 공개를 허용했을 때(setOutput)뿐이다. */

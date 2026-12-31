@@ -98,6 +98,7 @@ function capOf(spec: RecordToolSpec): Capability {
         await requireAgentRecord();
         const actor = await recordCtxOf(user, ctx, {
           askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final",
+          withStartText: spec.tool === "agent_brief",
         });
         if (["plan_cycle_set", "plan_item_set", "plan_item_link"].includes(spec.tool)) {
           if (!permits(user, "memory", { perm: "content", level: "write" }))

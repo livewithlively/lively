@@ -12,7 +12,7 @@ export { isMemoryName } from "./record/memory-scope.js";
 
 export interface MemoryDocument {
   id: string; name: string; title: string; body_md: string;
-  origin: string; pinned:boolean;
+  origin: string; origin_ref?: string|null; pinned:boolean;
   version: number; updated_at: Date; derived_from: string[];
 }
 export interface MemoryInput {
@@ -76,7 +76,7 @@ export async function findMemories(
          ${options.pinnedOnly ? "AND m.pinned AND m.origin<>'instruction'" : ""}
          AND (cardinality($6::text[]) = 0 OR m.title ILIKE ANY($6) OR m.body_md ILIKE ANY($6))
      )
-     SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,m.origin,m.pinned, summary.result_count
+     SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,m.origin,m.origin_ref,m.pinned, summary.result_count
        FROM (SELECT count(*) AS result_count FROM visible) summary
        LEFT JOIN visible v ON v.pos > $8::bigint AND v.pos <= $8::bigint + $7::int
        LEFT JOIN knowledge_agent_memory m ON m.id=v.id
