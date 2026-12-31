@@ -40,8 +40,8 @@ import { createParticipation } from './session-participation.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, sectionShown, setLaunchpadContext } from './apps.js';
-import { showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, productTabTitle, routeScreen, type ProductSection } from '../lib/product-routes.js';
+import { setProductMarks, showProductNavigation } from './product-nav.js';
+import { productLocation, productOn, productTabTitle, readProductMarks, routeScreen, type ProductSection } from '../lib/product-routes.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -879,6 +879,9 @@ export async function bootV2(): Promise<void> {
       setRailSection(m.section as RailSection, { navigate: true });
       return;
     }
+    //  #6933 — 액자 안의 수집 · 증류가 잰 표시(멈춘 수집 · 확인할 것의 수)를 제품 메뉴의 보기에 붙인다.
+    const marks = readProductMarks(m);
+    if (marks) { setProductMarks(marks); const at = tabsApi.current(); if (at) applyTabChrome(at); return; }
     if (!m || (m.type !== ASIDE_MSG.ping && m.type !== ASIDE_MSG.open)) return;
     const tab = tabsApi.tabs.find((t) => {
       const f = t.center.querySelector('iframe') as HTMLIFrameElement | null;
@@ -2578,7 +2581,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
         markActive('app:' + a.key);
       } else {
       const hash = (a ? a.route + (rest ? '/' + rest : '') : segs.slice(1).join('/')) + (params.size ? '?' + params : '');
-      tab.center.replaceChildren(appFrame(hash, a ? a.title : segs[1]));
+      tab.center.replaceChildren(appFrame(hash, a ? a.title : segs[1], { onMove: (h) => frameMoved(tab, h) }));
       frameTabs.add(tab);
       markActive('app:' + (a ? a.key : ''));
       }
@@ -2591,9 +2594,10 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       const cur = tab.center.querySelector<HTMLIFrameElement>('iframe.v2-frame');
       let reused = false;
       if (cur && a && cur.dataset.appKey === a.key && cur.contentWindow) {
-        try { cur.contentWindow.location.hash = '#/' + raw; reused = true; } catch { reused = false; }
+        //  바꿔 쓴다(replace) — 셸의 주소가 이미 뒤로 갈 자리를 남겼다. 액자도 남기면 뒤로 가기를 두 번 눌러야 한다(#6933).
+        try { const to = new URL(cur.contentWindow.location.href); to.hash = '#/' + raw; cur.contentWindow.location.replace(to.href); reused = true; } catch { reused = false; }
       }
-      if (!reused) tab.center.replaceChildren(appFrame(raw, a ? a.title : page));
+      if (!reused) tab.center.replaceChildren(appFrame(raw, a ? a.title : page, { onMove: (h) => frameMoved(tab, h) }));
       frameTabs.add(tab);
       markActive('app:' + (a ? a.key : ''));
     } else {
@@ -2605,6 +2609,18 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
   }
   if (tabsApi && tabsApi.active() === tab) applyTabChrome(tab);   // 액자 화면인지가 이제 정해졌다 — 고정 문서를 보일지 다시 맞춘다
   tabsApi?.routed(tab);
+}
+
+/** 액자 안에서 화면을 옮겼다(#6933). 수집 · 증류는 화면을 고르는 메뉴가 셸에 있으니 셸의 주소와 메뉴를 액자에 맞춘다.
+ *  뒤로 갈 자리는 액자의 이동이 이미 남겼다 — 셸의 주소는 바꿔 쓰기만 한다. */
+function frameMoved(tab: ShellTab, hash: string): void {
+  if (tab.route === hash || !productLocation(hash) || ![tab.route, hash].some((r) => routeScreen(r) === 'context')) return;
+  tab.route = hash;
+  tabsApi?.routed(tab);
+  if (tabsApi?.current() !== tab) return;
+  history.replaceState(history.state, '', location.pathname + location.search + hash);
+  applyTabChrome(tab);
+  drawSide();
 }
 
 // ── 사이드바 ── (트리·필터·펼침은 web/v2/side.ts — 여기선 활성 표시·활성 키·열린 탭 목록만)

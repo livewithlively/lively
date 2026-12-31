@@ -676,7 +676,7 @@ export function closeLaunchpad(animate = false): void {
 //   '클래식 화면 · 그대로 실림' 띠가 그 머리 위에 한 줄 더 얹히면 제목이 두 번 보이고 액자 티가 난다. 새 탭 열기는 그 화면의 ⋯ 메뉴가 든다.
 //  #4553 — 세션 이력(sessions)도 제 머리를 그린다: 사이드바에서 고른 범위를 말하는 빵부스러기(sessions-app.ts). 띠가 그 위에 얹히면 이름이 두 번 선다.
 const FRAMELESS = new Set(['terminal', 'projects2', 'knowledge', 'context', 'learn', 'start', 'onboarding', 'sessions']);
-export function appFrame(hash: string, title: string, opts?: { live?: boolean; src?: string }): HTMLElement {
+export function appFrame(hash: string, title: string, opts?: { live?: boolean; src?: string; onMove?: (hash: string) => void }): HTMLElement {
   const src = opts?.src || embedUrl(hash);
   const frame = el('iframe', { class: 'v2-frame', src, title, loading: 'eager', allow: 'clipboard-read; clipboard-write' }) as HTMLIFrameElement;
   // 하위 라우트(#/k/… · #/trash · #/start/…)도 같은 앱이다 — CLASSIC_PAGES 로 앱 키를 먼저 접고 판정한다.
@@ -694,7 +694,9 @@ export function appFrame(hash: string, title: string, opts?: { live?: boolean; s
   frame.addEventListener('load', () => {
     tone(); setTimeout(tone, 700);
     try {
-      frame.contentWindow!.addEventListener('hashchange', () => setTimeout(tone, 500));
+      const moved = (): void => { const at = frame.contentWindow?.location.hash; if (at) opts?.onMove?.(at); };
+      frame.contentWindow!.addEventListener('hashchange', () => { moved(); setTimeout(tone, 500); });
+      moved();
       new MutationObserver(tone).observe(frame.contentDocument!.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     } catch { /* 닫힌 액자 */ }
   });

@@ -1,6 +1,6 @@
 // #6933. 설치와 사용 가능 여부는 /me가 판정한다. 이 표는 앱의 화면과 옛 주소만 연결한다.
 // 설치한 일반 앱의 이름이나 #/open, #/i, 동의 주소는 화면 키로 해석하지 않는다.
-import { CTX_APP_NAME, CTX_OLD_NAMES } from './ctx-names.js';
+import { CTX_APP_NAME, CTX_OLD_NAMES, CTX_TAB, type CtxTabKey } from './ctx-names.js';
 
 export interface ProductAccess {
   product_apps?: { id: string; enabled: boolean; modules: Record<string, boolean> }[];
@@ -24,12 +24,21 @@ export interface ProductView {
   sections: readonly ProductSection[];
 }
 
+/** 수집 · 증류 안의 화면. 주소의 둘째 칸이 탭 키다(lib/ctx-names). */
+const ctxView = (key: CtxTabKey, ...terms: string[]): ProductSection =>
+  ({ screen: 'context', title: CTX_TAB[key], href: '#/context/' + key, terms, group: CTX_APP_NAME, view: CTX_TAB[key] });
+
 export const productViews: readonly ProductView[] = [
   { id: 'company-brain', key: 'knowledge', title: '컴퍼니 브레인', sections: [
     { screen: 'knowledge', title: '지식', href: '#/app/knowledge', terms: ['위키', 'WIKI'] },
     { screen: 'sources', title: '자료', href: '#/sources', terms: ['원문', '출처'] },
     { screen: 'taxonomy', title: '분류', href: '#/taxonomy', terms: ['분류체계', '카테고리', '분류 편집', '분류 체계'] },
-    { screen: 'context', title: CTX_APP_NAME, href: '#/context', terms: [...CTX_OLD_NAMES, '수집기', '증류기'] },
+    { screen: 'context', title: CTX_APP_NAME, href: '#/context', terms: [...CTX_OLD_NAMES, '실시간 현황', '자동 실행 기록'], group: CTX_APP_NAME, view: CTX_TAB.home },
+    ctxView('sources', '수집기'),
+    ctxView('distill', '증류기', '증류 업무'),
+    ctxView('checks', '점검'),
+    ctxView('deliver', 'AI 주입', '주입기', '의미 검색', '공개범위'),
+    ctxView('inbox', '검토', '승인 대기', '카테고리 제안'),
     { screen: 'context', title: '세션 기록', href: '#/context/records', terms: ['지식 회수', '기록된 지식'] },
     { screen: 'context', title: '지식 소환', href: '#/context/recall', terms: ['세션 전달', '지식 검색', '자동 소환', '주입'] },
   ] },
@@ -124,9 +133,20 @@ export function productLocation(route: string): { view: ProductView; section: Pr
   }
   const clean = path.replace(/^#\/app\//, '#/');
   const canonical = clean === '#/agents' && params.get('tab') === 'defaults' ? '#/agents?tab=defaults' : clean;
-  const section = view.sections.find(s => s.href === canonical) ||
+  //  하위 화면(#/context/distill/<업무>, #/agents/<담당>)은 가장 길게 맞는 메뉴의 것이다.
+  const under = view.sections.filter(s => canonical === s.href || canonical.startsWith(s.href + '/'));
+  const section = under.sort((a, b) => b.href.length - a.href.length)[0] ||
     view.sections.find(s => s.screen === screen) || view.sections[0];
   return { view, section };
+}
+
+/** 메뉴의 보기에 붙는 표시. 액자 안의 화면이 재서 알리고 셸의 제품 메뉴가 그린다. n = 확인할 것의 수, level = 살펴볼 정도. */
+export interface ProductMark { href: string; n?: number; level?: 'note' | 'warn' | 'off'; title?: string }
+export const PRODUCT_MARKS_MSG = 'lively:product-marks';
+export function readProductMarks(data: any): ProductMark[] | null {
+  if (data?.type !== PRODUCT_MARKS_MSG || !Array.isArray(data.marks)) return null;
+  return data.marks.filter((m: any) => typeof m?.href === 'string' &&
+    (['note', 'warn', 'off'].includes(m.level) || (Number.isInteger(m.n) && m.n > 0)));
 }
 
 // 목록에서는 통합 앱이나 고른 메뉴 이름을 쓴다. 세션·문서·업무를 연 탭은 개별 제목을 유지한다.

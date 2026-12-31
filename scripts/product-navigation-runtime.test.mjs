@@ -19,6 +19,7 @@ const bundle = buildSync({
     "export * from './web/lib/product-routes.ts'",
     "export * from './web/lib/project-navigation.ts'",
     "export { state } from './web/core.ts'",
+    "export { installSelectionMotion } from './web/lib/selection-motion.ts'",
   ].join('\n'), loader: 'ts', resolveDir: root },
   bundle: true, write: false, format: 'iife', globalName: 'P', target: 'es2022',
   define: { 'import.meta.url': 'location.href' }, logLevel: 'silent',
@@ -143,6 +144,7 @@ async function run() {
   rail.remove();
   show('#/agents/report?tab=work');
   check(href('세션') === '#/app/terminal' && href('자동화') && href('공통 설정') && !views().length, '에이전트가 제공하는 세션·자동화·설정');
+  check(href('에이전트') === '#/agents', '담당 한 명을 보는 중에 켜진 메뉴를 누르면 목록으로');
   check(['세션 목록', '세션 이력', '지난 세션'].every(x => !href(x)), '세션 화면은 메뉴 한 칸에 모음');
   show('#/app/sessions');
   check(chosen() === '세션' && views().map(a => a.textContent).join() === '목록,이력,지난 세션' &&
@@ -162,12 +164,37 @@ async function run() {
   show('#/agents');
   check(href('지난 세션') === '#/archive?q=report' && !href('세션'), '하나만 남으면 그 화면의 이름으로 표시');
   config('agent-record').modules['ai-session'] = undefined;
-  for (const width of [390, 768, 1440]) {
+  // 수집 · 증류의 화면은 이 메뉴의 보기다. 액자 안에 앱 머리를 한 번 더 세우지 않는다.
+  const picked = () => views().filter(a => a.getAttribute('aria-current') === 'page').map(a => a.textContent).join();
+  show('#/context');
+  check(views().map(a => a.textContent).join() === '실시간 현황,수집기 설정,증류 업무 설정,점검 설정,AI 주입기 설정,확인할 것' &&
+    views().map(a => a.getAttribute('href')).join() === '#/context,#/context/sources,#/context/distill,#/context/checks,#/context/deliver,#/context/inbox' &&
+    chosen() === '수집 · 증류' && picked() === '실시간 현황', '수집 · 증류의 여섯 화면을 제품 메뉴에서 고름 ' + views().map(a => a.textContent));
+  for (const [route, view] of [['#/context/home','실시간 현황'], ['#/context/runs?d=1','실시간 현황'], ['#/context/sources/claude','수집기 설정'],
+    ['#/context/distill/my%20lane','증류 업무 설정'], ['#/context/deliver/work','AI 주입기 설정'], ['#/context/inbox','확인할 것']]) {
+    show(route);
+    check(picked() === view && chosen() === '수집 · 증류', route + ' 하위 화면도 제 보기를 켬 ' + picked());
+  }
+  show('#/context/distill/my-lane');
+  check(views()[2].getAttribute('href') === '#/context/distill', '증류 업무 하나를 보는 중에 켜진 보기를 누르면 목록으로');
+  show('#/app/knowledge');
+  check(href('수집 · 증류') === '#/context/distill/my-lane' && !views().length, '지식에 다녀오면 보던 증류 업무로');
+  P.setProductMarks([{ href: '#/context/sources', level: 'warn', title: '수집기 1개가 멈췄습니다' }, { href: '#/context/inbox', n: 3 }]);
+  show('#/context');
+  const marked = views().filter(a => a.children.length).map(a => a.firstChild.textContent + ' ' + (a.querySelector('[title]')?.title || a.querySelector('b')?.textContent)).join();
+  check(marked === '수집기 설정 수집기 1개가 멈췄습니다,확인할 것 3', '살펴볼 화면과 확인할 것의 수를 보기에 표시 ' + marked);
+  P.setProductMarks([]);
+  show('#/context');
+  check(!views().some(a => a.children.length), '해결되면 표시를 지움');
+  window.requestAnimationFrame = fn => setTimeout(fn, 0);   // 화면을 칠하지 않는 실행이라 그리기 신호가 오지 않는다
+  P.installSelectionMotion(document);   // 보기가 많아 넘치면 그 묶음만 옆으로 밀린다
+  for (const [width, route] of [390, 700, 768, 1040, 1440].flatMap(w => [[w, '#/app/sessions'], [w, '#/context/sources']])) {
     host.style.width = width + 'px';
-    const menu = show('#/app/sessions'), choice = menu.querySelector('.v2-product-views');
+    const menu = show(route), choice = menu.querySelector('.v2-product-views');
+    await new Promise(r => setTimeout(r, 20));
     const box = choice.getBoundingClientRect();
     check(menu.scrollWidth <= width + 1 && box.right <= width + 1 && [...choice.children].every(a => a.scrollWidth <= a.clientWidth + 1) &&
-      [...menu.querySelectorAll('.v2-product-links a')].every(a => a.getBoundingClientRect().height >= 44), width + 'px에서 세션 보기가 잘리지 않음');
+      [...menu.querySelectorAll('.v2-product-links a')].every(a => a.getBoundingClientRect().height >= 44), width + 'px에서 보기가 잘리지 않음 ' + route);
     menu.remove();
   }
   for (const route of ['#/i/sources', '#/app-grant/knowledge', '#/open/projects', '#/s/abc', '#/', '#/connect']) {

@@ -1,6 +1,6 @@
 // 제품 하나 안의 문서는 원래 주소로 연다. 이 창에서 보던 문서·담당·프로젝트만 기억한다.
 import { el, state } from '../core.js';
-import { productLocation, productOn, scopedTrash, type ProductSection } from '../lib/product-routes.js';
+import { productLocation, productOn, scopedTrash, type ProductMark, type ProductSection } from '../lib/product-routes.js';
 import { syncProjectNavigation } from '../lib/project-navigation.js';
 import { openAppProperties } from './app-properties.js';
 import { sectionShown } from './apps.js';
@@ -8,6 +8,12 @@ import { icon } from './icons.js';
 
 const visits = new WeakMap<HTMLElement, Map<string, string>>();
 const menuState = new WeakMap<HTMLElement, string>();
+let marks = new Map<string, ProductMark>();
+/** 보기에 붙일 표시를 바꾼다. 다시 그리기는 부른 쪽이 한다. */
+export function setProductMarks(list: readonly ProductMark[]): void { marks = new Map(list.map(m => [m.href, m])); }
+const markEl = (m: ProductMark): HTMLElement => m.n
+  ? el('b', { class: 'ctx-tray-n num', text: m.n > 999 ? '999+' : String(m.n) })
+  : el('span', { class: 'ctx-vtab-dot is-' + m.level, role: 'img', title: m.title, 'aria-label': m.title });
 
 export function showProductNavigation(pane: HTMLElement, route: string): void {
   const parent = pane.parentElement;
@@ -35,7 +41,10 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
       back.set(other, other + (session ? '?session_id=' + encodeURIComponent(session) : ''));
     }
   }
-  const address = (s: ProductSection): string => back!.get(s.href) || s.href;
+  //  다른 메뉴는 보던 자리로 돌아간다. 켜진 메뉴를 다시 누르면 그 메뉴의 첫 화면으로 간다(문서에서 목록으로, 증류 업무 하나에서 목록으로).
+  const bare = (r: string): string => r.split('?')[0].replace(/^#\/app\//, '#/');
+  const address = (s: ProductSection): string =>
+    s.href === section.href && bare(route) !== bare(s.href) ? s.href : back!.get(s.href) || s.href;
   const together = (name?: string): ProductSection[] => name ? sections.filter(s => s.group === name) : [];
   // 한 묶음은 메뉴 한 칸이다. 다른 화면에서 돌아오면 그 묶음에서 마지막으로 본 화면을 연다.
   const links = sections.flatMap(s => {
@@ -46,7 +55,7 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
     return [{ title: s.group!, active: members.some(m => m.href === section.href), href: address(last) }];
   });
   const views = together(section.group);
-  const choices = views.length < 2 ? [] : views.map(s => ({ title: s.view || s.title, active: s.href === section.href, href: address(s) }));
+  const choices = views.length < 2 ? [] : views.map(s => ({ title: s.view || s.title, active: s.href === section.href, href: address(s), mark: marks.get(s.href) }));
   const key = JSON.stringify([view.id, links, choices]);
   if (prev && menuState.get(prev) === key) return;
   const list: HTMLElement = el('div', { class: 'v2-product-links' },
@@ -54,7 +63,7 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
   const nav = el('nav', { class: 'v2-product-nav', 'aria-label': view.title, 'data-product': view.id },
     view.id === 'company-brain' ? el('strong', { text: view.title }) : null, list,
     choices.length ? el('div', { class: 'v2-product-views', role: 'group', 'aria-label': section.group + ' 보기' },
-      choices.map(c => el('a', { href: c.href, text: c.title, ...(c.active ? { class: 'on', 'aria-current': 'page' } : {}) }))) : null,
+      choices.map(c => el('a', { href: c.href, ...(c.active ? { class: 'on', 'aria-current': 'page' } : {}) }, c.title, c.mark ? markEl(c.mark) : null))) : null,
     el('button', { class: 'btn-text', type: 'button', title: '앱 속성', 'aria-label': view.title + ' 앱 속성',
       onclick: () => openAppProperties(Array.isArray(state.me?.product_apps)
         ? { kind: 'installed', id: view.id } : { kind: 'screen', id: view.key }) }, icon('info')));
