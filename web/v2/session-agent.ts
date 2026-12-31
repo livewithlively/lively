@@ -50,7 +50,7 @@ interface SessionAgentActions {
 
 export function openSessionAgent(session: string, actions: SessionAgentActions = {}): void {
   const controller = new AbortController();
-  const win = dialog({ title: '세션 담당', kind: 'small', closed: () => controller.abort() });
+  const win = dialog({ title: '세션 담당', closed: () => controller.abort() });
   const signal = controller.signal;
   const getCurrent = async (): Promise<CurrentAgent> => {
     const current = await api('/api/ui/session-agent?' + new URLSearchParams({ session }), { signal, cache: 'no-store' });
