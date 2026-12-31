@@ -231,3 +231,49 @@ await checkScreen('새 예약의 종류와 담당', "export { cronPanel } from '
   type(field('아침 보고'), '에이전트 없는 곳'); type(dialog().querySelector('textarea'), '점검'); click(dialog(), '추가'); await wait();
   check(sent.length === 5 && !('agent_key' in sent[4].params), '에이전트 기능을 끈 워크스페이스에서는 담당 없이 만든다');
 });
+
+await checkScreen('앱이 꺼져 멈춘 예약', "export { cronPanel } from './web/admin-automation.ts'; export { state } from './web/core.ts'", async ({ wait, reply, check, click }) => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  UI.state.me = { userId: 'kim', scopes: ['memory'] };
+  const last = { last_run_at: '2026-12-30T01:00:00Z', last_status: 'skipped', last_summary: { reason: '앱이 꺼져 있습니다', app: 'connect' } };
+  let on = false, asked = [];
+  const by = { app: 'connect', title: '가져오기' }, part = { app: 'company-brain', title: '수집 · 증류', module: true };
+  const jobs = () => [
+    { id: 'collector-1', label: '슬랙 수집', enabled: true, action: 'connector_sync', interval_sec: 600, params: {}, ...last, ...(on ? {} : { stopped_by: by }) },
+    { id: 'push-1', label: '내보내기', enabled: false, action: 'connector_push', interval_sec: 600, params: {}, ...(on ? {} : { stopped_by: by }) },
+    { id: 'distill-1', label: '자료 정리', enabled: true, action: 'distill_sources_headless', interval_sec: 600, params: {}, stopped_by: part }];
+  window.fetch = async (href, opts = {}) => {
+    const url = new URL(href, location.href);
+    if (url.pathname === '/api/ui/app-properties') { asked.push(url.searchParams.get('id')); return reply({ kind: 'installed', id: 'connect', title: '가져오기', groups: [] }); }
+    if (url.pathname !== '/api/ui/cron') return reply({ error: '없음' }, 404);
+    return opts.method === 'POST' ? reply({ job: { id: 'push-1', enabled: true } }) : reply({ jobs: jobs(), actions: [], timezone: 'Asia/Seoul' });
+  };
+  await UI.cronPanel(host);
+  const rowOf = name => [...host.querySelectorAll('.st-li')].find(r => r.textContent.includes(name));
+  const said = () => [...document.querySelectorAll('.toast')].map(t => t.textContent).join('\n');
+  const dialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1);
+  check(rowOf('슬랙 수집').textContent.includes('가져오기가 꺼져 있어 실행하지 않습니다.') && rowOf('슬랙 수집').textContent.includes('멈춤') && !rowOf('슬랙 수집').textContent.includes('건너뜀'), '켜 둔 예약이 멈춘 이유 ' + rowOf('슬랙 수집').textContent);
+  check(!rowOf('내보내기').textContent.includes('꺼져 있어'), '꺼 둔 예약에는 적지 않음 ' + rowOf('내보내기').textContent);
+  rowOf('내보내기').querySelector('[role="switch"]').click(); await wait();
+  check(said().includes('켰습니다. 가져오기가 꺼져 있어 실행하지 않습니다.') && !said().includes('다음 실행은'), '예약만 켜면 아직 실행하지 않는다고 알림 ' + said());
+
+  rowOf('슬랙 수집').querySelector('[aria-haspopup="menu"]').click(); await wait();
+  check(document.body.textContent.includes('앱 속성 열기'), '줄 메뉴에서 앱 속성을 엶');
+  document.body.click();
+  click(host, '슬랙 수집 열기'); await wait();
+  check(dialog().textContent.includes('멈춘 이유') && dialog().textContent.includes('가져오기가 꺼져 있어 실행하지 않습니다. 앱 속성에서 켤 수 있습니다.') && !dialog().textContent.includes('건너뛴 이유'), '창에도 같은 이유 ' + dialog().textContent.slice(0, 300));
+  const next = [...dialog().querySelectorAll('.st-rw')].find(r => r.textContent.startsWith('다음 실행'))?.textContent;
+  check(next === '다음 실행가져오기가 꺼져 있어 실행하지 않습니다.', '멈춘 동안에는 다음 실행 시각을 적지 않음 ' + next);
+  click(dialog(), '앱 속성 열기'); await wait();
+  check(asked.join() === 'connect', '가져오기의 앱 속성 ' + asked);
+  click(dialog(), '닫기'); await wait();
+  click(host, '자료 정리 열기'); await wait();
+  check(dialog().textContent.includes('수집 · 증류가 꺼져 있어 실행하지 않습니다. 워크스페이스 관리자가 앱 속성에서 켤 수 있습니다.') && ![...dialog().querySelectorAll('button')].some(b => b.textContent === '앱 속성 열기'), '앱 안의 기능은 관리자가 켬 ' + dialog().textContent.slice(0, 300));
+  click(document.body, '닫기'); await wait();
+
+  on = true;
+  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: 'connect', enabled: true } }));
+  await wait(100);
+  check(!rowOf('슬랙 수집').textContent.includes('꺼져 있어') && rowOf('슬랙 수집').textContent.includes('건너뜀'), '켜면 목록을 다시 읽음 ' + rowOf('슬랙 수집').textContent);
+});

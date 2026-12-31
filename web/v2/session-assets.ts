@@ -16,15 +16,15 @@ type Kind = 'skill' | 'hook' | 'subagent' | 'command';
 const fields: Record<Kind,Field> = { skill: 'skills', hook: 'hooks', command: 'commands', subagent: 'subagents' };
 export type SessionAssets = Partial<Record<Field | 'apps_off', string[]>>;
 export type AssetChoice = { harness: string; agent: string; values: SessionAssets; toolApps?: Record<string, string> };
-type Asset = { id: string; kind: Kind; label: string; source: string; version?: string; required: boolean; supported: boolean; pairedHook?: string; provider?: string };
+type Asset = { id: string; kind: Kind; label: string; source: string; version?: string; required: boolean; supported: boolean; pairedHook?: string; provider?: string; provider_title?: string };
 interface AssetSupport { assets_editable?: boolean; assets_reason?: string }
 const assetsReason = (status?: AssetSupport): string => status?.assets_reason ||
   '이 AI 프로그램은 대화별 앱과 도구 선택을 지원하지 않습니다. 답변 방식과 메모는 바꿀 수 있습니다.';
 type Catalog = AssetSupport & { harness: string; assets: Asset[]; apps: { id: string; title: string; version?: string }[];
   product_apps?: { id: string; title: string }[] };
 const fromApp = (a: Asset): string | null => a.source?.startsWith('app:') ? a.source.slice(4) : null;
-const sourceLabel = (source: string, name?: string): string =>
-  source === 'workspace' ? '웍스' : source?.startsWith('agent:') ? '담당 에이전트' : name ?? '';
+const sourceLabel = ({ source, provider_title }: Asset, name?: string): string =>
+  provider_title ?? (source === 'workspace' ? '웍스' : source?.startsWith('agent:') ? '담당 에이전트' : name ?? '');
 const versionLabel = (s?: string): string => s ? '버전 ' + String(s).split(':', 1)[0] : '';
 const keys = Object.keys(labels) as Field[];
 const saved = [...keys, 'apps_off'] as const;
@@ -154,7 +154,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
           if (check.checked) custom(k).add(key); else custom(k).delete(key);
           if (k !== 'hooks') draw();
         };
-        const origin = sourceLabel(a.source, catalog.apps.find(x => 'app:' + x.id === a.source)?.title);
+        const origin = sourceLabel(a as Asset, catalog.apps.find(x => 'app:' + x.id === a.source)?.title);
         const meta = [!a.supported ? '지원 안 함' : a.required ? '필수' : tied ? '선택한 항목에 필요' : '', origin,
           versionLabel(a.version)].filter(Boolean).join(' · ');
         list.append(el('label', { class: 'v2-session-asset-item' }, check, el('span', {}, a.label,
@@ -426,7 +426,7 @@ export async function openSessionAssets(session: string): Promise<void> {
       const names = new Map<string,string>((data.apps ?? []).map((a: { app_id: string; title: string }) => [a.app_id, a.title]));
       const apps = info.apps.filter(a => a.state !== 'hidden');
       const lines = (asset: Asset, reason?: string) => row(asset.label || asset.id,
-        { sub: [labels[fields[asset.kind]], sourceLabel(asset.source, names.get(fromApp(asset) ?? '')),
+        { sub: [labels[fields[asset.kind]], sourceLabel(asset, names.get(fromApp(asset) ?? '')),
           versionLabel(asset.version), reason].filter(Boolean).join(' · ') });
       const tools = info.tools;
       let failed = false;

@@ -147,6 +147,28 @@ async function testProductRecall() {
       chk("원본 권한을 거두면 다음 소환과 화면 기록에서 빠진다",omitted(withdrawn)&&omitted(remaining));
       await here(()=>detachAppRow(a.id,app));
       chk("앱을 떼면 열린 대화에도 훅을 보내지 않고 요청도 거절한다",!(await a.read()).hooks.length&&(await a.recall()).status===403);
+
+      // 구성원의 컴퓨터가 받는 훅과 스킬 목록. 조직이 고친 스킬은 앱을 껐다 켜도 고친 내용으로 돌아온다.
+      const apps=on=>q(`INSERT INTO org_app(id,title,manifest,source,status,enabled,content_hash)
+        SELECT id,id,'{}','{"kind":"builtin"}','active',$1,'test' FROM unnest(ARRAY['connect','browser']) id
+        ON CONFLICT (tenant_id,id) DO UPDATE SET enabled=$1,status='active'`,[on]);
+      await q("UPDATE org_hook SET enabled=true WHERE id=ANY($1)",[["connect-turn-guard","file-link-guard"]]);
+      await q("UPDATE org_harness_asset SET enabled=true,body='우리 팀이 고친 조작법',content_hash='ours',version=4,updated_by='boss' WHERE id='chrome-ops'");
+      const delivered=async()=>{
+        const hooks=(await rest(person,"GET","/api/ui/org/runner/hooks")).json.hooks.map(h=>h.id);
+        const files=new Map((await rest(person,"GET","/api/ui/org/runner/assets")).json.assets.map(f=>[f.id,f]));
+        return {turn:hooks.includes("connect-turn-guard"),recall:hooks.includes("knowledge-recall"),guard:hooks.includes("file-link-guard"),
+          connect:[...files.keys()].filter(id=>id==="sheets-cell-entry"||id.startsWith("liv-connect")).length,
+          chrome:files.get("chrome-ops")?.body??null,version:files.get("chrome-ops")?.version??null,cite:files.has("source-citation")};
+      };
+      await apps(true);
+      const all=await delivered();
+      chk("켜진 앱의 훅과 스킬이 구성원에게 내려간다",all.turn && all.recall && all.guard && all.connect>10 && all.cite && all.chrome==="우리 팀이 고친 조작법",all);
+      await apps(false);
+      const none=await delivered();
+      chk("앱을 끄면 그 앱의 훅과 스킬만 목록에서 빠진다",JSON.stringify(none)===JSON.stringify({...all,turn:false,connect:0,chrome:null,version:null}),none);
+      await apps(true);
+      chk("다시 켜면 조직이 고친 판까지 그대로 돌아온다",JSON.stringify(await delivered())===JSON.stringify(all));
     });
   }
 }

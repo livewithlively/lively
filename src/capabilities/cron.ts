@@ -8,9 +8,11 @@ import type { LivelyUser } from "../context.js";
 import { withLastExecution } from "./cron-execution.js";
 import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob, type CronJobState } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
-import { DISTILL_ACTIONS, jobDefinition } from "../scheduler/registry.js";
+import { DISTILL_ACTIONS, jobDefinition, unavailableApp } from "../scheduler/registry.js";
 import { canAdd } from "../apps/providers/jobs.js";
-import { askApp } from "../apps/builtin-servers.js";
+import { appIsOn, askApp, jobServerId } from "../apps/builtin-servers.js";
+import { moduleTitle } from "../apps/product-modules.js";
+import { packageOf } from "../apps/product-packages.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
 import { isAdmin } from "./principal.js";
@@ -84,11 +86,34 @@ function parseCronId(v: unknown): string {
   return id;
 }
 
+/** 지금 이 예약의 실행을 막고 있는 앱. app 은 앱 속성을 열 앱이고, module 이면 그 앱 안에서 끈 기능이다. */
+interface StoppedBy { app: string; title: string; module?: true }
+
+/** 예약을 켜 두어도 맡은 앱이나 필요한 앱이 꺼져 있으면 실행하지 않는다. 실행할 때와 같은 판정으로 그 앱을 적는다. */
+async function withStoppingApp<T extends { action: string }>(jobs: readonly T[]): Promise<Array<T & { stopped_by?: StoppedBy }>> {
+  const checked = new Map<string, Promise<boolean>>();
+  const on = (id: string): Promise<boolean> => {
+    const seen = checked.get(id) ?? appIsOn(id);
+    checked.set(id, seen);
+    return seen;
+  };
+  const found = new Map<string, StoppedBy>();
+  for (const action of new Set(jobs.map(j => j.action))) {
+    const spec = jobDefinition(action), server = await jobServerId(action);
+    const app = spec && await unavailableApp(spec, on) || (server && !await on(server) ? server : null);
+    const product = app ? packageOf({ kind: "builtin", id: app }) : undefined;
+    if (!app || !product) continue;
+    found.set(action, product.key === app ? { app, title: product.label } : { app: product.key, title: moduleTitle(product.key, app) ?? product.label, module: true });
+  }
+  return jobs.map(j => ({ ...j, ...(found.has(j.action) ? { stopped_by: found.get(j.action) } : {}) }));
+}
+
 const cronList: Capability = {
   name: "cron_list",
   title: "스케줄 잡 목록",
   description: "워크스페이스 자동화 목록. 시스템 일정과 그 실행 이력은 view=system으로 조회한다. " +
-    "timezone = cron_expr 을 해석하는 벽시계 기준(조직 시간대).",
+    "timezone = cron_expr 을 해석하는 벽시계 기준(조직 시간대). " +
+    "stopped_by 가 있는 예약은 켜져 있어도 그 앱(module=true 면 앱 안의 기능)이 꺼져 있어 실행하지 않는다.",
   scope: "memory",
   input: { view: z.enum(["workspace", "system", "all"]).optional().describe("기본은 워크스페이스 자동화. system은 시스템 일정, all은 전용 설정 화면용 전체 목록") },
   expose: {
@@ -106,7 +131,7 @@ const cronList: Capability = {
       return view === "all" || jobs.some(j => j.action === a.key) || (view === "workspace" && (creatable || spec?.reserved))
         ? [{ ...a, system: isSystemAction(a.key), creatable, ...(spec?.replaced ? { replaced: spec.replaced } : {}) }] : [];
     });
-    return { jobs:await withLastExecution(jobs,user,ctx), actions, timezone: await orgTimezone() };
+    return { jobs:await withStoppingApp(await withLastExecution(jobs,user,ctx)), actions, timezone: await orgTimezone() };
   },
 };
 

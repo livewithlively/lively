@@ -18,6 +18,8 @@ export interface ShellHost {
   classic: boolean;
   /** 제품 안내 영상. */
   films: { list: readonly FilmSpec[]; open(film: FilmSpec): void };
+  /** 창 머리줄에 다는 [앱 속성] 단추. 옛 화면에는 없다. */
+  props?(id: string, title: string): HTMLElement;
   /** 셸이 들고 있는 세션 · 프로젝트와 오른쪽 칸. 옛 화면에는 없다. */
   desk?: {
     /** 지금 판. 보관한 것과 휴지통에 든 것까지 있다. */
@@ -38,7 +40,7 @@ export interface ShellHost {
   };
 }
 /** 셸이 앱을 열 때 건네는 것. 나머지는 이 파일이 채운다. */
-export type ShellGives = Pick<ShellHost, 'route' | 'classic'> & { desk?: Omit<NonNullable<ShellHost['desk']>, 'onData'> };
+export type ShellGives = Pick<ShellHost, 'route' | 'classic' | 'props'> & { desk?: Omit<NonNullable<ShellHost['desk']>, 'onData'> };
 /** 앱 화면이 받는 손잡이 — 커스텀 앱의 window.lively 가운데 기본 앱에도 이은 것과, 기본 앱에만 있는 shell. */
 export type UiLively = Pick<LivelyApp, 'app'> & { shell?: ShellHost };
 

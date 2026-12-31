@@ -11,7 +11,7 @@
 //   파이프라인 화면 "3단계 확인 필요"). 그래서 계산은 스토어에 두고, 표면(capability)은 내려와서 부른다.
 import { itemsPool, q } from "../../db/client.js";
 import { listCollectors } from "./collectors.js";
-import { askApp } from "../../apps/builtin-servers.js";
+import { appIsOn, askApp } from "../../apps/builtin-servers.js";
 import { jobKeys } from "../../apps/providers/jobs.js";
 import type { JobSpec } from "../../apps/providers/job.js";
 import type { DistillNumbers } from "../../apps/builtin-contract.js";
@@ -32,7 +32,7 @@ export interface PipelineJob {
 }
 export interface PipelineOverview {
   stages: {
-    collect: { configured: number; enabled: number; output: number; recent_24h: number; job: PipelineJob | null };
+    collect: { /** 가져오기 앱이 꺼져 있을 때만 */ app_off?: true; configured: number; enabled: number; output: number; recent_24h: number; job: PipelineJob | null };
     distill: { /** 증류를 맡은 에이전트가 멈춰 있을 때만 */ held?: true; configured: number; draft: number; total: number; enabled: number; output: number; backlog: number; job: PipelineJob | null;
       /** 카테고리 붙이기 레인 — 미분류 지식(backlog)을 채운다. 레인 0개면 기본 기준 하나로 돈다(configured 0 은 고장이 아니다). */
       knowledge: { held?: true; configured: number; enabled: number; backlog: number; uncovered: number; pending_review: number; job: PipelineJob | null } };
@@ -108,7 +108,8 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
         };
       };
 
-      //  증류 앱이 꺼져 있으면 스위치가 켜진 잡도 돌지 않는다.
+      //  가져오기나 증류를 꺼 두면 스위치가 켜진 잡도 돌지 않는다.
+      const importing = await appIsOn("connect").catch(() => true);
       const distillJob = (actions: string[]) => jobFor(actions, counted !== null);
 
       const held = own.held && { held: own.held };
@@ -125,7 +126,8 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
             enabled: collectors.filter((c) => c.enabled).length,
             output: sourcesTotal,
             recent_24h: last24,
-            job: jobFor(stage("collect")),
+            job: jobFor(stage("collect"), importing),
+            ...(importing ? {} : { app_off: true as const }),
           },
           distill: {
             ...own.lanes, ...held,

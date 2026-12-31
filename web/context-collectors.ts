@@ -19,6 +19,8 @@
 //   ⑤ 켜고 끄기는 스위치 하나(DS §6.4 — 같은 화면에서 스위치와 켜기/끄기 버튼을 섞지 않는다).
 import { api, busy, el, sayInto, relTime, sv, toast, uiText } from './core.js';
 import { COLLECT_KINDS, collectorPeriod, kindOn, SINCE_OPTS, sinceValue } from './collector-settings.js';
+import { onAppChange } from './app-impact.js';
+import { turnOn } from './app-off.js';
 import { confirmDialog } from './admin.js';
 import { overlay } from './ui-primitives.js';
 import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
@@ -79,6 +81,13 @@ export async function renderCollectors(host: HTMLElement): Promise<void> {
   await loadCollectors(host, service, target);
 }
 
+/** 앱을 켜거나 끄면 다시 읽는다. 수집기를 만들거나 고치는 중이면 그 내용을 지우지 않는다. */
+const watched = new WeakMap<HTMLElement, () => void>();
+function watchApp(host: HTMLElement, reload: () => void): void {
+  if (!watched.has(host)) onAppChange(host, () => { if (editingId == null && !creatingPreset && !choosingPreset) watched.get(host)?.(); });
+  watched.set(host, reload);
+}
+
 async function loadCollectors(host: HTMLElement, service: string | null, target?: string | null): Promise<void> {
   busy(host, el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '수집기를 불러오는 중…' })));
   let d: any;
@@ -100,6 +109,7 @@ async function loadCollectors(host: HTMLElement, service: string | null, target?
   const runs = await runsP;
   if (focused && canEdit) editingId = focused.id;
   const reload = () => { void loadCollectors(host, service); };
+  watchApp(host, reload);
 
   const body = el('div', { class: 'cxc' });
 
@@ -121,6 +131,12 @@ async function loadCollectors(host: HTMLElement, service: string | null, target?
     head.append(el('div', { class: 'cxc-head-acts' }, el('span', { class: 'cxc-ro', text: '읽기 전용' })));
   }
   body.append(head);
+  if (d.app_off) {
+    const { how, open } = turnOn('connect', false);
+    body.append(el('div', { class: 'cxc-issue cxc-issue-block' }, el('b', { text: '가져오기 앱이 꺼져 있습니다' }),
+      el('span', { text: '. 켜진 수집기도 자료를 가져오지 않습니다. 이미 가져온 자료는 그대로 있고, 앱을 다시 켜면 이어서 가져옵니다. ' + how + ' ' }),
+      open ? el('button', { class: 'btn-text', type: 'button', text: '앱 속성 열기', onclick: open }) : null));
+  }
   if (target && !focused) body.append(el('p', { class: 'admin-hint', role: 'status', text: '연결한 수집기를 찾을 수 없습니다.' }));
   if (service) body.append(el('a', { class: 'btn-text', href: '#/context/sources', text: '전체 수집기 보기' }));
 

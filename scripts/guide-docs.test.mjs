@@ -638,12 +638,14 @@ const FIG_NAMES = [...figTable.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) 
     const dotsOf = () => (host.querySelector(".gh-dots") || { kids: [] }).kids;
     const key = (k, target = globalThis.document.body) => { for (const f of docListeners.keydown || []) f({ key: k, target, preventDefault() {} }); };
     globalThis.location.hash = "#/learn";
-    live.renderGuideApp(host, live.GUIDE_HOME, { shell: true, films });
+    const props = new FakeEl("button");
+    live.renderGuideApp(host, live.GUIDE_HOME, { shell: true, films, props });
     ok(h1(host) === "사용 가이드" && tabOn(host) === "시작하기" && host.querySelectorAll(".gh-step").length === LESSONS.length && host.querySelectorAll(".gh-concept").length === CONCEPTS.length && !!host.querySelector(".gh-apps") && host.querySelectorAll(".gd-film").length >= 1,
       "G0 첫 화면을 그렸다(걸음 · 원리 · 앱 문 · 영상이 서 있다)", `${h1(host)} / ${tabOn(host)} / 걸음 ${host.querySelectorAll(".gh-step").length} / 원리 ${host.querySelectorAll(".gh-concept").length}`);
     ok(!!startBtn() && startBtn().textContent === "1단계 시작하기" && startBtn().attrs.href === "#/learn/start/" + order[0] && dotsOf().length === LESSONS.length && dotsOf().filter((d) => d.cls.has("on")).length === 0 && host.querySelectorAll(".gh-step").filter((a) => a.cls.has("is-done")).length === 0,
       "G0 아무것도 보지 않았으면 시작 단추가 「1단계 시작하기」이고 본 표시가 없다", `${startBtn() && startBtn().textContent} / ${startBtn() && startBtn().attrs.href} / 점 ${dotsOf().length}`);
     ok(host.querySelector(".gd-crumb-ic") && host.querySelector(".gd-find-in") && host.querySelectorAll(".gd-tab").length === 4, "G0 머리 줄에 이름 · 갈래 넷 · 찾기가 있다");
+    ok(host.querySelectorAll(".gd-top").length === 1 && host.querySelector(".gd-top").kids.includes(props), "G0 머리 줄에 셸이 준 앱 속성 단추가 있다");
     //  영상 셋을 다시 보는 문(#4179 · welcome-film S2). 누르면 그 영상이 셸의 영상 창으로 간다.
     const doors = (host.querySelector(".gh-films") || { querySelectorAll: () => [] }).querySelectorAll(".gd-film");
     doors.forEach((d) => d.click());

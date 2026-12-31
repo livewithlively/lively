@@ -19,6 +19,9 @@ await policyWorld("agent_recommend", async ({ W1,W2,inW,sql,chk,callIt,mintToken
   const {recommendations,agents}=restOffers.json??{};
   chk("같은 선언을 REST와 MCP에서 보고, 조회만으로 에이전트는 생기지 않는다",restOffers.status===200&&offers.ok&&
     JSON.stringify(recommendations)===JSON.stringify(offers.json?.recommendations)&&recommendations?.[0]?.role===role&&!(await get(agent)),[restOffers.text,offers.text?.slice(0,125)]);
+  const properties = await rest(sp,"GET","/api/ui/app-properties?kind=installed&id="+app);
+  chk("앱 속성에서 고른 추천이 검토할 때와 같은 판이다",properties.status===200&&!!recommendations?.[0]?.revision&&
+    properties.json?.recommendations?.[0]?.revision===recommendations[0].revision,[properties.status,properties.json?.recommendations?.[0]?.revision,recommendations?.[0]?.revision]);
   chk("관리할 수 있는 담당만 연결 대상으로 나온다",agents?.some(a=>a.key===key)&&!(await rest(other,"GET",path)).json?.agents?.some(a=>a.key===key));
   const args={app,template,revision:recommendations[0].revision,agent,reason:"검토",create:true,sponsor_member:"sp"};
   const created=await callIt(sp,"agent_from_app",args);
@@ -51,5 +54,31 @@ await policyWorld("agent_recommend", async ({ W1,W2,inW,sql,chk,callIt,mintToken
   const pendingNew=await web("agent_from_app",{...args,revision:renewed.revision,agent:"new-editor"});
   await sql(W1,"DELETE FROM org_app WHERE id=$1",[app]);
   chk("앱이 없어지면 미승인 제안은 무효이며 이미 만든 담당은 남는다",(await attempt(()=>review(pendingNew.change_request_id))).threw&&!(await get("new-editor"))&&(await get(agent)).id===a.id);
+  // 추천으로 만든 업무의 출처. 지운 뒤 되돌린 업무는 출처를 유지하고, 직접 다시 만든 업무에는 붙이지 않는다.
+  const board="board", shown=parseAppManifest({id:board,title:"게시판",version:"1.0.0",permissions:{tools:["app_signal"]},provides:{
+    events:[{key:"post.created",title:"새 글이 올라왔습니다."}],
+    agents:[{key:template,title:"게시판 담당",role,permissions:["knowledge_get","board_unknown"],
+      duties:[{key:"digest",title:"새 글 요약",task:"새 글을 요약한다"}],subscriptions:[{kind:"event",name:"post.created",duty:"digest"}]}]}});
+  await sql(W1,"INSERT INTO org_app (id,version,manifest,status,title,content_hash) VALUES ($1,'1.0.0',$2,'active','게시판','board')",[board,JSON.stringify(shown)]);
+  const [suggestion]=(await rest(owner,"GET","/api/ui/record/recommendations/"+board)).json.recommendations;
+  chk("검토할 때 필요한 도구와 사건을 사람이 읽는 이름으로 알린다",suggestion.subscriptions[0].title==="새 글이 올라왔습니다." &&
+    suggestion.needs[0].name==="knowledge_get" && /[가-힣]/.test(suggestion.needs[0].title) && suggestion.needs[1].title==="board_unknown",suggestion);
+  await define(W1,{key,requesters:[{kind:"app",id:board}]});
+  const list=async()=>(await rest(owner,"GET",`/api/ui/record/agents/${key}/duties`)).json;
+  const edit=async change=>web("agent_duty_set",{agent:key,duty:"digest",revision:(await list()).revision,reason:"업무 확인",apply:true,...change});
+  const [plan]=suggestion.plans;
+  await edit({patch:plan.patch,triggers:plan.triggers,recommendation:{app:board,template,revision:suggestion.revision}});
+  chk("추천으로 만든 업무에서 추천한 앱을 찾는다",JSON.stringify((await list()).offers)===JSON.stringify({digest:{app:board,title:"게시판",template}}),await list());
+  await edit({patch:{title:"아침 요약"}});
+  chk("업무를 고쳐도 추천한 앱은 그대로다",(await list()).offers.digest?.app===board);
+  const gone=await edit({remove:true});
+  chk("지운 업무의 출처는 남기지 않는다",JSON.stringify((await list()).offers)==="{}" && !(await list()).duties.length && gone.status==="applied");
+  await edit({undo:gone.change_request_id});
+  chk("지운 업무를 되돌리면 출처도 함께 보인다",(await list()).duties[0]?.key==="digest" && (await list()).offers.digest?.app===board,await list());
+  await sql(W1,"DELETE FROM org_app WHERE id=$1",[board]);
+  chk("추천한 앱을 지워도 업무와 출처는 남는다",(await list()).duties[0]?.key==="digest" && (await list()).offers.digest?.title===null);
+  await edit({remove:true});
+  await edit({patch:{title:"직접 만든 요약",task_md:"새 글을 요약한다",cron:"",enabled:true}});
+  chk("직접 다시 만든 업무를 앱의 추천으로 적지 않는다",(await list()).duties[0]?.key==="digest" && !(await list()).offers.digest,await list());
   chk("다른 웍스에는 담당이나 제안이 생기지 않는다",!(await sql(W2,"SELECT 1 FROM agent WHERE key=$1",[agent])).length&&!(await sql(W2,"SELECT 1 FROM change_request WHERE payload ? 'recommendation'")).length);
 });

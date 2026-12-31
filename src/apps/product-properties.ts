@@ -19,7 +19,7 @@ const reasons:Record<Exclusion["reason"],string>={
   not_selected:"이 대화에서 선택하지 않았습니다.",paired_hook:"함께 필요한 훅을 사용할 수 없습니다.",
   changed:"시작한 뒤에 등록한 판이 달라졌습니다.",disconnected:"시작한 뒤에 연결이나 권한이 달라졌습니다.",
 };
-type Row={kind:SessionAsset["kind"];id:string;label:string;enabled:boolean;content_hash:string;version:number;
+type Row={kind:SessionAsset["kind"];id:string;label:string;event:string|null;enabled:boolean;content_hash:string;version:number;
   target_members:string[]|null;harness:string;pref:boolean|null};
 
 export async function productSession(info:AppDetail,user:LivelyUser,session?:Actual|null) {
@@ -39,10 +39,10 @@ export async function describeProductAssets(info:AppDetail,product:ProductPackag
   const [rules,choices,rows]=await Promise.all([
     rulesFor({member:user.userId},["hook","skill","subagent","command"]),productChoices(current?.row.agentKey),
     itemsPool.query<Row>(`WITH offered AS (
-       SELECT id,label,'hook'::text AS kind,enabled,target_members,version,content_hash,harness,'org_hook'::text AS target
+       SELECT id,label,'hook'::text AS kind,event,enabled,target_members,version,content_hash,harness,'org_hook'::text AS target
        FROM org_hook WHERE id=ANY($1::text[]) AND agent_key IS NULL AND app_id IS NULL
        UNION ALL
-       SELECT id,label,kind,enabled,target_members,version,content_hash,harness,'harness_asset'
+       SELECT id,label,kind,NULL::text,enabled,target_members,version,content_hash,harness,'harness_asset'
        FROM org_harness_asset WHERE id=ANY($1::text[]) AND agent_key IS NULL
      ) SELECT a.*,p.state AS pref FROM offered a
        LEFT JOIN org_asset_pref p ON p.target_kind=a.target AND p.ref_id=a.id AND p.member_id=$2
@@ -85,7 +85,7 @@ export async function describeProductAssets(info:AppDetail,product:ProductPackag
         const key=r.kind==="hook"?"hooks":r.kind==="skill"?"skills":r.kind==="subagent"?"subagents":"commands";
         const selected=current.row.selection[key];
         item.selected=selected?.includes(r.id)??null;
-        const supports=supportsSessionAsset({kind:r.kind,id:r.id,harness:r.harness,source:"workspace",version},current.row.harness);
+        const supports=supportsSessionAsset({kind:r.kind,id:r.id,harness:r.harness,source:"workspace",version,event:r.event??undefined},current.row.harness);
         if (!supports || item.selected===false) {
           item.applied=false;item.reason=supports ? reasons.not_selected : reasons.unsupported;
         } else item.reason="이 대화에서 해당 판을 받았는지 확인되지 않았습니다.";

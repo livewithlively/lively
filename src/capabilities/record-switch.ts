@@ -77,7 +77,7 @@ const agentRecordSet: Capability = {
     if (enabled !== undefined) return switchAgentRecord(enabled, ...by);
     const app = agile && await agileEnabled() ? await installBuiltin(AGILE_APP_ID).catch((err: unknown) => {
       logger.warn({ err }, "애자일 앱 패키지 설치 실패(다음 부팅의 시딩이 다시 깐다)"); return "failed" as const; }) : null;
-    return { enabled: await agentRecordEnabled(), changed, app };
+    return { enabled: await agentRecordEnabled(), agile: await agileEnabled(), changed, app };
   },
 };
 

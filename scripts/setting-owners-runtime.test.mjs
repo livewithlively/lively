@@ -7,11 +7,12 @@
 //  O5 사내 API 도구 목록에는 스위치가 없고 켜짐 · 꺼짐과 [편집]이 있다
 //  O6 키트 자동 업데이트는 셸 안에서는 전체 설정에만 있고, 그 칸이 없는 클래식 단독 화면에는 남는다
 //  O7 실행 안내문은 셸 안에서는 에이전트의 공통 설정으로 가고, 클래식 단독 화면에서는 편집 창을 연다
+//  O8 스킬과 훅의 창에는 그것을 기본으로 제공하는 앱의 이름이 있고, 그 이름으로도 찾는다
 import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('설정을 고치는 화면은 하나', `
 export { renderContext } from './web/context.ts';
-export { customHookEditor } from './web/admin-hooks-assets.ts';
+export { customHookEditor, harnessAssetEditor } from './web/admin-hooks-assets.ts';
 export { state } from './web/core.ts';`, async ({ wait, reply, check, click }) => {
   const framed = window.parent !== window;
   const writes = [];
@@ -19,7 +20,8 @@ export { state } from './web/core.ts';`, async ({ wait, reply, check, click }) =
   const hook = (id, label, more = {}) => ({ id, label, summary: '', harness: 'all', event: 'UserPromptSubmit', enabled: true, target_members: null, ...more });
   const org = {
     canEdit: true, canManage: true, canRuntime: true, members: [], lockedHookIds: ['knowledge-recall'], sections: {}, builtins: [], mcpServers: [],
-    orgHooks: [hook('knowledge-recall', '관련 지식 자동 검색'), hook('my-hook', '우리 팀 훅')],
+    orgHooks: [hook('knowledge-recall', '관련 지식 자동 검색', { provider_title: '컴퍼니 브레인' }), hook('my-hook', '우리 팀 훅')],
+    orgHarnessAssets: [{ id: 'chrome-ops', kind: 'skill', label: '브라우저 조작', harness: 'all', enabled: true, provider_title: '웹 브라우저' }],
     tools: [{ name: 'find_order', title: '주문 찾기', kind: 'http_proxy', enabled: false, method: 'GET', url: 'https://api.example.invalid' }],
     runtimeConfig: { hooks: { session_preload: true, self_update: true } },
   };
@@ -100,6 +102,26 @@ export { state } from './web/core.ts';`, async ({ wait, reply, check, click }) =
     await wait(60);
     return w;
   };
+  // O8
+  const openBody = async (at, name) => { [...at.querySelectorAll('.st-li')].find(r => r.textContent.includes(name)).click(); await wait(); return [...document.querySelectorAll('[role=dialog]')].at(-1); };
+  const providerOf = win => [...win.querySelectorAll('.st-rw')].find(r => r.textContent.startsWith('제공 앱'))?.textContent;
+  let info = await openBody(panel, '관련 지식 자동 검색');
+  check(providerOf(info) === '제공 앱컴퍼니 브레인', '훅을 제공하는 앱 ' + providerOf(info));
+  info.querySelector('[aria-label="닫기"]').click();
+  info = await openBody(panel, '우리 팀 훅');
+  check(!providerOf(info), '워크스페이스가 만든 훅에는 제공 앱이 없다');
+  info.querySelector('[aria-label="닫기"]').click();
+  const skills = document.createElement('div');
+  document.body.append(skills);
+  UI.harnessAssetEditor(skills, UI.state.admin.data);
+  info = await openBody(skills, '브라우저 조작');
+  check(providerOf(info) === '제공 앱웹 브라우저', '스킬을 제공하는 앱 ' + providerOf(info));
+  info.querySelector('[aria-label="닫기"]').click();
+  skills.remove();
+  const find = panel.querySelector('input[type=search],.st-bar input');
+  find.value = '컴퍼니'; find.dispatchEvent(new Event('input', { bubbles: true })); await wait();
+  check([...panel.querySelectorAll('.st-li')].map(r => r.textContent.includes('관련 지식 자동 검색')).join() === 'true', '제공 앱의 이름으로도 찾는다');
+  find.value = ''; find.dispatchEvent(new Event('input', { bubbles: true })); await wait();
   let w = await openWho('우리 팀 훅');
   check(/팀과 에이전트별 배정/.test(w.textContent), '다른 훅은 훅 창에서 받는 사람을 고친다');
   w.querySelector('[aria-label="닫기"]').click();

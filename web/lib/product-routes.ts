@@ -3,7 +3,7 @@
 import { CTX_APP_NAME, CTX_OLD_NAMES, CTX_TAB, type CtxTabKey } from './ctx-names.js';
 
 export interface ProductAccess {
-  product_apps?: { id: string; enabled: boolean; modules: Record<string, boolean> }[];
+  product_apps?: { id: string; enabled: boolean; modules: Record<string, boolean>; /** 설치가 끝나지 않아 켜기로 열 수 없다. */ waiting?: boolean }[];
   developer_preview?: boolean;
 }
 
@@ -80,6 +80,9 @@ const modules = new Map([
   ['knowledge', 'company-brain'], ['projects2', 'projects'],
 ]);
 
+/** 암호 관리의 켬·끔은 웹 브라우저와 별개다. */
+export const standsAlone = (screen: string): boolean => screen === 'passwords';
+
 // 구판 /me 응답에서는 기존 메뉴 권한과 개별 스위치를 따른다. 개발 미리보기는 서버가 명시한 경우만 허용한다.
 export function productOn(me: ProductAccess | null, screen: string): boolean {
   if (screen === 'previews') return me?.developer_preview === true;
@@ -87,7 +90,12 @@ export function productOn(me: ProductAccess | null, screen: string): boolean {
   if (!Array.isArray(me?.product_apps)) return true;
   const item = me.product_apps.find(p => p.id === id);
   if (!item) return !viewOf(screen) && !['dashboard', 'connect', 'learn', 'browser', 'builder', 'passwords'].includes(screen);
-  return item.enabled === true && item.modules?.[modules.get(screen) || screen] !== false;
+  return (item.enabled === true || standsAlone(screen)) && item.modules?.[modules.get(screen) || screen] !== false;
+}
+
+/** 전달 설정, 세션 기록, 지식 소환은 수집 · 증류를 꺼도 쓴다. */
+export function routeOn(me: ProductAccess | null, route: string): boolean {
+  return productOn(me, /^#\/context\/(?:deliver|records|recall)(?:[/?]|$)/.test(route) ? 'company-brain' : routeScreen(route));
 }
 
 export function matchedSection(sections: readonly ProductSection[], query: string): ProductSection | undefined {

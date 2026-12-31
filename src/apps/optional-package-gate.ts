@@ -46,6 +46,8 @@ export function createOptionalAppGate(on: Switch) {
       // 가져오기의 도구 중 개인·조직의 직접 서비스 호출만 켜기에 묶는다.
       // 공용 봇과 연결 관리, 자격 회수는 살아 있어야 한다. DB는 실제 소스마다 판정한다.
       if (spec.packageKey === "connect" && (name === "slack_bridge_call" || !appOfToolName(name))) continue;
+      // 저장한 로그인을 찾고 저장하는 기능은 암호 관리만 본다(아래). 웹 브라우저를 꺼도 쓴다.
+      if (name.startsWith("vault_")) continue;
       bind(spec.packageKey, name);
     }
   }
@@ -75,6 +77,8 @@ export function createOptionalAppGate(on: Switch) {
     for (const id of dependenciesFor(name)) await assertOn(id);
   }
   return {
+    /** 이 도구를 쓰려면 켜져 있어야 하는 앱. 담당별 선택(product-choices)도 이 판정을 쓴다. */
+    needs: dependenciesFor,
     assertEnabled,
     connectOn: () => on("connect").catch(() => false),
     assertConnect: () => assertOn("connect"),

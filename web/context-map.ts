@@ -203,8 +203,9 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   const jobLine = (job: any) => !job ? '자동 실행 없음' : (!job.any_enabled ? '자동 실행 꺼짐' : intervalText(job.interval_sec) + (job.last_run_at ? ' · ' + relTime(job.last_run_at) : ' · 미실행'));
   const collectOn = Number(st.collect?.enabled || 0) > 0 && !!st.collect?.job?.any_enabled;
   const mcCollectHref = '#/context/sources', mcDistillHref = '#/context/distill';
+  const cut = st.collect?.app_off === true;   // 가져오기 앱이 꺼져 있다
   const mcCollect = machine({ href: mcCollectHref, name: '수집기', s: fmt(st.collect?.configured) + ' · 켜짐 ' + fmt(st.collect?.enabled),
-    pill: collectOn ? '켜짐' : '꺼짐', k: collectOn ? 'ok' : 'dn', live: collectOn, sched: jobLine(st.collect?.job), filter: 'c' });
+    pill: collectOn ? '켜짐' : cut ? '멈춤' : '꺼짐', k: collectOn ? 'ok' : 'dn', live: collectOn, sched: cut ? '가져오기 앱이 꺼짐' : jobLine(st.collect?.job), filter: 'c' });
   const distillOn = Number(st.distill?.enabled || 0) > 0 && !!st.distill?.job?.any_enabled;
   const held = st.distill?.held === true;   // 증류를 맡은 에이전트가 멈춰 있다
   const mcDistill = machine({ href: mcDistillHref, name: '증류', s: fmt(st.distill?.configured) + (held ? ' · 기다리는 중' : ' · 켜짐 ' + fmt(st.distill?.enabled)),
@@ -257,7 +258,7 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   //  #5147(원준 2026-10-30) — 「자동 실행」 머리에 주기를 기다리지 않고 한 번 돌리는 단추.
   //   #5159(원준 2026-10-31) — 둘(수집 · 증류)을 하나로 합쳤다. 순서(수집이 끝난 뒤 증류)는 서버가 잇는다(runNowButtons 머리말).
   if (hasScope('memory')) {
-    const now = runNowButtons(collectors, [st.distill?.job, fill?.job], () => panel.reload(), st.distill?.job?.id);
+    const now = runNowButtons(cut ? [] : collectors, [st.distill?.job, fill?.job], () => panel.reload(), st.distill?.job?.id, cut);
     panel.root.querySelector('.cxr-head .cxr-more-link')?.before(now);
   }
   const fillWarn = distillFillWarn(fill?.job, fillN);
@@ -298,16 +299,17 @@ export async function renderContextMapScreen(box: HTMLElement): Promise<void> {
  *  돌릴 것이 한쪽뿐이면 그 이름(«지금 수집» 또는 «지금 증류»)으로, 둘 다 없으면 단추를 끄고 이유를 툴팁으로 말한다.
  *  (#5235) 증류까지 도는 경우 기본 기준으로 함께 나갈 자료를 누르기 전에 묻는다 — distillJobId 가 그 판정을 읽을 잡이다.
  *   ⚠ 지금 있는 자료로 답한다. 이번 수집이 새로 가져올 자료는 세지 못한다(그래서 툴팁이 그 사실을 함께 말한다).
+ *  cut — 가져오기 앱이 꺼져 있어 수집할 수 없다.
  */
-export function runNowButtons(collectors: any[], jobs: any[], after: () => void, distillJobId?: string): HTMLElement {
+export function runNowButtons(collectors: any[], jobs: any[], after: () => void, distillJobId?: string, cut = false): HTMLElement {
   const ids = Array.from(new Set(jobs.filter((j) => j && j.id && j.any_enabled).map((j) => String(j.id))));
   const nc = collectors.length, nd = ids.length;
   const label = nc && nd ? '지금 수집·증류' : nc ? '지금 수집' : '지금 증류';
   const b = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: label }) as HTMLButtonElement;
-  if (!nc && !nd) { b.disabled = true; b.title = '연결된 수집기도, 켜진 증류 자동 실행도 없습니다'; }
+  if (!nc && !nd) { b.disabled = true; b.title = cut ? '가져오기 앱이 꺼져 있고, 켜진 증류 자동 실행도 없습니다' : '연결된 수집기도, 켜진 증류 자동 실행도 없습니다'; }
   else b.title = nc && nd ? '연결된 수집기 ' + nc + '개가 지금 가져오고, 모두 끝나면 증류가 이어서 한 번 돕니다. 맡은 증류 업무가 없는 자료는 기본 기준으로 함께 나갑니다'
     : nc ? '연결된 수집기 ' + nc + '개가 지금 한 번 가져옵니다(증류 자동 실행이 꺼져 있어 증류는 하지 않습니다)'
-    : '연결된 수집기가 없어 증류만 지금 한 번 돌립니다';
+    : (cut ? '가져오기 앱이 꺼져 있어' : '연결된 수집기가 없어') + ' 증류만 지금 한 번 돌립니다';
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = '시작하는 중…';
     try {

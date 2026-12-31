@@ -9,6 +9,7 @@ export const assets = {
     "lively-harness-generalize",
     "lively-harness-triage",
     "lively-mcp-triage",
-    "next-session-handover"
+    "next-session-handover",
+    "mcp-vetting"
   ]
 } as const;

@@ -79,7 +79,7 @@ async function run() {
       return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }, { id: 'browser', title: '웹 브라우저' }],
         product_apps: [{ id: 'company-brain', title: '컴퍼니 브레인' }, { id: 'browser', title: '웹 브라우저' }], assets: [
         { kind: 'skill', source: 'app:reports', id: 'summarize', label: '요약', supported: true },
-        { kind: 'skill', source: 'workspace', id: 'chrome-ops', label: '브라우저 조작', supported: true, provider: 'browser' },
+        { kind: 'skill', source: 'workspace', id: 'chrome-ops', label: '브라우저 조작', supported: true, provider: 'browser', provider_title: '웹 브라우저' },
         ...(mode.startsWith('paired') ? [
           { kind: 'skill', source: 'workspace', id: 'summarize', label: '웍스 요약', supported: true, pairedHook: 'notice' },
         ] : []),
@@ -93,7 +93,7 @@ async function run() {
     }
     if (path === '/api/ui/terminal/sessions/my-session/apps') return reply({
       apps: [{ app_id: 'reports', title: '보고서' }], session_assets: { sessionId: 'my-session', harness: 'codex', appsRestricted: true,
-        tools: ['knowledge_search'], apps: [{ id: 'hidden-app', state: 'hidden' }], active: [{ source: 'workspace', kind: 'hook', id: 'check', version: '1' }],
+        tools: ['knowledge_search'], apps: [{ id: 'hidden-app', state: 'hidden' }], active: [{ source: 'workspace', kind: 'hook', id: 'check', version: '1' }, { source: 'workspace', kind: 'hook', id: 'recall', label: '지식 소환', version: '7:h', provider: 'company-brain', provider_title: '컴퍼니 브레인' }],
         excluded: [{ kind: 'skill', id: 'lost', reason: 'changed' }], restartRequired: true },
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
@@ -491,6 +491,8 @@ async function run() {
   check(actual.textContent.includes('다시 시작해야 함') && actual.textContent.includes('버전 변경') &&
     actual.textContent.includes('화면만 연결됨') && !actual.textContent.includes('hidden-app'), '화면 연결만 된 앱과 AI의 적용·제외·재시작 구분');
   check(actual.textContent.includes('준비한 항목') && !actual.textContent.includes('적용 항목'), 'AI 프로그램이 읽었는지는 확인하지 못하므로 서버가 준비한 항목이라고 표시');
+  const from = name => [...actual.querySelectorAll('.st-rw')].find(r => r.textContent.includes(name))?.textContent || '';
+  check(from('지식 소환').includes('훅 · 컴퍼니 브레인 · 버전 7') && from('check').includes('훅 · 웍스 · 버전 1'), '기본 앱이 제공한 훅에는 그 앱의 이름을 표시 ' + from('지식 소환') + ' / ' + from('check'));
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   rejectChange = 403;
   await save(first, 'reviewer');

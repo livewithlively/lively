@@ -59,7 +59,7 @@ function board(detail: HTMLElement, list: any[], line: (x: any) => HTMLElement):
   const v = VIEW.get(detail) || { q: '', all: false }, box = el('div', { class: 'st-x-c-b' }) as HTMLElement;
   VIEW.set(detail, v);
   const draw = (): void => {
-    const q = v.q.trim().toLowerCase(), hit = q ? list.filter((x) => [x.id, x.label, x.summary, x.description].some((t) => String(t || '').toLowerCase().includes(q))) : list;
+    const q = v.q.trim().toLowerCase(), hit = q ? list.filter((x) => [x.id, x.label, x.summary, x.description, x.provider_title].some((t) => String(t || '').toLowerCase().includes(q))) : list;
     const rows = hit.map(line), shown = q || v.all ? rows : clip(rows), rest = shown[shown.length - 1];
     if (rest instanceof HTMLElement && rest.classList.contains('st-rst')) rest.addEventListener('click', () => { v.all = true; });
     paint(box, group('', null, rows.length ? shown : none(q ? '찾는 이름이 없습니다' : '없음')));
@@ -95,7 +95,10 @@ const assetPayload = (p: any): any => ({ ...p,
   ...(p.frontmatter === undefined ? {} : { frontmatter: p.frontmatter.trim() ? JSON.parse(p.frontmatter) : {} }),
   ...(p.paired_hook_id === undefined ? {} : { paired_hook_id: p.paired_hook_id || null }) });
 
-function assetFields(f: any, set: SetForm, o: { id: Kid; locked?: boolean }): Kid[] {
+/** 이 항목을 기본으로 제공하는 앱. 워크스페이스가 만든 것에는 없다. */
+const provided = (x: { provider_title?: string }): Kid => (x.provider_title ? row('제공 앱', null, value(x.provider_title)) : null);
+
+function assetFields(f: any, set: SetForm, o: { id: Kid; locked?: boolean; from?: Kid }): Kid[] {
   const off = { disabled: !!o.locked }, hooks: Opt[] = (state.admin.data?.orgHooks || []).map((h: any) => [h.id, h.label || h.id] as const);
   //  Codex 엔 형식을 바꿔 깐다(kit/hooks/harness-registry.mjs codex assets): 서브에이전트는 agents/<id>.toml(이름·설명·본문만 옮긴다),
   //  커맨드는 스킬(skills/<id>/SKILL.md · `$<id>`. Codex 0.170 에서 커스텀 프롬프트가 빠졌다).
@@ -106,6 +109,7 @@ function assetFields(f: any, set: SetForm, o: { id: Kid; locked?: boolean }): Ki
     group('', null,
       row('이름', null, input(f.label, (label) => set({ label }), { ...off, width: 260, placeholder: o.locked ? '' : '선택' })),
       row('아이디', { help: o.locked ? null : '영문 소문자, 숫자, 밑줄, 붙임표를 씁니다. 스킬은 이 아이디로 부릅니다.' }, o.id),
+      o.from,
       row('종류', null, select(withCur(KINDS, f.kind), f.kind, (kind) => set({ kind }, true), off)),
       row('적용할 AI', { sub: codex }, select(withCur(HARNESSES, f.harness), f.harness, (harness) => set({ harness }, true), off)),
       row('함께 도는 훅', { help: '스킬은 도구와 명령을 실행할 수 있습니다. 위험한 일을 막는 훅이 있으면 여기에서 고릅니다.' },
@@ -132,7 +136,7 @@ function openAsset(detail: HTMLElement, id: string): void {
     const host = el('div', {}) as HTMLElement;
     const d = draft(host, assetForm(now()), { check: assetBad, save: (p) => save(assetPayload(p)), redraw: () => draw() });
     const draw = (): void => paint(host, locked ? notice('', '라이블리가 제공하는 스킬입니다. 업데이트할 때 내용이 함께 바뀌고 모든 구성원이 항상 받습니다. 다른 절차가 필요하면 스킬을 새로 추가하세요.') : null,
-      assetFields(d.cur, (p, again) => { d.set(p); if (again) draw(); }, { id: mono(id), locked }),
+      assetFields(d.cur, (p, again) => { d.set(p); if (again) draw(); }, { id: mono(id), locked, from: provided(a) }),
       locked ? null : group('', null, row('이 항목 제거', null, button('제거', async () => {
         if (!(await ask({ title: '이 항목을 제거할까요?', body: '구성원의 컴퓨터에서도 다음 세션부터 사라집니다. 접속하지 않은 컴퓨터에는 다음에 접속할 때까지 남습니다.', yes: '제거', danger: true }))) return;
         await post('/api/ui/org/harness-asset/remove', { id });
@@ -202,12 +206,13 @@ const hookPayload = (p: any): any => ({ ...p,
   ...(p.label === undefined ? {} : { label: p.label.trim() }),
   ...(p.matcher === undefined ? {} : { matcher: p.matcher.trim() || null }),
   ...(p.timeout_sec === undefined ? {} : { timeout_sec: Number(p.timeout_sec) || 10 }) });
-function hookFields(f: any, set: SetForm, o: { id: Kid; locked?: boolean }): Kid[] {
+function hookFields(f: any, set: SetForm, o: { id: Kid; locked?: boolean; from?: Kid }): Kid[] {
   const off = { disabled: !!o.locked };
   return [
     group('', null,
       row('이름', null, input(f.label, (label) => set({ label }), { ...off, width: 260, placeholder: o.locked ? '' : '선택' })),
       row('아이디', { help: o.locked ? null : '영문 소문자, 숫자, 밑줄, 붙임표를 씁니다.' }, o.id),
+      o.from,
       row('적용할 AI', null, select(withCur(HARNESSES, f.harness), f.harness, (harness) => set({ harness }), off)),
       row('구성원에게 보일 한 줄', { wide: true }, input(f.summary, (summary) => set({ summary }), { ...off, full: true, placeholder: '예: 세션이 끝날 때 기록을 남겼는지 점검합니다' }))),
     group('실행', null,
@@ -249,7 +254,7 @@ function openHook(detail: HTMLElement, id: string): void {
     const host = el('div', {}) as HTMLElement;
     const d = draft(host, hookForm(now()), { save: (p) => save(hookPayload(p)), redraw: () => draw() });
     const draw = (): void => paint(host, locked ? notice('', '라이블리가 제공하는 훅입니다. 업데이트할 때 내용이 함께 바뀌고, ' + (recall ? '받는 사람은 컴퍼니 브레인의 지식 소환에서 정합니다.' : '여기에서는 받는 사람만 정합니다.') + ' 다르게 동작해야 하면 이 훅을 끄고 새로 추가하세요.') : null, failures(now() || h),
-      hookFields(d.cur, (p) => d.set(p), { id: mono(id), locked }),
+      hookFields(d.cur, (p) => d.set(p), { id: mono(id), locked, from: provided(h) }),
       locked ? null : group('', null, row('이 훅 제거', null, button('제거', async () => {
         if (!(await ask({ title: '훅을 제거할까요?', body: '구성원의 다음 AI 세션부터 실행되지 않습니다. 접속하지 않은 컴퓨터에서는 다음에 접속할 때까지 실행됩니다.', yes: '제거', danger: true }))) return;
         await post('/api/ui/org/hook/remove', { id });

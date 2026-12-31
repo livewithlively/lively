@@ -221,8 +221,10 @@ export function registerDutyTools(def: Def): void {
     const permissions = await workPermissions(q,c,a);
     const apps = permissions.editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];
     const app_tools = apps.map(({ id,title,tools })=>({ id,title,tools }));
-    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [],
-      schedule: await routineStatusOf(q, String(a.key), new Date(c.now)), ...permissions };
+    const duties: Routine[] = Array.isArray(a.routines) ? a.routines : [];
+    const offers = await (await import("./app-recommendation.js")).dutyOffers(q, a.id, duties.map(d => d.key));
+    const schedule = await routineStatusOf(q, String(a.key), new Date(c.now));
+    return { app_tools, agent: a.key, revision: dutyRevision(a), duties, offers, schedule, ...permissions };
   });
   def("agent_duty_preview", read, (q, c, i) => dutyChange(q, c, i, true));
   def("agent_duty_set", { kind: "write", surfaces: read.surfaces }, (q, c, i) => dutyChange(q, c, i, false));

@@ -5,6 +5,7 @@ await checkScreen('단일 화면과 브라우저 설정', [
   "export { state } from './web/core.ts'",
   "export { getAppInstance, listAppInstances, ensureSingletonAppInstance, ensureSessionAppInstance } from './web/v2/app-instance.ts'",
   "export { browserSurface } from './web/v2/browser-surface.ts'",
+  "export { appFrame } from './web/v2/apps.ts'",
 ].join(';'), async ({ click, check, reply, wait }) => {
   const product_apps = ['company-brain', 'projects', 'agent-record', 'browser'].map(id => ({ id, enabled: true, modules: {} }));
   UI.state.me = { userId: 'demo', agent_record: true, vault: true, scopes: [], product_apps };
@@ -36,6 +37,9 @@ await checkScreen('단일 화면과 브라우저 설정', [
     starts[7].app_id === 'ai-session', '진행 중인 세션은 주인의 개별 인스턴스를 유지');
   const browser = UI.browserSurface({ url: 'https://example.org/' });
   document.body.append(browser.root);
+  check(browser.root.querySelector('.v2-bs-strip [aria-label="웹 브라우저 앱 속성"]'), '브라우저 머리줄에서 앱 속성을 연다');
+  check(UI.appFrame('#/dashboard', '대시보드').querySelector('.v2-frame-h [aria-label="대시보드 앱 속성"]')
+    && !UI.appFrame('#/previews', '미리보기').querySelector('[aria-label$="앱 속성"]'), '대시보드 머리줄에서 앱 속성을 열고 앱이 아닌 화면에는 달지 않음');
   click(browser.root, '암호 관리');
   await wait();
   const settings = browser.root.querySelector('[aria-label="암호 관리 설정"]');

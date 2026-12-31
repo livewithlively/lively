@@ -4,6 +4,7 @@ import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import path from "node:path";
 import { DEFAULT_SKILLS } from "../../org/delivery/default-content.js"; // #878 시딩 스킬 편집 경고(seed_warning)
@@ -133,10 +134,10 @@ export const harnessAssetsCapabilities: Capability[] = [
   //  훅과 같은 runtime 자산군이나 멤버 디스크에 파일로 materialize(하네스가 스캔해야 발견). 회수=fail-OPEN(capability —
   //  게이트웨이 블립에 스킬 상실 방지), 위험 enforcement 는 paired_hook(fail-CLOSED 런너)이 담당. 멤버 fetch=org_runner_assets(별도).
   restRuntime("org_harness_assets", "스킬·서브에이전트·커맨드 목록",
-    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도).",
+    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도). provider_title 은 이 항목을 기본으로 제공하는 앱의 이름이다.",
     [{ method: "GET", paths: ["/api/ui/org/harness-assets"], parse: () => ({}) }],
     // #4970 — 잠긴 연결 스킬은 DB 행이 무엇이든 코드 본문으로 보인다(화면 = 실제 배포본). locked_asset_ids 로 프론트가 read-only·배지를 그린다.
-    async () => ({ assets: effectiveAssets(await listOrgHarnessAssets()), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
+    async () => ({ assets: withProvider(effectiveAssets(await listOrgHarnessAssets())), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
   restRuntime("org_harness_asset_upsert", "스킬·서브에이전트·커맨드 추가·수정",
     "구성원 하네스에 배포되는 스킬/서브에이전트/커맨드를 저장한다(runtime). 본문은 멤버 디스크에 materialize 되며 스킬은 도구·셸 실행권한을 가질 수 있다(위험 통제=짝훅).",
     [{ method: "POST", paths: ["/api/ui/org/harness-asset"], parse: (req) => req.body ?? {} }],

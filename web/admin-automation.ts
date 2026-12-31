@@ -1,6 +1,8 @@
 // admin-automation.ts: 자동화의 두 화면(#6702). 예약(cron)과 항상 켜 두는 AI(managed session).
 //  예약은 «언제 · 무엇을», 항상 켜 두는 AI 는 «어디서 · 누구로» 다. 예약의 몇몇 일은 켜 둔 AI 를 골라 거기에 시킨다.
 //  예약이 할 수 있는 일과 일마다 채우는 칸은 서버가 준다(GET /api/ui/cron 의 actions). 부르는 말만 cron-fields.ts 에 있다.
+import { onAppChange } from './app-impact.js';
+import { turnOn, whyStopped, type StoppedBy } from './app-off.js';
 import { api, el, loadPersonDirectory, personSelect, state, toast } from './core.js';
 import { actions, area, ask, button, clip, dialog, draft, failed, group, input, item, loading, menu, mono, none, notice, num, paint, row, segment, select, status, toggle, value, when, type Kid, type Opt } from './settings-ui.js';
 import { actionName, byUse, choiceName, defaultOf, fieldWord, JOB_RULES, jobRuleIssue, MADE_ELSEWHERE, paramText, paramValue, type CronAction, type CronParam } from './cron-fields.js';
@@ -109,8 +111,13 @@ function nextTail(j: any, tz: string): string {
   return n.done ? ' 이미 한 번 실행한 예약이라 다시 실행하지 않습니다.' : n.soon || n.at ? ' 다음 실행은 ' + nextWords(plan(j), tz, true) + '입니다.' : ' 맞는 시각이 없어 실행하지 않습니다.';
 }
 
-async function cronPanel(detail, _data?) { await drawCron(detail, true); }
+async function cronPanel(detail, _data?) {
+  if (!cronPanels.has(detail)) onAppChange(detail, () => void drawCron(detail));
+  await drawCron(detail, true);
+}
 const cronPanels = new WeakMap<HTMLElement, CronPanel>();
+/** 켜 두었지만 앱이 꺼져 있어 실행하지 않는 예약이면 그 앱. */
+const stoppedBy = (j: any): StoppedBy | null => j.enabled && j.stopped_by || null;
 async function drawCron(detail: HTMLElement, first = false): Promise<void> {
   const panel: CronPanel = cronPanels.get(detail) || {};
   cronPanels.set(detail, panel);
@@ -132,16 +139,18 @@ async function drawCron(detail: HTMLElement, first = false): Promise<void> {
   panel.refreshResult?.(jobs);
   const line = (j: any): HTMLElement => {
     const name = j.label || j.id, owner = cronOwner(j.action, j.id), stopped = !j.enabled && j.auto_disabled_at;
+    const by = stoppedBy(j), open = by && turnOn(by.app, !!by.module).open;
     //  다른 화면이 만든 예약(에이전트 일정 등)은 서버가 여기서 켜고 끄는 것을 받지 않는다. 켜져 있는지만 보인다.
     const mine = ID.test(j.id), agent = j.action === 'agent_routine' && j.params?.agent_key;
-    return item({ name, one: true, sub: stopped ? stopWords(j) : cronKind(j, ctx.actions) + ' · ' + whenWords(j), open: () => openCron(j, ctx),
-      right: [stopped ? status('멈춤', 'warn') : [ranAt(j) ? el('span', { class: 'st-x-auto-hm' }, when(ranAt(j))) : null, cronResult(j)],
+    return item({ name, one: true, sub: stopped ? stopWords(j) : by ? whyStopped(by) : cronKind(j, ctx.actions) + ' · ' + whenWords(j), open: () => openCron(j, ctx),
+      right: [stopped || by ? status('멈춤', 'warn') : [ranAt(j) ? el('span', { class: 'st-x-auto-hm' }, when(ranAt(j))) : null, cronResult(j)],
         toggle(!!j.enabled, async (on) => {
           const res = await post('/api/ui/cron', { view: 'workspace', id: j.id, enabled: on });
-          toast(on ? '켰습니다.' + nextTail({ ...j, ...res?.job }, ctx.tz) : '껐습니다.');
+          toast(!on ? '껐습니다.' : '켰습니다.' + (j.stopped_by ? ' ' + whyStopped(j.stopped_by) : nextTail({ ...j, ...res?.job }, ctx.tz)));
           ctx.again();
         }, { label: name + ' 켜기', disabled: !mine }),
-        menu([mine ? { label: '지금 실행', run: () => runCron(j, ctx) } : null,
+        menu([open ? { label: '앱 속성 열기', run: open } : null,
+          mine ? { label: '지금 실행', run: () => runCron(j, ctx) } : null,
           owner?.href ? { label: owner.label + ' 열기', run: () => go(owner.href!) } : null,
           agent ? { label: '에이전트 화면 열기', run: () => go('#/agents/' + enc(agent) + '?tab=settings') } : null], '', name) || el('span', { class: 'st-x-auto-gap' })] });
   };
@@ -175,11 +184,13 @@ function cronResultGroup(j: any, ctx: CronCtx): HTMLElement {
   const err = j.last_status === 'error' ? String(j.last_summary?.error || j.last_summary?.task_error || '').replace(/^timeout\((\d+)s\)$/, (_m, s) => intervalWords(s).replace(/마다$/, '') + ' 안에 끝나지 않아 멈췄습니다.') : '';
   const n = Number(j.fail_streak) || 0, max = streakMax(j);
   const passed = j.last_status === 'skipped' || (j.last_status === 'ok' && executionState(j.action, j.last_summary) === 'skipped') ? sayWhy([j.last_summary?.skipped, j.last_summary?.reason]) : '';
+  const by = stoppedBy(j), how = by && turnOn(by.app, !!by.module);
   return group('실행 결과', { part, right: ID.test(j.id) ? button('지금 실행', () => runCron(j, ctx)) : null },
     !j.enabled && j.auto_disabled_at ? notice('warn', stopWords(j) + '. 원인을 고친 뒤 다시 켜면 실패 횟수를 0부터 셉니다.') : null,
+    by ? row('멈춘 이유', { sub: whyStopped(by) + ' ' + how!.how }, how!.open ? button('앱 속성 열기', how!.open) : null) : null,
     row('최근 실행', null, ranAt(j) ? when(ranAt(j)) : null, cronResult(j)),
     err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
-    passed ? row('건너뛴 이유', { sub: passed }) : null,
+    passed && !by ? row('건너뛴 이유', { sub: passed }) : null,
     j.action === 'agent_headless' && ID.test(j.id) ? row('실행 조건', null, button('실행 전 확인', () => openRunPreview('schedule', { cron_id: j.id }))) : null,
     row(executionState(j.action, j.last_summary) === null ? '연속 실패' : '연속 접수 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')))!;
 }
@@ -350,7 +361,7 @@ function openCron(job: any, ctx: CronCtx): void {
         group('', null, row('이름', null, value(j.label || j.id)), row('아이디', null, mono(j.id))),
         group('할 일', null, row('종류', null, value(type)), allParams(j.action).map((p) => row(fieldWord(j.action, p).name, { help: fieldWord(j.action, p).help },
           value((said && (p.name === 'agent_key' ? said[1] : said[2])) || c.params[p.name] || fieldWord(j.action, p).empty || '없음')))),
-        group('실행 시각', null, row('반복', null, value(whenWords(j))), row('다음 실행', null, value(j.enabled ? nextWords(plan(j), tz, true) : '꺼 두어 실행하지 않습니다', 'mut')),
+        group('실행 시각', null, row('반복', null, value(whenWords(j))), row('다음 실행', null, value(!j.enabled ? '꺼 두어 실행하지 않습니다' : j.stopped_by ? whyStopped(j.stopped_by) : nextWords(plan(j), tz, true), 'mut')),
           row('연속으로 실패하면 멈추기', null, value(streakMax(j) ? streakMax(j) + '번' : '멈추지 않음')), row('켜기', null, status(j.enabled ? '켜짐' : '꺼 둠', j.enabled ? 'ok' : ''))));
       return;
     }
@@ -360,7 +371,7 @@ function openCron(job: any, ctx: CronCtx): void {
       const x = box.cur, ok = x.how === 'cx' ? !!parseCron(x.cx) : Number(x.iv) >= 60;
       words.textContent = !ok ? (x.how === 'cx' ? '다섯 칸을 모두 적어 주세요. 예: 30 18 * * 1-5' : '60초 이상') : x.how === 'cx' ? cronWords(x.cx) : intervalWords(x.iv);
       words.className = 'st-tx' + (!ok ? ' bad' : x.how === 'iv' ? ' mut' : '');
-      next.textContent = !x.on ? '꺼 두어 실행하지 않습니다' : !ok ? '정해지지 않음' : nextWords({ cron: x.how === 'cx' ? x.cx : '', interval: Number(x.iv), once: x.once, last: j?.last_run_at || null }, tz, !isNew);
+      next.textContent = !x.on ? '꺼 두어 실행하지 않습니다' : j?.stopped_by && x.action === j.action ? whyStopped(j.stopped_by) : !ok ? '정해지지 않음' : nextWords({ cron: x.how === 'cx' ? x.cx : '', interval: Number(x.iv), once: x.once, last: j?.last_run_at || null }, tz, !isNew);
     };
     const kinds = ctx.actions.filter((a) => fresh(a) || MADE_ELSEWHERE[a.key] || a.key === j?.action).sort(byUse).map((a) => [a.key, actionName(a.key, a.label)] as const);
     paint(host, top(), result(),

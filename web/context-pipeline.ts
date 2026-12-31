@@ -28,6 +28,7 @@ function jobHealth(job: any, whatStops: string): Health | null {
 }
 
 function collectHealth(s: any): Health {
+  if (s.app_off) return { level: 'off', line: '가져오기 앱이 꺼져 있어 새 자료를 가져오지 않습니다.' };
   if (!s.configured) return { level: 'off', line: '가져오는 곳이 없습니다. 슬랙이나 노션 같은 앱을 연결하면 그 내용이 자료로 들어옵니다.' };
   if (!s.enabled) return { level: 'off', line: `연결 ${s.configured}개가 모두 꺼져 있어 새 자료가 들어오지 않습니다.` };
   const j = jobHealth(s.job, '가져오는');

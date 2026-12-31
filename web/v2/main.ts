@@ -24,6 +24,7 @@ import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
+import { followAppChanges } from '../app-impact.js';
 import { $view, api, el, featureOn, state, takeShellSwitch, toast } from '../core.js';
 import { EMBEDDED } from './embed.js';   // #1898 — 끼워 넣은 판은 셸 전환 도장을 소비하지 않는다
 import { mountPreviewStrip } from './preview-strip.js';   // #5581 미리보기 안 표시 · 워크스페이스로 돌아가기
@@ -41,8 +42,9 @@ import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-des
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, sectionShown, setLaunchpadContext } from './apps.js';
 import { setProductMarks, showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, productTabTitle, readProductMarks, routeScreen, type ProductSection } from '../lib/product-routes.js';
-import { blockedScreen, blockedTitle } from './blocked-screen.js';
+import { productLocation, productTabTitle, readProductMarks, routeOn, routeScreen, type ProductSection } from '../lib/product-routes.js';
+import { appPropertiesButton } from './app-properties.js';
+import { blockedRoute, blockedScreen, blockedTitle } from './blocked-screen.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -170,7 +172,7 @@ const listUsable = (s: ProductSection): boolean => sectionShown(s) && (s.screen 
 function sideKeyOf(route: string): string { return obImport && isWelcomeRoute(route) ? 'connect' : sideKeyOfRoute(route, listSeen, listUsable); }
 /** 이 주소의 사이드바 주인 — 셸이 묻는 자리는 모두 이 함수다(가져오기 처음 설정이 서 있으면 처음 설정 주소도 가져오기처럼 «없음»). */
 function sideOwnerOfShell(route: string): ReturnType<typeof sideOwnerOfRoute> {
-  if (blockedTitle(routeScreen(route)) && sideKeyOf(route) === activeKeyOfRoute(route)) return 'none';   // 꺼 둔 화면의 목록은 받을 수 없다(blocked-screen.ts)
+  if (blockedRoute(route) && sideKeyOf(route) === activeKeyOfRoute(route)) return 'none';   // 꺼 둔 화면의 목록은 받을 수 없다(blocked-screen.ts)
   return obImport && isWelcomeRoute(route) ? 'none' : sideOwnerOfRoute(route, sideKeyOf(route));
 }
 /* ── #5058 처음 설정 잠금 — [연결할게요] 뒤 리브와 앱을 잇는 대화까지가 한 처음 설정이다(원준님 2026-10-27) ─────────────
@@ -1270,7 +1272,7 @@ const relist = async (only?: 'sessions'): Promise<void> => {
 /** 앱 화면에 건네는 것(app-ui.ts ShellHost). */
 /** 주소가 가리키는 화면 — routeKey 가 접지 않는 앱(가져오기 등)도 첫 마디로 접는다. */
 const screenOf = (route: string): string => routeKey(route).replace(/^raw:([^/?]*).*/, '$1');
-const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
+const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, props: appPropertiesButton, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
   back: () => tabsApi?.returnToSource(tab) ?? false,
   lock: (on) => { if (!!tab.setupLock === on) return; tab.setupLock = on; if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } },
   //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — 앱빌더 ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).
@@ -1671,7 +1673,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   const p = segs[0] || '';
   const key = routeKey(route);
   if (key.startsWith('raw:')) { const hint = routeTitleHint.get(key); if (hint) return { title: hint, noAside: true }; }
-  const blocked = blockedTitle(routeScreen(route));
+  const blocked = blockedRoute(route);
   if (blocked) return { title: blocked, noAside: true };   // 화면이 뜨지 않아 제 이름을 나중에 알려 줄 수 없다
   const productTitle = productTabTitle(route);
   if (productTitle) return { title: productTitle, noAside: p !== 'archive' };   // 지난 세션은 곁칸이 '안에 든 것'을 보여 준다(#1851 → #1850 안 A)
@@ -2025,7 +2027,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
     tabsApi?.routed(tab); void renderRoute(tab, restored); return;
   }
   markActive(activeNavKey(page, page === 's' ? decodeURIComponent(segs[1] || '') : segs[1]));
-  if (!productOn(state.me, routeScreen(tab.route))) {
+  if (!routeOn(state.me, tab.route)) {
     leaveAppScreen(tab.center);
     tab.center.replaceChildren(blockedScreen(routeScreen(tab.route)));
     tab.aside.replaceChildren();
@@ -3958,7 +3960,8 @@ window.addEventListener(SESSION_LEFT_EVENT, (e: Event) => {
 //  나오므로, 인원이 변한 순간 사이드바를 다시 그리지 않으면 '개인'이라 적힌 채로 둘이 쓰는 화면이 된다.
 //  switcher 가 main 을 직접 import 하면 순환이라 위와 같은 이유로 이벤트로 받는다.
 document.addEventListener('lively:ws-people-changed', () => { drawSide(); });
-// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다.
+// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다. 액자 안에서 바꾼 것도 듣는다.
+followAppChanges();
 window.addEventListener('lively:app-enabled', (event: Event) => {
   const change = (event as CustomEvent).detail;
   if (!change?.id || !tabsApi) return;
@@ -3966,7 +3969,7 @@ window.addEventListener('lively:app-enabled', (event: Event) => {
   void primeInstalledApps().then(() => drawRail());
   for (const tab of tabsApi.tabs) {
     if (tab.route.startsWith('#/s/')) continue;
-    const open = productOn(state.me, routeScreen(tab.route));
+    const open = routeOn(state.me, tab.route);
     // 켰으면 꺼져 있다고 안내하던 화면만 다시 그린다.
     if (change.enabled ? open && tab.center.querySelector(':scope > [data-blocked]') : !open || tab.appId === change.id) void renderRoute(tab);
   }

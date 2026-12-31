@@ -169,6 +169,16 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
     chk("담당을 부를 수 있는 동료에게도 업무 열람 권한이 없으면 이름과 개수를 모두 숨긴다",
       group(hidden,"agents").some(i=>i.name==="편집") && !rulesFor(hidden).length &&
       !/digest|호출 규칙|overlap/.test(JSON.stringify(hidden)));
+    const [{owner_member:maker}] = await sql(W1,"SELECT owner_member FROM org_app WHERE id=$1",[app]);
+    const owned = async (member,tok) => { await sql(W1,"UPDATE org_app SET owner_member=$2 WHERE id=$1",[app,member]); return group(await detail(tok),"impact"); };
+    const asSponsor = await owned("sp",sponsor), asColleague = await owned(who,colleague);
+    await sql(W1,"UPDATE org_app SET owner_member=$2 WHERE id=$1",[app,maker]);
+    const line = (items,name) => items.find(i=>i.name===name)?.reason;
+    chk("앱을 끌 수 있는 책임자에게 멈추는 업무와 호출 규칙을 종류별로 알리고, 업무를 볼 수 없으면 건수만 알린다",
+      /편집의/.test(line(asSponsor,"업무 2건")) && /편집의 .+ 3건/.test(line(asSponsor,"호출 규칙 4건")) &&
+      !asSponsor.some(i=>i.name.includes("작동하지 않습니다")) &&
+      line(asColleague,"업무 2건")==="볼 권한이 없는 항목 2건" && line(asColleague,"호출 규칙 4건")==="볼 권한이 없는 항목 4건" &&
+      line(asColleague,"담당 에이전트 1건")==="편집", [asSponsor,asColleague]);
     await sql(W1,"UPDATE agent_work_trigger SET archived=true WHERE agent_key=$1 AND key='overlap'",[key]);
     const afterArchive = await detail(sponsor);
     await sql(W1,"UPDATE agent_work_trigger SET archived=false WHERE agent_key=$1 AND key='overlap'",[key]);

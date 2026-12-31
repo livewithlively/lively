@@ -65,13 +65,13 @@ test("숨긴 하위 기능과 직접 만든 앱을 구분하고 제품 앱의 �
     assert.equal(isBuiltinModule({ ...row(id), source: { kind:"builtin", overrides_builtin:true } }), false);
   }
 });
-test("브라우저를 끄거나 기존 암호 설정을 끄면 암호 기능을 허용하지 않는다", async () => {
+test("암호 관리는 웹 브라우저를 꺼도 쓰고, 관리자 설정과 등록부 중 하나라도 끄면 닫는다", async () => {
   const { productStates } = await import("./product-packages.js");
-  for (const [browser,vault,passwords] of [[false,true,true],[true,false,true],[true,true,false],[true,true,true]]) {
+  for (const [browser,vault,passwords] of [[false,true,true],[true,false,true],[true,true,false],[true,true,true],[false,true,false]]) {
     const rows = [row("browser","builtin",browser), row("passwords","builtin",passwords)];
     const p = productStates(rows, {vault,agentRecord:true,agile:true,optionalOff:false}).find(a => a.id === "browser")!;
     assert.equal(p.enabled,browser);
-    assert.equal(p.modules.passwords,browser && vault && passwords);
+    assert.equal(p.modules.passwords,vault && passwords);
   }
 });
 
@@ -104,11 +104,22 @@ test("필수 앱에 남은 꺼짐과 설치 상태는 화면을 닫지 않고, �
       assert.equal(productStopped(row(id, "builtin", enabled, status)), false, id + " " + status);
       assert.equal((await states([row(id, "builtin", enabled, status)])).find(p => p.id === id)?.enabled, true, id + " " + status);
     }
-    for (const id of ["connect", "dashboard", "learn", "browser", "builder", "sources", "distill", "archive"]) {
+    for (const id of ["connect", "dashboard", "learn", "browser", "builder", "passwords"]) {
       assert.equal(productStopped(row(id, "builtin", enabled, status)), true, id + " " + status);
     }
-    assert.equal((await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")?.enabled, false);
+    // 필수 앱 안의 기능은 사람이 끈 값만 따른다. 설치가 끝나지 않은 표시는 켜기로 풀 수 없으므로 화면을 닫지 않는다.
+    for (const id of ["sources", "distill", "archive", "agile"]) {
+      assert.equal(productStopped(row(id, "builtin", enabled, status)), !enabled, id + " " + status);
+    }
+    const connect = (await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")!;
+    assert.equal(connect.enabled, false);
+    assert.equal(!!connect.waiting, enabled, "켜 둔 채 설치가 끝나지 않은 앱만 켜기로 열 수 없다고 알린다. " + status);
     // 같은 이름으로 만든 웍스 앱은 필수 앱이 아니다.
     assert.equal(productStopped(row("projects", "inline", enabled, status)), true);
   }
+});
+test("설치하지 않은 선택 앱은 켜기로 열 수 없다고 알리고, 쓰는 앱과 필수 앱에는 알리지 않는다", async () => {
+  const waits = async (rows: ReturnType<typeof row>[]) => (await states(rows, { optionalOff: true })).filter(p => p.waiting).map(p => p.id);
+  assert.deepEqual(await waits([]), ["builder"]);
+  assert.deepEqual(await waits([row("builder", "builtin", false), row("connect"), row("company-brain", "builtin", true, "failed")]), []);
 });

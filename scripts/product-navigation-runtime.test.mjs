@@ -211,6 +211,12 @@ async function run() {
   check(P.visibleApps().find(a => a.title === '에이전트')?.href === '#/app/terminal', '담당을 꺼도 앱 찾기에서 세션 목록으로 열림');
   config('agent-record').modules.agents = undefined;
   me.agent_record = true;
+  config('company-brain').modules.distill = false;
+  show('#/knowledge');
+  check(!href('수집 · 증류') && href('AI 주입기 설정') === '#/context/deliver' && href('세션 기록') && href('지식 소환'), '수집 · 증류를 꺼도 전달 설정, 세션 기록, 지식 소환 메뉴 유지');
+  check(['#/context/deliver', '#/context/deliver/injection?from=settings', '#/context/records', '#/context/recall?q=1'].every(route => P.routeOn(me, route)) &&
+    !P.routeOn(me, '#/context') && !P.routeOn(me, '#/context/distill') && !P.routeOn(me, '#/context/delivery'), '수집 · 증류를 꺼도 전달 설정과 기록 화면은 열림');
+  config('company-brain').modules.distill = undefined;
   // 수집 · 증류의 화면은 이 메뉴의 보기다. 액자 안에 앱 머리를 한 번 더 세우지 않는다.
   const picked = () => views().filter(a => a.getAttribute('aria-current') === 'page').map(a => a.textContent).join();
   show('#/context');
@@ -281,8 +287,10 @@ async function run() {
   me.vault = true;
   config('browser').modules.passwords = true;
   check(P.appShown(P.appByKey('passwords')), '암호 관리 허용');
+  check(!P.visibleApps().some(a => a.key === 'passwords'), '암호 관리는 웹 브라우저 안에서 고름');
   config('browser').enabled = false;
-  check(!P.appShown(P.appByKey('passwords')), '브라우저 사용 중지 반영');
+  check(P.appShown(P.appByKey('passwords')) && !P.productOn(me, 'browser'), '웹 브라우저를 꺼도 암호 관리는 그대로 엶');
+  check(P.visibleApps().find(a => a.key === 'passwords')?.route === 'passwords', '웹 브라우저를 끄면 암호 관리를 앱 찾기에서 따로 엶');
   return true;
 }
 const styles = ['../public/styles/40-v2.css', '../public/styles/47-v2-rail.css', '../public/styles/91-controls.css', '../apps/builtin/agile/ui/agile.css']

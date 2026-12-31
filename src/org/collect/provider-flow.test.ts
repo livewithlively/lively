@@ -129,6 +129,7 @@ async function fakeQuery(sqlIn: unknown, p: unknown[] = []): Promise<{ rows: Arr
     const v = (r.plan as { provider?: unknown } | null)?.provider;
     return done([{ provider: v === undefined || v === null ? null : typeof v === "string" ? v : JSON.stringify(v) }]);
   }
+  if (sql.startsWith("SELECT id, source, enabled, status FROM org_app WHERE")) return done();   // 앱 등록 행이 없으면 가져오기는 켜져 있다
   if (sql === "SELECT allow_member_ai_connectors FROM org_runtime_config WHERE id=1") return done([{ allow_member_ai_connectors: true }]);
   if (sql === "SELECT collect_chatgpt_enabled FROM org_runtime_config WHERE id=1") return done([{ collect_chatgpt_enabled: chatgptEnabled }]);
   // ── member_ai_connector(_scan) ──

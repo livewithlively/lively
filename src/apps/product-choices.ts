@@ -5,6 +5,7 @@ import { toolCandidates } from "../mcp/mcp-surface.js";
 import { productAssetOwner, productToolOwner } from "./provider.js";
 import { keptTools } from "./product-access.js";
 import { PRODUCT_PACKAGES, productStopped } from "./product-packages.js";
+import { optionalAppGate } from "./optional-package-gate.js";
 
 export type ProductChoice = {
   app:string; live:boolean; mode:"limit"|"off"; tools:string[]; assets:string[];
@@ -16,7 +17,9 @@ export function selectProducts(rows:readonly ProductChoice[], disabled:readonly 
   const choices=new Map(rows.map(r=>[r.app,r]));
   function allows(owner:string|null, field:"tools"|"assets", name:string) {
     if (!owner || !packages.has(owner)) return true;
-    if (off.has(owner)) return false;
+    // 웍스에서 끈 앱은 관문과 같은 판정으로 닫는다. 가져오기를 꺼도 연결 관리, 자격 회수, 공용 봇은 남는다.
+    if (field==="tools" ? optionalAppGate.needs(name).some(app=>off.has(app)) : off.has(owner)) return false;
+    // 사람이 담당에서 뺀 앱은 그 앱의 도구를 모두 닫는다.
     const choice=choices.get(owner);
     return !choice || (choice.live && choice.mode==="limit" && choice[field].includes(name));
   }

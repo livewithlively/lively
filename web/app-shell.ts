@@ -78,7 +78,7 @@ export { mountAdminPanel } from './v2/admin-app.js';   // #6702 관리 패널 �
 export { runAi } from './v2/ai-connected.js';
 export { type DismissedSession, getAppInstance, listDismissedSessions, restoreDismissedSessions } from './v2/app-instance.js';
 export { changeAppEnabled, confirmAppChange } from './app-impact.js';
-export { openAppProperties } from './v2/app-properties.js';
+export { appPropertiesButton, openAppProperties } from './v2/app-properties.js';
 export { appStateOf } from './v2/app-session.js';
 export { type AppUiFrame, ensureReviewProbe, markReviewProbe, mountAppUiFrame, reloadAppFrames } from './v2/app-ui.js';
 export { fetchAppVersions, revertApp } from './v2/app-versions.js';

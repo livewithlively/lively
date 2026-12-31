@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { parseAppManifest } from "./manifest.js";
 import { validateDependencies, resolveDeclarations } from "./app-contributions.js";
+import { builtinAppsRoot } from "./builtin-root.js";
 
 function app(id: string, extra: Record<string, unknown> = {}) {
   return { id, title: id, version: "1.2.0", harness: {}, ...extra };
@@ -114,4 +117,12 @@ test("업무·호출 이름 중복, 없는 업무나 다른 종류의 호출, �
   for (const key of ["x.", "x..y", ".x", "x/y","task.1","x." + "a".repeat(63)]) {
     assert.throws(() => parseAppManifest(app("aa", { provides: { events: [{...signal,key}] } })));
   }
+});
+
+test("기본 앱이 추천하는 담당은 이름마다 한 앱만 추천한다", () => {
+  const root = builtinAppsRoot(), offers = readdirSync(root).filter(id => existsSync(path.join(root, id, "lively-app.json"))).flatMap(id =>
+    (parseAppManifest(JSON.parse(readFileSync(path.join(root, id, "lively-app.json"), "utf8"))).provides?.agents ?? []).map(a => [a.key, id]));
+  assert.ok(offers.length);
+  assert.equal(new Set(offers.map(([key]) => key)).size, offers.length, JSON.stringify(offers));
+  assert.deepEqual(offers.filter(([key]) => key === "knowledge-keeper"), [["knowledge-keeper", "company-brain"]]);
 });

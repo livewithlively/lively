@@ -277,8 +277,10 @@ try {
   const agileOnly = await setSwitch(loginA, { agile: true });
   chk("★ W27 agile 만 보내면 에이전트는 끈 채로 두고 애자일의 꺼짐만 푼다", agileOnly.status === 200 && agileOnly.json?.enabled === false && agileOnly.json?.changed === true && (await agentRecordEnabled()) === false && (await appRow("agile")).enabled === true, [agileOnly, await appRow("agile")]);
   const agileOff = await setSwitch(loginA, { agile: false });
-  chk("W27 애자일만 끈다 — 에이전트 스위치를 따로 보내지 않아도 된다", agileOff.status === 200 && agileOff.json?.changed === true && (await itemsPool.query(`SELECT agile FROM org_runtime_config WHERE id=1`)).rows[0].agile === false, agileOff);
-  await setSwitch(loginA, { enabled: true, agile: true });
+  chk("W27 애자일만 끈다 — 에이전트 스위치를 따로 보내지 않아도 된다", agileOff.status === 200 && agileOff.json?.changed === true && agileOff.json?.agile === false && (await itemsPool.query(`SELECT agile FROM org_runtime_config WHERE id=1`)).rows[0].agile === false, agileOff);
+  await setSwitch(loginA, { enabled: true });
+  const agileOn = await setSwitch(loginA, { agile: true });
+  chk("W27 저장한 뒤의 애자일 상태를 응답으로 알린다", agileOn.status === 200 && agileOn.json?.agile === true && agileOn.json?.enabled === true, agileOn);
   await itemsPool.query(`DELETE FROM org_app WHERE id = 'agile'`);
   const a1 = await audits();
 
