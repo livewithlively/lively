@@ -68,7 +68,7 @@ const authorityNames = new Map(Object.entries({
 const closedNames = new Map(Object.entries({
   stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
   quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
-  unsent: '대화에 전달되지 않았습니다.',
+  unsent: '대화에 전달되지 않았습니다.', silent: '내 컴퓨터에서 오던 보고가 끊겼습니다.',
 }));
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',

@@ -35,6 +35,7 @@ import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 �
 } from "./headless-login-service.js";
 import { logger } from "../log.js";
 import { applyNotice, eventRef, observeInput, observeRestore, recordNotice, requireHandoffReclaim } from "../agent-runtime/session-ledger.js";
+import { reportLocal } from "../agent-runtime/local-session.js";
 import { carrySessionDismissals, carrySessionParticipation, closeSessionAppInstances } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954)
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
 import { hereSlug, notifyAccountOf } from "../v6/notify-scope.js";
@@ -2815,6 +2816,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
 
   app.post("/api/ui/terminal/sessions/:id/active", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    if (reportLocal(String(req.params.id), userOf(req), req.headers, "phase", (req.body ?? {}) as Record<string, unknown>)) { res.json({ ok: true }); return; }
     const id = req.params.id, came = Date.now();
     const raw = ((req.body ?? {}) as Record<string, unknown>).state;
     const phase = isReportedPhase(raw) ? raw : undefined;   // 모르는 값은 조용히 무시(활동 보고만) — 훅이 앞서갈 수 있다
@@ -2926,6 +2928,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const id = String(req.params.id ?? "");
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
     const source=(req.body ?? {}) as Record<string,unknown>;
+    if (reportLocal(id, userOf(req), req.headers, "asked", source)) { res.json({ ok: true }); return; }
     const me = idOf(userOf(req)), request=eventRef(source.request_ref), reference=eventRef(source.input_ref), attempt=eventRef(source.attempt_ref);
     const {reportScheduled,heardOwn}=await import("../agent-runtime/dispatched-turn.js");
     if(request?.startsWith("schedule.")) {
@@ -3069,6 +3072,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  사망으로 못 떠 표시 없음 → '복원 가능·중단됨'). owner-gated(markSessionExited) — 남의 세션엔 못 찍는다. best-effort(fire-and-forget).
   app.post("/api/ui/terminal/sessions/:id/exited", auth, wrap(restoreSerial.wrap(sessionEditKey, async (req: express.Request, res: express.Response) => {
     res.setHeader("Cache-Control", "no-store");
+    if (reportLocal(String(req.params.id), userOf(req), req.headers, "ended", (req.body ?? {}) as Record<string, unknown>)) { res.json({ ok: true }); return; }
     const reason = String(((req.body ?? {}) as Record<string, unknown>).reason ?? "").trim().slice(0, 64);
     const ok = await writeEndReport(req, client => markSessionExited(req.params.id, idOf(userOf(req)), reason, client));
     if (ok) void recordNotice(String(req.params.id), () => applyNotice(String(req.params.id), idOf(userOf(req)), { action: "cancel" }));

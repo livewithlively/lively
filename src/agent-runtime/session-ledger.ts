@@ -18,6 +18,7 @@ import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
 import { HttpError } from "../http-error.js";
+import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
 import { leftOpen, transferNotice, turnTransition, unheard, type ClosedWhy, type RunningTurn, type TurnNotice,type RequestLink } from "./turn-life.js";
 import type { Transfer } from "./turn-transfer.js";
 
@@ -101,6 +102,7 @@ export async function observeInput(st: TurnState, raw: unknown, local = false, a
   const event=eventRef(raw) ?? randomUUID();
   const plan=await observedPlan(st,event,local);
   if(!plan) return;
+  if(local) await recordEntry(plan); // 서버가 열지 않은 대화는 첫 보고가 접수다
   await applyNotice(st.id, st.owner, {
     action:"submit",event,attempt,agent:plan.agentKey,harness:st.harness,node:st.node_id ?? null,
     responseRef:link.responseRef,request:eventRef(link.request) ?? (link.kind==="request" ? event : undefined),kind:link.kind,cut:link.cut,
@@ -175,6 +177,29 @@ export async function closeUnheard(session?:string): Promise<void> {
   for (const {seat,queued,...turn} of rows as (OpenTurn & {seat:string;queued:string|null})[])
     if (queued==="removed" || queued==="failed") await closeTurns(seat,[turn],queued==="removed" ? "cancelled" : "failed","unsent");
     else await closeTurns(seat,[turn],"interrupted","no_receipt");
+}
+
+/** 직접 연 대화는 그 컴퓨터가 꺼지면 말없이 끊긴다. 이만큼 아무 보고가 없으면 닫는다. */
+export const SILENT_MS=2*60*60_000;
+export async function closeSilent(): Promise<void> {
+  const {rows}=await itemsPool.query(`SELECT s.session_id AS seat,r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state
+    FROM session_run r JOIN session_run_segment s ON s.run_id=r.id AND s.ended_at IS NULL
+    WHERE r.source='local' AND r.ended_at IS NULL AND r.updated_at<=clock_timestamp()-make_interval(secs=>$1::float8/1000) ORDER BY r.id LIMIT 200`,[SILENT_MS]);
+  for (const {seat,...turn} of rows as (OpenTurn & {seat:string})[])
+    if (isExternalExecutionSessionId(seat)) await closeTurns(seat,[turn],"interrupted","silent");
+}
+/** 직접 연 대화에서 보고가 왔다. 마지막 보고 시각을 적고, 보고가 끊겨 닫았던 요청이면 이어 연다. */
+export function heardLocal(session:string,owner:string): Promise<void> {
+  return withTx(async c=>{
+    await lockTurn(c,session);
+    const row=await single(c,`SELECT id,ended_at IS NOT NULL AS over,settings->>'closed' AS closed FROM session_run
+      WHERE session_id=$1 AND owner=$2 ORDER BY id DESC LIMIT 1 FOR UPDATE`,[session,owner]);
+    if (!row || (row.over && row.closed!=="silent")) return;
+    if (row.over) await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=NULL
+      WHERE id=(SELECT id FROM session_run_segment WHERE run_id=$1 ORDER BY n DESC LIMIT 1)`,[row.id]);
+    await dataStores.agents(c).query(`UPDATE session_run SET state=CASE WHEN ended_at IS NULL THEN state ELSE 'running' END,ended_at=NULL,
+      settings=settings-'closed',updated_at=clock_timestamp() WHERE id=$1`,[row.id]);
+  });
 }
 
 /** 오래 열린 탭이 담당을 되돌렸거나 이미 재개한 세션을 닫지 않게 보관 직전에 재확인한다. */
