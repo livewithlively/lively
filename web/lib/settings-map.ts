@@ -145,7 +145,7 @@ export const SETTINGS_ELSEWHERE: ReadonlyArray<{ label: string; where: string; h
   { label: '코드 저장소', where: '가져오기', href: '#/connect/_git', aka: ['레포', 'git', 'github', 'SSH 키'] },
   { label: '데이터베이스', where: '가져오기', href: '#/connect/_db', aka: ['DB 데이터소스', '테이블 범위', '마스킹'] },
   { label: '외부 앱 연결', where: '가져오기', href: '#/connect', aka: ['외부 서비스 관리', '슬랙', '노션', '구글', '클릭업'] },
-  { label: '위키 내보내기', where: '가져오기 / 노션', href: '#/connect/notion', aka: ['위키 아웃바운드', '피드'] },
+  { label: '지식 내보내기', where: '가져오기 / 노션', href: '#/connect/notion', aka: ['위키 내보내기', '위키 아웃바운드', '피드'] },
   { label: '프로젝트 내보내기', where: '가져오기 / 클릭업', href: '#/connect/clickup', aka: ['프로젝트 아웃바운드'] },
 ];
 

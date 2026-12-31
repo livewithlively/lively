@@ -170,7 +170,7 @@ function paint(host: HTMLElement, route: string): void {
   const now1 = sc.kind === 'all' ? '전체 문서' : sc.kind === 'index' ? '인덱스' : sc.cat === 'none' ? '분류 없음' : cat ? cat.name : '분류';
   const week = ld && !ld.loading && !ui.q && !ui.type ? weekNewCount(rows, now, ld.hasMore) : null;
   const top = el('div', { class: 'v2-sa-top' },
-    el('a', { class: 'crumb', href: '#/knowledge', text: '위키' }), el('span', { class: 'sl', text: '/' }),
+    el('a', { class: 'crumb', href: '#/knowledge', text: '지식' }), el('span', { class: 'sl', text: '/' }),
     el('b', { class: 'now', text: now1 }),
     ld && ld.at ? el('span', { class: 'desc', text: `${fmt(ld.total)}개` + (week ? ` · 이번 주 +${fmt(week)}` : '') }) : null);
 

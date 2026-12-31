@@ -78,7 +78,7 @@ const SECTIONS: SecDef[] = [
   //  'inbox'(확인할 것)는 #4180 에서 뺐다 — 저장된 구역·순서에 남은 옛 키는 init()·normalizeOrder 가 조용히 떨어뜨린다.
   { key: 'sess', label: '세션 목록', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26). 이름은 #4233(원준 2026-09-27)에서 「AI 세션」에서 바뀌었다 — 이 구역은 «지금까지 만든 세션을 모아 보고 찾는 자리» 다
   { key: 'proj', label: '프로젝트', tab: 'projects2', icon: 'proj' },
-  { key: 'wiki', label: '위키', tab: 'knowledge', icon: 'wiki' },
+  { key: 'wiki', label: '지식', tab: 'knowledge', icon: 'wiki' },
 ];
 //  구역이 아닌 '갈 곳' — 누르면 그 화면으로 가지만 사이드바는 바뀌지 않는다. 활성은 주소(activeKey)로 판정.
 interface LinkDef { key: string; label: string; route: string; tab: string | null; icon: string }

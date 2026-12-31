@@ -168,8 +168,8 @@ export function knDocPart(ctx: PartCtx): Part {
     const backBtn = depth > 1 ? el('button', {
       class: 'pn-knr-back', type: 'button', onclick: () => back(), title: '앞 문서로 돌아갑니다',
     }, pnIcon('chevL', 'pn-i sm'), el('span', { text: '뒤로' })) as HTMLElement : null;
-    const wiki = el('a', { class: 'pn-knr-open', href: knHref(k.name), title: '위키에서 열기. 전체를 읽거나 고칠 때 씁니다' },
-      pnIcon('wiki', 'pn-i sm'), el('span', { text: '위키에서 열기' })) as HTMLElement;
+    const wiki = el('a', { class: 'pn-knr-open', href: knHref(k.name), title: '지식에서 열기. 전체를 읽거나 고칠 때 씁니다' },
+      pnIcon('wiki', 'pn-i sm'), el('span', { text: '지식에서 열기' })) as HTMLElement;
     //  본문 링크로 따라온 문서는 줄의 제목이 없다 — 받기 전까지 머리를 비워 둔다(슬러그를 제목처럼 세우지 않는다).
     const titleEl = el('h2', { class: 'pn-knr-t', text: k.title ? knTitle(k.title, k.name) : '' });
     const head = el('header', { class: 'pn-knr-head' }, titleEl);
@@ -189,7 +189,7 @@ export function knDocPart(ctx: PartCtx): Part {
     if (!kd) {
       replaceKids(body, el('div', { class: 'pn-knr-err', role: 'status' },
         el('p', { text: '내용을 불러오지 못했습니다.' }),
-        el('a', { class: 'btn btn-sm', href: knHref(k.name) }, el('span', { text: '위키에서 열기' }))));
+        el('a', { class: 'btn btn-sm', href: knHref(k.name) }, el('span', { text: '지식에서 열기' }))));
       if (!k.title) note(k.name, '');
       return;
     }

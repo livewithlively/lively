@@ -425,7 +425,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
             el('div', { class: 'dlv-tokens' },
               tokenRow('${team}', '우리 팀', '보는 사람이 속한 팀 이름'),
               tokenRow('${categories}', '카테고리 지도', '전 카테고리(주제) 목록'),
-              tokenRow('${wiki}', 'WIKI 인덱스', '핀 꽂은 지식의 제목·소환키(본문 제외)',
+              tokenRow('${wiki}', '지식 인덱스', '핀 꽂은 지식의 제목·소환키(본문 제외)',
                 el('a', { class: 'dlv-link', href: '#/knowledge?indexed=1', glyph: '핀 보기 →' })))),
           hookBox(['SessionStart']))),
 

@@ -63,7 +63,7 @@ function clsEnsureStyles(): void {
 export async function renderClassificationReview(view: HTMLElement): Promise<void> {
   const host = el('div', {});
   const back = el('div', { class: 'wk-src-filters', style: 'justify-content:flex-end' },
-    el('a', { class: 'wk-sec-act', href: '#/knowledge', glyph: '← 위키' }));
+    el('a', { class: 'wk-sec-act', href: '#/knowledge', glyph: '← 지식' }));
   view.replaceChildren(el('div', { class: 'wk-plainpad' }, back, host));
   await classificationPanel(host);
 }

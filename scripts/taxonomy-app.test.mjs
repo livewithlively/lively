@@ -93,8 +93,8 @@ if (lib) {
 const APPS = read("web/v2/apps.ts");
 const appsTable = cut(APPS, "export const APPS", "\n];");
 const appRow = (appsTable.split("\n").find((l) => /key:\s*'taxonomy'/.test(l)) || "");
-ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류 편집'/.test(appRow) && /hidden:\s*true/.test(appRow),
-  "W1 앱 표에 「분류 편집」(route taxonomy · 아이콘 tags) 줄이 남아 있고 숨겨져 있다(지우면 빌트인 패키지가 앱 찾기에 도로 선다)");
+ok(/kind:\s*'native'/.test(appRow) && /route:\s*'taxonomy'/.test(appRow) && /icon:\s*'tags'/.test(appRow) && /title:\s*'분류'/.test(appRow) && /hidden:\s*true/.test(appRow),
+  "W1 앱 표에 「분류」(route taxonomy · 아이콘 tags) 줄이 남아 있고 숨겨져 있다(지우면 빌트인 패키지가 앱 찾기에 도로 선다)");
 ok(/tags:\s*ICONS\.tags/.test(APPS) && /'tags'/.test(cut(APPS, "export interface AppDef", "\n}")), "W1 앱 아이콘 유니온 · 선 아이콘 표에 tags");
 ok(/ROUTE_ALIAS[^=]*=\s*\{[^}]*categories:\s*'#\/taxonomy'/.test(APPS) && !/categories:\s*'context'/.test(code(APPS)), "W2 새 셸에서 #/categories 는 액자가 아니라 #/taxonomy 로 간다");
 let mani = null; try { mani = JSON.parse(read("apps/builtin/taxonomy/lively-app.json")); } catch { /* 빨간불 */ }
@@ -121,7 +121,7 @@ ok(/const landing = page === 'app' && segs\[1\] === 'projects2'[^;]+: null;\s*co
 ok(/if \(p === 'taxonomy'\) return 'taxonomy';/.test(read("web/v2/tabs.ts")), "W1 분류체계는 한 창(탭 키 하나)");
 const SIDE = read("web/v2/side.ts");
 //  #6689 — 분류 편집은 위키 구역의 화면이다(lib/side-owner DOOR). 줄은 앱 폴더가 준다. 실제로 서는 모양은 app-side-foot-phone.test.mjs F8 이 브라우저로 잰다.
-ok(/if \(sec === 'wiki' && sideKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류 편집'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
+ok(/if \(sec === 'wiki' && sideKey\(\) === 'taxonomy'\) \{[^}]*renderAppSection\('taxonomy', '분류'\)/.test(SIDE) && /taxonomy: 'wiki'/.test(read("web/lib/side-owner.ts")),
   "W4 분류 편집은 위키 구역에 서고 사이드바 줄은 앱이 준다");
 ok(/aka:\s*\[[^\]]*'분류체계'/.test(appsTable.split("\n").find((l) => /key:\s*'knowledge'/.test(l)) || ""), "W4 「분류체계」 로 찾으면 위키가 나온다(aka)");
 const LF = code(read("web/projects/list-forms.ts"));

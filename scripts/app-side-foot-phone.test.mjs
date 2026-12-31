@@ -368,8 +368,8 @@ check(S.sources && (S.sources.footH === 0 || S.sources.footH === null) && S.taxo
 check(S.builder && S.builder.footH > 0, "F7 문이 있는 발치(앱빌더)는 선다(경계)", String(S.builder && S.builder.footH));
 {
   const T = F.f8 || {}, B = T.before || {}, E = T.edit || {}, A = T.after || {}, N = T.off || {};
-  same([B.app, B.name, B.rows], [null, "위키", ["결제", "배포"]], "F8 위키 화면은 위키 사이드바");
-  same([E.app, E.name, E.done], ["taxonomy", "분류 편집", ["#/knowledge"]], "F8 분류 편집은 앱이 준 줄로 서고 [완료] 가 위키로 돌아간다");
+  same([B.app, B.name, B.rows], [null, "지식", ["결제", "배포"]], "F8 지식 화면은 지식 사이드바");
+  same([E.app, E.name, E.done], ["taxonomy", "분류", ["#/knowledge"]], "F8 분류는 앱이 준 줄로 서고 [완료] 가 지식으로 돌아간다");
   same(A.rows, ["결제와 정산", "배포"], "F8 고치고 돌아온 위키는 새로고침 없이 새 이름을 보인다");
   same([N.app, N.done], ["taxonomy", []], "F8 위키를 끈 워크스페이스에는 [완료] 가 없다");
 }

@@ -1466,7 +1466,7 @@ function render(): void {
   if (sec === 'sess') { renderSessions(); return; }
   if (sec === 'proj') { renderProjects(); return; }
   //  #6689 분류 편집(#/taxonomy)은 위키의 한 화면이다 — 구역은 위키 그대로고(레일도 위키가 켜진다), 줄은 앱 폴더(apps/builtin/taxonomy)가 준다.
-  if (sec === 'wiki' && sideKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류 편집'); return; }
+  if (sec === 'wiki' && sideKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류'); return; }
   if (sec === 'wiki') { renderWiki(); return; }
   renderHomeApps();
 }
@@ -1491,7 +1491,7 @@ function wsHead(): HTMLElement {
   const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
   return el('div', { class: 'v2-side-wshd' },
     stackTile({ small: true, label: true }),
-    el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '화면 바꾸기(홈, 세션 목록, 프로젝트, 위키, 리브)',
+    el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '화면 바꾸기(홈, 세션 목록, 프로젝트, 지식, 리브)',
       onclick: (e: Event) => openSectionMenu(e.currentTarget as HTMLElement) },
       icon(cur.icon, 'v2-ic'), el('span', { class: 'v2-secdd-t', text: cur.label }),
       el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })));
@@ -1540,7 +1540,7 @@ function renderAppSection(id: 'sources' | 'taxonomy' | 'builder', name: string):
     ...topBits(navEl, navHost),
     el('section', { class: 'v2-app-space', 'data-app': id, 'aria-label': name }, secHead(name, s.count, ...s.acts,
       //  #6689 위키로 돌아가는 문 — 위키의 [편집] 과 짝이다. 위키를 끈 워크스페이스엔 갈 데가 없어 두지 않는다.
-      id === 'taxonomy' && navOn('knowledge') !== false ? el('a', { class: 'v2-kedit', href: '#/knowledge', title: '위키로 돌아갑니다' }, el('span', { text: '완료' })) : null), ...s.top, listEl),
+      id === 'taxonomy' && navOn('knowledge') !== false ? el('a', { class: 'v2-kedit', href: '#/knowledge', title: '지식으로 돌아갑니다' }, el('span', { text: '완료' })) : null), ...s.top, listEl),
     //  레일을 숨겼으면 레일 발치의 [앱] · [나] 가 내려온다(appFoot → footRow) — 그 [앱] 이 같은 앱 찾기라 이 줄은 그때 두지 않는다.
     appFoot(!s.findApps || railIsHidden() ? null : el('button', { class: 'v2-nav v2-foot-link', type: 'button', title: s.findApps, onclick: () => openLaunchpad() },
       icon('apps', 'v2-nav-ic'), el('span', { class: 'n', text: '앱 찾기' }))));
@@ -1849,7 +1849,7 @@ function renderSessions(): void {
 //   · 줄은 액자 안 앱이 보낸다(hist-side.ts) — 그 앱의 「세션 목록」 탭이 보이는 줄이라 사이드바의 수와 본문의 수가 같다.
 //   · 묶는 기준은 시간별 · 남긴 것별 · 상태별 · 묶지 않음, 시간별은 이번 주 다음을 달마다, 카드 안 줄은 많은 순(lib/hist-scope.ts 머리말).
 //   · 고른 것을 다시 누르면 풀린다(전체로). 고른 범위는 본문의 세 탭에 함께 걸리고 본문 머리의 빵부스러기가 말한다.
-//  발치의 「세션 목록」은 세션 목록 발치의 「세션 이력」과 짝이다 — 두 화면을 오가는 문.
+//  세션 목록과는 화면 위 제품 메뉴의 「목록」 「이력」으로 오간다(#6933).
 const histMore = new Set<string>();
 /** 접힌 카드를 펼친 기준 — 페이지 수명. */
 const histCardsOpen = new Set<string>();
@@ -2625,8 +2625,8 @@ function renderWiki(): void {
 
   host.replaceChildren(
     ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space', 'aria-label': '위키' },
-      secHead('위키', total || null,
+    el('section', { class: 'v2-app-space', 'aria-label': '지식' },
+      secHead('지식', total || null,
         el('a', { class: 'v2-app-new', href: '#/knowledge/new', 'aria-label': '새 문서', title: '새 문서 쓰기' },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })))),
       el('nav', { class: 'v2-kviews', 'aria-label': '문서 모아 보기' },

@@ -15,7 +15,7 @@
 //   G4 앱 표(APPS)의 icon 이 전부 appIcon 의 표와 앱 아이콘 이름에 있다
 //   G5 우클릭 메뉴 줄의 icon: '이름' 이 전부 표에 있다
 //   G6 그림 표가 한 곳뿐이다(panes-kit · connect · side 에 path 표가 없다)
-//   G6 사이드바 「세션 이력」 줄도 표의 그림을 쓴다
+//   G6 사이드바 머리의 「세션 이력」도 표의 그림을 쓴다(발치 줄은 #6933 에서 제품 메뉴로 모았다)
 //   H1 앱 화면 머리: 「수집 · 증류」 머리는 표의 ctx 를 그리고 획은 토큰(--ic-stroke)을 읽는다. 「사용 가이드」 머리는 표의 learn 을 그린다
 //   H2 통합검색의 종류 아이콘(프로젝트 · 지식 · 자료 · 세션 · 세션 이력)이 표의 그림이다
 //   H3 종(알림): [나] 창의 「알림」 · 태스크 창의 활동 구독이 표의 bell 이다
@@ -215,7 +215,7 @@ ok(miss5.length === 0, "G5 우클릭 메뉴 줄의 icon 이 전부 표에 있다
 
 const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["apps/builtin/connect/ui/detail.ts"] || "";
 {
-  ok(/footLink\('#\/app\/sessions', 'sess',/.test(SIDE), "G6 사이드바 「세션 이력」 줄이 세션 이력 앱과 같은 그림(sess)을 쓴다");
+  ok(/label: '세션 이력', icon: 'sess'/.test(SIDE), "G6 사이드바 머리의 「세션 이력」이 세션 이력 앱과 같은 그림(sess)을 쓴다");
 }
 ok(!/const ICON_PATHS\b/.test(KIT) && /from '\.\.\/lib\/icon-paths\.js'/.test(KIT), "G6 우측 사이드바(panes-kit)에 제 그림 표가 없고 한 벌을 읽는다");
 ok(!/const ICON_PATH\b/.test(CONNECT) && /import \{[^}]*\biconPath\b[^}]*\} from '@lively\/ui'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");

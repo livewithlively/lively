@@ -138,7 +138,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const bellBtn = notifyBell();
   bellBtn.classList.add('v2-mbar-bell');
   //  #5820 [모든 앱] — 옛 아래 탭 바의 다섯 칸은 앱 찾기 맨 위 「바로가기」 줄로 갔다. 그 문을 어느 화면에서든 닿게 맨 윗줄에 둔다.
-  const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 위키 · 나', 'aria-haspopup': 'dialog' },
+  const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 지식 · 나', 'aria-haspopup': 'dialog' },
     icon('apps', 'v2-mbar-ic')) as HTMLButtonElement;
   appsBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); closeAll(); openLaunchpad(); });
   const profileBtn = el('button', { class: 'v2-mbar-btn v2-mbar-profile', type: 'button', 'aria-label': '내 프로필과 설정', 'aria-haspopup': 'menu' }) as HTMLButtonElement;

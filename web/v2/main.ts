@@ -2090,7 +2090,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       drawSide();              // 들어온 즉시 위키 사이드바가 분류 편집의 줄로 바뀐다
       tab.aside.replaceChildren();
       void openAppScreen(tab.center, 'taxonomy', shellFor(tab), () => seq === tab.seq);
-      void ensureSingletonAppInstance('taxonomy', '분류 편집', restored)
+      void ensureSingletonAppInstance('taxonomy', '분류', restored)
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {
@@ -2112,7 +2112,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       tab.aside.replaceChildren();
       if (featureOn('agile')) {
         noteAppUse('agile');
-        void ensureSingletonAppInstance('agile', '애자일', restored)
+        void ensureSingletonAppInstance('agile', '계획', restored)
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }

@@ -457,7 +457,7 @@ export const APP_CARDS: AppCard[] = [
     what: '새 작업을 시키는 입력창과 열어 둔 세션 목록이 있습니다.', when: 'AI에게 새 일을 시킬 때 엽니다.' },
   { id: 'terminal', title: '세션 목록', icon: 'chat', group: '에이전트의 기능', open: '#/app/terminal', doc: 'session-list',
     what: '지금까지 만든 세션 전체를 묶고, 정렬하고, 찾습니다.', when: '세션이 많아져 한눈에 보고 싶을 때 엽니다.' },
-  { id: 'agile', title: '애자일', icon: 'agile', group: '프로젝트의 기능', open: '#/agile', doc: 'project-board', sec: 'agile',
+  { id: 'agile', title: '계획', icon: 'agile', group: '프로젝트의 기능', open: '#/agile', doc: 'project-board', sec: 'agile',
     what: '이번 주기에 끝내기로 한 일, 날마다의 스크럼, 주기 끝의 회고를 적습니다.', when: '주기 단위로 계획하고 돌아볼 때 엽니다.', note: '관리자가 끈 워크스페이스에서는 보이지 않습니다.' },
   { id: 'sources', title: '자료', icon: 'src', group: '컴퍼니 브레인의 기능', open: '#/sources', doc: 'sources',
     what: '가져온 원문을 출처별로 봅니다. 대화, 파일, 이슈, 직접 적은 글이 있습니다.', when: '원문을 확인하거나 파일을 찾을 때 엽니다.' },

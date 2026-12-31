@@ -11,7 +11,7 @@ const ACTION: Record<string, string> = {
   connector_sync: '외부 자료 가져오기',
   distill_sources: '자료에서 지식 만들기',
   connector_push: '바뀐 내용을 외부 앱으로 보내기',
-  wiki_push: '위키를 노션으로 보내기',
+  wiki_push: '지식을 노션으로 보내기',
   refresh_repo: '저장소 다시 읽기',
   eval_domain_debt: '설계와 코드 비교',
   map_unmapped_headless: '분류 안 된 코드 정리',
