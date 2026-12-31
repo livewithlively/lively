@@ -413,7 +413,7 @@ async function tellSponsor(judge: string, agent: Row, title: string): Promise<vo
   const note = { appId: "ai-session", title: `${agent.name}${josa(String(agent.name), "이", "가")} 승인을 기다려요`, href: "#/agents/inbox", dedupe_key: `agent-approval:${agent.key}`, cooldownMs: 3_600_000 };
   try {
     const { notifyAdmins, notifyMember } = await import("../../apps/notify.js");
-    if (judge === "role:admin") await notifyAdmins({ ...note, body: "판정함에서 확인해 주세요." });
+    if (judge === "role:admin") await notifyAdmins({ ...note, body: "[승인 요청]에서 확인해 주세요." });
     else await notifyMember({ ...note, memberId: judge, body: title });
   } catch (e) { logger.warn({ agent: agent.key, err: (e as Error)?.message }, "[access] 책임자에게 알리지 못했다"); }
 }

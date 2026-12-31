@@ -1,6 +1,6 @@
 // 제품 하나 안의 문서는 원래 주소로 연다. 이 창에서 보던 문서·담당·프로젝트만 기억한다.
 import { el, state } from '../core.js';
-import { productLocation, productOn, scopedTrash } from '../lib/product-routes.js';
+import { productLocation, productOn, scopedTrash, type ProductSection } from '../lib/product-routes.js';
 import { syncProjectNavigation } from '../lib/project-navigation.js';
 import { openAppProperties } from './app-properties.js';
 import { sectionShown } from './apps.js';
@@ -27,6 +27,7 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
   if (!/[?&](?:new|edit|copy|close|run|prompt|start|auto)=/.test(route) &&
       !/^#\/(?:k-edit(?:\/|$)|knowledge\/new|app\/(?:company-brain|projects|agent-record)(?:\?|$))/.test(route)) {
     back.set(section.href, route);
+    if (section.group) back.set('group:' + section.group, section.href);
     if (view.id === 'projects') syncProjectNavigation(back, view, route);
     if (/^#\/context\/(records|recall)(?:\?|$)/.test(route)) {
       const session = new URLSearchParams(route.split('?')[1]).get('session_id');
@@ -34,27 +35,37 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
       back.set(other, other + (session ? '?session_id=' + encodeURIComponent(session) : ''));
     }
   }
-  const links = sections.map(s => ({
-    title: s.title,
-    active: s.href === section.href,
-    href: back!.get(s.href) || s.href,
-  }));
-  const key = JSON.stringify([view.id, links]);
+  const address = (s: ProductSection): string => back!.get(s.href) || s.href;
+  const together = (name?: string): ProductSection[] => name ? sections.filter(s => s.group === name) : [];
+  // 한 묶음은 메뉴 한 칸이다. 다른 화면에서 돌아오면 그 묶음에서 마지막으로 본 화면을 연다.
+  const links = sections.flatMap(s => {
+    const members = together(s.group);
+    if (members.length < 2) return [{ title: s.title, active: s.href === section.href, href: address(s) }];
+    if (members[0] !== s) return [];
+    const last = members.find(m => m.href === back!.get('group:' + s.group)) || s;
+    return [{ title: s.group!, active: members.some(m => m.href === section.href), href: address(last) }];
+  });
+  const views = together(section.group);
+  const choices = views.length < 2 ? [] : views.map(s => ({ title: s.view || s.title, active: s.href === section.href, href: address(s) }));
+  const key = JSON.stringify([view.id, links, choices]);
   if (prev && menuState.get(prev) === key) return;
   const list: HTMLElement = el('div', { class: 'v2-product-links' },
     links.map(s => el('a', { href: s.href, text: s.title, ...(s.active ? { 'aria-current': 'page' } : {}) })));
   const nav = el('nav', { class: 'v2-product-nav', 'aria-label': view.title, 'data-product': view.id },
     view.id === 'company-brain' ? el('strong', { text: view.title }) : null, list,
+    choices.length ? el('div', { class: 'v2-product-views', role: 'group', 'aria-label': section.group + ' 보기' },
+      choices.map(c => el('a', { href: c.href, text: c.title, ...(c.active ? { class: 'on', 'aria-current': 'page' } : {}) }))) : null,
     el('button', { class: 'btn-text', type: 'button', title: '앱 속성', 'aria-label': view.title + ' 앱 속성',
       onclick: () => openAppProperties(Array.isArray(state.me?.product_apps)
         ? { kind: 'installed', id: view.id } : { kind: 'screen', id: view.key }) }, icon('info')));
   menuState.set(nav, key);
   const oldFocus = !!prev?.contains(document.activeElement);
+  const onView = !!document.activeElement?.closest('.v2-product-views');
   if (prev) prev.replaceWith(nav);
   else parent.prepend(nav);
   const active = list.querySelector<HTMLElement>('[aria-current="page"]');
   if (active && list.scrollWidth > list.clientWidth) {
     list.scrollLeft = Math.max(0, active.offsetLeft + (active.offsetWidth - list.clientWidth) / 2);
   }
-  if (oldFocus) active?.focus({ preventScroll: true });
+  if (oldFocus) ((onView && nav.querySelector('.v2-product-views .on') as HTMLElement | null) || active)?.focus({ preventScroll: true });
 }

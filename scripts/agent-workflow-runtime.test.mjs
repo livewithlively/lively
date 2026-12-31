@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 import { checkScreen } from './product-ui-runtime.mjs';
 import { readFileSync } from 'node:fs';
-const style = readFileSync(new URL('../apps/builtin/agent-record/ui/agents.css', import.meta.url), 'utf8');
+const style = ['../public/styles/01-base.css', '../apps/builtin/agent-record/ui/agents.css']
+  .map(name => readFileSync(new URL(name, import.meta.url), 'utf8')).join('\n');
 
 await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   "export { dutyManager } from './apps/builtin/agent-record/ui/duties.ts'",
   "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
+  "export { workList } from './apps/builtin/agent-record/ui/work-list.ts'",
   "export { state } from './web/core.ts'",
 ].join('\n'), async ({ wait, reply, click, check }) => {
   const root = document.createElement('main');
@@ -13,7 +15,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   document.body.append(root);
   UI.state.me = { userId: 'demo', scopes: ['admin'] };
   const posts = [];
-  let nodeReads = 0;
+  let nodeReads = 0, dutyFailure = 0;
   const duty = { key: 'weekly', title: '주간 점검', task_md: '결과 점검', timeout_min: 17, cron: '0 9 * * 1-5', enabled: true };
   const tasks = { agent: 'agent-a', editable: true, apply_allowed: true, revision: 'd2',
     management: { independent: true, requested_by: 'demo' },
@@ -49,7 +51,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
           reasons: ['앞선 업무를 기다립니다.'] } } : {}) });
       throw new Error('저장이 일어났습니다.');
     }
-    if (path.endsWith('/duties')) return reply(tasks);
+    if (path.endsWith('/duties')) return dutyFailure ? reply({ error: '실패' }, dutyFailure) : reply(tasks);
     if (path.endsWith('/triggers')) return reply(triggers);
     if (path === '/api/ui/nodes') {
       nodeReads++;
@@ -73,8 +75,39 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
     input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   };
   const last = () => posts.at(-1)[1];
-  root.append(UI.dutyManager('agent-a', { sponsor_member: 'owner' }));
-  click(root, '열기'); await wait();
+  const edit = async editor => { root.replaceChildren(editor.root); await editor.open(); await wait(); };
+  const rows = () => [...root.querySelectorAll('.ag-li')];
+  const row = text => rows().find(r => r.querySelector('strong')?.textContent === text);
+  const list = async (focus = false) => { root.replaceChildren(...UI.workList('agent-a', { sponsor_member: 'owner' }, undefined, focus)); await wait(); };
+  await list();
+  check(row('주간 점검').textContent.includes('새 소식 · 글이 올라왔습니다.') && row('주간 점검').textContent.includes('평일 아침 9시') &&
+    row('하루 요약').textContent.includes('평일 아침 9시') && !row('하루 요약').textContent.includes('새 소식'), '업무마다 시작하는 예약과 호출을 함께 표시');
+  check(!/0 9 \* \*|\badded\b|\bnews\b|\bweekly\b/.test(root.textContent), '예약과 앱의 내부 값은 목록에 표시하지 않음');
+  check(row('새 소식 · 글이 올라왔습니다.')?.textContent.includes('주간 점검'), '호출 규칙에는 이어지는 업무를 표시');
+  check(root.textContent.includes('메신저 연결') && root.textContent.includes('수신 중지') && !root.querySelector('a[href^="https:"]'),
+    '기존 호출 연결과 중지 이유, 외부 이동 방지');
+  check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');
+  check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
+  const editors = () => [...root.children].filter(x => /편집/.test(x.querySelector('h3, h2, .ag-h')?.textContent ?? x.textContent.slice(0, 20)));
+  check(editors().length === 2 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
+  row('하루 요약').querySelector('button').click(); await wait();
+  check(by('업무 이름').value === '하루 요약' && editors().filter(x => !x.hidden).length === 1, '고른 업무만 편집 칸에 표시');
+  click(root, '닫기'); await wait();
+  by('새 업무').click(); await wait();
+  check(by('업무 이름').value === '' && !editors()[0].hidden, '새 업무는 빈 입력란에서 작성');
+  click(root, '닫기'); await wait();
+  by('새 소식 · 글이 올라왔습니다. 수정').click(); await wait();
+  check(by('호출 규칙 선택').selectedOptions[0].textContent.includes('글이 올라왔습니다.'), '고른 호출 규칙을 편집 칸에 표시');
+  dutyFailure = 500; await list();
+  check(root.textContent.includes('업무를 불러오지 못했습니다.') && !by('새 업무').offsetParent && row('새 소식 · 글이 올라왔습니다.'),
+    '업무를 읽지 못해도 호출은 표시하고 새 업무는 만들지 않음');
+  dutyFailure = 0; click(root, '다시 시도'); await wait();
+  check(row('주간 점검') && by('새 업무').offsetParent, '다시 읽으면 업무 목록 복구');
+  dutyFailure = 403; await list();
+  check(root.textContent.includes('업무를 볼 권한이 없습니다.') && ![...root.querySelectorAll('button')].some(b => b.textContent === '다시 시도'),
+    '권한이 없으면 다시 시도하지 않음');
+  dutyFailure = 0;
+  await edit(UI.dutyManager('agent-a', { sponsor_member: 'owner' }));
   check(root.textContent.includes('독립 실행'), '직접 실행 방식은 승인 여부와 따로 표시');
   click(root, '실행 전 확인'); await wait();
   check(last().purpose === 'manual' && last().simulation.agent_key === 'agent-a' && last().simulation.duty === 'weekly', '업무 실행 확인은 실제 담당과 업무를 지정');
@@ -114,15 +147,10 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
     last().patch.timeout_min === 23 && !('timeoutSec' in last().patch.execution), '업무 상한은 한 곳에서만 전달');
   set('연결할 과업 번호', '-1');
   check([...root.querySelectorAll('button')].find(b => b.textContent === '미리보기').disabled, '잘못된 과업 번호 거절');
-  root.replaceChildren(UI.triggerManager('agent-a', {}));
-  click(root, '열기'); await wait();
-  check(root.textContent.includes('메신저 연결') && root.textContent.includes('수신 중지') && !root.querySelector('a[href^="https:"]'),
-    '기존 호출 연결과 중지 이유, 외부 이동 방지');
-  check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');
-  check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
+  await edit(UI.triggerManager('agent-a', {}));
   check([...root.querySelectorAll('button')].some(b => b.textContent === '승인 요청'), '업무·호출 승인 여부는 각각 확인');
   check(root.textContent.includes('변경 요청자') && !root.textContent.includes('독립 실행'), '직접 변경하는 주체와 업무를 맡긴 사람 구별');
-  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 사건 · 글이 올라왔습니다.' &&
+  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 글이 올라왔습니다.' &&
     by('호출 규칙 선택').selectedOptions[0].textContent.includes('글이 올라왔습니다.'),
     '새 호출과 기존 호출 모두 앱과 사건의 표시 이름을 우선');
   const more = [...root.querySelectorAll('.ag-chain > summary, .ag-work-options > summary')];
@@ -169,7 +197,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   set('중복 확인 시간', '90');
   by('선행 업무').closest('details').open = true;
   set('앱과 호출', '1');
-  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 업무 요청 · 내용 검토',
+  check(by('앱과 호출').selectedOptions[0].textContent === '새 소식 · 내용 검토',
     '업무 요청의 표시 이름 사용');
   check(getComputedStyle(by('중복 기준 항목').closest('[hidden]')).display === 'none' &&
     getComputedStyle(by('선행 업무').closest('[hidden]')).display === 'none', '사건 전용 설정은 요청 화면에서 보이지 않음');
@@ -212,8 +240,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   check([...root.querySelectorAll('button')].find(b => b.textContent === '미리보기').disabled, '과도한 연쇄 제한');
   triggers.triggers = [{ ...rule, key: 'ask', spec: { ...rule.spec, kind: 'request', name: 'review' } }];
   triggers.sources.push({ app: 'other-news', title: '새 소식', events: [], requests: [{ key: 'review', title: '내용 검토' }] });
-  root.replaceChildren(UI.triggerManager('agent-a', {}));
-  click(root, '열기'); await wait();
+  await edit(UI.triggerManager('agent-a', {}));
   const sameLabels = [...by('앱과 호출').options].map(o => o.textContent).filter(t => t.includes('내용 검토'));
   check(new Set(sameLabels).size === 2 && sameLabels.some(t => t.includes('other-news')), '이름이 같은 호출은 원본으로 구별');
   set('시험 요청 번호', 'sample-request');
@@ -227,14 +254,18 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   document.querySelector('[role="dialog"] [aria-label="닫기"]').click();
   triggers.editable = false;
   triggers.sources = [{ app: 'news', events: [{ key: 'added' }], requests: [{ key: 'review' }] }];
-  root.replaceChildren(UI.triggerManager('agent-a', {}));
-  click(root, '열기'); await wait();
-  check(root.textContent.includes('주간 점검') && root.textContent.includes('review') && !by('호출 규칙 변경 이유'),
-    '일시 중지된 에이전트는 등록한 호출 규칙을 읽기만 가능');
+  await list();
+  check(root.textContent.includes('주간 점검') && root.textContent.includes('review') && !by('호출 규칙 변경 이유') &&
+    !by('새 호출 규칙').offsetParent && !by('news · review 수정'), '일시 중지된 에이전트는 등록한 호출 규칙을 읽기만 가능');
+  tasks.editable = false; await list();
+  check(!by('새 업무').offsetParent && by('주간 점검 보기') && !by('주간 점검 수정'), '바꿀 수 없는 업무는 보기만 제공');
+  by('주간 점검 보기').click(); await wait();
+  check(!by('업무 변경 이유') || by('업무 변경 이유').matches(':disabled') || by('업무 변경 이유').closest('fieldset')?.disabled, '보기에서는 저장하지 못함');
+  tasks.editable = true;
   check(posts.every(([p]) => p.endsWith('/preview')), '확인과 시험이 업무나 호출을 변경하지 않음');
   UI.state.me.scopes = [];
-  root.replaceChildren(UI.dutyManager('agent-a', { sponsor_member: 'owner' }));
-  click(root, '열기'); await wait();
-  check(nodeReads === 1 && !by('업무 실행 위치')?.querySelector('option[value^="node:"]'),
+  nodeReads = 0;
+  await edit(UI.dutyManager('agent-a', { sponsor_member: 'owner' }));
+  check(nodeReads === 0 && !by('업무 실행 위치')?.querySelector('option[value^="node:"]'),
     '관리자가 아닌 사람에게 컴퓨터 목록을 불러오거나 노출하지 않음');
 }, style);

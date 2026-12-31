@@ -50,8 +50,10 @@ await checkScreen('예약 접수와 실제 실행 상태', "export { cronPanel }
   }
   await read([{ ...job, last_execution: execution('done', 'conversation:r1208') },
     { ...failed, last_status: 'skipped' }, { ...failed, last_status: 'deferred' },
-    { ...failed, last_run_at: null }, { ...job, last_execution: execution('done'), last_status: 'error', fail_streak: 3 }]);
+    { ...failed, last_run_at: null }, { ...job, last_execution: execution('done'), last_status: 'error', fail_streak: 3 },
+    { ...job, last_status: null, last_summary: null }]);
   check([0, 1, 2, 3, 4].map(badge).join('/') === '접수/건너뜀/미룸/실행 전/3번 연속 실패', '이전 실행과 예약 자체의 상태 우선순위');
+  check(badge(5) === '실행 전' && document.querySelectorAll('.st-x-auto-hm').length === 4, '새 업무를 만든 시각은 실행한 시각으로 표시하지 않음');
   await read([
     { ...headless, last_summary: { task_id: 7 } },
     { ...headless, last_summary: { task_id: 8, task_status: 'done' } },

@@ -7475,7 +7475,7 @@
   "rest": [
    "GET /api/ui/record/inbox"
   ],
-  "input_hash": "5ff0294a652738bc"
+  "input_hash": "411d5023b5545b7f"
  },
  {
   "name": "agent_retirement",

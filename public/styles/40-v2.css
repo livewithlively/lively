@@ -826,6 +826,8 @@ input.v2-ss-edit { font: inherit; border: 0; border-radius: 5px; padding: 0 5px;
 .v2-product-links a[aria-current] { color: var(--blue); font-weight: 600; box-shadow: inset 0 -2px var(--blue); }
 .v2-product-nav button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 0; color: var(--ink-sub); }
 .v2-product-nav :is(a, button):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.v2-product-views { flex: none; }
+.v2-product-views a { text-decoration: none; }
 /* 단독으로 연 옛 계획 화면도 그대로 쓸 수 있다. 제품 탐색이 있을 때만 같은 네 탭을 접는다. */
 .v2-product-nav[data-product="projects"] ~ .v2-tabpane .aj-page > .aj-top > .aj-tabs { display: none; }
 .v2-product-nav[data-product="projects"] ~ .v2-tabpane .aj-page > .aj-top:has(.aj-savestate .aj-st-t:empty) { display: none; }
@@ -834,6 +836,8 @@ html.v2-side-shut .v2-product-nav { padding-left: 52px; }
   .v2-product-nav { gap: 8px; padding: 0 12px; }
   .v2-product-nav strong { display: none; }
   .v2-product-nav button { min-width: 44px; min-height: 44px; }
+  .v2-product-nav:has(.v2-product-views) { flex-wrap: wrap; padding-bottom: 8px; }
+  .v2-product-views { order: 1; flex: 1 0 100%; }
 }
 .v2-aside-pane { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .v2-aside-pane[hidden] { display: none; }
