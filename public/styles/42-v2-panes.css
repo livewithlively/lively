@@ -44,7 +44,7 @@
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox { flex: 0 1 auto; min-width: 3em; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-titlebox .sc-title-t { max-width: 14em; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-lead, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { flex: none; }
-  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top { order: 8; margin-left: auto; }
+  .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top { order: 8; margin-left: auto; flex: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r { order: 9; margin-left: 0; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-duo-t, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files > span { display: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files { width: 36px; padding: 0; justify-content: center; }

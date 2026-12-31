@@ -33,10 +33,11 @@
 //  H3 늘릴 수 있다 — ↑ 는 52 아래로 안 간다 · ↓ 로 56 · 크게 늘리면 두 줄 머리 · 두 번 누르면 52 로(저장 지움) · 저장은 새 키(v2.head.h2)
 //  H4 옛 저장값(v2.head.h — 옛 기본 113 에 견준 값)은 읽지 않고 지운다 · 새 키의 값은 읽는다
 //  H5 경계 — 새 키 51 · 151 은 버리고(null) 52 · 150 은 읽는다
+//  H6 한 줄 머리에서 제목이 길어도 실행 설정(AI · 모델 · 추론강도)이 연결 상태 글과 겹치지 않는다. 제목이 …로 줄어 자리를 낸다(#6933)
 //
 // fail-first: SRC_ROOT=<이 변경 전 트리>(git archive origin/main web public | tar -x) 로 돌리면 T1 · T2 · T3 · T5 · T6 · O* · H1~H5 가 빨갛다
 //  (T0 · T4 는 밑판 — 그 트리에서도 초록이다). xterm(public/vendor)과 esbuild 는 늘 이 트리의 것을 쓴다.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, buildSync } from "esbuild";
@@ -362,6 +363,40 @@ var HG = (new Function(document.getElementById('hgsrc').textContent + '\\n;retur
       "H3 늘릴 수 있다 — ↑ 는 52 아래로 안 간다 · ↓ 56 · 크게 늘리면 두 줄 머리(136) · 두 번 누르면 52(저장 지움) · 새 키에 적는다", j(h3));
     check(h4.oldLeft === null && h4.fresh === 90, "H4 옛 저장값(v2.head.h)은 읽지 않고 지운다 · 새 키(v2.head.h2)는 읽는다", j(h4));
     check(h5["51"] === null && h5["52"] === 52 && h5["150"] === 150 && h5["151"] === null, "H5 경계 — 새 키 51 · 151 은 버리고 52 · 150 은 읽는다", j(h5));
+  }
+}
+
+// ── H6 — 한 줄 머리의 배치: 실제 CSS 전부 + session-chat.ts 의 넓은 화면 머리 구조 ─────────────────────────────
+{
+  const css = readdirSync(path.join(SRC_ROOT, "public/styles")).filter((f) => f.endsWith(".css")).sort().map((f) => read(`public/styles/${f}`)).join("\n").replace(/<\/style/gi, "<\\/style");
+  const pick = (cls, text) => `<select class="dt-chip dt-chip-sel ${cls}"><option>${text}</option></select>`;
+  const head = (w, title) => `<div class="pn-body" style="display:block"><div class="sc-wrap" style="width:${w}px"><div class="sc-head sc-head--big">
+<div class="sc-head-l"><div class="sc-head-main"><div class="sc-head-top"><span class="sc-dot"></span><span class="sc-titlebox"><button class="sc-title sc-title-btn"><span class="sc-title-t">${title}</span></button><span class="sc-title-no mono">#6934</span></span></div>
+<div class="sc-sub"><span class="sc-sub-lead"><button class="btn-text sc-act sc-act-files"><span>자료</span></button></span><span class="sc-sub-sep"></span><span class="sc-sub-acts"><button class="btn-text sc-act sc-act-duo"><span class="sc-act-duo-t">복제·옮기기</span></button></span></div></div></div>
+<div class="sc-head-r"><span class="sc-pair"><span class="sc-termstat ok">연결됨</span><span class="sc-pair-sep"></span><button class="btn-text sc-act">화면 복구</button></span><button class="btn-text sc-act">⋯</button></div>
+<span class="dt-chips sc-run-top">${pick("sc-run-harness sc-ax-h", "Claude Code")}${pick("sc-ax-me", "Opus 5.6 (1M context)")}${pick("sc-ax-me", "최대")}</span></div></div></div>`;
+  const PAGE = `<!doctype html><meta charset="utf-8"><style>${css}</style><div class="pn-wrap hd-one" id="wrap" style="display:block"></div><pre id="out">PENDING</pre>
+<script>
+(function () {
+  var R = {}, wrap = document.getElementById('wrap'), heads = ${JSON.stringify([861, 882, 1000, 1151, 1200].flatMap((w) => [[w, "짧은 이름"], [w, "세 세션의 작업을 정리하고 남은 일을 이어서 진행하는 긴 이름의 세션"]].map(([x, t]) => [x, t, head(x, t)])))};
+  try {
+    heads.forEach(function (h) {
+      wrap.innerHTML = h[2];
+      var q = function (s) { return wrap.querySelector(s); }, box = function (n) { return n.getBoundingClientRect(); };
+      var last = [].slice.call(q('.sc-run-top').children).filter(function (n) { return n.offsetWidth; }).pop();
+      R[h[0] + (h[1].length > 10 ? '긴' : '짧은')] = { gap: Math.round(box(q('.sc-termstat')).left - box(last).right), title: Math.round(box(q('.sc-title-t')).width),
+        over: q('.sc-head').scrollWidth - q('.sc-head').clientWidth, row: Math.round(box(q('.sc-run-top')).top) < Math.round(box(q('.sc-title')).bottom) };
+    });
+  } catch (e) { R.error = String(e && e.stack || e); }
+  document.getElementById('out').textContent = JSON.stringify(R) + 'ENDRESULT';
+})();
+</script>`;
+  const dom = await dumpDom(chrome, { html: PAGE, prefix: "sb5858-one-", args: ["--window-size=1400,900"], virtualTimeBudget: 5000 });
+  const R = parse(dom, "H6 한 줄 머리의 배치");
+  if (R) {
+    const all = Object.entries(R);
+    check(all.length === 10 && all.every(([, r]) => r.title > 20 && r.row), "H6 배선 — 폭 다섯 가지와 긴 · 짧은 이름을 한 줄에서 쟀다", j(R));
+    check(all.every(([, r]) => r.gap >= 0 && r.over <= 0), "H6 제목이 길어도 실행 설정이 연결 상태 글과 겹치지 않고 머리 밖으로 나가지 않는다", j(R));
   }
 }
 done();
