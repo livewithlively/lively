@@ -29,7 +29,7 @@ await checkScreen('프로젝트와 기존 세션의 담당 선택', [
     await wait();
     const dialog = document.querySelector('[role="dialog"][aria-label="세션 담당과 설정"]');
     const agent = dialog?.querySelector('select[aria-label="담당 에이전트"]');
-    check(agent && !agent.value && Array.from(agent.options).some(x => x.value === account.key), '기본 담당을 따르거나 직접 지정');
+    check(agent && !agent.value && Array.from(agent.options).map(x => x.value + ':' + x.text).join() === ':기본 담당 · 부서장,editor:담당 · 편집자', '기본 담당은 한 번만 보이고 다른 담당을 고를 수 있음');
     agent.value = key;
     agent.dispatchEvent(new Event('change', { bubbles: true }));
     const field = dialog.querySelector('textarea[aria-label="세션 메모"]');
@@ -56,10 +56,10 @@ await checkScreen('프로젝트와 기존 세션의 담당 선택', [
     !('session_settings' in starts[1][1]), '새 창에서 다른 대화의 메모나 지정을 재사용하지 않음');
   const form = UI.openProjectV2Form(() => {}, { name: '실험' });
   await wait();
-  await select(account.key);
+  await select('editor');
   form.querySelector('.np-run').click(); await wait(100);
-  check(starts[2]?.[0] === '/api/ui/v6/projects/48/sessions' && starts[2][1].agent_key === account.key,
-    '새 프로젝트를 만들고 실행할 때 기본 담당을 직접 지정 가능');
+  check(starts[2]?.[0] === '/api/ui/v6/projects/48/sessions' && starts[2][1].agent_key === 'editor',
+    '새 프로젝트를 만들고 실행할 때 담당을 직접 지정 가능');
   const pick = () => UI.pjvSelToggle('task', { id: 78, name: '정리' }, { projectId: 48 });
   pick(); await wait();
   await select('editor', '검토 후 분류');

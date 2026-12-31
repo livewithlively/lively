@@ -362,6 +362,12 @@ async function run() {
   await wait();
   check(last().path.endsWith('/duty/preview') && last().body.revision === 'v4' &&
     host.textContent.includes('바로 반영') && duties.duties[0].task_md === '검토', '적용 결과 미리보기');
+  set('업무 일정', '');
+  click('미리보기', host);
+  await wait();
+  const result = [...host.querySelectorAll('[role="status"]')].map(n => n.textContent).find(t => t.includes('바로 반영')) ?? '';
+  check(result.includes('정해 둔 시간 없음') && !result.includes('['), '일정이 없는 업무의 미리보기에 대괄호가 글자로 보이지 않음: ' + result);
+  set('업무 일정', '0 9 * * 1-5');
   invalidPreview = true;
   click('미리보기', host);
   await wait();
