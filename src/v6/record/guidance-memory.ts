@@ -7,14 +7,14 @@ import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView } from "../knowledge-memory.js";
 import { markAgentContextChanged } from "./context-revision.js";
-import type { MemoryScope } from "./memory-scope.js";
+import { memoryReady, needMemory, type MemoryScope } from "./memory-scope.js";
 import type { Q, Row } from "./service.js";
 
 /** 다른 에이전트의 개인 기록을 읽을 수 없는 화면도 승인한 업무 지침은 예전과 같이 읽는다.
- *  갱신 중 구버전이 생성한 행은 첫 이전 전에만 원래 지침 칸을 읽는다. */
+ *  갱신 중 구버전이 생성한 행은 첫 이전 전에만 원래 지침 칸을 읽는다. 출처 칸을 더하기 전에도 같다. */
 export async function agentGuidance(agent:Row, db:Db=itemsPool):Promise<string|null> {
-  const doc=(await db.query(`SELECT body_md,pinned,archived FROM knowledge_agent_memory
-    WHERE owner_agent=$1 AND personal_member='' AND origin='instruction' AND origin_ref=$1`,[agent.id])).rows[0];
+  const doc=await memoryReady(db) ? (await db.query(`SELECT body_md,pinned,archived FROM knowledge_agent_memory
+    WHERE owner_agent=$1 AND personal_member='' AND origin='instruction' AND origin_ref=$1`,[agent.id])).rows[0] : null;
   if (doc) return doc.pinned && !doc.archived ? doc.body_md : null;
   return typeof agent.instructions_md==="string" ? agent.instructions_md : null;
 }
@@ -24,11 +24,13 @@ type Guideline = {
   actor:string; title:string; value:string|null; sources?:number[]; pinned:boolean;
 };
 
-/** 같은 거래 안에서 원문, 변경 전 판, 승인자, 출처를 함께 보관한다. 일반 지식 검색에는 넣지 않는다. */
+/** 같은 거래 안에서 원문, 변경 전 판, 승인자, 출처를 함께 보관한다. 일반 지식 검색에는 넣지 않는다.
+ *  출처 칸을 더하기 전이면 종전 칸에만 적는다 — 표를 고치는 절차(migrateAgentGuidance)가 그 글을 옮긴다. */
 async function publish(q:Q,d:Guideline) {
+  const body=d.value?.trim() ? d.value : "";
+  if (!await memoryReady(q.tx)) return body;
   const previous=await q.one(`SELECT * FROM knowledge_agent_memory
     WHERE owner_agent=$1 AND personal_member='' AND origin=$2 AND origin_ref=$3 FOR UPDATE`,[d.agentId,d.origin,d.ref]);
-  const body=d.value?.trim() ? d.value : "";
   const refs=[...new Set<number>([...previous?.derived_from ?? [],...d.sources ?? []])].sort((a,b)=>a-b);
   // 판단 기준은 고정하지 않고 저장하되, 사람이 고정해 둔 것은 새 판에서도 고정한다.
   const pinned=!!body && (d.pinned || (!!previous?.pinned && !previous.archived));
@@ -70,6 +72,7 @@ export async function mayPin(db:pg.PoolClient,agentId:number,person:string,admin
 /** 사람이 화면에서 담당의 업무 기억을 고정하거나 해제한다. 본문·출처·승인 이력은 그대로 두고 이전 판을 남긴다. */
 export async function pinWorkMemory(scope:MemoryScope,person:string,admin:boolean,input:{name:string;expected_version:number;pinned:boolean}) {
   return withTx(async db=>{
+    await needMemory(db);
     const live=await db.query("SELECT id FROM agent WHERE id=$1 AND stage NOT IN ('paused','retired') FOR UPDATE",[scope.id]);
     if (!live.rowCount) throw memoryDenied();
     const old=(await findMemories(scope,{name:input.name},db,person)).rows[0];
@@ -100,9 +103,9 @@ export const pinnedEntry = (body:string,principle:unknown=null):string =>
  *  중간 판은 글 자리에 기억의 이름을 적었다. 그 행은 이름이 가리키는 글을 읽는다. */
 export const principleStatement = `coalesce((SELECT m.body_md FROM knowledge_agent_memory m WHERE
   m.name=p.statement AND m.owner_agent=p.agent_id),p.statement)`;
-/** 아직 싣는 원칙인가 — 담당이 고정을 풀었거나 보관한 원칙은 이력으로만 남는다. */
-export const principleHeld = `NOT EXISTS (SELECT 1 FROM knowledge_agent_memory m WHERE m.owner_agent=p.agent_id AND m.personal_member=''
-  AND m.origin='principle' AND m.origin_ref=p.id AND (m.archived OR NOT m.pinned))`;
+/** 아직 싣는 원칙인가 — 담당이 고정을 풀었거나 보관한 원칙은 이력으로만 남는다. 고정 칸을 더하기 전에는 승인한 원칙을 모두 싣는다. */
+export const principleHeld = async (db:Db):Promise<string> => await memoryReady(db) ? `NOT EXISTS (SELECT 1 FROM knowledge_agent_memory m
+  WHERE m.owner_agent=p.agent_id AND m.personal_member='' AND m.origin='principle' AND m.origin_ref=p.id AND (m.archived OR NOT m.pinned))` : "true";
 
 /** 늘 따르는 글 한 건 — id 가 있으면 원칙이고, memory 가 있으면 본인이 knowledge_save 로 고칠 수 있는 기억이다. */
 export interface Standing { id:number|null; statement:string; rationale_md:string|null; company:boolean; cases:number; memory?:string }
@@ -113,12 +116,12 @@ export interface Standing { id:number|null; statement:string; rationale_md:strin
 export async function standingPrinciples(q:Q,agent:Row,scope?:MemoryScope|null):Promise<Standing[]> {
   const rows=await q.all(`SELECT p.id, ${principleStatement} AS statement, p.rationale_md, (p.agent_id IS NULL) AS company,
       (SELECT count(*)::int FROM principle_case pc WHERE pc.principle_id=p.id) AS cases
-    FROM principle p WHERE p.status='active' AND (p.agent_id IS NULL OR p.agent_id=$1) AND ${principleHeld} ORDER BY p.agent_id NULLS FIRST, p.id`,[agent.id]) as Standing[];
+    FROM principle p WHERE p.status='active' AND (p.agent_id IS NULL OR p.agent_id=$1) AND ${await principleHeld(q.tx)} ORDER BY p.agent_id NULLS FIRST, p.id`,[agent.id]) as Standing[];
   if (!scope || scope.personal || Number(scope.id)!==Number(agent.id)) return rows;
   const pinned=(await findMemories(scope,{pinnedOnly:true,limit:500},q.tx)).rows;
   const [company,mine]=[true,false].map(all=>rows.filter(p=>p.company===all)), docs=new Map(pinned.map(m=>[m.origin==="principle" ? Number(m.origin_ref) : m.name,m]));
-  // 승인한 원칙을 같은 순서로 먼저 둔다. 다른 자리의 목록과 순서가 다르면 지문이 달라진다.
-  const approved=mine.flatMap(p=>{ const m=docs.get(Number(p.id)); docs.delete(Number(p.id)); return m ? [{...p,statement:m.body_md,memory:m.name}] : []; });
+  // 승인한 원칙을 같은 순서로 먼저 둔다. 다른 자리의 목록과 순서가 다르면 지문이 달라진다. 아직 기억으로 옮기지 못한 원칙은 승인한 글을 싣는다.
+  const approved=mine.map(p=>{ const m=docs.get(Number(p.id)); docs.delete(Number(p.id)); return m ? {...p,statement:m.body_md,memory:m.name} : p; });
   return [...company,...approved,...[...docs.values()].map(m=>({id:null,statement:m.body_md,rationale_md:null,company:false,cases:0,memory:m.name}))];
 }
 
@@ -132,6 +135,7 @@ export async function addPrinciple(q:Q,entry:Row) {
 
 export async function retirePrinciple(q:Q,id:number,now:string,actor:string) {
   await q.upd("principle",{id},{status:"retired",valid_to:now});
+  if (!await memoryReady(q.tx)) return;
   await dataStores.brain(q.tx).query(`UPDATE knowledge_agent_memory m SET author=$2,pinned=false,archived=true,version=version+1,updated_at=now(),
     history=history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id')
     WHERE origin='principle' AND origin_ref=$1 AND personal_member='' AND NOT archived`,[id,actor]);
@@ -139,6 +143,7 @@ export async function retirePrinciple(q:Q,id:number,now:string,actor:string) {
 
 /** 신념의 검증 수치와 과거 판은 결정·측정의 근거로 남긴다. 현재 채택된 담당의 정성적 판단만 소환한다. */
 export async function adoptBelief(q:Q,beliefId:number,actor:string) {
+  if (!await memoryReady(q.tx)) return;
   const b=await q.one(`SELECT a.id,b.question,v.claim,ARRAY(SELECT DISTINCT e.source_id FROM belief_evidence e
       WHERE e.belief_id=b.id AND e.source_id IS NOT NULL AND e.status='active') AS sources
     FROM belief b JOIN belief_version v ON v.belief_id=b.id AND v.valid_to IS NULL

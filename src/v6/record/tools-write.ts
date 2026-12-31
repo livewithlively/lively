@@ -6,9 +6,10 @@
 //  · 빠진 것은 한 번에 전부 알려 준다(오류 문구에 목록을 싣는다 — 코어의 MCP 어댑터는 오류의 body 를 싣지 않는다).
 //  · 서버가 채우는 것: 누가(구성원 · 에이전트) · 어느 세션 · 그때의 판 번호 · 쓴 결정권과 층 · 그때의 계산법 · 본 지식.
 // =====================================================================
+import { needColumn } from "../../db/column-ready.js";
 import { dataStores } from "../../db/data-stores.js";
 import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, rightFor, maxRelease,
-  checkTaskLinks, gate, judgeOf, propose, review, canSeeRecord, questionVis, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional, needColumn, clip, tellOverride,
+  checkTaskLinks, gate, judgeOf, propose, review, canSeeRecord, questionVis, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional, clip, tellOverride,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { standingPrinciples } from "./guidance-memory.js";
@@ -124,7 +125,7 @@ async function assertGoalLinks(q: Q, c: RecordCtx, links: readonly Row[]): Promi
     if (!(await canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [l.to_goal_id])))) fail('not_found', `목적 ${l.to_goal_id} 없음`);
     if (l.measure_id != null) await assertOwned(q, 'goal_measure', [l.measure_id], 'goal_id = $2', [l.to_goal_id], '위쪽 목적의 지표(goal_measure)');
   }
-  if (links.some((l) => l.basis_md)) await needColumn(q, 'goal_link', 'basis_md');
+  if (links.some((l) => l.basis_md)) await needColumn('goal_link', 'basis_md', q.tx);
 }
 /** 후보 가운데 활동 중인 사람 구성원 하나 — 없으면 null. */
 async function activeMember(q: Q, ids: readonly unknown[]): Promise<string | null> {
@@ -375,7 +376,7 @@ export function registerWrites(def: Def): void {
       m.stop('지표 연결을 고치려면');
       const add: Row[] = [];
       for (const l of i.add ?? []) add.push({ from_metric_id: (await metricByKey(q, l.from)).id, to_metric_id: (await metricByKey(q, l.to)).id, ...pick(l, ['kind', 'formula', 'basis_md', 'expected_lag_days']) });
-      if (add.some((l) => l.basis_md)) await needColumn(q, 'metric_link', 'basis_md');
+      if (add.some((l) => l.basis_md)) await needColumn('metric_link', 'basis_md', q.tx);
       const target = add[0]?.to_metric_id ?? (i.retire?.length ? (await q.one(`SELECT to_metric_id FROM metric_link WHERE id=$1`, [i.retire[0]]))?.to_metric_id : undefined);
       return propose(q, c, { kind: 'metric_link_change', target_kind: 'metric', target_id: target, payload: { add, retire: i.retire }, reason: i.reason, apply: i.apply });
     }
@@ -689,7 +690,7 @@ export function registerWrites(def: Def): void {
     if (!i.id) m.req(i.ask_whom || c.agent, 'ask_whom', '물을 사람(구성원 id) — 에이전트로 일하는 세션이 아니면 적는다');
     m.stop('질문을 남기려면');
     if (question.length > QUESTION_MAX) fail('invalid', `질문은 ${QUESTION_MAX.toLocaleString()}자까지다(${question.length.toLocaleString()}자)`);
-    await needColumn(q, 'open_question', 'answer_md');
+    await needColumn('open_question', 'answer_md', q.tx);
     //  같은 쪽이 동시에 같은 글을 물어도 하나만 남게 한 줄로 세운다.
     await q.all(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`question:${by}`]);
     const same = `regexp_replace(oq.question, '\\s+', '', 'g') = regexp_replace($3::text, '\\s+', '', 'g')`;
@@ -841,7 +842,7 @@ export function registerWrites(def: Def): void {
     m.req(told, 'answer', '답 — 답하지 않고 닫으려면 close 에 그 까닭');
     m.stop('질문에 답하려면');
     if (told.length > ANSWER_MAX) fail('invalid', `답은 ${ANSWER_MAX.toLocaleString()}자까지다(${told.length.toLocaleString()}자)`);
-    await needColumn(q, 'agent_feedback', 'question_id');   // 질문의 새 칸은 이보다 먼저 생긴다
+    await needColumn('agent_feedback', 'question_id', q.tx);   // 질문의 새 칸은 이보다 먼저 생긴다
     await q.upd('open_question', { id: oq.id }, { status: 'answered', answer_md: told, answered_by: c.member, closed_at: c.now });
     if (!a) return { question_id: oq.id, status: 'answered' };
     const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: `질문: ${clip(oq.question, QUOTE_MAX)}\n답: ${told}`, question_id: oq.id, created_at: c.now });

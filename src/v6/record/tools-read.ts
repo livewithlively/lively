@@ -707,7 +707,7 @@ export function registerReads(def: Def): void {
     const rights = (await q.all(`SELECT r.id, r.area, r.tier, r.ratifier, r.monitor, r.limits, r.basis_md, r.valid_from, r.valid_to, r.created_by FROM decision_right r WHERE r.agent_id=$1 ORDER BY r.area, r.valid_from`, [a.id]))
       .map((r: V) => ({ ...r, since: day(r.valid_from), until: day(r.valid_to), open: !r.valid_to, valid_from: undefined, valid_to: undefined }));
     const principles: Row[] = [];
-    for (const p of await q.all(`SELECT id, ${principleStatement} AS statement, rationale_md, status, valid_from, valid_to, (agent_id IS NULL) AS company, ${principleHeld} AS held FROM principle p WHERE agent_id=$1 OR agent_id IS NULL ORDER BY id`, [a.id]))
+    for (const p of await q.all(`SELECT id, ${principleStatement} AS statement, rationale_md, status, valid_from, valid_to, (agent_id IS NULL) AS company, ${await principleHeld(q.tx)} AS held FROM principle p WHERE agent_id=$1 OR agent_id IS NULL ORDER BY id`, [a.id]))
       principles.push({ ...p, since: day(p.valid_from), until: day(p.valid_to), valid_from: undefined, valid_to: undefined,
         cases: (await q.all(`SELECT pc.decision_id, pc.role, pc.note, d.title, ${goalVis(c, 'd', 2)} AS seen FROM principle_case pc JOIN decision d ON d.id=pc.decision_id WHERE pc.principle_id=$1`, [p.id, c.member]))
           .map(({ seen, ...x }: V) => (seen ? x : { decision_id: x.decision_id, role: x.role, hidden: true })) });

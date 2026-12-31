@@ -7,7 +7,7 @@ import { HttpError } from "../http-error.js";
 import { appendBody, applyKnowledgeEdits, isDuplicateAppend, type KnowledgeEdit } from "./knowledge-store.js";
 import { parseQueryTerms, termPatterns } from "./query-terms.js";
 import { sourceVisSql } from "./source-store.js";
-import { isMemoryName, type MemoryScope } from "./record/memory-scope.js";
+import { isMemoryName, memoryTable, needMemory, type MemoryScope } from "./record/memory-scope.js";
 export { isMemoryName } from "./record/memory-scope.js";
 
 export interface MemoryDocument {
@@ -55,7 +55,7 @@ export const readerDocumentWhere = (p: number) => `${beliefVisible(p)} AND ${sou
 
 /** 일반 지식에 대한 대여를 찾기 전에 이름 하나의 원래 담당과 출처만 확인한다. */
 export async function hasMemory(scope: MemoryScope, name: string): Promise<boolean> {
-  const hit = await itemsPool.query(`SELECT 1 FROM knowledge_agent_memory m WHERE ${documentWhere} AND m.name=$5`,
+  const hit = await itemsPool.query(`SELECT 1 FROM ${await memoryTable()} m WHERE ${documentWhere} AND m.name=$5`,
     [scope.id, scope.personal, scope.member, scope.member, name]);
   return !!hit.rowCount;
 }
@@ -68,12 +68,13 @@ export async function findMemories(
   const { name, q, limit = 25, offset = 0 } = options;
   const patterns = q?.trim() ? parseQueryTerms(q).flatMap(termPatterns) : [];
   if (q?.trim() && !patterns.length) return { rows: [], total: 0 };
+  const table = await memoryTable(db);
   // 마지막 페이지 뒤에서도 합계가 필요하다. 같은 시점에 권한을 확인한 번호만 세고 해당 페이지의 본문만 가져온다.
   const result = await db.query(
     `WITH visible AS (
        SELECT m.id, row_number() OVER (ORDER BY m.pinned DESC, (m.title ILIKE ANY($6)) DESC,
          ${options.orderBy === "name" ? "m.name" : "m.updated_at DESC, m.id DESC"}) AS pos
-       FROM knowledge_agent_memory m
+       FROM ${table} m
        JOIN agent a ON a.id = m.owner_agent ${options.stopped ? "" : "AND a.stage NOT IN ('paused','retired')"}
        WHERE ${documentWhere} AND ($5::text IS NULL OR m.name = $5)
          ${options.pinnedOnly ? "AND m.pinned AND m.origin<>'instruction'" : ""}
@@ -82,7 +83,7 @@ export async function findMemories(
      SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,m.origin,m.origin_ref,m.pinned, summary.result_count
        FROM (SELECT count(*) AS result_count FROM visible) summary
        LEFT JOIN visible v ON v.pos > $8::bigint AND v.pos <= $8::bigint + $7::int
-       LEFT JOIN knowledge_agent_memory m ON m.id=v.id
+       LEFT JOIN ${table} m ON m.id=v.id
      ORDER BY v.pos`,
     [scope.id, scope.personal, scope.member, reviewer, name ?? null, patterns, Math.min(Math.max(limit, 1), 500), offset]);
   const rows = result.rows.filter(row => row.id != null) as MemoryDocument[];
@@ -101,7 +102,7 @@ export function memoryView(doc: MemoryDocument, light = false) {
 export async function memoryHistory(scope:MemoryScope,name:string,beforeVersion?:number,
   reviewer=scope.member,stopped=false) {
   const {rows}=await itemsPool.query(`SELECT rev.version,rev.title,rev.body_md,rev.pinned,rev.updated_at
-    FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent ${stopped ? "" : "AND a.stage NOT IN ('paused','retired')"}
+    FROM ${await memoryTable()} m JOIN agent a ON a.id=m.owner_agent ${stopped ? "" : "AND a.stage NOT IN ('paused','retired')"}
     CROSS JOIN LATERAL jsonb_to_recordset(m.history || jsonb_build_array(to_jsonb(m)-'history'-'tenant_id'))
       AS rev(version int,title text,body_md text,pinned boolean,updated_at timestamptz,
         owner_agent bigint,personal_member text,author text,derived_from bigint[],archived boolean)
@@ -123,6 +124,7 @@ export async function saveMemory(
   }
   if (input.name && !isMemoryName(input.name)) throw new HttpError(400, "새 기억은 이름을 비우고 저장하세요.");
   if (!input.name && (mode !== "replace" || input.expected_version != null)) throw memoryMissing();
+  await needMemory();
   return withTx(async db => {
     // 같은 에이전트가 동시에 같은 교훈을 남겨도 한 번만 저장한다.
     const live = await db.query(`SELECT id FROM agent WHERE id=$1 AND key=$2 AND stage NOT IN ('paused','retired')

@@ -18,6 +18,7 @@
 //           'system' 정기 작업 · 서버 안에서 부른 것
 //  member   구성원 id          admin  관리자인가          agent  이 호출의 에이전트(표의 행) — 없으면 null
 //  session_id · agent_job_id · session_reads(그 세션의 지식 찾기 기록 — 결정을 정할 때 «본 것» 으로 옮긴다)
+import { columnReady } from "../../db/column-ready.js";
 import { dataStores } from "../../db/data-stores.js";
 import { dataClient } from "../../db/data-client.js";
 import { runChoiceOf, withChoice } from "./run-setup.js";
@@ -356,18 +357,10 @@ export async function tellOverride(q: Q, c: RecordCtx, d: Row | null, by: string
   const body = clip(`결정 «${clip(d.title, 200)}» — ${what}\n이유: ${String(why).trim()}`, FEEDBACK_MAX);
   if (await q.one(`SELECT 1 AS x FROM agent_feedback f WHERE f.agent_id=$1 AND f.body_md=$2 AND to_jsonb(f)->>'decision_id'=$3::text`, [d.agent_id, body, d.id])) return false;
   //  표를 고치기 전에도 판정은 된다. 그때는 어느 결정인지 적을 칸이 없어 공개범위를 걸 수 없으므로, 볼 사람을 정해 둔 목적의 결정이면 남기지 않는다.
-  const linked = await hasColumn(q, "agent_feedback", "decision_id");
+  const linked = await columnReady("agent_feedback", "decision_id", q.tx);
   if (!linked && (await q.one(`SELECT 1 AS x FROM goal WHERE id=$1 AND visibility='members'`, [d.goal_id ?? null]))) return false;
   await insWithOptional(q, "agent_feedback", { agent_id: d.agent_id, author_member: by, body_md: body, created_at: c.now }, linked ? { decision_id: d.id } : {});
   return true;
-}
-
-/** 뒤에 더한 칸이 DB 에 있나 — 새 서버가 먼저 뜨고 표를 고치기까지(롤 창)는 없다. */
-export const hasColumn = async (q: Q, table: string, col: string): Promise<boolean> =>
-  !!(await q.one(`SELECT 1 AS x FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname=$2 AND NOT attisdropped`, [table, col]));
-/** 그 칸 없이는 적을 수 없는 기록 — 아직 없으면 «준비 중» 으로 알린다. */
-export async function needColumn(q: Q, table: string, col: string): Promise<void> {
-  if (!(await hasColumn(q, table, col))) throw new HttpError(503, "새 버전을 적용하는 중이라 지금은 저장할 수 없습니다. 잠시 뒤 다시 시도해 주세요.", { body: { code: "not_ready" } });
 }
 
 /** 이 변경이 «기본 에이전트의 요청 관계에 바깥 사람을 더하는 것» 하나뿐인가 — 다른 칸을 함께 고치거나, 다른 에이전트이거나, 있던 관계를 빼면 아니다. */
