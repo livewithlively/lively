@@ -170,6 +170,11 @@ await policyWorld("review_request", async ({ W1, P, chk, sql, record, define, in
   await here(() => record.call("agent_trigger_set", { surface: "web", member: "sp", asker: "sp" },
     { agent: "second", trigger: "ask", revision: 1, apply: true, reason: "잠시 받지 않습니다.", patch: { enabled: false } }));
   chk("12b 꺼진 호출 규칙은 목록에서 뺀다", (await look(solo, await mint("sp"))).agents.length === 1);
+  // 10a에서 둘째 담당에게 맡긴 요청은 시작하지 않은 채 규칙이 꺼졌다. 알림은 저장이 확정된 뒤에 간다.
+  const cutOff = (n) => n.title === "둘째 담당이 검토를 시작하지 못했습니다." && n.href === "#/projects2/p/" + pair;
+  for (let i = 0; i < 80 && !(await told("u1")).some(cutOff); i++) await new Promise((r) => setTimeout(r, 100));
+  const [left] = (await ofTask(pair)).filter((r) => r.agent_key === "second");
+  chk("12d 호출 규칙이 바뀌어 취소된 요청도 맡긴 사람에게 한 번 알린다", left.state === "canceled" && left.reason === "changed" && (await told("u1")).filter(cutOff).length === 1, [left.reason, await told("u1")]);
 
   const [{ id: turned }] = await q("INSERT INTO project(name,created_by,invite_only) VALUES('나중에 닫는 프로젝트','u1',false) RETURNING id");
   const shut = await newTask("맡긴 뒤 볼 수 없게 된 과업", turned), byOther = await ask(shut, {}, other);
