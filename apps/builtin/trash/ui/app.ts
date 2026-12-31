@@ -69,6 +69,8 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
   if (!ui.tab) ui.tab = pickInitialTab(savedTab(), counts);
   const tab = ui.tab;
   const T = TRASH_TABS.find((t) => t.key === tab)!;
+  // 분류는 모두가 함께 쓰는 기준이라 서버가 완전 삭제를 받지 않는다(src/capabilities/trash.ts PURGE_ENTITIES). 복원만 둔다.
+  const canPurge = tab !== 'category';
   const docs = tab === 'category' ? categories : knows;
   const docKey = (d: DeletedEntry) => d.entity + ':' + d.key;
   const sessName = (s: Sess): string => sessText(s, projName(data, s.projectId)).main || s.label || s.id;
@@ -254,7 +256,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     refresh();
   });
   const KNOW_BACK = '복원했습니다.';
-  const KNOW_LOST = tab === 'category' ? ['분류와 보관된 연결 기록을 모두 삭제합니다.'] : ['본문과 고친 기록이 함께 지워져요.'];
+  const KNOW_LOST = ['본문과 고친 기록이 함께 지워져요.'];
   const SRC_BACK = '복원했습니다.';
   const SRC_LOST = ['보관해 둔 파일과 자료의 본문이 함께 지워져요. 폴더째 지웠던 것이면, 그 폴더에 함께 있던 그 밖의 파일도 마지막 자료를 지울 때 사라져요.', '이 자료를 출처로 쓰던 지식은 그대로 남고, 출처 표시만 사라져요.'];
   const OLD_BACK = '복원했습니다.';
@@ -335,7 +337,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     replaceKids(barEl, 
       el('span', { class: 'n', text: `${n}개 선택` }),
       tx(T.back, '고른 것을 원래 위치로 되돌려요', back),
-      tx('완전 삭제', '고른 것을 되살릴 수 없게 지웁니다', gone, true),
+      canPurge ? tx('완전 삭제', '고른 것을 되살릴 수 없게 지웁니다', gone, true) : null,
       tx('선택 해제', '고른 것을 풉니다', () => { ui.sel.clear(); renderTrash(host, data, changed); }));
   };
 
@@ -441,7 +443,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
           cur.doc_type ? el('span', { class: 'cat', text: DOC_TYPE[cur.doc_type] || '지식' }) : null,
           el('span', { class: 'by', text: [cur.actor ? `버린 사람 ${cur.actor}` : '', `버린 때 ${when(cur.at)}`].filter(Boolean).join(' · ') }), el('span', { class: 'sp' }),
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '복원', onclick: () => void restoreLoose([knowLoose(cur)], T.unit, KNOW_BACK) }),
-          tx('완전 삭제…', '되살릴 수 없게 지웁니다', () => void purgeLoose([knowLoose(cur)], T.unit, KNOW_LOST), true)),
+          canPurge ? tx('완전 삭제…', '되살릴 수 없게 지웁니다', () => void purgeLoose([knowLoose(cur)], T.unit, KNOW_LOST), true) : null),
         el('h2', { text: cur.label }),
         pv === undefined ? el('p', { class: 'meta', text: '본문을 읽는 중…' })
           : pv === null ? el('p', { class: 'meta', text: '본문을 읽지 못했어요. 이미 완전히 지워졌거나 볼 수 없는 문서예요.' })
@@ -483,7 +485,7 @@ export function renderTrash(host: HTMLElement, data: V2Data, changed: () => void
     el('span', { text: t.label }), el('span', { class: 'n', text: !incomplete(t.key) && (t.key === 'sess' || extras || (t.key === 'proj' && tps.length)) ? counts[t.key].toLocaleString('en-US') : '…' }))));
   emptyBtn.textContent = `${T.label} 비우기`;
   emptyBtn.title = `휴지통의 ${T.label} 탭에 든 것을 전부 완전히 지웁니다`;
-  emptyBtn.hidden = counts[tab] === 0 || incomplete(tab) || (tab !== 'sess' && !extras);
+  emptyBtn.hidden = !canPurge || counts[tab] === 0 || incomplete(tab) || (tab !== 'sess' && !extras);
   emptyBtn.onclick = emptyTab;
 
   const hadFocus = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('v2-bin-search');

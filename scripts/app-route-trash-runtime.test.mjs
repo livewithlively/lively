@@ -152,9 +152,17 @@ async function run() {
   click(confirm(), '취소'); await wait();
   tab(3).click(); await wait();
   check(host.textContent.includes('시험 지식 본문') && host.textContent.includes('연결 2건'), '지식 미리보기와 복구 범위');
+  const names = () => [...host.querySelectorAll('button')].filter(b => !b.hidden).map(b => b.textContent);
+  const choose = () => { const box = $('.v2-trash-klist input[type=checkbox]'); box.checked = true; box.dispatchEvent(new Event('change', { bubbles: true })); };
+  choose();
+  check(names().includes('완전 삭제…') && names().includes('지식 비우기') && names().includes('완전 삭제'), '지식은 하나씩, 골라서, 한꺼번에 완전 삭제');
   tab(4).click(); await wait();
   check(host.textContent.includes('시험 분류') && host.textContent.includes('연결 5건')
     && !host.textContent.includes('숨긴 분류') && !host.textContent.includes('시험 지식 본문'), '같은 키의 분류와 지식을 구별하고 잠긴 분류 숨김');
+  // 서버는 분류의 완전 삭제를 받지 않는다(content_purge). 늘 실패하는 단추를 두지 않고 복원만 둔다.
+  choose();
+  check(names().includes('선택 해제') && names().filter(x => x === '복원').length === 2, '분류는 하나씩, 골라서 복원');
+  check(!names().some(x => /완전 삭제|비우기/.test(x)), '분류에는 완전 삭제와 비우기를 두지 않음 ' + names().join());
   hidden = true;
   click($('.v2-trash-read'), '복원'); await wait();
   check(writes.length === 3 && !document.querySelector('#toasts')?.textContent.includes('비공개 본문'), '복원 직전 권한 변경 시 비공개 상세를 노출하거나 복원하지 않음');
