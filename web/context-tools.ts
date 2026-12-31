@@ -187,27 +187,14 @@ function builtinPage(data, onChange: () => void): HTMLElement {
       list));
 }
 
-// ── ② 사내 API 도구 — 목록 · 켜고 끄기. 등록·편집(URL·인증·등급)은 관리 화면. ──
-function apiPage(data, onChange: () => void): HTMLElement {
+const onOff = (on: boolean) => el('span', { class: 'dlv-hook-st' + (on ? '' : ' off'), text: on ? '켜짐' : '꺼짐' });
+
+// ── ② 사내 API 도구 — 목록(읽기). 등록 · 편집 · 켜고 끄기는 관리 화면 한 곳에서 한다(#6933). ──
+function apiPage(data): HTMLElement {
   const proxy = (data.tools || []).filter((t) => t.kind === 'http_proxy').slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const authWord = (t) => (t.auth_kind ? '구성원 개인 자격' : t.auth_env ? '조직 공용 자격' : '인증 없음');
   const rows: ToolRow[] = proxy.map((t) => {
     const uses = usesCell();
-    const sw = dlvSwitch(t.enabled !== false, t.name + ' 활성');
-    sw.input.addEventListener('change', async () => {
-      //  관리 화면의 저장(toolForm)과 같은 필드를 그대로 다시 보낸다 — 바뀌는 건 enabled 하나.
-      const payload = {
-        name: t.name, kind: 'http_proxy', enabled: sw.input.checked, auto_approve: !!t.auto_approve,
-        title: t.title || null, description: t.description || '', scope: t.scope || 'items',
-        method: t.method || 'GET', url: t.url || '', input_schema: t.input_schema || undefined,
-        level: t.level || 'L0', pii_scrub: !!t.pii_scrub, log_args: !!t.log_args,
-        auth_env: t.auth_env || null, auth_kind: t.auth_kind || null, auth_scope_key: t.auth_scope_key || null,
-      };
-      try {
-        await api('/api/ui/org/tool', { method: 'POST', body: JSON.stringify(payload) });
-        t.enabled = sw.input.checked; toast('저장했습니다. 구성원이 다음 대화를 열 때부터 적용됩니다'); onChange();
-      } catch (e) { toast('도구 설정을 저장하지 못했습니다. ' + (e as Error).message, true); sw.set(t.enabled !== false); }
-    });
     const meta = [(t.method || 'GET'), t.level || 'L0', authWord(t)].join(' · ');
     const row = el('div', { class: 'dlv-tool' + (t.enabled === false ? ' off' : '') },
       el('div', { class: 'dlv-tool-main' },
@@ -218,8 +205,8 @@ function apiPage(data, onChange: () => void): HTMLElement {
           el('span', { class: 'dlv-tool-m', text: meta }),
           t.auto_approve ? el('span', { class: 'dlv-tag is-warn', text: '자동승인' }) : null,
           uses,
-          toAdmin('편집', 'proxy', () => { state.admin.toolSel = t.name; }),
-          sw.wrap)));
+          onOff(t.enabled !== false),
+          toAdmin('편집', 'proxy', () => { state.admin.toolSel = t.name; }))));
     return { row, name: t.name, uses, text: [t.name, t.title || '', t.description || '', t.url || ''].join(' ').toLowerCase() };
   });
   const total = el('span', { class: 'dlv-n' });
@@ -228,7 +215,7 @@ function apiPage(data, onChange: () => void): HTMLElement {
     dlvHead('사내 API 도구', '라이블리 서버가 외부 서비스의 API를 대신 불러 주는 도구입니다. 켜 두면 기본 제공 도구와 같은 방식으로 AI가 쓸 수 있습니다.',
       { right: toAdmin('＋ 도구 등록', 'proxy', () => { state.admin.toolSel = '__new__'; }) }),
     dlvBox([el('span', { text: '도구' }), total],
-      '등록, 인증 방식, 접속할 수 있는 주소(allowlist)는 [관리]의 [AI 도구]에서 정합니다.',
+      '등록, 켜고 끄기, 인증 방식, 접속할 수 있는 주소(allowlist)는 [관리]의 [AI 도구]에서 정합니다.',
       proxy.length ? listBar('도구 이름·설명·주소로 찾기', rows, list, total, !!data.canEdit) : null,
       proxy.length ? list : el('p', { class: 'dlv-empty', text: '등록된 사내 API 도구가 없습니다.' })));
 }
@@ -247,7 +234,7 @@ function mcpPage(data): HTMLElement {
           s.note ? el('div', { class: 'dlv-tool-s', text: firstLine(s.note) }) : null),
         el('div', { class: 'dlv-tool-a' },
           el('span', { class: 'dlv-tool-m', text: meta }),
-          el('span', { class: 'dlv-hook-st' + (s.enabled === false ? ' off' : ''), text: s.enabled === false ? '꺼짐' : '켜짐' }))));
+          onOff(s.enabled !== false))));
   });
   return el('div', { class: 'dlv-page' },
     dlvHead('외부 도구 서버', '다른 회사가 만든 MCP 서버를 통째로 연결한 것입니다. 그 안의 도구 목록은 그 서버가 정하고, 구성원이 연결(로그인)한 뒤부터 AI 가 씁니다.',
@@ -258,5 +245,5 @@ function mcpPage(data): HTMLElement {
 
 /** 페이지 하나를 그린다 — context-deliver 의 패널 자리에. */
 export function renderToolPage(host: HTMLElement, page: ToolPage, data, onChange: () => void): void {
-  replaceKids(host, page === 'builtin' ? builtinPage(data, onChange) : page === 'api' ? apiPage(data, onChange) : mcpPage(data));
+  replaceKids(host, page === 'builtin' ? builtinPage(data, onChange) : page === 'api' ? apiPage(data) : mcpPage(data));
 }

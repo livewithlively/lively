@@ -43,6 +43,7 @@ import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalle
 import { setProductMarks, showProductNavigation } from './product-nav.js';
 import { productLocation, productOn, productTabTitle, readProductMarks, rendererOwner, routeScreen, type ProductSection } from '../lib/product-routes.js';
 import { openAppProperties } from './app-properties.js';
+import { blockedScreen, blockedTitle } from './blocked-screen.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -170,6 +171,7 @@ const listUsable = (s: ProductSection): boolean => sectionShown(s) && (s.screen 
 function sideKeyOf(route: string): string { return obImport && isWelcomeRoute(route) ? 'connect' : sideKeyOfRoute(route, listSeen, listUsable); }
 /** 이 주소의 사이드바 주인 — 셸이 묻는 자리는 모두 이 함수다(가져오기 처음 설정이 서 있으면 처음 설정 주소도 가져오기처럼 «없음»). */
 function sideOwnerOfShell(route: string): ReturnType<typeof sideOwnerOfRoute> {
+  if (blockedTitle(routeScreen(route)) && sideKeyOf(route) === activeKeyOfRoute(route)) return 'none';   // 꺼 둔 화면의 목록은 받을 수 없다(blocked-screen.ts)
   return obImport && isWelcomeRoute(route) ? 'none' : sideOwnerOfRoute(route, sideKeyOf(route));
 }
 /* ── #5058 처음 설정 잠금 — [연결할게요] 뒤 리브와 앱을 잇는 대화까지가 한 처음 설정이다(원준님 2026-10-27) ─────────────
@@ -1670,6 +1672,8 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   const p = segs[0] || '';
   const key = routeKey(route);
   if (key.startsWith('raw:')) { const hint = routeTitleHint.get(key); if (hint) return { title: hint, noAside: true }; }
+  const blocked = blockedTitle(routeScreen(route));
+  if (blocked) return { title: blocked, noAside: true };   // 화면이 뜨지 않아 제 이름을 나중에 알려 줄 수 없다
   const productTitle = productTabTitle(route);
   if (productTitle) return { title: productTitle, noAside: p !== 'archive' };   // 지난 세션은 곁칸이 '안에 든 것'을 보여 준다(#1851 → #1850 안 A)
   // 실험장: **어느 화면에도 상시 타임라인 열은 없다**(원준 2026-08-19 "메인 홈에도 리브에도 떠 있는데 둘 다 없애줘").
@@ -2370,7 +2374,10 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
         tabsApi?.routed(tab);
         void renderRoute(tab);
       };
-      if (!a) { toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
+      if (!a) {
+        tab.center.replaceChildren(blockedTitle(appId) ? blockedScreen(appId) : el('div', { class: 'pn-empty' }, el('p', { text: '이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다.' })));
+        return;
+      }
       if (a.system?.route) { go(a.system.route); return; }   // 정본 주소를 가진 빌트인(자료 · 확인할 것)은 그 주소로
       const state: Record<string, string> = {};
       params.forEach((v, k) => { state[k] = v; });
