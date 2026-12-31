@@ -4,11 +4,11 @@
 //  · runsOfAgent: 그 에이전트의 실행 기록(한눈에 보기의 «행동»).
 import { dataStores } from "../../db/data-stores.js";
 import { noteNames, noteView } from "../../ai-accounts/note.js";
-import { itemsPool } from "../../db/client.js";
+import { itemsPool, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { redactTaskText } from "../../node/task-secrets.js";
-import { sameExecution, type Routine } from "./agent-spec.js";
-import type { Q, Row } from "./service.js";
+import { effectiveRequesters, personMayRequest, sameExecution, type Routine } from "./agent-spec.js";
+import { feedbackVis, type Q, type Row } from "./service.js";
 
 /** 리듬 행의 id — 앱 설치의 'app:<앱>:<key>' 와 같은 앵커. 일반 크론 도구(cron_set)는 콜론 id 를 받지 않는다. */
 export const routineCronId = (agentKey: string, routine: string): string => `agent:${agentKey}:${routine}`;
@@ -16,10 +16,38 @@ export const routineCronId = (agentKey: string, routine: string): string => `age
 const RUNS_IN: ReadonlySet<string> = new Set(["learning", "probation", "working"]);
 
 /** 그 사람이 든 팀(보관하지 않은 팀) — 요청 관계의 팀 판정. */
-export async function teamsOfMember(member: string): Promise<string[]> {
-  const rows = (await itemsPool.query(
+export async function teamsOfMember(member: string, db: Db = itemsPool): Promise<string[]> {
+  const rows = (await db.query(
     `SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [member])).rows as Array<{ id: string }>;
   return rows.map((r) => r.id);
+}
+/** 그 사람이 이 에이전트에게 일을 맡길 수 있나(요청 관계 · 책임자). */
+export async function mayRequest(db: Db, a: Row, member: string): Promise<boolean> {
+  return personMayRequest(effectiveRequesters(a.requesters), member, await teamsOfMember(member, db), String(a.sponsor_member));
+}
+
+/** 아직 실행에 전하지 않은 피드백 한 건. */
+export interface PendingFeedback { id: number; author: string; author_member: string; at: Date; body_md: string; bySponsor: boolean }
+/**
+ * 아직 전하지 않았고 전해도 되는 피드백(들어온 차례) — 실행의 할 일 · 미리보기 · agent_brief · 대화의 시작 글이 함께 쓴다.
+ *  지금도 이 에이전트에게 말할 수 있는 사람의 것만 싣는다. 질문의 답과 결정을 뒤집은 이유는 서버가 물음 · 판정을 확인하고 적은 것이라 그 관계를 보지 않는다.
+ *  거른 것은 남겨 둔다(관계를 다시 넓히면 실린다). viewer 를 주면 그 사람이 볼 수 없는 것을 빼고 hidden 으로 센다. last 는 최근 것부터 볼 줄 수.
+ */
+export async function pendingFeedback(db: Db, a: Row, o: { viewer?: string | null; last?: number } = {}): Promise<{ rows: PendingFeedback[]; hidden: number }> {
+  const { rows } = await db.query(
+    `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author,
+            coalesce(to_jsonb(f)->>'question_id', to_jsonb(f)->>'decision_id') IS NOT NULL AS owed${o.viewer ? `, ${feedbackVis("f", 2)} AS seen` : ""}
+       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id DESC${o.last ? ` LIMIT ${o.last}` : ""}`,
+    o.viewer ? [a.id, o.viewer] : [a.id]) as { rows: Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string; owed?: boolean; seen?: boolean }> };
+  const ok = new Map<string, boolean>(), out: PendingFeedback[] = [];
+  let hidden = 0;
+  for (const f of rows) {
+    if (!f.owed && !ok.has(f.author_member)) ok.set(f.author_member, await mayRequest(db, a, f.author_member));
+    if (!f.owed && !ok.get(f.author_member)) continue;
+    if (f.seen === false) { hidden += 1; continue; }
+    out.push({ id: Number(f.id), author: f.author, author_member: f.author_member, at: new Date(f.created_at), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member });
+  }
+  return { rows: out.sort((x, y) => x.id - y.id), hidden };
 }
 
 /** 실린 피드백에 그 실행 번호를 적는다 — 이미 다른 실행에 실린 것은 건드리지 않는다(동시에 두 실행이 실었으면 먼저 적은 쪽). */
@@ -245,13 +273,15 @@ export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member
   return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
 }
 
-/** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */
-export async function feedbackOf(q: Q, agentId: number, limit = 30): Promise<Row[]> {
+/** 그 에이전트에게 남긴 피드백 가운데 viewer 가 볼 수 있는 것(최근 것부터) — 누가 · 언제 · 전달됐나 · 어느 질문의 답이거나 어느 결정의 이유인가. */
+export async function feedbackOf(q: Q, agentId: number, viewer: string | null, limit = 30): Promise<Row[]> {
   //  표가 아직 없는 롤 창(42P01)에는 빈 목록 — 깨어날 때 받는 글 · 한눈에 보기가 그 몇 분 동안 깨지지 않게(저장점으로 트랜잭션을 지킨다).
-  const rows = await readOr(q, "feedback_of", () => q.all(`SELECT f.id, f.author_member AS author, COALESCE(m.display_name, f.author_member) AS author_name, f.body_md, f.created_at, f.delivered_run, f.delivered_at
-                         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 ORDER BY f.id DESC LIMIT $2`, [agentId, limit]), () => [] as Row[]);
+  const rows = await readOr(q, "feedback_of", () => q.all(`SELECT f.id, f.author_member AS author, COALESCE(m.display_name, f.author_member) AS author_name, f.body_md, f.created_at, f.delivered_run, f.delivered_at,
+                           (to_jsonb(f)->>'question_id')::bigint AS question_id, (to_jsonb(f)->>'decision_id')::bigint AS decision_id
+                         FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND ${feedbackVis("f", 3)} ORDER BY f.id DESC LIMIT $2`, [agentId, limit, viewer]), () => [] as Row[]);
   return rows.map((f) => ({ id: Number(f.id), author: f.author, author_name: f.author_name, body_md: f.body_md, at: f.created_at, delivered: f.delivered_run != null,
-      delivered_run: f.delivered_run == null ? null : Number(f.delivered_run), delivered_at: f.delivered_at }));
+      delivered_run: f.delivered_run == null ? null : Number(f.delivered_run), delivered_at: f.delivered_at, 
+      question_id: f.question_id == null ? null : Number(f.question_id), decision_id: f.decision_id == null ? null : Number(f.decision_id) }));
 }
 
 /**

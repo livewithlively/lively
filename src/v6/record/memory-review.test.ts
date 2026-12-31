@@ -37,6 +37,7 @@ function database(t: TestContext) {
     }
     if (sql.includes("SELECT r.run_id")) return rows(state.live ? [{ trigger:"schedule" }] : []);
     if (sql.includes("pg_advisory_xact_lock") || sql.includes("SELECT id,detail FROM agent_memory_review")) return rows([]);
+    if (sql.includes("FROM pg_attribute")) return rows([{}]);   // 표를 다 고친 뒤다
     if (sql.includes("WITH visible AS")) { state.reads.push(args); return rows(state.docs); }
     if (sql.includes("SELECT run_id FROM agent_memory_review")) {
       assert.deepEqual(args, ["2", "15", 3]);

@@ -7237,7 +7237,7 @@
   "rest": [
    "POST /api/ui/record/decisions"
   ],
-  "input_hash": "63eccb4a7a270e25"
+  "input_hash": "927f8d085d059d46"
  },
  {
   "name": "decision_update",
@@ -7257,27 +7257,7 @@
   "rest": [
    "POST /api/ui/record/outcomes"
   ],
-  "input_hash": "f81b2b7cbd459668"
- },
- {
-  "name": "belief_evidence_add",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/beliefs/:belief_id/evidence"
-  ],
-  "input_hash": "232f8b1503c4bbf2"
- },
- {
-  "name": "belief_evidence_mark",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/evidence/:id/mark"
-  ],
-  "input_hash": "7f8d63b158585a21"
+  "input_hash": "1404ed4aa56f708b"
  },
  {
   "name": "question_raise",
@@ -7287,7 +7267,7 @@
   "rest": [
    "POST /api/ui/record/questions"
   ],
-  "input_hash": "304acb0a2026ee36"
+  "input_hash": "df6aaee2c404472a"
  },
  {
   "name": "metric_define",
@@ -7327,7 +7307,7 @@
   "rest": [
    "POST /api/ui/record/goals/propose"
   ],
-  "input_hash": "bc4b577ec01ad983"
+  "input_hash": "ec5f45a4f65e1d1e"
  },
  {
   "name": "metric_propose",
@@ -7337,27 +7317,7 @@
   "rest": [
    "POST /api/ui/record/metrics/propose"
   ],
-  "input_hash": "650a468cc6dc41ef"
- },
- {
-  "name": "belief_propose",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/beliefs/propose"
-  ],
-  "input_hash": "6628a982e0439206"
- },
- {
-  "name": "principle_propose",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/record/principles/propose"
-  ],
-  "input_hash": "5ef962726cebad66"
+  "input_hash": "181b0ad16ec86f5d"
  },
  {
   "name": "right_propose",
@@ -7500,6 +7460,16 @@
   "input_hash": "8fc64d0ea780f3ed"
  },
  {
+  "name": "principle_retire",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/principles/:id/retire"
+  ],
+  "input_hash": "1baab2d98384c6ba"
+ },
+ {
   "name": "change_review",
   "scope": "memory",
   "mcp": true,
@@ -7507,7 +7477,7 @@
   "rest": [
    "POST /api/ui/record/changes/:id/judge"
   ],
-  "input_hash": "58bfa34da6ccfa11"
+  "input_hash": "4babd182b17d9537"
  },
  {
   "name": "record_inbox",
@@ -7597,7 +7567,7 @@
   "rest": [
    "POST /api/ui/record/questions/:id/answer"
   ],
-  "input_hash": "fa7ef4a883739f88"
+  "input_hash": "cd4030ab16aff4b5"
  },
  {
   "name": "metric_def_audit",

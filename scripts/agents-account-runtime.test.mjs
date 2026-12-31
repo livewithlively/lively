@@ -67,7 +67,7 @@ async function PAGE_MAIN() {
   await step("keys", async () => { await scene(); tile("실행 계정").querySelector(".ag-ord .ag-sw").click(); await sleep(200); return { calls: [...calls], sw: steps()[3].sw }; });
   await step("member", async () => { await scene((s) => { s.account = { agent: "liv", availability: { available: false, code: "limit_reached", message: "한도가 찼어요" }, connected: true, manages: false, is_admin: false, provider: "anthropic", assigned: [it("me", "me", "원준")] }; }); return { s: steps(), t: txt(tile("실행 계정")) }; });
   await step("sponsor", async () => { await scene((s) => { s.account.is_admin = false; s.account.keys = false; }); return steps()[3]; });
-  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 기억") }; });
+  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 지침") }; });
   await step("runs", async () => { await scene(null, "work"); return $$(".ag-li", tile("실행")).map((x) => txt(x.querySelector("small"))); });
   await step("heading", async () => {
     const head = document.querySelector(".ag-top.one");

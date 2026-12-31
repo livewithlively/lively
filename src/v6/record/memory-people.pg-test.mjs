@@ -11,8 +11,9 @@
 //  P10 지식 목록의 담당 거르개는 업무 기억을 열 수 있는 담당의 이름만 받고, 고른 담당의 기억을 화면의 주소로 이어 읽는다
 //  P9 리더 점검은 대상과 목적을 정해 리더의 실행으로 시작하고, 그 실행이 검토 도구를 쓴다. 시작할 수 없으면 까닭을 준다
 import { D, policyWorld } from "./test-world.mjs";
+import { oldRecords } from "./testdata/old-records.mjs";
 
-await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, define, open, token, callIt, rest, mintToken, scopes, attempt, record }) => {
+await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsPool, define, open, token, callIt, rest, mintToken, scopes, attempt, record }) => {
   const caps = [...(await import(D + "/capabilities/agent-memory.js")).agentMemoryCapabilities, ...(await import(D + "/capabilities/record.js")).recordCapabilities];
   const { startCheck } = await import(D + "/capabilities/agent-memory.js");
   const user = (id, more = []) => ({ userId: id, scopes: [...scopes, ...more, ...(id === "boss" ? ["admin"] : [])], tokenSource: "session" });
@@ -119,7 +120,9 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, define
   // ── P6 — 승인을 거쳐 옮겨 온 지침 · 원칙 · 판단 기준 ──
   const STYLE = "표는 원본과 같은 순서로 적는다.", admin = { surface: "web", member: "boss", admin: true };
   await define(W1, { key: "plain", instructions_md: STYLE });
-  const pr = (await inW(W1, () => record.call("principle_propose", admin, { agent: "plain", add: [{ statement: "마감 전에 담당자에게 묻는다.", rationale_md: "늦는다" }], reason: "시험", apply: true }))).principle_ids[0];
+  //  원칙을 새로 내는 도구는 없다. 옛 판이 남긴 변경안을 심고 관리자가 판정한다.
+  const pending = await inW(W1, () => oldRecords((text, params) => itemsPool.query(text, params)).principle(admin, { agent: "plain", add: [{ statement: "마감 전에 담당자에게 묻는다.", rationale_md: "늦는다" }], reason: "시험" }));
+  const pr = (await inW(W1, () => record.call("change_review", admin, { id: pending, action: "approve" }))).principle_ids[0];
   const { adoptBelief } = await import(D + "/v6/record/guidance-memory.js"), { wrap } = await import(D + "/v6/record/service.js"), { withTx } = await import(D + "/db/client.js");
   const [b] = await sql(W1, "INSERT INTO belief(question,kind,visibility,created_by) VALUES('무엇을 먼저 보나','criterion','open','sp2') RETURNING id");
   const adopt = async (claim) => {
@@ -134,19 +137,22 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, define
   chk("P6 옮겨 온 지침·원칙·판단 기준이 종류와 함께 목록에 있고 고정을 바꿀 수 있다", k.instruction?.pinned && k.principle?.pinned && k.belief?.pinned === false && Object.values(k).every((e) => e.can_pin) && given.includes(STYLE) && given.includes(`[원칙 ${pr}]`) && !given.includes("공지의 날짜를 먼저"), k);
   await sql(W1, "INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES('people-chat','u1','codex',7)");
   await sql(W1, "UPDATE agent_default SET agent_id=$1 WHERE id=1", [agents.plain.id]);
-  const old = await row(k.instruction.name), off = await pin("sp2", k.instruction.name, k.instruction.version, false), offRow = await row(k.instruction.name);
+  const shown = async () => { const spec = (await inW(W1, () => record.call("agent_overview", admin, { agent: "plain" }))).spec; return [spec.instructions_md, spec.instructions_unpinned]; };
+  const filled = await shown();
+  const old = await row(k.instruction.name), off = await pin("sp2", k.instruction.name, k.instruction.version, false), offRow = await row(k.instruction.name), loosened = await shown();
   const column = async () => (await sql(W1, "SELECT instructions_md FROM agent WHERE key='plain'"))[0].instructions_md;
   const revision = async () => Number((await sql(W1, "SELECT desired_revision AS r FROM execution_session WHERE id='people-chat'"))[0].r);
   const less = (await work("plain")).text, { agentContextMd } = await import(D + "/v6/record/session-agent.js");
   chk("★ P6 지침을 해제하면 다음 업무와 대화의 글에서 빠지고, 구판이 읽는 칸도 비며, 본문과 승인자는 남는다", off.out?.knowledge?.pinned === false && !less.includes(STYLE) && !(await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE)
     && await column() === null && offRow.body_md === STYLE && !offRow.archived && offRow.author === old.author && offRow.old === old.old + 1, [off, offRow]);
+  chk("P6 설정 화면은 고정을 푼 지침이 따로 있음을 안다", filled[0] === STYLE && filled[1] === undefined && loosened[0] === null && loosened[1] === true, [filled, loosened]);
   chk("★ P6 열려 있는 대화에도 바뀐 지침을 다시 보내게 한다", await revision() === 8, await revision());
   await pin("sp2", k.instruction.name, offRow.version, true);
   chk("★ P6 다시 고정하면 같은 지침이 돌아온다", (await work("plain")).text.includes(STYLE) && await column() === STYLE && (await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE));
   await sql(W1, "UPDATE agent_default SET agent_id=$1 WHERE id=1", [agents.liv.id]);
   await pin("sp2", k.principle.name, k.principle.version, false);
-  const loose = await work("plain"), brief = (await callIt(loose.tok, "agent_brief", {})).json?.principles?.find((x) => Number(x.id) === Number(pr));
-  chk("★ P6 원칙을 해제하면 시작 글에서만 빠지고 원칙은 유효하다", !loose.text.includes("마감 전에 담당자에게") && brief?.statement === "마감 전에 담당자에게 묻는다." && (await sql(W1, "SELECT status FROM principle WHERE id=$1", [pr]))[0].status === "active", brief);
+  const loose = await work("plain"), brief = (await callIt(loose.tok, "agent_brief", {})).json?.principles;
+  chk("★ P6 원칙을 해제하면 시작 글과 agent_brief 에서 빠지고 원칙의 기록은 그대로다", !loose.text.includes("마감 전에 담당자에게") && Array.isArray(brief) && !brief.some((x) => Number(x.id) === Number(pr)) && (await sql(W1, "SELECT status FROM principle WHERE id=$1", [pr]))[0].status === "active", brief);
   await pin("sp2", k.belief.name, k.belief.version, true);
   const firm = (await work("plain")).text;
   await adopt("공지의 날짜와 담당자를 먼저 본다.");

@@ -7,12 +7,12 @@
 //   다른 시험과 섞이지 않게 DB 를 따로 만들어 코어 스키마 전체를 올린 뒤 돈다(비슷한 질문 찾기 · 목록 읽기가 남의 행에 흔들리지 않게).
 //
 //  무엇을 보나
-//   S1 시나리오 1(testdata/scenario-main.mjs) — 목적을 맡은 에이전트의 석 달: 목적에 이의 · 결정과 예상 · 결과 · 믿음이 틀린 것으로 닫힘 ·
-//      사람이 뒤집은 이유가 믿음이 됨 · 원칙 · 결정권이 넓어짐 · 그리기(표 → 지식). 확인마다 한 줄.
+//   S1 시나리오 1(testdata/scenario-main.mjs) — 목적을 맡은 에이전트의 석 달: 목적에 이의 · 결정과 예상 · 결과 · 옛 믿음이 틀린 것으로 닫힘 ·
+//      사람이 뒤집은 이유가 피드백이 됨 · 옛 원칙 · 결정권이 넓어짐 · 그리기(표 → 지식). 확인마다 한 줄.
 //   S2 시나리오 2(testdata/scenario-rest.mjs) — 첫 시나리오가 지나가지 않은 길: 결정권의 네 층 · 다른 에이전트의 판정 · 사람의 결정 ·
-//      초안과 접기 · 기각 · 중복 · 보강 · 질문의 답 · 잠긴 자료 · 목적의 연결과 닫기 · 원칙의 교체와 전사로 올리기 · 멈춤.
-//   막힘  설계대로 막혀야 하는 호출이 그 까닭(code)으로 막힌다 — 스스로 승인 · 시스템이 재는 값을 손으로 적기 · 볼 수 없는 자료를 근거로 · 모르는 입력 …
-//   C1 새 표의 모든 칸에 도구로 닿는 길이 있다(도구가 쓰지 않기로 한 칸은 까닭을 적는다) · 부른 적 없는 도구 없음 · 행이 없는 표 없음
+//      초안과 접기 · 기각 · 보강 · 질문의 답 · 잠긴 자료 · 목적의 연결과 닫기 · 옛 원칙의 교체와 전사로 올리기 · 멈춤.
+//   막힘  설계대로 막혀야 하는 호출이 그 까닭(code)으로 막힌다 — 스스로 승인 · 시스템이 재는 값을 손으로 적기 · 없어진 입력 · 모르는 입력 …
+//   C1 새 표의 모든 칸에 도구나 옛 기록으로 닿는 길이 있다(쓰지 않기로 한 칸은 까닭을 적는다) · 부른 적 없는 도구 없음 · 행이 없는 표 없음
 //   C2 도구 정의(capabilities/record-spec)와 구현이 어긋나지 않는다 — 정의의 입력을 구현이 읽고, 구현이 읽는 입력이 정의에 있다
 //   C3 응답이 «다음에 부를 도구» 로 알려 주는 문구가 정의에 없는 입력 이름을 가리키지 않는다(이름을 바꾼 뒤 옛 이름이 문구에 남는 것을 잡는다)
 //   T1 번호(bigserial)는 수로, 날짜(date)는 서버 시간대와 무관하게 돌아온다
@@ -49,6 +49,7 @@ const { upsertMember } = await import(`${D}/org/store/members.js`);
 for (const id of ["m-ceo", "m-growth", "m-sales", "m-admin2"]) await upsertMember({ id, display_name: id, state: "active" }, "pgt");
 const { main, who, T } = await import("./testdata/scenario-main.mjs");
 const { rest } = await import("./testdata/scenario-rest.mjs");
+const { oldRecords } = await import("./testdata/old-records.mjs");
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -59,7 +60,9 @@ const trace = [];
 traceRecordWrites(trace);
 const calls = [], blocks = [], snaps = {};
 const h = {
-  //  시나리오가 코어 표(분류 · 팀 · 자료 · 프로젝트)에 심는 것과 그린 지식을 되읽는 데 쓴다. 기록의 표에는 쓰지 않는다.
+  //  옛 판의 도구가 남긴 믿음 · 원칙(#6933) — 새로 쓰는 도구가 없어 SQL 로 심는다. 심은 칸도 trace 에 적힌다.
+  old: oldRecords((text, params) => itemsPool.query(text, params), trace),
+  //  시나리오가 코어 표(분류 · 팀 · 자료 · 프로젝트)에 심는 것과 그린 지식을 되읽는 데 쓴다. 그 밖의 기록 표에는 쓰지 않는다.
   sql: async (text) => { const r = await itemsPool.query(text); return Array.isArray(r) ? r : [r]; },
   async call(c, tool, input = {}) {
     try {
@@ -141,7 +144,7 @@ async function delegatedInputs() {
 
 try {
   const wired = [...recordCapabilities, ...appTools];
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 62 &&
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 59 &&
     new Set(RECORD_TOOL_SPECS.map(s => s.name)).size === RECORD_TOOL_SPECS.length &&
     RECORD_TOOL_SPECS.every(s => wired.filter(c => c.name === s.name).length === 1),
     [recordCapabilities.length, appTools.length, RECORD_TOOL_SPECS.length]);
@@ -165,6 +168,8 @@ try {
     const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], like_member: true, tools_off: ["project_create_v6"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
     const r1 = await agentRow();
     chk("D1 화면에서 바꾼 일하는 방식은 고정 기억과 구판이 일치하고 손발과 리듬은 유지된다", d1.status === "applied" && r1.legacy === r1.instructions_md && r1.pinned && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
+    const d1note = (await itemsPool.query(`SELECT r.note FROM state_release r JOIN change_request cr ON cr.id=r.change_request_id JOIN agent a ON a.id=cr.agent_id WHERE a.key='dyn-cfg' ORDER BY r.id DESC LIMIT 1`)).rows[0]?.note;
+    chk("D1 변경 이력은 고친 칸을 설정 화면의 이름으로 적는다", d1note?.replace("설정을 고침 — ", "").split(" · ").sort().join() === "리듬,손발,업무 지침", d1note);
     const cron = (await itemsPool.query(`SELECT action, cron_expr, enabled, last_run_at FROM org_cron WHERE id='agent:dyn-cfg:weekly'`)).rows[0];
     chk("D1 리듬은 정기 작업 행이 된다 — 바로 돌지 않는다(마지막 실행 = 저장한 때)", cron?.action === "agent_routine" && cron.cron_expr === "0 9 * * 1" && cron.enabled === true && cron.last_run_at != null, cron);
     // D2 에이전트가 스스로 손발을 넓히자고 낸다 → 변경안 · 판정 주체는 책임자 · 판정 전에는 그대로 · 판정하면 반영
@@ -859,10 +864,16 @@ try {
       ORDER BY table_name, ordinal_position`, [[...RECORD_TABLES]])).rows;
   const by = {};
   for (const t of trace) (by[`${t.table}.${t.col}`] ??= new Set()).add(t.tool);
+  //  옛 기록으로만 닿는 칸은 믿음과 원칙의 표, 그리고 그것을 가리키는 칸뿐이어야 한다 — 다른 칸의 쓰는 길이 사라지면 여기서 드러난다.
+  const oldOnly = Object.entries(by).filter(([, tools]) => tools.size === 1 && tools.has("old-records")).map(([k]) => k);
+  const OLD = /^(belief|belief_candidate|belief_version|belief_evidence|decision_belief|principle|principle_case)\.|^open_question\.belief_id$/;
+  chk("C1 옛 기록으로만 닿는 칸은 믿음 · 원칙과 그것을 가리키는 칸뿐이다", oldOnly.every((k) => OLD.test(k)), oldOnly.filter((k) => !OLD.test(k)));
   const EXEMPT = (t, c) =>
     c === "tenant_id" ? "코어가 붙이는 칸(db/tenant-column.ts)"
     : c === "id" && t !== "record_doc" ? "DB 가 매기는 번호"
     : c === "src_key" ? "옮기기 전용 — 도구가 쓰지 않는다"
+    : c === "belief_id" && (t === "goal_link" || t === "metric_link") ? "옛 연결의 근거 — 새 연결은 근거를 글(basis_md)로 적는다. 옛 연결의 읽기는 record-questions.pg-test 가 확인"
+    : t === "belief_candidate" && c === "duplicate_of" ? "옛 도구가 같은 주장을 중복으로 표시한 칸 — 읽기만 한다"
     : t === "agent_feedback" && (c === "delivered_run" || c === "delivered_at") ? "실행이 적는 칸(agent-run.markFeedbackDelivered — 실행 접수 뒤 · 위 D5 가 확인)"
     : t === "metric_def" && (c === "measure_error" || c === "measure_error_at") ? "계산법 실행기가 적는 칸(scheduler/actions/metric-measure — metric-measure.pg-test 가 확인)"
     : t === "agent" && c === "member_id" ? "에이전트 구성원 — 커밋 뒤 agent-member.ensureAgentMember 가 잇는다(기록 도구 밖 · agent-identity.pg-test 가 확인)"
@@ -885,6 +896,8 @@ try {
     const src0 = toolSource(spec.tool);
     if (!src0) { drift.push(`정의에만 있는 도구: ${spec.name}`); continue; }
     const read = new Set([...(READS_BY_LIST[spec.tool] ?? []), ...(delegated.get(spec.tool) ?? [])]);
+    //  전환 중에 열려 있던 옛 화면은 답과 함께 확신을 보낸다 — 거절하지 않고 받기만 한다.
+    if (spec.name === "question_answer") read.add("confidence");
     for (const k of Object.keys(spec.input)) if (k !== "op_key" && !read.has(k) && !new RegExp(`\\bi\\.${k}\\b|['"\`]${k}['"\`]`).test(src0)) drift.push(`${spec.name}: 정의의 입력 ${k} 를 구현이 읽지 않는다`);
     if (spec.tool === spec.name) {
       for (const m of src0.matchAll(/\bi\.([a-z_]+)\b/g)) read.add(m[1]);

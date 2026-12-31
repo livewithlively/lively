@@ -398,7 +398,7 @@ type AgentChange = { create?: Record<string, unknown> | null; patch?: Record<str
 /**
  * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
  *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
- *  긴 글(맡은 역할 · 일하는 방식)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
+ *  긴 글(맡은 역할 · 업무 지침)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
  */
 export function agentChangeEffect(p: AgentChange, before: Record<string, unknown> | null, names: AgentChangeNames): string {
   const call = callChange(p, before, names);
@@ -433,7 +433,7 @@ export function agentChangeEffect(p: AgentChange, before: Record<string, unknown
       case "sponsor_member": parts.push(`책임자 ${arrow(k, (v) => names.member(String(v ?? "")))}`); break;
       case "app_id": parts.push(`돌리는 앱 ${arrow(k, appWord)}`); break;
       case "charter_md": parts.push("맡은 역할"); break;
-      case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
+      case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "업무 지침" : "업무 지침 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known, (known || "like_member" in patch) && likesMember({ ...b, ...patch })); if (x) parts.push(x); break; }
       case "like_member": if (!known || likesMember(b) !== likesMember(patch)) parts.push(likesMember(patch) ? "구성원과 같은 기본 도구를 쓴다" : NOT_LIKE_MEMBER); break;
       case "tools_off": { const x = toolsOffChange(b.tools_off, patch.tools_off, known); if (x) parts.push(x); break; }

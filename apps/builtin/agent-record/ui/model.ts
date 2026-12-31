@@ -21,8 +21,6 @@ export const AREA_LABEL: Readonly<Record<string, string>> = { goal: '목적', me
 export const ROLE_LABEL: Readonly<Record<string, string>> = { assumed: '근거로 삼음', against: '반대 근거인데 진행', tested: '이 결정으로 시험' };
 /** 판정함의 «그 밖에 내가 볼 것» — 무엇을 해 달라는 줄인가. */
 export const DUE_LABEL: Readonly<Record<string, string>> = { post_review: '사후 검증', question: '질문', review_confirm: '검토 확정', def_audit: '계산법 확인', access: '권한 요청' };
-/** 사람이 답에 붙이는 확신 — 수를 묻지 않고 셋 가운데 고르게 한다. */
-export const CONFIDENCE_CHOICES: ReadonlyArray<{ value: number; label: string }> = [{ value: 0.9, label: '확실해요' }, { value: 0.7, label: '아마 그럴 거예요' }, { value: 0.5, label: '추측이에요' }];
 export const WEIGHT_LABEL: Readonly<Record<string, string>> = { small_reversible: '작은 결정', significant: '보통', hard_to_reverse: '되돌리기 어려움' };
 export const PROCESS_LABEL: Readonly<Record<string, string>> = { sound: '과정이 옳았다', partly: '부분적으로 옳았다', unsound: '옳지 않았다' };
 export const CLOSED_LABEL: Readonly<Record<string, string>> = { refuted: '틀린 것으로 판정', superseded: '새 답으로 바뀜', stale: '낡음' };

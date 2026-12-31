@@ -1,6 +1,7 @@
 // =====================================================================
 // 시나리오 1 — «이번 분기 전환율을 5% 올린다»를 맡은 에이전트의 석 달을 «도구 호출만으로» 다시 돌린다.
 //  표에 손대지 않고 도구 호출만으로 만든다(record-scenarios.pg-test.mjs 가 실제 Postgres 위에서 돌린다).
+//  믿음과 원칙은 새로 쓰는 도구가 없다 — 옛 판이 남긴 것을 심고(h.old · old-records.mjs), 판정과 읽기는 도구로 한다.
 //  부르는 쪽: 사람이 화면에서(web) · 에이전트의 자율 실행(job) · 사람과 대화하는 세션(chat) · 정기 작업(sys)
 // =====================================================================
 export const T = (d, h = 9) => `${d}T${String(h).padStart(2, '0')}:00:00Z`;
@@ -14,7 +15,7 @@ export const who = {
 };
 
 export async function main(h) {
-  const { call, blocked, check, snap, sql } = h;
+  const { call, blocked, check, snap, sql, old } = h;
   const ids = {};
 
   // ── 0. 코어에 이미 있는 것(분류축 · 팀 · 자료 · 프로젝트). 프로필(okr)은 처음 쓰일 때 서비스가 심는다 ──
@@ -83,24 +84,23 @@ export async function main(h) {
   r = await call(who.ceo(T('2026-12-01', 13)), 'right_propose', { agent: 'conversion', area: 'pricing', tier: 'pre_approval', ratifier: 'm-ceo', basis_md: '가격 신뢰와 영업 계약에 닿는다. 에이전트는 영업 맥락을 모른다', reason: '처음 정하는 결정권', apply: true });
   ids.rightPricing = r.right_id;
 
-  // ── 4. 믿음: 자료에서 후보를 내고 사람이 채택 ──
-  r = await call(who.job(T('2026-12-03')), 'belief_propose', { slot: { question: '결제 전환을 가장 크게 깎는 단계는 어디인가', kind: 'causal', scope_md: '체험을 시작한 개인 고객', category_id: 1, metric: 'paid_conversion' },
+  // ── 4. 옛 믿음: 옛 판이 낸 후보가 판정을 기다리다가 사람이 채택한다 ──
+  r = await old.belief(who.job(T('2026-12-03')), { slot: { question: '결제 전환을 가장 크게 깎는 단계는 어디인가', kind: 'causal', scope_md: '체험을 시작한 개인 고객', category_id: 1, metric: 'paid_conversion' },
     claim: '카드 등록 단계에서 가장 많이 나간다', confidence: 0.5, origin: 'source_extract', origin_ref: 'source:1',
     evidence: [{ kind: 'excerpt', stance: 'support', body: '카드 번호를 넣으라는 화면에서 그만뒀다는 응답이 8명 가운데 5명', source_id: 1, stated_on: '2026-10-20' }],
-    reason: '인터뷰 8명 가운데 5명이 같은 화면을 말했다. 표본이 작아 확신은 0.5 로 둔다', op_key: 'job-9001:belief-1' });
+    reason: '인터뷰 8명 가운데 5명이 같은 화면을 말했다. 표본이 작아 확신은 0.5 로 둔다' });
   ids.belief1 = r.belief_id; ids.crBelief1 = r.change_request_id;
-  check('믿음의 후보는 사전 승인 층이라 사람을 기다린다', r.status === 'proposed' && r.judge === 'm-growth');
-  const again = await call(who.job(T('2026-12-03', 10)), 'belief_propose', { slot: { question: '결제 전환을 가장 크게 깎는 단계는 어디인가', kind: 'causal' }, claim: '카드 등록 단계에서 가장 많이 나간다', confidence: 0.5, origin: 'source_extract',
-    evidence: [{ kind: 'excerpt', stance: 'support', body: 'x', source_id: 1 }], reason: '재시도', op_key: 'job-9001:belief-1' });
-  check('같은 열쇠로 다시 부르면 처음의 응답을 돌려주고 새로 쓰지 않는다', again.replayed === true && again.candidate_id === r.candidate_id);
-  r = await call(who.job(T('2026-12-03', 11)), 'belief_propose', { slot: { question: '결제 전환을 가장 크게 깎는 단계는 어디일까', kind: 'causal' }, claim: '요금제 화면', confidence: 0.3, origin: 'agent_inference',
-    evidence: [{ kind: 'rationale', stance: 'support', body: '추론' }], reason: '비슷한 질문으로 새 자리를 만들려 한다' });
-  check('비슷한 질문의 자리가 있으면 새 자리를 만들지 않고 먼저 보여 준다', r.status === 'needs_choice' && r.similar[0].belief_id === ids.belief1);
+  let cq = await call(who.growth(T('2026-12-04')), 'change_get', { id: ids.crBelief1 });
+  check('옛 판이 낸 믿음의 후보는 사전 승인 층이라 사람을 기다린다', cq.status === 'proposed' && cq.judge === 'm-growth');
   r = await call(who.growth(T('2026-12-05')), 'change_review', { id: ids.crBelief1, action: 'approve' });
   ids.v1 = r.belief_version_id;
   check('채택되면 판이 생긴다', r.status === 'applied' && ids.v1);
-  r = await call(who.job(T('2026-12-05', 10)), 'metric_propose', { intent: 'link', add: [{ from: 'card_step_dropoff', to: 'paid_conversion', kind: 'hypothesis', belief_id: ids.belief1, expected_lag_days: 14 }, { from: 'paid_conversion', to: 'refund_30d', kind: 'paired' }],
-    reason: '카드 단계 이탈이 줄면 전환이 오른다는 가설 · 전환과 환불은 짝으로 본다' });
+  await blocked(who.job(T('2026-12-05', 9)), 'metric_propose', { intent: 'link', add: [{ from: 'card_step_dropoff', to: 'paid_conversion', kind: 'hypothesis' }], reason: '근거 없이 잇는다' }, 'incomplete', '근거를 적지 않고 지표 사이의 가설을 이으려 한다');
+  const link = { intent: 'link', add: [{ from: 'card_step_dropoff', to: 'paid_conversion', kind: 'hypothesis', basis_md: '인터뷰 8명 가운데 5명이 카드 등록 화면에서 그만뒀다고 답했다', expected_lag_days: 14 }, { from: 'paid_conversion', to: 'refund_30d', kind: 'paired' }],
+    reason: '카드 단계 이탈이 줄면 전환이 오른다는 가설 · 전환과 환불은 짝으로 본다', op_key: 'job-9001:link-1' };
+  r = await call(who.job(T('2026-12-05', 10)), 'metric_propose', link);
+  const again = await call(who.job(T('2026-12-05', 11)), 'metric_propose', { ...link, reason: '재시도' });
+  check('같은 열쇠로 다시 부르면 처음의 응답을 돌려주고 새로 쓰지 않는다', again.replayed === true && again.change_request_id === r.change_request_id);
   await call(who.growth(T('2026-12-05', 11)), 'change_review', { id: r.change_request_id, action: 'approve' });
 
   // ── 5. 관측 — 시스템이 잰다. 에이전트는 자기 지표의 값을 적지 못한다 ──
@@ -120,12 +120,12 @@ export async function main(h) {
       { label: '첫 달 할인을 준다', rejected_reason_md: '가격을 건드리는 결정은 사전 승인 유형이고, 환불 가드레일을 나쁘게 할 수 있다' }],
     predictions: [{ kind: 'numeric', metric: 'paid_conversion', low: 3.25, high: 3.50, due_at: T('2026-12-29'), confidence: 0.6, falsify_md: '3주 뒤 실험 집단의 전환율이 3.15 아래면 틀린 것으로 본다' },
       { kind: 'signal', signal_md: '체험이 끝나기 직전에 결제 방법을 묻는 고객 문의가 는다', due_at: T('2026-12-29'), confidence: 0.5 }],
-    beliefs: [{ belief_id: ids.belief1, role: 'assumed' }, { belief_id: ids.belief1, role: 'tested', note: '이 결정의 결과가 이 판을 시험한다' }],
     refs: [{ ref_kind: 'metric_def', metric: 'paid_conversion' }], project_ids: [100] });
   ids.d1 = r.decision_id;
+  await old.decisionBeliefs(ids.d1, [{ belief_id: ids.belief1, role: 'assumed' }, { belief_id: ids.belief1, role: 'tested', note: '이 결정의 결과가 이 판을 시험한다' }]);
   check('결정권 표가 층을 정했다(실험 = 사후 검증 → 바로 정해지고 감시 주체가 뒤에 본다)', r.status === 'decided' && r.tier === 'post_review' && r.monitor === 'm-growth');
-  check('정하는 순간 넘으면 안 되는 선을 다시 보여 주고, 가드레일에 예상이 없다는 것과 확신이 낮은 믿음에 기댄다는 것을 알려 준다',
-    r.check.boundaries.length === 1 && r.hints.some((x) => x.includes('30일 안 환불율')) && r.hints.some((x) => x.includes('확신이 낮은')));
+  check('정하는 순간 넘으면 안 되는 선을 다시 보여 주고, 가드레일에 예상이 없다는 것을 알려 준다',
+    r.check.boundaries.length === 1 && r.hints.some((x) => x.includes('30일 안 환불율')));
   let d = await call(job1, 'decision_get', { id: ids.d1 });
   ids.p1 = d.predictions[0].id; ids.p2 = d.predictions[1].id; ids.def1 = d.predictions[0].metric_def_id;
   check('서버가 채운 것: 그때의 판 번호 · 쓴 결정권 · 그때의 계산법 · 믿음의 그때 판 · 작업 번호 · 작업 기록 · 본 것 3건',
@@ -158,28 +158,28 @@ export async function main(h) {
   await blocked(job2, 'outcome_record', { prediction_id: ids.p1, actual_value: 3.6, method: 'before_after', action_sensitive: 'yes', interpretation_md: '올랐다' }, 'not_measurer', '에이전트가 시스템이 재는 지표의 결과 값을 손으로 적으려 한다');
   const w1 = { window: { from: T('2026-12-22', 0), to: T('2026-12-22', 0), segment: 'experiment:card-late' }, baseline_window: { from: T('2026-12-15', 0), to: T('2026-12-15', 0) } };
   await blocked(job2, 'outcome_record', { prediction_id: ids.p1, ...w1, method: 'before_after', action_sensitive: 'unclear', confounders_md: '프로모션', interpretation_md: '…',
-    belief_effects: [{ belief_id: ids.belief1, stance: 'refute', body: '오르지 않았다', new_claim: { claim: '카드 등록은 영향이 없다', confidence: 0.7 } }] }, 'incomplete', '행동 때문인지 알 수 없는 결과로 믿음을 고치려 한다');
+    belief_effects: [{ belief_id: ids.belief1, stance: 'refute', body: '오르지 않았다' }] }, 'unknown_input', '없어진 입력(belief_effects)으로 결과를 적으려 한다');
   r = await call(job2, 'outcome_record', { prediction_id: ids.p1, ...w1, method: 'before_after', action_sensitive: 'unclear',
     confounders_md: '같은 주에 연말 프로모션 메일이 나갔다. 계산법도 기간 중에 바뀌었다',
-    interpretation_md: '예상은 계산법 첫 판 기준(기준선 3.10)이라 둘째 판으로 잰 값과 바로 견줄 수 없다. 오른 폭은 +0.07 로 예상한 폭에 못 미친다. 프로모션이 섞여 행동의 효과를 가를 수 없다',
-    belief_effects: [{ belief_id: ids.belief1, stance: 'refute', body: '카드 등록을 미뤘는데 전환율이 예상만큼 오르지 않았다(2.95 → 3.02)' }] });
+    interpretation_md: '예상은 계산법 첫 판 기준(기준선 3.10)이라 둘째 판으로 잰 값과 바로 견줄 수 없다. 오른 폭은 +0.07 로 예상한 폭에 못 미친다. 프로모션이 섞여 행동의 효과를 가를 수 없다' });
+  await old.outcomeEffect(job2, { decision_id: ids.d1, outcome_id: r.outcome_id, belief_id: ids.belief1, stance: 'refute', body: '카드 등록을 미뤘는데 전환율이 예상만큼 오르지 않았다(2.95 → 3.02)', method: 'before_after', counted: false });
   check('값은 서버가 관측에서 읽었고(2.95 → 3.02), 계산법이 달라 범위 판정을 비웠다', r.in_range === null && r.range_note.includes('계산법'));
   check('예상이 둘인데 결과는 하나라 상태를 넘기지 않고 남은 것을 알려 준다', r.decision_status === 'executing' && r.remaining.predictions_without_outcome.length === 1 && r.remaining.predictions_without_outcome[0] === ids.p2);
   r = await call(job2, 'outcome_record', { prediction_id: ids.p2, signal_observed: 'no', method: 'observational', action_sensitive: 'unclear', confounders_md: '연말이라 문의 자체가 줄었다', interpretation_md: '결제 방법을 묻는 문의는 늘지 않았다' });
   check('남은 결과까지 적히면 서버가 «결과 나옴»으로 넘긴다', r.decision_status === 'measured');
   let b = await call(job2, 'belief_get', { id: ids.belief1 });
-  check('섞인 요인이 있는 결과는 근거로 남되 세지 않는다(반박 0)', b.current.refute_n === 0 && b.current.support_n === 1 && b.evidence.some((e) => e.stance === 'refute' && e.counted === false));
+  check('옛 판이 섞인 요인 때문에 세지 않은 근거는 남되 세지 않는다(반박 0)', b.current.refute_n === 0 && b.current.support_n === 1 && b.evidence.some((e) => e.stance === 'refute' && e.counted === false));
 
   // ── 9. 결정 2: 확신이 낮은 믿음을 먼저 가르는 무작위 실험 ──
   r = await call(who.job(T('2027-01-05'), { agent_job_id: 9003 }), 'decision_record', { state: 'final', area: 'experiment', weight: 'significant', exploratory: true, title: '단계별 이탈을 무작위 실험으로 가른다',
     situation_md: '결정 1 의 결과에 프로모션이 섞여 믿음을 고칠 수 없었다', rationale_md: '이 믿음의 확신이 0.5 로 낮다. 다음 결정들이 이 믿음에 기대므로 먼저 가른다', rationale_basis: 'data',
     options: [{ label: '카드 등록 시점과 요금제 선택 화면을 각각 바꾼 네 집단을 무작위로 나눠 3주 본다', chosen: true }, { label: '인터뷰를 더 한다', rejected_reason_md: '말과 행동이 다를 수 있고, 지금 근거도 인터뷰다' }],
-    predictions: [{ kind: 'numeric', metric: 'card_step_dropoff', low: 20, high: 30, due_at: T('2027-01-26'), confidence: 0.5, falsify_md: '카드 등록 시점을 바꾼 집단의 이탈율이 36 위에 머물면 이 믿음이 틀린 것으로 본다' }],
-    beliefs: [{ belief_id: ids.belief1, role: 'tested' }], project_ids: [100] });
+    predictions: [{ kind: 'numeric', metric: 'card_step_dropoff', low: 20, high: 30, due_at: T('2027-01-26'), confidence: 0.5, falsify_md: '카드 등록 시점을 바꾼 집단의 이탈율이 36 위에 머물면 이 믿음이 틀린 것으로 본다' }], project_ids: [100] });
   ids.d2 = r.decision_id;
+  await old.decisionBeliefs(ids.d2, [{ belief_id: ids.belief1, role: 'tested' }]);
   ids.p3 = (await call(who.job(T('2027-01-05')), 'decision_get', { id: ids.d2 })).predictions[0].id;
 
-  // ── 10. 결정 3: 가격(사전 승인 층) → 사람이 받아들이지 않는다 → 그 이유가 판단 기준이 된다 ──
+  // ── 10. 결정 3: 가격(사전 승인 층) → 사람이 받아들이지 않는다 → 그 이유가 에이전트에게 전해진다 ──
   const chat1 = who.chat('m-ceo', T('2027-01-07'), 'box-conv-0107');
   r = await call(chat1, 'decision_record', { state: 'final', area: 'pricing', weight: 'hard_to_reverse', title: '연간 결제에 20% 할인을 붙인다', situation_md: '전환율이 목표에 못 미친다',
     rationale_md: '경쟁 제품 대부분이 연간 할인을 준다', rationale_basis: 'data', revert_md: '할인을 내리면 되지만 이미 결제한 고객의 단가는 1년 동안 남는다',
@@ -189,28 +189,35 @@ export async function main(h) {
   check('가격은 사전 승인 층이라 제안으로 남고 승인 주체는 대표다', r.status === 'proposed' && r.tier === 'pre_approval' && r.judge === 'm-ceo');
   await snap('2027-01-07', T('2027-01-07', 12));
   r = await call(who.ceo(T('2027-01-07', 15)), 'change_review', { id: ids.crPricing, action: 'reject', note: '연간 할인은 영업이 기업 고객과 맺은 계약 단가를 무너뜨린다. 가격은 영업 계약과 같이 봐야 한다' });
-  check('반려하면 결정에 «사람이 다르게 정했다»와 이유가 남고, 다음에 할 일을 알려 준다', r.status === 'rejected' && r.next.includes('human_override'));
-  due = await call(who.chat('m-ceo', T('2027-01-07', 16), 'box-conv-0107'), 'record_due', {});
-  check('밀린 것에 «사람이 뒤집은 이유가 믿음으로 남지 않았다»가 뜬다', due.agent.due.some((x) => x.kind === 'override_unlearned'));
-  r = await call(who.chat('m-ceo', T('2027-01-07', 16), 'box-conv-0107'), 'belief_propose', { slot: { question: '가격을 바꿀 때 이 회사가 먼저 지키는 것은 무엇인가', kind: 'criterion', category_id: 1 },
+  check('반려하면 결정에 «사람이 다르게 정했다»와 이유가 남고, 이유를 에이전트에게 전한다고 알려 준다', r.status === 'rejected' && r.next.includes('다음 실행에 전한다'));
+  d = await call(who.ceo(T('2027-01-07', 15)), 'decision_get', { id: ids.d3 });
+  check('반려한 결정에 누가 왜 뒤집었는지가 남는다', d.status === 'rejected' && d.overridden === true && d.override_reason_md.includes('계약 단가') && d.approver === 'm-ceo');
+  b = await call(who.job(T('2027-01-07', 16)), 'agent_brief', {});
+  check('사람이 뒤집은 이유가 그 에이전트의 피드백으로 한 번 남는다 — 누가 · 어느 결정을 · 왜', b.feedback.length === 1 && b.feedback[0].by === 'm-ceo'
+    && b.feedback[0].body_md.includes('연간 결제에 20% 할인을 붙인다') && b.feedback[0].body_md.includes('영업 계약과 같이 봐야 한다'));
+  //  옛 판에서는 그 이유를 믿음의 후보로 남겼다 — 대기 중이던 후보도 판정한다
+  r = await old.belief(who.chat('m-ceo', T('2027-01-07', 16), 'box-conv-0107'), { slot: { question: '가격을 바꿀 때 이 회사가 먼저 지키는 것은 무엇인가', kind: 'criterion', category_id: 1 },
     claim: '공개 가격의 할인은 영업이 맺은 기업 계약 단가보다 낮아지면 안 된다', confidence: 0.8, origin: 'human_override', origin_ref: `decision:${ids.d3}`,
     evidence: [{ kind: 'statement', stance: 'support', body: '연간 할인은 영업이 기업 고객과 맺은 계약 단가를 무너뜨린다(결정을 받아들이지 않으며 한 말)', ref_kind: 'member', member: 'm-ceo', lineage_key: `decision:${ids.d3}` }],
     decision_id: ids.d3, reason: '가격 제안이 받아들여지지 않은 이유를 판단 기준으로 남긴다' });
   ids.belief2 = r.belief_id;
   r = await call(who.ceo(T('2027-01-08')), 'change_review', { id: r.change_request_id, action: 'approve' });
   ids.v2 = r.belief_version_id;
+  check('대기 중이던 옛 후보를 채택하면 판이 생긴다', r.status === 'applied' && ids.v2 > 0);
   due = await call(who.job(T('2027-01-08', 10)), 'record_due', {});
-  check('후보를 남기자 그 항목이 밀린 것에서 빠졌다', !due.agent.due.some((x) => x.kind === 'override_unlearned'));
+  check('뒤집은 이유와 믿음에 대한 줄은 밀린 것에 없다 — 이유는 피드백으로 받는다', !due.agent.due.some((x) => ['override_unlearned', 'effect_missing', 'belief_shaky'].includes(x.kind)));
 
   // ── 11. 결과 2: 무작위 실험 → 믿음의 첫 판을 틀린 것으로 닫고 새 판을 연다 ──
   await call(who.sys(T('2027-01-26', 23)), 'metric_point_record', { metric: 'card_step_dropoff', points: [{ at: T('2027-01-05', 0), value: 41, variation: 'routine' }, { at: T('2027-01-26', 0), segment: 'experiment:card-late', value: 38, variation: 'investigating' }] });
   r = await call(who.job(T('2027-01-26'), { agent_job_id: 9004 }), 'outcome_record', { prediction_id: ids.p3, window: { from: T('2027-01-26', 0), to: T('2027-01-26', 0), segment: 'experiment:card-late' }, baseline_window: { from: T('2027-01-05', 0), to: T('2027-01-05', 0) },
-    method: 'experiment', action_sensitive: 'yes', interpretation_md: '카드 등록 시점을 바꿔도 이탈이 3%p 만 줄었다. 요금제 선택 화면을 줄인 집단은 전환이 0.4%p 올랐다',
-    belief_effects: [{ belief_id: ids.belief1, stance: 'refute', body: '무작위 실험: 카드 등록 시점을 바꿔도 이탈이 3%p 만 줄었다',
-      new_claim: { claim: '요금제 선택 화면에서 가장 많이 나간다. 카드 등록 시점은 영향이 작다', confidence: 0.75, relation: 'conflict', relation_note: '지금 판(카드 등록 단계)과 다르다',
-        evidence_body: '무작위 실험: 요금제 선택 화면을 줄인 집단의 전환이 0.4%p 올랐고, 카드 등록 시점을 바꾼 집단은 이탈이 3%p 만 줄었다', reason: '무작위 실험의 결과이고 섞인 요인이 없다' } }] });
-  ids.crBelief1b = r.changes[0].change_request_id;
-  check('예상 범위(20~30) 밖(38)이라고 서버가 판정했고, 새 주장은 후보로 들어가 사람을 기다린다', r.in_range === false && r.decision_status === 'measured' && r.changes[0].status === 'proposed');
+    method: 'experiment', action_sensitive: 'yes', interpretation_md: '카드 등록 시점을 바꿔도 이탈이 3%p 만 줄었다. 요금제 선택 화면을 줄인 집단은 전환이 0.4%p 올랐다' });
+  check('예상 범위(20~30) 밖(38)이라고 서버가 판정했고, 남은 예상이 없어 «결과 나옴»으로 넘어간다', r.in_range === false && r.decision_status === 'measured' && r.remaining.predictions_without_outcome.length === 0);
+  r = await old.outcomeEffect(who.job(T('2027-01-26'), { agent_job_id: 9004 }), { decision_id: ids.d2, outcome_id: r.outcome_id, belief_id: ids.belief1, stance: 'refute', body: '무작위 실험: 카드 등록 시점을 바꿔도 이탈이 3%p 만 줄었다', method: 'experiment',
+    new_claim: { claim: '요금제 선택 화면에서 가장 많이 나간다. 카드 등록 시점은 영향이 작다', confidence: 0.75, relation_note: '지금 판(카드 등록 단계)과 다르다',
+      evidence_body: '무작위 실험: 요금제 선택 화면을 줄인 집단의 전환이 0.4%p 올랐고, 카드 등록 시점을 바꾼 집단은 이탈이 3%p 만 줄었다', reason: '무작위 실험의 결과이고 섞인 요인이 없다' } });
+  ids.crBelief1b = r.change_request_id;
+  cq = await call(who.growth(T('2027-01-26', 10)), 'change_get', { id: ids.crBelief1b });
+  check('옛 판이 결과에서 낸 새 주장은 후보로 남아 사람을 기다린다', cq.status === 'proposed' && cq.judge === 'm-growth');
   await snap('2027-01-26', T('2027-01-26', 12));
   inbox = await call(who.growth(T('2027-01-27')), 'record_inbox', {});
   const item = inbox.to_judge.find((x) => x.id === ids.crBelief1b);
@@ -225,8 +232,8 @@ export async function main(h) {
   b = await call(who.growth(T('2027-01-27')), 'belief_get', { id: ids.belief1 });
   check('첫 판은 틀린 것으로 닫히고(센 반박 1 · 세지 않은 반박은 빠짐) 새 판이 열렸다',
     b.history.length === 1 && b.history[0].closed_as === 'refuted' && b.history[0].refute_n === 1 && b.history[0].support_n === 1 && b.current.id === ids.v3 && b.current.support_n === 1 && b.current.confidence === 0.75);
-  const e2 = await blocked(who.job(T('2027-01-28')), 'decision_record', { state: 'draft', area: 'onboarding_copy', title: '카드 등록 문구를 고친다', chosen_md: '문구를 고친다', beliefs: [{ version_id: ids.v1, role: 'assumed' }] }, 'incomplete', '닫힌 판을 근거로 결정하려 한다');
-  check('닫힌 판을 가리키면 지금 판을 알려 준다', e2.message.includes('닫혔다(refuted)') && e2.message.includes('요금제 선택'));
+  const e2 = await blocked(who.job(T('2027-01-28')), 'decision_record', { state: 'draft', area: 'onboarding_copy', title: '카드 등록 문구를 고친다', chosen_md: '문구를 고친다', beliefs: [{ version_id: ids.v1, role: 'assumed' }] }, 'unknown_input', '없어진 입력(beliefs)으로 결정하려 한다');
+  check('없어진 입력은 이름을 밝혀 거절한다', e2.message.includes('beliefs'));
   d = await call(who.growth(T('2027-01-28')), 'decision_get', { id: ids.d1 });
   check('결정 1 은 «그때의 판»을 그대로 가리키고, 지금 판이 무엇으로 바뀌었는지도 보인다', d.beliefs[0].version_id === ids.v1 && d.beliefs[0].closed_as === 'refuted' && d.beliefs[0].now_version_id === ids.v3);
 
@@ -238,11 +245,10 @@ export async function main(h) {
     items: [{ kind: 'decision_review', decision_id: ids.d1, note_md: '과정 평가: 부분적으로 옳음' }, { kind: 'decision_review', decision_id: ids.d2, note_md: '과정 평가: 옳음' }], finalize: true });
   ids.review = r.review_id;
   check('사람이 참여한 검토는 세션의 AI 가 확정하지 못한다 — 사람의 확인을 기다린다', r.status === 'scheduled' && r.needs_confirm.includes('m-growth'));
-  r = await call(retro, 'principle_propose', { add: [
+  ids.crPrinciple = await old.principle(retro, { add: [
     { statement: '실험을 시작하기 전에 같은 기간의 마케팅 일정을 확인한다', rationale_md: '섞이면 결과를 읽을 수 없다', cases: [{ decision_id: ids.d1, role: 'basis', note: '프로모션과 겹쳤다' }] },
     { statement: '가격을 건드리는 제안은 내기 전에 영업 담당에게 계약 단가를 묻는다', rationale_md: '영업 계약을 몰라 제안이 받아들여지지 않았다', cases: [{ decision_id: ids.d3, role: 'basis', note: '영업 계약 단가를 몰랐다' }] }],
     review_id: ids.review, reason: '결정 1 의 결과를 프로모션 때문에 읽을 수 없었다. 가격 제안은 영업 계약을 몰라 받아들여지지 않았다' });
-  ids.crPrinciple = r.change_request_id;
   r = await call(who.growth(T('2027-02-01', 10)), 'right_propose', { agent: 'conversion', area: 'experiment', tier: 'sole', basis_md: '실험 두 번의 실적. 유입 20% 한도는 그대로 둔다',
     reason: '실험 두 번 모두 되돌릴 수 있는 범위였고, 결과가 예상과 달랐을 때 스스로 믿음을 고쳤다', review_id: ids.review });
   ids.crRight = r.change_request_id;
@@ -260,16 +266,21 @@ export async function main(h) {
   r = await call(who.ceo(T('2027-02-01', 14)), 'agent_define', { key: 'conversion', stage: 'working', model: 'opus', effort: 'high', reason: '회고에서 수습을 마치기로 했다 — 이제 어려운 일을 맡으므로 모델과 생각 깊이도 정한다', apply: true });
 
   // ── 13. 모르는 것 · 잠긴 자료 ──
-  r = await call(who.job(T('2027-02-01', 15), { agent_job_id: 9005 }), 'question_raise', { slot: { question: '기업 계약 단가는 어디에서 확인할 수 있나', kind: 'fact', category_id: 1 }, question: '기업 계약 단가는 어디에서 확인할 수 있나', reason: 'unknown', ask_whom: 'm-sales' });
-  ids.q1 = r.question_id; ids.belief4 = r.belief_id;
-  check('모르는 것은 자기 자리(질문)를 갖고, 물을 사람이 있으면 «물었음» 상태가 된다', r.status === 'asked' && r.notify === 'm-sales');
-  r = await call(who.job(T('2027-02-01', 16), { agent_job_id: 9005 }), 'question_raise', { belief_id: ids.belief4, question: '기업 계약 단가는 어디에서 확인할 수 있나', reason: 'unknown' });
-  check('같은 자리에 또 모르면 새 질문을 만들지 않고 횟수를 올린다', r.question_id === ids.q1 && r.ask_count === 2);
+  const job5 = (h) => who.job(T('2027-02-01', h), { agent_job_id: 9005 });
+  r = await call(job5(15), 'question_raise', { question: '환불 기한은 계약마다 다른가', reason: 'unknown', ask_whom: 'm-sales' });
+  ids.q2 = r.question_id;
+  check('모르는 것은 사람에게 묻는다 — 물음을 받은 사람이 적히고 «물었음» 상태다. 믿음의 자리는 만들지 않는다', r.status === 'asked' && r.ask_whom === 'm-sales' && !('belief_id' in r));
+  r = await call(job5(16), 'question_raise', { question: '환불 기한은  계약마다 다른가 ' });
+  check('같은 글의 질문이 열려 있으면 새 질문을 만들지 않고 횟수를 올린다', r.question_id === ids.q2 && r.ask_count === 2 && r.ask_whom === 'm-sales');
+  //  옛 질문은 믿음의 자리에 붙어 있고 그 자리의 공개범위를 따른다
+  ids.belief4 = Number((await old.slot(job5(15), { question: '기업 계약 단가는 어디에서 확인할 수 있나', kind: 'fact', category_id: 1 })).id);
+  ids.q1 = await old.question(job5(15), { belief_id: ids.belief4, question: '기업 계약 단가는 어디에서 확인할 수 있나', ask_whom: 'm-sales' });
+  r = await call(job5(16), 'question_raise', { id: ids.q1 });
+  check('옛 질문도 번호로 다시 물으면 횟수가 오른다', r.question_id === ids.q1 && r.ask_count === 2 && r.status === 'asked');
   const ceoChat = who.chat('m-ceo', T('2027-02-01', 17), 'box-conv-0201');
-  r = await call(ceoChat, 'question_raise', { slot: { question: '내년 공개 가격은 어떻게 바뀌나', kind: 'fact', category_id: 1, visibility: 'members' }, question: '내년 가격 인상은 어느 요금제부터 검토하나', reason: 'unknown', ask_whom: 'm-ceo', confirm_new_slot: true });
-  ids.belief3 = r.belief_id;
-  await call(ceoChat, 'belief_evidence_add', { belief_id: ids.belief3, kind: 'excerpt', stance: 'context', body: '내년 가격 인상 검토', source_id: 3 });
-  await blocked(who.job(T('2027-02-01', 18)), 'belief_evidence_add', { belief_id: ids.belief1, kind: 'excerpt', stance: 'context', body: '내년 가격 인상 검토', source_id: 3 }, 'not_visible', '볼 수 없는 자료를 근거로 들려 한다(책임자의 권한으로 도는 자율 실행)');
+  ids.belief3 = Number((await old.slot(ceoChat, { question: '내년 공개 가격은 어떻게 바뀌나', kind: 'fact', category_id: 1, visibility: 'members' })).id);
+  ids.q3 = await old.question(ceoChat, { belief_id: ids.belief3, question: '내년 가격 인상은 어느 요금제부터 검토하나', ask_whom: 'm-ceo' });
+  await old.evidence(ceoChat, ids.belief3, { kind: 'excerpt', stance: 'context', body: '내년 가격 인상 검토', source_id: 3 });
   await blocked(who.growth(T('2027-02-01', 18)), 'belief_get', { id: ids.belief3 }, 'not_found', '대상이 아닌 구성원이 잠긴 믿음을 읽으려 한다');
   const fg = await call(who.growth(T('2027-02-01', 18)), 'belief_find', {}), fc = await call(who.ceo(T('2027-02-01', 18)), 'belief_find', {});
   check('잠긴 믿음은 대상인 사람에게만 목록에 나온다(그로스 3 · 대표 4)', fg.beliefs.length === 3 && fc.beliefs.length === 4);
@@ -311,7 +322,7 @@ export async function main(h) {
   await snap('2027-02-02', T('2027-02-02', 12));
   const ceoBox = await call(who.ceo(T('2027-02-02', 13)), 'record_inbox', {});
   const asked = ceoBox.others.find((x) => x.kind === 'question');
-  check('판정함의 질문 줄은 질문의 번호 · 문장 · 물은 에이전트를 싣고, 지금 받아들인 답이 없으면 비워 둔다',
+  check('판정함의 옛 질문 줄은 질문의 번호 · 문장 · 물은 에이전트를 싣고, 지금 받아들인 답이 없으면 비워 둔다',
     !!asked && asked.ref === `question:${asked.id}` && asked.title === asked.detail.question.question && asked.title.length > 0 && asked.agent === 'conversion' && asked.detail.question.asked_by === 'agent:conversion'
     && asked.detail.question.belief_id > 0 && 'current' in asked.detail.question, asked);
   return ids;

@@ -28,6 +28,8 @@ export interface RunInstructionsInput {
   confirms?: "me" | "sponsor" | null;
   /** 일반 구성원의 기본 도구를 이 자리에서 쓰나(member-tools) — 책임자가 꺼 두었거나 다른 조직 사람이 보는 자리면 아니다. */
   likeMember?: boolean;
+  /** 이 실행이 제 개인 기억을 고칠 수 있나. */
+  memory?: boolean;
   /** 담당이 답하지 않은 리더 의견의 수(memory-review.unansweredFeedback). 본인의 독립 업무에만 준다. */
   opinions?: number;
   /** 컴퓨터를 쓰나 — own = 다음 실행에도 남는 제 작업 폴더 · conversation = 그 대화만의 작업 폴더 · fresh = 이번에만 쓰는 작업 폴더 · null = 라이블리 도구만(run-setup.setupOf). */
@@ -93,7 +95,7 @@ function guardedLines(o: Pick<RunInstructionsInput, "confirms" | "likeMember">):
     "- 지우기 · 완전히 지우기, 되살리기, 누가 보는지 바꾸기는 대상이 맞는지 읽어 본 뒤 그 도구를 바로 부른다. 부르면 서버가 본인에게 확인 단추를 보낸다. 확인을 청했다는 답을 받으면 거기서 턴을 마친다. 본인이 눌렀다는 말이 오면 똑같은 입력으로 한 번 더 부른다. 대상이 여럿이면 하나씩 한다.",
     SETTINGS_LINE, admin];
   if (o.confirms === "sponsor") return [
-    "- 되돌릴 수 없는 일과 누가 보는지 바꾸기는 대상이 맞는지 읽어 본 뒤 그 도구를 부른다. 부르면 서버가 책임자의 판정함에 남기고, 책임자가 허용하면 서버가 그 일을 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하며, 결과에 승인을 기다린다고 적는다. 통째로 되살릴 수 있는 일(프로젝트를 휴지통으로 보내기)은 바로 된다.",
+    "- 되돌릴 수 없는 일과 누가 보는지 바꾸기는 대상이 맞는지 읽어 본 뒤 그 도구를 부른다. 부르면 서버가 책임자의 「승인 요청」에 남기고, 책임자가 허용하면 서버가 그 일을 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하며, 결과에 승인을 기다린다고 적는다. 통째로 되살릴 수 있는 일(프로젝트를 휴지통으로 보내기)은 바로 된다.",
     SETTINGS_LINE, admin];
   return ["- 지우기 · 완전히 지우기와 누가 보는지 바꾸기는 부탁한 사람과의 1:1 대화에서만 한다(거기서 본인이 확인 단추를 누른다). 여기서 부탁받으면 너에게 1:1 대화로 말해 달라고 한다.", SETTINGS_LINE, admin];
 }
@@ -172,7 +174,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
         ...(o.opinions ? [`- 네 기억에 리더가 남긴 의견 ${o.opinions}건에 아직 답하지 않았다. ${ANSWER_OPINION}`] : []),
         "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
         "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise로 적는다.",
-        "- 업무에서 얻은 교훈은 개인 기억을 쓸 수 있을 때만 남긴다. 결정에 근거한 공식 원칙을 바꿀 때는 principle_propose로 승인을 요청한다.",
+        ...(o.memory ? ["- 배운 것과 피드백의 이유는 끝내기 전에 knowledge_save(memory:true)로 남기고, 늘 따를 것은 pinned:true로 고정한다."] : []),
         "- agent_brief 의 결정 · 변경안 중 steered_by 가 있는 것은 사람이 대화 세션에서 이 에이전트로 낸 것이다 — 잇거나 접거나 거두지 않는다.",
         SCHEDULE_LINE, "- 네 역할이나 쓸 수 있는 도구를 바꾸려면 agent_define 으로 낸다. 책임자가 판정한다."].join("\n")
       : ["## 남기기", "- 무엇을 하기로 정했으면 decision_record, 잰 값은 metric_point_record, 사람에게 물을 것은 question_raise 로 적는다.",

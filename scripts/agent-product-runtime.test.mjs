@@ -18,7 +18,7 @@ await checkScreen('에이전트 공통 설정, 대화, 업무와 기억', [
       agent: { key: 'alpha', name: '이음', stage: 'working', sponsor: 'demo' },
       viewer_may_request: may,
       spec: { identity: registered ? { member_id: 'agent-alpha' } : null, sessions: 9, routes: [{ seq: 4, bridge_id: 1, enabled: false, match: { on: 'dm' } }], instructions_md: '먼저 사실을 확인합니다.', routines: [{ key: 'daily', title: '아침 점검', task_md: '점검', enabled: true }] },
-      principles: [{ statement: '검토가 끝난 지시', status: 'active', cases: [{ id: 1 }] }],
+      principles: [{ id: 5, statement: '검토가 끝난 지시', status: 'active', cases: [{ id: 1 }] }],
     });
     if (p === '/api/ui/record/agents/alpha/triggers') return reply({ agent: 'alpha', editable: false, triggers: [],
       connection_revision: 'r1', connections: [{ kind: 'slack', key: 'slack:1:4', label: '시험 지원 채널',
@@ -92,7 +92,9 @@ await checkScreen('에이전트 공통 설정, 대화, 업무와 기억', [
   registered = true;
   await screen('alpha', 'growth');
   check(host.textContent.includes('나와 대화하며 남긴 기억') && host.textContent.includes('리더 검토 현황') &&
-    host.textContent.includes('검토가 끝난 지시') && !host.textContent.includes('일하는 원칙'), '개인 기억과 업무 기억 검토 이력');
+    !host.textContent.includes('검토가 끝난 지시') && !host.textContent.includes('일하는 원칙'), '개인 기억과 검토 현황만 펼치고 옛 원칙은 접어 둠');
+  click([...host.querySelectorAll('.ag-tile')].find(tile => tile.querySelector('h2,h3')?.textContent === '옛 기록'), '열기'); await wait();
+  check(host.textContent.includes('검토가 끝난 지시') && host.textContent.includes('결정 1건에서 나옴'), '옛 원칙은 «옛 기록» 을 열어 읽음');
   check(host.textContent.includes('새 대화') && !writes.length, '조회할 때는 세션을 열지 않음');
   click(host, '새 대화'); await wait(180);
   const pick = () => document.querySelector('[role="dialog"] select.v2-run-agent');

@@ -347,9 +347,11 @@ try {
 
   // ── F4 에이전트가 쓴 members 기록의 대상 ──
   const asAgent = { surface: "mcp", member: "agent-id-a", agent: "id-a", agent_job_id: job.id };
-  const bel = await record.call("belief_propose", asAgent, { slot: { question: "가격을 올리면 이탈이 늘까", kind: "causal", visibility: "members" }, state: "unknown", origin: "agent_inference", reason: "시험" });
-  const aud = (await sql(`SELECT subject_id FROM record_audience WHERE record_kind = 'belief' AND record_id = $1 ORDER BY subject_id`, [bel.belief_id])).map((x) => x.subject_id);
-  chk("F4 에이전트가 쓴 members 기록의 기본 대상 = 에이전트 구성원 + 책임자", JSON.stringify(aud) === JSON.stringify(["agent-id-a", SPONSOR].sort()), { bel, aud });
+  await record.call("metric_define", web, { key: "id_churn", label: "이탈", unit: "%", concept_md: "시험", def: { kind: "numeric", measured_by: "member", how_md: "센다", grain: "week" } });
+  const goal = await record.call("goal_propose", asAgent, { statement: "가격을 올려도 이탈이 늘지 않는다", criteria_md: "이탈이 그대로다", owner: { agent: "id-a" }, expectation: "learning", visibility: "members",
+    measures: [{ metric: "id_churn", role: "primary", proxy_rationale_md: "시험", baseline: 1, target: 1, direction: "down", due_on: "2027-12-31" }], reason: "시험" });
+  const aud = (await sql(`SELECT subject_id FROM record_audience WHERE record_kind = 'goal' AND record_id = $1 ORDER BY subject_id`, [goal.goal_id])).map((x) => x.subject_id);
+  chk("F4 에이전트가 쓴 members 기록의 기본 대상 = 에이전트 구성원 + 책임자", JSON.stringify(aud) === JSON.stringify(["agent-id-a", SPONSOR].sort()), { goal, aud });
 
   // ── Q2 · Q3 · Q4 ──
   const aId = (await sql(`SELECT id FROM agent WHERE key = 'id-a'`))[0].id;

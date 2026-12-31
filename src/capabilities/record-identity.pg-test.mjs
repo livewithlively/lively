@@ -26,7 +26,9 @@
 //    E3 데스크톱 앱(로그인 토큰 + 화면 표식)에서 승인 → 반영
 //    E4 같은 로그인 토큰이라도 화면 표식이 없으면(스크립트) → 403
 //    E5 REST 입력 — 경로의 번호는 수로 읽히고, 정의에 없는 이름은 400
+//    E7 웍스 공통 원칙은 관리자의 화면과 바로 확정을 켠 관리자의 세션에서만 내린다 · 관리자가 아닌 사람과 앱은 못 내린다
 import pg from "pg";
+import { oldRecords } from "../v6/record/testdata/old-records.mjs";
 import { createHash } from "node:crypto";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
@@ -219,11 +221,12 @@ try {
 
   // ── 능력을 거쳐 ──
   const cap = (name) => recordCapabilities.find((c) => c.name === name);
-  const proposed = await cap("belief_propose").handler(
+  //  세션에서 낸 믿음의 후보 — 새로 내는 도구는 없어졌고, 옛 판에서 낸 것이 판정을 기다린다.
+  const proposed = await oldRecords((text, params) => itemsPool.query(text, params)).belief(await recordCtxOf(dbUser(GROWTH, sessionTok), { source: "mcp" }, {}, deny),
     { slot: { question: "가격을 올리면 전환이 떨어지나", kind: "causal" }, claim: "10% 인상까지는 전환이 유지된다", confidence: 0.5, origin: "agent_inference", reason: "시험",
-      evidence: [{ kind: "rationale", stance: "support", body: "지난 분기 인상 때 전환이 유지됐다" }] },
-    dbUser(GROWTH, sessionTok), { source: "mcp" });
-  chk("세션에서 낸 믿음의 후보는 변경안으로 대기한다", proposed.status === "proposed" && typeof proposed.change_request_id === "number", proposed);
+      evidence: [{ kind: "rationale", stance: "support", body: "지난 분기 인상 때 전환이 유지됐다" }] });
+  const waits = await cap("change_get").handler({ id: proposed.change_request_id }, dbUser(GROWTH, sessionTok), { source: "mcp" });
+  chk("세션에서 낸 믿음의 후보는 변경안으로 대기하고 관리자가 판정한다", waits.status === "proposed" && waits.judge === "role:admin" && waits.proposed_by === GROWTH, waits);
   const crId = proposed.change_request_id;
   const statusOf = async () => (await itemsPool.query(`SELECT status FROM change_request WHERE id=$1`, [crId])).rows[0].status;
   //  판정 주체는 관리자(에이전트와 무관한 변경안) — 관리자 권한을 가진 구성원으로 본다.
@@ -235,10 +238,11 @@ try {
   chk("E4 로그인 토큰이라도 화면 표식이 없는 REST(스크립트)는 승인하지 못한다 → 403", e4.threw && e4.status === 403 && await statusOf() === "proposed", e4);
   const e3 = await attempt(() => cap("change_review").handler({ id: crId, action: "approve", note: "데스크톱 앱에서 승인" }, { ...dbUser(GROWTH, login), scopes: adminScopes }, WEB));
   chk("E3 데스크톱 앱(로그인 토큰 + 화면 표식)에서 승인 → 반영", !e3.threw && e3.out.status === "applied" && await statusOf() === "applied", e3);
-  const p2 = await cap("question_raise").handler({ slot: { question: "연간 결제 할인율은 누가 정하나", kind: "fact" }, question: "연간 결제 할인율은 누가 정하나요?", reason: "unknown" }, dbUser(GROWTH, sessionTok), { source: "mcp" });
+  const p2 = await cap("question_raise").handler({ question: "연간 결제 할인율은 누가 정하나요?", ask_whom: GROWTH }, dbUser(GROWTH, sessionTok), { source: "mcp" });
   const e2 = await attempt(() => cap("question_answer").handler({ id: p2.question_id, claim: "영업 책임자가 정한다", confidence: 0.9 }, cookie(GROWTH, adminScopes), { source: "web" }));
-  chk("E2 화면(쿠키 세션)에서 질문에 답한다 → 답이 그 자리의 판으로 반영", !e2.threw && e2.out.status === "applied", e2);
-  const e2b = await attempt(() => cap("question_answer").handler({ id: p2.question_id, claim: "다시", confidence: 0.9 }, dbUser(GROWTH, sessionTok), { source: "mcp" }));
+  chk("E2 화면(쿠키 세션)에서 질문에 답한다 → 옛 화면이 보낸 답도 질문에 남는다", !e2.threw && e2.out.status === "answered"
+    && (await itemsPool.query(`SELECT answer_md, answered_by FROM open_question WHERE id=$1`, [p2.question_id])).rows[0]?.answer_md === "영업 책임자가 정한다", e2);
+  const e2b = await attempt(() => cap("question_answer").handler({ id: p2.question_id, answer: "다시" }, dbUser(GROWTH, sessionTok), { source: "mcp" }));
   chk("E2 세션에서는 질문에 답하지 못한다(사람이 화면에서만) → 403", e2b.threw && e2b.status === 403, e2b);
 
   const parse = cap("change_review").expose.rest[0].parse;
@@ -252,7 +256,17 @@ try {
 
   // 조직이 관리자의 대화에서 바로 확정을 켰어도 관리자와 같은 이름으로 동작하는 앱에 그 권한을 주지 않는다.
   const {setRecordSessionApply}=await import(`${D}/v6/record/enabled.js`);
+  //  웍스 공통 원칙을 내리는 도구도 같은 규칙이다 — 화면의 관리자, 또는 바로 확정을 켠 관리자의 세션만 내린다.
+  const shared=(await itemsPool.query(`INSERT INTO principle(statement,rationale_md,status,valid_from,created_by) VALUES
+    ('공통 하나','시험','active',now(),$1),('공통 둘','시험','active',now(),$1) RETURNING id`,[OWNER])).rows.map(row=>Number(row.id));
+  const retire=(id,user,ctx)=>attempt(()=>cap("principle_retire").handler({id,note:"지금은 쓰지 않는다"},user,ctx)), session={...dbUser(GROWTH,sessionTok),scopes:adminScopes};
+  const early=await retire(shared[0],session,{source:"mcp"}), member=await retire(shared[0],cookie(OTHER),{source:"web"}), screen=await retire(shared[0],cookie(GROWTH,adminScopes),{source:"web"});
   await setRecordSessionApply(true,GROWTH,"pgt");
+  const proxied=await retire(shared[1],{...session,appServer:true},{source:"mcp"}), direct=await retire(shared[1],session,{source:"mcp"});
+  const after=(await itemsPool.query(`SELECT status,statement FROM principle WHERE id=ANY($1) ORDER BY id`,[shared])).rows;
+  chk("E7 웍스 공통 원칙은 관리자가 화면에서 내린다 · 관리자가 아니면 거절 · 관리자의 세션은 바로 확정을 켠 뒤에만 내린다 · 앱이 대신 부르면 거절 · 글은 남는다",
+    early.code==="human_only" && member.threw && member.status===403 && screen.out?.status==="applied" && proxied.threw && proxied.status===403 && direct.out?.status==="applied"
+      && after.every(row=>row.status==="retired") && after[0]?.statement==="공통 하나",{early,member,screen,proxied,direct,after});
   const createAsAdmin=(key,extra={})=>attempt(()=>cap("agent_define").handler({
     key,name:"승인 검사",sponsor_member:GROWTH,charter_md:"본인 요청만 확인합니다.",reason:"승인 경로 시험",apply:true,
   },{...dbUser(GROWTH,sessionTok),scopes:adminScopes,...extra},{source:"mcp"}));

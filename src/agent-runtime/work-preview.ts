@@ -66,12 +66,12 @@ export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"
     // 이 번호는 접수·전송하지 않는다. 저장 대기열 검증은 위 모의 호출 검사가 대신한다.
     const request=requestOf({id:"preview:"+randomUUID(),app_id:rule.app,agent_key:work.agentKey,
       duty_key:rule.duty,sender:user.userId,signal},rule);
-    return decideWork(request,guide,rule);
+    return decideWork(request,guide,user.userId,rule);
   }
   const chosen=purpose==="manual" ? work : await scheduled(work.agentKey,work.routine);
   if(!chosen) return unavailable("사용할 수 있는 정기 일정이 없습니다.");
   if(input.prompt && !chosen.member) return unavailable("저장된 업무의 실행 권한으로 받은 요청에 지시문을 추가할 수 없습니다.");
-  const report=await decideWork(agentWorkRequest(input.prompt ? {...chosen,text:input.prompt} : chosen),guide);
+  const report=await decideWork(agentWorkRequest(input.prompt ? {...chosen,text:input.prompt} : chosen),guide,user.userId);
   if (!("limitations" in report.decision)) return report;
   if (purpose==="schedule") {
     report.decision.limitations.push("실제 정기 업무는 저장한 일정의 요청자와 권한으로 실행합니다.");
@@ -86,13 +86,13 @@ export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"
   return report;
 }
 
-async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec) {
+async function decideWork(request:WorkRequest,guide:Guide,viewer:string,condition?:TriggerSpec) {
   const issue=workError(request);
   if(issue) return unavailable(issue);
   const {requester,eventId,workspaceId,agentKey,routine}=request;
   const audience=request.reply?.audience ?? request.handed?.audience ?? workAudience(agentKey);
   const mode=request.reply || request.handed ? runModeOf(requester,audience) : "autonomous";
-  const incoming=workBriefFor(request,audience);
+  const incoming={...workBriefFor(request,audience),viewer};
   const brief=condition ? await workBrief(incoming,undefined,condition) : await agentPolicyPort.workBrief(incoming);
   if(!brief.ok) return unavailable(brief.message);
   const {result,projection}=await previewPolicy({
@@ -120,6 +120,7 @@ async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec
       guide_revision:guide.revision,cost,duplicate,recipient:request.handed ? "요청한 앱" :
         brief.brief.delivery?.resultMember ? "담당 업무의 실행 기록과 책임자 알림" : "담당 업무의 실행 기록",
       tool_sources:projection.tool_sources,asset_sources:projection.asset_sources,
-      limitations:[...projection.limitations,...(blocked ? [] : [accountLimitation]),"담당자의 개인 고정 기억과 답하지 않은 리더 의견의 수는 실제 실행에서만 전달합니다."],
+      limitations:[...projection.limitations,...(blocked ? [] : [accountLimitation]),
+        ...(brief.brief.feedbackHidden ? [`볼 수 없는 질문이나 결정에 대한 피드백 ${brief.brief.feedbackHidden}건은 실제 실행에서만 전달합니다.`] : []),"담당자의 개인 고정 기억과 답하지 않은 리더 의견의 수는 실제 실행에서만 전달합니다."],
     }};
 }

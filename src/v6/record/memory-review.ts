@@ -6,7 +6,7 @@ import { HttpError } from "../../http-error.js";
 import { effectiveScopes, memberGrants, permits } from "../../auth/permissions.js";
 import { getMember } from "../../org/store/members.js";
 import { feedbackDocumentWhere, findMemories, memoryDenied, memoryMissing, memoryView, readerDocumentWhere, type MemoryDocument } from "../knowledge-memory.js";
-import type { MemoryScope } from "./memory-scope.js";
+import { memoryTable, type MemoryScope } from "./memory-scope.js";
 import { effectiveRequesters, personMayRequest } from "./agent-spec.js";
 import { teamsOfMember } from "./agent-run.js";
 import { mayPin } from "./guidance-memory.js";
@@ -83,8 +83,8 @@ async function verifyRun(db: Db, scope: MemoryScope) {
 }
 
 // 검토자가 바뀌어도 과거 의견은 그 의견을 쓴 신원으로 확인한다. 읽기와 답변이 같은 조건을 쓴다.
-const feedbackFrom = `FROM agent_memory_review f
-    JOIN knowledge_agent_memory m ON m.id=f.memory_id AND m.owner_agent=f.target_id
+const feedbackFrom = async (db: Db): Promise<string> => `FROM agent_memory_review f
+    JOIN ${await memoryTable(db)} m ON m.id=f.memory_id AND m.owner_agent=f.target_id
     JOIN agent a ON a.id=f.agent_id AND a.member_id=f.actor AND a.stage NOT IN ('paused','retired')`;
 const feedbackWhere = `f.kind='feedback' AND f.target_id=$1 AND ${feedbackDocumentWhere}`;
 const feedbackPageSize = 100;
@@ -118,7 +118,7 @@ async function feedbackRows(db: Db, reader: MemoryScope, before?: number, view: 
   const { rows } = await db.query(`SELECT f.id,m.name AS memory,f.memory_version,a.key AS leader,${person ? "m.title AS memory_title,a.name AS leader_name," : ""}
       f.purpose,f.detail AS feedback,f.created_at,r.detail AS reply,r.created_at AS replied_at,
       v.detail AS follow_up,v.created_at AS verified_at, (${followingRun} ORDER BY r.ended_at DESC LIMIT 1) AS next_run_id
-    ${feedbackFrom}
+    ${await feedbackFrom(db)}
     LEFT JOIN LATERAL (SELECT detail,created_at FROM agent_memory_review
       WHERE parent_id=f.id AND kind='reply' AND target_id=f.target_id ORDER BY id DESC LIMIT 1) r ON true
     ${verified}
@@ -155,7 +155,7 @@ export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
     if (follow_up && (!doc || feedback)) throw new HttpError(400,"재확인할 기억과 기존 의견을 하나씩 지정하세요.");
     if (doc && follow_up) {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["memory-reply:"+reader.id+":"+follow_up.feedback_id]);
-      const valid = await db.query(`SELECT f.id ${feedbackFrom}
+      const valid = await db.query(`SELECT f.id ${await feedbackFrom(db)}
         WHERE ${feedbackWhere} AND f.id=$4 AND f.agent_id=$5 AND f.memory_id=$6
           AND EXISTS(SELECT 1 FROM agent_memory_review r WHERE r.kind='reply' AND r.parent_id=f.id AND r.agent_id=f.target_id)
           AND EXISTS(${followingRun} AND p.run_id=$7) FOR SHARE OF f`,
@@ -202,7 +202,7 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["memory-reply:"+scope.id+":"+reply.feedback_id]);
       const current=(await db.query(`SELECT m.id,m.version,(SELECT r.detail FROM agent_memory_review r
         WHERE r.parent_id=f.id AND r.agent_id=f.target_id AND r.kind='reply' ORDER BY r.id DESC LIMIT 1) AS previous
-        ${feedbackFrom} WHERE ${feedbackWhere} AND f.id=$4 FOR SHARE OF f,m`,
+        ${await feedbackFrom(db)} WHERE ${feedbackWhere} AND f.id=$4 FOR SHARE OF f,m`,
         [scope.id, scope.personal, scope.member, reply.feedback_id])).rows[0];
       if (!current) throw memoryMissing();
       if (!isDeepStrictEqual(current.previous,reply)) await dataStores.agents(db).query(`INSERT INTO agent_memory_review
@@ -216,7 +216,7 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
 
 /** 담당이 아직 답하지 않은 의견의 수. 의견을 읽을 때와 같은 조건으로 세고 문구는 주지 않는다. */
 export async function unansweredFeedback(agent:number,member:string) {
-  const {rows}=await itemsPool.query<{n:number}>(`SELECT count(*)::int AS n ${feedbackFrom} WHERE ${feedbackWhere}
+  const {rows}=await itemsPool.query<{n:number}>(`SELECT count(*)::int AS n ${await feedbackFrom(itemsPool)} WHERE ${feedbackWhere}
     AND NOT EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply')`,[agent,"",member]);
   return rows[0]!.n;
 }
@@ -305,6 +305,6 @@ async function progressOf(db:Db,target:string|number,member:string,leader?:numbe
   const row=(await db.query(`SELECT count(*)::int AS feedback,
       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply'))::int AS answered,
       count(v.parent_id)::int AS verified,count(*) FILTER (WHERE v.detail->>'state'='improved')::int AS improved
-    ${feedbackFrom} ${verified} WHERE ${feedbackWhere} AND ($4::bigint IS NULL OR f.agent_id=$4)`,[target,"",member,leader??null])).rows[0];
+    ${await feedbackFrom(db)} ${verified} WHERE ${feedbackWhere} AND ($4::bigint IS NULL OR f.agent_id=$4)`,[target,"",member,leader??null])).rows[0];
   return {...row,pending:row.feedback-row.verified};
 }
