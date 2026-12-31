@@ -287,8 +287,10 @@ async function run() {
   me.vault = true;
   config('browser').modules.passwords = true;
   check(P.appShown(P.appByKey('passwords')), '암호 관리 허용');
+  check(!P.visibleApps().some(a => a.key === 'passwords'), '암호 관리는 웹 브라우저 안에서 고름');
   config('browser').enabled = false;
   check(P.appShown(P.appByKey('passwords')) && !P.productOn(me, 'browser'), '웹 브라우저를 꺼도 암호 관리는 그대로 엶');
+  check(P.visibleApps().find(a => a.key === 'passwords')?.route === 'passwords', '웹 브라우저를 끄면 암호 관리를 앱 찾기에서 따로 엶');
   return true;
 }
 const styles = ['../public/styles/40-v2.css', '../public/styles/47-v2-rail.css', '../public/styles/91-controls.css', '../apps/builtin/agile/ui/agile.css']

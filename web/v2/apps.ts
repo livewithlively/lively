@@ -151,7 +151,8 @@ export function visibleApps(): AppDef[] {
   for (const app of APPS) {
     const product = viewOf(app.key);
     if (!product) {
-      if (shown.includes(app) && app.key !== 'trash' && app.key !== 'passwords') out.push(app);
+      // 암호 관리는 웹 브라우저 안에서 연다. 웹 브라우저를 끈 워크스페이스에서는 따로 보인다.
+      if (shown.includes(app) && app.key !== 'trash' && (app.key !== 'passwords' || !productOn(state.me, 'browser'))) out.push(app);
       continue;
     }
     if (app.key !== product.key) continue;
