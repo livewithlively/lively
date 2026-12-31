@@ -4,6 +4,7 @@
 //  C2 액자 안: 탭 줄을 그리지 않고, 화면 본문은 그대로 그린다
 //  C3 액자 안: 살펴볼 화면과 확인할 것의 수를 셸에 알린다(제품 메뉴가 그린다)
 //  C4 문제가 없으면 표시할 것이 없다고 알린다 — 앞서 붙은 표시가 남지 않는다
+//  C5 새 창(?solo=1)의 액자 안: 셸에 제품 메뉴가 없으므로 이 앱의 탭 줄이 화면을 고르고 표시도 직접 그린다
 import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('수집 · 증류의 메뉴 한 겹', "export { renderContext } from './web/context.ts'; export { state } from './web/core.ts'; export { readProductMarks } from './web/lib/product-routes.ts';", async ({ wait, reply, check }) => {
@@ -51,6 +52,19 @@ await checkScreen('수집 · 증류의 메뉴 한 겹', "export { renderContext 
   check(!doc.querySelector('.ctx-vtabs') && doc.querySelector('.ctx-body')?.textContent.includes('점검'), 'C2 액자 안에는 탭 줄 없이 본문만');
   check(got.busy?.some(m => m.href === '#/context/inbox' && m.n === 3), 'C3 확인할 것의 수 ' + JSON.stringify(got.busy));
   check(got.busy?.some(m => m.href === '#/context/sources' && m.level && m.title), 'C3 꺼진 수집을 표시 ' + JSON.stringify(got.busy));
+  const root = document.createElement('div');
+  root.id = 'v2-root';
+  root.className = 'solo';
+  document.body.append(root);
+  const popup = document.createElement('iframe');
+  popup.id = 'popup';
+  popup.src = location.pathname + '?calm=0';
+  document.body.append(popup);
+  const own = q => popup.contentDocument?.querySelector(q);
+  for (let i = 0; i < 100 && !own('.ctx-tray-n:not([hidden])'); i++) await wait(50);
+  check([...popup.contentDocument.querySelectorAll('.ctx-vtab')].map(a => a.getAttribute('href')).join() === tabs.join() &&
+    own('.ctx-tray-n').textContent === '3' && !got.popup, 'C5 새 창에서는 탭 줄로 화면을 옮김 ' + JSON.stringify(got.popup));
+  root.remove();
   await open('calm');
   check(Array.isArray(got.calm) && !got.calm.some(m => m.href === '#/context/inbox' || m.href === '#/context/sources'), 'C4 표시할 것 없음 ' + JSON.stringify(got.calm));
 });

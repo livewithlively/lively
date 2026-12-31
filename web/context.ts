@@ -160,8 +160,11 @@ const LEGACY_ITEM: Record<string, string> = {
   overview: 'home', 'ingest-policy': 'distillers', classifiers: 'categories', findings: 'inbox',
 };
 
-/** 셸의 액자 안인가(#6933). 이 앱의 화면은 셸의 제품 메뉴가 고른다 — 머리를 한 번 더 세우지 않는다. */
-const inShell = (): boolean => document.body.classList.contains('embed') && window.parent !== window;
+/** 셸이 이 액자 위에 제품 메뉴를 보이는가(#6933). 그러면 그 메뉴가 화면을 고르므로 머리를 한 번 더 세우지 않는다. 새 창(?solo=1)에는 제품 메뉴가 없다. */
+const shellMenu = (): boolean => {
+  if (!document.body.classList.contains('embed') || window.parent === window) return false;
+  try { return !window.parent.document.querySelector('#v2-root.solo'); } catch { return true; }
+};
 
 export async function renderContext(view: HTMLElement, sub?: string | null, sub2?: string | null): Promise<void> {
   if (sub === 'records' || sub === 'recall') { await renderBrainHistory(view, sub); return; }
@@ -200,7 +203,7 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
     host);
   //  data-stage — 화면별 여백을 CSS 가 고를 수 있게(#5159: 실시간 현황은 한 화면에 들게 바닥 여백을 줄인다).
   view.replaceChildren(el('div', { class: 'pjv-board-wrap ctx-board-wrap', 'data-stage': stage.key },
-    el('div', { class: 'card pjv-listboard ctx-board' }, inShell() ? null : buildHeader(stage), body)));
+    el('div', { class: 'card pjv-listboard ctx-board' }, shellMenu() ? null : buildHeader(stage), body)));
   void paintStageHealth(view);
 
   // 화면 본문. 실패는 자기 자리에서 처리한다(내비까지 죽이지 않는다 — 다른 화면으로는 갈 수 있어야 한다).
@@ -262,7 +265,7 @@ const HEALTH_TAB: Record<string, 'collect' | 'distill'> = {
   sources: 'collect', distill: 'distill',
 };
 
-/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). 액자 안이면 셸의 제품 메뉴가 그리게 알린다. */
+/** 탭의 건강 점 + 트레이 배지 — 개요 지도와 같은 판정·같은 수(잣대가 둘이면 화면끼리 다른 말을 한다). 셸이 제품 메뉴를 보이면 그 메뉴가 그리게 알린다. */
 async function paintStageHealth(view: HTMLElement): Promise<void> {
   let d: any;
   try { d = await api('/api/ui/org/pipeline'); } catch { return; }
@@ -276,7 +279,7 @@ async function paintStageHealth(view: HTMLElement): Promise<void> {
     marks.set(tabKey, { href: '#/context/' + tabKey, level: h.level,
       title: h.line || (h.level === 'note' ? '살펴볼 것이 있습니다' : h.level === 'warn' ? '확인이 필요합니다' : '멈춰 있습니다') });
   }
-  if (inShell()) {
+  if (shellMenu()) {
     window.parent.postMessage({ type: PRODUCT_MARKS_MSG, marks: [...marks.values(), ...(n > 0 ? [{ href: '#/context/inbox', n }] : [])] }, location.origin);
     return;
   }
