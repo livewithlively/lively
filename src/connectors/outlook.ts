@@ -18,6 +18,7 @@
 //   · /me/messages 는 **지운 편지함·정크까지** 준다(Graph 문서: "including the Deleted Items and Clutter folders"). 그 폴더들과
 //     임시 보관함은 자료로 받지 않는다 — 스팸·지운 메일이 팀 자료함에 쌓이면 안 된다.
 //   · 429 는 Retry-After(초)를 따르고, 5xx 는 지수 백오프.
+import { attachmentNames, withAttachmentLine } from "./mail-attachments.js";
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
 import { resolveConnectorConfig } from "./config.js";
 import { sinceFloor } from "./sync-cursor.js";
@@ -37,6 +38,8 @@ const SELECT = [
   "conversationId", "parentFolderId", "webLink", "body", "bodyPreview", "isDraft", "internetMessageId",
   "hasAttachments", "categories",
 ].join(",");
+//  첨부는 이름만 — $select 로 좁히지 않으면 파일 내용(contentBytes)이 통째로 온다.
+const EXPAND = "attachments($select=id,name,contentType,size,isInline)";
 
 // ── Graph 타입(부분) — 실제로 읽는 칸만 ──
 interface GraphAddress { emailAddress?: { name?: string; address?: string } }
@@ -56,6 +59,7 @@ export interface GraphMessage {
   isDraft?: boolean;
   internetMessageId?: string;
   hasAttachments?: boolean;
+  attachments?: Array<{ name?: string | null; isInline?: boolean }>;
   categories?: string[];
   [k: string]: unknown;
 }
@@ -105,6 +109,7 @@ export function toRawItem(m: GraphMessage, ctx: OutlookToRawItemCtx = {}): RawIt
   //  원본 보존은 본문을 뺀 것 — 본문은 body 로 이미 들어가고, 원본에 한 벌 더 두면 자료 크기만 두 배가 된다.
   const { body: _body, ...rest } = m;
   void _body;
+  const attachments = attachmentNames((m.attachments ?? []).filter((a) => !a.isInline).map((a) => a.name));
   return {
     type: "message",
     provenance: {
@@ -116,7 +121,7 @@ export function toRawItem(m: GraphMessage, ctx: OutlookToRawItemCtx = {}): RawIt
     },
     actor: email ? { external_id: email, display_name: name || undefined, email } : undefined,
     title: (m.subject ?? "").trim() || undefined,
-    body: outlookBodyText(m) || undefined,
+    body: withAttachmentLine(outlookBodyText(m) || undefined, attachments),
     occurred_at: when,
     updated_at: when, // 메일은 받은 뒤 안 바뀐다 — 받은 시각이 곧 커서 시각(머리말 «설계 판단»)
     // 채널(#2416) = 폴더 이름(받은 편지함·보낸 편지함·사람이 만든 폴더). 모르면 비운다 — 지어내지 않는다.
@@ -129,6 +134,7 @@ export function toRawItem(m: GraphMessage, ctx: OutlookToRawItemCtx = {}): RawIt
       cc: (m.ccRecipients ?? []).map(addr).filter(Boolean),
       internetMessageId: m.internetMessageId,
       hasAttachments: !!m.hasAttachments,
+      ...(attachments.length ? { attachments } : {}),
       ...(m.categories?.length ? { categories: m.categories } : {}),
     },
     raw: rest,
@@ -143,6 +149,7 @@ export function firstPageUrl(sinceIso: string | undefined): string {
     `$orderby=${encodeURIComponent("receivedDateTime asc")}`,
     `$top=${PAGE_SIZE}`,
     `$select=${SELECT}`,
+    `$expand=${EXPAND}`,
   ].join("&");
   return `${GRAPH}/me/messages?${q}`;
 }
