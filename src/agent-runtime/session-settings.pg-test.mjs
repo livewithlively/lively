@@ -33,6 +33,13 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     const initial=await get(sid);
     assert.deepEqual(initial.session_assets.hooks,["alpha"]);
     assert.equal(initial.assets_editable,true);
+    // 전체를 청하지 않으면 바꿀 수 있는 것만 온다. 열린 대화의 «이번 요청»은 말을 보내는 요청으로 안내한다.
+    const brief=await read({session_id:sid},caller);
+    const offered=brief.changes.flatMap(g=>g.settings.map(s=>g.operation+"."+s.path));
+    assert.equal(brief.fields,undefined);
+    assert.ok(offered.includes("session_assets_set.session_settings.notes") && offered.includes("run_say.request_settings.response"));
+    assert.equal(offered.some(x=>x.startsWith("session_create.")),false);
+    assert.equal((await read({session_id:sid},caller,{source:"mcp",readOnly:true})).changes.length,0);
     const patch={session_id:sid,revision:initial.revision,session_assets:{hooks:["beta"],tools:[]},session_settings:{notes:"작업 중",response:"짧게"}};
     assert.equal(typeof save,"function");
     await denied(save(patch,{...caller,userId:"another"}));

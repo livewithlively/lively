@@ -9,6 +9,7 @@ import { withLastExecution } from "./cron-execution.js";
 import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
 import { DISTILL_ACTIONS, jobDefinition } from "../scheduler/registry.js";
+import { canAdd } from "../apps/providers/jobs.js";
 import { askApp } from "../apps/builtin-servers.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
@@ -25,9 +26,17 @@ import { JOB_DAILY_MAX, ruledParams } from "../scheduler/job-rule.js";
 /** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
 const NODE_ACTION_ID_PREFIX = "nodeact-";
 
-/** #6830 이 작업을 맡기로 정한 에이전트(agent_headless 의 params.agent_key). 없으면 빈 글. */
+/** 도구를 쓰며 판단하는 종류인가. 맡을 에이전트를 정한다. */
+const byAgent = (action: string | undefined): boolean => !!action && !!jobDefinition(action)?.agent;
+/** #6830 이 작업을 맡기로 정한 에이전트(params.agent_key). 없으면 빈 글. */
 const agentOnJob = (action: string | undefined, params: Record<string, unknown> | null | undefined): string =>
-  (action === "agent_headless" && typeof params?.agent_key === "string" ? params.agent_key.trim() : "");
+  (byAgent(action) && typeof params?.agent_key === "string" ? params.agent_key.trim() : "");
+/** #6933 — 반복 예약에 맡을 에이전트가 없으면 무엇을 정할지 알린다. 에이전트 앱을 끈 워크스페이스에는 고를 에이전트가 없다. */
+async function assertAssigned(): Promise<void> {
+  if (!(await (await import("../v6/record/enabled.js")).agentRecordEnabled())) return;
+  const key = await (await import("../agent-runtime/live.js")).defaultAgentKey().catch(() => null);
+  throw new HttpError(400, `반복 예약은 맡을 에이전트를 정해야 저장할 수 있습니다. params.agent_key 에 에이전트의 키를 적어 주세요.${key ? ` 기본 에이전트의 키는 ${key} 입니다.` : ""} 한 번만 실행하는 예약(run_once)은 정하지 않아도 됩니다`);
+}
 /**
  * #6830 — 에이전트를 정한 작업은 그 에이전트의 이름으로, 그 에이전트에 할당된 AI 계정으로 돈다. 그래서 그 에이전트에게 일을 맡길 수 있는 사람만 만들고, 고치고, 지금 돌린다(아니면 403).
  *  끄기와 지우기는 막지 않는다. 그런 에이전트가 없으면 false.
@@ -76,10 +85,12 @@ const cronList: Capability = {
   handler: async (input: { view?: AutomationView }, user: LivelyUser, ctx?: CapabilityCtx) => {
     const view = input?.view ?? "workspace";
     const jobs = schedulesFor(await listCronJobs(), view);
-    // 기존에 직접 등록해 둔 동명 액션은 수정할 수 있게 하되 신규 목록에는 넣지 않는다.
-    const actions = CRON_ACTIONS.filter(a => view === "all" || jobs.some(j => j.action === a.key)
-      || (view === "workspace" && !isSystemAction(a.key)))
-      .map(a => ({ ...a, system: isSystemAction(a.key) }));
+    //  이미 있는 예약의 종류는 고칠 수 있게 늘 싣는다. 새로 만들 수 있는지는 creatable, 다른 종류로 바뀐 것은 replaced 로 알린다.
+    const actions = CRON_ACTIONS.flatMap(a => {
+      const spec = jobDefinition(a.key), creatable = !!spec && canAdd(spec);
+      return view === "all" || jobs.some(j => j.action === a.key) || (view === "workspace" && (creatable || spec?.reserved))
+        ? [{ ...a, system: isSystemAction(a.key), creatable, ...(spec?.replaced ? { replaced: spec.replaced } : {}) }] : [];
+    });
     return { jobs:await withLastExecution(jobs,user,ctx), actions, timezone: await orgTimezone() };
   },
 };
@@ -103,7 +114,9 @@ const cronSet: Capability = {
     "cron_expr=\"\"(빈문자열)로 보내면 interval 모드로 되돌림. " +
     "run_once=true 면 한 번 돈 뒤 스스로 꺼진다 — cron_expr 가 있으면 저장 뒤 첫 매치에 돌고(응답 first_run_at 으로 언제인지 확인한다 · 이미 지난 날짜를 주면 다음 해다), 없으면 다음 틱에 돈다. " +
     "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가. " +
-    "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다. " +
+    "agent_headless · map_unmapped_headless 의 agent_key 는 맡을 에이전트다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 반복 예약을 새로 만들 때는 꼭 준다. " +
+    "권한은 실행하는 사람(params.requester, agent_headless 는 저장한 사람)의 것이다. AI 사용량은 그 사람의 계정에서 먼저 쓰고, 한도나 로그인 때문에 멈추면 그 에이전트에 할당된 계정과 워크스페이스 계정으로 잇는다. " +
+    "항상 켜 둔 세션에 지시를 넣던 종류(agent_inject · map_unmapped · bootstrap_is · classify_knowledge · distill_sources)는 새로 만들 수 없다. cron_list 의 actions[].replaced 가 대신 쓸 종류를 알려 준다. " +
     "agent_headless 의 timeout_min 은 한 번의 실행에 주는 시간(분, 1~360, 비우면 60)이다. 넘으면 멈추고 실패로 적는다. " +
     "agent_headless 의 active_window({start,end} UTC 시각) · exceptions(조직 시간대의 날짜 목록) · daily_limit(최근 24시간 1~" + JOB_DAILY_MAX + "회)는 에이전트 호출 규칙과 같은 뜻이다. " +
     "여기에 걸린 차례는 까닭을 적고 건너뛴다. 지금 실행(cron_run_now)은 막지 않고, 한 번만 실행하는 예약에는 정할 수 없다.",
@@ -198,8 +211,10 @@ const cronSet: Capability = {
       existing.action === "agent_headless" && !oldTarget && !newTarget && input.enabled !== true &&
       !finalParams.session && [input.action, input.params, input.run_once, input.max_fail_streak].every(v => v === undefined) &&
       (input.interval_sec !== undefined || cronProvided);
-    const run = pausedEdit ? await (await import("../v6/record/run-store.js")).loadRun(user.run.run) : null;
+    const runs = pausedEdit ? await import("../v6/record/run-store.js") : null, run = await runs?.loadRun(user.run.run);
     const agentSchedule = run && !run.closed && run.identity.kind === "agent" && run.identity.memberId === user.userId;
+    //  맡은 에이전트가 멈춰 둔 자기 예약의 시간을 고치는 것은 일을 맡기는 것이 아니다.
+    const ownTime = agentSchedule && agentOnJob(existing?.action, existing?.params) === await runs!.runAgentKey(run);
     if (!narrowingOnly && !agentSchedule && changesRun) {
       const member = user?.userId ?? "";
       if (existing && !oldTarget) await requireScheduleOwner(member, existing);
@@ -237,9 +252,12 @@ const cronSet: Capability = {
     }
 
     //  #6830 — 맡을 에이전트. 이미 정해 둔 에이전트를 빼거나 바꾸는 것도 고치는 것이다. 관리자도 할 수 있고, 그 에이전트가 지워졌으면 누구나 한다.
-    if (!narrowingOnly) {
+    if (!narrowingOnly && !ownTime) {
       const kept = saveParams ?? finalParams, agentKey = agentOnJob(finalAction, kept), before = agentOnJob(existing?.action, existing?.params);
       if (before && before !== agentKey && !isAdmin(user)) await assertMayAsk(before, actorId);
+      //  #6933 — 반복해서 도는 일은 맡을 에이전트를 정해야 새로 만든다. 담당 없이 이미 돌던 예약은 그대로 고칠 수 있다.
+      const unassigned = !!existing && existing.action === finalAction && !existing.run_once && !before;
+      if (!agentKey && !unassigned && byAgent(finalAction) && !(input.run_once ?? existing?.run_once)) await assertAssigned();
       if (agentKey) {
         if (kept.agent_key !== agentKey) saveParams = { ...kept, agent_key: agentKey };   // 앞뒤 빈칸을 떼어 저장한다 — «맡은 업무»와 물러날 때의 검사가 저장된 글자 그대로 찾는다
         if (!(await assertMayAsk(agentKey, actorId))) throw new HttpError(400, `에이전트 '${agentKey}' 가 없습니다`);
@@ -248,6 +266,10 @@ const cronSet: Capability = {
         if (runner && !(await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, runner))) throw new HttpError(400, `이 작업을 실행하는 사람(${runner})은 에이전트 '${agentKey}' 에게 일을 맡길 수 없어, 저장해도 실행되지 않습니다. 실행하는 사람(params.requester)을 바꾸거나, 그 사람도 맡길 수 있게 에이전트의 책임자가 정해야 합니다`);
       }
     }
+
+    //  다른 종류로 바뀐 것은 새로 만들지 않는다. 이미 있는 예약은 고치고 켜고 끌 수 있다.
+    const replaced = input.action && input.action !== existing?.action && jobDefinition(input.action)?.replaced;
+    if (replaced) throw new HttpError(400, `${replaced.why} (action: ${replaced.by})`);
 
     //  #6830 — 시간 상한. 받을 수 없는 값을 그대로 저장하면 말없이 60분에서 끊긴다.
     if (finalAction === "agent_headless" && inputParams && "timeout_min" in inputParams) {

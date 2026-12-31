@@ -22,7 +22,7 @@ const one = async (sql: string, params: unknown[]): Promise<Args | undefined> =>
 // ── 정기 작업 — 대부분은 사람 한 명의 이름으로 AI 를 돌리거나 그 사람의 세션에 글을 넣는다 ──
 /** 사람의 신원 없이 서버가 혼자 하는 것 — 에이전트가 새로 걸 수 있는 정기 작업은 이것뿐이다. 앱의 예약 선언에 serverOnly 를 적은 것만 들어온다. */
 export const SERVER_JOBS: ReadonlySet<string> = new Set(jobKeys((job) => job.serverOnly));
-const JOB_WHY = `사람의 이름이나 세션으로 도는 정기 작업은 사람이 화면에서 겁니다. 에이전트가 새로 거는 액션은 ${[...SERVER_JOBS].join(" · ")} 입니다. 에이전트가 정기적으로 할 일은 agent_define 의 routines 로 정합니다`;
+const JOB_WHY = `사람의 이름이나 세션으로 도는 정기 작업은 사람이 화면에서 겁니다. 에이전트가 새로 거는 액션은 ${[...SERVER_JOBS].join(" · ")} 입니다. 에이전트가 정기적으로 할 일은 agent_duty_set 으로 자기 업무를 만들고 patch.cron 에 시각을 적습니다. 담당은 자기 자신이 됩니다`;
 const ours = (action: unknown): boolean => SERVER_JOBS.has(text(action));
 const cronJob = (a: Args): Promise<Args | undefined> => one(`SELECT action, params, created_by, enabled FROM org_cron WHERE id = $1`, [text(a.id).toLowerCase()]);
 /** 다른 사람의 이름으로 도는데 꺼 둔 작업인가 — 이름은 스케줄러와 같은 차례로 읽는다(적어 둔 requester, 없으면 만든 사람). */
@@ -35,7 +35,7 @@ const cronSet: Limit = async (a, me) => {
   return a.enabled === true && othersOff(cur, me) ? "사람의 이름이나 세션으로 도는 작업을 꺼 둔 것이라, 켜는 것은 사람이 화면에서 합니다" : null;
 };
 /** 설정이 깐 작업(에이전트의 리듬 · 앱의 정기 작업)은 번호에 콜론이 있고 정기 작업 도구는 그런 번호를 받지 않는다(capabilities/cron parseCronId) — 할 수 없는 일을 책임자에게 묻기 전에 말한다. */
-const cronDelete: Limit = (a) => (text(a.id).includes(":") ? "에이전트의 리듬이나 앱의 정기 작업은 이 도구로 지우지 못합니다. 제 리듬은 agent_define 의 routines 로 바꿉니다" : null);
+const cronDelete: Limit = (a) => (text(a.id).includes(":") ? "에이전트의 리듬이나 앱의 정기 작업은 이 도구로 지우지 못합니다. 제 업무의 일정은 agent_duty_set 의 patch.cron 으로 바꿉니다" : null);
 const cronRunNow: Limit = async (a, me) => {
   const cur = await cronJob(a);
   return cur && othersOff(cur, me) ? "사람의 이름이나 세션으로 도는 작업을 꺼 둔 것이라 지금 돌리지 않습니다. 사람이 화면에서 켭니다" : null;

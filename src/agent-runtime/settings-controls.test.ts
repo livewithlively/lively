@@ -1,6 +1,6 @@
 import {deepEqual,equal,ok} from "node:assert/strict";
 import test from "node:test";
-import {settingsControls} from "./settings-controls.js";
+import { editableSettings, settingsControls } from "./settings-controls.js";
 import {SETTING_LAYERS} from "./setting-fields.js";
 
 test("일곱 층의 각 항목에 실제 변경 입구나 별도 판정 이유를 주고 상위 제한은 편집하지 않는다",()=>{
@@ -46,6 +46,24 @@ test("기존 대화에서는 그 대화의 설정만 변경하고 권한이 없�
   equal(field("workspaceGuide").availability.workspace,"restricted");
   ok(settingsControls({workspace:false,session:{editable:false}}).every(f=>!f.changes.length));
 });
+test("이미 열린 대화의 이번 요청은 말을 보내는 요청에서 정하고, 새 대화의 입구와 섞지 않는다",()=>{
+  const paths=(target:Parameters<typeof settingsControls>[0],key:string)=>settingsControls(target).find(f=>f.key===key)!.changes.filter(c=>c.layer==="request").map(c=>c.operation+"."+c.path);
+  const open={workspace:false,session:{editable:true}}, fresh={workspace:false,create:true};
+  deepEqual(paths(open,"response"),["run_say.request_settings.response"]);
+  deepEqual(paths(open,"prompt"),["run_say.text"]);
+  deepEqual(paths(fresh,"response"),["session_create.request_settings.response"]);
+  deepEqual(paths({...open,session:{editable:false}},"response"),[]);
+  deepEqual(paths({...open,session:{editable:true,say:false}},"response"),[]);
+});
+test("바꿀 수 있는 항목만 저장 요청별로 묶고, 바꿀 것이 없으면 비운다",()=>{
+  const controls=settingsControls({workspace:false,work:{agent:false,duty:true,trigger:true}});
+  const groups=editableSettings(controls);
+  deepEqual(groups.map(g=>g.operation+":"+g.layer),["agent_duty_set:trigger","agent_duty_set:duty","agent_trigger_set:trigger","agent_duty_set:request","agent_trigger_set:request"]);
+  equal(groups.flatMap(g=>g.settings).length,controls.flatMap(f=>f.changes).length);
+  deepEqual(groups[0].settings,[{key:"schedule",title:"기존 일정의 실행 시각·반복",path:"patch.cron"}]);
+  ok(!groups.some(g=>g.settings.some(s=>["identity","approval","role"].includes(s.key))));
+  deepEqual(editableSettings(settingsControls({workspace:false,work:{agent:false,duty:false,trigger:false}})),[]);
+});
 test("실행 도구가 자산 분리를 지원하지 않는 대화는 실제로 저장할 수 있는 응답과 메모만 편집한다",()=>{
   const target=settingsControls({workspace:false,session:{editable:true,assets:false}});
   const field=(key:string)=>target.find(f=>f.key===key)!;
@@ -53,7 +71,7 @@ test("실행 도구가 자산 분리를 지원하지 않는 대화는 실제로 
     equal(field(key).availability.session,"restricted");
     equal(field(key).changes.length,0);
   }
-  deepEqual(field("response").changes.map(c=>c.path),["session_settings.response"]);
+  deepEqual(field("response").changes.map(c=>c.path),["session_settings.response","request_settings.response"]);
   deepEqual(field("notes").changes.map(c=>c.path),["session_settings.notes"]);
 });
 

@@ -49,7 +49,7 @@ interface ConnectionEditor {
   reload?: () => void;
 }
 
-/** 켜고 끄는 연결이 아니라 지금 있는 일과 맡은 역할이다. 상태 대신 멈춘 이유만 보인다. */
+/** 켜고 끄는 연결이 아니라 지금 있는 일과 맡은 역할이다. 켜짐을 붙이지 않고, 담당이 멈춰 처리하지 않을 때만 중지와 까닭을 보인다. */
 const COUNTED: ReadonlySet<string> = new Set(['session', 'delegation', 'queue', 'task', 'memory_review', 'default']);
 
 /** 호출 규칙의 작성 중인 내용과 별도로, 관리자에게 허용한 슬랙 원본만 바꾼다. */
@@ -67,7 +67,7 @@ export function connectionList(items: Connection[] = [], editor?: ConnectionEdit
       const link = !writable && item.href && validConnectionLink(item.href);
       const differs = typeof item.enabled === 'boolean' && item.enabled !== item.on;
       const state = [differs ? '원본 ' + (item.enabled ? '켜짐' : '꺼짐') : '',
-        COUNTED.has(item.kind) ? '' : item.on ? '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
+        item.on ? COUNTED.has(item.kind) ? '' : '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
       const line = el(link ? 'a' : 'div', { class: 'ag-li' + (writable ? ' ag-grant' : ''), ...(link ? { href: item.href } : {}) },
         dot(item.on ? 'live' : 'off'), el('span', {}, el('strong', {}, item.label),
           item.kind === 'slack' && (item.match || item.external) ? el('small', {}, slackConditions(item.match, item.external)) : null,

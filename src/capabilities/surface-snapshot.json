@@ -5914,7 +5914,7 @@
   "rest": [
    "GET /api/ui/run-settings"
   ],
-  "input_hash": "d1846004f2f59c66"
+  "input_hash": "ffbe86cd236e728a"
  },
  {
   "name": "run_settings_set",
@@ -6986,7 +6986,7 @@
   "rest": [
    "POST /api/ui/runs/:ref/say"
   ],
-  "input_hash": "328144ce834a85b7"
+  "input_hash": "8bec189ad9fb312d"
  },
  {
   "name": "run_cancel",
