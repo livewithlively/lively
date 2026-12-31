@@ -7,16 +7,19 @@ export const jobs: JobSpec[] = [
   { key: "refresh_repo", order:20, serverOnly:true, label: "한 repo is 신선화", params: [{ name: "repo", label: "repo", kind: "repo", hint: "context-ontology" }], run: lazy(() => import("../../../scheduler/actions/repo-refresh.js").then(m=>m.runRefreshRepo)) },
   // 두 행은 가져오기 화면이 켜고 끈다. sync-notion-full 은 증분이 못 보는 것(보관 · 멘션 제목 · 댓글만 바뀐 것)을 하루에 한 번 모두 맞춘다(#586). 켜진 노션 커넥터가 있는 기존 설치에만 만든다.
   { key: "connector_sync", order:40, requires:["connect"], stage:"collect", label: "커넥터 sync (외부→우리)", seeds:[
-    { id:"sync-clickup", on:"boot", label:"ClickUp 인바운드 싱크 (ClickUp→우리, 3-way 머지)", params:{system:"clickup"}, interval_sec:240, enabled:false,
+    { id:"sync-clickup", on:"boot", label:"ClickUp 가져오기", params:{system:"clickup"}, interval_sec:240, enabled:false,
       note:"run-sync clickup — 컨테이너 Task 당겨 external_base 3-way 머지(theirs==base→ours, ours==base→theirs, 충돌→ours). 검증 후 enabled=true." },
-    { id:"sync-notion-full", on:"clock", label:"Notion 일일 전체 스윕(아카이브·완결성)", params:{system:"notion",full:true}, interval_sec:86400, enabled:true, note:null,
+    { id:"sync-notion-full", on:"clock", label:"노션 하루 한 번 전체 확인", params:{system:"notion",full:true}, interval_sec:86400, enabled:true, note:null,
       when:async()=>{ const {itemsPool,q}=await import("../../../db/client.js"); return (await q(itemsPool,`SELECT 1 FROM org_connector WHERE system='notion' AND enabled=true`)).length>0; } },
+  ], retext:[
+    { id:"sync-clickup", column:"label", was:["ClickUp 인바운드 싱크 (ClickUp→우리, 3-way 머지)"], now:"ClickUp 가져오기" },
+    { id:"sync-notion-full", column:"label", was:["Notion 일일 전체 스윕(아카이브·완결성)"], now:"노션 하루 한 번 전체 확인" },
   ], params: [{ name: "system", label: "커넥터 system", kind: "system", hint: "비우면 active 전체" }], run: lazy(() => import("../../../scheduler/actions/connector.js").then(m=>m.runConnectorSync)) },
   // #976 위키 아웃바운드 — 등록 노션 feed_target(카테고리 N:M 매핑)로 정본 지식을 피드 카드로 투영. connector_push(프로젝트)의 위키판. 옵트인(매핑 없으면 무동작).
   { key: "wiki_push", order:60, requires:["connect"], label: "위키 push (산출 지식 → 노션 피드)", seeds:[
-    { id:"push-wiki-notion", on:"boot", label:"위키 아웃바운드 푸시 (산출 지식→노션 피드, #976)", interval_sec:600, enabled:false,
+    { id:"push-wiki-notion", on:"boot", label:"노션 내보내기", interval_sec:600, enabled:false,
       note:"등록 노션 feed_target(category_feed N:M 매핑)으로 정본·authored 지식을 피드 카드로 투영. 옵트인: 매핑 없으면 무동작. 멱등(content_hash skip). 피드 DB 부트스트랩+exclude_pages 등록·라이브 E2E 검증 후 enabled=true." },
-  ], params: [], run: lazy(() => import("../../../scheduler/actions/connector.js").then(m=>m.runWikiPush)) },
+  ], retext:[{ id:"push-wiki-notion", column:"label", was:["위키 아웃바운드 푸시 (산출 지식→노션 피드, #976)"], now:"노션 내보내기" }], params: [], run: lazy(() => import("../../../scheduler/actions/connector.js").then(m=>m.runWikiPush)) },
   { key: "eval_domain_debt", order:70, serverOnly:true, label: "도메인 부채 평가", params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runEvalDomainDebt)) },
   // #1419 T5 관리기 — 쌓인 지식을 계속 옳게 유지(분류 어긋남·아웃데이티드·모순·지식↔코드).
   //  결정적 종류(어긋남·아웃데이티드)는 이 틱 안에서 끝나고(LLM 비용 0), 판단이 필요한 종류만 배치로 나간다.
@@ -50,10 +53,10 @@ export const jobs: JobSpec[] = [
   ], retext:[{ id:"classify-unmapped-knowledge", column:"label", was:["미분류 지식 LLM 분류 (상시 세션 주입, #982)"], now:"카테고리 붙이기 (상시 세션 주입, #982)" }], params: [{ name: "session", label: "타깃 상시 세션", kind: "session", hint: "‘상시 세션’ 탭에서 등록한 관리 세션(map_unmapped 와 공용 가능)." }], run: lazy(() => import("../../builtin-servers.js").then(m=>m.appJob("classify_knowledge"))) },
   // #1061 classify_knowledge 의 헤드리스판 — 상시세션 관성(옛 should 로 판단 — classify-knowledge-stale-session-inertia)을 매 배치 fresh 컨텍스트로 근본 회피. 인박스 있을 때만 접수.
   { key: "classify_knowledge_headless", order:150, stage:"classify", teamRunner:true, label: "증류 — 카테고리 붙이기 (헤드리스 — 매 배치 새 세션)", system:{ids:["classify-knowledge-headless"],open:true}, seeds:[
-    { id:"classify-knowledge-headless", on:"workspace", order:2, label:"카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)", interval_sec:3600, enabled:true,
+    { id:"classify-knowledge-headless", on:"workspace", order:2, label:"카테고리 붙이기", interval_sec:3600, enabled:true,
       note:"켜진 카테고리 붙이기 업무별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준. 새 워크스페이스는 켠 채로 시작(#4052)." },
   ], retext:[
-    { id:"classify-knowledge-headless", column:"label", was:["미분류 지식 분류 (헤드리스)"], now:"카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)" },
+    { id:"classify-knowledge-headless", column:"label", was:["미분류 지식 분류 (헤드리스)", "카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)"], now:"카테고리 붙이기" },
     { id:"classify-knowledge-headless", column:"note", was:["켜진 분류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 분류기가 없으면 전역 기본 분류.",
       "켜진 분류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 분류기가 없으면 전역 기본 분류. 새 워크스페이스는 켠 채로 시작(#4052)."], now:"켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준." },
   ], params: [
@@ -78,9 +81,9 @@ export const jobs: JobSpec[] = [
   // #1289 distill_sources 의 헤드리스판 — 매 배치 새 claude -p(fresh 컨텍스트). 증류기별로 **각각** 접수해 병렬로 돈다
   //  (세션판과 달리 한 세션에 쌓이지 않는다). 프로젝트 #1289 의 기본 운전 모드.
   { key: "distill_sources_headless", order:180, stage:"distill", teamRunner:true, label: "증류 — 자료 → 지식 (헤드리스 — 증류 업무별 매 배치 새 세션)", system:{ids:["distill-sources-headless","distill-lanes","distill-local-files"],open:true}, seeds:[
-    { id:"distill-sources-headless", on:"workspace", order:1, label:"자료 증류 (수집된 원본→지식, 헤드리스)", interval_sec:1800, enabled:true,
+    { id:"distill-sources-headless", on:"workspace", order:1, label:"자료 증류", interval_sec:1800, enabled:true,
       note:"켜진 증류 업무별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류 업무가 없으면 전 자료 공통 기본 증류. 새 워크스페이스는 켠 채로 시작(#4052)." },
-  ], params: [
+  ], retext:[{ id:"distill-sources-headless", column:"label", was:["자료 증류 (수집된 원본→지식, 헤드리스)"], now:"자료 증류" }], params: [
     { name: "distiller", label: "증류 업무 (선택)", kind: "distiller", hint: "비우면 **켜진 증류 업무 전부**를 각각 접수(병렬). 하나만 고르면 그것만." },
     { name: "node", label: "실행 노드 (선택)", kind: "text", hint: "비우면 스케줄러가 램 여유가 큰 노드를 고른다(중앙 후순위). 'central' = 게이트웨이 박스에서, 또는 특정 노드 id. 그 노드가 꺼져 있으면 배치가 큐에 대기한다." },
     { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "헤드리스 실행 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 증류 업무 설정값 → 잡 생성자(created_by)." },

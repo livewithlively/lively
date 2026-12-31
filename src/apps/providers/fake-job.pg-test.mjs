@@ -65,12 +65,24 @@ const { itemsPool } = await at("db/client.js");
 const BOOT = {   // 지금까지 모든 웍스에 심은 행. 번호 · 종류 · 주기 · 켬이 바뀌면 기존 웍스와 새 웍스가 갈린다.
   "refresh-all-domainmap": ["도메인맵 is 신선화 (전 repo)", "refresh_all", {}, 600, true], "refresh-provision-bases": ["작업 base 레포 확보·최신화 (워크트리 원본)", "refresh_bases", {}, 1800, true],
   "map-unmapped-domains": ["미매핑 코드유닛 LLM 분류 (상시 세션 주입)", "map_unmapped", {}, 1800, false], "classify-unmapped-knowledge": ["카테고리 붙이기 (상시 세션 주입, #982)", "classify_knowledge", {}, 3600, false],
-  "keepalive-managed-sessions": ["상시 세션 keep-alive", "ensure_managed_sessions", {}, 120, true], "push-clickup": ["ClickUp 아웃바운드 푸시 (우리 편집→ClickUp)", "connector_push", { system: "clickup" }, 120, false],
-  "push-wiki-notion": ["위키 아웃바운드 푸시 (산출 지식→노션 피드, #976)", "wiki_push", {}, 600, false], "sync-clickup": ["ClickUp 인바운드 싱크 (ClickUp→우리, 3-way 머지)", "connector_sync", { system: "clickup" }, 240, false],
+  "keepalive-managed-sessions": ["상시 세션 keep-alive", "ensure_managed_sessions", {}, 120, true], "push-clickup": ["ClickUp 내보내기", "connector_push", { system: "clickup" }, 120, false],
+  "push-wiki-notion": ["노션 내보내기", "wiki_push", {}, 600, false], "sync-clickup": ["ClickUp 가져오기", "connector_sync", { system: "clickup" }, 240, false],
 };
 try {
   const seeded = Object.fromEntries((await itemsPool.query(`SELECT id, label, action, params, interval_sec, enabled FROM org_cron WHERE id=ANY($1) ORDER BY id`, [Object.keys(BOOT)])).rows.map((r) => [r.id, [r.label, r.action, r.params, r.interval_sec, r.enabled]]));
   assert.deepEqual(seeded, BOOT); console.log("ok  새 웍스의 기본 예약은 종전과 같다");
+  // 기존 웍스에는 옛 기본 이름으로 심은 행이 있다. 그 글자 그대로일 때만 새 이름으로 바꾸고, 사람이 고친 이름과 설정은 둔다.
+  const OLD = { "push-clickup": "ClickUp 아웃바운드 푸시 (우리 편집→ClickUp)", "push-wiki-notion": "위키 아웃바운드 푸시 (산출 지식→노션 피드, #976)", "sync-clickup": "우리가 고친 이름",
+    "distill-sources-headless": "자료 증류 (수집된 원본→지식, 헤드리스)", "classify-knowledge-headless": "카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)", "sync-notion-full": "Notion 일일 전체 스윕(아카이브·완결성)" };
+  const NOW = { "push-clickup": "ClickUp 내보내기", "push-wiki-notion": "노션 내보내기", "sync-clickup": "우리가 고친 이름", "distill-sources-headless": "자료 증류", "classify-knowledge-headless": "카테고리 붙이기", "sync-notion-full": "노션 하루 한 번 전체 확인" };
+  const added = Object.keys(OLD).filter((id) => !BOOT[id]);
+  for (const id of added) await itemsPool.query(`INSERT INTO org_cron(id, label, action, interval_sec, enabled) VALUES ($1,'',$2,86400,false)`, [id, id === "sync-notion-full" ? "connector_sync" : id.replaceAll("-", "_")]);
+  for (const [id, label] of Object.entries(OLD)) await itemsPool.query(`UPDATE org_cron SET label=$2, enabled=true WHERE id=$1`, [id, label]);
+  await (await at("org/schema/sessions-infra.js")).initSessionsInfra(itemsPool);
+  const named = (await itemsPool.query(`SELECT id, label, enabled FROM org_cron WHERE id=ANY($1)`, [Object.keys(OLD)])).rows;
+  await itemsPool.query(`DELETE FROM org_cron WHERE id=ANY($1)`, [added]);
+  for (const id of Object.keys(OLD).filter((x) => BOOT[x])) await itemsPool.query(`UPDATE org_cron SET label=$2, enabled=$3 WHERE id=$1`, [id, BOOT[id][0], BOOT[id][4]]);
+  assert.deepEqual(Object.fromEntries(named.map((r) => [r.id, r.label])), NOW); assert.ok(named.every((r) => r.enabled)); console.log("ok  옛 기본 이름만 새 이름으로 바뀌고 고친 이름과 켬은 그대로다");
   start("with"); console.log("ok  앱을 넣으면 초기 행 · 목록 · 실행 · 현황이 따라온다");
   start("without"); console.log("ok  앱을 빼면 서버는 켜지고, 남은 행은 지우지 않은 채 돌리지 않는다");
 } finally {

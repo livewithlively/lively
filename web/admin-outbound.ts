@@ -39,7 +39,7 @@ async function feedTargetsEditor(detail, data) {
   //   사실은 그대로 두고 말만 바꾼다: 무엇이 어디로 가는지 · 되돌아오지는 않는지 · 사람 페이지는 안전한지.
   body.append(el('p', { class: 'admin-hint' },
     el('span', { text: '우리가 쓴 지식을 노션에 만든 전용 피드 DB로 보내 카드로 쌓습니다. 보내기만 하고 되받지는 않으며, 원본은 라이블리에 남습니다. 사람이 쓰는 노션 페이지는 건드리지 않고 이 피드 DB에만 올립니다. ' }),
-    el('span', { text: '바뀔 때마다 저절로 보내려면 자동화의 ' }), el('b', { text: 'push-wiki-notion' }), el('span', { text: ' 잡을 켜세요.  ' }), drainAll));
+    el('span', { text: '바뀔 때마다 저절로 보내려면 자동화에서 「노션 내보내기」 예약을 켜세요.  ' }), drainAll));
 
   if (!targets.length) body.append(el('p', { class: 'admin-hint' }, ...uiText('아직 등록된 피드가 없습니다. 아래에서 새 피드를 만드세요.')));
   for (const t of targets) body.append(feedTargetCard(t, categories, rerender));
