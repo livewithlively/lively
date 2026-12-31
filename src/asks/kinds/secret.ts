@@ -420,7 +420,9 @@ export const secretAskKind: AskKind = {
 
   //  대상 수집기가 사라졌거나 이미 채워졌으면 끝난 일이다 — 다른 길(관리 화면 · 다른 기기)로 값이 들어왔을 수 있다.
   async stillOpen(ask, who) {
-    const p = ask.payload as LivAskLike;
+    // 다른 화면에서 저장한 시각은 DB가 매긴다. 요청도 같은 시계로 비교해 원격 DB의 시차에 영향받지 않는다.
+    const payload = ask.payload as LivAskLike;
+    const p = ask.created_at ? { ...payload, at: ask.created_at } : payload;
     if (p.target === "db_source") {
       //  같은 소스를 다른 세션에서 물어 이미 받았으면 끝난 일이다(요청 뒤에 채워졌을 때만 — 본인 금고와 같은 규칙).
       const { dbSourcePasswordSlot } = await import("../../db/source-password.js");

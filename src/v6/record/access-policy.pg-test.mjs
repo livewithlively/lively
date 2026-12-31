@@ -60,7 +60,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const p7rec = await rest(p7tok, "POST", "/api/ui/record/questions", { question: "비공개 본문의 내용", reason: "x" });
   await define(W1, { key: "liv", tools: ["knowledge_search", "knowledge_get", "knowledge_grep"] });
   chk("★ P7 본인 권한으로 도는 1:1 — 에이전트의 기록 · 바깥 채널에 적는 도구가 없다(읽는 도구는 있다) · 청해도 열리지 않는다 · 채널의 실행에는 있다",
-    p7.r.policy.identity.kind === "member" && p7.r.policy.tools.includes("decision_get") && !["decision_record", "question_raise", "belief_propose", "agent_define", "bridge_post"].some((t) => p7.r.policy.tools.includes(t))
+    p7.r.policy.identity.kind === "member" && p7.r.policy.tools.includes("decision_get") && !["decision_record", "question_raise", "goal_propose", "agent_define", "bridge_post"].some((t) => p7.r.policy.tools.includes(t))
     && p7ask.effect === "deny" && p7ask.code === "personal_run" && p7rec.status === 403 && ["decision_record", "bridge_post"].every((t) => p7ch.r.policy.tools.includes(t)) && /답으로만 전한다/.test(p7.r.policy.instructions) && !/decision_record/.test(p7.r.policy.instructions), [p7rec, p7ch.r.policy?.tools?.filter((t) => /decision_rec|bridge/.test(t)), p7.r.policy.instructions.slice(-420)]);
   const p3ch = await open();
   chk("★ P3 동의했어도 채널에서는 에이전트 신원이다", p3ch.r.ok && p3ch.r.policy.identity.kind === "agent", p3ch.r.policy?.identity);
@@ -454,7 +454,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id);
   const { RUN_ONLY_TOOLS } = await import(D+"/agent-runtime/contract.js");
   // 실행 전용 예외를 늘릴 때는 이 목록과 역할 시험을 함께 검토한다.
-  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback"];
+  const runOnly = ["access_request", "conversation_ask", "conversation_agent", "agent_memory_review", "agent_memory_feedback", "agent_memory_progress"];
   chk("★ L1 실행 전용 도구가 따로 있고 사람의 새 대화에는 나타나지 않는다",
     RUN_ONLY_TOOLS.length===runOnly.length && runOnly.every(t=>RUN_ONLY_TOOLS.includes(t) && !theirs.includes(t)),RUN_ONLY_TOOLS);
   const over = rl2.r.policy.tools.filter(t => !theirs.includes(t) && !runOnly.includes(t) && t!=="session_move");

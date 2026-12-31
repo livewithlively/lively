@@ -38,6 +38,7 @@
 //     · mirror/mirror-project.ts   clickup task → project(3-way 머지) + 재임베딩 큐(flushProjectEmbeds)
 //     · mirror/mirror-source.ts    slack/gmail/discord message 등 → source(자료)
 //     · mirror/notion-post.ts      노션 후처리(링크 물질화·자식 순서·아카이브 스윕·델타 원장)
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { buildMemberResolver, reresolveMemberList } from "./member-resolve.js"; // #697 재해소 순수 로직(테스트 분리)
 import { routeIngestV6, alsoMirrorKnowledge } from "../org/ingest/ingest-classify.js";
@@ -118,7 +119,7 @@ export async function reresolveMirrorMembers(
 
       // ── 단순 컬럼(유니크 없음) — 통째 UPDATE. raw(이메일/숫자)만 매칭 → 네이티브 슬러그 불가침. ──
       for (const tc of [["task_comment", "author"], ["task_checklist_item", "assignee"]] as const) {
-        const r = await client.query(
+        const r = await dataStores.projects(client).query(
           `UPDATE ${tc[0]} t SET ${tc[1]}=m.mid FROM (VALUES ${vlist}) AS m(raw,mid) WHERE t.${tc[1]}=m.raw`, flat);
         surfaces += r.rowCount ?? 0;
       }
@@ -132,22 +133,22 @@ export async function reresolveMirrorMembers(
         { table: "task_comment_reaction", col: "member", cols: "comment_id, emoji, member", sel: "t.comment_id, t.emoji, m.mid", conflict: "comment_id, emoji, member" },
       ];
       for (const s of pk) {
-        const ins = await client.query(
+        const ins = await dataStores.projects(client).query(
           `INSERT INTO ${s.table}(${s.cols}) SELECT ${s.sel}
              FROM ${s.table} t JOIN (VALUES ${vlist}) AS m(raw,mid) ON t.${s.col}=m.raw
            ON CONFLICT (${s.conflict}) DO NOTHING`, flat);
         surfaces += ins.rowCount ?? 0;
-        await client.query(
+        await dataStores.projects(client).query(
           `DELETE FROM ${s.table} t USING (VALUES ${vlist}) AS m(raw,mid) WHERE t.${s.col}=m.raw`, flat);
       }
 
       // ── task_time_entry — external_id 유니크가 있어 INSERT 복제 불가 → UPDATE. 부분유니크(task_id,member)
       //  WHERE ended_at IS NULL(열린 타이머) 충돌만 선삭제(미러 타임엔트리는 대부분 종료라 열린 충돌은 희소). ──
-      await client.query(
+      await dataStores.projects(client).query(
         `DELETE FROM task_time_entry t USING (VALUES ${vlist}) AS m(raw,mid)
           WHERE t.member=m.raw AND t.ended_at IS NULL
             AND EXISTS (SELECT 1 FROM task_time_entry t2 WHERE t2.task_id=t.task_id AND t2.member=m.mid AND t2.ended_at IS NULL)`, flat);
-      const te = await client.query(
+      const te = await dataStores.projects(client).query(
         `UPDATE task_time_entry t SET member=m.mid FROM (VALUES ${vlist}) AS m(raw,mid) WHERE t.member=m.raw`, flat);
       surfaces += te.rowCount ?? 0;
     }
@@ -167,7 +168,7 @@ export async function reresolveMirrorMembers(
       if (next) {
         const nextStr = JSON.stringify(next);
         const baseHasAssignee = row.external_base != null && Object.prototype.hasOwnProperty.call(row.external_base, "assignee");
-        await client.query(
+        await dataStores.projects(client).query(
           `UPDATE project SET assignee=$2,
               external_base = CASE WHEN $3::boolean
                 THEN jsonb_set(COALESCE(external_base,'{}'::jsonb), '{assignee}', to_jsonb($2::text)) ELSE external_base END
@@ -178,11 +179,11 @@ export async function reresolveMirrorMembers(
       const members = next ?? arr; // 재해소됐으면 치환값, 아니면 원본(이미 member_id 또는 미매핑 raw — 손실0)
       let sort = 100; // 사람 추가분(0~) 뒤에
       for (const m of members) {
-        await client.query(
+        await dataStores.projects(client).query(
           `INSERT INTO task_assignee(task_id, member_id, sort) VALUES($1,$2,$3) ON CONFLICT (task_id, member_id) DO NOTHING`,
           [row.id, m, sort]);
         if (row.level === "project") {
-          await client.query(
+          await dataStores.projects(client).query(
             `INSERT INTO project_member(project_id, member_id, role, sort) VALUES($1,$2,'member',$3) ON CONFLICT (project_id, member_id) DO NOTHING`,
             [row.id, m, sort]);
         }
@@ -204,14 +205,14 @@ export async function reresolveMirrorMembers(
 export async function healPmMirror(
   client: pg.PoolClient, system: string, opts?: { pruneEmptyContainers?: boolean },
 ): Promise<{ parents: number; lists: number; statusKeys: number; prunedContainers: number; reresolvedAssignee: number; reresolvedSurfaces: number }> {
-  const p = await client.query(
+  const p = await dataStores.projects(client).query(
     `UPDATE project c SET parent_id = par.id
        FROM project par
       WHERE c.external_system=$1 AND c.parent_id IS NULL AND c.raw->>'parent' IS NOT NULL
         AND par.external_system=$1 AND par.external_instance=c.external_instance
         AND par.external_id = c.raw->>'parent' AND par.id <> c.id`,
     [system]);
-  const l = await client.query(
+  const l = await dataStores.projects(client).query(
     `UPDATE project c SET list_id = pl.id
        FROM project_list pl
       WHERE c.external_system=$1 AND c.list_id IS NULL AND c.level='project' AND c.fields->>'list_id' IS NOT NULL
@@ -221,7 +222,7 @@ export async function healPmMirror(
   // 레거시 status_raw 라벨→키 일괄 정규화(#541 업그레이드) — 구버전 미러가 심은 원문 라벨("to do")을 소속 리스트
   //  settings.statuses 의 label 매치로 key("to-do")로 수렴. 재미러(증분 창) 밖의 옛 행도 UI 커스텀 상태 그룹에 즉시 합류.
   //  task/subtask 행은 list_id 가 없으므로 부모 체인(≤2단: subtask→task→project)으로 루트의 리스트를 해소.
-  const s = await client.query(
+  const s = await dataStores.projects(client).query(
     `UPDATE project c SET status_raw = st->>'key'
        FROM project_list pl, jsonb_array_elements(COALESCE(pl.settings->'statuses','[]'::jsonb)) st
       WHERE c.external_system=$1
@@ -240,7 +241,7 @@ export async function healPmMirror(
   let pruned = 0;
   if (opts?.pruneEmptyContainers) {
     for (let i = 0; i < 5; i++) {
-      const d = await client.query(
+      const d = await dataStores.projects(client).query(
         `DELETE FROM project_folder f
           WHERE f.external_system=$1 AND f.external_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM project_list pl WHERE pl.folder_id = f.id)
@@ -265,8 +266,9 @@ function isDomainWikiSlugItem(it: RawItem): boolean {
 //  라우팅: routeIngestV6(type, system) → project|knowledge|source|pm_* | null(미정의=skip).
 //  external_id 부재(이론상 불가)면 멱등키가 없어 skip. 적재 시 true, skip 시 false.
 //  opts.claimKey(#4059) — 적재한 수집기 표식. external 좌표 지식 미러에만 남긴다(ingestItems 주석 참조).
+//  opts.collected 에는 커밋한 항목이 남긴 사건 번호를 모은다. since 는 지난 수집이 읽은 위치(ms)이고, 없으면(처음 읽는 범위) 과업과 지식의 사건을 남기지 않는다.
 export async function mirrorExternalToV6(
-  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string },
+  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string; collected?: Set<string>; since?: number },
 ): Promise<boolean> {
   const system = it.provenance.system;
   const externalId = it.provenance.external_id;
@@ -279,22 +281,25 @@ export async function mirrorExternalToV6(
   //  #4824 — 'both' 사본 맞추기용 축 상태는 행을 잡기 **전에** 읽는다(잡은 채 풀을 기다리지 않게 — derived-visibility.ts 머리말).
   const enforced = target === "source" && alsoMirrorKnowledge(it.type, system, outputMode) ? await derivedEnforced() : false;
 
+  let sourceId: number | undefined;
+  const staged: string[] = [];
+  const news = opts?.collected && opts.since !== undefined ? { since: opts.since, staged } : undefined;
   await client.query("BEGIN");
   try {
     let ok = false;
-    if (target === "project") ok = await mirrorProjectV6(client, it, system, externalId);
+    if (target === "project") ok = await mirrorProjectV6(client, it, system, externalId, news);
     // domain-wiki(#696): 파일 슬러그=name 자연식별 → name-키 upsert(기존 NULL-external 행 채택). 그 외 K류는 external-좌표.
     //  경로 모드(id_mode=path) 항목은 external_id 가 경로라 이름 키가 아니다 — 외부 좌표 upsert 로 보낸다(같은 이름의 남의 지식을 덮지 않는다).
-    else if (target === "knowledge" && isDomainWikiSlugItem(it)) ok = await mirrorKnowledgeByNameV6(client, it, system, externalId);
-    else if (target === "knowledge") ok = await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey);
+    else if (target === "knowledge" && isDomainWikiSlugItem(it)) ok = await mirrorKnowledgeByNameV6(client, it, system, externalId, news);
+    else if (target === "knowledge") ok = await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey, news);
     else if (target === "source") {
-      ok = await mirrorSourceV6(client, it, system, externalId);
+      ok = await mirrorSourceV6(client, it, system, externalId, id => { sourceId = id; });
       // 'both' — 원문을 자료로 남기면서 지식도 만든다(출처 추적 + 즉시 검색). 같은 트랜잭션 안이라
       //  둘 중 하나만 적재되는 반쪽 상태가 생기지 않는다. 지식 쪽 실패는 항목 전체를 롤백시킨다.
       if (alsoMirrorKnowledge(it.type, system, outputMode)) {
         const kOk = isDomainWikiSlugItem(it)
-          ? await mirrorKnowledgeByNameV6(client, it, system, externalId)
-          : await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey);
+          ? await mirrorKnowledgeByNameV6(client, it, system, externalId, news)
+          : await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey, news);
         ok = ok || kOk;
         //  #4824 — 원문이 잠긴 자료면(정책 도장) 같은 원문의 지식 사본도 그 자료를 볼 수 있는 사람만 본다 — 같은 트랜잭션에서
         //   사본을 derived_from 으로 잇고 맞춘다(종전엔 사본이 연결 없이 공개로 남았다). 열린 자료면 아무것도 안 한다.
@@ -314,7 +319,12 @@ export async function mirrorExternalToV6(
     else if (target === "pm_view") ok = await mirrorPmViewV6(client, it, system, externalId);
     else if (target === "pm_comment") ok = await mirrorPmCommentV6(client, it, system, externalId);
     else if (target === "pm_time") ok = await mirrorPmTimeV6(client, it, system, externalId);
+    if (sourceId && opts?.collected) {
+      const id = await (await import("../apps/product-events.js")).stageSourceCollected(client,sourceId,{scheduled:true});
+      if (id) staged.push(id);
+    }
     await client.query("COMMIT");
+    for (const id of staged) opts?.collected?.add(id);
     return ok;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

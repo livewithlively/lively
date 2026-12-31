@@ -1,6 +1,7 @@
 // 하네스 로그인 판의 **작업 행**(org_login_job) — 읽고 쓰기만 한다 (#4012 T13 · #4067).
 //  판정(언제 멈추나 · 무엇을 받나)은 login-job.ts 가 쥐고, 이 파일은 SQL 만 안다.
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 판의 콜백도 테넌트 호스트로 오므로 남의 작업 행은 안 보인다.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool, q } from "../db/client.js";
 import type { LoginPurpose } from "./login-job-script.js";
@@ -57,7 +58,7 @@ const norm = (r: Record<string, unknown> | undefined): LoginJobRow | null =>
 export async function createLoginJob(o: {
   memberId: string; harness: string; purpose: LoginPurpose; secretHash: string; adminBasis: HeadlessAdminBasis;
 }): Promise<LoginJobRow> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `INSERT INTO org_login_job(member_id, harness, purpose, secret_hash, admin_basis) VALUES($1,$2,$3,$4,$5) RETURNING ${COLS}`,
     [o.memberId, o.harness, o.purpose, o.secretHash, o.adminBasis]);
   return norm(rows[0])!;
@@ -65,7 +66,7 @@ export async function createLoginJob(o: {
 
 /** 한 번도 돌지 않은 작업을 지운다 — CP 가 그 판을 모른다고 답해 종전 경로로 갈 때만(login-job.startLoginJob). */
 export async function deleteLoginJob(id: number): Promise<void> {
-  await q(itemsPool, `DELETE FROM org_login_job WHERE id=$1 AND status='starting'`, [id]);
+  await q(dataStores.agents(itemsPool), `DELETE FROM org_login_job WHERE id=$1 AND status='starting'`, [id]);
 }
 
 export async function getLoginJob(id: number): Promise<LoginJobRow | null> {
@@ -89,7 +90,7 @@ export async function latestLoginJob(memberId: string, purpose: LoginPurpose, ha
  *   치우기가 그 판을 찾는다 — 그래서 끝난 행이면 «안 치움» 으로 되돌려 정리 감시가 다시 보게 한다(리뷰 #4067).
  */
 export async function markLoginJobRunning(id: number, unit: string): Promise<LoginJobStatus | null> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_login_job
         SET unit=$2,
             status=CASE WHEN status='starting' THEN 'running' ELSE status END,
@@ -102,7 +103,7 @@ export async function markLoginJobRunning(id: number, unit: string): Promise<Log
 
 /** 화면이 물었다 — 판의 «사람이 아직 보고 있나» 판정 근거. */
 export async function touchLoginJobUi(id: number): Promise<void> {
-  await q(itemsPool, `UPDATE org_login_job SET ui_seen_at=now() WHERE id=$1`, [id]);
+  await q(dataStores.agents(itemsPool), `UPDATE org_login_job SET ui_seen_at=now() WHERE id=$1`, [id]);
 }
 
 /**
@@ -110,7 +111,7 @@ export async function touchLoginJobUi(id: number): Promise<void> {
  *  ⚠ 꺼내기와 지우기가 한 문장이다 — 두 슬롯이 동시에 받아도 코드는 한 번만 나간다.
  */
 export async function tickLoginJob(id: number, screen: string): Promise<{ paste: string | null } | null> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `WITH old AS (SELECT id, paste FROM org_login_job WHERE id=$1 AND status IN ('starting','running') FOR UPDATE)
      UPDATE org_login_job j SET screen=$2, unit_seen_at=now(), updated_at=now(), paste=NULL
        FROM old WHERE j.id = old.id
@@ -121,7 +122,7 @@ export async function tickLoginJob(id: number, screen: string): Promise<{ paste:
 }
 
 export async function setLoginJobPaste(id: number, encrypted: string): Promise<boolean> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_login_job SET paste=$2, updated_at=now() WHERE id=$1 AND status IN ('starting','running') RETURNING id`,
     [id, encrypted]);
   return rows.length > 0;
@@ -133,7 +134,7 @@ export async function setLoginJobPaste(id: number, encrypted: string): Promise<b
  */
 export async function finishLoginJob(id: number, status: Exclude<LoginJobStatus, "starting" | "running">,
   o: { error?: string | null; exitCode?: number | null; screen?: string | null } = {}): Promise<boolean> {
-  const rows = await q(itemsPool,
+  const rows = await q(dataStores.agents(itemsPool),
     `UPDATE org_login_job SET status=$2, error=COALESCE($3, error), exit_code=COALESCE($4, exit_code),
             screen=COALESCE($5, screen), paste=NULL, finished_at=now(), updated_at=now()
       WHERE id=$1 AND status IN ('starting','running') RETURNING id`,
@@ -142,7 +143,7 @@ export async function finishLoginJob(id: number, status: Exclude<LoginJobStatus,
 }
 
 export async function markLoginJobReaped(id: number): Promise<void> {
-  await q(itemsPool, `UPDATE org_login_job SET reaped=true, updated_at=now() WHERE id=$1`, [id]);
+  await q(dataStores.agents(itemsPool), `UPDATE org_login_job SET reaped=true, updated_at=now() WHERE id=$1`, [id]);
 }
 
 /** 정리 감시가 볼 행 — 살아 있거나, 끝났는데 판 폴더를 안 치운 것. 이 테넌트 것만(RLS). */

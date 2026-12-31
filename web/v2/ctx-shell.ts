@@ -4,6 +4,9 @@
 //  세션·프로젝트 조작은 side.ts(sessionCtxRows·projectCtxRows), 항해는 main.ts 가 hooks 로 준다.
 import { featureOn, state } from '../core.js';
 import { openSessionAgent } from './session-agent.js';
+import { setSessionReopen } from './session-assets.js';
+import { reopenForAgent } from '../session-chat.js';
+import { openSessionRuns } from '../session-runs.js';
 import { type CtxRow } from './ctx-menu.js';
 import { copyLinkRow, copyRow, registerCtx, registerCtxCommon, registerCtxSurface, windowRow, type CtxEvent, type CtxPlace } from './ctx-registry.js';
 import { folderCtxRows, isInstancePinned, listCtxRows, projectCtxRows, sessText, sessionCtxRows, sideInstanceById, toggleInstancePin } from './side.js';
@@ -75,6 +78,25 @@ export function canForkSess(s: Sess): boolean {
 }
 
 // ── 세션 ───────────────────────────────────────────────────────────────────
+const ownsSess = (s: Sess): boolean => s.raw?.owner && state.me?.userId ? s.raw.owner === state.me.userId : isMineSess(s);
+/** 담당이나 대화 설정을 바꾼 뒤 같은 대화를 다시 연다. */
+const reopenSess = (s: Sess, change: Parameters<typeof reopenForAgent>[1]): Promise<void> => reopenForAgent(s, change, id => {
+  const route = '#/s/' + encodeURIComponent(id);
+  if (hooks) hooks.openRoute(route);
+  else location.hash = route;
+});
+/** 세션의 담당과 실행 이력을 여는 동작. 우클릭 메뉴와 세션 정보 창이 같은 판정을 쓴다. 이 사람이 열 수 없는 것은 없다. */
+export function sessionDoors(s: Sess): { agent?: () => void; runs?: () => void } {
+  const owner = ownsSess(s);
+  const manageAgent = featureOn('agent_record') && !s.trashedAt && !s.raw?.trashedAt && (isLiveSess(s) ? isMineSess(s) || isInvitedSess(s) : owner && s.live && s.raw?.restorable);
+  return {
+    agent: manageAgent ? () => openSessionAgent(s.id, {
+      archived: !!s.raw?.restorable,
+      reopen: owner ? (agent, archived) => reopenSess(s, { agent, archived }) : undefined,
+    }) : undefined,
+    runs: isMineSess(s) && !s.raw?.incognito ? () => openSessionRuns({ session: s.id }) : undefined,
+  };
+}
 /** 세션 하나의 메뉴 — 사이드바 줄 · 세션 목록의 [⋯] · 세션 화면 머리줄 · 보관한 세션 줄이 모두 이것을 띄운다. at 은 창이 옆에 설 자리. */
 export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o: { hide?: () => void } = {}): { rows: CtxRow[]; title?: string; sub?: string } {
   const href = '#/s/' + encodeURIComponent(sid);
@@ -84,10 +106,10 @@ export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o
   const text = sessText(s, pn);
   const st = SESS_STATES[s.stateKey];
   const share = shareSessOf(s);
-  const manageAgent = featureOn('agent_record') && (isMineSess(s) || isInvitedSess(s)) &&
-    isLiveSess(s) && !s.raw?.appId && !s.raw?.app_id;
+  const doors = sessionDoors(s);
   const mid: CtxRow[] = [
-    ...(manageAgent ? [{ label: '세션 담당', icon: 'person', run: () => openSessionAgent(s.id) }] : []),
+    ...(doors.agent ? [{ label: '세션 담당', icon: 'person', run: doors.agent }] : []),
+    ...(doors.runs ? [{ label: '실행 이력', icon: 'clock', run: doors.runs }] : []),
     ...(canMoveSess(s) ? [{ label: s.projectId ? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(at, s.id) }] : []),
     ...(canForkSess(s) ? [{ label: '세션 복제', icon: 'copy', run: () => hooks?.forkSession(at, s.id) }] : []),
     ...(share ? [{ label: '공유', icon: 'share', run: () => { openSharePopover(at, share); } }] : []),
@@ -122,6 +144,10 @@ export function mountCtxShell(h: CtxShellHooks): void {
   const findSess = (id: string): Sess | undefined => findSessIn(data().sessions, id);
   const findProj = (id: number): Proj | undefined => data().projects.find((x) => Number(x.id) === id);
 
+  setSessionReopen(id => {
+    const s = findSess(id);
+    return s && ownsSess(s) && isLiveSess(s) ? () => reopenSess(s, { archived: false }) : undefined;
+  });
   registerCtx('session', (hit) => { const sid = String(hit.data.sid || ''); if (!sid) return null; return sessionMenu(findSess(sid), sid, hit.el); });
   registerCtx('project', (hit) => { const pid = Number(hit.data.pid || 0); if (!(pid > 0)) return null; return projectMenu(findProj(pid), pid); });
 

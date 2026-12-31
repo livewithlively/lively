@@ -3,16 +3,20 @@ import type {Transfer} from "./turn-transfer.js";
 export interface RunningTurn {
   state: "running" | "waiting" | "finishing";
   event: string;
+  request?:string;
   attempt?: string;
   inputHere?: boolean;
+  delivery?: string;
   agent: string | null;
   node: string | null;
   harness: string;
   audience: string;
 }
+/** cut은 사람이 앞 턴을 멈춘 뒤에 보낸 말이라는 뜻이다. 턴 번호를 주지 않는 하네스에서만 대화 원문으로 확인해 싣는다. */
+export type RequestLink = {responseRef?:string; request?:string; kind?:"request"|"supplement"|"approval"; cut?:boolean};
 export type TurnNotice =
-  | { action: "submit"; event: string; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
-  | { action: "phase"; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
+  | { action: "submit"; event: string; responseRef?:string; request?:string; kind?:RequestLink["kind"]; cut?: boolean; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
+  | { action: "phase"; request?:string; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
   | { action: "cancel" | "failed" | "done"; event?: string }
   | { action: "move" | "retry"; event: string; node: string | null; harness: string; repeated?: boolean;
       boundary?: { from?: string | null; before?: string; attempt?: string; created: number } };
@@ -33,6 +37,19 @@ export function transferNotice(m: Transfer, workspace: string): Extract<TurnNoti
 export type TurnTransition = "ignore" | "start" | "replace" | "supplement" | "approval" | "move" | "retry"
   | "waiting" | "running" | "finishing" | "done" | "cancel" | "failed";
 
+/** 끝 보고를 받지 못한 실행을 닫은 까닭. 다음 부탁을 받았다, 사람이 멈췄다, 하네스가 쉬고 있었다, 보낸 지시를 받았다는 보고가 없었다,
+ * 대기열에서 지웠거나 보내지 못해 대화에 들어가지 않았다, 구성원이 직접 연 대화의 보고가 끊겼다. */
+export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt" | "unsent" | "silent";
+/** 서버가 보냈지만 하네스가 받았다고 알리지 않은 지시다. 하네스가 하던 일로 세지 않는다. */
+export const unheard = (delivery: unknown): boolean => delivery === "accepted" || delivery === "delivered";
+/** 한 자리의 하네스는 한 번에 한 턴만 돈다. 하네스가 새 턴 번호를 알리면 실행 중으로 남은 앞 턴은 끝 보고 없이 멈춘 것이다.
+ * 따로 보낸 독립 요청(kind), 승인을 기다리는 요청, 맡긴 작업이 남은 요청, 아직 받지 않은 예약은 그대로 둔다. */
+export function leftOpen(turn: RunningTurn, n: TurnNotice): boolean {
+  return n.action === "submit" && !!n.request && !n.kind && turn.state === "running" && turn.request !== n.request
+    && !(n.attempt && turn.attempt && n.attempt !== turn.attempt)
+    && !unheard(turn.delivery);
+}
+
 export function turnTransition(current: RunningTurn | null, n: TurnNotice): TurnTransition {
   if ((n.action === "phase" || n.action === "submit") && n.attempt && current?.attempt && n.attempt !== current.attempt)
     return "ignore";
@@ -41,13 +58,22 @@ export function turnTransition(current: RunningTurn | null, n: TurnNotice): Turn
     return "ignore";
   if (n.action === "submit" || n.action === "move" || n.action === "retry") {
     if (n.repeated || current?.event === n.event) return "ignore";
-    if (!current) return n.action === "submit" ? "start" : "ignore";
+    if (!current) return n.action==="submit" && (!n.kind || n.kind==="request") ? "start" : "ignore";
     if (n.action !== "submit") return n.action;
-    if (current.audience !== n.audience || current.agent !== n.agent || current.state === "finishing") return "replace";
+    const other=!!n.request && n.request!==current.request;
+    const reply=n.kind==="approval" || n.kind==="supplement";
+    if(reply && (other || (n.kind==="approval" && current.state!=="waiting"))) return "ignore";
+    if (current.audience !== n.audience || current.agent !== n.agent) return reply ? "ignore" : "replace";
+    // 번호가 없는 이전 훅은 하던 대화를 계속한다. 대기·마무리 중에도 새 번호는 독립 요청이다.
+    if (other) return "start";
+    if (n.cut && !reply) return "replace";
+    if (current.state==="finishing") return reply ? "ignore" : "replace";
+    if (n.kind==="request" && n.request && n.request===current.request) return "ignore";
     if (current.node !== n.node || current.harness !== n.harness) return "move";
-    return current.state === "waiting" ? "approval" : "supplement";
+    return n.kind==="supplement" ? "supplement" : current.state === "waiting" ? "approval" : "supplement";
   }
-  if (!current || (n.event && current.event !== n.event)) return "ignore";
+  if (n.action==="phase" && n.request && current?.request && n.request!==current.request) return "ignore";
+  if (!current || (n.event && current.event !== n.event && current.request!==n.event)) return "ignore";
   if (n.action !== "phase") return n.action;
   if (n.hold) return "running";
   if (n.phase === "idle") return n.bg && n.bg > 0 && n.waits !== false ? "finishing" : "done";

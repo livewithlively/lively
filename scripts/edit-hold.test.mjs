@@ -182,9 +182,6 @@ const firstStmt = (fn) => fn.slice(fn.indexOf("{", fn.indexOf(")")) + 1).trim();
   const skipAt = r.indexOf("if (renaming.skip()) return;");
   check(skipAt > 0 && /if \(renaming\.skip\(\)\) return;\s*renaming\.paid\(\);/.test(r) && skipAt < r.indexOf("renderAppSection("),
     "W2 ★ side.ts render() 는 구역을 그리기 전에 묻고 — 건너뛸 땐 빚을 적고, 그릴 땐 paid() 로 지운다");
-  const lg = body(SIDE, "renderLegacy");
-  check(/if \(renaming\.skip\(\)\) return;\s*renaming\.paid\(\);/.test(lg),
-    "W2b 옛 트리 붓(renderLegacy)도 같은 문법 — 건너뛸 땐 빚, 그릴 땐 paid()");
   const ir = body(SIDE, "inlineRename");
   check(/renaming\.begin\(input\)/.test(ir), "W3a side.ts inlineRename 이 연 칸을 쥔다(begin)");
   check((ir.match(/renaming\.end\(input, redraw\)/g) || []).length === 2,

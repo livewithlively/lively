@@ -43,6 +43,25 @@ test("껐거나 세션에 붙지 않은 앱은 적용으로 표시하지 않는�
     assert.equal(group(info.groups, "instructions")[0]?.applied, false);
   }
 });
+test("필수 앱에 남은 꺼짐 값은 앱 전체의 상태가 아니고, 설치 실패는 그대로 알린다", () => {
+  const { app } = sample();
+  const read = (id: string, kind: string, extra: Partial<OrgApp>) =>
+    describeApp(sample({ app: { ...app, id, source: { kind }, ...extra } as OrgApp })).status;
+  assert.equal(read("agent-record", "builtin", { enabled: false }), "active");
+  assert.equal(read("agent-record", "builtin", { status: "failed" }), "failed");
+  assert.equal(read("connect", "builtin", { enabled: false }), "disabled");
+  assert.equal(read("agent-record", "inline", { enabled: false }), "disabled", "같은 이름의 웍스 앱");
+});
+test("기본 앱의 제공자는 라이블리이고, 큰 앱으로 합친 옛 앱은 소속 앱을 보여 준다", () => {
+  const { app } = sample();
+  const read = (id: string, source: OrgApp["source"]) => describeApp(sample({ app: { ...app, id, source } as OrgApp })).provider;
+  for (const id of ["projects", "company-brain", "agent-record", "connect", "builder"]) {
+    assert.equal(read(id, { kind: "builtin" } as OrgApp["source"]), "라이블리", id);
+  }
+  assert.equal(read("agile", { kind: "builtin" } as OrgApp["source"]), "프로젝트");
+  assert.equal(read("distill", { kind: "builtin" } as OrgApp["source"]), "컴퍼니 브레인");
+  assert.equal(read("projects", { kind: "inline" } as OrgApp["source"]), "워크스페이스", "같은 이름의 웍스 앱");
+});
 test("연결은 설치된 스킬의 로드 증거가 아니다. 공개 판에는 미공개 설치 자산을 섞지 않는다", () => {
   const installed = describeApp(sample({ attached: true, sessionId: "mine" }));
   assert.equal(group(installed.groups,"skills")[0]?.applied, null);
@@ -98,19 +117,26 @@ test("현재 앱의 등록한 자산과 실행에서 확인한 항목을 종류�
   assert.equal(group(stopped.groups, "skills")[0]?.applied, false);
 });
 
-test("훅은 이 앱의 승인된 판을 실제 세션에서 적용한 경우에만 보인다", () => {
-  const components = [{ app_id: "agents", kind: "hook", orig_name: "검사", ref: "check", fingerprint: "2:hash" }];
-  const hook = { id: "check", kind: "hook" as const, source: "app:agents" as const, version: "2:hash", harness: "all", approved: true };
+test("공개 제목은 보이되 현재 승인된 훅을 실제 세션에서 적용한 경우만 적용으로 보인다", () => {
+  const fp = "2:" + "a".repeat(64);
+  const app = sample().app;
+  app.manifest = { provides: { hooks: [{key:"check",title:"검사",version:2,content_hash:"a".repeat(64)}] } };
+  const components = [{ app_id: "agents", kind: "hook", orig_name: "내부 이름", ref: "check", fingerprint: fp }];
+  const hook = { id: "check", kind: "hook" as const, source: "app:agents" as const, version: fp, harness: "all", approved: true };
   const session = { ended: false, restartRequired: false, active: [hook], excluded: [] };
-  const base = { components, attached: true, sessionId: "mine", session };
+  const base = { app, components, attached: true, sessionId: "mine", session };
   const hooks = (override: Partial<PropertyInput>) => group(describeApp(sample({ ...base, ...override })).groups, "hooks");
   assert.equal(hooks({})[0]?.applied, true);
   for (const change of [{ source: "app:other" as const }, { source: "workspace" as const }, { approved: false },
     { version: "3:different" }, { kind: "skill" as const }]) {
-    assert.deepEqual(hooks({ session: { ...session, active: [{ ...hook, ...change }] } }), []);
+    assert.equal(hooks({ session: { ...session, active: [{ ...hook, ...change }] } })[0]?.applied, false);
   }
-  assert.deepEqual(hooks({ session: { ...session, ended: true } }), []);
-  assert.deepEqual(hooks({ session: null }), []);
-  assert.deepEqual(hooks({ attached: false }), []);
-  assert.deepEqual(hooks({ components: [{ ...components[0]!, fingerprint: undefined }] }), []);
+  assert.equal(hooks({ session: { ...session, ended: true } })[0]?.applied, false);
+  assert.equal(hooks({ session: null })[0]?.applied, null);
+  assert.equal(hooks({ attached: false })[0]?.applied, false);
+  assert.equal(hooks({ components: [{ ...components[0]!, fingerprint: undefined }] })[0]?.allowed, false);
+  assert.equal(hooks({ components: [{ ...components[0]!, permitted: false }] })[0]?.applied, false);
+  assert.equal(hooks({})[0]?.name, "검사");
+  assert.doesNotMatch(JSON.stringify(hooks({})), /내부 이름|[a-f0-9]{64}/);
+  assert.deepEqual(hooks({ app:sample().app }), []);
 });

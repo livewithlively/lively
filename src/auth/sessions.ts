@@ -1,6 +1,7 @@
 // 사람 웹 로그인 세션(P4) — provider 무관 공통 레이어. authn(누구인가)은 providers(local/oidc)가 입증하고,
 //  여기는 '세션 발급/검증/회수' + 세션→LivelyUser 매핑만 담당한다. scope 는 매 요청 org_member.scopes 를
 //  LIVE 로 읽어 desync 를 원천 차단한다(토큰과 달리 세션은 사람이 본인으로 행위 → 멤버 권한 그대로).
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { isScope } from "./scopes.js";
@@ -23,7 +24,7 @@ export async function createSession(
 ): Promise<{ sessionId: string; expiresAt: Date }> {
   const sessionId = "lvs_" + crypto.randomBytes(24).toString("base64url");
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO web_session(session_hash, member_id, expires_at, ip, user_agent, auth_method, sso_id_token_enc)
      VALUES($1,$2,$3,$4,$5,$6,$7)`,
     [sha256(sessionId), memberId, expiresAt.toISOString(), meta?.ip ?? null, meta?.userAgent ?? null,
@@ -39,7 +40,7 @@ export interface RevokedSession { authMethod: string | null; ssoIdTokenEnc: stri
 //  보관했던 id_token 은 회수와 같은 문장에서 지운다 — 끝난 세션에 IdP 토큰을 남길 이유가 없다.
 //  옛 값은 CTE 로 읽는다: UPDATE 의 RETURNING 은 지운 뒤의 값(NULL)을 돌려준다.
 export async function revokeSession(sessionId: string): Promise<RevokedSession | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `WITH old AS (
        SELECT session_hash, auth_method, sso_id_token_enc FROM web_session
         WHERE session_hash=$1 AND revoked_at IS NULL FOR UPDATE)
@@ -53,7 +54,7 @@ export async function revokeSession(sessionId: string): Promise<RevokedSession |
 // 끝난 세션의 보관 토큰 정리(정비 스윕) — 로그아웃 없이 창을 닫은 세션은 회수되지 않고 만료만 된다.
 //  만료·회수된 행은 다시 쓰이지 않으므로 IdP 토큰을 지운다. 삭제·비활성 구성원의 세션도 30일 안에 만료돼 여기서 정리된다.
 export async function reapEndedSessionTokens(): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `UPDATE web_session SET sso_id_token_enc=NULL
       WHERE sso_id_token_enc IS NOT NULL AND (revoked_at IS NOT NULL OR expires_at < now())`);
   return r.rowCount ?? 0;

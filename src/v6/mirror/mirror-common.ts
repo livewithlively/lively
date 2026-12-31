@@ -1,6 +1,20 @@
 // 미러 공용 해소 헬퍼 — 감사 append + external 좌표/멤버 해소(#1313 R20 — connector-mirror.ts 에서 verbatim 이관).
 //  knowledge/pm/project/source 미러가 공유한다(교차 의존을 여기 한 곳으로 모아 mirror/* 상호 순환 0 유지).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
+import type { RawItem } from "../../items/store.js";
+
+/** 동기화로 들어온 변경을 알리는 기준 — since 는 지난 수집이 읽은 위치(ms), staged 에는 같은 거래에 남긴 사건 번호를 모은다. */
+export interface MirrorNews { since: number; staged: string[] }
+
+/** 동기화가 낸 사건의 원인. 사람이나 실행이 아니라 정기 수집이다. */
+export const SYNC_ORIGIN = { origin: { scheduled: true } };
+
+/** 지난 수집 뒤 바깥에서 새로 생겼거나 바뀐 시각. 뒤늦게 읽은 과거 자료이거나 시각을 모르면 없고, 그러면 알리지 않는다. */
+export function changedOutside(it: RawItem, isNew: boolean, since: number): string | undefined {
+  const at = isNew ? it.occurred_at ?? it.updated_at : it.updated_at ?? it.occurred_at;
+  return at && Date.parse(at) >= since ? at : undefined;
+}
 
 /**
  * Postgres 가 받지 못하는 글자를 걷는다(순수, #5040) — text·jsonb 둘 다 NUL(U+0000)을 거부하고(«invalid byte sequence
@@ -37,7 +51,7 @@ export async function auditConnector(
   after: unknown,
   actor: string,
 ): Promise<void> {
-  await client.query(
+  await dataStores.auth(client).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
      VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,'connector','connector','connector')`,
     [entity, entityKey, op,
@@ -77,7 +91,7 @@ export async function auditLifecycleSweep(
   to: string,
 ): Promise<void> {
   if (!names.length) return;
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO org_content_audit(entity, entity_key, op, before, after, actor, source, channel, actor_kind)
      SELECT 'knowledge', t.n, $5,
             jsonb_build_object('name', t.n, 'lifecycle', $2::text),

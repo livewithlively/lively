@@ -1,0 +1,80 @@
+{
+  "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
+  "id": "projects",
+  "title": "프로젝트",
+  "version": "1.0.0",
+  "publisher": {
+    "name": "Lively"
+  },
+  "instances": {
+    "project": "global",
+    "multiplicity": "single"
+  },
+  "system": {
+    "renderer": "classic",
+    "route": "#/app/projects"
+  },
+  "permissions": {
+    "scopes": [],
+    "tools": ["app_signal"]
+  },
+  "provides": {
+    "events": [
+      {
+        "key": "task.created",
+        "title": "과업을 만들었습니다."
+      },
+      {
+        "key": "task.updated",
+        "title": "과업을 수정했습니다."
+      },
+      {
+        "key": "task.assigned",
+        "title": "과업을 맡았습니다."
+      },
+      {
+        "key": "task.overdue",
+        "title": "과업 기한이 지났습니다."
+      },
+      {
+        "key": "task.completed",
+        "title": "과업을 완료했습니다."
+      }
+    ],
+    "requests": [
+      {
+        "key": "task.review",
+        "title": "과업 검토 요청"
+      }
+    ],
+    "agents": [
+      {
+        "key": "task-reviewer",
+        "title": "과업 검토 담당",
+        "role": "계획과 진행 상황을 대조하고 다음에 할 일을 정리합니다.",
+        "duties": [
+          {
+            "key": "review",
+            "title": "기한과 진행 상황 확인",
+            "task": "과업의 기한과 진행 상황을 확인하고, 필요한 조치를 기록하세요."
+          }
+        ],
+        "subscriptions": [
+          {
+            "kind": "event",
+            "name": "task.overdue",
+            "duty": "review"
+          },
+          {
+            "kind": "request",
+            "name": "task.review",
+            "duty": "review"
+          }
+        ],
+        "permissions": [
+          "project_get_v6"
+        ]
+      }
+    ]
+  }
+}

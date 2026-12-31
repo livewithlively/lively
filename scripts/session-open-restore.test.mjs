@@ -389,7 +389,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   // S5 — 후보를 못 물었으면 «없다» 가 아니라 «모른다»(만들지 않는다).
   //  #3870 — 그 409 를 만드는 자리가 stateUnknownRestore 헬퍼로 모였다(«모름» 409 셋이 같은 문구·같은
   //   canForce 를 내야 해서 — 화면이 어디서든 [강제로 되살리기] 를 그릴 수 있게). 계약은 그대로다.
-  ok(/conversationPeers\(id, mappedId, st\.owner\)\.catch\(\(\) => null\);\s*\n\s*if \(peers === null && !force\) \{\s*\n\s*throw stateUnknownRestore\(/.test(blk),
+  ok(/conversationPeers\(id, conv, st\.owner\)\.catch\(\(\) => null\);\s*\n\s*if \(peers === null && !force\) \{\s*\n\s*throw stateUnknownRestore\(/.test(blk),
     "⑩-S5 같은 대화 후보 조회가 실패하면 새로 만들지 않고 409(force 면 사람이 고른 대로)");
   // S1 — 박스 복원: 옛 id 생존(already) 판정 뒤, createSession 앞에서 «이미 이 대화를 도는 세션» 을 묻는다.
   const oldAlive = blk.indexOf("await sessionGoneVerdict(id)");
@@ -398,7 +398,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   ok(oldAlive > 0 && adopt > oldAlive && create > adopt,
     "⑩-S1a ★ 박스 복원이 새로 만들기 **전에** 같은 대화를 도는 산 세션을 찾는다(옛 id 생존 판정 뒤)", `oldAlive=${oldAlive} adopt=${adopt} create=${create}`);
   const adoptBlk = blk.slice(adopt, create);
-  ok(/conversationPeers\(id, mappedId, st\.owner\)/.test(blk.slice(0, adopt)) && /sessionGoneVerdict\(p\.id\)/.test(blk.slice(0, adopt)),
+  ok(/conversationPeers\(id, conv, st\.owner\)/.test(blk.slice(0, adopt)) && /sessionGoneVerdict\(p\.id\)/.test(blk.slice(0, adopt)),
     "⑩-S1b 후보는 같은 주인·같은 대화 행이고, 생사는 확답(has-session)으로 묻는다");
   //  #3870 — 여기 409 도 stateUnknownRestore 헬퍼가 만든다(위 S5 와 같은 이유).
   ok(/adopt\.kind === "unknown"[\s\S]{0,80}throw stateUnknownRestore\(/.test(adoptBlk) && /settleInterruptedRestore\(id, st, adopt\.id/.test(adoptBlk)

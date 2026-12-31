@@ -1,5 +1,6 @@
 // org_app_spec 읽고 쓰기(#4632 앱 「개발 정보」) — 표 정의는 org/schema/apps.ts, 규칙은 apps/app-spec.ts.
 //  ON CONFLICT 타깃에 tenant_id — ensureTenantColumn 이 PK 를 (tenant_id, app_id, content_hash)로 다시 쓴다(org_app_member_pref 와 같은 규약).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import type { AppSpecDoc, SpecRow } from "./app-spec.js";
 import { SPEC_RUNNING_STALE_MS } from "./app-spec.js";
@@ -49,7 +50,7 @@ export async function prevOkSpec(appId: string, versionNo: number | null): Promi
  *  이미 다 썼거나 누가 쓰는 중이면 null(게이트웨이가 여럿이어도 한 곳만 쓴다).
  */
 export async function claimAppSpec(appId: string, key: string, versionNo: number | null, force: boolean): Promise<string | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_spec(app_id, content_hash, version_no, status, started_at) VALUES($1,$2,$3,'running',clock_timestamp())
      ON CONFLICT (tenant_id, app_id, content_hash) DO UPDATE SET status='running', started_at=clock_timestamp(), error=NULL, version_no=EXCLUDED.version_no
        WHERE (org_app_spec.status='running' AND org_app_spec.started_at < now() - ($4::int * interval '1 millisecond'))
@@ -63,17 +64,17 @@ export async function claimAppSpec(appId: string, key: string, versionNo: number
 export async function finishAppSpec(appId: string, key: string, claim: string, out:
   { ok: true; spec: AppSpecDoc; model: string | null; inputTokens: number; outputTokens: number } | { ok: false; error: string; model?: string | null }): Promise<void> {
   if (out.ok) {
-    await itemsPool.query(
+    await dataStores.apps(itemsPool).query(
       `UPDATE org_app_spec SET status='ok', spec=$4::jsonb, model=$5, input_tokens=$6, output_tokens=$7, error=NULL, made_at=now()
         WHERE app_id=$1 AND content_hash=$2 AND status='running' AND started_at=$3::timestamptz`,
       [appId, key, claim, JSON.stringify(out.spec), out.model, out.inputTokens, out.outputTokens]);
   } else {
-    await itemsPool.query(`UPDATE org_app_spec SET status='failed', error=$4, model=COALESCE($5, model), made_at=now()
+    await dataStores.apps(itemsPool).query(`UPDATE org_app_spec SET status='failed', error=$4, model=COALESCE($5, model), made_at=now()
         WHERE app_id=$1 AND content_hash=$2 AND status='running' AND started_at=$3::timestamptz`,
       [appId, key, claim, out.error.slice(0, 400), out.model ?? null]);
   }
   //  앱마다 최근 SPEC_KEEP 줄만.
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `DELETE FROM org_app_spec WHERE app_id=$1 AND content_hash NOT IN (
        SELECT content_hash FROM org_app_spec WHERE app_id=$1 ORDER BY COALESCE(made_at, started_at) DESC LIMIT $2)`, [appId, SPEC_KEEP]);
 }
@@ -92,5 +93,5 @@ export async function lastSpecStart(appId: string): Promise<number | null> {
 
 /** 앱 제거 때 — 그 앱의 명세를 전부 지운다(FK 가 없어 CASCADE 대신 명시 회수). */
 export async function pruneAppSpecs(appId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM org_app_spec WHERE app_id=$1`, [appId]);
+  await dataStores.apps(itemsPool).query(`DELETE FROM org_app_spec WHERE app_id=$1`, [appId]);
 }

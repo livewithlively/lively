@@ -1,4 +1,5 @@
 // 앱 실행 인스턴스 스토어(#1780 v2.1) — package(org_app)와 실제 실행/창/프로젝트 맥락을 분리한다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { changedRowsCache } from "../../db/changed-rows.js";
@@ -133,7 +134,7 @@ async function createAppInstanceTx(client: pg.PoolClient, input: CreateAppInstan
   // #7082 — 새 대화 화면은 미참여로 시작한다. 예전 화면(표시 없음)과 구분한다.
   const initialState = input.subjectKind === "session" && input.appId === "ai-session"
     ? { ...input.state, sessionParticipated: false } : input.state;
-  const inserted = await client.query(
+  const inserted = await dataStores.apps(client).query(
     `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,page_key,title,state,execution_host_kind,execution_host_id,status,closed_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,'active',NULL)
      ON CONFLICT DO NOTHING RETURNING *`,
@@ -146,7 +147,7 @@ async function createAppInstanceTx(client: pg.PoolClient, input: CreateAppInstan
     return { instance, created: true };
   }
   if (!subject) throw new Error("앱 인스턴스를 만들지 못했습니다");
-  const found = await client.query(
+  const found = await dataStores.apps(client).query(
     `UPDATE org_app_instance SET status='active', closed_at=NULL, closed_reason=NULL, updated_at=now(),
         project_id=$5, page_key=COALESCE($6,page_key), title=COALESCE($7,title),
         -- 세션을 다시 열 때도 해당 구성원의 대화 참여 여부를 유지한다.
@@ -167,7 +168,7 @@ async function createAppInstanceTx(client: pg.PoolClient, input: CreateAppInstan
 }
 
 export async function patchAppInstance(id: string, owner: string, patch: { title?: string | null; pageKey?: string | null; state?: Record<string, unknown> }): Promise<AppInstanceRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_instance SET title=CASE WHEN $3 THEN $4 ELSE title END,
        page_key=CASE WHEN $5 THEN $6 ELSE page_key END, state=state||$7::jsonb, updated_at=now()
      WHERE id=$1 AND owner_member=$2
@@ -182,7 +183,7 @@ export async function setAppInstanceProject(id: string, owner: string, projectId
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const r = await client.query(
+    const r = await dataStores.apps(client).query(
       `UPDATE org_app_instance SET project_id=$3, updated_at=now() WHERE id=$1 AND owner_member=$2 RETURNING *`,
       [id, owner, projectId],
     );
@@ -199,7 +200,7 @@ export async function setAppInstanceProject(id: string, owner: string, projectId
 }
 
 export async function recordAppInstanceProject(id: string, projectId: number | null, db: Q = itemsPool): Promise<void> {
-  await db.query(
+  await dataStores.projects(db).query(
     `INSERT INTO org_app_instance_project(instance_id,project_id)
      SELECT $1::text,$2::int
       WHERE NOT EXISTS(SELECT 1 FROM org_app_instance_project WHERE instance_id=$1)
@@ -212,7 +213,7 @@ export async function syncSessionAppInstanceProject(sessionId: string, projectId
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const rows = await client.query(
+    const rows = await dataStores.apps(client).query(
       `UPDATE org_app_instance SET project_id=$2, updated_at=now()
         WHERE subject_kind='session' AND subject_ref=$1 AND status='active' RETURNING id`, [sessionId, projectId]);
     for (const r of rows.rows) await recordAppInstanceProject(String(r.id), projectId, client);
@@ -226,7 +227,7 @@ export async function syncSessionAppInstanceProject(sessionId: string, projectId
 }
 
 export async function closeAppInstance(id: string, owner: string, reason: AppInstanceCloseReason): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_instance SET status='closed',closed_at=now(),updated_at=now(),closed_reason=$3 WHERE id=$1 AND owner_member=$2 AND status<>'closed'`, [id, owner, reason]);
   return (r.rowCount ?? 0) > 0;
 }
@@ -238,7 +239,7 @@ export async function closeAppInstance(id: string, owner: string, reason: AppIns
  *  이미 닫힌 것은 건너뛴다(멱등). 닫은 개수를 돌려준다.
  */
 export async function closeSessionAppInstances(sessionId: string, reason: Exclude<AppInstanceCloseReason, "user">): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_instance SET status='closed',closed_at=now(),updated_at=now(),closed_reason=$2
       WHERE subject_kind='session' AND subject_ref=$1 AND status<>'closed'`, [sessionId, reason]);
   return r.rowCount ?? 0;
@@ -261,11 +262,11 @@ export async function dismissSessionInstances(owner: string, sessionIds: string[
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const upd = await client.query(
+    const upd = await dataStores.apps(client).query(
       `UPDATE org_app_instance SET status='closed', closed_reason='user', closed_at=now(), updated_at=now()
         WHERE owner_member=$1 AND subject_kind='session' AND subject_ref=ANY($2::text[])
           AND (status<>'closed' OR closed_reason IS DISTINCT FROM 'user')`, [owner, refs]);
-    const ins = await client.query(
+    const ins = await dataStores.apps(client).query(
       `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,state,status,closed_at,closed_reason)
        SELECT t.id, $3, $1, NULL, 'session', t.ref, '{}'::jsonb, 'closed', now(), 'user'
          FROM unnest($2::text[], $4::text[]) AS t(ref, id)
@@ -298,7 +299,7 @@ export async function carrySessionDismissals(oldSessionId: string, newSessionId:
       WHERE subject_kind='session' AND subject_ref=$1 AND status='closed' AND closed_reason='user'`, [from])).rows.map((r) => String(r.owner_member));
   for (const owner of owners) await dismissSessionInstances(owner, [to]);
   if (owners.length) {
-    await itemsPool.query(
+    await dataStores.apps(itemsPool).query(
       `UPDATE org_app_instance SET closed_reason='restore', updated_at=now()
         WHERE subject_kind='session' AND subject_ref=$1 AND status='closed' AND closed_reason='user'`, [from]);
   }
@@ -310,7 +311,7 @@ export async function carrySessionParticipation(from: string, to: string): Promi
   if (!from || !to || from === to) return;
   // #7082 — 복원은 새 실행 ID를 만들고 옛 행을 닫는다. 직접 참여한 세션의 주인만
   // 새 행을 이어받는다. 새 ID에서 직접 치운 행은 다시 열지 않는다.
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_instance(id,app_id,owner_member,project_id,subject_kind,subject_ref,state,status)
      SELECT $3, 'ai-session', i.owner_member, st.project_id, 'session', $2, '{"sessionParticipated":true}'::jsonb, 'active'
        FROM org_app_instance i JOIN org_session_state st ON st.id=$2 AND st.owner=i.owner_member
@@ -340,7 +341,7 @@ export async function sessionInstanceStatus(appId: string, owner: string, sessio
 export async function reopenSessionInstances(owner: string, sessionIds: string[]): Promise<number> {
   const refs = uniqRefs(sessionIds);
   if (!owner || !refs.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_instance SET status='active', closed_at=NULL, closed_reason=NULL, updated_at=now()
       WHERE owner_member=$1 AND subject_kind='session' AND subject_ref=ANY($2::text[])
         AND status='closed' AND closed_reason='user'`, [owner, refs]);
@@ -383,8 +384,8 @@ export async function pruneAppInstances(appId: string): Promise<number> {
     await client.query("BEGIN");
     const ids = (await client.query(`SELECT id FROM org_app_instance WHERE app_id=$1 FOR UPDATE`, [appId])).rows.map((r) => String(r.id));
     if (!ids.length) { await client.query("COMMIT"); return 0; }
-    await client.query(`DELETE FROM org_app_instance_project WHERE instance_id=ANY($1::text[])`, [ids]);
-    const r = await client.query(`DELETE FROM org_app_instance WHERE app_id=$1`, [appId]);
+    await dataStores.projects(client).query(`DELETE FROM org_app_instance_project WHERE instance_id=ANY($1::text[])`, [ids]);
+    const r = await dataStores.apps(client).query(`DELETE FROM org_app_instance WHERE app_id=$1`, [appId]);
     await client.query("COMMIT");
     return r.rowCount ?? 0;
   } catch (error) {

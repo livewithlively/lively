@@ -21,8 +21,6 @@ export const AREA_LABEL: Readonly<Record<string, string>> = { goal: '목적', me
 export const ROLE_LABEL: Readonly<Record<string, string>> = { assumed: '근거로 삼음', against: '반대 근거인데 진행', tested: '이 결정으로 시험' };
 /** 판정함의 «그 밖에 내가 볼 것» — 무엇을 해 달라는 줄인가. */
 export const DUE_LABEL: Readonly<Record<string, string>> = { post_review: '사후 검증', question: '질문', review_confirm: '검토 확정', def_audit: '계산법 확인', access: '권한 요청' };
-/** 사람이 답에 붙이는 확신 — 수를 묻지 않고 셋 가운데 고르게 한다. */
-export const CONFIDENCE_CHOICES: ReadonlyArray<{ value: number; label: string }> = [{ value: 0.9, label: '확실해요' }, { value: 0.7, label: '아마 그럴 거예요' }, { value: 0.5, label: '추측이에요' }];
 export const WEIGHT_LABEL: Readonly<Record<string, string>> = { small_reversible: '작은 결정', significant: '보통', hard_to_reverse: '되돌리기 어려움' };
 export const PROCESS_LABEL: Readonly<Record<string, string>> = { sound: '과정이 옳았다', partly: '부분적으로 옳았다', unsound: '옳지 않았다' };
 export const CLOSED_LABEL: Readonly<Record<string, string>> = { refuted: '틀린 것으로 판정', superseded: '새 답으로 바뀜', stale: '낡음' };
@@ -232,6 +230,8 @@ export function mineFor<T extends InboxItem>(inbox: { to_judge?: T[] | null; oth
 /** 편집하는 실행값만 명시한다. 나머지는 서버의 원래 값을 보존한다. */
 export interface WorkOptions {
   model?: string; effort?: string; completion?: string; readOnly?: true; tools?: string[]; apps?: string[];
+  node?: string; groupBy?: 'request' | 'duty'; resultTarget?: 'record' | 'sponsor'; timeoutSec?: number;
+  resources?: { memoryMb?: number; [key: string]: unknown };
   [key: string]: unknown;
 }
 export interface WorkApp {
@@ -244,8 +244,19 @@ export function distinctAppTitles<T extends WorkApp>(apps: T[]): T[] {
   for (const app of apps) { if (seen.has(app.title)) repeated.add(app.title); seen.add(app.title); }
   return apps.map(app => repeated.has(app.title) ? { ...app, title: app.title + ' (' + app.id + ')' } : app);
 }
-/** 리듬 한 줄 — 서버(v6/record/agent-spec.Routine)와 같은 꼴. */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; execution?: WorkOptions; /** 한 번 실행의 시간 상한(분) */ timeout_min?: number; /** 이 예약을 부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 없으면 null */ asked_by?: string | null }
+/** 업무 한 건을 조회·변경하는 전용 API의 응답. */
+export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; task_id?: number | null; execution?: WorkOptions; /** 한 번 실행의 시간 상한(분) */ timeout_min?: number; /** 이 예약을 부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 없으면 null */ asked_by?: string | null }
+/** 예약이 있는 업무의 다음 시각과 지난 결과(서버 routineStatusOf). */
+export interface Booking { next_at?: string | null; last_at?: string | null; last_status?: string | null; last_note?: string | null; stopped?: boolean }
+export const BOOKING_STOPPED = '연속 실패로 예약이 중지됐습니다. 업무를 고쳐 저장하면 다시 시작합니다.';
+const BOOKED: Record<string, string> = { ok: '시작함', skipped: '건너뜀', error: '실패' };
+/** 업무 한 줄에 붙이는 예약 상태. 아직 돈 적이 없으면 다음 시각만 적는다. */
+export function bookingText(b: Booking | null | undefined): string | null {
+  if (!b) return null;
+  const last = b.last_at ? ['지난번', whenLabel(b.last_at), BOOKED[b.last_status ?? '']].filter(Boolean).join(' ') : '';
+  const why = last && b.last_status !== 'ok' && b.last_note ? ': ' + b.last_note : '';
+  return [b.next_at ? '다음 ' + whenLabel(b.next_at) : '', last + why].filter(Boolean).join(' · ') || null;
+}
 /** 고르기 쉬운 때 — 고르면 이 cron 이 들어간다. 그 밖의 cron 은 «직접» 으로 보인다. */
 export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
   //  #5827 2단계 — 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만 — 슬랙 리마인더가 깨우는 스크럼).
@@ -268,7 +279,7 @@ export function cronLabel(expr: string | null | undefined): string {
   if ((m = e.match(/^(\d{1,2}) \* \* \* \*$/))) return Number(m[1]) ? `매시간 ${Number(m[1])}분` : '매시간';
   return e;
 }
-/** 새 리듬의 key — 이미 쓰는 key 와 겹치지 않는 r1 · r2 …(사람은 key 를 보지 않는다 · 서버 꼴 [a-z][a-z0-9-]{1,39}). */
+/** 새 업무의 key — 이미 쓰는 key 와 겹치지 않는 r1 · r2 …(사람은 key 를 보지 않는다 · 서버 꼴 [a-z][a-z0-9-]{1,39}). */
 export function nextRoutineKey(taken: ReadonlyArray<string>): string {
   for (let n = 1; ; n++) if (!taken.includes(`r${n}`)) return `r${n}`;
 }
@@ -280,8 +291,8 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app' | 'external'; id?: string }
 /** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
 export interface WriteScope { bridge: string; places: string[] }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 쓰나 */ like_member?: boolean; /** 그 기본 도구에서 뺀 것 */ tools_off?: string[]; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'tools_off', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 쓰나 */ like_member?: boolean; /** 그 기본 도구에서 뺀 것 */ tools_off?: string[]; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'tools_off', 'model', 'effort', 'node', 'stage', 'sponsor_member', 'requesters', 'writes'];
 /** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
 export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
   .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))
@@ -305,7 +316,6 @@ export function requestersNorm(v: unknown): Requester[] | null {
   return (all ? xs.filter((r) => r.kind === 'all' || r.kind === 'app' || r.kind === 'external') : xs).sort((a, b) => `${a.kind}:${a.id ?? ''}`.localeCompare(`${b.kind}:${b.id ?? ''}`));
 }
 const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
-  if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false, ...(r.asked_by === undefined ? {} : { asked_by: r.asked_by }) }));
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
   if (k === 'tools_off') return Array.isArray(v) ? [...v].sort() : [];
   if (k === 'requesters') return requestersNorm(v);
@@ -320,7 +330,7 @@ export const RUN_EFFORTS: ReadonlyArray<{ value: string; label: string }> = [{ v
 export const withNow = (xs: ReadonlyArray<{ value: string; label: string }>, now: string, why = ''): Array<{ value: string; label: string }> => (now && !xs.some((x) => x.value === now) ? [...xs, { value: now, label: `${now}${why}` }] : [...xs]);
 /**
  * 저장할 것 — 바뀐 칸만(같은 값을 다시 보내면 판 이력에 빈 변경이 쌓인다). 도구는 차례와 무관하게 견주고, 빈 글은 «없음» 으로 본다.
- *  리듬은 통째로 보낸다(서버가 목록을 갈아 끼운다) — 한 줄이라도 다르면 전부.
+ *  맡은 업무와 일정은 duties.ts가 업무별 판을 확인해 별도 저장한다.
  */
 export function specPatch(before: SpecLike, after: SpecLike): Partial<SpecLike> {
   const out: Record<string, unknown> = {};

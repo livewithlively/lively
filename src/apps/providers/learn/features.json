@@ -1,0 +1,13 @@
+{
+  "A8": {
+    "label": "사용 가이드",
+    "packageKey": "learn",
+    "aliases": [],
+    "routes": [
+      "learn"
+    ],
+    "features": [
+      "learn"
+    ]
+  }
+}

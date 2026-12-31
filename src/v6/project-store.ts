@@ -1,13 +1,15 @@
 // v6 project 데이터 접근 — 1급 엔티티 project▸task▸subtask(parent_id self-FK). 구 org_project + W ku 통합.
 //  project = level='project'(팀원·카테고리·필요/산출지식 보유) | task/subtask = 하위 작업(구 W ku 대체).
 //  itemsPool 직접 + q/one 헬퍼(domainmap/db) 재사용. 감사 org_content_audit(entity='project', entity_key=id).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one, withTx, type Db } from "../db/client.js";
 import { assigneeIds, assignmentOf, taskParticipants } from "./task-assignees.js";
 import type { CheckTaskAssignees } from "./task-participation.js";
 import { listProjectFields, getFieldValuesForTasks } from "./task-field-store.js";
 import { getTaskTags, getTaskTime, getTaskAttachments } from "./task-detail-store.js"; // 프로젝트 노드(project.id)도 같은 task_tag_link/task_time_entry/task_attachment 테이블 사용
-import { auditOrgContent, restoreSnapshot, type WriteCtx } from "./content-audit.js";
+import { preserveDeletion, restoreOwned } from "../apps/recovery.js";
+import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 // 필요지식 추천(벡터검색 #172) — 카테고리 인지 유사 지식 회수. knowledge-store 는 project-store 를 import 안 함(무순환).
 import { findRecommendedKnowledge, type KnowledgeRecommendRow } from "./knowledge-store.js";
 import { appScopeKnowledgeWhere } from "./knowledge-common.js";   // #5100 앱 맥락 범위 — 필요 · 산출 지식
@@ -49,7 +51,7 @@ const PROJECT_BASE_COLS =
    external_system, external_instance, external_id, external_url,
    sort, created_at, updated_at, completed_at, archived_at, trashed_at, name_source, draft`;
 /** 프로젝트 행을 읽는 묶음(SELECT · RETURNING). alias 를 주면 칸마다 그 별칭을 붙인다. */
-function projectCols(alias?: string): string {
+export function projectCols(alias?: string): string {
   const pre = alias ? alias + "." : "";
   const base = PROJECT_BASE_COLS.split(",").map((c) => pre + c.trim()).join(", ");
   return `${base}, ${inviteOnlyColumnExists() ? pre + "invite_only" : "false AS invite_only"}`;
@@ -119,8 +121,8 @@ export function categoryOf(status: string): string {
 
 // 화면·외부 연결에서 쓰는 원래 표기를 project.assignee에 보존하고 개인별 담당도 한 번에 갱신한다.
 async function replaceTaskAssignees(db: Db, taskId: number, ids: readonly string[]): Promise<void> {
-  await db.query("DELETE FROM task_assignee WHERE task_id=$1", [taskId]);
-  if (ids.length) await db.query(
+  await dataStores.projects(db).query("DELETE FROM task_assignee WHERE task_id=$1", [taskId]);
+  if (ids.length) await dataStores.projects(db).query(
     `INSERT INTO task_assignee(task_id,member_id,sort)
        SELECT $1, member_id, (ordinal-1)::int FROM unnest($2::text[]) WITH ORDINALITY AS t(member_id,ordinal)`,
     [taskId, ids]);
@@ -286,7 +288,7 @@ export async function rescheduleDependents(anchorId: number, deltaDays: number, 
       const id = Number(r.id);
       if (visited.has(id)) continue;   // 순환·중복 방지
       visited.add(id);
-      const after: ProjectRow | undefined = await one(itemsPool, `
+      const after: ProjectRow | undefined = await one(dataStores.projects(itemsPool), `
         UPDATE project
            SET start_date = to_char(start_date::date + $2::int, 'YYYY-MM-DD'),
                due_date   = CASE WHEN due_date IS NULL THEN NULL
@@ -548,7 +550,7 @@ export async function createProject(
         ORDER BY id DESC LIMIT 1`,
       [input.name, ctx?.actor ?? null, String(CREATE_DEDUPE_SEC)]);
     if (dup) return { row: dup, deduped: true };
-    const fresh: ProjectRow = await one(c,
+    const fresh: ProjectRow = await one(dataStores.projects(c),
       `INSERT INTO project(level, name, description, folder, list_id, created_by, status, status_category, name_source, draft${hasInviteCol ? ", invite_only" : ""}, created_at, updated_at)
        VALUES('project',$1,$2,$3,$4,$5,'active','started',$6,$7${hasInviteCol ? ",$8" : ""},now(),now())
        RETURNING ${projectCols()}`,
@@ -567,7 +569,7 @@ export async function createProject(
   //   넣으면 컬럼은 있는데 제약이 없어 42P10 으로 members 동반 생성이 전부 죽는다(#1821 실측).
   //   회귀 방어: db/tenant-column.test.ts 의 "재작성 제외 테이블" 테스트.
   for (const memberId of input.members ?? []) {
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `INSERT INTO project_member(project_id, member_id, role, added_at)
        VALUES($1,$2,'member',now()) ON CONFLICT (project_id, member_id) DO NOTHING`,
       [row.id, memberId]);
@@ -593,7 +595,7 @@ export async function getProjectListRow(id: number): Promise<{ id: number; name:
 //  팀원 행이 없으면(생성자라서 멤버 미등록 등) 만들어 둔다. 빈 문자열은 NULL 로 저장(상태 없음).
 export async function setProjectMemberStatus(projectId: number, memberId: string, message: string | null): Promise<string | null> {
   const msg = (message ?? '').trim() || null;
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO project_member(project_id, member_id, status_message) VALUES($1,$2,$3)
      ON CONFLICT (project_id, member_id) DO UPDATE SET status_message=EXCLUDED.status_message`,
     [projectId, memberId, msg]);
@@ -606,45 +608,39 @@ export async function setProjectFolder(id: number, folder: string, ctx?: WriteCt
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
   if (!before) throw new Error(`프로젝트 #${id} 없음`);
   if (before.folder === folder) return;
-  await itemsPool.query(`UPDATE project SET folder=$2, updated_at=now() WHERE id=$1`, [id, folder]);
+  await dataStores.projects(itemsPool).query(`UPDATE project SET folder=$2, updated_at=now() WHERE id=$1`, [id, folder]);
   await auditProject(String(id), "set_folder", { folder: before.folder }, { folder }, ctx);
 }
 
-// 프로젝트 삭제 — 소유권(created_by 본인) 검증은 capability 계층에서 선행한다(여기는 순수 데이터).
-//  project.parent_id ON DELETE CASCADE 가 자식 작업(task/subtask)을, project_member/category/knowledge
-//  FK CASCADE 가 연결을 정리한다. activity.project_id 는 ON DELETE SET NULL — 작업 이벤트(commit 등)는
-//  보존되고 프로젝트 링크만 해제된다. 감사(org_content_audit)는 FK 없는 append-only 라 삭제 후에도 보존.
+// 전체와 하위 과업 모두 같은 범위 보관·감사·삭제 트랜잭션을 쓴다. 외부 반영은 커밋 후에만 보낸다.
+async function deleteProjectTree(id:number, root:boolean, ctx?:WriteCtx):Promise<ProjectRow> {
+  await ensureInviteOnlyColumn();
+  const before=await withTx(async db=>{
+    const row:ProjectRow|undefined=await one(db,
+      `SELECT ${projectCols()} FROM project WHERE id=$1 AND level=ANY($2::text[]) FOR UPDATE`,
+      [id,root?["project"]:["task","subtask"]]);
+    if(!row) throw new Error(`${root?"프로젝트":"작업"} #${id} 없음`);
+    await preserveDeletion(db,"project",String(id),row,ctx);
+    await dataStores.projects(db).query("DELETE FROM project WHERE id=$1",[id]);
+    return row;
+  });
+  invalidateVisibilityCache();
+  if(before.external_id) await enqueueExternalPush(id,"delete",ctx,before.external_id);
+  return before;
+}
+
 export async function deleteProject(id: number, ctx?: WriteCtx): Promise<ProjectRow> {
-  const before: ProjectRow | undefined = await one(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
-  if (!before) throw new Error(`프로젝트 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM project WHERE id=$1 AND level='project'`, [id]);
-  await auditProject(String(id), "delete", before, null, ctx);
-  if (before.external_id) await enqueueExternalPush(id, "delete", ctx, before.external_id); // 외부 푸시(delete) — 미러된 것만.
-  return before;
+  return deleteProjectTree(id,true,ctx);
 }
-
-// 작업(task/subtask) 삭제 — 프로젝트 삭제와 동형(삭제 + 감사 스냅샷 → content_restore/#trash 에서 본체 복원).
-//  하위(subtask)는 parent_id ON DELETE CASCADE 로 함께 삭제되고, 태그·체크리스트·의존성 등 task FK 연결도 cascade 정리.
-//  복원 시엔 스냅샷 본체 1행만 돌아온다(cascade 된 하위·연결은 미복원 — 프로젝트 복원과 동일 한계). 소유권 게이트는
-//  task_update 와 동형(인증 사용자=가능) — capability 계층에서 처리.
 export async function deleteTaskNode(id: number, ctx?: WriteCtx): Promise<ProjectRow> {
-  const before: ProjectRow | undefined = await one(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
-  if (!before) throw new Error(`작업 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
-  await auditProject(String(id), "delete", before, null, ctx);
-  if (before.external_id) await enqueueExternalPush(id, "delete", ctx, before.external_id); // 외부 푸시(delete) — 미러된 것만.
-  return before;
+  return deleteProjectTree(id,false,ctx);
 }
 
-// 복원 — 마지막 delete 의 before 스냅샷(프로젝트 본문 1행)을 원래 id 로 재적재한다. 자식 작업·팀원·
-//  카테고리/지식 연결은 삭제 시 cascade 됐으므로 복원되지 않는다(프로젝트 본체만). 이미 존재하면 거부.
-//  사람전용 게이트는 capability 계층(content_restore)에서 선행.
 export async function restoreProject(before: Record<string, unknown>, ctx?: WriteCtx): Promise<ProjectRow> {
-  const after = await restoreSnapshot<ProjectRow>("project", projectColNames(), "id", before);
-  await auditProject(String(after.id), "restore", null, after, ctx);
-  await markProjectEmbeddingPending(after.id); // #631/#1053 복원 행 재임베딩 — pending 마킹(백그라운드 스윕이 채움)
+  await ensureInviteOnlyColumn();
+  const after=await withTx(db=>restoreOwned<ProjectRow>(db,"project",String(before.id),projectColNames(),before,ctx));
+  invalidateVisibilityCache();
+  await markProjectEmbeddingPending(after.id);
   return after;
 }
 
@@ -663,7 +659,7 @@ export async function updateProjectStatus(id: number, status: string, ctx?: Writ
   //  (keepDraft 는 예외 — 위 머리말).
   // status_raw = 리스트 커스텀 상태명(개방 어휘, #475). undefined=무변경(기존 보존), null=해제, 그 외=설정.
   const rawGiven = statusRaw !== undefined;
-  const after: ProjectRow = await one(itemsPool,
+  const after: ProjectRow = await one(dataStores.projects(itemsPool),
     `UPDATE project SET status=$2, status_category=$3,
        status_raw = CASE WHEN $5::bool THEN $4 ELSE status_raw END,
        completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END,
@@ -683,7 +679,7 @@ export async function setProjectArchived(id: number, archived: boolean, ctx?: Wr
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
   if (!before) throw new Error(`프로젝트 #${id} 없음`);
   if (!!before.archived_at === archived) return before;   // 이미 그 상태 — 멱등(감사도 남기지 않는다)
-  const after: ProjectRow = await one(itemsPool,
+  const after: ProjectRow = await one(dataStores.projects(itemsPool),
     `UPDATE project SET archived_at = CASE WHEN $2::bool THEN now() ELSE NULL END, updated_at=now()
      WHERE id=$1 AND level='project' RETURNING ${projectCols()}`, [id, archived]);
   await auditProject(String(id), archived ? "archive" : "unarchive", before, after, ctx);
@@ -697,7 +693,7 @@ export async function setProjectTrashed(id: number, trashed: boolean, ctx?: Writ
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
   if (!before) throw new Error(`프로젝트 #${id} 없음`);
   if (!!before.trashed_at === trashed) return before;
-  const after: ProjectRow = await one(itemsPool,
+  const after: ProjectRow = await one(dataStores.projects(itemsPool),
     `UPDATE project SET trashed_at = CASE WHEN $2::bool THEN now() ELSE NULL END, updated_at=now()
      WHERE id=$1 AND level='project' RETURNING ${projectCols()}`, [id, trashed]);
   await auditProject(String(id), trashed ? "trash" : "untrash", before, after, ctx);
@@ -777,7 +773,7 @@ export async function updateProject(
   if (!sets.length) return before; // 패치 비어있음 — no-op
   sets.push("updated_at=now()");
   vals.push(id);
-  const after: ProjectRow | undefined = await one(itemsPool,
+  const after: ProjectRow | undefined = await one(dataStores.projects(itemsPool),
     `UPDATE project SET ${sets.join(", ")} WHERE id=$${vals.length} AND level='project'${bodyGuard} RETURNING ${projectCols()}`, vals);
   // 행은 있는데(before) UPDATE 가 못 잡았다 = 가드가 막았다. 같은 패치의 다른 키도 함께 안 쓰인다(반쪽 저장 없음).
   if (!after) throw new ProjectBodyConflictError(id);
@@ -806,7 +802,7 @@ export async function claimProjectName(
   const before: ProjectRow | undefined = await one(itemsPool,
     `SELECT ${projectCols()} FROM project WHERE id=$1 AND level='project'`, [id]);
   if (!before) return { applied: false, project: null };
-  const after: ProjectRow | undefined = await one(itemsPool,
+  const after: ProjectRow | undefined = await one(dataStores.projects(itemsPool),
     `UPDATE project SET name=$2, name_source=$3, updated_at=now()
       WHERE id=$1 AND level='project' AND ($3='human' OR ${nameRankSql("$3")} > ${nameRankSql("COALESCE(name_source,'human')")})
       RETURNING ${projectCols()}`, [id, name, source]);
@@ -835,18 +831,24 @@ const nameRankSql = (expr: string): string =>
 //  반환 applied=false 는 실패가 아니다(졌거나 없는 태스크) — 호출자는 그대로 두면 된다.
 export async function claimTaskName(
   id: number, name: string, source: ProjectNameSource, ctx?: WriteCtx,
+  stillAssigned?: (db: import("pg").PoolClient) => Promise<boolean>,
 ): Promise<{ applied: boolean; task: ProjectRow | null }> {
-  const before: ProjectRow | undefined = await one(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
-  if (!before) return { applied: false, task: null };
-  const after: ProjectRow | undefined = await one(itemsPool,
-    `UPDATE project SET name=$2, name_source=$3, updated_at=now()
-      WHERE id=$1 AND level IN ('task','subtask') AND ($3='human' OR ${nameRankSql("$3")} > ${nameRankSql("COALESCE(name_source,'human')")})
-      RETURNING ${projectCols()}`, [id, name, source]);
-  if (!after) return { applied: false, task: before };
+  const { before, after, events } = await withTx(async db => {
+    if (stillAssigned && !await stillAssigned(db)) return { before: undefined, after: undefined, events: [] };
+    const before: ProjectRow | undefined = await one(db,
+      `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`, [id]);
+    if (!before) return { before, after: undefined, events: [] };
+    const after: ProjectRow | undefined = await one(dataStores.projects(db),
+      `UPDATE project SET name=$2, name_source=$3, updated_at=now()
+        WHERE id=$1 AND level IN ('task','subtask') AND ($3='human' OR ${nameRankSql("$3")} > ${nameRankSql("COALESCE(name_source,'human')")})
+        RETURNING ${projectCols()}`, [id, name, source]);
+    return { before, after, events: after ? await stageTaskWrite(db, before, after, ctx) : [] };
+  });
+  if (!after || !before) return { applied: false, task: before ?? null };
   await auditProject(String(id), "update", before, after, ctx);
   await enqueueExternalPush(id, "upsert", ctx);   // 외부 푸시(name) — 드레인이 ClickUp PUT.
   if (after.name !== before.name) await markProjectEmbeddingPending(id);
+  await sendTaskEvents(events);
   return { applied: true, task: after };
 }
 
@@ -858,7 +860,7 @@ export async function getOrCreateBoardAnchor(): Promise<number> {
   const existing: { id: number } | undefined = await one(itemsPool,
     `SELECT id FROM project WHERE level='project' AND folder='__board_anchor__' LIMIT 1`, []);
   if (existing) return existing.id;
-  const row: { id: number } = await one(itemsPool,
+  const row: { id: number } = await one(dataStores.projects(itemsPool),
     `INSERT INTO project(level, name, status, folder, created_at, updated_at)
      VALUES('project', '__board__', 'active', '__board_anchor__', now(), now()) RETURNING id`, []);
   return row.id;
@@ -886,14 +888,14 @@ export async function setProjectMembers(projectId: number, memberIds: string[], 
   const before = await q(itemsPool,
     `SELECT member_id FROM project_member WHERE project_id=$1 ORDER BY sort, member_id`, [projectId]);
   // 통째 교체 — 기존 삭제 후 재삽입(중복 제거).
-  await itemsPool.query(`DELETE FROM project_member WHERE project_id=$1`, [projectId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM project_member WHERE project_id=$1`, [projectId]);
   const seen = new Set<string>();
   const ids: string[] = [];
   let sort = 0;
   for (const memberId of memberIds) {
     if (seen.has(memberId)) continue;
     seen.add(memberId);
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `INSERT INTO project_member(project_id, member_id, role, sort, added_at)
        VALUES($1,$2,'member',$3,now())`, [projectId, memberId, sort++]);
     ids.push(memberId);
@@ -941,7 +943,7 @@ export async function setProjectAccess(id: number, access: "invite" | "open", ct
   if (!actor || before.created_by !== actor) throw new ProjectAccessOwnerError(id);
   const inviteOnly = access === "invite";
   if ((before.invite_only === true) === inviteOnly && (inviteOnly || before.draft !== true)) return before;
-  const after: ProjectRow | undefined = await one(itemsPool,
+  const after: ProjectRow | undefined = await one(dataStores.projects(itemsPool),
     `UPDATE project SET invite_only = $2, draft = CASE WHEN $2 THEN draft ELSE false END, updated_at = now()
       WHERE id=$1 AND level='project' AND created_by = $3 RETURNING ${projectCols()}`, [id, inviteOnly, actor]);
   if (!after) throw new ProjectAccessOwnerError(id);   // 그 사이 만든 사람이 바뀌었다(옮겨 받기 등)
@@ -957,7 +959,7 @@ export async function setProjectAccess(id: number, access: "invite" | "open", ct
   //  넣은 사람은 응답의 팀원 명단으로 화면에 곧바로 보인다(만든 사람이 [공유] 에서 뺄 수 있다).
   //  best-effort: 실패해도 공개 범위는 이미 바뀌었다(만든 사람이 [공유]에서 다시 넣을 수 있다).
   if (inviteOnly) {
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `WITH node AS (
          SELECT r.id, r.assignee FROM project r WHERE r.id = $1
          UNION ALL
@@ -1002,6 +1004,28 @@ export async function listProjectMemberIds(projectId: number): Promise<string[]>
   return rows.map((r) => r.member_id).filter((x: unknown): x is string => typeof x === "string" && x.length > 0);
 }
 
+/** 과업을 저장한 거래에 알릴 사건을 남기고 그 번호를 돌려준다. 동기화가 넣은 변경이면 바깥에서 바뀐 시각(changedAt)을 준다. */
+export async function stageTaskWrite(db: Db, before: ProjectRow|null, task: ProjectRow, ctx?:WriteCtx, changedAt?:string):Promise<string[]> {
+  if (!ctx?.origin) return [];
+  const projectId=await rootProjectIdOfTaskNode(task,db);
+  if (!projectId) return [];
+  const {eventForTask,eventsForAssignees}=await import("../apps/product-events.js");
+  const {stageProductEvent}=await import("../apps/product-outbox.js");
+  const ids:string[]=[];
+  for (const message of [eventForTask(before,task,projectId),...eventsForAssignees(before,task,projectId)]) {
+    const id=await stageProductEvent(db,"projects",message,ctx.origin,changedAt);
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
+// 만든 사건을 먼저 보내고 그 뒤의 변경을 보낸다.
+async function sendTaskEvents(ids:readonly string[]) {
+  if (!ids.length) return;
+  const {flushProductEvent}=await import("../apps/product-outbox.js");
+  for (const id of ids) await flushProductEvent(id);
+}
+
 // ── 작업(task/subtask) 쓰기 ───────────────────────────────────────────────
 export async function createTask(
   input: { projectId: number; parentTaskId?: number; name: string; description?: string; assignees?: string[];
@@ -1010,6 +1034,8 @@ export async function createTask(
     name_source?: ProjectNameSource },
   ctx?: WriteCtx,
   verify?: CheckTaskAssignees,
+  // 연결이 성립한 과업만 생성 기록·외부 동기화·앱 구독에 내보낸다.
+  startInSession?: (db: Db, task: ProjectRow) => Promise<void>,
 ): Promise<ProjectRow> {
   // 부모 해석 — parentTaskId 있으면 그 작업(level='task' → 신규 subtask), 없으면 projectId(level='project' → 신규 task).
   let parentId: number;
@@ -1032,33 +1058,57 @@ export async function createTask(
   // 네이티브 태스크 기본 상태 = 'todo'(다단계 상태 모델). project 의 active|done 와 구분 — 리스트뷰가 상태로 그룹.
   //  (클릭업 미러 태스크는 connector-mirror 가 'active' 로 적재 — 합집합 CHECK 가 둘 다 허용, schema.ts:5b 참조.)
   const assignment = assignmentOf(input);
-  const create = (db: Db): Promise<ProjectRow> => one(db,
+  const create = (db: Db): Promise<ProjectRow> => one(dataStores.projects(db),
     `INSERT INTO project(level, parent_id, name, description, created_by, status, status_category, name_source, assignee, created_at, updated_at)
      VALUES($1,$2,$3,$4,$5,'todo','unstarted',$6,$7,now(),now())
      RETURNING ${projectCols()}`,
     [level, parentId, input.name, input.description ?? null, ctx?.actor ?? null, input.name_source ?? null, assignment?.saved ?? null]);
-  const row = assignment ? await withTx(async db => {
-    await verify?.(db, []);
+  // 구독자가 생성 직후 과업을 마쳐도 세션 초기화가 그 완료를 덮지 않도록 두 변경을 같이 확정한다.
+  const { created, row, events } = startInSession || assignment || ctx?.origin ? await withTx(async db => {
+    if (assignment) await verify?.(db, []);
     const made = await create(db);
-    await replaceTaskAssignees(db, made.id, assignment.ids);
-    return { ...made, assignees: assignment.ids };
-  }) : await create(itemsPool);
-  await auditProject(String(row.id), "insert", null, row, ctx);
-  await enqueueExternalPush(row.id, "upsert", ctx); // 외부 푸시(create) — 드레인이 컨테이너/부모 해소 후 ClickUp 생성+링크백.
-  await markProjectEmbeddingPending(row.id); // #631/#1053 검색 임베딩 — pending 마킹(백그라운드 스윕이 채움)
+    await startInSession?.(db, made);
+    if (assignment) await replaceTaskAssignees(db, made.id, assignment.ids);
+    const created = assignment ? { ...made, assignees: assignment.ids } : made;
+    const events = await stageTaskWrite(db, null, created, ctx);
+    if (!startInSession) return { created, row: created, events };
+    const active: ProjectRow = await one(dataStores.projects(db),
+      `UPDATE project SET status='in_progress', status_category=$2, updated_at=now()
+        WHERE id=$1 RETURNING ${projectCols()}`, [made.id, categoryOf("in_progress")]);
+    const row = assignment ? { ...active, assignees: assignment.ids } : active;
+    return { created, row, events: [...events, ...await stageTaskWrite(db, created, row, ctx)] };
+  }) : await create(itemsPool).then(row => ({ created: row, row, events: [] }));
+  await auditProject(String(row.id), "insert", null, created, ctx);
+  if (startInSession) await auditProject(String(row.id), "update", created, row, ctx);
+  await enqueueExternalPush(row.id, "upsert", ctx);
+  await markProjectEmbeddingPending(row.id);
+  await sendTaskEvents(events);
   return row;
 }
 
-export async function updateTaskStatus(id: number, status: string, ctx?: WriteCtx): Promise<ProjectRow> {
-  const before: ProjectRow | undefined = await one(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
-  if (!before) throw new Error(`작업 #${id} 없음`);
-  const after: ProjectRow = await one(itemsPool,
-    `UPDATE project SET status=$2, status_category=$3, completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END, updated_at=now()
-     WHERE id=$1 RETURNING ${projectCols()}`, [id, status, categoryOf(status)]);
-  await auditProject(String(id), "set_status", before, after, ctx);
+export async function updateTaskStatus(id: number, status: string, ctx?: WriteCtx, verify?: (db: import("pg").PoolClient) => Promise<void>): Promise<ProjectRow> {
+  const write = async (db: Db) => {
+    const before: ProjectRow | undefined = await one(db,
+      `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')${verify || ctx?.origin ? " FOR UPDATE" : ""}`, [id]);
+    if (!before) throw new Error(`작업 #${id} 없음`);
+    const after: ProjectRow = await one(dataStores.projects(db),
+      // 고유 상태 이름은 기존 단계에 속한다. 단계를 바꿀 때만 비워서 목록의 새 단계 표시를 따른다.
+      `UPDATE project SET status=$2, status_category=$3,
+       status_raw=CASE WHEN status IS DISTINCT FROM $2 THEN NULL ELSE status_raw END,
+       completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END, updated_at=now()
+       WHERE id=$1 RETURNING ${projectCols()}`, [id, status, categoryOf(status)]);
+    return {before,after,events:await stageTaskWrite(db,before,after,ctx)};
+  };
+  const {before,after,events} = verify || ctx?.origin ? await withTx(async db => {
+    await verify?.(db);
+    const changed=await write(db);
+    await auditOrgContent("project",String(id),"set_status",changed.before,changed.after,ctx,undefined,db);
+    return changed;
+  }) : await write(itemsPool);
+  if (!verify && !ctx?.origin) await auditProject(String(id), "set_status", before, after, ctx);
   // 외부 푸시(status) — 드레인이 ClickUp 상태 PUT. 닫힘 전이면 근거 노트를 실어 코멘트로 남긴다.
   await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));
+  await sendTaskEvents(events);
   return after;
 }
 
@@ -1069,7 +1119,7 @@ export async function reorderTasks(ids: number[], _ctx?: WriteCtx): Promise<{ up
   const clean = (ids || []).map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
   if (clean.length < 2) return { updated: 0 };
   const tuples = clean.map((_id, i) => `($${i + 1}::int, ${i}::int)`).join(", ");
-  const res = await itemsPool.query(
+  const res = await dataStores.projects(itemsPool).query(
     `UPDATE project AS p SET sort = v.sort, updated_at = now()
        FROM (VALUES ${tuples}) AS v(id, sort)
       WHERE p.id = v.id AND p.level IN ('task','subtask')`, clean);
@@ -1084,7 +1134,7 @@ export async function reorderProjects(ids: number[], _ctx?: WriteCtx): Promise<{
   if (clean.length < 2) return { updated: 0 };
   const tuples = clean.map((_id, i) => `($${i + 1}::int, ${i + 1}::int)`).join(", "); // sort 1부터 — 0(미지정 기본값)과 구분
   // updated_at 은 건드리지 않는다 — 순서는 내용 변경이 아니고, 갱신일 컬럼(#541 원본시각 보존)을 오염시키면 안 된다.
-  const res = await itemsPool.query(
+  const res = await dataStores.projects(itemsPool).query(
     `UPDATE project AS p SET sort = v.sort
        FROM (VALUES ${tuples}) AS v(id, sort)
       WHERE p.id = v.id AND p.level = 'project'`, clean);
@@ -1096,16 +1146,36 @@ export async function reorderProjects(ids: number[], _ctx?: WriteCtx): Promise<{
 //  리스트뷰 인라인 편집의 단일 진입점(상태칩·담당자·마감일·우선순위). status 전용 updateTaskStatus 와 병존(토글은 그쪽).
 export async function updateTask(
   id: number,
-  patch: Partial<{
-    name: string; description: string | null; append_description: string; status: string; status_raw: string | null;
-    priority: string | null; assignee: string | null; assignees: string[]; start_date: string | null; due_date: string | null;
-  }>,
+  patch: TaskPatch,
   ctx?: WriteCtx,
   verify?: CheckTaskAssignees,
 ): Promise<ProjectRow> {
-  let before: ProjectRow | undefined = await one(itemsPool,
-    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask')`, [id]);
-  if (!before) throw new Error(`작업 #${id} 없음`);
+  const result = await withTx(db => stageTaskUpdate(db, id, patch, ctx, verify));
+  await result.afterCommit();
+  return result.task;
+}
+
+type TaskPatch = Partial<{
+  name: string; description: string | null; append_description: string; status: string; status_raw: string | null;
+  priority: string | null; assignee: string | null; assignees: string[]; start_date: string | null; due_date: string | null;
+}>;
+
+// 세션에서 바꿀 때는 과업 연결·진행 상태·구독 사건을 같은 트랜잭션에 넣는다.
+// 담당·상태는 행을 잠근 뒤 읽는다. 보드 동기화와 수신자 호출은 커밋한 뒤에만 한다.
+export async function stageTaskUpdate(
+  db: import("pg").PoolClient, id: number,
+  change: TaskPatch | ((before: ProjectRow) => TaskPatch),
+  ctx?: WriteCtx, verify?: CheckTaskAssignees,
+) {
+  const current: ProjectRow | undefined = await one(db,
+    `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`, [id]);
+  if (!current) throw new Error(`작업 #${id} 없음`);
+  let before = current;
+  if (typeof change === "function" || change.assignee !== undefined || change.assignees !== undefined) {
+    const rows = await q(db, "SELECT member_id FROM task_assignee WHERE task_id=$1 ORDER BY sort,member_id", [id]);
+    before = { ...current, assignees: taskParticipants({ ...current, assignees: rows.map(r => r.member_id) }) };
+  }
+  const patch = typeof change === "function" ? change(before) : change;
 
   const sets: string[] = [];
   const vals: unknown[] = [];
@@ -1142,41 +1212,36 @@ export async function updateTask(
   // #731 리스트 커스텀 상태 키(개방 어휘). status 와 함께(또는 단독) 지정 — 태스크도 프로젝트처럼 status_raw 로 커스텀 상태 보존.
   //  주어졌을 때만 갱신(부재=무변경, null=해제). 커스텀 리스트 태스크는 항상 status_raw 를 함께 보낸다.
   if (patch.status_raw !== undefined) set("status_raw", patch.status_raw);
-  if (!sets.length) return before; // 패치 비어있음 — no-op
-
+  if (!sets.length) return { task: before, afterCommit: async () => {} };
+  if (assignment) await verify?.(db, before.assignees ?? []);
   sets.push("updated_at=now()");
   vals.push(id);
-  const update = (db: Db): Promise<ProjectRow> => one(db,
+  const updated: ProjectRow = await one(dataStores.projects(db),
     `UPDATE project SET ${sets.join(", ")} WHERE id=$${vals.length} AND level IN ('task','subtask') RETURNING ${projectCols()}`, vals);
-  const after = assignment ? await withTx(async db => {
-    // 대기 중 완료된 편집의 담당자별 행도 보도록 잠금과 조회를 두 문장으로 나눈다.
-    const current = await one(db,`SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`,[id]);
-    if (!current) throw new Error(`작업 #${id} 없음`);
-    const others = await q(db, "SELECT member_id FROM task_assignee WHERE task_id=$1 ORDER BY sort,member_id", [id]);
-    const assignees = taskParticipants({ ...current, assignees:others.map(r => r.member_id) });
-    before = { ...current, assignees };
-    await verify?.(db, assignees);
-    const updated = await update(db);
-    await replaceTaskAssignees(db, id, assignment.ids);
-    return { ...updated, assignees: assignment.ids };
-  }) : await update(itemsPool);
-  await auditProject(String(id), "update", before, after, ctx);
-  // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.
-  await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));
-  // 이름/설명이 '실제로 바뀐' 경우에만 재임베딩 — before↔after 값 비교(필드 존재가 아니라). 상태·담당자·기간 인라인
-  //  편집이 잦아도(웹 blur 저장 등) 텍스트가 안 바뀌면 스킵 → 임베딩 부하 = 실제 텍스트 변경 수로 상한. #624/#631
-  if (after.name !== before.name || (after.description ?? null) !== (before.description ?? null))
-    await markProjectEmbeddingPending(id);
-  return after;
+  if (assignment) await replaceTaskAssignees(db, id, assignment.ids);
+  const assignees = assignment?.ids ?? before.assignees;
+  const after = assignees ? { ...updated, assignees } : updated;
+  const events = await stageTaskWrite(db, before, after, ctx);
+  if (ctx?.origin) await (await import("../apps/task-results.js")).keepTaskBasis(db, before, after, ctx.origin);
+  return { task: after, afterCommit: async () => {
+    await auditProject(String(id), "update", before, after, ctx);
+    // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.
+    await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));
+    // 이름/설명이 '실제로 바뀐' 경우에만 재임베딩 — before↔after 값 비교(필드 존재가 아니라). 상태·담당자·기간 인라인
+    //  편집이 잦아도(웹 blur 저장 등) 텍스트가 안 바뀌면 스킵 → 임베딩 부하 = 실제 텍스트 변경 수로 상한. #624/#631
+    if (after.name !== before.name || (after.description ?? null) !== (before.description ?? null))
+      await markProjectEmbeddingPending(id);
+    await sendTaskEvents(events);
+  } };
 }
 
 // 작업(task/subtask) 노드의 루트 프로젝트(level='project') id 해석 — AGENTS.md 태스크 인덱스 재생성 대상.
 //  task 면 parent_id 가 곧 프로젝트, subtask 면 부모 task 를 한 단계 더 거슬러 올라간다. 해석 실패 시 undefined.
-export async function rootProjectIdOfTaskNode(node: { level: string; parent_id: number | null }): Promise<number | undefined> {
+export async function rootProjectIdOfTaskNode(node: { level: string; parent_id: number | null }, db: Db = itemsPool): Promise<number | undefined> {
   if (node.level === "task") return node.parent_id ?? undefined;
   if (node.level === "subtask") {
     if (node.parent_id == null) return undefined;
-    const parent: ProjectRow | undefined = await one(itemsPool,
+    const parent: ProjectRow | undefined = await one(db,
       `SELECT ${projectCols()} FROM project WHERE id=$1`, [node.parent_id]);
     return parent?.parent_id ?? undefined;
   }
@@ -1214,7 +1279,7 @@ export async function setListCategoryForProject(projectId: number, categoryId: n
   if (listId == null) return { applied: false, listId: null, changed: false, reason: "no_list" }; // 미분류 프로젝트 — 소유할 리스트가 없어 no-op
   const before = row.category_id ?? null;
   if (before === next) return { applied: true, listId, changed: false }; // 무변경 — 허위 audit 방지
-  await itemsPool.query(`UPDATE project_list SET category_id=$2, updated_at=now() WHERE id=$1`, [listId, next]);
+  await dataStores.projects(itemsPool).query(`UPDATE project_list SET category_id=$2, updated_at=now() WHERE id=$1`, [listId, next]);
   await auditOrgContent("project_list", String(listId), "set_category", { category_id: before }, { category_id: next }, ctx);
   return { applied: true, listId, changed: true };
 }
@@ -1246,7 +1311,7 @@ export async function listIdOfProject(projectId: number): Promise<number | null>
 }
 
 export async function linkProjectKnowledge(projectId: number, name: string, relation: string, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO project_knowledge(project_id, name, relation, added_at)
      VALUES($1,$2,$3,now()) ON CONFLICT (project_id, name, relation) DO NOTHING`,
     [projectId, name, relation]);
@@ -1263,9 +1328,9 @@ export async function getProjectRepos(projectId: number): Promise<string[]> {
 export async function setProjectRepos(projectId: number, repos: string[], ctx?: WriteCtx): Promise<string[]> {
   const clean = [...new Set(repos.map((r) => String(r).trim()).filter(Boolean))].slice(0, 50);
   const before = await getProjectRepos(projectId);
-  await itemsPool.query(`DELETE FROM project_repo WHERE project_id=$1`, [projectId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM project_repo WHERE project_id=$1`, [projectId]);
   for (let i = 0; i < clean.length; i++) {
-    await itemsPool.query(`INSERT INTO project_repo(project_id, repo, sort) VALUES($1,$2,$3)`, [projectId, clean[i], i]);
+    await dataStores.projects(itemsPool).query(`INSERT INTO project_repo(project_id, repo, sort) VALUES($1,$2,$3)`, [projectId, clean[i], i]);
   }
   await auditProject(String(projectId), "set_repos", { repos: before }, { repos: clean }, ctx);
   return clean;
@@ -1295,7 +1360,7 @@ export async function setProjectCategories(projectId: number, categoryIds: numbe
   if (catId != null && (await listIdOfProject(projectId)) == null) {
     const listId = await ensureListForCategory(catId, ctx);
     if (listId != null) {
-      await itemsPool.query(`UPDATE project SET list_id=$2, updated_at=now() WHERE id=$1`, [projectId, listId]);
+      await dataStores.projects(itemsPool).query(`UPDATE project SET list_id=$2, updated_at=now() WHERE id=$1`, [projectId, listId]);
       await auditProject(String(projectId), "set_list", { list_id: null }, { list_id: listId }, ctx);
       await releaseProjectDraft(projectId, "list", ctx);   // #5522 — 분류가 정해졌다 = 정리된 프로젝트
     }
@@ -1324,21 +1389,21 @@ async function ensureListForCategory(categoryId: number, ctx?: WriteCtx): Promis
 }
 
 export async function unlinkProjectKnowledge(projectId: number, name: string, relation: string, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `DELETE FROM project_knowledge WHERE project_id=$1 AND name=$2 AND relation=$3`, [projectId, name, relation]);
   await auditProject(String(projectId), "unlink_knowledge", { name, relation }, null, ctx);
 }
 
 // ── 프로젝트↔프로젝트 엣지(project_edge) — from --relation--> to. follow_up: from 이 to 의 후속(from=후속, to=선행). ──
 export async function linkProjectEdge(fromId: number, toId: number, relation: string, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO project_edge(from_project_id, to_project_id, relation, created_by)
      VALUES($1,$2,$3,$4) ON CONFLICT (from_project_id, to_project_id, relation) DO NOTHING`,
     [fromId, toId, relation, ctx?.actor ?? null]);
   await auditProject(String(fromId), "link_project", null, { to: toId, relation }, ctx);
 }
 export async function unlinkProjectEdge(fromId: number, toId: number, relation: string, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `DELETE FROM project_edge WHERE from_project_id=$1 AND to_project_id=$2 AND relation=$3`, [fromId, toId, relation]);
   await auditProject(String(fromId), "unlink_project", { to: toId, relation }, null, ctx);
 }

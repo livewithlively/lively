@@ -2,6 +2,7 @@
 //  · 고르는 차례는 ai-accounts/choose 가 정한다: 요청자의 계정 → 이 에이전트에 할당된 개인 계정 → 워크스페이스 계정.
 //  · 할당은 계정 주인 본인이 한다 — 그 순간이 동의라 다시 묻지 않는다. 해제는 주인이나 그 에이전트의 책임자 · 관리자가 한다.
 //  · 한도 · 로그인 끊김은 실행이 그 까닭으로 끝났을 때 계정에 적고(note), 다음 실행을 띄우기 전에 본다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { linkedSource } from "../ai-runs/plan.js";
@@ -103,7 +104,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
   }
   /** 예전에 지정해 둔 것 가운데 이 사람의 것을 지운다 — 새로 할당했거나 해제했다. 구독을 지정해 둔 에이전트는 API 키로 넘어가지 않았으므로, 지정이 없어진 뒤에도 관리자가 켜기 전까지 그대로 둔다. */
   const forgetOld = async (c: Db, agentKey: string, owner: string, actor: string): Promise<boolean> => {
-    if (!(await c.query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount) return false;
+    if (!(await dataStores.agents(c).query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount) return false;
     if ((await store.keysSetting(agentKey, c)) === null) await store.setKeys(c, agentKey, false, actor);
     return true;
   };

@@ -61,9 +61,8 @@ export const OLD_JOB_NOTES: readonly string[] = [
 const OLD_JOB_LABEL = "자료 증류 — 켜진 레인 전부", JOB_LABEL = "자료 증류 — 켜진 업무 전부";
 const newJobNote = (old: string): string => old.replaceAll("증류기의 카테고리 붙이기", "카테고리 붙이기").replaceAll("카테고리 붙이기 증류기", "카테고리 붙이기 업무").replaceAll("증류기", "증류 업무").replaceAll("레인마다", "업무마다");
 export async function migrateJobNotes(db: Pick<pg.Pool, "query"> = itemsPool): Promise<number> {
-  const notes = await db.query(`UPDATE org_cron c SET note = m.now FROM unnest($1::text[], $2::text[]) AS m(old, now) WHERE c.note = m.old`, [OLD_JOB_NOTES, OLD_JOB_NOTES.map(newJobNote)]);
-  const labels = await db.query(`UPDATE org_cron SET label = $2 WHERE label = $1`, [OLD_JOB_LABEL, JOB_LABEL]);
-  return (notes.rowCount ?? 0) + (labels.rowCount ?? 0);
+  return await lively.cron.retextCronJobs(db, "note", ["distill_sources_headless", "classify_knowledge_headless"], OLD_JOB_NOTES, OLD_JOB_NOTES.map(newJobNote))
+    + await lively.cron.retextCronJobs(db, "label", ["distill_sources_headless"], [OLD_JOB_LABEL], [JOB_LABEL]);
 }
 
 /** 부팅용 — 비치명(실패해도 부팅은 계속 · 다음 부팅에 다시 한다). 표가 없는 배포면 아무것도 안 한다. */

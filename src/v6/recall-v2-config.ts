@@ -18,6 +18,7 @@
 //                    0.7초 안팎이라 on 에서는 요청 안에서 기다려 고른 것을 곧바로 넣는다(늦거나 실패하면 두 단계 전달 · 대체 읽는 모델).
 //                    키가 없으면 auto 와 같은 차례로 간다. 규칙은 recall-v2-decision.ts.
 //  immediate_gap — on 의 요청 즉시 넣기 문턱(후보 벡터 점수 중앙값보다 이만큼 튀어야 즉시 넣는다 · 0~0.2 · 기본 0.025 · recall-v2-logic IMMEDIATE_GAP).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { audit } from "../org/store/audit.js";
@@ -186,7 +187,7 @@ export async function setRecallV2Config(
   let changed = !sameConfig(next, before);
   if (changed) {
     //  준 칸만 DB 에서 합친다 — 두 관리자가 다른 칸을 동시에 바꿔도 한쪽이 지워지지 않는다.
-    const r = await itemsPool.query(
+    const r = await dataStores.agents(itemsPool).query(
       `INSERT INTO org_runtime_config(id, recall_v2) VALUES(1, $1::jsonb)
        ON CONFLICT (tenant_id, id) DO UPDATE SET recall_v2 = COALESCE(org_runtime_config.recall_v2, '{}'::jsonb) || EXCLUDED.recall_v2
        RETURNING recall_v2`, [JSON.stringify(given)]);

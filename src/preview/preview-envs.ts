@@ -4,6 +4,7 @@
 //        띄워 연결) | existing-ref(이미 떠 있는 주소로 연결). stage: 여러 작업을 합쳐 한 화면으로(preview-stage.ts).
 //  ⚠ 작업 폴더 준비·빌드는 수십 초~수 분이라 ensure 는 **즉시 'preparing' 을 돌려주고 백그라운드로 진행**한다
 //   (#600 에서 동기 provision 이 504 를 낸 전례). 화면은 상태를 폴링해 '준비 중 → 실행 중'으로 바뀐다.
+import { dataStores } from "../db/data-stores.js";
 import path from "node:path";
 import { lstatSync, statSync } from "node:fs";
 import { HttpError } from "../http-error.js";
@@ -87,11 +88,11 @@ export async function upsertStackProfile(s: Partial<StackProfile> & { id: string
   const args = [s.id, s.label ?? null, s.repo ?? null, typeof s.static_only === "boolean" ? s.static_only : null,
     s.start_cmd ?? null, s.build_cmd ?? null, s.port_env ?? null, envJson, s.healthcheck_path ?? null, s.note ?? null, actor ?? null];
   if (!ex) {
-    return (await itemsPool.query(
+    return (await dataStores.runtime(itemsPool).query(
       `INSERT INTO org_stack_profile(id,label,repo,static_only,start_cmd,build_cmd,port_env,env_json,healthcheck_path,note,created_by,updated_by)
        VALUES($1,$2,$3,COALESCE($4,false),$5,$6,COALESCE($7,'PORT'),COALESCE($8,'{}')::jsonb,$9,$10,$11,$11) RETURNING *`, args)).rows[0];
   }
-  return (await itemsPool.query(
+  return (await dataStores.runtime(itemsPool).query(
     `UPDATE org_stack_profile SET label=COALESCE($2,label), repo=COALESCE($3,repo), static_only=COALESCE($4,static_only),
        start_cmd=COALESCE($5,start_cmd), build_cmd=COALESCE($6,build_cmd), port_env=COALESCE($7,port_env),
        env_json=COALESCE($8::jsonb,env_json), healthcheck_path=COALESCE($9,healthcheck_path), note=COALESCE($10,note),
@@ -99,7 +100,7 @@ export async function upsertStackProfile(s: Partial<StackProfile> & { id: string
      WHERE id=$1 RETURNING *`, args)).rows[0];
 }
 export async function deleteStackProfile(id: string): Promise<{ deleted: boolean; id: string }> {
-  const r = await itemsPool.query("DELETE FROM org_stack_profile WHERE id=$1", [id]);
+  const r = await dataStores.runtime(itemsPool).query("DELETE FROM org_stack_profile WHERE id=$1", [id]);
   return { deleted: (r.rowCount ?? 0) > 0, id };
 }
 
@@ -192,12 +193,12 @@ export async function upsertPreviewEnv(p: Partial<PreviewEnv> & { id: string }, 
     mb, p.base_ref ?? null, p.merge_trigger ?? null, p.stack_profile ?? null, actor ?? null];
   if (!ex) {
     const branch = p.branch ?? (p.project_id ? "project/" + p.project_id : null);
-    return (await itemsPool.query(
+    return (await dataStores.runtime(itemsPool).query(
       `INSERT INTO org_preview_env(id,label,kind,owner_member,project_id,repo,branch,worktree_path,backing_mode,backing_ref,ttl_idle_sec,enabled,note,member_branches,base_ref,merge_trigger,stack_profile,created_by,updated_by)
        VALUES($1,$2,COALESCE($3,'work'),$4,$5,$17,COALESCE($6,$18),$7,COALESCE($8,'shared-proxy'),$9,COALESCE($10,0),COALESCE($11,true),$12,COALESCE($13,'[]')::jsonb,$14,COALESCE($15,'manual'),$16,$19,$19) RETURNING *`,
       [p.id, ...common.slice(0, 15), repo, branch, actor ?? null])).rows[0];
   }
-  return (await itemsPool.query(
+  return (await dataStores.runtime(itemsPool).query(
     `UPDATE org_preview_env SET
        label=COALESCE($2,label), kind=COALESCE($3,kind), owner_member=COALESCE($4,owner_member),
        project_id=COALESCE($5,project_id), branch=COALESCE($6,branch), worktree_path=$7,
@@ -212,12 +213,12 @@ export async function upsertPreviewEnv(p: Partial<PreviewEnv> & { id: string }, 
 
 export async function deletePreviewEnv(id: string): Promise<{ deleted: boolean; id: string }> {
   try { const { stopProc } = await import("./preview-proc.js"); stopProc(id); } catch { /* 띄운 서버가 없으면 그만 */ }
-  const r = await itemsPool.query("DELETE FROM org_preview_env WHERE id=$1", [id]);
+  const r = await dataStores.runtime(itemsPool).query("DELETE FROM org_preview_env WHERE id=$1", [id]);
   return { deleted: (r.rowCount ?? 0) > 0, id };
 }
 
 async function setStatus(id: string, status: string, error: string | null): Promise<{ id: string; status: string; action: string; error?: string }> {
-  await itemsPool.query("UPDATE org_preview_env SET status=$2, last_error=$3, updated_at=now() WHERE id=$1", [id, status, error]);
+  await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET status=$2, last_error=$3, updated_at=now() WHERE id=$1", [id, status, error]);
   return { id, status, action: status, error: error ?? undefined };
 }
 
@@ -259,7 +260,7 @@ function schedulePrepare(id: string, front: boolean): boolean {
 async function runQueuedPrepare(id: string): Promise<void> {
   const p = await getPreviewEnv(id);
   if (!p || !p.enabled || p.status === "stopped") return;
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     "UPDATE org_preview_env SET status='preparing', last_error=NULL, last_active_at=now(), updated_at=now() WHERE id=$1", [id]);
   await preparePreviewEnv(id);
 }
@@ -288,7 +289,7 @@ export async function ensurePreviewEnv(p: PreviewEnv, opts: { background?: boole
   if (p.kind !== "stage" && p.backing_mode === "existing-ref") {
     const ref = (p.backing_ref || "").trim();
     if (!/^https?:\/\/.+/.test(ref)) return setStatus(p.id, "error", "연결할 주소를 입력해 주세요 (예: http://localhost:8081)");
-    await itemsPool.query("UPDATE org_preview_env SET status='running', last_error=NULL, last_active_at=now(), updated_at=now() WHERE id=$1", [p.id]);
+    await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET status='running', last_error=NULL, last_active_at=now(), updated_at=now() WHERE id=$1", [p.id]);
     return { id: p.id, status: "running", url, action: "ready" };
   }
 
@@ -318,7 +319,7 @@ export async function ensurePreviewEnv(p: PreviewEnv, opts: { background?: boole
     || !!profile?.build_cmd
     || !wt || !staticReady(wt).ok;
   if (!needsPrepare) {
-    await itemsPool.query(
+    await dataStores.runtime(itemsPool).query(
       "UPDATE org_preview_env SET status='running', last_error=NULL, worktree_path=$2, last_active_at=now(), updated_at=now() WHERE id=$1", [p.id, wt]);
     return { id: p.id, status: "running", url, action: "ready" };
   }
@@ -329,7 +330,7 @@ export async function ensurePreviewEnv(p: PreviewEnv, opts: { background?: boole
   }
   // last_active_at 도 함께 찍는다 — '준비가 멈췄나'를 재는 시계가 이 값이다. 안 찍으면 직전 사용 시각이
   //  그대로 남아, 시작하자마자 '15분 넘게 멈춤'으로 판정돼 reconcile 이 두 번째 준비를 건다.
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     "UPDATE org_preview_env SET status='preparing', last_error=NULL, last_active_at=now(), updated_at=now() WHERE id=$1", [p.id]);
   schedulePrepare(p.id, true);
   return { id: p.id, status: "preparing", url, action: "preparing" };
@@ -348,7 +349,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
       const r = await ensureStageWorktree(p.id, p.repo, p.base_ref || "origin/main", p.member_branches || []);
       workdir = r.worktree_path;
       stageInputs = r.inputs;
-      await itemsPool.query("UPDATE org_preview_env SET merge_status=$2::jsonb WHERE id=$1", [p.id, JSON.stringify(r.merge_status)]);
+      await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET merge_status=$2::jsonb WHERE id=$1", [p.id, JSON.stringify(r.merge_status)]);
       // 실패는 **사유별로 다른 말**을 한다(#3778) — 사람이 할 일이 정반대다. 충돌이면 코드를 봐야 하고,
       //  그 밖의 실패면 그 브랜치를 base 에 리베이스하거나 서버 사정을 봐야 한다. 종전엔 둘 다 «서로 충돌» 이라
       //  적어, 있지도 않은 코드 충돌을 찾으러 가게 만들었다.
@@ -357,7 +358,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
       if (r.conflicts.length) parts.push(`서로 충돌해 빠졌습니다: ${r.conflicts.join(", ")}`);
       if (failed.length) parts.push(`합치지 못했습니다: ${failed.map((b) => `${b} — ${r.failures[b]}`).join(" · ")}`);
       if (parts.length) {
-        await itemsPool.query("UPDATE org_preview_env SET last_error=$2 WHERE id=$1",
+        await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET last_error=$2 WHERE id=$1",
           [p.id, `일부 작업이 이번 화면에서 빠졌습니다. ${parts.join(" / ")}`]);
       }
     } else if (p.worktree_path && hasDir(p.worktree_path)) {
@@ -367,7 +368,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
     }
     const checkCurrent = () => checkedWorktree({ ...p, worktree_path: workdir });
     checkCurrent();
-    await itemsPool.query("UPDATE org_preview_env SET worktree_path=$2 WHERE id=$1", [p.id, workdir]);
+    await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET worktree_path=$2 WHERE id=$1", [p.id, workdir]);
 
     // 2) 의존성 → 빌드. 설치는 실행할 명령이 걸린 프로필일 때만 한다(명령이 없으면 node_modules 도 쓸 데가 없다).
     const profile = await resolveProfile(p);
@@ -388,7 +389,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
       const env = (profile.env_json && typeof profile.env_json === "object") ? profile.env_json as Record<string, string> : {};
       checkCurrent();
       const r = await startProc(p.id, workdir, profile.start_cmd, profile.port_env || "PORT", env, profile.healthcheck_path);
-      await itemsPool.query(
+      await dataStores.runtime(itemsPool).query(
         "UPDATE org_preview_env SET status='running', last_error=$3, port=$2, pid=$4, last_active_at=now(), updated_at=now() WHERE id=$1",
         [p.id, r.port, r.healthy ? null : "서버는 떴지만 응답 확인에 실패했습니다 — 잠시 뒤 새로고침해 보세요", r.pid]);
       return;
@@ -405,7 +406,7 @@ export async function preparePreviewEnv(id: string): Promise<void> {
         : "미리볼 화면 파일을 찾지 못했습니다 — 이 프로젝트가 빌드가 필요한 종류라면 스택 프로필에 빌드 명령을 넣어 주세요");
       return;
     }
-    await itemsPool.query(
+    await dataStores.runtime(itemsPool).query(
       "UPDATE org_preview_env SET status='running', last_active_at=now(), updated_at=now() WHERE id=$1", [p.id]);
     // 자동 갱신이 «같은 입력이면 건너뛰기» 를 재는 근거 — **성공한** 준비만 적는다(#4119). 못 적으면 다음
     //  점검이 «기록 없음» 으로 다시 빌드한다 — 쓰기가 계속 실패하면(권한 등) 그 하나는 **점검마다** 빌드한다.
@@ -424,7 +425,7 @@ export async function stopPreviewEnv(p: PreviewEnv): Promise<{ id: string; statu
   if (p.backing_mode === "throwaway") {
     try { const { stopProc } = await import("./preview-proc.js"); stopProc(p.id); } catch { /* 이미 없음 */ }
   }
-  await itemsPool.query("UPDATE org_preview_env SET status='stopped', pid=NULL, updated_at=now() WHERE id=$1", [p.id]);
+  await dataStores.runtime(itemsPool).query("UPDATE org_preview_env SET status='stopped', pid=NULL, updated_at=now() WHERE id=$1", [p.id]);
   return { id: p.id, status: "stopped", action: "stopped" };
 }
 

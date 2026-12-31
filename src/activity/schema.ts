@@ -5,10 +5,11 @@
 //  ⚠ 실행 순서: boot/schemas.ts 의 직렬 체인에서 **initDomainmapSchema 직후 · initV6Schema 이전**.
 //   앞(domainmap): change_log 가 있어야 activity_id ALTER 가 붙는다.
 //   뒤(v6): initV6Schema 의 activity_knowledge.activity_id 가 activity(id) 를 FK 참조한다.
+import { schemaClient } from "../db/schema-programs.js";
 import { itemsPool } from "../db/client.js";
 
 export async function initActivitySchema(): Promise<void> {
-  const pool = itemsPool;
+  const pool = schemaClient("activity/schema",itemsPool);
   // ── 작업(Activity) 모델 (통합 DB 신설 P2) — domainmap 구조(is)와 ku(should/맥락)를 잇는 이벤트 레이어. ──
   //  과업(Task)=project(level='task', v6)이고, '작업'은 과업을 향해 실제로 한 행위(이벤트)다.
   //  type=작업의 성격(feature/fix/decision/docs/research/review/chore/other, 프로젝트 #182). 커밋은 유형이 아니라

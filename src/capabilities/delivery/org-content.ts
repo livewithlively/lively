@@ -6,7 +6,7 @@ import { isAdmin } from "../principal.js";
 import type { LivelyUser } from "../../context.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { isValidTimezone, DEFAULT_TZ } from "../../org/timezone.js"; // #778 조직 시간대 검증·기본값
-import { previewMemberContext } from "../../org/delivery/publish.js";
+import { memberStartContext } from "../../org/delivery/publish.js";
 import { GUIDE_SECTION_DEFAULTS, fillMemberAiConnectorsLine } from "../../org/delivery/knowledge-index.js";
 import { memberAiConnectorsAllowed } from "../../org/store/member-ai-connectors.js";   // #4427 — 안내문 정책 줄
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
@@ -86,14 +86,19 @@ export const orgContentCapabilities: Capability[] = [
   // ── 멤버 컨텍스트 미리보기(WYSIWYG: 구성원 AI 가 실제 읽는 정적 컨텍스트) ──
   restRead("org_preview", "멤버 컨텍스트 미리보기",
     "구성원의 AI 가 매 세션 첫머리에 실제로 읽는 정적 컨텍스트를 렌더한다(공유 맥락 — 비-admin 도 열람).",
-    [{ method: "GET", paths: ["/api/ui/org/preview"], parse: () => ({}) }],
-    async (_input, user) => {
+    [{ method: "GET", paths: ["/api/ui/org/preview"], parse: (req) => ({ harness: req.query.harness }) }],
+    async (input: { harness?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
       const p = await getOrgProfile();
       const name = p.display_name?.trim() || p.name?.trim() || "조직";
       // 팀-스코프 주입: bearer principal(=org_member.id)로 '우리 팀' 카테고리를 상단 정렬·프리앰블. 익명/미소속이면 org-wide.
       const memberId = (user as { userId?: string } | undefined)?.userId || undefined;
-      return { context: await previewMemberContext(name, memberId) };
-    }),
+      const { full, base } = await memberStartContext(name, memberId);
+      if (full === base || typeof input.harness !== "string") return { context: full };
+      // 담당 에이전트의 글이 따로 가는 세션이면 기본 에이전트의 역할을 뺀 글도 함께 준다. 훅은 그것을 싣고 context 는 캐시에 둔다.
+      const { agentTextFollows } = await import("../../terminal/session-project-routes.js");
+      const follows = await agentTextFollows(user, ctx?.session, input.harness).catch(() => false);
+      return { context: full, ...(follows ? { session_context: base } : {}) };
+    }, false, { harness: z.string().max(40).optional().describe("시작 글을 싣는 하네스. 주면 그 세션에 실을 글이 다를 때 session_context 로 함께 돌려준다") }),
 
   // ── 온보딩 진행상황(SoT) — 웹 '온보딩' 페이지와 하네스 주입(previewMemberContext)이 같은 소스를 소비. ──
   restRead("org_onboarding", "온보딩 진행상황",

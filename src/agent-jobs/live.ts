@@ -253,6 +253,11 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobSystem: async (job) => (await import("./store.js")).agentJobAppInstructions(job.id),
+    standalone: {
+      guide: async () => (await import("../agent-runtime/guide-store.js")).readGuide(),
+      prepared: store.recordStandaloneJob,
+      read: store.standaloneJobReport,
+    },
     //  «라이블리 MCP 만» 표시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobMcpOnly: async (job) => (await import("./store.js")).agentJobMcpOnly(job.id),
     //  작업별 라이블리 도구 허용 목록 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람이 보는 앱 판의 ai.tools 로 적었다).

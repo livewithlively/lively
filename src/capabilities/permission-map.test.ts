@@ -130,6 +130,17 @@ test("R6 넓어지는 자리는 이 표가 전부다", () => {
   //  · «코드» «원격 실행» — context 의 레포 등록부 조회 · 위탁과 code 의 레포 판 읽기 · 프리뷰가 서로 열린다
   assert.deepEqual(Object.keys(widened).sort(), ["code←context", "context←code", "context←memory", "memory←context"]);
   assert.deepEqual(widened, EXPECTED_WIDENED);
+  for (const name of [
+    "project_rules_get_v6", "project_session_bind_v6", "project_session_tasks_set_v6", "project_session_tasks_v6", "project_sessions_v6",
+    "content_delete_impact", "brain_session_history", "session_assets_set", "task_work_results_v6", "task_completion_rule_v6",
+    "agent_memory_history", "agent_memory_pin", "agent_memory_progress", "agent_retirement", "agent_handover",
+  ]) {
+    assert.equal(cap(name).scope, "memory",name);
+    assert.equal(newAllows(["context"], cap(name)),true,name);
+  }
+  assert.equal(cap("agent_connection_set").scope,"admin");
+  assert.equal(newAllows(["context","memory"],cap("agent_connection_set")),false);
+  assert.equal(newAllows(["context"],cap("session_create")),false);
 
   // 기본 구성원(items · context · memory · db · code)에게 새로 열리는 것도 닫히는 것도 없다
   const opened = scoped.filter((c) => !legacyAllows(DEFAULT_MEMBER_SCOPES, c) && newAllows(DEFAULT_MEMBER_SCOPES, c));
@@ -141,7 +152,7 @@ test("R6 넓어지는 자리는 이 표가 전부다", () => {
 test("R7 보기만 받으면 바꾸는 기능은 막힌다", () => {
   const read: Grants = { content: "read", pipeline: "read", code: "read", harness: "read", secrets: "read", admin: "read" };
   for (const [name, ok] of [
-    ["knowledge_get", true], ["knowledge_search", true], ["knowledge_save", false], ["knowledge_delete", false],
+    ["knowledge_get", true], ["content_delete_impact", true], ["knowledge_search", true], ["knowledge_save", false], ["knowledge_delete", false],
     ["project_get_v6", true], ["task_create_v6", false],
     ["org_distill_duty_list", true], ["org_distill_duty_upsert", false], ["cron_list", true], ["cron_set", false],
     ["repo_file", true], ["repo_list", true], ["repo_delete", false],
@@ -216,7 +227,9 @@ function newAllowsNeed(scopes: readonly string[], n: Need | null): boolean {
 // 넓어지는 쌍마다 새로 열리는 기능 수 — 표를 고쳐 이 수가 바뀌면 «누구에게 무엇이 더 열리는가» 가 바뀐 것이다.
 const EXPECTED_WIDENED: Record<string, number> = {
   "context←memory": 39,   // context 의 맥락 34 + 수집 설정 조회 1(member_ai_connectors) + 팀 편집 4(«맥락» 고치기 — 팀이 권한 단위인 조직에서는 핸들러가 관리자만 받는다)
-  "memory←context": 264,  // #6933 세션·업무·앱 18개 추가. 호출 전 현재 신원·동의·도구와 업무의 소유를 다시 확인한다.  memory 의 맥락 전부(#6818 에이전트의 바깥 앱 계정 다섯 — 책임자 · 관리자인지는 핸들러가 본다 · #6745 AI 계정의 목록 · 순서 · 이름 · 승격 · 할당 일곱, 계정을 더하고 빼는 로그인 여섯과 에이전트의 API 키 사용 하나 — 사람이 화면에서만, 주인 · 관리자는 핸들러가 본다. 예전 실행 계정의 고르기 · 허락 · 거두기 셋은 없어졌다 · #6672 대화 인계·자문 하나 — 활성 대화 실행 토큰에서만 · #6667 에이전트의 코드 저장소 자격 셋 — 책임자 · 관리자가 화면에서만, 핸들러가 본다 · #6666 에이전트의 권한 요청 · 판정 · 거두기 · 내 권한 쓰게 하기 · 받는 자산 · 실행 계정 열하나 — 누가 되는지는 핸들러가 본다 · #5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘 · 4단계 세션 에이전트 셋이 더해졌다 · #5975 계획 도구 열 · 옮겨 적기 하나 · #5918 슬랙에서 가져오기 읽기 하나 · #6081 슬랙 맞추기 하나 · #6183 자동 소환 v2 나중 전달 하나 — knowledge_recall 과 같은 자리 · #6183 자동 소환 품질 도구 하나 — knowledge_recall_quality, 숫자만 · #6667 도는 에이전트가 대화의 사람에게 묻기 하나 — 실행 토큰만)
+  // 내 대화 이력 및 자산 설정 두 기능, 작업 결과·완료 조건, 개인 기억 세 기능과 담당 은퇴·이관을 포함한다.
+  // 책임자와 관리자의 화면 전용 세 기능(업무 기억 · 리더 의견 열람, 리더 점검 시작)도 포함한다. 핸들러가 사람의 화면과 책임자를 확인한다.
+  "memory←context": 278,  // #6933 세션·업무·앱 및 삭제 영향 조회 19개 추가. 호출 전 현재 신원·동의·도구와 업무의 소유를 다시 확인한다.  memory 의 맥락 전부(#6818 에이전트의 바깥 앱 계정 다섯 — 책임자 · 관리자인지는 핸들러가 본다 · #6745 AI 계정의 목록 · 순서 · 이름 · 승격 · 할당 일곱, 계정을 더하고 빼는 로그인 여섯과 에이전트의 API 키 사용 하나 — 사람이 화면에서만, 주인 · 관리자는 핸들러가 본다. 예전 실행 계정의 고르기 · 허락 · 거두기 셋은 없어졌다 · #6672 대화 인계·자문 하나 — 활성 대화 실행 토큰에서만 · #6667 에이전트의 코드 저장소 자격 셋 — 책임자 · 관리자가 화면에서만, 핸들러가 본다 · #6666 에이전트의 권한 요청 · 판정 · 거두기 · 내 권한 쓰게 하기 · 받는 자산 · 실행 계정 열하나 — 누가 되는지는 핸들러가 본다 · #5827 동적 설정 — 피드백 · 회사 목표 · 지금 깨우기 셋 · 1단계 노출 경고 하나 · 2단계 바깥 앱 쓰기 · 채널 목록 둘 · 4단계 세션 에이전트 셋이 더해졌다 · #5975 계획 도구 열 · 옮겨 적기 하나 · #5918 슬랙에서 가져오기 읽기 하나 · #6081 슬랙 맞추기 하나 · #6183 자동 소환 v2 나중 전달 하나 — knowledge_recall 과 같은 자리 · #6183 자동 소환 품질 도구 하나 — knowledge_recall_quality, 숫자만 · #6667 도는 에이전트가 대화의 사람에게 묻기 하나 — 실행 토큰만)
   "context←code": 13,     // 레포 등록부 조회 4 + 위탁 · 에이전트 작업 9
   "code←context": 12,     // code 의 기능 전부(레포 판 읽기 5 + 프리뷰 · 브로커 7)
 };

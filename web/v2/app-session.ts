@@ -1,15 +1,16 @@
-// web/v2/app-session.ts — 설치된 '세션 앱'(org_app)을 연다 (#1780 PR4b).
+// web/v2/app-session.ts — 설치된 앱(org_app)의 도구만 쓰는 대화를 연다 (#1780 PR4b).
 //  전역 런치패드(side-rail 의 ⊞ 앱)·세션 화면 곁칸 [앱] 부품(panes-parts appsPart)이 **공유**하는 진입점이다.
-//  세션 앱 = 매니페스트로 스킬·persona·MCP·UI 를 묶은 앱. 열면 그 앱의 하네스 자산이 물질화된 tmux 세션이 뜨고
+//  앱 = 매니페스트로 스킬·persona·MCP·UI 를 묶은 것. 열면 그 앱의 하네스 자산이 물질화된 tmux 세션이 뜨고
 //  (서버 createSession 이 appId 를 받아 grant 재검·앱 토큰 발급·private session_home에 자산을 물질화한다),
 //  사용자는 그 세션과 대화한다. 일반 세션(quick-session)과 다른 점은 **appId 를 실어 보낸다**는 것 하나 —
-//  그 한 필드가 앱 세션 배관 전체를 켠다.
+//  서버는 이 필드로 담당을 기록하고 도구를 그 앱에서 동의한 범위로 제한한다.
 //
 //  스폰 전제 = **동의(grant)**. 서버는 grant 가 없으면 mintAppToken 에서 403 을 준다. 이 모듈이 그 403 을 받아
 //   동의 창을 띄우고, 동의하면 POST /apps/:id/grant(선언 상한 그대로 — 서버가 매니페스트 부분집합으로 고정)한 뒤
 //   **한 번** 재시도한다. 거절하면 조용히 멈춘다(세션 안 뜸).
 import { appIconSpecOf, type AppIconSpec } from './glass-icon.js';   // #4769 앱 아이콘 선언
 import { api, el, state, toast } from '../core.js';
+import { productOn } from '../lib/product-routes.js';
 import { runPrefs } from './run-picker.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
@@ -24,7 +25,7 @@ export interface SessionApp {
   version: string;
   scopes: string[];   // 매니페스트 선언 상한(동의 창 표시용)
   tools: string[];    // 〃 (permissions.tools ∪ ext_tools)
-  pages: Array<{ key: string; title: string }>;  // #1780 PR5 — ui.pages(있으면 UI 앱). 없으면 [](세션 앱).
+  pages: Array<{ key: string; title: string }>;  // #1780 PR5 — ui.pages(있으면 UI 앱). 없으면 [](열면 대화가 시작되는 앱).
   server: boolean;    // #4485 후속 — 매니페스트 web.server(서버가 화면을 만든다) — 화면 파일(pages)이 없어도 화면 앱이다(lib/app-screen hasAppScreen)
   tables: string[];   // #4225 — data.tables 이름. 있으면 세션에 붙여 AI 가 쓸 데이터가 있는 앱
   editMode: 'all' | 'members';   // #4225 누가 고칠 수 있나(app_save) — 기본 전원
@@ -58,18 +59,21 @@ export interface SessionApp {
   icon: AppIconSpec | null;   // #4769 — 매니페스트가 선언한 앱 아이콘(없으면 기본 그림)
 }
 
-/** 설치된 세션 앱 = status 'active' + enabled. 런치패드·앱서랍이 격자에 싣는다. 못 받으면 조용히 빈 목록(아래 fetchSessionApps 가 던지는 것을 삼킨다). */
-export async function listSessionApps(): Promise<SessionApp[]> {
+/** 설치된 앱 = status 'active' + enabled. 런치패드·앱서랍이 격자에 싣는다. 못 받으면 조용히 빈 목록(아래 fetchSessionApps 가 던지는 것을 삼킨다). */
+export async function listSessionApps(options?: { modules: boolean }): Promise<SessionApp[]> {
   // 앱 레지스트리가 아직 없는 배포(구버전)·권한 없음 등 — 조용히 빈 목록(런치패드는 화면앱만 보인다).
-  return fetchSessionApps().catch(() => []);
+  return fetchSessionApps(options).catch(() => []);
 }
 /** listSessionApps 와 같은 목록인데 **못 받으면 던진다**(#4878) — «빈 워크스페이스» 와 «못 받음» 을 갈라야 하는 자리(최근 줄 · 레일의 설치 앱 목록 — 못 받았다고 받아 둔 목록을 비우면 안 된다)가 쓴다. */
-export async function fetchSessionApps(): Promise<SessionApp[]> {
+export async function fetchSessionApps(options?: { modules: boolean }): Promise<SessionApp[]> {
   {
     const out: any = await api('/api/ui/apps');
-    const rows: any[] = Array.isArray(out?.apps) ? out.apps : [];
+    const rows: any[] = Array.isArray(out?.apps) ? [...out.apps] : [];
+    // 앱 목록과 새로 부여할 권한에는 제품만 보인다. 기존 인스턴스·저장한 주소를 열 때만 옛 모듈을 함께 읽는다.
+    if (options?.modules && Array.isArray(out?.modules)) rows.push(...out.modules);
     return rows
-      .filter((a) => a && a.status === 'active' && a.enabled !== false)
+      .filter((a) => a && a.status === 'active' && a.enabled !== false &&
+        (a.source?.kind !== 'builtin' || productOn(state.me, a.id)))
       .map((a) => {
         const perm = (a.manifest && a.manifest.permissions) || {};
         const tools = [...(perm.tools || []), ...(perm.ext_tools || [])].map(String);
@@ -121,7 +125,7 @@ let spawning = false;
 export function isSpawningApp(): boolean { return spawning; }
 
 /**
- * 앱 세션을 만든다. 성공하면 { id }, 사용자가 동의를 취소했거나 실패하면 null(이유는 toast).
+ * 이 앱의 도구만 쓰는 대화를 만든다. 성공하면 { id }, 사용자가 동의를 취소했거나 실패하면 null(이유는 toast).
  *  UI 중립 — **행선지는 호출자가 정한다**: 런치패드는 openAppSession 으로 #/s/<id> 로 간다.
  *  opts.projectId 를 주면 생성 요청 자체가 그 프로젝트 workspace와 DB 소속을 확정한다.
  */
@@ -137,7 +141,7 @@ export function ensureAppGrant(appId: string, title?: string): Promise<boolean> 
   const cur = grantInFlight.get(appId);
   if (cur) return cur;
   const run = (async (): Promise<boolean> => {
-    const app = (await listSessionApps()).find((a) => a.id === appId)
+    const app = (await listSessionApps({ modules: true })).find((a) => a.id === appId)
       || { id: appId, title: title || appId, version: '', scopes: [], tools: [], pages: [], server: false, tables: [], sites: [], net: [], notifications: false, chatSend: false, appCalls: [], projectFiles: [], workspaceFiles: [], appFolder: false,
         editMode: 'all' as const, editMembers: [], canEdit: false, installedBy: '', installedAt: 0, studio: null, ...appStateOf(null),
         instances: { project: 'optional' as const, multiplicity: 'multiple' as const }, system: null, source: {}, icon: null };
@@ -186,11 +190,11 @@ export async function spawnAppSession(
   } finally { spawning = false; }
 }
 
-/** 앱 세션을 열고 그 대화 화면(#/s/<id>)으로 간다 — 전역 런치패드용. */
+/** 이 앱의 도구만 쓰는 대화를 열고 그 화면(#/s/<id>)으로 간다 — 전역 런치패드용. */
 //  #6023 — 띄우기 전에 «어느 컴퓨터에서 열까요»(node-pick.ts). anchor 가 없으면 지금 초점이 있는 단추에 붙는다. 그만두면 false.
 export async function openAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string } & { anchor?: HTMLElement | null }): Promise<boolean> {
   const p = runPrefs();
-  const node = await pickRunNode(opts?.anchor || null, { title: '앱 세션 열기', name: opts?.title || appId, harness: await runAi(p) });
+  const node = await pickRunNode(opts?.anchor || null, { title: '대화 열기', name: opts?.title || appId, harness: await runAi(p) });
   if (node === null) return false;
   const s = await spawnAppSession(appId, { title: opts?.title, projectId: opts?.projectId, initialPrompt: opts?.initialPrompt, ...(typeof node === 'string' ? { node } : {}) });
   if (!s) return false;

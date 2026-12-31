@@ -6,7 +6,7 @@ interface Page { operations: Operation[]; next?: number | null }
 const size = 30;
 
 export function sessionTools(
-  picked: Set<string>, owners: Map<string, string>, appAllowed: (app: string) => boolean,
+  picked: Set<string>, owners: Map<string, string>, appAllowed: (app: string) => boolean, appOff: (app: string) => boolean,
   signal: AbortSignal, touched: () => void,
 ) {
   const input = el('input', { class: 'term-input', type: 'search', placeholder: '도구 이름 또는 ID', maxlength: 160,
@@ -23,7 +23,8 @@ export function sessionTools(
   const reason = (name: string): string => {
     if (seen.get(name)?.consent === false) return '앱 동의 필요';
     const app = owners.get(name);
-    return app && !appAllowed(app) ? '이번 대화에 연결한 앱의 도구만 고를 수 있습니다.' : '';
+    if (app) return appAllowed(app) ? '' : '이번 대화에 연결한 앱의 도구만 고를 수 있습니다.';
+    return appOff(seen.get(name)?.app ?? '') ? '이 대화에서 끈 앱의 도구입니다.' : '';
   };
   function item(name: string, checked: boolean): HTMLElement {
     const op = seen.get(name);

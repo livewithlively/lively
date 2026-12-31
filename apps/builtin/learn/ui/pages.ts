@@ -93,7 +93,7 @@ export function appsView(env: GuideEnv): { root: HTMLElement; pick: (id: string)
   };
   const root = el('div', { class: 'ga' },
     el('div', { class: 'ga-list' },
-      el('h1', { class: 'gd-h1 is-page', text: '앱' }),
+      el('h1', { class: 'gd-h1 is-page', text: '앱과 기능' }),
       ...APP_GROUPS.map((g) => {
         const list = APP_CARDS.filter((a) => a.group === g);
         return list.length ? el('section', { class: 'ga-group' }, el('h2', { text: g }), el('div', { class: 'ga-grid' }, ...list.map(card))) : null;

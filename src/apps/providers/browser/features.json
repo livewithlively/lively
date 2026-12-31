@@ -1,0 +1,33 @@
+{
+  "A7": {
+    "label": "웹 브라우저",
+    "packageKey": "browser",
+    "aliases": [
+      "passwords"
+    ],
+    "routes": [
+      "browser",
+      "passwords"
+    ],
+    "features": [
+      "browser_act",
+      "browser_capture_secret",
+      "browser_console",
+      "browser_dialog",
+      "browser_eval",
+      "browser_fill",
+      "browser_fill_secret",
+      "browser_handoff",
+      "browser_navigate",
+      "browser_read",
+      "browser_screenshot",
+      "browser_status",
+      "browser_tabs",
+      "browser_text",
+      "browser_upload",
+      "org_vault_set",
+      "vault_list",
+      "vault_save_ask"
+    ]
+  }
+}

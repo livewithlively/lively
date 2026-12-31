@@ -342,7 +342,7 @@ a:hover > .gh-h2-ic, a:hover > span > .gh-h2-ic { transform: translateX(3px); }
 .gh-last { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 20px; }
 .gh-apps { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; aspect-ratio: 16 / 9; min-width: 0; padding: 16px 18px 14px; border-radius: var(--d3-r5); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); transition: box-shadow var(--dur-2) var(--ease-out); }
 .gh-apps:hover { box-shadow: var(--d3-shadow-2); }
-.gh-apps-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.gh-apps-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .gh-apps-grid .gd-tile { width: auto; height: auto; min-width: 0; min-height: 0; border-radius: 9px; }
 .gh-apps-grid .gd-tile-ic { width: 46%; height: auto; aspect-ratio: 1; max-height: 70%; }
 .gh-apps-t { display: flex; align-items: center; gap: 2px; }

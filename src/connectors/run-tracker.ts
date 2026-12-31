@@ -10,11 +10,13 @@
 //   · 게이트웨이 재시작으로 고아가 된 running 행은 다음 시작 시 error 로 정리(2시간 기준).
 //   · (#3994 T3) 매니지드에선 수집을 게이트웨이 **밖** 일시 유닛(판)에서 돌린다 — run-unit.ts 머리말.
 //     그때 이 파일의 추적(trackRunChild)은 판 안 엔트리(job-entry)가 부르고, 게이트웨이는 기다리기·멈추기·치우기만 한다.
+import { dataStores } from "../db/data-stores.js";
 import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { buildChildEnv } from "./child-env.js";
 import { itemsPool, tenantBindingActive, tenantBindingSql, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { HttpError } from "../http-error.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
 import { initConnectorRunSchema } from "./run-schema.js";
 import type { JobRoute } from "./run-unit.js";   // 타입만 — run-unit 은 동적으로 부른다(아래 unitMod)
 
@@ -204,7 +206,7 @@ async function decideRunRoute(system: string, collectorId: number | null | undef
 
 /** run 로그에 한 줄 보탠다(tail 캡). onlyRunning 이면 이미 닫힌 행에는 안 쓴다. 실패는 삼킨다. */
 export async function appendRunLog(runId: number, text: string, o: { onlyRunning?: boolean } = {}): Promise<void> {
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `UPDATE connector_run SET log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text) WHERE id=$1${o.onlyRunning ? " AND status='running'" : ""}`,
     [runId, text]).catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run 로그 추가 실패(무시)"));
 }
@@ -213,6 +215,8 @@ export async function startConnectorRun(
   system: string,
   opts: { full?: boolean; trigger?: "cron" | "manual"; startedBy?: string | null; collectorId?: number | null } = {},
 ): Promise<StartRunResult> {
+  // 첫 수집·수동·예약 모두 같은 검사 뒤에 실행 행과 외부 계정을 사용한다.
+  await optionalAppGate.assertConnect();
   await ensureRunSchema();
 
   // ── 실행 범위(#1419 T1) — 이 run 이 무엇과 겹치면 안 되나. ──
@@ -227,7 +231,7 @@ export async function startConnectorRun(
   //  (#3994 T3) 판 실행(pid 없음)은 판 추적기가 1.5초마다 박동을 찍는다 — 끊겼다면 판이 죽었거나 DB 에 못 닿는다.
   //   행을 닫고 그 판에 **멈추라고 전한다**(이름이 run id 에서 나오므로 남의 판을 건드릴 수 없다).
   const ghostMarker = `\n[tracker] 추적 끊김(게이트웨이 재시작 등, 하트비트 ${Math.round(HEARTBEAT_STALE_MS / 1000)}s 무응답) — 정리됨. 커서 미전진이라 다음 run 이 재수집합니다.`;
-  const ghosts = await itemsPool.query(
+  const ghosts = await dataStores.brain(itemsPool).query(
     `UPDATE connector_run SET status='error', finished_at=now(),
             log = right(log || $3, ${LOG_CAP}), log_total = log_total + char_length($3::text)
      WHERE ${scopeSql} AND status='running' AND heartbeat_at < now() - interval '${Math.round(HEARTBEAT_STALE_MS / 1000)} seconds'
@@ -313,7 +317,7 @@ async function startRunInUnit(
     const memMb = Number(process.env.LIVELY_GATEWAY_JOB_MEM_MB) > 0 ? Number(process.env.LIVELY_GATEWAY_JOB_MEM_MB) : null;
     const launch = await u.launchRunUnit({ slug, codeRoot, job, env: u.jobEnvDoc(connectorChildEnv(system)), memMb });
     const insert = async (status: "running" | "error", log: string): Promise<void> => {
-      await client.query(
+      await dataStores.brain(client).query(
         `INSERT INTO connector_run(id, system, mode, trigger, started_by, collector_id, status, finished_at, log, log_total)
          VALUES($1,$2,$3,$4,$5,$6,$7, CASE WHEN $7='running' THEN NULL ELSE now() END, $8, char_length($8::text))`,
         [runId, system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null, status, log]);
@@ -353,7 +357,7 @@ async function startRunAsChild(
   const claim = await withTx(async (client): Promise<{ runningId: number } | { runId: number }> => {
     const runningId = await lockScopeAndFindRunning(client, scope);
     if (runningId !== null) return { runningId };
-    const ins = await client.query(
+    const ins = await dataStores.brain(client).query(
       `INSERT INTO connector_run(system, mode, trigger, started_by, collector_id) VALUES($1,$2,$3,$4,$5) RETURNING id`,
       [system, mode, opts.trigger ?? "cron", opts.startedBy ?? null, opts.collectorId ?? null]);
     return { runId: Number((ins.rows[0] as { id: string | number }).id) };
@@ -371,7 +375,7 @@ async function startRunAsChild(
   const child = spawn("node", args, { cwd: process.cwd(), env: connectorChildEnv(system), stdio: ["ignore", "pipe", "pipe"] });
   liveRuns.set(runId, { child, canceled: false });
   if (child.pid) {
-    await itemsPool.query(`UPDATE connector_run SET pid=$2 WHERE id=$1`, [runId, child.pid])
+    await dataStores.brain(itemsPool).query(`UPDATE connector_run SET pid=$2 WHERE id=$1`, [runId, child.pid])
       .catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run pid 기록 실패(무시)"));
   }
   const done = trackRunChild(runId, child, {
@@ -407,13 +411,13 @@ export function trackRunChild(runId: number, child: ChildProcess, o: TrackOpts):
     if (!buf) {
       // 새 로그가 없어도 생존 신호는 남긴다 — 유령 판정(heartbeat stale)의 기준선.
       flushing = flushing.then(() =>
-        itemsPool.query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runId])
+        dataStores.brain(itemsPool).query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runId])
           .then(() => undefined).catch(() => undefined));
       return flushing;
     }
     const chunk = buf; buf = "";
     flushing = flushing.then(() =>
-      itemsPool.query(
+      dataStores.brain(itemsPool).query(
         `UPDATE connector_run SET log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text), heartbeat_at=now() WHERE id=$1`,
         [runId, chunk])
         .then(() => undefined)
@@ -457,7 +461,7 @@ export function trackRunChild(runId: number, child: ChildProcess, o: TrackOpts):
         } catch { /* 조회 실패 무시 */ }
         const ok = code === 0;
         // 정상 완주(exit 0)는 취소 플래그보다 우선 — kill 직전에 이미 끝난 run 을 canceled 로 오기록하지 않게(리뷰 지적).
-        await itemsPool.query(
+        await dataStores.brain(itemsPool).query(
           `UPDATE connector_run SET status=$2, exit_code=$3, finished_at=now(), stats=$4::jsonb WHERE id=$1${o.guardFinal ? " AND status='running'" : ""}`,
           [runId, ok ? "ok" : canceled ? "canceled" : "error", code, stats == null ? null : JSON.stringify(stats)])
           .catch((e) => logger.warn({ e: (e as Error)?.message, runId }, "connector_run 종료 기록 실패"));
@@ -502,7 +506,7 @@ export function watchRunUnit(runId: number, slug: string, o: { everyMs?: number 
             const tail = live === false ? await u.runUnitStderrTail(slug, runId) : "";
             const reason = live === false ? u.jobGoneReason(st) : `판 상태를 읽지 못한 채 박동이 ${Math.round(quiet / 60000)}분 끊겼다`;
             const marker = `\n[tracker] ${reason}${tail ? ` — stderr: ${tail.slice(-1500)}` : ""}. 커서 미전진이라 다음 run 이 재수집합니다.`;
-            const upd = await itemsPool.query(
+            const upd = await dataStores.brain(itemsPool).query(
               `UPDATE connector_run SET status='error', finished_at=now(),
                       log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text)
                WHERE id=$1 AND status='running'`, [runId, marker]);
@@ -564,7 +568,7 @@ export async function recoverOrphanConnectorRuns(): Promise<void> {
         : "부팅 스윕 — 살아 있는 수집 판을 이어받는다(판 추적기가 기록을 잇는다)");
       continue;
     }
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE connector_run SET status='error', finished_at=now(),
               log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text)
        WHERE id=$1 AND status='running'`, [g.id, marker])
@@ -584,7 +588,7 @@ export async function cancelConnectorRun(id: number, actor?: string | null): Pro
   const live = liveRuns.get(id);
   if (live) {
     live.canceled = true;
-    await itemsPool.query(
+    await dataStores.brain(itemsPool).query(
       `UPDATE connector_run SET log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text) WHERE id=$1`,
       [id, `\n[tracker] ${who} 요청 — 프로세스 종료`]).catch(() => undefined);
     try { live.child.kill("SIGKILL"); } catch { /* 이미 종료 */ }
@@ -593,7 +597,7 @@ export async function cancelConnectorRun(id: number, actor?: string | null): Pro
   await killIfRunSync(row.pid, row.system);
   // status='running' 가드 — 자연 종료(close 기록)와 경합해도 완주 결과를 canceled 로 덮지 않는다(리뷰 지적).
   const marker = row.pid ? `\n[tracker] ${who}(추적 부모 부재 — 직접 정리)` : `\n[tracker] ${who} — 판에 정지를 전한다`;
-  const upd = await itemsPool.query(
+  const upd = await dataStores.brain(itemsPool).query(
     `UPDATE connector_run SET status='canceled', finished_at=now(),
             log = right(log || $2, ${LOG_CAP}), log_total = log_total + char_length($2::text)
      WHERE id=$1 AND status='running'`, [id, marker]);

@@ -37,17 +37,16 @@ ok('④ 목록을 찾기 잣대로 거르지 않는다 — lib/find.ts 를 사�
 // ── `/` 를 가로채지 않는다 (P1-6 「세션 안 / 입력 시 사이드바 검색 열림」) ────
 ok('⑤ 키 핸들러가 `/` 를 보지 않는다',
   !/e\.key !== '\/'/.test(code) && !/e\.key === '\/'/.test(code));
-ok('⑥ 남은 사이드바 키는 Esc(정리 끝내기) 하나다',
-  /function bindSideKeys\(\)/.test(code) && /e\.key === 'Escape' && tidyOn/.test(code));
+ok('⑥ 사이드바가 화면 전체에서 듣는 키는 Esc(열린 줄 메뉴 닫기) 하나다',
+  (code.match(/(?:document|window)\.addEventListener\('key/g) || []).length === 1
+    && /document\.addEventListener\('keydown', \(e\) => \{\s*if \(e\.key !== 'Escape'\) return;/.test(code));
 
 // ── 남은 렌즈는 그대로 — 회의가 «유지»라고 적은 것들 ─────────────────────────
 ok('⑦ 프로젝트 묶기 토글은 남아 있다',
   /function axisBtn\(\)/.test(code) && /axisBtn\(\)/.test(code));
-ok('⑧ 상태 필터(팝오버)는 남아 있다',
-  /function filterBtn\(/.test(code) && /stateFilter/.test(code));
-ok('⑨ 프로젝트 줄 그리기에서 «찾기에 걸렸으니 펴 준다» 인자가 사라졌다',
-  (code.match(/projRow\(r, stateOf\(r\), pastOf\(r\), activeKey, selectedPk\)/g) || []).length === 2
-    && !/hitInside/.test(code));
+ok('⑧ 상태로 나눠 보는 길은 [AI 세션] 사이드바의 «상태별» 묶기에 있다',
+  /SESS_GROUP_BYS\.filter\(/.test(code) && /key: 'state', label: '상태별'/.test(readFileSync(path.join(root, 'web/lib/sess-all.ts'), 'utf8')));
+ok('⑨ «찾기에 걸렸으니 펴 준다» 인자가 없다', !/hitInside/.test(code));
 
 // ── 되풀이 금지 — 「지난 세션」 펼침은 기억하지 않는다 ────────────────────────
 //  원준 2026-08-24: "난 연 적이 없는데 지멋대로 펼쳐져 있어". 이번 변경(방금 멈춘 것은 접지 않는다)이

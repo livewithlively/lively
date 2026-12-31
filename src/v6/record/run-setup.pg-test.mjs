@@ -95,11 +95,13 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const spent = async (o, results) => { const id = Number((await run(o))[0].id); for (const [i, result] of results.entries()) { const seg = Number((await sql(W1, `INSERT INTO org_agent_run_segment(run_id, n, why, state, executor) VALUES ($1, $2, 'start', 'ended', 'job') RETURNING id`, [id, i + 1]))[0].id);
     if (result !== undefined) await sql(W1, `INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, reaped, run_segment, result) VALUES ('done', 'boss', 'api_key', '/w', 'p', 60, true, $1, $2::jsonb)`, [seg, JSON.stringify(result)]); } return id; };
   const use = (i, o, c) => ({ usage: { input_tokens: i, output_tokens: o, cache_read_input_tokens: 90000 }, cost_usd: c }), W = { conv: cW, state: "done", scope: "group", mode: "autonomous" }, T = (title) => ({ agentKey: "closed", routine: "daily", title });
+  const codex = (i, cached, wrote, o) => ({ usage: { input_tokens: i, cached_input_tokens: cached, cache_write_input_tokens: wrote, output_tokens: o } });
+  await spent({ ...W, work: T("코덱스로 돈 일"), ago: 1 }, [codex(5000, 4000, 300, 7), codex(10, 4000, 0, 2)]);
   await spent({ ...W, work: T("두 번에 나눠 돈 일"), ago: 0.9 }, [use(10, 2000, 0.25), use(5, 1000, 0.5)]); await spent({ ...W, work: T("기록이 지워진 일"), ago: 0.8 }, [undefined]); await spent({ ...W, work: T("꼴이 이상한 일"), ago: 0.7 }, [{ usage: { input_tokens: "많이", output_tokens: null }, cost_usd: "비쌈" }, null, { usage: [] }]);
   await spent({ conv: cDm, state: "done", scope: "person", mode: "personal", ago: 0.6 }, [use(1, 700, 0.75)]); await spent({ ...W, work: { ...T("남의 일"), agentKey: "liv" }, key: "liv", ago: 0.5 }, [use(1, 99999, 99)]);
-  const used = async (who, admin) => (await see(who, admin)).runs.slice(0, 4).map((r) => [r.label, r.tokens, r.cost_usd]), WORK = [["꼴이 이상한 일", null, null], ["기록이 지워진 일", null, null], ["두 번에 나눠 돈 일", 3015, 0.75]];
+  const used = async (who, admin) => (await see(who, admin)).runs.slice(0, 5).map((r) => [r.label, r.tokens, r.cost_usd]), WORK = [["꼴이 이상한 일", null, null], ["기록이 지워진 일", null, null], ["두 번에 나눠 돈 일", 3015, 0.75], ["코덱스로 돈 일", 709, null]];
   const u = { sp: await used("sp"), boss: await used("boss", true), u2: await used("u2") };
-  chk("★ R3 맡긴 일이 쓴 토큰과 비용은 이어 돈 구간까지 더해 보인다 · 기록이 없거나 이상하면 비운다 · 대화가 쓴 것은 책임자와 관리자에게만 보인다", eq(u.sp, [["1:1 대화", 701, 0.75], ...WORK]) && eq(u.boss, u.sp) && eq(u.u2, [["1:1 대화", null, null], ...WORK]), u);
+  chk("★ R3 맡긴 일이 쓴 토큰과 비용은 이어 돈 구간까지 더해 보인다 · 입력은 하네스와 관계없이 캐시를 뺀 것이다 · 기록이 없거나 이상하면 비운다 · 대화가 쓴 것은 책임자와 관리자에게만 보인다", eq(u.sp, [["1:1 대화", 701, 0.75], ...WORK]) && eq(u.boss, u.sp) && eq(u.u2, [["1:1 대화", null, null], ...WORK]), u);
 
   //  #6745 어느 계정으로 왜 — 마지막 구간의 것. 로그인한 적이 없어 지나친 것은 까닭이 아니다.
   const acct = (id, provider = "anthropic") => ({ kind: "login", provider, id }), noted = async (o, notes) => { const id = Number((await run(o))[0].id); for (const [i, n] of notes.entries()) await sql(W1, `INSERT INTO org_agent_run_segment(run_id, n, why, state, executor, account) VALUES ($1, $2, 'start', 'ended', 'job', $3::jsonb)`, [id, i + 1, n ? JSON.stringify(n) : null]); return id; };
@@ -154,6 +156,11 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
       h8.r.ok && h8.r.policy.setup.model === null && h8.r.policy.instructions.includes("h8-all")
       && !/h8-claude|h8-codex/.test(h8.r.policy.instructions), h8.r.ok && h8.r.policy.setup.model);
     const claude = { harness: "claude", hooks: true }, codex = { harness: "codex", hooks: false };
+    const evaluate=(runId,harness)=>inW(W1,()=>P.resolvePolicy({...h8.input,runId,boundHarness:harness}));
+    const fixed=await evaluate("h8-auto-codex","codex");
+    chk("H8f 배정한 계정의 하네스를 확인하고 실제 실을 스킬만 안내한다",
+      fixed.ok && fixed.policy.kitHarness==="codex" && fixed.policy.instructions.includes("h8-codex") &&
+      !fixed.policy.instructions.includes("h8-claude") && !fixed.policy.instructions.includes("h8-guarded"));
     const selected = async (can) => (await inW(W1, () => P.runSkills(h8.id, can)))
       .map((s) => s.id).filter((id) => id.startsWith("h8-")).sort().join();
     const lists = [await selected(claude), await selected(codex), await selected(claude)];
@@ -171,6 +178,9 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
       let blocked;
       try {
         // 실행 정책이 거절하거나, 남은 훅을 본 작업 실행기가 시작을 거절한다.
+        const first=await evaluate("h8-required-"+id,"codex");
+        chk("H8f 지정한 훅 없이는 계정이 정해진 순간부터 실행을 거절한다 "+id,
+          !first.ok && first.code==="policy_denied" && /훅/.test(first.message));
         const next = await files(codex);
         blocked = !!next.hooks && Object.keys(next.hooks).length > 0;
       } catch (e) {

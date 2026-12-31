@@ -7,6 +7,7 @@
 //   **영영 안 생겼고** 모든 수집기가 연결 직후부터 실패했다(화면은 «수집 중»). #1750 의 수정(introspection)은
 //   표가 이미 있던 dev 에서만 성립했다. 소유자가 치는 체인에 넣으면 registry·단일 어느 쪽이든 부팅 때 생긴다.
 //   ensureTenantColumn **앞**에서 불러야 같은 체인에서 tenant_id·격리 정책이 붙는다.
+import { schemaClient } from "../db/schema-programs.js";
 import { itemsPool } from "../db/client.js";
 
 export const CONNECTOR_RUN_DDL = `
@@ -37,5 +38,6 @@ export const CONNECTOR_RUN_DDL = `
 
 /** 소유자 역으로 표를 보장한다(멱등) — 스키마 체인과 run-tracker 의 지연 생성이 같은 문장을 친다. */
 export async function initConnectorRunSchema(): Promise<void> {
-  await itemsPool.query(CONNECTOR_RUN_DDL);
+  const pool=schemaClient("connectors/run-schema",itemsPool);
+  await pool.query(CONNECTOR_RUN_DDL);
 }

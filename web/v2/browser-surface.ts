@@ -9,9 +9,11 @@
 //  브라우저는 자기 안에 또 브라우저를 주지 않는다. 그건 우리가 못 고치는 것이므로 **없는 척하지 않고 접는다**:
 //  능력이 있으면 안에서 열고, 없으면 "새 탭에서 열기" 로 정직하게 내보낸다.
 //  능력 감지는 기능 유무(`livelyDesktop.browserSurface`)로 한다 — 플랫폼·UA 로 추측하지 않는다(구 앱·새 웹 조합에서 어긋난다).
-import { anchoredPopover, el, featureOn, toast } from '../core.js';
+import { anchoredPopover, el, featureOn, state, toast } from '../core.js';
+import { productOn } from '../lib/product-routes.js';
 import { newTabUrl, registerAppGuest } from './browser-tabs.js';
-import { requestOpenRoute } from './ctx-registry.js';
+import { leaveAppScreen, openAppScreen } from '../app-ui.js';
+import { appPropertiesButton } from './app-properties.js';
 import { webTabName } from './web-url.js';
 import { confirmDialog } from '../ui-primitives.js';
 
@@ -51,6 +53,7 @@ export function toUrl(input: string): string {
 
 export interface SurfaceOpts {
   url: string;           // 처음 열 주소
+  passwordRoute?: string;
   title?: string;        // 머리에 적을 이름
   onUrl?: (url: string) => void; // AppInstance 복원 상태 등 호스트가 현재 주소를 기록할 때
 }
@@ -66,20 +69,47 @@ interface AppTab {
 
 // 탭마다 주소줄과 webview를 한 번만 붙인다. webview를 옮기거나 다시 붙이면 입력값과 방문 기록이 사라진다.
 // 데스크톱은 모든 webview에 곁칸과 동일한 브라우저 파티션과 로그인 감지 preload를 적용한다.
+// 암호 편집기는 한 번에 한 화면에서만 활성화한다. 브라우저 탭의 문서와 주소는 그대로 둔다.
+let dismissPasswordPanel: (() => void) | undefined;
 export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(): void } {
   const live = hasBrowserSurface();
   const ext = extBridge();
   const tabs: AppTab[] = [];
   let active: AppTab | undefined;
+  let passwordPanel: HTMLElement | undefined;
+  const manage = featureOn('vault') && productOn(state.me, 'passwords') ? el('button', {
+    class: 'btn-text', type: 'button', text: '암호 관리', 'aria-pressed': 'false',
+    onclick: () => passwordPanel ? hidePasswords() : showPasswords(),
+  }) as HTMLButtonElement : null;
   const list = el('div', { class: 'v2-bs-list', role: 'group', 'aria-label': '열린 탭' });
   const strip = el('div', { class: 'v2-bs-strip' }, list,
     el('button', { class: 'v2-bs-add', type: 'button', glyph: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
     el('span', { class: 'v2-bs-acts' },
-      live && featureOn('vault') ? el('button', { class: 'btn-text', type: 'button', text: '암호 관리',
-        title: '우측 사이드바의 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
+      manage,
       ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
-        onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null));
+        onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null,
+      appPropertiesButton('browser', '웹 브라우저')));
   const root = el('div', { class: 'v2-app v2-bs' }, strip);
+  function hidePasswords(): void {
+    if (!passwordPanel) return;
+    leaveAppScreen(passwordPanel);
+    passwordPanel.remove();
+    passwordPanel = undefined;
+    if (dismissPasswordPanel === hidePasswords) dismissPasswordPanel = undefined;
+    manage?.setAttribute('aria-pressed', 'false');
+    if (active) { active.panel.hidden = false; active.pick.setAttribute('aria-pressed', 'true'); }
+  }
+  function showPasswords(): void {
+    dismissPasswordPanel?.();
+    const panel: HTMLElement = el('section', { class: 'v2-bs-panel v2-bs-settings', 'aria-label': '암호 관리 설정' });
+    passwordPanel = panel;
+    dismissPasswordPanel = hidePasswords;
+    root.append(panel);
+    if (active) { active.panel.hidden = true; active.pick.setAttribute('aria-pressed', 'false'); }
+    manage?.setAttribute('aria-pressed', 'true');
+    void openAppScreen(panel, 'passwords', { route: () => opts.passwordRoute || '#/passwords', classic: false },
+      () => passwordPanel === panel);
+  }
   const reveal = (): void => {
     if (!active || !list.clientWidth) return;
     const rect = active.item.getBoundingClientRect();
@@ -91,6 +121,7 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
   resize.observe(list);
 
   function select(tab: AppTab): void {
+    hidePasswords();
     if (active && active !== tab) {
       active.panel.hidden = true;
       active.pick.setAttribute('aria-pressed', 'false');
@@ -239,8 +270,10 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     if (!start) addr.focus();
   }
 
-  add(toUrl(opts.url) || 'https://www.google.com/');
+  add(opts.passwordRoute ? '' : toUrl(opts.url) || 'https://www.google.com/');
+  if (opts.passwordRoute) showPasswords();
   return { root, destroy() {
+    hidePasswords();
     resize.disconnect();
     for (const tab of tabs) tab.release();
     active = undefined;

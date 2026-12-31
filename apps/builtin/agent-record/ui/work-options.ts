@@ -1,18 +1,42 @@
 // 한 업무와 그 업무를 부르는 규칙에서 이어받을 값과 직접 고른 값을 구별한다.
 import { el } from '@lively/ui';
 import { handGroups, handUsed } from './access-model.js';
-import { lab, sel } from './atoms.js';
+import { lab, sel, who } from './atoms.js';
+import { workLimits } from './work-limits.js';
 import { RUN_MODELS, RUN_EFFORTS, distinctAppTitles, withNow, type SpecLike, type WorkApp, type WorkOptions } from './model.js';
 
 type Scope = '업무' | '호출';
 export interface Preview { values?: WorkOptions }
+export interface WorkManagement { independent: boolean; requested_by: string | null }
+
+export function managementLine(info?: WorkManagement): HTMLElement | null {
+  const text = [info?.independent && '독립 실행', info?.requested_by && '변경 요청자 · ' + who(info.requested_by)]
+    .filter(Boolean).join(' · ');
+  return text ? el('small', { class: 'ag-rt-s', text }) : null;
+}
+
+// 미리보기에서 추가 승인이 필요한 경우에는 같은 변경을 곧바로 저장할 수 있다고 표시하지 않는다.
+export function workApproval(allowed: boolean) {
+  let reviewed: string | undefined;
+  return {
+    direct: (patch: unknown) => allowed && reviewed !== JSON.stringify(patch),
+    decided(patch: unknown, decision: 'apply' | 'review') {
+      reviewed = decision === 'review' ? JSON.stringify(patch) : undefined;
+    },
+  };
+}
 
 /** 미리보기에서 실제로 계산한 값만 표시한다. 권한이나 최종 도구의 수를 여기서 추정하지 않는다. */
 export function executionSummary(info?: Preview | null): string {
   const v = info?.values;
   if (!v) return '';
   return [v.model, RUN_EFFORTS.find(x => x.value && x.value === v.effort)?.label,
-    v.readOnly && '읽기 전용', v.completion && '완료 기준 · ' + v.completion].filter(Boolean).join(' · ');
+    v.readOnly && '읽기 전용', v.groupBy === 'request' ? '요청별' : v.groupBy === 'duty' ? '업무별' : '',
+    v.resultTarget === 'record' ? '실행 이력' : v.resultTarget === 'sponsor' ? '책임자에게 이력 알림' : '',
+    v.node === 'workspace' ? '웍스' : v.node?.startsWith('node:') ? '컴퓨터 ' + v.node.slice(5) : '',
+    v.resources?.memoryMb ? '메모리 ' + v.resources.memoryMb + 'MB' : '',
+    v.timeoutSec ? '시간 상한 ' + v.timeoutSec + '초' : '',
+    v.completion && '완료 기준 · ' + v.completion].filter(Boolean).join(' · ');
 }
 
 export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLike = {}, apps?: WorkApp[],
@@ -26,6 +50,7 @@ export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLi
     before.completion ?? '') as HTMLTextAreaElement;
   const readonly = el('input', { type: 'checkbox', class: 'ag-sw', 'aria-label': scope + ' 읽기 전용' }) as HTMLInputElement;
   readonly.checked = before.readOnly === true;
+  const limits = workLimits(scope, before, spec, inherited, readonly);
   const mode = sel([{ value: 'default', label: '기본값' }, { value: 'pick', label: '도구 선택' }],
     before.tools === undefined ? 'default' : 'pick', scope + ' 도구');
   const selection = new Set(before.tools ?? []);
@@ -110,13 +135,14 @@ export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLi
   const fields = el('fieldset', { class: 'ag-trigger-form ag-rts' },
     el('div', { class: 'ag-f-row' }, duty ? lab('모델', model) : lab('도구', mode),
       duty ? lab('추론 강도', effort) : null, lab('읽기 전용', readonly)),
-    duty ? lab('완료 기준', completion) : null,
+    limits.view, duty ? lab('완료 기준', completion) : null,
     appAvailable ? lab('설치 앱', appMode) : null, appAvailable ? appPicks : null,
     duty ? lab('도구', mode) : null, picks) as HTMLFieldSetElement;
   const view = el('details', { class: 'ag-asset-g ag-work-options' }, el('summary', {}, '고급 실행 옵션'), fields) as HTMLElement;
   const changes = (): { execution?: WorkOptions | null } => {
     // 화면에 없는 자산 · 목표 · 응답 방식과 아직 목록에 없는 기존 선택도 그대로 보낸다.
     const next = { ...before };
+    limits.apply(next);
     if (duty) {
       if (model.value) next.model = model.value; else delete next.model;
       if (effort.value) next.effort = effort.value; else delete next.effort;
@@ -146,5 +172,5 @@ export function workOptions(scope: Scope, before: WorkOptions = {}, spec: SpecLi
     if (JSON.stringify(next) === JSON.stringify(before)) return {};
     return { execution: duty && !Object.keys(next).length ? null : next };
   };
-  return { view, fields, changes, changeDuty: (changed: boolean) => { dutyChanged = changed; refresh(); } };
+  return { view, fields, changes, valid: limits.valid, changeDuty: (changed: boolean) => { dutyChanged = changed; refresh(); } };
 }

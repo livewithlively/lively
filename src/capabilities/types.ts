@@ -40,7 +40,7 @@ export interface CapabilityCtx {
 // REST 마운트 1개 — paths 배열로 기존 alias(propose/confirm 이중 경로 등)를 표현.
 // parse 가 req(query/params/body)를 handler 입력으로 변환하며, 검증 실패 시 HttpError throw.
 export interface RestMount {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PUT";
   paths: string[];
   parse(req: express.Request): Record<string, unknown>;
 }

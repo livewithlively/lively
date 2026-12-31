@@ -2,6 +2,7 @@
 //  태그·시간추적·체크리스트·의존성·댓글/활동피드. 모달의 좌(필드/하위) + 우(Activity)를 한 번에 조립한다.
 //  댓글 = task_comment(task_id=task) [전용 테이블, 프로젝트 #183], 시스템이벤트 = org_content_audit(entity='project') diff —
 //  시스템이벤트는 전용 테이블 없이 전 이력 포착(schema.ts ⑧·⑪ 참조). 사람 식별자(member/assignee/actor)=org_member.id.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 import { type WriteCtx } from "./content-audit.js";
@@ -119,19 +120,19 @@ export async function addTaskTag(taskId: number, input: { tagId?: number; name?:
   if (tagId == null) {
     const name = (input.name ?? "").trim();
     if (!name) throw new Error("태그 이름이 필요합니다");
-    const row: any = await one(itemsPool,
+    const row: any = await one(dataStores.projects(itemsPool),
       `INSERT INTO task_tag(name, color) VALUES($1,$2)
        ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET color=COALESCE(EXCLUDED.color, task_tag.color)
        RETURNING id`, [name, input.color ?? null]);
     tagId = row.id;
   } else if (input.color !== undefined) {
-    await itemsPool.query(`UPDATE task_tag SET color=$2 WHERE id=$1`, [tagId, input.color]);
+    await dataStores.projects(itemsPool).query(`UPDATE task_tag SET color=$2 WHERE id=$1`, [tagId, input.color]);
   }
-  await itemsPool.query(`INSERT INTO task_tag_link(task_id, tag_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [taskId, tagId]);
+  await dataStores.projects(itemsPool).query(`INSERT INTO task_tag_link(task_id, tag_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, [taskId, tagId]);
   return getTaskTags(taskId);
 }
 export async function removeTaskTag(taskId: number, tagId: number): Promise<any[]> {
-  await itemsPool.query(`DELETE FROM task_tag_link WHERE task_id=$1 AND tag_id=$2`, [taskId, tagId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_tag_link WHERE task_id=$1 AND tag_id=$2`, [taskId, tagId]);
   return getTaskTags(taskId);
 }
 // 태그 레지스트리 수정 — 이름/색 변경(모든 태스크에 반영). 이름은 대소문자무시 유일(중복 시 에러).
@@ -140,11 +141,11 @@ export async function updateTag(tagId: number, patch: { name?: string; color?: s
   if (patch.name !== undefined) { const nm = String(patch.name).trim(); if (!nm) throw new Error('이름은 비울 수 없습니다'); params.push(nm.slice(0, 40)); sets.push(`name=$${params.length}`); }
   if (patch.color !== undefined) { params.push(patch.color); sets.push(`color=$${params.length}`); }
   if (!sets.length) return one(itemsPool, `SELECT id, name, color FROM task_tag WHERE id=$1`, [tagId]);
-  return one(itemsPool, `UPDATE task_tag SET ${sets.join(', ')} WHERE id=$1 RETURNING id, name, color`, params);
+  return one(dataStores.projects(itemsPool), `UPDATE task_tag SET ${sets.join(', ')} WHERE id=$1 RETURNING id, name, color`, params);
 }
 // 태그 레지스트리 삭제 — task_tag_link 는 FK CASCADE 로 정리(모든 태스크에서 제거).
 export async function deleteTag(tagId: number): Promise<{ id: number }> {
-  await itemsPool.query(`DELETE FROM task_tag WHERE id=$1`, [tagId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_tag WHERE id=$1`, [tagId]);
   return { id: tagId };
 }
 
@@ -165,13 +166,13 @@ export async function startTimer(taskId: number, member: string | null): Promise
   const existing: any = await one(itemsPool,
     `SELECT id FROM task_time_entry WHERE task_id=$1 AND member IS NOT DISTINCT FROM $2 AND ended_at IS NULL`, [taskId, member]);
   if (!existing) {
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `INSERT INTO task_time_entry(task_id, member, started_at, source) VALUES($1,$2,now(),'timer')`, [taskId, member]);
   }
   return getTaskTime(taskId);
 }
 export async function stopTimer(taskId: number, member: string | null): Promise<any> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `UPDATE task_time_entry
        SET ended_at=now(), duration_seconds=GREATEST(0, EXTRACT(EPOCH FROM (now()-started_at))::int)
      WHERE task_id=$1 AND member IS NOT DISTINCT FROM $2 AND ended_at IS NULL`, [taskId, member]);
@@ -179,13 +180,13 @@ export async function stopTimer(taskId: number, member: string | null): Promise<
 }
 export async function addManualTime(taskId: number, member: string | null, seconds: number, note: string | null): Promise<any> {
   const s = Math.max(1, Math.floor(seconds));
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `INSERT INTO task_time_entry(task_id, member, started_at, ended_at, duration_seconds, note, source)
      VALUES($1,$2, now() - make_interval(secs => $3::int), now(), $3::int, $4, 'manual')`, [taskId, member, s, note ?? null]);
   return getTaskTime(taskId);
 }
 export async function deleteTimeEntry(taskId: number, entryId: number): Promise<any> {
-  await itemsPool.query(`DELETE FROM task_time_entry WHERE id=$1 AND task_id=$2`, [entryId, taskId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_time_entry WHERE id=$1 AND task_id=$2`, [entryId, taskId]);
   return getTaskTime(taskId);
 }
 
@@ -202,15 +203,15 @@ export async function getTaskChecklists(taskId: number): Promise<any[]> {
 }
 export async function createChecklist(taskId: number, name: string): Promise<any[]> {
   const m: any = await one(itemsPool, `SELECT COALESCE(MAX(sort),-1)+1 AS n FROM task_checklist WHERE task_id=$1`, [taskId]);
-  await itemsPool.query(`INSERT INTO task_checklist(task_id, name, sort) VALUES($1,$2,$3)`, [taskId, name.trim() || "체크리스트", m.n]);
+  await dataStores.projects(itemsPool).query(`INSERT INTO task_checklist(task_id, name, sort) VALUES($1,$2,$3)`, [taskId, name.trim() || "체크리스트", m.n]);
   return getTaskChecklists(taskId);
 }
 export async function renameChecklist(taskId: number, checklistId: number, name: string): Promise<any[]> {
-  await itemsPool.query(`UPDATE task_checklist SET name=$2 WHERE id=$1 AND task_id=$3`, [checklistId, name.trim() || "체크리스트", taskId]);
+  await dataStores.projects(itemsPool).query(`UPDATE task_checklist SET name=$2 WHERE id=$1 AND task_id=$3`, [checklistId, name.trim() || "체크리스트", taskId]);
   return getTaskChecklists(taskId);
 }
 export async function deleteChecklist(taskId: number, checklistId: number): Promise<any[]> {
-  await itemsPool.query(`DELETE FROM task_checklist WHERE id=$1 AND task_id=$2`, [checklistId, taskId]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_checklist WHERE id=$1 AND task_id=$2`, [checklistId, taskId]);
   return getTaskChecklists(taskId);
 }
 export async function addChecklistItem(taskId: number, checklistId: number, name: string): Promise<any[]> {
@@ -218,7 +219,7 @@ export async function addChecklistItem(taskId: number, checklistId: number, name
   const own: any = await one(itemsPool, `SELECT 1 FROM task_checklist WHERE id=$1 AND task_id=$2`, [checklistId, taskId]);
   if (!own) throw new Error("체크리스트를 찾을 수 없습니다");
   const m: any = await one(itemsPool, `SELECT COALESCE(MAX(sort),-1)+1 AS n FROM task_checklist_item WHERE checklist_id=$1`, [checklistId]);
-  await itemsPool.query(`INSERT INTO task_checklist_item(checklist_id, name, sort) VALUES($1,$2,$3)`, [checklistId, name.trim(), m.n]);
+  await dataStores.projects(itemsPool).query(`INSERT INTO task_checklist_item(checklist_id, name, sort) VALUES($1,$2,$3)`, [checklistId, name.trim(), m.n]);
   return getTaskChecklists(taskId);
 }
 export async function updateChecklistItem(taskId: number, itemId: number, patch: { name?: string; done?: boolean; assignee?: string | null }): Promise<any[]> {
@@ -229,7 +230,7 @@ export async function updateChecklistItem(taskId: number, itemId: number, patch:
   if (patch.assignee !== undefined) set("assignee", patch.assignee);
   if (sets.length) {
     vals.push(itemId);
-    await itemsPool.query(
+    await dataStores.projects(itemsPool).query(
       `UPDATE task_checklist_item SET ${sets.join(", ")}
        WHERE id=$${vals.length} AND checklist_id IN (SELECT id FROM task_checklist WHERE task_id=$${vals.length + 1})`,
       [...vals, taskId]);
@@ -237,7 +238,7 @@ export async function updateChecklistItem(taskId: number, itemId: number, patch:
   return getTaskChecklists(taskId);
 }
 export async function deleteChecklistItem(taskId: number, itemId: number): Promise<any[]> {
-  await itemsPool.query(
+  await dataStores.projects(itemsPool).query(
     `DELETE FROM task_checklist_item WHERE id=$1 AND checklist_id IN (SELECT id FROM task_checklist WHERE task_id=$2)`,
     [itemId, taskId]);
   return getTaskChecklists(taskId);
@@ -256,14 +257,14 @@ export async function addTaskLink(fromTask: number, toTask: number, type: string
   if (!recip) throw new Error("type 이 올바르지 않습니다");
   const exists: any = await one(itemsPool, `SELECT 1 FROM project WHERE id=$1 AND level IN ('task','subtask')`, [toTask]);
   if (!exists) throw new Error("연결할 작업을 찾을 수 없습니다");
-  await itemsPool.query(`INSERT INTO task_link(from_task, to_task, type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [fromTask, toTask, type]);
-  await itemsPool.query(`INSERT INTO task_link(from_task, to_task, type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [toTask, fromTask, recip]);
+  await dataStores.projects(itemsPool).query(`INSERT INTO task_link(from_task, to_task, type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [fromTask, toTask, type]);
+  await dataStores.projects(itemsPool).query(`INSERT INTO task_link(from_task, to_task, type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [toTask, fromTask, recip]);
   return getTaskLinks(fromTask);
 }
 export async function removeTaskLink(fromTask: number, toTask: number, type: string): Promise<any[]> {
   const recip = RECIP[type] ?? null;
-  await itemsPool.query(`DELETE FROM task_link WHERE from_task=$1 AND to_task=$2 AND type=$3`, [fromTask, toTask, type]);
-  if (recip) await itemsPool.query(`DELETE FROM task_link WHERE from_task=$1 AND to_task=$2 AND type=$3`, [toTask, fromTask, recip]);
+  await dataStores.projects(itemsPool).query(`DELETE FROM task_link WHERE from_task=$1 AND to_task=$2 AND type=$3`, [fromTask, toTask, type]);
+  if (recip) await dataStores.projects(itemsPool).query(`DELETE FROM task_link WHERE from_task=$1 AND to_task=$2 AND type=$3`, [toTask, fromTask, recip]);
   return getTaskLinks(fromTask);
 }
 // 연결 후보 — 같은 프로젝트의 다른 task/subtask 검색(이름 부분일치). 이미 연결된 건 프론트가 거른다.
@@ -289,7 +290,7 @@ export async function postComment(taskId: number, text: string, ctx?: WriteCtx, 
     const ok = await one(itemsPool, `SELECT 1 AS x FROM task_comment WHERE id=$1 AND task_id=$2 AND reply_to IS NULL`, [parentId, taskId]);
     if (ok) parent = parentId;
   }
-  const ins = await itemsPool.query(
+  const ins = await dataStores.projects(itemsPool).query(
     `INSERT INTO task_comment(task_id, author, body, reply_to, created_at) VALUES($1, $2, $3, $4, now()) RETURNING id`,
     [taskId, ctx?.actor ?? null, body, parent]);
   await releaseProjectDraft(taskId, "comment", ctx);   // #5522 — 코멘트가 달렸다 = 남긴 것이 있다(뿌리 프로젝트가 초안이면 푼다)
@@ -376,8 +377,8 @@ export async function getTaskFeedPage(
 export async function toggleCommentReaction(commentId: number, emoji: string, member: string): Promise<Array<{ emoji: string; count: number; mine: boolean }>> {
   const e = String(emoji).slice(0, 16);
   const ex = await one(itemsPool, `SELECT 1 AS x FROM task_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
-  if (ex) await itemsPool.query(`DELETE FROM task_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
-  else await itemsPool.query(`INSERT INTO task_comment_reaction(comment_id, emoji, member) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [commentId, e, member]);
+  if (ex) await dataStores.projects(itemsPool).query(`DELETE FROM task_comment_reaction WHERE comment_id=$1 AND emoji=$2 AND member=$3`, [commentId, e, member]);
+  else await dataStores.projects(itemsPool).query(`INSERT INTO task_comment_reaction(comment_id, emoji, member) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, [commentId, e, member]);
   return q(itemsPool,
     `SELECT emoji, COUNT(*)::int AS count, BOOL_OR(member=$2) AS mine FROM task_comment_reaction
      WHERE comment_id=$1 GROUP BY emoji ORDER BY MIN(created_at)`, [commentId, member]);

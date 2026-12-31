@@ -12,6 +12,7 @@
 //   묶음이 안 맞으면 코드는 **소비되지 않는다**(60초 뒤 저절로 죽는다) — 남이 엉뚱한 자리로 가져가 봐야 아무것도 안 된다.
 //  테넌트 범위: 일반 표다(신원 전역 표 IDENTITY_GLOBAL_TABLES 아님) — 발급(화면)과 교환(앞단) 둘 다 그 워크스페이스의
 //   테넌트 헤더를 달고 오므로, 매니지드 RLS 가 남의 워크스페이스 코드를 아예 못 보게 한다.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { itemsPool, type Db } from "../db/client.js";
@@ -36,7 +37,7 @@ export async function mintAppLaunchCode(i: MintLaunchInput, db: Db = itemsPool):
   if (i.mode === "top" && !(i.state && isLaunchStateShape(i.state))) throw new Error("top 코드는 state 가 필요합니다");
   const code = genAppLaunchCode();
   const expiresAt = new Date(Date.now() + APP_LAUNCH_TTL_MS);
-  await db.query(
+  await dataStores.apps(db).query(
     `INSERT INTO app_launch_code(code_hash, member_id, app_id, variant, host, mode, state_hash, expires_at)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
     [sha256(code), i.memberId, i.appId, i.variant, i.host, i.mode, i.mode === "top" ? sha256(String(i.state)) : null, expiresAt.toISOString()],
@@ -68,8 +69,8 @@ export async function redeemAppLaunchCode(i: RedeemLaunchInput, db: Db = itemsPo
   const dest = String(i.dest ?? "").trim().toLowerCase();
   const state = String(i.state ?? "");
   const stateHash = isLaunchStateShape(state) ? sha256(state) : "";
-  try { await db.query(`DELETE FROM app_launch_code WHERE expires_at < now() - interval '1 hour'`); } catch { /* 청소 실패는 교환과 무관 */ }
-  const r = await db.query(
+  try { await dataStores.apps(db).query(`DELETE FROM app_launch_code WHERE expires_at < now() - interval '1 hour'`); } catch { /* 청소 실패는 교환과 무관 */ }
+  const r = await dataStores.apps(db).query(
     `UPDATE app_launch_code SET used_at=now()
       WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now() AND host=$2
         AND ((mode='embed' AND $3='iframe') OR (mode='top' AND state_hash IS NOT NULL AND state_hash=$4))

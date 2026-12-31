@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseSessionAssets, checkSessionBinding, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
+import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
 
 const doc: SessionAsset = { kind: "skill", id: "guide", version: "1", source: "workspace", harness: "all" };
 const hook: SessionAsset = { kind: "hook", id: "check", version: "2", source: "workspace", harness: "all", event: "PreToolUse" };
@@ -45,6 +45,21 @@ test("필수 검사와 짝이 있는 절차는 검사만 끄고 절차를 실행
     assert.deepEqual(picked.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
     assert.throws(() => chooseSessionAssets({ ...policy, catalog: [{...pair,required:true}, other],
       selection: { apps:["reports"], hooks:[source + "/check"] } }));
+  }
+});
+
+test("세션별 분리가 없는 네 실행 도구에서는 비우기와 직접 선택을 모두 시작 전에 거절한다",()=>{
+  for (const harness of ["opencode","grok","cursor","antigravity"]) {
+    for(const selection of [{hooks:[]},{skills:[]},{apps:[]},{tools:[]},{hooks:["check"]}]) {
+      assert.throws(()=>chosenForLaunch({...policy,harness,selection}),/이 실행 도구/);
+    }
+    // 대화별 선택이 없는 기존 입구는 보존하되 필수 검사는 완화하지 않는다.
+    assert.equal(chosenForLaunch({...policy,harness,selection:{}}).active.length,0);
+    assert.throws(()=>chosenForLaunch({...policy,harness,selection:{},catalog:[{...hook,required:true}]}),/필수/);
+  }
+  for(const harness of ["claude","codex"]) {
+    assert.equal(chosenForLaunch({...policy,harness,selection:{skills:[],hooks:[]}}).active.length,0);
+    assert.equal(chosenForLaunch({...policy,harness,selection:{skills:["guide"],hooks:["check"]}}).active.length,2);
   }
 });
 

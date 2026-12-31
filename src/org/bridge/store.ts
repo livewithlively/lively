@@ -6,6 +6,7 @@
 //   먼저 몇 분 돌고(roll-order-migrate-after-gw-swap-auth-outage-2026-10-20), 셀프호스트는 새 컨테이너가 마이그레이션하는 동안 옛 컨테이너가
 //   서빙한다 — 표 이름을 바꾸면 어느 한쪽이 그 사이 표를 못 찾아 슬랙 연결을 놓는다. 칸을 더해 넓혔다: transport · config(웹훅 검증 · 모양).
 //   물리 칸 channels = places · bot_messages = bot_events(API 이름).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { isBridgeTransport, isSlackTransport, type BridgeInput, type BridgeRow, type BridgeStatus, type BridgeTransport, type SlackAppConfig, type TokenRef, type WebhookConfig, type WebhookShape, type WebhookVerify } from "./plan.js";
 import { DEFAULT_SETTINGS, type ConversationSettings } from "../../messenger/decide.js";
@@ -152,7 +153,7 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
     if (present.has("agent_only")) { cols.push("agent_only"); casts.push(""); vals.push(b.agent_only === true); }
     const sets = cols.filter((c) => c !== "id").map((c) => `${c}=EXCLUDED.${c}`).join(", ");
     const placeholders = cols.map((_, i) => "$" + String(i + 1) + casts[i]).join(",");
-    const r = await itemsPool.query(
+    const r = await dataStores.connect(itemsPool).query(
       `INSERT INTO ${T_BRIDGE}(${cols.join(", ")}, updated_at) VALUES (${placeholders}, now())
        ON CONFLICT (tenant_id, id) DO UPDATE SET ${sets}, updated_at=now()
        RETURNING ${colsOf(present)}`, vals);
@@ -177,26 +178,26 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
 
 /** 지운다 — 한 번만 넘기기 열쇠도 함께(같은 id 로 새 다리를 만들면 처음부터 받는다). 호출 기록은 보존 기간까지 남긴다(누가 무엇을 불렀나). */
 export async function removeBridge(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`DELETE FROM ${T_BRIDGE} WHERE id=$1`, [id]);
-  await itemsPool.query(`DELETE FROM ${T_EVENT} WHERE bridge_id=$1`, [id]);
+  const r = await dataStores.connect(itemsPool).query(`DELETE FROM ${T_BRIDGE} WHERE id=$1`, [id]);
+  await dataStores.connect(itemsPool).query(`DELETE FROM ${T_EVENT} WHERE bridge_id=$1`, [id]);
   return (r.rowCount ?? 0) > 0;
 }
 
 /** 다리를 켜거나 끈다 — 바깥에서 설치가 끝났을 때(슬랙에서 앱을 지움). 다른 칸은 그대로 둔다. */
 export async function setBridgeEnabled(id: string, enabled: boolean, by: string): Promise<void> {
-  await itemsPool.query(`UPDATE ${T_BRIDGE} SET enabled = $2, updated_at = now(), updated_by = $3 WHERE id = $1`, [id, enabled, by.slice(0, 100)]);
+  await dataStores.connect(itemsPool).query(`UPDATE ${T_BRIDGE} SET enabled = $2, updated_at = now(), updated_by = $3 WHERE id = $1`, [id, enabled, by.slice(0, 100)]);
 }
 
 /** 상태 — 받는 게이트웨이가 적는다(그 다리가 그새 지워졌으면 아무것도 안 한다). */
 export async function saveBridgeStatus(id: string, status: BridgeStatus): Promise<void> {
-  await itemsPool.query(`UPDATE ${T_BRIDGE} SET status=$2::jsonb WHERE id=$1`, [id, JSON.stringify(status)]);
+  await dataStores.connect(itemsPool).query(`UPDATE ${T_BRIDGE} SET status=$2::jsonb WHERE id=$1`, [id, JSON.stringify(status)]);
 }
 
 /**
  * 한 번만 넘기기 — 이 열쇠를 처음 적은 쪽만 true. 같은 이벤트를 다시 받거나(슬랙 재전송 · 웹훅 재시도 · 다시 연결) 게이트웨이 둘이 같은 다리를 받아도 작업은 하나다.
  */
 export async function claimBridgeEvent(bridgeId: string, key: string, kind: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.connect(itemsPool).query(
     `INSERT INTO ${T_EVENT}(bridge_id, event_key, kind) VALUES ($1,$2,$3) ON CONFLICT (tenant_id, bridge_id, event_key) DO NOTHING RETURNING id`,
     [bridgeId, key, kind]);
   return (r.rowCount ?? 0) > 0;
@@ -204,7 +205,7 @@ export async function claimBridgeEvent(bridgeId: string, key: string, kind: stri
 
 /** 넘긴 결과(forwarded · filtered:<까닭> · failed:<까닭>)와 시작한 작업 번호를 그 열쇠에 남긴다. */
 export async function markBridgeEvent(bridgeId: string, key: string, outcome: string, jobId: number | null = null): Promise<void> {
-  await itemsPool.query(`UPDATE ${T_EVENT} SET outcome=$3, job_id=$4 WHERE bridge_id=$1 AND event_key=$2`, [bridgeId, key, outcome.slice(0, 300), jobId]);
+  await dataStores.connect(itemsPool).query(`UPDATE ${T_EVENT} SET outcome=$3, job_id=$4 WHERE bridge_id=$1 AND event_key=$2`, [bridgeId, key, outcome.slice(0, 300), jobId]);
 }
 
 export interface BridgeCallRecord {
@@ -213,7 +214,7 @@ export interface BridgeCallRecord {
 }
 /** 낡은 slack_bridge_call 의 기록 — 메서드 · 채널 · ts · 결과만(보낸 글은 적지 않는다). 앱 자격 호출의 기록은 org_app_credential_call 이다. */
 export async function logBridgeCall(c: BridgeCallRecord): Promise<void> {
-  await itemsPool.query(
+  await dataStores.connect(itemsPool).query(
     `INSERT INTO ${T_CALL}(bridge_id, app_id, member, job_id, method, channel, ts, ok, error) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
     [c.bridge_id, c.app_id, c.member, c.job_id, c.method, c.channel, c.ts, c.ok, c.error ? c.error.slice(0, 300) : null]);
 }
@@ -227,7 +228,7 @@ export async function recentBridgeCalls(bridgeId: string, limit = 20): Promise<A
 
 /** 보존 — 한 번만 넘기기 열쇠는 7일(재전송은 길어야 몇 분이다), 호출 기록은 30일. 지운 수. */
 export async function pruneBridgeRecords(eventDays = 7, callDays = 30): Promise<{ events: number; calls: number }> {
-  const e = await itemsPool.query(`DELETE FROM ${T_EVENT} WHERE received_at < now() - make_interval(days => $1::int)`, [eventDays]);
-  const c = await itemsPool.query(`DELETE FROM ${T_CALL} WHERE at < now() - make_interval(days => $1::int)`, [callDays]);
+  const e = await dataStores.connect(itemsPool).query(`DELETE FROM ${T_EVENT} WHERE received_at < now() - make_interval(days => $1::int)`, [eventDays]);
+  const c = await dataStores.connect(itemsPool).query(`DELETE FROM ${T_CALL} WHERE at < now() - make_interval(days => $1::int)`, [callDays]);
   return { events: e.rowCount ?? 0, calls: c.rowCount ?? 0 };
 }

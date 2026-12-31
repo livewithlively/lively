@@ -1,19 +1,22 @@
 // 웹 브라우저 앱과 곁칸 웹을 한 화면에 띄운다. 데스크톱의 게스트 동작과 알림만 흉내 낸다.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { LIVELY_NAMES } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const chrome = findChrome();
 if (!chrome) { console.log("skip  웹 브라우저 앱 탭 시험에 크롬이 필요합니다."); process.exit(0); }
 const root = path.resolve(import.meta.dirname, "..");
 const bundle = buildSync({
-  stdin: { contents: 'export * from "./web/v2/browser-surface.ts"; export * from "./web/v2/browser-tabs.ts"; export {state} from "./web/core.ts";', resolveDir: root },
+  stdin: { contents: 'export * from "./web/v2/browser-surface.ts"; export * from "./web/v2/browser-tabs.ts"; export {state} from "./web/core.ts"; export {mount} from "./apps/builtin/passwords/ui/main.ts";', resolveDir: root },
+  define: { "import.meta.url": "location.href" }, alias: LIVELY_NAMES, loader: { ".css": "empty" },
   bundle: true, format: "iife", logLevel: "error", globalName: "B", write: false, platform: "browser",
 }).outputFiles[0].text.replace(/<\/script/g, "<\\/script");
 const copy = ["01-base.css", "03-components.css", "40-v2.css"].map(f => path.join(root, "public/styles", f));
 
-function check() {
+async function check() {
   // 가상 시계에서는 화면 갱신 시점이 일정하지 않아 폭 변경 알림만 직접 보낸다. 크기와 스크롤은 실제 DOM에서 잰다.
   let resized;
   window.ResizeObserver = class {
@@ -31,6 +34,15 @@ function check() {
     browserNewTabs: { subscribe(fn) { notify = fn; subs++; return () => {}; } },
   };
   window.postMessage = msg => routes.push(msg);
+  const calls = [];
+  window.fetch = async (url) => {
+    const path = new URL(url, location.href).pathname;
+    calls.push(path);
+    if (path === "/api/ui/vault/state") {
+      return Response.json({ me: "tester", via: "web", this_device: null, groups: [], devices: [], items: [] });
+    }
+    return Response.json({ members: [] });
+  };
   window.open = url => outside.push(url);
   B.state.me = { vault: true };
   const url = "https://a.example/";
@@ -44,7 +56,13 @@ function check() {
   first.getWebContentsId = () => 10;
   ok(active() === "a.example" && subs === 1, "앱만 열어도 새 탭 알림 수신");
   q(".v2-bs-acts button").click();
-  ok(routes[0]?.href === "#/passwords" && routes[0].type === "lively:open-route", "기존 암호 관리 화면 연결");
+  // .pw-app 은 로딩·오류 화면에도 있다. 실제 로그인 목록과 상세가 완성된 뒤에만 탭을 바꾼다.
+  const ready = () => current()?.querySelector(".pw-app .pw-list-col") && current()?.querySelector(".pw-app .pw-det-col");
+  for (let i = 0; i < 200 && !ready(); i++) await new Promise(r => setTimeout(r, 20));
+  ok(ready() && calls.includes("/api/ui/vault/state"), "브라우저 설정에 실제 암호 관리 화면을 연결한다");
+  ok(!routes.some(r => r.type === "lively:open-route") && first.closest(".v2-bs-panel").hidden, "원래 탭을 남기고 별도 앱을 열지 않는다");
+  q(".v2-bs-acts button").click();
+  ok(current().querySelector("webview") === first && !q(".pw-app"), "암호 관리를 닫으면 같은 탭으로 돌아온다");
   q(".v2-bs-add").click();
   const addr = current().querySelector("input");
   ok(active() === "새 탭" && document.activeElement === addr && !addr.value, "새 탭에서 주소 입력");
@@ -122,11 +140,17 @@ ${copy.map(f => '<link rel="stylesheet" href="' + path.basename(f) + '">').join(
 <pre id="out"></pre>
 <script>${bundle}</script>
 <script>
-try { out.textContent = JSON.stringify((${check})()); }
+(async () => {
+try { out.textContent = JSON.stringify(await (${check})()); }
 catch (err) { out.textContent = JSON.stringify({ error: String(err.stack || err) }); }
 out.textContent += "\\nENDRESULT";
+})();
 </script>`;
-const out = readOut(await dumpDom(chrome, { html, copy, prefix: "browser-app-tabs-" }));
+const assets = {
+  "/apps/passwords/ui/main.js": "export const mount = window.B.mount;",
+  "/apps/passwords/ui/main.css": readFileSync(path.join(root, "apps/builtin/passwords/ui/passwords.css")),
+};
+const out = readOut(await dumpDom(chrome, { html, copy, serve: true, assets, prefix: "browser-app-tabs-" }));
 assert.ok(out.text, out.out || "결과 없음");
 const results = JSON.parse(out.text);
 assert.ok(Array.isArray(results), results.error);

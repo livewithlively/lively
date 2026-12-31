@@ -66,7 +66,14 @@ export const ZOTERO_FORMAT_MD = `- **제목**: 논문이 무엇을 보였는지 
 `;
 
 /** 사전필터 — 본문에 주석·노트 머리가 있는 자료만 LLM 에 넘긴다(서지만 있는 논문을 비용 0 으로 거른다). 커넥터가 이 머리를 단다. */
-export const ZOTERO_PREFILTER_RULES = { min_decisive: 1, keywords: [ANNOTATION_HEAD, NOTE_HEAD], match: "all" as const };
+export const ZOTERO_PREFILTER_RULES = {
+  min_decisive: 1, match: "all" as const,
+  // 앱과 코어를 병렬로 읽을 수 있다. 실제 기준을 만들 때 연결된 커넥터의 머리글을 확인한다.
+  get keywords() {
+    if (!ANNOTATION_HEAD || !NOTE_HEAD) throw new Error("논문 자료의 주석과 노트 머리글이 연결되지 않았습니다.");
+    return [ANNOTATION_HEAD, NOTE_HEAD];
+  },
+};
 
 export function zoteroPapersDistillerDraft(): DistillerUpsertInput {
   return {
@@ -87,7 +94,7 @@ export function zoteroPapersDistillerDraft(): DistillerUpsertInput {
     name_prefix: null,
     thread_aware: false,         // 한 건이 이미 논문 한 편이다 — 묶을 스레드가 없다
     prefilter_level: 0,
-    prefilter_rules: ZOTERO_PREFILTER_RULES,
+    prefilter_rules: { ...ZOTERO_PREFILTER_RULES },
     batch_size: 5,               // 논문 한 편이 길다(초록 + 하이라이트 수십 줄) — 로컬 파일과 같은 5
     batch_max_msgs: 5,
     mode: "headless",

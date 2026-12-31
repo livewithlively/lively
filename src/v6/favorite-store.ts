@@ -1,5 +1,6 @@
 // 멤버 즐겨찾기(#670) — 사용자별 사이드바 핀. 리스트(project_list)·카테고리(category)를 즐겨찾기하면
 //  프로젝트 탭/WIKI 사이드바 맨 위 '⭐ 즐겨찾기' 구역에 고정. 개인 UI 상태 — 감사(org_content_audit) 대상 아님.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q } from "../db/client.js";
 
@@ -33,11 +34,11 @@ export async function setFavorite(memberId: string, kind: FavoriteKind, targetId
   const id = String(targetId);
   if (!id || !Number.isFinite(Number(id))) throw new Error("invalid target id");
   if (on) {
-    await q(itemsPool,
+    await q(dataStores.shell(itemsPool),
       `INSERT INTO member_favorite(member_id, target_kind, target_id) VALUES ($1,$2,$3)
        ON CONFLICT (tenant_id, member_id, target_kind, target_id) DO NOTHING`, [memberId, kind, id]);
   } else {
-    await q(itemsPool,
+    await q(dataStores.shell(itemsPool),
       `DELETE FROM member_favorite WHERE member_id=$1 AND target_kind=$2 AND target_id=$3`, [memberId, kind, id]);
   }
   return listFavorites(memberId);

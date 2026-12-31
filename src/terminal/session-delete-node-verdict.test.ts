@@ -97,7 +97,8 @@ test("★★ B4 대시보드 '내 AI 세션' 위젯이 좌표를 싣는다 — �
   //  #3778 — 두 위젯의 DELETE 는 공용 한 자리(session-actions retireSession)로 모였다: 도는 세션은 터미널만 내리고(reclaim=1)
   //   멈춘 세션은 휴지통으로 간다. 좌표 계약은 그대로다 — ① 위젯은 **행을 통째로** 넘기고(행에 node 가 실려 있다)
   //   ② 그 한 자리의 DELETE 가 좌표를 싣는다. 위젯이 제 DELETE 를 다시 쓰면(좌표를 빠뜨릴 자리가 또 생기면) 빨간불이다.
-  for (const rel of ["web/dash/widget-sessions.ts", "web/dash/widget-sessions-popovers.ts"]) {
+  for (const file of ["widget-sessions.ts", "widget-sessions-popovers.ts"]) {
+    const rel = "apps/builtin/dashboard/ui/" + file;
     const src = read(rel);
     assert.ok(/retireSessions?\((items|s)\)/.test(src),
       `${rel} 이 세션을 공용 흐름(retireSession)에 **행째로** 넘기지 않는다 — 호출 모양이 바뀌었으면 이 시험을 먼저 고칠 것`);

@@ -94,8 +94,9 @@ const THREE = [["connect", "가져오기", "import"],   // #6559 가져오기 �
   const side = read("web/v2/side.ts"), main = read("web/v2/main.ts");
   check(!/dock\('(archive|trash|connect)'/.test(side) && !/class: 'v2-app-dock/.test(side), "D1a 사이드바 코드가 발치 도크를 그리지 않는다", "dock(…) 호출이 남아 있다");
   check(/noteAppUse\(page\);[\s\S]{0,400}openAppScreen\(tab\.center, page, /.test(main) && /noteAppUse\('connect'\)/.test(main)
-    && /ensureSingletonAppInstance\(page, page === 'archive' \? '지난 세션' : '휴지통'\)/.test(main) && /ensureSingletonAppInstance\('connect', '가져오기'\)/.test(main),
-  "D1b 라우터가 셋을 «연 앱» 으로 적고 인스턴스를 확보한다(최근 연 앱 줄에 선다)");
+    && /ensureSingletonAppInstance\(source\?\.id \|\| page, source\?\.title \|\| \(page === 'archive' \? '지난 세션' : '휴지통'\), restored\)/.test(main)
+    && /ensureSingletonAppInstance\('connect', '가져오기', restored\)/.test(main),
+  "D1b 라우터가 제품 앱 기준으로 사용을 기록하고 기존 공유 인스턴스를 보존한다");
   //  잣대는 한 자리(hasSideToFold — app-ctx 이고 넓은 폭이면 접을 사이드바가 없다)이고, 기억을 뒤집는 두 길(☰ · ⌘B / ⌘\)이 둘 다 그것을 먼저 본다.
   const body = (name) => (new RegExp(`function ${name}\\([^)]*\\): \\w+ \\{[\\s\\S]*?\\n\\}`).exec(main) || [""])[0];
   const gate = body("hasSideToFold"), fn = body("toggleSideBar"), both = body("toggleBothSides");

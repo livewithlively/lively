@@ -51,11 +51,13 @@ async function run(pkgs: Package[], before: OrgApp[] = [], fail?: string, fresh 
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
-test("새 웍스에서 선택 앱 네 개만 꺼진 상태로 등록하고 기존 웍스의 선택은 바꾸지 않는다", async () => {
-  const optional = ["builder", "browser", "passwords", "previews"];
-  const ids = ["learn", "sources", "agent-record", "agile", "connect", ...optional];
+test("새 웍스의 브라우저는 켜고 암호 접근·미리보기·앱빌더는 끈다. 기존 웍스의 선택은 유지한다", async () => {
+  const optional = ["builder", "passwords", "previews"];
+  const ids = ["learn", "sources", "agent-record", "agile", "connect", "browser", ...optional];
   const fresh = await run(ids.map(id => ({ id })), [], undefined, true);
   assert.deepEqual(fresh.disabled.sort(), [...optional].sort());
+  assert.equal(fresh.rows.get("browser")?.enabled, true);
+  assert.equal(fresh.rows.get("passwords")?.enabled, false);
   assert.deepEqual(fresh.installed, ids);
   assert.deepEqual(fresh.automatic, ids);
   const prior = await run(ids.map(id => ({ id })), ids.map(id => row(id, { enabled: id !== "browser" })));
@@ -65,18 +67,18 @@ test("새 웍스에서 선택 앱 네 개만 꺼진 상태로 등록하고 기�
 });
 
 test("자동 설치가 첫 부팅이나 실패 뒤 재시도여도 신규 웍스의 선택 앱은 켜지지 않는다", async () => {
-  const pkgs = [{ id: "browser" }, { id: "connect" }, { id: "helper", needs: ["browser"] }];
-  const partial = await run(pkgs, [], "browser", false, true);
-  assert.equal(partial.rows.has("browser"), false);
+  const pkgs = [{ id: "builder" }, { id: "connect" }, { id: "helper", needs: ["builder"] }];
+  const partial = await run(pkgs, [], "builder", false, true);
+  assert.equal(partial.rows.has("builder"), false);
   const retry = await run(pkgs, [...partial.rows.values()], undefined, false, true);
-  assert.equal(retry.rows.get("browser")?.enabled, false);
+  assert.equal(retry.rows.get("builder")?.enabled, false);
   assert.equal(retry.rows.get("connect")?.enabled, true);
   assert.ok(!retry.rows.has("helper"));
   const existing = await run(pkgs);
-  assert.equal(existing.rows.get("browser")?.enabled, true);
+  assert.equal(existing.rows.get("builder")?.enabled, true);
   assert.ok(existing.rows.has("helper"));
-  const selected = await run(pkgs, [row("browser")], undefined, false, true);
-  assert.equal(selected.rows.get("browser")?.enabled, true);
+  const selected = await run(pkgs, [row("builder")], undefined, false, true);
+  assert.equal(selected.rows.get("builder")?.enabled, true);
 });
 
 test("꺼진 상태로 설치하다 실패한 선택 앱은 다시 설치해도 의존 앱과 함께 켜지지 않는다", async () => {
@@ -115,4 +117,13 @@ test("같은 키의 커스텀 앱과 수정판, 비활성 상태를 새 웍스 �
   const result = await run(old.map(({ id }) => ({ id })), old, undefined, true);
   assert.deepEqual(result.installed, []);
   for (const previous of old) assert.deepEqual(result.rows.get(previous.id), previous);
+});
+
+test("기본 브라우저의 설치 재시도는 로그인 정보 접근을 바꾸지 않는다", async () => {
+  const pkgs = [{id:"browser"}, {id:"passwords"}];
+  const partial = await run(pkgs, [], "browser", false, true);
+  assert.equal(partial.rows.has("browser"), false);
+  const retry = await run(pkgs, [...partial.rows.values()], undefined, false, true);
+  assert.equal(retry.rows.get("browser")?.enabled, true);
+  assert.equal(retry.rows.get("passwords")?.enabled, false);
 });

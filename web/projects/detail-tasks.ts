@@ -187,7 +187,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
   const cPriority = el('div', { class: 'pjv-tcell' });
   const setDraft = (p) => { Object.assign(draft, p); paintCells(); setTimeout(() => { if (row.classList.contains('editing')) input.focus(); }, 0); };
   function paintCells() {
-    cAssignee.replaceChildren(pjvAssigneeControl(draft, members, (p) => { Object.assign(draft, p); }));
+    cAssignee.replaceChildren(pjvAssigneeControl(draft, members, (p) => { Object.assign(draft, p); }, { projectId }));
     cDue.replaceChildren(pjvDueControl(draft, setDraft));
     cPriority.replaceChildren(pjvPriorityControl(draft, setDraft));
   }
@@ -250,10 +250,9 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
       if (draft.assignee) patch.assignee = draft.assignee;
       if (draft.due_date) patch.due_date = draft.due_date;
       if (draft.priority) patch.priority = draft.priority;
-      if (created && Object.keys(patch).length) {
-        await api('/api/ui/v6/tasks/' + created.id, { method: 'POST', body: JSON.stringify(patch) }).catch(() => {});
-      }
-      const t = Object.assign({ priority: null, assignee: null, due_date: null }, created, patch, { status, subtasks: [], field_values: {} });
+      //  담당은 서버가 거절할 수 있다(그 사이 멈춘 에이전트 등). 저장된 값만 새 줄에 그린다.
+      const kept = created && Object.keys(patch).length ? !!await pjvSaveTask(created.id, patch) : true;
+      const t = Object.assign({ priority: null, assignee: null, due_date: null }, created, kept ? patch : {}, { status, subtasks: [], field_values: {} });
       body.insertBefore(pjvTaskRow(projectId, t, members, reload, 0, fields), row);
       if (countEl) countEl.textContent = String((parseInt(countEl.textContent, 10) || 0) + 1);
       const card = row.closest('.pjv-tasks-card');
@@ -391,7 +390,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
 
   const rowEl = el('div', { class: 'pjv-trow' },
     titleCell,
-    el('div', { class: 'pjv-tcell' }, pjvAssigneeControl(t, members, (p) => pjvSaveTask(t.id, p), rowOpts && rowOpts.assigneeNames ? { names: true } : undefined)),
+    el('div', { class: 'pjv-tcell' }, pjvAssigneeControl(t, members, (p) => pjvSaveTask(t.id, p), { names: !!rowOpts?.assigneeNames, projectId, joined: () => pjvReloadKeepScroll(reload) })),
     el('div', { class: 'pjv-tcell' }, pjvDueControl(t, (p) => pjvPatchTask(t.id, p, reload))),
     el('div', { class: 'pjv-tcell' }, pjvPriorityControl(t, (p) => pjvPatchTask(t.id, p, reload))),
     ...fields.map((f) => el('div', { class: 'pjv-tcell pjv-fcell' }, pjvFieldControl(t, f, reload))),

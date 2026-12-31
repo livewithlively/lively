@@ -1,0 +1,18 @@
+{
+  "browser": {
+    "server/passwords": [
+      "vault_device",
+      "vault_group",
+      "vault_group_member",
+      "vault_item",
+      "vault_mail",
+      "vault_mail_gap",
+      "vault_pair",
+      "vault_use"
+    ],
+    "manifest": [
+      "app:browser/bookmarks",
+      "app:browser/visits"
+    ]
+  }
+}

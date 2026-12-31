@@ -780,8 +780,10 @@ export interface PreparedAppSession {
 export interface CreateInput {
   /** 새 대화에서 사람이 직접 고른 담당. 세션 권한은 만든 사람에게 그대로 둔다. */
   agentKey?: string;
+  sessionSettings?: import("../agent-runtime/entry-settings.js").SessionPreferences;
+  requestSettings?: import("../agent-runtime/entry-settings.js").RequestPreferences;
   /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
-  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "apps_off" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,
@@ -829,6 +831,8 @@ export interface CreateInput {
   // #4684 — 새 id 복원일 때 **옛 세션 id**. 옛 세션에 붙어 있던 앱을 새 세션으로 넘기고(org_session_app) 그 앱 폴더를 새 컨테이너에
   //  붙인다. 같은 id 복원(reuseId)은 기록이 그 id 에 그대로 있어 필요 없다. 게이트웨이 능력(sessionAppFolders)이 없으면(노드) 무시한다.
   carryAppsFrom?: string;
+  /** 이 대화를 이어 새 대화를 연다(복제, 다른 AI로 열기). 직접 고르지 않은 담당은 새 대화의 상태를 적을 때 원래 대화에서 옮긴다. */
+  carryHeldFrom?: string;
   // 이 세션을 만든 **상시세션(org_managed_session)의 id**. ensureManagedSession 만 넘긴다(사람·라우트 경로엔 없다).
   //  · #1059 E — 값이 있으면 desired-state DB 미러를 만들지 않는다(keep-alive 가 그 영속을 소유).
   //  · #2170 — 그 id 를 `@box_managed` 로 세션에 **박는다**. 정리기가 "내가 만든 세션"을 판정하는 유일한 근거다

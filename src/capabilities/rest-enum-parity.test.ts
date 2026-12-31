@@ -67,7 +67,9 @@ function mkReq(mount: RestMount, values: Record<string, unknown>, strFill: strin
   }
   return {
     method: mount.method, path, originalUrl: path, ip: "127.0.0.1",
-    headers: {}, params, query, body: { ...values },
+    // 변경용 공통 API는 요청 번호까지 있어야 유효한 기준 요청이 된다. 번호 누락 거절은 operation-pair.test에서 따로 검사한다.
+    headers: path.startsWith("/api/ui/operations/") ? { "idempotency-key": "enum-parse.1" } : {},
+    params, query, body: { ...values },
   };
 }
 

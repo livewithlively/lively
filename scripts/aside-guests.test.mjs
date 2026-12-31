@@ -109,7 +109,7 @@ ok(/\.hidden = s !== shown/.test(chrome), "W2 손님 화면은 이 탭에 보일
 const oag = cut(main, "function openAsideGuest(", "\nfunction ");
 ok(/openGuest\(guestBook, \{ key: g\.key, sticky: !!g\.sticky, owner: tab\.id \}\)/.test(oag), "W3 손님을 열 때 주인 탭과 종류(고정 · 미리보기)를 장부에 적는다");
 ok(/sticky\?: boolean/.test(slot), "W4 AsideGuest 에 sticky 가 있다");
-ok(/sticky: true/.test(code(read("web/lib/wiki-list.ts"))) && /sticky: g\.sticky/.test(cut(code(read("web/v2/wiki-main.ts")), "function pinDoc(", "\n}")), "W4 [우측 사이드바에 고정]만 고정 문서다");
+ok(/sticky: true/.test(code(read("web/lib/wiki-list.ts"))) && /sticky: g\.sticky/.test(cut(code(read("apps/builtin/company-brain/ui/wiki-main.ts")), "function pinDoc(", "\n}")), "W4 [우측 사이드바에 고정]만 고정 문서다");
 ok(!/sticky/.test(code(read("web/admin-preview.ts")) + code(read("web/projects/detail-preview.ts")) + code(read("web/v2/panes.ts"))), "W4 미리보기를 여는 다른 곳은 고정 문서가 아니다");
 const rr = cut(main, "async function renderRoute(", "\nfunction markActive(");
 ok(/frameTabs\.delete\(tab\)/.test(rr) && (rr.match(/frameTabs\.add\(tab\)/g) || []).length >= 2, "W5 renderRoute 가 클래식 앱 액자 화면을 적는다(두 갈래)");

@@ -7,7 +7,7 @@
 //   Q1 요청 관계 받기 — 겹치면 한 번 · all 이 있으면 사람 · 팀은 뺀다(앱은 남긴다) · 앞뒤 빈칸 뗌 · id 가 수여도 글로
 //   Q2 요청 관계 받기 — 배열이 아님 · 객체가 아님 · 모르는 kind · 빈 id → 전부 모아 돌려준다
 //   Q3 요청 관계 받기 — 경계: 50개는 받고 51개는 거절
-//   Q4 정하기 전(null) — 모두 + 그 에이전트를 돌리던 앱(기본 앱이면 넣지 않는다) · 배열이면 그 배열
+//   Q4 이관 뒤에는 이전 앱 표시로 권한을 더하지 않는다. 미지정은 웍스의 사람만 허용한다.
 //   Q5 사람 판정 — 책임자는 늘 · 모두 · 그 사람 · 그 사람의 팀 · 관계 밖 · 사람 없음(null)
 //   Q6 앱 판정 — 목록의 앱만 · 사람 칸(all)은 앱을 열지 않는다 · 앱 없음
 //   A1 손발 허용 — 라이블리 안 읽기 · 일 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀)
@@ -51,12 +51,13 @@ t("Q3 요청 관계 받기 — 경계 50 받고 51 거절", () => {
   assert.equal(normalizeRequesters(many(51)).errors.length, 1);
 });
 
-t("Q4 정하기 전(null) — 모두 + 돌리던 앱(기본 앱이면 안 넣음) · 배열이면 그대로", () => {
-  assert.deepEqual(effectiveRequesters(null, "agents", "agent-record"), [{ kind: "all" }, { kind: "app", id: "agents" }]);
-  assert.deepEqual(effectiveRequesters(null, "agent-record", "agent-record"), [{ kind: "all" }]);
-  assert.deepEqual(effectiveRequesters(undefined, null, "agent-record"), [{ kind: "all" }]);
-  assert.deepEqual(effectiveRequesters([{ kind: "member", id: "u1" }], "agents", "agent-record"), [{ kind: "member", id: "u1" }]);
-  assert.deepEqual(effectiveRequesters([], "agents", "agent-record"), []);
+t("Q4 앱 요청은 이관한 명시 목록으로만 허용한다. 미지정은 웍스의 사람만 허용한다", () => {
+  assert.deepEqual(effectiveRequesters(null), [{ kind: "all" }]);
+  assert.deepEqual(effectiveRequesters([{kind:"all"},{kind:"app",id:"agents"}]), [{ kind: "all" }, { kind: "app", id: "agents" }]);
+  assert.deepEqual(effectiveRequesters(null), [{ kind: "all" }]);
+  assert.deepEqual(effectiveRequesters(undefined), [{ kind: "all" }]);
+  assert.deepEqual(effectiveRequesters([{ kind: "member", id: "u1" }]), [{ kind: "member", id: "u1" }]);
+  assert.deepEqual(effectiveRequesters([]), []);
 });
 
 t("Q5 사람 판정 — 책임자 늘 · 모두 · 그 사람 · 그 팀 · 관계 밖 · 사람 없음", () => {

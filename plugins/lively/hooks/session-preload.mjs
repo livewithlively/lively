@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 //   표 조회(harness())가 알아서 claude 로 폴백하므로 분기 결과는 종전과 같다.
 import { harness, isForeignGrokInvocation, isForeignCursorInvocation, sessionTokenFromFile } from "./harness-registry.mjs";
 import { hostEffects } from "./host-effects-port.mjs";
+import { nestedRun } from "./nested-run.mjs";
 import { workspaceRoute, workspaceCreds, workspaceNotice, noteSingleSession, prepareWorkspace, machineDir, livelyDirOf, syncScopeSettings, decideRecordScope, sessionDirOf, outsideNotice, insideNotice, markStartedOutside, clearStartedOutside, sessionOff, sessionOffNotice, isSessionId, sessionReadonly, modeHint, hookSessionId } from "./record-scope.mjs";
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
@@ -204,9 +205,15 @@ async function jget(path, ms = 2000, auth = true) {
 // org-context 동적 로드 — 게이트웨이에서 현재 정적 컨텍스트(강제규칙·회사맥락·메모리 합성)를 받아
 //  로컬 ~/.lively/context.md 보다 우선한다. 관리 UI 편집이 재발행/재설치 없이 다음 세션에 즉시 반영된다.
 //  실패(게이트웨이 다운/네트워크/토큰)면 null → 호출부가 로컬 STATIC 으로 폴백(오프라인 안전·fail-open).
-async function fetchOrgContext() {
-  const r = await jget("/api/ui/org/preview", 3000);
-  const ctx = r && typeof r.context === "string" && r.context.trim() ? r.context.trim() : null;
+//  라이블리가 띄운 세션이면 하네스를 밝힌다 — 맡은 에이전트의 글이 첫 요청에 따로 가는 대화면 기본 에이전트의 역할을 뺀 글
+//  (session_context)이 함께 온다. 그 세션 안에서 띄운 실행에는 그 글이 가지 않으므로 밝히지 않는다. 캐시에는 늘 전문을 둔다.
+async function fetchOrgContext(input) {
+  const id = harness(HARNESS).id || "claude";
+  let own = false;
+  try { own = SPAWNED && !nestedRun({ harnessId: id, payload: input }); } catch { /* 모르면 전문을 싣는다 */ }
+  const r = await jget("/api/ui/org/preview" + (own ? `?harness=${id}` : ""), 3000);
+  const text = (v) => (typeof v === "string" && v.trim()) || null;
+  const ctx = text(r?.context);
   // write-back 캐시 — 성공 fetch 를 ~/.lively/context.md 에 굳힌다. 다음 세션이 게이트웨이 다운/오프라인이면
   //  이 '직전 성공분'을 STATIC 으로 읽어 주입한다(설치 시 베이크하던 정적 floor 를 대체 — 번들은 콘텐츠 0).
   //  멱등·fail-soft: 못 써도 이번 세션 주입엔 영향 없음. 시크릿 없음(preview 가 redact 통과한 텍스트).
@@ -217,7 +224,7 @@ async function fetchOrgContext() {
       writeFileSync(join(dir, "context.md"), ctx + "\n");
     } catch { /* fail-soft */ }
   }
-  return ctx;
+  return text(r?.session_context) || ctx;
 }
 
 // auto-approve reconcile(Claude, B) — 게이트웨이 자동승인 목록을 settings.json permissions.allow 에 매 세션 반영.
@@ -767,7 +774,7 @@ async function spawnedSession() {
   const sid = envSessionId();
   if (sid || (harness(HARNESS).id || "claude") !== "codex") return { sid, again: false };
   const input = await readHookInput();
-  return { sid: hookSessionId(input), again: String(input.source || "") === "compact" };
+  return { sid: hookSessionId(input), again: String(input.source || "") === "compact", input };
 }
 async function scopeGate(input) {
   const lively = join(homedir(), ".lively");
@@ -846,7 +853,7 @@ async function main() {
   try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms, null));
     // 런타임설정 갱신 + org-context(동적)를 병렬로 — 전부 4.5s 타임박스 안. 타임아웃이면 null.
-    const result = await Promise.race([Promise.all([refreshRuntimeConfig(), fetchOrgContext()]), sleep(4500)]);
+    const result = await Promise.race([Promise.all([refreshRuntimeConfig(), fetchOrgContext(sp?.input)]), sleep(4500)]);
     const [rc, orgCtx] = Array.isArray(result) ? result : [null, null];
     // 자산 sync 자기치유 + kit 훅 중복 dedup — 타임박스 밖(로컬 FS + 러너 1회, 러너는 자체 타임박스).
     //  dedup 먼저(깨끗한 베이스 위에 배선 판정) — 둘 다 정상 상태면 즉시 false·무기록.

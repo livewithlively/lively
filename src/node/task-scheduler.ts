@@ -19,7 +19,7 @@ import { withTenant } from "../org/tenant-context.js";
 import { schedulerTargets } from "../scheduler/tenant-fanout.js";
 import { sharedRoot } from "../terminal/terminal-sessions.js";
 import { effectiveDelegatePolicy, type DelegatePolicy } from "../org/policies/delegate-policy.js";
-import { getMemberSecret, memberOwner } from "../org/credentials/member-secret-store.js";
+import { getMemberSecret, getMemberSecretPublic, memberOwner } from "../org/credentials/member-secret-store.js";
 import { getRuntimeConfig } from "../org/store.js";
 import { getMember } from "../org/store/members.js";
 import { nodeOnline, nodeRpc, nodeSessionGone, schedulableRemotes, onTaskDone, onNodeHello, onNodeCaps } from "./registry.js";
@@ -28,7 +28,7 @@ import { remoteDelegateAllowed } from "./node-access.js";
 import { defaultTaskSlots, taskSlotsOf } from "./task-slots.js";   // #6830 컴퓨터마다 한꺼번에 맡는 위탁의 수
 import {
   openTaskDirsOn, queuedTasks, runningTasks, runningCountByNode, runningCountFor, markRunning, markFinished, queuedAt, movedNote, setNodeLost, getTask, ACTION_PROFILE,
-  noteAssignFailure, matchNode, runsWork, type DelegateTask, type SchedulableNode,
+  noteAssignFailure, matchNode, runsWork, type DelegateTask, type TaskDraft, type SchedulableNode,
 } from "./task-store.js";
 import { MAX_MOVES, movableKind, moveCause, movesOf, resumeNote, workedIn, type Move } from "../ai-accounts/delegate.js";   // #6830 계정 탓에 끝난 위탁을 다음 AI 계정으로 잇는다(순수 규칙)
 import type { AssignFailCode } from "./assign-outcome.js";
@@ -558,13 +558,14 @@ export async function leaseEnvFor(
 //  ⚠ 소유·공유·활성은 **매 tick DB 에서 다시 읽는다**(listNodes 1회). registry 의 conns 에 들린 노드 행은
 //   **연결 시점 스냅샷**이라, 관리자가 공유를 끈 뒤에도 그 노드가 재연결하기 전까지 계속 열려 보인다 —
 //   정책 변경이 즉시 듣지 않는 건 접근통제에서 결함이다. 쿼리 1회(노드 수는 수십 규모)로 그걸 없앤다.
-async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra: Map<string, number>): Promise<{ nodes: SchedulableNode[]; env?: Record<string, string> }> {
+async function candidatesFor(t:Pick<DelegateTask,"requester"|"exec_profile"|"harness"|"ai_account">,
+  counts: Map<string, number>, extra: Map<string, number>, canLease?:boolean): Promise<{ nodes: SchedulableNode[]; env?: Record<string, string> }> {
   //  #4012 T3 — 샌드박스 op 가 있는 박스(매니지드)에서 중앙은 **맥락 잡 전용 샌드박스**다(schedulingRoute 머리말).
   const route = schedulingRoute(sandboxAvailable(), isContextJob(t));
   //  자격 — 샌드박스 판은 **샌드박스 자격 표**(codex 포함, #4012 T2)로, 그 밖은 원격 노드 리스 표로 빌린다.
   //   ⚠ 두 표를 합치지 않는다: codex 를 원격 리스 표에 넣으면 공유 노드가 노드 주인 로그인으로 codex 판을 돈다.
   //   AI 계정을 골라 둔 판(#6830)의 토큰은 자리가 난 뒤 assignOne 이 빌린다.
-  const env = route.central === "sandbox" && t.ai_account ? undefined : route.central === "sandbox" ? await sandboxLeaseFor(t) : await leaseEnvFor(t);
+  const env = canLease!==undefined ? undefined : route.central === "sandbox" && t.ai_account ? undefined : route.central === "sandbox" ? await sandboxLeaseFor(t) : await leaseEnvFor(t);
   const running = (id: string): number => (counts.get(id) ?? 0) + (extra.get(id) ?? 0);
   const nodes: SchedulableNode[] = [];
   if (route.central === "sandbox") {
@@ -600,7 +601,7 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
       //  #6097 노드 작업 — 리스(하네스 로그인)를 안 본다. 배정 때 다시 판정: 개인 노드면 의뢰자 = 지금의 주인,
       //   공유 노드면 주인 ∪ 관리자(게이트웨이 저장소 정책을 관리자가 정하는 것과 같은 수준).
       if (!(await nodeActionAssignable(row, t.requester))) continue;
-    } else if (!remoteDelegateAllowed(row, t.requester, Boolean(env))) continue;  // 남의 비공유 노드 · 자격 없는 공유 노드
+    } else if (!remoteDelegateAllowed(row, t.requester, canLease ?? Boolean(env))) continue;  // 남의 비공유 노드 · 자격 없는 공유 노드
     nodes.push({
       id: r.id, kind: row.kind, hasDocker: r.hasDocker, res: r.res, capacity: taskSlotsOf(row), running: running(r.id),
       harnesses: nodeHarnesses(row.agent_harnesses),   // #1884 — hello 가 보고한 것(DB 미러) · 미보고(구 번들)면 기준선
@@ -660,12 +661,20 @@ const NOT_QUEUED: AssignResult = { assigned: false, code: "in_flight", reason: "
  *  as = 그 에이전트로 일하게 했으면 그 key(뜬 뒤 세션에 붙인다). 지시를 명령 인자로 받는 하네스에서 상한을 넘으면 에이전트의 글을 싣지 않는다 — 넘긴 채 띄우면 실행조차 되지 않는다.
  */
 export async function promptOf(t: DelegateTask, node?: string | null) {
+  const {prompt,as,opening}=await taskDelivery(t,node);
+  return {prompt,as,opening};
+}
+
+type TaskForDelivery=Pick<DelegateTask,"id"|"requester"|"requester_session"|"agent_key"|"agent_binding"|"exec_profile"|"harness"|"prompt"|
+  "flags"|"timeout_sec"|"need_cpu"|"need_ram_mb"|"need_disk_mb"> & Partial<Pick<DelegateTask,"node_id"|"result">>;
+export async function taskDelivery(t:TaskForDelivery,node?:string|null,previewGuide?:import("../agent-runtime/guidance.js").Guide) {
   const { taskPurpose, taskOpening, taskMessage } = await import("../agent-runtime/task-opening.js");
-  if (!taskPurpose(t)) return { prompt: t.prompt, as: null, opening: null };
+  if (!taskPurpose(t)) return { prompt: t.prompt, as: null, opening: null, context:null };
   const { readGuide } = await import("../agent-runtime/guide-store.js");
+  const { taskReport } = await import("../agent-runtime/task-report.js");
   const { currentWorkspaceId } = await import("../agent-runtime/ports.js");
   const { personaOf } = await import("../v6/record/task-agent.js");
-  const [guide,who] = await Promise.all([readGuide(),personaOf(t)]);
+  const [guide,who] = await Promise.all([previewGuide ?? readGuide(),personaOf(t)]);
   const context = taskOpening(t,currentWorkspaceId(),guide,node ?? t.node_id ?? null);
   const note = resumeNote(movesOf(t.result), t.harness);
   const {prompt,as,guideIncluded} = taskMessage(t.prompt,note,who,context?.body ?? "",
@@ -673,8 +682,9 @@ export async function promptOf(t: DelegateTask, node?: string | null) {
   const opening = context && {
     purpose:context.purpose, version:context.plan.revision, principal:context.plan.identity,
     included:guideIncluded, actor:as,
+    settings:taskReport(context.plan,guideIncluded,!!as,!!context.body),
   };
-  return {prompt,as,opening};
+  return {prompt,as,opening,context};
 }
 
 /** 그 로그인으로 도는 Codex 판이 이미 있으면 그 까닭 — 둘이 함께 토큰을 갱신하면 한쪽이 다른 쪽의 갱신 토큰을 무효로 만들 수 있다(#4012 T2). 끝나면 풀리는 것이라 배압이다. */
@@ -714,6 +724,25 @@ export async function sandboxLogin(t: DelegateTask, own?: Record<string, string>
   return { assigned: false, code: "no_credential", reason };
 }
 
+/** 새 위탁의 배치만 판정한다. 계정의 등록 여부만 보고 자격을 읽거나 발급하지 않는다. */
+export async function previewDelegatePlace(t: TaskDraft) {
+  const {refusal,assertDelegateReady}=await import("../agent-runtime/delegated-live.js");
+  await assertDelegateReady(t.harness);
+  const reason=await refusal({requester:t.requester}) ||
+    (t.agent_binding && await (await import("../v6/record/task-agent.js")).taskAgentBlock(t));
+  if (reason) return {ok:false as const,reason};
+  const spec=LEASE_SECRET[t.harness];
+  const [counts,credential]=await Promise.all([
+    runningCountByNode(),
+    spec ? getMemberSecretPublic(memberOwner(t.requester),spec.kind,"").catch(()=>null) : null,
+  ]);
+  const canLease=!!credential?.has_secret && (await getMember(t.requester))?.state==="active";
+  const {nodes}=await candidatesFor(t,counts,new Map(),canLease);
+  const pick=matchNode(t,nodes);
+  if (!pick) return {ok:false as const,reason:capacityReason(t,nodes).text};
+  return {ok:true as const, node:pick.id, canLease};
+}
+
 async function assignOne(row: DelegateTask, counts: Map<string, number>, extra: Map<string, number>): Promise<AssignResult> {
   const r = await withAssignClaim(row.id, async () => (await getTask(row.id))?.status === "queued", async (): Promise<AssignResult> => {
     if (row.exec_profile === ACTION_PROFILE) return assignAction(row, counts, extra);
@@ -724,6 +753,7 @@ async function assignOne(row: DelegateTask, counts: Map<string, number>, extra: 
       const reason = await (await import("../v6/record/task-agent.js")).taskAgentBlock(t);
       if (reason) {
         if (!(await markFinished(t.id,false,{reason:"binding_changed"},reason,"queued"))) return NOT_QUEUED;
+        if (t.agent_run) await (await import("../agent-runtime/delegated-live.js")).followClosed(t.id);
         return {assigned:false,code:"binding_changed",reason};
       }
     }

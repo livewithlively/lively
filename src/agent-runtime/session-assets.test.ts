@@ -47,10 +47,13 @@ function database(t: TestContext) {
       return reply(scope ? [{ user_id: memberId, member_id: memberId, member_state: "active", session_scope: scope }] : []);
     }
     calls.push({ sql, args });
-    for (const [match, rows] of answers) if (sql.includes(match)) {
+    // 연결 복사는 동의 표도 읽는다. INSERT 자체에 지정한 응답이 하위 SELECT 응답보다 우선한다.
+    const direct = [...answers].find(([match]) => sql.startsWith(match));
+    for (const [match, rows] of direct ? [direct] : answers) if (sql.includes(match)) {
       if (rows instanceof Error) throw rows;
       return reply(rows);
     }
+    if (sql.startsWith("SELECT s.harness, s.owner=")) return reply([{ harness, usable: true }]);   // 설정을 저장하지 않은 대화의 상태
     if (sql.includes("FROM org_session_state WHERE id=")) return reply([{ id: args[0], owner: memberId }]);
     if (sql.includes("FROM org_member WHERE id=")) return reply([{ id: memberId, state: "active" }]);
     if (/^(BEGIN|COMMIT|ROLLBACK|SELECT session_scope FROM auth_token)/.test(sql)) return reply([]);
@@ -92,10 +95,11 @@ function database(t: TestContext) {
   function connect() {
     answers.set("FROM org_app WHERE", [app]);
     answers.set("FROM org_app_grant", [{ app_id: app.id, member_id: memberId, tools: ["list", "save"] }]);
-    answers.set("FROM org_session_app WHERE", [{ app_id: app.id, member_id: memberId, session_id: sessionId }]);
+    answers.set("FROM org_session_app WHERE", [{ active:true, app_id: app.id, member_id: memberId, session_id: sessionId }]);
+    answers.set("SELECT app_id FROM org_session_app WHERE", []);   // 이 대화에서 끈 기본 앱
   }
   function enableAgents() {
-    answers.set("FROM org_member WHERE id=", [{ id: memberId, state: "active" }]);
+    answers.set("FROM org_member WHERE id=", [{ id: memberId, kind:"human", state: "active" }]);
     answers.set("FROM org_runtime_config", [{ agent_record: true }]);
     answers.set("FROM agent WHERE", [{ stage: "active", sponsor_member: memberId }]);
     answers.set("FROM team_member", []);
@@ -124,6 +128,16 @@ test("미지정 대화는 기존 동작을 따르고, 빈 선택을 명시하면
   assert.equal(rest("org_runner_hooks"), true);
   assert.equal(rest("session_project_context"), false);
   await assert.rejects(requireSessionAssetAccess(mcp, sessionId, app.id), denied);
+});
+
+test("설정을 저장하지 않은 대화도 자기 자격으로 온 요청에서 앱 동의와 소유를 확인한다", async t => {
+  const db = database(t), can = async () => (await sessionToolFilter(mcp))("list", app.id);
+  db.connect();
+  assert.equal(await can(), true);
+  db.answers.set("FROM org_app_grant", []);
+  assert.equal(await can(), false, "붙인 앱의 동의를 거두면 바로 막는다");
+  db.answers.set("SELECT s.harness, s.owner=", [{ harness, usable: false }]);
+  assert.equal(await can(), true, "이 사람의 열린 대화가 아니면 종전 규칙을 따르고, 앱의 동의는 도구가 직접 확인한다");
 });
 
 test("실행 판과 웍스·대화·용도가 다른 자격, 중지한 구성원과 전용 앱의 권한 확대를 거부한다", async t => {
@@ -222,6 +236,10 @@ test("전용 앱의 훅·파일은 승인한 판에만 보이고 비공개 전�
   db.answers.set("FROM org_harness_asset", [file("notes-skill")]);
   db.answers.set("FROM org_app_component", [{ app_id: app.id, ref: "notes-skill", orig_name: "record" }]);
   const catalog = await sessionAssetCatalog(member, harness, null);
+  assert.equal(catalog.assets_editable,true);
+  const limited=await sessionAssetCatalog(member,"grok",null);
+  assert.equal(limited.assets_editable,false);
+  assert.ok(limited.assets_reason);
   assert.deepEqual(catalog.apps.map(a => a.id), [app.id]);
   assert.deepEqual(catalog.assets.map(a => [a.id, a.source]), [[guard.id, "app:notes"], ["notes-skill", "app:notes"]]);
   assert.doesNotMatch(JSON.stringify(catalog), /비공개 본문|test hook body/);
@@ -363,7 +381,7 @@ test("다른 실행 도구는 원래 세션의 종료 확인과 새 실행 기�
   const updated = db.all("UPDATE org_session_assets SET ended_at=NULL")[0];
   assert.deepEqual(updated.slice(0, 3), [workspaceId, sessionId, "codex"]);
   Object.assign(row, { harness: "codex", ended: false, selection: updated[3], applied: updated[4] });
-  assert.deepEqual((await sessionHooks(hook, row))?.scope.skills, ["notes"]);
+  assert.deepEqual((await sessionHooks(hook, row))?.scope?.skills, ["notes"]);
 });
 
 test("대화를 시작한 뒤 새로 필수가 된 검사가 기존 빈 선택과 충돌하면 전환 전에 알린다", async t => {
@@ -398,7 +416,7 @@ test("종료 뒤에는 유예 중인 자격으로 기존 제품 녹취 훅 하�
   db.answers.set("JOIN auth_token t ON", [{}]);
   const result = await sessionHooks(hook, last);
   assert.deepEqual(result?.hooks.map(h => h.id), [end]);
-  assert.equal(result?.scope.finalCapture, true);
+  assert.equal(result?.scope?.finalCapture, true);
   const filter = await sessionToolFilter(hook, "rest");
   assert.ok(filter("org_runner_hooks") && !filter("org_runner_hook_report") && !filter("list"));
   assert.equal((await sessionToolFilter(mcp))("list"), false);
@@ -621,4 +639,21 @@ test("종료 유예 중에도 마지막 녹취는 발급받은 구성원과 제�
   db.answers.delete("FROM org_session_state WHERE id=");
   db.answers.set("FROM org_hook h", [extra]);
   await assert.rejects(read(), denied);
+});
+
+test("앱을 직접 고른 대화에서도 기본 앱의 도구를 쓰고 중지, 연결 회수, 전용 대화에서는 막는다",async()=>{
+  const {toolDecision}=await import("./session-asset-access.js");
+  const project="project_list_v6", board="projects";
+  const base={tools:[project],explicit:true,active:new Set<string>(),detached:new Set<string>(),
+    direct:new Set<string>(),denied:new Set<string>(),product:()=>true};
+  assert.equal(toolDecision(base,project).source,"session");
+  assert.equal(toolDecision({...base,tools:["*"]},project).allowed,true);
+  assert.equal(toolDecision({...base,tools:undefined},project).source,"role");
+  assert.equal(toolDecision({...base,tools:undefined,detached:new Set([board])},project).allowed,false);
+  assert.equal(toolDecision({...base,tools:undefined},"list","minutes").allowed,false);
+  assert.equal(toolDecision({...base,detached:new Set([board])},project).allowed,false);
+  assert.equal(toolDecision({...base,denied:new Set([project])},project).allowed,false);
+  assert.equal(toolDecision({...base,product:()=>false},project).allowed,false);
+  assert.equal(toolDecision({...base,dedicated:"minutes"},project).allowed,false);
+  assert.equal(toolDecision(base,project,"minutes").allowed,false);
 });

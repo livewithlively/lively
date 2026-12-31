@@ -147,17 +147,6 @@ t("G2 ★ 저장소가 0개면 세 줄 전부 연결 전 — 못 읽었으면 �
   const unread = need().hubTiles(IN({ repos: null })).code;
   assert.deepEqual(unread.map((x) => [x.key, x.tone, x.pane]), [["code:_", "err", "_git"]]);
 });
-t("개발 도구를 끄면 등록 전용 줄과 주소는 닫고 깃허브·깃랩 계정 연결은 남긴다", () => {
-  const { hubTiles, hubPane } = need();
-  const apps = ["github", "gitlab"].map(app => ({ app, label: app, word: "연결됨", bucket: "on", linked: true }));
-  const g = hubTiles(IN({ apps, repos: "inactive" }));
-  assert.deepEqual(g.code.map(t => [t.key, t.kind, t.pane, t.word]), [
-    ["code:github", "app", "github", "연결됨"], ["code:gitlab", "app", "gitlab", "연결됨"],
-  ]);
-  assert.equal(hubPane("_git", g), null);
-  assert.equal(hubPane("github", g), "github");
-  assert.deepEqual(hubTiles(IN({ repos: "inactive", apps: null })).code, []);
-});
 t("G3 ★ 경계 — 주소의 호스트로 가른다(경로 · 비슷한 이름에 속지 않는다)", () => {
   const h = need().codeHostOf;
   const want = [

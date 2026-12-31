@@ -3,6 +3,7 @@
 //  v6: activity.project_id(과업 1:1, 구 activity_task 대체) + activity_knowledge(지식 참조→knowledge, 구 activity_ku_ref) +
 //  activity_touch(코드 footprint)를 한 트랜잭션(withTx)으로 원자 기록한다 — 통합의 산물.
 //  author_person=토큰 신원(누가), author_agent='어떤 AI'(하네스 — 게이트웨이가 접속 신원/User-Agent 로 식별, 프로젝트 #182). 사람×AI 집계의 축.
+import { dataStores } from "../db/data-stores.js";
 import { withTx, q, one, itemsPool } from "../db/client.js";
 import { projectVisFor, projectVisPredicate, type Viewer } from "../v6/visibility.js";
 import { releaseProjectDraft } from "../v6/project-draft.js";
@@ -93,7 +94,7 @@ async function logActivityTx(input: LogActivityInput, authorPerson: string | nul
     if (existing) {
       action = "update";
       id = existing.id;
-      await client.query(
+      await dataStores.projects(client).query(
         `UPDATE activity SET type=$1,title=$2,body=$3,summary=COALESCE($14,summary),
            author_person=COALESCE($4,author_person),author_agent=COALESCE($5,author_agent),
            session_id=COALESCE($6,session_id),repo_id=COALESCE($7,repo_id),commit_sha=COALESCE($8,commit_sha),
@@ -103,7 +104,7 @@ async function logActivityTx(input: LogActivityInput, authorPerson: string | nul
          repoId, input.commit_sha ?? null, input.committed_at ?? null, input.external_url ?? null, sr, ir, id, input.summary ?? null, projectId]);
     } else {
       action = "insert";
-      const r = await one(client,
+      const r = await one(dataStores.projects(client),
         `INSERT INTO activity(type,title,summary,body,author_person,author_agent,session_id,repo_id,commit_sha,committed_at,
            external_system,external_instance,external_id,external_url,should_review,is_review,project_id,created_at)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
@@ -121,7 +122,7 @@ async function logActivityTx(input: LogActivityInput, authorPerson: string | nul
     for (const ref of input.kuRefs ?? []) {
       const ok = await one(client, "SELECT 1 FROM knowledge WHERE name=$1", [ref.name]);
       if (!ok) { skippedKnowledge.push(ref.name); continue; }
-      await client.query("INSERT INTO activity_knowledge(activity_id,name,relation,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", [id, ref.name, ref.relation, now()]);
+      await dataStores.projects(client).query("INSERT INTO activity_knowledge(activity_id,name,relation,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", [id, ref.name, ref.relation, now()]);
       refs++;
     }
     let touches = 0;
@@ -130,7 +131,7 @@ async function logActivityTx(input: LogActivityInput, authorPerson: string | nul
     const sorted = [...(input.touches ?? [])].sort((a, b) =>
       a.target_kind < b.target_kind ? -1 : a.target_kind > b.target_kind ? 1 : a.target_id - b.target_id);
     for (const t of sorted) {
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO activity_touch(activity_id,target_kind,target_id,created_at) VALUES($1,$2,$3,$4)
            ON CONFLICT (activity_id,target_kind,target_id) DO UPDATE SET derived=false`,
         [id, t.target_kind, t.target_id, now()]);
@@ -238,21 +239,24 @@ export async function dashPeople(viewer: string | null): Promise<DashPersonRow[]
 
 // '내 목록'(dash_watch) — 작업현황 구성원 섹션을 뷰어별로 추리는 개인 워치리스트. owner=뷰어 토큰 신원(ctx.actor).
 //  피커(편집 팝업)용 활성 '사람' 구성원 전체. 검색·체크는 프론트에서.
-export async function listDashMembers(o: { agents?: boolean } = {}): Promise<{ id: string; display_name: string | null; avatar: string | null; avatar_char: string | null; avatar_color: string | null; kind?: "agent" }[]> {
+export async function listDashMembers(o: { agents?: boolean } = {}): Promise<{ id: string; display_name: string | null; avatar: string | null; avatar_char: string | null; avatar_color: string | null; kind?: "agent"; active?: boolean }[]> {
   // avatar/avatar_char/avatar_color 포함 — 웹의 단일 '사람 아바타' 맵 소스(칩·얼굴·작성자 등 모든 아바타가 여기서 커스텀 글자/색/이미지 반영).
   const rows = await q(itemsPool, "SELECT id, display_name, avatar, avatar_char, avatar_color FROM org_member WHERE state='active' AND kind='human' ORDER BY sort, id");
   const people = rows.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null }));
   if (!o.agents) return people;
-  //  #5827 1단계 — 이름 맵(작성자 · 실행 주인)에는 에이전트 구성원도 싣는다(종류 표시와 함께 · 격리 리뷰 R1 F10). 고르는 목록(내 목록 · 책임자 · 요청 관계)에는 싣지 않는다.
+  //  #5827 1단계 — 이름 맵(작성자 · 실행 주인)에는 에이전트 구성원도 싣는다(종류 표시와 함께 · 격리 리뷰 R1 F10). 내 목록 · 책임자 · 요청 관계를 고르는 자리에는 쓰지 않는다.
+  //  프로젝트 팀원과 과업 담당은 사람과 에이전트를 같은 목록에서 고른다. active 는 담당 저장(v6/task-participation.ts)이 받는 조건과 같다. 멈추거나 물러난 에이전트는 이름만 찾는다.
   //   기록 표 · 칸이 아직 없으면(롤 창 · 그 기능이 없는 배포) 사람만.
   let agents: any[] = [];
   try {
-    agents = await q(itemsPool, `SELECT m.id, m.display_name, m.avatar, m.avatar_char, m.avatar_color FROM org_member m JOIN agent a ON a.member_id = m.id ORDER BY m.id`);
+    agents = await q(itemsPool, `SELECT m.id, m.display_name, m.avatar, m.avatar_char, m.avatar_color,
+      m.state = 'active' AND a.stage NOT IN ('retired','paused') AS active
+      FROM org_member m JOIN agent a ON a.member_id = m.id ORDER BY m.id`);
   } catch (e) {
     const code = (e as { code?: string })?.code;
     if (code !== "42703" && code !== "42P01") throw e;
   }
-  return [...people, ...agents.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null, kind: "agent" as const }))];
+  return [...people, ...agents.map((m: any) => ({ id: String(m.id), display_name: m.display_name ?? null, avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null, kind: "agent" as const, active: m.active === true }))];
 }
 export async function getWatch(owner: string | null): Promise<string[]> {
   if (!owner) return [];
@@ -265,10 +269,10 @@ export async function setWatch(owner: string | null, memberIds: string[]): Promi
   const valid = new Set((await listDashMembers()).map((m) => m.id));
   const clean = [...new Set((memberIds ?? []).map(String))].filter((id) => valid.has(id) && id !== owner);
   return withTx(async (client) => {
-    await client.query("DELETE FROM dash_watch WHERE owner=$1", [owner]);
+    await dataStores.dashboard(client).query("DELETE FROM dash_watch WHERE owner=$1", [owner]);
     let i = 0;
     for (const id of clean) {
-      await client.query(
+      await dataStores.dashboard(client).query(
         "INSERT INTO dash_watch(owner, member_id, sort, created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
         [owner, id, i++, now()]);
     }

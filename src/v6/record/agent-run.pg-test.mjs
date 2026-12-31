@@ -17,8 +17,8 @@
 //   C2 리듬 — 잡 id 가 리듬 앵커가 아니면 error · 스위치 꺼짐 · 멈춤 · 없는 에이전트 · 책임자 비활성은 skipped · 정상이면 접수까지(작업 자리 없음 → skipped 501)
 //   C3 일반 크론 도구는 agent_routine 을 만들지 못한다(400)
 //   C4 에이전트가 낸 리듬 변경 — 책임자가 확정하면 그 에이전트 자신의 일로 돈다(낸 쪽 «agent:<key>» 를 사람으로 읽어 거절하지 않는다)
-//   J1 금지 도구 — 실행에 박힌 에이전트의 것만 · 박히지 않은 실행은 그 앱의 에이전트 전부(종전) · 스위치 꺼짐은 빈 목록
-//   H1 실행 기록 — 박힌 에이전트의 실행만 · 박히지 않은 옛 실행은 그 앱의 에이전트가 하나뿐일 때만 그 에이전트의 것
+//   J1 금지 도구 — 실행에 박힌 에이전트의 것만 · 미지정 앱 작업은 담당 권한을 합치지 않는다(종전) · 스위치 꺼짐은 빈 목록
+//   H1 실행 기록 — 확정된 담당만 표시하고, 담당을 알 수 없는 실행은 원래 앱의 이력으로 보존
 //   H2 회사 목표 — 볼 수 있는 목적만 · 잠긴 목적은 연결(위아래)로도 드러나지 않는다
 //   K1 롤 창 — 칸 자료형을 마이그레이션 전에 읽어 둔 게이트웨이도, 마이그레이션 뒤에는 새 칸을 쓴다(한 번 다시 읽는다) · 칸이 정말 없으면 그대로 실패(되풀이하지 않는다)
 //   K2 롤 창 — 피드백 표가 아직 없어도 깨어날 때 받는 글 · 한눈에 보기 · 실행 짓기가 선다(빈 피드백) · 정기 작업 제약에 agent_routine 이 없으면 리듬 저장은 503 not_ready
@@ -106,6 +106,7 @@ try {
   await record.call("agent_define", web, { key: "ar-m1", name: "여럿 하나", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await record.call("agent_define", web, { key: "ar-m2", name: "여럿 둘", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await itemsPool.query(`UPDATE agent SET app_id = 'ar-app', requesters = NULL WHERE key IN ('ar-m1','ar-m2')`);
+  await (await import(D+"/v6/schema/record.js")).migrateAgentRequesters(itemsPool);
   await record.call("agent_define", web, { key: "ar-paused", name: "멈춤", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await record.call("agent_define", web, { key: "ar-paused", stage: "paused", reason: "멈춤", apply: true });
 
@@ -120,6 +121,11 @@ try {
   const fOld = await record.call("feedback_add", { surface: "web", member: OTHER }, { agent: "ar-solo", body_md: "이미 전한 말" });
   await markFeedbackDelivered([fOld.feedback_id], 1);
   const withRoutine = (await briefOf("ar-solo", "daily", "schedule")).brief, how = await policyOf("ar-solo", { actor: { system: "lively", externalId: "agent:ar-solo", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: SPONSOR, appId: null });
+  const hint=(plan,tool)=>plan.ok && plan.policy.instructions.includes(tool+"(memory:true)");
+  chk("P3a 독립 업무에만 허용한 기억 도구를 안내하고 앱 요청에는 개인 기억을 제안하지 않는다",
+    how.ok && listed.ok && !hint(listed,"knowledge_search") && !hint(listed,"knowledge_save") &&
+    hint(how,"knowledge_search")===how.policy.tools.includes("knowledge_search") &&
+    hint(how,"knowledge_save")===["knowledge_search","knowledge_save"].every(t=>how.policy.tools.includes(t)));
   chk("P3 아직 전하지 않은 피드백만 들어온 차례로 · 리듬의 할 일 · 이름 · 일하는 방식",
     JSON.stringify(withRoutine.feedbackIds) === JSON.stringify([f1.feedback_id, f2.feedback_id]) && withRoutine.text.includes("어제 전환을 잰다") && withRoutine.text.indexOf("보고를 짧게") < withRoutine.text.indexOf("숫자에 단위를")
       && !withRoutine.text.includes("이미 전한 말") && withRoutine.title === "아침 확인" && how.ok && how.policy.instructions.includes("숫자를 먼저 말한다"), { withRoutine, how: how.ok ? how.policy.instructions.slice(0, 400) : how });
@@ -308,8 +314,8 @@ try {
     m1: await deniedToolsOfJob({ app_id: "ar-app", record_agent: "ar-m1" }), m2: await deniedToolsOfJob({ app_id: "ar-app", record_agent: "ar-m2" }),
     old: (await deniedToolsOfJob({ app_id: "ar-app", record_agent: null })).sort(), none: await deniedToolsOfJob({ app_id: null, record_agent: null }),
   };
-  chk("J1 금지 도구 — 박힌 에이전트의 것만 · 박히지 않은 실행은 그 앱의 에이전트 전부 · 앱도 에이전트도 없으면 빈 목록",
-    JSON.stringify(j1.m1) === '["refund_issue"]' && JSON.stringify(j1.m2) === '["price_set"]' && JSON.stringify(j1.old) === '["price_set","refund_issue"]' && j1.none.length === 0, j1);
+  chk("J1 금지 도구 — 박힌 에이전트의 것만 · 미지정 앱 작업은 담당 권한을 합치지 않는다 · 앱도 에이전트도 없으면 빈 목록",
+    JSON.stringify(j1.m1) === '["refund_issue"]' && JSON.stringify(j1.m2) === '["price_set"]' && j1.old.length === 0 && j1.none.length === 0, j1);
 
   // ── H1 실행 기록 ──
   const ins = (appId, agent, label) => itemsPool.query(
@@ -319,12 +325,14 @@ try {
   await record.call("agent_define", web, { key: "ar-lone", name: "외톨이", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true });
   await itemsPool.query(`UPDATE agent SET app_id = 'ar-lone-app' WHERE key = 'ar-lone'`);   // 1단계 전의 자료(앱에 묶인 에이전트)
   await ins("ar-lone-app", null, "옛 실행(하나인 앱)");
+  await ins("ar-lone-app", "ar-lone", "확인된 실행");
   //  앱이 부른 일의 손잡이(#6667) — 실제 실행이 코어에 있으면 여기서 빠지고, 코어가 받지 않은 것만 이름표 없이 남는다(부탁한 사람의 말이 화면에 새지 않게).
   await itemsPool.query(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, agent_run) VALUES ('done','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 하나','ar-m1',990001), ('failed','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 둘','ar-m1',990002), ('queued','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 셋','ar-m1',NULL), ('failed','crm',$1,'member','agent','api_key','agent','p','비밀 부탁 넷','ar-m1',NULL)`, [OTHER]);
   const runsOf = async (key) => (await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: key })).runs.map((r) => r.label);
   const h1 = { m1: await runsOf("ar-m1"), lone: await runsOf("ar-lone"), solo: await runsOf("ar-solo") };
-  chk("H1 실행 기록 — 박힌 에이전트의 실행만 · 옛 실행은 그 앱의 에이전트가 하나뿐일 때만 · 앱이 부른 일은 두 번 나오지 않고, 받지 못한 것만 이름표 없이 남는다",
-    JSON.stringify(h1.m1) === '["받지 못한 부탁","m1 의 실행"]' && JSON.stringify(h1.lone) === '["옛 실행(하나인 앱)"]' && JSON.stringify(h1.solo) === '["아침 확인","지금 깨움","아침 확인"]', h1);
+  chk("H1 앱의 단독 담당도 확정된 실행만 표시하고 기존 앱의 과거 행과 원래 열람 범위는 유지한다",
+    JSON.stringify(h1.m1) === '["받지 못한 부탁","m1 의 실행"]' && JSON.stringify(h1.lone) === '["확인된 실행"]' && JSON.stringify(h1.solo) === '["아침 확인","지금 깨움","아침 확인"]'
+    && Number((await itemsPool.query("SELECT count(*) AS n FROM org_app_ai_run WHERE record_agent IS NULL AND label LIKE '옛 실행%'")).rows[0].n)===2, h1);
   const list = await record.call("agent_list", { surface: "web", member: SPONSOR }, {});
   const soloRow = list.agents.find((a) => a.key === "ar-solo");
   chk("H1 목록에 마지막 실행 · 리듬 수", soloRow?.last_run?.label === "아침 확인" && soloRow.last_run.status === "done" && soloRow.routines === 1, soloRow);
@@ -380,16 +388,16 @@ try {
   chk("K2 정기 작업 제약에 agent_routine 이 아직 없으면 리듬 저장은 503 not_ready · 리듬도 행도 바뀌지 않는다",
     k2c.threw && k2c.status === 503 && k2c.code === "not_ready" && twinRoutines?.[0]?.key === "daily", { k2c, twinRoutines });
 
-  // ── K1 롤 창의 칸 자료형 ──
-  await itemsPool.query(`ALTER TABLE agent DROP COLUMN instructions_md`);
+  // ── K1 롤 창의 칸 자료형. 지침은 이제 기억에서 쓰므로 에이전트 표의 역할 칸으로 자료형 갱신을 본다. ──
+  await itemsPool.query(`ALTER TABLE agent DROP COLUMN charter_md`);
   record.resetRecordColTypes();
   await record.call("agent_list", { surface: "web", member: SPONSOR }, {});   // 이 자리에서 칸 자료형을 읽어 둔다(새 칸 없음)
-  const k1a = await attempt(() => record.call("agent_define", web, { key: "ar-m1", instructions_md: "마이그레이션 전", reason: "시험", apply: true }));
-  await itemsPool.query(`ALTER TABLE agent ADD COLUMN IF NOT EXISTS instructions_md text`);   // 마이그레이션
-  const k1b = await attempt(() => record.call("agent_define", web, { key: "ar-m1", instructions_md: "마이그레이션 뒤", reason: "시험", apply: true }));
-  const k1row = (await itemsPool.query(`SELECT instructions_md FROM agent WHERE key='ar-m1'`)).rows[0];
+  const k1a = await attempt(() => record.call("agent_define", web, { key: "ar-m1", charter_md: "마이그레이션 전", reason: "시험", apply: true }));
+  await itemsPool.query(`ALTER TABLE agent ADD COLUMN IF NOT EXISTS charter_md text`);   // 마이그레이션
+  const k1b = await attempt(() => record.call("agent_define", web, { key: "ar-m1", charter_md: "마이그레이션 뒤", reason: "시험", apply: true }));
+  const k1row = (await itemsPool.query(`SELECT charter_md FROM agent WHERE key='ar-m1'`)).rows[0];
   chk("K1 칸이 정말 없으면 «스키마에 없는 칸» 으로 실패(되풀이하지 않는다) · 마이그레이션 뒤에는 읽어 둔 자료형을 한 번 다시 읽고 쓴다",
-    k1a.threw && /스키마에 없는 칸/.test(k1a.msg) && !k1b.threw && k1b.out.status === "applied" && k1row?.instructions_md === "마이그레이션 뒤", { k1a, k1b, k1row });
+    k1a.threw && /스키마에 없는 칸/.test(k1a.msg) && !k1b.threw && k1b.out.status === "applied" && k1row?.charter_md === "마이그레이션 뒤", { k1a, k1b, k1row });
 
   // ── V1 판정함 카드의 한 줄 — 사람이 읽는 말(칸 이름 · 날 값 · «[object Object]» 없음). 판정 전이면 «전 → 뒤», 끝났으면 바뀐 뒤 값만 ──
   await record.call("agent_define", web, { key: "ar-card", name: "카드", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,

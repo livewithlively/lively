@@ -1,5 +1,6 @@
 // 앱 AI 실행 행(org_app_ai_run) · 프록시 계측(org_app_llm_call) · 워크스페이스 설정 칸 — 읽고 쓰기만 한다 (#4488 앱 v2-9).
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다. 상태를 바꾸는 쓰기는 «지금 상태가 이것일 때만» 조건을 단다(청/녹 두 슬롯 · 정비가 겹쳐도 한 번만).
+import { dataStores } from "../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import type { AiAccountSettings, AiRunStatus, Executor, ResumeLink, RunKind } from "./plan.js";
@@ -90,7 +91,7 @@ function insertRunSql(n: NewAiRun): { sql: string; args: unknown[] } {
 
 export async function insertAiRun(n: NewAiRun): Promise<AiRunRow> {
   const { sql, args } = insertRunSql(n);
-  const r = await itemsPool.query(sql, args);
+  const r = await dataStores.agents(itemsPool).query(sql, args);
   return norm(r.rows[0])!;
 }
 
@@ -145,7 +146,7 @@ export async function insertResumedAiRun(n: NewAiRun & { resume: ResumeLink }, m
     const counted = Number((await c.query(`SELECT count(*)::int AS n FROM org_app_ai_run WHERE ${RESUME_COUNTED}`, [n.resume.root])).rows[0]?.n ?? 0);
     if (counted >= maxResumes) return { limit: counted };
     const { sql, args } = insertRunSql(n);
-    return { row: norm((await c.query(sql, args)).rows[0])! };
+    return { row: norm((await dataStores.agents(c).query(sql, args)).rows[0])! };
   });
 }
 
@@ -209,13 +210,13 @@ export async function aiRunAccountNote(id: number): Promise<RunAccountNote | nul
   catch (e) { if (isUndefinedColumn(e)) return null; throw e; }
 }
 export async function setAiRunAccountNote(id: number, note: RunAccountNote): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_ai_run SET account_note=$2::jsonb WHERE id=$1`, [id, JSON.stringify(note)]).catch((e) => { if (!isUndefinedColumn(e)) throw e; });
+  await dataStores.agents(itemsPool).query(`UPDATE org_app_ai_run SET account_note=$2::jsonb WHERE id=$1`, [id, JSON.stringify(note)]).catch((e) => { if (!isUndefinedColumn(e)) throw e; });
 }
 /**
  * 계정이 막혀 끝난 작업에서 다음 계정으로 옮긴다 — 가리키던 작업을 비우고 계정을 바꿔 적는다. 열린 실행이 아직 그 작업을 가리킬 때 한 번만 된다(두 프로세스가 함께 봐도 하나만 새 작업을 보낸다).
  */
 export async function moveAiRunAccount(id: number, fromJob: number, to: { accountKind: "api_key" | "subscription"; accountMember: string | null; sharedSeat: boolean; note: RunAccountNote }): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_app_ai_run SET job_id=NULL, account_kind=$3, account_member=$4, ${RUN_SHARED_SEAT_COL}=$5, account_note=$6::jsonb, updated_at=now()
       WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') RETURNING id`, [id, fromJob, to.accountKind, to.accountMember, to.sharedSeat, JSON.stringify(to.note)]);
   return (r.rowCount ?? 0) > 0;
@@ -245,21 +246,21 @@ export async function getAiRunByJob(jobId: number): Promise<AiRunRow | null> {
 }
 
 export async function setAiRunJob(id: number, jobId: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_ai_run SET job_id=$2, updated_at=now() WHERE id=$1`, [id, jobId]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_app_ai_run SET job_id=$2, updated_at=now() WHERE id=$1`, [id, jobId]);
 }
 
 export async function setAiRunProxyToken(id: number, tokenHash: string | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_ai_run SET proxy_token_hash=$2, updated_at=now() WHERE id=$1`, [id, tokenHash]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_app_ai_run SET proxy_token_hash=$2, updated_at=now() WHERE id=$1`, [id, tokenHash]);
 }
 
 /** 작업 행에서 읽은 상태를 반영한다(queued ↔ running 사이만 · 끝난 행은 건드리지 않는다). */
 export async function markAiRunRunning(id: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_ai_run SET status='running', started_at=COALESCE(started_at, now()), updated_at=now() WHERE id=$1 AND status='queued'`, [id]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_app_ai_run SET status='running', started_at=COALESCE(started_at, now()), updated_at=now() WHERE id=$1 AND status='queued'`, [id]);
 }
 
 /** «형식에 맞게 다시» — 재시도 작업 행으로 갈아 끼우고 횟수를 센다(열린 실행만). */
 export async function retryAiRun(id: number, newJobId: number | null): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_app_ai_run SET job_id=$2, retries=retries+1, updated_at=now() WHERE id=$1 AND status IN ('queued','running') RETURNING id`, [id, newJobId]);
   return (r.rowCount ?? 0) > 0;
 }
@@ -279,7 +280,7 @@ export async function aiRunOfAgentRun(agentRun: number): Promise<AiRunRow | null
 }
 /** 손잡이를 실행에 잇는다 — from 이 null 이면 처음(번호가 비어 있을 때만), 아니면 «형식에 맞게 다시» 로 갈아 끼우기(횟수를 센다). 이미 끝났거나 남이 먼저 바꿨으면 false. */
 export async function setAiRunAgentRun(id: number, agentRun: number, from: number | null): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_app_ai_run SET agent_run=$2, retries=retries + CASE WHEN $3::bigint IS NULL THEN 0 ELSE 1 END, updated_at=now()
       WHERE id=$1 AND status IN ('queued','running') AND agent_run IS NOT DISTINCT FROM $3::bigint RETURNING id`, [id, agentRun, from]);
   return (r.rowCount ?? 0) > 0;
@@ -298,7 +299,7 @@ export interface FinishAiRun {
 }
 /** 한 번만 끝난다 — 열린 실행일 때만. 끝낸 행을 돌려준다(이미 끝났거나 다른 작업으로 옮겨 갔으면 null). */
 export async function finishAiRun(id: number, f: FinishAiRun): Promise<AiRunRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_app_ai_run SET status=$2, result=$3::jsonb, error=$4, input_tokens=COALESCE($5, input_tokens), output_tokens=COALESCE($6, output_tokens),
             retries=COALESCE($7, retries), ended_at=now(), updated_at=now()
       WHERE id=$1 AND status IN ('queued','running') AND ($8::bigint IS NULL OR job_id=$8) RETURNING ${COLS}`,
@@ -383,7 +384,7 @@ export interface NewLlmCall {
 }
 export async function insertLlmCall(c: NewLlmCall): Promise<void> {
   const own = c.agentRun != null;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_app_llm_call(app_id, run_id, caller, member, model, path, stream, status, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, duration_ms, error${own ? ", agent_run" : ""})
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14${own ? ",$15" : ""})`,
     [c.appId, c.runId, c.caller, c.member, c.model, c.path.slice(0, 200), c.stream, c.status, c.inputTokens, c.outputTokens, c.cacheReadTokens, c.cacheWriteTokens, c.durationMs, c.error ? c.error.slice(0, 600) : null, ...(own ? [c.agentRun] : [])]);
@@ -434,7 +435,7 @@ export async function aiRunPolicyRow(): Promise<Record<string, unknown>> {
   return row && typeof row === "object" && !Array.isArray(row) ? row as Record<string, unknown> : {};
 }
 export async function writeAiRunPolicyRow(next: Record<string, number>): Promise<void> {
-  await itemsPool.query(`UPDATE org_runtime_config SET app_ai_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET app_ai_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
 }
 export async function aiAccountRow(): Promise<unknown> {
   const r = await itemsPool.query(`SELECT app_ai_account FROM org_runtime_config WHERE id=1`);
@@ -442,7 +443,7 @@ export async function aiAccountRow(): Promise<unknown> {
 }
 /** 시험 준비용 — 칸을 통째로 덮는다. 제품 코드는 updateAiAccountRow 로 고친다(읽고 → 쓰기 사이를 잠근다). */
 export async function writeAiAccountRow(next: unknown): Promise<void> {
-  await itemsPool.query(`UPDATE org_runtime_config SET app_ai_account=$1::jsonb WHERE id=1`, [JSON.stringify(next ?? {})]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET app_ai_account=$1::jsonb WHERE id=1`, [JSON.stringify(next ?? {})]);
 }
 /**
  * 설정 칸을 읽고 고쳐 쓴다 — 한 트랜잭션 · 행 잠금(FOR UPDATE)으로(#5081). 실행 계정 설정과 공용 시트 지정(관리자 승인 · 본인 동의)은 다른 사람이
@@ -459,7 +460,7 @@ export async function updateAiAccountRow<T>(
     const { next, out } = await fn(r.rows[0]?.app_ai_account ?? {}, c);
     if (next === null) return out;
     if (!next || typeof next !== "object" || Array.isArray(next)) throw new Error("updateAiAccountRow: 쓸 설정(next)이 없습니다 — 바꾸지 않으려면 null 을 돌려주세요");
-    await c.query(`UPDATE org_runtime_config SET app_ai_account=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+    await dataStores.agents(c).query(`UPDATE org_runtime_config SET app_ai_account=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
     return out;
   });
 }

@@ -1,0 +1,19 @@
+{
+  "A6": {
+    "label": "앱빌더",
+    "packageKey": "builder",
+    "aliases": [],
+    "routes": [
+      "builder"
+    ],
+    "features": [
+      "app_draft_remove",
+      "app_publish_preview",
+      "app_pull",
+      "app_revert",
+      "app_save",
+      "app_spec",
+      "app_versions"
+    ]
+  }
+}

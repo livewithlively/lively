@@ -1,5 +1,6 @@
 // 태스크 부속 동기(#541) — 태그·체크리스트·커스텀필드·첨부·링크. mirrorProjectV6 가 트랜잭션 안에서 호출.
 //  #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관(mirror-project.ts 500줄 상한 유지를 위해 부속만 분리).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 import { mergeSet, mapClickUpFieldType, mapClickUpFieldConfig, mapClickUpFieldValue } from "./clickup-fields.js";
@@ -33,18 +34,18 @@ export async function syncMirrorTags(
 
   for (const key of merged) {
     if (ours.includes(key)) continue;
-    const tag = await client.query(
+    const tag = await dataStores.projects(client).query(
       `INSERT INTO task_tag(name, color) VALUES($1,$2)
        ON CONFLICT (tenant_id, lower(name)) DO UPDATE SET color=COALESCE(task_tag.color, EXCLUDED.color)
        RETURNING id`,
       [displayOf.get(key) ?? key, colorOf.get(key) ?? null]);
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO task_tag_link(task_id, tag_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
       [taskId, (tag.rows[0] as { id: number }).id]);
   }
   for (const key of ours) {
     if (merged.includes(key)) continue;
-    await client.query(
+    await dataStores.projects(client).query(
       `DELETE FROM task_tag_link WHERE task_id=$1 AND tag_id=(SELECT id FROM task_tag WHERE lower(name)=$2)`,
       [taskId, key]);
   }
@@ -62,7 +63,7 @@ export async function syncMirrorChecklists(
   for (const cl of theirs) {
     if (!cl?.external_id) continue;
     keepCl.add(cl.external_id);
-    const r = await client.query(
+    const r = await dataStores.projects(client).query(
       `INSERT INTO task_checklist(task_id, name, sort, external_id)
         VALUES($1,$2,$3,$4)
        ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL
@@ -76,7 +77,7 @@ export async function syncMirrorChecklists(
       if (!item?.external_id) continue;
       keepItems.add(item.external_id);
       const assignee = await resolveMemberId(client, system, item.assignee ?? null);
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_checklist_item(checklist_id, name, done, assignee, sort, external_id)
           VALUES($1,$2,$3,$4,$5,$6)
          ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL
@@ -85,11 +86,11 @@ export async function syncMirrorChecklists(
         [clId, redactString(String(item.name ?? "")), !!item.resolved, assignee,
          Math.round(Number(item.orderindex ?? 0)) || 0, item.external_id]);
     }
-    await client.query(
+    await dataStores.projects(client).query(
       `DELETE FROM task_checklist_item WHERE checklist_id=$1 AND external_id IS NOT NULL AND NOT (external_id = ANY($2::text[]))`,
       [clId, [...keepItems]]);
   }
-  await client.query(
+  await dataStores.projects(client).query(
     `DELETE FROM task_checklist WHERE task_id=$1 AND external_id IS NOT NULL AND NOT (external_id = ANY($2::text[]))`,
     [taskId, [...keepCl]]);
 }
@@ -105,7 +106,7 @@ export async function syncMirrorCustomFields(
     if (!cf?.external_id) continue;
     const ftype = mapClickUpFieldType(cf.type);
     const config = redactDeep(mapClickUpFieldConfig(cf.type, cf.type_config ?? null));
-    const r = await client.query(
+    const r = await dataStores.projects(client).query(
       `INSERT INTO task_field(project_id, field_type, name, config, created_by, external_id)
         VALUES($1,$2,$3,$4::jsonb,$5,$6)
        ON CONFLICT (project_id, external_id) WHERE external_id IS NOT NULL
@@ -118,12 +119,12 @@ export async function syncMirrorCustomFields(
     const hasValue = cf.value !== undefined && cf.value !== null;
     if (hasValue) {
       const decoded = redactDeep(mapClickUpFieldValue(cf.type, cf.value, cf.type_config ?? null));
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_field_value(field_id, task_id, value) VALUES($1,$2,$3::jsonb)
          ON CONFLICT (field_id, task_id) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`,
         [fieldId, taskId, JSON.stringify(decoded)]);
     } else {
-      await client.query(`DELETE FROM task_field_value WHERE field_id=$1 AND task_id=$2`, [fieldId, taskId]);
+      await dataStores.projects(client).query(`DELETE FROM task_field_value WHERE field_id=$1 AND task_id=$2`, [fieldId, taskId]);
     }
   }
 }
@@ -141,7 +142,7 @@ export async function syncMirrorAttachments(
     const raw = a.raw == null ? null : redactDeep(a.raw);
     if (a.external_id) {
       keepExt.push(a.external_id);
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_attachment(task_id, external_id, title, url, mimetype, extension, size, source, thumbnail, parent_type, raw)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
          ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL
@@ -152,7 +153,7 @@ export async function syncMirrorAttachments(
          raw == null ? null : JSON.stringify(raw)]);
     } else if (a.url) {
       keepUrls.push(a.url);
-      await client.query(
+      await dataStores.projects(client).query(
         `INSERT INTO task_attachment(task_id, title, url, source, parent_type)
           VALUES($1,$2,$3,$4,$5)
          ON CONFLICT (task_id, url) WHERE external_id IS NULL AND url IS NOT NULL
@@ -161,7 +162,7 @@ export async function syncMirrorAttachments(
     }
   }
   // 소멸 reconcile — 이 태스크의 clickup 계열 행 중 이번 수집에 없는 것 삭제(로컬/타소스 행 불가침).
-  await client.query(
+  await dataStores.projects(client).query(
     `DELETE FROM task_attachment
       WHERE task_id=$1 AND source LIKE $2
         AND ((external_id IS NOT NULL AND NOT (external_id = ANY($3::text[])))
@@ -175,7 +176,7 @@ export async function syncMirrorLinks(
   dependencies: Array<Record<string, unknown>>, linked: Array<Record<string, unknown>>,
 ): Promise<void> {
   const put = async (from: number, to: number, type: string) => {
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO task_link(from_task, to_task, type) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
       [from, to, type]);
   };

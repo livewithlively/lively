@@ -298,6 +298,13 @@ body.pjv-tm-open { overflow: hidden; }
 .pjv-tm-block-count { font-size: 12px; color: var(--muted-2); }
 .pjv-tm-block-add { border: none; background: none; cursor: pointer; color: var(--ink-sub); font-size: 13px; padding: 7px 0; display: block; }
 .pjv-tm-block-add:hover { color: var(--blue); }
+.pjv-tm-work { color: var(--ink-sub); font-size: 13px; line-height: 1.55; }
+.pjv-tm-work-row { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; padding: 5px 0; overflow-wrap: anywhere; }
+.pjv-tm-work-row time { margin-inline-start: auto; color: var(--muted-2); }
+.pjv-tm-work-row select { flex: 1 1 160px; width: auto; min-width: 0; }
+.pjv-tm-work-row button[hidden] { display: none; }
+.pjv-tm-work-row button { color: var(--blue); }
+.pjv-tm-work-hint { color: var(--muted-2); }
 /* 태스크 모달 안 하위태스크 표(#497) — 모달은 우측 Activity 패널 탓에 폭이 좁다. 담당자·마감일·우선순위 칸을
    기본(96/92/112)보다 좁히고 이름칸 floor 를 키워(220px) 하위태스크 이름이 잘리지 않게 한다.
    (pjvGridTemplate 이 이 CSS 변수를 읽어 grid-template-columns 를 만든다.) */
@@ -536,12 +543,16 @@ input.pjv-tm-sub-add:focus, input.pjv-tm-cl-add:focus { border: none; background
 .pjv-asg-faces .pjv-ava + .pjv-ava { margin-left: -9px; }
 .pjv-ava-more { background: var(--muted-2); color: var(--on-fill); }
 .pjv-asg-menu .pjv-asg-mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 사람과 에이전트를 한 목록에서 고른다. 에이전트에는 이름 뒤에 종류를 적는다. */
+.pjv-agent-tag { margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted-2); }
+.pjv-asg-add, .pjv-asg-back { color: var(--ink-sub); }
 .pjv-asg-check { flex: none; margin-left: 6px; width: 14px; text-align: center; color: var(--blue); font-weight: 800; }
 /* 팀원 셀 팝오버 — 전체 구성원 검색 + 다중토글(프로젝트 '담당자' 대체). */
 .pjv-team-menu { min-width: 240px; }
 .pjv-team-searchwrap { padding: 2px 4px 6px; }
 .pjv-team-search { width: 100%; }
 .pjv-team-list { max-height: 240px; overflow: auto; }
+.pjv-menu-item:disabled { opacity: .45; cursor: default; }
 .pjv-cell-ph { font-size: 19px; }
 .pjv-tasks-card .pjv-cell-btn { height: 100%; }
 

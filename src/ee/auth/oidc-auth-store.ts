@@ -7,6 +7,7 @@
 //  관례는 형제 session-mint.ts 와 동형: 평문 비밀은 저장하지 않고 sha256 만, 소비는 원자적 UPDATE 1회용,
 //  lazy GC 로 표를 bound 시키고, 실패 사유는 구분해 노출하지 않는다.
 //  db 인자(기본 itemsPool)는 session-mint 와 같은 주입 seam — 단위 테스트가 가짜 풀로 계약을 검증한다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool, type Db } from "../../db/client.js";
 import { sha256 } from "../../org/store/audit.js";
@@ -29,7 +30,7 @@ export async function createOidcAuthRequest(
   db: Db = itemsPool,
 ): Promise<OidcAuthRequest> {
   const state = rnd(), nonce = rnd(), codeVerifier = rnd();
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO pending_oidc_auth(state_hash, nonce_hash, code_verifier, return_to, expires_at, link_member)
        VALUES($1,$2,$3,$4,$5,$6)`,
     [sha256(state), sha256(nonce), codeVerifier, safeReturnTo(opts?.returnTo),
@@ -55,8 +56,8 @@ export async function consumeOidcAuthRequest(
   const s = String(state ?? "");
   if (!s || s.length > 200) return null; // 형태만 훑고 DB 왕복을 아낀다(무인증 표면 — 스캐너 노이즈 차단)
   // lazy GC — session-mint 와 같은 관례. 스케줄러 없이도 표가 무한정 자라지 않게.
-  try { await db.query(`DELETE FROM pending_oidc_auth WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패는 로그인과 무관 */ }
-  const r = await db.query(
+  try { await dataStores.auth(db).query(`DELETE FROM pending_oidc_auth WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패는 로그인과 무관 */ }
+  const r = await dataStores.auth(db).query(
     `UPDATE pending_oidc_auth SET used_at=now()
       WHERE state_hash=$1 AND used_at IS NULL AND expires_at > now()
       RETURNING nonce_hash, code_verifier, return_to, link_member`,
@@ -79,7 +80,7 @@ export interface PendingOidcLink { sub: string; email: string; displayName: stri
 // 발급 — 평문 코드를 1회 반환(저장은 sha256). 이 코드를 쥔 사람 = 그 IdP 계정 인증을 마친 사람이다.
 export async function createOidcLink(v: PendingOidcLink, db: Db = itemsPool): Promise<string> {
   const code = rnd();
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO pending_oidc_link(code_hash, sub, email, display_name, can_provision, expires_at)
        VALUES($1,$2,$3,$4,$5,$6)`,
     [sha256(code), v.sub, v.email, v.displayName, v.canProvision,
@@ -105,8 +106,8 @@ export async function readOidcLink(code: string, db: Db = itemsPool): Promise<Pe
 export async function consumeOidcLink(code: string, db: Db = itemsPool): Promise<PendingOidcLink | null> {
   const c = String(code ?? "");
   if (!c || c.length > 200) return null;
-  try { await db.query(`DELETE FROM pending_oidc_link WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패 무시 */ }
-  const r = await db.query(
+  try { await dataStores.auth(db).query(`DELETE FROM pending_oidc_link WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패 무시 */ }
+  const r = await dataStores.auth(db).query(
     `UPDATE pending_oidc_link SET used_at=now()
       WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now()
       RETURNING sub, email, display_name, can_provision`, [sha256(c)]);

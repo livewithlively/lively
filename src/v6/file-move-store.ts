@@ -13,6 +13,7 @@
 //  알려진 한계: 옛 경로 하나에 줄이 하나라, 한 폴더가 같은 자리를 두 번 떠났다 돌아오면 앞선 다리 기록을 잃어 그 사이에 나간 파일의
 //   옛 링크가 404 가 될 수 있다(잘못된 파일로 가지는 않는다). 링크를 만든 때를 모르는 경로 주소의 한계다.
 //  오프셋은 PG 에서 센다 — JS 의 length 는 UTF-16 코드 단위라 이모지가 든 이름에서 어긋난다(renameSharedFolderAclPrefix 와 같은 이유).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { movePrefixes, normalizeMovePath, type MoveRecord } from "../files/file-move-core.js";
 
@@ -32,9 +33,9 @@ export async function recordFileMove(scope: string, fromRel: string, toRel: stri
       AND NOT EXISTS (SELECT 1 FROM file_move d WHERE d.scope = file_move.scope AND starts_with(d.from_path, $2 || '/')
                         AND starts_with(d.from_path, file_move.to_path || '/') AND d.arrived_at >= file_move.arrived_at)`;
     const folded = `$3 || substring(to_path from length($2) + 1)`;
-    await c.query(`DELETE FROM file_move WHERE ${foldable} AND from_path = ${folded}`, [scope, from, to]);              // ② 먼저 — 제자리 줄은 CHECK 에 걸린다
-    await c.query(`UPDATE file_move SET to_path = ${folded}, arrived_at = now() WHERE ${foldable}`, [scope, from, to]);   // ①
-    await c.query(
+    await dataStores.storage(c).query(`DELETE FROM file_move WHERE ${foldable} AND from_path = ${folded}`, [scope, from, to]);              // ② 먼저 — 제자리 줄은 CHECK 에 걸린다
+    await dataStores.storage(c).query(`UPDATE file_move SET to_path = ${folded}, arrived_at = now() WHERE ${foldable}`, [scope, from, to]);   // ①
+    await dataStores.storage(c).query(
       `INSERT INTO file_move(scope, from_path, to_path, moved_by) VALUES($1, $2, $3, $4)
        ON CONFLICT (tenant_id, scope, from_path) DO UPDATE SET to_path = EXCLUDED.to_path, moved_by = EXCLUDED.moved_by, arrived_at = now()`,
       [scope, from, to, by]);                                                                                            // ③

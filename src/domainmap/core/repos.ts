@@ -1,5 +1,6 @@
 // repo 테이블 헬퍼 — writer 전원(ingest/refresh/sync/propose)과 webhook 이 공유하는
 // 유일한 횡단 SQL. 한 곳에 두지 않으면 4중 복제된다(store-core.mjs 의 repo helpers 이식).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool, one, withTx, type Db } from "../db.js";
 import {
@@ -43,19 +44,19 @@ export async function upsertRepo(
 ): Promise<number> {
   const ex = await one(client, "SELECT * FROM repo WHERE name=$1", [name]);
   if (!ex) {
-    const r = await one(client,
+    const r = await one(dataStores.runtime(client),
       "INSERT INTO repo(name,root_path,detected_stack,created_at,last_scan_at) VALUES($1,$2,$3,$4,$5) RETURNING id",
       [name, root_path ?? null, JSON.stringify(stack ?? {}), now(), now()]);
     return r.id;
   }
-  await client.query("UPDATE repo SET root_path=$1,detected_stack=$2,last_scan_at=$3 WHERE id=$4",
+  await dataStores.runtime(client).query("UPDATE repo SET root_path=$1,detected_stack=$2,last_scan_at=$3 WHERE id=$4",
     [root_path ?? ex.root_path, JSON.stringify(stack ?? ex.detected_stack ?? {}), now(), ex.id]);
   return ex.id;
 }
 
 // refresh 체크포인트 — head sha 기록(refresh 트랜잭션 내에서 호출).
 export async function setLastRefreshedSha(client: pg.PoolClient, repoId: number, sha: string): Promise<void> {
-  await client.query("UPDATE repo SET last_refreshed_sha=$1 WHERE id=$2", [sha, repoId]);
+  await dataStores.runtime(client).query("UPDATE repo SET last_refreshed_sha=$1 WHERE id=$2", [sha, repoId]);
 }
 
 // ── P-V3-4a: repo CRUD(통제어휘 상위 계층). repo 는 domainmap 자기완결 엔티티(cross-DB cascade 없음 —
@@ -71,7 +72,7 @@ export async function createRepo(name: string, actor: Actor, gitUrl?: string, de
   const pool = itemsPool;
   const ex = await one(pool, "SELECT id FROM repo WHERE name=$1", [nm]);
   if (ex) throw httpErr(409, `repo already exists: ${nm} (#${ex.id})`);
-  const row = await one(pool,
+  const row = await one(dataStores.runtime(pool),
     "INSERT INTO repo(name,root_path,detected_stack,state,created_at,last_scan_at,git_url,default_branch) VALUES($1,$2,$3,'active',$4,$4,$5,$6) RETURNING id",
     [nm, null, JSON.stringify({}), now(), gitUrl ?? null, defaultBranch || "main"]);
   const cid = await logChange(pool, {
@@ -98,7 +99,7 @@ export async function renameRepo(name: string, newName: string, actor: Actor): P
   if (oldNm === newNm) throw httpErr(400, "new repo name is identical to current");
   const clash = await one(pool, "SELECT id FROM repo WHERE name=$1", [newNm]);
   if (clash) throw httpErr(409, `repo name already exists: ${newNm} (#${clash.id})`);
-  await pool.query("UPDATE repo SET name=$1 WHERE id=$2", [newNm, ex.id]);
+  await dataStores.runtime(pool).query("UPDATE repo SET name=$1 WHERE id=$2", [newNm, ex.id]);
   const cid = await logChange(pool, {
     repoId: ex.id, entityType: "repo", entityId: ex.id, op: "rename", actor,
     before: { name: oldNm }, after: { name: newNm }, note: `rename repo '${oldNm}'→'${newNm}'`,
@@ -132,7 +133,7 @@ export async function hardDeleteRepo(name: string, force: boolean, actor: Actor)
   return withTx(async (client) => {
     // Same lock order as refresh() (repo row first), so a refresh in flight finishes before the delete.
     await client.query("SELECT id FROM repo WHERE id=$1 FOR UPDATE", [rid]);
-    const del = async (sql: string): Promise<number> => (await client.query(sql, [rid])).rowCount ?? 0;
+    const del = async (sql: string): Promise<number> => (await dataStores.brain(client).query(sql, [rid])).rowCount ?? 0;
     // 자식 먼저(참조 순서) — domainmap 엔 FK 가 없어 순서 무관하나 의미상 leaf→root. category 는 repo-free라 미삭제.
     const mappings = await del("DELETE FROM mapping WHERE repo_id=$1");
     const code = await del("DELETE FROM code_unit WHERE repo_id=$1");
@@ -140,7 +141,7 @@ export async function hardDeleteRepo(name: string, force: boolean, actor: Actor)
     const debts = await del("DELETE FROM debt_finding WHERE repo_id=$1");
     await del("DELETE FROM scan_run WHERE repo_id=$1");
     await del("DELETE FROM change_log WHERE repo_id=$1"); // 자식 이력 정리 — 아래서 삭제 1행 남김
-    await client.query("DELETE FROM repo WHERE id=$1", [rid]);
+    await dataStores.runtime(client).query("DELETE FROM repo WHERE id=$1", [rid]);
     await logChange(client, {
       repoId: rid, entityType: "repo", entityId: rid, op: "delete", actor,
       before: { name: nm }, after: null,
@@ -163,7 +164,7 @@ export async function setRepoState(name: string, state: string, actor: Actor): P
   const ex = await one(pool, "SELECT id,state FROM repo WHERE name=$1", [nm]);
   if (!ex) throw httpErr(404, "no such repo: " + nm);
   if ((ex.state ?? "active") === state) return { id: ex.id, name: nm, action: "unchanged", state };
-  await pool.query("UPDATE repo SET state=$1 WHERE id=$2", [state, ex.id]);
+  await dataStores.runtime(pool).query("UPDATE repo SET state=$1 WHERE id=$2", [state, ex.id]);
   const cid = await logChange(pool, {
     repoId: ex.id, entityType: "repo", entityId: ex.id, op: "update", actor,
     before: { state: ex.state ?? "active" }, after: { state },
@@ -186,7 +187,7 @@ export async function setRepoSource(
   const nextUrl = gitUrl === undefined ? (ex.git_url ?? null) : (gitUrl && String(gitUrl).trim() ? String(gitUrl).trim() : null);
   const nextBranch = (defaultBranch === undefined ? (ex.default_branch ?? null) : defaultBranch);
   const branch = (nextBranch && String(nextBranch).trim()) ? String(nextBranch).trim() : "main";
-  await pool.query("UPDATE repo SET git_url=$1, default_branch=$2 WHERE id=$3", [nextUrl, branch, ex.id]);
+  await dataStores.runtime(pool).query("UPDATE repo SET git_url=$1, default_branch=$2 WHERE id=$3", [nextUrl, branch, ex.id]);
   const cid = await logChange(pool, {
     repoId: ex.id, entityType: "repo", entityId: ex.id, op: "update", actor,
     before: { has_git_url: !!ex.git_url, default_branch: ex.default_branch ?? null },

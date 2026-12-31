@@ -12,15 +12,6 @@
     "renderer": "classic",
     "route": "#/context"
   },
-  "provides": {
-    "agents": [
-      {
-        "key": "knowledge-keeper",
-        "title": "지식 정리",
-        "role": "웍스에 모인 자료를 지식으로 정리하고 최신 상태로 유지합니다. 증류 업무에 지정한 기준과 형식을 따릅니다."
-      }
-    ]
-  },
   "permissions": {
     "scopes": [],
     "tools": [],

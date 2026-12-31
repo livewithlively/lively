@@ -4,7 +4,7 @@
 //  순환 import 금지: 이 모듈은 core/learn 과 잎(lib/wiki-list)만 import 한다(wiki-*.ts → wiki-data.ts 단방향).
 import { absTime, api, busy, el, errorNote, LIFECYCLE_LABEL, personFace, relTime, renderInline, renderMarkdown, safeHref, selectFilter, state, toast, withTip } from './core.js';
 import { overlayBox, skeletonRows } from './learn.js';
-import { confirmDialog } from './ui-primitives.js';
+import { confirmDeletion } from './deletion-preview.js';
 import { WIKI_TYPE_LABEL } from './lib/wiki-list.js';   // #4233 유형 이름 사전은 한 벌 — 셸의 위키 목록(v2/wiki-main)과 같은 것
 import { touchText } from './lib/touch-only.js';
 
@@ -138,30 +138,20 @@ function knTreeIcon(kind) {
 }
 
 // ════════════════════════════════════════════
-// #592 트리 데이터 세션 캐시 — 사이드바 카테고리 트리(knowledge.ts)·이동 피커·폴더 상세가 공유.
-//  authored 트리 스켈레톤(knowledge-tree?system=authored)은 세션 1회, 카테고리별 지식 rows 는 카테고리당 1회.
+// #592 분류별 지식 목록의 세션 캐시 — 이동 피커와 폴더 상세가 함께 쓴다. 분류마다 한 번 받는다.
 //  폴더 생성/이동/삭제 등 트리 변형 후엔 knInvalidateTreeCaches() 로 무효화(다음 펼침에서 재적재).
 // ════════════════════════════════════════════
-let knAuthoredTreePromise: Promise<any[]> | null = null;
 const knCatRowsCache = new Map<string, Promise<any[]>>();    // 전량(본문 포함)
 const knCatIndexCache = new Map<string, Promise<any[]>>();   // 경량(본문 제외, #1091)
-
-// 저작 지식 트리 스켈레톤(name/title/parent_name/sort/lifecycle/is_folder) — 폴더 자식 해소용. 실패 시 캐시 비움(재시도 가능).
-function knFetchAuthoredTree(): Promise<any[]> {
-  if (!knAuthoredTreePromise) {
-    knAuthoredTreePromise = api('/api/ui/knowledge-tree?system=authored')
-      .then((r) => (r && r.entries) || [])
-      .catch((e) => { knAuthoredTreePromise = null; throw e; });
-  }
-  return knAuthoredTreePromise;
-}
 
 // 미분류 센티널(#1091) — 카테고리 축의 '카테고리 없음' 값. 사이드바 catVal · URL(?category=none) ·
 //  REST(/api/ui/knowledge?category=none)가 전부 이 한 문자열을 쓴다(분기 없이 카테고리와 같은 경로를 탄다).
 const KN_UNCAT = 'none';
+/** 목차 문서만 보는 필터의 값(#336) — 분류 번호가 아니다. */
+export const KN_INDEXED = '__indexed__';
 
 // 카테고리 지식 rows(폴더 포함, recalled 전용 — 지식탭과 동일 축) — 사이드바 펼침·이동 피커 공용.
-//  #783 lifecycle=active,pending — 검토 대기 지식도 트리엔 띄우되 '검토' 배지로 구분한다(wiki-side knNavDocNode).
+//  #783 lifecycle=active,pending — 검토 대기 지식도 트리엔 띄우되 '검토' 배지로 구분한다.
 //   · 안 띄우면: 폴더 하위 pending 은 보이고(트리 API 는 lifecycle 필터가 없다) 최상위 pending 은 안 보이는 불일치가 난다.
 //   · 띄워도 격리는 안 깨진다 — 검색·grep·벡터·similar·recall·항상주입은 여전히 active 전용(거긴 lifecycle 미전달).
 //  #1091 전량 적재 — 구 limit=200 하드캡은 200건이 넘는 카테고리(컨텍스트 저장소 278건)의 오래된 지식을
@@ -196,15 +186,7 @@ async function knLoadCategoryRows(key: string, light: boolean): Promise<any[]> {
   return out;
 }
 
-// 미분류 지식 수 — 사이드바가 '미분류' 노드를 띄울지(0이면 안 띄운다) 정하는 값. 세는 조건은
-//  knLoadCategoryRows 와 같게 맞춘다 — 배지 숫자와 펼쳤을 때 나오는 행 수가 어긋나지 않도록.
-async function knFetchUncategorizedCount(): Promise<number> {
-  const r = await api('/api/ui/knowledge?' + new URLSearchParams({
-    category: KN_UNCAT, limit: '1', light: '1', injection: 'recalled', lifecycle: 'active,pending' }));
-  return Number(r && r.total) || 0;
-}
-
-function knInvalidateTreeCaches() { knAuthoredTreePromise = null; knCatRowsCache.clear(); knCatIndexCache.clear(); }
+function knInvalidateTreeCaches() { knCatRowsCache.clear(); knCatIndexCache.clear(); }
 
 // 폴더 우선 → sort → 제목순 — 사이드바 트리·폴더 드릴다운 공용 정렬(§3).
 function knFolderFirstSort(a, b) {
@@ -744,11 +726,10 @@ function knSimilarItem(e) {
 // 지식 삭제(휴지통) — 활성 목록·검색·주입에서 제거하되 감사 스냅샷으로 보존(#/trash 에서 복원). 연결은 cascade 정리.
 //  after(#592): 피크/인라인 모드의 후처리(패널 닫기+목록 새로고침) — 없으면 기존처럼 목록으로 이동.
 async function knDelete(name, after?: () => void, title?: string) {
-  if (!(await confirmDialog({
+  if (!await confirmDeletion('knowledge', [name], {
     title: `「${title || name}」 문서를 휴지통으로 보낼까요?`,
-    note: '목록과 검색에서 빠지고 AI도 읽지 않습니다. 휴지통에서 복원할 수 있습니다. 연결해 둔 분류와 프로젝트는 복원되지 않아 다시 연결해야 합니다.',
-    confirmText: '휴지통으로', danger: true,
-  }))) return;
+    message: '목록과 검색에서 빠지고 AI도 읽지 않습니다.', confirmText: '휴지통으로',
+  })) return;
   try {
     await api('/api/ui/knowledge/' + encodeURIComponent(name) + '/delete', { method: 'POST' });
     knInvalidateTreeCaches();   // 사이드바 트리/폴더 캐시에 죽은 행이 남지 않게(#592)
@@ -993,10 +974,8 @@ export {
   knCommentsSection,
   knDelete,
   knEffectiveVisible,
-  knFetchAuthoredTree,
   knFetchCategoryIndex,
   knFetchCategoryRows,
-  knFetchUncategorizedCount,
   knFolderChildrenBlock,
   knFolderFirstSort,
   knInjectChip,

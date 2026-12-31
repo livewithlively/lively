@@ -121,7 +121,7 @@ function build(env: GuideEnv): Frame {
       el('a', { class: 'gd-brand', href: '#/learn' }, guideIcon('learn', 'gd-crumb-ic'), el('span', { text: GUIDE_TITLE })),
       el('nav', { class: 'gd-tabs', 'aria-label': '가이드 메뉴' }, ...tabs.map((t) => t.a)),
       el('span', { class: 'gd-sp' }),
-      el('label', { class: 'gd-find' }, guideIcon('search', 'gd-find-ic'), find, panel)),
+      el('label', { class: 'gd-find' }, guideIcon('search', 'gd-find-ic'), find, panel), env.props ?? null),
     view);
   const f: Frame = { root, env, view, tabs, find, panel, where: null, pick: null, off: typeof AbortController !== 'undefined' ? new AbortController() : null };
   wireFind(f);

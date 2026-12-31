@@ -261,6 +261,37 @@ try {
       JSON.stringify({ mine: mine.length, name: a1?.member_name, okN, oomN, policy: v.policy }));
     chk("S2 지표 표면은 관리자만(scope admin)", stats.scope === "admin", String(stats.scope));
   }
+  {
+    await cleanup();
+    const settings = {settingsRevision:"b".repeat(24), guideRevision:"11", configuredModel:"haiku", readOnly:true, delivery:"prepared"};
+    const start = async (n, member, plan, extra) => {
+      const runId = id(n);
+      const held = await log.reserveCollectRun({runId, member, started:startedOf(n), deadline:new Date(now+90_000),
+        mode:plan?.mode ?? "probe", plan, model:extra ? "haiku" : "direct", apps:["Slack"], settings:extra});
+      if (!held) throw new Error("수집 자리 확보 실패");
+      return {runId, member, startedAt:startedOf(n), exit:okExit, by:"runner"};
+    };
+    const p = await start(50, A, null, settings);
+    const summary = {...okSum, settingsRevision:settings.settingsRevision, init:{model:"claude-haiku-5-5"}, plan:{provider:"chatgpt"}};
+    await log.recordRunEnd({...p, summary, by:"gateway"});
+    chk("S4 게이트웨이 추정만으로 수집 안내를 받았다고 표시하지 않는다",
+      (await runRow(p.runId)).plan?.settings?.delivery === "prepared");
+    await log.recordRunEnd({...p, summary});
+    const got = (await log.collectRunStats({since:startedOf(65), until:new Date(now+60_000), tz:"UTC", recent:200})).recent.find(r=>r.run_id===p.runId);
+    chk("S5 수집기 요약의 판을 대조한 뒤 설정판과 실제 모델만 공개한다",
+      got?.settings?.settingsRevision===settings.settingsRevision && got.settings.reportedModel==="claude-haiku-5-5" &&
+      got.settings.delivery==="received" && got.settings.guideRevision==="11" && !JSON.stringify(got).includes("저장하면 안 된다") &&
+      await log.runProviderOf(p.runId, A)==="claude");
+    const b = await start(51, B, {mode:"listing",app:"slack",provider:"claude"}, settings);
+    await log.recordRunEnd({...b, summary:{...summary, settingsRevision:"a".repeat(24)}});
+    const old = (await runRow(b.runId)).plan;
+    chk("S6 실행 계획과 같은 판을 돌려준 경우만 수신으로 세고 원래 수집 계획을 보존한다",
+      old?.settings?.delivery==="prepared" && old.app==="slack" && old.provider==="claude");
+    const direct = await start(52, C, {mode:"listing",app:"slack",execution:"direct"});
+    await log.recordRunEnd({...direct, summary});
+    const d = (await runRow(direct.runId)).plan;
+    chk("S7 직접 수집은 모델용 수신 기록을 만들지 않는다", d?.execution==="direct" && !d?.settings);
+  }
 } finally {
   await cleanup();
   await itemsPool.query(`UPDATE org_runtime_config SET collect_session_policy=$1::jsonb, session_memory_policy=$2::jsonb WHERE id=1`,

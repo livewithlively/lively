@@ -158,7 +158,7 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
       ? { icon: 'search', title: '이 범위에 맞는 대화가 없습니다.', text: '사이드바에서 「전체」를 누르면 범위가 풀립니다.' }
       : d.sessions.length
       ? { icon: 'search', title: '이 기간·프로젝트에 맞는 대화가 없습니다.', text: '기간이나 프로젝트를 넓혀 보세요.' }
-      : { icon: 'sess', title: '중앙에 기록된 세션이 없습니다.', text: touchText('기존 대화는 컴퓨터에서 올릴 수 있습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행하세요.', '[관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 기존 기록을 올리세요.') }));
+      : { icon: 'sess', title: '중앙에 기록된 세션이 없습니다.', text: touchText('기존 대화는 컴퓨터에서 올릴 수 있습니다. 컴퓨터의 [설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행하세요.', '[설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행해 기존 기록을 올리세요.') }));
     if (rows.length > st.shown) kids.push(moreBtn(`더 보기 (${rows.length - st.shown}개 남음)`, () => { st.shown += RECENT_STEP; void run(); }));
     list.replaceChildren(...kids);
   }

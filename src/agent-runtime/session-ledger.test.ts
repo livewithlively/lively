@@ -75,8 +75,10 @@ function database(t: TestContext) {
 test("접수와 실패 시 해제에 같은 소유자를 전달하고 위탁에는 안내를 중복 전달하지 않는다", async t => {
   const db = database(t);
   await recordEntry(launch(), "parent", "calendar");
+  await recordEntry(launch(), null, null, undefined, "copied"); // 문답을 이어받은 대화의 번호
   await releaseEntry(session, owner);
-  assert.deepEqual(db.writes(), [[session, owner, "web", "conversation", "parent", "calendar"], [session, owner]]);
+  assert.deepEqual(db.writes(), [[session, owner, "web", "conversation", "parent", "calendar", null],
+    [session, owner, "web", "conversation", null, null, "copied"], [session, owner]]);
   for (const [purpose, delegated, expected] of [["app", true, null], ["schedule", false, "schedule"], ["old", false, "conversation"]] as const) {
     db.answers.set("AS delegated", { delegated, purpose });
     assert.equal(await sessionPurpose(session, owner), expected);
@@ -92,7 +94,8 @@ test("담당이 물러났으면 기본 담당으로 다시 시도하지 않는�
   assert.equal(await conversationAgent(session, owner), null);
   assert.deepEqual(db.all("FROM agent_default"), []);
   db.answers.delete("FROM org_session_agent");
-  db.answers.set("FROM agent WHERE", { stage: "active", sponsor_member: owner });
+  db.answers.set("FROM org_member", {id:owner,state:"active",kind:"human",scopes:["memory"]});
+  db.answers.set("FROM agent WHERE", { stage: "working", sponsor_member: owner });
   assert.equal(await conversationAgent(session, owner), "liv");
   assert.deepEqual(db.all("FROM agent WHERE"), [["retired"], ["liv"]]);
 });
@@ -120,13 +123,14 @@ test("접수표가 없는 기존 대화는 실행한 곳에서 출처를 고르�
   }
 });
 
-test("첫 입력은 사건·참여자·실행 시도를 요약하고 분기한 세션의 자산은 적용 개수만 남긴다", async t => {
+test("첫 입력은 사건·참여자·실행 시도를 요약하고 접근을 확인할 수 없는 자산 수는 남기지 않는다", async t => {
   const db = database(t);
   const raw = "msg-2", attempt = "attempt-A";
   assert.equal(eventRef("a".repeat(128)), "a".repeat(128));
   for (const v of ["a".repeat(129), "본문 한 줄", "", {}, 42]) assert.equal(eventRef(v), undefined);
   db.answers.set("SELECT source,parent_run", { source: "project", parent_run: 77 });
-  db.answers.set("FROM org_session_assets", {
+  db.answers.set("FROM org_member",false);
+  db.answers.set("FROM org_session_assets WHERE session_id", {
     memberId: owner, agentKey: null, ended: false,
     selection: { apps: ["private-app"], skills: [], tools: ["private-tool"] },
     applied: { apps: [{ state: "connected" }, { state: "revoked" }],
@@ -138,11 +142,32 @@ test("첫 입력은 사건·참여자·실행 시도를 요약하고 분기한 �
   const event = hash(workspace, session, raw);
   assert.deepEqual(row.slice(6, 9), [event, audience, "77"]);
   const report = JSON.parse(String(row[9]));
-  assert.deepEqual(report.applied, { apps: 1, skills: 2, hooks: 1, subagents: 1, commands: 1 });
+  assert.equal(report.applied, undefined);
   assert.equal(report.sources.tools, "session");
   assert.deepEqual(db.one("INSERT INTO session_run_segment"), ["run-2", 1, session, "claude", null, "fork", event]);
   assert.deepEqual(db.one("SET attempt_ref"), ["seg-2", hash("attempt", workspace, session, attempt)]);
   assert.doesNotMatch(JSON.stringify(db.writes()), /private-|msg-2|attempt-A|kim|cho/);
+});
+
+test("이번 요청의 응답 방식은 그 이력에만 남고 미리보기와 같은 판 번호를 얻는다",async t=>{
+  const db=database(t);
+  const response="한 문장", responseRef=createHash("sha256").update(response).digest("hex");
+  const plan=launch();
+  await applyNotice(session,owner,{...submit,responseRef},plan);
+  const report=JSON.parse(String(db.one("INSERT INTO session_run(")[9]));
+  assert.equal(report.sources.response,"request");
+  assert.deepEqual(report.decisions[61],["request"]);
+  assert.deepEqual(report.decisions[62],["request"]);
+  assert.ok(!JSON.stringify(report).includes(responseRef));
+  assert.ok(!JSON.stringify(report).includes(response));
+  const preview=conversationPlan({
+    workspaceId:workspace,member:owner,sessionId:session,agentKey:null,source:"web",harness:state.harness,
+    node:null,guide:defaultGuide(true),revision:"1",eventId:submit.event,prompt:"가려야 할 지시",request:{response},
+  });
+  assert.ok(preview.ok);
+  const {conversationRevision}=await import("./settings-report.js");
+  assert.equal(report.settingsRevision,conversationRevision(preview.plan.settings));
+  assert.notEqual(report.settingsRevision,conversationRevision(plan.settings));
 });
 
 test("다른 웍스·세션·사용자·담당의 판정은 조회 전 거부하고, 오래된 선택은 요약에 넣지 않는다", async t => {
@@ -152,7 +177,7 @@ test("다른 웍스·세션·사용자·담당의 판정은 조회 전 거부하
     await assert.rejects(applyNotice(session, owner, submit, other), /다른 실행/);
   assert.deepEqual(db.calls, []);
   for (const diff of [{ memberId: "other" }, { agentKey: "other" }, { ended: true }]) {
-    db.answers.set("FROM org_session_assets", { memberId: owner, agentKey: null, ...diff });
+    db.answers.set("FROM org_session_assets WHERE session_id", { memberId: owner, agentKey: null, ...diff });
     await applyNotice(session, owner, submit, plan);
     assert.equal(JSON.parse(String(db.one("INSERT INTO session_run(")[9])).applied, undefined);
     assert.equal(db.one("INSERT INTO session_run_segment")[5], "start");
@@ -160,18 +185,18 @@ test("다른 웍스·세션·사용자·담당의 판정은 조회 전 거부하
   }
 });
 
-test("소유권이 바뀌거나 잠금 대기 중 복원됐거나 이미 처리한 사건이면 다시 쓰지 않는다", async t => {
+test("소유권이 바뀌거나 잠금 대기 중 복원·담당 변경이 일어났거나 이미 처리한 사건이면 다시 쓰지 않는다", async t => {
   const db = database(t);
   for (const [match, row] of [
     ["SELECT origin_id", { owner: "other" }], ["SELECT origin_id", { owner, continued_by: "new" }],
-    ["SELECT 1 FROM session_entry", {}], ["FROM session_run_segment s JOIN", {}],
+    ["SELECT 1 FROM session_entry", {}], ["FROM org_session_assets a WHERE", {}], ["FROM session_run_segment s JOIN", {}],
   ] as const) {
     db.answers.set(match, row);
     await applyNotice(session, owner, submit, launch());
     db.answers.delete(match);
   }
   assert.deepEqual(db.writes(), []);
-  assert.equal(db.all("pg_advisory").length, 2);
+  assert.equal(db.all("pg_advisory").length, 3);
   assert.deepEqual(db.one("FROM session_run_segment s JOIN"), [session, hash(workspace, session, submit.event)]);
 });
 

@@ -427,7 +427,8 @@ async function buildMemberBlocks(memberId: string): Promise<{ me: string; person
   } catch { return { me: "", personal: "" }; }
 }
 
-export async function previewMemberContext(orgName: string, memberId?: string): Promise<string> {
+/** 시작 글. full = 기본 에이전트의 역할까지 · base = 그 역할을 뺀 글(담당 에이전트의 글이 따로 가는 대화에 쓴다). 실을 역할이 없으면 둘이 같다. */
+export async function memberStartContext(orgName: string, memberId?: string): Promise<{ full: string; base: string }> {
   const header = `# ${orgName} 컨텍스트`;
   // 팀 층 — memberId(=org_member.id, bearer 토큰 principal) 있을 때만. 훅이 멤버 토큰으로 fetch 하므로 게이트웨이가 신원을 안다.
   const team = memberId ? await buildTeamBlock(memberId) : "";
@@ -454,8 +455,13 @@ export async function previewMemberContext(orgName: string, memberId?: string): 
   const { me, personal } = memberId ? await buildMemberBlocks(memberId) : { me: "", personal: "" };
   const role = await defaultAgentRole(sectionsText);
   // '나'는 헤더 직후(누구의 맥락인지 먼저), 개인 규칙은 조직·팀 층 뒤(조직 규칙을 덮어쓰는 것처럼 읽히지 않게).
-  const parts = [header, me, role, sectionsText, personal];
   // H1-b 시크릿 출력게이트(v3 P-V3-1): 이 미리보기는 구성원 AI 가 매 세션 읽는 항상-주입 컨텍스트(=훅 fetchOrgContext live 소스).
   //  substituteBlocks 가 섹션마다 이미 마스킹하나, 레거시 섹션 본문의 평문 시크릿 대비 조립 후 한 번 더 redactString(fail-open).
-  return redactString(parts.filter(Boolean).join("\n\n")) + "\n";
+  const text = (withRole: string) => redactString([header, me, withRole, sectionsText, personal].filter(Boolean).join("\n\n")) + "\n";
+  const full = text(role);
+  return { full, base: role ? text("") : full };
+}
+
+export async function previewMemberContext(orgName: string, memberId?: string): Promise<string> {
+  return (await memberStartContext(orgName, memberId)).full;
 }

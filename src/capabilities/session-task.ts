@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http/rest-util.js";
-import { getSessionState } from "../sessions/session-state.js";
+import { requireTaskWrite, sessionTaskAccess } from "../v6/session-task-access.js";
 import { foreignSessionCaller } from "./nested-caller.js";   // #6123
 import { ensureSessionTask, sessionTaskList, sessionTaskOf, setSessionTaskStatus, type SessionTask } from "../v6/session-task.js";
 
@@ -77,24 +77,30 @@ const sessionTask: Capability = {
     const foreign = await foreignSessionCaller(sid, ctx);
     if (foreign) return { ok: true, task: null, reason: "foreign-harness", note: foreign.note };
 
+    const { projectId, state: st, writable } = await sessionTaskAccess(user, sid, ctx?.readOnly);
+    if (!projectId) return { ok: true, task: null, reason: "no-project" };
+    if (input.status) requireTaskWrite(writable);
     let task: (SessionTask & { created?: boolean }) | null = await sessionTaskOf(sid, me);
     //  #3870 — 사이드바 ✓(완료)는 **있는 태스크만** 끝낸다. 없다고 만들어서 끝내면, 예전 세션에 ✓ 를 누를 때마다 프로젝트 보드에
     //   완료된 태스크가 하나씩 새로 생긴다(격리 리뷰 지적). 세션이 스스로 부를 때(only_existing 없음)는 종전대로 만든다.
-    if (!task && input.only_existing) return { ok: true, task: null, reason: "no-task" };
+    if (task && task.project_id !== projectId) throw new HttpError(409, "세션의 프로젝트가 변경되었습니다. 다시 확인해 주세요.");
+    if (!task && (!writable || input.only_existing)) return { ok: true, task: null, reason: "no-task" };
     if (!task) {
       // 아직 없다 — 이름짓기와 같은 규칙으로 이 세션 이름을 태스크로. 이름이 세션 id 그대로면(아직 안 지었다) 재료가 없다.
-      const st = await getSessionState(sid).catch(() => undefined);
       const label = String(st?.label ?? "").trim();
       if (!label || label === sid || st?.label_source === "id") return { ok: true, task: null, reason: "no-name" };
-      task = await ensureSessionTask({ sessionId: sid, owner: me, name: label });
+      task = await ensureSessionTask({ sessionId: sid, owner: me, name: label, user, projectId });
       if (!task) return { ok: true, task: null, reason: "no-project" };
     }
     let next: SessionTask | null | undefined;
     if (input.status) {
-      const after = await setSessionTaskStatus({ sessionId: sid, owner: me, status: input.status, reason: input.reason });
-      if (after) { task = { ...task, status: after.status }; next = after.next; }
+      if (input.status === "done") await (await import("../apps/task-results.js")).guardLinkedTaskCompletion(user,task.id);
+      const after = await setSessionTaskStatus({ sessionId: sid, owner: me, status: input.status, reason: input.reason, user, projectId, expectedTaskId: task.id });
+      if (!after) throw new HttpError(409, "과업을 변경할 수 없습니다. 현재 과업을 다시 확인해 주세요.");
+      task = { ...task, status: after.status };
+      next = after.next;
     }
-    const order = await sessionTaskList(sid, me).catch(() => []);
+    const order = await sessionTaskList(sid, me, projectId).catch(() => []);
     return { ok: true, task, ...(order.length > 1 ? { order, ...(next !== undefined ? { next } : {}) } : {}) };
   },
 };
