@@ -6,6 +6,7 @@ import { domainmapCurationCapabilities } from "../../../capabilities/domainmap-c
 import { domainmapIngestCapabilities } from "../../../capabilities/domainmap-ingest.js";
 import { categoryCapabilities } from "../../../capabilities/categories.js";
 import { knowledgeCapabilities } from "../../../capabilities/knowledge.js";
+import { knowledgeReviewCapabilities } from "../../../capabilities/product-review.js";
 import { sourceCapabilities } from "../../../capabilities/source.js";
 import { projectV6Capabilities } from "../../../capabilities/projects-v6.js";
 import { feedTargetCapabilities } from "../../../capabilities/feed-targets.js";
@@ -26,6 +27,7 @@ export function install({ add }: Install) {
   add(70, deliveryCapabilities);
   add(90, categoryCapabilities);
   add(110, knowledgeCapabilities);
+  add(111, knowledgeReviewCapabilities);
   add(120, sourceCapabilities);
   add(130, projectV6Capabilities);
   add(300, feedTargetCapabilities);

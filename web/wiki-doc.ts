@@ -26,6 +26,7 @@ import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 
 import { trashHref } from './lib/product-routes.js';
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
 import { touchText } from './lib/touch-only.js';
+import { agentReview } from './agent-review.js';
 
 // 시딩 지식 편집 경고(#846) — 저장 응답에 seed_warning 이 오면(서버가 canonical 게이트웨이에서만 실어
 //  준다) 띄운다. 자동저장이 짧은 간격으로 반복 커밋하므로 name 당 한 번만(같은 문서 재편집은 60s 쿨다운)
@@ -508,6 +509,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       knNotionPropsPanel(k),
       knLinksPanel(k, reload),
       knProjectLinks(k.name),
+      k.is_folder || k.lifecycle !== 'active' ? null : agentReview('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/review', 'knowledge'),
       relatedBox,
     ].filter(Boolean));
     commentsSlot.append(knCommentsSection(k.name));

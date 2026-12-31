@@ -28,14 +28,15 @@ import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTim
   type Chain, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
 import { inId } from "./plan.js";
 
-interface Queued {
+export interface Queued {
   id: string; app_id: string; app_install: string; app_version: string; sender: string;
   agent_key: string; duty_key: string; duty_version: string; trigger_key: string; trigger_revision: number;
   signal: Signal; state: string; attempts: number; expires_at: Date; run_id: string | null; reason: string | null;
   origin: EventOrigin | null; chain_root:string | null;
 }
 interface EventOrigin {
-  source:"app" | "change";
+  /** person = 기본 앱의 화면이나 대화에서 구성원이 직접 맡긴 검토. */
+  source:"app" | "change" | "person";
   actor:"member" | "run" | "schedule" | "app_server" | "app_job";
   chain:Chain;
   parent?:string;
@@ -47,7 +48,8 @@ interface Cause {
   runId?:string; jobId?:number; scheduled?:boolean;
 }
 type Publisher = Omit<EventOrigin,"chain">;
-type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
+const PERSON:Publisher = {source:"person",actor:"member"};
+type Candidate = TriggerRow & { app_install: string; agent_name?: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
 type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
 const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -56,7 +58,7 @@ const repeatKey=(app:SourceApp,message:Signal,target:TriggerRow)=>target.spec.de
   digest([app.id,app.installed_at,target.spec.name,target.agent_key,target.spec.duty,
     [...target.spec.dedupe_fields].sort().map(k=>[k,message.fields[k]])]) : null;
 const unavailable = () => new HttpError(403, "이 앱에서 이 업무를 부를 수 없습니다.");
-const CANDIDATES = `SELECT t.*,a.stage,a.routines,a.requesters,a.sponsor_member,
+const CANDIDATES = `SELECT t.*,a.name AS agent_name,a.stage,a.routines,a.requesters,a.sponsor_member,
  ${PRODUCT_DUTY_VERSION_SQL} AS duty_stamp,
  to_char(t.updated_at AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD') AS subscribed_on FROM agent_work_trigger t
  JOIN agent a ON a.tenant_id=t.tenant_id AND a.key=t.agent_key WHERE NOT t.archived AND NOT t.locked`;
@@ -126,6 +128,7 @@ async function mayReceive(appId:string, message:Signal, candidate:Candidate) {
 }
 
 async function currentSource(appId:string,sender:string,message:Signal,publisher:Publisher|null) {
+  if (publisher?.source === "person") return sourceForPerson(appId,sender,message);
   if (publisher?.source !== "change") {
     const app = await sourceFor(appId,sender,"app_signal",message,publisher);
     if (productSource(appId) && message.kind === "request") {
@@ -138,6 +141,15 @@ async function currentSource(appId:string,sender:string,message:Signal,publisher
   if (message.kind !== "event" || !await agentRecordEnabled()) throw unavailable();
   const app=await publishedSource(appId);
   if (!app || !providesSignal(app,message)) throw unavailable();
+  return app;
+}
+
+/** 구성원이 직접 맡긴 검토는 앱 동의가 아니라 그 사람이 지금 볼 수 있는 과업·지식인지로 판정한다. */
+async function sourceForPerson(appId:string,sender:string,message:Signal):Promise<SourceApp> {
+  const app = message.kind === "request" && productSource(appId) && await agentRecordEnabled() ? await publishedSource(appId) : null;
+  const { canRequestProductReview } = await import("../apps/product-events.js");
+  if (!app || !providesSignal(app,message) || !await workspaceAccessAllowed(sender) ||
+    !await canRequestProductReview(appId,message.fields,sender)) throw unavailable();
   return app;
 }
 
@@ -224,7 +236,8 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
   try {
     const product=message.kind==="event" && productSource(s.app);
     const receipt=message.kind==="event" && mode==="receipt";
-    app=await currentSource(s.app,sender,message,product || receipt ? {source:"change",actor:"schedule"} : null);
+    app=await currentSource(s.app,sender,message,product || receipt ? {source:"change",actor:"schedule"}
+      : productSource(s.app) ? PERSON : null);
     sender_check=product ? "product_event" : receipt ? "receipt_only" : "verified";
     if (message.kind==="request") teams=await teamsOfMember(sender);
     allowed=!target.locked && !target.archived && providesSignal(app,message) &&
@@ -241,11 +254,13 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
   const remaining=await dailyRemaining(target);
   if (!remaining) reasons.push("하루 실행 한도에 도달했습니다.");
   if (app && allowed && matched) {
-    // 사건은 같은 담당의 규칙끼리, 업무를 하나만 맡겨야 하는 요청은 모든 담당의 규칙과 비교한다.
+    // 사건은 같은 담당의 규칙끼리, 업무를 하나만 맡겨야 하는 앱의 요청은 모든 담당의 규칙과 비교한다.
+    // 구성원이 담당과 업무를 골라 맡기는 검토는 그 업무의 규칙만 본다.
+    const among=message.kind==="event" ? "agent" : productSource(app.id) ? "duty" : "all";
     const others=(await itemsPool.query<Candidate>(CANDIDATES + `
-      AND (t.agent_key<>$1 OR t.key<>$2) AND ($4='request' OR t.agent_key=$1)
+      AND (t.agent_key<>$1 OR t.key<>$2) AND ($6='all' OR t.agent_key=$1) AND ($6<>'duty' OR t.spec->>'duty'=$7)
       AND t.spec->>'app'=$3 AND t.spec->>'kind'=$4 AND t.spec->>'name'=$5 AND t.spec->>'enabled'='true'`,
-      [target.agent_key,target.key,app.id,message.kind,message.name])).rows;
+      [target.agent_key,target.key,app.id,message.kind,message.name,among,s.duty])).rows;
     const rows=[...others,target].sort((a,b)=>a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     try {
       const selected=selectTargets(currentWorkspaceId(),app,message,await eligibleTargets(rows,app,message,sender,teams));
@@ -319,7 +334,7 @@ async function currentPublication(db: Db, appId: string, message: Signal, queued
   return matchesPublishedVersion(db, appId, message, queuedId);
 }
 
-async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients) {
+async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients,only?:{agent:string; duty:string}) {
   await needColumn("agent_event_queue","priority");   // 뒤에 더한 칸 가운데 마지막 것이다. 앱은 같은 번호로 다시 보낸다
   const app = await currentSource(appId,sender,message,publisher);
   const teams = message.kind === "request" ? await teamsOfMember(sender) : [];
@@ -335,7 +350,8 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
   const subscribed = recipients && new Set(recipients.map(row=>JSON.stringify(row)));
   const candidates = !subscribed ? snapshot : snapshot.filter(t =>
     (t.duty_stamp && subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install,t.duty_stamp]))));
-  const allowed = await eligibleTargets(candidates,app,message,sender,teams);
+  const eligible = await eligibleTargets(candidates,app,message,sender,teams);
+  const allowed = only ? eligible.filter(t => t.agent_key===only.agent && t.spec.duty===only.duty) : eligible;
   const blocked:BlockedCall[]=[];
   return withTx(async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-signal:" + ref]);
@@ -434,7 +450,7 @@ export async function signalRule(id: string, agent: string, duty: string | null)
 }
 
 export function requestOf(
-  row: Pick<Queued, "id" | "agent_key" | "duty_key" | "app_id" | "sender" | "signal">,
+  row: Pick<Queued, "id" | "agent_key" | "duty_key" | "app_id" | "sender" | "signal"> & { origin?: Pick<EventOrigin, "source"> | null },
   rule: TriggerRow["spec"],
 ): WorkRequest {
   const ask = row.signal.kind === "request";
@@ -445,7 +461,8 @@ export function requestOf(
     text: JSON.stringify({ source:row.app_id, name:row.signal.name, fields:mappedFields(rule,row.signal) }), reply:null,
     // 앱은 구성원이 아닌 앱 서버도 결과를 볼 수 있다. 개인에게만 허용된 자료는 돌려주지 않는다.
     handed: ask ? { audience: { scope:"group", placeKey:"app:" + row.app_id + ":" + row.id, memberId:null, hasExternal:false },
-      how:"요청한 앱에 결과가 전달됩니다. 앱에 공개할 수 있는 자료만 답하세요." } : null,
+      how:row.origin?.source === "person" ? "검토를 요청한 구성원에게 결과가 전달됩니다. 다른 구성원에게도 공개할 수 있는 자료만 답하세요."
+        : "요청한 앱에 결과가 전달됩니다. 앱에 공개할 수 있는 자료만 답하세요." } : null,
   };
 }
 
@@ -559,15 +576,9 @@ export async function signalReceipt(appId: string, member: string, id: string, c
   const row = (await itemsPool.query<Queued>("SELECT * FROM agent_event_queue WHERE id=$1 AND sender=$2 AND app_id=$3 AND app_install=$4",
     [id,member,appId,source.installed_at])).rows[0];
   if (!row) throw new HttpError(404,"호출을 찾지 못했습니다.");
-  if (row.origin?.source === "change") throw unavailable();
+  if ((row.origin?.source ?? "app") !== "app") throw unavailable();
   if (productSource(appId) && row.signal.kind === "request" && !(await currentRule(row))) throw unavailable();
-  if (cancel) {
-    const changed = await dataStores.agents(itemsPool).query("UPDATE agent_event_queue SET state='canceled',reason='sender',updated_at=now() WHERE id=$1 AND state='queued'",[id]);
-    if (changed.rowCount || row.state === "canceled") return { id,state:"canceled" };
-    if (!row.run_id) throw new HttpError(409,"호출을 처리하고 있습니다. 상태를 다시 확인해 주세요.");
-    const result = await (await (await import("./live.js")).agentRuntime()).stopWork(row.run_id);
-    return { id, state:row.state, cancellation:result.status };
-  }
+  if (cancel) return cancelQueued(row);
   const basic = { id, state: row.state, reason: row.reason };
   const n = inId("r",row.run_id);
   if (n === null || row.signal.kind !== "request") return basic;
@@ -579,4 +590,35 @@ export async function signalReceipt(appId: string, member: string, id: string, c
   const allowed = result.state === "done" && result.audience.placeKey === "app:" + appId + ":" + row.id
     && isDeepStrictEqual(result.visible_to,result.audience);
   return { ...basic, state:result.state, result: allowed ? result.result_text : null };
+}
+
+export async function cancelQueued({id,state,run_id}:Pick<Queued,"id"|"state"|"run_id">):Promise<{id:string; state:string; cancellation?:string}> {
+  const changed = await dataStores.agents(itemsPool).query("UPDATE agent_event_queue SET state='canceled',reason='sender',updated_at=now() WHERE id=$1 AND state='queued'",[id]);
+  if (changed.rowCount || state === "canceled") return { id,state:"canceled" };
+  if (!run_id) throw new HttpError(409,"호출을 처리하고 있습니다. 상태를 다시 확인해 주세요.");
+  const result = await (await (await import("./live.js")).agentRuntime()).stopWork(run_id);
+  return { id, state, cancellation:result.status };
+}
+
+// ── 구성원이 직접 맡기는 요청 ──
+export interface Taker { agent:string; name:string; duty:string; title:string }
+
+/** 이 사람이 지금 맡길 수 있는 담당과 업무. 한 업무에 규칙이 여럿이어도 한 번만 적는다. */
+export async function takersFor(appId:string,sender:string,message:Signal):Promise<Taker[]> {
+  const app=await sourceForPerson(appId,sender,message);
+  const rows=(await itemsPool.query<Candidate>(CANDIDATES + ` AND t.spec->>'app'=$1 AND t.spec->>'kind'=$2
+    AND t.spec->>'name'=$3 AND t.spec->>'enabled'='true' ORDER BY t.agent_key,t.key`,[app.id,message.kind,message.name])).rows;
+  const found=new Map<string,Taker>();
+  for (const row of await eligibleTargets(rows,app,message,sender,await teamsOfMember(sender))) {
+    found.set(JSON.stringify([row.agent_key,row.spec.duty]),
+      {agent:row.agent_key,name:row.agent_name || row.agent_key,duty:row.spec.duty,title:dutyOf(row)!.title});
+  }
+  return [...found.values()];
+}
+
+/** 고른 담당의 업무에만 접수한다. 앱이 보내는 app_signal과 달리 앱 동의가 아니라 그 사람의 열람 권한으로 판정한다. */
+export async function requestFrom(appId:string,sender:string,message:Signal,to:Pick<Taker,"agent"|"duty">) {
+  const receipt=await queueSignal(appId,sender,message,PERSON,undefined,to);
+  if (receipt.ids.length) await wakeSignalPump().catch(wakeFailed);
+  return receipt;
 }
