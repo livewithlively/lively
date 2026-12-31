@@ -89,7 +89,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');
   check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
   const editors = () => [...root.children].filter(x => /편집/.test(x.querySelector('h3, h2, .ag-h')?.textContent ?? x.textContent.slice(0, 20)));
-  check(editors().length === 2 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
+  check(editors().length === 3 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
   row('하루 요약').querySelector('button').click(); await wait();
   check(by('업무 이름').value === '하루 요약' && editors().filter(x => !x.hidden).length === 1, '고른 업무만 편집 칸에 표시');
   click(root, '닫기'); await wait();
