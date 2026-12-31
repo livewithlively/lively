@@ -17,7 +17,7 @@ import { bumpSessionContext, confirmSessionAgent, detachSessionAgent, effectiveS
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, splitChoices, type SessionChoices, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
 import { listProductsOff, saveProductsOff } from "../apps/session-apps.js";
-import { allowedAssets, appState, liveAssets, prepared, verifySwitch } from "./session-assets.js";
+import { allowedAssets, appState, assertHooksRun, liveAssets, prepared, verifySwitch } from "./session-assets.js";
 import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
 import { productAssetOwner } from "../apps/provider.js";
 import { boundTools, denied, getStored, matchesInstallation, sharesLogin, workspace, type Stored } from "./session-asset-access.js";
@@ -107,6 +107,7 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
   if (installed.length !== apps.length) throw denied();
   if (old && installed.some(app=>old.selection.apps?.includes(app.id) && !matchesInstallation(old,app))) throw denied();
   const available = await allowedAssets({ memberId,agentKey,harness,selection,off });
+  await assertHooksRun(available,harness);
   const row:Stored = {
     sessionId:id, memberId, workspaceId:workspace(), runId:old?.runId ?? "session:"+id, revision:old?.revision ?? "0",
     harness, agentKey, appId:null, ended:!!old?.ended, selection, applied:selectSessionAssets(old,available,selection,harness,refresh),

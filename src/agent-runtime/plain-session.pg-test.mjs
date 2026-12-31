@@ -18,6 +18,8 @@
 //   H17 끝났거나 새 번호로 이어진 대화에 남은 자격               → 끈 앱과 담당에서 뺀 앱은 계속 막고, 나머지 도구와 훅은 받는다. 끈 앱을 다시 붙이지도 못한다
 //   H18 이 대화에서 끈 기본 앱을 다시 붙임                       → 대화 안의 AI는 403 / 사람은 된다. 기본 앱만 끌 수 없는 하네스의 대화에서는 AI도 뗀 화면을 다시 붙인다
 //   H19 담당에게만 배정한 훅                                   → 그 담당의 대화는 받고, 다른 담당의 훅은 받지 않는다
+//   H20 꼭 실행할 훅 + 대화별로 나눌 수 없는 AI                   → 그 AI가 그 이벤트를 실행하면 범위 없이 연다. 실행하지 못하면 새 대화, 이어 열기, 앱 대화를
+//                                                             띄우기 전에 훅과 AI의 이름을 알리며 거절하고, 미리보기도 같은 글로 답한다
 //   G1  담당에서 에이전트 앱을 뺀 대화의 훅 자격으로 스킬 목록을 받음  → 구성원의 폴더를 쓰는 대화는 받고, 폴더를 따로 쓰며 도구를 비운 대화는 받지 못한다
 //   G2  훅이 자료를 읽음                                       → 쓸 수 있는 앱의 자료만 받는다. 읽을 때마다 모든 훅의 본문을 꺼내지 않는다
 import "../../scripts/test-apps-root.mjs";
@@ -237,6 +239,40 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     chk("H12 ★ 꼭 실행할 훅이 사라지면 그 대화의 훅 요청을 거절한다", await heard(guard) === 403);
     chk("H12 다른 대화는 이어진다", (await heard(before)).names === "everyone");
     await sql("UPDATE org_hook SET enabled=true WHERE id='must'");
+
+    // 대화별로 나눌 수 없는 AI는 컴퓨터에 설치한 키트가 훅을 실행한다. 실행하지 못하는 이벤트의 훅을 꼭 실행하라고 정했으면 열기 전에 안다.
+    const others = {opencode:"OpenCode", antigravity:"Antigravity", grok:"Grok", cursor:"Cursor"}, said = p => p.then(() => "열림", e => e.status + " " + e.message);
+    const preview = harness => inT(() => cap("run_settings_preview")({purpose:"conversation", simulation:{harness}}, user));
+    const need = (event, more = "") => sql(`UPDATE org_hook SET label='결재 확인',event=$1${more} WHERE id='must'`, [event]);
+    for (const [event, blocked] of [["PreToolUse", []], ["UserPromptSubmit", ["antigravity"]], ["SessionEnd", ["opencode", "antigravity"]], ["Notification", ["opencode", "antigravity", "cursor"]]]) {
+      await need(event);
+      for (const [harness, label] of Object.entries(others)) {
+        const known = issued.size, opened = await said(open({harness})), shownAs = (await preview(harness)).decision;
+        if (blocked.includes(harness)) chk(`H20 ★ ${label}에서 실행하지 못하는 ${event} 훅을 꼭 실행하도록 정했으면 띄우기 전에 거절하고 미리보기도 같은 글로 답한다`,
+          /^400 .*«결재 확인»/.test(opened) && opened.includes(label) && issued.size === known && shownAs.ok === false && "400 " + shownAs.message === opened, {opened, shownAs});
+        else { const id = [...issued.keys()].at(-1); chk(`H20 ★ ${label}에서 실행하는 ${event} 훅이면 범위 없이 열고 그 훅을 받는다`,
+          opened === "열림" && shownAs.ok === true && await plain(id) && (await heard(id, {event})).names.split(",").includes("must"), {opened, shownAs}); }
+      }
+    }
+    chk("H20 클로드와 코덱스는 그 이벤트를 모두 실행하므로 연다", await said(open()) === "열림" && await said(open({harness:"codex"})) === "열림");
+    const start = async (from, more) => {
+      const id = "box-alpha-" + Math.random().toString(16).slice(2, 10).padEnd(8, "0"); let launched = false;
+      const preissued = {id, hookToken:await inT(() => mintSessionHookToken("alpha", id)), mcpToken:await inT(() => mintSessionMcpToken("alpha", id))};
+      return [await said(inT(() => openConversationSession({harness:"antigravity", preissued, ...more}, "alpha", station.id, async () => { launched = true; return {id}; }, async () => {}, "web", from))), launched];
+    };
+    const origin = await open(), over = await start(origin, {kind:"human"}), inApp = await start(undefined, {kind:"app", appId:"company-brain"});
+    chk("H20 ★ 열려 있는 대화를 그 AI로 이어 열 때도 거절하고 원래 대화는 그대로다", over[0].startsWith("400") && over[0].includes("«결재 확인»") && !over[1] && (await heard(origin)).names === "everyone", over);
+    chk("H20 ★ 앱이 여는 대화도 같다", inApp[0].startsWith("400") && inApp[0].includes("«결재 확인»") && !inApp[1], inApp);
+    await need("UserPromptSubmit", ",harness='claude'");
+    chk("H20 다른 AI에만 쓰는 훅은 막지 않는다", await said(open({harness:"antigravity"})) === "열림");
+    await need("UserPromptSubmit", ",harness='all'");
+    await inT(() => setHarnessRule({kind:"hook", id:"must", subject:{kind:"member", id:"alpha"}}, null, null, {actor:"beta", source:"web"}));
+    chk("H20 꼭 실행하도록 정하지 않은 훅은 막지 않는다", await said(open({harness:"antigravity"})) === "열림");
+    await inT(() => setHarnessRule({kind:"hook", id:"must", subject:{kind:"agent", id:"liv"}}, "require", null, {actor:"beta", source:"web"}));
+    chk("H20 ★ 담당에게 꼭 실행하도록 정한 훅도 그 담당의 대화에서 확인한다", (await said(open({harness:"antigravity"}))).includes("«결재 확인»"));
+    await inT(() => setHarnessRule({kind:"hook", id:"must", subject:{kind:"agent", id:"liv"}}, null, null, {actor:"beta", source:"web"}));
+    await inT(() => setHarnessRule({kind:"hook", id:"must", subject:{kind:"member", id:"alpha"}}, "require", null, {actor:"beta", source:"web"}));
+    await need("PreToolUse");
 
     // 끝난 뒤에는 유예 중인 훅 자격으로 마지막 보고만 한다.
     for (const [name, end] of [["보관", id => sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1", [id])], ["명시 종료", id => sql("DELETE FROM org_session_state WHERE id=$1", [id])]]) {
