@@ -61,7 +61,7 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     assert.doesNotMatch(JSON.stringify(options), /process\.stdout|일정을 정리해|unexpected/);
     await r(catalog.handler({ harness }, { ...one.mcp, appId: "alpha" }));
     console.log("ok  시작 전 목록에는 본문과 실행 코드를 제외하고 하네스 지원 여부를 보여 준다");
-    const hooks = async ({ hook, scope }) => (await sessionHooks(hook, scope)).hooks.map(h => h.id);
+    const hooks = async ({ hook, scope, claim }) => (await sessionHooks(hook, scope ?? claim)).hooks.map(h => h.id);
     assert.deepEqual(await hooks(one), ["alpha"]);
     assert.deepEqual(one.scope.activeHookIds, ["alpha"]);
     assert.deepEqual(await hooks(two), ["beta"]);
@@ -299,10 +299,10 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
       const input = { harness: "codex", kind: "human", preissued, sessionAssets: sessionChoices(selection) };
       await openConversationSession(input, who, null, async () => {
         started.push(id);
-        await sql("INSERT INTO org_session_state(id,owner,label,dir) VALUES($1,$2,$1,'/tmp')", [id, who]);
+        await sql("INSERT INTO org_session_state(id,owner,label,dir,harness) VALUES($1,$2,$1,'/tmp',$3)", [id, who, input.harness]);
         return { id };
       }, async () => assert.fail("전환 중 기존 대화를 끄지 않는다"), "web", previousId);
-      return { id, scope: input.assetScope && { ...input.assetScope, harness: input.harness },
+      return { id, scope: input.assetScope && { ...input.assetScope, harness: input.harness }, claim: { sessionId: id, harness: input.harness },
         hook: await verifyDbToken(preissued.hookToken), mcp: await verifyDbToken(preissued.mcpToken) };
     };
     const ownerCopy = await open("box-one-39000001", memberId, sid);
@@ -311,8 +311,8 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     await r(open("box-guest-39000002", "guest", sid));
     assert.equal(started.includes("box-guest-39000002"), false);
     const guestCopy = await open("box-guest-39000003", "guest", undefined, {});
-    // 새 대화는 비어 있는 선택에도 자기 자격을 갖는다. 주인의 앱, 스킬과 도구 선택은 복사하지 않는다.
-    assert.equal(guestCopy.scope.sessionId,guestCopy.id);
+    // 고른 것이 없는 새 대화는 범위 없이 자기 자격으로 확인한다. 주인의 앱, 스킬과 도구 선택은 복사하지 않는다.
+    assert.equal(guestCopy.scope,undefined);
     assert.equal(guestCopy.mcp.sessionCredential.sessionId,guestCopy.id);
     assert.equal(guestCopy.mcp.userId,"guest");
     const guestState=await sessionAssetsFor(guestCopy.mcp,guestCopy.id);

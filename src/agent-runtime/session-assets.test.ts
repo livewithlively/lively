@@ -53,6 +53,7 @@ function database(t: TestContext) {
       if (rows instanceof Error) throw rows;
       return reply(rows);
     }
+    if (sql.startsWith("SELECT s.harness, s.owner=")) return reply([{ harness, usable: true }]);   // 설정을 저장하지 않은 대화의 상태
     if (sql.includes("FROM org_session_state WHERE id=")) return reply([{ id: args[0], owner: memberId }]);
     if (sql.includes("FROM org_member WHERE id=")) return reply([{ id: memberId, state: "active" }]);
     if (/^(BEGIN|COMMIT|ROLLBACK|SELECT session_scope FROM auth_token)/.test(sql)) return reply([]);
@@ -127,6 +128,16 @@ test("미지정 대화는 기존 동작을 따르고, 빈 선택을 명시하면
   assert.equal(rest("org_runner_hooks"), true);
   assert.equal(rest("session_project_context"), false);
   await assert.rejects(requireSessionAssetAccess(mcp, sessionId, app.id), denied);
+});
+
+test("설정을 저장하지 않은 대화도 자기 자격으로 온 요청에서 앱 동의와 소유를 확인한다", async t => {
+  const db = database(t), can = async () => (await sessionToolFilter(mcp))("list", app.id);
+  db.connect();
+  assert.equal(await can(), true);
+  db.answers.set("FROM org_app_grant", []);
+  assert.equal(await can(), false, "붙인 앱의 동의를 거두면 바로 막는다");
+  db.answers.set("SELECT s.harness, s.owner=", [{ harness, usable: false }]);
+  assert.equal(await can(), true, "이 사람의 열린 대화가 아니면 종전 규칙을 따르고, 앱의 동의는 도구가 직접 확인한다");
 });
 
 test("실행 판과 웍스·대화·용도가 다른 자격, 중지한 구성원과 전용 앱의 권한 확대를 거부한다", async t => {
@@ -370,7 +381,7 @@ test("다른 실행 도구는 원래 세션의 종료 확인과 새 실행 기�
   const updated = db.all("UPDATE org_session_assets SET ended_at=NULL")[0];
   assert.deepEqual(updated.slice(0, 3), [workspaceId, sessionId, "codex"]);
   Object.assign(row, { harness: "codex", ended: false, selection: updated[3], applied: updated[4] });
-  assert.deepEqual((await sessionHooks(hook, row))?.scope.skills, ["notes"]);
+  assert.deepEqual((await sessionHooks(hook, row))?.scope?.skills, ["notes"]);
 });
 
 test("대화를 시작한 뒤 새로 필수가 된 검사가 기존 빈 선택과 충돌하면 전환 전에 알린다", async t => {
@@ -405,7 +416,7 @@ test("종료 뒤에는 유예 중인 자격으로 기존 제품 녹취 훅 하�
   db.answers.set("JOIN auth_token t ON", [{}]);
   const result = await sessionHooks(hook, last);
   assert.deepEqual(result?.hooks.map(h => h.id), [end]);
-  assert.equal(result?.scope.finalCapture, true);
+  assert.equal(result?.scope?.finalCapture, true);
   const filter = await sessionToolFilter(hook, "rest");
   assert.ok(filter("org_runner_hooks") && !filter("org_runner_hook_report") && !filter("list"));
   assert.equal((await sessionToolFilter(mcp))("list"), false);

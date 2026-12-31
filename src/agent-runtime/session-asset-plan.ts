@@ -30,6 +30,8 @@ export interface SessionAssetScope {
   requiredHooks: string[];
   /** 이 이벤트가 실제로 받아야 하는 필수 훅이다. 구판 자격에는 두 목록만 있다. */
   requiredByEvent?: Record<string, string[]>;
+  /** 고른 것 없이 꼭 실행할 훅만 있는 대화다. 실행기는 설정 폴더를 따로 만들지 않고 구성원의 폴더를 그대로 쓴다. */
+  sharedHome?: true;
   /** 원래 홈에서 웍스 설치본을 가려야 할 종류다. 빈 선택도 포함하고 구판에서는 생략한다. */
   fileKinds?: Exclude<AssetKind, "hook">[];
   /** 기본 설정을 쓰는 대화도 현재 유효한 웍스 짝훅 이름을 전한다. 구판에서는 생략한다. */
@@ -53,6 +55,10 @@ export function checkSessionBinding(expected: SessionBinding, actual: SessionBin
 export const sameSessionAsset = (a: SessionAsset, b: SessionAsset) =>
   a.id === b.id && a.kind === b.kind && a.source === b.source && a.version === b.version
   && a.event === b.event && a.pairedHook === b.pairedHook && a.approved === b.approved;
+
+/** 같은 원본인가. 고른 것이 없는 대화는 지금의 훅을 따르므로 판은 비교하지 않는다. */
+export const sameItem = (a: SessionAsset, b: SessionAsset) =>
+  a.id === b.id && a.kind === b.kind && a.source === b.source && a.event === b.event;
 
 const keys = { hook: "hooks", skill: "skills", command: "commands", subagent: "subagents" } as const;
 

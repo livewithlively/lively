@@ -117,7 +117,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   if(!decision.ok) return unavailable(decision.field==="tools" ? "허용된 도구를 선택해 주세요."
     : "대화와 이번 요청의 설정을 확인해 주세요.");
   const {plan}=decision;
-  const assets=await previewSessionAssets(user,sessionId,harness,agent,previous?.old ?? null,chosen)
+  const assets=await previewSessionAssets(user,sessionId,harness,agent,previous?.old ?? null,chosen,!!previous)
     .catch(error=>{
       if(error instanceof HttpError && [400,403,409].includes(error.status)) return error;
       throw error;

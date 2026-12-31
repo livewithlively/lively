@@ -206,8 +206,9 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
   const unpicked=await seen({hooks:[],skills:[]},[]);
   chk("18b 이 대화에서 고르지 않은 자산은 그 이유로 빠진다",[unpicked.hook,unpicked.skill].every(i=>
     i.applied===false && i.selected===false && i.reason==="이 대화에서 선택하지 않았습니다."),unpicked);
-  const later=await seen({},[]);
+  const later=await seen({skills:[skillId]},[]), follows=await seen({},[]);
   chk("18d 시작한 뒤에 켠 훅은 지원하지 않는 것으로 적지 않는다",later.hook.applied===null && later.hook.reason==="이 대화에서 해당 판을 받았는지 확인되지 않았습니다.",later.hook);
+  chk("18e 고른 것이 없는 대화에는 시작한 뒤에 켠 훅도 바로 적용된다",follows.hook.applied===true && !follows.hook.reason && !follows.hook.restart,follows.hook);
   await q("UPDATE org_hook SET harness='codex' WHERE id=$1",[hookId]);
   await q("UPDATE org_harness_asset SET harness='codex' WHERE id=$1",[skillId]);
   const otherAi=await seen({},[]);

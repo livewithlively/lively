@@ -33,7 +33,7 @@ await withAppTestDb(async ({A, withTenant, owner, sql}) => {
       await sql("INSERT INTO org_session_state(id,owner,label,dir,harness) VALUES($1,$2,$1,'/tmp','claude')", [id, member]);
       const preissued = {id, hookToken:await mintSessionHookToken(member, id), mcpToken:await mintSessionMcpToken(member, id)};
       const input = {plan:{sessionId:id,revision:"0",workspaceId:A.id,agentKey:null,settings:{values}}, memberId:member, harness:"claude",
-        preissued, runId:"session:" + id, off, pinScope:true};
+        preissued, runId:"session:" + id, off, canGuard:true};
       const scope = await (previousId ? handoffSessionAssets({...input, previousId}) : prepareSessionAssets(input));
       return {id, mcp:await verifyDbToken(preissued.mcpToken), hook:await verifyDbToken(preissued.hookToken), scope:{...scope, harness:"claude"}};
     };

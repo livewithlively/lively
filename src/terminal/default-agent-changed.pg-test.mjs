@@ -56,8 +56,8 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
 
     const stage=(key,value)=>sql("UPDATE agent SET stage=$2 WHERE key=$1",[key,value]);
     const heldIn=async id=>(await sql("SELECT held_agent FROM org_session_state WHERE id=$1",[id]))[0]?.held_agent ?? null;
-    /** 대화별 실행 설정을 저장하기 전의 판에서 연 대화. */
-    const older=async id=>{ await sql("DELETE FROM org_session_assets WHERE session_id=$1",[id]); return id; };
+    /** 스킬을 고른 대화는 담당을 실행 설정과 함께 저장한다. 고른 것이 없는 대화는 저장하지 않는다. */
+    const chosen={session_assets:{skills:[]}};
     /** 이 대화를 이어 새 번호로 연다(복제 · AI 바꾸기와 같은 입구). */
     const copy=async from=>{
       const id="box-alpha-"+Math.random().toString(16).slice(2,10);
@@ -66,14 +66,15 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
       await inT(()=>openConversationSession({harness:"claude",kind:"human",preissued},"alpha",node.id,async()=>{
         await itemsPool.query("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES($1,'alpha','claude','/work',1)",[id]); return {id};
       },async()=>{},"web",from));
+      await inT(()=>carrySessionAgents(from,id)); // 노드에서 연 대화는 부르는 쪽이 상태를 적은 뒤에 담당을 넘긴다
       return id;
     };
 
-    const mine=await open(), picked=await open("liv"), quiet=await open(undefined,{readOnly:true});
-    const old=await older(await open()), oldPicked=await older(await open("liv")), grok=await open(undefined,{harness:"grok"});
+    const mine=await open(undefined,chosen), picked=await open("liv",chosen), quiet=await open(undefined,{readOnly:true});
+    const old=await open(), oldPicked=await open("liv"), grok=await open(undefined,{harness:"grok"});
     // 담당이 멈춘 동안 담당 없이 열렸다가 담당이 돌아온 대화.
     await stage("liv","paused");
-    const joined=await open();
+    const joined=await open(undefined,chosen);
     await stage("liv","working");
     // 라이블리 밖의 터미널에서 직접 연 대화.
     await sql("INSERT INTO org_session_state(id,owner,harness,dir,created,discovered) VALUES('box-alpha-direct01','alpha','claude','/work',1,true)");
@@ -110,8 +111,8 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     chk("담당을 직접 고른 대화에는 기본 담당을 적지 않는다",(await look(oldPicked)).agent==="liv" && await heldIn(oldPicked)===null && await heldIn(old)==="liv");
     await inT(()=>detachSessionAgent(oldPicked,"alpha"));
     chk("그래서 직접 고른 담당을 떼면 지금의 기본 담당을 따른다",(await look(oldPicked)).agent==="survey");
-    const fresh=await open(), born=await look(fresh);
-    chk("새 대화는 바뀐 담당이 맡는다",born.agent==="survey" && born.stored==="survey" && born.role==="시장을 조사한다",born);
+    const born=await look(await open(undefined,chosen)), light=await look(await open());
+    chk("새 대화는 바뀐 담당이 맡는다",[born,light].every(v=>v.agent==="survey" && v.role==="시장을 조사한다") && born.stored==="survey" && !light.saved,{born,light});
     const pinned=await show(picked);
     chk("리브를 직접 고른 대화는 다시 열어도 리브가 맡는다",pinned.agent.key==="liv" && !pinned.default && !pinned.next_agent && await follow(picked)===null,pinned);
     chk("읽기 전용 대화는 문답을 옮기지 않으므로 담당이 바뀐다고 알리지 않는다",!(await show(quiet)).next_agent && await follow(quiet)===null);
@@ -121,12 +122,14 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     await inT(()=>resumeSessionAssets(mine,"alpha","claude"));
     issued.set(mine,await inT(()=>mintSessionMcpToken("alpha",mine)));
     chk("정비나 컴퓨터 이동으로 다시 열면 열 때의 담당이 그대로 잇는다",(await look(mine)).agent==="liv");
+    chk("★ 고른 것이 없는 대화는 범위 없이 다시 열리고 열 때의 담당이 그대로 잇는다",
+      await inT(()=>resumeSessionAssets(old,"alpha","claude"))===undefined && !(await look(old)).saved && (await look(old)).agent==="liv");
 
     // 이어 연 대화는 원래 대화의 담당이 잇는다. 그사이 바뀐 기본 담당에게 원문을 넘기지 않는다.
     const twin=await copy(mine), twinNow=await look(twin);
     chk("★ 대화를 복제하면 원래 대화를 맡은 리브가 이어 맡는다",twinNow.agent==="liv" && twinNow.stored==="liv" && twinNow.role==="질문에 답한다",twinNow);
-    const oldTwin=await copy(old);
-    chk("★ 실행 설정을 저장하지 않은 대화를 복제해도 리브가 이어 맡는다",(await look(oldTwin)).agent==="liv");
+    const oldTwin=await copy(old), oldTwinNow=await look(oldTwin);
+    chk("★ 실행 설정을 저장하지 않은 대화를 복제해도 리브가 이어 맡고 새 대화에도 저장하지 않는다",oldTwinNow.agent==="liv" && oldTwinNow.role==="질문에 답한다" && !oldTwinNow.saved,oldTwinNow);
     await sql("INSERT INTO org_session_state(id,owner,harness,dir,created) VALUES('box-alpha-moved001','alpha','claude','/work',1),('box-alpha-moved002','beta','claude','/work',1)");
     await inT(async()=>{ await carrySessionAgents(old,"box-alpha-moved001"); await carrySessionAgents(old,"box-alpha-moved002"); });
     chk("★ 새 번호로 다시 연 대화도 리브가 맡고, 주인이 다른 대화에는 넘기지 않는다",
@@ -175,6 +178,9 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     const pausedTwin=await copy(mine), pausedRow=await inT(()=>getStored(pausedTwin));
     chk("★ 맡은 담당이 멈춘 대화를 복제하면 담당 없이 열고 바뀐 기본 담당에게 넘기지 않는다",
       (await look(pausedTwin)).agent===null && pausedRow.agentKey===null && pausedRow.applied.heldBy==="liv",pausedRow);
+    const oldPausedTwin=await copy(old), oldPausedNow=await look(oldPausedTwin);
+    chk("★ 고른 것이 없는 대화를 복제해도 바뀐 기본 담당에게 넘기지 않고 도구가 이어진다",
+      oldPausedNow.agent===null && oldPausedNow.role===null && !oldPausedNow.saved && oldPausedNow.knowledge && oldPausedNow.project,oldPausedNow);
     await inT(()=>endSessionAssets(joined));
     await inT(()=>resumeSessionAssets(joined,"alpha","claude"));
     issued.set(joined,await inT(()=>mintSessionMcpToken("alpha",joined)));
@@ -191,7 +197,7 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     const edited=await inT(()=>getStored(twin));
     chk("멈춘 동안 대화 설정을 고쳐도 맡은 담당은 그대로다",edited.applied.heldBy==="liv" && Array.isArray(edited.selection.skills),edited);
     await stage("liv","working");
-    chk("★ 담당이 돌아오면 같은 대화를 이어 맡는다",(await Promise.all([joined,twin,pausedTwin].map(look))).every(v=>v.agent==="liv" && v.role==="질문에 답한다"));
+    chk("★ 담당이 돌아오면 같은 대화를 이어 맡는다",(await Promise.all([joined,twin,pausedTwin,old,oldPausedTwin].map(look))).every(v=>v.agent==="liv" && v.role==="질문에 답한다"));
     await inT(()=>endSessionAssets(twin));
     await inT(()=>resumeSessionAssets(twin,"alpha","claude"));
     const restored=await inT(()=>getStored(twin));

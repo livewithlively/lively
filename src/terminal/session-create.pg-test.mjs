@@ -32,7 +32,7 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
   const {add,close,OPS}=await fakeComputers({at,inT,T1});
   try {
     const node=await add("station","alpha");
-    const old=await add("outdated","alpha",OPS.filter(op=>op!=="sessionAssetsV2"));
+    const old=await add("outdated","alpha",OPS.filter(op=>!/^sessionAssetsV/.test(op)));
     const {resolveSessionTmux,injectToSession}=await at("scheduler/actions/_headless.js");
     const {scheduledSeat}=await at("agent-runtime/dispatched-turn.js");
     const {nodeSessionRow}=await at("node/registry.js");

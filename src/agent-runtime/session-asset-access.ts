@@ -13,7 +13,7 @@ import { PRODUCT_KEYS } from "../apps/product-keys.js";
 import { toolRulesOf } from "../org/store/harness-rules.js";
 import { toolAllowed } from "../apps/grant.js";
 import { sessionOwnerStrict } from "../apps/session-apps.js";
-import type { AssetSelection, SessionAssetChoice, SessionBinding } from "./session-asset-plan.js";
+import { supportsSessionIsolation, type AssetSelection, type SessionAssetChoice, type SessionBinding } from "./session-asset-plan.js";
 
 export const workspace = () => boundTenantId() ?? SINGLE_TENANT_ID;
 export const denied = () => new HttpError(403, "이 대화의 실행 정보와 설정이 맞지 않습니다. 대화를 다시 시작해 주세요.");
@@ -29,6 +29,8 @@ export interface Stored extends SessionBinding {
   appId: string | null;
   ended: boolean;
   secondsSinceEnd?: number | null;
+  /** 저장한 설정이 없는 대화다. 세션 상태로 그때그때 만들고 표에는 남기지 않는다. */
+  plain?: true;
 }
 export interface SessionAppState {
   id: string;
@@ -50,6 +52,53 @@ export async function getStored(sessionId: string, db: Db = itemsPool): Promise<
     if (db === itemsPool && absentTable(e)) return null;   // 이전 판에서 시작한 일반 대화
     throw e;
   }
+}
+
+/** 이 대화에서 따로 고른 것이 없다. 앱 전용 대화는 그 앱이 범위를 정한다. */
+export const nothingChosen = (row: Pick<Stored, "appId" | "selection">): boolean => !row.appId && !Object.keys(row.selection).length;
+
+/** 고른 것이 없는 대화에는 설정을 저장하지 않는다. 연 사람과 하네스를 세션 상태에서 읽어 지금의 권한으로 판정한다.
+ * 노드는 대화를 띄운 뒤에 상태를 적으므로, 그 전에 온 첫 요청은 띄우기 전에 남긴 기록으로 확인한다. */
+export async function plainRow(sessionId: string, memberId: string, harness?: string): Promise<Stored | null> {
+  const { rows: [at] } = await itemsPool.query<{ harness: string | null; usable: boolean }>(`
+    SELECT s.harness, s.owner=$3 AND s.app_id IS NULL AND s.superseded_by IS NULL AND s.exited_at IS NULL
+        AND coalesce(s.kind,'human') IN ('human','auxiliary') AS usable
+      FROM org_session_state s WHERE s.tenant_id=$1 AND s.id=$2
+    UNION ALL
+    SELECT NULL, e.owner=$3 AND e.app_id IS NULL AND e.purpose='conversation' AND e.continued_by IS NULL
+      FROM session_entry e WHERE e.tenant_id=$1 AND e.session_id=$2
+       AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=$1 AND s.id=$2)`, [workspace(), sessionId, memberId]);
+  const tool = at?.harness || harness || "claude";
+  if (!at?.usable || tool === "shell") return null;
+  // 담당이 쉬어도 그 담당에서 뺀 앱은 계속 뺀다.
+  const { key } = await (await import("../v6/record/session-agent.js")).sessionAgentState(sessionId, memberId);
+  return { plain: true, workspaceId: workspace(), sessionId, memberId, runId: "session:" + sessionId, revision: "0", harness: tool,
+    agentKey: key, appId: null, selection: {}, applied: { active: [], excluded: [], liveSelection: true }, ended: false };
+}
+/** 이 대화에 지금 적용하는 설정. 저장한 것이 없으면 세션 상태로 만든다. */
+export const conversationRow = async (sessionId: string, memberId: string): Promise<Stored | null> =>
+  await getStored(sessionId) ?? await plainRow(sessionId, memberId);
+
+/** 대화의 주인이 지금도 설정을 저장한 그 사람인가. 저장하지 않은 대화는 읽을 때 확인했다. */
+export async function stillOwned(row: Stored): Promise<boolean> {
+  if (row.plain) return true;
+  const owner = await sessionOwnerStrict(row.sessionId) ?? (await itemsPool.query<{ owner: string }>(
+    "SELECT owner FROM session_entry WHERE tenant_id=$1 AND session_id=$2", [workspace(), row.sessionId])).rows[0]?.owner;
+  return owner === row.memberId;
+}
+
+/** 이 대화가 구성원의 공용 로그인으로 도는가. 대화별 자격을 쓰기 전에 연 중앙의 대화가 그렇다.
+ * 서버가 어느 대화의 요청인지 알 수 없으므로 바꾼 설정은 다시 열어야 적용된다. 종료를 보고할 번호가 있으면 열 때 자격의 종류도 함께 적었다. */
+export async function sharesLogin(sessionId: string): Promise<boolean> {
+  return (await itemsPool.query(`SELECT 1 FROM org_session_state WHERE tenant_id=$1 AND id=$2
+    AND CASE WHEN end_note ? 'reportId' THEN end_note @> '{"reportShared":true}' ELSE node_id IS NULL END`, [workspace(), sessionId])).rows.length > 0;
+}
+
+/** 이 대화에서만 기본 앱을 끌 수 있는가. 서버가 어느 대화의 요청인지 알아야 막을 수 있다. */
+export async function appsSeparable(sessionId: string): Promise<boolean> {
+  if (await getStored(sessionId)) return true;
+  const owner = await sessionOwnerStrict(sessionId), row = owner ? await plainRow(sessionId, owner) : null;
+  return !!row && supportsSessionIsolation(row.harness) && !await sharesLogin(sessionId);
 }
 
 // 보관은 세션 상태를 남기고, 명시 종료는 상태까지 지운다. 종료 시 서버가 확인한 소유자,
@@ -83,7 +132,7 @@ export async function canReadSessionEnd(row: Stored, user: LivelyUser): Promise<
 
 // 대화 시작·실행 보고는 훅 자격으로만 호출한다. 업무 도구를 이 목록에 넣지 않는다.
 const hookRoutes = new Set([
-  "org_runner_hooks", "org_runner_hook_report", "org_preview", "org_runtime_config",
+  "org_runner_hooks", "org_runner_hook_report", "org_runner_assets", "org_preview", "org_runtime_config",
   "me_harness_report", "me_harness_local_pref_plan", "me_local_scope_get",
 ]);
 const hookReaders = new Map<string, readonly string[]>([
@@ -102,9 +151,10 @@ const hookReaders = new Map<string, readonly string[]>([
 ]);
 
 /** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 다른 담당으로 바뀌었거나 직접 고른 담당을 쓸 수 없으면
- * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. */
+ * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. 고른 것이 없는 대화는 담당에게 따로 준 것이 없어 본인 권한으로 이어 간다. */
 async function sameSessionAgent(row: Stored): Promise<boolean> {
   if (row.applied.agentHandoff) return false;
+  if (nothingChosen(row)) return true;
   const { keepsSessionSelection } = await import("../v6/record/session-agent.js");
   return keepsSessionSelection(row.sessionId, row.memberId, row.agentKey);
 }
@@ -120,7 +170,7 @@ export async function sessionAccessFilter(
   if (!credential) return legacy;
   const hook = credential.purpose === "hook" && surface === "rest";
   if ((!hook && credential.purpose !== "mcp") || credential.workspaceId !== workspace() || !user.userId) return reject;
-  const row = await getStored(credential.sessionId);
+  const row = await getStored(credential.sessionId) ?? (user.appId ? null : await plainRow(credential.sessionId, user.userId));
   if (!row) return legacy;
   if (row.memberId !== user.userId || row.appId && user.appId && row.appId !== user.appId) return reject;
   if (row.ended) {
@@ -128,10 +178,8 @@ export async function sessionAccessFilter(
     if (!hook || !await canReadSessionEnd(row, user)) return reject;
     return name => name === "org_runner_hooks";
   }
-  const [member, owner, matches] = await Promise.all([
-    getMember(row.memberId), sessionOwnerStrict(row.sessionId), sameSessionAgent(row),
-  ]);
-  if (member?.state !== "active" || owner !== row.memberId || !matches) return reject;
+  const [member, owned, matches] = await Promise.all([getMember(row.memberId), stillOwned(row), sameSessionAgent(row)]);
+  if (member?.state !== "active" || !owned || !matches) return reject;
   const dedicated = user.appId ?? row.appId;
   // 시작·보고 외의 경로는 이 대화에서 지금도 작동하는 공용 훅에만 예외를 준다.
   // 일반 도구 접근과 앱·에이전트 훅은 대화에서 직접 허용한 도구 범위를 그대로 따른다.
@@ -258,8 +306,7 @@ export async function requireSessionAssetAccess(
   const ids = await sessionAppIds(row);
   if (row.ended || row.memberId !== user.userId || (appId && ids && !ids.includes(appId))
     || (tool && row.selection.tools && !toolAllowed(row.selection.tools, tool))
-    || (await getMember(row.memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId
-    || !await sameSessionAgent(row)) {
+    || (await getMember(row.memberId))?.state !== "active" || !await stillOwned(row) || !await sameSessionAgent(row)) {
     throw denied();
   }
   return ids;

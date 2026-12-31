@@ -15,7 +15,8 @@ import { readGuide } from "./guide-store.js";
 import type { LaunchPlan, LaunchSource } from "./launch-plan.js";
 import { conversationReport } from "./settings-report.js";
 import { withoutMeasurements } from "./execution-evidence.js";
-import { getStored } from "./session-asset-access.js";
+import { conversationRow, getStored } from "./session-asset-access.js";
+import { supportsSessionIsolation } from "./session-asset-plan.js";
 import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -220,8 +221,9 @@ export function requireHandoffReclaim(session: string, owner: string, agent: unk
       throw new HttpError(409, "보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 다시 열어 주세요.", { body: { code: "agent_busy" } });
     }
     const row = await getStored(session,db);
-    if (!row || row.ended || row.memberId !== owner ||
-        !restart && (!row.applied.agentHandoff || (row.agentKey ?? "") !== agent)) {
+    const mine = row ? !row.ended && row.memberId === owner : restart && !!await single(db,
+      "SELECT 1 FROM org_session_state WHERE id=$1 AND owner=$2 AND exited_at IS NULL AND superseded_by IS NULL",[session,owner]);
+    if (!mine || !restart && (!row?.applied.agentHandoff || (row.agentKey ?? "") !== agent)) {
       throw new HttpError(409, "담당이나 대화 상태가 바뀌었습니다. 새로고침한 뒤 다시 확인해 주세요.");
     }
   });
@@ -360,9 +362,10 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
   if (notice.action === "submit" && (!plan || plan.sessionId !== session || plan.workspaceId !== currentWorkspaceId()
     || plan.identity.memberId !== owner || plan.agentKey !== notice.agent)) throw new Error("다른 실행의 판정입니다.");
   // 세션에서 고른 항목의 출처와 적용 개수만 보존한다. 권한 판정에는 쓰지 않는다.
-  const stored = plan ? await getStored(session) : null;
+  const stored = plan ? await conversationRow(session,owner) : null;
   if (submitted && stored?.applied?.agentHandoff) return;
-  const currentAssets = stored && !stored.ended && stored.memberId===owner && stored.agentKey===plan?.agentKey ? stored : null;
+  const currentAssets = stored && !stored.ended && stored.memberId===owner &&
+    (stored.plain ? supportsSessionIsolation(stored.harness) : stored.agentKey===plan?.agentKey) ? stored : null;
   const counts = currentAssets && await observedAssetCounts(currentAssets).catch((e:unknown)=>{
     logger.warn({session,code:(e as {code?:string})?.code},"이 구간에 적용한 자산 수를 확인하지 못했습니다.");
   });

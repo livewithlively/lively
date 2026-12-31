@@ -22,14 +22,17 @@ export function instructionMark(session:SessionState,memberId:string,row:Attachm
 }
 
 // 일치하던 연결이 회신 전에 해제·재연결되면 기록하지 않는다. 구 실행의 응답은 새 실행에 남기지 않는다.
+// 고른 것이 없는 대화에는 저장한 설정이 없으므로 연 사람과 열려 있는지만 본다.
 export async function markInstructions(session:SessionState,memberId:string,verified:readonly {app_id:string;attached_at:string;delivery:string}[]) {
   if (!verified.length) return 0;
   const res=await dataStores.agents(itemsPool).query(`UPDATE org_session_app a SET instruction_receipt=r.delivery
-    FROM jsonb_to_recordset($1::jsonb) AS r(app_id text, attached_at timestamptz, delivery text),
-      org_session_assets s
-    WHERE a.tenant_id=$2 AND a.session_id=$3 AND s.tenant_id=a.tenant_id AND s.session_id=a.session_id
-      AND s.member_id=$4 AND s.run_id=$5 AND s.revision=$6 AND s.ended_at IS NULL
-      AND a.app_id=r.app_id AND a.detached_at IS NULL AND date_trunc('milliseconds',a.attached_at)=r.attached_at`,
+    FROM jsonb_to_recordset($1::jsonb) AS r(app_id text, attached_at timestamptz, delivery text)
+    WHERE a.tenant_id=$2 AND a.session_id=$3
+      AND a.app_id=r.app_id AND a.detached_at IS NULL AND date_trunc('milliseconds',a.attached_at)=r.attached_at
+      AND (EXISTS (SELECT 1 FROM org_session_assets s WHERE s.tenant_id=a.tenant_id AND s.session_id=a.session_id
+          AND s.member_id=$4 AND s.run_id=$5 AND s.revision=$6 AND s.ended_at IS NULL)
+        OR NOT EXISTS (SELECT 1 FROM org_session_assets s WHERE s.tenant_id=a.tenant_id AND s.session_id=a.session_id)
+          AND EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=a.tenant_id AND s.id=a.session_id AND s.owner=$4 AND s.exited_at IS NULL))`,
     [JSON.stringify(verified),workspace(),session.sessionId,memberId,session.runId,session.revision]);
   return res.rowCount??0;
 }

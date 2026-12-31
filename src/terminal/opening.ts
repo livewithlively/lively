@@ -49,6 +49,8 @@ export async function openConversationSession(input: CreateInput, member: string
   if (previousId) {
     // 호출자가 소유를 확인한 원본만 잇는다. 초대받은 사람이 사본을 만들면 자기 설정으로 연다.
     if (input.sessionAssets || input.agentKey || previousId === pre.id) throw new HttpError(400, "이어 열 대화를 확인해 주세요.");
+    // 노드는 대화를 띄운 뒤에 상태를 적으므로 부르는 쪽이 그때 담당을 옮긴다.
+    if (!node) input.carryHeldFrom = previousId;
     if (input.kind === "human" || input.kind === "app") {
       const { sessionAgentOf } = await import("../v6/record/session-agent.js");
       input.agentKey = await sessionAgentOf(previousId,member) ?? undefined;
@@ -84,8 +86,8 @@ export async function openConversationSession(input: CreateInput, member: string
     try {
       const preparation = { plan: decision.plan, runId, memberId: member,
         harness: input.harness, preissued: pre, appId: input.appId, off,
-        pinScope: !!(pre.mcpToken && pre.hookToken && !input.readOnly && input.kind === "human" &&
-          supportsSessionIsolation(input.harness) && (!node || nodeSupports(node,"sessionAssetsV2")) &&
+        canGuard: !!(pre.mcpToken && pre.hookToken && !input.readOnly && input.kind === "human" &&
+          supportsSessionIsolation(input.harness) && (!node || nodeSupports(node,"sessionAssetsV3")) &&
           await (await import("../org/store/tokens.js")).supportsSessionCredentials()) };
       input.assetScope = previousId ? await handoffSessionAssets({ ...preparation, previousId })
         : await prepareSessionAssets(preparation);

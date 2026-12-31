@@ -8,7 +8,7 @@ import { productChoices } from "./product-choices.js";
 import type { LivelyUser } from "../context.js";
 import type { SessionAsset,Exclusion } from "../agent-runtime/session-asset-plan.js";
 import { supportsSessionAsset } from "../agent-runtime/session-asset-plan.js";
-import { getStored,boundTools } from "../agent-runtime/session-asset-access.js";
+import { conversationRow,boundTools } from "../agent-runtime/session-asset-access.js";
 import { listProductsOff } from "./session-apps.js";
 import type { sessionAssetsFor } from "../agent-runtime/session-assets.js";
 
@@ -24,7 +24,7 @@ type Row={kind:SessionAsset["kind"];id:string;label:string;event:string|null;ena
 
 export async function productSession(info:AppDetail,user:LivelyUser,session?:Actual|null) {
   if(!session || session.ended || user.run || user.appId || !info.session_id) return null;
-  const row=await getStored(info.session_id);
+  const row=await conversationRow(info.session_id,user.userId);
   if (!row || row.memberId!==user.userId || row.ended || row.runId!==session.runId ||
       row.revision!==session.revision) return null;
   const [tools,off]=await Promise.all([boundTools(row,user,row.appId),listProductsOff(row.sessionId)]);

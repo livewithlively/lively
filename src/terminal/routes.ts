@@ -1598,6 +1598,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       throw new HttpError(409, "원래 세션이 이미 닫혀 전환할 수 없습니다. [이어서 열기]를 눌러 주세요.");
     }
     const session = await launchSession(userOf(req), input, { nodeId, invites: st.invites ?? [], previousId: id });
+    //  복제와 같다. 원래 대화를 맡던 담당이 새 AI에서도 맡는다. 안 넘기면 그사이 바뀐 기본 담당이 옮겨 온 내용을 받는다. 비치명.
+    await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+      .catch((e) => logger.warn({ err: e, from: id, to: session.id }, "다른 AI로 열기: 담당 승계 실패(비치명)"));
     const reply = nodeId ? { ...session, node: { id: nodeId, online: true, platform: nodePlatform(nodeId) } } : session;
     res.json({ ok: true, from: id, session: reply });
   }));
@@ -2514,17 +2517,19 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         // 복원은 새 번호와 자격을 쓴다. 선택이 있는 대화에서 지원하지 않는 노드로 일반 생성을 보내지 않는다.
         const pre = created.preissued!;
         const { resumeSessionAssets, endSessionAssets } = await import("../agent-runtime/session-assets.js");
-        created.assetScope = await resumeSessionAssets(id, owner, created.harness, pre.id, nodeSupports(nodeId, "sessionAssetsV2"), pre);
+        created.assetScope = await resumeSessionAssets(id, owner, created.harness, pre.id, nodeSupports(nodeId, "sessionAssetsV2"), pre,
+          nodeSupports(nodeId, "sessionAssetsV3"));
         let carried: SessionCarry | undefined;
-        // 노드가 다른 번호로 답해도 요청한 실행과 그 실행이 옮긴 행만 대상으로 삼는다.
+        // 노드가 다른 번호로 답해도 요청한 실행과 그 실행이 옮긴 행만 대상으로 삼는다. 고른 것이 없는 대화는 범위를 보내지 않아도 저장한 행이 있을 수 있다.
         const undo = async () => {
-          if (created.assetScope) await endSessionAssets(pre.id, created.assetScope.runId)
+          await endSessionAssets(pre.id, "session:" + pre.id)
             .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 실행 설정을 닫지 못했습니다."));
           if (carried) await carried.rollback()
             .catch(e => logger.warn({ err: e, id: pre.id }, "복원하지 못한 대화의 앱 연결을 정리하지 못했습니다."));
         };
         try {
-          if (created.assetScope) {
+          // 앱이 연 대화는 앱 연결을 따로 저장하지 않는다. 담당은 상태를 적은 뒤에 넘긴다.
+          if (created.assetScope || !input.appId) {
             const { carrySessionApps } = await import("../apps/session-apps.js");
             const { carrySessionAgents, keepsSessionSelection } = await import("../v6/record/session-agent.js");
             carried = await stageSessionCarry(id, pre.id, carrySessionApps, carrySessionAgents);
@@ -2536,8 +2541,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
             }
           }
           const opened = await relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites });
-          if (created.assetScope && opened.id !== pre.id) throw new HttpError(409, "복원한 실행 번호가 달라 대화 설정을 적용할 수 없습니다. 실행 컴퓨터를 업데이트해 주세요.");
-          if (created.assetScope) undoNodeRestore = undo;
+          if (opened.id === pre.id) undoNodeRestore = undo;
+          else if (created.assetScope) throw new HttpError(409, "복원한 실행 번호가 달라 대화 설정을 적용할 수 없습니다. 실행 컴퓨터를 업데이트해 주세요.");
+          else await undo(); // 요청한 번호로 옮긴 것을 되돌린다. 담당은 아래에서 실제로 열린 번호로 넘긴다.
           return opened;
         } catch (error) {
           await undo();
@@ -2582,8 +2588,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // 노드 복원은 중앙 복원의 인스턴스 등록·치움 승계 단계를 지나지 않는다.
       if (carried) await carrySessionParticipation(id, session.id).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 대화 참여 승계 실패"));
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
-      // 앱이 연 대화는 실행 범위를 따로 저장하지 않으므로 위의 승계를 지나지 않는다.
-      if (carried && input.appId) await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+      // 직접 고르지 않은 담당은 새 번호의 상태에 적으므로 상태를 적은 뒤에 한 번 더 넘긴다. 여러 번 넘겨도 한 번만 남는다.
+      if (carried) await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
         .catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 담당 승계 실패"));
       //  컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고 옛 id 의 줄에 남아 있을 수 있다(box-live deliverQueued). 새 id 로 넘기고 그 컴퓨터로 전한다.
       try {
