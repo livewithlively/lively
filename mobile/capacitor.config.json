@@ -33,8 +33,7 @@
       "enabled": false
     },
     "SystemBars": {
-      "insetsHandling": "native",
-      "initialViewportFitValueHint": "cover"
+      "insetsHandling": "native"
     }
   }
 }

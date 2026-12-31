@@ -14,7 +14,7 @@ import { aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, 
 export interface AccountDeps {
   picker: AccountPicker;
   /** 사람 홈 없이 에이전트를 띄울 자리가 있는 배포인가. */
-  surface(): Promise<boolean>;
+  surface(remote: boolean): Promise<boolean>;
   /** 이 에이전트가 어느 회사의 모델로, 누구의 컴퓨터에서 도나. */
   runsOn(agentKey: string | null, target?: AccountTarget): Promise<{ provider: Provider; modelUnset: boolean; place: Ask["place"] }>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
@@ -73,7 +73,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     if (x.bound && x.bound.provider !== provider) {
       return none({ available: false, code: "use_not_allowed", message: "모델이 바뀌어 이전 실행을 이어갈 수 없습니다. 새로 요청해 주세요.", fix: null, until: null });
     }
-    const surface = await d.surface().catch(() => null);
+    const surface = await d.surface(builtin !== false && !!at.place).catch(() => null);
     if (surface !== true) return none(surface === false ? NO_SURFACE : UNSURE);
     // 기본 에이전트에게 직접 보낸 메시지에만 적용한다. 첫인사는 실행 전이라 builtin이 아직 없다.
     const autoPersonal = at.modelUnset && !x.bound && builtin !== false && x.requester?.trigger === "message"

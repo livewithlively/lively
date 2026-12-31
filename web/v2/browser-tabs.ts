@@ -26,6 +26,7 @@
 //
 // ⚠ 이 모듈은 데스크톱 앱 안(hasBrowserSurface)에서만 쓴다. 브라우저에서 연 웹 UI 에는 webview 가 없다.
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
+import { checkFrameFocus } from './frame-focus.js';
 import { callSource, pageSameTab, sameTabUntil } from '../lib/browser-page.js';
 import { handoffNoteOf, handoffReasonOf, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭
 
@@ -837,6 +838,7 @@ export function dockScale(t: Pick<BTab, 'mode' | 'scale'>): number {
 }
 
 function place(t: BTab): void {
+  checkFrameFocus();
   const a = t.anchor!;
   const r = a.getBoundingClientRect();
   const z = clampScale(t.scale());

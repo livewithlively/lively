@@ -82,7 +82,7 @@ test("게스트 연결은 hello 직후와 1분 뒤에 변경을 보내고 닫힌
   const messages: string[] = [];
   const ws = { readyState: 1 as 1 | 3, send: (s: unknown) => { messages.push(String(s)); } };
   fs.writeFileSync(file, cache("first"));
-  const timer = await reportNodeModels(ws, hello, run);
+  const timer = await reportNodeModels(ws, hello, { run });
   assert.ok(timer);
   await flush();
   assert.deepEqual(JSON.parse(messages[0]!), hello);
@@ -110,7 +110,7 @@ test("직접 연결은 hello에 로컬 목록을 싣는다", async t => {
   delete process.env.LIVELY_GUEST_MEMBER;
   t.after(() => { process.env.LIVELY_GUEST_MEMBER = "kim"; });
   const messages: string[] = [];
-  const timer = await reportNodeModels({ readyState: 1, send: s => { messages.push(String(s)); } }, hello, run);
+  const timer = await reportNodeModels({ readyState: 1, send: s => { messages.push(String(s)); } }, hello, { run });
   if (timer) clearInterval(timer);
   assert.equal(messages.length, 1);
   assert.deepEqual(JSON.parse(messages[0]!).models.codex.models, ["manager-model"]);

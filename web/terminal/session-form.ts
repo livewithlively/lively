@@ -1,5 +1,5 @@
 import { modelDefault } from '../lib/last-used-model.js';
-import { menuAt, withModelMenu } from '../lib/model-menu.js';
+import { menuAt, modelEfforts, withModelMenu } from '../lib/model-menu.js';
 // terminal/session-form.ts — 세션 **생성·수정 폼**과 그 부속: 실행 설정 기억(#673/#782) · 초대 피커 · 노드 관리 · 로그인 배너/프로필 안내.
 //  소비자: terminal/{session-list,routes}.ts + 프로젝트·대시보드 탭(배럴 terminal.ts 경유).
 //  import 방향: select-bar(아래층)만 본다. 목록 재렌더는 routes.ts 를 직접 import 하지 않고 아래 훅으로 부른다(순환 방지).
@@ -390,7 +390,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       else ctrl = el('input', { class: 'term-input', type: 'text', 'data-flag': f.name, placeholder: f.desc || '' });
       if (f.name === '--model' || f.name === '--effort') {
         const model = ctrls.find((c) => c.f.name === '--model')?.ctrl;
-        const choices = f.name === '--effort' ? (h.effortsByModel?.[model?.value || ''] || f.choices || []).filter(Boolean) : (f.choices || []).filter(Boolean);
+        const choices = f.name === '--effort' ? (modelEfforts(h.effortsByModel, model?.value || '') || f.choices || []).filter(Boolean) : (f.choices || []).filter(Boolean);
         ctrl.replaceChildren(el('option', { value: '' }, autoLabel), ...choices.map((v) => el('option', { value: v }, v)));
         ctrl.value = modelDefault(choices, f.default || '', f.name, explicitModels[h.key], cfg.lastUsedModels?.[h.key]);
         ctrl.addEventListener('change', () => {

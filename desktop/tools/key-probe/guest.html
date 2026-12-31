@@ -6,6 +6,7 @@
 window.__log=[];
 for (const ty of ['focus','blur']) window.addEventListener(ty,(e)=>__log.push(ty+':'+(e.target===window?'win':e.target===document?'doc':e.target.id)),true);
 document.addEventListener('keydown',(e)=>__log.push('kd:'+e.key),true);
+document.addEventListener('paste',(e)=>{e.preventDefault();__log.push('paste:'+e.target.id);},true);
 document.addEventListener('mousedown',(e)=>__log.push('md:'+e.target.id),true);
 window.__g=()=>({active:document.activeElement&&(document.activeElement.id||document.activeElement.tagName),hasFocus:document.hasFocus(),vis:document.visibilityState,a:a.value,b:b.value,log:__log.splice(0)});
 </script></body>

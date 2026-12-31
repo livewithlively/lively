@@ -11,21 +11,22 @@
 //   P2 priority 없음 → 파일 순서 · 같은 priority → 파일 순서
 //   P3 깨진 JSON · models 없음 · 다 hide → null
 //   P4 슬러그에 셸 글자 · 공백 · 64자 넘음 · 중복 → 버린다 · 강도도 모양만
+//   P5 받은 때(#6830) — fetched_at 을 ms 로 · 없거나 때가 아니면 싣지 않는다 · 다른 컴퓨터로 보낼 때(cleanModelMenu)는 뺀다
 //   C1 남의 PC 보고 거르기 — 하네스 키 모양 · 빈 메뉴 · 배열/널 · 65개째부터 버림
-//   W1 메뉴 입히기 — `--model` 선택지는 '' + 그 목록(카탈로그 바꿈) · 강도는 덮기 · 다른 플래그 그대로 · 메뉴 없음/빈 메뉴 → 같은 객체
-//   A1 서버 검사 — 카탈로그 ∪ 그 컴퓨터 · 둘 다 없음 → 거절 · 강도는 그 컴퓨터가 먼저
-//   V1 없앤 모델(#6830) — 고를 수 없는 이름만 대신할 모델로 · 그 컴퓨터의 목록에 남아 있으면 그대로 · 표에 없으면 그대로(뒤에서 거절)
+//   W1 메뉴 입히기 — `--model` 선택지는 '' + 그 목록(카탈로그 바꿈) · 기본값은 같은 계열의 가장 새 것(#6830) · 강도는 덮기 · 다른 플래그 그대로 · 메뉴 없음/빈 메뉴 → 같은 객체
+//   A1 강도 — 그 컴퓨터가 먼저, 다음은 카탈로그의 그 계열 · 둘 다 모르면 거르지 않는다(모델을 받는지는 catalog.test 의 knowsModel)
+//   V1 넘길 이름(#6830) — 있으면 그대로 · 계열과 없어진 버전은 가장 새 것 · 목록을 모르면 계열은 빈 글 · 스스로 푸는 하네스(claude)는 그대로
 //   F1 자리 — 홈을 주면 `<홈>/.codex/models_cache.json` · 안 주면 CODEX_HOME → HOME
 //   A2 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도(모델을 모르면 카탈로그만)
 //   R1 읽기 — read 가 던져도 null · 메뉴는 codex 키로
-//   M1~M7 기억(makeMenuMemo) — 첫 읽기 · 기억 · 오래되면 지난 값을 주며 갱신 · 겹친 읽기 하나 · fresh · 늦으면 지난 값+잠깐 기억 · 던지면 null
+//   M1~M7 기억(makeMenuMemo) — 첫 읽기 · 기억 · 오래되면 지난 값을 주며 갱신 · 겹친 읽기 하나 · fresh(값 · 기억한 목록을 보고 정하는 함수) · 늦으면 지난 값+잠깐 기억 · 던지면 null
 //   G1 배선 — 세션 만들기 · 떠 있는 세션 전환 · 노드 · 게이트웨이가 이 판정·기억을 부른다(부른다는 사실만 — 식은 위 표가 잰다)
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, currentModel, effortAllowed, makeMenuMemo, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
+  cleanModelMenu, cleanModelMenus, codexModelsCacheFile, effortAllowed, exactModel, makeMenuMemo, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
   resumeModelArg,
 } from "./harness-models.js";
 
@@ -68,7 +69,7 @@ test("[P3] 못 읽으면 null — 카탈로그로 물러난다", () => {
 });
 
 test("[P4] 슬러그·강도는 모양만 믿는다 — argv 로 나가는 값이다", () => {
-  const bad = ["gpt;rm -rf ~", "gpt 6", "$(id)", "-x", "a".repeat(65), "", "../x"];
+  const bad = ["gpt;rm -rf ~", "gpt 6", "$(id)", "-x", "a".repeat(65), "", "../x", "/etc/passwd"];
   const m = parseCodexModelsCache(JSON.stringify({ models: [
     ...bad.map((slug) => ({ slug, visibility: "list" })),
     { slug: "gpt-6.2-sol", visibility: "list", supported_reasoning_levels: [{ effort: "high" }, { effort: "UL TRA" }, { effort: 3 }, { effort: "high" }, null] },
@@ -76,6 +77,13 @@ test("[P4] 슬러그·강도는 모양만 믿는다 — argv 로 나가는 값�
   ] }))!;
   assert.deepEqual(m.models, ["gpt-6.2-sol"]);
   assert.deepEqual(m.efforts["gpt-6.2-sol"], ["high"]);
+});
+
+test("[P5] 받은 때를 함께 읽는다 — 때가 아니면 싣지 않고, 다른 컴퓨터로 보낼 때는 뺀다", () => {
+  const at = (more: object) => parseCodexModelsCache(JSON.stringify({ ...more, models: [{ slug: "a", visibility: "list" }] }))!;
+  assert.equal(parseCodexModelsCache(REAL)!.at, Date.UTC(2026, 11, 6, 10, 30, 22, 782));
+  for (const more of [{}, { fetched_at: null }, { fetched_at: "" }, { fetched_at: "어제" }, { fetched_at: {} }]) assert.deepEqual(at(more), { models: ["a"], efforts: { } }, JSON.stringify(more));
+  assert.deepEqual(cleanModelMenus({ codex: at({ fetched_at: "2026-12-30T00:00:00Z" }) }), { codex: { models: ["a"], efforts: {} } });
 });
 
 test("[C1] 남의 PC 가 보낸 묶음 거르기", () => {
@@ -88,6 +96,7 @@ test("[C1] 남의 PC 가 보낸 묶음 거르기", () => {
   const many = cleanModelMenu({ models: Array.from({ length: 80 }, (_, i) => `m-${i}`) })!;
   assert.equal(many.models.length, 64);
   assert.deepEqual(cleanModelMenu({ models: ["a"], efforts: { a: "high" } }), { models: ["a"], efforts: {} }, "강도가 배열이 아니면 모른다");
+  assert.deepEqual(cleanModelMenu({ models: ["opencode/big-pickle"] })?.models, ["opencode/big-pickle"], "OpenCode 의 이름에는 회사가 붙는다");
 });
 
 const CODEX = {
@@ -103,7 +112,9 @@ test("[W1] 메뉴 입히기 — 모델 칸은 그 컴퓨터의 목록으로 바�
   const menu = { models: ["gpt-6.2-sol", "gpt-6.1-sol"], efforts: { "gpt-6.2-sol": ALL, "gpt-6.1-sol": ["low"] } };
   const h = withModelMenu(CODEX, menu);
   assert.deepEqual(h.flags[0].choices, ["", "gpt-6.2-sol", "gpt-6.1-sol"], "카탈로그에만 있는 gpt-6-sol 은 빠진다(그 컴퓨터가 모른다)");
-  assert.equal(h.flags[0].default, "gpt-6-sol", "기본값 표기는 그대로 — 화면이 choices 에 없으면 안 고른다(flagDefault)");
+  assert.equal(h.flags[0].default, "gpt-6.2-sol", "기본값은 그 컴퓨터가 아는 같은 계열의 가장 새 것이다");
+  assert.equal(withModelMenu(CODEX, { models: ["gpt-6.1-terra"], efforts: {} }).flags[0].default, "gpt-6-sol", "같은 계열이 없으면 그대로 — 화면이 choices 에 없으면 안 고른다(flagDefault)");
+  assert.equal("default" in withModelMenu({ key: "x", flags: [{ name: "--model", choices: ["", "a"] }] as { name: string; choices: string[]; default?: string }[] }, menu).flags[0]!, false, "기본값이 없는 하네스에 만들어 주지 않는다");
   assert.deepEqual(h.flags[1], CODEX.flags[1]);
   assert.deepEqual(h.effortsByModel, { "gpt-6.1-sol": ["low"], "gpt-6-sol": ALL, "gpt-6.2-sol": ALL });
   assert.deepEqual(CODEX.flags[0].choices, ["", "gpt-6.1-sol", "gpt-6-sol"], "카탈로그 원본은 안 바뀐다");
@@ -112,29 +123,28 @@ test("[W1] 메뉴 입히기 — 모델 칸은 그 컴퓨터의 목록으로 바�
   assert.equal(withModelMenu(noModel, menu), noModel, "모델 칸이 없는 하네스는 그대로");
 });
 
-test("[A1] 서버 검사 — 카탈로그 ∪ 그 컴퓨터, 강도는 그 컴퓨터가 먼저", () => {
-  const menu = { models: ["gpt-6.2-sol"], efforts: { "gpt-6.2-sol": ["low", "high"] } };
-  assert.equal(modelAllowed(CODEX.flags[0].choices, null, "gpt-6.2-sol"), false, "목록이 없으면 종전대로 거절");
-  assert.equal(modelAllowed(CODEX.flags[0].choices, menu, "gpt-6.2-sol"), true);
-  assert.equal(modelAllowed(CODEX.flags[0].choices, menu, "gpt-6-sol"), true, "카탈로그 값은 그대로 받는다");
-  assert.equal(modelAllowed(CODEX.flags[0].choices, menu, "gpt-9"), false);
-  assert.equal(modelAllowed(undefined, undefined, "gpt-6-sol"), false);
-  assert.deepEqual(modelEfforts(CODEX.effortsByModel, menu, "gpt-6.2-sol"), ["low", "high"]);
-  assert.deepEqual(modelEfforts(CODEX.effortsByModel, { models: ["gpt-6-sol"], efforts: { "gpt-6-sol": ["low"] } }, "gpt-6-sol"), ["low"]);
-  assert.deepEqual(modelEfforts(CODEX.effortsByModel, null, "gpt-6-sol"), ALL);
-  assert.equal(modelEfforts(CODEX.effortsByModel, menu, "gpt-9"), undefined, "둘 다 모르면 거르지 않는다");
+test("[A1] 강도 — 그 컴퓨터가 먼저, 다음은 카탈로그의 그 계열", () => {
+  const menu = { models: ["gpt-6.2-sol"], efforts: { "gpt-6.2-sol": ["low", "high"] } }, cat = { "gpt-sol": ALL, "gpt-luna": ["low"] };
+  assert.deepEqual(modelEfforts(cat, menu, "gpt-6.2-sol"), ["low", "high"]);
+  assert.deepEqual(modelEfforts(cat, menu, "gpt-6.1-sol"), ALL, "그 컴퓨터가 말하지 않은 버전은 계열로 본다");
+  assert.deepEqual(modelEfforts(cat, null, "gpt-sol"), ALL);
+  assert.deepEqual(modelEfforts({ ...cat, "gpt-6-sol": ["max"] }, null, "gpt-6-sol"), ["max"], "그 이름이 표에 있으면 계열보다 먼저다");
+  for (const [c, m, name] of [[cat, menu, "gpt-9"], [cat, null, ""], [undefined, null, "gpt-6-sol"], [undefined, undefined, "gpt-6-sol"]] as const) assert.equal(modelEfforts(c, m, name), undefined, `둘 다 모르면 거르지 않는다 — ${name}`);
 });
 
-test("[V1] 없앤 모델 — 저장된 설정의 옛 이름은 대신할 모델로 열고, 지금 고를 수 있는 이름은 건드리지 않는다", () => {
-  const cat = CODEX.flags[0].choices, moved = { "gpt-5.6-sol": "gpt-6.1-sol", "gpt-6-sol": "gpt-6.1-sol" };
-  const menu = (models: string[]) => ({ models, efforts: {} });
-  assert.equal(currentModel(moved, cat, null, "gpt-5.6-sol"), "gpt-6.1-sol", "그 컴퓨터의 목록을 모른다");
-  assert.equal(currentModel(moved, cat, menu(["gpt-6.1-sol"]), "gpt-5.6-sol"), "gpt-6.1-sol", "그 컴퓨터의 목록에도 없다");
-  assert.equal(currentModel(moved, cat, menu(["gpt-5.6-sol"]), "gpt-5.6-sol"), "gpt-5.6-sol", "그 컴퓨터에서는 아직 된다(API 키 로그인)");
-  assert.equal(currentModel(moved, cat, null, "gpt-6-sol"), "gpt-6-sol", "선택지에 있으면 표보다 선택지가 먼저다");
-  assert.equal(currentModel(moved, cat, null, ""), "", "정하지 않은 것은 정하지 않은 채로 둔다");
-  for (const v of ["gpt-9", "constructor", "__proto__", "toString"]) assert.equal(currentModel(moved, cat, null, v), v, `모르는 이름 ${v}`);
-  assert.equal(currentModel(undefined, cat, null, "gpt-5.6-sol"), "gpt-5.6-sol", "표가 없는 하네스");
+test("[V1] ★ 넘길 이름 — 있으면 그대로, 계열과 없어진 버전은 그 컴퓨터의 가장 새 것", () => {
+  const menu = { models: ["gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.1-terra"], efforts: {} };
+  assert.equal(exactModel("codex", "gpt-6.1-sol", menu), "gpt-6.1-sol", "🔴 사람이 고른 버전을 바꿨다");
+  assert.equal(exactModel("codex", "gpt-sol", menu), "gpt-6.2-sol");
+  assert.equal(exactModel("codex", "gpt-5.6-sol", menu), "gpt-6.2-sol");
+  assert.equal(exactModel("codex", "gpt-luna", menu), "", "그 계열이 없다");
+  for (const none of [null, undefined, { models: [], efforts: {} }]) {
+    assert.equal(exactModel("codex", "gpt-sol", none), "", "🔴 도구가 모르는 이름을 넘겼다");
+    assert.equal(exactModel("codex", "gpt-6-sol", none), "gpt-6-sol", "버전이 든 이름은 도구가 까닭을 말한다");
+  }
+  assert.equal(exactModel("codex", "", menu), "", "정하지 않은 것은 정하지 않은 채로 둔다");
+  assert.equal(exactModel("claude", "opus", null), "opus", "claude 는 별칭을 스스로 푼다");
+  assert.equal(exactModel("constructor", "opus", null), "opus");
 });
 
 test("[A2] 강도 값 — 카탈로그 강도 ∪ 그 컴퓨터가 그 모델에 말한 강도", () => {
@@ -191,6 +201,15 @@ test("[M4] fresh 는 기억을 건너뛰고 새로 읽는다(카탈로그에 없
   assert.deepEqual(await memo("k"), B, "새로 읽은 값이 기억된다");
 });
 
+test("[M4-1] fresh 에 함수를 주면 기억한 목록을 보고 정한다 — 볼 것이 있으면 왕복하지 않는다", async () => {
+  let n = 0; const seen: unknown[] = [], memo = makeMenuMemo(async () => (++n === 1 ? A : B), { now: () => 0, ttlMs: 1e9 });
+  const need = (name: string) => (known: typeof A | null) => { seen.push(known); return !known?.codex.models.includes(name); };
+  assert.deepEqual(await memo("k", { fresh: need("gpt-6.1-sol") as never }), A); assert.deepEqual([n, seen], [1, []], "기억이 없으면 묻지 않고 읽는다");
+  assert.deepEqual(await memo("k", { fresh: need("gpt-6.1-sol") as never }), A); assert.equal(n, 1, "🔴 있는 이름인데 다시 읽었다");
+  assert.deepEqual(await memo("k", { fresh: need("gpt-6.2-sol") as never }), B); assert.equal(n, 2);
+  assert.deepEqual(seen, [A, A]);
+});
+
 test("[M5] 늦으면 지난 값(없으면 null)을 주고 잠깐 기억 — 느린 동안 부를 때마다 기다리지 않는다", async () => {
   let t = 0; let calls = 0; const d = deferred<typeof A | null>();
   const memo = makeMenuMemo(() => { calls++; return d.p; }, { now: () => t, ttlMs: 100, timeoutMs: 20, retryMs: 50 });
@@ -216,8 +235,9 @@ const src = (p: string): string => readFileSync(path.join(process.cwd(), p), "ut
 
 test("[G1] 배선 — 네 자리가 이 판정·기억을 부른다", () => {
   const s = src("src/terminal/sessions.ts"), r = src("src/terminal/routes.ts"), a = src("src/node/agent.ts"), g = src("src/node/registry.ts");
-  for (const f of ["memberModelMenus(", "modelAllowed(", "effortAllowed(", "effortsFor("]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
-  for (const f of ["sessionModelMenu(", "modelAllowed(", "effortAllowed(", "modelEfforts(", "nodeModelMenus(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
+  for (const f of ["knownMenu(", "menuAtSeat(", "checkModel(", "settleModel("]) assert.ok(s.includes(f), `세션 만들기 — ${f}`);
+  for (const f of ["sessionModelMenu(", "knowsModel(", "exactModel(", "effortAllowed(", "modelEfforts(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
+  for (const f of ["nodeModelMenus(", "menuAtSeat("]) assert.ok(src("src/terminal/session-model-menu.ts").includes(f), `떠 있는 세션의 목록 — ${f}`);
   assert.ok(a.includes("reportNodeModels(ws,"), "노드 연결 시 모델 보고");
   const report = src("src/node/model-report.ts");
   for (const f of ["readModelMenus(", 't: "models"']) assert.ok(report.includes(f), `노드 — ${f}`);

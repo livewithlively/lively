@@ -105,6 +105,11 @@ ok("W1 부팅 맨 앞에서 건다 — 기다림 · 다른 창 초점 리스너�
   assert.ok(call < boot.indexOf("await "), "첫 await 보다 뒤에 있다");
 });
 
+ok("W2 보이는 웹 칸의 배치 때 안쪽 문서에서 잃은 초점을 확인한다", () => {
+  const src = readFileSync(join(root, "web/v2/browser-tabs.ts"), "utf8");
+  assert.match(src, /function place\(t: BTab\): void \{\s*checkFrameFocus\(\)/);
+});
+
 const chrome = findChrome();
 if (!chrome) {
   console.log("skip  크롬을 못 찾아 R* 를 건너뜁니다(CHROME_BIN 으로 지정)");

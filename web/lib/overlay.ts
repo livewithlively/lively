@@ -162,7 +162,9 @@ function tPlace(follow: boolean): void {
     if (!hit || !wrap.contains(hit)) continue;
     const edge = window.innerWidth - r.right; if (at && at.edge <= edge) continue;
     const gap = wide ? 16 : 8, list = f.querySelector('.livc-scroller'), lr = list?.getBoundingClientRect();
-    let spot: TSpot = { side: 'top', y: r.top, right: r.right - gap, gap }, src: unknown = null;
+    // 휴대폰 머리줄은 본문 위에 떠 있다. 세션을 막 열었을 때도 메뉴와 접기 단추를 누를 수 있어야 한다.
+    const headBottom = wide ? 0 : wrap.querySelector(':scope > .sc-head')?.getBoundingClientRect().bottom || 0;
+    let spot: TSpot = { side: 'top', y: Math.max(r.top, headBottom), right: r.right - gap, gap }, src: unknown = null;
     if (wide && lr && lr.height > 160) { spot = { side: 'input', y: lr.bottom, right: r.right - gap, gap: 8 }; src = list; }
     else if (wide) try {
       const w = (f as HTMLIFrameElement).contentWindow as any, s: TSpot | null = w?.livelyNoticeSpot?.() || null;
@@ -173,7 +175,9 @@ function tPlace(follow: boolean): void {
   if (follow && (!at || at.src !== tHeard || at.spot.side !== 'input' || (tAt?.line && !at.spot.line))) return;
   const px = (n?: number): string => n == null ? '' : Math.round(n) + 'px', s = tAt = at ? at.spot : null, top = s?.side === 'top';
   box.toggleAttribute('data-top', top);
-  box.style.top = s && top ? px(s.y + s.gap) : ''; box.style.bottom = s ? (top ? 'auto' : px(window.innerHeight - s.y + s.gap)) : '';
+  box.style.top = s && top
+    ? `calc(max(${px(s.y)}, env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)) + ${px(s.gap)})` : '';
+  box.style.bottom = s ? (top ? 'auto' : px(window.innerHeight - s.y + s.gap)) : '';
   box.style.right = s ? px(window.innerWidth - s.right) : ''; box.style.left = at ? 'auto' : ''; box.style.width = at ? `min(380px, ${px(at.width)})` : '';
   box.style.clipPath = s?.side === 'input' ? `inset(-100vh -100vw ${-s.gap}px -100vw)` : '';   // 드나드는 동안에도 입력칸을 덮지 않는다
   tHear(s?.side === 'input' ? at!.src : null);

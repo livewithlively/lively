@@ -23,12 +23,12 @@ async function PAGE_MAIN() {
   const CODEX = {
     key: "codex", label: "Codex", bin: "codex", provider: { id: "openai", label: "OpenAI" },
     flags: [
-      { name: "--model", label: "모델", type: "select", choices: ["", "gpt-6-sol", "gpt-6-luna"], default: "gpt-6-sol" },
+      { name: "--model", label: "모델", type: "select", choices: ["", "gpt-sol", "gpt-luna"], default: "gpt-sol" },
       { name: "--effort", label: "추론강도", type: "select", choices: ["", "low", "medium", "high", "xhigh", "max", "ultra"], default: "medium" },
     ],
-    effortsByModel: { "gpt-6-sol": ALL, "gpt-6-luna": ALL.slice(0, 5) },
+    effortsByModel: { "gpt-sol": ALL, "gpt-luna": ALL.slice(0, 5) },
   };
-  const MAC = { codex: { models: ["gpt-6.2-sol", "gpt-6-sol"], efforts: { "gpt-6.2-sol": ["low", "ultra"], "gpt-6-sol": ALL } } };
+  const MAC = { codex: { models: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol"], efforts: { "gpt-6.2-sol": ["low", "ultra"], "gpt-6.1-terra": ALL, "gpt-6-sol": ALL } } };
   const CENTRAL = { codex: { models: ["gpt-6.1-sol"], efforts: { "gpt-6.1-sol": ALL } } };
   const NODES = [
     { id: "mac", name: "맥미니", online: true, mine: true, harnesses: ["codex"], connectedAt: 2, sessions: 1, models: MAC },
@@ -97,6 +97,9 @@ async function PAGE_MAIN() {
     used = { codex: { '--model': 'missing-model', '--effort': 'medium' } };
     m = await mount();
     R.unavailable = values(m);
+    used = { codex: { '--model': 'gpt-5.6-terra', '--effort': 'high' } };   // 회사가 없앤 버전 — 기본값이 아니라 같은 계열로 간다(#6830)
+    m = await mount();
+    R.retired = values(m);
     used = { codex: { '--model': 'gpt-6.2-sol', '--effort': 'max' } };
     m = await mount();
     R.unsupportedEffort = values(m);
@@ -124,8 +127,8 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 for (const [key, expected] of Object.entries({
   successfulLaunch: ['gpt-6.2-sol', 'ultra'], separateClaude: ['sonnet', 'low'], separateCodex: ['gpt-6.2-sol', 'ultra'],
   currentSelection: ['gpt-6-sol', 'high'], selectionAndFailedLaunch: ['gpt-6.2-sol', 'ultra'],
-  successfulSwitch: ['gpt-6-sol', 'xhigh'], explicitEmpty: ['', ''], noMemory: ['gpt-6-sol', 'medium'],
-  unavailable: ['gpt-6-sol', 'medium'], unsupportedEffort: ['gpt-6.2-sol', ''], otherComputer: ['gpt-6-sol', 'max'],
+  successfulSwitch: ['gpt-6-sol', 'xhigh'], explicitEmpty: ['', ''], noMemory: ['gpt-6.2-sol', ''],
+  unavailable: ['gpt-6.2-sol', ''], retired: ['gpt-6.1-terra', 'high'], unsupportedEffort: ['gpt-6.2-sol', ''], otherComputer: ['gpt-sol', 'max'],
 })) check(eq(R[key], expected), key, R[key]);
 check(R.writes === 0, '단순 선택은 서버에 쓰지 않는다', R.writes);
 check(Array.isArray(R.pageErrors) && R.pageErrors.length === 0, "E1 페이지 오류 없음", R.pageErrors);

@@ -190,11 +190,15 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 {
   // 주석은 걷어낸다 — 금지 문자열을 '설명하는 주석'이 걸리면 설명을 지워야 통과하는 반대 인센티브가 생긴다.
   const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  // 노드로 자격을 보내는 **두 경로**(위탁=task-scheduler · 프로젝트=provision-remote) 모두 단일 관문
+  // 노드로 자격을 보내는 **두 경로**(위탁=delegated-live · 프로젝트=provision-remote) 모두 단일 관문
   //  resolveRepoInject 만 쓰고, 조직 자격을 직접 집지 않아야 한다. 하나라도 손으로 해소하면 member/worker 구분이 샌다.
-  for (const mod of ["../../node/task-scheduler.js", "../../node/provision-remote.js"]) {
+  for (const mod of ["../../agent-runtime/delegated-live.js", "../../node/provision-remote.js", "../../node/task-scheduler.js"]) {
     const src = stripComments(readFileSync(new URL(mod, import.meta.url), "utf8"));
-    assert.ok(src.includes("resolveRepoInject"), `${mod} 가 노드 자격 해소 단일 관문(resolveRepoInject)을 안 쓴다`);
+    if (mod === "../../node/task-scheduler.js") {
+      assert.ok(!src.includes("resolveRepoInject"), "스케줄러가 위탁의 저장소 자격을 직접 준비하면 안 된다");
+    } else {
+      assert.match(src, /\bresolveRepoInject\s*\(/, `${mod} 가 노드 자격 해소 단일 관문(resolveRepoInject)을 안 쓴다`);
+    }
     assert.ok(!src.includes("resolveGitSecret"), `🔴 ${mod} 가 resolveGitSecret(무조건 조직 폴백)을 직접 쓴다 — member 노드에도 조직 키가 나간다`);
     assert.ok(!src.includes("GATEWAY_OWNER"), `🔴 ${mod} 가 게이트웨이(조직) 소유 자격을 직접 집는다 — member/worker 구분을 우회`);
   }

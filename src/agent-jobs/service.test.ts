@@ -8,7 +8,7 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import zlibSync from "node:zlib";
 import {
-  submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, endWork, stopAgentJob, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
+  dispatchAgentJobs, submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, endWork, stopAgentJob, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
   assertSharedSeatJob,
   enqueueAgentJob, publicJob,
   REAP_DELAY_MS, REAP_GIVE_UP_MS, MAX_LAUNCH_ATTEMPTS, LAUNCH_RETRY_GAP_SEC, stoppedReason, type AgentJobDeps,
@@ -398,6 +398,21 @@ await t("V3 매니지드가 아니면 501", async () => {
   const w = world();
   w.available = false; w.usable.add("alice:memo");
   await assert.rejects(submitAgentJob({ prompt: "일" }, appUser("alice", "memo"), w.deps, UI), httpErr(501));
+});
+
+await t("설치형 자동 설정은 에이전트가 맡은 일만 받는다. 도커가 없으면 노드 작업만 배정한다", async () => {
+  const w = world();
+  w.usable.add("alice:memo");
+  Object.assign(w.deps, { autoDocker:true });
+  w.available = true;
+  await assert.rejects(submitAgentJob({ prompt:"일" },appUser("alice","memo"),w.deps,UI),httpErr(501));
+  const filters: unknown[] = [];
+  w.deps.store.claimAgentJobs = async (_p,_mint,o) => { filters.push(Reflect.get(o ?? {}, "only")); return []; };
+  await dispatchAgentJobs(w.deps);
+  w.available = false;
+  await dispatchAgentJobs(w.deps);
+  assert.deepEqual(filters,["agents","nodes"]);
+  assert.equal(w.rows.size,0);
 });
 
 await t("V3b 못 띄우는 배포의 501 은 실행면이 준 문장(무엇을 켜면 되는지)을 그대로 싣는다 · 행을 만들지 않는다(#5082 B7)", async () => {

@@ -35,7 +35,7 @@ import { creditText, killedText, specChoices, specOutcome, usageText, type SpecR
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { canChangePlace, failLine, moveInProgress, movingSaid, offLine, offSettled, OFF_QUIET_MS, phoneTermErr, rejoinLine, pickedLine, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { bornLater, latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
-import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
+import { createChatView, TERM_PREFS_EVENT, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
 import { parseTermPrefs, serializeTermPrefs, TERM_CURSORS, TERM_FONTS, TERM_PREFS_KEY, TERM_THEMES, type TermPrefs } from './lib/term-prefs.js';   // #4707 웹 터미널 설정 = 대화창 설정
 import { CODEX_AUTO_NAME } from './standalone/codex-theme.js';
@@ -619,13 +619,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     subSep.hidden = !(f || m);   // 둘째 줄 왼쪽 «얼굴 · 자료 │ 복제·옮기기» 의 세로 금 — 오른쪽이 비면(남의 세션) 금도 없다
   }
   paintActs();
+  const readPath = sv('path', { d: ICONS.expand });
+  const readBtn = el('button', { type: 'button', class: 'btn-text sc-act sc-read',
+    title: '메뉴와 입력창 접기', 'aria-label': '메뉴와 입력창 접기', 'aria-expanded': 'true',
+    onclick: () => setReading(!wrap.classList.contains('sc-reading')) },
+    sv('svg', { viewBox: '0 0 24 24', class: 'sc-act-ic', 'aria-hidden': 'true' }, readPath)) as HTMLButtonElement;
   const headR = el('div', { class: 'sc-head-r' },
     opts.onOpenFiles ? filesGoBtn : null,
     appGoBtn,
     opts.onToggleFiles ? filesBtn : null,
     duoBtn, forkBtn, moveBtn,
     opts.bigHead ? null : fixPair,   // 보이기는 setMode 가 정한다 — 늦게 붙는 터미널에도 자리가 남게 항상 DOM 에 둔다(큰 머리면 이름 아랫줄)
-    moreBtn);
+    moreBtn, readBtn);
   //  #3784 — 머리줄 우클릭 = 이 세션의 메뉴(사이드바 행과 같은 것). 표만 단다 — 셸 배선이 읽는다.
   //  #5319 큰 머리(4차 1안, 원준 2026-11-05) — 두 줄 격자. 왼쪽 위 [● 이름 #번호 · 얼굴 · 배지], 왼쪽 아래 [연결 상태 | 화면 복구 · 노드],
   //   오른쪽 위 [자료 · 복제 · 옮기기 · ⋯], 오른쪽 아래 [모델 · 추론강도](runTop — 아래에서 맨 뒤에 붙인다). 하네스 고르기는 [⋯ ▸ 이 세션 설정] 에만.
@@ -1747,8 +1752,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     try {
       const root = termFrame?.contentDocument?.documentElement;
       if (root) root.style.setProperty('--sa-b', `${safeAreaBottomPx()}px`);
+      root?.classList.toggle('sc-reading', wrap.classList.contains('sc-reading'));
     } catch { /* 다른 출처의 액자면 못 넣는다 — 그쪽은 제 env() 를 쓴다 */ }
   };
+  function setReading(on: boolean): void {
+    wrap.classList.toggle('sc-reading', on);
+    readBtn.title = on ? '메뉴와 입력창 펼치기' : '메뉴와 입력창 접기';
+    readBtn.setAttribute('aria-label', readBtn.title);
+    readBtn.setAttribute('aria-expanded', String(!on));
+    readPath.setAttribute('d', on ? 'M21 9h-6V3 M3 15h6v6 M15 9l7-7 M9 15l-7 7' : ICONS.expand);
+    syncTermSafeArea();
+  }
+  const resetReading = (): void => setReading(false);
+  phoneHeadMq.addEventListener('change', resetReading);
   window.addEventListener('resize', syncTermSafeArea);
 
   // ── [⋯] — 겉에 두기엔 가끔 쓰는 것들. 열 때마다 지금 상태로 다시 그린다(보기 전환 라벨이 모드를 따른다). ──
@@ -1794,10 +1810,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    *  이 세션의 터미널 액자는 storage 신호로 따라온다(web/standalone/terminal.ts). 저장하지 않는 칸(폰 입력 줄·줄 선택)은 건드리지 않는다.
    */
   function termLookRows(): HTMLElement[] {
-    //  기본 글자 크기(폰 12 · 그 밖 14)는 터미널·대화창과 **같은 판정**으로 고른다(좁은 데스크톱 창을 폰으로 보면 [화면] 이 12 를 보이고
-    //   «+» 가 13 을 저장해 글자가 줄었다 — 리뷰 실측).
-    const mobile = termMobile();
-    const read = (): TermPrefs => { let s: string | null = null; try { s = localStorage.getItem(TERM_PREFS_KEY); } catch { s = null; } return parseTermPrefs(s, mobile); };
+    const read = (): TermPrefs => { let s: string | null = null; try { s = localStorage.getItem(TERM_PREFS_KEY); } catch { s = null; } return parseTermPrefs(s); };
     const save = (mut: (p: TermPrefs) => void): void => {
       const p = read(); mut(p);
       try { localStorage.setItem(TERM_PREFS_KEY, serializeTermPrefs(p)); }
@@ -4025,7 +4038,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
     destroy() { destroyed = true; loginBar.destroy(); if (reopenTimer) clearTimeout(reopenTimer); if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); window.clearTimeout(offTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offSidebar?.(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
-    phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
+    phoneHeadMq.removeEventListener('change', placeHead); phoneHeadMq.removeEventListener('change', resetReading);
+    duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 

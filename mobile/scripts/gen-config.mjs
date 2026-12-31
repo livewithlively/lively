@@ -34,7 +34,8 @@ export function capacitorConfig(e) {
       //  웹 화면의 fetch · 쿠키는 브라우저 그대로 둔다(패치하면 웹이 사파리와 다르게 돈다).
       CapacitorHttp: { enabled: false },
       CapacitorCookies: { enabled: false },
-      SystemBars: { insetsHandling: "native", initialViewportFitValueHint: "cover" },
+      // 안드로이드에서는 문서가 뜨기 전부터 상태 표시줄·내비게이션·키보드를 웹뷰 바깥에 둔다.
+      SystemBars: { insetsHandling: "native" },
     },
   };
 }

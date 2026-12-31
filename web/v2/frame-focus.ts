@@ -77,6 +77,17 @@ const isOpen = (el: Element): boolean => { try { return el.matches(':open'); } c
 
 let installed = false;
 
+// #7099 안쪽 문서나 섀도 DOM에서 초점이 있던 iframe을 없애면 아래 MutationObserver에는 보이지 않는다.
+// 이때 셸은 blur를 받고 다른 문서로 넘어간 뒤 focus 없이 BODY로 돌아온다. 웹 칸을 눌러도 그대로다.
+// 문서가 닫힐 때와 웹 칸을 배치할 때 확인한다. 앱 전환만으로는 복구를 시작하지 않는다.
+let childFocus: FrameFocus | null = null;
+export function checkFrameFocus(): void {
+  if (!childFocus || document.activeElement !== document.body || document.hasFocus()) return;
+  const lost = childFocus;
+  childFocus = null;
+  lost.gone();
+}
+
 /** 이 창의 셸 문서에 건다 — 웹 칸을 띄울 수 있는 데스크톱 앱 창에서 한 번. */
 export function installFrameFocus(): void {
   if (installed) return;
@@ -102,6 +113,7 @@ export function installFrameFocus(): void {
   window.addEventListener('keypress', (ev) => { if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement) pay(ev.target); }, true);
 
   const resync = (): void => {
+    childFocus = null;
     const back = document.activeElement as HTMLElement | null;
     const f = document.createElement('iframe');
     f.tabIndex = -1;
@@ -132,6 +144,26 @@ export function installFrameFocus(): void {
     picking: (el) => (el instanceof HTMLSelectElement || el instanceof HTMLInputElement) && isOpen(el),
     resync,
   });
+  // 셸 창의 blur 시점에도 문서 트리가 초점을 가졌다면 안쪽 문서로 넘어갔다.
+  // 외부 앱이나 웹 칸으로 넘어갈 때는 hasFocus()가 false다.
+  // 같은 출처의 안쪽 문서가 닫히면 다음 화면 갱신을 기다리지 않는다. 다른 출처는 읽지 않는다.
+  const leaving = (): void => { window.setTimeout(checkFrameFocus, 0); };
+  const watchChild = (): void => {
+    if (!childFocus) return;
+    let el = document.activeElement;
+    while (el) {
+      if (el.shadowRoot?.activeElement) { el = el.shadowRoot.activeElement; continue; }
+      if (el.tagName !== 'IFRAME') break;
+      const doc = (el as HTMLIFrameElement).contentDocument;
+      doc?.defaultView?.addEventListener('pagehide', leaving, { once: true });
+      el = doc?.activeElement ?? null;
+    }
+  };
+  window.addEventListener('blur', () => {
+    childFocus = document.hasFocus() ? ff : null;
+    if (childFocus) window.setTimeout(watchChild, 0);
+  });
+  window.addEventListener('focus', () => { childFocus = null; });
   document.addEventListener('keydown', () => ff.typed(), true);
   document.addEventListener('compositionstart', () => ff.composing(document.activeElement), true);
   document.addEventListener('compositionupdate', () => ff.typed(), true);

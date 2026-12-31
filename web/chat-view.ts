@@ -608,15 +608,10 @@ function ensureTermFonts(family: string): Promise<void> {
     window.setTimeout(res, 8000);   // 글꼴 서버가 막힌 곳 — 대체 글꼴로 산다
   });
 }
-/** 터미널이 «폰»으로 보는 기기인가 — 기본 글자 크기(폰 12 · 그 밖 14)를 터미널과 같게 고른다(terminal.ts IS_MOBILE 과 같은 판정). */
-export function termMobile(): boolean {
-  try { if (window.matchMedia('(pointer: coarse)').matches) return true; } catch { /* 구형 */ }
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-}
 function readTermPrefs(): TermPrefs {
   let raw: string | null = null;
   try { raw = localStorage.getItem(TERM_PREFS_KEY); } catch { /* 스토리지가 막힌 브라우저 — 기본값 */ }
-  return parseTermPrefs(raw, termMobile());
+  return parseTermPrefs(raw);
 }
 /**
  * xterm 이 이 글꼴로 잡는 **한 칸**의 크기(css px) — 터미널과 같은 격자에 글자를 앉히려고 같은 셈을 한다.

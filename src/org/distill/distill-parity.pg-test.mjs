@@ -8,7 +8,7 @@
 //
 //  무엇을 견주나(시나리오마다):
 //   · 잡이 돌려준 상태와 요약 · 위탁 행(실행 계정 · 표식 · 하네스 · 모델 · 실행 프로필 · 노드) · 지시문 전문(자료 번호와 순서가 이 안에 있다)
-//   · 노드가 실제로 받은 실행 인자(가짜 노드가 /node/ws 로 붙어 runTask 를 받는다) · 판정 기록(다음 배치에서 빠질 자료) · 레인의 마지막 상태
+//   · 판이 실제로 받은 일(가짜 노드가 /node/ws 로 붙어 판을 부탁받고, 판의 첫 말을 해 할 일을 받는다) · 판정 기록(다음 배치에서 빠질 자료) · 레인의 마지막 상태
 //   · 같은 인자로 매니지드의 격리 실행(샌드박스)을 띄울 때 판에 들어가는 파일 — 여는 자리만 가로챈다
 //   · 그 위탁으로 도는 세션이 받는 규칙 — /mcp 도구 목록과 호출, 지식 저장과 근거 연결의 거절
 //   · 코어가 증류를 부르는 자리의 답 — 현황, 지식의 되짚기, 수집을 켤 때와 파일을 올릴 때와 처음 설정을 마칠 때 생기는 레인, 도구와 REST 주소
@@ -16,7 +16,7 @@
 //  일부러 안 보는 것:
 //   · 실행 하네스 자동 선택 — 그 기계의 로그인 상태에 달렸고 headless-harness 시험이 맡는다. 여기 잡은 전부 하네스를 적는다.
 //   · 스케줄러가 격리 실행과 노드 가운데 고르는 분기 — 유닉스 소켓이 있어야 해서 윈도우에서 못 잰다. sandbox-wiring · sandbox-task 시험이 맡는다.
-//   · 받은 실행 인자가 노드 · 셀프호스팅 중앙의 tmux 판 명령에 실리는 것 — 둘 다 spawnTaskSession 이 만든다. task-system-prompt 시험(T8b)이 맡는다.
+//   · 판이 받은 일대로 하네스를 띄우는 것 — work-runner 시험(W1)이 맡는다.
 //
 //  시나리오를 더할 때:
 //   · 정기 작업 id 하나에는 실행 종류(action) 하나만 쓴다. 게이트웨이가 «이 잡이 증류인가» 를 5분 기억해서, 같은 id 를 다른 종류로 다시 쓰면 앞 시나리오의 답이 남는다.
@@ -50,8 +50,8 @@ await boot.end();
 process.env.ITEMS_DATABASE_URL = dsnFor(DB);
 for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "LIVELY_CONTEXT_RUNNER_MEMBER"]) delete process.env[k];
 process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다
-process.env.LIVELY_DELEGATE_AGENT_RUNS = "0";   // 스케줄러가 직접 띄우는 옛 길의 시험이다 — 새 길은 agent-runtime/delegated-*.pg-test.mjs 가 본다(#6830)
 process.env.LIVELY_TASK_SANDBOX = "off";      // 격리 실행 소켓이 있는 기계에서도 노드로 간다
+process.env.PUBLIC_URL = "https://gateway.test";   // 노드의 판이 보고할 주소 — 모르면 노드로 보내지 않는다
 process.env.CONNECTOR_SECRET_KEY = Buffer.alloc(32, 7).toString("base64");   // 버리는 DB 의 시험용 열쇠 — 수집을 켜려면 저장된 토큰이 있어야 한다
 process.env.LIVELY_MEMBER_TASK_CAP = "100";   // 자리 부족으로 갈리지 않게
 
@@ -69,6 +69,9 @@ const { createNode } = await import(`${D}/node/store.js`);
 const { markFinished } = await import(`${D}/node/task-store.js`);
 const { tryAssignNow } = await import(`${D}/node/task-scheduler.js`);
 const { spawnSandboxTask } = await import(`${D}/node/sandbox-task.js`);
+const { harnessFlagArgs } = await import(`${D}/node/tasks.js`);
+const { onBoot } = await import(`${D}/agent-jobs/service.js`);
+const { liveAgentJobDeps } = await import(`${D}/agent-jobs/live.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
 const { sourceCapabilities } = await import(`${D}/capabilities/source.js`);
 const { addAppCapabilities, restMounts } = await import(`${D}/capabilities/index.js`);
@@ -93,7 +96,7 @@ const OWNER = "t-owner", JOBR = "t-job", LANER = "t-lane", WSR = "t-ws", LONE = 
 const nodeOf = (m) => `n-${m.slice(2)}`;
 const PINNED = "parity-session";   // 상시 세션 — OWNER 의 노드에 떠 있다
 let rpc = [];                       // 노드가 받은 요청
-let launched = new Map();           // 위탁 id → 노드가 받은 실행 인자(이 시나리오 동안)
+let launched = new Map();           // 위탁 id → 노드가 받은 부탁과 그 판이 받은 일(이 시나리오 동안)
 const sockets = [];
 
 const app = express();
@@ -111,16 +114,18 @@ async function connectNode(member) {
   const { token } = await createNode({ id, owner: member });
   const ws = new WebSocket(`ws://127.0.0.1:${port}/node/ws`, { headers: { authorization: `Bearer ${token}` } });
   sockets.push(ws);
-  ws.on("message", (raw) => {
+  ws.on("message", async (raw) => {
     const m = JSON.parse(String(raw));
     if (m.t !== "req") return;
     rpc.push({ node: id, op: m.op, args: m.args });
-    if (m.op === "runTask") launched.set(String(m.args.taskId), m.args);
-    const data = m.op === "runTask" ? { sessionId: `s-${m.args.taskId}`, taskDir: `/tmp/parity/${m.args.taskId}`, workspace: "/tmp/parity" } : {};
-    ws.send(JSON.stringify({ t: "res", id: m.id, ok: true, data }));
+    if (m.op === "runWork") {
+      const { work } = await onBoot(m.args.jobId, m.args.boot, await liveAgentJobDeps(), { task_dir: `/tmp/parity/${m.args.taskId}`, workspace: "/tmp/parity" });
+      launched.set(String(m.args.taskId), { ...m.args, ...work });
+    }
+    ws.send(JSON.stringify({ t: "res", id: m.id, ok: true, data: {} }));
   });
   await new Promise((res, rej) => { ws.once("open", res); ws.once("error", rej); });
-  ws.send(JSON.stringify({ t: "hello", ver: 1, node: id, platform: "linux", agentVer: "parity", harnesses: ["claude", "codex"], caps: ["list", "create", "kill", "edit", "gone", "label", "runTask", "watchTask", "tailTask", "sendKeys"] }));
+  ws.send(JSON.stringify({ t: "hello", ver: 1, node: id, platform: "linux", agentVer: "parity", harnesses: ["claude", "codex"], caps: ["list", "create", "kill", "edit", "gone", "label", "runWork", "watchTask", "tailTask", "sendKeys"] }));
   ws.send(JSON.stringify({ t: "state", sessions: member === OWNER ? [{ id: PINNED, harness: "claude" }] : [] }));
 }
 async function until(what, fn, ms = 10_000) {
@@ -154,7 +159,7 @@ const link = (name, id, when = at(6)) => sql(`INSERT INTO knowledge_source(name,
 const category = (id, key, o = {}) => insert("category", { id, key, name: `${key} 분류`, origin: "human", ...o });
 
 async function reset() {
-  for (const t of ["org_distill_agent", "org_task", "org_cron", "org_manager_finding", "org_manager", "org_classifier", "org_distiller", "org_stranded_seen", "org_ingest_policy",
+  for (const t of ["org_distill_agent", "org_agent_job", "org_agent_run_segment", "org_agent_run", "org_agent_conversation", "org_task", "org_cron", "org_manager_finding", "org_manager", "org_classifier", "org_distiller", "org_stranded_seen", "org_ingest_policy",
     "org_collector", "member_secret", "knowledge_source", "knowledge_category", "collect_unit_source", "collect_unit", "source_member", "source", "knowledge", "category_repo", "mapping", "code_unit", "repo", "category"]) await sql(`DELETE FROM ${t}`);
   await sql(`UPDATE org_member SET liv_profile = NULL WHERE liv_profile IS NOT NULL`).catch(() => sql(`UPDATE org_member SET liv_profile = '{}'::jsonb`));
   await sql(`UPDATE org_member SET display_name = id`);
@@ -190,11 +195,11 @@ async function snapshot() {
   const out = {
     tasks: fresh.map((r) => {
       const { id, requester_session: marker, prompt, node_id: node, status, ...row } = r;
-      const sent = rpc.find((x) => x.op === "runTask" && String(x.args.taskId) === String(id))?.args;
+      const sent = rpc.some((x) => x.op === "runWork" && String(x.args.taskId) === String(id)) && launched.get(String(id));
       let launch = {};
       if (sent) {
-        //  실행 인자는 통째로 견준다. 빼는 것은 이 시험을 돌린 자리에 달린 값(위탁 번호 · 주소 · 워크스페이스)뿐이다.
-        const { taskId, gatewayUrl, tenantSlug, prompt: typedPrompt, ...rest } = sent;
+        //  통째로 견준다. 빼는 것은 이 시험을 돌린 자리에 달린 값(번호 · 비밀 · 주소 · 워크스페이스)뿐이다.
+        const { taskId, jobId, sessionId, boot, report, gatewayUrl, tenantSlug, prompt: typedPrompt, ...rest } = sent;
         launch = { launch: { ...filled(rest), same_prompt: typedPrompt === expectedPrompt(prompt,marker) } };
       }
       return { task: label(id), marker, ...filled(row), status, node, ...launch, prompt: lines(masked(prompt)) };
@@ -253,14 +258,16 @@ async function run(id, input = {}) {
 async function finish(ok = true) {
   for (const r of await sql(`SELECT id FROM org_task WHERE status IN ('queued','running') ORDER BY id`)) await markFinished(r.id, ok, { summary: "끝" }, ok ? null : "시험용 실패");
 }
-/** 매니지드의 격리 실행 — 노드가 받은 인자 그대로 판을 띄우되 여는 자리(op 호출)만 가로채, 판에 들어가는 파일과 머리글을 뜬다. */
+/** 판이 받은 하네스 인자에서 라이블리가 그 배치에 덧붙인 것(모델 · 노력 다음). 없으면 undefined. */
+const added = (sent, flags) => { const own = harnessFlagArgs(sent.harness, flags), rest = sent.flags.slice(own.length); if (!isDeepStrictEqual(sent.flags.slice(0, own.length), own)) throw new Error(`모델과 노력이 앞에 없다 — ${JSON.stringify(sent.flags)}`); return rest.length ? rest : undefined; };
+/** 매니지드의 격리 실행 — 노드의 판이 받은 일 그대로 띄우되 여는 자리(op 호출)만 가로채, 판에 들어가는 파일과 머리글을 뜬다. */
 async function sandboxed() {
   const out = [];
-  for (const [id, args] of [...launched].sort(([a], [b]) => Number(a) - Number(b))) {
-    const [row] = await sql(`SELECT prompt, timeout_sec, requester_session FROM org_task WHERE id=$1`, [id]);
+  for (const [id, got] of [...launched].sort(([a], [b]) => Number(a) - Number(b))) {
+    const [row] = await sql(`SELECT prompt, flags, timeout_sec, requester_session FROM org_task WHERE id=$1`, [id]);
     let sent;
-    await spawnSandboxTask({ ...args, gatewayUrl: "https://gateway.test", tenantSlug: "parity", env: { CLAUDE_CODE_OAUTH_TOKEN: "x", CODEX_AUTH_JSON: "{}" }, attempt: 1, timeoutSec: row.timeout_sec }, {
-      mint: async () => "x", revoke: async () => {}, bind: async () => {},
+    await spawnSandboxTask({ user: got.user, taskId: got.taskId, sessionId: got.sessionId, harness: got.harness, prompt: got.prompt, flags: row.flags, extraFlags: added(got, row.flags), gatewayUrl: "https://gateway.test", tenantSlug: "parity", env: { CLAUDE_CODE_OAUTH_TOKEN: "x", CODEX_AUTH_JSON: "{}" }, attempt: 1, timeoutSec: row.timeout_sec }, {
+      mint: async () => "x", bind: async () => {},
       call: async (header, parts) => { sent = { header, ...parts }; return { ok: true, task_dir: "/tmp/parity" }; },
     });
     const { nonce, task_id, env, ...header } = sent.header;
@@ -293,7 +300,7 @@ async function callable(user, headers, name) {
 async function rules(full) {
   const out = [];
   await sql(`DELETE FROM knowledge WHERE name ~ '^(doc|wide|new-a|new-b)-[0-9]+$'`);   // 앞서 잰 것을 치운다
-  for (const t of await sql(`SELECT id, requester, requester_session, session_id FROM org_task WHERE status='running' ORDER BY id`)) {
+  for (const t of await sql(`SELECT id, requester, requester_session, session_id, flags FROM org_task WHERE status='running' ORDER BY id`)) {
     const n = out.length + 1;
     const tools = await mcpTools(t.requester, { "x-lively-task": String(t.id) });
     const others = await mcpTools(LONE, { "x-lively-task": String(t.id) });
@@ -304,7 +311,7 @@ async function rules(full) {
     const shape = (r) => (r.ok ? { saved: Object.keys(r.v.knowledge ?? {}).length > 3 ? "전체 응답" : "짧은 응답" } : r);
     const bound = await attempt(() => linkSource.handler({ name: `wide-${n}`, source_id: 900, relation: "derived_from" }, { userId: t.requester }, ctx));
     out.push({
-      marker: t.requester_session, requester: t.requester, launch_args: launched.get(String(t.id))?.extraFlags ?? null,
+      marker: t.requester_session, requester: t.requester, launch_args: (launched.has(String(t.id)) ? added(launched.get(String(t.id)), t.flags) : null) ?? null,
       tools: tools.length === full ? "제한 없음" : tools.map((x) => x.name).sort(),
       always_loaded: tools.every((x) => x._meta?.["anthropic/alwaysLoad"] === true),
       tools_for_other_member: others.length === full ? "제한 없음" : others.length,

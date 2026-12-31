@@ -16,7 +16,7 @@
 //  tmux 판을 띄워 @box_dir 를 박기까지는 그 세션이 목록에 없거나 작업 폴더가 비어 있다(세션 목록은 @box_dir 로 폴더를 안다).
 //  그 사이 첫 위탁이 끝나면 두 번째 위탁이 막 앉은 워크트리를 지운다 — 기본 중앙 슬롯이 1이라 «앞 위탁 종결 → 같은 tick 에
 //  뒤 위탁 배정» 은 드문 일이 아니다. 그래서 org_task 를 본다. 배정 중인 위탁은 queued 이고 task_dir 이 아직 비어 있으므로
-//  그런 행은 spawnTaskSession 이 작업 폴더를 정하는 규칙(subpath, 비면 delegated/task-<id>)으로 같은지 잰다.
+//  그런 행은 prepareTaskPlace 가 작업 폴더를 정하는 규칙(subpath, 비면 delegated/task-<id>)으로 같은지 잰다.
 //  재사용된 워크트리는 브랜치가 첫 위탁 id 라 두 번째 위탁이 끝나도 회수되지 않는다 — 새는 쪽이고, 안전하다.
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -101,7 +101,7 @@ export function taskWorktreePath(t: TaskWorktreeRef): string | null {
 }
 
 /**
- * 위탁의 작업 폴더를 **루트 기준으로** 정규화한 것 — spawnTaskSession 이 작업 폴더를 정하는 규칙 그대로다
+ * 위탁의 작업 폴더를 **루트 기준으로** 정규화한 것 — prepareTaskPlace 가 작업 폴더를 정하는 규칙 그대로다
  *  (subpath 를 다듬어 비면 `delegated/task-<id>`, 앞의 구분자를 떼고 루트에 붙여 정규화 — resolveRootPath).
  *  task_dir 이 아직 없는 위탁(queued — 배정 중)과 같은 폴더를 쓰는지 잴 때 쓴다. 루트(공유 루트·격리 여부)는 같다고 본다 —
  *  다르면 실제로는 다른 폴더인데 같다고 보게 되고, 그건 회수를 거르는 쪽(새는 쪽)이라 안전하다.

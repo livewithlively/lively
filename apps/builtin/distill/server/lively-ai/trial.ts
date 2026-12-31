@@ -1,5 +1,5 @@
 // 저장하지 않고 한 배치를 돌려 본다(#6128) — 연결한 AI 계정으로 증류한 결과와 견주려고. 실제로 도는 길과 같은 함수를 쓰고 저장만 하지 않는다.
-//  이 자료에서 이미 나온 지식은 감춘다. 안 그러면 지난번에 만든 지식을 찾아 «이미 있다» 고만 답한다.
+//  이 자료에서 이미 나온 지식은 보통 감춘다. 안 그러면 지난번에 만든 지식을 찾아 «이미 있다» 고만 답한다. 있던 지식에 이어 적는지 보려면 감추지 않고 돌린다(exclude_derived=false).
 import { lively } from "../core.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
@@ -22,8 +22,8 @@ function whatOf(a: Ask, r: Answer | undefined): unknown {
   return a.kind === "search" ? a.queries : a.kind === "read" ? a.names : a.kind === "file" ? a.source : undefined;
 }
 
-export async function tryBatch(run: string, duty: DistillerRow | null, rows: readonly Row[]): Promise<Record<string, unknown>> {
-  const ids = rows.map((r) => r.id), hide = await madeFrom(ids), body = await pack(duty, rows, hide), began = Date.now();
+export async function tryBatch(run: string, duty: DistillerRow | null, rows: readonly Row[], hideMade: boolean): Promise<Record<string, unknown>> {
+  const ids = rows.map((r) => r.id), hide = hideMade ? await madeFrom(ids) : new Set<string>(), body = await pack(duty, rows, hide), began = Date.now();
   const scope: Scope = { ids, member: "system", viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide, offered: new Set(body.known.map((k) => k.name)) };
   const looked: Array<{ at: number; kind: string; what: unknown }> = [], pace: number[] = [], since = (): number => Date.now() - began;
   let steps = 0;
