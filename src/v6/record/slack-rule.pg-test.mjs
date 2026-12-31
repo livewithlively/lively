@@ -87,6 +87,9 @@ await policyWorld("slack_rule", async ({ W1, inW, sql, chk, define, record, open
     chk("S8 가상의 글로 조건 · 기간 · 남은 횟수를 시험한다", yes?.matched === true && yes.would_execute === true && yes.daily_remaining === null && no?.matched === false && no.would_execute === false && full?.would_execute === false && full.daily_remaining === 0 && left?.would_execute === true && left.daily_remaining === 1 && day?.would_execute === false, [yes, no, full, left, day]);
     chk("S8 보낸 사람의 자격은 받아야 알 수 있다고 적는다", yes?.allowed === null && yes.sender_check === "unchecked" && yes.duplicate === null, yes);
     chk("S8 시험은 규칙 · 실행 · 변경안을 남기지 않는다", J(await count()) === J(before) && J(await row()) === J(was), [before, await count()]);
+    const mine = (await sql(W1, "SELECT to_jsonb(r)->>'uid' AS uid FROM org_bridge_agent_route r WHERE bridge_id='team' AND seq=1"))[0].uid;
+    await sql(W1, "INSERT INTO org_bridge_agent_run(run_id,bridge_id,agent_key,channel,route_seq,route_uid) VALUES (910003,'team',$1,'C0AAAAAA1',2,$2),(910004,'team',$1,'C0AAAAAA1',1,'지운 규칙')", [key, mine]);
+    chk("S8 남은 횟수는 차례가 바뀐 이 규칙의 기록까지 세고, 같은 차례에 있던 다른 규칙의 기록은 세지 않는다", !!mine && (await simulate({ channel: C1 }, { daily_limit: 5 }))?.daily_remaining === 2, mine);
     const later = await simulate({ bot: "B0REMIND1", text: "정리 시작" }, null, 3), wrong = await simulate({ bot: "B0OTHER01", text: "정리 시작" }, null, 3);
     chk("S8 봇 글의 호출은 고른 봇만 받는다", later?.matched === true && wrong?.matched === false, [later, wrong]); }
 
@@ -102,6 +105,6 @@ await policyWorld("slack_rule", async ({ W1, inW, sql, chk, define, record, open
     await sql(W1, "UPDATE org_bridge_agent_route SET retired_at=now(),enabled=false WHERE seq=2");
     const gone = await rule(2); chk("S11 물러날 때 멈춘 호출은 고칠 수 없다", gone?.editable === false && !(await change({ enabled: true }, { seq: 2 })).ok && !(await change({ description: "메모" }, { seq: 2 })).ok, gone); }
 
-  { await reset(); await own.query("ALTER TABLE org_bridge_agent_route DROP COLUMN rule");
+  { await reset(); await own.query("ALTER TABLE org_bridge_agent_route DROP COLUMN rule, DROP COLUMN IF EXISTS uid");
     chk("S12 새 칸을 만들기 전의 표에서도 읽는다", (await list()).length === 3 && (await rule()).spec.daily_limit === undefined, await list()); }
 });
