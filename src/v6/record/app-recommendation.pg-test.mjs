@@ -80,5 +80,27 @@ await policyWorld("agent_recommend", async ({ W1,W2,inW,sql,chk,callIt,mintToken
   await edit({remove:true});
   await edit({patch:{title:"직접 만든 요약",task_md:"새 글을 요약한다",cron:"",enabled:true}});
   chk("직접 다시 만든 업무를 앱의 추천으로 적지 않는다",(await list()).duties[0]?.key==="digest" && !(await list()).offers.digest,await list());
+  // 앱마다 추천 업무의 이름을 따로 짓는다. 두 앱의 이름이 같아도 한 담당이 둘 다 맡을 수 있어야 한다.
+  const twin=async(id,title)=>{
+    const app=parseAppManifest({id,title,version:"1.0.0",permissions:{tools:["app_signal"]},provides:{events:[{key:"note.saved",title:"글이 저장됐습니다."}],
+      agents:[{key:"checker",title:title+" 담당",role,duties:[{key:"review",title:title+" 검토",task:title+"의 새 글을 검토한다"}],subscriptions:[{kind:"event",name:"note.saved",duty:"review"}]}]}});
+    await sql(W1,"INSERT INTO org_app (id,version,manifest,status,title,content_hash) VALUES ($1,'1.0.0',$2,'active',$3,$1)",[id,JSON.stringify(app),title]);
+    const [offer]=(await rest(owner,"GET","/api/ui/record/recommendations/"+id)).json.recommendations;
+    return {id,offer,plan:offer.plans[0]};
+  };
+  const wiki=await twin("wiki","문서"), desk=await twin("desk","과업");
+  await define(W1,{key,requesters:[{kind:"app",id:wiki.id},{kind:"app",id:desk.id}]});
+  const rules=async()=>(await sql(W1,"SELECT key,spec->>'app' AS app,spec->>'duty' AS duty FROM agent_work_trigger WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true' AND spec->>'app'=ANY($2) ORDER BY spec->>'duty'",[key,[wiki.id,desk.id]])).map(r=>[r.app,r.duty].join(":")).join();
+  const take=async({id,offer,plan},more={})=>attempt(async()=>web("agent_duty_set",{agent:key,duty:plan.duty,revision:(await list()).revision,reason:"추천을 맡긴다",apply:true,
+    patch:plan.patch,triggers:plan.triggers,recommendation:{app:id,template:"checker",revision:offer.revision},...more}));
+  const first=await take(wiki), again=await take(wiki), second=await take(desk), both=await list();
+  chk("이름이 같은 두 앱의 추천 업무를 한 담당이 모두 맡는다",!first.threw && !second.threw && both.duties.filter(d=>/검토$/.test(d.title)).map(d=>d.key).sort().join()==="review,review-2" &&
+    await rules()==="wiki:review,desk:review-2",[first.msg,second.msg,await rules()]);
+  chk("이미 맡은 추천은 까닭을 알리고 다시 만들지 않는다",again.code==="exists" && /이미 맡은 추천/.test(again.msg),again);
+  chk("두 업무의 출처를 각각 앱이 추천한 이름과 함께 알린다",both.offers.review?.app==="wiki" && !both.offers.review.duty && both.offers["review-2"]?.app==="desk" && both.offers["review-2"].duty==="review",both.offers);
+  await web("agent_duty_set",{agent:key,duty:"review-2",revision:both.revision,reason:"그만 맡긴다",apply:true,remove:true});
+  const asked=await take(desk,{apply:false});
+  chk("지운 추천을 다시 맡길 때 승인을 거쳐도 이름이 겹치지 않는다",asked.out?.status==="proposed" && !(await attempt(()=>review(asked.out.change_request_id))).threw &&
+    (await list()).offers["review-2"]?.app==="desk" && await rules()==="wiki:review,desk:review-2",[asked,await rules()]);
   chk("다른 웍스에는 담당이나 제안이 생기지 않는다",!(await sql(W2,"SELECT 1 FROM agent WHERE key=$1",[agent])).length&&!(await sql(W2,"SELECT 1 FROM change_request WHERE payload ? 'recommendation'")).length);
 });

@@ -711,7 +711,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         }
         wasRetired = before.stage === "retired";
         if (p.duty_recommendation)
-          await (await import("./app-recommendation.js")).checkDutyOffer(q,before,p.duty,p.duty_recommendation);
+          await (await import("./app-recommendation.js")).checkDutyOffer(q,before,p.duty_recommendation.duty ?? p.duty,p.duty_recommendation);
         routinesBefore = Array.isArray(before.routines) ? before.routines : [];
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
         //  앱의 일을 맡은 채로는 물러나지 못한다(#6744) — 맡을 이가 없어진 일이 말없이 멈추거나 다른 길로 새지 않게.

@@ -7,12 +7,14 @@ await checkScreen('앱별 업무 추천 검토', "export { recommendedAgents } f
   const plan = { duty: 'screen', patch: { title: '기사 분류', cron: '', enabled: true, task_md: '내용을 분류합니다.' },
     triggers: [{ trigger: 'app-trial', revision: 0, patch: { app: 'news', kind: 'event', name: 'post', duty: 'screen' } }] };
   const writes = [];
+  let refusal = null;
   window.fetch = async (href, opts) => {
     const path = new URL(href, location.href).pathname;
     if (opts?.method === 'POST') {
       const body = JSON.parse(opts.body);
       writes.push([path, body]);
       if (path.endsWith('/duty/preview')) return reply({ revision: 'd8', decision: 'review', reason: '관리자 검토가 필요합니다.' });
+      if (path.endsWith('/duty') && refusal) return reply(refusal[1], refusal[0]);
       if (path.endsWith('/duty')) return reply({ decision: 'review', change_request_id: 23 });
       throw new Error(path);
     }
@@ -44,6 +46,17 @@ await checkScreen('앱별 업무 추천 검토', "export { recommendedAgents } f
     '현재 담당의 최신 판과 승인 조건 확인');
   click(panel(), '승인 요청'); await wait();
   check(writes.length === 1, '확인 전까지 제안 저장 없음');
+  const told = [];
+  for (const answer of [[409, { error: '이 담당이 이미 맡은 추천 업무입니다.', code: 'exists' }], [409, { error: '내부 판 번호', code: 'stale' }]]) {
+    refusal = answer;
+    if (!document.querySelector('.st-ask')) { click(panel(), '업무 미리보기'); await wait(); click(panel(), '승인 요청'); await wait(); }
+    click(document.querySelector('.st-ask'), '승인 요청'); await wait();
+    told.push(panel().textContent);
+  }
+  check(told[0].includes('이미 맡은 추천 업무입니다.') && !told[1].includes('내부 판 번호') && told[1].includes('바뀌었습니다'), '이미 맡은 추천과 그사이 바뀐 경우를 나누어 알림');
+  refusal = null; writes.length = 1;
+  click(panel(), '업무 미리보기'); await wait(); writes.length = 1;
+  click(panel(), '승인 요청'); await wait();
   click(document.querySelector('.st-ask'), '승인 요청'); await wait();
   const [path, body] = writes[1];
   check(path.endsWith('/old/duty') && body.revision === 'd8' && !body.apply && body.duty === plan.duty &&

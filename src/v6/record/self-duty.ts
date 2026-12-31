@@ -35,6 +35,17 @@ export async function turnedOffByItself(q: Q, cur: Row, key: string): Promise<bo
   return false;
 }
 
+/** 업무와 호출 규칙의 이름은 화면에 보이지 않고, 화면은 담당마다 같은 차례로 붙인다. 이미 쓰는 이름이면 뒤에 번호를 붙인다. */
+export function freeName(name: string, taken: Set<string>): string {
+  let free = name;
+  for (let n = 2; taken.has(free); n++) free = `${name.slice(0, 36)}-${n}`;
+  taken.add(free);
+  return free;
+}
+/** 보관한 것까지, 그 담당의 호출 규칙이 쓰는 이름. */
+export const callNames = async (q: Q, agent: string): Promise<Set<string>> =>
+  new Set((await q.all("SELECT key FROM agent_work_trigger WHERE agent_key=$1", [agent])).map(r => String(r.key)));
+
 export const dutyRevision = (a: Row): string => sha256(JSON.stringify([a.id, a.updated_at, a.routines ?? []])).slice(0, 24);
 
 // 도구에서는 기록 거래 안에서 읽은 행, 앱 속성에서는 같은 신원 판정이 돌려준 키를 받는다.
@@ -137,15 +148,31 @@ export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply:
   return await humanMayApply(c, judge) ? "apply" : "review";
 }
 
+/** 앱이 추천한 업무를 새로 맡는다. 여러 앱이 같은 이름을 추천하거나 지운 업무의 호출 규칙이 남아 있어도 받을 수 있게 빈 이름을 붙인다. */
+async function takeOffer(q: Q, a: Row, i: Input, before: readonly Routine[]) {
+  const { checkDutyOffer, dutyOffers } = await import("./app-recommendation.js");
+  const offer = await checkDutyOffer(q, a, i.duty, i.recommendation);
+  const had = Object.entries(await dutyOffers(q, a.id, before.map(d => d.key)));
+  if (had.some(([key, o]) => o.app === offer.app && o.template === offer.template && (o.duty ?? key) === i.duty)) {
+    return fail("exists", "이 담당이 이미 맡은 추천 업무입니다.");
+  }
+  const duty = freeName(i.duty, new Set(before.map(d => d.key)));
+  const calls = i.triggers === undefined ? null : await callNames(q, String(a.key));
+  const triggers = calls && Array.isArray(i.triggers) ? i.triggers.map((t: Row) =>
+    ({ ...t, trigger: typeof t?.trigger === "string" ? freeName(t.trigger, calls) : t?.trigger, patch: { ...t?.patch, duty } })) : i.triggers;
+  return { offer: duty === i.duty ? offer : { ...offer, duty: String(i.duty) }, input: { ...i, duty, triggers } as Input };
+}
+
 export async function dutyChange(q: Q, c: RecordCtx, i: Input, preview: boolean): Promise<Row> {
   const a = await managedAgent(q, c, i.agent, preview ? "preview" : "write");
   const revision = dutyRevision(a);
   if ((!preview || i.revision !== undefined) && i.revision !== revision) fail("stale", "업무가 변경되었습니다. agent_duties에서 최신 판을 확인해 주세요.");
   const before: Routine[] = Array.isArray(a.routines) ? a.routines : [];
-  if (i.recommendation!==undefined && (i.remove || i.undo!==undefined || before.some(d=>d.key===i.duty)))
+  if (i.recommendation!==undefined && (i.remove || i.undo!==undefined))
     return fail("invalid","추천안은 새 업무를 추가할 때만 선택해 주세요.");
-  const recommendation=i.recommendation===undefined ? null :
-    await (await import("./app-recommendation.js")).checkDutyOffer(q,a,i.duty,i.recommendation);
+  const taken=i.recommendation===undefined ? null : await takeOffer(q,a,i,before);
+  const recommendation=taken?.offer ?? null;
+  if (taken) i=taken.input;
   const change = i.undo === undefined ? i : await restoreDuty(q,a,before,i);
   const { old, item, next } = changedDuty(before,c,change);
   const self = !!c.agent && c.self_run === true && !c.steered_by;
