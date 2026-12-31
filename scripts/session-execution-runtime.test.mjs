@@ -3,12 +3,12 @@ import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/session-assets.ts'", async ({ wait, reply, check, click }) => {
   const calls = [], previews = [];
-  let assetsEditable = true, editable = true, deny = false, conflict = false;
+  let assetsEditable = true, editable = true, deny = false, conflict = false, ended = false;
   window.fetch = async (href, opts) => {
     const url = new URL(href, location.href);
     const path = url.pathname;
     if (path === '/api/ui/terminal/sessions/chat-a/apps') return reply({ apps: [], session_assets: { sessionId: 'chat-a',
-      harness: 'codex', ended: false, restartRequired: false, apps: [], active: [], excluded: [] } });
+      harness: 'codex', ended, restartRequired: false, apps: [], active: [], excluded: [] } });
     if (path === '/api/ui/session-agent') return reply({ session: 'chat-a', default: false, agent: { key: 'liv' } });
     if (path === '/api/ui/run-settings' && url.searchParams.get('session_id') === 'chat-a') {
       return reply({ revision: 'global', session: { editable, revision: 's1', restart_required: false,
@@ -97,6 +97,30 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
     '새 대화를 만들지 않고 변경한 설정을 적용하는 순서 안내');
   dismiss();
   await wait();
+  // 대화를 연 사람이면 순서를 외우게 하지 않고 그 자리에서 다시 연다.
+  const reopened = [];
+  let refusal = null;
+  UI.setSessionReopen(id => id === 'chat-a' ? async () => { reopened.push(id); if (refusal) throw refusal; } : undefined);
+  const again = async () => {
+    await open(); click(document, '세션 설정 변경'); await wait();
+    set('세션 메모', '다시 열기 확인'); click(document, '저장'); await wait();
+  };
+  await again(); calls.pop();
+  check(rendered().includes('다시 시작해야 함') && !rendered().includes('지난 세션') && !reopened.length, '저장만으로 대화를 멈추지 않고 [다시 열기]를 보임');
+  refusal = Object.assign(new Error('내부 오류'), { status: 409 });
+  click(document, '다시 열기'); await wait();
+  check(reopened.length === 1 && rendered().includes('답변을 마친 뒤 다시 여세요.') && !rendered().includes('내부 오류'), '처리 중인 요청이 있으면 까닭을 알리고 다시 누를 수 있음');
+  refusal = Object.assign(new Error('내부 오류'), { status: 500 });
+  ended = true;
+  click(document, '다시 열기'); await wait();
+  check(reopened.length === 2 && rendered().includes('종료됨') && rendered().includes('이어서 열기') && !rendered().includes('내부 오류') &&
+    ![...document.querySelectorAll('button')].some(b => b.textContent === '다시 열기'), '보관한 뒤 여는 데 실패하면 지난 세션에서 여는 길을 안내');
+  dismiss(); await wait();
+  ended = false; refusal = null;
+  await again(); calls.pop();
+  click(document, '다시 열기'); await wait();
+  check(reopened.length === 3 && !document.querySelector('[role="dialog"]'), '다시 연 뒤 설정 창을 닫음');
+  UI.setSessionReopen(() => undefined);
   assetsEditable = false;
   await open(); click(document, '세션 설정 변경'); await wait();
   check(!document.querySelector('summary[data-session-assets]') && rendered().includes('따로 고를 수 없습니다') && input('답변 방식'),

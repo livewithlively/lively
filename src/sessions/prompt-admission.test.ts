@@ -97,6 +97,18 @@ test("담당 전환에 따른 보관은 현재 소유자·담당·미완료 인�
   await assert.rejects(archive(""), conflict);
 });
 
+test("담당을 바꾸지 않고 설정만 적용하는 재개는 본인의 살아 있는 대화에 처리할 요청이 없을 때만 된다", async t => {
+  const state = fixture(t);
+  const restart = (owner = "alice") => requireHandoffReclaim(id, owner, undefined, true);
+  await restart();
+  await assert.rejects(restart("bob"), conflict);
+  state.busy = true;
+  await assert.rejects(restart(), { status: 409, body: { code: "agent_busy" } });
+  state.busy = false;
+  state.ended = true;
+  await assert.rejects(restart(), conflict);
+});
+
 test("답하지 않는 컴퓨터로 말이 몰려도 그 컴퓨터는 연결을 둘까지만 쥐고 다른 컴퓨터로 가는 말은 막히지 않는다", async t => {
   const state = fixture(t);
   const held = new Set<() => void>();

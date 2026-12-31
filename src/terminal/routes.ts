@@ -2054,12 +2054,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     logger.info({ id, requester: me, owner, node: nodeId || null }, "세션 나가기");
     res.json({ ok: true, invites_left: next.length });
   }));
-  // 담당 교체 후 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
+  // 담당이나 대화 설정을 바꾼 뒤의 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
   const guardHandoff = (close: Parameters<typeof wrap>[0]): Parameters<typeof wrap>[0] => async (req, res) => {
-    if (req.query.handoff !== "1") return close(req, res);
-    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "새 담당에게 넘기려면 먼저 대화를 보관해 주세요.");
+    const handoff = req.query.handoff === "1", restart = !handoff && req.query.restart === "1";
+    if (!handoff && !restart) return close(req, res);
+    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "대화를 다시 열려면 먼저 보관해 주세요.");
     return restoreSerial.run(sessionEditKey(req), async () => {
-      await requireHandoffReclaim(req.params.id, idOf(userOf(req)), req.query.agent);
+      await requireHandoffReclaim(req.params.id, idOf(userOf(req)), req.query.agent, restart);
       return close(req, res);
     });
   };

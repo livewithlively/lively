@@ -6,6 +6,10 @@ import { instructionFields, type SessionOptions, type SessionSettings } from './
 import { sessionTools } from './session-tools.js';
 
 export const restartGuide = '작업이 끝나면 이 대화에서 [보관]을 누른 뒤 에이전트의 [지난 세션]에서 [이어서 열기]를 누르세요.';
+/** 바꾼 설정으로 대화를 다시 여는 함수. 대화 목록을 아는 셸이 등록하며, 그 대화를 연 사람에게만 돌려준다. */
+type Reopen = (session: string) => (() => Promise<void>) | undefined;
+let reopenOf: Reopen = () => undefined;
+export const setSessionReopen = (find: Reopen): void => { reopenOf = find; };
 const labels = { apps: '앱', skills: '스킬', hooks: '훅', subagents: '하위 에이전트', commands: '명령', tools: '라이블리 도구' };
 type Field = keyof typeof labels;
 type Kind = 'skill' | 'hook' | 'subagent' | 'command';
@@ -369,14 +373,27 @@ function editSession(win: ReturnType<typeof dialog>, session: string, harness: s
 export async function openSessionAssets(session: string): Promise<void> {
   const controller = new AbortController();
   const win = dialog({ title: '대화의 앱과 도구', kind: 'side', closed: () => controller.abort() });
-  const load = async (pending = false) => {
+  const reopen = async (again: () => Promise<void>): Promise<void> => {
+    win.body.append(el('div', { role: 'status', text: '바꾼 설정으로 대화를 다시 열고 있습니다.' }));
+    try { await again(); win.close(); }
+    catch (e) {
+      if (controller.signal.aborted) return;
+      // 보관까지 마쳤는데 여는 데 실패했으면 이 창에서 다시 열 수 없다.
+      const closed = await load(true);
+      win.body.append(notice('bad', closed ? '대화를 다시 열지 못했습니다. 에이전트의 [지난 세션]에서 [이어서 열기]를 누르세요.'
+        : e?.agentHint || (e?.status === 409 ? '보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 다시 여세요.'
+          : '대화를 다시 열지 못했습니다. 다시 시도하세요.')));
+    }
+  };
+  /** 이미 끝난 대화면 true. */
+  const load = async (pending = false): Promise<boolean> => {
     win.body.replaceChildren(loading());
     try {
       const data = await api('/api/ui/terminal/sessions/' + encodeURIComponent(session) + '/apps',
         { signal: controller.signal, cache: 'no-store' });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       const info: Applied | undefined = data?.session_assets;
-      if (!info || info.sessionId !== session) { win.body.replaceChildren(none('이 대화의 설정을 확인할 수 없습니다.')); return; }
+      if (!info || info.sessionId !== session) { win.body.replaceChildren(none('이 대화의 설정을 확인할 수 없습니다.')); return false; }
       const names = new Map<string,string>((data.apps ?? []).map((a: { app_id: string; title: string }) => [a.app_id, a.title]));
       const apps = info.apps.filter(a => a.state !== 'hidden');
       const lines = (asset: Asset, reason?: string) => row(asset.label || asset.id,
@@ -385,12 +402,14 @@ export async function openSessionAssets(session: string): Promise<void> {
       const tools = info.tools;
       let failed = false;
       const editable = info.ended ? null : await readSession(session, controller.signal).catch(() => { failed = true; return null; });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       const restart = !info.ended && (info.restartRequired || pending || editable?.restart_required);
+      const again = restart && editable ? reopenOf(session) : undefined;
       const sections = [
-        restart && editable ? notice('warn', restartGuide) : null,
+        restart && editable && !again ? notice('warn', restartGuide) : null,
         group('적용 상태', null, row('AI', null, value(info.harness)), row('실행 상태', null,
-          value(info.ended ? '종료됨' : restart ? '다시 시작해야 함' : '실행 중')),
+          value(info.ended ? '종료됨' : restart ? '다시 시작해야 함' : '실행 중'),
+          again ? button('다시 열기', () => reopen(again), 'primary') : null),
           editable ? row('세션 설정', null, button('변경', () =>
             editSession(win, session, info.harness, editable, controller.signal, () => { void load(editable.restart_required); }),
             '', { label: '세션 설정 변경' })) : null,
@@ -405,8 +424,10 @@ export async function openSessionAssets(session: string): Promise<void> {
         Array.isArray(tools) ? fold('선택한 라이블리 도구', tools.length + '개', () => selectedTools(tools)) : null,
       ];
       win.body.replaceChildren(...sections.filter((s): s is HTMLElement => !!s));
+      return info.ended;
     } catch {
       if (!controller.signal.aborted) win.body.replaceChildren(notice('bad', '이 대화의 앱과 도구를 확인할 수 없습니다.'));
+      return false;
     }
   };
   await load();
