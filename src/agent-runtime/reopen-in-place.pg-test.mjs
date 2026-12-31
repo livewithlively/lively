@@ -730,7 +730,7 @@ try {
       await sql("DELETE FROM agent WHERE key=$1",[key]);
     }
   });
-  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다",async()=>{
+  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다. 번호를 알리지 않은 대화는 말을 했는지 알 수 없어 막는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
     const {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
@@ -753,7 +753,7 @@ try {
         await shelve(s);
         const open=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
         const already=pc.heard.filter(r=>r.op==="create").length;
-        if(["history","offline","bad-stat","unreadable"].includes(kind)) {
+        if(["no-id","history","offline","bad-stat","unreadable"].includes(kind)) {
           await assert.rejects(open(),undefined,kind);
           assert.equal(pc.heard.filter(r=>r.op==="create").length,already,kind);
           assert.ok((await getStored(id)).applied.agentHandoff);
@@ -896,34 +896,40 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
-  test("N70 말을 하지 않고 켜 두기만 한 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 요청이 이력에 다 남았다고 볼 수 없는 대화는 막는다",async()=>{
+  test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
     const pc=await computer(P+"-idle"), key="idle-"+P, next="idle2-"+P; for (const k of [key,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[k,P]);
     const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
     /** 이력을 남기는 판에서 연 대화의 접수표. 표보다 먼저 만든 대화는 그 전부터 있던 대화다. */
     const entry=(id,at="s.created_at-interval '1 second'")=>sql(`INSERT INTO session_entry(session_id,owner,source,purpose,created_at) SELECT id,owner,'web','conversation',${at} FROM org_session_state s WHERE id=$1`,[id]);
     const idle=async(id,why="done")=>{ await set(id,"last_run_state",JSON.stringify({at:1,run:why})); await set(id,"stop_note",JSON.stringify({why,at:1,min:10})); };
-    const start=async(harness,why,note=entry)=>{
-      const s=await live(pc,{phase:null,recorded:false,cols:{dir:"/w",harness,...(harness==="codex" ? {claude_session_id:null} : {})},said:kept(null)});
+    /** 클로드는 말을 하기 전에 번호를 알리고, 코덱스는 첫 말을 할 때 알린다. 둘 다 대화 파일은 없다. */
+    const start=async({harness="claude",why="done",note=entry,heard=harness==="claude"}={})=>{
+      const s=await live(pc,{phase:null,recorded:false,cols:{dir:"/w",harness,...(heard ? {} : {claude_session_id:null})},said:kept(null)});
       if (note) await note(s.id); await idle(s.id,why); return s;
     };
     const hand=async(s,to=key)=>{ assert.ok((await changeSessionAgent({userId:P},s.id,to)).handoff_pending); await shelve(s); };
     try {
-      for (const [harness,why] of [["codex","done"],["codex","asking"],["claude","asking"]]) {
-        const s=await start(harness,why); await hand(s); const id=await open(s.id);
-        assert.deepEqual([input(id).resume,input(id).resumePick],[undefined,undefined],harness+" "+why+" · 새 대화로 연다"); assert.equal(await effectiveSessionAgentOf(id,P),key);
-        // 새로 연 대화에서도 말하지 않고 담당을 한 번 더 바꿀 수 있다.
-        await idle(id,why); await hand({id,c:pc},next); assert.equal(await effectiveSessionAgentOf(await open(id),P),next,harness+" "+why+" · 한 번 더");
+      for (const why of ["done","asking"]) {
+        const s=await start({why}); await hand(s); const id=await open(s.id);
+        assert.deepEqual([input(id).resume,input(id).resumePick],[undefined,undefined],why+" · 새 대화로 연다"); assert.equal(await effectiveSessionAgentOf(id,P),key);
+        // 새로 연 대화에서도 하네스가 번호를 알렸으면 말하지 않고 담당을 한 번 더 바꿀 수 있다.
+        await set(id,"claude_session_id",randomUUID()); pc.said.set(id,kept(null)); await idle(id,why); await hand({id,c:pc},next); assert.equal(await effectiveSessionAgentOf(await open(id),P),next,why+" · 한 번 더");
       }
-      const older=async id=>{ const from="box-"+P+"-from"+(++n); await sql("INSERT INTO org_session_state(id,owner,harness,kind,superseded_by) VALUES($1,$2,'codex','human',$3)",[from,P,id]); };
-      const used=[
-        ["이력을 남기기 전에 연 대화",s=>s,null], ["그 대화를 이력을 남기는 판에서 같은 번호로 다시 열었다",s=>s,id=>entry(id,"s.created_at+interval '1 day'")],
-        ["그 대화를 새 번호로 이었다",s=>older(s.id)], ["이은 대화의 접수표",s=>sql("UPDATE session_entry SET origin_id='처음' WHERE session_id=$1",[s.id])],
-        ["시킨 말이 있다",s=>set(s.id,"last_prompt","물음")], ["요청이 있다",s=>ran(s.id)],
+      const older=async id=>{ const from="box-"+P+"-from"+(++n); await sql("INSERT INTO org_session_state(id,owner,harness,kind,superseded_by) VALUES($1,$2,'claude','human',$3)",[from,P,id]); };
+      const spoken=/이전 기록을 확인할 수 없습니다/, unsure=/말을 주고받았는지 확인할 수 없습니다.*새 세션에서 담당을 골라 주세요/, carried=/이어받은 내용을 아직 확인할 수 없습니다.*말을 한 번 주고받은 뒤/;
+      const child=s=>sql("UPDATE session_entry SET parent_id='원래 대화' WHERE session_id=$1",[s.id]), as=()=>{};
+      const blocked=[
+        ["이력을 남기기 전에 연 대화",as,spoken,{note:null}], ["그 대화를 이력을 남기는 판에서 같은 번호로 다시 열었다",as,spoken,{note:id=>entry(id,"s.created_at+interval '1 day'")}],
+        ["그 대화를 새 번호로 이었다",s=>older(s.id),spoken], ["이은 대화의 접수표",s=>sql("UPDATE session_entry SET origin_id='처음' WHERE session_id=$1",[s.id]),spoken],
+        ["시킨 말이 있다",s=>set(s.id,"last_prompt","물음"),spoken], ["요청이 있다",s=>ran(s.id),spoken],
+        ["훅이 번호를 알리지 않은 클로드",as,unsure,{heard:false}], ["첫 말 전에 번호를 알리지 않는 코덱스",as,unsure,{harness:"codex"}], ["그 코덱스가 답을 기다린다",as,unsure,{harness:"codex",why:"asking"}],
+        ["복제하고 말을 하지 않은 클로드",child,carried], ["복제하고 말을 하지 않은 코덱스",child,carried,{harness:"codex"}],
       ];
-      for (const [why,use,note] of used) {
-        const s=await start("codex","done",note===undefined ? entry : note); await use(s); await hand(s); const made=pc.heard.filter(r=>r.op==="create").length;
-        await assert.rejects(open(s.id),/이전 기록을 확인할 수 없습니다/,why); assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
+      for (const [why,use,says,more] of blocked) {
+        const s=await start(more); await use(s); await hand(s); const made=pc.heard.filter(r=>r.op==="create").length;
+        await assert.rejects(open(s.id),e=>{ assert.equal(e.actual,409,why+" · "+e.message); assert.match(e.message,/"code":"handoff_history"/,why); assert.match(e.message,says,why); return true; });
+        assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1)",[[key,next]]); await sql("DELETE FROM agent WHERE key=ANY($1)",[[key,next]]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });

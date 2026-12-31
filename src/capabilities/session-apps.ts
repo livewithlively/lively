@@ -27,6 +27,8 @@ import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/
 import { sessionEnsureConfigured } from "../terminal/session-tmux.js";
 import { requireSessionAssetAccess, sessionAssetsFor, sessionAssetCatalog } from "../agent-runtime/session-assets.js";
 import { appsSeparable } from "../agent-runtime/session-asset-access.js";
+import { supportsSessionIsolation } from "../agent-runtime/session-asset-plan.js";
+import { getSessionState } from "../sessions/session-state.js";
 import { PRODUCT_KEYS } from "../apps/product-keys.js";
 
 const SID = z.string().max(128).optional().describe("대상 세션 id — 보통 생략한다(기본 = 이 요청을 보낸 세션 자신)");
@@ -196,10 +198,11 @@ const sessionAppAttach: Capability = {
     const found = await getApp(appId);
     if (found && (!canSeeApp(found, who) || isEmptyDraftApp(found))) throw new HttpError(404, `앱 없음: ${appId}`);
     const app = requireUsableApp(found, appId);
-    // 이 대화에서 끈 기본 앱을 대화 안의 AI가 다시 켜지 못한다. session_assets_set 과 같은 규칙이다.
-    // 기본 앱만 따로 끌 수 없는 대화에 남은 기록은 붙인 화면을 뗀 것이라 다시 붙일 수 있다.
-    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId) && await appsSeparable(sid)) {
-      throw new HttpError(403, "이 대화에서 끈 앱입니다. 대화의 앱과 도구에서 다시 켜 주세요.");
+    // 이 대화에서 끈 기본 앱을 대화 안의 AI가 다시 켜지 못한다. session_assets_set 과 같은 규칙이고, 끝난 대화에 남은 자격도 같다.
+    // 기본 앱만 따로 끌 수 없는 AI 도구의 대화에 남은 기록은 붙인 화면을 뗀 것이라 다시 붙일 수 있다.
+    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId)) {
+      const harness = (await getSessionState(sid))?.harness;
+      if (!harness || supportsSessionIsolation(harness)) throw new HttpError(403, "이 대화에서 끈 앱입니다. 대화의 앱과 도구에서 다시 켜 주세요.");
     }
     if (!(await getActiveGrant(appId, member))) {
       throw new HttpError(403, `앱 '${appId}' 사용 동의(grant)가 없습니다 — 사람이 앱을 한 번 열어 동의해야 붙일 수 있습니다`);

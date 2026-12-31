@@ -47,7 +47,7 @@ async function run() {
   };
   const agents = [{ key: 'liv', name: '리브', default: true }, { key: 'writer', name: '작성 담당' }];
   let fixed = null, previous = null, pending = false, canUndo = true, archived = false, usable = true;
-  let busy = false, failRestore = false, already = false, failSave = false, app, scope = '';
+  let busy = false, failRestore = false, already = false, failSave = false, app, scope = '', lost = null;
   const archives = [], restores = [], changes = [], prompts = [], delivered = [], routes = [];
   const reply = (value, status = 200) => new Response(JSON.stringify(value), { status });
   SA.state.me = { userId: 'owner', scopes: [], agent_record: true };
@@ -78,6 +78,7 @@ async function run() {
     if (pathname.endsWith('/restore')) {
       restores.push([pathname, JSON.parse(opts.body)]);
       if (failRestore) return reply({ error: '내부 오류' }, 409);
+      if (lost) return reply(lost, 409);
       if (scope) return reply({ code: 'handoff_scope', error: scope }, 409);
       if (already) return reply({ ok: true, already: true, id });
       pending = archived = false;
@@ -174,6 +175,14 @@ async function run() {
   await act('다시 열기', () => panel()?.textContent.includes(scope), '다시 열기를 막은 까닭');
   restores.pop();
   scope = '';
+  // 넘길 문답을 확인하지 못해 막혔을 때도 까닭과 할 일을 그대로 보이고, 되돌릴 수 있다.
+  for (const code of ['handoff_history', 'no_handoff_dialogue']) {
+    lost = { code, error: '넘길 문답을 확인할 수 없습니다. 새 세션에서 담당을 골라 주세요. ' + code };
+    await act('다시 열기', () => panel()?.textContent.includes(lost.error), '넘길 문답을 확인하지 못한 까닭');
+    check(!!button('되돌리기') && !!button('다시 열기') && !routes.length, '막힌 뒤에도 되돌리거나 다시 열 수 있음');
+    restores.pop();
+  }
+  lost = null;
   await act('다시 열기', () => !panel(), '보관한 대화 다시 열기');
   check(archives.length === 2 && restores.length === 3 && restores.at(-1)[0].endsWith('/' + id + '/restore') &&
     routes.join(',') === id && !prompts.length, '보관을 반복하지 않고 같은 대화를 한 번만 열며 초안을 보내지 않음');

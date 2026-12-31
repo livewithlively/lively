@@ -42,6 +42,9 @@ interface CurrentAgent {
   own_agent?: { key: string; name?: string } | null;
 }
 
+/** 무엇이 막았고 무엇을 하면 되는지 서버가 사람에게 보일 문장으로 적어 주는 거절이다. */
+const toldWhy: readonly unknown[] = ['handoff_scope', 'handoff_history', 'no_handoff_dialogue'];
+
 interface SessionAgentActions {
   archived?: boolean;
   /** agent 가 없으면 담당을 따로 고르지 않고 다시 연다. */
@@ -139,7 +142,7 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
           if (signal.aborted) return;
           const message = e?.agentHint || (e?.status === 409 && e?.body?.code === 'agent_busy'
             ? busy + (undo ? ' 답변을 마친 뒤 되돌리세요.' : ' 답변을 마친 뒤 대화를 다시 여세요.')
-            : e?.status === 409 && e?.body?.code === 'handoff_scope' ? e.message   // 무엇을 되돌려야 하는지 서버가 적어 준다
+            : e?.status === 409 && toldWhy.includes(e?.body?.code) ? e.message
             : e?.status === 409 ? '대화 상태가 바뀌어 요청을 마치지 못했습니다. 담당을 다시 확인하세요.'
             : e?.status === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
             : e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'

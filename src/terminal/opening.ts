@@ -96,12 +96,13 @@ export async function openConversationSession(input: CreateInput, member: string
       }
       if (!input.readOnly) {
         const parent=previousId ?? input.creationOrigin?.parentSession ?? input.carryAppsFrom;
+        const conversation=input.fork ?? input.resume, inherited=conversation && (previousId ?? conversation);
         const settings=input.sessionSettings;
         if(settings) await withTx(async db=>{
-          await recordEntry(decision.plan,parent,input.appId,db);
+          await recordEntry(decision.plan,parent,input.appId,db,inherited);
           await savePreferences(db,pre.id,member,"0",settings,true);
         });
-        else await recordEntry(decision.plan,parent,input.appId);
+        else await recordEntry(decision.plan,parent,input.appId,undefined,inherited);
         noted=true;
       }
       const result = await launch();

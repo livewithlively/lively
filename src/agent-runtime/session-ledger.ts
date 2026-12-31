@@ -32,12 +32,13 @@ export function eventRef(raw: unknown): string | undefined {
   return typeof raw === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(raw) ? raw : undefined;
 }
 
-export async function recordEntry(plan: LaunchPlan, parentId?: string | null, appId?: string | null,db:Db=itemsPool): Promise<void> {
+/** inherited는 문답을 이어받은 대화의 번호다. 복제하거나 이어 연 대화는 원래 대화에 이력이 없어도 이어받았다는 것을 남긴다. */
+export async function recordEntry(plan: LaunchPlan, parentId?: string | null, appId?: string | null,db:Db=itemsPool,inherited?: string | null): Promise<void> {
   const { sessionId, identity, source, settings } = plan;
   await dataStores.agents(db).query(`INSERT INTO session_entry(session_id,owner,source,purpose,parent_id,parent_run,app_id)
-    SELECT $1,$2,$3,$4,p.session_id,p.id,$6 FROM (SELECT 1) foo LEFT JOIN LATERAL
+    SELECT $1,$2,$3,$4,COALESCE(p.session_id,$7),p.id,$6 FROM (SELECT 1) foo LEFT JOIN LATERAL
       (SELECT session_id,id FROM session_run WHERE session_id=COALESCE((SELECT origin_id FROM session_entry WHERE session_id=$5 AND owner=$2),$5) AND owner=$2 ORDER BY id DESC LIMIT 1) p ON true
-    ON CONFLICT DO NOTHING`, [sessionId, identity.memberId, source, settings.values.purpose, parentId ?? null, appId ?? null]);
+    ON CONFLICT DO NOTHING`, [sessionId, identity.memberId, source, settings.values.purpose, parentId ?? null, appId ?? null, inherited ?? null]);
 }
 
 export async function releaseEntry(session: string, owner: string, savedPreferences=false): Promise<void> {
