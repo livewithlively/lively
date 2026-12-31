@@ -400,7 +400,7 @@ export async function openSessionAssets(session: string): Promise<void> {
           a.version && '버전 ' + a.version, ...a.tools].filter(Boolean).join(' · ') })),
           ...[...names.entries()].filter(([key]) => info.appsRestricted && !info.apps.some(a => a.id === key))
             .map(([,name]) => row(name, null, value('화면만 연결됨')))),
-        info.active.length ? fold('적용 항목', info.active.length + '개', () => info.active.map(a => lines(a))) : null,
+        info.active.length ? fold('준비한 항목', info.active.length + '개', () => info.active.map(a => lines(a))) : null,
         info.excluded.length ? fold('제외 사유', info.excluded.length + '개', () => info.excluded.map(a => lines(a, reasons.get(a.reason) ?? '적용되지 않음'))) : null,
         Array.isArray(tools) ? fold('선택한 라이블리 도구', tools.length + '개', () => selectedTools(tools)) : null,
       ];
