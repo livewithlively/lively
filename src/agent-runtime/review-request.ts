@@ -42,7 +42,7 @@ export const reviewersFor = (sender: string, review: Review): Promise<Taker[]> =
 export async function lastReview(sender: string, { app, name, fields }: Review, to: Choice = {}): Promise<ReviewRequest | null> {
   const row = (await itemsPool.query<Queued & { name: string; created_at: Date; updated_at: Date }>(`SELECT q.*,COALESCE(a.name,q.agent_key) AS name
     FROM agent_event_queue q LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
-    WHERE q.sender=$1 AND q.signal->>'kind'='request' AND q.origin->>'source'='person' AND q.app_id=$2 AND q.signal->>'name'=$3
+    WHERE q.sender=$1 AND q.signal->>'kind'='request' AND to_jsonb(q)->'origin'->>'source'='person' AND q.app_id=$2 AND q.signal->>'name'=$3
       AND q.signal->'fields'=$4::jsonb AND ($5::text IS NULL OR q.agent_key=$5) AND ($6::text IS NULL OR q.duty_key=$6)
     ORDER BY q.created_at DESC,q.id DESC LIMIT 1`, [sender, app, name, JSON.stringify(fields), to.agent ?? null, to.duty ?? null])).rows[0];
   if (!row) return null;
@@ -91,7 +91,7 @@ async function tell(where: string, id: string | number, event: string, ending: (
   const row = (await itemsPool.query<{ sender: string; app: string; fields: Signal["fields"]; state: string; name: string }>(`
     SELECT q.sender,q.app_id AS app,q.signal->'fields' AS fields,COALESCE(r.state,q.state) AS state,COALESCE(a.name,q.agent_key) AS name
     FROM agent_event_queue q LEFT JOIN org_agent_run r ON r.source_event=q.id LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
-    WHERE q.signal->>'kind'='request' AND q.origin->>'source'='person' AND ${where}`, [id])).rows[0];
+    WHERE q.signal->>'kind'='request' AND to_jsonb(q)->'origin'->>'source'='person' AND ${where}`, [id])).rows[0];
   if (!row) return;
   const { canRequestProductReview } = await import("../apps/product-events.js");
   const { getNotifyPrefs } = await import("../v6/notify-pref-store.js");
