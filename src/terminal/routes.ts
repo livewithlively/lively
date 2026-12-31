@@ -59,7 +59,7 @@ import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict, markLaunchFailed } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수) · #6999 시작하지 못한 세션의 목록 줄
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
-import { agentHistory, confirmAgentCopy, neverUsed, prepareEmptyHandoff, requireAgentReady, type AgentHandoff } from "../agent-runtime/session-agent-handoff.js";
+import { agentHistory, confirmAgentCopy, neverUsed, prepareEmptyHandoff, requireAgentReady, unopenedCopy, type AgentHandoff } from "../agent-runtime/session-agent-handoff.js";
 import { restoreKey, restoreSerial } from "./restore-line.js";   // #6827 — 자동 다시 열기와 같은 줄에 선다
 import { adoptVerdict, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
 import { foreignReportReply } from "../sessions/nested-harness.js";   // #6123 — 세션 안에서 띄운 다른 AI 의 보고는 박스의 것이 아니다
@@ -2324,6 +2324,9 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
         error.body?.code==="no_handoff_dialogue" && error.body.empty===true)) return prepareEmptyHandoff(st,pending,mapped);
     throw error;
   }
+  // codex 는 이어 열 때 기록에 적힌 모델로 뜨는데 문답만 담은 사본에는 그 기록이 없다. 원래 대화에서 마지막에 쓴 값을 설정으로 넘긴다.
+  if (st.harness === "codex" && next.last.model) st.flags = { ...st.flags, "--model": next.last.model, "--effort": next.last.effort };
+  if (!st.flags["--effort"]) delete st.flags["--effort"];
   await saveConverted(st, nodeId, st.harness, st.harness, labelOf, mapped, next, st.flags, pending);
   st.claude_session_id = next.convId;
   st.transcript_path = next.file;
@@ -2451,7 +2454,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const nodeCheck: ResumeCheck = mappedNodeId ? await resumeTranscriptCheck(id, st, mappedNodeId, nodeId) : "unknown";
       if (history.hideOriginals && nodeCheck === "absent" && !await neverUsed(st, mappedNodeId!)) throw missingAgentCopy();
       const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node", protectedHistory: history.hideOriginals }), req.body, mappedNodeId);
-      const modelPlan = restoreModelPlan(st, nodePlan, req.body);
+      const modelPlan = restoreModelPlan(st, nodePlan, req.body, await unopenedCopy(st, nodePlan.resume, history.pending));
       //  ⚠ 아래 승계(carryConvMapping·내구 맵)도 이 값을 쓴다 — 그게 맞다. «새 대화» 로 열었으면 그 세션은
       //   옛 대화를 **안 돌고 있으므로**, 새 세션 id → 옛 대화 uuid 를 적으면 거짓 매핑이다(#3891 의 adopt 판정이
       //   그걸 보고 «이 대화를 도는 세션» 이라고 답하게 된다). 옛 매핑 자체는 잃지 않는다 —
@@ -2644,7 +2647,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const boxCheck: ResumeCheck = mappedId ? await resumeTranscriptCheck(id, st, mappedId, null) : "unknown";
     if (history.hideOriginals && boxCheck === "absent" && !await neverUsed(st, mappedId!)) throw missingAgentCopy();
     const boxPlan = freshInsteadOfPicker(resumePlan({ mappedId, harness: st.harness || "claude", check: boxCheck, branch: "box", protectedHistory: history.hideOriginals }), req.body, mappedId);
-    const modelPlan = restoreModelPlan(st, boxPlan, req.body);
+    const modelPlan = restoreModelPlan(st, boxPlan, req.body, await unopenedCopy(st, boxPlan.resume, history.pending));
     if (boxCheck === "absent") logger.warn({ id, convId: mappedId }, "restore: 이어받을 대화가 이 기계에 없다 — 빈 피커 대신 새 대화로 연다(#3870)");
     //  #4694 — **같은 id 로 되살리나**(판정·근거는 restore-same-id.ts 머리말). 옛 판이 없다는 확답(goneVerdict === true)이
     //   있을 때만 — 강제(모름)는 종전대로 새 id 로 가서 옛 id 를 은퇴시킨다(살아 있었을 수 있는 옛 판을 브로커가 걷게).

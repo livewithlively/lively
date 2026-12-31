@@ -892,6 +892,27 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
+  test("N63 담당을 바꿔 다시 열어도 Codex 대화에서 마지막에 쓰던 모델과 추론 강도를 잇는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const pc=await computer(P+"-model"), key="model-"+P; await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    const say=(role,text)=>({type:"response_item",payload:{type:"message",role,content:[{type:role==="user" ? "input_text" : "output_text",text}]}}), turn=(model,effort)=>({type:"turn_context",payload:{turn_id:"t",cwd:"/w",model,...(effort ? {effort} : {})}});
+    const asked=[{type:"session_meta",payload:{id:"x",cwd:"/w"}},turn("gpt-6-sol","low"),say("user","첫 질문"),say("assistant","첫 답변")], first={"--model":"gpt-6-sol","--effort":"low"}, last={"--model":"gpt-6.2-sol","--effort":"high"};
+    const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
+    try {
+      for (const [body,flags,why] of [[rows(...asked,turn("gpt-6.2-sol","high"),say("user","다음 질문"),say("assistant","다음 답변")),last,"중간에 바꾼 값"],[rows(asked[0],turn("gpt-6.2-sol"),...asked.slice(2)),{"--model":"gpt-6.2-sol"},"강도를 정하지 않고 쓴 대화"],
+        [rows(...asked.filter(r=>r.type!=="turn_context")),first,"기록에 모델이 없으면 세션의 설정"]]) for (const undo of [false,true]) {
+        const s=await live(pc,{phase:null,cols:{harness:"codex",dir:"/w",flags:JSON.stringify(first)},said:kept(body)});
+        await changeSessionAgent({userId:P},s.id,key); await shelve(s); pc.rejectCreate=true;
+        try { await assert.rejects(open(s.id)); } finally { pc.rejectCreate=false; }
+        const {prepared}=(await getStored(s.id)).applied.agentHandoff; assert.ok(prepared);
+        if (undo) await changeSessionAgent({userId:P},s.id,null);   // 사본을 만든 뒤 원래 담당으로 돌아가도 같은 값으로 잇는다
+        const next=await open(s.id); assert.equal(input(next).resume,prepared); assert.deepEqual(input(next).flags,flags,why+(undo ? " · 되돌린 뒤" : ""));
+        // 사본으로 일한 다음부터는 그 기록에 모델이 적힌다. 종전대로 Codex가 기록에서 복원하게 둔다.
+        await ran(next,"1 second");
+        await shelve({id:next,c:pc}); const again=await open(next); assert.equal(input(again).resume,prepared); assert.equal(input(again).flags["--model"],undefined,"일한 다음에는 기록을 따른다");
+      }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+  });
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
     const {verifyDbToken}=await import(D+"/org/store/tokens.js");

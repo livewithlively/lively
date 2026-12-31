@@ -128,6 +128,18 @@ export async function neverUsed(s: SessionState, mapped: string): Promise<boolea
   try { await checkUnused(itemsPool, s, mapped, true); return true; } catch (e) { if (e instanceof HttpError) return false; throw e; }
 }
 
+/** 이어 열 대화가 문답만 옮겨 둔 사본이고 아직 그 사본으로 일한 적이 없나. 사본을 만든 뒤 시작한 요청이 없는지로 가린다.
+ * 읽기 전용과 비공개 대화는 요청을 이력에 남기지 않으므로, 담당 전환을 기다리는 동안이 아니면 아니라고 답한다. */
+export async function unopenedCopy(s: SessionState, resume: string | undefined, pending: AgentHandoff | undefined): Promise<boolean> {
+  if (!resume || s.harness !== "codex") return false;
+  if (pending) return true;
+  if (s.read_only || s.incognito) return false;
+  return !!(await itemsPool.query(`SELECT 1 FROM org_session_conv c WHERE c.tenant_id=$1 AND c.box_id=$2 AND c.conv_uuid=$3 AND c.whole IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$4 AND r.started_at>c.first_seen
+        AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$4),$2))`,
+    [workspace(), s.id, resume, s.owner])).rowCount;
+}
+
 /** 빈 실행의 원본 번호는 그대로 보관하고 새 실행으로는 넘기지 않는다. */
 export async function prepareEmptyHandoff(original: SessionState, pending: AgentHandoff, source: string | null) {
   await withTx(async db => {
