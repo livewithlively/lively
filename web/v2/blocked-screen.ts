@@ -6,14 +6,17 @@ import { openAppProperties } from './app-properties.js';
 import { appByKey } from './apps.js';
 
 const appName = (key: string): string => viewOf(key)?.title || appByKey(key)?.title || (key === 'browser' ? '웹 브라우저' : '이 화면');
+/** 앱은 켜져 있고 이 기능만 꺼졌을 때 부르는 이름. 화면 이름이 앱 이름과 같은 것만 적는다. */
+const FEATURES: Record<string, string> = { agents: '담당과 업무' };
 const screenName = (screen: string): string => appByKey(screen)?.title || appName(rendererOwner(screen, ''));
 
 /** 막힌 화면의 이름. 열 수 있는 화면이면 빈 값이다. */
 export const blockedTitle = (screen: string): string => productOn(state.me, screen) ? '' : screenName(screen);
 
 export function blockedScreen(screen: string): HTMLElement {
-  const app = rendererOwner(screen, ''), title = appName(app), part = screenName(screen);
+  const app = rendererOwner(screen, ''), title = appName(app);
   const item = state.me?.product_apps?.find((p: { id: string; enabled: boolean }) => p.id === app);
+  const part = item?.enabled && FEATURES[screen] || screenName(screen);
   const box = (...kids: unknown[]): HTMLElement => el('div', { class: 'pn-empty', 'data-blocked': screen }, ...kids) as HTMLElement;
   if (!item) return box(el('b', { text: josa(part, '은') + ' 이 워크스페이스에서 제공하지 않습니다' }));
   // 앱 전체는 앱을 켤 권한이 있는 구성원이, 앱 안의 기능은 관리자만 켠다. 서버가 켤 때 보는 권한과 같다.

@@ -16,6 +16,7 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 import { activeConversationMember, agentContextMd, agentSkillOf, resolveSessionAgent, sessionAgentState } from "../v6/record/session-agent.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
+import { openerApp } from "../apps/session-apps.js";
 import { directConversation, directPersonRequest, matchesSessionHarness, personalMemoryCaller } from "./session-agent-access.js";
 
 async function requireOn(): Promise<void> {
@@ -154,9 +155,12 @@ const sessionAgent: Capability = {
         note:available ? "대화를 다시 열면 새 담당이 문답을 이어받습니다." : "지금은 새 담당에게 대화를 맡길 수 없습니다." };
     }
     if (recoveryOnly) throw new HttpError(409,"대화의 담당이나 상태가 바뀌었습니다. 다시 확인해 주세요.");
-    if (!key) return { session, agent:null, default:true, usable:false, note:"이 웍스의 기본 담당이 아직 없습니다." };
-    if (!usable) return { session, agent: { key }, default: followsDefault, usable: false,
-      note: "이 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 담당을 확인해 주세요." };
+    const app = await openerApp(session);
+    const opened = app ? { app } : {};
+    if (!key) return { session, ...opened, agent:null, default:true, usable:false, note:"이 웍스의 기본 담당이 아직 없습니다." };
+    if (!usable) return { session, ...opened, agent: { key }, default: followsDefault, usable: false,
+      note: followsDefault ? "기본 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 이 대화는 담당 없이 본인 권한으로 이어집니다."
+        : "이 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 담당을 확인해 주세요." };
     const a = (await itemsPool.query(`SELECT key, name, stage FROM agent WHERE key = $1`, [key])).rows[0] as { key: string; name: string; stage: string } | undefined;
     if (pending) throw new HttpError(403,"대화를 연 사람만 새 담당을 확인할 수 있습니다.");
     if (typeof input.skill === "string" && input.skill.trim()) {
@@ -164,7 +168,7 @@ const sessionAgent: Capability = {
       if (!sk) throw new HttpError(404, `에이전트 '${key}' 의 스킬 '${input.skill.trim()}' 이 없다`);
       return { session, agent: a ?? { key }, skill: sk };
     }
-    return { session, agent: a ?? { key }, default: followsDefault, usable: true,
+    return { session, ...opened, agent: a ?? { key }, default: followsDefault, usable: true,
       context_md: await agentContextMd(key, member, session, await personalContext(user, ctx, session)) };
   },
 };

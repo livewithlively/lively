@@ -49,7 +49,7 @@ export async function openConversationSession(input: CreateInput, member: string
   if (previousId) {
     // 호출자가 소유를 확인한 원본만 잇는다. 초대받은 사람이 사본을 만들면 자기 설정으로 연다.
     if (input.sessionAssets || input.agentKey || previousId === pre.id) throw new HttpError(400, "이어 열 대화를 확인해 주세요.");
-    if (!input.appId && input.kind === "human") {
+    if (input.kind === "human" || input.kind === "app") {
       const { sessionAgentOf } = await import("../v6/record/session-agent.js");
       input.agentKey = await sessionAgentOf(previousId,member) ?? undefined;
       const previous = await readPreferences(previousId,member);

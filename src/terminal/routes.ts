@@ -2557,6 +2557,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // 노드 복원은 중앙 복원의 인스턴스 등록·치움 승계 단계를 지나지 않는다.
       if (carried) await carrySessionParticipation(id, session.id).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 대화 참여 승계 실패"));
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
+      // 앱이 연 대화는 실행 범위를 따로 저장하지 않으므로 위의 승계를 지나지 않는다.
+      if (carried && input.appId) await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+        .catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 담당 승계 실패"));
       //  컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고 옛 id 의 줄에 남아 있을 수 있다(box-live deliverQueued). 새 id 로 넘기고 그 컴퓨터로 전한다.
       try {
         const [{ carryOutbox }, { deliverQueued }] = await Promise.all([import("../sessions/session-outbox.js"), import("../agent-runtime/box-live.js")]);

@@ -208,17 +208,20 @@ export interface SessionProjectContext {
 }
 
 /** 처음부터 미지정인 대화는 execution_session 없이 시작한다. 세션 시작 당시 확인한 본인의
- * 일반 대화와 상시 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
-async function unboundConversation(id: string, owner: string): Promise<"conversation" | "schedule" | null> {
+ * 일반 대화, 앱이 연 대화, 상시 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
+type Unbound = "conversation" | "app" | "schedule";
+async function unboundConversation(id: string, owner: string): Promise<Unbound | null> {
   const r = await itemsPool.query(`SELECT e.purpose FROM session_entry e
     WHERE e.tenant_id=${TENANT_DEFAULT_EXPR} AND e.session_id=$1 AND e.owner=$2
-      AND ((e.source IN ('web','cli','local','project') AND e.purpose='conversation') OR (e.source='schedule' AND e.purpose='schedule'))
-      AND e.app_id IS NULL AND e.continued_by IS NULL
+      AND ((e.source IN ('web','cli','local','project') AND e.purpose='conversation' AND e.app_id IS NULL)
+        OR (e.source='app_call' AND e.purpose='app' AND e.app_id IS NOT NULL)
+        OR (e.source='schedule' AND e.purpose='schedule' AND e.app_id IS NULL))
+      AND e.continued_by IS NULL
       AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=e.tenant_id AND x.id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=e.tenant_id AND t.session_id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=e.tenant_id AND s.id=e.session_id
-        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS NOT NULL))`, [id, owner]);
-  return (r.rows[0]?.purpose as "conversation" | "schedule" | undefined) ?? null;
+        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS DISTINCT FROM e.app_id))`, [id, owner]);
+  return (r.rows[0]?.purpose as Unbound | undefined) ?? null;
 }
 
 const ownToken = (u: LivelyUser, id: string): boolean => !!u.userId && !u.appId && !u.appServer && u.toolCeiling == null &&
@@ -304,14 +307,14 @@ export async function sessionProjectContext(
       if (revision !== knownGuideRevision) base.run_guide = {revision, body:text};
       return base;
     }
-    const [guide, purpose, preferences] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : "conversation" as const,
+    const [guide, purpose, preferences] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : unbound,
       readPreferences(id, me)]);
     handled = purpose === null;
     if (purpose) {
       // 소속이 정해지지 않은 세션은 별도 프로젝트 본문이 없다. 실제 소유자의 대화가
       // 확인되면 역할도 같은 판에 넣어 기본 담당과 직접 지정한 담당의 전달 경로를 맞춘다.
       const state=!current ? await getSessionState(id) : null;
-      const role=state && state.owner===me && !state.incognito && !state.read_only && !state.app_id
+      const role=state && state.owner===me && !state.incognito && !state.read_only
         ? await roleForSession() : "";
       const {revision,text} = conversationGuide(guide,purpose,preferences,role);
       if (base.changed || revision !== knownGuideRevision) base.run_guide = {revision, body:text};

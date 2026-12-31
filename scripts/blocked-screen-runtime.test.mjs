@@ -21,7 +21,7 @@ await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTit
     return reply({ kind: u.searchParams.get('kind'), id: u.searchParams.get('id'), title: '', groups: [] });
   };
   const item = (id, enabled, modules = {}) => ({ id, enabled, modules });
-  const me = (scopes) => ({ userId: 'fixture', scopes, product_apps: [item('builder', false), item('connect', false), item('browser', true, { passwords: false }), item('projects', true, { agile: false })] });
+  const me = (scopes) => ({ userId: 'fixture', scopes, product_apps: [item('builder', false), item('connect', false), item('browser', true, { passwords: false }), item('projects', true, { agile: false }), item('agent-record', true, { agents: false })] });
   const show = (screen, scopes) => {
     UI.state.me = me(scopes);
     const box = UI.blockedScreen(screen);
@@ -36,6 +36,7 @@ await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTit
   // B2
   check(lines(show('passwords', all)).startsWith('웹 브라우저의 암호 관리가 꺼져 있습니다 / 앱 속성에서 켤 수 있습니다.'), lines(show('passwords', all)));
   check(lines(show('agile', all)).startsWith('프로젝트의 계획이 꺼져 있습니다 / '), lines(show('agile', all)));
+  check(lines(show('agents', all)).startsWith('에이전트의 담당과 업무가 꺼져 있습니다 / 앱 속성에서 켤 수 있습니다.'), lines(show('agents', all)));
   // B3
   check(lines(show('builder', reader)) === '앱빌더가 꺼져 있습니다 / ‘지식과 메모리’ 권한이 있는 구성원이 앱 속성에서 켤 수 있습니다. / 저장한 내용은 그대로 있습니다.', lines(show('builder', reader)));
   check(lines(show('passwords', member)) === '웹 브라우저의 암호 관리가 꺼져 있습니다 / 워크스페이스 관리자가 앱 속성에서 켤 수 있습니다. / 저장한 내용은 그대로 있습니다.', lines(show('passwords', member)));
@@ -43,7 +44,7 @@ await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTit
   check(lines(show('previews', all)) === '미리보기는 이 워크스페이스에서 제공하지 않습니다', lines(show('previews', all)));
   check(['builder', 'passwords', 'agile', 'browser'].map(UI.blockedTitle).join() === '앱빌더,암호 관리,계획,', '창 이름 ' + ['builder', 'passwords', 'agile', 'browser'].map(UI.blockedTitle).join());
   // B1 · B2 단추는 그 앱의 속성 창을 연다.
-  for (const [screen, id] of [['builder', 'builder'], ['passwords', 'browser'], ['agile', 'projects']]) {
+  for (const [screen, id] of [['builder', 'builder'], ['passwords', 'browser'], ['agile', 'projects'], ['agents', 'agent-record']]) {
     asked.length = 0;
     click(show(screen, all), '앱 속성 열기');
     await wait();

@@ -1,5 +1,6 @@
 // 새 대화와 기존 대화는 같은 후보 목록을 쓴다. 기존 담당은 사람이 이 창에서 저장할 때만 바뀐다.
 import { api, el, toast } from '../core.js';
+import { openAppProperties } from './app-properties.js';
 import { openSessionAssets, restartGuide } from './session-assets.js';
 import { button, dialog, draft, group, loading, mayLeave, none, notice, row, select, value, type Opt } from '../settings-ui.js';
 
@@ -32,6 +33,8 @@ interface CurrentAgent {
   can_restore_agent?: boolean;
   archived?: boolean;
   agent: { key: string } | null;
+  /** 앱이 연 대화라면 그 앱. 담당은 열 때 정하고 도구는 이 앱의 것만 쓴다. */
+  app?: { id: string; title: string };
 }
 
 interface SessionAgentActions {
@@ -64,8 +67,16 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     const assigned = agents.find(a => a.key === current.agent?.key);
     const unusable = current.usable === false || (!current.default && !assigned);
     const active = unusable ? undefined : current.default ? base : assigned;
-    const name = unusable ? '요청 불가' : active?.name || '기본 담당';
+    // 기본 담당을 따르는 대화는 그 담당이 멈춰도 본인 권한으로 이어진다. 막힌 것은 직접 고른 담당뿐이다.
+    const bare = unusable && current.default && !current.handoff_pending;
+    const name = bare ? '없음' : unusable ? '요청 불가' : active?.name || '기본 담당';
+    const why = !unusable ? null : notice('warn', bare
+      ? (current.agent ? '기본 담당에게 지금은 요청할 수 없습니다.' : '이 워크스페이스에 기본 담당이 없습니다.') + ' 이 대화는 담당 없이 본인 권한으로 이어집니다.'
+      : '이전에 고른 담당에게 지금은 요청할 수 없습니다.');
     const archived = current.archived ?? !!actions.archived;
+    const app = current.app;
+    const appRow = app ? row(app.title, { sub: '이 앱의 도구만 쓰는 대화' }, button('앱 속성', () =>
+      openAppProperties({ kind: 'installed', id: app.id }, session, () => win.close()))) : null;
     // 보관한 대화는 읽기만 한다. 아직 새 담당으로 열지 못한 대화에만 재개와 원래 배정 복구를 제공한다.
     if (current.handoff_pending || archived) {
       const previous = current.previous_agent;
@@ -110,18 +121,34 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
       const restore = button('되돌리기', () => apply(true));
       win.body.replaceChildren(group('', null,
         row(current.handoff_pending ? '새 담당' : '현재 담당', null, value(name)),
+        appRow,
         current.handoff_pending && !unusable && actions.reopen ? row('이 대화', null, reopen) : null,
         canUndo ? row(prior ? '이전 담당 · ' + prior.name : '이전 담당', null, restore) : null,
       )!, status);
-      if (unusable) win.body.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
+      if (why && !(bare && archived)) win.body.append(why);
       if (failure) win.body.append(notice('bad', failure));
       //  여는 데 실패하면 apply 가 이 화면을 까닭과 함께 다시 그린다 — 그때는 사람이 [다시 열기]와 [되돌리기] 중에 고른다.
       if (resume && reopen.isConnected) void apply(false);
       return;
     }
+    const open = (tab: string): void => {
+      if (!active) return;
+      mayLeave(win.root, () => {
+        win.close();
+        location.hash = '#/agents/' + encodeURIComponent(active.key) + '?tab=' + tab;
+      });
+    };
+    const more = active ? [row('업무와 실행 이력', null, button('열기', () => open('work'))),
+      row('담당 설정', null, button('열기', () => open('settings')))] : [];
+    if (appRow) {
+      win.body.replaceChildren(group('', null,
+        row('현재 담당', null, value(name)), appRow,
+        row('담당 변경', null, value('이 대화에서는 바꿀 수 없음')), ...more)!);
+      if (why) win.body.append(why);
+      return;
+    }
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
-    // 서버가 실제로는 기본 담당으로 응답해도 usable=false와 함께 이전 배정의 키를 남긴다.
-    const stale = unusable && (!current.default || !!current.agent?.key);
+    const stale = unusable && !bare;
     if (stale) choices.unshift(['@unavailable', '요청 불가']);
     // 기본 담당을 직접 맡긴 대화도 목록에서는 같은 줄이다.
     const start = stale ? '@unavailable' : current.default || assigned === base ? '' : assigned!.key;
@@ -166,21 +193,12 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
         '볼 수 있는 문답만 이어지고 원본은 보관됩니다. 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 적용합니다.'));
     }, { label: '담당 에이전트' });
     if (stale) selector.options[0].disabled = true;
-    const open = (tab: string): void => {
-      if (!active) return;
-      mayLeave(win.root, () => {
-        win.close();
-        location.hash = '#/agents/' + encodeURIComponent(active.key) + '?tab=' + tab;
-      });
-    };
     host.append(group('', null,
       row('현재 담당', null, value(name)),
       row('이 대화의 앱과 도구', null, button('확인', () => openSessionAssets(session), '', { label: '이 대화의 앱과 도구 확인' })),
       agents.length || stale ? row('담당 변경', null, selector) : none('요청할 수 있는 에이전트가 없습니다.'),
-      active ? row('업무와 실행 이력', null, button('열기', () => open('work'))) : null,
-      active ? row('담당 설정', null, button('열기', () => open('settings'))) : null,
-    )!);
-    if (unusable) host.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
+      ...more)!);
+    if (why) host.append(why);
     if (failure) host.append(notice('bad', failure));
     host.append(impact, error);
     win.body.replaceChildren(host);

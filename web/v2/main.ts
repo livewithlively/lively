@@ -41,8 +41,7 @@ import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-des
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, sectionShown, setLaunchpadContext } from './apps.js';
 import { setProductMarks, showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, productTabTitle, readProductMarks, rendererOwner, routeScreen, type ProductSection } from '../lib/product-routes.js';
-import { openAppProperties } from './app-properties.js';
+import { productLocation, productOn, productTabTitle, readProductMarks, routeScreen, type ProductSection } from '../lib/product-routes.js';
 import { blockedScreen, blockedTitle } from './blocked-screen.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -3973,14 +3972,6 @@ window.addEventListener('lively:app-enabled', (event: Event) => {
   }
 });
 
-/** 꺼 둔 기능이면 그 앱의 속성에서 상태를 보고 켤 수 있게 잇는다. */
-function blockedScreen(screen: string): HTMLElement {
-  const app = rendererOwner(screen, '');
-  const known = !!state.me?.product_apps?.some((item: { id: string }) => item.id === app);
-  return el('div', { class: 'pn-empty', 'data-blocked': screen },
-    el('p', { text: known ? '이 워크스페이스에서 꺼 둔 기능입니다. 저장한 내용은 그대로 있습니다.' : '이 워크스페이스에서 사용할 수 없는 화면입니다.' }),
-    known ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '앱 속성', onclick: () => openAppProperties({ kind: 'installed', id: app }) }) : null);
-}
 export function v2Toast(msg: string): void { toast(msg); }
 // 지금 열려 있는 **세션 탭**의 세션 id 들(#1683 후속2) — '현재 열린 탭 모두 적용' 이 이걸 대상으로 삼는다.
 //  세션 탭만 골라낸다(홈·프로젝트·앱 탭은 하네스가 없다). chat 핸들이 곧 그 탭이 붙어 있는 세션이다.

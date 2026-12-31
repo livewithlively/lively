@@ -52,6 +52,13 @@ export async function listAttachedApps(sessionId: string): Promise<SessionAppRow
   return r.rows.map(rowOf);
 }
 
+/** 이 대화를 연 앱. 앱이 연 대화는 따로 붙이지 않아도 그 앱에 연결돼 있고 그 앱의 도구만 쓴다. */
+export async function openerApp(sessionId: string): Promise<{ id: string; title: string } | null> {
+  const r = await itemsPool.query<{ id: string; title: string }>(`SELECT s.app_id AS id, COALESCE(a.title, s.app_id) AS title
+    FROM org_session_state s LEFT JOIN org_app a ON a.id=s.app_id WHERE s.id=$1 AND s.app_id IS NOT NULL`, [sessionId]);
+  return r.rows[0] ?? null;
+}
+
 /**
  * 붙인다 — 이미 붙어 있으면 그대로(멱등), 뗐던 것이면 되살린다. 돌려주는 값 = 이번에 새로 붙었나(또는 붙인 사람이 바뀌었나).
  *  #4684 — 붙어 있는 것을 **다른 사람**이 다시 붙이면 붙인 사람을 그 사람으로 바꾼다. 앱 폴더는 붙인 사람의 동의를 근거로 하므로(
@@ -339,7 +346,7 @@ export async function requireAttachedApp(
   } else if (attached.length === 1) {
     appId = attached[0].app_id;
   } else if (!attached.length) {
-    throw new HttpError(403, "이 세션에 붙은 앱이 없습니다 — store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 씁니다. 사람에게 앱을 붙일지 물어보세요");
+    throw new HttpError(403, "이 세션에 붙은 앱이 없습니다. store_* 는 앱 화면, 앱이 연 대화, 앱이 붙은 세션에서만 씁니다. 사람에게 앱을 붙일지 물어보세요");
   } else {
     throw new HttpError(400, `이 세션에 앱이 여럿 붙어 있습니다(${attached.map((a) => a.app_id).join(", ")}) — app_id 를 지정하세요`);
   }

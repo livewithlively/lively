@@ -6106,7 +6106,7 @@
   "rest": [
    "POST /api/ui/store/:table/insert"
   ],
-  "input_hash": "1f7a29d68f8b2c5d"
+  "input_hash": "7e6644fccf726127"
  },
  {
   "name": "store_query",
@@ -6116,7 +6116,7 @@
   "rest": [
    "POST /api/ui/store/:table/query"
   ],
-  "input_hash": "094b8c19436a2a16"
+  "input_hash": "de235637c093d9cb"
  },
  {
   "name": "store_update",
@@ -6126,7 +6126,7 @@
   "rest": [
    "POST /api/ui/store/:table/update"
   ],
-  "input_hash": "5182fe7252d01790"
+  "input_hash": "877c32ff395e826b"
  },
  {
   "name": "store_delete",
@@ -6136,7 +6136,7 @@
   "rest": [
    "POST /api/ui/store/:table/delete"
   ],
-  "input_hash": "17e2cc4c8f0c071d"
+  "input_hash": "60db4f1f6bd415a1"
  },
  {
   "name": "store_sql",
@@ -6146,7 +6146,7 @@
   "rest": [
    "POST /api/ui/store/sql"
   ],
-  "input_hash": "e7aee028486226d7"
+  "input_hash": "ec8b8039d3d3a538"
  },
  {
   "name": "store_sql_batch",
@@ -6156,7 +6156,7 @@
   "rest": [
    "POST /api/ui/store/sql/batch"
   ],
-  "input_hash": "2a1faf718f68c758"
+  "input_hash": "6843deeb83c483e7"
  },
  {
   "name": "store_tables",
@@ -6166,7 +6166,7 @@
   "rest": [
    "GET /api/ui/store/tables"
   ],
-  "input_hash": "5e3516baa81e01e2"
+  "input_hash": "2531f26df7ea6ff0"
  },
  {
   "name": "app_sql_stats",

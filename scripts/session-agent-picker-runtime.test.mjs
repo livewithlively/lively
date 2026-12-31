@@ -99,8 +99,9 @@ async function run() {
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent' && opts.cache === 'no-store') assignmentReads++;
     if (path === '/api/ui/session-agent') return reply({
-      session: 'my-session', default: !assigned || mode === 'empty', agent: assigned && assigned !== 'liv' ? agents[1] : agents[0], context_md: '내부 실행 안내문',
-      usable: assigned !== 'stale',
+      session: 'my-session', default: !assigned, context_md: '내부 실행 안내문',
+      agent: assigned && assigned !== 'liv' ? agents[1] : mode === 'no-default' ? null : agents[0],
+      usable: assigned ? assigned !== 'stale' : !['default-stopped', 'no-default'].includes(mode),
     });
     if (path === '/api/ui/session-agent/attach' || path === '/api/ui/session-agent/detach') {
       const req = JSON.parse(opts.body);
@@ -115,6 +116,7 @@ async function run() {
       if (mode === 'denied') return reply({ agents }, 403);
       if (mode === 'empty') return reply({ agents: [] });
       if (mode === 'only-default') return reply({ agents: [agents[0]] });
+      if (['default-stopped', 'no-default'].includes(mode)) return reply({ agents: [agents[1]] });
       if (mode === 'retry') { mode = 'normal'; return reply({}, 503); }
       if (mode === 'pending') {
         pendingAgents++;
@@ -534,6 +536,16 @@ async function run() {
   check(orphan?.value === '@unavailable' && orphan.options.length === 2, '다른 후보가 없어도 현재 배정을 구분해서 표시');
   if (orphan) await save(orphan, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '다른 후보가 없어도 기존 배정을 해제');
+  // 기본 담당을 따르는 대화는 그 담당이 멈춰도 막히지 않는다. 막힌 담당처럼 적지 않고 담당 없이 이어진다고 알린다.
+  for (const [state, why] of [['default-stopped', '기본 담당에게 지금은 요청할 수 없습니다.'], ['no-default', '이 워크스페이스에 기본 담당이 없습니다.']]) {
+    mode = state;
+    const none = await edit(), wrote = writes.length, text = panel().textContent;
+    check(text.includes('현재 담당없음') && text.includes(why + ' 이 대화는 담당 없이 본인 권한으로 이어집니다.') && !text.includes('요청 불가'), state + ' 표시 ' + text);
+    check(none.value === '' && [...none.options].map(o => o.value).join() === ',reviewer', state + '에서도 다른 담당을 고를 수 있음');
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    await until(() => !panel(), '바꾸지 않고 닫기');
+    check(writes.length === wrote && !assigned, state + '에서 열어 보기만 하면 바뀌지 않음');
+  }
   return { phone, checks, failures };
 }
 

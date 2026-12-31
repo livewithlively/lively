@@ -2039,7 +2039,7 @@ function viewerPart(ctx: PartCtx): Part {
 }
 
 // ══ 앱 — 이 칸은 런처 ════════════════════════════════════════════════════════
-//  #1780 v2.1 에선 화면 앱을 AppInstance 상단 탭(#/i/:id)으로, headless 앱을 앱 세션 탭으로만 열었다(앱 UI 를 이 칸에
+//  #1780 v2.1 에선 화면 앱을 AppInstance 상단 탭(#/i/:id)으로, 화면이 없는 앱을 대화 탭으로만 열었다(앱 UI 를 이 칸에
 //  끼우면 한 실행이 top-level 앱이기도, 세션의 부품이기도 해서 앱 개념이 둘로 갈린다는 이유).
 //  #4225(9/21 회의) — 앱의 자리가 바뀌었다: **세션이 먼저 있고 앱은 그 세션에 붙는다.** 그래서 세션을 보고 있을 때
 //   화면·데이터가 있는 앱을 누르면 **지금 세션에 붙고 곁칸에 그 앱 탭이 생겨 켜진다**(session-app-pane.ts). 이 칸은 여전히
@@ -2061,7 +2061,7 @@ function appsPart(ctx: PartCtx): Part {
   const list = async (): Promise<void> => {
     root.replaceChildren(el('p', { class: 'pn-fine', text: '불러오는 중…' }));
     // ai-session은 OS의 기본 새 작업/세션 진입이 이미 정본이다. 설치 앱 목록에 중복 런처로 노출하지 않는다.
-    //  분류체계 빌트인은 위키의 「분류 편집」 화면이다(#6689) — 여기 서면 화면 대신 앱 세션이 열린다.
+    //  분류체계 빌트인은 위키의 「분류 편집」 화면이다(#6689) — 여기 서면 화면 대신 대화가 열린다.
     const apps = (await listSessionApps()).filter((a) => a.id !== 'ai-session' && !(a.system && a.id === 'taxonomy'));
     if (ctx.dead()) return;
     if (!apps.length) {
@@ -2077,12 +2077,12 @@ function appsPart(ctx: PartCtx): Part {
       const attachable = (hasAppScreen(a) || a.tables.length > 0) && !a.system;
       const openTab = (): void => { if (hasUi) void openInstalledApp(a, projectId); else void openAppSession(a.id, { title: a.title, projectId, anchor: tile }); };   // #6023 컴퓨터 고르기 창은 그 칸에 붙는다
       const tile = el('button', { class: 'pn-app', type: 'button',
-        title: attachable ? '지금 보고 있는 세션 오른쪽에서 엽니다(세션이 없으면 위쪽 탭으로 엽니다)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱 전용 AI 세션을 엽니다',
+        title: attachable ? '지금 보고 있는 세션 오른쪽에서 엽니다(세션이 없으면 위쪽 탭으로 엽니다)' : hasUi ? '상단 탭에서 앱 화면을 엽니다' : '상단 탭에서 이 앱의 도구만 쓰는 대화를 엽니다',
         onclick: () => { if (attachable && ctx.curSession()) void attach(a); else openTab(); } },
         el('span', { class: 'pn-app-ic' }, pnIcon(hasUi ? 'apps' : 'chat', 'pn-i')),   // #4233 앱 = 레일의 앱과 같은 각진 사각 넷
         el('b', { text: a.title }),
-        el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '앱 세션 탭' }));
-      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 앱 세션) · 고칠 수 있는 사람
+        el('span', { class: 'pn-fine', text: attachable ? '세션에 붙이기' : hasUi ? '앱 탭' : '대화 탭' }));
+      // #3784 우클릭 — 붙이기 · 열기(앱 화면 / 대화) · 고칠 수 있는 사람
       bindCtx(tile, () => ({
         title: a.title, sub: hasUi ? '앱 화면' : '세션 목록',
         rows: [
