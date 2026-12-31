@@ -252,14 +252,17 @@ export function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) 
   return restoreSerial.run(restoreKey(id),()=>changeAssignment(user,id,fixed));
 }
 
-/** guest는 초대받은 사람이 본인 배정만 뗀 것이다. */
+/** guest는 초대받은 사람이 부른 것이다. 본인 배정이 있으면 그것만 떼고, 대화의 담당은 그대로다. */
 interface AssignmentChange { changed:boolean; bumped:boolean; archived:boolean; restart_required:boolean; handoff_pending:boolean; guest?:true }
 
 async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Promise<AssignmentChange> {
   const member=user.userId;
   const unchanged:AssignmentChange={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
   const priorFixed=await sessionAgentOf(id,member);
-  if (!fixed && !priorFixed) return unchanged;
+  if (!fixed && !priorFixed) {
+    const s=await getSessionState(id);
+    return s && s.owner!==member ? {...unchanged,guest:true} : unchanged;
+  }
   const [old,choice,initial]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member),getSessionState(id)]);
   // 한 대화의 담당은 대화를 연 사람이 정한다. 초대받은 사람은 예전에 붙여 둔 본인 배정만 떼고, 대화의 실행 설정과 인계 상태는 그대로 둔다.
   if (initial && initial.owner!==member) {

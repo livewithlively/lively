@@ -98,8 +98,8 @@ const deaf={read:()=>{ throw Error("바쁩니다"); }}, later=o=>{ let n=0; retu
 
 let n=0;
 /** 그 컴퓨터에서 도는 세션. phase가 null이면 훅이 이 서버에 알린 것이 없다. cols는 행에 적을 값, seen은 목록에 실릴 값이다. */
-async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true}={}) {
-  const id=`box-${P}-${++n}`, conv=randomUUID(), s={id,conv,c};
+async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true,id=`box-${P}-${++n}`}={}) {
+  const conv=randomUUID(), s={id,conv,c};
   const v={owner:P,harness:"claude",node_id:c.id,claude_session_id:conv,root_key:"shared",subpath:folder,kind:"human",created:1,...cols};
   if (v.owner) await sql(`INSERT INTO org_session_state(id,${Object.keys(v).join()}) VALUES ($1,${Object.keys(v).map((_,i)=>"$"+(i+2)).join()})`,[id,...Object.values(v)]);
   if (recorded) await appendSessionLog({nodeId:c.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P});
@@ -798,7 +798,8 @@ try {
         const left=await call("session_agent_detach",guest);
         assert.deepEqual([left.status,left.detached,left.handoff_pending,left.restart_required],[200,true,false,false]); assert.match(left.note,/대화를 연 사람이 정한 그대로/);
         assert.equal(await sessionAgentOf(id,guest),null); assert.equal(await owners(),before,"주인의 실행 설정과 인계 상태를 건드리지 않는다");
-        assert.equal((await call("session_agent_detach",guest)).detached,false); assert.equal((await call("session_agent",guest)).own_agent,undefined);
+        const none=await call("session_agent_detach",guest); assert.equal(none.detached,false); assert.match(none.note,/붙여 둔 담당이 없습니다\. 이 대화의 담당은 대화를 연 사람이 정한 그대로/,"뗄 것이 없어도 대화의 담당이 바뀐다고 하지 않는다");
+        assert.equal((await call("session_agent",guest)).own_agent,undefined);
         for (const name of ["session_agent","session_agent_attach","session_agent_detach"]) assert.equal((await call(name,stranger,{agent:next})).status,403,"초대받지 않은 사람은 보지도 못한다");
       }
       assert.equal((await call("session_agent",P)).can_restore_agent,true,"대화를 연 사람은 종전대로 되돌릴 수 있다");
@@ -913,7 +914,17 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
-  test("N64 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 열 때의 담당으로 그대로 연다",async()=>{
+  test("N64 이번 요청에만 적용할 답변 방식은 그 요청과 함께 한 번만 보내고, 다음 요청이나 대화의 설정에 남기지 않는다",async()=>{
+    const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js");
+    const pc=await computer(P+"-once"), s=await live(pc,{phase:null,cols:{dir:"/w"},id:"box-"+P+"-"+randomBytes(4).toString("hex")}), say=(text,o={})=>press("POST","sessions/"+s.id+"/prompt",{text,...o});
+    const before=JSON.stringify(await readPreferences(s.id,P)), sent=()=>heard(s,"sendKeys").map(h=>h.args.text);
+    await say("매출을 정리해 주세요",{request_settings:{response:"표로 답해 주세요"}}); await say("한 달 더 보태 주세요"); await say("다시 표로",{request_settings:{response:"  "}});
+    assert.deepEqual(sent(),["매출을 정리해 주세요\n\n[이번 요청에만 적용할 답변 방식]\n표로 답해 주세요","한 달 더 보태 주세요","다시 표로"]);
+    assert.equal(JSON.stringify(await readPreferences(s.id,P)),before,"대화에 저장한 답변 방식은 그대로다");
+    for (const [text,settings,why] of [["  ",{response:"짧게"},/요청문을 함께 입력/],["물음",{response:"가".repeat(501)},/./],["물음",{tools:["write"]},/./]]) await assert.rejects(say(text,{request_settings:settings}),why);
+    assert.equal(sent().length,3,"잘못 적은 설정으로는 요청을 보내지 않는다");
+  });
+  test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 열 때의 담당으로 그대로 연다",async()=>{
     const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
     const pc=await computer(P+"-default"), first="first-"+P, next="next-"+P, harness="claude";
