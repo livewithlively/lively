@@ -29,6 +29,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   } };
   const triggers = { agent: 'agent-a', editable: true, apply_allowed: false, triggers: [rule],
     management: { independent: false, requested_by: 'demo' },
+    blocked: [{ trigger: 'rule', reason: '하루 실행 상한에 도달해 시작하지 않았습니다.', count: 3 }, { trigger: 'old', reason: '다른 규칙의 이유입니다.', count: 9 }],
     sources: [{ app: 'news', title: '새 소식', events: [{ key: 'added', title: '글이 올라왔습니다.' }],
       requests: [{ key: 'review', title: '내용 검토' }] }],
     connections: [{ kind: 'slack', key: 'slack:member', label: '메신저 연결', on: false,
@@ -89,6 +90,8 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
     !row('하루 요약').textContent.includes('지난번'), '업무마다 다음 예약과 지난 결과, 멈춘 까닭을 표시');
   check(!/0 9 \* \*|\badded\b|\bnews\b|\bweekly\b/.test(root.textContent), '예약과 앱의 내부 값은 목록에 표시하지 않음');
   check(row('새 소식 · 글이 올라왔습니다.')?.textContent.includes('주간 점검'), '호출 규칙에는 이어지는 업무를 표시');
+  check(row('새 소식 · 글이 올라왔습니다.').textContent.includes('최근 7일 호출 3건: 하루 실행 상한에 도달해 시작하지 않았습니다.') &&
+    !root.textContent.includes('다른 규칙의 이유입니다.'), '시작하지 못한 호출은 그 규칙에만 건수와 이유를 표시');
   check(root.textContent.includes('메신저 연결') && root.textContent.includes('수신 중지') && !root.querySelector('a[href^="https:"]'),
     '기존 호출 연결과 중지 이유, 외부 이동 방지');
   check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');

@@ -79,7 +79,8 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
         const link = state.get('trigger:' + r.key), on = link?.on ?? r.spec.enabled;
         const title = duties?.duties.find(d => d.key === r.spec.duty)?.title ?? r.spec.duty;
         return line(on ? 'live' : 'off', describe(r.spec), [[title, waitText(r.spec.delay_seconds)].filter(Boolean).join(' · '),
-          on ? null : link?.reason ?? '호출이 꺼져 있습니다.'],
+          on ? null : link?.reason ?? '호출이 꺼져 있습니다.',
+          ...(registry.blocked ?? []).filter(b => b.trigger === r.key).map(b => `최근 7일 호출 ${b.count}건: ${b.reason}`)],
         editable ? button('수정', describe(r.spec) + ' 수정', () => { void trigger.open(r.key); }) : null);
       });
       listed.push(...slack.map(r => {
