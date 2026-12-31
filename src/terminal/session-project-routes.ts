@@ -19,7 +19,7 @@ import { agentNamingOpen } from "../sessions/session-label-source.js";   // #555
 import { nodeOfSession, nodeRpc } from "../node/registry.js";
 import { translateNodeRpcError } from "../node/rpc-error.js";
 import { applySessionProject, type SessionProjectBind } from "./session-project.js";
-import { ensureAgentsMd } from "../v6/agents-md.js";
+import { ensureAgentsMd, fitAgentsMd } from "../v6/agents-md.js";
 import { projectStorage } from "../project/project-storage.js";
 import path from "node:path";
 import { getOpt } from "./tmux-exec.js";
@@ -282,7 +282,7 @@ async function startHasRole(id: string, me: string, refresh: boolean): Promise<b
  *   두 번째 턴부터 훅이 답을 못 받아 동기화가 첫 턴에만 도는 조용한 고장이 된다. */
 export async function sessionProjectContext(
   u: LivelyUser, id: string, knownRevisionRaw?: unknown, nodeIdRaw?: unknown, includeContent = true,
-  knownGuideRevision?: string, refresh = false,
+  knownGuideRevision?: string, refresh = false, room?: number,
 ): Promise<SessionProjectContext> {
   if (!SID_RE.test(id)) throw new HttpError(400, "세션 id 형식 오류");
   const me = idOf(u);
@@ -299,7 +299,7 @@ export async function sessionProjectContext(
   const roleForSession = async () => {
     const { sessionAgentSection } = await import("../v6/record/session-agent.js");
     const receipts:string[]=[];
-    const text = await sessionAgentSection(id,me,receipts,await startHasRole(id,me,refresh).catch(() => false));
+    const text = await sessionAgentSection(id,me,receipts,await startHasRole(id,me,refresh).catch(() => false),room);
     if (text && receipts.length) base.agent_pins = { length: text.trim().length, receipts };
     return text;
   };
@@ -380,8 +380,10 @@ export async function sessionProjectContext(
   //   맥락 훅은 앞 24KB 만 싣는다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
   //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
   const agentMd = handled ? "" : await roleForSession().catch(() => "");
-  const body = section ? `${content}\n\n${section}` : content;
-  return { ...base, name: project.name, content: agentMd ? `${agentMd}\n\n---\n\n${body}` : body };
+  const before = agentMd ? `${agentMd}\n\n---\n\n` : "", after = section ? `\n\n${section}` : "";
+  //  담당의 글과 맡은 태스크는 그대로 두고 프로젝트의 글을 남은 자리에 맞춘다.
+  const left = room == null ? Infinity : Math.max(0, room - (base.run_guide?.body.length ?? 0) - before.length - after.length);
+  return { ...base, name: project.name, content: before + await fitAgentsMd(project.id, content, left) + after };
 }
 
 /** 훅이 동적 문맥(또는 detach 무효화)을 stdout에 넘긴 뒤 보내는 전달 확인. */

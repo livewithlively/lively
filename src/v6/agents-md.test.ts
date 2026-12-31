@@ -12,7 +12,7 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import express from "express";
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { ensureAgentsMd, forgetAgentsMd, resetAgentsMdMemo, setAgentsMdDeps } from "./agents-md.js";
+import { ensureAgentsMd, fitAgentsMd, forgetAgentsMd, resetAgentsMdMemo, setAgentsMdDeps } from "./agents-md.js";
 import { RULES_MARK, CLAUDE_IMPORT } from "./agents-md-rules.js";
 import { installTenantSlugResolver } from "../terminal/catalog.js";
 import { registerProjectV6Routes } from "../project/project-routes.js";
@@ -334,4 +334,87 @@ test("R16 라우트 배선 — 그 프로젝트를 바꾸는 요청은 들어올
     await ensureAgentsMd(7, s.st);
     assert.ok(s.ops.length > after, "바꾸는 요청이 끝난 뒤에도 그사이 생긴 기억이 남았다");
   } finally { server.closeAllConnections(); server.close(); s.done(); }
+});
+
+// ── 훅이 실을 수 있는 길이에 맞추기(#6933) ──
+//  Claude Code 는 훅이 낸 글이 1만 자를 넘으면 앞부분만 대화에 싣는다. 뒤에 있는 규칙과 맡은 태스크가 빠지지 않게 다시 조회할 수 있는 목록부터 줄인다.
+//   L1 한도와 같으면 그대로 · 한도보다 1자 길면 태스크 목록만 뺀다
+//   L2 그래도 길면 필요지식, 선행 프로젝트의 차례로 뺀다
+//   L3 목록을 모두 빼도 길면 개요의 가운데만 줄이고 처음과 마지막은 남긴다 · 규칙은 그대로
+//   L4 개요에 «## 태스크 인덱스» 같은 제목이 있어도 개요의 글은 빠지지 않는다
+//   L5 규칙만으로 한도를 넘거나 우리가 만든 글이 아니거나 프로젝트를 읽지 못하면 뒤를 자르고 전문이 있는 곳을 적는다
+//   L6 없는 목록을 뺐다고 적지 않는다 · 폴더의 파일은 바꾸지 않는다
+const LONG = {
+  description: ["처음 받은 지시다.", "## 태스크 인덱스", "- 개요에 사람이 적은 목록", ...Array.from({ length: 40 }, (_, i) => `중간에 쌓인 진행 기록 ${i}번이다.`), "가장 최근의 결정이다."].join("\n"),
+  tasks: Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, name: `할 일 ${i}`, status: "open", subtasks: i ? [] : [{ id: 900, name: "하위 할 일", status: "open" }] })),
+  knowledge: { required: Array.from({ length: 12 }, (_, i) => ({ name: `know-${i}`, title: `알아야 할 것 ${i}` })) },
+  edges: { outgoing: Array.from({ length: 5 }, (_, i) => ({ relation: "follow_up", project_id: 60 + i, project_name: `앞선 일 ${i}`, status: "done" })) },
+};
+const RULE = "- 커밋하기 전에 빌드한다.";
+async function longGuide(change: Record<string, unknown> = LONG, rules = RULE) {
+  const s = setup();
+  Object.assign(s.project, change);
+  s.files.set(s.agents, `# 시험   (프로젝트 #7)\n\n${RULES_MARK}\n## 규칙\n${rules}\n`);
+  await ensureAgentsMd(7, s.st);
+  return { s, text: s.files.get(s.agents)! };
+}
+const has = (t: string) => ({ tasks: t.includes("- [#100] 할 일 0"), knowledge: t.includes("knowledge_get('know-0')"), prior: t.includes("- #60 앞선 일 0"),
+  about: t.includes("중간에 쌓인 진행 기록 20번이다."), rule: t.includes(RULE), dropped: t.split("목록을 뺐다").length - 1 });
+
+test("L1 L2 한도를 넘은 만큼만 태스크, 필요지식, 선행 프로젝트의 차례로 뺀다", async () => {
+  const { s, text } = await longGuide();
+  try {
+    assert.deepEqual(has(text), { tasks: true, knowledge: true, prior: true, about: true, rule: true, dropped: 0 }, "배선: 줄이기 전에는 모두 있다");
+    assert.equal(await fitAgentsMd(7, text, text.length), text);
+    const one = await fitAgentsMd(7, text, text.length - 1);
+    assert.deepEqual(has(one), { tasks: false, knowledge: true, prior: true, about: true, rule: true, dropped: 1 });
+    assert.ok(one.length < text.length && one.includes("## 태스크 인덱스\n- 글이 길어 목록을 뺐다. `project_get_v6(7)` 로 조회한다."), one);
+    assert.equal(await fitAgentsMd(7, text, one.length), one, "뺀 글이 한도와 같으면 더 빼지 않는다");
+    const two = await fitAgentsMd(7, text, one.length - 1);
+    assert.deepEqual(has(two), { tasks: false, knowledge: false, prior: true, about: true, rule: true, dropped: 2 });
+    const three = await fitAgentsMd(7, text, two.length - 1);
+    assert.deepEqual(has(three), { tasks: false, knowledge: false, prior: false, about: true, rule: true, dropped: 3 });
+    assert.equal(s.files.get(s.agents), text, "폴더의 파일은 바꾸지 않는다");
+  } finally { s.done(); }
+});
+
+test("L3 L4 목록을 모두 빼도 길면 개요의 가운데만 줄이고, 개요에 적은 제목은 목록으로 보지 않는다", async () => {
+  const { s, text } = await longGuide();
+  try {
+    let three = text;
+    for (let i = 0; i < 3; i++) three = await fitAgentsMd(7, text, three.length - 1);
+    assert.deepEqual([has(three).dropped, has(three).about], [3, true], "배선: 목록만 모두 뺀 길이");
+    for (const room of [three.length - 1, three.length - 400]) {
+      const t = await fitAgentsMd(7, text, room);
+      assert.ok(t.length <= room, `${t.length} > ${room}`);
+      assert.deepEqual(has(t), { tasks: false, knowledge: false, prior: false, about: false, rule: true, dropped: 3 });
+      for (const kept of ["처음 받은 지시다.", "- 개요에 사람이 적은 목록", "가장 최근의 결정이다.", "…(가운데 생략 — 전문은 `project_get_v6(7)` 로 조회)", "## 결과물 파일", "## 마무리"]) assert.ok(t.includes(kept), `${kept} 가 빠졌다`);
+    }
+  } finally { s.done(); }
+});
+
+test("L5 규칙만으로 한도를 넘거나 우리가 만든 글이 아니거나 프로젝트를 읽지 못하면 뒤를 자르고 전문이 있는 곳을 적는다", async () => {
+  const { s, text } = await longGuide(LONG, `${RULE}\n${"- 길게 적은 규칙이다.\n".repeat(400)}`);
+  const tail = "…(이하 생략 — 전문은 프로젝트 폴더의 AGENTS.md 와 `project_get_v6(7)` 에서 읽는다)";
+  try {
+    const long = await fitAgentsMd(7, text, 5000);
+    assert.ok(long.length <= 5000 && long.endsWith(tail), long.slice(-120));
+    assert.ok(has(long).rule && has(long).dropped === 3, "규칙의 앞부분은 남는다");
+    const plain = "사람이 쓴 글이다. ".repeat(100);
+    const cut = await fitAgentsMd(7, plain, 300);
+    assert.ok(cut.length <= 300 && cut.startsWith("사람이 쓴 글이다.") && cut.endsWith(tail), cut);
+    setAgentsMdDeps({ getProject: async () => { throw new Error("읽지 못함"); } } as never);
+    const blind = await fitAgentsMd(7, text, 3000);
+    assert.ok(blind.length <= 3000 && blind.startsWith("# 시험") && blind.endsWith(tail), blind.slice(-120));
+    assert.ok((await fitAgentsMd(7, text, 0)).length <= tail.length + 2, "실을 자리가 없으면 있는 곳만 적는다");
+  } finally { s.done(); }
+});
+
+test("L6 없는 목록을 뺐다고 적지 않는다", async () => {
+  const { s, text } = await longGuide({ description: LONG.description });
+  try {
+    const t = await fitAgentsMd(7, text, text.length - 1);
+    assert.ok(t.length < text.length && has(t).rule);
+    assert.equal(has(t).dropped, 0);
+  } finally { s.done(); }
 });

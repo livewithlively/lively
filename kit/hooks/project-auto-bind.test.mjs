@@ -33,7 +33,7 @@ async function startGateway() {
     const url = new URL(req.url || "/", "http://test");
     const session = String(req.headers["x-lively-session"] || "");
     const body = await bodyOf(req);
-    hits.push({ method: req.method, path: url.pathname, session, body, content: url.searchParams.get("content") });
+    hits.push({ method: req.method, path: url.pathname, session, body, content: url.searchParams.get("content"), room: url.searchParams.get("room") });
     res.setHeader("content-type", "application/json");
 
     const context = /^\/api\/ui\/execution-sessions\/([^/]+)\/project-context$/.exec(url.pathname);
@@ -115,6 +115,17 @@ async function main() {
       //  #6793 — 붙었나만 본다: 본문(AGENTS.md)을 청하지 않는다. 청하면 서버가 매 지시마다 AGENTS.md 를 다시 맞추고 읽어 보낸다(매니지드 0.99초).
       assert.equal(gw.hits[gw.hits.length - 1].content, "0", "프로젝트 문맥을 본문까지 청했다");
       ok("이미 연결된 세션 → 생성 없음 · 문맥은 본문 없이(content=0) 묻는다");
+    }
+    {
+      // 본문까지 받아 project-agents-inject 와 나눌 때는 그 훅이 전달할 수 있는 길이로 묻는다.
+      const turn = path.join(root, "turn.json");
+      for (const [harness, room] of [["", "8300"], ["claude", "8300"], ["cursor", "8300"], ["codex", "24576"]]) {
+        const s = sid(`room-${harness || "none"}`); gw.states.set(s, 77);
+        const ask = async () => { await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: harness, LIVELY_HOOK_TURN_FILE: turn }); const h = gw.hits.at(-1); return [h.room, h.content]; };
+        assert.deepEqual(await ask(), [room, null], harness);
+        assert.deepEqual(await ask(), [null, "0"], "본문을 싣는 훅이 없으면 다음 지시부터 본문을 청하지 않는다");
+      }
+      ok("본문을 나눠 쓸 때는 하네스가 전달할 수 있는 길이를 함께 알린다");
     }
     {
       const cwd = path.join(root, "marker"); await fsp.mkdir(path.join(cwd, ".lively"), { recursive: true });
