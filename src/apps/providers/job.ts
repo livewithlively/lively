@@ -1,5 +1,5 @@
 // 선언은 DB 준비 중에도 읽는다. 실행기와 계정은 필요한 작업이 시작된 뒤에만 불러온다.
-import type { CronActionRun,CronActionDef,CronActionParam } from "../../scheduler/registry.js";
+import type { CronActionRun,CronActionDef,CronActionParam,CronJob } from "../../scheduler/registry.js";
 export type JobSpec = CronActionDef & {
   order:number;
   requires?:readonly string[];
@@ -8,6 +8,11 @@ export type JobSpec = CronActionDef & {
   reserved?:string;
 };
 export const lazy = (load:()=>Promise<CronActionRun>):CronActionRun => async (input,job) => (await load())(input,job);
+/**
+ * 앱이 꺼져 있을 때의 결과. 반복 작업은 까닭을 적고 다음 차례로 넘긴다. 미루면 마지막 실행 시각이 남지 않아 시계가 30초마다 다시 시도한다.
+ *  한 번만 실행하는 작업은 미룬다. 건너뜀으로 적으면 시계가 그 예약을 끄고, 앱을 다시 켜도 돌지 않는다.
+ */
+export const appOff = (job:Pick<CronJob,"run_once">,app:string) => ({ status:job.run_once ? "deferred" : "skipped",summary:{reason:"앱이 꺼져 있습니다",app} });
 
 // 헤드리스 실행 하네스(#1884) — 비우면 자동: 의뢰자가 로그인한 하네스 ∩ 헤드리스 가능(둘 이상이면 claude 우선) → claude.
 //  종전엔 이 축이 없어 모든 헤드리스 잡이 claude 고정이었고, codex 로만 로그인한 매니지드 테넌트의 파이프라인이 통째로 죽었다.

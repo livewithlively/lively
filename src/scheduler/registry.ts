@@ -1,7 +1,7 @@
 // 화면과 저장·실행이 같은 앱의 선언을 사용한다. 실행 시마다 웍스에서 허용한 앱을 다시 확인한다.
 import { HEADLESS_KEYS } from "../node/headless-harness.js";
 import { jobs } from "../apps/providers/jobs.js";
-import { HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
+import { appOff,HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
 
 //  #6830 kind 'agent' = 에이전트 피커(/api/ui/record/agents). 비우면 기본 에이전트.
 //  #6097 kind 'node' = 실행 노드 피커(/api/ui/nodes?usable=1 — 내 노드 ∪ 공유 노드). 비우면 노드 지정 없음(스케줄러가 고른다).
@@ -47,9 +47,7 @@ export function registeredAction(job:typeof jobs[number],on:Enabled=enabled):Cro
     params:job.params.map(p=>p===HEADLESS_HARNESS_PARAM ? {...p,choices:["",...HEADLESS_KEYS]} : p),
     run:async (input,request)=>{
       const off=await unavailableApp(job,on);
-      // 일회성 예약과 마지막 성공 위치를 소비하지 않는다.
-      if (off) return { status:"deferred",summary:{reason:"app_disabled",app:off} };
-      return job.run(input,request);
+      return off ? appOff(request,off) : job.run(input,request);
     },
   };
 }

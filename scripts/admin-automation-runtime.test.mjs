@@ -80,6 +80,14 @@ await checkScreen('예약 접수와 실제 실행 상태', "export { cronPanel }
     await old;
     check(badge() === '접수' && noLeaks(host), '늦게 끝난 이전 조회가 최신 결과를 덮지 않음 ' + code);
   }
+  await read([{ ...sync, last_status: 'skipped', last_summary: { reason: '앱이 꺼져 있습니다', app: 'connect' } }]);
+  click(host, '동기 작업 열기');
+  check(dialog().textContent.includes('건너뛴 이유앱이 꺼져 있습니다.') && !dialog().textContent.includes('connect'), '꺼진 앱의 작업을 건너뛴 이유 표시');
+  await read([{ ...sync, last_summary: { skipped: 3 } }, { ...headless, last_summary: { task_id: 10, skipped: '이전 실행 아직 진행 중' } }]);
+  check(!dialog().textContent.includes('건너뛴 이유'), '실행한 작업에는 건너뛴 이유가 없음');
+  await read([{ ...sync, last_status: 'skipped', last_summary: { reason: 'app_disabled' } }]);
+  check(badge() === '건너뜀' && !dialog().textContent.includes('app_disabled'), '서버 안에서 쓰는 이름은 표시하지 않음');
+  click(dialog(), '닫기');
   await read([{ ...headless, last_summary: { task_id: 17, task_status: 'done' } }]);
   click(host, '위탁 열기');
   const name = dialog().querySelector('input');
