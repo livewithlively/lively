@@ -484,6 +484,7 @@ async function run() {
     '대화에서 선택한 도구를 표시하고 현재 권한과 구분');
   check(actual.textContent.includes('다시 시작해야 함') && actual.textContent.includes('버전 변경') &&
     actual.textContent.includes('화면만 연결됨') && !actual.textContent.includes('hidden-app'), '화면 연결만 된 앱과 AI의 적용·제외·재시작 구분');
+  check(actual.textContent.includes('준비한 항목') && !actual.textContent.includes('적용 항목'), 'AI 프로그램이 읽었는지는 확인하지 못하므로 서버가 준비한 항목이라고 표시');
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   rejectChange = 403;
   await save(first, 'reviewer');
