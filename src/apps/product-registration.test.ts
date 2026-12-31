@@ -99,7 +99,7 @@ test("에이전트를 꺼 둔 웍스에서는 담당 화면만 닫고 세션·�
 });
 test("필수 앱에 남은 꺼짐과 설치 상태는 화면을 닫지 않고, 끌 수 있는 앱은 그 상태를 따른다", async () => {
   const { productStopped } = await import("./product-packages.js");
-  for (const [enabled, status] of [[false, "active"], [true, "installing"], [true, "failed"]] as const) {
+  for (const [enabled, status] of [[false, "active"], [true, "installing"], [true, "failed"], [true, "disabled"]] as const) {
     for (const id of ["company-brain", "agent-record", "projects"]) {
       assert.equal(productStopped(row(id, "builtin", enabled, status)), false, id + " " + status);
       assert.equal((await states([row(id, "builtin", enabled, status)])).find(p => p.id === id)?.enabled, true, id + " " + status);
@@ -107,13 +107,13 @@ test("필수 앱에 남은 꺼짐과 설치 상태는 화면을 닫지 않고, �
     for (const id of ["connect", "dashboard", "learn", "browser", "builder", "passwords"]) {
       assert.equal(productStopped(row(id, "builtin", enabled, status)), true, id + " " + status);
     }
-    // 필수 앱 안의 기능은 사람이 끈 값만 따른다. 설치가 끝나지 않은 표시는 켜기로 풀 수 없으므로 화면을 닫지 않는다.
+    // 필수 앱 안의 기능은 사람이 끄거나 중지한 값만 따른다. 설치가 끝나지 않은 표시는 켜기로 풀 수 없으므로 화면을 닫지 않는다.
     for (const id of ["sources", "distill", "archive", "agile"]) {
-      assert.equal(productStopped(row(id, "builtin", enabled, status)), !enabled, id + " " + status);
+      assert.equal(productStopped(row(id, "builtin", enabled, status)), !enabled || status === "disabled", id + " " + status);
     }
     const connect = (await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")!;
     assert.equal(connect.enabled, false);
-    assert.equal(!!connect.waiting, enabled, "켜 둔 채 설치가 끝나지 않은 앱만 켜기로 열 수 없다고 알린다. " + status);
+    assert.equal(!!connect.waiting, enabled && status !== "disabled", "켜 둔 채 설치가 끝나지 않은 앱만 켜기로 열 수 없다고 알린다. " + status);
     // 같은 이름으로 만든 웍스 앱은 필수 앱이 아니다.
     assert.equal(productStopped(row("projects", "inline", enabled, status)), true);
   }

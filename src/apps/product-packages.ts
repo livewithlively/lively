@@ -22,11 +22,11 @@ export function isRequiredProduct(app:Pick<Registration,"id"|"source">):boolean 
 }
 
 /** 필수 앱은 끄지 않는다. 앱을 묶기 전에 꺼 둔 값이나 설치 중·실패한 상태로 세션·지식·프로젝트의 화면과 도구를 닫지 않는다.
- * 그 안의 기능은 사람이 끈 값만 따른다. 설치 상태는 켜기로 풀 수 없다. */
+ * 그 안의 기능은 사람이 끄거나 중지한 값만 따른다. 설치 중·실패는 켜기로 풀 수 없다. */
 export function productStopped(app: Registration): boolean {
   if (isRequiredProduct(app)) return false;
   const inRequired = isBuiltinSource(app.source) && packageOf({ kind: "builtin", id: app.id })?.install === "required";
-  return !app.enabled || (app.status !== "active" && !inRequired);
+  return !app.enabled || app.status === "disabled" || (app.status !== "active" && !inRequired);
 }
 
 export function optionalAtInstall(id: string): boolean {
