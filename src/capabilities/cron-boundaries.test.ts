@@ -413,7 +413,9 @@ test("증류 미리보기는 실행하지 않고 한 번만 업무 한정을 적
   await assert.rejects(call(name, { id: "other" }), { status: 400, message: /증류/ });
   const input = parse(name, { params: { id: " Daily " }, query: { lanes_only: "true" } });
   const preview = { action: current.action, params: { batch: 3, lanes_only: true }, createdBy: "owner" };
-  assert.deepEqual(await call(name, input), { id: "daily", action: current.action, plan: { preview } });
+  const { cost, ...said } = await call(name, input) as Record<string, unknown>;
+  assert.deepEqual(said, { id: "daily", action: current.action, plan: { preview } });
+  assert.match(String(cost), /AI 계정/);
   await call(name, { id: "empty" });
   assert.deepEqual(plan.mock.calls[1].arguments, [{ action: "distill_sources", params: {}, createdBy: "owner" }]);
   db.appOn = false;

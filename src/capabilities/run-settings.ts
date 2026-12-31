@@ -77,6 +77,7 @@ const simulation = z.object({
     scheduled: z.boolean().optional().describe("전체 앱의 정기 수집을 가정합니다. app과 due_only는 함께 지정할 수 없습니다."),
   }).strict().optional(),
   trigger:workKey.optional(), sample:signalSample.optional(), delegate:delegateOptions.optional(),
+  cron_id:z.string().trim().min(1).max(64).optional().describe("purpose=schedule에서 cron_list의 agent_headless 예약 번호입니다. 지금 실행할 차례라고 가정합니다."),
   session_id:sessionId.optional(), agent_key:agentId.optional(),
   duty:workKey.optional(), harness:interactiveHarness.optional(),
   read_only:z.boolean().optional(), model:z.string().trim().min(1).max(128).optional(), effort:z.string().trim().min(1).max(20).optional(),

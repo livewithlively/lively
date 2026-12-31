@@ -6,6 +6,7 @@ import { actions, area, ask, button, clip, dialog, draft, failed, group, input, 
 import { actionName, byUse, choiceName, defaultOf, fieldWord, JOB_RULES, jobRuleIssue, MADE_ELSEWHERE, paramText, paramValue, type CronAction, type CronParam } from './cron-fields.js';
 import { cronOwner } from './cron-owner.js';   // 잡 → 전용 화면 매핑(#1618 후속, 단일 출처)
 import { atWords, cronWords, intervalWords, nextRun, parseCron } from './lib/cron-words.js';
+import { openRunPreview } from './run-preview.js';
 import { firstRunNote } from './lib/first-run-note.js';   // #5235 시각을 준 1회성이 언제 도는지
 
 const post = (url: string, body?: unknown): Promise<any> => api(url, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -179,6 +180,7 @@ function cronResultGroup(j: any, ctx: CronCtx): HTMLElement {
     row('최근 실행', null, ranAt(j) ? when(ranAt(j)) : null, cronResult(j)),
     err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
     passed ? row('건너뛴 이유', { sub: passed }) : null,
+    j.action === 'agent_headless' && ID.test(j.id) ? row('실행 조건', null, button('실행 전 확인', () => openRunPreview('schedule', { cron_id: j.id }))) : null,
     row(executionState(j.action, j.last_summary) === null ? '연속 실패' : '연속 접수 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')))!;
 }
 

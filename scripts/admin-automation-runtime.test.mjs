@@ -121,9 +121,13 @@ await checkScreen('예약의 실행 기간 · 제외일 · 하루 상한', "expo
     { key: 'refresh_repo', label: '저장소', params: [param('repo', 'text')] }];
   const start = '2027-01-04T00:00:00.000Z', end = '2027-02-01T00:00:00.000Z';
   let job = { id: 'daily', label: '아침 확인', enabled: true, action: 'agent_headless', interval_sec: 86400, params: { prompt: '밤새 온 일을 확인한다', active_window: { start, end }, exceptions: ['2027-01-05', '2027-01-06'], daily_limit: 3 } };
-  const sent = [];
+  const sent = [], looked = [];
   window.fetch = async (href, opts = {}) => {
     const url = new URL(href, location.href);
+    if (url.pathname === '/api/ui/run-settings/preview') {
+      looked.push(JSON.parse(opts.body));
+      return reply({ revision: 'r1', purpose: 'schedule', parts: [], text: '', decision: { ok: false, message: '하루 실행 한도에 도달했습니다.', duplicate: false, tools: [], settings: [] } });
+    }
     if (url.pathname !== '/api/ui/cron') return reply({ error: '의도하지 않은 조회' }, 404);
     if (opts.method !== 'POST') return reply({ jobs: [job], actions, timezone: 'Asia/Seoul' });
     const body = JSON.parse(opts.body); sent.push(body); job = { ...job, ...body };
@@ -131,6 +135,10 @@ await checkScreen('예약의 실행 기간 · 제외일 · 하루 상한', "expo
   };
   await UI.cronPanel(host);
   click(host, '아침 확인 열기'); await wait();
+  click(document.querySelector('[role="dialog"]'), '실행 전 확인'); await wait();
+  const shown = [...document.querySelectorAll('[role="dialog"]')].at(-1);
+  check(looked.length === 1 && JSON.stringify(looked[0]) === '{"purpose":"schedule","simulation":{"cron_id":"daily"}}' && !sent.length && shown.textContent.includes('하루 실행 한도에 도달했습니다.') && shown.textContent.includes('불가'), '실행하지 않고 지금 실행되는지와 까닭을 보인다');
+  click(shown, '닫기'); await wait();
   const dialog = () => document.querySelector('[role="dialog"]');
   const type = (node, value) => { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })); };
   const at = label => dialog().querySelector('input[aria-label="' + label + '"]'), days = () => [...dialog().querySelectorAll('input')].find(i => /2027-01-01/.test(i.placeholder)), limit = () => [...dialog().querySelectorAll('input')].find(i => i.placeholder === '제한 없음');

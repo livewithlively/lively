@@ -28,7 +28,7 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
       previews.push(JSON.parse(opts.body));
       if (deny) return reply({ error: '비공개 메시지' }, 403);
       return reply({ revision: 'global', purpose: 'conversation', parts: [], text: '최종 안내문', decision: {
-        ok: true, tools: ['project_list'], identity: 'agent', cost: '공용 계정', duplicate: false, recipient: '본인',
+        ok: true, tools: ['project_list'], identity: 'agent', cost: '공용 계정', duplicate: null, recipient: '본인',
         tool_sources: [{ name: 'project_list', source: 'app', app: 'projects', reason: '역할에서 허용한 도구입니다.' }],
         asset_sources: [{ kind: 'hook', id: 'before-write', app: 'notes', required: true }],
         settings: [{ id: 'response', key: 'response', title: '답변 형식', source: 'session', value: '요약해 주세요.', reason: '직접 지정' }],
@@ -63,7 +63,7 @@ await checkScreen('세션별 설정·실행 확인', "export * from './web/v2/se
   const rendered = () => [...document.querySelectorAll('[role="dialog"]')].map(node => node.textContent).join(' ');
   const page = rendered();
   check(page.includes('최종 안내문') && page.includes('공용 계정') && page.includes('직접 지정') && page.includes('답변 형식') &&
-    page.includes('적용은 다시 시작한 뒤에 가능합니다.'), '설정 근거와 한계와 전달문을 함께 확인');
+    page.includes('적용은 다시 시작한 뒤에 가능합니다.') && page.includes('확인하지 않음') && !page.includes('중복 없음'), '설정 근거와 한계와 전달문을 함께 확인하고, 확인하지 않은 중복을 없다고 하지 않는다');
   const expanded = document.querySelector('[role="dialog"][aria-label="실행 전 확인"]');
   for (const elem of expanded.querySelectorAll('summary,button[aria-expanded="false"]')) elem.click();
   await wait();

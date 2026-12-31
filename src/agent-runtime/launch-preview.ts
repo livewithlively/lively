@@ -55,7 +55,7 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
       agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
       settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
-      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
     }};
 }
@@ -127,7 +127,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
       settings:evaluateSettings(plan.settings,{...assets.included,tools,...(role ? {role} : {})}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
-      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
+      cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:[...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
         "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],
     }};
@@ -141,7 +141,7 @@ function operations(purpose: Purpose, input: Simulation): string[] {
     case "collect": return ["collect_claude_run"];
     case "delegate": return ["delegate_run"];
     // 독립 업무의 최종 지시에는 저장한 업무 본문이 포함된다. 대화로 예약문만 보낼 때는 읽지 않는다.
-    case "schedule": return input.session_id ? [] : ["agent_duties"];
+    case "schedule": return input.cron_id ? ["cron_list"] : input.session_id ? [] : ["agent_duties"];
     case "manual": return input.duty ? ["agent_run_now", "agent_duties"] : ["agent_run_now"];
     case "app": case "event": return ["agent_trigger_preview", "agent_duties"];
     case "conversation":
@@ -185,6 +185,11 @@ export async function previewLaunch(user:LivelyUser,guide:Guide,purpose:Purpose,
     return previewDelegate(user,guide,input,ctx);
   }
   if(input.delegate) return unavailable("위탁 설정은 작업을 위탁할 때만 사용할 수 있습니다.");
+  if(input.cron_id) {
+    if(purpose!=="schedule" || Object.keys(input).length!==1) return unavailable("예약은 번호만 지정해 주세요. 지시와 담당, 실행 설정은 저장된 예약에서 읽습니다.");
+    const {previewJob}=await import("./delegate-preview.js");
+    return previewJob(user,guide,input.cron_id,ctx);
+  }
   if(input.sample || input.trigger) {
     if(!input.sample || !input.trigger || (purpose!=="event" && purpose!=="app"))
       return unavailable("등록한 사건 또는 앱 요청의 호출 이름과 시험할 항목을 함께 입력해 주세요.");

@@ -6,7 +6,7 @@ import { HttpError } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { withLastExecution } from "./cron-execution.js";
-import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
+import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob, type CronJobState } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
 import { DISTILL_ACTIONS, jobDefinition } from "../scheduler/registry.js";
 import { canAdd } from "../apps/providers/jobs.js";
@@ -62,6 +62,21 @@ async function assertPinHandle(job: { action: string; params: Record<string, unk
 }
 
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+/** 지금 실행하려는 예약. 없으면 404. */
+export async function jobToRun(id: unknown): Promise<CronJobState> {
+  const key = parseCronId(id), job = await getCronJobState(key);
+  if (!job) throw new HttpError(404, `예약 '${key}'이(가) 없습니다`);
+  return job;
+}
+/** 이 사람이 그 예약을 지금 실행할 수 있나. 실행(cron_run_now)과 모의 실행이 같은 문을 쓴다. */
+export async function assertMayRun(job: Pick<CronJobState, "action" | "params" | "created_by">, user: any, ctx: any): Promise<void> {
+  //  #6097 — 노드를 지정한 잡은 실행도 넓히는 손잡이다(개인 노드면 주인만).
+  await assertPinHandle(job, user, ctx, "widen");
+  if (!nodePinTarget(job.action, job.params)) await requireScheduleOwner(user?.userId ?? "", job);
+  const agentKey = agentOnJob(job.action, job.params);
+  if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
+}
 
 function parseCronId(v: unknown): string {
   const id = String(v ?? "").trim().toLowerCase();
@@ -356,7 +371,7 @@ const cronRunNow: Capability = {
   },
   handler: async (input: any, user: any, ctx: any) => {
     const id = parseCronId(input.id);
-    //  #6097 — 노드를 지정한 잡은 실행도 넓히는 손잡이다(개인 노드면 주인만). node_action 은 [정리](미리보기 → 승인) 를 쓴다 —
+    //  #6097 — node_action 은 [정리](미리보기 → 승인) 를 쓴다 —
     //   즉시 실행은 곧 적용이라 «미리 보고 고른 것만 지운다» 를 건너뛴다.
     const state = await getCronJobState(id);
     if (!state) {
@@ -365,10 +380,7 @@ const cronRunNow: Capability = {
       return { status: "error", summary: { error: "no such cron job: " + id } };
     }
     if (state.action === "node_action") throw new HttpError(400, "저장 공간 정리는 여기서 바로 실행할 수 없습니다. [전체 설정]의 [내 컴퓨터]나 [컴퓨터]에서 [미리 보기]를 누른 뒤 [정리]를 눌러 주세요.");
-    await assertPinHandle(state, user, ctx, "widen");
-    if (!nodePinTarget(state.action, state.params)) await requireScheduleOwner(user?.userId ?? "", state);
-    const agentKey = agentOnJob(state.action, state.params);
-    if (agentKey) await assertMayAsk(agentKey, String(ctx?.actor ?? user?.userId ?? ""));
+    await assertMayRun(state, user, ctx);
     if (input.lanes_only === true && !DISTILL_ACTIONS.has(state.action))
       throw new HttpError(400, `증류 설정은 증류 예약에만 쓸 수 있습니다. ${id} 예약은 증류 예약이 아닙니다.`);
     return runCronById(id, input.lanes_only === true ? { lanes_only: true } : undefined, state);
@@ -384,7 +396,9 @@ const cronRunPlan: Capability = {
   title: "증류 잡 실행 계획",
   description: "증류 잡(distill_sources·distill_sources_headless)을 지금 돌리면 무엇이 나갈지만 돌려준다 — 접수하지 않고 AI 도 안 부르며 잡 기록도 안 바뀐다. " +
     "plan.lanes = 업무별 이번 배치 · plan.unassigned = 맡은 업무가 없어 기본 기준으로 나갈 자료(sources 이번 · total 앞으로 나갈 전체, 없으면 null) · plan.notice · plan.skipped(안 도는 이유) · plan.lane_errors(배치 준비에 실패해 이번에 빠질 업무 — 나머지 업무는 그대로 나간다). " +
-    "판정은 실행과 같은 코드다. 증류가 아닌 잡이면 400, 없는 잡이면 404.",
+    "plan.runs = 배치마다 누구의 권한(runner)으로 무엇이(by: ai 새 세션 · lively 라이블리 AI · session 켜 둔 세션) 도는지와 앞선 배치가 남아 이번에 빠지는지(busy). null 은 여기서 알 수 없는 값이다. " +
+    "plan.agent = 증류를 맡은 에이전트 · plan.recipient = 결과가 남는 곳 · cost = 어느 AI 계정부터 쓰는지. " +
+    "판정은 실행과 같은 코드다. 증류가 아닌 잡이면 400, 없는 잡이면 404. agent_headless 예약은 run_settings_preview(purpose=schedule, simulation.cron_id)로 확인한다.",
   scope: "memory",
   input: {
     id: z.string(),
@@ -400,7 +414,9 @@ const cronRunPlan: Capability = {
     const params = { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) };
     const plan = await askApp("distill.runPlan", { action: job.action, params, createdBy: job.created_by });
     if (!plan) throw new HttpError(409, "증류 앱이 꺼져 있어 이 예약은 결과를 만들지 않습니다. 앱 목록에서 증류를 켜면 다시 실행됩니다.");
-    return { id, action: job.action, plan };
+    return { id, action: job.action, plan, cost: (await import("../node/sandbox-task.js")).sandboxAvailable()
+      ? "담당 에이전트, 웍스, 실행하는 사람의 AI 계정 순으로 사용합니다. 어느 계정인지는 실행할 때 정합니다."
+      : "실행하는 사람의 AI 계정을 먼저 사용합니다. 한도나 로그인 때문에 멈추면 담당 에이전트와 웍스의 AI 계정으로 이어갑니다." };
   },
 };
 
