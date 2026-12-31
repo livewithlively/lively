@@ -118,7 +118,7 @@ export async function sourceTaskForRun(runId: string):Promise<number|null> {
 
 /** 구성원이 과업이나 지식의 화면에서 직접 맡긴 요청인가. */
 export async function askedByPerson(id?:string|null):Promise<boolean> {
-  return !!id && !!(await itemsPool.query("SELECT 1 FROM agent_event_queue WHERE id=$1 AND origin->>'source'='person'",[id])).rowCount;
+  return !!id && !!(await itemsPool.query("SELECT 1 FROM agent_event_queue q WHERE id=$1 AND to_jsonb(q)->'origin'->>'source'='person'",[id])).rowCount;
 }
 
 async function mayReceive(appId:string, message:Signal, candidate:Candidate) {

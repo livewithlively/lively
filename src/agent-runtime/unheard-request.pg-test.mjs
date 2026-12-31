@@ -38,11 +38,16 @@ const test = async (name, run) => { try { await run(); console.log("ok " + name)
 try {
   await clean();
   await test("원격 컴퓨터를 쓰지 않는 웍스에서도 닫을 요청이나 세지 못한 요청이 있으면 정비가 돈다", async () => {
-    const due = async () => { const ran = []; await dispatchSweeps([{ key: "execution-move" }], (job) => ran.push(job.key)); return ran.length === 1; };
-    // 다른 시험이 남긴 임대나 요청이 있으면 할 일이 없는 때를 만들 수 없다.
-    const quiet = !await due(), idle = async (what) => { if (quiet) assert.equal(await due(), false, what); };
-    const x = await box();
+    // 다른 시험이 남긴 임대와 요청이 있으면 언제나 도는 것으로 보인다. 조회하는 거래 안에서만 지우고 되돌린다.
+    const alone = async (text) => { const db = await itemsPool.connect(); try {
+      await db.query("BEGIN"); for (const t of ["org_execution_transfer", "org_execution_lease"]) await db.query("DELETE FROM " + t);
+      await db.query("DELETE FROM session_run WHERE owner<>$1", [P]); return await db.query(text);
+    } finally { await db.query("ROLLBACK").catch(() => {}); db.release(); } };
+    const due = async () => { const ran = []; await dispatchSweeps([{ key: "execution-move" }], (job) => ran.push(job.key), alone); return ran.length === 1; };
+    const idle = async (what) => assert.equal(await due(), false, what);
+    await idle("임대도 요청도 없다"); const x = await box();
     await x.fire(); assert.equal(await due(), true, "받았다는 보고를 기다리는 지시");
+    await sql("UPDATE session_run SET started_at=now()-interval '2 days' WHERE session_id=$1", [x.id]); await idle("하루가 지난 지시는 그 대화를 다시 쓸 때 닫는다");
     await sql("UPDATE session_run SET settings=settings||'{\"delivery\":\"received\"}' WHERE session_id=$1", [x.id]); await idle("하고 있는 요청에는 할 일이 없다");
     await sql("UPDATE session_run SET source='local' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "컴퓨터에서 직접 연 대화의 요청");
     await sql("UPDATE session_run SET state='done',ended_at=now()-interval '1 minute' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "방금 끝나 아직 세지 못한 요청");

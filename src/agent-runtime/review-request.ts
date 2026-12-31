@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
 import { cancelQueued, requestFrom, takersFor, type Queued, type Taker } from "./event-queue.js";
 import { inId } from "./plan.js";
 import type { Signal } from "./work-trigger.js";
@@ -23,6 +24,7 @@ const STOPPED: Record<string, string> = {
   sender: "요청을 취소했습니다.",
   expired: "담당이 제시간에 시작하지 못해 취소됐습니다. 다시 요청해 주세요.",
   changed: "담당의 업무나 호출 규칙이 바뀌어 취소됐습니다. 다시 요청해 주세요.",
+  removed: "담당이 이 업무를 더 맡지 않아 취소됐습니다.",
   window: "담당의 업무 시간이 아니어서 취소됐습니다.",
   prerequisite: "먼저 끝나야 하는 업무를 마치지 못해 취소됐습니다.",
   access: "담당이나 요청한 사람이 볼 수 없는 자료가 되어 취소됐습니다.",
@@ -40,7 +42,7 @@ export const reviewersFor = (sender: string, review: Review): Promise<Taker[]> =
 export async function lastReview(sender: string, { app, name, fields }: Review, to: Choice = {}): Promise<ReviewRequest | null> {
   const row = (await itemsPool.query<Queued & { name: string; created_at: Date; updated_at: Date }>(`SELECT q.*,COALESCE(a.name,q.agent_key) AS name
     FROM agent_event_queue q LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
-    WHERE q.sender=$1 AND q.signal->>'kind'='request' AND q.origin->>'source'='person' AND q.app_id=$2 AND q.signal->>'name'=$3
+    WHERE q.sender=$1 AND q.signal->>'kind'='request' AND to_jsonb(q)->'origin'->>'source'='person' AND q.app_id=$2 AND q.signal->>'name'=$3
       AND q.signal->'fields'=$4::jsonb AND ($5::text IS NULL OR q.agent_key=$5) AND ($6::text IS NULL OR q.duty_key=$6)
     ORDER BY q.created_at DESC,q.id DESC LIMIT 1`, [sender, app, name, JSON.stringify(fields), to.agent ?? null, to.duty ?? null])).rows[0];
   if (!row) return null;
@@ -89,7 +91,7 @@ async function tell(where: string, id: string | number, event: string, ending: (
   const row = (await itemsPool.query<{ sender: string; app: string; fields: Signal["fields"]; state: string; name: string }>(`
     SELECT q.sender,q.app_id AS app,q.signal->'fields' AS fields,COALESCE(r.state,q.state) AS state,COALESCE(a.name,q.agent_key) AS name
     FROM agent_event_queue q LEFT JOIN org_agent_run r ON r.source_event=q.id LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
-    WHERE q.signal->>'kind'='request' AND q.origin->>'source'='person' AND ${where}`, [id])).rows[0];
+    WHERE q.signal->>'kind'='request' AND to_jsonb(q)->'origin'->>'source'='person' AND ${where}`, [id])).rows[0];
   if (!row) return;
   const { canRequestProductReview } = await import("../apps/product-events.js");
   const { getNotifyPrefs } = await import("../v6/notify-pref-store.js");
@@ -110,3 +112,8 @@ export async function notifyReviewEnded(runId: string): Promise<void> {
 /** 시작하지 못하고 끝난 요청을 알린다. 까닭은 과업과 지식의 검토 칸에 있다. 맡긴 사람이 취소한 것은 알리지 않는다. */
 export const notifyReviewStopped = (id: string): Promise<void> =>
   tell("q.id=$1 AND q.state IN ('canceled','failed') AND q.reason IS DISTINCT FROM 'sender'", id, id, () => "시작하지 못했습니다.");
+/** 담당이나 규칙을 바꾸는 저장이 확정된 뒤에 알린다. 저장이 되돌려졌으면 요청이 그대로 남아 있어 알리지 않는다. */
+export function tellStoppedLater(ids: readonly string[]): void {
+  setTimeout(() => void (async () => { for (const id of ids) await notifyReviewStopped(id); })()
+    .catch((e) => logger.warn({ err: (e as Error).message }, "취소된 검토를 알리지 못했습니다.")), 2_000).unref();
+}

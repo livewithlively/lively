@@ -166,9 +166,9 @@ try {
     }),
     test("U5c 이미 센 요청은 원문을 다시 읽지 못했다고 값을 지우지 않는다", async () => {
       const s = await box(), was = { model: "claude-opus-5-6", in: 3, out: 40 }; await s.ask("이미 센 일"); s.write(said("이미 센 일", -1), answer("가", 3, 40)); await s.end(); assert.deepEqual(measured(await s.used(0)), was);
-      // 앞 판이 센 요청에는 세었다는 표시가 없다. 그사이 대화가 새 원문으로 바뀌었다.
+      // 앞 판이 센 요청에는 세었다는 표시가 없다. 그사이 대화가 새 원문으로 바뀌어 요청한 글은 없고 모델만 읽힌다.
       await until("표시", async () => (await sql("SELECT 1 FROM session_run WHERE session_id=$1 AND settings ? 'counted'", [s.id])).length);
-      await sql("UPDATE session_run SET settings=settings-'counted',ended_at=now()-interval '1 minute' WHERE session_id=$1", [s.id]); writeFileSync(s.file, jsonl(answer("다", 9, 9, { model: "claude-haiku-5-5", sec: -120 })));
+      await sql("UPDATE session_run SET settings=settings-'counted',ended_at=now()-interval '1 minute' WHERE session_id=$1", [s.id]); writeFileSync(s.file, jsonl(answer("다", 9, 9, { model: "claude-haiku-5-5" })));
       await countMissed(); assert.deepEqual(measured((await s.runs())[0].segments[0].settings), was);
     }),
     test("U6 예약문과 서버가 넣은 글은 한참 뒤에 받아도 그 글을 받은 줄부터 센다", async () => {

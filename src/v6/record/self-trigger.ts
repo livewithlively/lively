@@ -246,11 +246,17 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
     revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
     archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
     RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
-  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
-    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting')`,[agent.key,next.key]);
+  await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
+    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting') RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,next.key]));
   if (before && (before.archived !== next.archived || before.app_install !== next.app_install ||
       (["app","kind","name","duty"] as const).some(k => before.spec[k] !== next.spec[k]))) await clearBlocked(q,agent.key,[next.key]);
   return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
+}
+
+/** 담당이나 규칙이 바뀌어 취소된 검토를 맡긴 사람에게 알린다. origin은 표를 고치기 전에는 없는 칸이라 행 전체에서 꺼내 읽는다. */
+async function tellStopped(rows:Record<string,any>[]) {
+  const ids=rows.filter(r=>r.source==="person").map(r=>String(r.id));
+  if (ids.length) (await import("../../agent-runtime/review-request.js")).tellStoppedLater(ids);
 }
 
 // 있어도 켜져 있지 않은 업무로 대기 신호를 넘기지 않는다. 보관한 업무가 같은 이름으로 새로 생겨도 예전 호출은 켜지지 않는다.
@@ -262,8 +268,8 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
     await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
       spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
       AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
-    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
-      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
+    await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
+      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[]))) RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,retired,running]));
     await q.all("RELEASE SAVEPOINT stop_agent_triggers");
   } catch (e) {
     if ((e as {code?:string}).code !== "42P01") throw e;
