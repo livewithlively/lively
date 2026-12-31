@@ -6,7 +6,7 @@ import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
 import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
 import { blockedCalls, clearBlocked } from "../../agent-runtime/blocked-calls.js";
-import { appTitle, editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { appTitle, editTrigger, productSource, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { managedAgent, dutyRevision, previewWorkDecision, workPermissions } from "./self-duty.js";
@@ -83,8 +83,9 @@ async function triggerLocked(q:Q, agent:Row, before:Entry | null, next:Change) {
     [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]));
 }
 
+/** 앱이 보내는 요청은 맡을 업무가 하나여야 한다. 기본 앱의 검토는 구성원이 화면에서 담당을 고르므로 여럿이 받을 수 있다. */
 function requestIdentity(next: Change): string | null {
-  return next.spec.kind === "request" && next.spec.enabled && !next.archived
+  return next.spec.kind === "request" && !productSource(next.spec.app) && next.spec.enabled && !next.archived
     ? "app-request:" + next.spec.app + ":" + next.spec.name : null;
 }
 

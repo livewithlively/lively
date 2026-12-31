@@ -32,3 +32,10 @@ test("완료 권한을 확인하지 못한 결과는 제한이 아니라 검토�
   assert.equal(checkProof({...unknown,open:false}).proof,"recorded");
   for (const k of ["visible","assigned"] as const) assert.equal(checkProof({...unknown,[k]:false}).proof,"restricted");
 });
+test("구성원이 검토를 맡긴 담당이 과업의 담당자가 아니면 결과만 남기고 완료하지 않는다", () => {
+  const asked={...input,assigned:false,asked:true};
+  assert.deepEqual(checkProof(asked),{proof:"recorded",checks:2,total:2});
+  assert.equal(checkProof({...asked,assigned:true}).proof,"completed");
+  assert.equal(checkProof({...asked,visible:false}).proof,"restricted");
+  assert.equal(checkProof({...asked,state:"failed"}).proof,"failed");
+});

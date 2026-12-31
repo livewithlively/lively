@@ -197,8 +197,8 @@ const oneLine = (s: string, max: number): string => String(s ?? "").replace(/[\r
 const MEMORY_MAX = 20, SKILLS_LISTED = 30, FEEDBACK_SHOWN = 5;
 /** 대화 세션의 맥락 글에서 기억 · 스킬이 쓸 수 있는 글자 수 — 맥락 훅이 한 번에 싣는 양 안에 들게. */
 export const SESSION_EXTRA_BUDGET = 8000;
-/** 싣지 못한 항목의 이름을 적는 줄, 스킬 본문이 잘렸다고 적는 줄, 스킬 절의 제목에 남겨 두는 글자 수. */
-const OMITTED_LINE = 200, BODY_CUT_LINE = 160, SKILLS_HEADING = 80;
+/** 싣지 못한 항목의 이름을 적는 줄, 스킬 본문이 잘렸다고 적는 줄, 스킬 절의 제목, 남은 지식의 수를 적는 줄에 남겨 두는 글자 수. */
+const OMITTED_LINE = 200, BODY_CUT_LINE = 160, SKILLS_HEADING = 80, MORE_LINE = 50;
 const omitted = (what: string, names: string[], how: string): string => {
   const shown: string[] = [];
   for (const name of names) if ([...shown, oneLine(name, 80)].join(", ").length <= 100) shown.push(oneLine(name, 80)); else break;
@@ -206,14 +206,19 @@ const omitted = (what: string, names: string[], how: string): string => {
 };
 /** 훅이 실을 수 있는 글자 수(room)를 알 때 기억과 스킬 각각의 몫. 역할과 프로젝트의 규칙이 들어갈 자리를 남긴다. */
 export const extraBudget = (room?: number): number => room == null ? SESSION_EXTRA_BUDGET : Math.min(SESSION_EXTRA_BUDGET, Math.floor(room / 3));
+/** 담당의 글이 길어도 프로젝트의 글에 남겨 두는 글자 수. 사람이 적은 규칙과 작업 방법이 들어간다. */
+const PROJECT_LEAST = 3000;
+/** 남은 자리(left)에서 담당의 글이 쓸 수 있는 글자 수. 프로젝트의 글(project자)에 남겨 둘 만큼을 뺀다. */
+export const roleRoom = (left: number, project: number): number =>
+  Math.max(Math.floor(left / 2), left - Math.min(project, PROJECT_LEAST));
 const MEMORY_READ = "반복 실수를 고치거나 비슷한 업무를 다시 맡으면 knowledge_search(memory:true)로 기존 교훈을 찾는다.";
 const MEMORY_WRITE = MEMORY_READ + " 결과가 같으면 저장을 생략하고, 바뀌면 기존 이름과 expected_version으로 수정한다. 새 교훈만 knowledge_save(memory:true)로 남긴다. 자료가 있으면 derived_from을 함께 적는다. 대화 전문과 사람의 취향은 저장하지 않는다.";
 
 export interface MemorySkillsOpts {
   /** 기억을 읽을 수 있는 실행에서 실제로 선택한 도구만 설명한다. */
   memoryHint?:"read"|"write";
-  /** 실제 실행 정책이 본인 독립 업무로 확인한 경우에만 고정한 업무 기억을 읽는다. */
-  includePinned?:boolean;
+  /** 고정한 기억을 읽을 범위와 이 실행에 이미 실린 글. 본인의 독립 업무이거나 본인 확인이 끝난 사람과의 1:1 대화일 때만 정책이 정해 준다. */
+  pinned?:{ scope:MemoryScope; known:string }|null;
   /** 이 대화에서 선택한 담당 스킬. null은 기존 배정, 빈 집합은 모두 해제다. */
   selected?: ReadonlySet<string> | null;
   /** 이 절이 쓸 수 있는 글자 수(넘으면 뒤를 싣지 않는다 · 스킬 본문은 잘렸다고 밝힌다). 자율 실행은 실행 지시 상한에서 남은 만큼. */
@@ -250,21 +255,20 @@ export async function agentMemorySkillsMd(agentKey: string, viewer: string, o: M
     used += line.length + 1;
     return true;
   };
-  if (o.where==="run" && o.includePinned) {
-    const agent = (await itemsPool.query("SELECT id, instructions_md FROM agent WHERE key=$1 AND member_id=$2 AND stage NOT IN ('paused','retired')",[agentKey,viewer])).rows[0];
-    if (agent) {
-      const pins = await pinnedMemory({id:Number(agent.id),key:agentKey,member:viewer,personal:"",run:null,
-        requester:null,review:false},await agentGuidance(agent) ?? "",budget);
-      if (pins) push(pins);
-    }
+  if (o.where==="run" && o.pinned) {
+    const pins = await pinnedMemory(o.pinned.scope, o.pinned.known, budget);
+    if (pins) push(pins);
   }
   try {
     const params: unknown[] = [agentKey];
     const vis = await knowledgeVisWhere(viewer, params, "k");
     const mem = (await itemsPool.query(
-      `SELECT k.name, k.title FROM knowledge k WHERE k.owner_agent = $1 AND k.lifecycle = 'active' AND ${vis} ORDER BY k.updated_at DESC LIMIT ${MEMORY_MAX}`, params)).rows as Array<{ name: string; title: string | null }>;
+      `SELECT k.name, k.title, count(*) OVER()::int AS total FROM knowledge k WHERE k.owner_agent = $1 AND k.lifecycle = 'active' AND ${vis} ORDER BY k.updated_at DESC LIMIT ${MEMORY_MAX}`, params)).rows as Array<{ name: string; title: string | null; total: number }>;
     if (mem.length && push("## 내 기억과 관련된 팀 지식(자료 목록이다. 필요할 때 knowledge_get으로 읽는다.)")) {
-      for (const m of mem) if (!push(`- «${oneLine(m.title || m.name, 120)}» (${oneLine(m.name, 80)})`, named ? SKILLS_HEADING + OMITTED_LINE : 0)) break;
+      const total = mem[0].total, keep = named ? SKILLS_HEADING + OMITTED_LINE : 0;
+      let shown = 0;
+      for (const m of mem) if (push(`- «${oneLine(m.title || m.name, 120)}» (${oneLine(m.name, 80)})`, keep + (shown + 1 < total ? MORE_LINE : 0))) shown++; else break;
+      if (shown < total) push(`- 그 밖에 ${total - shown}건은 knowledge_search로 찾는다.`, keep);
     }
   } catch (e) { if (!missing(e)) throw e; }
   // 개인 기억의 제목과 본문은 다음 요청에 재사용하지 않는다. 검색과 소환 때마다 담당·원자료·수신자를 다시 확인한다.

@@ -62,7 +62,8 @@ export async function reapEndedSessionTokens(): Promise<number> {
 
 // (#1631) 사람만 — 사람이 아닌 구성원(운영 계정 등)의 세션은 종류가 바뀐 시점과 무관하게 통과하지 못한다(nonhuman-login.test).
 // 세션 → LivelyUser. scope = 멤버에서 LIVE(세션은 사람 본인 행위 → 최소권한 캡 없음). 멤버 비활성/만료/회수면 null.
-export async function userFromSession(sessionId: string): Promise<LivelyUser | null> {
+//  strict — 세션이 없는 것(null)과 데이터베이스가 답하지 못한 것(throw)을 가른다. 없으면 둘 다 null 이다.
+export async function userFromSession(sessionId: string, { strict = false } = {}): Promise<LivelyUser | null> {
   if (!process.env.ITEMS_DATABASE_URL) return null;
   try {
     const r = await itemsPool.query(
@@ -85,7 +86,8 @@ export async function userFromSession(sessionId: string): Promise<LivelyUser | n
     //  역할을 받은 구성원이면 새 권한을 싣는다(#5799) — 웹 세션은 사람 본인이라 구성원의 권한 그대로다. 옛 구성원은 싣지 않는다(scopes 로 판정).
     const grants = memberGrants(row);
     return { userId: row.member_id, email: row.email ?? "", scopes, ...(grants ? { grants } : {}), projects: ["*"], tokenSource: "session" };
-  } catch {
+  } catch (e) {
+    if (strict) throw e;
     return null;
   }
 }

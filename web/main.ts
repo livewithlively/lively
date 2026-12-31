@@ -38,6 +38,7 @@ import { DESKTOP_LOGIN_RESUME, desktopLoginPending, oidcReturnTo } from './lib/d
 import { installAppleSwitches } from './lib/apple-switch.js';
 import { installSelectionMotion } from './lib/selection-motion.js';   // #6920 선택 탭의 움직이는 표시 — 셸 · 액자 · 클래식이 같은 것을 쓴다
 import { installPhoneSave } from './lib/phone-save.js';
+import { readUser } from './lib/boot-user.js';
 import { initScreenLang } from './lib/screen-lang.js';   // #5141 화면 영어 보기 — 켜져 있으면 셸·액자 모두 영어로
 import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
@@ -317,7 +318,7 @@ window.addEventListener('hashchange', route);
 async function boot() {
   // 세션 쿠키 또는 bearer 토큰 중 하나로 인증(/api/ui/me). 둘 다 없으면 401 → 게이트.
   try {
-    state.me = await api('/api/ui/me');
+    state.me = await readUser(() => api('/api/ui/me'));
   } catch (e) {
     if (e.status === 401) return; // 위에 배선한 401 처리기가 이미 게이트를 띄웠다
     gateOrRelayLanding('서버에 연결하지 못했습니다. ' + e.message);   // [허용] 을 누르고 온 탭이면 결과를 보인다 — 허용은 이미 끝났다

@@ -49,7 +49,7 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
     const links = registry?.connections ?? [];
     const state = new Map(links.map(c => [c.key, c]));
     const rules = (registry?.triggers ?? []).filter(t => !t.archived);
-    const { events, describe } = sourceOptions(registry?.sources);
+    const { describe } = sourceOptions(registry?.sources);
     const slack = registry?.slack ?? [], named = new Map(slack.map(r => [r.key, slackTitle(r)]));
 
     if (!duties) replaceKids(work, ...failure(own.status === 'rejected' ? own.reason : null, '업무를', again));
@@ -71,7 +71,7 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
     if (!registry) replaceKids(calls, ...failure(starts.status === 'rejected' ? starts.reason : null, '호출 규칙을', again));
     else {
       const editable = registry.editable && !!duties?.editable;
-      addCall.hidden = !editable || !events.length || !duties?.duties.length;
+      addCall.hidden = !editable;   // 업무나 부를 앱이 없으면 누른 자리에서 할 일을 알린다
       // 배정된 슬랙 호출은 앱 호출과 같은 줄로 보이고 여기서 고친다. 볼 권한이 없거나 구판 서버면 연결 목록에 남는다.
       const other = (c: Connection): boolean => outside(c) && !named.has(c.key);
       const rest = links.filter(other);

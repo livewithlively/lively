@@ -44,6 +44,15 @@ await checkScreen('브레인 세션 기록과 지식 소환', "export { renderCo
   await show('recall', '?session_id=s%231');
   check(calls.at(-1)[1] === 's#1' && calls.at(-1)[2] === 'recall', '주소에서 지정한 세션의 소환만 조회');
   check(host.textContent.includes('선택 범위에서 제외했습니다.') && host.textContent.includes('소환'), '소환한 지식과 제외 이유');
+  await show('recall', '?from=settings');
+  click(host, '세션 선택'); await wait();
+  click(host, '단일 대화'); await wait();
+  const kept = new URLSearchParams(location.hash.split('?')[1]);
+  check(kept.get('from') === 'settings' && kept.get('session_id') === 's#1' && links().includes('#/system/inject'), '전체 설정에서 왔으면 세션을 골라도 돌아가는 길을 유지');
+  await show('recall', '?session_id=s%231');
+  click(host, '바꾸기'); await wait();
+  click(host, '단일 대화'); await wait();
+  check(!location.hash.includes('from=') && !links().includes('#/system/inject'), '바로 연 화면에는 돌아가는 길을 만들지 않음');
   deny = true;
   click(host, '더 보기');
   await wait();

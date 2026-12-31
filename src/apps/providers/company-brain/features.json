@@ -80,6 +80,8 @@
       "knowledge_recall_quality",
       "knowledge_recall_result",
       "knowledge_revert",
+      "knowledge_review_get",
+      "knowledge_review_request",
       "knowledge_revision_get",
       "knowledge_revision_review",
       "knowledge_revisions",

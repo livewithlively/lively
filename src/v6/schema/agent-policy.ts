@@ -44,6 +44,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       END IF;
     END $active_runs$;
     CREATE INDEX IF NOT EXISTS session_run_active_idx ON session_run(session_id,id DESC) WHERE ended_at IS NULL;
+    CREATE INDEX IF NOT EXISTS session_run_ended_idx ON session_run(ended_at) WHERE ended_at IS NOT NULL;
     CREATE TABLE IF NOT EXISTS session_run_segment(
       id BIGSERIAL PRIMARY KEY, run_id BIGINT NOT NULL, session_id TEXT NOT NULL, n INT NOT NULL,
       harness TEXT NOT NULL, node_id TEXT, reason TEXT NOT NULL, events TEXT[] NOT NULL,
@@ -88,6 +89,8 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       WHERE chain_root IS NOT NULL;
     CREATE INDEX IF NOT EXISTS agent_event_queue_repeat_idx ON agent_event_queue(dedupe_key,created_at)
       WHERE dedupe_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS agent_event_queue_request_idx ON agent_event_queue(sender,created_at)
+      WHERE signal->>'kind'='request';
     -- 상한이나 순환으로 시작하지 못한 호출. 규칙·이유·날짜마다 한 줄이고, events 에는 같은 사건을 다시 세지 않을 표식만 둔다.
     CREATE TABLE IF NOT EXISTS agent_event_blocked(
       agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, reason TEXT NOT NULL, day DATE NOT NULL,

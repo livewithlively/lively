@@ -1,4 +1,4 @@
-// 증류 담당은 관리자가 고른다. 10분 정비(workspace.upkeep)는 이미 승인한 담당만 업무에 잇는다.
+// 새 웍스의 증류는 기본 에이전트가 맡고 시작하며(in-charge.ts startWithDefault), 그 뒤의 담당은 관리자가 고른다. 10분 정비(workspace.upkeep)는 정해진 담당만 업무에 잇는다.
 //  버전이 아니라 지금 상태를 보고 할 일을 정한다. 여러 판을 건너뛴 업데이트도, 옛 버전으로 되돌렸다가 다시 올린 곳도 같은 길로 이어진다.
 //
 //  이전에 맡은 담당이 있으면 담당이 빈 업무(증류기 · 카테고리 붙이기)에 그 에이전트를 적는다.
@@ -13,7 +13,7 @@ import { withDistillDispatch } from "../distill/dispatch-lock.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import { nextCategoryBatches } from "../jobs/classify.js";
 import { mailLaneForRun, nextDistillBatches } from "../jobs/distill.js";
-import { DEFAULT_DUTY, DUTY_TABLES, dutyUpdate, LIVE_DUTY, settleDuties, type DutyTable } from "./in-charge.js";
+import { DEFAULT_DUTY, DUTY_TABLES, dutyUpdate, LIVE_DUTY, settleDuties, startWithDefault, type DutyTable } from "./in-charge.js";
 
 /** 새로 세우는 증류 에이전트. 증류 업무만 맡는다 — 정기 업무를 따로 갖지 않고, 책임자만 말을 걸 수 있다. */
 export const DISTILL_AGENT: AppAgentDef = {
@@ -184,6 +184,7 @@ function due({ agent, recorded, joined, loose, used }: Now): boolean {
 /** 정비 한 번. 할 일이 없으면 조회 몇 번으로 끝난다. */
 export async function upkeep(): Promise<void> {
   await settleDuties();
+  await startWithDefault();
   if (!(await lively.agents.agentRecordEnabled()) || !due(await look())) return;
   //  배치를 내는 줄에 서서 잰다 — 재는 사이 정기 작업이 배치를 내면 그것까지 달라진 것으로 보인다. 차례를 못 얻으면 다음 정비가 한다.
   //   기다리는 사이 사람이 담당을 바꿨을 수 있어 줄 안에서 다시 본다.

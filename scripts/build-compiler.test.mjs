@@ -7,7 +7,7 @@
 //   경계라 더 올릴 수 없었고, 맥 미니는 RAM 16GiB 를 VM 셋이 다 나눠 가져 러너를 키울 여유도 없었다.
 //  실측(main 85cd51bd4 · 맥 미니 arm64): 코어 tsc 5.9 최대 2,152MB · 69~174초 / 7 병렬 2,043MB · 9초 /
 //   7 --singleThreaded + GOMEMLIMIT 1,283MB · 57초. 타입 오류 0 = 0(웹 · 단독 설정도 0). 결과 JS 4,162개 바이트 동일 —
-//   차이는 소스맵 mappings 826개뿐. 굽기 러너(3GiB) 안에서 7 병렬이 2GB 를 넘보게 되면 `--singleThreaded` 로 바꾼다.
+//   차이는 소스맵 mappings 826개뿐. 2027-01-01 7 병렬이 3GB 까지 커져 굽기 러너(3GiB)에서 죽었다 → 작은 곳에서는 줄여 띄운다(scripts/tsc.mjs).
 //  왜 5.9 를 남기나: typescript@7 패키지에는 JS 라이브러리 기능이 없다(require 하면 version 두 칸뿐 — 새 API 는 아직 unstable).
 //   시험 31개와 scripts/build-web.mjs 가 transpileModule · createSourceFile · readConfigFile 을 쓴다(운영 코드는 0).
 //   그래서 `typescript` = 5.x(라이브러리 · 편집기), `typescript-native` = 7.x 별칭(빌드 · 타입 검사 명령).
@@ -24,20 +24,23 @@ const root = new URL("../", import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
 const scripts = pkg.scripts ?? {};
 const NATIVE = "node_modules/typescript-native/bin/tsc";
+// 코어의 컴파일과 형식 검사는 메모리가 작은 곳인지 먼저 보고 7 을 띄운다(시험은 scripts/tsc.test.mjs).
+const START = "scripts/tsc.mjs";
 let passed = 0;
 const ok = (msg) => { passed++; console.log(`ok  ${msg}`); };
 
 // C1 — 코어 빌드는 7 로 시작한다(5.9 경로 · 맨 tsc 가 아니다).
 const build = String(scripts.build ?? "");
-assert.ok(build.startsWith(`node ${NATIVE} -p tsconfig.json && `), `build 의 첫 단계가 7 로 코어를 컴파일하지 않는다: ${build.slice(0, 120)}`);
+assert.ok(build.startsWith(`node ${START} -p tsconfig.json && `), `build 의 첫 단계가 7 로 코어를 컴파일하지 않는다: ${build.slice(0, 120)}`);
+assert.ok(readFileSync(new URL(START, root), "utf8").includes('await import("../node_modules/typescript-native/lib/tsc.js")'), `${START} 가 7 을 띄우지 않는다`);
 ok("build 의 첫 단계는 TypeScript 7 로 코어를 컴파일한다");
 
 // C2 · C5 — 빌드 · 타입 검사 명령의 tsc 는 모두 7 이고, 윈도에서도 도는 모양이다.
 for (const name of ["build", "typecheck", "typecheck:web", "typecheck:standalone"]) {
   const line = String(scripts[name] ?? "");
   assert.ok(line, `${name} 스크립트가 없다`);
-  const tscWords = line.match(/\S*\btsc\b/g) ?? [];
-  for (const w of tscWords) assert.equal(w, NATIVE, `${name}: 7 이 아닌 tsc 호출 «${w}» — node_modules/typescript/bin/tsc 는 5.9 고, 맨 tsc 는 설치 순서에 따라 갈린다`);
+  const tscWords = line.match(/\S*\btsc\b(\.mjs)?/g) ?? [];
+  for (const w of tscWords) assert.ok(w === NATIVE || w === START, `${name}: 7 이 아닌 tsc 호출 «${w}» — node_modules/typescript/bin/tsc 는 5.9 고, 맨 tsc 는 설치 순서에 따라 갈린다`);
   assert.doesNotMatch(line, /(^|&&\s*)[A-Z_]+=\S*\s/, `${name}: 환경변수 대입은 윈도 cmd 에서 안 된다`);
 }
 ok("build · typecheck · typecheck:web · typecheck:standalone 의 tsc 는 모두 7 이다(윈도에서도 도는 모양)");

@@ -2682,6 +2682,26 @@
   "input_hash": "bf29abfbe3d6ab53"
  },
  {
+  "name": "knowledge_review_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/knowledge/:name/review"
+  ],
+  "input_hash": "88bc4dfa9fba4090"
+ },
+ {
+  "name": "knowledge_review_request",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/knowledge/:name/review"
+  ],
+  "input_hash": "73a4e32ad9a9bd61"
+ },
+ {
   "name": "source_list",
   "scope": "memory",
   "mcp": true,
@@ -3610,6 +3630,26 @@
    "GET /api/ui/v6/projects/:id/comments"
   ],
   "input_hash": "cff82a5b7bd78ee1"
+ },
+ {
+  "name": "task_review_get_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/v6/tasks/:id/review"
+  ],
+  "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "task_review_request_v6",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/v6/tasks/:id/review"
+  ],
+  "input_hash": "73ed06d60a80a90e"
  },
  {
   "name": "notify_feed",

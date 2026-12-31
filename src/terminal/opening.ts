@@ -86,6 +86,7 @@ export async function openConversationSession(input: CreateInput, member: string
     try {
       const preparation = { plan: decision.plan, runId, memberId: member,
         harness: input.harness, preissued: pre, appId: input.appId, off,
+        conversation: input.kind === "human" || input.kind === "app",
         canGuard: !!(pre.mcpToken && pre.hookToken && !input.readOnly && input.kind === "human" &&
           supportsSessionIsolation(input.harness) && (!node || nodeSupports(node,"sessionAssetsV3")) &&
           await (await import("../org/store/tokens.js")).supportsSessionCredentials()) };

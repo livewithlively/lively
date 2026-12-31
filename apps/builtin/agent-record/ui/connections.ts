@@ -1,6 +1,6 @@
 import { api } from '@lively/shell';
 import { confirmDialog, el, replaceKids } from '@lively/ui';
-import { dot, empty, lab, sel } from './atoms.js';
+import { dot, empty, errText, lab, sel } from './atoms.js';
 
 export interface Connection {
   kind: string;
@@ -205,9 +205,10 @@ export function retirementReview(agent: string, update: () => void) {
           await refresh('연결 ' + response.moved.length + '건을 이관했습니다.');
         } catch (error) {
           if (generation !== seq) return;
-          const code = (error as { status?: number }).status;
-          await refresh(code === 409 ? '연결이 바뀌었습니다. 목록을 확인하고 다시 선택하세요.'
-            : code === 403 ? '이 연결을 이관할 권한이 없습니다.' : '이관 결과를 확인하지 못했습니다. 남아 있는 연결을 확인하세요.');
+          const { status, body } = error as { status?: number; body?: { code?: string } };
+          // 서버가 거절한 이유를 그대로 보인다. 그사이 목록이 바뀐 것만 다시 고르게 한다.
+          await refresh(body?.code === 'stale' ? '연결이 바뀌었습니다. 목록을 확인하고 다시 선택하세요.'
+            : [400, 403, 409].includes(Number(status)) ? errText(error) : '이관 결과를 확인하지 못했습니다. 남아 있는 연결을 확인하세요.');
         } finally {
           view.inert = false;
           if (generation === seq) { ready = before; update(); }

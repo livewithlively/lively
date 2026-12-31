@@ -42,6 +42,7 @@ import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
 import { listUnmappedKnowledge, moveKnowledgeCategory } from "../v6/knowledge-store.js";
 import { sourceKindOf } from "../v6/mirror/mirror-source.js";
 import { ensureAppAgent } from "../v6/record/app-agent.js";
+import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled } from "../v6/record/enabled.js";
 import { call } from "../v6/record/index.js";
 import * as records from "../v6/record/service.js";
@@ -107,7 +108,7 @@ export const coreFeatures = {
   /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
   notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
-  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent,
+  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent, readDefaultAgent,
     isHumanSurface: async (...args: Parameters<typeof import("../capabilities/record-identity.js").isHumanSurface>) =>
       (await import("../capabilities/record-identity.js")).isHumanSurface(...args) },
   /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */

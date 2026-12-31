@@ -1,7 +1,7 @@
 // 크론 액션: 자료 distill(distill_sources·distill_sources_headless, #541/#1289) — R16 원문 이동.
 //  미증류 source(slack/gmail 등 raw)를 LLM 이 지식으로 자동증류 — 증류기(#1289) 스코프·기준·형식 + 배치 선정 로직 포함.
 import { countUndistilledSources, currentTenant, derivedEnforced, enqueueHeadlessTask, explicitRunner, getWritingFormat, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, itemsPool, listIngestPolicies, listLivSecondTurnCandidates, listUndistilledSources, lively, resolveJobRunner, resolveSessionTmux, setupHoldsDistill } from "../core.js";
-import { agentInCharge, agentKeyInCharge, filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
+import { agentForRun, agentInCharge, agentKeyInCharge, filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
 import { BINARY_TRIAGE_RULE } from "../distill/binary-triage.js";
 import { DISTILL_RULES } from "../distill/distill-tools.js";
 import type { DistillerRow } from "../distill/distiller.js";
@@ -73,7 +73,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
   if (!pick.batches.length) return idleSummary(pick.considered, laneErrors);
   const { laneMarker } = await import("../distill/lanes.js");
   const jobs = await distillJobIdsSafe();
-  const agentKey = await agentKeyInCharge();
+  const agentKey = await agentForRun();
   const out: unknown[] = [];
   for (const b of pick.batches) {
     if (b.by === "lively") {

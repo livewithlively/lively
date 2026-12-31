@@ -584,7 +584,7 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   열을 만들 때 한 번만 하고, 그때 빠지지 않게 한 요청(한 트랜잭션)으로 보낸다. 그 뒤에 같은 이름으로 보낸
   //   «승인을 기다려요» · «정기 업무가 멈췄어요» 는 「확인할 것」에 남아야 한다(#6933).
   await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'app';
-    ${hadKind ? "" : "UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session';"}`);
+    ${hadKind ? "" : "UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session' AND kind='app';"}`);
   await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS actor TEXT;`);
   // #7038 같은 사건은 이력이 남아 있는 동안 한 번만 저장한다. 기존 60초 상태 억제와 무관하다.
   // tenant-column 초기화가 다른 자연키와 같이 웍스 열을 인덱스 맨 앞에 붙인다.

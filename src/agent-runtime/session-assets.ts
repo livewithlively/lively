@@ -273,6 +273,8 @@ export interface PrepareAssets {
   isolated?: boolean;
   /** 고른 것이 없어도 꼭 실행할 훅을 지킬 수 있는 실행 환경이다. */
   canGuard?:boolean;
+  /** 사람과 나누는 대화다. 꼭 실행할 훅을 실행하지 못하는 AI면 시작하지 않는다. */
+  conversation?:boolean;
   /** 이 대화에서만 끌 기본 앱. */
   off?:readonly string[];
 }
@@ -342,6 +344,15 @@ async function carryApps(db: Tx, from: string, to: string, memberId: string, app
   if (carried.rowCount !== apps.length) throw denied();
 }
 
+/** 꼭 실행하도록 정한 훅을 이 AI가 실행하지 못하면 이름과 할 일을 알린다. */
+export async function assertHooksRun(available: Available, harness: string) {
+  const missed = available.catalog.filter(a => a.kind === "hook" && a.required && !supportsSessionAsset(a, harness));
+  if (!missed.length) return;
+  const { HARNESSES } = await import("../terminal/catalog.js");
+  const label = HARNESSES.find(h => h.key === harness)?.label ?? harness;
+  throw new HttpError(400, `${label}에서는 꼭 실행하도록 정한 훅(${missed.map(a => `«${currentLabel(a, available)}»`).join(", ")})을 실행할 수 없습니다. 클로드나 코덱스로 열어 주세요.`);
+}
+
 async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise<SessionAssetScope | undefined> {
   const { plan, memberId, runId, preissued, harness, appId } = input;
   let selection = selectionOf(plan);
@@ -361,6 +372,9 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   if (off.length && !from && !supportsSessionIsolation(harness)) throw new HttpError(400, sessionIsolationReason);
   // 고른 것도 꼭 실행할 훅도 없으면 설정을 저장하거나 범위를 보내지 않는다. 구성원의 설정 폴더와 지금의 훅을 그대로 쓴다.
   const plain = !old && !Object.keys(selection).length;
+  // 대화별로 나눌 수 없는 AI에서는 컴퓨터에 설치한 키트가 훅을 실행한다. 클로드와 코덱스는 아래에서 판정하고 실행기가 지킨다.
+  if (plain && input.conversation && !supportsSessionIsolation(harness))
+    await assertHooksRun(await allowedAssets({ memberId, agentKey: plan.agentKey, harness, selection, off }), harness);
   const guarded = plain && !appId && !!input.canGuard && launchChoice((await allowedAssets({
     memberId, agentKey: plan.agentKey, harness, selection, off })).catalog, harness).active.some(a => a.required);
   if (plain && !guarded && !from?.apps.length && !off.length) return undefined;

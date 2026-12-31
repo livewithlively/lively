@@ -2,7 +2,7 @@
 import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('은퇴 영향과 인수인계', "export * from './apps/builtin/agent-record/ui/connections.ts'", async ({ wait, reply, check, click }) => {
-  let requests = 0, transferred = false;
+  let requests = 0, transferred = false, refusal = null;
   const moved = [];
   window.fetch = async (href, opts) => {
     const path = new URL(href, location.href).pathname;
@@ -19,6 +19,7 @@ await checkScreen('은퇴 영향과 인수인계', "export * from './apps/builti
     ] });
     if (path.endsWith('/handover')) {
       const data = JSON.parse(opts.body);
+      if (refusal) return reply(refusal[1], refusal[0]);
       moved.push(data);
       transferred = true;
       return reply({ moved: data.connections, revision: 'B' });
@@ -37,10 +38,25 @@ await checkScreen('은퇴 영향과 인수인계', "export * from './apps/builti
   check([...next.options].map(o => o.value).join() === ',new', '본인과 중지·은퇴한 담당 제외');
   check(root.querySelectorAll('input[type="checkbox"]').length === 2 &&
     !root.querySelector('input:checked'), '이관 가능한 항목만 선택하며 미리 체크하지 않음');
-  next.value = 'new'; next.dispatchEvent(new Event('change'));
-  root.querySelector('[aria-label="주간 보고"]').click();
-  const reason = root.querySelector('[aria-label="인수인계 이유"]');
-  reason.value = '담당 변경'; reason.dispatchEvent(new Event('input'));
+  const choose = () => {
+    const to = root.querySelector('[aria-label="후임 에이전트"]'), box = root.querySelector('[aria-label="주간 보고"]'), why = root.querySelector('[aria-label="인수인계 이유"]');
+    to.value = 'new'; to.dispatchEvent(new Event('change'));
+    if (!box.checked) box.click();
+    why.value = '담당 변경'; why.dispatchEvent(new Event('input'));
+  };
+  const told = [];
+  for (const answer of [[409, { error: '결과를 기다리는 업무도 함께 옮겨 주세요.', code: 'exists' }], [403, { error: '후임이 외부 요청을 받을 수 없습니다.', code: 'forbidden' }],
+    [409, { error: '내부 판 번호', code: 'stale' }], [500, { error: '내부 오류 글' }]]) {
+    refusal = answer; choose();
+    click(root, '인수인계'); await wait();
+    click(document.querySelector('.ov-confirm'), '이관'); await wait();
+    told.push(root.textContent);
+  }
+  refusal = null;
+  check(told[0].includes('결과를 기다리는 업무도 함께 옮겨 주세요.') && told[1].includes('후임이 외부 요청을 받을 수 없습니다.'), '서버가 거절한 이유를 그대로 보임');
+  check(told[2].includes('연결이 바뀌었습니다.') && !told[2].includes('내부 판 번호') && told[3].includes('이관 결과를 확인하지 못했습니다.') && !told[3].includes('내부 오류'),
+    '목록이 바뀐 때와 결과를 모르는 때를 나누어 알림');
+  choose();
   click(root, '인수인계');
   await wait();
   check(!moved.length, '명시적 확인 전에 이동하지 않음');

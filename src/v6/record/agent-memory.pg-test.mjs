@@ -99,6 +99,22 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   chk("05 같은 에이전트라도 대화 상대가 달라지면 접근할 수 없다", !!mine
     && (await get(d1, mine))?.body_md === body && !(await get(d2, mine)) && !(await get(worker, mine))
     && !(await review(leader, { name: mine })).ok, privateDoc.text.slice(0,180));
+  {
+    // 고정한 기억은 읽을 수 있는 자리의 시작 글에만 싣는다. 1:1 대화에는 그 사람과 남긴 것만 간다.
+    const own="개인대화-고정문구", alone="독립업무-고정문구", both=[mine,name];
+    const was=await sql(W1,"SELECT name,body_md FROM knowledge_agent_memory WHERE name=ANY($1)",[both]);
+    await sql(W1,"UPDATE knowledge_agent_memory SET pinned=true,body_md=CASE WHEN name=$1 THEN $3 ELSE $4 END WHERE name=ANY($2)",[mine,both,own,alone]);
+    const start=async(o)=>{ const r=await open(o); return r.r.ok ? r.r.policy.instructions : "열지 못함 "+r.r.message; };
+    const again=await start({...one,run:personal.id}), fresh=await start({...one,conv:"dm1-next"});
+    const others=[await start({conv:"dm2",agent:"plain",actor:U2,audience:{...D1,memberId:U2.memberId,placeKey:"dm2"}}), await start({conv:"channel-1",agent:"plain"})];
+    chk("★ 05 1:1 대화의 시작 글에 그 사람과 남긴 고정 기억을 싣고, 독립 업무의 기억은 싣지 않는다",[again,fresh].every(s=>s.split(own).length===2 && !s.includes(alone)),[again.slice(-300),fresh.slice(-300)]);
+    chk("★ 05 다른 사람의 대화와 여럿이 보는 자리에는 개인 대화의 고정 기억이 없다",others.every(s=>!s.startsWith("열지 못함") && !s.includes(own) && !s.includes(alone)),others.map(s=>s.slice(-200)));
+    await inW(W1,()=>setPersonalUse(plain,"u1",false));
+    const without=await start({...one,conv:"dm1-off"});
+    await inW(W1,()=>setPersonalUse(plain,"u1",true));
+    chk("★ 05 개인 권한을 쓰지 않는 1:1 대화에는 고정 기억을 싣지 않는다",!without.startsWith("열지 못함") && !without.includes(own),without.slice(-200));
+    for (const m of was) await sql(W1,"UPDATE knowledge_agent_memory SET pinned=false,body_md=$2 WHERE name=$1",[m.name,m.body_md]);
+  }
   await inW(W1, () => setPersonalUse(plain, "u1", false));
   chk("05 개인 동의를 철회하면 이미 연 실행도 다시 읽을 수 없다", !!mine && !(await get(d1, mine)));
   const src = (await sql(W1, "INSERT INTO source(title,visibility) VALUES ('하나','open'), ('둘','members') RETURNING id")).map(s=>Number(s.id));
@@ -514,4 +530,24 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   await attach("liv");
   chk("27 대화 담당을 바꾸면 이전 담당으로 계속 위탁하거나 새 담당의 전용 스킬을 임의로 얻을 수 없다",
     (await delegate("plain")) === null && !(await section()).includes("리더 검토를 진행합니다.") && !await skill("liv","u1","other-task"));
+
+  // 담당의 이름표가 붙은 팀 지식은 제목만 스무 건까지 싣고, 더 있으면 볼 수 있는 나머지의 수를 적는다.
+  {
+    const { agentMemorySkillsMd } = await import(`${D}/v6/record/session-agent.js`);
+    await sql(W1, `INSERT INTO knowledge(name,title,body_md,visibility,owner_agent)
+      SELECT 'many-'||n,'여러 글 '||n||' '||repeat('가',60),'본문','open','many' FROM generate_series(1,23) n`);
+    await sql(W1, `INSERT INTO knowledge(name,title,body_md,visibility,owner_agent)
+      SELECT 'hidden-'||n,'볼 수 없는 글 '||n,'본문','members','many' FROM generate_series(1,4) n`);
+    const listed = async budget => {
+      const text = await inW(W1, () => agentMemorySkillsMd("many","u1",{ budget, where:"session" }));
+      return { size: text.length, shown: (text.match(/^- «여러 글 /gm) ?? []).length, more: /그 밖에 (\d+)건은 knowledge_search로 찾는다/.exec(text)?.[1] ?? null };
+    };
+    const wide = await listed(8000), narrow = await listed(1200);
+    chk("28 팀 지식이 스무 건을 넘으면 볼 수 있는 나머지의 수를 적는다", wide.shown===20 && wide.more==="3", wide);
+    chk("28 자리가 좁아 덜 실으면 그만큼 나머지가 늘고 글은 자리를 넘지 않는다",
+      narrow.shown>0 && narrow.shown<20 && Number(narrow.more)===23-narrow.shown && narrow.size<=1200, narrow);
+    await sql(W1, "DELETE FROM knowledge WHERE name IN ('many-1','many-2','many-3')");
+    const all = await listed(8000);
+    chk("28 모두 실었으면 나머지를 적지 않는다", all.shown===20 && all.more===null, all);
+  }
 });

@@ -122,7 +122,7 @@ async function finish(c: Db, id: string, state: string, why?: ClosedWhy) {
   await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL`,[id]);
   // 끝 보고 없이 닫은 까닭을 남긴다. 그 요청의 끝 보고가 늦게 오면 이것을 보고 바로잡는다.
   if (why) await dataStores.agents(c).query(`UPDATE session_run SET settings=settings||jsonb_build_object('closed',$2::text) WHERE id=$1 AND ended_at IS NULL`,[id,why]);
-  const ended = await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
+  const ended = await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp(),settings=settings-'counted'
     WHERE id=$1 AND ended_at IS NULL`,[id,state]);
   // 하네스가 받지 않은 지시와 서버가 원문을 볼 수 없는 직접 연 대화는 셀 것이 없다.
   if (ended.rowCount && why !== "no_receipt" && why !== "unsent" && why !== "silent") measure(id);
@@ -477,7 +477,8 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
           await dataStores.agents(c).query("UPDATE session_run_segment SET events=array_append(events,$2) WHERE run_id=$1 AND ended_at IS NULL",[run,event]);
           return;
         }
-        await dataStores.agents(c).query("UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL",[run]);
+        const left=await dataStores.agents(c).query("UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL",[run]);
+        if (left.rowCount) measure(run); // 옮기기 전 자리의 원문은 나중에 열지 못할 수 있어 구간이 끝난 때 센다
       }
       if (submitted) {
         const seat = boundary?.attempt ?? attempt;

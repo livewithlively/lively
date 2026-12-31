@@ -19,6 +19,7 @@ Object.assign(process.env, { HOME: ROOT, LIVELY_MEMBER_ISOLATION: "off", TERMINA
 writeFileSync(process.env.TMUX_BIN, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
 
 const D = new URL("../../dist", import.meta.url).href;
+const { countMissed } = await import(D + "/agent-runtime/turn-usage.js");
 const [{ itemsPool }, { registerTerminal }, { visibleSessionRuns }, { deliverScheduled }, { dispatchOwn }, { applyNotice, closeTurns, openTurns }, { setupNodeUpgrade, nodeSupports, nodeSessionRow }, { NODE_OPS, NODE_WS_PATH, PROTO_VER }] =
   await Promise.all(["/db/client.js", "/terminal/routes.js", "/capabilities/session-runs.js", "/agent-runtime/dispatched-turn.js", "/agent-runtime/dispatched-turn.js", "/agent-runtime/session-ledger.js", "/node/registry.js", "/node/protocol.js"].map((f) => import(D + f)));
 
@@ -124,17 +125,43 @@ try {
       for (const x of [s, lost]) assert.deepEqual(measured(await x.none(0)), { model: undefined, in: undefined, out: undefined });
       assert.ok(asks.some((a) => a.id === s.id), "읽어 보았다");
     }),
-    test("U5 자리를 옮긴 구간은 앞 구간에서 잰 값을 물려받지 않고, 옮긴 뒤에 답한 모델만 적는다", async () => {
-      const s = await box(), before = { reportedModel: "claude-haiku-5-5", tokensIn: 3, tokensOut: 40, costUsd: 0.5 };
-      await s.ask("옮길 일"); s.write(said("옮길 일", -1), answer("가", 3, 40, { model: "claude-haiku-5-5" }));
+    test("U5 자리를 옮긴 요청은 구간마다 그때 쓴 모델과 토큰을 적고, 옮긴 때 앞 구간부터 센다", async () => {
+      const s = await box(), haiku = { model: "claude-haiku-5-5", in: 3, out: 40 };
+      await s.ask("옮길 일"); s.write(said("옮길 일", -3), answer("가", 3, 40, { model: "claude-haiku-5-5", sec: -2 }));
       await until("구간의 설정", async () => (await s.runs())[0].segments[0]?.settings);
-      await sql("UPDATE session_run_segment SET applied_settings=applied_settings||$2::jsonb WHERE session_id=$1", [s.id, JSON.stringify(before)]);
+      await sql("UPDATE session_run_segment SET applied_settings=applied_settings||'{\"costUsd\":0.5}' WHERE session_id=$1", [s.id]);
       await applyNotice(s.id, P, { action: "retry", event: "restore:" + s.id, harness: "claude", node: null, boundary: { created: Date.now() } });
       const moved = (await s.runs())[0].segments[1].settings;
-      assert.deepEqual([moved.carried, moved.configuredModel], [true, "opus"]); for (const k of Object.keys(before)) assert.equal(moved[k], undefined, k);
-      await wait(300); s.write(answer("나", 5, 60)); await s.end();
-      assert.deepEqual(measured(await s.used(0, "reportedModel")), { model: "claude-opus-5-6", in: undefined, out: undefined });
-      assert.equal((await s.runs())[0].segments[0].settings.tokensOut, 40, "앞 구간의 값은 그대로다");
+      assert.deepEqual([moved.carried, moved.configuredModel, moved.costUsd, moved.tokensOut], [true, "opus", undefined, undefined]);
+      await until("앞 구간의 값", async () => (await s.runs())[0].segments[0].settings.tokensOut !== undefined);
+      assert.deepEqual([measured((await s.runs())[0].segments[0].settings), (await s.runs())[0].ended_at], [haiku, null], "끝나기 전에도 지난 구간은 센다");
+      s.write(answer("나", 5, 60, { sec: 2 })); await s.end();
+      assert.deepEqual(measured(await s.used(0)), { model: "claude-opus-5-6", in: 5, out: 60 });
+      assert.deepEqual(measured((await s.runs())[0].segments[0].settings), haiku, "앞 구간의 값은 그대로다");
+    }),
+    test("U5a 다른 컴퓨터에서 옮겨 와 앞 자리의 원문을 열 수 없으면 옮긴 자리의 원문에서 두 구간을 센다", async () => {
+      const s = await there([]); await s.ask("컴퓨터에서 시작한 일");
+      const before = [said("컴퓨터에서 시작한 일", -3), answer("가", 3, 40, { model: "claude-haiku-5-5", sec: -2 })];
+      pc.set(s.id, null); await sql("DELETE FROM org_node_session_map WHERE box_id=$1", [s.id]);
+      await sql("UPDATE org_session_state SET node_id=NULL,transcript_path=$2 WHERE id=$1", [s.id, s.file]);
+      await applyNotice(s.id, P, { action: "retry", event: "move:" + s.id, harness: "claude", node: null, boundary: { created: Date.now() } });
+      writeFileSync(s.file, jsonl(...before, answer("나", 5, 60, { sec: 2 })));
+      await s.end();
+      assert.deepEqual(measured(await s.used(0)), { model: "claude-opus-5-6", in: 5, out: 60 });
+      const [run] = await s.runs(); assert.deepEqual([run.segments.length, measured(run.segments[0].settings)], [2, { model: "claude-haiku-5-5", in: 3, out: 40 }]);
+    }),
+    test("U5b 끝난 직후 서버가 다시 떠서 세지 못한 요청은 정비가 한 번 센다", async () => {
+      const s = await box(), quiet = await box(); await s.ask("세지 못한 일"); await quiet.ask("받지 않은 지시");
+      s.write(said("세지 못한 일", -1), answer("가", 3, 40)); quiet.write(said("받지 않은 지시", -1), answer("가", 9, 9));
+      const over = (id, more) => sql(`WITH r AS (UPDATE session_run SET state='done',ended_at=now()-interval '1 minute',settings=settings||$2::jsonb WHERE session_id=$1 RETURNING id)
+        UPDATE session_run_segment SET ended_at=now()-interval '1 minute' WHERE run_id IN (SELECT id FROM r)`, [id, JSON.stringify(more)]);
+      await over(s.id, {}); await over(quiet.id, { closed: "no_receipt" });
+      await countMissed();
+      const [run] = await s.runs(); assert.deepEqual(measured(run.segments[0].settings), { model: "claude-opus-5-6", in: 3, out: 40 });
+      assert.equal(JSON.stringify(run).includes("counted"), false, "세었다는 표시는 응답에 싣지 않는다");
+      assert.equal(measured((await quiet.runs())[0].segments[0].settings).out, undefined, "받지 않은 지시는 세지 않는다");
+      s.write(answer("나", 5, 60)); await countMissed();
+      assert.equal((await s.runs())[0].segments[0].settings.tokensOut, 40, "이미 센 요청은 다시 읽지 않는다");
     }),
     test("U6 예약문과 서버가 넣은 글은 한참 뒤에 받아도 그 글을 받은 줄부터 센다", async () => {
       const s = await box(), { request_id: ref } = await deliverScheduled({ owner: P, id: s.id, harness: "claude" }, "예약한 일", async () => {});

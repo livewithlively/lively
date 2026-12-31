@@ -137,7 +137,7 @@ export async function linkTaskResult(run:RunRow):Promise<void> {
   const canComplete = visible && previous.assigned && previous.rule?.kind === "checklist"
     ? await mayComplete(run,taskId,member,runId) : true;
   const judge = (row:Assignment, items:Check[]) => checkProof({
-    state:run.state,visible,assigned:row.assigned,canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
+    state:run.state,visible,assigned:row.assigned,asked:run.requester.trigger === "app_call",canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
     hasResult:!!run.result_text?.trim() && run.result_text.trim() !== "답을 남기지 않고 끝났어요. 다시 맡겨 주세요.",
   });
   const { storeTaskProof } = await import("../agent-runtime/store.js");

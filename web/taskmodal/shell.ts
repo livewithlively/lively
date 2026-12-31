@@ -10,6 +10,7 @@ import { pjvtmAssigneeField, pjvtmCustomFields, pjvtmDatesField, pjvtmFieldRow, 
 import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
 import { taskWorkResults } from './work-results.js';
+import { agentReview } from '../agent-review.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
 import { touchText } from '../lib/touch-only.js';
@@ -352,7 +353,12 @@ function pjvOpenTaskModal(taskId, pageReload) {
 
     // 체크리스트
     main.append(pjvtmChecklists(d, t, members, refresh));
-    main.append(taskWorkResults(t.id));
+    let results = taskWorkResults(t.id);
+    main.append(agentReview('/api/ui/v6/tasks/' + t.id + '/review', 'task', () => {
+      const fresh = taskWorkResults(t.id);
+      results.replaceWith(fresh);
+      results = fresh;
+    }), results);
     main.append(pjvtmAttachments(d, t, refresh));
 
     return main;

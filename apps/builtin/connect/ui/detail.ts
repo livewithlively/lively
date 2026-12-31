@@ -1574,7 +1574,7 @@ function notionTeamCollectCard(onState: CollectState): CollectFace {
       setRow('무엇을', '고른 페이지와 그 하위', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
         text: '노션은 가져올 종류를 따로 고를 수 없습니다. 고른 페이지 아래의 문서를 모두 가져옵니다.' })]),
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-        text: '노션은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
+        text: s.enabled ? '수집기 설정에서 바꿀 수 있습니다.' : '기본 주기로 가져옵니다. 켠 뒤에 수집기 설정에서 바꿀 수 있습니다.' })]),
       setRow('어디서', '가져올 워크스페이스와 페이지', extra),
       ...(s.enabled ? [collectorLink('notion', s.collector_id)] : []),
     ]);
@@ -1725,7 +1725,7 @@ function googleTeamCollectCard(onState: CollectState): CollectFace {
     panel.set(chk, anyOn ? '켜짐' : '꺼짐', notes, [
       setRow('무엇을', '가져올 구글 서비스', [svcRow, cost]),
       setRow('얼마나 자주', '다시 읽는 주기', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-        text: '구글은 아직 가져오는 주기를 고를 수 없습니다. 기본 주기로 가져옵니다.' })]),
+        text: anyOn ? '수집기 설정에서 바꿀 수 있습니다.' : '기본 주기로 가져옵니다. 켠 뒤에 수집기 설정에서 바꿀 수 있습니다.' })]),
       ...(extra.length ? [setRow('어디서', '가져올 범위', extra)] : []),
       ...(anyOn ? [collectorLink('google')] : []),
     ]);
