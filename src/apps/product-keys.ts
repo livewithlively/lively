@@ -18,6 +18,12 @@ export const PRODUCT_PACKAGES: readonly ProductPackage[] = [
   { key: "builder", label: "앱빌더", install: "optional", aliases: [], routes: ["builder"] },
 ];
 
+/** 입력 규격에 쓰는 기본 앱 이름. */
+export const PRODUCT_KEYS = PRODUCT_PACKAGES.map(p => p.key) as [string, ...string[]];
+
+/** 묶인 앱을 꺼도 따로 켜고 끄는 기능. 암호 관리의 켬·끔은 웹 브라우저와 별개다. */
+export const standsAlone = (id: string): boolean => id === "passwords";
+
 export function packageOf(app: { kind: "screen" | "builtin" | "custom"; id: string }): ProductPackage | undefined {
   if (app.kind === "screen") return PRODUCT_PACKAGES.find(p => p.routes.includes(app.id));
   if (app.kind === "builtin") return PRODUCT_PACKAGES.find(p => p.key === app.id || p.aliases.includes(app.id));

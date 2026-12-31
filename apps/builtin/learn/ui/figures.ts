@@ -107,7 +107,7 @@ function figEntities(): HTMLElement {
     // 분류 → 지식, 프로젝트
     arrow([[170, 250], [298, 250]], 'is-dash'), arrow([[95, 218], [95, 170], [320, 170], [320, 116]], 'is-dash'), label(190, 170, '분류를 정합니다', 'is-plain'),
     box(20, 48, 150, 64, '자료', '외부 앱과 파일의 원문'),
-    box(300, 48, 160, 64, '지식', '위키에 남는 문서', 'is-main'),
+    box(300, 48, 160, 64, '지식', '오래 두고 쓰는 문서', 'is-main'),
     box(590, 48, 150, 64, 'AI 세션', 'AI와 일하는 대화창'),
     sv('g', { class: 'gd-s-box is-proj' }, sv('rect', { x: 300, y: 220, width: 180, height: 96, rx: 12 })),
     sv('text', { x: 390, y: 246, class: 'gd-s-t', 'text-anchor': 'middle' }, '프로젝트'),
@@ -145,7 +145,7 @@ function figPipeline(): HTMLElement {
       machine('수집기', '원문을 가져옵니다'),
       place('src', '자료', '가져온 원문을 그대로 둡니다.'),
       machine('증류', '지식으로 만듭니다'),
-      place('wiki', '지식', '분류에 맞춰 위키에 저장합니다.'),
+      place('wiki', '지식', '분류에 맞춰 저장합니다.'),
       machine('AI에게 전달', '세션에 전달합니다'),
       place('chat', 'AI 세션', '시작할 때 읽고, 일하는 중에 검색합니다.')));
 }

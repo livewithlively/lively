@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { editTrigger, matchTrigger, normalizedTiming, selectTargets, signalSchema, type TriggerRow, type TriggerSpec } from "./work-trigger.js";
+import { editTrigger, matchTrigger, normalizedTiming, selectTargets, signalCatalog, signalSchema, type TriggerRow, type TriggerSpec } from "./work-trigger.js";
 
 const mandatory = { kind:"event", app:"news", name:"posted", duty:"collect" } as const;
-const m = { provides:{ events:[{key:"posted",title:"등록"}], requests:[{key:"digest",title:"요약"}] } };
+const m = { id:"news",version:"1.0.0",title:"소식",permissions:{tools:["app_signal"]},
+  provides:{ events:[{key:"posted",title:"등록"}], requests:[{key:"digest",title:"요약"}] } };
 const current = { app: { id:"news", installed_at:"today", enabled:true, status:"active", version:"1", manifest:m }, allowed:true,
   duties:[{ key:"collect", enabled:true }, { key:"audit", enabled:true }, { key:"off", enabled:false }] };
 const make = (patch = {}) => editTrigger(null, { ...mandatory, ...patch }, current);
@@ -43,6 +44,16 @@ test("승인된 앱과 담당의 업무라면 추가 위임 없이 새 호출 �
   assert.equal(editTrigger(spec,{ enabled:false },{ ...current, app:null, allowed:false }).enabled,false);
   assert.equal(editTrigger(spec,{ delay_seconds:45 },current).delay_seconds,45);
   assert.equal(make({kind:"request",name:"digest"}).kind,"request");
+});
+test("사건과 요청은 앱 이름과 선언한 제목으로 읽히고 지금 선언에 없으면 원래 값을 그대로 준다", () => {
+  const label = (kind: "event"|"request", name: string, patch = {}) => signalCatalog({ ...current.app, ...patch }).label({ kind, name });
+  assert.equal(label("event","posted"),"소식 · 등록");
+  assert.equal(label("request","digest"),"소식 · 요약");
+  assert.equal(label("request","posted"),"news · posted");
+  assert.equal(label("event","removed"),"news · removed");
+  // 발신 도구를 빼거나 이름을 비운 앱에서도 선언한 제목은 읽는다.
+  assert.equal(label("event","posted",{ manifest:{ ...m,title:" ",permissions:{} } }),"news · 등록");
+  assert.equal(label("event","posted",{ manifest:null }),"news · posted");
 });
 test("앱에서 선언한 점 구분 이름을 받고 입력과 신원을 섞지 않는다", () => {
   assert.equal(source({name:"task.overdue"}).name,"task.overdue");
@@ -158,6 +169,24 @@ test("동일 사건은 업무 하나에 한 번만, 다른 업무와 다른 웍�
   assert.notEqual(selectTargets("ws2",current.app,source(),r)[0].id,one[0].id);
   assert.notEqual(selectTargets("ws1",{ ...current.app,installed_at:"next" },source(),r)[0].id,one[0].id);
   assert.equal(selectTargets("ws1",current.app,source(),r.map(t => ({...t,archived:true}))).length,0);
+});
+test("C06g 사용자의 발신 도구가 없어도 제품이 직접 보내는 내장 사건은 받는다. 업무 요청은 받지 않는다",()=>{
+  for(const id of ["projects","company-brain","news"]) {
+    const app={...current.app,id,manifest:{...m,id,permissions:{tools:[]}}};
+    const event={...mandatory,app:id};
+    const ask={...event,kind:"request",name:"digest"};
+    assert.throws(()=>editTrigger(null,ask,{...current,app}));
+    if(id==="news") {
+      assert.throws(()=>editTrigger(null,event,{...current,app}));
+      assert.throws(()=>selectTargets("w",app,source(),[]));
+    } else {
+      const spec=editTrigger(null,event,{...current,app});
+      assert.equal(selectTargets("w",app,source(),[row(spec,"product")]).length,1);
+      assert.throws(()=>editTrigger(null,{...event,name:"missing"},{...current,app}));
+    }
+  }
+  const missing={...current.app,manifest:{...m,permissions:undefined}};
+  assert.throws(()=>editTrigger(null,mandatory,{...current,app:missing}));
 });
 test("값과 자료형이 모두 일치하는 사건만 전달한다", () => {
   const t = make({ match:{channel:"공지",urgent:true} });

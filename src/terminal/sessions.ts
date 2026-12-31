@@ -670,6 +670,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   //  격리(멤버 700 홈) 세션은 게이트웨이가 그 안에 직접 못 쓰므로 멤버 uid 백엔드 writer 를 넘긴다(비격리는 직접 fs).
   let appEnv: string[] = [];
   let appSessionHome: string | null = null;
+  let appToken: string | null = null;
   const previous = reuseId ?? input.carryAppsFrom;
   const prepared = input.assetScope ?? (previous
     ? await gatewayCapability("sessionAssets")?.resume(previous, ownerId(user), input.harness, id) : undefined);
@@ -678,7 +679,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   const assetScope = prepared ? binding : undefined;
   let assetHome: string | null = null;
   if (files?.length) {
-    if (input.appId) throw new Error("전용 앱 세션에는 다른 자산을 추가할 수 없습니다.");
+    if (input.appId) throw new Error("이 앱의 도구만 쓰는 대화에는 다른 앱과 도구를 추가할 수 없습니다.");
     // 재시작할 때 지난 폴더를 다시 쓰면 뗀 항목이 남는다. 이번에 승인한 파일만 새 폴더에 둔다.
     const suffix = crypto.randomBytes(12).toString("hex");
     assetHome = (await resolveRootPath(user, "personal", `${SESSION_HOME_SUBDIR}/${id}/assets-${suffix}`, osUser)).abs;
@@ -699,18 +700,19 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     if (osUser) await memberMkdir(osUser, sessionHome); else await fsp.mkdir(sessionHome, { recursive: true, mode: 0o700 });
     if (input.appSession) {
       // 원격 노드에는 DB가 없다. 게이트웨이가 grant 재검·토큰 발급·자산 수집을 끝낸 봉투만 기계적으로 쓴다.
-      if (input.appSession.appId !== appId) throw new HttpError(400, "앱 세션 준비 봉투의 appId가 요청과 다릅니다");
-      await writeAppHome(sessionHome, input.appSession.token, input.appSession.gatewayUrl, writer);
+      if (input.appSession.appId !== appId) throw new HttpError(400, "앱이 연 대화의 준비 자료가 요청한 앱과 다릅니다");
+      appToken = input.appSession.token;
+      await writeAppHome(sessionHome, appToken, input.appSession.gatewayUrl, writer);
       await materializePreparedAppAssets(sessionHome, input.appSession.assets, writer);
     } else {
       const memberId = ownerId(user);
       // 중앙 실행은 종전대로 이 호스트에서 grant 를 재검하고 토큰·자산을 준비한다.
       const mintAppToken = gatewayCapability("mintAppToken");
       const materializeAppAssets = gatewayCapability("materializeAppAssets");
-      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "앱 세션은 중앙 컴퓨터에서만 새로 열 수 있습니다. 컴퓨터를 [중앙 컴퓨터]로 바꿔 주세요.");
-      const { token } = await mintAppToken(memberId, appId, "app-spawn");
+      if (!mintAppToken || !materializeAppAssets) throw new HttpError(503, "이 앱의 도구만 쓰는 대화는 중앙 컴퓨터에서만 새로 열 수 있습니다. 컴퓨터를 [중앙 컴퓨터]로 바꿔 주세요.");
+      appToken = (await mintAppToken(memberId, appId, "app-spawn")).token;
       const gwUrl = await gatewayUrl();
-      await writeAppHome(sessionHome, token, gwUrl, writer);
+      await writeAppHome(sessionHome, appToken, gwUrl, writer);
       await materializeAppAssets(sessionHome, appId, writer);
     }
     // pane env — 다른 세션스코프 -e 와 같은 통로(아래 args 에 합류). LIVELY_HOME 은 프록시가 앱 토큰 파일을 찾는 뿌리,
@@ -986,6 +988,11 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   const deferNativeCarry = !osUser && !!assetScope;
   if (!deferNativeCarry) await carryFolders();
   const dropCarried = (): Promise<void> => carried?.rollback().catch(() => undefined) ?? Promise.resolve();
+  //  #6933 — 직접 고르지 않은 담당은 새 번호의 행에 적으므로 행이 선 뒤에 넘긴다. 늦으면 첫 요청이 바뀐 기본 담당의 글을 받는다. 못 넘기면 복원 뒷정리가 다시 적는다.
+  const carryHeldNow = async (): Promise<void> => {
+    if (input.carryAppsFrom && input.carryAppsFrom !== id) await appFolders?.carryHeld(input.carryAppsFrom, id)
+      .catch((e) => { console.warn(`[terminal] 담당 승계 실패(${input.carryAppsFrom} → ${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
+  };
   // 실행 모드 세션(#1007+) — 이 pane 의 하네스만 그 모드로. MCP 헤더 `x-lively-mode: ${LIVELY_MODE:-}` 가 이 env 를 확장해
   //  게이트웨이가 이 세션의 요청에만 모드를 강제한다(readonly=쓰기 툴 소거 · incognito=lively 전체 차단). **per-session env 라 동시 실행 세션 중 이것만, 나머지는 정상**(사용자 요구).
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션부터** 적용(LANG #633·TZ #778·SESSION_ID #852 와 동일 성질).
@@ -1054,6 +1061,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
         try { await upsertSessionState(desiredRow()); mirrored = true; }
         catch (e) { console.warn(`[terminal] 세션 desired-state 미러 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e); }
         if (mirrored) await carryConvNow();   // #3891 — 판을 띄우기 **전에** 대화까지 적어 둔다
+        if (mirrored) await carryHeldNow();
         //  #4694 — 같은 id 복원: 지난 판의 «끝났다» 표식을 컨테이너를 청하기 **전에** 지운다 — 장부가 이 세션을 처음부터
         //   «원한다» 로 보게(바로 위 ① 과 같은 이유 · reviveSessionState 머리말).
         if (mirrored && reuseId) await reviveSessionState(id, ownerId(user)).catch((e) => console.warn(`[terminal] 같은 id 복원 표식 정리 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e));
@@ -1202,7 +1210,8 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     //  #1979 세션 자동 이름짓기가 이 박스에서 구조적으로 불가능했다.
     //  ⚠ 훅 토큰과 **따로** 싣는다 — 권한 폭이 다르다(훅=세션 최소권한, MCP=그 멤버가 가진 만큼).
     //  ⚠ 값이 없으면(멤버 미상·scope 0) 아무것도 안 실어 종전 경로(공유 파일)로 떨어진다 — 무회귀.
-    const mcpToken = pre ? pre.mcpToken : await mintSessionMcpToken(ownerId(user), id).catch(() => null);
+    // 앱이 연 대화의 도구는 동의한 앱의 자격으로 부른다. 구성원 자격을 실으면 앱의 도구 상한이 적용되지 않는다.
+    const mcpToken = appToken ?? (pre ? pre.mcpToken : await mintSessionMcpToken(ownerId(user), id).catch(() => null));
     if (assetScope && !mcpToken) throw new Error("이 대화의 도구 실행 자격이 없습니다.");
     if (mcpToken) args.push("-e", `LIVELY_MCP_TOKEN=${mcpToken}`);
     // #3982 — psmux는 `--`가 없으면 pane argv를 한 PowerShell 명령 문자열로 다시 합친다. 실행 경계를 명시해
@@ -1418,6 +1427,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       upserted = true;
     } catch (e) { console.warn(`[terminal] 세션 desired-state 미러 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e); }
     if (upserted) await carryConvNow();   // #3891 — 옛 경로도 행이 서는 자리에서(이 경로는 판·메타 뒤라 창이 좁을 뿐 규칙은 같다)
+    if (upserted) await carryHeldNow();
     //  #4694 — 같은 id 복원: 지난 판의 «끝났다» 표식을 지운다(새 경로와 같은 규칙 · reviveSessionState 머리말).
     if (upserted && reuseId) await reviveSessionState(id, ownerId(user)).catch((e) => console.warn(`[terminal] 같은 id 복원 표식 정리 실패(${id}) — 세션은 계속:`, (e as Error)?.message ?? e));
   }

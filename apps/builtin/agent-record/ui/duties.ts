@@ -2,14 +2,17 @@
 import { api, openRunPreview } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, meId, sel, tile, who } from './atoms.js';
-import { CRON_PRESETS, cronLabel, nextRoutineKey, type Routine, type SpecLike, type WorkApp } from './model.js';
+import { CRON_PRESETS, cronLabel, nextRoutineKey, type Booking, type Routine, type SpecLike, type WorkApp } from './model.js';
 import { executionSummary, managementLine, workApproval, workOptions, type Preview, type WorkManagement } from './work-options.js';
 
-interface DutyList {
+export interface DutyList {
   agent: string;
   revision: string;
   duties: Routine[];
+  schedule?: Record<string, Booking>;
   app_tools?: WorkApp[];
+  /** 앱의 추천으로 만든 업무와 그 앱. 지운 앱은 이름이 없다. */
+  offers?: Record<string, { title: string | null }>;
   editable: boolean;
   apply_allowed: boolean;
   management?: WorkManagement;
@@ -29,12 +32,17 @@ const action = (text: string, primary = false): HTMLButtonElement =>
 const input = (label: string, value: string, type = 'text'): HTMLInputElement =>
   el('input', { class: 'ag-in', type, value, 'aria-label': label }) as HTMLInputElement;
 
-/** 권한이 있는 사람이 직접 열 때만 전체 지시를 가져온다. 주소를 바꾸거나 다른 탭을 다시 그리지 않는다. */
-export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLButtonElement, key: string) => void): HTMLElement {
+/** 업무 목록이 여는 편집 칸. key가 없으면 첫 업무, null이면 새 업무를 연다. */
+export interface WorkEditor { root: HTMLElement; open(key?: string | null): Promise<void> }
+
+/** 고른 업무만 편집한다. 열기 전에는 화면에 나타나지 않고, 저장하면 목록에 알린다. */
+export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLButtonElement, key: string) => void,
+  changed?: () => void): WorkEditor {
   const base = '/api/ui/record/agents/' + encodeURIComponent(agent);
-  const open = action('열기');
-  const body = el('div', { hidden: true }) as HTMLElement;
-  const root = tile('w3', head('업무 설정', 'clock', '', open), body);
+  const close = action('닫기');
+  const body = el('div', {}) as HTMLElement;
+  const root = tile('w3', head('업무 편집', 'clock', '', close), body);
+  root.hidden = true;
   let edited = false, busy = false, generation = 0;
   let previous: { id: number; key: string; title: string } | null = null;
 
@@ -42,18 +50,15 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
     title: '저장하지 않은 변경을 버릴까요?', message: '고친 업무와 변경 이유가 사라집니다.',
     confirmText: '버리기', cancelText: '돌아가기', danger: true,
   });
-  const read = async (key?: string): Promise<void> => {
+  const read = async (key?: string | null): Promise<void> => {
     const seq = ++generation;
     edited = false;
-    open.textContent = '닫기';
-    open.setAttribute('aria-expanded', 'true');
-    body.hidden = false;
     replaceKids(body, empty('업무를 불러오는 중입니다.'));
     try {
       const data: DutyList = await api(base + '/duties', { cache: 'no-store' });
       if (seq !== generation) return;
       if (data?.agent !== agent || typeof data.revision !== 'string' || !Array.isArray(data.duties)) throw new Error('업무 조회 오류');
-      show(data, data.duties.find(d => d.key === key) || data.duties[0]);
+      show(data, key === null ? undefined : data.duties.find(d => d.key === key) || data.duties[0]);
     } catch (error) {
       if (seq !== generation) return;
       const status = (error as { status?: number })?.status;
@@ -106,6 +111,8 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
     link.min = '1'; link.step = '1';
     const inspect = action('실행 전 확인');
     inspect.onclick = () => openRunPreview('manual', { agent_key: agent, duty: key });
+    const regular = action('정기 실행 확인');
+    regular.onclick = () => openRunPreview('schedule', { agent_key: agent, duty: key });
     const start = action('이 업무 실행');
     start.onclick = () => { if (current && !start.disabled) run?.(start, key); };
     const reason = input('업무 변경 이유', '');
@@ -141,10 +148,11 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
       undo.disabled = busy || !editable || edited || !reason.value.trim();
       edited ||= !!reason.value;
       custom.hidden = schedule.value !== 'custom';
-      open.disabled = chosen.disabled = busy;
+      close.disabled = chosen.disabled = busy;
       fields.forEach(f => { f.disabled = busy || !editable; });
       options.fields.disabled = busy || !editable;
       inspect.disabled = busy || hasChanges || !valid;
+      regular.disabled = inspect.disabled;
       start.disabled = busy || hasChanges || !valid || !current?.enabled;
       preview.disabled = busy || !editable || !valid || !hasChanges;
       save.textContent = approval.direct(changes) ? '저장' : '승인 요청';
@@ -188,7 +196,7 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
           approval.decided(delta, result.decision);
           const next = result.after;
           feedback.textContent = [result.decision === 'review' ? '승인 필요' : '바로 반영',
-            result.reason, next?.title, next?.enabled === false ? '꺼짐' : next ? cronLabel(next.cron) : null,
+            result.reason, next?.title, next?.enabled === false ? '꺼짐' : next ? next.cron ? cronLabel(next.cron) : '정해 둔 시간 없음' : null,
             next?.task_id ? '과업 #' + next.task_id : null, executionSummary(result.effective),
           ].filter(Boolean).join(' · ');
           return;
@@ -201,7 +209,8 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
         toast(result.decision === 'review' ? '승인을 요청했습니다.' : restoring ? '업무 변경을 되돌렸습니다.'
           : kind === 'remove' ? '업무를 보관했습니다.' : '업무를 저장했습니다.');
         busy = false;
-        open.disabled = false;
+        close.disabled = false;
+        changed?.();
         await read(restoring?.key || key);
       } catch (error) {
         const e = error as { status?: number; body?: { code?: string } };
@@ -218,7 +227,7 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
       } finally {
         busy = false;
         if (body.contains(chosen)) update();
-        else open.disabled = false;
+        else close.disabled = false;
       }
     };
     fields.forEach(field => field.addEventListener('input', () => { feedback.replaceChildren(); update(); }));
@@ -229,29 +238,36 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
     save.onclick = () => { void request('save'); };
     remove.onclick = () => { void request('remove'); };
     undo.onclick = () => { void request('undo'); };
+    const offer = current && data.offers?.[current.key];
     replaceKids(body, el('div', { class: 'ag-rts' },
       managementLine(data.management),
+      offer ? el('div', { class: 'ag-rt-s' }, '추천한 앱: ' + (offer.title || '지운 앱')) : null,
       el('div', { class: 'ag-f-row' }, lab('업무 선택', chosen), current ? inspect : null,
         current && run ? start : null),
       el('div', { class: 'ag-f-row' }, lab('이름', title), lab('실행 시간 상한(분)', timeout), lab('켜기', enabled)),
-      lab('일정', schedule), custom, askerRow, note, lab('연결할 과업 번호', link), lab('할 일', task), options.view,
+      el('div', { class: 'ag-f-row' }, lab('일정', schedule), current?.cron ? regular : null),
+      custom, askerRow, note, lab('연결할 과업 번호', link), lab('할 일', task), options.view,
       editable ? lab('변경 이유(필수)', reason) : empty('읽기 전용입니다.'),
       editable && previous ? el('div', { class: 'ag-li ag-grant' }, el('span', {}, previous.title), undo) : null,
       feedback,
       editable ? el('div', { class: 'ag-duty-actions' }, current ? remove : null, preview, save) : null));
     update();
   }
-  open.setAttribute('aria-expanded', 'false');
-  open.onclick = async () => {
-    if (busy) return;
-    if (body.hidden) { void read(); return; }
-    if (!await mayLeave()) return;
+  close.onclick = async () => {
+    if (busy || !await mayLeave()) return;
     generation++;
     edited = false;
-    body.hidden = true;
+    root.hidden = true;
     body.replaceChildren();
-    open.textContent = '열기';
-    open.setAttribute('aria-expanded', 'false');
   };
-  return root;
+  return {
+    root,
+    open: async (key) => {
+      if (busy || !await mayLeave()) return;
+      root.hidden = false;
+      await read(key);
+      root.scrollIntoView({ block: 'nearest' });
+      body.querySelector<HTMLElement>('select, input')?.focus({ preventScroll: true });
+    },
+  };
 }

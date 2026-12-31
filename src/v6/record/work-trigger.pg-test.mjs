@@ -169,6 +169,16 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
     chk("담당을 부를 수 있는 동료에게도 업무 열람 권한이 없으면 이름과 개수를 모두 숨긴다",
       group(hidden,"agents").some(i=>i.name==="편집") && !rulesFor(hidden).length &&
       !/digest|호출 규칙|overlap/.test(JSON.stringify(hidden)));
+    const [{owner_member:maker}] = await sql(W1,"SELECT owner_member FROM org_app WHERE id=$1",[app]);
+    const owned = async (member,tok) => { await sql(W1,"UPDATE org_app SET owner_member=$2 WHERE id=$1",[app,member]); return group(await detail(tok),"impact"); };
+    const asSponsor = await owned("sp",sponsor), asColleague = await owned(who,colleague);
+    await sql(W1,"UPDATE org_app SET owner_member=$2 WHERE id=$1",[app,maker]);
+    const line = (items,name) => items.find(i=>i.name===name)?.reason;
+    chk("앱을 끌 수 있는 책임자에게 멈추는 업무와 호출 규칙을 종류별로 알리고, 업무를 볼 수 없으면 건수만 알린다",
+      /편집의/.test(line(asSponsor,"업무 2건")) && /편집의 .+ 3건/.test(line(asSponsor,"호출 규칙 4건")) &&
+      !asSponsor.some(i=>i.name.includes("작동하지 않습니다")) &&
+      line(asColleague,"업무 2건")==="볼 권한이 없는 항목 2건" && line(asColleague,"호출 규칙 4건")==="볼 권한이 없는 항목 4건" &&
+      line(asColleague,"담당 에이전트 1건")==="편집", [asSponsor,asColleague]);
     await sql(W1,"UPDATE agent_work_trigger SET archived=true WHERE agent_key=$1 AND key='overlap'",[key]);
     const afterArchive = await detail(sponsor);
     await sql(W1,"UPDATE agent_work_trigger SET archived=false WHERE agent_key=$1 AND key='overlap'",[key]);
@@ -179,16 +189,58 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
     await sql(W1,"UPDATE org_app SET installed_at=installed_at-interval '1 microsecond' WHERE id=$1",[app]);
     chk("동일한 판으로 다시 설치한 앱에 이전 설치의 규칙과 업무 수가 보이지 않는다",
       reinstalled?.status==="active" && !rulesFor(reinstalled).length && !JSON.stringify(reinstalled).includes("호출 규칙"));
+    const connection = (info,trigger) => info?.connections?.find(c=>c.key==="trigger:"+trigger);
+    const offered = info => info?.sources?.find(s=>s.app===app);
+    const publish = source=>sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,source.version,JSON.stringify(source)]);
+    const extra = await make("temporary",{...spec,match:{tag:"temporary"}});
     const noSignal = { ...manifest, version:"1.0.1", permissions: {
       ...manifest.permissions, tools:manifest.permissions.tools.filter(name => name!=="app_signal"),
     } };
-    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,noSignal.version,JSON.stringify(noSignal)]);
+    await publish(noSignal);
     const noSender = await detail(sponsor);
     const rejected = await attempt(()=>emit("removed-signal"));
-    await sql(W1,"UPDATE org_app SET version=$2, manifest=$3 WHERE id=$1",[app,manifest.version,JSON.stringify(manifest)]);
     chk("같은 설치의 새 판이 발신 도구를 뺐으면 사건과 요청은 남아도 규칙과 중지 영향에는 세지 않는다",
       rejected.threw && group(noSender,"events").length===1 && group(noSender,"jobs").length===1 &&
       !rulesFor(noSender).length && !JSON.stringify(noSender).includes("호출 규칙"));
+    const stopped=await rules();
+    const lost=connection(stopped,"post");
+    chk("C06a 발신 도구를 뺀 앱은 선택지에서 빠지고 기존 연결은 저장값을 지킨 채 발신 중지 사유를 알린다",
+      !offered(stopped) && stopped?.triggers?.find(t=>t.key==="post")?.spec.enabled &&
+      lost?.enabled===true && lost.on===false && /발신 도구/.test(lost.reason) && connection(stopped,"answer")?.on===false &&
+      connection(stopped,"answer")?.reason===lost.reason);
+    const trial=await act("agent_trigger_preview",{agent:key,trigger:"post",revision:1,sample});
+    const blocked=await make("missing-tool",{...spec,enabled:false});
+    const denied=await verifySender();
+    chk("C06b 발신 도구 없이 새 구독 등록과 양쪽 미리보기 및 실제 접수를 차단한다",
+      !trial.ok && !blocked.ok && lost?.reason && trial.text.includes(lost.reason) && blocked.text.includes(lost.reason) &&
+      !denied.would_execute && denied.reasons.includes(lost.reason) && rejected.status===403 &&
+      !await inW(W1,()=>validSignal(a.ids[0],key)));
+    const disable=await make("temporary",{enabled:false},1);
+    const resume=await make("temporary",{enabled:true},2);
+    const archive=await make("temporary",undefined,resume.ok ? 3 : 2,{remove:true});
+    chk("C06c 발신 불가 규칙도 끄거나 보관할 수 있고 다시 켜기는 막는다",
+      extra.ok && disable.json?.revision===2 && !resume.ok && archive.json?.revision===3);
+    const reduced=provides=>parseAppManifest({id:app,version:"1.0.2",title:"소식",permissions:{tools:["app_signal"]},provides});
+    await publish(reduced({requests:manifest.provides.requests}));
+    const requestOnly=await rules(), noEvent=connection(requestOnly,"post");
+    chk("C06d 사건만 없앤 판에서는 그 사건의 연결만 멈추고 업무 요청은 받는다",
+      noEvent?.on===false && /사건/.test(noEvent.reason) && connection(requestOnly,"answer")?.on &&
+      offered(requestOnly)?.events.length===0 && offered(requestOnly)?.requests[0]?.key==="brief" &&
+      !(await tryRule("work")).ok && (await attempt(()=>emit("removed-event"))).status===403 &&
+      rulesFor(await detail(sponsor)).length===1);
+    await publish(reduced({events:manifest.provides.events}));
+    const eventOnly=await rules(), noRequest=connection(eventOnly,"answer");
+    chk("C06e 업무 요청만 없앤 판에서는 그 요청의 연결만 멈추고 사건은 유지한다",
+      noRequest?.on===false && /업무 요청/.test(noRequest.reason) && connection(eventOnly,"post")?.on &&
+      offered(eventOnly)?.requests.length===0 && offered(eventOnly)?.events[0]?.key==="post" &&
+      (await attempt(()=>emit("removed-request",{kind:"request",name:"brief"}))).status===403);
+    await publish(manifest);
+    const restored=await rules();
+    chk("C06f 같은 설치의 발신 도구와 선언을 복구하면 보관된 규칙을 제외하고 다시 작동한다",
+      connection(restored,"post")?.on && connection(restored,"post")?.reason===null &&
+      connection(restored,"answer")?.on && !connection(restored,"temporary") &&
+      offered(restored)?.events.length===1 && offered(restored)?.requests.length===1 &&
+      (await verifySender()).would_execute && await inW(W1,()=>validSignal(a.ids[0],key)));
   }
   const receipt=await emit("q1",{kind:"request",name:"brief"});
   await sweep();
@@ -388,5 +440,30 @@ await policyWorld("app_triggers", async ({ W1, W2, inW, sql, chk, define, record
         preview.decision==="review" && submitted.status==="proposed" && submitted.judge==="sp2" && admin.decision==="apply",
         [preview.decision,submitted.status,submitted.judge,admin.decision]);
     }
+  }
+  {
+    // 수습의 첫 줄이 실제 판정과 같은지 같은 실행 토큰으로 확인한다.
+    const trainee="trainee",change=(name,body)=>callIt(own,name,{agent:trainee,reason:"수습 중 변경",...body});
+    await define(W1,{key:trainee,name:"수습 담당",stage:"probation",sponsor_member:"sp",charter_md:"정보 관리",
+      routines:[duties[0]],requesters:[{kind:"all"},{kind:"app",id:app}]});
+    const work=await open({agent:trainee,conv:null,mode:"autonomous",
+      requester:{...run.input.requester,actor:{...run.input.requester.actor,externalId:"agent:"+trainee}},
+      audience:{...run.input.audience,placeKey:"lively:work:"+trainee}});
+    const own=await token(work.id),text=work.r.policy?.instructions ?? "";
+    const {revision}=(await callIt(own,"agent_duties",{agent:trainee})).json;
+    const duty=await change("agent_duty_set",{duty:"digest",revision,patch:{task_md:"공유 문서의 바뀐 곳을 확인한다"}});
+    const trigger=await change("agent_trigger_set",{trigger:"own",revision:0,patch:spec});
+    chk("수습 담당도 자기 업무와 호출 규칙은 승인 없이 바꾸고, 시작 글도 그렇게 알린다",
+      duty.json?.status==="applied" && trigger.json?.status==="applied" && text.includes("네 업무와 호출 규칙은 스스로 바꾼다") && !text.includes("제안만"),
+      [duty.text?.slice(0,160),trigger.text?.slice(0,160),text.slice(0,240)]);
+    const role=await callIt(own,"agent_define",{key:trainee,charter_md:"다른 역할",reason:"역할을 넓힌다"});
+    const tools=await callIt(own,"agent_define",{key:trainee,tools_off:["knowledge_delete"],reason:"도구를 바꾼다"});
+    const decision=await callIt(own,"decision_record",{state:"final",area:"ops",weight:"small_reversible",title:"정리 순서를 바꾼다",
+      chosen_md:"새 자료부터 정리한다",rationale_md:"되돌리기 쉽다"});
+    const [kept]=await sql(W1,"SELECT charter_md,tools_off FROM agent WHERE key=$1",[trainee]);
+    chk("수습 담당의 역할·도구 변경과 결정권이 없는 결정은 책임자의 판정을 기다린다",
+      [role,tools,decision].every(r=>r.json?.status==="proposed" && r.json.judge==="sp") &&
+      kept.charter_md==="정보 관리" && !kept.tools_off?.length && /결정권을 받지 않은 결정과 역할·도구 변경은 제안하고 사람이 정한다/.test(text),
+      [role.text?.slice(0,200),tools.text?.slice(0,200),decision.text?.slice(0,300)]);
   }
 });

@@ -72,10 +72,8 @@ test("★ E1~E5 wsKey 가 워크스페이스별로 다른 자리를 준다", () 
 //  옮길 때마다 사람이 설정을 다시 해야 한다. 격리의 목적은 **남의 내용이 안 보이는 것**이지 취향을 잃는 것이 아니다.
 const SCOPED: Array<[string, string]> = [
   ["web/v2/tabs.ts", "lively_v2_tabs"],                    // ★신고의 직접 원인 — 열린 창 목록
-  ["web/v2/side.ts", "lively_v2_opened"],
   ["web/v2/side.ts", "lively_v2_side_pin"],
   ["web/v2/side.ts", "lively_v2_app_pin"],
-  ["web/v2/side.ts", "lively_v2_side_selclosed"],
   ["web/v2/side.ts", "lively_v2_side_group"],
   ["web/v2/side.ts", "lively_v2_side_grpclosed"],
   ["web/v2/side.ts", "lively_v2_side_grpopened"],

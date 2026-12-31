@@ -7,6 +7,7 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
+import { rpcMaybeSent } from "../node/rpc-error.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
@@ -16,6 +17,7 @@ import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
+import { CHAT_MODE_GONE } from "../terminal/legacy-chat-session.js";
 import { preissuedFor } from "../terminal/node-session-preissue.js";
 import { aiAccountStatus } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
@@ -33,6 +35,8 @@ import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-f
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
+import { getStored } from "./session-asset-access.js";
+import { reopenForAgent } from "./session-agent-handoff.js";
 import { inputClosed } from "./turn-transfer-store.js";
 import type { Candidate, Location } from "./turn-transfer.js";
 
@@ -115,6 +119,9 @@ const ENDED="exited_at IS NOT NULL OR COALESCE(end_note->>'why','')='stop'";
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
+  // 파일과 대화 번호를 묶어 확인하는 이동에서는 원본을 보내기 전에 멈춘다.
+  // 보관 후 다시 열어 새 번호를 확정하면 그 번호로 이동할 수 있다.
+  if ((await getStored(id))?.applied.agentHandoff) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,`WITH RECURSIVE w AS (SELECT $1::text AS id UNION SELECT s.id FROM org_session_state s JOIN w ON s.superseded_by=w.id WHERE s.owner=$2)
@@ -129,6 +136,9 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
 export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
+  const applied=(await getStored(r.id))?.applied;
+  if (applied?.agentHandoff || applied?.agentBoundary && (s.claude_session_id ?? r.conversation)!==conversation)
+    throw reopenForAgent();
   const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
   const input:CreateInput={
@@ -262,11 +272,12 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
       // 거기서 꺼진 세션이다. 보내면 갔는지 모르는 말로 남아 다시 전하지 않는다. 줄에 두었다가 다시 열 때 전한다(routes.ts 되살리기).
       if (await nodeSessionGone(place.id,session)) { await back(next.id,"session-gone-restorable"); return; }
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
-      const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
-      const unsent=sent!==true && sent.sent===false;
+      const failed=await sendToNode(place.id,session,String(next.text)).then(()=>null,(e:Error)=>e);
+      // 없앤 대화 모드로 열린 대화는 다시 해도 받지 못한다. 중앙의 배달자처럼 실패로 알리고 다음 말로 넘어간다.
+      const status=!failed ? "delivered" : failed.message===CHAT_MODE_GONE ? "failed" : rpcMaybeSent(failed) ? "sent" : "queued";
       await dataStores.agents(itemsPool).query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
-        [next.id,sent===true?"delivered":unsent?"queued":"sent",sent===true?null:sent.message.slice(0,200)]);
-      if (sent!==true) return;
+        [next.id,status,failed?.message.slice(0,200) ?? null]);
+      if (failed && status!=="failed") return;
     }
   })().finally(()=>delivering.delete(session));
   delivering.set(session,job);

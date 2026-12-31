@@ -742,7 +742,7 @@ export const knowledgeSetLifecycle: Capability = {
     //   탄다(knowledge_link 의 to 끝과 같은 판정). 안 보이는 지식을 후속으로 걸면 그 이름이 포인터로 새고 존재 여부도 판정 문구로
     //   새므로 없는 문서와 같은 404 로 막는다. 주입 문구를 후속으로 거는 것은 그 글을 바꾸지 않으니 비관리자도 된다.
     if (input.superseded_by) await assertKnowledgeAnnotatable(input.superseded_by, ctx?.viewer ?? null);
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     return { knowledge: await setKnowledgeLifecycle(input.name, input.lifecycle, writeCtx, { supersededBy: input.superseded_by }) };
   },
 };
@@ -845,7 +845,7 @@ export const knowledgeSetTitle: Capability = {
           note: "제목 변경이 수정 제안으로 접수됐습니다 — 라이브 제목은 아직 그대로입니다(사람이 승인해야 반영)." },
       };
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     const knowledge = await setKnowledgeTitle(before.name, input.title, writeCtx);
     if (gate.update === "review") {
       const revision = await proposeRevision({ ...revisionInput, mode: "applied" });
@@ -1001,7 +1001,7 @@ export const knowledgeSetFields: Capability = {
     if (gate.before.provenance === "observed") {
       throw new HttpError(400, "외부 미러(observed) 지식엔 fields 갱신이 허용되지 않습니다 — 다음 재싱크가 fields 를 통째로 덮어 고친 값이 사라집니다. 원본에서 고치세요.");
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     const result = await patchKnowledgeFields(gate.before.name, patch, {
       changeNote: input.change_note ?? null,
       // 잠근 행 기준으로 본다 — 게이트가 읽은 판(gate.before)은 잠금 전 값이라 그 사이 저장을 못 본다.
@@ -1104,7 +1104,7 @@ export const knowledgeDelete: Capability = {
   description:
     "지식을 삭제한다 — 활성 목록·검색·주입에서 사라지되 감사 스냅샷(before)으로 보존되어 content_restore(휴지통)로 복원 가능. " +
     "연결(카테고리·프로젝트 필요/산출·활동)은 FK CASCADE 로 정리된다(복원 시 링크는 돌아오지 않음). " +
-    "지식 제거의 유일 경로(가역 숨김 '반려' 는 폐기). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403(비가역). 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 판정함에 남는다. 허락하면 지워진다.",
+    "지식 제거의 유일 경로(가역 숨김 '반려' 는 폐기). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403(비가역). 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 승인 요청에 남는다. 허락하면 지워진다.",
   scope: "memory",
   input: knowledgeDeleteInput,
   expose: {

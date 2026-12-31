@@ -24,6 +24,7 @@ import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
+import { followAppChanges } from '../app-impact.js';
 import { $view, api, el, featureOn, state, takeShellSwitch, toast } from '../core.js';
 import { EMBEDDED } from './embed.js';   // #1898 — 끼워 넣은 판은 셸 전환 도장을 소비하지 않는다
 import { mountPreviewStrip } from './preview-strip.js';   // #5581 미리보기 안 표시 · 워크스페이스로 돌아가기
@@ -39,9 +40,11 @@ import { SESSION_SUBMITTED } from '../session-submitted.js';
 import { createParticipation } from './session-participation.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
-import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, setLaunchpadContext } from './apps.js';
-import { showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, routeScreen } from '../lib/product-routes.js';
+import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, sectionShown, setLaunchpadContext } from './apps.js';
+import { setProductMarks, showProductNavigation } from './product-nav.js';
+import { productLocation, productTabTitle, readProductMarks, routeOn, routeScreen, type ProductSection } from '../lib/product-routes.js';
+import { appPropertiesButton } from './app-properties.js';
+import { blockedRoute, blockedScreen, blockedTitle } from './blocked-screen.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -85,11 +88,12 @@ import { maybePromptPcLink, waitForFree } from './pc-link-prompt.js';   // #6501
 import { confirmSessionArchive, watchSessionTrash, SESSION_LEFT_EVENT } from '../session-actions.js';
 import { mountMobileChrome, type MobileChrome, MOBILE_MQ } from './mobile.js';
 import { drawRail, mountRail, railIsHidden, railShownSection, reloadRailPrefs, resetRailSection, setRailSection, toggleRail, type RailSection } from './rail.js';
-import { activeKeyOfRoute, sideOwnerOfRoute } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음(그 자리까지 앱이 쓴다)
+import { histSideRows } from './hist-side.js';
+import { activeKeyOfRoute, noteSideList, sideKeyOfRoute, sideOwnerOfRoute } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음(그 자리까지 앱이 쓴다)
 import { lastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 줄 '내 마지막 말'   // #2016 — 좌측 끝 레일(구역 + 워크스페이스 + 최근 앱), 보임/숨김
 import { ASIDE_MSG, setAsideGuestOpener, type AsideGuest } from './aside-slot.js';
 import { takeCreated } from './created-cache.js';
-import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
+import { canForkSess, sessionDoors } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
 import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
@@ -160,9 +164,16 @@ function setObImport(on: boolean): void {
   const parts: (Element | null)[] = [railEl, root.querySelector(':scope > .v2-topbar'), root.querySelector(':scope > .v2-mtabs'), root.querySelector('.v2-tabs'), ...Array.from(root.querySelectorAll(':scope > .v2-split-x'))];
   for (const p of parts) if (p) p.toggleAttribute('inert', on || root.classList.contains('ob-ghost'));
 }
+/** 통합한 앱마다 마지막으로 본 목록(앱 id → 활성 키) — 같은 앱의 목록 없는 화면으로 옮겨도 그 목록이 남는다(#6933 lib/side-owner). */
+const listSeen = new Map<string, string>();
+/** 둘 수 있는 목록인가 — 켜져 있는 메뉴이고, 세션 이력은 그 앱이 줄을 보낸 뒤에만(hist-side.ts — 줄은 그 화면의 액자가 준다). */
+const listUsable = (s: ProductSection): boolean => sectionShown(s) && (s.screen !== 'sessions' || histSideRows() !== null);
+/** 이 주소에서 서는 목록의 활성 키. */
+function sideKeyOf(route: string): string { return obImport && isWelcomeRoute(route) ? 'connect' : sideKeyOfRoute(route, listSeen, listUsable); }
 /** 이 주소의 사이드바 주인 — 셸이 묻는 자리는 모두 이 함수다(가져오기 처음 설정이 서 있으면 처음 설정 주소도 가져오기처럼 «없음»). */
 function sideOwnerOfShell(route: string): ReturnType<typeof sideOwnerOfRoute> {
-  return obImport && isWelcomeRoute(route) ? 'none' : sideOwnerOfRoute(route);
+  if (blockedRoute(route) && sideKeyOf(route) === activeKeyOfRoute(route)) return 'none';   // 꺼 둔 화면의 목록은 받을 수 없다(blocked-screen.ts)
+  return obImport && isWelcomeRoute(route) ? 'none' : sideOwnerOfRoute(route, sideKeyOf(route));
 }
 /* ── #5058 처음 설정 잠금 — [연결할게요] 뒤 리브와 앱을 잇는 대화까지가 한 처음 설정이다(원준님 2026-10-27) ─────────────
  *  종전엔 화면의 처음 설정(#/welcome)이 [연결할게요]에서 끝나, 그 뒤 리브 대화 도중 새로고침·창 닫기·오른쪽 칸의 앱 한 줄만으로
@@ -532,6 +543,7 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
         bigHead: true,
         onFork: (anchor) => forkSession(anchor, now()),
         canFork: (t) => { const s = findSess(t.id) ?? findSess(now()); return !!s && canForkSess(s); },   // 문패 canForkSession 과 같은 찾기
+        doors: (t) => { const s = findSess(t.id) ?? findSess(now()); return s ? sessionDoors(s) : {}; },
         onMove: () => openProjectMoveModal(now(), tab),
         moveLabel: projectId === 0 ? '프로젝트에 붙이기' : '옮기기',
       });
@@ -749,6 +761,7 @@ export async function bootV2(): Promise<void> {
       counts: railCounts,
       activeKey: () => activeKey(),
       sideOwner: () => sideOwnerOfShell(tabsApi?.current()?.route || location.hash),   // #4632 앱 화면에선 구역 칸을 켜지 않는다
+      sideKey: () => sideKeyOf(tabsApi?.current()?.route || location.hash),
       //  #5011 설치한 앱 화면(#/i/…)이면 그 앱 — 레일의 그 앱 칸(팀 채널 …)이 켜진다. 세션 화면도 appId 를 들고 있어 주소로 가른다.
       installedAppId: () => { const t = tabsApi?.current(); return t && /^#\/i\//.test(t.route) ? t.appId : null; },
       onSection: (sec, o) => {
@@ -873,6 +886,9 @@ export async function bootV2(): Promise<void> {
       setRailSection(m.section as RailSection, { navigate: true });
       return;
     }
+    //  #6933 — 액자 안의 수집 · 증류가 잰 표시(멈춘 수집 · 확인할 것의 수)를 제품 메뉴의 보기에 붙인다.
+    const marks = readProductMarks(m);
+    if (marks) { setProductMarks(marks); const at = tabsApi.current(); if (at) applyTabChrome(at); return; }
     if (!m || (m.type !== ASIDE_MSG.ping && m.type !== ASIDE_MSG.open)) return;
     const tab = tabsApi.tabs.find((t) => {
       const f = t.center.querySelector('iframe') as HTMLIFrameElement | null;
@@ -1259,7 +1275,7 @@ const relist = async (only?: 'sessions'): Promise<void> => {
 /** 앱 화면에 건네는 것(app-ui.ts ShellHost). */
 /** 주소가 가리키는 화면 — routeKey 가 접지 않는 앱(가져오기 등)도 첫 마디로 접는다. */
 const screenOf = (route: string): string => routeKey(route).replace(/^raw:([^/?]*).*/, '$1');
-const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
+const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, props: appPropertiesButton, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
   back: () => tabsApi?.returnToSource(tab) ?? false,
   lock: (on) => { if (!!tab.setupLock === on) return; tab.setupLock = on; if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } },
   //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — 앱빌더 ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).
@@ -1660,6 +1676,10 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   const p = segs[0] || '';
   const key = routeKey(route);
   if (key.startsWith('raw:')) { const hint = routeTitleHint.get(key); if (hint) return { title: hint, noAside: true }; }
+  const blocked = blockedRoute(route);
+  if (blocked) return { title: blocked, noAside: true };   // 화면이 뜨지 않아 제 이름을 나중에 알려 줄 수 없다
+  const productTitle = productTabTitle(route);
+  if (productTitle) return { title: productTitle, noAside: p !== 'archive' };   // 지난 세션은 곁칸이 '안에 든 것'을 보여 준다(#1851 → #1850 안 A)
   // 실험장: **어느 화면에도 상시 타임라인 열은 없다**(원준 2026-08-19 "메인 홈에도 리브에도 떠 있는데 둘 다 없애줘").
   //  돌아보기는 불러오는 것 — 프로젝트 화면은 문패 [타임라인](알림 센터)이 그 자리를 맡는다.
   if (!p || p === 'dashboard') return { title: '홈', noAside: true };
@@ -1675,15 +1695,11 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     const pn = pm ? projectPath(Number(pm[1]))?.name : '';
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
-  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };   // #6689 위키의 한 화면
   if (p === 'agents') { const name = appScreenTitle('agent-record', route); return { title: name ?? '에이전트', noAside: true, provisional: !name }; }   // #5827
-  if (p === 'agile') { const name = appScreenTitle('agile', route); return { title: name ?? '애자일', noAside: true, provisional: !name }; }   // #5975 · #6639
   if (p === 'builder') { const name = appScreenTitle('builder', route); return { title: name ?? '앱빌더', noAside: true, provisional: !name }; }   // #4632
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
-  if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
-  if (p === 'trash') return { title: '휴지통', noAside: true };
-  if (p === 'automation') return { title: '자동화', noAside: true };   // #6702
+  if (p === 'trash') return { title: '전체 휴지통', noAside: true };   // 앱별 휴지통의 이름은 productTabTitle
   if (p === 'previews') return { title: '미리보기', noAside: true };   // #6702
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
   if (p === 'connect') { const name = appScreenTitle('connect', route); return { title: name ?? '가져오기', noAside: true, provisional: !name }; }
@@ -1763,8 +1779,8 @@ function applyTabChrome(tab: ShellTab): void {
   //  ★ 사이드바가 없는 앱(#4632, 원준 2026-10-17 «사이드바 내용까지가 하나의 앱이야 … 없을 때에는 사이드바 영역만큼도 다 그 앱이 쓰는게 디폴트») —
   //   그 앱에 있는 동안 사이드바 열을 0 으로 접는다. 레일은 남는다(구역 · 다른 앱으로 가는 길).
   //   맨 윗줄은 서지 않는다(#5568 상민님 2026-11-16 «상단 한줄 아예 안보이게» — 종전엔 [‹][›][검색] 줄이 창 전폭으로 섰다). 검색은 ☰ 가 서던 자리의 단추가 맡는다(#5807 — 47-v2-rail.css · menuIsSearch).
-  //   누가 사이드바를 갖나는 lib/side-owner 의 표 한 자리가 정한다 — 맥락 관리(#3830) · 사용 가이드 · 앱 화면(#/i · #732) · 설정(제 왼쪽 목록이 그 앱의 사이드바) ·
-  //   리브 · 확인할 것 · 외부 앱 연결 · 대시보드처럼 표에 없는 앱은 다 «없음» 이다.
+  //   누가 사이드바를 갖나는 lib/side-owner 의 표 한 자리가 정한다 — 사용 가이드 · 앱 화면(#/i · #732) · 설정(제 왼쪽 목록이 그 앱의 사이드바) ·
+  //   리브 · 확인할 것 · 외부 앱 연결 · 대시보드처럼 표에 없는 앱은 다 «없음» 이다. 통합한 앱의 목록 없는 화면은 그 앱에서 보던 목록을 그대로 둔다(#6933).
   //   ⚠ 접기는 **열 폭 0** 이다(47-v2-rail.css rail-hidden 과 같은 규율) — display:none 으로 빼면 그리드 열이 한 칸씩 밀려 본문이 0px 열에 앉는다.
   //  가져오기 처음 설정의 잠금은 **지금 탭**의 것이다 — 그 화면을 그린 탭이 앞에 있을 때만 켠다. 알림 · 딥링크로 다른 탭이 켜지면 풀리고,
   //   돌아오면 다시 걸린다(격리 리뷰 2026-12-11: 전역 표식을 그린 쪽만 끄면 다른 탭을 켜도 레일 · 탭 줄이 잠긴 채 남아 돌아갈 길이 없었다).
@@ -1774,6 +1790,7 @@ function applyTabChrome(tab: ShellTab): void {
   const wantImport = !!tab.setupLock && (isWelcomeRoute(tab.route) || /^#\/connect(?:[/?]|$)/.test(tab.route));
   if (wantImport || obImport) setObImport(wantImport);
   showProductNavigation(tab.center, wantImport || SOLO ? '' : tab.route);
+  noteSideList(listSeen, tab.route);
   const hasSide = sideOwnerOfShell(tab.route) !== 'none';
   root!.classList.toggle('app-ctx', !hasSide);
   syncRailBtn();   // #5807 맨 윗줄 맨 왼쪽 단추의 이름 — 사이드바 없는 앱에선 검색, 그 밖엔 사이드바 접기 · 펴기
@@ -2013,10 +2030,9 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
     tabsApi?.routed(tab); void renderRoute(tab, restored); return;
   }
   markActive(activeNavKey(page, page === 's' ? decodeURIComponent(segs[1] || '') : segs[1]));
-  if (!productOn(state.me, routeScreen(tab.route))) {
+  if (!routeOn(state.me, tab.route)) {
     leaveAppScreen(tab.center);
-    tab.center.replaceChildren(el('div', { class: 'pn-empty' },
-      el('p', { text: '이 워크스페이스에서 사용할 수 없는 화면입니다.' })));
+    tab.center.replaceChildren(blockedScreen(routeScreen(tab.route)));
     tab.aside.replaceChildren();
     return;
   }
@@ -2082,7 +2098,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       drawSide();              // 들어온 즉시 위키 사이드바가 분류 편집의 줄로 바뀐다
       tab.aside.replaceChildren();
       void openAppScreen(tab.center, 'taxonomy', shellFor(tab), () => seq === tab.seq);
-      void ensureSingletonAppInstance('taxonomy', '분류 편집', restored)
+      void ensureSingletonAppInstance('taxonomy', '분류', restored)
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {
@@ -2104,7 +2120,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       tab.aside.replaceChildren();
       if (featureOn('agile')) {
         noteAppUse('agile');
-        void ensureSingletonAppInstance('agile', '애자일', restored)
+        void ensureSingletonAppInstance('agile', '계획', restored)
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
@@ -2332,6 +2348,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
           onPickProject: (anchor) => openProjectPicker(anchor, id, tab),
           onRename: (label) => renameSession(s ? s.id : id, label, tab),
           onToggleFiles: () => toggleAsideFiles(tab, id),
+          doors: (t) => { const own = findSess(t.id) ?? findSess(id); return own ? sessionDoors(own) : {}; },
           solo: true,
           //  #4694 — 되살린 세션으로 **이 창을 다시 그린다.** 같은 id 로 되살리면 주소가 그대로라 hashchange 가 안 나고,
           //   종전(주소 바꾸기)으로는 아무 일도 안 일어난다 — 버튼은 «여는 중…» 에, 대화창은 죽은 세션 화면에 남는다.
@@ -2362,7 +2379,10 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
         tabsApi?.routed(tab);
         void renderRoute(tab);
       };
-      if (!a) { toast('이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
+      if (!a) {
+        tab.center.replaceChildren(blockedTitle(appId) ? blockedScreen(appId) : el('div', { class: 'pn-empty' }, el('p', { text: '이 앱을 열 수 없습니다. 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다.' })));
+        return;
+      }
       if (a.system?.route) { go(a.system.route); return; }   // 정본 주소를 가진 빌트인(자료 · 확인할 것)은 그 주소로
       const state: Record<string, string> = {};
       params.forEach((v, k) => { state[k] = v; });
@@ -2569,7 +2589,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
         markActive('app:' + a.key);
       } else {
       const hash = (a ? a.route + (rest ? '/' + rest : '') : segs.slice(1).join('/')) + (params.size ? '?' + params : '');
-      tab.center.replaceChildren(appFrame(hash, a ? a.title : segs[1]));
+      tab.center.replaceChildren(appFrame(hash, a ? a.title : segs[1], { onMove: (h) => frameMoved(tab, h) }));
       frameTabs.add(tab);
       markActive('app:' + (a ? a.key : ''));
       }
@@ -2582,9 +2602,10 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
       const cur = tab.center.querySelector<HTMLIFrameElement>('iframe.v2-frame');
       let reused = false;
       if (cur && a && cur.dataset.appKey === a.key && cur.contentWindow) {
-        try { cur.contentWindow.location.hash = '#/' + raw; reused = true; } catch { reused = false; }
+        //  바꿔 쓴다(replace) — 셸의 주소가 이미 뒤로 갈 자리를 남겼다. 액자도 남기면 뒤로 가기를 두 번 눌러야 한다(#6933).
+        try { const to = new URL(cur.contentWindow.location.href); to.hash = '#/' + raw; cur.contentWindow.location.replace(to.href); reused = true; } catch { reused = false; }
       }
-      if (!reused) tab.center.replaceChildren(appFrame(raw, a ? a.title : page));
+      if (!reused) tab.center.replaceChildren(appFrame(raw, a ? a.title : page, { onMove: (h) => frameMoved(tab, h) }));
       frameTabs.add(tab);
       markActive('app:' + (a ? a.key : ''));
     } else {
@@ -2596,6 +2617,18 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
   }
   if (tabsApi && tabsApi.active() === tab) applyTabChrome(tab);   // 액자 화면인지가 이제 정해졌다 — 고정 문서를 보일지 다시 맞춘다
   tabsApi?.routed(tab);
+}
+
+/** 액자 안에서 화면을 옮겼다(#6933). 수집 · 증류는 화면을 고르는 메뉴가 셸에 있으니 셸의 주소와 메뉴를 액자에 맞춘다.
+ *  뒤로 갈 자리는 액자의 이동이 이미 남겼다 — 셸의 주소는 바꿔 쓰기만 한다. */
+function frameMoved(tab: ShellTab, hash: string): void {
+  if (tab.route === hash || !productLocation(hash) || ![tab.route, hash].some((r) => routeScreen(r) === 'context')) return;
+  tab.route = hash;
+  tabsApi?.routed(tab);
+  if (tabsApi?.current() !== tab) return;
+  history.replaceState(history.state, '', location.pathname + location.search + hash);
+  applyTabChrome(tab);
+  drawSide();
 }
 
 // ── 사이드바 ── (트리·필터·펼침은 web/v2/side.ts — 여기선 활성 표시·활성 키·열린 탭 목록만)
@@ -3396,6 +3429,8 @@ function repaintSessAll(): void {
 function showSessAll(opts?: { keepDrawer?: boolean }): void {
   if (!opts?.keepDrawer) mobile?.closeAll();
   if (!tabsApi) return;
+  //  #6933 — 같은 앱의 다른 화면에 남은 목록에서 묶는 기준만 바꿨다: 보던 화면에 머문다.
+  if (opts?.keepDrawer && activeKey() !== 'app:terminal') return;
   const hit = tabsApi.find(sectionRoute('sess'));
   if (!hit) { location.hash = sectionRoute('sess'); return; }
   if (tabsApi.current() !== hit) tabsApi.activate(hit);
@@ -3523,8 +3558,10 @@ function drawSide(): void {
     section: () => mobile?.sheetSection() || railShownSection(),
     //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 분류체계 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
     owner: () => (mobile?.sheetSection() ? 'section' : sideOwnerOfShell(tabsApi?.current()?.route || location.hash)),
+    sideKey: () => sideKeyOf(tabsApi?.current()?.route || location.hash),
     onSessProject: showSessAll,   // #4158 — [AI 세션] 사이드바의 프로젝트 줄 → 가운데 전체 목록을 그 프로젝트로
-    onHistPick: (o) => { if (!o?.keepDrawer) mobile?.closeAll(); },   // #4553 — 「세션 이력」 사이드바에서 골랐다: 범위는 액자가 받는다, 셸은 폰 서랍만 닫는다
+    //  #4553 — 「세션 이력」 사이드바에서 골랐다: 범위는 액자가 받는다, 셸은 폰 서랍만 닫는다. 같은 앱의 다른 화면에서 골랐으면(#6933) 이력 화면을 연다 — 새로 선 액자가 고른 범위를 묻는다(hist-side.ts).
+    onHistPick: (o) => { if (o?.keepDrawer) return; mobile?.closeAll(); if (activeKey() !== 'app:sessions') location.hash = '#/app/sessions'; },
     onToggleRail: () => { toggleRail(); syncRailBtn(); },
     railHidden: railIsHidden,
   });
@@ -3927,18 +3964,21 @@ window.addEventListener(SESSION_LEFT_EVENT, (e: Event) => {
 //  나오므로, 인원이 변한 순간 사이드바를 다시 그리지 않으면 '개인'이라 적힌 채로 둘이 쓰는 화면이 된다.
 //  switcher 가 main 을 직접 import 하면 순환이라 위와 같은 이유로 이벤트로 받는다.
 document.addEventListener('lively:ws-people-changed', () => { drawSide(); });
-// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다.
+// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다. 액자 안에서 바꾼 것도 듣는다.
+followAppChanges();
 window.addEventListener('lively:app-enabled', (event: Event) => {
   const change = (event as CustomEvent).detail;
   if (!change?.id || !tabsApi) return;
   drawSide();
   void primeInstalledApps().then(() => drawRail());
-  if (change.enabled) return;
   for (const tab of tabsApi.tabs) {
     if (tab.route.startsWith('#/s/')) continue;
-    if (tab.appId === change.id || !productOn(state.me, routeScreen(tab.route))) void renderRoute(tab);
+    const open = routeOn(state.me, tab.route);
+    // 켰으면 꺼져 있다고 안내하던 화면만 다시 그린다.
+    if (change.enabled ? open && tab.center.querySelector(':scope > [data-blocked]') : !open || tab.appId === change.id) void renderRoute(tab);
   }
 });
+
 export function v2Toast(msg: string): void { toast(msg); }
 // 지금 열려 있는 **세션 탭**의 세션 id 들(#1683 후속2) — '현재 열린 탭 모두 적용' 이 이걸 대상으로 삼는다.
 //  세션 탭만 골라낸다(홈·프로젝트·앱 탭은 하네스가 없다). chat 핸들이 곧 그 탭이 붙어 있는 세션이다.

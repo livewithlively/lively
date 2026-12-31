@@ -6,24 +6,48 @@ import { itemsPool, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { auditOrgContent } from "../v6/content-audit.js";
 import { canSeeProjectRow, canSeeProjectRowVis, projectVisFor } from "../v6/visibility.js";
-import { checkProof, checklistRule, type Check, type TaskProof } from "./task-proof.js";
-import { outId } from "../agent-runtime/plan.js";
+import { checkProof, checklistRule, taskContent, type Check, type TaskBasis, type TaskProof } from "./task-proof.js";
+import { inId, outId } from "../agent-runtime/plan.js";
 
 type Rule = ReturnType<typeof checklistRule>;
-type Assignment = { owner:string | null; creator:string | null; rule:Rule | null; active:boolean; unchanged:boolean; assigned:boolean };
+type Assignment = { id:number; name:string; description:string | null; updated_at:Date; owner:string | null; creator:string | null; rule:Rule | null; active:boolean; assigned:boolean };
 
-async function assignment(db:Db, id:number, member:string, at?:Date, lock=false):Promise<Assignment | undefined> {
-  const r = await db.query<Assignment>(`SELECT p.created_by AS owner,t.created_by AS creator,
+async function assignment(db:Db, id:number, member:string, lock=false):Promise<Assignment | undefined> {
+  const r = await db.query<Assignment>(`SELECT t.id,t.name,t.description,t.updated_at,p.created_by AS owner,t.created_by AS creator,
     to_jsonb(t)->'task_completion' AS rule, (t.status <> 'done' AND COALESCE(t.status_category,'') NOT IN ('canceled','done')) AS active,
-    ($3::timestamptz IS NOT NULL AND t.updated_at <= $3::timestamptz) AS unchanged,
     (t.assignee=$2 OR EXISTS (SELECT 1 FROM task_assignee a WHERE a.task_id=t.id AND a.member_id=$2)) IS TRUE AS assigned
     FROM project t JOIN project parent ON t.parent_id=parent.id AND t.tenant_id=parent.tenant_id
     JOIN project p ON p.id=CASE WHEN t.level='subtask' THEN parent.parent_id ELSE parent.id END AND p.tenant_id=t.tenant_id
     WHERE t.id=$1 AND t.level IN ('task','subtask') AND p.level='project'
       AND t.trashed_at IS NULL AND parent.trashed_at IS NULL AND p.trashed_at IS NULL
       AND t.archived_at IS NULL AND parent.archived_at IS NULL AND p.archived_at IS NULL
-    ${lock ? "FOR UPDATE OF t" : ""}`, [id,member,at ?? null]);
+    ${lock ? "FOR UPDATE OF t" : ""}`, [id,member]);
   return r.rows[0];
+}
+
+const basisOf = (row:Assignment):TaskBasis => ({ content:taskContent(row), rule:row.rule?.definition ?? null });
+/** 실행하는 동안 맡긴 내용이나 완료 기준이 달라졌나. 시작할 때의 내용이 없는 이전 실행은 마지막 수정 시각으로 본다. */
+function sameTask(row:Assignment, run:RunRow):boolean {
+  const from = run.work?.taskBasis, now = basisOf(row);
+  return from ? from.content === now.content && from.rule === now.rule : row.updated_at <= (run.started_at ?? run.created_at);
+}
+
+/** 처음 시작하는 실행에 과업의 지금 내용을 적어 둔다. */
+export async function rememberTask(run:RunRow):Promise<void> {
+  if (!run.work || run.work.taskBasis || (!run.work.taskId && !run.requester.signalId)) return;
+  const { sourceTaskForRun } = await import("../agent-runtime/event-queue.js");
+  const taskId = await sourceTaskForRun(outId("r",run.id));
+  const row = taskId ? await assignment(itemsPool,taskId,"") : undefined;
+  if (row) await (await import("../agent-runtime/store.js")).storeTaskBasis(run.id,basisOf(row));
+}
+
+/** 실행이 자기 과업의 본문에 결과를 적은 것은 맡긴 내용이 달라진 것이 아니다. 다른 사람이 먼저 고친 과업이면 적용하지 않는다. */
+export async function keepTaskBasis(db:Db, before:{ id:number|string; name:string; description:string|null }, after:typeof before, origin?:{ runId?:string; user?:LivelyUser }):Promise<void> {
+  const from = taskContent(before), to = taskContent(after);
+  if (from === to || !origin) return;
+  const { appRunOrigin } = await import("./app-run-origin.js");
+  const run = inId("r",origin.runId ?? (origin.user && await appRunOrigin(origin.user)) ?? "");
+  if (run != null) await (await import("../agent-runtime/store.js")).moveTaskBasis(run,from,to,db);
 }
 
 async function checklist(db:Db, taskId:number, lock=false):Promise<Check[]> {
@@ -43,7 +67,7 @@ export async function taskForReview(taskId:number, user:LivelyUser, viewer:strin
 export async function setTaskCompletionRule(taskId:number, mode:"review"|"checklist", user:LivelyUser, admin:boolean) {
   const visible = await projectVisFor(user.userId);
   return withTx(async db => {
-    const row = await assignment(db,taskId,user.userId,undefined,true);
+    const row = await assignment(db,taskId,user.userId,true);
     if (!row || !await canSeeProjectRowVis(taskId,visible,db)) throw new HttpError(404,"과업을 찾을 수 없습니다.");
     if (!admin && row.owner !== user.userId && row.creator !== user.userId) throw new HttpError(403,"과업 또는 프로젝트를 만든 사람만 완료 기준을 바꿀 수 있습니다.");
     const items = mode === "checklist" ? await checklist(db,taskId,true) : [];
@@ -87,6 +111,18 @@ async function authorize(run: RunRow, taskId:number, member:string, runId:string
   return checked.userId === member;
 }
 
+/** 권한이 없다는 답만 «제한»이다. 잠깐의 연결 오류로 확인하지 못했으면 실행 권한을 닫기 전에 다시 묻고, 그래도 안 되면 결과 연결을 정비로 미룬다.
+ *  그때는 실행 권한이 닫혀 있어 물을 수 없다(null). */
+async function mayComplete(...on: Parameters<typeof authorize>): Promise<boolean | null> {
+  for (let left = 2; ; left--) {
+    try { return await authorize(...on); } catch (e) {
+      if (e instanceof HttpError && e.status < 500) return e.body?.code === "run_closed" ? null : false;
+      if (!left) throw e;
+      await new Promise(next => setTimeout(next, 200));
+    }
+  }
+}
+
 // 실행 원장이 확정된 뒤 원래의 실행 권한을 닫기 전에만 처리한다. 재시작한 정비도 같은 실행을 본다.
 export async function linkTaskResult(run:RunRow):Promise<void> {
   if (!run.ended_at || !run.work || run.relay?.returnTo || (!run.work.taskId && !run.requester.signalId)) return;
@@ -96,12 +132,12 @@ export async function linkTaskResult(run:RunRow):Promise<void> {
   const member = run.identity?.kind === "agent" ? run.identity.memberId : "";
   const { sameAudience } = await import("../agent-runtime/contract.js");
   const visible = !!member && !!run.visible_to && sameAudience(run.audience,run.visible_to) && await canSeeProjectRow(taskId,member);
-  const previous = await assignment(itemsPool,taskId,member,run.started_at ?? run.created_at);
+  const previous = await assignment(itemsPool,taskId,member);
   if (!previous) return;
   const canComplete = visible && previous.assigned && previous.rule?.kind === "checklist"
-    ? await authorize(run,taskId,member,runId).catch(() => false) : true;
+    ? await mayComplete(run,taskId,member,runId) : true;
   const judge = (row:Assignment, items:Check[]) => checkProof({
-    state:run.state,visible,assigned:row.assigned,canComplete,open:row.active,rule:row.rule,items,unchanged:row.unchanged,
+    state:run.state,visible,assigned:row.assigned,canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
     hasResult:!!run.result_text?.trim() && run.result_text.trim() !== "답을 남기지 않고 끝났어요. 다시 맡겨 주세요.",
   });
   const { storeTaskProof } = await import("../agent-runtime/store.js");
@@ -111,7 +147,7 @@ export async function linkTaskResult(run:RunRow):Promise<void> {
     const scope = await projectVisFor(member);
     const refused = new Error("과업 완료 기준이 달라졌습니다.");
     const verify = async (db:PoolClient) => {
-      const row = await assignment(db,taskId,member,run.started_at ?? run.created_at,true);
+      const row = await assignment(db,taskId,member,true);
       if (!row || !await canSeeProjectRowVis(taskId,scope,db)) throw refused;
       evidence = judge(row,await checklist(db,taskId,true));
       // 증빙·과업 상태·감사 기록은 같은 거래다. 다른 정비가 먼저 기록했다면 다시 완료하지 않는다.

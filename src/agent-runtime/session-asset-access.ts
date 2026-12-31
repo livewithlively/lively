@@ -9,6 +9,7 @@ import { SESSION_HOOK_END_GRACE_SEC } from "../org/store/tokens.js";
 import { canSeeApp } from "../apps/visibility.js";
 import { productToolOwner } from "../apps/provider.js";
 import { productChoices } from "../apps/product-choices.js";
+import { PRODUCT_KEYS } from "../apps/product-keys.js";
 import { toolRulesOf } from "../org/store/harness-rules.js";
 import { toolAllowed } from "../apps/grant.js";
 import { sessionOwnerStrict } from "../apps/session-apps.js";
@@ -17,9 +18,13 @@ import type { AssetSelection, SessionAssetChoice, SessionBinding } from "./sessi
 export const workspace = () => boundTenantId() ?? SINGLE_TENANT_ID;
 export const denied = () => new HttpError(403, "이 대화의 실행 정보와 설정이 맞지 않습니다. 대화를 다시 시작해 주세요.");
 export const absentTable = (e: unknown) => (e as { code?: string })?.code === "42P01";
+import type { AgentHandoff } from "./session-agent-handoff.js";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
-  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean };
+  applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean;
+    agentHandoff?: AgentHandoff; agentBoundary?: true;
+    /** 이 대화를 맡은 담당이 쉬거나 요청을 받을 수 없어 담당 없이 고른 설정이다. 담당은 바뀌지 않았고, 돌아오면 이어서 맡는다. */
+    heldBy?: string };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;
@@ -96,12 +101,12 @@ const hookReaders = new Map<string, readonly string[]>([
   ["session_app_instructions_applied", ["session-apps-inject"]],
 ]);
 
-/** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 전환·은퇴·요청 권한 회수 뒤에는
+/** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 다른 담당으로 바뀌었거나 직접 고른 담당을 쓸 수 없으면
  * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. */
 async function sameSessionAgent(row: Stored): Promise<boolean> {
-  const { sessionAgentState } = await import("../v6/record/session-agent.js");
-  const current = await sessionAgentState(row.sessionId, row.memberId);
-  return current.usable ? current.key === row.agentKey : current.followsDefault && row.agentKey === null;
+  if (row.applied.agentHandoff) return false;
+  const { keepsSessionSelection } = await import("../v6/record/session-agent.js");
+  return keepsSessionSelection(row.sessionId, row.memberId, row.agentKey);
 }
 
 /** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
@@ -166,7 +171,7 @@ export function toolDecision(scope:{
     if (!scope.dedicated && !scope.explicit && !scope.detached.has(app)) return {allowed:true,source:"member"};
     return {allowed:false,source:"none",reason:"앱 연결이나 동의가 해제되었습니다."};
   }
-  if (scope.dedicated) return {allowed:false,source:"none",reason:"앱 전용 대화입니다."};
+  if (scope.dedicated) return {allowed:false,source:"none",reason:"이 앱의 도구만 쓰는 대화입니다."};
   const owner=productToolOwner(name);
   if (!owner || owner.startsWith("core:") || controlTools.has(name)) return {allowed:true,source:"role"};
   if (!scope.product(name)) return {allowed:false,source:"none",reason:"앱이나 담당 설정에서 사용을 제한했습니다."};
@@ -176,13 +181,15 @@ export function toolDecision(scope:{
   // 앱과 별개로 이름까지 지정할 수 있는 기존 기본 도구다. 웍스·담당·연결 회수와 개별 권한 검사가 우선한다.
   // 묶음 선택(*)은 직접 배정이 아니다. 설치 앱 선언은 위에서 반드시 그 앱의 동의를 확인한다.
   if (scope.tools?.includes(name)) return {allowed:true,source:"session",reason:"이 대화에서 도구를 직접 선택했습니다."};
-  if (scope.explicit) return {allowed:false,source:"none",reason:"선택한 앱에서 이 기능을 제공하지 않습니다."};
+  // 설치 앱을 골랐다고 기본 앱이 빠지지 않는다. 이 대화에서 끈 앱과 담당에서 뺀 앱은 위에서 막는다.
   return {allowed:true,source:scope.tools?"session":"role",reason:"구성원 기본 권한으로 사용할 수 있습니다."};
 }
 
 type ConnectionRow=Pick<Stored,"selection"|"memberId"|"sessionId"|"appId"|"applied">;
-export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,"userId"|"scopes">,dedicated:string|null,previewApps?:readonly string[]) {
-  const linked=dedicated?[dedicated]:previewApps;
+/** 저장하기 전에 확인할 연결. 고른 앱과 이 대화에서 끌 기본 앱을 저장한 값 대신 본다. */
+export interface PreviewConnections { apps?:readonly string[]; off:readonly string[] }
+export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,"userId"|"scopes">,dedicated:string|null,preview?:PreviewConnections) {
+  const linked=dedicated?[dedicated]:preview?.apps;
   const original=await itemsPool.query("SELECT app_id,detached_at IS NULL AS active FROM org_session_app WHERE session_id=$1 AND tenant_id=$2",[row.sessionId,workspace()]);
   const requested=linked??original.rows.filter(r=>r.active).map(r=>String(r.app_id));
   const ids=requested.filter(id=>!row.selection.apps || row.selection.apps.includes(id));
@@ -195,14 +202,20 @@ export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,
     }
   }
   const detached=new Set<string>(original.rows.filter(r=>!r.active).map(r=>String(r.app_id)));
-  for (const id of previewApps??[]) detached.delete(id);
-  for (const id of requested) if(!active.has(id)) detached.add(id);
+  if (preview) {
+    for (const id of [...preview.apps??[],...PRODUCT_KEYS]) detached.delete(id);
+    for (const id of preview.off) detached.add(id);
+  }
+  // 앱을 직접 고른 대화에 나중에 화면만 붙인 기본 앱은 고르지 않았다는 이유로 막지 않는다.
+  for (const id of requested) if(!active.has(id) && (ids.includes(id) || !PRODUCT_KEYS.includes(id))) detached.add(id);
   return {active,detached};
 }
 
-export async function boundTools(row:Stored,user:LivelyUser,dedicated:string|null,previewApps?:readonly string[]) {
+export async function boundTools(row:Stored,user:LivelyUser,dedicated:string|null,preview?:PreviewConnections) {
+  // 담당 없이 연 대화에 뒤늦게 기본 담당이 생기면 그 담당에서 뺀 앱도 뺀다.
+  const agentKey=row.agentKey ?? await (await import("../v6/record/session-agent.js")).effectiveSessionAgentOf(row.sessionId,row.memberId);
   const [{active,detached},rules,products]=await Promise.all([
-    currentConnections(row,user,dedicated,previewApps),toolRulesOf({member:row.memberId}),productChoices(row.agentKey),
+    currentConnections(row,user,dedicated,preview),toolRulesOf({member:row.memberId}),productChoices(agentKey),
   ]);
   const policy={ tools:row.selection.tools,dedicated,active,detached,explicit:row.selection.apps!==undefined,
     direct:new Set(rules.on),denied:new Set([...rules.off,...rules.forbid]),product:products.tool };

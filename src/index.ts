@@ -143,7 +143,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { folderAppsFor, afterSessionCreate } = await import("./apps/session-app-folders.js");
   const { carrySessionApps } = await import("./apps/session-apps.js");
   //  #5827 4단계 — 새 id 복원 때 붙인 에이전트도 넘긴다(격리 리뷰 4단계 R1 F5).
-  const { carrySessionAgents } = await import("./v6/record/session-agent.js");
+  const { carrySessionAgents, carryHeldAgent } = await import("./v6/record/session-agent.js");
   //  #4427 — 구성원 AI 계정(Claude) 커넥터 정책(allowed 가 아니면 claude 세션에 claude.ai 커넥터를 싣지 않는다 — fail-closed).
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
@@ -173,6 +173,7 @@ console.log(`[boot] ${installTenantBinding()}`);
       listFor: (id) => folderAppsFor(id),
       carry: (from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents),
       afterCreate: (id, sent, made, at) => { void afterSessionCreate(id, sent, made, at); },
+      carryHeld: carryHeldAgent,
     },
     kitSeedDeps: { getMember, buildBundle: async () => (await buildInstallBundle(SEED_HARNESSES)).buffer } });
 }

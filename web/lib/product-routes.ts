@@ -1,9 +1,9 @@
 // #6933. 설치와 사용 가능 여부는 /me가 판정한다. 이 표는 앱의 화면과 옛 주소만 연결한다.
 // 설치한 일반 앱의 이름이나 #/open, #/i, 동의 주소는 화면 키로 해석하지 않는다.
-import { CTX_APP_NAME, CTX_OLD_NAMES } from './ctx-names.js';
+import { CTX_APP_NAME, CTX_OLD_NAMES, CTX_TAB, type CtxTabKey } from './ctx-names.js';
 
 export interface ProductAccess {
-  product_apps?: { id: string; enabled: boolean; modules: Record<string, boolean> }[];
+  product_apps?: { id: string; enabled: boolean; modules: Record<string, boolean>; /** 설치가 끝나지 않아 켜기로 열 수 없다. */ waiting?: boolean }[];
   developer_preview?: boolean;
 }
 
@@ -12,6 +12,9 @@ export interface ProductSection {
   title: string;
   href: string;
   terms?: readonly string[];
+  /** 메뉴 한 칸에 모으는 이름과 그 안에서 고르는 보기. */
+  group?: string;
+  view?: string;
 }
 
 export interface ProductView {
@@ -21,20 +24,29 @@ export interface ProductView {
   sections: readonly ProductSection[];
 }
 
+/** 수집 · 증류 안의 화면. 주소의 둘째 칸이 탭 키다(lib/ctx-names). */
+const ctxView = (key: CtxTabKey, ...terms: string[]): ProductSection =>
+  ({ screen: 'context', title: CTX_TAB[key], href: '#/context/' + key, terms, group: CTX_APP_NAME, view: CTX_TAB[key] });
+
 export const productViews: readonly ProductView[] = [
   { id: 'company-brain', key: 'knowledge', title: '컴퍼니 브레인', sections: [
     { screen: 'knowledge', title: '지식', href: '#/app/knowledge', terms: ['위키', 'WIKI'] },
     { screen: 'sources', title: '자료', href: '#/sources', terms: ['원문', '출처'] },
     { screen: 'taxonomy', title: '분류', href: '#/taxonomy', terms: ['분류체계', '카테고리', '분류 편집', '분류 체계'] },
-    { screen: 'context', title: CTX_APP_NAME, href: '#/context', terms: [...CTX_OLD_NAMES, '수집기', '증류기'] },
+    { screen: 'context', title: CTX_APP_NAME, href: '#/context', terms: [...CTX_OLD_NAMES, '실시간 현황', '자동 실행 기록'], group: CTX_APP_NAME, view: CTX_TAB.home },
+    ctxView('sources', '수집기'),
+    ctxView('distill', '증류기', '증류 업무'),
+    ctxView('checks', '점검'),
+    ctxView('deliver', 'AI 주입', '주입기', '의미 검색', '공개범위'),
+    ctxView('inbox', '검토', '승인 대기', '카테고리 제안'),
     { screen: 'context', title: '세션 기록', href: '#/context/records', terms: ['지식 회수', '기록된 지식'] },
     { screen: 'context', title: '지식 소환', href: '#/context/recall', terms: ['세션 전달', '지식 검색', '자동 소환', '주입'] },
   ] },
   { id: 'agent-record', key: 'agents', title: '에이전트', sections: [
     { screen: 'agents', title: '에이전트', href: '#/agents', terms: ['담당', '업무', '호출 규칙', '기억'] },
-    { screen: 'terminal', title: '세션 목록', href: '#/app/terminal', terms: ['대화 목록'] },
-    { screen: 'sessions', title: '세션 이력', href: '#/app/sessions', terms: ['대화 찾기', '작업 일지', '대화 기록'] },
-    { screen: 'archive', title: '지난 세션', href: '#/archive', terms: ['아카이브', '보관함', '치운 세션'] },
+    { screen: 'terminal', title: '세션 목록', href: '#/app/terminal', terms: ['대화 목록'], group: '세션', view: '목록' },
+    { screen: 'sessions', title: '세션 이력', href: '#/app/sessions', terms: ['대화 찾기', '작업 일지', '대화 기록'], group: '세션', view: '이력' },
+    { screen: 'archive', title: '지난 세션', href: '#/archive', terms: ['아카이브', '보관함', '치운 세션'], group: '세션', view: '지난 세션' },
     { screen: 'automation', title: '자동화', href: '#/automation', terms: ['예약', '스케줄', '예약 실행', '크론', '상시 세션', '상시 에이전트', '항상 켜 두는 AI'] },
     { screen: 'agents', title: '승인 요청', href: '#/agents/inbox' },
     { screen: 'agents', title: '공통 설정', href: '#/agents?tab=defaults', terms: ['실행 안내문', '리더', '실행 설정'] },
@@ -65,8 +77,11 @@ export function rendererOwner(id: string, route: string): string {
 
 const modules = new Map([
   ['context', 'distill'], ['terminal', 'ai-session'], ['sessions', 'ai-session'],
-  ['agents', 'agent-record'], ['knowledge', 'company-brain'], ['projects2', 'projects'],
+  ['knowledge', 'company-brain'], ['projects2', 'projects'],
 ]);
+
+/** 암호 관리의 켬·끔은 웹 브라우저와 별개다. */
+export const standsAlone = (screen: string): boolean => screen === 'passwords';
 
 // 구판 /me 응답에서는 기존 메뉴 권한과 개별 스위치를 따른다. 개발 미리보기는 서버가 명시한 경우만 허용한다.
 export function productOn(me: ProductAccess | null, screen: string): boolean {
@@ -75,7 +90,12 @@ export function productOn(me: ProductAccess | null, screen: string): boolean {
   if (!Array.isArray(me?.product_apps)) return true;
   const item = me.product_apps.find(p => p.id === id);
   if (!item) return !viewOf(screen) && !['dashboard', 'connect', 'learn', 'browser', 'builder', 'passwords'].includes(screen);
-  return item.enabled === true && item.modules?.[modules.get(screen) || screen] !== false;
+  return (item.enabled === true || standsAlone(screen)) && item.modules?.[modules.get(screen) || screen] !== false;
+}
+
+/** 전달 설정, 세션 기록, 지식 소환은 수집 · 증류를 꺼도 쓴다. */
+export function routeOn(me: ProductAccess | null, route: string): boolean {
+  return productOn(me, /^#\/context\/(?:deliver|records|recall)(?:[/?]|$)/.test(route) ? 'company-brain' : routeScreen(route));
 }
 
 export function matchedSection(sections: readonly ProductSection[], query: string): ProductSection | undefined {
@@ -97,12 +117,16 @@ export function routeScreen(route: string): string {
   return page;
 }
 
-export function scopedTrash(key: string): ProductSection | undefined {
-  const view = viewOf(key);
-  const trash = view && trashEntry(view.key);
+/** 그 화면이 속한 앱의 휴지통. 자료와 분류처럼 제 탭이 있는 화면은 그 탭을 연다. */
+export function scopedTrash(screen: string): ProductSection | undefined {
+  const view = viewOf(screen);
+  const trash = view && (trashEntry(screen) || trashEntry(view.key));
   if (!view || !trash) return undefined;
   return { screen: 'trash', title: '휴지통', href: trash.href + '&app=' + view.id };
 }
+
+/** 앱 안의 [휴지통] 링크. 앱이 없는 화면은 전체 휴지통을 연다. */
+export const trashHref = (screen: string): string => scopedTrash(screen)?.href || '#/trash';
 
 export function productLocation(route: string): { view: ProductView; section: ProductSection } | null {
   if (!route.startsWith('#/')) return null;
@@ -117,9 +141,31 @@ export function productLocation(route: string): { view: ProductView; section: Pr
   }
   const clean = path.replace(/^#\/app\//, '#/');
   const canonical = clean === '#/agents' && params.get('tab') === 'defaults' ? '#/agents?tab=defaults' : clean;
-  const section = view.sections.find(s => s.href === canonical) ||
+  //  하위 화면(#/context/distill/<업무>, #/agents/<담당>)은 가장 길게 맞는 메뉴의 것이다.
+  const under = view.sections.filter(s => canonical === s.href || canonical.startsWith(s.href + '/'));
+  const section = under.sort((a, b) => b.href.length - a.href.length)[0] ||
     view.sections.find(s => s.screen === screen) || view.sections[0];
   return { view, section };
+}
+
+/** 메뉴의 보기에 붙는 표시. 액자 안의 화면이 재서 알리고 셸의 제품 메뉴가 그린다. n = 확인할 것의 수, level = 살펴볼 정도. */
+export interface ProductMark { href: string; n?: number; level?: 'note' | 'warn' | 'off'; title?: string }
+export const PRODUCT_MARKS_MSG = 'lively:product-marks';
+export function readProductMarks(data: any): ProductMark[] | null {
+  if (data?.type !== PRODUCT_MARKS_MSG || !Array.isArray(data.marks)) return null;
+  return data.marks.filter((m: any) => typeof m?.href === 'string' &&
+    (['note', 'warn', 'off'].includes(m.level) || (Number.isInteger(m.n) && m.n > 0)));
+}
+
+// 창 이름. 메뉴의 화면은 «자료 · 컴퍼니 브레인»처럼 어느 앱의 화면인지 함께 적는다. 문서·자료·담당·프로젝트 하나를 연 창은 제 제목을 쓴다(undefined).
+export function productTabTitle(route: string): string | undefined {
+  const location = productLocation(route);
+  if (!location) return;
+  const { view, section } = location;
+  const [path] = route.split('?');
+  if (section.screen === 'trash') return view.title + ' ' + section.title;
+  if (section.href !== path && /^#\/(?:k|k-edit|f|sources|agents|projects2?)(?:\/|$)/.test(path) && !['#/sources', '#/agents', '#/projects', '#/projects2'].includes(path)) return;
+  return section === view.sections[0] ? view.title : section.title + ' · ' + view.title;
 }
 
 const entries = new Map([

@@ -8,6 +8,7 @@ import { isAdmin } from "../principal.js";
 import { APP_ID_RE } from "../../apps/manifest.js";
 import { getApp } from "../../org/store/apps.js";
 import { itemsPool } from "../../db/client.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { assertHookId } from "../../org/asset-id.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
@@ -75,12 +76,12 @@ const hookAppId = z.string().regex(APP_ID_RE).optional().describe("이 앱에만
 export const hooksCapabilities: Capability[] = [
   // ════════ 커스텀 훅 CRUD (runtime 권한) ════════
   restRuntime("org_hooks", "커스텀 훅 목록",
-    "조직 커스텀 훅 전체(소스 포함) — runtime 권한 전용. 멤버 런너 fetch 는 org_runner_hooks(별도).",
+    "조직 커스텀 훅 전체(소스 포함) — runtime 권한 전용. 멤버 런너 fetch 는 org_runner_hooks(별도). provider_title 은 이 훅을 기본으로 제공하는 앱의 이름이다.",
     [{ method: "GET", paths: ["/api/ui/org/hooks"], parse: req => ({ app_id: req.query?.app_id }) }],
     // 화면 = 실제 실행본. 시드 훅은 DB 행이 무엇이든 코드 본문으로 덮어 보낸다(#1836) — 관리탭이 '보고 있는 것'과
     //  런너가 '실행하는 것'이 갈라지지 않게. locked_hook_ids 로 프론트가 read-only·배지를 그린다.
     async (input, user) => ({
-      hooks: effectiveHooks(await listOrgHooks(await hookOwner(input?.app_id, user))),
+      hooks: withProvider(effectiveHooks(await listOrgHooks(await hookOwner(input?.app_id, user)))),
       locked_hook_ids: seedHookIds(), meaning: MEANING["custom-hook"],
     }), { app_id: hookAppId }),
   restRuntime("org_hook_upsert", "커스텀 훅 추가·수정",

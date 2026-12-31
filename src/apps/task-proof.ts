@@ -3,7 +3,9 @@ import { isDeepStrictEqual } from "node:util";
 
 export type Check = { id:number; name:string; done:boolean };
 export interface Evidence {
-  state: string; visible: boolean; assigned: boolean; canComplete: boolean; hasResult: boolean;
+  state: string; visible: boolean; assigned: boolean; hasResult: boolean;
+  /** 이 실행에 과업을 완료할 권한이 있나. null = 실행 권한을 이미 닫아 확인하지 못했다 — 사람이 검토한다. */
+  canComplete: boolean | null;
   rule: ReturnType<typeof checklistRule> | null; items: Check[]; open: boolean; unchanged: boolean;
 }
 export type TaskProof = { proof:"recorded"|"review"|"completed"|"restricted"|"failed"; checks:number; total:number };
@@ -14,13 +16,19 @@ export function checklistRule(items: readonly Check[]) {
   return { kind:"checklist" as const, definition:createHash("sha256").update(JSON.stringify(entries)).digest("hex") };
 }
 
+/** 실행을 시작할 때 읽은 과업. 끝난 뒤 이 값과 비교해 그 사이 맡긴 내용이 달라졌는지 본다.
+ *  상태 · 순서 · 기한 · 중요도를 바꾼 것은 맡긴 내용이 달라진 것이 아니다. */
+export type TaskBasis = { content:string; rule:string|null };
+export const taskContent = (t: { id:number|string; name:string; description:string|null }): string =>
+  createHash("sha256").update(JSON.stringify([Number(t.id),t.name,t.description ?? ""])).digest("hex");
+
 export function checkProof(input: Evidence): TaskProof {
   const total = input.items.length, checks = input.items.filter(item => item.done === true).length;
   const result = (proof: TaskProof["proof"]) => ({ proof, checks, total });
   if (input.state !== "done") return result("failed");
-  if (!input.visible || !input.assigned || !input.canComplete) return result("restricted");
+  if (!input.visible || !input.assigned || input.canComplete === false) return result("restricted");
   if (!input.open) return result("recorded");
-  if (!input.hasResult || !input.unchanged || !total || checks !== total ||
+  if (input.canComplete === null || !input.hasResult || !input.unchanged || !total || checks !== total ||
       !isDeepStrictEqual(input.rule,checklistRule(input.items))) return result("review");
   return result("completed");
 }

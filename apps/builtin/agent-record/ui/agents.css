@@ -381,6 +381,7 @@ select.ag-in { padding-right: 28px; }
 .ag-page .ag-memory-row { flex-wrap: wrap; }
 .ag-page .ag-memory-row > span { flex-basis: min(100%, 280px); }
 .ag-page .ag-memory-row strong { display: block; overflow-wrap: anywhere; }
+.ag-page .ag-memory-row > .ag-rts { flex: 1 0 100%; }
 .ag-page .ag-memory-row .ag-duty-actions { margin-inline-start: auto; }
 .ag-page .ag-memory-version + .ag-memory-version { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 

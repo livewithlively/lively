@@ -49,6 +49,8 @@ import { writeZipStream, zipEntryName, ZipAbortedError, type ZipStreamEntry } fr
 import { projectFoldersUnder, isFolderOrAncestorOf } from "../v6/shared-folder-store.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { uploadEntryOf } from "../ingest/upload-entry.js";   // #4233: 들어온 길(up-sync 훅은 세션 헤더를 싣는다 → AI 가 만든 파일)   // #3787 D: 업로드 마무리는 브라우즈 라우트와 한 함수
+import { modeFromHeaders } from "../org/auth/agent-identity.js";
+import { assertLaunchTasks } from "../v6/session-task-access.js";
 import { taskForProjectSession, taskKickoffPrompt, tasksKickoffPrompt } from "../v6/session-task.js";   // #4084 — 태스크에서 연 세션 · #4135 허브 「태스크에 붙이기」
 
 const MAX_UPLOAD = 1024 * 1024 * 1024; // 1GB (#1870 — terminal-files 와 동일해야 한다. receiveUpload 스트리밍이라 RAM 무관)
@@ -304,7 +306,8 @@ export async function projectSessions(user:LivelyUser,id:number) {
 }
 
 export async function launchProjectSession(user:LivelyUser, projectId:number, b:Record<string,unknown>,
-  requestHeaders: Record<string, unknown>, source: ProjectSource & {prefix?: string} = projectSource) {
+  requestHeaders: import("node:http").IncomingHttpHeaders, source: ProjectSource & {prefix?: string} = projectSource) {
+  if (modeFromHeaders(requestHeaders) !== "normal") throw new HttpError(403, "읽기 전용 또는 시크릿 세션에서 새 프로젝트 대화를 열 수 없습니다.");
   const { project } = await visibleProject(user, projectId, source);
   const prefix = source.prefix ?? "/api/ui/v6/projects";
   // cwd(subpath) 는 기본 프로젝트 폴더 — provision 된 레포 워크트리에서 열려면 그 하위경로를 받되 프로젝트 폴더 안으로 봉쇄
@@ -336,6 +339,7 @@ export async function launchProjectSession(user:LivelyUser, projectId:number, b:
   // #4135 — 태스크 **여러 개**를 순서대로 맡겨 연다(곁칸 «프로젝트» 앱의 [담기] 뒤 [시키기]). 1번이 taskId 와 같은 길로
   //  이어지고, 나머지는 관문이 순서 목록에 싣는다. 첫 지시 = 순서 안내 + 1번 본문 + 사람이 덧붙인 말(있으면).
   const taskIdsRaw = Array.isArray(b.taskIds) ? (b.taskIds as unknown[]).map(Number) : [];
+  if (taskIdsRaw.length || (b.taskId != null && b.taskId !== "")) assertLaunchTasks(user, input);
   if (taskIdsRaw.length) {
     const uniq = [...new Set(taskIdsRaw)].slice(0, 30);
     const picked = [];

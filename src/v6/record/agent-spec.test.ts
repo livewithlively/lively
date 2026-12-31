@@ -19,7 +19,7 @@
 //   I5 지시 — 피드백은 인용으로만 싣는다: 줄마다 «> » · 제목(##)을 흉내 낸 줄도 인용 안 · 책임자의 것은 표시 · 역할 · 권한을 바꾸라는 말은 따르지 않는다는 규칙
 //   E1 판정 한 줄(만들기) — 이름 · 책임자(표시 이름) · 단계 · 돌리는 앱 · 손발 · 리듬. 앱 · 손발 · 리듬이 없으면 그 칸을 적지 않는다. 이름이 없으면 key
 //   E2 판정 한 줄(고치기 · 전 값을 앎) — 이름 · 단계 · 책임자 · 돌리는 앱은 «전 → 뒤» · 칸 이름(영어) · 날 값을 쓰지 않는다 · 앱이 없으면 «기본 앱»
-//   E3 긴 글 — 맡은 역할 · 일하는 방식은 바뀐다는 것만 · 일하는 방식을 비우면 «비움»
+//   E3 긴 글 — 맡은 역할 · 업무 지침은 바뀐다는 것만 · 업무 지침을 비우면 «비움»
 //   E4b 구성원과 같은 기본 도구를 쓰는 에이전트의 손발 — 더한 것으로 적는다 · 기본 도구에서 뺀 것과 다시 쓰는 것(#6818)
 //   E4 손발 — 둘 다 고른 목록이면 더한 것(+) · 뺀 것(−)만 · 한쪽이 «고르지 않음» · «기록 도구만» 이면 무엇에서 무엇으로 · 경계: 6개까지 적고 7개째부터 «외 n개»
 //   E5 리듬 — 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔 · 객체가 «[object Object]» 로 새지 않는다
@@ -144,9 +144,20 @@ t("E2 고치기 — 이름 · 단계 · 책임자 · 앱은 «전 → 뒤», 칸
   assert.equal(s, "에이전트를 고친다 — 이름 «라온» → «라온2» · 단계 일하는 중 → 멈춤 · 책임자 김하나 → 박둘 · 돌리는 앱 «에이전트»(agents) → 기본 앱");
   assert.ok(!/name|stage|sponsor|app_id|null/.test(s), s);
 });
-t("E3 긴 글 — 바뀐다는 것만 · 일하는 방식을 비우면 «비움»", () => {
-  assert.equal(fx({ charter_md: "새 역할 ".repeat(50), instructions_md: "새 방식" }), "에이전트를 고친다 — 맡은 역할 · 일하는 방식");
-  assert.equal(fx({ instructions_md: "" }), "에이전트를 고친다 — 일하는 방식 비움");
+t("E2c 호출 규칙 — 어떤 업무 · 슬랙 호출의 무엇이 바뀌는지 적는다(에이전트의 칸이 아니라고 «바뀌는 것 없음» 이 되지 않는다)", () => {
+  const names = { ...NAMES, time: (iso: string) => iso.slice(0, 10) }, call = (p: Record<string, unknown>) => agentChangeEffect(p, NOW, names);
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { enabled: false } } }), "슬랙 호출 «liv 3번»을 고친다 — 끔");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: { start: "2026-12-01T00:00:00Z", end: "2027-01-01T00:00:00Z" }, exceptions: ["2026-12-25"], daily_limit: 5, description: "급한 문의",
+    slack: { places: ["C0AAAAAA1"], text_has: null, top_level: true, external: false } } } }),
+    "슬랙 호출 «liv 3번»을 고친다 — 기간 2026-12-01부터 2027-01-01까지 · 제외일 2026-12-25 · 하루 5회까지 · 채널 C0AAAAAA1 · 호출하는 말 제한 없음 · 새 글만 받음 · 외부 사람의 요청은 받지 않음 · 설명");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: null, daily_limit: null } } }), "슬랙 호출 «liv 3번»을 고친다 — 기간 제한 없음 · 하루 횟수 제한 없음");
+  const spec = { kind: "event", app: "agents", name: "post", duty: "scrum", enabled: true, daily_limit: 24 };
+  assert.equal(call({ work_trigger: { key: "new-post", spec, archived: false } }), "업무 «아침 스크럼»의 호출을 정한다 — «에이전트»(agents)의 사건 · 켬 · 하루 24회까지");
+  assert.equal(call({ work_trigger: { key: "new-post", spec: { ...spec, enabled: false }, archived: true } }), "업무 «아침 스크럼»의 호출을 보관한다");
+});
+t("E3 긴 글 — 바뀐다는 것만 · 업무 지침을 비우면 «비움»", () => {
+  assert.equal(fx({ charter_md: "새 역할 ".repeat(50), instructions_md: "새 방식" }), "에이전트를 고친다 — 맡은 역할 · 업무 지침");
+  assert.equal(fx({ instructions_md: "" }), "에이전트를 고친다 — 업무 지침 비움");
 });
 t("E4 손발 — 더한 것 · 뺀 것만, 한쪽이 «고르지 않음 · 기록 도구만» 이면 무엇에서 무엇으로, 6개까지 적는다", () => {
   assert.equal(fx({ tools: ["knowledge_search", "slack_bridge_call"] }), "에이전트를 고친다 — 손발 +slack_bridge_call \u2212knowledge_get");

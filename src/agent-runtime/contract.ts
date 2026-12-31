@@ -368,7 +368,7 @@ export interface WorkDelivery {
   resultTarget:"record"|"source"|"sponsor";
   resultMember?:string;
 }
-export interface WorkBrief { delivery?:WorkDelivery; taskId?: number; title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
+export interface WorkBrief { delivery?:WorkDelivery; taskId?: number; title: string; text: string; timeoutMin: number | null; feedbackIds: number[]; /** 미리보기를 연 사람이 볼 수 없어 뺀 피드백의 수. */ feedbackHidden?: number }
 export interface ScheduleClaim { version: number; cron: string; token: string }
 export interface WorkBriefInput {
   agentKey: string;
@@ -379,6 +379,8 @@ export interface WorkBriefInput {
   signalId?: string;
   /** 서버가 확인한 호출 경로. 접수 없이 문구만 읽는 자리에서는 생략한다. */
   request?: { requester: Requester; audience: Audience; eventId: string; scheduleClaim?: ScheduleClaim };
+  /** 미리보기를 여는 사람. 실제 실행에서는 생략한다 — 그 사람이 볼 수 없는 피드백을 문구에서 뺀다. */
+  viewer?: string;
 }
 export type AccountTarget = Pick<RunSetup, "model" | "node" | "builtin">;
 export type WorkBriefResult =

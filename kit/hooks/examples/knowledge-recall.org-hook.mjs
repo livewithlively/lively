@@ -270,17 +270,27 @@ const conversationTail = (transcriptPath, prompt, n = CTX_CHARS) => {
   //  인덱스만 주입(본문 아님). 제목·소환키(name)·맞은 절의 자리·1줄 스니펫. 문서 벡터로 찾았으면(조각 색인이 덜 찼거나 되돌렸을 때) 자리 대신 유사도다.
   //  절의 자리를 싣는 까닭(#5204): 같은 후보를 세 형식으로 보여 판정시키면 일치 절을 보여 준 형식의 유의미 열람이 84.9% → 90.3% 로 올랐고 무관 열람은 구간 안이었다.
   //  notice — 넣을 지식이 없어도 붙이는 안내(두 단계 전달의 «더 고르는 중»). 지식만 «넣음» 기록에 남는다.
+  const receipt = e => e.memory === true && typeof e.memory_receipt === "string" &&
+    /^[0-9a-f]{64}$/.test(e.memory_receipt) ? e.memory_receipt : "";
+  const seenKey = e => receipt(e) || e.name;
   const emit = async (all, lead, notice = "") => {
     let entries = Array.isArray(all) ? all.filter((e) => e && typeof e.name === "string") : [];
-    if (seenFile) { const seen = readSeen(seenFile); entries = entries.filter((e) => !seen.has(e.name)); }
+    if (seenFile) { const seen = readSeen(seenFile); entries = entries.filter(e => !seen.has(seenKey(e))); }
     if (!entries.length && !notice) return;
-    const body = HEADER + (entries.length ? lead + fmtEntries(entries).join("\n") + "\n" : "") + (notice || "");
+    // 소환은 역할과 동시에 돈다. 새 러너만 두 결과를 합칠 때 전달이 확인된 판을 뺀다.
+    const lines = fmtEntries(entries);
+    const merge = process.env.LIVELY_MERGE_RECALL === "1";
+    const staged = merge && process.env.LIVELY_STAGE_INJECTION === "1";
+    const body = staged || merge && entries.some(receipt)
+      ? JSON.stringify({ livelyRecall: 1, header: HEADER, lead, lines, ids: entries.map(receipt), notice,
+        keys: staged && seenFile ? entries.map(seenKey) : undefined })
+      : HEADER + (entries.length ? lead + lines.join("\n") + "\n" : "") + (notice || "");
     // 읽는 쪽이 닫혔으면 콜백이 오류를 받고 error 이벤트도 터진다 — 삼켜서 exit 0 을 지키고, 못 나간 지식은 적지 않는다.
     process.stdout.on("error", () => {});
     const wrote = await new Promise((resolve) => { try { process.stdout.write(body, (err) => resolve(!err)); } catch { resolve(false); } });
     // 출력이 나간 뒤에 적는다 — 반대 순서면 그 사이 훅이 끊겼을 때 넣지 못한 지식이 «넣음» 으로 남아 이 대화엔 다시 안 온다.
-    if (seenFile && wrote) {
-      try { fs.mkdirSync(SEEN_DIR, { recursive: true, mode: 0o700 }); fs.appendFileSync(seenFile, entries.map((e) => e.name).join("\n") + "\n"); }
+    if (seenFile && wrote && !staged) {
+      try { fs.mkdirSync(SEEN_DIR, { recursive: true, mode: 0o700 }); fs.appendFileSync(seenFile, entries.map(seenKey).join("\n") + "\n"); }
       catch { /* 못 적으면 다음 턴에 다시 주입될 뿐이다 */ }
     }
   };

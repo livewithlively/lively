@@ -1,5 +1,5 @@
 // 설치만으로 신원을 만들거나 기존 담당의 요청 범위를 변경하지 않는다.
-// 추천한 앱은 변경 이력에만 남는다. 그 앱을 제거해도 일반 에이전트와 그 기록이 유지된다.
+// 추천한 앱은 변경 이력에 남기고 업무를 조회할 때 함께 알린다. 그 앱을 제거해도 일반 에이전트와 그 기록이 유지된다.
 import { agentRecommendations } from "../../apps/app-contributions.js";
 import { appMayCall, effectiveRequesters, normalizeRequesters } from "./agent-spec.js";
 import { managedAgent } from "./self-duty.js";
@@ -28,6 +28,26 @@ async function recommendations(q: Q, app: string, lock = false) {
   if (lock) await q.one("SELECT id FROM org_app WHERE id=$1 FOR SHARE", [app]);
   const source = await publishedSource(app, q);
   return source ? agentRecommendations(source) : [];
+}
+
+/** 앱이 필요하다고 적은 도구를 사람이 읽는 이름으로 바꾼다. 모르는 도구는 적힌 이름을 그대로 쓴다. */
+async function permissionNames(names: readonly string[] = []) {
+  if (!names.length) return [];
+  const { toolCandidates } = await import("../../mcp/mcp-surface.js");
+  const titles = new Map(toolCandidates().map(t => [t.name, String(t.title ?? "").replace(/\s*\(v\d+\)$/, "")]));
+  return names.map(name => ({ name, title: titles.get(name) || name }));
+}
+
+/** 추천으로 만든 업무와 그 앱. 승인된 변경 기록에서 찾는다. 지운 뒤 직접 다시 만든 업무에는 붙이지 않는다. */
+export async function dutyOffers(q: Q, agentId: unknown, duties: readonly string[]): Promise<Record<string, { app: string; title: string | null; template: string }>> {
+  if (!duties.length) return {};
+  const rows = await q.all(`SELECT x.duty, x.offer->>'app' AS app, x.offer->>'template' AS template, a.title FROM (
+      SELECT DISTINCT ON (payload->>'duty') payload->>'duty' AS duty, payload->'duty_recommendation' AS offer FROM change_request
+      WHERE kind='agent_change' AND target_kind='agent' AND target_id=$1 AND status='applied' AND payload->>'duty'=ANY($2::text[]) AND NOT payload ? 'undo'
+        AND NOT jsonb_path_exists(payload, '$.before.routines[*] ? (@.key == $duty)', jsonb_build_object('duty', payload->'duty'))
+      ORDER BY payload->>'duty', applied_at DESC, id DESC) x
+    LEFT JOIN org_app a ON a.id=x.offer->>'app' WHERE x.offer IS NOT NULL`, [agentId, duties]);
+  return Object.fromEntries(rows.map(r => [r.duty, { app: r.app, title: r.title ?? null, template: r.template }]));
 }
 
 async function choice(q: Q, input: Row) {
@@ -71,7 +91,7 @@ export function registerRecommendations(def: Def) {
   def("agent_recommendations", {kind:"read",surfaces}, async (q,c,i) => {
     const app = text(i.app);
     const list = await recommendations(q, app);
-    const offers=list.map(offer=>({...offer,plans:recommendedDuties(offer)}));
+    const offers=await Promise.all(list.map(async offer=>({...offer,plans:recommendedDuties(offer),needs:await permissionNames(offer.permissions)})));
     if (!list.length || (!c.member && !c.agent)) return {recommendations:offers,agents:[],connected:[]};
     const rows = await q.all(`SELECT id,key,name,stage,requesters FROM agent
       WHERE CASE WHEN $1::bigint IS NOT NULL THEN id=$1 ELSE $2::boolean OR sponsor_member=$3 END ORDER BY name,key`,

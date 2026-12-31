@@ -33,6 +33,7 @@ export interface FaceSource {
   avatar_char?: string | null;
   avatar_color?: string | null;
   kind?: "agent";
+  active?: boolean;
 }
 
 /** 앱에 주는 얼굴 — 사진이 있으면 image, 없으면 char + color 로 칠한다(모양은 동그라미). */
@@ -43,6 +44,8 @@ export interface Face {
   char: string;
   color: string;
   kind?: "agent";
+  /** 에이전트만 싣는다 — 멈췄거나 물러났으면 false. 새로 일을 맡길 수 없다. */
+  active?: boolean;
 }
 
 export function faceOf(m: FaceSource): Face {
@@ -55,6 +58,6 @@ export function faceOf(m: FaceSource): Face {
     image: m.avatar ? String(m.avatar) : null,
     char: ch || faceInitials(name),
     color,
-    ...(m.kind === "agent" ? { kind: "agent" as const } : {}),
+    ...(m.kind === "agent" ? { kind: "agent" as const, active: m.active !== false } : {}),
   };
 }

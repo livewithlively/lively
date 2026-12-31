@@ -26,6 +26,8 @@ import {
 import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/session-app-folders.js";   // #4684 — 앱 폴더
 import { sessionEnsureConfigured } from "../terminal/session-tmux.js";
 import { requireSessionAssetAccess, sessionAssetsFor, sessionAssetCatalog } from "../agent-runtime/session-assets.js";
+import { getStored } from "../agent-runtime/session-asset-access.js";
+import { PRODUCT_KEYS } from "../apps/product-keys.js";
 
 const SID = z.string().max(128).optional().describe("대상 세션 id — 보통 생략한다(기본 = 이 요청을 보낸 세션 자신)");
 const APP = z.string().min(1).max(128).describe("앱 id(org_apps 의 id)");
@@ -211,7 +213,8 @@ const sessionAppDetach: Capability = {
   title: "세션에서 앱 떼기",
   description:
     "이 세션에서 앱을 뗀다 — 그 순간부터 이 세션은 그 앱의 테이블을 못 쓰고, 세션 오른쪽 앱 칸이 닫힌다. 앱의 데이터는 그대로 남는다. "
-    + "세션 주인만. 이미 떼어져 있으면 detached:false. session_id 생략 = 이 세션 자신.",
+    + "세션 주인만. 이미 떼어져 있으면 detached:false. session_id 생략 = 이 세션 자신. "
+    + "컴퍼니 브레인·프로젝트 같은 기본 앱은 붙이지 않아도 쓰므로, 떼면 이 대화에서만 꺼진다(다시 켜기 = session_assets_set 의 apps_off 에서 빼기).",
   scope: null,
   input: { app_id: APP, session_id: SID },
   expose: {
@@ -225,8 +228,12 @@ const sessionAppDetach: Capability = {
     const appId = String(input.app_id ?? "").trim();
     if (!appId) throw new HttpError(400, "app_id 가 필요합니다");
     await requireSessionParticipant(sid, member);
-    await requireSessionAssetAccess(user, sid, appId);
-    const detached = await detachAppRow(sid, appId);
+    const product = PRODUCT_KEYS.includes(appId);
+    await requireSessionAssetAccess(user, sid, product ? undefined : appId);
+    // 도구 범위를 따로 저장하지 않은 대화에서는 끈 기록을 남겨도 막지 못한다. 붙인 화면을 떼는 일만 한다.
+    const separate = product && !!(await getStored(sid));
+    const detached = await detachAppRow(sid, appId, separate ? member : undefined);
+    if (product && !separate && !detached) throw new HttpError(409, "이 대화에서는 기본 앱만 따로 끌 수 없습니다. 대화의 앱과 도구에서 변경해 주세요.");
     if (detached) publishAppEventToSession(member, sid, { kind: "detach", app_id: appId, session: sid, source: ctx?.source });
     //  #4684 — 앱 폴더도 뗀다(그 순간부터 경로로는 안 보인다).
     const folder_status = folderNote(await syncSessionAppFolders(sid), appId, false);

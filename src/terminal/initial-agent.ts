@@ -19,7 +19,8 @@ export function initialAgentKey(raw: unknown): string | undefined {
 export function checkAgentSession(user: LivelyUser, input: CreateInput): void {
   if (!input.agentKey) return;
   if (!user.userId || user.appId || user.appServer || user.toolCeiling != null) throw new HttpError(403, "대화를 여는 구성원만 담당을 선택할 수 있습니다.");
-  if (input.kind !== "human" || input.loginFor || input.appId || input.reuseId || input.resume || input.incognito || input.harness === "shell") {
+  // 앱이 연 대화에도 담당을 정한다. 도구 상한은 앱의 자격이 정하므로 담당에 따라 달라지지 않는다.
+  if (input.kind !== (input.appId ? "app" : "human") || input.loginFor || input.reuseId || input.resume || input.incognito || input.harness === "shell") {
     throw new HttpError(400, "담당 에이전트는 라이블리를 사용하는 새 대화에서 선택할 수 있습니다.");
   }
 }
@@ -63,7 +64,7 @@ export async function withInitialAgent<T extends { id: string }>(
   const key = input.agentKey;
   if (!key) return launch();
   const pre = input.preissued;
-  if (!pre?.id || !pre.hookToken || !pre.mcpToken) throw new HttpError(503, "대화를 여는 구성원의 신원을 확인하지 못했습니다.");
+  if (!pre?.id || !pre.hookToken || !(pre.mcpToken || input.appId)) throw new HttpError(503, "대화를 여는 구성원의 신원을 확인하지 못했습니다.");
   const why = await deps.whyNot(key, member);
   if (why) throw new HttpError(403, "선택한 에이전트에게 지금 대화를 맡길 수 없습니다.");
   await deps.reserve(pre.id, member, key, input.harness, node);

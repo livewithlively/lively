@@ -33,6 +33,13 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     const initial=await get(sid);
     assert.deepEqual(initial.session_assets.hooks,["alpha"]);
     assert.equal(initial.assets_editable,true);
+    // 전체를 청하지 않으면 바꿀 수 있는 것만 온다. 열린 대화의 «이번 요청»은 말을 보내는 요청으로 안내한다.
+    const brief=await read({session_id:sid},caller);
+    const offered=brief.changes.flatMap(g=>g.settings.map(s=>g.operation+"."+s.path));
+    assert.equal(brief.fields,undefined);
+    assert.ok(offered.includes("session_assets_set.session_settings.notes") && offered.includes("run_say.request_settings.response"));
+    assert.equal(offered.some(x=>x.startsWith("session_create.")),false);
+    assert.equal((await read({session_id:sid},caller,{source:"mcp",readOnly:true})).changes.length,0);
     const patch={session_id:sid,revision:initial.revision,session_assets:{hooks:["beta"],tools:[]},session_settings:{notes:"작업 중",response:"짧게"}};
     assert.equal(typeof save,"function");
     await denied(save(patch,{...caller,userId:"another"}));
@@ -49,6 +56,28 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     await assert.rejects(save({...patch,revision:a.revision,session_assets:{hooks:["missing"]}},caller));
     assert.equal((await get(sid)).revision,a.revision);
     const preview=runSettingsCapabilities.find(c=>c.name==="run_settings_preview").handler;
+    for (const source of ["web","mcp"]) {
+      const mode={source,readOnly:true};
+      const access=await read({session_id:sid,fields:true},caller,mode);
+      assert.equal(access.session.editable,false);
+      assert.equal(access.session.assets_editable,false);
+      assert.equal(access.fields.some(f=>f.changes.length),false);
+      const onExisting=await preview({purpose:"conversation",simulation:{session_id:sid,read_only:false}},caller,mode);
+      assert.equal(onExisting.decision.settings.find(s=>s.key==="readOnly")?.value,true);
+      const input={purpose:"conversation",simulation:{session_id:sid,session_settings:{notes:"바꾸기"}}};
+      const deniedChange=await preview(input,caller,mode);
+      assert.equal(deniedChange.decision.ok,false);
+      assert.match(deniedChange.decision.message,/읽기 전용/);
+      const narrowed=await preview(input,first.mcp,{source,session:sid});
+      assert.equal(narrowed.decision.ok,false);
+      assert.match(narrowed.decision.message,/이 대화에 허용된 도구/);
+      const select=await read({fields:true},caller,mode);
+      assert.equal(select.fields.some(f=>f.changes.some(c=>c.operation==="session_create")),false);
+    }
+    const newChat=runSettingsCapabilities.find(c=>c.name==="session_create").handler;
+    // 필수 입력을 생략해 읽기 전용 검사가 퇴행하더라도 실제 하네스를 열지 않는다.
+    await assert.rejects(newChat({},caller,{readOnly:true}),e=>e?.status===403 && /읽기 전용/.test(e.message));
+    console.log("ok  읽기 전용 요청과 세션별 도구 허용 범위를 화면·도구 미리보기와 편집 항목에 반영한다");
     const simulate={purpose:"conversation",simulation:{session_id:sid,request_settings:{response:"한 번만"},prompt:"예시 입력"}};
     const dry=await preview(simulate,caller);
     assert.equal(dry.decision.settings.length,120);
@@ -56,6 +85,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(dry.decision.identity,"member");
     assert.deepEqual(dry.decision.tools,[]);
     assert.deepEqual(dry.decision.tool_sources,[]);
+    assert.equal(dry.decision.duplicate,null,"말마다 새 요청이 되므로 중복은 확인하지 않은 값이다");
     assert.ok(dry.decision.asset_sources.some(item=>item.kind==="hook" && item.id==="beta"));
     assert.ok(!dry.decision.asset_sources.some(item=>item.id==="alpha"));
     assert.equal(dry.decision.settings.find(r=>r.key==="response")?.source,"request");
@@ -93,6 +123,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(forecast.decision.ok,true);
     assert.equal(forecast.decision.source,"schedule");
     assert.deepEqual(forecast.decision.tools,[]);
+    assert.equal(forecast.decision.duplicate,null,"예약문은 보낼 때마다 새 번호를 받는다");
     assert.equal((await history()).length,count);
     await denied(preview(schedule,{...caller,userId:"other"}));
     const {scheduledSeat,deliverScheduled}=await import("../../dist/agent-runtime/dispatched-turn.js");

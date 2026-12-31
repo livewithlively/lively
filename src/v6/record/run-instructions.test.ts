@@ -14,7 +14,7 @@ import test from "node:test";
 import { runModeOf } from "../../agent-runtime/contract.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
-import { composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
+import { ANSWER_OPINION, composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, SCHEDULE_LINE, type RunInstructionsInput } from "./run-instructions.js";
 
 const KIB32 = 32 * 1024;
 const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => ({
@@ -32,15 +32,23 @@ test("승인된 업무 기억에 제목이 있어도 일하는 방식은 한 번
 });
 
 test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다 — 사람과의 대화에는 그 말이 없고, 적힌 도구는 모두 진짜다", () => {
-  const work = composeInstructions(input({ mode: "autonomous", requester: { actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "u1", appId: null } }));
+  const duty: Partial<RunInstructionsInput> = { mode: "autonomous", requester: { actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "u1", appId: null } };
+  const work = composeInstructions(input({ ...duty, memory: true }));
   const rec = work.slice(work.indexOf("## 기록하는 법")); assert.match(rec, /시작할 때 agent_brief 로/); assert.match(rec, /금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다/); assert.match(rec, /steered_by 가 있는 것은/);
-  assert.match(rec, /교훈은 개인 기억/);
-  assert.match(rec, /공식 원칙[^\n]*principle_propose/);
-  assert.doesNotMatch(rec, /일하며 굳어진 방식은 principle_propose/);
-  const named = [...new Set(rec.match(/\b(agent_brief|decision_record|metric_point_record|outcome_record|question_raise|principle_propose|agent_define)\b/g))]; assert.equal(named.length, 7); for (const n of named) assert.ok(RECORD_MCP_TOOL_NAMES.includes(n), n);
+  assert.match(rec, /배운 것과 피드백의 이유[^\n]*끝내기 전에 knowledge_save\(memory:true\)[^\n]*pinned:true/);
+  assert.doesNotMatch(composeInstructions(input(duty)), /배운 것과 피드백의 이유|knowledge_save/, "제 기억을 고칠 수 없는 실행에 저장하라고 적었다");
+  assert.doesNotMatch(rec, /principle_propose|belief_/);   // 없어진 도구
+  const named = [...new Set(rec.match(/\b(agent_brief|decision_record|metric_point_record|outcome_record|question_raise|agent_define)\b/g))]; assert.equal(named.length, 6); for (const n of named) assert.ok(RECORD_MCP_TOOL_NAMES.includes(n), n);
   //  사람이 화면에서 깨우거나 앱이 부탁한 일은 맡긴 쪽이 사람이라 mode 가 shared 다 — 그래도 맡은 업무다.
   for (const trigger of ["manual", "app_call", "event"] as const) assert.match(composeInstructions(input({ mode: "shared", requester: { ...input().requester, trigger } })), /## 기록하는 법[^]*시작할 때 agent_brief 로/, trigger);
   for (const o of [{}, { mode: "personal", identity: "member" }] as Array<Partial<RunInstructionsInput>>) assert.doesNotMatch(composeInstructions(input(o)), /agent_brief/, JSON.stringify(o));
+});
+
+test("답하지 않은 리더 의견이 있으면 맡은 업무의 시작 글에 건수와 답하는 법을 한 번 적는다", () => {
+  const at = (opinions?: number) => composeInstructions(input({ mode: "autonomous", requester: { ...input().requester, trigger: "schedule" }, opinions }));
+  assert.match(at(3), /리더가 남긴 의견 3건에 아직 답하지 않았다\. agent_memory_feedback 으로 읽고/);
+  assert.equal(at(3).split(ANSWER_OPINION).length, 2);
+  for (const none of [0, undefined]) assert.doesNotMatch(at(none), /agent_memory_feedback|리더가 남긴 의견/);
 });
 
 test("컴퓨터를 쓰는 실행에는 메모리가 모자랄 때 늘리는 법을 한 번 알린다. 컴퓨터가 없으면 싣지 않는다", () => {
@@ -49,10 +57,19 @@ test("컴퓨터를 쓰는 실행에는 메모리가 모자랄 때 늘리는 법�
   assert.equal(times(composeInstructions(input({ computer: null }))), 0);
 });
 
-test("수습 중에만 제안과 결정의 주체를 구분한다", () => {
-  const at = (stage: string) => composeInstructions(input({ agent: { ...input().agent, stage } }));
-  assert.match(at("probation"), /수습[^\n]*제안만 하고 사람이 정한다/);
-  for (const stage of ["learning", "working", ""]) assert.doesNotMatch(at(stage), /제안만 하고/, stage);
+test("수습 중에만 제안과 결정의 주체를 구분한다. 자기 업무와 호출 규칙은 스스로 바꾼다고 적어 아래의 안내와 어긋나지 않는다", () => {
+  const at = (stage: string, o: Partial<RunInstructionsInput> = {}) => composeInstructions(input({ agent: { ...input().agent, stage }, ...o }));
+  const duty: Partial<RunInstructionsInput> = { mode: "autonomous", requester: { ...input().requester, trigger: "schedule" } };
+  for (const o of [{}, duty]) {
+    const text = at("probation", o);
+    assert.match(text, /수습[^\n]*결정권을 받지 않은 결정과 역할·도구 변경은 제안하고 사람이 정한다\. 네 업무와 호출 규칙은 스스로 바꾼다\./);
+    assert.doesNotMatch(text, /제안만/);
+    assert.ok(text.includes(SCHEDULE_LINE));
+  }
+  //  본인 권한으로 도는 대화에는 업무를 바꾸는 도구가 없다.
+  assert.match(at("probation", { mode: "personal", identity: "member" }), /역할·도구 변경은 제안하고 사람이 정한다\.\n/);
+  assert.doesNotMatch(at("probation", { mode: "personal", identity: "member" }), /스스로 바꾼다|agent_duty_set/);
+  for (const stage of ["learning", "working", ""]) assert.doesNotMatch(at(stage), /사람이 정한다|스스로 바꾼다/, stage);
 });
 
 test("봇 신호로 깬 자율 실행은 함께 온 글을 지시로 받지 않고 전체 알림도 보내지 않는다", () => {

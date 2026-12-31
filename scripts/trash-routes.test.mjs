@@ -149,14 +149,12 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   const sec = read("src/org/store/sections.ts");
   const fn = sec.slice(sec.indexOf("export async function deleteSection"));
   ok(/await deleteK6\(section, \{ actor: actor \?\? null, source \}\)/.test(fn) && /audit\("org_section", section, "delete"/.test(fn) && !/DELETE FROM knowledge/.test(fn), "W9 ★섹션 삭제는 지식과 같은 길 — 휴지통 ▸ 지식 탭에 선다(org_section 감사도 유지)");
-  ok(/휴지통 ▸ 지식 탭/.test(read("web/admin-injection.ts")) && /휴지통의 지식에서 되살릴 수 있습니다/.test(read("web/v2/me-auto.ts")), "W9b 두 화면이 어디서 되살리는지 말한다");
+  ok(/confirm\([^;]+‘컴퍼니 브레인’ 휴지통의 ‘지식’ 탭/.test(read("web/admin-injection.ts")) && !/\/api\/ui\/org|section\/delete/.test(read("web/v2/me-auto.ts")), "W9b 주입 문서 삭제를 맡은 한 화면에서 복원 위치를 알리고, 전체 설정에는 별도 삭제 경로가 없다");
 }
-//  W10 — 사이드바 두 자리.
+//  W10 — 휴지통 개수. 사이드바는 그리지 않는다(발치 도크는 #5568, 옛 트리 행은 #6933 에서 걷었다).
 {
   const side = read("web/v2/side.ts");
-  //  #5568 — 발치 도크는 걷었다(휴지통은 앱이 됐다). 숫자를 그리는 자리는 트리 행 하나다.
-  ok((side.match(/trashBadgeN\(/g) || []).length === 1 && (side.match(/, trashExtraCounts\(\)\)/g) || []).length === 1, "W10 ★트리 행이 네 탭의 합을 그린다(발치 도크는 #5568 에서 걷었다)");
-  ok(/watchTrashCounts\(redraw\)/.test(side), "W10b 서버 몫이 도착하면 다시 그린다");
+  ok(!/trashBadgeN\(|trashExtraCounts\(|watchTrashCounts\(/.test(side), "W10 그리지 않는 숫자를 받아 오지도, 그 때문에 다시 그리지도 않는다");
   const trash = read("apps/builtin/trash/ui/app.ts");
   const sources = read("apps/builtin/trash/ui/sources.ts");
   ok(/createTrashSources\(api, setTrashCounts, Date\.now, tabs\)/.test(trash) && /sources\.invalidate\(\)/.test(trash), "W10b-2 원본 앱 범위로 조회하고 공용 배지와 목록을 갱신한다");

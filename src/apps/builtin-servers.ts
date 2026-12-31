@@ -18,7 +18,9 @@ import type {
   AppEvents, AppFunctions, BuiltinAppServer, BuiltinLively, CreateBuiltinServer, EventAnswer, EventPayload, FunctionInput, FunctionOutput,
 } from "./builtin-contract.js";
 import { builtinAppsRoot } from "./builtin-root.js";
-import { optionalAtInstall, packageOf } from "./product-packages.js";
+import { optionalAtInstall, packageOf, productStopped } from "./product-packages.js";
+import { standsAlone } from "./product-keys.js";
+import { appOff } from "./providers/job.js";
 import { optionalAppsStartDisabled } from "./install-defaults.js";
 import { bootAppData } from "./app-data-boot.js";
 import type { DataProgress } from "../db/app-data.js";
@@ -102,12 +104,12 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
 /** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
   const owner = packageOf({ kind: "builtin", id })?.key;
-  const ids = owner && owner !== id ? [owner, id] : [id];
+  const ids = owner && owner !== id && !standsAlone(id) ? [owner, id] : [id];
   // 꺼진 상위 앱의 하위 기능을 별도 식별자로 시작할 수 없다. 다른 웍스나 같은 키의 개인 앱 상태는 참조하지 않는다.
-  const r = await itemsPool.query<{ id: string; enabled: boolean; status: string }>(
-    `SELECT id, enabled, status FROM org_app WHERE id=ANY($1::text[]) AND source->>'kind'='builtin'
+  const r = await itemsPool.query<{ id: string; source: unknown; enabled: boolean; status: string }>(
+    `SELECT id, source, enabled, status FROM org_app WHERE id=ANY($1::text[]) AND source->>'kind'='builtin'
       AND tenant_id=${TENANT_DEFAULT_EXPR}`, [ids]);
-  if (r.rows.some(row => !row.enabled || row.status !== "active")) return false;
+  if (r.rows.some(productStopped)) return false;
   if (optionalAtInstall(id) && !r.rows.some(row => row.id === id)) return !await optionalAppsStartDisabled();
   return true;
 }
@@ -137,12 +139,15 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
   return null;
 }
 
+const jobServer = async (kind: string) => (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
+/** 이 종류의 정기 작업을 맡은 앱. 코어가 직접 하는 일이면 null. */
+export const jobServerId = async (kind: string): Promise<string | null> => (await jobServer(kind))?.id ?? null;
+
 /** 정기 작업의 종류 하나를 앱에 맡긴다: `{ key: "distill_sources", …, run: appJob("distill_sources") }`. */
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
-  const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
+  const owner = await jobServer(kind);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
-  //  한 번만 도는 작업은 미룬다(deferred) — 건너뜀으로 적으면 엔진이 그 작업을 끄고, 앱을 다시 켜도 돌지 않는다.
-  if (!(await appIsOn(owner.id))) return { status: job.run_once ? "deferred" : "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
+  if (!(await appIsOn(owner.id))) return appOff(job, owner.id);
   return owner.server.jobs![kind]!(params, job);
 };
 

@@ -22,9 +22,11 @@ import { AttachWorkerHost, PROCESS_EXIT_DEADLINE_MS, STOP_GRACE_MS } from "./att
 class FakeChild extends EventEmitter {
   sendOk = true;
   killed: string[] = [];
+  sent: Array<Record<string, unknown>> = [];
   constructor(public pid: number) { super(); }
-  send(_msg: unknown, _handle: unknown, cb: (err: Error | null) => void): boolean {
-    setImmediate(() => cb(this.sendOk ? null : new Error("channel closed")));
+  send(msg: unknown, _handle?: unknown, cb?: (err: Error | null) => void): boolean {
+    this.sent.push(msg as Record<string, unknown>);
+    setImmediate(() => cb?.(this.sendOk ? null : new Error("channel closed")));
     return this.sendOk;
   }
   kill(sig?: string): boolean { this.killed.push(sig ?? "SIGTERM"); return true; }
@@ -158,6 +160,30 @@ test("W10 워커가 SIGTERM 에 안 죽어도 shutdown 이 하드 데드라인 �
   assert.deepEqual(r.detached, [{ id: "box-a-1", slug: "t1" }],
     "멎은 워커의 세션도 유령 정리가 나가야 한다 — 이게 안 되면 롤·재배포마다 샌다");
   assert.ok(spent < 1_500, `shutdown 이 ${spent}ms 걸렸다 — index.ts 의 1.5초 하드 데드라인을 넘기면 이 정리가 통째로 안 돈다`);
+});
+
+test("W12 워커가 알린 멈추는 키는 그 세션을 넘긴 테넌트로 전한다. 놓은 세션의 것은 버린다", async () => {
+  const r = rig(4), seen: unknown[] = [];
+  r.host.onStopKey = (id, tenant) => { seen.push([id, tenant?.slug ?? null]); };
+  assert.equal(await r.hand("box-a-1", "t1"), true); assert.equal(await r.hand("box-b-1", null), true);
+  for (const id of ["box-a-1", "box-b-1", "box-c-1"]) r.children[0]!.emit("message", { t: "stop-key", id });
+  assert.deepEqual(seen, [["box-a-1", "t1"], ["box-b-1", null]]);
+  r.children[0]!.emit("message", { t: "session-empty", id: "box-a-1" }); r.children[0]!.emit("message", { t: "stop-key", id: "box-a-1" });
+  assert.equal(seen.length, 2); assert.equal(r.host.stats().slugs, 1);
+  await r.host.shutdown();
+});
+
+test("W13 워커가 물은 Enter는 그 세션을 넘긴 테넌트에서 확인해 같은 번호로 답한다. 확인하지 못하면 막지 않는다", async () => {
+  const r = rig(4), asked: unknown[] = [];
+  assert.equal(await r.hand("box-a-1", "t1"), true);
+  const c = r.children[0]!, told = () => c.sent.filter((m) => m.t === "held");
+  assert.equal(c.sent[0]!.gate, false, "답할 수 없는 게이트웨이면 워커가 묻지 않는다");
+  r.host.onSubmit = async (id, tenant) => { asked.push([id, tenant?.slug ?? null]); if (id === "box-b-1") throw new Error("끊김"); return true; };
+  assert.equal(await r.hand("box-b-1", null), true); assert.equal(c.sent[1]!.gate, true);
+  ["box-a-1", "box-b-1", "box-c-1"].forEach((id, n) => c.emit("message", { t: "submit", id, n })); await tick();
+  assert.deepEqual(asked, [["box-a-1", "t1"], ["box-b-1", null]]);
+  assert.deepEqual(told().sort((a, b) => Number(a.n) - Number(b.n)), [{ t: "held", n: 0, held: true }, { t: "held", n: 1, held: false }, { t: "held", n: 2, held: false }]);
+  await r.host.shutdown();
 });
 
 test("W11 종료 유예 < 하드 데드라인 = index.ts 의 실제 값 — 세 숫자가 말없이 어긋나지 않게", async () => {

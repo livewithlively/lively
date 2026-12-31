@@ -20,9 +20,9 @@
 import {
   AI_BRAND, AI_LOGIN_PHASE, AI_LOGO, type AiAccountRow, type AiLoginNext, type AiLoginPhaseDetail, aiLoginShape, aiObj, aiRowOn, api, apiUrl, type Ask, type AutoFolder,
   autoFolders, backPlace, bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, type CentralLogin, clearWelcomeDeferred, desktopDownloader, deviceStore,
-  type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
+  appPropertiesButton, type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
   type ImportLoginTarget, isAuthPage, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
-  openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, repositoryNotice, requestOpenRoute, sessionDefaults,
+  openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, requestOpenRoute, sessionDefaults,
   setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
   type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
 } from '@lively/shell';
@@ -620,8 +620,7 @@ async function twice<T>(ask: () => Promise<T>): Promise<T> {
     return ask();
   }
 }
-async function loadImportRepos(): Promise<string[] | 'inactive' | null> {
-  if (await repositoryNotice()) return 'inactive';
+async function loadImportRepos(): Promise<string[] | null> {
   const r = await api('/api/ui/repos').catch(() => null);
   const rows = r?.domainmapRepos ?? r?.repos;
   return Array.isArray(rows) ? rows.map(x => String(x?.clone_url ?? '')) : null;
@@ -808,7 +807,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  머리 — 웹에서는 고급 설정을 걷는다(시안 «브라우저에서 연 가져오기» — 보기와 파일 올리기만).
   const advLink = el('a', { class: 'btn btn-ghost btn-sm cnh-adv', href: collectorSettingsHref(), text: HUB_COPY.advanced }) as HTMLElement;
   advLink.hidden = !drive;
-  const head = el('header', { class: 'cnh-hd' }, el('h1', { class: 'cnh-title', tabindex: '-1', text: HUB_COPY.title }), el('div', { class: 'cnh-hd-r' }, advLink)) as HTMLElement;
+  const head = el('header', { class: 'cnh-hd' }, el('h1', { class: 'cnh-title', tabindex: '-1', text: HUB_COPY.title }), el('div', { class: 'cnh-hd-r' }, advLink, appPropertiesButton('connect', HUB_COPY.title))) as HTMLElement;
   const lede = el('p', { class: 'cnh-lede', text: HUB_COPY.lede }) as HTMLElement;
   //  손볼 것 — 맨 위 한 줄(다시 로그인 · 범위 정하기 · 멈춘 수집). 같은 수가 레일의 가져오기 배지다.
   const attn = el('div', { class: 'cnh-attn-list' }) as HTMLElement;

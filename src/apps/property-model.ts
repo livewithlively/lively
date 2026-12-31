@@ -3,21 +3,21 @@ export { productToolOwner as featureOwner } from "./provider.js";
 import type { OrgApp, AppComponentRow, AppGrantRow } from "../org/store/apps.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { isOverrideSource } from "./app-versions.js";
-import { agentRecommendations, resolveDeclarations } from "./app-contributions.js";
-import { hasPendingDraft } from "./visibility.js";
+import { resolveDeclarations, type agentRecommendations } from "./app-contributions.js";
 import { appMcpToolsOf } from "./app-mcp-decl.js";
 import { serverDeclOf } from "./app-server-config.js";
 import { toolAllowed } from "./grant.js";
-import { packageOf } from "./product-packages.js";
+import { isRequiredProduct, packageOf } from "./product-packages.js";
 import type { Exclusion, SessionAsset } from "../agent-runtime/session-asset-plan.js";
-
-
+import type { ProductModule } from "./product-modules.js";
 
 type State = "active" | "disabled" | "failed" | "stopped" | "uninstalled" | null;
 export type Property = {
   name: string; provided?: boolean; workspace?: boolean | null; allowed?: boolean | null;
   selected?: boolean | null; assigned?: boolean | null; settings?: string;
   applied?: boolean | null; reason?: string; restart_required?: boolean; source?: string; version?: string;
+  /** 이 항목이 생기거나 바뀐 시각. 화면이 사람이 읽는 말로 바꾼다. */
+  at?: string;
 };
 export type Group = { kind: string; items: Property[]; page?:number; total?:number; more?:boolean };
 export interface AppInfo {
@@ -28,6 +28,12 @@ export interface AppDetail extends AppInfo {
   has_server: boolean;
   running: boolean | null; error: string | null; session_id: string | null; settings?: string;
   can_toggle?: boolean; enabled?: boolean;
+  /** 이 사람이 지금 지울 수 있는 앱인가. 나만 보는 앱과 공개한 앱은 지우는 창구가 다르다. */
+  can_remove?: boolean; visibility?: OrgApp["visibility"];
+  /** 설정 화면이 따로 없는 앱의 첫 화면. */
+  home?: string;
+  /** 기본 앱 안에서 따로 켜고 끄는 기능. can은 이 사람이 지금 할 수 있는 동작이다. */
+  modules?: ProductModule[];
   groups: Group[];
   recommendations?: ReturnType<typeof agentRecommendations>;
 }
@@ -73,7 +79,9 @@ export interface PropertyInput {
 }
 
 export function summary(app: OrgApp, stopped = false): AppInfo {
-  const status = app.status === "failed" ? "failed" : !app.enabled || app.status === "disabled" ? "disabled"
+  // 필수 앱에 남은 꺼짐 값은 앱 전체가 아니라 그 안의 기능에 적용한다(product-packages.productStates).
+  const off = !app.enabled && !isRequiredProduct(app);
+  const status = app.status === "failed" ? "failed" : off || app.status === "disabled" ? "disabled"
     : stopped ? "stopped" : app.status === "active" ? "active" : null;
   return { kind: "installed", id: app.id, title: app.title, status };
 }
@@ -85,7 +93,7 @@ const names = (v: unknown): string[] => Array.isArray(v) ? v.filter((n): n is st
 export function addProperty(groups: Group[], kind: string, item: Property) {
   let g = groups.find(x => x.kind === kind);
   if (!g) groups.push(g = { kind, items: [] });
-  if (!g.items.some(x => x.name === item.name && x.source === item.source)) g.items.push(item);
+  if (!g.items.some(x => x.name === item.name && x.source === item.source && x.settings === item.settings && x.at === item.at)) g.items.push(item);
 }
 
 export function describeApp({ app, view, components, grant, scopes, sessionId, attached, server, session, instruction }: PropertyInput): AppDetail {
@@ -151,8 +159,8 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
         selected:sessionId?!!attached && actual.reason!==excludedReason.not_selected:null,...actual});
     }
   }
-  if (attached && sessionId) add("sessions", sessionId);
-  const packaged = packageOf({ kind: origin === "custom" ? "custom" : "builtin", id: app.id });
+  // 큰 앱으로 합친 옛 앱은 소속 앱을 알려 준다. 기본 앱 자신은 라이블리가 제공한다.
+  const parent = origin === "custom" ? undefined : packageOf({ kind: "builtin", id: app.id });
   const error = base.status === "failed" ? "앱을 설치하지 못했습니다."
     : view === "installed" && server?.last_error ? "최근 서버 작업이 실패했습니다." : null;
   const running = !enabled ? false : !server ? null :
@@ -160,8 +168,6 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
   return {
     ...base, groups, origin, version: app.version, session_id: sessionId, running, error,
     has_server: !!server || serverDeclOf(manifest) !== null,
-    ...(enabled && app.visibility === "all" && (view === "published" || !hasPendingDraft(app))
-      ? { recommendations: agentRecommendations(app) } : {}),
-    provider: origin === "custom" ? "워크스페이스" : packaged?.label ?? "라이블리",
+    provider: origin === "custom" ? "워크스페이스" : parent && parent.key !== app.id ? parent.label : "라이블리",
   };
 }

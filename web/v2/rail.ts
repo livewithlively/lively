@@ -57,6 +57,8 @@ export interface RailHooks {
   activeKey?: () => string;
   /** #4632 지금 화면의 사이드바 주인(lib/side-owner) — 앱 화면이면(구역 목록이 아니면) 구역 칸은 켜지지 않는다. 없으면 종전대로. */
   sideOwner?: () => SideOwner;
+  /** 지금 화면에 서는 목록의 활성 키(lib/side-owner sideKeyOfRoute) — 통합한 앱의 목록 없는 화면에서는 그 앱에서 보던 목록의 것. 없으면 활성 키. */
+  sideKey?: () => string;
   /** #5011 지금 화면이 설치한 앱(#/i/<인스턴스>)이면 그 앱 id — 활성 키는 'app:' 뿐이라 어느 앱인지 모른다. 레일의 그 앱 칸을 켠다. */
   installedAppId?: () => string | null;
   /** 구역이 바뀌었다 — 사이드바를 다시 그리고 그 구역의 첫 화면으로 간다. */
@@ -76,7 +78,7 @@ const SECTIONS: SecDef[] = [
   //  'inbox'(확인할 것)는 #4180 에서 뺐다 — 저장된 구역·순서에 남은 옛 키는 init()·normalizeOrder 가 조용히 떨어뜨린다.
   { key: 'sess', label: '세션 목록', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26). 이름은 #4233(원준 2026-09-27)에서 「AI 세션」에서 바뀌었다 — 이 구역은 «지금까지 만든 세션을 모아 보고 찾는 자리» 다
   { key: 'proj', label: '프로젝트', tab: 'projects2', icon: 'proj' },
-  { key: 'wiki', label: '위키', tab: 'knowledge', icon: 'wiki' },
+  { key: 'wiki', label: '지식', tab: 'knowledge', icon: 'wiki' },
 ];
 //  구역이 아닌 '갈 곳' — 누르면 그 화면으로 가지만 사이드바는 바뀌지 않는다. 활성은 주소(activeKey)로 판정.
 interface LinkDef { key: string; label: string; route: string; tab: string | null; icon: string }
@@ -238,7 +240,7 @@ export function reloadRailPrefs(): void {
 //   되살아난 탭이 홈 자리로 기록돼 [홈] 이 기억하던 세션을 잃었다.
 export function railSection(): RailSection { init(); return section; }
 /** 지금 화면에 **서는** 구역 — 기억한 구역에서 이 화면의 것이 아닌 구역만 비킨다(lib/side-owner sectionShown). 사이드바 · 레일 켜짐 · 폰 탭 바가 같은 값을 쓴다. */
-export function railShownSection(): RailSection { init(); return sectionShown(hooks.activeKey?.() || '', section); }
+export function railShownSection(): RailSection { init(); return sectionShown((hooks.sideKey || hooks.activeKey)?.() || '', section); }
 /** 레일이 숨겨져 있는가 — 좁은 폭에선 늘 '아니오'(거기선 CSS 가 레일을 아이콘으로 세운다). */
 export function railIsHidden(): boolean { return hidden && !window.matchMedia(NARROW_MQ).matches; }
 
@@ -303,7 +305,9 @@ function litKey(): string {
   //  #4632 — 앱 화면(설정 · 확인할 것 · 앱 인스턴스처럼 레일에 제 칸이 없는 앱)에선 구역 칸을 켜지 않는다(owner — lib/rail-lit).
   //  #5011 — 설치한 앱의 화면(#/i/…)은 활성 키가 'app:' 하나라, 셸이 알려 준 앱 id 로 그 앱의 칸(`i:<id>`)을 켠다.
   const inst = hooks.installedAppId?.() || null;
-  const ak = inst ? installedRecentKey(inst) : hooks.activeKey?.() || '';
+  const at = hooks.activeKey?.() || '';
+  //  앱별 휴지통은 그 앱의 칸을, 웹 브라우저 안의 암호 관리는 웹 브라우저 칸을 켠다.
+  const ak = inst ? installedRecentKey(inst) : at === 'trash' ? hooks.sideKey?.() || at : at === 'passwords' ? installedRecentKey('browser') : at;
   return railLitKey(ak, railShownSection(), LINKS.map((l) => l.key),
     [...APPS.filter((a) => !a.hidden).map((a) => a.key), ...installedAppDefs().map((a) => a.key)], hooks.sideOwner?.());
 }

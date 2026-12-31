@@ -1,5 +1,6 @@
 // 크론 액션: 미매핑 코드 분류(map_unmapped·map_unmapped_headless)·레포 is 최초 부트스트랩(bootstrap_is) — R16 원문 이동.
 import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
+import { jobAgent } from "./agent.js";
 
 // LLM 판단주체 — 상시 LLM 세션(라이블리 시드, **팀플랜 과금 내**)에 분류 태스크를 주입한다.
 //  ⚠ 원 결정("headless `claude -p`+토큰 = API 별도 과금이라 폐기")은 스테일 — F5 실측(2026-07-15)에서 headless claude -p 는
@@ -30,7 +31,7 @@ export async function runMapInject(params: Record<string, unknown>): Promise<{ s
 
 // #1061 map_unmapped 의 헤드리스판 — 인박스(미매핑 코드유닛) 있을 때만 헤드리스 claude -p 로 분류. buildMapPrompt(세션판과 동일) 재사용.
 //  repo 를 위탁에 넘겨 공유 base clone→worktree 를 작업 cwd 로 자동 준비 → 헤드리스 세션이 코드를 Read/Grep 할 수 있다(세션판보다 오히려 코드 접근이 확실).
-export async function runMapHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null): Promise<{ status: string; summary: unknown }> {
+export async function runMapHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null, once = false): Promise<{ status: string; summary: unknown }> {
   const repo = String(params.repo ?? "context-ontology");
   const requester = await resolveJobRunner(params.requester, createdBy);
   if (!requester) return HEADLESS_REQUESTER_MISSING;
@@ -40,7 +41,9 @@ export async function runMapHeadless(params: Record<string, unknown>, jobId: str
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e), repo } }; }
   if (!inbox.length) return { status: "ok", summary: { skipped: "인박스 비어있음", unmapped: 0, repo } };
   const prompt = (typeof params.prompt === "string" && params.prompt.trim()) ? params.prompt.trim() : buildMapPrompt(repo, inbox.length);
-  return enqueueHeadlessTask({ prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params), extra: { unmapped: inbox.length, repo } });
+  const by = await jobAgent(params, requester, once);
+  if ("stop" in by) return by.stop;
+  return enqueueHeadlessTask({ prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params), ...by.run, extra: { unmapped: inbox.length, repo, ...by.note } });
 }
 
 // 최초 is 부트스트랩 주입 — 결정론 사실(collectFacts=dm scan)을 파일로 떨구고, runbook-bootstrap-domains 를 따라

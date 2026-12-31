@@ -19,7 +19,7 @@ import { z } from "zod";
 
 import { requireMcpTool } from "../apps/principal.js";
 import { toolAllowed } from "../apps/grant.js";
-import { requestKeyFromMcp, requestOnce } from "../capabilities/request-once.js";
+import { requestKeyFromMcp, requestOnce, resolveRequestKey } from "../capabilities/request-once.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -129,6 +129,17 @@ export async function availableAppTools(user: LivelyUser | undefined, readOnly: 
   })).filter(a => a.decls.length > 0 && (!user.run || a.agreed));
 }
 
+// _meta를 전달할 수 없는 도구 호출자도 재시도 번호를 직접 정할 수 있다.
+// 이미 앱에서 쓰는 인자와 겹치면 그 인자를 보존하고 번호만 다른 이름으로 받는다.
+export function appRequestField(decl: AppMcpToolDecl): string {
+  const props = decl.input.properties;
+  let field = "lively_request_id";
+  if (props && typeof props === "object") {
+    for (let i = 2; Object.hasOwn(props, field); i++) field = "lively_request_id_" + i;
+  }
+  return field;
+}
+
 /** 도구 목록은 호출 권한이 아니다. 호출할 때 동의와 적용 판을 다시 확인한다. */
 export async function registerAppDeclaredTools(server: McpServer, user: LivelyUser | undefined, opts: { readOnly: boolean }): Promise<number> {
   const listed = await availableAppTools(user,opts.readOnly);
@@ -138,13 +149,18 @@ export async function registerAppDeclaredTools(server: McpServer, user: LivelyUs
     for (const d of a.decls) {
       try {
         const shown = agreed ? { title: d.title ?? d.name, description: d.description } : consentPresentation(a.title, d);
-        const ref: CallRef = { appId: a.row.id, release:a.release, name: d.name, contract: appMcpToolContract(d), readOnly: opts.readOnly };
+        // 연결 중에 동의가 바뀔 수 있다. 앱의 인자와 요청 번호를 구별하는 이름은 등록한 판에 고정하고 동의 전에는 노출하지 않는다.
+        const requestField = d.level !== "L0" ? appRequestField(d) : undefined;
+        const ref: CallRef = { appId: a.row.id, release:a.release, name: d.name, contract: appMcpToolContract(d), readOnly: opts.readOnly, requestField };
+        const input = jsonSchemaToZodShape(agreed ? d.input : {});
+        if (agreed && requestField) input[requestField] = z.string().optional().describe(
+          "변경할 때는 요청 번호가 필요합니다. 다시 보낼 때는 같은 번호를 쓰세요. 영문·숫자와 . _ : - 조합으로 128자까지 됩니다.");
         //  `as never` 둘 — inputSchema 가 갈래마다 다른 모양(zod raw shape · zod object)이라 SDK 의 제네릭 추론이 한 꼴로 못 묶는다. 값은 둘 다 SDK 가 받는 꼴이다.
         server.registerTool(d.name, {
           title: shown.title,
           description: shown.description,
           //  동의 전에는 빈 입력(무엇이든 받는다) — 인자 모양이 틀려도 «동의가 필요하다» 가 먼저 보이게. 인자 검사는 부를 때 그 판의 스키마로 한다.
-          inputSchema: agreed ? jsonSchemaToZodShape(d.input) : z.object({}).passthrough(),
+          inputSchema: agreed ? input : z.object({}).passthrough(),
           annotations: { readOnlyHint: d.level === "L0", destructiveHint: false },
           _meta: { [TOOL_APP_META_KEY]: a.row.id },
         } as never, ((args: Record<string, unknown>, extra: unknown) => callAppDeclaredTool(ref, args, extra)) as never);
@@ -159,7 +175,7 @@ export async function registerAppDeclaredTools(server: McpServer, user: LivelyUs
   return n;
 }
 
-export interface CallRef { appId: string; name: string; contract: string; release?: string; readOnly: boolean }
+export interface CallRef { appId: string; name: string; contract: string; release?: string; readOnly: boolean; requestField?: string }
 
 /** 부르기 — 머리말 ①~⑧. 목록 때 본 것은 이름 · 앱 · 약속 지문뿐이고 나머지는 지금 다시 읽는다. */
 export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra: unknown): Promise<ToolResult> {
@@ -263,8 +279,14 @@ export async function callAppDeclaredTool(ref: CallRef, rawArgs: unknown, extra:
       ...(signal ? { signal } : {}),
       ...(progress ? { progress } : {}),
     });
+    // 옛 외부 OAuth 연결은 세션 없이 앱 도구를 직접 호출한다. 업무와 대화에는 이 예외를 적용하지 않는다.
+    // 앱의 입력 규격으로 검사를 마친 args에는 게이트웨이의 추가 인자가 남지 않는다.
+    const external = user.oauthClientId && !user.run && !session;
+    const field = ref.requestField;
+    const argument = field && rawArgs && typeof rawArgs === "object" && Object.hasOwn(rawArgs, field)
+      ? Reflect.get(rawArgs, field) : undefined;
     const out = writes ? await requestOnce("app/"+ref.appId+"/"+ref.name, user,
-      { contract:ref.contract, args },requestKeyFromMcp(extra),invoke) : await invoke();
+      { contract:ref.contract, args },resolveRequestKey(requestKeyFromMcp(extra),argument,!external),invoke) : await invoke();
     const r = renderToolResultText(out?.data, undefined, out?.truncatedFrom);
     const meta = { ...(out?.meta ?? {}), ...(r.truncated ? { "lively/truncated": true, "lively/bytes": r.bytes } : {}) };
     return { content: [{ type: "text", text: r.text }], ...(Object.keys(meta).length ? { _meta: meta } : {}) };

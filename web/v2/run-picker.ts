@@ -542,7 +542,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
         return;
       }
       agentSel.replaceChildren(...data.choices.map(([value, name]) => el('option', { value }, name)));
-      if (opts?.initialAgent) agentSel.value = opts.initialAgent.key;
+      if (opts?.initialAgent) agentSel.value = opts.initialAgent.key === data.base?.key ? '' : opts.initialAgent.key;
       agentSel.hidden = false;
       fit();
     } catch (error: any) {

@@ -1,7 +1,7 @@
 import { isBuiltinSource } from "./store-ddl.js";
 import { isOverrideSource } from "./app-versions.js";
 
-import { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
+import { packageOf, PRODUCT_PACKAGES, standsAlone, type ProductPackage } from "./product-keys.js";
 export { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
 
 export function newWorkspacePackages(): readonly ProductPackage[] {
@@ -21,6 +21,14 @@ export function isRequiredProduct(app:Pick<Registration,"id"|"source">):boolean 
   return isBuiltinSource(app.source) && PRODUCT_PACKAGES.some(p=>p.key===app.id && p.install==="required");
 }
 
+/** 필수 앱은 끄지 않는다. 앱을 묶기 전에 꺼 둔 값이나 설치 중·실패한 상태로 세션·지식·프로젝트의 화면과 도구를 닫지 않는다.
+ * 그 안의 기능은 사람이 끄거나 중지한 값만 따른다. 설치 중·실패는 켜기로 풀 수 없다. */
+export function productStopped(app: Registration): boolean {
+  if (isRequiredProduct(app)) return false;
+  const inRequired = isBuiltinSource(app.source) && packageOf({ kind: "builtin", id: app.id })?.install === "required";
+  return !app.enabled || app.status === "disabled" || (app.status !== "active" && !inRequired);
+}
+
 export function optionalAtInstall(id: string): boolean {
   // 브라우저 설치가 로그인 정보 접근을 켜지 않는다.
   return id === "passwords" || id === "previews" || packageOf({ kind: "builtin", id })?.install === "optional";
@@ -31,17 +39,21 @@ export function productStates(rows: readonly Registration[],
   const byId = new Map(rows.filter(a => isBuiltinSource(a.source)).map(a => [a.id, a]));
   const on = (id: string) => {
     const app = byId.get(id);
-    if (app && (!app.enabled || app.status !== "active")) return false;
+    if (app && productStopped(app)) return false;
     if (!app && optionalAtInstall(id) && flags.optionalOff) return false;
     if (id === "passwords") return flags.vault;
-    if (id === "agent-record") return flags.agentRecord;
     if (id === "agile") return flags.agile;
     return true;
   };
   return PRODUCT_PACKAGES.map(product => {
     const enabled = on(product.key);
-    const modules = Object.fromEntries(product.aliases.map(id => [id, enabled && on(id)]));
-    return { id: product.key, enabled, modules, install: product.install };
+    const modules = Object.fromEntries(product.aliases.map(id => [id, (enabled || standsAlone(id)) && on(id)]));
+    // 에이전트를 끈 값은 담당 화면에만 적용한다. 같은 앱의 세션·지난 세션·자동화는 계속 연다. 예전에 앱 등록부에서 끈 값도 같다.
+    const row = byId.get(product.key);
+    if (product.key === "agent-record") modules.agents = flags.agentRecord && row?.enabled !== false;
+    // 설치가 끝나지 않은 앱은 켜기로 열 수 없다. 정비가 다시 설치한다.
+    const waiting = !enabled && (!row || row.enabled && (row.status === "installing" || row.status === "failed"));
+    return { id: product.key, enabled, modules, install: product.install, ...(waiting ? { waiting } : {}) };
   });
 }
 

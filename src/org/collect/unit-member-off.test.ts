@@ -329,11 +329,15 @@ await t("G4 ★ 설정 읽기 실패 → 503(띄우지 않는다) — «끈 것 
 
 await t("G5 배선 — 수집 실행 띄우기가 자리를 잡기 전에 이 문을 지난다 · 확인 읽기 대기 둘이 본인 끔 조건을 싣는다", () => {
   const run = readFileSync(new URL("../../../src/terminal/collect-run.ts", import.meta.url), "utf8");
-  const start = run.slice(run.indexOf("export async function startCollectRun("), run.indexOf("/** 자리를 잡은 뒤의 띄우기"));
-  assert.ok(start.length > 500, "startCollectRun 을 찾았다");
-  const iRefuse = start.indexOf("await refuseMemberOff(memberOf(user), input, provider);"), iSlot = start.indexOf("starting.add(slot);");
-  assert.ok(iRefuse > 0 && iSlot > iRefuse, "★ 문을 지나지 않거나, 자리를 잡은 뒤에 지난다(거절된 판이 자리를 쥔다)");
-  assert.ok(start.indexOf("memberAiConnectorsPolicy()") < iRefuse, "워크스페이스 정책이 먼저다(막은 곳은 403 — 본인 설정을 읽기 전에)");
+  //  문은 한 벌이다(collectAccess) — 실제 실행과 미리보기가 같이 지난다(#6933).
+  const gate = run.slice(run.indexOf("async function collectAccess("), run.indexOf("function availableSlot("));
+  const iPolicy = gate.indexOf("await memberAiConnectorsPolicy()"), iRefuse = gate.indexOf("await refuseMemberOff(memberOf(user), input, provider);");
+  assert.ok(iPolicy > 0 && iRefuse > iPolicy, "워크스페이스 정책이 먼저다(막은 곳은 403 — 본인 설정을 읽기 전에)");
+  for (const [name, from, to] of [["실행", "export async function startCollectRun(", "export async function previewCollectPlan("], ["미리보기", "export async function previewCollectPlan(", "export async function refuseMemberOff("]]) {
+    const body = run.slice(run.indexOf(from), run.indexOf(to)), iGate = body.indexOf("await collectAccess(user, input)"), iSlot = body.indexOf("availableSlot(");
+    assert.ok(iGate > 0 && iSlot > iGate, `★ ${name} — 문을 지나지 않거나, 자리를 잡은 뒤에 지난다(거절된 판이 자리를 쥔다)`);
+    assert.equal(body.includes("starting.add("), name === "실행", "자리는 실제로 띄울 때만 잡는다");
+  }
   //  주기 틱도 같은 문이다 — 틱은 startCollectRun 으로 띄운다.
   const sched = readFileSync(new URL("../../../src/org/collect/collect-schedule.ts", import.meta.url), "utf8");
   assert.ok(sched.includes('await startCollectRun(memberUser(member), { mode: "collect", dueOnly: true, trigger: "schedule", provider, ...(app ? { app } : {}) })'));

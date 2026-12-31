@@ -6,27 +6,36 @@ import { instructionFields, type SessionOptions, type SessionSettings } from './
 import { sessionTools } from './session-tools.js';
 
 export const restartGuide = '작업이 끝나면 이 대화에서 [보관]을 누른 뒤 에이전트의 [지난 세션]에서 [이어서 열기]를 누르세요.';
+/** 바꾼 설정으로 대화를 다시 여는 함수. 대화 목록을 아는 셸이 등록하며, 그 대화를 연 사람에게만 돌려준다. */
+type Reopen = (session: string) => (() => Promise<void>) | undefined;
+let reopenOf: Reopen = () => undefined;
+export const setSessionReopen = (find: Reopen): void => { reopenOf = find; };
 const labels = { apps: '앱', skills: '스킬', hooks: '훅', subagents: '하위 에이전트', commands: '명령', tools: '라이블리 도구' };
 type Field = keyof typeof labels;
 type Kind = 'skill' | 'hook' | 'subagent' | 'command';
 const fields: Record<Kind,Field> = { skill: 'skills', hook: 'hooks', command: 'commands', subagent: 'subagents' };
-export type SessionAssets = Partial<Record<Field, string[]>>;
+export type SessionAssets = Partial<Record<Field | 'apps_off', string[]>>;
 export type AssetChoice = { harness: string; agent: string; values: SessionAssets; toolApps?: Record<string, string> };
-type Asset = { id: string; kind: Kind; label: string; source: string; version?: string; required: boolean; supported: boolean; pairedHook?: string };
+type Asset = { id: string; kind: Kind; label: string; source: string; version?: string; required: boolean; supported: boolean; pairedHook?: string; provider?: string; provider_title?: string };
 interface AssetSupport { assets_editable?: boolean; assets_reason?: string }
 const assetsReason = (status?: AssetSupport): string => status?.assets_reason ||
   '이 AI 프로그램은 대화별 앱과 도구 선택을 지원하지 않습니다. 답변 방식과 메모는 바꿀 수 있습니다.';
-type Catalog = AssetSupport & { harness: string; assets: Asset[]; apps: { id: string; title: string; version?: string }[] };
+type Catalog = AssetSupport & { harness: string; assets: Asset[]; apps: { id: string; title: string; version?: string }[];
+  product_apps?: { id: string; title: string }[] };
 const fromApp = (a: Asset): string | null => a.source?.startsWith('app:') ? a.source.slice(4) : null;
-const sourceLabel = (source: string, name?: string): string =>
-  source === 'workspace' ? '웍스' : source?.startsWith('agent:') ? '담당 에이전트' : name ?? '';
+const sourceLabel = ({ source, provider_title }: Asset, name?: string): string =>
+  provider_title ?? (source === 'workspace' ? '웍스' : source?.startsWith('agent:') ? '담당 에이전트' : name ?? '');
 const versionLabel = (s?: string): string => s ? '버전 ' + String(s).split(':', 1)[0] : '';
 const keys = Object.keys(labels) as Field[];
+const saved = [...keys, 'apps_off'] as const;
 
 export function sessionAssetEditor(harness: string, agent: string, previous: AssetChoice | undefined,
   commit: (choice?: AssetChoice) => void, session?: AssetSupport) {
   const same = previous?.harness === harness && previous.agent === agent;
-  const explicit = new Set(same ? Object.keys(previous.values) as Field[] : []);
+  const explicit = new Set(same ? keys.filter(k => previous.values[k]) : []);
+  // 기본 앱은 고르지 않아도 쓴다. 이 대화에서 끈 것만 따로 기억한다.
+  const off = new Set(same ? previous.values.apps_off : []);
+  let showOff = off.size > 0;
   const selected = new Map(keys.map(k => [k, new Set(same ? previous.values[k] : [])]));
   const custom = (field: Field) => selected.get(field)!;
   const controller = new AbortController();
@@ -44,11 +53,13 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
   // 출처는 설정 창을 다시 열 때 연결 여부를 확인하는 데만 쓴다. 요청에는 도구 이름만 보낸다.
   const owners = new Map(Object.entries(same ? previous.toolApps ?? {} : {}));
   let tools: ReturnType<typeof sessionTools> | undefined;
-  const mark = (): void => { reset.hidden = !(explicit.size || stale && !touched); label.textContent = previous && !same && !touched ? '다시 선택' : explicit.size ? '직접 선택' : '기본값'; };
+  const mark = (): void => { reset.hidden = !(explicit.size || off.size || stale && !touched); label.textContent = previous && !same && !touched ? '다시 선택' : explicit.size || off.size ? '직접 선택' : '기본값'; };
   mark();
   reset.onclick = () => {
     touched = true;
     explicit.clear();
+    off.clear();
+    showOff = false;
     for (const k of keys) custom(k).clear();
     tools?.cancel();
     tools = undefined;
@@ -72,6 +83,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
   };
 
   const offered = (a: Asset): boolean => {
+    if (a.provider && off.has(a.provider) && !a.required) return false;
     const owner = fromApp(a);
     return !owner || (explicit.has('apps') && custom('apps').has(owner));
   };
@@ -83,7 +95,8 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
     (a.required || (explicit.has(fields[a.kind]) && custom(fields[a.kind]).has(optionKey(fields[a.kind], a))));
   const paired = (hook: {id: string; source: string}): boolean =>
     hook.source === 'workspace' && !!catalog?.assets.some(a => a.pairedHook === hook.id && needsHook(a));
-  const candidates = (k: Field) => k === 'apps' ? catalog!.apps.map(a => ({
+  const basic = (id: string): boolean => !!catalog?.product_apps?.some(p => p.id === id);
+  const candidates = (k: Field) => k === 'apps' ? catalog!.apps.filter(a => !basic(a.id)).map(a => ({
     id: a.id, label: a.title, supported: true, required: false, version: a.version, source: '',
   })) : catalog!.assets.filter(a => fields[a.kind] === k && offered(a));
   const unsupported = () => catalog?.assets.some(a => offered(a) && a.required && !a.supported);
@@ -100,19 +113,35 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
       const mode = el('select', { class: 'term-input v2-def-sel', 'aria-label': '이번 대화의 ' + labels[k] },
         el('option', { value: 'default' }, '기본값'), el('option', { value: 'pick' }, '직접 선택')) as HTMLSelectElement;
       mode.value = pick ? 'pick' : 'default';
-      mode.onchange = () => { touched = true; if (mode.value === 'pick') explicit.add(k); else explicit.delete(k); draw(); };
+      mode.onchange = () => {
+        touched = true;
+        if (mode.value === 'pick') explicit.add(k); else explicit.delete(k);
+        if (k === 'apps' && mode.value !== 'pick') { off.clear(); showOff = false; }
+        draw();
+      };
       list.append(el('label', { class: 'v2-session-asset-mode' }, labels[k], mode));
+      const products = k === 'apps' && (pick || showOff) ? catalog.product_apps ?? [] : [];
+      for (const a of products) {
+        const check = el('input', { type: 'checkbox', 'aria-label': labels.apps + ' · ' + a.title }) as HTMLInputElement;
+        check.checked = !off.has(a.id);
+        check.onchange = () => {
+          touched = showOff = true;
+          if (check.checked) off.delete(a.id); else off.add(a.id);
+          draw();
+        };
+        list.append(el('label', { class: 'v2-session-asset-item' }, check, el('span', {}, a.title, el('small', {}, '기본 앱'))));
+      }
       if (!pick) continue;
       if (k === 'tools') {
         tools ??= sessionTools(custom(k), owners, app => !explicit.has('apps') ||
-          (custom('apps').has(app) && !!catalog?.apps.some(a => a.id === app)),
+          (custom('apps').has(app) && !!catalog?.apps.some(a => a.id === app)), app => off.has(app),
           controller.signal, () => { touched = true; message.textContent = ''; });
         tools.draw();
         list.append(tools.view);
         continue;
       }
       const visible = candidates(k);
-      if (!visible.length) list.append(el('div', { class: 'v2-def-hint' }, '고를 수 있는 항목이 없습니다.'));
+      if (!visible.length && !products.length) list.append(el('div', { class: 'v2-def-hint' }, '고를 수 있는 항목이 없습니다.'));
       for (const a of visible) {
         const key = optionKey(k, a);
         const tied = k === 'hooks' && paired(a);
@@ -125,7 +154,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
           if (check.checked) custom(k).add(key); else custom(k).delete(key);
           if (k !== 'hooks') draw();
         };
-        const origin = sourceLabel(a.source, catalog.apps.find(x => 'app:' + x.id === a.source)?.title);
+        const origin = sourceLabel(a as Asset, catalog.apps.find(x => 'app:' + x.id === a.source)?.title);
         const meta = [!a.supported ? '지원 안 함' : a.required ? '필수' : tied ? '선택한 항목에 필요' : '', origin,
           versionLabel(a.version)].filter(Boolean).join(' · ');
         list.append(el('label', { class: 'v2-session-asset-item' }, check, el('span', {}, a.label,
@@ -172,7 +201,7 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
       }
       if (fetching || unsupported() || missingHook()) { view.open = true; return false; }
       if (stale && !touched) { view.open = true; return false; }
-      if (mode === 'incognito' && explicit.size) {
+      if (mode === 'incognito' && (explicit.size || off.size)) {
         message.textContent = '인코그니토에서는 앱과 도구를 선택할 수 없습니다. 기본값으로 변경하세요.';
         view.open = true;
         return false;
@@ -183,16 +212,19 @@ export function sessionAssetEditor(harness: string, agent: string, previous: Ass
         return false;
       }
       if (!touched) return true;
-      if (!catalog && explicit.size) { view.open = true; return false; }
+      if (!catalog && (explicit.size || off.size)) { view.open = true; return false; }
       const values: SessionAssets = {};
       for (const k of explicit) {
         if (k === 'tools') { values.tools = [...custom(k)]; continue; }
         // 직접 고른 목록은 서버에서 상한으로 쓴다. 필수 항목과 함께 실행해야 하는 훅도 넣는다.
         values[k] = candidates(k).filter(a => a.supported && (a.required || custom(k).has(optionKey(k, a)) ||
           (k === 'hooks' && paired(a)))).map(a => optionKey(k, a));
+        // 이 대화에 화면을 연결해 둔 기본 앱은 끄지 않는 한 연결을 유지한다.
+        if (k === 'apps') values.apps!.push(...[...custom(k)].filter(id => basic(id) && !off.has(id)));
       }
+      if (off.size) values.apps_off = [...off];
       const linked = [...owners].filter(([name]) => values.tools?.includes(name));
-      apply(explicit.size ? { harness, agent, values, ...(linked.length ? { toolApps: Object.fromEntries(linked) } : {}) } : undefined);
+      apply(explicit.size || off.size ? { harness, agent, values, ...(linked.length ? { toolApps: Object.fromEntries(linked) } : {}) } : undefined);
       return true;
     },
   };
@@ -237,6 +269,7 @@ type Applied = {
   sessionId: string; harness: string; restartRequired: boolean; ended: boolean; appsRestricted?: boolean;
   tools?: string[];
   apps: { id: string; state: 'connected' | 'revoked' | 'disabled' | 'hidden' | 'detached'; tools: string[]; version?: string }[];
+  apps_off?: { id: string; title: string }[];
   active: Asset[]; excluded: (Asset & { reason: string })[];
 };
 const appStatus = { connected: '연결됨', revoked: '동의 철회', disabled: '앱 꺼짐', hidden: '', detached: '연결 해제' };
@@ -278,7 +311,7 @@ async function readSession(session: string, signal: AbortSignal): Promise<Editab
     const data = await api('/api/ui/run-settings?' + new URLSearchParams({ session_id: session }), { signal, cache: 'no-store' });
     const entry = data?.session;
     if (entry?.editable !== true || typeof entry.revision !== 'string' || !entry.revision ||
-        !entry.session_assets || !entry.session_settings || keys.some(k =>
+        !entry.session_assets || !entry.session_settings || saved.some(k =>
           entry.session_assets[k] != null && !Array.isArray(entry.session_assets[k]))) return null;
     return entry;
   } catch (error) {
@@ -313,7 +346,7 @@ function editSession(win: ReturnType<typeof dialog>, session: string, harness: s
     const changes = (): RunSimulation | null => {
       let selected = original;
       if (!assets.save('normal', next => { selected = next?.values || {}; })) return null;
-      const session_assets = Object.fromEntries(keys.filter(k => JSON.stringify(selected[k]) !== JSON.stringify(original[k]))
+      const session_assets = Object.fromEntries(saved.filter(k => JSON.stringify(selected[k]) !== JSON.stringify(original[k]))
         .map(k => [k, selected[k] ?? null]));
       const session_settings = Object.fromEntries((['response', 'notes'] as const)
         .filter(k => edit.cur[k] !== (initial[k] || '')).map(k => [k, edit.cur[k].trim()]));
@@ -369,28 +402,43 @@ function editSession(win: ReturnType<typeof dialog>, session: string, harness: s
 export async function openSessionAssets(session: string): Promise<void> {
   const controller = new AbortController();
   const win = dialog({ title: '대화의 앱과 도구', kind: 'side', closed: () => controller.abort() });
-  const load = async (pending = false) => {
+  const reopen = async (again: () => Promise<void>): Promise<void> => {
+    win.body.append(el('div', { role: 'status', text: '바꾼 설정으로 대화를 다시 열고 있습니다.' }));
+    try { await again(); win.close(); }
+    catch (e) {
+      if (controller.signal.aborted) return;
+      // 보관까지 마쳤는데 여는 데 실패했으면 이 창에서 다시 열 수 없다.
+      const closed = await load(true);
+      win.body.append(notice('bad', closed ? '대화를 다시 열지 못했습니다. 에이전트의 [지난 세션]에서 [이어서 열기]를 누르세요.'
+        : e?.agentHint || (e?.status === 409 ? '보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 다시 여세요.'
+          : '대화를 다시 열지 못했습니다. 다시 시도하세요.')));
+    }
+  };
+  /** 이미 끝난 대화면 true. */
+  const load = async (pending = false): Promise<boolean> => {
     win.body.replaceChildren(loading());
     try {
       const data = await api('/api/ui/terminal/sessions/' + encodeURIComponent(session) + '/apps',
         { signal: controller.signal, cache: 'no-store' });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       const info: Applied | undefined = data?.session_assets;
-      if (!info || info.sessionId !== session) { win.body.replaceChildren(none('이 대화의 설정을 확인할 수 없습니다.')); return; }
+      if (!info || info.sessionId !== session) { win.body.replaceChildren(none('이 대화의 설정을 확인할 수 없습니다.')); return false; }
       const names = new Map<string,string>((data.apps ?? []).map((a: { app_id: string; title: string }) => [a.app_id, a.title]));
       const apps = info.apps.filter(a => a.state !== 'hidden');
       const lines = (asset: Asset, reason?: string) => row(asset.label || asset.id,
-        { sub: [labels[fields[asset.kind]], sourceLabel(asset.source, names.get(fromApp(asset) ?? '')),
+        { sub: [labels[fields[asset.kind]], sourceLabel(asset, names.get(fromApp(asset) ?? '')),
           versionLabel(asset.version), reason].filter(Boolean).join(' · ') });
       const tools = info.tools;
       let failed = false;
       const editable = info.ended ? null : await readSession(session, controller.signal).catch(() => { failed = true; return null; });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       const restart = !info.ended && (info.restartRequired || pending || editable?.restart_required);
+      const again = restart && editable ? reopenOf(session) : undefined;
       const sections = [
-        restart && editable ? notice('warn', restartGuide) : null,
+        restart && editable && !again ? notice('warn', restartGuide) : null,
         group('적용 상태', null, row('AI', null, value(info.harness)), row('실행 상태', null,
-          value(info.ended ? '종료됨' : restart ? '다시 시작해야 함' : '실행 중')),
+          value(info.ended ? '종료됨' : restart ? '다시 시작해야 함' : '실행 중'),
+          again ? button('다시 열기', () => reopen(again), 'primary') : null),
           editable ? row('세션 설정', null, button('변경', () =>
             editSession(win, session, info.harness, editable, controller.signal, () => { void load(editable.restart_required); }),
             '', { label: '세션 설정 변경' })) : null,
@@ -398,15 +446,18 @@ export async function openSessionAssets(session: string): Promise<void> {
           info.appsRestricted === undefined ? null : row('앱 범위', null, value(info.appsRestricted ? '직접 선택' : '기본값'))),
         group('앱', null, ...apps.map(a => row(names.get(a.id) ?? a.id, { sub: [appStatus[a.state],
           a.version && '버전 ' + a.version, ...a.tools].filter(Boolean).join(' · ') })),
+          ...(info.apps_off ?? []).map(a => row(a.title, null, value('이 대화에서 끔'))),
           ...[...names.entries()].filter(([key]) => info.appsRestricted && !info.apps.some(a => a.id === key))
             .map(([,name]) => row(name, null, value('화면만 연결됨')))),
-        info.active.length ? fold('적용 항목', info.active.length + '개', () => info.active.map(a => lines(a))) : null,
+        info.active.length ? fold('준비한 항목', info.active.length + '개', () => info.active.map(a => lines(a))) : null,
         info.excluded.length ? fold('제외 사유', info.excluded.length + '개', () => info.excluded.map(a => lines(a, reasons.get(a.reason) ?? '적용되지 않음'))) : null,
         Array.isArray(tools) ? fold('선택한 라이블리 도구', tools.length + '개', () => selectedTools(tools)) : null,
       ];
       win.body.replaceChildren(...sections.filter((s): s is HTMLElement => !!s));
+      return info.ended;
     } catch {
       if (!controller.signal.aborted) win.body.replaceChildren(notice('bad', '이 대화의 앱과 도구를 확인할 수 없습니다.'));
+      return false;
     }
   };
   await load();

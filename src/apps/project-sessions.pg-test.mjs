@@ -49,10 +49,54 @@ await policyWorld("project_queue",async ({W1,W2,chk,callIt,inW,mintToken,rest,sc
   chk("06 다른 과업과 다른 폴더를 지정한 요청이 하네스에 도착하기 전에 중단된다",blocked.status===400 && outside.status===400,[blocked,outside]);
   const mismatched=await callIt(p,"session_create",{projectId:id,harness:"codex",taskId:foreign});
   chk("07 세션 생성 도구도 같은 검사를 거친다",!mismatched.ok && mismatched.text.includes("태스크"),mismatched);
+  // 다른 프로젝트의 과업을 써서 구 구현에서도 실제 하네스까지 도달하지 않게 한다.
+  for (const input of [{readOnly:true,taskId:foreign},{incognito:true,taskIds:[foreign]}]) {
+    const denied=await attempt(()=>inW(W1,()=>session.launchProjectSession(member,id,{harness:"codex",...input},{})));
+    chk("과업을 쓸 수 없는 새 세션은 과업 조회 전 거절한다 "+Object.keys(input)[0],denied.status===403,denied.status);
+  }
+  for (const mode of ["readonly","incognito"]) {
+    const denied=await attempt(()=>inW(W1,()=>session.launchProjectSession(member,id,{harness:"codex",taskId:foreign},{"x-lively-mode":mode})));
+    chk("기존 주소도 요청한 대화의 모드가 우선한다 "+mode,denied.status===403,denied.status);
+  }
+  const {sessionTaskCapabilities:[taskTool]}=await import(D+"/capabilities/session-task.js");
+  const {projectSessionCapabilities:all}=await import(D+"/capabilities/project-sessions.js");
+  const {relabelSession}=await import(D+"/terminal/session-relabel.js");
+  const current=async s=>(await q("SELECT task_id FROM execution_session WHERE id=$1",[s]))[0]?.task_id;
+  const modeSession=async (name,readOnly,incognito)=>{
+    const key=sid+"-"+name;
+    await q("INSERT INTO execution_session(id,owner,harness,desired_project_id) VALUES ($1,'u1','codex',$2)",[key,id]);
+    await q("INSERT INTO org_session_state(id,owner,label,label_source,read_only,incognito) VALUES ($1,'u1',$1,'id',$2,$3)",[key,readOnly,incognito]);
+    return key;
+  };
+  for (const [label,ro,privateMode,actor,fromReadOnly] of [
+    ["ro",true,false,member,false],["private",false,true,member,false],
+    ["no-right",false,false,{...member,scopes:[]},false],["source",false,false,member,true],
+  ]) {
+    const key=await modeSession(label,ro,privateMode);
+    const result=await inW(W1,()=>relabelSession(actor,key,"대화만 변경","agent",fromReadOnly));
+    chk("대화 이름만 바꾸고 과업을 만들지 않는다 "+label,result.applied && !result.task && !(await current(key)));
+    const read=await attempt(()=>inW(W1,()=>taskTool.handler({session_id:key},actor,{readOnly:fromReadOnly})));
+    const safeRead=privateMode || !actor.scopes.length ? read.status===403
+      : read.out?.ok===true && read.out.task===null && read.out.reason==="no-task";
+    chk("확인만 요청해도 과업 생성이 제한된다 "+label,safeRead && !(await current(key)),read.status);
+    const status=await attempt(()=>inW(W1,()=>taskTool.handler({session_id:key,status:"done"},actor,{readOnly:fromReadOnly})));
+    chk("금지된 완료 요청을 기록하지 않는다 "+label,status.status===403 && !(await current(key)),status.status);
+    for (const [tool,fields] of [["project_session_bind_v6",{taskId:b}],["project_session_tasks_set_v6",{taskIds:[b]}]]) {
+      const change=await attempt(()=>inW(W1,()=>all.find(c=>c.name===tool).handler({id,session_id:key,...fields},actor,{readOnly:fromReadOnly})));
+      chk("담당 과업과 순서를 쓸 수 없다 "+label+" "+tool,change.status===403 && !(await current(key)),change.status);
+    }
+  }
+  await q("INSERT INTO org_session_state(id,owner,label,label_source) VALUES ($1,'u1','사용자 이름','human')",[sid]);
+  const notMine=await inW(W1,()=>relabelSession({...member,scopes:[]},sid,"덮어쓰지 않음","agent"));
+  chk("이름이 유지될 때에도 내용 권한이 없는 요청에 과업을 내보내지 않는다",!notMine.applied && !notMine.task);
   await q("UPDATE project SET invite_only=true,created_by='u2' WHERE id=$1",[id]);
   const closed=await rest(p,"GET",path+"/tasks");
   chk("08 세션 주인이어도 현재 프로젝트 권한이 없으면 목록이 나오지 않는다",closed.status===404,closed);
   chk("12 프로젝트 접근 권한을 잃은 뒤 예전 주소에 쓰지 못한다",(await rest(p,"PUT",path+"/tasks",{taskIds:[]})).status===404);
+  const lost=await attempt(()=>inW(W1,()=>taskTool.handler({session_id:sid,status:"done"},member)));
+  const labelLost=await inW(W1,()=>relabelSession(member,sid,"변경 시도","agent"));
+  chk("프로젝트 접근이 사라지면 완료도 거절하고 이름 답변에 과업을 싣지 않는다",
+    lost.status===404 && !labelLost.task && await current(sid)===b,lost.status);
   const invalid=await rest(p,"POST",path+"/tasks",{taskIds:[]});
   chk("09 접근할 수 없는 프로젝트의 과업 순서가 지워지지 않는다",invalid.status===404 &&
     (await q("SELECT 1 FROM execution_session_task WHERE session_id=$1",[sid])).length===2,invalid);

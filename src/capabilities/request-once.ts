@@ -21,6 +21,19 @@ export function parseRequestKey(raw: unknown): string | undefined {
   return raw;
 }
 
+// 발신자가 한 변경 의도마다 번호를 정한다. 같은 본문을 두 번 쓰는 것과 한 요청의 재전송을 구분한다.
+export function resolveRequestKey(header: unknown, argument: unknown, required: boolean): string | undefined {
+  const first = parseRequestKey(header), second = parseRequestKey(argument);
+  if (first && second && first !== second) {
+    throw new HttpError(400, "요청 번호가 서로 다릅니다.", { body: { code: "invalid_request_key" } });
+  }
+  const key = first ?? second;
+  if (required && !key) {
+    throw new HttpError(400, "변경할 때는 요청 번호를 지정해 주세요. 재시도할 때는 같은 번호를 쓰세요.", { body: { code: "invalid_request_key" } });
+  }
+  return key;
+}
+
 function digest(data: unknown) {
   return createHash("sha256").update(JSON.stringify(data, (_k, v) => {
     if (v && typeof v === "object" && !Array.isArray(v)) {

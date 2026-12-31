@@ -18,13 +18,18 @@ export interface Connection {
   blocks_retirement?: boolean;
 }
 
-export function slackConditions(match: Connection['match'], external?: boolean): string {
-  const action = match?.on === 'mention' ? '멘션' : match?.on === 'dm' ? '다이렉트 메시지' : '글';
+/** 슬랙 규칙이 받는 범위. 무엇으로 불리는지(멘션·글·다이렉트 메시지)는 slackConditions 가 앞에 붙인다. */
+export function slackScope(match: Connection['match'], external?: boolean): string {
   const channel = match?.places?.length ? '채널 ' + match.places.length + '개' : match?.on === 'dm' ? '' : '모든 채널';
-  return [match && action, match && channel, match?.text_has && '“' + match.text_has + '”가 들어 있는 글',
+  return [match && channel, match?.text_has && '“' + match.text_has + '”가 들어 있는 글',
     match?.from_bot && (match.bots?.length ? '선택한 봇의 요청에 컴퓨터를 사용할 수 있습니다.'
       : '봇의 요청에는 라이블리 도구만 사용합니다.'),
     external && '외부 요청 허용'].filter(Boolean).join(' · ');
+}
+
+export function slackConditions(match: Connection['match'], external?: boolean): string {
+  const action = match?.on === 'mention' ? '멘션' : match?.on === 'dm' ? '다이렉트 메시지' : '글';
+  return [match && action, slackScope(match, external)].filter(Boolean).join(' · ');
 }
 
 function validConnectionLink(href: string): boolean {
@@ -38,7 +43,14 @@ function validConnectionLink(href: string): boolean {
 interface ConnectionEditor {
   agent: string;
   revision?: string;
+  /** 바꾼 뒤 서버가 전체를 돌려줘도 이 목록에 보이던 종류만 다시 그린다. */
+  only?: (item: Connection) => boolean;
+  /** 다른 사람이 먼저 바꿨거나 결과를 모를 때 목록을 다시 읽는다. */
+  reload?: () => void;
 }
+
+/** 켜고 끄는 연결이 아니라 지금 있는 일과 맡은 역할이다. 켜짐을 붙이지 않고, 담당이 멈춰 처리하지 않을 때만 중지와 까닭을 보인다. */
+const COUNTED: ReadonlySet<string> = new Set(['session', 'delegation', 'queue', 'task', 'memory_review', 'default']);
 
 /** 호출 규칙의 작성 중인 내용과 별도로, 관리자에게 허용한 슬랙 원본만 바꾼다. */
 export function connectionList(items: Connection[] = [], editor?: ConnectionEditor) {
@@ -55,11 +67,11 @@ export function connectionList(items: Connection[] = [], editor?: ConnectionEdit
       const link = !writable && item.href && validConnectionLink(item.href);
       const differs = typeof item.enabled === 'boolean' && item.enabled !== item.on;
       const state = [differs ? '원본 ' + (item.enabled ? '켜짐' : '꺼짐') : '',
-        item.on ? '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
+        item.on ? COUNTED.has(item.kind) ? '' : '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
       const line = el(link ? 'a' : 'div', { class: 'ag-li' + (writable ? ' ag-grant' : ''), ...(link ? { href: item.href } : {}) },
         dot(item.on ? 'live' : 'off'), el('span', {}, el('strong', {}, item.label),
           item.kind === 'slack' && (item.match || item.external) ? el('small', {}, slackConditions(item.match, item.external)) : null,
-          el('small', {}, state)));
+          state ? el('small', {}, state) : null));
       if (!writable) return line;
       const toggle = action(item.enabled ? '끄기' : '켜기');
       controls.push(toggle);
@@ -92,16 +104,19 @@ export function connectionList(items: Connection[] = [], editor?: ConnectionEdit
             }) });
             if (result?.connection !== item.key || result.enabled !== enabled || !result.revision ||
                 !Array.isArray(result.connections)) throw new Error();
-            draw(result.connections, result.revision);
+            draw(editor?.only ? result.connections.filter(editor.only) : result.connections, result.revision);
           } catch (error: any) {
             cancel.disabled = false;
             if (error?.status === 400) {
               reason.disabled = false;
               status.textContent = error.message || '변경 이유를 확인하세요.';
             } else {
-              status.textContent = error?.status === 409 ? '연결 상태가 바뀌었습니다. 호출 규칙을 닫고 다시 불러오세요.'
-                : error?.status === 403 ? '이 연결을 바꿀 권한이 없습니다.'
-                : '변경 여부를 확인하지 못했습니다. 호출 규칙을 닫고 다시 불러오세요.';
+              const again = action('다시 불러오기');
+              again.onclick = () => editor?.reload?.();
+              const denied = error?.status === 403;
+              replaceKids(status, denied ? '이 연결을 바꿀 권한이 없습니다.'
+                : error?.status === 409 ? '연결 상태가 바뀌었습니다.' : '변경 여부를 확인하지 못했습니다.',
+              !denied && editor?.reload ? again : null);
             }
           }
         };

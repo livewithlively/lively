@@ -8,6 +8,9 @@ export interface Plan {
   triggers?: { trigger: string; revision: number; patch: { name: string; kind: 'event' | 'request'; app: string; duty: string } }[];
 }
 type Agent = { key: string; name: string };
+export interface Signal { kind: 'event' | 'request'; name: string; duty: string; title?: string }
+/** 사건의 내부 이름은 보이지 않는다. */
+export const signalText = (s: Pick<Signal, 'kind' | 'title'>): string => (s.kind === 'event' ? '앱 사건' : '업무 요청') + (s.title ? ' · ' + s.title : '');
 
 export function suggestedDuties(template: Recommendation, connected: Agent[], signal: AbortSignal, preferred?: string): HTMLElement | null {
   const plans = template.plans?.filter(plan => plan?.duty && plan.patch?.title && plan.patch.task_md &&
@@ -36,7 +39,8 @@ export function suggestedDuties(template: Recommendation, connected: Agent[], si
     reviewed = undefined;
     info.replaceChildren();
     const p = current();
-    const tasks = (p.triggers || []).map(t => (t.patch.kind === 'event' ? '앱 사건' : '업무 요청') + ' · ' + t.patch.name);
+    const tasks = (p.triggers || []).map(({ patch }) => signalText(template.subscriptions?.find(s =>
+      s.kind === patch.kind && s.name === patch.name && s.duty === patch.duty) ?? { kind: patch.kind }));
     details.replaceChildren(
       row('할 일', { wide: true }, value(p.patch.task_md)),
       row('일정', null, value(p.patch.cron || '정해진 시간 없음')),

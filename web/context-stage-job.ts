@@ -21,6 +21,7 @@
 import { api, el, loadPersonDirectory, personSelect, relTime, sv, toast } from './core.js';
 import { effectiveRunner, pickLabel, type PickPerson } from './lib/person-pick.js';
 import { pickStageJob, stageOffTargets } from './lib/stage-job-pick.js';
+import { whyStopped } from './app-off.js';
 
 /** 한 단계의 실행 잡 명세. actions 는 '이 단계의 잡으로 인정할 action' 목록(앞이 현행 권장 경로). */
 function statusWord(st: unknown): string {
@@ -182,8 +183,9 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
     const onJobs = found.filter((j) => j.enabled);
     const latest = found.filter((j) => j.last_run_at)
       .sort((a, b) => String(b.last_run_at).localeCompare(String(a.last_run_at)))[0];
-    const unit = spec.unitName;
-    setState(onJobs.length > 0, (onJobs.length
+    const unit = spec.unitName, by = onJobs[0]?.stopped_by;   // 맡은 앱이 꺼져 있으면 켜진 예약도 실행하지 않는다
+    if (by) setState(false, whyStopped(by) + lastRun(latest));
+    else setState(onJobs.length > 0, (onJobs.length
       ? `켜진 ${unit ? unit + ' ' : ''}${onJobs.length}개가 각자 정한 주기로 자동으로 돕니다`
       : `켜진 ${unit ? subj(unit) : '것이'} 없어 ${subj(spec.stage)} 돌지 않습니다`) + lastRun(latest));
     if (spec.managedElsewhere) note([el('span', { text: spec.managedElsewhere })]);

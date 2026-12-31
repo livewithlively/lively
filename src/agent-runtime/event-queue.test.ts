@@ -58,7 +58,7 @@ function queue(t: TestContext, target = rule()) {
     member:{ id:"u1", kind:"human", state:"active" }, tools:[...manifest.permissions.tools], teams:["7"], enabled:true,
     candidates:[target], spent:0, feedbackReads:0, prior:[] as Queued[], saved:[] as Queued[], ready:[] as Queued[],
     transaction:[] as string[], finishes:[] as unknown[][], runReads:[] as unknown[][], run:null as Record<string, unknown> | null,
-    wakeAfter:[] as (number|Error)[],
+    wakeAfter:[] as (number|Error)[], blocked:[] as unknown[],
   };
   const rows = (...rows: unknown[]) => ({ rows, rowCount:rows.length });
   const unexpected: string[] = [];
@@ -66,6 +66,7 @@ function queue(t: TestContext, target = rule()) {
     const q = sql.trim().replace(/\s+/g," ");
     if (["BEGIN","COMMIT","ROLLBACK"].includes(q)) { f.transaction.push(q); return rows(); }
     if (q.startsWith("SELECT pg_advisory_xact_lock")) return rows();
+    if (q.startsWith("SELECT 1 FROM pg_attribute ")) return rows({});
     if (q.startsWith("SELECT a.org_grant")) return rows();
     if (q.includes("FROM org_app_grant ")) return rows({ app_id:p[0], member_id:p[1], tools:f.tools });
     if (q.includes("FROM org_app ")) return rows(f.app);
@@ -78,8 +79,8 @@ function queue(t: TestContext, target = rule()) {
     if (q.includes("FROM org_runtime_config ")) return rows({ agent_record:f.enabled });
     if (q.includes("FROM team_member ")) return rows(...f.teams.map(id => ({ id })));
     if (q.startsWith("SELECT id,sender,signal,origin ")) return rows(...f.prior.filter(r => r.app_id === p[0] && r.source_ref === p[1]));
-    if (q.startsWith("SELECT agent_key,duty_key FROM agent_event_queue WHERE chain_root=")) {
-      return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])));
+    if (q.startsWith("SELECT agent_key,duty_key, run_id IS NULL AND (state='canceled' OR ")) {
+      return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])).map(r=>({ ...r,missed:!r.run_id && r.state==="canceled" })));
     }
     if (q.includes("FROM agent_work_trigger t ")) {
       if (q.includes("ORDER BY t.agent_key, t.key")) return rows(...f.candidates);
@@ -95,6 +96,8 @@ function queue(t: TestContext, target = rule()) {
         origin:JSON.parse(origin),chain_root,state:"starting",run_id:null,reason:null });
       return rows();
     }
+    if (q.startsWith("INSERT INTO agent_event_blocked ")) { f.blocked.push(...JSON.parse(String(p[0])) as unknown[]); return rows(); }
+    if (q.startsWith("DELETE FROM agent_event_blocked ")) return rows();
     if (q.startsWith("WITH ready AS")) return f.ready.length ? rows(f.ready.shift()) : rows();
     if (q.startsWith("SELECT ceil(extract(epoch FROM (available_at-clock_timestamp()")) {
       const ms = f.wakeAfter.shift();
@@ -163,7 +166,9 @@ test("이미 보낸 번호는 같은 사람과 같은 원문만 다시 조회하
   await assert.rejects(send(),http(409));
   f.prior = [{ ...f.saved[0], sender:"u2" }];
   await assert.rejects(send(),http(409));
+  assert.deepEqual(f.blocked,[]);
   await assert.rejects(send({ ...post, event_id:"p2" }),http(429));
+  assert.deepEqual(f.blocked,[{ agent:"editor", rule:"rule", revision:4, reason:"daily" }]);
   assert.equal(f.saved.length,1);
   assert.deepEqual(f.transaction.slice(-6),["BEGIN","ROLLBACK","BEGIN","ROLLBACK","BEGIN","ROLLBACK"]);
 });

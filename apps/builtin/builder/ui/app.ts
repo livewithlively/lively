@@ -14,7 +14,7 @@
 import {
   api, builderRoute, builderSeeRoute, builderSessionName, builderSessionWhat, type BuilderWhere, draftStageText, fetchAppVersions, hasScope, installedAppFace,
   isBuilderSession, isBuildingSession, isEditSessionLabel, padTileId, parseBuilderHash, parseBuilderRoute, purgeSessionRecord, readPadHidden, revertApp,
-  changeAppEnabled, confirmAppChange, openAppProperties, sessionTrashOp, studioRecBuildingFor, togglePadHidden, verJ, verName, versionNote,
+  appPropertiesButton, changeAppEnabled, confirmAppChange, openAppProperties, sessionTrashOp, studioRecBuildingFor, togglePadHidden, verJ, verName, versionNote,
 } from '@lively/shell';
 import { appGlassIcon, el, icon, toast } from '@lively/ui';
 import { PLACE, type StudioPlace } from './flow.js';
@@ -410,7 +410,8 @@ async function paintList(v: View, env: BuilderEnv, soft = false, fetch = !soft):
     el('span', { class: 'v2-bld-crumb', text: '내가 만든 앱 ' + mine.length + ' · 만들던 앱 ' + drafts.length }),
     el('span', { class: 'v2-studio-sp' }),
     team.length ? el('button', { class: 'btn btn-ghost', type: 'button', text: (v.teamOpen ? '팀원이 만든 앱 접기' : '팀원이 만든 앱 ' + team.length), onclick: () => { v.teamOpen = !v.teamOpen; refresh(); } }) : null,
-    el('button', { class: 'v2-bld-pri', type: 'button', onclick: () => { location.hash = builderRoute('new'); } }, icon('plus', 'v2-ic'), el('span', { text: '새 앱' }))]));
+    el('button', { class: 'v2-bld-pri', type: 'button', onclick: () => { location.hash = builderRoute('new'); } }, icon('plus', 'v2-ic'), el('span', { text: '새 앱' })),
+    appPropertiesButton('builder', '앱빌더')]));
   v.list.replaceChildren(...kids([
     sec('만들던 앱', '이어서 만들 수 있어요. 다른 컴퓨터에서도 보여요.', drafts.map(draftCard), '만들던 앱이 없어요. 「+ 새 앱」으로 시작해 보세요.'),
     sec('내가 만든 앱', '고치기 · 배포 설정 · 버전 되돌리기', mine.map((a) => appCard(a, true)), '아직 만든 앱이 없어요'),

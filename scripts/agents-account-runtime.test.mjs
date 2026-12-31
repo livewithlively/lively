@@ -67,7 +67,7 @@ async function PAGE_MAIN() {
   await step("keys", async () => { await scene(); tile("실행 계정").querySelector(".ag-ord .ag-sw").click(); await sleep(200); return { calls: [...calls], sw: steps()[3].sw }; });
   await step("member", async () => { await scene((s) => { s.account = { agent: "liv", availability: { available: false, code: "limit_reached", message: "한도가 찼어요" }, connected: true, manages: false, is_admin: false, provider: "anthropic", assigned: [it("me", "me", "원준")] }; }); return { s: steps(), t: txt(tile("실행 계정")) }; });
   await step("sponsor", async () => { await scene((s) => { s.account.is_admin = false; s.account.keys = false; }); return steps()[3]; });
-  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 기억") }; });
+  await step("down", async () => { await scene((s) => { s.down = true; }); return { t: txt(tile("실행 계정")), rest: !!tile("역할") && !!tile("업무 지침") }; });
   await step("runs", async () => { await scene(null, "work"); return $$(".ag-li", tile("실행")).map((x) => txt(x.querySelector("small"))); });
   await step("heading", async () => {
     const head = document.querySelector(".ag-top.one");
@@ -80,14 +80,15 @@ async function PAGE_MAIN() {
       boxes.every(box => box.right <= sponsor.left || box.bottom <= sponsor.top || box.top >= sponsor.bottom) &&
       title.scrollWidth <= title.clientWidth };
   });
-  const box = () => tile("업무 설정");
+  const box = () => tile("업무 편집");
   const field = name => box().querySelector('[aria-label="' + name + '"]');
   const type = (el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); };
   const edit = async (key = "r1") => {
     await scene(null, "work");
-    byText("열기", box()).click();
-    for (let i = 0; i < 100 && !field("업무 선택"); i++) await sleep(20);
-    if (field("업무 선택").value !== key) type(field("업무 선택"), key);
+    const row = () => $$(".ag-li", tile("업무")).find(x => txt(x.querySelector("strong")) === { r1: "아침 확인", r2: "주간 정리" }[key]);
+    for (let i = 0; i < 100 && !row(); i++) await sleep(20);
+    byText("수정", row()).click();
+    for (let i = 0; i < 100 && field("업무 선택")?.value !== key; i++) await sleep(20);
     await sleep(80);
   };
   const asker = () => {
@@ -146,7 +147,7 @@ if (process.env.SHOT) {
   mkdirSync(process.env.SHOT, { recursive: true });
   for (const f of CSS) writeFileSync(path.join(process.env.SHOT, path.basename(f)), readFileSync(f));
   const only = (h, also = "") => `.then(async()=>{${also}document.documentElement.dataset.theme="light";$$(".ag-tile,.ag-top,.ag-tabs,.ag-now,.ag-save").forEach((x)=>{if(x!==tile("${h}"))x.style.display="none"})})`;
-  const S = { agent: "scene()" + only("실행 계정"), assign: "scene()" + only("실행 계정", 'byText("내 계정 할당").click();await sleep(150);'), duties: 'scene(null,"work")' + only("업무 설정"), runs: 'scene(null,"work")' + only("실행") };
+  const S = { agent: "scene()" + only("실행 계정"), assign: "scene()" + only("실행 계정", 'byText("내 계정 할당").click();await sleep(150);'), duties: 'scene(null,"work")' + only("업무"), runs: 'scene(null,"work")' + only("실행") };
   for (const [k, js] of Object.entries(S)) writeFileSync(path.join(process.env.SHOT, k + ".html"), html(js));
 }
 let pass = 0, fail = 0;

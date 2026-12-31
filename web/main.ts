@@ -138,6 +138,13 @@ async function route() {
   //   처음 실린 주소부터 모르는 주소면(되돌아갈 자리가 없다) 종전대로 아래 폴백이 그린다.
   if (lastClassicHash && inShellFrame()) {
     //  #6702 — 새 셸에서 설정은 창이다. 액자 안에서 설정 링크를 누르면 액자를 옮기지 않고 셸이 그 창을 연다(액자가 처음부터 설정이면 종전대로 그 안에서 오간다).
+    //  #6933 — 휴지통도 셸의 화면이 하나다. 제품 메뉴의 [휴지통]을 누른 것과 같이 지금 탭을 그리로 옮긴다.
+    if (/^#\/trash(?:[/?]|$)/.test(location.hash)) {
+      const to = location.hash;
+      history.replaceState(null, '', lastClassicHash);
+      window.parent.location.hash = to;
+      return;
+    }
     const isSystem = (h: string): boolean => /^#\/system(?:[/?]|$)/.test(h);
     const fwd = isSystem(location.hash) && !isSystem(lastClassicHash) ? location.hash : classicHandoff(location.hash, CLASSIC_PAGES);
     if (fwd) {

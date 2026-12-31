@@ -14,7 +14,7 @@ import { effortAllowed, modelEfforts, type ModelMenu } from "./harness-models.js
 import { harnessIo } from "./harness-io/adapter.js";
 import { canConvertTo, collectItems, convertItems, type Converted, type ConvertItem } from "./harness-io/transcript-convert.js";
 import type { ParseState } from "./harness-io/chat-line.js";
-import { forkSourceChunks, type ForkSource } from "./session-fork-copy.js";
+import { forkSourceChunks, type ForkSource, type LastUse } from "./session-fork-copy.js";
 
 /** 이 둘 사이는 같은 세션 안에서 바꾼다 — 읽기와 쓰기를 다 실측한 하네스끼리만. 그 밖은 종전 전환(새 세션 + 요약)이다. */
 export const canSwitchInPlace = (from: string, to: string): boolean => from !== to && canConvertTo(from) && canConvertTo(to);
@@ -69,13 +69,14 @@ export function switchRefusal(f: SwitchFacts): { status: number; message: string
 export const REMOTE_READ_MAX = 64 * 1024 * 1024;
 
 /** 기록 → 옮길 항목. 덩어리로 읽고 줄 경계로 잘라 넘긴다(수백 MB 기록도 통째로 들지 않는다). */
-export async function readConvertItems(src: ForkSource, harness: string, maxBytes = Infinity): Promise<{ items: ConvertItem[]; skipped: number }> {
+export async function readConvertItems(src: ForkSource, harness: string, maxBytes = Infinity, agentChange = false): Promise<{ items: ConvertItem[]; skipped: number; last: LastUse }> {
   const parse = harnessIo(harness)?.parse;
   if (!parse) throw new HttpError(409, "이 AI의 대화 기록은 아직 옮길 수 없습니다.");
-  const from = Math.max(0, src.size - maxBytes);
+  // 담당 변경은 첫 질문부터 읽어야 한다. 원격도 기존 청크 단위로 읽고 문답만 모은다.
+  const from = agentChange ? 0 : Math.max(0, src.size - maxBytes);
   const items: ConvertItem[] = [];
   let state: ParseState = {}, held: Buffer[] = [], cutHead = from > 0;
-  const take = (text: string): void => { const r = parse(text, state); state = r.state; for (const it of collectItems(r.lines)) items.push(it); };
+  const take = (text: string): void => { const r = parse(text, state); state = r.state; for (const it of collectItems(r.lines, agentChange)) items.push(it); };
   for await (let part of forkSourceChunks({ size: src.size - from, read: (a, z) => src.read(from + a, from + z) })) {
     if (cutHead) {                                     // 가운데서 시작했다 — 첫 줄은 반쪽이다
       const nl = part.indexOf(0x0a);
@@ -89,7 +90,7 @@ export async function readConvertItems(src: ForkSource, harness: string, maxByte
   }
   const rest = Buffer.concat(held);
   if (rest.length) take(rest.toString("utf8"));        // 줄바꿈 없이 끝난 마지막 줄 — 반쪽이면 파서가 건너뛴다
-  return { items, skipped: from };
+  return { items, skipped: from, last: { model: String(state.model ?? ""), effort: String(state.effort ?? "") } };
 }
 
 export interface SwitchIo {
@@ -102,21 +103,22 @@ export interface SwitchIo {
 }
 
 /** whole = 말을 하나도 안 빼고 담았다(줄인 것은 있을 수 있다) — 아니면 화면이 옛 대화도 이어 보여 줘야 한다. */
-export interface Switched { convId: string; file: string; converted: Converted; whole: boolean; undo(): Promise<void> }
+export interface Switched { convId: string; file: string; converted: Converted; whole: boolean; /** 원래 기록에 마지막으로 적힌 모델과 추론 강도. 적혀 있지 않으면 빈 글이다. */ last: LastUse; undo(): Promise<void> }
 
 /** 멈춘 AI 가 마지막 줄을 마저 적을 틈 — 크기가 이만큼 그대로면 다 적은 것으로 본다. */
 const SETTLE_MS = 400, SETTLE_TRIES = 5;
 
 /** 기록을 바꿔 두고 지금 AI 를 멈춘다. 장부는 안 건드린다 — 던졌으면 세션은 원래 AI 의 것 그대로다. */
-export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string; cwd: string; labelOf: (h: string) => string; earlierFiles?: readonly string[]; settleMs?: number }): Promise<Switched> {
+export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string; cwd: string; labelOf: (h: string) => string; earlierFiles?: readonly string[]; agentChange?: boolean; settleMs?: number }): Promise<Switched> {
   const make = async (): Promise<Switched & { size: number }> => {
     const s = await io.open();
     try {
-      const { items, skipped } = await readConvertItems(s.src, o.from, s.remote ? REMOTE_READ_MAX : undefined);
-      const converted = convertItems(items, { to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, earlierFiles: o.earlierFiles, skippedBytes: skipped });
+      const { items, skipped, last } = await readConvertItems(s.src, o.from, s.remote ? REMOTE_READ_MAX : undefined, o.agentChange);
+      const converted = convertItems(items, { agentChange: o.agentChange, to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, earlierFiles: o.earlierFiles, skippedBytes: skipped });
+      if (!converted && o.agentChange) throw new HttpError(409, "이 세션에는 아직 옮길 문답이 없습니다.", {body:{code:"no_handoff_dialogue",empty:s.src.size===0}});
       if (!converted) throw new HttpError(409, "이 세션에는 아직 옮길 대화가 없습니다. 새 세션에서 AI를 골라 시작해 주세요.");
       const put = await io.put(Buffer.from(converted.body, "utf8"), converted.convId);
-      return { convId: converted.convId, file: put.file, converted, whole: !skipped && !converted.report.saysDropped, undo: put.undo, size: s.src.size };
+      return { convId: converted.convId, file: put.file, converted, last, whole: !skipped && !converted.report.saysDropped && (!o.agentChange || !converted.report.saysCut), undo: put.undo, size: s.src.size };
     } finally { await s.close(); }
   };
   let out = await make();

@@ -42,7 +42,8 @@ export async function releaseOpeningPreferences(db:Db,session:string,owner:strin
 }
 
 // 후속 요청에서 이미 받은 판인지 확인하는 번호다. 기존 훅이 읽는 15자리 이내의 숫자를 유지한다.
-export function conversationGuide(guide:Guide, purpose:Purpose, preferences:SavedPreferences,role="") {
+// carried — 역할은 대화에 따로 실린다. 이 글에는 넣지 않되 역할과 같은 문단은 안내에서도 뺀다.
+export function conversationGuide(guide:Guide, purpose:Purpose, preferences:SavedPreferences,role="",carried=false) {
   const {notes,response} = preferences.values;
   const revision = preferences.revision === "0" && !role ? guide.revision : Number.parseInt(createHash("sha256")
     .update(JSON.stringify([guide.revision,preferences.revision,purpose,role])).digest("hex").slice(0,12),16).toString();
@@ -50,5 +51,5 @@ export function conversationGuide(guide:Guide, purpose:Purpose, preferences:Save
     ...(notes ? [{id:"이 대화의 작업 메모",body:notes,version:preferences.revision}] : []),
     ...(response ? [{id:"이번 요청에 따로 정한 답변 방식이 없을 때",body:response,version:preferences.revision}] : []),
   ],role ? role.split(/\n\n+/).map(x=>x.replace(/^## [^\n]+\n/,"")) : []);
-  return {...result,text:[result.text,role].filter(Boolean).join("\n\n"),revision};
+  return {...result,text:[result.text,carried ? "" : role].filter(Boolean).join("\n\n"),revision};
 }

@@ -1,8 +1,8 @@
 // app.ts — 「에이전트」 앱(#5827). 사업 목표를 맡은 에이전트를 한자리에서 본다: 무엇을 향해 일하나 · 무엇을 정했고 무엇이 나왔나 · 어떻게 나아지나.
 //  재료는 에이전트 기록의 읽기(GET /api/ui/record/…) 한 번씩이다. 이 화면에서 사람이 하는 일 —
-//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 업무 기억 · 도구 · 업무와 호출),
+//  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 업무 지침 · 도구 · 업무와 호출),
 //  피드백, 지금 깨우기, 새 에이전트 만들기. 설정은 저장하면 다음 실행부터 먹는다 — 앱 판을 올리지 않는다(#5827 대표 결정 2026-12-01).
-//  (목적 · 결정 · 믿음을 적는 것은 에이전트와 세션의 일이다.)
+//  (목적 · 결정을 적는 것은 에이전트와 세션의 일이다. 옛 믿음과 원칙은 읽기만 한다.)
 //
 //  화면(주소가 정본)
 //   · `#/agents`                 첫 판 — 회사 목표(볼 수 있는 목적 전부 · 주인 · 대표 지표) + 에이전트마다 판 하나. `?new=1` 은 새 에이전트 서랍
@@ -19,15 +19,16 @@ import { handsTile } from './hands.js';
 import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
 import { retirementReview, slackConditions } from './connections.js';
-import { dutyManager } from './duties.js';
-import { triggerManager } from './triggers.js';
+import { workList, workView } from './work-list.js';
+import { defaultAgentManager } from './defaults.js';
 import { leaderManager, memoryProgress, personalMemory } from './memory.js';
+import { companyPrinciples, oldRecords } from './old-records.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
 import { appAccountsTile } from './app-accounts.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './access.js';
 import {
-  AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
+  AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
   attainment, beliefRows, changeDays, changeTitle, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
   measureCaption, mineFor, newAgentKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
   type Measure, type Prediction, type SpecLike, exposureLines, requestersNorm,
@@ -347,6 +348,10 @@ const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(
     //  맡긴 일의 결과 — 볼 수 있는 사람에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
     r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
+/** 받은 피드백 한 줄. 질문의 답과 결정을 뒤집은 이유도 피드백으로 온다. full 이면 글을 줄이지 않는다. */
+const feedbackRow = (f: J, full = false): HTMLElement => el('div', { class: 'ag-li' }, dot(f.delivered ? 'off' : 'watch'),
+  el('span', {}, el(full ? 'span' : 'strong', full ? { class: 'ag-memory-text' } : {}, f.body_md), el('small', {}, `${f.author_name ?? who(f.author)} · ${whenLabel(f.at)} · ${f.delivered ? '전달됨' : '다음 실행에 전해요'}`)));
+
 /** 피드백 — 누구나 남긴다. 다음 실행의 지시에 실리고, 실리면 «전달됨». */
 function feedbackTile(o: J, redraw: () => void): HTMLElement {
   const box = field('방향 · 우선순위 · 잘한 점 · 고칠 점', 2);
@@ -362,9 +367,7 @@ function feedbackTile(o: J, redraw: () => void): HTMLElement {
   return tile('w2 h1', head('피드백', 'chat', 'violet'),
     may ? el('div', { class: 'ag-fb' }, box, send1)
       : el('p', { class: 'ag-mute', say: '피드백은 이 에이전트에게 일을 맡길 수 있는 사람이 남겨요. 바꾸고 싶은 점은 [설정]에서 제안할 수 있어요. 책임자가 승인하거나 반려해요.' }),
-    fb.length ? el('div', { class: 'ag-list' }, fb.map((f) => el('div', { class: 'ag-li' }, dot(f.delivered ? 'off' : 'watch'),
-      el('span', {}, el('strong', {}, f.body_md), el('small', {}, `${f.author_name ?? who(f.author)} · ${whenLabel(f.at)} · ${f.delivered ? '전달됨' : '다음 실행에 전해요'}`)))))
-      : null);
+    fb.length ? el('div', { class: 'ag-list' }, fb.map((f) => feedbackRow(f))) : null);
 }
 
 /**
@@ -503,14 +506,13 @@ function tabWork(o: J, openD: (id: number) => void, redraw: () => void, connecti
   const sessions = o.spec?.sessions;
   const spec = { ...o.spec, sponsor_member: o.agent.sponsor, node: o.spec?.run?.node };
   return el('div', { class: 'ag-grid' },
+    ...(mayManage ? workList(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
+      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined, connections) : [workView(o.spec?.routines)]),
     tile('w1 h3', head('실행', 'play', 'mint', runs.length ? `최근 ${runs.length}번` : null),
       Number.isInteger(sessions) ? el('small', { class: 'ag-mute' }, `최근 7일 이 에이전트로 일한 세션 ${sessions}개`) : null,
       el('button', { class: 'ag-btn', type: 'button', onclick: () => openSessionRuns({ agent: o.agent.key }) }, '실행 이력'),
       runs.length ? el('div', { class: 'ag-list' }, runs.map(runRow)) : empty('최근 실행한 업무가 없습니다.')),
     tile('w2 h3', head('결정', 'bolt', 'blue', `${ds.length}건`), ds.length ? el('div', { class: 'ag-rows' }, ds.map((d) => decisionRow(d, openD))) : empty('아직 결정이 없어요.')),
-    mayManage ? dutyManager(o.agent.key, spec, RUNNING_STAGES.has(o.agent.stage)
-      ? (button, key) => { void wake(button, o.agent.key, '', redraw, key); } : undefined) : null,
-    mayManage ? triggerManager(o.agent.key, spec, connections) : null,
     tile('w3', head('무엇을 혼자 정하나', 'sliders', ''),
       rights.length ? el('div', { class: 'ag-list' }, rights.map((r) => el('div', { class: 'ag-li' }, dot(r.tier === 'sole' || r.tier === 'post_review' ? 'live' : r.tier === 'forbidden' ? 'bad' : 'watch'),
         el('span', {}, el('strong', {}, area(r.area)), el('small', {}, `${TIER_LABEL[r.tier] ?? r.tier}${r.ratifier ? ` · ${who(r.ratifier)} 승인` : ''}${r.monitor ? ` · ${who(r.monitor)} 확인` : ''}`)))))
@@ -523,34 +525,31 @@ function tabResult(o: J): HTMLElement {
   return el('div', { class: 'ag-grid' }, ms.map((m, i) => tile(i === 0 ? 'w2 h3' : 'w1 h3', measureBlock(m, i === 0))));
 }
 
-function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
+/** 담당의 업무 기억과 리더 의견을 보는 사람 — 책임자와 관리자. 구성원 신원이 없는 담당은 업무 기억이 없다. */
+const canReview = (o: J): boolean => !!o.spec?.identity?.member_id && (hasScope('admin') || (!!meId() && o.agent.sponsor === meId()));
+
+/** 기억, 리더 의견과 받은 피드백, 달라진 것. 더 적지 않는 믿음과 원칙은 남아 있을 때만 맨 아래에 접어 둔다. */
+function tabGrowth(o: J, openB: (id: number) => void, old: boolean): HTMLElement {
   const s = o.summary ?? {};
-  const canReview = !!o.spec?.identity?.member_id && (hasScope('admin') || (!!meId() && o.agent.sponsor === meId()));
   const num = (v: unknown, k: string, sub?: string): HTMLElement => el('div', { class: 'ag-stat' }, el('b', {}, String(v ?? 0)), el('span', {}, k), sub ? el('small', {}, sub) : null);
-  const changes: J[] = (o.changes ?? []).slice().reverse();
+  const changes: J[] = (o.changes ?? []).slice().reverse(), fb: J[] = o.feedback ?? [];
+  const by = (id: string): string => (id === `agent:${o.agent.key}` ? o.agent.name : who(id));
   return el('div', { class: 'ag-grid' },
-    personalMemory(o.agent.key),
-    canReview ? memoryProgress(o.agent.key) : null,
+    personalMemory(o.agent.key, ['paused', 'retired'].includes(o.agent.stage)),
+    canReview(o) ? memoryProgress(o.agent.key) : null,
+    tile('w1 h3', head('받은 피드백', 'chat', 'violet'), fb.length ? el('div', { class: 'ag-list' }, fb.map((f) => feedbackRow(f, true))) : empty('아직 받은 피드백이 없어요.')),
+    tile('w2 h3', head('달라진 것', 'timeline', 'mint'),
+      changes.length ? el('div', { class: 'ag-tl' }, changes.map((c) => el('div', { class: 'ag-tl-i' }, el('time', {}, day(c.at)), el('span', {}, el('strong', {}, c.note), el('small', {}, `${by(c.proposed_by)} 제안 · ${by(c.reviewed_by)} 판정`)))))
+        : empty('아직 달라진 것이 없어요.')),
     tile('w3 stats',
       num(s.rights_widened, '넓어진 결정권', s.rights_narrowed ? `좁아진 것 ${s.rights_narrowed}` : undefined),
-      num(s.beliefs_refuted_by_own_test, '스스로 시험해 고친 믿음'),
-      num(s.overrides_absorbed, '사람이 뒤집은 이유를 배움', `뒤집힌 결정 ${s.overridden_by_human ?? 0}`),
+      num(s.overridden_by_human, '사람이 뒤집은 결정'),
       num(s.exploratory, '시험하려고 내린 결정', `전체 ${s.decisions ?? 0}`)),
-    tile('w2 h3', head('달라진 것', 'timeline', 'mint'),
-      changes.length ? el('div', { class: 'ag-tl' }, changes.map((c) => el('div', { class: 'ag-tl-i' }, el('time', {}, day(c.at)), el('span', {}, el('strong', {}, c.note), el('small', {}, `${who(c.proposed_by)} 제안 · ${who(c.reviewed_by)} 판정`)))))
-        : empty('아직 달라진 것이 없어요.')),
-    tile('w1 h3', head('믿음', 'layers', 'violet'),
-      (o.beliefs ?? []).length ? el('div', { class: 'ag-list' }, o.beliefs.map((b: J) => el('button', { class: 'ag-li', type: 'button', onclick: () => openB(b.id) },
-        dot((b.history ?? []).some((h: J) => h.closed_as === 'refuted') ? 'watch' : 'live'),
-        el('span', {}, el('strong', {}, b.current ? (b.current.state === 'unknown' ? '모름' : b.current.claim) : b.question),
-          el('small', {}, `${b.question}${(b.history ?? []).length ? ` · ${b.history.length}번 고침` : ''}`)))))
-        : empty('이 에이전트가 쓰거나 고친 믿음이 없어요.')),
-    (o.principles ?? []).length ? tile('w3', head('업무 기억 검토 이력', 'note', ''), el('div', { class: 'ag-list cols' }, o.principles.map((p: J) => el('div', { class: 'ag-li' }, dot(p.status === 'active' ? 'live' : 'off'),
-      el('span', {}, el('strong', {}, p.statement), el('small', {}, `${p.company ? '웍스 공통 · ' : ''}${(p.cases ?? []).length ? `결정 ${p.cases.length}건에서 나옴` : p.rationale_md ?? ''}`)))))) : null);
+    oldRecords(o, openB, old));
 }
 
 // ── 설정 ────────────────────────────────────────────────────────────────────────────────────────
-//  역할 · 업무 기억 · 손발 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
+//  역할 · 업무 지침 · 손발 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
 //  책임자 · 관리자면 바로 반영, 아니면 책임자의 판정을 기다린다. 바뀐 칸만 보낸다(model.ts specPatch).
 async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const a = o.agent, spec = o.spec ?? {};
@@ -579,8 +578,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const review = retirementReview(a.key, dirty);
   stage.addEventListener('change', () => { now.stage = stage.value; review.show(before.stage !== 'retired' && now.stage === 'retired'); });
 
-  // 승인된 업무 기억은 에이전트의 지시 원본에 한 번만 저장한다.
-  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '업무 기억',
+  // 승인한 업무 지침은 에이전트의 기억 한 건으로 저장하고 고정한다. 고정을 풀면 이 칸은 비고 글은 «기억과 성장» 의 업무 기억에 남는다.
+  const instr = el('textarea', { class: 'ag-why', rows: '6', 'aria-label': '업무 지침',
     placeholder: '업무를 맡을 때마다 참고할 지시를 입력하세요.' }, spec.instructions_md ?? '') as HTMLTextAreaElement;
   instr.addEventListener('input', () => { now.instructions_md = instr.value; dirty(); });
 
@@ -613,7 +612,9 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
       //  기본 에이전트의 역할은 사람의 세션에도 실린다(서버 org/delivery/publish.defaultAgentRole) — 고치기 전에 알 수 있게 적는다.
       lab('맡은 일', charter, a.default ? '구성원의 AI 세션이 시작될 때도 전달돼요. 관리 화면의 공통 문구에 페르소나를 적어 두었으면 그 글이 대신 쓰여요. 이름과 맡은 일을 바꾸면 관리자가 확정해요.' : undefined)),
     tile('', head('요청할 수 있는 사람', 'people', ''), reqPicker, exp.node),
-    tile('', head('업무 기억', 'note', ''), lab('', instr)),
+    tile('', head('업무 지침', 'note', ''), lab('', instr), spec.instructions_unpinned && canReview(o)
+      ? el('p', { class: 'ag-mute' }, '고정을 푼 업무 지침이 있어요. 실행에는 싣지 않고, 여기에 새로 저장하면 그 글을 대신해요. ',
+        el('a', { class: 'ag-link', href: `#/agents/${encodeURIComponent(a.key)}?tab=growth` }, '업무 기억에서 보기')) : null),
     handsTile(spec, now, dirty),
     appToolsTile(String(a.key), String(a.name)),
     identityTile(o, teams, redraw),
@@ -688,9 +689,10 @@ async function renderAgent(host: HTMLElement, key: string, params: URLSearchPara
   const base = `#/agents/${encodeURIComponent(key)}`;
   const tabTo = (t: string): void => go(`${base}${t === 'overview' ? '' : `?tab=${t}`}`);
   const openD = (id: number): void => go(`${base}?tab=${tab}&d=${id}`);
-  const openB = (id: number): void => go(`${base}?tab=${tab}&b=${id}`);
-  const close = (): void => tabTo(tab);
-  const body = tab === 'goal' ? tabGoal(o) : tab === 'work' ? tabWork(o, openD, redraw, params.get('connections') === '1') : tab === 'result' ? tabResult(o) : tab === 'growth' ? tabGrowth(o, openB)
+  const old = params.get('old') === '1';
+  const openB = (id: number): void => go(`${base}?tab=${tab}&old=1&b=${id}`);
+  const close = (): void => (old ? go(`${base}?tab=${tab}&old=1`) : tabTo(tab));
+  const body = tab === 'goal' ? tabGoal(o) : tab === 'work' ? tabWork(o, openD, redraw, params.get('connections') === '1') : tab === 'result' ? tabResult(o) : tab === 'growth' ? tabGrowth(o, openB, old)
     : tab === 'settings' ? await tabSettings(o, redraw) : tabOverview(o, mine, openD, redraw);
   //  지금 깨우기 — 책임자 · 관리자에게만(서버도 같은 규칙). 멈춤 · 물러남은 깨우지 않는다.
   const canWake = (hasScope('admin') || a.sponsor === meId()) && RUNNING_STAGES.has(a.stage);
@@ -817,34 +819,31 @@ function assessCard(x: J, redraw: () => void): HTMLElement {
     el('div', { class: 'ag-judge-f' }, save, x.agent && x.id ? el('a', { class: 'ag-btn', href: `#/agents/${encodeURIComponent(x.agent)}?tab=work&d=${x.id}` }, '결정 전체 보기') : null));
 }
 
-/** 내게 온 질문 — 답하거나, 모른다고 답한다(왜 모르는지 · 어디서 알 수 있는지도 재료다). */
+/** 내게 온 질문 — 답은 질문에 남고 물은 에이전트의 다음 실행에 한 번 전달된다. 답하지 않고 닫을 수도 있다. */
 function questionCard(x: J, redraw: () => void): HTMLElement {
   const qd = x.detail?.question;
-  let unknown = false;
-  const conf = choice(CONFIDENCE_CHOICES, 1, '얼마나 확실한가');
   const ans = field('답', 3);
   const save = el('button', { class: 'ag-btn primary', type: 'button' }, '답하기') as HTMLButtonElement;
-  const flip = el('button', { class: 'ag-btn', type: 'button' }, '모르겠어요') as HTMLButtonElement;
-  flip.addEventListener('click', () => {
-    unknown = !unknown;
-    conf.node.hidden = unknown;
-    ans.placeholder = unknown ? '왜 모르는지, 어디서 알 수 있는지' : '답';
-    ans.setAttribute('aria-label', ans.placeholder);
-    save.textContent = unknown ? '모른다고 답하기' : '답하기';
-    flip.textContent = unknown ? '답할게요' : '모르겠어요';
-    ans.focus();
-  });
+  const shut = el('button', { class: 'ag-btn', type: 'button' }, '질문 닫기') as HTMLButtonElement;
   save.addEventListener('click', () => {
-    const text = String(ans.value || '').trim();
-    if (!text) { toast(unknown ? '왜 모르는지 적어 주세요' : '답을 적어 주세요', true); ans.focus(); return; }
-    void send(save, `/api/ui/record/questions/${x.id}/answer`, unknown ? { state: 'unknown', note: text } : { claim: text, confidence: conf.get() }, '답을 남겼어요', redraw);
+    const answer = String(ans.value || '').trim();
+    if (!answer) { toast('답을 적어 주세요', true); ans.focus(); return; }
+    void send(save, `/api/ui/record/questions/${x.id}/answer`, { answer }, '답을 남겼어요', redraw);
+  });
+  shut.addEventListener('click', async () => {
+    const note = String(ans.value || '').trim();
+    if (!(await confirmDialog({ title: '질문을 닫을까요?', confirmText: '질문 닫기', cancelText: '취소',
+      message: note ? '답은 전달되지 않아요. 적은 글은 닫는 이유로 남아요.' : '답은 전달되지 않아요.' }))) return;
+    void send(shut, `/api/ui/record/questions/${x.id}/answer`, { close: note || '답하지 않고 닫음' }, '질문을 닫았어요', redraw);
   });
   return el('article', { class: 'ag-judge' },
     cardHead(DUE_LABEL.question, x.agent_name ?? who(qd?.asked_by), x.since),
     el('h3', {}, x.title ?? x.text),
     qd?.current ? el('p', { class: 'ag-mute' }, `지금 알고 있는 것: ${qd.current.state === 'unknown' ? '모름' : `«${qd.current.claim}»`}`) : null,
-    ans, conf.node,
-    el('div', { class: 'ag-judge-f' }, save, flip));
+    x.agent_name || qd?.visibility === 'members' ? el('p', { class: 'ag-mute' }, [x.agent_name ? '답은 이 에이전트의 다음 실행에 전달돼요.' : '',
+      qd?.visibility === 'members' ? `질문과 답은 ${x.agent_name ? '책임자와' : '물은 사람과'} 물음을 받은 사람만 볼 수 있어요.` : ''].filter(Boolean).join(' ')) : null,
+    ans,
+    el('div', { class: 'ag-judge-f' }, save, shut));
 }
 
 /** 확정할 검토 — 사람이 참여한 검토는 사람이 확정해야 그 평가가 기록으로 세어진다. */
@@ -877,14 +876,17 @@ function auditCard(x: J, redraw: () => void): HTMLElement {
     el('div', { class: 'ag-judge-f' }, ok));
 }
 
-function renderDefaults(host: HTMLElement): void {
+function renderDefaults(host: HTMLElement, fromSettings: boolean): void {
   const open = el('button', { class: 'ag-btn', type: 'button', 'aria-label': '실행 안내문 열기', onclick: openRunSettings }, '열기');
   replaceKids(host,
-    el('header', { class: 'ag-top one' }, el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
+    el('header', { class: 'ag-top one' }, fromSettings ? el('a', { class: 'ag-back', href: '#/system/inject', 'aria-label': '전체 설정으로 돌아가기', title: '전체 설정으로 돌아가기' }, icon('chevL'))
+      : el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '공통 설정'))),
     el('div', { class: 'ag-grid' },
+      hasScope('admin') ? defaultAgentManager() : null,
       tile('w3', head('실행 안내문', 'note', '', open)),
-      hasScope('admin') ? leaderManager() : null));
+      hasScope('admin') ? leaderManager() : null,
+      hasScope('admin') ? companyPrinciples() : null));
 }
 
 async function renderInbox(host: HTMLElement): Promise<void> {
@@ -930,7 +932,7 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   }
   try {
     const s1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-    if (!s1 && params.get('tab') === 'defaults') renderDefaults(stage);
+    if (!s1 && params.get('tab') === 'defaults') renderDefaults(stage, params.get('from') === 'settings');
     else if (!s1) {
       const approvalTab = center.parentElement?.parentElement?.querySelector(':scope > .v2-product-nav[data-product="agent-record"] a[href="#/agents/inbox"]');
       await renderList(stage, params, !!approvalTab);

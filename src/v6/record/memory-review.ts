@@ -1,15 +1,18 @@
-// #7052 리더 역할은 기본 대화 담당과 별개다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
+// #7052 리더를 따로 정하지 않으면 웍스의 기본 담당이 맡는다. 정한 리더는 기본 담당을 바꿔도 그대로다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
 // 읽기와 감사는 한 트랜잭션이며 원문에는 쓰지 않는다. 조언을 업무 지시나 전달 완료로 처리하지 않는다.
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { effectiveScopes, memberGrants, permits } from "../../auth/permissions.js";
 import { getMember } from "../../org/store/members.js";
-import { feedbackDocumentWhere, findMemories, memoryDenied, memoryMissing, memoryView, type MemoryDocument } from "../knowledge-memory.js";
-import type { MemoryScope } from "./memory-scope.js";
+import { feedbackDocumentWhere, findMemories, memoryDenied, memoryMissing, memoryView, readerDocumentWhere, type MemoryDocument } from "../knowledge-memory.js";
+import { memoryTable, type MemoryScope } from "./memory-scope.js";
+import { effectiveRequesters, personMayRequest } from "./agent-spec.js";
+import { teamsOfMember } from "./agent-run.js";
+import { mayPin } from "./guidance-memory.js";
 import { isDeepStrictEqual } from "node:util";
 
-interface Agent { id: string; key: string; name: string; member_id: string | null }
+interface Agent { id: string; key: string; name: string; member_id: string | null; sponsor_member: string; requesters: unknown }
 interface Policy { leader_id: string; target_ids: string[] | null; version: number }
 type Setting = { leader: string; targets: string[] | null; version: number };
 export interface ReviewRequest {
@@ -22,9 +25,11 @@ export interface FeedbackReply { feedback_id: number; state: "accept" | "hold" |
 async function policy(db: Db, lock = false) {
   const row = (await db.query(`SELECT leader_id,target_ids,version FROM agent_memory_leadership
     WHERE key='leader' ${lock ? "FOR UPDATE" : ""}`)).rows[0] as Policy | undefined;
-  const agents = (await db.query(`SELECT id,key,name,member_id FROM agent
+  const agents = (await db.query(`SELECT id,key,name,member_id,sponsor_member,requesters FROM agent
     WHERE stage NOT IN ('paused','retired') ORDER BY name,id`)).rows as Agent[];
-  const leader = agents.find(a => row ? a.id === row.leader_id : a.key === "liv");
+  // 기본 담당의 key 는 웍스마다 다르다(liv · liv-default · team-agent). 이름이 아니라 기본 담당 표시로 찾는다.
+  const leaderId = row?.leader_id ?? (await db.query("SELECT agent_id FROM agent_default WHERE id=1")).rows[0]?.agent_id;
+  const leader = agents.find(a => String(a.id) === String(leaderId));
   const targets = row?.target_ids ?? null;
   return { agents, leader, targets, version: row?.version ?? 0 };
 }
@@ -78,8 +83,8 @@ async function verifyRun(db: Db, scope: MemoryScope) {
 }
 
 // 검토자가 바뀌어도 과거 의견은 그 의견을 쓴 신원으로 확인한다. 읽기와 답변이 같은 조건을 쓴다.
-const feedbackFrom = `FROM agent_memory_review f
-    JOIN knowledge_agent_memory m ON m.id=f.memory_id AND m.owner_agent=f.target_id
+const feedbackFrom = async (db: Db): Promise<string> => `FROM agent_memory_review f
+    JOIN ${await memoryTable(db)} m ON m.id=f.memory_id AND m.owner_agent=f.target_id
     JOIN agent a ON a.id=f.agent_id AND a.member_id=f.actor AND a.stage NOT IN ('paused','retired')`;
 const feedbackWhere = `f.kind='feedback' AND f.target_id=$1 AND ${feedbackDocumentWhere}`;
 const feedbackPageSize = 100;
@@ -104,23 +109,28 @@ const followingRun = `SELECT p.run_id FROM agent_run_policy p JOIN org_agent_run
         AND (basis.work->>'agentKey' IS DISTINCT FROM r.work->>'agentKey'
           OR basis.work->>'routine' IS DISTINCT FROM r.work->>'routine'))`;
 
-async function feedbackRows(db: Db, reader: MemoryScope, before?: number, review?: { docs: MemoryDocument[]; leaderId: number }) {
+async function feedbackRows(db: Db, reader: MemoryScope, before?: number, view: {
+  /** 리더 한 명이 이 기억들에 남긴 의견만 */ review?: { docs: MemoryDocument[]; leaderId: number };
+  /** 화면에서 보는 사람. 그 사람도 근거 자료를 볼 수 있는 의견만 준다. */ person?: string; size?: number;
+} = {}) {
+  const { review, person, size = feedbackPageSize } = view;
   // 기억을 먼저 100개로 자르면 그 밖의 기억에 달린 의견이 사라진다. 의견 번호로 한 번만 나눈다.
-  const { rows } = await db.query(`SELECT f.id,m.name AS memory,f.memory_version,a.key AS leader,
+  const { rows } = await db.query(`SELECT f.id,m.name AS memory,f.memory_version,a.key AS leader,${person ? "m.title AS memory_title,a.name AS leader_name," : ""}
       f.purpose,f.detail AS feedback,f.created_at,r.detail AS reply,r.created_at AS replied_at,
       v.detail AS follow_up,v.created_at AS verified_at, (${followingRun} ORDER BY r.ended_at DESC LIMIT 1) AS next_run_id
-    ${feedbackFrom}
+    ${await feedbackFrom(db)}
     LEFT JOIN LATERAL (SELECT detail,created_at FROM agent_memory_review
       WHERE parent_id=f.id AND kind='reply' AND target_id=f.target_id ORDER BY id DESC LIMIT 1) r ON true
     ${verified}
     WHERE ${feedbackWhere}
       AND ($4::bigint IS NULL OR f.id<$4)
       AND ($5::bigint IS NULL OR (f.agent_id=$5 AND f.memory_id=ANY($6::bigint[])))
+      ${person ? `AND ${readerDocumentWhere(8)}` : ""}
     ORDER BY f.id DESC LIMIT $7`,
     [reader.id, reader.personal, reader.member, before ?? null, review?.leaderId ?? null,
-      review?.docs.map(d => d.id) ?? null, feedbackPageSize+1]);
-  const feedback=rows.slice(0,feedbackPageSize).map(row => ({...row,id:Number(row.id)}));
-  return { feedback, next_feedback_before_id: rows.length > feedbackPageSize ? feedback[feedbackPageSize-1]!.id : null };
+      review?.docs.map(d => d.id) ?? null, size+1, ...(person ? [person] : [])]);
+  const feedback=rows.slice(0,size).map(row => ({...row,id:Number(row.id)}));
+  return { feedback, next_feedback_before_id: rows.length > size ? feedback[size-1]!.id : null };
 }
 
 async function reviewTarget(db:Db,scope:MemoryScope,key:string) {
@@ -145,7 +155,7 @@ export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
     if (follow_up && (!doc || feedback)) throw new HttpError(400,"재확인할 기억과 기존 의견을 하나씩 지정하세요.");
     if (doc && follow_up) {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["memory-reply:"+reader.id+":"+follow_up.feedback_id]);
-      const valid = await db.query(`SELECT f.id ${feedbackFrom}
+      const valid = await db.query(`SELECT f.id ${await feedbackFrom(db)}
         WHERE ${feedbackWhere} AND f.id=$4 AND f.agent_id=$5 AND f.memory_id=$6
           AND EXISTS(SELECT 1 FROM agent_memory_review r WHERE r.kind='reply' AND r.parent_id=f.id AND r.agent_id=f.target_id)
           AND EXISTS(${followingRun} AND p.run_id=$7) FOR SHARE OF f`,
@@ -153,8 +163,10 @@ export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
       if (!valid.rowCount) throw new HttpError(409,"답변을 받은 의견과 그 뒤에 끝난 담당의 실행을 확인하세요.");
     }
     // 근거는 방금 검토한 판을 만든 실행이다. 입력으로 남의 실행 번호를 넣을 수 없다.
+    // 사람이 화면에서 고정만 바꾼 판은 실행이 없으므로 그 본문을 쓴 앞의 실행을 쓴다.
     const evidence = feedback && doc ? (await db.query(`SELECT run_id FROM agent_memory_review
-      WHERE kind='save' AND agent_id=$1 AND memory_id=$2 AND memory_version=$3 ORDER BY id DESC LIMIT 1`,
+      WHERE kind='save' AND agent_id=$1 AND memory_id=$2 AND memory_version<=$3 AND run_id IS NOT NULL
+      ORDER BY memory_version DESC,id DESC LIMIT 1`,
       [target.id, doc.id, doc.version])).rows[0] : null;
     const detail = follow_up ?? (feedback ? { ...feedback, evidence_run_id: evidence?.run_id ?? null }
       : { documents: rows.map(d => ({ id: d.id, version: d.version })) });
@@ -178,7 +190,7 @@ export async function reviewMemory(scope: MemoryScope, input: ReviewRequest) {
         doc?.id ?? null, doc?.version ?? null, JSON.stringify(detail),follow_up?.feedback_id ?? null])).rows[0];
     return { review_id: Number(audit.id), target: target.key, entries: rows.map(d => memoryView(d, !doc)),
       has_more: (input.offset ?? 0) + rows.length < total,
-      ...await feedbackRows(db, reader, input.feedback_before_id, { docs: rows, leaderId: scope.id }) };
+      ...await feedbackRows(db, reader, input.feedback_before_id, { review: { docs: rows, leaderId: scope.id } }) };
   });
 }
 
@@ -190,7 +202,7 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["memory-reply:"+scope.id+":"+reply.feedback_id]);
       const current=(await db.query(`SELECT m.id,m.version,(SELECT r.detail FROM agent_memory_review r
         WHERE r.parent_id=f.id AND r.agent_id=f.target_id AND r.kind='reply' ORDER BY r.id DESC LIMIT 1) AS previous
-        ${feedbackFrom} WHERE ${feedbackWhere} AND f.id=$4 FOR SHARE OF f,m`,
+        ${await feedbackFrom(db)} WHERE ${feedbackWhere} AND f.id=$4 FOR SHARE OF f,m`,
         [scope.id, scope.personal, scope.member, reply.feedback_id])).rows[0];
       if (!current) throw memoryMissing();
       if (!isDeepStrictEqual(current.previous,reply)) await dataStores.agents(db).query(`INSERT INTO agent_memory_review
@@ -202,7 +214,74 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
   });
 }
 
-/** 사람에게는 비공개 기억과 의견의 문구를 제외하고 독립 업무의 검토 진행 수만 제공한다. */
+/** 담당이 아직 답하지 않은 의견의 수. 의견을 읽을 때와 같은 조건으로 세고 문구는 주지 않는다. */
+export async function unansweredFeedback(agent:number,member:string) {
+  const {rows}=await itemsPool.query<{n:number}>(`SELECT count(*)::int AS n ${await feedbackFrom(itemsPool)} WHERE ${feedbackWhere}
+    AND NOT EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply')`,[agent,"",member]);
+  return rows[0]!.n;
+}
+
+/** 책임자와 관리자가 화면에서 읽는 담당의 독립 업무 기억. 대화 상대가 있는 개인 기억은 제목도 개수도 싣지 않는다.
+ *  원자료가 잠겨 있으면 보는 사람도 그 자료를 볼 수 있어야 한다. 멈추거나 물러난 담당의 기억도 읽는다. */
+export async function workMemory(scope: MemoryScope, person: string, admin: boolean, input: { name?: string; q?: string; offset?: number; limit?: number }) {
+  return withTx(async db => {
+    const { name, q, offset = 0, limit = 10 } = input;
+    const { rows, total } = await findMemories(scope, { name, q, offset, limit, stopped: true }, db, person);
+    if (name && !rows.length) throw memoryMissing();
+    const allowed = await mayPin(db, scope.id, person, admin);
+    return { agent: scope.key, entries: rows.map(d => ({ ...memoryView(d, !name), can_pin: allowed(d.origin) })),
+      total, has_more: offset + rows.length < total };
+  });
+}
+
+/** 이 사람이 업무 기억을 열 수 있는 담당. 책임자는 자기 담당, 관리자는 모든 담당이다. 그 밖의 담당은 이름도 주지 않는다. */
+export async function workAgents(person: string, admin: boolean) {
+  const { rows } = await itemsPool.query(`SELECT key,name,stage FROM agent WHERE member_id IS NOT NULL AND (sponsor_member=$1 OR $2::boolean)
+    ORDER BY stage IN ('paused','retired'),name,key`, [person, admin]);
+  return { agents: rows as { key: string; name: string; stage: string }[] };
+}
+
+/** 책임자와 관리자가 화면에서 읽는 리더의 의견, 담당의 답변, 재확인과 근거 실행. 실행은 번호·상태·때만 싣고 지시와 결과는 싣지 않는다. */
+export async function leaderOpinions(scope: MemoryScope, person: string, before?: number) {
+  const page = await feedbackRows(itemsPool, scope, before, { person, size: 10 });
+  const ids = page.feedback.flatMap(f => [f.feedback.evidence_run_id, f.follow_up?.evidence_run_id, f.next_run_id])
+    .filter(id => typeof id === "string" && /^r[1-9][0-9]{0,17}$/.test(id)).map(id => id.slice(1));
+  const { rows: runs } = await itemsPool.query(`SELECT 'r'||r.id AS run,r.state,COALESCE(r.started_at,r.created_at) AS started_at,r.ended_at,
+      (SELECT d->>'title' FROM agent a, jsonb_array_elements(CASE jsonb_typeof(a.routines) WHEN 'array' THEN a.routines ELSE '[]' END) d
+        WHERE a.id=$2 AND d->>'key'=r.work->>'routine' LIMIT 1) AS duty
+    FROM org_agent_run r WHERE r.id=ANY($1::bigint[]) AND r.work->>'agentKey'=$3`, [ids, scope.id, scope.key]);
+  // 실행 이력 창은 책임자에게만 이 실행을 연다. 관리자에게는 위의 사실만 보인다.
+  const own = (await itemsPool.query("SELECT 1 FROM agent WHERE id=$1 AND sponsor_member=$2", [scope.id, person])).rowCount;
+  return { agent: scope.key, ...page, runs, runs_open: !!own };
+}
+
+/** 이 담당의 화면에서 시작할 수 있는 리더 점검. 리더의 화면이면 검토 대상 전체, 대상의 화면이면 그 대상 하나다.
+ *  화면과 실제 시작이 같은 판정을 쓴다. 리더의 실행이라 리더의 책임자와 관리자만 시작한다. */
+export async function leaderCheck(key: string, person: string, admin: boolean) {
+  const { agents, leader, targets } = await policy(itemsPool);
+  const stop = (why: "no_leader" | "not_target" | "not_sponsor" | "not_requester") =>
+    ({ leader: leader ? { key: leader.key, name: leader.name } : null, targets: [] as { key: string; name: string }[], why });
+  if (!leader?.member_id) return stop("no_leader");
+  const reviewable = agents.filter(a => a.id !== leader.id && a.member_id && (targets === null || targets.includes(a.id)));
+  const chosen = key === leader.key ? reviewable : reviewable.filter(a => a.key === key);
+  if (!chosen.length) return stop("not_target");
+  if (!admin && leader.sponsor_member !== person) return stop("not_sponsor");
+  // 요청 관계 밖의 관리자가 시작한 실행은 관리자의 말을 할 일로 받지 않는다. 대상과 목적이 전해지지 않으므로 시작하지 않는다.
+  if (!personMayRequest(effectiveRequesters(leader.requesters), person, await teamsOfMember(person), leader.sponsor_member)) return stop("not_requester");
+  return { leader: { key: leader.key, name: leader.name }, targets: chosen.map(({ key, name }) => ({ key, name })), why: null };
+}
+
+/** 점검을 시작할 때 리더에게 맡기는 말. 결과에는 수만 적게 해 실행 이력으로 기억의 내용이 나가지 않게 한다. */
+export const checkRequest = (target: { key: string; name: string }, purpose: string): string => [
+  `«${target.name.replace(/\s+/g, " ")}»(${target.key})의 업무 기억을 점검한다.`,
+  `목적: ${purpose.replace(/\s+/g, " ")}`,
+  `- agent_memory_review 에 target "${target.key}" 와 위 목적을 넣어 기억과 지난 의견을 읽는다. has_more 가 참이면 offset 으로 이어 읽는다.`,
+  "- 답변을 받은 의견에 next_run_id 가 있으면 그 실행을 근거로 follow_up 부터 남긴다.",
+  "- 고칠 점이 있으면 그 기억의 이름과 버전을 지정해 feedback 을 남긴다. 없으면 남기지 않는다.",
+  "- 마지막 답에는 읽은 기억, 남긴 의견, 재확인의 수만 적는다. 기억과 의견의 내용은 적지 않는다.",
+].join("\n");
+
+/** 사람과 담당이 함께 보는 요약이다. 기억과 의견의 문구 없이 독립 업무의 검토 진행 수만 제공한다. */
 export async function memoryProgress(key:string,member:string,admin:boolean) {
   const target=(await itemsPool.query(`SELECT id,member_id FROM agent WHERE key=$1 AND member_id IS NOT NULL
     AND (sponsor_member=$2 OR $3::boolean)`,[key,member,admin])).rows[0];
@@ -226,6 +305,6 @@ async function progressOf(db:Db,target:string|number,member:string,leader?:numbe
   const row=(await db.query(`SELECT count(*)::int AS feedback,
       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply'))::int AS answered,
       count(v.parent_id)::int AS verified,count(*) FILTER (WHERE v.detail->>'state'='improved')::int AS improved
-    ${feedbackFrom} ${verified} WHERE ${feedbackWhere} AND ($4::bigint IS NULL OR f.agent_id=$4)`,[target,"",member,leader??null])).rows[0];
+    ${await feedbackFrom(db)} ${verified} WHERE ${feedbackWhere} AND ($4::bigint IS NULL OR f.agent_id=$4)`,[target,"",member,leader??null])).rows[0];
   return {...row,pending:row.feedback-row.verified};
 }

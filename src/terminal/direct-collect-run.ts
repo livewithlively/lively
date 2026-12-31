@@ -35,12 +35,12 @@ const needsScope = (plan: CollectPlan): boolean => plan.provider === "chatgpt" |
 const permitsPlan = async (plan: CollectPlan): Promise<boolean> =>
   (plan.provider !== "chatgpt" || await chatgptCollectEnabled({ requireKnown: true })) && (!needsScope(plan) || await axisOn("source", { fresh: true }));
 
-/** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
-export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
+// 직접 읽기의 정적 검사를 미리보기와 공유한다. 실행 홈에 접근하는 확인만 실제 시작 때 수행한다.
+async function prepareDirectRun(user: LivelyUser, plan: CollectPlan, phase: "preview" | "start", timeoutSec?: number | null) {
   if (!directCollectionAvailable()) throw new HttpError(403, "이 서버에서는 직접 수집을 실행할 수 없습니다.");
   const member = user.userId ? await getMember(user.userId) : null;
   if (member?.kind !== "human" || member.state !== "active") throw new HttpError(403, "활성 구성원의 중앙 계정으로만 수집할 수 있습니다");
-  if (!await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");
+  if (phase === "start" && !await directCollectOwnerAvailable(user)) throw new HttpError(503, "수집에 사용할 구성원 실행 홈을 확인하지 못했습니다");
   if (hasMail(plan) && !member.email) throw new HttpError(409, "라이블리 계정의 메일함 주소를 확인하지 못했습니다");
   if (!await permitsPlan(plan).catch(() => false)) {
     throw new HttpError(409, `${plan.provider === "chatgpt" ? "ChatGPT 계정으로" : "이 메일함을"} 모으려면 이 워크스페이스에 자료 공개범위가 켜져 있어야 합니다`);
@@ -53,6 +53,23 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   const allowed = async () => await optionalAppGate.connectOn() &&
     aiCollectionAllowed(member.id, provider, plannedApps).catch(() => false);
   if (!await allowed()) throw new HttpError(403, "켜 둔 수집 연결을 확인하지 못했습니다");
+  return { member, recorded, job, provider, plannedApps, allowed };
+}
+
+/** 실행 계획·메일 주소는 서버에서만 사용하고 검사에 실패한 이유만 돌려준다. */
+export async function previewDirectRun(user: LivelyUser, plan: CollectPlan): Promise<string | null> {
+  try {
+    await prepareDirectRun(user, plan, "preview");
+    return null;
+  } catch (error) {
+    return error instanceof HttpError && (error.status === 403 || error.status === 409)
+      ? error.message : "직접 수집에 필요한 계정과 설정을 확인할 수 없습니다.";
+  }
+}
+
+/** 자격이나 원문을 건드리기 전에 실행의 주인·계획을 기록한다. */
+export async function startDirectRun(user: LivelyUser, runId: string, plan: CollectPlan, timeoutSec?: number | null): Promise<number> {
+  const { member, recorded, job, provider, plannedApps, allowed } = await prepareDirectRun(user, plan, "start", timeoutSec);
   job.timeoutSec = directCollectSeatTimeout(job.timeoutSec);
   const started = new Date();
   const deadline = new Date(started.getTime() + job.timeoutSec * 1000 + GRACE_MS);

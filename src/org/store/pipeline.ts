@@ -11,7 +11,9 @@
 //   파이프라인 화면 "3단계 확인 필요"). 그래서 계산은 스토어에 두고, 표면(capability)은 내려와서 부른다.
 import { itemsPool, q } from "../../db/client.js";
 import { listCollectors } from "./collectors.js";
-import { askApp } from "../../apps/builtin-servers.js";
+import { appIsOn, askApp } from "../../apps/builtin-servers.js";
+import { jobKeys } from "../../apps/providers/jobs.js";
+import type { JobSpec } from "../../apps/providers/job.js";
 import type { DistillNumbers } from "../../apps/builtin-contract.js";
 import { distillableSql } from "../../v6/source-group.js";
 
@@ -20,6 +22,9 @@ async function count(sql: string, params: unknown[] = []): Promise<number> {
   try { return Number((await q(itemsPool, sql, params))[0]?.n ?? 0); } catch { return 0; }
 }
 
+/** 이 단계의 일을 하는 예약의 종류. 앱의 예약 선언이 정한다. */
+const stage = (name: JobSpec["stage"]): string[] => jobKeys((job) => job.stage === name);
+
 /** 잡 상태 한 조각 — 이 단계가 **실제로 도는가**. any_enabled 가 그 판정의 핵심이다. */
 export interface PipelineJob {
   id: string; enabled: boolean; interval_sec: number;
@@ -27,7 +32,7 @@ export interface PipelineJob {
 }
 export interface PipelineOverview {
   stages: {
-    collect: { configured: number; enabled: number; output: number; recent_24h: number; job: PipelineJob | null };
+    collect: { /** 가져오기 앱이 꺼져 있을 때만 */ app_off?: true; configured: number; enabled: number; output: number; recent_24h: number; job: PipelineJob | null };
     distill: { /** 증류를 맡은 에이전트가 멈춰 있을 때만 */ held?: true; configured: number; draft: number; total: number; enabled: number; output: number; backlog: number; job: PipelineJob | null;
       /** 카테고리 붙이기 레인 — 미분류 지식(backlog)을 채운다. 레인 0개면 기본 기준 하나로 돈다(configured 0 은 고장이 아니다). */
       knowledge: { held?: true; configured: number; enabled: number; backlog: number; uncovered: number; pending_review: number; job: PipelineJob | null } };
@@ -103,14 +108,15 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
         };
       };
 
-      //  증류 앱이 꺼져 있으면 스위치가 켜진 잡도 돌지 않는다.
+      //  가져오기나 증류를 꺼 두면 스위치가 켜진 잡도 돌지 않는다.
+      const importing = await appIsOn("connect").catch(() => true);
       const distillJob = (actions: string[]) => jobFor(actions, counted !== null);
 
       const held = own.held && { held: own.held };
       const fill = {
         ...own.fill, ...held,
         pending_review: proposed,
-        job: distillJob(["classify_knowledge_headless", "classify_knowledge"]),
+        job: distillJob(stage("classify")),
       };
 
       return {
@@ -120,18 +126,19 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
             enabled: collectors.filter((c) => c.enabled).length,
             output: sourcesTotal,
             recent_24h: last24,
-            job: jobFor(["connector_sync"]),
+            job: jobFor(stage("collect"), importing),
+            ...(importing ? {} : { app_off: true as const }),
           },
           distill: {
             ...own.lanes, ...held,
             output: knowledgeTotal,
             backlog: undistilled,
-            job: distillJob(["distill_sources_headless", "distill_sources"]),
+            job: distillJob(stage("distill")),
             knowledge: fill,
           },
           manage: {
             ...own.manage,
-            job: distillJob(["run_managers"]),
+            job: distillJob(stage("manage")),
           },
           classify: { ...fill, categories, no_definition: noDefinition },   // ⚠ 옛 모양 별칭 — 타입 주석 참조
         },

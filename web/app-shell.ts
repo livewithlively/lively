@@ -11,12 +11,12 @@ export { markEmbedded } from './admin-widgets.js';
 export { AI_LOGIN_PHASE, type AiLoginNext, aiLoginPanel, type AiLoginPanel, type AiLoginPhaseDetail, aiLoginShape } from './ai-login-panel.js';
 export { type Ask, listAsks, refreshAsks, watchAsks } from './asks/api.js';
 export { syncAskCards } from './asks/registry.js';
-export { collectorPeriod, collectorSettingsHref, intervalName } from './collector-settings.js';
+export { COLLECT_KINDS, collectorPeriod, collectorSettingsHref, intervalName, kindOn, SINCE_OPTS, sinceValue } from './collector-settings.js';
 export { openRunPreview, type RunSimulation } from './run-preview.js';
 export { confirmDeletion, inspectDeletion, confirmRestore, recoveryError, recoveryText, type DeletionPreview } from './deletion-preview.js';
 export { openRunSettings } from './run-settings.js';
 export { openSessionRuns } from './session-runs.js';
-export { productOn } from './lib/product-routes.js';
+export { productOn, productTabTitle } from './lib/product-routes.js';
 export { keepWorkInPlan, selectedWork } from './lib/project-navigation.js';
 export { openCategoryForm } from './category-form.js';
 export { knInvalidateTreeCaches } from './wiki-data.js';
@@ -68,7 +68,7 @@ export type { TrashExtraCounts } from './lib/trash-badge.js';
 export { headlessLoginPanel, isLoginFlowAi, myAiAccountsGrid } from './me-ai.js';
 export { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from './me-logins.js';
 export { authDownload, authUploadProgress, upDirSupported, upDropZone, upFromInput, type UpItem } from './projects/files-upload.js';
-export { openRepoChoices, repositoryNotice } from './repository-picker.js';
+export { openRepoChoices } from './repository-picker.js';
 export {
   confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,
   setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,
@@ -78,7 +78,7 @@ export { mountAdminPanel } from './v2/admin-app.js';   // #6702 관리 패널 �
 export { runAi } from './v2/ai-connected.js';
 export { type DismissedSession, getAppInstance, listDismissedSessions, restoreDismissedSessions } from './v2/app-instance.js';
 export { changeAppEnabled, confirmAppChange } from './app-impact.js';
-export { openAppProperties } from './v2/app-properties.js';
+export { appPropertiesButton, openAppProperties } from './v2/app-properties.js';
 export { appStateOf } from './v2/app-session.js';
 export { type AppUiFrame, ensureReviewProbe, markReviewProbe, mountAppUiFrame, reloadAppFrames } from './v2/app-ui.js';
 export { fetchAppVersions, revertApp } from './v2/app-versions.js';

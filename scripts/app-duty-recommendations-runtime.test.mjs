@@ -2,7 +2,8 @@
 import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('앱별 업무 추천 검토', "export { recommendedAgents } from './web/v2/app-recommendations.ts'", async ({ wait, reply, click, check }) => {
-  const template = { key: 'review', app: 'news', revision: 'r8', title: '소식 검토', role: '새 소식을 검토합니다.' };
+  const template = { key: 'review', app: 'news', revision: 'r8', title: '소식 검토', role: '새 소식을 검토합니다.',
+    subscriptions: [{ kind: 'event', name: 'post', duty: 'screen', title: '새 글이 올라왔습니다' }] };
   const plan = { duty: 'screen', patch: { title: '기사 분류', cron: '', enabled: true, task_md: '내용을 분류합니다.' },
     triggers: [{ trigger: 'app-trial', revision: 0, patch: { app: 'news', kind: 'event', name: 'post', duty: 'screen' } }] };
   const writes = [];
@@ -31,7 +32,8 @@ await checkScreen('앱별 업무 추천 검토', "export { recommendedAgents } f
   const panel = () => document.querySelector('[aria-label="담당 추천 검토"]');
   const agent = panel().querySelector('[aria-label="업무를 맡을 에이전트"]');
   check(agent && agent.querySelector('[value="old"]') && !agent.querySelector('[value="candidate"]'), '앱이 요청할 수 있는 기존 담당만 표시');
-  check(panel().textContent.includes('기사 분류') && panel().textContent.includes('post') && !writes.length, '업무와 호출 표시만으로 쓰기 없음');
+  check(panel().textContent.includes('기사 분류') && panel().textContent.includes('앱 사건 · 새 글이 올라왔습니다') && !panel().textContent.includes('post') && !writes.length,
+    '업무와 호출을 앱이 선언한 이름으로 보이고, 표시만으로 쓰기 없음');
   agent.value = 'old';
   agent.dispatchEvent(new Event('change', { bubbles: true }));
   const reason = panel().querySelector('[aria-label="업무 제안 이유"]');

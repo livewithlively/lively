@@ -180,7 +180,7 @@ export function openProjectV2Form(reload, prefill?: any) {
   descIn.addEventListener('input', growDesc);
   const listPick = listPicker(prefill.listId);  // 분류(리스트) — 한 목록/상태 뷰에서 만들 때도 여기서 정해 미분류 방지(#337). 카테고리는 이 리스트에서 상속(#541 후속).
   const repoField = compactPicker('관련 레포', (onChange) => repoPicker(prefill.repos || [], { defaultOne: true, onChange }), { emptyText: '선택 안 함' });
-  const memberField = compactPicker('팀원', (onChange) => memberPicker(prefill.memberIds || [], { includeMe: true, onChange }), { emptyText: '나만 참여', avatars: true, maxChips: 6 });
+  const memberField = compactPicker('팀원', (onChange) => memberPicker(prefill.memberIds || [], { includeMe: true, agents: true, onChange }), { emptyText: '나만 참여', avatars: true, maxChips: 6 });
   // 선행 프로젝트에서 이어받는 '연결된 지식'(#519/C) — 후속 프로젝트를 인라인 생성할 때 선행의 연결 지식을 프리필로 보여주고
   //  만들 때 새 프로젝트에 required 로 연결한다. 칩 ×로 뺄 수 있음(원치 않으면 제외). 이름(name) 기준 중복 제거.
   const inheritKn: any[] = [];

@@ -71,7 +71,10 @@ export function agentRecommendations(app: { id: string; version: string; install
   const p = providesSchema.safeParse((app.manifest as {provides?: unknown} | null)?.provides);
   if (!p.success || !p.data.agents?.length) return [];
   const revision = createHash("sha256").update(JSON.stringify([app.id, app.installed_at, app.version, p.data.agents])).digest("hex").slice(0, 32);
-  return p.data.agents.map(offer => ({ ...offer, app: app.id, revision }));
+  const title = (s: { kind: string; name: string }) => (s.kind === "event" ? p.data.events : p.data.requests)?.find(x => x.key === s.name)?.title;
+  return p.data.agents.map(({ subscriptions: subs, ...offer }) => ({ ...offer, app: app.id, revision,
+    // 검토하는 사람에게는 사건의 내부 이름 대신 앱이 선언한 이름을 보인다.
+    ...(subs ? { subscriptions: subs.map((s): typeof s & { title?: string } => ({ ...s, title: title(s) })) } : {}) }));
 }
 
 export function resolveDeclarations(manifest: unknown) {

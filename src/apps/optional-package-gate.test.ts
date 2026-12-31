@@ -65,7 +65,7 @@ test("선택 앱을 끄면 이미 등록한 호출과 다음 도구 목록에서
   const restore = prepare("org_app_set_enabled");
   const vaultSwitch = prepare("org_vault_set");
   const old = prepare("browser_fill_secret");
-  for (const [id, tool] of [["builder", "app_save"], ["passwords", "vault_list"], ["browser", "browser_tabs"], ["previews", "repo_list"]]) {
+  for (const [id, tool] of [["builder", "app_save"], ["passwords", "vault_list"], ["browser", "browser_tabs"], ["previews", "preview_env_list"]]) {
     const held = prepare(tool);
     const original = [{ name: tool }, { name: "session_list" }];
     assert.equal(await held(), tool);
@@ -87,10 +87,16 @@ test("선택 앱을 끄면 이미 등록한 호출과 다음 도구 목록에서
       assert.equal(names.has("browser_fill_secret"), true);
       await assert.rejects(old(), /꺼져/);
     }
+    if (id === "previews") {
+      assert.equal(await prepare("repo_list")(), "repo_list", "저장소는 미리보기를 쓰지 않는 웍스에도 필요하다");
+      assert.ok(names.has("stack_profile_list") && !names.has("repo_list") && !names.has("repo_create"));
+      assert.deepEqual(await gate.visibleTools([{ name: "repo_list" }]), [{ name: "repo_list" }]);
+    }
     if (id === "passwords") {
       assert.equal(await prepare("browser_tabs")(), "browser_tabs");
       assert.ok(!names.has("browser_fill"));
     }
+    if (id === "browser") for (const name of ["vault_list", "vault_save_ask"]) assert.ok(!names.has(name), name);
     state.set(id, true);
     assert.equal(await held(), tool);
     assert.ok(!(await off()).has(tool));
@@ -98,12 +104,14 @@ test("선택 앱을 끄면 이미 등록한 호출과 다음 도구 목록에서
   }
 });
 
-test("브라우저를 끈 뒤에는 비밀정보 목록과 자동 입력을 모두 차단하며 복구와 설정은 남긴다", async () => {
-  const gate = createOptionalAppGate(async id => id !== "browser");
-  for (const name of ["browser_status","browser_fill_secret","vault_list","vault_save_ask"]) {
-    await assert.rejects(gate.assertEnabled(name), /꺼져/);
+test("암호 관리는 웹 브라우저와 따로 켜고 끄며, 브라우저에 로그인을 넣고 받는 기능은 둘 다 켜져 있어야 한다", async () => {
+  const both = ["browser_fill_secret", "browser_capture_secret"], vault = ["vault_list", "vault_save_ask"];
+  for (const [off, closed, open] of [["browser", ["browser_status", ...both], vault], ["passwords", [...vault, ...both], ["browser_status", "browser_fill"]]] as const) {
+    const gate = createOptionalAppGate(async id => id !== off);
+    for (const name of closed) await assert.rejects(gate.assertEnabled(name), /꺼져/, off + " " + name);
+    for (const name of [...open, "org_vault_set", "org_app_set_enabled", "org_profile", "session_list"]) await gate.assertEnabled(name);
+    assert.deepEqual((await gate.visibleTools([...closed, ...open].map(name => ({ name })))).map(t => t.name), [...open], off);
   }
-  for (const name of ["org_vault_set","org_app_set_enabled","org_profile","session_list"]) await gate.assertEnabled(name);
 });
 test("대시보드와 가이드의 중지 상태가 공용 설정이나 로그인을 막지 않는다",async () => {
   const gate = createOptionalAppGate(async id => id !== "learn" && id !== "dashboard");

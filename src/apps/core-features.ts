@@ -19,7 +19,7 @@ import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
 import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { encryptSecret, tryDecryptSecret } from "../org/credentials/secret-box.js";
-import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob, migrateDistillJobText, resumeDistillJobs } from "../org/cron-store.js";
+import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob, retextCronJobs, resumeLoginStoppedJobs } from "../org/cron-store.js";
 import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
 import { getMemberPref, updateMemberPref } from "../org/store/apps.js";
@@ -95,7 +95,7 @@ export const coreFeatures = {
   /** 조직 설정과 처음 설정의 상태. 날은 orgTimezone 으로 가른다. */
   org: { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
   /** 정기 작업의 등록. 도는 일은 앱 서버의 jobs 에 적는다. */
-  cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam, migrateDistillJobText, resumeDistillJobs },
+  cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam, retextCronJobs, resumeLoginStoppedJobs },
   /** 사람의 AI 계정으로 도는 작업을 맡긴다. */
   tasks: {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,

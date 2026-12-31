@@ -34,7 +34,7 @@ export function collectOpening(input: CollectJob, mode: CollectMode, guide: Guid
     ...summary, settingsRevision, mode, trigger, maxTurns: input.maxTurns, delivery:"prepared" as const,
     parts: opening.parts.map(({id,source})=>({id,source})), excluded: opening.excluded,
   };
-  return {job, report};
+  return {job, report, opening, settings};
 }
 
 export type CollectSettings = ReturnType<typeof collectOpening>["report"];

@@ -7,7 +7,7 @@
 import type { Pool } from "pg";
 import { OLD_LIV_LABELS } from "../liv/labels.js";
 
-import { jobs } from "../../apps/providers/jobs.js";
+import { jobs, jobSeeds } from "../../apps/providers/jobs.js";
 
 // 허용되는 키는 앱의 예약 선언이 정한다. 기존 예약이 있는 키는 앱을 꺼도 남겨 둔다.
 export const CRON_ACTION_ALLOWLIST: readonly string[] = jobs.map(job=>job.key);
@@ -45,12 +45,13 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
       created_by TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_by TEXT);
-    DO $$ BEGIN
+    DO $$ DECLARE known TEXT; BEGIN
       -- action allowlist — 확장 시 DROP+ADD(IF NOT EXISTS 만으론 라이브 제약이 안 바뀜).
       --  목록은 CRON_ACTION_ALLOWLIST 에서 조립한다(이 파일 상단 — 손으로 두 번 적지 않는다).
+      --  이미 있는 행의 종류도 넣는다(#6933). 앱을 뺀 판이 그 앱의 남은 예약 때문에 켜지지 않거나, 그 행을 끄지 못하는 일이 없게 한다. 실행기가 없는 행은 시계가 돌리지 않는다.
+      SELECT string_agg(quote_literal(k), ',') INTO known FROM (SELECT unnest(ARRAY[${CRON_ACTION_ALLOWLIST.map((a) => `'${a}'`).join(",")}]) AS k UNION SELECT action FROM org_cron) kinds;
       ALTER TABLE org_cron DROP CONSTRAINT IF EXISTS org_cron_action_chk;
-      ALTER TABLE org_cron ADD CONSTRAINT org_cron_action_chk
-        CHECK (action IN (${CRON_ACTION_ALLOWLIST.map((a) => `'${a}'`).join(",")}));
+      EXECUTE 'ALTER TABLE org_cron ADD CONSTRAINT org_cron_action_chk CHECK (action IN (' || known || '))';
     END $$;
     -- cron_expr(절대 벽시계 스케줄, 5필드). NULL=interval_sec 상대 모드. 기존 테이블 비파괴 추가.
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS cron_expr TEXT;
@@ -70,54 +71,15 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS auto_disabled_at TIMESTAMPTZ;
     ALTER TABLE org_cron ADD COLUMN IF NOT EXISTS auto_disabled_reason TEXT;
   `);
-  // 기본 잡 시드(최초 1회만 — 운영자 변경 보존).
-  //  refresh_all: 커밋→is 자동 반영(결정적, LLM 없음). map_unmapped: 미매핑→도메인 LLM 분류(라이블리 시드 에이전트) — 토큰 설정 전이라 기본 OFF.
-  await pool.query(`
-    INSERT INTO org_cron(id, label, action, interval_sec, enabled, note) VALUES
-      ('refresh-all-domainmap','도메인맵 is 신선화 (전 repo)','refresh_all',600,true,
-       'last_refreshed_sha→origin/HEAD 증분 diff 를 결정적 refresh 엔진에 먹인다(LLM 없음). 멱등.'),
-      ('refresh-provision-bases','작업 base 레포 확보·최신화 (워크트리 원본)','refresh_bases',1800,true,
-       '관리탭 등록 레포를 이 호스트 workspace/repos 에 없으면 clone·있으면 FF — 워크트리 셀프서비스(lively_local_repo_worktree)의 최신 원본을 무인 보장. 도메인맵 스캐너 클론(refresh_all, stateDir/repos)과 대상이 다르다.'),
-      ('map-unmapped-domains','미매핑 코드유닛 LLM 분류 (상시 세션 주입)','map_unmapped',1800,false,
-       '상시 LLM 세션(라이블리 시드, 팀플랜 과금)에 분류 태스크를 tmux send-keys 로 주입 → 세션이 도메인 should+DDD 로 분류(propose+근거→audit). 활성화 전 params.session 에 타깃 세션 id 설정 필요 → 기본 enabled=false.'),
-      ('classify-unmapped-knowledge','카테고리 붙이기 (상시 세션 주입, #982)','classify_knowledge',3600,false,
-       '카테고리 붙이기(옛 분류) — 카테고리 0건 지식(노션 미러 등 인입분)을 상시 세션에 주입해 카테고리 전체에서 골라 붙인다(propose+근거→proposed). 미분류=recall INNER JOIN 에서 소환 불가라 편입의 핵심. 활성화 전 params.session 설정 필요 → 기본 enabled=false.'),
-      ('keepalive-managed-sessions','상시 세션 keep-alive','ensure_managed_sessions',120,true,
-       'enabled 상시 세션(org_managed_session)의 tmux 세션을 보장 — 죽었으면 격리 워크스페이스에 재생성. 등록된 상시 세션 없으면 no-op.')
-    ON CONFLICT DO NOTHING;
-  `);
-  // #4194 — 옛 «분류» 기본 이름을 새 말(증류기의 카테고리 붙이기)로. **옛 기본값 그대로일 때만** 바꾼다 — 사람이 고친
-  //  이름·설명은 안 건드린다. 잡 id·action 은 그대로다(컨트롤플레인이 이 id 로 심고, 옛 이미지로 롤백해도 행이 유효해야 한다).
-  //  이름만 바꾸는 것이라 롤백해도 해가 없다(옛 화면이 새 이름을 보일 뿐).
-  await pool.query(`
-    UPDATE org_cron SET label='카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)'
-     WHERE id='classify-knowledge-headless' AND label='미분류 지식 분류 (헤드리스)';
-    UPDATE org_cron SET note='켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준.'
-     WHERE id='classify-knowledge-headless' AND note IN (
-       '켜진 분류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 분류기가 없으면 전역 기본 분류.',
-       '켜진 분류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 분류기가 없으면 전역 기본 분류. 새 워크스페이스는 켠 채로 시작(#4052).');
-    UPDATE org_cron SET label='카테고리 붙이기 (상시 세션 주입, #982)'
-     WHERE id='classify-unmapped-knowledge' AND label='미분류 지식 LLM 분류 (상시 세션 주입, #982)';
-  `);
-  // #177 아웃바운드 푸시 잡 — external_outbox(우리 편집)→ClickUp. 우리 DB=master 반영. params.system='clickup'(run-push 는 clickup 전용).
-  //  검증 전이라 기본 enabled=false — 수동 run-push 1회 확인 후 관리탭/DB 로 활성화. 별도 INSERT(params 컬럼 포함).
-  await pool.query(`
-    INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, note) VALUES
-      ('push-clickup','ClickUp 아웃바운드 푸시 (우리 편집→ClickUp)','connector_push','{"system":"clickup"}'::jsonb,120,false,
-       'external_outbox(pending) 드레인 → ClickUp create/update/delete. 로컬 편집을 미러에 반영(멱등, 부모 미푸시면 다음 틱 수렴). 검증 후 enabled=true.'),
-      ('push-wiki-notion','위키 아웃바운드 푸시 (산출 지식→노션 피드, #976)','wiki_push','{}'::jsonb,600,false,
-       '등록 노션 feed_target(category_feed N:M 매핑)으로 정본·authored 지식을 피드 카드로 투영. 옵트인: 매핑 없으면 무동작. 멱등(content_hash skip). 피드 DB 부트스트랩+exclude_pages 등록·라이브 E2E 검증 후 enabled=true.')
-    ON CONFLICT DO NOTHING;
-  `);
-  // #177 #6d 인바운드 싱크 잡 — ClickUp→우리, external_base 3-way 머지(name/desc/status_category). 충돌=우리 DB master.
-  //  검증 전 기본 enabled=false. 아웃바운드(push-clickup)와 함께 가동하면 <5분 양방향 항상 싱크.
-  await pool.query(`
-    INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, note) VALUES
-      ('sync-clickup','ClickUp 인바운드 싱크 (ClickUp→우리, 3-way 머지)','connector_sync','{"system":"clickup"}'::jsonb,240,false,
-       'run-sync clickup — 컨테이너 Task 당겨 external_base 3-way 머지(theirs==base→ours, ours==base→theirs, 충돌→ours). 검증 후 enabled=true.')
-    ON CONFLICT DO NOTHING;
-  `);
-  // #1289 자료 증류 잡 — ⚠ **여기서 시드하지 않는다.** 이 잡이 어느 박스에도 없어서 증류가 0이었으니(고객사 A 실측:
+  // 기본 잡 — 무엇을 심고 옛 기본 글을 무엇으로 바꿀지는 앱의 예약 선언(seeds · retext)이 정한다.
+  //  없을 때만 만들고(운영자가 바꾼 주기 · 켬 · 이름을 지킨다), 글은 옛 기본값 그대로일 때만 바꾼다. 번호와 종류는 바꾸지 않는다.
+  for (const s of jobSeeds("boot")) await pool.query(
+    `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, note) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7) ON CONFLICT DO NOTHING`,
+    [s.id, s.label, s.action, JSON.stringify(s.params ?? {}), s.interval_sec, s.enabled, s.note]);
+  for (const r of jobs.flatMap((job) => job.retext ?? [])) await pool.query(
+    r.column === "label" ? `UPDATE org_cron SET label=$1 WHERE id=$2 AND label=ANY($3::text[])` : `UPDATE org_cron SET note=$1 WHERE id=$2 AND note=ANY($3::text[])`,
+    [r.now, r.id, r.was]);
+  // #1289 자료 증류 잡 — ⚠ **부팅 때 심지 않는다**(선언은 새 워크스페이스에만 심는다). 이 잡이 어느 박스에도 없어서 증류가 0이었으니(고객사 A 실측:
   //  10,900건 중 13건) 시드가 자연스러워 보이지만, 그러면 이 릴리스가 **롤백 불가**가 된다:
   //  시드 행의 action('distill_sources_headless')은 구버전 코드의 org_cron_action_chk 허용목록에 없다 →
   //  구버전으로 되돌려 기동하면 위 DROP+ADD CONSTRAINT 가 그 행을 검증하다 실패해 **게이트웨이가 아예 안 뜬다**.
@@ -269,6 +231,10 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  수명: sweep 이 관측할 때마다 덮어쓴다(관측 못 한 세션은 **안 건드린다** — 모름을 덮으면 안다가 모름이 된다). 판이 새로 서면(upsert) 지운다.
   //  우선순위: end_note.why 가 있으면 그게 이긴다(끝낸 자리가 적은 확정 사실). 이 칸은 end_note 가 빌 때의 폴백이다. NULL = 아직 한 번도 관측 못 함.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS last_run_state JSONB;`);
+  // #6933 — 웍스의 기본 담당이 바뀌기 전에 연 대화를 계속 맡는 담당(에이전트 key). 담당을 저장하지 않은 대화는 기본 담당을 따르므로, 적어 두지 않으면
+  //  다음 요청부터 바뀐 담당이 이전 담당의 글과 기억이 실린 원문을 그대로 이어받는다. 기본 담당을 바꿀 때 적는다(v6/record/default-agent-choice.ts).
+  //  실행 설정을 저장한 대화는 거기에 담당이 있어(org_session_assets) 이 칸을 읽지 않는다. NULL = 지금의 기본 담당을 따른다.
+  await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS held_agent TEXT;`);
   // #6915 — 서버가 붙인 리브 세션의 옛 이름을 지금 이름으로. 글자가 똑같은 것만 고친다(사람이 지은 이름은 안 맞는다). 멱등.
   for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_session_state SET label=$2 WHERE label=$1", [was, now]);
 

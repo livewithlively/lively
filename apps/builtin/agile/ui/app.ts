@@ -33,7 +33,7 @@ const VIEW_KEY = 'lively_agile_view';
 
 // ── 주소 ────────────────────────────────────────────────────────────────────────────────────────
 let cur: { center: HTMLElement; segs: string[]; params: URLSearchParams; host: HTMLElement | null; tab: Tab } | null = null;
-export function tabOf(segs: readonly string[]): Tab {
+function tabOf(segs: readonly string[]): Tab {
   const t = segs[1];
   return t === 'scrum' || t === 'retro' || t === 'backlog' ? t : 'plan';
 }
@@ -542,6 +542,8 @@ function mountEd(e: Ed): void {
   const person = (t: string): PersonLite | undefined => people.find((p) => p.id === t);
   const nameOf = (t: string): string => known.get(t)?.name ?? person(t)?.name ?? t.replace(/^agent:/, '');
   const faceOf = (t: string): HTMLElement => { const o = known.get(t), p = person(t); return o ? face(o) : p ? personFace(p.id, 'aj-av', p.name) : face(null); };
+  //  멈췄거나 물러난 에이전트에게는 새로 맡길 수 없다. 이미 맡고 있으면 그대로 보인다.
+  const canTake = (p: PersonLite): boolean => p.active !== false || p.id === e.now.owner;
   const personOpt = (p: PersonLite): { value: string; label: string } => ({ value: p.id, label: p.kind === 'agent' ? `${p.name}(에이전트)` : p.name });
   //  명부에 없는 쪽(구성원으로 이어지지 않은 에이전트 · 나간 사람)이 맡고 있으면 그 줄을 더해 둔다 — 안 그러면 고르기 칸이 «없음» 으로 보인다.
   const strayOwner = e.now.owner && !person(e.now.owner) ? [{ value: e.now.owner, label: known.get(e.now.owner)?.kind === 'agent' ? `${nameOf(e.now.owner)}(에이전트)` : nameOf(e.now.owner) }] : [];
@@ -580,14 +582,14 @@ function mountEd(e: Ed): void {
     ownerCell = cell('쌓은 사람', el('div', { class: 'aj-bl-by' }, el('span', { class: 'aj-who aj-pl-who' }, stackerFace(by), by.name), on ? el('span', { class: 'aj-bl-age' }, `${mmdd(on)}에 적음`) : null),
       el('small', {}, '맡을 사람은 주기에 추가한 뒤 계획 탭에서 정해요.'));
   } else {
-    const ownerSel = select([{ value: '', label: '맡은 사람 없음' }, ...people.map(personOpt), ...strayOwner], e.now.owner, (v) => {
+    const ownerSel = select([{ value: '', label: '맡은 사람 없음' }, ...people.filter(canTake).map(personOpt), ...strayOwner], e.now.owner, (v) => {
       e.now.owner = v;
       e.now.with = e.now.with.filter((t) => t !== v);   // 맡은 사람이 되면 함께 하는 사람에서는 빠진다(서버도 그렇게 읽는다)
       remount();
     }, '맡은 사람');
     //  함께 하는 사람(#6081) — 같은 칸에서 칩을 빼고 더한다. <label> 로 감싸지 않는다(label 안을 누르면 첫 단추가 눌린다).
     const taken = new Set([e.now.owner, ...e.now.with]);
-    const addSel = select([{ value: '', label: e.now.with.length ? '더하기' : '함께 하는 사람 더하기' }, ...people.filter((p) => !taken.has(p.id)).map(personOpt)], '',
+    const addSel = select([{ value: '', label: e.now.with.length ? '더하기' : '함께 하는 사람 더하기' }, ...people.filter((p) => !taken.has(p.id) && canTake(p)).map(personOpt)], '',
       (v) => { if (v) { e.now.with = [...e.now.with, v]; remount(); } }, '함께 하는 사람 더하기');
     addSel.classList.add('aj-md-withadd');
     if (e.now.with.length) addSel.classList.add('aj-md-withadd-sm');
@@ -1402,7 +1404,7 @@ export async function renderAgileApp(center: HTMLElement, segs: string[], params
   if (!featureOn('agile')) {
     cur = null;
     replaceKids(center, el('div', { class: 'aj-page ds3' }, el('main', { class: 'aj-scroll' }, el('div', { class: 'aj-wrap' }, el('div', { class: 'aj-card aj-emptybox' },
-      el('h2', {}, '이 워크스페이스는 애자일 앱을 꺼 두었어요'), el('p', {}, '관리자가 다시 켜면 쓸 수 있어요. 앞서 남긴 기록은 그대로 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
+      el('h2', {}, '이 워크스페이스는 계획을 꺼 두었어요'), el('p', {}, '관리자가 다시 켜면 쓸 수 있어요. 앞서 남긴 기록은 그대로 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
     return;
   }
   const tab = tabOf(segs);

@@ -152,7 +152,7 @@ let omniIcon = null, binProjIcon = null;
 let pjv = null, dash = null;
 {
   ok(/glyph\('projNone', 'v2-ptl-ic'\), el\('span', \{ class: 'n', text: NO_PROJECT_NAME \}\)/.test(SIDE), "Q3 사이드바 「기타 (미분류)」 줄 = 점선 원");
-  ok(/glyph\(p \? 'proj' : 'projNone', 'v2-pj-ic'\)/.test(cut(SIDE, "function projRow(", "\n}\n")), "Q3 프로젝트 트리의 「프로젝트 없는 세션」 줄 = 점선 원, 프로젝트 줄 = 과녁");
+  ok((SIDE.match(/l\.pid \? glyph\(projGlyph\(16\), 'v2-ptl-ic'\) : glyph\('projNone', 'v2-ptl-ic'\)/g) || []).length === 2, "Q3 세션 목록 · 세션 이력 사이드바의 「프로젝트 없음」 줄 = 점선 원, 프로젝트 줄 = 과녁");
   pjv = await loadWithStubs("web/projects/icons.ts");
   ok(!!pjv && typeof pjv.pjvBundleIcon === "function", "Q3 클래식 아이콘 모듈을 값으로 부를 수 있다");
   if (pjv && pjv.pjvBundleIcon) {

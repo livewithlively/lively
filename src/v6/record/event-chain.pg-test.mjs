@@ -96,6 +96,19 @@ await policyWorld("event_chain",async ({ W1,W2,sql,inW,record,chk,define,attempt
     chk("호출 원인이 불분명하거나 사용자 동의가 없으면 거절하고 서버가 요청으로 결과를 받지는 못한다",
       [noConsent,...denied].every(r=>r.status===403));
   }
+  // 원인마다 받을 수 있는 업무가 다 찬 상황은 같은 원인의 행으로 만든다.
+  await sql(W1,`INSERT INTO agent_event_queue(id,app_id,app_install,app_version,sender,agent_key,trigger_key,trigger_revision,duty_key,
+      source_ref,signal,duty_version,available_at,expires_at,state,chain_root)
+    SELECT 'full-'||n,'publisher','x','1.0.0','sp','filler','filler',1,'work-'||n,'full-'||n,'{}','x',now(),now(),'canceled',$1
+    FROM generate_series(1,32) n`,[accepted.chain_root]);
+  const full=await emit("confirmed","full-1",parent);
+  const blocked=async agent=>Object.fromEntries((await inW(W1,()=>record.call("agent_triggers",{surface:"web",member:"sp",asker:"sp"},{agent})))
+    .blocked.map(b=>[b.trigger+" "+b.reason,b.count]));
+  const [editorBlocked,reviewerBlocked]=[await blocked("editor"),await blocked("reviewer")];
+  chk("순환, 연쇄 단계, 한 원인의 건수로 시작하지 못한 호출을 이유별로 남긴다",!full.ids.length &&
+    JSON.stringify(editorBlocked)===JSON.stringify({"loop 같은 원인에서 이미 맡은 업무라 다시 시작하지 않았습니다.":1}) &&
+    Object.keys(reviewerBlocked).length===2 && reviewerBlocked["end 최대 연쇄 단계를 넘어 시작하지 않았습니다."]===5 &&
+    reviewerBlocked["end 한 원인에서 시작할 수 있는 업무 32건이 모두 차서 시작하지 않았습니다."]===1,[editorBlocked,reviewerBlocked]);
   await sql(W1,"UPDATE agent_event_queue SET created_at=created_at-interval '65 seconds' WHERE id=ANY($1)",[seed.ids]);
   const later=await emit("published","post-3");
   chk("중복 금지 시간이 지난 별도 사건을 받는다",later.ids.length===2);

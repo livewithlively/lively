@@ -569,20 +569,79 @@ try {
     const bad = await api("/source_artifact",{source_id:"bad"});
     chk("O2 도구만 있었던 자료 원문도 실제 API에서 인자 검사",bad.status===400 && bad.data.code==="bad_args",bad.status);
     const pair = "paired-tasks";
-    const definitions = [T("paired_lookup", {input:CRM[0].input}), T("paired_write",{level:"L1",input:CRM[1].input})];
+    const definitions = [T("paired_lookup", {input:CRM[0].input}), T("paired_write",{level:"L1",input:CRM[1].input}),
+      T("paired_field",{level:"L1",input:{type:"object",properties:{lively_request_id:{type:"string"}},required:["lively_request_id"]}})];
     await install(pair,"업무 시험",definitions);
     const before = await api("?name=paired_lookup");
     chk("O3 동의 전에는 설치 앱의 실행 규격과 판을 내보내지 않는다",
       before.data.operations?.[0]?.consent===false && !before.data.operations[0].contract && !before.data.operations[0].input);
-    await grant("alice",pair);
+    // 같은 연결 안에서 동의가 생기면 앱 입력과 추가한 재시도 번호를 구별해야 한다.
+    process.env.LIVELY_MCP_SESSIONED = "1";
+    const openBefore = await mcp(tok.alice), memberBefore = await mcp(owner);
+    try {
+      const listed = toolMap(await openBefore.list()).get("paired_field");
+      const retained = openBefore.session();
+      chk("K8 동의 전에는 추가 입력과 앱의 입력을 모두 숨긴다",
+        !!retained && !!listed && Object.keys(listed.inputSchema?.properties ?? {}).length===0);
+      await grant("alice",pair);
+      for (const [channel,client] of [["외부 연결",openBefore],["일반 구성원",memberBefore]]) {
+        const contact = client.session();
+        const advertised = await client.call("app_operations",{name:"paired_field"});
+        const number = JSON.parse(textOf(advertised)).operations?.[0]?.requestKey?.mcpArgument;
+        const format = {lively_request_id:"업무 번호",[number]:client===openBefore ? "fresh.one" : "fresh.two"};
+        const count = calls.length;
+        const first = await client.call("paired_field",format);
+        const second = await client.call("paired_field",format);
+        chk("K9 "+channel+"을 유지한 채 동의하면 번호를 읽고 재전송을 한 번만 처리한다",
+          contact && contact===client.session() && number==="lively_request_id_2" && !first.thrown && !first.isError &&
+          second.isError && second._meta?.["lively/code"]==="request_finished" && calls.length===count+1 &&
+          J(calls.at(-1).args)===J({lively_request_id:"업무 번호"}),
+          [first.isError,second.isError,calls.length-count]);
+      }
+    } finally {
+      await openBefore.close(); await memberBefore.close(); delete process.env.LIVELY_MCP_SESSIONED;
+    }
     const find = async name => (await api("?name="+name)).data.operations[0];
     const spec = async (name,args) => {
       const {app,contract,release}=await find(name);return {app,name,contract,release,arguments:args};
     };
     const lookup=await spec("paired_lookup",{q:"연결"}), a=await api("/apps/read",lookup), b=await ops.call(lookup.name,lookup.arguments);
     chk("O4 설치한 앱의 조회와 응답이 두 경로에서 일치",a.status===200 && !b.isError && textOf(a.data)===textOf(b),a.status);
+    const write=await spec("paired_write",{kind:"add"});
+    const connected = await find(write.name), forms=toolMap(await ops.list());
+    const field=connected.requestKey?.mcpArgument;
+    chk("K1 동의한 앱의 쓰기에는 번호를 적는 칸이 있고 조회에는 없다",
+      field==="lively_request_id" && forms.get(write.name)?.inputSchema.properties?.[field]?.type==="string" &&
+      !forms.get(lookup.name)?.inputSchema.properties?.[field],field);
+    const start=calls.length;
+    const missing=await api("/apps/write",write);
+    const bare=await ops.call(write.name,write.arguments), wrapped=await ops.call("app_operation_write",write);
+    chk("K2 설치 앱의 변경 API와 두 도구는 번호 없이 실행하지 않는다",
+      missing.status===400 && missing.data.code==="invalid_request_key" && bare.isError && wrapped.isError &&
+      calls.length===start,[missing.status,bare.isError,wrapped.isError,calls.length-start]);
+    const mismatch=await api("/apps/write",{...write,request_id:"x"},{"Idempotency-Key":"y"});
+    const both=await ops.call(write.name,{kind:"add",lively_request_id:"x"},{"lively/idempotencyKey":"y"});
+    chk("K3 한 요청에 서로 다른 번호를 보내도 실행하지 않는다",
+      mismatch.status===400 && both.isError && calls.length===start,[mismatch.status,both.isError,calls.length-start]);
+    const long="r".repeat(128), count=calls.length;
+    const short=await api("/apps/write",{...write,request_id:"k"});
+    const another=await ops.call(write.name,{kind:"add",lively_request_id:long});
+    const duplicate=await ops.call("app_operation_write",{...write,request_id:long});
+    chk("K4 같은 본문도 번호가 다르면 두 번 처리하고 같은 번호의 재전송은 거절한다",
+      short.status===200 && !another.isError && !another.thrown && duplicate.isError && calls.length===count+2 &&
+      calls.slice(count).every(c=>J(c.args)===J(write.arguments)),[short.status,duplicate.isError,calls.length-count]);
+    const collision=await find("paired_field"), beforeCollision=calls.length;
+    const saved=await ops.call("paired_field",{lively_request_id:"앱의 값",lively_request_id_2:"keep.1"});
+    chk("K5 앱의 기존 인자 이름을 보존하고 중복 방지용 별도 번호는 앱에 넘기지 않는다",
+      collision.requestKey?.mcpArgument==="lively_request_id_2" && !saved.isError && !saved.thrown &&
+      calls.length===beforeCollision+1 && J(calls.at(-1)?.args)===J({lively_request_id:"앱의 값"}),calls.length-beforeCollision);
+    const external=await mcp(tok.alice), beforeExternal=calls.length;
+    const oldCall=await external.call(write.name,write.arguments);
+    await external.close();
+    chk("K6 세션 없는 기존 외부 OAuth의 직접 호출은 번호가 없어도 유지한다",
+      !oldCall.isError && !oldCall.thrown && calls.length===beforeExternal+1,calls.length-beforeExternal);
     const wrong = await api("/apps/read",{...lookup,arguments:{}}), n=calls.length;
-    const write=await spec("paired_write",{kind:"add"}), reject=await api("/apps/read",write);
+    const reject=await api("/apps/read",write);
     chk("O5 필수 인자 생략·읽기에서 쓰기 거절, 실행 0회",wrong.status===400 && reject.status===403 && calls.length===n,[wrong.status,reject.status]);
     const key="first-attempt", [one,two] = await Promise.all([api("/apps/write",write,{"Idempotency-Key":key}),
       ops.call(write.name,write.arguments,{"lively/idempotencyKey":key})]);
@@ -594,6 +653,10 @@ try {
       changed.status===409 && changed.data.code==="request_conflict" && calls.length===n+1,[repeat.status,changed.status]);
     await revoke("alice",pair);
     const lost = await api("/apps/read",lookup);
+    const oldKey=await api("/apps/write",{...write,request_id:key});
+    const newKey=await ops.call(write.name,{kind:"add",lively_request_id:"later"});
+    chk("K7 동의 철회가 처리 이력과 새 쓰기보다 앞선다",oldKey.status===403 && newKey.isError &&
+      newKey._meta?.["lively/code"]==="consent_required" && calls.length===n+1,[oldKey.status,newKey.isError,calls.length-n]);
     chk("O8 동의 철회 뒤 기존 호출은 재실행하지 않는다",lost.status===403 && calls.length===n+1,lost.status);
     await grant("alice",pair);
     await install(pair,"수정한 업무 시험",definitions);

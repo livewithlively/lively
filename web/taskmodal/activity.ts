@@ -1,9 +1,10 @@
 // taskmodal/activity.ts — #1313 R56: web/taskmodal.ts 섹션 분할 ⑦(Activity 패널).
 //  검색·구독·필터 헤더 · 피드(댓글 카드+시스템 이벤트, 노이즈 필드 접기) · 작성기(전송·Enter).
-import { api, el, personFace, relTime, renderMarkdown, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, personDisplayName, personFace, relTime, renderMarkdown, toast } from '../core.js';
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
 import { PJV_PRIORITY, pjvStatusMeta } from '../projects/status.js';
+import { pjvAssignees } from '../projects/task-controls.js';
 import { pjvtmComposerToolbar, pjvtmEmojiPicker, pjvtmIcon, pjvtmWireFileLinks } from './composer.js';
 
 // ── 우측(Activity) — 클릭업식: 댓글 카드(반응·Reply) + 시스템 이벤트(불릿·우측 시간) + 작성기(툴바). ──
@@ -119,26 +120,27 @@ function pjvtmComment(f, cctx) {
 }
 function pjvtmEvent(f) {
   const name = f.display_name || f.actor || '시스템';
-  let txt: any;
-  if (f.field === 'created') txt = '태스크를 생성';
-  else if (f.field === 'description') txt = '설명을 수정';
-  else {
+  const say = (): string => {
+    if (f.field === 'created') return '태스크를 생성';
+    if (f.field === 'description') return '설명을 수정';
     const tv = pjvtmEventVal(f.field, f.to);
-    if (f.to == null) txt = f.label + ' 해제';
-    else txt = f.label + ' → ' + tv;
-  }
+    return tv === '' ? f.label + ' 해제' : f.label + ' → ' + tv;
+  };
+  const txt = el('span', { class: 'pjv-tm-ev-txt', text: ' ' + say() });
+  //  이름 명부를 아직 읽지 못했으면 번호로 보인다. 다 읽은 뒤 이름으로 바꾼다.
+  if (f.field === 'assignee' && pjvAssignees({ assignee: f.to }).some((id: string) => !personDisplayName(id))) void loadPeopleAvatars().then(() => { txt.textContent = ' ' + say(); });
   return el('div', { class: 'pjv-tm-ev' },
     el('div', { class: 'pjv-tm-ev-main' },
       el('span', { class: 'pjv-tm-ev-dot', text: '•' }),
       el('span', { class: 'pjv-tm-ev-who', text: name }),
-      el('span', { class: 'pjv-tm-ev-txt', text: ' ' + txt })),
+      txt),
     el('span', { class: 'pjv-tm-ev-time', text: (typeof relTime === 'function' ? relTime(f.ts) : f.ts) }));
 }
 function pjvtmEventVal(field, v) {
   if (v == null || v === '') return '';
   if (field === 'status') return (pjvStatusMeta(v).label) || v;
   if (field === 'priority') return (PJV_PRIORITY[v] && PJV_PRIORITY[v].label) || v;
-  if (field === 'assignee') return v;
+  if (field === 'assignee') return pjvAssignees({ assignee: v }).map((id: string) => personDisplayName(id) || id).join(', ');
   return String(v);
 }
 

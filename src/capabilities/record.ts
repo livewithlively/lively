@@ -12,10 +12,12 @@ import { HttpError } from "./rest-util.js";
 import { addRecordSpecs, RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
+import { memoryScopeOf, opinionsToAnswer } from "./knowledge/memory.js";
 import { call, allowInputs } from "../v6/record/index.js";
 import { addRecordTables, recordDefinition, type Def } from "../v6/record/service.js";
 import { dataPolicy } from "../db/app-data.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
+import { ANSWER_OPINION } from "../v6/record/run-instructions.js";
 
 type Kind = "number" | "boolean" | "string" | "array" | "object";
 /** zod 타입 → REST 가 글자로 받은 값을 무엇으로 읽을지(선택 · 설명 래핑은 벗긴다). */
@@ -84,7 +86,7 @@ function capOf(spec: RecordToolSpec): Capability {
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    scope: spec.tool === "agent_connection_set" ? "admin" : "memory",
+    scope: spec.admin ? "admin" : "memory",
     mutates: spec.kind === "write",
     input: spec.input,
     strictInput: true,
@@ -98,6 +100,7 @@ function capOf(spec: RecordToolSpec): Capability {
         await requireAgentRecord();
         const actor = await recordCtxOf(user, ctx, {
           askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final",
+          withStartText: spec.tool === "agent_brief",
         });
         if (["plan_cycle_set", "plan_item_set", "plan_item_link"].includes(spec.tool)) {
           if (!permits(user, "memory", { perm: "content", level: "write" }))
@@ -114,9 +117,21 @@ function capOf(spec: RecordToolSpec): Capability {
           if (!permits(user, "memory", { perm: "pipeline", level: spec.tool === "agent_retirement" ? "read" : "write" }))
             throw new HttpError(403, "이 연결을 확인하거나 바꿀 권한이 없습니다.");
         }
+        if (!actor.agent && ["agent_trigger_preview","agent_trigger_set"].includes(spec.tool) && String(input?.trigger).startsWith("slack:")
+          && !permits(user, "memory", { perm: "pipeline", level: spec.kind }))
+          throw new HttpError(403, "이 연결을 확인하거나 바꿀 권한이 없습니다.");
+        //  고정 기억은 본인의 독립 실행에만 싣는다(대화 상대의 개인 기억은 시작 글이 따로 싣는다).
+        if (user.run && (spec.tool === "agent_brief" || (spec.tool === "decision_record" && input?.state === "final"))) {
+          const memory = await memoryScopeOf(user, ctx);
+          if (memory && !memory.personal) actor.memory = memory;
+        }
         const out = await call(spec.tool, actor, input ?? {});
+        //  답하는 법은 시작 글에 이미 있으면 건수만 준다.
+        const opinions = spec.tool === "agent_brief" ? await opinionsToAnswer(user, ctx) : 0;
+        if (opinions) return { ...(out as object), memory_feedback: { unanswered: opinions, ...(actor.start_text?.includes(ANSWER_OPINION) ? {} : { next: ANSWER_OPINION }) } };
         if (spec.tool === "agent_triggers" && !permits(user, "memory", { perm: "pipeline", level: "read" }))
-          return { ...(out as object), connections: [],connection_revision:undefined };
+          //  에이전트는 자기에게 배정된 슬랙 호출만 받는다. 사람에게는 다리를 볼 권한이 있을 때 보인다.
+          return { ...(out as object), ...(actor.agent ? {} : { slack: [] }), connections: [],connection_revision:undefined };
         //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).
         return spec.tool === "agent_overview" && !permits(user, "memory", { perm: "pipeline", level: "read" }) ? { ...(out as object), duties: [] } : out;
       }

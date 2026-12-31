@@ -14,8 +14,8 @@
 //  (슬랙은 대화별 허용, 토큰형은 발급 안내) 그걸 목록에 다 펴면 12개가 스크롤 3배가 된다. 상세는 그 앱에
 //  대한 **모든 것이 있는 한 자리**다: 지금 상태 · 무엇을 허용하는지 · 설정 · 연결/해제.
 import {
-  aiOffConfirm, api, chatgptWhat, collectorPeriod, collectorSettingsHref, intervalName, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
-  openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, repositoryNotice, reposPanel, routeCollects, routeLinked,
+  aiOffConfirm, api, chatgptWhat, COLLECT_KINDS, collectorPeriod, collectorSettingsHref, intervalName, kindOn, SINCE_OPTS, sinceValue, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
+  openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, reposPanel, routeCollects, routeLinked,
   rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, tokenCheckOf, wireOwnAiSteps,
 } from '@lively/shell';
 import { confirmDialog, el, errorNote, iconPath, overlay, relTime, skeleton, sv, svcTile, toast, uiText } from '@lively/ui';
@@ -234,8 +234,6 @@ function codeRepoSects(codeHost: string): { nodes: HTMLElement[]; load: () => Pr
   ];
   const load = async (): Promise<void> => {
     panel.replaceChildren(skeleton('저장소를 불러오는 중'));
-    const notice = await repositoryNotice();
-    if (notice) { panel.replaceChildren(el('p', { class: 'v2-empty', text: notice })); return; }
     let data: any;
     try { data = await adminData(); }
     catch (e) { panel.replaceChildren(errorNote(e, '저장소를 불러오지 못했습니다')); return; }
@@ -828,7 +826,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  모을 범위 — 줄 아래에 접어 둔다. 범위를 정해야 시작하는 상태면 펴 둔다.
   const needScope = !!connApp && rowView(connApp).collectionOff === true;
   const scopeBox = el('details', { class: 'cn-rt-more', id: 'cn-collect-sect', ...(needScope ? { open: 'open' } : {}) },
-    el('summary', { text: '무엇을 · 얼마나 자주 가져올지 정하기' }), collect.box) as HTMLDetailsElement;
+    el('summary', { text: '무엇을 · 얼마나 자주 가져올지' }), collect.box) as HTMLDetailsElement;
   if (collect.quiet) scopeBox.hidden = true;   // 지금 켤 수 없는 줄 — 빈 범위 칸을 펴 보이지 않는다
   const collectSection = el('section', { class: 'cn-sect', id: 'cn-tool', tabindex: '-1', 'aria-label': '수집 설정' },
     sectHead(parts?.connect ? '2' : '1', needScope ? '수집 설정' : '켜고 끄기',
@@ -846,7 +844,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       el('b', { class: 'cn-more-h', text: gptRoute ? `내 ChatGPT 계정으로 ${chatgptWhat(gptRoute, svc.label)} 모으기` : '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
   }
   moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '누가 보나요' }), whos));
-  if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 위키를 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
+  if (outbound) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-out' }, el('b', { class: 'cn-more-h', text: svc.key === 'notion' ? '우리 지식을 노션으로 내보내기' : '우리 프로젝트를 ClickUp으로 내보내기' }), outbound));
   if (bridgeBox) moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-bridge' }, el('b', { class: 'cn-more-h', text: '슬랙에서 앱 부르기' }), bridgeBox));
   if (parts?.admin) moreKids.push(parts.admin);
   if (gone) moreKids.push(gone);
@@ -1035,7 +1033,7 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
       await paint();
     };
     //  #2243 — 채널도 여기서 고른다. 종전엔 관리탭 수집기 설정에만 있었고, 검색 모드(개인 연결)에는 포함 지정 자체가 없었다.
-    const scopeNode = scopeChooser('slack', { channels: String(s.channels ?? '') }, true, async (sc) => {
+    const scopeNode = (): HTMLElement => scopeChooser('slack', { channels: String(s.channels ?? '') }, true, async (sc) => {
       try {
         await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: true, channels: sc.channels ?? '' }) });
         toast(String(sc.channels ?? '').trim() ? '가져올 채널을 저장했습니다' : '전체 공개 채널을 가져옵니다');
@@ -1044,8 +1042,9 @@ function slackTeamCollectCard(onState: CollectState): CollectFace {
     });
     const chanExtra = collectSettings({
       key: 'slack',
-      s: { ...s, scope: {}, collector_id: s.search?.collector_id ?? null, enabled: !!s.search?.enabled },
-      scopeNode: setRow('어디서', '가져올 대화', [scopeNode]),
+      //  봇이 켜져 있으면 수집기가 둘이다 — 번호를 주지 않아 두 수집기가 함께 보이는 목록을 연다.
+      s: { ...s, scope: { channels: s.channels }, collector_id: s.search?.collector_id ?? null, enabled: !!s.search?.enabled, two: !!s.bot?.enabled },
+      scopeNode: () => setRow('어디서', '가져올 대화', [scopeNode()]),
       since: String(s.backfill_since ?? ''),
       save: async (patch) => {
         try {
@@ -1236,16 +1235,6 @@ function scopeChooser(app: string, cur: Record<string, string>, enabled: boolean
 //  서버는 원래 수집기별로 갖고 있었다(org_collector.sync_interval_sec → 크론 collector-<id>) — 막혀 있던 건
 //  멤버 창구뿐이라 이번에 뚫었다. 종류(include_*)·언제부터(backfill_since)도 커넥터가 이미 읽는 config 키다.
 
-/** 앱이 «무엇을» 고르게 하는 종류 — 값은 config 키. 없는 앱은 그 줄을 «전부» 한 줄로 대신한다. */
-//  dflt — 저장값이 없을 때 화면이 보일 값(커넥터 기본값과 짝). 비면 'on'. Zotero 의 전문 색인·자동 태그는 기본 꺼짐이다.
-const COLLECT_KINDS: Record<string, { always: string; opts: Array<{ id: string; label: string; dflt?: 'on' | 'off' }> }> = {
-  github: { always: '이슈 대화', opts: [{ id: 'include_prs', label: 'PR 리뷰 대화' }, { id: 'include_releases', label: '릴리스 노트' }] },
-  gitlab: { always: '이슈 대화', opts: [{ id: 'include_mrs', label: 'MR 리뷰 대화' }, { id: 'include_releases', label: '릴리스 노트' }] },
-  linear: { always: '이슈·댓글', opts: [{ id: 'include_documents', label: 'Linear 문서' }] },
-  zotero: { always: '서지·초록·손으로 단 태그', opts: [
-    { id: 'include_annotations', label: '하이라이트·코멘트' }, { id: 'include_notes', label: '노트' },
-    { id: 'include_fulltext', label: '본문 색인', dflt: 'off' }, { id: 'include_auto_tags', label: '자동 태그', dflt: 'off' }] },
-};
 /** «언제부터» 를 지원하는 앱(커넥터가 backfill_since 를 since 하한으로 쓴다). */
 const HAS_BACKFILL = new Set(['github', 'gitlab', 'linear', 'slack', 'outlook']);
 /** 자료함에 들어가는 kind — src/v6/mirror/mirror-source.ts 의 sourceKindOf 와 같은 표. ClickUp 은 프로젝트 미러라 없다. */
@@ -1255,7 +1244,6 @@ export const COLLECT_KIND_OF: Record<string, string> = {
 };
 /** kind 를 다른 앱과 나눠 쓰는 앱의 system(#4211 — email 은 Gmail·Outlook 이 같이 쓴다). 자료 수를 셀 때 좁힌다. */
 const COLLECT_SYSTEM_OF: Record<string, string> = { outlook: 'outlook' };
-const SINCE_OPTS = [{ id: '30', label: '최근 30일' }, { id: '90', label: '90일' }, { id: '365', label: '1년' }, { id: '', label: '전부' }];
 
 /** 저장된 날짜 → 세그먼트 id(가장 가까운 눈금). 비어 있으면 «전부». */
 export function sinceBucket(iso: string): string {
@@ -1265,11 +1253,6 @@ export function sinceBucket(iso: string): string {
   let best = SINCE_OPTS[0];
   for (const o of SINCE_OPTS) { if (!o.id) continue; if (Math.abs(Number(o.id) - days) < Math.abs(Number(best.id) - days)) best = o; }
   return best.id;
-}
-/** 세그먼트 id → 저장할 날짜(YYYY-MM-DD). «전부»는 빈 문자열. */
-function sinceValue(id: string): string {
-  if (!id) return '';
-  return new Date(Date.now() - Number(id) * 86400000).toISOString().slice(0, 10);
 }
 const everyLabel = (sec: number | null): string => intervalName(sec || 1800);
 const collectorLink = (key: string, id?: number | null) =>
@@ -1281,24 +1264,52 @@ interface SettingsCtx {
   s: any;
   /** 바꾼 값을 저장한다 — 앱마다 창구가 달라(slack 은 최상위 키) 카드가 넘긴다. */
   save: (patch: Record<string, unknown>) => Promise<void>;
-  /** 범위 칸(어디서) — 이미 만들어 둔 노드. */
-  scopeNode: HTMLElement;
+  /** 범위 칸(어디서). 켜기 전에만 그린다 — 목록을 받아 오는 칸이다. */
+  scopeNode: () => HTMLElement;
   /** 지금 저장된 «언제부터»(YYYY-MM-DD 또는 ''). */
   since: string;
 }
 
-/** 네 줄을 만든다 — 앱이 못 하는 줄은 지우지 않고 사실을 말한다(틀이 흔들리면 앱마다 다른 화면이 된다). */
+/** 종류를 고를 수 없는 앱이 가져오는 것. */
+const whatText = (key: string): string => key === 'figma' ? '고른 파일의 코멘트를 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
+  : key === 'outlook' ? '메일 본문과 보낸 사람, 받는 사람을 가져옵니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.'
+  : isAiOnlyApp(key) ? '글 파일과 Word, Excel, PowerPoint, 한글 문서의 글을 가져옵니다. PDF와 그림은 이름과 주소만 가져옵니다.'
+  : key === 'clickup' ? '작업, 댓글, 시간 기록을 함께 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
+  : '대화와 올린 파일의 제목을 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.';
+const NO_SINCE = '처음에는 내가 볼 수 있는 것을 모두 가져오고, 그 뒤로는 바뀐 것만 가져옵니다. 시작 시점은 정할 수 없습니다.';
+/** 켜 둔 수집의 지금 값(#6933). 고치는 곳은 컴퍼니 브레인의 수집기 설정 하나다. */
+function collectSummary(c: SettingsCtx): HTMLElement[] {
+  const say = (text: string): HTMLElement => el('span', { class: 'cn-set-hint', style: 'margin-top:0', text });
+  const K = COLLECT_KINDS[c.key];
+  const picked = Object.entries(c.s.scope ?? {}).filter(([k]) => SUMMARY_SCOPE.has(k)).flatMap(([, v]) => String(v ?? '').split(/[\s,]+/)).filter(Boolean);
+  //  저장소 · 프로젝트 · 팀 · 채널은 이름이 곧 값이다. 나머지는 번호라 수만 적는다.
+  const named = ['github', 'gitlab', 'linear', 'slack'].includes(c.key);
+  const where = c.key === 'outlook' ? '연결한 내 메일함 전체입니다.' : !picked.length ? '전체'
+    : named ? picked.slice(0, 3).join(', ') + (picked.length > 3 ? ` 외 ${picked.length - 3}개` : '') : picked.length + '개';
+  return [
+    setRow('무엇을', '', [say(K ? [K.always, ...K.opts.filter((o) => kindOn(o, c.s.scope)).map((o) => o.label)].join(', ') : whatText(c.key))]),
+    setRow('얼마나 자주', '', [say(everyLabel(c.s.sync_interval_sec) + '마다')]),
+    setRow('언제부터', '', [say(HAS_BACKFILL.has(c.key) ? (c.since ? c.since + '부터' : '전부') : NO_SINCE)]),
+    setRow('어디서', '', [say(where)]),
+    setRow('바꾸기', '', [collectorLink(c.key, c.s.two ? null : c.s.collector_id)]),
+  ];
+}
+/** 고른 범위가 들어 있는 설정 키. */
+const SUMMARY_SCOPE = new Set(['channels', 'repos', 'projects', 'teams', 'file_keys', 'team_ids', 'include_list_ids', 'libraries', 'collections']);
+
+/** 켜기 전에 고르는 네 줄 — 앱이 못 하는 줄은 지우지 않고 사실을 말한다(틀이 흔들리면 앱마다 다른 화면이 된다). 켠 뒤에는 지금 값만 보인다. */
 function collectSettings(c: SettingsCtx): HTMLElement[] {
+  if (c.s.enabled && c.s.collector_id) return collectSummary(c);
   const rows: HTMLElement[] = [];
 
   // ① 무엇을
   const K = COLLECT_KINDS[c.key];
   if (K) {
-    const cur = new Set(K.opts.filter((o) => String(c.s.scope?.[o.id] ?? o.dflt ?? 'on') !== 'off').map((o) => o.id));
+    const cur = new Set(K.opts.filter((o) => kindOn(o, c.s.scope)).map((o) => o.id));
     rows.push(setRow('무엇을', '고른 종류만 가져옵니다', [
       el('div', { class: 'cn-chips' },
         el('span', { class: 'cn-chip on', style: 'cursor:default; opacity:.75' }, el('span', { text: K.always + ' (늘 모음)' })),
-        chipSet(K.opts, cur, (picked) => {
+        chipSet([...K.opts], cur, (picked) => {
           const patch: Record<string, string> = {};
           for (const o of K.opts) patch[o.id] = picked.has(o.id) ? 'on' : 'off';
           void c.save({ scope: patch });
@@ -1306,11 +1317,7 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
     ]));
   } else {
     rows.push(setRow('무엇을', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-      text: c.key === 'figma' ? '고른 파일의 코멘트를 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
-        : c.key === 'outlook' ? '메일 본문과 보낸 사람, 받는 사람을 가져옵니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.'
-        : isAiOnlyApp(c.key) ? '글 파일과 Word, Excel, PowerPoint, 한글 문서의 글을 가져옵니다. PDF와 그림은 이름과 주소만 가져옵니다.'
-        : c.key === 'clickup' ? '작업, 댓글, 시간 기록을 함께 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.'
-        : '대화와 올린 파일의 제목을 가져옵니다. 이 앱은 가져올 종류를 따로 고를 수 없습니다.' })]));
+      text: whatText(c.key) })]));
   }
 
   // ② 얼마나 자주
@@ -1343,11 +1350,11 @@ function collectSettings(c: SettingsCtx): HTMLElement[] {
       } })], '처음에는 내 라이브러리 전체를 가져오고, 그 뒤로는 바뀐 논문만 가져옵니다. 가져올 종류나 범위를 바꿨으면 눌러 주세요.'));
   } else {
     rows.push(setRow('언제부터', '', [el('span', { class: 'cn-set-hint', style: 'margin-top:0',
-      text: '처음에는 내가 볼 수 있는 것을 모두 가져오고, 그 뒤로는 바뀐 것만 가져옵니다. 시작 시점은 정할 수 없습니다.' })]));
+      text: NO_SINCE })]));
   }
 
   // ④ 어디서
-  rows.push(c.scopeNode);
+  rows.push(c.scopeNode());
   //  Zotero — 라이브러리 안에서 컬렉션으로 한 번 더 좁힌다(개인 라이브러리엔 연구와 무관한 자료가 섞이기 쉽다). 목록 고르기와 별개 칸이다.
   if (c.key === 'zotero') {
     const inp = el('input', { type: 'text', class: 'cn-scope-in', value: String(c.s.scope?.collections ?? ''),
@@ -1382,7 +1389,7 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     } else notes.push(T.off);
     //  #2243 — 범위는 목록에서 토글로 고른다(못 만들면 텍스트 칸으로 떨어진다).
     //  #4211 Outlook 은 고를 범위가 없다(내 메일함 하나) — 목록을 물을 창구도 없으니 사실만 말한다.
-    const scopeNode = key === 'outlook' ? el('span', { class: 'cn-set-hint', style: 'margin-top:0', text: '연결한 내 메일함 전체입니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.' })
+    const scopeNode = (): HTMLElement => key === 'outlook' ? el('span', { class: 'cn-set-hint', style: 'margin-top:0', text: '연결한 내 메일함 전체입니다. 지운 편지함, 정크, 임시 보관함은 가져오지 않습니다.' })
       : scopeChooser(key, (s.scope ?? {}) as Record<string, string>, !!s.enabled, async (sc) => {
       try {
         const r: any = await post({ enabled: true, scope: sc });
@@ -1393,7 +1400,7 @@ function memberTokenCollectCard(key: string, onState: CollectState): CollectFace
     });
     //  #2243 3차 — «무엇을·얼마나 자주·언제부터» 는 켜기와 무관하게 저장된다(꺼져 있어도 미리 정해 둘 수 있다).
     const extra: HTMLElement[] = collectSettings({
-      key, s, scopeNode: setRow('어디서', key === 'outlook' ? '가져올 메일' : SCOPE_NOUN[key] ? `가져올 ${SCOPE_NOUN[key]}` : '', [scopeNode]),
+      key, s, scopeNode: () => setRow('어디서', key === 'outlook' ? '가져올 메일' : SCOPE_NOUN[key] ? `가져올 ${SCOPE_NOUN[key]}` : '', [scopeNode()]),
       since: String(s.scope?.backfill_since ?? ''),
       save: async (patch) => {
         try {

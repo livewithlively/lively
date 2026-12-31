@@ -3,12 +3,25 @@
 import { z } from "zod";
 import { HttpError } from "../http-error.js";
 import type { Settings } from "./settings.js";
+import type { AssetSelection } from "./session-asset-plan.js";
+import { PRODUCT_KEYS } from "../apps/product-keys.js";
 
 const ids = z.array(z.string().trim().min(1).max(128).regex(/^[^\x00-\x1f]+$/)).max(256).optional();
+const productsOff = z.array(z.enum(PRODUCT_KEYS)).max(PRODUCT_KEYS.length).optional()
+  .describe("이 대화에서만 끌 기본 앱입니다. 기본 앱은 apps에 넣지 않아도 계속 씁니다.");
 export const sessionAssetChoices = z.object({
-  hooks: ids, skills: ids, subagents: ids, commands: ids, apps: ids,
+  hooks: ids, skills: ids, subagents: ids, commands: ids, apps: ids, apps_off: productsOff,
   tools: z.array(z.string().trim().regex(/^[a-zA-Z0-9_.-]{1,160}$/)).max(256).optional(),
 }).strict();
+
+export type SessionChoices = AssetSelection & { apps_off?: string[] };
+/** 끈 기본 앱은 고른 앱·도구와 따로 둔다. 앱 연결을 해제한 기록과 같은 표에 남긴다. */
+export function splitChoices(choices: SessionChoices = {}): { selection: AssetSelection; off: string[] } {
+  const { apps_off = [], ...selection } = choices;
+  if (apps_off.some(id => selection.apps?.includes(id)))
+    throw new HttpError(400, "한 대화에서 같은 앱을 연결하면서 끌 수 없습니다. apps와 apps_off 중 한 곳에만 넣어 주세요.");
+  return { selection, off: [...new Set(apps_off)] };
+}
 
 // 위탁 접수와 모의 실행이 같은 실행 위치·시간·필요량 범위를 사용한다.
 export const delegateOptions = z.object({
@@ -28,6 +41,7 @@ export const sessionPreferences = requestPreferences.extend({ notes:text(2000).o
 // 변경에서는 생략(유지), null(이 층의 선택 해제), [](전부 끔)가 다르다.
 export const changeAssets = z.object({
   hooks:ids.nullable(),skills:ids.nullable(),subagents:ids.nullable(),commands:ids.nullable(),apps:ids.nullable(),
+  apps_off:productsOff.nullable(),
   tools:sessionAssetChoices.shape.tools.nullable(),
 }).strict();
 export const changePreferences = z.object({

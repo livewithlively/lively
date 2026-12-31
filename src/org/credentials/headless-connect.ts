@@ -14,6 +14,7 @@
 //   · ★ «관리자» 는 헤드리스 경로의 한 벌(headlessAdminFor)로 잰다 — 토큰(세션)의 admin 이거나 **구성원의 실제 역할**이
 //     admin 이면 관리자다(데스크톱 기기 토큰엔 admin 이 없다 — 실측 2026-09-17). 정적·앱 토큰은 안 된다.
 import { dataStores } from "../../db/data-stores.js";
+import { jobKeys } from "../../apps/providers/jobs.js";
 import { HEADLESS_LABEL, HEADLESS_LOGIN_HARNESSES, HEADLESS_SECRET_KIND, isSetupTokenShaped, type HeadlessLoginHarness } from "../../terminal/headless-login-flow.js";
 import { parseCodexAuth } from "./codex-auth.js";
 import { PLAN_CHECK, PLAN_FIX } from "../../ai-accounts/choose.js";
@@ -281,7 +282,7 @@ async function defaultSetRunner(memberId: string, actor: string): Promise<void> 
 }
 
 /** 팀 자료를 정리하는 예약 작업 — 일반 에이전트 예약(agent_headless)은 만든 사람의 일이라 넣지 않는다. */
-export const CONTEXT_JOB_ACTIONS: readonly string[] = Object.freeze(["distill_sources_headless", "classify_knowledge_headless", "run_managers", "map_unmapped_headless"]);
+export const CONTEXT_JOB_ACTIONS: readonly string[] = Object.freeze(jobKeys((job) => job.teamRunner));
 
 async function clearContextJobRequesters(actor: string): Promise<number> {
   const { itemsPool } = await import("../../db/client.js");

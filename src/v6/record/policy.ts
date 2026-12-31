@@ -243,23 +243,26 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   const opening = explainGuide(guide, v.purpose as Purpose,
     details ? [...authored, { id: "업무 완료 기준과 답변 방식", body: details }] : authored,[role,style ?? ""]);
   const openings=opening.parts, skipped=new Set<GuidePart>();
+  const list = v.tools as string[];
+  const privateWork = i.mode==="autonomous" && identity.kind==="agent" && !i.requester.appId && !i.requester.outside &&
+    i.requester.trigger!=="message" && i.requester.trigger!=="app_call" &&
+    i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
+  const opinions = !preview && privateWork && list.includes("agent_memory_feedback")
+    ? await (await import("./memory-review.js")).unansweredFeedback(Number(agent.id), identity.memberId) : 0;
+  const memoryHint = (privateWork || personal) && list.includes("knowledge_search")
+    ? list.includes("knowledge_save") ? "write" : "read" : undefined;
   const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key, name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: style },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
     audience: i.audience, openings:texts, chosen:chosenTexts(guided), extra, confirms: !confirm.size ? null : unattended(i.requester) ? "sponsor" : "me",
-    likeMember,computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
+    likeMember,opinions,memory:memoryHint==="write",computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   // 자동 배정은 아직 계정이 정해지지 않았다. 어느 쪽에서든 열 수 있는 스킬만 미리 안내한다.
   const announced = requestedHarness ? assets : assets.filter(a => a.source && "asset" in a.source && a.source.asset.harness === "all");
-  const privateWork = i.mode==="autonomous" && identity.kind==="agent" && !i.requester.appId && !i.requester.outside &&
-    i.requester.trigger!=="message" && i.requester.trigger!=="app_call" &&
-    i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
-  const list = plan.settings.values.tools as string[];
   const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget:room, where:"run",
     includePinned:!preview && privateWork,
-    memoryHint:(privateWork || personal) && list.includes("knowledge_search")
-      ? list.includes("knowledge_save") ? "write" : "read" : undefined,
+    memoryHint,
     installed:new Set((await runSkillsOf(key,null,setup.builtin,announced)).map(s=>s.id)) }) : "";
   const instructions = say(extra);
   // 정책 판에는 배정된 자산을 모두 남긴다. 적용 목록과 실제 파일은 실행 환경에서 허용한 것만 쓴다.
@@ -378,7 +381,7 @@ export async function requestAccess(runId: string, i: { capability: string; reso
   if (out.effect === "approval_required") {
     const { effect: _e, ...ask } = out;
     if (askListener) await askListener(runId, ask);
-    else logger.warn({ run: runId, approval: ask.approvalId }, "[policy] 권한 요청을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+    else logger.warn({ run: runId, approval: ask.approvalId }, "[policy] 권한 요청을 받을 실행 코어가 꽂혀 있지 않다 — 「승인 요청」 화면에서만 정할 수 있다");
   }
   return out;
 }
@@ -390,7 +393,7 @@ export async function requestConfirm(run: RunRow, me: string, tool: string, key:
   if (out.effect === "approval_required") {
     const { effect: _e, ...ask } = out;
     if (askListener) await askListener(run.runId, ask);
-    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 「승인 요청」 화면에서만 정할 수 있다");
   }
   return out;
 }
@@ -461,7 +464,7 @@ async function peers(requester: Requester) {
   if (requester.trigger !== "message" || requester.actor.kind !== "person" || requester.actor.standing !== "member" || !member || !await livePerson(member)) return [];
   const { teamsOfMember } = await import("./agent-run.js");
   const teams = await teamsOfMember(member);
-  const { rows } = await itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
+  const { rows } = await itemsPool.query("SELECT key, name, requesters, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
   return rows.filter(a => personMayRequest(effectiveRequesters(a.requesters), member, teams, a.sponsor_member))
     .map(a => ({ key: String(a.key), name: plainText(a.name, 100) }));
 }

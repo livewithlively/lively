@@ -21,7 +21,9 @@ test("수집을 꺼도 기존 잡이 소비되지 않으며 다시 켠 후 같�
   const sync=jobDefinition("connector_sync")!;
   const action=registeredAction({...sync,run:async()=>({status:"ok",summary:++runs})},async id=>!off.has(id));
   const row={id:"collector",interval_sec:60,run_once:true,action:sync.key};
-  assert.deepEqual(await action.run({},row),{status:"deferred",summary:{reason:"app_disabled",app:"connect"}});
+  assert.deepEqual(await action.run({},row),{status:"deferred",summary:{reason:"앱이 꺼져 있습니다",app:"connect"}});
+  // 반복 작업까지 미루면 마지막 실행 시각이 남지 않아 시계가 30초마다 다시 시도한다.
+  assert.deepEqual(await action.run({},{...row,run_once:false}),{status:"skipped",summary:{reason:"앱이 꺼져 있습니다",app:"connect"}});
   assert.equal(runs,0);
   off.clear();
   assert.deepEqual(await action.run({},row),{status:"ok",summary:1});

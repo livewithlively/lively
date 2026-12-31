@@ -243,7 +243,7 @@ try {
     await initSessionsInfra(itemsPool);
     const row = async (id) => (await itemsPool.query(`SELECT label, note FROM org_cron WHERE id=$1`, [id])).rows[0] || {};
     const h = await row(CRON_H), sInj = await row(CRON_S);
-    chk("⑤-d 헤드리스 잡의 옛 기본 이름 → 새 이름", h.label === "카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)", String(h.label));
+    chk("⑤-d 헤드리스 잡의 옛 기본 이름 → 새 이름", h.label === "카테고리 붙이기", String(h.label));
     chk("⑤-e 헤드리스 잡의 옛 기본 설명 → 새 설명", /카테고리 붙이기 증류기별로/.test(String(h.note)), String(h.note));
     chk("⑤-f 세션주입 잡의 옛 기본 이름 → 새 이름", sInj.label === "카테고리 붙이기 (상시 세션 주입, #982)", String(sInj.label));
     await itemsPool.query(`UPDATE org_cron SET label='우리 분류 잡' WHERE id=$1`, [CRON_H]);

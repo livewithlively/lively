@@ -1,6 +1,6 @@
 // 정해 둔 업무 · 깨우기의 할 일(#6667) — 실행 코어의 startWork 가 묻는다(agent-runtime/contract PolicyPort.workBrief · workTaken).
 //  역할 · 일하는 방식 · 배정된 문구 · 기억은 실행 정책의 지시(policy.ts)에 실린다. 여기는 «이번에 무엇을 하나» 와 «이번에 처음 전하는 피드백» 뿐이다.
-//  피드백은 구성원 누구나 남긴다. 그래서 지시가 아니라 인용한 의견으로 싣고, 실을 때 지금의 요청 관계로 다시 거른다(agent-spec.feedbackSection).
+//  피드백은 구성원 누구나 남긴다. 그래서 지시가 아니라 인용한 의견으로 싣고(agent-spec.feedbackSection), 실을 때 지금의 요청 관계로 다시 거른다(agent-run.pendingFeedback).
 import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { manualWake } from "../../agent-runtime/contract.js";
@@ -9,12 +9,12 @@ import { workDelivery } from "../../agent-runtime/work-delivery.js";
 import { workModelIssue } from "../../agent-runtime/work-settings.js";
 import type { TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { checkWorkNode, limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
-import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
+import { answerReader, isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
 import { askerOf } from "./member-tools.js";
 import { inId } from "../../agent-runtime/plan.js";
 import { josa, plainText } from "./access-spec.js";
-import { effectiveRequesters, feedbackSection, personMayRequest, type Routine } from "./agent-spec.js";
-import { markFeedbackDelivered, routineCronId, teamsOfMember } from "./agent-run.js";
+import { feedbackSection, type Routine } from "./agent-spec.js";
+import { markFeedbackDelivered, pendingFeedback, routineCronId } from "./agent-run.js";
 import { agentRecordEnabled } from "./enabled.js";
 import { RecordError, type Row } from "./service.js";
 import { SettingError } from "../../agent-runtime/settings.js";
@@ -33,15 +33,14 @@ const NO_ROUTINE: Readonly<Record<WorkTrigger, string>> = {
 /** 사람이 업무를 고르지 않고 말로 맡겼다 — 밀린 것이 아니라 그 말이 할 일이다. */
 const ASKED = "맡긴 사람의 부탁이 아래에 있다. 그것을 한다.";
 
-/** 아직 전하지 않은 피드백 — 지금도 이 에이전트에게 말할 수 있는 사람의 것만. 거른 것은 남겨 둔다(관계를 다시 넓히면 실린다). */
-async function freshFeedback(a: Row): Promise<Array<{ id: number; author: string; at: string; body_md: string; bySponsor: boolean }>> {
-  const rows = (await itemsPool.query(
-    `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author
-       FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id`, [a.id])
-    .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows as Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string }>;   // 배포 중 — 표가 아직 없으면 실을 피드백도 없다
-  const reqs = effectiveRequesters(a.requesters), ok = new Map<string, boolean>();
-  for (const f of rows) if (!ok.has(f.author_member)) ok.set(f.author_member, personMayRequest(reqs, f.author_member, await teamsOfMember(f.author_member), String(a.sponsor_member)));
-  return rows.filter((f) => ok.get(f.author_member)).map((f) => ({ id: Number(f.id), author: f.author, at: kstDay(new Date(f.created_at)), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member }));
+/** 이번에 실을 피드백 — reader 는 이 실행의 답을 볼 사람이다(run-setup.answerReader). 못 실은 것은 전하지 않은 채로 남아 담당의 정기 업무가 받는다.
+ *  미리보기는 실제로 실을 것 가운데 연 사람(viewer)이 볼 수 있는 것만 보이고 나머지는 수만 센다. 배포 중이라 표가 아직 없으면 실을 피드백도 없다. */
+async function freshFeedback(a: Row, reader: string | null, viewer?: string) {
+  const given = async (who: string | null) => (await pendingFeedback(itemsPool, a, { viewer: who })
+    .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows;
+  const all = await given(reader), seen = viewer === undefined ? null : new Set((await given(viewer)).map((f) => f.id));
+  const rows = seen ? all.filter((f) => seen.has(f.id)) : all;
+  return { rows: rows.map((f) => ({ ...f, at: kstDay(f.at) })), hidden: all.length - rows.length };
 }
 
 /** 접수와 구간 시작에서 실제로 쓸 모델·컴퓨터를 같은 설정으로 계산한다. */
@@ -134,9 +133,11 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
     if (!revision) return { ok: false, code: "not_allowed", message: "예약한 업무나 요청자가 바뀌어 실행하지 않았습니다." };
     dutyRevision = revision;
   }
-  const fb = feedbackSection(r?.execution?.feedback === false || condition?.execution?.feedback === false ? [] : await freshFeedback(a), BRIEF_MAX - task.length);
+  const fresh = r?.execution?.feedback === false || condition?.execution?.feedback === false ? { rows: [], hidden: 0 }
+    : await freshFeedback(a, i.request ? answerReader(i.request.requester, i.request.audience, i.agentKey) : null, i.viewer);
+  const fb = feedbackSection(fresh.rows, BRIEF_MAX - task.length);
   return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),
-    brief: { ...(work.delivery ? {delivery:work.delivery} : {}), ...(r?.task_id ? {taskId:r.task_id} : {}), title: r ? r.title : cause === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids } };
+    brief: { ...(work.delivery ? {delivery:work.delivery} : {}), ...(r?.task_id ? {taskId:r.task_id} : {}), title: r ? r.title : cause === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids, ...(fresh.hidden ? { feedbackHidden: fresh.hidden } : {}) } };
 }
 
 export async function workTaken(runId: string, brief: WorkBrief): Promise<void> {

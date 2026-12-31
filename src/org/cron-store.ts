@@ -42,6 +42,8 @@ export interface CronJobUpdate {
   /** #1675 ④ — null=변경 안 함(기존 유지). */
   max_fail_streak?: number | null;
   actor: string | null;
+  /** 사람이 켬 · 끔을 정했다 — 저절로 멈춘 표시를 지운다. 앱 예약은 이 표시로 «다시 설치하면 켤 것» 과 «꺼 둔 것» 을 가른다(apps/deploy). */
+  settled?: boolean;
 }
 
 // 전체 목록 — 관리탭 표시 순서(sort, id). 정의 전체를 그대로 싣는다(액션·주기·마지막 실행 상태).
@@ -119,24 +121,25 @@ export async function insertCronJobIfAbsent(v: CronJobInsert): Promise<CronJobRo
 //  와 같이 브레이커를 초기화한다 — 재전개는 사람의 "다시 켬" 과 같은 의도.
 //  ⚠ 충돌 키는 (tenant_id, id) — CREATE TABLE 은 `id PRIMARY KEY` 지만 부팅 체인이 테넌트 복합 PK 로 다시 쓴다
 //   (connectors.ts 의 org_cron upsert 와 동일; `ON CONFLICT (id)` 는 실-DB 에서 "no unique constraint" 로 죽는다 — itest 실측).
-export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
+//  stopped — 켜지 않고 까는 까닭. 자동화 목록이 «멈춤» 과 함께 보이고, 사람이 켜면 지워진다.
+export async function upsertCronJob(v: CronJobInsert & { stopped?: string | null }): Promise<CronJobRow> {
   const r = await dataStores.agents(itemsPool).query(
-    `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by)
-     VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10)
+    `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by,auto_disabled_at,auto_disabled_reason)
+     VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10,CASE WHEN $11::text IS NOT NULL THEN now() END,$11)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        label=EXCLUDED.label, action=EXCLUDED.action, params=EXCLUDED.params,
        interval_sec=EXCLUDED.interval_sec, cron_expr=EXCLUDED.cron_expr, enabled=EXCLUDED.enabled,
        note=EXCLUDED.note, run_once=EXCLUDED.run_once,
        fail_streak = CASE WHEN EXCLUDED.enabled THEN 0 ELSE org_cron.fail_streak END,
-       auto_disabled_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_at END,
-       auto_disabled_reason = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_reason END,
+       auto_disabled_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE COALESCE(EXCLUDED.auto_disabled_at,org_cron.auto_disabled_at) END,
+       auto_disabled_reason = CASE WHEN EXCLUDED.enabled THEN NULL ELSE COALESCE(EXCLUDED.auto_disabled_reason,org_cron.auto_disabled_reason) END,
        version=org_cron.version + CASE WHEN
          (org_cron.action,org_cron.params,org_cron.interval_sec,org_cron.cron_expr,org_cron.enabled,org_cron.run_once)
          IS DISTINCT FROM (EXCLUDED.action,EXCLUDED.params,EXCLUDED.interval_sec,EXCLUDED.cron_expr,EXCLUDED.enabled,EXCLUDED.run_once)
          THEN 1 ELSE 0 END, updated_at=now(), updated_by=EXCLUDED.updated_by
      RETURNING *`,
     [v.id, v.label, v.action, v.params,
-     v.interval_sec, v.cron_expr, v.enabled, v.note, v.run_once, v.actor]);
+     v.interval_sec, v.cron_expr, v.enabled, v.note, v.run_once, v.actor, v.stopped ?? null]);
   return r.rows[0];
 }
 
@@ -152,10 +155,10 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
        max_fail_streak=COALESCE($12,max_fail_streak),
        -- #1675 ④ — **사람이 다시 켜면 서킷 브레이커를 초기화한다.** 안 그러면 streak 가 임계 직전인 채로
        --  재개되어 한 번만 더 실패해도 즉시 다시 꺼진다(사람 눈엔 "켜도 안 켜진다"로 보인다).
-       --  끄는 방향(enabled=false)에는 손대지 않는다 — 자동 정지 흔적을 사람 조작이 지우면 안 된다.
+       --  끄는 방향(enabled=false)에는 손대지 않는다 — 자동 정지 흔적을 사람 조작이 지우면 안 된다(settled 를 준 앱 예약만 지운다).
        fail_streak = CASE WHEN $8::boolean IS TRUE THEN 0 ELSE fail_streak END,
-       auto_disabled_at = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_at END,
-       auto_disabled_reason = CASE WHEN $8::boolean IS TRUE THEN NULL ELSE auto_disabled_reason END,
+       auto_disabled_at = CASE WHEN $8::boolean IS TRUE OR $14::boolean THEN NULL ELSE auto_disabled_at END,
+       auto_disabled_reason = CASE WHEN $8::boolean IS TRUE OR $14::boolean THEN NULL ELSE auto_disabled_reason END,
        -- 실행이 달라지는 경우만 새 판을 만든다. 제목이나 메모를 쓴 뒤에도 이미 시작한 1회 작업의 완료가 남아야 한다.
        version=version + CASE WHEN (action,params,interval_sec,cron_expr,enabled,run_once,max_fail_streak)
          IS DISTINCT FROM (COALESCE($3,action),COALESCE($4,params),COALESCE($5,interval_sec),
@@ -166,7 +169,7 @@ export async function updateCronJob(v: CronJobUpdate, checked: CronJobState): Pr
     [v.id, v.label, v.action,
      v.params,
      v.interval_sec, v.cron_provided, v.cron_expr,
-     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null, cronDefinition(checked)]);
+     v.enabled, v.note, v.actor, v.run_once, v.max_fail_streak ?? null, cronDefinition(checked), v.settled === true]);
   if (!r.rowCount) throw cronChanged();
   return r.rows[0];
 }
@@ -186,20 +189,21 @@ export async function deleteCronJob(id: string, checked?: CronJobState): Promise
   return (r.rowCount ?? 0) > 0;
 }
 
-// 정기 작업의 변경은 예약 저장소만 맡는다. 증류 앱은 기존 문구와 자신이 멈춘 작업 번호만 제공한다.
+// 정기 작업의 변경은 예약 저장소만 맡는다. 앱은 자기 종류와 바꿀 글, 자신이 멈춘 작업 번호를 준다.
 type CronDb = Pick<typeof itemsPool,"query">;
-export async function migrateDistillJobText(db:CronDb,was:readonly string[],next:readonly string[],oldLabel:string,label:string) {
+/** 앱이 심은 글이 글자 그대로 남아 있는 행만 새 글로 바꾼다. */
+export async function retextCronJobs(db:CronDb,column:"label"|"note",actions:readonly string[],was:readonly string[],next:readonly string[]) {
   if(was.length!==next.length) throw new Error("바꿀 정기 작업의 설명 개수가 맞지 않습니다.");
-  const notes=await dataStores.agents(db).query(`UPDATE org_cron c SET note=m.now FROM unnest($1::text[],$2::text[]) AS m(old,now)
-    WHERE c.note=m.old AND c.action IN ('distill_sources_headless','classify_knowledge_headless')`,[was,next]);
-  const labels=await dataStores.agents(db).query(`UPDATE org_cron SET label=$2 WHERE label=$1 AND action='distill_sources_headless'`,[oldLabel,label]);
-  return (notes.rowCount??0)+(labels.rowCount??0);
+  const col=column==="note" ? "note" : "label";
+  return (await dataStores.agents(db).query(`UPDATE org_cron c SET ${col}=m.now FROM unnest($1::text[],$2::text[]) AS m(old,now)
+    WHERE c.${col}=m.old AND c.action=ANY($3::text[])`,[was,next,actions])).rowCount??0;
 }
 
-export async function resumeDistillJobs(db:CronDb,ids:readonly string[]) {
+/** AI 계정을 쓸 수 없어 서버가 멈춘 행만 다시 켠다. 사람이 끈 것과 거듭 실패해 멈춘 것은 그대로 둔다. */
+export async function resumeLoginStoppedJobs(db:CronDb,actions:readonly string[],ids:readonly string[]) {
   if(!ids.length) return;
   await dataStores.agents(db).query(`UPDATE org_cron SET enabled=true,fail_streak=0,auto_disabled_at=NULL,
     auto_disabled_reason=NULL,updated_at=now()
-    WHERE action='distill_sources_headless' AND NOT enabled AND auto_disabled_reason LIKE '위탁 #% 자격 실패:%'
-      AND id=ANY($1::text[])`,[ids]);
+    WHERE action=ANY($2::text[]) AND NOT enabled AND auto_disabled_reason LIKE '위탁 #% 자격 실패:%'
+      AND id=ANY($1::text[])`,[ids,actions]);
 }

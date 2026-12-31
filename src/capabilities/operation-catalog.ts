@@ -9,7 +9,8 @@ import { currentTools } from "../mcp/current-tools.js";
 import { featureOwner } from "../apps/property-model.js";
 
 import { appMcpToolContract, consentPresentation } from "../apps/app-mcp-decl.js";
-import { availableAppTools, callAppDeclaredTool } from "../mcp/app-declared-tools.js";
+import { appRequestField, availableAppTools, callAppDeclaredTool } from "../mcp/app-declared-tools.js";
+import { resolveRequestKey } from "./request-once.js";
 
 function check<T extends z.ZodRawShape>(shape: T, raw: unknown) {
   const parsed = z.object(shape).strict().safeParse(raw);
@@ -27,6 +28,7 @@ const numberParam = (x:unknown) => typeof x === "string" && /^\d+$/.test(x) ? Nu
 const base = "/api/ui/operations";
 const appRoute = (write:boolean) => base + "/apps/" + (write ? "write" : "read");
 type Operation = { app:string; name:string; title:string; write:boolean; api:string[]; mcp:string;
+  requestKey?: { api:string; mcpArgument?:string };
   description?: string; consent?:boolean; contract?:string; release?:string; input?:unknown; output?:string };
 const mismatch = () => new HttpError(403,"이 호출자의 권한으로는 앱 기능 목록을 볼 수 없습니다.");
 const memberOnly = (u:LivelyUser) => {
@@ -85,6 +87,8 @@ export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, sc
 
         results.push({ app:owner,name:cap.name,title,write,mcp:cap.name,
           api:cap.expose.rest.flatMap(m => m.paths.map(path => m.method+" "+path)),
+          ...(write && cap.expose.rest.some(m => m.paths.some(p => p.startsWith(base+"/")))
+            ? {requestKey:{api:"Idempotency-Key",...(cap.name==="app_operation_write"?{mcpArgument:"request_id"}:{})}} : {}),
           ...(name ? {description:cap.description,input:schema(cap.input),output:cap.mcpContent ? "content" : "json"} : {}),
         });
       }
@@ -93,6 +97,7 @@ export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, sc
         if (!matches(offered.row.id,d.name,shown.title)) continue;
         const write = d.level !== "L0";
         results.push({ app:offered.row.id,name:d.name,title:shown.title,write,mcp:d.name,api:["POST "+appRoute(write)],
+          ...(write && offered.agreed ? {requestKey:{api:"Idempotency-Key",mcpArgument:appRequestField(d)}} : {}),
           consent:offered.agreed, ...(offered.agreed ? {contract:appMcpToolContract(d),release:offered.release} : {}),
           ...(name ? {description:shown.description,output:"content",...(offered.agreed ? {input:d.input} : {})}:{}),
         });
@@ -100,7 +105,7 @@ export function operationCatalog(registry:()=>ReadonlyMap<string,Capability>, sc
       results.sort((a,b)=>a.name<b.name ? -1 : a.name>b.name ? 1 : 0);
       return { operations:results.slice(offset,offset+limit), total:results.length,
         next:offset+limit<results.length ? offset+limit : null,
-        ...(name ? { errors:["bad_args","forbidden","consent_required","tool_changed","tool_unavailable","request_pending","request_finished","request_unknown","request_conflict"],
+        ...(name ? { errors:["bad_args","forbidden","consent_required","tool_changed","tool_unavailable","invalid_request_key","request_pending","request_finished","request_unknown","request_conflict"],
            idempotency:{api:"Idempotency-Key",mcp:"_meta.lively/idempotencyKey"} } : {}) };
     },
   };
@@ -110,7 +115,7 @@ const appCall = {
   app:z.string().min(1).max(100), name:z.string().min(1).max(160),
   contract:z.string().regex(/^[a-f0-9]{16}$/), release:z.string().regex(/^[a-f0-9]{24}$/),
   arguments:z.record(z.unknown()).optional(),
-  request_id:z.string().min(1).max(128).optional(),
+  request_id:z.string().min(1).max(128).optional().describe("변경할 때는 요청 번호를 넣어 주세요. 재시도할 때는 같은 번호를 쓰세요."),
 };
 
 // 설치 앱은 단일 도구의 MCP 호출과 동일한 구현으로 들어간다. API의 임의 실행기·토큰·세션 지정은 허용하지 않는다.
@@ -118,17 +123,14 @@ export function installedOperation(write:boolean):Capability {
   return {
     name:write ? "app_operation_write" : "app_operation_read",
     title:write ? "설치 앱 변경 실행" : "설치 앱 조회 실행",
-    description:"app_operations에서 확인한 앱과 도구의 현재 규격을 사용해 호출합니다. 변경을 재시도할 때는 처음 보낸 request_id를 그대로 씁니다.",
+    description:"app_operations에서 확인한 앱과 도구의 현재 규격을 사용해 호출합니다. 변경 요청에는 request_id가 필요합니다. 같은 변경을 재시도할 때는 처음 보낸 request_id를 그대로 씁니다.",
     scope:"memory", mutates:write, input:appCall, strictInput:true,
     expose:{mcp:true,rest:[{method:"POST",paths:[appRoute(write)],parse:req=>check(appCall,req.body)}]},
     handler:async(raw,user,ctx)=>{
       memberOnly(user);
       const args = check(appCall,raw);
       if (write && ctx?.readOnly) throw mismatch();
-      const key = ctx?.requestKey ?? args.request_id;
-      if (ctx?.requestKey && args.request_id && key !== args.request_id) {
-        throw new HttpError(400,"요청 번호가 서로 다릅니다.",{body:{code:"invalid_request_key"}});
-      }
+      const key = resolveRequestKey(ctx?.requestKey, args.request_id, write);
       const response = await callAppDeclaredTool({appId:args.app,name:args.name,contract:args.contract,
         release:args.release,readOnly:!write},args.arguments ?? {}, {
         authInfo:{extra:user}, _meta:{"lively/idempotencyKey":key},

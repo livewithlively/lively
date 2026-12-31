@@ -8,7 +8,6 @@
 //   임베딩 표시와 본문의 [[연결]] 은 커밋 뒤로 미룬다(그 함수의 deferPost — 아직 커밋 안 된 행을 스스로 기다리지 않게).
 import { dataStores } from "../../db/data-stores.js";
 import { upsertKnowledge } from "../knowledge-store.js";
-import { principleStatement } from "./guidance-memory.js";
 import { sha256, day, num, maxRelease, TIER_KO, type Def, type ToolMeta, type Q, type RecordCtx, type Row } from "./service.js";
 
 const SYS: ToolMeta = { kind: "write", surfaces: ["system", "web"] };
@@ -24,7 +23,7 @@ const RECORD_CATEGORY = {
   key: "agent-record",
   name: "에이전트 기록",
   should: "범위: 사업 목표를 맡은 에이전트의 기록에서 그려 올린 문서. "
-    + "포함: 목적과 잣대(record-goal-*), 보통 이상의 결정과 그 예상 · 결과(record-decision-*), 회사 공용 믿음의 판과 근거(record-belief-*), 에이전트의 일하는 방식(record-principles-*). "
+    + "포함: 목적과 잣대(record-goal-*), 보통 이상의 결정과 그 예상 · 결과(record-decision-*), 회사 공용 믿음의 판과 근거(record-belief-*), 에이전트의 경계와 결정권(record-principles-*). "
     + "경계: 이 문서들은 표에서 그려 올린 사본이라 여기서 고치지 않는다 — 고칠 곳은 에이전트 기록의 도구다. 사람이 직접 쓴 결정 기록 · 회의록 · 설계 문서는 각자의 분류에 둔다.",
 } as const;
 async function recordCategoryKey(q: Q, now: string): Promise<string> {
@@ -160,18 +159,14 @@ export function registerDraw(def: Def): void {
         visibility: b.visibility, audience: { kind: "belief", id: b.id }, sources: open.filter((e: Row) => e.source_id).map((e: Row) => e.source_id), category_id: b.category_id }, drawn, same);
     }
 
-    // ── 일하는 방식 문서(에이전트마다) ──
-    for (const a of await q.all(`SELECT * FROM agent WHERE stage <> 'retired' ORDER BY id`)) {
-      const ps = await q.all(`SELECT p.id, p.rationale_md, ${principleStatement} AS statement FROM principle p WHERE status='active' AND agent_id=$1 ORDER BY id`, [a.id]);
+    // ── 일하는 방식 문서(에이전트마다) — 담당의 원칙은 그 담당의 개인 기억이라 싣지 않는다. 경계와 결정권만 그린다(#6933) ──
+    //  구판이 원칙까지 올린 문서가 남아 있으면 실을 줄이 없거나 물러난 담당이어도 다시 그린다. 없던 문서는 만들지 않는다.
+    for (const a of await q.all(`SELECT * FROM (SELECT a.*, EXISTS (SELECT 1 FROM record_doc d JOIN knowledge k ON k.name=d.name
+        WHERE d.kind='principle_set' AND d.target_id=a.id) AS drawn FROM agent a) x WHERE stage <> 'retired' OR drawn ORDER BY id`)) {
       const bs = await q.all(`SELECT * FROM boundary WHERE status='active' AND (agent_id=$1 OR agent_id IS NULL) ORDER BY id`, [a.id]);
       const rs = await q.all(`SELECT * FROM decision_right WHERE agent_id=$1 AND valid_to IS NULL ORDER BY area`, [a.id]);
-      if (!ps.length && !bs.length && !rs.length) continue;
+      if (!bs.length && !rs.length && !a.drawn) continue;
       const lines = [L(`# 일하는 방식 · ${a.name}`), L(`- 역할: ${a.charter_md ?? ""} · 단계 ${a.stage} · 책임 ${a.sponsor_member}`)];
-      if (ps.length) lines.push(L("## 원칙"));
-      for (const p of ps) {
-        const cs = await q.all(`SELECT decision_id, role FROM principle_case WHERE principle_id=$1 ORDER BY decision_id`, [p.id]);
-        lines.push(L(`- [원칙 ${p.id}] ${p.statement}${p.rationale_md ? ` — ${p.rationale_md}` : ""}${cs.length ? ` · 나온 경험: ${cs.map((x: Row) => `결정 ${x.decision_id}${x.role !== "basis" ? `(${x.role})` : ""}`).join(", ")}` : ""}`, `원칙 ${p.id}`, "principle", p.id));
-      }
       if (bs.length) lines.push(L("## 넘으면 안 되는 선"));
       for (const b of bs) lines.push(L(`- [경계 ${b.id}] ${b.statement}${b.risk_md ? ` — 막으려는 위험: ${b.risk_md}` : ""}`, `경계 ${b.id}`, "boundary", b.id));
       if (rs.length) lines.push(L("## 결정권"));

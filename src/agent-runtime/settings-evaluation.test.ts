@@ -20,7 +20,11 @@ test("120개 모두 출처와 소비자 또는 별도 정책·누락 근거를 �
   assert.equal(byKey("timeoutSec").value,60);
   assert.equal(byKey("timeoutSec").source,"trigger");
   assert.equal(byKey("hooks").status,"unsupported");
-  assert.equal(byKey("startAt").status,"absent");
+  // 다른 기능이 정하는 항목은 바꾸는 곳을, 아직 지원하지 않는 항목은 그렇다고 말한다.
+  assert.equal(byKey("startAt").status,"separate");
+  assert.match(byKey("startAt").reason!,/한 번만 실행하는 예약/);
+  assert.equal(byKey("inputSchema").status,"absent");
+  assert.match(byKey("inputSchema").reason!,/아직 없습니다/);
   assert.equal(byKey("resources").status,"separate");
   assert.doesNotMatch(JSON.stringify(evaluation),/개인 계정|개인 표시명|비밀 식별자|개인 파일|개인 요청문|개인 메모|오늘만/);
   const compact = decisionsByNumber(actual);

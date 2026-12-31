@@ -1,6 +1,7 @@
 // 제품 기능·자산의 소유자를 등록하는 유일한 경로. 앱이 끄는 것은 자신이 제공하는 것뿐이다.
 // 앱별로 따로 설치한 자산과 개인 자산에는 이 표를 적용하지 않는다.
 import { features as owners } from "./providers/definitions.js";
+import { PRODUCT_PACKAGES } from "./product-keys.js";
 import { assets as companyBrain } from "./providers/company-brain/assets.js";
 import { assets as agentRecord } from "./providers/agent-record/assets.js";
 import { assets as projects } from "./providers/projects/assets.js";
@@ -38,6 +39,15 @@ for (const [owner,entry] of Object.entries(declarations)) {
 }
 export const productToolOwner = (name: string) => features.get(name) ?? null;
 export const productAssetOwner = (kind:string,id:string) => assets.get(kind+":"+id) ?? null;
+const titles = new Map<string,string>([["core","라이블리"],...PRODUCT_PACKAGES.map(p=>[p.key,p.label] as const)]);
+/** 스킬과 훅에 제공 앱의 이름을 붙인다. 여러 앱이 함께 쓰는 것은 라이블리로 적고, 워크스페이스·에이전트·설치한 앱의 것에는 붙이지 않는다. */
+export function withProvider<T extends {id:string; kind?:string; source?:string; agent_key?:string|null; app_id?:string|null}>(items:readonly T[]) {
+  return items.map((a):T & {provider_title?:string}=>{
+    const own=a.agent_key || a.app_id || (a.source !== undefined && a.source !== "workspace");
+    const title=own ? undefined : titles.get(productAssetOwner(a.kind ?? "hook",a.id) ?? "");
+    return title ? {...a,provider_title:title} : a;
+  });
+}
 export function productAssetIds(owner:string):string[] {
   return [...assets].filter(([,app])=>app===owner).map(([id])=>id);
 }

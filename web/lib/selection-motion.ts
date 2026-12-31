@@ -4,7 +4,7 @@
 import { NativeSegments } from './native-segment.js';
 /** 화면 폭과 상관없이 선택 탭으로 서는 묶음 */
 export const SEGMENTS = ['v2-omni-tabs', 'aj-seg', 'ag-tabs', 'shx-tabs', 'shx-seg', 'shx-fchips', 'cxr-seg', 'st-sg', 'v2ac-tabs', 'v2-trash-seg', 'v2-bin-chips', 'cnh-fchips',
-  'pjv-gt-scales', 'dash-wh-chips', 'pn-tk-seg', 'dlv-seg', 'pjh-seg', 'dmx-seg', 'tm-seg', 'pjv-groupseg', 'v2-bld-seg', 'cn-seg', 'ag-seg', 'v2set-seg', 'v2set-nav'];
+  'pjv-gt-scales', 'dash-wh-chips', 'pn-tk-seg', 'dlv-seg', 'pjh-seg', 'dmx-seg', 'tm-seg', 'pjv-groupseg', 'v2-bld-seg', 'cn-seg', 'ag-seg', 'v2set-seg', 'v2set-nav', 'v2-product-views'];
 /** 휴대폰에서만 선택 탭으로 서는 묶음 — 컴퓨터에서는 쪽을 가르는 밑줄 탭이거나 세로 목록이다. */
 export const PHONE_SEGMENTS = ['aj-tabs', 'st-tabs', 'seg-tabs'];
 const cls = (names: string[]): string => names.map((n) => '.' + n).join(',');

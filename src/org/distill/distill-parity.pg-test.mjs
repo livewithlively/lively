@@ -391,7 +391,11 @@ S["일부만 켠 곳 · 맡은 레인이 없는 자료가 남음"] = async () =>
   await chat(101, "결정"); await chat(102, "개발"); await chat(103, "개발", 102); await chat(104, "제외"); await source(105, { system: "notion", kind: "doc", see: [OWNER] });
   await lane("on", { include_channels: ["결정"], exclude_channels: ["제외"] }); await lane("off", { enabled: false, include_channels: ["개발"] });
   await job("all");
-  const plan = async (input) => ({ plan: stable(await cronRunPlan.handler({ id: "all", ...input }, { userId: OWNER }, {})) });
+  //  누구의 권한과 비용으로 도는지(runs · agent · recipient · cost)는 담당을 이으면 달라지는 값이라 견주지 않는다. lane-settings 시험이 본다.
+  const plan = async (input) => {
+    const { cost, plan: { runs, agent, recipient, ...kept }, ...r } = await cronRunPlan.handler({ id: "all", ...input }, { userId: OWNER }, {});
+    return { plan: stable({ ...r, plan: kept }) };
+  };
   return [await plan({}), await plan({ lanes_only: true }), await run("all", { lanes_only: true }), await run("all")];
 };
 

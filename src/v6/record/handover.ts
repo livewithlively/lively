@@ -1,17 +1,23 @@
 // 담당을 바꿀 수 있는 연결과 그대로 두어야 하는 이력을 구분한다. 대화 본문, 개인 기억,
 // 승인한 계정, 외부 쓰기 허가, 진행 중인 실행은 후임의 설정으로 복사하지 않는다.
 import { requireScheduleOwner } from "../../auth/member-operation.js";
+import { signalCatalog } from "../../agent-runtime/work-trigger.js";
+import { liveTask } from "../../apps/product-events.js";
+import { AGENT_JOBS } from "../../apps/providers/jobs.js";
 import { normalizeAgentRoutes, type AgentRouteMatch } from "../../org/bridge/agent-plan.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { audit } from "../../org/store/audit.js";
 import { nodePinTarget } from "../../scheduler/node-pin.js";
+import { taskParticipants } from "../task-assignees.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, type Routine } from "./agent-spec.js";
+import { isDefaultAgent } from "./default-agent.js";
+import { leaderSettings } from "./memory-review.js";
 import { dutyChange, dutyRevision, managedAgent } from "./self-duty.js";
 import { fail, sha256, type Q, type RecordCtx, type Row } from "./service.js";
 
 export interface Connection {
   key:string;
-  kind:"duty"|"schedule"|"event"|"request"|"slack"|"cron"|"app"|"session"|"managed"|"delegation"|"queue";
+  kind:"duty"|"schedule"|"event"|"request"|"slack"|"cron"|"app"|"session"|"managed"|"delegation"|"queue"|"default"|"task"|"memory_review";
   label:string;
   on:boolean;
   reason:string|null;
@@ -42,9 +48,14 @@ const active=(agent:Row)=>agent.stage!=="paused" && agent.stage!=="retired";
 const requests=(agent:Row)=>effectiveRequesters(agent.requesters);
 const routings=(agent:Row):Routine[]=>Array.isArray(agent.routines) ? agent.routines : [];
 const stable=(arr:Connection[])=>arr.sort((a,b)=>a.key.localeCompare(b.key));
+const stopReason=(agent:Row)=>active(agent) ? null : agent.stage==="retired" ? "담당이 물러났습니다." : "담당이 멈췄습니다.";
+const onScreen=(c:RecordCtx)=>c.surface==="web" && !!c.member && !c.agent;
+/** 읽기만 하는 줄이다. 후임에게 넘기지 않고 물러남을 막지도 않는다. */
+const notice=(agent:Row,kind:Connection["kind"],key:string,label:string):Connection=>({kind,key,label,
+  on:active(agent),reason:stopReason(agent),handover:false,blocks_retirement:false});
 
 const slackKey=(r:Row)=>`slack:${r.bridge_id}:${r.seq}`;
-function cannotStartSlack(agent:Row,r:Row,bridge:Row|undefined,valid:boolean):string|null {
+export function cannotStartSlack(agent:Row,r:Row,bridge:Row|undefined,valid:boolean):string|null {
   if (r.retired_at) return "은퇴할 때 중지했습니다.";
   if (!bridge || !isSlackTransport(bridge.transport)) return "원래 슬랙 연결이 없습니다.";
   if (!bridge.enabled) return "공용 슬랙 봇이 꺼져 있습니다.";
@@ -96,9 +107,9 @@ async function sessionConnections(q:Q,c:RecordCtx,before:Row,key:string,stopped:
 }
 
 async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
-  const human=c.surface==="web" && !!c.member && !c.agent;
+  const human=onScreen(c);
   const canMove=human && active(agent);
-  const stopped=active(agent) ? null : agent.stage==="retired" ? "담당이 물러났습니다." : "담당이 멈췄습니다.";
+  const stopped=stopReason(agent);
   const entries:Connection[]=[];
   const key=agent.key;
   const suffix=lock ? " FOR NO KEY UPDATE" : "";
@@ -111,7 +122,7 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
     WHERE agent_key=$1 ORDER BY key${suffix}`,[key]);
   const jobs=await q.all(`SELECT id,action,params,label,enabled,auto_disabled_at,version,created_by,updated_at FROM org_cron
     WHERE action='agent_routine' AND starts_with(id,'agent:'||$1||':')
-       OR action='agent_headless' AND btrim(params->>'agent_key')=$1 ORDER BY id${suffix}`,[key]);
+       OR action=ANY($2::text[]) AND btrim(params->>'agent_key')=$1 ORDER BY id${suffix}`,[key,AGENT_JOBS]);
   const routes=before.routes && human ? await q.all(`SELECT bridge_id,seq,match,external,enabled,routine,created_at,
     to_jsonb(r)->>'retired_at' AS retired_at FROM org_bridge_agent_route r WHERE agent_key=$1 ORDER BY bridge_id,seq${suffix}`,[key]) : [];
   const bridges=routes.length && before.bridges ? await q.all(`SELECT id,enabled,transport,updated_at FROM org_slack_bridge
@@ -132,26 +143,31 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
     }
   }
   const {publishedSource}=await import("./self-trigger.js");
-  const apps=new Map<string, string|null>();
+  const apps=new Map<string, { installation:string; signals:ReturnType<typeof signalCatalog> } | null>();
   for (const r of triggers) {
     if (r.archived) continue;
     const spec=r.spec;
     const d=duties.find(t=>t.key===spec.duty);
-    if (!apps.has(spec.app)) apps.set(spec.app,(await publishedSource(spec.app,q))?.installed_at ?? null);
+    if (!apps.has(spec.app)) {
+      const source=await publishedSource(spec.app,q);
+      apps.set(spec.app,source ? {installation:source.installed_at,signals:signalCatalog(source)} : null);
+    }
+    const app=apps.get(spec.app);
     const reason=stopped ?? (!spec.enabled ? r.locked ? "사람이 호출을 중지했습니다." : "호출이 꺼져 있습니다." :
       !d || !d.enabled ? "연결된 업무가 꺼져 있습니다." :
       !appMayCall(requests(agent),spec.app) ? "담당이 앱의 요청을 받지 않습니다." :
-      !apps.get(spec.app) || (!!r.app_install && apps.get(spec.app)!==r.app_install) ? "앱 설치 상태가 달라졌습니다." : null);
-    entries.push({kind:spec.kind,key:"trigger:"+r.key,duty:spec.duty,label:spec.app+" · "+spec.name,
-      on:!reason,reason,handover:false,blocks_retirement:false});
+      !app || app.installation!==r.app_install ? "앱 설치 상태가 달라졌습니다." : app.signals.issue(spec));
+    entries.push({kind:spec.kind,key:"trigger:"+r.key,duty:spec.duty,label:app?.signals.label(spec) ?? spec.app+" · "+spec.name,
+      enabled:spec.enabled,on:!reason,reason,handover:false,blocks_retirement:false});
   }
 
   // 사람 화면에서만 외부 연결의 표시 이름을 조회한다. 에이전트 도구는 자기 업무와 승인된 앱 호출만 본다.
   if (human) {
+    if (await isDefaultAgent(q,agent.id)) entries.push(notice(agent,"default","default","담당을 고르지 않은 대화와 메신저 요청"));
     const duties=(await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties",{agent:key})).flat();
     for (const d of duties) entries.push({kind:"app",key:"app:"+d.key,label:d.label,href:d.href,
       on:!!d.on,reason:d.on ? null : "앱에서 이 업무를 중지했습니다.",handover:false,blocks_retirement:!!d.on});
-    for (const j of jobs) if (j.action==="agent_headless") {
+    for (const j of jobs) if (AGENT_JOBS.includes(j.action)) {
       // 옛 행의 잘못된 소유자를 만든 사람으로 추정하면 타인의 실행을 넘길 수 있다.
       const saved=j.params?.requester;
       const owner=saved == null ? j.created_by : typeof saved==="string" ? saved.trim() || j.created_by : null;
@@ -171,7 +187,7 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
         duty:r.routine ?? undefined,on:!reason,reason,handover:canMove && !!c.admin && !r.retired_at,blocks_retirement:false});
     }
     const count=(n:number,kind:Connection["kind"],label:string)=>{
-      if (n>0) entries.push({kind,key:kind+":active",label:`${label} ${n}건`,on:!stopped,reason:stopped,handover:false,blocks_retirement:false});
+      if (n>0) entries.push(notice(agent,kind,kind+":active",`${label} ${n}건`));
     };
     entries.push(...await sessionConnections(q,c,before,key,stopped));
     if (before.queued) count((await q.one(`SELECT count(*)::int AS n FROM agent_event_queue WHERE agent_key=$1
@@ -187,6 +203,31 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
 export async function retirementPlan(q:Q,c:RecordCtx,agent:Row,known?:Row[]) {
   const {connections,revision}=await inspect(q,c,agent,known);
   return {agent:agent.key,revision,connections,can_handover:connections.some(row=>row.handover)};
+}
+
+/** 정한 리더는 멈춰 있어도 지정이 남는다. 정하지 않았을 때 맡는 담당은 기억 검토 설정에서 읽는다. */
+async function leadsReview(q:Q,agent:Row):Promise<boolean> {
+  if (!(await q.one("SELECT to_regclass('agent_memory_leadership') IS NOT NULL AS ready")).ready) return false;
+  const named=await q.one("SELECT leader_id=$1 AS mine FROM agent_memory_leadership WHERE key='leader'",[agent.id]);
+  return named ? named.mine : (await leaderSettings(q.tx)).leader===agent.key;
+}
+
+/** 물러나면 담당이 비는 과업과 역할을 연결 목록 뒤에 붙인다. 후임에게 넘길 연결이 아니고 일하는 동안에도 바뀌므로,
+ * 확인하는 사이에 이관이 거절되지 않도록 목록의 판에는 넣지 않는다. */
+export async function retirementImpact(q:Q,c:RecordCtx,agent:Row) {
+  const plan=await retirementPlan(q,c,agent);
+  if (!onScreen(c)) return plan;
+  const left:Connection[]=[];
+  if (agent.member_id) {
+    const tasks=await q.all(`SELECT t.assignee,ARRAY(SELECT member_id FROM task_assignee WHERE task_id=t.id) AS assignees ${liveTask}
+      AND COALESCE(t.status_category,t.status) NOT IN ('done','canceled')
+      AND (strpos(t.assignee,$1)>0 OR EXISTS (SELECT 1 FROM task_assignee x WHERE x.task_id=t.id AND x.member_id=$1))`,[agent.member_id]);
+    const open=tasks.filter(t=>taskParticipants(t).includes(agent.member_id)).length;
+    if (open) left.push(notice(agent,"task","task:open",`담당으로 지정된 열린 과업 ${open}건`));
+  }
+  if (await leadsReview(q,agent)) left.push({...notice(agent,"memory_review","memory_review","기억 검토 리더"),
+    ...(c.admin ? {href:"#/agents?tab=defaults"} : {})});
+  return {...plan,connections:[...plan.connections,...left]};
 }
 
 /** 이미 등록된 규칙 한 건의 승인만 바꾼다. 봇·수신처·이벤트·요청자를 새로 지정할 수 없다. */
@@ -243,7 +284,7 @@ export async function handover(q:Q,c:RecordCtx,source:unknown,target:unknown,rev
   for (const job of jobs) {
     await requireScheduleOwner(c.member,{action:job.action,params:job.params,created_by:job.created_by});
     await q.all(`UPDATE org_cron SET params=jsonb_set(params,'{agent_key}',to_jsonb($2::text)),
-      version=version+1,updated_by=$3,updated_at=now() WHERE id=$1 AND action='agent_headless'`,[job.id,target,c.member]);
+      version=version+1,updated_by=$3,updated_at=now() WHERE id=$1 AND action=ANY($4::text[])`,[job.id,target,c.member,AGENT_JOBS]);
   }
   const apply=async (agent:string, duty:string, input:Row)=>{
     const current=await managedAgent(q,c,agent,"write");

@@ -16,6 +16,7 @@ export const assets = {
     "llm-wiki-init-linux",
     "llm-wiki-init-macos",
     "llm-wiki-init-windows",
-    "source-citation"
+    "source-citation",
+    "sensitive-data-filter"
   ]
 } as const;

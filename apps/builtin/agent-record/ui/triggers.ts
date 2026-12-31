@@ -2,10 +2,12 @@
 import { api, openRunPreview } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, sel, tile } from './atoms.js';
+import { type WorkEditor } from './duties.js';
 import { type SpecLike, type WorkApp, type WorkOptions } from './model.js';
 import { chainOptions, type Chain } from './trigger-chain.js';
 import { triggerTiming, type TriggerTiming } from './trigger-time.js';
-import { connectionList, type Connection } from './connections.js';
+import { type Connection } from './connections.js';
+import { type SlackRule } from './slack-rule.js';
 import { executionSummary, managementLine, workApproval, workOptions, type Preview, type WorkManagement } from './work-options.js';
 
 type Condition = string | number | boolean;
@@ -17,10 +19,14 @@ interface Spec extends Signal, Chain, TriggerTiming {
 }
 // locked는 사람이 중지해서 에이전트가 스스로 바꿀 때 승인이 필요하다는 뜻이다.
 // 관리자와 책임자의 편집 여부는 editable, 승인 필요 여부는 서버의 판정을 따른다.
-interface Rule { key: string; revision: number; spec: Spec; archived: boolean; locked: boolean }
-interface Registry {
+export interface Rule { key: string; revision: number; spec: Spec; archived: boolean; locked: boolean }
+export interface Registry {
   agent: string; editable: boolean; apply_allowed?: boolean; triggers: Rule[]; connections?: Connection[];
   connection_revision?: string;
+  /** 최근 7일 동안 시작하지 못한 호출. 규칙과 이유마다 한 줄이다. */
+  blocked?: { trigger: string; reason: string; count: number }[];
+  /** 배정된 슬랙 호출 — slack-rule.ts 가 고친다. */
+  slack?: SlackRule[];
   management?: WorkManagement;
   sources: { app: string; title?: string; events: Declaration[]; requests: Declaration[] }[];
 }
@@ -48,7 +54,7 @@ function numberField(label: string, value: number, min: number, max: number) {
   return input;
 }
 // 표시 이름은 선택과 미리보기에서만 쓴다. 저장할 호출에는 앱·종류·사건 키만 남긴다.
-function sourceOptions(sources: Registry['sources'] = []) {
+export function sourceOptions(sources: Registry['sources'] = []) {
   const events: Signal[] = [];
   const labels = new Map<string, string>();
   const counts = new Map<string, number>();
@@ -58,7 +64,7 @@ function sourceOptions(sources: Registry['sources'] = []) {
     for (const kind of ['event', 'request'] as const) {
       for (const item of kind === 'event' ? source.events : source.requests) {
         const signal = { kind, app: source.app, name: item.key };
-        const title = [source.title?.trim() || source.app, kindName(kind), item.title?.trim() || item.key].join(' · ');
+        const title = (source.title?.trim() || source.app) + ' · ' + (item.title?.trim() || item.key);
         events.push(signal);
         labels.set(key(signal), title);
         counts.set(title, (counts.get(title) || 0) + 1);
@@ -68,7 +74,7 @@ function sourceOptions(sources: Registry['sources'] = []) {
   const describe = (s: Signal) => {
     const label = labels.get(key(s));
     if (!label) return [s.app, kindName(s.kind), s.name].join(' · ');
-    return counts.get(label) === 1 ? label : label + ' (' + s.app + ', ' + s.name + ')';
+    return counts.get(label) === 1 ? label : label + ' (' + [kindName(s.kind), s.app, s.name].join(', ') + ')';
   };
   return { events, describe };
 }
@@ -120,22 +126,20 @@ function conditions(initial: Record<string, Condition>, changed: () => void, pre
   };
 }
 
-export function triggerManager(agent: string, spec?: SpecLike, expanded = false): HTMLElement {
+export function triggerManager(agent: string, spec?: SpecLike, saved?: () => void): WorkEditor {
   const path = '/api/ui/record/agents/' + encodeURIComponent(agent);
-  const open = button('열기'), body = el('div', { hidden: true });
-  const root = tile('w3', head('앱 호출 규칙', 'bolt', '', open), body);
+  const close = button('닫기'), body = el('div', {});
+  const root = tile('w3', head('호출 규칙 편집', 'bolt', '', close), body);
+  root.hidden = true;
   let generation = 0, changed = false, busy = false;
   let previous: { key: string; id: number; archived: boolean } | null = null;
   const leave = async () => !changed || await confirmDialog({
     title: '저장하지 않은 변경을 버릴까요?', message: '고친 호출 규칙과 변경 이유가 사라집니다.',
     confirmText: '버리기', cancelText: '계속 편집', danger: true,
   });
-  const read = async (key?: string): Promise<void> => {
+  const read = async (key?: string | null): Promise<void> => {
     const mine = ++generation;
     changed = false;
-    body.hidden = false;
-    open.textContent = '닫기';
-    open.setAttribute('aria-expanded', 'true');
     replaceKids(body, empty('호출 규칙을 불러오는 중입니다.'));
     try {
       const [data, tasks]: [Registry, Duties] = await Promise.all([
@@ -147,27 +151,22 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
       const { events, describe } = sourceOptions(data.sources);
       const dutyTitle = (id: string) => tasks.duties.find(d => d.key === id)?.title ?? id;
       const title = (t: Rule) => dutyTitle(t.spec.duty) + ' · ' + describe(t.spec);
-      const editor = { agent, revision: data.connection_revision };
       if (!data.editable || !tasks.editable) {
-        // 일시 중지·은퇴 상태도 조회할 수 있는 연결과 중지 사유는 보인다. 등록된 호출을 두 번 나열하지 않는다.
-        const entries = new Map((data.connections || []).map(c => [c.key, c]));
-        for (const t of current) {
-          const key = 'trigger:' + t.key;
-          const previous = entries.get(key);
-          entries.set(key, { kind: t.spec.kind, on: t.spec.enabled, reason: null, ...previous, key, label: title(t) });
-        }
-        replaceKids(body, connectionList([...entries.values()], editor), empty('지금은 앱 호출 규칙을 바꿀 수 없습니다.'));
+        replaceKids(body, empty('지금은 앱 호출 규칙을 바꿀 수 없습니다.'));
         return;
       }
-      const linked = connectionList(data.connections, editor);
+      const connected = new Map(data.connections?.map(item => [item.key, item.on]));
       if (!current.length && !previous && (!events.length || !tasks.duties.length)) {
-        replaceKids(body, linked, empty(!events.length ? '호출할 수 있는 앱이 없습니다.' : '먼저 업무를 등록하세요.'));
+        replaceKids(body, empty(!events.length ? '호출할 수 있는 앱이 없습니다.' : '먼저 업무를 등록하세요.'));
         return;
       }
       const show = (rule?: Rule): void => {
         changed = false;
         const before = rule?.spec;
-        const choices = current.map(t => ({ value: t.key, label: title(t) + (t.spec.enabled ? '' : ' · 중지') }));
+        const choices = current.map(t => {
+          const on = connected.get('trigger:' + t.key) ?? t.spec.enabled;
+          return { value: t.key, label: title(t) + (on ? '' : ' · 중지') };
+        });
         if (events.length && tasks.duties.length) choices.push({ value: '', label: '새 호출 규칙' });
         const chosen = sel(choices, rule?.key ?? '', '호출 규칙 선택');
         chosen.onchange = async () => {
@@ -230,6 +229,8 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
             delay_seconds: Number(delay.value), retries: Number(retries.value), daily_limit: Number(limit.value), enabled: enabled.checked, match: values };
           const diff = Object.fromEntries(Object.entries(proposed).filter(([k,v]) => JSON.stringify(v) !== JSON.stringify(before?.[k as keyof Spec])));
           if (before && !enabled.checked && Object.keys(diff).length === 1 && 'enabled' in diff) return { enabled: false };
+          // 공개판에서 사라진 호출도 기존 판 그대로 보관할 수 있다. 발신 시험과 설정 변경에는 쓸 수 없다.
+          if (before && !event && !Object.keys(diff).length) return {};
           if (!event || !tasks.duties.some(d => d.key === duty.value && (!enabled.checked || d.enabled))) return null;
           return diff;
         };
@@ -242,12 +243,12 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
         const update = (clear = true): void => {
           const delta = patch();
           const edited = rule && (!delta || !!Object.keys(delta).length);
-          form.disabled = open.disabled = busy;
+          form.disabled = close.disabled = busy;
           if (clear) status.replaceChildren();
           if (clear && !delta && options.valid()) status.textContent = timing.reason() || '사용 가능한 호출과 업무를 고르고 조건과 횟수를 확인하세요.';
           undo.disabled = !previous || !reason.value.trim() || !!edited || (!previous.archived && previous.key !== rule?.key);
           archive.disabled = !rule || !reason.value.trim() || !!edited;
-          test.disabled = !delta || !trialId.value.trim() || !trial.read();
+          test.disabled = !events[Number(source.value)] || !delta || !trialId.value.trim() || !trial.read();
           inspect.disabled = test.disabled || !rule || !!edited;
           inspectNote.textContent = edited ? '변경한 규칙은 저장한 뒤 실행 설정을 확인할 수 있습니다.' : '';
           preview.disabled = !delta || !Object.keys(delta).length;
@@ -311,6 +312,7 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
             toast(result.decision === 'review' ? '승인을 요청했습니다.' : restore ? '호출 규칙 변경을 되돌렸습니다.' : action === 'remove' ? '호출 규칙을 보관했습니다.' : '호출 규칙을 저장했습니다.');
             // 읽어 온 설정으로 새 입력란을 그리기 전에 이전 요청의 잠금을 푼다.
             busy = false;
+            saved?.();
             await read(restore?.key ?? trigger);
           } catch (error) {
             const e = error as { status?: number; body?: { code?: string } };
@@ -321,7 +323,7 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
               : '결과를 확인할 수 없습니다. 목록을 다시 불러오세요.', reload);
           } finally {
             busy = false;
-            open.disabled = false;
+            close.disabled = false;
             if (body.contains(form)) update(false);
           }
         };
@@ -343,35 +345,31 @@ export function triggerManager(agent: string, spec?: SpecLike, expanded = false)
         preview.onclick = () => { void send('preview'); };
         save.onclick = () => { void send('save'); };
         undo.onclick = () => { void send('undo'); };
-        replaceKids(body, linked, form);
+        replaceKids(body, form);
         update();
       };
-      show(current.find(t => t.key === key) ?? current[0]);
+      show(key === null ? undefined : current.find(t => t.key === key) ?? current[0]);
     } catch (error) {
       if (mine !== generation) return;
       replaceKids(body, empty((error as { status?: number }).status === 403
         ? '호출 규칙을 볼 권한이 없습니다.' : '호출 규칙을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.'));
     }
   };
-  open.setAttribute('aria-expanded','false');
-  open.onclick = async () => {
-    if (busy) return;
-    if (body.hidden) return read();
-    if (!await leave()) return;
+  close.onclick = async () => {
+    if (busy || !await leave()) return;
     generation++;
-    open.setAttribute('aria-expanded','false');
-    open.textContent = '열기';
-    body.hidden = true;
+    changed = false;
+    root.hidden = true;
     body.replaceChildren();
   };
-  if (expanded) {
-    void read();
-    requestAnimationFrame(() => {
-      if (open.isConnected) {
-        open.scrollIntoView({ block: 'center' });
-        open.focus({ preventScroll: true });
-      }
-    });
-  }
-  return root;
+  return {
+    root,
+    open: async (key) => {
+      if (busy || !await leave()) return;
+      root.hidden = false;
+      await read(key);
+      root.scrollIntoView({ block: 'nearest' });
+      (body.querySelector('select, input') as HTMLElement | null)?.focus({ preventScroll: true });
+    },
+  };
 }

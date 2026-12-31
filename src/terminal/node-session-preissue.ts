@@ -55,7 +55,9 @@ export async function preissuedFor(member: string, id: string, deps: PreissueDep
  *  양쪽에서 같은 재료로 나온다. 클라이언트 본문에서 온 preissued 는 여기서 **덮인다**(사람이 id·토큰을 고를 수 없다).
  */
 export async function preissueNodeSession(user: LivelyUser, input: CreateInput, deps: PreissueDeps = defaultDeps()): Promise<CreateInput> {
-  return { ...input, preissued: await preissuedFor(ownerId(user), `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`, deps) };
+  // 앱이 연 대화의 도구는 앱 자격으로만 부른다. 예전 노드는 이 값을 그대로 실으므로 구성원 자격을 보내지 않는다.
+  const issue = input.appId ? { ...deps, mintMcp: async () => input.appSession?.token ?? null } : deps;
+  return { ...input, preissued: await preissuedFor(ownerId(user), `${sessionPrefix(user)}${crypto.randomBytes(4).toString("hex")}`, issue) };
 }
 
 /**

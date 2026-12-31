@@ -480,7 +480,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
         session: opts?.sessionId ?? null,
       } }));
     } else if (msg.method === 'ui/people') {
-      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
+      // #5918 워크스페이스의 얼굴 명부(lively.people) — [{ id, name, image, char, color, kind?, active? }]. 워크스페이스가 그리는 얼굴과 같은 값이다.
       //  도구 선언 · 동의 없이 쓴다(lively.me 와 같다 — 이 사람이 라이블리 화면에서 이미 보는 명부다).
       void peopleFaces()
         .then((people) => reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { people } }))

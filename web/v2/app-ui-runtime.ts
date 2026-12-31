@@ -45,7 +45,7 @@
 //                                                바닥에 붙인 단추와 스크롤의 끝을 그만큼 올리면 가려지지 않는다.
 //    await lively.me()                       → { member:{ id, name, email, face }, workspace:{ slug }, app:{ id, variant }, session } — 보는 사람(#4482).
 //                                                도구 선언 없이 쓴다. session 은 세션에 붙은 앱 칸에서 연 화면만(새 탭 · 폰은 늘 null).
-//    await lively.people()                   → [{ id, name, image, char, color, kind? }] — 워크스페이스의 얼굴 명부(#5918). 워크스페이스가 그리는
+//    await lively.people()                   → [{ id, name, image, char, color, kind?, active? }] — 워크스페이스의 얼굴 명부(#5918). 워크스페이스가 그리는
 //                                                얼굴과 **같은 값**이다: image(사진 data URL)가 있으면 그것을, 없으면 char(글자)를 color(배경색) 위에
 //                                                동그라미로. 앱이 제 색 목록 · 이름 해시로 얼굴을 짓지 않는다(도구 선언 없이 쓴다). me().member.face 도 같은 꼴.
 //    lively.onPeopleChange(function (people) { … }) → 누가 프로필(이름 · 사진 · 글자 · 색)을 고쳤다 — 새 명부가 온다. 그 자리에서 다시 칠한다.

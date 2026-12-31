@@ -20,7 +20,7 @@ export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => 
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
 /** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
-export interface RunWork { delivery?:import("./contract.js").WorkDelivery; taskId?:number; /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+export interface RunWork { delivery?:import("./contract.js").WorkDelivery; taskId?:number; /** 시작할 때 읽은 과업의 내용(apps/task-results.ts). */ taskBasis?:import("../apps/task-proof.js").TaskBasis; /** #6830 위탁이면 그 접수 기록(org_task)의 번호 — 띄우고 끝맺는 것은 실행 코어가 아니라 delegated-live.ts 가 한다. */ delegated?: number; agentKey: string; routine: string | null; dutyRevision?: string; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
 /** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
 export interface Relay {
   trail: string[];
@@ -151,16 +151,29 @@ export async function setRelay(c: Tx, id: number, relay: Relay | null) {
   await dataStores.agents(c).query("UPDATE org_agent_run SET relay=$2::jsonb, updated_at=now() WHERE id=$1 AND ended_at IS NULL", [id, relay && J(relay)]);
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
+// 본문과 상태의 공개 범위는 다르다. 예약 목록도 실행 목록과 같은 사람에게만 상태를 준다.
+const REQUESTED_BY_ME = "COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)";
+const SPONSORED_BY_ME = "COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)";
+const VISIBLE_RUN = `${NOT_DELEGATED("org_agent_run")} AND (${REQUESTED_BY_ME} OR $2::boolean OR ${SPONSORED_BY_ME})`;
+
+/** 예약에 기록한 번호만 한 번에 조회한다. 입력·오류·결과 본문은 읽지 않는다. */
+export async function seenRoutineStates(memberId: string, admin: boolean, ids: readonly number[]) {
+  if (!ids.length) return [];
+  return q(itemsPool, `SELECT id,state,cancel_requested_at,work->>'agentKey' AS agent_key,work->>'routine' AS routine
+    FROM org_agent_run WHERE ${VISIBLE_RUN} AND id=ANY($3::bigint[]) AND work->>'routine' IS NOT NULL`,
+    [memberId,admin,ids]).catch(e=>{ if (notMigrated(e)) return []; throw e; });
+}
+
 /**
  * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 내용까지 본다: 본인으로 증명된 요청자(이메일만 맞은 사람(matched)의 것은 세지 않는다)이거나, 답할 자리가 없는 업무(정기 업무 · 깨우기 — 답이 실행 기록에만 남는다)의 책임자다. 비공개 채널에 올라간 신호의 답처럼 볼 사람이 따로 있는 것은 책임자에게도 상태까지다.
  *  책임지는 에이전트가 사람과 나눈 대화, 그리고 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
  */
 export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
   return (await q(itemsPool,
-    `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)
-          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run WHERE ${NOT_DELEGATED("org_agent_run")}) r
-      WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
-        AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
+    `SELECT ${RUN_COLS}, ${REQUESTED_BY_ME}
+          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND ${SPONSORED_BY_ME}) AS mine
+       FROM org_agent_run WHERE ${VISIBLE_RUN}
+         AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
     [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });
 }
 /** 그 대화에서 끝나지 않은 실행(먼저 생긴 것부터). */
@@ -364,10 +377,15 @@ export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["st
 }
 
 // ── 앞에서 오간 말 ─────────────────────────────────────────────────────────────────────────
-export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, limit = 20): Promise<PastRun[]> {
+/** 같은 담당의 앞 실행. follows = 담당을 지명하지 않은 요청이다. 그사이 기본 담당이 바뀌었어도 이 대화를 기본 담당으로 맡았던 에이전트의 문답은 잇는다.
+ *  지명해서 부른 다른 담당의 기록은 잇지 않는다. */
+export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, follows = false, limit = 20): Promise<PastRun[]> {
   const rows = await q(itemsPool,
-    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND agent->>'key'=$4 AND to_jsonb(org_agent_run)->'relay'->>'returnTo' IS NULL ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey]);
+    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at, CASE WHEN agent->>'key'<>$4 THEN agent->>'name' END AS by
+       FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND (agent->>'key'=$4 OR $5 AND agent->>'key' IN
+         (SELECT d.agent->>'key' FROM org_agent_run d WHERE d.conversation_id=$1 AND d.id<$2 AND d.asked_agent IS NULL)) AND to_jsonb(org_agent_run)->'relay'->>'returnTo' IS NULL ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey, follows]);
   return rows.reverse().map((r) => ({
+    ...(r.by ? { by: String(r.by) } : {}),
     requesterName: String((r.requester as Requester).actor.displayName ?? ""), prompt: String(r.prompt), answer: (r.result_text as string | null) ?? null,
     audience: r.audience as Audience, visibleTo: (r.visible_to as Audience | null) ?? null, mode: r.mode as RunMode, ended: r.ended_at != null,
   }));
@@ -408,6 +426,16 @@ export async function pruneRuntime(days = 30): Promise<number> {
   return a + b + c;
 }
 
+/** 시작할 때 읽은 과업의 내용. 이어 가거나 다시 시작해도 처음 값을 지킨다. */
+export async function storeTaskBasis(run:number, basis:import("../apps/task-proof.js").TaskBasis) {
+  await dataStores.agents(itemsPool).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskBasis}',$2::jsonb)
+    WHERE id=$1 AND ended_at IS NULL AND work IS NOT NULL AND NOT (work ? 'taskBasis')`, [run,JSON.stringify(basis)]);
+}
+/** 그 실행이 직접 고친 내용으로 옮긴다. 고치기 전 내용이 시작할 때와 다르면 그대로 둔다. */
+export async function moveTaskBasis(run:number, from:string, to:string, db:Db) {
+  await dataStores.agents(db).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskBasis,content}',to_jsonb($3::text))
+    WHERE id=$1 AND ended_at IS NULL AND work->'taskBasis'->>'content'=$2`, [run,from,to]);
+}
 /** 원래 결과와 같은 실행에 과업 증빙을 붙인다. 중복 정비가 앞선 완료를 검토 상태로 되돌리지 않는다. */
 export async function storeTaskProof(run:number, task:number, evidence:import("../apps/task-proof.js").TaskProof, db:Db=itemsPool) {
   const result=await dataStores.agents(db).query(`UPDATE org_agent_run SET work=jsonb_set(work,'{taskProof}',$2::jsonb)

@@ -26,3 +26,9 @@ test("공개 범위를 벗어난 실행과 취소, 실패, 배정 해제 및 권
   }
   for (const state of ["cancelled","failed"]) assert.equal(checkProof({...input,state}).proof,"failed");
 });
+test("완료 권한을 확인하지 못한 결과는 제한이 아니라 검토로 남기고, 다른 까닭의 제한은 가리지 않는다", () => {
+  const unknown={...input,canComplete:null};
+  assert.deepEqual(checkProof(unknown),{proof:"review",checks:2,total:2});
+  assert.equal(checkProof({...unknown,open:false}).proof,"recorded");
+  for (const k of ["visible","assigned"] as const) assert.equal(checkProof({...unknown,[k]:false}).proof,"restricted");
+});

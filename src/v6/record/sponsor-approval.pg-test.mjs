@@ -41,8 +41,8 @@ await policyWorld("sponsor_approval", async ({ P, U1, W1, access, callIt, chk, d
   // ── S1 · S2 · S3 ──
   await doc("s-doc", "지난 분기 메모");
   const j1 = await job(), d1 = await del(j1.tok, "s-doc"), id1 = d1.json?.approval_id;
-  chk("★ S1 정기 업무가 지우기를 부르면 지우지 않고 책임자에게 남긴다 — 실행은 나머지 일을 이어서 하라는 답을 받는다", j1.r.ok && j1.r.policy.identity.kind === "agent" && j1.tools.includes("knowledge_delete") && waits(d1) && (await alive("s-doc")) && J(d1.json.decided_by) === J(["책임자"]) && /나머지 일을 이어서/.test(d1.json.note) && /책임자의 판정함/.test(d1.json.note), [j1.r.ok ? j1.tools.length : j1.r, d1.text.slice(0, 500)]);
-  chk("S1 지시도 책임자에게 남는다고 말한다 — 본인의 확인 단추 이야기는 없다", /책임자의 판정함/.test(j1.r.policy.instructions) && !/확인 단추/.test(j1.r.policy.instructions), j1.r.policy.instructions.slice(-1200));
+  chk("★ S1 정기 업무가 지우기를 부르면 지우지 않고 책임자에게 남긴다 — 실행은 나머지 일을 이어서 하라는 답을 받는다", j1.r.ok && j1.r.policy.identity.kind === "agent" && j1.tools.includes("knowledge_delete") && waits(d1) && (await alive("s-doc")) && J(d1.json.decided_by) === J(["책임자"]) && /나머지 일을 이어서/.test(d1.json.note) && /책임자의 「승인 요청」/.test(d1.json.note), [j1.r.ok ? j1.tools.length : j1.r, d1.text.slice(0, 500)]);
+  chk("S1 지시도 책임자에게 남는다고 말한다 — 본인의 확인 단추 이야기는 없다", /책임자의 「승인 요청」/.test(j1.r.policy.instructions) && !/확인 단추/.test(j1.r.policy.instructions), j1.r.policy.instructions.slice(-1200));
   const again = await del(j1.tok, "s-doc"), next = await job(), later = await del(next.tok, "s-doc"), n2 = Number((await sql(W1, `SELECT count(*)::int AS n FROM agent_access_request WHERE kind = 'sponsor'`))[0].n);
   chk("★ S2 같은 일을 또 불러도 — 같은 실행이든 다음 실행이든 — 하나로 기다린다", waits(again) && again.json.approval_id === id1 && waits(later) && later.json.approval_id === id1 && n2 === 1, [again.json?.approval_id, later.json?.approval_id, n2]);
   const cards = await inbox("sp"), card = cards.find((c) => c.approvalId === id1), others = [await inbox("u1"), await inbox("u2"), await inbox("boss")].map((x) => x.some((c) => c.approvalId === id1));

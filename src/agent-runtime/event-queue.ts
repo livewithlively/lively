@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { itemsPool, withTx, type Db } from "../db/client.js";
+import { needColumn } from "../db/column-ready.js";
 import { logger } from "../log.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { HttpError } from "../http-error.js";
@@ -21,8 +22,9 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 import { currentWorkspaceId } from "./ports.js";
 import { agentItself, personHere } from "./work.js";
 import { CONTRACT_VERSION, type WorkRequest, type WorkResult } from "./contract.js";
+import { MAX_CHAIN_WORK, recordBlocked, type BlockedCall } from "./blocked-calls.js";
 import { orgTimezone } from "../org/timezone.js";
-import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTiming, providesSignal, signalSchema, triggerTimeIssue, TriggerError,
+import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTiming, productSource, providesSignal, signalCatalog, signalSchema, triggerTimeIssue, TriggerError,
   type Chain, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
 import { inId } from "./plan.js";
 
@@ -45,8 +47,6 @@ interface Cause {
   runId?:string; jobId?:number; scheduled?:boolean;
 }
 type Publisher = Omit<EventOrigin,"chain">;
-const MAX_CHAIN_WORK = 32;
-const productSource = (id:string) => id === "projects" || id === "company-brain";
 type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
 type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
@@ -218,6 +218,7 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
   else if (!matched) reasons.push("과업 기한이 없거나 구독을 시작한 날보다 앞섭니다.");
   let app:SourceApp|null=null;
   let allowed=false;
+  let sourceIssue:string|null=null;
   let sender_check:"verified"|"denied"|"product_event"|"receipt_only"="denied";
   let teams:string[]=[];
   try {
@@ -231,9 +232,12 @@ export async function simulateSignal(target:Candidate,sender:string,message:Sign
       await mayReceive(app.id,message,target);
   } catch (error) {
     if (!(error instanceof HttpError) || error.status!==403) throw error;
+    // 모의 호출은 관리 권한을 확인한 담당의 규칙만 받는다. 실제 발신 거절 응답은 앱의 정보를 더 드러내지 않는다.
+    const source=await publishedSource(s.app);
+    sourceIssue=source && source.installed_at===target.app_install ? signalCatalog(source).issue(message) : "앱 설치 상태가 달라졌습니다.";
   }
-  if (!allowed) reasons.push(sender_check==="denied" ? "앱의 호출을 발행할 권한이나 현재 앱의 선언을 확인해 주세요." :
-    "이 요청의 발신자 또는 업무 담당에게 필요한 권한이 없습니다.");
+  if (!allowed) reasons.push(sourceIssue ?? (sender_check==="denied" ? "앱의 호출을 발행할 권한이나 현재 앱의 선언을 확인해 주세요." :
+    "이 요청의 발신자 또는 업무 담당에게 필요한 권한이 없습니다."));
   const remaining=await dailyRemaining(target);
   if (!remaining) reasons.push("하루 실행 한도에 도달했습니다.");
   if (app && allowed && matched) {
@@ -287,7 +291,7 @@ async function prerequisiteState(root:string|null,agent:string,duty:string):Prom
   if (!root) return null;
   const row=await itemsPool.query(`SELECT COALESCE(r.state,q.state) AS state FROM agent_event_queue q
     LEFT JOIN org_agent_run r ON q.run_id='r'||r.id::text AND r.source_event=q.id
-    WHERE q.chain_root=$1 AND q.agent_key=$2 AND q.duty_key=$3 LIMIT 1`,[root,agent,duty]);
+    WHERE q.chain_root=$1 AND q.agent_key=$2 AND q.duty_key=$3 ORDER BY q.created_at DESC,q.id LIMIT 1`,[root,agent,duty]);
   return row.rows[0]?.state ?? null;
 }
 
@@ -309,7 +313,14 @@ async function debounceDeadline(db:Db,app:SourceApp,sender:string,target:Trigger
   return Math.min(...changed.rows.map(row=>Number(row.remaining)),Infinity);
 }
 
+async function currentPublication(db: Db, appId: string, message: Signal, queuedId?: string) {
+  if (!productSource(appId) || message.kind !== "event") return true;
+  const { matchesPublishedVersion } = await import("../apps/product-events.js");
+  return matchesPublishedVersion(db, appId, message, queuedId);
+}
+
 async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients) {
+  await needColumn("agent_event_queue","priority");   // 뒤에 더한 칸 가운데 마지막 것이다. 앱은 같은 번호로 다시 보낸다
   const app = await currentSource(appId,sender,message,publisher);
   const teams = message.kind === "request" ? await teamsOfMember(sender) : [];
   if (!providesSignal(app,message)) throw unavailable();
@@ -325,6 +336,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
   const candidates = !subscribed ? snapshot : snapshot.filter(t =>
     (t.duty_stamp && subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install,t.duty_stamp]))));
   const allowed = await eligibleTargets(candidates,app,message,sender,teams);
+  const blocked:BlockedCall[]=[];
   return withTx(async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-signal:" + ref]);
     const prior = (await db.query<Queued>("SELECT id,sender,signal,origin FROM agent_event_queue WHERE app_id=$1 AND source_ref=$2 ORDER BY id",[app.id,ref])).rows;
@@ -333,20 +345,32 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
         !isDeepStrictEqual(r.signal,message))) throw new HttpError(409,"이미 사용한 사건 번호입니다.");
       return { ids: prior.map(x => x.id), replayed:true, delay: null };
     }
+    // 접수와 원문 확인은 같은 연결에서 한다. 이미 접수한 사건의 번호는 원문이 바뀌어도 남긴다.
+    if (!await currentPublication(db, app.id, message)) return { ids: [], replayed: false, delay: null };
     // 접수할 때에는 담당·업무·구독이 위 판정과 같은지 잠근 채 대조한다. 실제 실행 전에는 자료 권한도 다시 검사한다.
     const locked=(await db.query<Candidate>(sql+" FOR SHARE OF a, t",args)).rows;
     if (!isDeepStrictEqual(locked,snapshot)) throw new HttpError(503,"업무나 호출 규칙이 바뀌어 다시 확인해야 합니다.");
     const targets=selectTargets(currentWorkspaceId(),app,message,allowed);
     // 여러 자식이 동시에 같은 업무로 돌아와도 같은 원인에서는 한 건만 받는다.
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-chain:"+root]);
-    const visited=(await db.query<{agent_key:string; duty_key:string}>(`SELECT agent_key,duty_key FROM agent_event_queue
-      WHERE chain_root=$1 LIMIT $2`,[root,MAX_CHAIN_WORK])).rows;
+    // 시작하지 못하고 취소된 호출은 맡은 것으로 세지 않는다. 같은 지식의 앞 판은 시작할 때 취소되므로 지금 판이 잇는다.
+    const visited=(await db.query<{agent_key:string; duty_key:string; missed:boolean|null}>(`SELECT agent_key,duty_key,
+        run_id IS NULL AND (state='canceled' OR (state='queued' AND app_id=$3 AND signal->>'name'='knowledge.saved'
+          AND signal->'fields'->>'knowledge_id'=$4)) AS missed
+      FROM agent_event_queue WHERE chain_root=$1 LIMIT $2`,
+      [root,MAX_CHAIN_WORK,app.id,message.name==="knowledge.saved" ? message.fields.knowledge_id : null])).rows;
     const ids:string[]=[];
     let delay: number | null = null;
     for (const { id, target } of targets) {
       const s = target.spec;
       const chain=chainDecision(previous,target.agent_key,s);
-      if (!chain || visited.length+ids.length >= MAX_CHAIN_WORK || visited.some(r => r.agent_key===target.agent_key && r.duty_key===s.duty)) continue;
+      // 단계나 건수를 늘려도 시작되지 않는 순환을 먼저 가린다.
+      const again=visited.some(r => !r.missed && r.agent_key===target.agent_key && r.duty_key===s.duty) ||
+        !!previous?.path.some(([agent,duty]) => agent===target.agent_key && duty===s.duty);
+      if (!chain || again || visited.length+ids.length >= MAX_CHAIN_WORK) {
+        blocked.push({rule:target,reason:again ? "cycle" : chain ? "chain" : "depth"});
+        continue;
+      }
       // 변환 뒤 허용량을 넘는 입력은 실행 예약 전에 거절한다.
       mappedFields(s,message);
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["trigger:" + target.agent_key + ":" + target.key]);
@@ -356,6 +380,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
         if (await repeated(dedupe,s.dedupe_seconds!,db)) continue;
       }
       if (!await dailyRemaining(target,db)) {
+        blocked.push({rule:target,reason:"daily"});
         if (publisher.source === "change") continue;
         throw new HttpError(429,"호출 규칙의 하루 실행 한도에 도달했습니다.");
       }
@@ -376,7 +401,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
       delay = Math.min(wait, delay ?? Infinity);
     }
     return { ids: ids.sort(), replayed:false, delay };
-  });
+  }).finally(() => recordBlocked(blocked,ref));
 }
 
 async function currentRule(row: Queued): Promise<Candidate | null> {
@@ -389,7 +414,7 @@ async function currentRule(row: Queued): Promise<Candidate | null> {
   if (row.state!=="accepted" && await timingIssue(target.spec,false)) return null;
   const duty = dutyOf(target);
   return duty && digest(duty) === row.duty_version && await withinSubscription(target,row.signal) &&
-    await mayReceive(app.id,row.signal,target) ? target : null;
+    await mayReceive(app.id,row.signal,target) && await currentPublication(itemsPool, app.id, row.signal, row.id) ? target : null;
 }
 
 // 재개·새 구간에도 권한·활성·담당이 유효해야 한다.

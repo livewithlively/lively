@@ -16,6 +16,7 @@ const doc = { id:"15", name:"memory:news", title:"출처 표시", body_md:"공�
 function database(t: TestContext) {
   const state = {
     agents:[{ id:"1", key:"liv", name:"리브", member_id:"agent-1" }, { id:"2", key:"news", name:"소식", member_id:"agent-2" }],
+    fallback:"1" as string | null,
     policy:null as null | { leader_id:string; target_ids:string[] | null; version:number },
     live:true, conflict:false, matched:true, evidence:"write-run" as string | null,
     docs:[doc], feedback:[] as { id:string }[], reads:[] as unknown[][], pages:[] as unknown[][],
@@ -26,6 +27,7 @@ function database(t: TestContext) {
     if (/^(?:BEGIN|COMMIT|ROLLBACK)$/.test(sql)) { state.tx.push(sql); return rows([]); }
     if (sql.includes("SELECT leader_id,target_ids")) return rows(state.policy ? [state.policy] : []);
     if (sql.includes("SELECT id,key,name,member_id")) return rows(state.agents);
+    if (sql.includes("FROM agent_default")) return rows(state.fallback ? [{ agent_id:state.fallback }] : []);
     if (sql.includes("INSERT INTO agent_memory_leadership")) {
       if (state.conflict) return rows([]);
       const [leader_id, target_ids, actor, version] = args as [string, string[] | null, string, number];
@@ -35,6 +37,7 @@ function database(t: TestContext) {
     }
     if (sql.includes("SELECT r.run_id")) return rows(state.live ? [{ trigger:"schedule" }] : []);
     if (sql.includes("pg_advisory_xact_lock") || sql.includes("SELECT id,detail FROM agent_memory_review")) return rows([]);
+    if (sql.includes("FROM pg_attribute")) return rows([{}]);   // 표를 다 고친 뒤다
     if (sql.includes("WITH visible AS")) { state.reads.push(args); return rows(state.docs); }
     if (sql.includes("SELECT run_id FROM agent_memory_review")) {
       assert.deepEqual(args, ["2", "15", 3]);
@@ -70,6 +73,22 @@ test("기본 리더를 표시하고 보이는 에이전트의 키로 검토 대�
   state.agents.pop();
   assert.equal((await leaderSettings(db)).leader, null);
   assert.deepEqual(state.tx, ["BEGIN","COMMIT"]);
+});
+
+test("리더를 정하지 않으면 key 이름이 아니라 웍스의 기본 담당이 리더다", async t => {
+  const { state, db } = database(t);
+  state.agents = [{ id:"1", key:"liv", name:"이름만 리브", member_id:"agent-1" }, { id:"2", key:"team-agent", name:"팀 에이전트", member_id:"agent-2" }];
+  state.fallback = "2";
+  assert.equal((await leaderSettings(db)).leader, "team-agent");
+  // 멈췄거나 물러난 기본 담당은 활동 중인 목록에 없다. 남은 liv 를 대신 세우지 않는다.
+  state.agents = state.agents.slice(0,1);
+  assert.equal((await leaderSettings(db)).leader, null);
+  state.fallback = null;
+  assert.equal((await leaderSettings(db)).leader, null);
+  // 정한 리더는 기본 담당과 관계없이 그대로다.
+  state.policy = { leader_id:"1", target_ids:null, version:1 };
+  state.fallback = "2";
+  assert.equal((await leaderSettings(db)).leader, "liv");
 });
 
 test("자신·없는 대상·중복·지난 설정과 쓰기 경합은 저장 전에 중단한다", async t => {

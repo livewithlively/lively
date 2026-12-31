@@ -149,7 +149,7 @@ const appsSrc = read("web/v2/apps.ts"), omniSrc = read("web/v2/omni.ts"), ctxSrc
   const desc = (line.match(/desc: '([^']*)'/) || [])[1] || "";
   ok(/title: CTX_APP_NAME/.test(line) && /aka: CTX_OLD_NAMES/.test(line) && desc.includes("맥락") && !desc.includes("—") && desc.length > 10,
     "W1 APPS 의 context 줄: 이름 · 옛 이름 검색어 · 설명(«맥락» 있음, 긴 줄표 없음)", line.trim().slice(0, 200));
-  ok(/appMatches\(a, q\)/.test(appsSrc) && /appMatches\(a, nq\)/.test(omniSrc) && !/\(a\.title \+ ' ' \+ a\.desc\)\.toLowerCase\(\)\.includes/.test(omniSrc),
+  ok(/appMatches\(a, q\)/.test(appsSrc) && /function searchedApps\(query: string\)[^]{0,80}visibleApps\(\)\.filter\(\(a\) => appMatches\(a, query\)\)/.test(appsSrc) && /searchedApps\(nq\)/.test(omniSrc) && !/\(a\.title \+ ' ' \+ a\.desc\)\.toLowerCase\(\)\.includes/.test(omniSrc),
     "W2 런치패드와 통합검색이 같은 잣대(appMatches)로 거른다");
 }
 {

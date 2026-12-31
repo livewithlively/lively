@@ -102,13 +102,13 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], off: [] as string[], forbid: [] as string[] }), liveGrants(run), defaultsOf(agent, run, only)]);
   const [applications,products]=await Promise.all([workApplications(String(agent.key),run,only),productChoices(String(agent.key))]);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
-  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
+  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name)), managers = new Set(RECORD_TOOL_SPECS.filter((s) => s.admin).map((s) => s.name));   // 관리자가 직접 하는 일은 싣지 않는다
   const off = new Set([...agentRules.off, ...personRules.off, ...toolsOffOf(agent)]), shared = [...byDefault.shared].filter((t) => !off.has(t));
   const hands = [...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), ...[...byDefault.own].filter((t) => !off.has(t)), ...agentRules.on, ...personRules.on].map(currentToolName).filter((t) => can.has(t))
     .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)].map(currentToolName)));
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
-  const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
+  const base = new Set<string>([...records.filter((t) => !managers.has(t) && (!personal || reads.has(t))), ...ALWAYS_TOOLS,
     ...applications.flatMap(a=>a.tools.filter(t=>!off.has(t.name)).map(t=>t.name)),
     ...hands.filter((t) => !held(t)), ...shared, ...confirm,
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
@@ -123,7 +123,7 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     for (const name of lentOnly) if (!current.has(name)) lentOnly.delete(name);
   }
   // 개인 권한 대화와 독립 실행 모두 현재 담당에게 금지된 앱 기능을 사용할 수 없다.
-  // 업무 복귀·호출 시에는 최초 허용한 기능과 판까지 일치해야 한다.
+  // 시작한 뒤 담당의 앱 선택을 다시 저장했으면 그 실행에는 적용하지 않는다. 저장할 때마다 번호가 바뀐다.
   for (const tool of [...base,...resourceOnly,...lentOnly,...hands,...confirm]) {
     if (ALWAYS_TOOLS.includes(tool)) continue;
     const owner=productToolOwner(tool);

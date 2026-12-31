@@ -5,13 +5,14 @@ import { effectiveSettings, patchSettings, SettingError, type SettingLayers } fr
 import { decisionsByNumber, evaluateSettings } from "./settings-evaluation.js";
 
 // 기획표 순서대로 7칸씩, 각 층의 편집 허용/거절과 유형을 고정한다.
+// 8번(한 번만 실행할 시각)과 59번(업무 입력 형식)은 받을 곳이 없어 모든 층에서 거절한다(settings-elsewhere.ts).
 const expected = `
-  DDSSSIS ----W-- ---W--- ----W-- ----W-- DWSSS-- DDDDW-S ------W DD-DW-- DDDDS--
+  DDSSSIS ----W-- ---W--- ----W-- ----W-- DWSSS-- DDDDW-S ------- DD-DW-- DDDDS--
   DDDDN-N DDDDNNN DWNNN-- DDDDS-- DDDDN-N DDDDS-- ----W-- DDSSISS DDSSISS DDSSISS
   DDSSISS -SSSISS FWNNNNN FWNNNNN DDSSNNN ---S-SS DDSSISS DDDDISS DDDDISS DDDDISS
   FWNNNNN DDSSNNN DS----- --W---- --W---- -SSS--- ---S--- ----S-S -----S- -WSSNNN
   --SSISS DDSSNNN FWSSNNN -----SS -WSSS-- -WSNNN- -WSNNN- -WSSIII FWNNNNN FIIIIII
-  DWIIIII DWSSNNN DWIIIII DDDSSII DDWIIII DDWIIII --WA-II ---WIII ---WIII --DWIII
+  DWIIIII DWSSNNN DWIIIII DDDSSII DDWIIII DDWIIII --WA-II ---WIII ------- --DWIII
   DDDDSSS ------W ------W ---SSSS FWNNNNN -WSNNNN -WSSNNN DDSSNNN FWNNNNN -----WI
   ---W--- DDDDS-S DDDDS-- ----S-S ----S-S ----SS- DDDDNNN DDDDNN- -----W- DDDDSSS
   FWNNNNN FWIIIII DDSNINN -WAANAS -WSSNSS -WAANAS -WAANAS -WAANAS -WASNSI -WSSNNN
@@ -124,10 +125,13 @@ test("지원하지 않는 필수 훅은 차단하고 선택 훅은 사유를 남
   assert.throws(() => effectiveSettings({}, { hooks: { required: ["check"] } }), { code: "required" });
 });
 
-test("일회 시각과 지연의 중복 및 잘못된 입력은 저장 전에 거절한다", () => {
-  const startAt = "2027-01-01T00:00:00Z";
-  assert.deepEqual(effectiveSettings({ duty: { delaySeconds: 20 }, request: { startAt } }).values, { startAt });
-  assert.throws(() => effectiveSettings({ request: { startAt, delaySeconds: 0 } }), { code: "conflict" });
+test("입력할 곳이 없는 항목은 어느 층에서도 받지 않고, 잘못된 입력은 저장 전에 거절한다", () => {
+  // 한 번만 실행할 시각은 예약(cron_set run_once)이 정하고, 업무의 입력 형식은 아직 정할 수 없다.
+  for (const [key, value] of [["startAt", "2027-01-01T00:00:00Z"], ["inputSchema", { title: "text" }]] as const) for (const layer of SETTING_LAYERS) {
+    assert.throws(() => effectiveSettings({ [layer]: { [key]: value } }), { code: "readonly" });
+    assert.throws(() => patchSettings(layer, {}, { [key]: value }), { code: "readonly" });
+  }
+  assert.deepEqual(effectiveSettings({ duty: { delaySeconds: 20 }, request: { delaySeconds: 0 } }).values, { delaySeconds: 0 });
   for (const patch of [{ foo: true }, { toString: 1 }, { delaySeconds: Infinity }, { delaySeconds: -1 }, { startAt: "bad" }, { delaySeconds: 0.1 }]) {
     assert.throws(() => patchSettings("request", {}, patch), SettingError);
   }

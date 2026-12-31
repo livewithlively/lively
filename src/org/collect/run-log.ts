@@ -9,7 +9,7 @@
 import { dataStores } from "../../db/data-stores.js";
 import type { CollectSettings } from "../../agent-runtime/collect-opening.js";
 import { runnerMeasurements } from "../../agent-runtime/execution-evidence.js";
-import { itemsPool, withTx } from "../../db/client.js";
+import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import type { CollectMode, CollectPlan } from "./collect-plan.js";
@@ -54,6 +54,17 @@ interface CollectRunReservation {
   settings?: CollectSettings;
 }
 
+/** 직전 실행이 끝났더라도 저장이 진행 중이면 새 실행을 받지 않는다. */
+export async function collectRunBusy(member: string, db: Db = itemsPool): Promise<boolean> {
+  const running = await db.query(
+    `SELECT 1 FROM collect_run WHERE member_id = $1 AND (
+       (outcome IS NULL AND COALESCE(deadline_at, started_at + interval '63 minutes') > now())
+       OR (mode IN ('listing','collect') AND ingest IS NULL AND ended_at >= now() - make_interval(mins => $2::int))
+       OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz >= now() - make_interval(mins => $2::int))
+     ) LIMIT 1`, [member, INGEST_STALE_MIN]);
+  return running.rows.length > 0;
+}
+
 /** 모델 실행과 직접 실행 모두 같은 구성원 예약을 쓴다. 시작하기 전부터 저장 차례가 끝날 때까지 다른 게이트웨이의 시작도 기다린다. */
 export async function reserveCollectRun(o: CollectRunReservation): Promise<boolean> {
   // 모델 수집은 이미 예약한 수집 계획과 같은 기록에 남긴다. 직접 수집과 과거 계획의 형태는 유지한다.
@@ -61,13 +72,7 @@ export async function reserveCollectRun(o: CollectRunReservation): Promise<boole
   const lock = JSON.stringify(["collect-run", currentTenant()?.id ?? null, o.member]);
   const reserved = await withTx(async (q) => {
     await q.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [lock]);
-    const running = await q.query(
-      `SELECT 1 FROM collect_run WHERE member_id = $1 AND (
-         (outcome IS NULL AND COALESCE(deadline_at, started_at + interval '63 minutes') > now())
-         OR (mode IN ('listing','collect') AND ingest IS NULL AND ended_at >= now() - make_interval(mins => $2::int))
-         OR (ingest->>'state' = 'running' AND (ingest->>'at')::timestamptz >= now() - make_interval(mins => $2::int))
-       ) LIMIT 1`, [o.member, INGEST_STALE_MIN]);
-    if (running.rows.length) return false;
+    if (await collectRunBusy(o.member, q)) return false;
     await dataStores.brain(q).query(
       `INSERT INTO collect_run(run_id, member_id, started_at, apps, mode, plan, deadline_at, model)
        VALUES($1,$2,$3,$4::text[],$5,$6::jsonb,$7,$8)`,

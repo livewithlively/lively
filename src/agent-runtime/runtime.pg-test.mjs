@@ -724,6 +724,22 @@ const T = {
       const boss = await see("u1"), asker = await see("u2"), other = await see("u3"), admin = await see("u9", true); return [boss[job.runId] === true && boss[talk.runId] === false && asker[talk.runId] === true && !(job.runId in asker) && Object.keys(other).length === 0 && admin[job.runId] === false && admin[talk.runId] === false, { boss, asker, other, admin }];
     } finally { await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); }
   },
+  async "J19b 지난 예약의 실행 상태 조회도 같은 요청자·담당 권한을 확인하며 대화 내용은 읽어 오지 않는다"() {
+    await itemsPool.query(`DELETE FROM agent WHERE key='liv'`);
+    await itemsPool.query(`INSERT INTO agent(key,name,sponsor_member,created_by) VALUES ('liv','리브','u1','test')`);
+    try {
+      const w=world(),job=await w.work();
+      await w.done(job.runId,"돌려주면 안 되는 업무 결과");
+      const direct=await w.say("비공개 대화",{actorRef:U2});
+      await w.done(direct.runId,"내용");
+      const n=Number(job.runId.slice(1)), ids=[n,Number(direct.runId.slice(1))];
+      const check=(member,admin=false)=>store.seenRoutineStates(member,admin,ids);
+      const owner=await check("u1"),admin=await check("u9",true),other=await check("u3"),participant=await check("u2");
+      const matches=rows=>rows.length===1 && Number(rows[0].id)===n && rows[0].state==="done" &&
+        rows[0].agent_key==="liv" && !!rows[0].routine && !Object.keys(rows[0]).some(k=>!["id","state","agent_key","routine","cancel_requested_at"].includes(k));
+      return [matches(owner)&&matches(admin)&&!other.length&&!participant.length,{owner,admin,other,participant}];
+    } finally { await itemsPool.query(`DELETE FROM agent WHERE key='liv'`); }
+  },
   async "J20 밀린 일이 많은 대화에는 더 쌓지 않고 받은 표시도 남기지 않는다"() {
     const w = world(); for (let i = 0; i < MAX_OPEN_PER_CONVERSATION; i++) await w.say(`일 ${i}`); const no = await w.work({ trigger: "event", reply: w.at(), eventId: "late" }); const left = (await rows(`SELECT count(*)::int AS n FROM org_agent_inbound WHERE installation_id=$1 AND event_id='late'`, [w.inst]))[0].n;
     return [no.status === "refused" && no.code === "limit" && left === 0, { no, left }];

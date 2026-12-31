@@ -175,9 +175,12 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     previous.json.versions[1].version===1 && !foreignHistory.ok,previous.text?.slice(0,120));
   chk("11 목적이 없거나 자신을 고른 검토와 권한이 없는 검토는 거절한다",
     !(await review(leader,{purpose:" "})).ok && !(await review(leader,{target:"liv"})).ok && !(await review(worker,{target:"liv"})).ok);
-  const policy = await setting();
+  const initial = await setting();
   await sql(W1, "UPDATE agent_default SET agent_id=$1", [plain]);
-  chk("12 기본 대화 담당을 바꿔도 리더는 리브다", policy.leader === "liv" && (await setting()).leader === "liv");
+  const followed = await setting();
+  const policy = await setting({ setting: { leader:"liv",targets:null,version:initial.version } });
+  chk("12 리더를 정하지 않으면 기본 대화 담당이 리더고, 정한 리더는 기본 담당과 달라도 그대로다",
+    initial.leader === "liv" && followed.leader === "plain" && policy.leader === "liv" && (await setting()).leader === "liv",[initial.leader,followed.leader,policy.leader]);
   const channelLeader = await token((await open({ conv: "leader-chat", agent: "liv" })).id);
   chk("13 리더가 일반 대화로 불려오면 명시적 검토도 할 수 없다", !(await review(channelLeader,{name})).ok);
   const manual = await open({ conv: null, agent: "liv", mode: "autonomous",
@@ -322,6 +325,24 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
   const pinSection=()=>inW(W1,()=>sectionFor(sid,"u1"));
   const privatePin=await rest(member,"POST","/api/ui/knowledge",{memory:true,title:"고정 검사",body_md:"개인용-고정문구",pinned:true},W1,sid);
   const pinnedOnce=await pinSection();
+  {
+    const pin=privatePin.json?.knowledge?.name, receipts=[];
+    const withRefs=await inW(W1,()=>sectionFor(sid,"u1",receipts));
+    const match=async()=> (await rest(member,"POST","/api/ui/knowledge/recall",
+      {text:"고정문구"},W1,sid)).json?.entries?.find(x=>x.name===pin);
+    const ordinary=await rest(member,"GET","/api/ui/knowledge/semantic?memory=true&q="+encodeURIComponent("고정문구"),null,W1,sid);
+    const hit=await match();
+    chk("20 고정문구를 실은 판과 자동 소환의 지문이 같고 일반 검색에는 지문 없이 남는다",
+      withRefs===pinnedOnce && receipts.length===1 && /^[a-f0-9]{64}$/.test(receipts[0]) &&
+      hit?.memory_receipt===receipts[0] && ordinary.json?.entries?.some(x=>x.name===pin && !("memory_receipt" in x)));
+    const updated=await rest(member,"POST","/api/ui/knowledge",
+      {memory:true,name:pin,body_md:"개인용-고정문구 수정본",expected_version:1,pinned:true},W1,sid);
+    const next=await match(), fresh=[];
+    const revised=await inW(W1,()=>sectionFor(sid,"u1",fresh));
+    chk("20 같은 이름의 개인 기억도 본문이 바뀌면 지난번 자동 소환에서 읽었다고 간주하지 않는다",
+      updated.status===200 && revised.includes("고정문구 수정본") &&
+      fresh.length===1 && next?.memory_receipt===fresh[0] && fresh[0]!==receipts[0]);
+  }
   {
     const {sessionAgentCapabilities}=await import(D+"/capabilities/session-agent.js");
     const {memoryScopeOf}=await import(D+"/capabilities/knowledge/memory.js");

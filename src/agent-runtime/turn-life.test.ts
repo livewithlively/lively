@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { transferNotice, turnTransition, type RunningTurn, type TurnNotice } from "./turn-life.js";
+import { leftOpen, transferNotice, turnTransition, type RunningTurn, type TurnNotice } from "./turn-life.js";
 
 const active: RunningTurn = { state: "running", event: "01", agent: "liv", harness: "claude", node: "one", audience: "private" };
 const submit = { ...active, action: "submit" as const, event: "02" };
@@ -24,6 +24,27 @@ test("신규 요청은 서로 독립이고 응답은 앞선 요청의 상태에�
   assert.equal(turnTransition(current,{...submit,request:"r1",kind:"approval"}),"ignore");
   assert.equal(turnTransition(null,{...submit,request:"r1",kind:"supplement"}),"ignore");
   assert.equal(turnTransition(current,{action:"phase",request:"r2",phase:"idle"}),"ignore");
+});
+test("하네스가 새 턴을 알리면 실행 중으로 남은 앞 턴만 닫는다", () => {
+  const turn={...active,request:"r1"}, next={...submit,request:"r2"};
+  assert.equal(leftOpen(turn,next),true);
+  assert.equal(leftOpen(active,next),true,"번호를 적지 않던 때의 행이다");
+  assert.equal(leftOpen(turn,{...submit,request:"r1"}),false,"같은 턴이다");
+  assert.equal(leftOpen(turn,submit),false,"번호가 없으면 하던 일의 보충일 수 있다");
+  for (const kind of ["request","supplement","approval"] as const) assert.equal(leftOpen(turn,{...next,kind}),false,"따로 보낸 요청이나 답이다");
+  for (const state of ["waiting","finishing"] as const) assert.equal(leftOpen({...turn,state},next),false);
+  for (const delivery of ["accepted","delivered"]) assert.equal(leftOpen({...turn,delivery},next),false,"아직 하네스가 받지 않은 예약이다");
+  assert.equal(leftOpen({...turn,delivery:"received"},next),true);
+  assert.equal(leftOpen({...turn,attempt:"here"},{...next,attempt:"earlier"}),false,"옮기기 전 자리의 보고다");
+  assert.equal(leftOpen({...turn,attempt:"here"},{...next,attempt:"here"}),true);
+  assert.equal(leftOpen(turn,phase("busy")),false);
+});
+test("번호가 없어도 사람이 멈춘 뒤에 보낸 말은 새 요청이다", () => {
+  assert.equal(turnTransition(active,{...submit,cut:true}),"replace");
+  assert.equal(turnTransition(active,{...submit,cut:false}),"supplement");
+  assert.equal(turnTransition(null,{...submit,cut:true}),"start");
+  assert.equal(turnTransition({...active,state:"waiting"},{...submit,cut:true}),"replace","거부한 승인에 대한 답이 아니다");
+  assert.equal(turnTransition({...active,state:"waiting"},{...submit,cut:true,kind:"approval"}),"approval");
 });
 test("자리를 옮기거나 재시도하면 구간만 바꾼다. 끝난 일을 되살리지 않는다", () => {
   assert.equal(turnTransition(active,{ ...submit, harness: "codex" }), "move");

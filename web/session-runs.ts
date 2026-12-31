@@ -3,6 +3,9 @@ import { api, el } from './core.js';
 import { effortKo } from './lib/effort.js';
 import { button, dialog, fold, group, loading, none, notice, row, value } from './settings-ui.js';
 import { receiptSummary, receiptDetails, type Receipt } from './run-receipt.js';
+import { sessionLink } from './sessions-kit.js';
+
+import { openRunPreview } from './run-preview.js';
 
 interface Applied extends Receipt {
   harness?: string;
@@ -36,12 +39,17 @@ interface Run extends Span {
   parent?: string;
   state: string;
   delivery?: 'accepted' | 'delivered' | 'received';
+  closed?: string;
   invocation?: string | null;
   authority?: string | null;
   source: string;
   agent?: string;
+  /** 담당의 지금 이름. 없어진 담당이면 오지 않는다. */
+  agent_name?: string;
   supplements?: number;
   approvals?: number;
+  /** 이 실행이 이루어진 대화. 서버가 본인이 열 수 있다고 판단한 경우에만 온다. */
+  open_session?: string;
   segments: Segment[];
 }
 type Scope = { session: string } | { agent: string; run?: string } | { run: string };
@@ -53,10 +61,16 @@ const stateNames = new Map(Object.entries({
 const sourceNames = new Map(Object.entries({
   web: '웹 대화', cli: '터미널', local: '내 컴퓨터', project: '프로젝트', onboarding: '첫 설정',
   message: '메신저', messenger: '메신저', manual: '직접 실행', schedule: '예약', event: '앱 사건',
-  app_call: '앱 요청', request: '업무 요청', delegate: '위탁', collect: '수집',
+  app_call: '앱 요청', request: '업무 요청', delegate: '위탁', collect: '수집', system: '자동 확인',
 }));
 const authorityNames = new Map(Object.entries({
   schedule: '예약 설정', manual: '직접 실행', message: '메신저 연결', event: '앱 사건', app_call: '앱 요청', member: '구성원',
+}));
+// 끝났다는 보고를 받지 못하고 닫은 실행이다. 완료나 실패로 적지 않고 까닭을 보인다.
+const closedNames = new Map(Object.entries({
+  stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
+  quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
+  unsent: '대화에 전달되지 않았습니다.', silent: '내 컴퓨터에서 오던 보고가 끊겼습니다.',
 }));
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',
@@ -78,7 +92,7 @@ function segmentUsage(s?: Applied) {
   if (!s) return [];
   const amount = (n?: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const tokens = [
-    amount(s.tokensIn) && '입력 ' + s.tokensIn.toLocaleString('ko-KR') + '개',
+    amount(s.tokensIn) && '캐시 제외 입력 ' + s.tokensIn.toLocaleString('ko-KR') + '개',
     amount(s.tokensOut) && '출력 ' + s.tokensOut.toLocaleString('ko-KR') + '개',
   ].filter(Boolean).join(' · ');
   return [
@@ -107,17 +121,30 @@ function segmentBody(s: Segment, details: Details) {
     ...usage, details(label, applied)];
 }
 
-function runBody(r: Run, details: Details) {
-  const state = r.state === 'running' && r.delivery === 'delivered' ? '지시 전달' : stateNames.get(r.state) || '상태 미확인';
+// 대화로 가면 겹쳐 연 이력 창도 함께 닫는다.
+const opened = new Set<() => void>();
+function talkLink(id: string) {
+  const link = sessionLink(id, { class: 'btn btn-sm btn-ghost' }, '대화 열기');
+  link.addEventListener('click', e => { if (e.defaultPrevented) for (const close of [...opened]) close(); });
+  return link;
+}
+
+function runBody(r: Run, details: Details, here: boolean) {
+  const state = r.state !== 'running' ? stateNames.get(r.state) || '상태 미확인'
+    : r.delivery === 'accepted' ? '전달 대기' : r.delivery === 'delivered' ? '지시 전달' : '실행 중';
   const kind = sourceNames.get(r.source) || '실행';
   const scheduled = r.authority === 'schedule' || (!r.authority && r.source === 'schedule');
   const started = r.invocation === 'manual' ? '지금 실행' : r.invocation === 'schedule' ? '예약 시각' : '';
   const authority = authorityNames.get(r.authority || '');
   const identity = r.identity === 'member' ? '구성원' : r.identity === 'agent' ? '에이전트' : '';
   const allowed = r.settings?.allowedTools;
-  return fold([kind, scheduled ? started : '', r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
+  return fold([kind, scheduled ? started : '', r.agent_name || r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
     () => group('', null,
+      r.open_session && !here ? row('대화', null, talkLink(r.open_session)) : null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
+      closedNames.has(r.closed || '') ? row('종료 이유', { wide: true }, value(closedNames.get(r.closed!)!)) : null,
+      r.source === 'messenger' && /^r[1-9][0-9]{0,15}$/.test(r.run) ? row('슬랙에서 다시 부를 때', null,
+        button('실행 전 확인', () => openRunPreview('slack', { slack: { run_id: r.run } }))) : null,
       scheduled || started ? row('시작 방식', null, value(started || '기록 없음')) : null,
       authority ? row('실행 권한', null, value(authority)) : null,
       identity ? row('실행 신원', null, value(identity)) : null,
@@ -135,9 +162,11 @@ function runBody(r: Run, details: Details) {
 export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
   const controller = new AbortController();
   const win = dialog({ title: '실행 이력', kind: 'side', closed: () => {
+    opened.delete(win.close);
     controller.abort();
     onClose?.();
   } });
+  opened.add(win.close);
   if (onClose) window.addEventListener('hashchange', () => win.close(), { signal: controller.signal });
   const details = receiptDetails(controller.signal);
   const list: HTMLElement = el('div', {});
@@ -157,7 +186,7 @@ export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
         scope && ('agent' in scope && r.agent !== scope.agent || 'run' in scope && r.run !== scope.run))) throw new Error();
       const next = data.runs.slice(0, limit);
       for (const run of next) if (!seen.has(run.run)) {
-        list.append(runBody(run, details));
+        list.append(runBody(run, details, !!scope && 'session' in scope));
         seen.add(run.run);
       }
       offset += next.length;
