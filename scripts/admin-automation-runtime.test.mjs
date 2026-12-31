@@ -285,7 +285,7 @@ await checkScreen('앱이 설치한 예약', "export { cronPanel } from './web/a
   const actions = [{ key: 'agent_headless', label: '새 세션', params: [param('prompt', 'textarea'), param('agent_key', 'agent')], creatable: true }, { key: 'app_server_job', label: '앱', params: [param('run_as')], creatable: false }];
   const why = '앱을 설치한 사람이 기본 담당에게 요청할 수 없습니다. 맡을 에이전트를 정한 뒤 켜 주세요';
   const jobs = [
-    { id: 'app:news:morning', label: '앱 잡: morning', enabled: false, action: 'agent_headless', interval_sec: 600, cron_expr: '0 9 * * *', params: { prompt: '소식을 모은다', app_id: 'news', needs_agent: true }, auto_disabled_at: '2026-12-31T01:00:00Z', auto_disabled_reason: why },
+    { id: 'app:news:morning', label: '소식 · morning', enabled: false, action: 'agent_headless', interval_sec: 600, cron_expr: '0 9 * * *', params: { prompt: '소식을 모은다', app_id: 'news', needs_agent: true }, auto_disabled_at: '2026-12-31T01:00:00Z', auto_disabled_reason: why },
     { id: 'app:news:sweep', label: '앱 정기 작업: sweep', enabled: true, action: 'app_server_job', interval_sec: 600, cron_expr: '0 3 * * *', params: { app_id: 'news' } }];
   const sent = [];
   window.fetch = async (href, opts = {}) => {
@@ -310,13 +310,13 @@ await checkScreen('앱이 설치한 예약', "export { cronPanel } from './web/a
   UI.state.me = { userId: 'lee', scopes: ['memory'] };
   await UI.cronPanel(host);
   check(turn('morning').disabled || turn('morning').getAttribute('aria-disabled') === 'true', '관리자가 아니면 켜지 못한다');
-  click(host, '앱 잡: morning 열기'); await wait();
+  click(host, '소식 · morning 열기'); await wait();
   check(!agent() && dialog().textContent.includes('여기서는 보기만 합니다.') && dialog().textContent.includes(why + '.') && !dialog().textContent.includes('실패 횟수'), '관리자가 아니면 까닭만 보인다 ' + dialog().textContent);
   click(dialog(), '닫기'); await wait();
 
   UI.state.me = { userId: 'kim', scopes: ['admin', 'memory'] };
   host.replaceChildren(); await UI.cronPanel(host);
-  click(host, '앱 잡: morning 열기'); await wait();
+  click(host, '소식 · morning 열기'); await wait();
   check(agent()?.value === '' && dialog().textContent.includes('할 일과 시각은 앱이 정합니다.') && ![...dialog().querySelectorAll('textarea')].length, '관리자는 담당과 켬·끔만 정하고, 담당은 미리 채우지 않는다');
   dialog().querySelector('[role="switch"]').click(); await wait(); click(dialog(), '저장'); await wait();
   check(!sent.length && said().includes('이 예약을 맡을 에이전트를 골라 주세요.'), '담당 없이 켜면 보내지 않고 알린다 ' + said());

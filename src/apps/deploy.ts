@@ -15,7 +15,7 @@ import { logger } from "../log.js";
 import type { WriteCtx } from "../org/store/audit.js";
 import type { AppComponentRef } from "./install-plan.js";
 import type { DeployItem, InstallDeps } from "./install.js";
-import { upsertApp, setAppStatus, addComponent, removeComponent, hostReferenceCount, upsertRuntimeAsset, pruneRuntimeAssets } from "../org/store/apps.js";
+import { getApp, upsertApp, setAppStatus, addComponent, removeComponent, hostReferenceCount, upsertRuntimeAsset, pruneRuntimeAssets } from "../org/store/apps.js";
 import { upsertOrgHarnessAsset, removeOrgHarnessAsset } from "../org/store/harness-assets.js";
 import type { HookHarness } from "../org/store/hooks.js";   // 자산·훅이 공유하는 하네스 값(“all” 포함)
 import { getRuntimeConfig, updateRuntimeConfig } from "../org/store/runtime-config.js";
@@ -40,6 +40,9 @@ const NOOP_HANDLER: KindHandler = {
   async deploy() { /* 저널만 — 실전개 없음 */ },
   async reclaim() { /* 저널만 — 조인 제거는 removeComponent 가 한다 */ },
 };
+
+/** 예약의 이름. 여러 앱의 예약이 한 목록(자동화)에 서므로 앱 이름을 앞에 적는다. */
+const jobLabel = async (appId: string, key: string): Promise<string> => `${(await getApp(appId))?.title || appId} · ${key}`;
 
 const NO_AGENT = "앱을 설치한 사람이 기본 담당에게 요청할 수 없습니다. 맡을 에이전트를 정한 뒤 켜 주세요";
 /** 새로 만드는 반복 예약을 맡을 에이전트. 에이전트 앱을 끈 웍스에는 없다.
@@ -104,7 +107,7 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
         const key = item.comp.orig_name ?? item.comp.ref;
         await upsertCronJob({
           id: item.comp.ref,
-          label: `앱 정기 작업: ${key}`,
+          label: await jobLabel(appId, key),
           action: "app_server_job",
           params: JSON.stringify({ app_id: appId, app_component_ref: item.comp.ref, job_key: key, route: run.route, body: run.body ?? {}, ...(runAs ? { run_as: runAs } : {}) }),
           interval_sec: 600,
@@ -126,7 +129,7 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
       const on = !prev || prev.enabled || prev.auto_disabled_at != null;   // 관리자가 꺼 둔 것만 끈 채로 둔다(위 서버 잡과 같다)
       await upsertCronJob({
         id: item.comp.ref,
-        label: item.comp.orig_name ? `앱 잡: ${item.comp.orig_name}` : item.comp.ref,
+        label: await jobLabel(appId, item.comp.orig_name ?? item.comp.ref),
         action: "agent_headless",
         // params.app_component_ref = comp.ref — reclaim 이 이 잡을 찾는 앵커(id 도 같은 값이라 이중 보증).
         params: JSON.stringify({ prompt, app_id: appId, app_component_ref: item.comp.ref, ...(agent ? { agent_key: agent } : {}), ...(held ? { needs_agent: true } : {}),

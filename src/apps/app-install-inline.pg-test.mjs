@@ -110,6 +110,8 @@ try {
   await withJobs("첫 판", "daily", "weekly");
   const j1 = await jobs();
   chk("E8 새 AI 예약은 기본 에이전트가 맡는다", ["daily", "weekly"].every((k) => JSON.stringify(j1[k]) === JSON.stringify(["agent_headless", "liv", "첫 판"])), JSON.stringify(j1));
+  const labels = (await itemsPool.query(`SELECT label FROM org_cron WHERE id LIKE 'app:job-app:%' ORDER BY id`)).rows.map((r) => r.label);
+  chk("E8 예약 목록에서 어느 앱의 작업인지 알 수 있다", labels.join() === "예약 앱 · daily,예약 앱 · weekly", labels.join());
   await itemsPool.query(`UPDATE org_cron SET params = jsonb_set(params, '{agent_key}', '"editor"') WHERE id = 'app:job-app:daily'`);   // 담당을 다른 에이전트로 넘겼다
   await itemsPool.query(`UPDATE org_cron SET params = params - 'agent_key' WHERE id = 'app:job-app:weekly'`);                         // 종전 판이 담당 없이 깐 예약
   liv = "other"; await withJobs("둘째 판", "daily", "weekly", "extra");
