@@ -276,9 +276,6 @@ async function startHasRole(id: string, me: string, refresh: boolean): Promise<b
   return !first.rows.length || first.rows[0].agent_key === (await readDefaultAgent())?.key;
 }
 
-/** 담당의 글이 길어도 프로젝트의 글에 남겨 두는 글자 수. 사람이 적은 규칙과 작업 방법이 들어간다. */
-const PROJECT_LEAST = 3000;
-
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).
  *  ★ folder/sync 는 **changed 여부와 무관하게 매번** 싣는다 — 동기화 훅은 AGENTS.md 가 안 바뀐 턴에도
  *   "어디에 무슨 모드로" 를 알아야 한다. 작은 필드라 매 턴 실어도 비용이 없고, changed 뒤로 미루면
@@ -375,23 +372,43 @@ export async function sessionProjectContext(
   // 동기화 훅(content=0)은 폴더·모드만 필요하다 — AGENTS.md 는 최대 128KB 라 매 턴 실어 보내면 순수 낭비다.
   //  ⚠ changed 는 그대로 둔다: 주입 훅이 ACK 로 revision 을 올리는 축과 섞이면 안 된다(여기선 ACK 를 안 보낸다).
   if (!includeContent) return base;
+  const given = await projectText(u, id, me, project);
+  if (!given) throw new HttpError(503, "프로젝트 AGENTS.md를 준비하지 못했습니다");
+  //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
+  //   맥락 훅이 실을 수 있는 길이에는 한도가 있다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
+  //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
+  //  맡은 태스크는 그대로 싣는다. 담당의 글은 프로젝트의 글에 남겨 둘 자리를 뺀 만큼까지 싣고, 프로젝트의 글을 나머지에 맞춘다.
+  const agentMd = handled ? "" : await roleForSession(await given.roleRoom(rest)).catch(() => "");
+  const before = agentMd ? agentMd + ROLE_END : "";
+  return { ...base, name: project.name, content: before + await fitAgentsMd(project.id, given.content, given.left(rest) - before.length) + given.after };
+}
+
+/** 담당의 글과 프로젝트의 글을 가르는 줄. */
+const ROLE_END = "\n\n---\n\n";
+
+/** 이 대화에 싣는 프로젝트의 글과, 그 글에 자리를 남긴 뒤 담당의 글이 쓸 수 있는 글자 수. 아직 준비하지 못했으면 null. */
+async function projectText(u: LivelyUser, id: string, me: string, project: NonNullable<Awaited<ReturnType<typeof loadProject>>>) {
   const content = await projectAgentsMd(u, project);
-  if (content == null) throw new HttpError(503, "프로젝트 AGENTS.md를 준비하지 못했습니다");
+  if (content == null) return null;
   // #4084 — 이 세션이 맡은 태스크를 프로젝트 문맥 끝에 붙인다. 태스크에서 연 세션은 첫 주입에서 자기 태스크를 안다
   //  (이름짓기로 생긴 태스크는 session_rename 응답이 먼저 알려 준다). 조회 실패는 문맥 전달을 막지 않는다.
   const task = await sessionTaskOf(id, me).catch(() => null);
   //  순서 목록(#4135)이 있으면 차례까지 — 조회 실패는 한 줄짜리 절로 물러난다.
   const order = task && task.project_id === project.id ? await sessionTaskList(id, me).catch(() => []) : [];
   const section = task && task.project_id === project.id ? sessionTaskSection(task, order) : "";
-  //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
-  //   맥락 훅이 실을 수 있는 길이에는 한도가 있다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
-  //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
-  const after = section ? `\n\n${section}` : "", left = Math.max(0, rest - after.length), line = "\n\n---\n\n";
-  //  맡은 태스크는 그대로 싣는다. 담당의 글은 프로젝트의 글에 남겨 둘 자리를 뺀 만큼까지 싣고, 프로젝트의 글을 나머지에 맞춘다.
-  const most = Math.max(Math.floor(left / 2), left - Math.min(content.length, PROJECT_LEAST)) - line.length;
-  const agentMd = handled ? "" : await roleForSession(most).catch(() => "");
-  const before = agentMd ? agentMd + line : "";
-  return { ...base, name: project.name, content: before + await fitAgentsMd(project.id, content, left - before.length) + after };
+  const after = section ? `\n\n${section}` : "", left = (rest: number) => Math.max(0, rest - after.length);
+  return { content, after, left, roleRoom: async (rest: number) => {
+    const { roleRoom } = await import("../v6/record/session-agent.js");
+    return roleRoom(left(rest), content.length) - ROLE_END.length;
+  } };
+}
+
+/** 미리보기용 — 이 대화가 프로젝트에 속하면 남은 자리(rest)에서 담당의 글이 쓸 수 있는 글자 수. 속하지 않으면 null. 실제 전달과 같은 계산이다. */
+export async function sessionRoleRoom(u: LivelyUser, id: string, rest: number): Promise<number | null> {
+  const me = idOf(u), current = me ? await executionSessionProject(id, me) : null;
+  const project = current?.project_id == null ? null : await loadProject(current.project_id);
+  const given = project && me ? await projectText(u, id, me, project) : null;
+  return given ? given.roleRoom(rest) : null;
 }
 
 /** 훅이 동적 문맥(또는 detach 무효화)을 stdout에 넘긴 뒤 보내는 전달 확인. */

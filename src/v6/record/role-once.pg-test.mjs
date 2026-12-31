@@ -17,6 +17,7 @@
 //   S12 담당에게 준 긴 스킬 → 길이를 주면 본문의 앞부분만 싣고 전문을 읽는 방법을 적는다 · 미리보기도 같다
 //   S13 스킬과 고정한 기억이 많은 담당 · 역할과 방식이 긴 담당 × 긴 프로젝트 · 소속 없음 · 프로젝트를 뗀 대화 → 전체가 그 길이 안이다 ·
 //       프로젝트의 규칙과 맡은 태스크는 모두 남는다 · 싣지 못한 것은 이름이나 읽는 방법을 적는다 · 실은 기억만 전했다고 적는다
+//   S14 프로젝트에 속한 대화의 미리보기 → 담당의 글을 실제 전달과 같은 자리에서 자른다 · 소속이 없으면 전체 자리를 쓴다
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -237,6 +238,20 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   }
   const shown = await preview({ purpose: "conversation", simulation: { session_id: skilled } });
   chk("★ S12 긴 스킬이 있는 담당의 미리보기도 실제로 가는 길이로 보여 준다", steps(shown.text) === "1,0,1,0" && short.startsWith(shown.text), [steps(shown.text), shown.text?.length, short.length]);
+  {
+    const CUT = "…(이하 생략 — 전문은 session_agent 로 읽는다)", NOTE = "프로젝트의 규칙과 맡은 태스크도 이 글 뒤에";
+    const both = async (sid) => {
+      const p = await preview({ purpose: "conversation", simulation: { session_id: sid } }), real = await told(sid);
+      return { size: p.text?.length, plan: p.text?.indexOf(CUT), real: real.text.indexOf(CUT), starts: real.text.startsWith(p.text), note: !!p.decision?.limitations?.some((s) => s.startsWith(NOTE)) };
+    };
+    const inside = await both(await inBig({ agent: "wordy" })), alone = await both(await opened({ agent: "wordy" }));
+    chk("★ S14 프로젝트에 속한 대화의 미리보기는 실제와 같은 자리에서 담당의 글을 자르고 뒤에 이어질 글을 적는다",
+      inside.real > 0 && inside.plan === inside.real && inside.starts && inside.note, inside);
+    fs.appendFileSync(path.join(bigDir, "AGENTS.md"), `\n${"- 팀이 더 적은 규칙이다.\n".repeat(200)}`);
+    const longer = await both(await inBig({ agent: "wordy" }));
+    chk("★ S14 규칙이 길어지면 미리보기의 담당 글도 그만큼 짧아진다", longer.plan === longer.real && longer.starts && longer.plan < inside.plan - 1000, [longer, inside]);
+    chk("S14 소속 없는 대화의 미리보기는 실제 글의 앞부분과 같고 그 안내가 없다", alone.starts && alone.size > 7000 && !alone.note, alone);
+  }
   const forecast = await preview({ purpose: "schedule", simulation: { session_id: daily, prompt: "매일 할 일" } });
   chk("★ S9 예약문의 미리보기에도 역할이 없고, 첫 요청에 간다고 적는다", forecast.decision?.ok === true && roles(forecast.text) === "0,0,0" && dSaid.endsWith(forecast.text) && forecast.decision.limitations.some((s) => s.includes("첫 요청 때 한 번")), forecast.decision);
   const dropped = await preview({ purpose: "conversation", simulation: { harness: "opencode" } });
