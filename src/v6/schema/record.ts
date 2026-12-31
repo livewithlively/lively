@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS agent (
   sponsor_member text NOT NULL,                     -- 책임지는 사람(구성원 id). 자율 실행은 이 사람의 권한 ∩ 앱 동의 안에서 돈다
   stage          text NOT NULL DEFAULT 'learning'
                  CHECK (stage IN ('learning','probation','working','paused','retired')),
-                 -- 회사를 파악하는 중 · 수습(제안만 하고 사람이 정한다) · 일하는 중 · 멈춤 · 물러남
+                 -- 회사를 파악하는 중 · 수습 · 일하는 중 · 멈춤 · 물러남. 앞의 셋은 변경의 판정 규칙이 같다
   charter_md     text,                              -- 맡은 역할을 적은 글
   created_by     text NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),

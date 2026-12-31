@@ -98,6 +98,10 @@ const codexEvents = new Set(["SessionStart", "SessionEnd", "UserPromptSubmit", "
 export function supportsSessionIsolation(harness:string):harness is "claude"|"codex" {
   return harness==="claude" || harness==="codex";
 }
+/** 대화의 안내문과 담당 에이전트의 글을 첫 요청에 싣는 훅. */
+export const AGENT_TEXT_HOOK = "project-agents-inject";
+/** 훅이 준 글을 대화에 싣는 하네스인가. 나머지는 설치할 때 쓴 파일만 읽고 훅의 글은 버린다. */
+export const readsHookText = (harness:string):boolean => ["claude","codex","cursor"].includes(harness);
 export const sessionIsolationReason = "이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.";
 export function sessionAssetSupport(harness:string) {
   return supportsSessionIsolation(harness) ? {assets_editable:true} : {assets_editable:false,assets_reason:sessionIsolationReason};

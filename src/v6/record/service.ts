@@ -54,6 +54,8 @@ export interface RecordCtx {
   asker?: string | null;
   /** #6802 — 에이전트의 정기 업무(또는 «지금 깨우기»)가 도는 중에 스스로 한 호출이다. 메신저의 말 · 앱 · 봇의 글로 시작한 실행이면 아니다. 자기 일정을 바로 바꿀 수 있는지를 가를 때만 쓴다. */
   self_run?: boolean;
+  /** 이 실행의 시작 글로 이미 보낸 글. agent_brief 가 같은 글을 되풀이하지 않는 데만 쓴다. */
+  start_text?: string | null;
   session_reads?: SessionRead[];
   /**
    * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만

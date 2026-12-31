@@ -24,6 +24,8 @@ export function workStyleSection(body: string): string {
   const text = body.trim();
   return /^##[ \t]+일하는 방식[ \t]*(?:\r?\n|$)/u.test(text) ? text : "## 일하는 방식\n" + text;
 }
+/** 실행 지시의 역할 절. */
+export const roleSection = (charter: unknown): string => "## 맡은 역할\n" + (String(charter ?? "").trim() || "(적힌 역할이 없다)");
 /** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
 export const CHARTER_MAX = 4000;
 export const FEEDBACK_MAX = 4000;

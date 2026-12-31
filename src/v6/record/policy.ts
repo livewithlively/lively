@@ -243,19 +243,21 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   const opening = explainGuide(guide, v.purpose as Purpose,
     details ? [...authored, { id: "업무 완료 기준과 답변 방식", body: details }] : authored,[role,style ?? ""]);
   const openings=opening.parts, skipped=new Set<GuidePart>();
+  const list = v.tools as string[];
+  const privateWork = i.mode==="autonomous" && identity.kind==="agent" && !i.requester.appId && !i.requester.outside &&
+    i.requester.trigger!=="message" && i.requester.trigger!=="app_call" &&
+    i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
+  const opinions = !preview && privateWork && list.includes("agent_memory_feedback")
+    ? await (await import("./memory-review.js")).unansweredFeedback(Number(agent.id), identity.memberId) : 0;
   const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key, name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: style },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
     audience: i.audience, openings:texts, chosen:chosenTexts(guided), extra, confirms: !confirm.size ? null : unattended(i.requester) ? "sponsor" : "me",
-    likeMember,computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
+    likeMember,opinions,computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   // 자동 배정은 아직 계정이 정해지지 않았다. 어느 쪽에서든 열 수 있는 스킬만 미리 안내한다.
   const announced = requestedHarness ? assets : assets.filter(a => a.source && "asset" in a.source && a.source.asset.harness === "all");
-  const privateWork = i.mode==="autonomous" && identity.kind==="agent" && !i.requester.appId && !i.requester.outside &&
-    i.requester.trigger!=="message" && i.requester.trigger!=="app_call" &&
-    i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
-  const list = plan.settings.values.tools as string[];
   const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget:room, where:"run",
     includePinned:!preview && privateWork,
     memoryHint:(privateWork || personal) && list.includes("knowledge_search")

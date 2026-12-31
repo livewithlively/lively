@@ -160,6 +160,15 @@ const cases = [
     await w.fire("SessionStart", { source: "compact" });
     assert.ok(await prompt());
     ok("압축 뒤 첫 지시에서만 같은 판의 안내를 다시 싣는다");
+    for (const source of ["clear", "startup"]) {
+      await w.fire("SessionStart", { source });
+      const r = await w.say();
+      assert.ok(r.out.includes("웍스 공통 안내"), `${source} 뒤의 새 대화에는 앞서 받은 안내가 없다`);
+      assert.ok(r.hits.some((h) => h.includes("/project-context?") && h.includes("&refresh=1")), r.hits.join("\n"));
+      const next = await w.say();
+      assert.ok(!next.out.includes("웍스 공통 안내") && !next.hits.some((h) => h.includes("refresh=1")), next.hits.join("\n"));
+    }
+    ok("같은 세션에서 대화를 비우거나 하네스를 새로 띄우면 안내를 다시 싣고, 앞서 받은 글이 없다고 서버에 알린다");
     await w.fire("PreCompact");
     w.context = null;
     assert.equal((await w.say()).out.trim(), "", "게이트웨이 응답이 없으면 해제를 단정하지 않는다");
@@ -193,9 +202,17 @@ const cases = [
     await w.fire("PreCompact");
     r = await w.say();
     assert.equal(ctx(r), 1, r.hits.join("\n"));
-    assert.match(r.hits.find(h => h.includes("/project-context?")), /knownRevision=-1/);
+    assert.match(r.hits.find(h => h.includes("/project-context?")), /knownRevision=-1.*&refresh=1/);
     assert.match(r.out, /규칙-둘/);
     ok("압축 직후에는 자동 귀속 훅이 새 본문을 한 번만 받아 주입 훅과 나눈다");
+  }),
+  world("first-start", async (w) => {
+    w.hook("project-agents-inject", "project-agents-inject", "UserPromptSubmit", 10);
+    w.context = { ...w.context, changed: true, content: "프로젝트 안내", run_guide: { revision: "1", body: "웍스 공통 안내" } };
+    await w.fire("SessionStart", { source: "startup" });
+    const r = await w.say();
+    assert.ok(r.out.includes("웍스 공통 안내") && !r.hits.some((h) => h.includes("refresh=1")), r.hits.join("\n"));
+    ok("처음 연 세션의 첫 지시는 되풀이로 표시하지 않는다");
   }),
   world("no-inject", async (w) => {   // 규칙 싣기(project-agents-inject)를 끈 조직 — 본문 revision 을 적는 훅이 없다
     w.hook("project-auto-bind", "project-auto-bind", "UserPromptSubmit"); w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5);

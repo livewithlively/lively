@@ -8,7 +8,8 @@
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
 import { isSlackTransport } from "../../org/bridge/plan.js";
-import { agentGuidance, principleStatement } from "./guidance-memory.js";
+import { agentGuidance, pinnedEntry, principleStatement } from "./guidance-memory.js";
+import { guidanceGiven } from "./run-instructions.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
@@ -562,9 +563,12 @@ export function registerReads(def: Def): void {
     const stable = { charter: agent.charter_md, instructions: agent.instructions_md ?? null, routines: routines.map((r: V) => [r.key, r.cron, r.enabled]), stage: agent.stage, goals: goals.map((g) => ({ id: g.id, s: g.statement, c: g.criteria_md, st: g.status, m: g.measures.map((m: V) => [m.id, m.role, m.baseline, m.target, m.low, m.high, m.def_id]) })),
       boundaries: boundaries.map((b: V) => [b.id, b.statement]), rights: rights.map((r: V) => [r.id, r.area, r.tier]), principles: principles.map((p: V) => [p.id, p.statement]),
       beliefs: beliefs.map((b) => [b.id, b.current?.id ?? null]) };
-    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: agent.charter_md,
-        instructions_md: agent.instructions_md ?? null, routines }, feedback, sha: sha256(JSON.stringify(stable)).slice(0, 16),
-      release: (await q.one(`SELECT max(id) AS id FROM state_release`)).id, goals, boundaries, rights, default_tier: 'pre_approval', principles, beliefs, open_decisions: open, recent_decisions: recent,
+    //  이 실행의 시작 글에 그대로 실린 역할 · 일하는 방식 · 원칙의 문장은 되풀이하지 않는다. 그 뒤 바뀐 글과 시작 글을 받지 않은 호출에는 전문을 준다.
+    const start = c.agent && Number(c.agent.id) === Number(agent.id) ? c.start_text ?? '' : '', given = guidanceGiven(start, agent);
+    const lines = `\n${start}\n`, shown = principles.map((p: V) => (!p.company && lines.includes(`\n${pinnedEntry(p.statement, p.id)}\n`) ? { ...p, statement: null, in_start_text: true } : p));
+    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: given ? null : agent.charter_md,
+        instructions_md: given ? null : agent.instructions_md ?? null, ...(given ? { in_start_text: true } : {}), routines }, feedback, sha: sha256(JSON.stringify(stable)).slice(0, 16),
+      release: (await q.one(`SELECT max(id) AS id FROM state_release`)).id, goals, boundaries, rights, default_tier: 'pre_approval', principles: shown, beliefs, open_decisions: open, recent_decisions: recent,
       last_review: lv ? { id: lv.id, kind: lv.kind, held: day(lv.held_at), summary_md: lv.summary_md } : null, recent_overrides: overrides,
       waiting_on_humans: waiting, due };
   });

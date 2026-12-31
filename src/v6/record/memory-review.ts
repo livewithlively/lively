@@ -1,4 +1,4 @@
-// #7052 리더 역할은 기본 대화 담당과 별개다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
+// #7052 리더를 따로 정하지 않으면 웍스의 기본 담당이 맡는다. 정한 리더는 기본 담당을 바꿔도 그대로다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
 // 읽기와 감사는 한 트랜잭션이며 원문에는 쓰지 않는다. 조언을 업무 지시나 전달 완료로 처리하지 않는다.
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
@@ -24,7 +24,9 @@ async function policy(db: Db, lock = false) {
     WHERE key='leader' ${lock ? "FOR UPDATE" : ""}`)).rows[0] as Policy | undefined;
   const agents = (await db.query(`SELECT id,key,name,member_id FROM agent
     WHERE stage NOT IN ('paused','retired') ORDER BY name,id`)).rows as Agent[];
-  const leader = agents.find(a => row ? a.id === row.leader_id : a.key === "liv");
+  // 기본 담당의 key 는 웍스마다 다르다(liv · liv-default · team-agent). 이름이 아니라 기본 담당 표시로 찾는다.
+  const leaderId = row?.leader_id ?? (await db.query("SELECT agent_id FROM agent_default WHERE id=1")).rows[0]?.agent_id;
+  const leader = agents.find(a => String(a.id) === String(leaderId));
   const targets = row?.target_ids ?? null;
   return { agents, leader, targets, version: row?.version ?? 0 };
 }
@@ -200,6 +202,13 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
     }
     return feedbackRows(db, scope, before);
   });
+}
+
+/** 담당이 아직 답하지 않은 의견의 수. 의견을 읽을 때와 같은 조건으로 세고 문구는 주지 않는다. */
+export async function unansweredFeedback(agent:number,member:string) {
+  const {rows}=await itemsPool.query<{n:number}>(`SELECT count(*)::int AS n ${feedbackFrom} WHERE ${feedbackWhere}
+    AND NOT EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply')`,[agent,"",member]);
+  return rows[0]!.n;
 }
 
 /** 사람에게는 비공개 기억과 의견의 문구를 제외하고 독립 업무의 검토 진행 수만 제공한다. */
