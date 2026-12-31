@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
-import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
+import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, hookTextRoom, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
 
 const doc: SessionAsset = { kind: "skill", id: "guide", version: "1", source: "workspace", harness: "all" };
 const hook: SessionAsset = { kind: "hook", id: "check", version: "2", source: "workspace", harness: "all", event: "PreToolUse" };
@@ -109,4 +110,13 @@ test("전환은 같은 원본과 판만 잇고 필수 항목이 사라지면 중
   assert.throws(() => inheritedSessionAssets({ ...mandatory, visible: [] }));
   assert.throws(() => inheritedSessionAssets({ ...mandatory, requested: { hooks: [] } }));
   assert.throws(() => inheritedSessionAssets({ ...mandatory, harness: "unsupported" }));
+});
+
+test("미리보기가 쓰는 글자 수는 안내를 싣는 두 훅의 글자 수와 같다", () => {
+  for (const [file, name] of [["project-agents-inject", "MAX_INJECT"], ["project-auto-bind", "ROOM"]]) {
+    const source = fs.readFileSync(new URL(`../../kit/hooks/examples/${file}.org-hook.mjs`, import.meta.url), "utf8");
+    const found = new RegExp(`^const ${name} = \\["claude", "cursor"\\]\\.includes\\(process\\.env\\.LIVELY_HARNESS \\|\\| "claude"\\) \\? (\\d+) : (\\d+) \\* 1024;$`, "m").exec(source);
+    assert.ok(found, `${file} 의 ${name}`);
+    assert.deepEqual([Number(found[1]), Number(found[1]), Number(found[2]) * 1024], ["claude", "cursor", "codex"].map(hookTextRoom), file);
+  }
 });

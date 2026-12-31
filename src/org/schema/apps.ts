@@ -579,17 +579,18 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   //   쌓여 무의미»). comment·mention(사람이 나를 지목한 것)·liv(리브의 답)·app(앱이 보낸 것)이 목록에 선다.
   //   actor 는 «누가 한 일인가»(구성원 id) — 화면이 얼굴·이름을 붙이는 재료. 앱 알림은 비어 있다.
   const hadKind = (await pool.query(`SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('org_app_notification') AND attname='kind' AND NOT attisdropped`)).rows.length > 0;
-  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'app';`);
+  //  옛 행 되분류 — 이 열이 생기기 전에 ai-session 스윕이 남긴 «답을 기다려요» 는 전부 세션 알림이다. 그대로 두면
+  //   열이 생긴 첫날 「확인할 것」에 옛 세션 알림 수십 건이 그대로 서 있다(이 프로젝트가 지우려는 바로 그 화면).
+  //   열을 만들 때 한 번만 하고, 그때 빠지지 않게 한 요청(한 트랜잭션)으로 보낸다. 그 뒤에 같은 이름으로 보낸
+  //   «승인을 기다려요» · «정기 업무가 멈췄어요» 는 「확인할 것」에 남아야 한다(#6933).
+  await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'app';
+    ${hadKind ? "" : "UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session';"}`);
   await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS actor TEXT;`);
   // #7038 같은 사건은 이력이 남아 있는 동안 한 번만 저장한다. 기존 60초 상태 억제와 무관하다.
   // tenant-column 초기화가 다른 자연키와 같이 웍스 열을 인덱스 맨 앞에 붙인다.
   await pool.query(`ALTER TABLE org_app_notification ADD COLUMN IF NOT EXISTS event_id TEXT;`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS org_app_notification_event_idx
     ON org_app_notification(app_id, member_id, kind, event_id) WHERE event_id IS NOT NULL;`);
-  //  옛 행 되분류 — 이 열이 생기기 전에 ai-session 스윕이 남긴 «답을 기다려요» 는 전부 세션 알림이다. 그대로 두면
-  //   열이 생긴 첫날 「확인할 것」에 옛 세션 알림 수십 건이 그대로 서 있다(이 프로젝트가 지우려는 바로 그 화면).
-  //   열을 만들 때 한 번만 한다. 그 뒤에 같은 이름으로 보낸 «승인을 기다려요» · «정기 업무가 멈췄어요» 는 「확인할 것」에 남아야 한다(#6933).
-  if (!hadKind) await pool.query(`UPDATE org_app_notification SET kind='session' WHERE app_id='ai-session' AND kind='app';`);
 
   // ── org_session_app — 일반 세션에 **붙은** 앱(#4225) ──
   //  앱 세션(토큰에 app_id 를 구운 세션)과 다르다: 세션은 사람의 평범한 세션이고, 앱은 필요할 때 붙였다 뗀다

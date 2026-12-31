@@ -158,6 +158,10 @@ await withAppTestDb(async ({ A, B, sql, withTenant, owner }) => {
   console.log("ok  서버가 다시 떠도 멈춘 업무의 알림은 「확인할 것」에 남는다");
 
   await owner.query("ALTER TABLE org_app_notification DROP COLUMN kind CASCADE, DROP COLUMN event_id CASCADE");
+  // 옛 알림을 가르다가 실패하면 칸도 만들지 않는다. 칸만 남으면 다음에 뜬 서버가 이미 갈랐다고 본다.
+  await owner.query("CREATE FUNCTION refuse_kind() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '중단'; END $$; CREATE TRIGGER refuse_kind BEFORE UPDATE ON org_app_notification FOR EACH ROW EXECUTE FUNCTION refuse_kind()");
+  await assert.rejects(initAppRegistry(owner), /중단/);
+  await owner.query("DROP TRIGGER refuse_kind ON org_app_notification; DROP FUNCTION refuse_kind()");
   await initAppRegistry(owner);
   assert.deepEqual(await kinds(), { "재기동 멈춘 업무": "session", "재기동 대화": "session", "재기동 다른 앱": "app" });
   console.log("ok  종류 칸이 없던 옛 설치는 칸을 만들 때 세션 알림을 한 번 가른다");
