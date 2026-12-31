@@ -11,7 +11,7 @@ export { markEmbedded } from './admin-widgets.js';
 export { AI_LOGIN_PHASE, type AiLoginNext, aiLoginPanel, type AiLoginPanel, type AiLoginPhaseDetail, aiLoginShape } from './ai-login-panel.js';
 export { type Ask, listAsks, refreshAsks, watchAsks } from './asks/api.js';
 export { syncAskCards } from './asks/registry.js';
-export { collectorPeriod, collectorSettingsHref, intervalName } from './collector-settings.js';
+export { COLLECT_KINDS, collectorPeriod, collectorSettingsHref, intervalName, kindOn, SINCE_OPTS, sinceValue } from './collector-settings.js';
 export { openRunPreview, type RunSimulation } from './run-preview.js';
 export { confirmDeletion, inspectDeletion, confirmRestore, recoveryError, recoveryText, type DeletionPreview } from './deletion-preview.js';
 export { openRunSettings } from './run-settings.js';
