@@ -10,6 +10,7 @@
 //  E2 갱신 — 칸 추가 · 빠진 테이블(데이터 있음) 보관 · 선언 밖 테이블 store 거부 · 설치한 사람에게 알림
 //  E3 빠진 빈 테이블은 삭제(알림 없음) · E4 타입 불일치는 바꾸지 않고 알림 · E5 퓨즈 409 + 알림 + 무변경
 //  E6 연속 하이픈 id + 테이블은 400 · E7 제거하면 하이픈 id 앱 테이블도 사라진다
+//  E8 앱이 까는 AI 예약 — 새 예약은 기본 에이전트가 맡고, 다시 설치해도 정해 둔 담당과 담당 없이 돌던 예약은 그대로다
 import "../../scripts/test-apps-root.mjs";   // #4778 앱 폴더 자리를 임시 폴더로 — 앱을 만들고 지우는 시험이 실제 ~/apps 를 옮기지 않게
 import pg from "pg";
 
@@ -99,6 +100,25 @@ try {
   // 7) 제거 — 하이픈 id 앱의 테이블도 지운다
   await cap("org_app_remove").handler({ app_id: "probe-app" }, admin, ctx);
   chk("E7 제거하면 하이픈 id 앱 테이블도 사라진다", (await itemsPool.query(`SELECT to_regclass('app.probe_app__notes') r`)).rows[0].r === null);
+
+  // 8) 앱이 까는 AI 예약의 담당(#6933)
+  const { connectDefaultAgent } = await import(`${D}/agent-runtime/live.js`), { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
+  let liv = "liv"; connectDefaultAgent(async () => liv);
+  const withJobs = (prompt, ...keys) => cap("org_app_install").handler({ source: { kind: "inline", files: [{ path: "lively-app.json", content: JSON.stringify({ id: "job-app", title: "예약 앱", version: "0.1.0",
+    ui: { pages: [{ key: "main", title: "시험", entry: "ui/index.html" }] }, jobs: keys.map((key) => ({ key, schedule: "0 9 * * *", run: { kind: "headless", prompt } })) }) }, { path: "ui/index.html", content: "x" }] } }, admin, ctx);
+  const jobs = async () => Object.fromEntries((await itemsPool.query(`SELECT id, action, params->>'agent_key' AS who, params->>'prompt' AS prompt FROM org_cron WHERE id LIKE 'app:job-app:%'`)).rows.map((r) => [r.id.split(":")[2], [r.action, r.who, r.prompt]]));
+  await withJobs("첫 판", "daily", "weekly");
+  const j1 = await jobs();
+  chk("E8 새 AI 예약은 기본 에이전트가 맡는다", ["daily", "weekly"].every((k) => JSON.stringify(j1[k]) === JSON.stringify(["agent_headless", "liv", "첫 판"])), JSON.stringify(j1));
+  await itemsPool.query(`UPDATE org_cron SET params = jsonb_set(params, '{agent_key}', '"editor"') WHERE id = 'app:job-app:daily'`);   // 담당을 다른 에이전트로 넘겼다
+  await itemsPool.query(`UPDATE org_cron SET params = params - 'agent_key' WHERE id = 'app:job-app:weekly'`);                         // 종전 판이 담당 없이 깐 예약
+  liv = "other"; await withJobs("둘째 판", "daily", "weekly", "extra");
+  const j2 = await jobs();
+  chk("E8 다시 설치해도 정해 둔 담당은 그대로고, 담당 없이 돌던 예약에는 정하지 않는다", j2.daily?.[1] === "editor" && j2.weekly?.[1] === null && j2.extra?.[1] === "other" && Object.values(j2).every((x) => x[2] === "둘째 판"), JSON.stringify(j2));
+  await cap("org_app_remove").handler({ app_id: "job-app" }, admin, ctx);
+  await setAgentRecordEnabled(false, "pgt", "pgt"); await withJobs("셋째 판", "daily");
+  const j3 = await jobs();
+  chk("E8 에이전트 앱을 끈 웍스에서는 담당 없이 깔린다", j3.daily?.[0] === "agent_headless" && j3.daily[1] === null, JSON.stringify(j3));
 } catch (e) { fail++; console.error("FAIL 예외 —", e); }
 finally {
   await itemsPool.end().catch(() => {});

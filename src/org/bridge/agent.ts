@@ -34,7 +34,7 @@ const missing = (e: unknown): boolean => ["42P01", "42703"].includes((e as { cod
 // 새 칸을 만들기 전의 판에서도 읽는다. 예전 판에서 이미 은퇴한 담당은 저장된 켬 상태와 무관하게 중단한다.
 const routesSql = `SELECT r.bridge_id, r.seq, r.agent_key, r.match, r.routine, r.external, r.enabled,
   r.created_by, extract(epoch FROM r.created_at)::text AS created_epoch,
-  ((to_jsonb(r)->>'retired_at') IS NOT NULL OR (r.enabled AND a.stage='retired')) AS retired, to_jsonb(r)->'rule' AS rule
+  ((to_jsonb(r)->>'retired_at') IS NOT NULL OR (r.enabled AND a.stage='retired')) AS retired, to_jsonb(r)->'rule' AS rule, to_jsonb(r)->>'uid' AS uid
   FROM ${T_ROUTE} r LEFT JOIN agent a ON a.key=r.agent_key AND a.tenant_id=r.tenant_id`;
 const routeOf = (x: Record<string, unknown>): AgentRoute => {
   const rule = routeItems(ruleOf(x.rule));
@@ -45,14 +45,14 @@ const routeOf = (x: Record<string, unknown>): AgentRoute => {
   };
 };
 // 만든 관리자는 봇을 정하지 않은 신호를 허락한 사람이다. 그 사람의 도구·컴퓨터·계정을 사용하지 않는다.
-type DeliveryRoute = AgentRoute & { revision: string; maker: string | null };
+type DeliveryRoute = AgentRoute & { revision: string; maker: string | null; uid: string | null };
 /** 그 다리의 경로를 차례대로 읽는다. 접수용 조회에서만 판과 만든 사람을 함께 읽는다. */
 export function agentRoutesOf(bridgeId: string): Promise<AgentRoute[]>;
 export function agentRoutesOf(bridgeId: string, delivery: true): Promise<DeliveryRoute[]>;
 export async function agentRoutesOf(bridgeId: string, delivery = false): Promise<AgentRoute[]> {
   try {
     const rows = (await itemsPool.query(`${routesSql} WHERE r.tenant_id=${TENANT_DEFAULT_EXPR} AND r.bridge_id = $1 ORDER BY r.seq`, [bridgeId])).rows as Record<string, unknown>[];
-    return rows.map(r => delivery ? { ...routeOf(r), revision: routeRevision(r), maker: (r.created_by as string | null) ?? null } : routeOf(r));
+    return rows.map(r => delivery ? { ...routeOf(r), revision: routeRevision(r), maker: (r.created_by as string | null) ?? null, uid: r.uid as string | null } : routeOf(r));
   } catch (e) { if (missing(e)) return []; throw e; }
 }
 /** 그 에이전트를 부르는 경로(다리마다) — 에이전트 설정 · 노출 경고가 읽는다. */
@@ -62,12 +62,25 @@ export async function routesOfAgent(agentKey: string): Promise<Array<AgentRoute 
       .map((x) => ({ ...routeOf(x), bridge_id: String(x.bridge_id) }));
   } catch (e) { if (missing(e)) return []; throw e; }
 }
-/** 다시 저장한 규칙에 이어 줄 설정 — 차례만 옮겼으면 그대로, 조건을 바꿨으면 기간 · 제외일 · 하루 횟수만 잇는다. */
-function keptRule(previous: Record<string, unknown>[], r: AgentRoute, same: (old: Record<string, unknown>, r: AgentRoute) => boolean): RouteRule | null {
-  const moved = previous.find(x => x.rule && same(x, r));
-  if (moved) { const { off, ...rule } = ruleOf(moved.rule), by = stoppedBy(routeState(moved)); return !r.enabled && off && by && by !== "admin" ? { ...rule, off } : rule; }
-  const old = previous.find(x => Number(x.seq) === r.seq && x.agent_key === r.agent_key && x.routine === r.routine && (x.match as AgentRoute["match"] | null)?.on === r.match.on);
-  return old ? carriedRule(old, r) : null;
+type SavedRow = Record<string, unknown>;
+const same = (old: SavedRow, r: AgentRoute): boolean => old.agent_key === r.agent_key
+  && old.routine === r.routine && old.external === r.external && isDeepStrictEqual(old.match, r.match);
+/** 다시 저장한 줄이 앞의 어느 규칙인가 — 내용이 같으면 차례가 달라도 그 규칙이고, 아니면 같은 자리에서 조건만 고친 규칙이다. 앞의 규칙 하나는 한 줄에만 잇는다. */
+function continued(previous: SavedRow[], routes: AgentRoute[]): Map<AgentRoute, SavedRow> {
+  const out = new Map<AgentRoute, SavedRow>(), left = [...previous], here = (x: SavedRow, r: AgentRoute) => Number(x.seq) === r.seq;
+  const edited = (x: SavedRow, r: AgentRoute) => here(x, r) && x.agent_key === r.agent_key && x.routine === r.routine && (x.match as AgentRoute["match"] | null)?.on === r.match.on;
+  for (const fits of [(x: SavedRow, r: AgentRoute) => here(x, r) && same(x, r), same, edited]) for (const r of routes) {
+    const n = out.has(r) ? -1 : left.findIndex(x => fits(x, r));
+    if (n >= 0) out.set(r, left.splice(n, 1)[0]!);
+  }
+  return out;
+}
+/** 이어 줄 설정 — 차례만 옮겼으면 그대로, 조건을 바꿨으면 기간 · 제외일 · 하루 횟수만 잇는다. */
+function keptRule(old: SavedRow | undefined, r: AgentRoute): RouteRule | null {
+  if (!old?.rule) return null;
+  if (!same(old, r)) return carriedRule(old, r);
+  const { off, ...rule } = ruleOf(old.rule), by = stoppedBy(routeState(old));
+  return !r.enabled && off && by && by !== "admin" ? { ...rule, off } : rule;
 }
 /** 그 다리의 경로를 통째로 갈아 끼운다(트랜잭션 하나). 입력 검사는 부르는 쪽(capabilities/bridge saveBridge)이 normalizeAgentRoutes 로 먼저 한다. */
 export async function setAgentRoutes(bridgeId: string, input: unknown, actor: string): Promise<AgentRoute[]> {
@@ -89,9 +102,7 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
       `SELECT r.*, extract(epoch FROM r.created_at)::text AS created_epoch, to_jsonb(r) ? 'retired_at' AS tracks_retirement FROM ${T_ROUTE} r
         WHERE bridge_id=$1 ORDER BY seq FOR UPDATE`, [bridgeId],
     )).rows;
-    const same = (old: Record<string, unknown>, r: AgentRoute) => old.agent_key === r.agent_key
-      && old.routine === r.routine && old.external === r.external && isDeepStrictEqual(old.match, r.match);
-    const keep: number[] = [];
+    const from = continued(previous, routes), keep: number[] = [];
     for (const r of routes) {
       const old = previous.find(x => Number(x.seq) === r.seq);
       if (old && same(old, r) && old.enabled === r.enabled && !(old.retired_at && r.enabled)) {
@@ -102,9 +113,10 @@ export async function setAgentRoutes(bridgeId: string, input: unknown, actor: st
     await dataStores.agents(c).query(`DELETE FROM ${T_ROUTE} WHERE bridge_id=$1 AND seq <> ALL($2::int[])`, [bridgeId, keep]);
     for (const r of routes) {
       if (keep.includes(r.seq)) continue;
-      await dataStores.agents(c).query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
-        [bridgeId, r.seq, r.agent_key, JSON.stringify(r.match), r.routine, r.external, r.enabled, actor]);
-      const rule = keptRule(previous, r, same);
+      const old = from.get(r), uid = old?.uid ? [old.uid] : [];
+      await dataStores.agents(c).query(`INSERT INTO ${T_ROUTE}(bridge_id, seq, agent_key, match, routine, external, enabled, created_by${uid.length ? ", uid" : ""}) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8${uid.length ? ",$9" : ""})`,
+        [bridgeId, r.seq, r.agent_key, JSON.stringify(r.match), r.routine, r.external, r.enabled, actor, ...uid]);
+      const rule = keptRule(old, r);
       if (rule) await dataStores.agents(c).query(`UPDATE ${T_ROUTE} SET rule = CASE WHEN $3::jsonb ? 'off'
         THEN jsonb_set($3::jsonb, '{off,at}', to_jsonb(extract(epoch FROM created_at)::text)) ELSE $3::jsonb END WHERE bridge_id=$1 AND seq=$2`, [bridgeId, r.seq, JSON.stringify(rule)]);
       // 순서가 바뀌었어도 은퇴로 꺼진 호출이면 다시 지정할 때까지 일반 대화로 넘기지 않는다.
@@ -278,8 +290,9 @@ export async function forwardToAgent(r: Receiver, item: WorkItem, place: AgentPl
   }
   //  실행은 접수됐다 — 답할 자리를 적지 못해도 «넘기지 못함» 으로 남기지 않는다(실행은 돈다 · 다시 묻게 하면 겹친다 — R1 F10). 답이 안 올라갈 수 있음을 상태에 남긴다.
   try {
-    await dataStores.agents(itemsPool).query(`INSERT INTO ${T_RUN}(run_id, bridge_id, agent_key, event_key, channel, thread_ts, external, signal, private, sender, route_seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [runId, r.bridge.id, agent.key, key, place.channel, place.thread_ts, external, signal, priv, place.sender, route.seq]);
+    const uid = route.uid ? [route.uid] : [];   // 배포 중에는 칸을 만들기 전의 표로 먼저 돈다. 그때도 답할 자리는 적는다.
+    await dataStores.agents(itemsPool).query(`INSERT INTO ${T_RUN}(run_id, bridge_id, agent_key, event_key, channel, thread_ts, external, signal, private, sender, route_seq${uid.length ? ", route_uid" : ""}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11${uid.length ? ",$12" : ""})`,
+      [runId, r.bridge.id, agent.key, key, place.channel, place.thread_ts, external, signal, priv, place.sender, route.seq, ...uid]);
   } catch (e) {
     setError(r, `실행 #${runId}(에이전트 '${agent.key}')의 답할 자리를 적지 못했습니다 — 답이 스레드에 안 올라갈 수 있습니다: ${shortError(e)}`);
     logger.error({ bridge: r.bridge.id, agent: agent.key, run: runId, err: shortError(e) }, "[bridge] 답할 자리를 적지 못했다");
