@@ -7,6 +7,7 @@ import { recordCtxOf } from "./record-identity.js";
 import { RecordError } from "../v6/record/service.js";
 import { addAppSubscriptions } from "../apps/app-property-triggers.js";
 import { appPermissionHistory, connectedSessions, sliceGroups } from "../apps/app-access-history.js";
+import { addImpact, appImpact, isBasicApp } from "../apps/app-impact.js";
 import { productSession,describeProductAssets } from "../apps/product-properties.js";
 import { instructionStatus } from "../apps/app-instructions.js";
 import { productChoices } from "../apps/product-choices.js";
@@ -87,12 +88,10 @@ async function describeProduct(info: AppDetail, product: ProductPackage, caps: R
   const person = isAdminViewer(viewerOfUser(user)) && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling == null;
   info.modules = productModules(product.key, state, name => person && !!caps.get(name) && capAllowed(user, caps.get(name)!),
     await agentRecordEnabledSafe());
-  if (product.key === "agent-record") info.settings = "#/agents";
-  if (product.key === "company-brain") info.settings = "#/app/company-brain";
-  if (product.key === "projects") info.settings = "#/app/projects";
-  if (product.key === "browser") info.settings = "#/app/browser";
-  if (product.key === "connect") info.settings = "#/connect";
-  info.settings??="#/app/"+product.key;
+  // 설정 화면이 따로 있으면 그 화면을, 없으면 앱의 첫 화면을 알린다. 담당을 꺼 두면 공통 설정도 열리지 않는다.
+  if (product.key === "agent-record" && state.modules.agents !== false) info.settings = "#/agents?tab=defaults";
+  else if (product.key === "company-brain") info.settings = "#/context/deliver";
+  else info.home = product.key === "connect" ? "#/connect" : product.key === "agent-record" ? "#/app/terminal" : "#/app/"+product.key;
   const [overrides,gated,current]=await Promise.all([listBuiltinOverrides(),gatedOffToolNames(),productSession(info,user,session)]);
   const ceiling=user.toolCeiling ? new Set(user.toolCeiling):null;
   const opts={source:product.label,provided:true,settings:info.settings,version:info.version??undefined};
@@ -165,16 +164,25 @@ async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: Rea
     const shown = row ? await accessible(row, who) : null;
     item.workspace = !!shown && shown.app.enabled && shown.app.status === "active" && meetsVersion(shown.app.version, dep?.min_version);
   }
+  const basic = isBasicApp(app);
   const canListAgents = caps.get("session_agents");
   if (canListAgents && capAllowed(user, canListAgents) && await agentRecordEnabledSafe()) {
     const [agents, teams] = await Promise.all([
-      itemsPool.query("SELECT key, name, requesters, sponsor_member FROM agent WHERE stage IN ('learning','probation','working') ORDER BY name, key"),
+      itemsPool.query(`SELECT a.key, a.name, a.requesters, a.sponsor_member, g.agent_assignment AS choice FROM agent a
+        LEFT JOIN org_agent_app_grant g ON g.tenant_id=a.tenant_id AND g.member_id=a.member_id AND g.app_id=$1 AND g.revoked_at IS NULL
+        WHERE a.stage IN ('learning','probation','working') ORDER BY a.name, a.key`, [app.id]),
       teamsOfMember(who.userId),
     ]);
     for (const a of agents.rows) {
       const reqs = effectiveRequesters(a.requesters);
-      if (!reqs.some(r => r.kind === "app" && r.id === app.id) || !personMayRequest(reqs, who.userId, teams, a.sponsor_member)) continue;
-      addProperty(info.groups, "agents", { name: a.name, reason: "이 앱의 업무 요청을 받을 수 있습니다." });
+      if (!personMayRequest(reqs, who.userId, teams, a.sponsor_member)) continue;
+      const mode = a.choice?.mode, asks = reqs.some(r => r.kind === "app" && r.id === app.id);
+      // 기본 앱은 담당 설정에서 빼지 않으면 배정하지 않아도 쓴다.
+      const uses = basic ? mode === "off" ? null : mode === "limit" ? "고른 기능만 사용합니다." : "기본으로 사용합니다."
+        : a.choice ? "이 앱을 배정받았습니다." : null;
+      if (!uses && !asks) continue;
+      addProperty(info.groups, "agents", { name: a.name, settings: "#/agents/" + encodeURIComponent(a.key),
+        reason: [uses, asks ? "이 앱의 업무 요청을 받을 수 있습니다." : null].filter(Boolean).join(" ") });
     }
     const work = ["agent_duties", "agent_triggers"];
     if (info.status === "active" && app.visibility === "all" && (events.length || requests.length) &&
@@ -189,17 +197,32 @@ async function related(info: AppDetail, app: OrgApp, user: LivelyUser, caps: Rea
       }
     }
   }
+  let unseen=0;
   if(info.status==="active" && (isAppOwner(app,who) || isAdminViewer(who)) && !user.run && !user.sessionCredential) {
-    const visible:OrgApp[]=[app];
+    const visible:OrgApp[]=[app], every:OrgApp[]=[app];
     for(const row of await listApps()) {
-      if(row.id===app.id || !listsAppFor(row,who)) continue;
+      if(row.id===app.id) continue;
+      every.push(row);
+      if(!listsAppFor(row,who)) continue;
       const shown=await accessible(row,who);
       if(shown) visible.push(shown.app);
     }
+    unseen=Math.max(0,dependingApps(app.id,every).length-dependingApps(app.id,visible).length);
     for (const other of dependingApps(app.id,visible)) addProperty(info.groups,"dependents",{
       name:other.title,source:other.id,version:other.version,reason:"이 앱을 사용하려면 "+app.title+" 앱이 필요합니다.",
     });
   }
+  // 끄거나 지울 수 있는 사람에게는 멈추는 것을 종류별로 알린다. 볼 수 없는 항목은 건수만 센다.
+  if (info.enabled && (info.can_toggle || info.can_remove)) {
+    const teams = await teamsOfMember(who.userId);
+    const stopped = await appImpact(app, { member: who.userId, admin: isAdminViewer(who), teams, agents: await agentRecordEnabledSafe() });
+    const depending = (info.groups.find(g => g.kind === "dependents")?.items ?? []).map(item => item.name);
+    if (depending.length || unseen) stopped.unshift({ label: "이 앱이 필요한 다른 앱", names: depending, hidden: unseen });
+    info.groups = info.groups.filter(g => g.kind !== "impact");
+    addImpact(info.groups, stopped);
+    return;
+  }
+  if (isRequiredProduct(app)) { info.groups = info.groups.filter(g => g.kind !== "impact"); return; }
   const count = ["agents","triggers","sessions","subscriptions","dependents"].reduce((n,k) => n + (info.groups.find(g => g.kind === k)?.items.length ?? 0), 0);
   if (count) addProperty(info.groups, "impact", { name: "사용을 중지하면 보이는 연결 " + count + "건에서 앱을 쓸 수 없습니다." });
 }
@@ -276,6 +299,11 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       info.can_toggle=kind==="installed" && app.id===id && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling==null
         && !isRequiredProduct(app) && !isBuiltinModule(app) && !!toggle && capAllowed(user,toggle)
         && enabledDenial(app,who)===null;
+      const person=kind==="installed" && app.id===id && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling==null;
+      const remover=caps.get(app.visibility==="me" ? "app_draft_remove" : "org_app_remove");
+      info.can_remove=person && !isBuiltinSource(app.source) && !!remover && capAllowed(user,remover)
+        && (isAppOwner(app,who) || isAdminViewer(who));
+      info.visibility=app.visibility;
       info.kind = kind;
       info.id = id;
       if (product) info.title = product.label;
@@ -284,11 +312,15 @@ export function appPropertiesCapability(registry: () => ReadonlyMap<string, Capa
       if (product && !user.appId) await describeProduct(info,product,caps,user,candidates,session,opener);
       if (!user.appId && user.toolCeiling == null) {
         if (view === "installed" && (isAppOwner(app, who) || isAdminViewer(who))) {
-          for (const head of await listAppVersions(app.id)) {
-            addProperty(info.groups, "history", { name: "제" + head.version_no + "판 · " + head.saved_at, version: head.version });
+          // 합친 옛 앱의 판은 소속 앱의 속성에서 함께 본다.
+          const merged = product?.key === app.id ? (candidates ?? await getAppsByIds([...product.aliases])).filter(a => a.id !== app.id && isBuiltinSource(a.source)) : [];
+          for (const part of [app, ...merged]) for (const head of await listAppVersions(part.id)) {
+            addProperty(info.groups, "history", { name: (part === app ? "" : part.title + " ") + "제" + head.version_no + "판",
+              version: head.version, at: head.saved_at ? new Date(head.saved_at).toISOString() : undefined });
           }
         }
-        if (!session_id) await connectedSessions(info.groups,app.id,who.userId);
+        if (!session_id) await connectedSessions(info.groups,{id:app.id,basic:isBasicApp(app)},who.userId);
+        else if (attached) await connectedSessions(info.groups,{id:app.id,basic:false},who.userId,session_id);
         await appPermissionHistory(info.groups,app.id,who.userId,isAdminViewer(who) && !user.run && !user.sessionCredential,page);
         await related(info, app, user, caps, ctx);
         sliceGroups(info.groups,page);

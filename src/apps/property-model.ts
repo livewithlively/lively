@@ -17,6 +17,8 @@ export type Property = {
   name: string; provided?: boolean; workspace?: boolean | null; allowed?: boolean | null;
   selected?: boolean | null; assigned?: boolean | null; settings?: string;
   applied?: boolean | null; reason?: string; restart_required?: boolean; source?: string; version?: string;
+  /** 이 항목이 생기거나 바뀐 시각. 화면이 사람이 읽는 말로 바꾼다. */
+  at?: string;
 };
 export type Group = { kind: string; items: Property[]; page?:number; total?:number; more?:boolean };
 export interface AppInfo {
@@ -27,6 +29,10 @@ export interface AppDetail extends AppInfo {
   has_server: boolean;
   running: boolean | null; error: string | null; session_id: string | null; settings?: string;
   can_toggle?: boolean; enabled?: boolean;
+  /** 이 사람이 지금 지울 수 있는 앱인가. 나만 보는 앱과 공개한 앱은 지우는 창구가 다르다. */
+  can_remove?: boolean; visibility?: OrgApp["visibility"];
+  /** 설정 화면이 따로 없는 앱의 첫 화면. */
+  home?: string;
   /** 기본 앱 안에서 따로 켜고 끄는 기능. can은 이 사람이 지금 할 수 있는 동작이다. */
   modules?: ProductModule[];
   groups: Group[];
@@ -88,7 +94,7 @@ const names = (v: unknown): string[] => Array.isArray(v) ? v.filter((n): n is st
 export function addProperty(groups: Group[], kind: string, item: Property) {
   let g = groups.find(x => x.kind === kind);
   if (!g) groups.push(g = { kind, items: [] });
-  if (!g.items.some(x => x.name === item.name && x.source === item.source)) g.items.push(item);
+  if (!g.items.some(x => x.name === item.name && x.source === item.source && x.settings === item.settings && x.at === item.at)) g.items.push(item);
 }
 
 export function describeApp({ app, view, components, grant, scopes, sessionId, attached, server, session, instruction }: PropertyInput): AppDetail {
@@ -154,7 +160,6 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
         selected:sessionId?!!attached && actual.reason!==excludedReason.not_selected:null,...actual});
     }
   }
-  if (attached && sessionId) add("sessions", sessionId);
   // 큰 앱으로 합친 옛 앱은 소속 앱을 알려 준다. 기본 앱 자신은 라이블리가 제공한다.
   const parent = origin === "custom" ? undefined : packageOf({ kind: "builtin", id: app.id });
   const error = base.status === "failed" ? "앱을 설치하지 못했습니다."

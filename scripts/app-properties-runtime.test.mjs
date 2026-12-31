@@ -43,7 +43,7 @@ async function run() {
     { app: 'news', key: 'writer', title: '공지 작성', role: '<i>새 소식을 정리합니다.</i>', revision: 'v2' },
     { app: 'news', key: 'reader', title: '공지 검토', role: '공지를 검토합니다.', revision: 'v2' },
   ];
-  let outdated = false, distill = 'builtin';
+  let outdated = false, distill = 'builtin', removed = '', mine = false;
   const posts = [];
   let rejected = false;
   let pending;
@@ -62,12 +62,24 @@ async function run() {
       return reply({ recommendations: outdated ? recommendations.map(t => ({ ...t, revision: 'new' })) : recommendations,
         agents: [{ key: 'reporter', name: '기존 담당' }] });
     }
+    if (/^\/api\/ui\/apps\/crm\/(remove|discard)$/.test(url.pathname) && opts?.method === 'POST') { removed = url.pathname.split('/').pop(); return reply({ ok: true, removed: 'crm' }); }
     if (url.pathname === '/api/ui/apps') return reply({ apps: apps.map(a => ({ ...a, enabled: a.status === 'active' })) });
     if (url.pathname !== '/api/ui/app-properties') return reply({}, 404);
     if (!id) return reply({ apps });
     if (id === 'distill' && distill === 'denied') return reply({ error:'비공개 추천' }, 403);
     if (id === 'slow') return new Promise(resolve => { pending = () => resolve(reply({ title: '옛 요청' })); });
     if (id === 'denied') return reply({ error: '비공개 제목' }, 403);
+    if (id === 'crm') {
+      if (removed) return reply({ error: '없는 앱' }, 404);
+      return reply({ kind, id, title: '고객 관리', status: 'active', enabled: true, provider: '워크스페이스', origin: 'custom', version: '1.0', has_server: false,
+        can_toggle: true, can_remove: true, visibility: mine ? 'me' : 'all', checked_at: null, session_id: session, home: '#/app/dashboard', groups: [
+          { kind: 'sessions', items: [{ name: '견적 검토', selected: true, at: '2026-12-30T01:02:03.456Z', settings: '#/s/box-1' },
+            { name: '견적 검토', selected: true, settings: '#/s/box-2' }, { name: '바깥', settings: '#/s/a/../../x' }] },
+          { kind: 'agents', items: [{ name: '영업 담당', settings: '#/agents/sales', reason: '이 앱을 배정받았습니다.' }] },
+          { kind: 'history', items: [{ name: '제3판', version: '1.0', at: '2026-12-29T01:02:03.456Z' }] },
+          { kind: 'impact', items: [{ name: '담당 에이전트 2건', reason: '영업 담당, 볼 권한이 없는 항목 1건' }, { name: '열린 대화 1건', reason: '견적 검토' }] },
+        ] });
+    }
     if (id === 'unavailable' && !rejected) { rejected = true; return reply({ error: '내부 오류' }, 503); }
     const found = apps.find(a => a.kind === kind && a.id === id);
     const items = Array.from({ length: 18 }, (_, i) => ({
@@ -304,6 +316,37 @@ async function run() {
     label('담당 추천 검토').textContent.includes('승인'), '새 담당 제안은 승인 대기로 표시하고 서버의 추천 내용으로만 생성');
   check(calls.filter(c => c.method !== 'GET').every(c => c.path === '/api/ui/record/recommendations/news'),
     '추천을 적용하면서 앱 실행·도구 배정·설치를 요청하지 않음');
+  for (let i = 0; i < 8 && find('.st-dbx'); i++) { press('Escape'); await wait(); }
+  const crm = async () => { AP.openAppProperties({ kind: 'installed', id: 'crm' }, null); await wait(); selection().querySelectorAll('.st-fb').forEach(b => b.click()); };
+  const button = (name, parent = selection()) => [...parent.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === name || b.textContent.trim() === name);
+  const tap = (name, parent = selection()) => { const b = button(name, parent); if (!b) throw new Error('단추 없음 ' + name + ' ' + parent?.textContent); b.click(); };
+  const asked = () => find('.st-ask');
+  const until = async test => { for (let i = 0; i < 40 && !test(); i++) await wait(); };
+  await crm();
+  check(selection().querySelectorAll('[aria-label="견적 검토 열기"]').length === 2, '이름이 같은 대화도 하나로 합치지 않고 각각 연다');
+  check(!button('바깥 열기') && !/T01:02|\.456Z|box-1/.test(detailText()), '기계용 시각과 대화 번호를 보이지 않고 잘못된 주소는 열지 않음');
+  check(!button('설정 열기') && button('앱 열기') && detailText().includes('이 앱을 배정받았습니다.'), '설정 화면이 없는 앱은 앱을 열고 담당의 이유를 표시');
+  tap('견적 검토 열기');
+  check(location.hash === '#/s/box-1' && !selection(), '연결된 대화를 바로 연다');
+  await crm();
+  tap('앱 끄기'); await until(asked);
+  check(asked().textContent.includes('담당 에이전트 2건: 영업 담당, 볼 권한이 없는 항목 1건') && asked().textContent.includes('열린 대화 1건: 견적 검토')
+    && !asked().textContent.includes('내가 볼 수 있는 연결'), '끄기 전에 멈추는 것을 종류별로 표시');
+  tap('취소', find('.st-dft', asked())); await until(() => !asked()); await wait();
+  tap('앱 지우기'); await until(asked);
+  check(asked().textContent.includes('7일 동안 보관') && asked().textContent.includes('대화는 남습니다.') && !asked().textContent.includes('앱빌더에서 연 세션'), '지울 때 남는 것과 사라지는 것');
+  tap('취소', find('.st-dft', asked())); await until(() => !asked()); await wait();
+  check(!removed && selection(), '지우기 취소');
+  const gone = [];
+  window.addEventListener('lively:app-enabled', event => gone.push(event.detail));
+  tap('앱 지우기'); await until(asked);
+  tap('앱 지우기', asked()); await until(() => !selection());
+  check(removed === 'remove' && !selection() && gone.length === 1 && gone[0].id === 'crm' && gone[0].enabled === false, '공개한 앱을 지우고 창을 닫은 뒤 목록에 알림');
+  removed = ''; mine = true;
+  await crm();
+  tap('앱 지우기'); await until(asked);
+  tap('앱 지우기', asked()); await until(() => !selection());
+  check(removed === 'discard', '나만 보는 앱은 만든 사람의 지우기 창구를 사용');
   return { checks, failures };
 }
 
@@ -314,5 +357,5 @@ assert(out.text, out.out);
 const result = JSON.parse(out.text);
 assert(!result.error, result.error);
 assert.deepEqual(result.failures, []);
-assert(result.checks >= 54);
+assert(result.checks >= 69);
 console.log('앱 속성', result.checks, '건 통과');

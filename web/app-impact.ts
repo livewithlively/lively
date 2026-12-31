@@ -9,11 +9,12 @@ interface AppForChange {
   visibility?: 'all' | 'me';
   enabled?: boolean;
   can_toggle?: boolean;
+  can_remove?: boolean;
   builtin?: boolean;
 }
 
 type Action = 'enable' | 'disable' | 'remove' | 'restrict';
-type Group = { kind: string; total?: number; items: Array<{ name: string }> };
+type Group = { kind: string; total?: number; items: Array<{ name: string; reason?: string }> };
 
 const connections = new Map([
   ['dependents', '이 앱이 필요한 다른 앱'],
@@ -21,7 +22,8 @@ const connections = new Map([
 ]);
 let checking = false;
 
-export async function confirmAppChange(app: AppForChange, action: Action, current: () => boolean): Promise<boolean> {
+/** note — 앱마다 다른 결과를 알릴 때 기본 문장 대신 쓴다. */
+export async function confirmAppChange(app: AppForChange, action: Action, current: () => boolean, note?: string): Promise<boolean> {
   if (checking || !current()) return false;
   checking = true;
   const pending = window.setTimeout(() => {
@@ -45,14 +47,19 @@ export async function confirmAppChange(app: AppForChange, action: Action, curren
     }
     const lines: string[] = [];
     const counts: string[] = [];
+    let named = false;
     for (const group of p.groups as Group[]) {
       if (!Array.isArray(group.items)) throw new Error();
-      if (group.kind === 'impact' && (action === 'disable' || action === 'remove')) lines.push(...group.items.map(item => item.name));
+      if (group.kind === 'impact' && (action === 'disable' || action === 'remove')) {
+        lines.push(...group.items.map(item => item.name + (item.reason ? ': ' + item.reason : '')));
+        named = group.items.some(item => item.reason);
+      }
       const label = connections.get(group.kind);
       const total = group.total ?? group.items.length;
       if (label && total) counts.push(label + ' ' + total + '건');
     }
-    if (counts.length) lines.unshift('내가 볼 수 있는 연결은 ' + counts.join(', ') + '입니다.');
+    if (named) lines.unshift('다음 항목에서 이 앱을 쓸 수 없게 됩니다.');
+    else if (counts.length) lines.unshift('내가 볼 수 있는 연결은 ' + counts.join(', ') + '입니다.');
     const name = '「' + app.title + '」';
     const prompt = {
       enable: { title: name + ' 앱을 켤까요?', message: '권한이 있는 구성원이 이 앱을 다시 쓸 수 있습니다.', yes: '켜기' },
@@ -61,7 +68,7 @@ export async function confirmAppChange(app: AppForChange, action: Action, curren
       remove: { title: name + ' 앱을 지울까요?', message: '이 앱을 만들 때 앱빌더에서 연 세션도 함께 지웁니다. 일반 대화는 남습니다.', yes: '앱 지우기' },
       restrict: { title: name + ' 앱을 나만 쓰도록 바꿀까요?', message: '다른 구성원은 이 앱을 열 수 없습니다.', yes: '나만 사용' },
     }[action];
-    const body = [prompt.message, ...lines].map(text => el('p', { text }));
+    const body = [note || prompt.message, ...lines].map(text => el('p', { text }));
     return await ask({ title: prompt.title, yes: prompt.yes, body, danger: action !== 'enable' }) && current();
   } catch (error: any) {
     if (current()) toast(error?.status === 403 ? '이 앱에 연결된 항목을 확인할 권한이 없습니다.'
@@ -87,6 +94,24 @@ export async function changeAppEnabled(app: AppForChange, enabled: boolean, curr
   if (app.builtin) await refreshProducts(item => { if (item.id === app.id) item.enabled = enabled; });
   window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: app.id, enabled } }));
   toast(enabled ? '앱을 켰습니다.' : '앱을 껐습니다.');
+  return true;
+}
+
+/** 직접 만든 앱을 지운다. 나만 보는 앱과 공개한 앱은 지우는 창구가 다르다. */
+export async function removeApp(app: AppForChange, current: () => boolean): Promise<boolean> {
+  if (app.can_remove !== true || !await confirmAppChange(app, 'remove', current,
+    (app.visibility === 'me' ? '이 앱을 다시 열 수 없습니다.' : '모든 구성원이 이 앱을 쓸 수 없습니다.') + ' 앱에 저장한 데이터는 7일 동안 보관합니다. 대화는 남습니다.')) return false;
+  try {
+    const result = await api('/api/ui/apps/' + encodeURIComponent(app.id) + (app.visibility === 'me' ? '/discard' : '/remove'), { method: 'POST', body: '{}' });
+    if (result?.ok !== true || result.removed !== app.id) throw new Error();
+  } catch (error: any) {
+    toast(error?.status === 403 ? '이 앱을 지울 권한이 없습니다.' : error?.status === 404 ? '이미 지운 앱입니다. 목록을 새로고침하세요.'
+      : error?.status === 409 ? error.message || '앱 상태가 바뀌었습니다. 목록을 새로고침하세요.'
+      : '앱을 지웠는지 확인하지 못했습니다. 목록을 새로고침하세요.', true);
+    return false;
+  }
+  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: app.id, enabled: false } }));
+  toast('「' + app.title + '」 앱을 지웠습니다.');
   return true;
 }
 

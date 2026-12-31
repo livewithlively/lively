@@ -1,7 +1,7 @@
 import { sessionChoice, type SelectSession } from '../session-choice.js';
 // 코어가 제공하는 앱 속성. 같은 이름의 화면과 설치 앱을 구분한다. 담당 변경은 별도의 확인 창에서만 한다.
 import { api, el, state } from '../core.js';
-import { changeAppEnabled, changeModule, type AppModule } from '../app-impact.js';
+import { changeAppEnabled, changeModule, removeApp, type AppModule } from '../app-impact.js';
 import { rendererOwner, scopedTrash, trashEntry } from '../lib/product-routes.js';
 import { INSTALLED_RECENT_PREFIX, isInstalledRecentKey } from '../lib/rail-lit.js';
 import { button, dialog, fold, group, loading, none, notice, row, search, status, tag, value, when } from '../settings-ui.js';
@@ -34,6 +34,8 @@ export interface AppProperty {
   restart_required?: boolean | null;
   source?: string | null;
   version?: string | null;
+  /** 생기거나 바뀐 시각 */
+  at?: string | null;
 }
 
 export interface AppProperties extends AppSummary {
@@ -43,6 +45,8 @@ export interface AppProperties extends AppSummary {
   has_server?: boolean;
   enabled?: boolean;
   can_toggle?: boolean;
+  can_remove?: boolean;
+  visibility?: 'all' | 'me';
   /** 앱 안에서 따로 켜고 끄는 기능. can은 지금 바꿀 수 있는 동작이다. */
   modules?: AppModule[];
   running: boolean | null;
@@ -50,6 +54,8 @@ export interface AppProperties extends AppSummary {
   checked_at: string | null;
   session_id: string | null;
   settings?: string | null;
+  /** 설정 화면이 따로 없는 앱의 첫 화면 */
+  home?: string | null;
   recommendations?: Recommendation[];
   groups: { kind: string; items: AppProperty[]; page?: number; total?: number; more?: boolean }[];
 }
@@ -78,7 +84,7 @@ export const appState = (a: AppSummary): string => a.status ? states[a.status] :
 
 /** 속성 주소로 임의의 외부 페이지나 앱 실행 주소를 열지 않는다. 설정 화면에서 접근 권한을 다시 검사한다. */
 function settingsRoute(href?: string | null): string | null {
-  return href && /^#\/(?:system(?:\/[\w-]+)?|agents(?:\?tab=defaults)?|automation|previews|connect|builder|passwords|context(?:\/(?:deliver|sources|distill|recall|records))?|app\/(?:company-brain|projects|dashboard|learn|browser|builder))$/.test(href) ? href : null;
+  return href && /^#\/(?:system(?:\/[\w-]+)?|s\/[\w%.-]+|agents(?:\/[\w%.-]+|\?tab=defaults)?|automation|previews|connect|builder|passwords|context(?:\/(?:deliver|sources|distill|recall|records))?|app\/(?:company-brain|projects|terminal|dashboard|learn|browser|builder))$/.test(href) ? href : null;
 }
 
 function propertyRow(p: AppProperty, app: AppProperties, navigate: (href: string) => void): HTMLElement {
@@ -95,11 +101,13 @@ function propertyRow(p: AppProperty, app: AppProperties, navigate: (href: string
     flag('세션', p.applied, '적용', '미적용');
   }
   if (p.restart_required) facts.push('다시 시작해야 함');
-  if (p.source) facts.push(p.source);
+  if (p.source && p.source !== app.id && p.source !== app.title) facts.push(p.source);
   if (p.version) facts.push('버전 ' + p.version);
   if (p.reason) facts.push(p.reason);
   const edit = p.settings !== app.settings && app.enabled !== false && settingsRoute(p.settings);
-  return row(p.name, { sub: facts.join(' · ') }, edit ? button('설정 열기', () => navigate(edit)) : null);
+  const word = /^#\/(?:s|agents)\//.test(p.settings || '') ? '열기' : '설정 열기';
+  return row(p.name, facts.length ? { sub: facts.join(' · ') } : null, p.at ? when(p.at) : null,
+    edit ? button(word, () => navigate(edit), '', { label: p.name + ' ' + word }) : null);
 }
 
 function propertyList(items: AppProperty[], app: AppProperties, navigate: (href: string) => void): HTMLElement | HTMLElement[] {
@@ -196,8 +204,8 @@ function moduleRow(app: AppProperties, m: AppModule, signal: AbortSignal, reload
   }, '', { label: m.title + ' ' + word }) : !m.enabled && !admin ? tag('관리자만 켤 수 있음') : null);
 }
 
-function render(p: AppProperties, navigate: (href: string) => void, signal: AbortSignal, choose: SelectSession, label: string, reload: () => Promise<void>): HTMLElement {
-  const settings = p.enabled !== false && settingsRoute(p.settings);
+function render(p: AppProperties, navigate: (href: string) => void, signal: AbortSignal, choose: SelectSession, label: string, reload: () => Promise<void>, close: () => void): HTMLElement {
+  const settings = p.enabled !== false && settingsRoute(p.settings), home = !settings && p.enabled !== false && settingsRoute(p.home);
   const scope = p.origin === 'builtin' && p.kind === 'installed' ? scopedTrash(p.id) : null;
   const trash = p.kind === 'screen' ? trashEntry(p.id) : scope ? { href: scope.href, name: p.title + ' 휴지통' } : null;
   const recommendations = recommendationSection(p, navigate, signal);
@@ -209,7 +217,7 @@ function render(p: AppProperties, navigate: (href: string) => void, signal: Abor
   const sections = p.groups.filter(g => g.items.length).map(g =>
     fold(groups.get(g.kind) || g.kind, (g.total ?? g.items.length).toLocaleString('ko-KR') + '개', () => propertyGroup(p, g, navigate, signal)));
   return el('div', {},
-    group(p.title, { right: settings ? button('설정 열기', () => navigate(settings)) : null },
+    group(p.title, { right: settings ? button('설정 열기', () => navigate(settings)) : home ? button('앱 열기', () => navigate(home)) : null },
       row('설치 상태', null, status(appState(p), p.status === 'failed' ? 'bad' : p.status === 'active' ? 'ok' : ''), action),
       row('실행 상태', null, value(p.has_server === false ? '별도 서버 없음' : p.running == null ? '확인하지 못함' : p.running ? '실행 중' : '실행 중지')),
       p.provider ? row('제공자', null, value(p.provider)) : null,
@@ -218,7 +226,10 @@ function render(p: AppProperties, navigate: (href: string) => void, signal: Abor
       ...sessionChoice(p.session_id, label, choose, signal),
       ...(p.session_id ? [row('이 세션의 앱과 도구', null, button('열기', () => openSessionAssets(p.session_id!)))] : []),
       p.checked_at ? row('마지막 확인', null, when(p.checked_at), manage ? button('새로고침', reload) : null) : null,
-      trash ? row(trash.name, null, button('열기', () => navigate(trash.href), '', { label: trash.name + ' 열기' })) : null),
+      trash ? row(trash.name, null, button('열기', () => navigate(trash.href), '', { label: trash.name + ' 열기' })) : null,
+      p.can_remove === true ? row('앱 지우기', null, button('지우기', async (b) => {
+        if (await removeApp(p, () => b.isConnected && !signal.aborted)) close();
+      }, 'danger', { label: '앱 지우기' })) : null),
     p.error ? notice('bad', p.error) : null,
     group('기능', null, (p.modules || []).map(m => moduleRow(p, m, signal, reload))),
     recommendations, sections.length ? sections : recommendations ? null : none('표시할 항목이 없습니다.'));
@@ -249,7 +260,7 @@ export function openAppProperties(ref: AppRef, sessionId?: string | null, before
       if (controller.signal.aborted) return;
       if (!p || p.id !== ref.id || p.kind !== ref.kind || !Array.isArray(p.groups) ||
         (p.session_id || null) !== (sessionId || null)) throw new Error('앱 식별자 불일치');
-      win.body.replaceChildren(render(p, go, controller.signal, choose, label, load));
+      win.body.replaceChildren(render(p, go, controller.signal, choose, label, load, () => win.close()));
     } catch (error) {
       if (controller.signal.aborted) return;
       const code = error?.status;
