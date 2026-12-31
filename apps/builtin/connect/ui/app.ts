@@ -2453,11 +2453,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const slack = groups?.apps.find(t => t.key === 'app:slack');
       if (gone || !groups || !slack || !drive) throw Error();
       const need = loginNeed(provider === 'chatgpt' ? 'codex' : 'claude', groups.ai);
+      if (!need && !hl) await hlWait;
+      if (gone || !groups) throw Error();
+      //  자료 정리 승인도 이 창 안에서 받는다(가져오기의 selGoNow 와 같은 판정) — 남겨 두면 마지막 장 뒤에 다른 창이 뜬다. 로그인하는 사람은 그 로그인이 맡는다.
+      const seat = need ? null : seatFor(groups.ai, hl, HEADLESS_INLINE);
       setPersonal(true);
-      enqueue([...(need ? [loginItem(need)] : []), appViaItem(slack, provider)]);
+      enqueue([...(need ? [loginItem(need)] : runPlan(seat, [])), appViaItem(slack, provider)]);
       sheet = 'open'; paint();
     },
-    finish: () => { setPersonal(false); paint(); if (firstRun) void finish(false); } });
+    //  마지막 장을 세워 둔 채 처음 설정을 마치고 곧바로 홈으로 간다(teamHome 과 같다 — 축하 창을 또 띄우지 않고, 뒤의 가져오기 화면이 드러나지 않는다).
+    finish: async (shut) => {
+      const off = (): void => { setPersonal(false); shut(); paint(); };
+      if (!firstRun) { off(); return; }
+      await finish(false, off);
+      if (!firstRun) { setPersonal(false); shut(); }
+    } });
   async function checkPersonal(auto: boolean, managed = false): Promise<void> {
     //  개인용으로 가입한 사람이면 서버가 잠깐 늦어도 다시 묻는다 — 한 번에 포기하면 가져오기 화면이 드러난다(팀 온보딩 teamLandingStart 와 같다).
     const mine = auto && (state.me as { personal_first_run?: unknown } | null | undefined)?.personal_first_run === true;
@@ -2976,7 +2986,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const rows = b.steps.map((x) => {
       const now = x.state === 'doing' || x.state === 'turn', it = x.item;
       const n = personalRow(it.kind === 'login' ? PERSONAL_COPY.rowAi : it.kind === 'seat' ? `${it.label} ${SEAT_SUB}` : PERSONAL_COPY.rowSlack, x.state === 'skip' ? 'wait' : x.state);
-      n.dataset.key = it.key; n.dataset.state = x.state; n.querySelector('.cnh-plan-st')!.textContent = STEP_WORD[x.state];
+      n.dataset.key = it.key; n.dataset.state = x.state; if (x.state === 'skip') n.querySelector('.cnh-plan-st')!.textContent = STEP_WORD.skip;
       if (now) n.append(el('button', { class: 'cnh-plan-skip', type: 'button', text: HUB_COPY.skip, onclick: () => skipCur(it.key) }) as HTMLElement);
       return n;
     });
@@ -3041,7 +3051,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     root.dataset.cover = on && guided() && RUN.flow?.done !== true ? 'true' : 'false';
     if (root.dataset.cover === 'true') { backdrop.fill(); teamBootOff(); }
     //  윈도우 앱의 창 단추 색은 맨윗줄 바탕과 body 글자색을 따르고 body 의 class 가 바뀔 때 다시 읽는다(desktop/preload/web.cjs pageColors). 색은 41-onboarding.css.
-    document.body.classList.toggle('cnh-cover', root.dataset.cover === 'true');
+    document.body.classList.toggle('cnh-cover', root.dataset.cover === 'true' || !!root.querySelector(':scope > .cnh-psn'));   // 개인용 리브의 창도 같은 덮개다
     if (!on) return;
     const b = board();
     const it = b.cur;
@@ -3448,7 +3458,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         flowClose();
         return;
       }
-      if (b.finished && loginOnly()) {
+      if (b.finished && loginOnly() && !personalRun()) {   // 개인용은 건너뛰어도 그 창에서 다시 고른다(paintPersonalPlan)
         //  로그인만 있던 차례 · 로그인을 건너뛰어 남은 앱만 있는 차례 — 가져온 것이 없으니 «다 가져왔어요» 를 보이지 않고 창을 닫는다.
         const skipped = RUN.plan.find((i) => i.kind === 'login' && RUN.skipped.has(i.key));
         const seatOff = skipped ? null : RUN.plan.find((i) => i.kind === 'seat' && RUN.skipped.has(i.key)) ?? null;

@@ -48,7 +48,7 @@ const C = {
   roomName: 'liv-7f3a92c1', roomWho: '나와 리브',
   makeT: '리브가 채널을 만들고 있어요', makeS: '잠시만 기다려 주세요.',
   getT: '메일에서 초대를 수락해 주세요', getS: (mail: string): string => `${mail} 주소로 초대를 보냈어요. 수락한 뒤 이 화면으로 돌아오세요.`,
-  getH: '받은 메일을 열어 초대를 수락하세요', getGo: '초대를 수락했어요', getNs: '회사 관리자의 승인을 기다려야 하면 라이블리를 먼저 써도 돼요.', getOut: '승인을 기다리는 동안 라이블리 쓰기', getAgain: '초대 다시 받기',
+  getH: '받은 메일을 열어 초대를 수락하세요', getGo: '초대를 수락했어요', getNs: '관리자의 승인을 기다려야 하면 라이블리를 먼저 써도 돼요. 승인되면 가져오기 화면의 개인용 리브 단추를 눌러 이어 하세요.', getOut: '승인을 기다리는 동안 라이블리 쓰기', getAgain: '초대 다시 받기',
   codeT: '리브 채널에 코드를 보내 주세요', codeS: '내 슬랙 계정이 맞는지 확인하는 코드예요. 보내면 다음 화면으로 저절로 넘어가요.',
   codeH: '코드를 복사해 리브 채널에 보내세요', codeGo: '코드 복사', codeCopied: '복사했어요', codeNs: '코드는 10분 동안 한 번만 쓸 수 있어요.', codeNew: '새 코드 받기', codeOld: '코드의 사용 시간이 지났어요. 새 코드를 받아 주세요.',
   codeCopyFail: '코드를 복사하지 못했어요. 코드를 직접 선택해 복사해 주세요.',
@@ -125,14 +125,14 @@ export function personalPanel(o: {
   request(action: Action, provider: Provider): Promise<PersonalView>;
   /** 고른 AI 계정으로 로그인하고 슬랙 대화를 가져오는 차례를 세운다(app.ts). */
   connect(provider: Provider): Promise<void>;
-  /** 창을 닫고 라이블리로 간다. */
-  finish(): void;
+  /** 라이블리로 간다 — 처음 설정이면 마친 뒤 shut 으로 이 창을 걷는다. 못 마쳤으면 창이 그대로 남는다. */
+  finish(shut: () => void): Promise<void>;
   aiMark(p: Provider): HTMLElement;
   ws(): string;
   /** 첫 카드를 본 사람인가 — 이 기기 · 이 사람. */
   seen: { get(): boolean; set(): void };
 }): PersonalPanel {
-  let view: PersonalView = { on: true }, picked: Provider = 'claude', managed = false, busy = false, err = '', note = '';
+  let view: PersonalView = { on: true }, picked: Provider = 'claude', managed = false, busy = false, leaving = false, err = '', note = '';
   let code = '', codeAt = 0, copied = false, celebrate = false, repick = false, looked = false;
   let shown = '', demo: DemoStage | null = null, tick: ReturnType<typeof setInterval> | undefined;
 
@@ -197,7 +197,11 @@ export function personalPanel(o: {
   }
   function stopLook(): void { if (tick) { clearInterval(tick); tick = undefined; } }
   function close(): void { stopLook(); demo?.stop(); demo = null; shown = ''; box.remove(); document.body.classList.remove('cnh-cover'); }
-  function leave(): void { close(); o.finish(); }
+  function leave(): void {
+    if (leaving) return;
+    leaving = true;
+    void o.finish(close).finally(() => { leaving = false; });
+  }
   async function cut(again = false): Promise<void> {
     if (await confirmDialog({ title: again ? C.newT : C.cutT, lines: [...(again ? C.newL : C.cutL)], confirmText: again ? C.newGo : C.cutGo, cancelText: C.cutBack, primary: 'cancel' }) && live()) void run('disconnect');
   }

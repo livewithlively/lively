@@ -2104,7 +2104,7 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 .cnh-psn-pass { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: center; gap: 10px; width: 100%; max-width: 640px; margin-top: 12px; } .cnh-psn-pass .cnh-sg-go { min-width: 150px; }
 .cnh-psn-code { display: grid; flex: 1 1 280px; place-items: center; min-height: 50px; padding: 0 14px; border-radius: var(--d3-r3); background: var(--d3-mint-tint); font-size: 16px; font-weight: 700; color: var(--d3-ink); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; } .cnh-psn-code[data-old] { opacity: .45; text-decoration: line-through; }
 .cnh-psn-wait { gap: 28px; } .cnh-psn-wait .cnh-wave { width: min(220px, 34vh); } .cnh-psn-wait b { font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
-.cnh-psn-open { display: inline-flex; align-items: center; gap: 8px; } .cnh-psn-open .cnh-liv { width: 22px; height: 22px; }
+.cnh-psn-open { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px; } .cnh-psn-open .cnh-liv { width: 22px; height: 22px; }
 .dm-ml, .dm-cx { justify-content: center; gap: 14px; background: #f6f7f9; color: #1d1c1d; } .dm-cx { background: #fff; }
 .dm-ml-card { display: flex; flex-direction: column; align-items: center; gap: 18px; width: 540px; box-sizing: border-box; padding: 34px; border: 1px solid #e3e5e8; border-radius: 16px; background: #fff; } .dm-ml-card strong, .dm-cx > strong { font-size: 25px; font-weight: 800; letter-spacing: -.02em; }
 .dm-ml-ch { display: flex; align-items: center; gap: 8px; padding: 12px 18px; border-radius: 10px; background: #f6f7f9; font-size: 16px; } .dm-ml-ch span:last-child { color: #616061; }
@@ -2115,4 +2115,15 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 .dm-rm-msg { display: flex; gap: 12px; margin-top: auto; opacity: 0; } .dm-rm-msg p { display: grid; font-size: 16px; } .dm-page[data-st="sent"] .dm-rm-msg { opacity: 1; transition: opacity .25s ease; }
 .dm-rm-in { display: flex; align-items: center; justify-content: space-between; height: 58px; margin-top: 18px; padding: 0 10px 0 16px; border: 1.5px solid #868686; border-radius: 11px; font-size: 16px; color: #616061; } .dm-rm-in > i { display: grid; place-items: center; height: 38px; padding: 0 16px; border-radius: 8px; background: #007a5a; font-weight: 700; color: #fff; }
 @media (max-width: 1100px) and (min-width: 861px) { .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { grid-template-columns: 280px minmax(0, 1fr); } }
-@media (max-width: 860px) { .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); overflow-y: auto; } }
+/* 좁은 창 — 목록은 접고 지금 할 일 카드와 오른쪽 칸을 한 줄로 이어 통째로 스크롤한다(칸마다 따로 스크롤하면 제목과 단추가 잘린다). */
+@media (max-width: 860px) {
+  .cnh .cnh-sheet[data-personal="true"][data-intro="false"][data-fin="false"] > .cnh-sh-b { display: flex; flex-direction: column; overflow-y: auto; }
+  .cnh .cnh-sheet[data-personal="true"][data-fin="false"] > .cnh-sh-b > .cnh-sh-left { flex: none; max-height: none; overflow: visible; border: 0; } .cnh-sheet[data-personal="true"][data-fin="false"] .cnh-sh-left > .cnh-plan { display: none; }
+  .cnh .cnh-sheet[data-personal="true"][data-fin="false"] > .cnh-sh-b > :last-child { flex: 1 0 auto; height: auto; max-height: none; min-height: 0; overflow: visible; }
+  .cnh .cnh-psn-sg > .dm { flex: none; width: min(560px, 100%); }
+}
+@media (max-width: 560px) { .cnh .cnh-psn-sg .cnh-sg-acts { display: flex; flex-direction: column-reverse; gap: 6px; } .cnh .cnh-psn-sg .cnh-sg-acts > .cnh-prev { align-self: center; } }
+@media (max-height: 700px) and (min-width: 861px) {
+  .cnh .cnh-sheet[data-personal="true"] .cnh-now { padding: 13px 16px; } .cnh .cnh-psn-pick { padding: 18px 28px; } .cnh .cnh-psn-pick .cnh-psn-ok, .cnh .cnh-psn-sg .cnh-psn-ok { margin-top: 10px; gap: 4px; } .cnh-psn-links { margin-top: 6px; }
+  .cnh .cnh-psn-art { height: 200px; margin-top: 0; }
+}

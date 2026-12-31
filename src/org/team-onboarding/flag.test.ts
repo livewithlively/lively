@@ -142,6 +142,19 @@ test("F5 워크스페이스마다 따로 기억한다", async () => {
   assert.deepEqual(h.asked.map((a) => a.slug), ["team-ws", "other-ws"]);
 });
 
+test("F5b 개인용 리브 표시(#6584) — 워크스페이스마다 따로 · 팀이면 거짓 · 못 물으면 받은 답 그대로", async () => {
+  const h = harness({ slug: "a-ws", answer: { plan: null, personal_onboarding: true } });
+  assert.deepEqual([await h.f.mark(), await h.f.personal()], [false, true]);
+  h.setSlug("b-ws"); h.setAnswer({ plan: null });
+  assert.equal(await h.f.personal(), false, "★ 다른 워크스페이스에 개인용 표시가 샜다");
+  h.setSlug("a-ws"); h.setAnswer(new Error("끊김")); h.tick(TEAM_ONBOARDING_OFF_TTL_MS);
+  assert.equal(await h.f.personal(), true, "못 물었다고 받은 표시를 지웠다");
+  h.setSlug("c-ws"); h.setAnswer({ team_onboarding: true, personal_onboarding: true });
+  assert.equal(await h.f.personal(), false, "팀 온보딩 워크스페이스는 개인용이 아니다");
+  h.setSlug("d-ws"); h.setAnswer({ personal_onboarding: "true" });
+  assert.equal(await h.f.personal(), false, "정확히 true 일 때만 켜진다");
+});
+
 test("F6 기억 시간의 경계 — 참은 길게 · 거짓은 짧게", async () => {
   const on = harness({ answer: { team_onboarding: true } });
   await on.f.on(); on.setAnswer({}); on.tick(TEAM_ONBOARDING_ON_TTL_MS - 1);

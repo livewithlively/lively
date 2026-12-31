@@ -209,9 +209,10 @@ let pass = 0, fail = 0;
 //   TL 여섯 장면이 기본 몫 시간의 절반 남짓이다. TL0 은 p2 장면(처음 설정 화면)을 기준으로 견주므로 team 몫은 p2 장면도 돌린다(P2 행은 기본 몫 그대로 — SHARED_STEPS).
 //   도우미 닫기 장면(H · h…)은 helper 몫이다 — 닫기 재시도(HELPER_CLOSE_RETRY_MS)를 여러 번 기다리는 장면이라 기본 몫 가상 시간의 5분의 4였고,
 //   그동안 화면의 폴링이 계속 돌아 CPU 가 모자란 러너에서 기본 몫 실제 시간의 5분의 1 남짓이었다(2026-12-21).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h|fp)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^(r[abcs]|h|fp)\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : /^pn\d/.test(key) ? "personal" : "main");
+//   (#6584) 개인용 리브 온보딩 장면(PN · pn…)은 personal 몫(connect-hub-personal-runtime.test.mjs)이다.
 //  [못 해요] 뒤쪽 장면(DH9~DH11 · DHQ)은 decline-late 몫(connect-hub-decline-late-runtime.test.mjs)이다 — decline-edge 몫이 CI 43~49초로 예산을 넘나들었다(2026-12-21).
-const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team", "personal"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 //  다른 몫의 행이 기준으로 읽는 장면 — 그 몫에서도 돈다(행은 제 몫에서만 단언한다).
 const SHARED_STEPS = { p2: ["team"] };
 const t = (name, fn) => {
@@ -396,6 +397,17 @@ async function PAGE_MAIN() {
       return srv.chanSaveFail ? J({ error: "막힘" }, 500) : J({ ok: true, enabled: true });
     }
     if (p === "/api/ui/org/slack/collect") return J({ me_connected: !!srv.chans, channels: srv.chanSet || "" });
+    //  (#6584) 개인용 리브 — srv.pn 이 서버의 상태다(없으면 개인용으로 가입하지 않은 사람). 부른 일은 srv.pnCalls 에 쌓인다. 코드는 code 의 답에만 싣는다.
+    if (post && p === "/api/ui/me/personal-liv") {
+      const pn = srv.pn; if (!pn) return J({ on: false });
+      const b = JSON.parse(String((init && init.body) || "{}")); (srv.pnCalls = srv.pnCalls || []).push(b.action + ":" + b.provider + ":" + b.consent);
+      if (pn.down > 0) { pn.down--; return J({ error: "Gateway Timeout" }, 504); }
+      if (b.action === "invite") pn.phase = "creating";
+      if (b.action === "disconnect") pn.phase = "idle";
+      if (b.action === "code") return J({ on: true, phase: "waiting", code: "LIV-0123456789ABCDEF0123" });
+      if (b.action !== "status") return J({ on: true, phase: pn.phase });
+      return J({ on: true, phase: pn.phase, email: "me@example.test", connected: { claude: !!pn.claude, chatgpt: !!pn.chatgpt } });
+    }
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
@@ -3891,6 +3903,55 @@ async function PAGE_MAIN() {
     return { normal, web };
   });
   //  tl1 — 표시 켬 · 라이블리에 로그인된 AI 가 없다: AI 로그인(둘 중 하나) → 슬랙 → 슬랙 AI 팀원. 로그인 칸은 도우미에게 맡기지 않는다.
+  /* ── (#6584) 개인용 리브의 온보딩 창 — 팀 온보딩과 같은 틀 · 장마다 리브. ── */
+  const pnSheet = () => qa(".cnh-sheet").filter(vis).pop() || null;
+  const pnAt = () => {
+    const s = pnSheet(); if (!s) return null;
+    return { at: s.dataset.screen || (s.querySelector(".cnh-tneed .cnh-tend-t") || s.querySelector(".cnh-now-t")).textContent, name: s.querySelector(".cnh-sh-name").textContent, team: s.dataset.team,
+      liv: Array.from(s.querySelectorAll(".cnh-sh-b .cnh-liv, .cnh-sh-b .cnh-wave, .cnh-sh-logo .cnh-liv")).filter(vis).length, sad: !!s.querySelector('img[src*="liv-sad"]'), cover: s.parentElement.dataset.cover };
+  };
+  const pnGo = async (act, ms) => { await press((pnSheet() || host).querySelector('[data-act="' + act + '"]'), ms || 200); return pnAt(); };
+  const pnBase = (pn, o) => { srv = base(); srv.claude = false; srv.pn = { phase: "idle", ...pn }; Object.assign(srv, o || {}); for (const k of ["lively_personal_run", "lively_personal_intro"]) localStorage.removeItem(k); };
+  const PN_SLACK = { app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "ai", state: "collecting", ai_app: "slack" }, { kind: "app", state: "connect" }], recommended: 0, blocked_before: [] };
+  await step("pn1", async () => {
+    pnBase(); const D = mkDrive(); const r = { seen: [] };
+    await mount("onboarding", { drive: D }); r.seen.push(pnAt());
+    r.seen.push(await pnGo("start"));
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 900); r.seen.push(pnAt());
+    r.prepare = srv.pnCalls.filter((x) => x.startsWith("prepare"));
+    //  로그인 도중 새로고침 — 같은 창이 이어진다.
+    await mount("onboarding", { drive: D, keepRun: true }); await sleep(600); r.reload = pnAt();
+    srv.claude = true; srv.loginState = { step: "done", loggedIn: true }; await sleep(20000); r.slack = pnAt();
+    srv.apps = [PN_SLACK]; srv.pn.claude = true; await sleep(30000); r.ready = pnAt();
+    r.seen.push(await pnGo("go", 600)); r.seen.push(await pnGo("invite", 300));
+    srv.pn.phase = "waiting"; await sleep(4500); r.seen.push(pnAt());
+    r.seen.push(await pnGo("code", 300)); r.code = q(".cnh-psn-code").textContent;
+    srv.pn.phase = "active"; await sleep(4500); r.seen.push(pnAt()); r.conf = !!q(".cnh-psn .cnh-conf");
+    const n = posts(W).length; await pnGo("go", 600);
+    r.end = { sheet: !!pnSheet(), finished: posts(W).length - n, celeb: !!document.querySelector(".cnh-celeb-card"), run: localStorage.getItem("lively_personal_run"), cover: document.body.classList.contains("cnh-cover") };
+    srv = base(); return r;
+  });
+  await step("pn2", async () => {
+    pnBase(); await mount("onboarding", { drive: mkDrive() }); await pnGo("start"); await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    await press(pnSheet().querySelector(".cnh-plan-skip"), 1500); const skipped = pnAt(); const again = await pnGo("go", 600);
+    srv = base(); return { skipped, again };
+  });
+  await step("pn3", async () => {
+    const r = {};
+    for (const ph of ["failed", "unavailable", "blocked"]) { pnBase({ phase: ph, claude: true }, { claude: true }); await mount("onboarding", { drive: mkDrive() }); r[ph] = pnAt(); }
+    pnBase({ claude: true }, { claude: true }); await mount("onboarding", { drive: mkDrive() }); srv.pn.down = 1; await pnGo("invite", 300);
+    r.err = (pnSheet().querySelector('[role="alert"]') || {}).textContent; r.retry = (await pnGo("invite", 300)).at;
+    pnBase({ phase: "active", claude: true }, { claude: true, finishFail: true }); await mount("onboarding", { drive: mkDrive() }); await pnGo("go", 600); r.stay = pnAt() && pnAt().at;
+    srv = base(); return r;
+  });
+  await step("pn4", async () => {
+    pnBase(); srv.pn = null; await mount("onboarding", { drive: mkDrive() }); const off = { sheet: !!pnSheet(), btn: vis(".cnh-psn-open"), calls: posts("/api/ui/me/personal-liv").length };
+    pnBase({ phase: "active", claude: true }, { claude: true }); await mount("normal", { drive: mkDrive() }); await sleep(200);
+    const quiet = !!pnSheet(); await press(q(".cnh-psn-open"), 400); const managed = { ...pnAt(), conf: !!q(".cnh-psn .cnh-conf"), close: vis(".cnh-psn-x") };
+    const n = posts(W).length; await press(q(".cnh-psn-x"), 300); const r = { off: { ...off }, quiet, managed, shut: !pnSheet(), finished: posts(W).length - n };
+    srv = base(); return r;
+  });
+
   await step("tl1", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
     try { localStorage.removeItem("lively_team_intro"); } catch (_) { /* */ }
@@ -4566,6 +4627,34 @@ t("TL0n 처음 설정이 아니면 · 맡길 도우미가 없으면(웹) 묻지�
   const r = got("tl0n");
   assert.deepEqual(r.normal, { sheet: null, asked: 0 }, "★ 평소 가져오기에서 팀 랜딩 차례가 섰다");
   assert.deepEqual(r.web, { sheet: null, asked: 0 }, "★ 웹에서 팀 랜딩 차례가 섰다");
+});
+t("PN1 ★ 개인용 리브 — 첫 카드부터 끝까지 팀 온보딩과 같은 창이고, 장마다 리브가 있다", () => {
+  const r = got("pn1");
+  assert.deepEqual(r.seen.map((x) => x && x.at), ["intro", "pick", "Claude에 로그인해 주세요", "ask", "making", "accept", "code", "end"]);
+  for (const x of [...r.seen, r.reload, r.slack, r.ready]) {
+    assert.equal(x.team, "true", `★ ${x.at} — 팀 온보딩의 창 모양이 아니다`); assert.equal(x.cover, "true", `★ ${x.at} — 뒤를 덮지 않는다`);
+    assert.ok(x.liv >= 1, `★ ${x.at} — 리브가 없다`); assert.equal(x.name, "내 슬랙에서 리브와 일하기", `${x.at} — 창 이름이 앞뒤 장과 다르다`);
+  }
+  assert.deepEqual(r.prepare, ["prepare:claude:true"], "★ 동의를 실어 한 번만 준비한다");
+  assert.equal(r.reload.at, "Claude에 로그인해 주세요", "★ 로그인 도중 새로고침하면 개인용 온보딩이 사라진다");
+  assert.match(r.slack.at, /슬랙/, "로그인 뒤 슬랙 대화 차례가 아니다"); assert.match(r.ready.at, /준비를 마쳤어요/);
+  assert.equal(r.code, "LIV-0123456789ABCDEF0123"); assert.equal(r.conf, true, "방금 끝났는데 색종이가 없다");
+  assert.deepEqual(r.end, { sheet: false, finished: 1, celeb: false, run: null, cover: false }, "★ [시작하기] 뒤에 처음 설정이 끝나지 않거나 다른 창이 겹친다");
+});
+t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
+  const r = got("pn2");
+  assert.ok(r.skipped, "★ 창이 사라졌다"); assert.match(r.skipped.at, /아직 연결을 마치지 않았어요/); assert.equal(r.skipped.sad, true); assert.equal(r.again.at, "pick");
+});
+t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · 오류 뒤 다시 누르기 · 못 마쳤으면 창이 남는다", () => {
+  const r = got("pn3");
+  assert.deepEqual(["failed", "unavailable", "blocked"].map((k) => [r[k].at, r[k].sad]), [["failed", true], ["off", true], ["stopped", true]]);
+  assert.equal(r.err, "연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."); assert.equal(r.retry, "making"); assert.equal(r.stay, "end");
+});
+t("PN4 ★ 개인용으로 가입하지 않은 사람에게는 창도 단추도 없다 · 평소에는 단추로만 연다", () => {
+  const r = got("pn4");
+  assert.equal(r.off.sheet, false, "★ 다른 사람에게 개인용 창이 떴다"); assert.equal(r.off.btn, false); assert.ok(r.off.calls > 0, "묻지도 않았다(배선)");
+  assert.equal(r.quiet, false, "평소 화면에 창이 저절로 떴다"); assert.equal(r.managed.at, "end"); assert.equal(r.managed.conf, false, "다시 열 때마다 축하한다");
+  assert.equal(r.managed.close, true); assert.equal(r.shut, true); assert.equal(r.finished, 0, "★ 관리 창을 닫았는데 처음 설정을 건드렸다");
 });
 t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬랙 AI 팀원 차례로 창이 열린다", () => {
   const r = got("tl1");
