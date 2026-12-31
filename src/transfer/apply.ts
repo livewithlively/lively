@@ -201,7 +201,12 @@ function byDepth(items: ResolvedItem[], byRef: Map<string, BundleKnowledge>): Re
   return [...items].sort((a, b) => depth(a.ref) - depth(b.ref));
 }
 
-export async function applyImport(batchId: number, decisions: Decisions, ctx: WriteCtx): Promise<{ batch: BatchRow; result: ApplyResult }> {
+/** 다른 웍스에서 옮겨 온 묶음은 있던 자료의 이동이라, 들이거나 되돌려도 구독한 업무를 시작하지 않는다.
+ *  저장 함수는 원인(origin)이 있을 때만 사건을 남기므로 여기서 뺀다. */
+const withoutEvents = ({ origin: _, ...ctx }: WriteCtx): WriteCtx => ctx;
+
+export async function applyImport(batchId: number, decisions: Decisions, by: WriteCtx): Promise<{ batch: BatchRow; result: ApplyResult }> {
+  const ctx = withoutEvents(by);
   const claimed = await transitionBatch(batchId, ["planned"], "applying", { decisions });
   if (!claimed) {
     const b = await getBatch(batchId);
@@ -410,7 +415,8 @@ export interface UndoReport {
   sources_deleted: number;
 }
 
-export async function undoImport(batchId: number, ctx: WriteCtx): Promise<{ batch: BatchRow; report: UndoReport }> {
+export async function undoImport(batchId: number, by: WriteCtx): Promise<{ batch: BatchRow; report: UndoReport }> {
+  const ctx = withoutEvents(by);
   const claimed = await transitionBatch(batchId, ["applied", "partial"], "undoing");
   if (!claimed) {
     const b = await getBatch(batchId);

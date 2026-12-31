@@ -13,7 +13,7 @@ if (!chrome) {
 const bundle = buildSync({
   stdin: { resolveDir: fileURLToPath(new URL('../', import.meta.url)), loader: 'ts', contents: [
     "export { sessionMenu } from './web/v2/ctx-shell.ts'",
-    "export { mountSessionChat } from './web/session-chat.ts'",
+    "export { mountSessionChat, reopenForAgent } from './web/session-chat.ts'",
     "export { takeUnsentDraft } from './web/v2/quick-session.ts'",
     "export { state } from './web/core.ts'",
   ].join('\n') },
@@ -209,6 +209,17 @@ async function run() {
   check(fixed === 'writer' && !pending && changes.length === before.changes + 1 && archives.length === before.archives + 1 &&
     archives.at(-1).agent === 'writer' && restores.length === before.restores + 1 && routes.length === before.routes + 1 &&
     delivered.length === 1, '담당 저장·보관·복원을 한 번씩 하고 지난 요청을 다시 보내지 않음');
+  // 담당은 그대로 두고 대화 설정만 바꿨을 때도 같은 화면에서 다시 연다. 쓰던 글은 남고 담당을 요청에 싣지 않는다.
+  const count = { archives: archives.length, restores: restores.length, changes: changes.length };
+  const writing = host.querySelector('textarea');
+  writing.value = '설정을 바꾸는 동안 쓰던 글';
+  writing.dispatchEvent(new Event('input'));
+  archived = false;
+  await SA.reopenForAgent(target, { archived: false }, () => { throw new Error('열린 대화를 두고 새로 열었습니다.'); });
+  const sent = archives.at(-1);
+  check(archives.length === count.archives + 1 && restores.length === count.restores + 1 && changes.length === count.changes &&
+    sent.restart === '1' && sent.reclaim === '1' && !('handoff' in sent) && !('agent' in sent) &&
+    writing.value === '설정을 바꾸는 동안 쓰던 글', '설정만 적용할 때는 담당을 건드리지 않고 한 번 보관하고 한 번 복원');
   last.destroy();
   // 앱이 연 대화에도 담당과 앱을 함께 보여 준다. 도구와 담당은 이 대화에서 바꾸지 않는다.
   fixed = null; app = { id: 'crm', title: '고객 관리' };

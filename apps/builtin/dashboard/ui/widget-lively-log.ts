@@ -178,7 +178,7 @@ const VERB: Record<string, string> = {
   task_set_status_v6: '할 일 상태를 바꿨어요',
   source_save: '자료를 남겼어요',
   source_list: '자료를 찾아봤어요',
-  category_list: '분류 체계를 봤어요',
+  category_list: '분류를 봤어요',
   category_update: '분류 정의를 고쳤어요',
   preview_env_ensure: '미리보기 환경을 띄웠어요',
   preview_env_set: '미리보기 환경을 설정했어요',

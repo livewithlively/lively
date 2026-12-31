@@ -91,7 +91,7 @@ export function backlogFilter(items: readonly PlanItem[], f: BacklogFilter): Pla
 export interface Stacker { id: string; name: string; agent: boolean; member_id: string | null }
 export interface StackerCol { key: string; who: Stacker; me: boolean; items: PlanItem[] }
 /** 얼굴 명부의 한 줄(lib/avatar.ts peopleFaces) — 에이전트 구성원은 kind 가 'agent' 다. */
-export interface PersonLite { id: string; name: string; kind?: string }
+export interface PersonLite { id: string; name: string; kind?: string; /** 에이전트만 — 멈췄거나 물러났으면 false */ active?: boolean }
 /** 쌓은 쪽의 이름과 종류 — 명부에서 찾고, 'agent:<key>' 는 항목에 실린 얼굴(맡은 쪽 · 함께 하는 쪽)에서 이름을 찾는다. 못 찾으면 적힌 글 그대로. */
 export function stackerOf(id: string | null | undefined, people: ReadonlyArray<PersonLite> = [], items: readonly PlanItem[] = []): Stacker {
   const key = String(id ?? '');

@@ -9,7 +9,8 @@ import { classifyIngest } from "../../org/ingest/ingest-classify.js";
 import type { RawItem } from "../../items/store.js";
 import { resolveIngestPolicy } from "../../org/ingest/ingest-policy.js";
 import { getIngestPolicyRules } from "../../org/ingest/ingest-policy-load.js";
-import { auditConnector, auditLifecycleSweep, claimSyncStateSql, pgDeep, pgText } from "./mirror-common.js";
+import { auditConnector, auditLifecycleSweep, changedOutside, claimSyncStateSql, pgDeep, pgText, SYNC_ORIGIN, type MirrorNews } from "./mirror-common.js";
+import { stageKnowledgeSaved } from "../knowledge-store.js";
 import { boundCollector } from "../../connectors/config.js";
 import { acceptableNameHint, collectorCategoryFor } from "./output-rules.js";
 import { isNoopResync, type MirrorRowNow } from "./resync-noop.js";
@@ -43,11 +44,19 @@ async function applyCollectorTargetCategory(client: pg.PoolClient, name: string,
   }
 }
 
+/** 이미 연결해 쓰던 곳의 새 문서와 제목·본문이 바뀐 문서를 같은 거래에서 사건으로 남긴다. 검토 대기로 들어온 문서는 승인할 때 알린다.
+ *  seenAt 은 이 문서를 지난번에 읽은 시각이다 — 바깥 색인이 늦으면 다른 문서보다 먼저 고친 것이 뒤에 들어온다. */
+async function stageMirrored(client: pg.PoolClient, it: RawItem, saved: { name: string; version: number; lifecycle: string }, seenAt: Date | null | undefined, news?: MirrorNews): Promise<void> {
+  const changedAt = news && changedOutside(it, seenAt === undefined, Math.min(news.since, seenAt?.getTime() ?? Infinity));
+  const id = changedAt && await stageKnowledgeSaved(client, saved.name, saved, SYNC_ORIGIN, changedAt);
+  if (id) news.staged.push(id);
+}
+
 // notion(및 K류) → knowledge(observed) 멱등 upsert. 본문 실변경 시에만 audit. true=적재, false=skip.
 //  #638 lifecycle: 신규는 인입정책(auto→active | confirm→pending | drop→skip), 재싱크는 사람 검토상태 보존(archived 전파만).
 //  claimKey(#4059): 적재한 수집기 표식 — 주면 sync_state.seen_by 에 남긴다(mirror-common.claimSyncStateSql). 없으면 무변.
 export async function mirrorKnowledgeV6(
-  client: pg.PoolClient, it: RawItem, system: string, externalId: string, claimKey?: string,
+  client: pg.PoolClient, it: RawItem, system: string, externalId: string, claimKey?: string, news?: MirrorNews,
 ): Promise<boolean> {
   const instance = normalizeExternalInstance(it.provenance.instance);
   // 🔴H1 redact — 쓰기 전 평문 시크릿 마스킹.
@@ -67,12 +76,12 @@ export async function mirrorKnowledgeV6(
   //  무변경 판정(resync-noop.ts)이 DO UPDATE 가 쓰는 칸을 전부 대조하므로 그 칸들을 함께 읽는다.
   const prev = await client.query(
     `SELECT name, title, body_md, injection, provenance, confidence, source, lifecycle, external_url, occurred_at,
-            parent_external_id, parent_name, fields, raw, sort
+            parent_external_id, parent_name, fields, raw, sort, last_synced_at
        FROM knowledge
      WHERE external_system=$1 AND external_instance=$2 AND external_id=$3`,
     [system, instance, externalId],
   );
-  const prevRow = prev.rows[0] as (MirrorRowNow & { name: string; body_md: string }) | undefined;
+  const prevRow = prev.rows[0] as (MirrorRowNow & { name: string; body_md: string; last_synced_at: Date | null }) | undefined;
   const isInsert = !prevRow;
   const contentChanged = isInsert
     || (prevRow.title ?? null) !== (title ?? null)
@@ -156,20 +165,22 @@ export async function mirrorKnowledgeV6(
         sync_state=CASE WHEN $17::text IS NULL THEN knowledge.sync_state
                         ELSE ${claimSyncStateSql("knowledge.sync_state", "$17")} END,
         version=knowledge.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by
-     RETURNING name`,
+     RETURNING name, version, lifecycle`,
     [name, title, body, system,
      instance, externalId, it.provenance.external_url ?? null,
      it.occurred_at ?? null, it.parent_external_id ?? null, parentName,
      JSON.stringify(fields), raw == null ? null : JSON.stringify(raw), author,
      lifecycle, sort, contentChanged, claimKey ?? null],
   );
-  const finalName = (r.rows[0] as { name: string }).name;
+  const saved = r.rows[0] as { name: string; version: number; lifecycle: string };
+  const finalName = saved.name;
   await applyCollectorTargetCategory(client, finalName, isInsert, it.path);
 
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { name: finalName, title: prevRow!.title, body_md: prevRow!.body_md };
     const afterSnap = { name: finalName, title, body_md: body, provenance: "observed", confidence: "observed", source: system, author, lifecycle };  // #638/#656 lifecycle 관측(insert 시 정확) — 검토 대시 auto/pending 집계용
     await auditConnector(client, "knowledge", finalName, isInsert ? "insert" : "update", beforeSnap, afterSnap, author);
+    await stageMirrored(client, it, saved, prevRow && prevRow.last_synced_at, news);
   }
   return true;
 }
@@ -183,7 +194,7 @@ export async function mirrorKnowledgeV6(
 //  ⚠ 보존 규칙: type(page-type)·is_wiki(핀)·parent_name·카테고리(knowledge_category)는 UPDATE 에서 건드리지
 //  않는다 — 사람이 부여한 분류/핀을 재싱크가 지우지 않게(카테고리는 이 함수가 애초에 안 씀, notion 미러와 동일).
 //  임베딩은 내용 변경 시 리셋(#669, 백필 재임베딩) — 쓰기루프 밖 유지.
-export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string): Promise<boolean> {
+export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string, news?: MirrorNews): Promise<boolean> {
   const instance = normalizeExternalInstance(it.provenance.instance);
   const name = externalId;                                   // 슬러그 = name = external_id
   const title = it.title == null ? null : pgText(redactString(String(it.title)));
@@ -195,12 +206,27 @@ export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem
   const sort = typeof it.sort === "number" && Number.isFinite(it.sort) ? Math.trunc(it.sort) : null;
 
   // 감사 노이즈 게이트 — name 으로 기존 행 조회(제목/본문 실변경 시에만 audit).
-  const prev = await client.query(`SELECT name, title, body_md FROM knowledge WHERE name=$1`, [name]);
-  const prevRow = prev.rows[0] as { name: string; title: string | null; body_md: string } | undefined;
+  const prev = await client.query(
+    `SELECT name, title, body_md, injection, provenance, confidence, source, lifecycle, external_url, occurred_at,
+            parent_external_id, parent_name, fields, raw, sort, last_synced_at, external_system, external_instance, external_id
+       FROM knowledge WHERE name=$1`, [name]);
+  const prevRow = prev.rows[0] as (MirrorRowNow & {
+    name: string; body_md: string; last_synced_at: Date | null; external_system: string | null; external_instance: string | null; external_id: string | null;
+  }) | undefined;
   const isInsert = !prevRow;
   const contentChanged = isInsert
     || (prevRow.title ?? null) !== (title ?? null)
     || (prevRow.body_md ?? "") !== (body ?? "");
+
+  // 실행마다 전부 다시 읽는다. 바뀐 것이 없는데 판을 올리면 앞서 알린 사건이 «그 뒤 바뀐 문서» 로 취소된다. 관측 시각만 남긴다.
+  if (prevRow && prevRow.external_system === system && prevRow.external_instance === instance && prevRow.external_id === externalId
+    && isNoopResync(prevRow, {
+      title, body_md: body, source: system, archived: false, external_url: it.provenance.external_url ?? null, occurred_at: it.occurred_at ?? null,
+      parent_external_id: prevRow.parent_external_id, parent_name: prevRow.parent_name, fields, raw, sort,
+    })) {
+    await dataStores.brain(client).query("UPDATE knowledge SET last_synced_at=now() WHERE name=$1", [name]);
+    return true;
+  }
 
   const r = await dataStores.brain(client).query(
     `INSERT INTO knowledge(
@@ -223,17 +249,19 @@ export async function mirrorKnowledgeByNameV6(client: pg.PoolClient, it: RawItem
         embedding_model=CASE WHEN $13::boolean THEN NULL ELSE knowledge.embedding_model END,
         embedding_updated_at=CASE WHEN $13::boolean THEN NULL ELSE knowledge.embedding_updated_at END,
         version=knowledge.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by
-     RETURNING name`,
+     RETURNING name, version, lifecycle`,
     [name, title, body, system, instance, externalId, it.provenance.external_url ?? null,
      it.occurred_at ?? null, JSON.stringify(fields), raw == null ? null : JSON.stringify(raw),
      author, sort, contentChanged],
   );
-  const finalName = (r.rows[0] as { name: string }).name;
+  const saved = r.rows[0] as { name: string; version: number; lifecycle: string };
+  const finalName = saved.name;
   await applyCollectorTargetCategory(client, finalName, isInsert, it.path);
   if (contentChanged) {
     const beforeSnap = isInsert ? null : { name: finalName, title: prevRow!.title, body_md: prevRow!.body_md };
     const afterSnap = { name: finalName, title, body_md: body, provenance: "observed", confidence: "observed", source: system, author, lifecycle: "active" };
     await auditConnector(client, "knowledge", finalName, isInsert ? "insert" : "update", beforeSnap, afterSnap, author);
+    await stageMirrored(client, it, saved, prevRow && prevRow.last_synced_at, news);
   }
   return true;
 }

@@ -16,7 +16,7 @@ export { openRunPreview, type RunSimulation } from './run-preview.js';
 export { confirmDeletion, inspectDeletion, confirmRestore, recoveryError, recoveryText, type DeletionPreview } from './deletion-preview.js';
 export { openRunSettings } from './run-settings.js';
 export { openSessionRuns } from './session-runs.js';
-export { productOn } from './lib/product-routes.js';
+export { productOn, productTabTitle } from './lib/product-routes.js';
 export { keepWorkInPlan, selectedWork } from './lib/project-navigation.js';
 export { openCategoryForm } from './category-form.js';
 export { knInvalidateTreeCaches } from './wiki-data.js';

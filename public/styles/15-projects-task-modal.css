@@ -543,12 +543,16 @@ input.pjv-tm-sub-add:focus, input.pjv-tm-cl-add:focus { border: none; background
 .pjv-asg-faces .pjv-ava + .pjv-ava { margin-left: -9px; }
 .pjv-ava-more { background: var(--muted-2); color: var(--on-fill); }
 .pjv-asg-menu .pjv-asg-mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 사람과 에이전트를 한 목록에서 고른다. 에이전트에는 이름 뒤에 종류를 적는다. */
+.pjv-agent-tag { margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted-2); }
+.pjv-asg-add, .pjv-asg-back { color: var(--ink-sub); }
 .pjv-asg-check { flex: none; margin-left: 6px; width: 14px; text-align: center; color: var(--blue); font-weight: 800; }
 /* 팀원 셀 팝오버 — 전체 구성원 검색 + 다중토글(프로젝트 '담당자' 대체). */
 .pjv-team-menu { min-width: 240px; }
 .pjv-team-searchwrap { padding: 2px 4px 6px; }
 .pjv-team-search { width: 100%; }
 .pjv-team-list { max-height: 240px; overflow: auto; }
+.pjv-menu-item:disabled { opacity: .45; cursor: default; }
 .pjv-cell-ph { font-size: 19px; }
 .pjv-tasks-card .pjv-cell-btn { height: 100%; }
 

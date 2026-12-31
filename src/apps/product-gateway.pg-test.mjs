@@ -464,9 +464,9 @@ async function agentsOff({ base }, { token }, page) {
       "Array.from(document.querySelectorAll('.v2-product-nav')).filter(n => n.getClientRects().length).flatMap(n => [...n.querySelectorAll('[aria-current]')]).map(a => a.textContent).join() === " + q(menu)));
     assert.equal(await evaluate("!!(" + blocked + ")"), false, menu + " 화면이 막혔습니다.");
   }
-  assert.equal(await evaluate("!!(" + named(".v2-product-nav a", "에이전트") + ")"), false, "꺼 둔 담당 메뉴");
+  assert.equal(await evaluate("!!(" + first(".v2-product-nav a[href^='#/agents']") + ")"), false, "꺼 둔 담당 메뉴");
   await go("#/agents");
-  await wait("담당 화면이 닫힌 이유", () => evaluate(blocked + "?.innerText.includes('꺼 둔 기능입니다')"));
+  await wait("담당 화면이 닫힌 이유", () => evaluate(blocked + "?.innerText.includes('에이전트의 담당과 업무가 꺼져 있습니다')"));
   await click("앱 속성 열기", blocked + "?.querySelector('button')");
   await click("담당 기능 켜기", first("[aria-label='담당 에이전트와 업무 켜기']"));
   await click("켜기 확인", "Array.from(document.querySelectorAll('.st-ask button')).find(b => b.textContent === '켜기')");

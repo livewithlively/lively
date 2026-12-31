@@ -144,6 +144,17 @@ t("E2 고치기 — 이름 · 단계 · 책임자 · 앱은 «전 → 뒤», 칸
   assert.equal(s, "에이전트를 고친다 — 이름 «라온» → «라온2» · 단계 일하는 중 → 멈춤 · 책임자 김하나 → 박둘 · 돌리는 앱 «에이전트»(agents) → 기본 앱");
   assert.ok(!/name|stage|sponsor|app_id|null/.test(s), s);
 });
+t("E2c 호출 규칙 — 어떤 업무 · 슬랙 호출의 무엇이 바뀌는지 적는다(에이전트의 칸이 아니라고 «바뀌는 것 없음» 이 되지 않는다)", () => {
+  const names = { ...NAMES, time: (iso: string) => iso.slice(0, 10) }, call = (p: Record<string, unknown>) => agentChangeEffect(p, NOW, names);
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { enabled: false } } }), "슬랙 호출 «liv 3번»을 고친다 — 끔");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: { start: "2026-12-01T00:00:00Z", end: "2027-01-01T00:00:00Z" }, exceptions: ["2026-12-25"], daily_limit: 5, description: "급한 문의",
+    slack: { places: ["C0AAAAAA1"], text_has: null, top_level: true, external: false } } } }),
+    "슬랙 호출 «liv 3번»을 고친다 — 기간 2026-12-01부터 2027-01-01까지 · 제외일 2026-12-25 · 하루 5회까지 · 채널 C0AAAAAA1 · 호출하는 말 제한 없음 · 새 글만 받음 · 외부 사람의 요청은 받지 않음 · 설명");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: null, daily_limit: null } } }), "슬랙 호출 «liv 3번»을 고친다 — 기간 제한 없음 · 하루 횟수 제한 없음");
+  const spec = { kind: "event", app: "agents", name: "post", duty: "scrum", enabled: true, daily_limit: 24 };
+  assert.equal(call({ work_trigger: { key: "new-post", spec, archived: false } }), "업무 «아침 스크럼»의 호출을 정한다 — «에이전트»(agents)의 사건 · 켬 · 하루 24회까지");
+  assert.equal(call({ work_trigger: { key: "new-post", spec: { ...spec, enabled: false }, archived: true } }), "업무 «아침 스크럼»의 호출을 보관한다");
+});
 t("E3 긴 글 — 바뀐다는 것만 · 일하는 방식을 비우면 «비움»", () => {
   assert.equal(fx({ charter_md: "새 역할 ".repeat(50), instructions_md: "새 방식" }), "에이전트를 고친다 — 맡은 역할 · 일하는 방식");
   assert.equal(fx({ instructions_md: "" }), "에이전트를 고친다 — 일하는 방식 비움");

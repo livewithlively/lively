@@ -13,6 +13,7 @@
 //  1턴이 실은 숫자는 그 순간의 것이다. 2턴은 **다시 읽고** 시작하라고 못박는다(세션 관성 실측: classify-knowledge-stale-session-inertia).
 
 import { GROUP_SETS, groupSetFor, groupSetPromptLines } from "../../v6/category-groups.js";
+import type { OwnReceipt } from "../../agent-runtime/dispatched-turn.js";
 
 export interface SecondTurnCollector { label: string; preset_key: string; enabled: boolean; ran: boolean }
 export interface SecondTurnInput {
@@ -179,6 +180,19 @@ export type SecondTurnDecision =
   | { action: "reopen"; reason: "session-gone" | "files" }
   | { action: "giveup"; reason: "session-gone" | "session-gone-again" | "turn1-never-delivered" | "turn1-session-offline" | "stale" }
   | { action: "fire"; partial: boolean; waitedMin: number };
+
+/**
+ * (순수, #6933) 넣은 증류 지시가 어디까지 갔는지 본 뒤 남길 표식. null 이면 아직 기다린다.
+ *  대기열에서 빠져 대화에 들어가지 않았으면 시작하지 못한 것이다. 넣었는데 받았다는 보고가 없으면 다시 넣지 않는다(두 번 들어갈 수 있다).
+ */
+export function sentMark(receipt: OwnReceipt, at: string): { distill_sent: null; distill_gave_up_at?: string; distill_note?: string } | null {
+  switch (receipt) {
+    case "waiting": return null;
+    case "received": return { distill_sent: null };
+    case "unknown": return { distill_sent: null, distill_note: "unconfirmed" };
+    default: return { distill_sent: null, distill_gave_up_at: at, distill_note: "not-delivered" };
+  }
+}
 
 // ── 어느 워크스페이스 안에서 하나(#4851) ──────────────────────────────────────────
 export interface TenantRef { id: string; slug: string }

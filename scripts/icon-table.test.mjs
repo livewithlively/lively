@@ -15,7 +15,7 @@
 //   G4 앱 표(APPS)의 icon 이 전부 appIcon 의 표와 앱 아이콘 이름에 있다
 //   G5 우클릭 메뉴 줄의 icon: '이름' 이 전부 표에 있다
 //   G6 그림 표가 한 곳뿐이다(panes-kit · connect · side 에 path 표가 없다)
-//   G6 사이드바 「세션 이력」 줄도 표의 그림을 쓴다
+//   G6 사이드바 머리의 「세션 이력」도 표의 그림을 쓴다(발치 줄은 #6933 에서 제품 메뉴로 모았다)
 //   H1 앱 화면 머리: 「수집 · 증류」 머리는 표의 ctx 를 그리고 획은 토큰(--ic-stroke)을 읽는다. 「사용 가이드」 머리는 표의 learn 을 그린다
 //   H2 통합검색의 종류 아이콘(프로젝트 · 지식 · 자료 · 세션 · 세션 이력)이 표의 그림이다
 //   H3 종(알림): [나] 창의 「알림」 · 태스크 창의 활동 구독이 표의 bell 이다
@@ -36,7 +36,6 @@
 //      #4233 프로젝트 그림이 과녁으로 바뀌자 프로젝트가 아닌 앱 줄이 과녁으로 서던 것(종전엔 'app' → proj 폴더로 접었다).
 //   A2 설치한 앱의 주소(#/i/<id>)로 선 줄은 런치패드와 같은 그림을 쓴다. 그림 이름은 instanceSideIcon 을 값으로 불러 본다
 //      (웹 브라우저 = web · 확인할 것 = inbox · 그 밖은 liv/term · 늘 표에 있는 이름이고 proj 가 아니다)
-//   A3 옛 사이드바의 [앱] 단추도 프로젝트 그림을 쓰지 않는다
 //   F1 사이드바 glyph() · 외부 앱 연결 icon() · icon(): 표에 없는 이름이면 「앱」 그림을 그린다(d 가 빈 path 를 그리지 않는다)
 //   F2 표에 있는 이름은 그 그림을 그린다(예비 그림이 제 그림을 덮지 않는다)
 //   L1 표지 카드의 빈 글: 칸이 세 칸 격자(30px)여도 빈 글은 한 줄 폭을 다 쓴다(모든 폭). 글에 긴 줄표가 없다
@@ -215,7 +214,7 @@ ok(miss5.length === 0, "G5 우클릭 메뉴 줄의 icon 이 전부 표에 있다
 
 const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["apps/builtin/connect/ui/detail.ts"] || "";
 {
-  ok(/footLink\('#\/app\/sessions', 'sess',/.test(SIDE), "G6 사이드바 「세션 이력」 줄이 세션 이력 앱과 같은 그림(sess)을 쓴다");
+  ok(/label: '세션 이력', icon: 'sess'/.test(SIDE), "G6 사이드바 머리의 「세션 이력」이 세션 이력 앱과 같은 그림(sess)을 쓴다");
 }
 ok(!/const ICON_PATHS\b/.test(KIT) && /from '\.\.\/lib\/icon-paths\.js'/.test(KIT), "G6 우측 사이드바(panes-kit)에 제 그림 표가 없고 한 벌을 읽는다");
 ok(!/const ICON_PATH\b/.test(CONNECT) && /import \{[^}]*\biconPath\b[^}]*\} from '@lively\/ui'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");
@@ -366,8 +365,6 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   }
   const face = (() => { const i = MAIN.indexOf("function sideRowFace("); return i < 0 ? "" : MAIN.slice(i, MAIN.indexOf("\n}\n", i)); })();
   ok(/page === 'i'/.test(face) && /instanceSideIcon\(inst\.app\.id/.test(face) && !/=== 'bell'/.test(face), "A2 sideRowFace 의 #/i/<id> 줄이 instanceSideIcon 을 부른다(종 바꾸기를 따로 하지 않는다)");
-  const legacy = (() => { const i = SIDE.indexOf("function renderLegacy("); return i < 0 ? "" : SIDE.slice(i, SIDE.indexOf("\n}\n", i)); })();
-  ok(!!legacy && !/appIcon\('proj'/.test(legacy) && /v2-apps-btn/.test(legacy), "A3 옛 사이드바의 [앱] 단추가 프로젝트 그림을 쓰지 않는다");
 }
 // ── L. 넘침 · 줄 바꿈(글과 CSS 규칙으로 본다. 실제 줄 수 · 넘침 폭은 브라우저로 따로 쟀다) ──
 {

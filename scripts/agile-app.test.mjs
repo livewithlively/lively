@@ -316,7 +316,7 @@ if (M) {
 {
   const APPS = code(read("web/v2/apps.ts"));
   const row = (APPS.match(/\{ key: 'agile',[^\n]*\}/) || [""])[0];
-  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '애자일'/.test(row) && /needs: 'agile'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 제 스위치)", row.slice(0, 120));
+  ok(/route: 'agile'/.test(row) && /kind: 'native'/.test(row) && /icon: 'agile'/.test(row) && /title: '계획'/.test(row) && /needs: 'agile'/.test(row), "S1 앱 표에 애자일 앱 한 줄(주소 agile · native · 아이콘 agile · 제 스위치)", row.slice(0, 120));
   let pkg = null;
   try { pkg = JSON.parse(read("apps/builtin/agile/lively-app.json")); } catch { /* 아래 단언이 빨간불 */ }
   ok(!!pkg && pkg.id === "agile" && pkg.system?.renderer === "agile" && pkg.system?.route === "#/agile" && pkg.instances?.project === "global" && pkg.instances?.multiplicity === "single", "S2 빌트인 패키지 — 전역 · 하나 · 렌더러 agile · 주소 #/agile", pkg && pkg.system);

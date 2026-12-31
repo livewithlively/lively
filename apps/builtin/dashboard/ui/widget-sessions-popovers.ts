@@ -167,7 +167,7 @@ function sessOpenPrefs(ctx: SessCtx, a) {
 // 세션 이름 수정 팝업(#853) — 브라우저 기본 prompt() 대신 우리 UI. overlay = 다른 모달과 같은 프리미티브(admin.js).
 //  Enter=저장 / Esc=닫기(overlay 기본). 빈 이름·무변경이면 저장 비활성.
 function openSessRename(s, onChange) {
-  const input: any = el('input', { class: 'dash-rename-input', type: 'text', maxlength: '120', placeholder: '예: 위키 개선 조사', value: s.label || '' });
+  const input: any = el('input', { class: 'dash-rename-input', type: 'text', maxlength: '120', placeholder: '예: 검색 개선 조사', value: s.label || '' });
   const save: any = el('button', { class: 'btn btn-primary', type: 'button', text: '저장' });
   const cancel = el('button', { class: 'btn btn-ghost', type: 'button', text: '취소' });
   const err = el('div', { class: 'dash-rename-err', hidden: true });

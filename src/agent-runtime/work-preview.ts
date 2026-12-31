@@ -120,6 +120,6 @@ async function decideWork(request:WorkRequest,guide:Guide,condition?:TriggerSpec
       guide_revision:guide.revision,cost,duplicate,recipient:request.handed ? "요청한 앱" :
         brief.brief.delivery?.resultMember ? "담당 업무의 실행 기록과 책임자 알림" : "담당 업무의 실행 기록",
       tool_sources:projection.tool_sources,asset_sources:projection.asset_sources,
-      limitations:[...projection.limitations,...(blocked ? [] : [accountLimitation]),"담당자의 개인 고정 기억은 실제 실행에서만 전달합니다."],
+      limitations:[...projection.limitations,...(blocked ? [] : [accountLimitation]),"담당자의 개인 고정 기억과 답하지 않은 리더 의견의 수는 실제 실행에서만 전달합니다."],
     }};
 }

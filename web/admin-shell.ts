@@ -216,7 +216,7 @@ const ADMIN_SECTIONS = [
   //  중복은 아니었지만, 수집기 화면이 이 자리를 가리키는데 다른 탭이면 정의하러 나갔다 돌아와야 했다.
   // #976 위키 아웃바운드 — 우리 정본 지식을 외부(노션 등) '지식 피드' DB로 투영. 커넥터(인바운드)의 역방향.
   //  피드 목적지 + 카테고리 N:M 매핑(발행 게이트) 관리. 사람 페이지 불가침 — 전용 피드 DB에만 카드 append.
-  { key: 'feed-targets', label: '위키 아웃바운드(피드)', meaning: null, group: 'data' },
+  { key: 'feed-targets', label: '지식 내보내기(피드)', meaning: null, group: 'data' },
   // #975/#978 프로젝트 아웃바운드 — 우리 프로젝트·과업 편집을 외부 PM(ClickUp; GitHub/Jira 예정)에 push. 소스별 on/off.
   { key: 'project-outbound', label: '프로젝트 아웃바운드', meaning: null, group: 'data' },
   // DB 데이터소스 — 등록 + 테이블 정책·컬럼 마스킹 + 감사 대상 식별자(subject-key) + 원본 열람 grant.

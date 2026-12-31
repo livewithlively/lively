@@ -2,13 +2,14 @@
 import { api, openRunPreview } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, meId, sel, tile, who } from './atoms.js';
-import { CRON_PRESETS, cronLabel, nextRoutineKey, type Routine, type SpecLike, type WorkApp } from './model.js';
+import { CRON_PRESETS, cronLabel, nextRoutineKey, type Booking, type Routine, type SpecLike, type WorkApp } from './model.js';
 import { executionSummary, managementLine, workApproval, workOptions, type Preview, type WorkManagement } from './work-options.js';
 
 export interface DutyList {
   agent: string;
   revision: string;
   duties: Routine[];
+  schedule?: Record<string, Booking>;
   app_tools?: WorkApp[];
   /** 앱의 추천으로 만든 업무와 그 앱. 지운 앱은 이름이 없다. */
   offers?: Record<string, { title: string | null }>;

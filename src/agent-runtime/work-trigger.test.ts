@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { editTrigger, matchTrigger, normalizedTiming, selectTargets, signalSchema, type TriggerRow, type TriggerSpec } from "./work-trigger.js";
+import { editTrigger, matchTrigger, normalizedTiming, selectTargets, signalCatalog, signalSchema, type TriggerRow, type TriggerSpec } from "./work-trigger.js";
 
 const mandatory = { kind:"event", app:"news", name:"posted", duty:"collect" } as const;
 const m = { id:"news",version:"1.0.0",title:"소식",permissions:{tools:["app_signal"]},
@@ -44,6 +44,16 @@ test("승인된 앱과 담당의 업무라면 추가 위임 없이 새 호출 �
   assert.equal(editTrigger(spec,{ enabled:false },{ ...current, app:null, allowed:false }).enabled,false);
   assert.equal(editTrigger(spec,{ delay_seconds:45 },current).delay_seconds,45);
   assert.equal(make({kind:"request",name:"digest"}).kind,"request");
+});
+test("사건과 요청은 앱 이름과 선언한 제목으로 읽히고 지금 선언에 없으면 원래 값을 그대로 준다", () => {
+  const label = (kind: "event"|"request", name: string, patch = {}) => signalCatalog({ ...current.app, ...patch }).label({ kind, name });
+  assert.equal(label("event","posted"),"소식 · 등록");
+  assert.equal(label("request","digest"),"소식 · 요약");
+  assert.equal(label("request","posted"),"news · posted");
+  assert.equal(label("event","removed"),"news · removed");
+  // 발신 도구를 빼거나 이름을 비운 앱에서도 선언한 제목은 읽는다.
+  assert.equal(label("event","posted",{ manifest:{ ...m,title:" ",permissions:{} } }),"news · 등록");
+  assert.equal(label("event","posted",{ manifest:null }),"news · posted");
 });
 test("앱에서 선언한 점 구분 이름을 받고 입력과 신원을 섞지 않는다", () => {
   assert.equal(source({name:"task.overdue"}).name,"task.overdue");

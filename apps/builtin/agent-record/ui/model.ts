@@ -248,6 +248,17 @@ export function distinctAppTitles<T extends WorkApp>(apps: T[]): T[] {
 }
 /** 업무 한 건을 조회·변경하는 전용 API의 응답. */
 export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; task_id?: number | null; execution?: WorkOptions; /** 한 번 실행의 시간 상한(분) */ timeout_min?: number; /** 이 예약을 부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 없으면 null */ asked_by?: string | null }
+/** 예약이 있는 업무의 다음 시각과 지난 결과(서버 routineStatusOf). */
+export interface Booking { next_at?: string | null; last_at?: string | null; last_status?: string | null; last_note?: string | null; stopped?: boolean }
+export const BOOKING_STOPPED = '연속 실패로 예약이 중지됐습니다. 업무를 고쳐 저장하면 다시 시작합니다.';
+const BOOKED: Record<string, string> = { ok: '시작함', skipped: '건너뜀', error: '실패' };
+/** 업무 한 줄에 붙이는 예약 상태. 아직 돈 적이 없으면 다음 시각만 적는다. */
+export function bookingText(b: Booking | null | undefined): string | null {
+  if (!b) return null;
+  const last = b.last_at ? ['지난번', whenLabel(b.last_at), BOOKED[b.last_status ?? '']].filter(Boolean).join(' ') : '';
+  const why = last && b.last_status !== 'ok' && b.last_note ? ': ' + b.last_note : '';
+  return [b.next_at ? '다음 ' + whenLabel(b.next_at) : '', last + why].filter(Boolean).join(' · ') || null;
+}
 /** 고르기 쉬운 때 — 고르면 이 cron 이 들어간다. 그 밖의 cron 은 «직접» 으로 보인다. */
 export const CRON_PRESETS: ReadonlyArray<{ cron: string; label: string }> = [
   //  #5827 2단계 — 정해 둔 때 없는 리듬(바깥 앱 신호 · 지금 깨우기로만 — 슬랙 리마인더가 깨우는 스크럼).

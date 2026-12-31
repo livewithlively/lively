@@ -16,7 +16,7 @@ async function feedTargetsEditor(detail, data) {
   //  #2556 — 노션 앱 상세(새 셸 [외부 앱 연결] ▸ 노션 ▸ 내보내기)가 이 패널을 자기 칸 안에 편다. 그 칸은 이미
   //   제목을 갖고 있으므로 머리만 접는다(화면은 둘, **로직·저장경로는 하나**). 표식은 호스트에 붙인다 —
   //   인자로 받으면 이 패널이 저장 뒤 자기를 다시 그릴 때(rerender·rerenderPanel) 그 값이 떨어져 머리가 되살아난다.
-  const head = () => (embeddedHost(detail) ? [] : [sectionHead('위키 아웃바운드(피드)', '우리 위키의 지식을 외부 도구로 내보냅니다. 어떤 카테고리를 어디로 보낼지 정합니다.', meaning)]);
+  const head = () => (embeddedHost(detail) ? [] : [sectionHead('지식 내보내기(피드)', '우리 지식을 외부 도구로 내보냅니다. 어떤 카테고리를 어디로 보낼지 정합니다.', meaning)]);
   busy(detail, ...head(), el('div', { class: 'card' }, el('p', { class: 'admin-hint' }, ...uiText('피드 목적지 불러오는 중…'))));
   let res;
   try { res = await api('/api/ui/feed-targets'); }

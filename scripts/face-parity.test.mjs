@@ -28,4 +28,12 @@ for (const id of ids) { assert.equal(s.faceColor(id), w.avatarColor(id), `색 «
 const member = { id: "sangmin-yoon", display_name: "윤상민", avatar: null, avatar_char: null, avatar_color: null };
 assert.deepEqual(s.faceOf(member), { id: "sangmin-yoon", name: "윤상민", image: null, char: "윤", color: "hsl(287, 50%, 60%)" }); n++;
 assert.deepEqual(w.faceFor("sangmin-yoon", "윤상민"), s.faceOf(member), "명부를 아직 안 읽었어도 이름 · id 로 같은 얼굴"); n++;
+// 에이전트 — 멈췄거나 물러났으면 active 가 false 다. 앱은 이 값으로 새로 맡길 수 있는지 가린다. 사람에게는 싣지 않는다.
+for (const active of [true, false]) {
+  const agent = { id: "agent-survey", display_name: "조사 담당", kind: "agent", active };
+  w.setPersonAvatar(agent.id, agent);
+  assert.equal(s.faceOf(agent).active, active); n++;
+  assert.deepEqual(w.faceFor(agent.id), s.faceOf(agent), "에이전트의 얼굴과 활동 여부가 두 곳에서 같다"); n++;
+}
+assert.equal("active" in s.faceOf(member), false); n++;
 console.log(`face-parity: ${n} 단언 통과`);

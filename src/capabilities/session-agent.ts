@@ -159,7 +159,8 @@ const sessionAgent: Capability = {
     const opened = app ? { app } : {};
     if (!key) return { session, ...opened, agent:null, default:true, usable:false, note:"이 웍스의 기본 담당이 아직 없습니다." };
     if (!usable) return { session, ...opened, agent: { key }, default: followsDefault, usable: false,
-      note: "이 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 담당을 확인해 주세요." };
+      note: followsDefault ? "기본 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 이 대화는 담당 없이 본인 권한으로 이어집니다."
+        : "이 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 담당을 확인해 주세요." };
     const a = (await itemsPool.query(`SELECT key, name, stage FROM agent WHERE key = $1`, [key])).rows[0] as { key: string; name: string; stage: string } | undefined;
     if (pending) throw new HttpError(403,"대화를 연 사람만 새 담당을 확인할 수 있습니다.");
     if (typeof input.skill === "string" && input.skill.trim()) {

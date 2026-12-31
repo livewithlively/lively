@@ -3,6 +3,7 @@
 //  도구 권한은 시킨 사람의 것 그대로다 — 에이전트의 손발 설정은 에이전트가 스스로 도는 실행에만 쓰인다(session-agent.ts 와 같다).
 import { HttpError } from "../../http-error.js";
 import { defaultAgentKey } from "../../agent-runtime/live.js";
+import { AGENT_JOBS } from "../../apps/providers/jobs.js";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { cronJobIdFromMarker } from "../../node/task-failure.js";
@@ -60,7 +61,7 @@ export async function agentOfJob(key: string, requester: string): Promise<{ key:
   }
 }
 /** 그 정기 작업에 지금 정해 둔 에이전트. */
-const setOnJob = async (id: string): Promise<string | null> => ((await itemsPool.query(`SELECT btrim(params->>'agent_key') AS key FROM org_cron WHERE id = $1 AND action = 'agent_headless'`, [id])).rows[0] as { key: string | null } | undefined)?.key || null;
+const setOnJob = async (id: string): Promise<string | null> => ((await itemsPool.query(`SELECT btrim(params->>'agent_key') AS key FROM org_cron WHERE id = $1 AND action = ANY($2::text[])`, [id, AGENT_JOBS])).rows[0] as { key: string | null } | undefined)?.key || null;
 
 export async function taskAgentBlock(t: Pick<DelegateTask,"agent_key"|"agent_binding"|"requester_session"|"requester">): Promise<string | null> {
   if (!t.agent_binding) return null;

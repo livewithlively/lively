@@ -5,6 +5,7 @@
 import { dataStores } from "../../db/data-stores.js";
 import { fillAgentAvatar } from "./agent-avatar.js";
 import { itemsPool } from "../../db/client.js";
+import { announcePeopleChanged } from "../../org/people-notify.js";
 import { getMember, upsertMember } from "../../org/store/members.js";
 import { registryModeActive } from "../../org/tenancy/state.js";
 import { currentTenant } from "../../org/tenant-context.js";
@@ -108,6 +109,7 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
   }
   await fillAgentAvatar(agent.key, chosen);
   await joinWorkspace(chosen);
+  void announcePeopleChanged("agent-member");   // 열려 있는 화면의 팀원 · 담당 고르기에 새 에이전트가 나온다
   return chosen;
 }
 
@@ -125,6 +127,7 @@ export async function syncAgentMember(agent: { key: string; name: string; stage:
     await upsertMember({ id: agent.member_id, kind: "agent", display_name: agent.name, state: want }, "system", "agent-record");
     await fillAgentAvatar(agent.key, agent.member_id);
     await joinWorkspace(agent.member_id);
+    void announcePeopleChanged("agent-member");
     return;
   }
   if (m.kind === "agent" && !m.avatar && !m.avatar_char && !m.avatar_color) await fillAgentAvatar(agent.key, agent.member_id);
@@ -136,6 +139,7 @@ export async function syncAgentMember(agent: { key: string; name: string; stage:
     id: agent.member_id, kind: "agent", display_name: agent.name, state: want,
     ...(overpowered ? (m.role ? { role: "member" as const } : { scopes: scopes.filter((x) => x !== "admin" && x !== "runtime") }) : {}),
   }, "system", "agent-record");
+  void announcePeopleChanged("agent-member");
 }
 
 /** 에이전트 구성원의 권한 요약 — 「에이전트」 설정의 «권한» 타일(역할 · 팀 · 데이터소스). 관리자가 구성원처럼 정한다. */

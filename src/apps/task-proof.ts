@@ -14,6 +14,12 @@ export function checklistRule(items: readonly Check[]) {
   return { kind:"checklist" as const, definition:createHash("sha256").update(JSON.stringify(entries)).digest("hex") };
 }
 
+/** 실행을 시작할 때 읽은 과업. 끝난 뒤 이 값과 비교해 그 사이 맡긴 내용이 달라졌는지 본다.
+ *  상태 · 순서 · 기한 · 중요도를 바꾼 것은 맡긴 내용이 달라진 것이 아니다. */
+export type TaskBasis = { content:string; rule:string|null };
+export const taskContent = (t: { id:number|string; name:string; description:string|null }): string =>
+  createHash("sha256").update(JSON.stringify([Number(t.id),t.name,t.description ?? ""])).digest("hex");
+
 export function checkProof(input: Evidence): TaskProof {
   const total = input.items.length, checks = input.items.filter(item => item.done === true).length;
   const result = (proof: TaskProof["proof"]) => ({ proof, checks, total });

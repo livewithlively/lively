@@ -327,7 +327,7 @@
   "rest": [
    "GET /api/ui/org/preview"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "9d2796961fc7209e"
  },
  {
   "name": "org_onboarding",
@@ -2099,7 +2099,7 @@
   "rest": [
    "GET /api/ui/dash/members"
   ],
-  "input_hash": "8211087d41900c08"
+  "input_hash": "e649977c44211eb7"
  },
  {
   "name": "dash_watch_get",
@@ -3999,7 +3999,7 @@
   "rest": [
    "GET /api/ui/execution-sessions/:id/project-context"
   ],
-  "input_hash": "6e010a38ad2458a2"
+  "input_hash": "64292cbf818afafa"
  },
  {
   "name": "session_project_context_applied",
@@ -5914,7 +5914,7 @@
   "rest": [
    "GET /api/ui/run-settings"
   ],
-  "input_hash": "d1846004f2f59c66"
+  "input_hash": "14e2f64929f3cf83"
  },
  {
   "name": "run_settings_set",
@@ -5934,7 +5934,7 @@
   "rest": [
    "POST /api/ui/run-settings/preview"
   ],
-  "input_hash": "e7a9351a7899b165"
+  "input_hash": "0d034641954003d3"
  },
  {
   "name": "session_assets_set",
@@ -5985,6 +5985,37 @@
    "GET /api/ui/record/memory/progress"
   ],
   "input_hash": "55f6ed77c8042ccd"
+ },
+ {
+  "name": "agent_memory_work",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/work"
+  ],
+  "input_hash": "f824ff55753301cf"
+ },
+ {
+  "name": "agent_memory_opinions",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/opinions"
+  ],
+  "input_hash": "0f4b22a30a9bdb45"
+ },
+ {
+  "name": "agent_memory_check",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/check",
+   "POST /api/ui/record/memory/check"
+  ],
+  "input_hash": "39b94e21a01f862f"
  },
  {
   "name": "agent_memory_leader",
@@ -6955,7 +6986,7 @@
   "rest": [
    "POST /api/ui/runs/:ref/say"
   ],
-  "input_hash": "328144ce834a85b7"
+  "input_hash": "8bec189ad9fb312d"
  },
  {
   "name": "run_cancel",
@@ -7375,7 +7406,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger/preview"
   ],
-  "input_hash": "ccec296114453cc0"
+  "input_hash": "8697d86855c3ae5b"
  },
  {
   "name": "agent_trigger_set",
@@ -7385,7 +7416,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger"
   ],
-  "input_hash": "d78a301e14ef480a"
+  "input_hash": "4c50ee1f98ada717"
  },
  {
   "name": "agent_duties",

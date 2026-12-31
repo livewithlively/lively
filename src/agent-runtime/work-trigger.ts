@@ -5,6 +5,9 @@ import { grantableOf } from "../apps/grant.js";
 import { workEventKey } from "./launch-plan.js";
 import { triggerOptions } from "./work-settings.js";
 import { DUTY_KEY } from "./duty-format.js";
+import { callItems } from "./call-timing.js";
+
+export { callItems, triggerTimeIssue, type CallTiming } from "./call-timing.js";
 
 const name = z.string().max(64).regex(/^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*$/);
 const field = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/).refine(k => !["prototype","constructor","__proto__"].includes(k));
@@ -18,15 +21,10 @@ export const signalSchema = z.object({
 }).strict();
 export type Signal = z.infer<typeof signalSchema>;
 export const signalSample = signalSchema.omit({kind:true,name:true});
-const utc=z.string().datetime().regex(/T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/);
-const activeWindow=z.object({start:utc.optional(),end:utc.optional()}).strict()
-  .refine(value=>!!(value.start || value.end) && (!value.start || !value.end || Date.parse(value.start)<Date.parse(value.end)));
 const spec = z.object({
   kind, name, app: z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/), duty: dutyKey,
   enabled: z.boolean().default(true), delay_seconds: z.number().int().min(0).max(86400).default(0),
-  description:z.string().trim().min(1).max(500).refine(s=>!s.includes("\0")).nullable().optional(),
-  active_window:activeWindow.nullable().optional(),
-  exceptions:z.array(z.string().date()).min(1).max(100).refine(days=>days.length===new Set(days).size).nullable().optional(),
+  ...callItems,
   debounce_seconds:z.number().int().min(1).max(3600).nullable().optional(),
   queue_timeout_sec: z.number().int().min(1).max(86400).optional(),
   retry_seconds: z.number().int().min(1).max(300).optional(),
@@ -43,17 +41,6 @@ const spec = z.object({
 export const triggerPatch = spec.partial();
 export type TriggerSpec = z.infer<typeof spec>;
 // 구판 규칙을 다시 저장할 때 기본값 추가만으로 판이 바뀌지 않게 읽을 때만 채운다.
-/** 구독 자격은 새 요청을 받을 때와 실제로 시작할 때 확인한다. 이미 시작한 업무에는 적용하지 않는다. */
-export function triggerTimeIssue(rule:TriggerSpec,time:number,timezone:string):string|null {
-  const window=rule.active_window;
-  if (window?.start && time<Date.parse(window.start)) return "설정한 호출 기간이 아직 시작되지 않았습니다.";
-  if (window?.end && time>=Date.parse(window.end)) return "설정한 호출 기간이 종료됐습니다.";
-  if (rule.exceptions?.length) {
-    const day=new Intl.DateTimeFormat("sv-SE",{timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit"}).format(time);
-    if (rule.exceptions.includes(day)) return "워크스페이스 시간대로 이 날짜는 호출에서 제외했습니다.";
-  }
-  return null;
-}
 export function normalizedTiming(rule: TriggerSpec) {
   return {
     delaySeconds: rule.delay_seconds, queueTimeoutSec: rule.queue_timeout_sec ?? 86400,
@@ -69,6 +56,10 @@ type Context = { app: SourceApp | null; allowed: boolean; duties: readonly { key
 export class TriggerError extends Error {}
 // 두 내장 앱은 실제 변경을 저장한 서버가 사건을 발행한다. 결과를 돌려받는 요청에는 항상 발신 도구가 필요하다.
 export const productSource = (id:string) => id === "projects" || id === "company-brain";
+export function appTitle(app:SourceApp):string {
+  const title = (app.manifest as {title?:unknown}|null)?.title;
+  return (typeof title === "string" && title.trim()) || app.id;
+}
 export function signalCatalog(app:SourceApp) {
   const {events, requests} = resolveDeclarations(app.manifest);
   const active = app.enabled && app.status === "active";
@@ -84,6 +75,11 @@ export function signalCatalog(app:SourceApp) {
         return event ? "현재 공개된 앱은 이 사건을 제공하지 않습니다." : "현재 공개된 앱은 이 업무 요청을 제공하지 않습니다.";
       }
       return (event ? emits : sends) ? null : "현재 공개된 앱에 발신 도구가 없어 호출을 받을 수 없습니다.";
+    },
+    /** 사람이 읽는 «앱 이름 · 선언한 제목»이다. 지금 선언에 없으면 원래 값을 그대로 준다. */
+    label(s: Pick<Signal,"kind" | "name">): string {
+      const declared = (s.kind === "event" ? events : requests).find(item => item.key === s.name);
+      return declared ? `${appTitle(app)} · ${declared.title}` : `${app.id} · ${s.name}`;
     },
   };
 }

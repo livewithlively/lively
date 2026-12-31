@@ -19,7 +19,7 @@ import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
 import { appPropertiesButton, appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
-import { matchedSection, productEntry, productOn, routeOn, viewOf, type ProductSection } from '../lib/product-routes.js';
+import { matchedSection, productEntry, productOn, routeOn, scopedTrash, viewOf, type ProductSection } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
@@ -80,7 +80,7 @@ const BRAIN_NAMES = ['컴퍼니 브레인', '컴퍼니브레인', 'Company Brain
 export const APPS: AppDef[] = [
   { key: 'terminal', title: '세션 목록', desc: '지금까지 만든 세션 전체 · 묶기 · 정렬 · 찾기', route: 'terminal', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26 "터미널 아이콘 말고 말풍선으로 통일")
   { key: 'projects2', title: '프로젝트', desc: '보드 · 리스트 · 타임라인 · 태스크', route: 'projects2', tab: 'projects2', icon: 'proj' },
-  { key: 'knowledge', title: 'WIKI', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki', aka: [...BRAIN_NAMES, '지식', '위키', '분류체계', '분류 체계', '분류 편집', '카테고리'] },   // #6689 분류 편집은 위키의 화면이라 그 말로도 위키가 찾힌다
+  { key: 'knowledge', title: '지식', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki', aka: [...BRAIN_NAMES, '위키', 'WIKI', '분류체계', '분류 체계', '분류 편집', '카테고리'] },   // #6689 분류 편집은 위키의 화면이라 그 말로도 위키가 찾힌다
   //  자료(#2423) — 새 셸이 직접 그리는 첫 native 앱. 위키 옆에 둔다(지식의 원본이 자료다).
   //   ⚠ 레일에 못 박지 않는다(원준 2026-08-31): "맥락관리·사용가이드 저 위계로 앱에서만 보이고, 눌러서 최근에
   //   나오다가, 원하면 독에 고정". 그래서 문은 런치패드 하나이고, 열면 ② 최근 연 앱에 서고, 거기서 고정한다.
@@ -92,12 +92,12 @@ export const APPS: AppDef[] = [
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트, 정한 것과 결과, 승인 요청', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '승인 요청', '목표', 'KPI'] },
   //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 화면은 apps/builtin/agile/ui.
   //   제 스위치가 따로 있다(needs — 기본 켜짐). 목표가 에이전트 기록에 있어 에이전트를 끈 워크스페이스에서는 함께 꺼진다.
-  { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
+  { key: 'agile', title: '계획', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['애자일', '스크럼', '회고', '스프린트', 'OKR', '주간 계획'] },
   //  분류 편집 — 앱 목록에서 **뺐다**(#6689, 원준 2026-12-22 «분류체계 앱으로 따로 있을 필요가 있을까? 그냥 위키 앱으로 편입시켜버리면 어때»).
   //   위키 사이드바의 [편집] 이 이미 이리로 온다. 이제 위키의 한 화면이고(레일은 위키가 켜진다 — lib/side-owner DOOR), 프로젝트 쪽 문은
   //   리스트 설정의 「분류 고치기」 다(projects/list-forms). 코드는 앱 폴더(apps/builtin/taxonomy)에, 주소는 #/taxonomy 에 그대로 있다.
   //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
-  { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음, 분류별 지식과 프로젝트, 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
+  { key: 'taxonomy', title: '분류', desc: '분류와 묶음, 분류별 지식과 프로젝트, 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES.concat(BRAIN_NAMES) },
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).
@@ -119,7 +119,7 @@ export const APPS: AppDef[] = [
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
   //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 화면은 앱 폴더에 있다(apps/builtin/passwords/ui).
   //   기본 앱으로 표시한다. 관리자가 스위치를 끈 워크스페이스에서는 숨긴다(needs · vault/enabled.ts).
-  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디, 비밀번호, 2단계 인증)을 저장해 두면 AI가 값을 보지 않고 입력', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
+  { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디, 비밀번호, 2단계 인증)을 저장해 두면 AI가 값을 보지 않고 입력', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '사이트 로그인', '금고', '로그인 정보', 'vault'] },
   //  자동화 · 미리보기(#6702, 원준 2026-12-23) — [고급 설정] 안에 있던 두 화면. 한 번 정해 두는 값이 아니라 만들고 돌리고 결과를 보는 자리라 앱으로 꺼냈다.
   { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 자동으로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
   { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' && productOn(state.me, 'previews') },
@@ -157,12 +157,32 @@ export function visibleApps(): AppDef[] {
     if (app.key !== product.key) continue;
     const sections = product.sections.filter(sectionShown);
     if (!sections.length) continue;
+    const trash = scopedTrash(app.key);
+    if (trash) sections.push({ ...trash, terms: appByKey('trash')?.aka });
     const aliases = sections.flatMap(s => [s.title, ...s.terms || []]);
     const href = sections[0].screen !== app.key || app.key === 'agents' ? sections[0].href : '#/app/' + product.id;
     out.push({ ...app, title: product.title, desc: sections.map(s => s.title).join(' · '),
       aka: [...(app.key === 'knowledge' ? BRAIN_NAMES : app.aka || []), ...aliases], sections, href });
   }
   return out;
+}
+
+/** 웹 브라우저 안의 암호 관리. 꺼 둔 워크스페이스에는 없다. */
+function installedSections(app: SessionApp): ProductSection[] {
+  const vault = appByKey('passwords');
+  return app.source.kind === 'builtin' && app.id === 'browser' && vault && appShown(vault)
+    ? [{ screen: vault.key, title: vault.title, href: '#/' + vault.route, terms: vault.aka }] : [];
+}
+
+/** 검색어에 맞은 앱 안의 화면 이름. 앱 이름만으로는 어디가 열리는지 알 수 없을 때 함께 보인다. */
+export function foundScreen(a: AppDef, query: string): string | undefined {
+  const at = a.sections && matchedSection(a.sections, query);
+  return at && at.title !== a.title ? at.title : undefined;
+}
+
+/** 통합검색에 나오는 앱. 설치 앱은 안에 든 화면이 맞을 때만 나온다. */
+export function searchedApps(query: string): AppDef[] {
+  return [...visibleApps().filter((a) => appMatches(a, query)), ...installedAppDefs().filter((a) => foundScreen(a, query))];
 }
 
 function separateApp(app: SessionApp): boolean {
@@ -242,7 +262,7 @@ function installedRecentOk(a: SessionApp): boolean {
 }
 /** 최근 줄에 설 수 있는 설치 앱(앱 표 뒤에 선다) — 받아 둔 행에서 **부를 때마다** 거른다. hasUi 는 installedRecentOk 가 이미 걸렀으니 참. */
 export function installedAppDefs(): AppDef[] {
-  return installedRows.filter(installedRecentOk).map((a) => installedDefOf({ id: a.id, title: a.title, hasUi: true, icon: a.icon }));
+  return installedRows.filter(installedRecentOk).map((a) => ({ ...installedDefOf({ id: a.id, title: a.title, hasUi: true, icon: a.icon }), sections: installedSections(a) }));
 }
 /** 목록을 받아 둔다 — 못 받으면 던지고 받아 둔 행은 그대로. */
 async function loadInstalled(): Promise<SessionApp[]> {
@@ -523,12 +543,12 @@ export function openLaunchpad(): void {
     //  화면 앱은 이름 · 설명 · 옛 이름(aka)으로 거른다(#4233). 통합검색(omni.ts)과 같은 잣대다.
     const screen: Tile[] = apps.filter((a) => appMatches(a, q))
       .sort((a, b) => appRank(a, q) - appRank(b, q)).map((a) => {
-        const tid = padTileId('screen', a.key);
+        const tid = padTileId('screen', a.key), at = foundScreen(a, q);
         return {
         rank: appRank(a, q), group: a.group || 'base', tid,
         node: decorate(el('a', { class: 'v2-pad-item', role: 'listitem', href: appHref(a, q), title: a.desc, onclick: () => closeLaunchpad() },
           el('span', { class: 'v2-pad-ico' }, appGlassIcon(a.icon)),
-          el('b', { text: a.title })), tid, a.title, undefined, a) };
+          el('b', { text: a.title }), at ? el('small', { class: 'v2-pad-origin', text: at }) : null), tid, a.title, undefined, a) };
       });
     //  ⚠ 화면 앱 표(APPS)에 이미 있는 빌트인은 여기서 뺀다 — 안 그러면 같은 앱이 격자에 두 번 선다(자료, #2423).
     //   표 쪽이 이긴다: 아이콘·설명·최근·독 고정이 전부 그 줄에 달려 있다.
@@ -538,15 +558,16 @@ export function openLaunchpad(): void {
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
     const session: Tile[] = sApps.filter(separateApp)
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
-      .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
+      .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || matchedSection(installedSections(a), q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {
+      const at = matchedSection(installedSections(a), q);
       const hasUi = hasAppScreen(a);   // UI 앱이면 UI 를 연다(샌드박스 iframe · 서버가 화면을 만드는 앱 포함), 아니면 이 앱의 도구만 쓰는 대화.
       //  정본 주소를 갖는 빌트인(확인할 것·자료)은 **화면 앱**이다 — UI 페이지가 없다고 «대화» 라고 적으면
       //   배지가 거짓말을 한다(그 앱을 열어도 AI 세션은 안 뜬다). 셋을 가르는 축은 pages 가 아니라 '무엇으로 뜨나'다.
       const isScreen = !!a.system?.route || hasUi;
       const node = el('button', { class: 'v2-pad-item v2-pad-item--app', role: 'listitem', type: 'button',
         title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 열려요.' : '앱이에요. 열면 이 앱의 도구만 쓰는 대화가 열려요.',
-        onclick: () => { closeLaunchpad(); void openAppEntry(a); } },
+        onclick: () => { closeLaunchpad(); if (at) location.hash = at.href; else void openAppEntry(a); } },
         el('span', { class: 'v2-pad-ico' }, (() => { const own = registerAppIcon(a.id, a.icon); return own ? appGlassIcon(own) : appGlassIcon(builtinAppIcon(a.id, hasUi)); })()),   // #4769 선언한 그림이 있으면 그것
         el('b', { text: a.title }),
         //  배지는 열면 대화가 시작되는 앱에만 단다(#4554, 원준 2026-10-04 "앱 이라고 뱃지 달려있는데 그거 없애줘"). 화면이 뜨는 앱은 앱 표의
@@ -557,7 +578,8 @@ export function openLaunchpad(): void {
           : a.draft && a.view === 'installed' ? el('span', { class: 'v2-pad-badge v2-pad-badge--draft', text: '내 버전', title: verJ(a.draft.versionNo, '은') + ' 나에게만 보이는 버전이에요. 다른 사람은 공개 버전을 써요.' }) : null,
         //  #4592 ⑦ 팀에 알리기의 흔적 — 일주일 안에 생긴 워크스페이스 앱은 「새로 · 누구」, 사본은 「원본: …」(만든 사람 · 원본은 서버 기록 #4667).
         a.visibility !== 'me' && a.source.kind !== 'builtin' && a.installedAt && Date.now() - a.installedAt < 7 * 86400000 ? el('span', { class: 'v2-pad-badge v2-pad-badge--new', text: '새로' + (a.madeBy ? ' · ' + a.madeBy : '') }) : null,
-        a.origin && a.origin.title ? el('small', { class: 'v2-pad-origin', text: '원본: ' + a.origin.title }) : null);
+        a.origin && a.origin.title ? el('small', { class: 'v2-pad-origin', text: '원본: ' + a.origin.title }) : null,
+        at ? el('small', { class: 'v2-pad-origin', text: at.title }) : null);
       //  묶음(#4554 · #4592): 제품에 실려 왔고 셸이 직접 그리는 앱(system)만 기본 앱. 그 밖(세션이 만든 것 · 설치한 것 · 실려 왔지만
       //   워크스페이스가 고쳐 쓰는 「장표 수정」 같은 앱)은 워크스페이스 앱 — lib/app-match padGroupOfInstalled.
       const tid = padTileId('installed', a.id);
@@ -676,7 +698,7 @@ export function closeLaunchpad(animate = false): void {
 //   '클래식 화면 · 그대로 실림' 띠가 그 머리 위에 한 줄 더 얹히면 제목이 두 번 보이고 액자 티가 난다. 새 탭 열기는 그 화면의 ⋯ 메뉴가 든다.
 //  #4553 — 세션 이력(sessions)도 제 머리를 그린다: 사이드바에서 고른 범위를 말하는 빵부스러기(sessions-app.ts). 띠가 그 위에 얹히면 이름이 두 번 선다.
 const FRAMELESS = new Set(['terminal', 'projects2', 'knowledge', 'context', 'learn', 'start', 'onboarding', 'sessions']);
-export function appFrame(hash: string, title: string, opts?: { live?: boolean; src?: string }): HTMLElement {
+export function appFrame(hash: string, title: string, opts?: { live?: boolean; src?: string; onMove?: (hash: string) => void }): HTMLElement {
   const src = opts?.src || embedUrl(hash);
   const frame = el('iframe', { class: 'v2-frame', src, title, loading: 'eager', allow: 'clipboard-read; clipboard-write' }) as HTMLIFrameElement;
   // 하위 라우트(#/k/… · #/trash · #/start/…)도 같은 앱이다 — CLASSIC_PAGES 로 앱 키를 먼저 접고 판정한다.
@@ -694,7 +716,9 @@ export function appFrame(hash: string, title: string, opts?: { live?: boolean; s
   frame.addEventListener('load', () => {
     tone(); setTimeout(tone, 700);
     try {
-      frame.contentWindow!.addEventListener('hashchange', () => setTimeout(tone, 500));
+      const moved = (): void => { const at = frame.contentWindow?.location.hash; if (at) opts?.onMove?.(at); };
+      frame.contentWindow!.addEventListener('hashchange', () => { moved(); setTimeout(tone, 500); });
+      moved();
       new MutationObserver(tone).observe(frame.contentDocument!.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     } catch { /* 닫힌 액자 */ }
   });

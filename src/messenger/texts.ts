@@ -90,6 +90,8 @@ export const ASKED_YOUR_APPROVAL = "허락이 필요한 일이라 1:1 대화로 
 export const TASK_BUSY = "이 일은 이미 하고 있어요. 끝나면 결과가 올라와요.";
 /** 같은 업무의 앞 실행이 아직 돈다 — 신호의 스레드에 남긴다. */
 export const TASK_SKIPPED = "앞서 시작한 같은 일이 아직 끝나지 않아 이번에는 건너뛰었어요.";
+/** 정해 둔 기간 · 제외일 · 하루 횟수라 신호로 업무를 시작하지 않았다 — 그 글의 스레드에 남긴다. */
+export const taskHeld = (cause: string): string => `이번 일은 시작하지 않았어요. ${cause}`;
 /** 봇 글 신호로 시작하려던 업무를 받지 못했다 — 부른 사람이 없으므로 그 글의 스레드에 남긴다(조용히 사라지지 않게). 누구나 보는 자리라 고정 문장만 쓴다. */
 export function taskMissed(code: string): string {
   const account = accountText(code);

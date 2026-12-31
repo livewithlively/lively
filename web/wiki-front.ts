@@ -120,7 +120,7 @@ export async function renderRecentSurface(box: HTMLElement, ctx: any) {
   const today = entries.filter((e) => withinPeriod(e.updated_at, 'today')).length;
   const week = entries.filter((e) => withinPeriod(e.updated_at, '7d')).length;
   const header = wkBoardHeader({
-    crumbs: [{ label: 'WIKI' }],
+    crumbs: [{ label: '지식' }],
     sub: '이번 주 ' + week + '건 · 오늘 ' + today + '건 — 팀이 남긴 순서대로',
     tabs: wkSurfaceTabs('recent'), left, right,
   });
@@ -220,7 +220,7 @@ export async function renderCatsSurface(box: HTMLElement, ctx: any) {
   for (const row of ((review && review.by_category) || [])) if (row && row.key) byCat.set(String(row.key), Number(row.n) || 0);
 
   const header = wkBoardHeader({
-    crumbs: [{ label: 'WIKI' }],
+    crumbs: [{ label: '지식' }],
     sub: '분류축 — 어디에 무엇이 얼마나 쌓였나',
     tabs: wkSurfaceTabs('cats'),
     left: [wkTbPill('전체 ' + cats.length, { active: true, title: '등록된 카테고리 수' })],

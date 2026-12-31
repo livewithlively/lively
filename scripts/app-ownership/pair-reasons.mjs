@@ -38,6 +38,10 @@ export const capabilityRules = [
   cap("human", "승인·계정·자격을 정하는 사람이 직접 처리한다. 허용과 회수를 합친 동작은 자동으로 허용하지 않는다.",
     `agent_retirement agent_handover agent_access_decide agent_account_keys agent_personal_use_set agent_memory_leader agent_run_now
     org_agent_record_set org_record_session_apply_set org_vault_set`),
+  cap("human", "책임자와 관리자가 담당의 독립 업무 기억과 리더의 의견을 읽는다. 일반 대화에는 늘 담당이 있어 도구로 열면 다른 에이전트가 이 기억을 읽게 된다. 담당은 자신의 기억 도구, 리더는 agent_memory_review 를 쓴다.",
+    `agent_memory_work agent_memory_opinions`),
+  cap("human", "사람이 대상과 목적을 정해 리더의 실행을 시작한다. 리더는 자신의 업무에서 agent_memory_review 로 점검한다.",
+    `agent_memory_check`),
   cap("human", "담당 배정·평가·판정은 대화의 실제 신원과 판정자를 구분한다.",
     `agent_exposure agent_overview assessment_add metric_def_audit question_answer record_inbox review_confirm`),
   cap("human", "업무용 AI 계정의 공유·배정·순서·등록 정보를 소유자가 바꾼다.",

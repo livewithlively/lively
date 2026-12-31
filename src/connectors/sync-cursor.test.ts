@@ -9,7 +9,7 @@
 //   · plan.advance → 완료 로그의 cursorAdvanced/cursorIso.
 //  실행: npm run build && node dist/connectors/sync-cursor.test.js  (순수 함수 — DB/네트워크 무의존)
 import assert from "node:assert/strict";
-import { planCursorWrite } from "./sync-cursor.js";
+import { eventsFrom, planCursorWrite } from "./sync-cursor.js";
 import type { Connector, PostSyncCtx, PostSyncResult } from "./types.js";
 
 let pass = 0;
@@ -150,6 +150,23 @@ await t("첫 run: prevIso 없음 + 관측 있음 → 관측 최대로 전진", (
   });
   assert.equal(p.advance, true);
   assert.deepEqual(p.write, { max_updated_iso: NEW_ISO });
+});
+
+// ── ⑥ 업무에 알릴 변경의 기준 — 처음 읽는 범위는 알리지 않고, 읽던 범위는 읽은 위치부터(늦게 도착하는 한 시간을 더해) 알린다. ──
+await t("알림 기준: 읽은 위치가 없으면 알리지 않는다", () => {
+  for (const prev of [0, NaN, -1]) assert.equal(eventsFrom(prev), undefined);
+  assert.equal(eventsFrom(0, true), undefined);
+});
+await t("알림 기준: 증분도 전체 다시 읽기도 수집기가 읽은 위치를 쓴다", () => {
+  const from = PREV_MS - 3_600_000;
+  assert.equal(eventsFrom(PREV_MS), from);
+  assert.equal(eventsFrom(PREV_MS, true), from);
+  assert.equal(eventsFrom(PREV_MS, false, { kind: "cursor", since: null }), from);
+  assert.equal(eventsFrom(PREV_MS, true, { kind: "takeover", since: null }), from);
+});
+await t("알림 기준: 새로 맡은 단위는 그 단위가 읽힌 위치를 쓰고, 읽힌 적이 없으면 알리지 않는다", () => {
+  assert.equal(eventsFrom(PREV_MS, false, { kind: "takeover", since: NEW_ISO }), NEW_MS - 3_600_000);
+  assert.equal(eventsFrom(PREV_MS, false, { kind: "takeover", since: null }), undefined);
 });
 
 console.log(`\n${pass} passed`);

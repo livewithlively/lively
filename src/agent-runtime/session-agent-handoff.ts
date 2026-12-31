@@ -27,6 +27,9 @@ export async function agentHistory(s: SessionState, requester: string, dropped =
   return { pending, hideOriginals: !!(pending || row?.applied.agentBoundary) };
 }
 
+/** 담당을 바꾸고 아직 다시 열지 않은 대화인가. 말 접수(acceptPrompt)와 같은 표시를 읽는다. */
+export const awaitsReopen = async (session: string) => !!(await getStored(session))?.applied.agentHandoff;
+
 export async function requireAgentReady(session: string, requester?: string) {
   const row = await getStored(session);
   if (!row?.applied.agentHandoff) return;

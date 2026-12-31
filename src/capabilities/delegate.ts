@@ -34,7 +34,8 @@ const uid = (user: any): string => String(user?.userId || user?.email || "");
 const isAdmin = (user: any): boolean => Array.isArray(user?.scopes) && user.scopes.includes("admin");
 
 /** 위탁 접수와 사전 검토에서 같은 컴퓨터 접근권과 담당을 확인한다. */
-export async function delegateRequest(requester:string,input:DelegateOptions & {prompt:string;harness?:string},requesterSession?:string|null) {
+export async function delegateRequest(requester:string,input:DelegateOptions & {prompt:string;harness?:string},requesterSession?:string|null,
+  logins?:(memberId:string)=>Promise<string[]>) {
   if (input.node && input.node !== CENTRAL_NODE_ID) {
     const n = await getNode(String(input.node));
     if (!n || !n.enabled) throw new HttpError(404, `노드 없음: ${input.node}`);
@@ -52,7 +53,7 @@ export async function delegateRequest(requester:string,input:DelegateOptions & {
   if (explicitHarness && !HEADLESS_KEYS.includes(explicitHarness)) {
     throw new HttpError(400, `위탁을 지원하지 않는 하네스: ${explicitHarness}(지원: ${HEADLESS_KEYS.join(", ")})`);
   }
-  const harness = await resolveHeadlessHarness(requester, explicitHarness);
+  const harness = await resolveHeadlessHarness(requester, explicitHarness, false, logins);
   //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
   const session = originSessionOf(requesterSession);
   return {

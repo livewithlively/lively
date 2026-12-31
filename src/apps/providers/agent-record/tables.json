@@ -122,6 +122,7 @@
       "agent_access_grant",
       "agent_access_request",
       "agent_default",
+      "agent_event_blocked",
       "agent_event_outbox",
       "agent_event_queue",
       "agent_personal_use",

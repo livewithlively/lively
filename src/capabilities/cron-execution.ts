@@ -1,6 +1,7 @@
 // 예약기의 ok는 실행 접수다. 실행을 볼 수 있는 사람이 마지막 상태를 보도록 두 결과를 구분한다.
 import { inId } from "../agent-runtime/plan.js";
 import { conversationState } from "../agent-runtime/runs.js";
+import { jobDefinition } from "../scheduler/registry.js";
 import type { LivelyUser } from "../context.js";
 import type { CapabilityCtx } from "./types.js";
 import { isAdmin } from "./principal.js";
@@ -8,14 +9,12 @@ import { capAllowed } from "./cap-permission.js";
 
 type Schedule = Record<string,unknown> & { id:string; action:string };
 function routine(job: Schedule) {
-  if (job.action!=="agent_routine" || job.last_status!=="ok") return null;
+  if (job.last_status!=="ok") return null;
+  const talk=jobDefinition(job.action)?.talk?.({id:job.id,action:job.action,params:job.params as Record<string,unknown>|null});
   const summary=job.last_summary as {run?:unknown}|null;
-  const params=job.params as {agent_key?:unknown;routine?:unknown}|null;
-  if (typeof summary?.run!=="string" || !summary.run.startsWith("conversation:") ||
-      typeof params?.agent_key!=="string" || typeof params.routine!=="string" ||
-      job.id!==`agent:${params.agent_key}:${params.routine}`) return null;
+  if (!talk || typeof summary?.run!=="string" || !summary.run.startsWith("conversation:")) return null;
   const id=inId("r",summary.run.slice("conversation:".length));
-  return id ? {id,ref:summary.run,agent:params.agent_key,routine:params.routine} : null;
+  return id ? {id,ref:summary.run,...talk} : null;
 }
 
 async function viewer(user: LivelyUser, ctx?: CapabilityCtx) {

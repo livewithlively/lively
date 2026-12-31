@@ -545,7 +545,7 @@ function archivePart(ctx: PartCtx): Part {
     try {
       const r = await sessionTrashOp('trash', sessionNames(s));
       if (r.skipped.length && !r.done.length) throw new Error(r.skipped[0].why || '휴지통으로 보내지 못했습니다');
-      toast('휴지통으로 보냈습니다. 사이드바의 [휴지통]에서 되돌릴 수 있습니다.');
+      toast('휴지통으로 보냈습니다. [에이전트]의 [휴지통]에서 되돌릴 수 있습니다.');
       ctx.onChanged?.();
     } catch (e: any) {
       toast('휴지통으로 보내지 못했습니다. ' + (e && e.message ? e.message : e), true);

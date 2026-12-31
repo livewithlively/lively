@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
 import { DUTY_KEY } from "../../agent-runtime/duty-format.js";
+import { routineStatusOf } from "./agent-run.js";
 import { normalizeRoutines, settleAskers, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { checkDutyNodes, needsDutyNodeApproval } from "./duty-node.js";
@@ -129,10 +130,10 @@ async function restoreDuty(q: Q, a: Row, before: Routine[], i: Input): Promise<I
 }
 
 /** 실제 확정 때와 같은 판정자를 쓴다. 책임자가 사전 승인 담당을 따로 지정할 수 있다. */
-export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null, patch:Row={}) {
+export async function previewWorkDecision(q: Q, c: RecordCtx, agent: Row, apply: unknown, by: string | null, patch:Row={}, more:Row={}) {
   if (by) return "apply";
   if (viaOf(c) !== "human" || !apply) return "review";
-  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {patch} });
+  const judge = await judgeOf(q, { kind: "agent_change", agent_id: agent.id, payload: {patch,...more} });
   return await humanMayApply(c, judge) ? "apply" : "review";
 }
 
@@ -222,7 +223,8 @@ export function registerDutyTools(def: Def): void {
     const app_tools = apps.map(({ id,title,tools })=>({ id,title,tools }));
     const duties: Routine[] = Array.isArray(a.routines) ? a.routines : [];
     const offers = await (await import("./app-recommendation.js")).dutyOffers(q, a.id, duties.map(d => d.key));
-    return { app_tools, agent: a.key, revision: dutyRevision(a), duties, offers, ...permissions };
+    const schedule = await routineStatusOf(q, String(a.key), new Date(c.now));
+    return { app_tools, agent: a.key, revision: dutyRevision(a), duties, offers, schedule, ...permissions };
   });
   def("agent_duty_preview", read, (q, c, i) => dutyChange(q, c, i, true));
   def("agent_duty_set", { kind: "write", surfaces: read.surfaces }, (q, c, i) => dutyChange(q, c, i, false));
