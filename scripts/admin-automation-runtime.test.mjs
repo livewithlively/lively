@@ -155,3 +155,71 @@ await checkScreen('예약의 실행 기간 · 제외일 · 하루 상한', "expo
   click(dialog(), '저장'); await wait();
   check(sent.length === 3 && sent[2].run_once === true && !('daily_limit' in sent[2].params), '한 번만 실행하는 예약에는 하루 상한을 보내지 않는다');
 });
+
+await checkScreen('새 예약의 종류와 담당', "export { cronPanel } from './web/admin-automation.ts'; export { state } from './web/core.ts'", async ({ wait, reply, check, click }) => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  UI.state.me = { userId: 'kim' };
+  const param = (name, kind = 'text') => ({ name, label: name, kind, hint: '' });
+  const why = '항상 켜 둔 AI의 대화에 지시를 넣는 방식은 새로 만들지 않습니다. [새 세션에서 AI 작업 실행]으로 만드세요.';
+  const actions = [{ key: 'agent_inject', label: '주입', params: [param('session', 'session'), param('prompt', 'textarea')], creatable: false, replaced: { by: 'agent_headless', why } },
+    { key: 'agent_headless', label: '새 세션', params: [param('prompt', 'textarea'), param('requester'), param('agent_key', 'agent')], creatable: true },
+    { key: 'distill_sources_headless', label: '증류', params: [param('distiller', 'distiller')], system: true, creatable: true },
+    { key: 'refresh_all', label: '전체', params: [], system: true, creatable: false }, { key: 'agent_routine', label: '일정', params: [], creatable: false }];
+  let jobs = [{ id: 'old', label: '옛 전달', enabled: true, action: 'agent_inject', interval_sec: 3600, params: { session: 'desk', prompt: '확인' } },
+    { id: 'plain', label: '담당 없는 점검', enabled: true, action: 'agent_headless', interval_sec: 3600, created_by: 'lee', params: { prompt: '점검' } }];
+  let agents = [{ key: 'scout', name: '조사원', stage: 'working' }, { key: 'liv', name: '리브', stage: 'working', default: true }, { key: 'gone', name: '떠난 이', stage: 'retired' }];
+  const sent = [];
+  window.fetch = async (href, opts = {}) => {
+    const url = new URL(href, location.href);
+    if (url.pathname === '/api/ui/record/agents') return agents ? reply({ agents }) : reply({ error: '껐습니다' }, 404);
+    if (url.pathname === '/api/ui/managed-sessions') return reply({ sessions: [{ id: 'desk', label: '책상' }] });
+    if (url.pathname !== '/api/ui/cron') return reply({ error: '없음' }, 404);
+    if (opts.method !== 'POST') return reply({ jobs, actions, timezone: 'Asia/Seoul' });
+    const body = JSON.parse(opts.body); sent.push(body); return reply({ job: { ...body } });
+  };
+  await UI.cronPanel(host);
+  const dialog = () => document.querySelector('[role="dialog"]'), selects = () => [...dialog().querySelectorAll('select')];
+  const kind = () => selects()[0], owner = () => selects().find(s => [...s.options].some(o => o.value === 'liv'));
+  const type = (node, value) => { node.value = value; node.dispatchEvent(new Event('input', { bubbles: true })); node.dispatchEvent(new Event('change', { bubbles: true })); };
+  const said = () => [...document.querySelectorAll('.toast')].map(t => t.textContent).join('\n');
+  const field = placeholder => [...dialog().querySelectorAll('input,textarea')].find(i => i.placeholder.includes(placeholder));
+
+  click(host, '예약 추가'); await wait();
+  const offered = [...kind().options].map(o => o.value);
+  check(!offered.includes('agent_inject') && !offered.includes('refresh_all') && offered.includes('distill_sources_headless') && offered.includes('agent_routine') && kind().value === 'agent_headless',
+    '바뀐 종류와 시스템이 도는 일은 새로 고르지 않고, 새 방식의 자료 정리는 고른다');
+  check(owner()?.value === 'liv' && ![...owner().options].some(o => o.value === 'gone'), '맡을 에이전트에 기본 에이전트를 먼저 골라 두고 물러난 에이전트는 보이지 않는다');
+  check(dialog().textContent.includes('누구 권한으로') && dialog().textContent.includes('kim (나)') && /AI 사용량은 이 사람의 계정에서 먼저/.test(dialog().textContent) && /에이전트에 할당된 계정과 워크스페이스 계정/.test(dialog().textContent),
+    '누구의 권한과 AI 계정으로 실행하는지 보인다');
+  type(field('아침 보고'), '아침 점검'); type(dialog().querySelector('textarea'), '밤새 온 일을 확인한다');
+  type(owner(), ''); click(dialog(), '추가'); await wait();
+  check(!sent.length && said().includes('이 예약을 맡을 에이전트를 골라 주세요.'), '담당을 비우면 보내지 않고 무엇을 고를지 말한다');
+  type(owner(), 'scout'); click(dialog(), '추가'); await wait();
+  check(sent.length === 1 && sent[0].params.agent_key === 'scout' && !('requester' in sent[0].params), '고른 담당을 보내고 실행하는 사람은 서버가 정한다');
+
+  click(host, '예약 추가'); await wait();
+  type(field('아침 보고'), '한 번만'); type(dialog().querySelector('textarea'), '내일 확인한다');
+  click(dialog(), '한 번만 실행하고 끄기'); await wait(); type(owner(), ''); click(dialog(), '추가'); await wait();
+  check(sent.length === 2 && sent[1].run_once === true && !('agent_key' in sent[1].params), '한 번만 실행하는 예약은 담당을 비울 수 있다');
+
+  click(host, '담당 없는 점검 열기'); await wait();
+  check(owner()?.value === '' && dialog().textContent.includes('lee'), '담당 없이 돌던 예약에는 담당을 채워 넣지 않고 실행하는 사람을 보인다');
+  type(field('아침 보고'), '점검 이름만'); click(dialog(), '저장'); await wait();
+  check(sent.length === 3 && !('agent_key' in sent[2].params), '그 예약은 담당 없이도 그대로 고친다');
+  click(document.body, '닫기'); await wait();
+
+  click(host, '옛 전달 열기'); await wait();
+  check(dialog().textContent.includes('이 예약은 계속 실행하고 고칠 수 있습니다. ' + why.replace(/[[\]]/g, '')) && [...kind().options].some(o => o.value === 'agent_inject'), '이미 있는 옛 예약은 까닭과 대신 쓸 것을 보이고 그대로 고친다');
+  check(!/agent_inject|agent_headless|agent_key/.test(dialog().textContent), '안에서 쓰는 이름을 보이지 않는다');
+  type(kind(), 'agent_headless'); await wait();
+  check(owner()?.value === 'liv', '새 방식으로 바꾸면 기본 에이전트를 먼저 골라 둔다');
+  type(dialog().querySelector('textarea'), '확인'); click(dialog(), '저장'); await wait();
+  check(sent.length === 4 && sent[3].action === 'agent_headless' && sent[3].params.agent_key === 'liv' && !('session' in sent[3].params), '바꾼 예약에 담당을 보내고 옛 칸은 보내지 않는다');
+  click(document.body, '닫기'); await wait();
+
+  agents = null; host.replaceChildren(); await UI.cronPanel(host);
+  click(host, '예약 추가'); await wait();
+  type(field('아침 보고'), '에이전트 없는 곳'); type(dialog().querySelector('textarea'), '점검'); click(dialog(), '추가'); await wait();
+  check(sent.length === 5 && !('agent_key' in sent[4].params), '에이전트 기능을 끈 워크스페이스에서는 담당 없이 만든다');
+});

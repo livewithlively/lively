@@ -2,6 +2,7 @@
 // 승인한 계정, 외부 쓰기 허가, 진행 중인 실행은 후임의 설정으로 복사하지 않는다.
 import { requireScheduleOwner } from "../../auth/member-operation.js";
 import { signalCatalog } from "../../agent-runtime/work-trigger.js";
+import { AGENT_JOBS } from "../../apps/providers/jobs.js";
 import { normalizeAgentRoutes, type AgentRouteMatch } from "../../org/bridge/agent-plan.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { audit } from "../../org/store/audit.js";
@@ -112,7 +113,7 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
     WHERE agent_key=$1 ORDER BY key${suffix}`,[key]);
   const jobs=await q.all(`SELECT id,action,params,label,enabled,auto_disabled_at,version,created_by,updated_at FROM org_cron
     WHERE action='agent_routine' AND starts_with(id,'agent:'||$1||':')
-       OR action='agent_headless' AND btrim(params->>'agent_key')=$1 ORDER BY id${suffix}`,[key]);
+       OR action=ANY($2::text[]) AND btrim(params->>'agent_key')=$1 ORDER BY id${suffix}`,[key,AGENT_JOBS]);
   const routes=before.routes && human ? await q.all(`SELECT bridge_id,seq,match,external,enabled,routine,created_at,
     to_jsonb(r)->>'retired_at' AS retired_at FROM org_bridge_agent_route r WHERE agent_key=$1 ORDER BY bridge_id,seq${suffix}`,[key]) : [];
   const bridges=routes.length && before.bridges ? await q.all(`SELECT id,enabled,transport,updated_at FROM org_slack_bridge
@@ -156,7 +157,7 @@ async function inspect(q:Q,c:RecordCtx,agent:Row,known?:Row[],lock=false) {
     const duties=(await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties",{agent:key})).flat();
     for (const d of duties) entries.push({kind:"app",key:"app:"+d.key,label:d.label,href:d.href,
       on:!!d.on,reason:d.on ? null : "앱에서 이 업무를 중지했습니다.",handover:false,blocks_retirement:!!d.on});
-    for (const j of jobs) if (j.action==="agent_headless") {
+    for (const j of jobs) if (AGENT_JOBS.includes(j.action)) {
       // 옛 행의 잘못된 소유자를 만든 사람으로 추정하면 타인의 실행을 넘길 수 있다.
       const saved=j.params?.requester;
       const owner=saved == null ? j.created_by : typeof saved==="string" ? saved.trim() || j.created_by : null;
@@ -248,7 +249,7 @@ export async function handover(q:Q,c:RecordCtx,source:unknown,target:unknown,rev
   for (const job of jobs) {
     await requireScheduleOwner(c.member,{action:job.action,params:job.params,created_by:job.created_by});
     await q.all(`UPDATE org_cron SET params=jsonb_set(params,'{agent_key}',to_jsonb($2::text)),
-      version=version+1,updated_by=$3,updated_at=now() WHERE id=$1 AND action='agent_headless'`,[job.id,target,c.member]);
+      version=version+1,updated_by=$3,updated_at=now() WHERE id=$1 AND action=ANY($4::text[])`,[job.id,target,c.member,AGENT_JOBS]);
   }
   const apply=async (agent:string, duty:string, input:Row)=>{
     const current=await managedAgent(q,c,agent,"write");

@@ -19,8 +19,12 @@ export type JobSpec = CronActionDef & {
   reserved?:string;
   /** 컴퍼니 브레인 현황의 어느 단계인가. */
   stage?:"collect"|"distill"|"classify"|"manage";
-  /** 시스템 자동화. 여기 적은 번호이거나 named 가 이름을 준 행만 시스템 것이고, 같은 종류를 직접 만든 예약은 워크스페이스 것이다. */
-  system?:{ ids?:readonly string[]; named?:(job:JobRow)=>string|null };
+  /** 시스템 자동화. 여기 적은 번호이거나 named 가 이름을 준 행만 시스템 것이고, 같은 종류를 직접 만든 예약은 워크스페이스 것이다. open 이면 [예약 추가]에서도 만든다. */
+  system?:{ ids?:readonly string[]; named?:(job:JobRow)=>string|null; open?:true };
+  /** 다른 종류로 바뀐 것. 새로 만들지 않고, 이미 있는 예약은 그대로 돌고 고치고 끌 수 있다. why 는 화면에도 보이므로 화면의 이름으로 적는다. */
+  replaced?:{ by:string; why:string };
+  /** 도구를 쓰며 판단하는 일. 맡을 에이전트를 params.agent_key 에 적고, 반복 예약을 새로 만들 때는 꼭 정한다. */
+  agent?:true;
   seeds?:readonly JobSeed[];
   retext?:readonly JobRetext[];
   /** 사람의 신원 없이 서버가 혼자 한다. 에이전트가 직접 걸 수 있는 것은 이것뿐이다. */
@@ -49,3 +53,7 @@ export const HEADLESS_HARNESS_PARAM: CronActionParam = { name: "harness", label:
 //  (claude 별칭은 codex 표에 없어 codex 실행에선 자연히 탈락 — 그래서 'claude 에만 적용').
 export const HEADLESS_MODEL_PARAM: CronActionParam = { name: "model", label: "모델 (claude)", kind: "select", choices: ["", "fable", "opus", "sonnet", "haiku"], hint: "헤드리스 claude -p 실행 모델(claude 에만 적용). 비우면 계정 기본. 분류·판단 무거운 배치는 sonnet+ 권장." };
 export const HEADLESS_EFFORT_PARAM: CronActionParam = { name: "effort", label: "effort(추론 강도, claude)", kind: "select", choices: ["", "low", "medium", "high", "xhigh", "max"], hint: "claude 에만 적용. 비우면 기본. 분류·부트스트랩 등 판단 무거운 배치는 high+ 권장." };
+/** 이 작업을 맡을 에이전트. 권한은 실행하는 사람의 것이고, AI 사용량은 그 사람의 계정에서 먼저 쓴다(ai-accounts/delegate.ts). */
+export const JOB_AGENT_PARAM: CronActionParam = { name: "agent_key", label: "맡을 에이전트", kind: "agent", hint: "이 에이전트의 역할과 일하는 방식으로 실행하고, 실행이 그 에이전트의 화면에 남는다. 권한은 실행하는 사람(requester)의 것이다. AI 사용량은 그 사람의 계정에서 먼저 쓰고, 한도나 로그인 때문에 멈추면 그 에이전트에 할당된 계정과 워크스페이스 계정으로 잇는다. 그 에이전트를 멈추면 이 잡도 쉰다. 그 에이전트에게 일을 맡길 수 있는 사람만 정한다. 새로 만드는 반복 예약에는 꼭 정한다." };
+/** 항상 켜 둔 AI 에 지시를 넣던 종류를 새로 만들지 않는 까닭. */
+export const INJECT_REPLACED = "항상 켜 둔 AI의 대화에 지시를 넣는 방식은 새로 만들지 않습니다. 앞선 대화가 남아 있어 옛 기준으로 판단할 수 있습니다.";
