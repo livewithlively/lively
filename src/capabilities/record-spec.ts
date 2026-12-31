@@ -245,7 +245,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "question_raise", tool: "question_raise", face: "mcp", kind: "write", rest: { method: "POST", path: "/api/ui/record/questions" },
     title: "사람에게 묻기",
-    description: "모르는 것을 지어내지 않고 사람에게 묻는다. 질문은 물음을 받은 사람의 «확인할 것»에 뜨고, 답은 에이전트의 다음 실행에 한 번 전해진다. 계속 쓸 답이면 그때 기억에 남긴다. 같은 글의 질문이 열려 있으면 새로 만들지 않고 횟수를 올린다. 열린 질문을 다시 묻거나 물을 사람을 바꾸려면 id 를 준다 — 이미 답한 질문이면 그 답을 돌려준다. 업무 중에 바로 답이 필요한 문의는 태스크나 대화로 묻는다.",
+    description: "모르는 것을 지어내지 않고 사람에게 묻는다. 질문은 물음을 받은 사람의 «확인할 것»에 뜨고, 답은 에이전트의 다음 실행에 한 번 전해진다(볼 사람을 정한 답은 에이전트의 업무나 그 답을 볼 수 있는 사람과의 대화에만). 계속 쓸 답이면 그때 기억에 남긴다. 같은 글의 질문이 열려 있으면 새로 만들지 않고 횟수를 올린다. 열린 질문을 다시 묻거나 물을 사람을 바꾸려면 id 를 준다 — 이미 답한 질문이면 그 답을 돌려준다. 업무 중에 바로 답이 필요한 문의는 태스크나 대화로 묻는다.",
     input: {
       question: str("사람에게 그대로 물을 문장(2,000자까지)"),
       reason: str("unknown(기본 — 모름) | conflict(근거끼리 다름) | stale(낡음)"),
@@ -580,7 +580,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "question_answer", tool: "question_answer", face: "human", kind: "write", rest: { method: "POST", path: "/api/ui/record/questions/:id/answer" },
     title: "질문에 답하기",
-    description: "열린 질문에 답하거나(answer) 답 없이 닫는다(close). 답은 질문에 남고, 물은 에이전트의 다음 실행에 한 번 전해진다. 물음을 받은 사람 · 책임자 · 관리자 · 그 에이전트에게 일을 맡길 수 있는 사람이 답한다.",
+    description: "열린 질문에 답하거나(answer) 답 없이 닫는다(close). 답은 질문에 남고, 물은 에이전트의 다음 실행에 한 번 전해진다(볼 사람을 정한 질문이면 에이전트의 업무나 그 답을 볼 수 있는 사람과의 대화에만). 물음을 받은 사람 · 책임자 · 관리자 · 그 에이전트에게 일을 맡길 수 있는 사람이 답한다.",
     input: {
       id: int("질문 id"),
       answer: str("답(3,000자까지)"),

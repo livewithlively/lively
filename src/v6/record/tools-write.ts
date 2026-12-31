@@ -713,7 +713,7 @@ export function registerWrites(def: Def): void {
       return { question_id: had.id, status: u.status, ask_whom: whom, ask_count: u.ask_count, note: '이미 열린 질문이 있어 횟수만 올렸다' };
     }
     const oq = await q.ins('open_question', { question, reason: i.reason ?? 'unknown', ask_whom: whom, status: 'asked', visibility: i.visibility ?? 'open', task_id: i.task_id, created_by: by, created_at: c.now });
-    return { question_id: oq.id, status: oq.status, ask_whom: whom, note: c.agent ? '답을 받으면 다음 실행에 전한다' : `답은 question_raise {id:${oq.id}} 로 확인한다` };
+    return { question_id: oq.id, status: oq.status, ask_whom: whom, note: !c.agent ? `답은 question_raise {id:${oq.id}} 로 확인한다` : i.visibility === 'members' ? '답을 받으면 네 업무나 그 답을 볼 수 있는 사람과의 대화에 전한다' : '답을 받으면 다음 실행에 전한다' };
   });
 
   // ---------- 웍스 공통 원칙 ----------
@@ -847,7 +847,7 @@ export function registerWrites(def: Def): void {
     await q.upd('open_question', { id: oq.id }, { status: 'answered', answer_md: told, answered_by: c.member, closed_at: c.now });
     if (!a) return { question_id: oq.id, status: 'answered' };
     const f = await q.ins('agent_feedback', { agent_id: a.id, author_member: c.member, body_md: `질문: ${clip(oq.question, QUOTE_MAX)}\n답: ${told}`, question_id: oq.id, created_at: c.now });
-    return { question_id: oq.id, status: 'answered', feedback_id: f.id, note: '에이전트의 다음 실행에 한 번 전한다' };
+    return { question_id: oq.id, status: 'answered', feedback_id: f.id, note: oq.visibility === 'members' ? '에이전트의 업무나 이 답을 볼 수 있는 사람과의 대화에 한 번 전한다' : '에이전트의 다음 실행에 한 번 전한다' };
   });
 
   // 계산법이 뜻대로 재는지 다른 사람이 확인한다

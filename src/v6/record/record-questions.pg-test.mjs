@@ -85,7 +85,8 @@ await policyWorld("record_questions", async ({ W1, W2, U2, chk, sql, inW, own, i
   // ── Q7 ── 같은 답이라도 그 실행의 답을 볼 사람이 볼 수 있을 때만 싣는다
   {
     const bonus = await asked("plain", { question: "상여는 언제 주나", visibility: "members", ask_whom: "u2" }), leave = await asked("plain", { question: "휴가 규정은 누가 고치나", visibility: "members", ask_whom: "u2" });
-    await must(web("u2"), "question_answer", { id: bonus, answer: "유월에 준다" });
+    const noted = await must(web("u2"), "question_answer", { id: bonus, answer: "유월에 준다" });
+    chk("Q7 볼 사람을 정한 질문에 답하면 어디에 전하는지도 그에 맞게 알려 준다", /볼 수 있는 사람과의 대화/.test(noted.note) && /다음 실행에/.test(byRequester.note), [noted.note, byRequester.note]);
     await sql(W1, "INSERT INTO org_app(id,version,manifest,status,title,content_hash) VALUES('notes','1.0.0','{}','active','메모','test')");
     await define(W1, { key: "plain", requesters: [{ kind: "all" }, { kind: "app", id: "notes" }] });
     const by = (trigger, actor, appId = null) => ({ trigger, actor, appId, createdBy: null }), robot = (externalId) => ({ system: "lively", externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
