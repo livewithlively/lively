@@ -7375,7 +7375,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger/preview"
   ],
-  "input_hash": "ccec296114453cc0"
+  "input_hash": "8697d86855c3ae5b"
  },
  {
   "name": "agent_trigger_set",
@@ -7385,7 +7385,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger"
   ],
-  "input_hash": "d78a301e14ef480a"
+  "input_hash": "4c50ee1f98ada717"
  },
  {
   "name": "agent_duties",

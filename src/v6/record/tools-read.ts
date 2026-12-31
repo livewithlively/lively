@@ -8,6 +8,7 @@
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
 import { isSlackTransport } from "../../org/bridge/plan.js";
+import { orgTimezone } from "../../org/timezone.js";
 import { agentGuidance, principleStatement } from "./guidance-memory.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
@@ -278,13 +279,15 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
       const byIds = async (name: string, sql: string, xs: string[]): Promise<Map<string, string>> => new Map(xs.length
         ? (await readOr(q, name, () => q.all(sql, [[...new Set(xs)]]), () => [] as V[])).map((r: V) => [String(r.id), String(r.label ?? '')]) : []);
       const members = await byIds('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, [...ids('sponsor_member'), ...reqIds('member')]);
-      const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app')]);
+      const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app'), ...(p.work_trigger?.spec?.app ? [String(p.work_trigger.spec.app)] : [])]);
       const teams = await byIds('change_team_names', `SELECT id::text AS id, name AS label FROM team WHERE id::text = ANY($1)`, reqIds('team'));
       //  도는 컴퓨터(#6666) — 판정하는 사람이 누구의 컴퓨터인지 알게 이름과 주인을 함께 적는다.
       const nodes = await byIds('change_node_names', `SELECT n.id, '«' || n.name || '»(' || CASE WHEN n.shared THEN '함께 쓰는 컴퓨터' ELSE COALESCE(m.display_name, n.owner_member) || '의 컴퓨터' END || ')' AS label FROM org_node n LEFT JOIN org_member m ON m.id = n.owner_member WHERE n.id = ANY($1)`,
         [before?.run_setup, next.run_setup].map((x) => runChoiceOf(x).node).filter((x): x is string => x !== null));
+      const timezone = await orgTimezone();
       detail = p;
       effect = agentChangeEffect(p, before, { member: (id) => members.get(id) || id,
+        time: (iso) => new Date(iso).toLocaleString('sv-SE', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }),
         app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; },
         team: (id) => teams.get(id) || id, node: (id) => nodes.get(id) || id });
       //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).

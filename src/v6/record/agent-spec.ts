@@ -277,7 +277,7 @@ export function feedbackSection(feedback: readonly FeedbackLine[], room: number)
 export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 
 /** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */
-export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string; node?: (id: string) => string }
+export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string; node?: (id: string) => string; /** 시각을 웍스의 시간대로 */ time?: (iso: string) => string }
 
 /** 이름은 6개까지 적고 나머지는 «외 n개». */
 const NAMES_SHOWN = 6;
@@ -369,13 +369,38 @@ function writesChange(before: unknown, after: unknown, known: boolean): string |
   return `바깥 앱 쓰기 ${[...add, ...drop].join(" ")}`;
 }
 
+/** 호출 규칙 하나를 바꾸는 변경안 — 신청에 담긴 값을 적는다. 호출 규칙이 아니면 null. */
+function callChange(p: AgentChange, before: Record<string, unknown> | null, names: AgentChangeNames): string | null {
+  const slack = isObj(p.slack_rule) ? p.slack_rule : null, app = isObj(p.work_trigger) ? p.work_trigger : null;
+  const rule = slack ? slack.patch : app?.spec;
+  if (!isObj(rule)) return null;
+  const s = isObj(rule.slack) ? rule.slack : {}, w = isObj(rule.active_window) ? rule.active_window : null, time = names.time ?? String;
+  const parts = [
+    typeof rule.enabled === "boolean" ? (rule.enabled ? "켬" : "끔") : null,
+    w ? `기간 ${[w.start ? `${time(String(w.start))}부터` : "", w.end ? `${time(String(w.end))}까지` : ""].filter(Boolean).join(" ")}` : rule.active_window === null ? "기간 제한 없음" : null,
+    Array.isArray(rule.exceptions) ? `제외일 ${someOf(rule.exceptions.map(String), ", ")}` : rule.exceptions === null ? "제외일 없음" : null,
+    rule.daily_limit ? `하루 ${String(rule.daily_limit)}회까지` : rule.daily_limit === null ? "하루 횟수 제한 없음" : null,
+    Array.isArray(s.places) ? `채널 ${someOf(s.places.map(String), ", ")}` : s.places === null ? "채널 제한 없음" : null,
+    s.text_has ? `호출하는 말 ‘${String(s.text_has)}’` : s.text_has === null ? "호출하는 말 제한 없음" : null,
+    typeof s.top_level === "boolean" ? (s.top_level ? "새 글만 받음" : "스레드의 답글도 받음") : null,
+    Array.isArray(s.bots) ? `봇 ${someOf(s.bots.map(String), ", ")}` : null,
+    typeof s.external === "boolean" ? (s.external ? "외부 사람의 요청도 받음" : "외부 사람의 요청은 받지 않음") : null,
+    rule.description !== undefined ? "설명" : null,
+  ].filter(Boolean).join(" · ");
+  if (slack) { const [, bridge, seq] = String(slack.key).split(":"); return `슬랙 호출 «${bridge} ${seq}번»을 고친다 — ${parts}`; }
+  const duty = routineList(before?.routines).find((r) => r.key === rule.duty), named = duty ? routineName(duty) : `«${String(rule.duty)}»`;
+  return app?.archived ? `업무 ${named}의 호출을 보관한다` : `업무 ${named}의 호출을 정한다 — ${names.app(String(rule.app))}의 ${rule.kind === "request" ? "요청" : "사건"} · ${parts}`;
+}
+
+type AgentChange = { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null; work_trigger?: unknown; slack_rule?: unknown };
 /**
  * (순수) 에이전트 변경안이 무엇을 바꾸는지 — 판정함 카드의 한 줄. 판정하는 사람이 읽는 말로 쓴다(칸 이름 · 날 값 · JSON 을 쓰지 않는다).
  *  before 는 바뀌기 전 행이다 — 판정 전 변경안이면 지금 행. 없으면(판정이 끝난 변경안) 바뀐 뒤 값만 적는다.
  *  긴 글(맡은 역할 · 일하는 방식)은 바뀐다는 것만, 손발은 더하고 빼는 도구를, 리듬은 더하고 빼고 고친 것을 적는다. 바뀌지 않은 칸은 적지 않는다.
  */
-export function agentChangeEffect(p: { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null },
-  before: Record<string, unknown> | null, names: AgentChangeNames): string {
+export function agentChangeEffect(p: AgentChange, before: Record<string, unknown> | null, names: AgentChangeNames): string {
+  const call = callChange(p, before, names);
+  if (call) return call;
   const appWord = (v: unknown): string => (v == null || v === "" ? "기본 앱" : names.app(String(v)));
   const stageWord = (v: unknown): string => STAGE_SHORT[String(v)] ?? String(v), nodeWord = names.node ?? ((id: string): string => id);
   if (p.create) {

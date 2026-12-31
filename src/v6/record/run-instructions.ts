@@ -140,7 +140,7 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
 }
 
 /** 자기 일정은 스스로 바꾼다(#6802 tools-write.ownSchedule 과 같은 규칙) — «수습은 제안만 한다» 보다 앞선다. */
-export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청은 agent_triggers에서 확인한다. 함께 만들 때는 triggers에 넣고 따로 고칠 때는 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
+export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청과 배정된 슬랙 호출은 agent_triggers에서 확인한다. 함께 만들 때는 triggers에 넣고 따로 고칠 때는 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
 
 /** 실행 지시 — 넘치면 기억 · 스킬부터 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않고, 시작 문구는 제 자리(OPENINGS_MAX_BYTES)를 따로 쓴다. */
 export function composeInstructions(o: RunInstructionsInput): string {

@@ -21,12 +21,16 @@ export const signalSample = signalSchema.omit({kind:true,name:true});
 const utc=z.string().datetime().regex(/T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/);
 const activeWindow=z.object({start:utc.optional(),end:utc.optional()}).strict()
   .refine(value=>!!(value.start || value.end) && (!value.start || !value.end || Date.parse(value.start)<Date.parse(value.end)));
-const spec = z.object({
-  kind, name, app: z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/), duty: dutyKey,
-  enabled: z.boolean().default(true), delay_seconds: z.number().int().min(0).max(86400).default(0),
+// 앱 호출·슬랙 호출·예약이 같은 뜻으로 쓰는 항목이다. 기간과 제외일의 판정은 triggerTimeIssue 하나다.
+export const callItems = {
   description:z.string().trim().min(1).max(500).refine(s=>!s.includes("\0")).nullable().optional(),
   active_window:activeWindow.nullable().optional(),
   exceptions:z.array(z.string().date()).min(1).max(100).refine(days=>days.length===new Set(days).size).nullable().optional(),
+};
+const spec = z.object({
+  kind, name, app: z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/), duty: dutyKey,
+  enabled: z.boolean().default(true), delay_seconds: z.number().int().min(0).max(86400).default(0),
+  ...callItems,
   debounce_seconds:z.number().int().min(1).max(3600).nullable().optional(),
   queue_timeout_sec: z.number().int().min(1).max(86400).optional(),
   retry_seconds: z.number().int().min(1).max(300).optional(),
@@ -42,9 +46,10 @@ const spec = z.object({
 }).strict();
 export const triggerPatch = spec.partial();
 export type TriggerSpec = z.infer<typeof spec>;
+export type CallTiming = Pick<TriggerSpec,"active_window"|"exceptions">;
 // 구판 규칙을 다시 저장할 때 기본값 추가만으로 판이 바뀌지 않게 읽을 때만 채운다.
 /** 구독 자격은 새 요청을 받을 때와 실제로 시작할 때 확인한다. 이미 시작한 업무에는 적용하지 않는다. */
-export function triggerTimeIssue(rule:TriggerSpec,time:number,timezone:string):string|null {
+export function triggerTimeIssue(rule:CallTiming,time:number,timezone:string):string|null {
   const window=rule.active_window;
   if (window?.start && time<Date.parse(window.start)) return "설정한 호출 기간이 아직 시작되지 않았습니다.";
   if (window?.end && time>=Date.parse(window.end)) return "설정한 호출 기간이 종료됐습니다.";
