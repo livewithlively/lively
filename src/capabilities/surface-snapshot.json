@@ -6037,7 +6037,7 @@
    "GET /api/ui/record/memory/leader",
    "POST /api/ui/record/memory/leader"
   ],
-  "input_hash": "045209a1289669bf"
+  "input_hash": "2b17cd0c5bdb8816"
  },
  {
   "name": "agent_memory_review",
@@ -6047,7 +6047,7 @@
   "rest": [
    "POST /api/ui/record/memory/review"
   ],
-  "input_hash": "0b3fbfaa7b9e81f2"
+  "input_hash": "90c14f4d6156afef"
  },
  {
   "name": "agent_memory_feedback",

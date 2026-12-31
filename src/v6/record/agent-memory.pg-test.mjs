@@ -232,7 +232,7 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
       VALUES (70001,1,'running','{}','k','autonomous','{}','plain','업무','{"agentKey":"plain","routine":"morning"}')`);
     chk("17 끝나지 않은 업무와 관련 없는 번호는 개선 근거로 받지 않는다",!(await proof()).ok &&
       !(await review(leader,{name,follow_up:{...follow_up,evidence_run_id:"r70002"}})).ok);
-    await sql(W1,"UPDATE org_agent_run SET state='done',ended_at=now() WHERE id=70001");
+    await sql(W1,"UPDATE org_agent_run SET state='done',ended_at=now(),result_text='순서대로 적었습니다.',visible_to=audience WHERE id=70001");
     const suggested=await review(leader,{name});
     const verified=await proof(), again=await proof();
     const checked=await feedback(worker);
