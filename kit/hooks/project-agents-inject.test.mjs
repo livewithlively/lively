@@ -248,6 +248,35 @@ async function main() {
       ok("B12 상한 초과 → 절단 + 전문 안내");
     }
     {
+      // Claude Code 와 Cursor 는 훅의 글이 1만 자 안팎을 넘으면 앞부분만 싣는다. 이 훅은 8,300자까지 쓰고 나머지는 다른 훅에 남긴다.
+      //  서버에 그 길이를 알려 맞춰 받고, 길이를 모르는 서버가 긴 글을 주면 이 훅이 자른다.
+      for (const [harness, room] of [["", 8300], ["claude", 8300], ["cursor", 8300], ["codex", 24576]]) {
+        const s = sid(`room-${harness || "none"}`); gw.states.set(s, { found: true, project_id: 33, revision: 1, binding_epoch: 1 });
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: harness });
+        const asked = gw.hits.filter((h) => h.session === s && !h.url.includes("/applied"));
+        assert.deepEqual(asked.map((h) => new URL(h.url, gw.base).searchParams.get("room")), [String(room)], harness);
+        assert.equal(out.split("X").length - 1, room, `${harness} 에 실은 글자 수`);
+        assert.match(out, /이하 생략 — 전문은 프로젝트 폴더의 AGENTS\.md 와 `project_get_v6\(33\)`/);
+      }
+      ok("하네스가 전달할 수 있는 길이를 서버에 알리고, 더 긴 글을 받으면 그 길이에서 자른다");
+    }
+    {
+      const turn = path.join(root, "turn.json");
+      const viaTurn = async (n, content) => {
+        const s = sid(n); gw.states.set(s, { found: true, project_id: 11, revision: 1, binding_epoch: 1 });
+        const scope = createHash("sha256").update(JSON.stringify([gw.base, "", s])).digest("hex");
+        await fsp.writeFile(turn, JSON.stringify({ scope, exec: s, node: "", known: -1, body: { found: true, changed: true, session_id: s, project_id: 11, revision: 1, content } }));
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HOOK_TURN_FILE: turn });
+        return { out, asked: gw.hits.filter((h) => h.session === s && !h.url.includes("/applied")).length };
+      };
+      const fits = await viaTurn("turn-fits", "가".repeat(8300));
+      assert.deepEqual([fits.asked, fits.out.split("가").length - 1], [0, 8300], "앞 훅이 받은 답을 그대로 쓴다");
+      const long = await viaTurn("turn-long", "가".repeat(8301));
+      assert.equal(long.asked, 1, "길이를 알리지 않고 받은 답이면 다시 묻는다");
+      assert.ok(long.out.includes("# 프로젝트 11 규칙") && !long.out.includes("가가"), long.out.slice(0, 200));
+      ok("앞 훅이 받아 둔 답은 전달할 수 있는 길이일 때만 쓴다");
+    }
+    {
       const before = gw.hits.length;
       const out = await runHook(root, gw.base, {});
       assert.equal(out.trim(), ""); assert.equal(gw.hits.length, before);

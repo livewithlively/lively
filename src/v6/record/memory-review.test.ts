@@ -64,10 +64,10 @@ function database(t: TestContext) {
 test("기본 리더를 표시하고 보이는 에이전트의 키로 검토 대상을 저장한다", async t => {
   const { state, db } = database(t);
   const initial = await leaderSettings(db);
-  assert.deepEqual(initial, { leader:"liv", version:0, targets:null,
+  assert.deepEqual(initial, { leader:"liv", version:0, targets:null, results:"sponsor",
     agents:[{ key:"liv", name:"리브" }, { key:"news", name:"소식" }] });
   const next = { leader:"news", version:0, targets:["liv"] };
-  assert.deepEqual(await setLeaderSettings("admin", next), { ...next, version:1, agents:initial.agents });
+  assert.deepEqual(await setLeaderSettings("admin", next), { ...next, version:1, results:"sponsor", agents:initial.agents });
   assert.deepEqual(state.policy, { leader_id:"2", target_ids:["1"], version:1 });
   assert.deepEqual(state.audits, [["admin", "2", JSON.stringify(next)]]);
   state.agents.pop();

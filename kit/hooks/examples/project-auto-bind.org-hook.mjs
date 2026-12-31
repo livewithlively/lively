@@ -10,6 +10,8 @@ import os from "node:os";
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FLAG_DIR = path.join(os.tmpdir(), "lively-hooks");
+// project-agents-inject 의 MAX_INJECT 와 같다. 그 훅이 여기서 받은 답을 그대로 싣는다.
+const ROOM = ["claude", "cursor"].includes(process.env.LIVELY_HARNESS || "claude") ? 8300 : 24 * 1024;
 // 임시 이름 길이 — 28자(#2031). 종전 70자는 지시문 한 문장을 통째로 보드·사이드바에 걸었고, 그게 사람 눈에
 //  "프로젝트 이름이 내가 시킨 말 그대로"로 보인 자리다(2026-08-26 실측: 자동생성 63건 중 49건이 그 상태, 평균 46자).
 //  ⚠ 서버 선생성 경로(src/v6/project-name.ts shellNameFromPrompt)와 **같은 계약** — 한쪽만 바꾸면 같은 지시가
@@ -178,7 +180,7 @@ async function request(base, token, executionId, url, method = "GET", body) {
   const askedFile = path.join(FLAG_DIR, `${scope}.projasked`);
   const light = known < 0 && fs.existsSync(askedFile);
   const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}${refresh ? "&refresh=1" : ""}` : "?knownRevision=-1&content=0"));
+    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : `&room=${ROOM}`}${refresh ? "&refresh=1" : ""}` : "?knownRevision=-1&content=0"));
   if (!current) return;
   if (current.found && Number(current.project_id) > 0) {
     if (turnFile) {

@@ -8,7 +8,8 @@ import os from "node:os";
 
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FETCH_MS = 5000;
-const MAX_INJECT = 24 * 1024;
+// Claude Code 와 Cursor 는 한 번에 받은 훅의 글이 1만 자 안팎을 넘으면 앞부분만 대화에 싣는다. 남긴 자리는 함께 나가는 다른 훅의 몫이다.
+const MAX_INJECT = ["claude", "cursor"].includes(process.env.LIVELY_HARNESS || "claude") ? 8300 : 24 * 1024;
 const FLAG_DIR = path.join(os.tmpdir(), "lively-hooks");
 
 
@@ -206,13 +207,14 @@ export function executionSessionId(input = {}, env = process.env) {
     } catch { /* 다음 unchanged 조회에서 ACK를 재시도한다. */ }
   };
 
-  //  앞 훅(project-auto-bind)이 같은 게이트웨이·웍스·세션·노드·판을 조회한 경우만 재사용한다(#6793).
+  //  앞 훅(project-auto-bind)이 같은 게이트웨이·웍스·세션·노드·판을 조회한 경우만 재사용한다(#6793). 그 답의 글이 길면 맞는 길이로 다시 묻는다.
   let body = (() => {
     const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
     if (!file) return null;
     try {
       const t = JSON.parse(fs.readFileSync(file, "utf8"));
-      return t && t.scope === scope && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object" ? t.body : null;
+      return t && t.scope === scope && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object"
+        && !(String(t.body.content || "").length > MAX_INJECT) ? t.body : null;
     } catch { return null; }
   })();
   if (!body) try {
@@ -220,7 +222,7 @@ export function executionSessionId(input = {}, env = process.env) {
     try {
       // node — 이 세션이 도는 노드. 주면 서버가 그 노드에서의 폴더(folder·folder_abs_path)까지 답한다(#3787).
       const r = await fetch(`${base}/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}${refresh ? "&refresh=1" : ""}`, { signal: ctl.signal, headers });
+        + `?knownRevision=${known}&node=${encodeURIComponent(String(process.env.LIVELY_NODE_ID || ""))}${knownGuide}&room=${MAX_INJECT}${refresh ? "&refresh=1" : ""}`, { signal: ctl.signal, headers });
       if (!r.ok) return;
       body = await r.json();
     } finally { clearTimeout(t); }
@@ -312,7 +314,7 @@ export function executionSessionId(input = {}, env = process.env) {
   const content = String(body.content || "").trim();
   if (!content) return;
   const clipped = content.length > MAX_INJECT
-    ? content.slice(0, MAX_INJECT) + `\n\n…(이하 생략 — 전문은 \`project_get_v6(${projectId})\` 로 조회)`
+    ? content.slice(0, MAX_INJECT) + `\n\n…(이하 생략 — 전문은 프로젝트 폴더의 AGENTS.md 와 \`project_get_v6(${projectId})\` 에서 읽는다)`
     : content;
   const switched = prev?.project_id && prev.project_id !== projectId;
   const head = switched

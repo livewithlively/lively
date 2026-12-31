@@ -34,6 +34,8 @@ export async function initV6AgentMemory(pool: Pool): Promise<void> {
       updated_by TEXT NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    -- 관리자가 책임자가 다른 담당의 업무 결과까지 열어 준 리더. 지금 리더와 다르면 닫혀 있다.
+    ALTER TABLE agent_memory_leadership ADD COLUMN IF NOT EXISTS results_leader_id BIGINT;
 
     CREATE TABLE IF NOT EXISTS agent_memory_review (
       id BIGSERIAL PRIMARY KEY,

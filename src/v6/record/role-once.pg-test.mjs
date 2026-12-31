@@ -13,6 +13,8 @@
 //   S8  상시 대화 → 시작 글 0 · 첫 요청 1 · 예약문 0 · 훅의 글을 버리는 하네스면 예약문 1
 //   S9  실행 전 미리보기 → 첫 요청에 실제로 가는 글과 같다 · 가지 않는 하네스에는 가지 않는다고 적는다
 //   S10 캐시에 두는 글(context)은 어느 경로든 전문이다
+//   S11 훅이 실을 수 있는 길이(room)를 준 요청 → 담당의 역할 · 프로젝트의 규칙 · 맡은 태스크가 모두 있고 전체가 그 길이 안이다 · 주지 않으면 전문
+//   S12 담당에게 준 긴 스킬 → 길이를 주면 본문의 앞부분만 싣고 전문을 읽는 방법을 적는다 · 미리보기도 같다
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -160,12 +162,41 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   const files = await opened({ harness: "opencode", source: "schedule", purpose: "schedule", kind: "managed" });
   chk("★ S8 훅의 글을 버리는 하네스의 예약문에는 역할이 있다", roles(await say(files)) === "1,0,0");
 
+  // ══════════ 훅이 실을 수 있는 길이 ══════════
+  const RULE = "- 고객에게 보내기 전에 책임자가 읽는다.", big = (await sql(W1, `INSERT INTO project(level, name, status, created_by, description) VALUES ('project', '긴 프로젝트', 'active', 'u1', '처음 받은 지시다.') RETURNING id`))[0].id;
+  await sql(W1, `UPDATE project SET folder = 'project/' || id WHERE id = $1`, [big]);
+  const task = (await sql(W1, `INSERT INTO project(level, parent_id, name, status, created_by) SELECT 'task', $1, '긴 프로젝트의 할 일 ' || n, 'active', 'u1' FROM generate_series(1, 220) n RETURNING id`, [big]))[0].id;
+  const bigDir = path.join(process.env.TERMINAL_ROOT_SHARED, "project", String(big));
+  fs.mkdirSync(bigDir, { recursive: true });
+  fs.writeFileSync(path.join(bigDir, "AGENTS.md"), `# 긴 프로젝트   (프로젝트 #${big})\n\n<!-- LIVELY:RULES — 아래는 사람이 작성·편집 (digest 는 자동 갱신, 규칙은 보존) -->\n## 규칙\n${RULE}\n`);
+  const inBig = async (o) => {
+    const sid = await opened(o);
+    await inW(W1, () => setExecutionSessionProject({ id: sid, owner: "u1", harness: "claude", projectId: big }));
+    await sql(W1, `UPDATE execution_session SET task_id = $1 WHERE id = $2`, [task, sid]);
+    return sid;
+  };
+  const parts = (t) => ({ role: times(t, LIV), rule: times(t, RULE), mine: times(t, "## 이 세션의 태스크"), about: times(t, "처음 받은 지시다."), list: times(t, "긴 프로젝트의 할 일 150"), left: times(t, "목록을 뺐다") });
+  const whole = parts(await first(await inBig()));
+  chk("★ S11 길이를 주지 않은 요청에는 전문이 간다", JSON.stringify(whole) === JSON.stringify({ role: 1, rule: 1, mine: 1, about: 1, list: 1, left: 0 }), whole);
+  for (const [harness, list] of [["", false], ["cursor", false], ["codex", true]]) {
+    const { asked } = await deliver({ session: await inBig({ harness: harness || "claude" }), env: { LIVELY_HARNESS: harness } });
+    const got = parts(asked), want = { role: 1, rule: 1, mine: 1, about: 1, list: list ? 1 : 0, left: list ? 0 : 1 };
+    chk(`★ S11 긴 프로젝트의 첫 요청(${harness || "claude"}) — 담당의 역할 · 규칙 · 맡은 태스크가 모두 있다`, JSON.stringify(got) === JSON.stringify(want) && (list || asked.length < 8600), [got, asked.length]);
+  }
+  await sql(W1, `INSERT INTO org_harness_asset(id, kind, harness, description, body, frontmatter, content_hash, agent_key) VALUES ('long-steps', 'skill', 'all', '긴 절차', $1, '{}'::jsonb, 'x', 'rora')`, [`첫 절차다.\n${"중간 절차를 따른다.\n".repeat(500)}마지막 절차다.`]);
+  const skilled = await inBig({ agent: "rora" }), steps = (t) => [times(t, "첫 절차다."), times(t, "마지막 절차다."), times(t, "session_agent {skill:'long-steps'}"), times(t, RULE)].join();
+  const short = await first(skilled, "&room=8300");
+  chk("★ S12 담당의 긴 스킬은 앞부분만 싣고 전문을 읽는 방법을 적는다 · 프로젝트의 규칙은 남는다", steps(short) === "1,0,1,1" && short.length <= 8300, [steps(short), short.length]);
+  for (const h of homes) fs.rmSync(h, { recursive: true, force: true });
+
   // ══════════ 실행 전 미리보기 ══════════
   const preview = async (body) => (await rest(me, "POST", "/api/ui/run-settings/preview", body, W1)).json ?? {};
   for (const agent of [null, "liv", "rora"]) {
-    const sid = await opened({ agent }), p = await preview({ purpose: "conversation", simulation: { session_id: sid } }), f = await first(sid);
+    const sid = await opened({ agent }), p = await preview({ purpose: "conversation", simulation: { session_id: sid } }), f = await first(sid, "&room=8300");
     chk(`★ S9 미리보기가 첫 요청에 가는 글과 같다(${agent ?? "고르지 않음"})`, p.decision?.ok === true && p.text.length > 200 && f.startsWith(p.text) && roles(p.text) === roles(f), [p.decision?.message, roles(p.text), roles(f)]);
   }
+  const shown = await preview({ purpose: "conversation", simulation: { session_id: skilled } });
+  chk("★ S12 긴 스킬이 있는 담당의 미리보기도 실제로 가는 길이로 보여 준다", steps(shown.text) === "1,0,1,0" && short.startsWith(shown.text), [steps(shown.text), shown.text?.length, short.length]);
   const forecast = await preview({ purpose: "schedule", simulation: { session_id: daily, prompt: "매일 할 일" } });
   chk("★ S9 예약문의 미리보기에도 역할이 없고, 첫 요청에 간다고 적는다", forecast.decision?.ok === true && roles(forecast.text) === "0,0,0" && dSaid.endsWith(forecast.text) && forecast.decision.limitations.some((s) => s.includes("첫 요청 때 한 번")), forecast.decision);
   const dropped = await preview({ purpose: "conversation", simulation: { harness: "opencode" } });

@@ -296,7 +296,8 @@ try {
   const now19 = await readDefaultAgent();
   chk("D19 고른 에이전트가 기본이 된다 · 고를 수 있는 것은 활동 중인 에이전트", turned.agent === "survey" && now19.key === "survey" && now19.source === "chosen"
     && same(turned.agents.map((a) => [a.key, a.everyone]).sort(), [[first, true], ["survey", false]].sort()), { turned, now19 });
-  chk("★ D19 기억을 검토하는 리더는 따라 바뀌지 않는다", (await leaderSettings()).leader === first, await leaderSettings());
+  const kept = await leaderSettings();
+  chk("★ D19 기억을 검토하는 리더는 따라 바뀌지 않고, 책임자가 다른 담당의 업무 결과까지 저절로 열리지 않는다", kept.leader === first && kept.version === 1 && kept.results === "sponsor", kept);
   chk("D19 바뀐 담당의 글은 담당을 저장하지 않은 대화에만 다시 보낸다", same(told, { open: 2, held: 1, fixed: 1 }), told);
   const { markAgentContextChanged } = await import(`${D}/v6/record/context-revision.js`), { itemsPool: db19 } = await import(`${D}/db/client.js`);
   await markAgentContextChanged(db19, first); const firstChanged = await revisions(); await markAgentContextChanged(db19, "survey"); const surveyChanged = await revisions();
