@@ -87,8 +87,8 @@ test("W1 배선 — 노드 복원은 gone 확인 뒤 · 새로 띄우기 전에 
   const iCreate = routes.indexOf("relayNodeOp<SessionInfo>(nodeId, op, { user: relayUser, input: { ...created, invites: [], hostProfile }, invites })");
   assert.ok(iGone > 0 && iHeld > iGone && iCreate > iHeld, JSON.stringify({ iGone, iHeld, iCreate }));
   //  담당을 바꾸는 중인 대화만 예외다(#6933) — 옛 담당의 프로세스가 살아 있으면 강제로도 겹쳐 띄우지 않는다.
-  const asks = "if (mappedNodeId && (history.pending || !(req.query.force === \"1\" || req.query.force === \"true\"))) {";
+  const asks = "if (mappedNodeId && (history.pending || !force)) {";
   const block = routes.slice(routes.lastIndexOf(asks, iHeld), iCreate);
-  assert.ok(block.startsWith(asks), "force 면 묻지 않는다");
+  assert.ok(block.startsWith(asks) && routes.lastIndexOf("const force = req.query.force === \"1\" || req.query.force === \"true\";", iGone) > 0, "force 면 묻지 않는다");
   assert.match(block, /throw new HttpError\(409, heldRestoreMessage\(id, holder\), \{ body: \{ canForce: true, heldBy: holder \} \}\)/);
 });

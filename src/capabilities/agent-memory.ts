@@ -192,7 +192,7 @@ export const agentMemoryCapabilities: Capability[] = [
   },
   {
     name: "agent_default", title: "웍스의 기본 담당",
-    description: "담당을 정하지 않은 대화와 메신저 요청을 맡을 에이전트를 확인하거나 고른다. 열려 있는 대화는 다시 열 때 바뀐다. 기억을 검토하는 리더는 그대로다.",
+    description: "담당을 정하지 않은 새 대화와 메신저 요청을 맡을 에이전트를 확인하거나 고른다. 이미 연 대화는 지금 담당이 계속 맡고, Claude Code와 Codex 대화는 다시 열 때 새 담당이 문답을 이어받는다. 기억을 검토하는 리더는 그대로다.",
     scope: "admin", gate, input: defaultInput, strictInput: true,
     expose: { mcp: false, rest: [
       { method: "GET", paths: ["/api/ui/record/default-agent"], parse: () => ({}) },

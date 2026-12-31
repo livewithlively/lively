@@ -17,6 +17,7 @@ import { activeConversationMember, agentContextMd, agentSkillOf, resolveSessionA
 import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { openerApp } from "../apps/session-apps.js";
+import { supportsSessionIsolation } from "../agent-runtime/session-asset-plan.js";
 import { directConversation, directPersonRequest, matchesSessionHarness, personalMemoryCaller } from "./session-agent-access.js";
 
 async function requireOn(): Promise<void> {
@@ -132,7 +133,7 @@ const sessionAgentDetach: Capability = {
 const sessionAgent: Capability = {
   name: "session_agent",
   title: "이 세션의 에이전트",
-  description: "이 대화 세션에 붙은 에이전트와 그 맥락 글(context_md)을 다시 읽는다 — 긴 대화가 요약돼 처음 받은 글이 흐려졌을 때. 지정하지 않으면 웍스 기본 담당을 따른다. 그사이 기본 담당이 바뀌었으면 next_agent 로 알리고, 대화를 다시 열 때 그 담당이 이어받는다. "
+  description: "이 대화 세션에 붙은 에이전트와 그 맥락 글(context_md)을 다시 읽는다 — 긴 대화가 요약돼 처음 받은 글이 흐려졌을 때. 지정하지 않으면 웍스 기본 담당을 따른다. 기본 담당이 바뀌어도 이미 연 대화는 지금 담당이 계속 맡고, 다시 열 때 문답을 이어받을 담당이 있으면 next_agent 로 알린다. "
     + "skill 을 주면 그 에이전트의 스킬 하나의 전문을 돌려준다(맥락 글에는 길면 잘려 실린다).",
   scope: "memory",
   mutates: false,
@@ -167,13 +168,15 @@ const sessionAgent: Capability = {
     }
     if (recoveryOnly) throw new HttpError(409,"대화의 담당이나 상태가 바뀌었습니다. 다시 확인해 주세요.");
     const app = await openerApp(session);
-    const turned = held && !row?.appId && !state?.read_only && !state?.incognito ? await resolveSessionAgent(null,member) : null;
+    // 문답만 넘길 수 없는 대화는 다시 열어도 지금 담당이 맡는다.
+    const follows = held && !!state && supportsSessionIsolation(state.harness) && !row?.appId && !state.app_id && !state.read_only && !state.incognito;
+    const turned = follows ? await resolveSessionAgent(null,member) : null;
     const next = turned?.usable && turned.key!==key
       ? (await itemsPool.query("SELECT key,name FROM agent WHERE key=$1",[turned.key])).rows[0] : null;
     const opened = { ...(app ? { app } : {}), ...(next ? { next_agent:next } : {}) };
     if (!key) return { session, ...opened, agent:null, default:true, usable:false, note:"이 웍스의 기본 담당이 아직 없습니다." };
     if (!usable) return { session, ...opened, agent: { key }, default: followsDefault, usable: false,
-      note: followsDefault ? "기본 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 이 대화는 담당 없이 본인 권한으로 이어집니다."
+      note: followsDefault ? (held ? "이 대화를 맡아 온 담당이" : "기본 담당이") + " 멈췄거나 대화 요청이 허용되지 않았습니다. 이 대화는 담당 없이 본인 권한으로 이어집니다."
         : "이 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 담당을 확인해 주세요." };
     const a = (await itemsPool.query(`SELECT key, name, stage FROM agent WHERE key = $1`, [key])).rows[0] as { key: string; name: string; stage: string } | undefined;
     if (pending) throw new HttpError(403,"대화를 연 사람만 새 담당을 확인할 수 있습니다.");

@@ -1,8 +1,10 @@
-// 웍스의 기본 담당을 관리자가 고른다(#7056). 담당을 정하지 않은 대화와 메신저 요청을 맡는다.
-//  담당을 저장한 대화는 그 담당으로 이어가고 다시 열 때 바뀐 담당이 맡는다(session-agent.ts). 직접 고른 담당은 그대로다.
+// 웍스의 기본 담당을 관리자가 고른다(#7056). 담당을 정하지 않은 새 대화와 메신저 요청을 맡는다.
+//  라이블리에서 이미 연 대화는 지금까지의 담당이 계속 맡고, 문답만 넘길 수 있는 대화는 다시 열 때 바뀐 담당이 이어받는다(session-agent.ts). 직접 고른 담당은 그대로다.
 //  기억을 검토하는 리더는 따라 바뀌지 않는다. 정한 적이 없으면 종전 기본 담당을 리더로 적어 둔다.
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
+import { needColumn } from "../../db/column-ready.js";
+import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { HttpError } from "../../http-error.js";
 import { auditOrgContent } from "../content-audit.js";
 import { effectiveRequesters } from "./agent-spec.js";
@@ -30,6 +32,20 @@ export async function defaultAgentSettings(db: Db = itemsPool): Promise<DefaultA
   return shown(await read(db));
 }
 
+/** 담당을 저장하지 않은 대화에 지금까지의 기본 담당을 적는다. 적지 않으면 다음 요청부터 바뀐 담당이 이전 담당의 글과 기억이 실린 원문을 이어받는다.
+ *  담당을 직접 고른 대화에는 적지 않는다. 라이블리가 열지 않은 대화(discovered)에도 적지 않는다. 담당의 개인 기억이 실리지 않고 다시 여는 자리도 없다. */
+async function holdOpenConversations(db: Db, agent: string): Promise<void> {
+  await needColumn("org_session_state", "held_agent", db);
+  const at = [agent, currentWorkspaceId()];
+  await dataStores.agents(db).query(`UPDATE org_session_state s SET held_agent=$1
+    WHERE s.tenant_id=$2 AND s.held_agent IS NULL AND s.superseded_by IS NULL AND NOT s.discovered
+      AND NOT EXISTS (SELECT 1 FROM org_session_agent g WHERE g.session_id=s.id AND g.member_id=s.owner AND g.detached_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM org_session_assets a WHERE a.tenant_id=s.tenant_id AND a.session_id=s.id AND a.member_id=s.owner)`, at);
+  await dataStores.agents(db).query(`UPDATE org_session_assets a SET applied=applied||jsonb_build_object('heldBy',$1::text)
+    WHERE a.tenant_id=$2 AND a.agent_key IS NULL AND NOT a.applied ? 'heldBy' AND NOT a.applied ? 'agentHandoff'
+      AND NOT EXISTS (SELECT 1 FROM org_session_agent g WHERE g.session_id=a.session_id AND g.member_id=a.member_id AND g.detached_at IS NULL)`, at);
+}
+
 /** was — 화면이 보고 있던 기본 담당. 그사이 다른 관리자가 바꿨으면 덮어쓰지 않는다. */
 export async function setDefaultAgent(member: string, choice: { agent: string; was: string | null }): Promise<DefaultAgentSettings> {
   return withTx(async db => {
@@ -41,6 +57,8 @@ export async function setDefaultAgent(member: string, choice: { agent: string; w
     if (now?.key === next.key) return shown({ agents, now });
     if (now) await dataStores.agents(db).query(`INSERT INTO agent_memory_leadership(key,leader_id,target_ids,version,updated_by)
       VALUES ('leader',$1,NULL,1,$2) ON CONFLICT (tenant_id,key) DO NOTHING`, [now.agent_id, member]);
+    // 대화를 다시 여는 쪽도 대화를 잠근 다음에 기본 담당을 읽는다. 순서가 다르면 서로 기다린다.
+    if (now) await holdOpenConversations(db, now.key);
     const set = [next.id, next.like_member ?? true, member];
     const updated = await dataStores.agents(db).query(`UPDATE agent_default SET agent_id=$1,source='chosen',like_member=$2,change_request_id=NULL,set_by=$3,set_at=now() WHERE id=1`, set);
     if (!updated.rowCount) await dataStores.agents(db).query(`INSERT INTO agent_default(id,agent_id,source,like_member,set_by) VALUES (1,$1,'chosen',$2,$3)`, set);

@@ -228,6 +228,10 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  수명: sweep 이 관측할 때마다 덮어쓴다(관측 못 한 세션은 **안 건드린다** — 모름을 덮으면 안다가 모름이 된다). 판이 새로 서면(upsert) 지운다.
   //  우선순위: end_note.why 가 있으면 그게 이긴다(끝낸 자리가 적은 확정 사실). 이 칸은 end_note 가 빌 때의 폴백이다. NULL = 아직 한 번도 관측 못 함.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS last_run_state JSONB;`);
+  // #6933 — 웍스의 기본 담당이 바뀌기 전에 연 대화를 계속 맡는 담당(에이전트 key). 담당을 저장하지 않은 대화는 기본 담당을 따르므로, 적어 두지 않으면
+  //  다음 요청부터 바뀐 담당이 이전 담당의 글과 기억이 실린 원문을 그대로 이어받는다. 기본 담당을 바꿀 때 적는다(v6/record/default-agent-choice.ts).
+  //  실행 설정을 저장한 대화는 거기에 담당이 있어(org_session_assets) 이 칸을 읽지 않는다. NULL = 지금의 기본 담당을 따른다.
+  await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS held_agent TEXT;`);
   // #6915 — 서버가 붙인 리브 세션의 옛 이름을 지금 이름으로. 글자가 똑같은 것만 고친다(사람이 지은 이름은 안 맞는다). 멱등.
   for (const [was, now] of Object.entries(OLD_LIV_LABELS)) await pool.query("UPDATE org_session_state SET label=$2 WHERE label=$1", [was, now]);
 

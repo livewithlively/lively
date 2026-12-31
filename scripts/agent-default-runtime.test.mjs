@@ -39,7 +39,8 @@ await checkScreen('웍스 기본 담당', "export * from './apps/builtin/agent-r
   click(root, '저장');
   await until(dialog, '확인 창');
   const said = dialog().textContent;
-  check(/새 대화와 메신저 요청/.test(said) && /Claude Code·Codex 대화는 다시 열 때, 그 밖의 대화는 다음 요청부터 바뀝니다/.test(said) && /요청할 수 없는 구성원은 담당 없이/.test(said), '바뀌는 것을 저장 전에 알린다: ' + said);
+  check(/새 대화와 메신저 요청/.test(said) && /이미 연 대화는 지금 담당이 계속 맡습니다/.test(said) && /Claude Code·Codex 대화는 다시 열 때 새 담당이 문답을 이어받습니다/.test(said) &&
+    /터미널에서 직접 연 대화는 다음 요청부터/.test(said) && /요청할 수 없는 구성원은 담당 없이/.test(said), '바뀌는 것과 그대로인 것을 저장 전에 알린다: ' + said);
   click(dialog(), '취소');
   await until(() => !dialog() && !pick().disabled, '취소');
   check(writes.length === 0 && pick().value === 'survey', '취소하면 저장하지 않는다');

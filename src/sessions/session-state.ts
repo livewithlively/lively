@@ -608,7 +608,7 @@ export async function getSessionState(id: string): Promise<SessionState | undefi
 }
 
 // 입력을 받거나 담당을 바꿀 때 한쪽이 먼저 시작했으면 같은 대화의 다른 쪽에서 결과를 재확인한다.
-const promptWorkspace = () => currentTenant()?.id ?? SINGLE_TENANT_ID;
+const promptWorkspace = () => boundTenantId() ?? SINGLE_TENANT_ID; // 실행 설정(session-asset-access.ts)과 같은 기준
 const promptKey = (session: string) => JSON.stringify(["prompt", promptWorkspace(), session]);
 
 export const reopenForAgent = () => new HttpError(409,

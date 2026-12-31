@@ -168,8 +168,13 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     await sql(`INSERT INTO org_app_grant(app_id,member_id,tools) VALUES ('project-files','alpha','["store_*"]')`);
     const revoke=flag=>sql(`UPDATE org_app_grant SET revoked_at=CASE WHEN $1::boolean THEN now() END
       WHERE member_id='alpha' AND app_id='project-files'`,[flag]);
+    // 초대받은 사람이 먼저 붙인 앱이다. 대화를 연 사람이 같은 앱을 골라도 대화 설정이 저장되어야 한다.
+    await sql("INSERT INTO org_session_app(session_id,app_id,member_id,instruction_receipt) VALUES($1,'project-files','beta','앞사람에게 전달함')",[id]);
     await inT(async()=>updateSessionSettings(user,{session_id:id,revision:(await readPreferences(id,"alpha")).revision,
       session_assets:{apps:["project-files"]}}));
+    const joinedApp=(await sql("SELECT member_id,detached_at,instruction_receipt AS told FROM org_session_app WHERE session_id=$1 AND app_id='project-files'",[id]))[0];
+    chk("★ 초대받은 사람이 붙인 앱을 대화를 연 사람이 고르면 설정이 저장되고 안내를 새로 받는다",
+      joinedApp?.member_id==="alpha" && joinedApp.detached_at===null && joinedApp.told===null,joinedApp);
     const change=agent=>inT(()=>sessionAgentCapabilities.find(c=>c.name===(agent?"session_agent_attach":"session_agent_detach"))
       .handler({session:id,agent},user,{source:"web",session:id}));
     const assignment=async()=>({preferences:(await inT(()=>readPreferences(id,"alpha"))).revision,

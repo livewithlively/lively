@@ -22,7 +22,9 @@ import type { AgentHandoff } from "./session-agent-handoff.js";
 export interface Stored extends SessionBinding {
   selection: AssetSelection;
   applied: SessionAssetChoice & { apps?: SessionAppState[]; installations?: Record<string,string>; fileKeys?: string[]; endOwnerVerified?: boolean; restartRequired?:boolean; liveSelection?:boolean;
-    agentHandoff?: AgentHandoff; agentBoundary?: true };
+    agentHandoff?: AgentHandoff; agentBoundary?: true;
+    /** 이 대화를 맡은 담당이 쉬거나 요청을 받을 수 없어 담당 없이 고른 설정이다. 담당은 바뀌지 않았고, 돌아오면 이어서 맡는다. */
+    heldBy?: string };
   agentKey: string | null;
   appId: string | null;
   ended: boolean;

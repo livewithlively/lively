@@ -138,7 +138,7 @@ import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — �
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, nodeTranscriptStat, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
 import { inheritSessionTask, sessionTaskIdsFor } from "../v6/session-task.js";
-import { restoreModelPlan, resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";
+import { freshRequested, restoreModelPlan, resumePlan, resumedKind, freshInsteadOfPicker, type ResumeCheck } from "./resume-plan.js";
 import { checkResumeTranscript, type ResumeCheckDeps } from "./resume-check.js";   // #6302 — 이어받을 대화가 그 기계에 있나(세 값 판정의 몸통)   // #3870 — 이어받기 인자 결정(순수·엣지 표 시험)
 import { claudeProjectsDirExact } from "./terminal-transcript.js";   // #3870 — 규약으로 폴더를 정확히 짚을 수 있나
 
@@ -2305,7 +2305,7 @@ const missingAgentCopy = () => new HttpError(409, "새 담당에게 넘길 대�
 // 이전 실행이 꺼졌음이 확인된 뒤, 어떤 실행기에도 원본 번호를 건네기 전에 한 번만 문답을 옮긴다.
 // 실행기가 뜨지 못해도 다음 시도는 장부에 저장한 같은 사본을 쓴다.
 async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nodeId: string, mapped: string | null,
-    pending?: AgentHandoff): Promise<string | null> {
+    pending: AgentHandoff | undefined, body: unknown): Promise<string | null> {
   if (!pending) return mapped;
   if (pending.prepared) {
     if (mapped !== pending.prepared) throw new HttpError(409, "새 담당에게 넘길 대화 번호가 달라졌습니다. 대화를 다시 확인해 주세요.");
@@ -2326,7 +2326,8 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
     throw error;
   }
   // codex 는 이어 열 때 기록에 적힌 모델로 뜨는데 문답만 담은 사본에는 그 기록이 없다. 원래 대화에서 마지막에 쓴 값을 설정으로 넘긴다.
-  if (st.harness === "codex" && next.last.model) st.flags = { ...st.flags, "--model": next.last.model, "--effort": next.last.effort };
+  //  방금 고른 모델로 다시 여는 요청이면 고른 값을 그대로 쓴다.
+  if (st.harness === "codex" && next.last.model && !freshRequested(body)) st.flags = { ...st.flags, "--model": next.last.model, "--effort": next.last.effort };
   if (!st.flags["--effort"]) delete st.flags["--effort"];
   await saveConverted(st, nodeId, st.harness, st.harness, labelOf, mapped, next, st.flags, pending);
   st.claude_session_id = next.convId;
@@ -2335,22 +2336,22 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
 }
 
 /** 이어 열 대화 번호를 정한다. 기본 담당을 따르는 대화를 연 사람이 다시 열면 그사이 바뀐 기본 담당에게 문답을 넘기고,
- *  넘기지 못하면 열 때의 담당으로 그대로 연다. follow 는 이전 실행이 꺼진 것을 확인했고 사람이 강제로 열지 않았다는 뜻이다. */
+ *  넘기지 못하면 지금까지의 담당으로 그대로 연다. follow 는 이전 실행이 꺼진 것을 확인했고 사람이 강제로 열지 않았다는 뜻이다. */
 async function continueConversation(st: SessionState, requester: LivelyUser, nodeId: string, mapped: string | null,
-    history: Awaited<ReturnType<typeof agentHistory>>, follow: boolean) {
+    history: Awaited<ReturnType<typeof agentHistory>>, follow: boolean, body: unknown) {
   const owner = { userId: st.owner } as LivelyUser;
-  if (follow && !history.pending && idOf(requester) === st.owner) {
+  if (follow && !history.pending && idOf(requester) === st.owner && (!nodeId || nodeSupports(nodeId, "sessionAssetsV2"))) {
     const { followDefaultAgent } = await import("../agent-runtime/session-settings.js");
     const undo = await followDefaultAgent(requester, st.id);
     if (undo) try {
       const next = await agentHistory(st, st.owner);
-      return { history: next, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, next.pending) };
+      return { history: next, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, next.pending, body) };
     } catch (err) {
       if (!await undo()) throw err;
-      logger.warn({ err, id: st.id }, "restore: 바뀐 기본 담당에게 문답을 넘기지 못해 열 때의 담당으로 연다");
+      logger.warn({ err, id: st.id }, "restore: 바뀐 기본 담당에게 문답을 넘기지 못해 지금까지의 담당으로 연다");
     }
   }
-  return { history, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, history.pending) };
+  return { history, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, history.pending, body) };
 }
 
 function registerRestoreReportRoutes(app: express.Express, auth: express.RequestHandler): void {
@@ -2471,7 +2472,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       }
       // #3870 — 종전엔 여기서 **확인 없이** 그 id 로 `--resume` 을 걸었다(위 머리말의 «노드에 있어 존재 확인을 못 한다»).
       //  세션호스트 노드는 같은 멤버 홈을 보므로 확답이 나온다 — 없으면 피커가 아니라 **새 대화**다(resumeTranscriptCheck 머리말).
-      ({ history, mapped: mappedNodeId } = await continueConversation(st, u, nodeId, mappedNodeId, history, !force));
+      ({ history, mapped: mappedNodeId } = await continueConversation(st, u, nodeId, mappedNodeId, history, !force, req.body));
       const nodeCheck: ResumeCheck = mappedNodeId ? await resumeTranscriptCheck(id, st, mappedNodeId, nodeId) : "unknown";
       if (history.hideOriginals && nodeCheck === "absent" && !await neverUsed(st, mappedNodeId!)) throw missingAgentCopy();
       const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node", protectedHistory: history.hideOriginals }), req.body, mappedNodeId);
@@ -2525,12 +2526,12 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         try {
           if (created.assetScope) {
             const { carrySessionApps } = await import("../apps/session-apps.js");
-            const { carrySessionAgents, effectiveSessionAgentOf } = await import("../v6/record/session-agent.js");
+            const { carrySessionAgents, keepsSessionSelection } = await import("../v6/record/session-agent.js");
             carried = await stageSessionCarry(id, pre.id, carrySessionApps, carrySessionAgents);
             if (history.hideOriginals) {
               const { getStored } = await import("../agent-runtime/session-asset-access.js");
               const assigned = await getStored(pre.id);
-              if (!assigned || assigned.agentKey !== await effectiveSessionAgentOf(pre.id, owner))
+              if (!assigned || !await keepsSessionSelection(pre.id, owner, assigned.agentKey))
                 throw new HttpError(409, "새 담당을 확인하지 못했습니다. 담당의 활동 상태와 권한을 확인한 뒤 다시 열어 주세요.");
             }
           }
@@ -2629,10 +2630,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   훅 보고 때 경로·id 일치를 강제했고, 여기선 그 하네스의 id 규약으로 한 번 더 거른다). 종전엔 컬럼이 한 번
     //   null 이 되면 그 세션은 **영구 picker** 였다(매핑을 되찾을 길이 없었다).
     if (history.pending && goneVerdict !== true) throw new HttpError(409, "이전 담당의 실행이 끝났는지 확인한 뒤 다시 열어 주세요.");
-    const continued = await continueConversation(st, u, "", st.claude_session_id ||
-      convIdFromTranscriptPath(st.harness, st.transcript_path), history, goneVerdict === true);
-    const mappedId = continued.mapped;
-    history = continued.history;
+    const sourceId = st.claude_session_id || convIdFromTranscriptPath(st.harness, st.transcript_path);
     // ★ #3891 — **이 대화를 이미 이어 도는 세션이 있으면 새로 만들지 않고 그리로 잇는다.**
     //  복원은 판(하네스)이 뜬 뒤 뒷정리 전에 끊길 수 있다 — 실측 2026-09-11 08:45:00Z: 롤이 게이트웨이를 SIGTERM 한
     //  15ms 뒤 새 세션(d78e541c)의 메타 relay 가 죽어 요청이 실패했다. 새 세션은 떠 있는데 옛 행엔 이정표가 없어
@@ -2641,9 +2639,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  그 세션은 태어날 때 이 대화 id 를 받는다(createSession carryConv) — 그래서 끊겨도 여기서 대화로 찾아진다.
     //  ⚠ 확답만 믿는다(adoptVerdict): 산 것이 있으면 잇고, **모르면 만들지 않는다**(force 면 사람이 고른 대로 만든다).
     //  ⚠ 옛 id 자신의 생사는 바로 위에서 이미 갈랐다(살아 있으면 already) — 이 판정은 그 뒤다.
-    if (mappedId) {
+    const joinRunning = async (conv: string): Promise<boolean> => {
       //  ⚠ 후보를 **못 물었으면** «없다» 가 아니라 «모른다» 다 — 확답 규칙 그대로 만들지 않는다(force 면 사람이 고른 대로).
-      const peers = await conversationPeers(id, mappedId, st.owner).catch(() => null);
+      const peers = await conversationPeers(id, conv, st.owner).catch(() => null);
       if (peers === null && !force) {
         throw stateUnknownRestore("이 대화를 다른 세션에서 이미 실행 중인지 확인하지 못했습니다.");
       }
@@ -2663,9 +2661,17 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         logger.info({ id, adopted: adopt.id }, "restore: 같은 대화를 이미 도는 세션으로 잇는다(#3891 — 끊긴 복원의 뒷정리)");
         //  응답은 이정표(superseded) 갈래와 **같은 모양**이다 — 화면은 이미 그 모양을 «옮겨 간다» 로 읽는다(resumeSession).
         res.json({ ok: true, already: true, id: adopt.id, movedTo: adopt.id });
-        return;
       }
-    }
+      return adopt.kind === "adopt";
+    };
+    //  바뀐 기본 담당에게 문답을 넘기면 대화 번호가 바뀐다. 그 전에 지금 번호로 찾아야 이미 도는 대화를 옮기지 않는다.
+    //   담당을 바꿔 두고 다시 열기를 기다리던 대화는 새 담당의 사본을 이미 열었을 수 있으므로 넘긴 뒤의 번호로 찾는다.
+    const waiting = !!history.pending;
+    if (!waiting && sourceId && await joinRunning(sourceId)) return;
+    const continued = await continueConversation(st, u, "", sourceId, history, goneVerdict === true, req.body);
+    const mappedId = continued.mapped;
+    history = continued.history;
+    if (waiting && mappedId && await joinRunning(mappedId)) return;
     //  #3870 — 판정을 두 값에서 **세 값**으로(resumeTranscriptCheck 머리말). 종전의 «있다» 는 그대로 정밀 복원이고,
     //   «없다» 는 이제 피커가 아니라 새 대화다 — 그 폴더의 대화가 이 기계에 한 건도 없으면 피커는 빈 화면이라
     //   사람이 거기서 빠져나올 수 없다. «모른다» 만 종전대로 피커로 간다(사람이 눈으로 고를 기회를 뺏지 않는다).

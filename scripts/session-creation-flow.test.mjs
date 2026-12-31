@@ -184,8 +184,8 @@ for (const [host, body] of Object.entries(restoreSteps)) {
               undo.push(async () => { calls.push(['rollback-agent', to]); });
               return 1;
             },
-            effectiveSessionAgentOf: async (sid, uid) => {
-              assert.equal(sid, next); assert.equal(uid, member); return 'reviewer';
+            keepsSessionSelection: async (sid, uid, agent) => {
+              assert.equal(sid, next); assert.equal(uid, member); return agent === 'reviewer';
             },
           },
           logger: { error() {}, warn() {} }, currentTenant: () => ({ id: 'w' }), PRIMARY_TENANT_ID: 'primary',

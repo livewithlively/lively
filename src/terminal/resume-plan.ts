@@ -79,7 +79,8 @@ export function freshInsteadOfPicker(plan: ResumePlan, body: unknown, mappedId?:
   return mappedId ? { resume: mappedId } : {};
 }
 
-function freshRequested(body: unknown): boolean {
+/** 방금 고른 설정으로 다시 여는 요청인가. */
+export function freshRequested(body: unknown): boolean {
   return !!body && typeof body === "object" && (body as { fresh?: unknown }).fresh === true;
 }
 

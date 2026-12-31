@@ -276,6 +276,8 @@ interface Handoff {
   previousId: string;
   row: Stored | null;
   apps: string[];
+  /** 원래 대화를 맡았지만 지금은 쉬는 담당. */
+  heldBy?: string | null;
 }
 
 /** 전환은 원래 대화를 종료하지 않는다. 새 신원으로 확인한 출처·판과 앱만 별도로 연결한다. */
@@ -297,7 +299,8 @@ export async function handoffSessionAssets(input: PrepareAssets & { previousId: 
       if (app.state === "connected") apps.push(app.id);
     }
   } else if (row?.selection.apps?.includes(input.appId)) apps.push(input.appId);
-  return applySessionAssets(input, { previousId, row, apps });
+  const { key, usable, held } = await (await import("../v6/record/session-agent.js")).sessionAgentState(previousId, memberId);
+  return applySessionAssets(input, { previousId, row, apps, heldBy: held && !usable ? key : null });
 }
 
 async function checkIssuedSession(preissued: PrepareAssets["preissued"], sessionId: string, memberId: string) {
@@ -359,6 +362,7 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   const row: Stored = { workspaceId: plan.workspaceId, sessionId: plan.sessionId, memberId, runId, revision: plan.revision,
     harness, agentKey, appId: appId ?? null, selection, applied, ended: false };
   applied.installations = snapshot;
+  if (from?.heldBy && !agentKey) applied.heldBy = from.heldBy;
   const apps = selection.apps ?? from?.apps ?? [];
   applied.apps = await Promise.all(apps.map(id => appState(id, { userId: memberId, scopes: member.scopes }, true, selection, row)));
   if (applied.apps.some(a => a.state !== "connected")) throw denied();
@@ -501,6 +505,9 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
     row.applied = { ...row.applied, ...selectSessionAssets(row, available, selection, harness, true) };
     row.selection = selection;
     row.agentKey = restore?.key ?? null;
+    // 쉬는 동안에도 이 대화는 그 담당의 것이다. 남기지 않으면 그사이 바뀐 기본 담당이 원문을 그대로 이어받는다.
+    if (release) row.applied.heldBy = source.agentKey!;
+    else delete row.applied.heldBy;
   }
   const present = liveAssets(row, available, true);
   const scope = prepared(row, available, present);

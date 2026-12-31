@@ -563,6 +563,8 @@ async function run() {
     await until(() => panel()?.querySelector('select'), '바뀐 기본 담당 읽기');
     const text = panel().textContent, press = () => [...panel().querySelectorAll('button')].find(b => b.textContent === '다시 열기').click();
     check(/현재 담당\s*검토 담당/.test(text) && text.includes('바뀐 기본 담당 · 리브') && panel().querySelector('select').value === '', '지금 담당과 다시 열 때 이어받을 담당을 함께 표시: ' + text);
+    const lines = [...panel().querySelector('select').options].map(o => o.value + '=' + o.label);
+    check(lines[0] === '=담당 · 검토 담당' && lines[1] === 'liv=기본 담당 · 리브' && lines.filter(l => l.includes('검토 담당')).length === 1, '고르지 않으면 지금 담당이고 바뀐 기본 담당은 따로 고른다: ' + lines);
     press();
     await until(() => panel()?.textContent.includes('답변을 마친 뒤 대화를 다시 여세요'), '진행 중이면 까닭을 알린다');
     press();

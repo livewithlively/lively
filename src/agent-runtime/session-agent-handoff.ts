@@ -112,7 +112,7 @@ async function checkUnused(db: Db, s: SessionState, mapped: string | null, reope
   if (busy || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
       AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3),$2)
     UNION ALL SELECT 1 FROM org_session_state WHERE $5::boolean AND tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
-    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT ($5::boolean AND status='queued' AND attempts=0)
+    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT (status='queued' AND attempts=0)
     UNION ALL SELECT 1 FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2
       AND (conv_uuid IS DISTINCT FROM $4 AND NOT $5::boolean OR continues IS NOT NULL)
     UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND bytes>0 AND (session_id IN ($2,$4)

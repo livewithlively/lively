@@ -132,8 +132,9 @@ const lockTurn = async (c: Db, root: string) => {
   await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify(["turn",currentWorkspaceId(),root])]);
 };
 
-/** 복원된 대화도 원래 입력을 여는 줄에 선다. 배달 중인 요청은 이전 담당에게 보낸 상태일 수 있다. */
-export async function lockAgentChange(c:Db, session:string, owner:string): Promise<boolean> {
+/** 복원된 대화도 원래 입력을 여는 줄에 선다. 배달 중인 요청은 이전 담당에게 보낸 상태일 수 있다.
+ * reopening은 꺼진 것을 확인한 대화를 다시 여는 중이라는 뜻이다. 아직 보내지 않은 글은 다시 연 담당이 받으므로 막지 않는다. */
+export async function lockAgentChange(c:Db, session:string, owner:string, reopening=false): Promise<boolean> {
   if (!await tryLockPromptChange(c,session)) return false;
   const entry=await single(c,"SELECT origin_id FROM session_entry WHERE session_id=$1 AND owner=$2",[session,owner]);
   const root=entry?.origin_id ?? session;
@@ -141,8 +142,9 @@ export async function lockAgentChange(c:Db, session:string, owner:string): Promi
   const busy=await single(c,`SELECT 1 FROM session_run_segment p JOIN session_run r ON r.id=p.run_id
     WHERE p.session_id=$1 AND r.owner=$2 AND p.ended_at IS NULL AND r.ended_at IS NULL
       AND r.state IN ('running','waiting')
-    UNION ALL SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status IN ('queued','sending')
-    LIMIT 1`,[session,owner]);
+      AND NOT ($3::boolean AND EXISTS (SELECT 1 FROM org_session_outbox o WHERE o.id=(r.settings->>'outbox')::bigint AND o.status='queued'))
+    UNION ALL SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND (status='sending' OR status='queued' AND NOT $3::boolean)
+    LIMIT 1`,[session,owner,reopening]);
   return !busy;
 }
 

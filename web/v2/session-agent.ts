@@ -91,8 +91,11 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     // 기본 담당을 따르는 대화는 그 담당이 멈춰도 본인 권한으로 이어진다. 막힌 것은 직접 고른 담당뿐이다.
     const bare = unusable && current.default && !current.handoff_pending;
     const name = bare ? '없음' : unusable ? '요청 불가' : active?.name || '기본 담당';
+    // 기본 담당이 바뀌어도 열려 있던 대화는 지금까지의 담당이 맡는다. 요청할 수 있는 담당 가운데 기본 담당이 아닌 에이전트가 맡고 있으면 그 상태다.
+    const kept = current.default && (assigned ? assigned !== base : !!base && !!current.agent && current.agent.key !== base.key);
     const why = !unusable ? null : notice('warn', bare
-      ? (current.agent ? '기본 담당에게 지금은 요청할 수 없습니다.' : '이 워크스페이스에 기본 담당이 없습니다.') + ' 이 대화는 담당 없이 본인 권한으로 이어집니다.'
+      ? (kept ? '이 대화를 맡아 온 담당에게 지금은 요청할 수 없습니다.' : current.agent ? '기본 담당에게 지금은 요청할 수 없습니다.'
+        : '이 워크스페이스에 기본 담당이 없습니다.') + ' 이 대화는 담당 없이 본인 권한으로 이어집니다.'
       : '이전에 고른 담당에게 지금은 요청할 수 없습니다.');
     const archived = current.archived ?? !!actions.archived;
     const app = current.app;
@@ -179,6 +182,12 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
     const stale = unusable && !bare;
     if (stale) choices.unshift(['@unavailable', '요청 불가']);
+    // 첫 줄은 지금 맡고 있는 담당이고, 바뀐 기본 담당은 다른 에이전트처럼 고른다.
+    if (kept) {
+      const others = choices.slice(1).filter(([key]) => key !== assigned?.key);
+      choices.splice(0, choices.length, ['', assigned ? '담당 · ' + assigned.name : '담당 없음'],
+        ...(base ? [[base.key, '기본 담당 · ' + base.name] as Opt] : []), ...others);
+    }
     // 기본 담당을 직접 맡긴 대화도 목록에서는 같은 줄이다.
     const start = stale ? '@unavailable' : current.default || assigned === base ? '' : assigned!.key;
     const host = el('div', {});

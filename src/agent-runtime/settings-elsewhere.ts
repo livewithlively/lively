@@ -27,7 +27,7 @@ export const ELSEWHERE = {
   storage: other("실행 자리 배정", "위탁을 요청할 때 저장공간을 정합니다. 가속기는 고를 수 없습니다.", "delegate_run.need_disk_mb"),
   fallback: missing("실행 자리 전환", "대신 쓸 실행 도구나 컴퓨터의 순서를 정하는 설정은 아직 없습니다. AI 계정의 순서는 AI 계정에서 정합니다."),
   // 누가
-  defaultAgent: other("담당 확인", "관리자가 에이전트의 공통 설정에서 고릅니다. 열려 있는 대화는 다시 열 때 바뀝니다.", "agent_default.agent"),
+  defaultAgent: other("담당 확인", "관리자가 에이전트의 공통 설정에서 고릅니다. 이미 연 대화는 지금 담당이 계속 맡고, Claude Code와 Codex 대화는 다시 열 때 새 담당이 문답을 이어받습니다.", "agent_default.agent"),
   owner: other("담당 이관", "맡은 업무를 다른 에이전트에게 넘길 때 바뀝니다.", "agent_handover.successor"),
   accounts: other("AI 사용 계정 배정", "AI 계정에서 순서를 정하고 에이전트에 할당합니다.", "ai_account_order.ids", "ai_account_assign.agent"),
   account: other("AI 사용 계정 배정", "AI 계정에서 에이전트에 할당합니다. 업무마다 다른 계정을 고를 수는 없습니다.", "ai_account_assign.agent"),

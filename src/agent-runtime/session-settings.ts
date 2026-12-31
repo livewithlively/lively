@@ -12,7 +12,7 @@ import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
 import { toolAllowed } from "../apps/grant.js";
 import { bumpSessionContext, confirmSessionAgent, detachSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
-  resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
+  resolveSessionAgent, sessionAgentOf, sessionAgentState, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, splitChoices, type SessionChoices, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
 import { listProductsOff, saveProductsOff } from "../apps/session-apps.js";
@@ -37,9 +37,9 @@ export async function currentSessionSettings(user:LivelyUser,id:string) {
   const [state,member] = await Promise.all([getSessionState(id),getMember(user.userId)]);
   if (state?.owner !== user.userId || member?.state !== "active" || state.app_id || state.incognito || state.read_only ||
     state.superseded_by || state.exited_at || state.discovered || state.harness === "shell" || state.kind && !["human","auxiliary"].includes(state.kind)) throw denied();
-  const [saved,old,agentKey,off] = await Promise.all([readPreferences(id,state.owner),getStored(id),effectiveSessionAgentOf(id,state.owner),listProductsOff(id)]);
+  const [saved,old,agent,off] = await Promise.all([readPreferences(id,state.owner),getStored(id),sessionAgentState(id,state.owner),listProductsOff(id)]);
   if (old && (old.ended || old.memberId !== state.owner || old.appId || old.harness !== state.harness)) throw denied();
-  return {state,old,agentKey,view:{
+  return {state,old,agentKey:agent.usable ? agent.key : null,heldBy:agent.held && !agent.usable ? agent.key : null,view:{
     editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(old?.selection ?? {},off),
     restart_required:old?.applied.restartRequired === true,
   }};
@@ -167,8 +167,9 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
       SELECT $1,$2,$3 FROM org_app a WHERE a.tenant_id=$4 AND a.id=$2 AND a.enabled AND a.status='active'
        AND (EXISTS (SELECT 1 FROM org_app_grant g WHERE g.tenant_id=a.tenant_id AND g.app_id=a.id AND g.member_id=$3 AND g.revoked_at IS NULL)
          OR (a.org_grant IS NOT NULL AND EXISTS (SELECT 1 FROM org_member m WHERE m.tenant_id=a.tenant_id AND m.id=$3 AND m.kind='human' AND m.state='active')))
-      ON CONFLICT(tenant_id,session_id,app_id) DO UPDATE SET detached_at=NULL,member_id=EXCLUDED.member_id,attached_at=clock_timestamp()
-      WHERE org_session_app.member_id=EXCLUDED.member_id RETURNING app_id`,[sessionId,appId,memberId,workspaceId]);
+      ON CONFLICT(tenant_id,session_id,app_id) DO UPDATE SET detached_at=NULL,member_id=EXCLUDED.member_id,attached_at=clock_timestamp(),
+        instruction_receipt=CASE WHEN org_session_app.member_id=EXCLUDED.member_id THEN org_session_app.instruction_receipt END
+      RETURNING app_id`,[sessionId,appId,memberId,workspaceId]);
     if(!linked.rowCount) throw denied();
   }
 }
@@ -185,12 +186,13 @@ async function lockConversation(db:Tx,id:string,undo=false) {
 export async function updateSessionSettings(user:LivelyUser,change:SessionChange) {
   if (!change.session_assets && !change.session_settings) throw new HttpError(400,"바꿀 항목을 입력해 주세요.");
   const {session_id:id,session_settings:settings,session_assets:assets}=change;
-  const {state,agentKey,view,old}=await currentSessionSettings(user,id);
+  const {state,agentKey,heldBy,view,old}=await currentSessionSettings(user,id);
   if (view.revision!==change.revision) throw stale();
   const choices=applySessionPatch<SessionChoices>(view.session_assets,assets);
   if (user.sessionCredential) assertWithinSession(view.session_assets,choices);
   const {selection,off}=splitChoices(choices);
   const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,off,false) : old;
+  if (assets && row && heldBy) row.applied.heldBy=heldBy; // 쉬는 담당의 대화에서 설정을 고쳐도 다른 담당에게 넘어가지 않는다
   const saved=await withTx(async db=>{
     const owned=await lockConversation(db,id);
     if (owned?.owner!==state.owner || owned.harness!==state.harness) throw denied();
@@ -213,30 +215,36 @@ const inPerson=(user:LivelyUser) => !(user.sessionCredential || user.run || user
   user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface");
 
 /** 기본 담당을 따르는 대화를 연 사람이 다시 열 때, 그사이 바뀐 기본 담당에게 문답을 넘길 준비를 한다. 실행이 꺼진 것을 확인한 뒤에만 부른다.
- * 바뀌지 않았거나 지금 넘길 수 없으면 null이고 대화는 열 때의 담당이 계속 맡는다. 돌려준 함수는 문답을 옮기지 못했을 때 준비를 되돌린다. */
+ * 바뀌지 않았거나 지금 넘길 수 없으면 null이고 대화는 지금까지의 담당이 계속 맡는다. 돌려준 함수는 문답을 옮기지 못했을 때 준비를 되돌린다. */
 export async function followDefaultAgent(user:LivelyUser,id:string):Promise<(()=>Promise<boolean>) | null> {
-  const member=user.userId,old=await getStored(id);
-  if (!old?.agentKey || old.appId || old.memberId!==member || old.applied.agentHandoff || !supportsSessionIsolation(old.harness) ||
-      !inPerson(user) || await sessionAgentOf(id,member)) return null;
-  const choice=await resolveSessionAgent(null,member);
-  if (!choice.usable || choice.key===old.agentKey) return null;
+  if (!inPerson(user)) return null;
+  const member=user.userId;
+  const [old,initial,now,choice]=await Promise.all([getStored(id),getSessionState(id),sessionAgentState(id,member),resolveSessionAgent(null,member)]);
+  const harness=old?.harness ?? initial?.harness ?? "";
+  if (!now.held || !choice.usable || choice.key===now.key || !supportsSessionIsolation(harness) ||
+      old && (old.appId || old.memberId!==member || old.applied.agentHandoff)) return null;
   try {
-    const row=await reselect(user,id,old.harness,choice.key,old,{...old.selection},await listProductsOff(id),true,true);
+    const row=await reselect(user,id,harness,choice.key,old,{...old?.selection},await listProductsOff(id),true,true);
+    // 꺼진 하네스가 끝 보고를 남기지 못한 요청은 먼저 닫는다. 컴퓨터의 답을 기다리는 동안 잠금을 쥐지 않는다.
+    await (await import("./execution-watch.js")).settleTurns(id,member);
     const ready=await withTx(async db=>{
       const state=await lockConversation(db,id,true);
-      if (state?.owner!==member || state.harness!==old.harness || !await confirmSessionAgent(db,member,choice)) return false;
+      if (state?.owner!==member || state.harness!==harness || !await confirmSessionAgent(db,member,choice)) return false;
       const {lockAgentChange}=await import("./session-ledger.js");
-      if (!await lockAgentChange(db,id,member)) return false;
-      row.applied.agentHandoff={from:old.agentKey,followedDefault:true,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state))};
+      if (!await lockAgentChange(db,id,member,true)) return false;
+      row.applied.agentHandoff={from:now.key,followedDefault:true,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state))};
       await storeSelection(db,old,row,false);
       return true;
     });
     if (!ready) return null;
     forgetSessionAgentSection(id,member);
+    const mine=[workspace(),id,member,row.applied.agentHandoff];
     return async()=>{
-      const undone=await dataStores.agents(itemsPool).query(`UPDATE org_session_assets SET agent_key=$4,selection=$5,applied=$6
-        WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND applied->'agentHandoff'=$7::jsonb`,
-        [workspace(),id,member,old.agentKey,old.selection,old.applied,row.applied.agentHandoff]);
+      const undone=old ? await dataStores.agents(itemsPool).query(`UPDATE org_session_assets SET agent_key=$5,selection=$6,applied=$7
+        WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND applied->'agentHandoff'=$4::jsonb`,
+        [...mine,old.agentKey,old.selection,old.applied])
+        : await dataStores.agents(itemsPool).query(`DELETE FROM org_session_assets
+        WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND applied->'agentHandoff'=$4::jsonb`,mine);
       forgetSessionAgentSection(id,member);
       return !!undone.rowCount;
     };

@@ -57,7 +57,8 @@ export async function openConversationSession(input: CreateInput, member: string
     }
   }
   return withInitialAgent(input,member,node,async () => {
-    const [guide, agentKey] = await Promise.all([readGuide(),input.agentKey ?? conversationAgent(pre.id,member)]);
+    // 이어 여는 대화는 원래 대화를 맡고 있는 담당이 잇는다. 그사이 기본 담당이 바뀌었어도 원문을 새 담당에게 넘기지 않는다.
+    const [guide, agentKey] = await Promise.all([readGuide(),input.agentKey ?? conversationAgent(previousId ?? pre.id,member)]);
     let ceilings;
     if (input.sessionAssets?.tools !== undefined) {
       const { BearerVerifier } = await import("../auth/bearer.js");

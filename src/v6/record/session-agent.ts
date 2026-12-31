@@ -8,6 +8,7 @@ import type { MemoryDocument } from "../knowledge-memory.js";
 import { dataStores } from "../../db/data-stores.js";
 import type { PoolClient } from "pg";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
+import { columnReady } from "../../db/column-ready.js";
 import type { UndoSessionCarry } from "../../sessions/gateway-capabilities.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { rulesFor } from "../../org/store/harness-rules.js";
@@ -75,8 +76,21 @@ export async function carrySessionAgents(fromId: string, toId: string, undo?: Un
       });
       for (const row of r.rows) forgetSessionAgentSection(toId, row.member_id);
     }
+    await carryHeldAgent(fromId, toId);
     return r.rowCount ?? 0;
   } catch (e) { if (missing(e)) return 0; throw e; }
+}
+/** 담당을 직접 고르지 않은 대화를 맡던 담당도 같은 주인의 새 번호로 넘긴다. 새 번호에 실행 설정을 저장했으면 거기에 담당이 있어 이 값은 읽지 않는다. */
+async function carryHeldAgent(fromId: string, toId: string): Promise<void> {
+  const owner = (await itemsPool.query("SELECT owner FROM org_session_state WHERE id = $1", [fromId])).rows[0]?.owner as string | undefined;
+  const held = owner && await heldAgentOf(fromId, owner);
+  if (!held || !await columnReady("org_session_state", "held_agent")) return;
+  const { rowCount } = await dataStores.agents(itemsPool).query(
+    "UPDATE org_session_state SET held_agent = $3 WHERE id = $1 AND owner = $2 AND held_agent IS NULL", [toId, owner, held]);
+  if (!rowCount) return;
+  // 새 번호가 먼저 떠서 지금의 기본 담당으로 읽었을 수 있다. 다음 요청 때 담당의 글을 다시 보낸다.
+  forgetSessionAgentSection(toId, owner);
+  await bumpSessionContext(toId, owner);
 }
 /** 한 번도 뜨지 않은 세션 id 의 붙임을 지운다 — 새 id 복원이 넘긴 뒤 만들기가 실패했을 때(붙은 앱 걷기와 같은 자리). */
 export async function dropSessionAgents(sessionId: string): Promise<number> {
@@ -375,11 +389,13 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
   return out.join("\n");
 }
 
-/** 기본 담당을 따르는 대화를 열 때 저장한 담당. 저장하지 않은 대화면 null 이다. */
+/** 담당을 직접 고르지 않은 대화를 맡고 있는 담당. 실행 설정과 함께 저장하고, 설정을 저장하지 않은 대화에는 기본 담당이 바뀔 때 적는다.
+ *  둘 다 없으면 null 이고 지금의 기본 담당을 따른다. */
 async function heldAgentOf(sessionId: string, member: string): Promise<string | null> {
   try {
-    return ((await itemsPool.query("SELECT agent_key FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3",
-      [currentWorkspaceId(), sessionId, member])).rows[0]?.agent_key as string | undefined) ?? null;
+    return ((await itemsPool.query(`SELECT COALESCE(agent_key, applied->>'heldBy') AS held, 0 AS n FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3
+      UNION ALL SELECT to_jsonb(s)->>'held_agent', 1 FROM org_session_state s WHERE s.tenant_id=$1 AND s.id=$2 AND s.owner=$3 ORDER BY n LIMIT 1`,
+      [currentWorkspaceId(), sessionId, member])).rows[0]?.held as string | undefined) ?? null;
   } catch (e) { if (missing(e)) return null; throw e; }
 }
 

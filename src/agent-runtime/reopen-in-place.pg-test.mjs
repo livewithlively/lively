@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import express from "express";
 import { WebSocket } from "ws";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
@@ -15,9 +15,12 @@ process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 그 컴퓨터가 파일을 올
 const terminal = process.platform === "win32" ? "" : mkdtempSync(join(tmpdir(),"lively-session-gone-"));
 if (terminal) {
   process.env.TMUX_BIN=join(terminal,"tmux");
+  process.env.HOME=terminal; // 중앙이 읽고 쓰는 대화 기록도 시험용 폴더에 둔다
+  // 번호가 a11fe로 시작하는 세션만 중앙에서 돌고 있다.
   writeFileSync(process.env.TMUX_BIN,`#!/bin/sh
 case "$*" in
   *kill-session*) exit 0 ;;
+  *has-session*-a11fe*) exit 0 ;;
   *) echo "can't find session" >&2; exit 1 ;;
 esac
 `,{mode:0o700});
@@ -924,43 +927,112 @@ try {
     for (const [text,settings,why] of [["  ",{response:"짧게"},/요청문을 함께 입력/],["물음",{response:"가".repeat(501)},/./],["물음",{tools:["write"]},/./]]) await assert.rejects(say(text,{request_settings:settings}),why);
     assert.equal(sent().length,3,"잘못 적은 설정으로는 요청을 보내지 않는다");
   });
-  test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 열 때의 담당으로 그대로 연다",async()=>{
-    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
-    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
-    const pc=await computer(P+"-default"), first="first-"+P, next="next-"+P, harness="claude";
-    const boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
-    const before=(await sql("SELECT * FROM agent_default WHERE id=1")).rows[0], base=async key=>{
+  /** 기본 담당으로 쓸 두 담당과 기본 담당을 바꾸는 길. change는 관리자가 화면에서 고르는 것과 같다. 끝나면 원래 기본 담당으로 돌린다. */
+  const withDefaults=async(tag,work)=>{
+    const {setDefaultAgent}=await import(D+"/v6/record/default-agent-choice.js"), first="first-"+tag+"-"+P, next="next-"+tag+"-"+P;
+    const before=(await sql("SELECT * FROM agent_default WHERE id=1")).rows[0], leader=(await sql("SELECT 1 FROM agent_memory_leadership")).rowCount;
+    const reset=async()=>{
       await sql("DELETE FROM agent_default WHERE id=1");
-      await sql("INSERT INTO agent_default(id,agent_id,source,set_by) SELECT 1,id,'chosen',$2 FROM agent WHERE key=$1",[key,P]);
+      await sql("INSERT INTO agent_default(id,agent_id,source,set_by) SELECT 1,id,'chosen',$2 FROM agent WHERE key=$1",[first,P]);
     };
     for (const agent of [first,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[agent,P]);
-    const body=Buffer.from([line("user","사용자의 기존 질문"),using,line("assistant","보이던 답변")].map(row=>JSON.stringify(row)+"\n").join(""));
-    try {
-      for (const [kind,after,resumed] of [["옮김",next,"copy"],["기록 없음",first,"same"],["관리자가 대신 엶",first,"same"],["그대로",first,"same"]]) {
-        await base(first);
-        const readable=kind!=="기록 없음";
-        const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:{
-          chatTranscriptStored:({offset,len})=>({found:readable,size:body.length,offset,data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length}),
-        }}), {id}=s;
-        const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
-        await prepareSessionAssets({plan:{sessionId:id,agentKey:first,workspaceId:workspace(),revision:"r1",settings:{values:{}}},runId:"session:"+id,preissued,memberId:P,harness,pinScope:true});
-        if (kind!=="그대로") await base(next);
-        assert.equal(await effectiveSessionAgentOf(id,P),first,kind+" · 열려 있는 동안은 열 때의 담당");
-        await shelve(s);
-        const opened=(await press("POST","sessions/"+id+"/restore",{},kind==="관리자가 대신 엶" ? boss : P)).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input, stored=await getStored(opened.id);
-        assert.deepEqual([stored.agentKey,await effectiveSessionAgentOf(opened.id,P),!!stored.applied.agentHandoff,!!stored.applied.agentBoundary],[after,after,false,resumed==="copy"],kind);
-        if (resumed==="copy") {
-          assert.ok(input.resume && input.resume!==s.conv,kind);
-          const moved=Buffer.concat(pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===input.resume && r.args.data).map(r=>Buffer.from(r.args.data,"base64"))).toString();
-          assert.match(moved,/사용자의 기존 질문/); assert.match(moved,/보이던 답변/); assert.doesNotMatch(moved,/tool_use|old\.jsonl/);
-        } else assert.equal(input.resume,s.conv,kind+" · 원래 대화를 그대로 잇는다");
-      }
-    } finally {
-      reportAuth.delete(sha(boss));
+    try { await reset(); await work({first,next,reset,change:(agent=next,was=first)=>setDefaultAgent(P,{agent,was})}); }
+    finally {
       await sql("DELETE FROM agent_default WHERE id=1");
       if (before) await sql("INSERT INTO agent_default(id,agent_id,source,set_by) VALUES(1,$1,$2,$3)",[before.agent_id,before.source,before.set_by]);
+      if (!leader) await sql("DELETE FROM agent_memory_leadership");
+      await sql("DELETE FROM session_run WHERE owner=$1",[P]);
       await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[first,next]]);
     }
+  };
+  /** 그 대화를 맡고 있는 담당과 저장한 실행 설정. */
+  const holding=async id=>{
+    const {getStored}=await import(D+"/agent-runtime/session-asset-access.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const row=await getStored(id);
+    return {agent:await effectiveSessionAgentOf(id,P),stored:row?.agentKey ?? null,waiting:!!row?.applied.agentHandoff,copied:!!row?.applied.agentBoundary};
+  };
+  /** 담당을 저장한 대화. 지금 판이 여는 대화는 모두 이렇다. */
+  const settle=async(id,agentKey,harness="claude")=>{
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace}=await import(D+"/agent-runtime/session-asset-access.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values:{}}},runId:"session:"+id,preissued,memberId:P,harness,pinScope:true});
+  };
+  test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 지금까지의 담당으로 그대로 연다",async()=>{
+    const pc=await computer(P+"-default"), boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
+    const {recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), talked=rows(line("user","사용자의 기존 질문"),using,line("assistant","보이던 답변"));
+    /** 끝났다는 보고를 잃은 요청. 하네스는 꺼졌는데 이력에는 실행 중으로 남아 있다. */
+    const unended=id=>sql(`WITH r AS (INSERT INTO session_run(session_id,owner,source,revision,event_key,current_event,audience,state,settings,request_ref,started_at,updated_at)
+      VALUES($1,$2,'web','r1',$3,'session.user','private','running','{}',$3,now()-interval '1 minute',now()-interval '1 minute') RETURNING id)
+      INSERT INTO session_run_segment(run_id,session_id,n,harness,reason,events,started_at) SELECT id,$1,1,'claude','start','{}',now()-interval '1 minute' FROM r`,[id,P,randomUUID()]);
+    const waiting=id=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES($1,1,'꺼진 뒤에 적은 말','queued')",[id]);
+    const cases=[
+      ["옮김",{},"next"],["실행 설정을 저장하지 않은 대화",{bare:true},"next"],["아직 보내지 않은 말이 있음",{before:waiting},"next"],["끝났다는 보고를 잃은 요청이 있음",{before:unended},"next"],
+      ["기록 없음",{lost:true},"first"],["설정도 기록도 없음",{lost:true,bare:true},"first"],["관리자가 대신 엶",{by:boss},"first"],["그대로",{same:true},"first"],
+    ];
+    try {
+      await withDefaults("move",async({first,next,reset,change})=>{
+        for (const [kind,o,after] of cases) {
+          await reset();
+          const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:kept(o.lost ? null : talked)}), {id}=s, to=after==="next" ? next : first;
+          if (!o.bare) await settle(id,first);
+          if (!o.same) await change();
+          assert.deepEqual(await holding(id),{agent:first,stored:o.bare ? null : first,waiting:false,copied:false},kind+" · 열려 있는 동안은 지금까지의 담당");
+          await shelve(s); await recordNotice(id,async()=>undefined); // 끝낸 세션의 요청을 닫는 일이 먼저 끝난다
+          await o.before?.(id);
+          const opened=(await press("POST","sessions/"+id+"/restore",{},o.by ?? P)).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input, now=await holding(opened.id);
+          assert.deepEqual([now.agent,now.waiting,now.copied],[to,false,after==="next"],kind);
+          if (!o.bare || after==="next") assert.equal(now.stored,to,kind);
+          if (after==="next") {
+            assert.ok(input.resume && input.resume!==s.conv,kind);
+            const moved=Buffer.concat(pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===input.resume && r.args.data).map(r=>Buffer.from(r.args.data,"base64"))).toString();
+            assert.match(moved,/사용자의 기존 질문/); assert.match(moved,/보이던 답변/); assert.doesNotMatch(moved,/tool_use|old\.jsonl/);
+          } else assert.equal(input.resume,s.conv,kind+" · 원래 대화를 그대로 잇는다");
+          if (o.before===waiting) await until("쌓인 말이 닿음",()=>pc.heard.some(h=>h.op==="sendKeys" && h.at===opened.id && h.args.text.includes("꺼진 뒤에 적은 말")));
+          if (o.before===unended) assert.deepEqual((await sql("SELECT state,settings->>'closed' AS why FROM session_run WHERE session_id=$1 ORDER BY id LIMIT 1",[id])).rows,[{state:"interrupted",why:"quiet"}],"잃은 요청은 중단으로 닫는다");
+        }
+      });
+    } finally { reportAuth.delete(sha(boss)); }
+  },alone);
+  test("N66 바뀐 기본 담당의 문답을 이어받은 대화는 그 담당이 멈춘 동안 관리자가 다시 열어도 열리고, 다른 기본 담당에게 넘어가지 않는다",async()=>{
+    const pc=await computer(P+"-rest"), boss="keeper-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
+    const stage=(key,value)=>sql("UPDATE agent SET stage=$2 WHERE key=$1",[key,value]), open=async(id,by)=>(await press("POST","sessions/"+id+"/restore",{},by)).session.id;
+    try {
+      await withDefaults("rest",async({first,next,change})=>{
+        const s=await live(pc,{phase:null,cols:{dir:"/w"},said:kept(rows(line("user","기존 질문"),line("assistant","기존 답변")))});
+        await settle(s.id,first); await change(); await shelve(s);
+        const moved=await open(s.id,P); assert.deepEqual(await holding(moved),{agent:next,stored:next,waiting:false,copied:true});
+        await change(first,next); await stage(next,"paused"); await shelve({id:moved,c:pc});
+        const again=await open(moved,boss);
+        assert.deepEqual(await holding(again),{agent:null,stored:null,waiting:false,copied:true},"담당 없이 본인 권한으로 연다");
+        await stage(next,"working"); assert.equal((await holding(again)).agent,next,"돌아온 담당이 이어서 맡는다");
+      });
+    } finally { reportAuth.delete(sha(boss)); }
+  },alone);
+  test("N67 방금 고른 모델로 Codex 대화를 다시 열면 바뀐 기본 담당에게 문답을 넘겨도 고른 모델로 연다",async()=>{
+    const pc=await computer(P+"-pick"), say=(role,text)=>({type:"response_item",payload:{type:"message",role,content:[{type:role==="user" ? "input_text" : "output_text",text}]}});
+    const body=rows({type:"session_meta",payload:{id:"x",cwd:"/w"}},{type:"turn_context",payload:{turn_id:"t",cwd:"/w",model:"gpt-6-sol",effort:"low"}},say("user","첫 질문"),say("assistant","첫 답변"));
+    const picked={"--model":"gpt-6.2-sol","--effort":"high"}, used={"--model":"gpt-6-sol","--effort":"low"};
+    await withDefaults("pick",async({first,next,reset,change})=>{
+      for (const [ask,flags] of [[{fresh:true},picked],[{},used]]) {
+        await reset();
+        const s=await live(pc,{phase:null,cols:{harness:"codex",dir:"/w",flags:JSON.stringify(picked)},said:kept(body)});
+        await settle(s.id,first,"codex"); await change(); await shelve(s);
+        const again=(await press("POST","sessions/"+s.id+"/restore",ask)).session.id, input=pc.heard.find(r=>r.op==="create" && r.at===again).args.input;
+        assert.equal((await holding(again)).agent,next); assert.deepEqual(input.flags,flags,ask.fresh ? "방금 고른 모델" : "대화에서 마지막에 쓰던 모델");
+      }
+    });
+  },alone);
+  if (terminal) test("N68 중앙에서 같은 대화를 이미 이어 도는 세션이 있으면 기본 담당이 바뀌었어도 새로 만들거나 옮기지 않고 그 세션으로 간다",async()=>{
+    await withDefaults("join",async({first,change})=>{
+      const conv=randomUUID(), id=`box-${P}-0ff00001`, running=`box-${P}-a11fe001`, home=join(terminal,".claude","projects","-w"), file=join(home,conv+".jsonl");
+      mkdirSync(home,{recursive:true}); writeFileSync(file,rows(line("user","사용자의 기존 질문"),line("assistant","보이던 답변")));
+      for (const [at,busyAt] of [[id,1],[running,2]]) await sql(`INSERT INTO org_session_state(id,owner,harness,claude_session_id,transcript_path,root_key,subpath,dir,kind,created,last_busy)
+        VALUES($1,$2,'claude',$3,$4,'shared',$5,'/w','human',1,$6)`,[at,P,conv,file,folder,busyAt]);
+      await settle(id,first); await change();
+      const before=readdirSync(home), opened=await press("POST","sessions/"+id+"/restore",{});
+      assert.deepEqual([opened.movedTo,opened.already],[running,true],JSON.stringify(opened));
+      assert.deepEqual(await holding(id),{agent:first,stored:first,waiting:false,copied:false},"담당을 넘기지 않는다"); assert.deepEqual(readdirSync(home),before,"사본을 만들지 않는다");
+    });
   },alone);
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
