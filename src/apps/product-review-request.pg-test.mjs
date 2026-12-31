@@ -6,7 +6,7 @@
 //   02 맡을 업무가 하나다 → 그 업무에 한 건 접수한다 · 도구와 주소의 응답이 같다 · 앱 동의가 없어도 된다
 //   03 이어서 또 · 동시에 두 번 맡긴다 → 같은 번호의 한 건뿐이다
 //   04 시작한다 → 그 과업을 다루는 실행으로 이어지고 답은 공개할 수 있는 자리로만 받는다
-//   05 끝난다 → 맡긴 사람은 답을 읽고 알림을 한 번 받는다 · 과업에는 본문 없이 결과만 남고 저절로 완료하지 않는다
+//   05 끝난다 → 맡긴 사람은 답을 읽고 알림을 한 번 받는다 · 과업에는 본문 없이 결과만 남고 저절로 완료하지 않는다(맡은 담당이 과업의 담당자이고 확인 항목이 모두 끝나 있어도)
 //   06 다른 사람이 본다 → 남의 요청과 답은 보이지 않는다 · 맡길 수 있는 사람이면 담당은 보인다
 //   07 다시 맡긴다 → 새 번호다
 //   08 시작하기 전에 취소한다 · 도는 중에 취소한다 · 끝난 것을 취소한다 → 취소 · 중지 · 거절
@@ -14,7 +14,7 @@
 //   10 맡을 업무가 둘이다 → 고르지 않으면 고를 것을 돌려준다 · 고르면 그 업무만 맡는다 · 맡을 수 없는 담당은 거절한다
 //   11 앱의 자격 · 에이전트의 실행 자격 → 거절한다
 //   12 담당이 볼 수 없는 자료 · 요청을 받지 않는 담당 · 꺼진 규칙 → 목록에서 뺀다
-//   13 접수한 뒤 규칙이 바뀐다 · 기한이 지난다 → 시작하지 않고 까닭을 문장으로 준다
+//   13 접수한 뒤 규칙이 바뀐다 · 기한이 지난다 → 시작하지 않고 까닭을 문장으로 주며 맡긴 사람에게 알린다
 //   14 지식 → 같은 순서로 맡기고 답을 받는다 · 개인 기억은 맡길 수 없다
 //   15 앱을 끈다 → 새로 맡기지 못한다
 //   16 실패로 끝난다 → 답 없이 실패로 보이고 알린다 · 알림을 끈 사람에게는 보내지 않는다
@@ -28,6 +28,7 @@ await policyWorld("review_request", async ({ W1, P, chk, sql, record, define, in
   const { deliverSignals, sourceTaskForRun } = await import(D + "/agent-runtime/event-queue.js");
   const { notifyReviewEnded } = await import(D + "/agent-runtime/review-request.js");
   const { parseAppManifest } = await import(D + "/apps/manifest.js");
+  const { setTaskCompletionRule } = await import(D + "/apps/task-results.js");
   const mint = (id, o = {}) => here(() => mintToken({ userId: id, memberId: id, scopes, followMemberScopes: true, expiresInSec: 600, label: "검토 요청 시험", ...o }, "pgt")).then((x) => x.token);
   const me = await mint("u1"), other = await mint("u2");
   for (const app of ["projects", "company-brain", "ai-session"]) {
@@ -177,16 +178,20 @@ await policyWorld("review_request", async ({ W1, P, chk, sql, record, define, in
   let started = false;
   await turn((await ofTask(shut))[0]);
   await here(() => deliverSignals(async () => { started = true; return { status: "refused", code: "x" }; }, 1));
-  chk("★ 12c 맡긴 사람이 과업을 볼 수 없게 되면 시작하지 않는다", byOther.ok && !started && (await ofTask(shut))[0].state === "canceled" && (await ofTask(shut))[0].reason === "access", await ofTask(shut));
+  chk("★ 12c 맡긴 사람이 과업을 볼 수 없게 되면 시작하지 않고, 그 과업의 알림도 보내지 않는다", byOther.ok && !started && (await ofTask(shut))[0].state === "canceled" &&
+    (await ofTask(shut))[0].reason === "access" && !(await told("u2")).length, [await ofTask(shut), await told("u2")]);
 
   await ask(solo);
   const waiting = (await ofTask(solo))[0];
   await turn(waiting, "2 hours");
   await q("UPDATE agent_event_queue SET expires_at=now()-interval '1 hour' WHERE id=$1", [waiting.id]);
   let began = false;
+  const sofar = (await told("u1")).length;
   await here(() => deliverSignals(async () => { began = true; return { status: "refused", code: "x" }; }, 1));
-  const late = (await look(solo)).latest;
+  const late = (await look(solo)).latest, news = await told("u1");
   chk("13 기한이 지나면 시작하지 않고 까닭을 문장으로 준다", !began && late.state === "canceled" && /제시간에 시작하지 못해/.test(late.note), late);
+  chk("13b 시작하지 못하고 끝난 요청은 맡긴 사람에게 한 번 알린다", news.length === sofar + 1 && news.at(-1).title === "과업 검토 담당이 검토를 시작하지 못했습니다." &&
+    news.at(-1).href === "#/projects2/p/" + solo, news);
   await ask(solo);
   const revised = (await ofTask(solo))[1];
   await q("UPDATE agent SET routines=jsonb_set(routines,'{0,task_md}','\"달라진 업무\"') WHERE key='checker'");
@@ -223,6 +228,18 @@ await policyWorld("review_request", async ({ W1, P, chk, sql, record, define, in
   const quiet = await start((await ofTask(solo)).at(-1));
   await finish(quiet.run);
   chk("16a 응답 알림을 끈 사람에게는 보내지 않는다", (await look(solo)).latest.state === "done" && (await told("u1")).length === after.length, await told("u1"));
+
+  // 담당이 자기 과업으로 받은 업무라면 저절로 완료되는 조건이다.
+  const owned = await newTask("담당자에게 맡긴 검토");
+  await q("INSERT INTO task_assignee(task_id,member_id) SELECT $1,member_id FROM agent WHERE key='checker'", [owned]);
+  const [{ id: checks }] = await q("INSERT INTO task_checklist(task_id,name) VALUES($1,'점검') RETURNING id", [owned]);
+  await q("INSERT INTO task_checklist_item(checklist_id,name,done) VALUES($1,'원문 확인',true)", [checks]);
+  await here(() => setTaskCompletionRule(owned, "checklist", { userId: "u1" }, false));
+  await ask(owned);
+  await finish((await start((await ofTask(owned))[0])).run);
+  const ends = (await callIt(me, "task_work_results_v6", { id: owned })).json?.results;
+  chk("★ 05c 맡은 담당이 과업의 담당자이고 확인 항목이 모두 끝나 있어도 검토만으로 과업을 완료하지 않는다", ends?.length === 1 && ends[0].proof === "recorded" &&
+    ends[0].checks === 1 && (await q("SELECT status FROM project WHERE id=$1", [owned]))[0].status === "todo", ends);
 
   await q("UPDATE org_app SET enabled=false WHERE id='projects'");
   const offCount = (await rows()).length, off = await rest(me, "POST", url(solo), {});

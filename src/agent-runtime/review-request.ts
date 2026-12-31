@@ -84,14 +84,12 @@ export async function cancelReview(sender: string, review: Review, to: Choice = 
   return { id: done.id };
 }
 
-/** 끝난 검토를 맡긴 사람에게 알린다. 완료 사건이 다시 와도 사건 번호가 같아 한 번만 남는다. */
-export async function notifyReviewEnded(runId: string): Promise<void> {
-  const id = inId("r", runId);
-  if (id === null) return;
+/** 맡긴 사람에게 알린다. 같은 끝을 다시 알려도 사건 번호가 같아 한 번만 남는다. */
+async function tell(where: string, id: string | number, event: string, ending: (state: string) => string): Promise<void> {
   const row = (await itemsPool.query<{ sender: string; app: string; fields: Signal["fields"]; state: string; name: string }>(`
-    SELECT q.sender,q.app_id AS app,q.signal->'fields' AS fields,r.state,COALESCE(a.name,q.agent_key) AS name
-    FROM org_agent_run r JOIN agent_event_queue q ON q.id=r.source_event LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
-    WHERE r.id=$1 AND q.signal->>'kind'='request' AND q.origin->>'source'='person' AND r.state IN ('done','failed')`, [id])).rows[0];
+    SELECT q.sender,q.app_id AS app,q.signal->'fields' AS fields,COALESCE(r.state,q.state) AS state,COALESCE(a.name,q.agent_key) AS name
+    FROM agent_event_queue q LEFT JOIN org_agent_run r ON r.source_event=q.id LEFT JOIN agent a ON a.key=q.agent_key AND a.tenant_id=q.tenant_id
+    WHERE q.signal->>'kind'='request' AND q.origin->>'source'='person' AND ${where}`, [id])).rows[0];
   if (!row) return;
   const { canRequestProductReview } = await import("../apps/product-events.js");
   const { getNotifyPrefs } = await import("../v6/notify-pref-store.js");
@@ -99,7 +97,16 @@ export async function notifyReviewEnded(runId: string): Promise<void> {
   if (!(await getNotifyPrefs(row.sender)).session_done || !await canRequestProductReview(row.app, row.fields, row.sender)) return;
   const { josa } = await import("../v6/record/access-spec.js");
   const { notifyMember } = await import("../apps/notify.js");
-  await notifyMember({ appId: "ai-session", memberId: row.sender, kind: "session", event_id: "review:" + runId,
-    title: `${row.name}${josa(row.name, "이", "가")} 검토를 ${row.state === "done" ? "마쳤습니다." : "마치지 못했습니다."}`,
+  await notifyMember({ appId: "ai-session", memberId: row.sender, kind: "session", event_id: "review:" + event,
+    title: `${row.name}${josa(row.name, "이", "가")} 검토를 ${ending(row.state)}`,
     href: row.app === "projects" ? "#/projects2/p/" + Number(row.fields.task_id) : "#/k/" + encodeURIComponent(String(row.fields.knowledge_id)) });
 }
+
+/** 끝난 검토를 알린다. */
+export async function notifyReviewEnded(runId: string): Promise<void> {
+  const id = inId("r", runId);
+  if (id !== null) await tell("r.id=$1 AND r.state IN ('done','failed')", id, runId, (state) => state === "done" ? "마쳤습니다." : "마치지 못했습니다.");
+}
+/** 시작하지 못하고 끝난 요청을 알린다. 까닭은 과업과 지식의 검토 칸에 있다. 맡긴 사람이 취소한 것은 알리지 않는다. */
+export const notifyReviewStopped = (id: string): Promise<void> =>
+  tell("q.id=$1 AND q.state IN ('canceled','failed') AND q.reason IS DISTINCT FROM 'sender'", id, id, () => "시작하지 못했습니다.");
