@@ -24,6 +24,7 @@ import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 관리자 허용에 막힌 복귀 화면의 다음 한 걸음
+import { followAppChanges } from '../app-impact.js';
 import { $view, api, el, featureOn, state, takeShellSwitch, toast } from '../core.js';
 import { EMBEDDED } from './embed.js';   // #1898 — 끼워 넣은 판은 셸 전환 도장을 소비하지 않는다
 import { mountPreviewStrip } from './preview-strip.js';   // #5581 미리보기 안 표시 · 워크스페이스로 돌아가기
@@ -3959,7 +3960,8 @@ window.addEventListener(SESSION_LEFT_EVENT, (e: Event) => {
 //  나오므로, 인원이 변한 순간 사이드바를 다시 그리지 않으면 '개인'이라 적힌 채로 둘이 쓰는 화면이 된다.
 //  switcher 가 main 을 직접 import 하면 순환이라 위와 같은 이유로 이벤트로 받는다.
 document.addEventListener('lively:ws-people-changed', () => { drawSide(); });
-// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다.
+// 앱 사용 설정을 바꿔도 다른 탭의 대화와 작성하던 입력은 그대로 둔다. 액자 안에서 바꾼 것도 듣는다.
+followAppChanges();
 window.addEventListener('lively:app-enabled', (event: Event) => {
   const change = (event as CustomEvent).detail;
   if (!change?.id || !tabsApi) return;

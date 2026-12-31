@@ -14,6 +14,7 @@ assert(/if \(!routeOn\(state\.me, tab\.route\)\) \{\s*leaveAppScreen\(tab\.cente
 assert(/const blocked = blockedRoute\(route\);\s*if \(blocked\) return \{ title: blocked/.test(main), 'B5 창 이름은 막힌 화면의 이름이다');
 assert(/replaceChildren\(blockedTitle\(appId\) \? blockedScreen\(appId\)/.test(main), 'B5 꺼 둔 앱을 여는 주소도 여는 중에 머물지 않고 이 안내를 보인다');
 assert(/change\.enabled \? open && tab\.center\.querySelector\(':scope > \[data-blocked\]'\)/.test(main), 'B5 켜면 안내하던 화면을 바로 다시 그린다');
+assert(/\nfollowAppChanges\(\);\nwindow\.addEventListener\('lively:app-enabled'/.test(main), 'B5 액자 안에서 켠 것도 셸이 듣는다');
 
 await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTitle } from './web/v2/blocked-screen.ts'; export { state } from './web/core.ts';", async ({ wait, reply, check, click }) => {
   const asked = [];

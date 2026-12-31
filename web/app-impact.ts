@@ -26,13 +26,20 @@ function appChanged(change: AppChange): void {
   const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[src*="embed=1"]')].map((f) => f.contentWindow);
   for (const other of [window.parent === window ? null : window.parent, ...frames]) other?.postMessage({ type: CHANGED, ...change }, location.origin);
 }
-window.addEventListener('message', (e: MessageEvent) => {
-  if (e.origin !== location.origin || e.data?.type !== CHANGED || typeof e.data.id !== 'string') return;
-  void refreshProducts(() => {}).then(() => announce({ id: e.data.id, enabled: e.data.enabled === true }));
-});
+let following = false;
+/** 다른 문서(셸이나 액자)에서 바꾼 켬·끔을 이 문서에도 알린다. 문서마다 한 번만 건다. */
+export function followAppChanges(): void {
+  if (following) return;
+  following = true;
+  window.addEventListener('message', (e: MessageEvent) => {
+    if (e.origin !== location.origin || e.data?.type !== CHANGED || typeof e.data.id !== 'string') return;
+    void refreshProducts(() => {}).then(() => announce({ id: e.data.id, enabled: e.data.enabled === true }));
+  });
+}
 
 /** host가 떠 있는 동안 앱이나 기능을 켜거나 끄면 run을 부른다. */
 export function onAppChange(host: HTMLElement, run: () => void): void {
+  followAppChanges();
   const heard = (): void => { if (host.isConnected) run(); else window.removeEventListener(CHANGED, heard); };
   window.addEventListener(CHANGED, heard);
 }
