@@ -14,7 +14,7 @@ import test from "node:test";
 import { runModeOf } from "../../agent-runtime/contract.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
-import { ANSWER_OPINION, composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
+import { ANSWER_OPINION, composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, SCHEDULE_LINE, type RunInstructionsInput } from "./run-instructions.js";
 
 const KIB32 = 32 * 1024;
 const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => ({
@@ -56,10 +56,19 @@ test("컴퓨터를 쓰는 실행에는 메모리가 모자랄 때 늘리는 법�
   assert.equal(times(composeInstructions(input({ computer: null }))), 0);
 });
 
-test("수습 중에만 제안과 결정의 주체를 구분한다", () => {
-  const at = (stage: string) => composeInstructions(input({ agent: { ...input().agent, stage } }));
-  assert.match(at("probation"), /수습[^\n]*제안만 하고 사람이 정한다/);
-  for (const stage of ["learning", "working", ""]) assert.doesNotMatch(at(stage), /제안만 하고/, stage);
+test("수습 중에만 제안과 결정의 주체를 구분한다. 자기 업무와 호출 규칙은 스스로 바꾼다고 적어 아래의 안내와 어긋나지 않는다", () => {
+  const at = (stage: string, o: Partial<RunInstructionsInput> = {}) => composeInstructions(input({ agent: { ...input().agent, stage }, ...o }));
+  const duty: Partial<RunInstructionsInput> = { mode: "autonomous", requester: { ...input().requester, trigger: "schedule" } };
+  for (const o of [{}, duty]) {
+    const text = at("probation", o);
+    assert.match(text, /수습[^\n]*결정권을 받지 않은 결정과 역할·도구 변경은 제안하고 사람이 정한다\. 네 업무와 호출 규칙은 스스로 바꾼다\./);
+    assert.doesNotMatch(text, /제안만/);
+    assert.ok(text.includes(SCHEDULE_LINE));
+  }
+  //  본인 권한으로 도는 대화에는 업무를 바꾸는 도구가 없다.
+  assert.match(at("probation", { mode: "personal", identity: "member" }), /역할·도구 변경은 제안하고 사람이 정한다\.\n/);
+  assert.doesNotMatch(at("probation", { mode: "personal", identity: "member" }), /스스로 바꾼다|agent_duty_set/);
+  for (const stage of ["learning", "working", ""]) assert.doesNotMatch(at(stage), /사람이 정한다|스스로 바꾼다/, stage);
 });
 
 test("봇 신호로 깬 자율 실행은 함께 온 글을 지시로 받지 않고 전체 알림도 보내지 않는다", () => {
