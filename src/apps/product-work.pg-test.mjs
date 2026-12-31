@@ -136,22 +136,33 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     await here(()=>setTaskCompletionRule(id,"checklist",{userId:"u1"},false));
   });
   chk("07e 실행 중에 완료 기준을 바꾸면 새 기준이 모두 체크돼 있어도 사람이 검토한다",ruled.status==="todo" && ruled.proof==="review",ruled);
-  // 완료 권한을 확인하는 조회가 한 번 끊긴다. 권한이 없다는 답과 구분해야 한다. 같은 조회를 실행 쪽에서도 하므로 부른 자리를 본다.
-  const ask=pg.Client.prototype.query, depth=Error.stackTraceLimit;
-  let cuts=0,blink;
-  try {
-    blink=await during("잠깐 끊긴 연결",async()=>{
-      Error.stackTraceLimit=80;
-      pg.Client.prototype.query=function(...sent) {
-        if (cuts || !/FROM org_tool WHERE kind='builtin'/.test(String(sent[0]?.text ?? sent[0])) || !/task-results/.test(new Error().stack)) return ask.apply(this,sent);
-        cuts++;
-        const gone=Object.assign(new Error("연결이 끊겼습니다."),{code:"08006"}), told=sent.findLast(v=>typeof v==="function") ?? sent[0]?.callback;
-        if (told) { setImmediate(told,gone); return; }
-        return Promise.reject(gone);
-      };
-    });
-  } finally { pg.Client.prototype.query=ask; Error.stackTraceLimit=depth; }
-  chk("★ 07f 권한을 확인하는 조회가 잠깐 끊겨도 다시 확인하고 과업을 완료한다",cuts===1 && blink.status==="done" && blink.proof==="completed",{cuts,blink});
+  // 완료 권한을 확인하는 조회가 끊긴다. 권한이 없다는 답과 구분해야 한다. 같은 조회를 실행 쪽에서도 하므로 부른 자리를 본다.
+  const cutOff=async(times,title)=>{
+    const ask=pg.Client.prototype.query, depth=Error.stackTraceLimit;
+    let cuts=0;
+    try {
+      const out=await during(title,async({id})=>{
+        Error.stackTraceLimit=80;
+        pg.Client.prototype.query=function(...sent) {
+          if (cuts>=times || !/FROM org_tool WHERE kind='builtin'/.test(String(sent[0]?.text ?? sent[0])) || !/task-results/.test(new Error().stack)) return ask.apply(this,sent);
+          cuts++;
+          const gone=Object.assign(new Error("연결이 끊겼습니다."),{code:"08006"}), told=sent.findLast(v=>typeof v==="function") ?? sent[0]?.callback;
+          if (told) { setImmediate(told,gone); return; }
+          return Promise.reject(gone);
+        };
+        return id;
+      });
+      return {...out,cuts};
+    } finally { pg.Client.prototype.query=ask; Error.stackTraceLimit=depth; }
+  };
+  const blink=await cutOff(1,"잠깐 끊긴 연결");
+  chk("★ 07f 권한을 확인하는 조회가 잠깐 끊겨도 다시 확인하고 과업을 완료한다",blink.cuts===1 && blink.status==="done" && blink.proof==="completed",blink);
+  const dark=await cutOff(3,"계속 끊긴 연결");
+  await here(()=>runtime.sweep());
+  await drain();
+  const settled=await proof(dark.said);
+  chk("★ 07g 끝내 확인하지 못한 채 실행이 닫히면 권한 제한으로 적지 않고 사람이 검토하게 남긴다",dark.cuts===3 && !dark.proof &&
+    settled?.proof==="review" && settled.checks===1 && await status(dark.said)==="todo",{dark,settled});
   const lost=await create("담당 변경");
   await addChecks(lost.id);
   const former=await start(lost.id);
@@ -174,8 +185,8 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
   await here(()=>runtime.sweep());
   await drain();
   const recovered = await proof(retry.id);
-  chk("08b 정비가 증빙을 다시 연결해도 종료된 실행 권한으로 완료할 수 없다",
-    recovered?.proof==="restricted" && await status(retry.id)==="todo", recovered);
+  chk("★ 08b 정비가 증빙을 다시 연결할 때 종료된 실행 권한으로 완료하지 않고 사람이 검토하게 남긴다",
+    recovered?.proof==="review" && await status(retry.id)==="todo", recovered);
   await subscribe("late","task.overdue");
   await q("UPDATE project SET due_date=to_char((now() AT TIME ZONE 'Asia/Seoul')::date-1,'YYYY-MM-DD') WHERE id=$1",[task.id]);
   await here(()=>checkOverdueTasks());

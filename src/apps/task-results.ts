@@ -111,11 +111,12 @@ async function authorize(run: RunRow, taskId:number, member:string, runId:string
   return checked.userId === member;
 }
 
-/** 권한이 없다는 답만 «제한»이다. 잠깐의 연결 오류로 확인하지 못했으면 실행 권한을 닫기 전에 다시 묻고, 그래도 안 되면 결과 연결을 정비로 미룬다. */
-async function mayComplete(...on: Parameters<typeof authorize>): Promise<boolean> {
+/** 권한이 없다는 답만 «제한»이다. 잠깐의 연결 오류로 확인하지 못했으면 실행 권한을 닫기 전에 다시 묻고, 그래도 안 되면 결과 연결을 정비로 미룬다.
+ *  그때는 실행 권한이 닫혀 있어 물을 수 없다(null). */
+async function mayComplete(...on: Parameters<typeof authorize>): Promise<boolean | null> {
   for (let left = 2; ; left--) {
     try { return await authorize(...on); } catch (e) {
-      if (e instanceof HttpError && e.status < 500) return false;
+      if (e instanceof HttpError && e.status < 500) return e.body?.code === "run_closed" ? null : false;
       if (!left) throw e;
       await new Promise(next => setTimeout(next, 200));
     }

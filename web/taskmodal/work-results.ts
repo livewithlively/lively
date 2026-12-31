@@ -15,7 +15,7 @@ type Page = { completion: Rule; can_configure: boolean; results: Result[]; more:
 
 const proofLabel = {
   recorded: '결과 기록', review: '검토 필요', completed: '과업 완료', failed: '실행 실패',
-  restricted: '결과를 볼 권한이 없습니다.',
+  restricted: '담당에게 이 과업의 권한이 없거나 답변의 공개 범위가 달라 결과를 표시하지 않습니다.',
 };
 const rules = { review: '검토 후 직접 완료', checklist: '조건을 충족하면 자동 완료' };
 const condition = '완료 권한이 있는 담당자가 결과를 남기고 체크리스트의 모든 항목을 확인하면 과업을 완료합니다. 확인할 항목이 하나 이상 있어야 합니다.';

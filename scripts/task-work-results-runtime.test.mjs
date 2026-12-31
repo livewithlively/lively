@@ -41,6 +41,7 @@ await checkScreen('과업별 실행 결과와 완료 기준', `
   check(rule()?.value === 'review' && !posts.length, '기본은 사람이 결과를 검토하며 열기만 하면 바꾸지 않음');
   check(host.textContent.includes('기록 담당') && host.textContent.includes('2/3'), '담당, 확인 항목 증거를 결과와 함께 표시');
   check(!host.textContent.includes('비공개') && !host.textContent.includes('30/30'), '가려진 결과는 세부 정보를 노출하지 않음');
+  check(host.textContent.includes('담당에게 이 과업의 권한이 없거나'), '결과를 가린 까닭을 보는 사람의 권한 탓으로 적지 않음');
   change('checklist');
   check(!posts.length && host.textContent.includes('완료 권한'), '자동 완료 조건을 저장 전에 확인');
   click(host, '저장');
