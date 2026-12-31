@@ -75,11 +75,13 @@ export class AttachWorkerHost {
   private readonly router: AttachRouter;
   private readonly workers = new Map<number, Worker>();
   /**
-   * 세션 id → 그 세션을 넘겨 준 테넌트 슬러그 (#3545).
-   *  워커가 죽은 뒤 유령을 끊으려면 tmux argv 를 다시 지어야 하고, 그 유일한 입력이 슬러그다.
+   * 세션 id → 그 세션을 넘겨 준 테넌트 (#3545).
+   *  워커가 죽은 뒤 유령을 끊으려면 tmux argv 를 다시 지어야 하고, 그 유일한 입력이 슬러그다. 워커가 알린 멈추는 키도 이 테넌트에서 확인한다.
    *  ⚠ 이건 **정책이 아니라 기억**이다 — 판정(누구에게 보내나)은 여전히 라우터 하나가 소유한다.
    */
-  private readonly sessionSlug = new Map<string, string | null>();
+  private readonly sessionTenant = new Map<string, TenantContext | null>();
+  /** 워커가 쥔 터미널에 멈추는 키를 쳤다. 업그레이드 핸들러가 꽂는다. */
+  onStopKey: ((id: string, tenant: TenantContext | null) => void) | null = null;
   /** 아직 안 내보낸 유령 정리 대상(#3545) — 한 틱 미뤘다가 «그새 다시 붙었나» 를 보고 내보낸다. */
   private readonly pendingDetach = new Set<string>();
   private detachTimer: NodeJS.Timeout | null = null;
@@ -114,7 +116,7 @@ export class AttachWorkerHost {
     if (this.router.isGatewayOwned(input.id)) return false;
     //  ★ #3545 — 넘기기 **전에** 기억한다. 핸드오프가 실패해 그 워커를 회수하는 갈래에서도 그 워커가
     //   이미 들고 있던 다른 세션들을 끊어야 하고, 그때 이 표가 유일한 슬러그 출처다.
-    this.sessionSlug.set(input.id, input.tenant?.slug ?? null);
+    this.sessionTenant.set(input.id, input.tenant);
     const msg = {
       t: "attach" as const, id: input.id, tenant: input.tenant,
       method: input.req.method, url: input.req.url, headers: input.req.headers,
@@ -140,7 +142,7 @@ export class AttachWorkerHost {
    *  `terminal-pty-upgrade` 의 세션 호스트가 `onSessionEmpty` 로 부른다. 워커의 'session-empty' 와
    *  **같은 자리**로 들어온다(장부가 하나라 소유자가 누구든 푸는 문이 하나다).
    */
-  releaseSession(id: string): void { this.router.releaseSession(id); this.sessionSlug.delete(id); }
+  releaseSession(id: string): void { this.router.releaseSession(id); this.sessionTenant.delete(id); }
 
   /** 이 세션을 받을 워커를 확보한다(sticky 재사용 또는 신규 포크). null = 상한/포크 실패 → fail-open. */
   private acquire(id: string): Worker | null {
@@ -173,9 +175,10 @@ export class AttachWorkerHost {
         if (!m) return;
         if (m.t === "stat") w.live = Number(m.live) || 0;
         //  ★ #3545 — **`this.router` 가 아니라 `this.releaseSession`** 이다. 라우터만 풀면 슬러그 기억
-        //   (`sessionSlug`)이 영영 안 지워져 게이트웨이 수명 내내 쌓인다. 바로 위 주석이 말하는
+        //   (`sessionTenant`)이 영영 안 지워져 게이트웨이 수명 내내 쌓인다. 바로 위 주석이 말하는
         //   «푸는 문이 하나» 를 코드로도 하나로 둔다(변이 시험 M3 이 이 우회를 잡았다).
         else if (m.t === "session-empty" && m.id) this.releaseSession(m.id);
+        else if (m.t === "stop-key" && m.id && this.sessionTenant.has(m.id)) this.onStopKey?.(m.id, this.sessionTenant.get(m.id) ?? null);
         // ready / idle-exit 는 별도 처리 불요(idle-exit 하면 곧 'exit' 이벤트가 정리한다).
       });
       child.on("exit", (code, sig) => { logger.info({ pid: w.pid, code, sig }, "attach 워커 종료"); this.reap(w.pid, "exit"); });
@@ -248,8 +251,8 @@ export class AttachWorkerHost {
       // 그새 다른 워커·게이트웨이가 이 세션을 다시 가져갔다 → 살아 있는 화면이다. 유령이 아니다.
       //  (그 세션의 옛 유령은 새 attach 가 닫힐 때 평소 경로 `cleanup → detachGhostClients` 가 걷는다.)
       if (this.router.workerForSession(id) !== undefined || this.router.isGatewayOwned(id)) continue;
-      const slug = this.sessionSlug.get(id) ?? null;
-      this.sessionSlug.delete(id);
+      const slug = this.sessionTenant.get(id)?.slug ?? null;
+      this.sessionTenant.delete(id);
       logger.info({ id, tenant: slug ?? "" }, "워커가 먼저 죽었다 — 남은 attach 클라이언트 정리");
       try { this.detachGhosts(id, slug); } catch (e) {
         logger.warn({ id, err: (e as Error)?.message }, "유령 attach 정리 호출 실패");
@@ -285,7 +288,7 @@ export class AttachWorkerHost {
   stats(): { enabled: boolean; k: number; workers: number; sessions: number; tally: number; slugs: number } {
     //  `slugs` 는 «세션 → 테넌트» 기억(#3545)의 크기다. 정상이면 `sessions` 와 같이 움직인다 —
     //   이 값만 단조증가하면 어딘가 «푸는 문» 을 우회하는 경로가 생긴 것이다.
-    return { enabled: this.enabled(), k: this.k, workers: this.workers.size, sessions: this.router.totalSessions(), tally: this.tally(), slugs: this.sessionSlug.size };
+    return { enabled: this.enabled(), k: this.k, workers: this.workers.size, sessions: this.router.totalSessions(), tally: this.tally(), slugs: this.sessionTenant.size };
   }
 }
 

@@ -81,8 +81,9 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
     [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null,p.source ?? null]);
   for (const row of rows) {
     if (!row.run.startsWith("r")) {
-      const delivery=row.settings?.delivery;
+      const {delivery,closed}=row.settings ?? {};
       if(delivery==="accepted" || delivery==="delivered" || delivery==="received") row.delivery=delivery;
+      if(typeof closed==="string") row.closed=closed; // 끝났다는 보고 없이 닫은 까닭(turn-life ClosedWhy)
       continue;
     }
     // 구판 저장소·준비 전 구간은 비어 있다. 앞 구간의 수량을 대신 표시하지 않는다.

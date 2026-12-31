@@ -23,6 +23,7 @@ import { reapOrphanAttachClients, attachClose,
   type AttachSocket, type TicketLookup } from "./terminal-pty.js";
 import { clientFingerprint } from "./attach-client-id.js";   // #3521 — 「누가 붙나」 귀속 축
 import { SessionHost } from "./session-host.js";
+import { stopKeyIn } from "./stop-key.js";
 
 const HEARTBEAT_MS = 30_000;              // 이 주기로 ping — 직전 주기에 pong 이 없던 소켓은 죽은 것으로 보고 terminate.
 type LiveWS = WebSocket & { isAlive?: boolean };
@@ -43,6 +44,12 @@ export function startHeartbeat(): void {   // #2165 — 업그레이드 핸들�
   if (heartbeat.unref) heartbeat.unref();
 }
 
+/** 이 게이트웨이의 터미널에 멈추는 키를 쳤다. 다른 컴퓨터의 세션은 노드 중계(node/registry)가 같은 것을 알린다. */
+function watchStop(id: string): void {
+  void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id))
+    .catch((e) => logger.warn({ id, err: (e as Error)?.message }, "사람이 멈췄는지 확인하지 못했다"));
+}
+
 //  이 서버는 업그레이드 핸들러만 쓴다(noServer — 소켓을 직접 넘겨받는다).
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 
@@ -57,7 +64,9 @@ const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
 //   index.ts 의 시그널 핸들러가 이미 `killAttachedPtys` 로 맡고 있어, 여기서 또 부르면 두 벌이 된다.
 const gatewayHost = new SessionHost({
   onSessionEmpty: (id) => attachWorkerHost.releaseSession(id),
+  onMessage: (id, raw) => { if (stopKeyIn(raw)) watchStop(id); },
 });
+attachWorkerHost.onStopKey = (id, tenant) => { if (tenant) withTenant(tenant, () => watchStop(id)); else watchStop(id); };
 
 export function setupPtyUpgrade(server: Server, lookupTicket: TicketLookup): void {
   startHeartbeat();                     // 죽은 attach 소켓 주기 회수(#687)

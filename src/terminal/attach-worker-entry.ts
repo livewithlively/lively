@@ -16,6 +16,7 @@
 import { WebSocketServer } from "ws";
 import type { AttachSocket } from "./terminal-pty.js";
 import { SessionHost } from "./session-host.js";
+import { stopKeyIn } from "./stop-key.js";
 import { withTenant, type TenantContext } from "../org/tenant-context.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { installTenantSlugResolver } from "./catalog.js";
@@ -49,6 +50,7 @@ const host = new SessionHost({
   onSessionEmpty: (id) => { try { process.send?.({ t: "session-empty", id }); } catch { /* noop */ } },
   onIdle: () => { try { process.send?.({ t: "idle-exit" }); } catch { /* noop */ } shutdown(0); },
   onStat: (live) => { try { process.send?.({ t: "stat", live }); } catch { /* noop */ } },
+  onMessage: (id, raw) => { if (stopKeyIn(raw)) try { process.send?.({ t: "stop-key", id }); } catch { /* noop */ } },
 });
 
 // WS liveness heartbeat(#687 과 같은 규약) — 반쯤 끊긴 소켓을 주기적으로 terminate 해 PTY 를 회수한다.

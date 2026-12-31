@@ -25,7 +25,7 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     if (query.run) return reply({ runs: [{ ...first, run: 's21', parent: null }] });
     if (Number(query.offset) > 0) return reply({ runs: [{ ...first, run: 's12' }] });
     return reply({ runs: Array.from({ length: Number(query.limit) }, (_, i) => ({ ...first, run: 's' + (45 - i),
-      ...(i === 1 ? { state: 'running', source: 'delegate', delivery: 'delivered', invocation: 'schedule' } :
+      ...(i === 3 ? { state: 'interrupted', closed: 'stopped', source: 'web', authority: 'member', ended_at: '2026-12-15T10:05:00Z' } : i === 1 ? { state: 'running', source: 'delegate', delivery: 'delivered', invocation: 'schedule' } :
         i === 2 ? { invocation: null, authority: null } : {}) })) });
   };
   UI.openSessionRuns({ session: 's-private' }); await wait();
@@ -49,6 +49,10 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     '컴퓨터 이름을 노출하지 않고 실행 위치를 구분');
   check((content().match(/실행기 보고 비용/g) || []).length === 1 && /실행기 보고 비용\s*0달러/.test(content()) &&
     content().includes('입력 1,200개') && content().includes('출력 0개'), '0 달러와 0 토큰을 미보고와 구별');
+  check(!content().includes('종료 이유'), '끝났다고 알린 실행에는 종료 이유를 붙이지 않음');
+  const cut = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s42'));
+  cut.click(); await wait();
+  check(cut.textContent.includes('중단') && /종료 이유\s*사용자가 답변을 멈췄습니다/.test(content()), '끝났다는 보고 없이 닫은 실행은 이유 표시');
   click(dialog(), 's21'); await wait();
   check(sent[1].run === 's21' && content().includes('s21'), '이전 실행은 서버에서 다시 확인');
   click(dialog(), '닫기');

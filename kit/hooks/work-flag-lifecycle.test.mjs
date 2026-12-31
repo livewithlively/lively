@@ -898,6 +898,30 @@ if (process.platform !== "win32") {
   }
 }
 
+// ── E27h: 코덱스는 하위 에이전트에도 입력 훅과 턴 번호를 준다(agent_id 가 붙는다). 부모의 요청 하나로 보고해야 이력에 끝나지 않은 요청이 남지 않는다(#6933) ──
+{
+  fresh();
+  const cdx = { LIVELY_HARNESS: "codex" }, sid = `cx${++n}`, parent = join(SANDBOX, `parent-${++n}.jsonl`);
+  const L = (o) => JSON.stringify(o) + "\n";
+  writeFileSync(parent, L({ type: "session_meta", payload: { id: "p", originator: "codex-tui", cli_version: "0.172.0", source: "cli" } }) + L({ type: "event_msg", payload: { type: "task_started", turn_id: "t1" } }));
+  const say = (r, path) => r.filter((x) => x.path.endsWith(path)).map((x) => JSON.parse(x.body));
+  const hook = (event, o = {}) => runHook({ session_id: sid, hook_event_name: event, transcript_path: parent, ...o }, cdx);
+  const child = { agent_id: "019c-child", agent_type: "default", turn_id: "t-child" };
+  const mine = say(await hook("UserPromptSubmit", { turn_id: "t1", prompt: "조사해 줘" }), "/last-prompt")[0];
+  const asked = await hook("UserPromptSubmit", { ...child, prompt: "하위 에이전트에게 준 지시" });
+  say(asked, "/last-prompt").length === 0
+    ? ok("E27h 코덱스 하위 에이전트의 지시는 사람이 친 말이나 새 요청으로 보고하지 않는다") : bad("E27h 하위 에이전트 지시", JSON.stringify(say(asked, "/last-prompt")));
+  const wait = say(await hook("PermissionRequest", child), "/active")[0];
+  wait?.state === "waiting" && wait.request_ref === mine.request_ref
+    ? ok("E27i 하위 에이전트의 승인 대기는 부모의 요청 번호로 알린다") : bad("E27i 하위 에이전트 승인", JSON.stringify({ wait, mine }));
+  await hook("Stop", { turn_id: "t1" });
+  appendFileSync(parent, L({ type: "event_msg", payload: { type: "task_complete", turn_id: "t1" } }));
+  const after = say(await hook("PostToolUse", { ...child, tool_name: "mcp__lively__activity_log", tool_input: {} }), "/active")[0];
+  const end = say(await hook("SubagentStop", { ...child, stop_hook_active: false }), "/active").at(-1);
+  after?.request_ref !== mine.request_ref && end?.state === "idle" && end.request_ref === mine.request_ref
+    ? ok("E27j 부모가 끝난 뒤 하위 에이전트가 일해도 부모 요청을 다시 열지 않고, 다 끝나면 부모 요청을 마감한다") : bad("E27j 하위 에이전트 종료", JSON.stringify({ after, end, mine }));
+}
+
 // ── E28: 먼 서버라도 턴의 끝은 전한다. 턴의 시작과 도구 사이는 사람이 기다리는 길이라 짧게 끊는다(#6706) ──
 {
   const heard = async (event, extra = {}) => { const r = await runHook({ session_id: `u${++n}`, hook_event_name: event, ...extra }), x = r.find((y) => y.path.endsWith("/active")); await new Promise((z) => setTimeout(z, slowMs)); return x ? !!x.heard : null; };

@@ -2059,7 +2059,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (req.query.handoff !== "1") return close(req, res);
     if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "새 담당에게 넘기려면 먼저 대화를 보관해 주세요.");
     return restoreSerial.run(sessionEditKey(req), async () => {
-      await requireHandoffReclaim(req.params.id, idOf(userOf(req)), req.query.agent);
+      const me = idOf(userOf(req));
+      await (await import("../agent-runtime/execution-watch.js")).settleTurns(req.params.id, me);
+      await requireHandoffReclaim(req.params.id, me, req.query.agent);
       return close(req, res);
     });
   };
@@ -2945,8 +2947,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const body=req.body as Record<string,unknown> | undefined;
     const kind=body?.request_kind;
     const request=eventRef(body?.request_ref);
-    void recordNotice(id,()=>observeInput(st,reference,false,attempt,{
+    void recordNotice(id,async()=>observeInput(st,reference,false,attempt,{
       request,responseRef:eventRef(body?.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
+      cut:!request && !kind && await (await import("../agent-runtime/execution-watch.js")).cutBefore(id).catch(()=>false),
     }));
     res.json({ ok: true });
   }));

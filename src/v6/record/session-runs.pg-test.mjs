@@ -361,4 +361,49 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   const [ended]=await runs(owner,W1,trial.sessionId);
   chk("프로젝트 처리 결과를 원래 요청에만 저장한다",ended?.state==="done");
   }
+
+  {
+  // 코덱스는 턴마다 번호를 붙이지만, 사람이 끊은 턴은 끝났다고 알리지 않는다.
+  const {lockAgentChange}=await import(D+"/agent-runtime/session-ledger.js");
+  const {withTx}=await import(D+"/db/client.js");
+  const {deliverScheduled}=await import(D+"/agent-runtime/dispatched-turn.js");
+  const cx="box-u1-99999031";
+  await entry(cx,"web");
+  const turn=(n,o={})=>inW(W1,()=>observeInput({...state,id:cx,harness:"codex",...o},n,false,undefined,{request:n}));
+  const told=(n,phase,o={})=>inW(W1,()=>applyNotice(cx,me,{action:"phase",phase,event:n,request:n,...o}));
+  const free=()=>inW(W1,()=>withTx(db=>lockAgentChange(db,cx,me)));
+  const list=async()=>(await runs(owner,W1,cx)).reverse();
+  const states=async()=>(await list()).map(r=>r.state).join();
+  await turn("t1");
+  chk("답변하는 동안에는 담당을 바꾸지 않는다",!await free());
+  await turn("t2");await told("t2","idle");
+  chk("답변을 끊고 보낸 새 부탁을 마치면 앞 요청은 중단으로 닫히고 담당을 바꿀 수 있다",
+    await states()==="interrupted,done" && (await list())[0].segments.every(s=>s.ended_at) && await free(),await states());
+  await told("t1","idle");
+  chk("끊긴 것으로 닫은 요청의 끝 보고가 늦게 오면 이력만 완료로 바로잡는다",await states()==="done,done",await states());
+  // 이 판을 쓰기 전에 열린 채 남은 행이다.
+  await sql(W1,"UPDATE session_run SET state='running',ended_at=NULL,settings=settings-'closed' WHERE session_id=$1",[cx]);
+  await sql(W1,"UPDATE session_run_segment SET ended_at=NULL WHERE session_id=$1",[cx]);
+  chk("구판이 남긴 행이 있으면 담당 변경이 막힌다",!await free());
+  await turn("t3");await told("t3","idle");
+  chk("여러 요청이 실행 중으로 남았어도 다음 부탁을 받을 때 모두 닫는다",
+    await states()==="interrupted,interrupted,done" && await free(),await states());
+  chk("끝 보고 없이 닫은 까닭을 이력에서 확인한다",(await list()).map(r=>r.closed ?? "").join()==="next_request,next_request,",await list());
+  await turn("w1");await told("w1","waiting");
+  await turn("b1");await told("b1","idle",{bg:1});
+  await inW(W1,()=>deliverScheduled({owner:me,id:cx,harness:"codex"},"예약한 일",async()=>{}));
+  await inW(W1,()=>observeInput({...state,id:cx,harness:"codex"},"apart",false,undefined,{request:"apart",kind:"request"}));
+  const kept=(await list()).slice(3).map(r=>r.state+(r.delivery ? ":"+r.delivery : "")).join();
+  chk("따로 보낸 독립 요청은 하던 턴을 닫지 않는다",kept==="waiting,finishing,running:delivered,running",kept);
+  await turn("t4");
+  const open=(await list()).slice(3).map(r=>r.state+(r.delivery ? ":"+r.delivery : "")).join();
+  chk("새 턴이 시작돼도 승인을 기다리는 요청, 맡긴 작업이 남은 요청, 아직 받지 않은 예약은 닫지 않는다",
+    open==="waiting,finishing,running:delivered,interrupted,running",open);
+  const two="box-u1-99999032";
+  await entry(two,"web");
+  await inW(W1,()=>observeInput({...state,id:two,harness:"codex"},"moved",false,"seat-1",{request:"moved"}));
+  await inW(W1,()=>observeInput({...state,id:two,harness:"codex"},"late",false,"seat-0",{request:"late"}));
+  chk("떠난 자리에서 늦게 온 입력은 옮겨 간 자리의 턴을 닫지 않는다",
+    (await runs(owner,W1,two)).map(r=>r.state).join()==="running");
+  }
 });

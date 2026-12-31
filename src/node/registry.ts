@@ -22,6 +22,7 @@ import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js"
 import { selfNodePossible } from "../exec-topology.js";   // #2599 T2 — 「이 판정이 성립하는 배포인가」의 선결 조건
 import { currentTenant, withTenant, type TenantContext } from "../org/tenant-context.js";
 import { scopeKey, nodeUpgradeTenant } from "./registry-scope.js";
+import { isStopKey } from "../terminal/stop-key.js";
 import { cleanModelMenus, type ModelMenus } from "../terminal/harness-models.js";   // #5962 — 노드가 보고한 모델 목록(남의 PC 값이라 거른다)
 
 // 웹터미널 close 코드 확장(#869) — 로컬 4410(session-gone)/4403(no-access) 체계에 노드 사유를 더한다.
@@ -973,7 +974,7 @@ export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebS
     let m: Record<string, unknown>;
     try { m = JSON.parse(String(raw)) as Record<string, unknown>; } catch { return; }
     try { c.ws.send(JSON.stringify({ t: "ctl", chan, m } satisfies GwToNodeMsg)); } catch { /* 노드 끊김 — close 에서 정리 */ }
-    if (m.t === "i" && (m.d === "\x1b" || m.d === "\x03")) inTenant(c, () => stopKeyHandler?.(sessionId));
+    if (isStopKey(m)) inTenant(c, () => stopKeyHandler?.(sessionId));
   });
   browser.on("close", () => cleanup(true));
   browser.on("error", () => cleanup(true));

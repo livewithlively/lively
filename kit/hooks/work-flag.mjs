@@ -308,7 +308,8 @@ try {
     try {
       mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
       // Stop runs before task_complete is appended. The child can finish during that interval.
-      writeFileSync(parentTurnFile, event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`);
+      const id = encodeURIComponent(String(input.turn_id ?? input.turnId ?? ""));
+      writeFileSync(parentTurnFile, `${event === "UserPromptSubmit" ? "open" : `idle:${process.pid}:${Date.now()}`}:${id}`);
     } catch { /* The transcript remains available as a fallback. */ }
   }
   const tool = String(input?.tool_name ?? "");
@@ -501,7 +502,10 @@ try {
     //  읽기전용 · 인코그니토인가(env 와 세션 안에서 바꾼 표식). 아래의 단계 보고와 친 말 보고가 함께 본다.
     const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
     // 입력과 완료 보고를 잇는 번호. 하네스의 대화·턴 식별자와 프롬프트 원문은 보내지 않는다.
-    const turn = input?.turn_id ?? input?.turnId;
+    //  코덱스는 하위 에이전트에도 따로 턴 번호를 붙인다. 부모가 답하는 동안의 단계와, 부모가 끝난 뒤 마지막 하위 에이전트가 끝났다는 보고는 부모 턴의 일이다.
+    const child = !!(input?.agent_id ?? input?.agentId);
+    const parentId = child && (phase === "idle" || observedTurn.startsWith("open:")) ? /^(?:open|idle:\d+:\d+):(.+)$/.exec(observedTurn)?.[1] : undefined;
+    const turn = parentId ? decodeURIComponent(parentId) : input?.turn_id ?? input?.turnId;
     let turnRef = !quiet && typeof turn === "string" && turn
       ? createHash("sha256").update(JSON.stringify([HARNESS, sid, turn])).digest("hex") : undefined;
     // 지시를 전한 것과 하네스가 받아 처리한 것을 구별한다. 예약기가 붙인 공개 번호는
@@ -511,7 +515,7 @@ try {
     if (token && !quiet) {
       const name=createHash("sha256").update(JSON.stringify([HARNESS,boxId,sid,turnRef])).digest("hex");
       const tracked=join(FLAG_DIR,name+".schedule");
-      if(event==="UserPromptSubmit") {
+      if(event==="UserPromptSubmit" && !child) {
         const prompt=String(input?.prompt ?? input?.prompt_text ?? "");
         scheduled=/^\s*\[예약 요청 (schedule\.[a-f0-9-]{36})\](?:\s|$)/.exec(prompt)?.[1];
         try { if(existsSync(tracked)) unlinkSync(tracked); } catch { /* 다른 요청의 결과로 쓰지 않는다. */ }
@@ -598,7 +602,8 @@ try {
     //  #5048 — 읽기전용·인코그니토는 보내지 않는다. 이 줄은 org_session_state.last_prompt 에 **저장**된다(지시 앞 300자) —
     //   «읽기전용은 기록하지 않음» 의 대상이다. /active(단계·시각)는 내용이 없어 그대로 보낸다. 서버도 그 세션의 모드로 거부한다.
     //   세션 안에서 읽기전용으로 바꾼 세션(record-scope.mjs «세션 모드» — 표식)도 같다. 서버는 그 세션의 모드를 모르므로 여기가 유일한 문이다.
-    if (token && event === "UserPromptSubmit" && !quiet) {
+    //  하위 에이전트에게 준 지시도 사람이 친 말이 아니다. 새 요청으로 알리면 부모의 요청과 따로 열린 채 남는다.
+    if (token && event === "UserPromptSubmit" && !quiet && !child) {
       // 일회 답변 방식은 하네스가 이미 받았다. 최근 지시·실행 이력에 문구를 다시 쓰지 않는다.
       const text=String(input?.prompt ?? input?.prompt_text ?? "");
       const marker="\n\n[이번 요청에만 적용할 답변 방식]\n";

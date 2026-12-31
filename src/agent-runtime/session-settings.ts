@@ -221,6 +221,8 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
   const switched=undo && pending.prepared && old && initial && old.harness!==initial.harness;
   const row=initial && previous!==assigned
     ? await reselect(user,id,switched ? old.harness : initial.harness,assigned,old,{...old?.selection},true,undo) : null;
+  // 끝났다는 보고 없이 실행 중으로 남은 요청은 하네스가 쉬는 것을 확인해 먼저 닫는다. 컴퓨터의 답을 기다리는 동안 잠금을 쥐지 않는다.
+  if (row) await (await import("./execution-watch.js")).settleTurns(id,member);
   const result=await withTx(async db=>{
     const state=await lockConversation(db,id,undo && !user.sessionCredential);
     if (!!state?.exited_at!==!!initial?.exited_at || state?.owner!==initial?.owner || state?.harness!==initial?.harness ||
