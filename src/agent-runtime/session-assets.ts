@@ -485,21 +485,22 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   if (member?.state !== "active" || await sessionOwnerStrict(sessionId) !== memberId) throw denied();
   const switching = source.harness !== harness;
   if (switching && (!source.ended || !source.applied.endOwnerVerified)) throw denied();
-  // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 다시 켰을 때 기본 담당을
-  // 따르는 대화만 재판정한다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
+  // 기능을 끈 동안 담당을 떼면 저장한 담당은 비어 있다. 기본 담당을 따르는 대화는 다시 열 때 재판정한다.
+  // 담당을 쓸 수 있으면 그 담당으로, 쓸 수 없으면 담당 없이 연다. 명시한 담당이나 앱 전용 대화의 권한을 대신 쓰지 않는다.
   const { sessionAgentState, confirmSessionAgent } = await import("../v6/record/session-agent.js");
   const pending = source.applied.agentHandoff;
-  const current = !source.appId && (source.agentKey === null || pending) ? await sessionAgentState(sessionId, memberId) : null;
+  const current = !source.appId ? await sessionAgentState(sessionId, memberId) : null;
   const restore = source.agentKey === null && current?.followsDefault && current.usable ? current : null;
+  const release = !pending && source.agentKey !== null && current?.followsDefault && !current.usable && current.key === source.agentKey;
   if (pending && (!current || !restore && (current.usable ? current.key : null) !== source.agentKey)) throw denied();
   const { row, available } = switching ? await switchSelection(source, harness)
     : { row: { ...source }, available: await allowedAssets(source) };
-  if (restore) {
+  if (restore || release) {
     const { selectSessionAssets } = await import("./session-settings.js");
     const selection = { ...row.selection };
     row.applied = { ...row.applied, ...selectSessionAssets(row, available, selection, harness, true) };
     row.selection = selection;
-    row.agentKey = restore.key;
+    row.agentKey = restore?.key ?? null;
   }
   const present = liveAssets(row, available, true);
   const scope = prepared(row, available, present);
@@ -515,7 +516,7 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
   await withTx(async db => {
     if (source.applied.agentHandoff) await confirmAgentResume(db,sessionId,memberId,source.applied.agentHandoff,targetId,restore?.key);
     if (switching) await verifySwitch(db, source, harness);
-    if ((restore || pending) && current && !await confirmSessionAgent(db, memberId, current)) throw denied();
+    if ((restore || release || pending) && current && !await confirmSessionAgent(db, memberId, current)) throw denied();
     // 설정을 읽은 뒤 같은 번호가 다시 열렸거나 소유·판·선택이 바뀌었다면 덮어쓰지 않는다.
     const same = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
         AND member_id=$3 AND run_id=$4 AND revision=$5 AND harness=$6 AND (ended_at IS NOT NULL)=$7

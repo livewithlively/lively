@@ -99,13 +99,12 @@ const hookReaders = new Map<string, readonly string[]>([
   ["session_app_instructions_applied", ["session-apps-inject"]],
 ]);
 
-/** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 전환·은퇴·요청 권한 회수 뒤에는
+/** 기존에 담당만 바뀌고 선택 저장이 실패한 대화도 있다. 다른 담당으로 바뀌었거나 직접 고른 담당을 쓸 수 없으면
  * 이전 담당에게 주었던 앱, 도구, 폴더가 지금 담당의 권한으로 바뀌지 않는다. */
 async function sameSessionAgent(row: Stored): Promise<boolean> {
   if (row.applied.agentHandoff) return false;
-  const { sessionAgentState } = await import("../v6/record/session-agent.js");
-  const current = await sessionAgentState(row.sessionId, row.memberId);
-  return current.usable ? current.key === row.agentKey : current.followsDefault && row.agentKey === null;
+  const { keepsSessionSelection } = await import("../v6/record/session-agent.js");
+  return keepsSessionSelection(row.sessionId, row.memberId, row.agentKey);
 }
 
 /** 동적 도구 목록 한 번 또는 호출 한 번의 판정이다. 연결 해제·동의 회수를 반영하도록 다음 요청에서 다시 만든다. */
@@ -211,8 +210,10 @@ export async function currentConnections(row:ConnectionRow,user:Pick<LivelyUser,
 }
 
 export async function boundTools(row:Stored,user:LivelyUser,dedicated:string|null,preview?:PreviewConnections) {
+  // 담당 없이 연 대화에 뒤늦게 기본 담당이 생기면 그 담당에서 뺀 앱도 뺀다.
+  const agentKey=row.agentKey ?? await (await import("../v6/record/session-agent.js")).effectiveSessionAgentOf(row.sessionId,row.memberId);
   const [{active,detached},rules,products]=await Promise.all([
-    currentConnections(row,user,dedicated,preview),toolRulesOf({member:row.memberId}),productChoices(row.agentKey),
+    currentConnections(row,user,dedicated,preview),toolRulesOf({member:row.memberId}),productChoices(agentKey),
   ]);
   const policy={ tools:row.selection.tools,dedicated,active,detached,explicit:row.selection.apps!==undefined,
     direct:new Set(rules.on),denied:new Set([...rules.off,...rules.forbid]),product:products.tool };

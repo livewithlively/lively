@@ -13,7 +13,7 @@ import { rulesFor } from "../../org/store/harness-rules.js";
 import { knowledgeVisWhere } from "../knowledge-common.js";
 import { effectiveRequesters, personMayRequest, workStyleSection } from "./agent-spec.js";
 import { agentRecordEnabled } from "./enabled.js";
-import { conversationAssignment } from "./conversation-agent.js";
+import { conversationAssignment, keepsSelection } from "./conversation-agent.js";
 import { agentGuidance, pinnedEntry } from "./guidance-memory.js";
 import type { MemoryScope } from "./memory-scope.js";
 
@@ -388,10 +388,15 @@ export async function sessionAgentState(sessionId: string, member: string) {
 }
 
 export async function resolveSessionAgent(fixed: string | null, member: string) {
-  return conversationAssignment(fixed, async () => {
+  const choice = await conversationAssignment(fixed, async () => {
     const { readDefaultAgent } = await import("./default-agent.js");
     return (await readDefaultAgent())?.key ?? null;
   }, key => sessionAgentUsable(key, member));
+  return { ...choice, off: !choice.usable && !choice.followsDefault && !(await agentRecordEnabled()) };
+}
+/** 대화를 열 때 저장한 담당의 선택을 지금도 이어 쓸 수 있는가. */
+export async function keepsSessionSelection(sessionId: string, member: string, stored: string | null): Promise<boolean> {
+  return keepsSelection(stored, await sessionAgentState(sessionId, member));
 }
 
 export async function effectiveSessionAgentOf(sessionId?: string | null, member?: string | null): Promise<string | null> {

@@ -6,6 +6,7 @@ import { itemsPool, withTx, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import { tryLockPromptChange, type SessionState } from "../sessions/session-state.js";
 import { effectiveSessionAgentOf, sessionAgentState } from "../v6/record/session-agent.js";
+import { keepsSelection } from "../v6/record/conversation-agent.js";
 import { readPreferences, releaseOpeningPreferences } from "./conversation-settings.js";
 import { conversationRuntime } from "./entry-settings.js";
 import { entrySource, conversationPlan, type ConversationStart } from "./admission.js";
@@ -80,7 +81,7 @@ async function observedPlan(st:TurnState,event:string,local=false):Promise<Launc
   ]);
   if (current?.applied?.agentHandoff) return;
   const agentKey = agent.usable ? agent.key : null;
-  const session = current && !current.ended && current.memberId === owner && current.agentKey === agentKey
+  const session = current && !current.ended && current.memberId === owner && keepsSelection(current.agentKey,agent)
     ? current.selection : undefined;
   const input: ConversationStart = {
     workspaceId: currentWorkspaceId(), member: owner, sessionId: id, eventId: event, source, agentKey,
