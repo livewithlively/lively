@@ -102,6 +102,9 @@ export function evaluateSettings(effective:EffectiveSettings,applied:Settings={}
   });
 }
 
+/** 값이 정해졌거나 실행 도구가 지원하지 않아 적용하지 못한 항목. 정하지 않은 것과 나중에 판정할 것은 뺀다. */
+export const decidedSettings = (rows:EvaluatedSetting[]):EvaluatedSetting[] => rows.filter(r=>r.status!=="absent" && r.status!=="separate");
+
 /** 값 없이도 판정 당시의 출처와 추후 판단 사항을 구분할 수 있다. */
 export function decisionsByNumber(effective:EffectiveSettings,applied:Settings={}) {
   return Object.fromEntries(evaluateSettings(effective,applied).map(({id,status,source})=>[

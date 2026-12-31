@@ -90,6 +90,13 @@ await t("Y1 말 보태기 — 세션에 넣은 것은 «전했다» 까지 · �
   assert.equal((await err(sayToRun("session:box-a-1", "  ", w.d))).status, 400); assert.equal((await err(sayToRun("session:box-a-1", "x", world({ sessions: [S({ agentState: "exited" })] }).d))).status, 409);
   assert.equal((await err(sayToRun("session:box-a-9", "x", w.d))).status, 404); assert.equal(w.did.length, 1);
 });
+await t("Y2 이번 말에만 적용할 답변 방식은 대화 입력창과 같은 글로 붙고, 잘못된 값은 보내지 않는다", async () => {
+  const w = world({ sessions: [S()] });
+  await sayToRun("session:box-a-1", "이어서", w.d, { response: " 세 줄로 " }); await sayToRun("session:box-a-1", "다음", w.d, {});
+  assert.deepEqual(w.did, ["말 box-a-1 이어서\n\n[이번 요청에만 적용할 답변 방식]\n세 줄로", "말 box-a-1 다음"]);
+  for (const bad of [{ response: "가".repeat(501) }, { notes: "남길 메모" }, "짧게"]) assert.equal((await err(sayToRun("session:box-a-1", "이어서", w.d, bad))).status, 400);
+  assert.equal(w.did.length, 2);
+});
 await t("T1 에이전트 깨우기 — 고르지 않으면 기본 에이전트, 없으면 시작하지 않는다 · 할 일은 받지 않는다", async () => {
   const made = { agent_run_now: { run: { id: "r3", ref: "conversation:r3", status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }, conversations = [conv({ state: "queued", title: "리브 · 지금 깨움" })];
   const a = world({ replies: made, conversations }), r = await startRun({ to: "agent" }, a.d);

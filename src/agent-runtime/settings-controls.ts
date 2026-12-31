@@ -26,10 +26,11 @@ const create:Path={
 interface ControlTarget {
   workspace:boolean;
   create?:boolean;
-  session?:{editable:boolean;assets?:boolean};
+  /** say — 이 대화에 말을 보낼 수 있는지. 생략하면 editable 을 따른다. */
+  session?:{editable:boolean;assets?:boolean;say?:boolean};
   work?:{agent:boolean;duty?:boolean;trigger?:boolean};
 }
-type Operation="run_settings_set"|"session_create"|"session_assets_set"|"agent_define"|"agent_duty_set"|"agent_trigger_set";
+type Operation="run_settings_set"|"session_create"|"session_assets_set"|"run_say"|"agent_define"|"agent_duty_set"|"agent_trigger_set";
 type Change={layer:SettingLayer;operation:Operation;path:string};
 type Availability="none"|"fixed"|"inherit"|"editable"|"restricted"|"unselected"|"separate";
 const empty=evaluateSettings({sources:{},values:{},excluded:[]});
@@ -79,8 +80,12 @@ export function settingsControls(target:ControlTarget) {
           if(target.session && key==="revision") edit(target.session.editable,"session_assets_set",path);
           if(target.work?.duty!==undefined) edit(target.work.duty,"agent_duty_set",path);
           if(target.work?.trigger!==undefined) edit(target.work.trigger,"agent_trigger_set",path);
-        } else edit(target.create,"session_create",Object.hasOwn(requestPreferences.shape,key)
-          ? "request_settings."+key : key==="prompt" ? "initialPrompt" : undefined);
+        } else {
+          // 이미 열린 대화에서는 말을 보낼 때 그 요청에만 적용할 방식을 함께 준다.
+          const once=Object.hasOwn(requestPreferences.shape,key) ? "request_settings."+key : undefined;
+          if(target.session) edit(target.session.say ?? target.session.editable,"run_say",once ?? (key==="prompt" ? "text" : undefined));
+          else edit(target.create,"session_create",once ?? (key==="prompt" ? "initialPrompt" : undefined));
+        }
       }
     }
     const {consumer}=empty[index];
@@ -88,4 +93,15 @@ export function settingsControls(target:ControlTarget) {
     return {...field,consumer,availability,changes,...(!changes.length ? {reason} : {}),
       ...(Object.values(availability).includes("separate") ? {separate_reason:reason} : {})};
   });
+}
+
+/** 지금 바꿀 수 있는 항목만 저장 요청별로 묶는다. path 는 그 요청에서 값을 넣을 자리다. */
+export function editableSettings(controls:ReturnType<typeof settingsControls>) {
+  const groups=new Map<string,{operation:Operation;layer:SettingLayer;settings:Array<{key:SettingKey;title:string;path:string}>}>();
+  for(const {key,title,changes} of controls) for(const {operation,layer,path} of changes) {
+    const id=operation+":"+layer;
+    if(!groups.has(id)) groups.set(id,{operation,layer,settings:[]});
+    groups.get(id)!.settings.push({key,title,path});
+  }
+  return [...groups.values()];
 }

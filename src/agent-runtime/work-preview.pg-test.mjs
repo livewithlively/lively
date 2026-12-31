@@ -54,6 +54,14 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
     changes("timeoutSec").some(x=>x.operation==="agent_trigger_set" && x.path==="patch.execution.timeoutSec") &&
     changes("identity").length===0 && changes("account").length===0,
     changes("timeoutSec"));
+  const {fields:_all,...brief}=query, short=await callIt(sponsor,"run_settings",brief), shortWeb=await rest(sponsor,"GET",url.replace("&fields=1",""));
+  const chosen=short.json?.work?.settings ?? [], offered=(short.json?.changes ?? []).flatMap(g=>g.settings.map(s=>g.operation+"."+s.path));
+  chk("따로 요청하지 않으면 적용된 값과 바꿀 수 있는 항목만 받는다. API와 MCP가 같고 값은 전체 조회와 같다",
+    short.ok && shortWeb.status===200 && JSON.stringify(shortWeb.json.work.settings)===JSON.stringify(chosen) && JSON.stringify(shortWeb.json.changes)===JSON.stringify(short.json.changes) &&
+    chosen.length>5 && chosen.length<40 && chosen.every(s=>s.status!=="absent" && s.status!=="separate" && JSON.stringify(saved.settings.find(x=>x.key===s.key))===JSON.stringify(s)) &&
+    chosen.length===saved.settings.filter(s=>!["absent","separate"].includes(s.status)).length && short.json.fields===undefined && short.json.layers===undefined &&
+    offered.length===fields.flatMap(f=>f.changes).length && offered.includes("agent_trigger_set.patch.delay_seconds") && short.text.length*2<storedTool.text.length,
+    [short.ok,shortWeb.status,chosen.length,offered.length,short.text?.length,storedTool.text?.length]);
   const limited=await (await fetch(baseUrl+url,{headers:{authorization:"Bearer "+sponsor,"x-lively-mode":"readonly"}})).json();
   chk("읽기 전용으로 조회한 업무와 호출에는 변경 단추를 제공하지 않는다",
     limited.work?.settings_revision===saved?.settings_revision && Object.values(limited.work.editable).every(v=>!v) &&
