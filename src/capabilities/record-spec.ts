@@ -489,7 +489,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_duties", tool: "agent_duties", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/duties" },
     title: "맡은 업무",
-    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다.",
+    description: "내 업무와 일정, 설정을 바꿀 수 있는지, 현재 판을 조회합니다. 예약이 있는 업무의 다음 시각과 지난 결과는 schedule에 업무 이름별로 있습니다.",
     input: { agent: dutyEdit.agent },
   },
   {

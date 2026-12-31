@@ -4,7 +4,7 @@ import { el, replaceKids } from '@lively/ui';
 import { dot, empty, head, tile } from './atoms.js';
 import { connectionList, type Connection } from './connections.js';
 import { dutyManager, type DutyList } from './duties.js';
-import { cronLabel, type SpecLike } from './model.js';
+import { BOOKING_STOPPED, bookingText, cronLabel, type Booking, type Routine, type SpecLike } from './model.js';
 import { sourceOptions, triggerManager, type Registry } from './triggers.js';
 
 const LISTED = new Set(['duty', 'schedule', 'event', 'request']);
@@ -13,8 +13,9 @@ const button = (text: string, label: string, onclick: () => void): HTMLElement =
   el('button', { class: 'ag-btn', type: 'button', 'aria-label': label, onclick }, text);
 const waitText = (sec: number): string => !sec ? '' : (sec % 3600 === 0 ? sec / 3600 + '시간' : sec % 60 === 0 ? sec / 60 + '분' : sec + '초') + ' 뒤 시작';
 
-function line(on: boolean, title: string, notes: (string | null | undefined)[], act: HTMLElement | null): HTMLElement {
-  return el('div', { class: 'ag-li ag-grant' }, dot(on ? 'live' : 'off'),
+type Light = Parameters<typeof dot>[0];
+function line(light: Light, title: string, notes: (string | null | undefined)[], act: HTMLElement | null): HTMLElement {
+  return el('div', { class: 'ag-li ag-grant' }, dot(light),
     el('span', {}, el('strong', {}, title), ...notes.filter(Boolean).map(text => el('small', {}, text))), act);
 }
 
@@ -58,8 +59,9 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
         const from = [d.cron ? cronLabel(d.cron) : '', ...rules.filter(r => r.spec.duty === d.key).map(r => describe(r.spec)),
           ...links.filter(c => c.kind === 'slack' && c.duty === d.key).map(() => '슬랙')].filter(Boolean);
         const causes = from.length > 3 ? [...from.slice(0, 3), '외 ' + (from.length - 3) + '개'] : from;
-        const why = !on ? self?.reason ?? '업무가 꺼져 있습니다.' : booked && !booked.on ? booked.reason : null;
-        return line(on, d.title, [registry || d.cron ? causes.join(' / ') || '직접 실행할 때만 시작합니다.' : null, why],
+        const plan = duties.schedule?.[d.key];
+        const why = !on ? self?.reason ?? '업무가 꺼져 있습니다.' : plan?.stopped ? BOOKING_STOPPED : booked && !booked.on ? booked.reason : null;
+        return line(!on ? 'off' : why ? 'watch' : 'live', d.title, [registry || d.cron ? causes.join(' / ') || '직접 실행할 때만 시작합니다.' : null, bookingText(plan), why],
           button(duties.editable ? '수정' : '보기', d.title + (duties.editable ? ' 수정' : ' 보기'), () => { void duty.open(d.key); }));
       }) : empty('등록된 업무가 없습니다.'));
     }
@@ -72,7 +74,7 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
       const listed = rules.map(r => {
         const link = state.get('trigger:' + r.key), on = link?.on ?? r.spec.enabled;
         const title = duties?.duties.find(d => d.key === r.spec.duty)?.title ?? r.spec.duty;
-        return line(on, describe(r.spec), [[title, waitText(r.spec.delay_seconds)].filter(Boolean).join(' · '),
+        return line(on ? 'live' : 'off', describe(r.spec), [[title, waitText(r.spec.delay_seconds)].filter(Boolean).join(' · '),
           on ? null : link?.reason ?? '호출이 꺼져 있습니다.'],
         editable ? button('수정', describe(r.spec) + ' 수정', () => { void trigger.open(r.key); }) : null);
       });
@@ -91,4 +93,15 @@ export function workList(agent: string, spec?: SpecLike, run?: (button: HTMLButt
     callTile.focus({ preventScroll: true });
   });
   return [tile('w2', head('업무', 'clock', '', addWork), work), callTile, duty.root, trigger.root];
+}
+
+/** 책임자나 관리자가 아닌 구성원에게 보이는 업무. 읽기만 하며, 고치는 칸과 호출 규칙은 두지 않는다. */
+export function workView(routines: readonly (Routine & { status?: Booking | null })[] = []): HTMLElement {
+  return tile('w3', head('업무', 'clock', '', routines.length ? `${routines.length}개` : null),
+    routines.length ? el('div', { class: 'ag-list' }, routines.map(r => {
+      const on = r.enabled !== false;
+      const why = !on ? '업무가 꺼져 있습니다.' : r.status?.stopped ? '연속 실패로 예약이 중지됐습니다.' : null;
+      return line(!on ? 'off' : why ? 'watch' : 'live', r.title,
+        [r.cron ? cronLabel(r.cron) : '정해 둔 시간 없음', bookingText(r.status), why], null);
+    })) : empty('등록된 업무가 없습니다.'));
 }

@@ -3,6 +3,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
 import { DUTY_KEY } from "../../agent-runtime/duty-format.js";
+import { routineStatusOf } from "./agent-run.js";
 import { normalizeRoutines, settleAskers, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { checkDutyNodes, needsDutyNodeApproval } from "./duty-node.js";
@@ -220,7 +221,8 @@ export function registerDutyTools(def: Def): void {
     const permissions = await workPermissions(q,c,a);
     const apps = permissions.editable && a.member_id ? await (await import("../../apps/agent-assignment.js")).assignedApps(a.member_id,a.key) : [];
     const app_tools = apps.map(({ id,title,tools })=>({ id,title,tools }));
-    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [], ...permissions };
+    return { app_tools, agent: a.key, revision: dutyRevision(a), duties: a.routines ?? [],
+      schedule: await routineStatusOf(q, String(a.key), new Date(c.now)), ...permissions };
   });
   def("agent_duty_preview", read, (q, c, i) => dutyChange(q, c, i, true));
   def("agent_duty_set", { kind: "write", surfaces: read.surfaces }, (q, c, i) => dutyChange(q, c, i, false));

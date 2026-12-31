@@ -2,13 +2,14 @@
 import { api, openRunPreview } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, head, lab, meId, sel, tile, who } from './atoms.js';
-import { CRON_PRESETS, cronLabel, nextRoutineKey, type Routine, type SpecLike, type WorkApp } from './model.js';
+import { CRON_PRESETS, cronLabel, nextRoutineKey, type Booking, type Routine, type SpecLike, type WorkApp } from './model.js';
 import { executionSummary, managementLine, workApproval, workOptions, type Preview, type WorkManagement } from './work-options.js';
 
 export interface DutyList {
   agent: string;
   revision: string;
   duties: Routine[];
+  schedule?: Record<string, Booking>;
   app_tools?: WorkApp[];
   editable: boolean;
   apply_allowed: boolean;
