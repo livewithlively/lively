@@ -223,15 +223,22 @@ export async function unansweredFeedback(agent:number,member:string) {
 
 /** 책임자와 관리자가 화면에서 읽는 담당의 독립 업무 기억. 대화 상대가 있는 개인 기억은 제목도 개수도 싣지 않는다.
  *  원자료가 잠겨 있으면 보는 사람도 그 자료를 볼 수 있어야 한다. 멈추거나 물러난 담당의 기억도 읽는다. */
-export async function workMemory(scope: MemoryScope, person: string, admin: boolean, input: { name?: string; q?: string; offset?: number }) {
+export async function workMemory(scope: MemoryScope, person: string, admin: boolean, input: { name?: string; q?: string; offset?: number; limit?: number }) {
   return withTx(async db => {
-    const { name, q, offset = 0 } = input;
-    const { rows, total } = await findMemories(scope, { name, q, offset, limit: 10, stopped: true }, db, person);
+    const { name, q, offset = 0, limit = 10 } = input;
+    const { rows, total } = await findMemories(scope, { name, q, offset, limit, stopped: true }, db, person);
     if (name && !rows.length) throw memoryMissing();
     const allowed = await mayPin(db, scope.id, person, admin);
     return { agent: scope.key, entries: rows.map(d => ({ ...memoryView(d, !name), can_pin: allowed(d.origin) })),
       total, has_more: offset + rows.length < total };
   });
+}
+
+/** 이 사람이 업무 기억을 열 수 있는 담당. 책임자는 자기 담당, 관리자는 모든 담당이다. 그 밖의 담당은 이름도 주지 않는다. */
+export async function workAgents(person: string, admin: boolean) {
+  const { rows } = await itemsPool.query(`SELECT key,name,stage FROM agent WHERE member_id IS NOT NULL AND (sponsor_member=$1 OR $2::boolean)
+    ORDER BY stage IN ('paused','retired'),name,key`, [person, admin]);
+  return { agents: rows as { key: string; name: string; stage: string }[] };
 }
 
 /** 책임자와 관리자가 화면에서 읽는 리더의 의견, 담당의 답변, 재확인과 근거 실행. 실행은 번호·상태·때만 싣고 지시와 결과는 싣지 않는다. */

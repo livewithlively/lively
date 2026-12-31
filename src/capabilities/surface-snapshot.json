@@ -5994,7 +5994,7 @@
   "rest": [
    "GET /api/ui/record/memory/work"
   ],
-  "input_hash": "901dcf8d5f5df94b"
+  "input_hash": "f824ff55753301cf"
  },
  {
   "name": "agent_memory_opinions",

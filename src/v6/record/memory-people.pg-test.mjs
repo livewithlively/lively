@@ -8,10 +8,11 @@
 //  P6 고정과 해제가 다음 업무의 시작 글에 반영되고 본문 · 이전 판 · 승인자는 그대로다. 옮겨 온 지침 · 원칙 · 판단 기준도 같다
 //  P7 승인하는 사람이 따로 있는 지침은 그 사람과 관리자만 바꾼다. 담당 자신은 바꾸지 못한다
 //  P8 멈춘 담당의 기억은 읽기만 한다
+//  P10 지식 목록의 담당 거르개는 업무 기억을 열 수 있는 담당의 이름만 받고, 고른 담당의 기억을 화면의 주소로 이어 읽는다
 //  P9 리더 점검은 대상과 목적을 정해 리더의 실행으로 시작하고, 그 실행이 검토 도구를 쓴다. 시작할 수 없으면 까닭을 준다
 import { D, policyWorld } from "./test-world.mjs";
 
-await policyWorld("memory_people", async ({ W1, P, at, chk, sql, inW, define, open, token, callIt, rest, mintToken, scopes, attempt, record }) => {
+await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, define, open, token, callIt, rest, mintToken, scopes, attempt, record }) => {
   const caps = [...(await import(D + "/capabilities/agent-memory.js")).agentMemoryCapabilities, ...(await import(D + "/capabilities/record.js")).recordCapabilities];
   const { startCheck } = await import(D + "/capabilities/agent-memory.js");
   const user = (id, more = []) => ({ userId: id, scopes: [...scopes, ...more, ...(id === "boss" ? ["admin"] : [])], tokenSource: "session" });
@@ -195,9 +196,27 @@ await policyWorld("memory_people", async ({ W1, P, at, chk, sql, inW, define, op
   chk("P9 리더가 멈춰 있으면 활동 중인 리더가 없다고 알린다", await why("boss") === "no_leader");
   await sql(W1, "UPDATE agent SET stage='working' WHERE key='liv'");
 
+  // ── P10 ──
+  await define(W2, { key: "elsewhere", name: "다른 웍스 담당", charter_md: "다른 웍스의 일을 한다", sponsor_member: "sp2" });
+  await sql(W1, "INSERT INTO agent(key,name,sponsor_member,created_by) VALUES('noself','신원 없는 담당','sp2','pgt')");
+  const choices = async (id) => (await web(id, "agent_memory_work", {})).out?.agents ?? null, keysOf = (rows) => rows?.map((a) => a.key).sort().join();
+  const every = await sql(W1, "SELECT key,name,stage,sponsor_member FROM agent WHERE member_id IS NOT NULL"), byWho = { sp: await choices("sp"), sp2: await choices("sp2"), boss: await choices("boss"), u1: await choices("u1") };
+  chk("★ P10 책임자에게는 자기 담당만, 관리자에게는 모두, 다른 구성원에게는 아무 이름도 주지 않는다", ["sp", "sp2"].every((id) => keysOf(byWho[id]) === keysOf(every.filter((a) => a.sponsor_member === id)) && byWho[id].length > 0)
+    && every.length > byWho.sp2.length && keysOf(byWho.boss) === keysOf(every) && byWho.u1?.length === 0 && byWho.sp2.some((a) => a.key === "plain" && a.name && a.stage), byWho);
+  chk("★ P10 신원이 없는 담당과 다른 웍스의 담당은 섞이지 않는다", !JSON.stringify(byWho).includes("elsewhere") && !JSON.stringify(byWho).includes("noself"), byWho.boss);
+  const LIST = "/api/ui/record/memory/work", names = await page(boss, LIST, UI), closedTo = [await page(boss, LIST), await page(other2, LIST, UI), await page(first.tok, LIST, UI), await page(leader.tok, LIST, UI)];
+  chk("★ P10 담당 이름도 화면 표식이 없는 토큰과 작업·실행 토큰에는 주지 않는다", names.status === 200 && keysOf(names.json?.agents) === keysOf(every) && closedTo.every((r) => r.status === 403 && !JSON.stringify(r.json).includes("plain")), closedTo);
+  const [w1, w2] = [await page(boss, LIST + "?agent=plain&limit=2&offset=0", UI), await page(boss, LIST + "?agent=plain&limit=2&offset=2", UI)], whole = await page(boss, LIST + "?limit=100&offset=0&agent=plain", UI);
+  chk("P10 한 쪽의 크기를 정해 겹치지 않게 이어 읽는다", w1.json?.entries.length === 2 && w1.json.has_more === true && w2.json?.entries.length === 2 && whole.json?.entries.length === whole.json?.total && whole.json.has_more === false
+    && new Set([...w1.json.entries, ...w2.json.entries].map((e) => e.name)).size === 4 && (await page(boss, LIST + "?agent=plain&limit=101", UI)).status === 400 && (await page(boss, LIST + "?agent=", UI)).status === 400, [w1, w2]);
+  const u1Login = await login("u1"), TALK = "/api/ui/knowledge?memory=true&light=1&memory_of=plain&limit=100&offset=0", mineOnly = await page(u1Login, TALK, UI), bosses = await page(boss, TALK, UI);
+  chk("★ P10 나와 대화하며 남긴 기억은 그 상대에게만 나온다", mineOnly.json?.total === 1 && mineOnly.json.entries[0].name === own.name && mineOnly.json.has_more === false && !("body_md" in mineOnly.json.entries[0])
+    && (await page(u1Login, `/api/ui/knowledge/${encodeURIComponent(own.name)}?memory_of=plain`, UI)).json?.knowledge?.body_md === "개인-비밀문구" && !JSON.stringify(bosses.json).includes("둘만의") && (await page(u1Login, LIST + "?agent=plain", UI)).status === 403, [mineOnly, bosses]);
+
   // ── P8 ──
   await sql(W1, "UPDATE agent SET stage='paused' WHERE key='plain'");
   const resting = await of("sp2"), held = await pin("boss", other, 2, false);
   chk("★ P8 멈춘 담당의 기억과 이력은 읽지만 고정은 바꾸지 못하고 점검도 시작하지 않는다", resting.total === 6 && resting.entries.every((e) => e.can_pin === false) && (await web("sp2", "agent_memory_history", { agent: "plain", name: other })).out?.versions?.length === 2
     && held.status === 403 && (await row(other)).pinned === true && await why("boss") === "not_target", [resting.total, held]);
+  chk("P10 멈춘 담당도 목록에 남고 활동 중인 담당 뒤에 온다", (await choices("boss")).at(-1).key === "plain" && (await choices("sp2")).some((a) => a.key === "plain" && a.stage === "paused"));
 });
