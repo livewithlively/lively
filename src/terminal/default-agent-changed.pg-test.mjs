@@ -42,8 +42,12 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
       return {id:input.preissued.id,owner:"alpha",dir:"/work",harness:input.harness,label:"제목",flags:{},created:Math.floor(Date.now()/1000)};
     };
     const create=runSettingsCapabilities.find(c=>c.name==="session_create");
-    const open=async(agent,more={})=>(await inT(()=>create.handler({node:node.id,subpath:"work",harness:"claude",
-      ...(agent ? {agent_key:agent} : {}),...more},user))).session.id;
+    const heard=async id=>{ await sql("UPDATE org_session_state SET claude_session_id=gen_random_uuid() WHERE id=$1",[id]); return id; };
+    /** 하네스는 뜨면서 대화 번호를 알린다. silent는 번호를 아직 알리지 않은 대화다. */
+    const open=async(agent,{silent,...more}={})=>{
+      const {id}=(await inT(()=>create.handler({node:node.id,subpath:"work",harness:"claude",...(agent ? {agent_key:agent} : {}),...more},user))).session;
+      return silent ? id : heard(id);
+    };
     const look=async id=>inT(async()=>{
       const tools=await sessionToolFilter(await verifyDbToken(issued.get(id))), row=await getStored(id);
       return {agent:await effectiveSessionAgentOf(id,"alpha"),stored:row?.agentKey ?? null,saved:!!row,knowledge:tools("knowledge_get"),project:tools("project_get_v6"),
@@ -70,7 +74,7 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
       return id;
     };
 
-    const mine=await open(undefined,chosen), picked=await open("liv",chosen), quiet=await open(undefined,{readOnly:true});
+    const mine=await open(undefined,chosen), picked=await open("liv",chosen), quiet=await open(undefined,{readOnly:true}), silent=await open(undefined,{silent:true});
     const old=await open(), oldPicked=await open("liv"), grok=await open(undefined,{harness:"grok"});
     // 담당이 멈춘 동안 담당 없이 열렸다가 담당이 돌아온 대화.
     await stage("liv","paused");
@@ -106,6 +110,9 @@ await flowTest("agentchanged", async ({ chk,T1,withTenant,owner }) => {
     const grokNow=await look(grok), grokView=await show(grok);
     chk("★ 문답만 넘길 수 없는 하네스의 대화도 리브가 계속 맡고 담당이 바뀐다고 알리지 않는다",
       grokNow.agent==="liv" && grokNow.role==="질문에 답한다" && !grokView.next_agent && await follow(grok)===null,{grokNow,grokView});
+    const silentNow=await look(silent);
+    chk("★ 대화 번호를 알리지 않은 대화도 리브가 계속 맡고, 문답을 찾아갈 수 없으므로 담당이 바뀐다고 알리지 않는다",
+      silentNow.agent==="liv" && !(await show(silent)).next_agent && await follow(silent)===null && (await heard(silent),(await show(silent)).next_agent?.key==="survey"),silentNow);
     chk("터미널에서 직접 연 대화는 다음 요청부터 바뀐 담당이 맡는다",
       await inT(()=>effectiveSessionAgentOf("box-alpha-direct01","alpha"))==="survey" && await heldIn("box-alpha-direct01")===null);
     chk("담당을 직접 고른 대화에는 기본 담당을 적지 않는다",(await look(oldPicked)).agent==="liv" && await heldIn(oldPicked)===null && await heldIn(old)==="liv");

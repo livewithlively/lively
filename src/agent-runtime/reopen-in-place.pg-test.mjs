@@ -730,7 +730,7 @@ try {
       await sql("DELETE FROM agent WHERE key=$1",[key]);
     }
   });
-  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다. 번호를 알리지 않은 대화는 말을 했는지 알 수 없어 막는다",async()=>{
+  test("N50 첫 입력 전의 대화 번호는 원본이나 후보를 넘기지 않고 새 담당으로 연다. 번호가 사라진 대화는 말을 했는지 알 수 없어 막는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js");
     const {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
@@ -740,16 +740,17 @@ try {
       for (const kind of ["no-id","empty","missing","history","offline","bad-stat","unreadable"]) {
         const missing=kind==="missing" || kind==="history", unreadable=kind==="unreadable";
         const body=Buffer.from(unreadable ? "{broken-json\n" : "");
-        const s=await live(pc,{phase:null,recorded:kind==="history",cols:{dir:"/w",...(kind==="no-id"?{claude_session_id:null}:{})},said:{
+        const s=await live(pc,{phase:null,recorded:kind==="history",cols:{dir:"/w"},said:{
           chatTranscriptStored:({offset,len})=>{
             if(kind==="offline") throw Error("연결 끊김");
             if(kind==="bad-stat") return {};
             return {found:!missing,size:body.length,offset,data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length};
           }
         }});
-        const {id}=s, original=(await state(s)).claude_session_id;
-        const chosen=await changeSessionAgent({userId:P},id,key);
+        const {id}=s, chosen=await changeSessionAgent({userId:P},id,key);
         assert.ok(chosen.handoff_pending);
+        if(kind==="no-id") await set(id,"claude_session_id",null);
+        const original=(await state(s)).claude_session_id;
         await shelve(s);
         const open=()=>press("POST","sessions/"+id+"/restore",{fresh:true});
         const already=pc.heard.filter(r=>r.op==="create").length;
@@ -896,8 +897,8 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
-  test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다",async()=>{
-    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+  test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다. 번호가 없으면 대화를 닫기 전에 막는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const pc=await computer(P+"-idle"), key="idle-"+P, next="idle2-"+P; for (const k of [key,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[k,P]);
     const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
     /** 이력을 남기는 판에서 연 대화의 접수표. 표보다 먼저 만든 대화는 그 전부터 있던 대화다. */
@@ -923,13 +924,19 @@ try {
         ["이력을 남기기 전에 연 대화",as,spoken,{note:null}], ["그 대화를 이력을 남기는 판에서 같은 번호로 다시 열었다",as,spoken,{note:id=>entry(id,"s.created_at+interval '1 day'")}],
         ["그 대화를 새 번호로 이었다",s=>older(s.id),spoken], ["이은 대화의 접수표",s=>sql("UPDATE session_entry SET origin_id='처음' WHERE session_id=$1",[s.id]),spoken],
         ["시킨 말이 있다",s=>set(s.id,"last_prompt","물음"),spoken], ["요청이 있다",s=>ran(s.id),spoken],
-        ["훅이 번호를 알리지 않은 클로드",as,unsure,{heard:false}], ["첫 말 전에 번호를 알리지 않는 코덱스",as,unsure,{harness:"codex"}], ["그 코덱스가 답을 기다린다",as,unsure,{harness:"codex",why:"asking"}],
-        ["복제하고 말을 하지 않은 클로드",child,carried], ["복제하고 말을 하지 않은 코덱스",child,carried,{harness:"codex"}],
+        ["번호를 알렸는데 기록이 없는 코덱스",as,unsure,{harness:"codex",heard:true}], ["복제하고 말을 하지 않은 클로드",child,carried],
       ];
       for (const [why,use,says,more] of blocked) {
         const s=await start(more); await use(s); await hand(s); const made=pc.heard.filter(r=>r.op==="create").length;
         await assert.rejects(open(s.id),e=>{ assert.equal(e.actual,409,why+" · "+e.message); assert.match(e.message,/"code":"handoff_history"/,why); assert.match(e.message,says,why); return true; });
         assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
+      }
+      // 문답을 찾아갈 번호가 없으면 다시 열 때 반드시 막힌다. 저장하기 전에 알리고 대화와 담당을 그대로 둔다.
+      const attach=id=>sql("INSERT INTO org_session_agent(session_id,member_id,agent_key) VALUES($1,$2,$3)",[id,P,next]);
+      for (const [why,more,to=key] of [["훅이 번호를 알리지 않은 클로드",{heard:false}], ["첫 말 전에 번호를 알리지 않는 코덱스",{harness:"codex"}], ["그 코덱스가 답을 기다린다",{harness:"codex",why:"asking"}], ["붙인 담당을 뗀다",{harness:"codex"},null]]) {
+        const s=await start(more); if (!to) await attach(s.id); const was=await effectiveSessionAgentOf(s.id,P); assert.equal(was===next,!to,why);
+        await assert.rejects(changeSessionAgent({userId:P},s.id,to),e=>{ assert.deepEqual([e.status,e.body?.code],[409,"handoff_history"],why); assert.match(e.message,/말을 한 번 주고받은 뒤 바꾸거나 새 세션에서/,why); return true; });
+        assert.deepEqual([await effectiveSessionAgentOf(s.id,P),!!await getStored(s.id),pc.rows.has(s.id),(await state(s)).exited_at ?? null],[was,false,true,null],why);
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1)",[[key,next]]); await sql("DELETE FROM agent WHERE key=ANY($1)",[[key,next]]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });

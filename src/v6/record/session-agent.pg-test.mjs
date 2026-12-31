@@ -134,7 +134,7 @@ try {
   const ownerOnly = await sessionProjectContext(human(OTHER), openingId, -1);
   chk("프로젝트가 없는 첫 입력 전에 역할을 결정하고 다른 사람과 다음 입력에는 다시 싣지 않는다",
     starts === 1 && /가온/.test(role) && !next.agent_context && !ownerOnly.agent_context && !ownerOnly.found);
-  await sql("INSERT INTO org_session_state(id,owner,harness,dir) VALUES($1,$2,'codex','/tmp') ON CONFLICT DO NOTHING",[openingId,MATE]);
+  await sql("INSERT INTO org_session_state(id,owner,harness,dir,claude_session_id) VALUES($1,$2,'codex','/tmp',gen_random_uuid()) ON CONFLICT DO NOTHING",[openingId,MATE]); // 번호가 없으면 담당을 뗄 수 없다
   const currentAttachment=async()=> (await sql(`SELECT id FROM org_session_agent
     WHERE session_id=$1 AND member_id=$2 AND detached_at IS NULL`,[openingId,MATE]))[0]?.id;
   const firstAttachment=await currentAttachment();

@@ -7,7 +7,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
 import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
-import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo } from "./session-agent-handoff.js";
+import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo, historyNumber, historyRefusal } from "./session-agent-handoff.js";
 import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
@@ -182,7 +182,7 @@ async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolea
 
 async function lockConversation(db:Tx,id:string,undo=false) {
   const state=(await db.query(`SELECT id,owner,harness,superseded_by,exited_at,incognito,read_only,app_id,discovered,kind,
-      invites,project_id,project_src,write_vis,restrict_read
+      invites,project_id,project_src,write_vis,restrict_read,claude_session_id,transcript_path
     FROM org_session_state WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,[workspace(),id])).rows[0];
   if (state && (state.superseded_by || (state.exited_at && !undo) || state.incognito || state.read_only || state.app_id ||
     state.discovered || state.harness==="shell" || state.kind && !["human","auxiliary"].includes(state.kind))) throw denied();
@@ -235,7 +235,7 @@ export async function followDefaultAgent(user:LivelyUser,id:string):Promise<(()=
   const [old,initial,now,choice]=await Promise.all([getStored(id),getSessionState(id),sessionAgentState(id,member),resolveSessionAgent(null,member)]);
   const harness=old?.harness ?? initial?.harness ?? "";
   if (!now.held || !choice.usable || choice.key===now.key || !supportsSessionIsolation(harness) ||
-      old && (old.appId || old.memberId!==member || old.applied.agentHandoff)) return null;
+      old && (old.appId || old.memberId!==member || old.applied.agentHandoff) || !initial || !await historyNumber(initial)) return null;
   try {
     const row=await reselect(user,id,harness,choice.key,old,{...old?.selection},await listProductsOff(id),true,true);
     // 꺼진 하네스가 끝 보고를 남기지 못한 요청은 먼저 닫는다. 컴퓨터의 답을 기다리는 동안 잠금을 쥐지 않는다.
@@ -328,7 +328,10 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
         }
         delete row.applied.agentHandoff;
       } else {
-        if (!supportsSessionIsolation(row.harness)) throw new HttpError(409,"이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
+        // 다시 열 때 반드시 막힐 변경은 대화를 닫기 전에 알린다. 붙인 담당을 떼는 것도 같다. 담당 기능이 꺼져 있으면 되돌릴 수도 없다.
+        if (!supportsSessionIsolation(row.harness)) throw historyRefusal("이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
+        if (!pending && !await historyNumber(rowToState(state),db)) throw historyRefusal(
+          "이 대화에서 말을 주고받았는지 확인할 수 없어 담당을 바꾸지 못했습니다. 말을 한 번 주고받은 뒤 바꾸거나 새 세션에서 담당을 골라 주세요.");
         row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state)),
           ...(!priorFixed ? {followedDefault:true} : {})};
       }

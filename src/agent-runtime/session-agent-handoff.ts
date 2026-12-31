@@ -71,18 +71,20 @@ export async function requireAgentReady(session: string, requester?: string) {
   throw reopenForAgent();
 }
 
+/** 문답을 찾아갈 대화 번호. 없으면 다시 여는 자리에서 반드시 막히므로 담당을 바꾸기 전에 본다. */
+export async function historyNumber(s: SessionState, db: Db = itemsPool): Promise<string | null> {
+  return s.claude_session_id || (await db.query("SELECT conv_uuid FROM org_node_session_map WHERE tenant_id=$1 AND box_id=$2 AND owner=$3",
+    [workspace(),s.id,s.owner])).rows[0]?.conv_uuid || convIdFromTranscriptPath(s.harness,s.transcript_path) || null;
+}
+
 // 담당 교체·복원·하네스 전환의 공통 잠금 순서다. 옛 실행의 마지막 보고나 초대 변경이 덮어쓴 번호를 쓰지 않는다.
 async function lockHistory(db: Db, id: string, owner: string, pending?: AgentHandoff) {
-  const result = await db.query(`SELECT s.*, (SELECT conv_uuid FROM org_node_session_map m
-      WHERE m.tenant_id=s.tenant_id AND m.box_id=s.id AND m.owner=s.owner) AS node_conversation
-    FROM org_session_state s WHERE s.id=$1 AND s.tenant_id=$2 AND s.owner=$3 AND s.superseded_by IS NULL FOR UPDATE OF s`,
-    [id,workspace(),owner]);
-  const row = result.rows[0];
-  if (!row) throw changed();
-  const s = rowToState(row);
+  const result = await db.query(`SELECT * FROM org_session_state
+    WHERE id=$1 AND tenant_id=$2 AND owner=$3 AND superseded_by IS NULL FOR UPDATE`, [id,workspace(),owner]);
+  if (!result.rows[0]) throw changed();
+  const s = rowToState(result.rows[0]);
   if (pending && pending.audience !== agentAudience(s)) throw scopeChanged();
-  const mapped = s.claude_session_id || row.node_conversation || convIdFromTranscriptPath(s.harness,s.transcript_path);
-  return { s, mapped };
+  return { s, mapped: await historyNumber(s,db) };
 }
 
 /** 인계를 취소할 때 이미 바꿔 둔 사본을 다른 파일로 바꿔치기하지 않는다. 바뀐 공개 범위는 checkOriginalViewers가 따로 본다. */

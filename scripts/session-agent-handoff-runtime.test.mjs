@@ -62,6 +62,7 @@ async function run() {
       const data = JSON.parse(opts.body);
       changes.push([pathname, data]);
       if (failSave) return reply({ code: 'agent_busy', error: '내부 오류' }, 409);
+      if (lost) return reply(lost, 409);
       if (scope) return reply({ code: 'handoff_scope', error: scope }, 409);
       previous = fixed;
       fixed = data.agent || null;
@@ -116,6 +117,12 @@ async function run() {
   await until(() => panel()?.textContent.includes('진행 중인 요청'), '저장 중 진행 중인 요청 안내');
   check(!pending && !archives.length && !panel().textContent.includes('내부 오류'), '진행 중인 요청을 그대로 둠');
   failSave = false;
+  // 넘길 문답을 찾아갈 수 없는 대화는 닫기 전에 까닭과 할 일을 알리고 그대로 둔다.
+  lost = { code: 'handoff_history', error: '말을 주고받았는지 확인할 수 없어 담당을 바꾸지 못했습니다. 새 세션에서 담당을 골라 주세요.' };
+  button('저장').click();
+  await until(() => panel()?.textContent.includes(lost.error), '저장하기 전에 막은 까닭');
+  check(!pending && !archives.length && !button('다시 불러오기') && panel().querySelector('select').value === 'writer', '대화를 닫지 않고 고른 담당을 그대로 둠');
+  lost = null;
   // 저장하면 곧바로 다시 연다. 그 사이 요청이 시작된 화면이면 멈추지 않고, 남은 두 길(다시 열기 · 되돌리기)을 보인다.
   chat.update({ ...target, stateKey: 'busy' });
   button('저장').click();
