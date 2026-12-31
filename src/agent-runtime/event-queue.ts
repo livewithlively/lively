@@ -290,7 +290,7 @@ async function prerequisiteState(root:string|null,agent:string,duty:string):Prom
   if (!root) return null;
   const row=await itemsPool.query(`SELECT COALESCE(r.state,q.state) AS state FROM agent_event_queue q
     LEFT JOIN org_agent_run r ON q.run_id='r'||r.id::text AND r.source_event=q.id
-    WHERE q.chain_root=$1 AND q.agent_key=$2 AND q.duty_key=$3 LIMIT 1`,[root,agent,duty]);
+    WHERE q.chain_root=$1 AND q.agent_key=$2 AND q.duty_key=$3 ORDER BY q.created_at DESC,q.id LIMIT 1`,[root,agent,duty]);
   return row.rows[0]?.state ?? null;
 }
 
@@ -351,15 +351,19 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
     const targets=selectTargets(currentWorkspaceId(),app,message,allowed);
     // 여러 자식이 동시에 같은 업무로 돌아와도 같은 원인에서는 한 건만 받는다.
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-chain:"+root]);
-    const visited=(await db.query<{agent_key:string; duty_key:string}>(`SELECT agent_key,duty_key FROM agent_event_queue
-      WHERE chain_root=$1 LIMIT $2`,[root,MAX_CHAIN_WORK])).rows;
+    // 시작하지 못하고 취소된 호출은 맡은 것으로 세지 않는다. 같은 지식의 앞 판은 시작할 때 취소되므로 지금 판이 잇는다.
+    const visited=(await db.query<{agent_key:string; duty_key:string; missed:boolean|null}>(`SELECT agent_key,duty_key,
+        run_id IS NULL AND (state='canceled' OR (state='queued' AND app_id=$3 AND signal->>'name'='knowledge.saved'
+          AND signal->'fields'->>'knowledge_id'=$4)) AS missed
+      FROM agent_event_queue WHERE chain_root=$1 LIMIT $2`,
+      [root,MAX_CHAIN_WORK,app.id,message.name==="knowledge.saved" ? message.fields.knowledge_id : null])).rows;
     const ids:string[]=[];
     let delay: number | null = null;
     for (const { id, target } of targets) {
       const s = target.spec;
       const chain=chainDecision(previous,target.agent_key,s);
       // 단계나 건수를 늘려도 시작되지 않는 순환을 먼저 가린다.
-      const again=visited.some(r => r.agent_key===target.agent_key && r.duty_key===s.duty) ||
+      const again=visited.some(r => !r.missed && r.agent_key===target.agent_key && r.duty_key===s.duty) ||
         !!previous?.path.some(([agent,duty]) => agent===target.agent_key && duty===s.duty);
       if (!chain || again || visited.length+ids.length >= MAX_CHAIN_WORK) {
         blocked.push({rule:target,reason:again ? "cycle" : chain ? "chain" : "depth"});

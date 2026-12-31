@@ -92,8 +92,11 @@ await policyWorld("product_changes",async ({W1,W2,P,chk,sql,record,define,inW,mi
     account:async()=>({account,use:account,availability:{available:true,code:"ready",message:"",fix:null,until:null}}),
     isManager:async()=>false,later:(fn,ms)=>{if(ms<=100)quick.push(fn);},now:Date.now});
   let run;
-  await here(()=>deliverSignals(async r=>{ const started=await runtime.startWork(r); run=started.runId; return started; },1));
-  await here(async()=>{while(quick.length)await quick.shift()();});
+  const deliver=max=>here(async()=>{
+    await deliverSignals(async r=>{ const started=await runtime.startWork(r); run ??= started.runId; return started; },max);
+    while(quick.length) await quick.shift()();
+  });
+  await deliver(1);
   await q("INSERT INTO knowledge(name,title,body_md) VALUES('follow-up','후속','본문')");
   const by=await token(run);
   const follow=async(agent,tool,args,saved)=>{
@@ -107,6 +110,14 @@ await policyWorld("product_changes",async ({W1,W2,P,chk,sql,record,define,inW,mi
   const {blocked}=await here(()=>record.call("agent_triggers",{surface:"web",member:"sp",asker:"sp"},{agent:"worker"}));
   chk("같은 업무가 자기 변경으로 다시 시작되지 않고 그 사실을 남긴다",blocked.length===1 && blocked[0].trigger==="knowledge-saved" && blocked[0].count===2 &&
     blocked[0].reason==="같은 원인에서 이미 맡은 업무라 다시 시작하지 않았습니다.",blocked);
+
+  await q("UPDATE agent_event_queue SET available_at=now()-interval '1 second' WHERE agent_key='editor'");
+  await deliver(2);
+  const again=await callIt(by,"knowledge_set_title",{name:"follow-up",title:"실행이 다시 고친 제목"});
+  const editor=await q("SELECT state,reason,run_id IS NOT NULL AS started,signal->'fields'->'version' AS version FROM agent_event_queue WHERE agent_key='editor' ORDER BY created_at,id");
+  chk("한 실행이 같은 지식을 이어서 고치면 마지막 판으로 시작하고, 시작한 뒤에는 다시 시작하지 않는다",again.ok &&
+    JSON.stringify(editor)===JSON.stringify([{state:"canceled",reason:"changed",started:false,version:2},{state:"accepted",reason:null,started:true,version:3}]),editor);
+  await added();
 
   // 다른 웍스의 묶음 — 새 문서 · 덮어쓰기 · 속성 · 자료를 한 번에 들인다.
   await inW(W2,async()=>{

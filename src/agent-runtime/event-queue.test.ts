@@ -78,8 +78,8 @@ function queue(t: TestContext, target = rule()) {
     if (q.includes("FROM org_runtime_config ")) return rows({ agent_record:f.enabled });
     if (q.includes("FROM team_member ")) return rows(...f.teams.map(id => ({ id })));
     if (q.startsWith("SELECT id,sender,signal,origin ")) return rows(...f.prior.filter(r => r.app_id === p[0] && r.source_ref === p[1]));
-    if (q.startsWith("SELECT agent_key,duty_key FROM agent_event_queue WHERE chain_root=")) {
-      return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])));
+    if (q.startsWith("SELECT agent_key,duty_key, run_id IS NULL AND (state='canceled' OR ")) {
+      return rows(...f.prior.filter(r=>r.chain_root===p[0]).slice(0,Number(p[1])).map(r=>({ ...r,missed:!r.run_id && r.state==="canceled" })));
     }
     if (q.includes("FROM agent_work_trigger t ")) {
       if (q.includes("ORDER BY t.agent_key, t.key")) return rows(...f.candidates);
