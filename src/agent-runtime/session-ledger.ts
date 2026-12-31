@@ -299,8 +299,12 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
       WHERE r.session_id=$1 AND s.events @> ARRAY[$2]::text[] LIMIT 1`,[root,event])) return;
     // 이동·복원과 세션 종료는 그 자리에 열린 요청 전체, 입력과 승인은 대상 요청 하나만 바꾼다.
     const whole=notice.action==="move" || notice.action==="retry" || (!event && (notice.action==="cancel" || notice.action==="failed"));
-    if (!whole && !request && !event && rows.length>1) return;
-    for(const row of whole ? rows : [rows[0]]) {
+    // 번호 없는 말과 보고는 하네스가 이미 받은 요청의 것이다. 아직 받지 않은 예약에 잇지 않는다.
+    const heard=whole || request ? rows : rows.filter(r=>r.current_event===event || !["accepted","delivered"].includes(r.delivery));
+    // 번호를 주지 않는 하네스가 답을 마치면 그 자리에서 받은 요청이 모두 끝난 것이다. 사람이 이어 말하면 예약도 번호를 잃는다.
+    const numberless=!whole && !request && !event && heard.length>1;
+    if (numberless && !(notice.action==="phase" && notice.phase==="idle")) return;
+    for(const row of whole ? rows : numberless ? heard.filter(r=>r.seat===session && (!r.request_ref || r.source==="schedule")) : [heard[0]]) {
       if (boundary && (!row || Number(row.started) > boundary.created
         || (row.attempt_ref && boundary.before && row.attempt_ref !== attemptKey(boundary.before))
         || ("from" in boundary && row.node_id !== boundary.from))) continue;
@@ -356,7 +360,7 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
         continue;
       } else if (!submitted) {
         if (current?.state !== transition) await dataStores.agents(c).query("UPDATE session_run SET state=$2,updated_at=clock_timestamp() WHERE id=$1",[run,transition]);
-        return;
+        continue;
       } else {
         await dataStores.agents(c).query(`UPDATE session_run SET state=CASE WHEN $5::boolean THEN state ELSE 'running' END,current_event=$2,updated_at=clock_timestamp(),
           approvals=approvals+$3,supplements=supplements+$4 WHERE id=$1`,

@@ -922,6 +922,19 @@ if (process.platform !== "win32") {
     ? ok("E27j 부모가 끝난 뒤 하위 에이전트가 일해도 부모 요청을 다시 열지 않고, 다 끝나면 부모 요청을 마감한다") : bad("E27j 하위 에이전트 종료", JSON.stringify({ after, end, mine }));
 }
 
+// ── E27k: 답하던 턴에 예약문이 끼어들면 예약 번호와 그 턴의 번호를 함께 알린다. 예약 번호만 보내면 먼저 받은 요청이 끝난 것을 서버가 모른다(#6933) ──
+{
+  fresh();
+  const ref = "schedule.16767b66-5802-4909-8afc-c651b3b2d1fb", sid = `cx${++n}`;
+  const say = (r, path) => r.filter((x) => x.path.endsWith(path)).map((x) => JSON.parse(x.body));
+  const hook = (event, o = {}) => runHook({ session_id: sid, hook_event_name: event, turn_id: "t1", ...o }, { LIVELY_HARNESS: "codex" });
+  const mine = say(await hook("UserPromptSubmit", { prompt: "하던 일" }), "/last-prompt")[0];
+  await hook("UserPromptSubmit", { prompt: `[예약 요청 ${ref}] 예약한 일` });
+  const end = say(await hook("Stop"), "/active").at(-1);
+  end?.request_ref === ref && end.turn_ref === mine.request_ref && !mine.turn_ref
+    ? ok("E27k 예약문이 끼어든 턴의 끝은 앞서 받은 요청의 번호도 함께 알린다") : bad("E27k 끼어든 예약", JSON.stringify({ end, mine }));
+}
+
 // ── E28: 먼 서버라도 턴의 끝은 전한다. 턴의 시작과 도구 사이는 사람이 기다리는 길이라 짧게 끊는다(#6706) ──
 {
   const heard = async (event, extra = {}) => { const r = await runHook({ session_id: `u${++n}`, hook_event_name: event, ...extra }), x = r.find((y) => y.path.endsWith("/active")); await new Promise((z) => setTimeout(z, slowMs)); return x ? !!x.heard : null; };

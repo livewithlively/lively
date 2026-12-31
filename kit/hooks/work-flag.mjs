@@ -508,6 +508,7 @@ try {
     const turn = parentId ? decodeURIComponent(parentId) : input?.turn_id ?? input?.turnId;
     let turnRef = !quiet && typeof turn === "string" && turn
       ? createHash("sha256").update(JSON.stringify([HARNESS, sid, turn])).digest("hex") : undefined;
+    const ownTurn = turnRef;
     // 지시를 전한 것과 하네스가 받아 처리한 것을 구별한다. 예약기가 붙인 공개 번호는
     // 실행 중인 시도에만 연결한다. 누구의 어느 실행인지 게이트웨이가 다시 확인한다.
     let scheduled;
@@ -540,7 +541,8 @@ try {
     // 같은 대화에 여러 턴이 열려 있어도 시작·승인·완료가 원래 요청을 가리킨다.
     // 입력 식별자가 따로 있으면 같은 턴의 추가 입력만 구별한다. 본문으로 추측하지 않는다.
     const requestRef = turnRef ? { request_ref: turnRef } : {};
-    const ref = turnRef ? { ...seatRef, ...requestRef, input_ref: turnRef } : seatRef;
+    // 하던 턴에 예약문이 끼어들었으면 그 턴의 번호도 함께 알린다. 예약 번호만 보내면 먼저 받은 요청이 끝난 것을 서버가 모른다.
+    const ref = turnRef ? { ...seatRef, ...requestRef, ...(scheduled && ownTurn ? { turn_ref: ownTurn } : {}), input_ref: turnRef } : seatRef;
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과

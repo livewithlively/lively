@@ -2823,15 +2823,13 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const bg = phase === "idle" && isBgCount(rawBg) ? rawBg : null;
     //  #4695 T5 — 턴 끝의 예약(다음 깨움 epoch초 · 열린 반복 예약 수). 둘이 함께 와야 받는다 — 한쪽만이면 «모른다»(그 세션은 안 끈다).
     const body = (req.body ?? {}) as Record<string, unknown>;
-    // 상시 세션은 일반 세션 복원 표에 없다. 서버가 발급한 요청과 소유자·하네스를 다시 검사한다.
-    const scheduled=eventRef(body.request_ref);
-    if(scheduled?.startsWith("schedule.") && phase && !body.quiet) {
+    // 예약문을 받은 턴은 서버가 발급한 요청과 소유자·하네스를 다시 검사해 그 예약의 이력에만 적는다. 단계·알림·자료 등록은 여느 턴과 같다.
+    const request=eventRef(body.request_ref);
+    const scheduled=!!request?.startsWith("schedule.") && !!phase && !body.quiet;
+    if(scheduled) {
       const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
-      await reportScheduled(String(id),idOf(userOf(req)),{request:scheduled,phase,harness:body.harness,
+      await reportScheduled(String(id),idOf(userOf(req)),{request,phase:String(phase),harness:body.harness,
         attempt:eventRef(body.attempt_ref),bg,hold:body.hold===true,waits:body.waits!==false});
-      // 지난 자리의 보고로 일반 대화의 다른 부탁을 종료하지 않는다.
-      res.json({ok:true});
-      return;
     }
     const schedIn = { wake: body.wake, cron: body.cron };
     const sched = phase === "idle" && isReportedSched(schedIn) ? schedIn : null;
@@ -2841,6 +2839,13 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       phase, bg, wake: sched ? sched.wake : null, at: change?.at ?? Math.floor(Date.now() / 1000), raw: change ?? null, hold,
     });
     const me = idOf(userOf(req));
+    //  코덱스는 하던 턴에 예약문이 끼어들면 그 턴의 번호(turn_ref)를 함께 보낸다. 그 턴의 끝은 앞서 받은 요청의 끝이기도 하다.
+    const turnRequest = scheduled ? eventRef(body.turn_ref) : request;
+    const recordTurnPhase = (): void => {
+      if (scheduled && !turnRequest) return;
+      void recordNotice(String(id), () => applyNotice(String(id), me, { action: "phase", phase: String(phase),
+        event: scheduled ? turnRequest : eventRef(body.input_ref), request: turnRequest, attempt: eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+    };
     const st = await getSessionState(id);
     //  #6123 — 박스 안에서 띄운 다른 하네스의 단계 보고(그 하네스의 턴 시작·끝)는 박스의 단계가 아니다. 받으면 일하는 박스가
     //   «대기» 로 보이거나 «작업 중» 이 엉뚱하게 남는다(sessions/nested-harness.ts 머리말). 훅이 하네스를 밝혔을 때만 가린다 —
@@ -2874,8 +2879,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
       execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
-      if (phase && !body.quiet && !st.incognito && !st.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+      if (phase && !body.quiet && !st.incognito && !st.read_only) recordTurnPhase();
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2886,6 +2890,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  이게 없으면 노드 세션은 훅을 배선해도 영영 404 라 화면 스크래핑에 묶인다 — 하네스 보고가 중앙에서만 되면
     //  같은 세션이 어디서 도느냐에 따라 상태 품질이 갈린다.
     const ns = nodeSessionsFor(me).find((x) => x.id === id);
+    // 상시 세션은 복원 표에도 노드 목록에도 없을 수 있다. 위에서 예약의 이력을 적었으므로 훅이 다시 보내지 않게 한다.
+    if (!ns?.node && scheduled) { res.json({ ok: true }); return; }
     if (!ns?.node) throw new HttpError(404, "세션 상태 기록이 없습니다");   // #2592 — 좌표 없는 행 = 이 박스 세션(릴레이 대상 아님)
     if (ns.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
     const notifyInfo = { savedLabel: st?.label, title: ns.title, nodeId: ns.node.id, workDir: ns.dir, kind: ns.kind };
@@ -2905,8 +2911,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
       if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
-      if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) void recordNotice(String(id), () =>
-        applyNotice(String(id), me, { action: "phase", phase, event:eventRef(body.input_ref),request:eventRef(body.request_ref),attempt:eventRef(body.attempt_ref), bg, waits: body.waits !== false }));
+      if (relay !== null && phase && !body.quiet && !st?.incognito && !st?.read_only) recordTurnPhase();
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });
