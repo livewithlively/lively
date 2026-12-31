@@ -106,7 +106,7 @@ export const agentMemoryCapabilities: Capability[] = [
       const {own,work}=await namedScope(user,ctx,agent,name);
       if (work) return memoryHistory(work,name,before_version,user.userId,true);
       if (!own) throw memoryDenied();
-      return memoryHistory(own,name,before_version);
+      return memoryHistory(own,name,before_version,own.member,agent !== undefined);
     },
   },
   {

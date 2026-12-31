@@ -62,7 +62,7 @@ export async function hasMemory(scope: MemoryScope, name: string): Promise<boole
 
 export async function findMemories(
   scope: MemoryScope, options: { name?: string; q?: string; limit?: number; offset?: number; orderBy?: string; pinnedOnly?:boolean;
-    /** 멈추거나 물러난 담당의 기억도 읽는다. 책임자와 관리자의 화면에서만 쓴다. */ stopped?:boolean } = {},
+    /** 멈추거나 물러난 담당의 기억도 읽는다. 사람이 보는 화면에서만 쓴다. */ stopped?:boolean } = {},
   db: Db = itemsPool, reviewer = scope.member,
 ): Promise<{ rows: MemoryDocument[]; total: number }> {
   const { name, q, limit = 25, offset = 0 } = options;

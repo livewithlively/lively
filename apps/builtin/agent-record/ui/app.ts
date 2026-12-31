@@ -535,7 +535,7 @@ function tabGrowth(o: J, openB: (id: number) => void, old: boolean): HTMLElement
   const changes: J[] = (o.changes ?? []).slice().reverse(), fb: J[] = o.feedback ?? [];
   const by = (id: string): string => (id === `agent:${o.agent.key}` ? o.agent.name : who(id));
   return el('div', { class: 'ag-grid' },
-    personalMemory(o.agent.key),
+    personalMemory(o.agent.key, ['paused', 'retired'].includes(o.agent.stage)),
     canReview(o) ? memoryProgress(o.agent.key) : null,
     tile('w1 h3', head('받은 피드백', 'chat', 'violet'), fb.length ? el('div', { class: 'ag-list' }, fb.map((f) => feedbackRow(f, true))) : empty('아직 받은 피드백이 없어요.')),
     tile('w2 h3', head('달라진 것', 'timeline', 'mint'),

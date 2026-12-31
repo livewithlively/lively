@@ -138,14 +138,14 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
   await sql(W1, "INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES('people-chat','u1','codex',7)");
   await sql(W1, "UPDATE agent_default SET agent_id=$1 WHERE id=1", [agents.plain.id]);
   const shown = async () => { const spec = (await inW(W1, () => record.call("agent_overview", admin, { agent: "plain" }))).spec; return [spec.instructions_md, spec.instructions_unpinned]; };
-  const pinned = await shown();
+  const filled = await shown();
   const old = await row(k.instruction.name), off = await pin("sp2", k.instruction.name, k.instruction.version, false), offRow = await row(k.instruction.name), loosened = await shown();
   const column = async () => (await sql(W1, "SELECT instructions_md FROM agent WHERE key='plain'"))[0].instructions_md;
   const revision = async () => Number((await sql(W1, "SELECT desired_revision AS r FROM execution_session WHERE id='people-chat'"))[0].r);
   const less = (await work("plain")).text, { agentContextMd } = await import(D + "/v6/record/session-agent.js");
   chk("★ P6 지침을 해제하면 다음 업무와 대화의 글에서 빠지고, 구판이 읽는 칸도 비며, 본문과 승인자는 남는다", off.out?.knowledge?.pinned === false && !less.includes(STYLE) && !(await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE)
     && await column() === null && offRow.body_md === STYLE && !offRow.archived && offRow.author === old.author && offRow.old === old.old + 1, [off, offRow]);
-  chk("P6 설정 화면은 고정을 푼 지침이 따로 있음을 안다", pinned[0] === STYLE && pinned[1] === undefined && loosened[0] === null && loosened[1] === true, [pinned, loosened]);
+  chk("P6 설정 화면은 고정을 푼 지침이 따로 있음을 안다", filled[0] === STYLE && filled[1] === undefined && loosened[0] === null && loosened[1] === true, [filled, loosened]);
   chk("★ P6 열려 있는 대화에도 바뀐 지침을 다시 보내게 한다", await revision() === 8, await revision());
   await pin("sp2", k.instruction.name, offRow.version, true);
   chk("★ P6 다시 고정하면 같은 지침이 돌아온다", (await work("plain")).text.includes(STYLE) && await column() === STYLE && (await inW(W1, () => agentContextMd("plain", "u1"))).includes(STYLE));
@@ -224,5 +224,15 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
   const resting = await of("sp2"), held = await pin("boss", other, 2, false);
   chk("★ P8 멈춘 담당의 기억과 이력은 읽지만 고정은 바꾸지 못하고 점검도 시작하지 않는다", resting.total === 6 && resting.entries.every((e) => e.can_pin === false) && (await web("sp2", "agent_memory_history", { agent: "plain", name: other })).out?.versions?.length === 2
     && held.status === 403 && (await row(other)).pinned === true && await why("boss") === "not_target", [resting.total, held]);
+  const mineAt = (id) => page(id, `/api/ui/knowledge/${encodeURIComponent(own.name)}?memory_of=plain`, UI), kept = [];
+  const requesters = (await sql(W1, "SELECT requesters FROM agent WHERE key='plain'"))[0].requesters;
+  for (const [stage, who] of [["paused", requesters], ["retired", requesters], ["working", [{ kind: "member", id: "u2" }]]]) {
+    await sql(W1, "UPDATE agent SET stage=$1,requesters=$2::jsonb WHERE key='plain'", [stage, JSON.stringify(who)]);
+    const list = (await page(u1Login, TALK, UI)).json, doc = (await mineAt(u1Login)).json, past = await web("u1", "agent_memory_history", { agent: "plain", name: own.name });
+    kept.push([stage, list?.total, doc?.knowledge?.body_md, past.out?.versions?.length, (await page(boss, TALK, UI)).json?.total, (await mineAt(boss)).status, (await mineAt(first.tok)).status]);
+  }
+  chk("★ P10 담당이 멈췄거나 물러났거나 더는 요청할 수 없어도 본인과 대화하며 남긴 기억은 본인만 읽는다", kept.every(([, total, body, versions, seen, bossAt, runAt]) => total === 1 && body === "개인-비밀문구" && versions >= 1 && !seen && bossAt >= 400 && runAt >= 400), kept);
+  const pinned = await (async () => { await sql(W1, "UPDATE agent SET stage='paused',requesters=$1::jsonb WHERE key='plain'", [JSON.stringify(requesters)]); return web("u1", "agent_memory_pin", { agent: "plain", name: own.name, expected_version: own.version ?? 1, pinned: true }); })();
+  chk("P10 멈춘 담당의 기억은 본인도 고정하지 못한다", pinned.status === 403, pinned);
   chk("P10 멈춘 담당도 목록에 남고 활동 중인 담당 뒤에 온다", (await choices("boss")).at(-1).key === "plain" && (await choices("sp2")).some((a) => a.key === "plain" && a.stage === "paused"));
 });
