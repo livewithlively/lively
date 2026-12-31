@@ -2,6 +2,7 @@
 // 꺼 둔 앱이나 기능의 주소를 열면 무엇이 꺼져 있고 누가 어디서 켜는지 말한다(#6933).
 //  B1 앱이 꺼져 있을 때  B2 앱 안의 기능만 꺼져 있을 때  B3 켤 수 없는 사람  B4 이 워크스페이스에 없는 화면  B5 화면 연결
 //  B6 웹 브라우저를 꺼 둔 채 막힌 암호 관리  B7 담당을 꺼서 막힌 계획  B8 설치가 끝나지 않아 켜기로 열 수 없는 앱
+//  B9 제목이 본문보다 작지 않다
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { checkScreen } from './product-ui-runtime.mjs';
@@ -57,6 +58,9 @@ await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTit
   const unfinished = set({ ...item('connect', false), waiting: true }, { ...item('browser', false, { passwords: false }), waiting: true });
   check(lines(show('connect', all, unfinished)) === '가져오기를 사용할 수 없습니다 / 앱 설치가 끝나지 않았습니다. 6시간마다 자동으로 설치를 시도합니다. / 저장한 내용은 그대로 있습니다.', 'B8 ' + lines(show('connect', all, unfinished)));
   check(lines(show('passwords', all, unfinished)).startsWith('웹 브라우저의 암호 관리가 꺼져 있습니다 / 앱 속성에서 켤 수 있습니다.'), 'B8 ' + lines(show('passwords', all, unfinished)));
+  // B9 제품 화면의 본문 글자는 15px, 휴대폰은 17px 이다.
+  const sized = show('builder', member), px = q => parseFloat(getComputedStyle(sized.querySelector(q)).fontSize);
+  check(px('b') > px('p') && px('p') >= 13, 'B9 제목 ' + px('b') + ' 본문 ' + px('p'));
   // B1 · B2 단추는 그 앱의 속성 창을 연다.
   for (const [screen, id, apps] of [['builder', 'builder'], ['passwords', 'browser'], ['agile', 'projects'], ['agents', 'agent-record', noAgents], ['passwords', 'browser', noBrowser], ['agile', 'agent-record', noAgents]]) {
     asked.length = 0;
@@ -65,4 +69,4 @@ await checkScreen('막힌 화면의 까닭', "export { blockedScreen, blockedTit
     check(asked.some(a => a.startsWith('/api/ui/app-properties?kind=installed&id=' + id)) && !!document.querySelector('[role=dialog][aria-label="앱 속성"]'), screen + ' 안내는 ' + id + '의 앱 속성을 엽니다. ' + asked.join());
     document.querySelector('[role=dialog][aria-label="앱 속성"] [aria-label="닫기"]').click();
   }
-});
+}, 'body{font-size:15px}' + readFileSync(root + 'public/styles/42-v2-panes.css', 'utf8'));
