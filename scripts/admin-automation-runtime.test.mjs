@@ -263,6 +263,8 @@ await checkScreen('앱이 꺼져 멈춘 예약', "export { cronPanel } from './w
   document.body.click();
   click(host, '슬랙 수집 열기'); await wait();
   check(dialog().textContent.includes('멈춘 이유') && dialog().textContent.includes('가져오기가 꺼져 있어 실행하지 않습니다. 앱 속성에서 켤 수 있습니다.') && !dialog().textContent.includes('건너뛴 이유'), '창에도 같은 이유 ' + dialog().textContent.slice(0, 300));
+  const next = [...dialog().querySelectorAll('.st-rw')].find(r => r.textContent.startsWith('다음 실행'))?.textContent;
+  check(next === '다음 실행가져오기가 꺼져 있어 실행하지 않습니다.', '멈춘 동안에는 다음 실행 시각을 적지 않음 ' + next);
   click(dialog(), '앱 속성 열기'); await wait();
   check(asked.join() === 'connect', '가져오기의 앱 속성 ' + asked);
   click(dialog(), '닫기'); await wait();

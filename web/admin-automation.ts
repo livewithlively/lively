@@ -361,7 +361,7 @@ function openCron(job: any, ctx: CronCtx): void {
         group('', null, row('이름', null, value(j.label || j.id)), row('아이디', null, mono(j.id))),
         group('할 일', null, row('종류', null, value(type)), allParams(j.action).map((p) => row(fieldWord(j.action, p).name, { help: fieldWord(j.action, p).help },
           value((said && (p.name === 'agent_key' ? said[1] : said[2])) || c.params[p.name] || fieldWord(j.action, p).empty || '없음')))),
-        group('실행 시각', null, row('반복', null, value(whenWords(j))), row('다음 실행', null, value(j.enabled ? nextWords(plan(j), tz, true) : '꺼 두어 실행하지 않습니다', 'mut')),
+        group('실행 시각', null, row('반복', null, value(whenWords(j))), row('다음 실행', null, value(!j.enabled ? '꺼 두어 실행하지 않습니다' : j.stopped_by ? whyStopped(j.stopped_by) : nextWords(plan(j), tz, true), 'mut')),
           row('연속으로 실패하면 멈추기', null, value(streakMax(j) ? streakMax(j) + '번' : '멈추지 않음')), row('켜기', null, status(j.enabled ? '켜짐' : '꺼 둠', j.enabled ? 'ok' : ''))));
       return;
     }
@@ -371,7 +371,7 @@ function openCron(job: any, ctx: CronCtx): void {
       const x = box.cur, ok = x.how === 'cx' ? !!parseCron(x.cx) : Number(x.iv) >= 60;
       words.textContent = !ok ? (x.how === 'cx' ? '다섯 칸을 모두 적어 주세요. 예: 30 18 * * 1-5' : '60초 이상') : x.how === 'cx' ? cronWords(x.cx) : intervalWords(x.iv);
       words.className = 'st-tx' + (!ok ? ' bad' : x.how === 'iv' ? ' mut' : '');
-      next.textContent = !x.on ? '꺼 두어 실행하지 않습니다' : !ok ? '정해지지 않음' : nextWords({ cron: x.how === 'cx' ? x.cx : '', interval: Number(x.iv), once: x.once, last: j?.last_run_at || null }, tz, !isNew);
+      next.textContent = !x.on ? '꺼 두어 실행하지 않습니다' : j?.stopped_by && x.action === j.action ? whyStopped(j.stopped_by) : !ok ? '정해지지 않음' : nextWords({ cron: x.how === 'cx' ? x.cx : '', interval: Number(x.iv), once: x.once, last: j?.last_run_at || null }, tz, !isNew);
     };
     const kinds = ctx.actions.filter((a) => fresh(a) || MADE_ELSEWHERE[a.key] || a.key === j?.action).sort(byUse).map((a) => [a.key, actionName(a.key, a.label)] as const);
     paint(host, top(), result(),
