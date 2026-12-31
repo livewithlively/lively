@@ -5,7 +5,7 @@
 //  · 시그니처 = 민트 틱: 사람 저작만 표식(AI 무표식·미러 회색 링) — 칩 더미의 구조적 대체.
 //  · 피크: 기존 &peek= URL 계약 그대로(뒤로가기=닫힘·딥링크 복원) + ↑↓ 목록 순회 + 좁은 화면은 페이지 이동.
 //  · 드래프트(#/knowledge/new): 만들기 버튼 없음 — 제목+분류가 서면 2초 유휴 자동 생성 → #/k 로 replaceState 승격.
-//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-side/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
+//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
 import { ICONS } from './lib/icon-paths.js';
 import { absTime, api, busy, el, errorNote, relTime, renderMarkdown, safeHref, sv, toast } from './core.js';
 import { skeleton } from './learn.js';

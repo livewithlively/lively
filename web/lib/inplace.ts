@@ -74,7 +74,7 @@ function keepSideScroll(node: any, key: string): void {
   if (!want) return;
   // 두 가지를 기다려야 해서 '한 번 세우고 끝'이 안 된다:
   //   ① 노드가 아직 문서에 안 붙었을 수 있다 — 사이드바를 만들고 **fetch 를 기다렸다가** 붙이는 화면이 있다
-  //      (WIKI: createWikiSide → await ready → view.replaceChildren). 안 붙었으면 scrollTop 은 먹지 않는다.
+  //      (목록을 받은 뒤 view.replaceChildren). 안 붙었으면 scrollTop 은 먹지 않는다.
   //   ② 붙어도 내용이 아직 짧으면 scrollTop 이 0 으로 클램프된다.
   //  그래서 목표에 앉을 때까지 창(2s) 안에서 매 프레임 다시 시도한다. 그 사이 사람이 스크롤하면 즉시 손을 뗀다
   //  (사람의 조작을 덮어쓰지 않는다 — projects/state.ts 의 pjvRestoreScroll 과 같은 규율).

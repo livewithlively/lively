@@ -84,7 +84,7 @@ test("실제 등록표와 직접 등록한 주소에 사유가 빠지거나 낡�
   const http = collectHttp(fileURLToPath(new URL("../../", import.meta.url)));
   const real = checkPairs(registry, http);
   assert.deepEqual(real.issues, []);
-  assert.ok(real.counts.paired > 0 && real.counts.httpOnly > 0 && real.counts.direct > 0, "대조한 자료가 비어 있다");
+  assert.ok(real.counts.core > 800 && real.counts.paired > 500 && real.counts.httpOnly > 0 && real.counts.direct > 100, "저장소를 다 읽지 못했다 " + JSON.stringify(real.counts));
 
   // 같은 자료에서 사유를 하나씩 빼면 그 기능과 주소를 잡는다.
   const without = (groups, name) => groups.map(g => ({ ...g, names: g.names.filter(n => n !== name) })).filter(g => g.names.length);

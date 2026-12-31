@@ -162,7 +162,7 @@ const CMAIN = code(read("web/main.ts"));
 ok(/page === 'domainmap' \|\| page === 'categories'/.test(CMAIN) && /openTaxonomyApp\(/.test(CMAIN) && !/location\.replace\('#\/context\/topics'\)/.test(CMAIN),
   "W2 클래식 #/categories · #/domainmap 은 새 셸이면 앱으로(클래식 단독이면 종전 전체 페이지)");
 ok(/\(window\.top \|\| window\)\.location\.hash = to/.test(read("web/taxonomy-link.ts")), "W2 액자 안 클래식 화면은 셸 창(window.top)을 옮긴다");
-const wikiSide = code(cut(SIDE, "function renderWiki(", "\nfunction renderLegacy"));
+const wikiSide = code(cut(SIDE, "function renderWiki(", "\nfunction updateSlot"));
 ok(/v2-ksp-edit', href: '#\/taxonomy'/.test(wikiSide) && /v2-kedit', href: '#\/taxonomy'/.test(wikiSide) && !/#\/categories/.test(wikiSide),
   "W2 위키 사이드바 「분류 · 편집」 · 묶음 ✎ 은 분류 편집 화면으로");
 ok(/v2-kcat-edit'[\s\S]{0,400}'#\/taxonomy\/' \+ encodeURIComponent\(String\(c\.id\)\)/.test(wikiSide), "W2 위키 분류 줄의 ✎ 는 그 분류를 앱에서 연다");

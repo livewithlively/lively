@@ -135,6 +135,14 @@ async function run() {
   show('#/agile/retro?project_id=73&c=9');
   check(chosen() === '회고' && href('프로젝트') === '#/projects2/p/73', '회고에서 원래 프로젝트로');
   check(new URLSearchParams(href('계획').split('?')[1]).get('c') === '9', '회고에서 선택한 주기로 돌아감');
+  //  프로젝트 → 백로그 → 프로젝트 → 백로그. 고른 프로젝트와 열어 둔 백로그 항목이 그대로 있다.
+  show('#/projects2/p/73');
+  const backlog = href('백로그');
+  check(backlog === '#/agile/backlog?project_id=73', '프로젝트 메뉴에서 그 프로젝트의 백로그로 ' + backlog);
+  show(backlog + '&i=31');
+  check(chosen() === '백로그' && href('프로젝트') === '#/projects2/p/73', '백로그에서 원래 프로젝트로 ' + chosen() + ' ' + href('프로젝트'));
+  show(href('프로젝트'));
+  check(chosen() === '프로젝트' && /^#\/agile\/backlog\?/.test(href('백로그')) && new URLSearchParams(href('백로그').split('?')[1]).get('i') === '31', '프로젝트에서 보던 백로그 항목으로 ' + chosen() + ' ' + href('백로그'));
   show('#/agile?project_id=73&c=9&i=24&v=table');
   show(href('스크럼'));
   check(href('계획').includes('i=24') && href('계획').includes('v=table'), '계획의 항목과 보기 방식 유지');

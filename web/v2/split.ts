@@ -39,13 +39,6 @@ export function readSplit(key: string, def: number): number {
   try { const v = Number(localStorage.getItem(KEY(key))); return Number.isFinite(v) && v > 0 ? v : def; } catch { return def; }
 }
 
-/** 손잡이 밖에서 크기를 정해 줄 때(실험 모드가 바뀌며 상한이 좁아지는 경우 등). 화면과 기억을 함께 바꾼다. */
-export function writeSplit(key: string, target: HTMLElement, cssVar: string, px: number): void {
-  const v = Math.round(px);
-  target.style.setProperty(cssVar, v + 'px');
-  try { localStorage.setItem(KEY(key), String(v)); } catch { /* 저장 못 해도 이번 화면은 된다 */ }
-}
-
 /** 손잡이 요소를 만들어 돌려준다(호출자가 두 칸 사이에 끼운다). 저장된 값이 있으면 그 자리에서 곧바로 적용한다. */
 export function makeSplitter(o: SplitOpts): HTMLElement {
   const maxOf = (): number => (typeof o.max === 'function' ? o.max() : o.max);
