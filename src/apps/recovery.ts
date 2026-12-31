@@ -63,10 +63,12 @@ export async function preserveDeletion(db:PoolClient,entity:TrashEntity,key:stri
   const {rows,pointers}=inventory(plan);
   const root=(before as Snapshot)[plan.key];
   const ids=entity==="project" ? await descendants(db,Number(root)) : [root];
-  const tables=rows.concat(pointers).map(r=>r.table);
+  const tables=[plan.archive,...rows.concat(pointers).map(r=>r.table)];
   // 설치되지 않은 선택 모듈은 표가 없을 수 있다. 실제 존재하는 표의 읽기 오류는 삭제와 함께 실패시킨다.
   const available=new Set((await db.query<{name:string}>(
     "SELECT name FROM unnest($1::text[]) AS t(name) WHERE to_regclass('public.'||name) IS NOT NULL",[tables])).rows.map(r=>r.name));
+  // 새 판이 복구 사본의 표를 만들기 전이다. 되돌릴 수 없는 삭제를 하지 않는다.
+  if(!available.has(plan.archive)) throw new HttpError(503,"업데이트를 마치는 중입니다. 잠시 뒤 다시 삭제하세요.");
   for(const via of new Set(plan.nested.map(n=>n[3]))) {
     const parent=rows.find(r=>r.table===via)!;
     if(available.has(via)) await db.query(`SELECT id FROM ${via} WHERE ${parent.where} ORDER BY id FOR UPDATE`,[ids]);

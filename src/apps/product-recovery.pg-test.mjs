@@ -1,5 +1,7 @@
 // 실제 부팅·FK 삭제와 복원, 원본 앱의 화면 계약, 이전 판의 감사 기록을 함께 검증한다.
+import pg from "pg";
 import { D, policyWorld } from "../v6/record/test-world.mjs";
+const base=process.env.ITEMS_DATABASE_URL;
 
 await policyWorld("os_recover",async({W1,W2,attempt,chk,inW,scopes,sql})=>{
   const q=(t,p)=>sql(W1,t,p);
@@ -99,4 +101,13 @@ await policyWorld("os_recover",async({W1,W2,attempt,chk,inW,scopes,sql})=>{
   await call("content_purge",{entity:"source",key:String(src)});
   const purged=await q("SELECT before IS NULL AND after IS NULL AND b.audit_id IS NULL AS gone FROM org_content_audit a LEFT JOIN brain_recovery b ON b.audit_id=a.id WHERE entity='source' AND entity_key=$1 AND op='delete'",[String(src)]);
   chk("12 사람의 완전 삭제는 복구용 사본도 모두 지운다",purged.length===2 && purged.every(r=>r.gone),purged);
+  //  새 판이 요청을 받기 시작했지만 복구 사본의 표를 아직 만들지 않은 동안이다. 표는 주인만 옮길 수 있다.
+  const at=new URL(base); at.pathname="/"+(await q("SELECT current_database() AS db"))[0].db;
+  const owner=new pg.Client({connectionString:at.toString()}); await owner.connect();
+  for(const [table,act,left] of [["brain_recovery",()=>deleteKnowledge("os-item",who),"SELECT 1 FROM knowledge WHERE name='os-item'"],["project_recovery",()=>deleteProject(root,who),`SELECT 1 FROM project WHERE id=${root}`]]) {
+    await owner.query(`ALTER TABLE ${table} RENAME TO ${table}_later`);
+    const early=await attempt(()=>inW(W1,act)); await owner.query(`ALTER TABLE ${table}_later RENAME TO ${table}`);
+    chk("21 복구 사본을 남길 수 없으면 까닭을 알리고 지우지 않는다 · "+table,early.status===503 && /잠시 뒤/.test(early.msg) && (await q(left)).length===1,early);
+  }
+  await owner.end();
 });
