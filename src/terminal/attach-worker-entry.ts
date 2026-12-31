@@ -17,6 +17,7 @@ import { WebSocketServer } from "ws";
 import type { AttachSocket } from "./terminal-pty.js";
 import { SessionHost } from "./session-host.js";
 import { stopKeyIn } from "./stop-key.js";
+import { HELD, submitGate } from "./submit-gate.js";
 import { withTenant, type TenantContext } from "../org/tenant-context.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { installTenantSlugResolver } from "./catalog.js";
@@ -38,6 +39,7 @@ interface AttachMsg {
   url?: string;
   headers: Record<string, string | string[] | undefined>;
   head?: string; // base64
+  gate?: boolean; // 게이트웨이가 Enter를 넘겨도 되는지 답할 수 있다
 }
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 }); // 게이트웨이 wss 와 같은 설정
@@ -74,7 +76,17 @@ if (heartbeat.unref) heartbeat.unref();
 //     정상 동작하며 다음 attach→close 한 번이면 다시 걸린다).
 //  그래서 감시 타이머를 새로 두지 않았다 — 그 타이머 자체가 또 하나의 «아무도 안 읽는 판정» 이 된다.
 //  이 문단은 «못 봤다» 가 아니라 «보고 안 막았다» 는 기록이다(리뷰 지적, 2026-09-03).
-process.on("message", (m: AttachMsg, handle) => {
+/** 담당이 바뀌어 다시 열어야 하는 대화인지 게이트웨이에 묻는다. 이 프로세스는 데이터베이스를 읽지 않는다. 답을 기다리는 한도는 submit-gate 가 정한다. */
+const asked = new Map<number, (held: boolean) => void>();
+let asks = 0;
+const held = (id: string) => new Promise<boolean>((done) => {
+  const n = ++asks;
+  asked.set(n, done);
+  process.send?.({ t: "submit", id, n });
+});
+
+process.on("message", (m: AttachMsg | { t: "held"; n: number; held: boolean }, handle) => {
+  if (m?.t === "held") { asked.get(m.n)?.(m.held); asked.delete(m.n); return; }
   if (!m || m.t !== "attach") return;
   const socket = handle as import("node:net").Socket | undefined;
   if (!socket) { logger.warn({ id: m?.id }, "attach 워커: 소켓 핸들 없이 도착 — 무시"); return; }
@@ -89,7 +101,7 @@ process.on("message", (m: AttachMsg, handle) => {
     ? (fn: () => void) => { withTenant(m.tenant as TenantContext, fn); }
     : (fn: () => void) => { fn(); };
   const go = () => wss.handleUpgrade(req, socket, head, (ws) => {
-    host.attach(ws as unknown as AttachSocket, m.id, run);
+    host.attach(ws as unknown as AttachSocket, m.id, run, m.gate ? { through: (pass) => submitGate(pass, () => held(m.id), () => ws.send(HELD)) } : undefined);
   });
   try { go(); }
   catch (e) {

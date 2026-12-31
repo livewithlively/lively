@@ -82,6 +82,8 @@ export class AttachWorkerHost {
   private readonly sessionTenant = new Map<string, TenantContext | null>();
   /** 워커가 쥔 터미널에 멈추는 키를 쳤다. 업그레이드 핸들러가 꽂는다. */
   onStopKey: ((id: string, tenant: TenantContext | null) => void) | null = null;
+  /** 워커가 쥔 터미널에 Enter를 쳤다. 그 대화에 글을 보내면 안 되면 true 로 답한다. 업그레이드 핸들러가 꽂는다. */
+  onSubmit: ((id: string, tenant: TenantContext | null) => Promise<boolean>) | null = null;
   /** 아직 안 내보낸 유령 정리 대상(#3545) — 한 틱 미뤘다가 «그새 다시 붙었나» 를 보고 내보낸다. */
   private readonly pendingDetach = new Set<string>();
   private detachTimer: NodeJS.Timeout | null = null;
@@ -120,7 +122,7 @@ export class AttachWorkerHost {
     const msg = {
       t: "attach" as const, id: input.id, tenant: input.tenant,
       method: input.req.method, url: input.req.url, headers: input.req.headers,
-      head: input.head.length ? input.head.toString("base64") : "",
+      head: input.head.length ? input.head.toString("base64") : "", gate: !!this.onSubmit,
     };
     // 최대 2회: 골랐던 워커가 죽어 있으면(send 에러) 한 번 더 다른 워커로. 그래도 안 되면 fail-open.
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -171,7 +173,7 @@ export class AttachWorkerHost {
       if (!child.pid) { try { child.kill("SIGKILL"); } catch { /* noop */ } return null; }
       const w: Worker = { pid: child.pid, child, live: 0, reaped: false };
       this.workers.set(child.pid, w);
-      child.on("message", (m: { t?: string; id?: string; live?: number }) => {
+      child.on("message", (m: { t?: string; id?: string; live?: number; n?: number }) => {
         if (!m) return;
         if (m.t === "stat") w.live = Number(m.live) || 0;
         //  ★ #3545 — **`this.router` 가 아니라 `this.releaseSession`** 이다. 라우터만 풀면 슬러그 기억
@@ -179,6 +181,7 @@ export class AttachWorkerHost {
         //   «푸는 문이 하나» 를 코드로도 하나로 둔다(변이 시험 M3 이 이 우회를 잡았다).
         else if (m.t === "session-empty" && m.id) this.releaseSession(m.id);
         else if (m.t === "stop-key" && m.id && this.sessionTenant.has(m.id)) this.onStopKey?.(m.id, this.sessionTenant.get(m.id) ?? null);
+        else if (m.t === "submit" && m.id) void this.answerSubmit(w, m.id, m.n);
         // ready / idle-exit 는 별도 처리 불요(idle-exit 하면 곧 'exit' 이벤트가 정리한다).
       });
       child.on("exit", (code, sig) => { logger.info({ pid: w.pid, code, sig }, "attach 워커 종료"); this.reap(w.pid, "exit"); });
@@ -189,6 +192,11 @@ export class AttachWorkerHost {
       logger.warn({ err: (e as Error)?.message }, "attach 워커 포크 실패 — fail-open");
       return null;
     }
+  }
+
+  private async answerSubmit(w: Worker, id: string, n?: number): Promise<void> {
+    const held = this.sessionTenant.has(id) && await this.onSubmit?.(id, this.sessionTenant.get(id) ?? null).catch(() => false);
+    try { w.child.send({ t: "held", n, held: !!held }); } catch { /* 그사이 워커가 끝났다 */ }
   }
 
   private sendSocket(w: Worker, msg: unknown, socket: Duplex): Promise<boolean> {
