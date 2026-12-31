@@ -13,7 +13,7 @@ import { getActiveGrant, appInstallations, getAppsByIds, listActiveGrants } from
 import { getMember } from "../org/store/members.js";
 import { supportsSessionCredentials, verifyDbToken, revokeToken } from "../org/store/tokens.js";
 import { canSeeApp, listsAppFor, isEmptyDraftApp } from "../apps/visibility.js";
-import { productAssetOwner } from "../apps/provider.js";
+import { productAssetOwner, withProvider } from "../apps/provider.js";
 import { currentProductStates } from "../apps/builtin-switches.js";
 import { productChoices } from "../apps/product-choices.js";
 import { PRODUCT_KEYS, PRODUCT_PACKAGES } from "../apps/product-keys.js";
@@ -248,7 +248,7 @@ export async function sessionAssetCatalog(user: LivelyUser, harness: string, age
     && choices.explicit(p.key)?.mode !== "off").map(p => ({ id: p.key, title: p.label }));
   const selection = { apps: apps.map(a => a.id), skills: [], subagents: [], commands: [] };
   const available = await allowedAssets({ memberId: user.userId, agentKey, harness, selection, catalogOnly:true });
-  const assets = available.catalog.map(a => ({ ...a, label: currentLabel(a, available),
+  const assets = withProvider(available.catalog).map(a => ({ ...a, label: currentLabel(a, available),
     required: !!a.required, supported: supportsSessionAsset(a, harness) }));
   return { harness, assets, apps, product_apps, ...sessionAssetSupport(harness) };
 }
@@ -670,7 +670,7 @@ async function currentAssets(row: Stored,user: LivelyUser) {
     startAppId: apps.some(a => a.id === row.appId) ? row.appId : null, appsRestricted: row.selection.apps !== undefined,
     ...(row.selection.tools === undefined ? {} : { tools: row.selection.tools }),
     ...(off.length ? { apps_off: PRODUCT_PACKAGES.filter(p => off.includes(p.key)).map(p => ({ id: p.key, title: p.label })) } : {}),
-    apps, active: active.filter(visible).map(a => ({ ...a, label: currentLabel(a, available) })), excluded, restartRequired };
+    apps, active: withProvider(active.filter(visible)).map(a => ({ ...a, label: currentLabel(a, available) })), excluded: withProvider(excluded), restartRequired };
 }
 
 // 구간을 열 때도 실행 중인 세션과 같은 원본·연결·권한을 다시 검사한다.

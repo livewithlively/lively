@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { productAssetOwner, productToolOwner } from "./provider.js";
+import { productAssetOwner, productToolOwner, withProvider } from "./provider.js";
 import { DEFAULT_HOOKS, DEFAULT_SKILLS } from "../org/delivery/default-content.js";
 import { lockedSkillIds } from "../org/delivery/connect-skills.js";
 import { selectProducts, type ProductChoice } from "./product-choices.js";
@@ -15,11 +15,22 @@ test("기본 훅·스킬·서브에이전트 모두 담당을 가지며 보호 �
   for (const a of DEFAULT_SKILLS) assert.ok(productAssetOwner(a.kind,a.id),a.kind+"/"+a.id);
   for (const id of lockedSkillIds()) assert.equal(productAssetOwner("skill",id),"connect",id);
   assert.equal(productAssetOwner("hook","file-link-guard"),"core");
+  // 대화에 연결한 모든 앱의 안내를 전하는 훅이다. 담당에서 에이전트 앱을 빼도 다른 앱의 안내는 남아야 한다.
+  assert.equal(productAssetOwner("hook","session-apps-inject"),"core");
+  assert.equal(productAssetOwner("skill","sensitive-data-filter"),"company-brain");
+  assert.equal(productAssetOwner("skill","mcp-vetting"),"agent-record");
+  for (const id of ["blind-diff-review","pin-sources","spec-failfirst-test"]) assert.equal(productAssetOwner("skill",id),"core",id);
   assert.equal(productAssetOwner("hook","knowledge-recall"),"company-brain");
   assert.equal(productToolOwner("knowledge_get"),"company-brain");
   assert.equal(productToolOwner("task_set_status_v6"),"projects");
   assert.equal(productAssetOwner("skill","knowledge-recall"),null);
   assert.equal(productAssetOwner("skill","liv-connect-personal-app"),null);
+});
+test("기본 스킬과 훅에만 제공 앱의 이름을 붙인다",()=>{
+  const titles=withProvider([{id:"knowledge-recall"},{id:"source-citation",kind:"skill"},{id:"file-link-guard"},{id:"chrome-ops",kind:"skill",source:"workspace"},
+    {id:"our-hook"},{id:"source-citation",kind:"command"},{id:"knowledge-recall",app_id:"crm"},{id:"knowledge-recall",agent_key:"jina"},
+    {id:"chrome-ops",kind:"skill",source:"app:crm"}]).map(a=>a.provider_title);
+  assert.deepEqual(titles,["컴퍼니 브레인","컴퍼니 브레인","라이블리","웹 브라우저",undefined,undefined,undefined,undefined,undefined]);
 });
 test("앱의 상속·세부 선택·회수와 이전 판 거부에 동일한 판정을 쓴다",()=>{
   const row:ProductChoice={app:"company-brain",mode:"limit",live:true,tools:["knowledge_get"],assets:["hook:knowledge-recall"]};
