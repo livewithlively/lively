@@ -149,6 +149,7 @@ async function PAGE_MAIN() {
   R.h5 = { card: !!cardIn(DRAFT, "오래된 기획"), rec: JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-trunc"),
     goneCard: !!cardIn(DRAFT, "지운 기획"), goneRec: JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-gone") };
   R.u5 = B.studioRecBuildingFor("copyx");
+  R.props = !!host.querySelector('.v2-bld-top [aria-label="앱빌더 앱 속성"]');
   R.b1 = { draft: !!cardIn(DRAFT, "가계부"), mine: !!cardIn(MINE, "가계부") };
   R.n7 = JSON.parse(localStorage.getItem("lively_v2_app_studio") || "[]").some((r) => r.sid === "box-forbid");
   // U7 · U3 — 팀원이 만든 앱을 편다
@@ -306,6 +307,7 @@ check(R.drafts && !R.drafts.includes("출장비"), "H3 이 브라우저에서 �
 check(R.drafts && R.drafts.includes("메모") && !R.drafts.includes("안건"), "H3b · H3c 기록 없는 고치기 세션 — 내 초안이 있는 앱(메모)만 선다", R.drafts);
 same(R.h5, { card: true, rec: true, goneCard: false, goneRec: false }, "H5 · H5b 목록 밖 기록은 서버에 물어 — 있으면 카드 · 기록 그대로, 없으면 걷는다");
 same(R.u5, true, "U5 사본 기록이 열려 있으면 «만드는 중»");
+check(R.props, "P1 앱빌더 머리줄에서 앱 속성을 연다", R.props);
 check(R.drafts && !R.drafts.includes("새 앱"), "U6 만든 사람이 떠난 빈 예약은 「만들던 앱」 에 안 선다", R.drafts);
 check(R.u7 && R.u7.small && /^공개 V3 · 내 버전 V5/.test(R.u7.small) && !/둘 다/.test(R.u7.small) && R.u7.chips.filter((c) => c === "둘 다").length === 1, "U7 카드 작은 줄 «공개 V3 · 내 버전 V5» · 쓰는 자리는 칩 하나만", R.u7);
 check(R.u7b && /^V13/.test(R.u7b.small || ""), "U7b 초안이 없으면 카드는 지금 판 번호(배포 설정 「지금 쓰는 버전」 과 같은 번호)", R.u7b);

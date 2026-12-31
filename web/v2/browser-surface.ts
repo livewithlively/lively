@@ -13,6 +13,7 @@ import { anchoredPopover, el, featureOn, state, toast } from '../core.js';
 import { productOn } from '../lib/product-routes.js';
 import { newTabUrl, registerAppGuest } from './browser-tabs.js';
 import { leaveAppScreen, openAppScreen } from '../app-ui.js';
+import { appPropertiesButton } from './app-properties.js';
 import { webTabName } from './web-url.js';
 import { confirmDialog } from '../ui-primitives.js';
 
@@ -86,7 +87,8 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
     el('span', { class: 'v2-bs-acts' },
       manage,
       ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
-        onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null));
+        onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null,
+      appPropertiesButton('browser', '웹 브라우저')));
   const root = el('div', { class: 'v2-app v2-bs' }, strip);
   function hidePasswords(): void {
     if (!passwordPanel) return;

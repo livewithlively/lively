@@ -42,7 +42,7 @@ import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, setLaunchpadContext } from './apps.js';
 import { showProductNavigation } from './product-nav.js';
 import { productLocation, productTabTitle, rendererOwner, routeOn, routeScreen } from '../lib/product-routes.js';
-import { openAppProperties } from './app-properties.js';
+import { appPropertiesButton, openAppProperties } from './app-properties.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -1258,7 +1258,7 @@ const relist = async (only?: 'sessions'): Promise<void> => {
 /** 앱 화면에 건네는 것(app-ui.ts ShellHost). */
 /** 주소가 가리키는 화면 — routeKey 가 접지 않는 앱(가져오기 등)도 첫 마디로 접는다. */
 const screenOf = (route: string): string => routeKey(route).replace(/^raw:([^/?]*).*/, '$1');
-const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
+const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, props: appPropertiesButton, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
   back: () => tabsApi?.returnToSource(tab) ?? false,
   lock: (on) => { if (!!tab.setupLock === on) return; tab.setupLock = on; if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } },
   //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — 앱빌더 ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).

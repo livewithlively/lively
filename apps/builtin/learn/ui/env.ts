@@ -6,6 +6,8 @@ export interface GuideEnv {
   shell: boolean;
   /** 제품 안내 영상. 셸이 준다. */
   films?: ShellHost['films'];
+  /** 머리줄의 [앱 속성]. 셸이 준다. */
+  props?: HTMLElement;
 }
 export type GuideFilm = NonNullable<GuideEnv['films']>['list'][number];
 

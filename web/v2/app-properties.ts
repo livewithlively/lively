@@ -6,6 +6,7 @@ import { rendererOwner, scopedTrash, trashEntry } from '../lib/product-routes.js
 import { INSTALLED_RECENT_PREFIX, isInstalledRecentKey } from '../lib/rail-lit.js';
 import { button, dialog, fold, group, loading, none, notice, row, search, status, tag, value, when } from '../settings-ui.js';
 import type { CtxRow } from './ctx-menu.js';
+import { icon } from './icons.js';
 import { routeKey } from './tabs.js';
 import { recommendedAgents, type Recommendation } from './app-recommendations.js';
 import { openSessionAssets } from './session-assets.js';
@@ -274,6 +275,12 @@ export function openAppProperties(ref: AppRef, sessionId?: string | null, before
     }
   };
   void load();
+}
+
+/** 앱 창 머리줄의 [앱 속성]. 구판 서버는 기본 앱을 화면 이름으로만 안다. */
+export function appPropertiesButton(id: string, title: string, screen = id): HTMLElement {
+  return el('button', { class: 'btn-text v2-app-props', type: 'button', title: '앱 속성', 'aria-label': title + ' 앱 속성',
+    onclick: () => openAppProperties(Array.isArray(state.me?.product_apps) ? { kind: 'installed', id } : { kind: 'screen', id: screen }) }, icon('info'));
 }
 
 export function appPropertiesRow(key: string, sessionId?: string | null, beforeNavigate?: () => void): CtxRow {

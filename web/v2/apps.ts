@@ -18,7 +18,7 @@ import { padHiddenToggle, padPlacement, padTileId } from '../lib/pad-hidden.js';
 import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
-import { appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
+import { appPropertiesButton, appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
 import { matchedSection, productEntry, productOn, routeOn, viewOf, type ProductSection } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
@@ -707,6 +707,7 @@ export function appFrame(hash: string, title: string, opts?: { live?: boolean; s
     el('b', { class: 'v2-frame-t', text: title }),
     opts?.live ? el('span', { class: 'v2-frame-sub', text: '라이브 세션' }) : null,
     el('span', { class: 'v2-frame-acts' },
-      el('a', { class: 'btn-text', href: opts?.src ? src : classicUrl(hash), target: '_blank', rel: 'noopener', text: '새 창에서 열기' })));
+      el('a', { class: 'btn-text', href: opts?.src ? src : classicUrl(hash), target: '_blank', rel: 'noopener', text: '새 창에서 열기' }),
+      key === 'dashboard' && !opts?.live ? appPropertiesButton(key, title) : null));
   return el('div', { class: 'v2-app' }, head, frame);
 }

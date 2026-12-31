@@ -2,9 +2,8 @@
 import { el, state } from '../core.js';
 import { productLocation, productOn, scopedTrash, type ProductSection } from '../lib/product-routes.js';
 import { syncProjectNavigation } from '../lib/project-navigation.js';
-import { openAppProperties } from './app-properties.js';
+import { appPropertiesButton } from './app-properties.js';
 import { sectionShown } from './apps.js';
-import { icon } from './icons.js';
 
 const visits = new WeakMap<HTMLElement, Map<string, string>>();
 const menuState = new WeakMap<HTMLElement, string>();
@@ -55,9 +54,7 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
     view.id === 'company-brain' ? el('strong', { text: view.title }) : null, list,
     choices.length ? el('div', { class: 'v2-product-views', role: 'group', 'aria-label': section.group + ' 보기' },
       choices.map(c => el('a', { href: c.href, text: c.title, ...(c.active ? { class: 'on', 'aria-current': 'page' } : {}) }))) : null,
-    el('button', { class: 'btn-text', type: 'button', title: '앱 속성', 'aria-label': view.title + ' 앱 속성',
-      onclick: () => openAppProperties(Array.isArray(state.me?.product_apps)
-        ? { kind: 'installed', id: view.id } : { kind: 'screen', id: view.key }) }, icon('info')));
+    appPropertiesButton(view.id, view.title, view.key));
   menuState.set(nav, key);
   const oldFocus = !!prev?.contains(document.activeElement);
   const onView = !!document.activeElement?.closest('.v2-product-views');
