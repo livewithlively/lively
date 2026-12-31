@@ -31,7 +31,7 @@ function fixture() {
       provides:{ events:[{key:"post", title:"새 소식"}], requests:[{key:"brief",title:"요약"},{key:"verify",title:"검증"}] } }) };
   const state = { right:null as Row|null, history:[] as Row[], stored:null as Row|null, undo:null as Row|null,
     paused:false, locked:false, assigned:false, ready:true };
-  const locks:string[] = [], saves:unknown[][] = [], canceled:unknown[][] = [], reads:string[] = [];
+  const locks:string[] = [], saves:unknown[][] = [], canceled:unknown[][] = [], cleared:unknown[][] = [], reads:string[] = [];
   const tx = { query: async (sql:string, args:unknown[]) => {
     assert.match(sql,/FROM org_app WHERE/);
     assert.deepEqual(args,[[app]]);
@@ -65,7 +65,8 @@ function fixture() {
       if (sql.includes("FROM agent_work_trigger")) return state.stored ? [state.stored] : [];
       if (sql.startsWith("SELECT pg_advisory_xact_lock")) locks.push(String(args[0]));
       else if (sql.startsWith("UPDATE agent_event_queue")) canceled.push(args);
-      else throw Error("예상하지 않은 목록 조회 " + sql);
+      else if (sql.startsWith("DELETE FROM agent_event_blocked")) cleared.push(args);
+      else if (!sql.includes("FROM agent_event_blocked")) throw Error("예상하지 않은 목록 조회 " + sql);
       return [];
     },
   };
@@ -78,7 +79,7 @@ function fixture() {
   const run = async (key:string, input:Row = {}, ctx:RecordCtx = self) => await tools.get(key)!(q,ctx,input) as Row;
   const duty = (change:Row, ctx?:RecordCtx) => run("agent_duty_preview",{ duty:job.key,...change },ctx);
   const trigger = (change:Row) => run("agent_trigger_preview",{ trigger:row.key,revision:0,...change });
-  return { q, agent, installed, state, locks, saves, canceled, reads, run, duty, trigger };
+  return { q, agent, installed, state, locks, saves, canceled, cleared, reads, run, duty, trigger };
 }
 
 test("대화에서 사용한 신원과 본인의 정기 실행, 책임자의 승인을 구분한다", async () => {
@@ -436,7 +437,7 @@ test("업무와 호출을 묶을 때 중복 이름·이중 담당·다른 업무
 });
 
 test("승인하는 순간 업무와 호출 판·재설치·담당 중지를 재검사하고, 사람이 끈 호출만 잠근다",async()=>{
-  const {q,agent,state,installed,saves}=fixture();
+  const {q,agent,state,installed,saves,cleared}=fixture();
   const cr={ target_id:agent.id,proposed_by:"agent:writer",payload:{duty_revision:dutyRevision(agent),work_trigger:row} };
   await assert.rejects(applyTriggerChange(q,cr,"owner"),denied("stale"));
   state.stored=row;
@@ -458,6 +459,19 @@ test("승인하는 순간 업무와 호출 판·재설치·담당 중지를 재�
     assert.equal(saved.after.revision,3);
     assert.equal(saved.after.locked,locked);
     assert.equal(saved.after.archived,true);
+  }
+  assert.deepEqual(cleared,[[agentKey,[row.key]],[agentKey,[row.key]]]);
+  // 값만 조정한 규칙은 시작하지 못한 기록을 잇고, 다른 호출이 된 규칙과 복구한 규칙은 새로 센다.
+  const full={...spec,retries:2,daily_limit:24};
+  for (const [stored,change,expected] of [
+    [row,{...full,delay_seconds:5},0],[row,{...full,daily_limit:3},0],
+    [row,{...full,...request,match:{}},1],[{...row,archived:true},full,1],[{...row,app_install:"1.2"},full,1],
+  ] as const) {
+    cleared.length=0;
+    state.stored=stored;
+    cr.payload.work_trigger={...row,spec:change as typeof spec};
+    await applyTriggerChange(q,cr,"owner");
+    assert.equal(cleared.length,expected,JSON.stringify(change));
   }
 });
 
@@ -489,4 +503,11 @@ test("호출 상한 변경과 은퇴는 활성 업무만 남기며, 구판에서
   assert.match(calls.at(-1)![0],/^ROLLBACK TO/);
   error="42501";
   await assert.rejects(suspendTriggers(q,agent,true),{code:error});
+  error="";
+  state.ready=true;
+  await suspendTriggers(q,agent,false);
+  assert.match(calls.at(-1)![0],/^RELEASE/);
+  await suspendTriggers(q,agent,true);
+  assert.match(calls.at(-1)![0],/^DELETE FROM agent_event_blocked/);
+  assert.deepEqual(calls.at(-1)![1],[agentKey,null]);
 });

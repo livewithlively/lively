@@ -473,7 +473,7 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "agent_triggers", tool: "agent_triggers", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/triggers" },
-    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙을 조회합니다.",
+    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙, 최근 7일 동안 시작하지 못한 호출과 이유(blocked)를 조회합니다.",
     input: { agent: dutyEdit.agent },
   },
   {

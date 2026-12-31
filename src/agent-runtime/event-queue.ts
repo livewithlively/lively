@@ -21,6 +21,7 @@ import { teamsOfMember } from "../v6/record/agent-run.js";
 import { currentWorkspaceId } from "./ports.js";
 import { agentItself, personHere } from "./work.js";
 import { CONTRACT_VERSION, type WorkRequest, type WorkResult } from "./contract.js";
+import { MAX_CHAIN_WORK, recordBlocked, type BlockedCall } from "./blocked-calls.js";
 import { orgTimezone } from "../org/timezone.js";
 import { chainDecision, mappedFields, selectTargets, matchTrigger, normalizedTiming, productSource, providesSignal, signalCatalog, signalSchema, triggerTimeIssue, TriggerError,
   type Chain, type TriggerRow, type SourceApp, type Signal } from "./work-trigger.js";
@@ -45,7 +46,6 @@ interface Cause {
   runId?:string; jobId?:number; scheduled?:boolean;
 }
 type Publisher = Omit<EventOrigin,"chain">;
-const MAX_CHAIN_WORK = 32;
 type Candidate = TriggerRow & { app_install: string; stage: string; routines: Routine[]; requesters: unknown; sponsor_member: string; duty_stamp?:string|null; subscribed_on?:string };
 type Claimed = Queued & { trigger_spec: TriggerRow["spec"] | null };
 type Start = (req: WorkRequest) => Promise<WorkResult>;
@@ -334,6 +334,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
   const candidates = !subscribed ? snapshot : snapshot.filter(t =>
     (t.duty_stamp && subscribed.has(JSON.stringify([t.agent_key,t.key,t.revision,t.app_install,t.duty_stamp]))));
   const allowed = await eligibleTargets(candidates,app,message,sender,teams);
+  const blocked:BlockedCall[]=[];
   return withTx(async db => {
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["app-signal:" + ref]);
     const prior = (await db.query<Queued>("SELECT id,sender,signal,origin FROM agent_event_queue WHERE app_id=$1 AND source_ref=$2 ORDER BY id",[app.id,ref])).rows;
@@ -357,7 +358,13 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
     for (const { id, target } of targets) {
       const s = target.spec;
       const chain=chainDecision(previous,target.agent_key,s);
-      if (!chain || visited.length+ids.length >= MAX_CHAIN_WORK || visited.some(r => r.agent_key===target.agent_key && r.duty_key===s.duty)) continue;
+      // 단계나 건수를 늘려도 시작되지 않는 순환을 먼저 가린다.
+      const again=visited.some(r => r.agent_key===target.agent_key && r.duty_key===s.duty) ||
+        !!previous?.path.some(([agent,duty]) => agent===target.agent_key && duty===s.duty);
+      if (!chain || again || visited.length+ids.length >= MAX_CHAIN_WORK) {
+        blocked.push({rule:target,reason:again ? "cycle" : chain ? "chain" : "depth"});
+        continue;
+      }
       // 변환 뒤 허용량을 넘는 입력은 실행 예약 전에 거절한다.
       mappedFields(s,message);
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",["trigger:" + target.agent_key + ":" + target.key]);
@@ -367,6 +374,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
         if (await repeated(dedupe,s.dedupe_seconds!,db)) continue;
       }
       if (!await dailyRemaining(target,db)) {
+        blocked.push({rule:target,reason:"daily"});
         if (publisher.source === "change") continue;
         throw new HttpError(429,"호출 규칙의 하루 실행 한도에 도달했습니다.");
       }
@@ -387,7 +395,7 @@ async function queueSignal(appId:string,sender:string,message:Signal,publisher:P
       delay = Math.min(wait, delay ?? Infinity);
     }
     return { ids: ids.sort(), replayed:false, delay };
-  });
+  }).finally(() => recordBlocked(blocked,ref));
 }
 
 async function currentRule(row: Queued): Promise<Candidate | null> {

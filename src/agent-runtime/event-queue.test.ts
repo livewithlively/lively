@@ -58,7 +58,7 @@ function queue(t: TestContext, target = rule()) {
     member:{ id:"u1", kind:"human", state:"active" }, tools:[...manifest.permissions.tools], teams:["7"], enabled:true,
     candidates:[target], spent:0, feedbackReads:0, prior:[] as Queued[], saved:[] as Queued[], ready:[] as Queued[],
     transaction:[] as string[], finishes:[] as unknown[][], runReads:[] as unknown[][], run:null as Record<string, unknown> | null,
-    wakeAfter:[] as (number|Error)[],
+    wakeAfter:[] as (number|Error)[], blocked:[] as unknown[],
   };
   const rows = (...rows: unknown[]) => ({ rows, rowCount:rows.length });
   const unexpected: string[] = [];
@@ -95,6 +95,8 @@ function queue(t: TestContext, target = rule()) {
         origin:JSON.parse(origin),chain_root,state:"starting",run_id:null,reason:null });
       return rows();
     }
+    if (q.startsWith("INSERT INTO agent_event_blocked ")) { f.blocked.push(...JSON.parse(String(p[0])) as unknown[]); return rows(); }
+    if (q.startsWith("DELETE FROM agent_event_blocked ")) return rows();
     if (q.startsWith("WITH ready AS")) return f.ready.length ? rows(f.ready.shift()) : rows();
     if (q.startsWith("SELECT ceil(extract(epoch FROM (available_at-clock_timestamp()")) {
       const ms = f.wakeAfter.shift();
@@ -163,7 +165,9 @@ test("이미 보낸 번호는 같은 사람과 같은 원문만 다시 조회하
   await assert.rejects(send(),http(409));
   f.prior = [{ ...f.saved[0], sender:"u2" }];
   await assert.rejects(send(),http(409));
+  assert.deepEqual(f.blocked,[]);
   await assert.rejects(send({ ...post, event_id:"p2" }),http(429));
+  assert.deepEqual(f.blocked,[{ agent:"editor", rule:"rule", revision:4, reason:"daily" }]);
   assert.equal(f.saved.length,1);
   assert.deepEqual(f.transaction.slice(-6),["BEGIN","ROLLBACK","BEGIN","ROLLBACK","BEGIN","ROLLBACK"]);
 });

@@ -5,6 +5,7 @@ import { appInstallations, getAppVersionHead } from "../../org/store/apps.js";
 import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
 import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
+import { blockedCalls, clearBlocked } from "../../agent-runtime/blocked-calls.js";
 import { editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
@@ -244,6 +245,8 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
     RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
   await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
     WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting')`,[agent.key,next.key]);
+  if (before && (before.archived !== next.archived || before.app_install !== next.app_install ||
+      (["app","kind","name","duty"] as const).some(k => before.spec[k] !== next.spec[k]))) await clearBlocked(q,agent.key,[next.key]);
   return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
 }
 
@@ -263,6 +266,7 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
     if ((e as {code?:string}).code !== "42P01") throw e;
     await q.all("ROLLBACK TO SAVEPOINT stop_agent_triggers");
   }
+  if (retired) await clearBlocked(q,agent.key);
 }
 
 export function registerTriggerTools(def: Def) {
@@ -291,7 +295,8 @@ export function registerTriggerTools(def: Def) {
     }
     const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
     const {connections,revision} = await (await import("./handover.js")).retirementPlan(q,c,agent,triggers);
-    return { agent:agent.key, ...await workPermissions(q,c,agent), triggers, sources, schedules, connections,connection_revision:revision };
+    return { agent:agent.key, ...await workPermissions(q,c,agent), triggers, sources, schedules, connections,connection_revision:revision,
+      blocked:await blockedCalls(q,agent.key,triggers.filter(t => !t.archived).map(t => t.key)) };
   });
   def("agent_trigger_preview",read,(q,c,i) => changeTrigger(q,c,i,true,i.sample));
   def("agent_trigger_set",{kind:"write",surfaces:read.surfaces},(q,c,i) => changeTrigger(q,c,i,false));
