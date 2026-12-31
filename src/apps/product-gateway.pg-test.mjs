@@ -457,7 +457,10 @@ async function agentsOff({ base }, { token }, page) {
   assert.equal(off.status, 200, "에이전트 끄기");
   const blocked = first("[data-blocked]");
   await go("#/app/terminal");
+  // 다시 읽는 동안에는 옛 문서에 보낸 명령이 실패한다. 새 문서가 선 뒤에 다음 화면으로 간다.
+  await evaluate("window.beforeReload = true");
   await send("Page.reload");
+  await wait("다시 읽은 화면", () => evaluate("!window.beforeReload && document.readyState === 'complete'").catch(() => false));
   for (const [route, menu] of [["#/app/terminal", "세션,목록"], ["#/app/sessions", "세션,이력"], ["#/archive", "세션,지난 세션"], ["#/automation", "자동화"]]) {
     await go(route);
     await wait(menu + " 열기", () => evaluate(
