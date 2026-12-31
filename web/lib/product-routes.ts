@@ -81,6 +81,11 @@ export function productOn(me: ProductAccess | null, screen: string): boolean {
   return item.enabled === true && item.modules?.[modules.get(screen) || screen] !== false;
 }
 
+/** 전달 설정, 세션 기록, 지식 소환은 수집 · 증류를 꺼도 쓴다. */
+export function routeOn(me: ProductAccess | null, route: string): boolean {
+  return productOn(me, /^#\/context\/(?:deliver|records|recall)(?:[/?]|$)/.test(route) ? 'company-brain' : routeScreen(route));
+}
+
 export function matchedSection(sections: readonly ProductSection[], query: string): ProductSection | undefined {
   const q = query.toLowerCase().trim();
   if (!q) return undefined;

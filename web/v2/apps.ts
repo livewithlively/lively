@@ -19,7 +19,7 @@ import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
 import { appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
-import { matchedSection, productEntry, productOn, viewOf, type ProductSection } from '../lib/product-routes.js';
+import { matchedSection, productEntry, productOn, routeOn, viewOf, type ProductSection } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
@@ -141,7 +141,7 @@ export function appShown(a: AppDef): boolean {
 /** hidden은 독립된 바로가기를 숨긴 값이다. 분류 편집처럼 앱 안에서만 여는 화면은 여전히 쓸 수 있다. */
 export function sectionShown(section: ProductSection): boolean {
   const screen = appByKey(section.screen);
-  return !!screen && appShown({ ...screen, hidden: false });
+  return !!screen && appShownBy({ ...screen, hidden: false }, navOn, featureOn) && routeOn(state.me, section.href);
 }
 
 /** 옛 화면 키를 지우면 계정에 고정한 주소도 사라진다. 찾기와 최근 목록에서만 제품별로 하나씩 보인다. */

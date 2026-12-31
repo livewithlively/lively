@@ -101,24 +101,31 @@ async function refreshProducts(apply: (item: { id: string; enabled: boolean; mod
   for (const key of ['developer_preview', 'agent_record', 'agile', 'vault']) viewer[key] = latest[key] === true;
 }
 
-export interface AppModule { id: string; title: string; enabled: boolean; can?: 'enable' | 'disable' }
+export interface AppModule { id: string; title: string; enabled: boolean; can?: 'enable' | 'disable'; stops?: string; needs?: string }
 
-// 하위 기능마다 이미 있는 저장 창구를 그대로 쓴다. 누가 바꿀 수 있는지는 그 창구가 정한다.
+// 하위 기능마다 이미 있는 저장 창구를 그대로 쓴다. 누가 바꿀 수 있는지는 그 창구가 정한다. 여기에 없는 기능은 앱 등록부의 켬·끔을 쓴다.
 const moduleWrites: Record<string, { path: string; field: string }> = {
   agents: { path: '/api/ui/org/agent-record', field: 'enabled' },
+  agile: { path: '/api/ui/org/agent-record', field: 'agile' },
+  passwords: { path: '/api/ui/org/vault', field: 'enabled' },
 };
+const registry = (id: string) => ({ path: '/api/ui/apps/' + encodeURIComponent(id) + '/enabled', field: 'enabled' });
 
 /** 앱 안의 기능 하나를 켜거나 끈다. 앱과 다른 기능은 그대로 둔다. */
 export async function changeModule(product: string, module: AppModule, current: () => boolean): Promise<boolean> {
-  const write = moduleWrites[module.id];
-  if (!module.can || !write || checking || !current()) return false;
+  if (!module.can || checking || !current()) return false;
   const enabled = module.can === 'enable';
+  const writes = [moduleWrites[module.id] || registry(module.id)];
+  // 암호 관리는 관리자 설정과 앱 등록부가 모두 켜져 있어야 쓴다.
+  if (enabled && module.id === 'passwords') writes.push(registry(module.id));
   const ok = await ask({ title: '「' + module.title + '」 기능을 ' + (enabled ? '켤까요?' : '끌까요?'), yes: enabled ? '켜기' : '끄기', danger: !enabled,
-    body: el('p', { text: '이 워크스페이스의 모든 구성원에게 적용합니다.' }) });
+    body: el('p', { text: !enabled && module.stops || '이 워크스페이스의 모든 구성원에게 적용합니다.' }) });
   if (!ok || !current()) return false;
   try {
-    const result = await api(write.path, { method: 'POST', body: JSON.stringify({ [write.field]: enabled }) });
-    if (result?.[write.field] !== enabled) throw new Error();
+    for (const write of writes) {
+      const result = await api(write.path, { method: 'POST', body: JSON.stringify({ [write.field]: enabled }) });
+      if (result?.[write.field] !== enabled) throw new Error();
+    }
   } catch (error: any) {
     toast(error?.status === 403 ? '이 기능의 사용 설정을 바꿀 권한이 없습니다.' : '기능의 사용 상태를 확인하지 못했습니다. 앱 속성을 다시 여세요.', true);
     return false;

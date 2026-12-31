@@ -190,7 +190,7 @@ function propertyGroup(p: AppProperties, group: AppProperties['groups'][number],
 function moduleRow(app: AppProperties, m: AppModule, signal: AbortSignal, reload: () => Promise<void>): HTMLElement {
   const word = m.can === 'enable' ? '켜기' : '끄기';
   const admin = (state.me?.scopes || []).includes('admin');
-  return row(m.title, null, status(m.enabled ? '켜짐' : '꺼짐', m.enabled ? 'ok' : ''), m.can ? button(word, async (b) => {
+  return row(m.title, m.needs && admin ? { sub: m.needs } : null, status(m.enabled ? '켜짐' : '꺼짐', m.enabled ? 'ok' : ''), m.can ? button(word, async (b) => {
     const current = () => b.isConnected && !signal.aborted;
     if (await changeModule(rendererOwner(app.id, ''), m, current) && current()) await reload();
   }, '', { label: m.title + ' ' + word }) : !m.enabled && !admin ? tag('관리자만 켤 수 있음') : null);

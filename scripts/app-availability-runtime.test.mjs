@@ -134,3 +134,52 @@ await checkScreen('앱 안의 기능을 다시 켜기', [
     '새로 고치지 않아도 현재 권한을 갱신');
   check(changes.length === 1 && changes[0].id === 'agents' && changes[0].enabled === true, '막혀 있던 화면에 알림');
 });
+
+await checkScreen('앱 안의 다른 기능을 끄고 켜기', [
+  "export { state } from './web/core.ts'",
+  "export { openAppProperties } from './web/v2/app-properties.ts'",
+].join(';'), async ({ wait, check, click, reply }) => {
+  const on = { distill: true, passwords: false, agile: false }, writes = [];
+  let agents = false;
+  const list = {
+    'company-brain': () => [{ id: 'distill', title: '수집 · 증류', enabled: on.distill, can: on.distill ? 'disable' : 'enable',
+      ...(on.distill ? { stops: '증류 작업이 멈춥니다. 자료 수집은 계속됩니다.' } : {}) }],
+    browser: () => [{ id: 'passwords', title: '암호 관리', enabled: on.passwords, ...(on.passwords ? {} : { can: 'enable' }) }],
+    projects: () => [{ id: 'agile', title: '계획', enabled: on.agile, ...(on.agile ? {} : agents ? { can: 'enable' } : { needs: '에이전트 앱에서 먼저 켜세요.' }) }],
+  };
+  const me = () => ({ userId: 'owner', scopes: ['admin'], agent_record: agents, agile: on.agile, vault: on.passwords,
+    product_apps: Object.keys(list).map(id => ({ id, enabled: true, modules: Object.fromEntries(list[id]().map(m => [m.id, m.enabled])) })) });
+  UI.state.me = me();
+  window.fetch = async (url, options) => {
+    const u = new URL(url, location.href), id = u.searchParams.get('id');
+    if (u.pathname === '/api/ui/me') return reply(me());
+    if (u.pathname === '/api/ui/app-properties') return reply({ id, kind: 'installed', title: id, status: 'active', enabled: true, can_toggle: false,
+      origin: 'builtin', version: '1', session_id: null, groups: [], modules: list[id]() });
+    const body = JSON.parse(options.body);
+    writes.push(u.pathname + ' ' + options.body);
+    if (u.pathname.endsWith('/org/agent-record')) on.agile = body.agile;
+    else on[u.pathname.endsWith('/org/vault') ? 'passwords' : u.pathname.split('/')[4]] = body.enabled;
+    return reply({ ok: true, ...body });
+  };
+  const panel = () => document.querySelector('.st-dbx[aria-label="앱 속성"]');
+  const confirm = () => document.querySelector('.st-ask');
+  const poll = async test => { for (let i = 0; i < 35 && !test(); i++) await wait(20); };
+  const open = async id => { UI.openAppProperties({ kind: 'installed', id }, null); await poll(() => panel()?.querySelector('.st-rw')); };
+  const close = async () => { click(panel(), '닫기'); await poll(() => !panel()); };
+  const has = name => panel().querySelector('[aria-label="' + name + '"]');
+  await open('company-brain');
+  click(panel(), '수집 · 증류 끄기'); await poll(confirm);
+  check(confirm().textContent.includes('증류 작업이 멈춥니다. 자료 수집은 계속됩니다.') && !writes.length, '끄기 전에 멈추는 것을 보여 줌');
+  click(confirm(), '끄기'); await poll(() => has('수집 · 증류 켜기'));
+  check(writes.at(-1) === '/api/ui/apps/distill/enabled {"enabled":false}' && UI.state.me.product_apps[0].modules.distill === false, '그 기능만 끔');
+  click(panel(), '수집 · 증류 켜기'); await poll(confirm); click(confirm(), '켜기'); await poll(() => has('수집 · 증류 끄기'));
+  check(writes.at(-1) === '/api/ui/apps/distill/enabled {"enabled":true}', '꺼 둔 기능을 같은 자리에서 다시 켬');
+  await close(); await open('browser');
+  click(panel(), '암호 관리 켜기'); await poll(confirm); click(confirm(), '켜기'); await poll(() => !has('암호 관리 켜기'));
+  check(writes.slice(-2).join() === '/api/ui/org/vault {"enabled":true},/api/ui/apps/passwords/enabled {"enabled":true}', '암호 관리는 관리자 설정과 앱 등록부를 함께 켬');
+  await close(); await open('projects');
+  check(!has('계획 켜기') && panel().textContent.includes('에이전트 앱에서 먼저 켜세요.'), '먼저 켜야 하는 기능을 알림');
+  await close(); agents = true; await open('projects');
+  click(panel(), '계획 켜기'); await poll(confirm); click(confirm(), '켜기'); await poll(() => !has('계획 켜기'));
+  check(writes.at(-1) === '/api/ui/org/agent-record {"agile":true}', '계획은 에이전트 설정의 창구로 켬');
+});

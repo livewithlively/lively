@@ -41,7 +41,7 @@ import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-des
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, setLaunchpadContext } from './apps.js';
 import { showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, productTabTitle, rendererOwner, routeScreen } from '../lib/product-routes.js';
+import { productLocation, productTabTitle, rendererOwner, routeOn, routeScreen } from '../lib/product-routes.js';
 import { openAppProperties } from './app-properties.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -2014,7 +2014,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
     tabsApi?.routed(tab); void renderRoute(tab, restored); return;
   }
   markActive(activeNavKey(page, page === 's' ? decodeURIComponent(segs[1] || '') : segs[1]));
-  if (!productOn(state.me, routeScreen(tab.route))) {
+  if (!routeOn(state.me, tab.route)) {
     leaveAppScreen(tab.center);
     tab.center.replaceChildren(blockedScreen(routeScreen(tab.route)));
     tab.aside.replaceChildren();
@@ -3935,7 +3935,7 @@ window.addEventListener('lively:app-enabled', (event: Event) => {
   void primeInstalledApps().then(() => drawRail());
   for (const tab of tabsApi.tabs) {
     if (tab.route.startsWith('#/s/')) continue;
-    const open = productOn(state.me, routeScreen(tab.route));
+    const open = routeOn(state.me, tab.route);
     // 켰으면 꺼져 있다고 안내하던 화면만 다시 그린다.
     if (change.enabled ? open && tab.center.querySelector(':scope > [data-blocked]') : !open || tab.appId === change.id) void renderRoute(tab);
   }

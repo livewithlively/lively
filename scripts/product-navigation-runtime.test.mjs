@@ -169,6 +169,12 @@ async function run() {
   check(P.visibleApps().find(a => a.title === '에이전트')?.href === '#/app/terminal', '담당을 꺼도 앱 찾기에서 세션 목록으로 열림');
   config('agent-record').modules.agents = undefined;
   me.agent_record = true;
+  config('company-brain').modules.distill = false;
+  show('#/knowledge');
+  check(!href('수집 · 증류') && href('세션 기록') && href('지식 소환'), '수집 · 증류를 꺼도 세션 기록과 지식 소환 메뉴 유지');
+  check(['#/context/deliver', '#/context/deliver/injection?from=settings', '#/context/records', '#/context/recall?q=1'].every(route => P.routeOn(me, route)) &&
+    !P.routeOn(me, '#/context') && !P.routeOn(me, '#/context/distill') && !P.routeOn(me, '#/context/delivery'), '수집 · 증류를 꺼도 전달 설정과 기록 화면은 열림');
+  config('company-brain').modules.distill = undefined;
   for (const width of [390, 768, 1440]) {
     host.style.width = width + 'px';
     const menu = show('#/app/sessions'), choice = menu.querySelector('.v2-product-views');

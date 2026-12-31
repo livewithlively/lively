@@ -85,7 +85,8 @@ async function describeProduct(info: AppDetail, product: ProductPackage, caps: R
   const screens = await screenStates(product, rows, viewerOfUser(user), state.modules);
   // 켬·끔은 사람이 화면에서 바꾼다. 실행 중인 에이전트와 앱에는 바꿀 수 있는 동작을 알리지 않는다.
   const person = isAdminViewer(viewerOfUser(user)) && !user.appId && !user.run && !user.sessionCredential && user.toolCeiling == null;
-  info.modules = productModules(product.key, state, name => person && !!caps.get(name) && capAllowed(user, caps.get(name)!));
+  info.modules = productModules(product.key, state, name => person && !!caps.get(name) && capAllowed(user, caps.get(name)!),
+    await agentRecordEnabledSafe());
   if (product.key === "agent-record") info.settings = "#/agents";
   if (product.key === "company-brain") info.settings = "#/app/company-brain";
   if (product.key === "projects") info.settings = "#/app/projects";
