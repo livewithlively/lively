@@ -168,6 +168,8 @@ try {
     const d1 = await h.call(who.ceo(now), "agent_define", { key: "dyn-cfg", instructions_md: "숫자를 먼저 말한다. 실험은 한 번에 하나.", tools: ["knowledge_search"], like_member: true, tools_off: ["project_create_v6"], routines: [ROUTINE], reason: "설정을 코어로 옮긴다", apply: true });
     const r1 = await agentRow();
     chk("D1 화면에서 바꾼 일하는 방식은 고정 기억과 구판이 일치하고 손발과 리듬은 유지된다", d1.status === "applied" && r1.legacy === r1.instructions_md && r1.pinned && r1.instructions_md === "숫자를 먼저 말한다. 실험은 한 번에 하나." && JSON.stringify(r1.tools) === '["knowledge_search"]' && r1.routines?.[0]?.key === "weekly" && r1.routines[0].enabled === true, { d1, r1 });
+    const d1note = (await itemsPool.query(`SELECT r.note FROM state_release r JOIN change_request cr ON cr.id=r.change_request_id JOIN agent a ON a.id=cr.agent_id WHERE a.key='dyn-cfg' ORDER BY r.id DESC LIMIT 1`)).rows[0]?.note;
+    chk("D1 변경 이력은 고친 칸을 설정 화면의 이름으로 적는다", d1note?.replace("설정을 고침 — ", "").split(" · ").sort().join() === "리듬,손발,업무 지침", d1note);
     const cron = (await itemsPool.query(`SELECT action, cron_expr, enabled, last_run_at FROM org_cron WHERE id='agent:dyn-cfg:weekly'`)).rows[0];
     chk("D1 리듬은 정기 작업 행이 된다 — 바로 돌지 않는다(마지막 실행 = 저장한 때)", cron?.action === "agent_routine" && cron.cron_expr === "0 9 * * 1" && cron.enabled === true && cron.last_run_at != null, cron);
     // D2 에이전트가 스스로 손발을 넓히자고 낸다 → 변경안 · 판정 주체는 책임자 · 판정 전에는 그대로 · 판정하면 반영

@@ -496,7 +496,7 @@ async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unkn
 const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
 export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
 const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
-const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", tools_off: "손발", routines: "리듬", run_setup: "모델 · 컴퓨터" };
+const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "업무 지침", tools: "손발", like_member: "손발", tools_off: "손발", routines: "리듬", run_setup: "모델 · 컴퓨터" };
 export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
 /** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
