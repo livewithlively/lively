@@ -2,6 +2,7 @@
 // 외부 계정과 하네스는 사용하지 않는다. 시험 큐의 대기 시각만 앞당기고 전용 실행기로 직접 꺼낸다.
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import pg from "pg";
 import { D, policyWorld } from "../v6/record/test-world.mjs";
 
 await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,mintToken,callIt,scopes,token})=>{
@@ -135,6 +136,22 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     await here(()=>setTaskCompletionRule(id,"checklist",{userId:"u1"},false));
   });
   chk("07e 실행 중에 완료 기준을 바꾸면 새 기준이 모두 체크돼 있어도 사람이 검토한다",ruled.status==="todo" && ruled.proof==="review",ruled);
+  // 완료 권한을 확인하는 조회가 한 번 끊긴다. 권한이 없다는 답과 구분해야 한다. 같은 조회를 실행 쪽에서도 하므로 부른 자리를 본다.
+  const ask=pg.Client.prototype.query, depth=Error.stackTraceLimit;
+  let cuts=0,blink;
+  try {
+    blink=await during("잠깐 끊긴 연결",async()=>{
+      Error.stackTraceLimit=80;
+      pg.Client.prototype.query=function(...sent) {
+        if (cuts || !/FROM org_tool WHERE kind='builtin'/.test(String(sent[0]?.text ?? sent[0])) || !/task-results/.test(new Error().stack)) return ask.apply(this,sent);
+        cuts++;
+        const gone=Object.assign(new Error("연결이 끊겼습니다."),{code:"08006"}), told=sent.findLast(v=>typeof v==="function") ?? sent[0]?.callback;
+        if (told) { setImmediate(told,gone); return; }
+        return Promise.reject(gone);
+      };
+    });
+  } finally { pg.Client.prototype.query=ask; Error.stackTraceLimit=depth; }
+  chk("★ 07f 권한을 확인하는 조회가 잠깐 끊겨도 다시 확인하고 과업을 완료한다",cuts===1 && blink.status==="done" && blink.proof==="completed",{cuts,blink});
   const lost=await create("담당 변경");
   await addChecks(lost.id);
   const former=await start(lost.id);

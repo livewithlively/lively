@@ -111,6 +111,17 @@ async function authorize(run: RunRow, taskId:number, member:string, runId:string
   return checked.userId === member;
 }
 
+/** 권한이 없다는 답만 «제한»이다. 잠깐의 연결 오류로 확인하지 못했으면 실행 권한을 닫기 전에 다시 묻고, 그래도 안 되면 결과 연결을 정비로 미룬다. */
+async function mayComplete(...on: Parameters<typeof authorize>): Promise<boolean> {
+  for (let left = 2; ; left--) {
+    try { return await authorize(...on); } catch (e) {
+      if (e instanceof HttpError && e.status < 500) return false;
+      if (!left) throw e;
+      await new Promise(next => setTimeout(next, 200));
+    }
+  }
+}
+
 // 실행 원장이 확정된 뒤 원래의 실행 권한을 닫기 전에만 처리한다. 재시작한 정비도 같은 실행을 본다.
 export async function linkTaskResult(run:RunRow):Promise<void> {
   if (!run.ended_at || !run.work || run.relay?.returnTo || (!run.work.taskId && !run.requester.signalId)) return;
@@ -123,7 +134,7 @@ export async function linkTaskResult(run:RunRow):Promise<void> {
   const previous = await assignment(itemsPool,taskId,member);
   if (!previous) return;
   const canComplete = visible && previous.assigned && previous.rule?.kind === "checklist"
-    ? await authorize(run,taskId,member,runId).catch(() => false) : true;
+    ? await mayComplete(run,taskId,member,runId) : true;
   const judge = (row:Assignment, items:Check[]) => checkProof({
     state:run.state,visible,assigned:row.assigned,canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
     hasResult:!!run.result_text?.trim() && run.result_text.trim() !== "답을 남기지 않고 끝났어요. 다시 맡겨 주세요.",
