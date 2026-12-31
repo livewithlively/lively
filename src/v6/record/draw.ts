@@ -160,10 +160,12 @@ export function registerDraw(def: Def): void {
     }
 
     // ── 일하는 방식 문서(에이전트마다) — 담당의 원칙은 그 담당의 개인 기억이라 싣지 않는다. 경계와 결정권만 그린다(#6933) ──
-    for (const a of await q.all(`SELECT * FROM agent WHERE stage <> 'retired' ORDER BY id`)) {
+    //  구판이 원칙까지 올린 문서가 남아 있으면 실을 줄이 없거나 물러난 담당이어도 다시 그린다. 없던 문서는 만들지 않는다.
+    for (const a of await q.all(`SELECT * FROM (SELECT a.*, EXISTS (SELECT 1 FROM record_doc d JOIN knowledge k ON k.name=d.name
+        WHERE d.kind='principle_set' AND d.target_id=a.id) AS drawn FROM agent a) x WHERE stage <> 'retired' OR drawn ORDER BY id`)) {
       const bs = await q.all(`SELECT * FROM boundary WHERE status='active' AND (agent_id=$1 OR agent_id IS NULL) ORDER BY id`, [a.id]);
       const rs = await q.all(`SELECT * FROM decision_right WHERE agent_id=$1 AND valid_to IS NULL ORDER BY area`, [a.id]);
-      if (!bs.length && !rs.length) continue;
+      if (!bs.length && !rs.length && !a.drawn) continue;
       const lines = [L(`# 일하는 방식 · ${a.name}`), L(`- 역할: ${a.charter_md ?? ""} · 단계 ${a.stage} · 책임 ${a.sponsor_member}`)];
       if (bs.length) lines.push(L("## 넘으면 안 되는 선"));
       for (const b of bs) lines.push(L(`- [경계 ${b.id}] ${b.statement}${b.risk_md ? ` — 막으려는 위험: ${b.risk_md}` : ""}`, `경계 ${b.id}`, "boundary", b.id));
