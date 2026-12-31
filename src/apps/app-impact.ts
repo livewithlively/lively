@@ -2,6 +2,7 @@
 // 앱을 시작하거나 권한을 바꾸지 않는다.
 import { itemsPool } from "../db/client.js";
 import type { OrgApp } from "../org/store/apps.js";
+import { listCollectors } from "../org/store/collectors.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { agentWorkDenial } from "../v6/record/self-duty.js";
 import { publishedSource } from "../v6/record/self-trigger.js";
@@ -59,6 +60,8 @@ export async function appImpact(app: Pick<OrgApp, "id" | "source">, who: ImpactV
     SELECT id, label, action FROM org_cron WHERE enabled AND (starts_with(id, 'app:'||$1||':') OR action=ANY($2::text[])) ORDER BY sort, id`,
   [app.id, actions]);
   put("예약 작업", crons.map(c => ({ name: c.label?.trim() || jobs.find(j => j.key === c.action)?.label || "이름 없는 예약", shown: who.admin })));
+  // 수집기는 구성원 누구나 목록을 보므로 이름을 가리지 않는다.
+  if (basic && app.id === "connect") put("켜진 수집기", (await listCollectors()).filter(c => c.enabled).map(c => ({ name: c.label, shown: true })));
 
   const { rows: open } = await itemsPool.query<{ label: string | null; mine: boolean }>(`
     SELECT s.label, s.owner=$3 AS mine ${usingSessions} ORDER BY s.last_busy DESC NULLS LAST, s.id`, [app.id, basic, who.member]);

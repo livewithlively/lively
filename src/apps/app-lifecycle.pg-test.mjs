@@ -89,6 +89,14 @@ await withAppTestDb(async ({ A, withTenant, owner, sql }) => {
     assert.deepEqual(group(brain, "agents").map(i => [i.name, i.reason]), [["리브", "기본으로 사용합니다."]], "부를 수 있는 담당만 보인다");
     assert.equal(group(brain, "impact").length, 0, "끌 수 없는 필수 앱에는 멈추는 것을 적지 않는다");
     assert.equal((await impact("peer", "connect"))["열린 대화 2건"], "동료의 비공개 대화, 볼 권한이 없는 항목 1건");
+    await sql(`INSERT INTO org_collector(key,preset_key,instance_key,label,enabled,sort) VALUES
+      ('team','slack','team','제품팀 슬랙',true,1),('docs','notion','docs','회의록 노션',true,2),('old','slack','old','꺼 둔 슬랙',false,3)`);
+    await sql(`INSERT INTO org_cron(id,label,action,enabled) VALUES ('collector-1','제품팀 슬랙 수집','connector_sync',true),
+      ('push-1','프로젝트 내보내기','connector_push',true),('collector-3','꺼 둔 수집','connector_sync',false)`);
+    const stops = await impact("peer", "connect"), known = await impact("boss", "connect");
+    assert.equal(stops["켜진 수집기 2건"], "제품팀 슬랙, 회의록 노션", "가져오기를 끄기 전에 멈추는 수집기를 이름으로 알린다");
+    assert.equal(stops["예약 작업 2건"], "볼 권한이 없는 항목 2건");
+    assert.equal(known["예약 작업 2건"], "제품팀 슬랙 수집, 프로젝트 내보내기", "수집과 내보내기 예약을 함께 센다");
     assert.deepEqual([connect.settings, connect.home, brain.settings, brain.can_remove], [undefined, "#/connect", "#/context/deliver", false]);
     console.log("ok  기본 앱에는 끄지 않은 대화와 기본으로 쓰는 담당을 연결로 보인다");
 
