@@ -11,6 +11,8 @@
 //   · 앱 이름 — 그 앱이 제 사이드바를 그린다(자료 · 세션 이력 · 앱빌더).
 //   · 'none' — 사이드바가 없는 앱. 사이드바 열을 접고 그 자리까지 앱이 쓴다(레일은 남는다 — 다른 앱 · 구역으로 가는 길).
 //     표에 없는 앱은 여기로 온다: 앱의 기본은 «사이드바 없음» 이다. 앱 안에 제 왼쪽 목록이 있으면(설정) 그것이 그 앱의 사이드바다.
+//  #6933 — 통합한 앱(컴퍼니 브레인 · 에이전트 · 프로젝트 — lib/product-routes)은 화면마다가 아니라 **앱 하나**로 센다. 제 목록이 있는 화면(지식 · 자료 · 세션 목록 …)은
+//   그 목록이 서고, 없는 화면(수집 · 증류, 자동화, 계획, 앱별 휴지통 …)은 그 앱에서 보던 목록이 남는다(sideKeyOfRoute). 종전엔 메뉴를 옮길 때마다 사이드바가 접혔다 펴졌다.
 //  ⚠ 입력은 활성 키다(아래 activeKeyOfRoute — 'home' · 's:<id>' · 'p:<id>' · 'builder' · 'app:<클래식 앱>' · 앱 인스턴스는 'app:').
 //  ⚠ 좁은 폭(≤900)엔 접을 열이 없다 — 사이드바는 ☰ 로 여는 서랍이다. ☰ 도 그 앱의 사이드바만 연다: 사이드바가 없는 앱에선 ☰ 를 걷는다
 //   (원준 2026-10-19 «아니 각자 앱 사이드바로» — 종전엔 구역 목록이 대신 열렸다. mobile.ts setSide). 다른 데로 가는 길은 태블릿은 레일, 폰은 아래 탭 바다.
@@ -18,6 +20,7 @@
 //  ⚠ 발치도 그 앱의 것이다(side.ts appFoot). 구역 발치 도크(지난 세션 · 휴지통 · 외부 앱 연결)는 #5568 에서 걷었다 — 셋 다 앱이 됐고 문은 앱 찾기다.
 import { CLASSIC_PAGES } from './classic-pages.js';
 import { builderSeeing } from './builder-flow.js';
+import { productLocation, type ProductSection } from './product-routes.js';
 
 export type SideSec = 'home' | 'sess' | 'proj' | 'wiki';
 export type OwnSide = 'sources' | 'sessions' | 'builder';
@@ -86,9 +89,29 @@ export function activeKeyOfRoute(route: string): string {
   if (s0 === 'app') return 'app:' + segs[1];
   return 'app:' + (CLASSIC_PAGES[s0] || '');
 }
-/** 이 주소의 사이드바 주인 — 'none' 이면 셸이 사이드바 열을 접는다(main.ts applyTabChrome), 앱 이름이면 그 앱이 사이드바를 그린다(side.ts). */
-export function sideOwnerOfRoute(route: string): SideOwner {
-  const own = sideOwnerOf(activeKeyOfRoute(route), routeSegs(route)[0] || '');
+/**
+ * 이 주소에서 서는 목록의 활성 키. 제 목록이 없는 화면이 통합한 앱의 것이면 그 앱에서 마지막으로 본 목록, 처음이면 메뉴 차례의 첫 목록이다. 그 밖은 제 활성 키 그대로.
+ * @param seen   앱 id → 마지막으로 본 목록의 활성 키(noteSideList 가 적는다)
+ * @param usable 지금 쓸 수 있는 메뉴인가 — 꺼진 메뉴의 목록은 두지 않는다
+ */
+export function sideKeyOfRoute(route: string, seen?: ReadonlyMap<string, string>, usable: (s: ProductSection) => boolean = () => true): string {
+  const ak = activeKeyOfRoute(route);
+  const view = productLocation(route)?.view;
+  if (!view || sideOwnerOf(ak) !== 'none') return ak;
+  const lists = view.sections.filter(usable).map((s) => activeKeyOfRoute(s.href)).filter((k) => sideOwnerOf(k) !== 'none');
+  const last = seen?.get(view.id) || '';
+  return lists.includes(last) ? last : lists[0] || ak;
+}
+/** 제 목록이 있는 화면을 열었으면 그 앱에서 마지막으로 본 목록으로 적는다. */
+export function noteSideList(seen: Map<string, string>, route: string): void {
+  const ak = activeKeyOfRoute(route);
+  const view = productLocation(route)?.view;
+  if (view && sideOwnerOf(ak) !== 'none') seen.set(view.id, ak);
+}
+/** 이 주소의 사이드바 주인 — 'none' 이면 셸이 사이드바 열을 접는다(main.ts applyTabChrome), 앱 이름이면 그 앱이 사이드바를 그린다(side.ts).
+ *  key = 서는 목록의 활성 키(sideKeyOfRoute). */
+export function sideOwnerOfRoute(route: string, key = sideKeyOfRoute(route)): SideOwner {
+  const own = sideOwnerOf(key, routeSegs(route)[0] || '');
   //  앱빌더 ③ 에서 만들고 있는 앱을 실제 화면으로 써 보는 중 — 그 화면은 만들고 있는 앱의 것이라 앱빌더 사이드바를 접는다(lib/builder-flow builderSeeing).
   if (own === 'builder' && builderSeeing(route)) return 'none';
   return own;

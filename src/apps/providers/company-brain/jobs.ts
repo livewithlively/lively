@@ -10,7 +10,7 @@ export const jobs: JobSpec[] = [
   // #1419 T5 관리기 — 쌓인 지식을 계속 옳게 유지(분류 어긋남·아웃데이티드·모순·지식↔코드).
   //  결정적 종류(어긋남·아웃데이티드)는 이 틱 안에서 끝나고(LLM 비용 0), 판단이 필요한 종류만 배치로 나간다.
   { key: "run_managers", order:90, label: "관리기 실행 (지식 유지보수 — 어긋남·아웃데이티드·모순·코드괴리)", params: [
-    { name: "manager", label: "관리기 (선택)", kind: "manager", hint: "[컴퍼니 브레인 ▸ 점검 설정]에서 등록한 관리기. 비우면 **켜진 관리기 전부**를 순서대로 실행." },
+    { name: "manager", label: "관리기 (선택)", kind: "manager", hint: "컴퍼니 브레인의 수집 · 증류에 있는 점검 설정에서 등록한 관리기. 비우면 **켜진 관리기 전부**를 순서대로 실행." },
     { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "모순·코드괴리 판정에만 필요(그 멤버의 AI 계정으로 실행·과금). 어긋남·아웃데이티드만 쓰면 비워도 된다." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
   ], run: lazy(() => import("../../builtin-servers.js").then(m=>m.appJob("run_managers"))) },

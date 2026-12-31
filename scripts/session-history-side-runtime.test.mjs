@@ -7,7 +7,7 @@
 //  누가 보낸 줄을 믿나».
 //
 // 엣지 표(스크래치패드 spec-side.md H):
-//  H1  세션 이력 앱이 활성 — 사이드바는 세션 이력의 것(직전 구역의 목록이 아니다) · 줄을 받기 전에는 수를 말하지 않는다(받는 중) · 발치에 「세션 목록」 문(구역 도크 없이 · #4632)
+//  H1  세션 이력 앱이 활성 — 사이드바는 세션 이력의 것(직전 구역의 목록이 아니다) · 줄을 받기 전에는 수를 말하지 않는다(받는 중) · 발치에는 문도 구역 도크도 없다(#4632 · #6933)
 //  H2  액자의 인사(줄 없는 신호) — 지금 고른 것만 그 액자에 돌려준다
 //  H3  줄이 온다 — 머리의 수 · 「전체 N」 · 이름표 · 묶음 카드(이름 · 수 · 프로젝트 줄 · N개 더) · 「세션 목록」 사이드바와 같은 부품(클래스)
 //  H4  합 — 카드의 합 = 전체 · 카드 안 줄의 합 = 카드
@@ -24,6 +24,8 @@
 //  H15 한 축만 받은 판(partial) — 고른 카드가 그 줄에 없어도 풀지 않는다(수가 덜 찬 것이지 사라진 것이 아니다)
 //  H16 액자가 줄을 못 받았다고 알려 온다 — 받아 둔 줄이 없으면 «받는 중» 대신 그렇다고 말한다 · 줄이 오면 걷힌다
 //  H17 «사람이 눌렀다» 는 지금 보이는 액자에만 — 감춰 둔 셸 탭의 액자에는 범위만 간다
+//  H18 같은 앱의 목록 없는 화면(#6933 — 지난 세션 · 에이전트) — 보던 이력 · 세션 목록이 남는다 · 켜진 줄은 없다 · 줄을 누르면 셸에 알린다(그 화면이 열린다) ·
+//      묶는 기준만 바꾸면 보던 화면에 머문다
 //  W   페이지 예외 없음 · 배선(액자로 가는 신호가 실제로 잡혔다)
 //
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ · public/styles 를 물린다(사이드바가 없던 origin/main 에서 H1~H13 이 빨갛다).
@@ -220,6 +222,29 @@ async function PAGE_MAIN() {
     active = "home";
     await draw();
     R.h14 = { sec: side.getAttribute("data-sec"), hist: !!$('.v2-app-space[aria-label="세션 이력"]') };
+
+    // ── H18 — 같은 앱의 목록 없는 화면(셸이 sideKey 로 «보던 목록» 을 알려 준다) ──
+    active = "archive";
+    hooks.sideKey = () => "app:sessions";
+    say({ type: "lively:hist-rows", rows: ROWS, kinds: true });
+    await draw();
+    const p18 = picks.length;
+    R.h18 = { sec: side.getAttribute("data-sec"), head: head(), on: onN(), cards: cards().length };
+    await pickBy("상태별");
+    R.h18.by = { by: head().by, picked: picks.slice(p18) };
+    $$(".v2-ksp .v2-kcat")[0].click(); await sleep(40);
+    R.h18.line = { picked: picks.slice(p18 + 1), on: onN() };
+    active = "agents";
+    const went18 = [];
+    Object.assign(hooks, { sideKey: () => "app:terminal", section: () => "sess", onSessProject: (o) => went18.push(!!(o && o.keepDrawer)) });
+    data.sessions = [{ id: "box-1", label: "결제", projectId: null, owned: true, stateKey: "idle", lastSeen: NOW, raw: {} }];
+    await draw();
+    R.h18s = { sec: side.getAttribute("data-sec"), k: head().k, on: onN() };
+    await sleep(200);   // 앞에서 고른 메뉴가 닫히는 동안에는 같은 이름의 줄이 둘이다
+    await pickBy("상태별");
+    R.h18s.by = { by: head().by, went: went18.slice() };
+    $(".v2-kviews .v2-kview").click(); await sleep(40);
+    R.h18s.all = { went: went18.slice(), on: onN() };
   } catch (e) { R.error = String(e && e.stack || e); }
   R.errors = errors;
   R.toldN = told.fr.length;
@@ -256,7 +281,7 @@ same(R.h1 && [R.h1.sec, R.h1.space, R.h1.head.k], ["sessions", "세션 이력", 
 same(R.h1 && [R.h1.head.count, R.h1.all && R.h1.all.n, R.h1.boot, R.h1.cards, R.h1.empty], [null, null, true, 0, null], "H1 줄을 받기 전에는 수를 말하지 않는다 — 받는 중 표시만(«0» 도 «없어요» 도 아니다)");
 same(R.h1 && [R.h1.head.by, R.h1.head.find, R.h1.all && R.h1.all.text], ["시간별", true, "전체"], "H1 머리 = 묶기 고르개(시간별) · 찾기 단추 · 고정 줄 「전체」");
 //  #4632 원준 2026-10-19 «ㅇㅇ» — 앱 사이드바의 발치는 그 앱의 것만(구역 도크 지난 세션 · 휴지통 · 외부 앱 연결은 구역 목록에만 · side.ts appFoot).
-same(R.h1 && [R.h1.door, R.h1.dock], [[["세션 목록", "#/app/terminal"]], 0], "H1 발치에 「세션 목록」 문만(구역 도크는 없다 — 앱 사이드바는 그 앱의 것만)");
+same(R.h1 && [R.h1.door, R.h1.dock], [[], 0], "H1 발치에 문을 두지 않는다 — 목록 · 이력 · 지난 세션은 화면 위의 메뉴에서 고른다(#6933)");
 
 // ── H2 ──
 same(R.h2 && [R.h2.told, R.h2.count, R.h2.boot], [[{ type: "lively:hist-scope", scope: S0 }], null, true], "H2 액자의 인사에는 지금 고른 것만 돌려준다 — 줄은 아직 없다");
@@ -321,6 +346,13 @@ check(!!R.h15 && !R.h15.cards.includes("어제"), "H15 대조: 그 판의 줄에
 same(R.h16 && [R.h16.boot, R.h16.empty, R.h16.count], [false, "세션 이력을 불러오지 못했어요. 본문의 「세션 목록」 탭에서 새로 고침을 눌러 주세요.", null], "H16 액자가 줄을 못 받았다고 알려 오면 «받는 중» 대신 그렇다고 말한다");
 same(R.h16b && R.h16b.empty, null, "H16 줄이 오면 그 말이 걷힌다");
 same(R.h17, { scope: { by: "day", group: "d1", proj: null }, pick: false }, "H17 감춰 둔 액자에는 범위만 간다 — «사람이 눌렀다» 는 보이는 액자에만(감춰 둔 대화록 화면이 앱으로 튕기지 않는다)");
+
+// ── H18 ──
+same(R.h18 && [R.h18.sec, R.h18.head.k, R.h18.head.count, R.h18.on, R.h18.cards], ["sessions", "세션 이력", "9", 0, 3], "H18 지난 세션으로 옮겨도 보던 이력 목록이 남는다 — 본문이 이력이 아니라 켜진 줄은 없다");
+same(R.h18 && R.h18.by, { by: "상태별", picked: [true] }, "H18 묶는 기준만 바꾸면 셸에 «그대로» 라고 알린다(다른 화면을 열지 않는다)");
+same(R.h18 && R.h18.line, { picked: [false], on: 0 }, "H18 줄을 누르면 셸에 알린다 — 셸이 이력 화면을 연다");
+same(R.h18s && [R.h18s.sec, R.h18s.k, R.h18s.on], ["sess", "세션 목록", 0], "H18 에이전트 화면에는 세션 목록이 남는다 — 켜진 줄은 없다");
+same(R.h18s && [R.h18s.by, R.h18s.all], [{ by: "상태별", went: [true] }, { went: [true, false], on: 0 }], "H18 묶는 기준만 바꾸면 셸에 «그대로» 라고 알리고, 「전체」를 누르면 셸이 세션 목록을 연다");
 
 // ── H12 ──
 same(R.h12 && R.h12.sent, 1, "H12 찾기 단추 → 액자에 찾기 신호");

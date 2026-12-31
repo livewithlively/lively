@@ -297,13 +297,13 @@ function dashFolderBrowser(root, startPath) {
     if (!await confirmDialog({
       title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
       message: isDir ? '폴더 안의 파일도 함께 삭제돼요.' : undefined,
-      lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있어요.', '그 밖의 파일과 빈 폴더는 되살릴 수 없어요.'],
+      lines: ['자료로 등록된 파일은 [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있어요.', '그 밖의 파일과 빈 폴더는 되살릴 수 없어요.'],
     })) return;
     setBusy(true);
     try {
       const r: any = await api('/api/ui/terminal/browse?' + qp(relOf(name)), { method: 'DELETE' });
       const kept = Number(r && r.trashed) || 0;
-      toast(kept ? '휴지통으로 보냈어요.' + (isDir ? ` 자료 ${kept}건을 함께 보냈어요.` : '') + ' [휴지통]의 [자료] 탭에서 되살릴 수 있어요.' : '삭제했어요.');
+      toast(kept ? '휴지통으로 보냈어요.' + (isDir ? ` 자료 ${kept}건을 함께 보냈어요.` : '') + ' [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있어요.' : '삭제했어요.');
       await load();
     }
     catch (e) { if (await goneReload(e)) return; toast('삭제하지 못했어요. ' + e.message, true); setBusy(false); }

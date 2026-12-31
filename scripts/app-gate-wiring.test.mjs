@@ -123,7 +123,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   "G1 ★ 가져오기 처음 설정이 서 있으면 처음 설정 주소의 활성 키는 가져오기 — 다른 주소는 종전 판정 그대로");
 {
   const fn = (MAIN.match(/function sideOwnerOfShell\(route: string\)[^{]*\{[\s\S]*?\n\}/) || [""])[0];
-  ok(/return obImport && isWelcomeRoute\(route\) \? 'none' : sideOwnerOfRoute\(route\);/.test(fn), "G2 ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음");
+  ok(/return obImport && isWelcomeRoute\(route\) \? 'none' : sideOwnerOfRoute\(route, sideKeyOf\(route\)\);/.test(fn), "G2 ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음");
   const direct = (MAIN.replace(fn, "").match(/sideOwnerOfRoute\(/g) || []).length;
   ok(direct === 0 && (MAIN.match(/sideOwnerOfShell\(/g) || []).length === 4,
     "G2 ★ 셸이 사이드바 주인을 묻는 세 자리(탭 크롬 · 레일 · 폰 서랍)가 모두 sideOwnerOfShell 에 묻는다", `direct=${direct}`);

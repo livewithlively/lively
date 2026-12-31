@@ -25,7 +25,7 @@ const STUBS = {
 };
 async function bundle(apiName, globalName) {
   const out = await build({
-    stdin: { contents: "export { mount, titleOf } from './apps/builtin/agile/ui/main.ts'", resolveDir: root },
+    stdin: { contents: "export { mount } from './apps/builtin/agile/ui/main.ts'", resolveDir: root },
     bundle: true, format: 'iife', globalName, write: false, loader: { '.css': 'empty' },
     plugins: [{ name: 'fixture', setup(b) {
       b.onResolve({ filter: /^@lively\// }, (a) => ({ path: a.path, namespace: 'fixture' }));
@@ -119,10 +119,6 @@ async function pageFocus(breathe) {
 const NEVER = () => new Promise(() => {});
 
 const SCENARIOS = {
-  async 'T window names'(ok) {
-    const got = ['#/agile', '#/agile?c=5&i=3', '#/agile/scrum?d=2026-12-16', '#/agile/retro', '#/agile/backlog', '#/agile/%zz'].map((r) => AgileA.titleOf(r)).join(' ');
-    ok(got === '애자일 애자일 스크럼 회고 백로그 애자일', got);
-  },
   // A: one save that never answers must not freeze the day's later saves nor the refresh, and its retry must be the same write.
   async 'A stuck save'(ok) {
     const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);

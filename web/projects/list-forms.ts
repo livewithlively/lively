@@ -48,7 +48,7 @@ function pjvListCategoryField(currentId) {
   //  #6689 — 분류체계가 앱 목록에서 빠져 위키의 화면이 됐다. 프로젝트만 쓰는 사람의 문은 여기다(위키를 끈 워크스페이스에선 이 문이 남는다).
   //   화면을 옮기면 이 폼은 사라지므로 먼저 묻는다.
   const toTaxonomy = async () => {
-    if (await confirmDialog({ title: '분류 편집으로 갈까요?', lines: ['이 창에서 저장하지 않은 내용은 사라집니다.'], confirmText: '분류 편집으로' })) openTaxonomyApp(selectEl.value || null);
+    if (await confirmDialog({ title: '분류 화면으로 갈까요?', lines: ['이 창에서 저장하지 않은 내용은 사라집니다.'], confirmText: '분류 화면으로' })) openTaxonomyApp(selectEl.value || null);
   };
   const row = el('div', { class: 'field', style: 'margin-top:12px' },
     el('div', { style: 'display:flex;align-items:center;justify-content:space-between' },

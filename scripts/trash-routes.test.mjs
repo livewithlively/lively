@@ -149,7 +149,7 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   const sec = read("src/org/store/sections.ts");
   const fn = sec.slice(sec.indexOf("export async function deleteSection"));
   ok(/await deleteK6\(section, \{ actor: actor \?\? null, source \}\)/.test(fn) && /audit\("org_section", section, "delete"/.test(fn) && !/DELETE FROM knowledge/.test(fn), "W9 ★섹션 삭제는 지식과 같은 길 — 휴지통 ▸ 지식 탭에 선다(org_section 감사도 유지)");
-  ok(/confirm\([^;]+휴지통 ▸ 지식 탭/.test(read("web/admin-injection.ts")) && !/\/api\/ui\/org|section\/delete/.test(read("web/v2/me-auto.ts")), "W9b 주입 문서 삭제를 맡은 한 화면에서 복원 위치를 알리고, 전체 설정에는 별도 삭제 경로가 없다");
+  ok(/confirm\([^;]+‘컴퍼니 브레인’ 휴지통의 ‘지식’ 탭/.test(read("web/admin-injection.ts")) && !/\/api\/ui\/org|section\/delete/.test(read("web/v2/me-auto.ts")), "W9b 주입 문서 삭제를 맡은 한 화면에서 복원 위치를 알리고, 전체 설정에는 별도 삭제 경로가 없다");
 }
 //  W10 — 사이드바 두 자리.
 {
