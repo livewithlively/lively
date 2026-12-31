@@ -18,6 +18,7 @@
 //   화면 안은 기계어 그대로라 "뭐하는 곳인지 감이 안 온다"가 반복됐다. #762 가 이를 뒤집는다:
 //   이름은 기계의 정식 명칭으로 되돌리되(수집기·증류기·카테고리), **정의 한 줄 + 실물 예시**가 가르친다.
 //  (구) #1584 — 좌측 사이드바. #1841 에서 가로 머리 3층으로 뒤집혔고, 이번엔 그 3층에서 알약 층을 걷는다.
+import { onAppChange } from './app-impact.js';
 import { openAppScreen } from './app-ui.js';
 import { api, el, hasScope, sv } from './core.js';
 import { skeleton } from './ui-primitives.js';
@@ -205,6 +206,7 @@ export async function renderContext(view: HTMLElement, sub?: string | null, sub2
   view.replaceChildren(el('div', { class: 'pjv-board-wrap ctx-board-wrap', 'data-stage': stage.key },
     el('div', { class: 'card pjv-listboard ctx-board' }, shellMenu() ? null : buildHeader(stage), body)));
   void paintStageHealth(view);
+  onAppChange(host, () => { void paintStageHealth(view); if (stage.key === 'home') void item.draw(host); });
 
   // 화면 본문. 실패는 자기 자리에서 처리한다(내비까지 죽이지 않는다 — 다른 화면으로는 갈 수 있어야 한다).
   try { await item.draw(host); }

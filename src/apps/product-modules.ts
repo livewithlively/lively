@@ -26,6 +26,9 @@ const specs: Readonly<Record<string, readonly Spec[]>> = {
   ],
 };
 
+/** 앱 안에서 따로 켜고 끄는 기능의 이름. */
+export const moduleTitle = (product: string, id: string): string | undefined => specs[product]?.find(m => m.id === id)?.title;
+
 /** state는 productStates의 판정, may는 이 사람이 그 기능을 쓸 수 있는지, agents는 담당 기능의 켬·끔.
  *  켜져 있고 끌 수 없는 기능은 알릴 것이 없어 뺀다. 앱을 끈 동안에는 안의 기능을 따로 바꾸지 않는다. 암호 관리는 웹 브라우저를 꺼도 바꾼다. */
 export function productModules(key: string, state: { enabled: boolean; modules: Readonly<Record<string, boolean>> },

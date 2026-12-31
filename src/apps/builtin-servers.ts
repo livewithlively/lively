@@ -139,9 +139,13 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
   return null;
 }
 
+const jobServer = async (kind: string) => (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
+/** 이 종류의 정기 작업을 맡은 앱. 코어가 직접 하는 일이면 null. */
+export const jobServerId = async (kind: string): Promise<string | null> => (await jobServer(kind))?.id ?? null;
+
 /** 정기 작업의 종류 하나를 앱에 맡긴다: `{ key: "distill_sources", …, run: appJob("distill_sources") }`. */
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
-  const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
+  const owner = await jobServer(kind);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
   if (!(await appIsOn(owner.id))) return appOff(job, owner.id);
   return owner.server.jobs![kind]!(params, job);

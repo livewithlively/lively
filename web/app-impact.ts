@@ -16,6 +16,27 @@ interface AppForChange {
 type Action = 'enable' | 'disable' | 'remove' | 'restrict';
 type Group = { kind: string; total?: number; items: Array<{ name: string; reason?: string }> };
 
+const CHANGED = 'lively:app-enabled';
+interface AppChange { id: string; enabled: boolean }
+const announce = ({ id, enabled }: AppChange): void => { window.dispatchEvent(new CustomEvent(CHANGED, { detail: { id, enabled } })); };
+
+/** 켬·끔이 바뀌었다고 알린다. 셸과 그 안의 액자는 내 정보를 따로 들고 있어, 한쪽에서 바꾸면 다른 쪽도 다시 읽게 한다. */
+function appChanged(change: AppChange): void {
+  announce(change);
+  const frames = [...document.querySelectorAll<HTMLIFrameElement>('iframe[src*="embed=1"]')].map((f) => f.contentWindow);
+  for (const other of [window.parent === window ? null : window.parent, ...frames]) other?.postMessage({ type: CHANGED, ...change }, location.origin);
+}
+window.addEventListener('message', (e: MessageEvent) => {
+  if (e.origin !== location.origin || e.data?.type !== CHANGED || typeof e.data.id !== 'string') return;
+  void refreshProducts(() => {}).then(() => announce({ id: e.data.id, enabled: e.data.enabled === true }));
+});
+
+/** host가 떠 있는 동안 앱이나 기능을 켜거나 끄면 run을 부른다. */
+export function onAppChange(host: HTMLElement, run: () => void): void {
+  const heard = (): void => { if (host.isConnected) run(); else window.removeEventListener(CHANGED, heard); };
+  window.addEventListener(CHANGED, heard);
+}
+
 const connections = new Map([
   ['dependents', '이 앱이 필요한 다른 앱'],
   ['agents', '담당 에이전트'], ['subscriptions', '연결된 업무'], ['triggers', '호출 규칙'], ['sessions', '세션'],
@@ -92,7 +113,7 @@ export async function changeAppEnabled(app: AppForChange, enabled: boolean, curr
     return false;
   }
   if (app.builtin) await refreshProducts(item => { if (item.id === app.id) item.enabled = enabled; });
-  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: app.id, enabled } }));
+  appChanged({ id: app.id, enabled });
   toast(enabled ? '앱을 켰습니다.' : '앱을 껐습니다.');
   return true;
 }
@@ -110,7 +131,7 @@ export async function removeApp(app: AppForChange, current: () => boolean): Prom
       : '앱을 지웠는지 확인하지 못했습니다. 목록을 새로고침하세요.', true);
     return false;
   }
-  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: app.id, enabled: false } }));
+  appChanged({ id: app.id, enabled: false });
   toast('「' + app.title + '」 앱을 지웠습니다.');
   return true;
 }
@@ -156,7 +177,7 @@ export async function changeModule(product: string, module: AppModule, current: 
     return false;
   }
   await refreshProducts(item => { if (item.id === product && item.modules) item.modules[module.id] = enabled; });
-  window.dispatchEvent(new CustomEvent('lively:app-enabled', { detail: { id: module.id, enabled } }));
+  appChanged({ id: module.id, enabled });
   toast(enabled ? '기능을 켰습니다.' : '기능을 껐습니다.');
   return true;
 }

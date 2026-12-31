@@ -21,7 +21,7 @@ import { discoverConnectorScope } from "../../connectors/discover.js";
 import { runAutoBackfillSweep } from "../../v6/embedding-backfill.js";
 import { itemsPool } from "../../db/client.js";
 import { ensureWikiRepoCollector } from "../../org/wiki-repo.js";
-import { emitToApps } from "../../apps/builtin-servers.js";
+import { appIsOn, emitToApps } from "../../apps/builtin-servers.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { PIPELINE_ACTIONS } from "../../scheduler/registry.js";
 import { cronJobsForCollection } from "../../org/cron-store.js";
@@ -61,6 +61,7 @@ export const collectorsReadCapabilities: Capability[] = [
     "등록된 **수집기 인스턴스** 목록 + 고를 수 있는 프리셋 카탈로그(#1419). 한 프리셋(슬랙·노션 등)으로 수집기를 여러 개 만들 수 있다 — " +
     "워크스페이스가 둘이거나, 채널 그룹마다 주기·산출정책을 달리할 때. 시크릿 값은 담기지 않는다(설정 여부만). " +
     "조회·생성·수정·삭제·실행 모두 구성원(응답의 canEdit 이 그 판정 — 인원 관리만 관리자). " +
+    "app_off=true 면 가져오기 앱이 꺼져 있어 켜진 수집기도 수집하지 않는다. " +
     "⚠ 구 org_connectors(system 당 1개)의 후계 — 구 도구는 레거시 축으로 계속 동작하나 새 작업은 이걸 쓴다.",
     [{ method: "GET", paths: ["/api/ui/org/collectors"], parse: () => ({}) }],
     async (_input: unknown, user: LivelyUser) => ({
@@ -68,6 +69,7 @@ export const collectorsReadCapabilities: Capability[] = [
       canEdit: canManageWorkspace(user),
       //  «사내망 주소 허용» 을 켤 수 있는 배포인가 — 화면이 이 값으로 체크박스를 그린다(판정은 url-guard.ts 와 같은 축).
       private_network: !managedMode(),
+      ...(await appIsOn("connect") ? {} : { app_off: true }),
       meaning: MEANING["connector"],
     }), true),
 ];
