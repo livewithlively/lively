@@ -175,9 +175,12 @@ await policyWorld("memory_7052", async ({ W1, W2, D1, U1, U2, sql, chk, callIt, 
     previous.json.versions[1].version===1 && !foreignHistory.ok,previous.text?.slice(0,120));
   chk("11 목적이 없거나 자신을 고른 검토와 권한이 없는 검토는 거절한다",
     !(await review(leader,{purpose:" "})).ok && !(await review(leader,{target:"liv"})).ok && !(await review(worker,{target:"liv"})).ok);
-  const policy = await setting();
+  const initial = await setting();
   await sql(W1, "UPDATE agent_default SET agent_id=$1", [plain]);
-  chk("12 기본 대화 담당을 바꿔도 리더는 리브다", policy.leader === "liv" && (await setting()).leader === "liv");
+  const followed = await setting();
+  const policy = await setting({ setting: { leader:"liv",targets:null,version:initial.version } });
+  chk("12 리더를 정하지 않으면 기본 대화 담당이 리더고, 정한 리더는 기본 담당과 달라도 그대로다",
+    initial.leader === "liv" && followed.leader === "plain" && policy.leader === "liv" && (await setting()).leader === "liv",[initial.leader,followed.leader,policy.leader]);
   const channelLeader = await token((await open({ conv: "leader-chat", agent: "liv" })).id);
   chk("13 리더가 일반 대화로 불려오면 명시적 검토도 할 수 없다", !(await review(channelLeader,{name})).ok);
   const manual = await open({ conv: null, agent: "liv", mode: "autonomous",

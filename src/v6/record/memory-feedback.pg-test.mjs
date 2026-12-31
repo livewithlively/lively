@@ -5,9 +5,10 @@
 //  F3 담당이 읽고 답하면 다음 실행과 agent_brief 에서 사라진다 · 의견이 여럿이면 남은 수만 센다
 //  F4 답한 뒤 같은 업무를 끝내면 리더가 그 실행을 근거로 재확인하고, 책임자가 보는 건수에 반영된다
 //  F5 담당이 읽을 수 없게 된 의견은 세지 않는다 · 답할 도구가 없는 담당에게는 알리지 않는다
+//  F6 리더를 정하지 않은 웍스에서는 key 이름과 관계없이 기본 담당이 리더다 · 기본 담당이 멈추거나 물러나면 리더가 없다
 import { D, policyWorld } from "./test-world.mjs";
 
-await policyWorld("memory_feedback", async ({ W1, U1, D1, chk, sql, inW, define, open, token, callIt, rest, mintToken, scopes, setPersonalUse, lively }) => {
+await policyWorld("memory_feedback", async ({ W1, W2, U1, D1, chk, sql, inW, define, open, token, callIt, rest, mintToken, scopes, setPersonalUse, lively }) => {
   await define(W1, { key: "liv", like_member: true, sponsor_member: "sp" });
   await sql(W1, `UPDATE agent SET requesters='[{"kind":"all"},{"kind":"app","id":"some-app"}]' WHERE key='plain'`);
   let n = 72000;
@@ -94,4 +95,13 @@ await policyWorld("memory_feedback", async ({ W1, U1, D1, chk, sql, inW, define,
   await define(W1, { key: "plain", like_member: false });
   const bare = await work("plain");
   chk("F5 답할 도구가 없는 담당에게는 알리지 않는다", told(bare) === 0 && !("memory_feedback" in await brief(bare)) && !(await callIt(bare.tok, "agent_memory_feedback", {})).ok);
+
+  // ── F6 — 기본 리더 ──
+  const { leaderSettings } = await import(D + "/v6/record/memory-review.js"), leaderNow = () => inW(W2, () => leaderSettings());
+  await sql(W2, "UPDATE agent SET key='team-agent' WHERE id=(SELECT agent_id FROM agent_default WHERE id=1)");
+  await define(W2, { key: "liv", name: "이름만 리브", sponsor_member: "sp", charter_md: "기본 담당이 아니다." });
+  const byDefault = await leaderNow(), stopped = [];
+  for (const stage of ["paused", "retired"]) { await sql(W2, "UPDATE agent SET stage=$1 WHERE key='team-agent'", [stage]); stopped.push((await leaderNow()).leader); }
+  chk("★ F6 기본 담당의 key 가 team-agent 여도 그 담당이 리더고, key 만 liv 인 담당은 리더가 아니다", byDefault.leader === "team-agent" && byDefault.agents.some((a) => a.key === "liv") && byDefault.version === 0, byDefault);
+  chk("★ F6 기본 담당이 멈추거나 물러나면 리더가 없다 — 이름이 같은 담당으로 바꾸지 않는다", stopped.every((x) => x === null), stopped);
 });

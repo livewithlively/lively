@@ -1,4 +1,4 @@
-// #7052 리더 역할은 기본 대화 담당과 별개다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
+// #7052 리더를 따로 정하지 않으면 웍스의 기본 담당이 맡는다. 정한 리더는 기본 담당을 바꿔도 그대로다. 검토는 입력한 한 대상의 독립 업무만 다룬다.
 // 읽기와 감사는 한 트랜잭션이며 원문에는 쓰지 않는다. 조언을 업무 지시나 전달 완료로 처리하지 않는다.
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
@@ -24,7 +24,9 @@ async function policy(db: Db, lock = false) {
     WHERE key='leader' ${lock ? "FOR UPDATE" : ""}`)).rows[0] as Policy | undefined;
   const agents = (await db.query(`SELECT id,key,name,member_id FROM agent
     WHERE stage NOT IN ('paused','retired') ORDER BY name,id`)).rows as Agent[];
-  const leader = agents.find(a => row ? a.id === row.leader_id : a.key === "liv");
+  // 기본 담당의 key 는 웍스마다 다르다(liv · liv-default · team-agent). 이름이 아니라 기본 담당 표시로 찾는다.
+  const leaderId = row?.leader_id ?? (await db.query("SELECT agent_id FROM agent_default WHERE id=1")).rows[0]?.agent_id;
+  const leader = agents.find(a => String(a.id) === String(leaderId));
   const targets = row?.target_ids ?? null;
   return { agents, leader, targets, version: row?.version ?? 0 };
 }
