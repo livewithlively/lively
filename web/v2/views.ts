@@ -6,7 +6,7 @@ import { el, personName, state, sv, toast } from '../core.js';
 import { launchComposer, type HomeDest } from './launch-composer.js';   // #6565 — 홈의 시키는 칸(휴대폰 공유 창과 같은 칸)
 import { takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
 import { greetingAt } from '../lib/greeting.js';
-import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
+import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatOpts, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
 import { shouldRestoreOnOpen } from '../session-status.js';
 import { appGlassIcon, appHref, openLaunchpad, recentApps, soloSessionUrl, terminalUrl } from './apps.js';
@@ -363,6 +363,8 @@ export interface SessionViewOpts {
   onFork?: (anchor: HTMLElement) => void;
   /** [복제] 를 세울지 — 셸이 우클릭 메뉴와 같은 술어(ctx-shell canForkSess)로 답한다(views 가 ctx-shell 을 부르면 순환이라 셸이 넘긴다). */
   canFork?: (t: SessionChatTarget) => boolean;
+  /** 세션 정보의 담당 · 실행 이력 — session-chat.ts doors 주석. */
+  doors?: SessionChatOpts['doors'];
   onMove?: () => void;
   moveLabel?: string;
   /** #5319 큰 머리(session-chat.ts bigHead) — 칸 셸의 세션 화면. */
@@ -421,6 +423,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     //  #5319 [복제] · [옮기기] — 술어는 문패 · 우클릭과 같은 한 벌(canForkSess · canMoveSess)을 지금의 행으로 다시 잰다.
     onFork: vopts.onFork,
     canFork: vopts.canFork,
+    doors: vopts.doors,
     onMove: vopts.onMove,
     canMove: (t) => canMoveSess(t),
     canRename: (t) => canMoveSess(t),

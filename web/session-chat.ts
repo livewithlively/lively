@@ -325,6 +325,8 @@ export interface SessionChatOpts {
    *  세션 머리줄로 내려왔다(원준 2026-11-04 v2 확정안 — 문패는 프로젝트만, 세션에 하는 일은 세션 머리줄). canFork 가 참일 때만 선다. */
   onFork?: (anchor: HTMLElement) => void;
   canFork?: (t: SessionChatTarget) => boolean;
+  /** 세션 정보의 [세션 담당] · [실행 이력] — 셸이 우클릭 메뉴와 같은 판정(ctx-shell sessionDoors)으로 준다. 없는 동작은 줄을 세우지 않는다. */
+  doors?: (t: SessionChatTarget) => { agent?: () => void; runs?: () => void };
   /** #5319 머리줄 [옮기기] — 이 세션을 다른 프로젝트로 옮기거나 뗀다(셸 프로젝트 옮기기 창). 문패의 [세션 옮기기]가 내려왔다. */
   onMove?: () => void;
   canMove?: (t: SessionChatTarget) => boolean;
@@ -2007,6 +2009,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     placeView = paintPlaceBtn; paintPlaceBtn(); void askPlace();
 
     // ── 세션 정보 — 이 세션이 무엇인지 보고 바꾼다 ──
+    const doors = opts.doors?.(target) ?? {};
     //  사용하는 AI 줄은 머리줄의 선택기를 데려온다(위 ★). 데려온 동안만 축 이름표 없이 그린다(paintRun · runInModal).
     secs.push({ key: 'sess', label: '세션 정보', icon: ['M4 5.5h16v13H4z', 'M4 9.5h16'], kids: [
       canRename() ? row('세션 이름', '', '바꾸기', () => startRename(), false, idLabel(titleText) ? '이름 없음' : titleText) : null,
@@ -2018,6 +2021,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       opts.onFork && phoneHeadMq.matches && opts.canFork?.(target) ? row('세션 복제', '', '복제', () => opts.onFork!(moreBtn)) : null,
       //  세션 카드(#3870) 상태에서는 머리줄이 좁아 [자료] 단추를 숨긴다(45-v2-side-swap.css). 같은 입구를 여기 둔다.
       opts.onOpenFiles && wrap.closest('.pn-body.cm') ? row(opts.filesLabel || '자료', '', '열기', () => opts.onOpenFiles!()) : null,
+      doors.agent ? row('세션 담당', '', '열기', doors.agent) : null,
       el('div', { class: 'v2set-row v2set-row-run' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '사용하는 AI' })), runHost),
       //  이 세션이 도는 컴퓨터 — 이 사실을 말하는 유일한 자리다(머리줄엔 싣지 않는다 · #5577). 그래서 모든 세션에 선다.
       //   멤버 PC 세션은 그 컴퓨터 이름, 아니면 «중앙 컴퓨터»(web/v2/run-prefs.ts 의 실행 위치 이름 그대로).
@@ -2028,6 +2032,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }), el('span', { class: 'm', text: mk }))) : null))(
         machineOpenedWhy({ task: taskMarkOf(target.raw?.task), kind: target.raw?.kind })),
       row('질문 목록', '', '열기', () => openIndex()),
+      doors.runs ? row('실행 이력', '', '열기', doors.runs) : null,
       //  원준 2026-12-18 — 링크 복사는 이 세션의 주소라 세션 정보에 둔다(종전엔 공유 탭).
       row('링크 복사', '', '복사', async () => {
         if (await copyText(location.href)) toast('링크를 복사했습니다.');   // 못 했으면 copyText 가 까닭을 알린다

@@ -93,7 +93,7 @@ import { activeKeyOfRoute, noteSideList, sideKeyOfRoute, sideOwnerOfRoute } from
 import { lastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 줄 '내 마지막 말'   // #2016 — 좌측 끝 레일(구역 + 워크스페이스 + 최근 앱), 보임/숨김
 import { ASIDE_MSG, setAsideGuestOpener, type AsideGuest } from './aside-slot.js';
 import { takeCreated } from './created-cache.js';
-import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
+import { canForkSess, sessionDoors } from './ctx-shell.js';   // #4135 — 세션 복제 가능 판정(우클릭 메뉴와 한 벌)
 import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
@@ -541,6 +541,7 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
         bigHead: true,
         onFork: (anchor) => forkSession(anchor, now()),
         canFork: (t) => { const s = findSess(t.id) ?? findSess(now()); return !!s && canForkSess(s); },   // 문패 canForkSession 과 같은 찾기
+        doors: (t) => { const s = findSess(t.id) ?? findSess(now()); return s ? sessionDoors(s) : {}; },
         onMove: () => openProjectMoveModal(now(), tab),
         moveLabel: projectId === 0 ? '프로젝트에 붙이기' : '옮기기',
       });

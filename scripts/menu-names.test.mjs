@@ -60,7 +60,7 @@ const MENU = ["web/v2/product-nav.ts", "web/lib/product-routes.ts"];
 const SCREENS = {
   "## 문서 목록 {#list}": ["apps/builtin/company-brain/ui/", "web/lib/wiki-list.ts", ...MENU],
   "## 자동화 {#automation}": ["web/admin-automation.ts", ...MENU],
-  "## 에이전트 {#agents}": ["apps/builtin/agent-record/ui/", ...MENU],
+  "## 에이전트 {#agents}": ["apps/builtin/agent-record/ui/", "web/session-chat.ts", ...MENU],
   "## 지난 세션 {#past}": ["apps/builtin/archive/ui/", "web/lib/past-sess.ts", ...MENU],
   "## 휴지통 {#trash}": ["apps/builtin/trash/ui/", ...MENU],
 };
