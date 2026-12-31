@@ -15,7 +15,7 @@
 //  대한 **모든 것이 있는 한 자리**다: 지금 상태 · 무엇을 허용하는지 · 설정 · 연결/해제.
 import {
   aiOffConfirm, api, chatgptWhat, collectorPeriod, collectorSettingsHref, intervalName, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
-  openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, repositoryNotice, reposPanel, routeCollects, routeLinked,
+  openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, reposPanel, routeCollects, routeLinked,
   rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, tokenCheckOf, wireOwnAiSteps,
 } from '@lively/shell';
 import { confirmDialog, el, errorNote, iconPath, overlay, relTime, skeleton, sv, svcTile, toast, uiText } from '@lively/ui';
@@ -234,8 +234,6 @@ function codeRepoSects(codeHost: string): { nodes: HTMLElement[]; load: () => Pr
   ];
   const load = async (): Promise<void> => {
     panel.replaceChildren(skeleton('저장소를 불러오는 중'));
-    const notice = await repositoryNotice();
-    if (notice) { panel.replaceChildren(el('p', { class: 'v2-empty', text: notice })); return; }
     let data: any;
     try { data = await adminData(); }
     catch (e) { panel.replaceChildren(errorNote(e, '저장소를 불러오지 못했습니다')); return; }
