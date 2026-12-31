@@ -17,11 +17,9 @@ export async function sessionAgentOptions(signal: AbortSignal): Promise<AgentOpt
     agents.push({ key: item.key, name: item.name, default: item.default === true });
   }
   const base = agents.find(a => a.default);
+  // 담당은 한 명에 한 줄이다. 기본 담당을 고르면 배정을 따로 저장하지 않는다.
   const choices: Opt[] = [['', base ? '기본 담당 · ' + base.name : '기본 담당']];
   for (const a of agents) if (a !== base) choices.push([a.key, '담당 · ' + a.name]);
-  // 기본값을 따르는 대화는 배정을 저장하지 않는다. 담당이 한 명뿐인 웍스에서도
-  // 해당 에이전트를 직접 지정할 수 있어야 기본 담당이 바뀐 뒤에도 같은 배정을 유지한다.
-  if (base) choices.push([base.key, '직접 지정 · ' + base.name]);
   return { agents, base, choices };
 }
 
@@ -125,7 +123,8 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     // 서버가 실제로는 기본 담당으로 응답해도 usable=false와 함께 이전 배정의 키를 남긴다.
     const stale = unusable && (!current.default || !!current.agent?.key);
     if (stale) choices.unshift(['@unavailable', '요청 불가']);
-    const start = stale ? '@unavailable' : current.default ? '' : assigned!.key;
+    // 기본 담당을 직접 맡긴 대화도 목록에서는 같은 줄이다.
+    const start = stale ? '@unavailable' : current.default || assigned === base ? '' : assigned!.key;
     const host = el('div', {});
     const error = el('div', { role: 'alert' });
     const edit = draft(host, { key: start }, {
@@ -163,12 +162,6 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
       error.replaceChildren();
       impact.replaceChildren();
       if (key === start || key === '@unavailable') return;
-      const next = key || base?.key;
-      if (active && active.key === next) {
-        impact.append(notice('', key ? '워크스페이스의 기본 담당이 바뀌어도 이 대화의 담당은 유지됩니다.'
-          : '이 대화도 워크스페이스의 기본 담당을 따릅니다.'));
-        return;
-      }
       impact.append(notice('warn', (actions.reopen ? '저장하면 이 대화를 새 담당으로 다시 엽니다. ' : '대화를 다시 열면 새 담당이 이어받습니다. ') +
         '볼 수 있는 문답만 이어지고 원본은 보관됩니다. 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 적용합니다.'));
     }, { label: '담당 에이전트' });
