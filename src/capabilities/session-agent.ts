@@ -121,7 +121,7 @@ const sessionAgentDetach: Capability = {
     const { changed: detached, restart_required, handoff_pending, archived, guest } = await changeAssignment(user, session, null);
     if (archived) return {detached,session,restart_required,handoff_pending,archived,
       note:"이전 담당으로 되돌렸습니다. 대화를 다시 열면 이어갈 수 있습니다."};
-    if (guest) return { detached, session, restart_required, handoff_pending, note: "본인이 붙여 둔 담당만 뗐습니다. 이 대화의 담당은 대화를 연 사람이 정한 그대로입니다." };
+    if (guest) return { detached, session, restart_required, handoff_pending, note: (detached ? "본인이 붙여 둔 담당만 뗐습니다." : "본인이 붙여 둔 담당이 없습니다.") + " 이 대화의 담당은 대화를 연 사람이 정한 그대로입니다." };
     return { detached, session, restart_required, handoff_pending, note: handoff_pending
       ? "이 대화를 보관한 뒤 지난 세션에서 이어서 열면 기본 담당이 문답만 이어받습니다."
       : "다음 요청부터 웍스 기본 담당이 맡습니다. 이전 담당의 지시와 개인 기억은 이어받지 않습니다." };

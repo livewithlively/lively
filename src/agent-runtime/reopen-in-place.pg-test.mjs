@@ -798,7 +798,8 @@ try {
         const left=await call("session_agent_detach",guest);
         assert.deepEqual([left.status,left.detached,left.handoff_pending,left.restart_required],[200,true,false,false]); assert.match(left.note,/대화를 연 사람이 정한 그대로/);
         assert.equal(await sessionAgentOf(id,guest),null); assert.equal(await owners(),before,"주인의 실행 설정과 인계 상태를 건드리지 않는다");
-        assert.equal((await call("session_agent_detach",guest)).detached,false); assert.equal((await call("session_agent",guest)).own_agent,undefined);
+        const none=await call("session_agent_detach",guest); assert.equal(none.detached,false); assert.match(none.note,/붙여 둔 담당이 없습니다\. 이 대화의 담당은 대화를 연 사람이 정한 그대로/,"뗄 것이 없어도 대화의 담당이 바뀐다고 하지 않는다");
+        assert.equal((await call("session_agent",guest)).own_agent,undefined);
         for (const name of ["session_agent","session_agent_attach","session_agent_detach"]) assert.equal((await call(name,stranger,{agent:next})).status,403,"초대받지 않은 사람은 보지도 못한다");
       }
       assert.equal((await call("session_agent",P)).can_restore_agent,true,"대화를 연 사람은 종전대로 되돌릴 수 있다");
