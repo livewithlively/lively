@@ -26,6 +26,8 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     if (Number(query.offset) > 0) return reply({ runs: [{ ...first, run: 's12' }] });
     return reply({ runs: Array.from({ length: Number(query.limit) }, (_, i) => ({ ...first, run: 's' + (45 - i),
       ...(i === 3 ? { state: 'interrupted', closed: 'stopped', source: 'web', authority: 'member', ended_at: '2026-12-15T10:05:00Z' } : i === 1 ? { state: 'running', source: 'delegate', delivery: 'delivered', invocation: 'schedule' } :
+        i === 4 ? { state: 'running', source: 'system', delivery: 'accepted', invocation: 'system', authority: 'member', ended_at: null } :
+        i === 5 ? { state: 'failed', source: 'event', delivery: 'accepted', closed: 'unsent', invocation: 'event', authority: 'member' } :
         i === 2 ? { invocation: null, authority: null } : {}) })) });
   };
   UI.openSessionRuns({ session: 's-private' }); await wait();
@@ -34,6 +36,9 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   check(sent[0].session === 's-private' && !sent[0].agent && content().includes('s45'), '현재 대화로 한정');
   const inFlight = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s44'));
   check(inFlight?.textContent.includes('지시 전달') && !inFlight.textContent.includes('완료'), '지시를 전달한 실행은 완료와 구별');
+  const queued = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s41'));
+  check(queued?.textContent.includes('자동 확인') && queued.textContent.includes('전달 대기') && !queued.textContent.includes('실행 중'),
+    '시스템이 대기열에 넣은 글은 계기를 밝히고 실행 중과 구별');
   dialog().querySelector('button[aria-expanded="false"]').click(); await wait();
   const titles = [...dialog().querySelectorAll('button')].filter(b => b.getAttribute('aria-expanded') != null);
   check(titles[0].textContent.includes('지금 실행') && titles[1].textContent.includes('위탁') && titles[1].textContent.includes('예약 시각') &&
@@ -53,6 +58,9 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   const cut = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s42'));
   cut.click(); await wait();
   check(cut.textContent.includes('중단') && /종료 이유\s*사용자가 답변을 멈췄습니다/.test(content()), '끝났다는 보고 없이 닫은 실행은 이유 표시');
+  const unsent = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s40'));
+  unsent.click(); await wait();
+  check(unsent.textContent.includes('실패') && content().includes('대화에 전달되지 않았습니다'), '대화에 들어가지 않은 글은 까닭 표시');
   click(dialog(), 's21'); await wait();
   check(sent[1].run === 's21' && content().includes('s21'), '이전 실행은 서버에서 다시 확인');
   click(dialog(), '닫기');

@@ -56,7 +56,7 @@ const stateNames = new Map(Object.entries({
 const sourceNames = new Map(Object.entries({
   web: '웹 대화', cli: '터미널', local: '내 컴퓨터', project: '프로젝트', onboarding: '첫 설정',
   message: '메신저', messenger: '메신저', manual: '직접 실행', schedule: '예약', event: '앱 사건',
-  app_call: '앱 요청', request: '업무 요청', delegate: '위탁', collect: '수집',
+  app_call: '앱 요청', request: '업무 요청', delegate: '위탁', collect: '수집', system: '자동 확인',
 }));
 const authorityNames = new Map(Object.entries({
   schedule: '예약 설정', manual: '직접 실행', message: '메신저 연결', event: '앱 사건', app_call: '앱 요청', member: '구성원',
@@ -65,6 +65,7 @@ const authorityNames = new Map(Object.entries({
 const closedNames = new Map(Object.entries({
   stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
   quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
+  unsent: '대화에 전달되지 않았습니다.',
 }));
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',
@@ -116,7 +117,8 @@ function segmentBody(s: Segment, details: Details) {
 }
 
 function runBody(r: Run, details: Details) {
-  const state = r.state === 'running' && r.delivery === 'delivered' ? '지시 전달' : stateNames.get(r.state) || '상태 미확인';
+  const state = r.state !== 'running' ? stateNames.get(r.state) || '상태 미확인'
+    : r.delivery === 'accepted' ? '전달 대기' : r.delivery === 'delivered' ? '지시 전달' : '실행 중';
   const kind = sourceNames.get(r.source) || '실행';
   const scheduled = r.authority === 'schedule' || (!r.authority && r.source === 'schedule');
   const started = r.invocation === 'manual' ? '지금 실행' : r.invocation === 'schedule' ? '예약 시각' : '';

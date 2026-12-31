@@ -82,6 +82,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
   for (const row of rows) {
     if (!row.run.startsWith("r")) {
       const {delivery,closed}=row.settings ?? {};
+      if(row.settings) { delete row.settings.told; delete row.settings.outbox; }
       if(delivery==="accepted" || delivery==="delivered" || delivery==="received") row.delivery=delivery;
       if(typeof closed==="string") row.closed=closed; // 끝났다는 보고 없이 닫은 까닭(turn-life ClosedWhy)
       continue;

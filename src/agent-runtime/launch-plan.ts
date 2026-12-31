@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { CONTRACT_VERSION, runModeOf, sameAudience, type AccountRef, type Audience, type Requester, type RunPolicy } from "./contract.js";
 import { effectiveSettings, SettingError, type EffectiveSettings, type SettingCeilings, type SettingLayers, type LayerEdits } from "./settings.js";
 
-export type LaunchSource = "web" | "cli" | "project" | "onboarding" | "messenger" | "manual" | "schedule" | "event" | "app_call" | "delegate" | "collect" | "local";
+export type LaunchSource = "web" | "cli" | "project" | "onboarding" | "messenger" | "manual" | "schedule" | "event" | "app_call" | "delegate" | "collect" | "local" | "system";
 export type LaunchAction = "start" | "fork" | "approval" | "supplement" | "retry" | "move" | "cancel";
 export type Principal = RunPolicy["identity"];
 export interface LaunchScope {
