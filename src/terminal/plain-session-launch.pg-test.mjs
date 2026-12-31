@@ -5,6 +5,7 @@
 //   H1b 훅 연결이 없는 계정(설치 기록이 없음)            → 그래도 열린다. 무언가를 고른 대화와 꼭 실행할 훅이 있는 대화는 409
 //   H1c 자격 파일을 쓴 대화의 종료 보고                 → 전용 자격의 보고를 받는 실행으로 적는다
 //   H15 자격 파일을 쓰지 못함                         → 남아 있던 파일을 지우고 구성원의 로그인으로 열며, 종료 보고도 공용 로그인으로 받는다
+//   H15b 자격을 만들지 못함                          → 까닭을 실행 기록에 남기고 구성원의 로그인으로 열며, 종료 보고도 공용 로그인으로 받는다
 //   H16 자격 파일을 쓰지 않는 대화(다른 AI 도구)         → 파일도 전용 자격도 없이 종전대로 연다
 //   A1  이어서 새 번호로 연다 · 그사이 기본 담당이 바뀜    → 판을 띄우는 명령을 보낼 때 이미 새 번호에 맡던 담당이 적혀 있다
 import "../../scripts/test-apps-root.mjs";
@@ -44,7 +45,7 @@ Object.assign(process.env, {
 for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "LIVELY_NODE_TOKEN", "LIVELY_GUEST_MEMBER", "TMUX", "TMUX_PANE"]) delete process.env[k];
 fs.mkdirSync(home, {recursive:true});
 
-await flowTest("plainlaunch", async ({ chk, T1, withTenant }) => {
+await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
   const mod = p => import("../../dist/" + p), inT = fn => withTenant(T1, fn);
   const {itemsPool} = await mod("db/client.js"), {upsertMember} = await mod("org/store/members.js"), {verifyDbToken} = await mod("org/store/tokens.js");
   const {createSession} = await mod("terminal/sessions.js"), {openConversationSession} = await mod("terminal/opening.js");
@@ -71,10 +72,10 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant }) => {
   let n = 0;
   const number = () => `box-alpha-${(++n).toString(16).padStart(8, "0")}`, tokens = path.join(home, ".lively", "session-tokens"), views = path.join(home, ".lively", "session-views");
   const issue = async id => inT(async () => ({id, hookToken:await mintSessionHookToken("alpha", id), mcpToken:await mintSessionMcpToken("alpha", id)}));
-  const launch = async (more = {}, id = number()) => {
+  const launch = async (more = {}, given = number()) => {
     fs.rmSync(sent, {force:true});
-    const input = {kind:"human", label:"시험", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(id), ...more};
-    await inT(() => createSession(user, input));
+    const input = {kind:"human", label:"시험", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, ...more, preissued:"preissued" in more ? more.preissued : await issue(given)};
+    const {id} = await inT(() => createSession(user, input)); // 미리 만든 자격이 없으면 번호도 새로 정한다
     return {id, input, args:JSON.parse(fs.readFileSync(sent, "utf8")), file:path.join(tokens, id + ".json"), row:(await sql("SELECT end_note,held_agent FROM org_session_state WHERE id=$1", [id]))[0]};
   };
   const saved = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
@@ -105,6 +106,16 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant }) => {
       chk(`H15 ★ ${where} · 자격 파일을 쓰지 못하면 지난 판의 파일을 지우고 구성원의 로그인으로 연다`, !fs.existsSync(s.file), saved(s.file));
       chk(`H15 ★ ${where} · 그 대화의 종료 보고는 공용 로그인으로 받는다`, s.row.end_note.reportShared === true, s.row);
     } finally { fs.rmSync(refuse); }
+
+    const warn = console.warn, said = [];
+    await owner(`CREATE FUNCTION no_tokens() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no more tokens'; END $$;
+      CREATE TRIGGER no_tokens BEFORE INSERT ON auth_token FOR EACH ROW EXECUTE FUNCTION no_tokens()`);
+    console.warn = (...a) => { said.push(a.join(" ")); };
+    let bare;
+    try { bare = await launch({preissued:undefined}); }
+    finally { console.warn = warn; await owner("DROP TRIGGER no_tokens ON auth_token; DROP FUNCTION no_tokens()"); }
+    chk(`H15b ★ ${where} · 자격을 만들지 못하면 까닭을 실행 기록에 남긴다`, said.some(line => line.includes(bare.id) && line.includes("no more tokens")), said);
+    chk(`H15b ${where} · 그 대화는 구성원의 로그인으로 열고 종료 보고도 그 로그인으로 받는다`, !fs.existsSync(bare.file) && bare.row.end_note.reportShared === true, bare.row);
 
     // 이 계정에는 설치 기록(session-kit.json)이 없다. 위의 대화는 모두 열렸다.
     for (const [name, more] of [["무언가를 고른 대화", {fileKinds:["skill"]}], ["꼭 실행할 훅이 있는 대화", {sharedHome:true, requiredEvents:["PreToolUse"], requiredHooks:["must"], requiredByEvent:{PreToolUse:["must"]}}]]) {

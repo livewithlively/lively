@@ -863,7 +863,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     const pre = input.preissued?.id === id ? input.preissued : null;
     const hook = pre?.hookToken ?? await mintSessionHookToken(ownerId(user), id), mcp = pre?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
     return hook && mcp ? { hook, mcp } : null;
-  })().catch(() => null) : null;
+  })().catch((e: unknown) => {
+    console.warn(`[terminal] 대화별 자격을 만들지 못했다(${id}) — 구성원의 로그인으로 연다:`, (e as Error)?.message ?? e);
+    return null;
+  }) : null;
   let endReportShared = !!osUser && !assetScope && !own;
   //  desired-state 행(#1059 E) — 두 자리에서 쓴다(새 경로: 컨테이너 확보 전 · 옛 경로: 종전대로 생성 뒤). 한 벌로 둔다.
   const desiredRow = (): SessionStateInput => ({

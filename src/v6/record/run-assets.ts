@@ -5,7 +5,7 @@
 //  시작 문구는 «이렇게 일하라» 는 글일 뿐이다. 하면 안 되는 일을 막는 것은 도구 상한 · 부를 때의 검사가 한다 — 문구를 빼거나 고쳐도 그 막기는 그대로다.
 import { agentVisible, combineVisible, effectiveVisible, type HarnessRule } from "../../org/asset-visibility.js";
 import { listOrgHarnessAssets, listAssetPrefs, type OrgHarnessAsset } from "../../org/store/harness-assets.js";
-import { listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
+import { listAgentHooks, listOrgHooks, type OrgHook } from "../../org/store/hooks.js";
 import { listSections } from "../../org/store/sections.js";
 import { productChoices } from "../../apps/product-choices.js";
 import { listHarnessRules, ruleKey, rulesFor, toolRulesOf, type RuleAssetKind } from "../../org/store/harness-rules.js";
@@ -35,9 +35,10 @@ export interface RunAsset extends PolicyAsset { /** 화면 · 목록에 보일 �
 
 interface Candidate { notCarried: NotCarried | null; kind: Exclude<RuleAssetKind, "tool">; id: string; version: string; label: string; body: string; description: string; enabled: boolean; targetMembers: string[] | null; owner: string | null; override: boolean | null; pairedHook?: string | null; source?: AssetSource; /** 에이전트(이 에이전트 · 에이전트 전체)나 1:1 의 그 사람을 짚어 켠 훅 */ chosen?: boolean }
 
-async function candidates(agentKey: string, member: string | null, harness: JobHarness = "claude"): Promise<Candidate[]> {
+async function candidates(agentKey: string, member: string | null, harness: JobHarness = "claude", hooksOnly?: readonly OrgHook[]): Promise<Candidate[]> {
   const [{ isLockedSection }, { effectiveHooks, isSeedHook }] = await Promise.all([import("../../org/delivery/knowledge-index.js"), import("../../org/delivery/seed-hook-lock.js")]);
-  const [sections, assets, rows, prefs, own] = await Promise.all([listSections(), listOrgHarnessAssets(), listOrgHooks(), member ? listAssetPrefs({ member_id: member }) : Promise.resolve([]), listHarnessRules({ kind: "hook" })]);
+  const [sections, assets, rows, prefs, own] = await Promise.all([hooksOnly ? [] : listSections(), hooksOnly ? [] : listOrgHarnessAssets(),
+    hooksOnly ? listAgentHooks(agentKey).then((mine) => [...hooksOnly, ...mine]) : listOrgHooks(), member ? listAssetPrefs({ member_id: member }) : Promise.resolve([]), listHarnessRules({ kind: "hook" })]);
   //  제품이 심은 훅의 본문은 코드가 주인이다 — 구성원의 컴퓨터가 받는 것과 같은 본문을 싣는다.
   const hooks = effectiveHooks(rows), chosen = own.filter((r) => (r.rule === "on" || r.rule === "require") && (r.subject_kind === "agents" || (r.subject_kind === "agent" && r.subject_id === agentKey) || (member !== null && r.subject_kind === "member" && r.subject_id === member))),
     direct = new Set(chosen.filter((r) => r.subject_kind === "agent").map((r) => r.asset_id)), picked = new Set(chosen.map((r) => r.asset_id));
@@ -53,9 +54,10 @@ async function candidates(agentKey: string, member: string | null, harness: JobH
   ];
 }
 
-/** 이 실행에 실릴 자산 — 차례는 종류 · 저장된 차례 그대로. member 를 주면(본인과의 1:1) 그 사람의 것을 합친다. likePeople 이 false 면 구성원과 같은 기본값을 뺀다. */
-export async function runAssetsOf(agent: string, member: string | null, likePeople = true, harness: JobHarness = "claude"): Promise<RunAsset[]> {
-  const [products,list, forAgent, forMember] = await Promise.all([productChoices(agent),candidates(agent, member, harness), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
+/** 이 실행에 실릴 자산 — 차례는 종류 · 저장된 차례 그대로. member 를 주면(본인과의 1:1) 그 사람의 것을 합친다. likePeople 이 false 면 구성원과 같은 기본값을 뺀다.
+ *  hooksOnly 는 훅만 고를 때 준다. 부르는 쪽이 이미 읽은 공용 훅이다. 여기에 그 에이전트의 훅만 더 읽고, 시작 문구와 스킬은 읽지 않는다. */
+export async function runAssetsOf(agent: string, member: string | null, likePeople = true, harness: JobHarness = "claude", hooksOnly?: readonly OrgHook[]): Promise<RunAsset[]> {
+  const [products,list, forAgent, forMember] = await Promise.all([productChoices(agent),candidates(agent, member, harness, hooksOnly), rulesFor({ agent, likePeople }, KINDS), member ? rulesFor({ member }, KINDS) : Promise.resolve(new Map<string, HarnessRule>())]);
   const seen = new Set<string>(), mustRun = new Set(list.filter((c) => c.kind === "hook" && (c.chosen || c.owner === agent || [forAgent, forMember].some((r) => r.get(ruleKey("hook", c.id)) === "require"))).map((c) => c.id));
   const out: RunAsset[] = [];
   const needsHook = new Map<string, string>();

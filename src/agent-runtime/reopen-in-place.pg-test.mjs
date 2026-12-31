@@ -57,8 +57,8 @@ server.listen(0,"127.0.0.1"); await once(server,"listening");
 watch.bindExecution(); bindReopening();
 registerGatewayCapabilities({trackedSession:{at:watch.trackedAt,movedTo:watch.movedTo,leaving:watch.leaving,lost:watch.promptForLost,deliver:(id,node)=>deliverQueued(id,{kind:"node",id:node})}}); // index.ts와 같다
 
-/** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. */
-async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true) {
+/** 그 컴퓨터. rows가 지금 떠 있는 세션이고, push하면 목록을 올린다. 세션의 said에 적은 답을 먼저 쓴다. 답이 던지면 그 컴퓨터가 실패했다고 답한 것이다. knows가 거짓이라고 답한 연산은 모르는 컴퓨터다. */
+async function computer(id="guest-"+randomBytes(8).toString("hex"), knows=()=>true) {
   const token="lvk_"+randomUUID().replaceAll("-",""), c={id,rows:new Map(),said:new Map(),heard:[],ws:null};
   nodes.push(id);
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')",[sha(token),P,"node:"+id]);
@@ -83,7 +83,7 @@ async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true)
     });
     await once(ws,"open");
     // 로그인을 빌려주는 능력은 알리지 않는다. 시험을 돌리는 컴퓨터의 진짜 로그인을 읽지 않게 한다.
-    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && (scoped || !/^sessionAssetsV/.test(o))),harnesses:["claude","codex"],platform:"linux"}));
+    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && knows(o)),harnesses:["claude","codex"],platform:"linux"}));
     await until("붙음",()=>nodeSupports(id,"exec")); c.push();
   };
   await c.attach();
@@ -561,7 +561,7 @@ try {
       assert.equal((await sql("SELECT 1 FROM org_session_assets WHERE session_id=$1 AND ended_at IS NULL",[bad.preissued.id])).rowCount,0);
       const retry=(await restore(previous)).session;
       assert.equal(pc.heard.find(r=>r.at===retry.id && r.op==="create").args.input.assetScope?.sessionId,retry.id);
-      const old=await computer(P+"-legacy",false);
+      const old=await computer(P+"-legacy",o=>!/^sessionAssetsV/.test(o));
       const prior=await configured(old);
       await shelve(prior);
       await assert.rejects(restore(prior));
@@ -951,12 +951,25 @@ try {
     const row=await getStored(id);
     return {agent:await effectiveSessionAgentOf(id,P),stored:row?.agentKey ?? null,waiting:!!row?.applied.agentHandoff,copied:!!row?.applied.agentBoundary};
   };
-  /** 담당을 실행 설정과 함께 저장한 대화. 스킬이나 도구를 고른 대화가 이렇다. */
-  const settle=async(id,agentKey,harness="claude")=>{
+  /** 담당을 실행 설정과 함께 저장한 대화. 스킬이나 도구를 고른 대화가 이렇다. values가 비어 있으면 고른 것이 없는 대화다. */
+  const settle=async(id,agentKey,harness="claude",values={skills:[]})=>{
     const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace}=await import(D+"/agent-runtime/session-asset-access.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
     const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
-    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values:{skills:[]}}},runId:"session:"+id,preissued,memberId:P,harness,canGuard:true});
+    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values}},runId:"session:"+id,preissued,memberId:P,harness,canGuard:true});
   };
+  test("N69 고른 것 없이 꼭 실행할 훅만 있는 대화를 다시 열 때는, 설정 폴더를 바꾸지 않는 범위를 아는 컴퓨터에만 그 범위를 보낸다",async()=>{
+    const {setHarnessRule}=await import(D+"/org/store/harness-rules.js"), guard="guard-"+P, must=rule=>setHarnessRule({kind:"hook",id:guard,subject:{kind:"member",id:P}},rule,null,{actor:P,source:"web"});
+    await sql("INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled) VALUES ($1,$1,'SessionEnd','all','x','x',true)",[guard]);
+    await must("require");
+    try {
+      for (const [name,knows,sent] of [["-guards",()=>true,[true,[guard]]],["-folders",o=>o!=="sessionAssetsV3",[undefined,undefined]]]) {
+        const c=await computer(P+name,knows), s=await live(c,{phase:null,cols:{dir:"/w"}});
+        await settle(s.id,null,"claude",{}); await shelve(s);
+        const again=(await press("POST","sessions/"+s.id+"/restore",{fresh:true})).session.id, scope=c.heard.find(r=>r.op==="create" && r.at===again).args.input.assetScope;
+        assert.deepEqual([scope?.sharedHome,scope?.requiredHooks],sent,name);
+      }
+    } finally { await must(null); await sql("DELETE FROM org_hook WHERE id=$1",[guard]); }
+  },alone);
   test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 지금까지의 담당으로 그대로 연다",async()=>{
     const pc=await computer(P+"-default"), boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
     const {recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), talked=rows(line("user","사용자의 기존 질문"),using,line("assistant","보이던 답변"));
@@ -1194,7 +1207,7 @@ try {
   });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
-  for (const t of alone) await run(t); // 웍스의 기본 담당을 바꾼다. 다른 시험의 대화도 그 담당을 따르므로 따로 돌린다.
+  for (const t of alone) await run(t); // 웍스의 기본 담당이나 이 구성원의 훅 규칙을 바꾼다. 다른 시험의 대화도 그것을 따르므로 따로 돌린다.
 } catch (e) { failed++; console.error("not ok",e); }
 finally { for (const s of sockets) s.terminate(); await wait(200); await clean().catch(e=>console.error(e.message)); if (hook) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); server.close(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

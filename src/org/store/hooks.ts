@@ -82,6 +82,14 @@ export async function listOrgHooks(appId?: string): Promise<OrgHook[]> {
   return r.rows.map(mapHook);
 }
 
+/** 그 에이전트에게만 배정한 훅. listOrgHooks 가 주는 것 가운데 이 에이전트의 것과 같다. */
+export async function listAgentHooks(agentKey: string): Promise<OrgHook[]> {
+  const r = await itemsPool.query(`SELECT ${HOOK_COLS}, to_jsonb(t)->>'agent_key' AS agent_key
+    FROM org_hook t WHERE to_jsonb(t)->>'agent_key'=$1 AND to_jsonb(t)->>'app_id' IS NULL
+      AND t.tenant_id=${TENANT_DEFAULT_EXPR} ORDER BY sort, id`, [agentKey]);
+  return r.rows.map(mapHook);
+}
+
 // 런너 fetch 용 — enabled 훅만. harness 지정 시 그 하네스 또는 'all' 만. memberId 지정 시 per-member 유효성
 //  적용(#699) — 판정은 org/asset-visibility.effectiveVisible(배정 규칙 #6666 · 개인 오버라이드 · target_members). enabled=false=마스터킬.
 export async function listEnabledHooks(harness?: string, memberId?: string | null, { includeApps = false } = {}): Promise<OrgHook[]> {
