@@ -4,9 +4,15 @@ import { sessionAssetChoices,sessionPreferences,requestPreferences } from "./ent
 import { dutyOptions,triggerOptions } from "./work-settings.js";
 import { SETTING_FIELDS, SETTING_LAYERS, type SettingKey, type SettingLayer } from "./setting-fields.js";
 import { evaluateSettings } from "./settings-evaluation.js";
+import { elsewhereOf } from "./settings-elsewhere.js";
 
 type Path = Partial<Record<SettingKey,string>>;
 const workspace:Path={workspaceGuide:"common",purposeGuides:"purposes"};
+// 에이전트의 업무에만 거는 웍스 한도. 사람의 대화에는 걸리지 않는다(v6/record/work-limits.ts limitedWorkSettings).
+const limits:Path={
+  timeoutSec:"default_timeout_min",budget:"max_timeout_min",queueTimeoutSec:"queue_wait_min",concurrency:"max_running",
+  resources:"memory_max_mb",retention:"transcript_keep_days",
+};
 const agent:Path={
   profile:"name",reviewers:"sponsor_member",lifecycle:"stage",role:"charter_md",requesters:"requesters",
   workingStyle:"instructions_md",tools:"tools",memberDefaults:"like_member",model:"model",effort:"effort",node:"node",
@@ -25,12 +31,15 @@ const create:Path={
 
 interface ControlTarget {
   workspace:boolean;
+  /** 웍스의 업무 실행 한도와 시간대를 바꿀 수 있는지. 생략하면 이 요청에서는 안내하지 않는다. */
+  limits?:boolean;
+  timezone?:boolean;
   create?:boolean;
   /** say — 이 대화에 말을 보낼 수 있는지. 생략하면 editable 을 따른다. */
   session?:{editable:boolean;assets?:boolean;say?:boolean};
   work?:{agent:boolean;duty?:boolean;trigger?:boolean};
 }
-type Operation="run_settings_set"|"session_create"|"session_assets_set"|"run_say"|"agent_define"|"agent_duty_set"|"agent_trigger_set";
+type Operation="run_settings_set"|"agent_job_limits_set"|"org_update_profile"|"session_create"|"session_assets_set"|"run_say"|"agent_define"|"agent_duty_set"|"agent_trigger_set";
 type Change={layer:SettingLayer;operation:Operation;path:string};
 type Availability="none"|"fixed"|"inherit"|"editable"|"restricted"|"unselected"|"separate";
 const empty=evaluateSettings({sources:{},values:{},excluded:[]});
@@ -55,7 +64,11 @@ export function settingsControls(target:ControlTarget) {
         availability[layer]="editable";
         changes.push({layer,operation,path});
       };
-      if(layer==="workspace") edit(target.workspace,"run_settings_set",workspace[key]);
+      if(layer==="workspace") {
+        edit(target.workspace,"run_settings_set",workspace[key]);
+        if(!target.session && target.limits!==undefined) edit(target.limits,"agent_job_limits_set",limits[key]);
+        if(!target.session && target.timezone!==undefined && key==="timezone") edit(target.timezone,"org_update_profile","timezone");
+      }
       if(layer==="agent") edit(target.work?.agent,"agent_define",agent[key]);
       if(layer==="duty") edit(target.work?.duty,"agent_duty_set",
         Object.hasOwn(dutyOptions.shape,key) ? "patch.execution."+key : duty[key]);
@@ -88,9 +101,9 @@ export function settingsControls(target:ControlTarget) {
         }
       }
     }
-    const {consumer}=empty[index];
+    const {consumer}=empty[index], elsewhere=elsewhereOf(key);
     const reason=asset && target.session?.assets===false ? "이 실행 도구는 대화마다 자산을 따로 적용할 수 없습니다." : empty[index].reason;
-    return {...field,consumer,availability,changes,...(!changes.length ? {reason} : {}),
+    return {...field,consumer,availability,changes,...(elsewhere ? {elsewhere} : {}),...(!changes.length ? {reason} : {}),
       ...(Object.values(availability).includes("separate") ? {separate_reason:reason} : {})};
   });
 }

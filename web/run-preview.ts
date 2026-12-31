@@ -12,6 +12,8 @@ export interface RunSimulation {
   trigger?: string;
   sample?: { event_id: string; fields: Record<string, string | number | boolean> };
   session_id?: string;
+  /** 자동화의 예약. 저장된 지시와 담당으로 확인하므로 다른 값과 함께 보내지 않는다. */
+  cron_id?: string;
   harness?: string;
   read_only?: boolean;
   model?: string;
@@ -31,7 +33,8 @@ type Decision = {
   identity?: 'member' | 'agent';
   cost?: string;
   recipient?: string;
-  duplicate?: boolean;
+  /** null 이면 확인하지 않았다. */
+  duplicate?: boolean | null;
   restart_required?: boolean;
   session_required?: boolean;
   account_pending?: boolean;
@@ -87,7 +90,7 @@ export function decisionView(decision: Decision, text: string): HTMLElement {
       identity ? row('실행 신원', null, value(identity)) : null,
       d.cost ? row('비용', null, value(d.cost)) : null,
       d.recipient ? row('결과를 받는 사람', null, value(d.recipient)) : null,
-      typeof d.duplicate === 'boolean' ? row('중복 실행', null, value(d.duplicate ? '중복' : '중복 없음')) : null,
+      d.duplicate === undefined ? null : row('중복 실행', null, value(d.duplicate === null ? '확인하지 않음' : d.duplicate ? '중복' : '중복 없음')),
       d.restart_required ? row('적용 시점', null, value('세션을 다시 시작한 뒤')) : null),
     ...limitations.map(text => notice('warn', text)),
     group('적용 설정과 근거', { note: d.settings.length + '개' },

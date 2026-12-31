@@ -85,6 +85,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(dry.decision.identity,"member");
     assert.deepEqual(dry.decision.tools,[]);
     assert.deepEqual(dry.decision.tool_sources,[]);
+    assert.equal(dry.decision.duplicate,null,"말마다 새 요청이 되므로 중복은 확인하지 않은 값이다");
     assert.ok(dry.decision.asset_sources.some(item=>item.kind==="hook" && item.id==="beta"));
     assert.ok(!dry.decision.asset_sources.some(item=>item.id==="alpha"));
     assert.equal(dry.decision.settings.find(r=>r.key==="response")?.source,"request");
@@ -122,6 +123,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(forecast.decision.ok,true);
     assert.equal(forecast.decision.source,"schedule");
     assert.deepEqual(forecast.decision.tools,[]);
+    assert.equal(forecast.decision.duplicate,null,"예약문은 보낼 때마다 새 번호를 받는다");
     assert.equal((await history()).length,count);
     await denied(preview(schedule,{...caller,userId:"other"}));
     const {scheduledSeat,deliverScheduled}=await import("../../dist/agent-runtime/dispatched-turn.js");

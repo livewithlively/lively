@@ -1,5 +1,5 @@
 // 크론 액션: 일반 에이전트 태스크(agent_inject·agent_headless) — R16 원문 이동.
-import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
+import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask, type HeadlessWork } from "./_headless.js";
 import { nodePinTarget } from "../node-pin.js";
 import { runLimitMin } from "../run-limit.js";
 import { jobHold } from "../job-rule.js";
@@ -57,32 +57,39 @@ export async function jobAgent(params: Record<string, unknown>, requester: strin
 //   오프라인이면 skipped(중립) · 1회성 잡이 오프라인이면 deferred(엔진이 기록하지 않고 다음 틱에 다시 본다).
 //   노드 지정 잡은 실행 멤버·created_by 폴백을 쓰지 않는다 — 실행 신원은 저장 때 서버가 적은 requester 뿐이다.
 export async function runAgentHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null, job?: { run_once?: boolean }): Promise<{ status: string; summary: unknown }> {
+  const next = await headlessWork(params, jobId, createdBy, job, scheduleInvocation() === "schedule");
+  return "stop" in next ? next.stop : enqueueHeadlessTask(next.work);
+}
+
+/** 이번 차례에 맡길 일. 접수하지 않는다 — 모의 실행도 이 답을 쓴다. clock = 시계가 부른 차례다. */
+export async function headlessWork(params: Record<string, unknown>, jobId: string, createdBy: string | null, job: { run_once?: boolean } | undefined, clock: boolean): Promise<
+  { stop: { status: string; summary: unknown } } | { work: HeadlessWork }> {
   const prompt = typeof params.prompt === "string" ? params.prompt.trim() : "";
-  if (!prompt) return { status: "error", summary: { error: "params.prompt 미설정 — 잡 입력값에 작업 지시(프롬프트)가 필요합니다." } };
+  if (!prompt) return { stop: { status: "error", summary: { error: "params.prompt 미설정 — 잡 입력값에 작업 지시(프롬프트)가 필요합니다." } } };
   //  실행 기간 · 제외일 · 하루 상한은 시계가 부른 차례에만 건다. 사람이 누른 [지금 실행]은 막지 않고 횟수에만 함께 센다.
-  if (!job?.run_once && scheduleInvocation() === "schedule") {
+  if (!job?.run_once && clock) {
     const held = await jobHold(params, { now: Date.now(), timezone: (await import("../../org/timezone.js")).orgTimezone, used: () => tasksToday(jobId) });
-    if (held) return { status: "skipped", summary: { reason: held } };
+    if (held) return { stop: { status: "skipped", summary: { reason: held } } };
   }
   const nodePref = nodePinTarget("agent_headless", params);
   let requester: string;
   if (nodePref) {
     const gate = await pinFireGate({ action: "agent_headless", nodeId: nodePref, params, runOnce: !!job?.run_once, checkHarness: true });
-    if (gate.kind === "error") return { status: "error", summary: { error: gate.reason, node: nodePref } };
-    if (gate.kind === "defer") return { status: "deferred", summary: { deferred: gate.reason, node: nodePref } };
-    if (gate.kind === "skip") return { status: "skipped", summary: { skipped: gate.reason, node: nodePref } };
+    if (gate.kind === "error") return { stop: { status: "error", summary: { error: gate.reason, node: nodePref } } };
+    if (gate.kind === "defer") return { stop: { status: "deferred", summary: { deferred: gate.reason, node: nodePref } } };
+    if (gate.kind === "skip") return { stop: { status: "skipped", summary: { skipped: gate.reason, node: nodePref } } };
     requester = gate.requester;
   } else {
     requester = await resolveJobRunner(params.requester, createdBy);
-    if (!requester) return HEADLESS_REQUESTER_MISSING;
+    if (!requester) return { stop: HEADLESS_REQUESTER_MISSING };
   }
   const repo = (typeof params.repo === "string" && params.repo.trim()) ? params.repo.trim() : null;
   const by = await jobAgent(params, requester, !!job?.run_once);
-  if ("stop" in by) return by.stop;
+  if ("stop" in by) return by;
   const limitMin = runLimitMin(params.timeout_min);
-  return enqueueHeadlessTask({
+  return { work: {
     prompt, requester, jobId, repo, harness: headlessHarness(params), ...headlessRun({}, params),
     ...(nodePref ? { nodePref } : {}), ...by.run, ...(limitMin ? { timeoutSec: limitMin * 60 } : {}),
     extra: { repo, prompt_chars: prompt.length, ...(nodePref ? { node: nodePref } : {}), ...by.note },
-  });
+  } };
 }

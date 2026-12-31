@@ -86,3 +86,28 @@ test("업무와 앱 호출은 각각의 저장 요청에 허용한 값만 바꾼
   deepEqual(editable("identity"),[]);
   deepEqual(editable("approval"),[]);
 });
+test("웍스의 업무 실행 한도와 시간대는 실제 저장 요청으로 안내하고, 권한이 없거나 대화를 보는 중이면 안내하지 않는다",()=>{
+  const paths=(target:Parameters<typeof settingsControls>[0],key:string)=>settingsControls(target).find(f=>f.key===key)!.changes.filter(c=>c.layer==="workspace").map(c=>c.operation+"."+c.path);
+  const admin={workspace:true,limits:true,timezone:true};
+  deepEqual(paths(admin,"concurrency"),["agent_job_limits_set.max_running"]);
+  deepEqual(paths(admin,"timeoutSec"),["agent_job_limits_set.default_timeout_min"]);
+  deepEqual(paths(admin,"budget"),["agent_job_limits_set.max_timeout_min"]);
+  deepEqual(paths(admin,"resources"),["agent_job_limits_set.memory_max_mb"]);
+  deepEqual(paths(admin,"retention"),["agent_job_limits_set.transcript_keep_days"]);
+  deepEqual(paths(admin,"timezone"),["org_update_profile.timezone"]);
+  const member=settingsControls({workspace:false,limits:false,timezone:false});
+  equal(member.find(f=>f.key==="concurrency")!.availability.workspace,"restricted");
+  ok(member.every(f=>!f.changes.length));
+  // 업무 한도는 사람의 대화에 걸리지 않는다.
+  deepEqual(paths({...admin,session:{editable:true}},"timeoutSec"),[]);
+});
+test("이 요청들로 바꾸지 않는 항목은 정하는 곳을 알려 주고, 지원하지 않으면 그렇게 적는다",()=>{
+  const all=settingsControls({workspace:true,limits:true,timezone:true,create:true,work:{agent:true,duty:true,trigger:true}});
+  const at=(key:string)=>all.find(f=>f.key===key)!;
+  deepEqual(at("startAt").elsewhere?.change,[{operation:"cron_set",path:"run_once"}]);
+  equal(at("startAt").reason,at("startAt").elsewhere?.how);
+  ok(Object.values(at("startAt").availability).every(a=>a==="none"));
+  equal(at("inputSchema").elsewhere?.state,"unsupported");
+  equal(at("identity").elsewhere?.state,"server");
+  equal(at("response").elsewhere,undefined);
+});
