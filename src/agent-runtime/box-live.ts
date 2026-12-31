@@ -7,6 +7,7 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
+import { rpcMaybeSent } from "../node/rpc-error.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
@@ -16,6 +17,7 @@ import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
+import { CHAT_MODE_GONE } from "../terminal/legacy-chat-session.js";
 import { preissuedFor } from "../terminal/node-session-preissue.js";
 import { aiAccountStatus } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
@@ -270,11 +272,12 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
       // 거기서 꺼진 세션이다. 보내면 갔는지 모르는 말로 남아 다시 전하지 않는다. 줄에 두었다가 다시 열 때 전한다(routes.ts 되살리기).
       if (await nodeSessionGone(place.id,session)) { await back(next.id,"session-gone-restorable"); return; }
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
-      const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
-      const unsent=sent!==true && sent.sent===false;
+      const failed=await sendToNode(place.id,session,String(next.text)).then(()=>null,(e:Error)=>e);
+      // 없앤 대화 모드로 열린 대화는 다시 해도 받지 못한다. 중앙의 배달자처럼 실패로 알리고 다음 말로 넘어간다.
+      const status=!failed ? "delivered" : failed.message===CHAT_MODE_GONE ? "failed" : rpcMaybeSent(failed) ? "sent" : "queued";
       await dataStores.agents(itemsPool).query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
-        [next.id,sent===true?"delivered":unsent?"queued":"sent",sent===true?null:sent.message.slice(0,200)]);
-      if (sent!==true) return;
+        [next.id,status,failed?.message.slice(0,200) ?? null]);
+      if (failed && status!=="failed") return;
     }
   })().finally(()=>delivering.delete(session));
   delivering.set(session,job);
