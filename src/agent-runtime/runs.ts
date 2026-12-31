@@ -13,6 +13,7 @@
 //
 //  «맡겼다» 와 «끝났다» 를 가른다: 세션에 글을 넣은 것은 delivered 다. 그 세션이 언제 끝냈는지는 세션의 상태(running · waiting · idle)로 본다.
 import { HttpError } from "../http-error.js";
+import { preferencesFor, requestMessage, requestPreferences } from "./entry-settings.js";
 
 export type RunSource = "conversation" | "ai" | "job" | "node" | "app_job" | "session";
 export type RunKind = "agent" | "one_shot" | "server_work" | "session";
@@ -155,13 +156,13 @@ export async function cancelRun(ref: string, d: RunsDeps): Promise<RunInfo> {
   return ENDED.has(after.state) || after.state === "idle" ? after : { ...after, state: "stopping", can: { ...after.can, cancel: "이미 멈추는 중입니다" } };
 }
 
-export async function sayToRun(ref: string, text: string, d: RunsDeps): Promise<RunInfo> {
+export async function sayToRun(ref: string, text: string, d: RunsDeps, once?: unknown): Promise<RunInfo> {
   const { source, id } = parseRef(ref);
   if (!text.trim()) throw refuse(400, "bad_input", "보낼 말이 비었습니다");
   const now = await getRun(ref, d);
   if (now.can.say !== true) throw refuse(409, "cannot_say", now.can.say);
   if (source !== "session") throw refuse(409, "cannot_say", NO_LIVE_INPUT);
-  await d.session.say(id, text);
+  await d.session.say(id, requestMessage(text, preferencesFor(requestPreferences, once)));   // 대화 입력창과 같은 방식으로 그 말에만 붙인다
   return { ...now, state: "delivered", note: "세션에 글을 넣었습니다. 일을 끝냈다는 뜻이 아닙니다 — run_get 으로 상태를 봅니다" };
 }
 

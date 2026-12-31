@@ -268,11 +268,15 @@ try {
   await sql(`INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, record_agent, app_id, mcp_token_hash)
     VALUES ('running', $1, 'api_key', '/work/apps/s4-app', 'p', 600, 'id-s4', 's4-app', $2)`, [SPONSOR, N2_HASH]);
   const stampedUser = (appId) => ({ ...appUser(appId), tokenHashPrefix: N2_HASH.slice(0, 16) });
+  //  옛 담당 앱은 부팅의 이전 절차가 요청 목록으로 옮긴다. 판정은 그 목록과 구성원 신원만 본다(#6933).
+  const { migrateAgentRequesters } = await import(D + "/v6/schema/record.js");
+  const from = async (app) => { await sql(`UPDATE agent SET app_id = $1, requesters = NULL WHERE key = 'id-s4'`, [app]); await migrateAgentRequesters(itemsPool); };
+  await from("s4-app");
   const n2 = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-moved' WHERE key = 'id-s4'`);
+  await from("s4-moved");
   const n2moved = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-app' WHERE key = 'id-s4'`);
-  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱으로 옮겼으면 거절",
+  await from("s4-app");
+  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱의 요청만 받게 됐으면 거절",
     !!(await linkOf("id-s4")) && n2.out?.agent === "id-s4" && n2moved.code === "forbidden", { n2: n2.out?.agent ?? n2, moved: n2moved });
 
   // ── S11 팀으로 들어온 관리 권한 ──
@@ -418,6 +422,13 @@ try {
   const names = { plain: await listDashMembers(), withAgents: await listDashMembers({ agents: true }) };
   chk("F10 이름 맵 — 기본은 사람만 · agents=1 이면 에이전트 구성원(kind agent)도",
     !names.plain.some((m) => m.id === "agent-id-a") && names.withAgents.some((m) => m.id === "agent-id-a" && m.kind === "agent" && m.display_name === "에이전트 가"), names.withAgents.map((m) => m.id));
+  //  새로 맡길 수 있는 상대만 고르게 하는 값이다 — 멈추거나 물러난 에이전트의 이름은 지난 기록에 필요해 계속 싣는다.
+  const listed = async () => (await listDashMembers({ agents: true })).find((m) => m.id === "agent-id-a");
+  const stages = {};
+  for (const stage of ["paused", "retired", "working"]) { await define({ key: "id-a", stage }); stages[stage] = await listed(); }
+  chk("F10a 이름 맵 — 멈춤 · 물러남이면 active 가 false · 되살리면 true · 이름은 계속 싣고 사람에게는 붙이지 않는다",
+    stages.paused?.active === false && stages.retired?.active === false && stages.working?.active === true && stages.retired?.display_name === "에이전트 가"
+      && names.withAgents.filter((m) => m.kind !== "agent").every((m) => !("active" in m)), stages);
 
   // ── W2 · W1 롤 창 ──
   await sql(`ALTER TABLE agent RENAME COLUMN requesters TO requesters_gone`);

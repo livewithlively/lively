@@ -17,13 +17,14 @@
 import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
-import { itemsPool } from "../db/client.js";
+import { itemsPool, type Db } from "../db/client.js";
 import type { UndoSessionCarry } from "../sessions/gateway-capabilities.js";
 import { getApp, getActiveGrant, type OrgApp, type AppGrantRow } from "../org/store/apps.js";
 import { getSessionState } from "../sessions/session-state.js";
 import { getOpt } from "../terminal/tmux-exec.js";
 import { decideAppTool } from "./principal.js";
 import { canSeeApp } from "./visibility.js";
+import { PRODUCT_KEYS } from "./product-keys.js";
 import { publishNotify, type NotifyAppEvent } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
 
@@ -51,6 +52,13 @@ export async function listAttachedApps(sessionId: string): Promise<SessionAppRow
   return r.rows.map(rowOf);
 }
 
+/** 이 대화를 연 앱. 앱이 연 대화는 따로 붙이지 않아도 그 앱에 연결돼 있고 그 앱의 도구만 쓴다. */
+export async function openerApp(sessionId: string): Promise<{ id: string; title: string } | null> {
+  const r = await itemsPool.query<{ id: string; title: string }>(`SELECT s.app_id AS id, COALESCE(a.title, s.app_id) AS title
+    FROM org_session_state s LEFT JOIN org_app a ON a.id=s.app_id WHERE s.id=$1 AND s.app_id IS NOT NULL`, [sessionId]);
+  return r.rows[0] ?? null;
+}
+
 /**
  * 붙인다 — 이미 붙어 있으면 그대로(멱등), 뗐던 것이면 되살린다. 돌려주는 값 = 이번에 새로 붙었나(또는 붙인 사람이 바뀌었나).
  *  #4684 — 붙어 있는 것을 **다른 사람**이 다시 붙이면 붙인 사람을 그 사람으로 바꾼다. 앱 폴더는 붙인 사람의 동의를 근거로 하므로(
@@ -68,8 +76,34 @@ export async function attachAppRow(sessionId: string, appId: string, memberId: s
   return (r.rowCount ?? 0) > 0;
 }
 
-/** 뗀다. 돌려주는 값 = 붙어 있던 것을 이번에 뗐나(이미 떼어져 있었으면 false). */
-export async function detachAppRow(sessionId: string, appId: string): Promise<boolean> {
+/**
+ * 이 대화에서 끈 기본 앱. 기본 앱은 붙이지 않아도 쓰므로 «끔» 만 뗀 기록으로 남긴다. 도구·훅·스킬 판정은 뗀 앱과 같다
+ *  (agent-runtime/session-asset-access.ts currentConnections).
+ */
+export async function listProductsOff(sessionId: string, db: Db = itemsPool): Promise<string[]> {
+  const r = await db.query(
+    `SELECT app_id FROM org_session_app WHERE session_id=$1 AND detached_at IS NOT NULL AND app_id=ANY($2::text[]) ORDER BY app_id`,
+    [sessionId, PRODUCT_KEYS]);
+  return r.rows.map((x) => String(x.app_id));
+}
+
+/** 끈 목록을 이 값으로 맞춘다. 목록에서 빠진 기본 앱은 기록을 지워 원래대로 쓴다 — 동의나 연결을 만들지 않는다. */
+export async function saveProductsOff(db: Db, sessionId: string, memberId: string, off: readonly string[]): Promise<void> {
+  await dataStores.agents(db).query(
+    `DELETE FROM org_session_app WHERE session_id=$1 AND detached_at IS NOT NULL AND app_id=ANY($2::text[]) AND NOT (app_id=ANY($3::text[]))`,
+    [sessionId, PRODUCT_KEYS, off]);
+  for (const id of new Set(off)) await detachAppRow(sessionId, id, memberId, db);
+}
+
+/** 뗀다. 돌려주는 값 = 붙어 있던 것을 이번에 뗐나(이미 떼어져 있었으면 false). productBy — 기본 앱을 끄는 사람. 붙인 적이 없어도 끈 기록을 남긴다. */
+export async function detachAppRow(sessionId: string, appId: string, productBy?: string, db: Db = itemsPool): Promise<boolean> {
+  if (productBy) {
+    const off = await dataStores.agents(db).query(
+      `INSERT INTO org_session_app(session_id, app_id, member_id, detached_at) VALUES($1,$2,$3,now())
+       ON CONFLICT (tenant_id, session_id, app_id) DO UPDATE SET detached_at=now() WHERE org_session_app.detached_at IS NULL
+       RETURNING app_id`, [sessionId, appId, productBy]);
+    return (off.rowCount ?? 0) > 0;
+  }
   const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_app SET detached_at=now() WHERE session_id=$1 AND app_id=$2 AND detached_at IS NULL`, [sessionId, appId]);
   return (r.rowCount ?? 0) > 0;
@@ -88,26 +122,28 @@ export async function pruneSessionApps(appId: string): Promise<string[]> {
  * 새 id 복원 때 옛 세션의 **지금 붙은** 앱을 새 세션으로 넘긴다(#4684). 붙인 사람·시각은 그대로 옮긴다(누가 붙였나가 동의 판정의
  *  재료다). 새 세션에 이미 있는 행은 건드리지 않는다. 옛 행은 남긴다 — 승계가 실패해 옛 id 를 다시 복원할 때의 재료다
  *  (routes 복원의 «확인됐을 때만 옛 행을 정리» 와 같은 규율). 돌려주는 값 = 넘긴 행 수.
+ *  이 대화에서 끈 기본 앱도 끈 채로 넘긴다(수에는 넣지 않는다).
  */
 export async function carrySessionApps(fromId: string, toId: string, undo?: UndoSessionCarry[]): Promise<number> {
   if (!fromId || !toId || fromId === toId) return 0;
   // ON CONFLICT 타깃에 tenant_id — attachAppRow 와 같은 규약(ensureTenantColumn 이 PK 를 (tenant_id, session_id, app_id)로 재작성한다).
   const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_app(session_id, app_id, member_id, attached_at, detached_at)
-       SELECT $2, app_id, member_id, attached_at, NULL FROM org_session_app WHERE session_id=$1 AND detached_at IS NULL
+       SELECT $2, app_id, member_id, attached_at, detached_at FROM org_session_app
+        WHERE session_id=$1 AND (detached_at IS NULL OR app_id=ANY($3::text[]))
      ON CONFLICT (tenant_id, session_id, app_id) DO NOTHING
-     ${undo ? "RETURNING tenant_id, app_id, xmin::text AS version" : ""}`, [fromId, toId]);
+     RETURNING tenant_id, app_id, xmin::text AS version, detached_at IS NULL AS live`, [fromId, toId, PRODUCT_KEYS]);
   if (undo && r.rows.length) {
     // INSERT가 실제 추가한 행만 대상이다. 같은 키에 누군가 다시 붙였으면 xmin이 달라진다.
     const added = JSON.stringify(r.rows);
     undo.push(async () => {
       await dataStores.agents(itemsPool).query(
-        `DELETE FROM org_session_app a USING jsonb_to_recordset($2::jsonb) AS saved(tenant_id uuid, app_id text, version text)
+        `DELETE FROM org_session_app a USING jsonb_to_recordset($2::jsonb) AS saved(tenant_id uuid, app_id text, version text, live boolean)
          WHERE a.session_id=$1 AND a.tenant_id=saved.tenant_id AND a.app_id=saved.app_id
-           AND a.xmin::text=saved.version AND a.detached_at IS NULL`, [toId, added]);
+           AND a.xmin::text=saved.version AND (a.detached_at IS NULL)=saved.live`, [toId, added]);
     });
   }
-  return r.rowCount ?? 0;
+  return r.rows.filter((x) => x.live).length;
 }
 
 /**
@@ -310,7 +346,7 @@ export async function requireAttachedApp(
   } else if (attached.length === 1) {
     appId = attached[0].app_id;
   } else if (!attached.length) {
-    throw new HttpError(403, "이 세션에 붙은 앱이 없습니다 — store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 씁니다. 사람에게 앱을 붙일지 물어보세요");
+    throw new HttpError(403, "이 세션에 붙은 앱이 없습니다. store_* 는 앱 화면, 앱이 연 대화, 앱이 붙은 세션에서만 씁니다. 사람에게 앱을 붙일지 물어보세요");
   } else {
     throw new HttpError(400, `이 세션에 앱이 여럿 붙어 있습니다(${attached.map((a) => a.app_id).join(", ")}) — app_id 를 지정하세요`);
   }

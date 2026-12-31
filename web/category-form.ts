@@ -27,8 +27,8 @@ function saveRepos(categoryId, repos) {
 //  들어가지 않는다. 있는 이유는 하나다 — 카테고리가 10개를 넘으면 한눈에 구조가 안 보인다.
 //  그래서 묶음이 틀려도 지식은 한 건도 안 움직인다(화면에서 한 칸 옆에 보일 뿐이다).
 //
-//  ⚠ 계약(타입·조회·고르는 칸)이 **여기 한 벌만** 사는 이유: 소비자가 셋인데(분류체계 탭 web/categories.ts ·
-//   WIKI 사이드바 web/wiki-side.ts · 이 폼) 그중 아무도 되짚지 않는 리프가 이 파일이다.
+//  ⚠ 계약(타입·조회·고르는 칸)이 **여기 한 벌만** 사는 이유: 소비자가 셋인데(분류 화면 web/categories.ts ·
+//   사이드바 web/v2/side.ts · 이 폼) 그중 아무도 되짚지 않는 리프가 이 파일이다.
 //   categories.ts 가 쥐면 categories → category-form → categories 로 순환이 된다.
 interface CatGroup {
   id?: number;

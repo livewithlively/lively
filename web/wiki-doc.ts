@@ -5,7 +5,7 @@
 //  · 시그니처 = 민트 틱: 사람 저작만 표식(AI 무표식·미러 회색 링) — 칩 더미의 구조적 대체.
 //  · 피크: 기존 &peek= URL 계약 그대로(뒤로가기=닫힘·딥링크 복원) + ↑↓ 목록 순회 + 좁은 화면은 페이지 이동.
 //  · 드래프트(#/knowledge/new): 만들기 버튼 없음 — 제목+분류가 서면 2초 유휴 자동 생성 → #/k 로 replaceState 승격.
-//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-side/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
+//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
 import { ICONS } from './lib/icon-paths.js';
 import { absTime, api, busy, el, errorNote, relTime, renderMarkdown, safeHref, sv, toast } from './core.js';
 import { skeleton } from './learn.js';
@@ -23,6 +23,7 @@ import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
 import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
+import { trashHref } from './lib/product-routes.js';
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
 import { touchText } from './lib/touch-only.js';
 
@@ -63,8 +64,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         el('div', { class: 'wk-doc-missing-title', text: '문서를 찾을 수 없습니다' }),
         el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있습니다.' }),
         el('div', { class: 'wk-doc-missing-actions' },
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 위키 홈' }),
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', glyph: '🗑 휴지통' }))));
+          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 지식 홈' }),
+          el('a', { class: 'btn btn-ghost btn-sm', href: trashHref('knowledge'), glyph: '🗑 휴지통' }))));
       return;
     }
     container.replaceChildren(errorNote(e, '문서를 불러오지 못했습니다'));
@@ -88,7 +89,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   // ── 폴리오 — mono 한 줄 러닝헤드: [카테고리] › [조상 폴더…] › 현재. 슬러그(파일명) 비노출. ──
   const cat = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected')[0] || null;
   const crumbs = el('nav', { class: 'wk-folio-crumbs', 'aria-label': '문서 위치' });
-  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }));
+  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }));
   if (cat) {
     crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
       el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(cat.category_id), text: cat.name || cat.key }));
@@ -853,7 +854,7 @@ async function renderWikiDraft(view, params) {
 
   // 폴리오 — '새 페이지'(생성되면 브레드크럼으로 교체) + 저장칩.
   const crumbs = el('nav', { class: 'wk-folio-crumbs' },
-    el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
+    el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }),
     el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'wk-crumb wk-crumb-cur', text: '새 페이지' }));
 
@@ -968,7 +969,7 @@ async function renderWikiDraft(view, params) {
         // URL 승격 — 뒤로가기 히스토리 오염 없이 이 화면이 곧 문서 페이지가 된다.
         history.replaceState(null, '', '#/k/' + encodeURIComponent(created.name));
         crumbs.replaceChildren(
-          el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
+          el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
           el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(String((created.categories && created.categories[0] && created.categories[0].category_id) || '')), text: catName || catKey }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),

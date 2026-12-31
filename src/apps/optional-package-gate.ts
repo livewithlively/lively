@@ -37,7 +37,8 @@ export function createOptionalAppGate(on: Switch) {
   for (const spec of Object.values(owners)) {
     if (!spec.packageKey) {
       if ("dataOwner" in spec && spec.dataOwner === "core:runtime") for (const name of spec.features) {
-        if (/^(preview_env_|repo_|stack_profile_)/.test(name)) bind("previews", name);
+        // 저장소 등록과 조회는 미리보기를 쓰지 않는 웍스에도 필요하다. 권한만 검사한다.
+        if (/^(preview_env_|stack_profile_)/.test(name)) bind("previews", name);
       }
       continue;
     }

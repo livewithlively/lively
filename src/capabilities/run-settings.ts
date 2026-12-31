@@ -24,10 +24,10 @@ function parse<T extends z.ZodRawShape>(shape: T, raw: unknown) {
 const sessionId = z.string().trim().min(1).max(128).regex(/^[A-Za-z0-9._-]+$/);
 const agentId=z.string().trim().min(1).max(40);
 const workKey=z.string().trim().min(1).max(80);
-const fetchShape = { session_id:sessionId.optional(), agent_key:agentId.optional(),duty:workKey.optional(),trigger:workKey.optional(),fields: z.boolean().optional().describe("설정 항목과 각 층에서 바꿀 수 있는 범위를 함께 받습니다.") };
+const fetchShape = { session_id:sessionId.optional(), agent_key:agentId.optional(),duty:workKey.optional(),trigger:workKey.optional(),fields: z.boolean().optional().describe("설정 항목 전체와 일곱 층의 규칙, 정하지 않은 항목의 까닭까지 받습니다. 여기서 바꾸지 않는 항목은 elsewhere에 정하는 곳(by)과 바꾸는 요청(change)을 적습니다. state가 unsupported이면 아직 지원하지 않습니다. 생략하면 적용된 값과 지금 바꿀 수 있는 항목만 받습니다.") };
 const get: Capability = {
   name: "run_settings", title: "실행 안내문 조회", scope: "memory",
-  description: "공통 안내문과 현재 판을 조회합니다. session_id 또는 agent_key와 선택한 duty·trigger로 저장된 설정과 변경 범위를 확인합니다. fields를 켜면 일곱 층의 규칙과 항목별 저장 요청을 함께 받습니다.",
+  description: "공통 안내문과 현재 판을 조회합니다. session_id 또는 agent_key와 선택한 duty·trigger로 저장된 설정과 변경 범위를 확인합니다. work.settings는 실제로 적용되는 값이고 changes는 지금 바꿀 수 있는 항목과 그 저장 요청(operation)·값을 넣을 자리(path)입니다. 이미 열린 본인 대화에서 이번 요청에만 쓸 답변 방식은 run_say의 request_settings로 보냅니다. 항목 전체와 일곱 층의 규칙은 fields를 켠 때만 받습니다.",
   input: fetchShape, strictInput: true, expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/run-settings"], parse: req => {
     const q = req.query ?? {};
     return parse(fetchShape, { ...q, fields: q.fields === "1" || q.fields === "true" ? true : q.fields === "0" || q.fields === "false" ? false : q.fields });
@@ -42,18 +42,19 @@ const get: Capability = {
     const restriction=operationRestrictions(user,ctx);
     const view = session_id ? (await (await import("../agent-runtime/session-settings.js")).currentSessionSettings(user,session_id)).view : null;
     const session = view && await restriction(changeSession.name) ? {...view,editable:false,assets_editable:false} : view;
-    const work=agent_key ? await (await import("../agent-runtime/settings-work.js")).storedWorkSettings(user,ctx,{agent_key,duty,trigger}) : null;
+    const stored=agent_key ? await (await import("../agent-runtime/settings-work.js")).storedWorkSettings(user,ctx,{agent_key,duty,trigger}) : null;
+    const work=stored && !fields ? {...stored,settings:(await import("../agent-runtime/settings-evaluation.js")).decidedSettings(stored.settings)} : stored;
     const editable=canEdit(user) && !await restriction(save.name);
     const result={...await readGuide(),...(session ? {session}:{}),...(work ? {work}:{}),editable};
-    if(!fields) return result;
-    const {settingsControls}=await import("../agent-runtime/settings-controls.js");
+    const {settingsControls,editableSettings}=await import("../agent-runtime/settings-controls.js");
     const controls=settingsControls({
       workspace:editable,
+      ...(session ? {} : {limits:!await restriction("agent_job_limits_set"),timezone:!await restriction("org_update_profile")}),
       ...(!work && !session ? {create:!user.entrustedBy && !user.run && !await restriction(create.name)} : {}),
-      ...(session ? {session:{editable:session.editable,assets:session.assets_editable}} : {}),
+      ...(session ? {session:{editable:session.editable,assets:session.assets_editable,say:!await restriction("run_say")}} : {}),
       ...(work ? {work:work.editable}:{}),
     });
-    return {...result,layers:SETTING_LAYERS,fields:controls};
+    return fields ? {...result,layers:SETTING_LAYERS,fields:controls} : {...result,changes:editableSettings(controls)};
   },
 };
 const save: Capability = {
@@ -77,6 +78,7 @@ const simulation = z.object({
     scheduled: z.boolean().optional().describe("전체 앱의 정기 수집을 가정합니다. app과 due_only는 함께 지정할 수 없습니다."),
   }).strict().optional(),
   trigger:workKey.optional(), sample:signalSample.optional(), delegate:delegateOptions.optional(),
+  cron_id:z.string().trim().min(1).max(64).optional().describe("purpose=schedule에서 cron_list의 agent_headless 예약 번호입니다. 지금 실행할 차례라고 가정합니다."),
   session_id:sessionId.optional(), agent_key:agentId.optional(),
   duty:workKey.optional(), harness:interactiveHarness.optional(),
   read_only:z.boolean().optional(), model:z.string().trim().min(1).max(128).optional(), effort:z.string().trim().min(1).max(20).optional(),

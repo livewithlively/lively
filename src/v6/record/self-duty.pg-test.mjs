@@ -18,6 +18,8 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   const change = { agent: key, duty: "news", reason: "새 소식도 정리한다", patch: { title: "새 소식", task_md: "팀의 새 소식을 모아 정리한다", cron: "0 9 * * 2", enabled: true } };
   const start = await list(), initial = await jobs();
   chk("설정 조회는 판과 자기 업무를 보여 준다", !!start?.revision && start?.duties?.[0]?.key === "audit");
+  chk("예약이 있는 업무는 다음 시각을 함께 보여 준다", Date.parse(start?.schedule?.audit?.next_at) > Date.now()
+    && start.schedule.audit.last_at === null && start.schedule.audit.stopped === false, JSON.stringify(start?.schedule));
   const checkApply = (name, ctx) => attempt(() => inW(W1, () =>
     record.call(name, ctx, { ...change, revision: beforeRev, apply: true })));
   const beforeRev = (await list()).revision;
@@ -123,6 +125,8 @@ await policyWorld("duty_self", async ({ W1, P, inW, callIt, chk, define, open, s
   // 업무를 보관하거나 예약을 떼어 자동 정지 상태까지 지우지 않는다.
   const audit="agent:writer:audit";
   await sql(W1,"UPDATE org_cron SET enabled=false,fail_streak=5,auto_disabled_at=now() WHERE id=$1",[audit]);
+  const halted=(await list()).schedule?.audit;
+  chk("연속 실패로 멈춘 예약은 다음 시각 없이 멈췄다고 보여 준다",halted?.stopped===true && halted.next_at===null,JSON.stringify(halted));
   const hold=await set({cron:""},{duty:"audit",revision:(await list()).revision});
   const blocked=await sql(W1,"SELECT enabled,auto_disabled_at IS NOT NULL AS stopped FROM org_cron WHERE id=$1",[audit]);
   chk("실패로 멈춘 예약을 떼었다 붙여 다시 켤 때는 담당자의 확인을 기다린다",

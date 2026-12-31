@@ -14,9 +14,10 @@ import { toolAllowed } from "../apps/grant.js";
 import { bumpSessionContext, confirmSessionAgent, detachSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
   resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
-import { applySessionPatch, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
+import { applySessionPatch, splitChoices, type SessionChoices, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
+import { listProductsOff, saveProductsOff } from "../apps/session-apps.js";
 import { allowedAssets, appState, liveAssets, prepared, verifySwitch } from "./session-assets.js";
-import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
+import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
 import { productAssetOwner } from "../apps/provider.js";
 import { boundTools, denied, getStored, matchesInstallation, workspace, type Stored } from "./session-asset-access.js";
 
@@ -24,6 +25,7 @@ const stale = () => new HttpError(409,"이 대화의 설정이 바뀌었습니�
 const fileKinds = ["skills","commands","subagents"] as const;
 const selectionKey = {skill:"skills",command:"commands",subagent:"subagents",hook:"hooks"} as const;
 const sorted = (v?:readonly string[]) => v && JSON.stringify([...new Set(v)].sort());
+const withOff = (selection:AssetSelection,off:string[]):SessionChoices => off.length ? {...selection,apps_off:off} : selection;
 const sameFiles = (a:Stored | null,b:Stored) => fileKinds.every(k => sorted(a?.selection[k]) === sorted(b.selection[k]))
   && !(a?.applied.active ?? []).some(x => x.kind !== "hook" && !b.applied.active.some(y => sameSessionAsset(x,y)))
   && !b.applied.active.some(x => x.kind !== "hook" && !a?.applied.active.some(y => sameSessionAsset(x,y)));
@@ -35,34 +37,42 @@ export async function currentSessionSettings(user:LivelyUser,id:string) {
   const [state,member] = await Promise.all([getSessionState(id),getMember(user.userId)]);
   if (state?.owner !== user.userId || member?.state !== "active" || state.app_id || state.incognito || state.read_only ||
     state.superseded_by || state.exited_at || state.discovered || state.harness === "shell" || state.kind && !["human","auxiliary"].includes(state.kind)) throw denied();
-  const [saved,old,agentKey] = await Promise.all([readPreferences(id,state.owner),getStored(id),effectiveSessionAgentOf(id,state.owner)]);
+  const [saved,old,agentKey,off] = await Promise.all([readPreferences(id,state.owner),getStored(id),effectiveSessionAgentOf(id,state.owner),listProductsOff(id)]);
   if (old && (old.ended || old.memberId !== state.owner || old.appId || old.harness !== state.harness)) throw denied();
   return {state,old,agentKey,view:{
-    editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:old?.selection ?? {},
+    editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(old?.selection ?? {},off),
     restart_required:old?.applied.restartRequired === true,
   }};
 }
 
 interface SessionChange {
-  session_id:string; revision:string; session_assets?:SessionPatch<AssetSelection>; session_settings?:SessionPatch<SessionPreferences>;
+  session_id:string; revision:string; session_assets?:SessionPatch<SessionChoices>; session_settings?:SessionPatch<SessionPreferences>;
 }
 
 /** 활성 세션에서 보낸 요청은 처음 받은 범위만 좁힐 수 있다. 웹에서 사람이 다시 고를 때도 현 권한을 모두 재검사한다. */
-export function assertWithinSession(previous:AssetSelection,next:AssetSelection) {
+export function assertWithinSession(previous:SessionChoices,next:SessionChoices) {
   for (const [key,ids] of Object.entries(previous)) {
-    const choice = next[key as keyof AssetSelection];
+    const choice = next[key as keyof SessionChoices];
+    // 사람이 끈 기본 앱을 대화 안에서 다시 켜지 못한다.
+    if (key === "apps_off") {
+      if (ids.some(id => !choice?.includes(id))) throw denied();
+      continue;
+    }
     if (!choice || choice.some(id => key === "tools" ? !toolAllowed(ids,id) : !ids.includes(id))) throw denied();
   }
 }
 
-export async function assertChildScope(user:LivelyUser,next:AssetSelection = {}) {
+/** 대화 안에서 새로 여는 대화의 범위. 원래 대화에서 끈 기본 앱은 새 대화에서도 꺼 둔다. */
+export async function assertChildScope(user:LivelyUser,next:SessionChoices = {}):Promise<SessionChoices> {
   const credential=user.sessionCredential;
-  if (!credential) return;
+  if (!credential) return next;
   if (credential.workspaceId!==workspace() || credential.purpose!=="mcp" || user.appId || user.appServer || user.entrustedBy || user.run) throw denied();
   const parent=await getStored(credential.sessionId);
-  if(!parent) return;
+  if(!parent) return next;
   if(parent.ended || parent.applied.agentHandoff || parent.memberId!==user.userId || parent.appId) throw denied();
   assertWithinSession(parent.selection,next);
+  const off=await listProductsOff(parent.sessionId);
+  return off.length ? {...next,apps_off:[...new Set([...next.apps_off ?? [],...off])]} : next;
 }
 
 export function selectSessionAssets(old:Stored | null,available:Awaited<ReturnType<typeof allowedAssets>>,selection:AssetSelection,harness:string,refresh:boolean) {
@@ -81,8 +91,9 @@ export function selectSessionAssets(old:Stored | null,available:Awaited<ReturnTy
 }
 
 async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string|null,old:Stored|null,
-  selection:AssetSelection,refresh:boolean,undo=false) {
+  selection:AssetSelection,off:readonly string[],refresh:boolean,undo=false) {
   if ((old?.ended && !undo) || !await supportsSessionCredentials()) throw denied();
+  if (off.length && !refresh && !supportsSessionIsolation(harness)) throw new HttpError(400,sessionIsolationReason);
   const memberId=user.userId;
   if (selection.tools?.length && !refresh) {
     const {sessionToolNames}=await import("../capabilities/operation-catalog.js");
@@ -93,7 +104,7 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
   const installed = await appInstallations(apps);
   if (installed.length !== apps.length) throw denied();
   if (old && installed.some(app=>old.selection.apps?.includes(app.id) && !matchesInstallation(old,app))) throw denied();
-  const available = await allowedAssets({ memberId,agentKey,harness,selection });
+  const available = await allowedAssets({ memberId,agentKey,harness,selection,off });
   const row:Stored = {
     sessionId:id, memberId, workspaceId:workspace(), runId:old?.runId ?? "session:"+id, revision:old?.revision ?? "0",
     harness, agentKey, appId:null, ended:!!old?.ended, selection, applied:selectSessionAssets(old,available,selection,harness,refresh),
@@ -114,9 +125,9 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
 }
 
 export async function previewSessionAssets(user:LivelyUser,id:string,harness:string,agent:string|null,
-  previous:Stored|null,selection:AssetSelection) {
-  if(user.sessionCredential) await assertChildScope(user,selection);
-  const row=await reselect(user,id,harness,agent,previous,selection,false);
+  previous:Stored|null,choices:SessionChoices) {
+  const {selection,off}=splitChoices(user.sessionCredential ? await assertChildScope(user,choices) : choices);
+  const row=await reselect(user,id,harness,agent,previous,selection,off,false);
   const included:AssetSelection={};
   for(const key of ["skills","subagents","commands","hooks"] as const){
     const ids=row.applied.active.filter(a=>selectionKey[a.kind]===key).map(a=>a.id);
@@ -127,7 +138,7 @@ export async function previewSessionAssets(user:LivelyUser,id:string,harness:str
     kind,id,required:!!required,
     app:source.startsWith("app:") ? source.slice(4) : source==="workspace" ? productAssetOwner(kind,id) ?? undefined : undefined,
   }));
-  return {included,sources,bound:await boundTools(row,user,null,selection.apps),
+  return {included,sources,off,bound:await boundTools(row,user,null,{apps:selection.apps,off}),
     restartRequired:!!previous && !!row.applied.restartRequired};
 }
 
@@ -176,15 +187,17 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
   const {session_id:id,session_settings:settings,session_assets:assets}=change;
   const {state,agentKey,view,old}=await currentSessionSettings(user,id);
   if (view.revision!==change.revision) throw stale();
-  const selection=applySessionPatch<AssetSelection>(view.session_assets,assets);
-  if (user.sessionCredential) assertWithinSession(view.session_assets,selection);
-  const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,false) : old;
+  const choices=applySessionPatch<SessionChoices>(view.session_assets,assets);
+  if (user.sessionCredential) assertWithinSession(view.session_assets,choices);
+  const {selection,off}=splitChoices(choices);
+  const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,off,false) : old;
   const saved=await withTx(async db=>{
     const owned=await lockConversation(db,id);
     if (owned?.owner!==state.owner || owned.harness!==state.harness) throw denied();
     const prior=await readPreferences(id,state.owner,db);
     if(prior.revision!==change.revision) throw stale();
     if(assets && row) await storeSelection(db,old,row,assets.apps!==undefined);
+    if(assets?.apps_off!==undefined) await saveProductsOff(db,id,state.owner,off);
     return savePreferences(db,id,state.owner,prior.revision,applySessionPatch(prior.values,settings));
   });
   forgetSessionAgentSection(id,state.owner);
@@ -192,7 +205,7 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
     const {syncSessionAppFolders}=await import("../apps/session-app-folders.js");
     await syncSessionAppFolders(id);
   }
-  return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:selection,restart_required:!!row?.applied.restartRequired};
+  return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(selection,off),restart_required:!!row?.applied.restartRequired};
 }
 
 /** 담당을 바꾸는 동안에도 화면 편집과 같은 순서로 대화와 설정을 잠근다.
@@ -232,7 +245,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
   // 새 하네스의 설정과 필수 훅은 보통의 재개 절차에서 다시 판정한다.
   const switched=undo && pending.prepared && old && initial && old.harness!==initial.harness;
   const row=initial && previous!==assigned
-    ? await reselect(user,id,switched ? old.harness : initial.harness,assigned,old,{...old?.selection},true,undo) : null;
+    ? await reselect(user,id,switched ? old.harness : initial.harness,assigned,old,{...old?.selection},await listProductsOff(id),true,undo) : null;
   // 끝났다는 보고 없이 실행 중으로 남은 요청은 하네스가 쉬는 것을 확인해 먼저 닫는다. 컴퓨터의 답을 기다리는 동안 잠금을 쥐지 않는다.
   if (row) await (await import("./execution-watch.js")).settleTurns(id,member);
   const result=await withTx(async db=>{

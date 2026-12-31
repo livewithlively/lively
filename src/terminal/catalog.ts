@@ -783,7 +783,7 @@ export interface CreateInput {
   sessionSettings?: import("../agent-runtime/entry-settings.js").SessionPreferences;
   requestSettings?: import("../agent-runtime/entry-settings.js").RequestPreferences;
   /** 대화에서 선택한 자산의 이름. 서버가 배정한 실제 범위는 assetScope로만 전달한다. */
-  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "tools", string[]>>;
+  sessionAssets?: Partial<Record<"skills" | "hooks" | "subagents" | "commands" | "apps" | "apps_off" | "tools", string[]>>;
   creationOrigin?: import("../sessions/session-creation.js").SessionCreationOrigin;
   // #2162 — **이 세션을 누가·무엇을 위해 여나.** 필수다: 새 세션 경로를 만들며 종류를 잊으면 컴파일이 안 된다.
   //  종전엔 종류 신호가 서버(managed·loginFor·appId)와 훅(env)으로 갈라져 겹치지도 이어지지도 않았고,

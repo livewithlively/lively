@@ -2055,14 +2055,15 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     logger.info({ id, requester: me, owner, node: nodeId || null }, "세션 나가기");
     res.json({ ok: true, invites_left: next.length });
   }));
-  // 담당 교체 후 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
+  // 담당이나 대화 설정을 바꾼 뒤의 ‘다시 열기’만 복원·담당 변경과 같은 줄에 세운다. 노드 응답을 기다리는 동안 DB 잠금은 잡지 않는다.
   const guardHandoff = (close: Parameters<typeof wrap>[0]): Parameters<typeof wrap>[0] => async (req, res) => {
-    if (req.query.handoff !== "1") return close(req, res);
-    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "새 담당에게 넘기려면 먼저 대화를 보관해 주세요.");
+    const handoff = req.query.handoff === "1", restart = !handoff && req.query.restart === "1";
+    if (!handoff && !restart) return close(req, res);
+    if (req.query.reclaim !== "1" && req.query.reclaim !== "true") throw new HttpError(409, "대화를 다시 열려면 먼저 보관해 주세요.");
     return restoreSerial.run(sessionEditKey(req), async () => {
       const me = idOf(userOf(req));
       await (await import("../agent-runtime/execution-watch.js")).settleTurns(req.params.id, me);
-      await requireHandoffReclaim(req.params.id, me, req.query.agent);
+      await requireHandoffReclaim(req.params.id, me, req.query.agent, restart);
       return close(req, res);
     });
   };
@@ -2560,6 +2561,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // 노드 복원은 중앙 복원의 인스턴스 등록·치움 승계 단계를 지나지 않는다.
       if (carried) await carrySessionParticipation(id, session.id).catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 대화 참여 승계 실패"));
       if (carried) await carryAsksToRestored(id, session.id);   // #5713 열린 요청도 새 id 로
+      // 앱이 연 대화는 실행 범위를 따로 저장하지 않으므로 위의 승계를 지나지 않는다.
+      if (carried && input.appId) await import("../v6/record/session-agent.js").then((m) => m.carrySessionAgents(id, session.id))
+        .catch((e) => logger.warn({ err: e, id, newId: session.id }, "restore(node): 담당 승계 실패"));
       //  컴퓨터를 바꾸는 동안 받아 둔 말이 바꾸지 못하고 옛 id 의 줄에 남아 있을 수 있다(box-live deliverQueued). 새 id 로 넘기고 그 컴퓨터로 전한다.
       try {
         const [{ carryOutbox }, { deliverQueued }] = await Promise.all([import("../sessions/session-outbox.js"), import("../agent-runtime/box-live.js")]);

@@ -1,11 +1,12 @@
 // admin-automation.ts: 자동화의 두 화면(#6702). 예약(cron)과 항상 켜 두는 AI(managed session).
 //  예약은 «언제 · 무엇을», 항상 켜 두는 AI 는 «어디서 · 누구로» 다. 예약의 몇몇 일은 켜 둔 AI 를 골라 거기에 시킨다.
 //  예약이 할 수 있는 일과 일마다 채우는 칸은 서버가 준다(GET /api/ui/cron 의 actions). 부르는 말만 cron-fields.ts 에 있다.
-import { api, el, loadPersonDirectory, personSelect, toast } from './core.js';
+import { api, el, loadPersonDirectory, personSelect, state, toast } from './core.js';
 import { actions, area, ask, button, clip, dialog, draft, failed, group, input, item, loading, menu, mono, none, notice, num, paint, row, segment, select, status, toggle, value, when, type Kid, type Opt } from './settings-ui.js';
-import { actionName, byUse, choiceName, defaultOf, fieldWord, MADE_ELSEWHERE, type CronAction, type CronParam } from './cron-fields.js';
+import { actionName, byUse, choiceName, defaultOf, fieldWord, JOB_RULES, jobRuleIssue, MADE_ELSEWHERE, paramText, paramValue, type CronAction, type CronParam } from './cron-fields.js';
 import { cronOwner } from './cron-owner.js';   // 잡 → 전용 화면 매핑(#1618 후속, 단일 출처)
 import { atWords, cronWords, intervalWords, nextRun, parseCron } from './lib/cron-words.js';
+import { openRunPreview } from './run-preview.js';
 import { firstRunNote } from './lib/first-run-note.js';   // #5235 시각을 준 1회성이 언제 도는지
 
 const post = (url: string, body?: unknown): Promise<any> => api(url, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
@@ -24,6 +25,7 @@ const loose = <T extends object>(from: T): Box<T> => { let cur = from; return { 
 const person = (cur: string, name: string, empty: string, change: (id: string) => void): HTMLElement =>
   el('div', { class: 'st-x-auto-who' }, personSelect({ value: cur, label: name, emptyText: empty, placeholder: '이름으로 찾기', source: 'profiles', onChange: change }).el);
 const people = async (): Promise<Map<string, string>> => new Map((await loadPersonDirectory('profiles').catch(() => [])).map((p) => [p.id, p.name] as const));
+const myId = (): string => String((state.me as any)?.userId || '');
 const md = (at: string): string => { const d = new Date(at); return d.getMonth() + 1 + '월 ' + d.getDate() + '일'; };
 const go = (href: string): void => { location.hash = href; };
 
@@ -154,7 +156,7 @@ async function drawCron(detail: HTMLElement, first = false): Promise<void> {
 async function runCron(j: any, ctx: CronCtx): Promise<void> {
   toast('실행하고 있습니다.');
   const r = await post('/api/ui/cron/' + enc(j.id) + '/run'), s = r?.summary || {};
-  const why = [s.error, s.skipped, s.deferred].find((x) => typeof x === 'string' && /[가-힣]/.test(x)), tail = why ? ' ' + why : '';
+  const why = sayWhy([s.error, s.skipped, s.deferred, s.reason]), tail = why ? ' ' + why : '';
   const state = r?.status === 'ok' ? executionState(j.action, s) : null;
   if (r?.status === 'error' || state === 'failed') toast('실행하지 못했습니다.' + tail, true, 9000);
   else if (r?.status === 'skipped' || r?.status === 'deferred' || state === 'skipped') toast('이번에는 실행하지 않았습니다.' + tail);
@@ -163,16 +165,22 @@ async function runCron(j: any, ctx: CronCtx): Promise<void> {
   ctx.again();
 }
 
+/** 요약에 적힌 까닭 가운데 사람이 읽을 글. 서버 안에서 쓰는 이름은 보이지 않는다. */
+const sayWhy = (found: unknown[]): string => String(found.find((x) => typeof x === 'string' && /[가-힣]/.test(x)) || '').replace(/([^.!?])$/, '$1.');
+
 function cronResultGroup(j: any, ctx: CronCtx): HTMLElement {
   const part = 'cron-result';
   if (!j) return group('실행 결과', { part }, row('최근 실행', null, status('확인 불가')))!;
   // 새 세션이 하는 일은 나중에 끝나므로 이유가 task_error에 적힌다(cron-task-feedback).
   const err = j.last_status === 'error' ? String(j.last_summary?.error || j.last_summary?.task_error || '').replace(/^timeout\((\d+)s\)$/, (_m, s) => intervalWords(s).replace(/마다$/, '') + ' 안에 끝나지 않아 멈췄습니다.') : '';
   const n = Number(j.fail_streak) || 0, max = streakMax(j);
+  const passed = j.last_status === 'skipped' || (j.last_status === 'ok' && executionState(j.action, j.last_summary) === 'skipped') ? sayWhy([j.last_summary?.skipped, j.last_summary?.reason]) : '';
   return group('실행 결과', { part, right: ID.test(j.id) ? button('지금 실행', () => runCron(j, ctx)) : null },
     !j.enabled && j.auto_disabled_at ? notice('warn', stopWords(j) + '. 원인을 고친 뒤 다시 켜면 실패 횟수를 0부터 셉니다.') : null,
     row('최근 실행', null, ranAt(j) ? when(ranAt(j)) : null, cronResult(j)),
     err ? row('실패한 이유', { wide: true }, el('pre', { class: 'st-x-auto-log', text: err })) : null,
+    passed ? row('건너뛴 이유', { sub: passed }) : null,
+    j.action === 'agent_headless' && ID.test(j.id) ? row('실행 조건', null, button('실행 전 확인', () => openRunPreview('schedule', { cron_id: j.id }))) : null,
     row(executionState(j.action, j.last_summary) === null ? '연속 실패' : '연속 접수 실패', { help: max ? '이어서 ' + max + '번 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다.' : '이 예약은 실패해도 멈추지 않게 해 두었습니다. 한 번 성공하면 0부터 다시 셉니다.' }, value(n + '번', n ? 'bad' : 'mut')))!;
 }
 
@@ -206,22 +214,32 @@ function openCron(job: any, ctx: CronCtx): void {
     : Object.fromEntries(Object.entries(j.params || {}).filter(([k]) => k !== 'enabled_by' && !allParams(action).some((p) => p.name === k))));
   /** «비움» 이 없는 고르기는 맨 앞의 것이 처음 값이다. */
   const firsts = (action: string): Record<string, string> => Object.fromEntries(allParams(action).filter((p) => p.kind === 'select' && p.choices?.length && !p.choices.includes('')).map((p) => [p.name, p.choices![0]]));
-  const top1 = [...ctx.actions].sort(byUse)[0]?.key || '';
+  /** 새로 만들 수 있는 종류. 서버가 정한다. */
+  const fresh = (a: CronAction): boolean => a.creatable ?? !a.system;
+  const top1 = ctx.actions.filter(fresh).sort(byUse)[0]?.key || '';
   const formOf = (): CronForm => (isNew
     ? { id: '', label: '', action: top1, params: firsts(top1), how: 'iv', cx: '', iv: '3600', once: false, max: '5', on: true }
-    : { id: j.id, label: j.label || '', action: j.action, params: tidy({ ...firsts(j.action), ...Object.fromEntries(Object.entries(j.params || {}).filter(([k]) => allParams(j.action).some((p) => p.name === k))) }),
+    : { id: j.id, label: j.label || '', action: j.action, params: tidy({ ...firsts(j.action), ...Object.fromEntries(allParams(j.action).filter((p) => p.name in (j.params || {})).map((p) => [p.name, paramText(p, j.params[p.name])])) }),
       how: j.cron_expr ? 'cx' : 'iv', cx: j.cron_expr || '', iv: String(j.interval_sec || 1800), once: !!j.run_once, max: String(streakMax(j)), on: !!j.enabled });
+  const got: Record<string, any[] | 'wait' | 'fail'> = {};
+  /** 반복해서 도는 새 예약은 맡을 에이전트를 꼭 정한다. 담당 없이 이미 돌던 예약은 그대로 둘 수 있다. 에이전트 기능을 끈 워크스페이스에는 고를 에이전트가 없다. */
+  const needsAgent = (c: CronForm): boolean => !c.once && allParams(c.action).some((p) => p.kind === 'agent')
+    && (isNew || j.action !== c.action || !!j.run_once || !!j.params?.agent_key) && !(Array.isArray(got.agent) && !got.agent.length);
   const check = (c: CronForm): string | null => {
     if (MADE_ELSEWHERE[c.action]) return MADE_ELSEWHERE[c.action].make;
     if (!c.label.trim() && (isNew || j.label)) return '이름을 적어 주세요.';
     if (isNew && c.id.trim() && !ID.test(c.id.trim())) return ID_SAY;
     if (isNew && ctx.jobs.some((x) => x.id === c.id.trim())) return '이미 쓰는 아이디입니다. 다른 아이디를 적어 주세요.';
-    for (const p of allParams(c.action)) { const must = fieldWord(c.action, p).must; if (must && !c.params[p.name]?.trim()) return must; }
+    for (const p of allParams(c.action)) { const must = fieldWord(c.action, p).must; if (must && !c.params[p.name]?.trim() && (p.kind !== 'agent' || needsAgent(c))) return must; }
     if (c.action === 'agent_headless' && c.params.node && c.params.node !== 'central' && !c.params.harness) return '컴퓨터를 골랐으면 프로그램도 골라 주세요.';
+    const rule = c.once ? null : jobRuleIssue(c.params);
+    if (rule) return rule;
     return c.how === 'cx' ? (parseCron(c.cx) ? null : '크론식 다섯 칸을 모두 적어 주세요. 예: 30 18 * * 1-5') : Number(c.iv) >= 60 ? null : '간격은 60초 이상이어야 합니다.';
   };
   const send = async (c: CronForm): Promise<{ job: any; note: ReturnType<typeof firstRunNote> }> => {
-    const own = tidy(Object.fromEntries(Object.entries(c.params).map(([k, v]) => [k, v.trim()])));
+    //  한 번만 실행하는 예약에는 기간 · 제외일 · 하루 상한을 걸지 않는다.
+    const own = Object.fromEntries(Object.entries(tidy(Object.fromEntries(Object.entries(c.params).map(([k, v]) => [k, v.trim()]))))
+      .filter(([k]) => !c.once || !JOB_RULES.includes(k)).map(([k, v]) => [k, paramValue(allParams(c.action).find((p) => p.name === k), v)]));
     const max = c.max.trim();
     const body = { id: c.id.trim() || newId('schedule', c.label), label: c.label.trim() || null, action: c.action, params: { ...kept(c.action), ...own },
       interval_sec: Number(c.iv) >= 60 ? Number(c.iv) : 1800, cron_expr: c.how === 'cx' ? c.cx.trim() : '', run_once: c.once, enabled: c.on,
@@ -239,15 +257,24 @@ function openCron(job: any, ctx: CronCtx): void {
     redraw: () => { if (renew) { renew = false; box = seed(); } draw(); } }));   // 저장한 뒤에는 서버가 돌려준 값으로 다시 시작한다
   let box = seed();
 
-  const got: Record<string, any[] | 'wait' | 'fail'> = {};
   const list = (kind: string): any[] | 'wait' | 'fail' => {
     if (!got[kind]) {
       got[kind] = 'wait';
       const [url, key] = LISTS[kind];
       //  에이전트 기능을 끈 워크스페이스는 404 다. 고를 것이 없는 것이지 못 불러온 것이 아니다.
-      void api(url).then((r: any) => { got[kind] = r?.[key] || []; }, (e: any) => { got[kind] = kind === 'agent' && e?.status === 404 ? [] : 'fail'; }).then(() => { if (host.isConnected) draw(); });
+      void api(url).then((r: any) => { got[kind] = r?.[key] || []; }, (e: any) => { got[kind] = kind === 'agent' && e?.status === 404 ? [] : 'fail'; }).then(() => { if (host.isConnected) { if (kind === 'agent') assign(); draw(); } });
     }
     return got[kind];
+  };
+  /** 맡을 에이전트가 필요한데 비어 있으면 기본 에이전트를 먼저 골라 둔다. */
+  const assign = (): void => {
+    const first = Array.isArray(got.agent) ? got.agent.find((a) => a.default && a.stage !== 'retired') : null;
+    if (first && needsAgent(box.cur) && !box.cur.params.agent_key) box.set({ params: { ...box.cur.params, agent_key: first.key } });
+  };
+  let names: Map<string, string> | null = null;
+  const whoName = (id: string): string => {
+    if (!names) { names = new Map(); void people().then((m) => { names = m; if (m.has(id) && host.isConnected) draw(); }); }
+    return (names.get(id) || id) + (id && id === myId() ? ' (나)' : '');
   };
   const OPTION: Record<string, (x: any) => Opt> = {
     session: (s) => [s.id, (s.label || s.id) + offWord(s)], distiller: (d) => [d.key, (d.label || d.key) + offWord(d)], classifier: (c) => [c.key, (c.label || c.key) + offWord(c)],
@@ -263,6 +290,17 @@ function openCron(job: any, ctx: CronCtx): void {
       row(w.name, { help }, select(cur && !opts.some(([v]) => v === cur) ? [...opts, [cur, cur + missing]] : opts, cur, change, { width: 260 }));
     if (p.name === 'system' && kept(action).collector_id != null) return row(w.name, { help }, value('이 예약을 만든 수집기', 'mut'));
     if (p.kind === 'textarea') return row(w.name, { help, wide: true }, area(cur, put, { rows: 5, placeholder: w.empty }));
+    if (p.kind === 'window') {
+      const span: { start?: string; end?: string } = cur ? JSON.parse(cur) : {};
+      const local = (t?: string): string => { const d = t ? new Date(t) : null; return d && !Number.isNaN(+d) ? new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''; };
+      const at = (side: 'start' | 'end', label: string): HTMLElement => input(local(span[side]), (v) => {
+        if (v) span[side] = new Date(v).toISOString(); else delete span[side];
+        put(span.start || span.end ? JSON.stringify(span) : '');
+      }, { kind: 'datetime-local', label, width: 200 });
+      return row(w.name, { help }, at('start', '실행 시작 시각'), '부터', at('end', '실행 종료 시각'), '까지');
+    }
+    //  다른 사람의 권한으로는 저장되지 않는다(서버). 컴퓨터를 고르면 그 컴퓨터의 규칙을 따르므로 사람을 고르게 둔다.
+    if (p.name === 'requester' && action === 'agent_headless' && (!params.node || params.node === 'central')) return row(w.name, { help }, value(whoName(cur || (isNew ? myId() : j.created_by || '')) || w.empty || ''));
     if (p.name === 'requester' || p.name === 'run_as') return row(w.name, { help }, person(cur, w.name, w.empty || '', put));
     if (w.unit) return row(w.name, { help }, num(cur, put, { unit: w.unit, min: w.min, max: w.max, placeholder: defaultOf(p) }));
     if (p.name === 'model' || p.name === 'effort') {
@@ -286,7 +324,7 @@ function openCron(job: any, ctx: CronCtx): void {
     const kind = p.name === 'node' ? 'node' : p.kind, all = LISTS[kind] ? list(kind) : null;
     if (all === 'fail') return row(w.name, { help, sub: '목록을 불러오지 못해 직접 적습니다.' }, input(cur, put, { placeholder: w.empty }));
     if (all === 'wait') return choose([['', cur ? w.empty || '' : '불러오는 중']], put, '');
-    if (all) return choose([['', w.empty || ''], ...(kind === 'node' && p.kind === 'text' ? [['central', '중앙 컴퓨터'] as const] : []), ...all.filter((x) => (kind === 'agent' ? x.stage !== 'retired' || x.key === cur : !x.deprecated || x.name === cur)).map(OPTION[kind])],
+    if (all) return choose([['', kind === 'agent' && needsAgent(box.cur) ? '고르기' : w.empty || ''], ...(kind === 'node' && p.kind === 'text' ? [['central', '중앙 컴퓨터'] as const] : []), ...all.filter((x) => (kind === 'agent' ? x.stage !== 'retired' || x.key === cur : !x.deprecated || x.name === cur)).map(OPTION[kind])],
       kind === 'node' ? (v) => { put(v); draw(); } : put, kind === 'node' ? ' (쓸 수 없는 컴퓨터, 확인 필요)' : undefined);
     return row(w.name, { help }, input(cur, put, { placeholder: w.empty }));
   };
@@ -300,7 +338,9 @@ function openCron(job: any, ctx: CronCtx): void {
       if (made) return notice('', made.make);
       const auto = isNew ? null : autoSystemOf(j);
       const say = auto === '수집기' ? '수집기를 켤 때 자동으로 만들어진 예약입니다. ' + owner?.why : owner?.why;
-      return say ? notice('', say, owner?.href ? link(owner.label + ' 열기', owner.href) : null) : null;
+      const old = isNew ? null : ctx.actions.find((a) => a.key === j.action)?.replaced;
+      return [old ? notice('', '이 예약은 계속 실행하고 고칠 수 있습니다. ' + old.why) : null,
+        say ? notice('', say, owner?.href ? link(owner.label + ' 열기', owner.href) : null) : null];
     };
     const result = (): Kid => isNew ? null : cronResultGroup(latest, ctx);
     if (fixed) {
@@ -322,14 +362,14 @@ function openCron(job: any, ctx: CronCtx): void {
       words.className = 'st-tx' + (!ok ? ' bad' : x.how === 'iv' ? ' mut' : '');
       next.textContent = !x.on ? '꺼 두어 실행하지 않습니다' : !ok ? '정해지지 않음' : nextWords({ cron: x.how === 'cx' ? x.cx : '', interval: Number(x.iv), once: x.once, last: j?.last_run_at || null }, tz, !isNew);
     };
-    const kinds = [...ctx.actions].filter((a) => !a.system || a.key === j?.action).sort(byUse).map((a) => [a.key, actionName(a.key, a.label)] as const);
+    const kinds = ctx.actions.filter((a) => fresh(a) || MADE_ELSEWHERE[a.key] || a.key === j?.action).sort(byUse).map((a) => [a.key, actionName(a.key, a.label)] as const);
     paint(host, top(), result(),
       group('', null,
         row('이름', null, input(c.label, (v) => box.set({ label: v }), { placeholder: '예: 아침 보고 만들기', max: 200 })),
         row('아이디', { help: isNew ? '영어 소문자와 숫자로 적습니다. 만든 뒤에는 바꿀 수 없습니다.' : null }, isNew ? input(c.id, (v) => box.set({ id: v }), { placeholder: '비우면 자동으로 정함', max: 64 }) : mono(j.id))),
       group('할 일', null,
-        row('종류', null, select(kinds, c.action, (v) => { box.set({ action: v, params: v === j?.action ? formOf().params : firsts(v) }); draw(); }, { width: 260 })),
-        made ? null : allParams(c.action).map(field)),
+        row('종류', null, select(kinds, c.action, (v) => { box.set({ action: v, params: v === j?.action ? formOf().params : firsts(v) }); assign(); draw(); }, { width: 260 })),
+        made ? null : allParams(c.action).filter((p) => !JOB_RULES.includes(p.name)).map(field)),
       made ? null : group('실행 시각', null,
         row('방법', null, segment([['cx', '정해진 시각'], ['iv', '간격마다']], c.how, (v) => {
           if (v === 'iv') { typed = box.cur.cx; box.set({ how: 'iv', cx: formOf().cx }); } else box.set({ how: 'cx', cx: typed || box.cur.cx || '0 9 * * *' });
@@ -339,7 +379,8 @@ function openCron(job: any, ctx: CronCtx): void {
           row('크론식', { help: '분, 시, 일, 월, 요일 순서로 다섯 칸을 적습니다. ' + city + ' 시각입니다. 예를 들어 30 18 * * 1-5 는 평일 18:30입니다.' }, input(c.cx, (v) => { box.set({ cx: v }); tick(); }, { mono: true, width: 160, placeholder: '30 18 * * 1-5', max: 120 })),
           row('반복', null, words)] : row('간격', null, words, num(c.iv, (v) => { box.set({ iv: v }); tick(); }, { unit: '초', min: 60 })),
         row('다음 실행', null, next),
-        row('한 번만 실행하고 끄기', { help: '정해진 시각이면 저장한 뒤 처음 맞는 시각에, 간격마다면 저장하고 곧 한 번 실행합니다.' }, toggle(c.once, (v) => { box.set({ once: v }); tick(); }))),
+        row('한 번만 실행하고 끄기', { help: '정해진 시각이면 저장한 뒤 처음 맞는 시각에, 간격마다면 저장하고 곧 한 번 실행합니다.' }, toggle(c.once, (v) => { box.set({ once: v }); assign(); draw(); })),
+        c.once ? null : allParams(c.action).filter((p) => JOB_RULES.includes(p.name)).map(field)),
       made ? null : group('', null,
         row('연속으로 실패하면 멈추기', { help: '이 횟수만큼 이어서 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다. 0이면 멈추지 않습니다.' }, num(c.max, (v) => box.set({ max: v }), { unit: '번', max: 100, placeholder: '5' })),
         row(isNew ? '저장하면 바로 켜기' : '켜기', null, toggle(c.on, (v) => { box.set({ on: v }); tick(); }))),

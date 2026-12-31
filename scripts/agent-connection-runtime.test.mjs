@@ -5,13 +5,15 @@ async ({ wait, reply, click, check }) => {
   const root = document.createElement('main');
   document.body.append(root);
   const posts = [];
-  let editable = true, conflict = false, enabled = true, revision = 'r1', observed = true;
+  let editable = true, conflict = false, enabled = true, revision = 'r1', observed = true, stopped = null;
   const connections = () => [
     { kind: 'slack', key: 'slack:one', label: '지원 채널', on: false, enabled, editable, external: true,
       match: { on: 'mention', places: ['support'], text_has: '선별 문구', from_bot: true, bots: ['test'] },
       reason: enabled ? '담당이 일시 중지되었습니다.' : '관리자가 껐습니다.' },
     { kind: 'slack', key: 'slack:two', label: '다른 채널', on: true, enabled: true, editable: false },
     { kind: 'session', key: 'session:s', label: observed ? '변경 전 대화' : '변경 후 대화', on: true, enabled: true, editable: true },
+    { kind: 'queue', key: 'queue:active', label: '대기 중인 호출 3건', on: !stopped, reason: stopped },
+    { kind: 'delegation', key: 'delegation:running:', label: '실행 중인 위탁 1건', on: !stopped, reason: stopped },
   ];
   const route = '/api/ui/record/agents/first';
   window.fetch = async (href, opts) => {
@@ -35,6 +37,11 @@ async ({ wait, reply, click, check }) => {
   const find = text => Array.from(root.querySelectorAll('button')).find(b => b.textContent === text);
   const reason = text => { const r = reasons(); r.value = text; r.dispatchEvent(new Event('input')); };
   await open();
+  const line = label => [...root.querySelectorAll('.ag-li')].find(li => li.textContent.includes(label))?.textContent;
+  check(line('대기 중인 호출') === '대기 중인 호출 3건' && line('실행 중인 위탁') === '실행 중인 위탁 1건', '건수만 알리는 줄에는 켜짐을 붙이지 않음');
+  stopped = '담당이 멈췄습니다.'; await open();
+  check(line('대기 중인 호출') === '대기 중인 호출 3건중지 · 담당이 멈췄습니다.', '담당이 멈춰 처리하지 않으면 까닭을 표시');
+  stopped = null; await open();
   check(root.textContent.includes('담당이 일시 중지되었습니다.') && find('끄기'), '유효 상태는 중지여도 원본이 켜져 있으면 끌 수 있음');
   check(root.querySelectorAll('.ag-li button').length === 1, '권한 있는 슬랙 규칙만 편집');
   check(root.textContent.includes('멘션') && root.textContent.includes('선별 문구') && root.textContent.includes('채널 1개'),

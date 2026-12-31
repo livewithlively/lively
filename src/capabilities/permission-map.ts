@@ -89,6 +89,8 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "run_settings", "run_settings_preview",
     "session_runs",
     "agent_memory_review", "agent_memory_feedback", "agent_memory_history", "agent_memory_pin", "agent_memory_progress",
+    // 책임자와 관리자의 화면에서만 부른다. 핸들러가 사람의 화면인지와 그 담당의 책임자인지를 다시 확인한다.
+    "agent_memory_work", "agent_memory_opinions", "agent_memory_check",
     "agent_retirement", "agent_handover",
     // 앱 기능의 목록·호출도 같은 사람이 쓰며, 실제 호출은 대상 도구의 권한과 쓰기 여부를 다시 확인한다.
     "app_operations", "app_operation_read", "app_operation_write",
@@ -159,7 +161,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
     "run_settings_set",
-    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set",
+    "agent_default", "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set",
     "org_github_app_register",
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",

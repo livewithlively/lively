@@ -225,9 +225,20 @@ const failures = (h: any): HTMLElement | null => group('최근 실패', { help: 
     e?.stderr ? el('pre', { class: 'st-x-c-log', text: String(e.stderr).slice(-400) }) : [value(REASON[e?.reason] || e?.reason || '알 수 없음', 'bad'), when(e?.at, '')])));
 const hookWho = (h: any, isNew: boolean): HTMLElement => harnessRulesField('hook', h.id, isNew);
 
+/** 요청에 맞는 지식을 소환하는 훅. 켬과 끔, 받는 사람은 컴퍼니 브레인의 지식 소환 화면에서만 정한다(#6933). */
+const RECALL_HOOK = 'knowledge-recall';
+/** 훅 하나의 받는 사람만 고치는 창. */
+function openHookAudience(id: string, done: () => void): void {
+  const now = (): any => (state.admin.data?.orgHooks || []).find((x: any) => x.id === id);
+  if (!now()) return;
+  const save = async (payload: any): Promise<boolean> => { await post('/api/ui/org/hook', { id, ...payload }); await loadAdmin(true); done(); return true; };
+  dialog({ title: '받는 사람', kind: 'side', body: whoTab({ kind: 'org_hook', now, save, rules: hookWho(now(), false) }) });
+}
+
 function openHook(detail: HTMLElement, id: string): void {
   const now = (): any => (state.admin.data.orgHooks || []).find((x: any) => x.id === id);
   const h = now(); if (!h) return;
+  const recall = id === RECALL_HOOK;
   const locked = (state.admin.data.lockedHookIds || []).includes(id);   // #1836: 라이블리가 배포하는 훅(코드가 SoT). 조직은 켜고 끄기와 대상만 정한다. 잠긴 칸을 보내면 서버가 409 로 막는다
   const save = async (payload: any): Promise<boolean> => {
     if (!locked && !(await mayShip())) return false;
@@ -237,7 +248,7 @@ function openHook(detail: HTMLElement, id: string): void {
   const body = (): HTMLElement => {
     const host = el('div', {}) as HTMLElement;
     const d = draft(host, hookForm(now()), { save: (p) => save(hookPayload(p)), redraw: () => draw() });
-    const draw = (): void => paint(host, locked ? notice('', '라이블리가 제공하는 훅입니다. 업데이트할 때 내용이 함께 바뀌고, 여기에서는 받는 사람만 정합니다. 다르게 동작해야 하면 이 훅을 끄고 새로 추가하세요.') : null, failures(now() || h),
+    const draw = (): void => paint(host, locked ? notice('', '라이블리가 제공하는 훅입니다. 업데이트할 때 내용이 함께 바뀌고, ' + (recall ? '받는 사람은 컴퍼니 브레인의 지식 소환에서 정합니다.' : '여기에서는 받는 사람만 정합니다.') + ' 다르게 동작해야 하면 이 훅을 끄고 새로 추가하세요.') : null, failures(now() || h),
       hookFields(d.cur, (p) => d.set(p), { id: mono(id), locked }),
       locked ? null : group('', null, row('이 훅 제거', null, button('제거', async () => {
         if (!(await ask({ title: '훅을 제거할까요?', body: '구성원의 다음 AI 세션부터 실행되지 않습니다. 접속하지 않은 컴퓨터에서는 다음에 접속할 때까지 실행됩니다.', yes: '제거', danger: true }))) return;
@@ -249,7 +260,9 @@ function openHook(detail: HTMLElement, id: string): void {
   };
   const w = dialog({ title: titled(h, locked), kind: 'side', tabs: [
     { key: 'body', label: '내용', body },
-    { key: 'who', label: '받는 사람', body: () => whoTab({ kind: 'org_hook', now, save, rules: hookWho(h, false) }) },
+    { key: 'who', label: '받는 사람', body: () => recall
+      ? group('', null, row('지식 소환', null, audience(now()), button('열기', () => { w.close(); location.hash = '#/context/recall?from=settings'; }, '', { label: '지식 소환 열기' })))
+      : whoTab({ kind: 'org_hook', now, save, rules: hookWho(h, false) }) },
   ] });
 }
 function newHook(detail: HTMLElement): void {
@@ -318,6 +331,8 @@ function customHookEditor(detail: HTMLElement, data: any): void {
 }
 
 export {
+  RECALL_HOOK,
   customHookEditor,
   harnessAssetEditor,
+  openHookAudience,
 };

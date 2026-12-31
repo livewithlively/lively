@@ -327,7 +327,7 @@
   "rest": [
    "GET /api/ui/org/preview"
   ],
-  "input_hash": "6c9f16e97bc4049d"
+  "input_hash": "9d2796961fc7209e"
  },
  {
   "name": "org_onboarding",
@@ -2099,7 +2099,7 @@
   "rest": [
    "GET /api/ui/dash/members"
   ],
-  "input_hash": "8211087d41900c08"
+  "input_hash": "e649977c44211eb7"
  },
  {
   "name": "dash_watch_get",
@@ -3999,7 +3999,7 @@
   "rest": [
    "GET /api/ui/execution-sessions/:id/project-context"
   ],
-  "input_hash": "6e010a38ad2458a2"
+  "input_hash": "64292cbf818afafa"
  },
  {
   "name": "session_project_context_applied",
@@ -5914,7 +5914,7 @@
   "rest": [
    "GET /api/ui/run-settings"
   ],
-  "input_hash": "d1846004f2f59c66"
+  "input_hash": "14e2f64929f3cf83"
  },
  {
   "name": "run_settings_set",
@@ -5934,7 +5934,7 @@
   "rest": [
    "POST /api/ui/run-settings/preview"
   ],
-  "input_hash": "43bf17eb649be02b"
+  "input_hash": "0d034641954003d3"
  },
  {
   "name": "session_assets_set",
@@ -5944,7 +5944,7 @@
   "rest": [
    "POST /api/ui/terminal/session-assets"
   ],
-  "input_hash": "57e9c2dfd9a7d350"
+  "input_hash": "3ce031e108a5eed0"
  },
  {
   "name": "session_create",
@@ -5954,7 +5954,7 @@
   "rest": [
    "POST /api/ui/sessions/create"
   ],
-  "input_hash": "77c7249d566386e4"
+  "input_hash": "0a84d1c99306f838"
  },
  {
   "name": "agent_memory_history",
@@ -5985,6 +5985,37 @@
    "GET /api/ui/record/memory/progress"
   ],
   "input_hash": "55f6ed77c8042ccd"
+ },
+ {
+  "name": "agent_memory_work",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/work"
+  ],
+  "input_hash": "f824ff55753301cf"
+ },
+ {
+  "name": "agent_memory_opinions",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/memory/opinions"
+  ],
+  "input_hash": "0f4b22a30a9bdb45"
+ },
+ {
+  "name": "agent_memory_check",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/memory/check",
+   "POST /api/ui/record/memory/check"
+  ],
+  "input_hash": "39b94e21a01f862f"
  },
  {
   "name": "agent_memory_leader",
@@ -6075,7 +6106,7 @@
   "rest": [
    "POST /api/ui/store/:table/insert"
   ],
-  "input_hash": "1f7a29d68f8b2c5d"
+  "input_hash": "7e6644fccf726127"
  },
  {
   "name": "store_query",
@@ -6085,7 +6116,7 @@
   "rest": [
    "POST /api/ui/store/:table/query"
   ],
-  "input_hash": "094b8c19436a2a16"
+  "input_hash": "de235637c093d9cb"
  },
  {
   "name": "store_update",
@@ -6095,7 +6126,7 @@
   "rest": [
    "POST /api/ui/store/:table/update"
   ],
-  "input_hash": "5182fe7252d01790"
+  "input_hash": "877c32ff395e826b"
  },
  {
   "name": "store_delete",
@@ -6105,7 +6136,7 @@
   "rest": [
    "POST /api/ui/store/:table/delete"
   ],
-  "input_hash": "17e2cc4c8f0c071d"
+  "input_hash": "60db4f1f6bd415a1"
  },
  {
   "name": "store_sql",
@@ -6115,7 +6146,7 @@
   "rest": [
    "POST /api/ui/store/sql"
   ],
-  "input_hash": "e7aee028486226d7"
+  "input_hash": "ec8b8039d3d3a538"
  },
  {
   "name": "store_sql_batch",
@@ -6125,7 +6156,7 @@
   "rest": [
    "POST /api/ui/store/sql/batch"
   ],
-  "input_hash": "2a1faf718f68c758"
+  "input_hash": "6843deeb83c483e7"
  },
  {
   "name": "store_tables",
@@ -6135,7 +6166,7 @@
   "rest": [
    "GET /api/ui/store/tables"
   ],
-  "input_hash": "5e3516baa81e01e2"
+  "input_hash": "2531f26df7ea6ff0"
  },
  {
   "name": "app_sql_stats",
@@ -6855,7 +6886,7 @@
   "rest": [
    "POST /api/ui/org/agent-record"
   ],
-  "input_hash": "e9db00b0d970c079"
+  "input_hash": "017d1d3d24bff6c4"
  },
  {
   "name": "org_record_session_apply_set",
@@ -6955,7 +6986,7 @@
   "rest": [
    "POST /api/ui/runs/:ref/say"
   ],
-  "input_hash": "328144ce834a85b7"
+  "input_hash": "8bec189ad9fb312d"
  },
  {
   "name": "run_cancel",
@@ -7375,7 +7406,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger/preview"
   ],
-  "input_hash": "ccec296114453cc0"
+  "input_hash": "8697d86855c3ae5b"
  },
  {
   "name": "agent_trigger_set",
@@ -7385,7 +7416,7 @@
   "rest": [
    "POST /api/ui/record/agents/:agent/trigger"
   ],
-  "input_hash": "d78a301e14ef480a"
+  "input_hash": "4c50ee1f98ada717"
  },
  {
   "name": "agent_duties",

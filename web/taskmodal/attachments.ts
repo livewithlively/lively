@@ -43,10 +43,10 @@ function pjvtmAttachments(d, t, refresh) {
           onclick: () => authDownload(base + pid + '/file?download=1&path=' + encodeURIComponent(rel), f.name) }),
         el('button', { class: 'pjv-tm-att-act danger', type: 'button', title: '삭제', glyph: '✕',
           onclick: async () => {
-            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n' + sayPlain('자료로 등록된 파일이면 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.'))) return;
+            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n' + sayPlain('자료로 등록된 파일이면 [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.'))) return;
             try {
               const r: any = await api(base + pid + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다');
+              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다');
               refresh();
             }
             catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); } } })));

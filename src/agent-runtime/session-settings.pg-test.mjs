@@ -33,6 +33,13 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     const initial=await get(sid);
     assert.deepEqual(initial.session_assets.hooks,["alpha"]);
     assert.equal(initial.assets_editable,true);
+    // 전체를 청하지 않으면 바꿀 수 있는 것만 온다. 열린 대화의 «이번 요청»은 말을 보내는 요청으로 안내한다.
+    const brief=await read({session_id:sid},caller);
+    const offered=brief.changes.flatMap(g=>g.settings.map(s=>g.operation+"."+s.path));
+    assert.equal(brief.fields,undefined);
+    assert.ok(offered.includes("session_assets_set.session_settings.notes") && offered.includes("run_say.request_settings.response"));
+    assert.equal(offered.some(x=>x.startsWith("session_create.")),false);
+    assert.equal((await read({session_id:sid},caller,{source:"mcp",readOnly:true})).changes.length,0);
     const patch={session_id:sid,revision:initial.revision,session_assets:{hooks:["beta"],tools:[]},session_settings:{notes:"작업 중",response:"짧게"}};
     assert.equal(typeof save,"function");
     await denied(save(patch,{...caller,userId:"another"}));
@@ -78,6 +85,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(dry.decision.identity,"member");
     assert.deepEqual(dry.decision.tools,[]);
     assert.deepEqual(dry.decision.tool_sources,[]);
+    assert.equal(dry.decision.duplicate,null,"말마다 새 요청이 되므로 중복은 확인하지 않은 값이다");
     assert.ok(dry.decision.asset_sources.some(item=>item.kind==="hook" && item.id==="beta"));
     assert.ok(!dry.decision.asset_sources.some(item=>item.id==="alpha"));
     assert.equal(dry.decision.settings.find(r=>r.key==="response")?.source,"request");
@@ -115,6 +123,7 @@ await withAppTestDb(async ({A, B, withTenant, owner, sql}) => {
     assert.equal(forecast.decision.ok,true);
     assert.equal(forecast.decision.source,"schedule");
     assert.deepEqual(forecast.decision.tools,[]);
+    assert.equal(forecast.decision.duplicate,null,"예약문은 보낼 때마다 새 번호를 받는다");
     assert.equal((await history()).length,count);
     await denied(preview(schedule,{...caller,userId:"other"}));
     const {scheduledSeat,deliverScheduled}=await import("../../dist/agent-runtime/dispatched-turn.js");

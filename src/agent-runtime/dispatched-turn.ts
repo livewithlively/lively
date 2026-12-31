@@ -9,6 +9,7 @@ import { echoComparable, ECHO_HEAD_CHARS } from "../sessions/outbox-echo-scan.js
 import type { DeliverResult } from "../terminal/deliver-prompt.js";
 import type { LaunchSource } from "./launch-plan.js";
 import { sessionAgentState,composeAgentContext } from "../v6/record/session-agent.js";
+import { keepsSelection } from "../v6/record/conversation-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide,readPreferences } from "./conversation-settings.js";
 import { conversationRuntime } from "./entry-settings.js";
@@ -30,10 +31,10 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   const [guide,agent,prefs,current]=await Promise.all([
     previewGuide ?? readGuide(),sessionAgentState(id,owner),readPreferences(id,owner),getStored(id),
   ]);
-  if(!agent.usable && !agent.followsDefault) throw new HttpError(409,"이 대화를 맡은 에이전트의 상태와 요청 권한을 확인해 주세요.");
+  if(!agent.usable && !agent.followsDefault && !agent.off) throw new HttpError(409,"이 대화를 맡은 에이전트의 상태와 요청 권한을 확인해 주세요.");
   const agentKey=agent.usable ? agent.key : null;
   if (current?.applied.agentHandoff) throw (await import("./session-agent-handoff.js")).reopenForAgent();
-  if(current && (current.ended || current.memberId!==owner || current.agentKey!==agentKey || current.appId || current.harness!==harness))
+  if(current && (current.ended || current.memberId!==owner || !keepsSelection(current.agentKey,agent) || current.appId || current.harness!==harness))
     throw new HttpError(409,"대화의 소유자와 담당 또는 실행 도구가 바뀌었습니다. 이 대화의 실행 설정을 확인해 주세요.");
   const session=current?.selection;
   const choice=conversationPlan({
@@ -44,9 +45,11 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   });
   if(!choice.ok) throw new HttpError(409,"이 대화의 실행 설정을 적용할 수 없습니다.");
   const role=agentKey ? await composeAgentContext(agentKey,owner,await selectedSessionSkillIds(id,owner,agentKey)) : "";
+  // 이미 열린 대화에는 첫 요청 때 담당의 글이 한 번 실린다. 예약문마다 되풀이하지 않는다.
+  const carried=source==="schedule" && !!role && await (await import("../terminal/session-project-routes.js")).hookCarriesAgent(id,owner,harness);
   const guidance=conversationGuide(guide,source==="schedule" ? source : "conversation",prefs,
-    [role,typeof persona==="function" ? persona(!!role) : persona].filter(Boolean).join("\n\n"));
-  return {sessionId:id,owner,event,harness,plan:choice.plan,instructions:guidance.text,guidance,current,role,node:st.node ?? null,
+    [role,typeof persona==="function" ? persona(!!role) : persona].filter(Boolean).join("\n\n"),carried);
+  return {sessionId:id,owner,event,harness,plan:choice.plan,instructions:guidance.text,guidance,current,role,carried,node:st.node ?? null,
     audience:audienceOf({owner,project_id:st.projectId ?? null,invites:st.invites ?? []})};
 }
 

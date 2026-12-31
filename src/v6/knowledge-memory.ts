@@ -12,7 +12,7 @@ export { isMemoryName } from "./record/memory-scope.js";
 
 export interface MemoryDocument {
   id: string; name: string; title: string; body_md: string;
-  origin: string; pinned:boolean;
+  origin: string; origin_ref?: string|null; pinned:boolean;
   version: number; updated_at: Date; derived_from: string[];
 }
 export interface MemoryInput {
@@ -50,6 +50,8 @@ function beliefVisible(reader: number | "f.actor") {
 const documentWhere = `${owned} AND ${beliefVisible(3)} AND ${beliefVisible(4)} AND ${sourcesVisible("m.derived_from")}`;
 // 의견은 작성 당시 리더의 신원과 기억 주인의 현재 허용 범위를 모두 검사한다.
 export const feedbackDocumentWhere = `${owned} AND ${beliefVisible(3)} AND ${beliefVisible("f.actor")} AND ${sourcesVisible("m.derived_from", "f.actor")}`;
+/** 의견을 사람에게 보일 때는 그 사람도 기억의 근거 자료를 볼 수 있어야 한다. p는 보는 사람의 매개변수 번호다. */
+export const readerDocumentWhere = (p: number) => `${beliefVisible(p)} AND ${sourcesVisible("m.derived_from", p)}`;
 
 /** 일반 지식에 대한 대여를 찾기 전에 이름 하나의 원래 담당과 출처만 확인한다. */
 export async function hasMemory(scope: MemoryScope, name: string): Promise<boolean> {
@@ -59,7 +61,8 @@ export async function hasMemory(scope: MemoryScope, name: string): Promise<boole
 }
 
 export async function findMemories(
-  scope: MemoryScope, options: { name?: string; q?: string; limit?: number; offset?: number; orderBy?: string; pinnedOnly?:boolean } = {},
+  scope: MemoryScope, options: { name?: string; q?: string; limit?: number; offset?: number; orderBy?: string; pinnedOnly?:boolean;
+    /** 멈추거나 물러난 담당의 기억도 읽는다. 책임자와 관리자의 화면에서만 쓴다. */ stopped?:boolean } = {},
   db: Db = itemsPool, reviewer = scope.member,
 ): Promise<{ rows: MemoryDocument[]; total: number }> {
   const { name, q, limit = 25, offset = 0 } = options;
@@ -71,12 +74,12 @@ export async function findMemories(
        SELECT m.id, row_number() OVER (ORDER BY m.pinned DESC, (m.title ILIKE ANY($6)) DESC,
          ${options.orderBy === "name" ? "m.name" : "m.updated_at DESC, m.id DESC"}) AS pos
        FROM knowledge_agent_memory m
-       JOIN agent a ON a.id = m.owner_agent AND a.stage NOT IN ('paused','retired')
+       JOIN agent a ON a.id = m.owner_agent ${options.stopped ? "" : "AND a.stage NOT IN ('paused','retired')"}
        WHERE ${documentWhere} AND ($5::text IS NULL OR m.name = $5)
          ${options.pinnedOnly ? "AND m.pinned AND m.origin<>'instruction'" : ""}
          AND (cardinality($6::text[]) = 0 OR m.title ILIKE ANY($6) OR m.body_md ILIKE ANY($6))
      )
-     SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,m.origin,m.pinned, summary.result_count
+     SELECT m.id, m.name, m.title, m.body_md, m.derived_from, m.version, m.updated_at,m.origin,m.origin_ref,m.pinned, summary.result_count
        FROM (SELECT count(*) AS result_count FROM visible) summary
        LEFT JOIN visible v ON v.pos > $8::bigint AND v.pos <= $8::bigint + $7::int
        LEFT JOIN knowledge_agent_memory m ON m.id=v.id
@@ -95,16 +98,17 @@ export function memoryView(doc: MemoryDocument, light = false) {
 
 /** 현재 열 수 있는 기억만, 자신이 접근할 수 있는 판부터 역순으로 돌려준다.
  *  이전 판에 잘못된 출처가 있어도 현재 판에 의존하지 않고 별도로 확인한다. */
-export async function memoryHistory(scope:MemoryScope,name:string,beforeVersion?:number) {
+export async function memoryHistory(scope:MemoryScope,name:string,beforeVersion?:number,
+  reviewer=scope.member,stopped=false) {
   const {rows}=await itemsPool.query(`SELECT rev.version,rev.title,rev.body_md,rev.pinned,rev.updated_at
-    FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent AND a.stage NOT IN ('paused','retired')
+    FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent ${stopped ? "" : "AND a.stage NOT IN ('paused','retired')"}
     CROSS JOIN LATERAL jsonb_to_recordset(m.history || jsonb_build_array(to_jsonb(m)-'history'-'tenant_id'))
       AS rev(version int,title text,body_md text,pinned boolean,updated_at timestamptz,
         owner_agent bigint,personal_member text,author text,derived_from bigint[],archived boolean)
     WHERE ${documentWhere} AND m.name=$5 AND rev.owner_agent=m.owner_agent AND rev.personal_member=m.personal_member
       AND (m.origin<>'memory' OR rev.author=m.author) AND NOT rev.archived
       AND ${sourcesVisible("rev.derived_from")} AND ($6::int IS NULL OR rev.version<$6)
-    ORDER BY rev.version DESC LIMIT 26`,[scope.id,scope.personal,scope.member,scope.member,name,beforeVersion ?? null]);
+    ORDER BY rev.version DESC LIMIT 26`,[scope.id,scope.personal,scope.member,reviewer,name,beforeVersion ?? null]);
   if (!rows.length) throw memoryMissing();
   return {name,versions:rows.slice(0,25),next_before_version:rows.length>25 ? rows[24].version : null};
 }

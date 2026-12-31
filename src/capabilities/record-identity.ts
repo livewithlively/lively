@@ -59,9 +59,18 @@ export async function isHumanSurface(user: LivelyUser | undefined, ctx: Capabili
   return isPersonalLoginToken(user);
 }
 
-/** 그 에이전트가 그 앱에 묶여 있고 물러나지 않았나(구성원 연결과 무관) — 박힌 앱 토큰 작업의 확인. */
-async function agentBoundToApp(key: string, appId: string): Promise<boolean> {
-  return !!(await itemsPool.query(`SELECT 1 FROM agent a WHERE a.key = $1 AND a.app_id = $2 AND a.stage <> 'retired'`, [key, appId])).rows[0];
+/**
+ * 앱 토큰으로 도는 작업에 적힌 에이전트가 지금도 그 작업의 신원인가 — 이어진 구성원이 활성이고, 작업을 접수한 앱의 요청을 여전히 받는지로 본다.
+ *  예전 담당 앱(agent.app_id)은 보지 않는다. 그 관계는 requesters 로 옮겼다(v6/schema/record.migrateAgentRequesters). 구성원이 아직 없으면 실행 때처럼 여기서 잇는다.
+ */
+async function stampedAgentStands(key: string, appId: string): Promise<boolean> {
+  const a = (await itemsPool.query(`SELECT requesters FROM agent WHERE key = $1 AND stage <> 'retired'`, [key])).rows[0] as { requesters: unknown } | undefined;
+  if (!a) return false;
+  const [{ appMayCall, effectiveRequesters }, { agentRunMember }, { getMember }] = await Promise.all([
+    import("../v6/record/agent-spec.js"), import("../v6/record/agent-member.js"), import("../org/store/members.js")]);
+  if (!appMayCall(effectiveRequesters(a.requesters), appId)) return false;
+  const member = await agentRunMember(key);
+  return !!member && (await getMember(member))?.state === "active";
 }
 
 /**
@@ -163,6 +172,8 @@ export interface RecordCtxOpts {
   askedAgent?: unknown;
   /** 그 세션의 지식 찾기 기록을 옮겨 싣는다(결정을 정할 때만) */
   withSessionReads?: boolean;
+  /** 이 실행의 시작 글을 함께 읽는다(agent_brief 만) */
+  withStartText?: boolean;
 }
 
 /** 요청 → 기록 서비스의 호출 맥락. */
@@ -195,13 +206,13 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   } else if (surface === "mcp") {
     if (user.appId) {
       //  #5827 작업 토큰이면 그 작업에 박힌 에이전트가 신원이다 — 입력 agent 로 같은 앱의 다른 에이전트를 고르지 못한다(고르면 거절).
-      //   박힌 에이전트가 이 앱의 것이 아니게 됐으면(그 사이 다른 앱으로 옮김 · 물러남) 에이전트 없이 두지 않고 거절한다(누구의 기록인지 모른 채 쓰지 않게).
+      //   박힌 에이전트가 이 앱의 요청을 더 받지 않거나 멈췄거나 물러났으면 에이전트 없이 두지 않고 거절한다(누구의 기록인지 모른 채 쓰지 않게).
       const jobId = await agentJobIdOf(user);
       const stamped = jobId != null ? await jobRecordAgentOf(jobId) : null;
       if (stamped) {
         //  박힌 작업은 접수 때 그 앱에 묶여 있었다는 증거다 — 그 뒤 구성원이 이어졌어도(배포 전에 구운 작업 · 롤 창 · 옛 슬롯이 접수한 작업) 끝까지 적게 둔다.
         //   이어진 에이전트를 빼는 막기(R2 S4)는 박히지 않은 앱 토큰 · 세션 갈래에만 둔다(격리 리뷰 R3 N2). 이어진 에이전트의 새 작업은 앱 토큰을 받지 않는다(작업 토큰).
-        if (!(await agentBoundToApp(stamped, user.appId))) throw new RecordError("forbidden", `이 실행은 에이전트 '${stamped}' 의 실행인데 그 에이전트가 앱 '${user.appId}' 에 없다(옮겼거나 물러났다)`);
+        if (!(await stampedAgentStands(stamped, user.appId))) throw new RecordError("forbidden", `이 실행은 에이전트 '${stamped}' 의 실행인데 그 에이전트가 멈췄거나 물러났거나, 앱 '${user.appId}' 의 요청을 더 받지 않는다`);
         if (typeof opts.askedAgent === "string" && opts.askedAgent && opts.askedAgent !== stamped)
           throw new RecordError("invalid", `이 실행은 에이전트 '${stamped}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
         agent = stamped;
@@ -227,5 +238,6 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
     session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy,
     asker: inRun ? inRun.asker : direct && user.sessionCredential?.purpose !== "hook" ? member : null, self_run: inRun?.self ?? false, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
+    ...(opts.withStartText && inRun && user.run ? { start_text: await (await import("../v6/record/run-store.js")).startTextOf(user.run.run) } : {}),
   };
 }

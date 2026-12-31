@@ -24,7 +24,7 @@ const OP: Record<string, string> = {
   insert: '생성', update: '수정', delete: '삭제', revoke: '접속 해제', expire: '만료 처리', mint: '발급', reorder: '순서변경',
   export: '내보내기', import_plan: '가져오기 미리보기', import_apply: '가져오기 적용', import_undo: '가져오기 되돌리기',
   create: '생성', upsert: '저장', restore: '되살리기', move: '이동', archive: '보관', unarchive: '보관 해제', trash: '휴지통으로 이동', untrash: '휴지통에서 꺼내기', purge: '완전 삭제',
-  set_members: '구성원 지정', set_visibility: '공개 범위 변경', set_searchable: '검색 여부 변경', set_wiki: '위키 여부 변경', set_title: '제목 변경', set_status: '상태 변경', set_list: '리스트 이동', set_folder: '폴더 이동',
+  set_members: '구성원 지정', set_visibility: '공개 범위 변경', set_searchable: '검색 여부 변경', set_wiki: '인덱스 핀 변경', set_title: '제목 변경', set_status: '상태 변경', set_list: '리스트 이동', set_folder: '폴더 이동',
   link_knowledge: '지식 연결', unlink_knowledge: '지식 연결 해제', link_category: '카테고리 연결', unlink_category: '카테고리 연결 해제', link_source: '자료 연결', unlink_source: '자료 연결 해제',
 };
 const CHANNEL: Record<string, string> = { mcp: '에이전트(MCP)', web: '웹 관리탭', connector: '자료 수집기', cli: 'CLI', migration: '마이그레이션', unknown: '확인 안 됨' };

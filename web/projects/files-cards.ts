@@ -166,11 +166,11 @@ async function deleteEntry(id, rel, name, isDir, reload, base) {
   if (!await confirmDialog({
     title: '「' + name + '」 ' + (isDir ? '폴더를' : '파일을') + ' 삭제할까요?', danger: true, confirmText: '삭제',
     message: isDir ? '폴더 안의 파일도 함께 삭제됩니다.' : undefined,
-    lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '압축 파일이나 영상처럼 자료로 등록되지 않은 파일과 빈 폴더는 되살릴 수 없습니다.'],
+    lines: ['자료로 등록된 파일은 [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '압축 파일이나 영상처럼 자료로 등록되지 않은 파일과 빈 폴더는 되살릴 수 없습니다.'],
   })) return;
   try {
     const r = await api(B + id + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();
+    toast(Number(r && r.trashed) > 0 ? '휴지통으로 보냈습니다. [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다' : '삭제했습니다'); reload();
   }
   catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); }
 }

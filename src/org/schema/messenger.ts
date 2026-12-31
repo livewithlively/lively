@@ -44,6 +44,8 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
       UNIQUE(installation_id, event_key)
     );
   `);
+  //  어느 호출 규칙이 고른 글인가 — 규칙의 하루 횟수를 센다(org/bridge/route-use.ts).
+  await pool.query(`ALTER TABLE org_messenger_inbox ADD COLUMN IF NOT EXISTS agent_key TEXT, ADD COLUMN IF NOT EXISTS route_seq INT, ADD COLUMN IF NOT EXISTS route_uid TEXT`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_inbox_open_idx ON org_messenger_inbox(installation_id, conversation_key, id) WHERE done_at IS NULL;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_inbox_at_idx ON org_messenger_inbox(created_at);`);
   //  실행 하나를 보이는 자리와 지금까지 보인 것. view = 실행 코어의 사건을 모은 모습 · finale = 끝에 보일 것 · shown = 메신저에 이미 보인 것(messenger/view.ts).

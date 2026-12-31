@@ -7,7 +7,7 @@ const style = ['../public/styles/01-base.css', '../apps/builtin/agent-record/ui/
 await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   "export { dutyManager } from './apps/builtin/agent-record/ui/duties.ts'",
   "export { triggerManager } from './apps/builtin/agent-record/ui/triggers.ts'",
-  "export { workList } from './apps/builtin/agent-record/ui/work-list.ts'",
+  "export { workList, workView } from './apps/builtin/agent-record/ui/work-list.ts'",
   "export { state } from './web/core.ts'",
 ].join('\n'), async ({ wait, reply, click, check }) => {
   const root = document.createElement('main');
@@ -19,7 +19,9 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   const duty = { key: 'weekly', title: '주간 점검', task_md: '결과 점검', timeout_min: 17, cron: '0 9 * * 1-5', enabled: true };
   const tasks = { agent: 'agent-a', editable: true, apply_allowed: true, revision: 'd2',
     management: { independent: true, requested_by: 'demo' },
-    duties: [duty, { ...duty, key: 'daily', title: '하루 요약' }] };
+    duties: [duty, { ...duty, key: 'daily', title: '하루 요약' }],
+    schedule: { weekly: { next_at: '2027-01-04T00:00:00.000Z', last_at: '2026-12-31T00:00:00.000Z', last_status: 'error', last_note: '계정 한도를 넘었습니다.' },
+      daily: { next_at: null, last_at: null, last_status: null, stopped: true } } };
   const rule = { key: 'rule', revision: 4, locked: false, archived: false, spec: {
     app: 'news', name: 'added', kind: 'event', enabled: true, duty: 'weekly', match: {}, delay_seconds: 0, retries: 2, daily_limit: 20,
     description: '변경을 확인합니다.', queue_timeout_sec: 180, active_window: { start: '2027-01-01T00:00:00.345Z' },
@@ -27,6 +29,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   } };
   const triggers = { agent: 'agent-a', editable: true, apply_allowed: false, triggers: [rule],
     management: { independent: false, requested_by: 'demo' },
+    blocked: [{ trigger: 'rule', reason: '하루 실행 상한에 도달해 시작하지 않았습니다.', count: 3 }, { trigger: 'old', reason: '다른 규칙의 이유입니다.', count: 9 }],
     sources: [{ app: 'news', title: '새 소식', events: [{ key: 'added', title: '글이 올라왔습니다.' }],
       requests: [{ key: 'review', title: '내용 검토' }] }],
     connections: [{ kind: 'slack', key: 'slack:member', label: '메신저 연결', on: false,
@@ -82,14 +85,20 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   await list();
   check(row('주간 점검').textContent.includes('새 소식 · 글이 올라왔습니다.') && row('주간 점검').textContent.includes('평일 아침 9시') &&
     row('하루 요약').textContent.includes('평일 아침 9시') && !row('하루 요약').textContent.includes('새 소식'), '업무마다 시작하는 예약과 호출을 함께 표시');
+  check(/다음 01\.0[34] \d\d:\d\d · 지난번 12\.3[01] \d\d:\d\d 실패: 계정 한도를 넘었습니다\./.test(row('주간 점검').textContent) &&
+    row('하루 요약').textContent.includes('연속 실패로 예약이 중지됐습니다. 업무를 고쳐 저장하면 다시 시작합니다.') &&
+    !row('하루 요약').textContent.includes('지난번'), '업무마다 다음 예약과 지난 결과, 멈춘 까닭을 표시');
   check(!/0 9 \* \*|\badded\b|\bnews\b|\bweekly\b/.test(root.textContent), '예약과 앱의 내부 값은 목록에 표시하지 않음');
   check(row('새 소식 · 글이 올라왔습니다.')?.textContent.includes('주간 점검'), '호출 규칙에는 이어지는 업무를 표시');
+  check(row('새 소식 · 글이 올라왔습니다.').textContent.includes('최근 7일 호출 3건: 하루 실행 상한에 도달해 시작하지 않았습니다.') &&
+    !root.textContent.includes('다른 규칙의 이유입니다.'), '시작하지 못한 호출은 그 규칙에만 건수와 이유를 표시');
   check(root.textContent.includes('메신저 연결') && root.textContent.includes('수신 중지') && !root.querySelector('a[href^="https:"]'),
     '기존 호출 연결과 중지 이유, 외부 이동 방지');
   check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');
   check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
+  check(root.querySelector('a[href="#/s/abc%2Fdef"]').textContent.trim() === '내 대화', '지금 있는 대화에는 켜짐과 꺼짐을 붙이지 않음');
   const editors = () => [...root.children].filter(x => /편집/.test(x.querySelector('h3, h2, .ag-h')?.textContent ?? x.textContent.slice(0, 20)));
-  check(editors().length === 2 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
+  check(editors().length === 3 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
   row('하루 요약').querySelector('button').click(); await wait();
   check(by('업무 이름').value === '하루 요약' && editors().filter(x => !x.hidden).length === 1, '고른 업무만 편집 칸에 표시');
   click(root, '닫기'); await wait();
@@ -107,6 +116,11 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   check(root.textContent.includes('업무를 볼 권한이 없습니다.') && ![...root.querySelectorAll('button')].some(b => b.textContent === '다시 시도'),
     '권한이 없으면 다시 시도하지 않음');
   dutyFailure = 0;
+  root.replaceChildren(UI.workView([{ ...duty, status: tasks.schedule.weekly }, { ...duty, key: 'off', title: '월말 정리', cron: '', enabled: false }]));
+  check(row('주간 점검').textContent.includes('평일 아침 9시') && row('주간 점검').textContent.includes('실패: 계정 한도를 넘었습니다.') &&
+    row('월말 정리').textContent.includes('업무가 꺼져 있습니다.') && !root.querySelector('button, input, textarea') && !root.textContent.includes('결과 점검'), '책임자가 아니면 업무 이름과 시간, 켬과 끔만 읽음');
+  root.replaceChildren(UI.workView());
+  check(root.textContent.includes('등록된 업무가 없습니다.'), '업무가 없으면 없다고 표시');
   await edit(UI.dutyManager('agent-a', { sponsor_member: 'owner' }));
   check(root.textContent.includes('독립 실행'), '직접 실행 방식은 승인 여부와 따로 표시');
   click(root, '실행 전 확인'); await wait();

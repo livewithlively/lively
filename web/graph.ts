@@ -547,12 +547,12 @@ function renderState(kind: 'auth' | 'empty' | 'error', e?: any) {
   const card = el('div', { class: 'atlas-state-card' });
   if (kind === 'auth') {
     card.append(el('div', { class: 'ic', text: '🔒' }), el('h2', { text: '로그인이 필요합니다' }),
-      el('p', { text: '원래 창(WIKI)에서 로그인한 뒤 다시 「지식 그래프」를 열어 주세요.' }),
+      el('p', { text: '원래 창에서 로그인한 뒤 다시 「지식 그래프」를 열어 주세요.' }),
       el('div', { class: 'row' }, el('button', { class: 'atlas-btn', type: 'button', text: '다시 시도', onclick: () => location.reload() }),
         el('button', { class: 'atlas-btn', type: 'button', text: '닫기', onclick: () => window.close() })));
   } else if (kind === 'empty') {
     card.append(el('div', { class: 'ic', text: '🗺️' }), el('h2', { text: '아직 그릴 지식이 없습니다' }),
-      el('p', { text: 'WIKI에서 지식을 추가하면 도메인 영토로 이 지도에 나타납니다.' }),
+      el('p', { text: '지식을 추가하면 도메인 영토로 이 지도에 나타납니다.' }),
       el('div', { class: 'row' }, el('button', { class: 'atlas-btn', type: 'button', text: '닫기', onclick: () => window.close() })));
   } else {
     card.append(el('div', { class: 'ic', text: '⚠️' }), el('h2', { text: '지도를 불러오지 못했습니다' }),

@@ -7,6 +7,7 @@ import { type SpecLike, type WorkApp, type WorkOptions } from './model.js';
 import { chainOptions, type Chain } from './trigger-chain.js';
 import { triggerTiming, type TriggerTiming } from './trigger-time.js';
 import { type Connection } from './connections.js';
+import { type SlackRule } from './slack-rule.js';
 import { executionSummary, managementLine, workApproval, workOptions, type Preview, type WorkManagement } from './work-options.js';
 
 type Condition = string | number | boolean;
@@ -22,6 +23,10 @@ export interface Rule { key: string; revision: number; spec: Spec; archived: boo
 export interface Registry {
   agent: string; editable: boolean; apply_allowed?: boolean; triggers: Rule[]; connections?: Connection[];
   connection_revision?: string;
+  /** 최근 7일 동안 시작하지 못한 호출. 규칙과 이유마다 한 줄이다. */
+  blocked?: { trigger: string; reason: string; count: number }[];
+  /** 배정된 슬랙 호출 — slack-rule.ts 가 고친다. */
+  slack?: SlackRule[];
   management?: WorkManagement;
   sources: { app: string; title?: string; events: Declaration[]; requests: Declaration[] }[];
 }

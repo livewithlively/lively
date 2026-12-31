@@ -1,20 +1,13 @@
 // projects/task-controls.ts — #1313 R31: web/projects.ts 분해 ②.
 //  태스크 행·모달의 **인라인 편집 컨트롤** — 상태(커스텀/네이티브) · 담당자(다중) · 마감일 · 우선순위 와
-//  그 저장 경로(pjvPatchTask=재페인트 / pjvSaveTask=조용히), 프로젝트 팀원 저장(pjvSaveProjMembers),
-//  그리고 전체 구성원 디렉터리 1회 캐시.
-//  ⚠ _pjvMemDir(디렉터리 캐시)는 이 모듈이 **단독 소유**한다 — 사본이 생기면 팝오버마다 따로 fetch 한다.
-import { api, el, personFace, toast } from '../core.js';
+//  그 저장 경로(pjvPatchTask=재페인트 / pjvSaveTask=조용히), 프로젝트 팀원 저장(pjvSaveProjMembers).
+//  담당 고르기 창(openAssigneeMenu)은 과업 줄과 과업 창이 함께 쓴다. 고를 구성원은 people-pick.ts 가 정한다.
+import { api, el, loadPeopleAvatars, personDisplayName, personFace, toast } from '../core.js';
 import { pjvIcon } from './icons.js';
+import { canPick, joinProject, matchesName, memberDirectory, personName, pickRow, type Person } from './people-pick.js';
 import { pjvPopover } from './popover.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, PJV_STATUS_CATS, PJV_STATUS_ORDER, PJV_TASK_STATUS, pjvCustomStatusDot, pjvFmtDate, pjvIsOverdue, pjvNativeStatusOf, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconBtn, pjvStatusIconStd, pjvStatusMeta, pjvTaskStatusDefs } from './status.js';
 import { pjvReloadKeepScroll } from './state.js';
-
-// 전체 사람 구성원 디렉터리(팀원 검색 후보) — /api/ui/dash/members 1회 캐시. 팀원 팝오버가 공유한다(memberPicker 와 동일 소스).
-let _pjvMemDir: any = null;
-function pjvMemberDirectory() {
-  if (!_pjvMemDir) _pjvMemDir = api('/api/ui/dash/members').then((d) => (d && d.members) || []).catch((e) => { _pjvMemDir = null; throw e; });
-  return _pjvMemDir;
-}
 
 // 필드 패치 — task_update_v6 호출 후 전체 재페인트. 실패 시 토스트.
 async function pjvPatchTask(taskId, patch, reload) {
@@ -85,15 +78,88 @@ function pjvAssigneeWrite(ids) {
   const a = [...new Set((ids || []).filter(Boolean))];
   return a.length ? JSON.stringify(a) : null;
 }
-// 저장만(전체 reload 없이) — 다중 토글 중 메뉴를 닫지 않으려고 낙관적 갱신 + 백그라운드 저장.
-function pjvSaveTask(taskId, patch) {
-  return api('/api/ui/v6/tasks/' + taskId, { method: 'POST', body: JSON.stringify(patch) }).catch((e) => toast('수정하지 못했습니다. ' + e.message, true));
+// 저장만(전체 reload 없이) — 다중 토글 중 메뉴를 닫지 않으려고 낙관적 갱신 + 백그라운드 저장. 저장하지 못하면 알리고 null 을 준다.
+function pjvSaveTask(taskId, patch): Promise<any> {
+  return api('/api/ui/v6/tasks/' + taskId, { method: 'POST', body: JSON.stringify(patch) })
+    .then((d) => d || {}, (e) => { toast('수정하지 못했습니다. ' + e.message, true); return null; });
 }
 
-// 담당자 셀(다중) — 페이스파일 아바타(최대 3 + N) / 빈 아이콘. 메뉴=팀원 토글(체크 유지, 닫지 않음) + 담당 없음.
+export interface AssigneeOpts {
+  /** 고른 담당을 저장한다. null 을 돌려주면 저장하지 못한 것이라 화면을 마지막 담당으로 되돌린다. 저장할 것이 없으면(새 과업의 초안) 아무것도 돌려주지 않는다. */
+  save: (patch: { assignee: string | null }) => Promise<any> | void;
+  /** 담당 표시를 다시 그린다. */
+  paint: () => void;
+  /** 과업이 속한 프로젝트. 있으면 이 창에서 팀원을 더할 수 있다. */
+  projectId?: number | null;
+  /** 팀원을 더해 저장한 뒤 부른다(팀원을 보여 주는 다른 자리를 맞춘다). */
+  joined?: () => void;
+}
+
+/** 담당 고르기 창 — 팀원(사람 · 에이전트)을 켜고 끈다. 팀원이 아닌데 맡고 있는 쪽도 보여 뺄 수 있다. */
+function openAssigneeMenu(btn: HTMLElement, t: any, members: any[], o: AssigneeOpts): void {
+  const menu = el('div', { class: 'pjv-menu pjv-asg-menu' }) as HTMLElement;
+  const close = pjvPopover(btn, menu);
+  let people: Person[] = [];
+  let kept = t.assignee ?? null;   // 서버가 받은 마지막 담당
+  let saving: Promise<unknown> = Promise.resolve();   // 빠르게 여러 명을 누르면 누른 순서대로 저장한다
+  const known = (id: string, name?: string | null): Person => people.find((m) => m.id === id) || { id, display_name: name || personDisplayName(id) || id };
+
+  const set = (ids: string[]): Promise<unknown> => {
+    const next = pjvAssigneeWrite(ids);
+    t.assignee = next; o.paint(); draw();
+    saving = saving.then(() => o.save({ assignee: next })).then((r) => {
+      if (r !== null) { kept = next; return; }
+      if (t.assignee === next) { t.assignee = kept; o.paint(); draw(); }
+    });
+    return saving;
+  };
+  const toggle = (id: string): void => { const ids = pjvAssignees(t); void set(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]); };
+
+  function draw(): void {
+    const ids = pjvAssignees(t);
+    const none = el('button', { class: 'pjv-menu-item' + (ids.length ? '' : ' sel'), type: 'button' },
+      el('span', { class: 'pjv-cell-ph sm', text: '∅' }), el('span', { text: '담당 없음' })) as HTMLButtonElement;
+    none.onclick = (e) => { e.stopPropagation(); void set([]); };
+    const team = members.map((m) => known(String(m.member_id), m.display_name));
+    const outside = ids.filter((id) => !team.some((m) => m.id === id)).map((id) => known(id));
+    const rows = [...outside, ...team].filter((m) => canPick(m) || ids.includes(m.id)).map((m) => pickRow(m, ids.includes(m.id), () => toggle(m.id)));
+    const add = o.projectId ? el('button', { class: 'pjv-menu-item pjv-asg-add', type: 'button' },
+      el('span', { class: 'pjv-cell-ph sm', glyph: '＋' }), el('span', { text: '팀원 추가' })) as HTMLButtonElement : null;
+    if (add) add.onclick = (e) => { e.stopPropagation(); drawAdd(); };
+    menu.replaceChildren(...[none, ...rows, rows.length || add ? null : el('div', { class: 'pjv-menu-empty', text: '팀원이 없습니다' }), add].filter(Boolean) as HTMLElement[]);
+  }
+
+  /** 팀원이 아닌 구성원을 팀원으로 넣고 바로 맡긴다. */
+  function drawAdd(): void {
+    const search = el('input', { type: 'text', class: 'pjv-team-search', placeholder: '이름으로 찾기', 'aria-label': '추가할 팀원 찾기', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
+    const back = el('button', { class: 'pjv-menu-item pjv-asg-back', type: 'button' }, el('span', { class: 'pjv-cell-ph sm', glyph: '‹' }), el('span', { text: '담당자' })) as HTMLButtonElement;
+    back.onclick = (e) => { e.stopPropagation(); draw(); };
+    const list = el('div', { class: 'pjv-team-list' }) as HTMLElement;
+    const paintList = (): void => {
+      const rows = people.filter((m) => canPick(m) && !members.some((x) => String(x.member_id) === m.id) && matchesName(m, search.value)).map((m) => pickRow(m, false, async () => {
+        for (const b of list.querySelectorAll('button')) (b as HTMLButtonElement).disabled = true;
+        if (!await joinProject(Number(o.projectId), m.id)) { paintList(); return; }
+        if (!members.some((x) => String(x.member_id) === m.id)) members.push({ member_id: m.id, display_name: personName(m) });
+        await set([...pjvAssignees(t), m.id]);
+        if (o.joined) { close(); o.joined(); }
+      }));
+      list.replaceChildren(...(rows.length ? rows : [el('div', { class: 'pjv-menu-empty', text: search.value.trim() ? '찾는 이름이 없습니다' : '추가할 구성원이 없습니다' })]));
+    };
+    search.addEventListener('input', paintList);
+    menu.replaceChildren(back, el('div', { class: 'pjv-team-searchwrap' }, search), list);
+    paintList();
+    setTimeout(() => search.focus(), 0);
+  }
+
+  draw();
+  memberDirectory().then((all) => { people = all; if (!menu.querySelector('.pjv-asg-back')) draw(); })
+    .catch((e) => toast('구성원 목록을 불러오지 못했습니다. ' + e.message, true));
+}
+
+// 담당자 셀(다중) — 페이스파일 아바타(최대 3 + N) / 빈 아이콘. 누르면 담당 고르기 창.
 //  opts.names(#4135 허브 3칸 폭) — 담당자가 한 사람이면 얼굴 옆에 이름까지. 좁은 자리(프로젝트 탭·허브 1~2칸)는 얼굴만(5판 시안).
-function pjvAssigneeControl(t, members, apply, opts?: { names?: boolean }) {
-  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return m ? (m.display_name || m.member_id) : id; };
+function pjvAssigneeControl(t, members, save: AssigneeOpts['save'], opts: { names?: boolean; projectId?: number | null; joined?: () => void } = {}) {
+  const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return (m && m.display_name) || personDisplayName(id) || id; };
   const btn = el('button', { class: 'pjv-cell-btn', type: 'button', title: '담당자' });
   function render() {
     const ids = pjvAssignees(t);
@@ -103,38 +169,14 @@ function pjvAssigneeControl(t, members, apply, opts?: { names?: boolean }) {
       for (const id of ids.slice(0, 3)) faces.append(personFace(id, 'pjv-ava', nameOf(id)));
       if (ids.length > 3) faces.append(el('span', { class: 'pjv-ava pjv-ava-more', text: '+' + (ids.length - 3) }));
       btn.replaceChildren(faces);
-      if (opts && opts.names && ids.length === 1) btn.append(el('span', { class: 'pjv-asg-name', text: nameOf(ids[0]) }));
+      if (opts.names && ids.length === 1) btn.append(el('span', { class: 'pjv-asg-name', text: nameOf(ids[0]) }));
     } else {
       btn.replaceChildren(pjvIcon('assignee'));
     }
   }
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu pjv-asg-menu' });
-    pjvPopover(btn, menu);
-    const setIds = (ids) => { t.assignee = pjvAssigneeWrite(ids); render(); apply({ assignee: t.assignee }); rebuild(); };
-    const none = el('button', { class: 'pjv-menu-item', type: 'button' },
-      el('span', { class: 'pjv-cell-ph sm', text: '∅' }), el('span', { text: '담당 없음' }));
-    none.onclick = (ev) => { ev.stopPropagation(); setIds([]); };
-    const itemsBox = el('div', {});
-    menu.append(none, itemsBox);
-    function rebuild() {
-      const ids = pjvAssignees(t);
-      none.className = 'pjv-menu-item' + (!ids.length ? ' sel' : '');
-      itemsBox.replaceChildren(...members.map((m) => {
-        const on = ids.includes(m.member_id);
-        const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-          personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
-          el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
-        item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
-        return item;
-      }));
-      if (!members.length) itemsBox.append(el('div', { class: 'pjv-menu-empty', text: '팀원을 먼저 추가하세요' }));
-    }
-    rebuild();
-  };
+  btn.onclick = (e) => { e.stopPropagation(); openAssigneeMenu(btn, t, members, { save, paint: render, projectId: opts.projectId, joined: opts.joined }); };
   render();
+  if (opts.names && pjvAssignees(t).some((id) => nameOf(id) === id)) void loadPeopleAvatars().then(render);   // 명부가 아직 안 왔으면 온 뒤 이름으로 바꾼다
   return btn;
 }
 
@@ -186,21 +228,22 @@ function pjvPriorityControl(t, apply) {
   return btn;
 }
 
-// ── 프로젝트 팀원 저장(#1404) — 세 면(벌크바·프로젝트 행·상세 메타패널)이 같은 저장 경로를 쓴다. ──
-//  소유는 R36 까지 projects/board.ts 였지만 board 는 이걸 **호출하지 않았다**(정의·재수출만). 읽는 쪽 셋이
+// ── 프로젝트 팀원 저장(#1404) — 프로젝트 행과 상세 화면이 같은 저장 경로를 쓴다. 여러 프로젝트를 한 번에 고칠 때는 selection.ts 가 건마다 저장하고 실패를 모아 알린다. ──
+//  소유는 R36 까지 projects/board.ts 였지만 board 는 이걸 **호출하지 않았다**(정의·재수출만). 읽는 쪽이
 //  배럴(../projects.js)을 되짚는 사유로만 남아 있던 셈이다. 본문이 api+toast 뿐인 저장 경로라 인라인 편집의
-//  저장 경로(pjvPatchTask·pjvSaveTask)와 같은 자리가 맞고, 소비자 셋 모두 이미 이 모듈을 직결하므로 새 간선은 0.
-function pjvSaveProjMembers(id, ids) {
+//  저장 경로(pjvPatchTask·pjvSaveTask)와 같은 자리가 맞고, 소비자 모두 이미 이 모듈을 직결하므로 새 간선은 0.
+//  저장하지 못하면 알리고 false 를 준다. 부른 쪽은 화면을 마지막 명단으로 되돌린다.
+function pjvSaveProjMembers(id, ids): Promise<boolean> {
   return api('/api/ui/v6/projects/' + id + '/members', { method: 'POST', body: JSON.stringify({ members: ids }) })
-    .catch((e) => toast('팀원을 저장하지 못했습니다. ' + e.message, true));
+    .then(() => true, (e) => { toast('팀원을 저장하지 못했습니다. ' + e.message, true); return false; });
 }
 
 export {
+  openAssigneeMenu,
   pjvAssigneeControl,
   pjvAssignees,
   pjvAssigneeWrite,
   pjvDueControl,
-  pjvMemberDirectory,
   pjvPatchTask,
   pjvPriorityControl,
   pjvSaveProjMembers,

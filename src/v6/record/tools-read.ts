@@ -8,7 +8,9 @@
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
 import { isSlackTransport } from "../../org/bridge/plan.js";
-import { agentGuidance, principleStatement } from "./guidance-memory.js";
+import { orgTimezone } from "../../org/timezone.js";
+import { agentGuidance, pinnedEntry, principleStatement } from "./guidance-memory.js";
+import { guidanceGiven } from "./run-instructions.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
@@ -18,6 +20,7 @@ import { agentToolChoices } from "./agent-tools.js";
 import { agentChangeEffect, effectiveRequesters, likesMember, normalizeRequesters, normalizeWrites, personMayRequest, toolsOffOf, type Requester, type WriteScope } from "./agent-spec.js";
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
+import { legacyIdentity } from "./legacy-identity.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -278,13 +281,15 @@ async function changeView(q: Q, c: RecordCtx, cr: Row, o: { exposure?: boolean }
       const byIds = async (name: string, sql: string, xs: string[]): Promise<Map<string, string>> => new Map(xs.length
         ? (await readOr(q, name, () => q.all(sql, [[...new Set(xs)]]), () => [] as V[])).map((r: V) => [String(r.id), String(r.label ?? '')]) : []);
       const members = await byIds('change_member_names', `SELECT id, display_name AS label FROM org_member WHERE id = ANY($1)`, [...ids('sponsor_member'), ...reqIds('member')]);
-      const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app')]);
+      const apps = await byIds('change_app_names', `SELECT id, title AS label FROM org_app WHERE id = ANY($1)`, [...ids('app_id'), ...reqIds('app'), ...(p.work_trigger?.spec?.app ? [String(p.work_trigger.spec.app)] : [])]);
       const teams = await byIds('change_team_names', `SELECT id::text AS id, name AS label FROM team WHERE id::text = ANY($1)`, reqIds('team'));
       //  도는 컴퓨터(#6666) — 판정하는 사람이 누구의 컴퓨터인지 알게 이름과 주인을 함께 적는다.
       const nodes = await byIds('change_node_names', `SELECT n.id, '«' || n.name || '»(' || CASE WHEN n.shared THEN '함께 쓰는 컴퓨터' ELSE COALESCE(m.display_name, n.owner_member) || '의 컴퓨터' END || ')' AS label FROM org_node n LEFT JOIN org_member m ON m.id = n.owner_member WHERE n.id = ANY($1)`,
         [before?.run_setup, next.run_setup].map((x) => runChoiceOf(x).node).filter((x): x is string => x !== null));
+      const timezone = await orgTimezone();
       detail = p;
       effect = agentChangeEffect(p, before, { member: (id) => members.get(id) || id,
+        time: (iso) => new Date(iso).toLocaleString('sv-SE', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }),
         app: (id) => { const t = apps.get(id); return t && t !== id ? `«${t}»(${id})` : id; },
         team: (id) => teams.get(id) || id, node: (id) => nodes.get(id) || id });
       //  #5827 1단계 — 요청 관계가 바뀌는 변경안을 판정할 때 노출 경고를 함께 보인다(대표 결정 2026-12-02 — 만들기 · 고치기 때 경고).
@@ -510,7 +515,9 @@ export function registerReads(def: Def): void {
         last_change: last ? { note: last.note, at: day(last.released_at) } : null, last_decision: d,
         last_run: run ? { id: run.id, label: run.label, status: run.status, at: run.at } : null, routines: Array.isArray(a.routines) ? a.routines.length : 0 });
     }
-    return { agents: out };
+    //  관리자에게는 구성원 신원으로 옮기기 전의 참조가 몇 건 남았는지 함께 준다(없으면 0). 배포 중이라 못 세면 싣지 않는다.
+    const legacy = c.admin ? await readOr(q, 'legacy_identity', () => legacyIdentity(q.tx), () => null) : null;
+    return { agents: out, ...(legacy ? { legacy_identity: legacy } : {}) };
   });
 
   // 깨어날 때 받는 글 — 지식으로 올리지 않고 부를 때마다 표에서 그린다(열린 결정처럼 자주 바뀌는 것을 담는다).
@@ -562,9 +569,12 @@ export function registerReads(def: Def): void {
     const stable = { charter: agent.charter_md, instructions: agent.instructions_md ?? null, routines: routines.map((r: V) => [r.key, r.cron, r.enabled]), stage: agent.stage, goals: goals.map((g) => ({ id: g.id, s: g.statement, c: g.criteria_md, st: g.status, m: g.measures.map((m: V) => [m.id, m.role, m.baseline, m.target, m.low, m.high, m.def_id]) })),
       boundaries: boundaries.map((b: V) => [b.id, b.statement]), rights: rights.map((r: V) => [r.id, r.area, r.tier]), principles: principles.map((p: V) => [p.id, p.statement]),
       beliefs: beliefs.map((b) => [b.id, b.current?.id ?? null]) };
-    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: agent.charter_md,
-        instructions_md: agent.instructions_md ?? null, routines }, feedback, sha: sha256(JSON.stringify(stable)).slice(0, 16),
-      release: (await q.one(`SELECT max(id) AS id FROM state_release`)).id, goals, boundaries, rights, default_tier: 'pre_approval', principles, beliefs, open_decisions: open, recent_decisions: recent,
+    //  이 실행의 시작 글에 그대로 실린 역할 · 일하는 방식 · 원칙의 문장은 되풀이하지 않는다. 그 뒤 바뀐 글과 시작 글을 받지 않은 호출에는 전문을 준다.
+    const start = c.agent && Number(c.agent.id) === Number(agent.id) ? c.start_text ?? '' : '', given = guidanceGiven(start, agent);
+    const lines = `\n${start}\n`, shown = principles.map((p: V) => (!p.company && lines.includes(`\n${pinnedEntry(p.statement, p.id)}\n`) ? { ...p, statement: null, in_start_text: true } : p));
+    return { agent: { key: agent.key, name: agent.name, stage: agent.stage, sponsor: agent.sponsor_member, charter_md: given ? null : agent.charter_md,
+        instructions_md: given ? null : agent.instructions_md ?? null, ...(given ? { in_start_text: true } : {}), routines }, feedback, sha: sha256(JSON.stringify(stable)).slice(0, 16),
+      release: (await q.one(`SELECT max(id) AS id FROM state_release`)).id, goals, boundaries, rights, default_tier: 'pre_approval', principles: shown, beliefs, open_decisions: open, recent_decisions: recent,
       last_review: lv ? { id: lv.id, kind: lv.kind, held: day(lv.held_at), summary_md: lv.summary_md } : null, recent_overrides: overrides,
       waiting_on_humans: waiting, due };
   });

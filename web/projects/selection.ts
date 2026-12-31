@@ -8,7 +8,7 @@
 //    · pjvDrag._init — pjvDragInit() 이 pointerover/pointerup 을 1회만
 //    · pjvReorder._init — pjvReorderInit() 이 pointermove/pointerup 을 1회만
 //   따라서 플래그(pjvDrag·pjvReorder·pjvBulkBarEl)와 그 init 함수는 절대 갈라놓지 않는다.
-import { api, el, infoPop, personFace, state, sv, toast } from '../core.js';
+import { api, el, infoPop, state, sv, toast } from '../core.js';
 import { trashProjectsFlow } from '../session-actions.js';   // #3778 — 프로젝트 일괄 삭제 = 휴지통으로
 import { modelDefault } from '../lib/last-used-model.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
@@ -17,8 +17,8 @@ import { confirmDeletion } from '../deletion-preview.js';
 //  ⚠ 배럴(../projects.js) 경유 — copyText·openLocalWorkModal 의 소유는 projects/detail-sections.ts(R35) 지만
 //   그쪽은 detail.ts 를 되짚는 상세 서브트리라, 직결하면 selection→detail-sections→detail→selection 순환이
 //   새로 생긴다. 그래서 이 둘만은 배럴을 거친다(scripts/check-imports.mjs 실측 참조).
-//   (#1404 로 셋이 이 줄을 떠났다 — pjvFolderDrag→state.js · pjvSaveProjMembers→task-controls.js ·
-//    PJV_TAG_NONE→taskmodal/tags.js. 셋 다 되짚지 않는 리프라 직결해도 순환이 늘지 않는다.)
+//   (#1404 로 pjvFolderDrag→state.js · PJV_TAG_NONE→taskmodal/tags.js 가 이 줄을 떠났다.
+//    둘 다 되짚지 않는 리프라 직결해도 순환이 늘지 않는다.)
 import { copyText, openLocalWorkModal } from '../projects.js';
 import { PJV_TAG_NONE } from '../taskmodal/tags.js';
 import { avatarColor } from './files.js';
@@ -27,7 +27,8 @@ import { ICONS } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { pjvPopover } from './popover.js';
 import { pjvFolderDrag, pjvLocalSortOverride, pjvSortCtx } from './state.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, pjvStatusIconStd } from './status.js';
-import { pjvAssigneeWrite, pjvSaveProjMembers } from './task-controls.js';
+import { canPick, memberDirectory, pickRow, type Person } from './people-pick.js';
+import { pjvAssigneeWrite } from './task-controls.js';
 import { termAutoApprovePref } from '../terminal.js';
 import { canChooseAgent, sessionFields } from '../v2/session-fields.js';
 import { effortKo, flagChoices, providerLabel, refreshNodes, runCatalog, type RunHarness } from '../v2/run-picker.js';
@@ -100,9 +101,10 @@ const pjvSelIds = () => [...pjvSel.ids];
 const pjvSelPatchUrl = (id) => (pjvSel.kind === 'task' ? '/api/ui/v6/tasks/' + id : '/api/ui/v6/projects/' + id);
 async function pjvBulkApply(perId, okMsg, ids = pjvSelIds()) {
   const res = await Promise.allSettled(ids.map(perId));
-  const ok = res.filter((r) => r.status === 'fulfilled').length;
-  const fail = res.length - ok;
-  toast(fail ? `${ok}개를 바꿨고 ${fail}개는 바꾸지 못했습니다.` : (okMsg || `${ok}개를 바꿨습니다.`), fail > 0);
+  const bad = res.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+  const fail = bad.length, ok = res.length - fail;
+  const why = [...new Set(bad.map((r) => String(r.reason?.message || '')).filter(Boolean))];   // 까닭이 하나면 함께 적는다
+  toast(fail ? `${ok}개를 바꿨고 ${fail}개는 바꾸지 못했습니다.${why.length === 1 ? ' ' + why[0] : ''}` : (okMsg || `${ok}개를 바꿨습니다.`), fail > 0);
   pjvSelReloadAfter();
 }
 
@@ -515,45 +517,38 @@ function pjvBulkPriority(anchor) {
   menu.append(none);
 }
 async function pjvBulkAssignee(anchor) {
-  const menu = el('div', { class: 'pjv-menu pjv-asg-menu' });
+  const isTask = pjvSel.kind === 'task';
+  const menu = el('div', { class: 'pjv-menu pjv-asg-menu pjv-team-menu' }) as HTMLElement;
   const close = pjvPopover(anchor, menu);
   menu.append(el('div', { class: 'pjv-menu-empty', text: '불러오는 중…' }));
-  let members: any[] = [];
+  let people: Person[] = [];
   try {
-    if (pjvSel.kind === 'task' && pjvSel.ctx && (pjvSel.ctx.members || []).length) {
-      members = pjvSel.ctx.members.map((m) => ({ id: m.member_id, name: m.display_name || m.member_id }));
-    } else {
-      members = ((await api('/api/ui/dash/members')) || []).map((m) => ({ id: m.id || m.member_id, name: m.display_name || m.name || m.id || m.member_id }));
-    }
-  } catch (_) { /* graceful */ }
-  const picked = new Set();
-  const render = () => {
-    menu.replaceChildren(el('div', { class: 'pjv-menu-head', text: pjvSel.kind === 'task' ? '담당자 지정' : '팀원 지정' }));
-    for (const m of members) {
-      const on = picked.has(m.id);
-      const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-        personFace(m.id, 'pjv-ava', m.name),
-        el('span', { class: 'pjv-asg-mname', text: m.name }), el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
-      item.onclick = (e) => { e.stopPropagation(); if (on) picked.delete(m.id); else picked.add(m.id); render(); };
-      menu.append(item);
-    }
-    if (!members.length) menu.append(el('div', { class: 'pjv-menu-empty', text: '팀원이 없습니다' }));
-    //  고른 사람이 없으면 누를 수 없다 — 종전엔 «(0)» 인 채로 눌려 담당자를 전부 비웠다.
-    const apply = el('button', { class: 'pjv-menu-item pjv-bulk-apply', type: 'button', disabled: picked.size ? null : '', style: picked.size ? null : 'opacity:.45;cursor:default' },
-      el('span', { text: (picked.size ? picked.size + '명을 ' + (pjvSel.kind === 'task' ? '담당자로' : '팀원으로') : pjvSel.kind === 'task' ? '담당자' : '팀원') + ' 지정' }));
-    apply.onclick = () => {
-      close(); const ids = [...picked];
-      if (pjvSel.kind === 'task') pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id, { method: 'POST', body: JSON.stringify({ assignee: pjvAssigneeWrite(ids) }) }), '담당자 적용됨');
-      else pjvBulkApply((id) => pjvSaveProjMembers(id, ids), '팀원 적용됨');
-    };
-    const clear = el('button', { class: 'pjv-menu-item danger', type: 'button' }, el('span', { text: (pjvSel.kind === 'task' ? '담당자' : '팀원') + ' 비우기' }));
-    clear.onclick = () => {
-      close();
-      if (pjvSel.kind === 'task') pjvBulkApply((id) => api('/api/ui/v6/tasks/' + id, { method: 'POST', body: JSON.stringify({ assignee: null }) }), '담당자 비움');
-      else pjvBulkApply((id) => pjvSaveProjMembers(id, []), '팀원 비움');
-    };
-    menu.append(el('div', { class: 'pjv-bulk-sep-h' }), apply, clear);
+    const all = await memberDirectory();
+    //  한 프로젝트의 과업이면 그 팀원, 아니면 구성원 전체에서 고른다. 사람과 에이전트가 같은 목록에 있다.
+    const team: any[] = (isTask && pjvSel.ctx && pjvSel.ctx.members) || [];
+    people = (team.length ? team.map((m) => all.find((x) => x.id === String(m.member_id)) || { id: String(m.member_id), display_name: m.display_name }) : all).filter(canPick);
+  } catch (e: any) { menu.replaceChildren(el('div', { class: 'pjv-menu-empty', text: '구성원 목록을 불러오지 못했습니다. ' + e.message })); return; }
+  const picked = new Set<string>();
+  const save = (ids: string[], done: string): void => {
+    close();
+    void pjvBulkApply((id) => isTask
+      ? api('/api/ui/v6/tasks/' + id, { method: 'POST', body: JSON.stringify({ assignee: pjvAssigneeWrite(ids) }) })
+      : api('/api/ui/v6/projects/' + id + '/members', { method: 'POST', body: JSON.stringify({ members: ids }) }), done);
   };
+  const list = el('div', { class: 'pjv-team-list' }) as HTMLElement;
+  //  고른 사람이 없으면 누를 수 없다 — 종전엔 «(0)» 인 채로 눌려 담당자를 전부 비웠다.
+  const apply = el('button', { class: 'pjv-menu-item pjv-bulk-apply', type: 'button' }) as HTMLButtonElement;
+  apply.onclick = () => save([...picked], isTask ? '담당자를 정했습니다.' : '팀원을 정했습니다.');
+  const clear = el('button', { class: 'pjv-menu-item danger', type: 'button', text: (isTask ? '담당자' : '팀원') + ' 비우기' }) as HTMLButtonElement;
+  clear.onclick = () => save([], isTask ? '담당자를 비웠습니다.' : '팀원을 비웠습니다.');
+  const render = (): void => {
+    list.replaceChildren(...(people.length
+      ? people.map((m) => pickRow(m, picked.has(m.id), () => { if (picked.has(m.id)) picked.delete(m.id); else picked.add(m.id); render(); }))
+      : [el('div', { class: 'pjv-menu-empty', text: isTask ? '팀원이 없습니다' : '구성원이 없습니다' })]));
+    apply.disabled = !picked.size;
+    apply.textContent = (picked.size ? picked.size + '명을 ' + (isTask ? '담당자로' : '팀원으로') : isTask ? '담당자' : '팀원') + ' 지정';
+  };
+  menu.replaceChildren(el('div', { class: 'pjv-menu-head', text: isTask ? '담당자 지정' : '팀원 지정' }), list, el('div', { class: 'pjv-bulk-sep-h' }), apply, clear);
   render();
 }
 async function pjvBulkTags(anchor) {

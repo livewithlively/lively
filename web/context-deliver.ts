@@ -22,6 +22,7 @@ import { visibilityAxesPanel } from './visibility-axes.js';
 import { sourceVisPolicyPanel } from './source-vis-policy.js';
 import { loadAdmin } from './admin-rerender.js';
 import { dlvBox, dlvHead } from './lib/dlv.js';
+import { EMBEDDED } from './v2/embed.js';
 
 export type DeliverPage = InjectionMoment | ToolPage | 'search' | 'access';
 
@@ -68,7 +69,8 @@ export async function renderDeliver(host: HTMLElement, first: DeliverPage): Prom
   const data = await loadAdmin().catch(() => ({} as any));
   const isAdmin = hasScope('admin');
   const isRuntime = !!data.canRuntime;
-  const allowed = (i: NavItem) => (!i.admin || isAdmin) && (!i.runtime || isRuntime);
+  //  키트 자동 업데이트는 전체 설정의 [일반]에서 정한다(#6933). 클래식 화면에는 그 칸이 없어 여기 남는다.
+  const allowed = (i: NavItem) => (!i.admin || isAdmin) && (!i.runtime || isRuntime) && !(EMBEDDED && i.key === 'kit');
   let cur: DeliverPage = DELIVER_PAGES.some((i) => i.key === first && allowed(i)) ? first : 'start';
   //  「기타 이벤트」는 세 시점 밖의 훅이 있을 때만 선다 — 지금 그 페이지에 있으면(주소로 들어왔으면) 그대로 둔다.
   const visible = (i: NavItem) => allowed(i) && (i.key !== 'events' || otherHookCount(data) > 0 || i.key === cur);

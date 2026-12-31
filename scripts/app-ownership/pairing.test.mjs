@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { httpDeclarations } from "./direct-http.mjs";
+import { fileURLToPath } from "node:url";
+import { collectHttp, httpDeclarations } from "./direct-http.mjs";
+import { capabilityRules, routeRules } from "./pair-reasons.mjs";
 import { checkPairs } from "./pairing.mjs";
 
 const empty = { routes: [], db: [], fallbacks: [], dynamic: [], enterprise: [] };
@@ -72,4 +75,23 @@ test("주석, 상수, 반복문과 프로젝트 경로, 자격 확인 전용 경
   assert.deepEqual(result.fallbacks.map(r => r.name), ["GET /api/ui/enterprise"]);
   assert.deepEqual(result.enterprise[0].rest, ["GET /api/ui/enterprise"]);
   assert.equal(result.enterprise[0].mcp, true);
+});
+
+// 위의 시험은 지어낸 자료로 판정 규칙을 본다. 여기서는 실제 등록표와 소스의 주소를 사유표와 대조한다(check-pairs.mjs 와 같은 대조).
+// 등록표 파일이 실제 등록과 같은지는 src/capabilities/surface-snapshot.test.ts 가 확인한다.
+test("실제 등록표와 직접 등록한 주소에 사유가 빠지거나 낡은 것이 없다", () => {
+  const registry = JSON.parse(readFileSync(new URL("../../src/capabilities/surface-snapshot.json", import.meta.url), "utf8"));
+  const http = collectHttp(fileURLToPath(new URL("../../", import.meta.url)));
+  const real = checkPairs(registry, http);
+  assert.deepEqual(real.issues, []);
+  assert.ok(real.counts.core > 800 && real.counts.paired > 500 && real.counts.httpOnly > 0 && real.counts.direct > 100, "저장소를 다 읽지 못했다 " + JSON.stringify(real.counts));
+
+  // 같은 자료에서 사유를 하나씩 빼면 그 기능과 주소를 잡는다.
+  const without = (groups, name) => groups.map(g => ({ ...g, names: g.names.filter(n => n !== name) })).filter(g => g.names.length);
+  const feature = real.httpOnly.at(-1).name, route = real.direct.at(-1).name;
+  assert.deepEqual(checkPairs(registry, http, { caps: without(capabilityRules, feature), direct: without(routeRules, route) }).issues,
+    [{ issue: "unclassified-http", name: feature }, { issue: "unclassified-route", name: route }]);
+  // 도구로도 열린 기능에 화면 전용 사유가 남아 있으면 잡는다.
+  const opened = registry.map(c => c.name === feature ? { ...c, mcp: true } : c);
+  assert.deepEqual(checkPairs(opened, http).issues, [{ issue: "stale-exception", name: feature }]);
 });

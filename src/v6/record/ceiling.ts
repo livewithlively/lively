@@ -123,7 +123,7 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     for (const name of lentOnly) if (!current.has(name)) lentOnly.delete(name);
   }
   // 개인 권한 대화와 독립 실행 모두 현재 담당에게 금지된 앱 기능을 사용할 수 없다.
-  // 업무 복귀·호출 시에는 최초 허용한 기능과 판까지 일치해야 한다.
+  // 시작한 뒤 담당의 앱 선택을 다시 저장했으면 그 실행에는 적용하지 않는다. 저장할 때마다 번호가 바뀐다.
   for (const tool of [...base,...resourceOnly,...lentOnly,...hands,...confirm]) {
     if (ALWAYS_TOOLS.includes(tool)) continue;
     const owner=productToolOwner(tool);

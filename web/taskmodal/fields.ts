@@ -8,7 +8,7 @@ import { api, el, loadPeopleAvatars, personDisplayName, personFace, toast } from
 import { pjvFieldControl } from '../projects/fields.js';
 import { pjvPopover } from '../projects/popover.js';
 import { PJV_PRIORITY, PJV_PRIORITY_ORDER, PJV_STATUS_CATS, PJV_STATUS_ORDER, PJV_TASK_STATUS, pjvCatMeta, pjvCustomStatusDot, pjvFmtDate, pjvIsOverdue, pjvListStatusDefs, pjvNativeStatusOf, pjvResolveStatusDef, pjvStatusIcon, pjvStatusIconStd, pjvStatusMeta } from '../projects/status.js';
-import { pjvAssigneeWrite, pjvAssignees, pjvPatchTask, pjvSaveTask } from '../projects/task-controls.js';
+import { openAssigneeMenu, pjvAssignees, pjvPatchTask, pjvSaveTask } from '../projects/task-controls.js';
 import { pjvFmtClock, pjvFmtDuration } from './util.js';
 
 function pjvtmFieldRow(glyph, label, control) {
@@ -117,7 +117,7 @@ function pjvtmFieldReadonly(f, v) {
   return el('span', { class: 'pjv-tm-cfield-ro' + (has ? '' : ' empty'), text: has ? txt : '없음' });
 }
 
-function pjvtmAssigneeField(t, members, refresh) {
+function pjvtmAssigneeField(t, members, projectId, refresh) {
   //  맡은 사람이 프로젝트 팀원 목록에 없을 수 있다 — 그때 아이디(minho)가 그대로 보였다. 사람 명부의 이름을 쓴다.
   const nameOf = (id) => { const m = members.find((x) => x.member_id === id); return (m && m.display_name) || personDisplayName(id) || id; };
   const btn = el('button', { class: 'pjv-tm-valbtn', type: 'button' });
@@ -130,32 +130,7 @@ function pjvtmAssigneeField(t, members, refresh) {
       btn.replaceChildren(faces, el('span', { class: 'pjv-tm-valtext', text: ids.length === 1 ? nameOf(ids[0]) : ids.length + '명' }));
     } else { btn.replaceChildren(el('span', { text: '없음' })); }
   }
-  btn.onclick = (e) => {
-    e.stopPropagation();
-    const menu = el('div', { class: 'pjv-menu pjv-asg-menu' });
-    pjvPopover(btn, menu);
-    const setIds = (ids) => { t.assignee = pjvAssigneeWrite(ids); render(); pjvSaveTask(t.id, { assignee: t.assignee }); rebuild(); };
-    const none = el('button', { class: 'pjv-menu-item', type: 'button' },
-      el('span', { class: 'pjv-cell-ph sm', text: '∅' }), el('span', { text: '담당 없음' }));
-    none.onclick = (ev) => { ev.stopPropagation(); setIds([]); };
-    const itemsBox = el('div', {});
-    menu.append(none, itemsBox);
-    function rebuild() {
-      const ids = pjvAssignees(t);
-      none.className = 'pjv-menu-item' + (!ids.length ? ' sel' : '');
-      itemsBox.replaceChildren(...members.map((m) => {
-        const on = ids.includes(m.member_id);
-        const item = el('button', { class: 'pjv-menu-item' + (on ? ' sel' : ''), type: 'button' },
-          personFace(m.member_id, 'pjv-ava', m.display_name || m.member_id),
-          el('span', { class: 'pjv-asg-mname', text: m.display_name || m.member_id }),
-          el('span', { class: 'pjv-asg-check', glyph: on ? '✓' : '' }));
-        item.onclick = (ev) => { ev.stopPropagation(); const c = pjvAssignees(t); setIds(c.includes(m.member_id) ? c.filter((x) => x !== m.member_id) : [...c, m.member_id]); };
-        return item;
-      }));
-      if (!members.length) itemsBox.append(el('div', { class: 'pjv-menu-empty', text: '프로젝트 팀원을 먼저 추가하세요' }));
-    }
-    rebuild();
-  };
+  btn.onclick = (e) => { e.stopPropagation(); openAssigneeMenu(btn, t, members, { save: (patch) => pjvSaveTask(t.id, patch), paint: render, projectId, joined: refresh }); };
   render();
   if (pjvAssignees(t).some((id) => nameOf(id) === id)) void loadPeopleAvatars().then(render);   // 명부가 아직 안 왔으면 온 뒤 이름으로 바꾼다
   return btn;

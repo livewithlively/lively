@@ -152,7 +152,7 @@ export async function requireAppTool(user: LivelyUser, toolName: string, facts: 
     const { appRegrantError } = await import("./app-consent-gap.js");
     const regrant = await appRegrantError(user, { tool: toolName });
     if (regrant) throw regrant;
-    throw new HttpError(403, `이 앱 세션은 '${toolName}' 도구를 쓸 수 없습니다(앱 권한 밖)`);
+    throw new HttpError(403, `이 앱은 '${toolName}' 도구를 쓸 수 없습니다(앱 권한 밖)`);
   }
   //  실행 토큰 — 구울 때의 상한(위)을 지났어도 지금 다시 본다: 실행이 열려 있나 · 허용이 살아 있나 · 그 사이 손발에서 빠졌나(v6/record/run-gate).
   if (user.run) return (await import("../v6/record/run-gate.js")).requireRunTool(user, toolName, facts);
@@ -196,7 +196,7 @@ export function appMcpHidden(appId: string | null | undefined, toolName: string)
 /** MCP 핸들러 전용 게이트(registerMcpCapabilities) — 감춘 이름을 호출하면 403. REST 어댑터는 부르지 않는다. */
 export function requireAppToolMcp(user: LivelyUser, toolName: string): void {
   if (appMcpHidden(user.appId, toolName)) {
-    throw new HttpError(403, `'${toolName}' 은 앱 세션 배관 전용(REST)입니다 — 도구로는 쓸 수 없습니다`);
+    throw new HttpError(403, `'${toolName}'은 대화를 연결할 때만 쓰므로 도구로 부를 수 없습니다`);
   }
 }
 

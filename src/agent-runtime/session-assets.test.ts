@@ -95,6 +95,7 @@ function database(t: TestContext) {
     answers.set("FROM org_app WHERE", [app]);
     answers.set("FROM org_app_grant", [{ app_id: app.id, member_id: memberId, tools: ["list", "save"] }]);
     answers.set("FROM org_session_app WHERE", [{ active:true, app_id: app.id, member_id: memberId, session_id: sessionId }]);
+    answers.set("SELECT app_id FROM org_session_app WHERE", []);   // 이 대화에서 끈 기본 앱
   }
   function enableAgents() {
     answers.set("FROM org_member WHERE id=", [{ id: memberId, kind:"human", state: "active" }]);
@@ -629,13 +630,16 @@ test("종료 유예 중에도 마지막 녹취는 발급받은 구성원과 제�
   await assert.rejects(read(), denied);
 });
 
-test("개별 기본 도구를 직접 고를 수 있지만 묶음, 중지, 연결 회수, 전용 대화에는 적용되지 않는다",async()=>{
+test("앱을 직접 고른 대화에서도 기본 앱의 도구를 쓰고 중지, 연결 회수, 전용 대화에서는 막는다",async()=>{
   const {toolDecision}=await import("./session-asset-access.js");
   const project="project_list_v6", board="projects";
   const base={tools:[project],explicit:true,active:new Set<string>(),detached:new Set<string>(),
     direct:new Set<string>(),denied:new Set<string>(),product:()=>true};
   assert.equal(toolDecision(base,project).source,"session");
-  assert.equal(toolDecision({...base,tools:["*"]},project).allowed,false);
+  assert.equal(toolDecision({...base,tools:["*"]},project).allowed,true);
+  assert.equal(toolDecision({...base,tools:undefined},project).source,"role");
+  assert.equal(toolDecision({...base,tools:undefined,detached:new Set([board])},project).allowed,false);
+  assert.equal(toolDecision({...base,tools:undefined},"list","minutes").allowed,false);
   assert.equal(toolDecision({...base,detached:new Set([board])},project).allowed,false);
   assert.equal(toolDecision({...base,denied:new Set([project])},project).allowed,false);
   assert.equal(toolDecision({...base,product:()=>false},project).allowed,false);
