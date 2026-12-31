@@ -279,6 +279,15 @@ export async function main(h) {
   check('목적 · 결정 셋 · 믿음 둘 · 일하는 방식이 지식으로 올라갔다(잠긴 자리는 채택된 판이 없어 아직 그리지 않는다)', r.drawn.length + r.unchanged === 7);
   r = await call(who.sys(T('2027-02-02', 1)), 'draw_docs', {});
   check('바뀐 것이 없으면 다시 올리지 않는다(지문이 같다)', r.drawn.length === 0 && r.unchanged === 7);
+  //  담당의 원칙은 그 담당의 개인 기억이다 — 팀 문서에는 경계와 결정권만 싣는다(#6933)
+  const WAY = 'record-principles-conversion', own = (await sql(`SELECT statement FROM principle WHERE status = 'active' AND agent_id = 1`))[0].rows;
+  const way = async () => (await sql(`SELECT k.body_md, (SELECT count(*)::int FROM record_doc_line l WHERE l.doc_name = k.name AND l.record_kind = 'principle') AS lines FROM knowledge k WHERE k.name = '${WAY}'`))[0].rows[0];
+  const alone = (d) => d.body_md.includes('[경계 ') && d.body_md.includes('[결정권 ') && !d.body_md.includes('원칙') && own.every((p) => !d.body_md.includes(p.statement)) && d.lines === 0;
+  check('일하는 방식 문서에 담당의 원칙 두 개는 싣지 않고 경계와 결정권을 싣는다', own.length === 2 && alone(await way()));
+  await sql(`UPDATE knowledge SET body_md = body_md || E'\n## 원칙\n- [원칙 1] 구판이 올린 원칙' WHERE name = '${WAY}'; UPDATE record_doc SET body_sha256 = 'old' WHERE name = '${WAY}'`);
+  r = await call(who.sys(T('2027-02-02', 2)), 'draw_docs', {});
+  const kept = (await sql(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity = 'knowledge' AND before->>'name' = '${WAY}' AND before->>'body_md' LIKE '%구판이 올린 원칙%'`))[0].rows[0].n;
+  check('구판이 원칙까지 올린 문서는 다시 그릴 때 그 줄이 빠지고 옛 판은 수정 이력에 남는다', r.drawn.join() === WAY && alone(await way()) && kept === 1);
   r = await call(who.job(T('2027-02-02')), 'record_resolve', { doc: `record-belief-${ids.belief1}`, label: '지금 판' });
   check('그린 문서의 줄 이름으로 표의 행을 되찾는다', r.lines[0].record_kind === 'belief_version' && r.lines[0].record_id === ids.v3);
   const k = (await sql(`SELECT name, drawn_from, visibility FROM knowledge WHERE name LIKE 'record-%' ORDER BY name`))[0].rows;
