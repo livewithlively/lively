@@ -112,11 +112,20 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
   const recall=firstSet.catalog.find(a=>a.kind==="hook" && a.id==="knowledge-recall");
   chk("소환 훅의 제품 제공자를 확인한다",recall?.provider===app,firstSet.catalog.map(a=>a.id));
   if(recall) row.applied.active=[recall];
-  const empty=await here(()=>allowedAssets({memberId:member,harness:"claude",agentKey:"plain",selection:{apps:[]}}));
-  chk("선택한 앱이 없으면 소환은 빠지고 공통 보호는 남는다",
-    !empty.catalog.some(a=>a.id==="knowledge-recall") && empty.catalog.some(a=>a.id==="session-apps-inject"),empty.catalog.map(a=>a.id));
+  const hooksWith=async(options)=>(await here(()=>allowedAssets({memberId:member,harness:"claude",agentKey:"plain",selection:{apps:[]},...options}))).catalog.map(a=>a.id);
+  const empty=await hooksWith();
+  chk("설치 앱을 하나도 고르지 않아도 기본 앱의 소환은 남는다",empty.includes("knowledge-recall") && empty.includes("session-apps-inject"),empty);
+  const without=await hooksWith({off:[app]});
+  chk("이 대화에서 앱을 끄면 소환은 빠지고 공통 보호는 남는다",
+    !without.includes("knowledge-recall") && without.includes("session-apps-inject"),without);
   const connected=await read();
-  chk("14 세션에서 직접 고른 앱과 다른 앱의 기본 도구가 구분된다",connected("knowledge_get") && !connected("task_detail_v6") && connected("whoami"));
+  chk("14 세션에서 앱을 직접 골라도 켜진 다른 기본 앱의 도구를 계속 쓴다",connected("knowledge_get") && connected("task_detail_v6") && connected("whoami"));
+  const exclude=async options=>{const {revision,apps}=await query();const {release}=apps.find(a=>a.id==="projects");
+    return here(()=>setAgentApp("plain",{app:"projects",revision,release,reason:"이 담당에서는 쓰지 않습니다.",...options},"boss"));};
+  await exclude({allow:false});
+  const limited=await read();
+  chk("14c 담당 설정에서 뺀 기본 앱은 대화에서 고르지 않아도 계속 빠진다",limited("knowledge_get") && !limited("task_detail_v6"));
+  await exclude({allow:false,inherit:true});
   // 구판에서 배정만 반영되고 이전 담당의 자산 행이 남은 경우를 재현한다.
   const {sessionFolderAppIds,requireSessionAssetAccess}=await import(`${D}/agent-runtime/session-asset-access.js`);
   await here(()=>attachSessionAgent(sid,member,"closed"));

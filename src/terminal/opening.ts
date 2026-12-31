@@ -4,7 +4,7 @@ import { logger } from "../log.js";
 import { conversationPlan, entrySource } from "../agent-runtime/admission.js";
 import type { LaunchSource } from "../agent-runtime/launch-plan.js";
 import { sessionIsolationReason, supportsSessionIsolation } from "../agent-runtime/session-asset-plan.js";
-import { conversationRuntime, sessionAssetChoices } from "../agent-runtime/entry-settings.js";
+import { conversationRuntime, sessionAssetChoices, splitChoices } from "../agent-runtime/entry-settings.js";
 import { readPreferences, savePreferences } from "../agent-runtime/conversation-settings.js";
 import { withTx } from "../db/client.js";
 import { currentWorkspaceId } from "../agent-runtime/ports.js";
@@ -18,7 +18,10 @@ export function sessionChoices(raw: unknown): CreateInput["sessionAssets"] {
   if (raw === undefined) return undefined;
   const r = sessionAssetChoices.safeParse(raw);
   if (!r.success) throw new HttpError(400, "이 대화에 넣을 앱과 도구의 목록을 확인하세요.");
-  return Object.keys(r.data).length ? r.data : undefined;
+  const { apps_off, ...selection } = r.data;
+  const choices = apps_off?.length ? { ...selection, apps_off } : selection;
+  splitChoices(choices);
+  return Object.keys(choices).length ? choices : undefined;
 }
 
 export function needsOpening(input: CreateInput): boolean {
@@ -65,10 +68,11 @@ export async function openConversationSession(input: CreateInput, member: string
       const { sessionToolNames } = await import("../capabilities/operation-catalog.js");
       ceilings = { tools: { allowed: await sessionToolNames(user,input.readOnly ?? false,input.sessionAssets.apps) } };
     }
+    const { selection, off } = splitChoices(input.sessionAssets);
     const decision = conversationPlan({
       workspaceId: currentWorkspaceId(), member, sessionId: pre.id, agentKey,
       source: source ?? entrySource({ ...input, viaToken: !!input.creationOrigin }), harness: input.harness,
-      node, guide, ceilings, revision: guide.revision, appId: input.appId, session: input.sessionAssets,
+      node, guide, ceilings, revision: guide.revision, appId: input.appId, session: selection,
       runtime: conversationRuntime(input), preferences:input.sessionSettings, request:input.requestSettings,
       prompt:deferredPrompt ?? input.initialPrompt, defaultAgent:input.agentKey ? null : agentKey,
     });
@@ -78,7 +82,7 @@ export async function openConversationSession(input: CreateInput, member: string
     let noted = false;
     try {
       const preparation = { plan: decision.plan, runId, memberId: member,
-        harness: input.harness, preissued: pre, appId: input.appId,
+        harness: input.harness, preissued: pre, appId: input.appId, off,
         pinScope: !!(pre.mcpToken && pre.hookToken && !input.readOnly && input.kind === "human" &&
           supportsSessionIsolation(input.harness) && (!node || nodeSupports(node,"sessionAssetsV2")) &&
           await (await import("../org/store/tokens.js")).supportsSessionCredentials()) };

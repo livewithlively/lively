@@ -104,8 +104,8 @@ async function describeProduct(info: AppDetail, product: ProductPackage, caps: R
     const picked=current?.tools.check(cap.name);
     const disabled=!workspace || (cap.expose.mcp && overrides.get(cap.name)===false);
     const allowed=permits && !disabled;
-    const selected=current?.row.selection.tools ? toolAllowed(current.row.selection.tools,cap.name)
-      : current?.row.selection.apps?.includes(product.key) ?? null;
+    const selected=current?.off.has(product.key) ? false : current?.row.selection.tools ? toolAllowed(current.row.selection.tools,cap.name)
+      : current?.row.selection.apps?.includes(product.key) || null;
     const connection=assigned ? assigned.tool(cap.name):null;
     const applied=!info.session_id ? null : session?.ended || !allowed || connection===false ? false :
       !picked || cap.gate && picked.allowed ? null : picked.allowed;
