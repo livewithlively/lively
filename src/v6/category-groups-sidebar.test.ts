@@ -85,7 +85,7 @@ test("W7 배선 — 새 셸 사이드바가 묶음을 부르고 이 계획대로
   assert.match(SIDE, /import \{ planWikiCards[^}]*\} from '\.\/wiki-cards\.js';/, "사이드바가 카드 계획 모듈을 안 쓴다");
   assert.match(SIDE, /api\('\/api\/ui\/category-groups'\)/, "사이드바가 묶음을 한 번도 부르지 않는다");
   const a = SIDE.indexOf("function renderWiki(): void {");
-  const b = SIDE.indexOf("function renderLegacy(): void {");
+  const b = SIDE.indexOf("function updateSlot(): HTMLElement {");
   assert.ok(a >= 0 && b > a, "renderWiki 를 찾지 못했다 — 검사가 아무것도 안 본다");
   const body = SIDE.slice(a, b);
   assert.match(body, /loadWikiGroups\(\);/, "renderWiki 가 묶음을 불러오지 않는다");
@@ -155,7 +155,7 @@ test("A10 동률 — 남은 수가 같은 두 묶음에 한 줄이 남으면 앞
 
 test("A11 배선 — 가로 탭·«N개 더 보기» 캡이 사라지고, 고정 두 줄·줄 나누기·편집 입구가 선다", () => {
   const a = SIDE.indexOf("function renderWiki(): void {");
-  const b = SIDE.indexOf("function renderLegacy(): void {");
+  const b = SIDE.indexOf("function updateSlot(): HTMLElement {");
   assert.ok(a >= 0 && b > a, "renderWiki 를 찾지 못했다 — 검사가 아무것도 안 본다");
   const body = SIDE.slice(a, b);
   assert.match(SIDE, /import \{ planWikiCards, allocWikiRows \} from '\.\/wiki-cards\.js';/);

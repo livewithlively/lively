@@ -12,7 +12,7 @@
 //  D4 loose(프로젝트 없는 세션, id 0)·목록 없음은 판단하지 않는다
 //  D5 id 는 문자열로 와도 같은 프로젝트다(API 가 문자열 id 를 주는 자리가 있다)
 //  C1 판의 문패는 detail 만 보지 않는다 — panes.ts 가 doorProjectName 을 쓴다
-//  C2 사이드바의 **살아 있는** 붓(renderTree)에 편집 가드가 있다 — 없으면 라우팅·폴링이 입력칸을 지운다
+//  C2 사이드바의 **살아 있는** 붓(render)에 편집 가드가 있다 — 없으면 라우팅·폴링이 입력칸을 지운다
 //  C3 편집 중 표시는 **굳지 않는다** — 스스로 못 푸는 불리언 플래그(let renaming = false)를 두지 않는다
 //     (#3870 — 판정은 lib/edit-hold 로 옮겼다: 사이드바와 문패가 같은 것을 쓴다. 판정 자체의 엣지는 scripts/edit-hold.test.mjs)
 //  C4 프로젝트 탭(앱 프레임)은 이름을 고친 뒤 셸에 알린다 — 안 알리면 8초를 기다린다
@@ -76,13 +76,13 @@ test("C1 문패는 detail 만 보지 않는다 — panes.ts 가 doorProjectName 
 test("C2 사이드바의 살아 있는 붓에 편집 가드가 있다", () => {
   const src = code("v2/side.ts");
   //  ⚠ 가드는 **render() 자리**여야 한다 — 구역 붓(renderProjects)이 host.replaceChildren 로 판을 통째로
-  //   다시 세우므로, 그 아래(renderTree)에 두면 입력칸이 이미 지워진 뒤라 늦는다. 그래서 '어딘가에 있다'가
+  //   다시 세우므로, 그 아래에 두면 입력칸이 이미 지워진 뒤라 늦는다. 그래서 '어딘가에 있다'가
   //   아니라 '입구에 있다'를 계약으로 잡는다.
   const i = src.indexOf("function render(");
   assert.ok(i >= 0, "render() 를 찾지 못했다 — 붓의 이름이 바뀌었으면 이 계약도 옮겨야 한다");
   const head = src.slice(i, i + 1200);
   assert.match(head, /renaming\.skip\(\)/,
-    "🔴 사이드바 입구에 가드가 없다 — 첫 클릭의 항해가 부른 재렌더가 방금 연 입력칸을 지운다(가드가 죽은 renderLegacy 에만 남아 있던 것이 이 버그였다)");
+    "🔴 사이드바 입구에 가드가 없다 — 첫 클릭의 항해가 부른 재렌더가 방금 연 입력칸을 지운다(가드가 부르지 않는 옛 붓에만 남아 있던 것이 이 버그였다)");
   assert.ok(head.indexOf("renaming.skip()") < head.indexOf("renderProjects()"),
     "🔴 가드가 구역 붓보다 뒤에 있으면 판이 이미 갈아엎힌 뒤다");
 });

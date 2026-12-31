@@ -7,8 +7,7 @@
 //  (?tab= 은 #657 대문/문서 탭의 잔재 — 파싱 시 무시한다. 탭이라는 모드 자체를 폐지했다.)
 import { api, busy, el, errorNote, state } from './core.js';
 import { skeleton, skeletonRows } from './learn.js';
-import { KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc } from './wiki-data.js';
-import { KN_INDEXED } from './wiki-side.js';
+import { KN_INDEXED, KN_TYPE_LABEL, KN_UNCAT, isCategoryHomeDoc } from './wiki-data.js';
 import { knFindCatIn, knLoadCats, renderCatsSurface, renderRecentSurface } from './wiki-front.js';   // #1841 안 4 — 첫 화면 = 최근(시간순) + 조건부 [검토할 것] / 카테고리는 탭 하나
 import { wkDayLabel, wkEmpty } from './wiki-ui.js';
 import { wkBoardHeader, wkDocCols, wkSurfaceTabs, wkTableGroup, wkTbPill, wkTbPrimary, wkTbSearch } from './wiki-table.js';   // #1841 프로젝트 표 문법
