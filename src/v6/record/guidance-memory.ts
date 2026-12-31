@@ -3,6 +3,7 @@
 import { dataStores } from "../../db/data-stores.js";
 import { randomUUID } from "node:crypto";
 import { itemsPool, type Db } from "../../db/client.js";
+import type { MemoryScope } from "./memory-scope.js";
 import type { Q, Row } from "./service.js";
 
 /** 다른 에이전트의 개인 기록을 읽을 수 없는 화면도 승인한 업무 지침은 예전과 같이 읽는다.
@@ -48,13 +49,36 @@ export async function setAgentGuidance(q:Q,id:number,actor:string,value:string|n
     WHERE id=$1 AND instructions_md IS DISTINCT FROM $2`,[id,body || null]);
 }
 
-/** 시작 글에 싣는 고정 기억 한 건. 원칙은 번호를 밝힌다 — agent_brief 와 원칙 변경 제안이 같은 번호로 가리킨다. */
+/** 시작 글에 싣는 고정 기억 한 건. 원칙은 번호를 밝힌다 — agent_brief 가 같은 번호로 가리킨다. */
 export const pinnedEntry = (body:string,principle:unknown=null):string =>
   (principle == null ? body : `[원칙 ${principle}] ${body}`).split("\n").map(line=>"> "+line).join("\n");
 
-/** 원칙의 결정·사례·승격 이력은 원래 번호로 이어진다. 구판도 승인된 원문을 읽고 전사 승격에 쓴다. */
+/** 승인한 원칙의 글. 담당이 제 기억에서 고친 글은 본인의 실행만 읽는다 — 화면 · 그린 문서 · 전사 승격은 승인한 글을 쓴다.
+ *  중간 판은 글 자리에 기억의 이름을 적었다. 그 행은 이름이 가리키는 글을 읽는다. */
 export const principleStatement = `coalesce((SELECT m.body_md FROM knowledge_agent_memory m WHERE
-  m.owner_agent=p.agent_id AND m.personal_member='' AND m.origin='principle' AND m.origin_ref=p.id),p.statement)`;
+  m.name=p.statement AND m.owner_agent=p.agent_id),p.statement)`;
+/** 아직 싣는 원칙인가 — 담당이 고정을 풀었거나 보관한 원칙은 이력으로만 남는다. */
+export const principleHeld = `NOT EXISTS (SELECT 1 FROM knowledge_agent_memory m WHERE m.owner_agent=p.agent_id AND m.personal_member=''
+  AND m.origin='principle' AND m.origin_ref=p.id AND (m.archived OR NOT m.pinned))`;
+
+/** 늘 따르는 글 한 건 — id 가 있으면 원칙이고, memory 가 있으면 본인이 knowledge_save 로 고칠 수 있는 기억이다. */
+export interface Standing { id:number|null; statement:string; rationale_md:string|null; company:boolean; cases:number; memory?:string }
+/**
+ * 에이전트가 늘 따르는 글 — 웍스 공통 원칙과 그 에이전트의 고정 기억(#6933). agent_brief 와 그 지문, 결정을 정할 때 다시 보이는 목록이 함께 쓴다.
+ *  scope 는 본인의 독립 실행에만 있다. 그때는 지금의 기억을 싣고, 다른 자리에는 승인한 원칙의 글만 싣는다.
+ */
+export async function standingPrinciples(q:Q,agent:Row,scope?:MemoryScope|null):Promise<Standing[]> {
+  const rows=await q.all(`SELECT p.id, ${principleStatement} AS statement, p.rationale_md, (p.agent_id IS NULL) AS company,
+      (SELECT count(*)::int FROM principle_case pc WHERE pc.principle_id=p.id) AS cases
+    FROM principle p WHERE p.status='active' AND (p.agent_id IS NULL OR p.agent_id=$1) AND ${principleHeld} ORDER BY p.agent_id NULLS FIRST, p.id`,[agent.id]) as Standing[];
+  if (!scope || scope.personal || Number(scope.id)!==Number(agent.id)) return rows;
+  const { findMemories }=await import("../knowledge-memory.js");
+  const pinned=(await findMemories(scope,{pinnedOnly:true,limit:500},q.tx)).rows;
+  const [company,mine]=[true,false].map(all=>rows.filter(p=>p.company===all)), docs=new Map(pinned.map(m=>[m.origin==="principle" ? Number(m.origin_ref) : m.name,m]));
+  // 승인한 원칙을 같은 순서로 먼저 둔다. 다른 자리의 목록과 순서가 다르면 지문이 달라진다.
+  const approved=mine.flatMap(p=>{ const m=docs.get(Number(p.id)); docs.delete(Number(p.id)); return m ? [{...p,statement:m.body_md,memory:m.name}] : []; });
+  return [...company,...approved,...[...docs.values()].map(m=>({id:null,statement:m.body_md,rationale_md:null,company:false,cases:0,memory:m.name}))];
+}
 
 export async function addPrinciple(q:Q,entry:Row) {
   if (entry.agent_id == null) return q.ins("principle",entry);

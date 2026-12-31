@@ -8,7 +8,7 @@
 //   임베딩 표시와 본문의 [[연결]] 은 커밋 뒤로 미룬다(그 함수의 deferPost — 아직 커밋 안 된 행을 스스로 기다리지 않게).
 import { dataStores } from "../../db/data-stores.js";
 import { upsertKnowledge } from "../knowledge-store.js";
-import { principleStatement } from "./guidance-memory.js";
+import { principleHeld, principleStatement } from "./guidance-memory.js";
 import { sha256, day, num, maxRelease, TIER_KO, type Def, type ToolMeta, type Q, type RecordCtx, type Row } from "./service.js";
 
 const SYS: ToolMeta = { kind: "write", surfaces: ["system", "web"] };
@@ -162,7 +162,7 @@ export function registerDraw(def: Def): void {
 
     // ── 일하는 방식 문서(에이전트마다) ──
     for (const a of await q.all(`SELECT * FROM agent WHERE stage <> 'retired' ORDER BY id`)) {
-      const ps = await q.all(`SELECT p.id, p.rationale_md, ${principleStatement} AS statement FROM principle p WHERE status='active' AND agent_id=$1 ORDER BY id`, [a.id]);
+      const ps = await q.all(`SELECT p.id, p.rationale_md, ${principleStatement} AS statement FROM principle p WHERE status='active' AND agent_id=$1 AND ${principleHeld} ORDER BY id`, [a.id]);
       const bs = await q.all(`SELECT * FROM boundary WHERE status='active' AND (agent_id=$1 OR agent_id IS NULL) ORDER BY id`, [a.id]);
       const rs = await q.all(`SELECT * FROM decision_right WHERE agent_id=$1 AND valid_to IS NULL ORDER BY area`, [a.id]);
       if (!ps.length && !bs.length && !rs.length) continue;

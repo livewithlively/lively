@@ -36,7 +36,7 @@ function sourcesVisible(ids: string, reviewer: number | "f.actor" = 4): string {
     WHERE NOT EXISTS (SELECT 1 FROM source s WHERE s.id = d.id AND s.lifecycle = 'active'
       AND ${sourceVisSql(3)} AND ${sourceVisSql(reviewer)}))`;
 }
-// 일반 대화는 대화 상대가 만든 문서에 한정한다. 업무 지침과 판정한 사실은 독립 실행에서만 열며, 본문을 직접 고칠 수 없다.
+// 일반 대화는 대화 상대가 만든 문서에 한정한다. 업무 지침과 옛 원칙·믿음에서 온 기억은 본인의 독립 실행에서만 연다.
 const owned = `m.owner_agent = $1 AND m.personal_member = $2 AND NOT m.archived AND
   ((m.origin='memory' AND m.author = $3) OR (m.origin IN ('instruction','principle','belief') AND $2='' AND
     EXISTS(SELECT 1 FROM agent ag WHERE ag.id=m.owner_agent AND ag.member_id=$3)))`;
@@ -126,13 +126,15 @@ export async function saveMemory(
     if (!live.rowCount) throw memoryDenied();
     const old = input.name ? (await findMemories(scope, { name: input.name }, db)).rows[0] : undefined;
     if (input.name && !old) throw memoryMissing();
-    if (old && old.origin !== "memory") throw new HttpError(403,"승인한 지침이나 판단 기준은 원래 변경 절차에서 수정하세요.");
+    // 옛 원칙과 믿음에서 온 기억은 본인이 고치고 고정을 푼다. 일하는 방식만 승인을 거친다.
+    if (old?.origin === "instruction") throw new HttpError(403,"일하는 방식은 agent_define 으로 변경을 제안하세요.");
     if (old && input.expected_version !== old.version) throw new HttpError(409, "최신 기억을 읽고 그 버전으로 저장하세요.");
     const title = memoryText(input.title ?? old?.title, 120, "제목").replace(/\s+/g, " ");
     const patch = mode === "edit" ? applyKnowledgeEdits(old!.body_md, input.edits ?? [])
       : mode === "append" ? (isDuplicateAppend(old!.body_md, input.body_md ?? "") ? old!.body_md
         : appendBody(old!.body_md, input.body_md ?? "")) : input.body_md ?? (input.pinned !== undefined ? old?.body_md : undefined);
-    const body = memoryText(patch, 2000, "기억");
+    // 옮겨 온 옛 원칙은 2,000자를 넘기도 한다. 글을 그대로 두고 고정만 바꿀 때는 길이를 보지 않는다.
+    const body = old && patch === old.body_md ? old.body_md : memoryText(patch, 2000, "기억");
     const pinned = input.pinned ?? old?.pinned ?? false;
     validateContent(body);
     // 한 번 걸린 원문 범위는 수정으로 줄일 수 없다. 원문 하나라도 없어지면 수정도 못 한다.
@@ -160,10 +162,10 @@ export async function saveMemory(
         {body:{code:"memory_conflict",name:conflict.name,version:conflict.version}});
     }
     const saved = old
-      ? await dataStores.brain(db).query(`UPDATE knowledge_agent_memory m SET title=$2, body_md=$3, derived_from=$4,pinned=$6,
+      ? await dataStores.brain(db).query(`UPDATE knowledge_agent_memory m SET title=$2, body_md=$3, derived_from=$4,pinned=$6,author=$7,
           history=history||jsonb_build_array(to_jsonb(m)-'history'-'tenant_id'),
           version=version+1, updated_at=now() WHERE id=$1 AND version=$5 RETURNING *`,
-          [old.id, title, body, ids, old.version,pinned])
+          [old.id, title, body, ids, old.version,pinned,scope.member])
       : await dataStores.brain(db).query(`INSERT INTO knowledge_agent_memory (name, owner_agent, author, personal_member, title, body_md, derived_from,pinned)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
           [`memory:${randomUUID()}`, scope.id, scope.member, scope.personal, title, body, ids,pinned]);

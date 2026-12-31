@@ -23,6 +23,8 @@ import { runChoiceOf, withChoice } from "./run-setup.js";
 import { checkDutyNodes, needsDutyNodeApproval } from "./duty-node.js";
 import { taskLinksAllowed } from "./duty-task.js";
 import { addPrinciple, adoptBelief, agentGuidance, principleStatement, retirePrinciple, setAgentGuidance } from "./guidance-memory.js";
+import { FEEDBACK_MAX } from "./agent-spec.js";
+import type { MemoryScope } from "./memory-scope.js";
 import { createHash } from "node:crypto";
 import pg from "pg";
 import { itemsPool, withTx } from "../../db/client.js";
@@ -56,6 +58,8 @@ export interface RecordCtx {
   self_run?: boolean;
   /** 이 실행의 시작 글로 이미 보낸 글. agent_brief 가 같은 글을 되풀이하지 않는 데만 쓴다. */
   start_text?: string | null;
+  /** 에이전트 본인의 독립 실행이 읽을 수 있는 제 기억의 범위(capabilities/knowledge/memory). 고정 기억을 싣는 데만 쓴다. */
+  memory?: MemoryScope | null;
   session_reads?: SessionRead[];
   /**
    * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만

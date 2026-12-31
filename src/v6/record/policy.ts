@@ -249,19 +249,20 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
     i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
   const opinions = !preview && privateWork && list.includes("agent_memory_feedback")
     ? await (await import("./memory-review.js")).unansweredFeedback(Number(agent.id), identity.memberId) : 0;
+  const memoryHint = (privateWork || personal) && list.includes("knowledge_search")
+    ? list.includes("knowledge_save") ? "write" : "read" : undefined;
   const say = (extra: string, texts = openings): string => composeInstructions({
     agent: { key, name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: style },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
     audience: i.audience, openings:texts, chosen:chosenTexts(guided), extra, confirms: !confirm.size ? null : unattended(i.requester) ? "sponsor" : "me",
-    likeMember,opinions,computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
+    likeMember,opinions,memory:memoryHint==="write",computer: setup.builtin ? setup.home : null, excluded:part=>skipped.add(part as GuidePart),
   });
   const room = RUN_INSTRUCTIONS_MAX - say("", []).length - 2;   // 시작 문구는 제 자리를 따로 쓴다
   // 자동 배정은 아직 계정이 정해지지 않았다. 어느 쪽에서든 열 수 있는 스킬만 미리 안내한다.
   const announced = requestedHarness ? assets : assets.filter(a => a.source && "asset" in a.source && a.source.asset.harness === "all");
   const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget:room, where:"run",
     includePinned:!preview && privateWork,
-    memoryHint:(privateWork || personal) && list.includes("knowledge_search")
-      ? list.includes("knowledge_save") ? "write" : "read" : undefined,
+    memoryHint,
     installed:new Set((await runSkillsOf(key,null,setup.builtin,announced)).map(s=>s.id)) }) : "";
   const instructions = say(extra);
   // 정책 판에는 배정된 자산을 모두 남긴다. 적용 목록과 실제 파일은 실행 환경에서 허용한 것만 쓴다.
