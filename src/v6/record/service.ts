@@ -307,7 +307,7 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
 
 // ---------- 변경안: 내기 · 판정 · 반영 ----------
 /** 기본 에이전트를 물러나게 하려 할 때의 거절 — 낼 때(agent_define)와 반영할 때(applyChange) 둘 다 본다. */
-export const DEFAULT_KEEPS = "기본 에이전트는 물러나게 할 수 없다 — 이 워크스페이스의 대화가 맡길 곳을 잃는다. 잠시 쉬게 하려면 단계를 paused(멈춤)로 바꾼다";
+export const DEFAULT_KEEPS = "기본 에이전트는 물러나게 할 수 없다 — 이 워크스페이스의 대화가 맡길 곳을 잃는다. 물러나게 하려면 관리자가 「공통 설정」에서 기본 담당을 먼저 바꾼다. 잠시 쉬게 하려면 단계를 paused(멈춤)로 바꾼다";
 /** 팀 랜딩 온보딩이 새 에이전트를 확정할 때 남기는 말 — 그 온보딩이 만든 에이전트인지 나중에 이 말로 알아본다(default-agent.ts). 바꾸면 이미 만든 것을 못 알아본다. */
 export const ONBOARDING_CREATE_NOTE = "팀 랜딩 온보딩 도구가 기본 팀 에이전트를 바로 확정(관리자가 그 도구를 불렀다)";
 export interface ProposeArgs {

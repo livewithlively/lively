@@ -14,6 +14,7 @@ import { addToolGate } from "../mcp/mcp-surface.js";
 import { hasMemory, memoryDenied, memoryHistory, saveMemory } from "../v6/knowledge-memory.js";
 import { checkRequest, leaderCheck, leaderOpinions, leaderSettings, memoryFeedback, memoryProgress, reviewMemory, runMemoryProgress, setLeaderSettings, workAgents, workMemory } from "../v6/record/memory-review.js";
 import { pinWorkMemory } from "../v6/record/guidance-memory.js";
+import { defaultAgentSettings, setDefaultAgent } from "../v6/record/default-agent-choice.js";
 import { startByPerson, type Launch } from "./record-run.js";
 
 const key = z.string().trim().min(1).max(128);
@@ -23,6 +24,10 @@ const settingInput = {
     version: z.number().int().min(0), leader: key,
     targets: z.array(key).nullable().describe("리더 자신을 제외한 검토 대상. null은 전체, 빈 목록은 없음."),
   }).strict().optional(),
+};
+const defaultInput = {
+  agent: key.optional().describe("기본 담당으로 정할 에이전트의 key. 생략하면 지금 설정을 읽는다."),
+  was: key.nullable().optional().describe("화면에서 확인한 지금의 기본 담당. 그사이 바뀌었으면 거절한다."),
 };
 const feedbackBefore = z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
   .describe("이전 응답의 next_feedback_before_id로 더 오래된 의견을 읽는다.");
@@ -183,6 +188,23 @@ export const agentMemoryCapabilities: Capability[] = [
       if (!purpose) return leaderCheck(agent, user.userId, isAdmin(user));
       if (ctx?.readOnly) throw memoryDenied();
       return startCheck(user, { agent, target, purpose });
+    },
+  },
+  {
+    name: "agent_default", title: "웍스의 기본 담당",
+    description: "담당을 정하지 않은 대화와 메신저 요청을 맡을 에이전트를 확인하거나 고른다. 열려 있는 대화는 다시 열 때 바뀐다. 기억을 검토하는 리더는 그대로다.",
+    scope: "admin", gate, input: defaultInput, strictInput: true,
+    expose: { mcp: false, rest: [
+      { method: "GET", paths: ["/api/ui/record/default-agent"], parse: () => ({}) },
+      { method: "POST", paths: ["/api/ui/record/default-agent"], parse: req => checked(defaultInput, req.body) },
+    ] },
+    handler: async (input, user, ctx) => {
+      await gate();
+      if (user.run || !isAdmin(user) || !await isHumanSurface(user, ctx)) throw new HttpError(403, "관리자가 화면에서 확인하고 고릅니다.");
+      const { agent, was = null } = checked(defaultInput, input);
+      if (!agent) return defaultAgentSettings();
+      if (ctx?.readOnly) throw new HttpError(403, "읽기 전용 대화에서는 바꿀 수 없습니다.");
+      return setDefaultAgent(user.userId, { agent, was });
     },
   },
   {

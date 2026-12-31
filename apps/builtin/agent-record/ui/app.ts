@@ -20,6 +20,7 @@ import { appToolsTile } from './app-tools.js';
 import { runTile } from './run.js';
 import { retirementReview, slackConditions } from './connections.js';
 import { workList, workView } from './work-list.js';
+import { defaultAgentManager } from './defaults.js';
 import { leaderManager, memoryProgress, personalMemory } from './memory.js';
 import { runPlace } from './place.js';
 import { gitTile } from './git.js';
@@ -882,6 +883,7 @@ function renderDefaults(host: HTMLElement, fromSettings: boolean): void {
       : el('a', { class: 'ag-back', href: '#/agents', 'aria-label': '에이전트 목록' }, icon('chevL')),
       el('div', {}, el('h1', {}, '공통 설정'))),
     el('div', { class: 'ag-grid' },
+      hasScope('admin') ? defaultAgentManager() : null,
       tile('w3', head('실행 안내문', 'note', '', open)),
       hasScope('admin') ? leaderManager() : null));
 }

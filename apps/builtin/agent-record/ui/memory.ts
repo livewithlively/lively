@@ -4,10 +4,10 @@ import { empty, errText, head, lab, sel, tile } from './atoms.js';
 import { dayLabel } from './model.js';
 
 type Leader = { version: number; leader: string | null; targets: string[] | null; agents: { key: string; name: string }[] };
-const button = (label: string, primary = false) =>
+export const button = (label: string, primary = false) =>
   el('button', { type: 'button', class: 'ag-btn' + (primary ? ' primary' : '') }, label) as HTMLButtonElement;
 
-function panel(title: string, load: (host: HTMLElement, locked: (busy: boolean) => void) => Promise<void>) {
+export function panel(title: string, load: (host: HTMLElement, locked: (busy: boolean) => void) => Promise<void>) {
   const open = button('열기'), container = el('div', { hidden: true }) as HTMLElement;
   open.setAttribute('aria-expanded', 'false');
   open.onclick = async () => {
