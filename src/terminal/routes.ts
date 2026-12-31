@@ -2334,7 +2334,7 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
     if (error instanceof HttpError && (error.body?.code==="missing_transcript" ||
         error.body?.code==="no_handoff_dialogue" && error.body.empty===true)) return prepareEmptyHandoff(st,pending,mapped);
     // 까닭을 적지 않은 거절은 기록을 지금 읽지 못한 것이다. 기록이 없다는 뜻이 아니다.
-    if (error instanceof HttpError && error.status===409 && !error.body?.code) throw historyRefusal(error.message+" 잠시 뒤 다시 열거나 이전 담당으로 되돌리세요.");
+    if (error instanceof HttpError && error.status===409 && !error.body?.code) throw historyRefusal(error.message+" 이전 담당으로 되돌리면 이어서 열 수 있습니다.");
     throw error;
   }
   // codex 는 이어 열 때 기록에 적힌 모델로 뜨는데 문답만 담은 사본에는 그 기록이 없다. 원래 대화에서 마지막에 쓴 값을 설정으로 넘긴다.

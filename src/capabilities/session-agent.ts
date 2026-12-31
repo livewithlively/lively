@@ -169,7 +169,8 @@ const sessionAgent: Capability = {
     if (recoveryOnly) throw new HttpError(409,"대화의 담당이나 상태가 바뀌었습니다. 다시 확인해 주세요.");
     const app = await openerApp(session);
     // 문답만 넘길 수 없는 대화는 다시 열어도 지금 담당이 맡는다.
-    const follows = held && !!state && supportsSessionIsolation(state.harness) && !row?.appId && !state.app_id && !state.read_only && !state.incognito;
+    const follows = held && !!state && supportsSessionIsolation(state.harness) && !row?.appId && !state.app_id && !state.read_only && !state.incognito
+      && !!await (await import("../agent-runtime/session-agent-handoff.js")).historyNumber(state);
     const turned = follows ? await resolveSessionAgent(null,member) : null;
     const next = turned?.usable && turned.key!==key
       ? (await itemsPool.query("SELECT key,name FROM agent WHERE key=$1",[turned.key])).rows[0] : null;

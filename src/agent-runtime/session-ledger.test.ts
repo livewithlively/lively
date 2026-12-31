@@ -75,8 +75,10 @@ function database(t: TestContext) {
 test("접수와 실패 시 해제에 같은 소유자를 전달하고 위탁에는 안내를 중복 전달하지 않는다", async t => {
   const db = database(t);
   await recordEntry(launch(), "parent", "calendar");
+  await recordEntry(launch(), null, null, undefined, "copied"); // 문답을 이어받은 대화의 번호
   await releaseEntry(session, owner);
-  assert.deepEqual(db.writes(), [[session, owner, "web", "conversation", "parent", "calendar"], [session, owner]]);
+  assert.deepEqual(db.writes(), [[session, owner, "web", "conversation", "parent", "calendar", null],
+    [session, owner, "web", "conversation", null, null, "copied"], [session, owner]]);
   for (const [purpose, delegated, expected] of [["app", true, null], ["schedule", false, "schedule"], ["old", false, "conversation"]] as const) {
     db.answers.set("AS delegated", { delegated, purpose });
     assert.equal(await sessionPurpose(session, owner), expected);

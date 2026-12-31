@@ -175,6 +175,11 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     const joinedApp=(await sql("SELECT member_id,detached_at,instruction_receipt AS told FROM org_session_app WHERE session_id=$1 AND app_id='project-files'",[id]))[0];
     chk("★ 초대받은 사람이 붙인 앱을 대화를 연 사람이 고르면 설정이 저장되고 안내를 새로 받는다",
       joinedApp?.member_id==="alpha" && joinedApp.detached_at===null && joinedApp.told===null,joinedApp);
+    /** 하네스는 말을 주고받으면 대화 번호를 알린다. 번호가 없으면 담당을 바꿀 수 없다. */
+    const numbered=on=>sql("UPDATE org_session_state SET claude_session_id=CASE WHEN $2::boolean THEN gen_random_uuid() END WHERE id=$1",[id,on]);
+    const unnumbered=await inT(()=>sessionAgentCapabilities.find(c=>c.name==="session_agent_attach").handler({session:id,agent:"agent-b"},user,{source:"web",session:id})).then(()=>null,e=>e);
+    chk("★ 문답을 찾아갈 번호가 없는 대화는 담당을 바꾸기 전에 까닭과 할 일을 알린다",unnumbered?.status===409 && unnumbered.body?.code==="handoff_history" && /말을 한 번 주고받은 뒤/.test(unnumbered.message),unnumbered?.message);
+    await numbered(true);
     const change=agent=>inT(()=>sessionAgentCapabilities.find(c=>c.name===(agent?"session_agent_attach":"session_agent_detach"))
       .handler({session:id,agent},user,{source:"web",session:id}));
     const assignment=async()=>({preferences:(await inT(()=>readPreferences(id,"alpha"))).revision,
@@ -298,6 +303,7 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     const {endSessionAssets,resumeSessionAssets,sessionHooks,sessionToolFilter}=await at("agent-runtime/session-assets.js");
     const {mintSessionHookToken,mintSessionMcpToken}=await at("terminal/profiles.js");
     const {verifyDbToken}=await at("org/store/tokens.js");
+    await numbered(false); // 번호가 있으면 문답부터 옮기는 길로 간다. 여기서는 같은 담당으로 돌아온 대화를 그대로 다시 연다
     const afterRestart=await inT(async()=>{
       await endSessionAssets(id);
       const scope=await resumeSessionAssets(id,"alpha","claude");
@@ -312,6 +318,7 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     chk("기능을 다시 켜고 시작하면 기본 리브의 허용된 훅과 연결한 앱 도구만 돌아온다",
       afterRestart.agent==="liv" && afterRestart.fetch && afterRestart.hooks.includes("resume-check") &&
       afterRestart.own && !afterRestart.other,afterRestart);
+    await numbered(true);
     {
       const showAgent=()=>inT(()=>sessionAgentCapabilities.find(c=>c.name==="session_agent")
         .handler({session:id,skill:"비공개"},user,{source:"web",session:id}));
