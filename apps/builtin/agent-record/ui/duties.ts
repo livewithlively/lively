@@ -194,7 +194,7 @@ export function dutyManager(agent: string, spec?: SpecLike, run?: (button: HTMLB
           approval.decided(delta, result.decision);
           const next = result.after;
           feedback.textContent = [result.decision === 'review' ? '승인 필요' : '바로 반영',
-            result.reason, next?.title, next?.enabled === false ? '꺼짐' : next ? cronLabel(next.cron) : null,
+            result.reason, next?.title, next?.enabled === false ? '꺼짐' : next ? next.cron ? cronLabel(next.cron) : '정해 둔 시간 없음' : null,
             next?.task_id ? '과업 #' + next.task_id : null, executionSummary(result.effective),
           ].filter(Boolean).join(' · ');
           return;
