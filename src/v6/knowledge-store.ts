@@ -496,6 +496,9 @@ export async function stageKnowledgeSaved(db: Db, name: string, row: Record<stri
   const { stageProductEvent } = await import("../apps/product-outbox.js");
   return stageProductEvent(db, "company-brain", await storedKnowledgeEvent(db, name, version), ctx.origin, changedAt);
 }
+async function sendKnowledgeSaved(eventId?: string): Promise<void> {
+  if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
+}
 
 export async function upsertKnowledge(
   input: { name?: string; title?: string; body_md: string; injection?: string; provenance?: string; lifecycle?: string; confidence?: string; source?: string; supersedes?: string | null; summary?: string | null; sort?: number; is_wiki?: boolean; type?: string | null; category?: string | string[]; is_folder?: boolean; parent_name?: string | null; searchable?: boolean },
@@ -621,7 +624,7 @@ export async function upsertKnowledge(
   const wasSearchable = (before?.searchable as boolean | undefined) !== false;
   const eventId = await stageKnowledgeSaved(db, name, after, ctx);
   const post = async (): Promise<WikiLinkResult | undefined> => {
-    if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
+    await sendKnowledgeSaved(eventId);
     if (!searchable) await clearEmbedding(KNOWLEDGE_TARGET, name);
     else if (newEmbedText && (!before || newEmbedText !== oldEmbedText)) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
     else if (!wasSearchable) nudgeAutoBackfill();
@@ -713,7 +716,7 @@ export async function setKnowledgeLifecycle(
       : undefined;
     return { row, eventId };
   });
-  if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
+  await sendKnowledgeSaved(eventId);
   syncKnowledgeLexSoon(name);   // #5203 보관된 문서의 조각을 곧바로 걷는다
   return row;
 }
@@ -760,18 +763,23 @@ export async function setKnowledgeSearchable(name: string, searchable: boolean, 
 //   upsertKnowledge 와 동형으로 version+1·updated_at 을 올린다.
 //  ⚠ 임베딩 재계산을 반드시 예약한다: embeddingInputText 의 첫 파트가 title 이라(embedding-provider.ts)
 //   이걸 빠뜨리면 제목을 바꿔도 벡터는 옛 제목으로 남아 의미검색이 조용히 어긋난다(upsert 경로와 같은 규율).
+//  저장 · 감사 · 알릴 사건을 한 트랜잭션에 남긴다 — 판이 오르면 구독한 업무에 알린다(upsertKnowledge 와 같은 규칙).
 export async function setKnowledgeTitle(name: string, title: string, ctx?: WriteCtx): Promise<KnowledgeRow> {
-  const before = await one(itemsPool, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1`, [name]);
-  if (!before) throw new Error(`지식 '${name}' 없음`);
-  //  confidence 도 upsertKnowledge 처럼 저장 출처로 덮는다(mcp→ai, 그 밖→human) — 제목도 내용이라 «마지막으로 어느 쪽이 고쳤나» 에 든다.
-  //   안 덮으면 에이전트 저장 뒤 같은 계정의 사람이 웹에서 제목을 고쳐도 'ai' 로 남아, 형식 정리 저장의 사람 편집 보호 창
-  //   (capabilities/knowledge/save-guard.ts)이 그 편집을 «본인 에이전트의 마지막 저장» 으로 보고 비켜선다.
-  const after = await one(dataStores.brain(itemsPool),
-    `UPDATE knowledge SET title=$2, version=version+1, updated_at=now(), updated_by=$3, confidence=$4
-      WHERE name=$1 RETURNING ${K_COLS}`, [name, title, ctx?.actor ?? null, ctx?.source === "mcp" ? "ai" : "human"]);
-  await auditKnowledge(name, "set_title", before, after, ctx);
-  if ((before as { title?: string | null }).title !== title) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
-  return after as KnowledgeRow;
+  const { before, after, eventId } = await withTx(async (client) => {
+    const before = await one(client, `SELECT ${K_SEL} FROM knowledge k WHERE k.name=$1 FOR NO KEY UPDATE`, [name]) as KnowledgeRow | undefined;
+    if (!before) throw new Error(`지식 '${name}' 없음`);
+    //  confidence 도 upsertKnowledge 처럼 저장 출처로 덮는다(mcp→ai, 그 밖→human) — 제목도 내용이라 «마지막으로 어느 쪽이 고쳤나» 에 든다.
+    //   안 덮으면 에이전트 저장 뒤 같은 계정의 사람이 웹에서 제목을 고쳐도 'ai' 로 남아, 형식 정리 저장의 사람 편집 보호 창
+    //   (capabilities/knowledge/save-guard.ts)이 그 편집을 «본인 에이전트의 마지막 저장» 으로 보고 비켜선다.
+    const after = await one(dataStores.brain(client),
+      `UPDATE knowledge SET title=$2, version=version+1, updated_at=now(), updated_by=$3, confidence=$4
+        WHERE name=$1 RETURNING ${K_COLS}`, [name, title, ctx?.actor ?? null, ctx?.source === "mcp" ? "ai" : "human"]) as KnowledgeRow;
+    await auditKnowledge(name, "set_title", before, after, ctx, client);
+    return { before, after, eventId: await stageKnowledgeSaved(client, name, after, ctx) };
+  });
+  await sendKnowledgeSaved(eventId);
+  if (before.title !== title) await markEmbeddingPending(KNOWLEDGE_TARGET, name);
+  return after;
 }
 
 // fields(메타데이터 jsonb) 부분 갱신 — 본문·제목 불변. 병합 규칙은 knowledge-fields.ts(RFC 7396).
@@ -787,7 +795,8 @@ export async function patchKnowledgeFields(
   opts: { check?: (before: KnowledgeRow, merged: Record<string, unknown>) => void; changeNote?: string | null },
   ctx?: WriteCtx,
 ): Promise<{ found: false } | { found: true; knowledge: KnowledgeRow & { fields: Record<string, unknown> }; changed: boolean }> {
-  return withTx(async (client) => {
+  let eventId: string | undefined;
+  const result = await withTx(async (client) => {
     const before = await one(client, `SELECT ${K_SEL}, k.fields FROM knowledge k WHERE k.name=$1 FOR UPDATE`, [name]) as
       (KnowledgeRow & { fields: unknown }) | undefined;
     if (!before) return { found: false as const };
@@ -802,8 +811,11 @@ export async function patchKnowledgeFields(
     await auditKnowledge(name, "set_fields",
       { fields: beforeFields, version: before.version },
       { fields: merged, version: after.version, ...(opts.changeNote ? { change_note: opts.changeNote } : {}) }, ctx, client);
+    eventId = await stageKnowledgeSaved(client, name, after, ctx);
     return { found: true as const, knowledge: after, changed: true };
   });
+  await sendKnowledgeSaved(eventId);
+  return result;
 }
 
 // ── #592 항목 단위 속성 노출 오버라이드(props_ui) — { show:[키], hide:[키], full_width:bool } 부분 병합. ──
