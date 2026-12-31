@@ -64,7 +64,7 @@ const authorityNames = new Map(Object.entries({
 // 끝났다는 보고를 받지 못하고 닫은 실행이다. 완료나 실패로 적지 않고 까닭을 보인다.
 const closedNames = new Map(Object.entries({
   stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
-  quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.',
+  quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
 }));
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',

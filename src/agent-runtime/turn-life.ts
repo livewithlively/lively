@@ -37,14 +37,16 @@ export function transferNotice(m: Transfer, workspace: string): Extract<TurnNoti
 export type TurnTransition = "ignore" | "start" | "replace" | "supplement" | "approval" | "move" | "retry"
   | "waiting" | "running" | "finishing" | "done" | "cancel" | "failed";
 
-/** 끝 보고를 받지 못한 실행을 닫은 까닭. 다음 부탁을 받았다, 사람이 멈췄다, 하네스가 쉬고 있었다. */
-export type ClosedWhy = "next_request" | "stopped" | "quiet";
+/** 끝 보고를 받지 못한 실행을 닫은 까닭. 다음 부탁을 받았다, 사람이 멈췄다, 하네스가 쉬고 있었다, 보낸 지시를 받았다는 보고가 없었다. */
+export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt";
+/** 서버가 보냈지만 하네스가 받았다고 알리지 않은 지시다. 하네스가 하던 일로 세지 않는다. */
+export const unheard = (delivery: unknown): boolean => delivery === "accepted" || delivery === "delivered";
 /** 한 자리의 하네스는 한 번에 한 턴만 돈다. 하네스가 새 턴 번호를 알리면 실행 중으로 남은 앞 턴은 끝 보고 없이 멈춘 것이다.
  * 따로 보낸 독립 요청(kind), 승인을 기다리는 요청, 맡긴 작업이 남은 요청, 아직 받지 않은 예약은 그대로 둔다. */
 export function leftOpen(turn: RunningTurn, n: TurnNotice): boolean {
   return n.action === "submit" && !!n.request && !n.kind && turn.state === "running" && turn.request !== n.request
     && !(n.attempt && turn.attempt && n.attempt !== turn.attempt)
-    && turn.delivery !== "accepted" && turn.delivery !== "delivered";
+    && !unheard(turn.delivery);
 }
 
 export function turnTransition(current: RunningTurn | null, n: TurnNotice): TurnTransition {
