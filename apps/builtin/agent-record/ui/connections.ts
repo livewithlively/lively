@@ -32,6 +32,9 @@ export function slackConditions(match: Connection['match'], external?: boolean):
   return [match && action, slackScope(match, external)].filter(Boolean).join(' · ');
 }
 
+/** 건수만 알리는 줄. 켜고 끄는 것이 아니므로 켜짐을 붙이지 않는다. */
+const COUNTED: ReadonlySet<string> = new Set(['queue', 'delegation']);
+
 function validConnectionLink(href: string): boolean {
   if (!href.startsWith('#/s/')) return /^#\/(?:agents|connect|automation|context|system|app)(?:[/?]|$)/.test(href);
   const id = href.slice(4);
@@ -64,11 +67,11 @@ export function connectionList(items: Connection[] = [], editor?: ConnectionEdit
       const link = !writable && item.href && validConnectionLink(item.href);
       const differs = typeof item.enabled === 'boolean' && item.enabled !== item.on;
       const state = [differs ? '원본 ' + (item.enabled ? '켜짐' : '꺼짐') : '',
-        item.on ? '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
+        item.on ? COUNTED.has(item.kind) ? '' : '켜짐' : '중지', item.reason].filter(Boolean).join(' · ');
       const line = el(link ? 'a' : 'div', { class: 'ag-li' + (writable ? ' ag-grant' : ''), ...(link ? { href: item.href } : {}) },
         dot(item.on ? 'live' : 'off'), el('span', {}, el('strong', {}, item.label),
           item.kind === 'slack' && (item.match || item.external) ? el('small', {}, slackConditions(item.match, item.external)) : null,
-          el('small', {}, state)));
+          state ? el('small', {}, state) : null));
       if (!writable) return line;
       const toggle = action(item.enabled ? '끄기' : '켜기');
       controls.push(toggle);
