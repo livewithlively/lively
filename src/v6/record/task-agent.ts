@@ -8,6 +8,7 @@ import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { cronJobIdFromMarker } from "../../node/task-failure.js";
 import type { DelegateTask } from "../../node/task-store.js";
+import { chosenTexts } from "./default-agent.js";
 import { agentRecordEnabled } from "./enabled.js";
 import { agentBar, agentContextMd, attachSessionAgent, effectiveSessionAgentOf, sessionAgentOf, sessionAgentUsable, type AgentBar } from "./session-agent.js";
 
@@ -89,13 +90,15 @@ export async function personaOf(t: Pick<DelegateTask, "id" | "requester" | "requ
   if (!t.agent_key) return null;
   if (t.exec_profile === "context" && t.agent_binding === "collect") {
     // 수집은 자료의 기존 공개 범위와 실행 주체를 유지한다. 담당의 역할·승인된 지침만 받고 개인 대화나 고정 기억은 읽지 않는다.
+    //  제품이 넣은 기본 글은 대화를 위한 것이라 싣지 않는다. 증류의 기준은 업무에 적혀 있다.
     const changed = await taskAgentBlock(t);
     if (changed || !(await agentRecordEnabled())) throw new HttpError(403, changed || "에이전트 기능을 껐습니다.");
     const row = (await itemsPool.query(`SELECT id,name,charter_md,instructions_md FROM agent
       WHERE key=$1 AND stage NOT IN ('retired','paused')`, [t.agent_key])).rows[0];
     if (!row) throw new HttpError(403, "현재 수집 담당을 확인할 수 없습니다.");
     const guidance = await (await import("./guidance-memory.js")).agentGuidance(row);
-    const md = [`# 수집 담당 · ${row.name}`, row.charter_md, guidance].filter(Boolean).join("\n\n");
+    const chosen = chosenTexts({ charter_md: row.charter_md, instructions_md: guidance });
+    const md = [`# 수집 담당 · ${row.name}`, chosen.charter && row.charter_md, chosen.instructions && guidance].filter(Boolean).join("\n\n");
     return { key: t.agent_key, md };
   }
   if (t.exec_profile) return null;

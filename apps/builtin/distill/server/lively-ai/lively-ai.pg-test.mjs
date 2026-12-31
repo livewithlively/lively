@@ -738,8 +738,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     await sql(W1, `UPDATE org_cron SET enabled = false WHERE id IN ('사람', '거듭')`); await sql(W1, `UPDATE org_cron SET auto_disabled_at = now(), auto_disabled_reason = '연속 실패 5회 — 자동 정지(마지막 상태: error)' WHERE id = '거듭'`);
     await upkeep(); assert.deepEqual(await on(), { all: true, 사람: false, 거듭: false, 붙이기: false, 관리: false, "업무 사람": false, "업무 담당": false, "업무 a": true });
     //  담당 에이전트가 멈춰 있으면 기다렸다가, 다시 일하면 켠다
-    await fresh(); await lane("a"); await upkeep();
-    assert.equal((await sql(W1, "SELECT agent_key FROM org_distill_agent")).length, 0, "정비만으로 새 담당을 만들지 않는다");
+    await fresh(); await lane("a"); await sql(W1, `INSERT INTO org_stranded_seen(source_id) VALUES(1)`); await upkeep();
+    assert.equal((await sql(W1, "SELECT agent_key FROM org_distill_agent")).length, 0, "이미 증류하던 웍스에서는 정비만으로 새 담당을 만들지 않는다");
     await inW(W1, () => registry.get("org_distill_agent_set").handler({ initial_setup:true },
       { userId:"boss", tokenSource:"session", scopes:["admin","runtime","items","context","memory"] },
       { source:"web", actor:"boss" }));

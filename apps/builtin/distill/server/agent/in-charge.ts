@@ -42,6 +42,25 @@ export const agentInCharge = (): Promise<InCharge | null> => orNone(null, async 
 /** 맡은 에이전트의 key — 업무가 쓸 AI 계정을 고를 때 이 에이전트에 할당된 것을 본다(#6830). 못 읽으면 없는 것으로 본다 — 계정 하나를 덜 보는 것이 증류를 멈추는 것보다 낫다. */
 export const agentKeyInCharge = (): Promise<string | null> => agentInCharge().then((a) => a?.key ?? null, (err) => { lively.log.warn("담당 에이전트를 읽지 못해 할당된 AI 계정 없이 고른다", { err }); return null; });
 
+/** 증류가 켜져 있는데 아직 한 번도 돌지 않았고, 담당을 정한 적도 없나. 이미 증류하던 웍스는 여기에 들지 않는다. */
+const UNSTARTED = `EXISTS (SELECT 1 FROM org_cron WHERE enabled AND action IN ('distill_sources_headless', 'classify_knowledge_headless'))
+  AND NOT EXISTS (SELECT 1 FROM org_distill_agent) AND NOT EXISTS (SELECT 1 FROM org_distiller_seen) AND NOT EXISTS (SELECT 1 FROM org_stranded_seen)
+  AND NOT EXISTS (SELECT 1 FROM org_classifier_seen) AND NOT EXISTS (SELECT 1 FROM knowledge_source) AND NOT EXISTS (SELECT 1 FROM org_task WHERE exec_profile = 'context')`;
+/** 새 웍스의 증류는 기본 에이전트가 맡고 시작한다. 이미 증류하던 웍스의 담당은 관리자가 정한다. 던지지 않는다. */
+export async function startWithDefault(): Promise<void> {
+  try {
+    await orNone(undefined, async () => {
+      if (!(await itemsPool.query(`SELECT 1 WHERE ${UNSTARTED}`)).rows.length || !(await lively.agents.agentRecordEnabled())) return;
+      const agent = await lively.agents.readDefaultAgent();
+      if (agent?.stage !== "working") return;
+      const made = await itemsPool.query(`INSERT INTO org_distill_agent(id, agent_key, set_by) SELECT 1, $1, 'system' WHERE ${UNSTARTED} ON CONFLICT DO NOTHING RETURNING id`, [agent.key]);
+      if (made.rows.length) await audit("org_distill_agent", "1", "insert", null, { agent_key: agent.key }, undefined, "distill-agent");
+    });
+  } catch (err) { lively.log.warn("새 웍스의 증류를 기본 에이전트에 맡기지 못했다 — 정비가 다시 한다", { err }); }
+}
+/** 이번에 낼 배치를 맡을 에이전트. */
+export async function agentForRun(): Promise<string | null> { await startWithDefault(); return agentKeyInCharge(); }
+
 /** 멈춰 있는 담당 에이전트 — 있으면 기본 업무도 쉰다. 못 읽으면 쉬지 않는다(증류를 멈추는 쪽이 더 나쁘다). */
 export async function pausedAgent(): Promise<InCharge | null> {
   try {
