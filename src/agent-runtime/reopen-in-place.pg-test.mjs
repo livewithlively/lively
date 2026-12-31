@@ -770,6 +770,42 @@ try {
       await sql("DELETE FROM agent WHERE key=$1",[key]);
     }
   });
+  test("N60 담당은 대화를 연 사람이 정한다. 초대받은 사람은 예전에 붙여 둔 본인 배정만 떼고 주인의 설정과 인계 상태는 그대로다",async()=>{
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js"), {attachSessionAgent,sessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const {sessionAgentCapabilities}=await import(D+"/capabilities/session-agent.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
+    const id="box-"+P+"-"+randomBytes(4).toString("hex"), guest="guest-"+P, stranger="other-"+P, [host,mine,next]=["host-"+P,"mine-"+P,"next-"+P], people=[guest,stranger];
+    const call=(name,who,o={})=>sessionAgentCapabilities.find(c=>c.name===name).handler({session:id,...o},{userId:who,scopes:[],projects:[],tokenSource:"session"},{source:"web"})
+      .then(out=>({status:200,...out}),e=>({status:e.status,code:e.body?.code,message:e.message}));
+    // 주인의 것 전부. 초대받은 사람이 무엇을 하든 이 값은 바뀌지 않는다.
+    const owners=async()=>JSON.stringify([await getStored(id),await readPreferences(id,P),await sessionAgentOf(id,P),(await sql("SELECT claude_session_id,flags,invites FROM org_session_state WHERE id=$1",[id])).rows]);
+    try {
+      for (const m of people) await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[m]);
+      for (const [key,name] of [[host,"진행 담당"],[mine,"손님이 고른 담당"],[next,"다음 담당"]]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage,charter_md) VALUES($1,$2,$3,$3,'working','비공개 역할 글')",[key,name,P]);
+      await sql("INSERT INTO org_session_state(id,owner,harness,kind,dir,claude_session_id,invites) VALUES($1,$2,'claude','human','/w',$3,$4::jsonb)",[id,P,randomUUID(),JSON.stringify([guest])]);
+      const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+      await prepareSessionAssets({plan:{sessionId:id,agentKey:host,workspaceId:workspace(),revision:"r1",settings:{values:{tools:["session_agent"]}}},runId:"session:"+id,preissued,memberId:P,harness:"claude"});
+      await attachSessionAgent(id,P,host); await attachSessionAgent(id,guest,mine);
+      for (const pending of [false,true]) {
+        if (pending) { assert.equal((await call("session_agent_attach",P,{agent:next})).handoff_pending,true); await attachSessionAgent(id,guest,mine); }
+        const before=await owners();
+        const refused=await call("session_agent_attach",guest,{agent:next});
+        assert.deepEqual([refused.status,refused.code],[403,"not_session_owner"]); assert.match(refused.message,/대화를 연 사람/);
+        assert.equal(await sessionAgentOf(id,guest),mine,"거절한 요청은 아무것도 바꾸지 않는다"); assert.equal(await owners(),before);
+        const seen=await call("session_agent",guest,{skill:"아무 스킬"});
+        assert.deepEqual([seen.status,seen.agent,seen.usable,seen.can_change,seen.own_agent?.key,!!seen.handoff_pending],[200,pending ? {key:next,name:"다음 담당"} : {key:host,name:"진행 담당"},true,false,mine,pending],"지금 담당이 누구인지만 보인다");
+        assert.doesNotMatch(JSON.stringify(seen),/비공개 역할 글|context_md|previous_agent|"skill"/);
+        const left=await call("session_agent_detach",guest);
+        assert.deepEqual([left.status,left.detached,left.handoff_pending,left.restart_required],[200,true,false,false]); assert.match(left.note,/대화를 연 사람이 정한 그대로/);
+        assert.equal(await sessionAgentOf(id,guest),null); assert.equal(await owners(),before,"주인의 실행 설정과 인계 상태를 건드리지 않는다");
+        assert.equal((await call("session_agent_detach",guest)).detached,false); assert.equal((await call("session_agent",guest)).own_agent,undefined);
+        for (const name of ["session_agent","session_agent_attach","session_agent_detach"]) assert.equal((await call(name,stranger,{agent:next})).status,403,"초대받지 않은 사람은 보지도 못한다");
+      }
+      assert.equal((await call("session_agent",P)).can_restore_agent,true,"대화를 연 사람은 종전대로 되돌릴 수 있다");
+    } finally {
+      await sql("DELETE FROM org_session_agent WHERE session_id=$1",[id]); await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[host,mine,next]]); await sql("DELETE FROM org_member WHERE id=ANY($1::text[])",[people]);
+    }
+  });
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
     const {verifyDbToken}=await import(D+"/org/store/tokens.js");

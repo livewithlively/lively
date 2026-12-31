@@ -31,7 +31,7 @@ async function run() {
   let finishSearch, finishAgents, pendingAgents = 0;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
   let assignmentReads = 0, settingsReads = 0;
-  let expectedAgent = 'reviewer';
+  let expectedAgent = 'reviewer', guest = null;
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
   const until = async (condition, why) => {
@@ -95,6 +95,9 @@ async function run() {
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent' && opts.cache === 'no-store') assignmentReads++;
+    if (path === '/api/ui/session-agent' && guest) return reply({
+      session: 'my-session', default: false, usable: true, can_change: false, agent: { key: 'host', name: '진행 담당' }, ...(guest.own ? { own_agent: agents[1] } : {}),
+    });
     if (path === '/api/ui/session-agent') return reply({
       session: 'my-session', default: !assigned || mode === 'empty', agent: assigned && assigned !== 'liv' ? agents[1] : agents[0], context_md: '내부 실행 안내문',
       usable: assigned !== 'stale',
@@ -104,6 +107,7 @@ async function run() {
       const attach = path.endsWith('/attach');
       check(req.session === 'my-session' && (attach ? req.agent === expectedAgent : !('agent' in req)), '대상 세션과 담당만 전달');
       if (rejectChange) return reply({ error: '비공개 담당' }, rejectChange);
+      if (guest) guest.own = false;
       assigned = attach ? req.agent : false;
       return reply({ session: req.session, ...(attach ? { attached: true, agent: agents.find(a => a.key === assigned) } : { detached: true }) });
     }
@@ -534,6 +538,18 @@ async function run() {
   check(orphan?.value === '@unavailable' && orphan.options.length === 2, '다른 후보가 없어도 현재 배정을 구분해서 표시');
   if (orphan) await save(orphan, '');
   check(!assigned && !panel() && writes.at(-1).endsWith('/detach'), '다른 후보가 없어도 기존 배정을 해제');
+  // 초대받은 대화의 담당은 대화를 연 사람이 정한다. 남아 있는 내 배정만 해제할 수 있다.
+  mode = 'normal';
+  guest = { own: true };
+  const buttons = () => [...panel().querySelectorAll('button')].map(b => b.textContent).filter(Boolean);
+  SA.openSessionAgent('my-session');
+  await until(() => panel()?.textContent.includes('진행 담당'), '초대받은 대화의 담당을 읽음');
+  check(!panel().querySelector('select') && panel().querySelector('.st-svb')?.hidden !== false && panel().textContent.includes('현재 담당') &&
+    panel().textContent.includes('내가 전에 고른 담당') && buttons().filter(t => t === '해제').length === 1, '초대받은 사람에게는 지금 담당과 남은 본인 배정만 보임: ' + buttons());
+  const count = writes.length;
+  [...panel().querySelectorAll('button')].find(b => b.textContent === '해제').click();
+  await until(() => panel() && !panel().textContent.includes('내가 전에 고른 담당') && panel().textContent.includes('진행 담당'), '본인 배정을 해제한 뒤 다시 읽음');
+  check(writes.length === count + 1 && writes.at(-1).endsWith('/detach') && !buttons().includes('해제') && !panel().querySelector('select'), '본인 배정만 한 번 해제하고 담당은 그대로 보임');
   return { phone, checks, failures };
 }
 

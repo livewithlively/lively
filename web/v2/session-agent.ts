@@ -33,7 +33,10 @@ interface CurrentAgent {
   previous_agent?: string | null;
   can_restore_agent?: boolean;
   archived?: boolean;
-  agent: { key: string } | null;
+  agent: { key: string; name?: string } | null;
+  /** 초대받은 대화다. 담당은 대화를 연 사람이 정한다. own_agent는 예전에 내가 붙여 둔 배정이다. */
+  can_change?: boolean;
+  own_agent?: { key: string; name?: string } | null;
 }
 
 interface SessionAgentActions {
@@ -59,8 +62,23 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     return result;
   };
   const busy = '보내는 중이거나 진행 중인 요청이 있습니다.';
+  const showGuest = (current: CurrentAgent, failure?: string): void => {
+    const { agent, own_agent: own } = current;
+    const clear = button('해제', async () => {
+      try { await assign(''); } catch (e) {
+        await read(e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.' : '담당을 해제하지 못했습니다. 다시 시도하세요.');
+        return;
+      }
+      await read();
+    });
+    win.body.replaceChildren(group('', null,
+      row('현재 담당', null, value(!agent ? '없음' : current.usable === false ? '요청 불가' : agent.name || agent.key)),
+      own ? row('내가 전에 고른 담당 · ' + (own.name || own.key), null, clear) : null)!);
+    if (failure) win.body.append(notice('bad', failure));
+  };
   /** resume — 방금 이 창에서 담당을 저장했다. 저장이 곧 «이 대화를 새 담당과 잇겠다» 는 뜻이라 단추를 한 번 더 누르게 하지 않는다. */
   const show = (current: CurrentAgent, options: AgentOptions, failure?: string, resume = false): void => {
+    if (current.can_change === false) { showGuest(current, failure); return; }
     const { agents, base } = options;
     const choices = [...options.choices];
     const assigned = agents.find(a => a.key === current.agent?.key);
