@@ -473,7 +473,7 @@ const specs: RecordToolSpec[] = [
   },
   {
     name: "agent_triggers", tool: "agent_triggers", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/triggers" },
-    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙을 조회합니다.",
+    title: "업무 호출 규칙", description: "연결된 업무와 예약, 신청할 수 있는 앱의 사건과 업무 요청, 호출 규칙, 최근 7일 동안 시작하지 못한 호출과 이유(blocked)를 조회합니다.",
     input: { agent: dutyEdit.agent },
   },
   {
@@ -582,7 +582,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_retirement", tool: "agent_retirement", face: "human", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents/:agent/retirement" },
     title: "은퇴 전에 확인할 연결",
-    description: "담당 업무와 호출, 예약, 진행 중인 위탁과 대화, 후임에게 옮길 수 있는 연결을 확인합니다.",
+    description: "담당 업무와 호출, 예약, 진행 중인 위탁과 대화, 맡은 열린 과업, 기억 검토 리더 지정과 후임에게 옮길 수 있는 연결을 확인합니다.",
     input: { agent: str("현재 담당의 키") },
   },
   {

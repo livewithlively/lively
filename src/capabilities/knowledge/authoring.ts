@@ -845,7 +845,7 @@ export const knowledgeSetTitle: Capability = {
           note: "제목 변경이 수정 제안으로 접수됐습니다 — 라이브 제목은 아직 그대로입니다(사람이 승인해야 반영)." },
       };
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     const knowledge = await setKnowledgeTitle(before.name, input.title, writeCtx);
     if (gate.update === "review") {
       const revision = await proposeRevision({ ...revisionInput, mode: "applied" });
@@ -1001,7 +1001,7 @@ export const knowledgeSetFields: Capability = {
     if (gate.before.provenance === "observed") {
       throw new HttpError(400, "외부 미러(observed) 지식엔 fields 갱신이 허용되지 않습니다 — 다음 재싱크가 fields 를 통째로 덮어 고친 값이 사라집니다. 원본에서 고치세요.");
     }
-    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
+    const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web", origin: { user } };
     const result = await patchKnowledgeFields(gate.before.name, patch, {
       changeNote: input.change_note ?? null,
       // 잠근 행 기준으로 본다 — 게이트가 읽은 판(gate.before)은 잠금 전 값이라 그 사이 저장을 못 본다.

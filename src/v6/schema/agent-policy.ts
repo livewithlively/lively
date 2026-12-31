@@ -88,6 +88,11 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       WHERE chain_root IS NOT NULL;
     CREATE INDEX IF NOT EXISTS agent_event_queue_repeat_idx ON agent_event_queue(dedupe_key,created_at)
       WHERE dedupe_key IS NOT NULL;
+    -- 상한이나 순환으로 시작하지 못한 호출. 규칙·이유·날짜마다 한 줄이고, events 에는 같은 사건을 다시 세지 않을 표식만 둔다.
+    CREATE TABLE IF NOT EXISTS agent_event_blocked(
+      agent_key TEXT NOT NULL, trigger_key TEXT NOT NULL, reason TEXT NOT NULL, day DATE NOT NULL,
+      events TEXT[] NOT NULL, last_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY(agent_key,trigger_key,reason,day));
   `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS agent_default(
