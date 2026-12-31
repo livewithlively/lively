@@ -219,7 +219,21 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
     chk("앱 동의를 회수한 뒤 담당 교체가 거절되면 담당·권한·안내문 판이 모두 유지된다",
       deniedAttach===403 && before.active==="liv" && JSON.stringify(failedAttach)===JSON.stringify(before),{before,failedAttach,deniedAttach});
     await revoke(false);
+    // 사람이 답변을 멈춰 끝났다는 보고 없이 남은 요청이다. 하네스가 쉬는 것이 보이면 닫고 담당을 바꾼다.
+    await inT(async()=>observeInput(await getSessionState(id),"stopped-by-person"));
+    await sql("UPDATE session_run SET updated_at=now()-interval '1 minute' WHERE session_id=$1 AND ended_at IS NULL",[id]);
+    const reports=async phase=>{
+      node.ws.send(JSON.stringify({t:"state",sessions:[{id,owner:"alpha",harness:"claude",kind:"human",invites:[],agentState:"offline",
+        working:phase==="busy",lastReport:{phase,at:Math.floor(Date.now()/1000),bg:0,wake:0,cron:0}}]}));
+      if (!await until(()=>inT(()=>nodeSessionRow(node.id,id)?.lastReport?.phase===phase))) throw Error("단계 보고를 받지 못했습니다.");
+    };
+    await reports("busy");
+    const working=await change("agent-b").then(()=>200,e=>e.status);
+    await reports("idle");
     const switched=await change("agent-b"), next=await assignment();
+    const left=await sql("SELECT state,settings->>'closed' AS why FROM session_run WHERE session_id=$1 ORDER BY id DESC LIMIT 1",[id]);
+    chk("끝났다는 보고 없이 남은 요청은 하네스가 쉴 때만 중단으로 닫고 담당을 바꾼다",
+      working===409 && left[0]?.state==="interrupted" && left[0].why==="quiet",{working,left});
     let sent=false;
     const lateInput=await inT(()=>acceptPrompt(id,async()=>{sent=true;})).then(()=>200,e=>e.status);
     const reclaimAs=agent=>inT(()=>requireHandoffReclaim(id,"alpha",agent)).then(()=>200,e=>e.status);

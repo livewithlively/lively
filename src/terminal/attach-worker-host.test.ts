@@ -160,6 +160,17 @@ test("W10 워커가 SIGTERM 에 안 죽어도 shutdown 이 하드 데드라인 �
   assert.ok(spent < 1_500, `shutdown 이 ${spent}ms 걸렸다 — index.ts 의 1.5초 하드 데드라인을 넘기면 이 정리가 통째로 안 돈다`);
 });
 
+test("W12 워커가 알린 멈추는 키는 그 세션을 넘긴 테넌트로 전한다. 놓은 세션의 것은 버린다", async () => {
+  const r = rig(4), seen: unknown[] = [];
+  r.host.onStopKey = (id, tenant) => { seen.push([id, tenant?.slug ?? null]); };
+  assert.equal(await r.hand("box-a-1", "t1"), true); assert.equal(await r.hand("box-b-1", null), true);
+  for (const id of ["box-a-1", "box-b-1", "box-c-1"]) r.children[0]!.emit("message", { t: "stop-key", id });
+  assert.deepEqual(seen, [["box-a-1", "t1"], ["box-b-1", null]]);
+  r.children[0]!.emit("message", { t: "session-empty", id: "box-a-1" }); r.children[0]!.emit("message", { t: "stop-key", id: "box-a-1" });
+  assert.equal(seen.length, 2); assert.equal(r.host.stats().slugs, 1);
+  await r.host.shutdown();
+});
+
 test("W11 종료 유예 < 하드 데드라인 = index.ts 의 실제 값 — 세 숫자가 말없이 어긋나지 않게", async () => {
   // ★ 이 상수는 index.ts 의 값을 **베껴 든 것**이라 저절로 따라오지 않는다. 어긋나면 증상이
   //  「롤·재배포에서만 유령 정리가 통째로 안 돈다」인데, 그건 단위시험에 안 잡히고 사람 눈에도

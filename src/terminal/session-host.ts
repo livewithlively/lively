@@ -83,6 +83,8 @@ export interface SessionHostOptions {
    *  이걸 빠뜨리면 **조용히 안 죽는 워커**가 된다(12행 시험이 그 동작을 고정한다).
    */
   onIdle?: () => void;
+  /** 터미널이 보낸 메시지를 그대로 함께 본다. `run` 으로 받은 컨텍스트 안에서 부른다. 노드의 것은 게이트웨이가 중계하며 보므로 주지 않는다. */
+  onMessage?: (id: string, raw: unknown) => void;
   /** 주기 보고 — 살아있는 attach 수(#687 누수 지표). 안 주면 타이머를 안 건다. */
   onStat?: (live: number) => void;
   idleExitMs?: number;
@@ -160,6 +162,8 @@ export class SessionHost {
       this.opts.onSessionEmpty?.(id);
       this.armIdleExit();
     });
+    const { onMessage } = this.opts;
+    if (onMessage) sock.on("message", (raw) => run(() => onMessage(id, raw)));
     const impl = this.opts.attachImpl ?? attachSession;
     run(() => impl(sock, id));
     return true;

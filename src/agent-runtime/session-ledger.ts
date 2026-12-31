@@ -18,7 +18,7 @@ import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
 import { HttpError } from "../http-error.js";
-import { transferNotice, turnTransition, type RunningTurn, type TurnNotice,type RequestLink } from "./turn-life.js";
+import { leftOpen, transferNotice, turnTransition, unheard, type ClosedWhy, type RunningTurn, type TurnNotice,type RequestLink } from "./turn-life.js";
 import type { Transfer } from "./turn-transfer.js";
 
 const digest = (...v: unknown[]) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -103,13 +103,15 @@ export async function observeInput(st: TurnState, raw: unknown, local = false, a
   if(!plan) return;
   await applyNotice(st.id, st.owner, {
     action:"submit",event,attempt,agent:plan.agentKey,harness:st.harness,node:st.node_id ?? null,
-    responseRef:link.responseRef,request:eventRef(link.request) ?? (link.kind==="request" ? event : undefined),kind:link.kind,
+    responseRef:link.responseRef,request:eventRef(link.request) ?? (link.kind==="request" ? event : undefined),kind:link.kind,cut:link.cut,
     audience: audienceOf(st),
   }, plan);
 }
 
-async function finish(c: Db, id: string, state: string) {
+async function finish(c: Db, id: string, state: string, why?: ClosedWhy) {
   await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL`,[id]);
+  // 끝 보고 없이 닫은 까닭을 남긴다. 그 요청의 끝 보고가 늦게 오면 이것을 보고 바로잡는다.
+  if (why) await dataStores.agents(c).query(`UPDATE session_run SET settings=settings||jsonb_build_object('closed',$2::text) WHERE id=$1 AND ended_at IS NULL`,[id,why]);
   await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp()
     WHERE id=$1 AND ended_at IS NULL`,[id,state]);
 }
@@ -132,6 +134,38 @@ export async function lockAgentChange(c:Db, session:string, owner:string): Promi
     UNION ALL SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status IN ('queued','sending')
     LIMIT 1`,[session,owner]);
   return !busy;
+}
+
+/** 이 자리에서 끝 보고를 받지 못하고 열려 있는 실행. 아직 받지 않은 예약은 하네스가 하던 일이 아니므로 뺀다. */
+export interface OpenTurn { id: string; root: string; event: string; state: string }
+export async function openTurns(session: string, o: { owner?: string; stillForMs?: number } = {}): Promise<OpenTurn[]> {
+  return (await itemsPool.query(`SELECT r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state
+    FROM session_run r JOIN session_run_segment s ON s.run_id=r.id AND s.ended_at IS NULL
+    WHERE s.session_id=$1 AND ($2::text IS NULL OR r.owner=$2) AND r.ended_at IS NULL AND r.state IN ('running','waiting')
+      AND COALESCE(r.settings->>'delivery','received')='received'
+      AND r.updated_at<=clock_timestamp()-make_interval(secs=>$3::float8/1000)`,[session,o.owner ?? null,o.stillForMs ?? 0])).rows as OpenTurn[];
+}
+/** 확인하는 사이 새 입력을 받았거나 단계가 바뀐 실행은 닫지 않는다. */
+export function closeTurns(session: string, turns: OpenTurn[], state: "interrupted" | "cancelled", why: ClosedWhy): Promise<void> {
+  return recordNotice(session,()=>withTx(async c=>{
+    if (!turns.length) return;
+    await lockTurn(c,turns[0].root);
+    const {rows}=await c.query(`SELECT id::text AS id,current_event,state,settings->>'delivery' AS delivery FROM session_run
+      WHERE id=ANY($1::bigint[]) AND ended_at IS NULL FOR UPDATE`,[turns.map(t=>t.id)]);
+    for (const row of rows)
+      if (turns.some(t=>t.id===row.id && t.event===row.current_event && t.state===row.state) && (why!=="no_receipt" || unheard(row.delivery)))
+        await finish(c,row.id,state,why);
+  }));
+}
+/** 하네스는 지시를 받는 즉시 알린다. 하던 일이 길어 늦게 받으면 그때 온 보고로 다시 연다. */
+export const RECEIPT_MS=10*60_000;
+/** 받았다는 보고가 오지 않은 지시를 닫는다. 다시 보내지 않는다. 대화를 주지 않으면 하루 안에 보낸 것만 살핀다. 더 오래된 것은 그 대화를 다시 쓸 때 닫는다. */
+export async function closeUnheard(session?:string): Promise<void> {
+  const {rows}=await itemsPool.query(`SELECT s.session_id AS seat,r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state
+    FROM session_run r JOIN session_run_segment s ON s.run_id=r.id AND s.ended_at IS NULL
+    WHERE r.ended_at IS NULL AND r.settings->>'delivery' IN ('accepted','delivered') AND r.updated_at<=clock_timestamp()-make_interval(secs=>$1::float8/1000)
+      AND (s.session_id=$2 OR ($2::text IS NULL AND r.started_at>clock_timestamp()-interval '1 day')) ORDER BY r.id LIMIT 200`,[RECEIPT_MS,session ?? null]);
+  for (const {seat,...turn} of rows as (OpenTurn & {seat:string})[]) await closeTurns(seat,[turn],"interrupted","no_receipt");
 }
 
 /** 오래 열린 탭이 담당을 되돌렸거나 이미 재개한 세션을 닫지 않게 보관 직전에 재확인한다.
@@ -225,6 +259,28 @@ export function recordScheduledPhase(session:string,owner:string,harness:string,
   return recordTurn(session,owner,notice,undefined,harness);
 }
 
+const turnOf = (row: any): RunningTurn => ({
+  event:row.current_event,request:row.request_ref ?? undefined,agent:row.agent_key,state:row.state,
+  node:row.node_id,harness:row.harness,audience:row.audience,delivery:row.delivery ?? undefined,
+  attempt: row.attempt_ref ?? undefined, inputHere: !!row.input_here,
+});
+
+/** 보고를 받지 못해 닫은 요청의 보고가 늦게 왔다. 다시 실행하지 않고 그 이력만 바로잡는다. 받았다는 보고가 없어 닫은 지시는 이제 하는 중이므로 다시 연다. */
+async function correctClosed(c:Db,root:string,owner:string,request:string,n:Extract<TurnNotice,{action:"phase"}>,seat:string,harness?:string,attempt?:string):Promise<boolean> {
+  const row=await single(c,`SELECT r.id,r.settings->>'closed' AS closed,s.id AS segment,s.session_id AS seat,s.harness,to_jsonb(s)->>'attempt_ref' AS attempt_ref
+    FROM session_run r JOIN LATERAL (SELECT * FROM session_run_segment WHERE run_id=r.id ORDER BY n DESC LIMIT 1) s ON true
+    WHERE r.session_id=$1 AND r.owner=$2 AND to_jsonb(r)->>'request_ref'=$3 AND r.ended_at IS NOT NULL AND r.settings ? 'closed' FOR UPDATE OF r`,[root,owner,request]);
+  if (!row) return false;
+  const late=row.closed==="no_receipt", over=n.phase==="idle" && !n.hold && (!late || !(n.bg && n.bg>0 && n.waits!==false));
+  if (late ? row.seat!==seat || row.harness!==harness || (row.attempt_ref && row.attempt_ref!==attempt) : !over) return false;
+  const state=over ? "done" : n.hold ? "running" : n.phase==="idle" ? "finishing" : n.phase==="waiting" ? "waiting" : "running";
+  // 받은 때를 모르고 닫았으므로 끝난 때도 이제 안다. 그 밖의 까닭으로 닫은 요청은 닫을 때 이미 끝나 있었다.
+  if (late) await dataStores.agents(c).query("UPDATE session_run_segment SET ended_at=CASE WHEN $2::boolean THEN clock_timestamp() END WHERE id=$1",[row.segment,over]);
+  await dataStores.agents(c).query(`UPDATE session_run SET state=$2,settings=(settings-'closed')||CASE WHEN $3::boolean THEN '{"delivery":"received"}'::jsonb ELSE '{}'::jsonb END,
+    ended_at=CASE WHEN NOT $3::boolean THEN ended_at WHEN $4::boolean THEN clock_timestamp() END,updated_at=clock_timestamp() WHERE id=$1`,[row.id,state,late,over]);
+  return true;
+}
+
 async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:LaunchPlan,scheduledHarness?:string) {
   let received=false;
   const submitted = notice.action === "submit" || notice.action === "move" || notice.action === "retry";
@@ -254,6 +310,7 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
     const attemptKey = (id: string) => digest("attempt",currentWorkspaceId(),root,id);
     const {rows}=await c.query(`SELECT r.id,r.agent_key,r.state,r.current_event,r.audience,s.harness,s.node_id,s.n,
         r.source,r.settings->>'invocation' AS invocation,r.settings->>'delivery' AS delivery,s.session_id AS seat,
+        r.updated_at<=clock_timestamp()-make_interval(secs=>$5::float8/1000) AS overdue,
         COALESCE(to_jsonb(s)->'applied_settings',r.settings) AS previous_settings,
         to_jsonb(s)->>'attempt_ref' AS attempt_ref, r.current_event=ANY(s.events) AS input_here,
         to_jsonb(r)->>'request_ref' AS request_ref,to_jsonb(r) ? 'request_ref' AS groups_supported,
@@ -261,14 +318,22 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
       FROM session_run r JOIN session_run_segment s ON r.id=s.run_id AND s.ended_at IS NULL
       WHERE r.session_id=$1 AND r.owner=$2 AND r.ended_at IS NULL
       ORDER BY (to_jsonb(r)->>'request_ref'=$3) DESC NULLS LAST,(r.current_event=$4) DESC NULLS LAST,r.id DESC
-      FOR UPDATE OF r`,[root,owner,request ?? null,event ?? null]);
+      FOR UPDATE OF r`,[root,owner,request ?? null,event ?? null,RECEIPT_MS]);
+    if (notice.action==="phase" && request && rows[0]?.request_ref!==request
+      && await correctClosed(c,root,owner,request,notice,session,scheduledHarness,attempt && attemptKey(attempt))) { received=true; return; }
     const boundary = notice.action === "move" || notice.action === "retry" ? notice.boundary : undefined;
     if (submitted && await single(c,`SELECT 1 FROM session_run_segment s JOIN session_run r ON r.id=s.run_id
       WHERE r.session_id=$1 AND s.events @> ARRAY[$2]::text[] LIMIT 1`,[root,event])) return;
     // 이동·복원과 세션 종료는 그 자리에 열린 요청 전체, 입력과 승인은 대상 요청 하나만 바꾼다.
     const whole=notice.action==="move" || notice.action==="retry" || (!event && (notice.action==="cancel" || notice.action==="failed"));
-    if (!whole && !request && !event && rows.length>1) return;
-    for(const row of whole ? rows : [rows[0]]) {
+    // 번호 없는 말과 보고는 하네스가 이미 받은 요청의 것이다. 아직 받지 않은 예약에 잇지 않는다.
+    const heard=whole || request ? rows : rows.filter(r=>r.current_event===event || !unheard(r.delivery));
+    if (notice.action==="submit") for (const old of rows)
+      if (old.overdue && unheard(old.delivery) && old.request_ref!==request) await finish(c,old.id,"interrupted","no_receipt");
+    // 번호를 주지 않는 하네스가 답을 마치면 그 자리에서 받은 요청이 모두 끝난 것이다. 사람이 이어 말하면 예약도 번호를 잃는다.
+    const numberless=!whole && !request && !event && heard.length>1;
+    if (numberless && !(notice.action==="phase" && notice.phase==="idle")) return;
+    for(const row of whole ? rows : numberless ? heard.filter(r=>r.seat===session && (!r.request_ref || r.source==="schedule")) : [heard[0]]) {
       if (boundary && (!row || Number(row.started) > boundary.created
         || (row.attempt_ref && boundary.before && row.attempt_ref !== attemptKey(boundary.before))
         || ("from" in boundary && row.node_id !== boundary.from))) continue;
@@ -285,13 +350,10 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
           SET settings=jsonb_set(settings,'{delivery}','"received"'::jsonb) WHERE id=$1`,[row.id]);
         received=true;
       }
-      const current: RunningTurn | null = row ? {
-        event:row.current_event,request:row.request_ref ?? undefined,agent:row.agent_key,state:row.state,
-        node:row.node_id,harness:row.harness,audience:row.audience,
-        attempt: row.attempt_ref ?? undefined, inputHere: !!row.input_here,
-      } : null;
+      const current = row ? turnOf(row) : null;
       const group=row?.groups_supported===false ? undefined : request;
-      const transition=turnTransition(current,{...notice,event,request:group,attempt:attempt && attemptKey(attempt)} as TurnNotice);
+      const told={...notice,event,request:group,attempt:attempt && attemptKey(attempt)} as TurnNotice;
+      const transition=turnTransition(current,told);
       if (transition === "ignore") continue;
       let run=row?.id,n=Number(row?.n ?? 0);
       // 일부 직접 연 세션은 서버 상태가 없다. 이 경우 지난 판을 인계했다는 사실을 구분해 기록한다.
@@ -310,7 +372,11 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
       if (transition === "replace" || transition === "start") {
         if (!plan || !settings || notice.action!=="submit") return;
         if(group && await single(c,`SELECT 1 FROM session_run r WHERE session_id=$1 AND to_jsonb(r)->>'request_ref'=$2`,[root,group])) return;
-        if(row && transition==="replace") await finish(c,run,row.state==="finishing" ? "done" : "interrupted");
+        if(row && transition==="replace") {
+          if(row.state==="finishing") await finish(c,run,"done");
+          else await finish(c,run,"interrupted",notice.cut ? "stopped" : undefined);
+        }
+        for (const left of rows) if (left.seat===session && leftOpen(turnOf(left),told)) await finish(c,left.id,"interrupted","next_request");
         const fresh = await single(dataStores.agents(c),`INSERT INTO session_run(session_id,owner,agent_key,source,revision,event_key,current_event,
           audience,parent_run,state,settings) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'running',$10::jsonb)
           RETURNING id,to_jsonb(session_run) ? 'request_ref' AS groups_supported`,
@@ -323,7 +389,7 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
         continue;
       } else if (!submitted) {
         if (current?.state !== transition) await dataStores.agents(c).query("UPDATE session_run SET state=$2,updated_at=clock_timestamp() WHERE id=$1",[run,transition]);
-        return;
+        continue;
       } else {
         await dataStores.agents(c).query(`UPDATE session_run SET state=CASE WHEN $5::boolean THEN state ELSE 'running' END,current_event=$2,updated_at=clock_timestamp(),
           approvals=approvals+$3,supplements=supplements+$4 WHERE id=$1`,

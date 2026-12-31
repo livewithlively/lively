@@ -38,6 +38,7 @@ interface Run extends Span {
   parent?: string;
   state: string;
   delivery?: 'accepted' | 'delivered' | 'received';
+  closed?: string;
   invocation?: string | null;
   authority?: string | null;
   source: string;
@@ -59,6 +60,11 @@ const sourceNames = new Map(Object.entries({
 }));
 const authorityNames = new Map(Object.entries({
   schedule: '예약 설정', manual: '직접 실행', message: '메신저 연결', event: '앱 사건', app_call: '앱 요청', member: '구성원',
+}));
+// 끝났다는 보고를 받지 못하고 닫은 실행이다. 완료나 실패로 적지 않고 까닭을 보인다.
+const closedNames = new Map(Object.entries({
+  stopped: '사용자가 답변을 멈췄습니다.', next_request: '끝났다는 보고 없이 다음 요청을 받았습니다.',
+  quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
 }));
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',
@@ -120,6 +126,7 @@ function runBody(r: Run, details: Details) {
   return fold([kind, scheduled ? started : '', r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
     () => group('', null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
+      closedNames.has(r.closed || '') ? row('종료 이유', { wide: true }, value(closedNames.get(r.closed!)!)) : null,
       r.source === 'messenger' && /^r[1-9][0-9]{0,15}$/.test(r.run) ? row('슬랙에서 다시 부를 때', null,
         button('실행 전 확인', () => openRunPreview('slack', { slack: { run_id: r.run } }))) : null,
       scheduled || started ? row('시작 방식', null, value(started || '기록 없음')) : null,
