@@ -155,7 +155,8 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
     }
   }
   if (attached && sessionId) add("sessions", sessionId);
-  const packaged = packageOf({ kind: origin === "custom" ? "custom" : "builtin", id: app.id });
+  // 큰 앱으로 합친 옛 앱은 소속 앱을 알려 준다. 기본 앱 자신은 라이블리가 제공한다.
+  const parent = origin === "custom" ? undefined : packageOf({ kind: "builtin", id: app.id });
   const error = base.status === "failed" ? "앱을 설치하지 못했습니다."
     : view === "installed" && server?.last_error ? "최근 서버 작업이 실패했습니다." : null;
   const running = !enabled ? false : !server ? null :
@@ -165,6 +166,6 @@ export function describeApp({ app, view, components, grant, scopes, sessionId, a
     has_server: !!server || serverDeclOf(manifest) !== null,
     ...(enabled && app.visibility === "all" && (view === "published" || !hasPendingDraft(app))
       ? { recommendations: agentRecommendations(app) } : {}),
-    provider: origin === "custom" ? "워크스페이스" : packaged?.label ?? "라이블리",
+    provider: origin === "custom" ? "워크스페이스" : parent && parent.key !== app.id ? parent.label : "라이블리",
   };
 }
