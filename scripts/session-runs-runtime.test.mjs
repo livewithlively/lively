@@ -57,7 +57,7 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   check(content().includes('연결한 컴퓨터') && content().includes('웍스 실행기') && !content().includes('숨긴 컴퓨터'),
     '컴퓨터 이름을 노출하지 않고 실행 위치를 구분');
   check((content().match(/실행기 보고 비용/g) || []).length === 1 && /실행기 보고 비용\s*0달러/.test(content()) &&
-    content().includes('입력 1,200개') && content().includes('출력 0개'), '0 달러와 0 토큰을 미보고와 구별');
+    content().includes('캐시 제외 입력 1,200개 · 출력 0개'), '0 달러와 0 토큰을 미보고와 구별하고 입력에서 캐시를 뺐음을 표시');
   check(!content().includes('종료 이유'), '끝났다고 알린 실행에는 종료 이유를 붙이지 않음');
   check(!content().includes('대화 열기'), '그 대화에서 연 이력에는 같은 대화로 가는 단추를 두지 않음');
   const cut = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s42'));

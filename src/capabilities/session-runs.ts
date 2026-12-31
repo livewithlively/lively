@@ -121,7 +121,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
 
 export const sessionRunsCapability: Capability = {
   name: "session_runs", title: "세션 실행 이력", scope: "memory", mutates: false,
-  description: "내 대화와 맡긴 업무의 실행을 조회한다. 세션마다 독립 요청은 각각 한 건이며 승인·보충·재시도·이동은 같은 실행에서 확인한다.",
+  description: "내 대화와 맡긴 업무의 실행을 조회한다. 세션마다 독립 요청은 각각 한 건이며 승인·보충·재시도·이동은 같은 실행에서 확인한다. 구간의 configuredModel은 지정한 모델이고 reportedModel은 실제로 답한 모델이다. tokensIn은 캐시를 뺀 입력이며, 확인하지 못한 값은 싣지 않는다.",
   input: shape, strictInput: true, expose: { mcp: true, rest: [
     { method: "GET", paths: ["/api/ui/session-runs"], parse: req => {
       const q = req.query ?? {};
