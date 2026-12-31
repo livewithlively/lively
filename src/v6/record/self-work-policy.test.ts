@@ -60,6 +60,7 @@ function fixture() {
     },
     async all(sql,args = []) {
       if (sql.includes("FROM org_cron") && sql.includes("agent_headless")) return [];
+      if (sql.includes("FROM org_cron WHERE id LIKE")) return [];   // 업무별 다음 예약과 지난 결과는 self-duty.pg-test 가 실제 표로 잰다
       if (sql.includes("FROM org_bridge_agent_route")) return [];   // 배정된 슬랙 호출은 slack-rule.pg-test 가 실제 표로 잰다
       reads.push(sql);
       if (sql.includes("FROM change_request")) return state.history;

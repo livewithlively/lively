@@ -96,6 +96,7 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
     '기존 호출 연결과 중지 이유, 외부 이동 방지');
   check(root.querySelector('a[href="#/s/abc%2Fdef"]') && root.querySelector('a[href="#/automation/sessions"]'), '본인 대화와 상시 세션 이동');
   check(root.querySelectorAll('a[href^="#/s/"]').length === 1, '세션은 정상 인코딩된 단일 식별자만 허용');
+  check(root.querySelector('a[href="#/s/abc%2Fdef"]').textContent.trim() === '내 대화', '지금 있는 대화에는 켜짐과 꺼짐을 붙이지 않음');
   const editors = () => [...root.children].filter(x => /편집/.test(x.querySelector('h3, h2, .ag-h')?.textContent ?? x.textContent.slice(0, 20)));
   check(editors().length === 3 && editors().every(x => x.hidden && getComputedStyle(x).display === 'none'), '편집 칸은 고를 때까지 닫혀 있음');
   row('하루 요약').querySelector('button').click(); await wait();

@@ -179,7 +179,8 @@ async function run() {
   config('agent-record').modules['ai-session'] = undefined;
   config('agent-record').modules.agents = me.agent_record = false;
   show('#/app/terminal');
-  check(!href('에이전트') && !href('승인 요청') && !href('공통 설정') && href('세션') && href('자동화'), '담당을 꺼도 세션과 자동화 메뉴 유지');
+  check(href('에이전트') === '#/app/terminal' && !links().some(a => /^#\/agents/.test(a.getAttribute('href'))) && !href('승인 요청') && !href('공통 설정') &&
+    href('세션') && href('자동화'), '담당을 꺼도 세션과 자동화 메뉴를 유지하고 앱 이름은 세션 목록을 엶');
   check(!P.productOn(me, 'agents') && ['terminal', 'sessions', 'archive', 'automation', 's', 'agent-record'].every(key => P.productOn(me, key)), '담당 화면만 닫음');
   check(P.visibleApps().find(a => a.title === '에이전트')?.href === '#/app/terminal', '담당을 꺼도 앱 찾기에서 세션 목록으로 열림');
   config('agent-record').modules.agents = undefined;
