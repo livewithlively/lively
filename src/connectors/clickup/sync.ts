@@ -12,7 +12,7 @@ import { ingestItems, getConnectorState, setConnectorState, type RawItem } from 
 import { itemsPool } from "../../db/client.js";
 import { flushProjectEmbeds, healPmMirror } from "../../v6/connector-mirror.js";
 import { logger } from "../../log.js";
-import { CURSOR_EPSILON_MS } from "../sync-cursor.js";
+import { CURSOR_EPSILON_MS, eventsFrom } from "../sync-cursor.js";
 import { boundCollector } from "../config.js";
 import { getTeam, getIncludedListIds, clickupReqCount } from "./api.js";
 import { losslessStream } from "./stream.js";
@@ -61,9 +61,10 @@ export async function runClickupSync(opts: { fullFlag: boolean }): Promise<boole
   let ingested = 0;
   let failed = false;
   let mirrorFailures = 0; // 항목 단위 미러 실패 — 커서 동결 근거(성공 후에만 전진 불변식의 항목 단위 강화 #541)
+  const news = eventsFrom(prevMaxMs); // 전체를 다시 읽는 실행도 지난 위치 뒤의 변경만 업무에 알린다
   const flush = async () => {
     if (!batch.length) return;
-    ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; } });
+    ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, eventsSince: () => news });
     batch = [];
   };
 

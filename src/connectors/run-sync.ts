@@ -26,7 +26,7 @@ import { initAllSchemas } from "../boot/schemas.js";
 import { loadEnterprise } from "../enterprise/load.js";
 import { connectors } from "./index.js";
 import { runClickupSync } from "./clickup/sync.js";
-import { CURSOR_EPSILON_MS, planCursorWrite } from "./sync-cursor.js";
+import { CURSOR_EPSILON_MS, eventsFrom, planCursorWrite } from "./sync-cursor.js";
 import { bindCollector, collectorClaimKey, collectorInstanceKey, setScopeOverride } from "./config.js";
 import { beginUnitRun, type UnitRun } from "./unit-run.js";
 import { logger } from "../log.js";
@@ -172,7 +172,10 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   let batch: RawItem[] = [];
   let ingested = 0;
   let mirrorFailures = 0; // 항목 단위 미러 실패 — 커서 동결(clickup 경로와 동일 불변식 #541)
-  const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey }); batch = []; } };
+  // 바뀐 지식을 업무에 알릴 기준. 지난번에 읽지 못해 다시 읽는 항목은 읽은 위치보다 앞서므로 시각으로 거르지 않는다.
+  let news = eventsFrom(prevMs);
+  const eventsSince = (it: RawItem) => (news !== undefined && prevRetry.includes(String(it.provenance.external_id)) ? 0 : news);
+  const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey, eventsSince }); batch = []; } };
   // (#5999) 단위 관리 수집기 — 목록 · 담당 판정으로 이번 실행의 범위를 정한다(unit-run.ts). 그 밖의 수집기는 passes=null(종전 한 판).
   //  목록 조회가 실패하면 여기서 던진다 → 실행 실패(자격이 끊긴 수집기가 «읽을 것 없음» 으로 조용히 성공하지 않게).
   let unitRun: UnitRun | null = null;
@@ -187,15 +190,17 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag, cursorIso: incremental && typeof prevIso === "string" ? prevIso : null });
     //  판 — 범위를 덮지 않는 수집기는 종전 그대로 한 판. 덮는 수집기는 «수집기의 읽은 위치부터» 판과 «새로 맡은 단위» 판.
     //   새로 맡은 단위 판은 그 단위들의 읽은 위치부터 읽는다(없으면 처음부터 — 커넥터가 설정의 시작일을 하한으로 쓴다).
-    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt }> = unitRun?.passes
+    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt; news: number | undefined }> = unitRun?.passes
       ? unitRun.passes.map((p) => ({
           overlay: p.overlay,
           opt: p.kind === "cursor" ? sinceOpt : { ...(prepared ?? {}), ...(p.since ? { since: p.since } : {}) },
+          news: eventsFrom(prevMs, fullFlag, p),
         }))
-      : [{ overlay: null, opt: sinceOpt }];
+      : [{ overlay: null, opt: sinceOpt, news }];
     if (unitRun?.passes && passes.length === 0) logger.info({ system, collectorId }, "맡은 단위가 없어 읽지 않는다 — 다른 인증이 모으고 있거나 보이는 것이 없다");
     for (const pass of passes) {
       if (pass.overlay) setScopeOverride(pass.overlay);
+      news = pass.news;
       for await (const item of conn.backfill(pass.opt)) {
         batch.push(item);
         const t = item.updated_at ?? item.occurred_at;

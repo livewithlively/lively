@@ -266,8 +266,9 @@ function isDomainWikiSlugItem(it: RawItem): boolean {
 //  라우팅: routeIngestV6(type, system) → project|knowledge|source|pm_* | null(미정의=skip).
 //  external_id 부재(이론상 불가)면 멱등키가 없어 skip. 적재 시 true, skip 시 false.
 //  opts.claimKey(#4059) — 적재한 수집기 표식. external 좌표 지식 미러에만 남긴다(ingestItems 주석 참조).
+//  opts.collected 에는 커밋한 항목이 남긴 사건 번호를 모은다. since 는 지난 수집이 읽은 위치(ms)이고, 없으면(처음 읽는 범위) 과업과 지식의 사건을 남기지 않는다.
 export async function mirrorExternalToV6(
-  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string; collected?: Set<string> },
+  client: pg.PoolClient, it: RawItem, opts?: { claimKey?: string; collected?: Set<string>; since?: number },
 ): Promise<boolean> {
   const system = it.provenance.system;
   const externalId = it.provenance.external_id;
@@ -281,22 +282,24 @@ export async function mirrorExternalToV6(
   const enforced = target === "source" && alsoMirrorKnowledge(it.type, system, outputMode) ? await derivedEnforced() : false;
 
   let sourceId: number | undefined;
+  const staged: string[] = [];
+  const news = opts?.collected && opts.since !== undefined ? { since: opts.since, staged } : undefined;
   await client.query("BEGIN");
   try {
     let ok = false;
-    if (target === "project") ok = await mirrorProjectV6(client, it, system, externalId);
+    if (target === "project") ok = await mirrorProjectV6(client, it, system, externalId, news);
     // domain-wiki(#696): 파일 슬러그=name 자연식별 → name-키 upsert(기존 NULL-external 행 채택). 그 외 K류는 external-좌표.
     //  경로 모드(id_mode=path) 항목은 external_id 가 경로라 이름 키가 아니다 — 외부 좌표 upsert 로 보낸다(같은 이름의 남의 지식을 덮지 않는다).
-    else if (target === "knowledge" && isDomainWikiSlugItem(it)) ok = await mirrorKnowledgeByNameV6(client, it, system, externalId);
-    else if (target === "knowledge") ok = await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey);
+    else if (target === "knowledge" && isDomainWikiSlugItem(it)) ok = await mirrorKnowledgeByNameV6(client, it, system, externalId, news);
+    else if (target === "knowledge") ok = await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey, news);
     else if (target === "source") {
       ok = await mirrorSourceV6(client, it, system, externalId, id => { sourceId = id; });
       // 'both' — 원문을 자료로 남기면서 지식도 만든다(출처 추적 + 즉시 검색). 같은 트랜잭션 안이라
       //  둘 중 하나만 적재되는 반쪽 상태가 생기지 않는다. 지식 쪽 실패는 항목 전체를 롤백시킨다.
       if (alsoMirrorKnowledge(it.type, system, outputMode)) {
         const kOk = isDomainWikiSlugItem(it)
-          ? await mirrorKnowledgeByNameV6(client, it, system, externalId)
-          : await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey);
+          ? await mirrorKnowledgeByNameV6(client, it, system, externalId, news)
+          : await mirrorKnowledgeV6(client, it, system, externalId, opts?.claimKey, news);
         ok = ok || kOk;
         //  #4824 — 원문이 잠긴 자료면(정책 도장) 같은 원문의 지식 사본도 그 자료를 볼 수 있는 사람만 본다 — 같은 트랜잭션에서
         //   사본을 derived_from 으로 잇고 맞춘다(종전엔 사본이 연결 없이 공개로 남았다). 열린 자료면 아무것도 안 한다.
@@ -316,10 +319,12 @@ export async function mirrorExternalToV6(
     else if (target === "pm_view") ok = await mirrorPmViewV6(client, it, system, externalId);
     else if (target === "pm_comment") ok = await mirrorPmCommentV6(client, it, system, externalId);
     else if (target === "pm_time") ok = await mirrorPmTimeV6(client, it, system, externalId);
-    const eventId=sourceId && opts?.collected
-      ? await (await import("../apps/product-events.js")).stageSourceCollected(client,sourceId,{scheduled:true}) : undefined;
+    if (sourceId && opts?.collected) {
+      const id = await (await import("../apps/product-events.js")).stageSourceCollected(client,sourceId,{scheduled:true});
+      if (id) staged.push(id);
+    }
     await client.query("COMMIT");
-    if (eventId) opts?.collected?.add(eventId);
+    for (const id of staged) opts?.collected?.add(id);
     return ok;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

@@ -487,13 +487,14 @@ export class KnowledgeVersionConflictError extends Error {
 }
 
 // 저장과 검토 승인이 같은 판을 알린다. 수신자 목록은 변경과 같은 거래에서 정하고 발송은 커밋 뒤에 한다.
-async function stageKnowledgeSaved(db: Db, name: string, row: Record<string, unknown> | undefined | null, ctx?: WriteCtx) {
+// 동기화가 넣은 변경이면 바깥에서 바뀐 시각(changedAt)을 준다.
+export async function stageKnowledgeSaved(db: Db, name: string, row: Record<string, unknown> | undefined | null, ctx?: WriteCtx, changedAt?: string) {
   if (!ctx?.origin || row?.lifecycle !== "active") return;
   const version = Number(row.version);
   if (!Number.isSafeInteger(version) || version < 1) return;
   const { storedKnowledgeEvent } = await import("../apps/product-events.js");
   const { stageProductEvent } = await import("../apps/product-outbox.js");
-  return stageProductEvent(db, "company-brain", await storedKnowledgeEvent(db, name, version), ctx.origin);
+  return stageProductEvent(db, "company-brain", await storedKnowledgeEvent(db, name, version), ctx.origin, changedAt);
 }
 
 export async function upsertKnowledge(

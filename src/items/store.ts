@@ -329,9 +329,11 @@ async function resolveActor(
 //  opts.claimKey(#4059) — 이 적재를 한 **수집기의 표식**(connectors/config.collectorClaimKey). 주면 미러가 지식 행에
 //   «이 수집기가 이 행을 봤다» 를 남긴다(knowledge.sync_state.seen_by). 한 워크스페이스를 수집기 여럿이 나눠 맡을 때
 //   전체 점검 스윕이 **자기 몫만** 정리하는 근거다. 안 주면 표식을 건드리지 않는다(종전 동작).
+//  opts.eventsSince — 이 항목이 든 범위를 지난 수집이 어디까지 읽었나(ms). 그 뒤에 바깥에서 생기거나 바뀐 과업·지식만 구독한 업무에 알린다.
+//   처음 읽는 범위면 undefined 를 준다(과거 자료로 업무가 한꺼번에 시작되지 않게). 안 주면 알리지 않는다.
 export async function ingestItems(
   items: RawItem[],
-  opts?: { onError?: (it: RawItem, err: unknown) => void; claimKey?: string },
+  opts?: { onError?: (it: RawItem, err: unknown) => void; claimKey?: string; eventsSince?: (it: RawItem) => number | undefined },
 ): Promise<number> {
   const client = await itemsPool.connect();
   const actorCache = new Map<string, string>();
@@ -351,7 +353,7 @@ export async function ingestItems(
       //  best-effort: 미러 실패가 인입(외부 계약·read-your-writes)을 깨면 안 되므로 try/catch 격리 —
       //  logger.warn 만 하고 다음 싱크가 멱등 수렴(external 멱등키 ON CONFLICT). 카운트는 인입 시도 단위.
       try {
-        await mirrorExternalToV6(client, it, { claimKey: opts?.claimKey, collected });
+        await mirrorExternalToV6(client, it, { claimKey: opts?.claimKey, collected, since: opts?.eventsSince?.(it) });
       } catch (err) {
         logger.warn({ err, system: it.provenance.system, externalId: it.provenance.external_id },
           "v6 외부 미러 적재 실패(무시) — 다음 싱크가 수렴");

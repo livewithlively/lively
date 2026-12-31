@@ -30,6 +30,14 @@ test("완료 전환과 기한 경과는 한 번만 발생하고 보관·삭제�
   assert.equal(eventForTask(task,late,7,"2027-01-01")?.event_id,eventForTask(task,late,7,"2027-01-10")?.event_id);
   assert.equal(eventForTask(task,{...done,due_date:"2026-12-31"},7,"2027-01-10"),null);
 });
+test("외부에서 취소해 상태 칸이 done이 된 과업은 완료로 알리지 않는다", () => {
+  const canceled = { ...task, status:"done",status_category:"canceled",status_raw:"취소" };
+  const done = { ...task, status:"done",status_category:"done",status_raw:"완료" };
+  assert.equal(eventForTask(task,canceled,7)?.name,"task.updated");
+  assert.equal(eventForTask(done,canceled,7)?.name,"task.updated");
+  assert.equal(eventForTask(canceled,done,7)?.name,"task.completed");
+  assert.equal(eventForTask({...task,status_category:null},{...done,status_category:null},7)?.name,"task.completed");
+});
 test("다른 앱, 혼합 식별자, 개인 기억과 잘못된 번호는 업무로 넘길 수 없다", () => {
   assert.deepEqual(productSubject("projects",{task_id:7}),{type:"task",id:7});
   assert.deepEqual(productSubject("company-brain",{knowledge_id:"guide"}),{type:"knowledge",id:"guide"});

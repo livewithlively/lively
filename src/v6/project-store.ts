@@ -51,7 +51,7 @@ const PROJECT_BASE_COLS =
    external_system, external_instance, external_id, external_url,
    sort, created_at, updated_at, completed_at, archived_at, trashed_at, name_source, draft`;
 /** 프로젝트 행을 읽는 묶음(SELECT · RETURNING). alias 를 주면 칸마다 그 별칭을 붙인다. */
-function projectCols(alias?: string): string {
+export function projectCols(alias?: string): string {
   const pre = alias ? alias + "." : "";
   const base = PROJECT_BASE_COLS.split(",").map((c) => pre + c.trim()).join(", ");
   return `${base}, ${inviteOnlyColumnExists() ? pre + "invite_only" : "false AS invite_only"}`;
@@ -833,22 +833,22 @@ export async function claimTaskName(
   id: number, name: string, source: ProjectNameSource, ctx?: WriteCtx,
   stillAssigned?: (db: import("pg").PoolClient) => Promise<boolean>,
 ): Promise<{ applied: boolean; task: ProjectRow | null }> {
-  const { before, after, eventId } = await withTx(async db => {
-    if (stillAssigned && !await stillAssigned(db)) return { before: undefined, after: undefined, eventId: undefined };
+  const { before, after, events } = await withTx(async db => {
+    if (stillAssigned && !await stillAssigned(db)) return { before: undefined, after: undefined, events: [] };
     const before: ProjectRow | undefined = await one(db,
       `SELECT ${projectCols()} FROM project WHERE id=$1 AND level IN ('task','subtask') FOR UPDATE`, [id]);
-    if (!before) return { before, after: undefined, eventId: undefined };
+    if (!before) return { before, after: undefined, events: [] };
     const after: ProjectRow | undefined = await one(dataStores.projects(db),
       `UPDATE project SET name=$2, name_source=$3, updated_at=now()
         WHERE id=$1 AND level IN ('task','subtask') AND ($3='human' OR ${nameRankSql("$3")} > ${nameRankSql("COALESCE(name_source,'human')")})
         RETURNING ${projectCols()}`, [id, name, source]);
-    return { before, after, eventId: after ? await stageTaskWrite(db, before, after, ctx) : undefined };
+    return { before, after, events: after ? await stageTaskWrite(db, before, after, ctx) : [] };
   });
   if (!after || !before) return { applied: false, task: before ?? null };
   await auditProject(String(id), "update", before, after, ctx);
   await enqueueExternalPush(id, "upsert", ctx);   // 외부 푸시(name) — 드레인이 ClickUp PUT.
   if (after.name !== before.name) await markProjectEmbeddingPending(id);
-  await sendTaskEvent(eventId);
+  await sendTaskEvents(events);
   return { applied: true, task: after };
 }
 
@@ -1004,17 +1004,22 @@ export async function listProjectMemberIds(projectId: number): Promise<string[]>
   return rows.map((r) => r.member_id).filter((x: unknown): x is string => typeof x === "string" && x.length > 0);
 }
 
-async function stageTaskWrite(db: Db, before: ProjectRow|null, task: ProjectRow, ctx?:WriteCtx) {
-  if (!ctx?.origin) return;
+/** 과업을 저장한 거래에 알릴 사건을 남기고 그 번호를 돌려준다. 동기화가 넣은 변경이면 바깥에서 바뀐 시각(changedAt)을 준다. */
+export async function stageTaskWrite(db: Db, before: ProjectRow|null, task: ProjectRow, ctx?:WriteCtx, changedAt?:string):Promise<string[]> {
+  if (!ctx?.origin) return [];
   const projectId=await rootProjectIdOfTaskNode(task,db);
-  if (!projectId) return;
+  if (!projectId) return [];
   const {eventForTask}=await import("../apps/product-events.js");
   const {stageProductEvent}=await import("../apps/product-outbox.js");
-  return stageProductEvent(db,"projects",eventForTask(before,task,projectId),ctx.origin);
+  const id=await stageProductEvent(db,"projects",eventForTask(before,task,projectId),ctx.origin,changedAt);
+  return id ? [id] : [];
 }
 
-async function sendTaskEvent(id?:string) {
-  if (id) await (await import("../apps/product-outbox.js")).flushProductEvent(id);
+// 만든 사건을 먼저 보내고 그 뒤의 변경을 보낸다.
+async function sendTaskEvents(ids:readonly string[]) {
+  if (!ids.length) return;
+  const {flushProductEvent}=await import("../apps/product-outbox.js");
+  for (const id of ids) await flushProductEvent(id);
 }
 
 // ── 작업(task/subtask) 쓰기 ───────────────────────────────────────────────
@@ -1055,26 +1060,25 @@ export async function createTask(
      RETURNING ${projectCols()}`,
     [level, parentId, input.name, input.description ?? null, ctx?.actor ?? null, input.name_source ?? null, assignment?.saved ?? null]);
   // 구독자가 생성 직후 과업을 마쳐도 세션 초기화가 그 완료를 덮지 않도록 두 변경을 같이 확정한다.
-  const { created, row, eventId, startedId } = startInSession || assignment || ctx?.origin ? await withTx(async db => {
+  const { created, row, events } = startInSession || assignment || ctx?.origin ? await withTx(async db => {
     if (assignment) await verify?.(db, []);
     const made = await create(db);
     await startInSession?.(db, made);
     if (assignment) await replaceTaskAssignees(db, made.id, assignment.ids);
     const created = assignment ? { ...made, assignees: assignment.ids } : made;
-    const eventId = await stageTaskWrite(db, null, created, ctx);
-    if (!startInSession) return { created, row: created, eventId, startedId: undefined };
+    const events = await stageTaskWrite(db, null, created, ctx);
+    if (!startInSession) return { created, row: created, events };
     const active: ProjectRow = await one(dataStores.projects(db),
       `UPDATE project SET status='in_progress', status_category=$2, updated_at=now()
         WHERE id=$1 RETURNING ${projectCols()}`, [made.id, categoryOf("in_progress")]);
     const row = assignment ? { ...active, assignees: assignment.ids } : active;
-    return { created, row, eventId, startedId: await stageTaskWrite(db, created, row, ctx) };
-  }) : await create(itemsPool).then(row => ({ created: row, row, eventId: undefined, startedId: undefined }));
+    return { created, row, events: [...events, ...await stageTaskWrite(db, created, row, ctx)] };
+  }) : await create(itemsPool).then(row => ({ created: row, row, events: [] }));
   await auditProject(String(row.id), "insert", null, created, ctx);
   if (startInSession) await auditProject(String(row.id), "update", created, row, ctx);
   await enqueueExternalPush(row.id, "upsert", ctx);
   await markProjectEmbeddingPending(row.id);
-  await sendTaskEvent(eventId);
-  await sendTaskEvent(startedId);
+  await sendTaskEvents(events);
   return row;
 }
 
@@ -1089,9 +1093,9 @@ export async function updateTaskStatus(id: number, status: string, ctx?: WriteCt
        status_raw=CASE WHEN status IS DISTINCT FROM $2 THEN NULL ELSE status_raw END,
        completed_at=CASE WHEN $2='done' THEN now() ELSE NULL END, updated_at=now()
        WHERE id=$1 RETURNING ${projectCols()}`, [id, status, categoryOf(status)]);
-    return {before,after,eventId:await stageTaskWrite(db,before,after,ctx)};
+    return {before,after,events:await stageTaskWrite(db,before,after,ctx)};
   };
-  const {before,after,eventId} = verify || ctx?.origin ? await withTx(async db => {
+  const {before,after,events} = verify || ctx?.origin ? await withTx(async db => {
     await verify?.(db);
     const changed=await write(db);
     await auditOrgContent("project",String(id),"set_status",changed.before,changed.after,ctx,undefined,db);
@@ -1100,7 +1104,7 @@ export async function updateTaskStatus(id: number, status: string, ctx?: WriteCt
   if (!verify && !ctx?.origin) await auditProject(String(id), "set_status", before, after, ctx);
   // 외부 푸시(status) — 드레인이 ClickUp 상태 PUT. 닫힘 전이면 근거 노트를 실어 코멘트로 남긴다.
   await enqueueExternalPush(id, "upsert", ctx, null, closeNoteOf(before.status_category, after.status_category, ctx));
-  await sendTaskEvent(eventId);
+  await sendTaskEvents(events);
   return after;
 }
 
@@ -1213,7 +1217,7 @@ export async function stageTaskUpdate(
   if (assignment) await replaceTaskAssignees(db, id, assignment.ids);
   const assignees = assignment?.ids ?? before.assignees;
   const after = assignees ? { ...updated, assignees } : updated;
-  const eventId = await stageTaskWrite(db, before, after, ctx);
+  const events = await stageTaskWrite(db, before, after, ctx);
   return { task: after, afterCommit: async () => {
     await auditProject(String(id), "update", before, after, ctx);
     // 외부 푸시(name/desc/필드) — 드레인이 ClickUp PUT. 상태가 닫힘으로 넘어갔으면 근거 노트를 싣는다.
@@ -1222,7 +1226,7 @@ export async function stageTaskUpdate(
     //  편집이 잦아도(웹 blur 저장 등) 텍스트가 안 바뀌면 스킵 → 임베딩 부하 = 실제 텍스트 변경 수로 상한. #624/#631
     if (after.name !== before.name || (after.description ?? null) !== (before.description ?? null))
       await markProjectEmbeddingPending(id);
-    await sendTaskEvent(eventId);
+    await sendTaskEvents(events);
   } };
 }
 

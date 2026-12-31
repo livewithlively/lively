@@ -129,18 +129,19 @@ export async function matchesPublishedVersion(db: Db, appId: string, message: Si
   return !!current.rowCount;
 }
 
+// 외부에서 취소한 과업은 상태 칸이 done이고 분류만 canceled다. 분류가 있으면 분류로 완료를 가린다.
+const isDone = (task: ProjectRow) => (task.status_category ?? task.status) === "done";
+
 export function eventForTask(before: ProjectRow | null, task: ProjectRow, projectId: number, today?: string): Signal | null {
   if (!["task","subtask"].includes(task.level) || task.trashed_at || task.archived_at || !validNumber(projectId)) return null;
   const fields = { task_id: Number(task.id), project_id: projectId, status: task.status };
-  const done = task.status_category === "done" || task.status === "done";
   if (today) {
-    if (done || task.status_category === "canceled" || !task.due_date || task.due_date >= today) return null;
+    if (isDone(task) || task.status_category === "canceled" || !task.due_date || task.due_date >= today) return null;
     return event("task.overdue", [task.id,task.due_date], { ...fields, due_date: task.due_date });
   }
   const keys = ["name","description","status","status_raw","priority","start_date","due_date","assignee","assignees","parent_id"] as const;
   if (before && keys.every(key => isDeepStrictEqual(before[key],task[key]))) return null;
-  const finished = done && before && before.status !== "done" && before.status_category !== "done";
-  const name = !before ? "task.created" : finished ? "task.completed" : "task.updated";
+  const name = !before ? "task.created" : isDone(task) && !isDone(before) ? "task.completed" : "task.updated";
   return event(name,[task.id,task.updated_at,keys.map(key => task[key])],fields);
 }
 
