@@ -43,7 +43,7 @@ async function assertAssigned(): Promise<void> {
  * #6830 — 에이전트를 정한 작업은 그 에이전트의 이름으로, 그 에이전트에 할당된 AI 계정으로 돈다. 그래서 그 에이전트에게 일을 맡길 수 있는 사람만 만들고, 고치고, 지금 돌린다(아니면 403).
  *  끄기와 지우기는 막지 않는다. 그런 에이전트가 없으면 false.
  */
-async function assertMayAsk(agentKey: string, member: string): Promise<boolean> {
+export async function assertMayAsk(agentKey: string, member: string): Promise<boolean> {
   const may = await (await import("../v6/record/session-agent.js")).mayAskAgent(agentKey, member);
   if (may === false) throw new HttpError(403, `에이전트 '${agentKey}' 에게 일을 맡길 수 있는 사람만 이 작업을 만들거나 고치거나 지금 실행할 수 있습니다. 끄기는 누구나 할 수 있습니다`);
   return may !== null;

@@ -277,3 +277,55 @@ await checkScreen('앱이 꺼져 멈춘 예약', "export { cronPanel } from './w
   await wait(100);
   check(!rowOf('슬랙 수집').textContent.includes('꺼져 있어') && rowOf('슬랙 수집').textContent.includes('건너뜀'), '켜면 목록을 다시 읽음 ' + rowOf('슬랙 수집').textContent);
 });
+
+await checkScreen('앱이 설치한 예약', "export { cronPanel } from './web/admin-automation.ts'; export { state } from './web/core.ts'", async ({ wait, reply, check, click }) => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const param = (name, kind = 'text') => ({ name, label: name, kind, hint: '' });
+  const actions = [{ key: 'agent_headless', label: '새 세션', params: [param('prompt', 'textarea'), param('agent_key', 'agent')], creatable: true }, { key: 'app_server_job', label: '앱', params: [param('run_as')], creatable: false }];
+  const why = '앱을 설치한 사람이 기본 담당에게 요청할 수 없습니다. 맡을 에이전트를 정한 뒤 켜 주세요';
+  const jobs = [
+    { id: 'app:news:morning', label: '앱 잡: morning', enabled: false, action: 'agent_headless', interval_sec: 600, cron_expr: '0 9 * * *', params: { prompt: '소식을 모은다', app_id: 'news', needs_agent: true }, auto_disabled_at: '2026-12-31T01:00:00Z', auto_disabled_reason: why },
+    { id: 'app:news:sweep', label: '앱 정기 작업: sweep', enabled: true, action: 'app_server_job', interval_sec: 600, cron_expr: '0 3 * * *', params: { app_id: 'news' } }];
+  const sent = [];
+  window.fetch = async (href, opts = {}) => {
+    const url = new URL(href, location.href);
+    if (url.pathname === '/api/ui/record/agents') return reply({ agents: [{ key: 'liv', name: '리브', stage: 'working', default: true }, { key: 'scout', name: '조사원', stage: 'working' }] });
+    if (url.pathname === '/api/ui/terminal/profiles') return reply({ profiles: [] });
+    const at = /^\/api\/ui\/apps\/news\/jobs\/(.+)$/.exec(url.pathname);
+    if (at && opts.method === 'POST') {
+      const body = JSON.parse(opts.body), job = jobs.find(j => j.id === 'app:news:' + at[1]);
+      sent.push({ key: at[1], ...body });
+      if (body.agent) { job.params.agent_key = body.agent; delete job.params.needs_agent; }
+      if (body.enabled !== undefined) Object.assign(job, { enabled: body.enabled, ...(body.enabled ? { auto_disabled_at: null, auto_disabled_reason: null } : {}) });
+      return reply({ id: job.id, enabled: job.enabled, ...(body.run_now ? { run: { status: 'ok', summary: {} } } : {}) });
+    }
+    if (url.pathname !== '/api/ui/cron' || opts.method === 'POST') { sent.push({ wrong: url.pathname }); return reply({ error: '없음' }, 404); }
+    return reply({ jobs, actions, timezone: 'Asia/Seoul' });
+  };
+  const rowOf = name => [...host.querySelectorAll('.st-li')].find(r => r.textContent.includes(name)), turn = name => rowOf(name).querySelector('[role="switch"]');
+  const dialog = () => document.querySelector('[role="dialog"]'), said = () => [...document.querySelectorAll('.toast')].map(t => t.textContent).join('\n');
+  const agent = () => [...dialog().querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'scout'));
+
+  UI.state.me = { userId: 'lee', scopes: ['memory'] };
+  await UI.cronPanel(host);
+  check(turn('morning').disabled || turn('morning').getAttribute('aria-disabled') === 'true', '관리자가 아니면 켜지 못한다');
+  click(host, '앱 잡: morning 열기'); await wait();
+  check(!agent() && dialog().textContent.includes('여기서는 보기만 합니다.') && dialog().textContent.includes(why + '.') && !dialog().textContent.includes('실패 횟수'), '관리자가 아니면 까닭만 보인다 ' + dialog().textContent);
+  click(dialog(), '닫기'); await wait();
+
+  UI.state.me = { userId: 'kim', scopes: ['admin', 'memory'] };
+  host.replaceChildren(); await UI.cronPanel(host);
+  click(host, '앱 잡: morning 열기'); await wait();
+  check(agent()?.value === '' && dialog().textContent.includes('할 일과 시각은 앱이 정합니다.') && ![...dialog().querySelectorAll('textarea')].length, '관리자는 담당과 켬·끔만 정하고, 담당은 미리 채우지 않는다');
+  dialog().querySelector('[role="switch"]').click(); await wait(); click(dialog(), '저장'); await wait();
+  check(!sent.length && said().includes('이 예약을 맡을 에이전트를 골라 주세요.'), '담당 없이 켜면 보내지 않고 알린다 ' + said());
+  agent().value = 'scout'; agent().dispatchEvent(new Event('change', { bubbles: true })); await wait(); click(dialog(), '저장'); await wait();
+  check(JSON.stringify(sent) === JSON.stringify([{ key: 'morning', agent: 'scout', enabled: true }]), '고른 담당과 켠 것을 앱의 작업 설정에 저장한다 ' + JSON.stringify(sent));
+  check(agent()?.value === 'scout' && !dialog().textContent.includes(why), '저장한 뒤에는 멈춘 까닭이 사라진다');
+  click(dialog(), '닫기'); await wait();
+  turn('morning').click(); await wait();
+  check(JSON.stringify(sent[1]) === JSON.stringify({ key: 'morning', enabled: false }) && said().includes('껐습니다.'), '목록에서도 켜고 끄며 담당은 보내지 않는다 ' + JSON.stringify(sent[1]));
+  click(host, '앱 정기 작업: sweep 열기'); await wait(); click(dialog(), '지금 실행'); await wait();
+  check(JSON.stringify(sent[2]) === JSON.stringify({ key: 'sweep', run_now: true }) && !sent.some(s => s.wrong), '앱 서버가 하는 작업도 같은 길로 지금 실행한다 ' + JSON.stringify(sent));
+});

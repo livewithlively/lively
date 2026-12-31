@@ -119,24 +119,25 @@ export async function insertCronJobIfAbsent(v: CronJobInsert): Promise<CronJobRo
 //  와 같이 브레이커를 초기화한다 — 재전개는 사람의 "다시 켬" 과 같은 의도.
 //  ⚠ 충돌 키는 (tenant_id, id) — CREATE TABLE 은 `id PRIMARY KEY` 지만 부팅 체인이 테넌트 복합 PK 로 다시 쓴다
 //   (connectors.ts 의 org_cron upsert 와 동일; `ON CONFLICT (id)` 는 실-DB 에서 "no unique constraint" 로 죽는다 — itest 실측).
-export async function upsertCronJob(v: CronJobInsert): Promise<CronJobRow> {
+//  stopped — 켜지 않고 까는 까닭. 자동화 목록이 «멈춤» 과 함께 보이고, 사람이 켜면 지워진다.
+export async function upsertCronJob(v: CronJobInsert & { stopped?: string | null }): Promise<CronJobRow> {
   const r = await dataStores.agents(itemsPool).query(
-    `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by)
-     VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10)
+    `INSERT INTO org_cron(id,label,action,params,interval_sec,cron_expr,enabled,note,run_once,created_by,updated_by,auto_disabled_at,auto_disabled_reason)
+     VALUES($1,$2,$3,$4,$5,$6,COALESCE($7,true),$8,COALESCE($9,false),$10,$10,CASE WHEN $11::text IS NOT NULL THEN now() END,$11)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        label=EXCLUDED.label, action=EXCLUDED.action, params=EXCLUDED.params,
        interval_sec=EXCLUDED.interval_sec, cron_expr=EXCLUDED.cron_expr, enabled=EXCLUDED.enabled,
        note=EXCLUDED.note, run_once=EXCLUDED.run_once,
        fail_streak = CASE WHEN EXCLUDED.enabled THEN 0 ELSE org_cron.fail_streak END,
-       auto_disabled_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_at END,
-       auto_disabled_reason = CASE WHEN EXCLUDED.enabled THEN NULL ELSE org_cron.auto_disabled_reason END,
+       auto_disabled_at = CASE WHEN EXCLUDED.enabled THEN NULL ELSE COALESCE(EXCLUDED.auto_disabled_at,org_cron.auto_disabled_at) END,
+       auto_disabled_reason = CASE WHEN EXCLUDED.enabled THEN NULL ELSE COALESCE(EXCLUDED.auto_disabled_reason,org_cron.auto_disabled_reason) END,
        version=org_cron.version + CASE WHEN
          (org_cron.action,org_cron.params,org_cron.interval_sec,org_cron.cron_expr,org_cron.enabled,org_cron.run_once)
          IS DISTINCT FROM (EXCLUDED.action,EXCLUDED.params,EXCLUDED.interval_sec,EXCLUDED.cron_expr,EXCLUDED.enabled,EXCLUDED.run_once)
          THEN 1 ELSE 0 END, updated_at=now(), updated_by=EXCLUDED.updated_by
      RETURNING *`,
     [v.id, v.label, v.action, v.params,
-     v.interval_sec, v.cron_expr, v.enabled, v.note, v.run_once, v.actor]);
+     v.interval_sec, v.cron_expr, v.enabled, v.note, v.run_once, v.actor, v.stopped ?? null]);
   return r.rows[0];
 }
 

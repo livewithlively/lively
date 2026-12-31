@@ -3919,7 +3919,7 @@
   "rest": [
    "POST /api/ui/apps/:app_id/jobs/:job"
   ],
-  "input_hash": "634b9817ae495a72"
+  "input_hash": "a37b5aef7e848fc9"
  },
  {
   "name": "list_unmapped",

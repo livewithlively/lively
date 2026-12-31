@@ -43,6 +43,9 @@ async function tasksToday(jobId: string): Promise<number> {
 export async function jobAgent(params: Record<string, unknown>, requester: string, once: boolean): Promise<
   { stop: { status: string; summary: unknown } } | { run: { agentKey?: string | null; agentBinding?: "schedule" }; note: { agent?: string } }> {
   const agent = typeof params.agent_key === "string" ? params.agent_key.trim() : "";
+  //  앱을 깔 때 담당을 정하지 못한 예약이다(apps/deploy.ts). 담당 없이 돌던 예약과 달리 정하기 전에는 직접 실행해도 돌지 않는다.
+  if (!agent && params.needs_agent === true && await (await import("../../v6/record/enabled.js")).agentRecordEnabled())
+    return { stop: { status: "error", summary: { error: "이 예약을 맡을 에이전트를 정하지 않았습니다" } } };
   if (!agent) return { run: {}, note: {} };
   const by = await (await import("../../v6/record/task-agent.js")).agentOfJob(agent, requester);
   if (by.broken) return { stop: { status: "error", summary: { error: by.broken, agent } } };

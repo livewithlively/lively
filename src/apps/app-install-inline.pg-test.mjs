@@ -119,6 +119,35 @@ try {
   await setAgentRecordEnabled(false, "pgt", "pgt"); await withJobs("셋째 판", "daily");
   const j3 = await jobs();
   chk("E8 에이전트 앱을 끈 웍스에서는 담당 없이 깔린다", j3.daily?.[0] === "agent_headless" && j3.daily[1] === null, JSON.stringify(j3));
+
+  // 9) 예약을 실행하는 사람이 기본 담당에게 요청할 수 없으면 그 담당을 붙이지 않고, 담당을 정할 때까지 켜지 않는다(#6933)
+  await setAgentRecordEnabled(true, "pgt", "pgt");
+  await itemsPool.query(`INSERT INTO org_member(id, display_name, email, kind, state) VALUES ('pgt-installer', '설치한 사람', 'pgt@x', 'human', 'active'), ('pgt-other', '다른 관리자', 'pgt-other@x', 'human', 'active')`);
+  await itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage, requesters) VALUES
+    ('closed', '비공개 담당', 'pgt-other', 'pgt-other', 'working', '[{"kind":"member","id":"pgt-other"}]'), ('survey', '조사 담당', 'pgt-other', 'pgt-other', 'working', '[{"kind":"all"}]')`);
+  const { appScheduleCapabilities } = await import(`${D}/capabilities/app-schedule.js`), { runAgentHeadless } = await import(`${D}/scheduler/actions/agent.js`);
+  const state = async (key) => (await itemsPool.query(`SELECT enabled, params->>'agent_key' AS who, params->>'requester' AS by, params AS all, auto_disabled_reason AS why, auto_disabled_at IS NOT NULL AS stopped FROM org_cron WHERE id = $1`, ["app:job-app:" + key])).rows[0];
+  const other = { userId: "pgt-other", scopes: ["admin"] };
+  let said = "";
+  const set = (job, o, user = admin) => appScheduleCapabilities[0].handler({ app_id: "job-app", job, ...o }, user, ctx).then(() => 200, (e) => { said = e.message; return e.status; });
+  liv = "closed"; await withJobs("넷째 판", "daily", "nightly");
+  const held = await state("nightly"), before = await state("daily");
+  chk("★ E9 요청할 수 없는 기본 담당은 붙이지 않고 까닭과 함께 꺼 둔 채 깐다", held.enabled === false && held.who === null && held.stopped && /요청할 수 없습니다/.test(held.why), JSON.stringify(held));
+  chk("E9 담당 없이 깔려 있던 예약은 그대로 돈다", before.enabled === true && before.who === null, JSON.stringify(before));
+  chk("E9 담당을 정하지 않고는 켜거나 지금 실행할 수 없고, 차례가 와도 돌지 않는다", await set("nightly", { enabled: true }) === 400 && await set("nightly", { run_now: true }) === 400 &&
+    (await runAgentHeadless(held.all, "app:job-app:nightly", "pgt-installer")).status === "error" && (await state("nightly")).enabled === false, said);
+  await withJobs("다섯째 판", "daily", "nightly");
+  chk("E9 다시 설치해도 담당을 정할 때까지 켜지 않는다", (await state("nightly")).enabled === false && (await state("nightly")).stopped);
+  chk("E9 관리자도 요청할 수 없는 에이전트나 없는 에이전트에게는 맡기지 못한다", await set("nightly", { agent: "closed" }) === 403 && await set("nightly", { agent: "nobody" }) === 400 && (await state("nightly")).who === null, said);
+  //  설치한 사람은 요청할 수 없는 에이전트라도, 요청할 수 있는 관리자가 자기 이름으로 맡긴다
+  chk("★ E9 다른 관리자가 담당을 정해 켜면 그 관리자의 이름으로 맡기고 멈춘 까닭이 사라진다", await set("nightly", { agent: "closed", enabled: true }, other) === 200 &&
+    JSON.stringify([(await state("nightly")).enabled, (await state("nightly")).who, (await state("nightly")).by, (await state("nightly")).why]) === JSON.stringify([true, "closed", "pgt-other", null]), said + JSON.stringify(await state("nightly")));
+  chk("E9 다른 관리자의 이름으로 도는 작업은 지금 실행하지 못하지만 끌 수는 있다", await set("nightly", { run_now: true }) === 403 && await set("nightly", { enabled: false }) === 200, said);
+  await withJobs("여섯째 판", "daily", "nightly");
+  chk("E9 정한 담당과 맡긴 사람, 꺼 둔 것은 다시 설치해도 그대로다", JSON.stringify([(await state("nightly")).who, (await state("nightly")).by, (await state("nightly")).enabled, (await state("nightly")).all.prompt]) === JSON.stringify(["closed", "pgt-other", false, "여섯째 판"]), JSON.stringify(await state("nightly")));
+  liv = "survey"; await withJobs("일곱째 판", "daily", "nightly", "later");
+  chk("E9 요청할 수 있는 기본 담당은 새 예약을 맡는다", (await state("later")).who === "survey" && (await state("later")).enabled === true, JSON.stringify(await state("later")));
+  chk("E9 에이전트가 하는 작업에는 실행할 구성원을 정하지 않는다", await set("later", { run_as: "pgt-installer" }) === 400);
 } catch (e) { fail++; console.error("FAIL 예외 —", e); }
 finally {
   await itemsPool.end().catch(() => {});

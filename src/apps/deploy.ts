@@ -41,9 +41,16 @@ const NOOP_HANDLER: KindHandler = {
   async reclaim() { /* 저널만 — 조인 제거는 removeComponent 가 한다 */ },
 };
 
-/** 새로 만드는 반복 예약을 맡을 에이전트. 에이전트 앱을 끈 웍스에는 없다. */
-const defaultAgent = async (): Promise<string | null> =>
-  ((await (await import("../v6/record/enabled.js")).agentRecordEnabled()) ? (await import("../agent-runtime/live.js")).defaultAgentKey() : null);
+const NO_AGENT = "앱을 설치한 사람이 기본 담당에게 요청할 수 없습니다. 맡을 에이전트를 정한 뒤 켜 주세요";
+/** 새로 만드는 반복 예약을 맡을 에이전트. 에이전트 앱을 끈 웍스에는 없다.
+ *  예약을 실행하는 사람이 기본 담당에게 요청할 수 없으면 켜지 않고 깐다(params.needs_agent). 그 담당을 붙여 두면 돌 때마다 실패한다. */
+async function agentForNewJob(installer: string | null): Promise<{ agent: string | null; held?: true }> {
+  if (!(await (await import("../v6/record/enabled.js")).agentRecordEnabled())) return { agent: null };
+  const agent = await (await import("../agent-runtime/live.js")).defaultAgentKey();
+  const runner = agent && await (await import("../scheduler/actions/_headless.js")).resolveJobRunner(null, installer);
+  const may = !agent || !runner || await (await import("../v6/record/session-agent.js")).mayAskAgent(agent, runner) !== false;
+  return may ? { agent } : { agent: null, held: true };
+}
 
 const KIND_HANDLERS: Record<string, KindHandler> = {
   // ── 하네스 자산 — org_harness_asset upsert. id=앱스코프 ref(cross-app 충돌 회피), enabled=true. ──
@@ -102,7 +109,7 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
           params: JSON.stringify({ app_id: appId, app_component_ref: item.comp.ref, job_key: key, route: run.route, body: run.body ?? {}, ...(runAs ? { run_as: runAs } : {}) }),
           interval_sec: 600,
           cron_expr: p.schedule,
-          //  관리자가 끈 것은 끈 채로, 연속 실패로 저절로 멈춘 것(auto_disabled_at)은 다시 켠다 — 새 판이 그 까닭을 고쳤을 수 있다(에이전트 잡의 재설치와 같은 뜻).
+          //  관리자가 끈 것은 끈 채로, 연속 실패로 저절로 멈춘 것(auto_disabled_at)은 다시 켠다 — 새 판이 그 까닭을 고쳤을 수 있다(아래 에이전트 잡도 같다).
           enabled: prev && prev.action === "app_server_job" ? (prev.enabled || prev.auto_disabled_at != null) : true,
           note: null,
           run_once: false,
@@ -112,18 +119,21 @@ const KIND_HANDLERS: Record<string, KindHandler> = {
       }
       const prompt = (run.prompt && run.prompt.trim()) ? run.prompt : (run.prompt_asset ?? "");
       if (!prompt) throw new HttpError(500, `크론 잡 프롬프트가 비어 있습니다: ${item.comp.ref}`);
-      //  새로 만드는 예약은 기본 에이전트가 맡는다(#6933). 다시 설치해도 정해 둔 담당은 그대로 두고, 담당 없이 돌던 예약에는 정하지 않는다.
-      const prev = await getCronJobState(item.comp.ref);
-      const agent = prev?.action === "agent_headless" ? prev.params?.agent_key : await defaultAgent();
+      //  새로 만드는 예약은 기본 에이전트가 맡는다(#6933). 다시 설치해도 관리자가 정한 담당 · 맡긴 사람 · 켜고 끔(org_app_job_set)은 그대로 두고, 담당 없이 돌던 예약에는 정하지 않는다.
+      const state = await getCronJobState(item.comp.ref), prev = state?.action === "agent_headless" ? state : null;
+      const { agent, held }: { agent: unknown; held?: true } = prev && (prev.params?.agent_key || !prev.params?.needs_agent)
+        ? { agent: prev.params?.agent_key } : await agentForNewJob(prev ? prev.created_by : ctx.actor ?? null);
       await upsertCronJob({
         id: item.comp.ref,
         label: item.comp.orig_name ? `앱 잡: ${item.comp.orig_name}` : item.comp.ref,
         action: "agent_headless",
         // params.app_component_ref = comp.ref — reclaim 이 이 잡을 찾는 앵커(id 도 같은 값이라 이중 보증).
-        params: JSON.stringify({ prompt, app_id: appId, app_component_ref: item.comp.ref, ...(agent ? { agent_key: agent } : {}) }),
+        params: JSON.stringify({ prompt, app_id: appId, app_component_ref: item.comp.ref, ...(agent ? { agent_key: agent } : {}), ...(held ? { needs_agent: true } : {}),
+          ...(prev?.params?.requester ? { requester: prev.params.requester } : {}) }),
         interval_sec: 600,          // cron_expr 이 있으면 스케줄러가 그걸 우선(interval 은 미사용 폴백값)
         cron_expr: p.schedule,
-        enabled: true,
+        enabled: !held && (!prev || prev.enabled || prev.auto_disabled_at != null),
+        stopped: held ? NO_AGENT : null,
         note: null,
         run_once: false,
         actor: ctx.actor ?? null,
