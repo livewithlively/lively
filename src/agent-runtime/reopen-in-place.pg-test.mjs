@@ -809,6 +809,9 @@ try {
   /** 그 컴퓨터가 들고 있는 대화 파일. body가 null이면 없다고 답한다. */
   const kept=body=>({chatTranscriptStored:({offset,len})=>({found:!!body,size:body?.length ?? 0,offset,data:body ? body.subarray(offset,offset+len).toString("base64") : "",eof:!body || offset+len>=body.length})});
   const rows=(...r)=>Buffer.from(r.map(x=>JSON.stringify(x)+"\n").join(""));
+  /** 그 대화에서 요청 한 건을 처리했다. 접수표가 있으면 이력은 처음 연 대화의 번호로 쌓인다. */
+  const ran=(id,later="0 seconds")=>sql(`INSERT INTO session_run(session_id,owner,source,revision,event_key,current_event,audience,state,request_ref,started_at)
+    VALUES(COALESCE((SELECT origin_id FROM session_entry WHERE session_id=$1),$1),$2,'web','r1',$3,'session.user','private','done',$3,now()+$4::interval)`,[id,P,randomUUID(),later]);
   test("N61 담당을 고른 뒤 초대나 프로젝트가 바뀌어도 대화를 연 사람은 원래 담당으로 돌아간다. 원본을 새로 보게 되는 사람이 있을 때만 무엇을 되돌릴지 적어 막는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
     const {agentHistory}=await import(D+"/agent-runtime/session-agent-handoff.js"), {getSessionState}=await import(D+"/sessions/session-state.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
@@ -858,6 +861,36 @@ try {
       await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM org_member WHERE id=ANY($1::text[])",[[early,late]]);
       await sql("UPDATE org_session_state SET project_id=NULL WHERE id LIKE $1",[mine]); await sql("DELETE FROM project WHERE id=ANY($1::bigint[])",[Object.values(place)]);
     }
+  });
+  test("N62 담당을 바꿔 새로 연 빈 대화는 말을 하기 전에 꺼졌어도 다시 연다. 쓴 흔적이 있으면 빈 대화로 바꿔 열지 않는다",async()=>{
+    const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js"), {setClaudeSessionId}=await import(D+"/sessions/session-state.js");
+    // 대화 파일이 있는지 서버가 확인할 수 있는 컴퓨터다. 사람의 컴퓨터는 확인할 수 없어 종전대로 번호로 잇는다.
+    const pc=await computer(P+"-unused"), key="unused-"+P; await sql("UPDATE org_node SET kind='worker' WHERE id=$1",[pc.id]);
+    await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[key,P]);
+    const input=id=>pc.heard.find(r=>r.op==="create" && r.at===id).args.input, open=async id=>(await press("POST","sessions/"+id+"/restore",{})).session.id;
+    /** 새 담당으로 연 빈 대화. 하네스가 번호만 알린 채 꺼졌다. */
+    const empty=async()=>{
+      const s=await live(pc,{phase:null,recorded:false,cols:{dir:"/w"},said:kept(Buffer.alloc(0))});
+      await changeSessionAgent({userId:P},s.id,key); await shelve(s); return open(s.id);
+    };
+    const numbered=async id=>{ const conv=randomUUID(); assert.ok(await setClaudeSessionId(id,conv,P,"/w/"+conv+".jsonl")); await shelve({id,c:pc}); return conv; };
+    try {
+      let id=await empty();
+      for (let i=0;i<2;i++) {   // 빈 채로 껐다 켜면 번호가 바뀐다
+        const conv=await numbered(id); await set(id,"last_run_state",'{"at":1,"run":"done"}'); await set(id,"stop_note",'{"why":"done","at":1,"min":10}');
+        id=await open(id); assert.deepEqual([input(id).resume,input(id).resumePick],[undefined,undefined],"새 대화로 연다"); assert.ok(!JSON.stringify(input(id)).includes(conv)); assert.ok((await getStored(id)).applied.agentBoundary);
+      }
+      const used=[
+        ["이력에 요청이 있다",id=>ran(id)],
+        ["기록이 서버에 있다",(id,conv)=>appendSessionLog({nodeId:pc.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P})],
+        ["시킨 말이 있다",id=>set(id,"last_prompt","물음")], ["보낸 지시가 있다",id=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'지시','sent')",[id])],
+        ["비공개 대화라 확인할 수 없다",id=>set(id,"incognito",true)], ["읽기 전용이라 확인할 수 없다",id=>set(id,"read_only",true)],
+      ];
+      for (const [why,use] of used) {
+        id=await empty(); const conv=await numbered(id), made=pc.heard.filter(r=>r.op==="create").length; await use(id,conv);
+        await assert.rejects(open(id),/넘길 대화 기록을 찾지 못했습니다/,why); assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
+      }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");

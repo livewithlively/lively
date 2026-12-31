@@ -1,7 +1,7 @@
 // 담당 변경은 지금 저장하되, 기존 실행의 자격으로 다음 담당의 자료를 읽거나 원본 파일을 열게 하지 않는다.
 // 대기 정보에는 요청자와 공개 범위(지문, 초대 명단, 프로젝트), 이어 열 번호만 남긴다. 대화 본문과 개인 기억은 복사하지 않는다.
 import { createHash } from "node:crypto";
-import { withTx, type Db } from "../db/client.js";
+import { itemsPool, withTx, type Db } from "../db/client.js";
 import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, reopenForAgent, rowToState, type SessionState } from "../sessions/session-state.js";
@@ -105,16 +105,27 @@ export function confirmAgentCopy(original: SessionState, pending: AgentHandoff, 
 }
 
 // 실행기가 첫 발화 전에도 번호를 발급한다. 원본을 읽지 못했다는 이유만으로 새 대화를 만들면 안 된다.
-async function checkUnused(db: Db, s: SessionState, mapped: string | null) {
-  const busy = s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done";
+// reopened는 담당을 바꾼 뒤 새로 연 대화다. 요청이 모두 이력에 남으므로 이력과 기록으로만 가린다. 말 없이 켜 두기만 해도 정비가 «끝남»으로 적고(last_run_state, stop_note),
+// 빈 채로 껐다 켤 때마다 번호가 바뀌므로 그 둘만으로 쓴 대화라고 보지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다.
+async function checkUnused(db: Db, s: SessionState, mapped: string | null, reopened = false) {
+  const busy = !reopened && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
   if (busy || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
       AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3),$2)
-    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2
+    UNION ALL SELECT 1 FROM org_session_state WHERE $5::boolean AND tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
+    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT ($5::boolean AND status='queued' AND attempts=0)
     UNION ALL SELECT 1 FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2
-      AND (conv_uuid IS DISTINCT FROM $4 OR continues IS NOT NULL)
-    UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND session_id IN ($2,$4) AND bytes>0 LIMIT 1`,
-    [workspace(),s.id,s.owner,mapped])).rowCount) throw new HttpError(409,
+      AND (conv_uuid IS DISTINCT FROM $4 AND NOT $5::boolean OR continues IS NOT NULL)
+    UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND bytes>0 AND (session_id IN ($2,$4)
+      OR $5::boolean AND session_id IN (SELECT conv_uuid FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2)) LIMIT 1`,
+    [workspace(),s.id,s.owner,mapped,reopened])).rowCount) throw new HttpError(409,
       "이 대화의 이전 기록을 확인할 수 없습니다. 이전 담당으로 되돌린 뒤 대화 기록을 확인해 주세요.");
+}
+
+/** 담당을 바꾼 뒤 새로 연 대화에서 아직 아무 말도 하지 않았나. 대화 파일이 없을 때 새 대화로 열어도 되는지 가린다.
+ * 읽기 전용과 비공개 대화는 요청을 이력에 남기지 않아 확인할 수 없으므로 아니라고 답한다. */
+export async function neverUsed(s: SessionState, mapped: string): Promise<boolean> {
+  if (s.read_only || s.incognito) return false;
+  try { await checkUnused(itemsPool, s, mapped, true); return true; } catch (e) { if (e instanceof HttpError) return false; throw e; }
 }
 
 /** 빈 실행의 원본 번호는 그대로 보관하고 새 실행으로는 넘기지 않는다. */
