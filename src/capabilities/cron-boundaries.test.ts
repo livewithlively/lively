@@ -183,19 +183,19 @@ test("부분 변경은 미지정과 시각 해제를 구분하고 확인한 예�
   const db = fixture(t, current);
   const checked = cronDefinition(current);
   await set({ id: "daily", note: "메모" }, other);
-  assert.deepEqual(db.writes[0], ["daily", null, null, null, null, false, null, null, "메모", "other", null, null, checked]);
+  assert.deepEqual(db.writes[0], ["daily", null, null, null, null, false, null, null, "메모", "other", null, null, checked, false]);
   const body = {
     id: "daily", label: "매시간", action: "agent_headless", params: { timeout_min: " ", prompt: "확인" },
     interval_sec: "3600", cron_expr: "", enabled: false, note: "", run_once: false, max_fail_streak: "0",
   };
   await set(parse("cron_set", { body }));
   assert.deepEqual(db.writes[1], ["daily", "매시간", "agent_headless", db.writes[1][3],
-    3600, true, null, false, "", "owner", false, 0, checked]);
+    3600, true, null, false, "", "owner", false, 0, checked, false]);
   assert.deepEqual(JSON.parse(String(db.writes[1][3])), { prompt: "확인", requester: "owner" });
   db.changed = true;
   await assert.rejects(set({ id: "daily", cron_expr: "0 12 * * *" }), { status: 409, message: /예약이 바뀌/ });
   assert.deepEqual(db.writes[2].slice(5, 7), [true, "0 12 * * *"]);
-  assert.equal(db.writes[2].at(-1), checked);
+  assert.equal(db.writes[2][12], checked);
 });
 
 test("기존 실행 계정과 새 실행 계정을 각각 검사하며 중지 외의 변경을 함께 넣으면 거절한다", async t => {
@@ -237,7 +237,7 @@ test("열린 에이전트 실행만 중지된 일정의 시간을 편집하고 �
   await set(edit, agent);
   await set({ id: "daily", interval_sec: 300 }, agent);
   assert.deepEqual(db.writes[0], ["daily", null, null, null, null, true, edit.cron_expr, null, null, other.userId,
-    null, null, cronDefinition(paused)]);
+    null, null, cronDefinition(paused), false]);
   assert.equal(db.writes[1][4], 300);
   for (const patch of [
     { id: "on" }, { id: "session" }, { enabled: true }, { params: {} }, { params: { node: "shared" } },

@@ -52,6 +52,12 @@ async function person(o = {}) {
   };
   return at;
 }
+// 정리 지시를 넣기 전에 기본 카테고리 묶음이 생긴다. 같은 데이터베이스를 이어 쓰는 다음 시험에 남기지 않는다.
+const groups = (await sql("SELECT key FROM category_group")).map((g) => g.key);
+const dropGroups = async () => {
+  await sql("UPDATE category SET group_key=NULL WHERE NOT group_key = ANY($1)", [groups]);
+  await sql("DELETE FROM category_group WHERE NOT key = ANY($1)", [groups]);
+};
 let failed = 0;
 const test = async (name, f) => { try { await f(); console.log("ok " + name); } catch (e) { failed++; console.error("not ok " + name, e); } };
 try { await withTenant({ id: PRIMARY_TENANT_ID, slug: PRIMARY_SLUG }, async () => {
@@ -104,6 +110,6 @@ try { await withTenant({ id: PRIMARY_TENANT_ID, slug: PRIMARY_SLUG }, async () =
     assert.equal((await quiet.welcome()).distill_sent, null); assert.equal(await quiet.phase(), "working");
     assert.deepEqual(await old.queue(), []); assert.equal(await old.phase(), "working"); assert.equal(await old.holds(), false);
   });
-}); } finally { await clean().catch(() => {}); }
+}); } finally { await clean().catch(() => {}); await dropGroups(); }
 console.log(failed ? `${failed}건 실패` : "모두 통과");
 process.exit(failed ? 1 : 0);
