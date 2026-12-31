@@ -35,7 +35,7 @@ async function run() {
     manifest: { system: { renderer: 'classic', route } } });
   const entries = [builtin('company-brain', '#/app/company-brain'), builtin('projects', '#/app/projects'),
     builtin('agent-record', '#/agents'), builtin('sources', '#/sources'), builtin('distill', '#/context'),
-    builtin('agile', '#/agile'), builtin('browser'), builtin('archive', '#/archive'), builtin('passwords', '#/passwords'),
+    builtin('agile', '#/agile'), { ...builtin('browser'), manifest: { system: { renderer: 'browser' }, ui: { pages: [{ key: 'main' }] } } }, builtin('archive', '#/archive'), builtin('passwords', '#/passwords'),
     { id: 'knowledge', title: '강의 자료', status: 'active', source: { kind: 'custom' }, manifest: { ui: { pages: [{ key: 'main' }] } } }];
   window.fetch = async href => new Response(JSON.stringify({ apps: new URL(href, location.href).pathname === '/api/ui/apps' ? entries : [] }));
   const check = (ok, msg) => { if (!ok) throw new Error(msg); };
@@ -73,6 +73,24 @@ async function run() {
     const tile = [...document.querySelectorAll('a.v2-pad-item')].find(n => n.querySelector('b')?.textContent === title);
     check(tile?.getAttribute('href') === href, term + ' 검색은 담당 앱의 해당 화면을 엽니다. ' + tile?.getAttribute('href'));
   }
+  //  휴지통과 암호 관리는 앱 안의 화면이다. 그 이름으로 찾으면 담당 앱이 나오고, 어느 화면이 열리는지 함께 보인다.
+  const found = word => {
+    search(word);
+    return JSON.stringify([...document.querySelectorAll('.v2-pad-item:not(.v2-pad-item--new)')].map(n => [n.querySelector('b').textContent, n.querySelector('small')?.textContent || '', n.getAttribute('href') || '']));
+  };
+  for (const word of ['휴지통', '지운 것']) check(found(word) === JSON.stringify([['프로젝트', '휴지통', '#/trash?tab=proj&app=projects'],
+    ['컴퍼니 브레인', '휴지통', '#/trash?tab=know&app=company-brain'], ['에이전트', '휴지통', '#/trash?tab=sess&app=agent-record']]), word + ' 검색은 앱마다 그 앱의 휴지통을 엽니다. ' + found(word));
+  check(found('컴퍼니 브레인') === JSON.stringify([['컴퍼니 브레인', '', '#/app/company-brain']]), '앱 이름으로 찾으면 앱만 보입니다. ' + found('컴퍼니 브레인'));
+  check(found('비밀번호') === '[]', '암호 관리를 끈 워크스페이스에서는 찾지 않습니다. ' + found('비밀번호'));
+  me.vault = true;
+  for (const word of ['암호 관리', '비밀번호', '사이트 로그인']) check(found(word) === JSON.stringify([['웹 브라우저', '암호 관리', '']]), word + ' 검색은 웹 브라우저의 암호 관리를 엽니다. ' + found(word));
+  document.querySelector('.v2-pad-item.is-first').click();
+  check(location.hash === '#/passwords' && !document.querySelector('.v2-pad'), '찾은 암호 관리를 바로 엽니다. ' + location.hash);
+  await P.primeInstalledApps();
+  const omni = word => P.searchedApps(word).map(a => [a.title, P.foundScreen(a, word) || '', P.appHref(a, word)].join(' ')).join(' | ');
+  check(omni('비밀번호') === '웹 브라우저 암호 관리 #/passwords' && omni('휴지통').split(' | ').length === 3 && !omni('웹 브라우저'), '통합검색도 같은 화면을 찾습니다. ' + omni('비밀번호') + ' / ' + omni('휴지통') + ' / ' + omni('웹 브라우저'));
+  me.vault = false;
+  history.replaceState(null, '', location.pathname);
   P.closeLaunchpad();
   const host = document.createElement('main');
   const pane = document.createElement('div');

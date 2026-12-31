@@ -19,7 +19,7 @@ import { ctxMenu } from './panes-kit.js';
 import { copyLinkRow, windowRow } from './ctx-registry.js';
 import { type CtxRow } from './ctx-menu.js';
 import { appPropertiesRow, appState, inactiveApps, openAppProperties, type AppSummary } from './app-properties.js';
-import { matchedSection, productEntry, productOn, viewOf, type ProductSection } from '../lib/product-routes.js';
+import { matchedSection, productEntry, productOn, scopedTrash, viewOf, type ProductSection } from '../lib/product-routes.js';
 import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
@@ -157,12 +157,32 @@ export function visibleApps(): AppDef[] {
     if (app.key !== product.key) continue;
     const sections = product.sections.filter(sectionShown);
     if (!sections.length) continue;
+    const trash = scopedTrash(app.key);
+    if (trash) sections.push({ ...trash, terms: appByKey('trash')?.aka });
     const aliases = sections.flatMap(s => [s.title, ...s.terms || []]);
     const href = sections[0].screen !== app.key || app.key === 'agents' ? sections[0].href : '#/app/' + product.id;
     out.push({ ...app, title: product.title, desc: sections.map(s => s.title).join(' · '),
       aka: [...(app.key === 'knowledge' ? BRAIN_NAMES : app.aka || []), ...aliases], sections, href });
   }
   return out;
+}
+
+/** 웹 브라우저 안의 암호 관리. 꺼 둔 워크스페이스에는 없다. */
+function installedSections(app: SessionApp): ProductSection[] {
+  const vault = appByKey('passwords');
+  return app.source.kind === 'builtin' && app.id === 'browser' && vault && appShown(vault)
+    ? [{ screen: vault.key, title: vault.title, href: '#/' + vault.route, terms: vault.aka }] : [];
+}
+
+/** 검색어에 맞은 앱 안의 화면 이름. 앱 이름만으로는 어디가 열리는지 알 수 없을 때 함께 보인다. */
+export function foundScreen(a: AppDef, query: string): string | undefined {
+  const at = a.sections && matchedSection(a.sections, query);
+  return at && at.title !== a.title ? at.title : undefined;
+}
+
+/** 통합검색에 나오는 앱. 설치 앱은 안에 든 화면이 맞을 때만 나온다. */
+export function searchedApps(query: string): AppDef[] {
+  return [...visibleApps().filter((a) => appMatches(a, query)), ...installedAppDefs().filter((a) => foundScreen(a, query))];
 }
 
 function separateApp(app: SessionApp): boolean {
@@ -242,7 +262,7 @@ function installedRecentOk(a: SessionApp): boolean {
 }
 /** 최근 줄에 설 수 있는 설치 앱(앱 표 뒤에 선다) — 받아 둔 행에서 **부를 때마다** 거른다. hasUi 는 installedRecentOk 가 이미 걸렀으니 참. */
 export function installedAppDefs(): AppDef[] {
-  return installedRows.filter(installedRecentOk).map((a) => installedDefOf({ id: a.id, title: a.title, hasUi: true, icon: a.icon }));
+  return installedRows.filter(installedRecentOk).map((a) => ({ ...installedDefOf({ id: a.id, title: a.title, hasUi: true, icon: a.icon }), sections: installedSections(a) }));
 }
 /** 목록을 받아 둔다 — 못 받으면 던지고 받아 둔 행은 그대로. */
 async function loadInstalled(): Promise<SessionApp[]> {
@@ -523,12 +543,12 @@ export function openLaunchpad(): void {
     //  화면 앱은 이름 · 설명 · 옛 이름(aka)으로 거른다(#4233). 통합검색(omni.ts)과 같은 잣대다.
     const screen: Tile[] = apps.filter((a) => appMatches(a, q))
       .sort((a, b) => appRank(a, q) - appRank(b, q)).map((a) => {
-        const tid = padTileId('screen', a.key);
+        const tid = padTileId('screen', a.key), at = foundScreen(a, q);
         return {
         rank: appRank(a, q), group: a.group || 'base', tid,
         node: decorate(el('a', { class: 'v2-pad-item', role: 'listitem', href: appHref(a, q), title: a.desc, onclick: () => closeLaunchpad() },
           el('span', { class: 'v2-pad-ico' }, appGlassIcon(a.icon)),
-          el('b', { text: a.title })), tid, a.title, undefined, a) };
+          el('b', { text: a.title }), at ? el('small', { class: 'v2-pad-origin', text: at }) : null), tid, a.title, undefined, a) };
       });
     //  ⚠ 화면 앱 표(APPS)에 이미 있는 빌트인은 여기서 뺀다 — 안 그러면 같은 앱이 격자에 두 번 선다(자료, #2423).
     //   표 쪽이 이긴다: 아이콘·설명·최근·독 고정이 전부 그 줄에 달려 있다.
@@ -538,15 +558,16 @@ export function openLaunchpad(): void {
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
     const session: Tile[] = sApps.filter(separateApp)
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
-      .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
+      .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q) || matchedSection(installedSections(a), q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {
+      const at = matchedSection(installedSections(a), q);
       const hasUi = hasAppScreen(a);   // UI 앱이면 UI 를 연다(샌드박스 iframe · 서버가 화면을 만드는 앱 포함), 아니면 세션 앱.
       //  정본 주소를 갖는 빌트인(확인할 것·자료)은 **화면 앱**이다 — UI 페이지가 없다고 «세션 앱» 이라 부르면
       //   배지가 거짓말을 한다(그 앱을 열어도 AI 세션은 안 뜬다). 셋을 가르는 축은 pages 가 아니라 '무엇으로 뜨나'다.
       const isScreen = !!a.system?.route || hasUi;
       const node = el('button', { class: 'v2-pad-item v2-pad-item--app', role: 'listitem', type: 'button',
         title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 열려요.' : '세션 앱이에요. 열면 이 앱 전용 AI 세션이 열려요.',
-        onclick: () => { closeLaunchpad(); void openAppEntry(a); } },
+        onclick: () => { closeLaunchpad(); if (at) location.hash = at.href; else void openAppEntry(a); } },
         el('span', { class: 'v2-pad-ico' }, (() => { const own = registerAppIcon(a.id, a.icon); return own ? appGlassIcon(own) : appGlassIcon(builtinAppIcon(a.id, hasUi)); })()),   // #4769 선언한 그림이 있으면 그것
         el('b', { text: a.title }),
         //  배지는 «세션 앱» 에만 단다(#4554, 원준 2026-10-04 "앱 이라고 뱃지 달려있는데 그거 없애줘"). 화면이 뜨는 앱은 앱 표의
@@ -557,7 +578,8 @@ export function openLaunchpad(): void {
           : a.draft && a.view === 'installed' ? el('span', { class: 'v2-pad-badge v2-pad-badge--draft', text: '내 버전', title: verJ(a.draft.versionNo, '은') + ' 나에게만 보이는 버전이에요. 다른 사람은 공개 버전을 써요.' }) : null,
         //  #4592 ⑦ 팀에 알리기의 흔적 — 일주일 안에 생긴 워크스페이스 앱은 「새로 · 누구」, 사본은 「원본: …」(만든 사람 · 원본은 서버 기록 #4667).
         a.visibility !== 'me' && a.source.kind !== 'builtin' && a.installedAt && Date.now() - a.installedAt < 7 * 86400000 ? el('span', { class: 'v2-pad-badge v2-pad-badge--new', text: '새로' + (a.madeBy ? ' · ' + a.madeBy : '') }) : null,
-        a.origin && a.origin.title ? el('small', { class: 'v2-pad-origin', text: '원본: ' + a.origin.title }) : null);
+        a.origin && a.origin.title ? el('small', { class: 'v2-pad-origin', text: '원본: ' + a.origin.title }) : null,
+        at ? el('small', { class: 'v2-pad-origin', text: at.title }) : null);
       //  묶음(#4554 · #4592): 제품에 실려 왔고 셸이 직접 그리는 앱(system)만 기본 앱. 그 밖(세션이 만든 것 · 설치한 것 · 실려 왔지만
       //   워크스페이스가 고쳐 쓰는 「장표 수정」 같은 앱)은 워크스페이스 앱 — lib/app-match padGroupOfInstalled.
       const tid = padTileId('installed', a.id);
