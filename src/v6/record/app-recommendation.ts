@@ -39,15 +39,16 @@ async function permissionNames(names: readonly string[] = []) {
 }
 
 /** 추천으로 만든 업무와 그 앱. 승인된 변경 기록에서 찾는다. 지운 뒤 직접 다시 만든 업무에는 붙이지 않는다. */
-export async function dutyOffers(q: Q, agentId: unknown, duties: readonly string[]): Promise<Record<string, { app: string; title: string | null; template: string }>> {
+export async function dutyOffers(q: Q, agentId: unknown, duties: readonly string[]): Promise<Record<string, { app: string; title: string | null; template: string; duty?: string }>> {
   if (!duties.length) return {};
-  const rows = await q.all(`SELECT x.duty, x.offer->>'app' AS app, x.offer->>'template' AS template, a.title FROM (
+  const rows = await q.all(`SELECT x.duty, x.offer->>'app' AS app, x.offer->>'template' AS template, x.offer->>'duty' AS offered, a.title FROM (
       SELECT DISTINCT ON (payload->>'duty') payload->>'duty' AS duty, payload->'duty_recommendation' AS offer FROM change_request
       WHERE kind='agent_change' AND target_kind='agent' AND target_id=$1 AND status='applied' AND payload->>'duty'=ANY($2::text[]) AND NOT payload ? 'undo'
         AND NOT jsonb_path_exists(payload, '$.before.routines[*] ? (@.key == $duty)', jsonb_build_object('duty', payload->'duty'))
       ORDER BY payload->>'duty', applied_at DESC, id DESC) x
     LEFT JOIN org_app a ON a.id=x.offer->>'app' WHERE x.offer IS NOT NULL`, [agentId, duties]);
-  return Object.fromEntries(rows.map(r => [r.duty, { app: r.app, title: r.title ?? null, template: r.template }]));
+  // 같은 이름의 업무가 있어 다른 이름으로 받았으면 앱이 추천한 이름도 함께 준다.
+  return Object.fromEntries(rows.map(r => [r.duty, { app: r.app, title: r.title ?? null, template: r.template, ...(r.offered ? { duty: r.offered } : {}) }]));
 }
 
 async function choice(q: Q, input: Row) {

@@ -156,8 +156,10 @@ export function triggerManager(agent: string, spec?: SpecLike, saved?: () => voi
         return;
       }
       const connected = new Map(data.connections?.map(item => [item.key, item.on]));
-      if (!current.length && !previous && (!events.length || !tasks.duties.length)) {
-        replaceKids(body, empty(!events.length ? '호출할 수 있는 앱이 없습니다.' : '먼저 업무를 등록하세요.'));
+      if ((!key && !previous) && (!events.length || !tasks.duties.length)) {
+        replaceKids(body, !tasks.duties.length ? empty('먼저 업무를 등록하세요.')
+          : el('p', { class: 'ag-mute' }, '이 담당을 부를 수 있는 앱이 없습니다. ',
+            el('a', { class: 'ag-link', href: '#/agents/' + encodeURIComponent(agent) + '?tab=settings' }, '설정'), '의 ‘요청할 수 있는 사람’에서 부를 수 있는 앱을 고르세요.'));
         return;
       }
       const show = (rule?: Rule): void => {

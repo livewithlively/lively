@@ -12,7 +12,7 @@ import { taskParticipants } from "../task-assignees.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, type Routine } from "./agent-spec.js";
 import { isDefaultAgent } from "./default-agent.js";
 import { leaderSettings } from "./memory-review.js";
-import { dutyChange, dutyRevision, managedAgent } from "./self-duty.js";
+import { callNames, dutyChange, dutyRevision, freeName, managedAgent } from "./self-duty.js";
 import { fail, sha256, type Q, type RecordCtx, type Row } from "./service.js";
 
 export interface Connection {
@@ -277,6 +277,9 @@ export async function handover(q:Q,c:RecordCtx,source:unknown,target:unknown,rev
     return fail("invalid","이 업무를 부르는 슬랙 연결을 함께 선택하거나 먼저 중지해 주세요.");
   if (view.triggers.some(t=>!t.archived && !moving.includes(t.spec.duty) && moving.includes(t.spec.depends_on)))
     return fail("invalid","옮길 업무의 결과를 기다리는 업무도 함께 옮겨 주세요.");
+  const waiting=view.triggers.filter(t=>!t.archived && moving.includes(t.spec.duty));
+  if (waiting.some(t=>t.spec.depends_on && !moving.includes(t.spec.depends_on)))
+    return fail("invalid","옮길 업무가 결과를 기다리는 앞선 업무도 함께 옮겨 주세요.");
 
   const {mayAskAgent}=await import("./session-agent.js");
   if (jobs.length && (!await mayAskAgent(target,c.member) || (!c.admin && !await mayAskAgent(source,c.member))))
@@ -291,34 +294,41 @@ export async function handover(q:Q,c:RecordCtx,source:unknown,target:unknown,rev
     const out=await dutyChange(q,c,{agent,duty,revision:dutyRevision(current),reason,apply:true,...input},false);
     if (out.status!=="applied") return fail("forbidden","양쪽 담당의 업무를 확정할 권한이 필요합니다.");
   };
+  const names=new Map<string,string>(), dutyNames=new Set(routings(to).map(d=>d.key));
   for (const duty of moving) {
-    if (routings(to).some(d=>d.key===duty)) return fail("exists","후임에게 같은 이름의 업무가 있습니다.");
+    names.set(duty,freeName(duty,dutyNames));
     await apply(source,duty,{remove:true});
   }
   // 과거 청구자와 개인 자격은 승계하지 않는다. 후임의 한도·실행 설정과 현재 앱 권한으로 다시 등록한다.
   for (const d of routings(from).filter(d=>moving.includes(d.key))) {
     const {title,task_md,task_id,cron,enabled,timeout_min,execution}=d;
-    await apply(target,d.key,{patch:{title,task_md,task_id,cron,enabled,timeout_min,execution}});
+    await apply(target,names.get(d.key)!,{patch:{title,task_md,task_id,cron,enabled,timeout_min,execution}});
   }
   const {changeTrigger,publishedSource}=await import("./self-trigger.js");
-  for (const t of view.triggers.filter(t=>!t.archived && moving.includes(t.spec.duty))) {
+  const calls=await callNames(q,target);
+  for (const t of waiting) {
     const app=await publishedSource(t.spec.app,q,true);
     if (!app || app.installed_at!==t.app_install || !appMayCall(requests(to),t.spec.app))
       return fail("forbidden","후임이 해당 앱의 요청을 받을 수 있는지 확인해 주세요.");
-    const out=await changeTrigger(q,c,{agent:target,trigger:t.key,patch:t.spec,revision:0,reason,apply:true},false);
+    const {duty,depends_on:first}=t.spec;
+    const patch={...t.spec,duty:names.get(duty),...(first ? {depends_on:names.get(first)} : {})};
+    const out=await changeTrigger(q,c,{agent:target,trigger:freeName(t.key,calls),patch,revision:0,reason,apply:true},false);
     if (out.status!=="applied") return fail("forbidden","후임의 호출을 확정할 권한이 필요합니다.");
     moved.push("trigger:"+t.key);
   }
   const currentTarget=await managedAgent(q,c,target,"read");
   for (const r of routes) {
-    if (r.routine && !routings(currentTarget).some(d=>d.key===r.routine && (!r.enabled || d.enabled)))
+    // 업무를 함께 옮기지 않으면 후임에게 같은 업무가 있어야 한다. 이름만 같은 다른 업무에는 잇지 않는다.
+    const duty=r.routine ? names.get(r.routine) ?? r.routine : null, was=routings(from).find(d=>d.key===r.routine);
+    if (duty && !routings(currentTarget).some(d=>d.key===duty && (!r.enabled || d.enabled) && (names.has(r.routine) || d.title===was?.title)))
       return fail("invalid","후임에게 해당 슬랙 호출의 업무를 먼저 등록하거나 함께 옮겨 주세요.");
     if (r.external && !externalMayRequest(requests(currentTarget)))
       return fail("forbidden","후임이 외부 요청을 받을 수 없습니다.");
-    await q.all(`UPDATE org_bridge_agent_route SET agent_key=$3,created_by=$4,created_at=now()
-      WHERE bridge_id=$1 AND seq=$2 AND agent_key=$5`,[r.bridge_id,r.seq,target,c.member,source]);
+    await q.all(`UPDATE org_bridge_agent_route SET agent_key=$3,routine=$6,created_by=$4,created_at=now()
+      WHERE bridge_id=$1 AND seq=$2 AND agent_key=$5`,[r.bridge_id,r.seq,target,c.member,source,duty]);
   }
-  await audit("agent_handover",source,"update",{agent:source},{agent:target,moved,reason},c.member,"web",q.tx);
+  const renamed=Object.fromEntries([...names].filter(([was,now])=>was!==now));
+  await audit("agent_handover",source,"update",{agent:source},{agent:target,moved,reason,...(Object.keys(renamed).length ? {renamed} : {})},c.member,"web",q.tx);
   const after=await retirementPlan(q,c,await managedAgent(q,c,source,"read"));
   return {moved,revision:after.revision};
 }

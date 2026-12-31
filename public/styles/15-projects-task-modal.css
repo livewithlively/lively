@@ -305,6 +305,14 @@ body.pjv-tm-open { overflow: hidden; }
 .pjv-tm-work-row button[hidden] { display: none; }
 .pjv-tm-work-row button { color: var(--blue); }
 .pjv-tm-work-hint { color: var(--muted-2); }
+/* 에이전트 검토 — 과업 창과 지식 화면이 함께 쓴다(web/agent-review.ts). */
+.pjv-tm-review .pjv-tm-block-head .btn { margin-inline-start: auto; }
+.agent-review { color: var(--ink-sub); font-size: 13px; line-height: 1.55; }
+.agent-review select { width: auto; max-width: 100%; }
+.agent-review-row { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; padding: 5px 0; overflow-wrap: anywhere; }
+.agent-review-row time { margin-inline-start: auto; color: var(--muted-2); }
+.agent-review-text { max-height: 320px; overflow: auto; color: var(--ink); overflow-wrap: anywhere; }
+.agent-review-note { color: var(--muted-2); font-size: 13px; line-height: 1.55; }
 /* 태스크 모달 안 하위태스크 표(#497) — 모달은 우측 Activity 패널 탓에 폭이 좁다. 담당자·마감일·우선순위 칸을
    기본(96/92/112)보다 좁히고 이름칸 floor 를 키워(220px) 하위태스크 이름이 잘리지 않게 한다.
    (pjvGridTemplate 이 이 CSS 변수를 읽어 grid-template-columns 를 만든다.) */

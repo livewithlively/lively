@@ -15,7 +15,7 @@ import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type KitAbility, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, sameAudience, type ApprovalAsk, type Audience, type AuthorizeInput, type KitAbility, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";
@@ -44,6 +44,7 @@ import { runAssetsOf, runSkillsOf, withoutDefaultHooks } from "./run-assets.js";
 import { kitOf } from "./run-kit.js";
 import { runChoiceOf, setupOf } from "./run-setup.js";
 import { agentById, closeRunRow, hasPersonalUse, loadRun, saveRun, type RunRow } from "./run-store.js";
+import type { MemoryScope } from "./memory-scope.js";
 import { agentMemorySkillsMd } from "./session-agent.js";
 import { sameDelivery } from "../../agent-runtime/work-delivery.js";
 import { scheduleRevision, workBrief, workSettings, workSettingError, workTaken } from "./work-brief.js";
@@ -249,6 +250,11 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
     i.audience.scope==="group" && !i.audience.hasExternal && i.audience.placeKey==="lively:work:"+key;
   const opinions = !preview && privateWork && list.includes("agent_memory_feedback")
     ? await (await import("./memory-review.js")).unansweredFeedback(Number(agent.id), identity.memberId) : 0;
+  // 고정한 기억은 본인의 독립 업무와, 본인 확인이 끝난 사람과의 1:1 대화에만 싣는다. 기억을 읽는 도구의 범위(memory-scope.runMemoryScope)와 같다.
+  const memory = (member:string,own:string):MemoryScope => ({id:Number(agent!.id),key,member,personal:own,run:null,requester:own || null,review:false});
+  const pinnedFor = preview ? null : privateWork ? memory(identity.memberId,"")
+    : personal && !i.requester.appId && !i.requester.outside && (!run || sameAudience(run.output,i.audience)) && (run?.privateOwner ?? me)===me
+      ? memory(me!,me!) : null;
   const memoryHint = (privateWork || personal) && list.includes("knowledge_search")
     ? list.includes("knowledge_save") ? "write" : "read" : undefined;
   const say = (extra: string, texts = openings): string => composeInstructions({
@@ -261,7 +267,7 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   // 자동 배정은 아직 계정이 정해지지 않았다. 어느 쪽에서든 열 수 있는 스킬만 미리 안내한다.
   const announced = requestedHarness ? assets : assets.filter(a => a.source && "asset" in a.source && a.source.asset.harness === "all");
   const extra = room > 400 ? await agentMemorySkillsMd(key, identity.memberId, { budget:room, where:"run",
-    includePinned:!preview && privateWork,
+    pinned:pinnedFor && {scope:pinnedFor,known:[role,style].filter(Boolean).join("\n")},
     memoryHint,
     installed:new Set((await runSkillsOf(key,null,setup.builtin,announced)).map(s=>s.id)) }) : "";
   const instructions = say(extra);

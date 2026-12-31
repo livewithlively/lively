@@ -6,7 +6,7 @@ import { hasPendingDraft } from "../../apps/visibility.js";
 import { asPublished } from "../../apps/app-view.js";
 import { DUTY_TRIGGERS_MAX } from "../../agent-runtime/duty-format.js";
 import { blockedCalls, clearBlocked } from "../../agent-runtime/blocked-calls.js";
-import { appTitle, editTrigger, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
+import { appTitle, editTrigger, productSource, signalCatalog, signalSample, type SourceApp, type TriggerRow, type TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { appMayCall, effectiveRequesters, type Routine } from "./agent-spec.js";
 import { checkedWorkSettings, previewSettings } from "./work-limits.js";
 import { managedAgent, dutyRevision, previewWorkDecision, workPermissions } from "./self-duty.js";
@@ -83,8 +83,9 @@ async function triggerLocked(q:Q, agent:Row, before:Entry | null, next:Change) {
     [agent.key,next.spec.app,next.spec.kind,next.spec.name,next.spec.duty]));
 }
 
+/** 앱이 보내는 요청은 맡을 업무가 하나여야 한다. 기본 앱의 검토는 구성원이 화면에서 담당을 고르므로 여럿이 받을 수 있다. */
 function requestIdentity(next: Change): string | null {
-  return next.spec.kind === "request" && next.spec.enabled && !next.archived
+  return next.spec.kind === "request" && !productSource(next.spec.app) && next.spec.enabled && !next.archived
     ? "app-request:" + next.spec.app + ":" + next.spec.name : null;
 }
 
@@ -245,11 +246,17 @@ async function persistTrigger(q:Q,agent:Row,next:Change,by:string,author:string)
     revision=EXCLUDED.revision,spec=EXCLUDED.spec,app_install=EXCLUDED.app_install,locked=EXCLUDED.locked,
     archived=EXCLUDED.archived,updated_by=EXCLUDED.updated_by,updated_at=now()
     RETURNING key,revision,spec,locked,archived`,[agent.key,next.key,next.revision+1,JSON.stringify(next.spec),next.app_install,lock,next.archived,author]);
-  await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
-    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting')`,[agent.key,next.key]);
+  await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='changed',lease_until=NULL,updated_at=now()
+    WHERE agent_key=$1 AND trigger_key=$2 AND state IN ('queued','starting') RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,next.key]));
   if (before && (before.archived !== next.archived || before.app_install !== next.app_install ||
       (["app","kind","name","duty"] as const).some(k => before.spec[k] !== next.spec[k]))) await clearBlocked(q,agent.key,[next.key]);
   return { before: before ?? null, after:after ?? fail("invalid","호출 규칙을 저장하지 못했습니다.") };
+}
+
+/** 담당이나 규칙이 바뀌어 취소된 검토를 맡긴 사람에게 알린다. origin은 표를 고치기 전에는 없는 칸이라 행 전체에서 꺼내 읽는다. */
+async function tellStopped(rows:Record<string,any>[]) {
+  const ids=rows.filter(r=>r.source==="person").map(r=>String(r.id));
+  if (ids.length) (await import("../../agent-runtime/review-request.js")).tellStoppedLater(ids);
 }
 
 // 있어도 켜져 있지 않은 업무로 대기 신호를 넘기지 않는다. 보관한 업무가 같은 이름으로 새로 생겨도 예전 호출은 켜지지 않는다.
@@ -261,8 +268,8 @@ export async function suspendTriggers(q: Q, agent: Row, retired: boolean) {
     await q.all(`UPDATE agent_work_trigger SET locked=locked OR $2, revision=revision+1, updated_at=now(),
       spec=jsonb_set(spec,'{enabled}','false'::jsonb) WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'
       AND ($2 OR NOT (spec->>'duty'=ANY($3::text[])))`,[agent.key,retired,duties]);
-    await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
-      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[])))`,[agent.key,retired,running]);
+    await tellStopped(await q.all(`UPDATE agent_event_queue SET state='canceled',reason='removed',lease_until=NULL,updated_at=now()
+      WHERE agent_key=$1 AND state IN ('queued','starting') AND ($2 OR NOT (duty_key=ANY($3::text[]))) RETURNING id,to_jsonb(agent_event_queue)->'origin'->>'source' AS source`,[agent.key,retired,running]));
     await q.all("RELEASE SAVEPOINT stop_agent_triggers");
   } catch (e) {
     if ((e as {code?:string}).code !== "42P01") throw e;

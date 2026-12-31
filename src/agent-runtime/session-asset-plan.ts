@@ -100,6 +100,13 @@ export function inheritedSessionAssets(input: {
 // kit/setup/user-install.mjs의 CODEX_RUNNER_EVENTS. PermissionRequest는 Notification으로 전달된다.
 const codexEvents = new Set(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
   "Stop", "SubagentStop", "PreCompact", "PostCompact", "Notification"]);
+// 대화별로 나눌 수 없는 하네스에서는 컴퓨터에 설치한 키트가 훅을 실행한다. kit/hooks/harness-registry.mjs의 events와 같아야 한다.
+const installedEvents: Readonly<Record<string, readonly string[]>> = {
+  opencode: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "PreCompact", "PostCompact"],
+  antigravity: ["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
+  grok: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"],
+  cursor: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "PreCompact"],
+};
 /** 세션별 자격·훅·파일을 모두 격리하는 실행기만 명시적 선택을 받는다. */
 export function supportsSessionIsolation(harness:string):harness is "claude"|"codex" {
   return harness==="claude" || harness==="codex";
@@ -119,7 +126,7 @@ export function supportsSessionAsset(a: SessionAsset, harness: string): boolean 
   if (a.kind === "hook" && !a.event) return false;
   if (harness === "claude") return true;
   if (harness === "codex") return a.kind === "skill" || (a.kind === "hook" && codexEvents.has(a.event!));
-  return false;
+  return a.kind === "hook" && !!installedEvents[harness]?.includes(a.event!);
 }
 
 // 관리 도구에서 짝훅으로 지정할 수 있는 것은 웍스 훅이다. 허용받은 앱 훅도 이를 대신하지 못한다.

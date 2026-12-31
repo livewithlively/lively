@@ -91,7 +91,7 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
     if (row.agent_name === null) delete row.agent_name;
     if (!row.run.startsWith("r")) {
       const {delivery,closed}=row.settings ?? {};
-      if(row.settings) { delete row.settings.told; delete row.settings.outbox; }
+      if(row.settings) { delete row.settings.told; delete row.settings.outbox; delete row.settings.counted; }
       if(delivery==="accepted" || delivery==="delivered" || delivery==="received") row.delivery=delivery;
       if(typeof closed==="string") row.closed=closed; // 끝났다는 보고 없이 닫은 까닭(turn-life ClosedWhy)
       continue;

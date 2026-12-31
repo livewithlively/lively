@@ -674,16 +674,21 @@ const TIDY_MS=6*60*60_000, tidied=new Map<string,number>();
 export async function sweepExecution():Promise<void> {
   await closeUnheard().catch(e=>logger.warn({err:(e as Error).message},"받았다는 보고가 없는 지시를 닫지 못했다"));
   await closeSilent().catch(e=>logger.warn({err:(e as Error).message},"보고가 끊긴 대화의 요청을 닫지 못했다"));
-  const {recoverTransfers}=await import("./transfer-control.js"), key=currentTenant()?.id??"";
-  if (Date.now()-(tidied.get(key)??0)>TIDY_MS) {
-    tidied.set(key,Date.now());
-    await forgetOldFiles().catch(e=>logger.warn({err:(e as Error).message},"옮기며 둔 옛 파일 판을 정리하지 못했다"));
-  }
-  await recoverTransfers();
-  await takeOverOverdue();
-  for (const r of await q(itemsPool,`SELECT DISTINCT l.run_ref,l.node_id FROM org_execution_lease l JOIN org_session_outbox o ON o.session_id=l.run_ref AND o.status='queued'
-      WHERE l.revoked_at IS NULL LIMIT 50`)) {
-    if (nodeOnline(String(r.node_id))) await deliverQueued(String(r.run_ref),{kind:"node",id:String(r.node_id)}).catch(()=>undefined);
+  try {
+    const {recoverTransfers}=await import("./transfer-control.js"), key=currentTenant()?.id??"";
+    if (Date.now()-(tidied.get(key)??0)>TIDY_MS) {
+      tidied.set(key,Date.now());
+      await forgetOldFiles().catch(e=>logger.warn({err:(e as Error).message},"옮기며 둔 옛 파일 판을 정리하지 못했다"));
+    }
+    await recoverTransfers();
+    await takeOverOverdue();
+    for (const r of await q(itemsPool,`SELECT DISTINCT l.run_ref,l.node_id FROM org_execution_lease l JOIN org_session_outbox o ON o.session_id=l.run_ref AND o.status='queued'
+        WHERE l.revoked_at IS NULL LIMIT 50`)) {
+      if (nodeOnline(String(r.node_id))) await deliverQueued(String(r.run_ref),{kind:"node",id:String(r.node_id)}).catch(()=>undefined);
+    }
+  } finally {
+    // 느린 컴퓨터의 원문을 기다릴 수 있어 이동과 임대를 처리한 뒤에 한다.
+    await (await import("./turn-usage.js")).countMissed().catch(e=>logger.warn({err:(e as Error).message},"끝난 요청의 사용량을 다시 세지 못했다"));
   }
 }
 

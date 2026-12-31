@@ -9,6 +9,7 @@ import { appProjectFilesCapabilities } from "../../../capabilities/app-project-f
 import { folderV6Capabilities } from "../../../capabilities/folders-v6.js";
 import { viewV6Capabilities } from "../../../capabilities/views-v6.js";
 import { taskDetailV6Capabilities } from "../../../capabilities/task-detail-v6.js";
+import { taskReviewCapabilities } from "../../../capabilities/product-review.js";
 import { taskFieldV6Capabilities } from "../../../capabilities/task-field-v6.js";
 import { visAxesCapabilities } from "../../../capabilities/vis-axes.js";
 import { sessionProjectCapabilities } from "../../../capabilities/session-project.js";
@@ -25,6 +26,7 @@ export function install({ add }: Install) {
   add(210, folderV6Capabilities);
   add(230, viewV6Capabilities);
   add(240, taskDetailV6Capabilities);
+  add(241, taskReviewCapabilities);
   add(260, taskFieldV6Capabilities);
   add(280, visAxesCapabilities);
   add(350, sessionProjectCapabilities);

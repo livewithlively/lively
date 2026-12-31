@@ -29,6 +29,7 @@ export async function connectAgentRuntime(): Promise<void> {
     const [{ onAgentRunEnded }, { liveAiRunDeps }] = await Promise.all([import("../ai-runs/agent-handle.js"), import("../ai-runs/live.js")]);
     await onAgentRunEnded(e.runId, await liveAiRunDeps());
     if (e.kind==="completed") await (await import("./work-delivery.js")).notifyWorkResult(e.runId);
+    await (await import("./review-request.js")).notifyReviewEnded(e.runId);
   } });
   for (const f of messenger.messengerFunctions) registerAppFunction(f);
   messenger.connectRuntime(runtime);

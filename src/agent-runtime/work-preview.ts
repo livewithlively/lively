@@ -10,7 +10,7 @@ import { routineCronId } from "../v6/record/agent-run.js";
 import { agentPolicyPort, previewPolicy } from "../v6/record/policy.js";
 import { workError, runModeOf, type WorkRequest } from "./contract.js";
 import { workBrief } from "../v6/record/work-brief.js";
-import type { TriggerSpec } from "./work-trigger.js";
+import { productSource, type TriggerSpec } from "./work-trigger.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
 import { accountLimitation, previewAccount } from "./account-preview.js";
@@ -65,7 +65,8 @@ export async function previewWork(user:LivelyUser,guide:Guide,purpose:"manual"|"
     }
     // 이 번호는 접수·전송하지 않는다. 저장 대기열 검증은 위 모의 호출 검사가 대신한다.
     const request=requestOf({id:"preview:"+randomUUID(),app_id:rule.app,agent_key:work.agentKey,
-      duty_key:rule.duty,sender:user.userId,signal},rule);
+      duty_key:rule.duty,sender:user.userId,signal,
+      origin:rule.kind==="request" && productSource(rule.app) ? {source:"person"} : null},rule);
     return decideWork(request,guide,user.userId,rule);
   }
   const chosen=purpose==="manual" ? work : await scheduled(work.agentKey,work.routine);

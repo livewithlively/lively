@@ -94,7 +94,7 @@ export function sessionDoors(s: Sess): { agent?: () => void; runs?: () => void }
       archived: !!s.raw?.restorable,
       reopen: owner ? (agent, archived) => reopenSess(s, { agent, archived }) : undefined,
     }) : undefined,
-    runs: isMineSess(s) && !s.raw?.incognito ? () => openSessionRuns({ session: s.id }) : undefined,
+    runs: isMineSess(s) && !s.raw?.incognito ? () => openSessionRuns({ session: s.id }, undefined, s.raw?.harness) : undefined,
   };
 }
 /** 세션 하나의 메뉴 — 사이드바 줄 · 세션 목록의 [⋯] · 세션 화면 머리줄 · 보관한 세션 줄이 모두 이것을 띄운다. at 은 창이 옆에 설 자리. */

@@ -171,6 +171,35 @@ await policyWorld("handover",async ({W1, W2, inW, sql, chk, define, record, atte
   await sql(W1,`INSERT INTO org_cron(id,action,params,created_by) VALUES('old','agent_headless','{"agent_key":"author","requester":12}','sp')`);
   chk("옛 예약의 소유자 형식이 잘못되면 확인은 가능해도 담당을 바꿀 수 없다",
     (await plan()).connections.some(x=>x.key==="cron:old" && !x.handover));
+  // 업무와 호출 규칙의 이름은 화면이 담당마다 r1, signal-1 처럼 같은 차례로 붙인다. 두 담당의 이름이 겹쳐도 넘길 수 있어야 하고, 이름만 같은 다른 업무와 섞이지 않아야 한다.
+  const duty=(key,title,more={})=>({key,title,task_md:title+" 업무를 한다",enabled:true,cron:"",...more});
+  for (const [key,routines] of [["alpha",[duty("r1","접수"),duty("r2","회신")]],["beta",[duty("r1","보고",{cron:"5 9 * * *"})]]])
+    await define(W1,{key,name:key,sponsor_member:"sp",charter_md:"검토",requesters:req,routines});
+  const call=(agent,trigger,patch)=>go("agent_trigger_set",{agent,trigger,patch:{kind:"event",app,name:"post",...patch},revision:0,reason:"이름이 겹치는 규칙",apply:true});
+  await call("alpha","signal-1",{duty:"r1"});
+  await call("alpha","signal-2",{duty:"r2",depends_on:"r1"});
+  await call("beta","signal-1",{duty:"r1"});
+  await sql(W1,`INSERT INTO org_bridge_agent_route(bridge_id,seq,agent_key,match,external,enabled,routine) VALUES('team',3,'alpha','{"on":"mention"}',false,true,'r1')`);
+  const has=async (agent)=>(await sql(W1,"SELECT routines FROM agent WHERE key=$1",[agent]))[0].routines.map(d=>d.key+":"+d.title).sort().join();
+  // 업무를 넘기면 원래 담당의 규칙은 꺼진 채 남는다. 켜진 것만 센다.
+  const live=async (agent)=>(await sql(W1,"SELECT key,spec->>'duty' AS duty,spec->>'depends_on' AS first FROM agent_work_trigger WHERE agent_key=$1 AND NOT archived AND spec->>'enabled'='true'",[agent]))
+    .map(t=>`${t.key}:${t.duty}${t.first ? "<"+t.first : ""}`).sort().join();
+  const route=async()=>(await sql(W1,"SELECT agent_key,routine,enabled FROM org_bridge_agent_route WHERE bridge_id='team' AND seq=3")).map(r=>[r.agent_key,r.routine,r.enabled].join())[0];
+  const give=async (from,to,connections)=>go("agent_handover",{agent:from,revision:(await go("agent_retirement",{agent:from},admin)).revision,successor:to,connections,reason:"업무를 넘긴다"},admin);
+  const kept=[await has("alpha"),await has("beta"),await live("alpha"),await live("beta"),await route()];
+  const half=await attempt(()=>give("alpha","beta",["duty:r2"])), alone=await attempt(()=>give("alpha","beta",["slack:team:3"]));
+  chk("앞선 업무를 두고 넘기거나, 이름만 같은 다른 업무로 슬랙 호출을 이으려 하면 까닭을 알리고 거절한다",
+    half.code==="invalid" && /앞선 업무도 함께/.test(half.msg) && alone.code==="invalid" && /슬랙 호출의 업무/.test(alone.msg) &&
+    JSON.stringify([await has("alpha"),await has("beta"),await live("alpha"),await live("beta"),await route()])===JSON.stringify(kept),[half,alone]);
+  const all=await attempt(()=>give("alpha","beta",["duty:r1","duty:r2","slack:team:3"]));
+  chk("후임에게 같은 이름의 업무와 호출 규칙이 있어도 둘 다 남기고 넘긴다",!all.threw && await has("alpha")==="" && await has("beta")==="r1-2:접수,r1:보고,r2:회신" &&
+    (await sql(W1,"SELECT enabled FROM org_cron WHERE id='agent:beta:r1'"))[0]?.enabled===true,[all,await has("beta")]);
+  chk("옮긴 규칙과 슬랙 호출은 새 이름의 업무를 부르고, 후임의 규칙은 그대로다",await live("alpha")==="" && await live("beta")==="signal-1-2:r1-2,signal-1:r1,signal-2:r2<r1-2" &&
+    await route()==="beta,r1-2,true",[await live("beta"),await route()]);
+  chk("바뀐 이름을 감사에 남긴다",(await sql(W1,"SELECT after->'renamed' AS renamed FROM org_content_audit WHERE entity='agent_handover' AND entity_key='alpha'"))[0]?.renamed?.r1==="r1-2");
+  const back=await attempt(()=>give("beta","alpha",["duty:r1-2","duty:r2","slack:team:3"]));
+  chk("다시 넘겨받을 때는 꺼진 채 남은 옛 규칙의 이름을 피한다",!back.threw && await has("beta")==="r1:보고" && await has("alpha")==="r1-2:접수,r2:회신" &&
+    await live("beta")==="signal-1:r1" && await live("alpha")==="signal-1-2:r1-2,signal-2-2:r2<r1-2" && await route()==="alpha,r1-2,true",[back,await has("alpha"),await live("alpha"),await route()]);
   await sql(W1,"UPDATE agent SET stage='paused' WHERE key IN ('author','liv')");
   const halted=[...["task","memory_review"].map(kind=>[kind,"author"]),["default","liv"]];
   const idle=await Promise.all(halted.map(async ([kind,agent])=>rows(await go("agent_retirement",{agent}),kind)[0]));

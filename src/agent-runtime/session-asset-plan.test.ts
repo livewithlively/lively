@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, hookTextRoom, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, hookTextRoom, inheritedSessionAssets, supportsSessionAsset, type SessionAsset } from "./session-asset-plan.js";
 
 const doc: SessionAsset = { kind: "skill", id: "guide", version: "1", source: "workspace", harness: "all" };
 const hook: SessionAsset = { kind: "hook", id: "check", version: "2", source: "workspace", harness: "all", event: "PreToolUse" };
@@ -54,13 +56,28 @@ test("세션별 분리가 없는 네 실행 도구에서는 비우기와 직접 
     for(const selection of [{hooks:[]},{skills:[]},{apps:[]},{tools:[]},{hooks:["check"]}]) {
       assert.throws(()=>chosenForLaunch({...policy,harness,selection}),/이 실행 도구/);
     }
-    // 대화별 선택이 없는 기존 입구는 보존하되 필수 검사는 완화하지 않는다.
-    assert.equal(chosenForLaunch({...policy,harness,selection:{}}).active.length,0);
-    assert.throws(()=>chosenForLaunch({...policy,harness,selection:{},catalog:[{...hook,required:true}]}),/필수/);
+    // 대화별 선택이 없는 기존 입구는 보존하고, 훅은 컴퓨터에 설치한 키트가 실행한다.
+    assert.deepEqual(chosenForLaunch({...policy,harness,selection:{}}).active,harness==="antigravity" ? [hook] : [hook,extra]);
+    const must={...hook,required:true};
+    assert.deepEqual(chosenForLaunch({...policy,harness,selection:{},catalog:[must]}).active,[must]);
+    assert.throws(()=>chosenForLaunch({...policy,harness,selection:{},catalog:[{...must,event:"없는 이벤트"}]}),/필수/);
   }
   for(const harness of ["claude","codex"]) {
     assert.equal(chosenForLaunch({...policy,harness,selection:{skills:[],hooks:[]}}).active.length,0);
     assert.equal(chosenForLaunch({...policy,harness,selection:{skills:["guide"],hooks:["check"]}}).active.length,2);
+  }
+});
+
+test("훅을 실행할 수 있다고 보는 이벤트는 키트가 그 실행 도구에 잇는 이벤트와 같다", async () => {
+  // kit/은 tsconfig의 rootDir 밖이라 실행할 때 읽는다.
+  const kit = path.join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "kit", "hooks", "harness-registry.mjs");
+  const { HARNESS_IDS, HARNESS } = await import(pathToFileURL(kit).href) as { HARNESS_IDS: string[]; HARNESS: Record<string, { events: string[] }> };
+  const all = [...new Set(HARNESS_IDS.flatMap(id => HARNESS[id].events))];
+  assert.ok(HARNESS_IDS.length >= 6 && all.length >= 10);
+  for (const id of HARNESS_IDS) {
+    const runs = all.filter(event => supportsSessionAsset({ ...hook, event }, id));
+    // 코덱스의 승인 대기는 키트의 이벤트 목록에 없고 PermissionRequest로 받는다.
+    assert.deepEqual(runs, all.filter(e => HARNESS[id].events.includes(e) || (id === "codex" && e === "Notification")), id);
   }
 });
 

@@ -102,10 +102,11 @@ export function suggestedDuties(template: Recommendation, connected: Agent[], si
     } catch (e) {
       reviewed = undefined;
       if (signal.aborted) return;
-      info.replaceChildren(notice('bad', e?.status === 409 || e?.body?.code === 'stale'
+      // 서버가 거절한 이유를 그대로 보인다. 그사이 바뀐 것만 다시 열게 한다.
+      info.replaceChildren(notice('bad', e?.body?.code === 'stale'
         ? '추천이나 업무가 바뀌었습니다. 앱 속성을 다시 열어 확인하세요.'
         : e?.status === 403 ? '업무를 바꿀 권한이 없습니다.'
-        : e?.status === 400 ? '추천 업무와 호출 조건을 확인하세요.'
+        : e?.status === 400 || e?.status === 409 ? e.message || '추천 업무와 호출 조건을 확인하세요.'
         : saving ? '저장 결과를 확인할 수 없습니다. 에이전트에서 업무를 확인하세요.'
         : '업무를 불러오지 못했습니다. 다시 시도하세요.'));
     } finally {

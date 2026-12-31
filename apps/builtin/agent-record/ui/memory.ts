@@ -255,13 +255,28 @@ const memoryList = (title: string, agent: string, source: MemorySource): HTMLEle
       body.textContent = '불러오는 중입니다.';
       try {
         if (past) {
-          const data = await api('/api/ui/record/memory/history?' + new URLSearchParams({ agent, name: item.name }), { cache: 'no-store' });
+          const older = button('이전 판 더 보기'), versions = el('div', {});
+          const load = async (before?: number): Promise<number> => {
+            const data = await api('/api/ui/record/memory/history?' + new URLSearchParams({ agent, name: item.name,
+              ...(before ? { before_version: String(before) } : {}) }), { cache: 'no-store' });
+            if (data?.name !== item.name || !Array.isArray(data?.versions)) throw new Error();
+            if (current !== request || !body.isConnected) return 0;
+            versions.append(...data.versions.map((v: Entry & { updated_at: string }) => el('div', { class: 'ag-memory-version' },
+              el('strong', {}, [v.title, String(v.version) + '판', v.pinned ? '고정' : '', v.updated_at?.slice(0, 10)].filter(Boolean).join(' · ')),
+              el('div', {}, v.body_md))));
+            const next = Number(data.next_before_version);
+            older.hidden = !next;
+            older.onclick = async () => {
+              older.disabled = true;
+              try { await load(next); } catch { toast('이전 판을 불러오지 못했습니다. 잠시 뒤 다시 누르세요.', true); }
+              older.disabled = false;
+            };
+            return data.versions.length;
+          };
+          const count = await load();
           if (current !== request || !body.isConnected) return;
-          if (data?.name !== item.name || !Array.isArray(data?.versions)) throw new Error();
-          body.replaceChildren(...data.versions.map((v: Entry & { updated_at: string }) => el('div', { class: 'ag-memory-version' },
-            el('strong', {}, [v.title, String(v.version) + '판', v.pinned ? '고정' : '', v.updated_at?.slice(0, 10)].filter(Boolean).join(' · ')),
-            el('div', {}, v.body_md))));
-          if (!data.versions.length) body.textContent = '수정 이력이 없습니다.';
+          if (count) body.replaceChildren(versions, older);
+          else body.textContent = '수정 이력이 없습니다.';
         } else {
           const text = await source.read(item.name);
           if (current !== request || !body.isConnected) return;

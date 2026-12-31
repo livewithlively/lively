@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 const D = new URL("../../dist", import.meta.url).href;
-const [{ itemsPool, withTx }, watch, ledger, { deliverScheduled, reportScheduled }] = await Promise.all(
-  ["/db/client.js", "/agent-runtime/execution-watch.js", "/agent-runtime/session-ledger.js", "/agent-runtime/dispatched-turn.js"].map((f) => import(D + f)));
+const [{ itemsPool, withTx }, watch, ledger, { deliverScheduled, reportScheduled }, { dispatchSweeps }] = await Promise.all(
+  ["/db/client.js", "/agent-runtime/execution-watch.js", "/agent-runtime/session-ledger.js", "/agent-runtime/dispatched-turn.js", "/sessions/sweep-targets.js"].map((f) => import(D + f)));
 const P = "unheard-" + process.pid, sql = async (s, a = []) => (await itemsPool.query(s, a)).rows;
 const clean = async () => {
   await sql("DELETE FROM session_run WHERE owner=$1", [P]);
@@ -37,6 +37,23 @@ let failed = 0;
 const test = async (name, run) => { try { await run(); console.log("ok " + name); } catch (e) { failed++; console.log("not ok " + name, e); } };
 try {
   await clean();
+  await test("원격 컴퓨터를 쓰지 않는 웍스에서도 닫을 요청이나 세지 못한 요청이 있으면 정비가 돈다", async () => {
+    // 다른 시험이 남긴 임대와 요청이 있으면 언제나 도는 것으로 보인다. 조회하는 거래 안에서만 지우고 되돌린다.
+    const alone = async (text) => { const db = await itemsPool.connect(); try {
+      await db.query("BEGIN"); for (const t of ["org_execution_transfer", "org_execution_lease"]) await db.query("DELETE FROM " + t);
+      await db.query("DELETE FROM session_run WHERE owner<>$1", [P]); return await db.query(text);
+    } finally { await db.query("ROLLBACK").catch(() => {}); db.release(); } };
+    const due = async () => { const ran = []; await dispatchSweeps([{ key: "execution-move" }], (job) => ran.push(job.key), alone); return ran.length === 1; };
+    const idle = async (what) => assert.equal(await due(), false, what);
+    await idle("임대도 요청도 없다"); const x = await box();
+    await x.fire(); assert.equal(await due(), true, "받았다는 보고를 기다리는 지시");
+    await sql("UPDATE session_run SET started_at=now()-interval '2 days' WHERE session_id=$1", [x.id]); await idle("하루가 지난 지시는 그 대화를 다시 쓸 때 닫는다");
+    await sql("UPDATE session_run SET settings=settings||'{\"delivery\":\"received\"}' WHERE session_id=$1", [x.id]); await idle("하고 있는 요청에는 할 일이 없다");
+    await sql("UPDATE session_run SET source='local' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "컴퓨터에서 직접 연 대화의 요청");
+    await sql("UPDATE session_run SET state='done',ended_at=now()-interval '1 minute' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "방금 끝나 아직 세지 못한 요청");
+    await sql("UPDATE session_run SET settings=settings||'{\"counted\":true}' WHERE session_id=$1", [x.id]); await idle("다 센 요청");
+    await clean();
+  });
   await test("받았다는 보고가 없는 예약은 정해진 시간 뒤 까닭과 함께 닫혀 담당을 바꿀 수 있다", async () => {
     const [old, fresh, heard] = [await box(), await box(), await box()];
     for (const x of [old, fresh, heard]) await x.fire();

@@ -126,18 +126,19 @@ async function mayComplete(...on: Parameters<typeof authorize>): Promise<boolean
 // 실행 원장이 확정된 뒤 원래의 실행 권한을 닫기 전에만 처리한다. 재시작한 정비도 같은 실행을 본다.
 export async function linkTaskResult(run:RunRow):Promise<void> {
   if (!run.ended_at || !run.work || run.relay?.returnTo || (!run.work.taskId && !run.requester.signalId)) return;
-  const { sourceTaskForRun } = await import("../agent-runtime/event-queue.js");
+  const { sourceTaskForRun, askedByPerson } = await import("../agent-runtime/event-queue.js");
   const runId = outId("r",run.id), taskId = await sourceTaskForRun(runId);
   if (!taskId) return;
+  const asked = await askedByPerson(run.requester.signalId);
   const member = run.identity?.kind === "agent" ? run.identity.memberId : "";
   const { sameAudience } = await import("../agent-runtime/contract.js");
   const visible = !!member && !!run.visible_to && sameAudience(run.audience,run.visible_to) && await canSeeProjectRow(taskId,member);
   const previous = await assignment(itemsPool,taskId,member);
   if (!previous) return;
-  const canComplete = visible && previous.assigned && previous.rule?.kind === "checklist"
+  const canComplete = visible && !asked && previous.assigned && previous.rule?.kind === "checklist"
     ? await mayComplete(run,taskId,member,runId) : true;
   const judge = (row:Assignment, items:Check[]) => checkProof({
-    state:run.state,visible,assigned:row.assigned,canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
+    state:run.state,visible,assigned:row.assigned,asked,canComplete,open:row.active,rule:row.rule,items,unchanged:sameTask(row,run),
     hasResult:!!run.result_text?.trim() && run.result_text.trim() !== "답을 남기지 않고 끝났어요. 다시 맡겨 주세요.",
   });
   const { storeTaskProof } = await import("../agent-runtime/store.js");

@@ -14,7 +14,9 @@ const targets = new Map([
   ["agent-run-prune", "(SELECT 1 FROM org_agent_inbound UNION ALL SELECT 1 FROM org_app_function_call) old"],
   ["execution-move", `(SELECT 1 FROM org_execution_lease WHERE revoked_at IS NULL
     UNION ALL SELECT 1 FROM org_execution_transfer WHERE stage NOT IN ('running','aborted') OR (stage='aborted' AND payload->>'releasePending'='true')
-      OR (stage='running' AND run_ref LIKE 'box-%' AND NOT COALESCE(note,'{}'::jsonb) ? 'told' AND updated_at>now()-interval '1 day')) execution_move`],
+      OR (stage='running' AND run_ref LIKE 'box-%' AND NOT COALESCE(note,'{}'::jsonb) ? 'told' AND updated_at>now()-interval '1 day')
+    UNION ALL SELECT 1 FROM session_run WHERE ended_at IS NULL AND (source='local' OR (settings->>'delivery' IN ('accepted','delivered') AND started_at>now()-interval '1 day'))
+    UNION ALL SELECT 1 FROM session_run WHERE ended_at>now()-interval '10 minutes' AND NOT COALESCE(settings,'{}'::jsonb) ? 'counted') execution_move`],
   ["app-job-sweep", "org_app_job WHERE status IN ('queued','dispatched','running')"],
   ["login-job-reap", "org_login_job WHERE status IN ('starting','running') OR reaped = false"],
   ["app-job-prune", "org_app_job WHERE ended_at IS NOT NULL"],

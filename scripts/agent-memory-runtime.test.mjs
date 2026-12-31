@@ -8,7 +8,8 @@ const styles = css('../public/styles/01-base.css') + css('../apps/builtin/agent-
 
 await checkScreen('개인 기억·고정·검토 이력', "export * from './apps/builtin/agent-record/ui/memory.ts'", async ({ wait, reply, check, click }) => {
   const list = [], writes = [], work = [], asked = [], started = [], opened = [];
-  let pinned = false, version = 2, stale = false;
+  const history = [];
+  let pinned = false, version = 2, stale = false, broken = false;
   // 책임자와 관리자에게만 여는 두 판의 응답. 시험마다 바꾼다.
   const RUNS = [{ run: 'r7', state: 'done', duty: '아침 점검', started_at: '2026-12-30T01:00:00Z', ended_at: '2026-12-30T01:05:00Z' },
     { run: 'r9', state: 'failed', duty: null, started_at: '2026-12-31T01:00:00Z', ended_at: null }];
@@ -30,7 +31,10 @@ await checkScreen('개인 기억·고정·검토 이력', "export * from './apps
     }
     if (url.pathname === '/api/ui/record/memory/history') {
       check(q.get('agent') === 'alpha' && q.get('name') === name, '이력 요청에 에이전트와 기억 지정');
-      return reply({ name, versions: [{ version: 1, title: '이전 표현', body_md: '<b>이전 내용</b>', pinned: false, updated_at: '2026-12-23' }] });
+      history.push(q.get('before_version'));
+      if (broken) return reply({ error: '오류' }, 500);
+      return reply(q.get('before_version') ? { name, versions: [{ version: 1, title: '첫 표현', body_md: '처음 내용', pinned: false, updated_at: '2026-12-01' }], next_before_version: null }
+        : { name, versions: [{ version: 26, title: '이전 표현', body_md: '<b>이전 내용</b>', pinned: false, updated_at: '2026-12-23' }], next_before_version: 2 });
     }
     if (url.pathname === '/api/ui/record/memory/progress') {
       check(q.get('agent') === 'alpha', '검토 상태는 에이전트별 집계');
@@ -90,6 +94,11 @@ await checkScreen('개인 기억·고정·검토 이력', "export * from './apps
     root.textContent.includes('바뀌었') && !root.textContent.includes('내부 내용'), '고정 해제 경합에서 기록 보존');
   click(root, '수정 이력'); await wait();
   check(root.textContent.includes('<b>이전 내용</b>') && !root.querySelector('.ag-memory-text b'), '이력의 원문은 실행하지 않고 표시');
+  broken = true; click(root, '이전 판 더 보기'); await wait(); broken = false;
+  check(root.textContent.includes('이전 내용') && [...root.querySelectorAll('button')].some(b => b.textContent === '이전 판 더 보기' && !b.disabled), '이어 읽기에 실패해도 읽은 판과 단추를 남김');
+  click(root, '이전 판 더 보기'); await wait();
+  check(history.join() === ',2,2' && root.textContent.includes('이전 내용') && root.textContent.includes('처음 내용') &&
+    [...root.querySelectorAll('button')].filter(b => b.textContent === '이전 판 더 보기').every(b => b.hidden), '25판이 넘는 수정 이력을 이어서 읽고 끝나면 단추를 숨김');
   const input = root.querySelector('input[aria-label="기억 검색"]');
   input.value = '키워드';
   click(root, '검색'); await wait();

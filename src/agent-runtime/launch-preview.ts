@@ -129,7 +129,9 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const reads=readsHookText(harness);
   const room=hookTextRoom(harness),stored={revision:previous?.view.revision ?? "0",values:preferences};
   const spare=room-conversationGuide(guide,"conversation",stored).text.length-2;
-  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected,{budget:extraBudget(room),most:spare}) : "";
+  // 프로젝트의 대화에서는 규칙과 태스크도 같은 글에 실린다. 실제 전달과 같은 계산으로 그 자리를 남긴다.
+  const inProject=id && agent && reads ? await (await import("../terminal/session-project-routes.js")).sessionRoleRoom(user,id,spare) : null;
+  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected,{budget:extraBudget(room),most:inProject ?? spare}) : "";
   const opening=conversationGuide(guide,"conversation",stored,role);
   const input=prompt ? requestMessage(prompt,once) : "";
   const text=[reads ? opening.text : "",input].filter(Boolean).join("\n\n");
@@ -143,6 +145,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
         ...(!reads ? ["이 실행 도구는 대화에 보내는 안내문과 담당의 역할을 읽지 못합니다. 라이블리를 설치할 때 만든 안내 파일만 읽습니다."]
           : assets.sources.some(a=>a.kind==="hook" && a.id===AGENT_TEXT_HOOK) ? []
           : ["안내문을 전달하는 훅이 이 대화에 없어 위 안내문과 담당의 역할은 전달되지 않습니다."]),
+        ...(inProject !== null ? ["프로젝트의 규칙과 맡은 태스크도 이 글 뒤에 함께 전달합니다."] : []),
         "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],
     }};
 }

@@ -114,6 +114,8 @@
       "task_link_targets_v6",
       "task_links_v6",
       "task_reorder_v6",
+      "task_review_get_v6",
+      "task_review_request_v6",
       "task_set_status_v6",
       "task_tag_delete_v6",
       "task_tag_list_v6",

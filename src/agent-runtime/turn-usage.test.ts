@@ -73,10 +73,18 @@ test("서버가 넣은 글과 예약문은 보낸 때가 아니라 지문과 번
   assert.equal(count(planned.slice(0, 2), query("claude", 0, { ref: "번호 " + id })).tokensOut, undefined, "받은 자국이 없으면 가까운 다른 말로 세지 않는다");
 });
 
-test("옮겨 온 구간은 옮긴 뒤에 답한 모델만 적는다", () => {
-  const rows = [said(-100, "옮기기 전 요청"), answer(-90, "가", 3, 40, { model: "claude-haiku-5-5" }), answer(20, "나", 5, 60)];
-  assert.deepEqual(count(rows, query("claude", 0, { at: T - 100_000, first: false })), { reportedModel: "claude-opus-5-6" });
-  assert.deepEqual(count(rows.slice(0, 2), query("claude", 0, { at: T - 100_000, first: false })), {}, "옮긴 뒤 답이 없으면 앞 구간의 모델을 적지 않는다");
+test("도중에 옮긴 요청은 구간마다 제 때에 적힌 답만 세고, 합치면 빠지거나 겹치지 않는다", () => {
+  const rows = [said(-100, "옮길 요청"), answer(-90, "가", 3, 40, { model: "claude-haiku-5-5" }), said(5, "[라이블리] 이어서 해 주세요."), answer(20, "나", 5, 60),
+    said(59, "다음 요청"), answer(65, "다음", 7_000, 7_000)];
+  const others = [asked(60)], first = query("claude", -100, { until: T, others }), second = query("claude", 0, { at: T - 100_000, first: false, others });
+  assert.deepEqual(count(rows, first), { reportedModel: "claude-haiku-5-5", tokensIn: 3, tokensOut: 40 });
+  assert.deepEqual(count(rows, second), { reportedModel: "claude-opus-5-6", tokensIn: 5, tokensOut: 60 });
+  assert.deepEqual(count(rows, { ...second, until: T + 10_000 }), {}, "두 번 옮긴 사이에 답이 없으면 비운다");
+  assert.deepEqual(count(rows.slice(0, 2), second), {}, "옮긴 뒤 답이 없으면 앞 구간의 것을 적지 않는다");
+  const tail = countTurn(factsOf(lines(...rows.slice(3)), "claude"), second, false);
+  assert.deepEqual([tail.done, tail.use.tokensIn], [false, undefined], "옮긴 때까지 읽기 전에는 앞을 더 읽는다");
+  assert.deepEqual(countTurn(factsOf(lines(...rows.slice(1)), "claude"), second, false), { done: true, use: { reportedModel: "claude-opus-5-6", tokensIn: 5, tokensOut: 60 } });
+  assert.deepEqual(count(rows.slice(1), { ...first, at: T - 500_000 }), { reportedModel: "claude-haiku-5-5" }, "요청한 말을 찾지 못한 앞 구간에 옮긴 뒤의 모델을 적지 않는다");
 });
 
 const ref = (turn: string) => "번호 " + createHash("sha256").update(JSON.stringify(["codex", "대화", turn])).digest("hex");
@@ -107,6 +115,17 @@ test("코덱스의 첫 턴은 0부터 세고, 시작값을 모르면 비운다",
   assert.deepEqual(count([meta(), begin(-50, "앞"), ...turn], q), model, "앞 턴이 값을 남기지 않았다");
   assert.deepEqual(count([meta(), total(-50, 9_010, 100, 5_000), ...turn], q), model, "누적값이 줄었다");
   assert.deepEqual(count([meta(), begin(0, "이"), context(1, "이")], q), model, "이 턴이 값을 남기지 않았다");
+});
+
+test("옮긴 코덱스 요청은 옮길 때의 누적값으로 구간을 나눈다", () => {
+  const rows = [meta(), begin(-100, "이"), context(-99, "이", "gpt-5"), total(-50, 1_010, 800, 90), begin(5, "잇는 턴"), context(6, "잇는 턴"), total(9, 3_010, 2_500, 100),
+    begin(60, "다음"), context(61, "다음"), total(70, 90_010, 5_300, 9_000)];
+  const others = [asked(60, { ref: ref("다음") })], second = query("codex", 0, { at: T - 100_000, first: false, ref: ref("이"), others });
+  assert.deepEqual(count(rows, query("codex", -100, { ref: ref("이"), until: T, others })), { reportedModel: "gpt-5", tokensIn: 200, tokensOut: 90 });
+  assert.deepEqual(count(rows, second), { reportedModel: "gpt-6.3-astra", tokensIn: 300, tokensOut: 10 });
+  assert.deepEqual(count([...rows.slice(0, 6), total(9, 510, 500, 5)], second), { reportedModel: "gpt-6.3-astra" }, "누적값이 줄었으면 비운다");
+  assert.deepEqual(count([meta(), ...rows.slice(4, 7)], second), { reportedModel: "gpt-6.3-astra", tokensIn: 500, tokensOut: 100 }, "새로 연 대화로 옮겼으면 0부터다");
+  assert.deepEqual(count(rows.slice(0, 4), second), {}, "옮긴 뒤에 한 일이 없다");
 });
 
 test("예약문이 연 코덱스 턴은 세고, 다른 요청이 연 턴에 끼어든 예약문은 비운다", () => {

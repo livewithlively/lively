@@ -31,7 +31,7 @@ import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
   attainment, beliefRows, changeDays, changeTitle, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
   measureCaption, mineFor, newAgentKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
-  type Measure, type Prediction, type SpecLike, exposureLines, requestersNorm,
+  type Measure, type Prediction, type SpecLike, callingApps, exposureLines, requestersNorm,
   type Requester, type ExposureLike,
 } from './model.js';
 
@@ -173,7 +173,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
     emit();
   });
   const appBox = apps && apps.length
-    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱이에요. 그 앱이 일정이나 받은 글에 따라 이 에이전트를 부를 수 있어요. 구성원이 앱에서 시킨 일이면 에이전트가 자기 컴퓨터의 셸과 파일도 쓰고, 앱이 스스로 부른 일이면 라이블리 도구만 써요'),
+    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱이에요. 그 앱이 일정이나 받은 글, 앱에서 일어난 일에 따라 이 에이전트를 부를 수 있어요. 구성원이 앱에서 시킨 일이면 에이전트가 자기 컴퓨터의 셸과 파일도 쓰고, 앱이 스스로 부른 일이면 라이블리 도구만 써요'),
       el('div', { class: 'ag-tools' }, apps.map((a) => box('app', String(a.id), a.title || a.id))))
     : null;
   //  바깥 사람(#5827 2단계) — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다(두 열쇠). id 가 없는 칸이라 box 의 id 비교 대신 kind 로 본다.
@@ -585,8 +585,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
 
   // 요청할 수 있는 사람 · 노출 경고
   const exp = exposureBox(a.key);
-  const runnable = ((apps?.apps ?? []) as J[]).filter((x) => x.id !== 'agent-record' && (x.manifest?.permissions?.ai_runs === true || (x.manifest?.permissions?.tools ?? []).includes('app_ai_run')));
-  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, runnable, (next) => { now.requesters = next; dirty(); exp.recount(next, now.writes ?? null); });
+  const reqPicker = requesterPicker(now.requesters ?? [], ((people?.members ?? []) as J[]).filter((m) => m?.id), teams, callingApps(apps?.apps ?? [], now.requesters ?? []), (next) => { now.requesters = next; dirty(); exp.recount(next, now.writes ?? null); });
   exp.recount(null);
 
   const reason = el('input', { class: 'ag-in', placeholder: '바꾸는 이유(선택). 버전 이력에 남아요', 'aria-label': '바꾸는 까닭' }) as HTMLInputElement;
