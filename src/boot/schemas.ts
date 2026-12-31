@@ -64,6 +64,10 @@ export async function initAllSchemas(opts?: { quiet?: boolean; onDataStep?: Data
       const { migrateAgentRequesters } = await import("../v6/schema/record.js");
       await migrateAgentRequesters(itemsPool);
     } },
+    { phase: "migrate", owner: "agent-record", name: "measured-decisions", tables: ["decision"], apply: async () => {
+      const { migrateMeasuredDecisions } = await import("../v6/schema/record.js");
+      await migrateMeasuredDecisions(itemsPool);
+    } },
     { phase: "migrate", owner: "agent-record", name: "app-reference", tables: ["org_agent_app_grant"], apply: ensureAgentAppReference },
     { phase: "migrate", owner: "agent-record", name: "runtime-defaults", tables: ["org_runtime_config"], apply: async () => {
       await migrateVaultDefault(itemsPool);

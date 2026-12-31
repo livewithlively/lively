@@ -59,7 +59,7 @@ export const RECORD_DDL: readonly string[] = [
 --  · 변경안 = 판정 한 번(change_request). 에이전트는 후보와 변경안만 내고, 반영은 판정이 한다.
 --  · 판정이 반영될 때마다 판 번호가 하나 오른다(db_release → state_release). 결정과 그린 문서는 «어느 판을 보고»를 적는다.
 --  · 근거는 출처 좌표와 함께 남긴다(policy_note 의 source_kind · origin_ref · source_locator · source_id).
---  · 모르는 것을 행으로 남긴다(issuer_inquiry → open_question). 자리마다 열린 질문은 하나다.
+--  · 모르는 것을 행으로 남긴다(issuer_inquiry → open_question). 답은 물은 에이전트의 다음 실행에 전한다.
 --  · 정본은 표이고, 찾아 읽는 글은 표에서 그려 지식으로 올린다(agent_doc · agent_doc_line → record_doc · record_doc_line).
 --    그린 글의 줄 이름으로 표의 행을 되찾는다. 본문의 지문이 같으면 다시 올리지 않는다.
 --  · 답할 때 본 문서와 그때의 판을 남긴다(decision_ref · decision_belief).
@@ -363,7 +363,8 @@ CREATE TABLE IF NOT EXISTS belief_evidence (
   `CREATE INDEX IF NOT EXISTS belief_evidence_belief_idx ON belief_evidence (belief_id) WHERE status IN ('active','stale')`,
   `CREATE INDEX IF NOT EXISTS belief_evidence_candidate_idx ON belief_evidence (candidate_id) WHERE candidate_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS belief_evidence_source_idx ON belief_evidence (source_id) WHERE source_id IS NOT NULL`,
-  `-- 열린 질문: 자리마다 하나. 같은 것을 또 모르면 새로 만들지 않고 ask_count 를 올린다. 답이 오면 후보(origin human_statement)로 들어간다.
+  `-- 열린 질문: 같은 것을 또 모르면 새로 만들지 않고 ask_count 를 올린다. 답은 질문에 적고 물은 에이전트의 다음 실행에 전한다.
+--  옛 질문은 믿음의 자리(belief_id)에 붙어 있고 그 자리의 공개범위를 따른다. 새 질문은 자리 없이 자기 공개범위(visibility)를 쓴다(맨 아래 #6933).
 CREATE TABLE IF NOT EXISTS open_question (
   id            bigserial PRIMARY KEY,
   belief_id     bigint NOT NULL REFERENCES belief(id),
@@ -870,19 +871,39 @@ CREATE TABLE IF NOT EXISTS agent_feedback (
   delivered_at  timestamptz
 )`,
   `CREATE INDEX IF NOT EXISTS agent_feedback_agent_idx ON agent_feedback (agent_id, id DESC)`,
+  `-- #6933 — 믿음 · 원칙은 새로 쓰지 않는다(옛 기록은 읽는다). 질문은 믿음의 자리 없이 남기고, 답 · 뒤집은 이유는 피드백으로, 연결의 근거는 글로 적는다.
+--   구판은 belief_id 가 있는 것만 만들고 읽으므로 두 판이 함께 돌아도 서로의 행을 깨뜨리지 않는다.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'open_question'::regclass AND attname = 'belief_id' AND attnotnull) THEN
+    ALTER TABLE open_question ALTER COLUMN belief_id DROP NOT NULL;
+  END IF;
+END $$`,
+  `ALTER TABLE open_question ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'open' CHECK (visibility IN ('open','members'))`,
+  `ALTER TABLE open_question ADD COLUMN IF NOT EXISTS answer_md text`,
+  `ALTER TABLE open_question ADD COLUMN IF NOT EXISTS answered_by text`,
+  `ALTER TABLE agent_feedback ADD COLUMN IF NOT EXISTS question_id bigint REFERENCES open_question(id)`,
+  `ALTER TABLE agent_feedback ADD COLUMN IF NOT EXISTS decision_id bigint REFERENCES decision(id)`,
+  `ALTER TABLE goal_link ADD COLUMN IF NOT EXISTS basis_md text`,
+  `ALTER TABLE metric_link ADD COLUMN IF NOT EXISTS basis_md text`,
+  ...[["goal_link", "gl_causal_has_belief", "causal"], ["metric_link", "ml_hypothesis_has_belief", "hypothesis"]].map(([table, name, kind]) => `DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = '${table}'::regclass AND conname = '${name}' AND pg_get_constraintdef(oid) LIKE '%basis_md%') THEN
+    ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${name},
+      ADD CONSTRAINT ${name} CHECK (kind <> '${kind}' OR belief_id IS NOT NULL OR basis_md IS NOT NULL);
+  END IF;
+END $$`),
   `-- =====================================================================
 -- 설명
 -- =====================================================================
 COMMENT ON TABLE agent IS '에이전트 — 맡은 사업 목표 하나를 책임지는 주체. 대화와 자율 실행은 같은 에이전트의 두 실행 방식'`,
-  `COMMENT ON TABLE change_request IS '변경안 — 판정 한 번. 목적 · 목표치 · 계산법 · 경계 · 결정권 · 믿음 · 원칙은 변경안이 반영될 때만 바뀐다'`,
+  `COMMENT ON TABLE change_request IS '변경안 — 판정 한 번. 목적 · 목표치 · 계산법 · 경계 · 결정권 · 에이전트의 역할은 변경안이 반영될 때만 바뀐다. 믿음 · 원칙의 변경안은 옛 것만 있다'`,
   `COMMENT ON TABLE state_release IS '판 — 변경안이 반영될 때마다 하나씩. 결정과 그린 문서가 어느 판 기준인지 가린다'`,
   `COMMENT ON TABLE goal_profile IS '프로필 — KPI · OKR · 호신 칸리 같은 방식별 용어 · 개수 상한 · 주기 · 채점 규칙'`,
   `COMMENT ON TABLE goal IS '목적 — 이루려는 것(서술문)과 무엇을 보고 잘했다고 할지. 지표와 따로 둔다'`,
   `COMMENT ON TABLE metric IS '지표 — 무엇을 재려 하는가. 계산법이 바뀌어도 그대로'`,
   `COMMENT ON TABLE metric_def IS '계산법(판) — 지표를 실제로 어떻게 재는가. 지표마다 지금 쓰는 판 하나, 닫힌 판이 이력'`,
   `COMMENT ON TABLE goal_measure IS '목적에 붙은 지표 — 이 지표가 이 목적을 대리한다고 보는 근거와 목표치'`,
-  `COMMENT ON TABLE goal_link IS '목적 사이 연결 — 끌어냄 · 상위 측정이 하위 목적이 됨 · 기여 · 인과 가설'`,
-  `COMMENT ON TABLE metric_link IS '지표 사이 연결 — 계산식(사실) · 가설(믿음) · 짝(반대 효과를 재는 지표)'`,
+  `COMMENT ON TABLE goal_link IS '목적 사이 연결 — 끌어냄 · 상위 측정이 하위 목적이 됨 · 기여 · 인과 가설(근거는 basis_md, 옛 연결은 belief_id)'`,
+  `COMMENT ON TABLE metric_link IS '지표 사이 연결 — 계산식(사실) · 가설(근거는 basis_md, 옛 연결은 belief_id) · 짝(반대 효과를 재는 지표)'`,
   `COMMENT ON TABLE metric_point IS '관측 — 계산법 하나가 한 때에 낸 값과 변동 판정'`,
   `COMMENT ON TABLE boundary IS '경계 — 하면 안 되는 것. 부정문이나 최소 기준으로 적는다'`,
   `COMMENT ON TABLE decision_right IS '결정권(판) — 결정 유형별 층(금지 · 사전 승인 · 사후 검증 · 단독 결정)과 승인 · 감시 주체'`,
@@ -890,16 +911,16 @@ COMMENT ON TABLE agent IS '에이전트 — 맡은 사업 목표 하나를 책�
   `COMMENT ON TABLE decision_option IS '선택지 — 검토한 것과 버린 이유'`,
   `COMMENT ON TABLE decision_prediction IS '예상 — 실행 전에 적고 고치지 않는다. 수치 · 관찰할 신호 · 적지 않음'`,
   `COMMENT ON TABLE decision_outcome IS '결과 — 잰 방법 · 섞인 요인 · 그 결과가 행동 때문이었는지'`,
-  `COMMENT ON TABLE decision_belief IS '결정이 근거로 삼은 믿음 — 그때의 판을 가리킨다'`,
+  `COMMENT ON TABLE decision_belief IS '옛 기록 — 결정이 근거로 삼은 믿음의 그때 판. 새로 적지 않는다'`,
   `COMMENT ON TABLE decision_ref IS '결정할 때 본 것 — 넣어 준 것 · 꺼낸 것 · 검색으로 받은 것 · 인용한 것'`,
   `COMMENT ON TABLE decision_project IS '결정의 실행 — 프로젝트 · 태스크'`,
-  `COMMENT ON TABLE belief IS '믿음의 자리 — 질문 하나. 회사 공용'`,
-  `COMMENT ON TABLE belief_candidate IS '후보 — 근거에서 나온 주장. 채택되면 판이 되고, 기각도 이유와 함께 남는다'`,
-  `COMMENT ON TABLE belief_version IS '판 — 채택된 후보 하나. 자리마다 지금 판 하나, 닫힌 판이 이력. 틀린 것으로 닫힌 판도 계속 읽힌다'`,
-  `COMMENT ON TABLE belief_evidence IS '근거 — 원문 발췌 · 결정의 결과 · 사람의 말과 그 출처. 같은 뿌리의 근거는 한 번만 센다'`,
-  `COMMENT ON TABLE open_question IS '열린 질문 — 모르는 것. 자리마다 하나, 답이 오면 후보로 들어간다'`,
-  `COMMENT ON TABLE principle IS '원칙 — 에이전트가 일하는 방식. 에이전트별, 검증되면 전사로'`,
-  `COMMENT ON TABLE principle_case IS '원칙이 나온 경험 — 근거 · 반대 · 선례로 치지 않음'`,
+  `COMMENT ON TABLE belief IS '옛 기록 — 믿음의 자리(질문 하나). 새로 만들지 않고 읽는다. 판단 기준은 에이전트의 기억에 둔다'`,
+  `COMMENT ON TABLE belief_candidate IS '옛 기록 — 믿음의 후보. 대기 중인 것은 판정할 수 있고, 기각도 이유와 함께 남는다'`,
+  `COMMENT ON TABLE belief_version IS '옛 기록 — 채택된 믿음의 판. 자리마다 지금 판 하나, 닫힌 판이 이력. 틀린 것으로 닫힌 판도 계속 읽힌다'`,
+  `COMMENT ON TABLE belief_evidence IS '옛 기록 — 믿음의 근거. 원문 발췌 · 결정의 결과 · 사람의 말과 그 출처. 같은 뿌리의 근거는 한 번만 센다'`,
+  `COMMENT ON TABLE open_question IS '질문 — 에이전트가 모르는 것과 사람의 답. 답은 물은 에이전트의 다음 실행에 한 번 전한다'`,
+  `COMMENT ON TABLE principle IS '웍스 공통 원칙과 옛 에이전트 원칙의 승인 이력. 에이전트의 원칙은 고정 기억(knowledge_agent_memory)이 대신한다'`,
+  `COMMENT ON TABLE principle_case IS '옛 기록 — 원칙이 나온 경험 — 근거 · 반대 · 선례로 치지 않음'`,
   `COMMENT ON TABLE review IS '검토 — 목적 정하기 · 점검 · 채점 · 회고 · 감사'`,
   `COMMENT ON TABLE review_item IS '검토 안건 — 다룬 결정과 거기서 나온 변경안'`,
   `COMMENT ON TABLE assessment IS '판단 평가 — 재지 못하는 것의 평가 · 계산 점수의 보정 · 결정 과정의 평가'`,
@@ -908,7 +929,7 @@ COMMENT ON TABLE agent IS '에이전트 — 맡은 사업 목표 하나를 책�
   `COMMENT ON TABLE record_doc_line IS '줄 대응표 — 그린 문서의 줄 이름 → 표의 행'`,
   `COMMENT ON TABLE record_op IS '도구 호출 기록 — 같은 열쇠로 다시 부르면 처음의 응답을 돌려준다'`,
   `COMMENT ON COLUMN knowledge.drawn_from IS '이 지식은 표에서 그려 올린 사본이다 — 본문 · 제목은 여기서 고치지 않는다'`,
-  `COMMENT ON TABLE agent_feedback IS '피드백 — 사람이 에이전트에게 남긴 한마디. 다음 실행의 지시에 실린다'`,
+  `COMMENT ON TABLE agent_feedback IS '피드백 — 사람이 에이전트에게 남긴 말, 질문의 답(question_id), 결정을 뒤집은 이유(decision_id). 다음 실행의 지시에 한 번 실린다'`,
   `COMMENT ON COLUMN agent.tools IS '손발 — 실행이 쓸 수 있는 라이블리 도구(기본 기록 도구에 더한다). null 이면 그 앱 작업의 선언을 쓴다'`,
   `COMMENT ON COLUMN agent.routines IS '리듬 — 정기 실행 [{key, title, cron, task_md, enabled}]. 반영 때 정기 작업 행을 맞춘다'`,
 ];
@@ -964,4 +985,13 @@ export async function migrateAgentRequesters(pool: Pool): Promise<void> {
       THEN jsonb_build_array(jsonb_build_object('kind','all'),jsonb_build_object('kind','app','id',app_id))
       ELSE '[{"kind":"all"}]'::jsonb END
     WHERE requesters IS NULL`);
+}
+
+/** #6933 — 예상의 결과가 모두 적혔는데 시험한 믿음의 근거를 기다리느라 «결과 나옴» 으로 넘어가지 못한 옛 결정을 넘긴다.
+ *  판정 조건은 outcome_record 와 같다. 이미 넘어간 것은 다시 고치지 않으므로 여러 번 돌아도 같다. */
+export async function migrateMeasuredDecisions(pool: Pool): Promise<void> {
+  await pool.query(`UPDATE decision d SET status = 'measured', updated_at = GREATEST(d.updated_at, r.last)
+    FROM (SELECT p.decision_id, max(o.measured_at) AS last FROM decision_prediction p LEFT JOIN decision_outcome o ON o.prediction_id = p.id
+           WHERE p.kind <> 'none' GROUP BY p.decision_id HAVING count(*) = count(o.id)) r
+    WHERE r.decision_id = d.id AND d.status IN ('decided','executing','awaiting_result')`);
 }
