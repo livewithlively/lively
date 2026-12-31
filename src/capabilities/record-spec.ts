@@ -172,7 +172,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_list", tool: "agent_list", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents" },
     title: "에이전트 목록",
-    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다.",
+    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다. 관리자에게는 구성원 신원으로 옮기기 전의 참조 건수(legacy_identity: 구성원이 없는 에이전트 · 예전 담당 앱이 적힌 에이전트 · 앱 토큰으로 돈 작업)도 준다.",
     input: {
 
     },
