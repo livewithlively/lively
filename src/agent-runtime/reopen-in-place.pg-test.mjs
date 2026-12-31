@@ -98,8 +98,8 @@ const deaf={read:()=>{ throw Error("바쁩니다"); }}, later=o=>{ let n=0; retu
 
 let n=0;
 /** 그 컴퓨터에서 도는 세션. phase가 null이면 훅이 이 서버에 알린 것이 없다. cols는 행에 적을 값, seen은 목록에 실릴 값이다. */
-async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true}={}) {
-  const id=`box-${P}-${++n}`, conv=randomUUID(), s={id,conv,c};
+async function live(c,{phase=busy(),cols={},seen={},said={},recorded=true,id=`box-${P}-${++n}`}={}) {
+  const conv=randomUUID(), s={id,conv,c};
   const v={owner:P,harness:"claude",node_id:c.id,claude_session_id:conv,root_key:"shared",subpath:folder,kind:"human",created:1,...cols};
   if (v.owner) await sql(`INSERT INTO org_session_state(id,${Object.keys(v).join()}) VALUES ($1,${Object.keys(v).map((_,i)=>"$"+(i+2)).join()})`,[id,...Object.values(v)]);
   if (recorded) await appendSessionLog({nodeId:c.id,sessionId:conv,atOffset:0,data:Buffer.from('{"type":"user"}\n'),harness:"claude",owner:P});
@@ -912,6 +912,16 @@ try {
         await shelve({id:next,c:pc}); const again=await open(next); assert.equal(input(again).resume,prepared); assert.equal(input(again).flags["--model"],undefined,"일한 다음에는 기록을 따른다");
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+  });
+  test("N64 이번 요청에만 적용할 답변 방식은 그 요청과 함께 한 번만 보내고, 다음 요청이나 대화의 설정에 남기지 않는다",async()=>{
+    const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js");
+    const pc=await computer(P+"-once"), s=await live(pc,{phase:null,cols:{dir:"/w"},id:"box-"+P+"-"+randomBytes(4).toString("hex")}), say=(text,o={})=>press("POST","sessions/"+s.id+"/prompt",{text,...o});
+    const before=JSON.stringify(await readPreferences(s.id,P)), sent=()=>heard(s,"sendKeys").map(h=>h.args.text);
+    await say("매출을 정리해 주세요",{request_settings:{response:"표로 답해 주세요"}}); await say("한 달 더 보태 주세요"); await say("다시 표로",{request_settings:{response:"  "}});
+    assert.deepEqual(sent(),["매출을 정리해 주세요\n\n[이번 요청에만 적용할 답변 방식]\n표로 답해 주세요","한 달 더 보태 주세요","다시 표로"]);
+    assert.equal(JSON.stringify(await readPreferences(s.id,P)),before,"대화에 저장한 답변 방식은 그대로다");
+    for (const [text,settings,why] of [["  ",{response:"짧게"},/요청문을 함께 입력/],["물음",{response:"가".repeat(501)},/./],["물음",{tools:["write"]},/./]]) await assert.rejects(say(text,{request_settings:settings}),why);
+    assert.equal(sent().length,3,"잘못 적은 설정으로는 요청을 보내지 않는다");
   });
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");

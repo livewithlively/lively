@@ -36,6 +36,8 @@ const until = async (what, ok, ms = 12_000) => { for (const end = Date.now() + m
 const clean = async () => {
   await sql("DELETE FROM session_run WHERE owner=$1", [P]);
   await sql("DELETE FROM source WHERE fields->>'entry_session' LIKE $1", [`box-${P}-%`]);
+  await sql("DELETE FROM org_cron WHERE created_by=$1", [P]);
+  await sql("DELETE FROM org_agent_run WHERE requester_member=$1", [P]); await sql("DELETE FROM org_task WHERE requester=$1", [P]);
   for (const [t, c] of [["session_entry", "owner"], ["org_session_state", "owner"], ["project", "folder"], ["org_node", "owner_member"], ["auth_token", "user_id"], ["org_member", "id"]])
     await sql(`DELETE FROM ${t} WHERE ${c}=$1`, [t === "project" ? "project/" + P : P]);
 };
@@ -175,6 +177,33 @@ try {
       await until("모두 끝", async () => (await s.states()) === "schedule:done,web:done");
     }),
   ]);
+  // 아래 둘은 시계를 돌리므로 따로 돈다. 다른 예약은 꺼 두어 이 시험이 실행하지 않게 한다.
+  await sql("UPDATE org_cron SET enabled=false");
+  const { runCronById, runSchedulerTickOnce } = await import(D + "/scheduler/engine.js"), { visibleSessionRuns } = await import(D + "/capabilities/session-runs.js");
+  const cron = (id, action, params) => sql("INSERT INTO org_cron(id,label,action,params,interval_sec,enabled,created_by,updated_by) VALUES ($1,'시험',$2,$3::jsonb,86400,true,$4,$4)", [id, action, JSON.stringify(params), P]);
+  const history = async (filter) => (await visibleSessionRuns({ userId: P, scopes: [], projects: [] }, filter)).runs.map((r) => [r.source, r.authority, r.invocation]);
+  /** [지금 실행]으로 한 번, 정해 둔 때가 되어 한 번 돈다. */
+  const both = async (id, source, seen, done) => {
+    const now = await runCronById(id); assert.equal(now.status, "ok", JSON.stringify(now));
+    assert.deepEqual(await seen(), [[source, "schedule", "manual"]], "단추로 시작한 실행은 직접 실행이다");
+    await done?.();
+    await sql("UPDATE org_cron SET last_run_at=now()-interval '2 days', next_run_at=now()-interval '1 day' WHERE id=$1", [id]); await runSchedulerTickOnce();
+    await until("예약된 때의 실행", async () => (await seen()).length === 2);
+    assert.deepEqual(await seen(), [[source, "schedule", "schedule"], [source, "schedule", "manual"]], "정해 둔 때의 실행은 예약이고 앞의 기록은 그대로다");
+    await until("일정 마침", async () => (await sql("SELECT claim_id FROM org_cron WHERE id=$1", [id]))[0].claim_id === null);
+    await sql("DELETE FROM org_cron WHERE id=$1", [id]);
+  };
+  await test("대화에 보내는 예약을 [지금 실행]하면 이력의 계기는 직접 실행이고, 정해 둔 때에 돌면 예약이다", async () => {
+    const s = await box(), id = P + "-talk";
+    await cron(id, "agent_inject", { session: s.id, prompt: "오늘 할 일을 정리해 주세요", requester: P });
+    await both(id, "schedule", () => history({ session: s.id }));
+  });
+  await test("새로 띄워 맡기는 예약도 같다", async () => {
+    const id = P + "-task";
+    await cron(id, "agent_headless", { prompt: "어제 자료를 정리해 주세요", harness: "claude", requester: P });
+    // 앞 차례가 끝나지 않으면 다음 차례는 쉰다. 컴퓨터가 없는 시험이라 끝난 것으로 적는다.
+    await both(id, "delegate", () => history({ source: "delegate" }), () => sql("UPDATE org_task SET status='done' WHERE requester=$1", [P]));
+  });
 } finally {
   ws?.terminate();
   await clean().catch(() => {});
