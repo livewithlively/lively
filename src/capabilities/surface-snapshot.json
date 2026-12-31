@@ -5934,7 +5934,7 @@
   "rest": [
    "POST /api/ui/run-settings/preview"
   ],
-  "input_hash": "43bf17eb649be02b"
+  "input_hash": "e7a9351a7899b165"
  },
  {
   "name": "session_assets_set",
@@ -5944,7 +5944,7 @@
   "rest": [
    "POST /api/ui/terminal/session-assets"
   ],
-  "input_hash": "57e9c2dfd9a7d350"
+  "input_hash": "3ce031e108a5eed0"
  },
  {
   "name": "session_create",
@@ -5954,7 +5954,7 @@
   "rest": [
    "POST /api/ui/sessions/create"
   ],
-  "input_hash": "77c7249d566386e4"
+  "input_hash": "0a84d1c99306f838"
  },
  {
   "name": "agent_memory_history",
@@ -6855,7 +6855,7 @@
   "rest": [
    "POST /api/ui/org/agent-record"
   ],
-  "input_hash": "e9db00b0d970c079"
+  "input_hash": "017d1d3d24bff6c4"
  },
  {
   "name": "org_record_session_apply_set",

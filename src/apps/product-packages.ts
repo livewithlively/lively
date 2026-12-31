@@ -21,6 +21,11 @@ export function isRequiredProduct(app:Pick<Registration,"id"|"source">):boolean 
   return isBuiltinSource(app.source) && PRODUCT_PACKAGES.some(p=>p.key===app.id && p.install==="required");
 }
 
+/** 필수 앱은 끄지 않는다. 앱을 묶기 전에 꺼 둔 값이나 설치 중·실패한 상태로 세션·지식·프로젝트의 화면과 도구를 닫지 않는다. */
+export function productStopped(app: Registration): boolean {
+  return !isRequiredProduct(app) && (!app.enabled || app.status !== "active");
+}
+
 export function optionalAtInstall(id: string): boolean {
   // 브라우저 설치가 로그인 정보 접근을 켜지 않는다.
   return id === "passwords" || id === "previews" || packageOf({ kind: "builtin", id })?.install === "optional";
@@ -31,16 +36,17 @@ export function productStates(rows: readonly Registration[],
   const byId = new Map(rows.filter(a => isBuiltinSource(a.source)).map(a => [a.id, a]));
   const on = (id: string) => {
     const app = byId.get(id);
-    if (app && (!app.enabled || app.status !== "active")) return false;
+    if (app && productStopped(app)) return false;
     if (!app && optionalAtInstall(id) && flags.optionalOff) return false;
     if (id === "passwords") return flags.vault;
-    if (id === "agent-record") return flags.agentRecord;
     if (id === "agile") return flags.agile;
     return true;
   };
   return PRODUCT_PACKAGES.map(product => {
     const enabled = on(product.key);
     const modules = Object.fromEntries(product.aliases.map(id => [id, enabled && on(id)]));
+    // 에이전트를 끈 값은 담당 화면에만 적용한다. 같은 앱의 세션·지난 세션·자동화는 계속 연다. 예전에 앱 등록부에서 끈 값도 같다.
+    if (product.key === "agent-record") modules.agents = flags.agentRecord && byId.get(product.key)?.enabled !== false;
     return { id: product.key, enabled, modules, install: product.install };
   });
 }

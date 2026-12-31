@@ -77,7 +77,7 @@ export function rendererOwner(id: string, route: string): string {
 
 const modules = new Map([
   ['context', 'distill'], ['terminal', 'ai-session'], ['sessions', 'ai-session'],
-  ['agents', 'agent-record'], ['knowledge', 'company-brain'], ['projects2', 'projects'],
+  ['knowledge', 'company-brain'], ['projects2', 'projects'],
 ]);
 
 // 구판 /me 응답에서는 기존 메뉴 권한과 개별 스위치를 따른다. 개발 미리보기는 서버가 명시한 경우만 허용한다.

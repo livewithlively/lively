@@ -66,6 +66,7 @@ async function run() {
         { name:'reports.post', title:'보고서 쓰기', app:'reports', write:true, consent:true },
         { name:'helper.read', title:'도우미', app:'helper', write:false, consent:false },
         { name:'mail.read', title:'메일 읽기', app:'mail', write:false, consent:true },
+        { name:'browser_tabs', title:'탭 목록', app:'browser', write:false },
       ], next:30 });
     }
     if (path === '/api/ui/run-settings') {
@@ -75,8 +76,10 @@ async function run() {
     if (path === '/api/ui/terminal/session-assets') {
       catalogs.push(new URL(input, location.href).searchParams);
       if (mode === 'catalog-denied') return reply({}, 403);
-      return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }], assets: [
+      return reply({ harness: 'codex', apps: [{ id: 'reports', title: '보고서', version: '1' }, { id: 'browser', title: '웹 브라우저' }],
+        product_apps: [{ id: 'company-brain', title: '컴퍼니 브레인' }, { id: 'browser', title: '웹 브라우저' }], assets: [
         { kind: 'skill', source: 'app:reports', id: 'summarize', label: '요약', supported: true },
+        { kind: 'skill', source: 'workspace', id: 'chrome-ops', label: '브라우저 조작', supported: true, provider: 'browser' },
         ...(mode.startsWith('paired') ? [
           { kind: 'skill', source: 'workspace', id: 'summarize', label: '웍스 요약', supported: true, pairedHook: 'notice' },
         ] : []),
@@ -219,7 +222,13 @@ async function run() {
   check(catalogs[0].get('harness') === 'codex' && catalogs[0].get('agent_key') === 'reviewer', '고른 AI와 담당으로 실행 목록 요청');
   change('이번 대화의 스킬', 'pick');
   check(!control('스킬 · 요약'), '연결되지 않은 앱의 스킬은 고르지 못함');
+  check(!!control('스킬 · 브라우저 조작') && !control('앱 · 컴퍼니 브레인'), '기본값에서는 기본 앱의 스킬을 함께 제공');
   change('이번 대화의 앱', 'pick');
+  check(['컴퍼니 브레인', '웹 브라우저'].every(name => control('앱 · ' + name)?.checked) && !control('앱 · 보고서').checked &&
+    control('앱 · 웹 브라우저').closest('label').textContent.includes('기본 앱') &&
+    document.querySelectorAll('[aria-label="앱 · 웹 브라우저"]').length === 1, '켜진 기본 앱은 고르지 않아도 켜진 상태로 한 번만 표시');
+  control('앱 · 웹 브라우저').click();
+  check(!control('앱 · 웹 브라우저').checked && !control('스킬 · 브라우저 조작'), '이 대화에서 끈 기본 앱의 스킬은 고를 수 없음');
   control('앱 · 보고서').click();
   control('스킬 · 요약').click();
   change('이번 대화의 훅', 'pick');
@@ -254,6 +263,8 @@ async function run() {
     '동의하지 않은 앱 도구는 동의가 필요함을 안내하며 선택 불가');
   check(found('mail.read').disabled && found('mail.read').closest('label').textContent.includes('연결'),
     '앱을 직접 선택한 경우 연결 목록 밖의 앱 도구는 선택 불가');
+  check(found('browser_tabs').disabled && found('browser_tabs').closest('label').textContent.includes('이 대화에서 끈 앱'),
+    '이 대화에서 끈 기본 앱의 도구는 선택 불가');
   found('knowledge_search').click();
   found('reports.post').click();
   control('라이블리 도구 다음 결과').click();
@@ -287,6 +298,7 @@ async function run() {
   check(sent[0].session_assets.apps.join(',') === 'reports' && sent[0].session_assets.skills.join(',') === 'summarize' &&
     sent[0].session_assets.hooks.join(',') === 'required' && sent[0].session_assets.commands.length === 0 &&
     !('subagents' in sent[0].session_assets), '필수 항목, 선택, 모두 해제, 기본값을 구분');
+  check(sent[0].session_assets.apps_off.join(',') === 'browser', '이 대화에서 끈 기본 앱만 따로 전달');
   check(sent[0].session_assets.tools.join(',') === 'knowledge_search,reports.post' && !JSON.stringify(localStorage).includes('knowledge_search'),
     '직접 선택한 도구 이름만 세션 요청에 포함하고 브라우저 기억에는 남기지 않음');
   check(select.value === 'reviewer' && draft.value === '초안 유지' && savedDraft === draft.value && !location.hash,

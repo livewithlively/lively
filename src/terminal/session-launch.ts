@@ -359,7 +359,12 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
   checkOpening(user, input);
   if (user.sessionCredential) {
     const {assertChildScope}=await import("../agent-runtime/session-settings.js");
-    await assertChildScope(user,input.sessionAssets);
+    const scope=await assertChildScope(user,input.sessionAssets);
+    // 앱 전용 대화는 기본 앱의 도구를 받지 않는다.
+    if (scope.apps_off?.length && !input.appId) {
+      input.sessionAssets = scope;
+      checkOpening(user, input);
+    }
   }
   // 태스크·첨부를 반영한 뒤 노드와 중앙이 갈라지기 전에 한 번만 적용한다.
   if (input.requestSettings) {

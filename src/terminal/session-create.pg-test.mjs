@@ -333,5 +333,29 @@ await flowTest("sessioncreate", async ({ chk,T1,withTenant }) => {
       await sql("UPDATE agent SET stage='working' WHERE key='agent-b'");
       chk("복귀를 마친 보관 세션에 일반 변경을 다시 허용하지 않는다",await change("agent-b").then(()=>false,e=>e.status===403));
     }
+    {
+      const {listProductsOff}=await at("apps/session-apps.js");
+      const inside=async session=>inT(async()=>verifyDbToken(await mintSessionMcpToken("alpha",session)));
+      const toolsOf=async session=>{const caller=await inside(session);return inT(()=>sessionToolFilter(caller));};
+      const pick={apps:["project-files"]};
+      await ask({session_assets:pick});
+      const usual=await toolsOf(openings.at(-1).id);
+      chk("설치 앱을 골라 연 새 대화에서도 켜진 기본 앱의 도구를 쓴다",
+        usual("knowledge_get") && usual("project_get_v6") && usual("store_query","project-files") && !usual("store_query","other"));
+      const parsed=route.parse({body:{...body,session_assets:{...pick,apps_off:["projects"]}}});
+      await inT(()=>create.handler(parsed,user));
+      const narrowed=openings.at(-1).id, limited=await toolsOf(narrowed);
+      chk("새 대화를 열 때 끈 기본 앱만 그 대화에서 빠진다",
+        limited("knowledge_get") && !limited("project_get_v6") && limited("store_query","project-files") &&
+        (await inT(()=>listProductsOff(narrowed))).join()==="projects");
+      const parent=await inside(narrowed);
+      await inT(()=>create.handler({...body,session_assets:pick},parent,{session:narrowed}));
+      const child=openings.at(-1).id;
+      chk("그 대화의 AI가 연 새 대화에서도 끈 앱은 꺼져 있다",child!==narrowed && !(await toolsOf(child))("project_get_v6") &&
+        (await inT(()=>listProductsOff(child))).join()==="projects");
+      const total=openings.length;
+      const rejected=await ask({harness:"cursor",session_assets:{apps_off:["projects"]}}).then(()=>200,e=>e.status);
+      chk("대화별로 도구를 제한할 수 없는 실행 도구에서는 끈 앱을 무시하고 열지 않는다",rejected===400 && openings.length===total,rejected);
+    }
   } finally {await close();}
 });

@@ -1,10 +1,10 @@
 import { sessionChoice, type SelectSession } from '../session-choice.js';
 // 코어가 제공하는 앱 속성. 같은 이름의 화면과 설치 앱을 구분한다. 담당 변경은 별도의 확인 창에서만 한다.
 import { api, el, state } from '../core.js';
-import { changeAppEnabled } from '../app-impact.js';
+import { changeAppEnabled, changeModule, type AppModule } from '../app-impact.js';
 import { rendererOwner, scopedTrash, trashEntry } from '../lib/product-routes.js';
 import { INSTALLED_RECENT_PREFIX, isInstalledRecentKey } from '../lib/rail-lit.js';
-import { button, dialog, fold, group, loading, none, notice, row, search, status, value, when } from '../settings-ui.js';
+import { button, dialog, fold, group, loading, none, notice, row, search, status, tag, value, when } from '../settings-ui.js';
 import type { CtxRow } from './ctx-menu.js';
 import { routeKey } from './tabs.js';
 import { recommendedAgents, type Recommendation } from './app-recommendations.js';
@@ -43,6 +43,8 @@ export interface AppProperties extends AppSummary {
   has_server?: boolean;
   enabled?: boolean;
   can_toggle?: boolean;
+  /** 앱 안에서 따로 켜고 끄는 기능. can은 지금 바꿀 수 있는 동작이다. */
+  modules?: AppModule[];
   running: boolean | null;
   error: string | null;
   checked_at: string | null;
@@ -185,6 +187,15 @@ function propertyGroup(p: AppProperties, group: AppProperties['groups'][number],
   return [row('', { wide: true }, search('불러온 목록에서 찾기', draw)), list, next];
 }
 
+function moduleRow(app: AppProperties, m: AppModule, signal: AbortSignal, reload: () => Promise<void>): HTMLElement {
+  const word = m.can === 'enable' ? '켜기' : '끄기';
+  const admin = (state.me?.scopes || []).includes('admin');
+  return row(m.title, null, status(m.enabled ? '켜짐' : '꺼짐', m.enabled ? 'ok' : ''), m.can ? button(word, async (b) => {
+    const current = () => b.isConnected && !signal.aborted;
+    if (await changeModule(rendererOwner(app.id, ''), m, current) && current()) await reload();
+  }, '', { label: m.title + ' ' + word }) : !m.enabled && !admin ? tag('관리자만 켤 수 있음') : null);
+}
+
 function render(p: AppProperties, navigate: (href: string) => void, signal: AbortSignal, choose: SelectSession, label: string, reload: () => Promise<void>): HTMLElement {
   const settings = p.enabled !== false && settingsRoute(p.settings);
   const scope = p.origin === 'builtin' && p.kind === 'installed' ? scopedTrash(p.id) : null;
@@ -209,6 +220,7 @@ function render(p: AppProperties, navigate: (href: string) => void, signal: Abor
       p.checked_at ? row('마지막 확인', null, when(p.checked_at), manage ? button('새로고침', reload) : null) : null,
       trash ? row(trash.name, null, button('열기', () => navigate(trash.href), '', { label: trash.name + ' 열기' })) : null),
     p.error ? notice('bad', p.error) : null,
+    group('기능', null, (p.modules || []).map(m => moduleRow(p, m, signal, reload))),
     recommendations, sections.length ? sections : recommendations ? null : none('표시할 항목이 없습니다.'));
 }
 

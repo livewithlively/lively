@@ -32,12 +32,12 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
     const issue = async (id, who = memberId) => ({
       id, hookToken: await mintSessionHookToken(who, id), mcpToken: await mintSessionMcpToken(who, id),
     });
-    const start = async (id, name, runtime = harness, hookNames = [name], tools = ["store_query"]) => {
+    const start = async (id, name, runtime = harness, hookNames = [name], tools = ["store_query"], off) => {
       await sql(`INSERT INTO org_session_state(id,owner,label,dir) VALUES ($1,$2,$1,'/tmp')`, [id, memberId]);
       const preissued = await issue(id);
       const plan = { sessionId: id, revision: "r1", workspaceId: A.id, agentKey: null,
         settings: { values: { hooks: hookNames ?? undefined, skills: name === "alpha" ? ["app:alpha/alpha-greet"] : [], apps: [name], tools } } };
-      const scope = await prepareSessionAssets({ plan, runId: "session:" + id, preissued, memberId, harness: runtime });
+      const scope = await prepareSessionAssets({ plan, runId: "session:" + id, preissued, memberId, harness: runtime, off });
       const hook = await verifyDbToken(preissued.hookToken), mcp = await verifyDbToken(preissued.mcpToken);
       assert.equal(hook.sessionCredential.sessionId, id);
       assert.equal(mcp.sessionCredential.purpose, "mcp");
@@ -196,11 +196,14 @@ await withAppTestDb(async ({ A, B, withTenant, owner, sql }) => {
         assert.equal(rest(name),false,name);
       await sql(`INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled,version)
         VALUES ('knowledge-recall','소환','UserPromptSubmit','all',$1,$2,true,1)`,[body,hash]);
-      // 브레인을 선택하지 않은 대화에서 이름만 적으면 사용할 수 없다. 독립적인 웍스 배정이 있을 때만 허용한다.
-      await assert.rejects(start("box-one-3100400d","alpha",harness,["knowledge-recall"],[]),e=>e?.status===400);
+      // 앱을 따로 고른 대화에서도 켜진 브레인의 소환을 쓴다. 이 대화에서 브레인을 끄면 독립적인 웍스 배정이 있을 때만 허용한다.
+      const usual = await start("box-one-3100400c","alpha",harness,["knowledge-recall"],[]);
+      assert.equal((await sessionToolFilter(usual.hook,"rest"))("knowledge_recall"),true);
+      const off=["company-brain"];
+      await assert.rejects(start("box-one-3100400d","alpha",harness,["knowledge-recall"],[],off),e=>e?.status===400);
       await sql(`INSERT INTO org_harness_rule(asset_kind,asset_id,subject_kind,subject_id,rule)
         VALUES('hook','knowledge-recall','member',$1,'on')`,[memberId]);
-      const recall = await start("box-one-3100400e","alpha",harness,["knowledge-recall"],[]);
+      const recall = await start("box-one-3100400e","alpha",harness,["knowledge-recall"],[],off);
       const live = await sessionToolFilter(recall.hook,"rest");
       assert.equal(live("knowledge_recall"),true);
       assert.equal(live("session_project_context"),false);

@@ -15,13 +15,14 @@ import { appMcpExecutor } from "./app-mcp-executors.js";
 import { parseAppManifest } from "./manifest.js";
 import { resolveGrant } from "./grant.js";
 import { isBuiltinSource } from "./store-ddl.js";
-import { productAssetIds,productToolOwner } from "./provider.js";
+import { productAssetIds,productAssetOwner,productToolOwner } from "./provider.js";
+import { productAccess,productPick,type ProductPick } from "./product-access.js";
 import { PRODUCT_PACKAGES } from "./product-packages.js";
 import { logAppPermission } from "../org/store/app-permission-log.js";
 
 type Agent = { id:number|string; key:string; member_id:string|null; stage:string };
-type Approval = { id:string; agent:string; release:string; kind?:"product"; mode?:"off"|"limit"; tools?:string[]; assets?:string[]; reason?:string };
-type Stored = { app_id:string; approved:Approval|null; revoked:boolean };
+type Approval = ProductPick & { id:string; agent:string; release:string; kind?:"product"; reason?:string };
+type Stored = { app_id:string; approved:Approval|null; revoked:boolean; installation:string|null };
 export type AssignmentGrant = {app_id:string; scopes:string[]; tools:string[]; assignment:Approval};
 type Edit = ProductAccessEdit & { revision:string; app:string; release:string; allow:boolean; reason:string };
 export type AssignedTool = { name:string; title:string; write:boolean };
@@ -49,6 +50,7 @@ async function memberOf(a:Agent) {
 async function approvals(member:string,db?:PoolClient) {
   if (!member) return [];
   const result = await (db??itemsPool).query<Stored>(`SELECT app_id, g.agent_assignment AS approved,
+    extract(epoch FROM (g.agent_assignment->>'installed')::timestamptz)::text AS installation,
     revoked_at IS NOT NULL AS revoked FROM org_agent_app_grant g WHERE member_id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR} ORDER BY app_id`
     +(db?" FOR UPDATE":""),[member]);
   return result.rows;
@@ -100,6 +102,7 @@ async function productMenu(member:Awaited<ReturnType<typeof memberOf>>) {
   const [can,hidden,overrides]=await Promise.all([grantableTools(),gatedOffToolNames(),listBuiltinOverrides()]);
   const as=member ? {grants:memberGrants(member),scopes:effectiveScopes(member)}:null;
   // 실제로 실행에 배정할 수 있는 도구만 제시한다. 관리·동의·실행 제어 자체는 이 화면에서 바꿀 수 없다.
+  const known=new Set(toolCandidates().map(t=>t.name));
   const menu=toolCandidates().filter(t=>can.has(t.name) && !ALWAYS_TOOLS.includes(t.name) &&
     !hidden.has(t.name) && (overrides.get(t.name)??t.defaultExposed) && as && permits(as,t.scope??null,t.need??null));
   return (app:string)=>{
@@ -108,7 +111,11 @@ async function productMenu(member:Awaited<ReturnType<typeof memberOf>>) {
       const [kind,id]=key.split(":");
       return {kind,id,title:id};
     });
-    return {tools,assets};
+    const provides=(key:string)=>{
+      const cut=key.indexOf(":");
+      return cut<0 ? known.has(key) && productToolOwner(key)===app : productAssetOwner(key.slice(0,cut),key.slice(cut+1))===app;
+    };
+    return {tools,assets,provides};
   };
 }
 
@@ -133,26 +140,13 @@ export async function agentAppsForAdmin(key:string) {
   });
   const menu=await productMenu(member);
   const products=installed.filter(item=>productOf(item) && item.visibility==="all").map(item=>{
-    const {tools,assets}=menu(item.id);
-    const setting=live.get(item.id)?.approved;
-    const choice=setting?.agent===key && setting.kind==="product" ? setting : null;
-    const release=appToolRelease(item,false), available=!!member && eligibleProduct(item);
-    const stale=!!choice && choice.mode!=="off" && choice.release!==release;
-    const disabled=!available || choice?.mode==="off" || stale;
-    const reason=stale ? "앱이 바뀌었습니다. 사용할 판과 기능을 다시 확인해 주세요." :
-      !available ? "설치 상태와 담당 에이전트를 확인해 주세요." : choice?.reason;
-    return {id:item.id,title:item.title,release,builtin:true,inherited:!choice,allowed:!disabled,available,stale,
-      permissions:{scopes:[],tools:[]},tools,assets,disabled,reason,
-      selected_tools:choice?.tools ?? tools.map(t=>t.name),selected_assets:choice?.assets ?? assets.map(t=>t.kind+":"+t.id)};
+    const given=live.get(item.id), setting=given?.approved;
+    const pick=setting?.agent===key && setting.kind==="product" ? setting : null;
+    return {id:item.id,title:item.title,release:appToolRelease(item,false),builtin:true,permissions:{scopes:[],tools:[]},
+      ...productAccess({...menu(item.id),pick,available:!!member && eligibleProduct(item),
+        sameInstall:given?.installation===item.installation})};
   });
   return {agent:key,revision:revisionOf(a,stored),editable:!!member || apps.some(x=>x.stale),apps:[...products,...apps]};
-}
-
-function checkedNames(requested:string[]|undefined,available:string[]) {
-  const given=requested??available, known=new Set(available);
-  if(given.some(n=>!known.has(n)) || new Set(given).size!==given.length)
-    throw new HttpError(400,"이 앱에 속하고 담당에게 허용된 기능만 선택해 주세요.");
-  return given;
 }
 
 // 설정 화면에서 확인한 개별 판만 허용한다. 동시에 눌러도 먼저 적용한 기록을 덮지 않는다.
@@ -180,14 +174,11 @@ export async function setAgentApp(key:string,i:Edit,by:string) {
     }
     const m=await memberOf(a);
     if(!m) throw conflict();
-    let choice:Pick<Approval,"kind"|"mode"|"tools"|"assets">={};
+    let choice:ProductPick & {kind?:"product"}={};
     let grant:{tools:string[];scopes:string[]} | null;
     if (product) {
       if (i.allow && !eligibleProduct(item)) throw conflict();
-      const offered=(await productMenu(m))(item.id);
-      choice={kind:"product",mode:i.allow?"limit":"off",
-        tools:i.allow?checkedNames(i.tools,offered.tools.map(t=>t.name)):[],
-        assets:i.allow?checkedNames(i.assets,offered.assets.map(t=>t.kind+":"+t.id)):[]};
+      choice={kind:"product",...productPick(i,(await productMenu(m))(item.id))};
       // 제품 기능의 선택은 앱 토큰의 권한, 도구, 조직 동의 어느 것도 추가하지 않는다.
       grant={scopes:[],tools:[]};
     } else {

@@ -79,3 +79,58 @@ await checkScreen('공통 속성에서 앱 사용 변경', [
     '다시 켜면 하나의 실행 타일만 남음');
   click(panel(), '닫기'); UI.closeLaunchpad();
 });
+
+await checkScreen('앱 안의 기능을 다시 켜기', [
+  "export { state } from './web/core.ts'",
+  "export { openAppProperties } from './web/v2/app-properties.ts'",
+].join(';'), async ({ wait, check, click, reply }) => {
+  let on = false, denied = false, scopes = ['admin'];
+  const writes = [], changes = [];
+  const me = () => ({ userId: 'owner', scopes, agent_record: on, agile: true, vault: false, product_apps: [
+    { id: 'agent-record', enabled: true, modules: { archive: true, agents: on } },
+  ] });
+  UI.state.me = me();
+  window.addEventListener('lively:app-enabled', event => changes.push(event.detail));
+  window.fetch = async (url, options) => {
+    const u = new URL(url, location.href);
+    if (u.pathname === '/api/ui/me') return reply(me());
+    if (u.pathname === '/api/ui/app-properties') return reply({ id: 'agent-record', kind: 'installed', title: '에이전트', status: 'active',
+      enabled: true, can_toggle: false, origin: 'builtin', version: '1', session_id: null, groups: [],
+      modules: [{ id: 'agents', title: '담당 에이전트와 업무', enabled: on, ...(!on && scopes.includes('admin') ? { can: 'enable' } : {}) }] });
+    if (options?.method === 'POST') {
+      writes.push([u.pathname, JSON.parse(options.body)]);
+      if (denied) return reply({ error: '거절' }, 403);
+      on = true;
+      return reply({ enabled: true, changed: true, app: 'unchanged' });
+    }
+    return reply({}, 404);
+  };
+  const panel = () => document.querySelector('.st-dbx[aria-label="앱 속성"]');
+  const confirm = () => document.querySelector('.st-ask');
+  const op = () => panel().querySelector('[aria-label="담당 에이전트와 업무 켜기"]');
+  const line = () => [...panel().querySelectorAll('.st-rw')].find(r => r.textContent.includes('담당 에이전트와 업무'))?.textContent || '';
+  const poll = async test => { for (let i = 0; i < 35 && !test(); i++) await wait(20); };
+  const open = async () => { UI.openAppProperties({ kind: 'installed', id: 'agent-record' }, null); await poll(() => panel()?.querySelector('.st-rw')); };
+  scopes = [];
+  UI.state.me = me();
+  await open();
+  check(line().includes('꺼짐') && line().includes('관리자만 켤 수 있음') && !op(), '구성원에게는 상태와 켤 수 있는 사람만 표시');
+  click(panel(), '닫기'); await poll(() => !panel());
+  scopes = ['admin'];
+  UI.state.me = me();
+  await open();
+  check(op() && !panel().querySelector('[aria-label="담당 에이전트와 업무 끄기"]') && !line().includes('관리자만'), '관리자는 꺼 둔 기능을 켤 수 있음');
+  click(panel(), '담당 에이전트와 업무 켜기'); await poll(confirm);
+  click(confirm().querySelector('.st-dft'), '취소'); await poll(() => !confirm() && !op().disabled);
+  check(!writes.length && !on, '취소하면 저장하지 않음');
+  denied = true;
+  click(panel(), '담당 에이전트와 업무 켜기'); await poll(confirm); click(confirm(), '켜기'); await poll(() => writes.length === 1 && !op().disabled);
+  check(!changes.length && op() && UI.state.me.agent_record === false, '거절되면 꺼진 상태를 유지');
+  denied = false;
+  click(panel(), '담당 에이전트와 업무 켜기'); await poll(confirm); click(confirm(), '켜기'); await poll(() => line().includes('켜짐'));
+  check(JSON.stringify(writes.at(-1)) === '["/api/ui/org/agent-record",{"enabled":true}]', '관리자 설정의 저장 창구로만 보냄');
+  check(line().includes('켜짐') && !op(), '켠 뒤에는 바꿀 동작을 표시하지 않음');
+  check(UI.state.me.agent_record === true && UI.state.me.product_apps[0].modules.agents === true && UI.state.me.agile === true && UI.state.me.vault === false,
+    '새로 고치지 않아도 현재 권한을 갱신');
+  check(changes.length === 1 && changes[0].id === 'agents' && changes[0].enabled === true, '막혀 있던 화면에 알림');
+});

@@ -41,7 +41,8 @@ import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-des
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, primeInstalledApps, sectionShown, setLaunchpadContext } from './apps.js';
 import { setProductMarks, showProductNavigation } from './product-nav.js';
-import { productLocation, productOn, productTabTitle, readProductMarks, routeScreen, type ProductSection } from '../lib/product-routes.js';
+import { productLocation, productOn, productTabTitle, readProductMarks, rendererOwner, routeScreen, type ProductSection } from '../lib/product-routes.js';
+import { openAppProperties } from './app-properties.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
@@ -2023,8 +2024,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
   markActive(activeNavKey(page, page === 's' ? decodeURIComponent(segs[1] || '') : segs[1]));
   if (!productOn(state.me, routeScreen(tab.route))) {
     leaveAppScreen(tab.center);
-    tab.center.replaceChildren(el('div', { class: 'pn-empty' },
-      el('p', { text: '이 워크스페이스에서 사용할 수 없는 화면입니다.' })));
+    tab.center.replaceChildren(blockedScreen(routeScreen(tab.route)));
     tab.aside.replaceChildren();
     return;
   }
@@ -3958,12 +3958,22 @@ window.addEventListener('lively:app-enabled', (event: Event) => {
   if (!change?.id || !tabsApi) return;
   drawSide();
   void primeInstalledApps().then(() => drawRail());
-  if (change.enabled) return;
   for (const tab of tabsApi.tabs) {
     if (tab.route.startsWith('#/s/')) continue;
-    if (tab.appId === change.id || !productOn(state.me, routeScreen(tab.route))) void renderRoute(tab);
+    const open = productOn(state.me, routeScreen(tab.route));
+    // 켰으면 꺼져 있다고 안내하던 화면만 다시 그린다.
+    if (change.enabled ? open && tab.center.querySelector(':scope > [data-blocked]') : !open || tab.appId === change.id) void renderRoute(tab);
   }
 });
+
+/** 꺼 둔 기능이면 그 앱의 속성에서 상태를 보고 켤 수 있게 잇는다. */
+function blockedScreen(screen: string): HTMLElement {
+  const app = rendererOwner(screen, '');
+  const known = !!state.me?.product_apps?.some((item: { id: string }) => item.id === app);
+  return el('div', { class: 'pn-empty', 'data-blocked': screen },
+    el('p', { text: known ? '이 워크스페이스에서 꺼 둔 기능입니다. 저장한 내용은 그대로 있습니다.' : '이 워크스페이스에서 사용할 수 없는 화면입니다.' }),
+    known ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '앱 속성', onclick: () => openAppProperties({ kind: 'installed', id: app }) }) : null);
+}
 export function v2Toast(msg: string): void { toast(msg); }
 // 지금 열려 있는 **세션 탭**의 세션 id 들(#1683 후속2) — '현재 열린 탭 모두 적용' 이 이걸 대상으로 삼는다.
 //  세션 탭만 골라낸다(홈·프로젝트·앱 탭은 하네스가 없다). chat 핸들이 곧 그 탭이 붙어 있는 세션이다.
