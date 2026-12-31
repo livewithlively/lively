@@ -10,6 +10,7 @@ await checkScreen('팀원과 담당에 에이전트 고르기', [
   "export { pjvProjTeamControl } from './web/projects/rows.ts'",
   "export { pjvSaveProjMembers } from './web/projects/task-controls.ts'",
   "export { pjvtmAssigneeField } from './web/taskmodal/fields.ts'",
+  "export { pjvtmSide } from './web/taskmodal/activity.ts'",
   "export { memberPicker } from './web/projects/files.ts'",
   "export { openProjectSharePopover } from './web/projects/access-ui.ts'",
   "export { pjvSelToggle, pjvBulkAssignee } from './web/projects/selection.ts'",
@@ -131,6 +132,13 @@ await checkScreen('팀원과 담당에 에이전트 고르기', [
   check(cand, '공유 창에서 에이전트를 초대할 수 있다');
   cand.click(); share.querySelector('.pn-share-save').click(); await wait(80);
   check(posts.at(-1)[0].endsWith('/projects/7/members') && posts.at(-1)[1].members.join() === 'mate,agent-survey', '초대한 에이전트를 팀원으로 저장한다');
+
+  // 과업 창의 활동 줄: 담당을 이름으로 보인다
+  const line = to => { const side = UI.pjvtmSide({ feed: [{ kind: 'event', field: 'assignee', label: '담당자', to, actor: 'owner', display_name: '김하늘', ts: new Date().toISOString() }] }, { id: 41 }, () => {}); main.replaceChildren(side); return side.querySelector('.pjv-tm-ev-txt'); };
+  const said2 = line('["agent-survey","mate"]'); await wait(40);
+  check(said2.textContent.trim() === '담당자 → 조사 담당, 이도윤', '여러 담당을 이름으로 적는다');
+  check(line('mate').textContent.trim() === '담당자 → 이도윤' && line('gone-1').textContent.trim() === '담당자 → gone-1', '한 명만 저장된 이전 기록도 읽고, 명부에 없으면 저장된 값을 보인다');
+  check(line(null).textContent.trim() === '담당자 해제' && line('[]').textContent.trim() === '담당자 해제', '담당을 모두 뺀 기록');
 
   // 명부는 함께 쓰고, 누가 들어오거나 멈추면 다시 읽는다
   const before = reads; people[2].active = false; await UI.refreshPeopleAvatars();
