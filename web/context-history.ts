@@ -66,7 +66,8 @@ export async function renderBrainHistory(view: HTMLElement, kind: HistoryView) {
     const list = el('div', {});
     const next = el('div', {});
     const choose = (id: string, name: string) => {
-      const href = '#/context/' + kind + (id ? '?session_id=' + encodeURIComponent(id) : '');
+      const picked = new URLSearchParams({ ...(id ? { session_id: id } : {}), ...(fromSettings ? { from: 'settings' } : {}) }).toString();
+      const href = '#/context/' + kind + (picked ? '?' + picked : '');
       if (window.parent !== window) window.parent.postMessage(openRouteMsg(href), location.origin);
       else {
         history.replaceState(history.state, '', href);
