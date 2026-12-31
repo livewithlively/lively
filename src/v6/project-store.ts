@@ -1009,10 +1009,14 @@ export async function stageTaskWrite(db: Db, before: ProjectRow|null, task: Proj
   if (!ctx?.origin) return [];
   const projectId=await rootProjectIdOfTaskNode(task,db);
   if (!projectId) return [];
-  const {eventForTask}=await import("../apps/product-events.js");
+  const {eventForTask,eventsForAssignees}=await import("../apps/product-events.js");
   const {stageProductEvent}=await import("../apps/product-outbox.js");
-  const id=await stageProductEvent(db,"projects",eventForTask(before,task,projectId),ctx.origin,changedAt);
-  return id ? [id] : [];
+  const ids:string[]=[];
+  for (const message of [eventForTask(before,task,projectId),...eventsForAssignees(before,task,projectId)]) {
+    const id=await stageProductEvent(db,"projects",message,ctx.origin,changedAt);
+    if (id) ids.push(id);
+  }
+  return ids;
 }
 
 // 만든 사건을 먼저 보내고 그 뒤의 변경을 보낸다.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ProjectRow } from "../v6/project-store.js";
-import { eventForTask, productSubject, savedKnowledgeEvent } from "./product-events.js";
+import { eventForTask, eventsForAssignees, productSubject, savedKnowledgeEvent } from "./product-events.js";
 
 const task = { id: 46, status: "todo", status_category: "unstarted", name: "비공개 과업",
   description: "원문", updated_at: "2026-12-31T09:00:00Z", level:"task", parent_id:7 } as ProjectRow;
@@ -37,6 +37,19 @@ test("외부에서 취소해 상태 칸이 done이 된 과업은 완료로 알�
   assert.equal(eventForTask(done,canceled,7)?.name,"task.updated");
   assert.equal(eventForTask(canceled,done,7)?.name,"task.completed");
   assert.equal(eventForTask({...task,status_category:null},{...done,status_category:null},7)?.name,"task.completed");
+});
+test("담당에 새로 들어온 구성원만 맡은 것으로 만들고 끝난 과업과 그대로인 담당은 만들지 않는다", () => {
+  const before = { ...task, assignee:"u1" };
+  const after = { ...task, assignee:'["u1","agent-worker"]', assignees:["u1","agent-worker"], updated_at:"2027-01-01" };
+  const [signal, ...rest] = eventsForAssignees(before,after,7);
+  assert.deepEqual([signal.name,rest.length],["task.assigned",0]);
+  assert.deepEqual(signal.fields,{task_id:46,project_id:7,status:"todo",assignee:"agent-worker"});
+  assert.deepEqual(eventsForAssignees(before,after,7),[signal]);
+  assert.notEqual(eventsForAssignees(before,{...after,updated_at:"2027-01-02"},7)[0].event_id,signal.event_id);
+  assert.deepEqual(eventsForAssignees(after,{...after,assignees:["agent-worker","u1"],updated_at:"2027-01-02"},7),[]);
+  assert.deepEqual(eventsForAssignees(null,after,7).map(s=>s.fields.assignee),["u1","agent-worker"]);
+  for (const closed of [{status:"done",status_category:"done"},{status:"done",status_category:"canceled"},{status:"done",status_category:null},
+    {trashed_at:"now"},{archived_at:"now"},{level:"project"}]) assert.deepEqual(eventsForAssignees(before,{...after,...closed} as ProjectRow,7),[]);
 });
 test("다른 앱, 혼합 식별자, 개인 기억과 잘못된 번호는 업무로 넘길 수 없다", () => {
   assert.deepEqual(productSubject("projects",{task_id:7}),{type:"task",id:7});

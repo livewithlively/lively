@@ -14,7 +14,7 @@ await policyWorld("mirror_events",async ({ W1,W2,sql,inW,record,chk,define,items
   const {updateTask,createTask}=await import(D+"/v6/project-store.js");
   const {setKnowledgeLifecycle}=await import(D+"/v6/knowledge-store.js");
   const q=(text,params)=>sql(W1,text,params), here=fn=>inW(W1,fn);
-  const key="worker", names=["task.created","task.updated","task.completed","knowledge.saved"];
+  const key="worker", names=["task.created","task.updated","task.completed","task.assigned","knowledge.saved"];
   for (const ws of [W1,W2]) {
     for (const app of ["projects","company-brain"]) {
       const manifest=parseAppManifest(JSON.parse(readFileSync(new URL("../../../apps/builtin/"+app+"/lively-app.json",import.meta.url),"utf8")));
@@ -77,6 +77,14 @@ await policyWorld("mirror_events",async ({ W1,W2,sql,inW,record,chk,define,items
   chk("담당이 바뀌면 알린다",same(await told(),["task.updated "+a]));
   await sync(task("A",{title:"과업 A 수정",updated:at(6),assignees:[{id:2,email:"second@example.com"},{id:1,email:"first@example.com"}]}));
   chk("담당의 순서만 바뀐 갱신은 알리지 않는다",!(await told()).length);
+  await q("INSERT INTO person(id,display_name) SELECT member_id,name FROM agent WHERE key=$1 ON CONFLICT DO NOTHING",[key]);
+  await q("INSERT INTO person_identity(person_id,system,external_id,origin,state) SELECT member_id,'clickup','77','manual','confirmed' FROM agent WHERE key=$1",[key]);
+  const withAgent=o=>task("A",{title:"과업 A 수정",assignees:[{id:77}],...o});
+  await sync(withAgent({updated:at(6.5)}));
+  const handed=await told();
+  await sync([withAgent({updated:at(6.5)}),withAgent({updated:at(6.6)}),task("ASSIGNED-LATE",{updated:at(6.6),assignees:[{id:77}]})]);
+  chk("바깥에서 에이전트를 담당으로 넣으면 그 담당에게 맡은 것을 한 번 알리고 뒤늦게 들어온 과거 과업의 담당은 알리지 않는다",
+    same(handed,["task.assigned "+a,"task.updated "+a]) && (await taskId("ASSIGNED-LATE"))>0 && !(await told()).length,handed);
   await sync([task("A",{title:"과업 A 수정",updated:at(7),category:"done",status:"complete"}),task("C",{created:at(2),updated:at(7),category:"canceled",status:"취소"})]);
   chk("완료는 완료로, 취소는 수정으로 알린다",same(await told(),["task.completed "+a,"task.updated "+c]));
   await sync(task("D",{created:at(8),updated:at(9),category:"done",status:"complete"}));
