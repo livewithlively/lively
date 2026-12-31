@@ -8,6 +8,7 @@ import { itemsPool } from "../../db/client.js";
 import { agentRecordEnabled } from "../../v6/record/enabled.js";
 import { hasPersonalUse, loadRun } from "../../v6/record/run-store.js";
 import { runMemoryScope, type MemoryScope } from "../../v6/record/memory-scope.js";
+import { unansweredFeedback } from "../../v6/record/memory-review.js";
 import { memoryReceipt, privateSessionScope, sessionAgentUsable } from "../../v6/record/session-agent.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView, saveMemory, type MemoryInput } from "../../v6/knowledge-memory.js";
 import { recallQueryText } from "../../v6/knowledge-chunk-search.js";
@@ -36,6 +37,13 @@ export async function memoryScopeOf(user: LivelyUser, ctx?: CapabilityCtx): Prom
   // 세션을 같이 보게 된 뒤의 요청이나 앱이 붙여 둔 에이전트의 요청에는 개인 기억을 싣지 않는다.
   if (!c.session_id || c.steered_by !== user.userId) return null;
   return privateSessionScope(c.session_id,user.userId,c.agent);
+}
+
+/** 지금 실행이 답할 리더 의견의 수. 담당 본인의 독립 업무가 아니거나 답할 도구가 없으면 0. */
+export async function opinionsToAnswer(user: LivelyUser, ctx?: CapabilityCtx): Promise<number> {
+  if (!user.run || (user.toolCeiling && !user.toolCeiling.includes("agent_memory_feedback"))) return 0;
+  const scope = await memoryScopeOf(user, ctx);
+  return scope?.run && !scope.personal ? unansweredFeedback(scope.id, scope.member) : 0;
 }
 
 export async function writeMemory(user: LivelyUser, ctx: CapabilityCtx | undefined, input: MemoryInput) {

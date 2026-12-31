@@ -202,6 +202,13 @@ export async function memoryFeedback(scope: MemoryScope, reply?: FeedbackReply, 
   });
 }
 
+/** 담당이 아직 답하지 않은 의견의 수. 의견을 읽을 때와 같은 조건으로 세고 문구는 주지 않는다. */
+export async function unansweredFeedback(agent:number,member:string) {
+  const {rows}=await itemsPool.query<{n:number}>(`SELECT count(*)::int AS n ${feedbackFrom} WHERE ${feedbackWhere}
+    AND NOT EXISTS (SELECT 1 FROM agent_memory_review r WHERE r.parent_id=f.id AND r.kind='reply')`,[agent,"",member]);
+  return rows[0]!.n;
+}
+
 /** 사람에게는 비공개 기억과 의견의 문구를 제외하고 독립 업무의 검토 진행 수만 제공한다. */
 export async function memoryProgress(key:string,member:string,admin:boolean) {
   const target=(await itemsPool.query(`SELECT id,member_id FROM agent WHERE key=$1 AND member_id IS NOT NULL

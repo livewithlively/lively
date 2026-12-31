@@ -28,6 +28,8 @@ export interface RunInstructionsInput {
   confirms?: "me" | "sponsor" | null;
   /** 일반 구성원의 기본 도구를 이 자리에서 쓰나(member-tools) — 책임자가 꺼 두었거나 다른 조직 사람이 보는 자리면 아니다. */
   likeMember?: boolean;
+  /** 담당이 답하지 않은 리더 의견의 수(memory-review.unansweredFeedback). 본인의 독립 업무에만 준다. */
+  opinions?: number;
   /** 컴퓨터를 쓰나 — own = 다음 실행에도 남는 제 작업 폴더 · conversation = 그 대화만의 작업 폴더 · fresh = 이번에만 쓰는 작업 폴더 · null = 라이블리 도구만(run-setup.setupOf). */
   computer?: RunSetup["home"] | null;
 }
@@ -144,6 +146,8 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
   return shown.length ? `${head}\n${shown.join("\n\n")}` : "";
 }
 
+/** 리더의 의견에 답하는 법 — 시작 글과 agent_brief 가 함께 쓴다. */
+export const ANSWER_OPINION = "agent_memory_feedback 으로 읽고, reply 에 feedback_id · state(accept · hold · disagree) · reason 을 넣어 하나씩 답한다.";
 /** 자기 일정은 스스로 바꾼다(#6802 tools-write.ownSchedule 과 같은 규칙) — «수습은 제안만 한다» 보다 앞선다. */
 export const SCHEDULE_LINE = "- 네 업무·일정은 agent_duties로 확인하고 agent_duty_set에 revision, duty, patch, reason을 넣어 하나씩 만들거나 고치고 켜고 끈다. 앱 사건·요청은 agent_triggers에서 확인한다. 함께 만들 때는 triggers에 넣고 따로 고칠 때는 agent_trigger_set으로 조정한다. 기본은 바로 적용된다. 사람이 중지했거나 승인 규칙 또는 실행 한도에 걸리면 agent_duty_preview에서 이유를 확인한다. 전체 일정은 agent_define으로도 바꿀 수 있다.";
 
@@ -162,6 +166,7 @@ export function composeInstructions(o: RunInstructionsInput): string {
       //  맡은 업무로 도는 실행(정기 업무 · 신호 · 화면의 «지금 깨우기» · 앱의 부탁 — 사람이 말을 건 대화가 아닌 것)은 제 기록에서 시작해 제 기록으로 끝난다 — 앞 실행이 남긴 결정 · 밀린 것 · 원칙을 읽지 않으면 실행마다 처음부터 다시 한다.
       : o.requester.trigger !== "message" ? ["## 기록하는 법(라이블리 에이전트 기록 — 다음 실행과 사람이 이것을 읽는다)",
         "- 시작할 때 agent_brief 로 목적 · 결정권 · 밀린 것 · 원칙 · 최근 결과를 읽는다.",
+        ...(o.opinions ? [`- 네 기억에 리더가 남긴 의견 ${o.opinions}건에 아직 답하지 않았다. ${ANSWER_OPINION}`] : []),
         "- 무엇을 하기로 정했으면 decision_record(예상과 근거를 적는다). 금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다.",
         "- 잰 값은 metric_point_record, 결과는 outcome_record, 사람에게 물을 것은 question_raise로 적는다.",
         "- 업무에서 얻은 교훈은 개인 기억을 쓸 수 있을 때만 남긴다. 결정에 근거한 공식 원칙을 바꿀 때는 principle_propose로 승인을 요청한다.",

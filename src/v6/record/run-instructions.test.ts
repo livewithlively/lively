@@ -14,7 +14,7 @@ import test from "node:test";
 import { runModeOf } from "../../agent-runtime/contract.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
-import { composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
+import { ANSWER_OPINION, composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
 
 const KIB32 = 32 * 1024;
 const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => ({
@@ -41,6 +41,13 @@ test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다
   //  사람이 화면에서 깨우거나 앱이 부탁한 일은 맡긴 쪽이 사람이라 mode 가 shared 다 — 그래도 맡은 업무다.
   for (const trigger of ["manual", "app_call", "event"] as const) assert.match(composeInstructions(input({ mode: "shared", requester: { ...input().requester, trigger } })), /## 기록하는 법[^]*시작할 때 agent_brief 로/, trigger);
   for (const o of [{}, { mode: "personal", identity: "member" }] as Array<Partial<RunInstructionsInput>>) assert.doesNotMatch(composeInstructions(input(o)), /agent_brief/, JSON.stringify(o));
+});
+
+test("답하지 않은 리더 의견이 있으면 맡은 업무의 시작 글에 건수와 답하는 법을 한 번 적는다", () => {
+  const at = (opinions?: number) => composeInstructions(input({ mode: "autonomous", requester: { ...input().requester, trigger: "schedule" }, opinions }));
+  assert.match(at(3), /리더가 남긴 의견 3건에 아직 답하지 않았다\. agent_memory_feedback 으로 읽고/);
+  assert.equal(at(3).split(ANSWER_OPINION).length, 2);
+  for (const none of [0, undefined]) assert.doesNotMatch(at(none), /agent_memory_feedback|리더가 남긴 의견/);
 });
 
 test("컴퓨터를 쓰는 실행에는 메모리가 모자랄 때 늘리는 법을 한 번 알린다. 컴퓨터가 없으면 싣지 않는다", () => {
