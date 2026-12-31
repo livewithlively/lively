@@ -120,6 +120,65 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
     retired.length===2 && retired.every(r=>r.archived && r.version===2) &&
     !(await sql(W1,"SELECT id FROM knowledge_agent_memory WHERE body_md='전사 공통입니다.'")).length &&
     !(await rows(W2,"principle")).length);
+  // 판단 기준. 구판은 믿음의 판만 바꾸고 변경안을 확정한다. 담당의 기억에는 채택한 글이 바로 반영돼야 한다.
+  await define(W1,{key:"release-other",name:"다른 담당",sponsor_member:"sp",charter_md:"공지를 씁니다."});
+  await sql(W1,"INSERT INTO source(id,name,kind,title,body_md,visibility) VALUES(9301,'pgt-9301','note','근거 자료','원문','open')");
+  const by=agent=>({surface:"mcp",member:"sp",agent});
+  const belief=async(ws)=>(await sql(ws,`SELECT m.*,a.key FROM knowledge_agent_memory m JOIN agent a ON a.id=m.owner_agent WHERE m.origin='belief' ORDER BY m.id`));
+  const oldBelief=(who,input,decide=true)=>oldApply(W1,async()=>{ const b=await old.belief(by(who),input); return b.change_request_id; },async(tx,change)=>{
+    const {rows:[c]}=await tx.query("SELECT * FROM belief_candidate WHERE change_request_id=$1",[change]);
+    if (!decide) return;
+    await tx.query("UPDATE belief SET status='active' WHERE id=$1",[c.belief_id]);
+    await tx.query("UPDATE belief_version SET valid_to=now(),closed_as='superseded' WHERE belief_id=$1 AND valid_to IS NULL",[c.belief_id]);
+    await tx.query("UPDATE belief_candidate SET status='adopted',decided_by='sp',decided_at=now() WHERE id=$1",[c.id]);
+    await tx.query(`INSERT INTO belief_version(belief_id,candidate_id,state,claim,valid_from,change_request_id,created_by)
+      VALUES($1,$2,$3,$4,clock_timestamp(),$5,'sp')`,[c.belief_id,c.id,c.state,c.claim,change]);
+  });
+  await oldBelief(key,{slot:{question:"공지에서 무엇을 먼저 보나",kind:"criterion"},claim:"날짜를 먼저 본다.",
+    evidence:[{kind:"excerpt",stance:"support",body:"날짜가 틀린 공지",source_id:9301}]});
+  const [first]=await belief(W1);
+  chk("구판에서 채택한 판단 기준은 고정하지 않은 담당의 기억으로 바로 저장된다",
+    first?.key===key && first.body_md==="날짜를 먼저 본다." && first.title==="공지에서 무엇을 먼저 보나" && !first.pinned && !first.archived &&
+    first.author==="sp" && first.version===1 && first.derived_from.join()==="9301",first);
+  const slot=Number(first.origin_ref);
+  await sql(W1,"UPDATE knowledge_agent_memory SET pinned=true WHERE id=$1",[first.id]);
+  await oldBelief(key,{belief_id:slot,claim:"날짜와 담당자를 먼저 본다."});
+  const [second]=await belief(W1);
+  chk("구판에서 고친 판단 기준은 이전 글을 이력에 남기고, 사람이 고정해 둔 상태와 근거 자료는 유지한다",
+    second.id===first.id && second.body_md==="날짜와 담당자를 먼저 본다." && second.pinned && second.version===2 &&
+    second.history.at(-1).body_md==="날짜를 먼저 본다." && second.derived_from.join()==="9301",second);
+  const same=await inW(W1,()=>old.belief(by(key),{belief_id:slot,claim:"날짜, 담당자, 장소를 먼저 본다."}));
+  await call(W1,"change_review",{id:same.change_request_id,action:"approve"},reviewer);
+  const [third]=await belief(W1);
+  chk("새 판에서 판정한 판단 기준은 한 판만 오른다",third.version===3 && third.body_md==="날짜, 담당자, 장소를 먼저 본다." && third.pinned,third);
+  const no=await inW(W1,()=>old.belief(by(key),{belief_id:slot,claim:"제안만 한 기준"}));
+  await call(W1,"change_review",{id:no.change_request_id,action:"reject",note:"기존 기준을 유지합니다."},reviewer);
+  chk("반려한 판단 기준은 기억에 반영하지 않는다",(await belief(W1))[0].version===3);
+  await oldBelief("release-other",{belief_id:slot,claim:"장소를 먼저 본다."});
+  const [mine,theirs]=await belief(W1);
+  chk("다른 담당의 글이 채택되면 앞 담당의 기억은 보관하고 그 담당의 기억으로 저장한다",
+    mine.archived && !mine.pinned && mine.version===4 && mine.body_md===third.body_md && theirs?.key==="release-other" && !theirs.archived && theirs.body_md==="장소를 먼저 본다.",[mine,theirs]);
+  await oldApply(W1,()=>old.deprecate(by("release-other"),slot,"더 쓰지 않는다"),tx=>tx.query("UPDATE belief SET status='deprecated' WHERE id=$1",[slot]));
+  const gone=await belief(W1);
+  await upgrade();
+  chk("구판에서 폐기한 판단 기준은 보관하고 다시 갱신해도 살아나지 않는다",
+    gone.every(m=>m.archived) && JSON.stringify(await belief(W1))===JSON.stringify(gone) && !(await belief(W2)).length,gone);
+  await oldBelief(key,{slot:{question:"무엇이 이탈을 만드나",kind:"causal"},claim:"가격이다."});
+  chk("사실과 판단 기준이 아닌 믿음은 기억으로 옮기지 않는다",(await belief(W1)).length===2);
+  // 판단 기준을 받지 않던 앞의 트리거가 설치된 DB
+  await own.query("BEGIN");
+  try {
+    await own.query("DROP TRIGGER agent_guidance_from_release ON change_request");
+    await own.query(`CREATE TRIGGER agent_guidance_from_release AFTER UPDATE OF status ON change_request
+      FOR EACH ROW WHEN (NEW.status='applied' AND OLD.status IS DISTINCT FROM NEW.status AND NEW.kind IN ('agent_change','principle_change'))
+      EXECUTE FUNCTION agent_guidance_from_release()`);
+    await own.query("UPDATE agent SET instructions_md=NULL WHERE key=$1 AND tenant_id=$2",[key,W1]);
+    await upgrade();
+    await upgrade();
+    const {rows:[t]}=await own.query(`SELECT count(*)::int AS n,max(pg_get_triggerdef(oid)) AS def,
+      (SELECT instructions_md FROM agent WHERE key=$1 AND tenant_id=$2) AS md FROM pg_trigger WHERE tgname='agent_guidance_from_release'`,[key,W1]);
+    chk("먼저 설치한 트리거에도 판단 기준이 더해지고, 처음 한 번만 하는 보정은 다시 하지 않는다",t.n===1 && t.def.includes("belief_deprecate") && t.md===null,t);
+  } finally { await own.query("ROLLBACK"); }
   await Promise.all([update(W1,"신판 동시 승인"),oldUpdate(W1,"구판 동시 승인")]);
   const concurrent=await doc(W1);
   chk("동시 승인 두 건에도 중복 문서나 유실 없이 구판과 신판의 마지막 판이 같다",
@@ -146,6 +205,13 @@ await policyWorld("guidance_release",async ({ W1,W2,sql,inW,record,own,chk,defin
       await invoke(W2,"agent_define",{key,instructions_md:"구판의 새 승인",reason:"복귀 검토",apply:true});
       await invoke(W1,"principle_propose",{agent:key,reason:"복귀 검토",apply:true,add:[
         {statement:"실제 구판에서 교체했습니다.",rationale_md:"복귀 검토",supersedes_id:added.principle_ids[0]}]});
+      const by1=(tool,args,user)=>tenant.withTenant({id:W1,slug:"old"},()=>previous.call(tool,user,args));
+      const claimed=await by1("belief_propose",{slot:{question:"제목은 얼마나 길게 쓰나",kind:"criterion"},claim:"스무 글자 안으로 쓴다.",confidence:0.6,origin:"agent_inference",
+        evidence:[{kind:"statement",stance:"support",body:"긴 제목은 잘린다",member:"sp",stated_on:"2026-12-01"}],reason:"복귀 검토",confirm_new_slot:true},by(key));
+      const waiting=(await belief(W1)).length;
+      await by1("change_review",{id:claimed.change_request_id,action:"approve"},reviewer);
+      const adopted=(await belief(W1)).at(-1);
+      chk("실제 구판에서 채택한 판단 기준이 담당의 기억으로 바로 저장된다",waiting===2 && adopted.key===key && adopted.body_md==="스무 글자 안으로 쓴다." && adopted.author==="sp" && !adopted.pinned,[waiting,adopted]);
       await upgrade();
       chk("실제 구판에서 수정하고 재갱신한 지침과 교체한 원칙이 한 번씩 남는다",
         (await doc(W2)).body_md==="구판의 새 승인" && (await doc(W2)).version===3 &&
