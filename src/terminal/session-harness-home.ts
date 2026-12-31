@@ -81,20 +81,23 @@ function dispose(dir, created, checkOnly) {
 
 // 하네스가 스스로 끝나면 그 파일을 읽던 계정이 직접 정리한다. 서버에 삭제를 요청하거나
 // 종료 보고의 사용자·경로를 신뢰하지 않는다. 실행기가 준비한 값은 셸 구문과 분리한다.
-const ON_EXIT = String.raw`const fs = require("node:fs"), path = require("node:path");
+// 관리형 서버의 중계는 4,096자를 넘는 인자를 거절한다. 정리 코드를 런처 본문에 합치면 그 길이를 넘어 대화가 열리지 않으므로 인자 하나로 따로 넘긴다.
+// ⚠ 끝에 «;» 를 붙이지 않는다. tmux 는 «;» 로 끝나는 인자를 명령의 끝으로 읽는다.
+const onExit = (made: { id: string; key: string; dir: string; created: string }) => String.raw`const fs = require("node:fs"), path = require("node:path");
 ${DISPOSE}
-const { id, key, dir, created } = JSON.parse(Buffer.from(process.argv[1], "base64url").toString("utf8"));
-if (process.env.LIVELY_SESSION_ID === id && process.env[key] === dir) dispose(dir, created);`;
+const { id, key, dir, created } = ${JSON.stringify(made)};
+if (process.env.LIVELY_SESSION_ID === id && process.env[key] === dir) dispose(dir, created)`;
+const EXIT_WITH_CLEANUP = `on_exit=$1; shift
+lively_finish() { node -e "$on_exit" >/dev/null 2>&1 || :; exit "$1"; }`;
 
 export function bindSessionHomeExit(args: string[], launch: readonly string[], id: string, view: SessionHome, created?: string) {
   if (!created || !view || viewPath(view.home, view.workspace, id, view.nonce) !== view.dir ||
       launch[0] !== "sh" || launch[1] !== "-c" || launch[3] !== "lively-launch" || !launch[2]?.includes(HARNESS_EXIT)) return args;
   const at = args.findIndex((arg, i) => arg === launch[2] && args[i - 1] === "-c" && args[i - 2] === "sh" && args[i + 1] === "lively-launch");
   if (at < 0) return args;
-  const encoded = Buffer.from(JSON.stringify({ id, key: view.key, dir: view.dir, created })).toString("base64url");
-  const command = `lively_finish() { node -e '${ON_EXIT}' '${encoded}' >/dev/null 2>&1 || :; exit "$1"; }`;
   const wrapped = args.slice();
-  wrapped[at] = launch[2].replace(HARNESS_EXIT, () => command);
+  wrapped[at] = launch[2].replace(HARNESS_EXIT, () => EXIT_WITH_CLEANUP);
+  wrapped.splice(at + 2, 0, onExit({ id, key: view.key, dir: view.dir, created }));   // «lively-launch» 바로 뒤가 본문의 $1 이다
   return wrapped;
 }
 
