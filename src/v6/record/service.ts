@@ -58,6 +58,8 @@ export interface RecordCtx {
   asker?: string | null;
   /** #6802 — 에이전트의 정기 업무(또는 «지금 깨우기»)가 도는 중에 스스로 한 호출이다. 메신저의 말 · 앱 · 봇의 글로 시작한 실행이면 아니다. 자기 일정을 바로 바꿀 수 있는지를 가를 때만 쓴다. */
   self_run?: boolean;
+  /** 이 실행의 답을 볼 사람(run-setup.answerReader). 볼 사람을 정해 둔 질문과 그 답을 거르는 데만 쓴다. 비우면 부르는 구성원이다. */
+  reader?: string | null;
   /** 이 실행의 시작 글로 이미 보낸 글. agent_brief 가 같은 글을 되풀이하지 않는 데만 쓴다. */
   start_text?: string | null;
   /** 에이전트 본인의 독립 실행이 읽을 수 있는 제 기억의 범위(capabilities/knowledge/memory). 고정 기억을 싣는 데만 쓴다. */
@@ -243,6 +245,8 @@ export const questionVis = (alias: string, p: number): string =>
   `(CASE WHEN ${alias}.belief_id IS NOT NULL THEN EXISTS (SELECT 1 FROM belief vb WHERE vb.id = ${alias}.belief_id AND ${visSql(null, "belief", "vb", p)})
      ELSE coalesce(to_jsonb(${alias})->>'visibility', 'open') = 'open' OR $${p}::text IN (${alias}.ask_whom, ${alias}.created_by)
        OR EXISTS (SELECT 1 FROM agent qa WHERE 'agent:' || qa.key = ${alias}.created_by AND $${p}::text IN (qa.sponsor_member, to_jsonb(qa)->>'member_id')) END)`;
+/** 질문과 답을 누구의 눈으로 거르나 — 에이전트의 실행이면 그 답을 볼 사람이다. */
+export const readerOf = (c: RecordCtx): string => c.reader ?? c.member ?? "";
 /** 피드백을 보는 조건 — 질문의 답은 그 질문을, 뒤집은 결정의 이유는 그 결정을 볼 수 있는 사람과 쓴 사람만 본다. 그 밖의 피드백은 누구나 본다. */
 export const feedbackVis = (alias: string, p: number): string => {
   const ref = (col: string): string => `(to_jsonb(${alias})->>'${col}')::bigint`;

@@ -36,9 +36,9 @@ export interface PendingFeedback { id: number; author: string; author_member: st
 export async function pendingFeedback(db: Db, a: Row, o: { viewer?: string | null; last?: number } = {}): Promise<{ rows: PendingFeedback[]; hidden: number }> {
   const { rows } = await db.query(
     `SELECT f.id, f.body_md, f.created_at, f.author_member, COALESCE(m.display_name, f.author_member) AS author,
-            coalesce(to_jsonb(f)->>'question_id', to_jsonb(f)->>'decision_id') IS NOT NULL AS owed${o.viewer ? `, ${feedbackVis("f", 2)} AS seen` : ""}
+            coalesce(to_jsonb(f)->>'question_id', to_jsonb(f)->>'decision_id') IS NOT NULL AS owed${o.viewer != null ? `, ${feedbackVis("f", 2)} AS seen` : ""}
        FROM agent_feedback f LEFT JOIN org_member m ON m.id = f.author_member WHERE f.agent_id = $1 AND f.delivered_run IS NULL ORDER BY f.id DESC${o.last ? ` LIMIT ${o.last}` : ""}`,
-    o.viewer ? [a.id, o.viewer] : [a.id]) as { rows: Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string; owed?: boolean; seen?: boolean }> };
+    o.viewer != null ? [a.id, o.viewer] : [a.id]) as { rows: Array<{ id: string; body_md: string; created_at: Date; author: string; author_member: string; owed?: boolean; seen?: boolean }> };
   const ok = new Map<string, boolean>(), out: PendingFeedback[] = [];
   let hidden = 0;
   for (const f of rows) {

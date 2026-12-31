@@ -9,7 +9,7 @@
 import { needColumn } from "../../db/column-ready.js";
 import { dataStores } from "../../db/data-stores.js";
 import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, rightFor, maxRelease,
-  checkTaskLinks, gate, judgeOf, propose, review, canSeeRecord, questionVis, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional, clip, tellOverride,
+  checkTaskLinks, gate, judgeOf, propose, review, canSeeRecord, questionVis, readerOf, insertMeasure, assertOwned, NEVER_SOLE, OWN_SCHEDULE_REVIEWER, steeredBy, insWithOptional, clip, tellOverride,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { standingPrinciples } from "./guidance-memory.js";
@@ -694,9 +694,10 @@ export function registerWrites(def: Def): void {
     //  같은 쪽이 동시에 같은 글을 물어도 하나만 남게 한 줄로 세운다.
     await q.all(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`question:${by}`]);
     const same = `regexp_replace(oq.question, '\\s+', '', 'g') = regexp_replace($3::text, '\\s+', '', 'g')`;
-    const find = (where: string, v: unknown): Promise<Row | null> => q.one(`SELECT oq.*, ${same} AS same FROM open_question oq WHERE ${where} AND ${questionVis('oq', 2)} ORDER BY oq.id LIMIT 1 FOR UPDATE OF oq`, [v, c.member, question]);
-    const had = i.id ? (await find('oq.id=$1', i.id)) ?? fail('not_found', `질문 ${i.id} 없음`)
-      : await find(`oq.created_by=$1 AND oq.status IN ('open','asked') AND ${same}${i.visibility ? ' AND oq.belief_id IS NULL' : ''}`, by);
+    const find = (where: string, v: unknown, reader: string | null): Promise<Row | null> => q.one(`SELECT oq.*, ${same} AS same FROM open_question oq WHERE ${where} AND ${questionVis('oq', 2)} ORDER BY oq.id LIMIT 1 FOR UPDATE OF oq`, [v, reader, question]);
+    //  번호로 부르면 글과 답을 돌려주므로 이 실행의 답을 볼 사람으로 거른다. 같은 글을 다시 물은 것은 이미 아는 글이라 횟수만 올린다.
+    const had = i.id ? (await find('oq.id=$1', i.id, readerOf(c))) ?? fail('not_found', `질문 ${i.id} 없음`)
+      : await find(`oq.created_by=$1 AND oq.status IN ('open','asked') AND ${same}${i.visibility ? ' AND oq.belief_id IS NULL' : ''}`, by, c.member);
     if (had && i.id) {
       if (had.created_by !== by) fail('not_yours', '자기가 낸 질문만 다시 묻는다');
       if (had.status === 'answered') return { question_id: had.id, status: 'answered', answer_md: had.answer_md ?? null, answered_by: had.answered_by ?? null,

@@ -4,6 +4,7 @@
 //  Q2 답은 물은 에이전트의 다음 실행에 한 번만 간다
 //  Q3 일을 맡길 수 없는 사람도 물음을 받았으면 답이 전달되고, 물음을 받지 않은 사람은 답하지 못한다
 //  Q4 구성원을 정해 둔 질문과 그 답은 물은 에이전트 · 책임자 · 물음을 받은 사람만 본다. 관리자도 같다
+//  Q7 그 답은 실행의 답을 볼 사람이 볼 수 있을 때만 실린다 — 못 실은 답은 전하지 않은 채로 남아 담당의 업무가 한 번 받는다
 //  Q5 옛 믿음에 붙은 열린 질문도 같은 방식으로 묻고 답한다. 대기 중이던 옛 답은 그대로 판정한다
 //  Q6 전환 중 열려 있던 옛 화면의 입력을 답으로 받는다. 닫은 질문은 전하지 않는다
 //  D1 시험하려는 결정은 «이러면 틀린 것으로 본다» 가 있어야 하고, 결과가 모두 적히면 바로 넘어간다
@@ -16,7 +17,7 @@
 import { D, policyWorld } from "./test-world.mjs";
 import { oldRecords } from "./testdata/old-records.mjs";
 
-await policyWorld("record_questions", async ({ W1, W2, chk, sql, inW, own, itemsPool, define, open, record, attempt, upgrade }) => {
+await policyWorld("record_questions", async ({ W1, W2, U2, chk, sql, inW, own, itemsPool, define, open, record, attempt, upgrade, lively, token, callIt }) => {
   const old = oldRecords((text, params) => itemsPool.query(text, params));
   const web = (member, admin = false) => ({ surface: "web", member, admin }), chat = (member) => ({ surface: "mcp", member }), job = (agent) => ({ surface: "mcp", member: "sp", agent, agent_job_id: 1 });
   const call = (who, tool, input = {}, ws = W1) => attempt(() => inW(ws, () => record.call(tool, who, input)));
@@ -80,6 +81,37 @@ await policyWorld("record_questions", async ({ W1, W2, chk, sql, inW, own, items
   const views = Object.fromEntries(await Promise.all(["boss", "u1", "sp2", "u2"].map(async (v) => [v, await next("plain", { taken: false, viewer: v })])));
   chk("★ Q4 그 답은 미리 보는 사람에게도 같은 범위로 보인다", ["boss", "u1"].every((v) => !views[v].text.includes("인사 담당이 본다") && views[v].feedbackHidden === 1) && ["sp2", "u2"].every((v) => views[v].text.includes("인사 담당이 본다")), Object.fromEntries(Object.entries(views).map(([k, v]) => [k, [v.text, v.feedbackHidden]])));
   chk("Q4 에이전트의 실행은 그 답을 받는다", (await next("plain")).text.includes("인사 담당이 본다"));
+
+  // ── Q7 ── 같은 답이라도 그 실행의 답을 볼 사람이 볼 수 있을 때만 싣는다
+  {
+    const bonus = await asked("plain", { question: "상여는 언제 주나", visibility: "members", ask_whom: "u2" }), leave = await asked("plain", { question: "휴가 규정은 누가 고치나", visibility: "members", ask_whom: "u2" });
+    await must(web("u2"), "question_answer", { id: bonus, answer: "유월에 준다" });
+    await sql(W1, "INSERT INTO org_app(id,version,manifest,status,title,content_hash) VALUES('notes','1.0.0','{}','active','메모','test')");
+    await define(W1, { key: "plain", requesters: [{ kind: "all" }, { kind: "app", id: "notes" }] });
+    const by = (trigger, actor, appId = null) => ({ trigger, actor, appId, createdBy: null }), robot = (externalId) => ({ system: "lively", externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
+    const place = (scope, placeKey, memberId = null) => ({ scope, placeKey, memberId, hasExternal: false }), WORK = place("group", "lively:work:plain"), DM = place("person", "slack:dm:D2", "u2");
+    const shut = { "다른 구성원이 화면에서 깨움": [by("manual", lively("u1")), WORK, "autonomous"], "물음을 받은 사람이 채널에서 부름": [by("manual", U2), place("channel", "slack:channel:C1"), "shared"], "앱의 부탁": [by("app_call", lively("u2"), "notes"), place("group", "app:notes:7"), "autonomous"] };
+    const wide = { "물음을 받은 사람과의 1:1": [by("manual", U2), DM, "personal"], "담당의 업무": [by("event", robot("agent:plain")), WORK, "autonomous"] };
+    const start = async ([requester, audience], taken) => {
+      const b = await inW(W1, () => workBrief({ agentKey: "plain", routine: "morning", trigger: requester.trigger, wokenBy: requester.actor.memberId, request: { requester, audience, eventId: `probe-${++n}` } }));
+      if (!b.ok) throw new Error(b.message);
+      if (taken) await inW(W1, () => workTaken(`r${++n}`, b.brief));
+      return b.brief.text.includes("유월에 준다");
+    };
+    const tools = async ([requester, audience, mode]) => {
+      const run = await open({ agent: "plain", conv: null, mode, audience, requester, run: `r${++n}` });
+      if (!run.r.ok) throw new Error(JSON.stringify(run.r));
+      const tok = await token(run.id), read = async (tool, input = {}) => (await callIt(tok, tool, input)).text, brief = await read("agent_brief");
+      return [brief.includes("유월에 준다"), brief.includes("휴가 규정은"), (await read("question_raise", { id: bonus })).includes("유월에 준다")];
+    };
+    const each = async (places, fn) => { const out = {}; for (const [k, v] of Object.entries(places)) out[k] = await fn(v); return out; };
+    const read = { ...await each(shut, tools), ...await each(wide, tools) };
+    chk("★ Q7 여럿이 보거나 다른 사람이 받을 실행에는 볼 사람을 정한 질문도 그 답도 도구로 주지 않는다", Object.keys(shut).every((k) => read[k].every((x) => x === false)), read);
+    chk("★ Q7 물음을 받은 사람과의 1:1 과 담당의 업무에는 도구가 준다", Object.keys(wide).every((k) => read[k].every((x) => x === true)), read);
+    const missed = await each(shut, (v) => start(v, true)), kept = await start(wide["물음을 받은 사람과의 1:1"], false), work = await start(wide["담당의 업무"], true), again = await start(wide["담당의 업무"], false);
+    chk("★ Q7 그런 실행의 할 일 글에도 싣지 않고, 전하지 않은 채로 남겨 담당의 업무가 한 번 받는다", Object.values(missed).every((x) => x === false) && kept && work && !again, { missed, kept, work, again });
+    await must(web("sp2"), "question_answer", { id: leave, close: "정했다" });
+  }
 
   // ── Q5 ──
   const slot = await inW(W1, () => old.slot(job("plain"), { question: "환불은 며칠 안에 되나", kind: "fact", visibility: "members", audience: [{ id: "u1" }] }));

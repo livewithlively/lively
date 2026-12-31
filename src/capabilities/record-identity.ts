@@ -19,6 +19,7 @@
 //  실행은 실행 원장과 작업에 기록한 신원을 쓰고, 일반 대화는 명시적 배정 또는 웍스 기본 담당을 따른다.
 //  앱 연결을 신원으로 해석하지 않으며 사람 화면에서는 에이전트로 기록하지 않는다.
 import { ownWorkRequest } from "../v6/record/conversation-agent.js";
+import { answerReader } from "../v6/record/run-setup.js";
 import type { LivelyUser } from "../context.js";
 import type { CapabilityCtx } from "./types.js";
 import { isAdmin } from "./principal.js";
@@ -94,7 +95,7 @@ async function agentMemberJob(user: LivelyUser): Promise<{ key: string; stage: s
  * 실행 토큰(#6666)이면 그 실행의 에이전트 — 실행이 끝났으면 던진다(끝난 실행의 토큰으로 기록을 남기지 못하게).
  *  본인과의 1:1 대화에서 그 사람의 권한으로 도는 실행이면 그 사람이 조종하는 것으로 적는다(결정권의 바로 확정을 쓰지 않는다 — steered_by).
  */
-async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: string; steeredBy: string | null; asker: string | null; self: boolean } | null> {
+async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: string; steeredBy: string | null; asker: string | null; self: boolean; reader: string | null } | null> {
   if (!user.run) return null;
   const { loadRun, agentById } = await import("../v6/record/run-store.js");
   const run = await loadRun(user.run.run);
@@ -105,7 +106,8 @@ async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: strin
     asker: run.requester.trigger === "message" || run.requester.trigger === "manual" ? run.requesterMember : null,
     //  누가 일정을 바꾸라고 말한 것이 아니다 — 정한 때에 돌았거나, 사람이 라이블리 화면에서 «지금 깨우기» 를 눌렀을 뿐이다(#6802).
     //   ⚠ manual 만 보면 안 된다 — 메신저에서 업무를 깨우는 사람의 글도 manual 이다(messenger/inbound.startTask · org/bridge/agent). 화면의 사람은 라이블리의 증명된 신원이다(agent-runtime/work.personHere).
-    self: ownWorkRequest(run.requester, String(a.key), run.mode, run.identity.kind) };
+    self: ownWorkRequest(run.requester, String(a.key), run.mode, run.identity.kind),
+    reader: answerReader(run.requester, run.audience, String(a.key)) };
 }
 
 /** 이 요청의 에이전트 작업 번호 — 작업 토큰의 지문 앞자리로 찾는다(자율 실행의 MCP 요청에는 세션 머리글이 없다). */
@@ -187,6 +189,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   let agent: string | null = null;
   let agentJobId: number | null = null;
   let steeredBy: string | null = null;
+  let reader: string | null = null;
   const inRun = surface === "mcp" ? await runAgentOf(user) : null;
   const own = surface === "mcp" && !inRun ? await agentMemberJob(user) : null;
   if (inRun) {
@@ -195,6 +198,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
       throw new RecordError("invalid", `이 실행은 에이전트 '${inRun.key}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
     agent = inRun.key;
     steeredBy = inRun.steeredBy;
+    reader = inRun.reader;
   } else if (own) {
     //  #5827 1단계 — 에이전트 구성원의 작업 토큰. 그 에이전트가 신원이다(입력 agent 로 다른 에이전트를 고르지 못한다).
     if (own.jobId == null) throw new RecordError("forbidden", `에이전트 '${own.key}' 의 작업이 끝났거나 이 토큰의 작업이 아니다 — 에이전트의 기록은 도는 작업에서만 적는다`);
@@ -203,6 +207,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
       throw new RecordError("invalid", `이 실행은 에이전트 '${own.key}' 의 실행이다 — 다른 에이전트('${opts.askedAgent}')로 적지 못한다`);
     agent = own.key;
     agentJobId = own.jobId;
+    reader = "";   // 결과를 누가 볼지 작업에 적혀 있지 않다
   } else if (surface === "mcp") {
     if (user.appId) {
       //  #5827 작업 토큰이면 그 작업에 박힌 에이전트가 신원이다 — 입력 agent 로 같은 앱의 다른 에이전트를 고르지 못한다(고르면 거절).
@@ -235,7 +240,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const srcAll = member ? (await resolveSourceViewer(member)) === null : false;
   return {
     surface, member, admin: isAdmin(user), agent,
-    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy,
+    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy, reader,
     asker: inRun ? inRun.asker : direct && user.sessionCredential?.purpose !== "hook" ? member : null, self_run: inRun?.self ?? false, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
     ...(opts.withStartText && inRun && user.run ? { start_text: await (await import("../v6/record/run-store.js")).startTextOf(user.run.run) } : {}),

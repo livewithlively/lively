@@ -15,13 +15,14 @@
 //   C3  책임자를 바꾸면 전에 고른 그 사람의 컴퓨터는 더 쓸 수 없다고 말한다 · 함께 바꾸면 된다
 //   C4  변경안에는 바뀐 칸만 담긴다 → 확정을 기다리는 사이 다른 칸이 바뀌어도 되돌리지 않는다 · 비우는 것(null)도 바뀐 칸이다
 //   C5  판정하는 사람이 읽는 말 — 바뀌는 칸만, 컴퓨터는 이름으로 · 앞의 값을 모르면 바뀐 뒤 값만 · 바뀌는 것이 없으면 없다
+//   S10 볼 사람을 정한 질문의 답을 거르는 사람 — 기록에만 남는 제 업무는 거르지 않음 · 한 사람만 보는 자리와 구성원이 화면에서 깨운 일은 그 사람 · 나머지는 누구나 볼 수 있는 것만
 //   S9  지시가 이 판정과 같은 말을 한다 — 켜졌으면 못 한다고 하지 않고, 꺼졌으면 있다고 하지 않는다 · 홈이 남는지도 맞게 말한다
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ActorRef, Audience, Requester } from "../../agent-runtime/contract.js";
 import { composeInstructions, type RunInstructionsInput } from "./run-instructions.js";
 import { EFFORT_LEVELS } from "../../agent-jobs/runner.js";
-import { choiceChange, choiceDiff, EFFORTS, isOwnWork, nextChoice, nodeUsable, runChoiceOf, setupOf, withChoice, type NodeLite, type SetupInput } from "./run-setup.js";
+import { answerReader, choiceChange, choiceDiff, EFFORTS, isOwnWork, nextChoice, nodeUsable, runChoiceOf, setupOf, withChoice, type NodeLite, type SetupInput } from "./run-setup.js";
 
 const person = (o: Partial<ActorRef> = {}): ActorRef => ({ system: "slack", externalId: "U1", kind: "person", memberId: "u1", standing: "member", assurance: "proven", displayName: "유하나", ...o });
 const bot = (externalId: string): ActorRef => ({ system: "lively", externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
@@ -56,6 +57,18 @@ test("S8 모델 · 생각 깊이 · 컴퓨터는 설정 그대로 · 꼴이 아�
   const s = setupOf({ agentKey: "raon", requester: by(person()), audience: at("channel"), byMember: true, identity: "agent", holdsPrivate: false, choice: runChoiceOf({ model: "claude-opus-5-5", effort: "high", node: "macmini-1", extra: 1 }) });
   assert.deepEqual([s.model, s.effort, s.node, s.timeoutMin], ["claude-opus-5-5", "high", "macmini-1", null]);
   for (const bad of [null, undefined, "x", [], { model: "", effort: "HIGH!", node: "a b" }, { model: 3, effort: {}, node: "-x" }, { model: "a; rm -rf ~", effort: "x".repeat(40), node: "$(id)" }]) assert.deepEqual(runChoiceOf(bad), NONE, JSON.stringify(bad));
+});
+test("★ S10 볼 사람을 정한 질문의 답은 실행의 답을 볼 사람이 볼 수 있을 때만 싣는다", () => {
+  const self = bot("agent:raon"), here = (o: Partial<ActorRef> = {}) => person({ system: "lively", externalId: "u1", ...o });
+  const cases: [string, Requester, Audience, string | null][] = [
+    ["정해 둔 업무", by(self, "schedule"), WORK, null], ["업무에 묶인 신호", by(self, "event"), WORK, null],
+    ["채널에 올리는 업무", by(self, "schedule"), at("channel"), ""], ["몇 사람만 보는 채널에 올리는 업무", by(self, "schedule"), at("group"), ""], ["한 사람에게 보내는 업무", by(self, "schedule"), at("person", { memberId: "u2" }), "u2"],
+    ["화면에서 깨운 일", by(here(), "manual"), WORK, "u1"], ["누군지 확인되지 않은 사람이 깨운 일", by(here({ assurance: "none" }), "manual"), WORK, ""],
+    ["가입하지 않은 사람이 깨운 일", by(here({ standing: "colleague", memberId: null }), "manual"), WORK, ""],
+    ["1:1 대화", by(person()), at("person"), "u1"], ["누구와의 1:1 인지 모름", by(person()), at("person", { memberId: null }), ""], ["공개 채널", by(person()), at("channel"), ""], ["비공개 채널", by(person()), at("group"), ""],
+    ["앱이 구성원의 이름으로 부탁", by(here(), "app_call"), at("group", { placeKey: "app:notes:7" }), ""], ["앱의 부탁인데 받을 자리가 없음", by(here(), "app_call"), WORK, ""], ["다른 에이전트인 척하는 업무", by(bot("agent:other"), "schedule"), WORK, ""], ["대화의 글을 제 업무라고 하는 것", by(self), WORK, ""],
+  ];
+  for (const [what, requester, audience, reader] of cases) assert.equal(answerReader(requester, audience, "raon"), reader, what);
 });
 test("★ S9 지시가 판정과 같은 말을 한다", () => {
   const say = (computer: RunInstructionsInput["computer"]): string => composeInstructions({ agent: { key: "liv", name: "리브", stage: "working", charter_md: null, instructions_md: null }, sponsorName: "책임자", mode: "shared", identity: "agent", requester: by(person()), requesterName: "유하나", audience: at("channel"), openings: [], computer });

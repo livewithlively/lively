@@ -12,7 +12,7 @@ import { orgTimezone } from "../../org/timezone.js";
 import { agentGuidance, guidanceUnpinned, pinnedEntry, principleHeld, principleStatement, standingPrinciples } from "./guidance-memory.js";
 import { guidanceGiven } from "./run-instructions.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
-import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, goalVis, questionVis, srcVisSql, sha256, steeredBy,
+import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, goalVis, questionVis, readerOf, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
 import { runsOfAgent, feedbackOf, pendingFeedback, routineStatusOf, readOr } from "./agent-run.js";
 import { ALWAYS_TOOLS } from "./access-spec.js";
@@ -321,7 +321,7 @@ async function canSeeDue(q: Q, c: RecordCtx, x: Row): Promise<boolean> {
   else if (kind === 'decision') goalId = (await q.one(`SELECT goal_id FROM decision WHERE id=$1`, [id]))?.goal_id;
   else if (kind === 'goal') goalId = id;
   else if (kind === 'goal_measure') goalId = (await q.one(`SELECT goal_id FROM goal_measure WHERE id=$1`, [id]))?.goal_id;
-  else if (kind === 'question') return !!(await q.one(`SELECT 1 AS x FROM open_question oq WHERE oq.id=$1 AND ${questionVis('oq', 2)}`, [id, c.member]));
+  else if (kind === 'question') return !!(await q.one(`SELECT 1 AS x FROM open_question oq WHERE oq.id=$1 AND ${questionVis('oq', 2)}`, [id, readerOf(c)]));
   return goalId == null || canSeeRecord(q, c, 'goal', await q.one(`SELECT * FROM goal WHERE id=$1`, [goalId]));
 }
 
@@ -388,7 +388,7 @@ async function dueForMember(q: Q, c: RecordCtx, member: string): Promise<Row[]> 
       : `사후 검증 — 볼 수 없는 목적의 결정 ${d.id} 의 결과가 나왔다. 그 목적의 책임자에게 대상에 넣어 달라고 한다`, d.updated_at);
   }
   //  질문 문장은 물음을 받은 사람이거나 그 질문을 볼 수 있는 사람에게만 싣는다(관리자가 남의 것을 볼 때).
-  for (const r of await q.all(`SELECT oq.id, oq.question, oq.created_at, (oq.ask_whom=$2::text OR ${questionVis('oq', 2)}) AS seen FROM open_question oq WHERE oq.ask_whom=$1 AND oq.status='asked'`, [member, c.member]))
+  for (const r of await q.all(`SELECT oq.id, oq.question, oq.created_at, (oq.ask_whom=$2::text OR ${questionVis('oq', 2)}) AS seen FROM open_question oq WHERE oq.ask_whom=$1 AND oq.status='asked'`, [member, readerOf(c)]))
     add('question', `question:${r.id}`, r.seen ? `질문 — «${r.question}»` : `볼 수 없는 질문 ${r.id} — 물음을 받은 사람이 답한다`, r.created_at);
   for (const r of await q.all(`SELECT id, kind, created_at FROM review WHERE status='scheduled' AND summary_md IS NOT NULL AND $1 = ANY(participants)`, [member]))
     add('review_confirm', `review:${r.id}`, `검토 ${r.id}(${r.kind}) — 기록을 확인하고 확정한다`, r.created_at);
@@ -417,7 +417,7 @@ async function dueDetail(q: Q, c: RecordCtx, x: Row): Promise<Row> {
   }
   if (x.kind === 'question') {
     const r = await q.one(`SELECT oq.id, oq.question, oq.reason, oq.created_by, oq.belief_id, coalesce(to_jsonb(oq)->>'visibility', 'open') AS visibility FROM open_question oq
-                            WHERE oq.id=$1 AND (oq.ask_whom=$2::text OR ${questionVis('oq', 2)})`, [id, c.member]);
+                            WHERE oq.id=$1 AND (oq.ask_whom=$2::text OR ${questionVis('oq', 2)})`, [id, readerOf(c)]);
     if (!r) return {};
     //  옛 질문 — 지금 채택된 판은 그 자리를 볼 수 있는 사람에게만 싣는다(질문 문장은 물음을 받은 사람에게 이미 보인다).
     const cur = r.belief_id && (await canSeeRecord(q, c, 'belief', await q.one(`SELECT * FROM belief WHERE id=$1`, [r.belief_id]))) ? await openVersion(q, r.belief_id) : null;
@@ -543,10 +543,10 @@ export function registerReads(def: Def): void {
     const lv = await q.one(`SELECT rv.id, rv.kind, rv.held_at, rv.summary_md FROM review rv WHERE rv.agent_id=$1 AND rv.status='held' AND ${goalVis(c, 'rv', 2)} ORDER BY rv.held_at DESC, rv.id DESC LIMIT 1`, [agent.id, c.member]);
     //  설정(#5827 동적 설정) — 일하는 방식과 리듬은 다스려지는 부분이라 지문(sha)에 넣는다. 아직 전하지 않은 피드백은 자주 바뀌어 넣지 않는다.
     const routines = Array.isArray(agent.routines) ? agent.routines.map((r: V) => ({ key: r.key, title: r.title, cron: r.cron, enabled: r.enabled !== false })) : [];
-    const feedback = (await readOr(q, 'feedback_pending', () => pendingFeedback(q.tx, agent, { viewer: c.member }), () => ({ rows: [], hidden: 0 }))).rows.slice(-10).map((f) => ({ id: f.id, by: f.author, at: day(f.at), body_md: f.body_md }));
+    const feedback = (await readOr(q, 'feedback_pending', () => pendingFeedback(q.tx, agent, { viewer: readerOf(c) }), () => ({ rows: [], hidden: 0 }))).rows.slice(-10).map((f) => ({ id: f.id, by: f.author, at: day(f.at), body_md: f.body_md }));
     //  아직 답을 받지 못한 자기 질문 — 같은 것을 다시 묻지 않고, 번호로 다시 묻거나 물을 사람을 바꾼다.
     const questions = (await q.all(`SELECT oq.id, oq.question, oq.ask_whom, oq.status, oq.ask_count, oq.created_at FROM open_question oq
-                                      WHERE oq.created_by=$1 AND oq.status IN ('open','asked') AND ${questionVis('oq', 2)} ORDER BY oq.id`, [`agent:${agent.key}`, c.member])).map((x: V) => ({ ...x, since: day(x.created_at), created_at: undefined }));
+                                      WHERE oq.created_by=$1 AND oq.status IN ('open','asked') AND ${questionVis('oq', 2)} ORDER BY oq.id`, [`agent:${agent.key}`, readerOf(c)])).map((x: V) => ({ ...x, since: day(x.created_at), created_at: undefined }));
     const stable = { charter: agent.charter_md, instructions: agent.instructions_md ?? null, routines: routines.map((r: V) => [r.key, r.cron, r.enabled]), stage: agent.stage, goals: goals.map((g) => ({ id: g.id, s: g.statement, c: g.criteria_md, st: g.status, m: g.measures.map((m: V) => [m.id, m.role, m.baseline, m.target, m.low, m.high, m.def_id]) })),
       boundaries: boundaries.map((b: V) => [b.id, b.statement]), rights: rights.map((r: V) => [r.id, r.area, r.tier]), principles: principles.map((p) => [p.id ?? p.memory, p.statement]),
       beliefs: beliefs.map((b) => [b.id, b.current?.id ?? null]) };
@@ -722,7 +722,7 @@ export function registerReads(def: Def): void {
     const waiting: Row[] = [];
     for (const cr of await q.all(`SELECT * FROM change_request WHERE agent_id=$1 AND status='proposed' ORDER BY id`, [a.id])) waiting.push(await changeView(q, c, cr));
     const questions = await q.all(`SELECT oq.id, oq.belief_id, oq.question, oq.reason, oq.ask_whom, oq.status, oq.ask_count, coalesce(to_jsonb(oq)->>'visibility', 'open') AS visibility FROM open_question oq
-                                     WHERE oq.created_by=$1 AND oq.status IN ('open','asked') AND ${questionVis('oq', 2)} ORDER BY oq.id`, [`agent:${a.key}`, c.member]);
+                                     WHERE oq.created_by=$1 AND oq.status IN ('open','asked') AND ${questionVis('oq', 2)} ORDER BY oq.id`, [`agent:${a.key}`, readerOf(c)]);
     // 달라진 것 — 반영된 변경안을 때 순서로(판 번호와 함께)
     const RANK: Record<string, number> = { forbidden: 0, pre_approval: 1, post_review: 2, sole: 3 };
     const changeRows = await q.all(`SELECT r.id AS release_id, r.note, r.released_at, cr.id AS change_request_id, cr.kind, cr.proposed_by, cr.reviewed_by, cr.reason, cr.decision_id, cr.review_id, cr.payload, cr.target_kind, cr.target_id
@@ -776,6 +776,6 @@ export function registerReads(def: Def): void {
     const duties = await (await import('./duties.js')).dutiesOfAgent(String(a.key));
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
       goals, waiting, duties, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
-      spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), c.member), viewer_may_request: viewerMayRequest };
+      spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), readerOf(c)), viewer_may_request: viewerMayRequest };
   });
 }

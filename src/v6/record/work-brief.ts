@@ -9,7 +9,7 @@ import { workDelivery } from "../../agent-runtime/work-delivery.js";
 import { workModelIssue } from "../../agent-runtime/work-settings.js";
 import type { TriggerSpec } from "../../agent-runtime/work-trigger.js";
 import { checkWorkNode, limitedWorkSettings, proposedWorkSettings, routineSettings } from "./work-limits.js";
-import { isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
+import { answerReader, isOwnWork, runChoiceOf, setupOf } from "./run-setup.js";
 import { askerOf } from "./member-tools.js";
 import { inId } from "../../agent-runtime/plan.js";
 import { josa, plainText } from "./access-spec.js";
@@ -33,11 +33,14 @@ const NO_ROUTINE: Readonly<Record<WorkTrigger, string>> = {
 /** 사람이 업무를 고르지 않고 말로 맡겼다 — 밀린 것이 아니라 그 말이 할 일이다. */
 const ASKED = "맡긴 사람의 부탁이 아래에 있다. 그것을 한다.";
 
-/** 이번에 실을 피드백. 배포 중이라 표가 아직 없으면 실을 피드백도 없다. */
-async function freshFeedback(a: Row, viewer?: string) {
-  const { rows, hidden } = await pendingFeedback(itemsPool, a, { viewer })
-    .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [], hidden: 0 }; throw e; });
-  return { rows: rows.map((f) => ({ ...f, at: kstDay(f.at) })), hidden };
+/** 이번에 실을 피드백 — reader 는 이 실행의 답을 볼 사람이다(run-setup.answerReader). 못 실은 것은 전하지 않은 채로 남아 담당의 정기 업무가 받는다.
+ *  미리보기는 실제로 실을 것 가운데 연 사람(viewer)이 볼 수 있는 것만 보이고 나머지는 수만 센다. 배포 중이라 표가 아직 없으면 실을 피드백도 없다. */
+async function freshFeedback(a: Row, reader: string | null, viewer?: string) {
+  const given = async (who: string | null) => (await pendingFeedback(itemsPool, a, { viewer: who })
+    .catch((e: unknown) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows;
+  const all = await given(reader), seen = viewer === undefined ? null : new Set((await given(viewer)).map((f) => f.id));
+  const rows = seen ? all.filter((f) => seen.has(f.id)) : all;
+  return { rows: rows.map((f) => ({ ...f, at: kstDay(f.at) })), hidden: all.length - rows.length };
 }
 
 /** 접수와 구간 시작에서 실제로 쓸 모델·컴퓨터를 같은 설정으로 계산한다. */
@@ -130,7 +133,8 @@ export async function workBrief(i: WorkBriefInput, adminNow: (id: string) => Pro
     if (!revision) return { ok: false, code: "not_allowed", message: "예약한 업무나 요청자가 바뀌어 실행하지 않았습니다." };
     dutyRevision = revision;
   }
-  const fresh = r?.execution?.feedback === false || condition?.execution?.feedback === false ? { rows: [], hidden: 0 } : await freshFeedback(a, i.viewer);
+  const fresh = r?.execution?.feedback === false || condition?.execution?.feedback === false ? { rows: [], hidden: 0 }
+    : await freshFeedback(a, i.request ? answerReader(i.request.requester, i.request.audience, i.agentKey) : null, i.viewer);
   const fb = feedbackSection(fresh.rows, BRIEF_MAX - task.length);
   return { ok: true, ...(dutyRevision ? { dutyRevision } : {}), ...(target ? { target } : {}),
     brief: { ...(work.delivery ? {delivery:work.delivery} : {}), ...(r?.task_id ? {taskId:r.task_id} : {}), title: r ? r.title : cause === "manual" && !byWords ? "지금 깨움" : "요청", text: fb.text ? `${task}\n\n${fb.text}` : task, timeoutMin: typeof r?.timeout_min === "number" ? r.timeout_min : null, feedbackIds: fb.ids, ...(fresh.hidden ? { feedbackHidden: fresh.hidden } : {}) } };
