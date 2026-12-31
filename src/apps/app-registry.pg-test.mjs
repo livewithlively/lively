@@ -369,8 +369,7 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
         assert.equal(app.status, "active", why);
         assert.equal(app.enabled, true, why);
         assert.deepEqual(await screens("agent-record"), { ...sessions, "#/agents": agents }, why);
-        assert.deepEqual(app.modules.find(m => m.id === "agents"),
-          { id: "agents", title: "담당 에이전트와 업무", enabled: agents, ...(agents ? {} : { can: "enable" }) }, why);
+        assert.deepEqual(app.modules, agents ? [] : [{ id: "agents", title: "담당 에이전트와 업무", enabled: false, can: "enable" }], why);
         assert.deepEqual(offered(app), assets, why + " 훅과 스킬");
         assert.equal((await call("app_properties", {})).apps.find(a => a.id === "agent-record").status, "active", why);
         for (const id of ["agent-record", "ai-session", "archive", "automation"]) assert.equal(await appIsOn(id), true, why + " " + id);
@@ -401,6 +400,54 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       }
       assert.equal((await detail("company-brain")).status, "failed", "설치 실패는 그대로 알린다");
       await pool.query("UPDATE org_app SET status='active' WHERE id IN ('company-brain','connect')");
+    });
+
+    await t.test("꺼 둔 기능마다 앱 속성의 켜기로 실제로 돌아오고, 켤 수 없는 상태를 꺼짐으로 보이지 않는다", async () => {
+      const { currentProductStates } = await import("../../dist/apps/builtin-switches.js");
+      const { getAppsByIds } = await import("../../dist/org/store/apps.js");
+      const { joinAppTools } = await import("../../dist/apps/builtin-tools.js");
+      if (!registry.has("org_vault_set")) await joinAppTools();
+      const web = (name, input) => registry.get(name).handler(input, admin, { source: "web" });
+      const flag = (column, value) => pool.query(`UPDATE org_runtime_config SET ${column}=$1 WHERE id=1`, [value]);
+      const row = (id, enabled, status = "active") => pool.query("UPDATE org_app SET enabled=$2,status=$3 WHERE id=$1", [id, enabled, status]);
+      const on = async (key, id) => (await currentProductStates(await getAppsByIds([key, id]))).find(p => p.id === key).modules[id];
+      const listed = async (key, id) => (await detail(key)).modules.find(m => m.id === id);
+      // 화면의 켜기가 부르는 창구(web/app-impact.ts moduleWrites)와 같은 순서다.
+      const enable = async id => {
+        if (id === "agents") return web("org_agent_record_set", { enabled: true });
+        if (id === "agile") return web("org_agent_record_set", { agile: true });
+        if (id === "passwords") await web("org_vault_set", { enabled: true });
+        return web("org_app_set_enabled", { app_id: id, enabled: true });
+      };
+      await web("org_vault_set", { enabled: true });
+      const parts = [["company-brain", "sources"], ["company-brain", "taxonomy"], ["company-brain", "distill"],
+        ["agent-record", "ai-session"], ["agent-record", "archive"], ["agent-record", "automation"],
+        ["agent-record", "agents", "agent_record"], ["projects", "agile", "agile"], ["browser", "passwords", "vault"]];
+      for (const [key, id, column] of parts) {
+        const target = id === "agents" ? "agent-record" : id;
+        const causes = [["앱 등록부에서 끔", () => row(target, false)], ["설치에 실패한 채로 끔", () => row(target, false, "failed")]];
+        if (column) causes.push(["설정에서 끔", () => flag(column, false)], ["둘 다 끔", async () => { await row(target, false); await flag(column, false); }]);
+        for (const [why, stop] of causes) {
+          await stop();
+          assert.equal(await on(key, id), false, id + " " + why);
+          assert.equal((await listed(key, id))?.can, "enable", id + " " + why + " — 앱 속성에 켜기가 있다");
+          await enable(id);
+          assert.equal(await on(key, id), true, id + " " + why + " — 켜기를 누르면 열린다");
+          assert.notEqual((await listed(key, id))?.can, "enable", id + " " + why);
+          if (key !== "browser") await row(target, true);
+        }
+      }
+      for (const id of ["sources", "distill", "archive", "agile"]) for (const status of ["installing", "failed"]) {
+        await row(id, true, status);
+        const key = parts.find(p => p[1] === id)[0];
+        assert.equal(await on(key, id), true, id + " " + status + " — 켜기로 풀 수 없는 상태로 화면을 닫지 않는다");
+        await row(id, true);
+      }
+      await flag("agent_record", false);
+      const waiting = await listed("projects", "agile");
+      assert.deepEqual([waiting.enabled, waiting.can, waiting.needs], [false, undefined, "에이전트 앱에서 담당 에이전트와 업무를 먼저 켜세요."]);
+      await enable("agents");
+      assert.equal(await on("projects", "agile"), true, "담당을 켜면 계획도 함께 열린다");
     });
 
     await t.test("웍스 앱을 실행한 채로 선택 앱마다 독립적으로 중지하고 갱신한다", async () => {
@@ -456,7 +503,7 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
           assert.equal(await askApp(id, null), null);
           assert.equal(await appIsOn("ai-session"), true);
           assert.equal(await askApp("ai-session", null), "ai-session");
-          for (const other of switchable.filter(x => x !== id)) assert.equal(await askApp(other, null), id === "browser" && other === "passwords" ? null : other);
+          for (const other of switchable.filter(x => x !== id)) assert.equal(await askApp(other, null), other, "암호 관리를 비롯한 다른 앱은 계속 돈다");
           assert.deepEqual(await data("store_query", { table: "sales" }), before);
           assert.deepEqual(await data("store_query", { table: "sales" }, "agents"), otherRows);
           await toggle(id, true);
@@ -502,7 +549,23 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
         assert.ok(off.has(name), id);
         assert.ok(!off.has("org_app_set_enabled") && !off.has("org_vault_set"));
         await assert.rejects(registry.get(name).handler({}, actor, { source: "mcp" }), /꺼져/);
-        if (id === "browser") await assert.rejects(held.handler({}, actor, { source: "web" }), /꺼져/);
+        if (id === "browser") {
+          await assert.rejects(held.handler({}, actor, { source: "web" }), /꺼져/);
+          // 암호 관리는 웹 브라우저를 꺼도 그대로 쓴다. 브라우저에 로그인을 넣고 받는 기능만 함께 멈춘다.
+          assert.equal(await vaultAvailable(), true);
+          for (const tool of ["vault_list", "vault_save_ask"]) assert.ok(!off.has(tool), tool);
+          for (const tool of ["browser_fill_secret", "browser_capture_secret"]) assert.ok(off.has(tool), tool);
+          const props = await detail("browser"), tools = props.groups.find(g => g.kind === "mcp").items;
+          assert.deepEqual(props.modules.map(m => [m.id, m.enabled, m.can]), [["passwords", true, "disable"]]);
+          assert.deepEqual(["vault_list", "browser_status"].map(n => tools.find(t => t.name === n).workspace), [true, false]);
+          const screens = props.groups.find(g => g.kind === "screens").items;
+          assert.deepEqual(["#/passwords", "#/browser"].map(n => screens.find(s => s.name === n).workspace), [true, false]);
+          await callVault(false);
+          assert.equal(await vaultAvailable(), false);
+          assert.deepEqual((await detail("browser")).modules.map(m => [m.id, m.enabled, m.can]), [["passwords", false, "enable"]]);
+          assert.equal((await getApp("browser")).enabled, false, "암호 관리를 바꿔도 웹 브라우저는 그대로다");
+          await callVault(true);
+        }
         if (id === "passwords") {
           assert.equal(await vaultAvailable(), false);
           assert.ok(off.has("browser_fill_secret"));

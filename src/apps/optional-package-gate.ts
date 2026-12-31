@@ -45,6 +45,8 @@ export function createOptionalAppGate(on: Switch) {
       // 가져오기의 도구 중 개인·조직의 직접 서비스 호출만 켜기에 묶는다.
       // 공용 봇과 연결 관리, 자격 회수는 살아 있어야 한다. DB는 실제 소스마다 판정한다.
       if (spec.packageKey === "connect" && (name === "slack_bridge_call" || !appOfToolName(name))) continue;
+      // 저장한 로그인을 찾고 저장하는 기능은 암호 관리만 본다(아래). 웹 브라우저를 꺼도 쓴다.
+      if (name.startsWith("vault_")) continue;
       bind(spec.packageKey, name);
     }
   }

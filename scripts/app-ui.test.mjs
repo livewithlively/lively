@@ -250,6 +250,11 @@ test("제품이 꺼진 화면과 승인되지 않은 개발 미리보기는 파�
   await ui.openAppScreen(rootEl(), "passwords", at("#/passwords"), () => true);
   await assert.rejects(ui.askAppUi("confirmDistillRun", "x"));
   assert.equal(styles.length, before);
+  // 암호 관리의 켬·끔은 웹 브라우저와 별개다.
+  ui.put("passwords", APP);
+  Object.assign(T.me.product_apps.find(a => a.id === "browser"), { enabled: false, modules: { passwords: true } });
+  await ui.openAppScreen(rootEl(), "passwords", at("#/passwords"), () => true);
+  assert.equal(T.app, "browser");
   for (const [id, route, owner] of [
     ["sources", "#/sources", "company-brain"], ["agile", "#/agile", "projects"],
     ["archive", "#/archive", "agent-record"], ["trash", "#/trash?app=projects&tab=proj", "projects"],

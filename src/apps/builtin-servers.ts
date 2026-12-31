@@ -19,6 +19,7 @@ import type {
 } from "./builtin-contract.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { optionalAtInstall, packageOf, productStopped } from "./product-packages.js";
+import { standsAlone } from "./product-keys.js";
 import { optionalAppsStartDisabled } from "./install-defaults.js";
 import { bootAppData } from "./app-data-boot.js";
 import type { DataProgress } from "../db/app-data.js";
@@ -102,7 +103,7 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
 /** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
   const owner = packageOf({ kind: "builtin", id })?.key;
-  const ids = owner && owner !== id ? [owner, id] : [id];
+  const ids = owner && owner !== id && !standsAlone(id) ? [owner, id] : [id];
   // 꺼진 상위 앱의 하위 기능을 별도 식별자로 시작할 수 없다. 다른 웍스나 같은 키의 개인 앱 상태는 참조하지 않는다.
   const r = await itemsPool.query<{ id: string; source: unknown; enabled: boolean; status: string }>(
     `SELECT id, source, enabled, status FROM org_app WHERE id=ANY($1::text[]) AND source->>'kind'='builtin'

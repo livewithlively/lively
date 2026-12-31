@@ -65,8 +65,8 @@ async function screenStates(product: ProductPackage, rows: OrgApp[], who: Viewer
   const cache = new Map<string, boolean | null>();
   const result = new Map<string, boolean | null>();
   for (const route of product.routes) {
-    // 담당 화면은 설치가 아니라 에이전트의 켬·끔을 따른다. 세션 목록과 이력은 세션 기능의 화면이다.
-    if (route === "agents" && modules.agents === false) { result.set(route, false); continue; }
+    // 담당·계획·암호 관리 화면은 설치가 아니라 그 기능의 켬·끔을 따른다. 세션 목록과 이력은 세션 기능의 화면이다.
+    if (modules[route] === false) { result.set(route, false); continue; }
     const row = registeredProduct(product, route === "terminal" || route === "sessions" ? "ai-session" : route, rows);
     if (!row) { result.set(route, absentStatus(product) === null ? null : false); continue; }
     if (!cache.has(row.id)) {

@@ -1,7 +1,7 @@
 import { isBuiltinSource } from "./store-ddl.js";
 import { isOverrideSource } from "./app-versions.js";
 
-import { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
+import { packageOf, PRODUCT_PACKAGES, standsAlone, type ProductPackage } from "./product-keys.js";
 export { packageOf, PRODUCT_PACKAGES, type ProductPackage } from "./product-keys.js";
 
 export function newWorkspacePackages(): readonly ProductPackage[] {
@@ -21,9 +21,12 @@ export function isRequiredProduct(app:Pick<Registration,"id"|"source">):boolean 
   return isBuiltinSource(app.source) && PRODUCT_PACKAGES.some(p=>p.key===app.id && p.install==="required");
 }
 
-/** 필수 앱은 끄지 않는다. 앱을 묶기 전에 꺼 둔 값이나 설치 중·실패한 상태로 세션·지식·프로젝트의 화면과 도구를 닫지 않는다. */
+/** 필수 앱은 끄지 않는다. 앱을 묶기 전에 꺼 둔 값이나 설치 중·실패한 상태로 세션·지식·프로젝트의 화면과 도구를 닫지 않는다.
+ * 그 안의 기능은 사람이 끈 값만 따른다. 설치 상태는 켜기로 풀 수 없다. */
 export function productStopped(app: Registration): boolean {
-  return !isRequiredProduct(app) && (!app.enabled || app.status !== "active");
+  if (isRequiredProduct(app)) return false;
+  const inRequired = isBuiltinSource(app.source) && packageOf({ kind: "builtin", id: app.id })?.install === "required";
+  return !app.enabled || (app.status !== "active" && !inRequired);
 }
 
 export function optionalAtInstall(id: string): boolean {
@@ -44,7 +47,7 @@ export function productStates(rows: readonly Registration[],
   };
   return PRODUCT_PACKAGES.map(product => {
     const enabled = on(product.key);
-    const modules = Object.fromEntries(product.aliases.map(id => [id, enabled && on(id)]));
+    const modules = Object.fromEntries(product.aliases.map(id => [id, (enabled || standsAlone(id)) && on(id)]));
     // 에이전트를 끈 값은 담당 화면에만 적용한다. 같은 앱의 세션·지난 세션·자동화는 계속 연다. 예전에 앱 등록부에서 끈 값도 같다.
     if (product.key === "agent-record") modules.agents = flags.agentRecord && byId.get(product.key)?.enabled !== false;
     return { id: product.key, enabled, modules, install: product.install };

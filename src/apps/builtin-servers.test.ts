@@ -109,12 +109,12 @@ test("앱이 넘긴 오류의 까닭이 기록에 남는다", () => {
   assert.deepEqual(lines.map((l) => [l.app, l.err?.message, l.detail]), [["notes", "디스크가 찼다", undefined], ["notes", "끊김", { lane: 3 }], ["notes", undefined, { lane: 3 }], ["notes", undefined, undefined]]);
 });
 
-test("제품과 내부 기능 중 어느 하나가 꺼져도 그 기능으로 다시 시작하지 않는다. 필수 앱에 남은 끔 기록은 막지 않는다", async () => {
+test("끈 기능은 다시 시작하지 않는다. 암호 관리는 웹 브라우저를 꺼도 돌고, 필수 앱에 남은 끔 기록은 막지 않는다", async () => {
   const states = [[false,true], [true,false], [true,true]];
   use({ passwords: { functions: { run: async () => "ok" } } });
   for (const [browser, passwords] of states) {
     installed = { browser, passwords };
-    assert.equal(await ask("run",null), browser && passwords ? "ok" : null);
+    assert.equal(await ask("run",null), passwords ? "ok" : null);
   }
   use({ distill: { functions: { run: async () => "ok" } } });
   for (const [brain, distill] of states) {

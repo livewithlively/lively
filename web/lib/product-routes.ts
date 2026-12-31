@@ -78,7 +78,8 @@ export function productOn(me: ProductAccess | null, screen: string): boolean {
   if (!Array.isArray(me?.product_apps)) return true;
   const item = me.product_apps.find(p => p.id === id);
   if (!item) return !viewOf(screen) && !['dashboard', 'connect', 'learn', 'browser', 'builder', 'passwords'].includes(screen);
-  return item.enabled === true && item.modules?.[modules.get(screen) || screen] !== false;
+  // 암호 관리의 켬·끔은 웹 브라우저와 별개다.
+  return (item.enabled === true || screen === 'passwords') && item.modules?.[modules.get(screen) || screen] !== false;
 }
 
 /** 전달 설정, 세션 기록, 지식 소환은 수집 · 증류를 꺼도 쓴다. */
