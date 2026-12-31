@@ -46,7 +46,7 @@ async function run() {
   };
   const agents = [{ key: 'liv', name: '리브', default: true }, { key: 'writer', name: '작성 담당' }];
   let fixed = null, previous = null, pending = false, canUndo = true, archived = false, usable = true;
-  let busy = false, failRestore = false, already = false, failSave = false;
+  let busy = false, failRestore = false, already = false, failSave = false, app;
   const archives = [], restores = [], changes = [], prompts = [], delivered = [], routes = [];
   const reply = (value, status = 200) => new Response(JSON.stringify(value), { status });
   SA.state.me = { userId: 'owner', scopes: [], agent_record: true };
@@ -55,7 +55,7 @@ async function run() {
     if (pathname === '/api/ui/session-agents') return reply({ agents: usable ? agents : [agents[0]] });
     if (pathname === '/api/ui/session-agent') return reply({
       session: id, default: !fixed, agent: { key: fixed || 'liv' }, usable, archived,
-      handoff_pending: pending, can_restore_agent: canUndo, previous_agent: previous, context_md: '비공개 안내문',
+      handoff_pending: pending, can_restore_agent: canUndo, previous_agent: previous, context_md: '비공개 안내문', app,
     });
     if (pathname.startsWith('/api/ui/session-agent/')) {
       const data = JSON.parse(opts.body);
@@ -210,6 +210,21 @@ async function run() {
     archives.at(-1).agent === 'writer' && restores.length === before.restores + 1 && routes.length === before.routes + 1 &&
     delivered.length === 1, '담당 저장·보관·복원을 한 번씩 하고 지난 요청을 다시 보내지 않음');
   last.destroy();
+  // 앱이 연 대화에도 담당과 앱을 함께 보여 준다. 도구와 담당은 이 대화에서 바꾸지 않는다.
+  fixed = null; app = { id: 'crm', title: '고객 관리' };
+  const saved = changes.length;
+  await show({ ...target, raw: { ...target.raw, app_id: 'crm' } });
+  const shown = panel().textContent;
+  check(/현재 담당\s*리브/.test(shown) && shown.includes('고객 관리') && shown.includes('이 앱의 도구만 쓰는 대화') && button('앱 속성'),
+    '앱 대화의 담당과 앱을 함께 표시');
+  check(!panel().querySelector('select') && panel().textContent.includes('바꿀 수 없음') &&
+    !panel().textContent.includes('비공개 안내문') && changes.length === saved, '열린 앱 대화의 담당은 바꾸지 않음');
+  close();
+  archived = true;
+  await show({ ...past, raw: { ...past.raw, app_id: 'crm' } });
+  check(/현재 담당\s*리브/.test(panel().textContent) && panel().textContent.includes('고객 관리') && button('앱 속성') &&
+    !panel().querySelector('select') && !button('다시 열기'), '끝난 앱 대화에도 담당과 앱을 함께 표시');
+  close();
   return { checks };
 }
 

@@ -63,7 +63,7 @@ async function resolveStoreApp(user: LivelyUser | undefined, input: Record<strin
   if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
   if (user.run || user.confirmed) return runStoreApp(user, want, tool);
   const sessionId = String(ctx?.session ?? user.sessionCredential?.sessionId ?? "").trim();
-  if (!sessionId) throw new HttpError(400, "store_* 는 앱 화면·앱 세션, 또는 앱이 붙은 세션에서만 쓸 수 있습니다 — 세션 오른쪽에 앱을 붙이세요");
+  if (!sessionId) throw new HttpError(400, "store_* 는 앱 화면, 앱이 연 대화, 앱이 붙은 세션에서만 쓸 수 있습니다 — 세션 오른쪽에 앱을 붙이세요");
   const selectedApps = await requireSessionAssetAccess(user, sessionId, want || undefined, tool);
   return requireAttachedApp({ sessionId, member: user.userId, appId: want || null, tool, scopes: user.scopes, selectedApps });
 }
@@ -76,7 +76,7 @@ function announce(user: LivelyUser | undefined, appId: string, table: string, op
 }
 
 // app_id — 앱 세션/UI 는 생략(자기 앱), 앱이 붙은 세션은 그 앱(붙은 앱이 하나면 생략 가능). #4225
-const APP_ID = z.string().max(128).optional().describe("앱 id — 앱 화면·앱 세션에서는 생략. 앱이 붙은 세션에서는 그 앱(붙은 앱이 하나면 생략 가능)");
+const APP_ID = z.string().max(128).optional().describe("앱 id — 앱 화면·앱이 연 대화에서는 생략. 앱이 붙은 세션에서는 그 앱(붙은 앱이 하나면 생략 가능)");
 const appIdOf = (b: Record<string, unknown>): string | undefined => (b.app_id == null || b.app_id === "" ? undefined : String(b.app_id));
 
 // 선언된 테이블만 — 매니페스트 data.tables 에 있는 이름이어야(오타·미생성 테이블 접근 차단).
@@ -131,7 +131,7 @@ async function withTableRepair<T>(appId: string, target: AppTableTarget, run: ()
 const storeInsert: Capability = {
   name: "store_insert",
   title: "앱 데이터 삽입",
-  description: "앱 자기 데이터 테이블에 행 1개 삽입(app.<appId>__<table>). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. table 은 매니페스트 data.tables 선언분만. row 값은 파라미터화. 반환 id.",
+  description: "앱 자기 데이터 테이블에 행 1개 삽입(app.<appId>__<table>). 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서. table 은 매니페스트 data.tables 선언분만. row 값은 파라미터화. 반환 id.",
   scope: null,
   input: { table: z.string(), row: z.record(z.unknown()), app_id: APP_ID },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/store/:table/insert"], parse: (req) => { const b = (req.body ?? {}) as Record<string, unknown>; return { table: (req.params as Record<string, string>)?.table, row: b.row, app_id: appIdOf(b) }; } }] },
@@ -157,7 +157,7 @@ const storeInsert: Capability = {
 const storeQuery: Capability = {
   name: "store_query",
   title: "앱 데이터 조회",
-  description: "앱 자기 데이터 테이블 조회(app.<appId>__<table>). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. match 는 컬럼=값 등가필터(파라미터화), limit(1~1000, 기본 100), 최신 id 순. table 은 선언분만.",
+  description: "앱 자기 데이터 테이블 조회(app.<appId>__<table>). 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서. match 는 컬럼=값 등가필터(파라미터화), limit(1~1000, 기본 100), 최신 id 순. table 은 선언분만.",
   scope: null,
   mutates: false,
   input: { table: z.string(), match: z.record(z.unknown()).optional(), limit: z.number().optional(), app_id: APP_ID },
@@ -180,7 +180,7 @@ const storeQuery: Capability = {
 const storeUpdate: Capability = {
   name: "store_update",
   title: "앱 데이터 수정",
-  description: "앱 자기 데이터 테이블의 행을 수정(app.<appId>__<table>). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. match(컬럼=값 등가, 파라미터화 — 선언 칸과 시스템 칸 id·created_at)로 대상 지정, set(컬럼=새값). 한 행만 고치려면 match:{id}. match 없으면 거부(전량 수정 방지). 반환 changed(행수).",
+  description: "앱 자기 데이터 테이블의 행을 수정(app.<appId>__<table>). 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서. match(컬럼=값 등가, 파라미터화 — 선언 칸과 시스템 칸 id·created_at)로 대상 지정, set(컬럼=새값). 한 행만 고치려면 match:{id}. match 없으면 거부(전량 수정 방지). 반환 changed(행수).",
   scope: null,
   input: { table: z.string(), match: z.record(z.unknown()), set: z.record(z.unknown()), app_id: APP_ID },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/store/:table/update"], parse: (req) => { const b = (req.body ?? {}) as Record<string, unknown>; return { table: (req.params as Record<string, string>)?.table, match: b.match, set: b.set, app_id: appIdOf(b) }; } }] },
@@ -231,7 +231,7 @@ export async function storeRowsToGo(user: LivelyUser, input: Record<string, unkn
 const storeDelete: Capability = {
   name: "store_delete",
   title: "앱 데이터 삭제",
-  description: "앱 자기 데이터 테이블의 행을 삭제(app.<appId>__<table>). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. match(컬럼=값 등가, 파라미터화 — 선언 칸과 시스템 칸 id·created_at)로 대상 지정 — 한 행만 지우려면 match:{id}. match 없으면 거부(전량 삭제 방지). 반환 deleted(행수).",
+  description: "앱 자기 데이터 테이블의 행을 삭제(app.<appId>__<table>). 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서. match(컬럼=값 등가, 파라미터화 — 선언 칸과 시스템 칸 id·created_at)로 대상 지정 — 한 행만 지우려면 match:{id}. match 없으면 거부(전량 삭제 방지). 반환 deleted(행수).",
   scope: null,
   input: { table: z.string(), match: z.record(z.unknown()), app_id: APP_ID },
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/store/:table/delete"], parse: (req) => { const b = (req.body ?? {}) as Record<string, unknown>; return { table: (req.params as Record<string, string>)?.table, match: b.match, app_id: appIdOf(b) }; } }] },
@@ -343,7 +343,7 @@ async function runPlanned(t: SqlTarget, items: Array<{ plan: AppSqlPlan; params:
 const storeSql: Capability = {
   name: "store_sql",
   title: "앱 데이터 SQL",
-  description: "앱 자기 데이터 테이블에 SQL 한 문장(SELECT·INSERT·UPDATE·DELETE)을 실행한다. 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서. "
+  description: "앱 자기 데이터 테이블에 SQL 한 문장(SELECT·INSERT·UPDATE·DELETE)을 실행한다. 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서. "
     + "테이블은 매니페스트에 선언한 이름 그대로 쓴다(FROM contacts). 값은 $1·$2 … 와 params 로 넘긴다. 테이블·칸 만들기는 매니페스트로만(DDL 불가). "
     + "Postgres 문법 그대로(조인·서브쿼리·WITH·집계·ON CONFLICT·RETURNING·FOR UPDATE SKIP LOCKED). 조건 없는 UPDATE·DELETE 는 거부. "
     + "원래 id 로 넣기(시드·다른 DB 에서 옮기기)는 INSERT … OVERRIDING SYSTEM VALUE — id 시퀀스는 라이블리가 같은 트랜잭션에서 맞춘다"
@@ -421,7 +421,7 @@ const appSqlStatsCap: Capability = {
 const storeTables: Capability = {
   name: "store_tables",
   title: "앱 데이터 테이블 목록",
-  description: "이 앱이 선언한 데이터 테이블(name·columns·indexes) 목록과 자유 SQL(store_sql) 을 쓸 수 있는지(sql). 앱 화면·앱 세션, 또는 그 앱이 붙은 세션(app_id)에서(자기 앱 스키마 introspection). 모든 테이블엔 id·created_at 칸이 저절로 있다.",
+  description: "이 앱이 선언한 데이터 테이블(name·columns·indexes) 목록과 자유 SQL(store_sql) 을 쓸 수 있는지(sql). 앱 화면·앱이 연 대화, 또는 그 앱이 붙은 세션(app_id)에서(자기 앱 스키마 introspection). 모든 테이블엔 id·created_at 칸이 저절로 있다.",
   scope: null,
   input: { app_id: APP_ID },
   expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/store/tables"], parse: (req) => ({ app_id: appIdOf((req.query ?? {}) as Record<string, unknown>) }) }] },

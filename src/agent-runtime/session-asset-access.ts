@@ -170,7 +170,7 @@ export function toolDecision(scope:{
     if (!scope.dedicated && !scope.explicit && !scope.detached.has(app)) return {allowed:true,source:"member"};
     return {allowed:false,source:"none",reason:"앱 연결이나 동의가 해제되었습니다."};
   }
-  if (scope.dedicated) return {allowed:false,source:"none",reason:"앱 전용 대화입니다."};
+  if (scope.dedicated) return {allowed:false,source:"none",reason:"이 앱의 도구만 쓰는 대화입니다."};
   const owner=productToolOwner(name);
   if (!owner || owner.startsWith("core:") || controlTools.has(name)) return {allowed:true,source:"role"};
   if (!scope.product(name)) return {allowed:false,source:"none",reason:"앱이나 담당 설정에서 사용을 제한했습니다."};

@@ -175,7 +175,7 @@ function separateApp(app: SessionApp): boolean {
  * 설치된 앱 하나를 연다 — 앱 찾기의 칸을 누를 때의 규칙 한 벌(자료 보기 #4672 의 «앱 열기» 도 이것을 쓴다).
  *  정본 주소가 있는 앱(확인할 것·자료)은 **그 주소로** 간다 — 그 화면이 인스턴스를 뒤에서 멱등 확보한다.
  *  여기서 openInstalledApp 을 부르면 #/i/<id> 로 가는데, 그 앱들은 UI 페이지가 없어 그 자리에서 죽는다(#2423).
- *  UI 앱이면 UI 를(샌드박스 iframe), 아니면 그 앱 전용 AI 세션을 연다. 서버가 화면을 만드는 앱(web.server)도 UI 앱이다(#4485 후속 — hasAppScreen).
+ *  UI 앱이면 UI 를(샌드박스 iframe), 아니면 이 앱의 도구만 쓰는 대화를 연다. 서버가 화면을 만드는 앱(web.server)도 UI 앱이다(#4485 후속 — hasAppScreen).
  */
 export function openAppEntry(a: SessionApp, go?: (hash: string) => void, onError?: (why: string) => void): Promise<boolean> {
   if (a.system?.route) { if (go) go(a.system.route); else location.hash = a.system.route; return Promise.resolve(true); }
@@ -190,7 +190,7 @@ export async function openAppById(appId: string, go?: (hash: string) => void, on
   const a = (await listSessionApps({ modules: true })).find((x) => x.id === appId);
   if (!a) return false;
   //  열다 실패하면(서버 오류) 그쪽이 말한다 — onError 를 주면 그리로(부른 쪽이 제 말로) · 동의 거절은 조용히. 여기선 «목록에 있었다» 만 돌려준다.
-  //   화면이 없는 앱(세션 앱)은 앱 화면으로 볼 수 없다 — onError 를 준 쪽(앱빌더 ③)에는 세션을 열지 않고 그렇다고 말한다.
+  //   화면이 없는 앱은 앱 화면으로 볼 수 없다 — onError 를 준 쪽(앱빌더 ③)에는 세션을 열지 않고 그렇다고 말한다.
   if (onError && !(hasAppScreen(a) || a.system)) { onError('이 앱에는 앱 화면이 없어요'); return true; }
   await openAppEntry(a, go, onError);
   return true;
@@ -375,9 +375,9 @@ export { appGlassIcon };
 // ── 런치패드 오버레이 ──
 //  전체 화면을 덮는 격자. 검색(제목·설명 부분일치)·Esc 로 닫기.
 //   · 화면 앱(APPS 표) 클릭 = #/app/<key> 로 이동(가운데 iframe).
-//   · 설치된 세션 앱(org_app, #1780) 클릭 = openAppSession → 앱 세션을 열고 그 대화 화면으로. 동의(grant)가 없으면
-//     그때 동의 창이 뜬다. 세션 앱은 비동기로 불러와(listSessionApps) 도착하면 격자에 덧그린다(없으면 화면앱만 보인다).
-//  설치된 앱(org_app) 중 **우리가 만든 빌트인**은 제 아이콘을 갖는다(glass-icon.ts builtinAppIcon). 남의 앱은 기본 그림이고, 세션 앱에만 배지가 붙는다.
+//   · 화면이 없는 설치 앱(org_app, #1780) 클릭 = openAppSession → 이 앱의 도구만 쓰는 대화를 열고 그 화면으로. 동의(grant)가 없으면
+//     그때 동의 창이 뜬다. 설치 앱은 비동기로 불러와(listSessionApps) 도착하면 격자에 덧그린다(없으면 화면앱만 보인다).
+//  설치된 앱(org_app) 중 **우리가 만든 빌트인**은 제 아이콘을 갖는다(glass-icon.ts builtinAppIcon). 남의 앱은 기본 그림이고, 열면 대화가 시작되는 앱에만 배지가 붙는다.
 
 let padEl: HTMLElement | null = null;
 let refreshPad: (() => void) | null = null;
@@ -540,18 +540,18 @@ export function openLaunchpad(): void {
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {
-      const hasUi = hasAppScreen(a);   // UI 앱이면 UI 를 연다(샌드박스 iframe · 서버가 화면을 만드는 앱 포함), 아니면 세션 앱.
-      //  정본 주소를 갖는 빌트인(확인할 것·자료)은 **화면 앱**이다 — UI 페이지가 없다고 «세션 앱» 이라 부르면
+      const hasUi = hasAppScreen(a);   // UI 앱이면 UI 를 연다(샌드박스 iframe · 서버가 화면을 만드는 앱 포함), 아니면 이 앱의 도구만 쓰는 대화.
+      //  정본 주소를 갖는 빌트인(확인할 것·자료)은 **화면 앱**이다 — UI 페이지가 없다고 «대화» 라고 적으면
       //   배지가 거짓말을 한다(그 앱을 열어도 AI 세션은 안 뜬다). 셋을 가르는 축은 pages 가 아니라 '무엇으로 뜨나'다.
       const isScreen = !!a.system?.route || hasUi;
       const node = el('button', { class: 'v2-pad-item v2-pad-item--app', role: 'listitem', type: 'button',
-        title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 열려요.' : '세션 앱이에요. 열면 이 앱 전용 AI 세션이 열려요.',
+        title: isScreen ? '앱이에요. 열면 이 앱의 화면이 창으로 열려요.' : '앱이에요. 열면 이 앱의 도구만 쓰는 대화가 열려요.',
         onclick: () => { closeLaunchpad(); void openAppEntry(a); } },
         el('span', { class: 'v2-pad-ico' }, (() => { const own = registerAppIcon(a.id, a.icon); return own ? appGlassIcon(own) : appGlassIcon(builtinAppIcon(a.id, hasUi)); })()),   // #4769 선언한 그림이 있으면 그것
         el('b', { text: a.title }),
-        //  배지는 «세션 앱» 에만 단다(#4554, 원준 2026-10-04 "앱 이라고 뱃지 달려있는데 그거 없애줘"). 화면이 뜨는 앱은 앱 표의
-        //   화면 앱과 여는 방식이 같아 따로 말할 것이 없다. 세션 앱은 누르면 AI 세션이 뜨는, 다른 일이 일어나는 앱이라 남긴다.
-        isScreen ? null : el('span', { class: 'v2-pad-badge', text: '세션 앱' }),
+        //  배지는 열면 대화가 시작되는 앱에만 단다(#4554, 원준 2026-10-04 "앱 이라고 뱃지 달려있는데 그거 없애줘"). 화면이 뜨는 앱은 앱 표의
+        //   화면 앱과 여는 방식이 같아 따로 말할 것이 없다. 화면이 없는 앱은 누르면 대화가 열리므로 남긴다.
+        isScreen ? null : el('span', { class: 'v2-pad-badge', text: '대화' }),
         //  #4667 나만 보는 앱(공개 전 — 나에게만 이 칸이 선다) · 내 초안이 걸린 공개 앱(나는 초안을, 남은 공개 판을 본다).
         a.visibility === 'me' ? el('span', { class: 'v2-pad-badge v2-pad-badge--mine', text: '나만', title: '공개하지 않은 앱이라 나에게만 보여요. 앱빌더 배포 설정에서 공개할 수 있어요.' })
           : a.draft && a.view === 'installed' ? el('span', { class: 'v2-pad-badge v2-pad-badge--draft', text: '내 버전', title: verJ(a.draft.versionNo, '은') + ' 나에게만 보이는 버전이에요. 다른 사람은 공개 버전을 써요.' }) : null,

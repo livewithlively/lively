@@ -87,8 +87,7 @@ export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o
   const st = SESS_STATES[s.stateKey];
   const share = shareSessOf(s);
   const owner = s.raw?.owner && state.me?.userId ? s.raw.owner === state.me.userId : isMineSess(s);
-  const manageAgent = featureOn('agent_record') && !s.raw?.appId && !s.raw?.app_id &&
-    !s.trashedAt && !s.raw?.trashedAt && (isLiveSess(s) ? isMineSess(s) || isInvitedSess(s) : owner && s.live && s.raw?.restorable);
+  const manageAgent = featureOn('agent_record') && !s.trashedAt && !s.raw?.trashedAt && (isLiveSess(s) ? isMineSess(s) || isInvitedSess(s) : owner && s.live && s.raw?.restorable);
   const mid: CtxRow[] = [
     ...(manageAgent ? [{ label: '세션 담당', icon: 'person', run: () => openSessionAgent(s.id, {
       archived: !!s.raw?.restorable,
