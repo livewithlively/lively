@@ -142,7 +142,9 @@ const agentDrafts = new Map<string, string>();
 const cannotReopen = (message: string) => Object.assign(new Error(message), { agentHint: message });
 const lookAgain = (change: AgentReopen): string => change.agent === undefined ? '새로고침한 뒤 확인하세요.' : '세션 담당을 다시 확인하세요.';
 const agentBusy = () => cannotReopen('보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 대화를 다시 여세요.');
-type AgentTarget = Pick<SessionChatTarget, 'id' | 'stateKey' | 'node'>;
+type AgentTarget = Pick<SessionChatTarget, 'id' | 'stateKey' | 'node' | 'raw'>;
+// 이어 열 대화가 있는데 fresh 를 주면 그 대화에서 바꿔 쓰던 모델이 세션을 만들 때의 것으로 돌아간다(reopenSameTalk 와 같다).
+const noTalkYet = (target: AgentTarget): boolean => !target.raw?.claudeSessionId;
 async function archiveForAgent(target: AgentTarget, change: AgentReopen): Promise<void> {
   if (change.archived) return;
   if (target.stateKey === 'busy' || target.stateKey === 'waiting') throw agentBusy();
@@ -163,7 +165,7 @@ export async function reopenForAgent(target: AgentTarget, change: AgentReopen, o
     if (chat) { await chat.reopen(change); return; }
     await archiveForAgent(target, change);
     const result = await withRetry(() => api(`/api/ui/terminal/sessions/${encodeURIComponent(id)}/restore`, {
-      method: 'POST', body: '{"fresh":true}',
+      method: 'POST', body: JSON.stringify(noTalkYet(target) ? { fresh: true } : {}),
     }));
     if (!result?.session?.id) throw cannotReopen('대화를 다시 열었는지 확인하지 못했습니다. ' + lookAgain(change));
     rememberCreated(result.session);
@@ -3685,7 +3687,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   reviveInPlace 의 toTerm). 같은 id 로 되살아난 판도 이제 그 자리에서 잇는다 — 종전엔 말을 보낸 판만 그랬고 나머지는 «세션을 다시 띄웠어요»
       //   알림과 함께 다시 그렸다. 다만 세션 id 에 묶인 층(Codex 실시간 층 · 작업 도크)이 선 화면은 다시 그려야 그 층이 새로 선다(inPlaceOk).
       //   설정을 바꿔 다시 여는 판(hint.fresh — 그 자리에서 못 바꾸는 Codex 의 모델 · 추론 바꾸기)은 종전대로 다시 그린다 — 머리줄의 고른 값이 새로 서야 한다.
-      const sameConv = !moved && !!restoredRow && !restoredFresh && liveAt === null && !hint?.fresh;
+      const sameConv = !moved && !!restoredRow && !restoredFresh && liveAt === null && !hint?.fresh && !hint?.agentChange;
       if (sameConv && (nextId === target.id ? inPlaceOk() : adoptableHere() && adoptRevivedId(nextId, restoredRow))) {
         //  같은 id 로 되살아난 판도 복원 응답의 전문을 행에 얹는다(새 id 는 adoptRevivedId 가 얹었다) — 곧 목록 갱신이 정본 행을 실어 온다.
         if (nextId === target.id && restoredRow && typeof restoredRow === 'object') target = { ...target, raw: { ...(target.raw || {}), ...(restoredRow as Record<string, unknown>) } };
@@ -3755,7 +3757,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       await archiveForAgent(target, change);
       if (destroyed || id !== target.id) throw cannotReopen('보고 있는 대화가 바뀌었습니다. 원래 대화에서 다시 여세요.');
       // 이전 담당의 도구 기록을 그대로 보여 주지 않도록 설정 변경과 같이 화면을 다시 연다.
-      if (!await resumeSession(null, { canRestore: true, fresh: true, agentChange: true },
+      if (!await resumeSession(null, { canRestore: true, fresh: noTalkYet(target), agentChange: true },
         async next => keep(next))) throw cannotReopen('이 세션의 컴퓨터를 바꾸고 있습니다. 끝나면 다시 여세요.');
     } finally { switching = false; }
   }

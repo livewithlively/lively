@@ -38,8 +38,8 @@ export type TurnTransition = "ignore" | "start" | "replace" | "supplement" | "ap
   | "waiting" | "running" | "finishing" | "done" | "cancel" | "failed";
 
 /** 끝 보고를 받지 못한 실행을 닫은 까닭. 다음 부탁을 받았다, 사람이 멈췄다, 하네스가 쉬고 있었다, 보낸 지시를 받았다는 보고가 없었다,
- * 대기열에서 지웠거나 보내지 못해 대화에 들어가지 않았다. */
-export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt" | "unsent";
+ * 대기열에서 지웠거나 보내지 못해 대화에 들어가지 않았다, 구성원이 직접 연 대화의 보고가 끊겼다. */
+export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt" | "unsent" | "silent";
 /** 서버가 보냈지만 하네스가 받았다고 알리지 않은 지시다. 하네스가 하던 일로 세지 않는다. */
 export const unheard = (delivery: unknown): boolean => delivery === "accepted" || delivery === "delivered";
 /** 한 자리의 하네스는 한 번에 한 턴만 돈다. 하네스가 새 턴 번호를 알리면 실행 중으로 남은 앞 턴은 끝 보고 없이 멈춘 것이다.

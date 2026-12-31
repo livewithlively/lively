@@ -34,7 +34,8 @@ async function run() {
   const host = document.getElementById('host');
   const id = 'box-owner';
   const target = { id, live: true, alive: true, owned: true, node: null, stateKey: 'idle', label: '대화',
-    projectId: null, projectName: '', raw: { owner: 'owner', harness: 'claude' } };
+    projectId: null, projectName: '', raw: { owner: 'owner', harness: 'claude', claudeSessionId: 'talk-1' } };
+  const unspoken = { ...target, raw: { owner: 'owner', harness: 'claude' } };
   const past = { ...target, alive: false, stateKey: 'restorable', raw: { ...target.raw, restorable: true } };
   const menu = s => SA.sessionMenu(s, id, host).rows.find(row => row.label === '세션 담당');
   const panel = () => document.querySelector('[role="dialog"][aria-label="세션 담당"]');
@@ -46,7 +47,7 @@ async function run() {
   };
   const agents = [{ key: 'liv', name: '리브', default: true }, { key: 'writer', name: '작성 담당' }];
   let fixed = null, previous = null, pending = false, canUndo = true, archived = false, usable = true;
-  let busy = false, failRestore = false, already = false, failSave = false, app;
+  let busy = false, failRestore = false, already = false, failSave = false, app, scope = '';
   const archives = [], restores = [], changes = [], prompts = [], delivered = [], routes = [];
   const reply = (value, status = 200) => new Response(JSON.stringify(value), { status });
   SA.state.me = { userId: 'owner', scopes: [], agent_record: true };
@@ -61,6 +62,7 @@ async function run() {
       const data = JSON.parse(opts.body);
       changes.push([pathname, data]);
       if (failSave) return reply({ code: 'agent_busy', error: '내부 오류' }, 409);
+      if (scope) return reply({ code: 'handoff_scope', error: scope }, 409);
       previous = fixed;
       fixed = data.agent || null;
       pending = !pending;
@@ -76,6 +78,7 @@ async function run() {
     if (pathname.endsWith('/restore')) {
       restores.push([pathname, JSON.parse(opts.body)]);
       if (failRestore) return reply({ error: '내부 오류' }, 409);
+      if (scope) return reply({ code: 'handoff_scope', error: scope }, 409);
       if (already) return reply({ ok: true, already: true, id });
       pending = archived = false;
       return reply({ session: { id }, resumed: 'precise' });
@@ -141,6 +144,11 @@ async function run() {
   usable = false;
   await show(past);
   check(!button('다시 열기') && !!button('되돌리기') && !panel().textContent.includes('비공개 안내문'), '새 담당이 멈추어도 이전 담당으로 복귀 가능');
+  // 그 사이 초대나 프로젝트가 바뀌어 막혔으면 무엇을 되돌려야 하는지 서버가 적은 그대로 보인다.
+  scope = '초대받은 민지 님이 이전 대화 원본을 새로 보게 됩니다. 초대를 취소한 뒤 되돌리세요.';
+  await act('되돌리기', () => panel()?.textContent.includes(scope), '되돌리기를 막은 까닭');
+  check(pending && fixed === 'writer' && !!button('되돌리기'), '초대를 취소한 뒤 다시 되돌릴 수 있음');
+  scope = '';
   await act('되돌리기', () => !panel(), '기본 담당으로 복귀');
   check(!fixed && changes.at(-1)[0].endsWith('/detach') && !('agent' in changes.at(-1)[1]), '이전 배정이 없으면 기본값을 따름');
   pending = true; previous = 'writer'; canUndo = false;
@@ -162,6 +170,10 @@ async function run() {
   await act('다시 열기', () => panel()?.textContent.includes('확인하지 못했습니다'), '옛 실행이 남아 있는 경우');
   check(!routes.length && !prompts.length && !!button('되돌리기'), '이미 실행 중이라는 응답을 새 담당으로 재개한 것으로 보지 않음');
   already = false;
+  scope = '담당을 고른 뒤 초대, 프로젝트, 공개 설정 가운데 하나가 바뀌었습니다. 이전 담당으로 되돌리거나 바뀐 설정을 되돌린 뒤 다시 여세요.';
+  await act('다시 열기', () => panel()?.textContent.includes(scope), '다시 열기를 막은 까닭');
+  restores.pop();
+  scope = '';
   await act('다시 열기', () => !panel(), '보관한 대화 다시 열기');
   check(archives.length === 2 && restores.length === 3 && restores.at(-1)[0].endsWith('/' + id + '/restore') &&
     routes.join(',') === id && !prompts.length, '보관을 반복하지 않고 같은 대화를 한 번만 열며 초안을 보내지 않음');
@@ -193,13 +205,15 @@ async function run() {
   await until(() => delivered.length, '보관했지만 목록 반영이 늦은 대화에서 첫 요청을 전달');
   check(restores.length === 5 && archives.length === 3 && delivered.length === 1 &&
     delivered[0] === text && !input.value, '복원이 가능한 충돌만 다시 열고 사용자가 보낸 첫 요청을 한 번 전달');
+  // 이어 열 대화가 있으면 그 대화에서 마지막에 쓰던 모델과 추론 강도로 연다. fresh를 주면 세션을 만들 때의 값으로 돌아간다.
+  check(restores.every(([, body]) => !('fresh' in body)), '대화창과 목록 어디에서 다시 열어도 바꿔 쓰던 모델을 되돌리지 않음');
   stale.destroy();
   // 막힐 까닭이 없으면 저장 한 번으로 새 담당의 대화까지 열린다. 보관과 복원은 한 번씩이고 단추를 더 누르지 않는다.
   host.replaceChildren();
   pending = archived = already = false; fixed = previous = null;
   const before = { archives: archives.length, restores: restores.length, changes: changes.length, routes: routes.length };
-  const last = SA.mountSessionChat(host, target, { terminalSrc: () => null, onResumed: next => routes.push(next) });
-  await show(target);
+  const last = SA.mountSessionChat(host, unspoken, { terminalSrc: () => null, onResumed: next => routes.push(next) });
+  await show(unspoken);
   const choose = panel().querySelector('select');
   choose.value = 'writer';
   choose.dispatchEvent(new Event('change', { bubbles: true }));
@@ -209,6 +223,7 @@ async function run() {
   check(fixed === 'writer' && !pending && changes.length === before.changes + 1 && archives.length === before.archives + 1 &&
     archives.at(-1).agent === 'writer' && restores.length === before.restores + 1 && routes.length === before.routes + 1 &&
     delivered.length === 1, '담당 저장·보관·복원을 한 번씩 하고 지난 요청을 다시 보내지 않음');
+  check(restores.at(-1)[1].fresh === true, '이어 열 대화가 없을 때만 새 대화로 열어 달라고 함');
   // 담당은 그대로 두고 대화 설정만 바꿨을 때도 같은 화면에서 다시 연다. 쓰던 글은 남고 담당을 요청에 싣지 않는다.
   const count = { archives: archives.length, restores: restores.length, changes: changes.length };
   const writing = host.querySelector('textarea');

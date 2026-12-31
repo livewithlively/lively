@@ -6,12 +6,12 @@ import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
 import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
-import { agentAudience, confirmAgentUndo } from "./session-agent-handoff.js";
+import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo } from "./session-agent-handoff.js";
 import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
 import { toolAllowed } from "../apps/grant.js";
-import { bumpSessionContext, confirmSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
+import { bumpSessionContext, confirmSessionAgent, detachSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
   resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, splitChoices, type SessionChoices, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
@@ -214,19 +214,28 @@ export function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) 
   return restoreSerial.run(restoreKey(id),()=>changeAssignment(user,id,fixed));
 }
 
-async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
+/** guest는 초대받은 사람이 본인 배정만 뗀 것이다. */
+interface AssignmentChange { changed:boolean; bumped:boolean; archived:boolean; restart_required:boolean; handoff_pending:boolean; guest?:true }
+
+async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Promise<AssignmentChange> {
   const member=user.userId;
-  const unchanged={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
+  const unchanged:AssignmentChange={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
   const priorFixed=await sessionAgentOf(id,member);
   if (!fixed && !priorFixed) return unchanged;
   const [old,choice,initial]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member),getSessionState(id)]);
+  // 한 대화의 담당은 대화를 연 사람이 정한다. 초대받은 사람은 예전에 붙여 둔 본인 배정만 떼고, 대화의 실행 설정과 인계 상태는 그대로 둔다.
+  if (initial && initial.owner!==member) {
+    if (fixed) throw new HttpError(403,"담당은 이 대화를 연 사람만 정할 수 있습니다. 바꾸려면 대화를 연 사람에게 요청해 주세요.",{body:{code:"not_session_owner"}});
+    return {...unchanged,changed:await detachSessionAgent(id,member),guest:true};
+  }
   const assigned=choice.usable ? choice.key : null;
   const pending=old?.applied.agentHandoff;
   // 보관한 뒤 재개에 실패해도 대화를 연 본인이 원래 배정으로 돌아갈 수 있다. 보관·종료 상태는 바꾸지 않는다.
   const undo=!!pending && pending.from===assigned && (assigned!==null || choice.key===null);
-  if (fixed && !choice.usable || old?.appId || old && old.memberId!==member || initial && initial.owner!==member ||
+  if (fixed && !choice.usable || old?.appId || old && old.memberId!==member ||
       (old?.ended || initial?.exited_at) && (!undo || !initial || user.sessionCredential || user.run || user.appId ||
         user.appServer || user.entrustedBy || user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface")) throw denied();
+  if (undo && initial) await checkOriginalViewers(initial,pending);
   // 대화 설정이 도입되기 전에 열린 세션도 복원할 파일이 있으면 담당이 바뀌었음을 저장한다.
   const previous=old ? old.agentKey : priorFixed ?? (initial ? await effectiveSessionAgentOf(id,member) : null);
   // 문답을 다른 하네스에 옮긴 직후에는 원래 실행 설정이 보관 중이다. 담당만 되돌리고
@@ -248,6 +257,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
       const {lockAgentChange}=await import("./session-ledger.js");
       if (!await lockAgentChange(db,id,member)) throw new HttpError(409,"보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 담당을 바꿔 주세요.",{body:{code:"agent_busy"}});
       if (undo) {
+        if (initial && agentAudience(rowToState(state))!==agentAudience(initial)) throw stale();
         // 문답을 이미 옮겼다면 그 사본만 잇는다. 예전 실행 기록이나 다른 대화가 후보로 섞이면 안 된다.
         if (pending.prepared) {
           await confirmAgentUndo(db,id,member,pending);
@@ -257,7 +267,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
         delete row.applied.agentHandoff;
       } else {
         if (!supportsSessionIsolation(row.harness)) throw new HttpError(409,"이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
-        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),
+        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state)),
           ...(!priorFixed ? {followedDefault:true} : {})};
       }
     }

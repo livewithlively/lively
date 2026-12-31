@@ -31,6 +31,7 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
       ...(i === 3 ? { state: 'interrupted', closed: 'stopped', source: 'web', authority: 'member', ended_at: '2026-12-15T10:05:00Z' } : i === 1 ? { state: 'running', source: 'delegate', delivery: 'delivered', invocation: 'schedule' } :
         i === 4 ? { state: 'running', source: 'system', delivery: 'accepted', invocation: 'system', authority: 'member', ended_at: null } :
         i === 5 ? { state: 'failed', source: 'event', delivery: 'accepted', closed: 'unsent', invocation: 'event', authority: 'member' } :
+        i === 6 ? { state: 'interrupted', source: 'local', closed: 'silent', invocation: 'local', authority: 'member' } :
         i === 2 ? { invocation: null, authority: null } : {}) })) });
   };
   UI.openSessionRuns({ session: 's-private' }); await wait();
@@ -65,6 +66,9 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   const unsent = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s40'));
   unsent.click(); await wait();
   check(unsent.textContent.includes('실패') && content().includes('대화에 전달되지 않았습니다'), '대화에 들어가지 않은 글은 까닭 표시');
+  const silent = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s39'));
+  silent.click(); await wait();
+  check(silent.textContent.includes('내 컴퓨터') && content().includes('내 컴퓨터에서 오던 보고가 끊겼습니다'), '직접 연 대화의 보고가 끊긴 실행은 까닭 표시');
   click(dialog(), 's21'); await wait();
   check(sent[1].run === 's21' && content().includes('s21'), '이전 실행은 서버에서 다시 확인');
   click(dialog(), '닫기');

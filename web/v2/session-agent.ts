@@ -32,9 +32,12 @@ interface CurrentAgent {
   previous_agent?: string | null;
   can_restore_agent?: boolean;
   archived?: boolean;
-  agent: { key: string } | null;
+  agent: { key: string; name?: string } | null;
   /** 앱이 연 대화라면 그 앱. 담당은 열 때 정하고 도구는 이 앱의 것만 쓴다. */
   app?: { id: string; title: string };
+  /** 초대받은 대화다. 담당은 대화를 연 사람이 정한다. own_agent는 예전에 내가 붙여 둔 배정이다. */
+  can_change?: boolean;
+  own_agent?: { key: string; name?: string } | null;
 }
 
 interface SessionAgentActions {
@@ -60,8 +63,23 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     return result;
   };
   const busy = '보내는 중이거나 진행 중인 요청이 있습니다.';
+  const showGuest = (current: CurrentAgent, failure?: string): void => {
+    const { agent, own_agent: own } = current;
+    const clear = button('해제', async () => {
+      try { await assign(''); } catch (e) {
+        await read(e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.' : '담당을 해제하지 못했습니다. 다시 시도하세요.');
+        return;
+      }
+      await read();
+    });
+    win.body.replaceChildren(group('', null,
+      row('현재 담당', null, value(!agent ? '없음' : current.usable === false ? '요청 불가' : agent.name || agent.key)),
+      own ? row('내가 전에 고른 담당 · ' + (own.name || own.key), null, clear) : null)!);
+    if (failure) win.body.append(notice('bad', failure));
+  };
   /** resume — 방금 이 창에서 담당을 저장했다. 저장이 곧 «이 대화를 새 담당과 잇겠다» 는 뜻이라 단추를 한 번 더 누르게 하지 않는다. */
   const show = (current: CurrentAgent, options: AgentOptions, failure?: string, resume = false): void => {
+    if (current.can_change === false) { showGuest(current, failure); return; }
     const { agents, base } = options;
     const choices = [...options.choices];
     const assigned = agents.find(a => a.key === current.agent?.key);
@@ -108,6 +126,7 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
           if (signal.aborted) return;
           const message = e?.agentHint || (e?.status === 409 && e?.body?.code === 'agent_busy'
             ? busy + (undo ? ' 답변을 마친 뒤 되돌리세요.' : ' 답변을 마친 뒤 대화를 다시 여세요.')
+            : e?.status === 409 && e?.body?.code === 'handoff_scope' ? e.message   // 무엇을 되돌려야 하는지 서버가 적어 준다
             : e?.status === 409 ? '대화 상태가 바뀌어 요청을 마치지 못했습니다. 담당을 다시 확인하세요.'
             : e?.status === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
             : e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
