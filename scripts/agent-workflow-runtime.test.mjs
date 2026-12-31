@@ -266,6 +266,23 @@ await checkScreen('업무 과업 지정·호출 연쇄와 시험', [
   check(last().purpose === 'app' && last().simulation.trigger === 'ask' && last().simulation.sample.event_id === 'sample-request'
     && last().simulation.sample.fields.approved === false, '등록한 요청과 참거짓 값으로 결과를 받을 실행 조건 검사');
   document.querySelector('[role="dialog"] [aria-label="닫기"]').click();
+  {
+    // 부를 앱이 없으면 단추를 숨기지 않고, 어디에서 허용하는지 알린다.
+    const kept = [triggers.sources, triggers.triggers];
+    triggers.sources = []; triggers.triggers = [];
+    await list();
+    check(!!by('새 호출 규칙').offsetParent, '부를 앱이 없어도 새 호출 규칙 단추를 보임');
+    by('새 호출 규칙').click(); await wait();
+    const guide = [...root.querySelectorAll('a')].find(a => a.textContent === '설정');
+    check(guide?.getAttribute('href') === '#/agents/agent-a?tab=settings' && root.textContent.includes('이 담당을 부를 수 있는 앱이 없습니다.') &&
+      !by('호출 규칙 변경 이유'), '부를 앱이 없으면 허용하는 자리로 안내');
+    const own = tasks.duties;
+    tasks.duties = []; triggers.sources = kept[0];
+    await list(); by('새 호출 규칙').click(); await wait();
+    check(root.textContent.includes('먼저 업무를 등록하세요.') && !by('호출 규칙 변경 이유'), '업무가 없으면 업무를 먼저 등록하도록 안내');
+    tasks.duties = own;
+    [triggers.sources, triggers.triggers] = kept;
+  }
   triggers.editable = false;
   triggers.sources = [{ app: 'news', events: [{ key: 'added' }], requests: [{ key: 'review' }] }];
   await list();

@@ -407,6 +407,17 @@ if (M) {
     ["관리자가 [권한]에서 데이터소스를 허용해야 써요", null, null, null], "X4 데이터 도구는 신원에 데이터소스가 없을 때만 표시");
   ok(/x\.kind === 'agent_change'/.test(UI) && /\/api\/ui\/record\/changes\/\$\{encodeURIComponent/.test(UI) && /node\.hidden = false/.test(UI) && /toolNeedsGrant\(r\.name, spec\.identity\)/.test(UI),
     "X5 화면 배선 — 판정 카드의 노출 · 노출 칸 숨김 풀기 · 손발 표시");
+  {
+    //  X8 «부를 수 있는 앱» — 사건이나 업무 요청을 보내는 앱도 고를 수 있어야 담당과 이어진다. 이미 허용한 앱은 목록에서 빠졌어도 남겨 허용을 풀 수 있게 한다.
+    const app = (id, manifest, title = id + " 앱") => ({ id, title, manifest });
+    const apps = [app("runs", { permissions: { ai_runs: true } }), app("tool", { permissions: { tools: ["app_ai_run"] } }), app("events", { provides: { events: [{ key: "a" }] } }),
+      app("requests", { provides: { requests: [{ key: "b" }] } }), app("quiet", { provides: { events: [], requests: [] }, permissions: { tools: ["app_notify"] } }), app("bare", null), app("agent-record", { permissions: { ai_runs: true } })];
+    eq(M.callingApps(apps, []).map((a) => a.id), ["runs", "tool", "events", "requests"], "X8 AI 실행 · 사건 · 업무 요청이 있는 앱만 고르게 한다(에이전트 앱 자신은 뺀다)");
+    eq(M.callingApps(apps, [{ kind: "app", id: "quiet" }, { kind: "app", id: "gone" }, { kind: "member", id: "runs" }]).map((a) => a.title),
+      ["runs 앱", "tool 앱", "events 앱", "requests 앱", "quiet 앱", "gone (지금 목록에 없는 앱)"], "X8 이미 허용한 앱은 보낼 일이 없거나 목록에 없어도 남긴다");
+    eq(M.callingApps([], []), [], "X8 앱을 읽지 못하면 빈 목록이다");
+    ok(/callingApps\(apps\?\.apps \?\? \[\], now\.requesters \?\? \[\]\)/.test(UI), "X8 설정 화면이 이 목록을 쓴다");
+  }
   //  X7(#5827 2단계 R2) — 쓰기 범위가 바뀌는 변경안 카드도 노출을 읽는다 · 화면 저장이 리듬의 시간 상한을 지운다면 안 된다 · 타일은 «관리자가 판정»
   const duties = code(read("apps/builtin/agent-record/ui/duties.ts"));
   ok(/Array\.isArray\(dt\.patch\?\.writes\)/.test(UI) && /current\?\.timeout_min/.test(duties) &&

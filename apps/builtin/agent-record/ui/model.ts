@@ -315,6 +315,15 @@ export function requestersNorm(v: unknown): Requester[] | null {
   const all = xs.some((r) => r.kind === 'all');
   return (all ? xs.filter((r) => r.kind === 'all' || r.kind === 'app' || r.kind === 'external') : xs).sort((a, b) => `${a.kind}:${a.id ?? ''}`.localeCompare(`${b.kind}:${b.id ?? ''}`));
 }
+/** 앱 목록에서 읽는 칸. */
+interface ListedApp { id: string; title?: string | null; manifest?: { permissions?: { ai_runs?: unknown; tools?: string[] }; provides?: { events?: unknown[]; requests?: unknown[] } } | null }
+/** 「부를 수 있는 앱」에 올릴 앱. AI 실행을 쓰거나 사건 · 업무 요청을 보내는 앱이다. 이미 허용한 앱은 목록에서 빠졌어도 남긴다 — 그래야 허용을 풀 수 있다. */
+export function callingApps(apps: readonly ListedApp[], reqs: readonly Requester[]): { id: string; title: string }[] {
+  const allowed = reqs.flatMap((r) => (r.kind === 'app' && r.id ? [r.id] : []));
+  const calls = ({ manifest: m }: ListedApp): boolean => m?.permissions?.ai_runs === true || !!m?.permissions?.tools?.includes('app_ai_run') || !!m?.provides?.events?.length || !!m?.provides?.requests?.length;
+  const shown = apps.filter((x) => x.id !== 'agent-record' && (allowed.includes(x.id) || calls(x)));
+  return [...shown.map((x) => ({ id: x.id, title: x.title || x.id })), ...allowed.filter((id) => !shown.some((x) => x.id === id)).map((id) => ({ id, title: `${id} (지금 목록에 없는 앱)` }))];
+}
 const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
   if (k === 'tools_off') return Array.isArray(v) ? [...v].sort() : [];
