@@ -6,6 +6,7 @@
 //   무엇을 답하나  까닭과 다른 길. AI 가 읽고 그 칸을 빼고 다시 부를 수 있게 적는다.
 //  그 도구가 하는 일 전체가 맞지 않으면 여기가 아니라 agent-tools 의 LEFT_OUT 이다.
 import { itemsPool } from "../../db/client.js";
+import { jobKeys } from "../../apps/providers/jobs.js";
 import { folderName, NOT_FOUND } from "./confirm-tools.js";
 import { inputMisfit } from "./tool-input.js";
 
@@ -19,8 +20,8 @@ const id = (v: unknown): number => (Number.isInteger(Number(v)) && Number(v) > 0
 const one = async (sql: string, params: unknown[]): Promise<Args | undefined> => (await itemsPool.query(sql, params)).rows[0] as Args | undefined;
 
 // ── 정기 작업 — 대부분은 사람 한 명의 이름으로 AI 를 돌리거나 그 사람의 세션에 글을 넣는다 ──
-/** 사람의 신원 없이 서버가 혼자 하는 것 — 에이전트가 새로 걸 수 있는 정기 작업은 이것뿐이다. 새 액션은 저절로 들어오지 않는다. */
-export const SERVER_JOBS: ReadonlySet<string> = new Set(["refresh_all", "refresh_repo", "refresh_bases", "eval_domain_debt", "derive_activity_touches", "wikilink_sweep"]);
+/** 사람의 신원 없이 서버가 혼자 하는 것 — 에이전트가 새로 걸 수 있는 정기 작업은 이것뿐이다. 앱의 예약 선언에 serverOnly 를 적은 것만 들어온다. */
+export const SERVER_JOBS: ReadonlySet<string> = new Set(jobKeys((job) => job.serverOnly));
 const JOB_WHY = `사람의 이름이나 세션으로 도는 정기 작업은 사람이 화면에서 겁니다. 에이전트가 새로 거는 액션은 ${[...SERVER_JOBS].join(" · ")} 입니다. 에이전트가 정기적으로 할 일은 agent_define 의 routines 로 정합니다`;
 const ours = (action: unknown): boolean => SERVER_JOBS.has(text(action));
 const cronJob = (a: Args): Promise<Args | undefined> => one(`SELECT action, params, created_by, enabled FROM org_cron WHERE id = $1`, [text(a.id).toLowerCase()]);

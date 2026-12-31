@@ -21,10 +21,13 @@ export const jobs: JobSpec[] = [
     { name: "exceptions", label: "실행 제외일", kind: "dates", hint: "조직 시간대로 이 날짜에는 실행하지 않는다." },
     { name: "daily_limit", label: "하루 상한 (회)", kind: "text", hint: "최근 24시간에 이만큼 실행했으면 다음 차례를 건너뛴다. 1~300. 비우면 제한 없음." },
   ], run: async (p,job) => (await import("../../../scheduler/actions/agent.js")).runAgentHeadless(p, job.id, job.created_by ?? null, job) },
-  { key: "ensure_managed_sessions", order:220, label: "상시 세션 keep-alive", params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runEnsureManagedSessions)) },
+  { key: "ensure_managed_sessions", order:220, label: "상시 세션 keep-alive", system:{ids:["keepalive-managed-sessions"]}, seeds:[
+    { id:"keepalive-managed-sessions", on:"boot", label:"상시 세션 keep-alive", interval_sec:120, enabled:true,
+      note:"enabled 상시 세션(org_managed_session)의 tmux 세션을 보장 — 죽었으면 격리 워크스페이스에 재생성. 등록된 상시 세션 없으면 no-op." },
+  ], params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runEnsureManagedSessions)) },
   // #5827 에이전트의 리듬 — 에이전트 기록 agent.routines 한 줄(행은 에이전트 변경안의 반영만 만든다 · id agent:<key>:<리듬>). 책임자 이름으로 그 에이전트의 실행을 띄운다.
   //  누구로 도나 · skipped/error 가름은 actions/agent-routine.ts 머리말. 시각 · 할 일은 「에이전트」 화면의 설정에서 바꾼다.
-  { key: "agent_routine", order:240, claim:true, reserved:"agent_routine 은 에이전트의 업무 일정입니다. 에이전트 화면에서 바꿔 주세요.", label: "에이전트 업무 일정", params: [
+  { key: "agent_routine", order:240, claim:true, talk:({id,params:p})=>typeof p?.agent_key==="string" && typeof p.routine==="string" && id===`agent:${p.agent_key}:${p.routine}` ? {agent:p.agent_key,routine:p.routine} : null, reserved:"agent_routine 은 에이전트의 업무 일정입니다. 에이전트 화면에서 바꿔 주세요.", label: "에이전트 업무 일정", params: [
     { name: "agent_key", label: "에이전트", kind: "text", hint: "리듬 설정이 채운다." },
     { name: "routine", label: "리듬", kind: "text", hint: "리듬 설정이 채운다." },
   ], run: lazy(() => import("../../../scheduler/actions/agent-routine.js").then(m=>m.runAgentRoutine)) },

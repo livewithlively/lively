@@ -25,6 +25,7 @@
 //
 // ⚠ 감시가 게이트웨이를 죽이면 안 된다 — 전부 best-effort(throw 금지, 로그만).
 import { itemsPool, q } from "../db/client.js";
+import { jobKeys } from "../apps/providers/jobs.js";
 import { emitAlert, type AlertSender, type BoxAlert } from "./box-watch.js";
 import { forEachTenant } from "../scheduler/tenant-fanout.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -144,8 +145,8 @@ async function observeFromCron(): Promise<Observation | undefined> {
     //   틱마다 다른 잡을 비교해 카운터가 요동한다(행 순서는 미정의다).
     const rows = await q(itemsPool,
       `SELECT last_run_at, last_summary FROM org_cron
-        WHERE enabled=true AND action='connector_push'
-        ORDER BY last_run_at DESC NULLS LAST LIMIT 1`);
+        WHERE enabled=true AND action=ANY($1::text[])
+        ORDER BY last_run_at DESC NULLS LAST LIMIT 1`, [jobKeys((job) => job.outbound)]);
     const row = (rows as Array<{ last_run_at?: unknown; last_summary?: unknown }>)[0];
     if (!row) return undefined;
     const systems = (row.last_summary as { systems?: unknown[] } | null)?.systems;

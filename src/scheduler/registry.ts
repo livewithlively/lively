@@ -1,6 +1,6 @@
 // 화면과 저장·실행이 같은 앱의 선언을 사용한다. 실행 시마다 웍스에서 허용한 앱을 다시 확인한다.
 import { HEADLESS_KEYS } from "../node/headless-harness.js";
-import { jobs } from "../apps/providers/jobs.js";
+import { jobs,jobKeys } from "../apps/providers/jobs.js";
 import { appOff,HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
 
 //  #6830 kind 'agent' = 에이전트 피커(/api/ui/record/agents). 비우면 기본 에이전트.
@@ -30,8 +30,8 @@ export interface CronJob {
 // 실행 시그니처 — runJob(engine.ts)이 (job.params ?? {}, job) 를 넘긴다. 헤드리스판 어댑터가 job.id·created_by 를 뽑아 쓴다.
 export type CronActionRun = (params: Record<string, unknown>, job: CronJob) => Promise<{ status: string; summary: unknown }>;
 
-export const DISTILL_ACTIONS:ReadonlySet<string>=new Set(jobs.filter(x=>x.pipeline==="distill").map(x=>x.key));
-export const PIPELINE_ACTIONS:ReadonlySet<string>=new Set(jobs.filter(x=>x.pipeline).map(x=>x.key));
+export const DISTILL_ACTIONS:ReadonlySet<string>=new Set(jobKeys(x=>x.stage==="distill"));
+export const PIPELINE_ACTIONS:ReadonlySet<string>=new Set(jobKeys(x=>x.stage==="distill" || x.stage==="classify"));
 export const jobDefinition=(action:string)=>jobs.find(j=>j.key===action);
 
 type Enabled=(id:string)=>Promise<boolean>;

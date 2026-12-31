@@ -1,11 +1,36 @@
 // 선언은 DB 준비 중에도 읽는다. 실행기와 계정은 필요한 작업이 시작된 뒤에만 불러온다.
 import type { CronActionRun,CronActionDef,CronActionParam,CronJob } from "../../scheduler/registry.js";
+type JobRow = Pick<CronJob,"id"|"action"> & { params?:Record<string,unknown>|null };
+/**
+ * 처음 만들어 두는 예약. 없을 때만 만든다. 있는 행의 이름 · 주기 · 켬은 사람이 정한 것이라 바꾸지 않는다.
+ *  on: boot 서버를 켤 때 · workspace 새 워크스페이스를 만들 때 · clock 시계를 켤 때(when 이 참이면). order 는 만드는 차례다.
+ *  ⚠ boot 에는 이전 판이 모르는 종류를 적지 않는다. 이전 판으로 되돌리면 그 행 때문에 서버가 켜지지 않는다. workspace 는 새 워크스페이스에만 생긴다.
+ */
+export interface JobSeed {
+  id:string; label:string; interval_sec:number; enabled:boolean; note:string|null; on:"boot"|"workspace"|"clock";
+  params?:Record<string,unknown>; order?:number; when?:()=>Promise<boolean>;
+}
+/** 예전에 심은 기본 글. 글자 그대로 남아 있을 때만 새 글로 바꾼다. */
+export interface JobRetext { id:string; column:"label"|"note"; was:readonly string[]; now:string }
 export type JobSpec = CronActionDef & {
   order:number;
   requires?:readonly string[];
-  pipeline?:"distill"|"classify";
   claim?:boolean;
   reserved?:string;
+  /** 컴퍼니 브레인 현황의 어느 단계인가. */
+  stage?:"collect"|"distill"|"classify"|"manage";
+  /** 시스템 자동화. 여기 적은 번호이거나 named 가 이름을 준 행만 시스템 것이고, 같은 종류를 직접 만든 예약은 워크스페이스 것이다. */
+  system?:{ ids?:readonly string[]; named?:(job:JobRow)=>string|null };
+  seeds?:readonly JobSeed[];
+  retext?:readonly JobRetext[];
+  /** 사람의 신원 없이 서버가 혼자 한다. 에이전트가 직접 걸 수 있는 것은 이것뿐이다. */
+  serverOnly?:true;
+  /** 팀 자료를 정리한다. 자료 정리 담당을 바꾸면 이 예약에 적힌 실행 계정도 함께 푼다. */
+  teamRunner?:true;
+  /** 우리 편집을 밖으로 내보낸다. 대기열이 줄지 않으면 알린다. */
+  outbound?:true;
+  /** 실행 결과가 에이전트 대화인 예약이면 누구의 어느 업무인지. */
+  talk?:(job:JobRow)=>{ agent:string; routine:string }|null;
 };
 export const lazy = (load:()=>Promise<CronActionRun>):CronActionRun => async (input,job) => (await load())(input,job);
 /**
