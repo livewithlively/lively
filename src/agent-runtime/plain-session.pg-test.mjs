@@ -16,8 +16,9 @@
 //   H12 꼭 실행할 훅을 연 뒤에 고침 / 끔 / 새로 정함               → 고친 것을 필수로 전한다 / 403 / 이미 연 대화에는 필수라고 알리지 않는다
 //   H14 구성원의 공용 로그인으로 도는 대화의 설정을 바꿈            → 다시 열어야 적용된다고 알린다
 //   H17 끝났거나 새 번호로 이어진 대화에 남은 자격               → 끈 앱과 담당에서 뺀 앱은 계속 막고, 나머지 도구와 훅은 받는다
-//   H18 이 대화에서 끈 기본 앱을 다시 붙임                       → 대화 안의 AI는 403 / 사람은 된다
-//   G1  담당에서 에이전트 앱을 뺀 대화의 훅 자격으로 스킬 목록을 받음  → 구성원의 폴더를 쓰는 대화는 받고, 폴더를 따로 쓰는 대화는 받지 못한다
+//   H18 이 대화에서 끈 기본 앱을 다시 붙임                       → 대화 안의 AI는 403 / 사람은 된다. 기본 앱만 끌 수 없는 하네스의 대화에서는 AI도 뗀 화면을 다시 붙인다
+//   H19 담당에게만 배정한 훅                                   → 그 담당의 대화는 받고, 다른 담당의 훅은 받지 않는다
+//   G1  담당에서 에이전트 앱을 뺀 대화의 훅 자격으로 스킬 목록을 받음  → 구성원의 폴더를 쓰는 대화는 받고, 폴더를 따로 쓰며 도구를 비운 대화는 받지 못한다
 //   G2  훅이 자료를 읽음                                       → 쓸 수 있는 앱의 자료만 받는다. 읽을 때마다 모든 훅의 본문을 꺼내지 않는다
 import "../../scripts/test-apps-root.mjs";
 import pg from "pg";
@@ -175,7 +176,7 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     chk("G1 담당에서 뺀 앱의 업무 도구는 훅 자격으로도 쓰지 못한다", !await starts(live, "run_list"));
     const midway = await open();
     await change(midway, {tools:[]});
-    chk("G1 ★ 스킬 목록은 구성원의 폴더를 그대로 쓰는 대화만 받는다", await starts(midway, "org_runner_assets") && !await starts(empty, "org_runner_assets") && await starts(empty, "org_runner_hooks"));
+    chk("G1 ★ 스킬 목록의 예외는 구성원의 폴더를 그대로 쓰는 대화에만 준다", await starts(midway, "org_runner_assets") && !await starts(empty, "org_runner_assets") && await starts(empty, "org_runner_hooks"));
 
     chk("G2 ★ 훅은 쓸 수 있는 앱의 자료만 읽는다", await starts(mind, "knowledge_recall") && !await starts(quiet, "knowledge_recall"));
     const query = pg.Client.prototype.query, bodies = [];
@@ -188,6 +189,14 @@ await flowTest("plainsession", async ({ chk, T1, withTenant }) => {
     const attach = async (id, by) => why(inT(async () => (await sessionAppsCapabilities.find(c => c.name === "session_app_attach").handler({app_id:"company-brain", session_id:id}, by ?? await verifyDbToken(issued.get(id).mcpToken))).attached));
     chk("H18 ★ 대화 안의 AI는 이 대화에서 끈 기본 앱을 다시 붙이지 못한다", await attach(quiet) === 403 && !await tools(quiet, "knowledge_get"));
     chk("H18 사람은 같은 앱을 다시 켤 수 있다", await attach(quiet, user) === true && await tools(quiet, "knowledge_get"));
+    const whole = await open({harness:"grok"}), detach = async id => why(inT(async () => (await sessionAppsCapabilities.find(c => c.name === "session_app_detach").handler({app_id:"company-brain", session_id:id}, await verifyDbToken(issued.get(id).mcpToken))).detached));
+    const again = [await detach(whole), await attach(whole), await detach(whole), await attach(whole)];
+    chk("H18 ★ 기본 앱만 따로 끌 수 없는 하네스에서는 대화 안의 AI가 뗀 화면을 다시 붙인다", again.join() === "409,true,true,true" && await tools(whole, "knowledge_get"), again);
+
+    for (const [id, agent] of [["for-liv", "liv"], ["for-other", "other"]]) { await hook(id); await sql("UPDATE org_hook SET agent_key=$2 WHERE id=$1", [id, agent]); }
+    const mine = await open(), chosenTools = await open({session_assets:{skills:[]}});
+    chk("H19 ★ 담당에게만 배정한 훅은 그 담당의 대화가 받고, 다른 담당의 훅은 받지 않는다", (await heard(mine)).names === "everyone,for-liv" && (await heard(chosenTools)).names === "everyone,for-liv", [await heard(mine), await heard(chosenTools)]);
+    await sql("DELETE FROM org_hook WHERE id=ANY($1)", [["for-liv", "for-other"]]);
 
     for (const [name, end] of [["보관한", id => sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1", [id])], ["새 번호로 이어진", id => sql("UPDATE org_session_state SET superseded_by='box-alpha-0b0b0b0b' WHERE id=$1", [id])]]) {
       const past = await open({session_assets:{apps_off:["company-brain"]}});

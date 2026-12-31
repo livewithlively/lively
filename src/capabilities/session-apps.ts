@@ -197,7 +197,8 @@ const sessionAppAttach: Capability = {
     if (found && (!canSeeApp(found, who) || isEmptyDraftApp(found))) throw new HttpError(404, `앱 없음: ${appId}`);
     const app = requireUsableApp(found, appId);
     // 이 대화에서 끈 기본 앱을 대화 안의 AI가 다시 켜지 못한다. session_assets_set 과 같은 규칙이다.
-    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId)) {
+    // 기본 앱만 따로 끌 수 없는 대화에 남은 기록은 붙인 화면을 뗀 것이라 다시 붙일 수 있다.
+    if (user.sessionCredential && (await listProductsOff(sid)).includes(appId) && await appsSeparable(sid)) {
       throw new HttpError(403, "이 대화에서 끈 앱입니다. 대화의 앱과 도구에서 다시 켜 주세요.");
     }
     if (!(await getActiveGrant(appId, member))) {
