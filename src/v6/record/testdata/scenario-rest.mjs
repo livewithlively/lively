@@ -237,13 +237,18 @@ export async function rest(h, ids) {
   r = await approve(who.growth(T('2027-02-20', 10)), await old.principle(who.growth(T('2027-02-20', 10)), { agent: 'conversion', retire: [{ id: pNew, note: '마케팅 일정표가 실험 도구에 붙어 저절로 확인된다' }], reason: '도구가 대신한다' }));
   check('대기 중이던 «원칙 내리기»가 판정된다', r.status === 'applied');
   const shared = (await approve(who.ceo(T('2027-02-20', 11)), await old.principle(who.ceo(T('2027-02-20', 11)), { company: true, add: [{ statement: '고객에게 보내는 글은 두 사람이 본다', rationale_md: '잘못 나간 글은 되돌릴 수 없다' }] }))).principle_ids[0];
+  const left = async (ctx) => (await call(ctx, 'agent_list', {})).company_principles;
+  const listed = await left(who.ceo(T('2027-02-20', 12)));
+  check('남아 있는 웍스 공통 원칙은 관리자에게만 보인다', listed.length > 0 && listed.every((x) => x.statement && !('agent_id' in x)) && listed.some((x) => x.id === shared && x.rationale_md === '잘못 나간 글은 되돌릴 수 없다')
+    && !listed.some((x) => x.id === pNew) && await left(who.growth(T('2027-02-20', 12))) === undefined && await left(who.job(T('2027-02-20', 12))) === undefined);
   await blocked(who.growth(T('2027-02-20', 12)), 'principle_retire', { id: shared, note: '시험' }, 'not_judge', '관리자가 아닌 구성원이 웍스 공통 원칙을 내리려 한다');
   await blocked(who.job(T('2027-02-20', 12)), 'principle_retire', { id: shared, note: '시험' }, 'human_only', '에이전트가 웍스 공통 원칙을 내리려 한다');
   await blocked(who.ceo(T('2027-02-20', 12)), 'principle_retire', { id: shared }, 'incomplete', '까닭 없이 웍스 공통 원칙을 내리려 한다');
   await blocked(who.ceo(T('2027-02-20', 12)), 'principle_retire', { id: pNew, note: '시험' }, 'not_found', '에이전트의 원칙을 공통 원칙으로 알고 내리려 한다');
   r = await call(who.ceo(T('2027-02-20', 12)), 'principle_retire', { id: shared, note: '발송 도구가 두 사람의 확인을 받는다' });
   check('관리자가 웍스 공통 원칙을 내린다 — 변경 이력이 남고 다음부터 싣지 않는다', r.status === 'applied' && !(await call(who.job(T('2027-02-20', 13)), 'agent_brief', {})).principles.some((x) => x.id === shared)
-    && (await call(who.ceo(T('2027-02-20', 13)), 'change_get', { id: r.change_request_id })).status === 'applied');
+    && (await call(who.ceo(T('2027-02-20', 13)), 'change_get', { id: r.change_request_id })).status === 'applied'
+    && !((await left(who.ceo(T('2027-02-20', 13)))) ?? []).some((x) => x.id === shared));
   await blocked(who.ceo(T('2027-02-20', 14)), 'principle_retire', { id: shared, note: '다시' }, 'bad_state', '이미 내린 공통 원칙을 다시 내리려 한다');
 
   // ── 검토: 스스로 여는 점검 · 사람이 화면에서 하는 채점 · 건너뜀 ──

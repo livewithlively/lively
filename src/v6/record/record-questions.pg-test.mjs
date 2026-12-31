@@ -12,6 +12,7 @@
 //  L1 인과 · 가설 연결은 근거 글로 적는다. 옛 제약이 있는 표에 두 번 돌려도 같다
 //  T1 저장된 설정에 없앤 도구의 이름이 있어도 읽고 실행하고 다시 저장한다. 처음부터 없던 이름은 거절한다
 //  W1 원칙이 실린 채 남은 문서는 실을 줄이 없거나 물러난 담당의 것도 원칙 없는 글로 바뀐다
+//  W2 웍스 공통 원칙은 agent_brief 로만 전한다. 내리면 기본 담당의 시작 글 · 대화별 글 · agent_brief 어디에도 다시 싣지 않는다
 import { D, policyWorld } from "./test-world.mjs";
 import { oldRecords } from "./testdata/old-records.mjs";
 
@@ -186,6 +187,33 @@ await policyWorld("record_questions", async ({ W1, W2, chk, sql, inW, own, items
   chk("★ T1 다시 저장하면 없앤 이름만 빠지고, 처음부터 없던 이름은 거절한다", !resave.threw && now.tools.join() === "knowledge_get" && now.tools_off.join() === "knowledge_delete" && typo.threw && typo.msg.includes("no_such_tool"), [resave, now, typo]);
   await must(web("boss", true), "right_propose", { agent: "plain", area: "copy", tier: "pre_approval", basis_md: "글은 리브가 본다", reason: "다시 저장", apply: true });
   chk("T1 결정권의 도구 목록도 다시 저장할 때 없앤 이름이 빠진다", (await sql(W1, "SELECT limits FROM decision_right WHERE area='copy' AND valid_to IS NULL"))[0].limits.tools.join() === "knowledge_delete");
+
+  // ── W2 ── (기본 담당 = liv. 표를 다시 고쳐도 돌아오지 않는다)
+  {
+    const RULE = "고객에게 보내는 글은 두 사람이 확인한다", admin = web("boss", true);
+    const { sessionAgentSection, agentContextMd } = await import(D + "/v6/record/session-agent.js"), { memberStartContext } = await import(D + "/org/delivery/publish.js");
+    const shared = (await must(admin, "change_review", { id: await inW(W1, () => old.principle(admin, { company: true, add: [{ statement: RULE, rationale_md: "보낸 글은 되돌릴 수 없다" }] })), action: "approve" })).principle_ids[0];
+    await sql(W1, "UPDATE agent SET charter_md='공지를 맡는다' WHERE key='liv'");
+    const place = { scope: "group", placeKey: "lively:work:liv", memberId: null, hasExternal: false };
+    const by = { trigger: "schedule", appId: null, createdBy: null, actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" } };
+    /** 기본 담당이 받는 글 전부 — 독립 실행의 시작 글과 할 일, 사람 세션의 시작 글, 기본 담당 대화와 직접 고른 대화의 글. */
+    const texts = async () => ({
+      run: (await open({ agent: "liv", conv: null, mode: "autonomous", audience: place, requester: by })).r.policy.instructions,
+      work: (await inW(W1, () => workBrief({ agentKey: "liv", routine: null, trigger: "schedule", wokenBy: null }))).brief.text,
+      start: (await inW(W1, () => memberStartContext("시험", "u1"))).full,
+      chat: await inW(W1, () => sessionAgentSection("box-u1-default0", "u1")),
+      picked: await inW(W1, () => agentContextMd("liv", "u1")),
+    });
+    const inBrief = async () => (await must(job("liv"), "agent_brief")).principles.some((p) => p.statement === RULE);
+    const carrying = (t) => Object.keys(t).filter((k) => t[k].includes(RULE)).join();
+    const given = await texts(), listed = await inBrief();
+    chk("★ W2 웍스 공통 원칙은 agent_brief 로만 전하고 기본 담당의 시작 글과 대화별 글에는 없다", listed && carrying(given) === "" && ["run", "start", "chat", "picked"].every((k) => given[k].includes("공지를 맡는다")), [listed, carrying(given), given.start.length, given.chat.length]);
+    await must(admin, "principle_retire", { id: shared, note: "발송 도구가 두 사람의 확인을 받는다" });
+    const dropped = await texts(), gone = !(await inBrief());
+    await upgrade();
+    chk("★ W2 내리면 agent_brief 에서도 빠지고, 표를 다시 고쳐도 기본 담당의 어느 글에도 돌아오지 않는다", gone && carrying(dropped) === "" && carrying(await texts()) === "" && !(await inBrief())
+      && (await sql(W1, "SELECT count(*)::int AS n FROM knowledge_agent_memory WHERE body_md=$1", [RULE]))[0].n === 0, [gone, carrying(dropped)]);
+  }
 
   // ── W1 ──
   const draw = () => must({ surface: "system", member: null }, "draw_docs"), way = async (key) => (await sql(W1, "SELECT body_md FROM knowledge WHERE name=$1", ["record-principles-" + key]))[0]?.body_md;

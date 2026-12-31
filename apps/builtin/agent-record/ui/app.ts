@@ -881,7 +881,8 @@ function renderDefaults(host: HTMLElement, fromSettings: boolean): void {
       el('div', {}, el('h1', {}, '공통 설정'))),
     el('div', { class: 'ag-grid' },
       tile('w3', head('실행 안내문', 'note', '', open)),
-      hasScope('admin') ? leaderManager() : null));
+      hasScope('admin') ? leaderManager() : null,
+      hasScope('admin') ? companyPrinciples() : null));
 }
 
 async function renderInbox(host: HTMLElement): Promise<void> {

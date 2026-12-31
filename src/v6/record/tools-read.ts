@@ -494,7 +494,9 @@ export function registerReads(def: Def): void {
     }
     //  관리자에게는 구성원 신원으로 옮기기 전의 참조가 몇 건 남았는지 함께 준다(없으면 0). 배포 중이라 못 세면 싣지 않는다.
     const legacy = c.admin ? await readOr(q, 'legacy_identity', () => legacyIdentity(q.tx), () => null) : null;
-    return { agents: out, ...(legacy ? { legacy_identity: legacy } : {}) };
+    //  남아 있는 웍스 공통 원칙 — 새로 만들지 않는다. 관리자가 principle_retire 로 내린다.
+    const company = c.admin ? await q.all(`SELECT id, statement, rationale_md FROM principle WHERE agent_id IS NULL AND status='active' ORDER BY id`) : [];
+    return { agents: out, ...(legacy ? { legacy_identity: legacy } : {}), ...(company.length ? { company_principles: company } : {}) };
   });
 
   // 깨어날 때 받는 글 — 지식으로 올리지 않고 부를 때마다 표에서 그린다(열린 결정처럼 자주 바뀌는 것을 담는다).

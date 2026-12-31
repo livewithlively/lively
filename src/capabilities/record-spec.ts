@@ -174,7 +174,7 @@ const specs: RecordToolSpec[] = [
   {
     name: "agent_list", tool: "agent_list", face: "mcp", kind: "read", rest: { method: "GET", path: "/api/ui/record/agents" },
     title: "에이전트 목록",
-    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다. 관리자에게는 구성원 신원으로 옮기기 전의 참조 건수(legacy_identity: 구성원이 없는 에이전트 · 예전 담당 앱이 적힌 에이전트 · 앱 토큰으로 돈 작업)도 준다.",
+    description: "에이전트마다 단계 · 책임자 · 맡은 목적과 주 지표의 지금 값 · 사람을 기다리는 것의 수 · 마지막 결정 · 마지막으로 달라진 것을 돌려준다. 관리자에게는 구성원 신원으로 옮기기 전의 참조 건수(legacy_identity: 구성원이 없는 에이전트 · 예전 담당 앱이 적힌 에이전트 · 앱 토큰으로 돈 작업)와 남아 있는 웍스 공통 원칙(company_principles)도 준다.",
     input: {
 
     },
@@ -488,7 +488,7 @@ const specs: RecordToolSpec[] = [
     title: "웍스 공통 원칙 내리기",
     description: "모든 에이전트에게 싣던 웍스 공통 원칙 하나를 내린다. 관리자가 화면이나 자기 대화 세션에서 한다(세션은 조직 설정 «관리자 세션의 바로 확정» 이 켜졌을 때 · 에이전트로 일하는 세션은 제외). 글과 이력은 남고 상태만 바뀐다. 에이전트의 원칙은 그 에이전트가 자기 기억에서 고친다.",
     input: {
-      id: int("원칙 번호(agent_brief 의 principles 에서 company 가 true 인 것)"),
+      id: int("원칙 번호(agent_list 의 company_principles)"),
       note: str("왜 내리나"),
       op_key: str("재시도 열쇠 — 같은 열쇠로 다시 부르면 처음의 응답을 그대로 돌려주고 다시 쓰지 않는다(호출마다 새로 짓는다)"),
     },
