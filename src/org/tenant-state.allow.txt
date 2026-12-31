@@ -116,6 +116,7 @@ src/db/client.ts QUERY_TIMEOUT_MS
 src/db/client.ts itemsPool
 src/db/client.ts rawPool
 src/db/client.ts resolver
+src/db/column-ready.ts present — 이 데이터베이스에 생긴 표의 칸
 src/apps/providers/builder/assets.ts assets — 앱의 정적 제공 목록
 src/apps/providers/dashboard/assets.ts assets — 앱의 정적 제공 목록
 src/db/data-client.ts cache — SQL의 대상 표와 작업 종류만 보관하고 권한은 호출 시 다시 검사

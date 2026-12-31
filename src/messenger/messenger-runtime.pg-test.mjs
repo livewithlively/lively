@@ -21,7 +21,12 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
     later: (fn, ms) => { const t = setTimeout(() => { void withTenant(T1, fn).catch((e) => console.error("later", e?.message)); }, Math.min(ms, 50)); t.unref?.(); },
   });
   connectRuntime(rt);
-  const inT = (fn) => withTenant(T1, fn), started = async (n) => { await until(() => exec.started.length >= n, 5000); await quiet(); return exec.started.at(-1); };
+  const inT = (fn) => withTenant(T1, fn), started = async (n) => {
+    await until(() => exec.started.length >= n, 5000);
+    //  실행기가 뜬 다음에 «도는 중» 이 적힌다. 그사이의 실행은 인계하지 못한다.
+    const s = exec.started.at(-1); if (s) await until(async () => (await owner("SELECT state FROM org_agent_run WHERE id = $1", [s.runId.slice(1)]))[0]?.state !== "starting", 5000);
+    await quiet(); return exec.started.at(-1);
+  };
   const end = async (s, outcome) => { exec.end(s.ref, outcome); await inT(() => rt.segmentEnded(s.ref)); };
   const shown = async (root, text, ch = "C1") => { await until(() => slack.texts(ch, root).some((x) => x.includes(text)), 8000); await quiet(); return slack.texts(ch, root); };
   const button = async (root, n = 2, ch = "C1") => { await until(() => slack.visible(ch, root).some((m) => slack.buttons(m).length === n), 8000); await quiet(); return slack.visible(ch, root).filter((m) => slack.buttons(m).length === n).at(-1); };
