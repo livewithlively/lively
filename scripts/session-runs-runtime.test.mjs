@@ -2,7 +2,8 @@
 import { checkScreen } from './product-ui-runtime.mjs';
 
 await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } from './web/session-runs.ts'", async ({ wait, reply, check, click }) => {
-  const sent = [];
+  const sent = [], went = [];
+  window.open = (url, name) => { went.push([String(url), name]); return null; };
   let deny = false;
   const first = {
     run: 's45', session: 's-private', source: 'schedule', invocation: 'manual', authority: 'schedule',
@@ -22,9 +23,11 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     const query = Object.fromEntries(url.searchParams);
     sent.push(query);
     if (deny) return reply({ error: '비공개 값' }, 403);
-    if (query.run) return reply({ runs: [{ ...first, run: 's21', parent: null }] });
+    if (query.agent === 'open') return reply({ runs: [
+      { ...first, run: 's45', agent: 'open', open_session: 'box-me-1' }, { ...first, run: 's44', agent: 'open' }] });
+    if (query.run) return reply({ runs: [{ ...first, run: 's21', parent: null, open_session: 'box-me-2' }] });
     if (Number(query.offset) > 0) return reply({ runs: [{ ...first, run: 's12' }] });
-    return reply({ runs: Array.from({ length: Number(query.limit) }, (_, i) => ({ ...first, run: 's' + (45 - i),
+    return reply({ runs: Array.from({ length: Number(query.limit) }, (_, i) => ({ ...first, run: 's' + (45 - i), open_session: 'box-me-1',
       ...(i === 3 ? { state: 'interrupted', closed: 'stopped', source: 'web', authority: 'member', ended_at: '2026-12-15T10:05:00Z' } : i === 1 ? { state: 'running', source: 'delegate', delivery: 'delivered', invocation: 'schedule' } :
         i === 4 ? { state: 'running', source: 'system', delivery: 'accepted', invocation: 'system', authority: 'member', ended_at: null } :
         i === 5 ? { state: 'failed', source: 'event', delivery: 'accepted', closed: 'unsent', invocation: 'event', authority: 'member' } :
@@ -55,6 +58,7 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   check((content().match(/실행기 보고 비용/g) || []).length === 1 && /실행기 보고 비용\s*0달러/.test(content()) &&
     content().includes('입력 1,200개') && content().includes('출력 0개'), '0 달러와 0 토큰을 미보고와 구별');
   check(!content().includes('종료 이유'), '끝났다고 알린 실행에는 종료 이유를 붙이지 않음');
+  check(!content().includes('대화 열기'), '그 대화에서 연 이력에는 같은 대화로 가는 단추를 두지 않음');
   const cut = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s42'));
   cut.click(); await wait();
   check(cut.textContent.includes('중단') && /종료 이유\s*사용자가 답변을 멈췄습니다/.test(content()), '끝났다는 보고 없이 닫은 실행은 이유 표시');
@@ -72,4 +76,18 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   UI.openSessionRuns({ agent: 'maru' }); await wait();
   check(!sent[3].session && sent[3].agent === 'maru' && content().includes('권한') && !content().includes('비공개 값'),
     '권한이 없으면 서버 상세와 원래 실행 숨기기');
+  click(dialog(), '닫기');
+  deny = false;
+  UI.openSessionRuns({ agent: 'open' }); await wait();
+  const rows = () => [...dialog().querySelectorAll('button[aria-expanded]')];
+  rows()[1].click(); await wait();
+  check(content().includes('실행 권한') && !content().includes('대화 열기'), '서버가 열 수 있다고 하지 않은 실행에는 단추 없음');
+  rows()[1].click(); rows()[0].click(); await wait();
+  const link = () => [...dialog().querySelectorAll('a')].find(a => a.textContent === '대화 열기');
+  check(!!link() && !content().includes('box-me-1'), '열 수 있는 대화에는 단추만 표시하고 대화 번호는 숨김');
+  click(dialog(), 's21'); await wait();
+  rows()[0].click(); await wait();
+  link().click(); await wait();
+  check(went.length === 1 && went[0][0].includes('session=box-me-2') && went[0][1] === 'lively-term-box-me-2' && !dialog(),
+    '그 대화를 열고 겹쳐 연 이력 창을 모두 닫음');
 });

@@ -406,4 +406,25 @@ await policyWorld("session_runs", async ({ W1, W2, inW, sql, own, chk, scopes, m
   chk("떠난 자리에서 늦게 온 입력은 옮겨 간 자리의 턴을 닫지 않는다",
     (await runs(owner,W1,two)).map(r=>r.state).join()==="running");
   }
+
+  {
+  // 실행에서 그 대화로 돌아갈 수 있는지는 서버가 정한다.
+  const seat=(id,who=me,next=null)=>sql(W1,"INSERT INTO org_session_state(id,owner,harness,root_key,subpath,superseded_by) VALUES($1,$2,'claude','shared','',$3)",[id,who,next]);
+  const talk=async(n)=>{const id="box-u1-99990"+n;await entry(id,"web");await submit("talk-"+n,{id});return id;};
+  const link=async(id,tok=owner)=>(await runs(tok,W1,id)).map(r=>r.open_session);
+  const [mine,moved,binned,gone,always,handed]=await Promise.all([1,2,3,4,5,6].map(talk));
+  await Promise.all([seat(mine),seat(moved,me,moved+"-b"),seat(moved+"-b",me,moved+"-c"),seat(moved+"-c"),seat(binned),seat(gone),seat(handed,me,"box-u2-secret01"),seat("box-u2-secret01","u2")]);
+  await sql(W1,"INSERT INTO org_session_trash(session_id,owner) VALUES($1,$2)",[binned,me]);
+  await sql(W1,"DELETE FROM org_session_state WHERE id=$1",[gone]);
+  chk("본인 대화의 실행에는 열 수 있는 대화를 싣고, 이어진 대화가 있으면 지금 대화를 싣는다",
+    (await link(mine)).join()===mine && (await link(moved)).join()===moved+"-c");
+  const none=await Promise.all([binned,gone,always,handed].map(id=>runs(owner,W1,id)));
+  chk("휴지통에 있거나 지운 대화, 화면이 없는 대화, 다른 사람의 대화로 이어진 실행에는 싣지 않는다",
+    none.every(l=>l.length===1 && !("open_session" in l[0])) && !JSON.stringify(none).includes("box-u2"));
+  const shown=await callIt(owner,"session_runs",{session:mine});
+  chk("화면과 도구가 같은 대화를 싣고, 다른 구성원은 실행도 대화 번호도 보지 못한다",
+    shown.ok && shown.json.runs[0].open_session===mine && !(await runs(other,W1,mine)).length);
+  const work=(await runs(owner,W1,"c314"))[0];
+  chk("업무 실행처럼 화면의 대화가 없는 실행에는 대화 번호를 싣지 않는다",!!work && !("open_session" in work) && !JSON.stringify(work).includes("box-"));
+  }
 });

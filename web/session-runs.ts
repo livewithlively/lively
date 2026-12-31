@@ -3,6 +3,7 @@ import { api, el } from './core.js';
 import { effortKo } from './lib/effort.js';
 import { button, dialog, fold, group, loading, none, notice, row, value } from './settings-ui.js';
 import { receiptSummary, receiptDetails, type Receipt } from './run-receipt.js';
+import { sessionLink } from './sessions-kit.js';
 
 import { openRunPreview } from './run-preview.js';
 
@@ -45,6 +46,8 @@ interface Run extends Span {
   agent?: string;
   supplements?: number;
   approvals?: number;
+  /** 이 실행이 이루어진 대화. 서버가 본인이 열 수 있다고 판단한 경우에만 온다. */
+  open_session?: string;
   segments: Segment[];
 }
 type Scope = { session: string } | { agent: string; run?: string } | { run: string };
@@ -116,7 +119,15 @@ function segmentBody(s: Segment, details: Details) {
     ...usage, details(label, applied)];
 }
 
-function runBody(r: Run, details: Details) {
+// 대화로 가면 겹쳐 연 이력 창도 함께 닫는다.
+const opened = new Set<() => void>();
+function talkLink(id: string) {
+  const link = sessionLink(id, { class: 'btn btn-sm btn-ghost' }, '대화 열기');
+  link.addEventListener('click', e => { if (e.defaultPrevented) for (const close of [...opened]) close(); });
+  return link;
+}
+
+function runBody(r: Run, details: Details, here: boolean) {
   const state = r.state !== 'running' ? stateNames.get(r.state) || '상태 미확인'
     : r.delivery === 'accepted' ? '전달 대기' : r.delivery === 'delivered' ? '지시 전달' : '실행 중';
   const kind = sourceNames.get(r.source) || '실행';
@@ -127,6 +138,7 @@ function runBody(r: Run, details: Details) {
   const allowed = r.settings?.allowedTools;
   return fold([kind, scheduled ? started : '', r.agent, r.run].filter(Boolean).join(' · '), [state, when(r.started_at)].filter(Boolean).join(' · '),
     () => group('', null,
+      r.open_session && !here ? row('대화', null, talkLink(r.open_session)) : null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
       closedNames.has(r.closed || '') ? row('종료 이유', { wide: true }, value(closedNames.get(r.closed!)!)) : null,
       r.source === 'messenger' && /^r[1-9][0-9]{0,15}$/.test(r.run) ? row('슬랙에서 다시 부를 때', null,
@@ -148,9 +160,11 @@ function runBody(r: Run, details: Details) {
 export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
   const controller = new AbortController();
   const win = dialog({ title: '실행 이력', kind: 'side', closed: () => {
+    opened.delete(win.close);
     controller.abort();
     onClose?.();
   } });
+  opened.add(win.close);
   if (onClose) window.addEventListener('hashchange', () => win.close(), { signal: controller.signal });
   const details = receiptDetails(controller.signal);
   const list: HTMLElement = el('div', {});
@@ -170,7 +184,7 @@ export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
         scope && ('agent' in scope && r.agent !== scope.agent || 'run' in scope && r.run !== scope.run))) throw new Error();
       const next = data.runs.slice(0, limit);
       for (const run of next) if (!seen.has(run.run)) {
-        list.append(runBody(run, details));
+        list.append(runBody(run, details, !!scope && 'session' in scope));
         seen.add(run.run);
       }
       offset += next.length;
