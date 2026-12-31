@@ -103,7 +103,7 @@ check("역할이나 고정 기억이 없는 소환도 팀 지식을 한 번만 �
 
 // 새 러너의 환경 변수가 없는 단독 실행은 본문을 직접 쓰고 성공을 기록한다.
 const standalone = (src, name="solo") => spawnSync(process.execPath,["--input-type=module","--eval",src],{
-  env:{...ENV,LIVELY_SESSION_ID:session,LIVELY_HARNESS:"claude",LVLY_TENANT_SLUG:name,
+  env:{...ENV,...temp,LIVELY_SESSION_ID:session,LIVELY_HARNESS:"claude",LVLY_TENANT_SLUG:name,
     LIVELY_STAGE_INJECTION:"",LIVELY_MERGE_RECALL:""},
   input:JSON.stringify({...body,session_id:name}),encoding:"utf8",timeout:10000
 });
