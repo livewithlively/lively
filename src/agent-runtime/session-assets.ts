@@ -586,6 +586,14 @@ export async function sessionHooks(
   return { hooks: available.hooks.filter(h => accepted.has(h.id)), scope };
 }
 
+/** 이 대화가 그 훅을 받는가. 대화마다 고른 목록이 없으면 그 사람이 받는 공용 훅으로 본다. */
+export async function sessionHasHook(sessionId: string, memberId: string, harness: string, hookId: string): Promise<boolean> {
+  const row = await getStored(sessionId);
+  const hooks: ReadonlyArray<{ id: string }> = row && !row.ended && row.memberId === memberId
+    ? liveAssets(row, await allowedAssets(row)).filter(a => a.kind === "hook")
+    : await listEnabledHooks(harness, memberId);
+  return hooks.some(h => h.id === hookId);
+}
 
 export async function appState(id: string, user: Pick<LivelyUser, "userId" | "scopes" | "toolCeiling">,
   attached: boolean, selection: AssetSelection, row?: Pick<Stored, 'appId' | 'selection' | 'applied'>): Promise<SessionAppState> {

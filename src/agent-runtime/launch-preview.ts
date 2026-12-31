@@ -10,7 +10,7 @@ import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { composeAgentContext, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide } from "./conversation-settings.js";
-import { sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
+import { AGENT_TEXT_HOOK, readsHookText, sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
 import { requestMessage, conversationRuntime, applySessionPatch, type SessionPreferences } from "./entry-settings.js";
 import type { Guide, Purpose } from "./guidance.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -42,7 +42,7 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   const seat=await scheduledSeat(id);
   if(seat.owner!==user.userId || user.sessionCredential && user.sessionCredential.sessionId!==id ||
     (await getMember(user.userId))?.state!=="active") throw new HttpError(403,"본인 대화에 전달할 일정만 확인할 수 있습니다.");
-  const {plan,current,guidance,role}=await scheduledOpening(seat,"preview",guide);
+  const {plan,current,guidance,role,carried}=await scheduledOpening(seat,"preview",guide);
   const session=current?.selection ?? {};
   const {sessionToolCatalog}=await import("../capabilities/operation-catalog.js");
   const [catalog,assets]=await Promise.all([
@@ -56,7 +56,8 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
       settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
-      limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다."],
+      limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다.",
+        ...(carried ? ["담당의 역할과 기억은 이 대화의 첫 요청 때 한 번 전달하므로 예약문에는 넣지 않습니다."] : [])],
     }};
 }
 
@@ -118,17 +119,22 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   if(assets instanceof HttpError) return unavailable(assets.status===403 ? "이 대화에서 해당 항목을 사용할 수 없습니다." : assets.message);
   const {tools,tool_sources}=selectedTools(catalog,assets);
   const selected=assets.included.skills ? new Set(assets.included.skills) : null;
-  const role=agent ? await composeAgentContext(agent,user.userId,selected) : "";
+  // 훅의 글을 버리는 하네스에는 안내문과 담당의 글이 가지 않는다.
+  const reads=readsHookText(harness);
+  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected) : "";
   const opening=conversationGuide(guide,"conversation",{revision:previous?.view.revision ?? "0",values:preferences},role);
   const input=prompt ? requestMessage(prompt,once) : "";
-  const text=[opening.text,input].filter(Boolean).join("\n\n");
-  return {parts:opening.parts,excluded:opening.excluded,text,
+  const text=[reads ? opening.text : "",input].filter(Boolean).join("\n\n");
+  return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
       settings:evaluateSettings(plan.settings,{...assets.included,tools,...(role ? {role} : {})}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:false,restart_required:assets.restartRequired,
       limitations:[...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
+        ...(!reads ? ["이 실행 도구는 대화에 보내는 안내문과 담당의 역할을 읽지 못합니다. 라이블리를 설치할 때 만든 안내 파일만 읽습니다."]
+          : assets.sources.some(a=>a.kind==="hook" && a.id===AGENT_TEXT_HOOK) ? []
+          : ["안내문을 전달하는 훅이 이 대화에 없어 위 안내문과 담당의 역할은 전달되지 않습니다."]),
         "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],
     }};
 }

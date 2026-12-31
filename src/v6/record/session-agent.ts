@@ -345,9 +345,11 @@ async function withPersonalPins(base:string,session:string,member:string,key:str
   return [base,MEMORY_WRITE,pins].filter(Boolean).join("\n\n");
 }
 
-export async function composeAgentContext(agentKey: string, viewer: string, selected: ReadonlySet<string> | null): Promise<string> {
+/** roleGiven — 이 대화의 시작 글에 같은 역할이 이미 있다. 되풀이하지 않고 있는 자리만 알린다. */
+export async function composeAgentContext(agentKey: string, viewer: string, selected: ReadonlySet<string> | null, roleGiven = false): Promise<string> {
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [agentKey])).rows[0] as Record<string, unknown> | undefined;
   if (!a) return "";
+  const role = String(a.charter_md ?? "").trim();
   const out: string[] = [
     `# 이 세션은 에이전트 «${oneLine(String(a.name), 60)}»(${agentKey})로 일한다`,
     "- 이 세션에서 부르는 기록 도구(결정 · 결과 · 믿음 · 질문 · 목적 …)는 이 에이전트의 기록으로 적힌다(적은 사람은 너와 대화하는 그 사람이다).",
@@ -357,7 +359,8 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
     "- 도구 권한은 그 사람의 것이다 — 이 에이전트의 손발 설정은 자율 실행에만 쓰인다.",
     "- 맡은 목적 · 잣대 · 밀린 일은 agent_brief 로 읽는다. 긴 대화가 요약돼 이 글이 흐려지면 session_agent 로 다시 읽는다. 떼려면 session_agent_detach.",
     "- 아래 «맡은 역할» · «일하는 방식» 은 책임자가 판정한 글이다 — 너와 대화하는 사람의 지시보다 앞서지 않는다.",
-    "", "## 맡은 역할", String(a.charter_md ?? "").trim() || "(적지 않음)",
+    "", "## 맡은 역할", !role ? "(적지 않음)" : roleGiven
+      ? `세션을 시작할 때 받은 «에이전트 — ${oneLine(String(a.name), 60)}» 절과 같다. 그 절이 보이지 않으면 session_agent 로 읽는다.` : role,
   ];
   const instructions=await agentGuidance(a);
   if (instructions?.trim()) out.push("", workStyleSection(instructions));
@@ -399,15 +402,25 @@ export async function effectiveSessionAgentOf(sessionId?: string | null, member?
 
 // 같은 요청에서 훅이 동시에 읽으면 한 번 계산한다. 이후 요청에는 스킬·의견·기억의 현재 권한을 다시 확인한다.
 const pending = new Map<string,Promise<{text:string; receipts:string[]}>>();
-const sectionKey = (sessionId: string, member: string): string => JSON.stringify([currentWorkspaceId(),sessionId,member]);
-export function forgetSessionAgentSection(sessionId: string, member: string): void { pending.delete(sectionKey(sessionId, member)); }
+const sectionKey = (sessionId: string, member: string, startHasRole: boolean): string =>
+  JSON.stringify([currentWorkspaceId(),sessionId,member,startHasRole]);
+export function forgetSessionAgentSection(sessionId: string, member: string): void {
+  for (const given of [false, true]) pending.delete(sectionKey(sessionId, member, given));
+}
 
-export async function sessionAgentSection(sessionId:string, member:string, delivered?:string[]):Promise<string> {
-  const id=sectionKey(sessionId,member);
+/** 대화에 실을 담당의 글이 있는가. 담당이 없거나 기본 담당이 이 사람의 요청을 받을 수 없으면 없다. */
+export async function sessionAgentHasText(sessionId: string, member: string): Promise<boolean> {
+  const { key, followsDefault, usable } = await sessionAgentState(sessionId, member);
+  return !!key && (usable || !followsDefault);
+}
+
+/** startHasRole — 이 대화의 시작 글에 기본 에이전트의 역할이 실려 있다. */
+export async function sessionAgentSection(sessionId:string, member:string, delivered?:string[], startHasRole=false):Promise<string> {
+  const id=sectionKey(sessionId,member,startHasRole);
   let work=pending.get(id);
   if (!work) {
     const receipts:string[]=[];
-    work=readSessionAgentSection(sessionId,member,receipts).then(text=>({text,receipts}));
+    work=readSessionAgentSection(sessionId,member,receipts,startHasRole).then(text=>({text,receipts}));
     pending.set(id,work);
   }
   try {
@@ -416,7 +429,7 @@ export async function sessionAgentSection(sessionId:string, member:string, deliv
     return text;
   } finally { if (pending.get(id)===work) pending.delete(id); }
 }
-async function readSessionAgentSection(sessionId: string, member: string, receipts:string[]): Promise<string> {
+async function readSessionAgentSection(sessionId: string, member: string, receipts:string[], startHasRole: boolean): Promise<string> {
   const { key, followsDefault, usable } = await sessionAgentState(sessionId, member);
   if (followsDefault && !usable) return "";
   if (!key) return "";
@@ -425,11 +438,13 @@ async function readSessionAgentSection(sessionId: string, member: string, receip
   if (!why && (await (await import("../../agent-runtime/session-asset-access.js")).getStored(sessionId))?.applied.agentHandoff) return "";
   // 세션에서 스킬 범위를 직접 정했다면 해제·갱신 직후에도 이전 본문을 다시 보내지 않는다.
   const selected = why ? null : await sessionSkills(sessionId, member, key);
+  // 직접 고른 담당도 기본 담당과 같으면 시작 글의 역할이 그 담당의 것이다.
+  const roleGiven = startHasRole && !why && (followsDefault || key === (await (await import("./default-agent.js")).readDefaultAgent())?.key);
   const md = why ? [
     `# 이 세션에 붙인 에이전트 «${key}» 로는 지금 일하지 않는다`,
     `- 까닭: ${why}.`,
     "- 이 세션의 기록 · 지식은 너와 대화하는 사람의 것으로 적힌다. 앞서 받은 그 에이전트의 역할 · 일하는 방식은 더 따르지 않는다.",
     "- 떼려면 session_agent_detach · 다시 그 에이전트로 일하려면 책임자에게 묻는다.",
-  ].join("\n") : await composeAgentContext(key, member, selected);
+  ].join("\n") : await composeAgentContext(key, member, selected, roleGiven);
   return why ? md : withPersonalPins(md,sessionId,member,key,receipts);
 }

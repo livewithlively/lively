@@ -178,7 +178,7 @@ async function request(base, token, executionId, url, method = "GET", body) {
   const askedFile = path.join(FLAG_DIR, `${scope}.projasked`);
   const light = known < 0 && fs.existsSync(askedFile);
   const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
-    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}` : "?knownRevision=-1&content=0"));
+    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}${refresh ? "&refresh=1" : ""}` : "?knownRevision=-1&content=0"));
   if (!current) return;
   if (current.found && Number(current.project_id) > 0) {
     if (turnFile) {

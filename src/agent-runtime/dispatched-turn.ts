@@ -39,9 +39,11 @@ async function opening(st:Seat,event:string,source:"project"|"schedule",persona:
   });
   if(!choice.ok) throw new HttpError(409,"이 대화의 실행 설정을 적용할 수 없습니다.");
   const role=agentKey ? await composeAgentContext(agentKey,owner,await selectedSessionSkillIds(id,owner,agentKey)) : "";
+  // 이미 열린 대화에는 첫 요청 때 담당의 글이 한 번 실린다. 예약문마다 되풀이하지 않는다.
+  const carried=source==="schedule" && !!role && await (await import("../terminal/session-project-routes.js")).hookCarriesAgent(id,owner,harness);
   const guidance=conversationGuide(guide,source==="schedule" ? source : "conversation",prefs,
-    [role,typeof persona==="function" ? persona(!!role) : persona].filter(Boolean).join("\n\n"));
-  return {sessionId:id,owner,event,harness,plan:choice.plan,instructions:guidance.text,guidance,current,role,node:st.node ?? null,
+    [role,typeof persona==="function" ? persona(!!role) : persona].filter(Boolean).join("\n\n"),carried);
+  return {sessionId:id,owner,event,harness,plan:choice.plan,instructions:guidance.text,guidance,current,role,carried,node:st.node ?? null,
     audience:audienceOf({owner,project_id:st.projectId ?? null,invites:st.invites ?? []})};
 }
 

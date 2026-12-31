@@ -1240,9 +1240,10 @@ async function main() {
   }
   // 압축이 취소되거나 동시에 담당·프로젝트·안내가 해제되면 이전 지시를 무효화해야 한다.
   // 지난 적용 상태는 두고 다음 사용자 입력이 성공할 때까지 재조회 표시만 남긴다.
+  // 같은 세션에서 대화를 비우거나(clear) 하네스를 새로 띄워도(startup) 앞서 받은 글이 새 대화에는 없다. 처음 뜰 때는 적용 상태가 없어 표시하지 않는다.
   if (!NESTED && !UNATTENDED && process.env.LIVELY_RUN_NESTED !== "1" && process.env.LIVELY_SESSION_KIND !== "nested" &&
       !input?.agent_id && !input?.agentId &&
-      (EVENT === "PreCompact" || EVENT === "PostCompact" || (EVENT === "SessionStart" && input?.source === "compact"))) {
+      (EVENT === "PreCompact" || EVENT === "PostCompact" || (EVENT === "SessionStart" && ["compact", "clear", "startup"].includes(input?.source)))) {
     const id = executionSessionId(input);
     if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
       const key = projectStateKey(id);
