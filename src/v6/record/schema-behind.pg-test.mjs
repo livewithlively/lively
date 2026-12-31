@@ -95,6 +95,11 @@ await policyWorld("schema_behind", async ({ W1, chk, sql, inW, own, itemsPool, d
   const { askedByPerson } = await import(D + "/agent-runtime/event-queue.js"), { lastReview, notifyReviewEnded, notifyReviewStopped } = await import(D + "/agent-runtime/review-request.js");
   const review = await attempt(() => inW(W1, async () => [await lastReview("boss", { app: "projects", name: "task.review", fields: { task_id: 1 } }), await askedByPerson("none"), await notifyReviewEnded("r1"), await notifyReviewStopped("none")]));
   chk("★ S3 검토 요청을 읽고 끝을 알리는 자리도 없는 칸을 읽지 않는다", !review.threw && review.out[0] === null && review.out[1] === false, review);
+  // 에이전트의 실행이 과업을 완료로 바꿀 때는 그 과업의 요청으로 시작한 실행인지부터 본다.
+  const [plan] = await sql(W1, "INSERT INTO project(name,created_by,invite_only) VALUES('공지 정리','boss',false) RETURNING id");
+  const [todo] = await sql(W1, "INSERT INTO project(level,name,status,created_by,parent_id) VALUES('task','공지 모으기','todo','boss',$1) RETURNING id", [plan.id]);
+  const closed = await callIt(second.tok, "task_set_status_v6", { id: Number(todo.id), status: "done" });
+  chk("★ S3 에이전트의 실행이 과업을 완료로 바꾼다", closed.ok && (await sql(W1, "SELECT status FROM project WHERE id=$1", [todo.id]))[0].status === "done", closed.text);
   const listed = await rest(person, "GET", "/api/ui/record/agents");
   chk("S3 에이전트 목록이 열린다", listed.status === 200 && listed.json?.agents?.some((a) => a.key === "plain"), listed.text);
 
