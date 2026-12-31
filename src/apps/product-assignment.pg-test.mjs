@@ -50,13 +50,45 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
   chk("08 기본 앱 선택으로 앱의 별도 자격이 생기지 않는다",!(await here(()=>activeAssignments(identity))).some(g=>g.app_id===app));
   await set({allow:false});
   chk("09 회수 전의 실행과 토큰으로 즉시 재시도해도 차단한다",!(await get()).ok);
+  const off=await current();
+  chk("09a 제외한 앱도 다시 고를 수 있는 상태로 돌려준다",off.available && !off.disabled && !off.allowed && !off.inherited && !off.stale &&
+    off.tools.some(t=>t.name==="knowledge_get") && off.selected_tools.length===0,{disabled:off.disabled,reason:off.reason});
   await set(only);
   chk("10 재허용도 이전 실행의 권한을 되살리지 않는다",!(await get()).ok);
   const fresh=await start();
   chk("11 재허용은 새 실행에 적용한다",fresh.r.ok && fresh.r.policy.tools.includes("knowledge_get"));
+  const held=await token(fresh.id);
   await q("UPDATE org_app SET content_hash='v2' WHERE id=$1",[app]);
-  const after=await current();
-  chk("12 변경된 판에는 이전 판으로 허용한 선택을 적용하지 않는다",after.stale && !after.allowed && !(await start()).r.policy?.tools.includes("knowledge_get"));
+  const after=await current(), next=await start();
+  chk("12 앱의 판이 바뀌어도 고른 기능은 이어서 쓰고 고르지 않은 기능은 늘지 않는다",after.allowed && !after.stale && !after.disabled &&
+    after.selected_tools.join()==="knowledge_get" && next.r.policy.tools.includes("knowledge_get") && !next.r.policy.tools.includes("knowledge_save"),
+    {allowed:after.allowed,stale:after.stale,reason:after.reason});
+  chk("12a 판이 바뀌기 전에 시작한 실행도 고른 기능을 이어서 쓴다",(await callIt(held,"knowledge_get",{name:"doc-open"})).ok);
+  // 저장할 때 없던 기능, 그때는 읽기였던 기능, 지금은 없는 기능을 저장한 기록에서 재현한다.
+  const edit=(field,how)=>q(`UPDATE org_agent_app_grant SET agent_assignment=jsonb_set(agent_assignment,$2::text[],(agent_assignment->$3::text)${how})
+    WHERE app_id=$1 AND revoked_at IS NULL`,[app,[field],field]);
+  await edit("left","-'knowledge_save'");
+  const added=await current(), addedRun=await start();
+  chk("12b 새로 생긴 기능은 고른 기능을 막지 않고 확인 전까지 빠진다",added.allowed && added.stale && !added.disabled &&
+    added.review?.added.join()==="knowledge_save" && added.reason?.includes("새로 쓸 수 있는 기능이 1개") &&
+    addedRun.r.policy.tools.includes("knowledge_get") && !addedRun.r.policy.tools.includes("knowledge_save"),{review:added.review,reason:added.reason});
+  await set({allow:true,tools:["knowledge_get","knowledge_save"],assets:[]});
+  const agreed=await current();
+  chk("12c 확인하고 저장하면 새 기능까지 쓴다",!agreed.stale && !agreed.review && (await start()).r.policy.tools.includes("knowledge_save"),agreed.review);
+  await edit("reads","||'\"knowledge_save\"'::jsonb");
+  await edit("tools","||'\"knowledge_gone\"'::jsonb");
+  const changed=await current(), changedRun=await start();
+  chk("12d 쓰기로 바뀐 기능은 확인 전까지 막고 없어진 기능과 구분한다",changed.allowed && changed.stale &&
+    changed.review?.changed.join()==="knowledge_save" && changed.review.removed.join()==="knowledge_gone" && !changed.review.added.length &&
+    changed.selected_tools.join()==="knowledge_get" && changedRun.r.policy.tools.includes("knowledge_get") &&
+    !changedRun.r.policy.tools.includes("knowledge_save"),changed.review);
+  await set(only);
+  await q("UPDATE org_app SET installed_at=installed_at+interval '1 second' WHERE id=$1",[app]);
+  const again=await current();
+  chk("12e 다시 설치한 앱에는 이전 선택을 적용하지 않고 다시 확인받는다",again.stale && !again.allowed && !again.disabled && !again.inherited &&
+    !(await start()).r.policy?.tools.includes("knowledge_get"),again.reason);
+  await set(only);
+  chk("12f 다시 확인한 선택은 바로 적용한다",(await current()).allowed && (await start()).r.policy.tools.includes("knowledge_get"));
   await set({allow:false,inherit:true});
   chk("13 상속을 되돌리면 원래 허용 범위만 돌아온다",(await current()).inherited && (await start()).r.policy?.tools.includes("knowledge_get"));
 

@@ -1,8 +1,9 @@
 // 앱별 선택은 기존 신원·역할·공개 범위·업무 한도를 넓히지 않는다. 적용 판정은 매 요청 새로 읽는다.
 import { itemsPool, type Db } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
+import { toolCandidates } from "../mcp/mcp-surface.js";
 import { productAssetOwner, productToolOwner } from "./provider.js";
-import { appToolRelease } from "./app-mcp-decl.js";
+import { keptTools } from "./product-access.js";
 import { PRODUCT_PACKAGES } from "./product-packages.js";
 
 export type ProductChoice = {
@@ -37,9 +38,8 @@ export async function productChoices(agent?:string|null, db:Db=itemsPool) {
     return selectProducts([],rows.map(r=>String(r.id)));
   }
   const ids=[...packages];
-  const {rows}=await db.query(`SELECT a.id,a.status,a.enabled,a.current_version_no::int AS current_version_no,a.published_version_no::int AS published_version_no,a.content_hash,
-           extract(epoch FROM a.installed_at)::text AS installation,
-           g.agent_assignment AS choice
+  const {rows}=await db.query(`SELECT a.id,a.status,a.enabled,g.agent_assignment AS choice,
+           a.installed_at=(g.agent_assignment->>'installed')::timestamptz AS same_install
      FROM org_app a
      LEFT JOIN agent d ON d.tenant_id=a.tenant_id AND d.key=$1
      LEFT JOIN org_agent_app_grant g ON d.tenant_id=g.tenant_id AND d.member_id=g.member_id AND g.app_id=a.id
@@ -47,13 +47,15 @@ export async function productChoices(agent?:string|null, db:Db=itemsPool) {
        AND g.agent_assignment->>'agent'=d.key AND g.agent_assignment->>'subject'=d.id::text
      WHERE a.tenant_id=${TENANT_DEFAULT_EXPR} AND a.id=ANY($2::text[]) AND a.source->>'kind'='builtin'`,[agent??null,ids]);
   const disabled:string[]=[],choices:ProductChoice[]=[];
+  const picked=rows.some(r=>r.choice);
+  const writing=new Set(picked ? toolCandidates().filter(t=>t.mutates!==false).map(t=>t.name) : []);
   for (const row of rows) {
     if (!row.enabled || row.status!=="active") disabled.push(row.id);
     const c=row.choice;
     if (!c) continue;
-    const live=appToolRelease(row,false)===c.release;
-    choices.push({app:row.id,live,mode:c.mode==="limit"?"limit":"off",
-      stamp:c.id,tools:Array.isArray(c.tools)?c.tools:[],assets:Array.isArray(c.assets)?c.assets:[]});
+    // 앱의 판이 바뀌어도 고른 기능은 이어서 쓴다. 다시 설치한 앱에는 이전 선택을 적용하지 않는다.
+    choices.push({app:row.id,live:row.same_install===true,mode:c.mode==="limit"?"limit":"off",
+      stamp:c.id,tools:keptTools(c,name=>writing.has(name)),assets:Array.isArray(c.assets)?c.assets:[]});
   }
   return selectProducts(choices,disabled);
 }
