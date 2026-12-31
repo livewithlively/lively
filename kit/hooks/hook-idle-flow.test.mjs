@@ -147,8 +147,13 @@ const cases = [
     await w.fire("PreCompact", { agent_id: "child" });
     await w.fire("PreCompact", {}, { LIVELY_SESSION_ID: "box-other" });
     await w.fire("PreCompact", {}, { LVLY_TENANT_SLUG: "other" });
+    await w.fire("PostCompact", { agent_id: "child" });
+    await w.fire("PostCompact", {}, { LIVELY_SESSION_ID: "box-other" });
+    await w.fire("PostCompact", {}, { LVLY_TENANT_SLUG: "other" });
     assert.ok(!await prompt(), "다른 대화나 하위 작업의 압축은 영향을 주지 않는다");
     await w.fire("PreCompact");
+    assert.ok(!await prompt(), "Claude Code 는 요약을 만드는 동안에도 앞선 대화를 쓴다");
+    await w.fire("PostCompact");
     for (const [input, env] of [[{ agent_id: "child" }], [{ agentId: "child" }], [{}, { LIVELY_RUN_NESTED: "1" }]]) {
       const child = await w.fire("UserPromptSubmit", { prompt: "자식의 지시", ...input }, env);
       assert.doesNotMatch(child.out, /웍스 공통 안내|프로젝트 안내/, "하위 작업이 부모가 받을 안내를 먼저 읽지 않는다");
@@ -160,6 +165,15 @@ const cases = [
     await w.fire("SessionStart", { source: "compact" });
     assert.ok(await prompt());
     ok("압축 뒤 첫 지시에서만 같은 판의 안내를 다시 싣는다");
+    // 끝났다고 알리지 않는 하네스(Cursor)가 있어 다른 하네스는 시작할 때도 표시한다.
+    for (const harness of ["cursor", "codex"]) {
+      const env = { LIVELY_HARNESS: harness };
+      const again = async () => (await w.fire("UserPromptSubmit", { prompt: "이어서 진행해 줘" }, env)).out.includes("웍스 공통 안내");
+      assert.ok(!await again());
+      await w.fire("PreCompact", {}, env);
+      assert.ok(await again(), harness);
+    }
+    ok("요약을 시작할 때 다시 싣도록 표시하는 것은 Claude Code 가 아닌 하네스뿐이다");
     for (const source of ["clear", "startup"]) {
       await w.fire("SessionStart", { source });
       const r = await w.say();
@@ -169,7 +183,7 @@ const cases = [
       assert.ok(!next.out.includes("웍스 공통 안내") && !next.hits.some((h) => h.includes("refresh=1")), next.hits.join("\n"));
     }
     ok("같은 세션에서 대화를 비우거나 하네스를 새로 띄우면 안내를 다시 싣고, 앞서 받은 글이 없다고 서버에 알린다");
-    await w.fire("PreCompact");
+    await w.fire("PostCompact");
     w.context = null;
     assert.equal((await w.say()).out.trim(), "", "게이트웨이 응답이 없으면 해제를 단정하지 않는다");
     w.context = { found: true, project_id: null, changed: true, revision: 4, applied_revision: 4,
@@ -178,7 +192,7 @@ const cases = [
     assert.match(detached, /프로젝트 #7 에서 떼어/);
     assert.match(detached, /안내문을 해제/);
     assert.match(detached, /자료 정리 담당/);
-    await w.fire("PreCompact");
+    await w.fire("PostCompact");
     w.context = { ...w.context, revision: 5, applied_revision: 5, agent_context: undefined };
     const released = (await w.say()).out;
     assert.match(released, /담당 에이전트가 해제/);
@@ -199,7 +213,7 @@ const cases = [
     assert.deepEqual(turn(), []); ok("E3 끝나면 나눠 쓴 답을 지운다");
     r = await w.say("/help"); assert.equal(r.ran.length, 3); assert.equal(ctx(r), 2);
     ok("E4 첫 훅이 묻지 않은 지시에선 뒤 훅들이 직접 묻는다");
-    await w.fire("PreCompact");
+    await w.fire("PostCompact");
     r = await w.say();
     assert.equal(ctx(r), 1, r.hits.join("\n"));
     assert.match(r.hits.find(h => h.includes("/project-context?")), /knownRevision=-1.*&refresh=1/);
@@ -228,7 +242,7 @@ const cases = [
     r = await w.say(); assert.ok(r.out.includes("규칙-늦게"), r.out);
     ok("E6 그 훅이 나중에 켜지면 본문 없는 답을 쓰지 않고 직접 물어 싣는다");
     const injection = w.hooks.pop(); refreshHooks();
-    await w.fire("PreCompact");
+    await w.fire("PostCompact");
     w.context = { ...w.context, content: "압축 후 규칙", run_guide: { revision: "3", body: "압축 후 지침" } };
     r = await w.say();
     assert.equal(asks(r).length, 1);
