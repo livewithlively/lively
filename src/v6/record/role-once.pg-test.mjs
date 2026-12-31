@@ -15,6 +15,8 @@
 //   S10 캐시에 두는 글(context)은 어느 경로든 전문이다
 //   S11 훅이 실을 수 있는 길이(room)를 준 요청 → 담당의 역할 · 프로젝트의 규칙 · 맡은 태스크가 모두 있고 전체가 그 길이 안이다 · 주지 않으면 전문
 //   S12 담당에게 준 긴 스킬 → 길이를 주면 본문의 앞부분만 싣고 전문을 읽는 방법을 적는다 · 미리보기도 같다
+//   S13 스킬과 고정한 기억이 많은 담당 · 역할과 방식이 긴 담당 × 긴 프로젝트 · 소속 없음 · 프로젝트를 뗀 대화 → 전체가 그 길이 안이다 ·
+//       프로젝트의 규칙과 맡은 태스크는 모두 남는다 · 싣지 못한 것은 이름이나 읽는 방법을 적는다 · 실은 기억만 전했다고 적는다
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -187,6 +189,44 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   const skilled = await inBig({ agent: "rora" }), steps = (t) => [times(t, "첫 절차다."), times(t, "마지막 절차다."), times(t, "session_agent {skill:'long-steps'}"), times(t, RULE)].join();
   const short = await first(skilled, "&room=8300");
   chk("★ S12 담당의 긴 스킬은 앞부분만 싣고 전문을 읽는 방법을 적는다 · 프로젝트의 규칙은 남는다", steps(short) === "1,0,1,1" && short.length <= 8300, [steps(short), short.length]);
+
+  const RULES = ["- 규칙의 첫 줄이다.", ...Array.from({ length: 28 }, (_, i) => `- 규칙 ${i}번을 고객에게 보내기 전에 지킨다.`), "- 규칙의 마지막 줄이다."];
+  fs.writeFileSync(path.join(bigDir, "AGENTS.md"), `# 긴 프로젝트   (프로젝트 #${big})\n\n<!-- LIVELY:RULES — 아래는 사람이 작성·편집 (digest 는 자동 갱신, 규칙은 보존) -->\n## 규칙\n${RULES.join("\n")}\n`);
+  const HEAD = "긴 담당의 첫 문장이다.", STYLE = "방식의 첫 문장이다.", LAST = "방식의 마지막 문장이다.";
+  await define(W1, { key: "heavy", name: "무거운 담당", sponsor_member: "sp", charter_md: HEAD, instructions_md: `${STYLE}\n${LAST}`, requesters: [{ kind: "all" }] });
+  await define(W1, { key: "wordy", name: "말이 긴 담당", sponsor_member: "sp", charter_md: `${HEAD}\n${"역할을 자세히 적은 문장이다. ".repeat(200)}`, instructions_md: `${STYLE}\n${"방식을 자세히 적은 문장이다. ".repeat(200)}\n${LAST}`, requesters: [{ kind: "all" }] });
+  for (const i of [1, 2, 3]) await sql(W1, `INSERT INTO org_harness_asset(id, kind, harness, description, body, frontmatter, content_hash, agent_key) VALUES ($1, 'skill', 'all', '절차', $2, '{}'::jsonb, 'x', 'heavy')`, [`heavy-skill-${i}`, `절차 ${i}의 첫 줄이다.\n${"절차를 따른다.\n".repeat(300)}`]);
+  const pins = [];
+  for (const agent of ["heavy", "wordy"]) {
+    const sid = await opened({ agent });
+    for (const i of [1, 2, 3]) {
+      const r = await rest(me, "POST", "/api/ui/knowledge", { memory: true, title: `${agent} 기억 ${i}`, body_md: `${agent} 기억 ${i}의 첫 줄이다.\n${`다음에도 쓸 교훈 ${i}이다. `.repeat(75)}`, pinned: true }, W1, sid);
+      pins.push(r.json?.knowledge?.name);
+    }
+  }
+  chk("S13 배선: 고정한 기억을 담당마다 세 건 남겼다", pins.filter(Boolean).length === 6 && new Set(pins).size === 6, pins);
+  const told = async (sid) => {
+    const b = (await rest(me, "GET", `/api/ui/execution-sessions/${sid}/project-context?knownRevision=-1&room=8300`, undefined, W1, sid)).json ?? {};
+    return { text: [b.run_guide?.body, b.content ?? b.agent_context].filter(Boolean).join("\n\n"), receipts: b.agent_pins?.receipts?.length ?? 0 };
+  };
+  for (const agent of ["heavy", "wordy"]) {
+    const gone = await opened({ agent });
+    await inW(W1, () => setExecutionSessionProject({ id: gone, owner: "u1", harness: "claude", projectId: null }));
+    for (const [place, sid] of [["긴 프로젝트", await inBig({ agent })], ["소속 없음", await opened({ agent })], ["프로젝트를 뗀 대화", gone]]) {
+      const { text, receipts } = await told(sid), mine = place === "긴 프로젝트";
+      const kept = pins.filter((_, i) => text.includes(`${agent} 기억 ${i % 3 + 1}의 첫 줄이다.`) && (i < 3) === (agent === "heavy"));
+      const got = { room: text.length <= 8300, head: times(text, HEAD), style: times(text, STYLE), rules: RULES.filter((r) => text.includes(r)).length, task: times(text, "## 이 세션의 태스크"), receipts: receipts === kept.length };
+      chk(`★ S13 ${agent === "heavy" ? "스킬과 기억이 많은 담당" : "역할과 방식이 긴 담당"} · ${place} — 길이 안에 역할 · 규칙 · 맡은 태스크가 있다`,
+        JSON.stringify(got) === JSON.stringify({ room: true, head: 1, style: got.style, rules: mine ? RULES.length : 0, task: mine ? 1 : 0, receipts: true }) && (agent === "wordy" || got.style === 1), [got, text.length, receipts]);
+      const cut = text.includes("…(이하 생략 — 전문은 session_agent 로 읽는다)"), names = (what) => new RegExp(`싣지 못한 ${what} (\\d+)개: ([^)]*)`).exec(text);
+      const lost = names("기억"), skills = names("스킬"), listed = [1, 2, 3].filter((i) => text.includes(`절차 ${i}의 첫 줄이다.`)).length;
+      if (agent === "wordy" && mine) chk("★ S13 역할과 방식의 뒤를 잘랐으면 전문을 읽는 방법을 적는다", cut && !text.includes(LAST) && kept.length === 0, [cut, kept.length]);
+      else chk(`★ S13 싣지 못한 기억과 스킬의 이름을 적는다(${agent} · ${place})`, cut || (Number(lost?.[1] ?? 0) + kept.length === 3 && pins.some((name) => lost?.[2].includes(name))
+        && (agent === "wordy" || Number(skills?.[1] ?? 0) + listed === 3)), [cut, lost?.[0], kept.length, skills?.[0], listed]);
+    }
+  }
+  const sent = await deliver({ session: await inBig({ agent: "wordy" }) });
+  chk("★ S13 실제 훅이 전한 글에도 규칙과 맡은 태스크가 모두 있다", RULES.every((r) => sent.asked.includes(r)) && times(sent.asked, "## 이 세션의 태스크") === 1 && times(sent.asked, HEAD) === 1 && sent.asked.length < 8600, sent.asked.length);
   for (const h of homes) fs.rmSync(h, { recursive: true, force: true });
 
   // ══════════ 실행 전 미리보기 ══════════

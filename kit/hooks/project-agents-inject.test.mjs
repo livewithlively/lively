@@ -47,7 +47,7 @@ async function startGateway() {
     const state = states.get(sid) || { found: false, project_id: null, revision: 0, binding_epoch: 0 };
     const known = Number(u.searchParams.get("knownRevision"));
     const changed = known !== state.revision;
-    const content = state.project_id ? AGENTS[state.project_id] : undefined;
+    const content = state.content ?? (state.project_id ? AGENTS[state.project_id] : undefined);
     res.writeHead(200, { "content-type": "application/json" });
     const view = { ...state, session_id: sid, changed, ...(changed && content !== undefined ? { content } : {}) };
     if (!state.found && view.run_guide?.revision === u.searchParams.get("knownGuideRevision")) delete view.run_guide;
@@ -255,10 +255,29 @@ async function main() {
         const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: harness });
         const asked = gw.hits.filter((h) => h.session === s && !h.url.includes("/applied"));
         assert.deepEqual(asked.map((h) => new URL(h.url, gw.base).searchParams.get("room")), [String(room)], harness);
-        assert.equal(out.split("X").length - 1, room, `${harness} 에 실은 글자 수`);
-        assert.match(out, /이하 생략 — 전문은 프로젝트 폴더의 AGENTS\.md 와 `project_get_v6\(33\)`/);
+        const sent = out.slice(out.indexOf("\n\n") + 2).trimEnd();
+        assert.equal(sent.length, room, `${harness} 에 실은 글자 수`);
+        assert.match(out, /가운데 생략 — 전문은 프로젝트 폴더의 AGENTS\.md, `project_get_v6\(33\)`, session_agent, session_task 로 읽는다/);
       }
-      ok("하네스가 전달할 수 있는 길이를 서버에 알리고, 더 긴 글을 받으면 그 길이에서 자른다");
+      ok("하네스가 전달할 수 있는 길이를 서버에 알리고, 더 긴 글을 받으면 그 길이에 맞춘다");
+    }
+    {
+      // 길이를 모르는 앞 판의 서버 — 앞의 역할과 뒤의 규칙 · 태스크가 모두 남고, 뺀 것이 있다고 적는다. 역할만 있는 글은 뒤의 기억을 뺀다(소환이 다시 싣는다).
+      const long = (first, last) => `${first}\n${"중간에 있는 글이다.\n".repeat(1500)}${last}`;
+      const role = sid("long-role"), whole = sid("long-whole"), brief = sid("long-brief"), native = "3f1b2c4d-0000-4000-8000-000000000001";
+      const pins = { length: 12, receipts: ["a".repeat(64)] }, saved = (s) => JSON.parse(fs.readFileSync(statePathOf(s, gw.base), "utf8")).pins;
+      gw.states.set(brief, { found: true, project_id: 11, revision: 1, binding_epoch: 1, content: "맡은 역할과 고정한 기억이다.", agent_pins: pins });
+      await runHook(root, gw.base, { LIVELY_SESSION_ID: brief, LIVELY_HARNESS: "claude" }, { session_id: native });
+      assert.deepEqual(saved(brief)?.ids, pins.receipts, "배선: 모두 실은 글의 기억은 전했다고 적는다");
+      gw.states.set(role, { found: true, project_id: null, revision: 1, binding_epoch: 1, agent_context: long("맡은 역할이다.", "고정한 기억이다."), agent_pins: pins });
+      gw.states.set(whole, { found: true, project_id: 11, revision: 1, binding_epoch: 1, content: long("맡은 역할이다.", "## 규칙\n- 먼저 확인한다.\n## 이 세션의 태스크"), agent_pins: pins });
+      for (const [s, kept, where] of [[role, ["맡은 역할이다."], "이하 생략 — 전문은 session_agent 로 읽는다"], [whole, ["맡은 역할이다.", "- 먼저 확인한다.", "## 이 세션의 태스크"], "가운데 생략 — 전문은 프로젝트 폴더의 AGENTS.md"]]) {
+        const out = await runHook(root, gw.base, { LIVELY_SESSION_ID: s, LIVELY_HARNESS: "claude" }, { session_id: native });
+        for (const k of [...kept, where]) assert.ok(out.includes(k), `${k} 가 빠졌다`);
+        assert.ok(out.length <= 8300 + 220, String(out.length));
+        assert.equal(saved(s), undefined, "줄인 글의 기억을 전했다고 적지 않는다");
+      }
+      ok("긴 글을 받아도 역할 · 규칙 · 맡은 태스크가 남고 뺀 자리를 알린다");
     }
     {
       const turn = path.join(root, "turn.json");

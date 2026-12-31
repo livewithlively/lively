@@ -127,8 +127,10 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const selected=assets.included.skills ? new Set(assets.included.skills) : null;
   // 훅의 글을 버리는 하네스에는 안내문과 담당의 글이 가지 않는다.
   const reads=readsHookText(harness);
-  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected,false,extraBudget(hookTextRoom(harness))) : "";
-  const opening=conversationGuide(guide,"conversation",{revision:previous?.view.revision ?? "0",values:preferences},role);
+  const room=hookTextRoom(harness),stored={revision:previous?.view.revision ?? "0",values:preferences};
+  const spare=room-conversationGuide(guide,"conversation",stored).text.length-2;
+  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected,{budget:extraBudget(room),most:spare}) : "";
+  const opening=conversationGuide(guide,"conversation",stored,role);
   const input=prompt ? requestMessage(prompt,once) : "";
   const text=[reads ? opening.text : "",input].filter(Boolean).join("\n\n");
   return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,

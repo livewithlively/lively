@@ -340,12 +340,14 @@ test("R16 라우트 배선 — 그 프로젝트를 바꾸는 요청은 들어올
 //  Claude Code 는 훅이 낸 글이 1만 자를 넘으면 앞부분만 대화에 싣는다. 뒤에 있는 규칙과 맡은 태스크가 빠지지 않게 다시 조회할 수 있는 목록부터 줄인다.
 //   L1 한도와 같으면 그대로 · 한도보다 1자 길면 태스크 목록만 뺀다
 //   L2 그래도 길면 필요지식, 선행 프로젝트의 차례로 뺀다
-//   L3 목록을 모두 빼도 길면 개요의 가운데만 줄이고 처음과 마지막은 남긴다 · 규칙은 그대로
+//   L3 목록을 모두 빼도 길면 개요의 가운데를 800자까지만 줄이고 처음과 마지막은 남긴다 · 작업 방법과 규칙은 그대로
 //   L4 개요에 «## 태스크 인덱스» 같은 제목이 있어도 개요의 글은 빠지지 않는다
 //   L5 규칙만으로 한도를 넘거나 우리가 만든 글이 아니거나 프로젝트를 읽지 못하면 뒤를 자르고 전문이 있는 곳을 적는다
 //   L6 없는 목록을 뺐다고 적지 않는다 · 폴더의 파일은 바꾸지 않는다
+//   L7 개요를 800자까지 줄여도 길면 마무리, 세션 = 태스크, 결과물 파일의 차례로 절을 빼고 뺀 절의 이름을 적는다 · 규칙은 그대로
+//   L8 그래도 길면 개요를 안내 한 줄로 바꾸고, 규칙은 그다음에야 자른다 · 안내보다 짧은 개요는 바꾸지 않는다
 const LONG = {
-  description: ["처음 받은 지시다.", "## 태스크 인덱스", "- 개요에 사람이 적은 목록", ...Array.from({ length: 40 }, (_, i) => `중간에 쌓인 진행 기록 ${i}번이다.`), "가장 최근의 결정이다."].join("\n"),
+  description: ["처음 받은 지시다.", "## 태스크 인덱스", "- 개요에 사람이 적은 목록", ...Array.from({ length: 120 }, (_, i) => `중간에 쌓인 진행 기록 ${i}번이다.`), "가장 최근의 결정이다."].join("\n"),
   tasks: Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, name: `할 일 ${i}`, status: "open", subtasks: i ? [] : [{ id: 900, name: "하위 할 일", status: "open" }] })),
   knowledge: { required: Array.from({ length: 12 }, (_, i) => ({ name: `know-${i}`, title: `알아야 할 것 ${i}` })) },
   edges: { outgoing: Array.from({ length: 5 }, (_, i) => ({ relation: "follow_up", project_id: 60 + i, project_name: `앞선 일 ${i}`, status: "done" })) },
@@ -359,7 +361,7 @@ async function longGuide(change: Record<string, unknown> = LONG, rules = RULE) {
   return { s, text: s.files.get(s.agents)! };
 }
 const has = (t: string) => ({ tasks: t.includes("- [#100] 할 일 0"), knowledge: t.includes("knowledge_get('know-0')"), prior: t.includes("- #60 앞선 일 0"),
-  about: t.includes("중간에 쌓인 진행 기록 20번이다."), rule: t.includes(RULE), dropped: t.split("목록을 뺐다").length - 1 });
+  about: t.includes("중간에 쌓인 진행 기록 60번이다."), rule: t.includes(RULE), dropped: t.split("목록을 뺐다").length - 1 });
 
 test("L1 L2 한도를 넘은 만큼만 태스크, 필요지식, 선행 프로젝트의 차례로 뺀다", async () => {
   const { s, text } = await longGuide();
@@ -408,6 +410,37 @@ test("L5 규칙만으로 한도를 넘거나 우리가 만든 글이 아니거�
     assert.ok(blind.length <= 3000 && blind.startsWith("# 시험") && blind.endsWith(tail), blind.slice(-120));
     assert.ok((await fitAgentsMd(7, text, 0)).length <= tail.length + 2, "실을 자리가 없으면 있는 곳만 적는다");
   } finally { s.done(); }
+});
+
+test("L7 L8 개요를 줄여도 길면 작업 방법, 개요, 규칙의 차례로 줄인다", async () => {
+  const { s, text } = await longGuide();
+  const KEPT = "…(가운데 생략 — 전문은 `project_get_v6(7)` 로 조회)", names = ["마무리", "세션 = 태스크", "결과물 파일"];
+  const about = (t: string) => t.slice(t.indexOf("## 개요\n") + 6, t.indexOf("\n\n## 선행 프로젝트"));
+  const gone = (t: string) => names.filter((name) => !t.includes(`\n## ${name}`));
+  try {
+    let t = text, before: string[] = [];
+    const seen: string[] = [];
+    // 한 자씩 모자라게 하며 끝까지 줄인다. 단계가 바뀔 때마다 앞 단계가 다 끝났는지 본다.
+    for (let room = text.length - 1; room > 600; room = Math.min(room, t.length) - 1) {
+      t = await fitAgentsMd(7, text, room);
+      assert.ok(t.length <= room, `${t.length} > ${room}`);
+      const now = gone(t);
+      assert.deepEqual(now, names.slice(0, now.length), "정한 차례로 뺀다");
+      if (now.length) assert.ok(t.includes(`> 글이 길어 뺀 절: ${now.join(", ")}. 프로젝트 폴더의 AGENTS.md 에서 읽는다.`), t);
+      else assert.ok(!t.includes("글이 길어 뺀 절"));
+      if (now.length > before.length) { seen.push(now.at(-1)!); assert.ok(about(t).length > 700 && about(t).startsWith("처음 받은 지시다.") && about(t).endsWith("가장 최근의 결정이다."), "절을 빼는 동안 개요는 남긴다"); }
+      if (about(t).trim() === KEPT) assert.equal(now.length, 3, "개요는 절을 모두 뺀 뒤에 없앤다");
+      if (!t.includes(RULE)) { assert.equal(about(t).trim(), KEPT, "규칙은 마지막에 자른다"); break; }
+      before = now;
+    }
+    assert.deepEqual(seen, names, "배선: 세 절이 하나씩 빠지는 것을 모두 봤다");
+    assert.ok(!t.includes(RULE), "배선: 규칙이 잘리는 길이까지 줄였다");
+  } finally { s.done(); }
+  const small = await longGuide({ ...LONG, description: "짧은 개요다." });
+  try {
+    const t = await fitAgentsMd(7, small.text, 1200);
+    assert.ok(t.length <= 1200 && t.includes("## 개요\n짧은 개요다.\n") && t.includes(RULE), t);
+  } finally { small.s.done(); }
 });
 
 test("L6 없는 목록을 뺐다고 적지 않는다", async () => {
