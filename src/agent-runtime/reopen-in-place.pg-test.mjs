@@ -83,7 +83,7 @@ async function computer(id="guest-"+randomBytes(8).toString("hex"), scoped=true)
     });
     await once(ws,"open");
     // 로그인을 빌려주는 능력은 알리지 않는다. 시험을 돌리는 컴퓨터의 진짜 로그인을 읽지 않게 한다.
-    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && (scoped || o!=="sessionAssetsV2")),harnesses:["claude","codex"],platform:"linux"}));
+    ws.send(JSON.stringify({t:"hello",ver:PROTO_VER,caps:NODE_OPS.filter(o=>o!=="lendLogin" && (scoped || !/^sessionAssetsV/.test(o))),harnesses:["claude","codex"],platform:"linux"}));
     await until("붙음",()=>nodeSupports(id,"exec")); c.push();
   };
   await c.attach();
@@ -951,11 +951,11 @@ try {
     const row=await getStored(id);
     return {agent:await effectiveSessionAgentOf(id,P),stored:row?.agentKey ?? null,waiting:!!row?.applied.agentHandoff,copied:!!row?.applied.agentBoundary};
   };
-  /** 담당을 저장한 대화. 지금 판이 여는 대화는 모두 이렇다. */
+  /** 담당을 실행 설정과 함께 저장한 대화. 스킬이나 도구를 고른 대화가 이렇다. */
   const settle=async(id,agentKey,harness="claude")=>{
     const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace}=await import(D+"/agent-runtime/session-asset-access.js"), {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js");
     const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
-    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values:{}}},runId:"session:"+id,preissued,memberId:P,harness,pinScope:true});
+    await prepareSessionAssets({plan:{sessionId:id,agentKey,workspaceId:workspace(),revision:"r1",settings:{values:{skills:[]}}},runId:"session:"+id,preissued,memberId:P,harness,canGuard:true});
   };
   test("N65 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 지금까지의 담당으로 그대로 연다",async()=>{
     const pc=await computer(P+"-default"), boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));

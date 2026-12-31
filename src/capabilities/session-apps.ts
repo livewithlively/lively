@@ -26,7 +26,7 @@ import {
 import { syncSessionAppFolders, APP_FOLDER_REL, type FolderSync } from "../apps/session-app-folders.js";   // #4684 — 앱 폴더
 import { sessionEnsureConfigured } from "../terminal/session-tmux.js";
 import { requireSessionAssetAccess, sessionAssetsFor, sessionAssetCatalog } from "../agent-runtime/session-assets.js";
-import { getStored } from "../agent-runtime/session-asset-access.js";
+import { appsSeparable } from "../agent-runtime/session-asset-access.js";
 import { PRODUCT_KEYS } from "../apps/product-keys.js";
 
 const SID = z.string().max(128).optional().describe("대상 세션 id — 보통 생략한다(기본 = 이 요청을 보낸 세션 자신)");
@@ -230,8 +230,8 @@ const sessionAppDetach: Capability = {
     await requireSessionParticipant(sid, member);
     const product = PRODUCT_KEYS.includes(appId);
     await requireSessionAssetAccess(user, sid, product ? undefined : appId);
-    // 도구 범위를 따로 저장하지 않은 대화에서는 끈 기록을 남겨도 막지 못한다. 붙인 화면을 떼는 일만 한다.
-    const separate = product && !!(await getStored(sid));
+    // 공용 로그인으로 도는 대화에서는 끈 기록을 남겨도 막지 못한다. 붙인 화면을 떼는 일만 한다.
+    const separate = product && await appsSeparable(sid);
     const detached = await detachAppRow(sid, appId, separate ? member : undefined);
     if (product && !separate && !detached) throw new HttpError(409, "이 대화에서는 기본 앱만 따로 끌 수 없습니다. 대화의 앱과 도구에서 변경해 주세요.");
     if (detached) publishAppEventToSession(member, sid, { kind: "detach", app_id: appId, session: sid, source: ctx?.source });

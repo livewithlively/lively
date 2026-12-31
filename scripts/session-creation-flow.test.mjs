@@ -160,6 +160,8 @@ for (const [host, body] of Object.entries(restoreSteps)) {
   test(`복원 직후 ${host} 소속 기록 실패 시 종료 확인과 이번 승계만 연결한다`, async () => {
     const original = 'box-m-11111111', next = 'box-m-22222222', member = 'm';
     for (const failure of host === 'node' ? ['tenant', 'project', 'none'] : ['tenant', 'reuse', 'none']) {
+      // 고른 것이 없는 대화는 노드에 범위를 보내지 않는다. 그때도 승계와 되돌리기는 같다.
+      for (const scope of host === 'node' ? [{ runId: 'run' }, undefined] : [undefined])
       for (const reply of failure === 'none' ? ['ok'] : host === 'node' ? ['ok', 'timeout', 'negative'] : ['ok', 'timeout']) {
         const calls = [], same = failure === 'reuse', target = same ? original : next;
         const kill = async sid => {
@@ -200,7 +202,7 @@ for (const [host, body] of Object.entries(restoreSteps)) {
           markExecutionSessionApplied: async () => {}, revokeSessionHookToken: async () => {},
           nodeSupports: () => true, lendLogins: async () => {}, registerSessionInstance: async () => {},
           prepareRemoteAppSession: async i => i, apps: { carrySessionApps: pickup },
-          assets: { resumeSessionAssets: async () => ({ runId: 'run' }), endSessionAssets: async (sid, run) => { calls.push(['end', sid, run]); } },
+          assets: { resumeSessionAssets: async () => scope, endSessionAssets: async (sid, run) => { calls.push(['end', sid, run]); } },
           withPreissuedIdentity: async (_user, i, open) => open({ ...i, preissued: { id: next } }, async () => { calls.push(['revoke', next]); }),
           relayNodeOp: async (_node, op, args) => op === 'create' ? { id: next } : kill(args.id),
           nodeRpc: async (_node, op, args) => { assert.equal(op, 'kill'); return kill(args.id); },
@@ -226,7 +228,7 @@ for (const [host, body] of Object.entries(restoreSteps)) {
           expected.push(['kill', target]);
           if (host === 'node' && failure === 'tenant' && reply === 'ok') expected.push(['revoke', target]);
           if (!same && reply === 'ok') {
-            if (host === 'node') expected.push(['end', target, 'run']);
+            if (host === 'node') expected.push(['end', target, 'session:' + target]);
             expected.push(['rollback', target]);
             if (host === 'node') expected.push(['rollback-agent', target]);
           }
@@ -234,7 +236,7 @@ for (const [host, body] of Object.entries(restoreSteps)) {
             expected.push(['revoke', target]);
           }
         }
-        assert.deepEqual(calls, expected, `${host}/${failure}/${reply}`);
+        assert.deepEqual(calls, expected, `${host}/${failure}/${reply}/${scope ? '범위 있음' : '범위 없음'}`);
       }
     }
   });

@@ -831,6 +831,8 @@ export interface CreateInput {
   // #4684 — 새 id 복원일 때 **옛 세션 id**. 옛 세션에 붙어 있던 앱을 새 세션으로 넘기고(org_session_app) 그 앱 폴더를 새 컨테이너에
   //  붙인다. 같은 id 복원(reuseId)은 기록이 그 id 에 그대로 있어 필요 없다. 게이트웨이 능력(sessionAppFolders)이 없으면(노드) 무시한다.
   carryAppsFrom?: string;
+  /** 이 대화를 이어 새 대화를 연다(복제, 다른 AI로 열기). 직접 고르지 않은 담당은 새 대화의 상태를 적을 때 원래 대화에서 옮긴다. */
+  carryHeldFrom?: string;
   // 이 세션을 만든 **상시세션(org_managed_session)의 id**. ensureManagedSession 만 넘긴다(사람·라우트 경로엔 없다).
   //  · #1059 E — 값이 있으면 desired-state DB 미러를 만들지 않는다(keep-alive 가 그 영속을 소유).
   //  · #2170 — 그 id 를 `@box_managed` 로 세션에 **박는다**. 정리기가 "내가 만든 세션"을 판정하는 유일한 근거다

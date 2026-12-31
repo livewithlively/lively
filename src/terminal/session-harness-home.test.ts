@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { SessionAssetScope } from "../agent-runtime/session-asset-plan.js";
 import { harnessLaunchArgv } from "./catalog.js";
-import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, prepareSessionHome, openSessionHome, closeSessionHome, closeEndedPsmuxHomes, expireMissingSessionHomes } from "./session-harness-home.js";
+import { sessionHarnessHome, sessionHomeEnv, sessionHomeLaunch, hookReportId, bindSessionHomeExit, prepareSessionHome, openSessionHome, closeSessionHome, closeEndedPsmuxHomes, expireMissingSessionHomes } from "./session-harness-home.js";
 
 const fileHash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const write = (file: string, contents: string) => {
@@ -61,6 +61,7 @@ test("실행별 설정이 없는 이전 대화는 현재 설정과 실행 인자
   const input = { harness: "claude", home: "/tmp/sample" };
   assert.equal(sessionHarnessHome(input), null);
   assert.ok(sessionHarnessHome({ ...input, scope: {} }), "도구만 선택한 대화도 격리한다");
+  assert.equal(sessionHarnessHome({ ...input, scope: { sharedHome: true, ...requiredPair } }), null, "꼭 실행할 훅만 있는 대화는 구성원의 설정 폴더를 그대로 쓴다");
   const launch = ["sh", "-c", "exit"];
   assert.equal(sessionHomeLaunch(null, launch), launch);
   assert.throws(() => sessionHarnessHome({ ...input, harness: "unsupported", scope: { fileKinds: ["skill"] } }), /클로드나 코덱스/);
@@ -86,6 +87,52 @@ test("사용자 전환 뒤 이 대화의 자격 파일 표시와 시도 번호�
   assert.throws(() => sessionHomeLaunch(view, read, "잘못된 번호\n"));
   assert.throws(() => sessionHomeLaunch(view, read, "", "잘못된 공개 번호"));
   assert.ok(sessionHomeLaunch(null, read, "", id).includes("LIVELY_SESSION_REPORT_ID=" + id));
+});
+
+// 대화의 설정 폴더는 끝나면 지운다. 거기에만 저장한 로그인과 플러그인은 함께 사라지므로 원래 자리에 남아야 한다.
+test("로그인할 자리 · 프로필이 있으면 프로필, 맥의 기본 자리는 빈 값, 그 밖에는 원래 폴더", () => {
+  const home = "/tmp/member", profile = join(home, "프로필", "claude");
+  const place = (platform: NodeJS.Platform, own?: string, harness = "claude") => sessionHomeEnv(sessionHarnessHome({ harness, home, profile: own, platform, scope: {} })!)
+    .filter(v => v.startsWith("CLAUDE_SECURESTORAGE_CONFIG_DIR=")).map(v => v.slice(v.indexOf("=") + 1));
+  assert.deepEqual(place("linux"), [join(home, ".claude")]);
+  assert.deepEqual(place("win32"), [join(home, ".claude")]);
+  assert.deepEqual(place("darwin"), [""], "맥의 클로드는 기본 폴더를 적으면 다른 키체인 항목을 찾는다");
+  assert.deepEqual([place("linux", profile), place("darwin", profile)], [[profile], [profile]]);
+  assert.deepEqual(place("linux", undefined, "codex"), []);
+});
+
+for (const [name, own] of [["기본 폴더", false], ["프로필", true]] as const) {
+  test("클로드가 대화 안에서 갱신한 로그인은 원래 자리에 남는다 · " + name, { skip: process.platform === "win32" }, async t => {
+    const home = root();
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const f = fixture(home, "claude", own ? join(home, "profile", "claude") : undefined);
+    const view = sessionHarnessHome({ ...f, platform: "linux", scope: {} })!;
+    const close = await prepareSessionHome(view, null);
+    // 클로드 2.1.358의 저장 방식이다. 새 파일을 만들어 바꿔 넣으므로 링크를 따라가지 않는다.
+    const save = 'const fs=require("fs"),e=process.env,p=require("path").join(e.CLAUDE_SECURESTORAGE_CONFIG_DIR||e.CLAUDE_CONFIG_DIR,".credentials.json");'
+      + 'fs.writeFileSync(p+".tmp","갱신한 로그인");fs.renameSync(p+".tmp",p)';
+    const args = sessionHomeLaunch(view, [process.execPath, "-e", save]);
+    assert.equal(spawnSync(args[0], args.slice(1), { env: { PATH: process.env.PATH, HOME: home } }).status, 0);
+    assert.equal(readFileSync(join(view.dir, f.login), "utf8"), "갱신한 로그인", "이 대화도 바뀐 로그인을 읽는다");
+    await close();
+    assert.equal(readFileSync(join(f.source, f.login), "utf8"), "갱신한 로그인");
+  });
+}
+
+test("처음 쓰는 계정이 대화 안에서 한 로그인과 받은 플러그인은 원래 자리에 남는다", { skip: process.platform === "win32" }, async t => {
+  const home = root();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const [harness, saved] of [["codex", "auth.json"], ["codex", "sessions/첫 대화"], ["claude", "plugins/market"], ["claude", "projects/첫 대화"]] as const) {
+    const source = join(home, saved.replace(/\W/g, "-"), "." + harness);
+    mkdirSync(source, { recursive: true });
+    const view = sessionHarnessHome({ harness, home, profile: source, scope: {} })!;
+    const close = await prepareSessionHome(view, null);
+    assert.equal(existsSync(join(source, saved)), false);
+    writeFileSync(join(view.dir, saved), "새로 저장한 것");
+    await close();
+    assert.ok(!existsSync(view.dir));
+    assert.equal(readFileSync(join(source, saved), "utf8"), "새로 저장한 것", harness + " · " + saved);
+  }
 });
 
 test("코덱스 훅의 윈도우 경로와 작은따옴표를 세션 설정 사본으로 옮긴다", async t => {
@@ -408,6 +455,80 @@ test("재시작 · 같은 이름으로 바뀐 폴더와 원본 링크를 따라 
   assert.ok(existsSync(f.per));
 });
 
+// 관리형 서버의 대화 컨테이너와 파일 도우미는 같은 폴더의 파일 번호를 서로 다르게 본다. 경로와 내용은 그대로 두고 번호만 바꿔 재현한다.
+function renumber(dir: string) {
+  const base = dirname(dir), number = () => [base, dir].map(at => lstatSync(at).ino), before = number();
+  renameSync(base, base + ".original");
+  cpSync(base + ".original", base, { recursive: true, verbatimSymlinks: true });
+  assert.ok(number().every((ino, i) => ino !== before[i]), "번호가 실제로 바뀌었다");
+}
+
+for (const how of ["자체 종료", "명시 종료", "재시작한 뒤 명시 종료"]) {
+  test("파일 번호가 다르게 보이는 자리에서도 끝난 대화의 폴더를 지운다 · " + how, { skip: process.platform === "win32" }, async t => {
+    const { f, id, view, recovery, ok } = restartCase(t);
+    const launch = harnessLaunchArgv("claude", ["sh", "-c", "exit 0"], "linux", { stopRule: true });
+    let command = sessionHomeLaunch(view, launch);
+    await openSessionHome(id, view, null, async created => { command = bindSessionHomeExit(command, launch, id, view, created); }, recovery);
+    renumber(view.dir);
+    if (how === "자체 종료") {
+      const ended = spawnSync(command[0], command.slice(1), { encoding: "utf8", env: { HOME: f.home, PATH: process.env.PATH, LIVELY_SESSION_ID: id } });
+      assert.equal(ended.status, 0, ended.stderr);
+    } else await (how === "명시 종료" ? { closeSessionHome } : await restart()).closeSessionHome(id, ok, recovery);
+    assert.ok(!existsSync(view.dir));
+    assert.ok(existsSync(f.per) && existsSync(join(f.source, f.history, "existing")));
+    assert.equal(readFileSync(join(f.source, f.login), "utf8"), "원본");
+  });
+}
+
+test("재시작 · 같은 경로에 놓인 다른 대화의 폴더는 지우지 않는다", { skip: process.platform === "win32" }, async t => {
+  const { id, view, newView, recovery, open, ok } = restartCase(t);
+  await open();
+  const other = newView();
+  await prepareSessionHome(other, null);
+  renameSync(view.dir, view.dir + ".own");
+  renameSync(other.dir, view.dir);
+  await (await restart()).closeSessionHome(id, ok, recovery);
+  assert.ok(existsSync(view.dir), "표식이 다르다");
+  renameSync(view.dir, other.dir);
+  renameSync(view.dir + ".own", view.dir);
+  await (await restart()).closeSessionHome(id, ok, recovery);
+  assert.ok(!existsSync(view.dir) && existsSync(other.dir), "제자리로 돌아온 자기 폴더만 지운다");
+});
+
+test("재시작 · 앞 판이 파일 번호로 남긴 기록도 같은 폴더일 때만 지운다", { skip: process.platform === "win32" }, async t => {
+  for (const found of ["그대로", "바뀜", "없음"]) {
+    const { id, view, recovery, open, ok, control } = restartCase(t);
+    await open();
+    const base = dirname(view.dir), refs = join(control, "session-view-refs"), slot = join(refs, readdirSync(refs)[0]), file = join(slot, readdirSync(slot)[0]);
+    for (const mark of [join(view.dir, ".lively-view"), join(base, ".lively-views")]) rmSync(mark);
+    const number = (at: string) => { const st = lstatSync(at, { bigint: true }); return [realpathSync(at), st.dev, st.ino, st.birthtimeNs].join("\n"); };
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), created: number(view.dir) + "\n" + number(base) }));
+    if (found !== "그대로") renameSync(view.dir, view.dir + ".own");
+    if (found === "바뀜") mkdirSync(view.dir);
+    await (await restart()).closeSessionHome(id, ok, recovery);
+    assert.equal(existsSync(view.dir), found === "바뀜", found);
+    assert.equal(existsSync(slot), found === "바뀜", "지웠거나 이미 없는 폴더의 기록만 거둔다 · " + found);
+  }
+});
+
+test("상위 폴더에 표식이 없거나 쓰다 만 것이 있어도, 두 대화를 함께 열어도 모두 열고 지운다", { skip: process.platform === "win32" }, async t => {
+  for (const mark of [null, "", "0123456789abcdef0123456789abcdef"]) {
+    const home = root();
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const f = fixture(home, "claude"), file = join(home, ".lively", "session-views", ".lively-views");
+    if (mark !== null) write(file, mark);
+    const views = [1, 2, 3].map(() => sessionHarnessHome({ ...f, scope: {} })!);
+    const closes = await Promise.all(views.map(view => prepareSessionHome(view, null)));
+    const kept = readFileSync(file, "utf8");
+    assert.match(kept, /^[0-9a-f]{32}$/);
+    if (mark) assert.equal(kept, mark, "이미 있는 표식은 바꾸지 않는다");
+    for (const [i, close] of closes.entries()) {
+      assert.equal(await close(), true);
+      assert.deepEqual(views.map(view => existsSync(view.dir)), views.map((_, at) => at > i));
+    }
+  }
+});
+
 test("재시작 · 실행 번호·계정·웍스·기록이 바뀌면 정리 권한을 얻지 못한다", { skip: process.platform === "win32" }, async t => {
   const { id, view, recovery, open, ok, home, control } = restartCase(t);
   await open();
@@ -487,9 +608,9 @@ test("재시작 · 실행기가 보호할 수 없는 위치와 사용자가 바�
   const slot = join(refs, readdirSync(refs)[0]);
   const file = join(slot, readdirSync(slot)[0]);
   const info = JSON.parse(readFileSync(file, "utf8"));
-  const stat = lstatSync(view.dir, { bigint: true });
+  const base = dirname(view.dir), token = (...at: string[]) => readFileSync(join(...at), "utf8");
   assert.equal(info.dir, view.dir);
-  assert.deepEqual(info.created.split("\n").slice(1, 3), [String(stat.dev), String(stat.ino)]);
+  assert.deepEqual(info.created.split("\n"), ["v2", view.dir, token(view.dir, ".lively-view"), base, token(base, ".lively-views")]);
   assert.equal(info.actor, undefined);
   renameSync(file, file + ".moved");
   symlinkSync(file + ".moved", file);

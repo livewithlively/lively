@@ -20,7 +20,7 @@ import { listProductsOff, saveProductsOff } from "../apps/session-apps.js";
 import { allowedAssets, appState, liveAssets, prepared, verifySwitch } from "./session-assets.js";
 import { chosenForLaunch, sameSessionAsset, sessionAssetSupport, sessionIsolationReason, supportsSessionIsolation, type AssetSelection } from "./session-asset-plan.js";
 import { productAssetOwner } from "../apps/provider.js";
-import { boundTools, denied, getStored, matchesInstallation, workspace, type Stored } from "./session-asset-access.js";
+import { boundTools, denied, getStored, matchesInstallation, sharesLogin, workspace, type Stored } from "./session-asset-access.js";
 
 const stale = () => new HttpError(409,"이 대화의 설정이 바뀌었습니다. 다시 불러와 주세요.");
 const fileKinds = ["skills","commands","subagents"] as const;
@@ -42,7 +42,7 @@ export async function currentSessionSettings(user:LivelyUser,id:string) {
   if (old && (old.ended || old.memberId !== state.owner || old.appId || old.harness !== state.harness)) throw denied();
   return {state,old,agentKey:agent.usable ? agent.key : null,heldBy:agent.held && !agent.usable ? agent.key : null,view:{
     editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(old?.selection ?? {},off),
-    restart_required:old?.applied.restartRequired === true,
+    restart_required:old ? old.applied.restartRequired === true : off.length>0 && await sharesLogin(id),
   }};
 }
 
@@ -69,10 +69,11 @@ export async function assertChildScope(user:LivelyUser,next:SessionChoices = {})
   if (!credential) return next;
   if (credential.workspaceId!==workspace() || credential.purpose!=="mcp" || user.appId || user.appServer || user.entrustedBy || user.run) throw denied();
   const parent=await getStored(credential.sessionId);
-  if(!parent) return next;
-  if(parent.ended || parent.applied.agentHandoff || parent.memberId!==user.userId || parent.appId) throw denied();
-  assertWithinSession(parent.selection,next);
-  const off=await listProductsOff(parent.sessionId);
+  if (parent) {
+    if(parent.ended || parent.applied.agentHandoff || parent.memberId!==user.userId || parent.appId) throw denied();
+    assertWithinSession(parent.selection,next);
+  }
+  const off=await listProductsOff(credential.sessionId);
   return off.length ? {...next,apps_off:[...new Set([...next.apps_off ?? [],...off])]} : next;
 }
 
@@ -117,8 +118,12 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
   row.applied.apps=await Promise.all(apps.map(a=>appState(a,user,true,selection,row)));
   if (row.applied.apps.some(a=>a.state !== "connected")) throw denied();
   prepared(row,available,liveAssets(row,available,true));
-  if (!old || old.applied.liveSelection) { row.applied.liveSelection=true; row.applied.restartRequired=true; }
-  if (old?.applied.restartRequired || !sameFiles(old,row) || refresh && old?.agentKey !== agentKey) row.applied.restartRequired=true;
+  // 범위 없이 연 대화의 도구와 훅은 서버가 요청마다 판정하므로 바꾸면 바로 적용된다. 파일, 앱 훅과 꼭 실행할 훅은 다시 열어야 실행기에 닿는다.
+  const live=!old || !!old.applied.liveSelection;
+  if (live) row.applied.liveSelection=true;
+  const reaches=live ? Object.keys(selection).length>0 && (fileKinds.some(k=>selection[k]!==undefined) ||
+    row.applied.active.some(a=>a.required || a.source.startsWith("app:"))) : old!.applied.restartRequired || !sameFiles(old,row);
+  if (reaches || row.applied.agentHandoff || refresh && old?.agentKey !== agentKey || live && await sharesLogin(id)) row.applied.restartRequired=true;
   row.applied.fileKeys=row.applied.active.filter(a=>a.kind!=="hook" &&
     old?.applied.active.some(b=>sameSessionAsset(a,b)) &&
     (!old.applied.fileKeys || old.applied.fileKeys.includes(a.kind+":"+a.id))).map(a=>a.kind+":"+a.id);
@@ -126,7 +131,7 @@ async function reselect(user:LivelyUser,id:string,harness:string,agentKey:string
 }
 
 export async function previewSessionAssets(user:LivelyUser,id:string,harness:string,agent:string|null,
-  previous:Stored|null,choices:SessionChoices) {
+  previous:Stored|null,choices:SessionChoices,open=!!previous) {
   const {selection,off}=splitChoices(user.sessionCredential ? await assertChildScope(user,choices) : choices);
   const row=await reselect(user,id,harness,agent,previous,selection,off,false);
   const included:AssetSelection={};
@@ -140,7 +145,7 @@ export async function previewSessionAssets(user:LivelyUser,id:string,harness:str
     app:source.startsWith("app:") ? source.slice(4) : source==="workspace" ? productAssetOwner(kind,id) ?? undefined : undefined,
   }));
   return {included,sources,off,bound:await boundTools(row,user,null,{apps:selection.apps,off}),
-    restartRequired:!!previous && !!row.applied.restartRequired};
+    restartRequired:open && !!row.applied.restartRequired};
 }
 
 async function storeSelection(db:Tx,old:Stored|null,row:Stored,chosenApps:boolean) {
@@ -192,7 +197,13 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
   const choices=applySessionPatch<SessionChoices>(view.session_assets,assets);
   if (user.sessionCredential) assertWithinSession(view.session_assets,choices);
   const {selection,off}=splitChoices(choices);
-  const row=assets ? await reselect(user,id,state.harness,agentKey,old,selection,off,false) : old;
+  // 고른 것이 없으면 실행 설정을 저장하지 않는다. 끈 기본 앱은 앱 연결에 남고, 서버가 요청마다 그것을 보고 막는다.
+  const plain=!old && !Object.keys(selection).length;
+  if (assets && plain) {
+    if (!await supportsSessionCredentials()) throw denied();
+    if (off.length && !supportsSessionIsolation(state.harness)) throw new HttpError(400,sessionIsolationReason);
+  }
+  const row=assets && !plain ? await reselect(user,id,state.harness,agentKey,old,selection,off,false) : old;
   if (assets && row && heldBy) row.applied.heldBy=heldBy; // 쉬는 담당의 대화에서 설정을 고쳐도 다른 담당에게 넘어가지 않는다
   const saved=await withTx(async db=>{
     const owned=await lockConversation(db,id);
@@ -208,7 +219,8 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
     const {syncSessionAppFolders}=await import("../apps/session-app-folders.js");
     await syncSessionAppFolders(id);
   }
-  return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(selection,off),restart_required:!!row?.applied.restartRequired};
+  return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(selection,off),
+    restart_required:row ? !!row.applied.restartRequired : off.length>0 && await sharesLogin(id)};
 }
 
 /** 사람이 화면에서 직접 보낸 요청인가. 대화 안의 AI와 실행, 앱, 제한한 자격은 보관한 대화의 담당을 바꾸지 않는다. */

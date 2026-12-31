@@ -211,9 +211,9 @@ export const hooksCapabilities: Capability[] = [
       const relay = rc.hook_relay_decisions;
       // 시드 훅은 코드 본문으로 덮어 내려준다(#1836) — 과거에 편집된 행이 남아 있어도 실행은 항상 최신 제품 코드다.
       //  content_hash 도 함께 덮이므로 런너의 무결성 게이팅은 그대로 성립한다.
-      return { ...(scoped ? { scope: scoped.scope } : {}), hooks: effectiveHooks(hooks).map((h) => ({
+      return { ...(scoped?.scope ? { scope: scoped.scope } : {}), hooks: effectiveHooks(hooks).map((h) => ({
         id: h.id, event: h.event, matcher: h.matcher, source_code: h.source_code,
-        ...(scoped?.scope.requiredHooks.includes(h.id) ? { required: true } : {}),
+        ...(scoped?.scope?.requiredHooks.includes(h.id) ? { required: true } : {}),
         content_hash: h.content_hash, timeout_sec: h.timeout_sec,
         // 동시 실행이 켜졌으면 러너가 sort 가 같은 훅을 한 묶음으로 동시에 돌린다. 구 러너는 이 필드를 무시하고 종전처럼 차례로 돈다.
         sort: h.sort,

@@ -3,6 +3,7 @@ import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
 import { memberGrants } from "../auth/permissions.js";
 import { itemsPool, withTx, type Db } from "../db/client.js";
+import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
 import { effectiveHooks, isSeedHook } from "../org/delivery/seed-hook-lock.js";
 import { sha256 } from "../org/store/audit.js";
@@ -27,12 +28,13 @@ import { viewAppFor } from "../apps/app-view.js";
 import { listAttachedApps, listProductsOff, saveProductsOff, sessionOwnerStrict } from "../apps/session-apps.js";
 import type { LaunchPlan } from "./launch-plan.js";
 import {
-  chosenForLaunch, checkSessionBinding, inheritedSessionAssets, pairedHookIds, protectPairedAssets, sameSessionAsset, supportsSessionAsset, type AssetSelection, type SessionAsset,
+  chosenForLaunch, checkSessionBinding, inheritedSessionAssets, pairedHookIds, protectPairedAssets, sameItem, sameSessionAsset, supportsSessionAsset, type AssetSelection, type SessionAsset,
   sessionAssetSupport, supportsSessionIsolation, sessionIsolationReason,
   type SessionAssetScope,
 } from "./session-asset-plan.js";
 
-import { sessionAccessFilter, boundTools, canReadSessionEnd, workspace, denied, absentTable, matchesInstallation, getStored, type Stored, type SessionAppState } from "./session-asset-access.js";
+import { sessionAccessFilter, boundTools, canReadSessionEnd, workspace, denied, absentTable, matchesInstallation, getStored, conversationRow, nothingChosen, plainRow, stillOwned,
+  type Stored, type SessionAppState } from "./session-asset-access.js";
 export { sessionFolderAppIds, requireSessionAssetAccess, type SessionAppState } from "./session-asset-access.js";
 export function sessionToolFilter(user: LivelyUser, surface: "mcp" | "rest" = "mcp", requested?: string) {
   return sessionAccessFilter(user, surface, requested, async row =>
@@ -164,6 +166,7 @@ function scopeOf(row: Stored, active: readonly SessionAsset[]): SessionAssetScop
   // 실행기는 한 이벤트씩 목록을 받는다. 구판의 두 목록도 유지하면서 이번에 꼭 받을 이름을 함께 보낸다.
   return {
     sessionId: row.sessionId, runId: row.runId, revision: row.revision,
+    ...(nothingChosen(row) ? { sharedHome: true as const } : {}),
     ...(fileKinds.length ? { fileKinds } : {}),
     activeHookIds: [...pairedHookIds(active)],
     profileEvents: [...new Set(active.flatMap(a => a.kind === "hook" && a.source === "workspace" && a.event ? [a.event] : []))],
@@ -186,6 +189,10 @@ const appliedFileKeys = (active: readonly SessionAsset[]) => active.filter(a => 
 // 처음 선택한 버전과 실제로 파일을 만든 항목을 구분한다. 복원 뒤에 동의가 돌아와도
 // 파일이 없으면 다음 복원 전까지 현재 실행의 스킬·명령·서브에이전트에 표시하지 않는다.
 export function liveAssets(row: Stored, available: Available, preparing = false) {
+  // 고른 것이 없는 대화는 지금의 훅을 따른다. 꼭 실행할 훅이라는 표시는 열 때 실행기에 알린 것에만 붙인다. 실행기는 모르는 표시가 오면 멈춘다.
+  if (nothingChosen(row)) return available.catalog
+    .filter(a => a.kind === "hook" && (!supportsSessionIsolation(row.harness) || supportsSessionAsset(a, row.harness)))
+    .map(({ required: _, ...a }): SessionAsset => row.applied.active.some(b => b.required && sameItem(a, b)) ? { ...a, required: true } : a);
   const files = !preparing && row.applied.fileKeys ? new Set(row.applied.fileKeys) : null;
   const active = row.applied.active.filter(a => (!files || a.kind === "hook" || files.has(fileKey(a))) &&
     available.catalog.some(b => sameSessionAsset(a, b)));
@@ -193,9 +200,12 @@ export function liveAssets(row: Stored, available: Available, preparing = false)
   return active.filter(a => !a.pairedHook || hooks.has(a.pairedHook));
 }
 
+const lostRequired = (row: Stored, active: readonly SessionAsset[]) =>
+  row.applied.active.some(a => a.required && !active.some(b => sameItem(a, b)));
+
 export function prepared(row: Stored, available: Available, active: SessionAsset[]): SessionAssetScope {
   const scope = scopeOf(row, active);
-  if (row.applied.active.some(a => a.required && !active.includes(a))) throw denied();
+  if (lostRequired(row, active)) throw denied();
   const files: PreparedAppAsset[] = [];
   for (const a of active) {
     if (a.kind === "hook") continue;
@@ -261,8 +271,8 @@ export interface PrepareAssets {
   preissued: { id: string; hookToken: string | null; mcpToken: string | null };
   appId?: string | null;
   isolated?: boolean;
-  /** 선택하지 않은 새 대화도 실행 중 변경을 받을 수 있도록 자격의 범위를 고정한다. */
-  pinScope?:boolean;
+  /** 고른 것이 없어도 꼭 실행할 훅을 지킬 수 있는 실행 환경이다. */
+  canGuard?:boolean;
   /** 이 대화에서만 끌 기본 앱. */
   off?:readonly string[];
 }
@@ -313,10 +323,30 @@ async function checkIssuedSession(preissued: PrepareAssets["preissued"], session
   }
 }
 
+const choiceError = (e: unknown, status = 400) =>
+  new HttpError(status, e instanceof Error ? e.message : "이 대화에서 선택한 항목을 확인해 주세요.");
+/** 지금의 목록에서 이 대화가 받을 것을 정한다. 꼭 실행할 훅을 실행 도구가 지원하지 않으면 시작 전에 알린다. */
+function launchChoice(catalog: readonly SessionAsset[], harness: string, selection: AssetSelection = {}, status = 400) {
+  try { return chosenForLaunch({ catalog, harness, selection }); } catch (e) { throw choiceError(e, status); }
+}
+
+/** 원래 대화에 붙인 앱을 새 번호로 옮긴다. 옮기는 동안 뗀 앱은 다시 붙이지 않고, 붙인 사람과 연결 시각을 유지한다. */
+async function carryApps(db: Tx, from: string, to: string, memberId: string, apps: readonly string[]) {
+  const carried = await dataStores.agents(db).query(`INSERT INTO org_session_app(session_id,app_id,member_id,attached_at)
+    SELECT $1,s.app_id,s.member_id,s.attached_at FROM org_session_app s
+      JOIN org_app a ON a.tenant_id=s.tenant_id AND a.id=s.app_id AND a.enabled AND a.status='active'
+     WHERE s.tenant_id=$2 AND s.session_id=$3 AND s.member_id=$4 AND s.app_id=ANY($5::text[]) AND s.detached_at IS NULL
+       AND (EXISTS (SELECT 1 FROM org_app_grant g WHERE g.tenant_id=s.tenant_id AND g.app_id=s.app_id AND g.member_id=s.member_id AND g.revoked_at IS NULL)
+         OR (a.org_grant IS NOT NULL AND EXISTS (SELECT 1 FROM org_member m WHERE m.tenant_id=a.tenant_id AND m.id=s.member_id AND m.kind='human' AND m.state='active')))
+    ON CONFLICT (tenant_id,session_id,app_id) DO NOTHING`, [to, workspace(), from, memberId, apps]);
+  if (carried.rowCount !== apps.length) throw denied();
+}
+
 async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise<SessionAssetScope | undefined> {
   const { plan, memberId, runId, preissued, harness, appId } = input;
   let selection = selectionOf(plan);
-  const old = from?.row;
+  // 고른 것이 없던 대화를 이어 열면 새 대화에도 고른 것이 없다. 지금의 훅을 따른다.
+  const old = from?.row && !nothingChosen(from.row) ? from.row : undefined;
   if (from) {
     if (selection.apps?.some(id => !from.apps.includes(id))) throw denied();
     if (old?.selection.apps !== undefined) selection.apps ??= from.apps;
@@ -329,7 +359,11 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   // 이어서 연 대화에서도 원래 대화에서 끈 기본 앱은 꺼 둔다.
   const off = appId ? [] : from ? await listProductsOff(from.previousId) : input.off ?? [];
   if (off.length && !from && !supportsSessionIsolation(harness)) throw new HttpError(400, sessionIsolationReason);
-  if (!Object.keys(selection).length && !old && !from?.apps.length && !off.length && !input.pinScope) return undefined;
+  // 고른 것도 꼭 실행할 훅도 없으면 설정을 저장하거나 범위를 보내지 않는다. 구성원의 설정 폴더와 지금의 훅을 그대로 쓴다.
+  const plain = !old && !Object.keys(selection).length;
+  const guarded = plain && !appId && !!input.canGuard && launchChoice((await allowedAssets({
+    memberId, agentKey: plan.agentKey, harness, selection, off })).catalog, harness).active.some(a => a.required);
+  if (plain && !guarded && !from?.apps.length && !off.length) return undefined;
   if (!runId || !plan.revision || plan.workspaceId !== workspace() || plan.sessionId !== preissued.id || !memberId) throw denied();
   // 전용 앱의 사전 동의·도구 상한을 일반 대화의 선택으로 넓히지 않는다.
   if (appId && (selection.apps?.some(id => id !== appId) || selection.hooks?.length || selection.guards?.length
@@ -337,6 +371,13 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   const member = await getMember(memberId);
   if (member?.state !== "active") throw denied();
   await checkIssuedSession(preissued, plan.sessionId, memberId);
+  if (plain && !guarded && !appId) {
+    await withTx(async db => {
+      if (off.length) await saveProductsOff(db, plan.sessionId, memberId, off);
+      if (from?.apps.length) await carryApps(db, from.previousId, plan.sessionId, memberId, from.apps);
+    });
+    return undefined;
+  }
   const agentKey = plan.agentKey;
   const inspect = { ...selection };
   if (old) for (const key of ["skills", "subagents", "commands"] as const) {
@@ -350,15 +391,12 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
   const available = await allowedAssets({ memberId, agentKey, harness, selection: inspect, off });
   const visible = old ? liveAssets(old, await allowedAssets(old)) : [];
   let applied: Stored["applied"];
-  try {
-    if (old) {
+  if (old) {
+    try {
       ({ selection, applied } = inheritedSessionAssets({ previous: { selection: old.selection, active: old.applied.active },
         visible, requested: selection, catalog: available.catalog, harness }));
-    } else applied = chosenForLaunch({ catalog: available.catalog, harness, selection });
-  }
-  catch (e) {
-    throw new HttpError(400, e instanceof Error ? e.message : "이 대화에서 선택한 항목을 확인해 주세요.");
-  }
+    } catch (e) { throw choiceError(e); }
+  } else applied = launchChoice(available.catalog, harness, selection);
   const row: Stored = { workspaceId: plan.workspaceId, sessionId: plan.sessionId, memberId, runId, revision: plan.revision,
     harness, agentKey, appId: appId ?? null, selection, applied, ended: false };
   applied.installations = snapshot;
@@ -391,17 +429,8 @@ async function applySessionAssets(input: PrepareAssets, from?: Handoff): Promise
     if (!stored.rowCount) throw denied();
     if (off.length) await saveProductsOff(db, row.sessionId, memberId, off);
     // 사람이 뗀 것은 다시 붙이지 않는다. 전용 앱은 자기 토큰만 사용한다.
-    if (!appId && from && apps.length) {
-      // 전환을 검사하는 동안 뗀 앱을 다시 붙이지 않는다. 원래 붙인 사람과 연결 시각을 유지한다.
-      const carried = await dataStores.agents(db).query(`INSERT INTO org_session_app(session_id,app_id,member_id,attached_at)
-        SELECT $1,s.app_id,s.member_id,s.attached_at FROM org_session_app s
-          JOIN org_app a ON a.tenant_id=s.tenant_id AND a.id=s.app_id AND a.enabled AND a.status='active'
-         WHERE s.tenant_id=$2 AND s.session_id=$3 AND s.member_id=$4 AND s.app_id=ANY($5::text[]) AND s.detached_at IS NULL
-           AND (EXISTS (SELECT 1 FROM org_app_grant g WHERE g.tenant_id=s.tenant_id AND g.app_id=s.app_id AND g.member_id=s.member_id AND g.revoked_at IS NULL)
-             OR (a.org_grant IS NOT NULL AND EXISTS (SELECT 1 FROM org_member m WHERE m.tenant_id=a.tenant_id AND m.id=s.member_id AND m.kind='human' AND m.state='active')))
-        ON CONFLICT (tenant_id,session_id,app_id) DO NOTHING`, [row.sessionId, workspace(), from.previousId, memberId, apps]);
-      if (carried.rowCount !== apps.length) throw denied();
-    } else if (!appId) for (const id of apps) await dataStores.agents(db).query(
+    if (!appId && from && apps.length) await carryApps(db, from.previousId, row.sessionId, memberId, apps);
+    else if (!appId) for (const id of apps) await dataStores.agents(db).query(
       `INSERT INTO org_session_app(session_id, app_id, member_id) VALUES ($1,$2,$3)
        ON CONFLICT (tenant_id,session_id,app_id) DO NOTHING`, [row.sessionId, id, memberId]);
   });
@@ -419,20 +448,28 @@ export async function endSessionAssets(sessionId: string, runId?: string, db: Db
   } catch (e) { if (!absentTable(e)) throw e; }
 }
 
+const unsupportedGuard = () => new HttpError(409, "선택한 AI에서 이 대화의 필수 검사를 실행할 수 없습니다. 사용할 수 있는 AI를 선택해 주세요.");
+
 // 하네스 전환은 옛 실행의 서명·선택을 그대로 다른 도구에 쓰지 않는다. 지금도 허용된 같은
 // 원본·판만 가져오고, 필수 설정을 새 실행 도구가 지원하지 않으면 기존 실행을 끄기 전에 알린다.
 async function switchSelection(source: Stored, harness: string) {
   if (!supportsSessionIsolation(harness)) throw new HttpError(409, sessionIsolationReason);
   const next = { ...source, harness };
   const previous = { selection: source.selection, active: source.applied.active };
-  const visible = liveAssets(source, await allowedAssets(source));
-  const available = await allowedAssets(next);
+  const [before, available] = await Promise.all([allowedAssets(source), allowedAssets(next)]);
+  if (nothingChosen(source)) {
+    // 새 실행 도구의 지금 훅을 따른다. 열 때부터 꼭 실행하던 훅을 새 도구가 실행하지 못하면 바꾸지 않는다.
+    const kept = before.catalog.filter(a => a.required && source.applied.active.some(b => b.required && sameItem(a, b)));
+    if (kept.some(a => !available.catalog.some(b => sameItem(a, b) && supportsSessionAsset(b, harness)))) throw unsupportedGuard();
+    return { row: next, available };
+  }
+  const visible = liveAssets(source, before);
   for (const item of previous.active.filter(a => a.required)) {
     if (!visible.some(a => sameSessionAsset(a, item))) {
       throw new HttpError(409, "이 대화의 필수 설정이 사라졌거나 사용할 수 없습니다. 원래 설정과 권한을 확인해 주세요.");
     }
     if (!available.catalog.some(a => sameSessionAsset(a, item) && supportsSessionAsset(a, harness))) {
-      throw new HttpError(409, "선택한 AI에서 이 대화의 필수 검사를 실행할 수 없습니다. 사용할 수 있는 AI를 선택해 주세요.");
+      throw unsupportedGuard();
     }
   }
   const { apps, tools, guards } = source.selection;
@@ -465,21 +502,26 @@ export async function verifySwitch(db: Db, source: Stored, harness: string) {
 export async function checkSessionHarnessSwitch(sessionId: string, memberId: string, from: string, to: string, supported: boolean) {
   const source = await getStored(sessionId);
   if (!source) return;
-  if (!supported) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 설정을 이어갈 수 있습니다.");
+  const plain = nothingChosen(source);
+  if (!supported && !plain) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 설정을 이어갈 수 있습니다.");
   if (source.memberId !== memberId) throw denied();
   if (source.harness !== from) {
     if (source.harness !== to) throw denied();
     await verifySwitch(itemsPool, source, from);
   }
   const { row, available } = await switchSelection(source, to);
-  prepared(row, available, liveAssets(row, available, true));
+  if (!plain) prepared(row, available, liveAssets(row, available, true));
+  else if (supported) launchChoice(available.catalog, to, {}, 409);
 }
 
+/** 다시 열 대화의 범위를 정한다. 고른 것이 없으면 지금의 훅으로 열고 범위를 보내지 않는다.
+ * enforce는 설정 폴더를 바꾸지 않고도 꼭 실행할 훅을 지키는 실행기인가다. 그런 훅이 있을 때만 범위를 보낸다. */
 export async function resumeSessionAssets(sessionId: string, memberId: string, harness: string,
-  targetId = sessionId, supported = true, issued?: PrepareAssets["preissued"]): Promise<SessionAssetScope | undefined> {
+  targetId = sessionId, supported = true, issued?: PrepareAssets["preissued"], enforce = supported): Promise<SessionAssetScope | undefined> {
   const source = await getStored(sessionId);
   if (!source) return undefined;
-  if (!supported) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 실행 설정을 복원할 수 있습니다.");
+  const plain = nothingChosen(source);
+  if (!supported && !plain) throw new HttpError(409, "이 컴퓨터의 라이블리를 업데이트해야 대화별 실행 설정을 복원할 수 있습니다.");
   if (!targetId || source.memberId !== memberId) throw denied();
   if (!await supportsSessionCredentials()) {
     throw new HttpError(409, "서버 업데이트가 끝나면 이 대화의 세션 자격을 다시 발급할 수 있습니다.");
@@ -509,12 +551,16 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
     if (release) row.applied.heldBy = source.agentKey!;
     else delete row.applied.heldBy;
   }
+  const now = plain && enforce ? launchChoice(available.catalog, harness, {}, 409) : null;
+  const guarded = !!now?.active.some(a => a.required);
+  if (plain) row.applied = { ...row.applied, ...(guarded ? now : { active: [], excluded: [] }) };
   const present = liveAssets(row, available, true);
   const scope = prepared(row, available, present);
   const applied = { ...row.applied, fileKeys: appliedFileKeys(present) };
   delete applied.endOwnerVerified;
   delete applied.restartRequired;
-  delete applied.liveSelection;
+  if (plain && !guarded) applied.liveSelection = true;
+  else delete applied.liveSelection;
   if (source.applied.agentHandoff) {
     delete applied.agentHandoff;
     applied.agentBoundary=true;
@@ -555,13 +601,42 @@ export async function resumeSessionAssets(sessionId: string, memberId: string, h
     await dataStores.agents(db).query(`UPDATE org_session_assets SET ended_at=NULL, harness=$3, selection=$4, applied=$5, agent_key=$6
       WHERE tenant_id=$1 AND session_id=$2`, [workspace(), sessionId, harness, row.selection, applied, row.agentKey]);
   });
-  return { ...scope, sessionId: targetId, runId };
+  return plain && !guarded ? undefined : { ...scope, sessionId: targetId, runId };
+}
+
+export interface HookClaim { sessionId?: string; runId?: string; revision?: string; harness?: string; event?: string }
+const LAST_CAPTURE = "session-log-capture-end";
+/** 보관 뒤에는 이 대화에서 쓰던 제품의 마지막 기록 훅 하나만 받는다. */
+function lastCapture(active: readonly SessionAsset[], available: Available): OrgHook {
+  const allowed = active.some(a => a.kind === "hook" && a.event === "SessionEnd" && a.id === LAST_CAPTURE && a.source === "workspace");
+  const capture = allowed && isSeedHook(LAST_CAPTURE) &&
+    available.hooks.find(h => h.id === LAST_CAPTURE && h.event === "SessionEnd" && !h.app_id && !h.agent_key);
+  if (!capture) throw denied();
+  return capture;
+}
+
+/** 범위 없이 연 대화의 훅. 실행기가 실행 번호를 보내지 않으므로 세션 자격으로 어느 대화인지 확인한다. null이면 구성원의 공통 훅을 받는다. */
+async function unscopedHooks(user: LivelyUser, claim: HookClaim, stored: Stored | null): Promise<{ hooks: OrgHook[] } | null> {
+  const credential = user.sessionCredential!, harness = claim.harness || "claude";
+  const own = credential.purpose === "hook" && credential.workspaceId === workspace() && !!user.userId && claim.sessionId === credential.sessionId;
+  const row = stored ?? (own && supportsSessionIsolation(harness) ? await plainRow(credential.sessionId, user.userId, harness) : null);
+  // 대화 안에서 띄운 다른 AI는 종전처럼 공통 훅을 받는다.
+  if (!stored && row?.harness !== harness) return null;
+  if (!row || !own || row.memberId !== user.userId || row.harness !== harness) throw denied();
+  if (row.ended) {
+    if (claim.event !== "SessionEnd" || !await canReadSessionEnd(row, user)) throw denied();
+  } else if (row.applied.agentHandoff || (await getMember(row.memberId))?.state !== "active" || !await stillOwned(row)) throw denied();
+  const available = await allowedAssets(row), active = liveAssets(row, available);
+  if (row.ended) return { hooks: [lastCapture(active, available)] };
+  // 앱 훅의 코드는 범위를 확인하는 실행기에만 보낸다. 다시 열면 받는다.
+  const accepted = new Set(active.filter(a => a.kind === "hook" && !a.source.startsWith("app:")).map(a => a.id));
+  return { hooks: available.hooks.filter(h => !h.app_id && accepted.has(h.id)) };
 }
 
 /** 헤더 하나만으로 다른 대화의 설정을 적용하지 않는다. 스코프가 없는 직접 실행은 종전 목록을 받는다. */
 export async function sessionHooks(
-  user: LivelyUser, claim: { sessionId?: string; runId?: string; revision?: string; harness?: string; event?: string },
-): Promise<{ hooks: OrgHook[]; scope: SessionAssetScope & { finalCapture?: true } } | null> {
+  user: LivelyUser, claim: HookClaim,
+): Promise<{ hooks: OrgHook[]; scope?: SessionAssetScope & { finalCapture?: true } } | null> {
   const credential = user.sessionCredential;
   const explicit = claim.runId !== undefined || claim.revision !== undefined;
   if (!credential) {
@@ -569,34 +644,18 @@ export async function sessionHooks(
     return null;
   }
   const row = await getStored(credential.sessionId);
-  if (!row) {
-    if (explicit) throw denied();
-    return null;
-  }
-  if (row.applied.agentHandoff && !row.ended) throw denied();
-  if (row.applied.liveSelection && !row.ended && !explicit && credential.purpose === "hook" &&
-      credential.workspaceId===row.workspaceId && row.memberId===user.userId && row.sessionId===claim.sessionId &&
-      row.harness===(claim.harness || "claude") && await sessionOwnerStrict(row.sessionId)===row.memberId) {
-    // 범위가 없던 실행기는 재시작 때까지 원래의 공통 훅을 쓴다. 새 훅의 코드는 내보내지 않는다.
-    return null;
-  }
+  if (!explicit && (!row || row.applied.liveSelection)) return unscopedHooks(user, claim, row);
+  if (!row || row.applied.agentHandoff && !row.ended) throw denied();
   const received = { memberId: user.userId, workspaceId: credential.workspaceId, sessionId: claim.sessionId ?? "",
     runId: claim.runId ?? "", revision: claim.revision ?? "", harness: claim.harness || "claude" };
   if (credential.purpose !== "hook" || !checkSessionBinding(row, received)) throw denied();
   if (row.ended) {
     if (claim.event !== "SessionEnd" || claim.harness !== row.harness || !await canReadSessionEnd(row, user)) throw denied();
-  } else if ((await getMember(row.memberId))?.state !== "active" || await sessionOwnerStrict(row.sessionId) !== row.memberId) throw denied();
+  } else if ((await getMember(row.memberId))?.state !== "active" || !await stillOwned(row)) throw denied();
   const available = await allowedAssets(row);
   const active = liveAssets(row, available);
-  if (row.ended) {
-    // 보관 뒤에는 시작할 때 실제로 선택했고 현재도 허용한 제품의 마지막 기록 훅 하나만 받는다.
-    const end = "session-log-capture-end";
-    const allowed = active.some(a => a.kind === "hook" && a.event === "SessionEnd" && a.id === end && a.source === "workspace");
-    const capture = allowed && isSeedHook(end) && available.hooks.find(h => h.id === end && h.event === "SessionEnd" && !h.app_id && !h.agent_key);
-    if (!capture) throw denied();
-    return { hooks: [capture], scope: { ...scopeOf(row, []), finalCapture: true } };
-  }
-  if (row.applied.active.some(a => a.required && !active.includes(a))) throw denied();
+  if (row.ended) return { hooks: [lastCapture(active, available)], scope: { ...scopeOf(row, []), finalCapture: true } };
+  if (lostRequired(row, active)) throw denied();
   const accepted = new Set(active.filter(a => a.kind === "hook").map(a => a.id));
   const scope = scopeOf(row, active);
   if (row.harness === "codex") scope.skills = active.filter(a => a.kind === "skill").map(a => {
@@ -608,8 +667,8 @@ export async function sessionHooks(
 
 /** 이 대화가 그 훅을 받는가. 대화마다 고른 목록이 없으면 그 사람이 받는 공용 훅으로 본다. */
 export async function sessionHasHook(sessionId: string, memberId: string, harness: string, hookId: string): Promise<boolean> {
-  const row = await getStored(sessionId);
-  const hooks: ReadonlyArray<{ id: string }> = row && !row.ended && row.memberId === memberId
+  const row = await conversationRow(sessionId, memberId);
+  const hooks: ReadonlyArray<{ id: string }> = row && !row.ended && row.memberId === memberId && (!row.plain || row.harness === harness)
     ? liveAssets(row, await allowedAssets(row)).filter(a => a.kind === "hook")
     : await listEnabledHooks(harness, memberId);
   return hooks.some(h => h.id === hookId);
@@ -636,7 +695,7 @@ export async function selectedSessionSkillIds(sessionId: string, memberId: strin
   const row = await getStored(sessionId);
   if (!row || row.selection.skills === undefined) return null;
   if (row.ended || row.applied.agentHandoff || row.memberId !== memberId || row.agentKey !== agentKey
-    || (await getMember(memberId))?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId)
+    || (await getMember(memberId))?.state !== "active" || !await stillOwned(row))
     return new Set();
   const active = liveAssets(row, await allowedAssets(row));
   return new Set(active.filter(a => a.kind === "skill" &&
@@ -648,10 +707,10 @@ export async function sessionAssetsFor(user: LivelyUser, sessionId: string) {
   const credential = user.sessionCredential;
   if (credential && (credential.workspaceId !== workspace() || credential.sessionId !== sessionId)) throw denied();
   if (user.appId || user.run) return null;
-  const row = await getStored(sessionId);
-  if (!row || !user.userId || user.userId !== row.memberId) return null;
+  const row = user.userId ? await conversationRow(sessionId, user.userId) : null;
+  if (!row || user.userId !== row.memberId || row.plain && !supportsSessionIsolation(row.harness)) return null;
   const member = await getMember(row.memberId);
-  if (member?.state !== "active" || (await sessionOwnerStrict(sessionId)) !== row.memberId) return null;
+  if (member?.state !== "active" || !await stillOwned(row)) return null;
   return currentAssets(row,user);
 }
 
@@ -666,12 +725,15 @@ async function currentAssets(row: Stored,user: LivelyUser) {
   const available = await allowedAssets(row);
   const { catalog } = available;
   const active = row.ended ? [] : liveAssets(row, available);
-  const excluded = row.applied.excluded.filter(visible);
-  for (const a of row.applied.active) {
+  const plain = nothingChosen(row);
+  // 고른 것이 없으면 지금의 훅이 곧 이 대화의 훅이다. 실행 도구가 받지 못하는 것만 따로 보인다.
+  const excluded = plain ? catalog.filter(a => a.kind === "hook" && !active.some(b => sameItem(a, b))).map(a => ({ ...a, reason: "unsupported" as const }))
+    : row.applied.excluded.filter(visible);
+  if (!plain) for (const a of row.applied.active) {
     if (visible(a) && !active.includes(a)) excluded.push({ ...a, reason: catalog.some(b => b.source === a.source && a.id === b.id && a.kind === b.kind)
       ? "changed" : "disconnected" });
   }
-  const restartRequired = !row.ended && (!!row.applied.restartRequired || active.length !== row.applied.active.length ||
+  const restartRequired = !row.ended && (!!row.applied.restartRequired || (plain ? lostRequired(row, active) : active.length !== row.applied.active.length) ||
     states.some(a => a.state === "detached" && (attached.has(a.id) || a.id === row.appId)));
   return { sessionId, runId: row.runId, revision: row.revision, harness: row.harness, ended: row.ended,
     startAppId: apps.some(a => a.id === row.appId) ? row.appId : null, appsRestricted: row.selection.apps !== undefined,
@@ -684,7 +746,7 @@ async function currentAssets(row: Stored,user: LivelyUser) {
 // 앞 구간에서 쓴 파일을 보관한 채 훅이나 앱만 해제했을 수 있다.
 export async function observedAssetCounts(row:Stored) {
   const member=await getMember(row.memberId);
-  if(row.ended || member?.state!=="active" || await sessionOwnerStrict(row.sessionId)!==row.memberId) return;
+  if(row.ended || member?.state!=="active" || !await stillOwned(row)) return;
   const user:LivelyUser={userId:row.memberId,scopes:member.scopes,grants:memberGrants(member),
     projects:[],email:member.email ?? "",tokenSource:"db"};
   const {apps,active}=await currentAssets(row,user);

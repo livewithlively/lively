@@ -1,0 +1,131 @@
+// #6933. 고른 것이 없는 대화를 중앙의 격리 환경에서 실제로 띄운다. createSession과 데이터베이스는 진짜이고, 터미널과 구성원 경계만 가짜 중계로 대신한다.
+//
+//  사양(경우 → 기대):
+//   H1  클로드, 코덱스 · 새 대화(관리형, 자체 설치)       → 대화별 설정 폴더가 없다. 폴더 환경값과 자동 업데이트 끔 표시가 없다. 자격 파일에는 세션 자격만 있다
+//   H1b 훅 연결이 없는 계정(설치 기록이 없음)            → 그래도 열린다. 무언가를 고른 대화와 꼭 실행할 훅이 있는 대화는 409
+//   H1c 자격 파일을 쓴 대화의 종료 보고                 → 전용 자격의 보고를 받는 실행으로 적는다
+//   H15 자격 파일을 쓰지 못함                         → 남아 있던 파일을 지우고 구성원의 로그인으로 열며, 종료 보고도 공용 로그인으로 받는다
+//   H16 자격 파일을 쓰지 않는 대화(다른 AI 도구)         → 파일도 전용 자격도 없이 종전대로 연다
+//   A1  이어서 새 번호로 연다 · 그사이 기본 담당이 바뀜    → 판을 띄우는 명령을 보낼 때 이미 새 번호에 맡던 담당이 적혀 있다
+import "../../scripts/test-apps-root.mjs";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { flowTest, until } from "../messenger/test-world.mjs";
+
+if (process.platform === "win32") { console.log("ok  관리형 서버와 격리 환경은 리눅스와 맥에만 있다"); process.exit(0); }
+const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "plain-launch-")), at = (...p) => path.join(root, ...p);
+const home = at("members", "box_alpha"), sent = at("sent.json"), hold = at("hold"), refuse = at("refuse"), seen = at("member.log");
+const write = (file, body, mode = 0o644) => { fs.mkdirSync(path.dirname(file), {recursive:true}); fs.writeFileSync(file, body, {mode}); return file; };
+const program = (name, body) => write(at("tools", name), `#!/bin/sh\n${body}\n`, 0o755);
+// 구성원 경계. refuse가 있으면 자격 파일을 쓰는 명령만 거절한다.
+const inMember = program("member", `shift 2
+HOME="${home}"; export HOME
+printf '%s\\n' "$*" | tr '\\n' ' ' | cut -c1-400 >> "${seen}"; echo >> "${seen}"
+if [ -e "${refuse}" ]; then case "$*" in *session-tokens*) case "$*" in *"rm -rf"*) ;; *) cat > /dev/null; exit 1;; esac;; esac; fi
+exec "$@"`);
+// 터미널 중계. 판을 띄우는 명령을 받으면 적어 두고, hold가 있으면 없어질 때까지 답하지 않는다.
+const relay = write(at("tools", "relay"), `#!${process.execPath}
+const fs = require("node:fs"), args = process.argv.slice(process.argv.indexOf("--relay") + 1);
+if (args.includes("new-session")) {
+  fs.writeFileSync(${JSON.stringify(sent)} + ".part", JSON.stringify(args)); fs.renameSync(${JSON.stringify(sent)} + ".part", ${JSON.stringify(sent)});
+  for (let i = 0; i < 400 && fs.existsSync(${JSON.stringify(hold)}); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+}
+`, 0o755);
+for (const bin of ["claude", "codex", "grok"]) program(bin, "exit 0");
+fs.symlinkSync(process.execPath, at("tools", "node"));
+for (const dir of ["gateway", "shared"]) fs.mkdirSync(at(dir));
+Object.assign(process.env, {
+  HOME:at("gateway"), TERMINAL_ROOT_SHARED:at("shared"), LIVELY_MULTIPROFILE:"0", LIVELY_MEMBER_HOME_BASE:at("members"), PATH:`${at("tools")}:/usr/bin:/bin`,
+  LIVELY_MEMBER_EXEC:inMember, TMUX_BIN:program("tmux", `exec "${relay}" --relay "$@"`),
+  LIVELY_SESSION_ENSURE:program("ensure", `exec node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify({container:"c",created:true,attempt:JSON.parse(s).attempt})))'`),
+});
+for (const k of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "LIVELY_NODE_TOKEN", "LIVELY_GUEST_MEMBER", "TMUX", "TMUX_PANE"]) delete process.env[k];
+fs.mkdirSync(home, {recursive:true});
+
+await flowTest("plainlaunch", async ({ chk, T1, withTenant }) => {
+  const mod = p => import("../../dist/" + p), inT = fn => withTenant(T1, fn);
+  const {itemsPool} = await mod("db/client.js"), {upsertMember} = await mod("org/store/members.js"), {verifyDbToken} = await mod("org/store/tokens.js");
+  const {createSession} = await mod("terminal/sessions.js"), {openConversationSession} = await mod("terminal/opening.js");
+  const {installTenantSlugResolver} = await mod("terminal/catalog.js"), {registerGatewayCapabilities, stageSessionCarry} = await mod("sessions/gateway-capabilities.js");
+  const {carrySessionAgents, carryHeldAgent} = await mod("v6/record/session-agent.js"), {carrySessionApps} = await mod("apps/session-apps.js");
+  const {setDefaultAgent} = await mod("v6/record/default-agent-choice.js"), {mintSessionHookToken, mintSessionMcpToken} = await mod("terminal/profiles.js");
+  const scopes = ["items", "context", "memory"], user = {userId:"alpha", email:"alpha@example.test", scopes, projects:[], tokenSource:"session"};
+  const sql = (s, p = []) => inT(async () => (await itemsPool.query(s, p)).rows);
+  await inT(async () => {
+    for (const id of ["alpha", "beta"]) await upsertMember({id, display_name:id, state:"active", scopes, identities:[{system:"lvly_account", external_id:"launch-" + id}]}, "test");
+    await itemsPool.query("INSERT INTO org_runtime_config(id) VALUES (1) ON CONFLICT DO NOTHING");
+    await itemsPool.query("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES('liv','리브','beta','beta','working'),('survey','조사 담당','beta','beta','working')");
+    await itemsPool.query("INSERT INTO agent_default(id,agent_id,source,set_by) SELECT 1,id,'created','beta' FROM agent WHERE key='liv'");
+    await (await mod("apps/seed.js")).seedBuiltinApps(undefined, undefined, {only:["ai-session", "agent-record", "projects", "company-brain"]});
+  });
+  registerGatewayCapabilities({sessionAppFolders:{listFor:async () => [], afterCreate:() => {}, carryHeld:carryHeldAgent, carry:(from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents)}});
+
+  // 관리형은 대화마다 컨테이너가 있고 그 안의 터미널을 중계로 부른다. 자체 설치의 격리는 이 컴퓨터의 터미널을 쓴다.
+  const place = where => {
+    installTenantSlugResolver(() => where === "managed" ? T1.slug : null);
+    for (const k of ["LIVELY_TMUX_EXEC", "LIVELY_SESSION_EXEC"]) delete process.env[k];
+    if (where === "managed") Object.assign(process.env, {LIVELY_TMUX_EXEC:`${relay} {slug} --relay`, LIVELY_SESSION_EXEC:inMember});
+  };
+  let n = 0;
+  const number = () => `box-alpha-${(++n).toString(16).padStart(8, "0")}`, tokens = path.join(home, ".lively", "session-tokens"), views = path.join(home, ".lively", "session-views");
+  const issue = async id => inT(async () => ({id, hookToken:await mintSessionHookToken("alpha", id), mcpToken:await mintSessionMcpToken("alpha", id)}));
+  const launch = async (more = {}, id = number()) => {
+    fs.rmSync(sent, {force:true});
+    const input = {kind:"human", label:"시험", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(id), ...more};
+    await inT(() => createSession(user, input));
+    return {id, input, args:JSON.parse(fs.readFileSync(sent, "utf8")), file:path.join(tokens, id + ".json"), row:(await sql("SELECT end_note,held_agent FROM org_session_state WHERE id=$1", [id]))[0]};
+  };
+  const saved = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+  const count = dir => fs.existsSync(dir) ? fs.readdirSync(dir).length : 0;
+  const scope = (id, more) => ({sessionId:id, runId:"run", revision:"1", requiredEvents:[], requiredHooks:[], ...more});
+
+  for (const where of ["managed", "box"]) {
+    place(where);
+    for (const harness of ["claude", "codex"]) {
+      const s = await launch({harness}), kept = saved(s.file), text = s.args.join("\n");
+      const who = kept && await inT(async () => (await Promise.all([kept.hook, kept.mcp].map(t => verifyDbToken(t)))).map(u => [u?.userId, u?.sessionCredential?.sessionId, u?.sessionCredential?.purpose].join()));
+      chk(`H1 ★ ${where} · ${harness} — 대화별 설정 폴더가 없고 구성원의 설정 폴더와 자동 업데이트를 그대로 쓴다`,
+        count(views) === 0 && !/session-views|CLAUDE_CONFIG_DIR=|CODEX_HOME=|LIVELY_NO_AUTO_UPDATE|LIVELY_SESSION_ASSET_FILE|LIVELY_ASSET_SCOPE|CLAUDE_SECURESTORAGE/.test(text), {views:count(views)});
+      chk(`H1 ★ ${where} · ${harness} — 자격 파일에는 이 대화의 자격만 있고 범위가 없다`,
+        !!who && who.join(" ") === `alpha,${s.id},hook alpha,${s.id},mcp` && Object.keys(kept).sort().join() === "at,hook,mcp" && (fs.statSync(s.file).mode & 0o777) === 0o600, {who, keys:kept && Object.keys(kept)});
+      chk(`H1c ★ ${where} · ${harness} — 종료 보고는 전용 자격으로 받는다`, /^[0-9a-f]{32}$/.test(s.row.end_note.reportId) && !s.row.end_note.reportShared && text.includes("LIVELY_SESSION_REPORT_ID=" + s.row.end_note.reportId), s.row);
+      chk(`H1 ${where} · ${harness} — 명령과 환경값에 자격을 싣지 않는다`, !!kept && ![kept.hook, kept.mcp].some(t => text.includes(t)));
+    }
+    const grok = await launch({harness:"grok"});
+    chk(`H16 ${where} · 자격 파일을 쓰지 않는 AI 도구는 종전대로 구성원의 로그인으로 열고 종료 보고도 그 로그인으로 받는다`, !fs.existsSync(grok.file) && grok.row.end_note.reportShared === true, grok.row);
+
+    // 같은 번호로 다시 여는데 지난 판의 자격 파일이 남아 있고, 이번에는 쓰지 못한다.
+    const again = number();
+    write(path.join(tokens, again + ".json"), JSON.stringify({hook:"지난 판", mcp:"지난 판", at:1}), 0o600);
+    fs.writeFileSync(refuse, "");
+    try {
+      const s = await launch({}, again);
+      chk(`H15 ★ ${where} · 자격 파일을 쓰지 못하면 지난 판의 파일을 지우고 구성원의 로그인으로 연다`, !fs.existsSync(s.file), saved(s.file));
+      chk(`H15 ★ ${where} · 그 대화의 종료 보고는 공용 로그인으로 받는다`, s.row.end_note.reportShared === true, s.row);
+    } finally { fs.rmSync(refuse); }
+
+    // 이 계정에는 설치 기록(session-kit.json)이 없다. 위의 대화는 모두 열렸다.
+    for (const [name, more] of [["무언가를 고른 대화", {fileKinds:["skill"]}], ["꼭 실행할 훅이 있는 대화", {sharedHome:true, requiredEvents:["PreToolUse"], requiredHooks:["must"], requiredByEvent:{PreToolUse:["must"]}}]]) {
+      const id = number(), refused = await launch({assetScope:scope(id, more)}, id).then(() => 200, e => e.status);
+      chk(`H1b ${where} · 훅 연결을 확인할 수 없으면 ${name}는 열지 않고, 설정 폴더도 남기지 않는다`, refused === 409 && count(views) === 0, {refused, views:count(views)});
+    }
+  }
+
+  // 복제와 다른 AI로 열기는 같은 입구로 새 번호를 연다. 관리자가 그사이 기본 담당을 바꿨다.
+  place("managed");
+  const {id:from} = await launch();
+  await inT(() => setDefaultAgent("beta", {agent:"survey", was:"liv"}));
+  const heldBy = async id => (await sql("SELECT held_agent FROM org_session_state WHERE id=$1", [id]))[0]?.held_agent ?? null;
+  chk("A1 원래 대화는 맡던 담당이 계속 맡는다", await heldBy(from) === "liv", await heldBy(from));
+  const to = number();
+  fs.rmSync(sent, {force:true}); fs.writeFileSync(hold, "");
+  let early = "판을 띄우는 명령이 오지 않았다";
+  const input = {kind:"human", label:"사본", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(to)};
+  const opening = inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web", from));
+  try { if (await until(() => fs.existsSync(sent))) early = await heldBy(to); } finally { fs.rmSync(hold); }
+  await opening;
+  chk("A1 ★ 이어서 연 새 번호에는 판을 띄우기 전에 맡던 담당이 적혀 있다", early === "liv", early);
+  chk("A1 ★ 그 대화에도 범위와 설정 폴더가 없다", input.assetScope === undefined && count(views) === 0 && !!saved(path.join(tokens, to + ".json")));
+}).finally(() => fs.rmSync(root, {recursive:true, force:true}));

@@ -34,7 +34,7 @@ import { onNode } from "../exec-topology.js";   // #2599 T2 — 「노드 프로
 import { effectiveSessionMemoryPolicy, effectiveCollectSessionPolicy } from "../sessions/session-memory-policy.js"; // #1059 D — per-session cgroup 메모리 캡 · #4213 T11 수집 세션 크기
 import { upsertSessionState, updateSessionStateMeta, deleteSessionState, touchSessionBusy, listSessionStatesForDisplay, getSessionState, setClaudeSessionId, reviveSessionState, markSessionEnded, revertSessionEnded, sessionEndForRestore, restoreSessionEndNote, type SessionState, type SessionStateInput } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원) · #3891 복원 대화 선기록 · #4694 같은 id 복원 · #4783 끝난 사유
 import { endNoteForRow, lastResultSeenFrom, LAST_RESULT_SEEN_FMT, type SessionEndInput } from "../sessions/session-end.js";   // #4783 — 이 판이 왜 끝났나
-import { memberMkdir, memberWriteFile, memberShOut, execAt, type ExecAt } from "./terminal-member-fs.js";
+import { memberMkdir, memberRm, memberWriteFile, memberWriteSecretFile, memberShOut, execAt, type ExecAt } from "./terminal-member-fs.js";
 import os from "node:os";
 import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
@@ -48,6 +48,7 @@ import { autoTrustWorkspace } from "./session-create-guards.js";
 import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability, type SessionCarry } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { sessionTokenFilePath } from "./session-token-file.js";
+import { supportsSessionIsolation } from "../agent-runtime/session-asset-plan.js";
 import { sessionHarnessHome, sessionHomeLaunch, hookReportId, bindSessionHomeExit, openSessionHome, closeSessionHome, expireMissingSessionHomes, sessionHomeRefArgv, type SessionHomeRecovery } from "./session-harness-home.js";
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
@@ -854,7 +855,16 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   // 중앙의 종료 표식과 실행기에 같은 공개 번호를 넣는다. 노드에는 실행별 훅 자격이 먼저 발급된다.
   const endReportId = !onNode() && !input.collectRun && !input.loginFor && harness.key !== "shell" && input.kind !== "managed"
     ? crypto.randomBytes(16).toString("hex") : "";
-  let endReportShared = !!osUser && !assetScope;
+  const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
+  // 격리 환경에서는 고른 것이 없는 대화도 자기 자격을 파일로 받는다. 서버가 어느 대화의 요청인지 알아야 담당에서 뺀 앱과 이 대화에서 끈 앱을 막는다.
+  //  범위는 싣지 않는다. 실행기는 구성원의 설정 폴더와 지금의 훅을 그대로 쓴다. 자격을 만들지 못하면 종전처럼 구성원의 로그인으로 연다.
+  const ownFile = osUser && !assetScope && !input.appId && input.kind === "human" && supportsSessionIsolation(harness.key) ? sessionTokenFilePath(id, home) : null;
+  let own = ownFile ? await (async () => {
+    const pre = input.preissued?.id === id ? input.preissued : null;
+    const hook = pre?.hookToken ?? await mintSessionHookToken(ownerId(user), id), mcp = pre?.mcpToken ?? await mintSessionMcpToken(ownerId(user), id);
+    return hook && mcp ? { hook, mcp } : null;
+  })().catch(() => null) : null;
+  let endReportShared = !!osUser && !assetScope && !own;
   //  desired-state 행(#1059 E) — 두 자리에서 쓴다(새 경로: 컨테이너 확보 전 · 옛 경로: 종전대로 생성 뒤). 한 벌로 둔다.
   const desiredRow = (): SessionStateInput => ({
     id, owner: ownerId(user), label, harness: harness.key, dir: target,
@@ -892,7 +902,6 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     await setClaudeSessionId(id, c.convId, ownerId(user), c.transcriptPath ?? null)
       .catch((e) => { console.warn(`[terminal] 복원 대화 매핑 선기록 실패(${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
-  const home = osUser ? `${MEMBER_HOME_BASE}/${osUser}` : (process.env.HOME || os.homedir());
   const claudeProfile = !osUser && (sharedHomes || (process.env.LIVELY_MULTIPROFILE !== "0" && !input.hostProfile))
     ? sharedHomes?.claudeRoot ?? profileConfigDir(user) : null;
   // 키트가 홈에 설치했던 웍스 자산을 가린 뒤, 이 판에서 고른 것만 위의 플러그인과 훅으로 싣는다.
@@ -902,9 +911,10 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
     manifestHome: !osUser ? process.env.LIVELY_HOME : undefined,
     workspace: tenantSlug(),
   });
-  const checkKit = (at: ExecAt | null, mounted = false) => view && prepared && sessionKitReady(
+  const harnessHome = (harness.key === "claude" ? claudeProfile : sharedHomes?.codexHome) || path.join(home, "." + harness.key);
+  const checkKit = (at: ExecAt | null, mounted = false) => prepared && sessionKitReady(
     at || harness.key === "claude" ? home : process.env.LIVELY_HOME || home, at,
-    { harness: harness.key, source: mounted ? view.dir : view.source, scope: prepared });
+    { harness: harness.key, source: mounted && view ? view.dir : harnessHome, scope: prepared });
   const args = ["new-session", "-d", "-s", id];
   // 한글(멀티바이트) 편집 정상화 — pane 에 UTF-8 로케일 주입(#633). 세션스코프 -e 라 전역/타세션 누수 없음.
   //  격리(box-spawn=sudo)·비격리 두 분기 공통으로 먼저 넣는다(sudo 기본 env_keep 이 LANG/LC_* 를 보존). 근거는 PANE_LOCALE 주석.
@@ -990,8 +1000,9 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
   const dropCarried = (): Promise<void> => carried?.rollback().catch(() => undefined) ?? Promise.resolve();
   //  #6933 — 직접 고르지 않은 담당은 새 번호의 행에 적으므로 행이 선 뒤에 넘긴다. 늦으면 첫 요청이 바뀐 기본 담당의 글을 받는다. 못 넘기면 복원 뒷정리가 다시 적는다.
   const carryHeldNow = async (): Promise<void> => {
-    if (input.carryAppsFrom && input.carryAppsFrom !== id) await appFolders?.carryHeld(input.carryAppsFrom, id)
-      .catch((e) => { console.warn(`[terminal] 담당 승계 실패(${input.carryAppsFrom} → ${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
+    const from = input.carryAppsFrom ?? input.carryHeldFrom;
+    if (from && from !== id) await appFolders?.carryHeld(from, id)
+      .catch((e) => { console.warn(`[terminal] 담당 승계 실패(${from} → ${id}) — 뒤 승계가 다시 적는다:`, (e as Error)?.message ?? e); });
   };
   // 실행 모드 세션(#1007+) — 이 pane 의 하네스만 그 모드로. MCP 헤더 `x-lively-mode: ${LIVELY_MODE:-}` 가 이 env 를 확장해
   //  게이트웨이가 이 세션의 요청에만 모드를 강제한다(readonly=쓰기 툴 소거 · incognito=lively 전체 차단). **per-session env 라 동시 실행 세션 중 이것만, 나머지는 정상**(사용자 요구).
@@ -1126,6 +1137,19 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
         await dropCarried();
         throw err;
       }
+    } else if (ownFile) {
+      const put = (): Promise<void> => memberWriteSecretFile(osUser, ownFile, JSON.stringify({ ...own, at: Date.now() }));
+      if (own) {
+        // 폴더는 처음 한 번만 없다. 멤버 경계 왕복이 느려 먼저 써 보고, 못 썼을 때만 만든다.
+        try { await put().catch(() => memberMkdir(osUser, path.dirname(ownFile)).then(put)); isolatedReportId ||= hookReportId(own.hook); }
+        catch (e) {
+          console.warn(`[terminal] 대화별 자격을 적지 못했다(${id}) — 구성원의 로그인으로 연다:`, (e as Error)?.message ?? e);
+          own = null; endReportShared = true;
+          if (mirrored) await upsertSessionState(desiredRow()).catch(() => undefined);
+        }
+      }
+      // 지난 판의 파일은 거둔 자격이다. 남기면 이 판의 훅과 도구가 그 자격으로 거절된다.
+      if (!own) await memberRm(osUser, ownFile).catch(() => undefined);
     }
     //   도구는 이제야 이 컨테이너 안에서 답할 수 있다(#6830). 정한 모델은 명령 끝에 붙이고, 먼저 쓴 행도 맞춘다.
     const model = await modelAfterEnsure?.() ?? [];
@@ -1188,6 +1212,7 @@ export async function createSession(user: LivelyUser, input: CreateInput, onCarr
       else args.push("-e", "CLAUDE_CONFIG_DIR=" + view.dir);
       args.push("-e", "LIVELY_SESSION_HISTORY_ROOT=" + view.history);
       args.push("-e", "LIVELY_NO_AUTO_UPDATE=1");
+      if (view.login !== undefined) args.push("-e", "CLAUDE_SECURESTORAGE_CONFIG_DIR=" + view.login);
     }
     // 훅 신원(#1719 후속) — 이 pane 의 훅이 **그 세션 주인**으로 보고하게 한다(대화 uuid 매핑·활동/단계·정상종료).
     //  왜 여기만인지·왜 MCP 신원은 안 바뀌는지는 profiles.mintSessionHookToken 주석. 격리 경로는 멤버 홈의
