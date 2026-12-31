@@ -195,7 +195,7 @@ export async function sessionAccessFilter(
     ? await workspaceHooks(row) : undefined;
   return (name, id) => {
     if (!id && hook) {
-      // 스킬 목록은 구성원의 설정 폴더를 그대로 쓰는 대화만 받아 그 폴더를 맞춘다.
+      // 구성원의 설정 폴더를 그대로 쓰는 대화는 담당에서 에이전트 앱을 빼도 스킬 목록을 받아 그 폴더를 맞춘다. 폴더를 따로 쓰는 대화는 아래의 보통 판정을 따른다.
       if (hookRoutes.has(name) || name === "org_runner_assets" && (nothingChosen(row) || row.applied.liveSelection)) return true;
       // 훅 자격으로 요청한 자료는 그 훅을 받은 대화만 읽는다. 도구 기본값으로 다시 허용하지 않는다.
       const allowed = hookReaders.get(name);

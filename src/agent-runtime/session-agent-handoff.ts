@@ -105,19 +105,27 @@ export function confirmAgentCopy(original: SessionState, pending: AgentHandoff, 
 }
 
 // 실행기가 첫 발화 전에도 번호를 발급한다. 원본을 읽지 못했다는 이유만으로 새 대화를 만들면 안 된다.
-// reopened는 담당을 바꾼 뒤 새로 연 대화다. 요청이 모두 이력에 남으므로 이력과 기록으로만 가린다. 말 없이 켜 두기만 해도 정비가 «끝남»으로 적고(last_run_state, stop_note),
-// 빈 채로 껐다 켤 때마다 번호가 바뀌므로 그 둘만으로 쓴 대화라고 보지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다.
+// 정비는 말을 하지 않고 켜 두기만 한 대화에도 «끝남»과 «답을 기다림»을 적는다(last_run_state, stop_note). 처음부터 요청을 모두 이력에 남긴 대화는 그 표시를 근거로 삼지 않고 이력과 기록으로만 가린다.
+// 이력을 남기기 전에 열었거나 그런 대화를 이은 것은 그 표시도 쓴 흔적으로 본다.
+// reopened는 담당을 바꾼 뒤 새로 연 대화다. 빈 채로 껐다 켤 때마다 번호가 바뀌므로 번호가 다르다는 것도 근거로 삼지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다.
 async function checkUnused(db: Db, s: SessionState, mapped: string | null, reopened = false) {
-  const busy = !reopened && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
+  const known = (await db.query(`SELECT
+      EXISTS(SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 AND applied ? 'agentBoundary') AS reopened,
+      EXISTS(SELECT 1 FROM session_entry e JOIN org_session_state s ON s.tenant_id=e.tenant_id AND s.id=e.session_id
+        WHERE e.tenant_id=$1 AND e.session_id=$2 AND e.owner=$3 AND e.origin_id IS NULL AND e.created_at<=s.created_at
+          AND NOT EXISTS(SELECT 1 FROM org_session_state o WHERE o.tenant_id=$1 AND o.superseded_by=$2)) AS recorded`,
+    [workspace(),s.id,s.owner])).rows[0];
+  const again = reopened || !!known?.reopened;
+  const busy = !again && !known?.recorded && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
   if (busy || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
       AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3),$2)
-    UNION ALL SELECT 1 FROM org_session_state WHERE $5::boolean AND tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
+    UNION ALL SELECT 1 FROM org_session_state WHERE tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
     UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT (status='queued' AND attempts=0)
     UNION ALL SELECT 1 FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2
       AND (conv_uuid IS DISTINCT FROM $4 AND NOT $5::boolean OR continues IS NOT NULL)
     UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND bytes>0 AND (session_id IN ($2,$4)
       OR $5::boolean AND session_id IN (SELECT conv_uuid FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2)) LIMIT 1`,
-    [workspace(),s.id,s.owner,mapped,reopened])).rowCount) throw new HttpError(409,
+    [workspace(),s.id,s.owner,mapped,again])).rowCount) throw new HttpError(409,
       "이 대화의 이전 기록을 확인할 수 없습니다. 이전 담당으로 되돌린 뒤 대화 기록을 확인해 주세요.");
 }
 
