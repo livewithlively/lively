@@ -58,14 +58,14 @@ const pasteBack = (): HTMLElement => el('div', { class: 'dm-p dm-back' },
     el('div', { class: 'dm-back-row' }, el('i', { class: 'dm-back-in', 'data-at': 'paste' }, el('s', { text: '복사한 코드를 여기에 붙여넣으세요' }), el('code', { text: sampleCode })), el('i', { class: 'dm-back-put', 'data-at': 'put', text: '확인' })),
     el('span', { class: 'dm-back-ok' }, art('dm-ic', TICK), 'Claude가 연결됐습니다'))) as HTMLElement;
 
-/** Claude 로그인 — 로그인 → 승인 → 코드 복사 → 라이블리에 붙여넣기. */
-export function claudeDemo(logo: () => HTMLElement): DemoPlan {
+/** Claude 로그인 — 로그인 → 승인 → 코드 복사 → 라이블리에 붙여넣기. title 은 붙여넣을 창의 이름이다(팀 온보딩 · 개인용 리브가 다르다). */
+export function claudeDemo(logo: () => HTMLElement, title = '슬랙에 리브 초대하기'): DemoPlan {
   return { w: 700, h: 500, steps: 4,
     scenes: {
       login: { tab: '로그인', host: 'claude.ai', logo, page: () => claudeLogin(logo) },
       ask: { tab: 'Claude', host: 'claude.ai', logo, page: claudeAsk },
       code: { tab: 'Claude', host: 'platform.claude.com', logo, page: claudeCode },
-      back: { app: true, tab: '슬랙에 리브 초대하기', host: '', logo: () => livFace(), page: pasteBack },
+      back: { app: true, tab: title, host: '', logo: () => livFace(), page: pasteBack },
     },
     beats: [
       { step: 1, scene: 'login', at: 'ways', say: 'Google, Apple, 이메일 중 쓰던 방법으로 로그인하세요', hold: 1700 },
@@ -137,6 +137,48 @@ export function slackDemo(): DemoPlan {
       { step: 2, scene: 'allow', at: 'team', say: '우리 팀 슬랙이 맞는지 확인하세요', hold: 700 },
       { step: 2, scene: 'allow', at: 'ok', say: '[허용]을 누르세요', click: true },
       { step: 3, scene: 'done', at: 'app', say: '[앱으로 돌아가기]를 누르세요', click: true, hold: 1300 },
+    ] };
+}
+
+// ── 개인용 리브(#6584) ── 메일의 초대를 수락하고(메일 → 워크스페이스 고르기 → 확인), 리브와 둘이 쓰는 채널에 확인 코드를 보낸다.
+//  순서는 슬랙 도움말 «Slack Connect 채널 초대 수락» 을 따랐다. 메일과 슬랙의 글은 언어와 회사 설정마다 달라 배치만 그린다.
+const lockIc = (): HTMLElement => art('dm-ic', LOCK);
+const inviteMail = (): HTMLElement => el('div', { class: 'dm-p dm-ml' },
+  el('div', { class: 'dm-ml-card' }, slackWord(), el('strong', { text: '라이블리가 채널에 초대했습니다' }),
+    el('p', { class: 'dm-ml-ch' }, lockIc(), el('b', { text: 'liv-7f3a92c1' }), el('span', { text: '나와 리브만 있는 비공개 채널' })),
+    el('i', { class: 'dm-ml-ok', 'data-at': 'ok', text: '초대 수락' }))) as HTMLElement;
+const inviteTeam = (): HTMLElement => el('div', { class: 'dm-p dm-cx' }, slackWord(), el('strong', { text: '채널을 넣을 워크스페이스를 고르세요' }),
+  el('div', { class: 'dm-cx-ws', 'data-at': 'team' }, el('i'), el('u', { text: '우' }), el('p', {}, el('b', { text: '우리 회사' }), el('span', { text: 'our-company.slack.com' }))),
+  el('span', { class: 'dm-cx-s', text: '회사 설정에 따라 관리자가 승인한 뒤 채널이 열립니다' }),
+  el('i', { class: 'dm-cx-ok', 'data-at': 'ok', text: '확인' })) as HTMLElement;
+const livRoom = (): HTMLElement => el('div', { class: 'dm-p dm-rm' },
+  el('div', { class: 'dm-rm-side' }, el('b', { text: '우리 회사' }), el('em', { text: '채널' }), el('i', { text: '# 공지' }), el('i', { text: '# 업무' }),
+    el('em', { text: '외부 연결' }), el('i', { class: 'dm-rm-on', 'data-at': 'room' }, lockIc(), 'liv-7f3a92c1')),
+  el('div', { class: 'dm-rm-main' }, el('div', { class: 'dm-rm-h' }, lockIc(), el('b', { text: 'liv-7f3a92c1' }), livFace(), el('span', { text: '나와 리브' })),
+    el('div', { class: 'dm-rm-msg' }, el('u', { text: '나' }), el('p', {}, el('b', { text: '나' }), el('span', { text: 'LIV-3c9e…a71f' }))),
+    el('div', { class: 'dm-rm-in', 'data-at': 'in' }, el('s', { text: '메시지 보내기' }), el('i', { 'data-at': 'send', text: '보내기' })))) as HTMLElement;
+
+/** 메일의 초대 수락 — 메일 → 워크스페이스 고르기 → 확인. */
+export function inviteDemo(): DemoPlan {
+  return { w: 960, h: 560, steps: 2, light: true,
+    scenes: {
+      mail: { tab: '받은 메일', host: '내 메일', logo: slackMark, page: inviteMail },
+      team: { tab: 'Slack', host: 'slack.com', logo: slackMark, page: inviteTeam },
+    },
+    beats: [
+      { step: 1, scene: 'mail', at: 'ok', say: '받은 메일에서 초대를 수락하세요', click: true, hold: 1200 },
+      { step: 2, scene: 'team', at: 'team', say: '내가 쓰는 회사 슬랙을 고르세요', hold: 1300 },
+      { step: 2, scene: 'team', at: 'ok', say: '내용을 확인하고 마치세요', click: true, hold: 1300 },
+    ] };
+}
+
+/** 확인 코드 보내기 — 새로 생긴 리브 채널 → 코드 붙여넣기 → 보내기. */
+export function codeDemo(): DemoPlan {
+  return { w: 960, h: 560, steps: 2, light: true,
+    scenes: { room: { tab: 'Slack', host: 'slack.com', logo: slackMark, page: livRoom } },
+    beats: [
+      { step: 1, scene: 'room', at: 'room', say: '슬랙에 새로 생긴 리브 채널을 여세요', click: true, hold: 1300 },
+      { step: 2, scene: 'room', at: 'in', say: '아래 코드를 붙여넣고 보내세요', click: true, set: 'sent', hold: 2000 },
     ] };
 }
 

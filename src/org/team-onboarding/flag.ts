@@ -48,6 +48,11 @@ export function teamOnboardingOf(raw: unknown): boolean {
   return !!raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>)[TEAM_ONBOARDING_FIELD] === true;
 }
 
+/** (순수) 같은 답에 실려 오는 개인용 리브 표시(#6584 — lvly-cloud 의 personal_onboarding). 팀 표시가 있으면 개인용이 아니다. */
+export function personalOnboardingOf(raw: unknown): boolean {
+  return !!raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>).personal_onboarding === true && !teamOnboardingOf(raw);
+}
+
 /** (순수) 환경에 박힌 계정 서버 출처 — 없거나 주소 꼴이 아니면 null. */
 export function pinnedCpOrigin(env: NodeJS.ProcessEnv = process.env): string | null {
   const raw = (env.LIVELY_LOGIN_REDIRECT_URL || "").trim();
@@ -72,6 +77,8 @@ async function askCp(t: PushRelayTarget): Promise<unknown> {
 export interface TeamOnboardingFlagDeps {
   /** 이 요청의 테넌트로 계정 서버를 부를 재료(매니지드 · 공유 비밀 · slug · 허브 출처). 없으면 null. */
   target: () => Promise<PushRelayTarget | null>;
+  /** 계정 서버가 답할 때마다 부른다 — 개인용 리브 표시를 함께 적어 둔다. */
+  seen?: (slug: string, raw: unknown) => void;
   /** 환경에 박힌 계정 서버 출처. */
   pinned: () => string | null;
   ask: (t: PushRelayTarget) => Promise<unknown>;
@@ -101,7 +108,9 @@ export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () =>
     const target = t;
     const p = (async (): Promise<TeamOnboardingMark> => {
       try {
-        const on = teamOnboardingOf(await d.ask(target));
+        const raw = await d.ask(target);
+        d.seen?.(target.slug, raw);
+        const on = teamOnboardingOf(raw);
         remember(target.slug, on, on ? TEAM_ONBOARDING_ON_TTL_MS : TEAM_ONBOARDING_OFF_TTL_MS);
         return on;
       } catch (err) {
@@ -119,7 +128,10 @@ export function createTeamOnboardingFlag(d: TeamOnboardingFlagDeps): { on: () =>
   return { mark, on: async () => (await mark()) === true, reset: () => { cache.clear(); asking.clear(); } };
 }
 
-const live = createTeamOnboardingFlag({ target: pushRelayTarget, pinned: () => pinnedCpOrigin(), ask: askCp, now: Date.now });
+/** 개인용 리브로 가입한 워크스페이스(slug). 만들 때 정해지고 바뀌지 않는 값이라 한 번 들은 답을 그대로 쓴다. */
+const personalSlugs = new Set<string>();
+const live = createTeamOnboardingFlag({ target: pushRelayTarget, pinned: () => pinnedCpOrigin(), ask: askCp, now: Date.now,
+  seen: (slug, raw) => { if (!personalOnboardingOf(raw)) { personalSlugs.delete(slug); return; } if (personalSlugs.size >= CACHE_MAX) personalSlugs.clear(); personalSlugs.add(slug); } });
 let override: (() => Promise<boolean>) | null = null;
 
 /**
@@ -134,6 +146,13 @@ export function teamOnboardingOn(): Promise<boolean> {
 /** 화면이 읽는 표시 — 못 물었으면 null 이다(화면은 다시 묻는다). 문으로 쓰지 않는다. **던지지 않는다.** */
 export function teamOnboardingMark(): Promise<TeamOnboardingMark> {
   return override ? override().catch(() => null) : live.mark();
+}
+
+/** 이 워크스페이스가 개인용 리브로 가입해 만든 곳인가 — 앱이 켜질 때 개인용 온보딩 창 자리를 미리 덮는 데 쓴다. 문으로 쓰지 않는다. **던지지 않는다.** */
+export async function personalOnboardingMark(): Promise<boolean> {
+  await teamOnboardingMark();
+  const t = await pushRelayTarget().catch(() => null);
+  return !!t && personalSlugs.has(t.slug);
 }
 
 /** 시험 자리 — 계정 서버 없이 표시를 정한다(null 이면 되돌린다). 제품 코드는 부르지 않는다. */
