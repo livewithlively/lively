@@ -409,7 +409,7 @@ const FRIENDLY: Record<string, { label?: string; ph?: string; hint?: string }> =
   exclude_files: { label: '빼는 파일', ph: '이름에 이 말이 있는 파일은 건너뜀 (예: archive)' },
   libraries: { label: '라이브러리', ph: 'users/<id> 또는 groups/<id>. 비우면 이 키로 읽을 수 있는 라이브러리 전체' },
   collections: { label: '컬렉션', ph: '컬렉션 key(8자). 비우면 라이브러리 전체', hint: '입력하면 그 컬렉션과 하위 컬렉션만 가져옵니다.' },
-  backfill_since: { label: '언제부터', hint: '비우면 볼 수 있는 과거 전체를 가져옵니다. 이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 저장한 뒤 [지금 전부 다시 읽기]를 눌러야 과거가 들어옵니다.' },
+  backfill_since: { label: '언제부터' },                 // 안내는 sinceField 가 단추와 함께 적는다
   folders: { label: '모을 폴더', ph: '폴더 ID를 쉼표로 구분. 비우면 드라이브 전체' },
   query: { label: '검색 조건', ph: 'Gmail 검색식 그대로(예: -from:noreply). 비우면 전체' },
 };
@@ -720,7 +720,9 @@ function sinceField(c: any | null, inp: HTMLInputElement): HTMLElement {
   if (/^(\d{4}-\d{2}-\d{2})?$/.test(inp.value)) inp.type = 'date';   // 다른 꼴로 저장된 값은 글자 칸에 둔다. 날짜 칸은 그 값을 비운다
   const acts = SINCE_OPTS.map((o) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: o.label,
     onclick: () => { inp.value = sinceValue(o.id); inp.dispatchEvent(new Event('input', { bubbles: true })); } }));
-  return el('div', { class: 'cxc-pick' }, inp, el('div', { class: 'cxc-pick-acts' }, acts, c ? rereadBtn(c) : null));
+  return el('div', { class: 'cxc-pick' }, inp, el('div', { class: 'cxc-pick-acts' }, acts, c ? rereadBtn(c) : null),
+    el('p', { class: 'cxc-hint', say: '비우면 볼 수 있는 과거 전체를 가져옵니다.' +
+      (c ? ' 이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 저장한 뒤 [지금 전부 다시 읽기]를 눌러야 과거가 들어옵니다.' : '') }));
 }
 function rereadBtn(c: any): HTMLElement {
   const b = el('button', { class: 'btn-text', type: 'button', text: '지금 전부 다시 읽기' }) as HTMLButtonElement;

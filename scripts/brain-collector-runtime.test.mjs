@@ -88,6 +88,14 @@ await checkScreen('수집기 설정에서 종류 · 기간 · 범위 고치기',
   check(papers.textContent.includes('지금 전부 다시 읽기') && papers.textContent.includes('컬렉션'), '논문은 컬렉션과 다시 읽기를 함께 둔다');
   const old = await open(7);
   check([...old.querySelectorAll('.cxc-sec input')].some(i => i.value === '2026/01/02'), '다른 꼴로 저장된 날짜를 비우지 않는다');
+  const sinceText = box => [...box.querySelectorAll('.cxc-field')].find(f => f.querySelector('.cxc-label')?.textContent === '언제부터')?.textContent ?? '';
+  check(sinceText(old).includes('비우면 볼 수 있는 과거 전체를 가져옵니다') && sinceText(old).includes('저장한 뒤 지금 전부 다시 읽기를 눌러야'), '범위를 넓힌 뒤 할 일을 적는다');
+  const page = old.closest('main');
+  click(page, '수집기 만들기');
+  await wait();
+  [...page.querySelectorAll('.cxc-preset')].find(b => b.textContent.includes('GitLab')).click();
+  await wait();
+  check(sinceText(page).includes('비우면 볼 수 있는 과거 전체를 가져옵니다') && !sinceText(page).includes('지금 전부 다시 읽기'), '새 수집기에는 없는 단추를 누르라고 하지 않는다: ' + sinceText(page));
 });
 
 await checkScreen('가져오기에는 켜 둔 수집의 지금 값과 링크만', "export { state } from './web/lib/state.ts'; export { renderConnectApp } from './apps/builtin/connect/ui/detail.ts'", async ({ check, reply, wait }) => {
