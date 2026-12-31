@@ -12,7 +12,7 @@ const STATES: Record<State, string> = {
 };
 const OPEN: readonly State[] = ['waiting', 'running', 'asking'];
 const LOOKS = {
-  task: { box: 'pjv-tm-block pjv-tm-work', head: 'pjv-tm-block-head', title: 'pjv-tm-block-title' },
+  task: { box: 'pjv-tm-block pjv-tm-review', head: 'pjv-tm-block-head', title: 'pjv-tm-block-title' },
   knowledge: { box: 'kn-projlinks', head: 'sec-label sec-label-row', title: '' },
 };
 const POLL_MS = 5000;

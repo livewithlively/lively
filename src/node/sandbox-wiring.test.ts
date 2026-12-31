@@ -108,7 +108,7 @@ const fn = (s: string, name: string): string => {
   assert.match(SCHED, /\(t\.ai_account \? `고른 AI 계정의 로그인이나[^`]*` : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
   assert.match(REAPER, /repo, ai_account,/, "W10 회수기도 계정을 읽는다(갱신된 로그인의 주인)");
   assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT/, "W10 스키마");
-  for (const f of ["distill", "classify", "manage"]) assert.match(src(`apps/builtin/distill/server/jobs/${f}.ts`), /agentKeyInCharge\(\)/, `W10 ${f} 가 맡은 에이전트를 넘긴다`);
+  for (const f of ["distill", "classify", "manage"]) assert.match(src(`apps/builtin/distill/server/jobs/${f}.ts`), /agentForRun\(\)/, `W10 ${f} 가 맡은 에이전트를 넘긴다`);
 }
 
 // W5 스키마.

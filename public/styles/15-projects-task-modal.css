@@ -306,7 +306,7 @@ body.pjv-tm-open { overflow: hidden; }
 .pjv-tm-work-row button { color: var(--blue); }
 .pjv-tm-work-hint { color: var(--muted-2); }
 /* 에이전트 검토 — 과업 창과 지식 화면이 함께 쓴다(web/agent-review.ts). */
-.pjv-tm-work .pjv-tm-block-head .btn { margin-inline-start: auto; }
+.pjv-tm-review .pjv-tm-block-head .btn { margin-inline-start: auto; }
 .agent-review { color: var(--ink-sub); font-size: 13px; line-height: 1.55; }
 .agent-review select { width: auto; max-width: 100%; }
 .agent-review-row { display: flex; align-items: center; flex-wrap: wrap; column-gap: 10px; row-gap: 4px; padding: 5px 0; overflow-wrap: anywhere; }
