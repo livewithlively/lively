@@ -112,17 +112,19 @@ async function run() {
   await until(() => panel()?.textContent.includes('진행 중인 요청'), '저장 중 진행 중인 요청 안내');
   check(!pending && !archives.length && !panel().textContent.includes('내부 오류'), '진행 중인 요청을 그대로 둠');
   failSave = false;
+  // 저장하면 곧바로 다시 연다. 그 사이 요청이 시작된 화면이면 멈추지 않고, 남은 두 길(다시 열기 · 되돌리기)을 보인다.
+  chat.update({ ...target, stateKey: 'busy' });
   button('저장').click();
-  await until(() => button('다시 열기'), '저장 직후 재개 단추');
+  await until(() => button('다시 열기') && !button('다시 열기').disabled && panel().textContent.includes('진행 중인 요청'),
+    '저장한 뒤 바로 열다가 진행 중인 요청을 만남');
   check(pending && !archives.length && !restores.length && !!button('되돌리기') &&
-    !panel().querySelector('select') && panel().querySelector('.st-svb').hidden, '저장만으로 멈추지 않고 재개와 복구만 제시');
+    !panel().querySelector('select') && panel().querySelector('.st-svb').hidden, '진행 중인 대화는 멈추지 않고 재개와 복구만 제시');
   const act = async (name, condition, why) => {
     const b = button(name);
     b.click();
     b.click();
     await until(() => !b.isConnected && condition(), why);
   };
-  chat.update({ ...target, stateKey: 'busy' });
   await act('다시 열기', () => panel()?.textContent.includes('진행 중인 요청'), '화면에서 확인한 진행 중인 요청');
   check(!archives.length && !restores.length, '진행 중에는 보관을 요청하지 않음');
   chat.update(target);
@@ -192,6 +194,22 @@ async function run() {
   check(restores.length === 5 && archives.length === 3 && delivered.length === 1 &&
     delivered[0] === text && !input.value, '복원이 가능한 충돌만 다시 열고 사용자가 보낸 첫 요청을 한 번 전달');
   stale.destroy();
+  // 막힐 까닭이 없으면 저장 한 번으로 새 담당의 대화까지 열린다. 보관과 복원은 한 번씩이고 단추를 더 누르지 않는다.
+  host.replaceChildren();
+  pending = archived = already = false; fixed = previous = null;
+  const before = { archives: archives.length, restores: restores.length, changes: changes.length, routes: routes.length };
+  const last = SA.mountSessionChat(host, target, { terminalSrc: () => null, onResumed: next => routes.push(next) });
+  await show(target);
+  const choose = panel().querySelector('select');
+  choose.value = 'writer';
+  choose.dispatchEvent(new Event('change', { bubbles: true }));
+  check(panel().textContent.includes('저장하면 이 대화를 새 담당으로 다시 엽니다'), '저장하기 전에 대화를 다시 연다고 알림');
+  button('저장').click();
+  await until(() => !panel(), '저장 한 번으로 새 담당의 대화가 열림');
+  check(fixed === 'writer' && !pending && changes.length === before.changes + 1 && archives.length === before.archives + 1 &&
+    archives.at(-1).agent === 'writer' && restores.length === before.restores + 1 && routes.length === before.routes + 1 &&
+    delivered.length === 1, '담당 저장·보관·복원을 한 번씩 하고 지난 요청을 다시 보내지 않음');
+  last.destroy();
   return { checks };
 }
 

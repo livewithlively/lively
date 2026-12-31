@@ -12,6 +12,7 @@ import { CHAT_MODE_GONE, openedInChatMode, STAMP_TERMINAL, STAMP_UNREAD } from "
 import type { SessionInfo } from "./catalog.js";
 import { sessionGone } from "./terminal-sessions.js";
 import { acceptPrompt, getSessionState } from "../sessions/session-state.js";
+import { withNodeSend } from "./node-send-limit.js";
 
 /**
  * 그 세션의 표식 **원시값**(tmux 옵션 `@box_runtime`) — «안 적힘»(undefined)과 «못 읽음»(STAMP_UNREAD)을 가른다(#5332).
@@ -267,11 +268,11 @@ export async function sendToNode(nodeId: string, sessionId: string, text: string
   const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
   const { injectPrompt } = await import("../node/session-inject.js");
   return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) },
-    () => acceptPrompt(sessionId, async () => {
+    () => withNodeSend(nodeId, () => acceptPrompt(sessionId, async () => {
       if (opts.firstPromptTrustOk === undefined) {
         await injectPrompt(sessionId, text, { harness: harnessKey, nodeId });
       } else {
         await nodeRpc(nodeId, "injectFirstPrompt", { id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk });
       }
-    }));
+    })));
 }

@@ -96,3 +96,34 @@ test("담당 전환에 따른 보관은 현재 소유자·담당·미완료 인�
   state.ended = true;
   await assert.rejects(archive(""), conflict);
 });
+
+test("답하지 않는 컴퓨터로 말이 몰려도 그 컴퓨터는 연결을 둘까지만 쥐고 다른 컴퓨터로 가는 말은 막히지 않는다", async t => {
+  const state = fixture(t);
+  const held = new Set<() => void>();
+  let most = 0;
+  state.wait = () => new Promise<void>(end => {
+    const answer = () => { held.delete(answer); end(); };
+    held.add(answer);
+    most = Math.max(most, held.size);
+  });
+  const settle = () => new Promise(end => setTimeout(end, 20));
+  let n = 0;
+  const send = (node: string) => sendToNode(node, "box-alice-" + String(++n).padStart(8, "0"), "요청", { harnessKey: "claude", createdStamp: "terminal" })
+    .then(() => "보냄", (e: Error) => e.message);
+  const sent = Array.from({ length: 5 }, () => send("stuck"));
+  await settle();
+  assert.equal(held.size, 2, "한 컴퓨터가 둘보다 많이 쥔다");
+  const first = [...held];
+  sent.push(send("well"));
+  await settle();
+  assert.equal(held.size, 3, "다른 컴퓨터로 가는 말이 멈춘 컴퓨터를 기다린다");
+  [...held].find(answer => !first.includes(answer))!();
+  assert.equal(await sent[5], "node-offline", "연결된 노드가 없는 시험이라 보내기는 실패로 끝난다");
+  for (let i = 0; i < 6; i++) sent.push(send("n" + i), send("n" + i));
+  await settle();
+  assert.equal(held.size, 8, "모두 합친 상한");
+  for (let i = 0; i < 40 && held.size; i++) { [...held].forEach(answer => answer()); await settle(); }
+  assert.deepEqual(new Set(await Promise.all(sent)), new Set(["node-offline"]), "차례를 기다린 말도 모두 나아간다");
+  assert.equal(most, 8);
+  assert.equal(state.locks.size, 0);
+});

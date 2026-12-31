@@ -53,7 +53,7 @@ await policyWorld("app_dispatch",async ({W1,inW,sql,chk,attempt,define,open,toke
         audience:{scope:"group",placeKey:"lively:work:"+agent,memberId:null,hasExternal:false}});
     };
     const run=await start();
-    const invoked=await callIt(await token(run.id),tool,{});
+    const invoked=await callIt(await token(run.id),tool,{lively_request_id:"first-post"});
     chk("공개 앱의 도구에는 승인 번호·판과 실행 원인을 따로 전달한다",
       invoked.ok && !!caller?.assignment?.id && !!caller.assignment.release && caller.originRun===run.id);
     const requesterId=caller?.userId ?? run.r.policy.identity.memberId;

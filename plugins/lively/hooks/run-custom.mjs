@@ -28,7 +28,7 @@
 //      러너를 통째로 취소해 그때까지 모은 맥락도 전부 버리므로(실측 hook_cancelled timeoutMs 30000), 남은 훅을 건너뛰고
 //      모은 것을 싣는다. 상한은 하네스마다 다르다(harness-registry 의 runnerCapMs).
 //   ④ 할 일이 없는 훅은 띄우지 않는다(#6793 — 훅이 밝힌 조건·쉬는 표. 판정은 hook-skip.mjs 한 자리).
-import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -252,16 +252,16 @@ function stopRequiredHook() {
 }
 
 async function emitContext(text) {
-  if (!text) return;
+  if (!text) return false;
   // PostToolUse 는 Claude Code에서도 JSON이 필요하다(#637 Stage2).
   // SessionStart·UserPromptSubmit 은 하네스의 출력 형식을 따른다.
   const output = harness(HARNESS).contextEnvelope === "json" || EVENT === "PostToolUse"
     ? JSON.stringify({ hookSpecificOutput: { hookEventName: EVENT, additionalContext: text } })
     : text;
   // main 종료 직후 process.exit(0) 이 실행된다. 파이프에 쓰기를 마쳐야 긴 JSON 끝부분까지 하네스가 받는다.
-  await new Promise((resolve) => {
-    process.stdout.once("error", resolve);
-    process.stdout.write(output + "\n", resolve);
+  return new Promise((resolve) => {
+    process.stdout.once("error", () => resolve(false));
+    try { process.stdout.write(output + "\n", err => resolve(!err)); } catch { resolve(false); }
   });
 }
 
@@ -774,6 +774,9 @@ async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
         //  #6793 — 훅이 «할 일 없음» 을 적어 둘 자리(hook-skip.mjs ②)와, 한 지시 안에서 받은 답을 나눠 쓸 자리(turnFile).
         //   안 주는 이벤트에선 비운다 — 바깥 러너의 값을 물려받아 엉뚱한 자리에 적지 않게.
         LIVELY_HOOK_IDLE_FILE: run.idleFile || "", LIVELY_HOOK_TURN_FILE: run.turnFile || "",
+        LIVELY_MERGE_RECALL: EVENT === "UserPromptSubmit" && hook.id === "knowledge-recall" ? "1" : "",
+        LIVELY_STAGE_INJECTION: EVENT === "UserPromptSubmit" &&
+          (hook.id === "project-agents-inject" || hook.id === "knowledge-recall") ? "1" : "",
       }, NESTED || UNATTENDED),   // #6123 — 안쪽 실행이면 세션 종류를 nested 로(위 NESTED 머리말)
     });
     if (r.status === 0 && !r.signal) return { out: r.stdout, fail: null, parses: true };
@@ -914,6 +917,79 @@ function unwrapContext(raw) {
     .concat(Object.keys(h).filter((k) => k !== "hookEventName" && k !== "additionalContext"));
   process.stderr.write(`[lively] hook envelope carries ${carried.join(",")} — kept as-is\n`);
   return raw;
+}
+
+const projectGateway = () => GW.trim().replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
+function projectStateKey(id) {
+  const tenant = String(process.env.LVLY_TENANT_SLUG || "").trim();
+  return crypto.createHash("sha256").update(JSON.stringify([projectGateway(), tenant, id])).digest("hex");
+}
+
+// 역할과 소환은 동시에 실행된다. 이번 요청의 두 결과를 합치되 전달 기록은 러너의 최종 출력 뒤에만 확정한다.
+// 처리 중 끊긴 내부 형식이 하네스에 그대로 나가지 않게 하고 구판의 일반 본문은 그대로 둔다.
+function takePacket(result, tag) {
+  const raw = result?.out?.trim();
+  if (!raw?.startsWith('{"' + tag + '":1')) return;
+  result.out = "";
+  try { return JSON.parse(raw); } catch { return; }
+}
+
+function stageInjection(ran, input) {
+  const dir = join(tmpdir(), "lively-hooks");
+  const session = executionSessionId(input);
+  const key = projectStateKey(session);
+  const file = join(dir, `${key}.projagents`);
+  const role = ran.find(r => r.hk.id === "project-agents-inject");
+  const recall = ran.find(r => r.hk.id === "knowledge-recall");
+  const envelope = takePacket(role, "livelyRole");
+  if (typeof envelope?.text === "string") role.out = envelope.text;
+  const staged = role?.out?.trim() && !role.fail && envelope?.scope === key &&
+    Number.isSafeInteger(envelope.state?.revision) ? envelope : null;
+  const packet = takePacket(recall, "livelyRecall");
+  const native = String(input.session_id || input.sessionId || "").trim();
+  let seen;
+  if (Array.isArray(packet?.lines) && Array.isArray(packet.ids)) {
+    const { header, lead, lines, ids, notice, keys } = packet;
+    let sent;
+    if (native && !input.agent_id && !input.agentId && !NESTED && !UNATTENDED && role && !role.fail) {
+      try {
+        // 이번에 갱신한 역할은 이 출력에 같이 실린다. 갱신하지 않았으면 이전에 성공한 판만 신뢰한다.
+        const { pins } = staged?.state ?? JSON.parse(readFileSync(file, "utf8"));
+        if (pins?.native === native && pins.harness === (HARNESS || "claude") && Array.isArray(pins.ids) &&
+            (staged || !statSync(file + ".refresh", { throwIfNoEntry: false }))) sent = new Set(pins.ids);
+      } catch { /* 확인하지 못한 기억은 함께 보낸다. */ }
+    }
+    const keep = (_, i) => !ids[i] || !sent?.has(ids[i]);
+    const use = lines.filter(keep);
+    recall.out = use.length || notice ? header + (use.length ? lead + use.join("\n") + "\n" : "") + (notice || "") : "";
+    if (!recall.fail && Array.isArray(keys) && keys.length === lines.length &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(native) && !input.agent_id && !input.agentId) {
+      // 역할로 전달한 항목도 같은 요청의 후속 소환에서 다시 나오지 않게 같은 판을 기록한다.
+      seen = keys.filter(k => typeof k === "string" && k && !/[\r\n]/.test(k));
+    }
+  }
+  return async deadline => {
+    if (seen?.length) {
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        appendFileSync(join(dir, native + ".recall-seen"), seen.join("\n") + "\n", { mode: 0o600 });
+      } catch { /* 다음 요청에 다시 보낸다. */ }
+    }
+    if (!staged) return;
+    try {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify(staged.state), { mode: 0o600 });
+      if (staged.refresh) rmSync(file + ".refresh", { force: true });
+    } catch { /* 다음 요청에 다시 보낸다. */ }
+    if (TOKEN && staged.ack === staged.state.revision && deadline > Date.now()) {
+      try {
+        await fetch(`${projectGateway()}/api/ui/execution-sessions/${encodeURIComponent(session)}/project-context/applied`, {
+          method: "POST", headers: { authorization: `Bearer ${TOKEN}`, ...scopeHeaders(input), "content-type": "application/json" },
+          body: JSON.stringify({ revision: staged.ack }), signal: AbortSignal.timeout(Math.min(FETCH_MS, deadline - Date.now())),
+        });
+      } catch { /* 같은 판이 남아 있으면 다음 요청에서 다시 알린다. */ }
+    }
+  };
 }
 
 //  own — 러너가 스스로 내는 결정(#6704). 조직 정책의 거르기를 받지 않고 훅들의 결정과 함께 가장 엄한 쪽으로 합친다.
@@ -1169,9 +1245,7 @@ async function main() {
       (EVENT === "PreCompact" || EVENT === "PostCompact" || (EVENT === "SessionStart" && input?.source === "compact"))) {
     const id = executionSessionId(input);
     if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
-      const base = GW.trim().replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
-      const tenant = String(process.env.LVLY_TENANT_SLUG || "").trim();
-      const key = crypto.createHash("sha256").update(JSON.stringify([base, tenant, id])).digest("hex");
+      const key = projectStateKey(id);
       const statePath = join(tmpdir(), "lively-hooks", `${key}.projagents`);
       try {
         if (statSync(statePath).isFile()) {
@@ -1277,6 +1351,7 @@ async function main() {
   const outputs = []; const fails = [...(cfg.missing || [])];
   const ran = await runAll(hooks, hookStdin, cfg, deadline, { input, turnFile });
   dropTurn();
+  const confirmInjection = EVENT === "UserPromptSubmit" ? stageInjection(ran, input) : null;
   for (const { hk, out, fail } of ran) {
     const trimmed = out && out.trim() ? out.trim() : "";
     if (trimmed) outputs.push(trimmed);
@@ -1342,7 +1417,8 @@ async function main() {
   //   (PostToolUse 는 hookSpecificOutput.additionalContext JSON — Claude Code 계약, 담당자 검증). 실행결과 없으면 no-op.
   //  나머지 이벤트(SessionEnd 등)는 여전히 부수효과만(stdout 미전파) — Stop 은 위에서 «막기» 만 전파한다.
   if ((EVENT === "SessionStart" || EVENT === "UserPromptSubmit" || EVENT === "PostToolUse") && (outputs.length || late)) {
-    await emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
+    const sent = await emitContext([late, ...outputs.map((o) => unwrapContext(o).trim())].filter(Boolean).join("\n\n"));
+    if (sent) await confirmInjection?.(deadline);
   }
 }
 

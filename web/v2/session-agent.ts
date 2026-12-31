@@ -59,7 +59,8 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     return result;
   };
   const busy = '보내는 중이거나 진행 중인 요청이 있습니다.';
-  const show = (current: CurrentAgent, options: AgentOptions, failure?: string): void => {
+  /** resume — 방금 이 창에서 담당을 저장했다. 저장이 곧 «이 대화를 새 담당과 잇겠다» 는 뜻이라 단추를 한 번 더 누르게 하지 않는다. */
+  const show = (current: CurrentAgent, options: AgentOptions, failure?: string, resume = false): void => {
     const { agents, base } = options;
     const choices = [...options.choices];
     const assigned = agents.find(a => a.key === current.agent?.key);
@@ -116,6 +117,8 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
       )!, status);
       if (unusable) win.body.append(notice('warn', '이전에 고른 담당에게 지금은 요청할 수 없습니다.'));
       if (failure) win.body.append(notice('bad', failure));
+      //  여는 데 실패하면 apply 가 이 화면을 까닭과 함께 다시 그린다 — 그때는 사람이 [다시 열기]와 [되돌리기] 중에 고른다.
+      if (resume && reopen.isConnected) void apply(false);
       return;
     }
     // 사용할 수 없게 된 담당과 기본값은 구분한다. 기본값을 직접 고르면 기존 배정이 해제된다.
@@ -132,7 +135,7 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
         selector.disabled = true;
         try {
           const result = await assign(key);
-          if (result.handoff_pending) { await read(); return true; }
+          if (result.handoff_pending) { await read(undefined, true); return true; }
           win.close();
           if (result.restart_required) toast('담당을 변경했습니다. ' + restartGuide);
           return true;
@@ -166,8 +169,8 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
           : '이 대화도 워크스페이스의 기본 담당을 따릅니다.'));
         return;
       }
-      impact.append(notice('warn',
-        '대화를 다시 열면 볼 수 있는 문답만 이어집니다. 원본은 보관되며 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 다시 적용합니다.'));
+      impact.append(notice('warn', (actions.reopen ? '저장하면 이 대화를 새 담당으로 다시 엽니다. ' : '대화를 다시 열면 새 담당이 이어받습니다. ') +
+        '볼 수 있는 문답만 이어지고 원본은 보관됩니다. 역할과 도구, 개인 기억은 새 담당의 권한에 맞춰 적용합니다.'));
     }, { label: '담당 에이전트' });
     if (stale) selector.options[0].disabled = true;
     const open = (tab: string): void => {
@@ -189,13 +192,13 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
     host.append(impact, error);
     win.body.replaceChildren(host);
   };
-  const read = async (failure?: string): Promise<void> => {
+  const read = async (failure?: string, resume = false): Promise<void> => {
     if (signal.aborted) return;
     win.body.replaceChildren(loading('세션 담당을 불러오는 중'));
     try {
       const [current, options] = await Promise.all([getCurrent(), sessionAgentOptions(signal)]);
       if (signal.aborted) return;
-      show(current, options, failure);
+      show(current, options, failure, resume);
     } catch (e) {
       if (signal.aborted) return;
       const code = e?.status;
