@@ -102,6 +102,8 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   `);
   // 담당 은퇴로 멈춘 규칙은 일반 꺼짐과 구분한다. 다른 대상이나 기본 에이전트로 흘러가지 않게 한다.
   await pool.query(`ALTER TABLE org_bridge_agent_route ADD COLUMN IF NOT EXISTS retired_at TIMESTAMPTZ`);
+  // 부르는 기간 · 제외일 · 하루 횟수와 조건을 바꿀 수 있는 범위(org/bridge/route-rule.ts). 조건과 켬은 위의 칸이 정본이다.
+  await pool.query(`ALTER TABLE org_bridge_agent_route ADD COLUMN IF NOT EXISTS rule JSONB`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_route_agent_idx ON org_bridge_agent_route(agent_key);`);
   //  #5827 2단계 — 다리가 에이전트에게 넘긴 실행과 답할 자리. 실행이 끝나면 받는 쪽이 replied_at 을 조건부로 잡고(한 번만) 그 스레드에 답을 보낸다.
   //   보내다 슬랙이 잠깐 막으면(속도 · 5xx · 시간 초과) 보낸 조각 수(sent_chunks)를 적고 잡기를 풀어 next_try_at 뒤에 이어 보낸다(attempts 다섯 번까지).

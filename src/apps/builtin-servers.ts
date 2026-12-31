@@ -19,6 +19,7 @@ import type {
 } from "./builtin-contract.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { optionalAtInstall, packageOf, productStopped } from "./product-packages.js";
+import { appOff } from "./providers/job.js";
 import { optionalAppsStartDisabled } from "./install-defaults.js";
 import { bootAppData } from "./app-data-boot.js";
 import type { DataProgress } from "../db/app-data.js";
@@ -141,8 +142,7 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
   const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
-  //  한 번만 도는 작업은 미룬다(deferred) — 건너뜀으로 적으면 엔진이 그 작업을 끄고, 앱을 다시 켜도 돌지 않는다.
-  if (!(await appIsOn(owner.id))) return { status: job.run_once ? "deferred" : "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
+  if (!(await appIsOn(owner.id))) return appOff(job, owner.id);
   return owner.server.jobs![kind]!(params, job);
 };
 

@@ -54,7 +54,7 @@ const notice=(agent:Row,kind:Connection["kind"],key:string,label:string):Connect
   on:active(agent),reason:stopReason(agent),handover:false,blocks_retirement:false});
 
 const slackKey=(r:Row)=>`slack:${r.bridge_id}:${r.seq}`;
-function cannotStartSlack(agent:Row,r:Row,bridge:Row|undefined,valid:boolean):string|null {
+export function cannotStartSlack(agent:Row,r:Row,bridge:Row|undefined,valid:boolean):string|null {
   if (r.retired_at) return "은퇴할 때 중지했습니다.";
   if (!bridge || !isSlackTransport(bridge.transport)) return "원래 슬랙 연결이 없습니다.";
   if (!bridge.enabled) return "공용 슬랙 봇이 꺼져 있습니다.";

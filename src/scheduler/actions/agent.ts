@@ -2,6 +2,8 @@
 import { resolveSessionTmux, injectToSession, resolveJobRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
 import { nodePinTarget } from "../node-pin.js";
 import { runLimitMin } from "../run-limit.js";
+import { jobHold } from "../job-rule.js";
+import { scheduleInvocation } from "../../agent-runtime/invocation.js";
 import { pinFireGate } from "../node-pin-store.js";
 import { requireScheduleOwner } from "../../auth/member-operation.js";
 
@@ -28,6 +30,12 @@ export async function runAgentInject(params: Record<string, unknown>, job?: { cr
   return { status: "ok", summary: { ...receipt,injected: true, managed_session: sessionRef, tmux: tmuxSession, prompt_chars: prompt.length } };
 }
 
+/** 최근 24시간에 이 예약이 시킨 일의 수. */
+async function tasksToday(jobId: string): Promise<number> {
+  const { itemsPool } = await import("../../db/client.js");
+  return (await itemsPool.query(`SELECT count(*)::int AS n FROM org_task WHERE requester_session=$1 AND created_at > now() - interval '1 day'`, ["cron:" + jobId])).rows[0].n;
+}
+
 // #1058 agent_inject 의 헤드리스판 — 임의 프롬프트를 헤드리스 claude -p 로. 인박스 체크 없음(스케줄될 때마다 접수).
 //  상시세션 tmux 주입 대신 위탁(delegate) 헤드리스 claude -p one-shot 을 배치. fire-and-forget: 접수·배치까지가
 //  잡 책임(실행·결과수집은 위탁 스케줄러). 매 실행 fresh 컨텍스트(관성 없음).
@@ -37,6 +45,11 @@ export async function runAgentInject(params: Record<string, unknown>, job?: { cr
 export async function runAgentHeadless(params: Record<string, unknown>, jobId: string, createdBy: string | null, job?: { run_once?: boolean }): Promise<{ status: string; summary: unknown }> {
   const prompt = typeof params.prompt === "string" ? params.prompt.trim() : "";
   if (!prompt) return { status: "error", summary: { error: "params.prompt 미설정 — 잡 입력값에 작업 지시(프롬프트)가 필요합니다." } };
+  //  실행 기간 · 제외일 · 하루 상한은 시계가 부른 차례에만 건다. 사람이 누른 [지금 실행]은 막지 않고 횟수에만 함께 센다.
+  if (!job?.run_once && scheduleInvocation() === "schedule") {
+    const held = await jobHold(params, { now: Date.now(), timezone: (await import("../../org/timezone.js")).orgTimezone, used: () => tasksToday(jobId) });
+    if (held) return { status: "skipped", summary: { reason: held } };
+  }
   const nodePref = nodePinTarget("agent_headless", params);
   let requester: string;
   if (nodePref) {

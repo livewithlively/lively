@@ -18,13 +18,18 @@ export interface Connection {
   blocks_retirement?: boolean;
 }
 
-export function slackConditions(match: Connection['match'], external?: boolean): string {
-  const action = match?.on === 'mention' ? '멘션' : match?.on === 'dm' ? '다이렉트 메시지' : '글';
+/** 슬랙 규칙이 받는 범위. 무엇으로 불리는지(멘션·글·다이렉트 메시지)는 slackConditions 가 앞에 붙인다. */
+export function slackScope(match: Connection['match'], external?: boolean): string {
   const channel = match?.places?.length ? '채널 ' + match.places.length + '개' : match?.on === 'dm' ? '' : '모든 채널';
-  return [match && action, match && channel, match?.text_has && '“' + match.text_has + '”가 들어 있는 글',
+  return [match && channel, match?.text_has && '“' + match.text_has + '”가 들어 있는 글',
     match?.from_bot && (match.bots?.length ? '선택한 봇의 요청에 컴퓨터를 사용할 수 있습니다.'
       : '봇의 요청에는 라이블리 도구만 사용합니다.'),
     external && '외부 요청 허용'].filter(Boolean).join(' · ');
+}
+
+export function slackConditions(match: Connection['match'], external?: boolean): string {
+  const action = match?.on === 'mention' ? '멘션' : match?.on === 'dm' ? '다이렉트 메시지' : '글';
+  return [match && action, slackScope(match, external)].filter(Boolean).join(' · ');
 }
 
 function validConnectionLink(href: string): boolean {

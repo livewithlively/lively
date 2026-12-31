@@ -20,6 +20,7 @@ import { nodePinTarget, pinSaveVerdict, pinSaveRequester, pinHandleAllowed } fro
 import { toPinNode } from "../scheduler/node-pin-store.js";
 import { automationOf, isSystemAction, schedulesFor, type AutomationView } from "../scheduler/system-automation.js";
 import { RUN_LIMIT_MAX_MIN, runLimitMin } from "../scheduler/run-limit.js";
+import { JOB_DAILY_MAX, ruledParams } from "../scheduler/job-rule.js";
 
 /** #6097 node_action 잡의 id 이름공간 — 노드 화면만 쓴다. */
 const NODE_ACTION_ID_PREFIX = "nodeact-";
@@ -103,7 +104,9 @@ const cronSet: Capability = {
     "run_once=true 면 한 번 돈 뒤 스스로 꺼진다 — cron_expr 가 있으면 저장 뒤 첫 매치에 돌고(응답 first_run_at 으로 언제인지 확인한다 · 이미 지난 날짜를 주면 다음 해다), 없으면 다음 틱에 돈다. " +
     "params=액션 인자(예: refresh_repo→{repo}, connector_sync→{system}). 커스텀 잡은 이걸로 추가. " +
     "agent_headless 에 agent_key 를 주면 그 에이전트가 맡는다 — 그 에이전트로 일하고, 실행이 그 에이전트의 화면에 남고, 그 에이전트를 멈추면 쉰다. 비우면 기본 에이전트가 맡는다. " +
-    "agent_headless 의 timeout_min 은 한 번의 실행에 주는 시간(분, 1~360, 비우면 60)이다. 넘으면 멈추고 실패로 적는다.",
+    "agent_headless 의 timeout_min 은 한 번의 실행에 주는 시간(분, 1~360, 비우면 60)이다. 넘으면 멈추고 실패로 적는다. " +
+    "agent_headless 의 active_window({start,end} UTC 시각) · exceptions(조직 시간대의 날짜 목록) · daily_limit(최근 24시간 1~" + JOB_DAILY_MAX + "회)는 에이전트 호출 규칙과 같은 뜻이다. " +
+    "여기에 걸린 차례는 까닭을 적고 건너뛴다. 지금 실행(cron_run_now)은 막지 않고, 한 번만 실행하는 예약에는 정할 수 없다.",
   scope: "memory",
   input: {
     id: z.string(),
@@ -251,6 +254,15 @@ const cronSet: Capability = {
       const min = runLimitMin(inputParams.timeout_min), { timeout_min: _was, ...rest } = saveParams ?? inputParams;
       if (min === undefined) throw new HttpError(400, `시간 상한(timeout_min)은 1분부터 ${RUN_LIMIT_MAX_MIN}분까지 정할 수 있습니다`);
       saveParams = min === null ? rest : { ...rest, timeout_min: min };
+    }
+
+    //  #6933 — 앱 호출 · 슬랙 호출과 같은 실행 기간 · 제외일 · 하루 상한. 반복 예약에만 건다.
+    if (finalAction === "agent_headless" && (inputParams || input.run_once === true)) {
+      //  위탁은 시킨 사람의 도구를 그대로 쓴다. 고른 것처럼 저장해 두면 실제로는 모두 쓴다.
+      if (inputParams && "tools" in inputParams) throw new HttpError(400, "이 예약은 실행하는 사람의 도구를 그대로 씁니다. 도구를 고르려면 에이전트의 업무로 등록하세요(agent_duty_set의 execution.tools)");
+      const ruled = ruledParams(saveParams ?? finalParams, input.run_once ?? !!existing?.run_once);
+      if (ruled.issue) throw new HttpError(400, ruled.issue);
+      if (inputParams) saveParams = ruled.params;
     }
 
     if (!existing) {

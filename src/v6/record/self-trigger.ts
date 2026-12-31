@@ -160,6 +160,8 @@ export async function planDutyTriggers(q:Q, agent:Row, duty:string, raw:unknown,
 }
 
 export async function changeTrigger(q: Q, c: RecordCtx, i: Input, preview: boolean, sample?:unknown):Promise<Row> {
+  const slack = await import("./slack-rule.js");
+  if (slack.isSlackRule(i.trigger)) return slack.changeSlackRule(q,c,i,preview,sample);
   const agent = await managedAgent(q,c,i.agent,preview ? "preview" : "write");
   if (!active(agent)) return fail("agent_stopped", "이 에이전트는 지금 일하지 않습니다.");
   const before = await get(q,agent.key,String(i.trigger ?? ""));
@@ -293,7 +295,8 @@ export function registerTriggerTools(def: Def) {
     }
     const schedules = ((agent.routines ?? []) as Routine[]).filter(d => d.cron).map(d => ({ duty:d.key, cron:d.cron, enabled:d.enabled }));
     const {connections,revision} = await (await import("./handover.js")).retirementPlan(q,c,agent,triggers);
-    return { agent:agent.key, ...await workPermissions(q,c,agent), triggers, sources, schedules, connections,connection_revision:revision,
+    const slack = await (await import("./slack-rule.js")).slackRules(q,c,agent);
+    return { agent:agent.key, ...await workPermissions(q,c,agent), triggers, slack, sources, schedules, connections,connection_revision:revision,
       blocked:await blockedCalls(q,agent.key,triggers.filter(t => !t.archived).map(t => t.key)) };
   });
   def("agent_trigger_preview",read,(q,c,i) => changeTrigger(q,c,i,true,i.sample));

@@ -1,11 +1,12 @@
 // 화면과 저장·실행이 같은 앱의 선언을 사용한다. 실행 시마다 웍스에서 허용한 앱을 다시 확인한다.
 import { HEADLESS_KEYS } from "../node/headless-harness.js";
-import { jobs } from "../apps/providers/jobs.js";
-import { HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
+import { jobs,jobKeys } from "../apps/providers/jobs.js";
+import { appOff,HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
 
 //  #6830 kind 'agent' = 에이전트 피커(/api/ui/record/agents). 비우면 기본 에이전트.
+//  #6933 kind 'window' = {start,end} UTC 시각, 'dates' = 날짜 목록(agent-runtime/call-timing.ts). 값이 글자가 아닌 칸은 이 둘뿐이다.
 //  #6097 kind 'node' = 실행 노드 피커(/api/ui/nodes?usable=1 — 내 노드 ∪ 공유 노드). 비우면 노드 지정 없음(스케줄러가 고른다).
-export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node" | "agent"; choices?: string[]; hint?: string }
+export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node" | "agent" | "window" | "dates"; choices?: string[]; hint?: string }
 export interface CronActionDef { key: string; label: string; params: CronActionParam[]; run: CronActionRun }
 
 export interface CronJob {
@@ -29,8 +30,8 @@ export interface CronJob {
 // 실행 시그니처 — runJob(engine.ts)이 (job.params ?? {}, job) 를 넘긴다. 헤드리스판 어댑터가 job.id·created_by 를 뽑아 쓴다.
 export type CronActionRun = (params: Record<string, unknown>, job: CronJob) => Promise<{ status: string; summary: unknown }>;
 
-export const DISTILL_ACTIONS:ReadonlySet<string>=new Set(jobs.filter(x=>x.pipeline==="distill").map(x=>x.key));
-export const PIPELINE_ACTIONS:ReadonlySet<string>=new Set(jobs.filter(x=>x.pipeline).map(x=>x.key));
+export const DISTILL_ACTIONS:ReadonlySet<string>=new Set(jobKeys(x=>x.stage==="distill"));
+export const PIPELINE_ACTIONS:ReadonlySet<string>=new Set(jobKeys(x=>x.stage==="distill" || x.stage==="classify"));
 export const jobDefinition=(action:string)=>jobs.find(j=>j.key===action);
 
 type Enabled=(id:string)=>Promise<boolean>;
@@ -47,9 +48,7 @@ export function registeredAction(job:typeof jobs[number],on:Enabled=enabled):Cro
     params:job.params.map(p=>p===HEADLESS_HARNESS_PARAM ? {...p,choices:["",...HEADLESS_KEYS]} : p),
     run:async (input,request)=>{
       const off=await unavailableApp(job,on);
-      // 일회성 예약과 마지막 성공 위치를 소비하지 않는다.
-      if (off) return { status:"deferred",summary:{reason:"app_disabled",app:off} };
-      return job.run(input,request);
+      return off ? appOff(request,off) : job.run(input,request);
     },
   };
 }
