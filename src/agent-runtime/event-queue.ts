@@ -106,7 +106,7 @@ export async function sourceTaskForRun(runId: string):Promise<number|null> {
   const id=inId("r",runId);
   if (id == null) return null;
   const row=(await itemsPool.query(`SELECT r.work->'taskId' AS duty_task,
-    CASE WHEN q.app_id='projects' AND (q.origin->>'source'='change' OR q.signal->>'kind'='request')
+    CASE WHEN q.app_id='projects' AND (to_jsonb(q)->'origin'->>'source'='change' OR q.signal->>'kind'='request')
       THEN q.signal->'fields'->'task_id' END AS event_task
     FROM org_agent_run r LEFT JOIN agent_event_queue q ON q.id=r.source_event AND q.id=r.requester->>'signalId'
       AND q.run_id=$2 AND q.agent_key=r.work->>'agentKey' AND q.duty_key=r.work->>'routine'
@@ -163,7 +163,7 @@ async function ancestry(publisher:Publisher,ref:string) {
   if (!publisher.parent) return { root:ref, chain:null };
   const id = inId("r",publisher.parent);
   if (!id) throw unavailable();
-  const parent = (await itemsPool.query(`SELECT r.work,r.requester->>'signalId' AS signal_id,q.id,q.origin,q.chain_root,q.source_ref
+  const parent = (await itemsPool.query(`SELECT r.work,r.requester->>'signalId' AS signal_id,q.id,q.source_ref,to_jsonb(q)->'origin' AS origin,to_jsonb(q)->>'chain_root' AS chain_root
     FROM org_agent_run r LEFT JOIN agent_event_queue q
       ON q.id=r.source_event AND q.id=r.requester->>'signalId' AND q.run_id=$2
     WHERE r.id=$1`,[id,publisher.parent])).rows[0];
