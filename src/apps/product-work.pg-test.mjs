@@ -104,6 +104,37 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
   await q("UPDATE task_checklist_item SET name='추가 원문 두 건' WHERE id=$1",[item]);
   await finish(pending);
   chk("07 실행 중 확인 항목을 바꾸면 체크된 수가 같아도 다시 검토한다",await status(changed.id)==="todo" && (await proof(changed.id))?.proof==="review");
+  // 실행하는 동안 과업에 일어난 일. 맡긴 내용과 완료 기준이 그대로일 때만 저절로 완료한다.
+  const during=async(title,act)=>{
+    const job=await create(title), check=await addChecks(job.id), run=await start(job.id);
+    const said=await act({id:job.id,run,check,agent:await token(run)});
+    await finish(run);
+    return {status:await status(job.id),proof:(await proof(job.id))?.proof,said};
+  };
+  const ok=r=>{ if(!r.ok) throw new Error(r.text.slice(0,240)); return r.text.slice(0,60); };
+  const moved=await during("진행 표시와 기한",async({id,agent})=>[
+    ok(await callIt(agent,"task_update_v6",{id,status:"in_progress"})),
+    ok(await callIt(person,"task_update_v6",{id,due_date:"2027-03-01",priority:"high"})),
+    await q("UPDATE project SET sort=5,updated_at=now() WHERE id=$1",[id])]);
+  chk("07a 실행 중에 진행 상태와 기한과 순서가 바뀌어도 확인을 마친 과업은 완료한다",moved.status==="done" && moved.proof==="completed",moved);
+  const noted=await during("결과를 본문에 적기",async({id,agent})=>[
+    ok(await callIt(agent,"task_update_v6",{id,append_description:"확인한 원문은 두 건입니다."})),
+    ok(await callIt(agent,"task_update_v6",{id,append_description:"세 번째 원문도 확인했습니다."}))]);
+  chk("07b 담당이 같은 실행에서 본문에 결과를 적은 것은 맡긴 내용의 변경이 아니다",noted.status==="done" && noted.proof==="completed",noted);
+  const asked=await during("추가 요청",async({id})=>ok(await callIt(person,"task_update_v6",{id,append_description:"영문 자료도 확인해 주세요."})));
+  chk("07c 실행 중에 사람이 본문을 고치면 사람이 다시 검토한다",asked.status==="todo" && asked.proof==="review",asked);
+  const mixed=await during("추가 요청 뒤 결과",async({id,agent})=>[
+    ok(await callIt(person,"task_update_v6",{id,append_description:"영문 자료도 확인해 주세요."})),
+    ok(await callIt(agent,"task_update_v6",{id,append_description:"확인한 원문은 두 건입니다."}))]);
+  chk("07d 사람이 고친 뒤 담당이 결과를 적어도 앞의 변경을 가리지 않는다",mixed.status==="todo" && mixed.proof==="review",mixed);
+  const ruled=await during("완료 기준 변경",async({id})=>{
+    await here(()=>setTaskCompletionRule(id,"review",{userId:"u1"},false));
+    await here(()=>setTaskCompletionRule(id,"checklist",{userId:"u1"},false));
+    const [{id:list}]=await q("SELECT id FROM task_checklist WHERE task_id=$1",[id]);
+    await q("INSERT INTO task_checklist_item(checklist_id,name,done) VALUES($1,'번역 확인',true)",[list]);
+    await here(()=>setTaskCompletionRule(id,"checklist",{userId:"u1"},false));
+  });
+  chk("07e 실행 중에 완료 기준을 바꾸면 새 기준이 모두 체크돼 있어도 사람이 검토한다",ruled.status==="todo" && ruled.proof==="review",ruled);
   const lost=await create("담당 변경");
   await addChecks(lost.id);
   const former=await start(lost.id);
