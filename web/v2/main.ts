@@ -2346,6 +2346,7 @@ async function renderRoute(tab: ShellTab, restored?: AppInstanceRecord): Promise
           onPickProject: (anchor) => openProjectPicker(anchor, id, tab),
           onRename: (label) => renameSession(s ? s.id : id, label, tab),
           onToggleFiles: () => toggleAsideFiles(tab, id),
+          doors: (t) => { const own = findSess(t.id) ?? findSess(id); return own ? sessionDoors(own) : {}; },
           solo: true,
           //  #4694 — 되살린 세션으로 **이 창을 다시 그린다.** 같은 id 로 되살리면 주소가 그대로라 hashchange 가 안 나고,
           //   종전(주소 바꾸기)으로는 아무 일도 안 일어난다 — 버튼은 «여는 중…» 에, 대화창은 죽은 세션 화면에 남는다.

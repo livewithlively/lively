@@ -46,6 +46,8 @@ ok(/'data-ctx':\s*'app'/.test(src["web/v2/views.ts"]), "E2 홈 — 최근 앱 �
 ok(/'data-ctx-surface':\s*'inbox'/.test(src["web/v2/views.ts"]), "E2 확인할 것 — 표면(세션 행은 #4180 에서 걷었다 — 알림 이력만 그린다)");
 ok(/'data-ctx':\s*'noti'/.test(src["web/v2/notifications.ts"]), "E2 확인할 것 — 알림 행");
 ok(/'data-ctx':\s*'session'/.test(src["web/session-chat.ts"]) && /head\.dataset\.sid = t\.id/.test(src["web/session-chat.ts"]), "E2 AI 세션 — 머리줄(대상이 바뀌면 sid 도 바뀐다)");
+{ const main = src["web/v2/main.ts"], views = main.split("= renderSession(").slice(1).map((x) => x.slice(0, 2600));
+  ok(views.length === 2 && views.every((x) => /\n\s+doors: \(t\) => /.test(x)), "E2 AI 세션 — 세션 정보의 담당과 실행 이력은 프로젝트 안과 새 창(?solo=1) 양쪽에 선다"); }
 ok(/door\.dataset\.ctx = 'project'/.test(src["web/v2/panes.ts"]) && /bindCtxSurface\(wrap/.test(src["web/v2/panes.ts"]), "E2 프로젝트 — 문패 + 곁칸 표면");
 ok(/class: 'v2-pg-row'[^\n]*\.\.\.\(g\.id \? \{ 'data-ctx': 'project', 'data-pid': String\(g\.id\) \} : \{\}\)/.test(src["web/v2/side.ts"]), "E2 사이드바 홈 — 프로젝트 묶음 머리줄(#6565). 「프로젝트 없음」 묶음에는 없다");
 ok(/'data-instance': inst\.id, 'data-anch': inst\.id, 'data-ctx': 'inst'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 세션 행과 열린 앱 행은 한 붓이다(세션이면 셸이 세션 메뉴를 붙인다 — ctx-shell 의 inst)");
