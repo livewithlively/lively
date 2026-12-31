@@ -377,10 +377,15 @@ export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["st
 }
 
 // ── 앞에서 오간 말 ─────────────────────────────────────────────────────────────────────────
-export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, limit = 20): Promise<PastRun[]> {
+/** 같은 담당의 앞 실행. follows = 담당을 지명하지 않은 요청이다. 그사이 기본 담당이 바뀌었어도 이 대화를 기본 담당으로 맡았던 에이전트의 문답은 잇는다.
+ *  지명해서 부른 다른 담당의 기록은 잇지 않는다. */
+export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, follows = false, limit = 20): Promise<PastRun[]> {
   const rows = await q(itemsPool,
-    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND agent->>'key'=$4 AND to_jsonb(org_agent_run)->'relay'->>'returnTo' IS NULL ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey]);
+    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at, CASE WHEN agent->>'key'<>$4 THEN agent->>'name' END AS by
+       FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND (agent->>'key'=$4 OR $5 AND agent->>'key' IN
+         (SELECT d.agent->>'key' FROM org_agent_run d WHERE d.conversation_id=$1 AND d.id<$2 AND d.asked_agent IS NULL)) AND to_jsonb(org_agent_run)->'relay'->>'returnTo' IS NULL ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey, follows]);
   return rows.reverse().map((r) => ({
+    ...(r.by ? { by: String(r.by) } : {}),
     requesterName: String((r.requester as Requester).actor.displayName ?? ""), prompt: String(r.prompt), answer: (r.result_text as string | null) ?? null,
     audience: r.audience as Audience, visibleTo: (r.visible_to as Audience | null) ?? null, mode: r.mode as RunMode, ended: r.ended_at != null,
   }));

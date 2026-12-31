@@ -108,7 +108,7 @@ export function outputOf(output: Audience, place: Audience, requesterMember: str
 export const isNarrower = (visible: Audience, place: Audience): boolean => !sameAudience(visible, place);
 
 // ── 앞에서 오간 말 ──
-export interface PastRun { requesterName: string; prompt: string; answer: string | null; audience: Audience; visibleTo: Audience | null; mode: RunMode; ended: boolean }
+export interface PastRun { requesterName: string; prompt: string; answer: string | null; audience: Audience; visibleTo: Audience | null; mode: RunMode; ended: boolean; /** 다른 에이전트가 답했으면 그 이름. */ by?: string }
 const PAST_RUNS_MAX = 12;
 const PAST_CHARS_MAX = 24_000;
 /** 메신저가 준 앞 글도 최근 것부터 예산만큼(줄 수는 규약이 막지만 글자는 아니다). */
@@ -132,7 +132,7 @@ export function pastLines(past: readonly PastRun[], place: Audience): ContextLin
     const size = r.prompt.length + answer.length;
     if (size > left) break;
     left -= size;
-    out.unshift({ who: r.requesterName, standing: "member", text: r.prompt }, { who: "나", standing: "self", text: answer });
+    out.unshift({ who: r.requesterName, standing: "member", text: r.prompt }, r.by ? { who: r.by, standing: "agent", text: answer } : { who: "나", standing: "self", text: answer });
   }
   return out;
 }

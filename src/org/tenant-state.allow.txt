@@ -296,6 +296,7 @@ src/v6/record/service.ts TRACE
 src/v6/record/service.ts colTypesP
 
 # 열쇠에 워크스페이스가 들어 있다
+src/terminal/node-send-limit.ts nodes
 src/v6/record/session-agent.ts pending — 웍스·세션·구성원이 모두 같은 첫 안내 작업만 합친다.
 apps/builtin/distill/server/distill/coverage-cache.ts slots
 apps/builtin/distill/server/distill/dispatch-lock.ts tails

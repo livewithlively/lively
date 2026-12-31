@@ -18,7 +18,7 @@
 //      정책·API 버전…)으로 가른다. 어느 칸이 기본인지는 아래 `isBasicField` 한 자리가 정한다.
 //   ⑤ 켜고 끄기는 스위치 하나(DS §6.4 — 같은 화면에서 스위치와 켜기/끄기 버튼을 섞지 않는다).
 import { api, busy, el, sayInto, relTime, sv, toast, uiText } from './core.js';
-import { collectorPeriod } from './collector-settings.js';
+import { COLLECT_KINDS, collectorPeriod, kindOn, SINCE_OPTS, sinceValue } from './collector-settings.js';
 import { confirmDialog } from './admin.js';
 import { overlay } from './ui-primitives.js';
 import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
@@ -386,7 +386,12 @@ const SCOPE_KEYS = new Set([
   'repos', 'projects', 'teams',                         // github · gitlab · linear
   'file_keys', 'team_ids', 'exclude_files',             // figma
   'folders', 'query',                                   // gdrive · gmail
+  'libraries', 'collections',                           // zotero
+  'backfill_since',                                     // 언제부터
 ]);
+/** 내 연결로 목록을 받아 고를 수 있는 범위 칸. 노션과 클릭업은 프리셋의 picker 가 수집기의 자격으로 받는다. */
+const LISTED = new Set(['channels', 'repos', 'projects', 'teams', 'libraries']);
+const LIST_APPS = new Set(['slack', 'github', 'gitlab', 'linear', 'zotero']);
 
 /** 기본 설정 칸의 사람 말 — 서버 힌트는 개발자용으로 길다(노션 루트 페이지 힌트 90자). 기본 칸에는 이름·자리표시자를 짧게 다시 쓴다. */
 const FRIENDLY: Record<string, { label?: string; ph?: string; hint?: string }> = {
@@ -402,6 +407,9 @@ const FRIENDLY: Record<string, { label?: string; ph?: string; hint?: string }> =
   file_keys: { label: '파일', ph: '피그마 파일 주소를 그대로 붙여넣기. 여러 개면 공백으로 구분' },
   team_ids: { label: '팀', ph: 'figma.com/files/team/<여기>/… 주소의 팀 id' },
   exclude_files: { label: '빼는 파일', ph: '이름에 이 말이 있는 파일은 건너뜀 (예: archive)' },
+  libraries: { label: '라이브러리', ph: 'users/<id> 또는 groups/<id>. 비우면 이 키로 읽을 수 있는 라이브러리 전체' },
+  collections: { label: '컬렉션', ph: '컬렉션 key(8자). 비우면 라이브러리 전체', hint: '입력하면 그 컬렉션과 하위 컬렉션만 가져옵니다.' },
+  backfill_since: { label: '언제부터' },                 // 안내는 sinceField 가 단추와 함께 적는다
   folders: { label: '모을 폴더', ph: '폴더 ID를 쉼표로 구분. 비우면 드라이브 전체' },
   query: { label: '검색 조건', ph: 'Gmail 검색식 그대로(예: -from:noreply). 비우면 전체' },
 };
@@ -439,6 +447,15 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
   // 설정 필드 — 프리셋이 정한다(시크릿은 값 비노출, 빈 값 = 미변경). 기본/고급으로 가른다.
   const inputs: Record<string, { el: HTMLInputElement; secret: boolean }> = {};
   const basicEls: any[] = [], advEls: any[] = [];
+  const kinds = builtin ? COLLECT_KINDS[connectAppOf(preset.key) ?? ''] : undefined;
+  if (kinds) basicEls.push(F('무엇을', null, el('div', { class: 'cxc-pick-acts' },
+    el('span', { class: 'cxc-hint', text: kinds.always + '는 늘 가져옵니다.' }),
+    kinds.opts.map((k) => {
+      const cb = el('input', { type: 'checkbox' }) as HTMLInputElement;
+      cb.checked = kindOn(k, c?.config);
+      cb.addEventListener('change', () => { inputs[k.id].el.value = cb.checked ? 'on' : 'off'; });
+      return el('label', { class: 'cxc-check' }, cb, k.label);
+    }), c && !(preset.fields || []).some((f: any) => f.key === 'backfill_since') ? rereadBtn(c) : null)));
   for (const f of (preset.fields || [])) {
     // 연결한 계정의 자격과 동의는 가져오기에서 한 번만 관리한다.
     if (liv && (f.secret || f.key === 'token_source')) continue;
@@ -453,9 +470,14 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
       ...(f.secret ? { class: 'cxc-in secret-input', autocomplete: 'off', spellcheck: 'false' } : {}),
     }) as HTMLInputElement;
     inputs[f.key] = { el: inp, secret: !!f.secret };
+    if (kinds?.opts.some((k) => k.id === f.key)) continue;   // 위의 「무엇을」에서 고른다
     // 픽커 지원 필드(노션 페이지·클릭업 리스트) — 저장된 수집기에서만 조회할 수 있다(토큰이 있어야 하므로).
     //  값은 id 나열이라 사람에게는 **이름 칩**으로 보인다(#3830 — 「32da9ddde7768…」를 비개발자가 읽을 수 없다).
-    const ctrl = (f.picker && c) ? pickChips(c, f, inp, fr.ph ?? '', String(fr.label ?? f.label ?? '항목').split(' ').pop() || '항목') : inp;
+    const ctrl = (f.picker && c) ? pickChips(c, f, inp, fr.ph ?? '', String(fr.label ?? f.label ?? '항목').split(' ').pop() || '항목')
+      : builtin && f.key === 'backfill_since' ? sinceField(c, inp)
+      : liv && LISTED.has(f.key) && LIST_APPS.has(connectAppOf(preset.key) ?? '') ? el('div', { class: 'cxc-pick' }, inp, el('div', { class: 'cxc-pick-acts' },
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '목록에서 고르기', onclick: () => void openScopePicker(c, f, inp) })))
+      : inp;
     // 기본 칸의 힌트는 자리표시자가 이미 말한다 — 같은 문장을 두 번 적지 않는다(FRIENDLY 가 한 줄 더 주면 그것만).
     //  고급 칸은 서버 힌트를 아래에 둔다(개발자가 읽을 자리).
     const node = F((fr.label ?? f.label ?? f.key) + (f.required && basic ? ' *' : ''), basic ? (fr.hint ?? null) : (f.secret ? null : (f.hint ?? null)), ctrl);
@@ -693,31 +715,66 @@ function pickChips(c: any, f: any, inp: HTMLInputElement, emptyText: string, nou
   return el('div', { class: 'cxc-pick' }, chips, why, el('div', { class: 'cxc-pick-acts' }, pick, rawBtn), raw);
 }
 
+/** 언제부터 — 날짜 칸과 자주 쓰는 눈금. 이미 만든 수집기면 처음부터 다시 읽는 단추를 둔다. */
+function sinceField(c: any | null, inp: HTMLInputElement): HTMLElement {
+  if (/^(\d{4}-\d{2}-\d{2})?$/.test(inp.value)) inp.type = 'date';   // 다른 꼴로 저장된 값은 글자 칸에 둔다. 날짜 칸은 그 값을 비운다
+  const acts = SINCE_OPTS.map((o) => el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: o.label,
+    onclick: () => { inp.value = sinceValue(o.id); inp.dispatchEvent(new Event('input', { bubbles: true })); } }));
+  return el('div', { class: 'cxc-pick' }, inp, el('div', { class: 'cxc-pick-acts' }, acts, c ? rereadBtn(c) : null),
+    el('p', { class: 'cxc-hint', say: '비우면 볼 수 있는 과거 전체를 가져옵니다.' +
+      (c ? ' 이미 모은 것은 그대로 둡니다. 범위를 넓혔으면 저장한 뒤 [지금 전부 다시 읽기]를 눌러야 과거가 들어옵니다.' : '') }));
+}
+function rereadBtn(c: any): HTMLElement {
+  const b = el('button', { class: 'btn-text', type: 'button', text: '지금 전부 다시 읽기' }) as HTMLButtonElement;
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api(`/api/ui/org/collectors/${c.id}/sync`, { method: 'POST', body: JSON.stringify({ full: true }) }); toast('처음부터 다시 읽기 시작했습니다'); }
+    catch (e) { toast('다시 읽기를 시작하지 못했습니다. ' + (e as Error).message, true); b.disabled = false; }
+  });
+  return b;
+}
+
 // ── 보조 오버레이 ──────────────────────────────────────────────────────────
+/** 고를 수 있는 목록. picker 칸은 수집기의 자격으로, 그 밖은 가져오기와 같이 내 연결로 받는다. */
+async function scopeOptions(c: any, f: any): Promise<{ opts: any[]; note?: string }> {
+  if (f.picker) {
+    const r = await api(`/api/ui/org/collectors/${c.id}/discover`, { method: 'POST', body: '{}' });
+    return { opts: (r.fields && r.fields[f.key]) || [], note: r.note };
+  }
+  const r = await api(`/api/ui/org/${connectAppOf(c.preset_key)}/collect/options`);
+  return { opts: r.key === f.key ? r.options || [] : [], note: r.note };
+}
 async function openScopePicker(c: any, f: any, inp: HTMLInputElement, onApply?: (picked: Array<{ id: string; label: string }>) => void) {
   const box = el('div', {}, el('p', { class: 'admin-hint', text: '목록을 불러오는 중…' }));
   const back = overlay(`${f.label || f.key}: 목록에서 고르기`, box);
   try {
-    const r = await api(`/api/ui/org/collectors/${c.id}/discover`, { method: 'POST', body: '{}' });
-    const opts: any[] = (r.fields && r.fields[f.key]) || [];
-    if (!opts.length) { box.replaceChildren(el('p', { class: 'admin-hint', text: r.note || '고를 항목이 없습니다. 직접 입력하세요.' })); return; }
-    const selected = new Set(String(inp.value || '').split(',').map(normId).filter(Boolean));
+    const { opts, note } = await scopeOptions(c, f);
+    if (!opts.length) { box.replaceChildren(el('p', { class: 'admin-hint', text: note || '고를 항목이 없습니다. 직접 입력하세요.' })); return; }
+    //  노션 · 클릭업의 값은 쉼표로, 저장소 · 채널 같은 이름은 띄어쓰기로 나눈다. 이름은 목록에 없어도 저장해 둔 값을 남긴다.
+    const same = f.picker ? normId : (v: string) => v;
+    const saved = String(inp.value || '').split(f.picker ? ',' : /[\s,]+/).filter(Boolean);
+    const selected = new Set(saved.map(same));
+    const unlisted = f.picker ? [] : saved.filter((v) => !opts.some((o) => String(o.id) === v));
     const checks = new Map<string, HTMLInputElement>();
     const rows = opts.map((o) => {
       const cb = el('input', { type: 'checkbox' }) as HTMLInputElement;
-      cb.checked = selected.has(normId(o.id));
+      cb.checked = selected.has(same(String(o.id)));
       checks.set(o.id, cb);
       return el('label', { class: 'ctx-pick-item' }, cb, el('span', { text: o.label }));
     });
+    const shown = () => [...checks.values()].filter((cb) => !(cb.parentElement as HTMLElement).hidden);
+    const find = el('input', { type: 'search', class: 'cxc-in', placeholder: '이름으로 찾기', 'aria-label': '이름으로 찾기',
+      oninput: () => { const t = find.value.trim().toLowerCase(); rows.forEach((row, i) => { row.hidden = !!t && !String(opts[i].label).toLowerCase().includes(t); }); } }) as HTMLInputElement;
+    const every = (text: string, on: boolean) => el('button', { class: 'btn-text', type: 'button', text, onclick: () => { for (const cb of shown()) cb.checked = on; } });
     const apply = el('button', { class: 'btn btn-primary btn-sm', text: '적용' });
     apply.addEventListener('click', () => {
-      inp.value = [...checks.entries()].filter(([, cb]) => cb.checked).map(([id]) => id).join(',');
+      inp.value = [...checks.entries()].filter(([, cb]) => cb.checked).map(([id]) => id).concat(unlisted).join(f.picker ? ',' : ' ');
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       onApply?.(opts.filter((o) => checks.get(o.id)?.checked).map((o) => ({ id: String(o.id), label: String(o.label) })));
       back.remove();
       toast('골랐습니다. [저장]을 눌러야 반영됩니다');
     });
-    box.replaceChildren(el('div', { class: 'ctx-pick-list' }, ...rows), el('div', { class: 'ctx-actions' }, apply));
+    box.replaceChildren(...(rows.length > 8 ? [find] : []), el('div', { class: 'ctx-pick-list' }, ...rows), el('div', { class: 'ctx-actions' }, apply, every('전체', true), every('해제', false)));
   } catch (e) { box.replaceChildren(el('p', { class: 'admin-hint', say: '조회 실패: ' + (e as Error).message })); }
 }
 

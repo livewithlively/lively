@@ -161,7 +161,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
     "run_settings_set",
-    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set", "principle_retire",
+    "agent_default", "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set", "principle_retire",
     "org_github_app_register",
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",

@@ -361,7 +361,7 @@ const NEW_COPY: Record<NewKind, { ph: string; label: string }> = {
   list: { ph: touchText('새 리스트 이름', '새 리스트 이름을 적고 Enter'), label: '새 리스트 이름' },
   folder: { ph: touchText('새 폴더 이름', '새 폴더 이름을 적고 Enter'), label: '새 폴더 이름' },
 };
-let hooks = {} as SideHooks;   // drawSide 가 채운다
+let hooks = {} as SideHooks;   // drawSide 가 채운다. 새 창(?solo=1)은 사이드바를 그리지 않아 비어 있다
 /** 지금 열려 있는 이름 입력칸(아래 inlineRename). 저절로 도는 붓(render · repaintList — 폴링·last-ask 등)은 renaming.skip() 을 먼저 묻는다.
  *  ⚠ 불리언이 아니라 **그 노드**를 든다(#2579): 불리언은 한 번 어긋나면 스스로 못 푼다 — 입력칸이 어떤 이유로든
  *   화면에서 뜯겨 나가면(다른 코드의 replaceChildren·탭 교체) finish 가 못 돌고 플래그가 true 로 굳어
@@ -2997,7 +2997,7 @@ export function listCtxRows(id: number): CtxRow[] {
 }
 /** 사이드바 목록의 행 하나(앱 인스턴스)를 id 로 — 우클릭 메뉴가 그 행의 뜻(닫기·고정)을 그대로 쓰기 위해. */
 export function sideInstanceById(id: string): SideInstance | null {
-  const list = hooks.instances();
+  const list = hooks.instances?.() || [];
   return list.find((i) => i.id === id) || null;
 }
 export function toggleInstancePin(id: string): void { toggleAppPin(id); }

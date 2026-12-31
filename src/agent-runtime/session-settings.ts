@@ -1,17 +1,17 @@
 // 열린 세션의 설정을 한 판으로 저장한다. 실행기와 맞춘 자격의 판과 편집 충돌을 막는 판은 구분한다.
 import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
-import { withTx } from "../db/client.js";
+import { itemsPool, withTx } from "../db/client.js";
 import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
 import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
-import { agentAudience, confirmAgentUndo } from "./session-agent-handoff.js";
+import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo } from "./session-agent-handoff.js";
 import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
 import { toolAllowed } from "../apps/grant.js";
-import { bumpSessionContext, confirmSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
+import { bumpSessionContext, confirmSessionAgent, detachSessionAgent, effectiveSessionAgentOf, forgetSessionAgentSection,
   resolveSessionAgent, sessionAgentOf, writeSessionAgent } from "../v6/record/session-agent.js";
 import { readPreferences, savePreferences } from "./conversation-settings.js";
 import { applySessionPatch, splitChoices, type SessionChoices, type SessionPatch, type SessionPreferences } from "./entry-settings.js";
@@ -208,25 +208,74 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
   return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(selection,off),restart_required:!!row?.applied.restartRequired};
 }
 
+/** 사람이 화면에서 직접 보낸 요청인가. 대화 안의 AI와 실행, 앱, 제한한 자격은 보관한 대화의 담당을 바꾸지 않는다. */
+const inPerson=(user:LivelyUser) => !(user.sessionCredential || user.run || user.appId || user.appServer || user.entrustedBy ||
+  user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface");
+
+/** 기본 담당을 따르는 대화를 연 사람이 다시 열 때, 그사이 바뀐 기본 담당에게 문답을 넘길 준비를 한다. 실행이 꺼진 것을 확인한 뒤에만 부른다.
+ * 바뀌지 않았거나 지금 넘길 수 없으면 null이고 대화는 열 때의 담당이 계속 맡는다. 돌려준 함수는 문답을 옮기지 못했을 때 준비를 되돌린다. */
+export async function followDefaultAgent(user:LivelyUser,id:string):Promise<(()=>Promise<boolean>) | null> {
+  const member=user.userId,old=await getStored(id);
+  if (!old?.agentKey || old.appId || old.memberId!==member || old.applied.agentHandoff || !supportsSessionIsolation(old.harness) ||
+      !inPerson(user) || await sessionAgentOf(id,member)) return null;
+  const choice=await resolveSessionAgent(null,member);
+  if (!choice.usable || choice.key===old.agentKey) return null;
+  try {
+    const row=await reselect(user,id,old.harness,choice.key,old,{...old.selection},await listProductsOff(id),true,true);
+    const ready=await withTx(async db=>{
+      const state=await lockConversation(db,id,true);
+      if (state?.owner!==member || state.harness!==old.harness || !await confirmSessionAgent(db,member,choice)) return false;
+      const {lockAgentChange}=await import("./session-ledger.js");
+      if (!await lockAgentChange(db,id,member)) return false;
+      row.applied.agentHandoff={from:old.agentKey,followedDefault:true,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state))};
+      await storeSelection(db,old,row,false);
+      return true;
+    });
+    if (!ready) return null;
+    forgetSessionAgentSection(id,member);
+    return async()=>{
+      const undone=await dataStores.agents(itemsPool).query(`UPDATE org_session_assets SET agent_key=$4,selection=$5,applied=$6
+        WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND applied->'agentHandoff'=$7::jsonb`,
+        [workspace(),id,member,old.agentKey,old.selection,old.applied,row.applied.agentHandoff]);
+      forgetSessionAgentSection(id,member);
+      return !!undone.rowCount;
+    };
+  } catch(error) {
+    if (!(error instanceof HttpError)) throw error;
+    return null;
+  }
+}
+
 /** 담당을 바꾸는 동안에도 화면 편집과 같은 순서로 대화와 설정을 잠근다.
  * 실행 세션만 남은 예전 대화에는 다른 사람의 실행 권한을 만들거나 바꾸지 않는다. */
 export function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) {
   return restoreSerial.run(restoreKey(id),()=>changeAssignment(user,id,fixed));
 }
 
-async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
+/** guest는 초대받은 사람이 부른 것이다. 본인 배정이 있으면 그것만 떼고, 대화의 담당은 그대로다. */
+interface AssignmentChange { changed:boolean; bumped:boolean; archived:boolean; restart_required:boolean; handoff_pending:boolean; guest?:true }
+
+async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Promise<AssignmentChange> {
   const member=user.userId;
-  const unchanged={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
+  const unchanged:AssignmentChange={changed:false,bumped:false,archived:false,restart_required:false,handoff_pending:false};
   const priorFixed=await sessionAgentOf(id,member);
-  if (!fixed && !priorFixed) return unchanged;
+  if (!fixed && !priorFixed) {
+    const s=await getSessionState(id);
+    return s && s.owner!==member ? {...unchanged,guest:true} : unchanged;
+  }
   const [old,choice,initial]=await Promise.all([getStored(id),resolveSessionAgent(fixed,member),getSessionState(id)]);
+  // 한 대화의 담당은 대화를 연 사람이 정한다. 초대받은 사람은 예전에 붙여 둔 본인 배정만 떼고, 대화의 실행 설정과 인계 상태는 그대로 둔다.
+  if (initial && initial.owner!==member) {
+    if (fixed) throw new HttpError(403,"담당은 이 대화를 연 사람만 정할 수 있습니다. 바꾸려면 대화를 연 사람에게 요청해 주세요.",{body:{code:"not_session_owner"}});
+    return {...unchanged,changed:await detachSessionAgent(id,member),guest:true};
+  }
   const assigned=choice.usable ? choice.key : null;
   const pending=old?.applied.agentHandoff;
   // 보관한 뒤 재개에 실패해도 대화를 연 본인이 원래 배정으로 돌아갈 수 있다. 보관·종료 상태는 바꾸지 않는다.
   const undo=!!pending && pending.from===assigned && (assigned!==null || choice.key===null);
-  if (fixed && !choice.usable || old?.appId || old && old.memberId!==member || initial && initial.owner!==member ||
-      (old?.ended || initial?.exited_at) && (!undo || !initial || user.sessionCredential || user.run || user.appId ||
-        user.appServer || user.entrustedBy || user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface")) throw denied();
+  if (fixed && !choice.usable || old?.appId || old && old.memberId!==member ||
+      (old?.ended || initial?.exited_at) && (!undo || !initial || !inPerson(user))) throw denied();
+  if (undo && initial) await checkOriginalViewers(initial,pending);
   // 대화 설정이 도입되기 전에 열린 세션도 복원할 파일이 있으면 담당이 바뀌었음을 저장한다.
   const previous=old ? old.agentKey : priorFixed ?? (initial ? await effectiveSessionAgentOf(id,member) : null);
   // 문답을 다른 하네스에 옮긴 직후에는 원래 실행 설정이 보관 중이다. 담당만 되돌리고
@@ -248,6 +297,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
       const {lockAgentChange}=await import("./session-ledger.js");
       if (!await lockAgentChange(db,id,member)) throw new HttpError(409,"보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 담당을 바꿔 주세요.",{body:{code:"agent_busy"}});
       if (undo) {
+        if (initial && agentAudience(rowToState(state))!==agentAudience(initial)) throw stale();
         // 문답을 이미 옮겼다면 그 사본만 잇는다. 예전 실행 기록이나 다른 대화가 후보로 섞이면 안 된다.
         if (pending.prepared) {
           await confirmAgentUndo(db,id,member,pending);
@@ -257,7 +307,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null) {
         delete row.applied.agentHandoff;
       } else {
         if (!supportsSessionIsolation(row.harness)) throw new HttpError(409,"이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
-        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),
+        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state)),
           ...(!priorFixed ? {followedDefault:true} : {})};
       }
     }

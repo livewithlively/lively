@@ -45,7 +45,7 @@ const consumers: Record<SettingKey, string[]> = {
   storage: ["node/task-store.ts#matchNode:need_disk_mb"],
   resources: ["agent-runtime/work-settings.ts#applyWorkSettings:resources", "agent-jobs/launch-docker.ts#launchDockerJobIn:memoryMaxMb"],
   fallback: [],
-  defaultAgent: [],
+  defaultAgent: ["v6/record/session-agent.ts#resolveSessionAgent:readDefaultAgent", "agent-runtime/store.ts#pastRuns:asked_agent"],
   profile: ["v6/record/run-instructions.ts#composeInstructions:name"],
   lifecycle: ["v6/record/policy.ts#resolve:stage"],
   reviewers: ["v6/record/policy.ts#resolve:sponsor_member", "v6/record/service.ts#judgeOf:sponsor_member"],

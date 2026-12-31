@@ -87,12 +87,13 @@ function freshRequested(body: unknown): boolean {
  * #6475 — codex resume <id> 는 그 대화에 마지막으로 적용된 모델·강도를 복원한다(0.178.0 실측).
  * 터미널에서 직접 바꾸거나 늦게 적용된 값은 세션 생성 때의 flags 와 다를 수 있다.
  * #5332 의 명시적 변경 재실행(fresh)은 이번 선택이 우선이다. 대화를 특정하지 못할 때도 기존 설정을 쓴다.
+ * #6933 — copied 는 문답만 옮겨 둔 사본이고 아직 그 사본으로 일한 적이 없다는 뜻이다. 사본에는 모델 기록이 없으므로 옮길 때 저장해 둔 값을 쓴다.
  */
 export function restoreModelPlan(
   session: { harness: string; kind?: string | null; flags: Record<string, string> },
-  plan: ResumePlan, body: unknown,
+  plan: ResumePlan, body: unknown, copied = false,
 ): { flags: Record<string, string>; remember: boolean } {
-  if (session.harness !== "codex" || normalizeSessionKind(session.kind) !== "human" || !plan.resume || freshRequested(body)) {
+  if (session.harness !== "codex" || normalizeSessionKind(session.kind) !== "human" || !plan.resume || freshRequested(body) || copied) {
     return { flags: session.flags, remember: true };
   }
   const flags = { ...session.flags };

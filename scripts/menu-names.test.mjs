@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 메뉴 이름은 하나다(#6933) — 지식 · 자료 · 분류 · 계획 · 암호 관리. 화면 글에 옛 이름(위키 · WIKI · 분류체계 · 분류 편집 · 애자일)이 다시 들어오면 멈춘다.
 //  소스의 글자(문자열 · 템플릿)만 본다. 주석은 보지 않는다. 옛 이름으로도 찾게 두는 검색어(aka · terms)는 허용한다.
-//  사용 가이드(apps/builtin/learn)도 본다. 단계 영상의 자막(clip-slides.ts)은 영상을 다시 구울 때만 바뀌는 자동 생성 파일이라 뺀다.
+//  사용 가이드(apps/builtin/learn)도 본다. 제품 화면을 설명하는 절은 적은 이름이 그 화면에 실제로 있는지까지 본다. 단계 영상의 자막(clip-slides.ts)은 영상을 다시 구울 때만 바뀌는 자동 생성 파일이라 뺀다.
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리를 읽는다.
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -55,6 +55,23 @@ for (const app of ["taxonomy", "agile", "company-brain", "sources", "passwords"]
 }
 const tab = readFileSync(join(root, "public/index.html"), "utf8").match(/data-tab="knowledge">([^<]*)</)?.[1];
 if (tab !== "지식") bad.push(`  public/index.html  ${tab}`);
+// 가이드의 이 절들이 「 」로 적은 이름은 그 화면의 소스에 있어야 한다. 화면의 이름을 바꾸거나 없애면 여기서 걸린다. 「이번 주 N」처럼 수가 붙는 이름은 앞부분만 본다.
+const MENU = ["web/v2/product-nav.ts", "web/lib/product-routes.ts"];
+const SCREENS = {
+  "## 문서 목록 {#list}": ["apps/builtin/company-brain/ui/", "web/lib/wiki-list.ts", ...MENU],
+  "## 자동화 {#automation}": ["web/admin-automation.ts", ...MENU],
+  "## 에이전트 {#agents}": ["apps/builtin/agent-record/ui/", ...MENU],
+  "## 지난 세션 {#past}": ["apps/builtin/archive/ui/", "web/lib/past-sess.ts", ...MENU],
+  "## 휴지통 {#trash}": ["apps/builtin/trash/ui/", ...MENU],
+};
+const guide = readFileSync(join(root, GUIDE, "docs-content.ts"), "utf8");
+for (const [heading, screens] of Object.entries(SCREENS)) {
+  const [, body, again] = guide.split("\n" + heading + "\n");
+  const names = [...(body ?? "").split(/\n#{1,2} /)[0].matchAll(/「([^「」]+)」/g)].map((m) => m[1].replace(/ N$/, ""));
+  if (!names.length || again !== undefined) { bad.push(`  ${GUIDE}docs-content.ts  «${heading}» 절을 하나로 찾지 못했다`); continue; }
+  const code = files.filter((f) => screens.some((s) => f.startsWith(s))).map((f) => readFileSync(join(root, f), "utf8")).join("\n").replace(/^\s*(\/\/|\/?\*).*$/gm, "");
+  for (const name of new Set(names)) if (!code.includes(name)) bad.push(`  ${GUIDE}docs-content.ts  «${heading}» 의 「${name}」 — 화면에 없는 이름`);
+}
 if (files.length < 300) { console.error("화면 소스를 찾지 못했다 " + files.length); process.exit(1); }
-if (bad.length) { console.error(`옛 이름이 남은 화면 글 ${bad.length}곳\n` + bad.join("\n")); process.exit(1); }
+if (bad.length) { console.error(`옛 이름이나 없는 이름이 남은 화면 글 ${bad.length}곳\n` + bad.join("\n")); process.exit(1); }
 console.log(`메뉴 이름: 화면 소스 ${files.length}개에 옛 이름 없음`);

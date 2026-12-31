@@ -22,6 +22,8 @@
 //   D17 책임자를 부르는 쪽이 주지 않음 → 물러나지 않은 에이전트를 가장 많이 맡은 관리자 → 기능을 켠 관리자 → 첫 관리자(여럿이 쓰는 회사 계정이 이름 차례로 앞에 서도 뽑히지 않는다)
 //   D18 셀프호스트에서 사람이 워크스페이스를 만든다(workspace_create) → 그 워크스페이스에 리브가 서고 책임자는 만든 사람이다 · 다른 워크스페이스에는 생기지 않는다(매니지드의 새 워크스페이스는 agent-everywhere.pg-test)
 //   D16 사람이 온보딩의 확정 문구를 판정 메모로 적음 → 거절 · 그 에이전트는 기본이 되지 않는다
+//   D19 관리자가 기본 담당을 다른 에이전트로 바꿈 → 그 에이전트가 기본이 되고 리더는 종전 담당으로 남는다 · 새로 만들지 않는다 · 사진은 자기 것 · 종전 담당은 물러날 수 있고 새 담당은 못 물러난다
+//   D20 화면이 낡음 · 멈춤 · 없는 key → 바뀌지 않는다 · 관리자가 아니거나 에이전트의 실행이면 거절
 //   D15 셀프호스트의 둘째 워크스페이스 → 들어오지 않은 박스 관리자가 아니라 그 워크스페이스의 소유자(부른 사람이 구성원이면 그 사람)가 책임자다 · 아무도 없으면 만들지 않는다
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -267,6 +269,48 @@ try {
   const asked = await ensureDefaultAgent({ sponsor: LATER });
   chk("★ D17 책임자 — 에이전트를 가장 많이 맡은 관리자 · 없으면 기능을 켠 관리자 · 그것도 모르면 첫 관리자 · 부른 관리자가 있으면 그 사람",
     whoRuns.agent.sponsor === ADMIN && whoTurnedOn.agent.sponsor === LATER && nobodyYet.agent.sponsor === SHARED && asked.agent.sponsor === LATER, { whoRuns, whoTurnedOn, nobodyYet, asked });
+
+  // ── D19 · D20 관리자가 기본 담당을 바꾼다 ──
+  await wipe();
+  await sql(`TRUNCATE agent_memory_leadership`);
+  const { defaultAgentSettings, setDefaultAgent } = await import(`${D}/v6/record/default-agent-choice.js`);
+  const { leaderSettings } = await import(`${D}/v6/record/memory-review.js`);
+  const first = (await ensureDefaultAgent()).agent.key;
+  await define({ key: "survey", name: "조사 담당", requesters: [{ kind: "member", id: MATE }] });
+  await define({ key: "resting", name: "쉬는 담당", stage: "paused" });
+  const own = (await photo("survey")).avatar, before19 = await counts();
+  const stale = await attempt(() => setDefaultAgent(ADMIN, { agent: "survey", was: "survey" }));
+  const resting = await attempt(() => setDefaultAgent(ADMIN, { agent: "resting", was: first })), nobodySuch = await attempt(() => setDefaultAgent(ADMIN, { agent: "nobody", was: first }));
+  chk("D20 화면이 낡았으면 409 · 멈춘 에이전트와 없는 key 는 400 · 기본은 그대로", stale.status === 409 && resting.status === 400 && nobodySuch.status === 400 && (await readDefaultAgent()).key === first,
+    { stale, resting, nobodySuch });
+  const tool = (await import(`${D}/capabilities/index.js`)).registry.get("agent_default");
+  const as = (over, ctx = { source: "web" }) => attempt(() => tool.handler({ agent: "survey", was: first }, { userId: ADMIN, email: "", scopes: [...scopes, "admin", "runtime"], projects: ["*"], ...over }, ctx));
+  const refused = [await as({ userId: MATE, scopes }), await as({ run: { run: "r1" } }), await as({}, { source: "mcp" })];
+  chk("★ D20 구성원 · 에이전트의 실행 · AI 의 도구 호출은 기본 담당을 바꾸지 못한다", refused.every((r) => r.threw && r.status === 403) && (await readDefaultAgent()).key === first, refused);
+  // 담당을 저장한 대화 둘(열 때의 담당 · 직접 고른 담당)과 저장하지 않은 대화 하나.
+  for (const id of ["rev-open", "rev-held", "rev-fixed"]) await sql(`INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES ($1,$2,'claude',1)`, [id, MATE]);
+  await sql(`INSERT INTO org_session_assets(session_id,member_id,run_id,revision,harness,selection,applied,agent_key) VALUES ('rev-held',$1,'session:rev-held','1','claude','{}','{}',$2)`, [MATE, first]);
+  await sql(`INSERT INTO org_session_agent(session_id,agent_key,member_id) VALUES ('rev-fixed',$1,$2)`, [first, MATE]);
+  const revisions = async () => Object.fromEntries((await sql(`SELECT id,desired_revision::int AS n FROM execution_session WHERE id LIKE 'rev-%' ORDER BY id DESC`)).map((r) => [r.id.slice(4), r.n]));
+  const turned = await setDefaultAgent(ADMIN, { agent: "survey", was: first }), told = await revisions();
+  const now19 = await readDefaultAgent();
+  chk("D19 고른 에이전트가 기본이 된다 · 고를 수 있는 것은 활동 중인 에이전트", turned.agent === "survey" && now19.key === "survey" && now19.source === "chosen"
+    && same(turned.agents.map((a) => [a.key, a.everyone]).sort(), [[first, true], ["survey", false]].sort()), { turned, now19 });
+  chk("★ D19 기억을 검토하는 리더는 따라 바뀌지 않는다", (await leaderSettings()).leader === first, await leaderSettings());
+  chk("D19 바뀐 담당의 글은 담당을 저장하지 않은 대화에만 다시 보낸다", same(told, { open: 2, held: 1, fixed: 1 }), told);
+  const { markAgentContextChanged } = await import(`${D}/v6/record/context-revision.js`), { itemsPool: db19 } = await import(`${D}/db/client.js`);
+  await markAgentContextChanged(db19, first); const firstChanged = await revisions(); await markAgentContextChanged(db19, "survey"); const surveyChanged = await revisions();
+  chk("D19 담당의 글을 고치면 그 담당이 맡고 있는 대화에 보낸다", same(firstChanged, { open: 2, held: 2, fixed: 2 }) && same(surveyChanged, { open: 3, held: 2, fixed: 2 }), { firstChanged, surveyChanged });
+  await sql(`DELETE FROM execution_session WHERE id LIKE 'rev-%'`); await sql(`DELETE FROM org_session_assets WHERE session_id LIKE 'rev-%'`); await sql(`DELETE FROM org_session_agent WHERE session_id LIKE 'rev-%'`);
+  await sweepDefaultAgent();
+  chk("D19 정비를 돌려도 새로 만들거나 되돌리지 않는다 · 고른 에이전트는 자기 사진을 쓴다", same(await counts(), before19) && (await defaultAgentSettings()).agent === "survey" && (await photo("survey")).avatar === own
+    && !(await hasFace("survey")), await counts());
+  chk("D19 누가 바꿨는지 남는다", (await one(`SELECT actor, before->>'agent' AS was, after->>'agent' AS now FROM org_content_audit WHERE entity = 'agent_default' ORDER BY id DESC LIMIT 1`)).was === first
+    && (await one(`SELECT set_by FROM agent_default`)).set_by === ADMIN);
+  const keptNow = await attempt(() => define({ key: "survey", stage: "retired" })), leaves = await define({ key: first, stage: "retired" });
+  chk("D19 종전 담당은 물러날 수 있고 지금 기본 담당은 물러나지 못한다", keptNow.status === 409 && leaves.status === "applied" && (await readDefaultAgent()).key === "survey", { keptNow, leaves });
+  await setDefaultAgent(ADMIN, { agent: "survey", was: "survey" });
+  chk("D19 같은 것을 다시 고르면 아무것도 바뀌지 않는다", (await n(`SELECT count(*)::int AS n FROM org_content_audit WHERE entity = 'agent_default'`)) === 1);
 
   // ── D15 셀프호스트의 둘째 워크스페이스 — 구성원 표는 박스 전체의 것이다. 그 워크스페이스에 들어오지 않은 박스 관리자를 책임자로 세우지 않는다 ──
   const { withTenant } = await import(`${D}/org/tenant-context.js`);

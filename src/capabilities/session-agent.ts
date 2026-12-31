@@ -13,7 +13,7 @@ import { executionSessionProject } from "../v6/execution-session-store.js";
 import { agentRecordEnabled } from "../v6/record/enabled.js";
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
-import { activeConversationMember, agentContextMd, agentSkillOf, resolveSessionAgent, sessionAgentState } from "../v6/record/session-agent.js";
+import { activeConversationMember, agentContextMd, agentSkillOf, resolveSessionAgent, sessionAgentOf, sessionAgentState } from "../v6/record/session-agent.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { openerApp } from "../apps/session-apps.js";
@@ -58,6 +58,16 @@ async function personalContext(user: LivelyUser, ctx: CapabilityCtx | undefined,
   if (!personalMemoryCaller(user, ctx) || !await matchesSessionHarness(ctx)) return false;
   if (ctx?.session === session || user.sessionCredential?.sessionId === session) return true;
   return (await import("./record-identity.js")).isHumanSurface(user, ctx);
+}
+
+/** 초대받은 사람이 보는 담당. 대화를 연 사람이 정한 담당의 이름과 예전에 붙여 둔 본인 배정만 준다. 역할 글과 기억, 스킬은 싣지 않는다. */
+async function guestView(session: string, member: string, owner: string, pending: boolean) {
+  const [{ key, usable, followsDefault }, own] = await Promise.all([sessionAgentState(session, owner), sessionAgentOf(session, member)]);
+  const { rows } = await itemsPool.query("SELECT key,name FROM agent WHERE key=ANY($1::text[])", [[key, own].filter(Boolean)]);
+  const named = (k: string | null) => k ? rows.find((a) => a.key === k) ?? { key: k } : null;
+  return { session, agent: named(key), default: followsDefault, usable, can_change: false,
+    ...(own ? { own_agent: named(own) } : {}), ...(pending ? { handoff_pending: true } : {}),
+    note: "담당은 이 대화를 연 사람이 정합니다." };
 }
 
 async function changeAssignment(user: LivelyUser, session: string, key: string | null) {
@@ -109,9 +119,10 @@ const sessionAgentDetach: Capability = {
   handler: async (input: { session?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     //  떼기는 기능이 꺼져 있어도 된다 — 꺼진 동안 떼지 못하면 다시 켜는 순간 그 붙임이 살아난다(격리 리뷰 4단계 R1 F8).
     const { session } = await sessionForChange(user, ctx, input);
-    const { changed: detached, restart_required, handoff_pending, archived } = await changeAssignment(user, session, null);
+    const { changed: detached, restart_required, handoff_pending, archived, guest } = await changeAssignment(user, session, null);
     if (archived) return {detached,session,restart_required,handoff_pending,archived,
       note:"이전 담당으로 되돌렸습니다. 대화를 다시 열면 이어갈 수 있습니다."};
+    if (guest) return { detached, session, restart_required, handoff_pending, note: (detached ? "본인이 붙여 둔 담당만 뗐습니다." : "본인이 붙여 둔 담당이 없습니다.") + " 이 대화의 담당은 대화를 연 사람이 정한 그대로입니다." };
     return { detached, session, restart_required, handoff_pending, note: handoff_pending
       ? "이 대화를 보관한 뒤 지난 세션에서 이어서 열면 기본 담당이 문답만 이어받습니다."
       : "다음 요청부터 웍스 기본 담당이 맡습니다. 이전 담당의 지시와 개인 기억은 이어받지 않습니다." };
@@ -121,7 +132,7 @@ const sessionAgentDetach: Capability = {
 const sessionAgent: Capability = {
   name: "session_agent",
   title: "이 세션의 에이전트",
-  description: "이 대화 세션에 붙은 에이전트와 그 맥락 글(context_md)을 다시 읽는다 — 긴 대화가 요약돼 처음 받은 글이 흐려졌을 때. 지정하지 않으면 웍스 기본 담당을 따른다. "
+  description: "이 대화 세션에 붙은 에이전트와 그 맥락 글(context_md)을 다시 읽는다 — 긴 대화가 요약돼 처음 받은 글이 흐려졌을 때. 지정하지 않으면 웍스 기본 담당을 따른다. 그사이 기본 담당이 바뀌었으면 next_agent 로 알리고, 대화를 다시 열 때 그 담당이 이어받는다. "
     + "skill 을 주면 그 에이전트의 스킬 하나의 전문을 돌려준다(맥락 글에는 길면 잘려 실린다).",
   scope: "memory",
   mutates: false,
@@ -134,11 +145,11 @@ const sessionAgent: Capability = {
     await requireOn();
     const { session, member, recoveryOnly } = await sessionOf(user, ctx, input);
     const { getStored } = await import("../agent-runtime/session-asset-access.js");
-    const [{ key, usable, followsDefault },row]=await Promise.all([sessionAgentState(session,member),getStored(session)]);
+    const { getSessionState } = await import("../sessions/session-state.js");
+    const [{ key, usable, followsDefault, held },row,state]=await Promise.all([sessionAgentState(session,member),getStored(session),getSessionState(session)]);
     const pending=row?.applied.agentHandoff;
+    if (state && state.owner!==member) return guestView(session,member,state.owner,!!pending);
     if (pending && row.memberId===member) {
-      const { getSessionState } = await import("../sessions/session-state.js");
-      const state=await getSessionState(session);
       if (!state || state.owner!==member || state.superseded_by) throw new HttpError(409,"대화의 담당이나 상태가 바뀌었습니다. 다시 확인해 주세요.");
       const archived=!!(state.exited_at || row.ended);
       const available=usable && row.agentKey===key;
@@ -156,7 +167,10 @@ const sessionAgent: Capability = {
     }
     if (recoveryOnly) throw new HttpError(409,"대화의 담당이나 상태가 바뀌었습니다. 다시 확인해 주세요.");
     const app = await openerApp(session);
-    const opened = app ? { app } : {};
+    const turned = held && !row?.appId && !state?.read_only && !state?.incognito ? await resolveSessionAgent(null,member) : null;
+    const next = turned?.usable && turned.key!==key
+      ? (await itemsPool.query("SELECT key,name FROM agent WHERE key=$1",[turned.key])).rows[0] : null;
+    const opened = { ...(app ? { app } : {}), ...(next ? { next_agent:next } : {}) };
     if (!key) return { session, ...opened, agent:null, default:true, usable:false, note:"이 웍스의 기본 담당이 아직 없습니다." };
     if (!usable) return { session, ...opened, agent: { key }, default: followsDefault, usable: false,
       note: followsDefault ? "기본 담당이 멈췄거나 대화 요청이 허용되지 않았습니다. 이 대화는 담당 없이 본인 권한으로 이어집니다."

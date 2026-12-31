@@ -267,7 +267,7 @@ async function PAGE_MAIN() {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     if (p === "/api/ui/app-properties") return srv.developerTools
-      ? J({ apps: [{ kind: srv.developerTools === "uninstalled" ? "screen" : "installed", id: "previews", title: "개발 도구", status: srv.developerTools }] })
+      ? J({ apps: [{ kind: srv.developerTools === "uninstalled" ? "screen" : "installed", id: "previews", title: "미리보기", status: srv.developerTools }] })
       : J({}, 404);
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
     if (p === "/api/ui/me/ai-accounts" && srv.aiDown > 0) { srv.aiDown--; return J({ error: "Gateway Timeout" }, 504); }
@@ -4523,11 +4523,8 @@ const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, 
 const SLACK_RELAY = "https://app.lvly.io/oauth/slack/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io";
 const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1.2&scope=channels%3Ahistory&state=r&granular_bot_scope=1&team=");
 
-t("repo-availability 처음 설정은 개발 도구가 꺼져 있으면 계정 연결만 남기고 저장소를 조회하지 않는다", () => {
-  assert.deepEqual(got("repo-availability"), [
-    ["uninstalled", false, true, false, false], ["disabled", false, true, false, false],
-    ["active", true, true, true, false], [null, true, true, true, false],
-  ]);
+t("repo-availability 저장소는 미리보기 앱을 쓰지 않는 웍스에서도 조회하고 등록 줄을 보인다", () => {
+  assert.deepEqual(got("repo-availability"), ["uninstalled", "disabled", "active", null].map(status => [status, true, true, true, false]));
 });
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");

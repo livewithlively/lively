@@ -14,7 +14,7 @@ import { fail, gate, OWN_SCHEDULE_REVIEWER, propose, viaOf, type Input, type Q, 
 const KEY = /^slack:([a-z0-9][a-z0-9-]{0,39}):(\d{1,4})$/;
 export const isSlackRule = (key: unknown): boolean => typeof key === "string" && key.startsWith("slack:");
 const COLUMNS = `r.bridge_id,r.seq,r.agent_key,r.match,r.routine,r.external,r.enabled,r.created_by,
-  extract(epoch FROM r.created_at)::text AS created_epoch,to_jsonb(r)->>'retired_at' AS retired_at,to_jsonb(r)->'rule' AS rule`;
+  extract(epoch FROM r.created_at)::text AS created_epoch,to_jsonb(r)->>'retired_at' AS retired_at,to_jsonb(r)->'rule' AS rule,to_jsonb(r)->>'uid' AS uid`;
 const keyOf = (r: Row) => `slack:${r.bridge_id}:${r.seq}`;
 async function find(q: Q, agent: string, key: unknown, lock = false): Promise<Row | null> {
   const [, bridge, seq] = KEY.exec(String(key)) ?? [];
@@ -151,8 +151,8 @@ async function simulate(agent: Row, row: Row, next: RouteEdit, sample: unknown) 
     const first = matchAgentRoute((await agentRoutesOf(row.bridge_id)).map(r => (r.seq === mine.seq ? mine : r)), place, true);
     if (first?.seq !== mine.seq) reasons.push("앞에 있는 다른 호출 규칙이 먼저 받습니다.");
   }
-  const held = await holdOf(next.rule, row.bridge_id, mine.seq, agent.key);
+  const saved = { bridge_id: row.bridge_id, seq: mine.seq, agent_key: agent.key, uid: row.uid }, held = await holdOf(next.rule, saved);
   if (held) reasons.push(held.why);
-  const remaining = next.rule.daily_limit == null ? null : Math.max(0, next.rule.daily_limit - await routeUsed(row.bridge_id, mine.seq, agent.key));
+  const remaining = next.rule.daily_limit == null ? null : Math.max(0, next.rule.daily_limit - await routeUsed(saved));
   return { matched, allowed: null, sender_check: "unchecked", duplicate: null, would_execute: !reasons.length, reasons, daily_remaining: remaining };
 }

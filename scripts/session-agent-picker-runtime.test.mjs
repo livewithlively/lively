@@ -31,7 +31,7 @@ async function run() {
   let finishSearch, finishAgents, pendingAgents = 0;
   let checks = 0, mode = 'normal', nextFails = true, assigned = false, rejectChange = false;
   let assignmentReads = 0, settingsReads = 0;
-  let expectedAgent = 'reviewer';
+  let expectedAgent = 'reviewer', guest = null, turned = false;
   const pause = () => new Promise(resolve => setTimeout(resolve, 20));
   const check = (ok, msg) => { checks++; if (!ok) failures.push(msg); };
   const until = async (condition, why) => {
@@ -98,6 +98,11 @@ async function run() {
     });
     if (opts?.method && opts.method !== 'GET') writes.push(path);
     if (path === '/api/ui/session-agent' && opts.cache === 'no-store') assignmentReads++;
+    if (path === '/api/ui/session-agent' && guest) return reply({
+      session: 'my-session', default: false, usable: true, can_change: false, agent: { key: 'host', name: '진행 담당' }, ...(guest.own ? { own_agent: agents[1] } : {}),
+    });
+    if (path === '/api/ui/session-agent' && turned) return reply({ session: 'my-session', default: true, usable: true,
+      agent: { key: 'reviewer', name: '검토 담당' }, next_agent: { key: 'liv', name: '리브' } });
     if (path === '/api/ui/session-agent') return reply({
       session: 'my-session', default: !assigned, context_md: '내부 실행 안내문',
       agent: assigned && assigned !== 'liv' ? agents[1] : mode === 'no-default' ? null : agents[0],
@@ -108,6 +113,7 @@ async function run() {
       const attach = path.endsWith('/attach');
       check(req.session === 'my-session' && (attach ? req.agent === expectedAgent : !('agent' in req)), '대상 세션과 담당만 전달');
       if (rejectChange) return reply({ error: '비공개 담당' }, rejectChange);
+      if (guest) guest.own = false;
       assigned = attach ? req.agent : false;
       return reply({ session: req.session, ...(attach ? { attached: true, agent: agents.find(a => a.key === assigned) } : { detached: true }) });
     }
@@ -547,6 +553,38 @@ async function run() {
     await until(() => !panel(), '바꾸지 않고 닫기');
     check(writes.length === wrote && !assigned, state + '에서 열어 보기만 하면 바뀌지 않음');
   }
+  // 기본 담당이 바뀌었다. 열려 있는 대화는 열 때의 담당이 계속 맡고, 다시 열면 바뀐 담당이 이어받는다.
+  mode = 'normal'; turned = true;
+  {
+    const reopens = [], wrote = writes.length;
+    SA.openSessionAgent('my-session', { reopen: async (...args) => { reopens.push(args); if (reopens.length === 1) throw Object.assign(new Error(), { status: 409, body: { code: 'agent_busy' } }); } });
+    await until(() => panel()?.querySelector('select'), '바뀐 기본 담당 읽기');
+    const text = panel().textContent, press = () => [...panel().querySelectorAll('button')].find(b => b.textContent === '다시 열기').click();
+    check(/현재 담당\s*검토 담당/.test(text) && text.includes('바뀐 기본 담당 · 리브') && panel().querySelector('select').value === '', '지금 담당과 다시 열 때 이어받을 담당을 함께 표시: ' + text);
+    press();
+    await until(() => panel()?.textContent.includes('답변을 마친 뒤 대화를 다시 여세요'), '진행 중이면 까닭을 알린다');
+    press();
+    await until(() => !panel(), '다시 연 뒤 창을 닫는다');
+    check(reopens.length === 2 && reopens.every(([agent, archived]) => agent === undefined && archived === false) && writes.length === wrote, '담당을 따로 저장하지 않고 대화만 다시 연다');
+    SA.openSessionAgent('my-session', { archived: true, reopen: async () => {} });
+    await until(() => panel()?.textContent.includes('다시 열 때 이어받음'), '지난 세션에서는 안내만');
+    check(![...panel().querySelectorAll('button')].some(b => b.textContent === '다시 열기'), '지난 세션의 담당 창에서는 열지 않는다');
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    await until(() => !panel(), '닫기');
+    turned = false;
+  }
+  // 초대받은 대화의 담당은 대화를 연 사람이 정한다. 남아 있는 내 배정만 해제할 수 있다.
+  mode = 'normal';
+  guest = { own: true };
+  const buttons = () => [...panel().querySelectorAll('button')].map(b => b.textContent).filter(Boolean);
+  SA.openSessionAgent('my-session');
+  await until(() => panel()?.textContent.includes('진행 담당'), '초대받은 대화의 담당을 읽음');
+  check(!panel().querySelector('select') && panel().querySelector('.st-svb')?.hidden !== false && panel().textContent.includes('현재 담당') &&
+    panel().textContent.includes('내가 전에 고른 담당') && buttons().filter(t => t === '해제').length === 1, '초대받은 사람에게는 지금 담당과 남은 본인 배정만 보임: ' + buttons());
+  const count = writes.length;
+  [...panel().querySelectorAll('button')].find(b => b.textContent === '해제').click();
+  await until(() => panel() && !panel().textContent.includes('내가 전에 고른 담당') && panel().textContent.includes('진행 담당'), '본인 배정을 해제한 뒤 다시 읽음');
+  check(writes.length === count + 1 && writes.at(-1).endsWith('/detach') && !buttons().includes('해제') && !panel().querySelector('select'), '본인 배정만 한 번 해제하고 담당은 그대로 보임');
   return { phone, checks, failures };
 }
 

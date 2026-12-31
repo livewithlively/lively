@@ -496,13 +496,17 @@ test("기본 앱과 커스텀 앱의 실제 등록·변경·중지·복원", asy
       const callVault = (enabled, user = admin) => registry.get("org_vault_set").handler({ enabled }, user, { source: "web" });
       const held = registry.get("browser_status");
       assert.ok(held);
-      for (const [id, name] of [["builder", "app_save"], ["browser", "browser_status"], ["passwords", "vault_list"], ["previews", "repo_list"]]) {
+      for (const [id, name] of [["builder", "app_save"], ["browser", "browser_status"], ["passwords", "vault_list"], ["previews", "preview_env_list"]]) {
         await toggle(id, false);
         const off = await gatedOffToolNames();
         assert.ok(off.has(name), id);
         assert.ok(!off.has("org_app_set_enabled") && !off.has("org_vault_set"));
         await assert.rejects(registry.get(name).handler({}, actor, { source: "mcp" }), /꺼져/);
         if (id === "browser") await assert.rejects(held.handler({}, actor, { source: "web" }), /꺼져/);
+        if (id === "previews") {
+          assert.ok(!off.has("repo_list"), "저장소는 미리보기를 쓰지 않는 웍스에도 필요하다");
+          assert.ok(Array.isArray((await registry.get("repo_list").handler({}, actor, { source: "web" })).domainmapRepos));
+        }
         if (id === "passwords") {
           assert.equal(await vaultAvailable(), false);
           assert.ok(off.has("browser_fill_secret"));

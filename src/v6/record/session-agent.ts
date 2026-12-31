@@ -1,7 +1,8 @@
 // 대화 세션 = 에이전트(#5827 4단계 · 대표 결정 2026-12-02) — 세션에 붙인 에이전트 · 그 에이전트의 맥락 글 · 지식의 주인 에이전트.
 //  사람의 대화 세션도 특정 에이전트다. 붙이면 그 세션의 기록 도구는 그 에이전트로 적고(member 는 그 사람 · 도구 권한도 그 사람의 것),
 //  붙일 때(그리고 다시 읽을 때) 그 에이전트의 맡은 역할 · 일하는 방식 · 피드백 · 기억(주인 라벨 지식) · 자산(주인 라벨 스킬)이 세션에 실린다.
-//  담당을 고정하지 않은 대화는 웍스의 현재 기본 담당을 따른다. 명시한 담당이 멈췄을 때 다른 담당으로 바꾸지 않는다.
+//  담당을 고정하지 않은 대화는 웍스의 기본 담당을 따른다. 기본 담당이 바뀌면 열려 있는 대화는 열 때의 담당이 계속 맡고, 다시 열 때 넘긴다
+//  (agent-runtime/session-settings followDefaultAgent). 명시한 담당이 멈췄을 때 다른 담당으로 바꾸지 않는다.
 import { createHash } from "node:crypto";
 import type { MemoryDocument } from "../knowledge-memory.js";
 import { dataStores } from "../../db/data-stores.js";
@@ -153,8 +154,8 @@ export async function sessionAgentWhyNot(key: string, member: string): Promise<s
   return bar && WHY_NOT[bar];
 }
 /** 저장 직전에도 기본 담당, 웍스의 기능 설정과 요청 관계가 같은지 확인한다. */
-export async function confirmSessionAgent(db: PoolClient, member: string, choice: Awaited<ReturnType<typeof resolveSessionAgent>>) {
-  const row = choice.followsDefault
+export async function confirmSessionAgent(db: PoolClient, member: string, choice: Awaited<ReturnType<typeof resolveSessionAgent>> & { held?: boolean }) {
+  const row = choice.followsDefault && !choice.held
     ? (await db.query(`SELECT a.key,a.stage,a.requesters,a.sponsor_member FROM agent_default d JOIN agent a ON d.agent_id=a.id
         WHERE d.id=1 FOR SHARE OF d,a`)).rows[0]
     : (await db.query("SELECT key,stage,requesters,sponsor_member FROM agent WHERE key=$1 FOR SHARE",[choice.key])).rows[0];
@@ -374,9 +375,20 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
   return out.join("\n");
 }
 
-/** 선택 방식과 지금 대화를 맡을 수 있는지(스위치 · 단계 · 요청 관계)를 구별한다. */
-export async function sessionAgentState(sessionId: string, member: string) {
-  return resolveSessionAgent(await sessionAgentOf(sessionId, member), member);
+/** 기본 담당을 따르는 대화를 열 때 저장한 담당. 저장하지 않은 대화면 null 이다. */
+async function heldAgentOf(sessionId: string, member: string): Promise<string | null> {
+  try {
+    return ((await itemsPool.query("SELECT agent_key FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3",
+      [currentWorkspaceId(), sessionId, member])).rows[0]?.agent_key as string | undefined) ?? null;
+  } catch (e) { if (missing(e)) return null; throw e; }
+}
+
+/** 선택 방식과 지금 대화를 맡을 수 있는지(스위치 · 단계 · 요청 관계)를 구별한다.
+ *  held — 기본 담당을 따르는 대화를 열 때의 담당이 계속 맡고 있다. */
+export async function sessionAgentState(sessionId: string, member: string): Promise<Awaited<ReturnType<typeof resolveSessionAgent>> & { held: boolean }> {
+  const [fixed, held] = await Promise.all([sessionAgentOf(sessionId, member), heldAgentOf(sessionId, member)]);
+  if (fixed !== null || !held) return { ...await resolveSessionAgent(fixed, member), held: false };
+  return { key: held, usable: await sessionAgentUsable(held, member), followsDefault: true, off: false, held: true };
 }
 
 export async function resolveSessionAgent(fixed: string | null, member: string) {

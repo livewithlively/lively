@@ -207,6 +207,11 @@ export interface SessionProjectContext {
   run_guide?: { revision: string; body: string };
 }
 
+/** 구성원이 자기 컴퓨터에서 직접 연 대화는 첫 지시를 처리하기 전에 안내를 묻고, 접수는 그 지시의 보고로 한다. 누구의 것으로도 적혀 있지 않으면 물은 사람의 일반 대화다. */
+const UNKNOWN_LOCAL = `UNION ALL SELECT 'conversation' WHERE NOT EXISTS (SELECT 1 FROM session_entry e WHERE e.tenant_id=${TENANT_DEFAULT_EXPR} AND e.session_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=${TENANT_DEFAULT_EXPR} AND x.id=$1)
+      AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=${TENANT_DEFAULT_EXPR} AND t.session_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=${TENANT_DEFAULT_EXPR} AND s.id=$1)`;
 /** 처음부터 미지정인 대화는 execution_session 없이 시작한다. 세션 시작 당시 확인한 본인의
  * 일반 대화, 앱이 연 대화, 상시 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
 type Unbound = "conversation" | "app" | "schedule";
@@ -220,7 +225,8 @@ async function unboundConversation(id: string, owner: string): Promise<Unbound |
       AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=e.tenant_id AND x.id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=e.tenant_id AND t.session_id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=e.tenant_id AND s.id=e.session_id
-        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS DISTINCT FROM e.app_id))`, [id, owner]);
+        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS DISTINCT FROM e.app_id))
+    ${isExternalExecutionSessionId(id) ? UNKNOWN_LOCAL : ""}`, [id, owner]);
   return (r.rows[0]?.purpose as Unbound | undefined) ?? null;
 }
 
@@ -263,7 +269,11 @@ async function startHasRole(id: string, me: string, refresh: boolean): Promise<b
   ]);
   if (!(await getRuntimeConfig()).hooks.session_preload) return false;
   const start = await memberStartContext("", me);
-  return start.full !== start.base;
+  if (start.full === start.base) return false;
+  // 대화를 시작한 뒤 기본 담당이 바뀌었으면 시작 글의 역할은 앞 담당의 것이다.
+  const [{ readDefaultAgent }, first] = await Promise.all([import("../v6/record/default-agent.js"),
+    itemsPool.query(`SELECT agent_key FROM session_run WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND session_id=$1 AND owner=$2 ORDER BY id LIMIT 1`, [id, me])]);
+  return !first.rows.length || first.rows[0].agent_key === (await readDefaultAgent())?.key;
 }
 
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).
@@ -314,7 +324,7 @@ export async function sessionProjectContext(
       // 소속이 정해지지 않은 세션은 별도 프로젝트 본문이 없다. 실제 소유자의 대화가
       // 확인되면 역할도 같은 판에 넣어 기본 담당과 직접 지정한 담당의 전달 경로를 맞춘다.
       const state=!current ? await getSessionState(id) : null;
-      const role=state && state.owner===me && !state.incognito && !state.read_only
+      const role=(state ? state.owner===me && !state.incognito && !state.read_only : !current && isExternalExecutionSessionId(id))
         ? await roleForSession() : "";
       const {revision,text} = conversationGuide(guide,purpose,preferences,role);
       if (base.changed || revision !== knownGuideRevision) base.run_guide = {revision, body:text};

@@ -53,6 +53,7 @@
       "agent_memory_check",
       "agent_memory_feedback",
       "agent_memory_history",
+      "agent_default",
       "agent_memory_leader",
       "agent_memory_opinions",
       "agent_memory_pin",

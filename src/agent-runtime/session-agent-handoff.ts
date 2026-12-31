@@ -1,20 +1,42 @@
 // 담당 변경은 지금 저장하되, 기존 실행의 자격으로 다음 담당의 자료를 읽거나 원본 파일을 열게 하지 않는다.
-// 대기 정보에는 요청자·공개 범위의 지문과 이어 열 번호만 남긴다. 대화 본문과 개인 기억은 복사하지 않는다.
+// 대기 정보에는 요청자와 공개 범위(지문, 초대 명단, 프로젝트), 이어 열 번호만 남긴다. 대화 본문과 개인 기억은 복사하지 않는다.
 import { createHash } from "node:crypto";
-import { withTx, type Db } from "../db/client.js";
+import { itemsPool, withTx, type Db } from "../db/client.js";
 import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, reopenForAgent, rowToState, type SessionState } from "../sessions/session-state.js";
 import { convIdFromTranscriptPath } from "../sessions/conv-mapping.js";
+import { getMember } from "../org/store/members.js";
 import { getStored, workspace } from "./session-asset-access.js";
 
-export type AgentHandoff = { from: string | null; followedDefault?: true; audience: string; prepared?: string; emptySource?: string };
+/** viewers는 담당을 고를 때 대화를 볼 수 있던 사람을 가리는 재료다. 원래 담당으로 돌아갈 때 원본을 새로 보게 되는 사람이 있는지 견준다. */
+export type AgentHandoff = { from: string | null; followedDefault?: true; audience: string; viewers?: { invites: string[]; project: number | null }; prepared?: string; emptySource?: string };
 export { reopenForAgent };
-const changed = () => new HttpError(409, "담당을 고른 뒤 대화 또는 공개 범위가 바뀌었습니다. 원래 대화에서 담당과 공개 범위를 확인해 주세요.");
+const changed = () => new HttpError(409, "담당을 고른 뒤 대화가 바뀌었습니다. 원래 대화에서 담당을 다시 확인해 주세요.");
+const scopeRefusal = (message: string) => new HttpError(409, message, { body: { code: "handoff_scope" } });
+const scopeChanged = () => scopeRefusal("담당을 고른 뒤 초대, 프로젝트, 공개 설정 가운데 하나가 바뀌었습니다. 이전 담당으로 되돌리거나 바뀐 설정을 되돌린 뒤 다시 여세요.");
 
 export function agentAudience(s: SessionState): string {
   return createHash("sha256").update(JSON.stringify([workspace(), s.id, s.owner, [...new Set(s.invites)].sort(),
     s.project_id, s.project_src, s.write_vis, !!s.restrict_read, s.app_id, s.read_only, s.incognito])).digest("hex");
+}
+
+export const agentViewers = (s: SessionState) => ({ invites: [...new Set(s.invites)].sort(), project: s.project_id ?? null });
+
+/** 원래 담당으로 돌아갈 때 원본을 새로 보게 되는 사람이 있으면 무엇을 되돌려야 하는지 적어 거절한다. 나머지 변경은 되돌리기를 막지 않는다.
+ * 대화는 연 사람과 초대받은 사람이 보고, 초대받았어도 볼 수 없는 프로젝트의 대화는 보지 못한다(canAttach와 같은 기준).
+ * 이미 옮긴 사본을 잇는 되돌리기는 원본을 계속 숨기고, 빈 대화에는 보일 원본이 없다. */
+export async function checkOriginalViewers(s: SessionState, pending: AgentHandoff): Promise<void> {
+  const { viewers } = pending, guests = [...new Set(s.invites)].filter(m => m !== s.owner);
+  if (pending.prepared || pending.emptySource || !guests.length || !viewers && pending.audience === agentAudience(s)) return;
+  const names = async (ids: string[]) => (await Promise.all(ids.map(async m => (await getMember(m))?.display_name || m))).join(", ");
+  const added = guests.filter(m => !viewers?.invites.includes(m));
+  if (added.length) throw scopeRefusal(`초대받은 ${await names(added)} 님이 이전 대화 원본을 새로 보게 됩니다. 초대를 취소한 뒤 되돌리세요.`);
+  const before = viewers?.project;
+  if (!before || before === s.project_id) return;
+  const { hiddenProjects } = await import("../v6/visibility.js");
+  const kept = (await Promise.all(guests.map(async m => (await hiddenProjects(m)).ids.has(before) ? [m] : []))).flat();
+  if (kept.length) throw scopeRefusal(`이전 프로젝트를 볼 수 없던 ${await names(kept)} 님이 이전 대화 원본을 새로 보게 됩니다. 대화를 이전 프로젝트로 옮기거나 초대를 취소한 뒤 되돌리세요.`);
 }
 
 export async function agentHistory(s: SessionState, requester: string, dropped = false) {
@@ -22,7 +44,8 @@ export async function agentHistory(s: SessionState, requester: string, dropped =
   const pending = row?.applied.agentHandoff;
   if (pending) {
     if (s.owner !== requester || row?.memberId !== requester) throw new HttpError(403,"대화를 연 사람만 새 담당에게 문답을 넘길 수 있습니다.");
-    if (dropped || s.superseded_by || pending.audience !== agentAudience(s)) throw changed();
+    if (s.superseded_by) throw changed();
+    if (dropped || pending.audience !== agentAudience(s)) throw scopeChanged();
   }
   return { pending, hideOriginals: !!(pending || row?.applied.agentBoundary) };
 }
@@ -47,7 +70,7 @@ export async function requireAgentReady(session: string, requester?: string) {
 }
 
 // 담당 교체·복원·하네스 전환의 공통 잠금 순서다. 옛 실행의 마지막 보고나 초대 변경이 덮어쓴 번호를 쓰지 않는다.
-async function lockHistory(db: Db, id: string, owner: string, pending: AgentHandoff) {
+async function lockHistory(db: Db, id: string, owner: string, pending?: AgentHandoff) {
   const result = await db.query(`SELECT s.*, (SELECT conv_uuid FROM org_node_session_map m
       WHERE m.tenant_id=s.tenant_id AND m.box_id=s.id AND m.owner=s.owner) AS node_conversation
     FROM org_session_state s WHERE s.id=$1 AND s.tenant_id=$2 AND s.owner=$3 AND s.superseded_by IS NULL FOR UPDATE OF s`,
@@ -55,15 +78,15 @@ async function lockHistory(db: Db, id: string, owner: string, pending: AgentHand
   const row = result.rows[0];
   if (!row) throw changed();
   const s = rowToState(row);
-  if (pending.audience !== agentAudience(s)) throw changed();
+  if (pending && pending.audience !== agentAudience(s)) throw scopeChanged();
   const mapped = s.claude_session_id || row.node_conversation || convIdFromTranscriptPath(s.harness,s.transcript_path);
   return { s, mapped };
 }
 
-/** 인계를 취소할 때 이미 바꿔 둔 사본을 다른 파일로 바꿔치기하지 않는다. */
+/** 인계를 취소할 때 이미 바꿔 둔 사본을 다른 파일로 바꿔치기하지 않는다. 바뀐 공개 범위는 checkOriginalViewers가 따로 본다. */
 export async function confirmAgentUndo(db: Db, id: string, owner: string, pending: AgentHandoff) {
   if (!pending.prepared) return;
-  const {mapped}=await lockHistory(db,id,owner,pending);
+  const {mapped}=await lockHistory(db,id,owner);
   if (mapped!==pending.prepared) throw changed();
 }
 
@@ -82,16 +105,39 @@ export function confirmAgentCopy(original: SessionState, pending: AgentHandoff, 
 }
 
 // 실행기가 첫 발화 전에도 번호를 발급한다. 원본을 읽지 못했다는 이유만으로 새 대화를 만들면 안 된다.
-async function checkUnused(db: Db, s: SessionState, mapped: string | null) {
-  const busy = s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done";
+// reopened는 담당을 바꾼 뒤 새로 연 대화다. 요청이 모두 이력에 남으므로 이력과 기록으로만 가린다. 말 없이 켜 두기만 해도 정비가 «끝남»으로 적고(last_run_state, stop_note),
+// 빈 채로 껐다 켤 때마다 번호가 바뀌므로 그 둘만으로 쓴 대화라고 보지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다.
+async function checkUnused(db: Db, s: SessionState, mapped: string | null, reopened = false) {
+  const busy = !reopened && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
   if (busy || (await db.query(`SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$3
       AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3),$2)
-    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2
+    UNION ALL SELECT 1 FROM org_session_state WHERE $5::boolean AND tenant_id=$1 AND id=$2 AND last_prompt IS NOT NULL
+    UNION ALL SELECT 1 FROM org_session_outbox WHERE tenant_id=$1 AND session_id=$2 AND NOT ($5::boolean AND status='queued' AND attempts=0)
     UNION ALL SELECT 1 FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2
-      AND (conv_uuid IS DISTINCT FROM $4 OR continues IS NOT NULL)
-    UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND session_id IN ($2,$4) AND bytes>0 LIMIT 1`,
-    [workspace(),s.id,s.owner,mapped])).rowCount) throw new HttpError(409,
+      AND (conv_uuid IS DISTINCT FROM $4 AND NOT $5::boolean OR continues IS NOT NULL)
+    UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND bytes>0 AND (session_id IN ($2,$4)
+      OR $5::boolean AND session_id IN (SELECT conv_uuid FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2)) LIMIT 1`,
+    [workspace(),s.id,s.owner,mapped,reopened])).rowCount) throw new HttpError(409,
       "이 대화의 이전 기록을 확인할 수 없습니다. 이전 담당으로 되돌린 뒤 대화 기록을 확인해 주세요.");
+}
+
+/** 담당을 바꾼 뒤 새로 연 대화에서 아직 아무 말도 하지 않았나. 대화 파일이 없을 때 새 대화로 열어도 되는지 가린다.
+ * 읽기 전용과 비공개 대화는 요청을 이력에 남기지 않아 확인할 수 없으므로 아니라고 답한다. */
+export async function neverUsed(s: SessionState, mapped: string): Promise<boolean> {
+  if (s.read_only || s.incognito) return false;
+  try { await checkUnused(itemsPool, s, mapped, true); return true; } catch (e) { if (e instanceof HttpError) return false; throw e; }
+}
+
+/** 이어 열 대화가 문답만 옮겨 둔 사본이고 아직 그 사본으로 일한 적이 없나. 사본을 만든 뒤 시작한 요청이 없는지로 가린다.
+ * 읽기 전용과 비공개 대화는 요청을 이력에 남기지 않으므로, 담당 전환을 기다리는 동안이 아니면 아니라고 답한다. */
+export async function unopenedCopy(s: SessionState, resume: string | undefined, pending: AgentHandoff | undefined): Promise<boolean> {
+  if (!resume || s.harness !== "codex") return false;
+  if (pending) return true;
+  if (s.read_only || s.incognito) return false;
+  return !!(await itemsPool.query(`SELECT 1 FROM org_session_conv c WHERE c.tenant_id=$1 AND c.box_id=$2 AND c.conv_uuid=$3 AND c.whole IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM session_run r WHERE r.tenant_id=$1 AND r.owner=$4 AND r.started_at>c.first_seen
+        AND r.session_id=COALESCE((SELECT origin_id FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$4),$2))`,
+    [workspace(), s.id, resume, s.owner])).rowCount;
 }
 
 /** 빈 실행의 원본 번호는 그대로 보관하고 새 실행으로는 넘기지 않는다. */

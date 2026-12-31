@@ -14,6 +14,7 @@ test("같은 회원·대화 번호를 쓰는 두 웍스의 담당 조회와 갱�
       reads.push(tenant.slug);
       return {rows:[{agent_key:tenant.slug+"-"+reads.length}]};
     }
+    if (query.includes("FROM org_session_assets ")) return {rows:[]};
     if (query.includes("FROM org_runtime_config ")) return {rows:[{agent_record:false}]};
     throw Error("담당 조회 밖의 표를 읽었습니다.");
   });

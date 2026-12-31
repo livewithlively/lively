@@ -318,7 +318,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (w?.kind === "choice" && w.state === "open") return recordChoice(c, conv, run, w, { waitId: outId("w", w.id), optionIds: [], text: withFiles(req.payload) }, req.actorRef);
     const busy = run.state === "running" || run.state === "starting";
     if (busy && !d.executor.can.liveInput) {
-      const next = await newRun(c, conv, req, { ...req.payload, assignedAgent: req.payload.assignedAgent ?? run.agent?.key ?? run.asked_agent ?? undefined });
+      const next = await newRun(c, conv, req, { ...req.payload, assignedAgent: req.payload.assignedAgent ?? (run.asked_agent ? run.agent?.key ?? run.asked_agent : undefined) });
       return next.result.status === "accepted" ? { ...next, result: { status: "delivered", conversationId: ids.conversationId, runId: next.result.runId, how: "next" } } : next;
     }
     await st.addInput(c, run.id, "followup", withFiles(req.payload), req.payload.attachments ?? []);
@@ -599,7 +599,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const requestText = resume ? composeResume(inputs) : composePrompt({
       requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),eventId:run.source_event,
-      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id, pr.policy.agent.key), run.audience), ...own],
+      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id, pr.policy.agent.key, !run.asked_agent), run.audience), ...own],
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })), work: run.work ? { ...run.work, placed: !unplaced(run) } : null,
     });
     const instructions = resume && !run.relay?.answer ? "" : relayInstructions(run);

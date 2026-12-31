@@ -273,17 +273,27 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   return sendAs(sessionId, text, opts?.source, () => sendToNode(nodeId, sessionId, text, { harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk }));
 }
 
-/** 노드 세션에 말을 보낸다 — 보내도 되는 세션인지는 위 헬퍼(deliverPromptToNode)가 가른다. */
+/**
+ * 노드 세션에 말을 보낸다 — 보내도 되는 세션인지는 위 헬퍼(deliverPromptToNode)가 가른다.
+ *  컴퓨터에 보내기 전에 막힌 실패에는 nodeRpc 와 같은 «안 갔다»(sent=false)를 새긴다. 부르는 쪽은 이 표식이 있는 말만 다시 보낸다.
+ */
 export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { harnessKey?: string; createdStamp?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
-  const { nodeRpc, nodeSessionHarness } = await import("../node/registry.js");
-  const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
-  const { injectPrompt } = await import("../node/session-inject.js");
-  return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) },
-    () => withNodeSend(nodeId, () => acceptPrompt(sessionId, async () => {
-      if (opts.firstPromptTrustOk === undefined) {
-        await injectPrompt(sessionId, text, { harness: harnessKey, nodeId });
-      } else {
-        await nodeRpc(nodeId, "injectFirstPrompt", { id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk });
-      }
-    })));
+  let handed = false;
+  try {
+    const { nodeRpc, nodeSessionHarness } = await import("../node/registry.js");
+    const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
+    const { injectPrompt } = await import("../node/session-inject.js");
+    return await deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) },
+      () => withNodeSend(nodeId, () => acceptPrompt(sessionId, async () => {
+        handed = true;
+        if (opts.firstPromptTrustOk === undefined) {
+          await injectPrompt(sessionId, text, { harness: harnessKey, nodeId });
+        } else {
+          await nodeRpc(nodeId, "injectFirstPrompt", { id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk });
+        }
+      })));
+  } catch (e) {
+    if (!handed && e instanceof Error) Object.assign(e, { sent: false });
+    throw e;
+  }
 }

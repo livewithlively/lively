@@ -38,6 +38,7 @@
 //   S4 정해 둔 때 없는 리듬의 정기 행(옛 판이 맞춘 것)은 돌리지 않고 끈다   S5 신호가 설정 고장(없는 에이전트)으로 실패해도 그 스레드에 한 줄
 //   R4 답 보내기 잡기는 임대 — 보내는 동안 replied_at 은 비고 임대가 앞에 있다 · 보낸 뒤 replied_at · 죽은 잡기는 임대가 끝나면 다시 보낸다
 //   G11 담당이 정한 기간 · 제외일 · 하루 횟수 → 거름 · 안내(신호면 그 스레드에) · 새 실행 없음 · 관리자가 다리를 다시 저장해도 남는다
+//   G12 하루 횟수는 규칙마다 센다 — 앞 규칙을 지우거나 순서를 바꿔도 다른 규칙의 횟수를 물려받지 않고 자기 횟수는 이어 센다 · 식별자가 없는 앞 기록은 차례로 센다
 //   S1' 리듬의 시간 상한(timeout_min)이 작업에 실린다 · S3' 신호가 거절되면 그 스레드에 한 줄
 import "../../../scripts/test-apps-root.mjs";
 import "../../../scripts/test-tmux-isolation.mjs";
@@ -533,6 +534,37 @@ try {
   await cap("org_bridge_set").handler({ id: "ab", agent_routes: edited.map(r => ({ agent: r.agent_key, match: r.match, routine: r.routine, external: r.external, enabled: r.enabled })) }, admin); const again = await agentRoutesOf("ab");
   chk("G11 관리자가 다리를 다시 저장해도 정한 횟수가 남고, 지운 줄의 것은 다른 줄에 붙지 않는다",
     moved.length === 2 && moved[0].rule?.daily_limit === 3 && moved[1].rule === undefined && edited[0].rule?.daily_limit === 3 && edited[1].rule === undefined && edited[2].rule === undefined && again[0].rule?.daily_limit === 3, { moved, edited, again });
+
+  // G12 하루 횟수는 차례가 아니라 규칙마다 센다(#6933) — 같은 담당의 규칙 둘. 앞 규칙만 «급한» 이 든 글을 받는다.
+  {
+    const front = { agent: "ab-main", match: { on: "mention", places: ["C0ROUTE01"], text_has: "급한" } }, back = { agent: "ab-main", match: { on: "mention", places: ["C0ROUTE01"] } };
+    const order = (...list) => cap("org_bridge_set").handler({ id: "ab", agent_routes: list }, admin), backSeq = async () => (await agentRoutesOf("ab")).find(r => !r.match.text_has).seq;
+    const call = async (thread, text = "오늘 할 일?") => { const p = place({ thread_ts: thread, text }); return fwd(await routeFor("ab", p), member("U_MATE"), p); };
+    const began = (o) => /^forwarded:agent:ab-main:/.test(o ?? ""), full = (o) => /^filtered:.*하루 실행 한도/.test(o ?? "");
+    await order(front, back); await ruled(await backSeq(), { daily_limit: 2 });
+    const urgent = [await call("508.1", "급한 일"), await call("508.2", "급한 일 하나 더")];
+    await order(back);
+    const first = await call("508.3");
+    chk("G12 앞 규칙을 지워 차례가 당겨져도 그 규칙이 쓴 횟수를 물려받지 않는다", urgent.every(began) && await backSeq() === 1 && began(first), { urgent, first });
+    await order(front, back);
+    const second = await call("508.4"), third = await call("508.5"), other = await call("508.6", "급한 일 또");
+    chk("G12 차례가 바뀌어도 자기가 쓴 횟수는 이어 센다 — 한도보다 더 시작하지 않는다", await backSeq() === 2 && began(second) && full(third) && began(other), { second, third, other });
+    await order(back, front);
+    const swapped = await call("508.7");
+    await order({ ...back, match: { ...back.match, places: ["C0ROUTE01", "C0PRIV001"] } }, front);
+    const edited = await call("508.8");
+    chk("G12 두 규칙의 순서를 맞바꾸고 받는 채널을 고쳐도 횟수가 0이 되지 않는다", full(swapped) && full(edited), { swapped, edited, routes: await agentRoutesOf("ab") });
+    //  식별자를 적기 전의 기록은 종전처럼 차례와 담당으로 센다.
+    await order(back); await ruled(1, { daily_limit: 4 });
+    await sql("INSERT INTO org_bridge_agent_run(run_id, bridge_id, agent_key, channel, thread_ts, sender, route_seq, replied_at) VALUES (920001,'ab','ab-main','C0ROUTE01','508.9','U_X',1,now()), (920002,'ab','ab-main','C0ROUTE01','508.9','U_X',2,now())");
+    const older = await call("508.10"), done12 = await call("508.11");
+    chk("G12 식별자가 없는 앞 기록은 차례와 담당으로 센다", began(older) && full(done12), { older, done12 });
+    //  배포 중에는 새 판이 칸을 만들기 전의 표로 먼저 돈다 — 그때도 받은 글과 답할 자리를 잃지 않는다.
+    await ruled(1, null); await sql("ALTER TABLE org_bridge_agent_route DROP COLUMN uid"); await sql("ALTER TABLE org_bridge_agent_run DROP COLUMN route_uid");
+    const early = await call("508.12"), place12 = (await sql("SELECT route_seq FROM org_bridge_agent_run WHERE thread_ts='508.12'"))[0];
+    chk("G12 새 칸이 없는 표에서도 넘기고 답할 자리를 적는다", began(early) && place12?.route_seq === 1, { early, place12 });
+    await sql("ALTER TABLE org_bridge_agent_run ADD COLUMN route_uid TEXT"); await sql("ALTER TABLE org_bridge_agent_route ADD COLUMN uid TEXT NOT NULL DEFAULT gen_random_uuid()::text");
+  }
   await cap("org_bridge_set").handler({ id: "ab", agent_routes: routes }, admin);
 
   // ── C1 다리를 끄면 아직 보내지 않은 답을 닫는다 ──

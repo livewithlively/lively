@@ -186,10 +186,6 @@ export default function routes(world) {
       { name: 'model', label: '모델', kind: 'select', choices: ['', 'fable', 'opus', 'sonnet', 'haiku'], hint: '' },
       { name: 'effort', label: '생각할 정도', kind: 'select', choices: ['', 'low', 'medium', 'high', 'xhigh', 'max'], hint: '' },
     ] },
-    { key: 'agent_inject', label: '항상 켜 둔 AI에게 지시 보내기', system: false, params: [
-      { name: 'session', label: '보낼 AI', kind: 'session', hint: '' },
-      { name: 'prompt', label: '지시 내용', kind: 'textarea', hint: '' },
-    ] },
     { key: 'connector_sync', label: '외부 자료 가져오기', system: false, params: [{ name: 'system', label: '가져올 서비스', kind: 'system', hint: '' }] },
   ];
 

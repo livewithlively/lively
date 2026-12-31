@@ -98,11 +98,11 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
     CREATE TABLE IF NOT EXISTS agent_default(
       id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       agent_id BIGINT NOT NULL REFERENCES agent(id),
-      source TEXT NOT NULL,                  -- created = 기본 에이전트로 새로 만들었다 · onboarding = 팀 온보딩이 만든 에이전트를 그대로 쓴다
+      source TEXT NOT NULL,                  -- created = 기본 에이전트로 새로 만들었다 · onboarding = 팀 온보딩이 만든 에이전트를 그대로 쓴다 · chosen = 관리자가 골랐다
       change_request_id BIGINT,              -- 만들어진 변경안(누가 · 왜)
       set_by TEXT NOT NULL,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
-    ${ensureCheck("agent_default", { agent_default_source_chk: "source IN ('created','onboarding')" })}
+    ${redefineCheck("agent_default", "agent_default_source_chk", "source IN ('created','onboarding','chosen')")}
     -- 일반 구성원과 같은 기본 도구를 쓰는지는 모든 에이전트의 설정이 됐다(#6818 — agent.like_member). 이 칸은 앞 판의 게이트웨이가 읽는 자리라 함께 맞춰 둔다(service agent_change).
     ALTER TABLE agent_default ADD COLUMN IF NOT EXISTS like_member BOOLEAN NOT NULL DEFAULT true;
     -- 기본 에이전트에게 꺼 둔 것을 옮긴다. 새 칸을 아직 정하지 않았을 때만이라 다시 돌아도 바뀌는 것이 없다.

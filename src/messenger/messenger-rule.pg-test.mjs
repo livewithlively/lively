@@ -10,12 +10,12 @@ await flowTest("mrule", async ({ chk, slack, rt, owner, T1, W1, connectRuntime, 
   const zone = await withTenant(T1, () => orgTimezone()), day = (ms) => new Date(Date.now() + ms).toLocaleDateString("sv-SE", { timeZone: zone }), today = [day(0), day(600_000)].filter((d, i, a) => a.indexOf(d) === i);
   await owner("INSERT INTO agent(tenant_id,key,name,sponsor_member,created_by,stage) VALUES ($1,'editor','편집','u1','u1','working'),($1,'wide','다른 담당','u1','u1','working')", [W1]);
   // 배포 중에는 새 판이 새 칸을 만들기 전의 표로 먼저 돈다 — 그때도 받은 글을 잃지 않는다.
-  await owner("ALTER TABLE org_messenger_inbox DROP COLUMN agent_key, DROP COLUMN route_seq"); await owner("ALTER TABLE org_bridge_agent_route DROP COLUMN rule");
+  await owner("ALTER TABLE org_messenger_inbox DROP COLUMN agent_key, DROP COLUMN route_seq, DROP COLUMN IF EXISTS route_uid"); await owner("ALTER TABLE org_bridge_agent_route DROP COLUMN rule, DROP COLUMN IF EXISTS uid");
   await owner("INSERT INTO org_bridge_agent_route(tenant_id,bridge_id,seq,agent_key,match) VALUES ($1,'liv',1,'editor','{\"on\":\"mention\"}')", [W1]);
   await mention("U0000001", "안녕하세요", { id: "EvOld1" }); await waitReq(1);
   chk("R0 새 칸이 없는 표에서도 요청을 받는다", rt.of(T1).at(-1)?.payload.agentKey === "editor", rt.of(T1));
   await rt.emit(T1, "r1", "completed", done("끝")); await quiet();
-  await owner("ALTER TABLE org_messenger_inbox ADD COLUMN agent_key TEXT, ADD COLUMN route_seq INT"); await owner("ALTER TABLE org_bridge_agent_route ADD COLUMN rule JSONB");
+  await owner("ALTER TABLE org_messenger_inbox ADD COLUMN agent_key TEXT, ADD COLUMN route_seq INT, ADD COLUMN route_uid TEXT"); await owner("ALTER TABLE org_bridge_agent_route ADD COLUMN rule JSONB, ADD COLUMN uid TEXT NOT NULL DEFAULT gen_random_uuid()::text");
   /** 앞의 좁은 규칙(편집)과 뒤의 넓은 규칙(다른 담당), 봇 글로 시작하는 업무 하나. rule 은 앞 규칙과 업무에 붙인다. */
   const route = async (rule) => {
     await owner("DELETE FROM org_bridge_agent_route WHERE tenant_id=$1", [W1]); await owner("DELETE FROM org_messenger_inbox WHERE tenant_id=$1", [W1]);
@@ -44,6 +44,14 @@ await flowTest("mrule", async ({ chk, slack, rt, owner, T1, W1, connectRuntime, 
 
   { await route({ daily_limit: 1 }); const n = asked(); await Promise.all(["EvB1", "EvB2", "EvB3"].map((id, i) => mention(i ? "U0000002" : "U0000001", "정리해 줘", { id }))); for (const id of ["EvB1", "EvB2", "EvB3"]) await outcome(id); await quiet();
     chk("R5 함께 온 글도 횟수를 넘겨 시작하지 않는다", asked() === n + 1, asked() - n); await close(); }
+
+  { const { setAgentRoutes } = await dist("org/bridge/agent.js"), front = { agent: "editor", match: { on: "mention", text_has: "급한" } }, back = { agent: "editor", match: { on: "mention" } };
+    const order = (...list) => withTenant(T1, () => setAgentRoutes("liv", list, "boss")), send = async (id, text) => { await mention("U0000001", text, { id }); const o = await outcome(id); await close(); return o; };
+    await route(null); await order(front, back); await owner("UPDATE org_bridge_agent_route SET rule='{\"daily_limit\":1}' WHERE tenant_id=$1 AND seq=2", [W1]);
+    const urgent = [await send("EvM1", "급한 일"), await send("EvM2", "급한 일 하나 더")]; await order(back); const first = await send("EvM3", "정리해 줘");
+    chk("R7 앞 규칙을 지워 차례가 당겨져도 그 규칙이 쓴 횟수를 물려받지 않는다", [...urgent, first].every((o) => o.startsWith("run:")), [urgent, first]);
+    await order(front, back); const more = await send("EvM4", "하나 더 정리해 줘"), other = await send("EvM5", "급한 일 또");
+    chk("R7 차례가 바뀌어도 자기가 쓴 횟수는 이어 센다 — 한도보다 더 시작하지 않는다", more.startsWith("filtered:") && other.startsWith("run:"), [more, other]); }
 
   { await route(null); const n = asked(); await mention("U0000001", "정리해 줘", { id: "EvN1" }); await waitReq(n + 1);
     chk("R6 정한 것이 없는 종전 규칙은 그대로 받는다", rt.of(T1).at(-1)?.payload.agentKey === "editor", rt.of(T1).at(-1)?.payload); await close(); }

@@ -6018,6 +6018,17 @@
   "input_hash": "39b94e21a01f862f"
  },
  {
+  "name": "agent_default",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/default-agent",
+   "POST /api/ui/record/default-agent"
+  ],
+  "input_hash": "e47132fdb56c976a"
+ },
+ {
   "name": "agent_memory_leader",
   "scope": "admin",
   "mcp": false,
@@ -7456,7 +7467,7 @@
   "rest": [
    "POST /api/ui/record/principles/:id/retire"
   ],
-  "input_hash": "9a3fee9cdc7646b3"
+  "input_hash": "1baab2d98384c6ba"
  },
  {
   "name": "change_review",
