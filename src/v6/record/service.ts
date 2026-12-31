@@ -1,9 +1,10 @@
-// 에이전트 기록 서비스(#5827) — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 «행위 하나 = 호출 하나 = 트랜잭션 하나» 로 읽고 쓴다.
+// 에이전트 기록 서비스(#5827) — 목적 · 지표 · 결정 · 질문 · 검토를 «행위 하나 = 호출 하나 = 트랜잭션 하나» 로 읽고 쓴다.
 //  표는 v6/schema/record.ts. 도구(능력)는 capabilities/record.ts 가 이 서비스의 call() 을 부른다.
 //
 // ── 규칙(전부 이 층에서 지킨다 — 어느 표면으로 들어오든 같다) ─────────────────────────────────────
-//  · 바로 적는 것(결정 · 결과 · 근거 · 질문 · 관측 · 검토 · 새 지표)과 변경안으로 내는 것(목적 · 목표치 · 계산법 · 지표 연결 · 경계 ·
-//    결정권 · 믿음의 판 · 원칙 · 에이전트의 역할과 단계)을 가른다. 다스려지는 상태가 바뀌는 길은 applyChange 하나이고, 반영마다 판(state_release)이 오른다.
+//  · 바로 적는 것(결정 · 결과 · 질문과 답 · 관측 · 검토 · 새 지표)과 변경안으로 내는 것(목적 · 목표치 · 계산법 · 지표 연결 · 경계 ·
+//    결정권 · 에이전트의 역할과 단계)을 가른다. 다스려지는 상태가 바뀌는 길은 applyChange 하나이고, 반영마다 판(state_release)이 오른다.
+//  · 믿음과 에이전트의 원칙은 새로 적지 않는다(#6933) — 배운 것은 에이전트의 기억에 둔다. 옛 기록은 읽고, 대기 중이던 변경안은 그대로 판정한다.
 //  · 판정은 사람의 손이거나 결정권 표다. 세션의 AI 는 승인하지 못한다(예외: 결정권 표에 승인 주체로 적힌 «다른» 에이전트).
 //  · 결정권은 유형마다 네 층 — forbidden | pre_approval | post_review | sole. 표에 없는 유형은 사전 승인 + 책임자(닫힌 기본값).
 //  · 에이전트는 자기 목적 · 자기를 재는 잣대 · 자기 권한을 스스로 확정하지 못한다(NEVER_SOLE).
@@ -217,13 +218,6 @@ export const maxRelease = async (q: Q): Promise<number | null> => num((await q.o
 //  대상은 구성원이거나 팀이다(코어의 knowledge_member · source_member 와 같은 꼴 — 팀이면 team_member 로 푼다).
 const subjectSql = (kindCol: string, idCol: string, p: number): string =>
   `((${kindCol}='member' AND ${idCol}=$${p}::text) OR (${kindCol}='team' AND EXISTS (SELECT 1 FROM team_member tm WHERE tm.team_id::text=${idCol} AND tm.member_id=$${p}::text)))`;
-//  자료(source)는 코어의 표 그대로 본다(v6/source-store sourceVisSql 과 같은 조건): visibility 가 'members' 면 source_member 에 그 구성원(또는 그 구성원의 팀)이 있어야 한다.
-export async function canSeeSource(q: Q, c: RecordCtx, sourceId: unknown): Promise<boolean> {
-  const s = await q.one(`SELECT visibility FROM source WHERE id=$1`, [sourceId]);
-  if (!s) return false;
-  if (c.src_all || s.visibility !== "members") return true;
-  return !!(await q.one(`SELECT 1 FROM source_member sm WHERE sm.source_id=$1 AND ${subjectSql("sm.subject_kind", "sm.member_id", 2)}`, [sourceId, c.member]));
-}
 //  #5827 1단계 — 에이전트가 주인인 목적은 그 에이전트(구성원)가 늘 본다. 에이전트는 자기 신원으로 일하는데, 사람이 목적을 members 로 내면 대상은 낸 사람뿐이라
 //   에이전트가 자기 목적 · 거기 딸린 결정을 못 읽었다(격리 리뷰 R4 F2). 칸이 아직 없는 롤 창은 to_jsonb 가 null 을 준다(아무도 더해지지 않는다).
 const ownerAgentSql = (kind: string, alias: string, p: number): string => (kind === "goal"
@@ -349,6 +343,31 @@ export async function insWithOptional(q: Q, table: string, row: Row, optional: R
   return q.ins(table, Object.keys(extra).length ? { ...row, ...extra } : row);
 }
 
+/** 길면 자르고 줄였다고 밝힌다(전문은 원래 자리에 있다). */
+export const clip = (text: unknown, max: number): string => { const t = String(text ?? "").trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
+/**
+ * 사람이 에이전트의 결정을 뒤집은 이유를 그 에이전트의 피드백으로 남긴다 — 다음 실행에 한 번 전한다. 판정과 같은 트랜잭션이다.
+ *  판정한 쪽이 사람이 아니거나 이유가 없으면, 사람이 대화에서 낸 결정이면 남기지 않는다. 같은 결정에 같은 글은 한 번만 남긴다.
+ */
+export async function tellOverride(q: Q, c: RecordCtx, d: Row | null, by: string, what: string, why: unknown): Promise<boolean> {
+  if (c.agent || !c.member || by !== String(c.member) || !d?.agent_id || d.steered_by || !String(why ?? "").trim()) return false;
+  const body = clip(`결정 «${clip(d.title, 200)}» — ${what}\n이유: ${String(why).trim()}`, FEEDBACK_MAX);
+  if (await q.one(`SELECT 1 AS x FROM agent_feedback f WHERE f.agent_id=$1 AND f.body_md=$2 AND to_jsonb(f)->>'decision_id'=$3::text`, [d.agent_id, body, d.id])) return false;
+  //  표를 고치기 전에도 판정은 된다. 그때는 어느 결정인지 적을 칸이 없어 공개범위를 걸 수 없으므로, 볼 사람을 정해 둔 목적의 결정이면 남기지 않는다.
+  const linked = await hasColumn(q, "agent_feedback", "decision_id");
+  if (!linked && (await q.one(`SELECT 1 AS x FROM goal WHERE id=$1 AND visibility='members'`, [d.goal_id ?? null]))) return false;
+  await insWithOptional(q, "agent_feedback", { agent_id: d.agent_id, author_member: by, body_md: body, created_at: c.now }, linked ? { decision_id: d.id } : {});
+  return true;
+}
+
+/** 뒤에 더한 칸이 DB 에 있나 — 새 서버가 먼저 뜨고 표를 고치기까지(롤 창)는 없다. */
+export const hasColumn = async (q: Q, table: string, col: string): Promise<boolean> =>
+  !!(await q.one(`SELECT 1 AS x FROM pg_attribute WHERE attrelid=to_regclass($1) AND attname=$2 AND NOT attisdropped`, [table, col]));
+/** 그 칸 없이는 적을 수 없는 기록 — 아직 없으면 «준비 중» 으로 알린다. */
+export async function needColumn(q: Q, table: string, col: string): Promise<void> {
+  if (!(await hasColumn(q, table, col))) throw new HttpError(503, "새 버전을 적용하는 중이라 지금은 저장할 수 없습니다. 잠시 뒤 다시 시도해 주세요.", { body: { code: "not_ready" } });
+}
+
 /** 이 변경이 «기본 에이전트의 요청 관계에 바깥 사람을 더하는 것» 하나뿐인가 — 다른 칸을 함께 고치거나, 다른 에이전트이거나, 있던 관계를 빼면 아니다. */
 async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefined): Promise<boolean> {
   const patch = payload?.patch as Row | undefined;
@@ -433,8 +452,8 @@ export async function review(q: Q, c: RecordCtx, cr: Row, { action, by, note, ed
       const cand = await q.upd("belief_candidate", { id: p.candidate_id }, { status: "rejected", decided_by: by, decided_at: c.now, decision_reason: note, change_request_id: cr.id });
       if (cr.kind === "belief_add" && cand) await q.upd("belief", { id: cand.belief_id }, { status: "deprecated" });
     } else if (cr.kind === "decision_approval") {
-      await q.upd("decision", { id: cr.target_id }, { status: "rejected", overridden: true, override_reason_md: note, approver: by, updated_at: c.now });
-      next = `사람이 제안을 받아들이지 않은 이유는 이 회사의 판단 기준이다. belief_propose {origin:'human_override', origin_ref:'decision:${cr.target_id}'} 로 후보를 남긴다`;
+      const d = await q.upd("decision", { id: cr.target_id }, { status: "rejected", overridden: true, override_reason_md: note, approver: by, updated_at: c.now });
+      if (await tellOverride(q, c, d, by, "승인하지 않았습니다.", note)) next = "이유를 에이전트의 다음 실행에 전한다";
     } else if (cr.kind === "goal_propose") {
       await q.upd("goal", { id: cr.target_id }, { status: "dropped", close_note: note, updated_at: c.now });
     }
@@ -527,7 +546,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       for (const m of (p.measures_drop ?? []) as Row[]) await q.upd("goal_measure", { id: m.id }, { status: "dropped", dropped_note: m.note, change_request_id: cr.id });
       for (const l of (p.links_add ?? []) as Row[]) {
         if (l.measure_id != null) await assertOwned(q, "goal_measure", [l.measure_id], "goal_id = $2", [l.to_goal_id], "위쪽 목적의 지표(goal_measure)");
-        await q.ins("goal_link", { from_goal_id: g.id, to_goal_id: l.to_goal_id, kind: l.kind, measure_id: l.measure_id, belief_id: l.belief_id, created_at: now });
+        await insWithOptional(q, "goal_link", { from_goal_id: g.id, to_goal_id: l.to_goal_id, kind: l.kind, measure_id: l.measure_id, belief_id: l.belief_id, created_at: now }, { basis_md: l.basis_md });
       }
       if (g.status === "proposed") {      // 처음 제안이 고친 내용으로 확정됐다 → 대기 중이던 처음 제안의 변경안을 닫는다
         await q.upd("goal", { id: g.id }, { status: "active", agreed_at: now });
@@ -552,7 +571,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       out.metric_def_id = nd.id; msg = `지표 ${quote((await q.one(`SELECT label FROM metric WHERE id=$1`, [p.metric_id]))?.label)} 의 계산법을 바꿈`; break;
     }
     case "metric_link_change": {
-      for (const l of (p.add ?? []) as Row[]) await q.ins("metric_link", { ...pick(l, ["from_metric_id", "to_metric_id", "kind", "formula", "belief_id", "expected_lag_days"]), change_request_id: cr.id, created_at: now });
+      for (const l of (p.add ?? []) as Row[]) await insWithOptional(q, "metric_link", { ...pick(l, ["from_metric_id", "to_metric_id", "kind", "formula", "belief_id", "expected_lag_days"]), change_request_id: cr.id, created_at: now }, { basis_md: l.basis_md });
       for (const id of (p.retire ?? []) as unknown[]) await q.upd("metric_link", { id }, { status: "retired", change_request_id: cr.id });
       msg = "지표 사이의 연결을 고침"; break;
     }
@@ -643,6 +662,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
           if (Number(o.seq) !== Number(edits.choose_seq)) await q.upd("decision_option", { id: o.id }, { chosen: false });
         await q.upd("decision_option", { id: opt.id }, { chosen: true, rejected_reason_md: null });
         Object.assign(patch, { overridden: true, override_reason_md: edits.reason, chosen_md: opt.label });
+        await tellOverride(q, c, d, by, `제안 대신 다른 선택지(«${clip(opt.label, 200)}»)를 골랐습니다.`, edits.reason);
       }
       await q.upd("decision", { id: d.id }, patch);
       msg = `결정을 승인${edits.choose_seq ? "(다른 선택지로)" : ""} — ${quote(d.title)}`; break;

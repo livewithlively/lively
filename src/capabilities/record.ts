@@ -12,7 +12,7 @@ import { HttpError } from "./rest-util.js";
 import { addRecordSpecs, RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
-import { opinionsToAnswer } from "./knowledge/memory.js";
+import { memoryScopeOf, opinionsToAnswer } from "./knowledge/memory.js";
 import { call, allowInputs } from "../v6/record/index.js";
 import { addRecordTables, recordDefinition, type Def } from "../v6/record/service.js";
 import { dataPolicy } from "../db/app-data.js";
@@ -86,7 +86,7 @@ function capOf(spec: RecordToolSpec): Capability {
     name: spec.name,
     title: spec.title,
     description: spec.description,
-    scope: spec.tool === "agent_connection_set" ? "admin" : "memory",
+    scope: spec.admin ? "admin" : "memory",
     mutates: spec.kind === "write",
     input: spec.input,
     strictInput: true,
@@ -116,6 +116,11 @@ function capOf(spec: RecordToolSpec): Capability {
             throw new HttpError(403, "사람이 화면에서 연결을 확인해 주세요.");
           if (!permits(user, "memory", { perm: "pipeline", level: spec.tool === "agent_retirement" ? "read" : "write" }))
             throw new HttpError(403, "이 연결을 확인하거나 바꿀 권한이 없습니다.");
+        }
+        //  고정 기억은 본인의 독립 실행에만 싣는다(대화 상대의 개인 기억은 시작 글이 따로 싣는다).
+        if (user.run && (spec.tool === "agent_brief" || (spec.tool === "decision_record" && input?.state === "final"))) {
+          const memory = await memoryScopeOf(user, ctx);
+          if (memory && !memory.personal) actor.memory = memory;
         }
         const out = await call(spec.tool, actor, input ?? {});
         //  답하는 법은 시작 글에 이미 있으면 건수만 준다.

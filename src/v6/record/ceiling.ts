@@ -102,13 +102,13 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], off: [] as string[], forbid: [] as string[] }), liveGrants(run), defaultsOf(agent, run, only)]);
   const [applications,products]=await Promise.all([workApplications(String(agent.key),run,only),productChoices(String(agent.key))]);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
-  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
+  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name)), managers = new Set(RECORD_TOOL_SPECS.filter((s) => s.admin).map((s) => s.name));   // 관리자가 직접 하는 일은 싣지 않는다
   const off = new Set([...agentRules.off, ...personRules.off, ...toolsOffOf(agent)]), shared = [...byDefault.shared].filter((t) => !off.has(t));
   const hands = [...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), ...[...byDefault.own].filter((t) => !off.has(t)), ...agentRules.on, ...personRules.on].map(currentToolName).filter((t) => can.has(t))
     .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)].map(currentToolName)));
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
-  const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
+  const base = new Set<string>([...records.filter((t) => !managers.has(t) && (!personal || reads.has(t))), ...ALWAYS_TOOLS,
     ...applications.flatMap(a=>a.tools.filter(t=>!off.has(t.name)).map(t=>t.name)),
     ...hands.filter((t) => !held(t)), ...shared, ...confirm,
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);

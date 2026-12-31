@@ -70,10 +70,10 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "team_create", "team_update", "team_delete", "team_set_members",
     //  수집 설정 조회 — 종전 scope(context)만 가진 사람도 보던 것이라 «맥락» 보기로 둔다(«수집 · 증류» 로 올리면 그 사람이 잃는다).
     "member_ai_connectors",
-    //  에이전트 기록(#5827) — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토. 팀이 쌓는 내용이다(판정 · 확정이 사람의 화면에서만 되는 것은 권한이 아니라 표면 판정이다 — record-identity.ts).
+    //  에이전트 기록(#5827) — 목적 · 지표 · 결정 · 질문 · 검토. 팀이 쌓는 내용이다(판정 · 확정이 사람의 화면에서만 되는 것은 권한이 아니라 표면 판정이다 — record-identity.ts).
     "agent_brief", "record_due", "goal_get", "metric_get", "decision_get", "decision_list", "belief_find", "belief_get", "change_get", "review_get",
-    "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "belief_evidence_add", "belief_evidence_mark", "question_raise",
-    "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "belief_propose", "principle_propose", "right_propose",
+    "record_resolve", "agent_list", "decision_record", "decision_update", "outcome_record", "question_raise",
+    "metric_define", "metric_point_record", "review_record", "goal_propose", "metric_propose", "right_propose",
     "boundary_propose", "agent_define", "agent_duties", "agent_duty_preview", "agent_duty_set", "change_withdraw", "change_review", "record_inbox", "agent_overview", "agent_exposure", "review_confirm", "assessment_add",
     "question_answer", "metric_def_audit", "feedback_add", "record_goals", "agent_run_now",
     //  계획(#5975) — 주기 · 계획 항목 · 실행 매핑 · 스크럼 · 회고. 팀이 쌓는 내용이다(누가 무엇을 고치는지는 핸들러가 본다 — apps/builtin/agile/server/plan.ts).
@@ -159,7 +159,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
     "run_settings_set",
-    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set",
+    "agent_memory_leader", "agent_app_tools", "agent_app_tools_set", "agent_connection_set", "principle_retire",
     "org_github_app_register",
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",
