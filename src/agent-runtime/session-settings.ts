@@ -6,7 +6,7 @@ import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
 import { restoreKey, restoreSerial } from "../terminal/restore-line.js";
-import { agentAudience, confirmAgentUndo } from "./session-agent-handoff.js";
+import { agentAudience, agentViewers, checkOriginalViewers, confirmAgentUndo } from "./session-agent-handoff.js";
 import { getMember } from "../org/store/members.js";
 import { appInstallations } from "../org/store/apps.js";
 import { supportsSessionCredentials } from "../org/store/tokens.js";
@@ -222,6 +222,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
   if (fixed && !choice.usable || old?.appId || old && old.memberId!==member ||
       (old?.ended || initial?.exited_at) && (!undo || !initial || user.sessionCredential || user.run || user.appId ||
         user.appServer || user.entrustedBy || user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface")) throw denied();
+  if (undo && initial) await checkOriginalViewers(initial,pending);
   // 대화 설정이 도입되기 전에 열린 세션도 복원할 파일이 있으면 담당이 바뀌었음을 저장한다.
   const previous=old ? old.agentKey : priorFixed ?? (initial ? await effectiveSessionAgentOf(id,member) : null);
   // 문답을 다른 하네스에 옮긴 직후에는 원래 실행 설정이 보관 중이다. 담당만 되돌리고
@@ -243,6 +244,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
       const {lockAgentChange}=await import("./session-ledger.js");
       if (!await lockAgentChange(db,id,member)) throw new HttpError(409,"보내는 중이거나 진행 중인 요청이 있습니다. 답변을 마친 뒤 담당을 바꿔 주세요.",{body:{code:"agent_busy"}});
       if (undo) {
+        if (initial && agentAudience(rowToState(state))!==agentAudience(initial)) throw stale();
         // 문답을 이미 옮겼다면 그 사본만 잇는다. 예전 실행 기록이나 다른 대화가 후보로 섞이면 안 된다.
         if (pending.prepared) {
           await confirmAgentUndo(db,id,member,pending);
@@ -252,7 +254,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
         delete row.applied.agentHandoff;
       } else {
         if (!supportsSessionIsolation(row.harness)) throw new HttpError(409,"이 실행 도구에서는 문답만 이어갈 수 없습니다. 새 세션에서 담당을 골라 주세요.");
-        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),
+        row.applied.agentHandoff=pending ?? {from:previous,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state)),
           ...(!priorFixed ? {followedDefault:true} : {})};
       }
     }

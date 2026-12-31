@@ -1,20 +1,42 @@
 // 담당 변경은 지금 저장하되, 기존 실행의 자격으로 다음 담당의 자료를 읽거나 원본 파일을 열게 하지 않는다.
-// 대기 정보에는 요청자·공개 범위의 지문과 이어 열 번호만 남긴다. 대화 본문과 개인 기억은 복사하지 않는다.
+// 대기 정보에는 요청자와 공개 범위(지문, 초대 명단, 프로젝트), 이어 열 번호만 남긴다. 대화 본문과 개인 기억은 복사하지 않는다.
 import { createHash } from "node:crypto";
 import { withTx, type Db } from "../db/client.js";
 import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, reopenForAgent, rowToState, type SessionState } from "../sessions/session-state.js";
 import { convIdFromTranscriptPath } from "../sessions/conv-mapping.js";
+import { getMember } from "../org/store/members.js";
 import { getStored, workspace } from "./session-asset-access.js";
 
-export type AgentHandoff = { from: string | null; followedDefault?: true; audience: string; prepared?: string; emptySource?: string };
+/** viewers는 담당을 고를 때 대화를 볼 수 있던 사람을 가리는 재료다. 원래 담당으로 돌아갈 때 원본을 새로 보게 되는 사람이 있는지 견준다. */
+export type AgentHandoff = { from: string | null; followedDefault?: true; audience: string; viewers?: { invites: string[]; project: number | null }; prepared?: string; emptySource?: string };
 export { reopenForAgent };
-const changed = () => new HttpError(409, "담당을 고른 뒤 대화 또는 공개 범위가 바뀌었습니다. 원래 대화에서 담당과 공개 범위를 확인해 주세요.");
+const changed = () => new HttpError(409, "담당을 고른 뒤 대화가 바뀌었습니다. 원래 대화에서 담당을 다시 확인해 주세요.");
+const scopeRefusal = (message: string) => new HttpError(409, message, { body: { code: "handoff_scope" } });
+const scopeChanged = () => scopeRefusal("담당을 고른 뒤 초대, 프로젝트, 공개 설정 가운데 하나가 바뀌었습니다. 이전 담당으로 되돌리거나 바뀐 설정을 되돌린 뒤 다시 여세요.");
 
 export function agentAudience(s: SessionState): string {
   return createHash("sha256").update(JSON.stringify([workspace(), s.id, s.owner, [...new Set(s.invites)].sort(),
     s.project_id, s.project_src, s.write_vis, !!s.restrict_read, s.app_id, s.read_only, s.incognito])).digest("hex");
+}
+
+export const agentViewers = (s: SessionState) => ({ invites: [...new Set(s.invites)].sort(), project: s.project_id ?? null });
+
+/** 원래 담당으로 돌아갈 때 원본을 새로 보게 되는 사람이 있으면 무엇을 되돌려야 하는지 적어 거절한다. 나머지 변경은 되돌리기를 막지 않는다.
+ * 대화는 연 사람과 초대받은 사람이 보고, 초대받았어도 볼 수 없는 프로젝트의 대화는 보지 못한다(canAttach와 같은 기준).
+ * 이미 옮긴 사본을 잇는 되돌리기는 원본을 계속 숨기고, 빈 대화에는 보일 원본이 없다. */
+export async function checkOriginalViewers(s: SessionState, pending: AgentHandoff): Promise<void> {
+  const { viewers } = pending, guests = [...new Set(s.invites)].filter(m => m !== s.owner);
+  if (pending.prepared || pending.emptySource || !guests.length || !viewers && pending.audience === agentAudience(s)) return;
+  const names = async (ids: string[]) => (await Promise.all(ids.map(async m => (await getMember(m))?.display_name || m))).join(", ");
+  const added = guests.filter(m => !viewers?.invites.includes(m));
+  if (added.length) throw scopeRefusal(`초대받은 ${await names(added)} 님이 이전 대화 원본을 새로 보게 됩니다. 초대를 취소한 뒤 되돌리세요.`);
+  const before = viewers?.project;
+  if (!before || before === s.project_id) return;
+  const { hiddenProjects } = await import("../v6/visibility.js");
+  const kept = (await Promise.all(guests.map(async m => (await hiddenProjects(m)).ids.has(before) ? [m] : []))).flat();
+  if (kept.length) throw scopeRefusal(`이전 프로젝트를 볼 수 없던 ${await names(kept)} 님이 이전 대화 원본을 새로 보게 됩니다. 대화를 이전 프로젝트로 옮기거나 초대를 취소한 뒤 되돌리세요.`);
 }
 
 export async function agentHistory(s: SessionState, requester: string, dropped = false) {
@@ -22,7 +44,8 @@ export async function agentHistory(s: SessionState, requester: string, dropped =
   const pending = row?.applied.agentHandoff;
   if (pending) {
     if (s.owner !== requester || row?.memberId !== requester) throw new HttpError(403,"대화를 연 사람만 새 담당에게 문답을 넘길 수 있습니다.");
-    if (dropped || s.superseded_by || pending.audience !== agentAudience(s)) throw changed();
+    if (s.superseded_by) throw changed();
+    if (dropped || pending.audience !== agentAudience(s)) throw scopeChanged();
   }
   return { pending, hideOriginals: !!(pending || row?.applied.agentBoundary) };
 }
@@ -47,7 +70,7 @@ export async function requireAgentReady(session: string, requester?: string) {
 }
 
 // 담당 교체·복원·하네스 전환의 공통 잠금 순서다. 옛 실행의 마지막 보고나 초대 변경이 덮어쓴 번호를 쓰지 않는다.
-async function lockHistory(db: Db, id: string, owner: string, pending: AgentHandoff) {
+async function lockHistory(db: Db, id: string, owner: string, pending?: AgentHandoff) {
   const result = await db.query(`SELECT s.*, (SELECT conv_uuid FROM org_node_session_map m
       WHERE m.tenant_id=s.tenant_id AND m.box_id=s.id AND m.owner=s.owner) AS node_conversation
     FROM org_session_state s WHERE s.id=$1 AND s.tenant_id=$2 AND s.owner=$3 AND s.superseded_by IS NULL FOR UPDATE OF s`,
@@ -55,15 +78,15 @@ async function lockHistory(db: Db, id: string, owner: string, pending: AgentHand
   const row = result.rows[0];
   if (!row) throw changed();
   const s = rowToState(row);
-  if (pending.audience !== agentAudience(s)) throw changed();
+  if (pending && pending.audience !== agentAudience(s)) throw scopeChanged();
   const mapped = s.claude_session_id || row.node_conversation || convIdFromTranscriptPath(s.harness,s.transcript_path);
   return { s, mapped };
 }
 
-/** 인계를 취소할 때 이미 바꿔 둔 사본을 다른 파일로 바꿔치기하지 않는다. */
+/** 인계를 취소할 때 이미 바꿔 둔 사본을 다른 파일로 바꿔치기하지 않는다. 바뀐 공개 범위는 checkOriginalViewers가 따로 본다. */
 export async function confirmAgentUndo(db: Db, id: string, owner: string, pending: AgentHandoff) {
   if (!pending.prepared) return;
-  const {mapped}=await lockHistory(db,id,owner,pending);
+  const {mapped}=await lockHistory(db,id,owner);
   if (mapped!==pending.prepared) throw changed();
 }
 

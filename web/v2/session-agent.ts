@@ -117,6 +117,7 @@ export function openSessionAgent(session: string, actions: SessionAgentActions =
           if (signal.aborted) return;
           const message = e?.agentHint || (e?.status === 409 && e?.body?.code === 'agent_busy'
             ? busy + (undo ? ' 답변을 마친 뒤 되돌리세요.' : ' 답변을 마친 뒤 대화를 다시 여세요.')
+            : e?.status === 409 && e?.body?.code === 'handoff_scope' ? e.message   // 무엇을 되돌려야 하는지 서버가 적어 준다
             : e?.status === 409 ? '대화 상태가 바뀌어 요청을 마치지 못했습니다. 담당을 다시 확인하세요.'
             : e?.status === 403 ? '이 세션이나 담당 에이전트에 접근할 권한이 없습니다.'
             : e?.status === 401 ? '로그인이 만료됐습니다. 다시 로그인하세요.'
