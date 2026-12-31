@@ -57,7 +57,7 @@ async function tellSession(seat: BuildSeat, app: { id: string; title: string }, 
   const text = `(앱 「${app.title || app.id}」 서버 ${o.stage === "smoke" || o.stage === "deploy" ? "배포" : "빌드"} 실패 — ${o.version_no}판)\n` +
     `단계: ${o.stage ?? "?"}\n${o.error ?? ""}\n` + (log ? `\n기록 끝부분:\n${log}\n` : "") +
     `\n고친 뒤 app_save 로 저장하고 app_server_deploy {app_id:'${app.id}'} 로 다시 올려 주세요. 상태는 app_server_status.`;
-  await deliverPromptForMember(seat.sessionId, seat.memberId, text.slice(0, 3800)).catch((err) => logger.warn({ err, app: app.id }, "빌드 실패를 세션에 넣지 못했다(비치명)"));
+  await deliverPromptForMember(seat.sessionId, seat.memberId, text.slice(0, 3800), "event").catch((err) => logger.warn({ err, app: app.id }, "빌드 실패를 세션에 넣지 못했다(비치명)"));
 }
 
 /** 앱마다 하나만 도는 배포 일 — 같은 앱을 또 부르면 그 일에 붙는다(빌드 두 벌 · 별칭 엇갈림을 막는다). 키 = 워크스페이스 · 앱. */

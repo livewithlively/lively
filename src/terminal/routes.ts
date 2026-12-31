@@ -2930,17 +2930,19 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const id = String(req.params.id ?? "");
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
     const source=(req.body ?? {}) as Record<string,unknown>;
-    const scheduled=eventRef(source.request_ref);
-    if(scheduled?.startsWith("schedule.")) {
-      const {reportScheduled}=await import("../agent-runtime/dispatched-turn.js");
-      await reportScheduled(id,idOf(userOf(req)),{request:scheduled,phase:"busy",harness:source.harness,
-        attempt:eventRef(source.attempt_ref)});
+    const me = idOf(userOf(req)), request=eventRef(source.request_ref), reference=eventRef(source.input_ref), attempt=eventRef(source.attempt_ref);
+    const {reportScheduled,heardOwn}=await import("../agent-runtime/dispatched-turn.js");
+    if(request?.startsWith("schedule.")) {
+      await reportScheduled(id,me,{request,phase:"busy",harness:source.harness,attempt});
       res.json({ok:true});
       return;
     }
+    const cut = async (): Promise<boolean> => (await import("../agent-runtime/execution-watch.js")).cutBefore(id).catch(() => false);
+    // 서버나 앱이 넣은 글이면 그 요청의 수신으로 적는다. 사람이 시킨 말이 아니므로 최근 지시를 바꾸지 않는다. 앱 화면에서 보낸 글은 사람이 누른 것이라 최근 지시에 둔다.
+    const own = await heardOwn(id, me, source.prompt, { event: reference, request, harness: source.harness, attempt, cut: async () => !request && await cut() });
+    if (own && own !== "app_call") { res.json({ ok: true }); return; }
     const prompt = cleanLastPrompt(source.prompt);
     if (!prompt) throw new HttpError(400, "prompt 가 비어 있습니다");
-    const me = idOf(userOf(req));
     const st = await getSessionState(id);
     if (!st) throw new HttpError(404, "세션 상태 기록이 없습니다");
     if (st.owner !== me) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
@@ -2950,15 +2952,11 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     if (foreign) { res.json(foreign); return; }
     //  #5048 — 읽기전용·인코그니토 세션의 말은 저장하지 않는다(훅도 안 보내지만, env 가 빠진 경로의 둘째 겹). 판정은 대화 기록과 한 벌.
     if (captureMode(modeFromHeaders(req.headers), st) !== "normal") throw new HttpError(403, "읽기전용·인코그니토 세션은 지시를 기록하지 않습니다");
-    const reference = eventRef((req.body as Record<string, unknown>)?.input_ref);
     await setLastPrompt(id, prompt, me);
-    const attempt = eventRef((req.body as Record<string, unknown>)?.attempt_ref);
-    const body=req.body as Record<string,unknown> | undefined;
-    const kind=body?.request_kind;
-    const request=eventRef(body?.request_ref);
-    void recordNotice(id,async()=>observeInput(st,reference,false,attempt,{
-      request,responseRef:eventRef(body?.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
-      cut:!request && !kind && await (await import("../agent-runtime/execution-watch.js")).cutBefore(id).catch(()=>false),
+    const kind=source.request_kind;
+    if (!own) void recordNotice(id,async()=>observeInput(st,reference,false,attempt,{
+      request,responseRef:eventRef(source.response_ref),kind:kind==="request" || kind==="supplement" || kind==="approval" ? kind : undefined,
+      cut:!request && !kind && await cut(),
     }));
     res.json({ ok: true });
   }));

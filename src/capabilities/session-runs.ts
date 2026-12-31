@@ -76,12 +76,21 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
           'identity',s.identity->>'kind','revision',s.policy_version,'account',COALESCE(s.account->'account'->>'kind',s.account->>'kind'),
           'started_at',s.created_at,'ended_at',s.ended_at,
           'settings',to_jsonb(s)->'applied_settings') ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=mine.id)
-        END,'[]'::jsonb) AS segments
+        END,'[]'::jsonb) AS segments,
+      -- 본인이 지금 열 수 있는 대화만 싣는다. 이어진 대화가 있으면 그쪽이다. 지웠거나 휴지통에 있으면 싣지 않는다.
+      CASE WHEN kind='s' THEN (WITH RECURSIVE seat AS (
+          SELECT o.id,o.owner,o.superseded_by,1 AS n FROM org_session_state o
+            WHERE o.id=(SELECT s.session_id FROM session_run_segment s WHERE s.run_id=mine.id ORDER BY s.n DESC LIMIT 1)
+          UNION ALL SELECT o.id,o.owner,o.superseded_by,seat.n+1 FROM seat JOIN org_session_state o ON o.id=seat.superseded_by WHERE seat.n<50)
+        SELECT id FROM seat WHERE superseded_by IS NULL AND owner=$1
+          AND NOT EXISTS (SELECT 1 FROM org_session_trash t WHERE t.session_id=seat.id)) END AS open_session
     FROM mine ORDER BY started_at DESC, kind,id DESC`,
     [user.userId,user.run?.run ?? null,p.session ?? null,p.run ?? null,p.limit ?? 25,p.offset ?? 0,p.agent ?? null,p.source ?? null]);
   for (const row of rows) {
+    if (row.open_session === null) delete row.open_session;
     if (!row.run.startsWith("r")) {
       const {delivery,closed}=row.settings ?? {};
+      if(row.settings) { delete row.settings.told; delete row.settings.outbox; }
       if(delivery==="accepted" || delivery==="delivered" || delivery==="received") row.delivery=delivery;
       if(typeof closed==="string") row.closed=closed; // 끝났다는 보고 없이 닫은 까닭(turn-life ClosedWhy)
       continue;
