@@ -74,6 +74,8 @@ export function createOptionalAppGate(on: Switch) {
     for (const id of dependenciesFor(name)) await assertOn(id);
   }
   return {
+    /** 이 도구를 쓰려면 켜져 있어야 하는 앱. 담당별 선택(product-choices)도 이 판정을 쓴다. */
+    needs: dependenciesFor,
     assertEnabled,
     connectOn: () => on("connect").catch(() => false),
     assertConnect: () => assertOn("connect"),

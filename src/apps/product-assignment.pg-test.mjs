@@ -92,6 +92,23 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
   await set({allow:false,inherit:true});
   chk("13 상속을 되돌리면 원래 허용 범위만 돌아온다",(await current()).inherited && (await start()).r.policy?.tools.includes("knowledge_get"));
 
+  // 웍스에서 가져오기를 끄면 서비스를 직접 부르는 도구만 닫는다. 연결 관리와 공용 봇은 남는다. 담당에서 뺀 앱은 전부 닫는다.
+  const {productToolOwner}=await import(`${D}/apps/provider.js`);
+  const connectTools=async()=>(await start()).r.policy.tools.filter(t=>productToolOwner(t)==="connect").sort();
+  const connectApp=on=>q("UPDATE org_app SET enabled=$1 WHERE id='connect'",[on]);
+  const connectOn=await connectTools();
+  await connectApp(false);
+  const connectOff=await connectTools();
+  chk("13a 가져오기를 끈 웍스에서도 담당의 실행은 연결 관리를 계속 쓴다",connectOff.includes("org_connect_status") && connectOff.includes("me_credentials") &&
+    JSON.stringify(connectOff)===JSON.stringify(connectOn),{on:connectOn,off:connectOff});
+  await connectApp(true);
+  const pickConnect=async options=>{const {revision,apps}=await query();const {release}=apps.find(a=>a.id==="connect");
+    return here(()=>setAgentApp("plain",{app:"connect",revision,release,reason:"이 담당에서는 쓰지 않습니다.",...options},"boss"));};
+  await pickConnect({allow:false});
+  chk("13b 담당에서 가져오기를 빼면 연결 관리까지 모두 닫는다",(await connectTools()).length===0,await connectTools());
+  await pickConnect({allow:false,inherit:true});
+  chk("13c 되돌리면 처음 범위로 돌아온다",JSON.stringify(await connectTools())===JSON.stringify(connectOn));
+
   const sid="box-u1-39aab593",member="u1";
   await q("INSERT INTO org_session_state(id,owner) VALUES($1,$2)",[sid,member]);
   const {attachSessionAgent}=await import(`${D}/v6/record/session-agent.js`);
@@ -120,6 +137,13 @@ await policyWorld("os_app_pick",async ({W1,inW,open,callIt,chk,attempt,sql,token
     !without.includes("knowledge-recall") && without.includes("session-apps-inject"),without);
   const connected=await read();
   chk("14 세션에서 앱을 직접 골라도 켜진 다른 기본 앱의 도구를 계속 쓴다",connected("knowledge_get") && connected("task_detail_v6") && connected("whoami"));
+  const kept=["bridge_post","me_oauth_disconnect","org_connect_status"], calls=["google_drive_search","slack_send_message",...kept];
+  const usable=allows=>calls.filter(name=>allows(name)).join();
+  await connectApp(false);
+  const stopped=await read();
+  await connectApp(true);
+  chk("14d 가져오기를 끈 웍스의 대화는 서비스 직접 호출만 멈추고 공용 봇, 연결 관리, 자격 회수는 그대로 쓴다",
+    usable(connected)===calls.join() && usable(stopped)===kept.join(),{on:usable(connected),off:usable(stopped)});
   const exclude=async options=>{const {revision,apps}=await query();const {release}=apps.find(a=>a.id==="projects");
     return here(()=>setAgentApp("plain",{app:"projects",revision,release,reason:"이 담당에서는 쓰지 않습니다.",...options},"boss"));};
   await exclude({allow:false});

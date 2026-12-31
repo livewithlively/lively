@@ -4,6 +4,9 @@ import { productAssetOwner, productToolOwner } from "./provider.js";
 import { DEFAULT_HOOKS, DEFAULT_SKILLS } from "../org/delivery/default-content.js";
 import { lockedSkillIds } from "../org/delivery/connect-skills.js";
 import { selectProducts, type ProductChoice } from "./product-choices.js";
+import { createOptionalAppGate } from "./optional-package-gate.js";
+import { features } from "./providers/definitions.js";
+import { PRODUCT_PACKAGES } from "./product-packages.js";
 import { sliceGroups } from "./app-access-history.js";
 import type { Group } from "./property-model.js";
 
@@ -36,6 +39,22 @@ test("앱의 상속·세부 선택·회수와 이전 판 거부에 동일한 판
   }
   assert.equal(selectProducts([],[]).tool("knowledge_save"),true);
   assert.equal(selectProducts([],[]).asset("hook","knowledge-recall-stop"),true);
+});
+test("끈 앱의 도구는 관문과 같은 판정으로 닫고, 사람이 뺀 앱은 전부 닫는다",async()=>{
+  const names=Object.values(features).flatMap(f=>[...f.features]).filter(name=>productToolOwner(name) && !productToolOwner(name)!.startsWith("core:"));
+  assert.ok(names.length>300);
+  for (const app of PRODUCT_PACKAGES.filter(p=>p.install!=="required").map(p=>p.key)) {
+    const open=new Set((await createOptionalAppGate(async id=>id!==app).visibleTools(names.map(name=>({name})))).map(t=>t.name));
+    const stopped=selectProducts([],[app]);
+    assert.deepEqual(names.filter(n=>stopped.tool(n)!==open.has(n)),[],app);
+    const mine=names.filter(n=>productToolOwner(n)===app);
+    assert.ok(mine.length,app);
+    const left=selectProducts([{app,live:true,mode:"off",tools:[],assets:[]}],[]);
+    assert.deepEqual(mine.filter(n=>left.tool(n)),[],app+" 담당에서 뺀 앱");
+  }
+  const connect=selectProducts([],["connect"]);
+  for (const name of ["bridge_post","org_connect_status","me_oauth_disconnect","me_credential_delete","org_slack_disconnect"]) assert.equal(connect.tool(name),true,name);
+  for (const name of ["slack_send_message","google_drive_search","github_get_issue"]) assert.equal(connect.tool(name),false,name);
 });
 test("앱 속성의 두 번째 쪽은 권한 안에서 전체 건수와 이어 볼 수 있는지 정확히 보여 준다",()=>{
   const group=(kind:string,n:number)=>({kind,items:Array.from({length:n},(_,i)=>({name:String(i+1)}))});
