@@ -25,6 +25,9 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     if (deny) return reply({ error: '비공개 값' }, 403);
     if (query.agent === 'open') return reply({ runs: [
       { ...first, run: 's45', agent: 'open', open_session: 'box-me-1' }, { ...first, run: 's44', agent: 'open' }] });
+    if (query.session === 's-none') return reply({ runs: [] });
+    if (query.session === 's-unheard') return reply({ runs: ['antigravity', 'claude'].map((harness, i) => ({ ...first, run: 's' + (31 - i), parent: null,
+      state: 'interrupted', closed: 'no_receipt', source: 'web', authority: 'member', segments: [{ n: 1, reason: 'start', harness }] })) });
     if (query.run) return reply({ runs: [{ ...first, run: 's21', parent: null, open_session: 'box-me-2' }] });
     if (Number(query.offset) > 0) return reply({ runs: [{ ...first, run: 's12' }] });
     return reply({ runs: Array.from({ length: Number(query.limit) }, (_, i) => ({ ...first, run: 's' + (45 - i), open_session: 'box-me-1',
@@ -96,4 +99,18 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   link().click(); await wait();
   check(went.length === 1 && went[0][0].includes('session=box-me-2') && went[0][1] === 'lively-term-box-me-2' && !dialog(),
     '그 대화를 열고 겹쳐 연 이력 창을 모두 닫음');
+
+  UI.openSessionRuns({ session: 's-none' }, undefined, 'antigravity'); await wait();
+  check(content().includes('Antigravity는 요청을 받았다는 신호를 보내지 않습니다. 그래서 실행 이력이 남지 않습니다.') &&
+    !content().includes('확인할 수 있는 실행이 없습니다'), '요청을 나누어 적을 수 없는 AI의 대화에는 까닭을 보임');
+  click(dialog(), '닫기');
+  UI.openSessionRuns({ session: 's-none' }, undefined, 'claude'); await wait();
+  check(content().includes('확인할 수 있는 실행이 없습니다.') && !content().includes('Antigravity'), '그 밖의 AI의 빈 이력은 그대로');
+  click(dialog(), '닫기');
+  UI.openSessionRuns({ session: 's-unheard' }); await wait();
+  rows()[0].click(); await wait();
+  check(/종료 이유\s*Antigravity는 요청을 받았다는 신호를 보내지 않습니다\. 결과는 대화에서 확인해 주세요\./.test(content()), '신호를 보내지 않는 AI의 요청은 받지 않았다고 적지 않음');
+  rows()[0].click(); rows()[1].click(); await wait();
+  check(/종료 이유\s*AI가 이 요청을 받았다는 보고가 없었습니다\./.test(content()), '신호를 보내는 AI는 보고가 없었음을 적음');
+  click(dialog(), '닫기');
 });

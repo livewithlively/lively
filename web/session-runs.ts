@@ -72,6 +72,8 @@ const closedNames = new Map(Object.entries({
   quiet: '끝났다는 보고 없이 AI가 다음 입력을 기다리고 있었습니다.', no_receipt: 'AI가 이 요청을 받았다는 보고가 없었습니다.',
   unsent: '대화에 전달되지 않았습니다.', silent: '내 컴퓨터에서 오던 보고가 끊겼습니다.',
 }));
+// Antigravity에는 요청을 받은 때 알리는 훅이 없다. 요청마다 나누어 적을 수 없는 까닭을 보인다.
+const noReceipt = (harness?: string) => harness === 'antigravity' ? 'Antigravity는 요청을 받았다는 신호를 보내지 않습니다.' : '';
 const reasons = new Map(Object.entries({
   start: '시작', retry: '다시 시도', fork: '세션 복제', restart: '다시 시작', resume: '이어서 실행',
   move: '실행 위치 변경', transfer: '실행 위치 변경', handoff: '담당 변경', switch: '전환', failover: '계정 전환',
@@ -142,7 +144,8 @@ function runBody(r: Run, details: Details, here: boolean) {
     () => group('', null,
       r.open_session && !here ? row('대화', null, talkLink(r.open_session)) : null,
       r.ended_at ? row('종료', null, value(when(r.ended_at))) : null,
-      closedNames.has(r.closed || '') ? row('종료 이유', { wide: true }, value(closedNames.get(r.closed!)!)) : null,
+      closedNames.has(r.closed || '') ? row('종료 이유', { wide: true }, value(r.closed === 'no_receipt' && noReceipt(r.segments.at(-1)?.harness)
+        ? noReceipt(r.segments.at(-1)?.harness) + ' 결과는 대화에서 확인해 주세요.' : closedNames.get(r.closed!)!)) : null,
       r.source === 'messenger' && /^r[1-9][0-9]{0,15}$/.test(r.run) ? row('슬랙에서 다시 부를 때', null,
         button('실행 전 확인', () => openRunPreview('slack', { slack: { run_id: r.run } }))) : null,
       scheduled || started ? row('시작 방식', null, value(started || '기록 없음')) : null,
@@ -159,7 +162,7 @@ function runBody(r: Run, details: Details, here: boolean) {
 }
 
 /** 실행 하나나 현재 대화·담당으로 범위를 좁혀도 같은 검사를 거친다. 다음 쪽을 읽기 전에 권한을 다시 확인한다. */
-export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
+export function openSessionRuns(scope?: Scope, onClose?: () => void, harness?: string): void {
   const controller = new AbortController();
   const win = dialog({ title: '실행 이력', kind: 'side', closed: () => {
     opened.delete(win.close);
@@ -190,7 +193,7 @@ export function openSessionRuns(scope?: Scope, onClose?: () => void): void {
         seen.add(run.run);
       }
       offset += next.length;
-      if (!seen.size) list.append(none('확인할 수 있는 실행이 없습니다.'));
+      if (!seen.size) list.append(none(noReceipt(harness) ? noReceipt(harness) + ' 그래서 실행 이력이 남지 않습니다.' : '확인할 수 있는 실행이 없습니다.'));
       controls.replaceChildren();
       if (data.runs.length > limit) controls.append(button('더 보기', read));
     } catch (e) {
