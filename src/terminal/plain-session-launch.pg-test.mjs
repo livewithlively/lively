@@ -12,6 +12,7 @@
 //        · 그 자리에 파일이 없고 요청한 적도 없다         → 새 담당의 새 대화로 연다
 //        · 주고받은 말이 있다                         → 문답만 옮긴 사본으로 이어 연다
 //        · 파일은 없는데 요청한 기록이 있다 / 파일이 있는지 확인하지 못했다 → 409. 아무것도 띄우지 않는다
+//        · 복제하거나 이어 연 대화에서 아직 말을 하지 않았다   → 원래 대화에 이력이 없어도, 초대받은 사람이 복제했어도 409. 이어받은 문답을 잃지 않는다
 import "../../scripts/test-apps-root.mjs";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
@@ -162,15 +163,15 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/sessions/${to}`, {method, headers:{authorization:"Bearer x", "content-type":"application/json"}, ...(body ? {body:JSON.stringify(body)} : {})});
     return {status:r.status, body:await r.json().catch(() => ({}))};
   };
-  /** 담당을 바꾸고 닫은 클로드 대화. 로그인 화면에 멈춘 대화를 정비는 «답을 기다림»으로 적는다. */
-  const handed = async (said, more = async () => {}) => {
-    const id = number(), conv = randomUUID(), input = {kind:"human", label:"말 없는 대화", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(id)};
-    await inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web"));
+  /** 담당을 바꾸고 닫은 대화. 로그인 화면에 멈춘 대화를 정비는 «답을 기다림»으로 적는다. 코덱스는 말을 하기 전에 번호를 알리지 않는다. */
+  const handed = async (said, more = async () => {}, {source, agent = "liv", ...talk} = {}) => {
+    const id = number(), conv = randomUUID(), input = {kind:"human", label:"말 없는 대화", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, ...talk, preissued:await issue(id)};
+    await inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web", source));
     const [{dir}] = await sql("SELECT dir FROM org_session_state WHERE id=$1", [id]), file = path.join(home, ".claude", "projects", claudeProjectsDirName(dir), conv + ".jsonl");
-    assert.ok(await inT(() => setClaudeSessionId(id, conv, "alpha", file)));
+    if (input.harness === "claude") assert.ok(await inT(() => setClaudeSessionId(id, conv, "alpha", file)));
     if (said) write(file, said.map(row => JSON.stringify({sessionId:conv, cwd:dir, uuid:randomUUID(), timestamp:new Date().toISOString(), ...row})).join("\n") + "\n");
     await sql(`UPDATE org_session_state SET last_run_state='{"at":1,"run":"asking"}' WHERE id=$1`, [id]); await more(id);
-    assert.ok((await inT(() => changeSessionAgent({userId:"alpha"}, id, "liv"))).handoff_pending); // 지금 기본 담당은 조사 담당이다
+    assert.ok((await inT(() => changeSessionAgent({userId:"alpha"}, id, agent))).handoff_pending); // 지금 기본 담당은 조사 담당이다
     assert.equal((await press("DELETE", id + "?reclaim=1")).status, 200);
     fs.rmSync(sent, {force:true});
     return {id, conv};
@@ -194,5 +195,19 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
     chk("A2 ★ 대화 파일이 있는지 확인하지 못하면 새 대화로 바꿔 열지 않는다", unknown.status === 409 && /찾지 못해 옮길 수 없습니다/.test(unknown.body.error) && resumed() === "띄우지 않음", {unknown, resumed:resumed()});
     const later = await press("POST", unseen.id + "/restore", {});
     chk("A2 확인할 수 있게 된 뒤에는 다시 열린다", later.status === 200 && resumed() === "새 대화", {status:later.status, body:later.body});
+
+    // 폴더 이름이 너무 길면 클로드가 기록을 둔 자리를 정확히 알 수 없다. 찾지 못한 것이 없다는 뜻은 아니다.
+    const deep = await handed(null, id => sql("UPDATE org_session_state SET dir='/w/' || repeat('d', 240) WHERE id=$1", [id])), vague = await press("POST", deep.id + "/restore", {});
+    chk("A2 ★ 기록을 둔 자리를 정확히 알 수 없으면 새 대화로 바꿔 열지 않고 할 일을 알린다", vague.status === 409 && vague.body.code === "handoff_history" && /되돌리세요\.$/.test(vague.body.error) && resumed() === "띄우지 않음", {vague, resumed:resumed()});
+
+    const talk = randomUUID();
+    for (const [name, more, parent] of [
+      ["복제한 대화", {fork:talk, source:from, agent:"survey"}, from], ["초대받은 사람이 복제한 대화", {fork:talk}, talk], ["지난 기록에서 이어 연 코덱스 대화", {resume:talk, harness:"codex"}, talk],
+    ]) {
+      const copied = await handed(null, undefined, more), no = await press("POST", copied.id + "/restore", {});
+      const [entry] = await sql("SELECT parent_id,parent_run FROM session_entry WHERE session_id=$1", [copied.id]);
+      chk(`A2 ★ ${name}에서 말을 하기 전에 담당을 바꾸면 이어받은 문답 없이 열지 않고 할 일을 알린다`,
+        no.status === 409 && no.body.code === "handoff_history" && /이어받은 내용을 아직 확인할 수 없습니다/.test(no.body.error) && resumed() === "띄우지 않음" && entry.parent_id === parent && entry.parent_run === null, {no, entry, resumed:resumed()});
+    }
   } finally { server.closeAllConnections?.(); server.close(); }
 }).finally(() => fs.rmSync(root, {recursive:true, force:true}));

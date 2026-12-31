@@ -59,7 +59,7 @@ import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict, markLaunchFailed } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수) · #6999 시작하지 못한 세션의 목록 줄
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
-import { agentHistory, confirmAgentCopy, neverUsed, prepareEmptyHandoff, requireAgentReady, unopenedCopy, type AgentHandoff } from "../agent-runtime/session-agent-handoff.js";
+import { agentHistory, confirmAgentCopy, historyRefusal, neverUsed, prepareEmptyHandoff, requireAgentReady, unopenedCopy, type AgentHandoff } from "../agent-runtime/session-agent-handoff.js";
 import { restoreKey, restoreSerial } from "./restore-line.js";   // #6827 — 자동 다시 열기와 같은 줄에 선다
 import { adoptVerdict, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
 import { foreignReportReply } from "../sessions/nested-harness.js";   // #6123 — 세션 안에서 띄운 다른 AI 의 보고는 박스의 것이 아니다
@@ -2304,7 +2304,7 @@ async function saveConverted(st: SessionState, nodeId: string, from: string, to:
   }
 }
 
-const missingAgentCopy = () => new HttpError(409, "새 담당에게 넘길 대화 기록을 찾지 못했습니다. 대화가 보관된 컴퓨터에서 다시 열어 주세요.");
+const missingAgentCopy = () => historyRefusal("새 담당에게 넘길 대화 기록을 찾지 못했습니다. 대화가 보관된 컴퓨터에서 다시 열어 주세요.");
 
 // 이전 실행이 꺼졌음이 확인된 뒤, 어떤 실행기에도 원본 번호를 건네기 전에 한 번만 문답을 옮긴다.
 // 실행기가 뜨지 못해도 다음 시도는 장부에 저장한 같은 사본을 쓴다.
@@ -2317,7 +2317,7 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
   }
   if (!mapped) return prepareEmptyHandoff(st,pending,null);
   if (nodeId && (!st.dir || !nodeSupports(nodeId,"chatTranscriptStored") || !nodeSupports(nodeId,"forkStage") || !nodeSupports(nodeId,"sessionAssetsV2"))) {
-    throw new HttpError(409, "이 컴퓨터에서 담당을 바꾸려면 라이블리를 업데이트한 뒤 다시 열어 주세요.");
+    throw historyRefusal("이 컴퓨터에서 담당을 바꾸려면 라이블리를 업데이트한 뒤 다시 열어 주세요.");
   }
   const labelOf = (h: string) => HARNESSES.find(x => x.key === h)?.label || h;
   const io = switchTranscriptIo(st, owner, nodeId, st.harness, st.harness, labelOf, mapped);
@@ -2327,6 +2327,8 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
   } catch (error) {
     if (error instanceof HttpError && (error.body?.code==="missing_transcript" ||
         error.body?.code==="no_handoff_dialogue" && error.body.empty===true)) return prepareEmptyHandoff(st,pending,mapped);
+    // 까닭을 적지 않은 거절은 기록을 지금 읽지 못한 것이다. 기록이 없다는 뜻이 아니다.
+    if (error instanceof HttpError && error.status===409 && !error.body?.code) throw historyRefusal(error.message+" 잠시 뒤 다시 열거나 이전 담당으로 되돌리세요.");
     throw error;
   }
   // codex 는 이어 열 때 기록에 적힌 모델로 뜨는데 문답만 담은 사본에는 그 기록이 없다. 원래 대화에서 마지막에 쓴 값을 설정으로 넘긴다.

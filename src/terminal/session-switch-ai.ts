@@ -115,7 +115,7 @@ export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string;
     try {
       const { items, skipped, last } = await readConvertItems(s.src, o.from, s.remote ? REMOTE_READ_MAX : undefined, o.agentChange);
       const converted = convertItems(items, { agentChange: o.agentChange, to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, earlierFiles: o.earlierFiles, skippedBytes: skipped });
-      if (!converted && o.agentChange) throw new HttpError(409, "이 세션에는 아직 옮길 문답이 없습니다.", {body:{code:"no_handoff_dialogue",empty:s.src.size===0}});
+      if (!converted && o.agentChange) throw new HttpError(409, "이 세션에는 아직 옮길 문답이 없습니다. 이전 담당으로 되돌려 말을 한 번 주고받은 뒤 담당을 바꾸거나 새 세션에서 담당을 골라 주세요.", {body:{code:"no_handoff_dialogue",empty:s.src.size===0}});
       if (!converted) throw new HttpError(409, "이 세션에는 아직 옮길 대화가 없습니다. 새 세션에서 AI를 골라 시작해 주세요.");
       const put = await io.put(Buffer.from(converted.body, "utf8"), converted.convId);
       return { convId: converted.convId, file: put.file, converted, last, whole: !skipped && !converted.report.saysDropped && (!o.agentChange || !converted.report.saysCut), undo: put.undo, size: s.src.size };

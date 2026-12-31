@@ -14,6 +14,8 @@ export type AgentHandoff = { from: string | null; followedDefault?: true; audien
 export { reopenForAgent };
 const changed = () => new HttpError(409, "담당을 고른 뒤 대화가 바뀌었습니다. 원래 대화에서 담당을 다시 확인해 주세요.");
 const scopeRefusal = (message: string) => new HttpError(409, message, { body: { code: "handoff_scope" } });
+/** 넘길 문답을 확인하지 못했다. 담당 창이 이 문장을 그대로 보여 주므로 할 일까지 적는다. */
+export const historyRefusal = (message: string) => new HttpError(409, message, { body: { code: "handoff_history" } });
 const scopeChanged = () => scopeRefusal("담당을 고른 뒤 초대, 프로젝트, 공개 설정 가운데 하나가 바뀌었습니다. 이전 담당으로 되돌리거나 바뀐 설정을 되돌린 뒤 다시 여세요.");
 
 export function agentAudience(s: SessionState): string {
@@ -104,16 +106,18 @@ export function confirmAgentCopy(original: SessionState, pending: AgentHandoff, 
   };
 }
 
-// 실행기가 첫 발화 전에도 번호를 발급한다. 원본을 읽지 못했다는 이유만으로 새 대화를 만들면 안 된다.
-// 정비는 말을 하지 않고 켜 두기만 한 대화에도 «끝남»과 «답을 기다림»을 적는다(last_run_state, stop_note). 처음부터 요청을 모두 이력에 남긴 대화는 그 표시를 근거로 삼지 않고 이력과 기록으로만 가린다.
-// 이력을 남기기 전에 열었거나 그런 대화를 이은 것은 그 표시도 쓴 흔적으로 본다.
-// reopened는 담당을 바꾼 뒤 새로 연 대화다. 빈 채로 껐다 켤 때마다 번호가 바뀌므로 번호가 다르다는 것도 근거로 삼지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다.
+/** 말을 하지 않은 대화임을 확인한다. 확인하지 못하면 문답 없이 새로 열지 않고 할 일을 알린다. 원본을 읽지 못했다는 것은 말을 하지 않았다는 근거가 아니다.
+ * 이력은 훅이 보고한 것이라, 훅이 보고하지 않는 대화는 말을 했어도 비어 있다. 말을 하기 전에 번호를 보고하는 클로드만 번호로 훅이 보고한다는 것을 알 수 있다.
+ * 정비는 말을 하지 않고 켜 두기만 한 대화에도 «끝남»과 «답을 기다림»을 적는다(last_run_state, stop_note). 처음부터 요청을 모두 이력에 남긴 대화는 그 표시를 근거로 삼지 않는다.
+ * 이력을 남기기 전에 열었거나 그런 대화를 이은 것은 그 표시도 쓴 흔적으로 본다.
+ * reopened는 담당을 바꾼 뒤 새로 연 대화다. 빈 채로 껐다 켤 때마다 번호가 바뀌므로 번호가 다르다는 것도 근거로 삼지 않는다. 아직 하네스에 넣지 않은 지시도 쓴 것이 아니다. */
 async function checkUnused(db: Db, s: SessionState, mapped: string | null, reopened = false) {
   const known = (await db.query(`SELECT
       EXISTS(SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2 AND applied ? 'agentBoundary') AS reopened,
       EXISTS(SELECT 1 FROM session_entry e JOIN org_session_state s ON s.tenant_id=e.tenant_id AND s.id=e.session_id
         WHERE e.tenant_id=$1 AND e.session_id=$2 AND e.owner=$3 AND e.origin_id IS NULL AND e.created_at<=s.created_at
-          AND NOT EXISTS(SELECT 1 FROM org_session_state o WHERE o.tenant_id=$1 AND o.superseded_by=$2)) AS recorded`,
+          AND NOT EXISTS(SELECT 1 FROM org_session_state o WHERE o.tenant_id=$1 AND o.superseded_by=$2)) AS recorded,
+      EXISTS(SELECT 1 FROM session_entry WHERE tenant_id=$1 AND session_id=$2 AND owner=$3 AND parent_id IS NOT NULL) AS inherited`,
     [workspace(),s.id,s.owner])).rows[0];
   const again = reopened || !!known?.reopened;
   const busy = !again && !known?.recorded && (s.last_run_state || s.stop_note?.why === "asking" || s.stop_note?.why === "done");
@@ -125,8 +129,13 @@ async function checkUnused(db: Db, s: SessionState, mapped: string | null, reope
       AND (conv_uuid IS DISTINCT FROM $4 AND NOT $5::boolean OR continues IS NOT NULL)
     UNION ALL SELECT 1 FROM session_log WHERE tenant_id=$1 AND bytes>0 AND (session_id IN ($2,$4)
       OR $5::boolean AND session_id IN (SELECT conv_uuid FROM org_session_conv WHERE tenant_id=$1 AND box_id=$2)) LIMIT 1`,
-    [workspace(),s.id,s.owner,mapped,again])).rowCount) throw new HttpError(409,
+    [workspace(),s.id,s.owner,mapped,again])).rowCount) throw historyRefusal(
       "이 대화의 이전 기록을 확인할 수 없습니다. 이전 담당으로 되돌린 뒤 대화 기록을 확인해 주세요.");
+  // 복제하거나 이어 연 대화의 문답은 말을 주고받은 뒤에야 이 대화의 기록에 담긴다.
+  if (known?.inherited) throw historyRefusal(
+    "다른 대화에서 이어받은 내용을 아직 확인할 수 없습니다. 이전 담당으로 되돌려 말을 한 번 주고받은 뒤 담당을 바꿔 주세요.");
+  if (!mapped || s.harness !== "claude") throw historyRefusal(
+    "이 대화에서 말을 주고받았는지 확인할 수 없습니다. 이전 담당으로 되돌리면 이어서 열 수 있습니다. 아직 말을 주고받지 않았다면 새 세션에서 담당을 골라 주세요.");
 }
 
 /** 담당을 바꾼 뒤 새로 연 대화에서 아직 아무 말도 하지 않았나. 대화 파일이 없을 때 새 대화로 열어도 되는지 가린다.
