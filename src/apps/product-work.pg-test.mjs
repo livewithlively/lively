@@ -43,8 +43,8 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
     if(!res.ok || !res.json?.task) throw new Error("과업 생성 실패 "+res.text.slice(0,240));
     return res.json.task;
   };
-  const start=async id=>{
-    const row=(await queued("task.created")).find(r=>r.signal.fields.task_id===id);
+  const start=async (id,name="task.created")=>{
+    const row=(await queued(name)).find(r=>r.signal.fields.task_id===id);
     if(!row) throw new Error("접수한 사건이 없습니다.");
     await q("UPDATE agent_event_queue SET available_at=now()-interval '1 second' WHERE id=$1",[row.id]);
     let launched;
@@ -145,6 +145,24 @@ await policyWorld("product_work",async ({W1,W2,P,chk,sql,record,define,inW,own,m
   chk("10 같은 기한을 여러 번 검사해도 한 번만 받는다",overdue.length===1);
   chk("10a 기한이 지나고 합류한 담당은 같은 사건을 받지 않는다",
     recent.status==="applied" && overdue.length===1 && overdue[0].agent_key===key);
+  // 기한이 지난 과업을 찾아 맡기고, 그 실행의 결과가 같은 과업의 증빙과 완료로 돌아오는 데까지 잇는다.
+  const due=await create("기한이 지난 점검");
+  await addChecks(due.id);
+  const [{day}]=await q("SELECT to_char((now() AT TIME ZONE 'Asia/Seoul')::date-1,'YYYY-MM-DD') AS day");
+  await callIt(person,"task_update_v6",{id:due.id,due_date:day});
+  await here(()=>checkOverdueTasks(Date.now()+210000));
+  const lateRun=await start(due.id,"task.overdue"), lateSource=await here(()=>sourceTaskForRun(lateRun));
+  await finish(lateRun);
+  const lateProof=await proof(due.id);
+  chk("10b 기한이 지난 과업으로 시작한 실행의 결과를 그 과업의 증빙으로 남기고 완료 조건을 만족하면 완료한다",lateSource===due.id &&
+    lateProof?.run_id===lateRun && lateProof.proof==="completed" && await status(due.id)==="done",lateProof);
+  const reviewRun=await start(task.id,"task.overdue");
+  await finish(reviewRun);
+  const reviewProof=await proof(task.id);
+  chk("10c 완료 조건이 없는 과업은 증빙만 남기고 검토를 기다린다",reviewRun!==run && reviewProof?.run_id===reviewRun &&
+    reviewProof.proof==="review" && await status(task.id)==="todo",reviewProof);
+  await here(()=>checkOverdueTasks(Date.now()+280000));
+  chk("10d 결과를 남긴 뒤 다시 검사해도 같은 기한으로 더 시작하지 않는다",(await queued("task.overdue")).length===2);
   await subscribe("note","knowledge.saved","company-brain",{doc:"knowledge_id"});
   await subscribe("collected","source.collected","company-brain",{item:"source_id"});
   await q("INSERT INTO category(key,name) VALUES ('work-docs','업무 문서') ON CONFLICT DO NOTHING");
