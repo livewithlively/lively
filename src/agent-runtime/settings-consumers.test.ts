@@ -68,7 +68,7 @@ const consumers: Record<SettingKey, string[]> = {
   purposeGuides: ["agent-runtime/guidance.ts#explainGuide:purposes"],
   purpose: ["agent-runtime/admission.ts#admittedWork:choosePurpose"],
   role: ["v6/record/policy.ts#resolve:charter_md"],
-  workingStyle: ["v6/record/run-instructions.ts#composeInstructions:instructions_md"],
+  workingStyle: ["v6/record/run-instructions.ts#guidance:instructions_md"],
   goals: ["v6/record/policy.ts#resolve:goals"],
   task: ["v6/record/work-brief.ts#workBrief:task_md"],
   inputSchema: [],
