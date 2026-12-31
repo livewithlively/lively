@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { run, answer, ok, bad, finish, TMP, sha256, SANDBOX, RUNNER, ENV } from "../testlib/run-custom-harness.mjs";
 
 const event = "UserPromptSubmit", session = "box-test-aabbccdd";
+// 훅이 적는 전달 표시를 시험용 폴더에서 읽는다. 윈도우의 os.tmpdir() 은 TMPDIR 이 아니라 TEMP · TMP 를 본다.
+const temp = { TEMP: TMP, TMP };
 const load = name => readFileSync(new URL("./examples/" + name + ".org-hook.mjs", import.meta.url), "utf8");
 const roleHook = load("project-agents-inject"), recallHook = load("knowledge-recall");
 const pin = "마감 보고는 다섯 시 전에 마칩니다.", id = sha256("u-ag1-d1-1");
@@ -23,7 +25,7 @@ function execute(harness, native, {data=bound, entries=[example,...rest], old=fa
       stub({entries, ...(pending ? {pending:true, recall_id:12} : {})})+recallHook},
   ];
   const payload = {session_id:native, hook_event_name:event, prompt:"보고와 마감 시각을 확인합니다."};
-  const result = run(event,hooks,{payload, runtime, env:{LIVELY_HARNESS:harness, LIVELY_SESSION_ID:session,
+  const result = run(event,hooks,{payload, runtime, env:{...temp, LIVELY_HARNESS:harness, LIVELY_SESSION_ID:session,
     LVLY_TENANT_SLUG:"memory-test", LIVELY_HOOK_RUNTIME:runtime}});
   const text = answer(result)?.additionalContext ?? result.stdout;
   if (result.status !== 0 || /livelyRecall|memory_receipt/.test(text) || text.includes(id)) bad("러너 출력에 내부 기록을 보내지 않는다",harness);
@@ -73,7 +75,7 @@ function scoped(block, broken = false) {
     'return {ok:true,json:async()=>('+JSON.stringify(reply)+')}};\n'+
     (broken ? 'process.stdout.write=(_,done)=>{done?.(new Error("닫힌 출력"));return false};\n' : ""));
   return spawnSync(process.execPath,["--import",pathToFileURL(setup).href,RUNNER,event],{
-    env:{...ENV,LIVELY_GATEWAY_URL:gateway,LIVELY_TOKEN:"fixture",LIVELY_ASSET_SCOPE:JSON.stringify(scope),
+    env:{...ENV,...temp,LIVELY_GATEWAY_URL:gateway,LIVELY_TOKEN:"fixture",LIVELY_ASSET_SCOPE:JSON.stringify(scope),
       LIVELY_HARNESS:"codex",LIVELY_SESSION_ID:session,LVLY_TENANT_SLUG:"memory-test",LIVELY_HOOK_RUNTIME:"process"},
     input:JSON.stringify(body),encoding:"utf8",timeout:20000
   });
