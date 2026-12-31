@@ -8,35 +8,48 @@
 //   H15b 자격을 만들지 못함                          → 까닭을 실행 기록에 남기고 구성원의 로그인으로 열며, 종료 보고도 공용 로그인으로 받는다
 //   H16 자격 파일을 쓰지 않는 대화(다른 AI 도구)         → 파일도 전용 자격도 없이 종전대로 연다
 //   A1  이어서 새 번호로 연다 · 그사이 기본 담당이 바뀜    → 판을 띄우는 명령을 보낼 때 이미 새 번호에 맡던 담당이 적혀 있다
+//   A2  담당을 바꾸고 닫았다가 다시 연다. 하네스는 말을 하기 전에도 대화 번호와 파일 자리를 보고한다
+//        · 그 자리에 파일이 없고 요청한 적도 없다         → 새 담당의 새 대화로 연다
+//        · 주고받은 말이 있다                         → 문답만 옮긴 사본으로 이어 연다
+//        · 파일은 없는데 요청한 기록이 있다 / 파일이 있는지 확인하지 못했다 → 409. 아무것도 띄우지 않는다
 import "../../scripts/test-apps-root.mjs";
 import assert from "node:assert/strict";
+import {randomUUID} from "node:crypto";
+import {once} from "node:events";
 import fs from "node:fs";
+import {createServer} from "node:http";
 import os from "node:os";
 import path from "node:path";
+import express from "express";
 import { flowTest, until } from "../messenger/test-world.mjs";
 
 if (process.platform === "win32") { console.log("ok  관리형 서버와 격리 환경은 리눅스와 맥에만 있다"); process.exit(0); }
 const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "plain-launch-")), at = (...p) => path.join(root, ...p);
-const home = at("members", "box_alpha"), sent = at("sent.json"), hold = at("hold"), refuse = at("refuse"), seen = at("member.log");
+const home = at("members", "box_alpha"), sent = at("sent.json"), hold = at("hold"), refuse = at("refuse"), blind = at("blind"), alive = at("alive"), seen = at("member.log");
 const write = (file, body, mode = 0o644) => { fs.mkdirSync(path.dirname(file), {recursive:true}); fs.writeFileSync(file, body, {mode}); return file; };
 const program = (name, body) => write(at("tools", name), `#!/bin/sh\n${body}\n`, 0o755);
-// 구성원 경계. refuse가 있으면 자격 파일을 쓰는 명령만 거절한다.
+// 구성원 경계. refuse가 있으면 자격 파일을 쓰는 명령만, blind가 있으면 대화 파일을 보는 명령만 거절한다.
 const inMember = program("member", `shift 2
 HOME="${home}"; export HOME
 printf '%s\\n' "$*" | tr '\\n' ' ' | cut -c1-400 >> "${seen}"; echo >> "${seen}"
 if [ -e "${refuse}" ]; then case "$*" in *session-tokens*) case "$*" in *"rm -rf"*) ;; *) cat > /dev/null; exit 1;; esac;; esac; fi
+if [ -e "${blind}" ]; then case "$*" in *.jsonl*) exit 1;; esac; fi
 exec "$@"`);
-// 터미널 중계. 판을 띄우는 명령을 받으면 적어 두고, hold가 있으면 없어질 때까지 답하지 않는다.
+// 터미널 중계. 판을 띄우는 명령을 받으면 적어 두고, hold가 있으면 없어질 때까지 답하지 않는다. 띄운 판만 떠 있다고 답한다.
 const relay = write(at("tools", "relay"), `#!${process.execPath}
 const fs = require("node:fs"), args = process.argv.slice(process.argv.indexOf("--relay") + 1);
+const seat = flag => ${JSON.stringify(alive)} + "/" + args[args.indexOf(flag) + 1];
+if (args.includes("has-session") && !fs.existsSync(seat("-t"))) { console.error("can't find session: " + args[args.indexOf("-t") + 1]); process.exit(1); }
+if (args.includes("kill-session")) fs.rmSync(seat("-t"), {force:true});
 if (args.includes("new-session")) {
+  fs.writeFileSync(seat("-s"), "");
   fs.writeFileSync(${JSON.stringify(sent)} + ".part", JSON.stringify(args)); fs.renameSync(${JSON.stringify(sent)} + ".part", ${JSON.stringify(sent)});
   for (let i = 0; i < 400 && fs.existsSync(${JSON.stringify(hold)}); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
 }
 `, 0o755);
 for (const bin of ["claude", "codex", "grok"]) program(bin, "exit 0");
 fs.symlinkSync(process.execPath, at("tools", "node"));
-for (const dir of ["gateway", "shared"]) fs.mkdirSync(at(dir));
+for (const dir of ["gateway", "shared", "alive"]) fs.mkdirSync(at(dir));
 Object.assign(process.env, {
   HOME:at("gateway"), TERMINAL_ROOT_SHARED:at("shared"), LIVELY_MULTIPROFILE:"0", LIVELY_MEMBER_HOME_BASE:at("members"), PATH:`${at("tools")}:/usr/bin:/bin`,
   LIVELY_MEMBER_EXEC:inMember, TMUX_BIN:program("tmux", `exec "${relay}" --relay "$@"`),
@@ -139,4 +152,47 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
   await opening;
   chk("A1 ★ 이어서 연 새 번호에는 판을 띄우기 전에 맡던 담당이 적혀 있다", early === "liv", early);
   chk("A1 ★ 그 대화에도 범위와 설정 폴더가 없다", input.assetScope === undefined && count(views) === 0 && !!saved(path.join(tokens, to + ".json")));
+
+  const {registerTerminal} = await mod("terminal/routes.js"), {changeSessionAgent} = await mod("agent-runtime/session-settings.js"), {setClaudeSessionId} = await mod("sessions/session-state.js");
+  const {claudeProjectsDirName} = await mod("terminal/terminal-transcript.js");
+  const app = express(), server = createServer(app); app.use(express.json()); app.use((_req, _res, next) => { withTenant(T1, () => next()); });
+  registerTerminal(app, server, {verifyAccessToken:async token => ({token, clientId:"alpha", scopes, expiresAt:Math.floor(Date.now() / 1000) + 3600, extra:{userId:"alpha", scopes, projects:[]}})});
+  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const press = async (method, to, body) => {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/sessions/${to}`, {method, headers:{authorization:"Bearer x", "content-type":"application/json"}, ...(body ? {body:JSON.stringify(body)} : {})});
+    return {status:r.status, body:await r.json().catch(() => ({}))};
+  };
+  /** 담당을 바꾸고 닫은 클로드 대화. 로그인 화면에 멈춘 대화를 정비는 «답을 기다림»으로 적는다. */
+  const handed = async (said, more = async () => {}) => {
+    const id = number(), conv = randomUUID(), input = {kind:"human", label:"말 없는 대화", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(id)};
+    await inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web"));
+    const [{dir}] = await sql("SELECT dir FROM org_session_state WHERE id=$1", [id]), file = path.join(home, ".claude", "projects", claudeProjectsDirName(dir), conv + ".jsonl");
+    assert.ok(await inT(() => setClaudeSessionId(id, conv, "alpha", file)));
+    if (said) write(file, said.map(row => JSON.stringify({sessionId:conv, cwd:dir, uuid:randomUUID(), timestamp:new Date().toISOString(), ...row})).join("\n") + "\n");
+    await sql(`UPDATE org_session_state SET last_run_state='{"at":1,"run":"asking"}' WHERE id=$1`, [id]); await more(id);
+    assert.ok((await inT(() => changeSessionAgent({userId:"alpha"}, id, "liv"))).handoff_pending); // 지금 기본 담당은 조사 담당이다
+    assert.equal((await press("DELETE", id + "?reclaim=1")).status, 200);
+    fs.rmSync(sent, {force:true});
+    return {id, conv};
+  };
+  const agentOf = async id => (await sql("SELECT a.key FROM org_session_agent x JOIN agent a ON a.key=x.agent_key WHERE x.session_id=$1", [id]))[0]?.key;
+  const resumed = () => { const text = saved(sent)?.join("\n") ?? null; return text === null ? "띄우지 않음" : text.match(/--resume[= '"\\]+([0-9a-f-]{36})/)?.[1] ?? (text.includes("--resume") ? "고르는 화면" : "새 대화"); };
+  try {
+    const quiet = await handed(null), opened = await press("POST", quiet.id + "/restore", {}), next = opened.body.session?.id;
+    chk("A2 ★ 말을 하지 않은 클로드 대화의 담당을 바꿔 다시 열면 새 담당의 새 대화로 연다",
+      opened.status === 200 && !!next && next !== quiet.id && resumed() === "새 대화" && await agentOf(next) === "liv", {status:opened.status, body:opened.body, resumed:resumed()});
+
+    const talked = await handed([{type:"user", message:{role:"user", content:"첫 물음"}}, {type:"assistant", message:{role:"assistant", content:[{type:"text", text:"첫 답"}]}}]);
+    const kept = await press("POST", talked.id + "/restore", {}), copy = resumed();
+    chk("A2 주고받은 말이 있으면 문답만 옮긴 사본으로 이어 연다", kept.status === 200 && /^[0-9a-f-]{36}$/.test(copy) && copy !== talked.conv, {status:kept.status, body:kept.body, copy});
+
+    const asked = await handed(null, id => sql("UPDATE org_session_state SET last_prompt='물음' WHERE id=$1", [id])), lost = await press("POST", asked.id + "/restore", {});
+    chk("A2 ★ 요청한 기록이 있는데 대화 파일이 없으면 새 대화로 바꿔 열지 않는다", lost.status === 409 && /이전 기록을 확인할 수 없습니다/.test(lost.body.error) && resumed() === "띄우지 않음", {lost, resumed:resumed()});
+
+    const unseen = await handed(null); fs.writeFileSync(blind, "");
+    const unknown = await press("POST", unseen.id + "/restore", {}).finally(() => fs.rmSync(blind));
+    chk("A2 ★ 대화 파일이 있는지 확인하지 못하면 새 대화로 바꿔 열지 않는다", unknown.status === 409 && /찾지 못해 옮길 수 없습니다/.test(unknown.body.error) && resumed() === "띄우지 않음", {unknown, resumed:resumed()});
+    const later = await press("POST", unseen.id + "/restore", {});
+    chk("A2 확인할 수 있게 된 뒤에는 다시 열린다", later.status === 200 && resumed() === "새 대화", {status:later.status, body:later.body});
+  } finally { server.closeAllConnections?.(); server.close(); }
 }).finally(() => fs.rmSync(root, {recursive:true, force:true}));
