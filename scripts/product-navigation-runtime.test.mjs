@@ -162,6 +162,13 @@ async function run() {
   show('#/agents');
   check(href('지난 세션') === '#/archive?q=report' && !href('세션'), '하나만 남으면 그 화면의 이름으로 표시');
   config('agent-record').modules['ai-session'] = undefined;
+  config('agent-record').modules.agents = me.agent_record = false;
+  show('#/app/terminal');
+  check(!href('에이전트') && !href('승인 요청') && !href('공통 설정') && href('세션') && href('자동화'), '담당을 꺼도 세션과 자동화 메뉴 유지');
+  check(!P.productOn(me, 'agents') && ['terminal', 'sessions', 'archive', 'automation', 's', 'agent-record'].every(key => P.productOn(me, key)), '담당 화면만 닫음');
+  check(P.visibleApps().find(a => a.title === '에이전트')?.href === '#/app/terminal', '담당을 꺼도 앱 찾기에서 세션 목록으로 열림');
+  config('agent-record').modules.agents = undefined;
+  me.agent_record = true;
   for (const width of [390, 768, 1440]) {
     host.style.width = width + 'px';
     const menu = show('#/app/sessions'), choice = menu.querySelector('.v2-product-views');

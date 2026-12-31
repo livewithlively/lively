@@ -8,10 +8,9 @@ import { hasPendingDraft } from "./visibility.js";
 import { appMcpToolsOf } from "./app-mcp-decl.js";
 import { serverDeclOf } from "./app-server-config.js";
 import { toolAllowed } from "./grant.js";
-import { packageOf } from "./product-packages.js";
+import { isRequiredProduct, packageOf } from "./product-packages.js";
 import type { Exclusion, SessionAsset } from "../agent-runtime/session-asset-plan.js";
-
-
+import type { ProductModule } from "./product-modules.js";
 
 type State = "active" | "disabled" | "failed" | "stopped" | "uninstalled" | null;
 export type Property = {
@@ -28,6 +27,8 @@ export interface AppDetail extends AppInfo {
   has_server: boolean;
   running: boolean | null; error: string | null; session_id: string | null; settings?: string;
   can_toggle?: boolean; enabled?: boolean;
+  /** 기본 앱 안에서 따로 켜고 끄는 기능. can은 이 사람이 지금 할 수 있는 동작이다. */
+  modules?: ProductModule[];
   groups: Group[];
   recommendations?: ReturnType<typeof agentRecommendations>;
 }
@@ -73,7 +74,9 @@ export interface PropertyInput {
 }
 
 export function summary(app: OrgApp, stopped = false): AppInfo {
-  const status = app.status === "failed" ? "failed" : !app.enabled || app.status === "disabled" ? "disabled"
+  // 필수 앱에 남은 꺼짐 값은 앱 전체가 아니라 그 안의 기능에 적용한다(product-packages.productStates).
+  const off = !app.enabled && !isRequiredProduct(app);
+  const status = app.status === "failed" ? "failed" : off || app.status === "disabled" ? "disabled"
     : stopped ? "stopped" : app.status === "active" ? "active" : null;
   return { kind: "installed", id: app.id, title: app.title, status };
 }

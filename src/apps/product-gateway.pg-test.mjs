@@ -409,7 +409,8 @@ async function agentPage({ task }, page) {
   await click("담당 선택", first("a.ag-card[href*='" + agent + "']"));
   const work = named(".ag-tabs button", "업무와 호출");
   await click("업무와 호출", work);
-  await nav(page, "세션 이력");
+  await nav(page, "세션");
+  await nav(page, "이력");
   await wait("세션 이력", () => evaluate("location.hash.startsWith('#/app/sessions')"));
   await nav(page, "에이전트");
   await wait("담당과 선택한 업무 화면 복원", () => evaluate(
@@ -427,9 +428,10 @@ async function agentPage({ task }, page) {
   }
   assert.ok(page.progressFromWeb(), "리더 검토 현황을 웹 화면에서 요청해야 합니다.");
   await click("업무와 호출", work);
-  const duty = tile("업무 설정");
+  const duty = tile("업무 편집"), add = first("[aria-label='새 업무']");
+  await wait("업무 목록", () => evaluate("!!(" + add + ")"));
   const duties = watched("/api/ui/record/agents/" + agent + "/duties", "담당 업무 조회");
-  await click("업무 설정", duty + "?.querySelector('button')");
+  await click("새 업무", add);
   await duties();
   for (const [field, value] of [
     ["업무 이름", "수량 검토"], ["업무 내용", "상품 검수 기준에 맞춰 수량을 확인합니다."],
@@ -445,6 +447,32 @@ async function agentPage({ task }, page) {
     "((tile) => /바로 반영|승인 필요/.test(tile.innerText) && tile.innerText.includes(" + q("과업 #" + task) + "))(" + duty + ")"));
 }
 
+// 담당 기능만 꺼 둔 웍스. 같은 앱의 세션과 자동화는 열리고, 담당 화면에서는 이유를 보고 다시 켤 수 있어야 한다.
+async function agentsOff({ base }, { token }, page) {
+  const { send, evaluate, click, wait, go } = page;
+  const off = await fetch(base + "/api/ui/org/agent-record", {
+    method: "POST", headers: { authorization: "Bearer " + token, "x-lively-client": "web-ui", "content-type": "application/json" },
+    body: JSON.stringify({ enabled: false }),
+  });
+  assert.equal(off.status, 200, "에이전트 끄기");
+  const blocked = first("[data-blocked]");
+  await go("#/app/terminal");
+  await send("Page.reload");
+  for (const [route, menu] of [["#/app/terminal", "세션,목록"], ["#/app/sessions", "세션,이력"], ["#/archive", "세션,지난 세션"], ["#/automation", "자동화"]]) {
+    await go(route);
+    await wait(menu + " 열기", () => evaluate(
+      "Array.from(document.querySelectorAll('.v2-product-nav')).filter(n => n.getClientRects().length).flatMap(n => [...n.querySelectorAll('[aria-current]')]).map(a => a.textContent).join() === " + q(menu)));
+    assert.equal(await evaluate("!!(" + blocked + ")"), false, menu + " 화면이 막혔습니다.");
+  }
+  assert.equal(await evaluate("!!(" + named(".v2-product-nav a", "에이전트") + ")"), false, "꺼 둔 담당 메뉴");
+  await go("#/agents");
+  await wait("담당 화면이 닫힌 이유", () => evaluate(blocked + "?.innerText.includes('꺼 둔 기능입니다')"));
+  await click("앱 속성 열기", blocked + "?.querySelector('button')");
+  await click("담당 기능 켜기", first("[aria-label='담당 에이전트와 업무 켜기']"));
+  await click("켜기 확인", "Array.from(document.querySelectorAll('.st-ask button')).find(b => b.textContent === '켜기')");
+  await wait("켠 뒤 담당 목록", () => evaluate("!(" + blocked + ") && !!(" + first("a.ag-card[href*='" + agent + "']") + ")"));
+}
+
 test("새 웍스에서 지식 저장과 소환 조회, 프로젝트와 계획 전환, 담당별 업무 연결 미리보기를 확인한다",
   { skip: chrome ? false : "크롬이 설치된 곳에서 실행합니다." }, async t => {
     await withProductGateway(gateway => withFixture(gateway, async fixture => {
@@ -456,6 +484,7 @@ test("새 웍스에서 지식 저장과 소환 조회, 프로젝트와 계획 �
         await t.test("프로젝트와 계획·스크럼 전환, 과업 완료 조건 및 결과 조회", () => projects(fixture, page));
         await t.test("담당과 업무 화면 복원, 기억 검토 화면, 과업을 연결한 업무 미리보기", () => agentPage(fixture, page));
         await t.test("세 앱 등록과 본인 소유 단일 화면 대조", () => registered(gateway.client, page));
+        await t.test("에이전트를 꺼도 세션·지난 세션·자동화를 열고, 담당 화면에서 다시 켠다", () => agentsOff(gateway, fixture, page));
       });
       await t.test("A01 편집기로 저장한 지식을 대화에서 소환하고, 열람 권한을 거두면 훅과 기록에서 제외한다",
         () => checkRecall(gateway, fixture, stored));

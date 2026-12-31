@@ -50,7 +50,7 @@ export async function describeProductAssets(info:AppDetail,product:ProductPackag
   for(const r of rows.rows) {
     if (productAssetOwner(r.kind,r.id)!==product.key) continue;
     const rule=rules.get(ruleKey(r.kind,r.id))??null;
-    const workspace=info.status==="active" && r.enabled && !choices.disabled(product.key);
+    const workspace=(product.install==="required" || info.status==="active") && r.enabled && !choices.disabled(product.key);
     const permitted=effectiveVisible({enabled:workspace,targetMembers:r.target_members,memberId:user.userId,
       override:typeof r.pref==="boolean"?r.pref:null,rule});
     const assigned=current?.row.agentKey ? choices.asset(r.kind,r.id) : null;
