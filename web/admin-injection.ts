@@ -6,9 +6,11 @@
 //  #5159(원준 2026-10-29) — "세로로 쭉 늘어져 있다 · 스크롤 안 해도 되게 · 레이아웃을 다시". 다섯 시점을 한 판에
 //   세로로 쌓던 것(실측 1440 폭에서 이 패널만 2,900px)을 **시점 하나 = 세부 페이지 하나**로 갈랐다. 왼쪽 목차는
 //   context-deliver.ts 가 그리고, 여기는 `only` 로 받은 시점 하나만 2단으로 그린다. 저장 경로·필드는 그대로다.
-import { api, busy, el, errorNote, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
+import { api, busy, el, errorNote, featureOn, renderMarkdown, replaceKids, state, toast, uiText } from './core.js';
 import { overlay } from './ui-primitives.js';
 import { openRunSettings } from './run-settings.js';
+import { RECALL_HOOK } from './admin-hooks-assets.js';
+import { EMBEDDED } from './v2/embed.js';
 import { harnessRulesField } from './admin-harness-rules.js';
 import { dlvBox, dlvHead, dlvSwitch, dlvTitleN } from './lib/dlv.js';
 // 변경 이력(#1562) — 위키 문서 패널을 그대로 쓴다. 섹션은 knowledge 행이라 같은 엔드포인트가 덮고,
@@ -88,6 +90,8 @@ function hookRow(h, locked: Set<string>, withEvent = false) {
     el('div', { class: 'dlv-hook-a' },
       el('span', { class: 'dlv-tag', text: locked.has(h.id) ? '제품 기본' : '조직 정의',
         title: locked.has(h.id) ? '라이블리가 넣은 훅 — 본문은 코드가 관리합니다(켜고 끄기만 가능)' : '이 조직이 직접 정의한 훅' }),
+      //  이 훅의 켬과 끔은 지식 소환 화면에서만 정한다.
+      h.id === RECALL_HOOK ? el('a', { class: 'dlv-link', href: '#/context/recall', text: '지식 소환에서 설정' }) : null,
       el('span', { class: 'dlv-hook-st' + (off ? ' off' : ''), text: off ? '꺼짐' : '켜짐' })));
 }
 // 목록 순서 — 켜진 것 먼저, 그다음 정의 순(sort) · 이름순.
@@ -419,7 +423,9 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
           dlvBox([el('span', { text: '주입 문서' }), docCount], null, sectionsWrap,
             el('div', { class: 'dlv-box-acts' },
               el('button', { class: 'btn btn-text', type: 'button', text: '실제 주입 전문 보기', onclick: openPreview }),
-              el('button', { class: 'btn btn-text', type: 'button', text: '공통·목적별 실행 안내문', onclick: openRunSettings }),
+              //  실행 안내문은 에이전트의 공통 설정에서 고친다. 클래식 화면과 에이전트를 끈 워크스페이스에는 그 화면이 없어 여기서 연다.
+              EMBEDDED && featureOn('agent_record') ? el('a', { class: 'btn btn-text', href: '#/agents?tab=defaults', text: '실행 안내문' })
+                : el('button', { class: 'btn btn-text', type: 'button', text: '실행 안내문', onclick: openRunSettings }),
               canText ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', glyph: '＋ 문서 추가', onclick: () => openSectionEditor('', { isNew: true }) }) : adminOnlyNote())),
           dlvBox('자동으로 채워지는 값', '문서 본문의 ${ } 자리에 매 세션 실제 데이터가 들어갑니다.',
             el('div', { class: 'dlv-tokens' },

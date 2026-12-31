@@ -61,7 +61,7 @@ export const SETTINGS_MENUS: readonly SettingsMenu[] = [
       { key: '@name', label: '이름과 아이콘', gate: null, aka: ['워크스페이스 설정', '아바타', '워크스페이스 이름', '색'] },
       { key: 'profile', label: '조직 정보', gate: 'profile', aka: ['조직 이름', '표시명', '게이트웨이 주소', '접속 주소', '시간대', '언어'] },
       { key: 'ui', label: '기본 화면', gate: 'ui', aka: ['클래식 화면', '새 화면', '셸'] },
-      { key: '@update', label: '자동 업데이트', gate: null, aka: ['라이블리 자동 업데이트', '최신 버전', '셀프 업데이트'] },
+      { key: '@update', label: '자동 업데이트', gate: null, aka: ['라이블리 자동 업데이트', '키트 자동 업데이트', '최신 버전', '셀프 업데이트'] },
       { key: '@transfer', label: '지식 내보내기와 가져오기', gate: null, cap: 'edit', aka: ['워크스페이스 간 옮기기', '지식 내보내기', '지식 가져오기', '이전'] },
       { key: '@links', label: '연결한 팀', gate: null, aka: ['팀 워크스페이스 연결', '팀으로 올리기', '승격', '승인 대기'] },
       { key: 'app-archives', label: '앱 보관', gate: 'app-archives', aka: ['앱이 쓰지 않는 표', '앱 폴더', '보관 비우기', '되돌리기'] },
@@ -142,6 +142,7 @@ export const SETTINGS_ELSEWHERE: ReadonlyArray<{ label: string; where: string; h
   { label: '자동화', where: '에이전트', href: '#/automation', gate: 'automation', aka: ['예약', '스케줄', '예약 실행', '크론', '항상 켜 두는 AI', '상시 에이전트', '상시 세션'] },
   { label: '미리보기', where: '앱', href: '#/previews', gate: 'preview-envs', aka: ['미리보기 환경', '스테이지', '스택 프로필'] },
   { label: '기본 제공 도구', where: '컴퍼니 브레인', href: '#/context/deliver/builtin', gate: 'tools', aka: ['기본 도구', '도구 켜고 끄기', '빌트인'] },
+  { label: '지식 소환', where: '컴퍼니 브레인', href: '#/context/recall', gate: 'agent-assets', aka: ['자동 소환', '소환 설정', '관련 지식 자동 검색'] },
   { label: '코드 저장소', where: '가져오기', href: '#/connect/_git', aka: ['레포', 'git', 'github', 'SSH 키'] },
   { label: '데이터베이스', where: '가져오기', href: '#/connect/_db', aka: ['DB 데이터소스', '테이블 범위', '마스킹'] },
   { label: '외부 앱 연결', where: '가져오기', href: '#/connect', aka: ['외부 서비스 관리', '슬랙', '노션', '구글', '클릭업'] },
@@ -166,6 +167,7 @@ const ALIAS: Record<string, { menu: SettingsMenuKey; part?: string; add?: boolea
   'audit': { menu: 'audit' },
   'storage': { menu: 'server', part: 'server-state' },
   'logs': { menu: 'server', part: 'server-disk' },
+  'self-update': { menu: 'general', part: '@update' },
 };
 const ME: Record<string, SettingsMeTab> = { 'me-profile': 'profile', 'me-ai': 'aiacct' };
 const ROUTE: Record<string, string> = {
@@ -174,10 +176,13 @@ const ROUTE: Record<string, string> = {
   'preview-envs': '#/previews', 'tools-builtin': '#/context/deliver/builtin',
 };
 
+/** 수집 · 증류의 AI 주입기 설정에 있다가 전체 설정으로 온 칸(#6933). 옛 주소도 그 칸을 연다. */
+const KIT_ROUTE = /^#\/context\/deliver\/kit(?:[/?]|$)/;
 /** 해시가 설정 주소인가. 탭으로 만들지 않고 창으로 연다(v2/main.ts). */
-export const SETTINGS_ROUTE = /^#\/system(?:[/?]|$)/;
+export const SETTINGS_ROUTE = new RegExp('^#/system(?:[/?]|$)|' + KIT_ROUTE.source);
 /** #/system/<키> 의 키. 없으면 ''. */
 export function settingsKeyOf(hash: string): string {
+  if (KIT_ROUTE.test(String(hash || ''))) return 'self-update';
   const m = /^#\/system\/([^/?#]+)/.exec(String(hash || ''));
   if (!m) return '';
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }

@@ -1,4 +1,4 @@
-// 전체 설정과 수집·증류가 여는 같은 편집창. 조직 문서나 훅 스위치를 이 설정에 복사하지 않는다.
+// 에이전트의 공통 설정이 여는 편집창. 조직 문서나 훅 스위치를 이 설정에 복사하지 않는다.
 import { api, el } from './core.js';
 import { guideSimulation } from './run-origin-preview.js';
 import { area, button, dialog, draft, group, loading, mayLeave, notice, row, select, type Opt } from './settings-ui.js';
