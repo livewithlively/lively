@@ -2234,7 +2234,8 @@ function switchTranscriptIo(st: SessionState, user: LivelyUser, nodeId: string, 
       const osUser = await sessionOsUser(id).catch(() => null) ?? await ensureMemberOsUser(user);
       const tfs = transcriptFsFor(osUser);
       const found = await locateTranscript(adapter, { cwd: st.dir || "", convId, owner: me, reportedPath: reported }, tfs.stat).catch(() => { throw lost(); });
-      if (!found) throw lost(!reported && !!st.dir && from==="claude");
+      //  하네스는 말을 하기 전에도 대화 파일의 자리를 보고한다. 그 자리에 파일이 없다고 확인되면 아직 말을 하지 않은 대화일 수 있다(prepareEmptyHandoff 가 이력으로 가린다).
+      if (!found) throw lost(await resumeTranscriptCheck(id, st, convId, null) === "absent");
       if (osUser && memberExecConfigured()) {
         //  중계는 읽는 동안만 파일을 연다 — 구간마다 다시 연다(읽기가 주인 uid 로 돈다).
         return { src: { size: found.size, read: (a, z) => tfs.read(found.file, found.size, (r) => r.read(a, z)) }, file: found.file, remote: false, close: async () => { /* 열어 둔 것이 없다 */ } };
