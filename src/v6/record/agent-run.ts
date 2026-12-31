@@ -217,8 +217,11 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
 /** 실행 코어(#6667)의 상태를 화면이 아는 말로 — 사람의 답을 기다리는 것은 도는 중과 가른다. */
 const RUN_STATE: Readonly<Record<string, string>> = { queued: "queued", starting: "running", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "canceled" };
 //  쓴 토큰과 비용 — 그 실행의 구간마다 돈 작업의 결과에서 더한다(이어 돌면 구간이 여럿이다). 작업 기록이 없거나(보관 기간이 지남 · 아직 안 띄움) 값이 수가 아니면 비운다.
-const spentSum = (path: string): string => `sum(CASE WHEN jsonb_typeof(j.result #> '${path}') = 'number' THEN (j.result #>> '${path}')::numeric END)`;
-const SPENT = `SELECT ${spentSum("{usage,input_tokens}")} AS tokens_in, ${spentSum("{usage,output_tokens}")} AS tokens_out, ${spentSum("{cost_usd}")} AS cost_usd FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id`;
+//  입력은 캐시를 뺀 것이다. 코덱스만 캐시를 더해 적으므로 그 칸이 있으면 뺀다(agent-runtime/execution-evidence 의 runnerMeasurements 와 같다).
+const spentNumber = (path: string): string => `CASE WHEN jsonb_typeof(j.result #> '${path}') = 'number' THEN (j.result #>> '${path}')::numeric END`;
+const spentSum = (path: string): string => `sum(${spentNumber(path)})`;
+const FRESH_INPUT = `${spentNumber("{usage,input_tokens}")} - COALESCE(${spentNumber("{usage,cached_input_tokens}")}, 0) - COALESCE(${spentNumber("{usage,cache_write_input_tokens}")}, 0)`;
+const SPENT = `SELECT sum(${FRESH_INPUT}) FILTER (WHERE ${FRESH_INPUT} >= 0) AS tokens_in, ${spentSum("{usage,output_tokens}")} AS tokens_out, ${spentSum("{cost_usd}")} AS cost_usd FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id`;
 /**
  * 실행 코어로 돈 기록 — 대화와 맡긴 일(정기 업무 · 깨우기 · 신호)이 한 표(org_agent_run)에 있다. 표나 칸이 아직 없는 DB(롤 창)면 빈 목록이다.
  *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과와 실패한 까닭은 그 에이전트를 책임지는 사람과 관리자가 본다.

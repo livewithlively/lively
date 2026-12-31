@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { itemsPool, withTx, type Db } from "../db/client.js";
+import { needColumn } from "../db/column-ready.js";
 import { logger } from "../log.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { HttpError } from "../http-error.js";
@@ -319,6 +320,7 @@ async function currentPublication(db: Db, appId: string, message: Signal, queued
 }
 
 async function queueSignal(appId:string,sender:string,message:Signal,publisher:Publisher,recipients?:Recipients) {
+  await needColumn("agent_event_queue","priority");   // 뒤에 더한 칸 가운데 마지막 것이다. 앱은 같은 번호로 다시 보낸다
   const app = await currentSource(appId,sender,message,publisher);
   const teams = message.kind === "request" ? await teamsOfMember(sender) : [];
   if (!providesSignal(app,message)) throw unavailable();

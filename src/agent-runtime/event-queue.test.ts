@@ -66,6 +66,7 @@ function queue(t: TestContext, target = rule()) {
     const q = sql.trim().replace(/\s+/g," ");
     if (["BEGIN","COMMIT","ROLLBACK"].includes(q)) { f.transaction.push(q); return rows(); }
     if (q.startsWith("SELECT pg_advisory_xact_lock")) return rows();
+    if (q.startsWith("SELECT 1 FROM pg_attribute ")) return rows({});
     if (q.startsWith("SELECT a.org_grant")) return rows();
     if (q.includes("FROM org_app_grant ")) return rows({ app_id:p[0], member_id:p[1], tools:f.tools });
     if (q.includes("FROM org_app ")) return rows(f.app);

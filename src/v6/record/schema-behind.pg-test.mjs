@@ -32,7 +32,11 @@ await policyWorld("schema_behind", async ({ W1, chk, sql, inW, own, itemsPool, d
   chk("준비 — 뒤에 더한 칸과 트리거가 없는 표다", (await Promise.all(["knowledge_agent_memory", "agent_feedback", "open_question", "goal_link"].map(has))).every((n) => n === 0)
     && !(await own.query("SELECT 1 FROM pg_trigger WHERE tgname='agent_guidance_from_release'")).rows.length);
 
-  await define(W1, { key: "plain", charter_md: ROLE, instructions_md: STYLE, routines: [{ key: "morning", title: "아침 점검", cron: "", enabled: true, task_md: "공지를 확인한다" }] });
+  const { parseAppManifest } = await import(D + "/apps/manifest.js"), { publishAppEvent } = await import(D + "/agent-runtime/event-queue.js");
+  await sql(W1, "INSERT INTO org_app(id,version,manifest,status,title,content_hash) VALUES('notice-board','1.0.0',$1,'active','게시판','test')",
+    [JSON.stringify(parseAppManifest({ id: "notice-board", version: "1.0.0", title: "게시판", permissions: { tools: ["app_signal"] }, provides: { events: [{ key: "posted", title: "새 글" }] } }))]);
+  await define(W1, { key: "plain", charter_md: ROLE, instructions_md: STYLE, requesters: [{ kind: "all" }, { kind: "app", id: "notice-board" }], routines: [{ key: "morning", title: "아침 점검", cron: "", enabled: true, task_md: "공지를 확인한다" }] });
+  await inW(W1, () => record.call("agent_trigger_set", { surface: "web", member: "sp", asker: "sp" }, { agent: "plain", trigger: "posted", revision: 0, apply: true, reason: "새 글을 받는다", patch: { app: "notice-board", kind: "event", name: "posted", duty: "morning" } }));
   const [plain] = await sql(W1, "SELECT id,member_id FROM agent WHERE key='plain'");
   const principle = async (statement, agent = plain.id) => Number((await sql(W1, "INSERT INTO principle(agent_id,statement,rationale_md,status,valid_from,created_by) VALUES($1,$2,'시험','active',now(),'boss') RETURNING id", [agent, statement]))[0].id);
   const mine = await principle("마감 전에 담당자에게 묻는다."), all = await principle("웍스 공통 원칙이다.", null);
@@ -86,6 +90,8 @@ await policyWorld("schema_behind", async ({ W1, chk, sql, inW, own, itemsPool, d
   const pin = await attempt(() => inW(W1, () => agentMemoryCapabilities.find((c) => c.name === "agent_memory_pin").handler({ agent: "plain", name: NOTE, expected_version: memory.version, pinned: true },
     { userId: "boss", scopes: [...scopes, "admin"], tokenSource: "session" }, { source: "rest" })));
   chk("★ S3 질문의 답과 기억의 고정도 같은 답을 준다", [answered, pin].every((x) => x.status === 503 && x.code === "not_ready"), [answered, pin]);
+  const signal = () => attempt(() => inW(W1, () => publishAppEvent("notice-board", { kind: "event", name: "posted", event_id: "p1", fields: {} }, { scheduled: true }))), early = await signal();
+  chk("★ S3 앱의 사건도 같은 답을 받는다 — 앱이 같은 번호로 다시 보낸다", early.status === 503 && early.code === "not_ready", early);
   const listed = await rest(person, "GET", "/api/ui/record/agents");
   chk("S3 에이전트 목록이 열린다", listed.status === 200 && listed.json?.agents?.some((a) => a.key === "plain"), listed.text);
 
@@ -99,6 +105,8 @@ await policyWorld("schema_behind", async ({ W1, chk, sql, inW, own, itemsPool, d
     === ["instruction|" + LATER_STYLE + "|true|1", "memory|보고는 결론부터 적는다.|false|1", "principle|마감 이틀 전에 담당자에게 묻는다.|true|1"].join("\n"), docs);
   const third = await work(), b3 = await read(third.tok);
   chk("★ S5 떠 있던 서버의 다음 실행이 옮겨진 지침과 원칙을 받는다", third.ok && third.text.includes(LATER_STYLE) && third.text.includes("마감 이틀 전에 담당자에게 묻는다.") && b3.principles.length === 2 && b3.principles.some((p) => Number(p.id) === all), [third.why, b3?.principles]);
+  const heard = await signal(), [queued] = await sql(W1, "SELECT agent_key,duty_key,signal->>'event_id' AS event FROM agent_event_queue");
+  chk("★ S5 같은 번호로 다시 보낸 사건이 접수된다", !heard.threw && queued?.agent_key === "plain" && queued.duty_key === "morning" && queued.event === "p1", [heard, queued]);
   const now = await callIt(third.tok, "knowledge_save", { memory: true, title: "새 기억", body_md: "내용", pinned: true }), done = await call("question_answer", { id: asked, answer: "아침 아홉 시" });
   chk("★ S5 기억의 저장과 질문의 답이 된다", now.ok && !done.threw && (await sql(W1, "SELECT status,answer_md FROM open_question WHERE id=$1", [asked]))[0].answer_md === "아침 아홉 시", [now.text, done]);
 }, { older });
