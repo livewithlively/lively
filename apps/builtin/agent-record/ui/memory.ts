@@ -209,13 +209,14 @@ export const memoryProgress = (agent: string): HTMLElement[] => {
   }), reviewStatus(agent)];
 };
 
-export const personalMemory = (agent: string): HTMLElement => {
+/** stopped = 멈추거나 물러난 담당. 읽기만 한다. */
+export const personalMemory = (agent: string, stopped = false): HTMLElement => {
   const query = new URLSearchParams({ memory_of: agent });
   return memoryList('나와 대화하며 남긴 기억', agent, {
     list: ({ q, limit, offset }) => api('/api/ui/knowledge?' + new URLSearchParams({ memory_of: agent, memory: 'true', light: 'true', limit, offset,
       ...(q ? { q } : {}) }), { cache: 'no-store' }),
     read: async name => (await api('/api/ui/knowledge/' + encodeURIComponent(name) + '?' + query, { cache: 'no-store' }))?.knowledge?.body_md,
-    shows: item => !item.origin || item.origin === 'memory', mayPin: item => item.origin === 'memory',
+    shows: item => !item.origin || item.origin === 'memory', mayPin: item => item.origin === 'memory' && !stopped,
   });
 };
 

@@ -218,5 +218,15 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, define
   const resting = await of("sp2"), held = await pin("boss", other, 2, false);
   chk("★ P8 멈춘 담당의 기억과 이력은 읽지만 고정은 바꾸지 못하고 점검도 시작하지 않는다", resting.total === 6 && resting.entries.every((e) => e.can_pin === false) && (await web("sp2", "agent_memory_history", { agent: "plain", name: other })).out?.versions?.length === 2
     && held.status === 403 && (await row(other)).pinned === true && await why("boss") === "not_target", [resting.total, held]);
+  const mineAt = (id) => page(id, `/api/ui/knowledge/${encodeURIComponent(own.name)}?memory_of=plain`, UI), kept = [];
+  const requesters = (await sql(W1, "SELECT requesters FROM agent WHERE key='plain'"))[0].requesters;
+  for (const [stage, who] of [["paused", requesters], ["retired", requesters], ["working", [{ kind: "member", id: "u2" }]]]) {
+    await sql(W1, "UPDATE agent SET stage=$1,requesters=$2::jsonb WHERE key='plain'", [stage, JSON.stringify(who)]);
+    const list = (await page(u1Login, TALK, UI)).json, doc = (await mineAt(u1Login)).json, past = await web("u1", "agent_memory_history", { agent: "plain", name: own.name });
+    kept.push([stage, list?.total, doc?.knowledge?.body_md, past.out?.versions?.length, (await page(boss, TALK, UI)).json?.total, (await mineAt(boss)).status, (await mineAt(first.tok)).status]);
+  }
+  chk("★ P10 담당이 멈췄거나 물러났거나 더는 요청할 수 없어도 본인과 대화하며 남긴 기억은 본인만 읽는다", kept.every(([, total, body, versions, seen, bossAt, runAt]) => total === 1 && body === "개인-비밀문구" && versions >= 1 && !seen && bossAt >= 400 && runAt >= 400), kept);
+  const pinned = await (async () => { await sql(W1, "UPDATE agent SET stage='paused',requesters=$1::jsonb WHERE key='plain'", [JSON.stringify(requesters)]); return web("u1", "agent_memory_pin", { agent: "plain", name: own.name, expected_version: own.version ?? 1, pinned: true }); })();
+  chk("P10 멈춘 담당의 기억은 본인도 고정하지 못한다", pinned.status === 403, pinned);
   chk("P10 멈춘 담당도 목록에 남고 활동 중인 담당 뒤에 온다", (await choices("boss")).at(-1).key === "plain" && (await choices("sp2")).some((a) => a.key === "plain" && a.stage === "paused"));
 });
