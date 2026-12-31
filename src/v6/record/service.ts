@@ -384,7 +384,7 @@ export async function humanMayApply(c: RecordCtx, judge: string, onboarding = fa
       && !c.steered_by && !c.self_run && c.agent_job_id == null;
     if (!adminSession) fail("human_only", "바로 확정은 화면이나 관리자의 대화 세션에서 된다 — 이 세션은 해당하지 않는다. apply 없이 내면 변경안으로 남는다");
     if (!onboarding && !(await recordSessionApplyEnabled())) {
-      fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 판정함」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
+      fail("human_only", "이 워크스페이스는 조직 설정 «관리자 세션의 바로 확정» 이 꺼져 있어 세션에서 바로 확정하지 못한다 — 관리자가 「에이전트 ▸ 승인 요청」 위에서 켤 수 있다. apply 없이 내면 변경안으로 남는다");
     }
   }
   return !!c.admin || c.member === judge;

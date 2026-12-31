@@ -191,7 +191,7 @@ export function registerWrites(def: Def): void {
       fail('invalid', `책임자 '${i.sponsor_member}' 는 활성 사람 구성원이 아니다 — 책임자는 사람이 맡는다`);
     //  key 는 화면 주소(#/agents/<key>) · REST 주소 · 부른 쪽 표기(agent:<key>)에 그대로 쓰인다 — 새로 만들 때 꼴을 정한다. 'inbox' 는 판정함의 주소다.
     if (!cur && (!/^[a-z][a-z0-9-]{1,39}$/.test(String(i.key)) || i.key === 'inbox'))
-      fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 판정함의 주소라 비워 둔다`);
+      fail('invalid', `에이전트의 key '${i.key}' 는 쓰지 못한다 — 소문자로 시작하는 2~40자(소문자 · 숫자 · 하이픈)이고 'inbox' 는 「승인 요청」 화면의 주소라 비워 둔다`);
     // 앱은 requesters의 허용된 요청자다. 담당은 실행을 접수할 때마다 별도로 확인한다.
     // 승인한 지침은 담당의 기억에 남기며 도구 권한 확대는 사람이 판정한다.
     // 저장해 둔 목록에 남은 없앤 도구의 이름은 조용히 뺀다. 처음부터 없던 이름은 거절한다.
@@ -815,9 +815,9 @@ export function registerWrites(def: Def): void {
     const cr = (await q.one(`SELECT * FROM change_request WHERE id=$1`, [i.id])) ?? fail('not_found', `변경안 ${i.id} 없음`);
     const judge = await judgeOf(q, cr), me = actorOf(c);
     if (c.surface === 'mcp') {
-      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 화면(판정함)에서 한다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(같은 내용을 apply 로 다시 내고 이 변경안은 거둔다). 이 변경안의 판정 주체: ${judge}`);
+      if (!(c.agent && judge === `agent:${c.agent.key}`)) fail('human_only', `변경안의 판정은 화면(에이전트 ▸ 승인 요청)에서 한다 — 관리자의 대화 세션은 변경안을 낼 때 그 도구의 apply 로 바로 확정한다(같은 내용을 apply 로 다시 내고 이 변경안은 거둔다). 이 변경안의 판정 주체: ${judge}`);
       //  대화에서 에이전트로 일해도 그 에이전트의 판정을 대신하지 못한다(격리 리뷰 4단계 R1 F1).
-      if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 판정함에서 사람이 한다`);
+      if (steeredBy(c)) fail('human_only', `대화에서 에이전트 ${c.agent?.key} 로 일해도 그 에이전트의 판정은 대신하지 못한다 — 판정은 「에이전트 ▸ 승인 요청」에서 사람이 한다`);
       if (cr.proposed_by === me) fail('self_review', '자기가 낸 변경안은 판정하지 못한다');
     } else if (!(c.admin || c.member === judge)) fail('not_judge', `이 변경안의 판정 주체는 ${judge} 다`);
     if (!['approve', 'reject'].includes(i.action)) fail('incomplete', '판정하려면 — 빠진 것 1가지: action(approve · reject)');

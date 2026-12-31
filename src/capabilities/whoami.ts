@@ -106,7 +106,7 @@ const me: Capability = {
       agile: products?.find(entry => entry.id === "projects")?.modules.agile ?? (agileOn === true),
       // #5918, #6283 — 암호 관리가 이 워크스페이스에서 켜져 있나(기본 켜짐). 화면은 true 일 때만 앱 · [나] 창의 줄을 세운다(featureOn).
       vault: products?.find(entry => entry.id === "browser")?.modules.passwords ?? (vaultOn === true),
-      // #6107 — 관리자 세션의 바로 확정이 켜져 있나(기본 꺼짐). 「에이전트 ▸ 판정함」 이 관리자에게 그 스위치를 그린다.
+      // #6107 — 관리자 세션의 바로 확정이 켜져 있나(기본 꺼짐). 「에이전트 ▸ 승인 요청」 이 관리자에게 그 스위치를 그린다.
       record_session_apply: sessionApply === true,
       // #2039 — 처음 설정(#/welcome) 으로 **자동으로 보낼까**. **판정은 서버가 한다.**
       //  종전엔 화면이 브라우저 localStorage 하나로 정해서, 몇 달째 쓰던 사람도 새 브라우저·다른 기기에서

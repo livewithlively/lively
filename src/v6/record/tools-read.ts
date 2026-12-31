@@ -568,7 +568,7 @@ export function registerReads(def: Def): void {
   });
 
   def('record_inbox', R, async (q, c, i) => {
-    if ((i.all || (i.member != null && i.member !== c.member)) && !c.admin) fail('forbidden', '전체 · 다른 사람의 판정함은 관리자만 본다');
+    if ((i.all || (i.member != null && i.member !== c.member)) && !c.admin) fail('forbidden', '전체 · 다른 사람의 승인 요청은 관리자만 본다');
     const member = i.member ?? c.member;
     const items: Row[] = [];
     for (const cr of await q.all(`SELECT * FROM change_request WHERE status='proposed' ORDER BY id`)) {

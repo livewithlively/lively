@@ -76,7 +76,7 @@ async function leaveToSponsor(user: LivelyUser, run: RunRow, agent: NonNullable<
   if (out.effect === "deny") return refuse(out.code, out.message);
   if (out.effect === "allow") return refuse("cannot_do", "승인을 청하지 못했습니다");
   throw new ConfirmAsked({ effect: out.effect, approval_id: out.approvalId, asked: out.title, done: false, decided_by: out.approvers.map((a) => a.displayName || a.memberId), expires_at: out.expiresAt,
-    note: "아직 하지 않았다. 되돌릴 수 없는 일이라 책임자의 판정함에 남겼다. 책임자가 허용하면 라이블리가 이 일을 이 입력 그대로 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하고, 결과에는 책임자의 승인을 기다린다고 적는다" });
+    note: "아직 하지 않았다. 되돌릴 수 없는 일이라 책임자의 「승인 요청」에 남겼다. 책임자가 허용하면 라이블리가 이 일을 이 입력 그대로 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하고, 결과에는 책임자의 승인을 기다린다고 적는다" });
 }
 
 /** 앱을 만들고 그 표를 다루는 도구 — 누구를 위해 하는 일인지에 따라 앱의 주인과 보이는 앱이 정해진다(apps/visibility). */

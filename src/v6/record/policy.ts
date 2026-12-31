@@ -381,7 +381,7 @@ export async function requestAccess(runId: string, i: { capability: string; reso
   if (out.effect === "approval_required") {
     const { effect: _e, ...ask } = out;
     if (askListener) await askListener(runId, ask);
-    else logger.warn({ run: runId, approval: ask.approvalId }, "[policy] 권한 요청을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+    else logger.warn({ run: runId, approval: ask.approvalId }, "[policy] 권한 요청을 받을 실행 코어가 꽂혀 있지 않다 — 「승인 요청」 화면에서만 정할 수 있다");
   }
   return out;
 }
@@ -393,7 +393,7 @@ export async function requestConfirm(run: RunRow, me: string, tool: string, key:
   if (out.effect === "approval_required") {
     const { effect: _e, ...ask } = out;
     if (askListener) await askListener(run.runId, ask);
-    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 판정함에서만 정할 수 있다");
+    else logger.warn({ run: run.runId, approval: ask.approvalId }, "[policy] 확인을 받을 실행 코어가 꽂혀 있지 않다 — 「승인 요청」 화면에서만 정할 수 있다");
   }
   return out;
 }
