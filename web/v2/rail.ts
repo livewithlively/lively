@@ -306,7 +306,8 @@ function litKey(): string {
   //  #5011 — 설치한 앱의 화면(#/i/…)은 활성 키가 'app:' 하나라, 셸이 알려 준 앱 id 로 그 앱의 칸(`i:<id>`)을 켠다.
   const inst = hooks.installedAppId?.() || null;
   const at = hooks.activeKey?.() || '';
-  const ak = inst ? installedRecentKey(inst) : at === 'trash' ? hooks.sideKey?.() || at : at;   // 앱별 휴지통은 그 앱의 칸을 켠다
+  //  앱별 휴지통은 그 앱의 칸을, 웹 브라우저 안의 암호 관리는 웹 브라우저 칸을 켠다.
+  const ak = inst ? installedRecentKey(inst) : at === 'trash' ? hooks.sideKey?.() || at : at === 'passwords' ? installedRecentKey('browser') : at;
   return railLitKey(ak, railShownSection(), LINKS.map((l) => l.key),
     [...APPS.filter((a) => !a.hidden).map((a) => a.key), ...installedAppDefs().map((a) => a.key)], hooks.sideOwner?.());
 }
