@@ -674,7 +674,6 @@ const TIDY_MS=6*60*60_000, tidied=new Map<string,number>();
 export async function sweepExecution():Promise<void> {
   await closeUnheard().catch(e=>logger.warn({err:(e as Error).message},"받았다는 보고가 없는 지시를 닫지 못했다"));
   await closeSilent().catch(e=>logger.warn({err:(e as Error).message},"보고가 끊긴 대화의 요청을 닫지 못했다"));
-  await (await import("./turn-usage.js")).countMissed().catch(e=>logger.warn({err:(e as Error).message},"끝난 요청의 사용량을 다시 세지 못했다"));
   const {recoverTransfers}=await import("./transfer-control.js"), key=currentTenant()?.id??"";
   if (Date.now()-(tidied.get(key)??0)>TIDY_MS) {
     tidied.set(key,Date.now());
@@ -686,6 +685,8 @@ export async function sweepExecution():Promise<void> {
       WHERE l.revoked_at IS NULL LIMIT 50`)) {
     if (nodeOnline(String(r.node_id))) await deliverQueued(String(r.run_ref),{kind:"node",id:String(r.node_id)}).catch(()=>undefined);
   }
+  // 느린 컴퓨터의 원문을 기다릴 수 있어 이동과 임대를 처리한 뒤에 한다.
+  await (await import("./turn-usage.js")).countMissed().catch(e=>logger.warn({err:(e as Error).message},"끝난 요청의 사용량을 다시 세지 못했다"));
 }
 
 // note는 새 칸이다. 이관이 끝나기 전에도 되살리기가 막히지 않게 행 전체에서 꺼내 읽는다.

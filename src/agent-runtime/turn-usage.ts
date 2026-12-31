@@ -132,10 +132,10 @@ export async function readTurn(talk:WrittenTalk,q:CountedTurn):Promise<ReturnTyp
   }
 }
 
-/** 끝난 구간마다 쓴 모델과 토큰을 적는다. 마지막 구간의 원문을 읽었으면 true다. */
-export async function measureTurn(run:string):Promise<boolean> {
+/** 끝난 구간마다 쓴 모델과 토큰을 적는다. 마지막 구간의 원문을 읽었으면 true다. again은 이미 센 값을 두고 빈 것만 채운다. */
+export async function measureTurn(run:string,again=false):Promise<boolean> {
   const parts=(await itemsPool.query(`SELECT r.session_id AS root,r.request_ref AS ref,r.settings->>'told' AS told,r.ended_at IS NOT NULL AS over,s.*,extract(epoch FROM r.started_at)::float8*1000 AS at
-    FROM session_run r JOIN LATERAL (SELECT id AS segment,n,session_id AS seat,harness,node_id,ended_at,extract(epoch FROM started_at)::float8*1000 AS since,
+    FROM session_run r JOIN LATERAL (SELECT id AS segment,n,session_id AS seat,harness,node_id,ended_at,COALESCE(applied_settings,'{}'::jsonb) ? 'tokensOut' AS known,extract(epoch FROM started_at)::float8*1000 AS since,
         extract(epoch FROM lead(started_at) OVER (ORDER BY n))::float8*1000 AS until
       FROM session_run_segment WHERE run_id=r.id) s ON s.ended_at IS NOT NULL AND s.harness IN ('claude','codex')
     WHERE r.id=$1 ORDER BY s.n`,[run])).rows;
@@ -144,7 +144,8 @@ export async function measureTurn(run:string):Promise<boolean> {
   const opened=new Map<string,Promise<WrittenTalk|null>>();
   const open=(p:{seat:string;node_id:string|null})=>{
     const node=memberNode(p.node_id), key=JSON.stringify([p.seat,node]);
-    if (!opened.has(key)) opened.set(key,openTalk(p.seat,node));
+    // 떠나 온 컴퓨터는 꺼져 있을 수 있다. 열지 못한 자리는 없는 것으로 보고 옮긴 자리의 원문에서 센다.
+    if (!opened.has(key)) opened.set(key,openTalk(p.seat,node).catch(e=>(failed(run,e),null)));
     return opened.get(key)!;
   };
   // 원문의 길이를 정한 다음에 다른 요청을 본다. 그 안에 답이 적힌 요청은 모두 접수돼 있다.
@@ -153,17 +154,20 @@ export async function measureTurn(run:string):Promise<boolean> {
   const others=(await itemsPool.query(`SELECT request_ref AS ref,settings->>'told' AS told,extract(epoch FROM started_at)::float8*1000 AS at FROM session_run
     WHERE session_id=$1 AND id<>$2 AND (ended_at IS NULL OR ended_at>=(SELECT started_at FROM session_run WHERE id=$2))
       AND COALESCE(settings->>'delivery','received')='received' ORDER BY id LIMIT 50`,[parts[0].root,run])).rows as Asked[];
+  let read=false;
   for (const [i,turn] of parts.entries()) {
-    // 옮기고 나면 앞 자리의 원문을 열지 못할 수 있다. 옮긴 자리의 원문에도 앞 구간의 줄이 그대로 있다.
-    const talk=talks[i] ?? talks.find((t,k)=>k>i && t && parts[k].harness===turn.harness);
-    if (!talk) continue;
-    const use=await readTurn(talk,{...turn,first:Number(turn.n)===1,others,talk:talk.key,keyOf:(token:string)=>eventKey(turn.root,token)});
-    // 늦게 온 끝 보고로 다시 세면 앞서 센 값을 남기지 않는다. 이미 지난 구간은 다시 읽지 못했다고 지우지 않는다.
-    if (i<parts.length-1 && !Object.keys(use).length) continue;
+    // 옮긴 자리의 원문에도 앞 구간의 줄이 그대로 있다. 제자리의 원문부터 차례로 읽어 본다.
+    let use:ReturnType<typeof runnerMeasurements>|undefined;
+    for (const [k,talk] of talks.entries())
+      if (!use && talk && k>=i && parts[k].harness===turn.harness)
+        use=await readTurn(talk,{...turn,first:Number(turn.n)===1,others,talk:talk.key,keyOf:(token:string)=>eventKey(turn.root,token)}).catch(e=>(failed(run,e),undefined));
+    read=!!use;
+    if (!use) continue;
+    // 늦게 온 끝 보고로 다시 세는 마지막 구간에는 앞서 센 값을 남기지 않는다. 그 밖에는 이미 센 값을 다시 읽지 못했다고 지우지 않는다.
+    if ((again || i<parts.length-1) && use.tokensOut===undefined && (turn.known || !use.reportedModel)) continue;
     await dataStores.agents(itemsPool).query(`UPDATE session_run_segment SET applied_settings=(COALESCE(applied_settings,'{}'::jsonb)-$3::text[])||$2::jsonb
       WHERE id=$1 AND ended_at IS NOT NULL AND ($2::jsonb<>'{}' OR applied_settings ?| $3::text[])`,[turn.segment,JSON.stringify(use),Object.keys(measurementFields)]);
   }
-  const read=!!talks.at(-1);
   if (read && parts[0].over) await counted(run);
   return read;
 }
@@ -184,7 +188,7 @@ export async function countMissed():Promise<void> {
       AND NOT COALESCE(r.settings,'{}'::jsonb) ? 'counted' AND COALESCE(r.settings->>'closed','') NOT IN ('no_receipt','unsent','silent')
       AND EXISTS(SELECT 1 FROM session_run_segment s WHERE s.run_id=r.id AND s.harness IN ('claude','codex')) ORDER BY r.ended_at LIMIT 20`);
   for (const {id} of rows) {
-    await measureTurn(id).catch(e=>failed(id,e));
+    await measureTurn(id,true).catch(e=>failed(id,e));
     await counted(id);
   }
 }

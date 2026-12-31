@@ -23,7 +23,7 @@ const { countMissed } = await import(D + "/agent-runtime/turn-usage.js");
 const [{ itemsPool }, { registerTerminal }, { visibleSessionRuns }, { deliverScheduled }, { dispatchOwn }, { applyNotice, closeTurns, openTurns }, { setupNodeUpgrade, nodeSupports, nodeSessionRow }, { NODE_OPS, NODE_WS_PATH, PROTO_VER }] =
   await Promise.all(["/db/client.js", "/terminal/routes.js", "/capabilities/session-runs.js", "/agent-runtime/dispatched-turn.js", "/agent-runtime/dispatched-turn.js", "/agent-runtime/session-ledger.js", "/node/registry.js", "/node/protocol.js"].map((f) => import(D + f)));
 
-const P = "usage-" + process.pid, PC = P + "-pc", sql = async (s, a = []) => (await itemsPool.query(s, a)).rows, wait = (ms) => new Promise((f) => setTimeout(f, ms));
+const P = "usage-" + process.pid, PC = P + "-pc", OFF = P + "-off", sql = async (s, a = []) => (await itemsPool.query(s, a)).rows, wait = (ms) => new Promise((f) => setTimeout(f, ms));
 const until = async (what, ok, ms = 12_000) => { for (const end = Date.now() + ms;; await wait(50)) { const v = await ok(); if (v) return v; if (Date.now() > end) throw Error("오지 않는 상태: " + what); } };
 const clean = async () => {
   await sql("DELETE FROM session_run WHERE owner=$1", [P]);
@@ -68,7 +68,7 @@ try {
   await sql("INSERT INTO org_member(id,display_name,state,kind) VALUES ($1,$1,'active','human')", [P]);
   const token = "lvk_" + randomUUID().replaceAll("-", ""), sha = createHash("sha256").update(token).digest("hex");
   await sql("INSERT INTO auth_token(token_hash,user_id,label,scopes) VALUES ($1,$2,$3,'[]')", [sha, P, "node:" + PC]);
-  await sql("INSERT INTO org_node(id,name,owner_member,token_hash) VALUES ($1,$1,$2,$3)", [PC, P, sha]);
+  await sql("INSERT INTO org_node(id,name,owner_member,token_hash) VALUES ($1,$1,$2,$3),($4,$4,$2,$5)", [PC, P, sha, OFF, "off-" + sha]);
   ws = new WebSocket(`ws://127.0.0.1:${server.address().port}${NODE_WS_PATH}`, { headers: { authorization: "Bearer " + token } });
   ws.on("message", (raw) => {
     const m = JSON.parse(String(raw)); if (m.t !== "req") return;
@@ -139,10 +139,11 @@ try {
       assert.deepEqual(measured(await s.used(0)), { model: "claude-opus-5-6", in: 5, out: 60 });
       assert.deepEqual(measured((await s.runs())[0].segments[0].settings), haiku, "앞 구간의 값은 그대로다");
     }),
-    test("U5a 다른 컴퓨터에서 옮겨 와 앞 자리의 원문을 열 수 없으면 옮긴 자리의 원문에서 두 구간을 센다", async () => {
+    test("U5a 떠나 온 컴퓨터가 꺼져 있으면 옮긴 자리의 원문에서 두 구간을 센다", async () => {
       const s = await there([]); await s.ask("컴퓨터에서 시작한 일");
       const before = [said("컴퓨터에서 시작한 일", -3), answer("가", 3, 40, { model: "claude-haiku-5-5", sec: -2 })];
-      pc.set(s.id, null); await sql("DELETE FROM org_node_session_map WHERE box_id=$1", [s.id]);
+      // 옮긴 뒤에도 떠나 온 컴퓨터를 가리키는 행은 남는다. 그 컴퓨터는 연결이 끊겨 있다.
+      await sql("UPDATE org_node_session_map SET node_id=$2 WHERE box_id=$1", [s.id, OFF]); await sql("UPDATE session_run_segment SET node_id=$2 WHERE session_id=$1", [s.id, OFF]);
       await sql("UPDATE org_session_state SET node_id=NULL,transcript_path=$2 WHERE id=$1", [s.id, s.file]);
       await applyNotice(s.id, P, { action: "retry", event: "move:" + s.id, harness: "claude", node: null, boundary: { created: Date.now() } });
       writeFileSync(s.file, jsonl(...before, answer("나", 5, 60, { sec: 2 })));
@@ -162,6 +163,13 @@ try {
       assert.equal(measured((await quiet.runs())[0].segments[0].settings).out, undefined, "받지 않은 지시는 세지 않는다");
       s.write(answer("나", 5, 60)); await countMissed();
       assert.equal((await s.runs())[0].segments[0].settings.tokensOut, 40, "이미 센 요청은 다시 읽지 않는다");
+    }),
+    test("U5c 이미 센 요청은 원문을 다시 읽지 못했다고 값을 지우지 않는다", async () => {
+      const s = await box(), was = { model: "claude-opus-5-6", in: 3, out: 40 }; await s.ask("이미 센 일"); s.write(said("이미 센 일", -1), answer("가", 3, 40)); await s.end(); assert.deepEqual(measured(await s.used(0)), was);
+      // 앞 판이 센 요청에는 세었다는 표시가 없다. 그사이 대화가 새 원문으로 바뀌었다.
+      await until("표시", async () => (await sql("SELECT 1 FROM session_run WHERE session_id=$1 AND settings ? 'counted'", [s.id])).length);
+      await sql("UPDATE session_run SET settings=settings-'counted',ended_at=now()-interval '1 minute' WHERE session_id=$1", [s.id]); writeFileSync(s.file, jsonl(answer("다", 9, 9, { model: "claude-haiku-5-5", sec: -120 })));
+      await countMissed(); assert.deepEqual(measured((await s.runs())[0].segments[0].settings), was);
     }),
     test("U6 예약문과 서버가 넣은 글은 한참 뒤에 받아도 그 글을 받은 줄부터 센다", async () => {
       const s = await box(), { request_id: ref } = await deliverScheduled({ owner: P, id: s.id, harness: "claude" }, "예약한 일", async () => {});

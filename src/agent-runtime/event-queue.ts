@@ -116,6 +116,11 @@ export async function sourceTaskForRun(runId: string):Promise<number|null> {
   return Number.isSafeInteger(task) && task > 0 ? task : null;
 }
 
+/** 구성원이 과업이나 지식의 화면에서 직접 맡긴 요청인가. */
+export async function askedByPerson(id?:string|null):Promise<boolean> {
+  return !!id && !!(await itemsPool.query("SELECT 1 FROM agent_event_queue WHERE id=$1 AND origin->>'source'='person'",[id])).rowCount;
+}
+
 async function mayReceive(appId:string, message:Signal, candidate:Candidate) {
   const duty = dutyOf(candidate);
   if (!duty) return false;
@@ -477,6 +482,9 @@ async function deliver(row: Claimed, start: Start, later?: Later) {
     // 바로 뒤 업무의 시작 확인이 길어져도 방금 쓴 재시도 시각은 놓치지 않는다.
     if (later && state==="queued" && result.rows[0]) {
       await scheduleSignals(start,later,result.rows[0].ms).catch(wakeFailed);
+    }
+    if (result.rows[0] && row.origin?.source==="person" && (state==="canceled" || state==="failed")) {
+      await (await import("./review-request.js")).notifyReviewStopped(row.id).catch(e => logger.warn({ err:(e as Error).message },"시작하지 못한 검토를 알리지 못했습니다."));
     }
   };
   const expires = +new Date(row.expires_at);

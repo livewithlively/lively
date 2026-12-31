@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 export type Check = { id:number; name:string; done:boolean };
 export interface Evidence {
   state: string; visible: boolean; assigned: boolean; hasResult: boolean;
-  /** 구성원이 검토를 맡긴 실행인가. 그 과업의 담당자가 아니어도 결과는 남기고, 과업은 완료하지 않는다. */
+  /** 구성원이 검토를 맡긴 실행인가. 결과만 남기고, 맡은 담당이 과업의 담당자여도 완료하지 않는다. */
   asked?: boolean;
   /** 이 실행에 과업을 완료할 권한이 있나. null = 실행 권한을 이미 닫아 확인하지 못했다 — 사람이 검토한다. */
   canComplete: boolean | null;
@@ -28,8 +28,9 @@ export function checkProof(input: Evidence): TaskProof {
   const total = input.items.length, checks = input.items.filter(item => item.done === true).length;
   const result = (proof: TaskProof["proof"]) => ({ proof, checks, total });
   if (input.state !== "done") return result("failed");
-  if (!input.visible || (!input.assigned && !input.asked) || input.canComplete === false) return result("restricted");
-  if (!input.open || !input.assigned) return result("recorded");
+  if (input.visible && input.asked) return result("recorded");
+  if (!input.visible || !input.assigned || input.canComplete === false) return result("restricted");
+  if (!input.open) return result("recorded");
   if (input.canComplete === null || !input.hasResult || !input.unchanged || !total || checks !== total ||
       !isDeepStrictEqual(input.rule,checklistRule(input.items))) return result("review");
   return result("completed");
