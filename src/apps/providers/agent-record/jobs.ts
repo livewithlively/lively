@@ -17,6 +17,9 @@ export const jobs: JobSpec[] = [
     { name: "agent_key", label: "맡을 에이전트 (선택)", kind: "agent", hint: "이 에이전트로 일한다 — 맡은 역할과 일하는 방식을 싣고, 그 에이전트에 할당된 AI 계정부터 쓰고, 실행이 그 에이전트의 화면에 남는다. 그 에이전트를 멈추면 이 잡도 쉰다. 그 에이전트에게 일을 맡길 수 있는 사람만 정한다. 비우면 기본 에이전트." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
     { name: "timeout_min", label: "시간 상한 (분)", kind: "text", hint: "한 번의 실행이 이 시간을 넘으면 멈추고 실패로 적는다. 1~360. 기본 60." },
+    { name: "active_window", label: "실행 기간", kind: "window", hint: "이 기간에만 정해진 때에 실행한다." },
+    { name: "exceptions", label: "실행 제외일", kind: "dates", hint: "조직 시간대로 이 날짜에는 실행하지 않는다." },
+    { name: "daily_limit", label: "하루 상한 (회)", kind: "text", hint: "최근 24시간에 이만큼 실행했으면 다음 차례를 건너뛴다. 1~300. 비우면 제한 없음." },
   ], run: async (p,job) => (await import("../../../scheduler/actions/agent.js")).runAgentHeadless(p, job.id, job.created_by ?? null, job) },
   { key: "ensure_managed_sessions", order:220, label: "상시 세션 keep-alive", params: [], run: lazy(() => import("../../../scheduler/actions/maintenance.js").then(m=>m.runEnsureManagedSessions)) },
   // #5827 에이전트의 리듬 — 에이전트 기록 agent.routines 한 줄(행은 에이전트 변경안의 반영만 만든다 · id agent:<key>:<리듬>). 책임자 이름으로 그 에이전트의 실행을 띄운다.

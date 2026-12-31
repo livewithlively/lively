@@ -4,8 +4,9 @@ import { jobs } from "../apps/providers/jobs.js";
 import { appOff,HEADLESS_HARNESS_PARAM } from "../apps/providers/job.js";
 
 //  #6830 kind 'agent' = 에이전트 피커(/api/ui/record/agents). 비우면 기본 에이전트.
+//  #6933 kind 'window' = {start,end} UTC 시각, 'dates' = 날짜 목록(agent-runtime/call-timing.ts). 값이 글자가 아닌 칸은 이 둘뿐이다.
 //  #6097 kind 'node' = 실행 노드 피커(/api/ui/nodes?usable=1 — 내 노드 ∪ 공유 노드). 비우면 노드 지정 없음(스케줄러가 고른다).
-export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node" | "agent"; choices?: string[]; hint?: string }
+export interface CronActionParam { name: string; label: string; kind: "session" | "repo" | "system" | "text" | "textarea" | "select" | "distiller" | "classifier" | "manager" | "node" | "agent" | "window" | "dates"; choices?: string[]; hint?: string }
 export interface CronActionDef { key: string; label: string; params: CronActionParam[]; run: CronActionRun }
 
 export interface CronJob {

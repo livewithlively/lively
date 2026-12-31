@@ -13,6 +13,7 @@
 //   G 한 컴퓨터가 한꺼번에 맡는 수 — 1 기본값  2 정한 수 · 0  3 잘못된 값  4 주인과 관리자만  5 칸이 없는 DB  6 되돌리기
 //   H 정기 작업에 맡을 에이전트를 정한다 — 1 그 에이전트로 돌고 그 에이전트의 화면에 남는다  2 멈추면 쉬고(1회성은 미룬다) 다시 일하면 돈다  3 없거나 물러났거나 맡길 수 없는 사람이면 고장으로 적는다
 //     4 기능을 끄면 담당 없이 실행 · 5 지정 확인 실패는 보류  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
+//   J 정기 작업의 실행 기간 · 제외일 · 하루 상한 — 1 거른 차례는 까닭을 남긴다  2 지금 실행은 막지 않는다  3 최근 24시간을 센다  4 저장할 때 확인한다
 //   I 정기 작업의 시간 상한 — 1 정한 분이 위탁의 상한이 된다(경계 1 · 360)  2 비우면 60분  3 저장된 값이 깨졌어도 60분으로 돈다  4 받을 수 없는 값은 저장하지 않는다  5 글자로 온 값과 비운 값  6 다른 칸과 켬 · 끔은 그대로
 import fs from "node:fs";
 import os from "node:os";
@@ -306,6 +307,19 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     const fresh = await set("kim", { ...NEW, id: "watch2", params: { ...MINE, timeout_min: 361 } }); chk("I4 ★ 받을 수 없는 값은 저장하지 않는다 — 전의 값이 남고, 새 작업은 만들어지지 않는다", J(nope) === "[400,400,400,400]" && (await state()).params.timeout_min === 90 && fresh === 400 && !(await inT(() => getCronJobState("watch2"))), { nope, fresh, now: await state() });
     const text = await set("kim", { id: "watch", params: { ...MINE, agent_key: " scout ", timeout_min: " 120 " } }), toggled = await set("kim", { id: "watch", enabled: false }), blank = await set("kim", { id: "watch", enabled: true, params: { ...MINE, timeout_min: "" } });
     chk("I5 ★ 화면이 보낸 글자는 수로 저장하고, 비우면 칸을 지운다", text.params.timeout_min === 120 && J(blank.params) === J(BOUND), { text, blank }); chk("I6 켜고 끄는 것과 다른 칸은 그대로다", toggled.params.timeout_min === 120 && toggled.params.agent_key === "scout" && toggled.params.prompt === "p", toggled);
+
+    //  ── J 실행 기간 · 제외일 · 하루 상한(#6933) — 앱 호출 규칙과 같은 항목 ──
+    const { withScheduleInvocation } = await at("agent-runtime/invocation.js"), { orgTimezone } = await at("org/timezone.js");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: await inT(orgTimezone) }).format(new Date()), timed = (over) => withScheduleInvocation(false, () => fire(over)), old = () => sql(`UPDATE org_task SET created_at = created_at - interval '2 days' WHERE requester_session = 'cron:watch'`);
+    const shut = [await timed({ exceptions: [today] }), await timed({ active_window: { start: "2099-01-01T00:00:00Z" } }), await timed({ active_window: { end: "2026-01-01T00:00:00Z" } })], free = await timed({ exceptions: ["2026-01-01"], active_window: { start: "2026-01-01T00:00:00Z", end: "2099-01-01T00:00:00Z" } });
+    chk("J1 ★ 제외한 날과 정한 기간 밖의 차례는 까닭을 적고 건너뛴다", shut.every((x) => x.r.status === "skipped" && x.n === 0) && /제외/.test(shut[0].r.summary.reason) && /시작되지 않았/.test(shut[1].r.summary.reason) && /종료/.test(shut[2].r.summary.reason) && free.r.status === "ok" && free.t?.status === "running", { shut, free });
+    const byHand = await fire({ exceptions: [today], daily_limit: 1 }); chk("J2 ★ 사람이 누른 [지금 실행]은 막지 않는다", byHand.r.status === "ok" && byHand.t?.status === "running", byHand);
+    await old(); const daily = []; for (let i = 0; i < 3; i++) daily.push((await timed({ daily_limit: 2 })).r); await old(); const next = await timed({ daily_limit: 2 }); await clear();
+    chk("J3 ★ 하루 상한을 채우면 최근 24시간이 지날 때까지 건너뛴다", J(daily.map((r) => r.status)) === J(["ok", "ok", "skipped"]) && /한도/.test(daily[2].summary.reason) && next.r.status === "ok", { daily, next });
+    const RULE = { active_window: { start: "2027-01-04T00:00:00Z" }, exceptions: ["2027-01-05"], daily_limit: 3 }, saved = await set("kim", { id: "watch", params: { ...MINE, ...RULE, daily_limit: "3" } });
+    const refused = []; for (const x of [{ exceptions: ["2027-02-30"] }, { active_window: { start: "내일" } }, { daily_limit: 0 }, { tools: ["knowledge_get"] }]) refused.push(await set("kim", { id: "watch", params: { ...MINE, ...x } })); refused.push(await set("kim", { id: "watch", run_once: true }));
+    const now = await state(), cleared = await set("kim", { id: "watch", params: { ...MINE, active_window: null, exceptions: "", daily_limit: "" } });
+    chk("J4 ★ 받을 수 없는 값과 지킬 수 없는 도구 선택은 저장하지 않고, 한 번만 실행하는 예약에는 걸지 않는다", J(refused) === "[400,400,400,400,400]" && Object.entries(RULE).every(([k, v]) => J(saved.params?.[k]) === J(v) && J(now.params[k]) === J(v)) && now.run_once === false && J(cleared.params) === J(BOUND), { saved, refused, now, cleared });
 
     const duty = async () => (await view("kim")).duties, retire = async () => { try { return (await inT(() => record.call("agent_define", { surface: "web", member: "lead", admin: true }, { key: "scout", stage: "retired", reason: "시험", apply: true }))).status; } catch (err) { return String(err.message); } };
     const held = await duty(), stay = await retire(); await set("kim", { id: "watch", enabled: false }); const idle = await duty(), go = await retire();

@@ -3,7 +3,7 @@
 //  예약이 할 수 있는 일과 일마다 채우는 칸은 서버가 준다(GET /api/ui/cron 의 actions). 부르는 말만 cron-fields.ts 에 있다.
 import { api, el, loadPersonDirectory, personSelect, toast } from './core.js';
 import { actions, area, ask, button, clip, dialog, draft, failed, group, input, item, loading, menu, mono, none, notice, num, paint, row, segment, select, status, toggle, value, when, type Kid, type Opt } from './settings-ui.js';
-import { actionName, byUse, choiceName, defaultOf, fieldWord, MADE_ELSEWHERE, type CronAction, type CronParam } from './cron-fields.js';
+import { actionName, byUse, choiceName, defaultOf, fieldWord, JOB_RULES, jobRuleIssue, MADE_ELSEWHERE, paramText, paramValue, type CronAction, type CronParam } from './cron-fields.js';
 import { cronOwner } from './cron-owner.js';   // 잡 → 전용 화면 매핑(#1618 후속, 단일 출처)
 import { atWords, cronWords, intervalWords, nextRun, parseCron } from './lib/cron-words.js';
 import { firstRunNote } from './lib/first-run-note.js';   // #5235 시각을 준 1회성이 언제 도는지
@@ -214,7 +214,7 @@ function openCron(job: any, ctx: CronCtx): void {
   const top1 = [...ctx.actions].sort(byUse)[0]?.key || '';
   const formOf = (): CronForm => (isNew
     ? { id: '', label: '', action: top1, params: firsts(top1), how: 'iv', cx: '', iv: '3600', once: false, max: '5', on: true }
-    : { id: j.id, label: j.label || '', action: j.action, params: tidy({ ...firsts(j.action), ...Object.fromEntries(Object.entries(j.params || {}).filter(([k]) => allParams(j.action).some((p) => p.name === k))) }),
+    : { id: j.id, label: j.label || '', action: j.action, params: tidy({ ...firsts(j.action), ...Object.fromEntries(allParams(j.action).filter((p) => p.name in (j.params || {})).map((p) => [p.name, paramText(p, j.params[p.name])])) }),
       how: j.cron_expr ? 'cx' : 'iv', cx: j.cron_expr || '', iv: String(j.interval_sec || 1800), once: !!j.run_once, max: String(streakMax(j)), on: !!j.enabled });
   const check = (c: CronForm): string | null => {
     if (MADE_ELSEWHERE[c.action]) return MADE_ELSEWHERE[c.action].make;
@@ -223,10 +223,14 @@ function openCron(job: any, ctx: CronCtx): void {
     if (isNew && ctx.jobs.some((x) => x.id === c.id.trim())) return '이미 쓰는 아이디입니다. 다른 아이디를 적어 주세요.';
     for (const p of allParams(c.action)) { const must = fieldWord(c.action, p).must; if (must && !c.params[p.name]?.trim()) return must; }
     if (c.action === 'agent_headless' && c.params.node && c.params.node !== 'central' && !c.params.harness) return '컴퓨터를 골랐으면 프로그램도 골라 주세요.';
+    const rule = c.once ? null : jobRuleIssue(c.params);
+    if (rule) return rule;
     return c.how === 'cx' ? (parseCron(c.cx) ? null : '크론식 다섯 칸을 모두 적어 주세요. 예: 30 18 * * 1-5') : Number(c.iv) >= 60 ? null : '간격은 60초 이상이어야 합니다.';
   };
   const send = async (c: CronForm): Promise<{ job: any; note: ReturnType<typeof firstRunNote> }> => {
-    const own = tidy(Object.fromEntries(Object.entries(c.params).map(([k, v]) => [k, v.trim()])));
+    //  한 번만 실행하는 예약에는 기간 · 제외일 · 하루 상한을 걸지 않는다.
+    const own = Object.fromEntries(Object.entries(tidy(Object.fromEntries(Object.entries(c.params).map(([k, v]) => [k, v.trim()]))))
+      .filter(([k]) => !c.once || !JOB_RULES.includes(k)).map(([k, v]) => [k, paramValue(allParams(c.action).find((p) => p.name === k), v)]));
     const max = c.max.trim();
     const body = { id: c.id.trim() || newId('schedule', c.label), label: c.label.trim() || null, action: c.action, params: { ...kept(c.action), ...own },
       interval_sec: Number(c.iv) >= 60 ? Number(c.iv) : 1800, cron_expr: c.how === 'cx' ? c.cx.trim() : '', run_once: c.once, enabled: c.on,
@@ -268,6 +272,15 @@ function openCron(job: any, ctx: CronCtx): void {
       row(w.name, { help }, select(cur && !opts.some(([v]) => v === cur) ? [...opts, [cur, cur + missing]] : opts, cur, change, { width: 260 }));
     if (p.name === 'system' && kept(action).collector_id != null) return row(w.name, { help }, value('이 예약을 만든 수집기', 'mut'));
     if (p.kind === 'textarea') return row(w.name, { help, wide: true }, area(cur, put, { rows: 5, placeholder: w.empty }));
+    if (p.kind === 'window') {
+      const span: { start?: string; end?: string } = cur ? JSON.parse(cur) : {};
+      const local = (t?: string): string => { const d = t ? new Date(t) : null; return d && !Number.isNaN(+d) ? new Date(+d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''; };
+      const at = (side: 'start' | 'end', label: string): HTMLElement => input(local(span[side]), (v) => {
+        if (v) span[side] = new Date(v).toISOString(); else delete span[side];
+        put(span.start || span.end ? JSON.stringify(span) : '');
+      }, { kind: 'datetime-local', label, width: 200 });
+      return row(w.name, { help }, at('start', '실행 시작 시각'), '부터', at('end', '실행 종료 시각'), '까지');
+    }
     if (p.name === 'requester' || p.name === 'run_as') return row(w.name, { help }, person(cur, w.name, w.empty || '', put));
     if (w.unit) return row(w.name, { help }, num(cur, put, { unit: w.unit, min: w.min, max: w.max, placeholder: defaultOf(p) }));
     if (p.name === 'model' || p.name === 'effort') {
@@ -334,7 +347,7 @@ function openCron(job: any, ctx: CronCtx): void {
         row('아이디', { help: isNew ? '영어 소문자와 숫자로 적습니다. 만든 뒤에는 바꿀 수 없습니다.' : null }, isNew ? input(c.id, (v) => box.set({ id: v }), { placeholder: '비우면 자동으로 정함', max: 64 }) : mono(j.id))),
       group('할 일', null,
         row('종류', null, select(kinds, c.action, (v) => { box.set({ action: v, params: v === j?.action ? formOf().params : firsts(v) }); draw(); }, { width: 260 })),
-        made ? null : allParams(c.action).map(field)),
+        made ? null : allParams(c.action).filter((p) => !JOB_RULES.includes(p.name)).map(field)),
       made ? null : group('실행 시각', null,
         row('방법', null, segment([['cx', '정해진 시각'], ['iv', '간격마다']], c.how, (v) => {
           if (v === 'iv') { typed = box.cur.cx; box.set({ how: 'iv', cx: formOf().cx }); } else box.set({ how: 'cx', cx: typed || box.cur.cx || '0 9 * * *' });
@@ -344,7 +357,8 @@ function openCron(job: any, ctx: CronCtx): void {
           row('크론식', { help: '분, 시, 일, 월, 요일 순서로 다섯 칸을 적습니다. ' + city + ' 시각입니다. 예를 들어 30 18 * * 1-5 는 평일 18:30입니다.' }, input(c.cx, (v) => { box.set({ cx: v }); tick(); }, { mono: true, width: 160, placeholder: '30 18 * * 1-5', max: 120 })),
           row('반복', null, words)] : row('간격', null, words, num(c.iv, (v) => { box.set({ iv: v }); tick(); }, { unit: '초', min: 60 })),
         row('다음 실행', null, next),
-        row('한 번만 실행하고 끄기', { help: '정해진 시각이면 저장한 뒤 처음 맞는 시각에, 간격마다면 저장하고 곧 한 번 실행합니다.' }, toggle(c.once, (v) => { box.set({ once: v }); tick(); }))),
+        row('한 번만 실행하고 끄기', { help: '정해진 시각이면 저장한 뒤 처음 맞는 시각에, 간격마다면 저장하고 곧 한 번 실행합니다.' }, toggle(c.once, (v) => { box.set({ once: v }); draw(); })),
+        c.once ? null : allParams(c.action).filter((p) => JOB_RULES.includes(p.name)).map(field)),
       made ? null : group('', null,
         row('연속으로 실패하면 멈추기', { help: '이 횟수만큼 이어서 실패하면 예약을 멈추고 알립니다. 한 번 성공하면 0부터 다시 셉니다. 0이면 멈추지 않습니다.' }, num(c.max, (v) => box.set({ max: v }), { unit: '번', max: 100, placeholder: '5' })),
         row(isNew ? '저장하면 바로 켜기' : '켜기', null, toggle(c.on, (v) => { box.set({ on: v }); tick(); }))),
