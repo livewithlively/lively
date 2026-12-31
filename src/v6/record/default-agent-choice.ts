@@ -1,11 +1,12 @@
 // 웍스의 기본 담당을 관리자가 고른다(#7056). 담당을 정하지 않은 대화와 메신저 요청을 맡는다.
-//  열려 있는 대화는 지금 담당으로 이어가고 다시 열 때 바뀐 담당이 맡는다(session-agent.ts). 직접 고른 담당은 그대로다.
+//  담당을 저장한 대화는 그 담당으로 이어가고 다시 열 때 바뀐 담당이 맡는다(session-agent.ts). 직접 고른 담당은 그대로다.
 //  기억을 검토하는 리더는 따라 바뀌지 않는다. 정한 적이 없으면 종전 기본 담당을 리더로 적어 둔다.
 import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { auditOrgContent } from "../content-audit.js";
 import { effectiveRequesters } from "./agent-spec.js";
+import { markDefaultAgentChanged } from "./context-revision.js";
 import { lockDefaultAgent } from "./default-agent.js";
 
 interface Candidate { id: string; key: string; name: string; requesters: unknown; like_member: boolean | null }
@@ -38,12 +39,12 @@ export async function setDefaultAgent(member: string, choice: { agent: string; w
     const next = agents.find(a => a.key === choice.agent);
     if (!next) throw new HttpError(400, "활동 중인 에이전트를 선택하세요.");
     if (now?.key === next.key) return shown({ agents, now });
-    const own = dataStores.agents(db);
-    if (now) await own.query(`INSERT INTO agent_memory_leadership(key,leader_id,target_ids,version,updated_by)
+    if (now) await dataStores.agents(db).query(`INSERT INTO agent_memory_leadership(key,leader_id,target_ids,version,updated_by)
       VALUES ('leader',$1,NULL,1,$2) ON CONFLICT (tenant_id,key) DO NOTHING`, [now.agent_id, member]);
     const set = [next.id, next.like_member ?? true, member];
-    const updated = await own.query(`UPDATE agent_default SET agent_id=$1,source='chosen',like_member=$2,change_request_id=NULL,set_by=$3,set_at=now() WHERE id=1`, set);
-    if (!updated.rowCount) await own.query(`INSERT INTO agent_default(id,agent_id,source,like_member,set_by) VALUES (1,$1,'chosen',$2,$3)`, set);
+    const updated = await dataStores.agents(db).query(`UPDATE agent_default SET agent_id=$1,source='chosen',like_member=$2,change_request_id=NULL,set_by=$3,set_at=now() WHERE id=1`, set);
+    if (!updated.rowCount) await dataStores.agents(db).query(`INSERT INTO agent_default(id,agent_id,source,like_member,set_by) VALUES (1,$1,'chosen',$2,$3)`, set);
+    await markDefaultAgentChanged(db);
     await auditOrgContent("agent_default", "default", "update", { agent: now?.key ?? null }, { agent: next.key }, { actor: member, source: "web" }, undefined, db);
     return defaultAgentSettings(db);
   });

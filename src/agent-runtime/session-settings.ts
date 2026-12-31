@@ -1,7 +1,7 @@
 // 열린 세션의 설정을 한 판으로 저장한다. 실행기와 맞춘 자격의 판과 편집 충돌을 막는 판은 구분한다.
 import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
-import { withTx } from "../db/client.js";
+import { itemsPool, withTx } from "../db/client.js";
 import type { Tx } from "./store.js";
 import { HttpError } from "../http-error.js";
 import { getSessionState, rowToState } from "../sessions/session-state.js";
@@ -208,6 +208,44 @@ export async function updateSessionSettings(user:LivelyUser,change:SessionChange
   return {editable:true,...sessionAssetSupport(state.harness),revision:saved.revision,session_settings:saved.values,session_assets:withOff(selection,off),restart_required:!!row?.applied.restartRequired};
 }
 
+/** 사람이 화면에서 직접 보낸 요청인가. 대화 안의 AI와 실행, 앱, 제한한 자격은 보관한 대화의 담당을 바꾸지 않는다. */
+const inPerson=(user:LivelyUser) => !(user.sessionCredential || user.run || user.appId || user.appServer || user.entrustedBy ||
+  user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface");
+
+/** 기본 담당을 따르는 대화를 연 사람이 다시 열 때, 그사이 바뀐 기본 담당에게 문답을 넘길 준비를 한다. 실행이 꺼진 것을 확인한 뒤에만 부른다.
+ * 바뀌지 않았거나 지금 넘길 수 없으면 null이고 대화는 열 때의 담당이 계속 맡는다. 돌려준 함수는 문답을 옮기지 못했을 때 준비를 되돌린다. */
+export async function followDefaultAgent(user:LivelyUser,id:string):Promise<(()=>Promise<boolean>) | null> {
+  const member=user.userId,old=await getStored(id);
+  if (!old?.agentKey || old.appId || old.memberId!==member || old.applied.agentHandoff || !supportsSessionIsolation(old.harness) ||
+      !inPerson(user) || await sessionAgentOf(id,member)) return null;
+  const choice=await resolveSessionAgent(null,member);
+  if (!choice.usable || choice.key===old.agentKey) return null;
+  try {
+    const row=await reselect(user,id,old.harness,choice.key,old,{...old.selection},await listProductsOff(id),true,true);
+    const ready=await withTx(async db=>{
+      const state=await lockConversation(db,id,true);
+      if (state?.owner!==member || state.harness!==old.harness || !await confirmSessionAgent(db,member,choice)) return false;
+      const {lockAgentChange}=await import("./session-ledger.js");
+      if (!await lockAgentChange(db,id,member)) return false;
+      row.applied.agentHandoff={from:old.agentKey,followedDefault:true,audience:agentAudience(rowToState(state)),viewers:agentViewers(rowToState(state))};
+      await storeSelection(db,old,row,false);
+      return true;
+    });
+    if (!ready) return null;
+    forgetSessionAgentSection(id,member);
+    return async()=>{
+      const undone=await dataStores.agents(itemsPool).query(`UPDATE org_session_assets SET agent_key=$4,selection=$5,applied=$6
+        WHERE tenant_id=$1 AND session_id=$2 AND member_id=$3 AND applied->'agentHandoff'=$7::jsonb`,
+        [workspace(),id,member,old.agentKey,old.selection,old.applied,row.applied.agentHandoff]);
+      forgetSessionAgentSection(id,member);
+      return !!undone.rowCount;
+    };
+  } catch(error) {
+    if (!(error instanceof HttpError)) throw error;
+    return null;
+  }
+}
+
 /** 담당을 바꾸는 동안에도 화면 편집과 같은 순서로 대화와 설정을 잠근다.
  * 실행 세션만 남은 예전 대화에는 다른 사람의 실행 권한을 만들거나 바꾸지 않는다. */
 export function changeSessionAgent(user:LivelyUser,id:string,fixed:string|null) {
@@ -233,8 +271,7 @@ async function changeAssignment(user:LivelyUser,id:string,fixed:string|null):Pro
   // 보관한 뒤 재개에 실패해도 대화를 연 본인이 원래 배정으로 돌아갈 수 있다. 보관·종료 상태는 바꾸지 않는다.
   const undo=!!pending && pending.from===assigned && (assigned!==null || choice.key===null);
   if (fixed && !choice.usable || old?.appId || old && old.memberId!==member ||
-      (old?.ended || initial?.exited_at) && (!undo || !initial || user.sessionCredential || user.run || user.appId ||
-        user.appServer || user.entrustedBy || user.toolCeiling!=null || user.oauthClientId || user.tokenSource==="surface")) throw denied();
+      (old?.ended || initial?.exited_at) && (!undo || !initial || !inPerson(user))) throw denied();
   if (undo && initial) await checkOriginalViewers(initial,pending);
   // 대화 설정이 도입되기 전에 열린 세션도 복원할 파일이 있으면 담당이 바뀌었음을 저장한다.
   const previous=old ? old.agentKey : priorFixed ?? (initial ? await effectiveSessionAgentOf(id,member) : null);

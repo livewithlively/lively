@@ -127,8 +127,8 @@ const undone=async(s,{tokens=0}={})=>{
 /** 서버가 그 컴퓨터의 목록을 여기까지 다 읽었다. */
 const seenBy=c=>nodeRpc(c.id,"list",{});
 /** 사람이 화면에서 누르는 것. */
-const press=async(method,at,body)=>{
-  const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/${at}`,{method,headers:{authorization:"Bearer "+P,"content-type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})}), said=await r.json().catch(()=>({}));
+const press=async(method,at,body,by=P)=>{
+  const r=await fetch(`http://127.0.0.1:${server.address().port}/api/ui/terminal/${at}`,{method,headers:{authorization:"Bearer "+by,"content-type":"application/json"},...(body ? {body:JSON.stringify(body)} : {})}), said=await r.json().catch(()=>({}));
   assert.equal(r.status,200,JSON.stringify(said)); return said;
 };
 const shelve=s=>press("DELETE",`sessions/${s.id}?node=${s.c.id}&reclaim=1`);
@@ -148,7 +148,7 @@ const move=async(s,stage="fenced")=>{
 const told=(s,ago)=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status,created_at) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2,'sent',now()-$3::interval)",[s.id,REOPENED+" 앞서",ago]);
 
 let failed=0, hook=false;
-const only=process.env.ONLY?.split(","), tests=[], test=(name,f)=>{ if (!only || only.includes(name.split(" ")[0])) tests.push({name,f}); };
+const only=process.env.ONLY?.split(","), tests=[], alone=[], test=(name,f,into=tests)=>{ if (!only || only.includes(name.split(" ")[0])) into.push({name,f}); };
 const run=async({name,f})=>{ try { await f(); console.log("ok "+name); } catch (e) { failed++; console.error("not ok "+name+"\n   "+String(e?.message ?? e).split("\n").slice(0,6).join("\n   ")); } };
 try {
   await clean(); await sql("INSERT INTO org_member(id,display_name) VALUES ($1,$1)",[P]); await sql("INSERT INTO project(name,folder) VALUES ($1,$2)",[P,folder]);
@@ -913,6 +913,44 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
+  test("N64 기본 담당이 바뀐 뒤 대화를 연 사람이 다시 열면 바뀐 담당이 문답을 이어받고, 옮길 수 없으면 열 때의 담당으로 그대로 연다",async()=>{
+    const {prepareSessionAssets}=await import(D+"/agent-runtime/session-assets.js"), {workspace,getStored}=await import(D+"/agent-runtime/session-asset-access.js");
+    const {mintSessionHookToken,mintSessionMcpToken}=await import(D+"/terminal/profiles.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js");
+    const pc=await computer(P+"-default"), first="first-"+P, next="next-"+P, harness="claude";
+    const boss="boss-"+P; reportAuth.set(sha(boss),async()=>({userId:boss,scopes:["admin"],projects:[]}));
+    const before=(await sql("SELECT * FROM agent_default WHERE id=1")).rows[0], base=async key=>{
+      await sql("DELETE FROM agent_default WHERE id=1");
+      await sql("INSERT INTO agent_default(id,agent_id,source,set_by) SELECT 1,id,'chosen',$2 FROM agent WHERE key=$1",[key,P]);
+    };
+    for (const agent of [first,next]) await sql("INSERT INTO agent(key,name,sponsor_member,created_by,stage) VALUES($1,$1,$2,$2,'working')",[agent,P]);
+    const body=Buffer.from([line("user","사용자의 기존 질문"),using,line("assistant","보이던 답변")].map(row=>JSON.stringify(row)+"\n").join(""));
+    try {
+      for (const [kind,after,resumed] of [["옮김",next,"copy"],["기록 없음",first,"same"],["관리자가 대신 엶",first,"same"],["그대로",first,"same"]]) {
+        await base(first);
+        const readable=kind!=="기록 없음";
+        const s=await live(pc,{phase:null,cols:{dir:"/w",transcript_path:"/private/old.jsonl"},said:{
+          chatTranscriptStored:({offset,len})=>({found:readable,size:body.length,offset,data:body.subarray(offset,offset+len).toString("base64"),eof:offset+len>=body.length}),
+        }}), {id}=s;
+        const preissued={id,hookToken:await mintSessionHookToken(P,id),mcpToken:await mintSessionMcpToken(P,id)};
+        await prepareSessionAssets({plan:{sessionId:id,agentKey:first,workspaceId:workspace(),revision:"r1",settings:{values:{}}},runId:"session:"+id,preissued,memberId:P,harness,pinScope:true});
+        if (kind!=="그대로") await base(next);
+        assert.equal(await effectiveSessionAgentOf(id,P),first,kind+" · 열려 있는 동안은 열 때의 담당");
+        await shelve(s);
+        const opened=(await press("POST","sessions/"+id+"/restore",{},kind==="관리자가 대신 엶" ? boss : P)).session, input=pc.heard.find(r=>r.op==="create" && r.at===opened.id).args.input, stored=await getStored(opened.id);
+        assert.deepEqual([stored.agentKey,await effectiveSessionAgentOf(opened.id,P),!!stored.applied.agentHandoff,!!stored.applied.agentBoundary],[after,after,false,resumed==="copy"],kind);
+        if (resumed==="copy") {
+          assert.ok(input.resume && input.resume!==s.conv,kind);
+          const moved=Buffer.concat(pc.heard.filter(r=>r.op==="forkStage" && r.args.convId===input.resume && r.args.data).map(r=>Buffer.from(r.args.data,"base64"))).toString();
+          assert.match(moved,/사용자의 기존 질문/); assert.match(moved,/보이던 답변/); assert.doesNotMatch(moved,/tool_use|old\.jsonl/);
+        } else assert.equal(input.resume,s.conv,kind+" · 원래 대화를 그대로 잇는다");
+      }
+    } finally {
+      reportAuth.delete(sha(boss));
+      await sql("DELETE FROM agent_default WHERE id=1");
+      if (before) await sql("INSERT INTO agent_default(id,agent_id,source,set_by) VALUES(1,$1,$2,$3)",[before.agent_id,before.source,before.set_by]);
+      await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[first,next]]);
+    }
+  },alone);
   test("N41 원격 웍스 연결 실패 때 해당 시도에서 발급한 두 자격만 회수한다",async()=>{
     const {withPreissuedIdentity}=await import(D+"/terminal/node-session-preissue.js");
     const {verifyDbToken}=await import(D+"/org/store/tokens.js");
@@ -1073,6 +1111,7 @@ try {
   });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
+  for (const t of alone) await run(t); // 웍스의 기본 담당을 바꾼다. 다른 시험의 대화도 그 담당을 따르므로 따로 돌린다.
 } catch (e) { failed++; console.error("not ok",e); }
 finally { for (const s of sockets) s.terminate(); await wait(200); await clean().catch(e=>console.error(e.message)); if (hook) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); server.close(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

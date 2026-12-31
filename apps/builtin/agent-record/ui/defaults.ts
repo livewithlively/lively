@@ -8,7 +8,7 @@ type Choice = { agent: string | null; agents: { key: string; name: string; every
 
 /** 바꾸면 무엇이 달라지나 — 확인 창의 글. */
 export const changeText = (next: Choice['agents'][number]): string =>
-  `담당을 정하지 않은 새 대화와 메신저 요청을 «${next.name}»에게 맡깁니다. 열려 있는 대화는 다시 열 때 바뀝니다.`
+  `담당을 정하지 않은 새 대화와 메신저 요청을 «${next.name}»에게 맡깁니다. 라이블리에서 연 Claude Code·Codex 대화는 다시 열 때, 그 밖의 대화는 다음 요청부터 바뀝니다.`
     + (next.everyone ? '' : ` «${next.name}»에게 요청할 수 없는 구성원은 담당 없이 대화합니다.`);
 
 export const defaultAgentManager = (): HTMLElement => panel('기본 담당', async (host, lock) => {

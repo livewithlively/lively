@@ -2334,6 +2334,25 @@ async function prepareAgentContinuation(st: SessionState, owner: LivelyUser, nod
   return next.convId;
 }
 
+/** 이어 열 대화 번호를 정한다. 기본 담당을 따르는 대화를 연 사람이 다시 열면 그사이 바뀐 기본 담당에게 문답을 넘기고,
+ *  넘기지 못하면 열 때의 담당으로 그대로 연다. follow 는 이전 실행이 꺼진 것을 확인했고 사람이 강제로 열지 않았다는 뜻이다. */
+async function continueConversation(st: SessionState, requester: LivelyUser, nodeId: string, mapped: string | null,
+    history: Awaited<ReturnType<typeof agentHistory>>, follow: boolean) {
+  const owner = { userId: st.owner } as LivelyUser;
+  if (follow && !history.pending && idOf(requester) === st.owner) {
+    const { followDefaultAgent } = await import("../agent-runtime/session-settings.js");
+    const undo = await followDefaultAgent(requester, st.id);
+    if (undo) try {
+      const next = await agentHistory(st, st.owner);
+      return { history: next, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, next.pending) };
+    } catch (err) {
+      if (!await undo()) throw err;
+      logger.warn({ err, id: st.id }, "restore: 바뀐 기본 담당에게 문답을 넘기지 못해 열 때의 담당으로 연다");
+    }
+  }
+  return { history, mapped: await prepareAgentContinuation(st, owner, nodeId, mapped, history.pending) };
+}
+
 function registerRestoreReportRoutes(app: express.Express, auth: express.RequestHandler): void {
   // 복원(#1059 E) — restorable(재부팅/reaper 로 tmux 에서 사라졌으나 desired-state 가 DB 에 남은) 세션을 lazy 재생성한다.
   //  저장된 desired-state(rootKey·subpath·harness·flags·invites·mode)로 createSession 하고, claude 하네스는 resume=<옛 id>
@@ -2389,7 +2408,8 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  존재 확인은 getProjectRow(가벼운 행 조회, viewer 없음) — 묻는 것은 «행이 있나»(FK 가 보는 사실)이지 «이 사람에게
     //  보이나» 가 아니다. 휴지통(trashed_at)에 있는 프로젝트는 행이 있으니 그대로 귀속을 유지한다(FK 통과·되살리면 보인다).
     const projRef = await restoreProjectRef(st, async (pid) => !!(await getProjectRow(pid)));
-    const history = await agentHistory(st, me, projRef.dropped);
+    let history = await agentHistory(st, me, projRef.dropped);
+    const force = req.query.force === "1" || req.query.force === "true";
     if (projRef.dropped) logger.warn({ id, projectId: st.project_id }, "restore: 세션이 속했던 프로젝트가 더 이상 없다 — 프로젝트 없이 되살린다(#2549)");
     // #1791 — **노드 세션**의 복원: 그 노드에 create 를 다시 릴레이한다(좌표·하네스·모드·초대는 desired-state 그대로).
     //  박스 복원과 같은 원칙(원 소유자 신원·새 id·옛 행 삭제·대화 id 승계). 다른 점 둘 — ① 라이브 경합은 게이트웨이 tmux 가
@@ -2439,7 +2459,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   과부하로 tmux 서버를 하나 더 띄우면 옛 판은 안 보이는데 그 하네스는 살아서 일한다. 그때 --resume 을 띄우면 같은 대화가 두 곳에서
       //   같은 기록 파일에 쓴다(2026-12-12 맥미니 6건). 그 컴퓨터의 대화 확인(convProbe)이 쥔 프로세스를 잰다(restore-held.ts).
       //   못 물으면(옛 번들·무응답) 종전대로 간다. 사람이 [강제로 되살리기]를 골랐으면(force) 그대로 만든다.
-      if (mappedNodeId && (history.pending || !(req.query.force === "1" || req.query.force === "true"))) {
+      if (mappedNodeId && (history.pending || !force)) {
         const holder = await conversationHolderOnNode({
           nodeId, owner: st.owner, harness: st.harness || "claude", convId: mappedNodeId,
           supports: (n, op) => nodeSupports(n, op as NodeOp), rpc: (n, op, args) => nodeRpc(n, op as NodeOp, args),
@@ -2451,7 +2471,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       }
       // #3870 — 종전엔 여기서 **확인 없이** 그 id 로 `--resume` 을 걸었다(위 머리말의 «노드에 있어 존재 확인을 못 한다»).
       //  세션호스트 노드는 같은 멤버 홈을 보므로 확답이 나온다 — 없으면 피커가 아니라 **새 대화**다(resumeTranscriptCheck 머리말).
-      mappedNodeId = await prepareAgentContinuation(st, {userId:st.owner} as LivelyUser, nodeId, mappedNodeId, history.pending);
+      ({ history, mapped: mappedNodeId } = await continueConversation(st, u, nodeId, mappedNodeId, history, !force));
       const nodeCheck: ResumeCheck = mappedNodeId ? await resumeTranscriptCheck(id, st, mappedNodeId, nodeId) : "unknown";
       if (history.hideOriginals && nodeCheck === "absent" && !await neverUsed(st, mappedNodeId!)) throw missingAgentCopy();
       const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node", protectedHistory: history.hideOriginals }), req.body, mappedNodeId);
@@ -2584,7 +2604,6 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   기본은 읽을 수 있는 이유와 함께 멈추고(409, 노드 갈래와 같은 규율), 사람이 화면에서 골랐으면(force) 되살린다.
     //  ⚠ force 는 «옛 것이 살아 있을 수도 있음을 알고 새로 만든다» 는 선언이다 — 그래서 **기본값이 아니다.**
     //   옛 컨테이너는 노드 회수기(브로커 고아 스윕)가 걷는다. 자동 경로는 종전 그대로 확답만 믿는다(#835).
-    const force = req.query.force === "1" || req.query.force === "true";
     const goneVerdict = await sessionGoneVerdict(id);
     if (goneVerdict === false) { res.json({ ok: true, already: true, id }); return; }
     if (goneVerdict === null && !force) {
@@ -2610,8 +2629,10 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   훅 보고 때 경로·id 일치를 강제했고, 여기선 그 하네스의 id 규약으로 한 번 더 거른다). 종전엔 컬럼이 한 번
     //   null 이 되면 그 세션은 **영구 picker** 였다(매핑을 되찾을 길이 없었다).
     if (history.pending && goneVerdict !== true) throw new HttpError(409, "이전 담당의 실행이 끝났는지 확인한 뒤 다시 열어 주세요.");
-    const mappedId = await prepareAgentContinuation(st, owner, "", st.claude_session_id ||
-      convIdFromTranscriptPath(st.harness, st.transcript_path), history.pending);
+    const continued = await continueConversation(st, u, "", st.claude_session_id ||
+      convIdFromTranscriptPath(st.harness, st.transcript_path), history, goneVerdict === true);
+    const mappedId = continued.mapped;
+    history = continued.history;
     // ★ #3891 — **이 대화를 이미 이어 도는 세션이 있으면 새로 만들지 않고 그리로 잇는다.**
     //  복원은 판(하네스)이 뜬 뒤 뒷정리 전에 끊길 수 있다 — 실측 2026-09-11 08:45:00Z: 롤이 게이트웨이를 SIGTERM 한
     //  15ms 뒤 새 세션(d78e541c)의 메타 relay 가 죽어 요청이 실패했다. 새 세션은 떠 있는데 옛 행엔 이정표가 없어

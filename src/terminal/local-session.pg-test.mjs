@@ -31,6 +31,8 @@ await policyWorld("local_session", async ({ W1, W2, inW, sql, mintToken, token, 
     const states = async (id) => (await runs(id)).map((r) => r.state + (r.closed ? ":" + r.closed : "")).join();
     /** 보고는 저장을 기다리지 않고 답한다. */
     const until = async (id, want) => { for (const end = Date.now() + 6000; ; await new Promise((f) => setTimeout(f, 40))) { const now = await states(id); if (now === want || Date.now() > end) return now; } };
+    /** 적힐 때까지 기다린다(바쁜 컴퓨터에서는 정해 둔 시간으로 모자란다). */
+    const settled = async (ok) => { for (const end = Date.now() + 6000; !(await ok()) && Date.now() < end;) await new Promise((f) => setTimeout(f, 40)); };
     const context = (id, { as = me, ws = W1, q = "" } = {}) => rest(as, "GET", `/api/ui/execution-sessions/${id}/project-context?knownRevision=0${q}`, undefined, ws, id);
 
     // ── 안내: 첫 지시를 처리하기 전에 묻는다. 아직 아무 데도 적히지 않은 대화다. ──
@@ -66,7 +68,7 @@ await policyWorld("local_session", async ({ W1, W2, inW, sql, mintToken, token, 
 
     // ── 멈춤, 종료, 끊긴 보고 ──
     const c = talk();
-    await ask(c); await until(c, "running"); await ask(c); await new Promise((f) => setTimeout(f, 200));
+    await ask(c); await until(c, "running"); await ask(c); await settled(async () => (await runs(c))[0]?.supplements === 1);
     const joined = (await runs(c))[0]; await ask(c, { cut: true });
     chk("하던 요청에 보탠 말은 추가 요청이고 멈춘 뒤에 보낸 말은 새 요청이다", joined?.supplements === 1 && await until(c, "interrupted:stopped,running") === "interrupted:stopped,running", [joined, await runs(c)]);
     await phase(c, "idle", { cut: true });
@@ -78,7 +80,8 @@ await policyWorld("local_session", async ({ W1, W2, inW, sql, mintToken, token, 
     chk("끝났다는 보고 없이 하네스가 새로 떴으면 중단으로 닫는다", await until(d, "interrupted:silent") === "interrupted:silent", await runs(d));
     const f = talk("codex"), old = () => sql(W1, "UPDATE session_run SET updated_at=clock_timestamp()-interval '3 hours' WHERE session_id=$1", [f]);
     await ask(f, { request_ref: "turn-1", input_ref: "turn-1" }); await until(f, "running"); await old();
-    await phase(f, "busy", { request_ref: "turn-1", input_ref: "turn-1" }); await new Promise((r) => setTimeout(r, 200)); await inW(W1, () => sweepExecution());
+    await phase(f, "busy", { request_ref: "turn-1", input_ref: "turn-1" }); await settled(async () => (await sql(W1, "SELECT updated_at > clock_timestamp()-interval '1 hour' AS fresh FROM session_run WHERE session_id=$1", [f]))[0]?.fresh);
+    await inW(W1, () => sweepExecution());
     const kept = await states(f); await old(); await inW(W1, () => sweepExecution());
     chk("두 시간 넘게 보고가 없으면 중단으로 닫고 그 사이 보고가 왔으면 둔다", kept === "running" && await states(f) === "interrupted:silent" && (await runs(f))[0].live === 0, [kept, await runs(f)]);
     await phase(f, "busy", { request_ref: "turn-1", input_ref: "turn-1" }); const back = await until(f, "running"), live = (await runs(f))[0];
@@ -90,5 +93,18 @@ await policyWorld("local_session", async ({ W1, W2, inW, sql, mintToken, token, 
     await sql(W1, `INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES ($1,'u1','claude',1)`, [g]);
     const bound = await context(g);
     chk("소속이 정해진 대화의 안내는 종전대로 싣는다", bound.status === 200 && bound.json?.found === true && bound.json.run_guide?.body.includes(common), bound);
+
+    // ── 관리자가 기본 담당을 바꾼 뒤: 시작 글에 실린 역할은 앞 담당의 것이다. ──
+    const role = "시장 규모를 조사하고 출처를 적는다", known = (guide) => ({ q: `&knownGuideRevision=${guide?.revision}` });
+    const { memberStartContext } = await import(`${D}/org/delivery/publish.js`), { setDefaultAgent } = await import(`${D}/v6/record/default-agent-choice.js`);
+    await sql(W1, "INSERT INTO agent(key,name,sponsor_member,created_by,stage,charter_md) VALUES ('survey','조사 담당','u1','u1','working',$1)", [role]);
+    const k = talk(), before = (await context(k)).json?.run_guide; await ask(k); await until(k, "running");
+    await inW(W1, () => setDefaultAgent("u1", { agent: "survey", was: "liv" }));
+    const start = await inW(W1, () => memberStartContext("", "u1")), turned = await context(k, known(before)), next = turned.json?.run_guide;
+    chk("기본 담당이 바뀌면 직접 연 대화는 다음 요청부터 바뀐 담당의 역할을 받는다", start.full.includes(role) && !start.base.includes(role) && next?.body.includes(role) && next.body.includes("조사 담당"), turned);
+    await phase(k, "idle"); await until(k, "done"); await ask(k); await until(k, "done,running");
+    chk("한 번 받은 뒤에는 다시 싣지 않고 새 요청은 바뀐 담당의 실행으로 적는다", !(await context(k, known(next))).json?.run_guide && (await runs(k)).map((r) => r.agent).join() === "liv,survey", await runs(k));
+    const fresh = (await context(talk())).json?.run_guide;
+    chk("그 뒤에 연 대화는 시작 글에 역할이 있으므로 되풀이하지 않는다", fresh?.body.includes("조사 담당") && !fresh.body.includes(role), fresh);
   } finally { await new Promise((r) => server.close(() => r())); }
 });

@@ -6018,6 +6018,17 @@
   "input_hash": "39b94e21a01f862f"
  },
  {
+  "name": "agent_default",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/record/default-agent",
+   "POST /api/ui/record/default-agent"
+  ],
+  "input_hash": "e47132fdb56c976a"
+ },
+ {
   "name": "agent_memory_leader",
   "scope": "admin",
   "mcp": false,

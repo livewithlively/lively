@@ -269,7 +269,11 @@ async function startHasRole(id: string, me: string, refresh: boolean): Promise<b
   ]);
   if (!(await getRuntimeConfig()).hooks.session_preload) return false;
   const start = await memberStartContext("", me);
-  return start.full !== start.base;
+  if (start.full === start.base) return false;
+  // 대화를 시작한 뒤 기본 담당이 바뀌었으면 시작 글의 역할은 앞 담당의 것이다.
+  const [{ readDefaultAgent }, first] = await Promise.all([import("../v6/record/default-agent.js"),
+    itemsPool.query(`SELECT agent_key FROM session_run WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND session_id=$1 AND owner=$2 ORDER BY id LIMIT 1`, [id, me])]);
+  return !first.rows.length || first.rows[0].agent_key === (await readDefaultAgent())?.key;
 }
 
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).

@@ -287,11 +287,21 @@ try {
   const as = (over, ctx = { source: "web" }) => attempt(() => tool.handler({ agent: "survey", was: first }, { userId: ADMIN, email: "", scopes: [...scopes, "admin", "runtime"], projects: ["*"], ...over }, ctx));
   const refused = [await as({ userId: MATE, scopes }), await as({ run: { run: "r1" } }), await as({}, { source: "mcp" })];
   chk("★ D20 구성원 · 에이전트의 실행 · AI 의 도구 호출은 기본 담당을 바꾸지 못한다", refused.every((r) => r.threw && r.status === 403) && (await readDefaultAgent()).key === first, refused);
-  const turned = await setDefaultAgent(ADMIN, { agent: "survey", was: first });
+  // 담당을 저장한 대화 둘(열 때의 담당 · 직접 고른 담당)과 저장하지 않은 대화 하나.
+  for (const id of ["rev-open", "rev-held", "rev-fixed"]) await sql(`INSERT INTO execution_session(id,owner,harness,desired_revision) VALUES ($1,$2,'claude',1)`, [id, MATE]);
+  await sql(`INSERT INTO org_session_assets(session_id,member_id,run_id,revision,harness,selection,applied,agent_key) VALUES ('rev-held',$1,'session:rev-held','1','claude','{}','{}',$2)`, [MATE, first]);
+  await sql(`INSERT INTO org_session_agent(session_id,agent_key,member_id) VALUES ('rev-fixed',$1,$2)`, [first, MATE]);
+  const revisions = async () => Object.fromEntries((await sql(`SELECT id,desired_revision::int AS n FROM execution_session WHERE id LIKE 'rev-%' ORDER BY id DESC`)).map((r) => [r.id.slice(4), r.n]));
+  const turned = await setDefaultAgent(ADMIN, { agent: "survey", was: first }), told = await revisions();
   const now19 = await readDefaultAgent();
   chk("D19 고른 에이전트가 기본이 된다 · 고를 수 있는 것은 활동 중인 에이전트", turned.agent === "survey" && now19.key === "survey" && now19.source === "chosen"
     && same(turned.agents.map((a) => [a.key, a.everyone]).sort(), [[first, true], ["survey", false]].sort()), { turned, now19 });
   chk("★ D19 기억을 검토하는 리더는 따라 바뀌지 않는다", (await leaderSettings()).leader === first, await leaderSettings());
+  chk("D19 바뀐 담당의 글은 담당을 저장하지 않은 대화에만 다시 보낸다", same(told, { open: 2, held: 1, fixed: 1 }), told);
+  const { markAgentContextChanged } = await import(`${D}/v6/record/context-revision.js`), { itemsPool: db19 } = await import(`${D}/db/client.js`);
+  await markAgentContextChanged(db19, first); const firstChanged = await revisions(); await markAgentContextChanged(db19, "survey"); const surveyChanged = await revisions();
+  chk("D19 담당의 글을 고치면 그 담당이 맡고 있는 대화에 보낸다", same(firstChanged, { open: 2, held: 2, fixed: 2 }) && same(surveyChanged, { open: 3, held: 2, fixed: 2 }), { firstChanged, surveyChanged });
+  await sql(`DELETE FROM execution_session WHERE id LIKE 'rev-%'`); await sql(`DELETE FROM org_session_assets WHERE session_id LIKE 'rev-%'`); await sql(`DELETE FROM org_session_agent WHERE session_id LIKE 'rev-%'`);
   await sweepDefaultAgent();
   chk("D19 정비를 돌려도 새로 만들거나 되돌리지 않는다 · 고른 에이전트는 자기 사진을 쓴다", same(await counts(), before19) && (await defaultAgentSettings()).agent === "survey" && (await photo("survey")).avatar === own
     && !(await hasFace("survey")), await counts());

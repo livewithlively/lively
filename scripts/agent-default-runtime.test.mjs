@@ -19,36 +19,42 @@ await checkScreen('웍스 기본 담당', "export * from './apps/builtin/agent-r
     now = { ...now, agent: body.agent };
     return reply(now);
   };
+  const until = async (ok, what) => {
+    for (let i = 0; i < 100; i++) { const v = ok(); if (v) return v; await wait(20); }
+    throw new Error('오지 않는 상태: ' + what);
+  };
   const root = document.createElement('main');
+  root.style.width = '358px';
   document.body.append(root);
-  root.append(ProductUi.defaultAgentManager());
-  const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
-  click(button('열기'));
-  await wait(() => root.querySelector('select'));
+  root.append(UI.defaultAgentManager());
+  const button = text => [...root.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   const pick = () => root.querySelector('select'), choose = value => { pick().value = value; pick().dispatchEvent(new Event('change', { bubbles: true })); };
+  const dialog = () => document.querySelector('.ov-confirm');
+  click(root, '열기');
+  await until(pick, '담당 목록');
   check(pick().value === 'liv' && button('저장').disabled, '지금 담당이 골라져 있고 바꾸기 전에는 저장할 수 없다');
 
   choose('survey');
   check(!button('저장').disabled, '다른 에이전트를 고르면 저장할 수 있다');
-  click(button('저장'));
-  await wait(() => document.querySelector('[role="dialog"],[role="alertdialog"]'));
-  const dialog = () => document.querySelector('[role="dialog"],[role="alertdialog"]');
-  check(/새 대화와 메신저 요청/.test(dialog().textContent) && /다시 열 때 바뀝니다/.test(dialog().textContent) && /요청할 수 없는 구성원은 담당 없이/.test(dialog().textContent), '바뀌는 것을 저장 전에 알린다: ' + dialog().textContent);
-  click([...dialog().querySelectorAll('button')].find(b => b.textContent.trim() === '취소'));
-  await wait(() => !dialog() && !pick().disabled);
+  click(root, '저장');
+  await until(dialog, '확인 창');
+  const said = dialog().textContent;
+  check(/새 대화와 메신저 요청/.test(said) && /Claude Code·Codex 대화는 다시 열 때, 그 밖의 대화는 다음 요청부터 바뀝니다/.test(said) && /요청할 수 없는 구성원은 담당 없이/.test(said), '바뀌는 것을 저장 전에 알린다: ' + said);
+  click(dialog(), '취소');
+  await until(() => !dialog() && !pick().disabled, '취소');
   check(writes.length === 0 && pick().value === 'survey', '취소하면 저장하지 않는다');
 
   refuse = 409;
-  click(button('저장'));
-  await wait(() => dialog());
-  click([...dialog().querySelectorAll('button')].find(b => b.textContent.trim() === '저장'));
-  await wait(() => /바뀌었습니다/.test(root.querySelector('[role="status"]').textContent));
+  click(root, '저장');
+  click(await until(dialog, '확인 창'), '저장');
+  await until(() => /바뀌었습니다/.test(root.querySelector('[role="status"]')?.textContent || ''), '거절한 까닭');
   check(writes.at(-1).agent === 'survey' && writes.at(-1).was === 'liv', '보고 있던 담당을 함께 보낸다');
 
   refuse = 0;
-  click(button('저장'));
-  await wait(() => dialog());
-  click([...dialog().querySelectorAll('button')].find(b => b.textContent.trim() === '저장'));
-  await wait(() => now.agent === 'survey' && pick().value === 'survey' && button('저장').disabled);
+  await until(() => pick() && !pick().disabled, '다시 고를 수 있음');
+  if (pick().value !== 'survey') choose('survey');
+  click(root, '저장');
+  click(await until(dialog, '확인 창'), '저장');
+  await until(() => now.agent === 'survey' && pick()?.value === 'survey' && button('저장').disabled, '저장');
   check(root.scrollWidth <= root.clientWidth + 1, '좁은 화면에서 넘치지 않는다');
-}, { styles });
+}, styles);
