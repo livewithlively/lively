@@ -354,7 +354,7 @@ export const clip = (text: unknown, max: number): string => { const t = String(t
  */
 export async function tellOverride(q: Q, c: RecordCtx, d: Row | null, by: string, what: string, why: unknown): Promise<boolean> {
   if (c.agent || !c.member || by !== String(c.member) || !d?.agent_id || d.steered_by || !String(why ?? "").trim()) return false;
-  const body = clip(`결정 «${clip(d.title, 200)}» — ${what}\n이유: ${String(why).trim()}`, FEEDBACK_MAX);
+  const body = clip(`결정: ${clip(d.title, 200)}\n${what}\n이유: ${String(why).trim()}`, FEEDBACK_MAX);
   if (await q.one(`SELECT 1 AS x FROM agent_feedback f WHERE f.agent_id=$1 AND f.body_md=$2 AND to_jsonb(f)->>'decision_id'=$3::text`, [d.agent_id, body, d.id])) return false;
   //  표를 고치기 전에도 판정은 된다. 그때는 어느 결정인지 적을 칸이 없어 공개범위를 걸 수 없으므로, 볼 사람을 정해 둔 목적의 결정이면 남기지 않는다.
   const linked = await columnReady("agent_feedback", "decision_id", q.tx);
@@ -657,7 +657,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
           if (Number(o.seq) !== Number(edits.choose_seq)) await q.upd("decision_option", { id: o.id }, { chosen: false });
         await q.upd("decision_option", { id: opt.id }, { chosen: true, rejected_reason_md: null });
         Object.assign(patch, { overridden: true, override_reason_md: edits.reason, chosen_md: opt.label });
-        await tellOverride(q, c, d, by, `제안 대신 다른 선택지(«${clip(opt.label, 200)}»)를 골랐습니다.`, edits.reason);
+        await tellOverride(q, c, d, by, `제안 대신 다른 선택지를 골랐습니다: ${clip(opt.label, 200)}`, edits.reason);
       }
       await q.upd("decision", { id: d.id }, patch);
       msg = `결정을 승인${edits.choose_seq ? "(다른 선택지로)" : ""} — ${quote(d.title)}`; break;
