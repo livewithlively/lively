@@ -7,10 +7,10 @@ import { operationRestrictions } from "./permission-preview.js";
 import { HttpError } from "../http-error.js";
 import { productToolOwner } from "../apps/provider.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
-import { composeAgentContext, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
+import { composeAgentContext, extraBudget, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide } from "./conversation-settings.js";
-import { AGENT_TEXT_HOOK, readsHookText, sessionIsolationReason, supportsSessionIsolation } from "./session-asset-plan.js";
+import { AGENT_TEXT_HOOK, hookTextRoom, readsHookText, sessionIsolationReason, supportsSessionIsolation } from "./session-asset-plan.js";
 import { requestMessage, conversationRuntime, applySessionPatch, splitChoices, type SessionChoices, type SessionPreferences } from "./entry-settings.js";
 import { PRODUCT_PACKAGES } from "../apps/product-keys.js";
 import { listProductsOff } from "../apps/session-apps.js";
@@ -127,8 +127,10 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const selected=assets.included.skills ? new Set(assets.included.skills) : null;
   // 훅의 글을 버리는 하네스에는 안내문과 담당의 글이 가지 않는다.
   const reads=readsHookText(harness);
-  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected) : "";
-  const opening=conversationGuide(guide,"conversation",{revision:previous?.view.revision ?? "0",values:preferences},role);
+  const room=hookTextRoom(harness),stored={revision:previous?.view.revision ?? "0",values:preferences};
+  const spare=room-conversationGuide(guide,"conversation",stored).text.length-2;
+  const role=agent && reads ? await composeAgentContext(agent,user.userId,selected,{budget:extraBudget(room),most:spare}) : "";
+  const opening=conversationGuide(guide,"conversation",stored,role);
   const input=prompt ? requestMessage(prompt,once) : "";
   const text=[reads ? opening.text : "",input].filter(Boolean).join("\n\n");
   return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,

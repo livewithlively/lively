@@ -3,7 +3,7 @@ import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import { empty, errText, head, lab, sel, tile } from './atoms.js';
 import { dayLabel } from './model.js';
 
-type Leader = { version: number; leader: string | null; targets: string[] | null; agents: { key: string; name: string }[] };
+type Leader = { version: number; leader: string | null; targets: string[] | null; results: 'sponsor' | 'targets'; agents: { key: string; name: string }[] };
 export const button = (label: string, primary = false) =>
   el('button', { type: 'button', class: 'ag-btn' + (primary ? ' primary' : '') }, label) as HTMLButtonElement;
 
@@ -36,12 +36,13 @@ export const leaderManager = (): HTMLElement => panel('기억 검토', async (ho
     const leader = sel(options, data.leader || '', '검토 리더');
     const scope = sel([{ value: 'all', label: '리더를 제외한 전체' }, { value: 'pick', label: '직접 선택' }],
       data.targets === null ? 'all' : 'pick', '검토 대상');
+    const results = sel([{ value: 'sponsor', label: '책임자가 같은 담당만' }, { value: 'targets', label: '검토 대상 전체' }], data.results, '업무 결과');
     const save = button('저장', true), chosen = new Set(data.targets ?? []);
     const targets = el('div', { class: 'ag-list' });
     const status = el('div', { role: 'status', class: 'ag-mute' });
     const selected = () => scope.value === 'all' ? null : data.agents.filter(a => a.key !== leader.value && chosen.has(a.key)).map(a => a.key);
     const update = (): void => {
-      save.disabled = !leader.value || (leader.value === data.leader && JSON.stringify(selected()) === JSON.stringify(data.targets));
+      save.disabled = !leader.value || (leader.value === data.leader && results.value === data.results && JSON.stringify(selected()) === JSON.stringify(data.targets));
       status.textContent = '';
     };
     const choices = (): void => {
@@ -53,16 +54,20 @@ export const leaderManager = (): HTMLElement => panel('기억 검토', async (ho
       }) : null);
       update();
     };
-    leader.onchange = scope.onchange = choices;
+    // 열어 둔 결과 범위는 그 리더에게 준 것이다. 다른 리더를 고르면 좁은 값에서 다시 정한다.
+    leader.onchange = () => { results.value = leader.value === data.leader ? data.results : 'sponsor'; choices(); };
+    scope.onchange = choices;
+    results.onchange = update;
     save.onclick = async () => {
-      const setting = { version: data.version, leader: leader.value, targets: selected() };
+      const setting = { version: data.version, leader: leader.value, targets: selected(), results: results.value };
       const fields = host.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('input,button,select');
       fields.forEach(f => { f.disabled = true; });
       lock(true);
       try {
         const name = leader.selectedOptions[0].textContent;
         const who = setting.targets === null ? '리더를 제외한 모든 에이전트' : '선택한 에이전트 ' + setting.targets.length + '명';
-        if (!await confirmDialog({ title: '기억 검토 설정을 바꿀까요?', message: '리더는 ' + name + '입니다. 검토 대상은 ' + who + '입니다.',
+        if (!await confirmDialog({ title: '기억 검토 설정을 바꿀까요?', message: '리더는 ' + name + '입니다. 검토 대상은 ' + who + '입니다. '
+          + (setting.results === 'targets' ? '재확인할 때 검토 대상 전체의 업무 결과를 읽습니다.' : '재확인할 때 리더와 책임자가 같은 담당의 업무 결과만 읽습니다.'),
           confirmText: '저장', cancelText: '취소' })) return;
         const next = await api(path, { method: 'POST', body: JSON.stringify({ setting }) });
         show(next);
@@ -76,7 +81,7 @@ export const leaderManager = (): HTMLElement => panel('기억 검토', async (ho
         lock(false);
       }
     };
-    replaceKids(host, el('div', { class: 'ag-f-row' }, lab('리더', leader), lab('검토 대상', scope)),
+    replaceKids(host, el('div', { class: 'ag-f-row' }, lab('리더', leader), lab('검토 대상', scope), lab('업무 결과', results)),
       targets, status, el('div', { class: 'ag-duty-actions' }, save));
     choices();
   };

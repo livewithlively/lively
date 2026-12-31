@@ -33,7 +33,7 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
       VALUES($1,990000,'running','{}','k','autonomous','{}',$2,'지시-비밀원문','결과-비밀원문',$3)`, [n, key, JSON.stringify({ agentKey: key, routine })]);
     return { id: n, run: run.id, text: run.r.policy.instructions, tok: await token(run.id) };
   };
-  const finish = (w) => sql(W1, "UPDATE org_agent_run SET state='done',ended_at=now() WHERE id=$1", [w.id]);
+  const finish = (w) => sql(W1, "UPDATE org_agent_run SET state='done',ended_at=now(),visible_to=audience WHERE id=$1", [w.id]);
   const save = async (w, title, body_md, more = {}) => (await callIt(w.tok, "knowledge_save", { memory: true, title, body_md, ...more })).json?.knowledge?.name;
   const row = async (name) => (await sql(W1, "SELECT id,version,pinned,archived,body_md,author,jsonb_array_length(history) AS old FROM knowledge_agent_memory WHERE name=$1", [name]))[0];
   const first = await work("plain"), note = await save(first, "마감 확인", "마감 공지는 원문에서 확인한다."), other = await save(first, "보고 순서", "보고는 결론부터 적는다.");
@@ -91,6 +91,9 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
   await callIt(next.tok, "agent_memory_feedback", { reply: { feedback_id: fid, state: "hold", reason: "다음 업무에서 확인합니다." } });
   await finish(next);
   const last = await work("plain"); await finish(last);
+  //  리더와 담당의 책임자가 달라 관리자가 업무 결과를 열어야 리더가 읽고 재확인한다.
+  await web("boss", "agent_memory_leader", { setting: { leader: "liv", targets: null, version: 0, results: "targets" } });
+  chk("P5 준비 — 리더가 재확인할 실행의 결과를 읽는다", (await say(note)).json?.next_runs?.[0]?.result === "결과-비밀원문");
   await say(note, { follow_up: { feedback_id: fid, evidence_run_id: last.run, state: "improved", observation: "원문을 확인했다" } });
   const full = await opinions("sp2"), f = full.feedback.find((x) => x.id === fid), runs = Object.fromEntries(full.runs.map((r) => [r.run, r]));
   chk("★ P5 책임자가 의견과 담당의 답변, 재확인 결과를 읽는다", f?.memory_title === "마감 확인" && f.leader_name === "리브" && f.feedback.suggestion === "제안 하나" && f.reply?.state === "hold" && f.reply.reason === "다음 업무에서 확인합니다."
@@ -185,7 +188,7 @@ await policyWorld("memory_people", async ({ W1, W2, P, at, chk, sql, inW, itemsP
   for (const [id, agent, who] of [["boss", "plain", "관리자가 대상의 화면"], ["sp", "liv", "리더의 책임자가 리더의 화면"]]) {
     const goal = `마감 확인을 지키는지 본다 ${id}`, r = await begin(id, { agent, target: "plain", purpose: goal }), ran = r.out?.run?.id, [saved] = ran ? await sql(W1, "SELECT * FROM org_agent_run WHERE id=$1", [ran.slice(1)]) : [];
     const told = executor.of(ran).at(-1)?.prompt ?? "", tok = ran && await token(ran), read = tok && await callIt(tok, "agent_memory_review", { target: "plain", purpose: goal, name: note });
-    chk(`★ P9 ${who}에서 시작하면 리더가 그 대상과 목적을 부탁으로 받는다`, r.out?.target === "plain" && saved?.asked_agent === "liv" && saved.requester_member === id && told.includes(goal) && told.includes("(plain)의 업무 기억을 점검한다") && told.includes("맡긴 사람의 부탁이 아래에 있다"), [r, told.slice(0, 900)]);
+    chk(`★ P9 ${who}에서 시작하면 리더가 그 대상과 목적을 부탁으로 받는다`, r.out?.target === "plain" && saved?.asked_agent === "liv" && saved.requester_member === id && told.includes(goal) && told.includes("(plain)의 업무 기억을 점검한다") && ["next_run_id", "next_runs", "follow_up"].every((x) => told.includes(x)) && told.includes("맡긴 사람의 부탁이 아래에 있다"), [r, told.slice(0, 900)]);
     chk(`★ P9 그 실행이 실제로 기억을 읽고 의견을 남긴다(${id})`, read?.ok && read.json?.entries?.[0]?.body_md === before.body_md && (await callIt(tok, "agent_memory_review", { target: "plain", purpose: goal, name: note, ...opinion((await row(note)).version, id) })).json?.review_id > 0, read?.text?.slice(0, 300));
   }
   (await import(D + "/agent-runtime/ports.js")).registerPolicy(P);

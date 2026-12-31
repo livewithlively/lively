@@ -60,7 +60,7 @@ async function run() {
   const rules = { agent: 'agent-a', editable: true, triggers: [], sources: [
     { app: 'bulletin', events: [{ key: 'post' }], requests: [{ key: 'report' }] },
   ] };
-  const leader = { version: 1, leader: 'a', targets: null, agents: [{ key: 'a', name: '원래 리더' }, { key: 'b', name: '다음 리더' }] };
+  const leader = { version: 1, leader: 'a', targets: null, results: 'sponsor', agents: [{ key: 'a', name: '원래 리더' }, { key: 'b', name: '다음 리더' }] };
   const memories = { entries: [{ name: 'memory:one', title: '공지 기억' }], has_more: false };
   const revisions = [];
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -656,8 +656,16 @@ async function run() {
   host.replaceChildren(RS.leaderManager());
   click('열기', host);
   await wait();
-  check(byLabel('검토 리더').value === 'a' && byLabel('검토 대상').value === 'all', '기본 리더와 검토 범위');
+  check(byLabel('검토 리더').value === 'a' && byLabel('검토 대상').value === 'all' && byLabel('업무 결과').value === 'sponsor', '기본 리더와 검토 범위');
+  const saveLeader = [...host.querySelectorAll('button')].find(b => b.textContent === '저장');
+  set('업무 결과', 'targets');
+  const opened = !saveLeader.disabled;
+  set('업무 결과', 'sponsor');
+  check(opened && saveLeader.disabled, '업무 결과의 범위만 바꿔도 저장할 수 있고, 되돌리면 저장할 것이 없다');
+  set('업무 결과', 'targets');
   set('검토 리더', 'b');
+  check(byLabel('업무 결과').value === 'sponsor', '다른 리더를 고르면 결과 범위를 좁은 값에서 다시 정한다');
+  set('업무 결과', 'targets');
   set('검토 대상', 'pick');
   check(!byLabel('다음 리더') && byLabel('원래 리더'), '검토 대상에서 리더 본인 제외');
   byLabel('원래 리더').click();
@@ -665,9 +673,10 @@ async function run() {
   await wait();
   const ask = [...document.querySelectorAll('button')].find(b => !host.contains(b) && b.textContent === '저장');
   if (!ask) throw new Error('검토 대상 변경 확인 없음');
+  check(ask.closest('[role=dialog],.modal,.overlay,body').textContent.includes('검토 대상 전체의 업무 결과를 읽습니다'), '저장하기 전에 리더가 읽을 결과의 범위를 알린다');
   ask.click();
   await wait();
-  check(last().body.setting.version === 1 && leader.leader === 'b' && leader.targets.join() === 'a', '변경 확인 뒤 리더와 제한된 대상만 저장');
+  check(last().body.setting.version === 1 && leader.leader === 'b' && leader.targets.join() === 'a' && leader.results === 'targets', '변경 확인 뒤 리더와 제한된 대상, 결과 범위를 저장');
   host.replaceChildren(RS.personalMemory('agent-a'));
   click('열기', host);
   await wait();
