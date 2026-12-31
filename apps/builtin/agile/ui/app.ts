@@ -33,7 +33,7 @@ const VIEW_KEY = 'lively_agile_view';
 
 // ── 주소 ────────────────────────────────────────────────────────────────────────────────────────
 let cur: { center: HTMLElement; segs: string[]; params: URLSearchParams; host: HTMLElement | null; tab: Tab } | null = null;
-export function tabOf(segs: readonly string[]): Tab {
+function tabOf(segs: readonly string[]): Tab {
   const t = segs[1];
   return t === 'scrum' || t === 'retro' || t === 'backlog' ? t : 'plan';
 }

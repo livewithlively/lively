@@ -110,7 +110,7 @@ ok(!/dock\('archive'/.test(SIDE) && /key: 'archive', title: '지난 세션'/.tes
   "W4 두 입구(앱 표 · 트리 발치)가 같은 이름을 쓴다 — 사이드바 발치 도크는 없다");
 ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /목록에서 숨기기\. 세션은 그대로 실행되고, 「지난 세션」에서 다시 열 수 있습니다/.test(SIDE),
   "W5 ★× 툴팁이 가리키는 곳이 「지난 세션」이다 — 이 신고의 본문");
-ok(/if \(p === 'archive'\) return \{ title: '지난 세션'/.test(MAIN) && /openAppScreen\(tab\.center, page, shellFor\(tab\)/.test(MAIN) && /renderPast\(root, data\(\)/.test(read("apps/builtin/archive/ui/main.ts"))
+ok(/screen: 'archive', title: '지난 세션', href: '#\/archive'/.test(read("web/lib/product-routes.ts")) && /productTabTitle\(route\)[\s\S]{0,80}noAside: p !== 'archive'/.test(MAIN) && /openAppScreen\(tab\.center, page, shellFor\(tab\)/.test(MAIN) && /renderPast\(root, data\(\)/.test(read("apps/builtin/archive/ui/main.ts"))
   && !/renderArchive/.test(MAIN),
   "W6 주소(#/archive)는 그대로 두고 이름·내용만 바꾼다 — 열어 둔 탭이 빈 화면이 되지 않게");
 ok(/'홈 목록으로'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),

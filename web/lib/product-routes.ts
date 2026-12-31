@@ -149,18 +149,15 @@ export function readProductMarks(data: any): ProductMark[] | null {
     (['note', 'warn', 'off'].includes(m.level) || (Number.isInteger(m.n) && m.n > 0)));
 }
 
-// 목록에서는 통합 앱이나 고른 메뉴 이름을 쓴다. 세션·문서·업무를 연 탭은 개별 제목을 유지한다.
+// 창 이름. 메뉴의 화면은 «자료 · 컴퍼니 브레인»처럼 어느 앱의 화면인지 함께 적는다. 문서·자료·담당·프로젝트 하나를 연 창은 제 제목을 쓴다(undefined).
 export function productTabTitle(route: string): string | undefined {
   const location = productLocation(route);
   if (!location) return;
   const { view, section } = location;
   const [path] = route.split('?');
   if (section.screen === 'trash') return view.title + ' ' + section.title;
-  if (view.id === 'company-brain' && (path === '#/app/' + view.id || path === '#/app/' + view.key)) return view.title;
-  if (path === '#/agents') return section.href === '#/agents?tab=defaults' ? section.title : undefined;
-  if (section.href === path && ['context', 'terminal', 'sessions', 'agents'].includes(section.screen)) {
-    return section.title;
-  }
+  if (section.href !== path && /^#\/(?:k|k-edit|f|sources|agents|projects2?)(?:\/|$)/.test(path) && !['#/sources', '#/agents', '#/projects', '#/projects2'].includes(path)) return;
+  return section === view.sections[0] ? view.title : section.title + ' · ' + view.title;
 }
 
 const entries = new Map([

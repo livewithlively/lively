@@ -352,7 +352,7 @@ if (process.env.DEBUG) console.log(JSON.stringify({ F, P }, null, 1));
 const S = F.shown || {}, H = F.hidden || {};
 same(S.sources && [S.sources.sec, S.sources.dock], ["sources", []], "F1 자료 사이드바 — 구역 도크(지난 세션 · 휴지통 · 외부 앱 연결)가 없다");
 same(S.taxonomy && [S.taxonomy.sec, S.taxonomy.dock], ["wiki", []], "F2 분류 편집 — 위키 구역의 사이드바 · 구역 도크가 없다");
-same(S.sessions && [S.sessions.sec, S.sessions.dock, S.sessions.links], ["sessions", [], ["세션 목록"]], "F3 세션 이력 사이드바 — 구역 도크 없이 그 앱의 문 「세션 목록」 만");
+same([S.sessions, S.sess].map((s) => s && [s.sec, s.dock, s.links]), [["sessions", [], []], ["sess", [], []]], "F3 세션 이력 · 세션 목록 사이드바 — 도크도 서로의 문도 없다(목록 · 이력 · 지난 세션은 화면 위의 메뉴 — #6933)");
 same(S.builder && [S.builder.sec, S.builder.dock, S.builder.links], ["builder", [], ["앱 찾기"]], "F4 앱빌더 사이드바 — 구역 도크 없이 「앱 찾기」");
 //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 구역 발치의 도크 셋도 걷었다. 셋은 앱 찾기의 앱이다.
 const DOCK = [];
@@ -365,7 +365,7 @@ same(H.builder && H.builder.links, [], "F6 레일을 숨긴 앱빌더 — 「앱
 same(secs.map((k) => H[k] && [H[k].row, H[k].dock.length]), secs.map(() => [true, 0]), "F6 레일을 숨긴 구역 — [앱] · [나] 줄만(도크 없음 · #5568)");
 check(S.sources && (S.sources.footH === 0 || S.sources.footH === null) && S.taxonomy && (S.taxonomy.footH === 0 || S.taxonomy.footH === null),
   "F7 보이는 게 없는 발치(자료 · 분류체계, 레일 보임)는 줄(위 선 · 여백)도 안 선다", JSON.stringify([S.sources && S.sources.footH, S.taxonomy && S.taxonomy.footH]));
-check(S.sessions && S.sessions.footH > 0, "F7 문이 있는 발치(세션 이력)는 선다(경계)", String(S.sessions && S.sessions.footH));
+check(S.builder && S.builder.footH > 0, "F7 문이 있는 발치(앱빌더)는 선다(경계)", String(S.builder && S.builder.footH));
 {
   const T = F.f8 || {}, B = T.before || {}, E = T.edit || {}, A = T.after || {}, N = T.off || {};
   same([B.app, B.name, B.rows], [null, "위키", ["결제", "배포"]], "F8 위키 화면은 위키 사이드바");

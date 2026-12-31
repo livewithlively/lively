@@ -40,13 +40,18 @@ async function run() {
   window.fetch = async href => new Response(JSON.stringify({ apps: new URL(href, location.href).pathname === '/api/ui/apps' ? entries : [] }));
   const check = (ok, msg) => { if (!ok) throw new Error(msg); };
   for (const [route, title] of [
-    ['#/app/knowledge','컴퍼니 브레인'], ['#/app/company-brain','컴퍼니 브레인'],
-    ['#/context/recall?source=old','지식 소환'], ['#/context/records','세션 기록'],
-    ['#/agents?tab=defaults','공통 설정'], ['#/agents/inbox','승인 요청'],
-    ['#/trash?tab=proj&app=projects','프로젝트 휴지통'], ['#/app/terminal','세션 목록'],
-    ['#/k/specific',undefined], ['#/i/knowledge',undefined], ['#/sources/94',undefined],
-    ['#/agents/my-agent',undefined], ['#/s/a',undefined], ['#/trash',undefined],
-  ]) check(P.productTabTitle(route) === title, '통합 화면 제목이 다릅니다. ' + route);
+    ['#/app/knowledge','컴퍼니 브레인'], ['#/app/company-brain','컴퍼니 브레인'], ['#/knowledge/review','컴퍼니 브레인'],
+    ['#/sources','자료 · 컴퍼니 브레인'], ['#/taxonomy/ops','분류 · 컴퍼니 브레인'], ['#/context','수집 · 증류 · 컴퍼니 브레인'],
+    ['#/context/distill/my-lane','증류 업무 설정 · 컴퍼니 브레인'],
+    ['#/context/recall?source=old','지식 소환 · 컴퍼니 브레인'], ['#/context/records','세션 기록 · 컴퍼니 브레인'],
+    ['#/agents','에이전트'], ['#/agents?tab=defaults','공통 설정 · 에이전트'], ['#/agents/inbox','승인 요청 · 에이전트'],
+    ['#/app/terminal','세션 목록 · 에이전트'], ['#/app/sessions','세션 이력 · 에이전트'], ['#/archive?q=1','지난 세션 · 에이전트'], ['#/automation','자동화 · 에이전트'],
+    ['#/app/projects2','프로젝트'], ['#/agile','계획 · 프로젝트'], ['#/agile?c=5&i=3','계획 · 프로젝트'], ['#/agile/scrum?d=2026-12-16','스크럼 · 프로젝트'],
+    ['#/agile/retro','회고 · 프로젝트'], ['#/agile/backlog','백로그 · 프로젝트'], ['#/agile/%zz','계획 · 프로젝트'],
+    ['#/trash?tab=proj&app=projects','프로젝트 휴지통'],
+    ['#/k/specific',undefined], ['#/i/knowledge',undefined], ['#/sources/94',undefined], ['#/f?root=shared&path=a.md',undefined],
+    ['#/agents/my-agent',undefined], ['#/projects2/p/7',undefined], ['#/s/a',undefined], ['#/trash',undefined],
+  ]) check(P.productTabTitle(route) === title, '통합 화면 제목이 다릅니다. ' + route + ' ' + P.productTabTitle(route));
   P.openLaunchpad();
   await new Promise(r => setTimeout(r, 60));
   const tiles = () => [...document.querySelectorAll('.v2-pad-item b')].map(n => n.textContent);
@@ -80,6 +85,14 @@ async function run() {
     return host.querySelector('nav');
   };
   const links = () => [...host.querySelectorAll('.v2-product-links a')];
+  // 세 앱 모두 맨 앞에 앱 이름이 같은 모양으로 서고, 누르면 그 앱의 첫 화면이 열린다.
+  for (const [route, name, first] of [['#/sources','컴퍼니 브레인','#/app/knowledge'], ['#/automation','에이전트','#/agents'], ['#/agile','프로젝트','#/app/projects2']]) {
+    show(route);
+    const titles = links().map(a => a.textContent), weight = a => Number(getComputedStyle(a).fontWeight);
+    check(titles[0] === name && titles.filter(t => t === name).length === 1 && links()[0].getAttribute('href') === first,
+      '앱 이름은 맨 앞에 한 번만 ' + titles);
+    check(weight(links()[0]) > weight(links().at(-1)), name + ' 이름이 메뉴와 구분됨');
+  }
   const views = () => [...host.querySelectorAll('.v2-product-views a')];
   const href = word => links().find(a => a.textContent === word)?.getAttribute('href');
   const chosen = () => links().filter(a => a.hasAttribute('aria-current')).map(a => a.textContent).join();
@@ -196,6 +209,22 @@ async function run() {
     check(menu.scrollWidth <= width + 1 && box.right <= width + 1 && [...choice.children].every(a => a.scrollWidth <= a.clientWidth + 1) &&
       [...menu.querySelectorAll('.v2-product-links a')].every(a => a.getBoundingClientRect().height >= 44), width + 'px에서 보기가 잘리지 않음 ' + route);
     menu.remove();
+  }
+  // 휴대폰 규칙은 창 너비로 갈린다. 그 너비의 액자 안에서 잰다.
+  for (const width of [360, 390]) for (const route of ['#/context/sources', '#/agents', '#/agile', '#/archive']) {
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'width:' + width + 'px;height:400px;border:0';
+    frame.srcdoc = '<!doctype html><style>body{margin:0}' + document.querySelector('style').textContent + '</style>' + show(route).outerHTML;
+    document.body.append(frame);
+    await new Promise(r => { frame.onload = r; });
+    const nav = frame.contentDocument.querySelector('.v2-product-nav'), list = nav.querySelector('.v2-product-links');
+    const box = list.getBoundingClientRect(), info = nav.querySelector('button').getBoundingClientRect(), last = list.lastElementChild;
+    check(box.height >= 44 && box.height <= 46, width + 'px 휴대폰에서 메뉴는 한 줄 ' + route + ' ' + box.height);
+    check(Math.round(info.right) === width - 12 && info.width >= 44 && Math.abs((info.top + info.bottom) / 2 - (box.top + box.bottom) / 2) <= 1 && box.right <= info.left + 1,
+      '앱 속성 단추는 그 줄의 오른쪽 끝, 메뉴와 겹치지 않음 ' + JSON.stringify([route, box.right, info.left, info.right]));
+    list.scrollLeft = 9999;
+    check(last.getBoundingClientRect().right <= list.getBoundingClientRect().right - 16, '끝까지 밀면 휴지통이 흐려지지 않고 보임 ' + route);
+    frame.remove();
   }
   for (const route of ['#/i/sources', '#/app-grant/knowledge', '#/open/projects', '#/s/abc', '#/', '#/connect']) {
     check(!show(route), route + '에서 다른 제품의 메뉴가 남았습니다.');

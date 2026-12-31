@@ -1670,7 +1670,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   const key = routeKey(route);
   if (key.startsWith('raw:')) { const hint = routeTitleHint.get(key); if (hint) return { title: hint, noAside: true }; }
   const productTitle = productTabTitle(route);
-  if (productTitle) return { title: productTitle, noAside: true };
+  if (productTitle) return { title: productTitle, noAside: p !== 'archive' };   // 지난 세션은 곁칸이 '안에 든 것'을 보여 준다(#1851 → #1850 안 A)
   // 실험장: **어느 화면에도 상시 타임라인 열은 없다**(원준 2026-08-19 "메인 홈에도 리브에도 떠 있는데 둘 다 없애줘").
   //  돌아보기는 불러오는 것 — 프로젝트 화면은 문패 [타임라인](알림 센터)이 그 자리를 맡는다.
   if (!p || p === 'dashboard') return { title: '홈', noAside: true };
@@ -1686,15 +1686,11 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     const pn = pm ? projectPath(Number(pm[1]))?.name : '';
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
-  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };   // #6689 위키의 한 화면
   if (p === 'agents') { const name = appScreenTitle('agent-record', route); return { title: name ?? '에이전트', noAside: true, provisional: !name }; }   // #5827
-  if (p === 'agile') { const name = appScreenTitle('agile', route); return { title: name ?? '애자일', noAside: true, provisional: !name }; }   // #5975 · #6639
   if (p === 'builder') { const name = appScreenTitle('builder', route); return { title: name ?? '앱빌더', noAside: true, provisional: !name }; }   // #4632
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
   if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
-  if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
   if (p === 'trash') return { title: '전체 휴지통', noAside: true };   // 앱별 휴지통의 이름은 productTabTitle
-  if (p === 'automation') return { title: '자동화', noAside: true };   // #6702
   if (p === 'previews') return { title: '미리보기', noAside: true };   // #6702
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
   if (p === 'connect') { const name = appScreenTitle('connect', route); return { title: name ?? '가져오기', noAside: true, provisional: !name }; }

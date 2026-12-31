@@ -54,14 +54,16 @@ export function showProductNavigation(pane: HTMLElement, route: string): void {
     const last = members.find(m => m.href === back!.get('group:' + s.group)) || s;
     return [{ title: s.group!, active: members.some(m => m.href === section.href), href: address(last) }];
   });
+  // 앱 이름이 맨 앞에 선다. 첫 메뉴의 이름이 앱 이름과 같으면 그 칸이 이름을 겸한다.
+  if (links[0].title !== view.title) links.unshift({ title: view.title, active: false, href: sections[0].href });
   const views = together(section.group);
   const choices = views.length < 2 ? [] : views.map(s => ({ title: s.view || s.title, active: s.href === section.href, href: address(s), mark: marks.get(s.href) }));
   const key = JSON.stringify([view.id, links, choices]);
   if (prev && menuState.get(prev) === key) return;
   const list: HTMLElement = el('div', { class: 'v2-product-links' },
-    links.map(s => el('a', { href: s.href, text: s.title, ...(s.active ? { 'aria-current': 'page' } : {}) })));
+    links.map((s, i) => el('a', { class: i ? '' : 'v2-product-name', href: s.href, text: s.title, ...(s.active ? { 'aria-current': 'page' } : {}) })));
   const nav = el('nav', { class: 'v2-product-nav', 'aria-label': view.title, 'data-product': view.id },
-    view.id === 'company-brain' ? el('strong', { text: view.title }) : null, list,
+    list,
     choices.length ? el('div', { class: 'v2-product-views', role: 'group', 'aria-label': section.group + ' 보기' },
       choices.map(c => el('a', { href: c.href, ...(c.active ? { class: 'on', 'aria-current': 'page' } : {}) }, c.title, c.mark ? markEl(c.mark) : null))) : null,
     el('button', { class: 'btn-text', type: 'button', title: '앱 속성', 'aria-label': view.title + ' 앱 속성',

@@ -62,7 +62,7 @@ import { trashExtraCounts, watchTrashCounts } from './trash-counts.js';
 import { ctxMenu } from './panes-kit.js';
 import { type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 행 타입(엔진은 셸 배선이 띄운다)
 import { refreshStatusCount, switcherTop } from './switcher.js';   // #1875 — refreshStatusCount: 문패 배지는 인원 수에서 나온다
-import { openSectionMenu, railIsHidden, sectionDef, setRailSection, stackTile, type RailSection } from './rail.js';   // #2016 — 무엇을 그릴지는 레일이 고른 구역이 정한다
+import { openSectionMenu, railIsHidden, sectionDef, stackTile, type RailSection } from './rail.js';   // #2016 — 무엇을 그릴지는 레일이 고른 구역이 정한다
 import { ICONS, icon } from './icons.js';   // #2016 — 선 아이콘 한 벌
 import { sideScrollbar } from './side-scrollbar.js';   // #5858 — 목록의 겹쳐 뜨는 스크롤 막대(손을 얹을 때만 · 폭 0)
 import { iconPath, projGlyph } from '../lib/icon-paths.js';
@@ -1512,20 +1512,13 @@ function footRow(): HTMLElement {
 }
 
 /** 사이드바 발치 — 구역(홈 · 세션 목록 · 프로젝트 · 위키)과 제 사이드바를 그리는 앱(자료 · 분류체계 · 세션 이력 · 앱빌더)이 같은 틀을 쓴다.
- *  서는 것: 데스크톱 업데이트 알림(#1838 — 어느 화면에서든 같은 자리) · 그 화면의 문(rows — 세션 목록의 「세션 이력」 · 세션 이력의 「세션 목록」 · 앱빌더의 「앱 찾기」) ·
+ *  서는 것: 데스크톱 업데이트 알림(#1838 — 어느 화면에서든 같은 자리) · 그 화면의 문(rows — 앱빌더의 「앱 찾기」) ·
  *   레일을 숨겼을 때 내려오는 [앱] · [나](footRow — 레일 그 자체다). 다 비면 발치 줄도 안 선다(47-v2-rail.css .v2-app-foot).
  *  ★ 도크 셋(지난 세션 · 휴지통 · 외부 앱 연결)은 없다 — 셋 다 앱이 됐고(apps.ts APPS · apps/builtin/{archive,trash,connect}) 문은 앱 찾기 · 통합검색 · 최근 연 앱이다.
  *   걷은 차례: 2026-10-19 앱 사이드바에서(#4632, 원준 «사이드바 내용까지가 하나의 앱이야») → 2026-11-16 구역에서도(#5568, 상민님 «모두 앱 안에 넣고 사이드바에선 지워»).
  *   그 전(원준 2026-08-26 «아래에 있었던 아카이브랑 휴지통 … 거기에 외부 앱 연결도»)엔 어느 구역에서나 발치에 세 칸이 섰다(구역 발치 함수 secFoot 도 그때 것 — 이 함수 하나로 합쳤다). */
 function appFoot(...rows: Array<HTMLElement | null>): HTMLElement {
   return el('footer', { class: 'v2-side-foot v2-app-foot' }, updateSlot(), ...rows, railIsHidden() ? footRow() : null);
-}
-
-/** 발치의 '갈 곳' 한 줄(세션 이력 등) — 목록의 항목이 아니라 같은 급의 문이다. */
-function footLink(href: string, icon: Parameters<typeof glyph>[0], text: string, n?: number | null): HTMLElement {
-  return el('a', { class: 'v2-nav v2-foot-link', href, title: text },
-    glyph(icon, 'v2-nav-ic'), el('span', { class: 'n', text }),
-    n != null ? el('span', { class: 'v2-cnt', text: String(n) }) : null);
 }
 
 // ══ 앱이 내는 사이드바 (#2423 · #6760) — 알맹이(이름 · 수 · 단추 · 줄)는 앱의 side 가 내고(web/app-ui.ts AppSide), 틀과 줄 나누기는 여기가 한다 ══
@@ -1840,7 +1833,7 @@ function renderSessions(): void {
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })))),
       el('nav', { class: 'v2-kviews', 'aria-label': '전체 세션' }, allRow),
       listEl),
-    appFoot(footLink('#/app/sessions', 'sess', '세션 이력')));   // #4233: 세션 이력 앱과 같은 그림(말풍선은 세션 하나의 그림이다)
+    appFoot());   // 이력 · 지난 세션으로 가는 문은 화면 위의 메뉴에 있다(#6933)
 
   fitSessCards(listEl, plans.length, (fit) => {
     const p = planFor(fit);
@@ -1983,14 +1976,6 @@ function renderHistorySection(): void {
     return [label(), ...shownPlans.map((x) => card(x, alloc[x.key] ?? x.lines.length)), foldRow(hidden)].filter((n): n is HTMLElement => !!n);
   };
 
-  //  발치의 문 — 구역까지 「세션 목록」으로 옮긴다(주소만 옮기면 가운데는 세션 목록인데 사이드바는 떠나기 전 구역의 것이 선다).
-  const door = footLink('#/app/terminal', 'chat', '세션 목록');
-  door.addEventListener('click', (ev: MouseEvent) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
-    ev.preventDefault();
-    setRailSection('sess', { navigate: true });
-  });
-
   const keep = listBefore();
   const listEl = el('div', { class: 'v2-app-list v2-kshelf v2-sshelf', 'aria-label': '세션 이력 ' + byLabel });
   appListEl = listEl;
@@ -2000,7 +1985,7 @@ function renderHistorySection(): void {
       secHead('세션 이력', total || null, byBtn, findBtnEl),
       el('nav', { class: 'v2-kviews', 'aria-label': '전체 기록' }, allRow),
       listEl),
-    appFoot(door));
+    appFoot());
   fitSessCards(listEl, plans.length, (fit) => {
     const p = planFor(fit);
     return { order: p.shown.filter((k) => !full(k)), sizes, forced, build: build(p.shown, p.hidden) };
