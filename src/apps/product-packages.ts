@@ -49,8 +49,11 @@ export function productStates(rows: readonly Registration[],
     const enabled = on(product.key);
     const modules = Object.fromEntries(product.aliases.map(id => [id, (enabled || standsAlone(id)) && on(id)]));
     // 에이전트를 끈 값은 담당 화면에만 적용한다. 같은 앱의 세션·지난 세션·자동화는 계속 연다. 예전에 앱 등록부에서 끈 값도 같다.
-    if (product.key === "agent-record") modules.agents = flags.agentRecord && byId.get(product.key)?.enabled !== false;
-    return { id: product.key, enabled, modules, install: product.install };
+    const row = byId.get(product.key);
+    if (product.key === "agent-record") modules.agents = flags.agentRecord && row?.enabled !== false;
+    // 설치가 끝나지 않은 앱은 켜기로 열 수 없다. 정비가 다시 설치한다.
+    const waiting = !enabled && (!row || row.enabled && (row.status === "installing" || row.status === "failed"));
+    return { id: product.key, enabled, modules, install: product.install, ...(waiting ? { waiting } : {}) };
   });
 }
 

@@ -111,8 +111,15 @@ test("필수 앱에 남은 꺼짐과 설치 상태는 화면을 닫지 않고, �
     for (const id of ["sources", "distill", "archive", "agile"]) {
       assert.equal(productStopped(row(id, "builtin", enabled, status)), !enabled, id + " " + status);
     }
-    assert.equal((await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")?.enabled, false);
+    const connect = (await states([row("connect", "builtin", enabled, status)])).find(p => p.id === "connect")!;
+    assert.equal(connect.enabled, false);
+    assert.equal(!!connect.waiting, enabled, "켜 둔 채 설치가 끝나지 않은 앱만 켜기로 열 수 없다고 알린다. " + status);
     // 같은 이름으로 만든 웍스 앱은 필수 앱이 아니다.
     assert.equal(productStopped(row("projects", "inline", enabled, status)), true);
   }
+});
+test("설치하지 않은 선택 앱은 켜기로 열 수 없다고 알리고, 쓰는 앱과 필수 앱에는 알리지 않는다", async () => {
+  const waits = async (rows: ReturnType<typeof row>[]) => (await states(rows, { optionalOff: true })).filter(p => p.waiting).map(p => p.id);
+  assert.deepEqual(await waits([]), ["builder"]);
+  assert.deepEqual(await waits([row("builder", "builtin", false), row("connect"), row("company-brain", "builtin", true, "failed")]), []);
 });

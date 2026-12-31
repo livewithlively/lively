@@ -1,8 +1,8 @@
 // 꺼 둔 앱이나 기능의 주소를 열었을 때의 안내(#6933). 무엇이 꺼져 있고 누가 어디서 켜는지 적고, 켤 수 있는 사람에게는 그 창을 연다.
-import { el, hasScope, state } from '../core.js';
+import { turnOn } from '../app-off.js';
+import { el, state } from '../core.js';
 import { josa } from '../lib/studio-flow.js';
-import { productOn, rendererOwner, routeOn, routeScreen, viewOf } from '../lib/product-routes.js';
-import { openAppProperties } from './app-properties.js';
+import { productOn, rendererOwner, routeOn, routeScreen, standsAlone, viewOf } from '../lib/product-routes.js';
 import { appByKey } from './apps.js';
 
 const appName = (key: string): string => viewOf(key)?.title || appByKey(key)?.title || (key === 'browser' ? '웹 브라우저' : '이 화면');
@@ -17,15 +17,21 @@ export const blockedRoute = (route: string): string => routeOn(state.me, route) 
 
 export function blockedScreen(screen: string): HTMLElement {
   const app = rendererOwner(screen, ''), title = appName(app);
-  const item = state.me?.product_apps?.find((p: { id: string; enabled: boolean }) => p.id === app);
-  const part = item?.enabled && FEATURES[screen] || screenName(screen);
+  const item = state.me?.product_apps?.find((p: { id: string }) => p.id === app);
+  const feature = !!item && (item.enabled || standsAlone(screen));   // 앱이 아니라 그 안의 기능이 꺼졌다
+  const part = feature && FEATURES[screen] || screenName(screen);
   const box = (...kids: unknown[]): HTMLElement => el('div', { class: 'pn-empty', 'data-blocked': screen }, ...kids) as HTMLElement;
   if (!item) return box(el('b', { text: josa(part, '은') + ' 이 워크스페이스에서 제공하지 않습니다' }));
-  // 앱 전체는 앱을 켤 권한이 있는 구성원이, 앱 안의 기능은 관리자만 켠다. 서버가 켤 때 보는 권한과 같다.
-  const can = hasScope(item.enabled ? 'admin' : 'memory');
+  const saved = el('p', { text: '저장한 내용은 그대로 있습니다.' });
+  if (item.waiting && !feature) return box(el('b', { text: josa(title, '을') + ' 사용할 수 없습니다' }),
+    el('p', { text: '앱 설치가 끝나지 않았습니다. 6시간마다 자동으로 설치를 시도합니다.' }), saved);
+  // 계획은 담당 에이전트와 업무를 꺼 두면 열리지 않는다. 그 스위치가 있는 앱을 가리킨다.
+  const first = feature && screen === 'agile' && !productOn(state.me, 'agents') ? 'agent-record' : '';
+  const { how, open } = turnOn(first || app, feature, first && appName(first));
   return box(
-    el('b', { text: josa(item.enabled && part !== title ? title + '의 ' + part : title, '이') + ' 꺼져 있습니다' }),
-    el('p', { text: (can ? '' : item.enabled ? '워크스페이스 관리자가 ' : '‘지식과 메모리’ 권한이 있는 구성원이 ') + '앱 속성에서 켤 수 있습니다.' }),
-    el('p', { text: '저장한 내용은 그대로 있습니다.' }),
-    can ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '앱 속성 열기', onclick: () => openAppProperties({ kind: 'installed', id: app }) }) : null);
+    el('b', { text: josa(feature && part !== title ? title + '의 ' + part : title, '이') + ' 꺼져 있습니다' }),
+    first ? el('p', { text: '담당 에이전트와 업무를 켜야 ' + josa(part, '을') + ' 쓸 수 있습니다.' }) : null,
+    el('p', { text: how }),
+    saved,
+    open ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '앱 속성 열기', onclick: open }) : null);
 }
