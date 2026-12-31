@@ -20,6 +20,7 @@ import { agentToolChoices } from "./agent-tools.js";
 import { agentChangeEffect, effectiveRequesters, likesMember, normalizeRequesters, normalizeWrites, personMayRequest, toolsOffOf, type Requester, type WriteScope } from "./agent-spec.js";
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
+import { legacyIdentity } from "./legacy-identity.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -514,7 +515,9 @@ export function registerReads(def: Def): void {
         last_change: last ? { note: last.note, at: day(last.released_at) } : null, last_decision: d,
         last_run: run ? { id: run.id, label: run.label, status: run.status, at: run.at } : null, routines: Array.isArray(a.routines) ? a.routines.length : 0 });
     }
-    return { agents: out };
+    //  관리자에게는 구성원 신원으로 옮기기 전의 참조가 몇 건 남았는지 함께 준다(없으면 0). 배포 중이라 못 세면 싣지 않는다.
+    const legacy = c.admin ? await readOr(q, 'legacy_identity', () => legacyIdentity(q.tx), () => null) : null;
+    return { agents: out, ...(legacy ? { legacy_identity: legacy } : {}) };
   });
 
   // 깨어날 때 받는 글 — 지식으로 올리지 않고 부를 때마다 표에서 그린다(열린 결정처럼 자주 바뀌는 것을 담는다).
