@@ -10,7 +10,7 @@ import { axisOn } from "../v6/visibility-axes.js";
 type Provider = "claude" | "chatgpt";
 import { roomChoices, validSelection, type Room } from "../org/collect/personal-scope.js";
 type Review = {
-  member: string; provider: Provider; id: string; started: number;
+  member: string; provider: Provider; channel?: string; id: string; started: number;
   phase: "checking" | "listing" | "choose" | "saving" | "error";
   direct?: boolean; loginAgain?: boolean; since?: Date; rooms?: Room[]; error?: string;
 };
@@ -73,11 +73,11 @@ async function check(r: Review) {
   }
 }
 
-export function roomProgress(member:string, provider:Provider, start=false) {
+export function roomProgress(member:string, provider:Provider, channel?:string, start=false) {
   const state = review();
   if (start && state.current?.phase !== "saving" &&
-      (!same(state.current,member,provider) || !["checking","listing"].includes(state.current.phase))) {
-    const r:Review = { member,provider,id:randomUUID(),started:Date.now(),phase:"checking" };
+      (!same(state.current,member,provider) || state.current.channel !== channel || !["checking","listing"].includes(state.current.phase))) {
+    const r:Review = { member,provider,channel,id:randomUUID(),started:Date.now(),phase:"checking" };
     state.current = r;
     void check(r).catch((e) => {
       r.phase = "error";
@@ -86,20 +86,20 @@ export function roomProgress(member:string, provider:Provider, start=false) {
     });
   }
   const r=state.current;
-  if (!same(r,member,provider)) return {phase:"idle" as const};
+  if (!same(r,member,provider) || r.channel !== channel) return {phase:"idle" as const};
   return { phase:r.phase, review:r.id, direct:r.direct, loginAgain:r.loginAgain, error:r.error,
     rooms:r.rooms?.map(({id,name,private:secret})=>({id,name,private:secret})) };
 }
 
-export async function saveRooms(member:string, provider:Provider, choice:unknown, ids:unknown, owner:()=>Promise<boolean>) {
+export async function saveRooms(member:string, provider:Provider, choice:unknown, ids:unknown, owner:()=>Promise<boolean>, channel?:string) {
   const state=review(), r=state.current;
-  if (!same(r,member,provider) || r.id !== choice || !r.since || r.phase !== "choose" || !r.rooms) return retry;
+  if (!same(r,member,provider) || r.channel !== channel || r.id !== choice || !r.since || r.phase !== "choose" || !r.rooms) return retry;
   r.phase="saving";
   try {
     if (!(await axisOn("source",{fresh:true}))) return noPrivacy;
     if (!validSelection(ids,r.rooms,r.rooms) || !(await owner())) return retry;
     const {commitRooms}=await import("../org/collect/personal-room-store.js");
-    const ok=await commitRooms(member,{provider, ids, shown:r.rooms, since:r.since, expires:r.started+limit, direct:r.direct===true});
+    const ok=await commitRooms(member,{provider, channel, ids, shown:r.rooms, since:r.since, expires:r.started+limit, direct:r.direct===true});
     if (!ok) return retry;
     state.current=undefined;
     // 먼저 읽기를 요청하되, 다른 읽기가 돌고 있으면 주기 확인이 이어받는다.

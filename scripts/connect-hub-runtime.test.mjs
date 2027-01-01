@@ -4076,6 +4076,42 @@ async function PAGE_MAIN() {
     const attempts=srv.pnCalls.filter(x=>!x.startsWith("status")).length;
     srv=base();return {screen,reason,attempts};
   });
+  await step("pn12",async()=>{
+    const D=mkDrive();D.api.personalWeb=true;
+    pnBase({channelStep:true,phase:"active",provider:"chatgpt",chatgpt:true,sourceCount:1,selected:[3]},{codex:true});
+    await mount("normal",{drive:D,personalManage:true});
+    if(!vis('[data-act="editRooms"]'))return {edit:false};
+    const edit=(await pnGo("editRooms")).at;
+    await sleep(4800);
+    const checked=pnSheet().querySelectorAll('input:checked').length;
+    const info=pnSheet().innerText.includes("저장한 글");
+    for(const el of pnSheet().querySelectorAll("input[type=checkbox]"))el.click();
+    const saved=(await pnGo("selectRooms")).at;
+    const chosen=srv.pn.selected,again=srv.pnCalls.some(c=>/^(invite|disconnect)/.test(c));
+    pnBase({channelStep:true,phase:"blocked",needsDisconnect:true},{codex:true});
+    await mount("normal",{drive:D,personalManage:true});
+    const recovery=pnSheet().innerText.includes("연결 해제 다시 시도하기")&&!pnSheet().innerText.includes("소속이");
+    srv=base();return {edit,checked,info,saved,chosen,again,recovery};
+  });
+  await step("pn13",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"SAMPLE-ONLY",step:"waiting"};
+    await mount("onboarding",{drive:D,userId:"reopen"});await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),2200);
+    const count=()=>posts("/api/ui/me/ai-login/start").length;
+    const prior=count(),recorded=!!localStorage.getItem("lively_v2_import_run");
+    const user=HUB.state.me;
+    cur.destroy();host.remove();
+    const restored=(new Function(document.getElementById("src").textContent + "\n;return HUB;"))();
+    restored.state.me=user;
+    host=document.createElement("div");document.getElementById("root").append(host);
+    cur=restored.renderConnectHub(host,{mode:"onboarding",drive:D.api,onDone:()=>{}});
+    await sleep(2500);
+    const at=pnAt()?.at,again=count()-prior;
+    const recovery=!!pnSheet()?.innerText.includes("로그인이 끝나지 않았어요");
+    srv=base();return {recorded,at,again,recovery};
+  });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
     let clicks = 0;
@@ -4829,6 +4865,12 @@ t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 A
 });
 t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
   assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});
+});
+t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 바꾸고 해제 재시도를 구별한다",()=>{
+  assert.deepEqual(got("pn12"),{edit:"rooms",checked:1,info:true,saved:"end",chosen:[1],again:false,recovery:true});
+});
+t("PN13 웹에서 로그인 도중 창을 새로 열어도 승인용 코드를 자동으로 다시 요청하지 않는다",()=>{
+  assert.deepEqual(got("pn13"),{recorded:true,at:"pick",again:0,recovery:true},JSON.stringify(got("pn13")));
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });

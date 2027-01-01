@@ -376,14 +376,17 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //   반면 터미널 경로는 **세션 컨테이너**를 만들고 그쪽엔 하네스가 있다. 그러니 사람을 막다른 곳에
   //   세우지 말고 되는 길로 옮긴다. (근본 수정은 카드도 세션 경계에서 돌리는 것 — 별건.)
   let uncheck = (): void => {};   // (#6911) 확인하던 코드 칸을 되돌린다 — 번호 안내가 세운다
-  const cardFailed = (m: string) => {
-    uncheck();
+  const clearFailedCode = () => {
     // 서버가 이번 시도를 실패로 확정한 경우만 번호를 지운다. 상태 조회 지연은 그대로 기다린다.
     (panel as HTMLElement).querySelectorAll<HTMLElement>('.aiacct-coderow').forEach(row => {
       row.hidden = true;
       const code = row.querySelector('.aiacct-code');
       if (code) code.textContent = '';
     });
+  };
+  const cardFailed = (m: string) => {
+    uncheck();
+    clearFailedCode();
     if (/device/i.test(m) && /timeout|timed out|expir/i.test(m)) {
       m = '기기 코드의 유효 시간이 지났어요. [다시 시도]를 눌러 새 코드를 받으세요.';
     }

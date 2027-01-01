@@ -68,7 +68,7 @@ t("EW2 판 부트 · 사람이 보내는 작업의 이어받기 — 작업 행�
   assert.match(read("agent-jobs/live.ts"), /jobEffort: async \(job\) => \(await import\("\.\/store\.js"\)\)\.agentJobEffort\(job\.id\),/);
   const svc = read("agent-jobs/service.ts");
   assert.match(svc, /effort = await d\.jobEffort\(booted\);/);
-  assert.match(svc, /codexScheduleArgv\(booted\.model, effort\)/);
+  assert.match(svc, /codexScheduleArgv\(booted\.model, effort, !!booted\.bare\)/);
   assert.match(svc, /claudeJobArgv\(\{ model: booted\.model, effort, /);
   assert.match(svc, /effort = await d\.jobEffort\(prev\);/);
 });

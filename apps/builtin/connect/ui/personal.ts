@@ -22,6 +22,8 @@ export interface PersonalView {
   provider?: Provider;
   direct?: boolean;
   channelStep?: boolean;
+  needsDisconnect?: boolean;
+  stopFailed?: boolean;
   sourceCount?: number;
   selected?: number[];
   listing?: {
@@ -180,7 +182,7 @@ export function personalPanel(o: {
   const codeOk = (): boolean => !!code && Date.now() - codeAt < CODE_MS;
   function screen(): Screen {
     const p = view.phase || 'idle';
-    if (p === 'active') return 'end';
+    if (p === 'active') return managed && view.channelStep && choosing ? 'rooms' : 'end';
     if (p === 'blocked') return 'stopped';
     if (p === 'creating') return 'making';
     if (p === 'confirming') return 'check';
@@ -306,12 +308,13 @@ export function personalPanel(o: {
       block.append(el('div', { class: 'cnh-sg-acts' }, previous, pending ? null : go));
       return block;
     }
+    const changing = view.phase === 'active';
     const rooms = info!.rooms!;
     const list = el('div', { class: 'cnh-psn-list', role: 'group', 'aria-label': '가져올 슬랙 채널' });
     const save = btn('cnh-sg-go', '채널을 선택해 주세요', () => void run('selectRooms'), 'selectRooms');
     const count = () => {
       save.disabled = busy || !chosen.size;
-      save.textContent = chosen.size ? '동의하고 ' + chosen.size + '개 채널 가져오기' : '채널을 선택해 주세요';
+      save.textContent = chosen.size ? '동의하고 ' + chosen.size + (changing ? '개 채널로 변경하기' : '개 채널 가져오기') : '채널을 선택해 주세요';
     };
     const show = () => {
       const matching = rooms.filter(r => r.name.toLowerCase().includes(query.trim().replace(/^#/, '').toLowerCase()));
@@ -328,7 +331,8 @@ export function personalPanel(o: {
     search.value = query; search.oninput = () => { query = search.value; show(); };
     show(); count();
     block.append(el('h3', { class:'cnh-tlh-do', text:'어느 채널을 가져올까요?' }),
-      el('p', { class:'cnh-psn-detail', text:'처음 가져오는 채널은 보통 최근 14일간 동료가 쓴 글까지 내 개인 공간에 저장해요. ' +
+      el('p', { class:'cnh-psn-detail', text:(changing ? '선택에서 뺀 채널은 리브가 더 읽지 않아요. 이미 저장한 글과 따로 설정한 가져오기는 남아요. ' : '') +
+        '처음 가져오는 채널은 보통 최근 14일간 동료가 쓴 글까지 내 개인 공간에 저장해요. ' +
         (info?.direct ? '새로 고른 채널은 약 5분마다 확인해요. 사용량 제한이 있으면 늦어질 수 있어요.' : '새 글은 대화 빈도에 따라 주기적으로 확인해요. AI 구독 사용량이 소모돼요.') }),
       search, list, el('div', { class: 'cnh-psn-links' }, refresh, settings));
     if (err) block.append(errLine()!);
@@ -393,18 +397,27 @@ export function personalPanel(o: {
       if (view.identifyUrl) { view.phase = 'idle'; paint(); } else void run('invite');
     }, skip: managed ? C.cut : C.out, onSkip: () => (managed ? void cut() : leave()), err });
     if (s === 'off') return personalCard({ sad: true, t: C.offT, s: C.offS, go: C.offGo, onGo: () => void run('status'), skip: C.out, onSkip: leave, err });
-    if (s === 'stopped') return personalCard({ sad: true, t: C.stopT, s: C.stopS, go: C.stopGo, onGo: () => void run('disconnect'), skip: C.out, onSkip: leave, err });
+    if (s === 'stopped') {
+      const t = view.stopFailed ? '연결을 해제하지 못했어요' : view.needsDisconnect ? '자료 가져오기와 답변을 멈췄어요' : C.stopT;
+      const body = view.stopFailed ? '아직 연결이 남아 있어요.' : view.needsDisconnect
+        ? '이전 슬랙 연결이 남아 있어요. 연결 해제를 마치면 다시 시작할 수 있어요.' : C.stopS;
+      return personalCard({ sad: true, t, s: body, go: view.stopFailed || view.needsDisconnect ? '연결 해제 다시 시도하기' : C.stopGo,
+        onGo: () => void run('disconnect'), skip: C.out, onSkip: leave, err });
+    }
     return el('div', { class: 'cnh-tend', 'data-stage': 'card' }, el('div', { class: 'cnh-tcard' }, celebrate ? teamConfetti() : null, el('div', { class: 'cnh-tcard-x' },
       el('div', { class: 'cnh-tend-stage' }, teamIdCard({ ws: o.ws(), date: new Date(), role: C.endRole })),
       el('h3', { class: 'cnh-tend-t' }, el('em', { text: C.endK }), C.endT), el('p', { class: 'cnh-tend-s', text: C.endS }), errLine(),
       el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'go', text: managed ? C.close : C.endGo, onclick: () => leave() }),
+      managed && view.channelStep && view.sourceCount ? btn('cnh-tend-skip', '가져올 채널 바꾸기', () => {
+        choosing = true; query = ''; void run('findRooms');
+      }, 'editRooms') : null,
       managed ? el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'cut', text: C.cut, onclick: () => void cut() }) : null))) as HTMLElement;
   }
 
   let intro = false;
   function paint(): void {
     const s: Screen = intro && screen() === 'pick' ? 'intro' : screen();
-    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.direct, view.receiver?.id, picked].join('|');
+    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.direct, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
     if (key === shown && live()) return;
     //  같은 장에서 단추만 잠글 때는 다시 그리지 않는다 — 움직이는 그림이 처음부터 다시 돌지 않게.
     if (live() && busy && shown.startsWith(s + '|')) { sheet.querySelectorAll('button').forEach((b) => { (b as HTMLButtonElement).disabled = b !== shut; }); shown = ''; return; }

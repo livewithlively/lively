@@ -37,7 +37,7 @@ import {
   detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, directUseSkips, directUseTileKey, fixWord, halfGraceOver, helperFirstPage, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
-  planSay, planStepInfo, planStepName, planWantsSeat, primedWords, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
+  planSay as basePlanSay, planStepInfo, planStepName, planWantsSeat, primedWords, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
   seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamEndPlan, teamLandingPlan,
   teamLandingSkips, teamSlackFirst, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
@@ -690,6 +690,13 @@ export async function markSetupDone(): Promise<void> {
 export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const onb = opts.mode === 'onboarding';
   const drive = opts.drive || null;
+  // 예전 서버의 연결 도우미로 이어갈 때도 새 요청과 재시도에 같은 범위를 전달한다.
+  function planSay(it: Parameters<typeof basePlanSay>[0]): string {
+    const webGuide = drive?.personalWeb && it.via
+      ? ' 사용자는 웹에서 직접 AI 설정을 열 수 있어. 브라우저를 조작하지 말고 연결 상태를 확인해 줘. 연결 전이면 사용자가 설정에서 연결한 뒤 확인을 누르게 하고, 연결 후에는 실제 슬랙 이름을 보여 주고 가져올 채널과 기간을 물어봐. 리브 전용 채널은 제외해 줘.'
+      : '';
+    return basePlanSay(it) + webGuide;
+  }
   const folders = autoFolders();
   let gone = false;
   let groups: HubGroups | null = null;
@@ -769,6 +776,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //   (아래: 사라진 세션 · 다 끝난 차례는 걷고, 남은 차례는 접힌 띠로 선다 — 페이지가 내려갈 때 창을 크게 펴 두었으면 크게).
   let restoredView: HubRunView | undefined;
   if (drive) { runKeep = true; restoredView = restoreRun(); }
+  // 새 탭에서 다른 창의 승인을 덮지 않는다. 서버에서 로그인 완료를 먼저 확인하고
+  // 아직 끝나지 않았다면 본인이 다시 AI를 고를 때만 기기 인증을 요청한다.
+  if (drive?.personalWeb && restoredView && personalMark() && RUN.plan.length &&
+      !RUN.sessionId && RUN.plan.every(it => it.kind === 'login')) {
+    resetHubRun();
+    restoredView = undefined;
+  }
   //  (#5999 · 2026-12-15) 사라진 세션의 차례는 걷는다 — 다만 연결이 끝나지 않았고 셸이 «떠 있나» 를 알려 줄 수 있으면(drive.alive) 걷지 않고
   //   «도우미가 쉬고 있어요» 로 남긴다(다시 열었을 때 막다른 화면 대신 [이어서 하기]). 방금 맡긴 세션은 아직 목록에 없을 수 있어 그대로 둔다(잠깐 뒤 다시 본다).
   {
@@ -3645,10 +3659,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const handedBefore = RUN.handed.has(it.key);
     RUN.handed.add(it.key);
     try {
-      const webGuide = drive?.personalWeb && it.via
-        ? ' 사용자는 웹에서 직접 AI 설정을 열 수 있어. 브라우저를 조작하지 말고 연결 상태를 확인해 줘. 연결 전이면 사용자가 설정에서 연결한 뒤 확인을 누르게 하고, 연결 후에는 실제 슬랙 이름을 보여 주고 가져올 채널과 기간을 물어봐. 리브 전용 채널은 제외해 줘.'
-        : '';
-      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it) + webGuide), { fromWelcome: firstRun, sessionId: RUN.sessionId, clearAsks: true, step: stepOf(it) });
+      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it)), { fromWelcome: firstRun, sessionId: RUN.sessionId, clearAsks: true, step: stepOf(it) });
       //  말이 도우미에게 들어갔으면 알린 것이다(화면이 그사이 닫혔어도 다시 알리지 않는다). AI 가 없다는 답이면 아무도 받지 않았다.
       if (r.ai) { for (const x of skipNow) RUN.told.add(x.key); } else if (!handedBefore) RUN.handed.delete(it.key);
       if (gone) return;

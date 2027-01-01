@@ -14,15 +14,46 @@ const itemsPool = {connect:async()=>({query,release:()=>{}}),query};
 const unused=()=>{throw new Error("예정에 없는 외부 조회")};
 const changes=[];
 stub("db/client",{itemsPool});
-stub("db/data-stores",{dataStores:{brain:db=>db}});
+stub("db/data-stores",{dataStores:{brain:db=>db,agents:db=>db}});
 stub("v6/content-audit",{auditOrgContent:async (...args)=>{changes.push(args)}});
 stub("v6/mirror/mirror-source",{mirrorSourceV6:unused});
 stub("v6/source-vis-policy",{pickRule:unused,sourceVisRules:unused});
 stub("v6/visibility-axes",{axisOn:async()=>true});
 stub("v6/derived-visibility",{derivedEnforced:unused,reconcileDerivedVisibility:unused});
-stub("org/store/member-ai-connectors",{chatgptCollectEnabled:unused});
+const connection={provider:"chatgpt",scan:{ok:true},connectors:[{app:"slack",status:"connected"}]};
+stub("org/store/member-ai-connectors",{
+  chatgptCollectEnabled:async()=>true,memberAiConnectorsAllowed:async()=>true,
+  listMemberAiConnectors:async({provider})=>provider==="chatgpt"?[connection]:[],
+});
 stub("org/store/connect-pref",{loadAiOffRows:unused,lockAiCollectionAllowed:unused});
-stub("org/tenant-context",{currentTenant:()=>({id:"TEST"})});
+stub("org/tenant-context",{currentTenant:()=>({id:"TEST"}),perTenantState:init=>{const v=init();return ()=>v}});
+stub("org/collect/collect-schedule",{memberUser:id=>({userId:id})});
+stub("org/store/members",{listMembers:async()=>(await query("SELECT * FROM org_member")).rows});
+stub("terminal/direct-collect-seat",{directCollectionAvailable:()=>true});
+stub("terminal/member-ai-connector-probe",{probeMemberAiConnectors:async()=>({record:connection})});
+const runs=[];
+stub("terminal/collect-run",{
+  startCollectRun:async(user,options)=>{
+    assert.equal(user.userId,"me");
+    runs.push(options);
+    if(options.mode==="listing") await query("UPDATE collect_unit_member SET verified_at=now(),seen_at=now()");
+    return {runId:12,model:"direct"};
+  },
+  readCollectRun:async()=>({state:"done",ingest:{state:"done",mode:"listing",listed:6}}),
+});
+const calls=[];
+let link={phase:"idle"},offline=false;
+stub("capabilities/delivery/managed-cp",{
+  resolveCpTarget:async({userId})=>({userId}),
+  callCp:async(target,path,b)=>{
+    calls.push(b.action);
+    assert.equal(path,"/api/tenant/personal");
+    if(offline)throw Error("unreachable");
+    if(b.action==="invite")link={phase:"waiting",direct:true};
+    if(b.action==="disconnect")link={phase:"idle"};
+    return {on:true,...link};
+  },
+});
 stub("log",{logger:{warn:unused}});
 const {commitRooms}=await import(moduleUrl("org/collect/personal-room-store"));
 const {roomChoices}=await import(moduleUrl("org/collect/personal-scope"));
@@ -32,7 +63,7 @@ try {
   await query(`
     SET search_path=pg_temp;
     CREATE TEMP TABLE org_runtime_config (
-      id int PRIMARY KEY, visibility_axes jsonb, personal_liv_member text, personal_liv_provider text,
+      id int PRIMARY KEY, collect_chatgpt_enabled boolean, visibility_axes jsonb, personal_liv_member text, personal_liv_provider text,
       personal_liv_source_provider text, personal_liv_sources int[] DEFAULT '{}',personal_liv_added int[] DEFAULT '{}',
       personal_liv_cursor bigint DEFAULT 0,personal_liv_checked timestamptz,personal_liv_rule text,
       personal_liv_saved_rule text,personal_liv_channel text
@@ -111,6 +142,72 @@ try {
   assert.deepEqual(await active(),[3]);
   assert.equal(changes.length,3);
   console.log("PASS disconnect stops only newly enabled rooms and retains prior settings");
+  //  실제 화면이 주고받는 차례대로 실행한다. 외부 AI와 계정 서버만 대역으로 둔다.
+  const {personalAction}=await import(moduleUrl("terminal/personal-liv"));
+  const act=(action,more={})=>personalAction("me",{action,provider:"chatgpt",consent:true,...more});
+  assert.equal((await personalAction("other",{action:"status"})).on,false);
+  assert.equal((await act("prepare")).provider,"chatgpt");
+  assert.ok((await act("invite")).error);
+  assert.equal(calls.includes("invite"),false);
+  const start=await act("findRooms");
+  assert.equal(start.listing.phase,"checking");
+  let listed;
+  for (let i=0;i<65;i++){
+    await new Promise(r=>setTimeout(r,100));
+    listed=(await act("roomStatus")).listing;
+    if(!["checking","listing"].includes(listed.phase))break;
+  }
+  assert.equal(listed.phase,"choose",listed.error);
+  assert.deepEqual(listed.rooms.map(r=>r.id).sort(),[1,2,3]);
+  assert.deepEqual(runs,[{provider:"chatgpt",app:"slack",mode:"listing",channelsOnly:true}]);
+  const selection={ids:[1,2],review:listed.review};
+  assert.ok((await act("selectRooms",{...selection,consent:false})).error);
+  assert.ok((await act("selectRooms",{...selection,review:"stale"})).error);
+  assert.equal((await act("selectRooms",selection)).sourceCount,2);
+  assert.equal((await act("invite")).phase,"waiting");
+  assert.equal((await cfg()).personal_liv_member,"me");
+  assert.deepEqual(runs[1],{provider:"chatgpt",app:"slack",mode:"collect",dueOnly:true});
+  link={phase:"active",channel:"CAPPROVED",sender:"UAPPROVED"};
+  assert.equal((await act("status")).phase,"active");
+  assert.equal((await cfg()).personal_liv_channel,"CAPPROVED");
+  console.log("PASS provider, listing, consent, first collect, invite and confirmation via personalAction");
+  const startEdit=await act("findRooms");
+  assert.equal(startEdit.listing?.phase,"checking");
+  for (let i=0;i<65;i++){
+    await new Promise(r=>setTimeout(r,100));
+    listed=(await act("roomStatus")).listing;
+    if(!["checking","listing"].includes(listed.phase))break;
+  }
+  assert.equal(listed.phase,"choose",listed.error);
+  const update={ids:[2,3],review:listed.review};
+  link.channel="CDIFFERENT";
+  assert.ok((await act("selectRooms",update)).error);
+  assert.deepEqual((await cfg()).personal_liv_sources,[1,2]);
+  link.channel="CAPPROVED";
+  await query("UPDATE org_runtime_config SET personal_liv_rule='기한 바뀔 때'");
+  const changed=await act("selectRooms",update);
+  assert.equal(changed.phase,"active");
+  assert.deepEqual(changed.selected,[2,3]);
+  assert.equal((await cfg()).personal_liv_rule,"기한 바뀔 때");
+  assert.equal((await cfg()).personal_liv_channel,"CAPPROVED");
+  assert.deepEqual(await active(),[2,3]);
+  assert.deepEqual((await cfg()).personal_liv_added,[2]);
+  assert.equal(calls.filter(c=>c==="invite").length,1);
+  assert.ok((await act("selectRooms",update)).error);
+  console.log("PASS change consent on active channel, retain rules, reject stale save and never reinvite");
+  offline=true;
+  const stopped=await act("disconnect");
+  assert.equal(stopped.phase,"blocked");
+  assert.equal((await cfg()).personal_liv_member,null);
+  assert.deepEqual(await active(),[3]);
+  offline=false;
+  for(const action of ["status","code","status"]) {
+    assert.equal((await act(action)).phase,"blocked");
+    assert.equal((await cfg()).personal_liv_member,null);
+  }
+  assert.equal((await act("disconnect")).phase,"idle");
+  assert.equal((await act("status")).phase,"idle");
+  console.log("PASS disconnect without network stops local reads and old links cannot reactivate");
 } finally {
   await conn.end();
 }
