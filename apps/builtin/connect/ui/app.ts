@@ -2452,11 +2452,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const PERSONAL_INTRO = 'lively_personal_intro';
   const personal = personalPanel({ host: root, request: personalRequest, aiMark: (p) => aiTile(p === 'chatgpt' ? 'codex' : 'claude'), ws: () => wsName(),
     seen: { get: () => { try { return localStorage.getItem(PERSONAL_INTRO) === hubWho(); } catch (_) { return false; } }, set: () => { try { localStorage.setItem(PERSONAL_INTRO, hubWho()); } catch (_) { /* 비치명 */ } } },
-    connect: async (provider, channelStep) => {
+    connect: async (provider, channelStep, loginAgain) => {
       await reloadTiles();
       const slack = groups?.apps.find(t => t.key === 'app:slack');
       if (gone || !groups || !slack || !drive) throw Error();
-      const need = loginNeed(provider === 'chatgpt' ? 'codex' : 'claude', groups.ai);
+      const key = provider === 'chatgpt' ? 'codex' : 'claude';
+      const need = loginNeed(key, groups.ai) || (loginAgain ? { ai:key, label:provider === 'chatgpt' ? 'ChatGPT' : 'Claude', pc:false } : null);
       if (!need && !hl) await hlWait;
       if (gone || !groups) throw Error();
       //  자료 정리 승인도 이 창 안에서 받는다(가져오기의 selGoNow 와 같은 판정) — 남겨 두면 마지막 장 뒤에 다른 창이 뜬다. 로그인하는 사람은 그 로그인이 맡는다.
@@ -2493,7 +2494,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!wrap.querySelector('[data-personal]')) {
       wrap.prepend(el('button', { class: 'btn btn-ghost cnh-psn-open', type: 'button', 'data-personal': 'liv', onclick: () => drive ? void checkPersonal(true, true) : opts.onWebPersonal?.(true) }, livFace(), PERSONAL_COPY.manage) as HTMLElement);
     }
-    if (auto && !planLive()) { personalMode = true; personal.open(v, { managed, chooseAi }); }
+    if (auto && !planLive()) {
+      personalMode = true;
+      // 제공자 선택은 로그인 완료가 아니다. 인증이 끝나기 전에 창을 닫은 사람은 다시 고른다.
+      const ai = v.provider === 'chatgpt' ? 'codex' : 'claude';
+      const pending = v.channelStep && v.provider && groups && !v.sourceCount &&
+        ['idle','failed','unavailable'].includes(v.phase ?? 'idle') && loginNeed(ai, groups.ai);
+      if (pending) v = { ...v, provider: undefined,
+        error: chooseAi ? undefined : (ai === 'codex' ? 'ChatGPT' : 'Claude') + ' 로그인이 끝나지 않았어요. 아래에서 계정을 골라 다시 로그인해 주세요.' };
+      personal.open(v, { managed, chooseAi: chooseAi || !!pending });
+    }
   }
   function closeFinished(): void {
     if (firstRun && !busy && teamRun()) { void teamHome(); return; }

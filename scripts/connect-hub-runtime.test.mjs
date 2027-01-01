@@ -4035,7 +4035,7 @@ async function PAGE_MAIN() {
     srv=base();return {login,connected,before,settings,retry,none,listed,privateSeen,matching,enabled,invite,selected,back,automatic};
   });
   await step("pn9",async()=>{
-    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:0});
+    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:0},{codex:true});
     await mount("onboarding",{drive:mkDrive()});
     const go = pnAt()?.at;
     const settings=pnSheet().querySelector(".cnh-psn-web a")?.href;
@@ -4067,6 +4067,14 @@ async function PAGE_MAIN() {
     await press(q(".cnh-tlh-back"),500);
     const prev=pnAt()?.at;
     srv=base();return {shown,hidden,cleared,again,prev};
+  });
+  await step("pn11",async()=>{
+    pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    await mount("onboarding",{drive:D});
+    const screen=pnAt()?.at,reason=!!pnSheet()?.innerText.includes("ChatGPT 로그인이 끝나지 않았어요");
+    const attempts=srv.pnCalls.filter(x=>!x.startsWith("status")).length;
+    srv=base();return {screen,reason,attempts};
   });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
@@ -4818,6 +4826,9 @@ t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 �
 });
 t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
   assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,again:true,prev:"pick"});
+});
+t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
+  assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });

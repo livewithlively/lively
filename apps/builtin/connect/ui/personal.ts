@@ -26,7 +26,7 @@ export interface PersonalView {
   selected?: number[];
   listing?: {
     phase: 'idle' | 'checking' | 'listing' | 'choose' | 'saving' | 'error';
-    review?: string; direct?: boolean; rooms?: { id: number; name: string; private: boolean }[]; error?: string;
+    review?: string; direct?: boolean; loginAgain?: boolean; rooms?: { id: number; name: string; private: boolean }[]; error?: string;
   };
   identifyUrl?: string;
   receiver?: { id: string; label: string };
@@ -149,7 +149,7 @@ export function personalPanel(o: {
   host: HTMLElement;
   request(action: Action, provider: Provider, receiver?: string, selection?: { ids: number[]; review?: string }): Promise<PersonalView>;
   /** 고른 AI 계정으로 로그인하고 슬랙 대화를 가져오는 차례를 세운다(app.ts). */
-  connect(provider: Provider, channelStep: boolean): Promise<boolean>;
+  connect(provider: Provider, channelStep: boolean, loginAgain?: boolean): Promise<boolean>;
   /** 라이블리로 간다 — 처음 설정이면 마친 뒤 shut 으로 이 창을 걷는다. 못 마쳤으면 창이 그대로 남는다. */
   finish(shut: () => void): Promise<void>;
   aiMark(p: Provider): HTMLElement;
@@ -186,7 +186,7 @@ export function personalPanel(o: {
     if (p === 'confirming') return 'check';
     if (p === 'waiting') return code ? 'code' : 'accept';
     if (view.channelStep && !repick && view.provider && (choosing || !view.sourceCount)) return 'rooms';
-    if (!linked() || repick || (view.channelStep && (!view.provider || !view.sourceCount))) return !managed && !o.seen.get() && !linked() ? 'intro' : 'pick';
+    if (!linked() || repick || (view.channelStep && (!view.provider || !view.sourceCount))) return !repick && !managed && !o.seen.get() && !linked() ? 'intro' : 'pick';
     return p === 'failed' ? 'failed' : p === 'unavailable' ? 'off' : 'ask';
   }
 
@@ -201,7 +201,7 @@ export function personalPanel(o: {
     if (!view.channelStep && !view.connected?.[picked] && linked()) picked = view.connected?.claude ? 'claude' : 'chatgpt';
     err = v.error || '';
   }
-  async function run(action: Action): Promise<void> {
+  async function run(action: Action, loginAgain=false): Promise<void> {
     if (busy) return;
     busy = true; err = ''; note = ''; paint();
     try {
@@ -211,7 +211,7 @@ export function personalPanel(o: {
       take(v);
       if (action === 'prepare' && err) repick = true;
       if (action === 'prepare' && !err) {
-        if (await o.connect(picked, !!v.channelStep)) { close(); return; }
+        if (await o.connect(picked, !!v.channelStep, loginAgain)) { close(); return; }
         repick = false; choosing = true; chosen.clear(); query = '';
       }
       if (action === 'selectRooms' && !err && v.sourceCount) { choosing = false; query = ''; }
@@ -290,18 +290,19 @@ export function personalPanel(o: {
     const refresh = btn('cnh-psn-link', '목록 새로 확인하기', find, 'refreshRooms');
     const block = el('div', { class: 'cnh-sg ds3 cnh-psn-sg cnh-psn-rooms' });
     if (!loaded) {
-      const title = pending ? info?.phase === 'checking' ? '슬랙 연결을 확인하고 있어요' : info?.phase === 'saving' ? '선택한 채널을 저장하고 있어요' : '채널 이름을 가져오고 있어요'
+      const title = info?.loginAgain ? name + '에 다시 로그인해 주세요' : pending ? info?.phase === 'checking' ? '슬랙 연결을 확인하고 있어요' : info?.phase === 'saving' ? '선택한 채널을 저장하고 있어요' : '채널 이름을 가져오고 있어요'
         : name + '에서 Slack을 연결해 주세요';
-      const hint = pending ? view.sourceCount ? '새로 저장할 때까지 기존에 고른 채널을 확인해요.' : '채널을 고르기 전에는 새 대화를 저장하지 않아요.' : '아래 설정에서 Slack을 찾아 회사 계정으로 연결하세요. 이미 연결했다면 바로 채널 목록을 확인하세요.';
+      const hint = info?.loginAgain ? '로그인을 마치면 슬랙에서 가져올 채널을 고를 수 있어요.' : pending ? view.sourceCount ? '새로 저장할 때까지 기존에 고른 채널을 확인해요.' : '채널을 고르기 전에는 새 대화를 저장하지 않아요.' : '아래 설정에서 Slack을 찾아 회사 계정으로 연결하세요. 이미 연결했다면 바로 채널 목록을 확인하세요.';
       block.append(el('div', { class: 'cnh-psn-marks', 'aria-hidden': 'true' }, o.aiMark(picked), livFace('cnh-tmark')),
         el('h3', { class: 'cnh-tlh-do', text: title, role: 'status' }),
         el('p', { class: 'cnh-psn-detail', text: hint }));
-      if (!pending) {
+      if (!pending && !info?.loginAgain) {
         block.append(el('div', { class:'cnh-psn-web' }, settings),
           el('p', { class: 'cnh-psn-detail', text: '목록에는 내가 볼 수 있는 공개 채널과 비공개 채널의 이름이 나와요. DM과 리브 전용 채널은 제외해요.' }));
       }
       if (info?.error || err) block.append(el('p', { class: 'cnh-sg-err', role: 'alert', text: info?.error || err }));
-      const go = btn('cnh-sg-go', info?.error ? '다시 확인하기' : '슬랙 채널 확인하기', find, 'findRooms');
+      const go = info?.loginAgain ? btn('cnh-sg-go', name + ' 다시 로그인', () => void run('prepare',true), 'loginAgain')
+        : btn('cnh-sg-go', info?.error ? '다시 확인하기' : '슬랙 채널 확인하기', find, 'findRooms');
       block.append(el('div', { class: 'cnh-sg-acts' }, previous, pending ? null : go));
       return block;
     }
@@ -310,7 +311,7 @@ export function personalPanel(o: {
     const save = btn('cnh-sg-go', '채널을 선택해 주세요', () => void run('selectRooms'), 'selectRooms');
     const count = () => {
       save.disabled = busy || !chosen.size;
-      save.textContent = chosen.size ? chosen.size + '개 채널에 동의하고 가져오기' : '채널을 선택해 주세요';
+      save.textContent = chosen.size ? '동의하고 ' + chosen.size + '개 채널 가져오기' : '채널을 선택해 주세요';
     };
     const show = () => {
       const matching = rooms.filter(r => r.name.toLowerCase().includes(query.trim().replace(/^#/, '').toLowerCase()));
@@ -344,7 +345,7 @@ export function personalPanel(o: {
         b.disabled = busy; return b;
       })),
       errLine(),
-      el('div', { class: 'cnh-psn-links' }, repick ? btn('cnh-prev', C.prev, () => { repick = false; paint(); }, 'prev') : !managed ? btn('cnh-prev', C.prev, () => { intro = true; paint(); }, 'prev') : null,
+      el('div', { class: 'cnh-psn-links' }, repick && view.provider ? btn('cnh-prev', C.prev, () => { repick = false; paint(); }, 'prev') : !managed ? btn('cnh-prev', C.prev, () => { intro = true; paint(); }, 'prev') : null,
         btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'))) as HTMLElement;
     if (s === 'rooms') return roomPicker();
     if (s === 'ask') return stage(C.askH, room(), oks(C.askOk(mail(), view.receiver?.label)),

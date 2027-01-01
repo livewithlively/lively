@@ -12,7 +12,7 @@ import { roomChoices, validSelection, type Room } from "../org/collect/personal-
 type Review = {
   member: string; provider: Provider; id: string; started: number;
   phase: "checking" | "listing" | "choose" | "saving" | "error";
-  direct?: boolean; since?: Date; rooms?: Room[]; error?: string;
+  direct?: boolean; loginAgain?: boolean; since?: Date; rooms?: Room[]; error?: string;
 };
 const review = perTenantState((): { current?: Review } => ({}));
 const limit = 15 * 60_000;
@@ -47,7 +47,10 @@ async function check(r: Review) {
       !answer.record.connectors.some(c=>c.app.toLowerCase()==="slack" && c.status==="connected")) {
     const e = answer.record.scan?.error;
     if (e === "external-policy") return fail("회사에서 ChatGPT의 앱 연결을 제한하고 있어요. 회사의 AI 관리자에게 슬랙 앱 연결이 허용되는지 확인해 주세요.");
-    if (e === "not-logged-in" || e === "login-expired" || e === "not-chatgpt-login") return fail("AI 로그인을 확인하지 못했어요. 이전으로 돌아가 다시 로그인해 주세요.");
+    if (e === "not-logged-in" || e === "login-expired" || e === "not-chatgpt-login") {
+      r.loginAgain=true;
+      return fail("AI 로그인을 확인하지 못해 슬랙 대화를 가져오지 않았어요.");
+    }
     return fail("AI 계정에서 슬랙 연결을 확인하지 못했어요. 설정에서 Slack을 연결한 뒤 다시 확인해 주세요.");
   }
   if (!(await axisOn("source",{fresh:true}))) return fail(noPrivacy);
@@ -84,7 +87,7 @@ export function roomProgress(member:string, provider:Provider, start=false) {
   }
   const r=state.current;
   if (!same(r,member,provider)) return {phase:"idle" as const};
-  return { phase:r.phase, review:r.id, direct:r.direct, error:r.error,
+  return { phase:r.phase, review:r.id, direct:r.direct, loginAgain:r.loginAgain, error:r.error,
     rooms:r.rooms?.map(({id,name,private:secret})=>({id,name,private:secret})) };
 }
 
