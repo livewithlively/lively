@@ -58,6 +58,25 @@ export function noSuggestion(text: string) {
   return /^\{\s*\}$/.test(suggestionBody(text));
 }
 
+/** 앞서 제안한 대화도 지금 읽을 수 있는 경우만 다시 비교한다. */
+export function previousSources(groups: unknown): number[] {
+  if (!Array.isArray(groups)) return [];
+  const ids = groups.slice(0, 6).flatMap(g => Array.isArray(g) && g.length <= 4 ? g : []);
+  return [...new Set(ids.filter(n => Number.isSafeInteger(n) && n > 0))];
+}
+
+export function alertPrompt(cursor: number, rule: string, previous: number[]) {
+  return [
+    `새 대화(번호 ${cursor} 초과)를 이전 대화와 대조하세요. 사용자가 정한 알림 조건은 ${JSON.stringify(privateText(rule))}입니다.`,
+    "사용자가 직접 도울 일과 팀 누구라도 놓칠 수 있는 실수를 함께 살피세요. 기한, 담당, 약속, 공지의 변경과 취소를 발언 순서대로 확인하세요.",
+    "지금 알려야 결과가 달라지고 근거가 분명한 일만 고르세요. 해결됐거나, 담당자가 이미 처리 중이거나, 알고 미뤘거나, 답을 기다리기로 한 때가 지나지 않았다면 보내지 마세요.",
+    previous.length ? `앞서 알린 근거는 대화 번호 ${previous.join(", ")}입니다. 같은 문제는 위험이 커지거나 기한이 닥치는 등 달라진 점이 있을 때만 그 변화를 밝혀 다시 알리세요.` : "",
+    "조건을 충족하는 일 중 가장 중요한 한 건만 고르세요. 없으면 {}만 반환하세요. 인사 없이 무엇이 어긋났는지, 확인하지 못한 점, 단추를 누르면 무엇이 완성되는지 200자 안팎으로 쓰세요.",
+    "점검표는 checklist, 공지문 작성은 announcement, 일정 비교는 timeline, 담당자 인계는 handoff 중 하나를 고르세요. 채널에 글을 보내거나 다른 시스템을 바꾸겠다고 약속하지 마세요.",
+    '{"kind":"선택한 영문 값","issue":"무엇을 왜 확인해야 하는지","next":"완성할 결과물","sources":[근거가 된 id 숫자 1~4개]} 형식의 JSON만 반환하세요. 새 대화 번호가 하나 이상 필요해요. 비밀과 연락처는 쓰지 마세요.',
+  ].filter(Boolean).join("\n");
+}
+
 /** 모델이 낸 번호를 원문과 대조하고 새 글이 근거에 들어간 경우만 허용한다. */
 export function readSuggestion(text: string, rows: Evidence[], cursor: number) {
   let data: { kind?: unknown; issue?: unknown; next?: unknown; sources?: unknown };

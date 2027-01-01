@@ -48,7 +48,7 @@ const C = {
   pickOk: [
     '선택한 AI가 내 권한으로 슬랙에 접근해요. 내가 고른 채널의 대화는 주기적으로 개인 라이블리에 저장돼요.',
     '동료의 글도 포함돼요. 회사가 허용한 채널만 고르세요. 리브가 팀 채널에 가입 사실이나 답변을 올리지는 않아요.',
-    'Claude나 ChatGPT를 슬랙에 새로 설치하면 관리자가 활동 로그에서 앱 이름, 설치한 사람과 시각을 볼 수 있어요.',
+    'Claude나 ChatGPT를 슬랙에 설치하면 관리자가 활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각을 볼 수 있어요.',
     '앱 승인이 필요하면 내 이름과 앱 정보가 관리자나 승인 담당 채널에도 전해질 수 있어요.',
   ],
   pickAgain: '이미 연결했어요', pickStill: '연결된 슬랙을 찾지 못했어요. 쓰는 AI 계정을 골라 다시 연결해 주세요.',
@@ -57,8 +57,8 @@ const C = {
   askOk: (mail: string, receiver?: string): string[] => [
     receiver ? `슬랙에서 확인한 ${receiver} 계정으로 초대해요. 수락하면 내 이름과 소속이 리브 운영팀에 보일 수 있어요.`
       : `리브 전용 슬랙에서 ${mail}로 초대해요. 수락하면 내 이름과 소속이 리브 운영팀에 보일 수 있어요.`,
-    '회사 설정에 따라 관리자나 승인 담당 채널에 초대 정보가 전달돼요. 질문과 답변은 승인 요청에 넣지 않아요.',
-    '질문과 답변, 팀이 놓친 일에 대한 알림은 나와 리브의 비공개 채널에만 올려요. 다른 사람이 들어오면 리브는 답변을 멈춰요.',
+    '회사에서 초대 승인을 요구하면 관리자나 승인 담당 채널의 멤버가 초대 정보를 볼 수 있어요. 질문과 답변은 승인 요청에 넣지 않아요.',
+    '질문과 답변, 팀이 놓친 일은 나와 리브의 비공개 채널에만 올려요. 다른 사람이 들어오면 리브는 멈추지만 그 사람이 이전 글을 볼 수 있어요.',
     '양쪽 조직의 보관 정책과 권한에 따라 비공개 대화도 내보내기 대상이 될 수 있어요.',
     '무료 슬랙은 수락할 때 체험 시작이나 요금제 변경이 필요할 수 있어요. 리브가 결제하거나 요금제를 바꾸지 않아요.',
   ],
@@ -256,8 +256,10 @@ export function personalPanel(o: {
         btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'))) as HTMLElement;
     if (s === 'ask') return stage(C.askH, room(), oks(C.askOk(mail(), view.receiver?.label)),
       view.identifyUrl && /^https:\/\/[^/]+\/auth\/slack\?liv-receiver=1$/.test(view.identifyUrl)
-        ? el('a', { class: 'cnh-psn-link cnh-psn-direct', href: view.identifyUrl, 'data-act': 'identify',
-            text: view.receiver ? '다른 슬랙 계정 선택하기' : '이메일이 다르면 슬랙에서 내 계정 확인하기' }) as HTMLElement : null,
+        ? el('div', { class: 'cnh-psn-recipient' },
+            el('p', { text: '슬랙에서 계정을 확인하면 라이블리가 이름, 이메일, 프로필 사진, 사용자 ID와 팀 ID를 받을 수 있어요. 회사 관리자는 활동 로그에서 앱 이름과 내 이름, 이메일, 확인 시각을 볼 수 있어요.' }),
+            el('a', { class: 'cnh-psn-link cnh-psn-direct', href: view.identifyUrl, 'data-act': 'identify', rel: 'noreferrer',
+              text: view.receiver ? '다른 슬랙 계정 선택하기' : '이메일이 다르면 슬랙에서 내 계정 확인하기' })) as HTMLElement : null,
       view.receiver ? btn('cnh-psn-link', '가입한 이메일로 변경하기', () => void run('useEmail'), 'useEmail') : null,
       errLine(), el('div', { class: 'cnh-sg-acts' },
       btn('cnh-prev', C.prev, () => { repick = true; paint(); }, 'prev'), btn('cnh-sg-go', C.askGo, () => void run('invite'), 'invite')) as HTMLElement);

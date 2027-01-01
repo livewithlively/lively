@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
+import { alertPrompt, previousSources, defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
 
 test("명령 전체가 일치해야 내 알림이 바뀐다", () => {
   assert.deepEqual(ruleCommand("알림 켜기"), { rule: defaultRule });
@@ -18,6 +18,16 @@ test("아무 알림이 없다는 정상 응답에 코드 블록이 붙어도 재
   for (const text of ["{}", "{  }", "```json\n{}\n```", "```JSON\n{ }\n```"]) assert.ok(noSuggestion(text));
   for (const text of ["", "null", "오류", "[]", '{"issue": "마감"}']) assert.equal(noSuggestion(text), false);
 });
+test("최근 내 제안에 쓴 자료 번호만 대조하고 알림 조건 속 연락처는 가린다", () => {
+  assert.deepEqual(previousSources([[2, 3], [3, 5], null, [-1, 0, "4"], [1,2,3,4,5]]), [2,3,5]);
+  assert.deepEqual(previousSources([[1],[2],[3],[4],[5],[6],[7]]), [1,2,3,4,5,6]);
+  const p = alertPrompt(15, "담당자 확인 sample@example.test", [1,12]);
+  assert.match(p, /번호 15 초과/);
+  assert.match(p, /대화 번호 1, 12/);
+  assert.doesNotMatch(p, /example/);
+  assert.doesNotMatch(alertPrompt(1, defaultRule, []), /앞서 알린 근거/);
+});
+
 test("확인한 새 대화만 근거로 붙이고 예전 일과 없는 출처는 제안하지 않는다", () => {
   const rows = [{ id: 32, room: "제품", at: "2027-01-01 12:00", body: "금요일에 공개" },
     { id: 33, room: "홍보", at: "2027-01-01 13:00", body: "목요일에 공개한다고 올렸어요" }];

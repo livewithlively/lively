@@ -3976,6 +3976,10 @@ async function PAGE_MAIN() {
     await mount("onboarding",{drive:mkDrive()});
     const alternate = pnSheet().querySelector('[data-act="identify"]')?.href;
     const to = pnSheet().innerText.includes(target.label);
+    const disclosure = pnSheet().querySelector('.cnh-psn-recipient p');
+    const explained = !!disclosure && /프로필 사진, 사용자 ID와 팀 ID/.test(disclosure.innerText) &&
+      /회사 관리자.*활동 로그.*이메일, 확인 시각/.test(disclosure.innerText) &&
+      !!(disclosure.compareDocumentPosition(pnSheet().querySelector('[data-act="identify"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
     await pnGo("invite",300);
     const used = srv.pn.used;
     srv.pn.phase="waiting"; await sleep(5500);
@@ -3983,7 +3987,7 @@ async function PAGE_MAIN() {
     const done = (await pnGo("code",350))?.at;
     const paste = !!pnSheet().querySelector(".cnh-psn-code");
     srv=base();
-    return {alternate,mail,to,used,accept,done,paste};
+    return {alternate,mail,to,explained,used,accept,done,paste};
   });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
@@ -4711,7 +4715,7 @@ t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 
   assert.equal(r.invite, "ask");
   assert.ok(r.beforeButtons, "동의하기 전에 공유 범위를 확인할 수 있다");
   assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
-  assert.match(r.sharing, /활동 로그에서 앱 이름, 설치한 사람과 시각/);
+  assert.match(r.sharing, /활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각/);
   assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
 });
 t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
@@ -4724,7 +4728,7 @@ t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · �
   assert.equal(r.err, "연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."); assert.equal(r.retry, "making"); assert.equal(r.stay, "end");
 });
 t("PN7 슬랙에서 확인한 계정과 실제 채널명을 표시하고 코드 입력 없이 완료한다", () => {
-  assert.deepEqual(got("pn7"),{ alternate:"https://qa.test/auth/slack?liv-receiver=1",mail:true,to:true,used:"verified",accept:true,done:"end",paste:false });
+  assert.deepEqual(got("pn7"),{ alternate:"https://qa.test/auth/slack?liv-receiver=1",mail:true,to:true,explained:true,used:"verified",accept:true,done:"end",paste:false });
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });

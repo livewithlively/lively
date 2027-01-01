@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
+import { alertPrompt, previousSources, defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { itemsPool } from "../db/client.js";
 import {
   callCp,
@@ -23,6 +23,7 @@ type State = {
   channel?: string;
   sender?: string;
   direct?: boolean;
+  previous?: number[][];
   job?: {
     claim: string; question: string; sender: string; channel: string;
     history?: { question: string; answer: string }[];
@@ -352,13 +353,17 @@ async function scan(target: CpTarget, member: string, state: State) {
       AND (personal_liv_checked IS NULL OR personal_liv_checked<now()-interval '2 minutes') RETURNING personal_liv_checked`,
     [member, rule, cursor]);
   if (!lock.rowCount) return;
-  const response = await answer(member,
-    `새로 가져온 대화(번호 ${cursor} 초과)를 이전 대화와 대조하세요. 사용자가 직접 할 일과 팀 누구라도 놓칠 수 있는 문제를 함께 보세요. 해결됐거나 근거가 불충분하거나 이미 알린 내용은 제외하세요. 알림 조건은 ${JSON.stringify(privateText(rule))}입니다. 명확히 맞는 일 중 가장 중요한 하나만 고르세요. 없으면 {}를 반환하세요. 있으면 할 일에 맞춰 점검표는 checklist, 공지문 작성은 announcement, 일정 비교는 timeline, 담당자 인계는 handoff 중 하나를 고르세요. 제안은 그 작업을 끝내면 무엇을 받는지 알려 주세요. {"kind":"선택한 영문 값","issue":"무엇을 왜 확인해야 하는지","next":"사용자가 지금 할 수 있는 구체적인 일","sources":[근거가 된 id 숫자 1~4개]} 형식의 JSON만 반환하세요. 새 대화 번호를 하나 이상 포함하세요. 비밀과 연락처는 노출하지 마세요.`,
-    state.sender, state.channel, { scan: true, evidence: rows });
-  const found = readSuggestion(response, rows, cursor);
+  const recent = await request(target, "recentOffers", { channel: state.channel });
+  if (recent.phase !== "active") return;
+  const past = previousSources(recent.previous);
+  const old = past.length ? await evidence(member, state.channel, 0, past) : [];
+  const compared = [...rows, ...old.filter(o => !rows.some(r => r.id === o.id))];
+  const response = await answer(member, alertPrompt(cursor, rule, old.map(o => o.id)),
+    state.sender, state.channel, { scan: true, evidence: compared });
+  const found = readSuggestion(response, compared, cursor);
   if (!found && !noSuggestion(response)) return;
   const now = await readConfig();
-  if (now?.personal_liv_member !== member || now.personal_liv_rule !== rule ||
+  if (now?.personal_liv_member !== member || now.personal_liv_channel !== state.channel || now.personal_liv_rule !== rule ||
       Number(now.personal_liv_cursor) !== cursor || !(await onlyOwner(member))) return;
   if (found) {
     const checked = await evidence(member, state.channel, 0, found.ids);
