@@ -63,6 +63,11 @@ test("슬랙에서 제안할 때 인용 기호만 정리하고 원문과 계산 
     assert.ok(found?.text.includes("“예약 메일 비교 3 > 2”"));
     assert.equal(found?.revision, evidenceKey([row]));
   }
+  const note = {id:8,room:"공지",at:"1일",body:"최종 일정은 오후 4시입니다. *다음을 사용하여 보냄* <@U0000100000>"};
+  const shown = readSuggestion(issue,[note],7)!;
+  assert.ok(shown.text.includes("“최종 일정은 오후 4시입니다.”"));
+  assert.equal(shown.revision, evidenceKey([note]));
+  assert.match(readSuggestion(issue,[{...note,body:"다음을 사용하여 보냄 표시가 떠요."}],7)!.text, /다음을 사용하여 보냄 표시가 떠요/);
   const raw = { id:8, room:"공지", at:"1일", body:"3 > 2\n> 인용한 글" };
   assert.match(readSuggestion(issue,[raw],7)!.text, /3 > 2 > 인용한 글/);
   const long = { ...raw, body:"봄".repeat(97)+"🌻뒤쪽 내용" };

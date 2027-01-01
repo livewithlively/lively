@@ -69,7 +69,9 @@ function quoteExcerpt(text: string) {
   const quoted = !/^(?:>|&gt;)\s*=?\s*\d/.test(lines[0]) && lines.every(line => /^(?:>|&gt;)(?:\s|$)/.test(line));
   const flat = (quoted ? lines.map(line => line.replace(/^(?:>|&gt;)[ \t]?/, "")) : lines)
     .join(" ").replace(/\s+/g, " ").trim();
-  return excerpt(privateText(flat), 100);
+  // 연동 앱이 끝에 붙이는 발송 표시가 짧은 인용문을 잘라 버리지 않게 한다.
+  const quote = flat.replace(/\s+\*(?:다음을 사용하여 보냄|Sent using)\*\s+<@[UW][A-Z0-9]{6,}>\s*$/i, "");
+  return excerpt(privateText(quote), 100);
 }
 
 /** 내부 번호는 제안의 근거를 고를 때만 필요하다. 사람이 받는 답에는 채널과 시각을 근거로 쓴다. */

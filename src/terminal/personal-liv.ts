@@ -423,7 +423,8 @@ async function respond(member: string, job: NonNullable<State["job"]>, link: Con
   // 발송만 거절된 답도 지금 읽을 수 있는 근거와 대조한다. 규칙이나 단추 작업은 되풀이하지 않는다.
   if (job.sources) {
     const sources = job.sources;
-    if (sources.length && job.prepared === undefined && await refresh() === "unconfirmed") {
+    // 저장한 답글을 다시 보낼 때도 원문을 확인하되 AI로 작업을 다시 작성하지 않는다.
+    if (sources.length && await refresh() === "unconfirmed") {
       return { text: "제안 이후에 바뀐 내용이 있는지 확인하지 못해 작업을 멈췄어요. 제안한 지 한 시간 안에는 같은 단추를 다시 누를 수 있어요.", retryable:true };
     }
     return finishProposal({ ...job, sources },

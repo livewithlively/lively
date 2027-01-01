@@ -236,6 +236,7 @@ export function parseSlackChannelMessages(cap: Capture): {
 /** slack_read_thread 결과 → 부모 · 답글들. 채널 id 는 결과 글에 없어 도구 입력에서 읽는다. */
 export function parseSlackThread(cap: Capture): {
   channelId: string | null; parent: SlackMsg | null; replies: SlackMsg[]; more: boolean; end: boolean; cursor: string | null; wellFormed: boolean;
+  invalidBlocks?: true;
 } {
   const text = innerText(cap, ["messages"]);
   const channelId = str(cap.input.channel_id);
@@ -252,7 +253,8 @@ export function parseSlackThread(cap: Capture): {
   const replies: SlackMsg[] = [];
   //  이어 읽은 쪽(cursor)은 부모·«THREAD REPLIES» 머리 없이 답글만 올 수 있다 — 그때는 글 전체에서 답글을 찾는다.
   const replyText = afterSplit.length ? afterSplit.join("\n") : parent ? "" : text;
-  for (const chunk of replyText.split(/^--- Reply \d+ of \d+ ---[ \t]*$/m).slice(1)) {
+  const blocks = replyText.split(/^--- Reply \d+ of \d+ ---[ \t]*$/m).slice(1);
+  for (const chunk of blocks) {
     const m = blockOf(chunk);
     if (m) replies.push(m);
   }
@@ -263,6 +265,9 @@ export function parseSlackThread(cap: Capture): {
     channelId: channelId && /^[CDG][A-Z0-9]{6,}$/.test(channelId) ? channelId : null, parent, replies, more: !!cursor, end, cursor,
     //  부모 머리가 있고 쪽 안내가 분명할 때만 증거가 된다(«스레드를 끝까지 읽었다»).
     wellFormed: !!parent && (end || !!cursor),
+    // 이어지는 쪽은 부모가 빠질 수 있다. 빈 마지막 쪽과 해석할 수 없는 글을 구분한다.
+    ...((replies.length !== blocks.length || (!!parentChunk && !parent) ||
+      (!parent && !replies.length && (!!text.trim() || !end))) ? { invalidBlocks: true as const } : {}),
   };
 }
 

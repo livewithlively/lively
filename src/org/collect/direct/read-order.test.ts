@@ -195,6 +195,61 @@ await t("A1b 잘못된 스레드와 삭제된 답글은 근거가 될 수 없고
   }
 });
 
+await t("A1c 원문 조회가 앞선 채널의 내용보다 새로우면 마지막 원문을 쓴다", async () => {
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:P1,ts:P1}]}]);
+  const r=await play("chatgpt",{
+    slack_read_channel:()=>channelPage(CH,[[P1,"수정 전",1]]),
+    slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:()=>{
+      const reply=threadPage(P1,[]);
+      return {...reply,messages:reply.messages.replace("부모","수정 후")};
+    },
+  },{plan});
+  const h=r.unit(1);
+  assert.equal(h.originalsConfirmed,true);
+  assert.equal(h.items.length,1);
+  assert.equal(h.items[0].body,"수정 후");
+  assert.equal(r.calls.filter(([tool])=>tool==="slack_read_thread").length,1);
+});
+
+await t("A1d 제안 원문이 서로 달라지거나 쪽이 잘리거나 모양을 확인할 수 없으면 일부만 덮어쓰지 않는다", async () => {
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:OLD,ts:OLD}]}]);
+  const repeat=threadPage(OLD,[]);
+  for(const page of [
+    {...repeat,messages:repeat.messages.replace("부모","변경됨")},
+    {...repeat,messages:"Unrecognized page"},
+    threadPage(OLD,[],"next"),
+    {...repeat,messages:repeat.messages+"\n--- Reply 1 of 1 ---\n알 수 없는 답글"},
+    threadPage(P1,[]),
+  ]) {
+    const r=await play("chatgpt",{
+      slack_read_channel:()=>channelPage(CH,[[P2,"새 글"]]),slack_search_public:()=>searchPage(CH,[]),
+      slack_read_thread:a=>a.cursor?page:threadPage(OLD,[],"next"),
+    },{plan});
+    const h=r.unit(1);
+    assert.equal(h.originalsConfirmed,false);
+    assert.equal(h.complete,true);
+    assert.deepEqual(h.items.map(it=>it.body),["새 글"]);
+  }
+});
+
+await t("A1e 정기 수집에서 스레드 20개를 읽을 때 추가 원문 확인이 마지막 한 개를 밀어내지 않는다",async()=>{
+  const ids=Array.from({length:THREADS_PER_UNIT},(_,i)=>tsAt(100+i));
+  const script:Script={
+    slack_read_channel:()=>channelPage(CH,ids.map(ts=>[ts,"새 글",1])),
+    slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:a=>threadPage(String(a.message_ts),[]),
+  };
+  const plain={...SLACK,until:null,noLinks:true as const};
+  const ordinary=await play("chatgpt",script,{plan:collect([plain])});
+  const r=await play("chatgpt",script,{plan:collect([{...plain,originals:[{thread:OLD,ts:OLD}]}])});
+  const h=r.unit(1);
+  assert.equal(h.originalsConfirmed,true);
+  assert.equal(h.complete,true);
+  assert.deepEqual(h.nextCursor,ordinary.unit(1).nextCursor);
+  assert.equal(r.calls.filter(([tool])=>tool==="slack_read_thread").length,THREADS_PER_UNIT+1);
+});
+
 await t("A2 끝이 «지금» 이고 검색이 없는 단위 — latest 없음 · 검색 없음 · 비공개는 비공개 검색(before 없음)", async () => {
   const open = { ...PLAIN, until: null };
   const a = await play("claude", { slack_read_channel: () => channelPage(CH, []) }, { plan: collect([open]) });
