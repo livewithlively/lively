@@ -323,6 +323,7 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
   await pool.query(`
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_member TEXT;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_rule TEXT;
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_saved_rule TEXT;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_channel TEXT;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_provider TEXT;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS personal_liv_cursor BIGINT NOT NULL DEFAULT 0;

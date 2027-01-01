@@ -28,17 +28,18 @@ export function deliverable(value: unknown): Deliverable | null {
 export const defaultRule =
   "내가 바로 도울 일, 팀에서 빠뜨린 약속이나 담당자, 서로 어긋난 마감과 공지를 찾아줘.";
 
-export function ruleCommand(question: string) {
+export function ruleCommand(question: string, savedRule?: string | null) {
   const line = question.trim();
   if (line === "알림 끄기") return { rule: null };
-  if (line === "알림 켜기") return { rule: defaultRule };
+  if (line === "알림 켜기") return { rule: savedRule || defaultRule };
+  if (line === "알림 초기화") return { rule: defaultRule };
   if (line === "알림 확인") return { show: true };
   const match = /^알림 설정(?:\s+([\s\S]+))?$/.exec(line);
   if (!match) return null;
   const rule = match[1]?.trim();
   if (!rule || rule.length > 400)
     return { error: "‘알림 설정 일정이 바뀌면 알려줘’처럼 400자 안으로 적어 주세요." };
-  return { rule };
+  return { rule: privateText(rule) };
 }
 
 export type Evidence = { id: number; room: string; body: string; at: string; author?: string; revision?: string };
@@ -48,11 +49,20 @@ export function evidenceKey(rows: Evidence[]) {
   return createHash("sha256").update(JSON.stringify(ordered)).digest("hex");
 }
 
+function suggestionBody(text: string) {
+  return text.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
+}
+
+/** 정상적인 빈 답만 다음 묶음으로 넘긴다. 오류나 출처가 불명확한 제안은 다시 확인한다. */
+export function noSuggestion(text: string) {
+  return /^\{\s*\}$/.test(suggestionBody(text));
+}
+
 /** 모델이 낸 번호를 원문과 대조하고 새 글이 근거에 들어간 경우만 허용한다. */
 export function readSuggestion(text: string, rows: Evidence[], cursor: number) {
   let data: { kind?: unknown; issue?: unknown; next?: unknown; sources?: unknown };
   try {
-    data = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    data = JSON.parse(suggestionBody(text));
   } catch {
     return null;
   }

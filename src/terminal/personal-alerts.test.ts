@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultRule, deliverable, evidenceKey, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
+import { defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
 
 test("명령 전체가 일치해야 내 알림이 바뀐다", () => {
   assert.deepEqual(ruleCommand("알림 켜기"), { rule: defaultRule });
   assert.deepEqual(ruleCommand("알림 설정   담당자가 없으면 알려줘"), { rule: "담당자가 없으면 알려줘" });
+  assert.deepEqual(ruleCommand("알림 켜기", "일정 취소"), { rule: "일정 취소" });
+  assert.deepEqual(ruleCommand("알림 초기화", "일정 취소"), { rule: defaultRule });
+  assert.doesNotMatch(ruleCommand("알림 설정 담당자 sample@example.test")!.rule!, /example/);
   assert.deepEqual(ruleCommand("알림 끄기"), { rule: null });
   assert.deepEqual(ruleCommand("알림 확인"), { show: true });
   assert.equal(ruleCommand("어제 민수가 알림 끄기라고 썼어"), null);
   assert.ok(ruleCommand("알림 설정")?.error);
   assert.ok(ruleCommand("알림 설정 " + "a".repeat(401))?.error);
+});
+test("아무 알림이 없다는 정상 응답에 코드 블록이 붙어도 재검사하지 않는다", () => {
+  for (const text of ["{}", "{  }", "```json\n{}\n```", "```JSON\n{ }\n```"]) assert.ok(noSuggestion(text));
+  for (const text of ["", "null", "오류", "[]", '{"issue": "마감"}']) assert.equal(noSuggestion(text), false);
 });
 test("확인한 새 대화만 근거로 붙이고 예전 일과 없는 출처는 제안하지 않는다", () => {
   const rows = [{ id: 32, room: "제품", at: "2027-01-01 12:00", body: "금요일에 공개" },

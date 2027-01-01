@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { defaultRule, deliverable, deliverables, evidenceKey, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
+import { defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { itemsPool } from "../db/client.js";
 import {
   callCp,
@@ -53,7 +53,7 @@ async function onlyOwner(id: string) {
 // 초대 뒤 웹을 닫아도 슬랙의 확인 메시지로 이어갈 수 있다. 채널은 서버가 두 사람을 확인한 뒤에만 저장한다.
 async function beginLink(member: string, provider: string | null, channel: string | null) {
   await itemsPool.query(
-    `UPDATE org_runtime_config SET personal_liv_member=$1,personal_liv_rule=$2,personal_liv_channel=$3,
+    `UPDATE org_runtime_config SET personal_liv_member=$1,personal_liv_rule=$2,personal_liv_saved_rule=NULL,personal_liv_channel=$3,
        personal_liv_provider=coalesce(personal_liv_provider,$4),
        personal_liv_cursor=coalesce((SELECT max(id) FROM source WHERE external_system='slack'),0),
        personal_liv_checked=NULL WHERE id=1 AND personal_liv_member IS NULL
@@ -83,7 +83,7 @@ export async function personalAction(
   if (action === "disconnect") {
     const result = await request(target, action);
     await itemsPool.query(
-      "UPDATE org_runtime_config SET personal_liv_member=NULL,personal_liv_channel=NULL,personal_liv_provider=NULL,personal_liv_rule=NULL,personal_liv_cursor=0,personal_liv_checked=NULL WHERE id=1",
+      "UPDATE org_runtime_config SET personal_liv_member=NULL,personal_liv_channel=NULL,personal_liv_provider=NULL,personal_liv_rule=NULL,personal_liv_saved_rule=NULL,personal_liv_cursor=0,personal_liv_checked=NULL WHERE id=1",
     );
     return result;
   }
@@ -302,10 +302,10 @@ async function evidence(member: string, channel: string, cursor: number, ids?: n
     body: privateText(r.body), at: r.at, author: r.author ? privateText(r.author) : undefined, revision: r.revision }));
 }
 
-type ConfigRow = { personal_liv_member: string; personal_liv_provider: string | null; personal_liv_channel: string | null; personal_liv_rule: string | null; personal_liv_cursor: number | string };
+type ConfigRow = { personal_liv_member: string; personal_liv_provider: string | null; personal_liv_channel: string | null; personal_liv_rule: string | null; personal_liv_saved_rule: string | null; personal_liv_cursor: number | string };
 async function readConfig(): Promise<ConfigRow | undefined> {
   return (await itemsPool.query(
-    "SELECT personal_liv_member,personal_liv_rule,personal_liv_cursor,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1",
+    "SELECT personal_liv_member,personal_liv_rule,personal_liv_saved_rule,personal_liv_cursor,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1",
   )).rows[0];
 }
 async function respond(member: string, job: NonNullable<State["job"]>) {
@@ -318,20 +318,23 @@ async function respond(member: string, job: NonNullable<State["job"]>) {
       "이 대화를 바탕으로 " + deliverables[kind] + " 정하지 않은 내용은 미정으로 표시하세요. 답글에 완성본을 남기되 외부로 보냈다고 하지 마세요.",
       job.sender, job.channel, { evidence: rows });
   }
-  const change = ruleCommand(job.question);
+  const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;
+  const change = ruleCommand(job.question, saved?.personal_liv_rule ?? saved?.personal_liv_saved_rule);
   if (!change) return answer(member, job.question, job.sender, job.channel, { history: job.history });
   if (change.error) return change.error;
   if (change.show) {
-    const rule = (await readConfig())?.personal_liv_rule;
-    return rule ? "지금 적용하는 알림 조건이에요.\n" + rule + "\n끄려면 ‘알림 끄기’를 보내세요."
-      : "알림이 꺼져 있어요. ‘알림 켜기’를 보내면 다시 시작해요.";
+    const cfg = await readConfig();
+    const rule = cfg?.personal_liv_rule;
+    return rule ? "지금 적용하는 알림 조건이에요.\n" + privateText(rule) + "\n잠시 끄려면 ‘알림 끄기’, 기본 조건으로 돌리려면 ‘알림 초기화’를 보내세요."
+      : "알림이 꺼져 있어요. ‘알림 켜기’를 보내면 다음 조건으로 다시 시작해요.\n" + privateText(cfg?.personal_liv_saved_rule || defaultRule);
   }
   await itemsPool.query(
-    `UPDATE org_runtime_config SET personal_liv_rule=$2, personal_liv_checked=NULL,
+    `UPDATE org_runtime_config SET personal_liv_saved_rule=coalesce($2,personal_liv_rule,personal_liv_saved_rule),
+       personal_liv_rule=$2, personal_liv_checked=NULL,
        personal_liv_cursor=coalesce((SELECT max(id) FROM source WHERE external_system='slack'),0)
-     WHERE id=1 AND personal_liv_member=$1`, [member, change.rule]);
+     WHERE id=1 AND personal_liv_member=$1 AND personal_liv_channel=$3`, [member, change.rule, job.channel]);
   return change.rule ? "앞으로 가져오는 대화에서 이 조건에 맞는 일이 있으면 여기에 알려드릴게요.\n" + change.rule
-    : "알림을 껐어요. 질문에는 계속 답해요.";
+    : "알림을 껐어요. 질문에는 계속 답해요. ‘알림 켜기’를 보내면 쓰던 조건으로 다시 알려드려요.";
 }
 
 async function scan(target: CpTarget, member: string, state: State) {
@@ -353,7 +356,7 @@ async function scan(target: CpTarget, member: string, state: State) {
     `새로 가져온 대화(번호 ${cursor} 초과)를 이전 대화와 대조하세요. 사용자가 직접 할 일과 팀 누구라도 놓칠 수 있는 문제를 함께 보세요. 해결됐거나 근거가 불충분하거나 이미 알린 내용은 제외하세요. 알림 조건은 ${JSON.stringify(privateText(rule))}입니다. 명확히 맞는 일 중 가장 중요한 하나만 고르세요. 없으면 {}를 반환하세요. 있으면 할 일에 맞춰 점검표는 checklist, 공지문 작성은 announcement, 일정 비교는 timeline, 담당자 인계는 handoff 중 하나를 고르세요. 제안은 그 작업을 끝내면 무엇을 받는지 알려 주세요. {"kind":"선택한 영문 값","issue":"무엇을 왜 확인해야 하는지","next":"사용자가 지금 할 수 있는 구체적인 일","sources":[근거가 된 id 숫자 1~4개]} 형식의 JSON만 반환하세요. 새 대화 번호를 하나 이상 포함하세요. 비밀과 연락처는 노출하지 마세요.`,
     state.sender, state.channel, { scan: true, evidence: rows });
   const found = readSuggestion(response, rows, cursor);
-  if (!found && !/^\{\s*\}$/.test(response.trim())) return;
+  if (!found && !noSuggestion(response)) return;
   const now = await readConfig();
   if (now?.personal_liv_member !== member || now.personal_liv_rule !== rule ||
       Number(now.personal_liv_cursor) !== cursor || !(await onlyOwner(member))) return;
