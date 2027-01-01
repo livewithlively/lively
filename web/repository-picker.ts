@@ -33,7 +33,12 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
         return null;
       }) as Collection | null;
       if (state && !state.me_connected) {
-        body.replaceChildren(note('먼저 ' + labels[provider] + ' 계정을 연결하세요. 연결 후 저장소별로 용도를 고를 수 있어요.'), detail);
+        //  (#6921) 토큰을 넣은 사람에게 «먼저 연결하세요» 라고 하지 않는다. 앱이 거절했는지, 아직 못 물어봤는지를 말한다.
+        const check = state.me_token_check?.state;
+        if (check) detail.textContent = labels[provider] + (check === 'rejected' ? ' 토큰 다시 넣기' : ' 연결 상태 보기');
+        body.replaceChildren(note(check === 'rejected' ? labels[provider] + '에서 이 토큰을 받지 않아요. 토큰을 다시 넣으면 저장소를 고를 수 있어요.'
+          : check ? '토큰을 저장했지만 아직 확인하지 못했어요. 확인이 끝나면 저장소를 고를 수 있어요.'
+          : '먼저 ' + labels[provider] + ' 계정을 연결하세요. 연결 후 저장소별로 용도를 고를 수 있어요.'), detail);
         return;
       }
       const list = await (state ? api(base + '/options') :

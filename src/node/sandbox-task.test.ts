@@ -12,9 +12,12 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   schedulingRoute, sandboxAvailable, sandboxCoordsOfDir, sandboxRunScript, sandboxMcpConfig, judgeSandboxTask,
-  callTaskOp, spawnSandboxTask, checkSandboxTask, SandboxBusyError, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
+  callTaskOp, spawnSandboxTask, SandboxBusyError, SandboxUnsureError, sandboxEnd, sandboxOutput, sandboxTaskDir, sandboxTaskLive, sandboxTaskUp, SANDBOX_EXIT_GATEWAY, SANDBOX_EXIT_NOCRED,
   type SandboxSpawnDeps, type TaskOpReply,
 } from "./sandbox-task.js";
+import { parseWorkReport } from "../agent-jobs/plan.js";
+import { endOf, sandboxReport } from "../agent-runtime/delegated.js";
+import { workedIn } from "../ai-accounts/delegate.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "sbx-core-"));
 const GW = "https://acme.app.lvly.io";
@@ -72,7 +75,7 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
 
 // ── S: 판 스크립트(문자열) ──────────────────────────────────────────────────
 {
-  const claude = sandboxRunScript({ harness: "claude", flags: ["--model", "sonnet"], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW });
+  const claude = sandboxRunScript({ harness: "claude", flags: ["--model", "sonnet"], gatewayUrl: GW });
   const gwAt = claude.indexOf("/healthz");
   const runAt = claude.indexOf('"$LVLY_HARNESS_BIN"');
   assert.ok(gwAt > 0 && runAt > gwAt, "S1 게이트웨이 확인이 하네스보다 먼저");
@@ -83,11 +86,7 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
   assert.ok(claude.includes('< "/task/in/prompt.txt"'), "S3 프롬프트는 stdin");
   assert.ok(claude.includes("--dangerously-skip-permissions"), "S3 무인 배치는 승인 우회");
   assert.ok(claude.includes("--model sonnet"), "S3 화이트리스트 플래그");
-  assert.ok(!claude.includes("--append-system-prompt-file"), "S4 시스템 프롬프트 없으면 없음");
-  const noBypass = sandboxRunScript({ harness: "claude", flags: [], systemPrompt: true, bypassPermissions: false, gatewayUrl: GW });
-  assert.ok(!noBypass.includes("--dangerously-skip-permissions"), "S3 우회 끔");
-  assert.ok(noBypass.includes("--append-system-prompt-file /task/in/system.md"), "S4");
-  const codex = sandboxRunScript({ harness: "codex", flags: ["--config", "model_reasoning_effort=high"], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW });
+  const codex = sandboxRunScript({ harness: "codex", flags: ["--config", "model_reasoning_effort=high"], gatewayUrl: GW });
   assert.ok(codex.includes('install -m 600 "$CREDENTIALS_DIRECTORY/codex-auth" "$CODEX_HOME/auth.json"'), "S5 auth.json 0600");
   for (const piece of [
     `mcp_servers.lively.url="${GW}/mcp"`, 'mcp_servers.lively.bearer_token_env_var="LIVELY_MCP_TOKEN"',
@@ -95,16 +94,16 @@ assert.deepEqual(schedulingRoute(true, false), { central: null, remotes: true },
     "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "exec --json",
   ]) assert.ok(codex.includes(piece), `S5 ${piece}`);
   assert.ok(codex.includes('exit "$rc"'), "S5 종료코드 보존");
-  assert.throws(() => sandboxRunScript({ harness: "grok", flags: [], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW }), /하네스/, "S7 목록 밖 하네스");
+  assert.throws(() => sandboxRunScript({ harness: "grok", flags: [], gatewayUrl: GW }), /하네스/, "S7 목록 밖 하네스");
   for (const bad of ["https://x/mcp", "https://x; rm", "ftp://x", ""]) {
-    assert.throws(() => sandboxRunScript({ harness: "claude", flags: [], systemPrompt: false, bypassPermissions: true, gatewayUrl: bad }), /주소/, `S7 ${bad}`);
+    assert.throws(() => sandboxRunScript({ harness: "claude", flags: [], gatewayUrl: bad }), /주소/, `S7 ${bad}`);
   }
   assert.ok(!/lvk_|sk-ant|Bearer [A-Za-z0-9]/.test(claude + codex), "S8 스크립트에 토큰 값이 없다");
 }
 
 // ── S6: 판 스크립트를 실제 sh 로 ────────────────────────────────────────────
-interface Run { rc: number; argv: string; stdin: string; fd3: string; stderr: string; ran: boolean; env: string }
-function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Record<string, string>; harnessRc?: number; rotate?: boolean; writeFd3?: boolean }): Run {
+interface Run { rc: number; argv: string; stdin: string; fd3: string; stdout: string; stderr: string; ran: boolean; env: string; asked: string }
+function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Record<string, string>; harnessRc?: number; rotate?: boolean; writeFd3?: boolean; flags?: string[]; models?: string }): Run {
   const root = fs.mkdtempSync(path.join(TMP, "run-"));
   const bin = path.join(root, "bin");
   const credDir = path.join(root, "cred");
@@ -116,8 +115,11 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho "$*" >> "${root}/curl.log"\nexit ${o.curlRc ?? 0}\n`, { mode: 0o755 });
   //  가짜 하네스 — 무엇으로 불렸나(argv)·무엇을 받았나(stdin)·env 를 남긴다. rotate 면 codex 처럼 auth.json 을 다시 쓴다.
   const harness = path.join(bin, "harness");
+  fs.writeFileSync(path.join(root, "models"), o.models ?? "");
   fs.writeFileSync(harness, [
     "#!/bin/sh",
+    //  쓸 수 있는 모델을 물으면 답한다 — 물은 때의 로그인을 적는다. 하네스와 같이 반환 채널에 쓰려 해 본다.
+    `if [ "$1" = debug ]; then echo "$* $(cat "$CODEX_HOME/auth.json")" > "${root}/asked"; { printf "%s" "INJECTED" >&3; } 2>/dev/null; ${o.models ? `cat "${root}/models"; exit 0` : "exit 1"}; fi`,
     `printf '%s\\n' "$@" > "${root}/argv"`,
     `cat > "${root}/stdin"`,
     `echo "TOKEN=\${CLAUDE_CODE_OAUTH_TOKEN:-}|MCP=\${LIVELY_MCP_TOKEN:-}|CFG=\${CLAUDE_CONFIG_DIR:-}" > "${root}/env"`,
@@ -126,14 +128,14 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
     o.writeFd3 ? '{ printf "%s" "INJECTED" >&3; } 2>/dev/null || true' : ":",
     `exit ${o.harnessRc ?? 0}`,
   ].join("\n") + "\n", { mode: 0o755 });
-  const script = sandboxRunScript({ harness: o.harness, flags: [], systemPrompt: false, bypassPermissions: true, gatewayUrl: GW })
+  const script = sandboxRunScript({ harness: o.harness, flags: o.flags ?? [], gatewayUrl: GW })
     .split("/task/").join(`${root}/task/`);
   fs.writeFileSync(path.join(root, "run.sh"), script);
   const fd3Path = path.join(root, "fd3");
   const fd3 = fs.openSync(fd3Path, "w");
   const r = spawnSync("/bin/sh", [path.join(root, "run.sh")], {
     env: {
-      PATH: `${bin}:/usr/bin:/bin`, HOME: path.join(root, "task", "work", "home"), CREDENTIALS_DIRECTORY: credDir,
+      PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`, HOME: path.join(root, "task", "work", "home"), CREDENTIALS_DIRECTORY: credDir,
       LVLY_HARNESS_BIN: harness, LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: "box-x-0000abcd",
     },
     stdio: ["ignore", "pipe", "pipe", fd3],
@@ -141,7 +143,7 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   });
   fs.closeSync(fd3);
   const read = (f: string): string => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
-  return { rc: r.status ?? -1, argv: read("argv"), stdin: read("stdin"), fd3: read("fd3"), stderr: r.stderr ?? "", ran: fs.existsSync(path.join(root, "argv")), env: read("env") };
+  return { rc: r.status ?? -1, argv: read("argv"), stdin: read("stdin"), fd3: read("fd3"), stdout: r.stdout ?? "", asked: read("asked"), stderr: r.stderr ?? "", ran: fs.existsSync(path.join(root, "argv")), env: read("env") };
 }
 
 {
@@ -188,6 +190,28 @@ function runScript(o: { harness: "claude" | "codex"; curlRc?: number; creds?: Re
   const codexNoAuth = runScript({ harness: "codex", creds: { lively: "L" } });
   assert.equal(codexNoAuth.rc, SANDBOX_EXIT_NOCRED, "S5 codex 자격 없음 → 70");
   assert.equal(codexNoAuth.ran, false);
+
+  // ── S9: 모델(#6830) — 이 판의 codex 가 답한 목록에서 고르고, 하네스가 끝난 뒤 스트림에 적는다.
+  const list = JSON.stringify({ models: ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-sol"].map((slug) => ({ slug, visibility: "list" })) });
+  const model = (flags: string[], models?: string, more: Partial<Parameters<typeof runScript>[0]> = {}): Run & { used: string[] } => {
+    const r = runScript({ harness: "codex", creds: { lively: "L", "codex-auth": "orig-auth" }, flags, ...(models ? { models } : {}), ...more });
+    return { ...r, used: r.argv.trim().split("\n").slice(3, -9) };
+  };
+  const EFFORT = ["--config", "model_reasoning_effort=medium"], line = (m: string): string => `{"type":"lvly_model","model":"${m}"}\n`;
+  for (const [row, flags, models, used, said] of [
+    ["없어진 모델은 같은 계열의 가장 새 것", ["--model", "gpt-5.6-sol", ...EFFORT], list, ["--model", "gpt-6.2-sol", ...EFFORT], line("gpt-6.2-sol")],
+    ["계열 이름", ["--model", "gpt-terra", ...EFFORT], list, ["--model", "gpt-6.1-terra", ...EFFORT], line("gpt-6.1-terra")],
+    ["목록에 있으면 그대로", ["--model", "gpt-6-sol"], list, ["--model", "gpt-6-sol"], line("gpt-6-sol")],
+    ["목록을 못 읽으면 계열 이름은 빼고 돈다", ["--model", "gpt-sol", ...EFFORT], undefined, EFFORT, ""],
+    ["목록을 못 읽어도 버전이 든 이름은 그대로", ["--model", "gpt-5.6-sol"], undefined, ["--model", "gpt-5.6-sol"], line("gpt-5.6-sol")],
+    ["모델을 정하지 않았으면 묻지 않는다", EFFORT, list, EFFORT, ""],
+  ] as Array<[string, string[], string | undefined, string[], string]>) {
+    const r = model(flags, models);
+    assert.equal(r.rc, 0, `S9 ${row}: ${r.stderr}`); assert.deepEqual(r.used, used, `S9 ${row}`); assert.equal(r.stdout, said, `S9 ${row} — 스트림`);
+    assert.equal(r.asked.trim(), flags.includes("--model") ? "debug models orig-auth" : "", `S9 ${row} — 이 판의 로그인으로 묻는다`); assert.equal(r.fd3, "", `S9 ${row} — 반환 채널`);
+  }
+  const died = model(["--model", "gpt-sol"], list, { harnessRc: 5, rotate: true });
+  assert.deepEqual([died.rc, died.fd3, died.stdout], [5, "rotated-auth", line("gpt-6.2-sol")], "S9 실패한 판도 종료 코드와 갱신본이 그대로다");
 }
 
 // ── M: MCP 설정 ─────────────────────────────────────────────────────────────
@@ -295,7 +319,7 @@ function fakeOp(reply: (req: Req) => TaskOpReply | "silent" | "close" | "garbage
   await op.close();
 
   const unreachable = await callTaskOp({ op: "hello" }, {}, { sock: path.join(TMP, "none.sock") });
-  assert.equal(unreachable.code, "op_unreachable", "O2");
+  assert.deepEqual([unreachable.code, unreachable.error], ["op_unreachable", "ENOENT"], "O2");
   const closer = await fakeOp(() => "close");
   assert.equal((await callTaskOp({ op: "hello" }, {}, { sock: closer.sock })).code, "op_bad_reply", "O3");
   await closer.close();
@@ -313,13 +337,13 @@ function fakeOp(reply: (req: Req) => TaskOpReply | "silent" | "close" | "garbage
 }
 
 // ── P: 스폰 ─────────────────────────────────────────────────────────────────
-interface SpawnLog { order: string[]; minted: number; revoked: string[]; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]>; data: Record<string, string> }> }
+const SID = "box-sangmin-yoon-0a1b2c3d";
+interface SpawnLog { order: string[]; minted: number; calls: Array<Record<string, unknown>>; parts: Array<{ files: string[]; creds: Array<[string, string]>; data: Record<string, string> }> }
 function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply, over: Partial<SandboxSpawnDeps> = {}): { d: Partial<SandboxSpawnDeps>; log: SpawnLog } {
-  const log: SpawnLog = { order: [], minted: 0, revoked: [], calls: [], parts: [] };
+  const log: SpawnLog = { order: [], minted: 0, calls: [], parts: [] };
   const d: Partial<SandboxSpawnDeps> = {
-    mint: async (member, sid) => { log.minted++; log.order.push(`mint:${member}`); assert.match(sid, /^box-[a-z0-9-]+-[0-9a-f]{8}$/, "P 세션 id 규약"); return "lvk_session_token"; },
-    revoke: async (sid) => { log.revoked.push(sid); log.order.push("revoke"); },
-    bind: async () => { log.order.push("bind"); },
+    mint: async (member, sid) => { log.minted++; log.order.push(`mint:${member}:${sid}`); return "lvk_session_token"; },
+    bind: async (sid) => { log.order.push(`bind:${sid}`); },
     call: async (head, parts = {}) => {
       log.order.push(`call:${String(head.op)}`);
       log.calls.push(head);
@@ -332,20 +356,18 @@ function deps(script: (head: Record<string, unknown>, n: number) => TaskOpReply,
   return { d, log };
 }
 const INPUT = (o: Record<string, unknown> = {}) => ({
-  user: { userId: "sangmin-yoon" }, taskId: 77, rootKey: "shared", subpath: "", prompt: "증류해", harness: "claude",
+  user: { userId: "sangmin-yoon" }, taskId: 77, sessionId: SID, prompt: "증류해", harness: "claude",
   flags: { "--model": "sonnet" }, env: { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-lease" }, gatewayUrl: GW, tenantSlug: "acme",
   attempt: 1, timeoutSec: 600, ...o,
 }) as never;
 
 {
   const { d, log } = deps(() => ({ ok: true, unit: "lvly-task-acme-77-a1", task_dir: "/var/lib/lvly/tasks/acme/77-a1", state: "active" }));
-  const r = await spawnSandboxTask(INPUT(), d);
-  assert.equal(r.taskDir, "/var/lib/lvly/tasks/acme/77-a1/out", "P1 좌표");
-  assert.match(r.sessionId, /^box-sangmin-yoon-[0-9a-f]{8}$/, "P1 세션 id");
-  assert.deepEqual(log.order, ["mint:sangmin-yoon", "bind", "call:launch"], "P1 ★ 바인딩이 launch 보다 먼저 · 회수 없음");
+  assert.deepEqual(await spawnSandboxTask(INPUT(), d), { taskDir: "/var/lib/lvly/tasks/acme/77-a1/out" }, "P1 좌표");
+  assert.deepEqual(log.order, [`mint:sangmin-yoon:${SID}`, `bind:${SID}`, "call:launch"], "P1 ★ 받은 세션 번호로 발급하고, 바인딩이 launch 보다 먼저다");
   const h = log.calls[0]!;
   assert.equal(h.profile, "context"); assert.equal(h.harness, "claude"); assert.equal(h.task_id, 77); assert.equal(h.attempt, 1);
-  assert.deepEqual(h.env, { LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: r.sessionId, LIVELY_TASK_ID: "77", LVLY_TENANT_SLUG: "acme", LIVELY_HARNESS: "claude" }, "P1 env");
+  assert.deepEqual(h.env, { LIVELY_GATEWAY_URL: GW, LIVELY_SESSION_ID: SID, LIVELY_TASK_ID: "77", LVLY_TENANT_SLUG: "acme", LIVELY_HARNESS: "claude" }, "P1 env");
   assert.deepEqual(h.limits, { runtime_sec: 660 }, "P10 시간 상한 = timeout + 60");
   assert.match(String(h.nonce), /^[0-9a-f]{32}$/, "P10 nonce");
   assert.deepEqual(log.parts[0]!.files, ["prompt.txt", "run.sh", "mcp.json"], "P1 파일");
@@ -362,12 +384,10 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
     "P11 화이트리스트 플래그 뒤 · --mcp-config 앞에 실린다: " + sh.split("\n").find((l) => l.includes("--mcp-config")));
 }
 {
-  const { d, log } = deps(() => ({ ok: true, task_dir: "/x/acme/78-a2" }));
-  await spawnSandboxTask(INPUT({ taskId: 78, attempt: 2, systemPrompt: "역할" }), d);
-  assert.deepEqual(log.parts[0]!.files, ["prompt.txt", "run.sh", "mcp.json", "system.md"], "P2 claude + systemPrompt");
-  const c = deps(() => ({ ok: true, task_dir: "/x/acme/79-a1" }));
-  await spawnSandboxTask(INPUT({ taskId: 79, harness: "codex", systemPrompt: "역할", env: { CODEX_AUTH_JSON: "{\"tokens\":1}" } }), c.d);
-  assert.deepEqual(c.log.parts[0]!.files, ["prompt.txt", "run.sh"], "P2 codex 는 mcp.json·system.md 없음");
+  const c = deps(() => ({ ok: true, task_dir: "/x/acme/79-a2" }));
+  assert.deepEqual(await spawnSandboxTask(INPUT({ taskId: 79, attempt: 2, harness: "codex", env: { CODEX_AUTH_JSON: "{\"tokens\":1}" } }), c.d), { taskDir: "/x/acme/79-a2/out" }, "P2");
+  assert.equal(c.log.calls[0]!.attempt, 2, "P2 시도의 번호");
+  assert.deepEqual(c.log.parts[0]!.files, ["prompt.txt", "run.sh"], "P2 codex 는 mcp.json 없음");
   assert.deepEqual(c.log.parts[0]!.creds, [["codex-auth", "{\"tokens\":1}"], ["lively", "lvk_session_token"]], "P2 codex 자격");
 }
 {
@@ -389,20 +409,27 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
 {
   const busy = deps(() => ({ ok: false, code: "busy", error: "context 판이 가득 찼다(4/4)" }));
   await assert.rejects(spawnSandboxTask(INPUT(), busy.d), (e: Error) => e instanceof SandboxBusyError && /가득/.test(e.message), "P5 busy");
-  assert.equal(busy.log.revoked.length, 1, "P5 토큰 회수");
   const again = deps((head, n) => n === 1 ? { ok: false, code: "exists", unit: "lvly-task-acme-77-a1", state: "failed" }
     : head.op === "reap" ? { ok: true } : { ok: true, task_dir: "/x/acme/77-a1" });
   await spawnSandboxTask(INPUT(), again.d);
   assert.deepEqual(again.log.calls.map((c) => c.op), ["launch", "reap", "launch"], "P6 끝난 옛 판 치우고 다시");
   assert.equal(again.log.calls[1]!.unit, "lvly-task-acme-77-a1");
-  assert.equal(again.log.revoked.length, 0, "P6 성공이면 회수 없음");
   const live = deps(() => ({ ok: false, code: "exists", unit: "lvly-task-acme-77-a1", state: "active" }));
   await assert.rejects(spawnSandboxTask(INPUT(), live.d), (e: Error) => e instanceof SandboxBusyError, "P7 살아 있는 옛 판은 배압");
   assert.deepEqual(live.log.calls.map((c) => c.op), ["launch"], "P7 reap 안 함");
   for (const code of ["spawn_failed", "op_unreachable", "bad_harness"]) {
     const f = deps(() => ({ ok: false, code, error: "boom" }));
     await assert.rejects(spawnSandboxTask(INPUT(), f.d), (e: Error) => !(e instanceof SandboxBusyError) && e.message.includes(code), `P8 ${code}`);
-    assert.equal(f.log.revoked.length, 1, `P8 ${code} 회수`);
+  }
+}
+
+{
+  //  P12 #6830 — op 의 답을 들었나. 답을 듣지 못했으면 판이 떴을 수도 있어 «모른다» 로 알린다. 붙지도 못했으면 뜨지 않은 것이 확실하다.
+  for (const [code, error, unsure] of [
+    ["op_timeout", "45000ms", true], ["op_bad_reply", "", true], ["op_unreachable", "ECONNRESET", true], ["op_unreachable", "EPIPE", true], ["op_unreachable", undefined, true],
+    ["op_unreachable", "ENOENT", false], ["op_unreachable", "ECONNREFUSED", false], ["op_unreachable", "EACCES", false], ["spawn_failed", "op_timeout", false],
+  ] as const) {
+    await assert.rejects(spawnSandboxTask(INPUT(), deps(() => ({ ok: false, code, error })).d), (e: Error) => e instanceof SandboxUnsureError === unsure && !(e instanceof SandboxBusyError), `P12 ${code} ${error}`);
   }
 }
 
@@ -424,12 +451,18 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   process.env.LIVELY_TASK_OP_SOCK = op.sock;
   process.env.LIVELY_TASK_DATA_ROOT = root;
   const statusCalls = (): number => op.reqs.filter((r) => r.head.op === "status").length;
+  /** 그 판이 끝났으면 위탁에 적힐 것 — 게이트웨이가 하는 순서 그대로(판이 남긴 것 → 보고 → 끝). 아직이면 null. */
+  const settled = async (dir: string, harness: string, now: number) => {
+    const end = await sandboxEnd(dir, now); if (!end) return null;
+    const work = parseWorkReport({ work: sandboxReport(end, { harness, canceled: false, startedAt: end.endedAt ?? 0, timeoutMs: 3_600_000, stallMs: 600_000 }) });
+    const e = endOf({ status: "failed", result: { work }, error: null, cancel_reason: null }, { attempt: 1, max_attempts: 1, timeout_sec: 3600, node_id: "central", exec_profile: "context" }, { online: true, stall: "" });
+    assert.ok(e.do === "finish" && !e.cut, JSON.stringify(e)); return e;
+  };
 
   const d1 = mk(101, '{"type":"system"}\n{"type":"result","subtype":"success","result":"지식 3건"}\n' + endLine());
-  const o1 = await checkSandboxTask({ taskId: 101, taskDir: d1, harness: "claude" }, 1_000_000);
-  const { metrics: m1, ...rest1 } = o1 ?? ({} as NonNullable<typeof o1>);
-  assert.deepEqual(rest1, { taskId: 101, ok: true, exit: 0, summary: "지식 3건" }, "K1 종료 줄 → 성공 · 결과 추출");
-  assert.equal(m1?.totals_from, null, "K1 #6111 usage 없는 result 줄 — 실행 기록은 있되 토큰 칸은 모른다(null)");
+  const o1 = await settled(d1, "claude", 1_000_000);
+  assert.deepEqual([o1?.ok, o1?.exit, o1?.summary, o1?.error, o1?.failure], [true, 0, "지식 3건", undefined, undefined], "K1 종료 줄 → 성공 · 결과 추출");
+  assert.equal(o1?.metrics?.totals_from, null, "K1 #6111 usage 없는 result 줄 — 실행 기록은 있되 토큰 칸은 모른다(null)");
   assert.equal(statusCalls(), 0, "K1 op 호출 없음");
 
   //  K6 #6111 — 판이 끝나면 스트림에서 실행 기록을 잰다(성공한 판은 폴더째 치워지므로 이 자리가 유일한 기회다).
@@ -441,7 +474,7 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
       usage: { input_tokens: 4, cache_creation_input_tokens: 38000, cache_read_input_tokens: 74000, output_tokens: 600 } }),
   ].join("\n") + "\n";
   const d6 = mk(106, usageStream + endLine());
-  const o6 = await checkSandboxTask({ taskId: 106, taskDir: d6, harness: "claude" }, 1_500_000);
+  const o6 = await settled(d6, "claude", 1_500_000);
   assert.equal(o6?.ok, true, "K6");
   assert.equal(o6?.summary, "증류 1");
   assert.deepEqual(
@@ -450,11 +483,11 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   assert.deepEqual(o6?.metrics?.tools["mcp__lively__knowledge_save"], { calls: 1, errors: 0, result_chars: 2 }, "K6 도구별");
 
   const d2 = mk(102, '{"type":"system"}\n');
-  assert.equal(await checkSandboxTask({ taskId: 102, taskDir: d2, harness: "claude" }, 2_000_000), null, "K2 진행 중");
+  assert.equal(await settled(d2, "claude", 2_000_000), null, "K2 진행 중");
   assert.equal(statusCalls(), 1, "K2 첫 조회는 status 를 본다");
-  assert.equal(await checkSandboxTask({ taskId: 102, taskDir: d2, harness: "claude" }, 2_000_000 + 5_000), null);
+  assert.equal(await settled(d2, "claude", 2_000_000 + 5_000), null);
   assert.equal(statusCalls(), 1, "K2 간격 안에서는 다시 안 묻는다");
-  assert.equal(await checkSandboxTask({ taskId: 102, taskDir: d2, harness: "claude" }, 2_000_000 + 25_000), null);
+  assert.equal(await settled(d2, "claude", 2_000_000 + 25_000), null);
   assert.equal(statusCalls(), 2, "K2 간격이 지나면 다시 묻는다");
 
   const d3 = mk(103, '{"type":"system"}\n');
@@ -463,12 +496,11 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
     fs.appendFileSync(path.join(d3, "stream.jsonl"), '{"type":"result","result":"끝"}\n' + endLine());
     return { ok: true, load: "not-found", active: "inactive", result: "success", exec_code: "0", exec_status: "0" };
   };
-  const o3 = await checkSandboxTask({ taskId: 103, taskDir: d3, harness: "claude" }, 3_000_000);
-  const { metrics: _m3, ...rest3 } = o3 ?? ({} as NonNullable<typeof o3>);
-  assert.deepEqual(rest3, { taskId: 103, ok: true, exit: 0, summary: "끝" }, "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
+  const o3 = await settled(d3, "claude", 3_000_000);
+  assert.deepEqual([o3?.ok, o3?.exit, o3?.summary, o3?.error], [true, 0, "끝", undefined], "K3 ★ 두 번째 읽기로 성공 — «사라짐» 오판 없음");
 
   const d4 = mk(104, '{"type":"system"}\n' + endLine({ exit_status: "69", result: "exit-code" }), "lvly-task: 게이트웨이(https://acme.app.lvly.io)에 닿지 않는다\n");
-  const o4 = await checkSandboxTask({ taskId: 104, taskDir: d4, harness: "claude" }, 4_000_000);
+  const o4 = await settled(d4, "claude", 4_000_000);
   assert.equal(o4?.ok, false, "K4");
   assert.equal(o4?.exit, 69);
   assert.match(String(o4?.error), /게이트웨이에 닿지 못했다\(exit 69\) — lvly-task: 게이트웨이/, "K4 사유 + stderr 꼬리");
@@ -477,34 +509,90 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   const LIMIT = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.";
   const died = [{ type: "thread.started", thread_id: "t" }, { type: "turn.started" }, { type: "error", message: LIMIT }, { type: "turn.failed", error: { message: LIMIT } }].map((x) => JSON.stringify(x)).join("\n") + "\n";
   const failed = endLine({ exit_status: "1", result: "exit-code" });
-  const o7 = await checkSandboxTask({ taskId: 107, taskDir: mk(107, died + failed, "Reading prompt from stdin...\n"), harness: "codex" }, 4_100_000);
+  const o7 = await settled(mk(107, died + failed, "Reading prompt from stdin...\n"), "codex", 4_100_000);
   assert.equal(o7?.ok, false, "K7");
   assert.deepEqual([o7?.failure, o7?.error], [LIMIT, "exit 1 (exit-code) — Reading prompt from stdin..."], "K7");
   //  K8 한도가 아닌 까닭도 failure 에 온다 — 요약과 오류 어디에도 없다.
   const refused = "unexpected status 401 Unauthorized: Your access token could not be refreshed";
   const said = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "노션을 확인하고 있습니다" } }) + "\n";
-  const o8 = await checkSandboxTask({ taskId: 108, taskDir: mk(108, said + JSON.stringify({ type: "turn.failed", error: { message: refused } }) + "\n" + failed), harness: "codex" }, 4_200_000);
+  const o8 = await settled(mk(108, said + JSON.stringify({ type: "turn.failed", error: { message: refused } }) + "\n" + failed), "codex", 4_200_000);
   assert.deepEqual([o8?.failure, o8?.summary, o8?.error], [refused, "노션을 확인하고 있습니다", "exit 1 (exit-code)"], "K8");
   //  K9 끝까지 잘 돈 판은 도중의 오류 줄이 있어도 까닭을 싣지 않는다. Claude 는 결과 줄이 곧 까닭이라 따로 없다.
-  const o9 = await checkSandboxTask({ taskId: 109, taskDir: mk(109, died + said + endLine()), harness: "codex" }, 4_300_000);
+  const o9 = await settled(mk(109, died + said + endLine()), "codex", 4_300_000);
   assert.deepEqual([o9?.ok, o9?.summary, o9?.error, o9?.failure], [true, "노션을 확인하고 있습니다", undefined, undefined], "K9");
-  const o10 = await checkSandboxTask({ taskId: 110, taskDir: mk(110, JSON.stringify({ type: "result", is_error: true, result: "You've hit your weekly limit · resets 9pm (UTC)" }) + "\n" + failed), harness: "claude" }, 4_400_000);
-  assert.deepEqual([o10?.summary, o10?.failure], ["You've hit your weekly limit · resets 9pm (UTC)", undefined], "K9 claude");
+  const o10 = await settled(mk(110, JSON.stringify({ type: "result", is_error: true, result: "You've hit your weekly limit · resets 9pm (UTC)" }) + "\n" + failed), "claude", 4_400_000);
+  assert.deepEqual([o10?.summary, o10?.failure], ["You've hit your weekly limit · resets 9pm (UTC)", ""], "K9 claude");
 
   //  K11 스스로 되살아난 끊김도 `error` 로 적힌다 — 다른 일로 끝난 판을 그 줄로 읽으면 멀쩡한 로그인이 거절된 것이 된다.
   const blip = JSON.stringify({ type: "error", message: refused }) + "\n", full = "context window exceeded";
-  const o11 = await checkSandboxTask({ taskId: 111, taskDir: mk(111, JSON.stringify({ type: "turn.failed", error: { message: full } }) + "\n" + blip + failed), harness: "codex" }, 4_500_000);
-  const o12 = await checkSandboxTask({ taskId: 112, taskDir: mk(112, blip + JSON.stringify({ type: "turn.failed", error: {} }) + "\n" + failed), harness: "codex" }, 4_600_000);
+  const o11 = await settled(mk(111, JSON.stringify({ type: "turn.failed", error: { message: full } }) + "\n" + blip + failed), "codex", 4_500_000);
+  const o12 = await settled(mk(112, blip + JSON.stringify({ type: "turn.failed", error: {} }) + "\n" + failed), "codex", 4_600_000);
   assert.deepEqual([o11?.failure, o12?.failure], [full, refused], "K11 끝을 말하는 turn.failed 를 먼저 읽고, 거기 글이 없을 때만 마지막 error 를 읽는다");
 
   const d5 = mk(105, "");
   statusReply = () => ({ ok: true, load: "loaded", active: "failed", result: "exit-code", exec_code: "1", exec_status: "226" });
-  const o5 = await checkSandboxTask({ taskId: 105, taskDir: d5, harness: "claude" }, 5_000_000);
+  const o5 = await settled(d5, "claude", 5_000_000);
   assert.equal(o5?.ok, false, "K4 기동 실패");
   assert.match(String(o5?.error), /226\/NAMESPACE/);
 
+  //  K12 #6830 — 한 줄도 내지 못하고 끝난 판. 종료 줄은 판이 한 말이 아니다: 요약이 비고 실행 기록도 없어야 «시작도 못 했다» 로 읽힌다.
+  for (const [id, harness] of [[113, "claude"], [114, "codex"]] as const) {
+    const o = await settled(mk(id, failed, "Error: 401 Unauthorized\n"), harness, 5_100_000);
+    assert.deepEqual([o?.ok, o?.summary, o?.metrics, o?.error], [false, "", null, "exit 1 (exit-code) — Error: 401 Unauthorized"], `K12 ${harness}`);
+    assert.equal(workedIn({ tools: o?.metrics?.tool_calls ?? null, summary: o?.summary }), false, `K12 ${harness} 시작도 못 했다`);
+  }
+  //  K13 #6830 — 끝난 판이 남긴 것. 끝난 때는 종료 줄이 적힌 때다. 종료 줄 없이 사라졌으면 모른다. 신호로 멈춘 판은 종료 코드가 없다.
+  const d13 = mk(116, '{"type":"system"}\n' + endLine({ exit_code: "killed", exit_status: "TERM", result: "timeout" })), at = new Date("2026-12-28T00:10:00Z");
+  fs.utimesSync(path.join(d13, "stream.jsonl"), at, at);
+  const e13 = await sandboxEnd(d13, 5_200_000);
+  assert.deepEqual([e13?.ok, e13?.exit, e13?.stream, e13?.endedAt], [false, null, '{"type":"system"}\n', +at], "K13");
+  statusReply = () => ({ ok: true, load: "not-found", active: "inactive", result: "success", exec_code: "0", exec_status: "0" });
+  const d14 = mk(117, '{"type":"system"}\n'), e14 = await sandboxEnd(d14, 5_300_000);
+  assert.deepEqual([e14?.ok, e14?.exit, e14?.stream, e14?.endedAt], [false, null, '{"type":"system"}\n', null], "K13 사라진 판");
+  const echo = `${endLine()}{"type":"result","is_error":false,"result":"끝"}\n`;   // 판이 종료 줄과 같은 글을 스스로 냈다. 맨 끝이 아니면 종료 줄이 아니다.
+  assert.equal((await sandboxEnd(mk(122, echo), 5_350_000))?.stream, echo, "K13 가운데의 같은 글은 자르지 않는다");
+
+  //  K18 #6830 — 쓴 모델의 줄도 판이 한 말이 아니다. 실행 기록에만 적는다: 하네스의 스트림에는 모델이 없다.
+  const used = '{"type":"lvly_model","model":"gpt-6.2-sol"}\n', spoke = '{"type":"item.completed","item":{"type":"agent_message","text":"끝"}}';
+  for (const [i, wrote, stream] of [[123, `${spoke}\n${used}`, `${spoke}\n`], [124, spoke + used, spoke], [125, used, ""]] as const) {
+    const e = await sandboxEnd(mk(i, wrote + failed), 5_360_000); assert.deepEqual([e?.stream, e?.model], [stream, "gpt-6.2-sol"], `K18 ${wrote}`);
+  }
+  assert.deepEqual([(await sandboxEnd(mk(126, `${used}${spoke}\n${failed}`), 5_370_000))?.model, e13?.model], [null, null], "K18 맨 끝이 아니면 그 줄이 아니다");
+  const o18 = await settled(mk(127, `${spoke}\n{"type":"turn.completed","usage":{}}\n${used}${endLine()}`), "codex", 5_380_000);
+  assert.deepEqual([o18?.ok, o18?.summary, o18?.metrics?.model], [true, "끝", "gpt-6.2-sol"], "K18 실행 기록의 모델");
+  const m18 = await settled(mk(128, used + failed, "Error: 401 Unauthorized\n"), "codex", 5_390_000);
+  assert.deepEqual([m18?.summary, m18?.metrics, workedIn({ tools: null, summary: m18?.summary })], ["", null, false], "K18 한 줄도 내지 못한 판은 시작도 못 한 판이다");
+
+  //  K14 #6830 — 띄웠는지 모르는 판이 떴나. 유닛이 없어도 글을 남겼으면 떴던 것이다 — op 가 답하지 않아도 안다. 글이 없는데 답도 없으면 모른다.
+  const none = mk(119, ""), asked = statusCalls();
+  assert.equal(await sandboxTaskUp(d13), true, "K14 이미 끝난 판"); assert.equal(await sandboxTaskUp(d14), true, "K14 글을 남기고 사라진 판"); assert.equal(statusCalls(), asked, "K14 글이 있으면 묻지 않는다");
+  assert.equal(await sandboxTaskUp(none), false, "K14 유닛도 글도 없다");
+  assert.equal(await sandboxTaskUp(sandboxTaskDir("acme", 999, 2)), false, "K14 폴더도 없다");
+  for (const [reply, up] of [[{ ok: true, load: "loaded", active: "activating" }, true], [{ ok: true, load: "loaded", active: "failed" }, true], [{ ok: false, code: "op_unreachable" }, null]] as const) {
+    statusReply = () => reply as TaskOpReply; assert.equal(await sandboxTaskUp(none), up, `K14 ${JSON.stringify(reply)}`);
+  }
+  statusReply = () => { fs.writeFileSync(path.join(none, "stream.jsonl"), endLine()); return { ok: true, load: "not-found", active: "inactive" }; };
+  assert.equal(await sandboxTaskUp(none), true, "K14 묻는 사이 끝나 치워진 판");
+  assert.equal(await sandboxTaskUp("/work/shared/delegated/task-9/.lively-task/9"), null, "K14 샌드박스 좌표 아님");
+  assert.equal(sandboxTaskDir("acme", 117, 1), d14, "K14 op 가 만드는 폴더와 같은 자리다");
+  //  K15 — 낸 글의 크기. 읽지 못한 것은 아무것도 내지 않은 것이 아니다.
+  assert.deepEqual([await sandboxOutput(mk(118, "")), await sandboxOutput(d14), await sandboxOutput(path.join(root, "없음"))], [0, 18, null], "K15");
+  //  K16 #6830 — 끝을 확인하지 못해도 끝난 것으로 본다(op 가 내내 답하지 않는다). 남긴 글은 그대로 준다. 방금 상태를 물었어도 기다리지 않는다. 종료 줄이 있으면 그것을 따른다.
+  statusReply = () => ({ ok: false, code: "op_timeout" });
+  const d16 = mk(120, '{"type":"system"}\n'), T16 = 5_400_000;
+  assert.equal(await sandboxEnd(d16, T16), null, "K16 아직 기다린다"); assert.equal(await sandboxEnd(d16, T16 + 1), null, "K16 간격");
+  const e16 = await sandboxEnd(d16, T16 + 1, true);
+  assert.deepEqual([e16?.ok, e16?.exit, e16?.stream, e16?.endedAt, !!e16?.reason], [false, null, '{"type":"system"}\n', T16 + 1, true], "K16");
+  assert.deepEqual([(await sandboxEnd(d13, T16 + 2, true))?.endedAt, (await sandboxEnd(mk(121, endLine()), T16 + 3, true))?.ok], [+at, true], "K16 종료 줄");
+  //  K17 #6830 — 종료 줄이 있어도 유닛에 도는 것이 남아 있을 수 있다(멈추는 중). 답이 없으면 모른다.
+  for (const [active, live] of [["active", true], ["activating", true], ["deactivating", true], ["reloading", true], ["failed", false], ["inactive", false], ["", false]] as const) {
+    statusReply = () => ({ ok: true, load: "loaded", active }); assert.equal(await sandboxTaskLive(d13), live, `K17 ${active || "빈 값"}`);
+  }
+  statusReply = () => ({ ok: false, code: "op_timeout" }); assert.equal(await sandboxTaskLive(d13), null, "K17 답이 없다");
+  assert.equal(await sandboxTaskLive("/work/shared/delegated/task-9/.lively-task/9"), null, "K17 샌드박스 좌표 아님");
+
   const before = statusCalls();
-  assert.equal(await checkSandboxTask({ taskId: 9, taskDir: "/work/shared/delegated/task-9/.lively-task/9" }, 6_000_000), null, "K5 샌드박스 좌표 아님");
+  assert.equal(await settled("/work/shared/delegated/task-9/.lively-task/9", "claude", 6_000_000), null, "K5 샌드박스 좌표 아님");
   assert.equal(statusCalls(), before, "K5 op 호출 없음");
   delete process.env.LIVELY_TASK_OP_SOCK;
   delete process.env.LIVELY_TASK_DATA_ROOT;

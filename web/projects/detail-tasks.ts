@@ -15,7 +15,7 @@
 //   배럴에서 받는다(R32/R33 이 남긴 역방향 엣지와 같은 부류, 정리는 R56 소관).
 // 배럴 경유(../projects.js) — 하위 태스크 표시 모드 메뉴는 보드 툴바와 공유(#1313 R36 이후 projects/board.ts 소유),
 //  pjvOpenTaskModal 은 taskmodal 소유(직접 엣지 금지 — R33).
-import { api, el, toast } from '../core.js';
+import { api, el, sayNode, toast } from '../core.js';
 import { PJV_SUBTASK_BTNLABEL, pjvOpenTaskModal, pjvSubtaskMenu } from '../projects.js';
 import { pjvApplyColWidths, pjvApplyHiddenCols, pjvGridTemplate, pjvInitNameResize, pjvNameResizeHandle, pjvStdColHead } from './columns.js';
 import { pjvAddColumnButton, pjvColumnHead, pjvFieldControl } from './fields.js';
@@ -66,7 +66,7 @@ function pjvTasksSection(projectId, tasks, members, reload, fields, opts?: PjvTa
       body.append(el('div', { class: 'pjv-empty-hint' },
         el('b', { text: '아직 태스크가 없습니다.' }),
         ' 아래 ', el('span', { class: 'pjv-empty-chip', glyph: '＋ 태스크' }),
-        '를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.'));
+        sayNode('를 누르고 이름을 적은 뒤 ' + touchText('[완료]를', 'Enter를') + ' 누르면 첫 할 일이 추가됩니다.')));
     }
     // 별도 컬럼헤더 행 없음 — 컬럼 라벨은 첫(맨 위) 그룹 헤더에 합친다(withCols).
     if (opts.groups) {   // 호출자가 정한 묶음(허브 위젯) — 상태 버킷·Closed 토글과 무관하게 그대로 그린다
@@ -187,7 +187,7 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
   const cPriority = el('div', { class: 'pjv-tcell' });
   const setDraft = (p) => { Object.assign(draft, p); paintCells(); setTimeout(() => { if (row.classList.contains('editing')) input.focus(); }, 0); };
   function paintCells() {
-    cAssignee.replaceChildren(pjvAssigneeControl(draft, members, (p) => { Object.assign(draft, p); }));
+    cAssignee.replaceChildren(pjvAssigneeControl(draft, members, (p) => { Object.assign(draft, p); }, { projectId }));
     cDue.replaceChildren(pjvDueControl(draft, setDraft));
     cPriority.replaceChildren(pjvPriorityControl(draft, setDraft));
   }
@@ -250,10 +250,9 @@ function pjvAddRow(projectId, status, members, reload, body, countEl, fields) {
       if (draft.assignee) patch.assignee = draft.assignee;
       if (draft.due_date) patch.due_date = draft.due_date;
       if (draft.priority) patch.priority = draft.priority;
-      if (created && Object.keys(patch).length) {
-        await api('/api/ui/v6/tasks/' + created.id, { method: 'POST', body: JSON.stringify(patch) }).catch(() => {});
-      }
-      const t = Object.assign({ priority: null, assignee: null, due_date: null }, created, patch, { status, subtasks: [], field_values: {} });
+      //  담당은 서버가 거절할 수 있다(그 사이 멈춘 에이전트 등). 저장된 값만 새 줄에 그린다.
+      const kept = created && Object.keys(patch).length ? !!await pjvSaveTask(created.id, patch) : true;
+      const t = Object.assign({ priority: null, assignee: null, due_date: null }, created, kept ? patch : {}, { status, subtasks: [], field_values: {} });
       body.insertBefore(pjvTaskRow(projectId, t, members, reload, 0, fields), row);
       if (countEl) countEl.textContent = String((parseInt(countEl.textContent, 10) || 0) + 1);
       const card = row.closest('.pjv-tasks-card');
@@ -391,7 +390,7 @@ function pjvTaskRow(projectId, t, members, reload, depth, fields, rowOpts?: { as
 
   const rowEl = el('div', { class: 'pjv-trow' },
     titleCell,
-    el('div', { class: 'pjv-tcell' }, pjvAssigneeControl(t, members, (p) => pjvSaveTask(t.id, p), rowOpts && rowOpts.assigneeNames ? { names: true } : undefined)),
+    el('div', { class: 'pjv-tcell' }, pjvAssigneeControl(t, members, (p) => pjvSaveTask(t.id, p), { names: !!rowOpts?.assigneeNames, projectId, joined: () => pjvReloadKeepScroll(reload) })),
     el('div', { class: 'pjv-tcell' }, pjvDueControl(t, (p) => pjvPatchTask(t.id, p, reload))),
     el('div', { class: 'pjv-tcell' }, pjvPriorityControl(t, (p) => pjvPatchTask(t.id, p, reload))),
     ...fields.map((f) => el('div', { class: 'pjv-tcell pjv-fcell' }, pjvFieldControl(t, f, reload))),

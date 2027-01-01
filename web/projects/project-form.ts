@@ -18,6 +18,7 @@ import { pjvStatusIconStd } from './status.js';
 import { refreshNodes } from '../v2/run-picker.js';   // #6023 «실행 컴퓨터» 칸 — 홈 입력창과 같은 목록 · 같은 규칙
 import { nodeOptions, prefOption, resolveNodeChoice, runPrefs, type RunNode, type RunWant } from '../v2/run-prefs.js';
 import { nodePickNeeded } from '../v2/node-pick.js';
+import { canChooseAgent, sessionFields } from '../v2/session-fields.js';
 import { touchText } from '../lib/touch-only.js';
 
 // 할 일(선택) — 프로젝트 안의 하위태스크 리스트 UI를 가볍게 옮긴 인메모리 트리 에디터(생성 전이라 API 없이 메모리에만 담고, '만들기' 때 한 번에 생성).
@@ -179,7 +180,7 @@ export function openProjectV2Form(reload, prefill?: any) {
   descIn.addEventListener('input', growDesc);
   const listPick = listPicker(prefill.listId);  // 분류(리스트) — 한 목록/상태 뷰에서 만들 때도 여기서 정해 미분류 방지(#337). 카테고리는 이 리스트에서 상속(#541 후속).
   const repoField = compactPicker('관련 레포', (onChange) => repoPicker(prefill.repos || [], { defaultOne: true, onChange }), { emptyText: '선택 안 함' });
-  const memberField = compactPicker('팀원', (onChange) => memberPicker(prefill.memberIds || [], { includeMe: true, onChange }), { emptyText: '나만 참여', avatars: true, maxChips: 6 });
+  const memberField = compactPicker('팀원', (onChange) => memberPicker(prefill.memberIds || [], { includeMe: true, agents: true, onChange }), { emptyText: '나만 참여', avatars: true, maxChips: 6 });
   // 선행 프로젝트에서 이어받는 '연결된 지식'(#519/C) — 후속 프로젝트를 인라인 생성할 때 선행의 연결 지식을 프리필로 보여주고
   //  만들 때 새 프로젝트에 required 로 연결한다. 칩 ×로 뺄 수 있음(원치 않으면 제외). 이름(name) 기준 중복 제거.
   const inheritKn: any[] = [];
@@ -211,6 +212,8 @@ export function openProjectV2Form(reload, prefill?: any) {
   const saveBtn = el('button', { class: 'btn btn-primary', text: '만들기', 'data-tour': 'pd-create-btn' });   // #853 '프로젝트 체험' 투어 앵커
   // #758 만들고 바로 이 프로젝트에 내 AI 세션 열기 + 그 세션 실행 기본값 편집(기본값 = pjvBulkRunDefaultsModal 의 __new__ 전역 스코프).
   const runBtn = el('button', { class: 'btn btn-primary np-run', text: '만들고 AI세션 실행', title: '프로젝트를 만들고 바로 이 프로젝트에 내 AI 세션을 열어 새 탭으로 입장' });
+  const runFields = canChooseAgent() ? sessionFields(() => pjvRunDefaults('__new__', [])) : null;
+  const sessionRow = runFields ? el('div', { class: 'cf-row' }, el('span', { class: 'cf-label', text: '새 세션' }), runFields.opener) : null;
   const defaultsBtn = el('button', { class: 'btn btn-ghost np-run-cfg', type: 'button', text: '기본값', title: 'AI 세션 실행 기본값(AI, 모델, 자동 승인 등)' });
   defaultsBtn.onclick = () => pjvBulkRunDefaultsModal({ projectId: '__new__' });
   // #6023 실행 컴퓨터 — «만들고 AI세션 실행» 으로 여는 세션이 뜰 자리. 고를 컴퓨터가 중앙뿐이면 줄을 세우지 않고 node 도 안 싣는다(서버 종전 규칙).
@@ -218,7 +221,7 @@ export function openProjectV2Form(reload, prefill?: any) {
   const runWant = (): RunWant => ({ ai: pjvRunDefaults('__new__', []).harness || 'claude', central: null });   // 그 AI 를 바로 쓸 수 있는 자리를 고른다(#6237 · #6707)
   const nodeSel = el('select', { class: 'np-node-sel', 'aria-label': '실행 컴퓨터' }) as HTMLSelectElement;
   const nodeRow = el('div', { class: 'cf-row np-node-row', hidden: '' }, el('span', { class: 'cf-label', text: '실행 컴퓨터' }),
-    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', text: '[만들고 AI세션 실행]을 누르면 세션이 이 컴퓨터에서 열립니다. 기본값은 홈 입력창과 같습니다.' }))) as HTMLElement;
+    el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', say: '[만들고 AI세션 실행]을 누르면 세션이 이 컴퓨터에서 열립니다. 기본값은 홈 입력창과 같습니다.' }))) as HTMLElement;
   void refreshNodes(5000).then((ns) => {
     runNodes = ns;
     if (!nodePickNeeded(ns)) return;
@@ -241,7 +244,7 @@ export function openProjectV2Form(reload, prefill?: any) {
       el('div', { class: 'np-meta' },
         el('div', { class: 'cf-row' }, el('span', { class: 'cf-label', text: '리스트' }), listPick.box),
         el('div', { class: 'np-meta-cap', text: '카테고리는 소속 리스트에서 물려받습니다. 레포·팀원은 비워둬도 되고 나중에 언제든 바꿀 수 있습니다.' }),
-        repoField.row, accessRow, memberField.row, knRow, nodeRow)),
+        repoField.row, accessRow, memberField.row, knRow, nodeRow, sessionRow)),
     el('div', { class: 'ov-actions' }, saveBtn, runBtn, defaultsBtn, cancelBtn));
   setTimeout(() => { nameIn.focus(); nameIn.select(); growDesc(); }, 0); // 프리필된 이름 전체 선택 + 설명 높이 초기화
   const go = async (withRun?) => {
@@ -251,6 +254,8 @@ export function openProjectV2Form(reload, prefill?: any) {
     await listPick.ready;
     const listChoice = listPick.getSelected();
     if (!listChoice.ok) { toast('리스트를 선택하세요. 리스트를 정하지 않으려면 [기타(미분류)]를 고르세요.', true); return; }
+    const launch = withRun && runFields ? runFields.read() : {};
+    if (!launch) return;
     saveBtn.disabled = true; runBtn.disabled = true;
     try {
       const r = await api('/api/ui/v6/projects', { method: 'POST', body: JSON.stringify({
@@ -305,7 +310,7 @@ export function openProjectV2Form(reload, prefill?: any) {
         const rd = pjvRunDefaults('__new__', []);
         // 이름은 넘기지 않는다(#1808) — 프로젝트명을 세션 이름으로 박으면 그 프로젝트의 모든 세션이 같은 이름이 된다.
         //  서버가 처음 시킨 말로 짓는다(session-autoname.ts). #782 자동승인 기본 꺼짐.
-        const sbody: any = { harness: rd.harness || 'claude', autoApprove: rd.autoApprove === true };
+        const sbody: any = { harness: rd.harness || 'claude', autoApprove: rd.autoApprove === true, ...launch };
         // 모델·추론강도는 고른 것만 — 빈 값은 '지난번 그대로'라 안 넘기는 게 그 뜻이다(#1758, selection.ts 와 같은 규칙).
         const rdFlags: Record<string, string> = {};
         if (rd.model) rdFlags['--model'] = rd.model;
@@ -352,7 +357,7 @@ function repoPicker(selectedNames, opts?) {
     try { const r = await api('/api/ui/repos'); names = ((r && r.domainmapRepos) || []).filter((it) => it && it.name && !it.deprecated).map((it) => it.name); } catch (_) { /* */ }
     for (const n of sel) if (!names.includes(n)) names.push(n);  // 저장됐지만 목록에 없는 것도 노출
     names.sort();
-    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', text: '등록된 저장소가 없습니다. 관리 탭의 [레포(git) 관리]에서 먼저 추가하세요.' })); fire(); return; }
+    if (!names.length) { box.replaceChildren(el('div', { class: 'pjv-kn-empty', say: '등록된 저장소가 없습니다. 관리 탭의 [레포(git) 관리]에서 먼저 추가하세요.' })); fire(); return; }
     // 디폴트 하나 선택 — 미리 선택된 게 없을 때만. 최근 사용 레포(있으면) → 없으면 첫 레포.
     if (opts.defaultOne && !sel.size) {
       let recents: any[] = [];

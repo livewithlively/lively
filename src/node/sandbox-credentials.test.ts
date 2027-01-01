@@ -115,6 +115,10 @@ import { LEASE_SECRET } from "./task-scheduler.js";
   assert.equal(evil.log.warns.length, 1, "H3 경고 1");
   const old = deps(file("acct-A", "2026-08-01T00:00:00Z"));
   assert.equal(await harvestSandboxReturn(task(), old.d), "rejected", "H3 옛것");
+  //  H8(#6830) 갱신하지 않았거나 이미 거둔 판 — 돌아온 것이 저장본 그대로면 알릴 일이 아니다. 저장도 경고도 없다.
+  for (const same of [STORED, `${STORED}\n`]) {
+    const s = deps(same); assert.equal(await harvestSandboxReturn(task(), s.d), "none", "H8 저장본 그대로"); assert.deepEqual([s.log.stores.length, s.log.warns], [0, []], "H8 조용하다");
+  }
   const noBase = deps(NEWER, null);
   assert.equal(await harvestSandboxReturn(task(), noBase.d), "rejected", "H3 저장본 없음");
   assert.equal(noBase.log.stores.length, 0);

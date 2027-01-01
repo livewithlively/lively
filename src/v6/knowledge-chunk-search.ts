@@ -163,6 +163,7 @@ export function recallQueryText(text: string, prev?: string | null): string {
 }
 
 export interface KnowledgeRecallRow extends Pick<KnowledgeSimilarRow, "name" | "title" | "similarity" | "snippet"> {
+  version?: number;
   line?: number;       // 맞은 절의 시작 줄(1부터) — 문서 벡터로 찾았으면 없다
   section?: string;    // 맞은 절의 경로
 }
@@ -196,13 +197,13 @@ export async function recallKnowledge(input: { text: string; prev?: string | nul
     const vis = await knowledgeVisWhere(viewer, params);   // 맨 끝에서만 건다(후보에 걸면 근사탐색 결과가 빈다 — knowledge-search rrfSearch 주석)
     const sql = `
       WITH ${chunkHitsSql(ix, "$1", categories ? docWhere : null)}
-      SELECT k.name, k.title, (1 - b.dist)::float8 AS similarity, c.start_line, c.path, c.body
+      SELECT k.name, k.title, k.version, (1 - b.dist)::float8 AS similarity, c.start_line, c.path, c.body
         FROM cbest b JOIN knowledge k ON k.name = b.name JOIN knowledge_chunk c ON c.id = b.id
        WHERE ${docWhere} AND (1 - b.dist) >= ${minP} AND ${vis}
        ORDER BY b.dist LIMIT ${limP}`;
     const rows = await withChunkScan(ix, (db) => q(db, sql, params));
     return rows.map((r) => ({
-      name: r.name, title: r.title, similarity: Number(r.similarity), line: Number(r.start_line),
+      name: r.name, title: r.title, version:r.version, similarity: Number(r.similarity), line: Number(r.start_line),
       section: String(r.path ?? "").slice(0, SECTION_CHARS), snippet: flat(String(r.body ?? ""), RECALL_SNIPPET_CHARS),
     }));
   } catch (e) {

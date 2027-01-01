@@ -23,6 +23,7 @@
 //   E12 이력 목록 SQL 의 «부재» 귀속이 JS 필터와 **같은 헬퍼**를 쓴다(상수로 굳으면 둘이 갈린다)
 import { strict as assert } from "node:assert";
 import test from "node:test";
+import ts from "typescript";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,22 +164,78 @@ test("★ S1 세션을 **만드는 자리마다** 소속 기록이 붙는다 —
   //   안 붙어도 모른다). 여기서 잠그는 명제는 «생성하는 자리마다 기록이 붙는가» 라는 **대칭**이다.
   //  실측 2026-08-28·2026-09-07: 생성 6곳 중 복원 **박스(로컬)** 분기 한 곳만 기록이 없었다. 그 세션은
   //   gw_session_map 행 없이 태어나 매니지드/registry 배포에서 목록에 영영 안 뜬다(= 복원했는데 못 엶).
-  //  #3626 — 생성 라우트(홈·프로젝트)의 자리는 세션 생성 관문(session-launch.ts)으로 옮겨 갔다. 핸드오프·복원은
-  //   routes.ts 에 남아 있다. 두 파일을 함께 본다 — 한 파일만 보면 옮겨 간 자리가 조용히 검사 밖으로 나간다.
-  //  #4135 — 노드 생성 세 자리는 withPreissuedIdentity(preissue → relay → 정산)로 감싸여 relayNodeOp 가 다음 줄로 내려갔다.
-  //   그 감싸는 호출이 곧 생성 자리다(안에서 relay 를 정확히 한 번 부른다) — 그 줄을 세고, 기록(recordSessionTenant)은 종전처럼 그 아래 40줄에서 본다.
-  const CREATES = /await (createSession|relayNodeOp<SessionInfo>|withPreissuedIdentity)\(/;
-  const files = ["src/terminal/routes.ts", "src/terminal/session-launch.ts"];
-  const found = files.flatMap((rel) => {
-    const lines = readSrc(rel).split("\n");
-    return lines.map((l, i) => (CREATES.test(l) ? { rel, i, lines } : null)).filter((x): x is { rel: string; i: number; lines: string[] } => x !== null);
-  });
-  //  정규식이 낡으면(생성 형태가 바뀌면) 이 테스트는 조용히 아무것도 안 지킨다 — 하한을 같이 박는다.
-  assert.ok(found.length >= 6, `세션 생성 자리를 ${found.length}곳만 찾았다 — 생성 형태가 바뀌었으면 위 정규식을 같이 고쳐라`);
-  const missing = found
-    .filter(({ i, lines }) => !lines.slice(i, i + 40).some((l) => l.includes("recordSessionTenant(")))
-    .map(({ rel, i, lines }) => `${rel}:${i + 1}행: ${lines[i].trim().slice(0, 90)}`);
-  assert.deepEqual(missing, [], `세션을 만들고 소속을 안 새기는 자리가 있다(그 세션은 목록에서 사라진다):\n  ${missing.join("\n  ")}`);
+  // 일반 생성·전환·복제는 launchSession을 거치고 복원만 routes.ts에서 직접 연다.
+  // withPreissuedIdentity 안의 실제 생성까지 추적한다. 감싸는 호출을 별도 생성으로 중복 집계하지 않는다.
+  const creates: string[] = [], delegated: string[] = [];
+  for (const file of ["routes", "session-launch"]) {
+    const rel = "src/terminal/" + file + ".ts";
+    const src = ts.createSourceFile(rel, readSrc(rel), ts.ScriptTarget.Latest, true);
+    const site = (node: ts.Node) => rel + ":" + (src.getLineAndCharacterOfPosition(node.getStart()).line + 1);
+    const recorded = (s: ts.Statement, id: string) => {
+      if (!ts.isExpressionStatement(s) || !ts.isAwaitExpression(s.expression)) return false;
+      const call = s.expression.expression;
+      return ts.isCallExpression(call) && call.expression.getText() === "recordSessionTenant" && call.arguments[0]?.getText() === id;
+    };
+    function inspect(call: ts.CallExpression) {
+      const name = call.expression.getText();
+      if (name === "launchSession" && file === "routes") {
+        delegated.push(call.getText());
+        return;
+      }
+      if (name === "withPreissuedIdentity")
+        assert.match(call.getText(), /\b(?:relayNodeOp<SessionInfo>|createSession)\(/, site(call));
+      const relay = name === "relayNodeOp" && (call.typeArguments?.[0]?.getText() === "SessionInfo" ||
+        /^(?:"create(?:AppSession)?"|"forkSession")$/.test(call.arguments[1]?.getText() ?? ""));
+      if (name !== "createSession" && !relay) return;
+      // 원격 복원은 자격을 미리 발급한 콜백 안에서 번호를 대조하고 그 결과를 반환한다.
+      // 중간 변수에 담으면 바깥 선언으로 돌아가기 전에 바로 그 결과를 돌려주는지 확인한다.
+      const wrapper = ts.findAncestor(call, (n): n is ts.CallExpression =>
+        ts.isCallExpression(n) && n.expression.getText() === "withPreissuedIdentity");
+      const local = ts.findAncestor(call, ts.isVariableStatement);
+      const statement = wrapper ? ts.findAncestor(wrapper, ts.isVariableStatement) : local;
+      assert.ok(statement && local && ts.isBlock(statement.parent), site(call) + " 생성 결과를 받는 위치를 확인하세요.");
+      if (wrapper && statement !== local) {
+        const fn = wrapper.arguments[2];
+        const result = local.declarationList.declarations[0];
+        assert.ok(fn && ts.isArrowFunction(fn) && ts.isBlock(fn.body) && ts.isBlock(local.parent));
+        assert.ok(result && ts.isIdentifier(result.name) && result.initializer === call.parent && ts.isAwaitExpression(call.parent));
+        const last = local.parent.statements.at(-1);
+        assert.ok(last && ts.isReturnStatement(last) && last.expression?.getText() === result.name.text,
+          site(call) + " 대조한 세션을 반환하지 않습니다.");
+        const block = local.parent.parent;
+        assert.ok(ts.isTryStatement(block) && block.parent === fn.body && block.tryBlock === local.parent
+          && block.catchClause?.block.statements.at(-1)?.kind === ts.SyntaxKind.ThrowStatement,
+          site(call) + " 복원 실패를 성공으로 처리할 수 있습니다.");
+      }
+      const binding = statement.declarationList.declarations[0]?.name;
+      assert.ok(binding && ts.isIdentifier(binding), site(call));
+      const block = statement.parent.statements;
+      const next = block.slice(block.indexOf(statement) + 1);
+      const stop = next.findIndex(s => ts.isReturnStatement(s) || ts.isThrowStatement(s));
+      const beforeExit = stop < 0 ? next : next.slice(0, stop);
+      assert.ok(beforeExit.some(s => recorded(s, binding.text + ".id")), site(call) + " 새 세션의 소속 기록이 없습니다.");
+      if (file === "routes" && !relay) {
+        // 같은 id를 다시 쓰는 복원은 새 id 분기보다 먼저 반환한다. 두 곳이 서로의 누락을 가리면 안 된다.
+        const same = beforeExit.find((s): s is ts.IfStatement => ts.isIfStatement(s) && s.expression.getText() === "sameId");
+        assert.ok(same && ts.isBlock(same.thenStatement) && same.thenStatement.statements.some(s => recorded(s, "id")),
+          site(call) + " 같은 id 복원에 소속 기록이 없습니다.");
+      }
+      creates.push(file + "/" + name);
+    }
+    function walk(node: ts.Node): void {
+      if (ts.isCallExpression(node)) inspect(node);
+      ts.forEachChild(node, walk);
+    }
+    walk(src);
+  }
+  // 이동한 경로도 포함해 종류별로 하한을 둔다. 한 경로가 사라져도 다른 생성 횟수로 채우지 못한다.
+  for (const file of ["routes", "session-launch"]) {
+    assert.ok(creates.includes(file + "/relayNodeOp"), file + " 노드 생성 경로가 없습니다.");
+    assert.ok(creates.filter(s => s === file + "/createSession").length >= (file === "routes" ? 1 : 2),
+      file + " 중앙 생성 경로가 빠졌습니다.");
+  }
+  assert.ok(delegated.length >= 5, "신규·전환·복제 중 공통 생성 관문을 통과하지 않는 경로가 있습니다.");
+  assert.ok(delegated.some(text => text.includes("previousId: id")), "전환에서 원본 대화를 넘기지 않습니다.");
 });
 
 test("★ E11 이력 목록 SQL 도 gw_workspace 가 비어도 매핑을 살린다 — E9 의 SQL 쌍둥이", () => {

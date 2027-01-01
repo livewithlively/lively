@@ -7,6 +7,7 @@
 //  · purged_at   — 완전 삭제. 목록 응답에서 **빠진다**(desired-state 는 실제로 지우고, 중앙 기록은 조직 보존정책대로 남되 이 사람
 //                  목록엔 안 보인다). 행은 남겨 둔다 — 지워야 할 '이름'을 잊으면 기록 행이 또 돌아온다.
 //  owner 게이트는 여기서 — 모든 쓰기는 owner 가 자기 것일 때만(WHERE owner=$1). 남의 세션은 건드릴 수 없다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 
 export interface TrashMark { trashed_at: string; purged: boolean; project_id: number | null }   // project_id = 프로젝트와 함께 버림(묶음)
@@ -33,10 +34,10 @@ export async function trashMapFor(owner: string): Promise<Map<string, TrashMark>
 export async function trashSessions(owner: string, ids: string[], projectId: number | null = null): Promise<number> {
   const list = clean(ids);
   if (!owner || !list.length) return 0;
-  const u = await itemsPool.query(
+  const u = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_trash SET trashed_at = now(), project_id = $3
       WHERE owner = $1 AND purged_at IS NULL AND session_id = ANY($2::text[])`, [owner, list, projectId]);
-  const i = await itemsPool.query(
+  const i = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_trash(session_id, owner, trashed_at, project_id)
        SELECT x, $1, now(), $3 FROM unnest($2::text[]) AS x
         WHERE NOT EXISTS (SELECT 1 FROM org_session_trash t WHERE t.session_id = x)
@@ -55,7 +56,7 @@ export async function bundleTrashedIds(owner: string, projectId: number): Promis
 export async function untrashSessions(owner: string, ids: string[]): Promise<number> {
   const list = clean(ids);
   if (!owner || !list.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_session_trash WHERE owner=$1 AND purged_at IS NULL AND session_id = ANY($2::text[])`, [owner, list]);
   return r.rowCount || 0;
 }
@@ -64,10 +65,10 @@ export async function untrashSessions(owner: string, ids: string[]): Promise<num
 export async function purgeSessions(owner: string, ids: string[]): Promise<number> {
   const list = clean(ids);
   if (!owner || !list.length) return 0;
-  const u = await itemsPool.query(
+  const u = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_trash SET purged_at = COALESCE(purged_at, now())
       WHERE owner = $1 AND session_id = ANY($2::text[])`, [owner, list]);
-  const i = await itemsPool.query(
+  const i = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_trash(session_id, owner, trashed_at, purged_at)
        SELECT x, $1, now(), now() FROM unnest($2::text[]) AS x
         WHERE NOT EXISTS (SELECT 1 FROM org_session_trash t WHERE t.session_id = x)

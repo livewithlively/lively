@@ -4,7 +4,7 @@
 //   · 승인 대기 중인 승격 요청(있으면 배지+승인/거절).
 //  워크스페이스 1개 = 게이트웨이 1개라, '전환'은 그 게이트웨이 주소를 새 탭으로 여는 것이다(개인↔팀은 서로 다른 게이트웨이).
 //  메뉴는 body 에 떠서(fixed) 사이드바 20초 재렌더에 지워지지 않는다. 데이터(연결·승격)는 **열 때** 한 번만 당긴다.
-import { api, currentWorkspace, el, focusMovedIntoFrame, personFace, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
+import { api, currentWorkspace, el, sayInto, focusMovedIntoFrame, profileAvatar, setCurrentWorkspace, state, toast } from '../core.js';
 import { inboxSection, peopleSection, type InviteForMe } from './ws-people.js';   // #1875 구성원·초대
 import { confirmDialog, promptDialog } from '../ui-primitives.js';
 import { currentRowSlug } from '../lib/ws-status.js';
@@ -52,43 +52,6 @@ function ws(): { kind: 'personal' | 'team'; hub: string | null; name: string; co
 /** 문패를 다시 그리게 만드는 신호 — 인원이 바뀌면(초대 수락·구성원 제거) 배지가 즉시 따라와야 한다. */
 function repaintCard(): void {
   document.dispatchEvent(new CustomEvent('lively:ws-people-changed'));
-}
-
-// 상단 노드 — **워크스페이스 문패 카드**(2026-08-20 원준, 사이드바 개편 안3의 문패 채택).
-//  이력: ① 워드마크 줄 + 스위처 줄 두 줄 → 같은 글자 중복·머리 196px(실측)로 한 줄로 접음 ② 그 한 줄은
-//  이름+글자배지뿐이라 '문패'가 아니라 '텍스트 라벨'로 읽혔다 — 개인↔팀 전환이 장소 이동이라는 감각이 없었고,
-//  그 오인은 잘못 시키기(개인 일을 팀에)로 직결된다. 그래서 **카드로 격상**한다(노션 문법):
-//   · 팀 = 조직 타일(이니셜, 둥근 사각) + 이름 + "팀 워크스페이스 · N명" + 멤버 얼굴 스택(최대 3+n)
-//   · 개인 = 내 얼굴(원형) + 이름 + "개인 워크스페이스 · 나만"
-//  얼굴 스택은 "여기서 하는 일은 이 사람들이 본다"를 매 순간 말한다 — 공개 범위 오인을 줄이는 가장 싼 장치.
-//  누르면 종전과 같은 전환·연결 메뉴가 뜬다(기능 무변경 — #1750 메뉴 그대로).
-export function switcherTop(opts?: { people?: Record<string, any>; faces?: string[] }): HTMLElement {
-  const w = ws();
-  const me: any = (state && state.me) || {};
-  const kindText = w.kind === 'personal' ? '개인' : '팀';
-  const people = (opts && opts.people) || {};
-  const ids = Object.keys(people);
-  // 부제도 같은 값에서 — 명부 인원(count)이 있으면 그걸 쓰고, 아직 없으면 얼굴 수로 폴백한다.
-  //  두 숫자가 다르면 명부가 정답이다(얼굴은 '세션을 가진 사람'이라 명부의 부분집합).
-  const shown = w.count ?? (ids.length || null);
-  const sub = w.kind === 'personal' ? '개인 워크스페이스 · 나만'
-    : `팀 워크스페이스${shown ? ' · ' + shown + '명' : ''}`;
-  // 아바타 — 개인은 내 얼굴(계정 아바타 그대로), 팀은 조직 이니셜 타일. 팀 로고 이미지는 아직 없다(있으면 여기).
-  const face = workspaceFace(w, 'v2-wscard-big');
-  // 팀 얼굴 스택 — **세션을 가진 사람들**(호출자가 추린 실재 협업자, 나 먼저) 최대 3명 + 나머지는 숫자.
-  //  멤버 명부를 그대로 쓰면 더미·테스트 계정이 먼저 잡힌다(dev 실측) — 얼굴은 '지금 여기서 일하는 사람'이어야 맞다.
-  const pool = (opts && opts.faces && opts.faces.length ? opts.faces : ids);
-  const faceIds = w.kind === 'team' ? [String(me.userId || ''), ...pool.filter((x) => x !== String(me.userId || ''))].filter((x) => people[x]).slice(0, 3) : [];
-  const more = w.kind === 'team' ? Math.max(0, ids.length - faceIds.length) : 0;
-  const btn = el('button', { class: 'v2-ws v2-wscard', type: 'button', 'aria-haspopup': 'menu', title: `${w.name} (${kindText} 워크스페이스). 누르면 워크스페이스 메뉴가 열립니다` },
-    face,
-    el('span', { class: 'v2-wscard-tt' }, el('b', { text: w.name }), el('span', { text: sub })),
-    faceIds.length ? el('span', { class: 'v2-wscard-faces', 'aria-hidden': 'true' },
-      ...faceIds.map((id) => personFace(id, 'v2-wscard-face', String(people[id]?.display_name || id))),
-      more ? el('i', { class: 'v2-wscard-more', text: '+' + more }) : null) : null,
-    el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })) as HTMLButtonElement;
-  btn.onclick = (e) => { e.preventDefault(); openWorkspaceMenu(btn); };
-  return el('div', { class: 'v2-side-top' }, btn);
 }
 
 function sectionLabel(text: string): HTMLElement { return el('div', { class: 'v2-ws-sec', text }); }
@@ -440,7 +403,7 @@ function buildCreateForm(form: HTMLElement): void {
       //  ★ 여기가 «워크스페이스 만드는 과정의 마지막»이라 처음 설정으로 **명시적으로** 보낸다(#2171).
       //   코어의 자동 진입은 전환 부팅에서 꺼지므로(main.ts wsSwitched), 안 가리키면 아무도 못 본다.
       switchTo(String(d?.workspace?.slug || ''), '#/welcome?resume=1');
-    } catch (e: any) { note.textContent = e?.message || String(e); go.removeAttribute('disabled'); }
+    } catch (e: any) { sayInto(note, e?.message || String(e)); go.removeAttribute('disabled'); }
   } });
   form.replaceChildren(name, kind, el('div', { class: 'v2-ws-formrow' }, go, note),
     el('p', { class: 'v2-ws-hint', text: '개인 워크스페이스는 관리자를 포함해 다른 사람에게 보이지 않습니다. 나중에 사람을 초대하면 팀 워크스페이스로 바뀝니다.' }));
@@ -484,10 +447,10 @@ function buildLinkForm(form: HTMLElement, onDone: () => void): void {
     go.setAttribute('disabled', ''); note.textContent = '연결 확인 중…';
     try { const d: any = await api('/api/ui/me/linked-workspaces', { method: 'POST', body: JSON.stringify({ url: url.value.trim(), token: tok.value.trim() }) });
       toast(`'${d?.link?.name || '팀 워크스페이스'}' 에 연결했습니다.`); url.value = ''; tok.value = ''; form.hidden = true; onDone(); }
-    catch (e: any) { note.textContent = e?.message || String(e); }
+    catch (e: any) { sayInto(note, e?.message || String(e)); }
     finally { go.removeAttribute('disabled'); } } });
   form.replaceChildren(url, tok, el('div', { class: 'v2-ws-formrow' }, go, note),
-    el('p', { class: 'v2-ws-hint', text: '팀 워크스페이스의 [내 토큰 발급]에서 memory와 context 권한으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
+    el('p', { class: 'v2-ws-hint', say: '팀 워크스페이스의 [내 토큰 발급]에서 memory와 context 권한으로 만든 토큰을 붙여넣으세요. 그 토큰으로만 올립니다.' }));
 }
 
 async function refreshPromos(wrap: HTMLElement): Promise<void> {

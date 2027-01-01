@@ -7,14 +7,19 @@ import { HttpError } from "./rest-util.js";
 import { secretsEnabled } from "../org/credentials/secret-box.js";
 import {
   GATEWAY_OWNER, memberOwner, listMemberSecretsPublic, listSecretsByKindPublic,
-  setMemberSecret, deleteMemberSecret, getMemberSecret, type MemberSecretPublic,
+  setMemberSecret, deleteMemberSecret, getMemberSecret, getMemberSecretPublic, type MemberSecretPublic,
 } from "../org/credentials/member-secret-store.js";
 import { selfCredentialTargetVerdict, isReservedKind, RESERVED_KIND_MESSAGE } from "../org/credentials/member-secret-rules.js";
 import { verifyCredential, verifierExists } from "../org/credentials/credential-verify.js";
+import { TOKEN_CHECK_KEY, firstCheck, isCheckedToken, tokenCheckOf, withoutTokenCheck } from "../org/credentials/token-check.js";
+import { recheckToken } from "../org/credentials/token-recheck.js";
 import { CODEX_AUTH_KIND, CREDENTIAL_SECRET_MAX, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { lastAuthFailureFor } from "../node/auth-failure-response.js"; // #1675 ③ 자격 건강 상태
 import { ensureHttpToolPresetGroup } from "../org/delivery/http-tool-preset-apply.js";
+import { GITLAB_HOST } from "../org/credentials/oauth-proxy-auth.js";
 import { logger } from "../log.js";
+import { optionalAppGate } from "../apps/optional-package-gate.js";
+import { isConnectAccount } from "../org/credentials/connect-account.js";
 
 // 알려진 kind — 표면 문서/검증용(스토어는 형식만 검증하므로 신규 커넥터가 kind 를 늘려도 되지만, 오타 방지 힌트).
 const KNOWN_KINDS = [
@@ -54,8 +59,7 @@ export function validateMemberSecret(kind: string, secret: unknown): string | nu
   if (v.length > CREDENTIAL_SECRET_MAX) throw new HttpError(400, `시크릿이 ${CREDENTIAL_SECRET_MAX}자를 초과합니다`);
   if (kind.trim().toLowerCase() === CODEX_AUTH_KIND && v.trim() && !parseCodexAuth(v)) {
     throw new HttpError(400,
-      "codex 로그인 파일(auth.json)로 읽히지 않습니다 — `codex login` 뒤 `~/.codex/auth.json` 의 내용을 통째로 붙여넣으세요"
-      + "(ChatGPT 로그인이면 tokens 가, API 키 방식이면 OPENAI_API_KEY 가 있어야 합니다).");
+      "Codex 로그인 파일(auth.json)의 내용이 아닙니다. codex login을 실행한 뒤 ~/.codex/auth.json의 내용을 모두 붙여 넣어 주세요. ChatGPT 로그인이면 tokens, API 키 방식이면 OPENAI_API_KEY가 들어 있어야 합니다.");
   }
   return v;
 }
@@ -98,7 +102,7 @@ export async function saveOwnCredential(
     // ⚠ aws_role_arn 은 멤버 개인 등록 금지(관리자 org_credential 전용) — 게이트웨이 공용 신원이 가정할 role 을
     //  멤버가 지정하면 confused-deputy/권한상승. AWS 단기자격은 me_aws_credentials 로 발급받는다(role 은 org 만).
     if (v.reason === "admin-only") {
-      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()} 은 개인 자격으로 등록할 수 없습니다 — 관리자가 통합 자격(org)으로만 등록합니다. AWS 단기자격은 me_aws_credentials 로 발급받으세요.`);
+      throw new HttpError(403, `${String(i.kind).trim().toLowerCase()} 인증 정보는 개인이 등록할 수 없습니다. 관리자가 [공용 로그인]에 등록해야 합니다. AWS 임시 인증 정보는 AI에게 발급을 요청해 주세요.`);
     }
     throw new HttpError(400, v.reason === "bad-kind"
       ? "자격 kind 형식 오류(소문자·숫자·_ 1~40자)"
@@ -106,11 +110,22 @@ export async function saveOwnCredential(
   }
   //  ⚠ 형식·길이 검사가 **암호화 키 확인보다 먼저**다 — 틀린 값은 어떤 배포에서든 틀린 값이다.
   const secret = validateMemberSecret(v.kind, i.secret);
+  if (isConnectAccount(v.kind)) await optionalAppGate.assertConnect();
   if (secret !== null && secret.trim() && !secretsEnabled()) {
-    throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+    throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
   }
   const owner = memberOwner(memberId);
-  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta: i.meta, label: i.label }, actor);
+  //  (#6921) 앱 토큰은 **저장하기 전에** 그 앱에 물어 결과를 함께 적는다 — 저장한 뒤에 적으면 그 사이의 연결 상태가 «연결됨» 이고,
+  //   가져오기 창은 그 한순간을 보고 다음 앱으로 넘어간다. 거절돼도 저장은 한다(#1881 F9). 값 없이 이름표만 고치면 앞의 결과를 잇는다.
+  const meta = withoutTokenCheck(i.meta);
+  if (isCheckedToken(v.kind, meta)) {
+    const check = secret?.trim() ? firstCheck(await verifyCredential(v.kind, secret.trim(), v.scope_key), new Date())
+      : tokenCheckOf((await getMemberSecretPublic(owner, v.kind, v.scope_key))?.meta);
+    // 상류가 응답하는 사이 가져오기를 껐을 수 있다. 이전 열쇠는 그대로 둔다.
+    await optionalAppGate.assertConnect();
+    if (check) meta[TOKEN_CHECK_KEY] = check;
+  }
+  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta, label: i.label }, actor);
   if (secret) await aiLoginChanged(memberId, v.kind, v.scope_key);
   //  키를 저장한 순간 그 키를 쓰는 AI 도구가 있게 한다 — Zotero 는 원격 MCP 가 없어 이 REST 묶음이 «내 계정으로 직접 사용»의 전부다.
   //   없으면 키 칸은 수집에만 쓰이는 반쪽 표면이 된다(피그마 #1881 이 한 번 겪은 «토큰 칸은 있는데 도구 0개»).
@@ -119,15 +134,23 @@ export async function saveOwnCredential(
     try { await ensureHttpToolPresetGroup("github", { actor, source: "github-token" }); }
     catch { logger.warn("깃허브 개인 토큰 저장 후 도구 준비 실패"); }
   }
+  //  (#6921) 피그마 · 깃랩도 같다 — 도구 묶음이나 허용 주소가 빠진 워크스페이스에서는 토큰을 넣어도 AI 가 쓸 도구가 없었다.
+  //   깃랩 묶음은 gitlab.com 고정이라 회사 깃랩(다른 호스트)의 토큰에는 심지 않는다.
+  const group = v.kind === "figma_token" ? "figma"
+    : v.kind === "gitlab_pat" && (!v.scope_key || v.scope_key.toLowerCase() === GITLAB_HOST) ? "gitlab" : null;
+  if (group && secret) {
+    try { await ensureHttpToolPresetGroup(group, { actor, source: `${group}-token` }); }
+    catch (e) { logger.warn({ err: (e as Error)?.message, group }, "개인 토큰 저장 후 도구 준비 실패 — org_http_tool_preset_apply 로 다시 심을 수 있다"); }
+  }
   if (v.kind === "zotero_token" && secret) {
     try { await ensureHttpToolPresetGroup("zotero", { actor, source: "zotero-key" }); }
     catch (e) { logger.warn({ err: (e as Error)?.message }, "Zotero 도구 묶음 준비 실패(무시) — org_http_tool_preset_apply {key:'zotero'} 로 다시 심을 수 있다"); }
     //  Zotero 도구는 개인 라이브러리를 userID 로 부른다(users/<id>/…). 그 id 를 아는 길은 `/keys/current` 뿐인데 그 응답엔
     //   키 원문이 실려 도구로 낼 수 없다 — 그래서 저장하는 이 자리에서 한 번 물어 비밀 아닌 meta 에 id·이름만 남긴다.
-    const who = await zoteroKeyOwner(secret).catch(() => null);
+    const who = await optionalAppGate.connectOn() ? await zoteroKeyOwner(secret).catch(() => null) : null;
     if (who) {
       const again = await setMemberSecret(owner, v.kind, v.scope_key,
-        { secret, meta: { ...i.meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
+        { secret, meta: { ...meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
       return { credential: again };
     }
   }
@@ -154,8 +177,10 @@ const meCredentials: Capability = {
     // #1675 ③ — 헤드리스 자격이 **지금 살아 있나**. last_used_at 만으로는 성공/실패가 구분되지 않아,
     //  토큰이 폐기돼도 화면은 멀쩡해 보였다(사고 때 사람이 그걸 알 방법이 알림 하나뿐이었다).
     const authFailure = await lastAuthFailureFor(user.userId).catch(() => null);
+    const credentials = await listMemberSecretsPublic(memberOwner(user.userId));
+    const off = credentials.some(c => isConnectAccount(c.kind)) && !await optionalAppGate.connectOn();
     return {
-      credentials: await listMemberSecretsPublic(memberOwner(user.userId)),
+      credentials: off ? credentials.map(c => isConnectAccount(c.kind) ? { ...c, off: true } : c) : credentials,
       encryption_ready: secretsEnabled(),
       headless_auth_failure: authFailure,
     };
@@ -183,7 +208,7 @@ const meCredentialVerify: Capability = {
   description:
     "저장해 둔 내 자격으로 상류에 **읽기 전용 호출을 한 번** 해서 실제로 통하는지 확인한다(부작용 없음). " +
     "성공하면 연결된 계정을, 실패하면 무엇을 어떻게 고쳐야 하는지 사람 말로 돌려준다(예: 빠진 허용범위 이름). " +
-    "확인 경로가 없는 종류는 ok=null 로 건너뛴다 — 저장은 정상이다.",
+    "token=rejected 면 그 앱이 토큰을 받지 않은 것이라 새 토큰을 넣어야 하고, 연결 상태도 연결로 세지 않는다. ok=null 이면 확인하지 못한 것이다(네트워크 · 요청 제한 · 확인 경로가 없는 종류) — 토큰이 틀렸다고 말하지 않는다.",
   scope: null,
   input: {
     kind: z.string().describe(KIND_DESC),
@@ -196,10 +221,11 @@ const meCredentialVerify: Capability = {
     const kind = s(i.kind);
     if (!kind) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(kind);
+    if (isConnectAccount(kind)) await optionalAppGate.assertConnect();
     if (!verifierExists(kind)) return { ok: null, supported: false, message: "이 종류는 자동 확인을 지원하지 않아요 — 저장은 정상입니다." };
     const cred = await getMemberSecret(memberOwner(user.userId), kind, s(i.scope_key) || "");
     if (!cred?.secret) return { ok: false, supported: true, message: "저장된 토큰이 없어요 — 먼저 토큰을 저장해 주세요." };
-    const r = await verifyCredential(kind, cred.secret);
+    const r = await recheckToken(cred);
     return { ...r, supported: true };
   },
 };
@@ -241,10 +267,11 @@ const orgCredentialSet: Capability = {
     const i = (input ?? {}) as Record<string, unknown>;
     if (!s(i.kind)) throw new HttpError(400, "kind 는 필수입니다");
     assertNotReservedKind(i.kind);
-    if (i.secret !== undefined && s(i.secret) && !secretsEnabled()) {
-      throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
-    }
     const target = s(i.member); // 지정 시 구성원 오버라이드, 아니면 조직 통합
+    if (target && isConnectAccount(i.kind)) await optionalAppGate.assertConnect();
+    if (i.secret !== undefined && s(i.secret) && !secretsEnabled()) {
+      throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
+    }
     const owner = target ? memberOwner(target) : GATEWAY_OWNER;
     const cred = await setMemberSecret(
       owner, i.kind, i.scope_key,

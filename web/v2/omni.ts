@@ -43,8 +43,7 @@ import { presetSvcKey } from '../svc-icons.js';
 import { svcLogo } from '../svc-logos.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
-import { appHref, embedUrl, visibleApps } from './apps.js';
-import { appMatches } from '../lib/app-match.js';   // #4233 옛 이름으로도 찾는다(런치패드와 같은 잣대)
+import { appHref, embedUrl, foundScreen, searchedApps } from './apps.js';
 import { sessText } from './side.js';
 import { projName, findSessByConv, isTrashedSess, isMineSess, myRecentSess, type Sess, type V2Data } from './views.js';
 import { showCtxMenu, ctxIsOpen, closeCtxMenu } from './ctx-menu.js';   // 기간 고르기 — 화면 어디서나 같은 메뉴 한 벌(#3784)
@@ -847,7 +846,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     none.hidden = !(showNone || waiting);
     const other = showNone ? otherCount() : 0;
     none.replaceChildren(...(waiting ? [el('p', { text: `${tab === 'all' ? '' : tabLabel() + '에서 '}찾는 중입니다…` })]
-      : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { text: emptyWhy() }),
+      : showNone ? [el('b', { text: '결과가 없습니다' }), el('p', { say: emptyWhy() }),
         ...(other ? [el('button', { class: 'v2-omni-none-go', type: 'button', onclick: () => setTab('all') }, el('span', { text: `전체에서 ${fmtN(other)}개 보기` }))] : [])]
         : []));
     if (q && convLoosened.length && kindShown('sess') && rowHits.some((h) => h.tier === 'weak')) parts.push(`"${convLoosened.join(', ')}" 그대로인 글이 없어 비슷한 글로 찾았습니다.`);
@@ -1024,9 +1023,11 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     }
     if (kindOn('app')) {
       const nq = q.toLowerCase();
-      out.push(...visibleApps().filter((a) => appMatches(a, nq)).slice(0, 4)
-        .map((a) => ({ kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub: a.desc, href: appHref(a), label: '화면',
-          pv: { t: 'text' as const, lines: [a.desc, '이 화면을 엽니다.'] } })));
+      out.push(...searchedApps(nq).slice(0, 4).map((a) => {
+        const sub = foundScreen(a, nq) || a.desc;
+        return { kind: 'app' as const, key: 'a:' + a.key, title: a.title, sub, href: appHref(a, nq), label: '화면',
+          pv: { t: 'text' as const, lines: [sub, '이 화면을 엽니다.'] } };
+      }));
       //  프로젝트 리스트 · 폴더(보드의 묶음) · 분류 — 이름으로(#4530: 종전엔 찾을 수 없었다).
       for (const l of (d.lists || []).filter((x) => matchAll(String(x.name || ''), terms)).slice(0, 4)) {
         out.push({ kind: 'app', key: 'l:' + l.id, title: String(l.name), sub: '프로젝트 리스트', href: '#/projects2/l/' + l.id, label: '리스트', pv: { t: 'list', id: Number(l.id) } });
@@ -1040,8 +1041,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       }
       if (hooks!.openMe) {
         for (const m of ME_TABS.filter((x) => matchAllAcross([x.title, x.aka], terms)).slice(0, 3)) {
-          out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '[나] 창에서 엽니다', label: '설정',
-            pv: { t: 'text', lines: [`[나] 창의 [${m.title}] 칸을 엽니다.`], act: '열기' },
+          out.push({ kind: 'app', key: 'me:' + m.tab, title: m.title, sub: '나 창에서 엽니다', label: '설정',
+            pv: { t: 'text', lines: [`나 창의 ‘${m.title}’ 칸을 엽니다.`], act: '열기' },
             run: () => { omniClose({ restoreFocus: false }); hooks!.openMe!(m.tab); } });
         }
       }

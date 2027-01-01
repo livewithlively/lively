@@ -26,13 +26,13 @@
   }
   html[data-theme="dark"] {
     --bg: #111726; --bg2: #1A2336; --fg: #EAF0FA; --fg-dim: #B0BDD5; --border: #273349;
-    --accent: #2BD3A5; --danger: #F49B91; --term-bg: #111726;
+    --accent: #36E0A8; --danger: #F49B91; --term-bg: #111726;
   }
   body.mobile {
     --composer-mint: #16C79A;
     --bg2: color-mix(in srgb, var(--composer-mint) 5%, var(--bg));
   }
-  html[data-theme="dark"] body.mobile { --composer-mint: #2BD3A5; }
+  html[data-theme="dark"] body.mobile { --composer-mint: #36E0A8; }
   body.mobile .msend.on { background: var(--composer-mint); color: #15233B; }
   body.mobile :is(.mattach, .msend:not(.on)) {
     background: var(--bg); border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent);
@@ -213,7 +213,7 @@
     cursor: pointer; font: inherit; font-weight: 600; color: var(--fg); background: var(--bg);
     border: 1px solid var(--border); border-radius: 7px; padding: 7px 12px; white-space: nowrap;
   }
-  .codex-question-bar button.primary { color: #10283b; background: #2bd3a5; border-color: transparent; }
+  .codex-question-bar button.primary { color: #10283b; background: #36E0A8; border-color: transparent; }
   .codex-question-bar button:hover { border-color: var(--accent); filter: brightness(.95); }
   .codex-question-rows button {
     position: absolute; z-index: 6; left: 0; width: 100%; padding: 0; cursor: pointer;
@@ -319,6 +319,8 @@
     padding: 6px 8px calc(6px + var(--sa-b, env(safe-area-inset-bottom))); gap: 6px; }
   /* #6197 — --sa-b: 세션 화면 액자 안이면 바깥이 잰 아래 시스템 막대 높이(session-chat.ts). 안드로이드 앱 웹뷰는 액자에 env() 를 0 으로 준다. */
   #mdock[hidden] { display: none; }
+  html.sc-reading #mdock { display: none; }
+  html.sc-reading #main { padding-bottom: var(--sa-b, env(safe-area-inset-bottom)); }
   .mkeys { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
   .mkeys::-webkit-scrollbar { display: none; }
   .mkey { flex: none; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;

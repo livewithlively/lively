@@ -34,7 +34,7 @@ export function cleanEditLabel(raw: unknown): string {
 export function storedLabelRefusal(
   row: { owner: string; invites?: string[]; superseded_by?: string | null } | null | undefined, me: string, label: string, readFailed: boolean,
 ): { status: number; message: string } | null {
-  if (readFailed) return { status: 503, message: "세션 기록을 읽지 못했습니다 — 잠시 뒤 다시 해 주세요" };
+  if (readFailed) return { status: 503, message: "세션 기록을 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
   if (!row) return { status: 404, message: "세션을 찾을 수 없습니다" };
   if (!me || (row.owner !== me && !row.invites?.includes(me))) return { status: 403, message: "이 세션의 초대 멤버만 이름을 바꿀 수 있습니다" };
   if (row.superseded_by) return { status: 409, message: "이 세션은 새 세션으로 이어졌어요 — 이어진 세션에서 이름을 바꿔 주세요" };

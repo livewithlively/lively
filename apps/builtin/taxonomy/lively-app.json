@@ -1,7 +1,7 @@
 {
   "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
   "id": "taxonomy",
-  "title": "분류체계",
+  "title": "분류",
   "version": "0.1.0",
   "publisher": {
     "name": "Lively"

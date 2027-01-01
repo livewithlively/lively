@@ -333,12 +333,13 @@ async function sessionTieOf(ctx: { session?: string }, who: { member: string; ki
  *    개인 PC 에서 사람이 쓰는 가장 흔한 모양이다. 게이트웨이에 상태 행이 없어 사람과 자동화를 가릴 길이 없고, 막으면 그 사람이 자기 구독으로 자기 앱을 못 쓴다.
  *    게이트웨이가 띄운 세션은 늘 `box-…` 를 실어 위탁 · 상시 세션은 여기 들지 않는다. ⚠ 사람의 앱 화면 경로(sessionTieOf)는 같은 id 를 «모르는 세션» 으로 거절한다 — 이 판정이 그보다 넓다.
  */
-export async function callerUnattended(c: { member: string; tokenHashPrefix?: string | undefined; session?: string | undefined }, d: Pick<AiRunDeps, "isJobToken" | "sessionTie">): Promise<boolean> {
+export async function callerUnattended(c: { member: string; fromAgent?: boolean; tokenHashPrefix?: string | undefined; session?: string | undefined }, d: Pick<AiRunDeps, "isJobToken" | "sessionTie">): Promise<boolean> {
+  if (c.fromAgent) return true;
   if (c.tokenHashPrefix && (await d.isJobToken(c.tokenHashPrefix))) return true;
   const sid = typeof c.session === "string" ? c.session.trim() : "";
   if (!sid || isExternalExecutionSessionId(sid)) return false;
   const tie = await d.sessionTie(sid, c.member).catch((): SessionTie => ({ owner: null, participant: false, human: false }));
-  return tie.owner === null || !tie.human;
+  return tie.owner === null || !tie.human || !tie.participant;
 }
 
 /**
@@ -667,14 +668,15 @@ interface RunAccount { account: AiAccount; sharedSeat: boolean; appServerOwn: bo
 interface AccountAsk { user: LivelyUser; who: { member: string; kind: "member" | "app_server" }; ctx: { source?: string; session?: string }; appId: string; jobName: string | null; kind: RunKind; projectId: number | null }
 
 /** 지정해 둔(또는 앞 실행의) 계정을 이 요청에 쓸 수 있나 — 접수와 대상 보기가 같은 판정을 쓴다. 쓸 수 없으면 거절 문장과 상태. */
-async function designated(account: AiAccount, q: AccountAsk, f: { settings: AiAccountSettings; key: string | null; tie: SessionTie | null }, d: AiRunDeps): Promise<(RunAccount & { refusal: null }) | { refusal: string; status: number; sharedSeat: boolean }> {
+async function designated(account: AiAccount, q: AccountAsk, f: { settings: AiAccountSettings; key: string | null; tie: SessionTie | null; personal?: boolean }, d: AiRunDeps): Promise<(RunAccount & { refusal: null }) | { refusal: string; status: number; sharedSeat: boolean }> {
   //  #5081 공용 시트 — 지정(두 동의)이 있으면 시트 계정과 보낸 사람의 사실을 모은다. 켜져 있으면(plan.seatShared) 본인 · 초대 조건 대신 «활성 구성원» 을 본다.
   const seat = await seatTermsOf(f.settings, account, q.who, d);
   const sharedSeat = account.kind === "subscription" && !!seat && seatShared(seat.facts);
   //  #1639 앱 서버가 보낸 본인 요청 — 사람이 보지 않는 자리에서 온 신원이면 아래에서 거절된다. 공용 시트가 켜진 구독이면 이 갈래가 아니다(시트 홈 · 시트 상한 · #5081 그대로).
   const appServerOwn = !sharedSeat && isAppServerOwn({ requester: q.who.member, requester_kind: q.who.kind, account_kind: account.kind, account_member: account.kind === "subscription" ? account.member : null });
-  const unattended = appServerOwn && (await d.appServerUnattended(q.user));
-  const automation = account.kind === "subscription" && (await requesterAutomation(q.user, q.who, d));
+  // 직접 부탁한 도구 실행은 이 요청의 같은 앱 작업에서 이미 두 표시를 확인했다.
+  const unattended = !f.personal && appServerOwn && (await d.appServerUnattended(q.user));
+  const automation = !f.personal && account.kind === "subscription" && (await requesterAutomation(q.user, q.who, d));
   const refusal = subscriptionRefusal(account, { ...q.who, unattended, automation }, account.kind === "subscription" ? f.tie : null, seat);
   if (refusal) return { refusal, status: 403, sharedSeat };
   if (account.kind === "api_key" && !f.key) return { refusal: "이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다", status: 409, sharedSeat };
@@ -698,15 +700,23 @@ async function askerFor(q: Pick<AccountAsk, "user" | "who">, tie: SessionTie | n
  */
 async function accountFor(q: AccountAsk & { resume: ResumeCtx | null; policy: AiRunPolicy; settings: AiAccountSettings }, d: AiRunDeps): Promise<RunAccount> {
   const { settings } = q, [key, tie] = await Promise.all([d.apiKey(), sessionTieOf(q.ctx, q.who, d)]);
+  // 등록 담당 경로는 submitAgentRun에서 이미 갈라졌다. 파일·작업 폴더가 달린 요청이나
+  // 그 대화를 이어받는 새 요청도 도구를 쓸 수 있으므로, 사람이 직접 부탁한 일만 남긴다.
+  // 구독·키·공용 계정을 고르는 규칙보다 먼저 본다. 기존 실행의 조회·복구에는 적용하지 않는다.
+  const direct = q.kind === "agent" ? await askerFor(q, tie, d) : null;
+  if (direct && (direct.kind !== "person" || q.user.run || (tie && !tie.participant)
+    || (q.who.kind === "member" && !(await d.memberFacts(q.who.member)).active))) {
+    throw new HttpError(409, "도구를 쓰는 자동 업무에는 담당 에이전트가 필요합니다. 앱에서 agent_key와 요청 내용을 지정해 주세요.", { body: { code: "agent_required" } });
+  }
   const parent = q.resume?.parent ?? null, carry = q.resume?.target?.lent === true;
   const set: AiAccount | null = carry ? null
     : parent ? (parent.account_kind === "subscription" ? { kind: "subscription", member: parent.account_member ?? "" } : { kind: "api_key" })
       : resolveAccount(settings, q.appId, q.jobName, false)?.account ?? null;
-  const first = set ? await designated(set, q, { settings, key, tie }, d) : null;
+  const first = set ? await designated(set, q, { settings, key, tie, personal: direct?.kind === "person" }, d) : null;
   if (first && first.refusal === null) return first;
   if (first && parent) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   const keys = carry ? (await d.store.aiRunAccountNote(parent!.id))?.keys === true : set?.kind !== "subscription";
-  const asker = await askerFor(q, tie, d), got = await chooseRunAccount(d.accounts(q.appId), { asker, who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
+  const asker = direct ?? await askerFor(q, tie, d), got = await chooseRunAccount(d.accounts(q.appId), { asker, who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
   if (!("refusal" in got)) return { account: got.account, sharedSeat: false, appServerOwn: false, lent: got.lent, note: got.note };
   if (asker.kind === "none") d.stopped?.({ appId: q.appId, code: got.refusal.code, message: got.refusal.message, expired: got.expired });
   if (first) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });

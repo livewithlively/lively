@@ -17,7 +17,7 @@ import { DEFAULT_BRIDGE_EVENTS } from "../../org/bridge/slack/plan.js";
 import { getBridge, upsertBridge } from "../../org/bridge/store.js";
 import { DEFAULT_SETTINGS } from "../decide.js";
 import { openInstallation } from "../installation.js";
-import { installerText, notReadyWhy } from "../link.js";
+import { installerLinkText, notReadyWhy } from "../link.js";
 import { runtimePort } from "../runtime.js";
 import { HELLO, HELLO_NOT_READY } from "../texts.js";
 import { clearSlackInstallations } from "./installation.js";
@@ -33,7 +33,7 @@ export const slackUnified = (): boolean => slackAgentInstallable() && process.en
 
 export async function startSlackAgentInstall(memberId: string, withData = false): Promise<{ authorization_url: string }> {
   const base = relay();
-  if (!base) throw new HttpError(409, "이 배포에는 라이블리의 슬랙 앱이 없습니다 — 슬랙 앱을 직접 만들어 다리로 이으세요(org_bridges 의 setup.slack_http · slack_socket)");
+  if (!base) throw new HttpError(409, "이 서버에는 라이블리의 슬랙 앱이 없습니다. 슬랙 앱을 직접 만들어 연결해 주세요.");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
   //  k 에 이 워크스페이스를 묶는다 — 설치는 시작한 워크스페이스에서만 마칠 수 있다.
   if (withData) {
@@ -55,7 +55,7 @@ export interface AgentInstallResult { bridge_id: string; app_id: string; team_id
 export async function completeSlackAgentInstall(stateToken: string, access: unknown, withData = false): Promise<AgentInstallResult> {
   const st = verifyState(stateToken);
   if (st.s !== (withData ? WITH_DATA : PURPOSE) || (withData && !slackUnified())) throw new HttpError(400, "슬랙 앱 설치의 요청이 아닙니다");
-  if (st.k !== currentWorkspaceId()) throw new HttpError(400, "다른 워크스페이스에서 시작한 설치입니다 — 설치할 워크스페이스에서 다시 시작하세요");
+  if (st.k !== currentWorkspaceId()) throw new HttpError(400, "다른 워크스페이스에서 시작한 설치입니다. 설치할 워크스페이스에서 다시 시작해 주세요.");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
   return finishInstall(st.m, access, withData);
 }
@@ -66,7 +66,7 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
  */
 export async function installSlackAgentFor(memberId: string, access: unknown, withData: boolean): Promise<AgentInstallResult> {
   if (withData ? !slackUnified() : !slackAgentInstallable()) throw new HttpError(409, "이 배포에서는 라이블리의 슬랙 앱으로 설치할 수 없습니다");
-  if (!runtimePort()) throw new HttpError(503, "대화를 실행할 기능이 아직 연결되지 않았습니다 — 잠시 뒤 다시 부르세요");
+  if (!runtimePort()) throw new HttpError(503, "슬랙 대화를 실행할 준비가 끝나지 않았습니다. 잠시 뒤 다시 시도해 주세요.");
   return withData ? finishInstall(memberId, access, true, SIGNUP_INSTALL) : finishInstall(memberId, access, false);
 }
 
@@ -84,7 +84,7 @@ async function finishInstall(memberId: string, access: unknown, withData: boolea
   const bot = await botAuthTest(i.botToken, liveBridgeDeps().api).catch((e) => { throw new HttpError(502, shortError(e)); });
   if (bot.team_id !== i.team.id) throw new HttpError(400, "슬랙이 준 봇 토큰의 팀이 설치한 팀과 다릅니다");
   const id = agentBridgeId(i.team.id), prev = await getBridge(id);
-  if (prev && (prev.transport !== "slack_http" || prev.slack_app?.mode !== "relay")) throw new HttpError(409, `다리 '${id}' 를 다른 용도로 쓰고 있어 설치할 수 없습니다 — 그 다리를 지운 뒤 다시 설치하세요`);
+  if (prev && (prev.transport !== "slack_http" || prev.slack_app?.mode !== "relay")) throw new HttpError(409, `이 슬랙 워크스페이스는 이미 다른 방식으로 라이블리와 연결돼 있어 설치할 수 없습니다. 기존 연결(${id})을 지운 뒤 다시 설치해 주세요.`);
   if (withData && (bot.user_id && bot.user_id !== i.botUserId || prev && (!prev.enabled || !prev.conversation.enabled
     || prev.slack_app?.app_id !== i.appId || prev.slack_app?.team_id !== i.team.id))) {
     throw new HttpError(409, "기존 대화 설정과 일치하지 않습니다. 연결된 앱과 대화 사용 설정을 확인해 주세요.");
@@ -124,10 +124,13 @@ export async function greetSlackInstaller(bridgeId: string): Promise<boolean> {
 async function greet(bridgeId: string, installer: string, first: boolean): Promise<boolean> {
   const inst = await openInstallation(bridgeId), rt = runtimePort();
   if (!inst || !rt) return false;
-  const unlinked = await installerText(inst, installer);
+  const actor = await inst.actor(installer);
+  const unlinked = actor.kind === "person" && !actor.memberId && actor.standing === "colleague" ? await installerLinkText(inst, actor) : null;
   if (unlinked) { await inst.adapter.direct(installer, { text: unlinked }); return true; }
   if (!first) return false;
-  const why = await notReadyWhy(rt);
-  await inst.adapter.direct(installer, { text: why === null ? HELLO : HELLO_NOT_READY(why) });
+  const why = await notReadyWhy(rt, actor);
+  // 이메일만 일치하면 개인 계정을 쓸 수 없다. 공유 계정도 없다면 본인 확인부터 안내한다.
+  const confirm = why && actor.assurance === "matched" ? await installerLinkText(inst, actor) : null;
+  await inst.adapter.direct(installer, { text: confirm ?? (why === null ? HELLO : HELLO_NOT_READY(why)) });
   return true;
 }

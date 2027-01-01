@@ -7,6 +7,7 @@
 //  수천 건 쌓여 있다(어니스트 슬랙 1만건 규모). 백필이 없으면 "정책을 켰는데 옛 자료는 그대로 공개"라
 //  기능이 절반만 동작한다. 반대로 백필을 자동으로 돌리지도 않는다 — 수천 건의 공개범위를 바꾸는 일은
 //  사람이 의도해서 눌러야 한다.
+import { dataStores } from "../../db/data-stores.js";
 import { z } from "zod";
 import { HttpError } from "../../http-error.js";
 import type { Capability } from "../../capabilities/types.js";
@@ -146,7 +147,7 @@ const setPolicy: Capability = {
     // 잠그는데 대상이 없으면 그 커넥터의 자료를 아무도 못 보게 된다 — 실수로 그렇게 되는 걸 막는다.
     //  (의도적으로 전면 차단하려면 커넥터를 끄는 게 맞다.)
     if (input.visibility === "members" && !members.length) {
-      throw new HttpError(400, "대상이 비어 있습니다 — 이 규칙이 적용되면 그 자료를 아무도 볼 수 없게 됩니다. 대상을 지정하거나 커넥터를 끄세요.");
+      throw new HttpError(400, "볼 수 있는 사람을 지정하지 않았습니다. 이대로 저장하면 아무도 그 자료를 볼 수 없습니다. 사람을 지정하거나 그 앱의 수집을 꺼 주세요.");
     }
     // ⚠ 존재하지 않는 커넥터·채널로 규칙을 만들면 **아무것도 안 걸리는데 저장은 성공**한다 — 잠근 줄 알고
     //  넘어가는 게 이 기능에서 제일 나쁜 실패다(조용한 무효). 화면은 목록에서 고르게 하고, 경계는 여기서 지킨다.
@@ -170,29 +171,28 @@ const setPolicy: Capability = {
         const privileged = eff === null;   // 전체 스코프 긴급열람
         if (!privileged && !(await inAudience(editor, cur.members))) {
           throw new HttpError(403,
-            "이 규칙의 대상을 넓히려면 그 자료를 볼 수 있어야 합니다 — 지금 대상이 아니면 좁히는 변경만 가능합니다. " +
-            "정당한 사유가 있으면 긴급 열람(vis_break_glass_start)을 열고 다시 시도하세요.");
+            "볼 수 있는 사람을 늘리려면 내가 그 자료를 볼 수 있어야 합니다. 지금은 줄이는 변경만 할 수 있습니다. 정당한 이유가 있으면 AI에게 긴급 열람을 요청한 뒤 다시 시도해 주세요.");
         }
       }
     }
     const row = input.id
-      ? await itemsPool.query(
+      ? await dataStores.brain(itemsPool).query(
           `UPDATE org_source_vis_policy SET match_system=$2, match_channel=$3, visibility=$4,
                   priority=COALESCE($5, priority), enabled=COALESCE($6, enabled), note=$7,
                   updated_at=now(), updated_by=$8
             WHERE id=$1 RETURNING id`,
           [input.id, input.match_system, input.match_channel ?? null, input.visibility,
            input.priority ?? null, input.enabled ?? null, input.note ?? null, user?.userId ?? null])
-      : await itemsPool.query(
+      : await dataStores.brain(itemsPool).query(
           `INSERT INTO org_source_vis_policy(match_system, match_channel, visibility, priority, enabled, note, created_by, updated_by)
            VALUES($1,$2,$3,COALESCE($4,0),COALESCE($5,true),$6,$7,$7) RETURNING id`,
           [input.match_system, input.match_channel ?? null, input.visibility,
            input.priority ?? null, input.enabled ?? null, input.note ?? null, user?.userId ?? null]);
     const id = Number(row.rows[0]?.id);
     if (!id) throw new HttpError(404, "규칙을 찾을 수 없습니다");
-    await itemsPool.query(`DELETE FROM org_source_vis_policy_member WHERE policy_id=$1`, [id]);
+    await dataStores.brain(itemsPool).query(`DELETE FROM org_source_vis_policy_member WHERE policy_id=$1`, [id]);
     if (members.length) {
-      await itemsPool.query(
+      await dataStores.brain(itemsPool).query(
         `INSERT INTO org_source_vis_policy_member(policy_id, subject_kind, member_id)
          SELECT $1, k, m FROM unnest($2::text[], $3::text[]) AS t(k, m) ON CONFLICT DO NOTHING`,
         [id, members.map((m: any) => m.subject_kind), members.map((m: any) => m.member_id)]);
@@ -220,7 +220,7 @@ const deletePolicy: Capability = {
     rest: [{ method: "POST", paths: ["/api/ui/source-vis-policy/delete"], parse: (req) => ({ id: Number((req.body as any)?.id) }) }],
   },
   handler: async (input: any) => {
-    await itemsPool.query(`DELETE FROM org_source_vis_policy WHERE id=$1`, [input.id]);
+    await dataStores.brain(itemsPool).query(`DELETE FROM org_source_vis_policy WHERE id=$1`, [input.id]);
     invalidateSourceVisRules();
     return { deleted: true, rules: await sourceVisRules() };
   },
@@ -265,7 +265,7 @@ const backfill: Capability = {
   },
   handler: async (input: any, user: any, ctx?: any) => {
     if (!(await axisOn("source"))) {
-      throw new HttpError(400, "자료 공개범위 축이 꺼져 있습니다 — 관리탭 ▸ 맥락 공개범위에서 먼저 켜세요(꺼진 채로 잠그면 강제되지 않습니다).");
+      throw new HttpError(400, "자료 공개범위가 꺼져 있어 저장해도 적용되지 않습니다. [맥락 공개범위]에서 자료를 먼저 켜 주세요.");
     }
     //  #4824 — 지식 맞추기용 축 상태 · 감사의 «누가» 는 트랜잭션 **전에** 정한다(행을 잡은 채 풀을 기다리지 않게).
     const enforced = await derivedEnforced();

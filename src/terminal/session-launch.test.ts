@@ -132,3 +132,15 @@ test("launchReply: 관문이 읽은 첫 지시를 그대로 답한다 — sessio
   assert.equal(launchReply({ id: "x" }, input).initialPrompt, "가".repeat(20_000));
   assert.equal(launchReply({ id: "x" }, sessionInputFromBody({}, { harness: "claude", initialPrompt: "   " })).initialPrompt, undefined);
 });
+
+test("같은 새 대화 입력에서 메모와 이번 요청 선택을 분리하고 권한 입력은 거부한다", () => {
+  const i = {harness:"codex", initialPrompt:"맡긴 일",session_settings:{ notes:"작업 메모" },request_settings:{response:"지금만"}};
+  const session = sessionInputFromBody({},i);
+  assert.deepEqual(session.sessionSettings,{notes:"작업 메모"});
+  assert.deepEqual(session.requestSettings,{response:"지금만"});
+  assert.equal(session.initialPrompt,"맡긴 일");
+  for (const bad of [{request_settings:{tools:["write"]}}, {session_settings:{workspaceGuide:"변경"}},
+    {request_settings:{response:"x".repeat(501)}},{session_settings:{notes:"x".repeat(2001)}}]) {
+    assert.throws(() => sessionInputFromBody({},{...i,...bad}));
+  }
+});

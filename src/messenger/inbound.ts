@@ -14,8 +14,10 @@ import type { Installation } from "./installation.js";
 import { linkByText, notLinkedText, offerText, waitingText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
+import { holdNotice, type RouteHold } from "../org/bridge/route-rule.js";
+import { routeHoldNow } from "../org/bridge/route-use.js";
 import * as store from "./store.js";
-import { ALREADY_ANSWERED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskMissed } from "./texts.js";
+import { ALREADY_ANSWERED, literal, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskHeld, taskMissed } from "./texts.js";
 
 type Post = Extract<Signal, { kind: "post" }>;
 /** 조금 뒤 다시 할 일 — 아직 준비되지 않았다(물음을 올리는 중). */
@@ -50,6 +52,7 @@ export async function handleSignal(row: store.InboxRow, inst: Installation, rt: 
   const s = row.inbound.signal;
   const say = (text: string): Promise<void> => inst.adapter.whisper(quietPlace(s.place), s.sender.externalId, text).catch((e) => { inst.problem(`안내를 보내지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   if (s.kind === "press") return press(row, s, inst, rt, say, now);
+  if (s.kind === "post" && await routeStopped(row)) return done("filtered:호출 중단");
   //  계정을 잇는 말(번호 · «계정 연결») — 일을 시키는 말이 아니라서 에이전트에게 넘기지 않는다. 업무를 깨우는 경로보다도 먼저 본다.
   if (s.kind === "post" && s.called && !s.sender.bot && !row.inbound.byRoute && !s.attachments.length) {
     const l = await linkByText(inst, s.sender.externalId, await inst.adapter.readable(s.text), rt);
@@ -88,6 +91,17 @@ export async function handleSignal(row: store.InboxRow, inst: Installation, rt: 
 // ── 새 요청 · 추가 지시 ────────────────────────────────────────────────────────────────────────
 type Say = (text: string) => Promise<void>;
 
+// 참여자와 앞 글을 가져오는 동안에도 외부 허용 또는 담당이 바뀔 수 있다.
+async function routeStopped(row: store.InboxRow): Promise<boolean> {
+  if (!row.inbound.agentKey || await store.routeStillAssigned(row)) return false;
+  await store.forgetUnstarted(row);
+  return true;
+}
+
+/** 이 호출에 정해 둔 기간 · 제외일 · 하루 횟수 — 새로 시작할 때만 본다. 이미 하는 일에 덧붙이는 말과 중단은 막지 않는다. */
+const routeHeld = (row: store.InboxRow): Promise<RouteHold | null> => (row.inbound.agentKey && row.inbound.routeSeq
+  ? routeHoldNow(row.install, row.inbound.routeSeq, row.inbound.agentKey, row.id) : Promise.resolve(null));
+
 /** 이 사람의 요청을 받나 — 구성원은 받는다. 가입하지 않은 같은 팀 사람은 켠 다리만, 그 밖(다른 회사 · 모르는 사람)은 바깥 사람을 받기로 한 경로만. */
 function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
   if (a.kind !== "person") return false;
@@ -113,13 +127,21 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   const text = pick ? await inst.adapter.readable(pick.text) : s.text;
   const base = { ...(pick ? { assignedAgent: pick.key } : {}), text: (text.trim() || (s.attachments.length ? "" : READ_THREAD)).slice(0, TEXT_MAX), ...(s.attachments.length ? { attachments: s.attachments } : {}) };
   if (followRun) {
+    if (await routeStopped(row)) return done("filtered:호출 중단");
     const res = await rt.receive(request(row, actor, where.audience, "followup", base, { target: followRun }));
     //  그사이 끝났다 — 새 요청으로 잇는다(번호를 달리해 «이미 받음» 으로 버려지지 않게).
     if (res.status !== "stale" && !(res.status === "refused" && res.code === "no_such_run")) return took(row, s, res, actor, where, inst, say);
   }
+  const held = await routeHeld(row);
+  if (held) {
+    if (!row.inbound.byRoute) await say(holdNotice(literal(await store.agentName(row.inbound.agentKey!)), held));
+    await store.forgetUnstarted(row);
+    return done(`filtered:${held.why}`);
+  }
   const { lines, started } = await store.aheadLines(row);
   const context = [...(!started && s.place.root !== null && s.place.ts ? await pastLines(inst, s.place) : []), ...lines].slice(-CONTEXT_LINES_MAX);
   const payload = { ...base, ...(row.inbound.agentKey ? { agentKey: row.inbound.agentKey } : {}), ...(context.length ? { context } : {}) };
+  if (await routeStopped(row)) return done("filtered:호출 중단");
   const out = await took(row, s, await rt.receive(request(row, actor, where.audience, "message", payload, followRun ? { suffix: ":new" } : {})), actor, where, inst, say);
   //  1:1 대화의 첫 요청 — 아직 이어지지 않은 사람에게 한 번 권한다(잇기 전에는 개인 설정 · 권한을 쓰지 않는다). 가입하지 않은 사람을 받는 다리에서는 이메일이 다른 구성원도 여기서 처음 안다.
   if (!started && where.scope === "person" && out.runs.length) await offerConfirm(actor, inst, say);
@@ -177,26 +199,34 @@ async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: s
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${person.standing})`);
   }
-  const where = await whereOf(inst, s.place, person), who = person?.externalId ?? null;
-  const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
-  const res = await rt.startWork({
-    v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
-    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: person ? null : task.maker ?? null, appId: null },
-    text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
-    reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
-  });
   //  신호에는 안내할 사람이 없다 — 시작하지 못한 까닭을 그 글의 스레드에 남긴다. 남기지 못해도 일은 끝난 것이다(다시 넘기면 같은 말이 또 나간다).
   const tell = async (toPerson: string, toThread: string): Promise<void> => {
     await store.forgetUnstarted(row);
     if (person) return say(toPerson);
     await inst.adapter.post({ channel: s.place.channel, thread: threadOf(s.place) }, { text: toThread }).catch((e) => { inst.problem(`업무를 시작하지 못한 것을 스레드에 남기지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   };
+  const held = await routeHeld(row);
+  if (held) {
+    if (person && row.inbound.byRoute) await store.forgetUnstarted(row);
+    else await tell(holdNotice(literal(await store.agentName(agentKey)), held), taskHeld(held.cause));
+    return done(`filtered:${held.why}`);
+  }
+  const where = await whereOf(inst, s.place, person), who = person?.externalId ?? null;
+  const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
+  if (!(await store.routeStillAssigned(row))) return done("filtered:호출 중단");
+  const res = await rt.startWork({
+    v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
+    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: person ? null : task.maker ?? null, appId: null },
+    text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
+    reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
+  });
   switch (res.status) {
     case "accepted": await bindRun(row, s, where, who, res.runId, res.conversationId); return done(`run:${res.runId}`, res.runId);
     case "duplicate": if (res.runId) await bindRun(row, s, where, who, res.runId, res.conversationId); return done("duplicate", res.runId);
     //  앞의 것이 아직 돈다. 신호도 조용히 넘기지 않는다 — 앞의 것이 멈춰 있으면 날마다 빠지는데 아무도 모르게 된다.
     case "busy": await tell(TASK_BUSY, TASK_SKIPPED); return done(`busy:${res.runId}`);
     case "refused":
+      if (!(await store.routeStillAssigned(row))) return done("filtered:호출 중단");
       if (res.code === "policy_unavailable" && row.attempts < STARTING_TRIES) throw new NotYet(3_000);   // 배포 직후 잠깐이다
       inst.problem(`업무를 시작하지 못했습니다(에이전트 ${agentKey}${task.routine ? ` · 업무 ${task.routine}` : ""} · ${res.code}): ${res.message}`);
       await tell(refusalText(res.code, res.message), taskMissed(res.code));

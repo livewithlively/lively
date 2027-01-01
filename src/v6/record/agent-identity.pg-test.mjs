@@ -28,7 +28,7 @@
 //   Q5 노출 — 에이전트가 팀원인 비공개 프로젝트를 센다 · 책임자가 바뀌는 변경안 카드에도 노출(R4 F8 · F1)
 //   S2 피드백 — 관계 밖 사람 거절 · 팀원 · 책임자 받음
 //   N7 관계를 좁힌 뒤 실행 — 관계 밖이 된 사람의 미전달 피드백은 싣지 않는다 · 책임자 것은 싣는다
-//   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로
+//   S4 앱 토큰(박히지 않음)의 기록 신원 — 구성원 연결과 관계없이 앱만으로 기록 담당을 정하지 않는다
 //   N2 앱 토큰(박힘 — 배포 전 · 롤 창 · 옛 슬롯이 접수한 작업)의 기록 신원 — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 다른 앱에 묶인 에이전트는 거절
 //   S9 책임자 · 요청 member 에 에이전트 구성원 — 거절
 //   E1 에이전트만 팀 X · 요청 모두 → 지식 1 · 사람 = 팀 X 밖 사람 · 바로 받는 사람도 같다
@@ -261,18 +261,22 @@ try {
   const appUser = (appId) => ({ userId: OTHER, email: "", scopes, appId, projects: ["*"] });
   const deps = { sessionAllowed: async () => false };
   const s4 = { linked: await recordCtxOf(appUser("s4-app"), { source: "mcp" }, {}, deps), old: await recordCtxOf(appUser("s4-old-app"), { source: "mcp" }, {}, deps) };
-  chk("S4 박히지 않은 앱 토큰 — 구성원이 이어진 에이전트는 고르지 않는다 · 옛 에이전트는 그대로", s4.linked.agent === null && s4.old.agent === "id-s4-old", { linked: s4.linked.agent, old: s4.old.agent });
+  chk("S4 박히지 않은 앱 토큰 — 구성원 연결과 관계없이 앱만으로 기록 담당을 정하지 않는다", s4.linked.agent === null && s4.old.agent === null, { linked: s4.linked.agent, old: s4.old.agent });
 
   // ── N2 박힌 앱 토큰 작업 — 구성원이 이어진 뒤에도 ──
   const N2_HASH = "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12";
   await sql(`INSERT INTO org_agent_job(status, requester, account_kind, cwd, prompt, timeout_sec, record_agent, app_id, mcp_token_hash)
     VALUES ('running', $1, 'api_key', '/work/apps/s4-app', 'p', 600, 'id-s4', 's4-app', $2)`, [SPONSOR, N2_HASH]);
   const stampedUser = (appId) => ({ ...appUser(appId), tokenHashPrefix: N2_HASH.slice(0, 16) });
+  //  옛 담당 앱은 부팅의 이전 절차가 요청 목록으로 옮긴다. 판정은 그 목록과 구성원 신원만 본다(#6933).
+  const { migrateAgentRequesters } = await import(D + "/v6/schema/record.js");
+  const from = async (app) => { await sql(`UPDATE agent SET app_id = $1, requesters = NULL WHERE key = 'id-s4'`, [app]); await migrateAgentRequesters(itemsPool); };
+  await from("s4-app");
   const n2 = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-moved' WHERE key = 'id-s4'`);
+  await from("s4-moved");
   const n2moved = await attempt(() => recordCtxOf(stampedUser("s4-app"), { source: "mcp" }, {}, deps));
-  await sql(`UPDATE agent SET app_id = 's4-app' WHERE key = 'id-s4'`);
-  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱으로 옮겼으면 거절",
+  await from("s4-app");
+  chk("N2 박힌 앱 토큰 작업(배포 전 · 롤 창 · 옛 슬롯) — 구성원이 이어진 뒤에도 그 에이전트로 적는다 · 그 에이전트가 다른 앱의 요청만 받게 됐으면 거절",
     !!(await linkOf("id-s4")) && n2.out?.agent === "id-s4" && n2moved.code === "forbidden", { n2: n2.out?.agent ?? n2, moved: n2moved });
 
   // ── S11 팀으로 들어온 관리 권한 ──
@@ -343,9 +347,11 @@ try {
 
   // ── F4 에이전트가 쓴 members 기록의 대상 ──
   const asAgent = { surface: "mcp", member: "agent-id-a", agent: "id-a", agent_job_id: job.id };
-  const bel = await record.call("belief_propose", asAgent, { slot: { question: "가격을 올리면 이탈이 늘까", kind: "causal", visibility: "members" }, state: "unknown", origin: "agent_inference", reason: "시험" });
-  const aud = (await sql(`SELECT subject_id FROM record_audience WHERE record_kind = 'belief' AND record_id = $1 ORDER BY subject_id`, [bel.belief_id])).map((x) => x.subject_id);
-  chk("F4 에이전트가 쓴 members 기록의 기본 대상 = 에이전트 구성원 + 책임자", JSON.stringify(aud) === JSON.stringify(["agent-id-a", SPONSOR].sort()), { bel, aud });
+  await record.call("metric_define", web, { key: "id_churn", label: "이탈", unit: "%", concept_md: "시험", def: { kind: "numeric", measured_by: "member", how_md: "센다", grain: "week" } });
+  const goal = await record.call("goal_propose", asAgent, { statement: "가격을 올려도 이탈이 늘지 않는다", criteria_md: "이탈이 그대로다", owner: { agent: "id-a" }, expectation: "learning", visibility: "members",
+    measures: [{ metric: "id_churn", role: "primary", proxy_rationale_md: "시험", baseline: 1, target: 1, direction: "down", due_on: "2027-12-31" }], reason: "시험" });
+  const aud = (await sql(`SELECT subject_id FROM record_audience WHERE record_kind = 'goal' AND record_id = $1 ORDER BY subject_id`, [goal.goal_id])).map((x) => x.subject_id);
+  chk("F4 에이전트가 쓴 members 기록의 기본 대상 = 에이전트 구성원 + 책임자", JSON.stringify(aud) === JSON.stringify(["agent-id-a", SPONSOR].sort()), { goal, aud });
 
   // ── Q2 · Q3 · Q4 ──
   const aId = (await sql(`SELECT id FROM agent WHERE key = 'id-a'`))[0].id;
@@ -418,6 +424,13 @@ try {
   const names = { plain: await listDashMembers(), withAgents: await listDashMembers({ agents: true }) };
   chk("F10 이름 맵 — 기본은 사람만 · agents=1 이면 에이전트 구성원(kind agent)도",
     !names.plain.some((m) => m.id === "agent-id-a") && names.withAgents.some((m) => m.id === "agent-id-a" && m.kind === "agent" && m.display_name === "에이전트 가"), names.withAgents.map((m) => m.id));
+  //  새로 맡길 수 있는 상대만 고르게 하는 값이다 — 멈추거나 물러난 에이전트의 이름은 지난 기록에 필요해 계속 싣는다.
+  const listed = async () => (await listDashMembers({ agents: true })).find((m) => m.id === "agent-id-a");
+  const stages = {};
+  for (const stage of ["paused", "retired", "working"]) { await define({ key: "id-a", stage }); stages[stage] = await listed(); }
+  chk("F10a 이름 맵 — 멈춤 · 물러남이면 active 가 false · 되살리면 true · 이름은 계속 싣고 사람에게는 붙이지 않는다",
+    stages.paused?.active === false && stages.retired?.active === false && stages.working?.active === true && stages.retired?.display_name === "에이전트 가"
+      && names.withAgents.filter((m) => m.kind !== "agent").every((m) => !("active" in m)), stages);
 
   // ── W2 · W1 롤 창 ──
   await sql(`ALTER TABLE agent RENAME COLUMN requesters TO requesters_gone`);

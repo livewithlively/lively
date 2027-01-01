@@ -7,7 +7,7 @@
 //   E4 승인 — 승인할 사람만 · 판정이 실행 정책까지 간다   E5 중단 — 실행기가 멎은 뒤에만 «중단했어요»   E6 끝난 뒤의 답글은 새 실행
 //   E7 같은 스레드에서 말하는 사람이 바뀌고 글에 계정을 적어도 에이전트에 지정된 계정 그대로   E8 쓸 수 있는 계정이 없으면 시작하지 않고 고정 문장   E9 DM 과 채널의 말이 섞이지 않는다
 //   E10 쓰는 동안 이어서 보인다(굵은 글씨의 별표 가운데서 끊겨도) · 도중에 보탠 말의 답은 새 글로 · 끝에 고쳐 쓰지 않는다
-//   E12 지명한 담당자로 실행 · 이름과 사진(#6672)   E13 봇 글 신호 → 에이전트의 업무로 돌고 답은 그 스레드에 · 도는 중의 같은 신호는 건너뛰고 그 스레드에 남긴다 · 그 스레드에 사람이 이어 부르면 앞 답을 아는 새 실행   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
+//   E12 지명한 담당자로 실행 · 이름과 사진(#6672)   E14 기본 담당이 바뀐 스레드(#7056)   E13 봇 글 신호 → 에이전트의 업무로 돌고 답은 그 스레드에 · 도는 중의 같은 신호는 건너뛰고 그 스레드에 남긴다 · 그 스레드에 사람이 이어 부르면 앞 답을 아는 새 실행   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
 await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, withTenant, T1, event, mention, reply, dm, press, quiet, conv, port }) => {
@@ -21,7 +21,12 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
     later: (fn, ms) => { const t = setTimeout(() => { void withTenant(T1, fn).catch((e) => console.error("later", e?.message)); }, Math.min(ms, 50)); t.unref?.(); },
   });
   connectRuntime(rt);
-  const inT = (fn) => withTenant(T1, fn), started = async (n) => { await until(() => exec.started.length >= n, 5000); await quiet(); return exec.started.at(-1); };
+  const inT = (fn) => withTenant(T1, fn), started = async (n) => {
+    await until(() => exec.started.length >= n, 5000);
+    //  실행기가 뜬 다음에 «도는 중» 이 적힌다. 그사이의 실행은 인계하지 못한다.
+    const s = exec.started.at(-1); if (s) await until(async () => (await owner("SELECT state FROM org_agent_run WHERE id = $1", [s.runId.slice(1)]))[0]?.state !== "starting", 5000);
+    await quiet(); return exec.started.at(-1);
+  };
   const end = async (s, outcome) => { exec.end(s.ref, outcome); await inT(() => rt.segmentEnded(s.ref)); };
   const shown = async (root, text, ch = "C1") => { await until(() => slack.texts(ch, root).some((x) => x.includes(text)), 8000); await quiet(); return slack.texts(ch, root); };
   const button = async (root, n = 2, ch = "C1") => { await until(() => slack.visible(ch, root).some((m) => slack.buttons(m).length === n), 8000); await quiet(); return slack.visible(ch, root).filter((m) => slack.buttons(m).length === n).at(-1); };
@@ -123,6 +128,16 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
     const other = await started(n+4);
     chk("E12 다른 사람에게는 담당자와 그 담당자의 실행 기록을 넘기지 않는다", other.policy.agent.key === "liv" && !other.prompt.includes("456") && !other.prompt.includes("123"), other.policy.agent.key);
     await end(other, { status: "done", text: "확인했어요." }); await shown(root, "확인했어요");
+  }
+  { const root = slack.newTs(), n = exec.started.length, was = policy.resolvePolicy.bind(policy);
+    await mention("U0000001", "휴가 규정 찾아 줘", { ts: root }); const first = await started(n + 1);
+    await end(first, { status: "done", text: "연차는 열닷새입니다." }); await shown(root, "열닷새");
+    //  관리자가 웍스의 기본 담당을 바꿨다(#7056). 지명하지 않은 요청은 바뀐 담당이 맡는다.
+    policy.resolvePolicy = async (input) => { const v = await was(input); if (v.ok && (input.agentKey ?? "survey") === "survey") v.policy.agent = { ...v.policy.agent, key: "survey", name: "조사 담당" }; return v; };
+    await reply("U0000001", "그럼 남은 날은?", root); const next = await started(n + 2);
+    chk("E14 기본 담당이 바뀌어도 같은 스레드의 앞 문답을 이어받고, 앞 답은 답한 에이전트의 것으로 적는다", next.policy.agent.key === "survey" && next.prompt.includes("휴가 규정 찾아 줘") && next.prompt.includes("연차는 열닷새입니다.") && /리브[^\n]*다른 에이전트/.test(next.prompt), next.prompt);
+    await end(next, { status: "done", text: "사흘 남았습니다." }); await shown(root, "사흘");
+    policy.resolvePolicy = was;
   }
   { await conv({ bot_events: true }); await owner(`INSERT INTO org_bridge_agent_route(tenant_id, bridge_id, seq, agent_key, match, routine) VALUES ($1,'liv',1,'liv','{"on":"message","from_bot":true,"bots":["BREMIND"],"text_has":"점검"}'::jsonb,'daily')`, [W1]);
     const n = exec.started.length, ts = slack.newTs(), bot = (o) => event({ type: "message", subtype: "bot_message", channel: "C1", channel_type: "channel", bot_id: "BREMIND", text: "매일 점검 시간입니다", ...o }); await bot({ ts }); const s = await started(n + 1);

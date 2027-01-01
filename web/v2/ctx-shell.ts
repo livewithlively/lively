@@ -2,7 +2,11 @@
 //  프로젝트 리스트/폴더 · 홈/확인할 것/셸 표면 · 어디서나 붙는 공통 행(선택한 글·링크·그림·이 화면 주소).
 //  화면(views·side·panes)은 표(data-ctx)만 달고, 여기가 그 표를 읽어 행을 만든다. 조작의 실체는 각자 사는 곳에 둔다 —
 //  세션·프로젝트 조작은 side.ts(sessionCtxRows·projectCtxRows), 항해는 main.ts 가 hooks 로 준다.
-import { state } from '../core.js';
+import { featureOn, state } from '../core.js';
+import { openSessionAgent } from './session-agent.js';
+import { setSessionReopen } from './session-assets.js';
+import { reopenForAgent } from '../session-chat.js';
+import { openSessionRuns } from '../session-runs.js';
 import { type CtxRow } from './ctx-menu.js';
 import { copyLinkRow, copyRow, registerCtx, registerCtxCommon, registerCtxSurface, windowRow, type CtxEvent, type CtxPlace } from './ctx-registry.js';
 import { folderCtxRows, isInstancePinned, listCtxRows, projectCtxRows, sessText, sessionCtxRows, sideInstanceById, toggleInstancePin } from './side.js';
@@ -16,7 +20,8 @@ import { omniAvailable, omniOpen } from './omni.js';
 import { forwardOmniToShell } from './omni-frame.js';   // #4530 액자(클래식 iframe) 안이면 셸에 부탁한다
 import { isMacPlatform } from '../lib/finder-keys.js';
 import { omniKeyHint } from '../lib/omni-chord.js';
-import { appByKey, appHref, openLaunchpad, soloSessionUrl } from './apps.js';
+import { appByKey, appHref, installedAppDefs, openLaunchpad, soloSessionUrl } from './apps.js';
+import { appPropertiesRow } from './app-properties.js';
 import { openSharePopover, shareSessOf } from './share-session.js';
 import { markNotificationsRead } from './notifications.js';
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -73,6 +78,25 @@ export function canForkSess(s: Sess): boolean {
 }
 
 // ── 세션 ───────────────────────────────────────────────────────────────────
+const ownsSess = (s: Sess): boolean => s.raw?.owner && state.me?.userId ? s.raw.owner === state.me.userId : isMineSess(s);
+/** 담당이나 대화 설정을 바꾼 뒤 같은 대화를 다시 연다. */
+const reopenSess = (s: Sess, change: Parameters<typeof reopenForAgent>[1]): Promise<void> => reopenForAgent(s, change, id => {
+  const route = '#/s/' + encodeURIComponent(id);
+  if (hooks) hooks.openRoute(route);
+  else location.hash = route;
+});
+/** 세션의 담당과 실행 이력을 여는 동작. 우클릭 메뉴와 세션 정보 창이 같은 판정을 쓴다. 이 사람이 열 수 없는 것은 없다. */
+export function sessionDoors(s: Sess): { agent?: () => void; runs?: () => void } {
+  const owner = ownsSess(s);
+  const manageAgent = featureOn('agent_record') && !s.trashedAt && !s.raw?.trashedAt && (isLiveSess(s) ? isMineSess(s) || isInvitedSess(s) : owner && s.live && s.raw?.restorable);
+  return {
+    agent: manageAgent ? () => openSessionAgent(s.id, {
+      archived: !!s.raw?.restorable,
+      reopen: owner ? (agent, archived) => reopenSess(s, { agent, archived }) : undefined,
+    }) : undefined,
+    runs: isMineSess(s) && !s.raw?.incognito ? () => openSessionRuns({ session: s.id }, undefined, s.raw?.harness) : undefined,
+  };
+}
 /** 세션 하나의 메뉴 — 사이드바 줄 · 세션 목록의 [⋯] · 세션 화면 머리줄 · 보관한 세션 줄이 모두 이것을 띄운다. at 은 창이 옆에 설 자리. */
 export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o: { hide?: () => void } = {}): { rows: CtxRow[]; title?: string; sub?: string } {
   const href = '#/s/' + encodeURIComponent(sid);
@@ -82,7 +106,10 @@ export function sessionMenu(s: Sess | undefined, sid: string, at: HTMLElement, o
   const text = sessText(s, pn);
   const st = SESS_STATES[s.stateKey];
   const share = shareSessOf(s);
+  const doors = sessionDoors(s);
   const mid: CtxRow[] = [
+    ...(doors.agent ? [{ label: '세션 담당', icon: 'person', run: doors.agent }] : []),
+    ...(doors.runs ? [{ label: '실행 이력', icon: 'clock', run: doors.runs }] : []),
     ...(canMoveSess(s) ? [{ label: s.projectId ? '프로젝트 바꾸기' : '프로젝트 연결', icon: 'sessMove', hint: s.projectId ? pn : undefined, run: () => hooks?.pickProject(at, s.id) }] : []),
     ...(canForkSess(s) ? [{ label: '세션 복제', icon: 'copy', run: () => hooks?.forkSession(at, s.id) }] : []),
     ...(share ? [{ label: '공유', icon: 'share', run: () => { openSharePopover(at, share); } }] : []),
@@ -117,6 +144,10 @@ export function mountCtxShell(h: CtxShellHooks): void {
   const findSess = (id: string): Sess | undefined => findSessIn(data().sessions, id);
   const findProj = (id: number): Proj | undefined => data().projects.find((x) => Number(x.id) === id);
 
+  setSessionReopen(id => {
+    const s = findSess(id);
+    return s && ownsSess(s) && isLiveSess(s) ? () => reopenSess(s, { archived: false }) : undefined;
+  });
   registerCtx('session', (hit) => { const sid = String(hit.data.sid || ''); if (!sid) return null; return sessionMenu(findSess(sid), sid, hit.el); });
   registerCtx('project', (hit) => { const pid = Number(hit.data.pid || 0); if (!(pid > 0)) return null; return projectMenu(findProj(pid), pid); });
 
@@ -151,10 +182,11 @@ export function mountCtxShell(h: CtxShellHooks): void {
 
   // 앱(홈 「최근에 연 앱」 · 런치패드 타일)
   registerCtx('app', (hit) => {
-    const a = appByKey(String(hit.data.app || ''));
+    const key = String(hit.data.app || '');
+    const a = appByKey(key) || installedAppDefs().find(x => x.key === key);
     if (!a) return null;
     const href = appHref(a);
-    return { rows: [{ label: '열기', icon: 'open', run: () => h.openRoute(href) }, ...windowRow(href), SEP, ...appDockRows(a.key), copyLinkRow(href)], title: a.title };
+    return { rows: [{ label: '열기', icon: 'open', run: () => h.openRoute(href) }, ...windowRow(href), appPropertiesRow(key), SEP, ...appDockRows(a.key), copyLinkRow(href)], title: a.title };
   });
 
   // 알림 행(확인할 것)

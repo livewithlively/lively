@@ -478,7 +478,7 @@ export async function welcomeSnapshot(userId: string) {
   //  ⚠ 여기는 **폴링 자리**다(화면이 온보딩 내내 되묻는다) — 로그인 프로브(실측 4.3초·상한 25초)를 붙이면
   //   조회마다 네트워크 왕복이 붙는다. 그래서 싼 판정(자격 파일)만 쓴다. 자격 파일이 없는 하네스까지 재는
   //   일은 **결정 지점**에서 한 번만 한다 — (#4970) 리브 세션을 새로 열 때(me_liv_open). ai-login.test ⑥ 이 지킨다.
-  const { memberLoggedInHarnessesAny } = await import("../../terminal/profiles.js");
+  const { memberLoggedInHarnessesAny, recentMemberOsStatus } = await import("../../terminal/profiles.js");
   const { HEADLESS_KEYS } = await import("../../node/headless-harness.js");
 
   const [member, liv, { entries, total }, cats, loggedIn] = await Promise.all([
@@ -488,7 +488,7 @@ export async function welcomeSnapshot(userId: string) {
     //   남이 올린 비공개 자료의 제목이 최대 200건 실려 나갔다.
     listSourcesPage({ limit: SAMPLE_CAP, offset: 0 }, userId).catch(() => ({ entries: [] as Array<Record<string, unknown>>, total: 0 })),
     listCategories(null).catch(() => [] as Array<Record<string, unknown>>),
-    memberLoggedInHarnessesAny(userId).catch(() => [] as string[]),
+    recentMemberOsStatus(userId).then((st) => memberLoggedInHarnessesAny(userId, st)).catch(() => [] as string[]),
   ]);
   //  (#4970) 합류 판정(joining — «초대로 들어왔나»)·팀 소개 숫자는 걷었다. 처음 설정은 첫 관리자·합류자를 가르지 않는다(인사 → 이름 →
   //   외부 앱 연결) — 갈림은 연결 스킬 안에서 서비스별 등록 상태 × 관리 권한으로 한다. 계정 서버 membership 조회도 함께 사라졌다.
@@ -538,7 +538,7 @@ export type WelcomeSnapshot = Awaited<ReturnType<typeof welcomeSnapshot>>;
 export async function welcomeSetup(userId: string, welcome: SetupWelcome | null) {
   const { setupStatus } = await import("../../org/liv/setup-status.js");
   if (!welcome?.done_at || !welcome.upload_started_at) return null;
-  if (!welcome.distill_at) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
+  if (!welcome.distill_at || welcome.distill_sent) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
   const { headlessStatusFor } = await import("../../org/credentials/headless-connect.js");
   //  ⚠ 못 읽은 것을 0 으로 접지 않는다 — 0 은 «끝» 이라 띠가 «정리했어요» 를 말하고 감시를 멈춘다(격리 리뷰 2026-10-30). 실패는 던져
   //   라우트가 오류로 답하고, 화면은 그 단계를 그대로 둔 채 다시 묻는다.

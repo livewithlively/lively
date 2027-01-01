@@ -199,15 +199,18 @@ export function staleReason(j: Pick<LoginJobRow, "status" | "created_at" | "ui_s
 }
 
 export const STALE_MESSAGE: Readonly<Record<StaleReason, string>> = Object.freeze({
-  "ui-idle": "화면을 떠나 있어 연결 시도를 멈췄어요. 다시 시작해 주세요.",
-  "max-age": "시간이 오래 지나 연결 시도를 멈췄어요. 다시 시작해 주세요.",
-  "unit-dead": "연결 시도가 응답하지 않아 멈췄어요. 다시 시작해 주세요.",
+  "ui-idle": `로그인 화면이 ${UI_IDLE_MS / 60_000}분 동안 닫혀 있어 로그인을 중단했습니다. 다시 시도하세요.`,
+  "max-age": "로그인을 기다리는 시간이 지났습니다. 다시 시도하세요.",
+  "unit-dead": `로그인 프로그램이 ${UNIT_DEAD_MS / 60_000}분 동안 응답하지 않아 로그인을 중단했습니다. 다시 시도하세요.`,
 });
 const FINAL_DEFAULT: Readonly<Record<string, string>> = Object.freeze({
-  failed: "연결 시도가 실패했어요. 다시 시도해 주세요.",
-  cancelled: "연결 시도를 멈췄어요.",
-  expired: "연결 시도가 멈췄어요. 다시 시작해 주세요.",
+  failed: "로그인하지 못했습니다. 다시 시도하세요.",
+  cancelled: "로그인을 취소했습니다.",
+  expired: "로그인이 중단되었습니다. 다시 시도하세요.",
 });
+
+/** 판이 보낸 결과를 쓸 수 없을 때 화면에 적는 말. */
+const RESULT_LOST = "로그인 정보를 받지 못했습니다. 다시 시도하세요.";
 
 /** 판을 멈추고(있다면) 조금 뒤 폴더를 치운다. 멈추기 실패는 삼킨다 — 감시가 다시 한다. */
 async function stopUnit(d: LoginJobDeps, j: Pick<LoginJobRow, "id" | "unit">): Promise<void> {
@@ -263,10 +266,13 @@ async function recentJob(d: LoginJobDeps, memberId: string, purpose: LoginPurpos
   return d.now() - (ms(j.created_at) ?? 0) < RECENT_MS ? j : null;
 }
 
-/** 판을 못 띄운 사유 → 사람에게 할 말. */
+/**
+ * 판을 못 띄운 사유 → 사람에게 할 말. busy 는 로그인 판이 다 찼거나(4) 박스의 판이 다 찬 것(taskopexec)이라 둘 다에 맞는 말을 쓴다.
+ *  코드는 적지 않는다 — 사람이 할 일이 달라지지 않고, 로그(「판을 못 띄움」)에 남는다.
+ */
 function launchFailMessage(code: string): string {
-  if (code === "busy") return "지금 로그인 자리가 잠시 가득 찼어요. 조금 뒤 다시 시도해 주세요.";
-  return `로그인을 시작하지 못했어요(${code || "알 수 없음"}) — 잠시 뒤 다시 시도해 주세요.`;
+  if (code === "busy") return "지금 서버에 작업이 많아 로그인을 시작하지 못했습니다. 몇 분 뒤 다시 시도하세요.";
+  return "로그인을 시작하지 못했습니다. 다시 시도하세요.";
 }
 
 /**
@@ -289,19 +295,19 @@ export async function startLoginJob(
       return { mode: "job", jobId: prev.id, resumed: true };
     }
     if (why) await expire(d, prev, why);
-    else if (await d.store.finishLoginJob(prev.id, "cancelled", { error: "새로 시작했어요." })) await stopUnit(d, prev);
+    else if (await d.store.finishLoginJob(prev.id, "cancelled", { error: "로그인을 새로 시작했습니다." })) await stopUnit(d, prev);
   }
   if (!(await loginJobsUsable(d, o.harness))) return { mode: "legacy" };
   //  붙여넣기 코드를 암호화해 둘 키가 없으면 판으로 돌리지 않는다. 헤드리스는 어차피 저장을 못 하니 시작하지 않는다 —
   //   사람이 브라우저에서 허용까지 한 뒤에 막히면 헛수고다(종전 헤드리스 시작과 같은 문장). 대화형은 종전 경로가 받는다.
   if (!d.secretsEnabled()) {
     if (o.purpose === "login") return { mode: "legacy" };
-    throw new HttpError(400, "이 서버에는 자격을 암호화해 둘 키가 없어 연결할 수 없습니다 — 관리자에게 CONNECTOR_SECRET_KEY 설정을 요청해 주세요.");
+    throw new HttpError(400, "서버에 암호화 키가 없어 로그인 정보를 저장할 수 없습니다. 관리자에게 CONNECTOR_SECRET_KEY 설정을 요청하세요.");
   }
   const gw = String((await d.gatewayUrl().catch(() => null)) ?? "").replace(/\/+$/, "");
   const slug = d.tenantSlug();
   if (!/^https?:\/\/[A-Za-z0-9._-]+(:\d{1,5})?$/.test(gw) || !slug) {
-    throw new HttpError(503, "로그인을 시작할 게이트웨이 주소를 모릅니다 — 관리자에게 워크스페이스 공개 주소 설정을 요청해 주세요.");
+    throw new HttpError(503, "서버에 워크스페이스 주소가 설정되지 않아 로그인을 시작하지 못했습니다. 관리자에게 워크스페이스 공개 주소 설정을 요청하세요.");
   }
   const { secret, hash } = d.store.newJobSecret();
   const job = await d.store.createLoginJob({
@@ -413,7 +419,7 @@ export async function pasteLoginJob(
   const v = String(o.code ?? "").trim();
   if (!PASTE_RE.test(v)) throw new HttpError(400, "코드 형식이 올바르지 않습니다.");
   if (!isLive(j) || !(await d.store.setLoginJobPaste(j.id, d.encrypt(v)))) {
-    throw new HttpError(409, "연결 시도가 이미 끝났어요 — 다시 시작해 주세요.");
+    throw new HttpError(409, "이 로그인은 이미 끝났습니다. 다시 시도하세요.");
   }
   await d.store.touchLoginJobUi(j.id);
   return true;
@@ -506,17 +512,18 @@ export async function onLoginJobResult(id: number, bearer: string, body: unknown
   Promise<{ ok: true }> {
   const d = await depsOf(inject);
   const j = await authJob(d, id, bearer);
-  const fail = async (status: number, msg: string): Promise<never> => {
+  //  detail = 판과 로그에만 남길 자세한 사유. 화면에는 msg 만 간다.
+  const fail = async (status: number, msg: string, detail?: string): Promise<never> => {
     await d.store.finishLoginJob(j.id, "failed", { error: msg });
     await stopUnit(d, j);
-    logger.warn({ job: j.id, member: j.member_id, harness: j.harness, purpose: j.purpose, status }, "login-job: 결과 거절");
-    throw new HttpError(status, msg);
+    logger.warn({ job: j.id, member: j.member_id, harness: j.harness, purpose: j.purpose, status, detail }, "login-job: 결과 거절");
+    throw new HttpError(status, detail ?? msg);
   };
   if (j.purpose === "headless") {
-    if (!isHeadlessLoginHarness(j.harness)) return fail(400, "판으로 발급하지 않는 하네스입니다");
+    if (!isHeadlessLoginHarness(j.harness)) return fail(400, RESULT_LOST, "판으로 발급하지 않는 하네스입니다");
     const raw = body && typeof body === "object" ? (body as Record<string, unknown>).secret : undefined;
     if (typeof raw !== "string" || !raw.trim() || Buffer.byteLength(raw, "utf8") > LOGIN_JOB_TIMING.fileMax) {
-      return fail(400, "받은 자격이 비었거나 상한 밖이에요. 다시 시도해 주세요.");
+      return fail(400, RESULT_LOST, "받은 자격이 비었거나 상한 밖입니다");
     }
     const r = await d.storeHeadless({ memberId: j.member_id, harness: j.harness, secret: raw, adminBasis: j.admin_basis });
     if (!r.ok) return fail(422, r.error);
@@ -526,14 +533,14 @@ export async function onLoginJobResult(id: number, bearer: string, body: unknown
     d.later(() => reapJob(d, j), REAP_DELAY_MS);
     return { ok: true };
   }
-  if (!isAiLoginHarness(j.harness)) return fail(400, "판으로 로그인하지 않는 하네스입니다");
+  if (!isAiLoginHarness(j.harness)) return fail(400, RESULT_LOST, "판으로 로그인하지 않는 하네스입니다");
   const c = checkLoginResult(j.harness, body);
-  if (!c.ok) return fail(400, c.error);
+  if (!c.ok) return fail(400, RESULT_LOST, c.error);
   try {
     await d.installLogin({ memberId: j.member_id, harness: j.harness, files: c.files, account: c.account });
   } catch (e) {
     //  사유는 멤버 파일 op 의 오류 문장이다(경로·코드) — 자격 값은 거기 없다.
-    return fail(500, `로그인 자격을 내 홈에 두지 못했어요 — ${redactSecrets(String((e as Error)?.message ?? e)).slice(0, 160)}`);
+    return fail(500, "로그인 정보를 서버에 저장하지 못했습니다. 다시 시도하세요.", `로그인 자격을 멤버 홈에 두지 못함: ${redactSecrets(String((e as Error)?.message ?? e)).slice(0, 160)}`);
   }
   await d.store.finishLoginJob(j.id, "done", {});
   logger.info({ job: j.id, member: j.member_id, harness: j.harness, files: c.files.map((f) => f.path) }, "login-job: 로그인 자격 설치");
@@ -556,7 +563,7 @@ export async function onLoginJobEnd(id: number, bearer: string, body: unknown, i
     //   단 대화형 로그인이 0 으로 끝났는데 자격이 없으면 파서는 «기다리는 중» 에 머문다 — 그 경우는 우리가 말한다.
     const error = message
       ?? (reason === "timeout" ? STALE_MESSAGE["max-age"]
-        : reason === "exited" && exitCode === 0 && j.purpose === "login" ? "로그인은 끝났는데 자격 파일이 보이지 않아요. 다시 시도해 주세요."
+        : reason === "exited" && exitCode === 0 && j.purpose === "login" ? "로그인은 끝났지만 로그인 정보를 받지 못했습니다. 다시 시도하세요."
           : null);
     await d.store.finishLoginJob(j.id, reason === "timeout" ? "expired" : "failed", { error, exitCode, screen });
     logger.info({ job: j.id, member: j.member_id, harness: j.harness, purpose: j.purpose, reason, exitCode }, "login-job: 판이 끝남");
@@ -625,12 +632,13 @@ export async function installLoginCredential(o: {
   const { resolveMemberOsUser, memberSlug } = await import("./terminal-isolation.js");
   const { memberNodeJson } = await import("./terminal-member-fs.js");
   const { MEMBER_HOME_BASE } = await import("./terminal-transcript.js");
+  const { forgetMemberOsStatus } = await import("./profiles.js");
   //  종전 로그인 자리와 같은 규칙(profiles.userSlug = memberSlug(userId)) — 로그인 확인(aiAccountStatus)이 보는 그 홈이다.
   const osUser = await resolveMemberOsUser(memberSlug(o.memberId));
   if (!osUser) throw new Error("멤버 홈을 찾지 못했습니다");
   const r = await memberNodeJson<{ ok?: boolean; merged?: boolean }>(osUser, INSTALL_LOGIN_JS, {
     home: `${MEMBER_HOME_BASE}/${osUser}`, files: o.files, account: o.account,
-  });
+  }).finally(() => forgetMemberOsStatus(o.memberId));   // 파일만 쓰고 뒤에서 실패할 수 있다
   if (!r?.ok) throw new Error("멤버 홈 쓰기가 끝나지 않았습니다");
   if (o.account && !r.merged) logger.warn({ member: o.memberId }, "login-job: .claude.json 에 계정 정보를 합치지 않음(링크·형식)");
   await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(o.memberId, o.harness)).catch((e) => logger.warn({ member: o.memberId, err: (e as Error)?.message }, "login-job: 로그인한 때를 적지 못함"));

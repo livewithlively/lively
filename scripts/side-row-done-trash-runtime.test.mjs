@@ -61,7 +61,7 @@ const j = (o) => JSON.stringify(o);
     && /applySessionTrashOp\(u, me, op as TrashOp, ids, stopLive \? \{ stopLive: true, mustStop: true \} : \{\}\)/.test(ROUTE),
     "S1 서버 라우트 — stop_live 는 op 가 trash 이고 값이 정확히 true 일 때만 넘긴다");
   const TASK = code(readFileSync(process.env.TASK_SRC || path.join(ROOT, "src/capabilities/session-task.ts"), "utf8"));
-  const gate = TASK.indexOf('if (!task && input.only_existing) return { ok: true, task: null, reason: "no-task" };');
+  const gate = TASK.indexOf('if (!task && (!writable || input.only_existing)) return { ok: true, task: null, reason: "no-task" };');
   const make = TASK.indexOf("task = await ensureSessionTask(");
   check(gate > 0 && make > gate && /\.\.\.\(b\.only_existing === true \? \{ only_existing: true \} : \{\}\)/.test(TASK),
     "D1′(서버) only_existing 이면 없는 태스크를 만들기 전에 돌아간다 · REST 는 정확히 true 일 때만 싣는다");

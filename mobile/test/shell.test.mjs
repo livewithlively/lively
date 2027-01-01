@@ -106,7 +106,7 @@ async function runShell({ href, native = true, platform = "ios", store = {}, ans
   const emit = async (ev, e = {}) => { for (const cb of winListeners[ev] || []) cb(e); await new Promise((r) => setTimeout(r, 20)); };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const covered = () => !names(fake.calls).includes("LivelyLaunch.hide");
-  return { fake, nav, forms, els, visibility, emit, wait, covered, html: document.documentElement.dataset, navigator, fire: async (name, payload) => { for (const cb of fake.listeners[name] || []) await cb(payload); await new Promise((r) => setTimeout(r, 20)); } };
+  return { bridge: window.livelyApp, fake, nav, forms, els, visibility, emit, wait, covered, html: document.documentElement.dataset, navigator, fire: async (name, payload) => { for (const cb of fake.listeners[name] || []) await cb(payload); await new Promise((r) => setTimeout(r, 20)); } };
 }
 
 const names = (calls) => calls.map((c) => c[0]);
@@ -453,6 +453,22 @@ test("S33 덮개를 모르는 옛 앱 — 걷는 부름이 실패해도 로그�
   const s = await runShell({ href: "capacitor://localhost/?signed_out=1", answers: { "LivelyLaunch.hide": () => { throw new Error("not implemented"); } } });
   assert.equal(s.html.view, "login");
   assert.ok(!s.covered());
+});
+
+test("두 앱은 모든 화면에 같은 기능을 열고 파일 하나를 각 기기의 저장 창으로 넘긴다", async () => {
+  const sessions = await Promise.all(["ios", "android"].map((platform) =>
+    runShell({ href: HOME, platform, answers: { "LivelySave.choose": () => ({ cancelled: true }) } })));
+  const api = (obj) => Object.keys(obj).sort().map((k) => [k, typeof obj[k] === "object" ? api(obj[k]) : typeof obj[k]]);
+  const [ios, android] = sessions;
+  assert.deepEqual(api(ios.bridge), api(android.bridge));
+  const file = { name: "자료.txt", type: "text/plain" };
+  const shared = [];
+  ios.navigator.share = async ({ files }) => shared.push(...files);
+  assert.equal(await ios.bridge.saveFile(file), true);
+  assert.deepEqual(shared, [file]);
+  assert.equal(await android.bridge.saveFile(file), false);
+  assert.equal(android.fake.calls.filter(([name]) => name === "LivelySave.choose").length, 1);
+  assert.equal(ios.fake.calls.some(([name]) => name === "LivelySave.choose"), false);
 });
 
 describe("셸", { concurrency: 8 }, () => { for (const [name, fn] of cases) it(name, fn); });

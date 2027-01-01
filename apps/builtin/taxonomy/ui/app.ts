@@ -20,7 +20,7 @@
 //   묶음 옮기기 = 같은 경로 {group}, 치우기·되살리기 = {state}, 지우기 = /delete(비었을 때만 연다), 묶음 = /api/ui/category-groups.
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
 //  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 map.ts(순수. scripts/taxonomy-app.test.mjs).
-import { api, hasScope, navOn, openCategoryForm, type Proj } from '@lively/shell';
+import { api, confirmDeletion, hasScope, openCategoryForm, type Proj } from '@lively/shell';
 import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast, touchText } from '@lively/ui';
 import { createCachedLoader } from './loader.js';
 import {
@@ -77,8 +77,8 @@ const catHref = (c: { id: number | string }): string => '#/taxonomy/' + encodeUR
 const canEdit = (): boolean => hasScope('context');
 
 // ── 공용: 머리 두 줄(빵부스러기 · 도구줄) ──
-/** 빵부스러기의 뿌리 — 위키 / 분류 편집. 위키를 끈 워크스페이스에선 갈 데가 없는 «위키» 를 뺀다. */
-const rootCrumbs = (): Array<{ t: string; href: string }> => [...(navOn('knowledge') !== false ? [{ t: '위키', href: '#/knowledge' }] : []), { t: '분류 편집', href: '#/taxonomy' }];
+/** 빵부스러기의 뿌리. 지식과 자료는 화면 위의 메뉴에서 나란히 고른다. */
+const rootCrumbs = (): Array<{ t: string; href: string }> => [{ t: '분류', href: '#/taxonomy' }];
 function head(crumbs: Array<{ t: string; href?: string }>, desc: string, tools: Array<HTMLElement | null>): HTMLElement[] {
   const cr: HTMLElement[] = [];
   crumbs.forEach((c, i) => {
@@ -182,7 +182,7 @@ function drawFor(h: string): void {
     if (!d) {
       const err = store.error();
       replaceKids(host, el('div', { class: 'v2-tx' }, ...head(rootCrumbs(), '', []),
-        el('p', { class: 'v2-tx-note', text: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
+        el('p', { class: 'v2-tx-note', say: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
       return;
     }
     host.dataset.txView = sub ? 'detail' : params.get('view') === 'fix' ? 'fix' : 'map';
@@ -443,7 +443,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         if (cid && (picked.length !== linked.size || picked.some((r) => !linked.has(r)))) await post('/api/ui/categories/' + cid + '/repos', { repos: picked });
         if (side?.canPolicy && reviewIn.checked !== !!rule) {
           if (reviewIn.checked) await post('/api/ui/org/ingest-policy', { match_category: ckey, match_actor_kind: 'ai', action: 'confirm', action_update: 'auto', enabled: true,
-            note: '분류 편집. 이 분류는 AI가 만든 지식을 사람이 확인한 뒤 반영합니다' });
+            note: '분류 화면에서 켰습니다. 이 분류는 AI가 만든 지식을 사람이 확인한 뒤 반영합니다' });
           else if (rule) await post('/api/ui/org/ingest-policy/remove', { id: Number(rule.id) });
           loadSide(true, repaint);
         }
@@ -455,7 +455,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const saveBtn = el('button', { class: 'v2-tx-btn pri', type: 'button', text: isNew ? '만들기' : '저장', onclick: (ev: MouseEvent) => void save(ev.currentTarget as HTMLButtonElement) }) as HTMLButtonElement;
     const del = async (): Promise<void> => {
       if (!c) return;
-      if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
+      if (!await confirmDeletion('category', [id], { title: `「${c.name}」 분류를 지울까요?`, confirmText: '지우기' })) return;
       try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); map.sel = null; reload(); }
       catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
     };
@@ -617,12 +617,12 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
         ], { title: c.name });
       } }, icon('more', 'v2-tx-ic'));
   const del = async (): Promise<void> => {
-    if (!await confirmDialog({ title: `「${c.name}」 분류를 지울까요?`, lines: ['이 분류와 분류 사이 연결이 함께 지워집니다. 되돌릴 수 없습니다.'], confirmText: '지우기', danger: true })) return;
+    if (!await confirmDeletion('category', [id], { title: `「${c.name}」 분류를 지울까요?`, confirmText: '지우기' })) return;
     try { await api('/api/ui/categories/' + id + '/delete', { method: 'POST' }); toast('지웠습니다'); location.hash = '#/taxonomy'; reload(); }
     catch (e: any) { toast('분류를 지우지 못했습니다. ' + ((e && e.message) || ''), true); }
   };
   const tools = [
-    el('a', { class: 'v2-tx-tb', href: '#/knowledge?category=' + id, title: '위키에서 이 분류의 지식을 봅니다' }, icon('wiki', 'v2-tx-ic'), el('span', { text: '위키에서 보기' })),
+    el('a', { class: 'v2-tx-tb', href: '#/knowledge?category=' + id, title: '이 분류의 지식을 봅니다' }, icon('wiki', 'v2-tx-ic'), el('span', { text: '지식에서 보기' })),
     edit ? toolBtn('정의 고치기', 'pen', () => void openForm(c, reload)) : null,
     moveBtn, el('span', { class: 'sp' }), moreBtn,
   ];
@@ -647,9 +647,9 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: 
   // 지식 목록 · 프로젝트 목록
   const kList = el('section', { class: 'v2-tx-list' },
     el('div', { class: 'v2-tx-sech' }, el('b', { text: '지식' }), el('span', { class: 'c', text: `${fmt(knowledgeOf(c))} · 최근 순` }),
-      el('a', { class: 'lnk', href: '#/knowledge?category=' + id, text: '위키에서 모두 보기' })),
+      el('a', { class: 'lnk', href: '#/knowledge?category=' + id, text: '지식에서 모두 보기' })),
     ...(!kn || kn.rows === null ? [el('p', { class: 'v2-tx-note', text: '불러오는 중…' })]
-      : kn.err ? [el('p', { class: 'v2-tx-note', text: '지식을 불러오지 못했습니다. ' + kn.err })]
+      : kn.err ? [el('p', { class: 'v2-tx-note', say: '지식을 불러오지 못했습니다. ' + kn.err })]
       : !kn.rows.length ? [el('p', { class: 'v2-tx-note', text: '이 분류에 들어 있는 지식이 없습니다.' })]
       : kn.rows.slice(0, 8).map((k) => el('a', { class: 'v2-tx-krow', href: '#/k/' + encodeURIComponent(k.name) },
           el('span', { class: 't', text: k.title || k.name }),

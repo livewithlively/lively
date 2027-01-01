@@ -16,6 +16,7 @@ import { api, busy, cardHead, el, errorNote, relTime, toast, uiText } from './co
 import { confirmDialog, overlay, skeleton } from './ui-primitives.js';
 import { sectionHead } from './admin-widgets.js';
 import { openGitCredentialManager, svcTokenForm } from './admin-credentials.js';
+import { TOKEN_CHECK_WORD, tokenCheckOf } from './lib/connect-routes-view.js';
 import { svcTile } from './svc-icons.js';
 import { catalogSoon } from './lib/connect-shared.js';
 
@@ -181,6 +182,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
   const cred = svc.token ? v.credMap.get(svc.token) : null;
   const viaOAuth = !!oc?.connected;
   const viaToken = !!cred?.has_secret;
+  const bad = viaOAuth ? null : tokenCheckOf(cred?.meta);   // (#6921) 저장돼 있어도 앱이 거절했거나 아직 확인하지 못한 토큰은 «연결됨» 이 아니다
   const box = el('div', { class: 'svc-conn' });
   const expand = el('div');   // 슬랙 대화 정책이 열리는 자리(닫혀 있으면 비어 있다)
 
@@ -242,7 +244,7 @@ function connectedRow(svc: any, v: SvcView, reload: () => void) {
       el('div', { class: 'svc-conn-main' },
         el('div', { class: 'svc-conn-nm' },
           el('span', { text: svc.label }),
-          el('span', { class: 'svc-state', text: '연결됨' }),
+          el('span', { class: 'svc-state', ...(bad ? { style: 'color:var(--warn-text)' } : {}), text: bad ? TOKEN_CHECK_WORD[bad].word : '연결됨' }),
           metaBits.length ? el('span', { class: 'svc-meta', text: metaBits.join(' · ') }) : null),
         el('div', { class: 'svc-conn-blurb' }, ...uiText(svc.blurb))),
       el('div', { class: 'svc-conn-acts' }, ...acts)),

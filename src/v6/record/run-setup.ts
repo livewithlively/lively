@@ -13,6 +13,17 @@ export const isOwnWork = (r: Pick<Requester, "actor" | "trigger">, agentKey: str
 
 /** 답할 자리가 없는 일(정기 업무 · 깨우기)인가 — 결과는 라이블리의 실행 기록에만 남는다(agent-runtime/work). */
 const unplaced = (a: Audience): boolean => a.placeKey.startsWith("lively:work:");
+/**
+ * 이 실행의 답을 볼 사람 — 볼 사람을 정해 둔 질문과 그 답은 이 사람이 볼 수 있는 것만 싣는다.
+ *  null = 제 업무이고 결과가 실행 기록에만 남는다(책임자가 본다). "" = 여럿이 보거나 누가 볼지 모르는 자리다.
+ */
+export function answerReader(r: Pick<Requester, "actor" | "trigger">, audience: Audience, agentKey: string): string | null {
+  if (audience.scope === "person") return audience.memberId ?? "";
+  if (!unplaced(audience)) return "";
+  if (isOwnWork(r, agentKey)) return null;
+  const { kind, standing, assurance, memberId } = r.actor;
+  return r.trigger === "manual" && kind === "person" && standing === "member" && assurance === "proven" ? memberId ?? "" : "";
+}
 
 /** 에이전트 설정의 실행 칸(agent.run_setup) — 정하지 않은 칸은 null 이고, 그때는 계정과 워크스페이스의 기본값이다. */
 export interface RunChoice { model: string | null; effort: string | null; node: string | null }
@@ -40,7 +51,7 @@ export function nextChoice(now: RunChoice, i: { model?: unknown; effort?: unknow
     if (typeof v !== "string" || (v.trim() && !ok(v.trim()))) { errors.push(why); return; }
     choice[k] = v.trim() || null;
   };
-  put("model", (v) => MODEL.test(v), "model 은 모델 id 다(예: claude-opus-5-5) — 빈 글이면 계정의 기본값");
+  put("model", (v) => MODEL.test(v), "model 은 모델 이름이다(예: opus · gpt-sol) — 빈 글이면 계정의 기본값");
   put("effort", (v) => EFFORTS.includes(v), `effort 는 ${EFFORTS.join(" · ")} 가운데 하나다 — 빈 글이면 계정의 기본값`);
   const usable = (id: string): boolean => { const n = o.nodes.find((x) => x.id === id); return !!n && nodeUsable(n, o.sponsor); };
   put("node", usable, "node 는 워크스페이스가 함께 쓰는 컴퓨터이거나 책임자의 컴퓨터여야 한다 — 빈 글이면 워크스페이스의 실행 자리");

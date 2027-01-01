@@ -476,7 +476,7 @@ test("D7 ★ [취소] 를 줄 판 — 앱의 로그인(loginStart)이면 없음 
   assert.ok(plant > 0 && ok > plant && mark > ok, "세션을 심고 확인하기 전에 «앱에서 로그인함» 으로 적는다");
   assert.equal(main.split("accountByApp = true;").length - 1, 1, "앱의 로그인 말고도 [취소] 를 빼는 자리가 있다");
   const dl = fnOf("async function routeDeepLink(");
-  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session);");
+  const before = dl.indexOf("const before = state.accountLoggedIn ? accountEmail : null;"), sw = dl.indexOf("await switchAccountSession(x.session,");
   assert.ok(before > 0 && sw > before, "링크가 계정을 바꾸기 전의 계정을 적어 두지 않는다");
   assert.match(dl, /if \(!before \|\| before\.toLowerCase\(\) !== String\(x\.account\.email \|\| ""\)\.toLowerCase\(\)\) \{ accountByApp = false;/, "링크가 들여온 계정에 [취소] 없이 묻는다");
   assert.match(main, /if \(!next\.accountLoggedIn && selectedGatewayUrl\) \{[^\n]*accountByApp = false;/, "로그아웃 뒤에도 앱 로그인으로 친다");

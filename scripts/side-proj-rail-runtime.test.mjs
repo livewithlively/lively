@@ -28,10 +28,12 @@
 //  V4  머리에 손을 얹음 — 점은 물러나고 압정이 점 칸으로, ＋ 가 압정 칸으로, [→] 가 그 앞 칸으로 · 이름은 [→] 앞에서 끝난다
 //  V5  키보드 — 줄 안에 초점이 있으면 손을 얹은 것과 같다(압정 · ⋯ 가 Tab 으로 닿는 자리에 선다)
 //  V6  단추가 없는 머리(프로젝트 없음)에 손을 얹어도 점은 그대로다(내줄 자리가 없다)
+//  V7  ⋯ 메뉴를 연 줄의 압정을 누르기 시작해도 메뉴가 먼저 닫히지 않는다 — 압정은 메뉴와 함께 떠서, 메뉴가 닫히면 사파리가 그 누름을 버렸다(#7088)
 //  F1  남의 세션 줄에 손을 얹어도 얼굴이 제 칸에 그대로 선다(얼굴 칸은 점 · 압정 칸과 겹치지 않는다)
 //  T1  터치 화면 — 더보기(⋯)는 손 없이 압정 칸에 선다(내 세션 · 남의 세션 줄)
 //  T2  터치 화면 — 고정한 줄은 압정이 점 칸으로 오고 점은 물러난다 · **지금 연 줄(.on)** 도 점이 압정 위에 겹치지 않는다
 //  T3  터치 화면 — 고정 안 한 줄은 압정을 띄우지 않고 점이 제 칸에 그대로다
+//  T4  터치 화면 — ⋯ 는 하나만 서고(작은 메뉴는 없다), 누르면 그 줄을 길게 누를 때와 같은 메뉴를 연다 — 그 메뉴에 «맨 위에 고정» 이 있다(#7088)
 //  S1  세션별 축은 종전 그대로 — 「고정」 카드 줄만 고정 칸을 쓰고, 그 자리는 #5577 과 같다 · 머리 점 부품(.v2-pg-st)이 없다 ·
 //      날짜 카드 줄은 ✓ · 휴지통 단추를 그대로 든다
 //  W1  배선 — 묶는 축이 실제로 켜지고 카드 · 줄이 화면까지 간다(«아무것도 안 그리는 페이지» 에서 초록이 되지 않게)
@@ -60,8 +62,10 @@ const bundle = execFileSync(ESBUILD, [SRC, "--bundle", "--format=iife", "--globa
   { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 //  마우스 화면으로 못박는다 — 헤드리스 크롬은 면마다 (hover: none) 이 갈린다(side-row-done-trash-runtime 머리말).
 //   70ms 뒤에 서는 전환 · 굵은 포인터 규칙도 끈다 — 여기서 보는 것은 마우스 화면의 자리이지 시간이 아니다.
-const RAW = ["01-base.css", "40-v2.css", "47-v2-rail.css"].map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n");
+const RAW = ["01-base.css", "40-v2.css", "47-v2-rail.css", "91-controls.css"].map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n");
+const FINGER = /@media \(max-width: 640px\), \(hover: none\) and \(pointer: coarse\)/g;   // 휴대폰 폭이거나 손가락 기기 — ⋯ 단추(.v2-app-inst-dots)가 서는 조건(#7088)
 const CSS = RAW
+  .replace(FINGER, "@media not all")
   .replace(/@media \(hover: none\)/g, "@media not all")
   .replace(/@media \(hover: hover\) and \(pointer: fine\)/g, "@media not all")
   .replace(/@media \(pointer: coarse\)[^{]*/g, "@media not all ");
@@ -70,6 +74,7 @@ const CSS = RAW
 const HCSS = CSS.replace(/:hover/g, ".h");
 //  터치 화면(T1~T3) — (hover: none) 규칙을 켜고 마우스 전용 · 굵은 포인터 규칙은 끈 사본. 손 얹기 사본은 쓰지 않는다.
 const TCSS = RAW
+  .replace(FINGER, "@media all")
   .replace(/@media \(hover: none\)/g, "@media all")
   .replace(/@media \(hover: hover\) and \(pointer: fine\)/g, "@media not all")
   .replace(/@media \(pointer: coarse\)[^{]*/g, "@media not all ");
@@ -116,7 +121,7 @@ const pageFor = (MODE, CSS, HCSS) => `<!doctype html><html data-theme="light"><m
       return { l: r.left, r: r.right, cx: (r.left + r.right) / 2, w: r.width, h: r.height, d: s.display, v: s.visibility, bg: s.backgroundColor, sh: s.boxShadow }; };
     const rowEl = (id) => host.querySelector('.v2-app-inst[data-instance="sess:' + id + '"]');
     const rowGeo = (id) => { const e = rowEl(id); if (!e) return null;
-      return { cls: e.className, dot: rc(e.querySelector('.v2-app-inst-st')), pin: rc(e.querySelector('.v2-app-inst-pin')), more: rc(e.querySelector('.v2-app-inst-more')),
+      return { cls: e.className, dot: rc(e.querySelector('.v2-app-inst-st')), pin: rc(e.querySelector('.v2-app-inst-pin')), more: rc(e.querySelector(MODE === 'touch' ? '.v2-app-inst-dots' : '.v2-app-inst-more')), small: rc(e.querySelector('.v2-app-inst-more')),
         face: rc(e.querySelector('.v2-app-inst-face1')), title: rc(e.querySelector('.v2-app-inst-title')),
         trash: e.querySelectorAll('.v2-app-inst-trash').length, done: e.querySelectorAll('.v2-app-inst-close--done').length, row: rc(e) }; };
     const card = (anch) => host.querySelector('.v2-pg[data-anch="' + anch + '"]');
@@ -147,6 +152,8 @@ const pageFor = (MODE, CSS, HCSS) => `<!doctype html><html data-theme="light"><m
     R.opened = ['p:3', 'p:5', 'p:0:normal'].map((a) => !!card(a) && card(a).classList.contains('open'));
     R.rows = {}; for (const id of ['pa1', 'pa2', 'pa3', 'q1', 'q2', 'q3', 'qo', 'r1', 's1', 's2', 't1', 'u1']) R.rows[id] = rowGeo(id);
     R.heads = {}; for (const a of ['pin:p:1', 'p:2', 'p:3', 'p:4', 'p:5', 'p:6', 'p:0:normal']) R.heads[a] = headGeo(a);
+    //  T4 — ⋯ 는 길게 누를 때와 같은 메뉴(우클릭 사건)를 그 줄에 띄운다
+    if (MODE === 'touch') { const got = []; host.addEventListener('contextmenu', (e) => got.push(e.target.getAttribute('data-instance'))); rowEl('q1').querySelector('.v2-app-inst-dots').click(); R.dotsOpen = got; }
     if (MODE === 'touch') throw 'TOUCH-DONE';   // 터치 화면은 가만히 둔 자리만 잰다(손 얹기 · 클릭 시나리오는 마우스 판의 몫)
 
     //  V1 · V2 — 줄에 손을 얹는다
@@ -155,7 +162,11 @@ const pageFor = (MODE, CSS, HCSS) => `<!doctype html><html data-theme="light"><m
     //  V3 — ⋯ 메뉴
     { const sm = rowEl('q1') && rowEl('q1').querySelector('.v2-app-inst-more summary');
       if (sm) { sm.click(); await sleep(20); R.menu = Array.from(rowEl('q1').querySelectorAll('.v2-app-inst-menu button')).map((b) => b.textContent);
-        rowEl('q1').querySelector('.v2-app-inst-more').open = false; await sleep(10); } }
+        //  V7 — 메뉴를 연 줄의 압정을 누르기 시작해도 메뉴(와 함께 뜬 압정)가 먼저 사라지지 않는다 · 다른 줄의 압정을 누르면 닫힌다
+        const more = () => rowEl('q1').querySelector('.v2-app-inst-more');
+        const press = (id) => rowEl(id).querySelector('.v2-app-inst-pin').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        const own = [more().open, press('q1'), more().open], other = [press('q2'), more().open]; R.pinPress = [own[0], own[2], other[1]];
+        more().open = false; await sleep(10); } }
     //  V5 — 키보드 초점
     { const ob = rowEl('q3') && rowEl('q3').querySelector('.v2-app-inst-open'); if (ob) { ob.focus(); await sleep(20); R.focusQ3 = rowGeo('q3'); ob.blur(); await sleep(10); } }
     //  V4 · V6 — 머리에 손을 얹는다
@@ -257,6 +268,8 @@ check(!!hq && hq.dot.v === "hidden" && shown(hq.pin) && near(hq.pin.cx, dotX) &&
 // V3 — 메뉴
 check(Array.isArray(R.menu) && R.menu.includes("완료") && R.menu.includes("휴지통으로"),
   "V3 ⋯ 메뉴가 «완료» · «휴지통으로» 를 든다", j(R.menu));
+// V7
+check(j(R.pinPress) === j([true, true, false]), "V7 메뉴를 연 줄의 압정을 눌러도 메뉴가 먼저 닫히지 않고, 다른 줄을 누르면 닫힌다", j(R.pinPress));
 // V4 — 머리 호버
 const hh = R.headHov;
 check(!!hh && !!hh.dot && hh.dot.v === "hidden" && shown(hh.pin) && near(hh.pin.cx, dotX) && shown(hh.plus) && near(hh.plus.cx, pinX) && shown(hh.open2) && near(hh.open2.cx, dotX - 26) && hh.name.r <= hh.open2.l + 0.5,
@@ -286,6 +299,9 @@ check(!!t1 && /\bon\b/.test(t1.cls) && !!t2 && !/\bon\b/.test(t2.cls) && [t1, t2
   j([t1, t2].map((g) => g && { cls: g.cls, pin: g.pin && g.pin.cx, dot: g.dot && [g.dot.cx, g.dot.v] })));
 check(["q1", "q2"].every((id) => tr[id] && !shown(tr[id].pin) && shown(tr[id].dot) && near(tr[id].dot.cx, dotX)),
   "T3 터치 — 고정 안 한 줄은 압정을 안 띄우고 점이 제 칸에", j(["q1", "q2"].map((id) => [id, tr[id] && tr[id].pin, tr[id] && tr[id].dot && [tr[id].dot.cx, tr[id].dot.v]])));
+
+check(["pa1", "q1", "qo"].every((id) => tr[id] && !shown(tr[id].small)) && j(T.dotsOpen) === j(["sess:q1"]),
+  "T4 터치 — ⋯ 는 하나만 서고 그 줄의 메뉴를 연다", j({ small: ["pa1", "q1", "qo"].map((id) => tr[id] && tr[id].small && tr[id].small.d), open: T.dotsOpen }));
 
 // S1 — 세션별 축 불변
 const S = R.sAxis || {};

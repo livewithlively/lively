@@ -76,7 +76,7 @@ export function exactFirst(col: string, q: string, kind: "id" | "name", params: 
 }
 
 /** 낱말에 든 대소문자 글자가 영문뿐인가 — 한글 · 한자 · 숫자 · 기호에는 대소문자가 없다. */
-const asciiCaseOnly = (word: string): boolean => [...word].every((c) => c <= "\x7f" || (c.toLowerCase() === c && c.toUpperCase() === c));
+export const asciiCaseOnly = (word: string): boolean => [...word].every((c) => c <= "\x7f" || (c.toLowerCase() === c && c.toUpperCase() === c));
 
 /**
  * 낱말 하나가 cols 중 어디든 들어 있나(글자 그대로 · 대소문자 무시). params 에 push 하고 술어를 돌려준다.

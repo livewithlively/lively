@@ -8,7 +8,7 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import zlibSync from "node:zlib";
 import {
-  submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
+  dispatchAgentJobs, submitAgentJob, onBoot, onBootFailed, onTick, onResult, onTranscript, transcriptGate, sweepAgentJobs, cancelAgentJobFor, endWork, stopAgentJob, getAgentJobFor, listAgentJobsFor, canSeeJob, reapJob, pruneAgentJobRecords,
   assertSharedSeatJob,
   enqueueAgentJob, publicJob,
   REAP_DELAY_MS, REAP_GIVE_UP_MS, MAX_LAUNCH_ATTEMPTS, LAUNCH_RETRY_GAP_SEC, stoppedReason, type AgentJobDeps,
@@ -136,7 +136,7 @@ function world(): World {
       });
     },
     async getAgentJob(id) { const r = rows.get(id); return r ? { ...r } : null; },
-    async getAgentJobAuth(id) { const r = rows.get(id); return r ? { id: r.id, status: r.status, boot_hash: r.boot_hash, fail_hash: r.fail_hash, secret_hash: r.secret_hash, account_kind: r.account_kind } : null; },
+    async getAgentJobAuth(id) { const r = rows.get(id); return r ? { id: r.id, status: r.status, boot_hash: r.boot_hash, fail_hash: r.fail_hash, secret_hash: r.secret_hash, account_kind: r.account_kind, session_id: r.session_id } : null; },
     async requeueAgentJob(id, why, maxAttempts) {
       const r = rows.get(id);
       if (!r || r.status !== "starting" || r.cancel_requested || r.attempts >= maxAttempts) return false;
@@ -184,11 +184,11 @@ function world(): World {
       return { ...r };
     },
     //  실 SQL(store.failBootAgentJob)의 조건을 흉내 낸다 — 비밀이 맞고 열린(띄우는 중 · 도는 중) 작업만. 첫 박동이 비밀을 지운다(조건 자체는 store.pg-test 블록 BF).
-    async failBootAgentJob(id, failHash, error) {
+    async failBootAgentJob(id, failHash, error, result = null) {
       w.beforeFailBoot?.(id);
       const r = rows.get(id);
       if (!r || r.fail_hash !== failHash || !(r.status === "starting" || r.status === "running")) return null;
-      Object.assign(r, { status: "failed", error, ended_at: new Date(now), boot_hash: null, fail_hash: null, reaped: r.session_id === null && r.mcp_token_hash === null });
+      Object.assign(r, { status: "failed", error, result: result ?? r.result, ended_at: new Date(now), boot_hash: null, fail_hash: null, reaped: r.session_id === null && r.mcp_token_hash === null });
       return { ...r };
     },
     async requestCancelAgentJob(id, reason = null) {
@@ -390,7 +390,7 @@ await t("V2 대기열이 차면 429 — 행을 남기지 않는다", async () =>
   w.policy = { ...w.policy, max_queued: 2 };
   await submitAgentJob({ prompt: "1" }, appUser("alice", "memo"), w.deps, UI);
   await submitAgentJob({ prompt: "2" }, appUser("alice", "memo"), w.deps, UI);
-  await assert.rejects(submitAgentJob({ prompt: "3" }, appUser("alice", "memo"), w.deps, UI), httpErr(429, /대기열/));
+  await assert.rejects(submitAgentJob({ prompt: "3" }, appUser("alice", "memo"), w.deps, UI), httpErr(429, /대기 중/));
   assert.equal(w.rows.size, 2);
 });
 
@@ -398,6 +398,21 @@ await t("V3 매니지드가 아니면 501", async () => {
   const w = world();
   w.available = false; w.usable.add("alice:memo");
   await assert.rejects(submitAgentJob({ prompt: "일" }, appUser("alice", "memo"), w.deps, UI), httpErr(501));
+});
+
+await t("설치형 자동 설정은 에이전트가 맡은 일만 받는다. 도커가 없으면 노드 작업만 배정한다", async () => {
+  const w = world();
+  w.usable.add("alice:memo");
+  Object.assign(w.deps, { autoDocker:true });
+  w.available = true;
+  await assert.rejects(submitAgentJob({ prompt:"일" },appUser("alice","memo"),w.deps,UI),httpErr(501));
+  const filters: unknown[] = [];
+  w.deps.store.claimAgentJobs = async (_p,_mint,o) => { filters.push(Reflect.get(o ?? {}, "only")); return []; };
+  await dispatchAgentJobs(w.deps);
+  w.available = false;
+  await dispatchAgentJobs(w.deps);
+  assert.deepEqual(filters,["agents","nodes"]);
+  assert.equal(w.rows.size,0);
 });
 
 await t("V3b 못 띄우는 배포의 501 은 실행면이 준 문장(무엇을 켜면 되는지)을 그대로 싣는다 · 행을 만들지 않는다(#5082 B7)", async () => {
@@ -757,8 +772,10 @@ await t("X1c 동의 철회 — 대기 중에 앱 동의를 거두면 띄우지 �
 });
 
 // ── 취소 · 감시 ────────────────────────────────────────────────────────────────
-await t("X3 취소 — 대기 중이면 바로 canceled(걷을 것 없음) · 도는 중이면 표시만(판이 받아 끊는다)", async () => {
+await t("X3 취소 — 대기 중이면 바로 끝내고 알린다 · 도는 중이면 취소를 표시한다", async () => {
   const w = world();
+  const notified: number[] = [];
+  w.deps.onJobEnded = async (job) => { notified.push(job.id); };
   w.usable.add("alice:memo");
   w.policy = { ...w.policy, max_running: 1, max_running_per_member: 1 };
   const { id: runningId, boot } = await startedJob(w);
@@ -771,7 +788,10 @@ await t("X3 취소 — 대기 중이면 바로 canceled(걷을 것 없음) · �
   const rOut = await cancelAgentJobFor(runningId, appUser("alice", "memo"), w.deps);
   assert.equal(rOut.status, "running");
   assert.equal(rOut.cancel_requested, true);
+  await w.drain(0);
+  assert.deepEqual(notified, [q.id], "정리할 자원이 없는 작업도 한 번 종료를 알린다");
   assert.deepEqual(w.killed, []);
+  assert.deepEqual(w.revoked, []);
   await assert.rejects(cancelAgentJobFor(runningId, appUser("bob", "memo"), w.deps), httpErr(404));
 });
 
@@ -973,14 +993,168 @@ await t("R2 걷기를 10분 동안 못 하면 놓는다 — 영구 실패가 감
   assert.ok(w.revoked.includes(tokHash(id)));
 });
 
-await t("R3 사람 세션(`box-`) id 가 실린 끝난 행 — kill 을 보내지 않는다(토큰은 폐기하고 걷음으로 적는다)", async () => {
+await t("R3 작업의 것이 아닌 세션 id 가 실린 끝난 행 — kill 을 보내지 않는다(토큰은 폐기하고 걷음으로 적는다)", async () => {
   const w = world();
   const { id, boot } = await startedJob(w);
   await onBoot(id, boot, w.deps);
   const ended = (await w.deps.store.finishAgentJob(id, { status: "failed", error: "x" }))!;
-  assert.equal(await reapJob({ ...ended, session_id: "box-alice-1" }, w.deps), true);
+  assert.equal(await reapJob({ ...ended, session_id: "alice-main" }, w.deps), true);
   assert.deepEqual(w.killed, [], "사람 세션을 끄는 길이 열리면 안 된다");
   assert.ok(w.revoked.includes(tokHash(id)));
+  //  위탁의 판(box-)은 사람의 세션과 id 의 꼴이 같다 — 그 배선(seat)이 없는 곳에서는 끄지도, 걷음으로 적지도 않는다. 위탁의 실행에 이어진 작업인지는 closePane 이 본다(delegated-live.pg-test).
+  assert.equal(await reapJob({ ...ended, session_id: "box-alice-0a1b2c3d" }, w.deps), false);
+  assert.deepEqual(w.killed, []);
+});
+
+// ── #6830 위탁의 판(box-) ── 여기서는 적고 넘기는 것만 본다. 넘겨받은 쪽(접수 기록 · 실행)은 agent-runtime/delegated-live.pg-test 가 실제 DB 로 본다.
+interface Seat { said: unknown[]; ended: number[]; endThrows: boolean; keep: boolean; refuse: string | null }
+/** 위탁의 판이 자리를 잡은 작업 — 도는 중이면 콜백 비밀은 "cb" 다. cwd = 게이트웨이가 지켜보는 판이면 그 폴더. */
+function workWorld(status: "starting" | "running", cwd = "."): { w: World; id: number; seat: Seat; row: () => AgentJobRow } {
+  const w = world(), id = 77, seat: Seat = { said: [], ended: [], endThrows: false, keep: false, refuse: null }, at = new Date(1_000_000_000_000), run = status === "running";
+  w.rows.set(id, {
+    id, status, requester: "lively:alice", account_kind: "subscription", account_member: "alice", app_id: null, project_id: null, cwd, harness: "claude", model: null, label: "위탁 #5", prompt: "",
+    resume_conversation: null, resume_job_id: null, timeout_sec: 600, bare: false, homeless: false, session_id: "box-alice-0a1b2c3d", boot_hash: run ? null : hashJobSecret("bt"), fail_hash: hashJobSecret("bt"),
+    secret_hash: run ? hashJobSecret("cb") : null, mcp_token_hash: null, conversation_id: null, output_tail: "", result: null, exit_code: null, error: null, cancel_requested: false, cancel_reason: null,
+    attempts: 1, created_at: at, claimed_at: at, started_at: run ? at : null, last_tick_at: run ? at : null, ended_at: null, reaped: false,
+  } as AgentJobRow);
+  w.deps.seat = {
+    boot: async (job, said) => { seat.said.push([job.id, said]); return { id: job.id } as never; },
+    ended: async (n) => { seat.ended.push(n); if (seat.endThrows) throw new Error("db 가 잠깐 막혔다"); },
+    keeps: async () => seat.keep,
+    refusal: async () => seat.refuse,
+  };
+  return { w, id, seat, row: () => w.rows.get(id)! };
+}
+
+await t("K1 위탁의 첫 말 — 판이 알린 제 자리와 함께 그대로 넘긴다. 비밀이 틀리면 넘기지 않고, 작업의 신원(라이블리 토큰)은 만들지 않는다", async () => {
+  const { w, id, seat, row } = workWorld("starting");
+  await assert.rejects(onBoot(id, "틀린 비밀", w.deps, {}), httpErr(401));
+  assert.deepEqual(seat.said, []);
+  assert.deepEqual(await onBoot(id, "bt", w.deps, { task_dir: "/w/t" }), { id });
+  assert.deepEqual(seat.said, [[id, { task_dir: "/w/t" }]]);
+  assert.deepEqual(w.minted, [], "시킨 사람의 컴퓨터에서 그 사람의 설정으로 돈다");
+  assert.equal(row().status, "starting", "비밀을 쓰는 것은 넘겨받은 쪽의 한 거래다");
+});
+
+await t("K2 위탁의 결과 — 끝난 모양마다 상태를 적고 보고는 통째로 남긴다. 접수 기록은 곧바로 맞추고 판은 조금 뒤 걷는다", async () => {
+  for (const [work, status] of [[{ exit: 0 }, "done"], [{ exit: 3 }, "failed"], [{ exit: 0, stop: "stall" }, "failed"], [{ exit: 143, stop: "timeout" }, "timeout"], [{ exit: 143, stop: "canceled" }, "canceled"], [{}, "failed"]] as const) {
+    const { w, id, seat, row } = workWorld("running");
+    await onResult(id, "cb", { exit_code: 0, conversation_id: null, work }, w.deps);
+    assert.equal(row().status, status, JSON.stringify(work));
+    assert.equal((row().result as { work: { exit: number } }).work.exit, (work as { exit?: number }).exit ?? 1, "종료 코드를 못 읽었으면 실패다");
+    await w.drain(0);
+    assert.deepEqual([seat.ended, w.killed], [[id], []], "걷기는 아직이다");
+    await w.drain();
+    assert.deepEqual([w.killed, row().reaped], [["box-alice-0a1b2c3d"], true]);
+    await assert.rejects(onResult(id, "cb", { work }, w.deps), httpErr(410), "같은 보고가 또 오면 받지 않는다");
+  }
+});
+
+await t("K3 밖에서 닫힌 판 — 그 컴퓨터가 꺼지는 중인지 보려고 걷을 때까지 판정을 미룬다", async () => {
+  const { w, id, seat } = workWorld("running");
+  await onResult(id, "cb", { work: { exit: 143, stop: "closed" } }, w.deps);
+  await w.drain(0);
+  assert.deepEqual(seat.ended, []);
+  await w.drain();
+  assert.deepEqual(seat.ended, [id]);
+});
+
+await t("K4 접수 기록을 못 맞췄으면 걷지 않는다 — 다음 감시가 다시 한다. 실패한 판의 세션은 닫지 않고 걷음으로만 적는다", async () => {
+  const { w, id, seat, row } = workWorld("running");
+  seat.endThrows = seat.keep = true;
+  await onResult(id, "cb", { work: { exit: 1 } }, w.deps);
+  await w.drain(REAP_DELAY_MS - 1).catch(() => undefined);
+  await w.drain();
+  assert.equal(row().reaped, false, "걷음으로 적으면 다시 볼 사람이 없다");
+  seat.endThrows = false;
+  w.setNow(+row().ended_at! + REAP_DELAY_MS);
+  assert.equal((await sweepAgentJobs(w.deps)).reaped, 1);
+  assert.deepEqual([w.killed, row().reaped], [[], true]);
+});
+
+await t("K5 위탁의 감시 — 뜨는 중이면 오래 걸려도 두고(저장소를 받는 중), 도는 판이 조용하면 «답이 끊김» 으로 끝낸다. 상한 안이면 둔다", async () => {
+  const a = workWorld("starting");
+  a.w.setNow(1_000_000_000_000 + 3_600_000);
+  await sweepAgentJobs(a.w.deps);
+  assert.equal(a.row().status, "starting");
+  const { w, seat, id, row } = workWorld("running");
+  w.setNow(1_000_000_000_000 + w.policy.silent_sec * 1000);
+  await sweepAgentJobs(w.deps);
+  assert.equal(row().status, "running", "정확히 상한이면 아직이다");
+  w.setNow(1_000_000_000_000 + w.policy.silent_sec * 1000 + 1);
+  await sweepAgentJobs(w.deps);
+  assert.deepEqual([row().status, row().result, seat.ended], ["failed", { lost: true }, [id]]);
+  //  시간 상한을 넘긴 판은 답이 끊긴 것이 아니다 — 다시 돌리지 않는다.
+  const c = workWorld("running");
+  c.w.setNow(1_000_000_000_000 + 3_600_000);
+  c.row().last_tick_at = new Date(1_000_000_000_000 + 3_600_000);
+  await sweepAgentJobs(c.w.deps);
+  assert.deepEqual([c.row().status, c.row().result], ["timeout", null]);
+});
+
+await t("K6 시킨 사람이 비활성이 되면 멈춘다 — 앱 · 실행 계정의 판정은 쓰지 않는다", async () => {
+  const { w, seat, row } = workWorld("running");
+  w.inactive.add("alice");
+  await sweepAgentJobs(w.deps);
+  assert.equal(row().cancel_requested, false);
+  seat.refuse = "시킨 사람이 활성 구성원이 아닙니다";
+  await sweepAgentJobs(w.deps);
+  assert.deepEqual([row().cancel_requested, row().cancel_reason], [true, stoppedReason(seat.refuse)]);
+});
+
+await t("K7 뜨지 못한 판 — 다시 띄워도 되는지와 답이 끊긴 것인지를 함께 적는다", async () => {
+  for (const [status, body, mark] of [
+    ["starting", { stage: "prepare", status: 401, message: "저장소 인증 실패" }, { unlaunched: { code: "spawn_error", fatal: true } }],
+    ["starting", { stage: "prepare", status: 502, message: "받지 못함" }, { unlaunched: { code: "spawn_error" } }],
+    ["starting", { stage: "prepare", status: 0, message: "tmux 없음" }, { unlaunched: { code: "spawn_error" } }],
+    ["running", { stage: "boot", status: 401, message: "답을 못 받음" }, { lost: true }],
+    ["running", { stage: "runner", status: 0, message: "본체가 뜨지 못함" }, {}],
+  ] as const) {
+    const { w, id, seat, row } = workWorld(status);
+    await onBootFailed(id, "bt", body, w.deps);
+    assert.deepEqual([row().status, row().result], ["failed", mark], JSON.stringify(body));
+    await w.drain(0);
+    assert.deepEqual(seat.ended, [id]);
+  }
+  //  작업 컨테이너의 판에는 적지 않는다(종전 그대로).
+  const w = world(), { id, boot } = await startedJob(w);
+  await onBootFailed(id, boot, { stage: "boot", status: 500, message: "x" }, w.deps);
+  assert.equal(w.rows.get(id)!.result, null);
+});
+
+await t("K8 게이트웨이가 지켜보는 판 — 말이 없어도, 시간 상한을 넘겨도 감시가 끝내지 않는다(지켜보는 쪽이 본다). 시킨 사람이 비활성이 되면 멈추라고 한다", async () => {
+  for (const status of ["starting", "running"] as const) {
+    const { w, seat, row } = workWorld(status, "/var/lib/lvly/tasks/acme/5-a1/out");
+    w.setNow(1_000_000_000_000 + 3_600_000);
+    assert.deepEqual([(await sweepAgentJobs(w.deps)).ended, row().status, seat.ended, w.killed], [0, status, [], []]);
+    seat.refuse = "시킨 사람이 활성 구성원이 아닙니다";
+    await sweepAgentJobs(w.deps);
+    assert.deepEqual([row().status, row().cancel_requested], [status, status === "running"], "뜨는 중이면 떴는지부터 확인한다");
+  }
+});
+
+await t("K9 멈추라고 할 때 — 지켜보는 판은 뜨는 중에도 표시만 한다(뒤늦게 뜬 판을 아무도 보지 않게 되지 않도록). 스스로 말하는 판은 그 자리에서 끝낸다", async () => {
+  const box = workWorld("starting", "/var/lib/lvly/tasks/acme/5-a1/out"), own = workWorld("starting");
+  assert.equal((await stopAgentJob(box.id, null, box.w.deps))?.cancel_requested, true);
+  assert.deepEqual([box.row().status, box.seat.ended], ["starting", []]);
+  await stopAgentJob(own.id, null, own.w.deps);
+  assert.deepEqual([own.row().status, own.seat.ended], ["canceled", [own.id]]);
+});
+
+await t("K10 끝난 모양을 적는다 — 종료 코드를 모르면 실패다. 이미 끝난 작업이면 바꾸지 않는다", async () => {
+  const work = { exit: 0, stop: null, summary: "끝", failure: "", said: "", conversation: null, error: "", metrics: null, tz: "UTC" } as const;
+  for (const [over, status, error] of [
+    [{}, "done", null], [{ exit: null }, "failed", "exit=?"], [{ exit: 3 }, "failed", "exit=3"], [{ exit: null, stop: "timeout" }, "timeout", "exit=? (timeout)"],
+    [{ exit: 0, stop: "canceled" }, "canceled", "exit=0 (canceled)"], [{ exit: null, stop: "stall" }, "failed", "exit=? (stall)"],
+  ] as const) {
+    const { w, id, row } = workWorld("running", "/var/lib/lvly/tasks/acme/5-a1/out"), said = { ...work, ...over };
+    assert.ok(await endWork(id, said, w.deps));
+    assert.deepEqual([row().status, row().error, row().result], [status, error, { work: said }], JSON.stringify(over));
+    assert.equal(await endWork(id, { ...work, summary: "또" }, w.deps), null);
+    assert.deepEqual(row().result, { work: said });
+  }
+  const early = workWorld("starting", "/var/lib/lvly/tasks/acme/5-a1/out");
+  assert.equal(await endWork(early.id, work, early.w.deps), null, "뜬 것으로 적기 전이다");
 });
 
 await t("R4 토큰 폐기 실패 — 걷음으로 적지 않는다(다음 감시가 다시 폐기한다)", async () => {
@@ -2225,6 +2399,91 @@ await t("LT3 ★ 토큰만 빌린 작업에는 계정 주인의 id 를 싣지 �
 await t("LT4 ★ 토큰을 기다리는 판에는 새 말을 주지 않는다 — 지금 넣으면 그 말의 턴도 실패한다. 읽은 말은 그대로 받는다", async () => {
   const asked: Array<{ read: number[]; take: boolean }> = []; const { id, job, d } = await bootedWith({}, { conversation: { is: async () => false, kit: async () => ({ files: [], hooks: null, browser: null }), tick: async (_id, x) => { asked.push({ read: x.read, take: x.take }); return x.take ? [{ id: 9, text: "추가" }] : []; } } });
   assert.deepEqual(await onTick(id, job.secret, { live: true, read: [3], hold: true }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true }, d), { cancel: false, inputs: [{ id: 9, text: "추가" }] }); assert.deepEqual(asked, [{ read: [3], take: false }, { read: [], take: true }]);
+});
+
+await t("일반 작업에도 시작 안내를 한 번 전달하고, 세션을 만들지 않고 요청자에게만 수신 이력을 돌려준다", async () => {
+  const { defaultGuide } = await import("../agent-runtime/guidance.js");
+  const guide = defaultGuide(true);
+  const records: Array<{ id:number; report:any }> = [];
+  const standalone: NonNullable<AgentJobDeps["standalone"]> = {
+    guide: async () => guide,
+    prepared: async (id, report) => { records.push({ id, report }); },
+    read: async id => records.find(r=>r.id===id)?.report ?? null,
+  };
+  const regular = await bootedWith({ appId:null, accountMember:"alice", sharedSeat:false, projectId:42, prompt:"개인부탁", homeless:false }, { standalone });
+  assert.ok(regular.job.system?.includes(guide.common));
+  assert.ok(regular.job.system?.includes(guide.purposes.manual));
+  assert.ok(!regular.job.argv.includes("--setting-sources"), "웍스 안내만 추가할 때 폴더 설정을 그대로 쓴다");
+  assert.equal(regular.job.prompt, "개인부탁");
+  const first = records.pop()!.report;
+  assert.equal(first.identity, "member");
+  assert.equal(first.purpose, "manual");
+  assert.equal(first.decisions[62][0], "request");
+  assert.equal(Object.keys(first.decisions).length, 120);
+  assert.doesNotMatch(JSON.stringify(first),/개인부탁|alice|work\/|앞선 대화/);
+  const app = await bootedWith({ prompt:"내부 접수", timeoutSec:481 }, { standalone, jobMcpOnly:async()=>true,
+    jobToolAllowlist:async()=>["crm.read","crm.edit"], jobDeniedTools:async()=>["crm.edit"], jobSystem:async()=>guide.common });
+  assert.equal(app.job.system!.split(guide.common).length, 2,"이미 받은 문구를 거듭 싣지 않는다");
+  assert.ok(app.job.system!.includes(guide.purposes.app));
+  assert.equal(app.job.argv[app.job.argv.indexOf("--setting-sources")+1],"user");
+  const receipt = records.at(-1)!.report;
+  assert.equal(receipt.identity, "app");
+  assert.equal(receipt.timeoutSec, 481);
+  assert.equal(receipt.tool_limit, 1);
+  assert.equal(receipt.mcp_only, true);
+  assert.equal(receipt.received, undefined);
+  assert.equal(receipt.excluded[0]?.reason,"duplicate");
+  assert.doesNotMatch(JSON.stringify(receipt),/crm|boss|alice|내부 접수|확인한 사실/);
+  assert.deepEqual((await getAgentJobFor(app.id,appUser("alice","crm"),app.d)).settings, receipt);
+  const bare = await bootedWith({ bare:true }, { standalone, jobSystem: async()=> "지정한 형식만 답함" });
+  assert.equal(bare.job.system, "지정한 형식만 답함");
+  assert.equal(bare.job.mcp, null);
+  assert.equal(records.at(-1)!.report.applied.tools, 0);
+  assert.equal(records.at(-1)!.report.excluded[0].reason, "single_call");
+  await bootedWith({}, { standalone, conversation: { is:async()=>true, kit:async()=>({files:[],hooks:null,browser:null}), tick:async()=>[] } });
+  assert.equal(records.length, 2,"구간이 있는 업무를 따로 기록하지 않는다");
+});
+
+await t("실행 이력은 판에 보낸 자산만 센다. 파일·훅 원문과 공통 실행기는 기록하지 않는다", async () => {
+  const sent: unknown[] = [];
+  const received: number[] = [];
+  const conversation: NonNullable<AgentJobDeps["conversation"]> = {
+    is: async () => true, tick: async () => [],
+    kit: async () => ({
+      files: ["skills/a/SKILL.md", "skills/b/SKILL.md", "skills/a/example.md", "commands/c.md", "agents/d.md",
+        "hooks/one.mjs", "hooks/runner.mjs"].map(path => ({ path, text: "지시문 원문" })),
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "실행 원문" }] }] }, browser: null, left: ["빠진 훅"],
+    }),
+    prepared: async (id, data) => { sent.push({ id, data }); },
+    received: async id => { received.push(id); },
+  };
+  const a = await bootedWith({ timeoutSec: 480 }, {
+    conversation, mintMcpToken: async () => ({ token: "mock", tokenHash: "hash", toolCount: 3 }),
+  });
+  assert.equal(a.job.timeoutMs, 480000);
+  assert.deepEqual(sent, [{ id: a.id, data: { harness: "claude", timeoutSec: 480,
+    applied: { skills: 2, commands: 1, subagents: 1, hooks: 1, tools: 3 } } }]);
+  await assert.rejects(onTick(a.id, "틀린 응답", {}, a.d), httpErr(401));
+  assert.deepEqual(received, [], "실행기가 준비 응답을 받았다는 증거가 없다");
+  await onTick(a.id, a.job.secret, {}, a.d);
+  await onTick(a.id, a.job.secret, {}, a.d);
+  assert.deepEqual(received, [a.id], "처음으로 인증을 통과한 박동을 기록한다");
+  await bootedWith({}, { conversation: { ...conversation, is: async () => false } });
+  await assert.rejects(bootedWith({}, { conversation, jobEnv: async () => { throw Error("준비 실패"); } }), httpErr(410));
+  assert.equal(sent.length, 1, "실패한 준비나 별도 앱 작업을 대화 실행에 넣지 않는다");
+  const b = await bootedWith({}, { conversation: { ...conversation, prepared: async () => { throw Error("이력 기록 실패"); } } });
+  assert.equal(b.job.timeoutMs, 600000, "이력 쓰기 실패로 승인된 작업을 중단하지 않는다");
+  await onResult(b.id, b.job.secret, { exit_code: 0, result: { text: "끝" } }, b.d);
+  assert.deepEqual(received, [a.id, b.id], "첫 박동 전 끝나는 작업은 인증된 결과로 확인한다");
+  let attempts = 0;
+  const c = await bootedWith({}, { conversation: { ...conversation, received: async () => {
+    if (++attempts === 1) throw Error("일시 장애");
+  } } });
+  await onTick(c.id, c.job.secret, {}, c.d);
+  await onTick(c.id, c.job.secret, {}, c.d);
+  assert.equal(attempts, 1, "박동마다 저장을 시도하지 않는다");
+  await onResult(c.id, c.job.secret, { exit_code: 0, result: { text: "끝" } }, c.d);
+  assert.equal(attempts, 2, "처음에 기록하지 못한 경우 결과 보고로 복구한다");
 });
 
 console.log(`# ${pass} pass`);

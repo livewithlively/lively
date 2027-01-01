@@ -12,13 +12,15 @@
 //  (여기서 fail_streak 를 같이 올리지 않는 이유: 그 카운터의 리셋이 접수 ok 에 걸려 있어, 한쪽만 고치면
 //   «올렸다 지웠다» 가 반복된다. 고치려면 브레이커의 입력 자체를 바꿔야 하고 그건 별개 작업이다.)
 //
-// 어디서 부르나 — **task-store.markFinished**(org_task 를 종결로 바꾸는 유일한 자리)에서 부른다.
+// 어디서 부르나 — **task-store.afterClosed**(org_task 를 종결로 바꾸는 유일한 문장 closeTask 의 뒤)에서 부른다.
 //  종결 경로가 여럿이라(정상 종료·타임아웃·무출력 stall·노드 유실·자격 없음·대기시간 초과) 그 중 하나를
-//  고르면 반드시 새는데, 그것들이 공통으로 지나는 병목이 markFinished 다.
-//  검증: `grep -rn "UPDATE org_task SET status" src` 가 done/failed 를 쓰는 문장은 markFinished 하나다.
+//  고르면 반드시 새는데, 그것들이 공통으로 지나는 병목이 closeTask 와 afterClosed 다.
+//  검증: `grep -rn "UPDATE org_task SET status" src` 가 done/failed 를 쓰는 문장은 closeTask 하나다.
 //  (canceled 로 닫는 두 문장은 일부러 뺀다 — 사람이 취소한 것이고, 자격 실패 취소는 그 경로가 크론을
 //   이미 멈추고 따로 알린다: node/auth-failure-response.ts.)
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 
 /**
  * 위탁의 `requester_session` 에서 크론 잡 id 를 뽑는다(순수). 크론 유래가 아니면 null.
@@ -81,7 +83,7 @@ export function buildCronFeedbackUpdate(o: {
              SET last_status=$2,
                  last_summary=COALESCE(last_summary,'{}'::jsonb) || $3::jsonb,
                  updated_at=now()
-           WHERE id=$1
+           WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
              AND ((last_summary->>'task_id') IS NULL OR (last_summary->>'task_id')::bigint <= $4)`,
     params: [o.jobId, cronStatusOf(o.ok), JSON.stringify(patch), o.taskId],
   };
@@ -93,7 +95,7 @@ export async function recordCronTaskOutcome(o: {
 }): Promise<void> {
   const { sql, params } = buildCronFeedbackUpdate(o);
   try {
-    await itemsPool.query(sql, params);
+    await dataStores.agents(itemsPool).query(sql, params);
   } catch { /* 표 부재·권한 등 — 되먹임은 관측일 뿐이라 위탁 종결을 깨뜨리지 않는다 */ }
 }
 
@@ -107,7 +109,7 @@ export function buildCronNodeActionUpdate(o: { jobId: string; taskId: number; no
     sql: `UPDATE org_cron
              SET last_summary=COALESCE(last_summary,'{}'::jsonb) || $2::jsonb,
                  updated_at=now()
-           WHERE id=$1
+           WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
              AND ((last_summary->>'task_id') IS NULL OR (last_summary->>'task_id')::bigint <= $3)`,
     params: [o.jobId, JSON.stringify({ node_action: o.nodeAction }), o.taskId],
   };
@@ -116,5 +118,5 @@ export function buildCronNodeActionUpdate(o: { jobId: string; taskId: number; no
 /** 노드 작업 수치 되먹임. 던지지 않는다. */
 export async function recordCronNodeAction(o: { jobId: string; taskId: number; nodeAction: Record<string, unknown> }): Promise<void> {
   const { sql, params } = buildCronNodeActionUpdate(o);
-  try { await itemsPool.query(sql, params); } catch { /* 관측일 뿐 */ }
+  try { await dataStores.agents(itemsPool).query(sql, params); } catch { /* 관측일 뿐 */ }
 }

@@ -3,10 +3,13 @@
 //   (org_app 저널 + component 조인은 원자적이어야 한다 — 반쯤 기록된 조인을 스폰이 읽으면 안 된다). 반면
 //   실제 전개 대상(org_harness_asset·org_tool 등)은 autocommit 스토어라 같은 tx 에 못 들어간다 → 그래서
 //   저널이 원자성을 대체한다(component 선기록 → 전개 → 실패 시 보상). mintToken 과 같은 client-옵션 패턴.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
-import { itemsPool } from "../../db/client.js";
+import { packageOf } from "../../apps/product-keys.js";
+import { itemsPool, withTx } from "../../db/client.js";
 import { currentTenant } from "../tenant-context.js";
 import { audit, type WriteCtx } from "./audit.js";
+import { logAppPermission } from "./app-permission-log.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { mergeOrgGrant, parseOrgGrant, type OrgGrant } from "../../apps/grant.js";
 
@@ -104,7 +107,9 @@ const APP_INSTALL_LOCK_POLL_MS = 250;
 
 /** 락 키 — 테넌트 컨텍스트가 있으면 그 테넌트로 좁힌다. 컨텍스트 밖(단일 테넌트·부팅)은 종전처럼 앱 id 만. */
 export function appInstallLockKey(appId: string, tenantId: string | null | undefined = currentTenant()?.id): string {
-  return tenantId ? `app-install:${tenantId}:${appId}` : `app-install:${appId}`;
+  // 같은 제품의 설정 변경과 화면 갱신은 같은 잠금을 사용한다. 동의·기록 키는 바꾸지 않는다.
+  const owner = packageOf({ kind: "builtin", id: appId })?.key ?? appId;
+  return tenantId ? `app-install:${tenantId}:${owner}` : `app-install:${owner}`;
 }
 
 export async function withAppInstallLock<T>(appId: string, fn: () => Promise<T>,
@@ -143,7 +148,7 @@ export async function upsertApp(
 ): Promise<OrgApp> {
   const exec: Q = client ?? itemsPool;
   const before = await getApp(a.id, client);
-  const r = await exec.query(
+  const r = await dataStores.apps(exec).query(
     `INSERT INTO org_app(id,title,version,manifest,source,content_hash,status,enabled,installed_by,installed_at,updated_at,updated_by)
        VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6,COALESCE($7,'installing'),COALESCE($8,true),$9,now(),now(),$9)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -173,6 +178,17 @@ export async function getAppsByIds(ids: readonly string[]): Promise<OrgApp[]> {
   return r.rows.map(rowToApp);
 }
 
+// 승인 화면을 연 뒤 같은 버전을 다시 설치한 경우도 구분한다. Date 변환 전에 마이크로초까지
+// 읽어 권한과 설치 판을 한 행에서 대조한다. 잠금은 승인이나 호출 규칙을 저장할 때만 건다.
+export async function appInstallations(ids?: readonly string[], options?: {client: pg.PoolClient; lock?: boolean}) {
+  if (ids && !ids.length) return [];
+  const exec: Q = options?.client ?? itemsPool;
+  const r = await exec.query(`SELECT *, extract(epoch FROM installed_at)::text AS installation
+    FROM org_app WHERE ($1::text[] IS NULL OR id = ANY($1::text[]))
+    ORDER BY installed_at DESC, id${options?.lock ? " FOR SHARE" : ""}`, [ids ? [...ids] : null]);
+  return r.rows.map(row => ({ ...rowToApp(row), installation: String(row.installation) }));
+}
+
 export async function listApps(): Promise<OrgApp[]> {
   const r = await itemsPool.query(`SELECT * FROM org_app ORDER BY installed_at DESC`);
   return r.rows.map(rowToApp);
@@ -180,12 +196,12 @@ export async function listApps(): Promise<OrgApp[]> {
 
 export async function setAppStatus(id: string, status: AppStatus, ctx: WriteCtx = {}, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(`UPDATE org_app SET status=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, status, ctx.actor ?? null]);
+  await dataStores.apps(exec).query(`UPDATE org_app SET status=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, status, ctx.actor ?? null]);
 }
 
 export async function setAppEnabled(id: string, enabled: boolean, ctx: WriteCtx = {}): Promise<void> {
   const before = await getApp(id);
-  await itemsPool.query(`UPDATE org_app SET enabled=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, enabled, ctx.actor ?? null]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET enabled=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, enabled, ctx.actor ?? null]);
   await audit("org_app", id, "update", before, { ...before, enabled }, ctx.actor, ctx.source);
 }
 
@@ -194,7 +210,7 @@ export async function setAppEditPolicy(id: string, mode: AppEditMode, members: s
   const before = await getApp(id);
   if (!before) return null;
   const list = mode === "members" ? [...new Set(members.map((m) => String(m).trim()).filter(Boolean))] : [];
-  await itemsPool.query(`UPDATE org_app SET edit_mode=$2, edit_members=$3::jsonb, updated_at=now(), updated_by=$4 WHERE id=$1`,
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET edit_mode=$2, edit_members=$3::jsonb, updated_at=now(), updated_by=$4 WHERE id=$1`,
     [id, mode, JSON.stringify(list), ctx.actor ?? null]);
   const after = await getApp(id);
   await audit("org_app", id, "update", before, after, ctx.actor, ctx.source);
@@ -205,7 +221,7 @@ export async function setAppEditPolicy(id: string, mode: AppEditMode, members: s
 export async function setAppFolderLimit(id: string, limitGb: number | null, ctx: WriteCtx = {}): Promise<OrgApp | null> {
   const before = await getApp(id);
   if (!before) return null;
-  await itemsPool.query(`UPDATE org_app SET folder_limit_gb=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, limitGb, ctx.actor ?? null]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET folder_limit_gb=$2, updated_at=now(), updated_by=$3 WHERE id=$1`, [id, limitGb, ctx.actor ?? null]);
   const after = await getApp(id);
   await audit("org_app", id, "update", before, after, ctx.actor, ctx.source);
   return after;
@@ -224,7 +240,7 @@ export async function listAppFolderLimits(): Promise<Array<{ app_id: string; lim
 export async function deleteApp(id: string, ctx: WriteCtx = {}, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
   const before = await getApp(id, client);
-  await exec.query(`DELETE FROM org_app WHERE id=$1`, [id]);
+  await dataStores.apps(exec).query(`DELETE FROM org_app WHERE id=$1`, [id]);
   await audit("org_app", id, "delete", before, null, ctx.actor, ctx.source, client);
 }
 
@@ -232,7 +248,7 @@ export async function deleteApp(id: string, ctx: WriteCtx = {}, client?: pg.Pool
 
 export async function addComponent(appId: string, kind: string, ref: string, origName: string | null, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(
+  await dataStores.apps(exec).query(
     // ON CONFLICT 타깃은 tenant_id 를 포함한다 — ensureTenantColumn 이 PK 를 (tenant_id, app_id, kind, ref)로
     //  재작성하므로(tenant-column.ts), (app_id,kind,ref)만으로는 매칭되는 제약이 없어 42P10 이 난다(org_app 의
     //  ON CONFLICT (tenant_id,id) 와 동일 규약). tenant_id 는 컬럼 DEFAULT 로 채워지므로 VALUES 엔 안 싣는다.
@@ -244,7 +260,7 @@ export async function addComponent(appId: string, kind: string, ref: string, ori
 
 export async function removeComponent(appId: string, kind: string, ref: string, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(`DELETE FROM org_app_component WHERE app_id=$1 AND kind=$2 AND ref=$3`, [appId, kind, ref]);
+  await dataStores.apps(exec).query(`DELETE FROM org_app_component WHERE app_id=$1 AND kind=$2 AND ref=$3`, [appId, kind, ref]);
 }
 
 export async function listComponents(appId: string, client?: pg.PoolClient): Promise<AppComponentRow[]> {
@@ -271,7 +287,7 @@ export async function upsertUiAsset(
   appId: string, a: { page_key: string; kind: "page" | "widget"; title: string; html: string }, contentHash: string | null, client?: pg.PoolClient,
 ): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(
+  await dataStores.apps(exec).query(
     // ON CONFLICT 타깃에 tenant_id 포함(ensureTenantColumn 이 PK 를 (tenant_id,app_id,page_key)로 재작성 — org_app_component 규약과 동일).
     `INSERT INTO org_app_ui_asset(app_id,page_key,kind,title,html,content_hash,updated_at)
        VALUES($1,$2,$3,$4,$5,$6,now())
@@ -300,8 +316,8 @@ export async function getUiAsset(appId: string, pageKey: string): Promise<AppUiA
 /** keep 에 없는 UI 자산을 제거(업데이트 diff — 더 이상 선언 안 하는 페이지). client 주면 그 tx 에서. */
 export async function pruneUiAssets(appId: string, keep: string[], client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  if (keep.length === 0) { await exec.query(`DELETE FROM org_app_ui_asset WHERE app_id=$1`, [appId]); return; }
-  await exec.query(`DELETE FROM org_app_ui_asset WHERE app_id=$1 AND page_key <> ALL($2::text[])`, [appId, keep]);
+  if (keep.length === 0) { await dataStores.apps(exec).query(`DELETE FROM org_app_ui_asset WHERE app_id=$1`, [appId]); return; }
+  await dataStores.apps(exec).query(`DELETE FROM org_app_ui_asset WHERE app_id=$1 AND page_key <> ALL($2::text[])`, [appId, keep]);
 }
 
 /** 이 앱의 UI 자산 전부(html 포함) — 판으로 떠 두거나 패키지 파일을 재구성할 때(#4600). */
@@ -351,7 +367,7 @@ export async function insertAppVersion(
   v: { origin: AppVersionOrigin; version: string; manifest: unknown; files: unknown[]; content_hash: string | null; note: string | null; saved_by: string | null; saved_for?: string | null } & Partial<AppVersionBundleWrite>,
 ): Promise<number> {
   //  #4481 — bundle 을 주면 파일 목록이 정본이고 files 는 옛 코어 호환 사본이다(apps/app-version-files.ts recordVersion 만 이 길로 쓴다).
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_version(app_id, version_no, origin, version, manifest, files, content_hash, note, saved_by, saved_at, bundle, bundle_store, bundle_bytes, bundle_at, saved_for)
        SELECT $1, COALESCE(MAX(version_no), 0) + 1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, now(), $9::jsonb, $10, $11, CASE WHEN $9::jsonb IS NULL THEN NULL ELSE now() END, $12
          FROM org_app_version WHERE app_id = $1
@@ -372,7 +388,7 @@ export async function refreshOriginVersion(
   appId: string, versionNo: number,
   v: { version: string; manifest: unknown; files: unknown[]; content_hash: string | null; note: string | null } & Partial<AppVersionBundleWrite>,
 ): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_version SET version=$3, manifest=$4::jsonb, files=$5::jsonb, content_hash=$6, note=$7, saved_at=now(),
             bundle=$8::jsonb, bundle_store=$9, bundle_bytes=$10, bundle_at=CASE WHEN $8::jsonb IS NULL THEN NULL ELSE now() END
       WHERE app_id=$1 AND version_no=$2 AND origin='builtin'`,
@@ -432,7 +448,7 @@ export async function listLegacyVersions(limit: number): Promise<AppVersionRow[]
 
 /** 옛 판에 파일 목록을 단다(files 는 그대로 둔다 — 호환 사본이 된다). 그 사이 누가 먼저 달았으면 false. */
 export async function setLegacyVersionBundle(appId: string, versionNo: number, w: AppVersionBundleWrite): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_version SET bundle=$3::jsonb, bundle_store=$4, bundle_bytes=$5, bundle_at=now() WHERE app_id=$1 AND version_no=$2 AND bundle IS NULL`,
     [appId, versionNo, JSON.stringify(w.bundle), w.bundle_store, w.bundle_bytes]);
   return (r.rowCount ?? 0) > 0;
@@ -440,7 +456,7 @@ export async function setLegacyVersionBundle(appId: string, versionNo: number, w
 
 /** 파일 목록을 단 지 days 일이 지난 판의 옛 코어 호환 사본(files)을 비운다. 반환 = 비운 판 수. */
 export async function purgeCompatCopies(days: number, limit = 500): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_version SET files='[]'::jsonb
       WHERE (app_id, version_no) IN (SELECT app_id, version_no FROM org_app_version
                                       WHERE bundle IS NOT NULL AND bundle_at < now() - make_interval(days => $1) AND files <> '[]'::jsonb LIMIT $2)`,
@@ -457,7 +473,7 @@ export async function compatBytesTotal(): Promise<number> {
 /** 판 여럿 삭제(보관 수 넘긴 구성원 판). 비면 아무것도 안 한다. */
 export async function deleteAppVersions(appId: string, versionNos: number[]): Promise<void> {
   if (!versionNos.length) return;
-  await itemsPool.query(`DELETE FROM org_app_version WHERE app_id=$1 AND version_no = ANY($2::int[])`, [appId, versionNos]);
+  await dataStores.apps(itemsPool).query(`DELETE FROM org_app_version WHERE app_id=$1 AND version_no = ANY($2::int[])`, [appId, versionNos]);
 }
 
 /** 워크스페이스 전체 판 묶음(files)의 바이트 합 — 총량 상한 판정(#4600 7d). RLS 가 이 테넌트 행만 센다. */
@@ -481,23 +497,23 @@ export async function listMemberVersionsOldestFirst(): Promise<Array<{ app_id: s
 /** 이 앱의 판 이력 전부 삭제 — 앱 제거 때(빌트인은 제거가 막혀 있어 거의 안 불린다). */
 export async function pruneAllAppVersions(appId: string, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(`DELETE FROM org_app_version WHERE app_id=$1`, [appId]);
+  await dataStores.apps(exec).query(`DELETE FROM org_app_version WHERE app_id=$1`, [appId]);
 }
 
 /** 패키지 폴더에 실린 릴리스 판 번호를 적는다(시더). 같은 값이면 쓰지 않는다 — 부팅마다 updated_at 을 흔들지 않게. */
 export async function setAppBuiltinVersion(appId: string, version: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app SET builtin_version=$2 WHERE id=$1 AND builtin_version IS DISTINCT FROM $2`, [appId, version]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET builtin_version=$2 WHERE id=$1 AND builtin_version IS DISTINCT FROM $2`, [appId, version]);
 }
 
 /** 지금 서빙 중인 상태가 어느 판인가. null = 모름(판 밖의 상태). */
 export async function setAppCurrentVersion(appId: string, versionNo: number | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app SET current_version_no=$2 WHERE id=$1`, [appId, versionNo]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET current_version_no=$2 WHERE id=$1`, [appId, versionNo]);
 }
 
 /** 판 1건의 머리(파일 제외 — 목록·공개 판 대조용). 없으면 null. */
 export interface AppVersionHead extends AppVersionMeta { manifest: unknown }
-export async function getAppVersionHead(appId: string, versionNo: number): Promise<AppVersionHead | null> {
-  const r = await itemsPool.query(
+export async function getAppVersionHead(appId: string, versionNo: number, client?: pg.PoolClient): Promise<AppVersionHead | null> {
+  const r = await (client ?? itemsPool).query(
     `SELECT app_id, version_no, origin, version, content_hash, note, saved_by, saved_for, saved_at, manifest FROM org_app_version WHERE app_id=$1 AND version_no=$2`,
     [appId, versionNo]);
   const x = r.rows[0];
@@ -537,7 +553,7 @@ export async function reserveDraftApp(
   ctx: WriteCtx = {},
 ): Promise<boolean> {
   const manifest = { id: a.id, title: a.title, version: "0.0.0" };
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app(id, title, version, manifest, source, content_hash, status, enabled, installed_by, installed_at, updated_at, updated_by,
                          visibility, made_by, owner_member, build_session, origin_app_id)
        VALUES($1, $2, '0.0.0', $3::jsonb, '{"kind":"inline"}'::jsonb, NULL, 'active', true, $4, now(), now(), $4,
@@ -555,7 +571,7 @@ export async function reserveDraftApp(
  *  ⚠ 앱 행을 지우는 입구다 — 앱 폴더도 같이 옮겨야 하므로 직접 부르지 말고 apps/remove-run.dropEmptyDraft 를 부른다(#4778).
  */
 export async function dropEmptyDraftApp(appId: string): Promise<boolean> {
-  const r = await itemsPool.query(`DELETE FROM org_app WHERE id=$1 AND content_hash IS NULL AND current_version_no IS NULL`, [appId]);
+  const r = await dataStores.apps(itemsPool).query(`DELETE FROM org_app WHERE id=$1 AND content_hash IS NULL AND current_version_no IS NULL`, [appId]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -564,7 +580,7 @@ export async function dropEmptyDraftApp(appId: string): Promise<boolean> {
  *  ⚠ 앱 행을 지우는 입구다 — 직접 부르지 말고 apps/remove-run.dropStaleDrafts 를 부른다(#4778 — 앱 폴더도 같이 옮긴다).
  */
 export async function dropStaleEmptyDrafts(owner: string, days = 3): Promise<string[]> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `DELETE FROM org_app WHERE owner_member=$1 AND visibility='me' AND content_hash IS NULL AND current_version_no IS NULL
         AND installed_at < now() - make_interval(days => $2::int)
      RETURNING id`, [owner, days]);
@@ -579,30 +595,30 @@ export async function findAppsByBuildSession(sessionId: string): Promise<OrgApp[
 
 /** 이 앱을 만드는(고치는) 세션을 바꾼다 — 책임자가 새 만들기 세션을 열었을 때(앱빌더 「고치기」). */
 export async function setAppBuildSession(appId: string, sessionId: string | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app SET build_session=$2 WHERE id=$1`, [appId, sessionId]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET build_session=$2 WHERE id=$1`, [appId, sessionId]);
 }
 
 /** 관리자 설치(org_app_install)로 새로 생긴 앱 — 만든 사람·책임자가 비었으면 설치한 사람으로(빈 칸만 채운다). */
 export async function stampAppCreatorIfMissing(appId: string, member: string, owner = member): Promise<void> {
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `UPDATE org_app SET made_by=COALESCE(made_by,$2), owner_member=CASE WHEN made_by IS NULL THEN $3 ELSE owner_member END WHERE id=$1`,
     [appId, member, owner]);
 }
 
 /** 초안 표식 — 설치된 상태가 공개 판과 다를 때 그 초안을 만든 사람(null = 초안 없음). */
 export async function setAppDraftBy(appId: string, member: string | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app SET draft_by=$2 WHERE id=$1`, [appId, member]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET draft_by=$2 WHERE id=$1`, [appId, member]);
 }
 
 /** 공개 판을 판 행에 못 박는다(초안이 생기기 직전) — 공개 상태·시각은 그대로, 가리키는 번호만. */
 export async function setAppPublishedPointer(appId: string, versionNo: number | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app SET published_version_no=$2 WHERE id=$1`, [appId, versionNo]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app SET published_version_no=$2 WHERE id=$1`, [appId, versionNo]);
 }
 
 /** 「공개하기」 — 이 판을 모두가 보는 판으로. 초안 표식은 걷힌다(설치된 상태 = 공개 판). */
 export async function markAppPublished(appId: string, versionNo: number | null, by: string, ctx: WriteCtx = {}): Promise<OrgApp | null> {
   const before = await getApp(appId);
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app SET visibility='all', published_version_no=$2, published_at=now(), published_by=$3, draft_by=NULL,
                         updated_at=now(), updated_by=$3
       WHERE id=$1 RETURNING *`, [appId, versionNo, by]);
@@ -614,7 +630,7 @@ export async function markAppPublished(appId: string, versionNo: number | null, 
 /** 「나만」 으로 되돌리기(공개 취소) — 다시 책임자만 보는 앱으로. 공개 판 포인터·초안 표식은 걷는다(나만 보는 앱엔 판이 하나다 — 설치된 상태). */
 export async function markAppPrivate(appId: string, ctx: WriteCtx = {}): Promise<OrgApp | null> {
   const before = await getApp(appId);
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app SET visibility='me', published_version_no=NULL, draft_by=NULL, updated_at=now(), updated_by=$2
       WHERE id=$1 RETURNING *`, [appId, ctx.actor ?? null]);
   const after = r.rows[0] ? rowToApp(r.rows[0]) : null;
@@ -626,7 +642,7 @@ export async function markAppPrivate(appId: string, ctx: WriteCtx = {}): Promise
 export async function setAppOwner(appId: string, member: string | null, ctx: WriteCtx = {}): Promise<OrgApp | null> {
   const before = await getApp(appId);
   if (!before) return null;
-  const r = await itemsPool.query(`UPDATE org_app SET owner_member=$2, updated_at=now(), updated_by=$3 WHERE id=$1 RETURNING *`,
+  const r = await dataStores.apps(itemsPool).query(`UPDATE org_app SET owner_member=$2, updated_at=now(), updated_by=$3 WHERE id=$1 RETURNING *`,
     [appId, member, ctx.actor ?? null]);
   const after = r.rows[0] ? rowToApp(r.rows[0]) : null;
   if (after) await audit("org_app", appId, "update", before, after, ctx.actor, ctx.source);
@@ -635,7 +651,7 @@ export async function setAppOwner(appId: string, member: string | null, ctx: Wri
 
 /** 떠난 사람이 책임지던 앱을 전부 관리자에게(owner NULL) — 돌려주는 값 = 넘어온 앱들(관리자 알림 재료). 만든 사람 기록은 그대로. */
 export async function transferOwnedAppsToAdmins(memberId: string): Promise<Array<{ id: string; title: string; visibility: AppVisibility }>> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app SET owner_member=NULL, updated_at=now(), updated_by='system' WHERE owner_member=$1 RETURNING id, title, visibility`, [memberId]);
   return r.rows.map((x) => ({ id: String(x.id), title: String(x.title ?? x.id), visibility: x.visibility === "me" ? "me" as const : "all" as const }));
 }
@@ -649,7 +665,7 @@ export async function upsertRuntimeAsset(appId: string, asset: {
   package_hash: string; entry: string; code: Buffer; code_hash: string;
 }, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(
+  await dataStores.apps(exec).query(
     `INSERT INTO org_app_runtime_asset(app_id,package_hash,entry,code,code_hash,size_bytes,created_at)
        VALUES($1,$2,$3,$4,$5,$6,now())
      ON CONFLICT (tenant_id,app_id,package_hash) DO UPDATE SET
@@ -668,8 +684,8 @@ export async function getRuntimeAsset(appId: string, packageHash: string): Promi
 
 export async function pruneRuntimeAssets(appId: string, keepPackageHash: string | null, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  if (!keepPackageHash) { await exec.query(`DELETE FROM org_app_runtime_asset WHERE app_id=$1`, [appId]); return; }
-  await exec.query(`DELETE FROM org_app_runtime_asset WHERE app_id=$1 AND package_hash<>$2`, [appId, keepPackageHash]);
+  if (!keepPackageHash) { await dataStores.apps(exec).query(`DELETE FROM org_app_runtime_asset WHERE app_id=$1`, [appId]); return; }
+  await dataStores.apps(exec).query(`DELETE FROM org_app_runtime_asset WHERE app_id=$1 AND package_hash<>$2`, [appId, keepPackageHash]);
 }
 
 // ── org_app_grant ──────────────────────────────────────────────────────────────
@@ -677,17 +693,20 @@ export async function pruneRuntimeAssets(appId: string, keepPackageHash: string 
 export async function upsertGrant(
   appId: string, memberId: string, scopes: string[], tools: string[], ctx: WriteCtx = {},
 ): Promise<AppGrantRow> {
-  const r = await itemsPool.query(
-    // ON CONFLICT 타깃에 tenant_id 포함 — ensureTenantColumn 이 PK 를 (tenant_id, app_id, member_id)로 재작성한다
-    //  (org_app_component 와 동일 규약, addComponent 참조). tenant_id 는 컬럼 DEFAULT 로 채워지므로 VALUES 엔 안 싣는다.
-    `INSERT INTO org_app_grant(app_id,member_id,scopes,tools,granted_at,granted_by,revoked_at)
-       VALUES($1,$2,$3::jsonb,$4::jsonb,now(),$5,NULL)
-     ON CONFLICT (tenant_id,app_id,member_id) DO UPDATE SET
-       scopes=EXCLUDED.scopes, tools=EXCLUDED.tools, granted_at=now(), granted_by=EXCLUDED.granted_by, revoked_at=NULL
-     RETURNING *`,
-    [appId, memberId, JSON.stringify(scopes), JSON.stringify(tools), ctx.actor ?? null],
-  );
-  return rowToGrant(r.rows[0]);
+  return withTx(async db=>{
+    const r = await dataStores.auth(db).query(
+      // ON CONFLICT 타깃에 tenant_id 포함 — ensureTenantColumn 이 PK 를 (tenant_id, app_id, member_id)로 재작성한다
+      //  (org_app_component 와 동일 규약, addComponent 참조). tenant_id 는 컬럼 DEFAULT 로 채워지므로 VALUES 엔 안 싣는다.
+      `INSERT INTO org_app_grant(app_id,member_id,scopes,tools,granted_at,granted_by,revoked_at)
+         VALUES($1,$2,$3::jsonb,$4::jsonb,now(),$5,NULL)
+       ON CONFLICT (tenant_id,app_id,member_id) DO UPDATE SET
+         scopes=EXCLUDED.scopes, tools=EXCLUDED.tools, granted_at=now(), granted_by=EXCLUDED.granted_by, revoked_at=NULL
+       RETURNING *`,
+      [appId, memberId, JSON.stringify(scopes), JSON.stringify(tools), ctx.actor ?? null],
+    );
+    await logAppPermission(db,appId,{subject:"member",member:memberId,actor:ctx.actor ?? memberId,source:ctx.source,action:"grant"});
+    return rowToGrant(r.rows[0]);
+  });
 }
 
 /**
@@ -696,8 +715,12 @@ export async function upsertGrant(
  *  앱 id 를 잘못 넣어도 성공이 나갔다 — 동의 철회는 사람이 «껐다»고 믿고 자리를 뜨는 동작이라 그게 위험하다.
  */
 export async function revokeGrant(appId: string, memberId: string): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE org_app_grant SET revoked_at=now() WHERE app_id=$1 AND member_id=$2 AND revoked_at IS NULL`, [appId, memberId]);
-  return (r.rowCount ?? 0) > 0;
+  return withTx(async db=>{
+    const r = await dataStores.auth(db).query(`UPDATE org_app_grant SET revoked_at=now() WHERE app_id=$1 AND member_id=$2 AND revoked_at IS NULL`, [appId, memberId]);
+    if (!r.rowCount) return false;
+    await logAppPermission(db,appId,{subject:"member",member:memberId,actor:memberId,source:"web",action:"revoke"});
+    return true;
+  });
 }
 
 /**
@@ -706,8 +729,16 @@ export async function revokeGrant(appId: string, memberId: string): Promise<bool
  *  돌려주는 값 = 회수한 행 수(로그·테스트 관측용). 부분 인덱스 org_app_grant_member_idx 가 이 술어를 받친다.
  */
 export async function revokeAllGrantsForMember(memberId: string): Promise<number> {
-  const r = await itemsPool.query(`UPDATE org_app_grant SET revoked_at=now() WHERE member_id=$1 AND revoked_at IS NULL`, [memberId]);
-  return r.rowCount ?? 0;
+  // 개인 동의와 업무 배정 중 하나만 회수한 채 끝나지 않도록 같은 거래에서 처리한다.
+  return withTx(async db => {
+    const r = await dataStores.auth(db).query(`UPDATE org_app_grant SET revoked_at=now()
+      WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND revoked_at IS NULL`, [memberId]);
+    // 구판에서 초기화하는 동안에는 업무 배정 표가 없을 수 있다.
+    if (!(await db.query("SELECT to_regclass('org_agent_app_grant') AS grants")).rows[0]?.grants) return r.rowCount ?? 0;
+    const a = await dataStores.agents(db).query(`UPDATE org_agent_app_grant SET revoked_at=now()
+      WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND member_id=$1 AND revoked_at IS NULL`, [memberId]);
+    return (r.rowCount ?? 0) + (a.rowCount ?? 0);
+  });
 }
 
 /**
@@ -781,7 +812,7 @@ export async function setOrgGrant(id: string, grant: { scopes: string[]; tools: 
   const before = await getApp(id);
   if (!before) return null;
   //  granted_at 은 DB 시계로 적는다(본인 동의의 granted_at 과 같은 시계) — JSONB 안이라 글로 굳힌다.
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `UPDATE org_app SET org_grant = CASE WHEN $2::jsonb IS NULL THEN NULL
                                          ELSE $2::jsonb || jsonb_build_object('granted_at', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), 'granted_by', $3::text) END,
                         updated_at=now(), updated_by=$3 WHERE id=$1`,
@@ -852,7 +883,7 @@ export async function updateMemberPref(
     const v = r.rows[0]?.prefs;
     const cur = v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
     const next = merge(cur);
-    await client.query(
+    await dataStores.apps(client).query(
       `INSERT INTO org_app_member_pref(app_id, member_id, prefs, updated_at) VALUES($1,$2,$3::jsonb,now())
        ON CONFLICT (tenant_id, app_id, member_id) DO UPDATE SET prefs=EXCLUDED.prefs, updated_at=now()`,
       [appId, memberId, next.json]);
@@ -869,5 +900,5 @@ export async function updateMemberPref(
 /** 앱 제거 때 — 그 앱의 개인 설정을 전부 지운다(FK 가 없어 CASCADE 대신 명시 회수, schema/apps.ts 주석). */
 export async function pruneMemberPrefs(appId: string, client?: pg.PoolClient): Promise<void> {
   const exec: Q = client ?? itemsPool;
-  await exec.query(`DELETE FROM org_app_member_pref WHERE app_id=$1`, [appId]);
+  await dataStores.apps(exec).query(`DELETE FROM org_app_member_pref WHERE app_id=$1`, [appId]);
 }

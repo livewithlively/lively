@@ -5,10 +5,12 @@ import "./boot/tenancy-env.js";
 //  (#4970) 셀프호스트 — 세션·화면 안 로그인·설치 확인이 그 사용자 몫 프로그램 폴더(~/.local/bin 의 claude 등)를 찾게 PATH 를 잇는다.
 //   tmux 서버가 이 프로세스의 PATH 를 물려받으므로 무엇이든 띄우기 전이어야 한다(boot/user-bin-path.ts 머리말).
 import "./boot/user-bin-path.js";
+import { createServer } from "node:http";
 import express from "express";
 import compression from "compression";
 import { compressionFilter } from "./http/compress.js";
 import { applyServerTimeouts } from "./boot/http-server-timeouts.js";
+import { listenMany } from "./boot/listen.js";
 import { BearerVerifier } from "./auth/bearer.js";
 import { registerLlmProxyRoutes } from "./ai-runs/routes.js";
 import { bearerWithResourceMetadata } from "./auth/http-auth.js";
@@ -26,7 +28,9 @@ import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
 import { lookupWorkspace, workspaceForSession } from "./org/tenancy/registry.js";
 import { setToolCandidates } from "./mcp/mcp-surface.js";
-import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConsentWorkspace, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { withBrowserConsent } from "./auth/browser-consent.js";
+import { HttpError } from "./http-error.js";
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
@@ -37,16 +41,14 @@ import { appFrontServerRouter } from "./apps/app-front-routes.js";   // #4485 �
 import { liveSignedRouteDeps } from "./files/files-live.js";
 import { registerWebUi } from "./web.js";
 import { killAttachedPtys } from "./terminal/terminal-pty.js";
-import { registerProjectV6Routes } from "./project/project-routes.js";
+import { registerProjectV6Routes, projectSource } from "./project/project-routes.js";
 import { registerSessionLogRoutes } from "./sessions/session-log-routes.js";
 import { registerNasDownloadRoute, registerNasUploadRoute } from "./net/nas/nas-download-route.js";
 import { registerTransferRoutes } from "./transfer/routes.js";
 import { ee } from "./enterprise/registry.js"; // #1601 감사 CSV 내보내기는 Enterprise — 미탑재면 그 라우트가 없다
 import { registerPreviewRoutes } from "./preview/routes.js";
-import { getProject as v6GetProject, setProjectFolder as v6SetProjectFolder } from "./v6/project-store.js";
 import { isProjectMember as v6IsProjectMember } from "./v6/project-session-store.js";   // #1313 R21 — 멤버십 게이트는 세션 바인딩 모듈
 import { listProjectActivities } from "./v6/project-activity-store.js";
-import { createProjectFolder } from "./project/project-fs.js";
 import { stateRoot } from "./ops/state-dir.js";
 import { roots } from "./terminal/terminal-sessions.js";
 import { readyReport, gateBySchema } from "./ops/health.js";
@@ -122,7 +124,7 @@ console.log(`[boot] ${installTenantBinding()}`);
 //  ⚠ 여기서 빠뜨리면 git 자격이 조용히 죽는다(사설 레포 clone·세션 자격 주입). 그래서
 //   scripts/gateway-capabilities-wired.test.mjs 가 선언된 능력이 전부 등록되는지 소스로 못박는다.
 {
-  const { registerGatewayCapabilities } = await import("./sessions/gateway-capabilities.js");
+  const { registerGatewayCapabilities, stageSessionCarry } = await import("./sessions/gateway-capabilities.js");
   const { materializeMemberGit } = await import("./org/credentials/git-credential-materialize-gateway.js");
   const { resolveGitSecret, leaseGitSecretForNode } = await import("./org/credentials/git-credential-store.js");
   const { hasSessionSecrets } = await import("./org/credentials/session-secret.js");
@@ -139,9 +141,9 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { viewerOf } = await import("./capabilities/principal.js");
   //  #4684 — 세션에 붙인 앱 폴더(확보에 실을 목록 · 새 id 복원 때 넘기기).
   const { folderAppsFor, afterSessionCreate } = await import("./apps/session-app-folders.js");
-  const { carrySessionApps, dropSessionApps } = await import("./apps/session-apps.js");
+  const { carrySessionApps } = await import("./apps/session-apps.js");
   //  #5827 4단계 — 새 id 복원 때 붙인 에이전트도 넘긴다(격리 리뷰 4단계 R1 F5).
-  const { carrySessionAgents, dropSessionAgents } = await import("./v6/record/session-agent.js");
+  const { carrySessionAgents, carryHeldAgent } = await import("./v6/record/session-agent.js");
   //  #4427 — 구성원 AI 계정(Claude) 커넥터 정책(allowed 가 아니면 claude 세션에 claude.ai 커넥터를 싣지 않는다 — fail-closed).
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
@@ -155,15 +157,23 @@ console.log(`[boot] ${installTenantBinding()}`);
     leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
   };
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
+    restoreCodexCache: async (osUser, sessionId, conversation) =>
+      (await import("./terminal/codex-resume-cache.js")).codexResumeCache({ osUser, sessionId }, "restore", conversation),
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
+    sessionAssets: {
+      controlRoot: stateRoot,
+      resume: async (id, owner, harness, targetId) => (await import("./agent-runtime/session-assets.js")).resumeSessionAssets(id, owner, harness, targetId),
+      end: async (id, runId) => (await import("./agent-runtime/session-assets.js")).endSessionAssets(id, runId),
+      prepareEnd: async (id, expected) => (await import("./agent-runtime/session-termination.js")).prepareSessionTermination(id, expected),
+    },
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
     assertSessionCwdVisible: (user, rootKey, subpath) => assertSessionCwdVisibleTo(viewerOf(user), rootKey, subpath),
     sessionAppFolders: {
       listFor: (id) => folderAppsFor(id),
-      carry: async (from, to) => { const n = await carrySessionApps(from, to); await carrySessionAgents(from, to).catch(() => 0); return n; },
-      drop: async (id) => { const n = await dropSessionApps(id); await dropSessionAgents(id).catch(() => 0); return n; },
+      carry: (from, to) => stageSessionCarry(from, to, carrySessionApps, carrySessionAgents),
       afterCreate: (id, sent, made, at) => { void afterSessionCreate(id, sent, made, at); },
+      carryHeld: carryHeldAgent,
     },
     kitSeedDeps: { getMember, buildBundle: async () => (await buildInstallBundle(SEED_HARNESSES)).buffer } });
 }
@@ -340,7 +350,7 @@ app.get("/install", bearerWithResourceMetadata(verifier, "deny"), async (_req, r
 });
 
 // OAuth 콜백(#746 T2) — 인가서버가 code+state 로 리다이렉트하는 착지점. 브라우저-facing 이라 bearer 인증 밖:
-//  보안은 서명된 state(HMAC·만료·멤버 귀속)가 담보한다 — 위조 불가 → 타인 vault 에 토큰 주입 불가. finishConsent 가 검증·교환·저장.
+//  연결을 시작한 워크스페이스에서 현재 브라우저의 로그인과 서명된 신청자를 대조한 뒤 교환·저장한다.
 //  #2232 — 성공 페이지는 **원래 탭이 곧바로 알게** 신호를 쏜다(BroadcastChannel 'lively-connect', 같은 출처의 온보딩·외부 앱 연결
 //   화면이 듣는다). 이 창은 [허용]을 누르느라 열린 새 탭이라 «이제 뭘 하지?» 가 되기 쉽다 — 돌아가라고 글로 말한다.
 const escHtml = (s: string): string => String(s).replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c] as string));
@@ -358,19 +368,22 @@ app.get("/oauth/callback", async (req, res) => {
   if (q.error) {
     //  Microsoft 연결이면 «관리자 허용이 먼저»인지 가려 **다음 한 걸음**(관리자에게 보낼 링크)을 함께 준다.
     const st = String(q.state ?? "");
-    const ms = q.state ? await withConsentWorkspace(st, () => describeMicrosoftConsentError(st, q.error, q.error_description)).catch(() => null) : null;
-    if (q.state) await withConsentWorkspace(st, () => abandonConsent(st)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
+    const ms = q.state ? await withBrowserConsent(st, req.headers, async () => {
+      const reason = await describeMicrosoftConsentError(st, q.error, q.error_description).catch(() => null);
+      await abandonConsent(st).catch(() => { /* 거부 시 임시 PKCE 정보를 정리한다. */ });
+      return reason;
+    }).catch(() => null) : null;
     if (ms) return res.status(400).send(oauthPage(ms.text, false, ms.adminLink ? { label: "회사 관리자에게 보낼 «조직 전체 허용» 링크", href: ms.adminLink } : null));
     return res.status(400).send(oauthPage(`인증이 거부되었습니다: ${q.error}`));
   }
   if (!q.code || !q.state) return res.status(400).send(oauthPage("code 또는 state 가 없습니다."));
   try {
     //  GitHub App 은 설치 직후 installation_id 를 함께 보낸다(#1881 G5) — 숫자만 통과시킨다(그 값이 API 경로에 들어간다).
-    //  콜백 요청엔 워크스페이스 신호가 없다 — 서버·프로필이 있는 워크스페이스 문맥은 state 로 연다(withConsentWorkspace).
-    const r = await withConsentWorkspace(String(q.state), () => finishConsent(String(q.state), String(q.code), undefined,
+    const r = await withBrowserConsent(String(q.state), req.headers, () => finishConsent(String(q.state), String(q.code), undefined,
       { installationId: parseInstallCallback(q).installationId }));
     res.send(oauthPage(`연결이 완료되었습니다 — ${r.serverName}. 이 창을 닫아도 됩니다.`, true));
   } catch (err) {
+    if (err instanceof HttpError) return res.status(err.status).send(oauthPage(err.message));
     logger.warn({ err: (err as Error).message }, "oauth 콜백 실패");
     res.status(400).send(oauthPage(`연결에 실패했습니다: ${(err as Error).message}`));
   }
@@ -381,17 +394,10 @@ registerWebUi(app, verifier, appServers);
 // v6(projects2) 상세 — 동일 파일/세션/타임라인 로직, 데이터만 v6 project. folder 비면 lazy 생성(데이터 쓰기, 스키마 불변).
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {
-  getProject: async (id) => {
-    const p = await v6GetProject(id);
-    return p ? { id: p.id, name: p.name, folder: p.folder } : undefined;
-  },
+  ...projectSource,
+  sessionRoutesMounted: true,
   isProjectMember: (id, m) => v6IsProjectMember(id, m),
   listProjectActivities: (id, a, l, o) => listProjectActivities(id, a, l, o),
-  ensureFolder: async (project) => {
-    const folder = await createProjectFolder(project.id);
-    await v6SetProjectFolder(project.id, folder, { source: "web" });
-    return folder;
-  },
 });
 // 세션이력 회수·수집(#905 C1) — 트랜스크립트 델타 offset-CAS append + watermark. 캡처 훅(kit)이 POST 한다.
 registerSessionLogRoutes(app, verifier);
@@ -453,7 +459,8 @@ await import("./agent-runtime/reopen-in-place.js").then((m) => m.bindReopening()
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 
-const server = app.listen(PORT, BIND_HOST, () => {
+const server = createServer(app);
+server.once("listening", () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);
   // 부팅 하우스키핑(#1313 R17) — 종전 이 콜백의 ~120줄 .then 체인. 스텝 선언(이름·게이트·순서)·스키마 직렬
   //  체인(boot/schemas.ts)·LIVELY_NO_SCHEDULER 게이트 단일 판정은 전부 boot/housekeeping.ts 소유.
@@ -466,3 +473,4 @@ server.on("error", (err) => {
   logger.error({ err }, `listen failed on :${PORT} — 스키마 마이그레이션 미실행, 종료`);
   process.exit(1);
 });
+listenMany(server, PORT, BIND_HOST);   // 새 연결을 한 바퀴에 여럿 받는다(#6706 — boot/listen.ts 머리말)

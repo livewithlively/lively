@@ -56,7 +56,7 @@ async function renderLearnTour(view) {
     isGuideTourDone() ? el('p', { class: 'admin-hint', text: '✓ 세 섹션을 모두 봤어요 — 언제든 다시 볼 수 있어요.' }) : null,
     el('div', { class: 'step-cta' },
       el('button', { class: 'btn btn-primary', glyph: '▶ 처음부터 쭉 보기 (약 3분)', onclick: () => startGuideTour() })),
-    el('p', { class: 'admin-hint', style: 'margin:6px 0 0', text: '프로젝트 → 도메인 맵 → WIKI 순서로 진행돼요.' }));
+    el('p', { class: 'admin-hint', style: 'margin:6px 0 0', text: '프로젝트 → 도메인 맵 → 지식 순서로 진행돼요.' }));
 
   // 섹션 한 줄(#780) — 골라 들어가는 게 주 동선이라 진입 버튼을 각 줄에 두고, 본 섹션은 ✓ 로 표시한다.
   //  pathStep 과 같은 시각 언어(번호·제목·설명). §0.5 채색 예산: 채운 파란 버튼은 위 '처음부터 쭉 보기' 하나뿐.
@@ -73,7 +73,7 @@ async function renderLearnTour(view) {
   const courseDefs = [
     { key: 'projects', nav: 'projects2', title: '프로젝트 — 일의 흐름', desc: '회사의 일이 어디서 어떻게 진행되는지: 보드와 리스트, 프로젝트 상세, 그리고 AI에게 전달하는 \'필요지식\'.' },
     { key: 'domainmap', nav: 'context', title: '도메인 맵 — 코드의 구조', desc: '제품 코드가 어떤 도메인 단위로 나뉘어 있는지, 하려던 것(should)과 실제(is)의 대조.' },
-    { key: 'wiki', nav: 'knowledge', title: 'WIKI — AI가 읽는 지식', desc: '회사 지식이 어떻게 분류·검색되는지, 지식 한 덩어리와 핀(인덱스)의 의미.' },
+    { key: 'wiki', nav: 'knowledge', title: '지식 — AI가 읽는 문서', desc: '회사 지식이 어떻게 분류·검색되는지, 지식 한 덩어리와 핀(인덱스)의 의미.' },
   ].filter((c) => navOn(c.nav));
   const courses = courseDefs.length ? el('div', { class: 'card' },
     el('div', { class: 'card-head' }, el('h2', { text: '섹션만 골라 보기' })),
@@ -211,14 +211,14 @@ function webGuideNodes() {
     el('div', { class: 'step-list' },
       installStep(1, '홈에서 [+ 새 세션] 누르기',
         el('p', { class: 'step-p' }, '홈 가운데 ', el('b', { text: '「내 AI 세션」' }), ' 카드에서 ',
-          el('b', { text: '[+ 새 세션]' }), ' 을 누르면 만들기 창이 홈 화면 위에 바로 열려요.')),
+          el('b', { say: '[+ 새 세션]' }), ' 을 누르면 만들기 창이 홈 화면 위에 바로 열려요.')),
       installStep(2, '작업 폴더와 AI를 고르고 이름 정하기',
         el('p', { class: 'step-p' }, '작업 폴더(', el('b', { text: '공유 워크스페이스' }), ' 또는 ', el('b', { text: '개인 폴더' }),
           '), 사용할 AI(', el('b', { text: 'Claude Code' }), ' 또는 ', el('b', { text: 'Codex' }), '), 세션 이름을 정하세요.'),
-        el('p', { class: 'step-note', text: '잘 모르겠으면 — 작업 폴더는 [개인 폴더], AI는 [Claude Code]를 그대로 두면 됩니다.' })),
+        el('p', { class: 'step-note', say: '잘 모르겠으면 — 작업 폴더는 [개인 폴더], AI는 [Claude Code]를 그대로 두면 됩니다.' })),
       installStep(3, '[생성하기] → 바로 요청 입력하기',
-        el('p', { class: 'step-p', text: '[생성하기]를 누르면 새 탭에 세션 창이 열려요. 거기에 요청할 내용을 입력하면 됩니다 — 회사 맥락·규칙은 이미 들어가 있어요.' }),
-        el('p', { class: 'step-note', text: '세션은 창을 닫아도 서버에 남아 있어요. 다음에 홈의 「내 AI 세션」에서 [열기]로 이어서 쓰면 됩니다.' }))));
+        el('p', { class: 'step-p', say: '[생성하기]를 누르면 새 탭에 세션 창이 열려요. 거기에 요청할 내용을 입력하면 됩니다 — 회사 맥락·규칙은 이미 들어가 있어요.' }),
+        el('p', { class: 'step-note', say: '세션은 창을 닫아도 서버에 남아 있어요. 다음에 홈의 「내 AI 세션」에서 [열기]로 이어서 쓰면 됩니다.' }))));
 
   return [callout, steps];
 }
@@ -270,7 +270,7 @@ function localGuideNodes(gw, slot, data, opts?: any) {
     el('p', { class: 'step-note', text: '토큰을 다룰 필요가 없어요 — 그냥 붙여넣으면 됩니다. 도중에 이런 게 나와요:' }),
     el('ul', { class: 'step-ul' },
       el('li', {}, el('b', { text: '라이블리 승인 창' }), ' 이 자동으로 열려요(회사 계정). ',
-        '터미널에 표시된 ', el('b', { text: '코드가 같은지 확인' }), ' 하고 ', el('b', { text: '[승인]' }), ' 을 누르세요. ',
+        '터미널에 표시된 ', el('b', { text: '코드가 같은지 확인' }), ' 하고 ', el('b', { say: '[승인]' }), ' 을 누르세요. ',
         el('span', { class: 'step-note-inline', text: '(안 열리면 터미널에 뜬 주소를 직접 여세요.)' })),
       el('li', {}, 'Claude Code 가 없으면 ', el('b', { text: '“지금 설치할까요?”' }), ' → ', kbd('Y'), ' ', kbd('Enter'), '.'),
       el('li', {}, '터미널로 돌아오면 ', el('b', { text: '“…로 로그인됩니다. 계속?”' }), ' 이 떠요 → 본인 계정이 맞으면 ', kbd('Y'), '.'),
@@ -309,21 +309,21 @@ function localGuideNodes(gw, slot, data, opts?: any) {
     el('div', { class: 'card-head' }, el('h2', { text: '끝났어요 — 이제 뭘 하나요' })),
     el('p', { class: 'guide-lead', text: '설치가 끝나면 평소처럼 Claude Code 를 켜서 일하면 됩니다. 어느 폴더에서 켜든 회사 공통 맥락·규칙이 자동으로 함께 들어가요. 매번 회사 사정을 설명하지 않아도 됩니다.' }),
     el('p', { class: 'admin-hint' }, '내 컴퓨터에서 켜든 웹에서 켜든 같은 회사 맥락을 씁니다 — 웹에서 열고 싶으면 ',
-      el('a', { href: '#/dashboard', text: '[홈]' }), ' 의 「내 AI 세션」에서 [+ 새 세션]을 누르세요. 회사에 어떤 맥락이 쌓여 있는지는 ',
-      el('a', { href: '#/knowledge', text: '[WIKI]' }), ' 에서 볼 수 있어요.'),
+      el('a', { href: '#/dashboard', text: '홈' }), '의 「내 AI 세션」에서 ', el('b', { text: '+ 새 세션' }), '을 누르세요. 회사에 어떤 맥락이 쌓여 있는지는 ',
+      el('a', { href: '#/knowledge', text: '지식' }), '에서 볼 수 있어요.'),
     el('p', { class: 'admin-hint' }, '예전에 쓰던 AI 환경(작업 메모·직접 만든 스킬 등)이 있다면 ',
-      el('a', { href: '#/start/migrate', text: '[예전 환경 가져오기]' }), ' — 켜서 ',
+      el('a', { href: '#/start/migrate', say: '[예전 환경 가져오기]' }), ' — 켜서 ',
       el('code', { class: 'md-code', text: '온보딩 도와줘' }), ' 라고 말하면(또는 ',
       el('code', { class: 'md-code', text: 'lively onboarding' }), ') AI 가 읽어서 정리를 도와줍니다. 원본은 건드리지 않아요.'),
     // 노드 연결은 설치·로그인과 **다른 단계**다. 여기서 말하지 않으면, 설치를 마친 사람이 [내 컴퓨터] 에
     //  자기 기계가 없는 것을 보고 연결이 실패했다고 읽는다 — 실제로는 아무도 시키지 않은 명령이 남은 것이다.
     el('p', { class: 'admin-hint' }, '이 컴퓨터를 웹에서 열고 싶으면(세션 열기·작업 위탁) 한 줄이 더 필요해요 — ',
       el('code', { class: 'md-code', text: 'lively node --daemon' }), ' 을 실행하면 ',
-      el('a', { href: '#/system/me-nodes', text: '[내 컴퓨터]' }), ' 목록에 나타납니다. 자세한 건 ',
-      el('a', { href: '#/learn/docs/nodes', text: '[내 컴퓨터 연결]' }), ' 에 있어요.'),
+      el('a', { href: '#/system/me-nodes', say: '[내 컴퓨터]' }), ' 목록에 나타납니다. 자세한 건 ',
+      el('a', { href: '#/learn/docs/nodes', say: '[내 컴퓨터 연결]' }), ' 에 있어요.'),
     el('p', { class: 'admin-hint', style: 'margin-bottom:0' }, '설치 후 쓸 수 있는 ',
       el('code', { class: 'md-code', text: 'lively' }), ' 명령 · Claude/Codex 차이 · 문제 해결은 ',
-      el('a', { href: '#/learn/docs/cli', text: '[AI 세션 명령어]' }), ' 에서 보세요.'));
+      el('a', { href: '#/learn/docs/cli', say: '[AI 세션 명령어]' }), ' 에서 보세요.'));
 
   // ── 4. 유지보수(접힘) — 업데이트는 이제 자동이라 평소엔 볼 일이 없다(#858). 제거·강제갱신용. ──
   const staticBlock = (c) => el('div', { class: 'deploy-block' },
@@ -343,7 +343,7 @@ function localGuideNodes(gw, slot, data, opts?: any) {
     el('div', { class: 'step-list' },
       cmdLine('lively doctor'), el('p', { class: 'step-note', text: '뭐가 잘못됐는지 + 어떻게 고치는지 알려 줍니다. 문제가 생기면 이것부터.' }),
       cmdLine('lively status'), el('p', { class: 'step-note', text: '지금 설치 상태 · 버전 · MCP 등록 여부.' }),
-      cmdLine('lively run 123'), el('p', { class: 'step-note', text: '프로젝트를 내 PC 에서 열기(프로젝트 번호). 프로젝트 화면의 [💻 내 PC에서 열기] 가 만들어 주는 명령과 같습니다.' })));
+      cmdLine('lively run 123'), el('p', { class: 'step-note', say: '프로젝트를 내 PC 에서 열기(프로젝트 번호). 프로젝트 화면의 [💻 내 PC에서 열기] 가 만들어 주는 명령과 같습니다.' })));
   const maint = el('details', { class: 'install-maint' },
     el('summary', { glyph: '＋ 나중에 필요할 때: 명령어 · 업데이트 · 제거 (지금은 안 봐도 됩니다)' }),
     cheats,
@@ -358,7 +358,7 @@ function installStep(n, title, ...body) {
   return el('div', { class: 'step' },
     el('div', { class: 'step-num', 'aria-hidden': 'true', text: String(n) }),
     el('div', { class: 'step-body' },
-      el('div', { class: 'step-title', text: title }),
+      el('div', { class: 'step-title', say: title }),
       ...body));
 }
 
@@ -380,12 +380,12 @@ function tokenMintBox() {
     try {
       const r = await api('/api/ui/org/token/self', { method: 'POST', body: JSON.stringify({ includeControlPlane: canCp && cpChk.checked }) });
       result.replaceChildren(
-        el('p', { class: 'install-ok', text: '✓ 토큰이 발급됐어요 — [토큰 복사]를 누른 뒤 3단계로 가세요.' }),
+        el('p', { class: 'install-ok', say: '✓ 토큰이 발급됐어요 — [토큰 복사]를 누른 뒤 3단계로 가세요.' }),
         el('div', { class: 'deploy-head' }, el('span', { class: 'mini-meta', text: '내 접속 토큰' }), copyButton(() => r.token, '토큰 복사')),
         el('pre', { class: 'admin-preview', text: r.token }),
         el('p', { class: 'admin-hint', text: '⚠ 지금 이 화면에서만 보여요 — 닫으면 다시 볼 수 없습니다(잃어버리면 다시 발급하면 됩니다).' }));
     } catch (e) {
-      result.replaceChildren(el('p', { class: 'install-token-err', text: '발급 실패 — ' + e.message }));
+      result.replaceChildren(el('p', { class: 'install-token-err', say: '발급 실패 — ' + e.message }));
     }
     go.disabled = false;
   });

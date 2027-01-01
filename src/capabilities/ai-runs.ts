@@ -39,7 +39,7 @@ const aiRunInput = {
   label: z.string().optional().describe(`짧은 이름(목록에 보인다). ${softCapHint(SOFT_CAPS.app_ai_run!.label!)}`),
   files: z.array(z.string().max(512)).max(50).optional().describe("관련 파일(작업 폴더 기준) — 주면 **에이전트 작업**(작업 컨테이너 · 파일 · 도구)이 된다"),
   project_id: z.number().int().positive().optional().describe("이 프로젝트 폴더에서 돈다(에이전트 작업 · 앱 폴더는 .lively/apps/<앱> 에 붙는다)"),
-  agent: z.boolean().optional().describe("true 면 파일을 안 줘도 에이전트 작업(도구 있음)으로 돈다"),
+  agent: z.boolean().optional().describe("사람이 직접 한 번 부탁할 때 true를 주면 도구를 쓸 수 있습니다. 도구를 쓰는 자동 업무에는 agent_key가 필요합니다."),
   timeout_min: z.number().int().positive().optional().describe("에이전트 작업의 실행 시간 상한(분)"),
   wait: z.number().int().min(0).max(WAIT_MAX_SEC).optional().describe(`끝날 때까지 기다릴 초(최대 ${WAIT_MAX_SEC}) — 단발은 보통 몇 초라 한 번에 결과를 받는다. 안 끝나면 지금 상태를 돌려준다(app_ai_run_get 으로 다시)`),
   resume_run_id: z.number().int().positive().optional().describe(
@@ -59,6 +59,7 @@ const appAiRun: Capability = {
   name: "app_ai_run",
   title: "앱 AI 실행",
   description:
+    "사람이 직접 부탁하지 않은 도구 실행에는 담당 에이전트를 지정하세요. 자동 요청에 도구·파일·프로젝트가 필요하거나 도구 실행을 계속하려면 앱에서 agent_key와 prompt로 새 업무를 맡깁니다. 담당이 없으면 실행 전에 409 agent_required로 멈춥니다. " +
     "앱의 AI 작업 입구 하나(/_lively/ai/runs). 프롬프트(+결과 스키마 · 파일 · 작업 이름)를 보내면 게이트웨이가 실행 계정(작업별 > 앱별 > 워크스페이스 기본값으로 지정해 둔 것 · 없으면 요청한 사람의 계정 > 워크스페이스 계정 > API 키)과 자리를 고른다: " +
     "단발+API 키는 LLM 프록시(몇 초), 그 밖은 작업 컨테이너. effort(low · medium · high · xhigh · max)는 작업 컨테이너 실행의 하네스 생각 깊이(claude -p --effort) — 프록시 실행에 주면 400. " +
     "{id,status,result} — 끝나면 result.text(스키마면 result.json). 구독은 그 사람 본인(그 세션의 AI 포함)과 그 사람 세션에 초대받은 사람이 그 세션에서 보낸 요청만. " +
@@ -194,8 +195,13 @@ const appAiAccountSet: Capability = {
     const store = await import("../ai-runs/store.js");
     //  #5081 — 남의 구독이면 그 구독이 지금 공용 시트로 켜져 있나(두 동의 · 활성 · 기본 권한뿐). 켜져 있으면 관리자가 건다(plan.accountSetRefusal).
     let nextShared = false;
+    let sharedName: string | null = null;
     if (next?.kind === "subscription" && next.member !== user.userId && serviceSeatConsented(parseAccountSettings(await store.aiAccountRow()), next.member)) {
       nextShared = seatShared({ consented: true, ...(await (await deps()).memberFacts(next.member)) });
+    }
+    if (nextShared && next?.kind === "subscription") {
+      const { getMember } = await import("../org/store/members.js");
+      sharedName = (await getMember(next.member))?.display_name ?? null;
     }
     const refusal = accountSetRefusal(next, { member: user.userId, admin }, { appId, appOwner }, nextShared);
     if (refusal) throw new HttpError(403, refusal);
@@ -209,7 +215,7 @@ const appAiAccountSet: Capability = {
       const before = parseAccountSettings(cur);
       //  남의 구독을 공용 시트로 거는 판정(nextShared)은 잠금 밖에서 했다 — 그 사이 지정이 풀렸으면 걸지 않는다(그 구독은 이제 본인 · 초대받은 사람만).
       if (nextShared && next?.kind === "subscription" && !serviceSeatConsented(before, next.member)) {
-        throw new HttpError(409, `${next.member} 계정의 공용 시트 지정이 그 사이 풀렸습니다 — 상태를 다시 확인하세요`);
+        throw new HttpError(409, `그사이 ${sharedName || next.member} 님의 계정이 공용 시트에서 빠졌습니다. 화면을 새로고침한 뒤 다른 계정을 선택해 주세요.`);
       }
       const s: AiAccountSettings = parseAccountSettings(cur);
       if (appId) {

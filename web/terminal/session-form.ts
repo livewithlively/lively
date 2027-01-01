@@ -1,10 +1,11 @@
 import { modelDefault } from '../lib/last-used-model.js';
-import { menuAt, withModelMenu } from '../lib/model-menu.js';
+import { menuAt, modelEfforts, withModelMenu } from '../lib/model-menu.js';
 // terminal/session-form.ts — 세션 **생성·수정 폼**과 그 부속: 실행 설정 기억(#673/#782) · 초대 피커 · 노드 관리 · 로그인 배너/프로필 안내.
 //  소비자: terminal/{session-list,routes}.ts + 프로젝트·대시보드 탭(배럴 terminal.ts 경유).
 //  import 방향: select-bar(아래층)만 본다. 목록 재렌더는 routes.ts 를 직접 import 하지 않고 아래 훅으로 부른다(순환 방지).
 import { api, busy, el, infoPop, personFace, state, toast, visAxisOn } from '../core.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
+import { canChooseAgent, sessionFields } from '../v2/session-fields.js';
 import { sessionInviteGenericNote, sessionInviteProjectNote } from '../lib/proj-access.js';   // #5598 — 세션에 초대하면 프로젝트에도 초대된다
 import { loadAccessConfig } from '../projects/access-ui.js';   // #5598 — 축이 꺼진 워크스페이스에서는 그 안내를 하지 않는다
 import { field, overlay } from '../admin.js';
@@ -273,6 +274,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  claude-code 만 동작(codex 는 정적 헤더 → renderFlags 에서 숨김). '어디서 실행할까요'(rootSeg)와 같은 term-seg 선택 카드로 통일 —
   //  체크박스용 term-auto 에 얹은 인라인 <select> 는 라벨이 줄바꿈되고 카드 UI 와 이질적이었다(디자인 통일 요청).
   let modeVal = 'normal';
+  let runFields: ReturnType<typeof sessionFields> | undefined;
   const modeOpts = [
     { key: 'normal', lbl: '일반', sub: '라이블리 읽기·쓰기' },
     { key: 'readonly', lbl: '읽기전용', sub: '읽되 쓰지 않음 · 기밀 작업' },
@@ -353,6 +355,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  숨기면 되는 기능을 없는 것처럼 보이게 한다. 셸엔 MCP 자체가 없어 강제할 레일이 없다.
   const mcpWired = (h: any) => !!h && h.key !== 'shell';
   function advSummary() {
+    runFields?.refresh();
     const h = harnessOf();
     const parts = [h.label || harnessSel.value];
     for (const f of (h.flags || [])) {
@@ -390,7 +393,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
       else ctrl = el('input', { class: 'term-input', type: 'text', 'data-flag': f.name, placeholder: f.desc || '' });
       if (f.name === '--model' || f.name === '--effort') {
         const model = ctrls.find((c) => c.f.name === '--model')?.ctrl;
-        const choices = f.name === '--effort' ? (h.effortsByModel?.[model?.value || ''] || f.choices || []).filter(Boolean) : (f.choices || []).filter(Boolean);
+        const choices = f.name === '--effort' ? (modelEfforts(h.effortsByModel, model?.value || '') || f.choices || []).filter(Boolean) : (f.choices || []).filter(Boolean);
         ctrl.replaceChildren(el('option', { value: '' }, autoLabel), ...choices.map((v) => el('option', { value: v }, v)));
         ctrl.value = modelDefault(choices, f.default || '', f.name, explicitModels[h.key], cfg.lastUsedModels?.[h.key]);
         ctrl.addEventListener('change', () => {
@@ -447,7 +450,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     busy(pickerBox, el('div', { class: 'caption', text: '폴더 불러오는 중…' }));
     let data: any;
     try { data = await api('/api/ui/terminal/browse?root=' + encodeURIComponent(rootKey) + '&path=' + encodeURIComponent(pickerPath)); }
-    catch (e) { pickerBox.replaceChildren(el('div', { class: 'caption', text: '폴더를 불러오지 못했습니다: ' + e.message })); return; }
+    catch (e) { pickerBox.replaceChildren(el('div', { class: 'caption', say: '폴더를 불러오지 못했습니다: ' + e.message })); return; }
     pickerPath = data.path || '';
     const rootLabel = (roots.find((r) => r.key === rootKey) || {}).label || rootKey;
     const crumb = el('div', { class: 'term-crumb' }, el('a', { class: 'crumb', text: rootLabel, onclick: () => { pickerPath = ''; loadPicker(); } }));
@@ -534,11 +537,16 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           catch (_) { toast('복사하지 못했습니다. 명령을 직접 선택해 복사하세요', true); }
         },
       }),
-      el('span', { class: 'caption', text: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
+      el('span', { class: 'caption', say: "'lively: command not found' 가 나오면 아직 설치 전입니다. 사용 가이드의 [내 컴퓨터 연결]을 먼저 따라 하세요." })));
 
   // 고급 설정 안(#1145) — 기본 화면엔 '이름·어디서·초대'만 두고, 나머지는 이 블록에 접어 둔다.
   //  실행 위치·라이블리 모드·기록 범위·실행(AI)/모델/추론강도·자동 승인이 여기 들어간다.
   //  드롭다운 6개를 2줄 격자로 — 실행 위치·모드·기록 범위 / 실행(AI)·모델·추론강도. 한 가지 언어로 통일한다(#1145).
+  if (canChooseAgent()) runFields = sessionFields(() => ({
+    harness: harnessSel.value, mode: modeVal,
+    model: flagsBox.querySelector('[data-flag="--model"]')?.value,
+    effort: flagsBox.querySelector('[data-flag="--effort"]')?.value,
+  }));
   const advBody = el('div', { class: 'term-adv-body', hidden: '' },
     // 문장 격자(#1145 안 2) — 라벨 6개를 세우는 대신 세 문장으로 읽힌다. 5열(앞말·값·중간말·값·끝말)이라
     //  줄이 달라도 드롭다운이 세로로 정렬된다(라벨형 격자가 '들쭉날쭉'했던 이유가 그 정렬 부재였다).
@@ -579,7 +587,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           el('div', { class: 'term-loc' }, rootSeg, el('div', { class: 'term-loc-folder' }, pickerBox)))),
       // 초대는 프로젝트/자유가 **같은 칸**이다 — 어느 쪽이든 여기서 고른 사람만 그 세션을 본다(#1876 D1).
       el('div', { 'data-tour': 'invite' }, field('초대 (비우면 나만 보는 비공개 세션)', inviteBox.box), inviteProjNote),
-      advToggle, advBody,
+      ...(runFields ? [runFields.opener] : []), advToggle, advBody,
       // '이 설정을 기억하기'는 고급 설정 밖 맨 아래 — 고급을 펼치지 않아도 켤 수 있어야 한다.
       el('div', { class: 'term-checks' }, rememberWrap));
   }
@@ -609,6 +617,8 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', 'data-tour': 'create', text: '생성하기', onclick: async (ev) => {
         if (openWhere === 'local') { toast('복사했습니다. 내 컴퓨터의 터미널에 붙여넣어 실행하세요.'); return; }
+        const launch = runFields ? runFields.read() : {};
+        if (!launch) return;
         const btn = ev.currentTarget; btn.disabled = true;
         const fromTour = isTourActive(); // 클릭 순간(투어 종료 전)에 캡처 — 따라하기면 완료 안내를 새 터미널 탭에 띄운다(#673)
         const flags = {};
@@ -623,6 +633,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           ? { label: labelI.value, harness: harnessSel.value, flags, autoApprove: autoCb.checked, readOnly: mode === 'readonly', incognito: mode === 'incognito', writeVis: writeVisOut || undefined, invites: inviteBox.selected(), node: nodeId || undefined }
           : { label: labelI.value, rootKey, subpath: nodeId ? remoteSubI.value.trim() : pickerPath, harness: harnessSel.value, flags, autoApprove: autoCb.checked, readOnly: mode === 'readonly', incognito: mode === 'incognito', writeVis: writeVisOut || undefined, invites: inviteBox.selected(), node: nodeId || undefined };
         try {
+          Object.assign(payload, launch);
           // 프로젝트 세션은 그 프로젝트 엔드포인트로 만든다 — 서버가 폴더·가시성·맥락 주입을 그쪽에서 붙인다.
           const url = project ? ((project.base || '/api/ui/v6/projects/') + project.id + '/sessions') : '/api/ui/terminal/sessions';
           let at = nodeId;
@@ -667,7 +678,7 @@ function openNodeManager(view) {
     busy(body, el('div', { class: 'caption', text: '노드를 불러오는 중…' }));
     let nodes: any[] = [];
     try { nodes = (await api('/api/ui/nodes')).nodes || []; }
-    catch (e) { body.replaceChildren(el('div', { class: 'caption', text: '노드를 불러오지 못했습니다: ' + e.message })); return; }
+    catch (e) { body.replaceChildren(el('div', { class: 'caption', say: '노드를 불러오지 못했습니다: ' + e.message })); return; }
 
     // '내 PC를 노드로 추가하는 법' — 접이식. lively node 가 self-register 하므로 웹 등록 폼 대신 안내.
     const cmd = 'curl -fsSL ' + gw + '/cli | sh\nlively login\nlively node --daemon        # 부팅·로그인마다 자동 연결';
@@ -712,8 +723,7 @@ function openNodeManager(view) {
       list,
       // 이 모달은 '내 컴퓨터를 붙이고 관리하는' 자리다. 조직 전체 노드와 공유 지정은 관리탭이 정본이므로
       //  거기로 안내한다(같은 일을 두 화면에서 각자 설명하지 않게 — 입구가 둘이면 어느 쪽이 맞는지 모른다).
-      el('div', { class: 'caption', style: 'margin-top:10px' },
-        '조직 전체의 컴퓨터 목록과 공유 지정은 [설정 ▸ 컴퓨터(노드)]에 있습니다.'));
+      el('div', { class: 'caption', style: 'margin-top:10px', say: '조직 전체의 컴퓨터 목록과 공유 지정은 [설정 ▸ 컴퓨터(노드)]에 있습니다.' }));
   }
   async function del(n) {
     if (!confirm('노드 "' + (n.name || n.id) + '" 를 삭제할까요?\n접속 열쇠가 해제되고 그 머신의 노드 연결이 끊깁니다(다시 붙이려면 lively node --daemon 재실행).')) return;

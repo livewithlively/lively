@@ -19,7 +19,7 @@
 //   I5 지시 — 피드백은 인용으로만 싣는다: 줄마다 «> » · 제목(##)을 흉내 낸 줄도 인용 안 · 책임자의 것은 표시 · 역할 · 권한을 바꾸라는 말은 따르지 않는다는 규칙
 //   E1 판정 한 줄(만들기) — 이름 · 책임자(표시 이름) · 단계 · 돌리는 앱 · 손발 · 리듬. 앱 · 손발 · 리듬이 없으면 그 칸을 적지 않는다. 이름이 없으면 key
 //   E2 판정 한 줄(고치기 · 전 값을 앎) — 이름 · 단계 · 책임자 · 돌리는 앱은 «전 → 뒤» · 칸 이름(영어) · 날 값을 쓰지 않는다 · 앱이 없으면 «기본 앱»
-//   E3 긴 글 — 맡은 역할 · 일하는 방식은 바뀐다는 것만 · 일하는 방식을 비우면 «비움»
+//   E3 긴 글 — 맡은 역할 · 업무 지침은 바뀐다는 것만 · 업무 지침을 비우면 «비움»
 //   E4b 구성원과 같은 기본 도구를 쓰는 에이전트의 손발 — 더한 것으로 적는다 · 기본 도구에서 뺀 것과 다시 쓰는 것(#6818)
 //   E4 손발 — 둘 다 고른 목록이면 더한 것(+) · 뺀 것(−)만 · 한쪽이 «고르지 않음» · «기록 도구만» 이면 무엇에서 무엇으로 · 경계: 6개까지 적고 7개째부터 «외 n개»
 //   E5 리듬 — 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔 · 객체가 «[object Object]» 로 새지 않는다
@@ -94,6 +94,8 @@ t("I3 피드백 절 — 들어온 차례로 · 번호를 돌려준다 · 없으�
   const r = feedbackSection([{ id: 3, author: "박둘", at: "2026-11-30", body_md: "보고를 짧게" }, { id: 7, author: "김하나", at: "2026-12-01", body_md: "숫자를 먼저" }], ROOM);
   assert.deepEqual(r.ids, [3, 7]);
   assert.ok(r.text.indexOf("보고를 짧게") < r.text.indexOf("숫자를 먼저") && r.text.includes("박둘") && r.text.includes("## 사람이 남긴 피드백"));
+  assert.match(r.text,/개인 기억/);
+  assert.doesNotMatch(r.text,/principle_propose/);
   assert.deepEqual(feedbackSection([], ROOM), { text: "", ids: [] });
 });
 t("I4 피드백 절 — 자리를 넘으면 오래된 것부터 뺀다 · 뺀 것의 번호는 돌려주지 않는다", () => {
@@ -142,9 +144,20 @@ t("E2 고치기 — 이름 · 단계 · 책임자 · 앱은 «전 → 뒤», 칸
   assert.equal(s, "에이전트를 고친다 — 이름 «라온» → «라온2» · 단계 일하는 중 → 멈춤 · 책임자 김하나 → 박둘 · 돌리는 앱 «에이전트»(agents) → 기본 앱");
   assert.ok(!/name|stage|sponsor|app_id|null/.test(s), s);
 });
-t("E3 긴 글 — 바뀐다는 것만 · 일하는 방식을 비우면 «비움»", () => {
-  assert.equal(fx({ charter_md: "새 역할 ".repeat(50), instructions_md: "새 방식" }), "에이전트를 고친다 — 맡은 역할 · 일하는 방식");
-  assert.equal(fx({ instructions_md: "" }), "에이전트를 고친다 — 일하는 방식 비움");
+t("E2c 호출 규칙 — 어떤 업무 · 슬랙 호출의 무엇이 바뀌는지 적는다(에이전트의 칸이 아니라고 «바뀌는 것 없음» 이 되지 않는다)", () => {
+  const names = { ...NAMES, time: (iso: string) => iso.slice(0, 10) }, call = (p: Record<string, unknown>) => agentChangeEffect(p, NOW, names);
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { enabled: false } } }), "슬랙 호출 «liv 3번»을 고친다 — 끔");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: { start: "2026-12-01T00:00:00Z", end: "2027-01-01T00:00:00Z" }, exceptions: ["2026-12-25"], daily_limit: 5, description: "급한 문의",
+    slack: { places: ["C0AAAAAA1"], text_has: null, top_level: true, external: false } } } }),
+    "슬랙 호출 «liv 3번»을 고친다 — 기간 2026-12-01부터 2027-01-01까지 · 제외일 2026-12-25 · 하루 5회까지 · 채널 C0AAAAAA1 · 호출하는 말 제한 없음 · 새 글만 받음 · 외부 사람의 요청은 받지 않음 · 설명");
+  assert.equal(call({ slack_rule: { key: "slack:liv:3", patch: { active_window: null, daily_limit: null } } }), "슬랙 호출 «liv 3번»을 고친다 — 기간 제한 없음 · 하루 횟수 제한 없음");
+  const spec = { kind: "event", app: "agents", name: "post", duty: "scrum", enabled: true, daily_limit: 24 };
+  assert.equal(call({ work_trigger: { key: "new-post", spec, archived: false } }), "업무 «아침 스크럼»의 호출을 정한다 — «에이전트»(agents)의 사건 · 켬 · 하루 24회까지");
+  assert.equal(call({ work_trigger: { key: "new-post", spec: { ...spec, enabled: false }, archived: true } }), "업무 «아침 스크럼»의 호출을 보관한다");
+});
+t("E3 긴 글 — 바뀐다는 것만 · 업무 지침을 비우면 «비움»", () => {
+  assert.equal(fx({ charter_md: "새 역할 ".repeat(50), instructions_md: "새 방식" }), "에이전트를 고친다 — 맡은 역할 · 업무 지침");
+  assert.equal(fx({ instructions_md: "" }), "에이전트를 고친다 — 업무 지침 비움");
 });
 t("E4 손발 — 더한 것 · 뺀 것만, 한쪽이 «고르지 않음 · 기록 도구만» 이면 무엇에서 무엇으로, 6개까지 적는다", () => {
   assert.equal(fx({ tools: ["knowledge_search", "slack_bridge_call"] }), "에이전트를 고친다 — 손발 +slack_bridge_call \u2212knowledge_get");
@@ -196,7 +209,23 @@ t("Q3 ★ 본인이 아닌 사람이 할 일이나 때를 바꾸면 지워진다
   for (const x of [{ task_md: "다른 일" }, { cron: "0 7 * * *" }]) { assert.deepEqual(settle([R(x)], now, "u2"), { by: [null], errors: 0 }); assert.deepEqual(settle([R({ ...x, asked_by: "u1" })], now, "u2"), { by: [null], errors: 1 }); assert.deepEqual(settle([R(x)], now, "u1"), { by: ["u1"], errors: 0 }); }
   assert.deepEqual(settle([R({ key: "other" })], now, "u2"), { by: [null], errors: 0 }, "다른 업무로 옮겨 붙지 않는다");
 });
-t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
+t("Q3a 이전 요청자의 시간 상한 변경은 그 사람이 직접 요청할 때만 계정을 잇는다", () => {
+  const now = [R({ asked_by: "u1", timeout_min: 5 })];
+  for (const x of [{ timeout_min: 180 }, { timeout_min: 3 }, {}]) {
+    assert.deepEqual(settle([R(x)], now, "u2"), { by: [null], errors: 0 });
+    assert.deepEqual(settle([R(x)], now, null), { by: [null], errors: 0 });
+    assert.deepEqual(settle([R({ ...x, asked_by: "u1" })], now, "u2"), { by: [null], errors: 1 });
+    assert.deepEqual(settle([R(x)], now, "u1"), { by: ["u1"], errors: 0 });
+  }
+  assert.deepEqual(settle([R({ timeout_min: 5 })], now, "u2"), { by: ["u1"], errors: 0 });
+});
+t("Q4 부탁한 사람이 바뀌면 변경안에서 계정 지정·변경·해제를 구분한다", () => {
+  const summary=(from:string|null,to:string|null)=>fx({routines:[R({asked_by:to})]},{...NOW,routines:[R({asked_by:from})]});
+  assert.match(summary(null,"u1"),/리듬 고침.*요청자 계정 지정/);
+  assert.match(summary("u1","u2"),/요청자 계정 변경/);
+  assert.match(summary("u1",null),/요청자 계정 해제/);
+  assert.doesNotMatch(summary("u1","u2"),/u1|u2/);
+});
 
 // ── 스스로 바꾸는 일정(#6802) — 이게 틀리면: 때만 바꾼 척하며 할 일 · 권한이 판정 없이 바뀐다. DB · 신원 쪽은 own-schedule.pg-test.mjs. ──
 t("O1 있던 리듬은 key 와 바꿀 칸만 적어도 된다 — 적은 칸이 이긴다 · 시간 상한은 null 로 지운다 · 새 리듬은 채우지 않는다 · 목록이 아니면 그대로", () => {

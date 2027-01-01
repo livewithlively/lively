@@ -63,6 +63,8 @@ check(/mergeRailOrder\(order, keys\)/.test(fnBody(rail, "finish")), "W6 ★ 끌�
 check(/appOf\(d\.key\)/.test(fnBody(rail, "finish")), "W7 손가락으로 꾹 눌러 그 자리에서 떼면 설치 앱에도 메뉴가 뜬다");
 check(/hooks\.installedAppId\?\.\(\)/.test(fnBody(rail, "litKey")) && /installedAppDefs\(\)\.map/.test(fnBody(rail, "litKey")),
   "W8 ★ 켜질 칸 잣대가 설치 앱 화면의 앱 id 와 설치 앱 칸을 안다");
+check(/at === 'passwords' \? installedRecentKey\('browser'\)/.test(fnBody(rail, "litKey")),
+  "W8b 암호 관리는 웹 브라우저 안의 화면이라 웹 브라우저 칸을 켠다");
 const mainTs = read("web/v2/main.ts");
 check(/installedAppId: \(\) => \{ const t = tabsApi\?\.current\(\); return t && \/\^#\\\/i\\\/\/\.test\(t\.route\) \? t\.appId : null; \}/.test(mainTs),
   "W9 셸이 #/i/… 화면에서만 그 탭의 앱 id 를 레일에 알려 준다(세션 화면의 appId 는 넘기지 않는다)");

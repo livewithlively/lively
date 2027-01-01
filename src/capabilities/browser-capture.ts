@@ -55,9 +55,9 @@ export interface CaptureTarget {
 export const CAPTURE_TARGETS: Readonly<Record<string, CaptureTarget>> = Object.freeze({
   clickup_token: { kind: "clickup_token", label: "클릭업 API 토큰", hosts: ["app.clickup.com"], scan: "pk_\\d+_[A-Za-z0-9]{20,}", shape: /^pk_\d+_[A-Za-z0-9]{20,}$/, meta: { token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"clickup_token" }' },
   figma_token: { kind: "figma_token", label: "피그마 개인 액세스 토큰", hosts: ["www.figma.com", "figma.com"], scan: "figd_[A-Za-z0-9_-]{20,}", shape: /^figd_[A-Za-z0-9_-]{20,}$/, meta: { auth_header: "X-Figma-Token", token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"figma_token" }' },
-  gitlab_pat: { kind: "gitlab_pat", label: "깃랩 개인 액세스 토큰", hosts: null, scan: "glpat-[A-Za-z0-9_.-]{20,}", shape: /^[A-Za-z0-9_][A-Za-z0-9_.-]{19,}$/, meta: { auth_header: "PRIVATE-TOKEN", token_prefix: "" }, scope: "host", verify: "org_gitlab_collect 의 me_connected" },
+  gitlab_pat: { kind: "gitlab_pat", label: "깃랩 개인 액세스 토큰", hosts: null, scan: "glpat-[A-Za-z0-9_.-]{20,}", shape: /^[A-Za-z0-9_][A-Za-z0-9_.-]{19,}$/, meta: { auth_header: "PRIVATE-TOKEN", token_prefix: "" }, scope: "host", verify: 'me_credential_verify { kind:"gitlab_pat", scope_key:"<그 호스트>" }' },
   zotero_token: { kind: "zotero_token", label: "Zotero API 키", hosts: ["www.zotero.org", "zotero.org"], scan: "\\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24}\\b", shape: /^(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9]{24}$/, meta: { auth_header: "Zotero-API-Key", token_prefix: "" }, scope: "", verify: 'me_credential_verify { kind:"zotero_token" }' },
-  github_pat: { kind: "github_pat", label: "깃허브 개인 토큰", hosts: ["github.com"], scan: "github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36}", shape: /^(github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36})$/, meta: { auth_header: "Authorization", token_prefix: "Bearer " }, scope: "", verify: "org_github_collect 의 me_connected" },
+  github_pat: { kind: "github_pat", label: "깃허브 개인 토큰", hosts: ["github.com"], scan: "github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36}", shape: /^(github_pat_[A-Za-z0-9_]{50,}|ghp_[A-Za-z0-9]{36})$/, meta: { auth_header: "Authorization", token_prefix: "Bearer " }, scope: "", verify: 'me_credential_verify { kind:"github_pat" }' },
   //  (#6584) 슬랙 다리 토큰 — 조직 금고 · 팀 랜딩 온보딩 전용. 슬랙 앱 설정 사이트(api.slack.com)에서만 읽는다.
   //   앱 수준 토큰: Basic Information ▸ App-Level Tokens 의 만들기 창 · 봇 토큰: OAuth & Permissions 의 Bot User OAuth Token.
   slack_bridge_app: { kind: TEAM_BRIDGE_APP_KIND, label: "슬랙 앱 수준 토큰(xapp-)", hosts: ["api.slack.com"], scan: "xapp-[0-9]-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9]{16,}", shape: /^xapp-[0-9]-[A-Za-z0-9]+-[0-9]+-[A-Za-z0-9]{16,}$/, meta: {}, scope: "team_bridge", vault: "org_team_onboarding", verify: "org_team_onboarding_run 의 bridge 걸음(토큰 둘이 다 있어야 다리가 선다)" },
@@ -146,7 +146,7 @@ export const REAL_DEPS: CaptureDeps = {
   },
   saveOrgBridgeToken: async (actor, i, ctx) => {
     const [{ setMemberSecret, GATEWAY_OWNER }, { secretsEnabled }] = await Promise.all([import("../org/credentials/member-secret-store.js"), import("../org/credentials/secret-box.js")]);
-    if (!secretsEnabled()) throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
+    if (!secretsEnabled()) throw new HttpError(400, "라이블리 서버에 암호화 키(CONNECTOR_SECRET_KEY)가 설정되지 않아 인증 정보를 저장할 수 없습니다. 관리자에게 서버 설정을 요청해 주세요.");
     const out = await setMemberSecret(GATEWAY_OWNER, i.kind, i.scope_key, { secret: i.secret, meta: { via: "team_onboarding" }, label: "팀 랜딩 온보딩 — 슬랙 다리" }, actor);
     //  누가 · 언제 · 어느 칸에 넣었나를 남긴다 — 값은 싣지 않는다(칸 이름만).
     const { audit } = await import("../org/store/audit.js");

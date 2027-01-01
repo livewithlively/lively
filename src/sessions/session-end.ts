@@ -163,6 +163,28 @@ export function endNoteForRow(n: SessionEndNote | null | undefined): SessionEndF
   return out;
 }
 
+/** 도는 세션의 목록 줄에서 markLaunchFailed 가 보고 고치는 칸(SessionInfo 의 일부). */
+export interface LiveRowEnd {
+  id: string; agentState?: string; working?: boolean; awaiting?: boolean; lastActive?: number; observed?: boolean;
+  node?: { online: boolean }; endNote?: SessionEndForRow;
+}
+/**
+ * #6999 — AI 가 시작하자마자 끝나 셸만 남은 세션의 줄에 «꺼졌다» 를 적는다(agentState exited · endNote). 줄을 고친다.
+ *  목록은 터미널 앞에서 도는 프로그램이 셸인지로 꺼짐을 안다(phase.ts isAgentOffline). 세션 컨테이너(gVisor)의 tmux 에는 그 이름이 늘 box-spawn 으로만 보여
+ *  (send-keys.ts sessionPastes 실측) 그런 세션이 «쉬는 중» 으로 나갔고, 화면이 로그인하라고 알리지 못했다. 그래서 런처가 적은 기동 실패로 안다.
+ *  · 기록 뒤에 일했거나 지금 일하거나 묻고 있으면 사람이 그 셸에서 AI 를 다시 켠 것이다(임시 사유 — SessionEndNote.prov 와 같은 자).
+ *  · 연결이 끊긴 컴퓨터의 줄과 관측하지 못한 줄은 지금을 모르는 것이라 손대지 않는다.
+ */
+export function markLaunchFailed(rows: Iterable<LiveRowEnd>, book: ReadonlyMap<string, { end_note?: SessionEndNote | null; last_busy?: number | null }>): void {
+  for (const s of rows) {
+    const b = book.get(s.id), n = b?.end_note;
+    if (n?.why !== "launch_fail" || !n.prov || s.working || s.awaiting || s.observed === false || s.node?.online === false) continue;
+    if (Math.max(s.lastActive ?? 0, b?.last_busy ?? 0) > (n.at ?? 0)) continue;
+    s.agentState = "exited";
+    s.endNote = endNoteForRow(n);
+  }
+}
+
 /**
  * #4783 — 끄기 직전에 **마지막 결과를 사람이 봤나** 를 잰다(순수 — 재료는 tmux 세 값). 화면의 «작업 완료» 판정과 같은 자다
  *  (web/session-status.ts isUnreadDone: 마지막 작업 > max(마지막 붙음, 마지막 열람 도장) 이면 안 본 결과).

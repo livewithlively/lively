@@ -260,7 +260,7 @@ function pjvTimelineView(projects, ctx) {
       const monEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
       const segTo = Math.min(monEnd - PJV_TL_DAY, to);
       rowMon.append(el('div', { class: 'pjv-gt-mon', style: 'left:' + xOf(cur) + 'px;width:' + (xOf(segTo) - xOf(cur) + dayPx) + 'px',
-        text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' }));
+}, el('span', { style: 'left:' + (PJV_GT_SHEET_W + 6) + 'px', text: (d.getMonth() === 0 || cur === from ? d.getFullYear() + '. ' : '') + (d.getMonth() + 1) + '월' })));
       cur = monEnd;
     }
     const step = sc.key === 'day' ? 1 : 7;
@@ -270,7 +270,9 @@ function pjvTimelineView(projects, ctx) {
       const wknd = d.getDay() === 0 || d.getDay() === 6;
       const cell = el('div', { class: 'pjv-gt-sub' + (wknd && sc.key === 'day' ? ' wknd' : ''),
         style: 'left:' + xOf(ms) + 'px;width:' + Math.round(step * dayPx) + 'px' });
-      if (sc.key !== 'month') cell.append(el('span', { text: sc.key === 'day' ? String(d.getDate()) : pjvTlFmt(ms) }));
+      //  이번 주 칸의 날짜는 «오늘» 표시와 겹친다 — 그 칸은 비우고 표시가 날짜를 함께 말한다.
+      const thisWeek = sc.key === 'week' && today >= ms && today < ms + 7 * PJV_TL_DAY;
+      if (sc.key !== 'month' && !thisWeek) cell.append(el('span', { text: sc.key === 'day' ? String(d.getDate()) : pjvTlFmt(ms) }));
       rowSub.append(cell);
     }
   }
@@ -627,7 +629,8 @@ function pjvTimelineView(projects, ctx) {
   // ── 오늘 — 세로선 + 배지 ──
   const tx = PJV_GT_SHEET_W + xOf(today);
   inner.append(el('div', { class: 'pjv-gt-todayline', style: 'left:' + tx + 'px' }));
-  inner.append(el('div', { class: 'pjv-gt-todaybadge', style: 'left:' + tx + 'px', text: '오늘' }));
+  const late = sc.key === 'week' && Math.round((today - from) / PJV_TL_DAY) % 7 > 3;   // 칸의 뒤쪽이면 왼쪽으로 뻗어야 다음 주 날짜를 덮지 않는다
+  inner.append(el('div', { class: 'pjv-gt-todaybadge' + (late ? ' back' : ''), style: 'left:' + tx + 'px', text: sc.key === 'week' ? '오늘 ' + pjvTlFmt(today) : '오늘' }));
 
   scroller.append(inner);
   wrap.append(scroller);

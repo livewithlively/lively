@@ -8,7 +8,7 @@ import { overlayBox, skeletonRows } from '../learn.js';
 import { openProjectSessionsModal } from '../sessions.js';
 import { openTermCreateForm } from '../terminal.js';
 import { openProjectPreviewModal } from './detail-preview.js';
-import { pjvMemberDirectory } from './task-controls.js';
+import { memberDirectory } from './people-pick.js';
 // #1582 — 세션 종료 확인창·완료 토스트는 전 화면 공용 정의 하나만 쓴다(AI 세션 탭·대시보드와 같은 말).
 import { confirmSessionEnd, confirmSessionTrash, endedToast, eulReul, retireSession } from '../session-actions.js';
 
@@ -73,7 +73,7 @@ function projectTerminalSection(id, members, meId, base, projectName, project?) 
     // 팀원 아닌 주인이 섞여 있으면 이름을 구성원 디렉터리에서 채운다(1회 캐시). 실패해도 id 로 그린다.
     const known = new Set(team().map((x) => x.member_id));
     if (sessions.some((s) => s.owner && !known.has(s.owner))) {
-      try { for (const m of await pjvMemberDirectory()) if (m && m.id) guestNames[m.id] = m.display_name || m.id; }
+      try { for (const m of await memberDirectory()) if (m && m.id) guestNames[m.id] = m.display_name || m.id; }
       catch (_) { /* 디렉터리 조회 실패 — id 로 표시 */ }
     }
     render();

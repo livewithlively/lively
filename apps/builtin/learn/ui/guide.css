@@ -12,6 +12,9 @@
   container: gd / size; --gd-top: 52px; --gd-vh: calc(100cqh - var(--gd-top)); font-size: 15px; line-height: 1.6;
   --gd-stage: linear-gradient(112deg, #2257D8 0%, #2D6BF0 34%, #1AA3CF 70%, #16C79A 100%);
   --gd-soft: radial-gradient(60% 80% at 12% 8%, var(--d3-blue-tint), transparent 72%), radial-gradient(55% 75% at 92% 96%, var(--d3-mint-tint), transparent 72%), var(--d3-surface); }
+/* 휴대폰과 아이폰 앱 — 강조색이 민트 한 벌이라 무대도 민트다. */
+html.v2-phone-app .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); }
+@media (max-width: 640px) { .gd { --gd-stage: linear-gradient(112deg, #0A6E5F 0%, #0B7F6D 45%, #16B08C 100%); } }
 .gd *, .gd *::before, .gd *::after { box-sizing: border-box; }
 /*  바탕 정리는 :where 로 무게를 낮춘다. 아래의 클래스 하나짜리 규칙이 이긴다. */
 .gd :where(a) { color: inherit; text-decoration: none; }
@@ -339,7 +342,7 @@ a:hover > .gh-h2-ic, a:hover > span > .gh-h2-ic { transform: translateX(3px); }
 .gh-last { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 20px; }
 .gh-apps { display: flex; flex-direction: column; justify-content: space-between; gap: 10px; aspect-ratio: 16 / 9; min-width: 0; padding: 16px 18px 14px; border-radius: var(--d3-r5); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); transition: box-shadow var(--dur-2) var(--ease-out); }
 .gh-apps:hover { box-shadow: var(--d3-shadow-2); }
-.gh-apps-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.gh-apps-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .gh-apps-grid .gd-tile { width: auto; height: auto; min-width: 0; min-height: 0; border-radius: 9px; }
 .gh-apps-grid .gd-tile-ic { width: 46%; height: auto; aspect-ratio: 1; max-height: 70%; }
 .gh-apps-t { display: flex; align-items: center; gap: 2px; }
@@ -391,7 +394,7 @@ a:hover > .gh-h2-ic, a:hover > span > .gh-h2-ic { transform: translateX(3px); }
 .gm-cards { display: flex; flex-direction: column; }
 .gm-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 42px; padding: 4px 8px; border-radius: 10px; font-size: 15px; line-height: 1.4; font-weight: 500; color: var(--d3-ink); word-break: keep-all; transition: background var(--dur-1) var(--ease-out); }
 .gm-card:hover { background: var(--d3-sunken); }
-.gm-asof { font-size: 12.5px; color: var(--d3-ink-4); }
+.gm-asof { font-size: 12.5px; color: var(--muted); }
 .gm { display: grid; grid-template-columns: minmax(260px, 30%) minmax(0, 1fr); align-items: start; }
 .gm-side { position: sticky; top: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-height: calc(var(--gd-vh) / var(--gd-z)); padding: 28px 24px 28px 28px; overflow: auto; scrollbar-width: thin; }
 .gm-back { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; font-size: 14px; font-weight: 700; color: var(--d3-ink-3); }

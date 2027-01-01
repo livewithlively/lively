@@ -5,7 +5,7 @@
 //  · 시그니처 = 민트 틱: 사람 저작만 표식(AI 무표식·미러 회색 링) — 칩 더미의 구조적 대체.
 //  · 피크: 기존 &peek= URL 계약 그대로(뒤로가기=닫힘·딥링크 복원) + ↑↓ 목록 순회 + 좁은 화면은 페이지 이동.
 //  · 드래프트(#/knowledge/new): 만들기 버튼 없음 — 제목+분류가 서면 2초 유휴 자동 생성 → #/k 로 replaceState 승격.
-//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-side/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
+//  순환 import 금지: core/learn/admin/block-editor/page-decor/wiki-data/wiki-history 만. (wiki.ts → wiki-doc.ts 단방향)
 import { ICONS } from './lib/icon-paths.js';
 import { absTime, api, busy, el, errorNote, relTime, renderMarkdown, safeHref, sv, toast } from './core.js';
 import { skeleton } from './learn.js';
@@ -18,13 +18,15 @@ import {
   wkTrackEditor,
 } from './wiki-data.js';
 import { wkMarkRead, wkRecordVisit, wkTick } from './wiki-ui.js';
-import { confirmDialog } from './ui-primitives.js';
+import { confirmKnowledgeRejection } from './deletion-preview.js';
 import { showRowMenu, type CtxRow } from './v2/ctx-menu.js';
 import { wikiDocMenu } from './wiki-doc-menu.js';
 import { openKnHistory } from './wiki-history.js';   // #1546 변경 이력 패널(속성 줄의 '갱신 …'에서 연다)
 import { isKKey } from './lib/omni-chord.js';   // #4530 ⌘K 판정 — 한글 자판에서도(글자가 'ㅏ' 로 와도 자리로 본다)
+import { trashHref } from './lib/product-routes.js';
 import { omniFrameActive } from './v2/omni-frame.js';   // #4530 액자 안이면 셸 통합검색이 연다
 import { touchText } from './lib/touch-only.js';
+import { agentReview } from './agent-review.js';
 
 // 시딩 지식 편집 경고(#846) — 저장 응답에 seed_warning 이 오면(서버가 canonical 게이트웨이에서만 실어
 //  준다) 띄운다. 자동저장이 짧은 간격으로 반복 커밋하므로 name 당 한 번만(같은 문서 재편집은 60s 쿨다운)
@@ -63,8 +65,8 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         el('div', { class: 'wk-doc-missing-title', text: '문서를 찾을 수 없습니다' }),
         el('div', { class: 'wk-doc-missing-sub', text: '삭제됐거나 파일명이 바뀌었을 수 있습니다. 휴지통에서 복원할 수 있습니다.' }),
         el('div', { class: 'wk-doc-missing-actions' },
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 위키 홈' }),
-          el('a', { class: 'btn btn-ghost btn-sm', href: '#/trash', glyph: '🗑 휴지통' }))));
+          el('a', { class: 'btn btn-ghost btn-sm', href: '#/knowledge', glyph: '← 지식 홈' }),
+          el('a', { class: 'btn btn-ghost btn-sm', href: trashHref('knowledge'), glyph: '🗑 휴지통' }))));
       return;
     }
     container.replaceChildren(errorNote(e, '문서를 불러오지 못했습니다'));
@@ -88,7 +90,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
   // ── 폴리오 — mono 한 줄 러닝헤드: [카테고리] › [조상 폴더…] › 현재. 슬러그(파일명) 비노출. ──
   const cat = (Array.isArray(k.categories) ? k.categories : []).filter((c) => c.state !== 'rejected')[0] || null;
   const crumbs = el('nav', { class: 'wk-folio-crumbs', 'aria-label': '문서 위치' });
-  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }));
+  crumbs.append(el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }));
   if (cat) {
     crumbs.append(el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
       el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(cat.category_id), text: cat.name || cat.key }));
@@ -310,7 +312,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       safe ? el('a', { class: 'wk-banner-link', href: safe, target: '_blank', rel: 'noopener noreferrer', glyph: '원본 열기 ↗' }) : null);
   } else if (always) {
     banner = el('div', { class: 'wk-banner always' },
-      el('span', { class: 'wk-banner-txt', text: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
+      el('span', { class: 'wk-banner-txt', say: 'AI가 항상 읽는 문서입니다. 본문은 관리 탭의 [세션 주입]에서 고칩니다' }),
       el('a', { class: 'wk-banner-link', href: '#/system/injection-map', text: '세션 주입 열기' }));
   }
 
@@ -332,7 +334,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       acts.push(el('button', {
         class: 'btn btn-ghost btn-sm', text: '✕ 반려',
         onclick: async () => {
-          if (!(await confirmDialog({ title: '이 지식을 반려할까요?', note: '반려하면 휴지통으로 갑니다. 휴지통에서 복원할 수 있습니다.', confirmText: '반려', danger: true }))) return;
+          if (!await confirmKnowledgeRejection(k.name)) return;
           try {
             await api('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/delete', { method: 'POST' });
             toast('반려하고 휴지통으로 보냈습니다.'); location.hash = '#/knowledge';
@@ -507,6 +509,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
       knNotionPropsPanel(k),
       knLinksPanel(k, reload),
       knProjectLinks(k.name),
+      k.is_folder || k.lifecycle !== 'active' ? null : agentReview('/api/ui/knowledge/' + encodeURIComponent(k.name) + '/review', 'knowledge'),
       relatedBox,
     ].filter(Boolean));
     commentsSlot.append(knCommentsSection(k.name));
@@ -518,7 +521,7 @@ async function buildWikiDoc(container: HTMLElement, name: string, opts: any = {}
         relatedBox.replaceChildren(
           el('div', { class: 'sec-label sec-label-row' },
             el('span', { text: '비슷한 지식' }),
-            el('span', { class: 'kn-sim-hint', title: '뜻이 비슷한 문서를 자동으로 추천합니다. 직접 연결한 [연결된 지식]과는 다릅니다', text: '자동 · 의미 유사도' })),
+            el('span', { class: 'kn-sim-hint', title: '뜻이 비슷한 문서를 자동으로 추천합니다. 직접 연결한 ‘연결된 지식’과는 다릅니다', text: '자동 · 의미 유사도' })),
           el('div', { class: 'kn-linkrows' }, ...rel.map(knSimilarItem)));
         relatedBox.hidden = false;
       } catch (_) { /* 임베딩 off 등 → 숨김 유지 */ }
@@ -853,7 +856,7 @@ async function renderWikiDraft(view, params) {
 
   // 폴리오 — '새 페이지'(생성되면 브레드크럼으로 교체) + 저장칩.
   const crumbs = el('nav', { class: 'wk-folio-crumbs' },
-    el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
+    el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }),
     el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
     el('span', { class: 'wk-crumb wk-crumb-cur', text: '새 페이지' }));
 
@@ -968,7 +971,7 @@ async function renderWikiDraft(view, params) {
         // URL 승격 — 뒤로가기 히스토리 오염 없이 이 화면이 곧 문서 페이지가 된다.
         history.replaceState(null, '', '#/k/' + encodeURIComponent(created.name));
         crumbs.replaceChildren(
-          el('a', { class: 'wk-crumb', href: '#/knowledge', text: '위키' }),
+          el('a', { class: 'wk-crumb', href: '#/knowledge', text: '지식' }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),
           el('a', { class: 'wk-crumb', href: '#/knowledge?category=' + encodeURIComponent(String((created.categories && created.categories[0] && created.categories[0].category_id) || '')), text: catName || catKey }),
           el('span', { class: 'wk-crumb-sep', 'aria-hidden': 'true', glyph: '›' }),

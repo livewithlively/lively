@@ -134,4 +134,10 @@ withEnv("1000", () => {
   assert.equal(partial.auth_fail_stop_cron, true, "stall 만 저장했는데 자동 정지가 꺼졌다");
 }
 
+// ── #6830 없앤 스위치 — 옛 길을 고르던 값(agent_runs)이 저장돼 있어도 무시하고, 다른 값은 그대로 읽는다 ──
+{
+  const p = normalizeDelegatePolicy({ agent_runs: false, stall_ms: 600_000 });
+  assert.equal(p.stall_ms, 600_000); assert.ok(!("agent_runs" in p), "없앤 칸이 남아 있다");
+}
+
 console.log("delegate-policy.test: ok (해석·우선순위·캐시 엣지 + #1675 실패 뒤처리)");

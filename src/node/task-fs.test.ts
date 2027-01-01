@@ -13,8 +13,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  TASK_READ_JS, TASK_EXISTS_JS, localTaskFs, taskFsIsMember,
-  prepareTaskDir, checkTask, tailTask, readTaskText, taskDirDone,
+  TASK_READ_JS, localTaskFs, taskFsIsMember,
+  prepareTaskDir, checkTask, tailTask,
 } from "./tasks.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "co-taskfs-"));
@@ -59,14 +59,6 @@ test("멤버 쪽 읽기 한 줄은 로컬과 **같은 답**을 낸다 — from �
   assert.equal(local.none, null);
 });
 
-test("존재 확인 한 줄도 로컬과 같다", async () => {
-  const f = path.join(TMP, "exists.txt");
-  await fsp.writeFile(f, "x");
-  const ps = [TMP, f, path.join(TMP, "nope")];
-  assert.deepEqual(runJs(TASK_EXISTS_JS, ps), await localTaskFs.exists(ps));
-  assert.deepEqual(await localTaskFs.exists(ps), [true, true, false]);
-});
-
 test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 **멤버 경계를 거친다** — 게이트웨이 fs 를 직접 만지지 않는다", async () => {
   // 가짜 중계: `<중계> <osUser> -- argv…` 를 받아 argv 를 이 기계에서 그대로 돌리고, 누구로 불렸는지 적는다.
   const log = path.join(TMP, "relay.log");
@@ -84,9 +76,10 @@ test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 *
     const rootMode = fs.statSync(root).mode & 0o7777;
     const ws = path.join(root, "delegated", "task-7");
 
-    const dir = await prepareTaskDir(ws, root, 7, "증류해라", "box_tester");
+    const dir = await prepareTaskDir(ws, root, 7, "box_tester");
     assert.equal(dir, path.join(ws, ".lively-task", "7"));
-    assert.equal(await fsp.readFile(path.join(dir, "prompt.txt"), "utf8"), "증류해라");
+    const calls = (): string[] => fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+    assert.ok(calls().length > 0, "준비가 멤버 경계를 거치지 않았다");
     //  ★ 두 번째 위탁자 — 첫 위탁자가 만든 `delegated/` 에 그룹 쓰기가 없으면 다음 사람부터 EACCES 다.
     for (const d of [path.join(root, "delegated"), ws, path.join(ws, ".lively-task"), dir]) {
       assert.equal(fs.statSync(d).mode & 0o070, 0o070, `${path.relative(root, d)} 에 그룹 rwx 가 없다 — 다른 위탁자가 못 들어온다`);
@@ -94,11 +87,13 @@ test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 *
     assert.equal(fs.statSync(root).mode & 0o7777, rootMode, "공유 루트 자체는 넓히지 않는다(경계)");
 
     const w = { taskId: 7, sessionId: "box-t-1", taskDir: dir, harness: "claude", osUser: "box_tester" };
-    assert.equal(await checkTask(w), null, "exit 전엔 실행 중");
-    assert.equal(await taskDirDone(dir, "box_tester"), false);
+    let seen = calls().length;
+    /** 그 일이 멤버 경계를 적어도 한 번 거쳤는가 — 게이트웨이의 fs 로 읽어도 이 컴퓨터에서는 같은 답이 나온다. */
+    const through = async <T>(what: string, p: Promise<T>): Promise<T> => { const r = await p, now = calls().length; assert.ok(now > seen, `${what}이 멤버 경계를 거치지 않았다`); seen = now; return r; };
+    assert.equal(await through("끝 확인", checkTask(w)), null, "exit 전엔 실행 중");
 
     await fsp.writeFile(path.join(dir, "stream.jsonl"), '{"type":"result","result":"끝"}\n');
-    const t1 = await tailTask(dir, 0, "box_tester");
+    const t1 = await through("기록 읽기", tailTask(dir, 0, "box_tester"));
     assert.equal(t1.done, false);
     assert.ok(t1.chunk.includes("끝") && t1.next > 0, "스트림을 멤버 경계로 이어 읽어야 한다");
     const t2 = await tailTask(dir, t1.next, "box_tester");
@@ -106,7 +101,7 @@ test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 *
     assert.equal(t2.next, t1.next);
 
     await fsp.writeFile(path.join(dir, "exit"), "0\n");
-    const out = await checkTask(w);
+    const out = await through("결과 읽기", checkTask(w));
     assert.equal(out?.ok, true, "종료 파일을 봐야 끝난 걸 안다 — 못 보면 1시간 타임아웃까지 매달린다");
     assert.equal(out?.exit, 0);
     //  #6111 — 같은 스트림에서 실행 기록도 잰다(멤버 경계로 읽은 스트림). result 줄만 있는 판이라 토큰 칸은 모른다(null).
@@ -114,27 +109,17 @@ test("★★ 저장소 분리면 작업 폴더 준비·종료 감지·tail 이 *
     assert.equal(out?.metrics?.harness, "claude");
     assert.equal(out?.metrics?.tool_calls, 0);
     assert.equal((await tailTask(dir, t1.next, "box_tester")).done, true);
-    assert.equal(await taskDirDone(dir, "box_tester"), true);
-    assert.equal(await taskDirDone(path.join(root, "nope"), "box_tester"), null, "폴더가 없으면 관측 불가");
-
-    await fsp.writeFile(path.join(dir, "session"), "box-t-1\n");
-    assert.equal((await readTaskText(dir, "session", "box_tester"))?.trim(), "box-t-1");
 
     //  재시도 — 이전 시도의 종결 흔적이 남으면 시작하자마자 «가짜 완료» 다.
-    await prepareTaskDir(ws, root, 7, "다시", "box_tester");
+    await through("다시 준비", prepareTaskDir(ws, root, 7, "box_tester"));
     assert.equal(await checkTask(w), null, "재시도면 이전 exit 가 지워져야 한다");
-    assert.equal(await fsp.readFile(path.join(dir, "prompt.txt"), "utf8"), "다시");
-
-    const calls = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
-    assert.ok(calls.length >= 8, `멤버 경계 호출이 너무 적다(${calls.length}) — 로컬 fs 로 샌 op 가 있다`);
-    assert.ok(calls.every((l) => l.startsWith("box_tester ")), "모든 op 가 그 사용자 경계로 가야 한다");
+    assert.ok(calls().every((l) => l.startsWith("box_tester ")), "모든 op 가 그 사용자 경계로 가야 한다");
 
     //  대조군 — 저장소 분리가 아니면(자체 호스팅 격리 박스) 종전 로컬 fs 그대로다. 중계가 불리면 안 된다.
     delete process.env.LIVELY_MEMBER_EXEC;
-    const before = calls.length;
-    const dir2 = await prepareTaskDir(path.join(root, "delegated", "task-8"), root, 8, "로컬", "box_tester");
-    assert.equal(await fsp.readFile(path.join(dir2, "prompt.txt"), "utf8"), "로컬");
-    assert.equal(fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length, before, "저장소가 붙어 있으면 중계를 타면 안 된다");
+    const before = calls().length, dir2 = await prepareTaskDir(path.join(root, "delegated", "task-8"), root, 8, "box_tester");
+    assert.ok(fs.statSync(dir2).isDirectory());
+    assert.equal(calls().length, before, "저장소가 붙어 있으면 중계를 타면 안 된다");
   } finally {
     delete process.env.LIVELY_MEMBER_EXEC;
   }

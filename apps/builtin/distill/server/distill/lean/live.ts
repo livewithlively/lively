@@ -201,13 +201,13 @@ async function assertRoom(requester: string): Promise<void> {
 /** 라이블리 AI로 돌리는 시험(#6128). 크레딧은 빠지지 않는다. */
 async function startLivelyTrial(input: TrialStartInput, requester: string, viewer: Viewer | undefined): Promise<Record<string, unknown>> {
   const [{ askUse }, { trialRows, tryBatch }] = await Promise.all([import("../../lively-ai/use.js"), import("../../lively-ai/trial.js")]);
-  const plan = await planOf({ key: input.key, source_ids: input.source_ids, limit: input.limit }, viewer), use = await askUse();
+  const plan = await planOf({ key: input.key, source_ids: input.source_ids, limit: input.limit, exclude_derived: input.exclude_derived }, viewer), use = await askUse();
   if (use.state !== "open") throw lively.error(409, `${use.message}`, { code: "account_unavailable" });
   await assertRoom(requester);
   const rows = await trialRows(plan.rows.map((r) => Number(r.id))), duty = plan.distiller.id ? plan.distiller : null;
-  const row = await createTrial(requester, { by: "lively", key: duty?.key ?? null, from: plan.from, source_ids: rows.map((r) => r.id) });
+  const row = await createTrial(requester, { by: "lively", key: duty?.key ?? null, from: plan.from, source_ids: rows.map((r) => r.id), exclude_derived: plan.excludeDerived });
   await later(async () => {
-    try { await markTrialRunning(row.id); await finishTrial(row.id, { result: await tryBatch(`t${row.id}`, duty, rows) }); }
+    try { await markTrialRunning(row.id); await finishTrial(row.id, { result: await tryBatch(`t${row.id}`, duty, rows, plan.excludeDerived) }); }
     catch (e) { await finishTrial(row.id, { error: (e as Error)?.message ?? String(e) }).catch(() => undefined); throw e; }
   });
   return { ...publicTrial(row), sources: rows.length, note: "뒤에서 돌고 있습니다 — org_distill_trial_get 으로 결과를 봅니다. 저장도 크레딧 차감도 하지 않습니다." };

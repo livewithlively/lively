@@ -1,5 +1,6 @@
 // org_member — 구성원 CRUD + jsonb 부속(온보딩 보고·하네스 관측 스냅샷·머신 별명·로컬 토글 지시)
 //  + person/person_identity 동기화. (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { IDENTITY_GLOBAL_DEFAULT_EXPR, TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { audit } from "./audit.js";
@@ -205,10 +206,10 @@ export async function setMemberOnboardingStep(
   id: string, step: string, patch: ReportedStep | null,
 ): Promise<Record<string, ReportedStep>> {
   const r = patch
-    ? await itemsPool.query(
+    ? await dataStores.identity(itemsPool).query(
       `UPDATE org_member SET onboarding = COALESCE(onboarding,'{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)
          WHERE id=$1 RETURNING onboarding`, [id, step, JSON.stringify(patch)])
-    : await itemsPool.query(
+    : await dataStores.identity(itemsPool).query(
       `UPDATE org_member SET onboarding = COALESCE(onboarding,'{}'::jsonb) - $2::text
          WHERE id=$1 RETURNING onboarding`, [id, step]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
@@ -229,6 +230,7 @@ export const WORK_ASIS_SEP = " · ";
 /** 처음 설정의 결과. 무엇을 만들었는지까지 남긴다 — "왜 이 서랍이 있죠?" 에 답할 유일한 근거다. */
 //  session_id(#1631) — 처음 설정 직후 열린 **리브 세션**. 다시 반영해도 세션을 또 열지 않는 근거(멱등)이자 화면이 그리로 보내는 좌표.
 //  distill_at / distill_gave_up_at / distill_note — 2턴(증류 지시)을 그 세션에 넣었나·포기했나·왜(second-turn-sweep). 둘 다 없으면 대기 중.
+//   넣은 것과 받은 것은 다르다 — distill_sent 가 남아 있으면 넣었지만 아직 받지 않았다.
 export interface LivWelcome {
   done_at: string; drawers?: string[]; first_order?: string | null; session_id?: string | null;
   /** 이 워크스페이스를 무엇에 쓰는가(company|solo|study, #1631). **자리** 축이라 워크스페이스 칸에 산다 —
@@ -236,6 +238,8 @@ export interface LivWelcome {
    *  뒤가 앞을 덮는다(#2265 가 고친 바로 그 사고). */
   stage?: string | null;
   distill_at?: string | null; distill_gave_up_at?: string | null; distill_note?: string | null;
+  /** 넣은 증류 지시를 리브가 받았는지 아직 모르는 동안의 실행 번호와 대기열 번호(#6933). 결말이 나면 비운다. 없으면 확인할 것이 없다. */
+  distill_sent?: { run?: string | null; outbox?: number | null } | null;
   /** 세션이 사라져 **다시 연** 시각(#1631). 딱 한 번만 다시 연다 — 이 값이 있으면 다음엔 포기한다. */
   distill_reopened_at?: string | null;
   /**
@@ -261,7 +265,7 @@ export interface LivWelcome {
 }
 
 /**
- * (#1631) 2턴 대기 중인 사람 — 리브 세션(session_id)은 열렸는데 증류 지시를 아직 안 넣었고 포기도 안 한 구성원.
+ * (#1631) 2턴 대기 중인 사람 — 리브 세션(session_id)은 열렸는데 증류 지시를 아직 안 넣었거나 받았는지 모르고, 포기도 안 한 구성원.
  *  신원 전역 표라 테넌트 컨텍스트 없이 **모든 워크스페이스를 한 번에** 훑는다(스윕이 워크스페이스마다 돌지 않는다).
  *
  * ⚠ welcome 은 #2265 이후 **워크스페이스 칸**(by_workspace)에 산다. 옛 최상위 자리도 아직 남아 있을 수
@@ -286,7 +290,7 @@ export async function listLivSecondTurnCandidates(): Promise<Array<{ id: string;
      SELECT id, display_name, ws, welcome FROM cand
       WHERE (welcome->>'session_id' IS NOT NULL OR welcome->>'flow' = 'files'
              OR (welcome->>'flow' = 'connect' AND welcome->>'upload_started_at' IS NOT NULL))
-        AND welcome->>'distill_at' IS NULL
+        AND (welcome->>'distill_at' IS NULL OR jsonb_typeof(welcome->'distill_sent') = 'object')
         AND welcome->>'distill_gave_up_at' IS NULL
         AND COALESCE(welcome->>'flow', '') <> 'join'
       ORDER BY welcome->>'done_at' ASC LIMIT 200`);
@@ -581,7 +585,7 @@ async function writeLivProfile(id: string, patch: Record<string, unknown>): Prom
   if (!raw.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
   const cur = (raw.rows[0].liv_profile ?? {}) as Record<string, unknown>;
   const next = mergeForWorkspace(cur, patch, ws);
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE org_member SET liv_profile=$2::jsonb WHERE id=$1 RETURNING liv_profile`, [id, JSON.stringify(next)]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
   return viewForWorkspace((r.rows[0].liv_profile ?? {}) as Record<string, unknown>, ws) as LivProfile;
@@ -786,7 +790,7 @@ export const HARNESS_MACHINE_KEEP_MAX = 50;
 //   잔재 · 컴퓨터 관측이 아닌 값)는 관측 시각을 모르므로 지운다 — 읽는 쪽(getHarnessSnapshots · listAssetObservations)도 이미 거른다.
 export async function setHarnessSnapshot(id: string, machineId: string, snap: HarnessSnapshot): Promise<void> {
   const cutoff = new Date(Date.now() - HARNESS_MACHINE_KEEP_DAYS * 86_400_000).toISOString();
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE org_member SET harness_snapshot = (
          SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{}'::jsonb)
            FROM (SELECT s.key, s.value
@@ -809,7 +813,7 @@ export async function setHarnessSnapshot(id: string, machineId: string, snap: Ha
 //  ⚠ uninstall 시 ~/.lively/machine-id 가 지워져 재설치 때 새 UUID 가 생긴다 → 같은 host 가 중복으로 남는다.
 //  그걸 정리하는 경로. harness_snapshot·harness_local_pref 양쪽에서 그 머신 키를 뺀다.
 export async function removeHarnessMachine(id: string, machineId: string): Promise<void> {
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE org_member
         SET harness_snapshot      = COALESCE(harness_snapshot,'{}'::jsonb)      - $2::text,
             harness_local_pref    = COALESCE(harness_local_pref,'{}'::jsonb)    - $2::text,
@@ -839,7 +843,7 @@ export async function setHarnessMachineAlias(id: string, machineId: string, alia
     : `UPDATE org_member SET harness_machine_alias =
          COALESCE(harness_machine_alias,'{}'::jsonb) - $2::text
        WHERE id=$1 RETURNING id`;
-  const r = await itemsPool.query(sql, trimmed ? [id, machineId, trimmed] : [id, machineId]);
+  const r = await dataStores.identity(itemsPool).query(sql, trimmed ? [id, machineId, trimmed] : [id, machineId]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
 }
 
@@ -864,7 +868,7 @@ export async function setHarnessLocalPref(id: string, machineId: string, assetKe
          jsonb_set(COALESCE(harness_local_pref,'{}'::jsonb), ARRAY[$2::text],
            COALESCE(harness_local_pref->$2::text,'{}'::jsonb) - $3::text, true)
        WHERE id=$1 RETURNING id`;
-  const r = await itemsPool.query(sql, [id, machineId, assetKey]);
+  const r = await dataStores.identity(itemsPool).query(sql, [id, machineId, assetKey]);
   if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
 }
 
@@ -889,7 +893,7 @@ export async function getLocalModePreferences(id: string): Promise<LocalModePref
 
 export async function setLocalModePreference(id: string, machineId: string, mode: LocalSessionMode): Promise<LocalModePreference> {
   const pref = { mode, updated_at: new Date().toISOString() };
-  const r = await itemsPool.query(
+  const r = await dataStores.identity(itemsPool).query(
     `UPDATE org_member SET local_mode_pref =
        COALESCE(local_mode_pref,'{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)
      WHERE id=$1 RETURNING id`, [id, machineId, JSON.stringify(pref)]);
@@ -937,7 +941,7 @@ export async function updateLocalScopePreference(id: string, machineId: string, 
     const r = await client.query(`SELECT local_scope_pref->$2::text AS pref FROM org_member WHERE id=$1 FOR UPDATE`, [id, machineId]);
     if (!r.rows[0]) throw new Error("구성원 정보를 찾을 수 없습니다");
     const next = applyScopeChange(parseScopePref(r.rows[0].pref) ?? defaultScopePref(), change, org);
-    await client.query(
+    await dataStores.identity(client).query(
       `UPDATE org_member SET local_scope_pref = COALESCE(local_scope_pref,'{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) WHERE id=$1`,
       [id, machineId, JSON.stringify(next)]);
     await client.query("COMMIT");
@@ -1063,14 +1067,15 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
   const nickname = m.nickname === undefined ? (before?.nickname ?? null) : ((m.nickname || "").trim() || null);
   // use_nickname — undefined=보존. 닉네임이 비면 **끈다**: 켜 둔 채 닉네임만 지우면 이름이 사라진 것처럼 보인다(#1813).
   const useNick = nickname ? (m.use_nickname === undefined ? (before?.use_nickname ?? false) : !!m.use_nickname) : false;
-  await itemsPool.query(
+  const saved = await dataStores.identity(itemsPool).query(
     `INSERT INTO org_member(id, kind, display_name, nickname, use_nickname, email, identities, body_md, avatar, avatar_char, avatar_color, state, scopes, sort, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13::jsonb,$14,1,now(),$15)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
        kind=EXCLUDED.kind, display_name=EXCLUDED.display_name, nickname=EXCLUDED.nickname, use_nickname=EXCLUDED.use_nickname, email=EXCLUDED.email,
        identities=EXCLUDED.identities, body_md=EXCLUDED.body_md, avatar=EXCLUDED.avatar,
        avatar_char=EXCLUDED.avatar_char, avatar_color=EXCLUDED.avatar_color, state=EXCLUDED.state, scopes=EXCLUDED.scopes, sort=EXCLUDED.sort,
-       version=org_member.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by`,
+       version=org_member.version + 1, updated_at=now(), updated_by=EXCLUDED.updated_by
+     RETURNING tenant_id`,
     [m.id, kind, m.display_name ?? before?.display_name ?? null, nickname, useNick, m.email ?? before?.email ?? null,
      JSON.stringify(identities), m.body_md ?? before?.body_md ?? "", avatar, avatarChar, avatarColor,
      m.state ?? before?.state ?? "active", JSON.stringify(scopes), m.sort ?? before?.sort ?? 0, actor ?? null],
@@ -1078,9 +1083,10 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
   //  역할 · 개별 권한(#5799) — 바뀔 때만 따로 쓴다. 위 INSERT 문에 칸을 넣지 않는 까닭: 롤 창에 칸이 아직 없으면 역할과 무관한 구성원 저장까지
   //   전부 깨진다. 역할을 건드리지 않는 저장은 이 문장을 돌리지 않는다.
   if ((before?.role ?? null) !== access.role || JSON.stringify(before?.role ? before.grants : null) !== JSON.stringify(access.grants)) {
-    await itemsPool.query(
-      `UPDATE org_member SET role=$2, grants=$3::jsonb WHERE id=$1 AND tenant_id = ${TENANT_DEFAULT_EXPR}`,
-      [m.id, access.role, access.grants === null ? null : JSON.stringify(access.grants)]);
+    // 신원 표를 공유하는 설치에서는 요청한 웍스와 저장한 구성원 행의 tenant_id가 다를 수 있다.
+    await dataStores.identity(itemsPool).query(
+      `UPDATE org_member SET role=$2, grants=$3::jsonb WHERE id=$1 AND tenant_id=$4`,
+      [m.id, access.role, access.grants === null ? null : JSON.stringify(access.grants), saved.rows[0].tenant_id]);
   }
   const after = await getMember(m.id);
   await audit("org_member", m.id, before ? "update" : "insert", before, after, actor, source);
@@ -1089,9 +1095,9 @@ export async function upsertMember(m: MemberInput, actor?: string, source?: stri
   //   다시 심어서는 그때 생긴 비밀번호·세션이 남는다. 그래서 종류가 사람이 아니면 여기서 치운다 — 멱등(없으면 0행).
   //   ⚠ 로그인 판정(auth/local-accounts.ts verifyLogin)도 사람만 찾는다 — 두 겹이다.
   if (after && after.kind !== "human") {
-    await itemsPool.query(`DELETE FROM member_credential WHERE member_id=$1`, [m.id]);
+    await dataStores.auth(itemsPool).query(`DELETE FROM member_credential WHERE member_id=$1`, [m.id]);
     // 보관한 IdP 토큰도 회수와 같이 지운다 — 끝난 세션에 남길 이유가 없다(auth/sessions.ts revokeSession 과 같은 원칙).
-    await itemsPool.query(
+    await dataStores.auth(itemsPool).query(
       `UPDATE web_session SET revoked_at=now(), sso_id_token_enc=NULL WHERE member_id=$1 AND revoked_at IS NULL`, [m.id]);
   }
   // person/person_identity 동기화 — UI 편집이 즉시 게이트웨이 신원 매칭에 반영(load-bindings 와 동일 계약).
@@ -1108,7 +1114,7 @@ export async function removeMember(id: string, actor?: string, source?: string):
   if (await isAgentLinkedMember(id)) throw new Error("에이전트 구성원은 지울 수 없습니다 — 「에이전트」 화면에서 그 에이전트를 멈추거나 물러나게 하면 꺼집니다");
   const before = await getMember(id);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [id]);
+  await dataStores.identity(itemsPool).query(`DELETE FROM org_member WHERE id=$1`, [id]);
   await audit("org_member", id, "delete", before, null, actor, source);
   if (isMemberDeactivation(before.state, null)) await fireMemberDeactivated(id, "removed", actor ?? null);
   // person 행은 보존(아이템 actor 참조 무결성) — 멤버 제거는 org_member 에서만. 신원 정리는 별도 큐레이션.
@@ -1125,11 +1131,11 @@ export async function unbindMemberIdentities(
   const keep = new Set(after.map((i) => `${i.system}\u0000${i.external_id}`));
   for (const prev of before) {
     if (keep.has(`${prev.system}\u0000${prev.external_id}`)) continue;
-    const del = await itemsPool.query(
+    const del = await dataStores.identity(itemsPool).query(
       `DELETE FROM person_identity WHERE system=$1 AND external_id=$2 AND person_id=$3 AND origin IN ('manual','email-join')`,
       [prev.system, prev.external_id, id]);
     if ((del.rowCount ?? 0) > 0) {
-      await itemsPool.query(
+      await dataStores.identity(itemsPool).query(
         `INSERT INTO person_identity_audit(action, person_id, system, external_id, detail, source)
          VALUES('identity-unbound',$1,$2,$3,$4::jsonb,'web')`,
         [id, prev.system, prev.external_id, JSON.stringify({ email: prev.email ?? null, actor })]);
@@ -1140,14 +1146,14 @@ export async function unbindMemberIdentities(
 // person/person_identity 동기화 — load-bindings.ts loadBindings() 의 upsert 계약을 그대로 미러.
 async function syncMemberToPerson(m: OrgMember): Promise<void> {
   const dn = m.display_name ?? m.id;
-  await itemsPool.query(
+  await dataStores.identity(itemsPool).query(
     `INSERT INTO person(id, display_name, kind) VALUES($1,$2,$3)
        ON CONFLICT (tenant_id, id) DO UPDATE SET display_name=EXCLUDED.display_name, kind=EXCLUDED.kind`,
     [m.id, dn, m.kind],
   );
   for (const idn of m.identities) {
     if (!idn.system || !idn.external_id) continue;
-    await itemsPool.query(
+    await dataStores.identity(itemsPool).query(
       `INSERT INTO person_identity(person_id, system, instance, external_id, email, display_name, origin, state)
          VALUES($1,$2,$3,$4,$5,$6,'manual','confirmed')
        ON CONFLICT (tenant_id, system, external_id) DO UPDATE SET

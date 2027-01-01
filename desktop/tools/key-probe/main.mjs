@@ -5,6 +5,7 @@
 //   Md|Mw|Mc docked|warm|cold · Vh|Vs|Vr 보임 판정 강제 hidden|shown|실제 · N 다른 출처로 이동 · LN 사람이 링크로 다른 출처 이동 ·
 //   RL 셸 다시 싣기 · RV 웹 칸 다시 세우기 · Hw|Sw 창 숨김|보임 · Bw|Fw 창 초점 잃음|얻음 ·
 //   If 셸 안에 iframe(터미널 · 파일 보기 자리) 세움 · hi 사람이 그 안 글 칸 누름 · Ix 그 iframe 없앰 ·
+//   In 안쪽 iframe 추가 · Inx 안쪽만 없앰 · Ha AI 누름 직후 사람에게 넘김 · Paste 붙여넣기 도착 칸 확인(내용을 읽거나 바꾸지 않음)
 //   Ih|Iv 그 iframe 가림(display:none)|보임 · Ir 그 iframe 새로고침 · Im 그 iframe 을 다른 부모로 옮김 · Is 다른 프로세스 iframe(sandbox) 세움 · w<ms>
 import { app, BrowserWindow } from 'electron';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire, stripTypeScriptTypes } from 'node:module'; import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,6 +42,8 @@ async function runCell({ name, seq }) {
   win.show(); win.focus(); await ready();
   if (probe) { probe.first(); await sleep(250); }   // 창이 갓 뜬 맥에서는 첫 응답자를 잡아 주자마자 보낸 첫 누르기가 사라진다(실측) — 잡고 한 박자 쉰다
   const sh = (c) => win.webContents.executeJavaScript(c, true); const d = win.webContents.debugger; d.attach('1.3'); const keeper = createFocusKeeper();
+  // 윈도우에서는 창이 뜬 직후 첫 누름이 유실되기도 한다. 시험 동작을 시작하기 전에만 기다린다.
+  if (process.platform === 'win32') await sleep(800);
   const click = async (x, y) => { if (probe) probe.first(); for (const [type, b] of [['mouseMoved', 'none'], ['mousePressed', 'left'], ['mouseReleased', 'left']]) await d.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: b, clickCount: b === 'left' ? 1 : 0 }); };
   const key = async (ch) => {
     if (probe) { probe.key(ch, MAC_KEY[ch] ?? 7); return; }
@@ -54,7 +57,20 @@ async function runCell({ name, seq }) {
   const line = (r) => `    ${r.st.padEnd(4)} 셸=${r.s.active}/${r.s.hasFocus}/${r.s.vis} 사람칸=${JSON.stringify(r.s.human)} 액자=${JSON.stringify(r.s.frame)}·${r.s.fh} [${r.s.log}] | 게스트=${r.g.active}/${r.g.hasFocus} a=${JSON.stringify(r.g.a)} b=${JSON.stringify(r.g.b)} [${r.g.log}]${r.n ? ` | 첫응답자=${r.n.first.replace('RenderWidgetHostViewCocoa', 'web')} 종류=${r.n.tit} 입력기=${r.n.ctx} key=${r.n.key} 앱활성=${r.n.active} 가림없음=${r.n.occVisible} ${r.n.src.split('.').pop()}` : ''}`;
   const rows = [await snap('처음')]; const bad = []; let at = null;
   for (const st of seq) {
-    if (st === 'If') { await sh('__frame(1)'); await sleep(300); } else if (st === 'Ix') await sh('__frame(0)'); else if (st === 'Ih') await sh(`document.getElementById('fr').style.display='none'`); else if (st === 'Iv') await sh(`document.getElementById('fr').style.display=''`); else if (st === 'Ir') { await sh(`document.getElementById('fr').contentWindow.location.reload()`); await sleep(300); } else if (st === 'Im') { await sh(`(()=>{const f=document.getElementById('fr');const d=document.createElement('div');document.body.append(d);d.append(f);})()`); await sleep(300); } else if (st === 'Is') { await sh(`__frame(1,true)`); await sleep(400); } else if (st === 'hi') { at = 'frame'; await click(500, 40); }
+    if (st === 'In') {
+      await sh(`(()=>{const d=document.getElementById('fr').contentDocument;const f=d.createElement('iframe');f.src='/frame.html';f.style.border='0';d.body.replaceChildren(f)})()`);
+      await sleep(300);
+    } else if (st === 'Inx') {
+      const readyInside = await sh(`document.getElementById('fr').contentDocument.querySelector('iframe').contentDocument.activeElement.id === 'fi'`);
+      if (!readyInside) throw new Error('안쪽 액자의 입력칸을 누르지 못함');
+      await sh(`document.getElementById('fr').contentDocument.querySelector('iframe').remove()`);
+    } else if (st === 'Ha') {
+      await sh(`__aiClick(${G.a[0]},${G.a[1]}).then(()=>__guard.handoff(document.getElementById('wv')))`);
+    } else if (st === 'Paste') {
+      for (const type of ['rawKeyDown', 'keyUp']) await d.sendCommand('Input.dispatchKeyEvent', {
+        type, key: 'v', code: 'KeyV', modifiers: process.platform === 'darwin' ? 4 : 2, windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86, commands: type === 'rawKeyDown' ? ['Paste'] : [],
+      });
+    } else if (st === 'If') { await sh('__frame(1)'); await sleep(300); } else if (st === 'Ix') await sh('__frame(0)'); else if (st === 'Ih') await sh(`document.getElementById('fr').style.display='none'`); else if (st === 'Iv') await sh(`document.getElementById('fr').style.display=''`); else if (st === 'Ir') { await sh(`document.getElementById('fr').contentWindow.location.reload()`); await sleep(300); } else if (st === 'Im') { await sh(`(()=>{const f=document.getElementById('fr');const d=document.createElement('div');document.body.append(d);d.append(f);})()`); await sleep(300); } else if (st === 'Is') { await sh(`__frame(1,true)`); await sleep(400); } else if (st === 'hi') { at = 'frame'; await click(500, 40); }
     else if (st === 'hb') { at = null; await click(850, 60); }
     else if (st === 'hs') { at = 'shell'; await click(100, 40); } else if (/^g[ab]$/.test(st)) { at = st[1]; await click(G[st[1]][0], 100 + G[st[1]][1]); }
     else if (/^A[ab]$/.test(st)) { await sh(`__aiClick(${G[st[1]][0]},${G[st[1]][1]})`); await sleep(400); }
@@ -68,6 +84,7 @@ async function runCell({ name, seq }) {
     else if (st === 'Bw') { win.blur(); await sleep(200); } else if (st === 'Fw') { win.focus(); await sleep(200); }
     else if (/^k.$/.test(st)) await key(st[1]); else if (/^w\d+$/.test(st)) await sleep(+st.slice(1)); else throw new Error('모르는 단계 ' + st);
     await sleep(STEP); const r = await snap(st); rows.push(r);
+    if (st === 'Paste' && !r.g.log.includes('paste:' + at)) bad.push('붙여넣기가 ' + at + ' 칸에 안 들어감');
     if (/^k.$/.test(st) && at) { const prev = rows[rows.length - 2]; const [now, was] = at === 'shell' ? [r.s.human, prev.s.human] : at === 'frame' ? [r.s.frame, prev.s.frame] : [r.g[at], prev.g[at]]; if (now === was) bad.push(`${st}→${at} 안 들어감(셸 칸 ${JSON.stringify(prev.s.human)}→${JSON.stringify(r.s.human)} · 게스트 키 ${r.g.log.filter((x) => x.startsWith('kd:')).length})`); }
   }
   console.log(`${bad.length ? 'BAD' : 'ok '} ${name.padEnd(16)} ${seq.join(',')}${bad.length ? '\n    ' + bad.join('\n    ') : ''}`);

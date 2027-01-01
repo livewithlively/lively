@@ -131,6 +131,8 @@ const show = code(cut(MAIN, "function showSessAll(", "\n/**"));
 ok(/onSessProject: showSessAll,/.test(MAIN) && /paintSessAll\(hit\)/.test(show) && /location\.hash = sectionRoute\('sess'\)/.test(show)
   && /mobile\?\.closeAll\(\)/.test(show),
   "S12 프로젝트 줄 → 가운데 목록을 그 값으로 다시(없으면 그리로 · 폰이면 서랍을 닫는다)");
+ok(/if \(opts\?\.keepDrawer && activeKey\(\) !== 'app:terminal'\) return;\n[^]*tabsApi\.find\(/.test(show),
+  "S12b 에이전트의 다른 화면에 남은 목록에서 묶는 기준만 바꾸면 보던 화면에 머문다(#6933)");
 
 // S13 — 가운데 목록 자신.
 //  #4865 — 표(열 머리 · 묶음 머리 · 행 · 접기 · 거르개)는 v2/sess-table.ts 로 옮겨 프로젝트 보드 「리스트」 뷰와 같이 쓴다 — 둘을 함께 본다.
@@ -148,8 +150,11 @@ ok(/hooks\.onOpen\(s\)/.test(all) && !/window\.open|openSessionWindow|terminalUr
 //  #5579 — 「AI가 연 세션」 칩: 줄마다 연 주체를 싣고, 칩이 그 축을 바꾸고, 수는 같은 잣대로 센다. 그 줄은 «왜 열렸나» 를 단다.
 ok(/const machine = isMachineOpened\(s\);/.test(all) && /machine: ui\.machine \}/.test(all) && /selectAllSess\(items, \{ \.\.\.q, machine: true \}\)\.length/.test(all),
   "S18 ★ 가운데 목록 — 줄마다 연 주체(isMachineOpened)를 싣고 칩 상태로 거른다 · 칩의 수는 같은 잣대로 센다");
-ok(/'data-pick': 'machine'/.test(all) && /AI가 연 세션 \$\{o\.machineCount \|\| 0\}/.test(all) && /o\.machineCount === undefined \? null/.test(all),
+ok(/'data-pick': 'machine'/.test(all) && /AI가 연 세션 \$\{\(o\.machineCount \|\| 0\)\.toLocaleString\('en-US'\)\}/.test(all) && /o\.machineCount === undefined \? null/.test(all),
   "S19 「AI가 연 세션」 칩 — 수를 받은 자리에만 선다(프로젝트 보드엔 없다)");
+ok(/o\.machineCount \|\| ui\.machine \? el\('option', \{ value: AI_OPENED/.test(TABLE) && /if \(v === AI_OPENED\) \{ ui\.machine = true; ui\.owner = ''; \} else \{ if \(ui\.machine && !ui\.owner\) ui\.machine = false; ui\.owner = v; \}/.test(TABLE)
+  && /\.v2-sa-tools > \.v2-sa-chip\.mach \{ display: none; \}/.test(read("public/styles/91-controls.css")),
+  "S19b 휴대폰은 칩 대신 「사람」 고르기의 마지막 줄로 켜고 끈다(#6920)");
 ok(/it\.machine \? el\('span', \{ class: 'v2-sa-why', text: machineOpenedWhy\(it\.s\)/.test(all), "S20 AI가 연 세션 줄은 위탁과 보조 세션 모두 «왜 열렸나» 한 줄을 단다");
 
 

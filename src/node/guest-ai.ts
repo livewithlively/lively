@@ -9,9 +9,51 @@ import { sessionSpawnArgv } from "../terminal/session-exec.js";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
 import { memberNodeJson } from "../terminal/terminal-member-fs.js";
 import { MEMBER_HOME_BASE } from "../terminal/terminal-transcript.js";
+import { codexModelsCacheFile, parseCodexModelsCache, type ModelMenus } from "../terminal/harness-models.js";
 
 /** 게스트 관리 프로세스가 정해 준 구성원. 게스트가 아니면 빈 문자열이다. */
 export const guestMember = (env: NodeJS.ProcessEnv = process.env): string => env.LIVELY_GUEST_MEMBER || "";
+
+// 관리 프로세스와 세션의 홈이 다르다. 구성원의 파일 도우미 안에서 캐시를 열고
+// 계정 정보와 모델별 긴 지시문은 빼고 메뉴에 필요한 필드만 돌려준다.
+const GUEST_MODELS_JS = `
+const fs = require("node:fs");
+let input = "";
+process.stdin.on("data", c => input += c).on("end", () => {
+  const { file } = JSON.parse(input);
+  const send = v => process.stdout.write(JSON.stringify(v));
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) return send(null);
+    const { models } = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (!Array.isArray(models)) return send(null);
+    send({ models: models.filter(m => m?.visibility === "list" && typeof m.slug === "string").map(m => ({
+      slug: m.slug, visibility: m.visibility, priority: typeof m.priority === "number" ? m.priority : null,
+      supported_reasoning_levels: Array.isArray(m.supported_reasoning_levels)
+        ? m.supported_reasoning_levels.filter(l => typeof l?.effort === "string").map(l => ({ effort: l.effort })) : []
+    })) });
+  } catch (e) { send(e.code === "ENOENT" ? { missing: true } : null); }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
+});`;
+
+/** 연결마다 새로 시작한다. 바뀌었을 때만 보고하고, 읽기 실패·쓰는 중에는 지난 메뉴를 유지한다. */
+export function guestModelPoll(run: typeof memberNodeJson = memberNodeJson): () => Promise<ModelMenus | undefined> {
+  const me = osUsername(memberSlug(guestMember()));
+  const file = codexModelsCacheFile(`${MEMBER_HOME_BASE}/${me}`);
+  let previous = "{}";
+  return async () => {
+    const data = await run<{ missing?: boolean; models?: unknown } | null>(me, GUEST_MODELS_JS, { file }, { timeoutMs: 10_000 }).catch(() => null);
+    if (!data) return;
+    const codex = data.missing ? null : parseCodexModelsCache(JSON.stringify(data));
+    const menus: ModelMenus = codex ? { codex } : {};
+    const key = JSON.stringify(menus);
+    if (key === previous) return;
+    previous = key;
+    return menus;
+  };
+}
 
 /** 로그인 여부. 자격은 그 사람의 파일 도우미 안에서만 열어 보고 «있다 · 없다 · 모른다» 만 받는다. */
 export const LOGINS_JS = `

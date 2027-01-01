@@ -1,8 +1,10 @@
 // delivery ▸ harness-assets — 스킬·서브에이전트·슬래시커맨드 CRUD + 개인 오버라이드(runtime 권한).
+import { dataStores } from "../../db/data-stores.js";
 import type { Capability, CapabilityCtx } from "../types.js";
 import { z } from "zod";
 import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import path from "node:path";
 import { DEFAULT_SKILLS } from "../../org/delivery/default-content.js"; // #878 시딩 스킬 편집 경고(seed_warning)
@@ -118,7 +120,7 @@ export async function setAssetOwner(table: "org_harness_asset" | "org_hook", id:
   let before: string | null = null;
   try {
     before = ((await itemsPool.query(`SELECT agent_key FROM ${table} WHERE id = $1`, [id])).rows[0]?.agent_key as string | null | undefined) ?? null;
-    await itemsPool.query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
+    await dataStores.agents(itemsPool).query(`UPDATE ${table} SET agent_key = $2 WHERE id = $1`, [id, key]);
   } catch (e) {
     if ((e as { code?: string })?.code === "42703") throw new HttpError(409, "주인 에이전트 칸이 아직 없습니다(배포 중) — 잠시 뒤 다시 보내 주세요");
     throw e;
@@ -132,10 +134,10 @@ export const harnessAssetsCapabilities: Capability[] = [
   //  훅과 같은 runtime 자산군이나 멤버 디스크에 파일로 materialize(하네스가 스캔해야 발견). 회수=fail-OPEN(capability —
   //  게이트웨이 블립에 스킬 상실 방지), 위험 enforcement 는 paired_hook(fail-CLOSED 런너)이 담당. 멤버 fetch=org_runner_assets(별도).
   restRuntime("org_harness_assets", "스킬·서브에이전트·커맨드 목록",
-    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도).",
+    "조직 스킬·서브에이전트·슬래시커맨드 전체(본문 포함) — runtime 권한 전용. 멤버 materializer fetch 는 org_runner_assets(별도). provider_title 은 이 항목을 기본으로 제공하는 앱의 이름이다.",
     [{ method: "GET", paths: ["/api/ui/org/harness-assets"], parse: () => ({}) }],
     // #4970 — 잠긴 연결 스킬은 DB 행이 무엇이든 코드 본문으로 보인다(화면 = 실제 배포본). locked_asset_ids 로 프론트가 read-only·배지를 그린다.
-    async () => ({ assets: effectiveAssets(await listOrgHarnessAssets()), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
+    async () => ({ assets: withProvider(effectiveAssets(await listOrgHarnessAssets())), locked_asset_ids: lockedSkillIds(), risk_policy: await harnessAssetRiskPolicy(), meaning: MEANING["harness-asset"] })),
   restRuntime("org_harness_asset_upsert", "스킬·서브에이전트·커맨드 추가·수정",
     "구성원 하네스에 배포되는 스킬/서브에이전트/커맨드를 저장한다(runtime). 본문은 멤버 디스크에 materialize 되며 스킬은 도구·셸 실행권한을 가질 수 있다(위험 통제=짝훅).",
     [{ method: "POST", paths: ["/api/ui/org/harness-asset"], parse: (req) => req.body ?? {} }],
@@ -171,7 +173,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       //  #5827 4단계 — 짝훅이 주인 있는 훅이면 잇지 않는다: 그 훅은 구성원 컴퓨터에서 돌지 않아 이 스킬의 위험 통제가 꺼진다(저장 순서와 무관하게 · 격리 리뷰 4단계 R2 N9).
       if (pairedHookId) {
         const { itemsPool } = await import("../../db/client.js");
-        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k FROM org_hook h WHERE id = $1`, [pairedHookId]).catch(() => ({ rows: [] }))).rows[0] as { k?: string | null } | undefined;
+        const hk = (await itemsPool.query(`SELECT to_jsonb(h)->>'agent_key' AS k, to_jsonb(h)->>'app_id' AS app_id
+          FROM org_hook h WHERE id = $1`, [pairedHookId])).rows[0];
+        if (hk?.app_id) throw new HttpError(400, "앱 전용 훅은 공용 자산의 필수 검사로 지정할 수 없습니다.");
         if (hk?.k) throw new HttpError(400, `짝훅(${pairedHookId})은 에이전트 '${hk.k}' 의 훅이라 구성원 컴퓨터에서 돌지 않는다 — 짝훅으로 쓰지 못한다`);
       }
       //  #5827 4단계 — 주인 에이전트는 저장 전에 본다(격리 리뷰 4단계 R1 F7). 미전송 = 그대로.
@@ -227,9 +231,10 @@ export const harnessAssetsCapabilities: Capability[] = [
       if (isLockedSkill(newId)) throw new HttpError(409, lockedSkillMessage(newId));
       const draft = await getOrgHarnessAsset(draftId);
       if (!draft) throw new HttpError(404, "초안을 찾을 수 없습니다");
-      if (draft.enabled || !draft.created_by) throw new HttpError(400, "이 자산은 멤버 초안이 아닙니다 — 승격은 비활성(enabled=false)·제출자(created_by) 있는 초안만 대상입니다");
-      if (newId === draftId) throw new HttpError(400, "new_id 는 초안 id 와 달라야 합니다 — 배포될 클린 id 를 정하세요");
-      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `'${newId}' 자산이 이미 있습니다 — 다른 id 를 쓰세요`);
+      if (draft.enabled) throw new HttpError(400, "이미 켜져 있는 항목입니다. 아직 꺼져 있는 초안만 배포할 수 있습니다.");
+      if (!draft.created_by) throw new HttpError(400, "구성원이 올린 초안이 아닙니다. 구성원이 올린 초안만 배포할 수 있습니다.");
+      if (newId === draftId) throw new HttpError(400, "배포할 이름은 초안의 이름과 달라야 합니다. 다른 이름을 입력해 주세요.");
+      if (await getOrgHarnessAsset(newId)) throw new HttpError(409, `이미 쓰고 있는 이름입니다: ${newId}. 다른 이름을 입력해 주세요.`);
       // 초안은 비활성이라 올릴 때 검사하지 않는다 — 배포가 시작되는 승격에서 본다(enabled:false 로 승격해도 같은 검사).
       const riskAck = parseRiskAck(input.risk_ack);
       const gate = await gateHarnessAssetRisk(newId, { description: draft.description, body: draft.body, frontmatter: draft.frontmatter }, null, riskAck, wctx(user, ctx));
@@ -274,7 +279,9 @@ export const harnessAssetsCapabilities: Capability[] = [
       const kind = typeof input.kind === "string" && input.kind ? input.kind : undefined;
       const memberId = user?.userId || null;
       // #4970 — 잠긴 연결 스킬은 DB 행(켜짐·대상·개인 설정)과 무관하게 이 게이트웨이 판(매니지드/셀프호스트)으로 **항상** 내려간다.
-      const assets = withLockedAssets(await listEnabledAssets(harness, kind, memberId), { harness, kind });
+      const { productChoices } = await import("../../apps/product-choices.js");
+      const [choices,rows] = await Promise.all([productChoices(),listEnabledAssets(harness, kind, memberId)]);
+      const assets = withLockedAssets(rows, { harness, kind }).filter(a=>choices.asset(a.kind,a.id));
       return { assets: assets.map((a) => ({
         id: a.id, kind: a.kind, harness: a.harness, description: a.description,
         body: a.body, frontmatter: a.frontmatter, content_hash: a.content_hash, paired_hook_id: a.paired_hook_id,

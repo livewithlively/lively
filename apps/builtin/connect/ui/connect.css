@@ -494,10 +494,12 @@
 
 /* 두 테마에서 모두 밝은 글씨를 쓰는 안내 영역. */
 .cnh-welcome, .cnh-coach {
-  --guide-shade: #111b1e;
-  background: linear-gradient(105deg, var(--guide-shade) 8%, #213c36);
+  --guide-shade: #111b1e; --guide-mint: #213c36;
+  background: linear-gradient(105deg, var(--guide-shade) 8%, var(--guide-mint));
   color: var(--on-fill);
 }
+:root[data-theme="dark"] :is(.cnh-welcome, .cnh-coach) { --guide-mint: #0A524B; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.cnh-welcome, .cnh-coach) { --guide-mint: #0A524B; } }
 .cnh-welcome { display: flex; align-items: center; gap: 22px; margin: 0 0 22px; padding: 16px 20px; border-radius: 16px; }
 .cnh-w-txt { min-width: 0; flex: 1 1 auto; }
 .cnh-w-t { font-size: 16px; font-weight: 800; letter-spacing: -.01em; color: #fff; }
@@ -1189,6 +1191,8 @@
 .cnh-account-id, .cnh-account-actions, .cnh-account-row { display: flex; align-items: center; gap: 12px; }
 .cnh-account-actions { flex-wrap: wrap; margin-top: 22px; }
 .cnh-account-drawer .cnh-account-actions .btn-primary { color: var(--on-fill); background: #173a33; border-color: transparent; }
+:root[data-theme="dark"] .cnh-account-drawer .cnh-account-actions .btn-primary { background: #0B7F6D; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-account-drawer .cnh-account-actions .btn-primary { background: #0B7F6D; } }
 .cnh-account-drawer .btn-ghost { background: transparent; border-color: transparent; }
 .cnh-account-drawer .btn-ghost:hover { background: var(--bg-tint); }
 .cnh-account-id { margin: 28px 0; font-size: 18px; }
@@ -1894,7 +1898,7 @@
 .cnh-tnotice-art { background: var(--d3-fill); }
 .cnh-idc { animation: cnh-idc-in .5s cubic-bezier(.2, .8, .2, 1) both; }
 /* 띠의 글자는 늘 흰색이다. --d3-primary 는 어두운 화면에서 흰색으로 바뀌어 글자가 묻혔다(원준 2026-12-28) — 밝은 화면은 남색, 어두운 화면은 짙은 민트로 정해 둔다. */
-.cnh-idc-top { background: #15233B; } :root[data-theme="dark"] .cnh-idc-top { background: #12604C; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-idc-top { background: #12604C; } }
+.cnh-idc-top { background: #15233B; } :root[data-theme="dark"] .cnh-idc-top { background: #0B7F6D; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cnh-idc-top { background: #0B7F6D; } }
 .cnh-tart[data-art="survey"] .cnh-liv { box-shadow: 0 0 0 1px var(--d3-line); }
 .cnh-tart-chip { padding: 8px 12px 8px 8px; border-radius: 12px; box-shadow: 0 0 0 1px var(--d3-line), var(--d3-shadow-1); }
 .cnh-tend:not([data-stage="slack"]) .cnh-tend-t, .cnh-tend:not([data-stage="slack"]) .cnh-tend-col .cnh-tend-t { font-weight: 700; letter-spacing: -.02em; }
@@ -2078,3 +2082,6 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 @media (min-width: 1100px) and (min-height: 680px) and (max-height: 789px) { .cnh .cnh-tend[data-stage="tools"] input.cnh-tpk-find { height: 38px; } .cnh .cnh-tend[data-stage="tools"] .cnh-tend-t { font-size: 24px; } .cnh-ttl-t { margin-bottom: 4px; } .cnh-ttl-f { margin-top: 8px; } .cnh .cnh-tend-col .cnh-ttl-f .cnh-tend-go { height: 46px; } }
 .cnh .cnh-login[data-shape="code"] .aiacct-coderow:not([hidden]) { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; } .cnh .cnh-login[data-shape="code"] .aiacct-code { flex: 1; height: 46px; border: 1px solid var(--d3-line-2); border-radius: var(--d3-r3); background: var(--d3-surface); font: 700 20px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; color: var(--d3-ink); cursor: pointer; } .cnh .cnh-login[data-shape="code"] .aiacct-copy { min-width: 88px; height: 46px; border-radius: var(--d3-r3); background: var(--d3-primary); font-size: 15px; font-weight: 700; color: var(--d3-on-primary); }
 .cnh .cnh-login[data-shape="code"]:has(.dm[data-beat="2"]) .aiacct-code { border-color: var(--d3-mint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--d3-mint) 22%, transparent); }
+/* (#6894 1번) AI 계정 없이 끝난 화면 — 리브 · 제목 · 한 줄 · 단추 둘을 가운데에 세운다. 짧은 창에서는 그림부터 줄인다. */
+.cnh .cnh-tneed { justify-content: safe center; min-height: 100%; } .cnh-tneed-liv { flex: none; width: min(168px, 26vh); height: min(168px, 26vh); margin-bottom: 24px; }
+.cnh .cnh-tneed .cnh-tend-t { margin: 0; font-size: 28px; line-height: 1.32; } .cnh .cnh-tneed .cnh-tend-s { margin: 10px 0 28px; font-size: 15px; } .cnh-tneed .cnh-tend-go { flex: none; height: 52px; border-radius: 26px; } .cnh-tneed .cnh-tend-skip { flex: none; min-height: 32px; padding: 0 16px; }

@@ -2,12 +2,12 @@
 //
 //  사고(2026-09-22 위탁 #4074): 판 생성(`psmux new-session`)이 실패하자 Node execFile 의 오류 문장 "Command failed: <argv 전체>" 가
 //   `org_task.result.last_assign.reason` 에 그대로 저장됐다. 그때는 리스가 tmux 명령줄(`-e K=V`)에 펼쳐져 있어 토큰이 통째로 실렸다.
-//   근본 수정은 리스를 명령줄에서 빼는 것(tasks.ts — 0600 파일)이고, 이 모듈은 **그래도 남는 경로**를 막는 겹이다:
+//   근본 수정은 비밀을 명령줄에서 빼는 것(판의 본체가 게이트웨이에서 직접 받아 간다 — agent-jobs/work-runner)이고, 이 모듈은 **그래도 남는 경로**를 막는 겹이다:
 //   구 노드 번들이 가리지 않은 원문을 돌려주는 경우 · 모양을 모르는 다른 오류 문장에 값이 섞이는 경우 · 이미 저장된 옛 행.
 //
 //  가림은 두 수준이다.
 //   · 전체(redactTaskText) — 오류 문장·배정 실패 기록·로그. 기계가 만든 문장이라 과잉 가림의 대가가 작다.
-//     ① 리터럴 — 이번 위탁이 실제로 실은 값(리스 env·레포 자격). 모양을 몰라도 잡는다. 8자 미만은 과잉 가림이라 뺀다.
+//     ① 리터럴 — 이번 위탁이 실제로 실은 값(부트 비밀·레포 자격). 모양을 몰라도 잡는다. 8자 미만은 과잉 가림이라 뺀다.
 //     ② 이름 — 비밀 이름으로 **끝나는** `KEY=값`(명령줄·env 덤프 모양). 값도 모양도 모르는 게이트웨이 쪽(구 노드의 원문)이 이걸로 잡는다.
 //     ③ 모양 — 공통 규칙(org/ingest/redact · #4048) 전부 + URL 에 박힌 자격 + JSON 토큰 칸.
 //   · 모양만(redactTaskShapes) — AI 가 쓴 결과 요약처럼 **산문이 주인**인 자리. ①·③ 의 토큰 모양만 — «MAX_TOKENS=4096» 이나
@@ -17,9 +17,6 @@
 import { redactString, redactTokenShapes } from "../org/ingest/redact.js";
 
 export const TASK_REDACTED = "[REDACTED]";   // redactString 과 같은 표식 — 한 기록 안에서 두 표식이 섞이지 않게
-
-//  리스 env 이름 규칙 — 이 이름은 워커 스크립트에 **그대로** 박힌다(tasks.ts taskScript). 규칙 밖이면 싣지 않는다.
-export const LEASE_ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 const LITERAL_MIN = 8;
 //  비밀 이름 — 그 낱말로 **끝나야** 한다(`CLAUDE_CODE_OAUTH_TOKEN`·`LIVELY_MCP_TOKEN`·`CODEX_AUTH_JSON`·`GH_TOKEN`·`DB_PASSWORD`).

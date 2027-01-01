@@ -5,19 +5,19 @@
 //  장면 전환 자체가 '실제 상단 탭을 직접 누르기'라, 투어가 끝나면 이동법이 몸에 남는다.
 //  막다른 길 0 원칙: 단계 목록은 장면 시작 시점의 실제 DOM 을 보고 만든다(build) — 행/노드가 없으면 그 단계를
 //  빼고, 예상 밖 화면으로 가면(딤 밖은 안 눌리므로 피크 [전체 화면]·뒤로가기 정도) 플랜을 조용히 접는다.
-import { el, navOn, toast } from './core.js';
+import { el, navOn, sayNode, toast } from './core.js';
 import { isTourActive, startTour } from './tour.js';
 
 const PLAN_KEY = 'lively_gtour_plan_v1'; // sessionStorage — 진행 중 플랜(새로고침에도 이어짐, 탭 단위)
 const DONE_KEY = 'lively_gtour_done_v1'; // (구) localStorage — 전체 완주 타임스탬프. 하위호환 읽기만(= 세 섹션 다 봄).
 const DONE_SECTIONS_KEY = 'lively_gtour_done_sections_v1'; // localStorage — 섹션별 완료 표시(랜딩 ✓)
-const TAB_LABEL: any = { projects2: '프로젝트', domainmap: '도메인 맵', knowledge: 'WIKI' };
+const TAB_LABEL: any = { projects2: '프로젝트', domainmap: '도메인 맵', knowledge: '지식' };
 
 // 섹션(랜딩 진입 단위) → 장면 구성. 전체 투어 = 세 섹션을 이어 붙인 것 == 섹션 하나만 골라 들어갈 수도 있다(#780).
 const COURSES = [
   { key: 'projects', label: '프로젝트', scenes: ['projects-board', 'projects-detail'] },
   { key: 'domainmap', label: '도메인 맵', scenes: ['domainmap'] },
-  { key: 'wiki', label: 'WIKI', scenes: ['wiki'] },
+  { key: 'wiki', label: '지식', scenes: ['wiki'] },
   // #853 '프로젝트 체험'(손수 하기) — 둘러보기 랜딩엔 안 뜨고 #/start/project 에서만 시작(startGuideTour(['project-do'])).
   //  둘러보기 완주(isGuideTourDone)·랜딩 코스 목록엔 포함하지 않는다(TOUR_ONLY 로 걸러냄).
   { key: 'project-do', label: '프로젝트 체험', scenes: ['pd-create', 'pd-detail'] },
@@ -26,10 +26,10 @@ const TOUR_ONLY = (c: any) => c.key !== 'project-do'; // 'Lively 둘러보기'(�
 const courseLabel = (k: string) => (COURSES.find((c) => c.key === k) || { label: k }).label;
 
 const q = (sel: string) => document.querySelector(sel);
-function p(text: string) { return el('p', { class: 'tour-p', text }); }
+function p(text: string) { return el('p', { class: 'tour-p', say: text }); }
 // 코치마크 본문 가독성(#761 피드백): 긴 문단 대신 짧은 줄 + 핵심만 굵게. b()=굵은 조각, pb(lead, rest)=굵은 리드 + 설명 한 줄.
-function b(text: string) { return el('b', { text }); }
-function pb(lead: string, rest: any) { return el('p', { class: 'tour-p' }, b(lead), rest); }
+function b(text: string) { return el('b', { say: text }); }
+function pb(lead: string, rest: any) { return el('p', { class: 'tour-p' }, b(lead), typeof rest === 'string' ? sayNode(rest) : rest); }
 
 // 상단 탭으로 이동시키는 스텝 — 실제 내비 링크를 스포트라이트, 직접 눌러야 진행(advanceOn:'click').
 function navStep(tab: string, title?: string) {
@@ -54,7 +54,7 @@ function finaleStep(courses: string[]) {
       terminal,
     ]
     : [
-      p('프로젝트(일의 흐름) → 도메인 맵(코드의 구조) → WIKI(AI가 읽는 지식)를 봤어요. 여기 쌓이는 만큼 회사 AI가 똑똑해져요.'),
+      p('프로젝트(일의 흐름) → 도메인 맵(코드의 구조) → 지식(AI가 읽는 문서)을 봤어요. 여기 쌓이는 만큼 회사 AI가 똑똑해져요.'),
       terminal,
     ];
   return {
@@ -121,7 +121,7 @@ const SCENES: any[] = [
       if (knFlowCard()) steps.push({ target: knFlowCard, scrollIntoView: true,
         title: '⭐ 연결된 지식',
         body: [
-          el('p', { class: 'tour-p' }, 'WIKI 지식을 이 프로젝트의 ', b('‘필요지식’'), '으로 붙여둬요. 이 일을 하려면 알아야 하는 것들이에요.'),
+          el('p', { class: 'tour-p' }, '회사 지식을 이 프로젝트의 ', b('‘필요지식’'), '으로 붙여둬요. 이 일을 하려면 알아야 하는 것들이에요.'),
           pb('좋은 점: ', 'AI가 그 내용을 처음부터 알고 시작해요. 배경을 매번 다시 설명할 필요가 없고, 팀이 정해 둔 대로 일해요. 일하면서 새로 만든 지식은 ‘산출지식’으로 여기 쌓여요.'),
         ],
       });
@@ -190,7 +190,7 @@ const SCENES: any[] = [
       if (q('.wikicat-drift')) steps.push({ target: () => q('.wikicat-drift'), title: '정의가 낡았는지 보기',
         body: el('p', { class: 'tour-p' }, '정의를 마지막으로 고친 날과, ', b('그 뒤 이 갈래에 쌓인 기록 수'), '예요. 숫자가 크면 정의가 현실을 못 따라가고 있다는 신호입니다.') });
       if (q('.wikicat-row-acts')) steps.push({ target: () => q('.wikicat-row-acts'), title: '정의 손보기',
-        body: el('p', { class: 'tour-p' }, '[수정]에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
+        body: el('p', { class: 'tour-p' }, b('수정'), '에서 그 갈래가 ', b('무엇을 담고 무엇을 담지 않는지'), '를 적어 둡니다. 이 정의가 AI가 분류를 판단하는 기준이 돼요.') });
       return steps.concat(tail(ctx));
     },
   },
@@ -249,7 +249,7 @@ const SCENES: any[] = [
       if (q('[data-tour="pd-link-kn"]')) {
         steps.push({ target: '[data-tour="pd-link-kn"]', scrollIntoView: true, advanceOn: 'click' as const,
           title: '① 지식 연결',
-          body: el('p', { class: 'tour-p' }, '이 일에 필요한 회사 지식(WIKI)을 붙여두면 ', b('AI 가 그걸 알고 시작'), '해요. ', b('[＋ 지식 연결]'), ' 을 눌러 보세요.') });
+          body: el('p', { class: 'tour-p' }, '이 일에 필요한 회사 지식을 붙여두면 ', b('AI 가 그걸 알고 시작'), '해요. ', b('[＋ 지식 연결]'), ' 을 눌러 보세요.') });
         steps.push({
           target: () => { const bk = Array.from(document.querySelectorAll('.ov-back')).pop() as any; return bk ? (bk.querySelector('.ov-box') || bk) : null; },
           advanceWhen: () => !q('.ov-back'),

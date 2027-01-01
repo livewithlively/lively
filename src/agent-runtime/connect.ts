@@ -22,11 +22,14 @@ export async function connectAgentRuntime(): Promise<void> {
   connectDefaultAgent(async () => (await readDefaultAgent())?.key ?? null);
   connectAgentExecution({ accounts: accounts.port, availability: async (q) => (await accounts.judge(q)).availability });
   for (const m of messenger.messengerPorts) registerMessenger(m);
-  //  답할 메신저가 없는 일(정기 업무 · 깨우기)의 사건은 실행 기록이 곧 결과다 — 내보낼 곳이 없으니 받은 것으로 친다. 앱이나 옛 다리가 맡긴 일이면 그쪽의 번호에 끝을 반영한다(손잡이가 없는 일이면 아무것도 하지 않는다).
+  // 메신저가 없는 업무도 완료 사건을 통해 원래 맡긴 쪽에 결과를 연결한다.
+  // 책임자 알림을 켰다면 같은 사건 번호로 이력을 안내한다.
   registerMessenger({ system: LIVELY, deliver: async (_to, e) => {
     if (!isTerminalKind(e.kind)) return;
     const [{ onAgentRunEnded }, { liveAiRunDeps }] = await Promise.all([import("../ai-runs/agent-handle.js"), import("../ai-runs/live.js")]);
     await onAgentRunEnded(e.runId, await liveAiRunDeps());
+    if (e.kind==="completed") await (await import("./work-delivery.js")).notifyWorkResult(e.runId);
+    await (await import("./review-request.js")).notifyReviewEnded(e.runId);
   } });
   for (const f of messenger.messengerFunctions) registerAppFunction(f);
   messenger.connectRuntime(runtime);

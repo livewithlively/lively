@@ -1,5 +1,6 @@
 // org_mcp_server — MCP 서버 레지스트리(클라 직접등록 + A-어댑터 프록시 #746 T1).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { audit } from "./audit.js";
 
@@ -137,7 +138,7 @@ export async function upsertMcpServer(
   const row = resolveMcpServerRow(before, m);
   if (opts.authorize) await opts.authorize(before, row);
   const { transport, url, command, mode } = row;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_mcp_server(name, transport, url, command, auth_env, note, enabled, sort, mode, scope, level, pii_scrub, log_args, auth_kind, auth_scope_key, auth_mode, version, updated_at, updated_by)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,1,now(),$17)
      ON CONFLICT (tenant_id, name) DO UPDATE SET
@@ -161,7 +162,7 @@ export async function upsertMcpServer(
   // url/mode 변경 시 pinned tools_snapshot 무효화(#746 리뷰) — 옛 상류 기준 툴 정체성/목적지 불일치 방지.
   //  listProxyServers 는 snapshot NOT NULL 만 노출하므로, 재발행(refresh)까지 이 서버는 프록시 등록에서 빠진다(fail-safe).
   if (before && (before.url !== url || before.mode !== mode)) {
-    await itemsPool.query(`UPDATE org_mcp_server SET tools_snapshot=NULL, snapshot_at=NULL WHERE name=$1`, [m.name]);
+    await dataStores.agents(itemsPool).query(`UPDATE org_mcp_server SET tools_snapshot=NULL, snapshot_at=NULL WHERE name=$1`, [m.name]);
   }
   const after = await getMcpServer(m.name);
   await audit("org_mcp_server", m.name, before ? "update" : "insert", before, after, actor, source);
@@ -171,7 +172,7 @@ export async function upsertMcpServer(
 export async function removeMcpServer(name: string, actor?: string, source?: string): Promise<void> {
   const before = await getMcpServer(name);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_mcp_server WHERE name=$1`, [name]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_mcp_server WHERE name=$1`, [name]);
   await audit("org_mcp_server", name, "delete", before, null, actor, source);
 }
 
@@ -179,7 +180,7 @@ export async function removeMcpServer(name: string, actor?: string, source?: str
 export async function setMcpToolsSnapshot(name: string, tools: Array<{ name: string; description?: string; inputSchema?: unknown }>, actor?: string): Promise<void> {
   const before = await getMcpServer(name);
   if (!before) throw new Error(`MCP 서버 없음: ${name}`);
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE org_mcp_server SET tools_snapshot=$2::jsonb, snapshot_at=now(), version=version+1, updated_at=now(), updated_by=$3 WHERE name=$1`,
     [name, JSON.stringify(tools), actor ?? null],
   );

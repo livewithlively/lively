@@ -7,6 +7,7 @@
 //   · 거절한 같은 요청은 그 대화에서 다시 묻지 않는다. 같은 요청이 겹치면 하나로 합친다.
 //   · 볼 수 없는 자료는 «없는 자료» 와 같은 말로 답한다 — 권한을 청해 보는 것으로 무엇이 있는지 알아내지 못하게.
 //   · 계속 허용은 여기서 저장하지 않는다. 기존 변경안 판정(agent_define)을 거쳐 그 에이전트의 손발 · 쓰기 범위가 바뀐다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
@@ -81,7 +82,7 @@ export async function hasWriteGrant(runId: string, bridge: string, channel: stri
   return !!r;
 }
 export async function markGrantUsed(id: string): Promise<void> {
-  await itemsPool.query(`UPDATE agent_access_grant SET used_at = now(), used_n = used_n + 1 WHERE id = $1`, [id]);
+  await dataStores.agents(itemsPool).query(`UPDATE agent_access_grant SET used_at = now(), used_n = used_n + 1 WHERE id = $1`, [id]);
 }
 
 /** 승인 화면에 나가는 이름 — 남이 지은 제목이라 부름 · 링크로 읽히는 것을 걷는다. */
@@ -288,14 +289,14 @@ async function putAsk(run: RunRow, audience: Audience, x: { capability: string; 
   const ask = await withTx(async (tx) => {
     //  같은 실행의 요청을 한 줄로 세운다 — 동시에 여럿을 청해도 상한과 «같은 것은 하나» 가 지켜진다.
     await tx.query(`SELECT 1 FROM agent_run_policy WHERE run_id = $1 AND closed_at IS NULL FOR UPDATE`, [run.runId]);
-    await tx.query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending' AND expires_at <= now()`, [run.runId]);
+    await dataStores.agents(tx).query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending' AND expires_at <= now()`, [run.runId]);
     const same = (await tx.query(`SELECT ${R_COLS} FROM agent_access_request WHERE run_id = $1 AND capability = ANY($2) AND resource = $3 AND audience_key = $4 AND status = 'pending'`, [run.runId, allNamesOf(capability), resource, aKey])).rows[0] as Row | undefined;
     //  같은 확인인데 그 사이 대상의 이름이나 함께 일어나는 일이 달라졌으면 앞의 카드는 옛말이다 — 닫고 새로 묻는다.
-    if (same && confirmActOf(resource) && (same.title !== w.label || same.reason !== reason || (same.mark ?? null) !== mark)) await tx.query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1`, [same.id]);
+    if (same && confirmActOf(resource) && (same.title !== w.label || same.reason !== reason || (same.mark ?? null) !== mark)) await dataStores.agents(tx).query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1`, [same.id]);
     else if (same) return same;
     const waiting = Number((await tx.query(`SELECT count(*)::int AS n FROM agent_access_request WHERE run_id = $1 AND status = 'pending'`, [run.runId])).rows[0].n);
     if (waiting >= PENDING_MAX) return null;
-    return (await tx.query(
+    return (await dataStores.agents(tx).query(
       `INSERT INTO agent_access_request(run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, expires_at, what, mark)
          VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14::jsonb, now() + ($15::int * interval '1 second'), $16, $17) RETURNING ${R_COLS}`,
       [run.runId, run.conversationId, run.agentId, JSON.stringify(run.requester.actor), run.requesterKey, w.kind, capability, resource, JSON.stringify(audience), aKey, w.label, reason, w.approver,
@@ -324,7 +325,7 @@ export async function takeConfirm(run: RunRow, tool: string, key: string, card: 
        JOIN agent_access_request r ON r.id = g.request_id ORDER BY g.id LIMIT 1`, [...scopeArgs(run), allNamesOf(tool), key, audienceKey(run.audience)])).rows[0] as Row | undefined;
   if (!g) return null;
   const same = sameCard(g, card);
-  const won = (await itemsPool.query(
+  const won = (await dataStores.agents(itemsPool).query(
     `UPDATE agent_access_grant SET ended_at = now(), ended_by = 'system', ended_why = $2, used_at = CASE WHEN $3 THEN now() ELSE used_at END, used_n = used_n + CASE WHEN $3 THEN 1 ELSE 0 END
       WHERE id = $1 AND ended_at IS NULL AND expires_at > now()`, [g.id, same ? "used" : "changed", same])).rowCount;
   return !won ? null : same ? "ok" : "changed";
@@ -369,7 +370,7 @@ async function anyJudge(judge: string, tool: string, input: unknown): Promise<bo
 async function foldSponsor(agent: Row): Promise<void> {
   for (const r of (await itemsPool.query(`SELECT ${R_COLS} FROM agent_access_request WHERE kind = 'sponsor' AND agent_id = $1 AND status = 'pending' AND expires_at > now()`, [agent.id])).rows as Row[]) {
     const why = await workOf({ ...r, capability: currentToolName(r.capability) }, agent).catch(() => null);
-    if (typeof why === "string") await itemsPool.query(`UPDATE agent_access_request SET status = 'expired', outcome = $2 WHERE id = $1 AND status = 'pending'`, [r.id, why.slice(0, 500)]);
+    if (typeof why === "string") await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = 'expired', outcome = $2 WHERE id = $1 AND status = 'pending'`, [r.id, why.slice(0, 500)]);
   }
 }
 
@@ -390,11 +391,11 @@ export async function askSponsor(run: RunRow, agent: Row, tool: string, need: Co
     const waits = last?.status === "pending" && new Date(last.expires_at).getTime() > Date.now();
     if (waits && sameCard(last!, card)) return last!;
     if (last?.status === "denied") return "refused" as const;
-    if (last?.status === "pending") await tx.query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1 AND status = 'pending'`, [last.id]);   // 대상이 달라졌다 — 새로 묻는다. 그 사이 누가 답했으면 그 답을 덮지 않는다
+    if (last?.status === "pending") await dataStores.agents(tx).query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1 AND status = 'pending'`, [last.id]);   // 대상이 달라졌다 — 새로 묻는다. 그 사이 누가 답했으면 그 답을 덮지 않는다
     const n = Number((await tx.query(`SELECT count(*)::int AS n FROM agent_access_request WHERE kind = 'sponsor' AND agent_id = $1 AND status = 'pending' AND expires_at > now()`, [run.agentId])).rows[0].n);
     if (n >= SPONSOR_PENDING_MAX) return "many" as const;
     fresh = true;
-    return (await tx.query(
+    return (await dataStores.agents(tx).query(
       `INSERT INTO agent_access_request(run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, expires_at, what, input, mark)
          VALUES ($1,$2,$3,$4::jsonb,$5,'sponsor',$6,$7,$8::jsonb,$9,$10,$11,$12,'["once","deny"]'::jsonb, now() + ($13::int * interval '1 second'), $14, $15::jsonb, $16) RETURNING ${R_COLS}`,
       [run.runId, run.conversationId, run.agentId, JSON.stringify(run.requester.actor), run.requesterKey, tool, need.key, JSON.stringify(audience), audienceKey(audience), card.title, detail, judge,
@@ -412,7 +413,7 @@ async function tellSponsor(judge: string, agent: Row, title: string): Promise<vo
   const note = { appId: "ai-session", title: `${agent.name}${josa(String(agent.name), "이", "가")} 승인을 기다려요`, href: "#/agents/inbox", dedupe_key: `agent-approval:${agent.key}`, cooldownMs: 3_600_000 };
   try {
     const { notifyAdmins, notifyMember } = await import("../../apps/notify.js");
-    if (judge === "role:admin") await notifyAdmins({ ...note, body: "판정함에서 확인해 주세요." });
+    if (judge === "role:admin") await notifyAdmins({ ...note, body: "[승인 요청]에서 확인해 주세요." });
     else await notifyMember({ ...note, memberId: judge, body: title });
   } catch (e) { logger.warn({ agent: agent.key, err: (e as Error)?.message }, "[access] 책임자에게 알리지 못했다"); }
 }
@@ -440,7 +441,7 @@ async function workOf(r: Row, agent: Row): Promise<(() => Promise<void>) | strin
 /** 책임자의 답 — 자리를 잡은 한 사람의 «허용» 만 그 일을 한다. 하지 못했으면 허용으로 남기지 않는다. */
 async function settleSponsor(id: number, r: Row, agent: Row, who: Person, choice: ApprovalChoice): Promise<DecideResult | null> {
   if (choice !== "deny" && ["paused", "retired"].includes(String(agent.stage))) return { status: "expired", message: "이 에이전트는 지금 멈춰 있습니다" };
-  const won = (await itemsPool.query(`UPDATE agent_access_request SET status = $2, choice = $3, decided_by = $4, decided_at = now() WHERE id = $1 AND status = 'pending' AND expires_at > now()`,
+  const won = (await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = $2, choice = $3, decided_by = $4, decided_at = now() WHERE id = $1 AND status = 'pending' AND expires_at > now()`,
     [id, choice === "deny" ? "denied" : "granted", choice, who.id])).rowCount;
   if (!won) return null;
   if (choice === "deny") return { status: "denied" };
@@ -450,7 +451,7 @@ async function settleSponsor(id: number, r: Row, agent: Row, who: Person, choice
     return "하는 중에 오류가 났습니다";
   });
   if (why === null) return { status: "granted", choice, expiresAt: null };
-  await itemsPool.query(`UPDATE agent_access_request SET status = 'expired', outcome = $2 WHERE id = $1`, [id, why.slice(0, 500)]);
+  await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = 'expired', outcome = $2 WHERE id = $1`, [id, why.slice(0, 500)]);
   return { status: "expired", message: `허용했지만 하지 못했습니다. ${why}` };
 }
 
@@ -483,7 +484,7 @@ export async function decide(approval: string, verifiedActor: ActorRef, choice: 
   if (!(lent ? who.id === judge : who.admin || who.id === judge)) return NOT_ALLOWED;
   const settled = (x: Row): DecideResult | null => (x.status === "granted" ? { status: "already", message: "이미 허용한 요청입니다" } : x.status === "denied" ? { status: "already", message: "이미 거절한 요청입니다" }
     : x.status !== "pending" || new Date(x.expires_at).getTime() <= Date.now() ? { status: "expired", message: EXPIRED } : null);
-  const expire = async (message: string): Promise<DecideResult> => { await itemsPool.query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1 AND status = 'pending'`, [id]); return { status: "expired", message }; };
+  const expire = async (message: string): Promise<DecideResult> => { await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1 AND status = 'pending'`, [id]); return { status: "expired", message }; };
   const before = settled(r);
   if (before) return before.status === "expired" ? expire(EXPIRED) : before;
   if (kind === "sponsor" && !(await canJudge(who.id, r.capability, r.input))) {
@@ -510,10 +511,10 @@ export async function decide(approval: string, verifiedActor: ActorRef, choice: 
     if (!(await itemsPool.query(claim, [id, "granted", choice, who.id])).rowCount) return lost();
     try {
       const change = await makeStanding(agent, kind, r.capability, r.resource, who, `${r.reason} (권한 요청 ${approval})`);
-      await itemsPool.query(`UPDATE agent_access_request SET change_request_id = $2 WHERE id = $1`, [id, change]);
+      await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET change_request_id = $2 WHERE id = $1`, [id, change]);
     } catch (e) {
       //  설정이 바뀌지 않았으면 허용한 것이 아니다 — 자리를 놓아 다시 정할 수 있게 한다.
-      await itemsPool.query(`UPDATE agent_access_request SET status = 'pending', choice = NULL, decided_by = NULL, decided_at = NULL WHERE id = $1`, [id]);
+      await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = 'pending', choice = NULL, decided_by = NULL, decided_at = NULL WHERE id = $1`, [id]);
       throw e;
     }
     return { status: "granted", choice, expiresAt: null };
@@ -521,7 +522,7 @@ export async function decide(approval: string, verifiedActor: ActorRef, choice: 
   const expires = new Date(Date.now() + GRANT_TTL_MS).toISOString();
   const won = await withTx(async (tx) => {
     if (!(await tx.query(claim, [id, "granted", choice, who.id])).rowCount) return false;
-    await tx.query(
+    await dataStores.agents(tx).query(
       `INSERT INTO agent_access_grant(request_id, lifetime, run_id, conversation_id, agent_id, requester_key, kind, capability, resource, audience, audience_key, lender, granted_by, expires_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)`,
       [id, choice, choice === "once" ? r.run_id : null, choice === "conversation" ? r.conversation_id : null, r.agent_id, r.requester_key, kind, r.capability, r.resource,
@@ -570,7 +571,7 @@ export async function revokeGrant(grantId: string, memberId: string): Promise<"r
 }
 /** 그 조건의 살아 있는 허용을 끝내고 그 허용의 토큰을 거둔다. */
 async function endGrants(where: string, params: unknown[], by: string, why: string): Promise<number> {
-  const rows = (await itemsPool.query(
+  const rows = (await dataStores.agents(itemsPool).query(
     `UPDATE agent_access_grant SET ended_at = now(), ended_by = $${params.length + 1}, ended_why = $${params.length + 2} WHERE ended_at IS NULL AND ${where} RETURNING id`, [...params, by, why])).rows as Array<{ id: string }>;
   const { revokeRunTokens } = await import("../../org/store/tokens.js");
   for (const r of rows) await revokeRunTokens({ ws: currentWorkspaceId(), grant: String(r.id) });
@@ -579,7 +580,7 @@ async function endGrants(where: string, params: unknown[], by: string, why: stri
 /** 실행이 끝났다 — «이번만» 허용과 기다리던 요청을 끝낸다. 책임자에게 남긴 것은 실행이 끝나도 기다린다. */
 export async function endRunAccess(runId: string): Promise<void> {
   await endGrants(`lifetime = 'once' AND run_id = $1`, [runId], "system", "run_closed");
-  await itemsPool.query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending' AND kind <> 'sponsor'`, [runId]);
+  await dataStores.agents(itemsPool).query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending' AND kind <> 'sponsor'`, [runId]);
 }
 
 // ── 보기 ───────────────────────────────────────────────────────────────────────────────────

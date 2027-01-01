@@ -6,6 +6,7 @@
 //   ① 비밀(코드·리프레시·요청id·클라이언트 시크릿)은 **평문으로 저장되지 않는다**. 전부 sha256.
 //   ② 소비(consume)와 발급(mint)은 **한 트랜잭션**이다. #880 디바이스 흐름에서 확립한 규율 그대로:
 //      따로 커밋하면 COMMIT 실패 시 고아 토큰이 남거나, 동시 요청이 같은 코드로 두 번 발급받는다.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { itemsPool } from "../../db/client.js";
 import { mintToken } from "./tokens.js";
@@ -80,11 +81,11 @@ export async function listClients(): Promise<ClientSummary[]> {
 // 비활성화 = 즉시 kill-switch. getClient 가 disabled 행을 '없음'으로 보므로 인가·토큰교환이 바로 막힌다.
 //  이미 발급된 액세스 토큰까지 끊으려면 그 클라이언트의 토큰도 함께 회수한다(기본 동작).
 export async function disableClient(clientId: string, actor?: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `UPDATE oauth_client SET disabled_at=now() WHERE client_id=$1 AND disabled_at IS NULL`, [clientId]);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `UPDATE auth_token SET revoked_at=now() WHERE client_id=$1 AND revoked_at IS NULL`, [clientId]);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `UPDATE oauth_refresh SET revoked_at=now() WHERE client_id=$1 AND revoked_at IS NULL`, [clientId]);
   await audit("oauth_client", clientId, "disable", null, null, actor, "web");
   return (r.rowCount ?? 0) === 1;
@@ -101,7 +102,7 @@ export async function saveClient(input: {
   metadata?: Record<string, unknown>;
   actor?: string;
 }): Promise<void> {
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO oauth_client(client_id, kind, client_name, client_secret_hash, redirect_uris,
                               grant_types, token_endpoint_auth_method, metadata, refreshed_at)
        VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8::jsonb, now())
@@ -138,7 +139,7 @@ export async function createAuthRequest(input: {
   scopes: string[]; state?: string | null; resource?: string | null;
 }): Promise<string> {
   const rid = randomSecret();
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO oauth_auth_request(request_hash, client_id, redirect_uri, code_challenge, scopes,
                                     state, resource, expires_at)
        VALUES($1,$2,$3,$4,$5::jsonb,$6,$7, now() + ($8::int * interval '1 second'))`,
@@ -178,7 +179,7 @@ export async function approveAuthRequest(rid: string, memberId: string): Promise
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const claim = await client.query(
+    const claim = await dataStores.auth(client).query(
       `UPDATE oauth_auth_request SET consumed_at=now()
          WHERE request_hash=$1 AND consumed_at IS NULL AND expires_at > now()
        RETURNING client_id, redirect_uri, code_challenge, scopes, state, resource`,
@@ -194,7 +195,7 @@ export async function approveAuthRequest(rid: string, memberId: string): Promise
       allowed: requested.length ? requested : null, // 요청 scope 미지정 = 멤버 상한 전체가 후보(동의 화면이 결과를 보여준다)
     });
     const code = randomSecret();
-    await client.query(
+    await dataStores.auth(client).query(
       `INSERT INTO oauth_auth_code(code_hash, client_id, member_id, scopes, code_challenge,
                                    redirect_uri, resource, expires_at)
          VALUES($1,$2,$3,$4::jsonb,$5,$6,$7, now() + ($8::int * interval '1 second'))`,
@@ -218,7 +219,7 @@ export async function approveAuthRequest(rid: string, memberId: string): Promise
 
 // 거부 — 요청만 소비한다(코드 없음). 실패해도 흐름은 redirect_uri 로 error=access_denied 를 보낸다.
 export async function denyAuthRequest(rid: string): Promise<void> {
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `UPDATE oauth_auth_request SET consumed_at=now() WHERE request_hash=$1 AND consumed_at IS NULL`,
     [sha256Hex(rid)]);
 }
@@ -237,10 +238,10 @@ export interface GrantResult {
  *  정확히 알 수 없다. 그래서 그 조합을 통째로 끊는다(사용자는 다시 연결하면 된다 — 정상 클라이언트에겐
  *  재인가 한 번, 공격자에겐 완전 차단). OAuth 2.1 §4.3.1 의 권고를 우리 저장구조에 맞게 구현한 것. */
 async function revokeGrantFamily(exec: pg.PoolClient | typeof itemsPool, clientId: string, memberId: string): Promise<void> {
-  await exec.query(
+  await dataStores.auth(exec).query(
     `UPDATE auth_token SET revoked_at=now() WHERE client_id=$1 AND member_id=$2 AND revoked_at IS NULL`,
     [clientId, memberId]);
-  await exec.query(
+  await dataStores.auth(exec).query(
     `UPDATE oauth_refresh SET revoked_at=now() WHERE client_id=$1 AND member_id=$2 AND revoked_at IS NULL`,
     [clientId, memberId]);
 }
@@ -268,7 +269,7 @@ export async function redeemAuthCode(input: {
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const claim = await client.query(
+    const claim = await dataStores.auth(client).query(
       `UPDATE oauth_auth_code SET consumed_at=now()
          WHERE code_hash=$1 AND client_id=$2 AND consumed_at IS NULL AND expires_at > now()
        RETURNING member_id, scopes, redirect_uri, resource`,
@@ -336,7 +337,7 @@ export async function redeemRefreshToken(input: {
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const claim = await client.query(
+    const claim = await dataStores.auth(client).query(
       `UPDATE oauth_refresh SET revoked_at=now()
          WHERE token_hash=$1 AND client_id=$2 AND revoked_at IS NULL AND rotated_to IS NULL AND expires_at > now()
        RETURNING member_id, scopes, resource`,
@@ -362,7 +363,7 @@ export async function redeemRefreshToken(input: {
       resource: row.resource, label: "oauth-refresh",
     });
     // 회전 사슬 — 옛 행이 새 행을 가리킨다. 이 링크가 '재사용 탐지'의 근거다.
-    await client.query(`UPDATE oauth_refresh SET rotated_to=$2 WHERE token_hash=$1`,
+    await dataStores.auth(client).query(`UPDATE oauth_refresh SET rotated_to=$2 WHERE token_hash=$1`,
       [oldHash, sha256Hex(result.refreshToken)]);
     await client.query("COMMIT");
     return result;
@@ -399,7 +400,7 @@ async function issueTokens(client: pg.PoolClient, input: {
     label: input.label, clientId: input.clientId, resource: input.resource, expiresInSec: ACCESS_TTL,
   }, input.memberId, "mcp", client);
   const refreshToken = randomSecret();
-  await client.query(
+  await dataStores.auth(client).query(
     `INSERT INTO oauth_refresh(token_hash, client_id, member_id, scopes, resource, expires_at)
        VALUES($1,$2,$3,$4::jsonb,$5, now() + ($6::int * interval '1 second'))`,
     [sha256Hex(refreshToken), input.clientId, input.memberId, JSON.stringify(input.scopes),
@@ -412,10 +413,10 @@ async function issueTokens(client: pg.PoolClient, input: {
 //  자기 클라이언트의 토큰만 취소할 수 있다(client_id 조건) — 남의 토큰 원격 무효화 차단.
 export async function revokeGrantToken(clientId: string, token: string): Promise<void> {
   const hash = sha256Hex(token);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `UPDATE auth_token SET revoked_at=now() WHERE token_hash=$1 AND client_id=$2 AND revoked_at IS NULL`,
     [hash, clientId]);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `UPDATE oauth_refresh SET revoked_at=now() WHERE token_hash=$1 AND client_id=$2 AND revoked_at IS NULL`,
     [hash, clientId]);
 }
@@ -425,10 +426,10 @@ export async function revokeGrantToken(clientId: string, token: string): Promise
 export async function reapOAuth(): Promise<number> {
   let n = 0;
   for (const t of ["oauth_auth_request", "oauth_auth_code"]) {
-    const r = await itemsPool.query(`DELETE FROM ${t} WHERE expires_at < now() - interval '1 hour'`);
+    const r = await dataStores.auth(itemsPool).query(`DELETE FROM ${t} WHERE expires_at < now() - interval '1 hour'`);
     n += r.rowCount ?? 0;
   }
   // 리프레시는 회전 사슬(도난 탐지 근거)이라 더 오래 둔다 — 만료 후 30일.
-  const r = await itemsPool.query(`DELETE FROM oauth_refresh WHERE expires_at < now() - interval '30 days'`);
+  const r = await dataStores.auth(itemsPool).query(`DELETE FROM oauth_refresh WHERE expires_at < now() - interval '30 days'`);
   return n + (r.rowCount ?? 0);
 }

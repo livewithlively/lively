@@ -71,6 +71,7 @@ try {
   const classify = await task(`cron:${CJOB}#default`, ME);
   const others = await task(`cron:${JOB}#lane`, OTHER);
 
+  // 일반 대화에서 실제로 쓸 수 있는 도구가 증류 위탁에서만 빠지는지 확인한다.
   const plain = await listNames({});
   chk("G1 머리글 없음 → 종전 표면", plain.length > 50 && plain.includes("knowledge_save") && plain.includes("repo_list"), `도구 ${plain.length}개`);
 

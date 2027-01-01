@@ -159,6 +159,8 @@ export interface RoutesCtx {
   toCollect: () => void;
   /** 개인 토큰 창. */
   openToken: (() => void) | null;
+  /** (#6921) 저장해 둔 토큰을 앱에 다시 물어본다 — 확인하지 못한 토큰의 [다시 확인]. */
+  recheckToken?: (() => Promise<void>) | null;
   /** 다시 그린다(서버를 다시 읽는다). */
   reload: () => void;
   /** 워크스페이스 관리 권한 — 공개 주소 넣기. */
@@ -173,7 +175,7 @@ export function routesSection(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement 
     return el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, head,
       el('div', { class: 'cn-rt-card' },
         el('p', { class: 'cn-rt-st', style: 'color:var(--warn-text)', text: `${a.label} 연결 상태를 불러오지 못했습니다.` }),
-        el('p', { class: 'cn-rt-bl', text: '잠시 뒤 다시 불러와 주세요. 그동안은 아래 칸에서 직접 켜거나, 목록 위 [연결 도와줘]로 AI에게 맡길 수 있습니다.' }),
+        el('p', { class: 'cn-rt-bl', say: '잠시 뒤 다시 불러와 주세요. 그동안은 아래 칸에서 직접 켜거나, 목록 위 [연결 도와줘]로 AI에게 맡길 수 있습니다.' }),
         el('div', { class: 'cn-rt-body' }, el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', ctx.reload, true)))));
   }
   const { first, rest } = routeOrder(a);
@@ -269,12 +271,12 @@ function routeCard(r: RouteIn, a: ConnectAppStatus, ctx: RoutesCtx, primary: boo
       //  plain — 길이 하나뿐인 «연결» 칸. 길 이름 대신 «연결됐나» 를 말하고, «권하는 길» 딱지는 달지 않는다(고를 것이 없다).
       el('b', { text: plain ? connectHeadWord(r) : routeName(r) }),
       primary && !plain ? el('span', { class: 'cn-rt-rec', text: '권하는 길' }) : null,
-      plain && r.state === 'collecting' && !r.stalled ? null : el('span', { class: 'cn-rt-st', text: routeStateText(r, a) })),
+      plain && r.state === 'collecting' && !r.stalled ? null : el('span', { class: 'cn-rt-st', say: routeStateText(r, a) })),
     //  이미 이어진 «연결» 칸에는 길 설명을 되풀이하지 않는다 — 연결할 때만 읽을 글이다.
     //  (#5999) 맡길 길이 있고 아직 연결 전이면 «AI 가 대신 한다» 를 먼저 말한다 — 그때 사람이 읽을 것은 길의 절차가 아니라 자기 몫(로그인)이다.
     //  (#5999) ChatGPT 길은 제 말을 쓴다 — 그 칸의 단추는 [연결] 이 아니라 [ChatGPT 로 연결] 이고, 로그인할 곳도 그 앱이 아니라 ChatGPT 다.
     //  (#5999) 내가 꺼 둔 길 — 길의 절차 대신 «다시 켜면 어떻게 되나» 한 줄(켜는 단추가 바로 아래 선다).
-    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', text: r.connection_only
+    plain && routeLinked(r) ? null : el('p', { class: 'cn-rt-bl', say: r.connection_only
       ? (memberOffRoute(r) ? '라이블리에서 이 연결을 다시 사용할 수 있습니다.' : routeBlurb(r, a.label, a.app))
       : memberOffRoute(r) ? MEMBER_OFF_BLURB : isChatgptRoute(r)
       ? (ctx.aiVia && !r.needs && (r.state === 'connect' || r.state === 'reconnect') ? aiViaBlurb(r) : routeBlurb(r, a.label, a.app))
@@ -352,7 +354,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     }
     if (r.state === 'connect') {
       if (ctx.aiConnect) acts.append(btn('연결', ctx.aiConnect, true), btn('직접 연결', ctx.startAppConnect || ctx.toCollect));
-      else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 [자료 가져오기]에서 켜기', ctx.toCollect, true));
+      else acts.appendChild(ctx.startAppConnect ? btn('연결', ctx.startAppConnect, true) : btn('아래 자료 가져오기에서 켜기', ctx.toCollect, true));
     }
     if (r.state === 'set_scope') acts.appendChild(btn('수집 설정', ctx.toCollect, true));
     if (r.state === 'collecting' && r.stalled) body.appendChild(stallPanel(a, ctx));
@@ -436,6 +438,15 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
     const aiApp = r.ai_app;
     return aiApp ? () => { void renderAppClaude(who, aiApp); } : null;
   } else {
+    if (r.token_check === 'unchecked' && ctx.recheckToken) {
+      const again: HTMLButtonElement = btn('다시 확인', () => { again.disabled = true; again.textContent = '확인하는 중…'; void ctx.recheckToken!(); }, true);
+      acts.appendChild(again);
+      if (ctx.openToken) acts.appendChild(btn('토큰 다시 넣기', ctx.openToken));
+    } else if (r.token_check) {
+      //  거절된 토큰 — 먼저 할 일은 새 토큰을 넣는 것이다. AI 에게 맡기는 길은 옆에 남긴다.
+      if (ctx.openToken) acts.appendChild(btn('토큰 다시 넣기', ctx.openToken, true));
+      if (ctx.aiConnect) acts.appendChild(btn('AI에게 맡기기', ctx.aiConnect));
+    }
     if (r.state === 'connect') {
       //  개인 토큰 길 — 맡기면 AI 가 그 서비스의 토큰 화면에서 만들어 저장한다(사람은 로그인만). 직접 넣는 창은 옆에 남긴다.
       if (ctx.aiConnect) { acts.appendChild(btn('연결', ctx.aiConnect, true)); if (ctx.openToken) acts.appendChild(btn('토큰 직접 넣기', ctx.openToken)); }
@@ -458,7 +469,7 @@ function fillRouteBody(body: HTMLElement, r: RouteIn, a: ConnectAppStatus, ctx: 
 function stallPanel(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
   const list = Array.isArray(a.stalled_collectors) ? a.stalled_collectors : [];
   const box = el('div', { class: 'cn-rt-stall' },
-    ...list.map((s) => el('p', { class: 'cn-rt-bl', style: 'color:var(--warn-text)', text: s.note })));
+    ...list.map((s) => el('p', { class: 'cn-rt-bl', style: 'color:var(--warn-text)', say: s.note })));
   if (ctx.canManage && list.length) {
     const b = btn('다시 켜기', async () => {
       b.disabled = true; b.textContent = '켜는 중…';
@@ -533,7 +544,7 @@ function registrationPanel(a: ConnectAppStatus, reg: RegistrationIn, ctx: Routes
     //  번호는 목록이 붙인다(li 는 list-item 그대로) — 칸 배치는 안쪽 상자가 한다. li 를 flex 로 만들면 번호가 사라진다(화면 실측).
     //  바꾸기 칸의 단추는 [바꾸기] 다 — 걸음 글의 «[등록] 을 누릅니다» 를 단추 이름에 맞춘다(안내 데이터는 화면·스킬 한 벌이라 여기서만 바꾼다).
     const text = mode === 'replace' ? s.text.replace('[등록] 을', '[바꾸기] 를') : s.text;
-    const li = el('div', { class: 'cn-reg-li' }, el('span', { class: 'cn-reg-t', text }));
+    const li = el('div', { class: 'cn-reg-li' }, el('span', { class: 'cn-reg-t', say: text }));
     if (s.link) li.appendChild(stepLink(s.link));
     if (s.copy) {
       li.appendChild(s.copy.value
@@ -665,7 +676,7 @@ function registrationManage(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement {
     try { g = await api('/api/ui/org/connect/registration?app=' + encodeURIComponent(a.app)); }
     catch (e: any) {
       box.replaceChildren(
-        el('p', { class: 'cn-reg-t', style: 'color:var(--warn-text)', text: `앱 등록을 불러오지 못했습니다. ${(e && e.message) || e}` }),
+        el('p', { class: 'cn-reg-t', style: 'color:var(--warn-text)', say: `앱 등록을 불러오지 못했습니다. ${(e && e.message) || e}` }),
         el('div', { class: 'cn-rt-acts' }, btn('다시 불러오기', () => { void paint(); })));
       return;
     }

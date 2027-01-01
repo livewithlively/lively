@@ -57,7 +57,7 @@ function makeBundle({ withCli = true, mcpServers = [], autoApprove = ["mcp__live
   }
   if (withCli) { // stdio 프록시 판정에 필요한 둘(+CLI 본체). 없으면 http 폴백 경로가 된다 = 엣지 ②
     mkdirSync(join(BUNDLE, "cli"), { recursive: true });
-    for (const f of ["lively.mjs", "lively-mcp-gateway.mjs"]) cpSync(join(KIT, "cli", f), join(BUNDLE, "cli", f));
+    for (const f of ["lively.mjs", "lively-mcp-gateway.mjs", "session-mcp.mjs"]) cpSync(join(KIT, "cli", f), join(BUNDLE, "cli", f));
   }
   writeFileSync(join(BUNDLE, ".lively-org-name"), "테스트조직\n");
   writeFileSync(join(BUNDLE, ".lively", "auto-approve.json"), JSON.stringify({ allow: autoApprove }));
@@ -239,7 +239,7 @@ let toml = install();
   {
     const block = (name) => { const m = new RegExp(`\\[mcp_servers\\.${name}\\]\\n([\\s\\S]*?)(?=\\n\\[|$)`).exec(toml); return m ? m[1] : ""; };
     //  #6123 — 세션 종류(LIVELY_SESSION_KIND)도 넘긴다: 프록시가 «사람 세션 안의 `codex exec`» 를 가려 x-lively-nested 를 싣는 데 쓴다.
-    const need = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_SESSION_KIND"];
+    const need = ["LIVELY_SESSION_ID", "LIVELY_MCP_TOKEN", "LIVELY_SESSION_KIND", "LIVELY_SESSION_ASSET_FILE", "LIVELY_ASSET_SCOPE"];
     const has = (name) => { const l = /^env_vars = (\[.*\])$/m.exec(block(name)); if (!l) return false; try { const a = JSON.parse(l[1]); return need.every((n) => a.includes(n)) && !a.includes("LIVELY_TOKEN"); } catch { return false; } };
     has("lively") && has("lively-local")
       ? ok("⑨d MCP 서버에 세션 환경을 넘긴다(env_vars: 세션 id · 세션 신원 · 세션 종류 — 훅 토큰은 제외)")

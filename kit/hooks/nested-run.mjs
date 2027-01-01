@@ -85,13 +85,20 @@ export function isCodexExe(arg0) {
  * 실행 인자 → codex 프로세스면 그 하위 명령(없으면 "" — 대화형 TUI · 모르면 null), codex 가 아니면 null.
  *  인자가 그대로면(리눅스) 첫 번째 옵션 아닌 인자가 하위 명령이다(전역 옵션의 값은 건너뛴다).
  *  joined(맥 ps — 공백으로 이어 붙여 경계를 잃음)면 실행 파일 바로 다음 인자만 본다 — 옵션으로 시작하면 모른다(null, 머리말).
+ *  Codex 화면 여럿이 함께 쓰는 데몬(`codex app-server … --managed-daemon`)은 app-server 가 아니라 "daemon" 이다. 0.180.0 은 사람이 연 화면의
+ *   훅도 이 데몬 안에서 돌린다. 데몬의 env 는 그것을 처음 띄운 셸의 것이라 지금 대화를 누가 열었는지 말해 주지 않는다.
  */
 export function codexSubcommand(args, { joined = false } = {}) {
+  const sub = firstCodexArg(args, joined);
+  return sub === "app-server" && args.includes("--managed-daemon") ? "daemon" : sub;
+}
+function firstCodexArg(args, joined) {
   if (!Array.isArray(args) || !args.length || !isCodexExe(args[0])) return null;
   if (joined) {
     if (args.length === 1) return "";
     const a1 = String(args[1]);
-    return a1.startsWith("-") ? null : a1;
+    if (!a1.startsWith("-")) return a1;
+    return args[args.length - 1] === "app-server" ? "app-server" : null;   // 맨 끝일 때만 — 가운데 있으면 프롬프트 속 낱말일 수 있다
   }
   for (let i = 1; i < args.length; i++) {
     const a = String(args[i]);
@@ -278,6 +285,32 @@ export function nestedRun({ harnessId, payload = null, env = process.env, readHe
     if (prev) return false;
   }
   return true;
+}
+
+/**
+ * 라이블리가 띄우지 않은 자리(박스 밖)에서 **AI 나 스크립트가 띄운 실행**인가 — 사람이 말을 거는 세션이 아니라 조직 훅이 비켜서야 한다.
+ *  nestedRun 은 박스 안만 본다. 박스 밖에서 Claude 가 Codex 플러그인으로 시킨 리뷰의 지시문은 사람의 첫 지시가 아니다.
+ *   · 비대화 실행의 긍정 신호가 있다(positivelyHeadless — `codex exec` · `claude -p`)
+ *   · Codex 가 화면 없는 서버(`codex app-server`)로 돌고 Claude 의 자식 표식(CLAUDECODE=1)을 물려받았다. 표식만으로는 부족하다 —
+ *     Claude 가 연 tmux 안에서 사람이 띄운 Codex 화면도 같은 표식을 갖는다. 그 화면의 훅이 서버 안에서 돌 수도 있어, 공유 데몬("daemon")과
+ *     화면에서 연 대화(대화 파일의 originator 가 codex-tui)는 뺀다. Claude 의 Codex 플러그인은 제 서버를 따로 띄우고 originator 가 다르다.
+ *  모르면 false(사람 세션 쪽).
+ */
+export function unattendedRun({ harnessId, payload = null, env = process.env, readHead = readTranscriptHead, codexAncestor = defaultCodexAncestor, continuationOf = claudeContinuationOf } = {}) {
+  if (String(env?.LIVELY_SESSION_ID ?? "").trim() || String(env?.LIVELY_SESSION_KIND ?? "").trim()) return false;
+  const id = String(harnessId || "").trim().toLowerCase();
+  if (id === "codex" && String(env?.CLAUDECODE ?? "") === "1") {
+    let sub = null;
+    try { sub = codexAncestor(); } catch { sub = null; }
+    if (sub === "app-server") {
+      let head = "";
+      try { head = String(readHead(payload.transcript_path) || ""); } catch { /* 대화 파일이 아직 없다 */ }
+      if (!/"originator"\s*:\s*"codex-tui"/.test(head)) return true;
+    }
+  }
+  if (!positivelyHeadless(id, payload, env, readHead, codexAncestor)) return false;
+  if (id !== "claude") return true;
+  try { return !continuationOf(payload); } catch { return true; }
 }
 
 /** 조직 훅에 넘길 env — 안쪽 실행이면 세션 종류를 `nested` 로 바꿔 «사람의 작업 세션» 판정(isWorkSessionEnv)이 비켜서게 한다. */

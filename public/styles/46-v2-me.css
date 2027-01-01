@@ -163,7 +163,7 @@
 .v2me-face-i { width: 72px; height: 72px; font-size: 26px; }
 .v2me-face .st-bar { margin: 0; }
 .is-me .st-rc > .st-bar { justify-content: flex-end; }
-.v2me-colors { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.v2me-colors { display: inline-grid; grid-template-columns: repeat(7, 22px); justify-content: end; gap: 8px; }   /* 열셋을 7 · 6 으로 — 줄바꿈에 맡기면 둘째 줄에 두 개만 남았다 */
 .v2me-colors button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); cursor: pointer; }
 .v2me-colors .au { background: var(--bg-tint-2); color: var(--ink-sub); font: inherit; font-size: 13px; font-weight: 700; line-height: 1; }
 .v2me-colors button[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -251,6 +251,7 @@
 .v2ac-sub > p + .v2ac-fl { margin-top: 10px; }
 /* 컴퓨터 탭 */
 .v2ac-sub p code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint-2); font-size: 13px; }
+.v2ac-guide { margin: 8px 2px 12px; color: var(--ink-sub); font-size: 13.5px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
 .v2ac-pcs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
 .v2ac-pcs button { max-width: 100%; margin-bottom: -1px; padding: 9px 1px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 14.5px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
 .v2ac-pcs button.off { font-weight: 500; color: var(--muted); }

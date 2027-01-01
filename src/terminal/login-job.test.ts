@@ -268,20 +268,24 @@ await t("K4b launch → bad_profile: 행을 지우고 종전 경로 · hello 기
 await t("★ K5 launch → busy: 사람에게 한 줄(503) · 종전 경로로 안 샌다 · 행은 실패로 남고 조회가 같은 말을 한다", async () => {
   const w = world();
   w.replies.launch = { ok: false, code: "busy", error: "판 10개" };
-  await assert.rejects(start(w), httpErr(503, /가득/));
+  await assert.rejects(start(w), httpErr(503, /서버에 작업이 많아 로그인을 시작하지 못했습니다/));
   const row = onlyRow(w);
   assert.equal(row.status, "failed");
   assert.equal(row.reaped, true, "선 적 없는 판은 치울 것이 없다");
-  assert.match(row.error ?? "", /가득/);
+  assert.equal(row.error, "지금 서버에 작업이 많아 로그인을 시작하지 못했습니다. 몇 분 뒤 다시 시도하세요.");
   const st = await loginState(w);
   assert.equal(st?.step, "failed");
   assert.equal(st?.error, row.error);
 });
 
-await t("K5b launch → 시간초과 등: 503(사유 코드) · 종전 경로로 안 샌다", async () => {
+await t("K5b launch → 시간초과 등: 503 · 종전 경로로 안 샌다 · 사유 코드는 화면이 아니라 로그에", async () => {
   const w = world();
   w.replies.launch = { ok: false, code: "op_timeout" };
-  await assert.rejects(start(w), httpErr(503, /op_timeout/));
+  const warn = logger.warn; const logged: string[] = [];
+  (logger as { warn: unknown }).warn = (o: unknown) => { logged.push(JSON.stringify(o)); };
+  try { await assert.rejects(start(w), httpErr(503, /^로그인을 시작하지 못했습니다\. 다시 시도하세요\.$/)); }
+  finally { (logger as { warn: unknown }).warn = warn; }
+  assert.ok(logged.some((l) => l.includes("op_timeout")), "사유 코드가 로그에도 없으면 원인을 못 찾는다");
   assert.equal(onlyRow(w).status, "failed");
 });
 
@@ -551,7 +555,7 @@ await t("★ K14 결과 거부 — 400/422 · 아무것도 안 쓴다 · 행은 
     assert.deepEqual(w.stored, [], name);
     const row = w.rows.get(jobId)!;
     assert.equal(row.status, "failed", name);
-    assert.ok(row.error, name);
+    assert.equal(row.error, "로그인 정보를 받지 못했습니다. 다시 시도하세요.", `${name} — 화면에는 내부 사유를 적지 않는다`);
     assert.deepEqual(w.opsOf("stop").map((o) => o.unit), [row.unit], name);
   }
   const w = world();
@@ -565,6 +569,7 @@ await t("★ K14 결과 거부 — 400/422 · 아무것도 안 쓴다 · 행은 
   w2.env.installError = "EACCES /home/box_x/.claude";
   const j2 = ((await start(w2, { harness: "codex" })) as { jobId: number }).jobId;
   await assert.rejects(onLoginJobResult(j2, w2.secretOf(j2), { files: [{ path: ".codex/auth.json", content: "{}" }] }, w2.d), httpErr(500, /EACCES/));
+  assert.equal(w2.rows.get(j2)!.error, "로그인 정보를 서버에 저장하지 못했습니다. 다시 시도하세요.", "경로와 오류 코드는 판과 로그에만 남는다");
   assert.equal(w2.rows.get(j2)!.status, "failed");
 });
 
@@ -607,14 +612,24 @@ await t("K19b 끝 알림 — 0 으로 끝났는데 자격 없음(대화형): 우
   await onLoginJobEnd(jobId, w.secretOf(jobId), { reason: "exited", exit_code: 0 }, w.d);
   const st = await loginState(w, "grok", false);
   assert.equal(st?.step, "failed", "«기다리는 중» 에 두지 않는다");
-  assert.match(String(st?.error), /자격 파일이 보이지 않아요/);
+  assert.match(String(st?.error), /로그인은 끝났지만 로그인 정보를 받지 못했습니다/);
   const w2 = world();
   const j2 = ((await start(w2, { harness: "codex" })) as { jobId: number }).jobId;
   await onLoginJobTick(j2, w2.secretOf(j2), { screen: "https://auth.openai.com/codex/device\nABCD-1234\n" }, w2.d);
   await onLoginJobEnd(j2, w2.secretOf(j2), { reason: "exited", exit_code: 2 }, w2.d);
   const st2 = await loginState(w2, "codex");
   assert.equal(st2?.step, "failed");
-  assert.equal(st2?.error, "연결 시도가 실패했어요. 다시 시도해 주세요.");
+  assert.equal(st2?.error, "로그인하지 못했습니다. 다시 시도하세요.");
+});
+
+await t("로그인 화면에 나오는 글은 문구 규칙을 따른다 — 해요체 · 줄표 · 내부 용어가 없다 (#6894)", async () => {
+  const src = readFileSync(new URL("../../src/terminal/login-job.ts", import.meta.url), "utf8");
+  const shown = [...Object.values(STALE_MESSAGE), ...[...src.matchAll(/(?:return|failed:|cancelled:|expired:|RESULT_LOST =|error:|\?) "([^"]*[가-힣][^"]*\.)"/g)].map((m) => m[1])];
+  assert.ok(shown.length >= 10, `글을 찾지 못했다(${shown.length})`);
+  for (const s of shown) {
+    assert.match(s, /(니다|하세요)\.$/, s);
+    assert.doesNotMatch(s, /요\. |[—–→«»]|잠시|조금 뒤|자리|자격|하네스|게이트웨이/, s);
+  }
 });
 
 await t("K19c 끝 알림 — 판 자체 상한(timeout)은 expired · 띄우기 실패 메시지는 가려서 · 끝난 작업엔 치우기만", async () => {
@@ -665,12 +680,12 @@ await t("★ K10b 대화형 상태 — 취소·만료는 우리 사유가 이긴
   await cancelLoginJob({ memberId: ME, purpose: "login", harness: "codex" }, w.d);
   const st = await loginState(w, "codex");
   assert.equal(st?.step, "failed");
-  assert.equal(st?.error, "연결 시도를 멈췄어요.");
+  assert.equal(st?.error, "로그인을 취소했습니다.");
   const w3 = world();
   const j3 = ((await start(w3, { harness: "codex" })) as { jobId: number }).jobId;
   await onLoginJobTick(j3, w3.secretOf(j3), { screen: "https://auth.openai.com/codex/device\nError: rate limited, retrying\n" }, w3.d);
   await cancelLoginJob({ memberId: ME, purpose: "login", harness: "codex" }, w3.d);
-  assert.equal((await loginState(w3, "codex"))?.error, "연결 시도를 멈췄어요.", "화면에 CLI 오류 줄이 있어도 우리가 끝낸 사유가 이긴다");
+  assert.equal((await loginState(w3, "codex"))?.error, "로그인을 취소했습니다.", "화면에 CLI 오류 줄이 있어도 우리가 끝낸 사유가 이긴다");
   const w2 = world();
   await start(w2, { harness: "codex" });
   w2.advance(UNIT_DEAD_MS);

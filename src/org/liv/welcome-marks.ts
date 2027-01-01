@@ -31,6 +31,7 @@ export function carryWelcomeProgress(prior: LivWelcome | null | undefined): Part
     upload_started_at: prior.upload_started_at ?? null,
     upload_done_at: prior.upload_done_at ?? null,
     distill_at: prior.distill_at ?? null,
+    ...(prior.distill_sent ? { distill_sent: prior.distill_sent } : {}),
     distill_gave_up_at: prior.distill_gave_up_at ?? null,
     distill_note: prior.distill_note ?? null,
     distill_reopened_at: prior.distill_reopened_at ?? null,

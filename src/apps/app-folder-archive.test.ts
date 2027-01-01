@@ -391,7 +391,7 @@ test("D 경계 — 보관 일수 0 이면 기한 = 옮긴 시각", () => {
 test("M1 apps 자리 없음(area=null) → 옮기지 않고 skipped · 던지지 않음", async () => {
   const r = await M.archiveAppFolder("crm", { by: null, entry: "remove", area: null });
   assert.equal(r.archived, null);
-  assert.ok(r.skipped && /자리가 없습니다/.test(r.skipped));
+  assert.ok(r.skipped && /저장할 위치가 설정되지 않았습니다/.test(r.skipped));
 });
 
 test("M3 앱 id 꼴이 아니면 skipped — 파일 op 를 부르지 않는다", async () => {

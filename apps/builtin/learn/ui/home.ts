@@ -3,7 +3,7 @@
 //  원리 다섯 장의 그림 → 앱 아이콘 모음과 안내 영상 세 편. 설명서와 「하고 싶은 일」은 찾기 칸에서 닿는다(app.ts).
 import { el } from '@lively/ui';
 import { filmOf, type GuideEnv } from './env.js';
-import { APP_CARDS, CONCEPTS, LESSONS, TRACKS, lessonOf, lessonOrder, type Lesson } from './guide-content.js';
+import { PRODUCT_CARDS, CONCEPTS, LESSONS, TRACKS, lessonOf, lessonOrder, type Lesson } from './guide-content.js';
 import { guideIcon } from './icon.js';
 import { clipPoster, clipVideo, lengthText, pauseWhenHidden, reducedMotion } from './media.js';
 import { conceptCard } from './pages.js';
@@ -62,8 +62,8 @@ export function homeView(env: GuideEnv): HTMLElement {
   const filmList = [filmOf(env, 'intro'), filmOf(env, 'tour'), filmOf(env, 'guide')].filter((f): f is NonNullable<typeof f> => !!f);
   const last = el('section', { class: 'gh-sec gh-last' },
     el('a', { class: 'gh-apps', href: guideHrefOf({ view: 'apps', slug: '' }) },
-      el('span', { class: 'gh-apps-grid', 'aria-hidden': 'true' }, ...APP_CARDS.map((a) => tile(a.icon, 'is-lg'))),
-      el('span', { class: 'gh-apps-t' }, el('b', { text: '앱 ' + APP_CARDS.length + '개' }), guideIcon('chevR', 'gh-h2-ic'))),
+      el('span', { class: 'gh-apps-grid', 'aria-hidden': 'true' }, ...PRODUCT_CARDS.map((a) => tile(a.icon, 'is-lg'))),
+      el('span', { class: 'gh-apps-t' }, el('b', { text: '앱 ' + PRODUCT_CARDS.length + '개' }), guideIcon('chevR', 'gh-h2-ic'))),
     filmList.length ? el('div', { class: 'gh-films', role: 'group', 'aria-label': '안내 영상' }, ...filmList.map((f) => filmCard(env, f))) : null);
 
   return el('div', { class: 'gh' }, hero, ...tracks, how, last);

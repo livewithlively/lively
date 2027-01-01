@@ -1,0 +1,12 @@
+{
+  "W": {
+    "label": "웍스 수정판",
+    "packageKey": null,
+    "aliases": [
+      "deck-edit"
+    ],
+    "routes": [],
+    "features": [],
+    "dataOwner": "deck-edit"
+  }
+}

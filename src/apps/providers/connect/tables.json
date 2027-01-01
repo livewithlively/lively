@@ -1,0 +1,31 @@
+{
+  "connect": {
+    "org/connectors-ingest": [
+      "member_connect_pref",
+      "org_connector"
+    ],
+    "org/db-access": [
+      "db_access_log",
+      "org_db_column_mask",
+      "org_db_source",
+      "org_db_source_grant",
+      "org_db_subject_key",
+      "org_db_table_policy",
+      "org_db_unmask_grant"
+    ],
+    "org/member-auth": [
+      "member_channel_meta",
+      "member_channel_policy"
+    ],
+    "org/member-ai-connector": [
+      "member_ai_connector",
+      "member_ai_connector_scan"
+    ],
+    "org/bridge": [
+      "org_messenger_link",
+      "org_slack_bridge",
+      "org_slack_bridge_call",
+      "org_slack_bridge_event"
+    ]
+  }
+}

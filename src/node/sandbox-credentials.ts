@@ -10,6 +10,7 @@
 // codex 가 판 안에서 토큰을 갱신하면 auth.json 이 바뀐다. 판 스크립트가 그 파일을 반환 채널(out/ret)로 돌려주고,
 //  여기서 **같은 계정 · 더 새것**일 때만 저장본을 바꾼다(codex-auth.codexReturnVerdict). 치우기 **전에** 불러야 한다
 //  — 치우면 폴더가 사라진다.
+import { dataStores } from "../db/data-stores.js";
 import path from "node:path";
 import { CODEX_AUTH_KIND, codexReturnVerdict } from "../org/credentials/codex-auth.js";
 import { isSharedSubscriptionId } from "../ai-runs/plan.js";
@@ -49,7 +50,7 @@ export async function setSessionLoginLeaseAllowed(allowed: boolean, ctx: { actor
   const r = await itemsPool.query(`SELECT context_job_session_login FROM org_runtime_config WHERE id=1`);
   const before = r.rows[0]?.context_job_session_login !== false;
   if (before === allowed) return false;
-  const u = await itemsPool.query(`UPDATE org_runtime_config SET context_job_session_login=$1 WHERE id=1`, [allowed]);
+  const u = await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET context_job_session_login=$1 WHERE id=1`, [allowed]);
   if (!(u.rowCount ?? 0)) throw new Error("워크스페이스 설정 행이 없어 저장하지 못했습니다");
   await audit("org_runtime_config", "1", "context_job_session_login", before, allowed, ctx.actor, ctx.source);
   return true;
@@ -172,6 +173,7 @@ export async function harvestSandboxReturn(
     if (!returned || !returned.trim()) return "none";
     const owner = memberOwnerOf(t.requester);
     const stored = await d.getStored(owner);
+    if (stored?.trim() === returned.trim()) return "none";   // 갱신하지 않았거나 이미 거두었다
     const v = codexReturnVerdict(stored, returned);
     if (!v.accept) {
       d.warn("codex 판이 돌려준 자격을 받지 않았다", { task: t.id, requester: t.requester, why: v.why });

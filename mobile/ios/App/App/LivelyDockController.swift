@@ -27,7 +27,10 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
         }
         view.backgroundColor = .clear
         view.isHidden = true
-        tabBar.tintColor = UIColor(red: 22.0 / 255, green: 199.0 / 255, blue: 154.0 / 255, alpha: 1)
+        let mint = UIColor(red: 22.0 / 255, green: 199.0 / 255, blue: 154.0 / 255, alpha: 1)
+        tabBar.tintColor = mint
+        // A vertical tab bar ignores the bar's own tint and takes the controller's, which was system blue.
+        view.tintColor = mint
         tabBarMinimizeBehavior = .never
     }
 
@@ -65,15 +68,24 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
     }
 }
 
-/// Let the web view receive touches everywhere outside the system tab bar.
+/// Let everything below receive touches outside the system tab bar's own controls.
 final class LivelyDockOverlay: UIView {
-    weak var tabBar: UITabBar?
+    weak var dock: UITabBarController?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let tabBar, !tabBar.isHidden, !tabBar.isDescendantHidden,
+        guard let tabBar = dock?.tabBar, !tabBar.isHidden, !tabBar.isDescendantHidden,
               tabBar.point(inside: convert(point, to: tabBar), with: event),
-              let hit = super.hitTest(point, with: event), hit !== self else { return nil }
+              let hit = super.hitTest(point, with: event), hit !== self, !isDockPage(hit) else { return nil }
         return hit
+    }
+
+    /// The dock's own page is empty, and it lies over the navigation controller. Beside the page
+    /// (iPhone Duo, unfolded) the tab bar's frame spans the full height of the column while its tabs
+    /// fill only the lower part, so a touch above them lands on that page: it belongs to the
+    /// workspace, menu and profile buttons the navigation controller draws there (#7088).
+    private func isDockPage(_ hit: UIView) -> Bool {
+        guard let page = dock?.selectedViewController?.viewIfLoaded else { return false }
+        return page.isDescendant(of: hit) || hit.isDescendant(of: page)
     }
 }
 

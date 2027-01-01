@@ -43,7 +43,7 @@ async function drawPreviews(detail: HTMLElement, view: View): Promise<void> {
     const box = el('div', {}) as HTMLElement, all = envs.filter((p) => tabOf(p) === key);
     const draw = (): void => {
       const q = view.q.trim().toLowerCase(), l = all.filter((p) => !q || [p.label, p.id, p.project_name, p.repo, p.project_id ? '#' + p.project_id : ''].join(' ').toLowerCase().includes(q));
-      paint(box, group('', null, l.length ? clip(l.map(line), q ? 50 : 10) : none(q ? '찾는 미리보기가 없습니다' : '없음')));
+      paint(box, group('', null, l.length ? clip(l.map(line), q ? 50 : 10) : none(q ? '찾는 미리보기가 없습니다' : key === 'error' ? '오류가 난 미리보기가 없습니다' : key === 'stopped' ? '꺼진 미리보기가 없습니다' : '실행 중인 미리보기가 없습니다')));
     };
     draw();
     paint(host, el('div', { class: 'st-bar' }, search('이름, 프로젝트로 찾기', (v) => { view.q = v; draw(); }, view.q)), box);
@@ -132,7 +132,7 @@ async function openPreview(p0: any, again: () => void): Promise<void> {
       group('', null,
         row('이름', null, input(c.label, (v) => box.set({ label: v }), { placeholder: '비우면 자동으로 정함', max: 200 })),
         row('프로젝트', { help: '작업 폴더가 없으면 자동으로 만듭니다.' }, input(findProject, (v) => { findProject = v; options(); }, { placeholder: '찾기', width: 110, label: '프로젝트 찾기' }), pick),
-        row('코드 저장소', null, select([['', '고르기'], ...(c.repo && !names.includes(c.repo) ? [c.repo, ...names] : names).map((n) => [n, n] as const)], c.repo, (v) => { box.set({ repo: v }); loadBranches(); }, { width: 220 })),
+        row('코드 저장소', null, select([['', '고르기'], ...(c.repo && !names.includes(c.repo) ? [c.repo, ...names] : names).map((n) => [n, n] as const)], c.repo, (v) => { box.set({ repo: v }); loadBranches(); }, { width: 260 })),
         row('담당자', null, el('div', { class: 'st-x-auto-who' }, personSelect({ value: c.owner, label: '담당자', emptyText: '정하지 않음', placeholder: '이름으로 찾기', onChange: (v) => box.set({ owner: v }) }).el)),
         row('주소', { help: '이 주소를 보내면 팀원도 볼 수 있습니다.' }, p ? mono('/preview/' + p.id + '/') : value('저장하면 정해짐', 'mut')),
         row('메모', { wide: true }, area(c.note, (v) => box.set({ note: v }), { rows: 2 })),
@@ -156,7 +156,7 @@ async function openPreview(p0: any, again: () => void): Promise<void> {
   };
   const join = (): unknown[] => {
     const c = box.cur, many = c.kind === 'stage', l = el('div', { class: 'st-x-auto-brs' }) as HTMLElement;
-    const say = (text: string): void => { l.replaceChildren(el('p', { class: 'st-x-auto-say', text })); };
+    const say = (text: string): void => { l.replaceChildren(el('p', { class: 'st-x-auto-say', say: text })); };
     const names = branches.map((b) => b.name);
     const fill = (): void => {
       if (!many) return say('여러 작업을 합쳐서 볼 때 고릅니다.');

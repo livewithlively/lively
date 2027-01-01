@@ -4,27 +4,55 @@ import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "nod
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
+import { AUTOMATION_DEFAULTS, HARNESSES, flagAccepts, knowsModel, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
+import { newestModel, splitModel } from "../node/model-line.js";
 
-test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그가 보존한다", () => {
-  const c = HARNESSES.find((h) => h.key === "codex")!;
-  const models = c.flags.find((f) => f.name === "--model")?.choices ?? [];
-  assert.ok(models.includes("gpt-5.6-sol") && models.includes("gpt-5.6-terra") && models.includes("gpt-5.6-luna"));
-  assert.ok(c.effortsByModel?.["gpt-5.6-sol"]?.includes("ultra"));
-  assert.ok(!c.effortsByModel?.["gpt-5.6-luna"]?.includes("ultra"));
-  //  #5332 — 0.166.0 `codex debug models` 실측: 6.1-sol·6-sol·6-luna 가 생기고 5.5·5.4·5.4-mini 는 빠졌다(고르면 «unavailable»).
-  assert.ok(models.includes("gpt-6-sol") && models.includes("gpt-6-luna"));
-  // 중앙 이미지 0.172.0과 같은 모델·강도 계약을 새 세션 및 기존 세션 선택기에 제공한다.
-  //  2026-12-06 — 서버가 0.172.0 에 gpt-6.2-sol 을 새로 내려줬다(맥미니 models_cache.json). 원준 «맥미니 기준 또 안뜬다 6.2sol».
-  for (const model of ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"]) {
-    assert.ok(models.includes(model), model);
-    assert.deepEqual(c.effortsByModel?.[model], ["low", "medium", "high", "xhigh", "max", "ultra"]);
-    assert.equal(c.runtimeCmd?.both?.(model, "ultra"), `/model ${model} --reasoning=ultra`);
+//  2026-12-30 에 각 도구가 «지금 쓸 수 있다» 고 답한 목록이다(codex 0.180.0 · antigravity 1.6.6 · grok 1.0.60 · opencode 1.19.0).
+const LISTED: Record<string, string[]> = {
+  codex: ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"],
+  antigravity: ["gemini-helium-high", "gemini-helium-xhigh", "gemini-helium-medium", "gemini-helium-low", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low"],
+  grok: ["grok-4.6", "grok-4.5"],
+  opencode: ["big-pickle", "cat-jam-free", "deepseek-v4.1-flash-free", "mimo-v2.6-flash-free", "muse-spark-1.3-contributor-free", "nemotron-3-ultra-free", "nemotron-3.5-lightning-free", "nemotron-3.5-super-vl-free"].map((m) => `opencode/${m}`),
+};
+const modelsOf = (key: string): string[] => HARNESSES.find((h) => h.key === key)!.flags.find((f) => f.name === "--model")!.choices!.filter(Boolean);
+
+//  #6830 — 적어 둔 버전은 번번이 뒤처졌다(6.1 · 6.2 를 그때마다 손으로 넣었다). 회사가 없앤 이름이 무인 작업의 기본값이던 동안에는 그 작업이 모두 실패했다.
+test("★ 모델을 버전에 묶지 않는다 — 카탈로그와 무인 기본값에 버전이 든 이름이 없다", () => {
+  let seen = 0;
+  for (const h of HARNESSES) {
+    const model = h.flags.find((f) => f.name === "--model");
+    for (const name of [...(model?.choices ?? []), model?.default ?? "", ...Object.keys(h.effortsByModel ?? {}), AUTOMATION_DEFAULTS[h.key]?.model ?? ""]) {
+      assert.deepEqual(splitModel(name).version, [], `${h.key} 의 ${name}`); if (name) seen++;
+    }
   }
-  assert.ok(!models.some((m) => m === "gpt-5.5" || m.startsWith("gpt-5.4")));
-  assert.ok(!c.effortsByModel?.["gpt-6-luna"]?.includes("ultra"));
-  //  모든 모델이 강도 목록을 갖는다 — 없으면 화면이 강도 칸을 못 좁힌다.
-  for (const m of models.filter(Boolean)) assert.ok(c.effortsByModel?.[m]?.length, m);
+  assert.ok(seen > 20, "검사가 헛돈다");
+});
+
+test("★ 적어 둔 계열마다 지금 쓸 수 있는 모델이 있다 — 버전은 거기서 고른다", () => {
+  for (const [key, listed] of Object.entries(LISTED)) for (const name of [...modelsOf(key), ...(AUTOMATION_DEFAULTS[key] ? [AUTOMATION_DEFAULTS[key]!.model] : [])]) assert.ok(listed.includes(newestModel(name, listed)), `${key} 의 ${name}`);
+  const now = (key: string, name: string): string => newestModel(name, LISTED[key]!);
+  assert.deepEqual(modelsOf("codex").map((m) => now("codex", m)), ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]);
+  assert.equal(now("antigravity", "gemini-hydrogen-high"), "gemini-4-hydrogen-high");
+  assert.equal(now("grok", "grok"), "grok-4.6");
+});
+
+test("Codex 는 계열마다 다른 추론강도를 보존하고, 모델과 강도를 한 줄로 바꾼다", () => {
+  const c = HARNESSES.find((h) => h.key === "codex")!, five = ["low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(c.effortsByModel, { "gpt-sol": [...five, "ultra"], "gpt-terra": [...five, "ultra"], "gpt-luna": five });
+  assert.deepEqual(Object.keys(c.effortsByModel!), modelsOf("codex"), "모든 모델이 강도 목록을 갖는다 — 없으면 화면이 강도 칸을 못 좁힌다");
+  assert.equal(c.runtimeCmd?.both?.("gpt-6.2-sol", "ultra"), "/model gpt-6.2-sol --reasoning=ultra");
+});
+
+test("★ 받는 모델 — 버전만 다른 이름은 받고, 처음 보는 이름과 다른 회사의 이름은 받지 않는다", () => {
+  const knows = (key: string, name: string, listed?: string[]): boolean => knowsModel(HARNESSES.find((h) => h.key === key)!, name, listed);
+  for (const [key, names] of Object.entries({ codex: ["gpt-sol", "gpt-6.2-sol", "gpt-5.6-sol", "gpt-9-luna"], antigravity: ["gemini-4-hydrogen-high"], grok: ["grok-4.6"], opencode: ["opencode/muse-spark-1.3-contributor-free"], claude: ["opus"] }))
+    for (const n of names) { assert.ok(knows(key, n), `${key} ${n}`); assert.ok(flagAccepts(key, "--model", n), `${key} ${n}`); }
+  for (const [key, names] of Object.entries({ codex: ["opus", "gpt-6.3-astra", "gpt-6.2-sol ", "gpt", "sol", "constructor", "__proto__", "toString"], antigravity: ["gemini-3.8-flash-high"], grok: ["grok-4-fast"], claude: ["claude-opus-5-5", "gpt-6.2-sol", "opus-5"] }))
+    for (const n of [...names, ""]) { assert.ok(!flagAccepts(key, "--model", n), `🔴 ${key} ${n}`); if (n) assert.ok(!knows(key, n), `🔴 ${key} ${n}`); }
+  assert.ok(knows("codex", "gpt-6.3-astra", LISTED.codex) && knows("codex", "gpt-7-astra", LISTED.codex), "그 컴퓨터의 목록에 있는 계열이면 받는다");
+  assert.ok(!knows("codex", "gpt-7-nova", LISTED.codex));
+  assert.ok(!knows("shell", "gpt-sol"), "모델 칸이 없는 하네스");
+  assert.ok(flagAccepts("codex", "--effort", "high") && !flagAccepts("codex", "--effort", "bogus") && !flagAccepts("nope", "--model", "opus") && !flagAccepts("codex", "--nope", "x"));
 });
 
 test("#5332 Codex 는 떠 있는 세션에서 /model 한 줄로 바꾼다 — 강도는 --reasoning= 로만", () => {
@@ -108,22 +136,6 @@ test("코덱스 시작과 이어 열기는 자기 tmux 세션의 마우스를 �
     assert.deepEqual(run("codex", [], false, ""), ["harness:"]);
     assert.deepEqual(run("claude", [], true, "%7"), ["harness:"]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("설치된 각 하네스의 현행 모델 목록을 반영한다", () => {
-  const models = (key: string): string[] => HARNESSES.find((h) => h.key === key)!
-    .flags.find((f) => f.name === "--model")!.choices!.filter(Boolean);
-  assert.ok(models("claude").includes("fable"));
-  assert.deepEqual(models("grok"), ["grok-4.6"]);
-  assert.ok(HARNESSES.find((h) => h.key === "grok")!.flags.find((f) => f.name === "--effort")?.choices?.includes("xhigh"));
-  //  antigravity 는 `agy models` 실측 목록을 그대로 싣는다 — 새 계열을 넣고, **없어진 계열은 뺀다**
-  //   (그록 4.5 에서 배운 것과 같은 규칙: 목록에 없는 모델은 고르는 즉시 실패한다).
-  //   2026-09-16 재실측: 3.8 계열이 생기고 3.5 계열이 빠졌다.
-  assert.ok(models("antigravity").includes("gemini-3.8-flash-high"));
-  assert.ok(models("antigravity").includes("gemini-3.7-flash-high"));
-  assert.ok(models("antigravity").includes("gemini-3.6-flash-medium"));
-  assert.ok(!models("antigravity").some((m) => m.startsWith("gemini-3.5-")));
-  assert.ok(models("opencode").includes("opencode/nemotron-3.5-lightning-free"));
 });
 
 test("모든 AI 하네스는 상단 전환에 쓸 제공자와 모델 선택지를 가진다", () => {

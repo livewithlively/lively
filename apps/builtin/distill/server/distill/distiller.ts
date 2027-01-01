@@ -11,7 +11,7 @@
 //
 // ⚠ org_ingest_policy(#638)와 직교 — 저건 '지식이 되고 나서 auto/confirm/drop 어디로 보내나'(허용선 밸브),
 //  이건 '무엇을 집어 무슨 기준·형식으로 증류하나'(생산 라인). 증류기 산출도 그 밸브를 그대로 탄다.
-import { AUD_KEY_SQL, buildWritingGuideBlock, distillableSql, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, readableSources, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql } from "../core.js";
+import { AUD_KEY_SQL, buildWritingGuideBlock, distillableSql, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, readableSources, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql, sourceVisWhere } from "../core.js";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
 import type { WritingFormat } from "../../../../../src/org/policies/writing-format.js";
 import { normList, normText, sanitizePromptSections } from "./distiller-store.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
@@ -531,11 +531,23 @@ export async function countSettling(requester?: string | null): Promise<number> 
   return Number(r[0]?.n ?? 0);
 }
 
-export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], limitThreads?: number, recentDays?: number): Promise<Record<string, unknown>[]> {
+// 표본·필터·잔량이 읽을 자료를 집계 전에 한 번에 한정한다. 스레드의 다른 글을 다시
+// 읽는 사전 필터에도 같은 범위를 적용한다. 내부 작업은 기존 실행 신원 판정을 유지한다.
+async function sourceRows(sql: string, params: unknown[], viewer?: string | null) {
+  if (viewer === undefined) return q(itemsPool, sql, params);
+  const visible = await sourceVisWhere(viewer, params);
+  if (visible === "TRUE") return q(itemsPool, sql, params);
+  // 최상위 정렬과 LIMIT을 그대로 둔다. 기존 CTE가 있는 쿼리는 같은 WITH에 이어 붙인다.
+  const rest = sql.replace(/^\s*WITH\s+/i, ", ");
+  return q(itemsPool, `WITH source AS NOT MATERIALIZED (
+    SELECT s.* FROM source s WHERE ${visible}) ${rest}`, params);
+}
+
+export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], limitThreads?: number, recentDays?: number, previewAs?: string | null): Promise<Record<string, unknown>[]> {
   //  요청자 신원으로 필터한다 — 판정(축·긴급열람)은 async 라 여기서 하고, 빌더는 순수하게 둔다.
   const viewer = await resolveSourceViewer(d.requester || PUBLIC_VIEWER);
   const { sql, values } = buildInboxQuery(d, all, limitThreads, viewer, recentDays);
-  return readableSources(await q(itemsPool, sql, values));
+  return readableSources(await sourceRows(sql, values, previewAs));
 }
 
 // 이 배치가 다루는 스레드에 **이미 만들어진 지식**을 찾는다(#1289).
@@ -642,6 +654,7 @@ export async function clearDistillerSeen(distillerId: number): Promise<number> {
 //  방치 배치(org_stranded_seen)도 같은 task_id 로 함께 되돌린다(task-store 의 실패 되돌리기와 같은 짝).
 export interface RequeueSelection {
   taskIds?: number[] | null;
+  sourceIds?: number[];
   requester?: string | null;
   since?: string | null;
   until?: string | null;
@@ -687,6 +700,20 @@ export function buildRequeueTaskWhere(sel: RequeueSelection, p: Params): string 
  *  그래서 «준 값은 맞는 모양이어야 한다» 로 막는다. dry_run 도 boolean 만 받는다(문자열 "false" 를 실행으로 읽지 않는다). */
 export function requeueInputFromRest(input: Record<string, unknown>): { sel: RequeueSelection; dryRun: boolean } {
   let taskIds: number[] | null = null;
+  let sourceIds: number[] | undefined;
+  // 구판이 자료 조건만 무시하고 배치 전체를 되돌릴 수 없도록 묶어서 받는다.
+  if (input.source_ids !== undefined) throw new RangeError("자료를 고를 때는 task_sources 안에 배치와 자료 번호를 함께 넣어야 한다");
+  if (input.task_sources !== undefined) {
+    if (["task_ids", "requester", "since", "until"].some((k) => input[k] !== undefined)) throw new RangeError("task_sources 는 배치 전체나 기간과 함께 고를 수 없다");
+    const pick = input.task_sources as { task_id?: unknown; source_ids?: unknown } | null;
+    const id = pick?.task_id, ids = pick?.source_ids;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 ||
+        !Array.isArray(ids) || !ids.length || ids.length > 1000 || ids.some((n) => !Number.isSafeInteger(n) || n <= 0)) {
+      throw new RangeError("task_sources 에 배치 번호 하나와 자료 번호 1~1000개를 양의 정수로 넣어야 한다");
+    }
+    taskIds = [id];
+    sourceIds = [...new Set<number>(ids)];
+  }
   if (input.task_ids !== undefined && input.task_ids !== null) {
     const raw = input.task_ids;
     if (!Array.isArray(raw) || raw.length === 0) throw new RangeError("task_ids 는 배치 id(양의 정수)를 하나 이상 담은 배열이어야 한다");
@@ -702,7 +729,7 @@ export function requeueInputFromRest(input: Record<string, unknown>): { sel: Req
   };
   if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") throw new RangeError("dry_run 은 true 또는 false 여야 한다");
   return {
-    sel: { taskIds, requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
+    sel: { taskIds, ...(sourceIds && { sourceIds }), requester: text("requester"), since: text("since"), until: text("until"), distillerKey: text("distiller") },
     dryRun: input.dry_run !== false,
   };
 }
@@ -719,11 +746,13 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
   if (!taskIds.length) return empty;
   const hasKnowledge = `EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = x.source_id)`;
   const noKnowledge = `NOT ${hasKnowledge}`;
+  const scope = sel.sourceIds ? " AND source_id = ANY($2::bigint[])" : "";
+  const values = sel.sourceIds ? [taskIds, sel.sourceIds] : [taskIds];
   const kept = await itemsPool.query(
     `SELECT count(DISTINCT source_id)::int AS n FROM (
        SELECT source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
        UNION ALL SELECT source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-     WHERE ${hasKnowledge}`, [taskIds]);
+     WHERE ${hasKnowledge}${scope}`, values);
   const keptN = Number(kept.rows[0]?.n ?? 0);
   let rows: Array<{ task_id: unknown; n: unknown }>;
   if (dryRun) {
@@ -731,12 +760,12 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
       `SELECT task_id, count(*)::int AS n FROM (
          SELECT source_id, task_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[])
          UNION ALL SELECT source_id, task_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[])) x
-       WHERE ${noKnowledge} GROUP BY task_id`, [taskIds])).rows;
+       WHERE ${noKnowledge}${scope} GROUP BY task_id`, values)).rows;
   } else {
     const a = await itemsPool.query(
-      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_distiller_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     const b = await itemsPool.query(
-      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
+      `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge}${scope} RETURNING x.task_id`, values);
     //  판정 기록을 지우면 잔량이 되살아난다 — clearDistillerSeen 과 같이 커버리지 캐시의 옛 숫자를 버린다(#5147).
     //   안 하면 «requeued: N» 을 받고도 org_distill_duty_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
     if ((a.rowCount ?? 0) + (b.rowCount ?? 0) > 0) bumpCoverageVersion();
@@ -771,9 +800,9 @@ export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPref
   return { sql, values: p.values };
 }
 
-export async function countDistillerBacklog(d: DistillerRow, all: DistillerRow[], recentDays?: number): Promise<number> {
+export async function countDistillerBacklog(d: DistillerRow, all: DistillerRow[], recentDays?: number, viewer?: string | null): Promise<number> {
   const { sql, values } = buildBacklogQuery(d, all, true, recentDays);
-  const r = await q(itemsPool, sql, values);
+  const r = await sourceRows(sql, values, viewer);
   return Number(r[0]?.n ?? 0);
 }
 
@@ -782,12 +811,12 @@ export async function countDistillerBacklog(d: DistillerRow, all: DistillerRow[]
 //  "이 채널에서 60은 몇 건인가"를 눈으로 보고 정하게 하는 게 튜닝의 실질이다.
 //  기준선(level 0 = 필터 끔)도 함께 줘서 "얼마나 걸러지는지"를 비율로 읽게 한다.
 export async function prefilterCurve(d: DistillerRow, all: DistillerRow[],
-  levels: number[] = [0, 20, 40, 50, 60, 70, 80, 90, 100]): Promise<Array<{ level: number; passes: number; pct: number; thresholds: PrefilterThresholds }>> {
-  const base = await countDistillerBacklog({ ...d, prefilter_level: 0, prefilter_rules: null }, all);
+  levels: number[] = [0, 20, 40, 50, 60, 70, 80, 90, 100], viewer?: string | null): Promise<Array<{ level: number; passes: number; pct: number; thresholds: PrefilterThresholds }>> {
+  const base = await countDistillerBacklog({ ...d, prefilter_level: 0, prefilter_rules: null }, all, undefined, viewer);
   const out = [];
   for (const level of levels) {
     const probe = { ...d, prefilter_level: level } as DistillerRow;
-    const passes = level === 0 ? base : await countDistillerBacklog(probe, all);
+    const passes = level === 0 ? base : await countDistillerBacklog(probe, all, undefined, viewer);
     out.push({ level, passes, pct: base ? Math.round((100 * passes) / base) : 0,
       thresholds: prefilterThresholds(level, d.prefilter_rules as Record<string, unknown> | null) });
   }
@@ -944,26 +973,26 @@ export function unfilteredImpact(chans: string[], threads: number, msgs: number,
     pass_pct: msgs ? 100 : null, loss_pct: knownThreads ? 0 : null, filtered: false };
 }
 
-export async function measureFilterImpact(d: DistillerRow): Promise<FilterImpact> {
+export async function measureFilterImpact(d: DistillerRow, viewer?: string | null): Promise<FilterImpact> {
   const chans = (d.include_channels ?? []).map((x) => String(x).trim()).filter(Boolean);
   const th = prefilterThresholds(d.prefilter_level ?? 0, d.prefilter_rules as Record<string, unknown> | null);
   const rules = (d.prefilter_rules && typeof d.prefilter_rules === "object" ? d.prefilter_rules : {}) as Record<string, unknown>;
   const filtered = isPrefilterActive(d);
 
   const from = measuredSources(chans.length ? "$1" : null);
-  const base = await q(itemsPool,
+  const base = await sourceRows(
     `WITH th AS (
        SELECT ${threadIdSql("")} AS tid, count(*)::int AS msgs,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
        FROM ${from} GROUP BY 1)
      SELECT count(*)::int AS threads, COALESCE(sum(msgs),0)::int AS msgs,
             count(*) FILTER (WHERE became)::int AS kt FROM th`,
-    chans.length ? [chans] : []);
+    chans.length ? [chans] : [], viewer);
   const threads = Number(base[0]?.threads ?? 0), msgs = Number(base[0]?.msgs ?? 0), kt = Number(base[0]?.kt ?? 0);
 
   if (!filtered) return unfilteredImpact(chans, threads, msgs, kt);
   const p = new Params();
-  const rows = await q(itemsPool, buildGridSql(rules, p, th.keywords, chans), p.values);
+  const rows = await sourceRows(buildGridSql(rules, p, th.keywords, chans), p.values, viewer);
   const passMsgs = Number(rows[0]?.pass_msgs ?? 0), keep = Number(rows[0]?.keep ?? 0);
   return {
     channel_scope: chans, threads, msgs, known_threads: kt, pass_msgs: passMsgs, kept_known: keep,
@@ -1044,7 +1073,14 @@ export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label:
 }
 
 // 이 증류기가 '보고 버린' 자료 수 — 잔량이 줄어드는 이유를 사람이 구분할 수 있게(증류돼서 준 것 vs 판정돼 빠진 것).
-export async function countDistillerSeen(distillerId: number): Promise<number> {
+export async function countDistillerSeen(distillerId: number, viewer?: string | null): Promise<number> {
+  if (viewer !== undefined) {
+    const params: unknown[] = [distillerId];
+    const visible = await sourceVisWhere(viewer, params);
+    const rows = await q(itemsPool, `SELECT count(*)::int AS n FROM org_distiller_seen seen
+      JOIN source s ON s.id = seen.source_id WHERE seen.distiller_id = $1 AND ${visible}`, params);
+    return Number(rows[0]?.n ?? 0);
+  }
   const r = await q(itemsPool, `SELECT count(*)::int AS n FROM org_distiller_seen WHERE distiller_id=$1`, [distillerId]);
   return Number(r[0]?.n ?? 0);
 }
@@ -1131,15 +1167,17 @@ export async function distillerCoverage(): Promise<DistillerCoverage> {
 }
 
 // 관측 가능한 채널 목록 — 관리탭 스코프 편집기의 채널 피커 재료(자료에 실제로 존재하는 채널만 고르게).
-export async function listSourceChannels(limit = 200): Promise<Array<{ channel: string | null; kind: string; total: number; undistilled: number }>> {
+export async function listSourceChannels(limit = 200, viewer?: string | null): Promise<Array<{ channel: string | null; kind: string; total: number; undistilled: number }>> {
+  const params: unknown[] = [Math.min(Math.max(1, limit), 1000)];
+  const visible = await sourceVisWhere(viewer, params);
   const rows = await q(itemsPool,
     `SELECT s.fields->>'container_name' AS channel, s.kind,
             count(*)::int AS total,
             count(*) FILTER (WHERE ks.source_id IS NULL AND ${distillableSql()})::int AS undistilled
        FROM source s
        LEFT JOIN (SELECT DISTINCT source_id FROM knowledge_source) ks ON ks.source_id = s.id
-      WHERE s.lifecycle='active'
-      GROUP BY 1,2 ORDER BY 3 DESC LIMIT $1`, [Math.min(Math.max(1, limit), 1000)]);
+      WHERE s.lifecycle='active' AND ${visible}
+      GROUP BY 1,2 ORDER BY 3 DESC LIMIT $1`, params);
   return rows.map((r) => ({
     channel: (r.channel as string | null) ?? null,
     kind: String(r.kind),
@@ -1180,12 +1218,11 @@ export function describeScope(d: DistillerRow): string {
 // 본문 동봉 상한 — 자료당 / 전체. 서버가 이미 쥔 본문을 그대로 주되 프롬프트가 폭주하지 않게 자른다.
 //  자른 것은 **반드시 밝힌다**(조용히 자르면 에이전트가 부분을 전체로 착각해 틀린 지식을 쓴다).
 //
-// ⚠ 단위가 '자'가 아니라 **바이트**인 이유 — 프롬프트는 argv 로 들어간다:
-//   taskScript: `claude -p "$(cat prompt.txt)" …`
+// ⚠ 단위가 '자'가 아니라 **바이트**인 이유 — 프롬프트를 실행 인자로 받는 하네스가 있다(node/headless.ts 의 promptViaArgv).
 //  리눅스는 **인자 하나당 MAX_ARG_STRLEN = 32×4096 = 131,072B** 상한이 있고, 넘으면 exec 이 E2BIG 으로
 //  실패한다(실측: 130,998B exit=0 / 135,000B exit=126 "Argument list too long"). 한글은 UTF-8 3바이트라
-//  '자' 로 세면 최대 3배까지 어긋나 **claude 가 실행조차 안 되는** 배치가 나온다(스트림 0줄, 무한 재시도).
-//  그래서 전체 상한은 바이트로 재고, 프롬프트의 나머지(기준·형식·절차)와 셸 확장 여유까지 빼고 잡는다.
+//  '자' 로 세면 최대 3배까지 어긋나 **하네스가 실행조차 안 되는** 배치가 나온다.
+//  그래서 전체 상한은 바이트로 재고, 프롬프트의 나머지(기준·형식·절차)까지 빼고 잡는다.
 export const DIGEST_PER_SOURCE = 4000;          // 자료당(문자) — 한 자료가 프롬프트를 독식하지 않게
 export const ARG_MAX_STRLEN = 131_072;          // 리눅스 exec 인자 1개 상한(실측)
 export const DIGEST_TOTAL_BYTES = 64_000;       // 전체(바이트) — 상한의 절반. 나머지 프롬프트 몫을 넉넉히 남긴다

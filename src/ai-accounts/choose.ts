@@ -47,6 +47,8 @@ export interface Pools { mine: readonly Listed[]; assigned: readonly Assigned[];
 export interface Ask {
   asker: Asker;
   provider: Provider;
+  /** 모델을 지정하지 않은 리브 대화는 요청자 본인의 Claude와 ChatGPT 로그인을 설정한 순서대로 본다. */
+  autoPersonal?: boolean;
   /** 워크스페이스의 API 키를 여기서 써도 되나(관리자가 켠다). */
   keys: boolean;
   /** 정기 업무면 그 업무를 마지막으로 고친 사람 — 예전 방식으로 지정한 계정의 범위를 볼 때만 쓴다. */
@@ -62,7 +64,8 @@ export interface Candidate { account: Account; why: Why; owner: string | null; r
 export function candidates(p: Pools, a: Ask): Candidate[] {
   const out: Candidate[] = [];
   const put = (x: Listed, why: Why): void => {
-    if (x.provider !== a.provider || !sendable(x, a) || out.some((c) => sameLogin(c.account, x))) return;
+    const personal = a.autoPersonal && why === "requester" && x.kind === "login";
+    if ((!personal && x.provider !== a.provider) || !sendable(x, a) || out.some((c) => sameLogin(c.account, x))) return;
     out.push({ account: { kind: x.kind, provider: x.provider, id: x.id }, why, owner: x.owner ?? null, ref: x.ref ?? null });
   };
   const shared = p.workspace.filter((x) => x.kind !== "key" || a.keys);
@@ -152,7 +155,7 @@ export interface Refusal {
 export function refusalOf(p: Pools, a: Ask, passed: readonly Passed[]): Refusal {
   const brand = BRAND[a.provider], asked = a.asker.kind === "person";
   const connect: Refusal["fix"] = asked
-    ? { who: "account_owner", text: `환경설정의 AI 계정에서 ${brand}에 로그인하면 바로 쓸 수 있어요.` }
+    ? { who: "account_owner", text: `환경설정의 AI 계정에서 ${a.autoPersonal ? "Claude 또는 ChatGPT" : brand}에 로그인하면 바로 쓸 수 있어요.` }
     : { who: "admin", text: "이 에이전트에 계정을 할당하거나, 관리자가 워크스페이스 계정을 등록하면 돌 수 있어요." };
   //  구독이 막힌 것은 다시 로그인하는 것만으로는 그대로다. 사람이 시키지 않은 일은 다른 계정을 할당하거나 등록하면 되므로 위의 말이 맞다.
   const renew: Refusal["fix"] = asked ? { who: "account_owner", text: PLAN_FIX } : connect;

@@ -1,7 +1,7 @@
 // 리브 세션(#1631 · #4032) — 리브는 사람마다(워크스페이스마다) 하나인 **진짜 세션**이다.
 //
 //  ── 왜 진짜 세션인가 ──
-//  리브 v1(2026-08-14)은 턴마다 헤드리스 `claude -p` 를 **게이트웨이가 도는 기계의 tmux** 에 띄웠다(spawnTaskSession).
+//  리브 v1(2026-08-14)은 턴마다 헤드리스 `claude -p` 를 **게이트웨이가 도는 기계의 tmux** 에 띄웠다.
 //  그땐 보통 세션을 말풍선으로 그릴 길이 없었고(세션 대화창은 08-18 에 생겼다), 게이트웨이와 세션이 같은 기계의 tmux 를 썼다.
 //  매니지드는 보통 세션을 노드의 세션 컨테이너에서 띄운다(LIVELY_SESSION_ENSURE · LIVELY_TMUX_EXEC). 헤드리스 경로는 그리로
 //  옮겨지지 않아 리브 탭 [보내기]가 전부 500 이었다 — 판이 CP 호스트에서 sudo 로 즉사하고 다음 `tmux set-option` 이
@@ -138,6 +138,8 @@ export async function openLivSession(user: LivelyUser, o: {
    *  리브는 제품에서 걷혔고(2026-12-12 상민), 가져오기 세션이 리브 좌표를 덮으면 남아 있는 리브 문(곁칸 · 처음 설정 2턴)이 엉뚱한 세션을 연다.
    */
   recordAsLiv?: boolean;
+  /** 처음 설정과 리브 대화는 제목 변경과 무관하게 구분한다. */
+  chat?: boolean;
   /** 띄울 컴퓨터(노드 id) — 비우면 중앙. 가져오기 세션은 켜 둔 내 컴퓨터에서 연다(connect-run.ts chooseConnectPlace). */
   nodeId?: string;
 }): Promise<OpenedLivSession> {
@@ -168,7 +170,7 @@ export async function openLivSession(user: LivelyUser, o: {
     rootKey: "personal", subpath: LIV_SUBPATH,
     harness, flags: { ...livSessionFlags(harness, o.tier ?? "chat"), [AUTO_MODE_FLAG]: "1" }, autoApprove: false,
     initialPrompt: prompt,
-  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [] });
+  }, { nodeId: String(o.nodeId ?? "").trim(), invites: [], source: o.recordAsLiv === false || o.tier === "distill" ? "collect" : o.chat ? "web" : "onboarding" });
   if (o.recordAsLiv !== false) {
     const { setLivSession } = await import("../store.js");
     await setLivSession(userId, { id: session.id, at: new Date().toISOString() })
@@ -224,7 +226,7 @@ export async function ensureLivSession(user: LivelyUser, text: string, o: Ensure
     if (cur) return { session_id: cur, created: false };
     const harness = o.harness ? await o.harness() : undefined;
     if (harness === null) return null;
-    const made = await openLivSession(user, { prompt: text, label: LIV_CHAT_LABEL, harness });
+    const made = await openLivSession(user, { prompt: text, label: LIV_CHAT_LABEL, chat: true, harness });
     return { session_id: made.session_id, created: true, session: made.session, harness: made.harness };
   });
 }

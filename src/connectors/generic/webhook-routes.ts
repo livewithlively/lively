@@ -8,11 +8,13 @@
 //
 //  하는 일은 '검증하고 통째로 적고 즉시 200'까지다. 변환·적재는 싱크가 나중에 한다(webhook-driver.ts 헤더 참조).
 //  200 을 빨리 주는 게 중요하다 — 대부분의 발신자는 몇 초 안에 응답이 없으면 실패로 보고 재전송하거나 버린다.
+import { dataStores } from "../../db/data-stores.js";
 import type express from "express";
 import { itemsPool } from "../../db/client.js";
 import { resolvePreset } from "../../org/store/collector-presets.js";
 import { resolveConnectorConfig, withCollector } from "../config.js";
 import { verifyWebhookSignature, type WebhookDriverConfig } from "./webhook-driver.js";
+import { optionalAppGate } from "../../apps/optional-package-gate.js";
 import { logger } from "../../log.js";
 
 /** 본문 상한 — 웹훅 페이로드는 보통 수 KB. 1MB 면 넉넉하고, 남용 반경은 닫는다. */
@@ -43,6 +45,11 @@ export function registerWebhookRoutes(app: express.Express): void {
       const rawBody = (req as unknown as { rawBody: string }).rawBody ?? "";
 
       try {
+        // 요청을 이미 받았다는 202를 보내면 발신자가 원문을 버릴 수 있다. 재시도가 가능하게 응답한다.
+        if (!await optionalAppGate.connectOn()) {
+          res.status(503).json({error:"지금은 수신할 수 없습니다. 잠시 후 다시 보내 주세요."});
+          return;
+        }
         const cr = await itemsPool.query<{ preset_key: string; instance_key: string; enabled: boolean }>(
           `SELECT preset_key, instance_key, enabled FROM org_collector WHERE id=$1`, [id]);
         const row = cr.rows[0];
@@ -77,7 +84,7 @@ export function registerWebhookRoutes(app: express.Express): void {
           if (v != null) safeHeaders[k] = String(v).slice(0, 500);
         }
 
-        await itemsPool.query(
+        await dataStores.brain(itemsPool).query(
           `INSERT INTO collector_webhook_event(collector_id, headers, body, body_text)
              VALUES($1,$2::jsonb,$3::jsonb,$4)`,
           [id, JSON.stringify(safeHeaders), parsed == null ? null : JSON.stringify(parsed),

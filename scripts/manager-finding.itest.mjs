@@ -34,6 +34,7 @@ try {
 
   process.env.ITEMS_DATABASE_URL = url;
   const { itemsPool } = await import("../dist/db/client.js");
+  const { ensureTenantColumn } = await import("../dist/db/tenant-column.js");
   const { initManagerRegistry } = await import("../dist/org/schema/connectors-ingest.js");
   await (await import("../dist/apps/builtin-servers.js")).loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
   const store = await import("../dist/builtin-apps/distill/server/store/managers.js");
@@ -50,13 +51,17 @@ try {
     CREATE TABLE IF NOT EXISTS org_member(id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT 'human');
     -- listFindings 가 대상 제목을 보여주려 knowledge 를 LEFT JOIN 하고, M15 가 분류 이동을 검증한다.
     --  실제 스키마(v6)는 훨씬 크지만 이 테스트가 만지는 컬럼만 세운다.
-    CREATE TABLE IF NOT EXISTS category(id SERIAL PRIMARY KEY, key TEXT UNIQUE, name TEXT);
+    CREATE TABLE IF NOT EXISTS category(id SERIAL PRIMARY KEY, key TEXT UNIQUE, name TEXT, state TEXT NOT NULL DEFAULT 'active');
     CREATE TABLE IF NOT EXISTS knowledge(name TEXT PRIMARY KEY, title TEXT);
     CREATE TABLE IF NOT EXISTS knowledge_category(
-      name TEXT NOT NULL, category_id INT NOT NULL, mapped_by TEXT NOT NULL DEFAULT 'rule',
+      name TEXT NOT NULL REFERENCES knowledge(name), category_id INT NOT NULL REFERENCES category(id),
+      mapped_by TEXT NOT NULL DEFAULT 'rule',
       confidence REAL, state TEXT NOT NULL DEFAULT 'proposed', evidence TEXT,
-      created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(name, category_id));`);
+      created_at TIMESTAMPTZ DEFAULT now(), PRIMARY KEY(name, category_id));
+    CREATE UNIQUE INDEX knowledge_category_single_uq ON knowledge_category(name);`);
   await initManagerRegistry(itemsPool);
+  // 감사 대상인 구성원과 분류 연결에 실제 부팅과 같은 웍스 키를 적용한다.
+  await ensureTenantColumn();
   ok("스키마 생성");
 
   // 관리기 2개 — 같은 대상을 서로 다른 관리기가 봐도 별개 행이어야 한다(M9).
@@ -152,7 +157,7 @@ try {
   assert.equal(ov.open.total, open.length);
   ok("현황 집계 — 관리기 수·열린 발견 수");
 
-  // ── M15 move_category 자동 조치: 기존 연결을 지우지 않고 rejected 로 내린다 ──
+  // ── M15 지식의 분류는 하나다. 옛 연결은 감사 기록에서 복구할 수 있어야 한다. ──
   await itemsPool.query(`INSERT INTO category(key, name) VALUES('cat-old','옛'),('cat-new','새')`);
   await itemsPool.query(`INSERT INTO knowledge(name) VALUES('k-이동')`);
   const oldId = (await itemsPool.query(`SELECT id FROM category WHERE key='cat-old'`)).rows[0].id;
@@ -164,12 +169,23 @@ try {
   const applied = await applyAction(
     { op: "move_category", name: "k-이동", from_category_id: oldId, to_category_id: newId }, "itest");
   assert.equal(applied, true, "분류 이동이 적용되지 않았다");
-  const links = (await itemsPool.query(
-    `SELECT category_id, state FROM knowledge_category WHERE name='k-이동' ORDER BY category_id`)).rows;
-  assert.equal(links.length, 2, "옛 연결이 삭제됐다 — 되돌릴 수 없게 된다");
-  assert.equal(links.find((l) => l.category_id === oldId).state, "rejected", "옛 연결이 rejected 로 안 내려갔다");
-  assert.equal(links.find((l) => l.category_id === newId).state, "confirmed");
-  ok("M15 분류 이동 — 옛 연결은 지우지 않고 rejected(되돌릴 수 있게), 새 연결 confirmed");
+  const links = async () => (await itemsPool.query(
+    `SELECT category_id, state, mapped_by FROM knowledge_category WHERE name='k-이동'`)).rows;
+  const previous = { category_id: oldId, state: "confirmed", mapped_by: "rule" };
+  const current = { category_id: newId, state: "confirmed", mapped_by: "rule" };
+  assert.deepEqual(await links(), [current]);
+  const log = await itemsPool.query(
+    `SELECT before, after FROM org_content_audit
+      WHERE entity='knowledge' AND entity_key='k-이동' AND op='link_category' AND actor='itest'`);
+  assert.deepEqual(log.rows, [{ before: previous, after: current }]);
+  const move = log.rows[0];
+  const restored = await applyAction({
+    op: "move_category", name: "k-이동",
+    from_category_id: move.after.category_id, to_category_id: move.before.category_id,
+  }, "itest");
+  assert.equal(restored, true, "감사 기록에 남은 분류를 복구할 수 없다");
+  assert.deepEqual(await links(), [previous]);
+  ok("M15 분류 이동 — 새 연결 하나만 남고, 감사 기록으로 옛 분류를 복구한다");
 
   // ── M16 비가역 op 는 자동 적용하지 않는다 ──
   assert.equal(await applyAction({ op: "review_knowledge", name: "k-이동" }, "itest"), false);

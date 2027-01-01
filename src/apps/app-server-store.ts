@@ -1,5 +1,6 @@
 // 앱 서버 저장 계층(#4484 앱 v2-5) — 빌드 기록(org_app_server_build) · 앱별 함수 상태(org_app_server) · 상한(org_runtime_config.app_server_policy).
 //  표 정의는 org/schema/apps.ts. 테넌트 칸(tenant_id)은 컬럼 기본값이 채우고 ON CONFLICT 타깃은 그 칸을 포함한다(ensureTenantColumn 규약).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import { audit } from "../org/store/audit.js";
@@ -23,7 +24,7 @@ export async function appServerPolicyStrict(): Promise<AppServerPolicy> {
 }
 export async function setAppServerPolicy(next: Record<string, number>, ctx: { actor?: string; source?: string }): Promise<void> {
   const before = await appServerPolicyRow();
-  await itemsPool.query(`UPDATE org_runtime_config SET app_server_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET app_server_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
   await audit("org_runtime_config", "1", "app_server_policy", before, next, ctx.actor, ctx.source);
 }
 
@@ -69,7 +70,7 @@ export async function listServerBuilds(appId: string, limit = 5): Promise<Server
  *  이미 성공했거나 남이 빌드 중이면 false(그 줄을 돌려준다). 한 문장이라 두 요청이 동시에 와도 한쪽만 잡는다.
  */
 export async function claimServerBuild(appId: string, key: string, info: { version_no: number; built_by: string; session_id: string | null; leaseSec: number }): Promise<{ claimed: boolean; row: ServerBuildRow | null }> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `INSERT INTO org_app_server_build(app_id, build_key, version_no, status, built_by, session_id, started_at, lease_until)
      VALUES ($1, $2, $3, 'building', $4, $5, now(), now() + make_interval(secs => $6))
      ON CONFLICT (tenant_id, app_id, build_key) DO UPDATE SET
@@ -86,7 +87,7 @@ export async function claimServerBuild(appId: string, key: string, info: { versi
 
 /** 빌드가 살아 있다고 알린다(lease 늘리기) — 빌드하는 동안 30초마다. */
 export async function touchServerBuild(appId: string, key: string, leaseSec: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server_build SET lease_until = now() + make_interval(secs => $3) WHERE app_id=$1 AND build_key=$2 AND status='building'`, [appId, key, leaseSec]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server_build SET lease_until = now() + make_interval(secs => $3) WHERE app_id=$1 AND build_key=$2 AND status='building'`, [appId, key, leaseSec]);
 }
 
 export interface BuildFinish {
@@ -99,7 +100,7 @@ export interface BuildFinish {
   detail?: Record<string, unknown>;
 }
 export async function finishServerBuild(appId: string, key: string, f: BuildFinish): Promise<ServerBuildRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server_build SET status=$3, finished_at=now(), lease_until=NULL,
        zip_key=$4, zip_bytes=$5, zip_sha256=$6, unzipped_bytes=$7, entries=$8, stage=$9, error=$10, log_tail=$11, detail=$12::jsonb, zip_version=$13
      WHERE app_id=$1 AND build_key=$2 RETURNING ${BUILD_COLS}`,
@@ -113,7 +114,7 @@ export async function finishServerBuild(appId: string, key: string, f: BuildFini
  *  (claimServerBuild 가 실패한 줄을 다시 잡는다). 'ok' 인 줄만 고친다(그 사이 다시 빌드된 줄을 덮지 않게). 고쳤으면 true.
  */
 export async function invalidateServerBuild(appId: string, key: string, why: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server_build SET status='failed', stage='zip', error=$3, finished_at=now() WHERE app_id=$1 AND build_key=$2 AND status='ok'`,
     [appId, key, why.slice(0, 1000)]);
   if ((r.rowCount ?? 0) > 0) logger.warn({ appId, key, why }, "앱 서버 빌드를 못 쓰게 됨 — 다음 배포가 다시 빌드한다(#4484)");
@@ -122,7 +123,7 @@ export async function invalidateServerBuild(appId: string, key: string, why: str
 
 /** 죽은 빌드(lease 가 지난 building)를 실패로 — 게이트웨이가 빌드 도중 재기동된 경우. 고친 수. */
 export async function failStaleServerBuilds(): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server_build SET status='failed', finished_at=now(), lease_until=NULL, stage='interrupted',
        error='빌드가 끝나기 전에 게이트웨이가 다시 시작돼 중단됐습니다 — 다시 빌드하세요'
      WHERE status='building' AND lease_until < now() - interval '1 minute'`);
@@ -162,18 +163,18 @@ export async function serverBuildsToPrune(olderThanDays: number, limit = 50, aft
 export async function keepServerBuilds(appId: string, keys: Array<string | null>, days: number): Promise<void> {
   const ks = keys.filter((k): k is string => !!k);
   if (!ks.length) return;
-  await itemsPool.query(`UPDATE org_app_server_build SET keep_until = now() + make_interval(days => $3) WHERE app_id=$1 AND build_key = ANY($2::text[])`, [appId, ks, days]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server_build SET keep_until = now() + make_interval(days => $3) WHERE app_id=$1 AND build_key = ANY($2::text[])`, [appId, ks, days]);
 }
 /** zip 크기를 모르는 성공 빌드(옛 줄)에 저장소에서 본 크기를 적는다(#4792 — 코드 저장 셈이 0 으로 새지 않게). */
 export async function setServerBuildZipBytes(appId: string, key: string, bytes: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server_build SET zip_bytes=$3 WHERE app_id=$1 AND build_key=$2 AND zip_bytes IS NULL`, [appId, key, bytes]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server_build SET zip_bytes=$3 WHERE app_id=$1 AND build_key=$2 AND zip_bytes IS NULL`, [appId, key, bytes]);
 }
 /** 판 번호를 모르는 성공 빌드(#4801 칸이 생기기 전)에 저장소의 지금 판 번호를 적는다 — 함수에 그 판을 못 박게. 비어 있을 때만. */
 export async function setServerBuildZipVersion(appId: string, key: string, version: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server_build SET zip_version=$3 WHERE app_id=$1 AND build_key=$2 AND zip_version IS NULL AND status='ok'`, [appId, key, version]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server_build SET zip_version=$3 WHERE app_id=$1 AND build_key=$2 AND zip_version IS NULL AND status='ok'`, [appId, key, version]);
 }
 export async function deleteServerBuild(appId: string, key: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM org_app_server_build WHERE app_id=$1 AND build_key=$2 AND status <> 'building'`, [appId, key]);
+  await dataStores.apps(itemsPool).query(`DELETE FROM org_app_server_build WHERE app_id=$1 AND build_key=$2 AND status <> 'building'`, [appId, key]);
 }
 
 // ── 앱별 함수 상태 ──
@@ -241,16 +242,16 @@ export async function sumServerCodeBytes(): Promise<number> {
   return Number((r.rows[0] as { n: number } | undefined)?.n ?? 0);
 }
 export async function setServerCodeBytes(appId: string, bytes: number): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server SET code_bytes=$2 WHERE app_id=$1`, [appId, Math.max(0, Math.round(bytes))]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET code_bytes=$2 WHERE app_id=$1`, [appId, Math.max(0, Math.round(bytes))]);
 }
 /** 아직 모를 때(0)만 적는다 — 하우스키핑이 잰 사이 같은 앱의 배포가 자리를 잡았거나 실측을 적었으면 그 값이 맞다(재검토). 적었으면 true. */
 export async function fillServerCodeBytes(appId: string, bytes: number): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE org_app_server SET code_bytes=$2 WHERE app_id=$1 AND code_bytes = 0`, [appId, Math.max(0, Math.round(bytes))]);
+  const r = await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET code_bytes=$2 WHERE app_id=$1 AND code_bytes = 0`, [appId, Math.max(0, Math.round(bytes))]);
   return (r.rowCount ?? 0) > 0;
 }
 /** 줄을 고른 순서(updated_at)의 뒤로 보낸다 — 영영 못 재는 줄이 하우스키핑의 앞자리를 차지해 다른 줄이 굶지 않게(재검토). */
 export async function touchServerRow(appId: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server SET updated_at=now() WHERE app_id=$1`, [appId]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET updated_at=now() WHERE app_id=$1`, [appId]);
 }
 
 /** 워크스페이스 상한(#4792) 자문 락 — 함수 수 줄 잡기와 코드 저장 자리 잡기가 같은 키로 한 줄로 선다. 클러스터 전역이라 테넌트를 섞는다. */
@@ -269,7 +270,7 @@ export async function claimServerRow(appId: string, functionName: string, max: n
     const n = Number(((await c.query(`SELECT count(*)::int AS n FROM org_app_server`)).rows[0] as { n: number } | undefined)?.n ?? 0);
     if (!have.rows.length) {
       if (n >= max) return { created: false, count: n };
-      await c.query(`INSERT INTO org_app_server(app_id, function_name) VALUES ($1, $2) ON CONFLICT (tenant_id, app_id) DO NOTHING`, [appId, functionName]);
+      await dataStores.apps(c).query(`INSERT INTO org_app_server(app_id, function_name) VALUES ($1, $2) ON CONFLICT (tenant_id, app_id) DO NOTHING`, [appId, functionName]);
       return { created: true, count: n + 1 };
     }
     return { created: false, count: n };
@@ -288,7 +289,7 @@ export async function reserveServerCode(appId: string, policy: AppServerPolicy, 
     const r = await c.query(`SELECT coalesce(sum(code_bytes), 0)::float8 AS n FROM org_app_server WHERE app_id <> $1`, [appId]);
     const why = codeCapDenial(policy, Number((r.rows[0] as { n: number } | undefined)?.n ?? 0), now, after);
     if (why) return why;
-    await c.query(`UPDATE org_app_server SET code_bytes = GREATEST(code_bytes, $2) WHERE app_id=$1`, [appId, Math.max(0, Math.round(after))]);
+    await dataStores.apps(c).query(`UPDATE org_app_server SET code_bytes = GREATEST(code_bytes, $2) WHERE app_id=$1`, [appId, Math.max(0, Math.round(after))]);
     return null;
   });
 }
@@ -313,7 +314,7 @@ export async function serverRowsForHealth(limit = 20, everyHours = 24): Promise<
  */
 export async function setServerHealth(appId: string, health: ServerHealth, seen: { cur: string | null; pub: string | null }, everyHours: number, recheckHours?: number): Promise<boolean> {
   const back = recheckHours == null ? 0 : Math.max(0, everyHours - recheckHours);
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server SET health=$2::jsonb, health_checked_at = now() - make_interval(hours => $3)
       WHERE app_id=$1 AND cur_lambda_version IS NOT DISTINCT FROM $4 AND pub_lambda_version IS NOT DISTINCT FROM $5`,
     [appId, JSON.stringify(health), back, seen.cur, seen.pub]);
@@ -324,7 +325,7 @@ export async function setServerHealth(appId: string, health: ServerHealth, seen:
  *  앞자리를 붙잡지 않게 뒤로 보낸다). 연속 횟수가 stuckAfter 이상인데 아직 안 알렸으면 tell — 부르는 쪽이 한 번 알린다(횟수가 건너뛰어도 놓치지 않게).
  */
 export async function deferServerHealth(appId: string, why: string, everyHours: number, stuckAfter: number, retryHours = 1): Promise<{ n: number; tell: boolean }> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `WITH o AS (SELECT coalesce((health->'deferred'->>'count')::int, 0) + 1 AS n, coalesce((health->'deferred'->>'notified')::boolean, false) AS told
                   FROM org_app_server WHERE app_id=$1 FOR UPDATE)
      UPDATE org_app_server s SET health_checked_at = now() - make_interval(hours => $2),
@@ -347,19 +348,19 @@ export async function serverRowsWithoutCodeSize(limit = 20): Promise<Array<{ app
 
 /** 배포 잠금 — 한 앱의 배포를 한 줄로(별칭을 둘이 동시에 옮기면 엉뚱한 판이 남는다). 잡으면 true. 끝나면 unlockServer. */
 export async function lockServer(appId: string, sec: number): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server SET lock_until = now() + make_interval(secs => $2) WHERE app_id=$1 AND (lock_until IS NULL OR lock_until < now()) RETURNING app_id`, [appId, sec]);
   return (r.rowCount ?? 0) > 0;
 }
 export async function unlockServer(appId: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server SET lock_until = NULL WHERE app_id=$1`, [appId]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET lock_until = NULL WHERE app_id=$1`, [appId]);
 }
 
 export async function setServerAlias(appId: string, alias: AliasName, v: { version_no: number | null; build_key: string; lambda_version: string; token_hash?: string | null; guard?: number | null }): Promise<void> {
   const c = alias === "cur" ? "cur" : "pub";
   //  별칭을 옮겼다 = 서버 선언이 있는 판을 올렸다 — «쓰지 않음» 표시(#4791)를 걷는다(다음 하우스키핑을 기다리지 않게).
   //   #4887 점검 결과도 비운다 — 옛 판의 결과(못 고침 등)가 새 판에 남지 않게 · 다음 틱에 새 판을 본다.
-  await itemsPool.query(
+  await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server SET ${c}_version_no=$2, ${c}_build_key=$3, ${c}_lambda_version=$4, ${c}_token_hash=$5, ${c}_at=now(), last_error=NULL, unused_since=NULL,
             health=NULL, health_checked_at=NULL, updated_at=now() WHERE app_id=$1`,
     [appId, v.version_no, v.build_key, v.lambda_version, v.token_hash ?? null]);
@@ -368,18 +369,18 @@ export async function setServerAlias(appId: string, alias: AliasName, v: { versi
   //   배포의 실패 길이 새 판에 구운 토큰을 회수해 그 앱 서버가 다음 배포까지 401 이 된다. 칸이 없으면 비워 둔다(작업은 다음 배포까지 «다시 올려야» 409).
   //   ⚠ 롤 순서(마이그레이션 먼저 · 교대 나중)가 고쳐지면 이 42703 예외는 걷는다 — 남겨 두면 마이그레이션이 조용히 실패한 때 오류를 가린다.
   //   위 문장(별칭 · 판 · 토큰)에 새 칸을 더할 때마다 같은 창이 다시 열린다 — 새 칸은 이렇게 따로 적는다.
-  await itemsPool.query(`UPDATE org_app_server SET ${c}_guard=$2 WHERE app_id=$1`, [appId, v.guard ?? null]).catch((err: unknown) => {
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET ${c}_guard=$2 WHERE app_id=$1`, [appId, v.guard ?? null]).catch((err: unknown) => {
     if ((err as { code?: unknown })?.code !== "42703") throw err;   // undefined_column — 마이그레이션 전
     logger.warn({ app: appId, alias: c }, "검사 층 판 칸이 아직 없다(공용 DB 마이그레이션 전) — 비워 둔다(#4486)");
   });
 }
 /** #4487 앱별 재우기 시간(분 · 0 = 안 재움 · null = 워크스페이스 기본) — 줄이 있으면 true(서버가 한 번은 올라가야 줄이 있다). */
 export async function setServerIdle(appId: string, minutes: number | null): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE org_app_server SET idle_sleep_min=$2, updated_at=now() WHERE app_id=$1`, [appId, minutes]);
+  const r = await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET idle_sleep_min=$2, updated_at=now() WHERE app_id=$1`, [appId, minutes]);
   return (r.rowCount ?? 0) > 0;
 }
 export async function setServerError(appId: string, error: string | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_app_server SET last_error=$2, updated_at=now() WHERE app_id=$1`, [appId, error ? error.slice(0, 4000) : null]);
+  await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET last_error=$2, updated_at=now() WHERE app_id=$1`, [appId, error ? error.slice(0, 4000) : null]);
 }
 /**
  * 멈춤 기록 — 이미 멈춘 줄은 덮지 않는다(자동 멈춤 · 관리자의 멈춤을 책임자가 «손으로 멈춤» 으로 바꿔 스스로 다시 켜는 길을 막는다 — 격리 리뷰).
@@ -387,25 +388,25 @@ export async function setServerError(appId: string, error: string | null): Promi
  */
 export async function setServerStopped(appId: string, stopped: { by: string; kind: "auto" | "manual"; reason: string } | null): Promise<boolean> {
   if (!stopped) {
-    await itemsPool.query(`UPDATE org_app_server SET stopped_at=NULL, stopped_by=NULL, stop_kind=NULL, stop_reason=NULL, updated_at=now() WHERE app_id=$1`, [appId]);
+    await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET stopped_at=NULL, stopped_by=NULL, stop_kind=NULL, stop_reason=NULL, updated_at=now() WHERE app_id=$1`, [appId]);
     return true;
   }
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_server SET stopped_at=now(), stopped_by=$2, stop_kind=$3, stop_reason=$4, updated_at=now() WHERE app_id=$1 AND stopped_at IS NULL`,
     [appId, stopped.by, stopped.kind, stopped.reason.slice(0, 1000)]);
   return (r.rowCount ?? 0) > 0;
 }
 /** 앱의 빌드 기록을 지우고 그 zip 키들을 돌려준다(zip 은 앱마다 따로라 지워도 남의 앱에 닿지 않는다). */
 export async function deleteServerBuildRows(appId: string): Promise<{ zipKeys: string[] }> {
-  const z = await itemsPool.query(`DELETE FROM org_app_server_build WHERE app_id=$1 RETURNING zip_key`, [appId]);
+  const z = await dataStores.apps(itemsPool).query(`DELETE FROM org_app_server_build WHERE app_id=$1 RETURNING zip_key`, [appId]);
   return { zipKeys: z.rows.map((x) => (x as { zip_key: string | null }).zip_key).filter((k): k is string => !!k) };
 }
 export async function deleteServerRow(appId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM org_app_server WHERE app_id=$1`, [appId]);
+  await dataStores.apps(itemsPool).query(`DELETE FROM org_app_server WHERE app_id=$1`, [appId]);
 }
 /** 별칭이 하나도 없는 줄(막 만들어 아직 아무 판도 안 올린 줄)만 지운다 — 함수 이름이 남의 것으로 드러났을 때. */
 export async function deleteServerRowIfUnused(appId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM org_app_server WHERE app_id=$1 AND cur_lambda_version IS NULL AND pub_lambda_version IS NULL`, [appId]);
+  await dataStores.apps(itemsPool).query(`DELETE FROM org_app_server WHERE app_id=$1 AND cur_lambda_version IS NULL AND pub_lambda_version IS NULL`, [appId]);
 }
 // ── #4791 서버 선언을 뺀 앱의 함수 ──
 /** 함수 줄과 그 앱의 서버 선언(설치된 상태 · 지금 판 · 공개 판의 web.server 원문) — 앱이 있는 줄만(앱이 없으면 고아 쓸기가 맡는다). */
@@ -430,11 +431,11 @@ export async function serverUseRows(days: number, appId: string | null = null): 
 }
 /** «쓰지 않음» 표시 — 이미 붙어 있으면 그대로(처음 본 때를 지킨다). 붙였으면 true. */
 export async function markServerUnused(appId: string): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE org_app_server SET unused_since=now(), updated_at=now() WHERE app_id=$1 AND unused_since IS NULL`, [appId]);
+  const r = await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET unused_since=now(), updated_at=now() WHERE app_id=$1 AND unused_since IS NULL`, [appId]);
   return (r.rowCount ?? 0) > 0;
 }
 export async function clearServerUnused(appId: string): Promise<boolean> {
-  const r = await itemsPool.query(`UPDATE org_app_server SET unused_since=NULL, updated_at=now() WHERE app_id=$1 AND unused_since IS NOT NULL`, [appId]);
+  const r = await dataStores.apps(itemsPool).query(`UPDATE org_app_server SET unused_since=NULL, updated_at=now() WHERE app_id=$1 AND unused_since IS NOT NULL`, [appId]);
   return (r.rowCount ?? 0) > 0;
 }
 

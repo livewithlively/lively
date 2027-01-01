@@ -19,7 +19,7 @@ import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
 import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { encryptSecret, tryDecryptSecret } from "../org/credentials/secret-box.js";
-import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob } from "../org/cron-store.js";
+import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob, retextCronJobs, resumeLoginStoppedJobs } from "../org/cron-store.js";
 import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
 import { getMemberPref, updateMemberPref } from "../org/store/apps.js";
@@ -36,12 +36,13 @@ import {
 } from "../scheduler/actions/_headless.js";
 import { listCategories } from "../v6/category-store.js";
 import { derivedEnforced, knowledgeForAllWhoSee } from "../v6/derived-visibility.js";
-import { knowledgeVisWhere } from "../v6/knowledge-common.js";
+import { knowledgeVisWhere, knowledgeReferenceVisWhere } from "../v6/knowledge-common.js";
 import { dismissManagerContradiction, linkManagerContradiction } from "../v6/knowledge-links.js";
 import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
 import { listUnmappedKnowledge, moveKnowledgeCategory } from "../v6/knowledge-store.js";
 import { sourceKindOf } from "../v6/mirror/mirror-source.js";
 import { ensureAppAgent } from "../v6/record/app-agent.js";
+import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled } from "../v6/record/enabled.js";
 import { call } from "../v6/record/index.js";
 import * as records from "../v6/record/service.js";
@@ -53,7 +54,7 @@ import {
 import { getTeam, memberTeams } from "../v6/team-store.js";
 import { canSeeProjectRowVis, projectVisFor, projectVisPredicate, PUBLIC_VIEWER } from "../v6/visibility.js";
 import { lintWriting } from "../v6/writing-lint.js";
-import { setVaultEnabled, vaultEnabled } from "../vault/enabled.js";
+import { setVaultEnabled, vaultAvailable } from "../vault/enabled.js";
 import { hostAllowed, normalizeHost } from "./app-credential/plan.js";
 import { notifyAdmins } from "./notify.js";
 
@@ -79,7 +80,7 @@ export const coreFeatures = {
   },
   /** 지식과 분류. */
   knowledge: {
-    knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
+    knowledgeVisWhere, knowledgeReferenceVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
     /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
     saveFromBatch, citeFromBatch,
@@ -95,7 +96,7 @@ export const coreFeatures = {
   /** 조직 설정과 처음 설정의 상태. 날은 orgTimezone 으로 가른다. */
   org: { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
   /** 정기 작업의 등록. 도는 일은 앱 서버의 jobs 에 적는다. */
-  cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam },
+  cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam, retextCronJobs, resumeLoginStoppedJobs },
   /** 사람의 AI 계정으로 도는 작업을 맡긴다. */
   tasks: {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
@@ -107,7 +108,9 @@ export const coreFeatures = {
   /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
   notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
-  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent },
+  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent, readDefaultAgent,
+    isHumanSurface: async (...args: Parameters<typeof import("../capabilities/record-identity.js").isHumanSurface>) =>
+      (await import("../capabilities/record-identity.js")).isHumanSurface(...args) },
   /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */
   sendBoxAlert,
   /** 워크스페이스 API 키로 모델을 바로 부른다. */
@@ -150,19 +153,23 @@ export const coreFeatures = {
 
   /** 에이전트 기록. addRecordTools 로 앱의 도구를 기록 도구로 얹고, 그 몸통은 나머지를 함께 쓴다. */
   record: {
-    addRecordTools, call, fail: records.fail, missing: records.missing, day: records.day, actorOf: records.actorOf,
+    addRecordTools: addRecordTools.bind(null, ""), call, fail: records.fail, missing: records.missing, day: records.day, actorOf: records.actorOf,
     agentByKey: records.agentByKey, canSeeRecord: records.canSeeRecord, steeredBy: records.steeredBy,
   },
   /** 이 워크스페이스가 애자일을 쓰나. 스위치는 코어 설정 표에 있고 시더와 내 정보도 읽는다. */
   agileEnabled,
   /** 암호 관리의 워크스페이스 스위치. 코어 설정 표에 있고 시더와 내 정보도 읽는다. */
-  vaultSwitch: { on: vaultEnabled, set: setVaultEnabled },
+  vaultSwitch: { on: vaultAvailable, set: setVaultEnabled },
   /** 기본 앱 하나를 지금 깐다 — 스위치를 켠 자리에서. 부팅의 시딩은 꺼진 워크스페이스를 건너뛴다. */
   installBuiltin: async (id: string): Promise<"installed" | "unchanged" | "failed"> => {
-    const { seedBuiltinApps } = await import("./seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
+    const { seedBuiltinApps, builtinInstallResult } = await import("./seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
     const r = await seedBuiltinApps(undefined, undefined, { only: [id] });
-    const { getApp } = await import("../org/store/apps.js");
-    return r.seeded.includes(id) || r.updated.includes(id) ? "installed" : (await getApp(id)) ? "unchanged" : "failed";
+    return builtinInstallResult(id, r);
   },
 };
 export type CoreFeatures = typeof coreFeatures;
+
+/** 앱이 선언하는 표와 도구는 서버가 설치 시 판정한 제품에 귀속된다. */
+export function coreFeaturesFor(owner: string): CoreFeatures {
+  return { ...coreFeatures, record: { ...coreFeatures.record, addRecordTools: addRecordTools.bind(null, owner) } };
+}

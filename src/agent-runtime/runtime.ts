@@ -14,7 +14,7 @@ import {
   type WorkRequest, type WorkResult, type WorkTrigger,
 } from "./contract.js";
 import type { StuckOwner } from "../ai-accounts/choose.js";
-import type { Judged } from "./account.js";
+import type { AgentAccounts } from "./account.js";
 import { sameAccount } from "./account-plan.js";
 import type { Stranded } from "./run-guard.js";
 import { SegmentStartError, type Placement, type SegmentEnd, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
@@ -32,13 +32,13 @@ export interface RuntimeDeps {
   messenger(system: string): MessengerPort | null;
   executor: SegmentExecutor;
   /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 계정. */
-  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
+  account: AgentAccounts["judge"];
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
   /** 볼 자리가 없는 일이 AI 계정 때문에 멈췄다 — 고칠 수 있는 사람에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
   stopped?(x: { agentKey: string; title: string | null; asker: string | null; code: string; message: string; fix: string | null; expired: readonly StuckOwner[] }): void;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
-  later(fn: () => Promise<unknown>, ms: number): void;
+  later(fn: () => Promise<unknown>, ms: number, signal?: AbortSignal): void;
   now(): number;
   /** 다른 컴퓨터로 옮긴 실행의 자리(#6704 run-place). 없으면 모든 구간이 실행 환경의 설정대로 돈다. */
   places?: {
@@ -64,7 +64,17 @@ const DRAFT_POLICY_MS = 10_000;
 const refused = (code: RefusalCode, message: string): ReceiveResult => ({ status: "refused", code, message });
 const short = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 400);
 const sameActor = (a: Pick<ActorRef, "system" | "externalId">, b: Pick<ActorRef, "system" | "externalId">): boolean => a.system === b.system && a.externalId === b.externalId;
-const kst = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+export const kst = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+
+/** 추가 지시는 본인의 진행 중인 실행에만 붙인다. 중단 중이거나 담당이 바뀌면 신원과 권한을 새로 확인한다. */
+export function followupStartsRun(
+  run: Pick<RunRow, "ended_at" | "cancel_requested_at" | "requester_key" | "asked_agent"> & { agent: { key: string | null } | null },
+  actor: ActorRef, assignedAgent?: string,
+): boolean {
+  return !!run.ended_at || !!run.cancel_requested_at || run.requester_key !== st.actorKey(actor)
+    || (!!assignedAgent && assignedAgent !== (run.agent?.key ?? run.asked_agent));
+}
+
 /** 이 실행에서 이미 막힌 계정 — 다시 고르지 않는다. */
 const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatMap((s) => (s.outcome?.status === "failed" && s.outcome.seat ? [s.outcome.seat] : []));
 /** 구독이 막혀 도구 하나 쓰지 않고 끝났거나, 저장된 것 없이 컴퓨터가 끊긴 구간 — 없던 것으로 친다. */
@@ -72,13 +82,35 @@ const untouched = (s: SegmentRow): boolean => (s.outcome?.status === "failed" &&
 const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세요.";
 /** 답할 메신저의 자리가 없는 일(정기 업무 · 깨우기)이 도는 자리 — 사건은 실행 기록에만 남는다(live 가 받아 주는 쪽을 꽂는다). */
 export const LIVELY = "lively";
-const WORK_INSTALLATION = "lively-work";
+export const WORK_INSTALLATION = "lively-work";
 /** 일마다 제 대화다 — 번호가 길면 줄여 적되, 앞이 같은 두 번호가 한 대화로 합쳐지지 않게 한다. */
 const workKey = (agentKey: string, eventId: string): string => { const k = `work:${agentKey}:${eventId}`; return k.length <= KEY_MAX ? k : `work:${agentKey}:${createHash("sha256").update(eventId).digest("hex")}`; };
-const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
+export const workAudience = (agentKey: string): Audience => ({ scope: "group", placeKey: `lively:work:${agentKey}`.slice(0, KEY_MAX), memberId: null, hasExternal: false });
 /** 되물을 자리가 없는 일인가 — 답할 대화가 없거나, 답을 부르는 쪽이 직접 전한다(WorkRequest.handed). */
 const unplaced = (run: Pick<RunRow, "work" | "audience">): boolean => !!run.work && (!!run.work.handed || run.audience.placeKey.startsWith("lively:work:"));
 const STOPPED = "멈췄어요.";
+
+export async function overAsked(c: Db, who: ActorRef, installationId: string): Promise<string | null> {
+  const cap = who.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
+  if ((await st.newRunsLastHour(c, st.actorKey(who))) >= cap) return `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`;
+  const outside = who.kind === "person" && (who.standing === "external" || who.standing === "unknown");
+  return outside && (await st.outsideLastDay(c, installationId)) >= PER_DAY_OUTSIDE ? "오늘은 더 받을 수 없어요. 내일 다시 보내 주세요." : null;
+}
+
+export function workBriefFor(req:WorkRequest,audience:Audience) {
+  const {requester,agentKey,routine}=req,trigger=requester.trigger as WorkTrigger;
+  return { agentKey, routine, trigger,
+    request:{requester,audience,eventId:req.eventId,...(req.scheduleClaim ? {scheduleClaim:req.scheduleClaim} : {})},
+    wokenBy:trigger==="manual" ? requester.actor.memberId : null,asked: !!req.text.trim(),
+    ...(requester.signalId ? {signalId:requester.signalId} : {}) };
+}
+
+export async function workLimit(db:Db,req:WorkRequest,installationId:string) {
+  const {requester,agentKey}=req, trigger=requester.trigger;
+  return trigger === "manual" && requester.actor.kind === "person" ? overAsked(db,requester.actor,installationId)
+    : trigger === "event" && (await st.signalsLastDay(db,agentKey)) >= PER_DAY_SIGNAL ?
+      `이 에이전트가 오늘 신호로 깨어난 횟수가 상한(${PER_DAY_SIGNAL}번)에 닿았어요. 내일 다시 받아요.` : null;
+}
 
 export interface Runtime extends RuntimePort {
   /** 라이블리 안에서 사람이 멈춘다 — 그 대화로 들어온 중단과 같은 길을 탄다(맡긴 사람 · 책임자만). memberId 는 서버가 확인한 사람이다. */
@@ -138,9 +170,15 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     soon(() => startNext(conversationId));
     soon(() => flush(conversationId));
   };
-  const policyInput = (run: RunRow): PolicyInput => ({
+  const policyInput = (run: RunRow, launching = false): PolicyInput => ({
     workspaceId: currentWorkspaceId(), conversationId: outId("c", run.conversation_id), runId: outId("r", run.id), requester: run.requester,
     agentKey: run.asked_agent ?? run.agent?.key ?? null, audience: run.audience, mode: run.mode,
+    dutyId: run.work?.routine ?? null, eventId: run.source_event,
+    ...(run.work?.delivery ? {delivery:run.work.delivery} : {}),
+    ...(run.account ? {boundHarness:run.account.provider==="openai" ? "codex" as const : "claude" as const} : {}),
+    input:{ prompt:run.prompt, attachments:run.attachments, ...(run.work?.taskId ? {taskId:run.work.taskId} : {}) },
+    // 이미 마친 일의 답은 지금의 공개 범위를 따르고, 새 구간은 접수한 업무와도 일치해야 한다.
+    ...(launching && (run.requester.trigger === "schedule" || run.work?.dutyRevision) ? { dutyRevision: run.work?.dutyRevision ?? null } : {}),
   });
 
   // ── 받기 ────────────────────────────────────────────────────────────────────────────────
@@ -189,22 +227,23 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (bad) return refused("bad_input", bad);
     if (req.workspaceId !== currentWorkspaceId()) return refused("wrong_workspace", "다른 워크스페이스의 요청입니다");
     if (d.policy() === closedPolicy) return refused("policy_unavailable", NOT_READY);
-    const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
-    const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "" });
+    const { requester, agentKey, routine } = req;
+    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
+    const b = await d.policy().workBrief(workBriefFor(req,at.audience));
     if (!b.ok) return refused(b.code, b.message);
-    const { availability: can, expired } = await d.account({ agentKey, requester });
+    if (!req.reply && !req.handed && b.brief.delivery?.groupKey) at.conversationKey=b.brief.delivery.groupKey;
+    const { availability: can, expired } = await d.account({ agentKey, requester, target: b.target });
     if (!can.available) tellStop(requester, !!(req.reply || req.handed), { agentKey, title: b.brief.title, stop: can, expired });
     if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
-    const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
     const from = { installationId: at.installationId, eventId: req.eventId };
+    const signalClosed = Symbol("signalClosed");
     try {
       const done = await st.withTx(async (c) => {
         const inbound = await st.claimInbound(c, { ...from, kind: "work" });
         if (inbound === null) return null;
         const busy = routine === null ? null : await st.openWork(c, agentKey, routine);
         if (busy !== null) { await st.forgetInbound(inbound, c); return { busy }; }
-        const over = trigger === "manual" && requester.actor.kind === "person" ? await overAsked(c, requester.actor, at.installationId)
-          : trigger === "event" && (await st.signalsLastDay(c, agentKey)) >= PER_DAY_SIGNAL ? `이 에이전트가 오늘 신호로 깨어난 횟수가 상한(${PER_DAY_SIGNAL}번)에 닿았어요. 내일 다시 받아요.` : null;
+        const over = await workLimit(c,req,at.installationId);
         if (over) { await st.forgetInbound(inbound, c); return { over }; }
         const conv = await st.openConversation(c, { ...at, kind: "work" });
         //  이 스레드에 부르지 않고 이어 쓴 글도 이 에이전트가 받는다. 이미 다른 에이전트와 나누던 대화면 그대로 둔다 — 이 일만 이 에이전트가 하고, 대화의 상대는 바뀌지 않는다.
@@ -213,8 +252,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         if (open.length >= MAX_OPEN_PER_CONVERSATION) { await st.forgetInbound(inbound, c); return { full: open.length }; }
         const run = await st.insertRun(c, {
           conversationId: conv.id, sourceEvent: req.eventId, requester, mode: req.reply || req.handed ? runModeOf(requester, at.audience) : "autonomous", audience: at.audience, askedAgent: agentKey, prompt: req.text,
-          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds, ...(req.handed ? { handed: req.handed.how.trim() } : {}) },
+          attachments: req.attachments ?? [], context: req.context ?? [], work: { agentKey, routine, ...(b.brief.delivery ? {delivery:b.brief.delivery} : {}), ...(b.brief.taskId ? {taskId:b.brief.taskId} : {}), ...(b.dutyRevision ? { dutyRevision: b.dutyRevision } : {}), title: b.brief.title, text: b.brief.text, timeoutMin: b.brief.timeoutMin, feedbackIds: b.brief.feedbackIds, ...(req.handed ? { handed: req.handed.how.trim() } : {}) },
         });
+        if (requester.signalId !== undefined && (requester.signalId !== req.eventId ||
+            !await st.acceptSignal(c, requester.signalId, agentKey, routine, outId("r",run.id)))) throw signalClosed;
         const ahead = open.filter((r) => r.state !== "waiting").length;
         await st.emit(c, run, "accepted", { ahead, agent: null, sourceEventId: req.eventId, requester: requester.actor });
         const result: ReceiveResult = { status: "accepted", conversationId: outId("c", conv.id), runId: outId("r", run.id), ahead };
@@ -228,6 +269,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       push(done.conv);
       return done.result;
     } catch (e) {
+      if (e === signalClosed) return refused("not_allowed", "중지되었거나 처리 시간이 지난 호출입니다.");
       //  배포 중 — 새 칸이 아직 없다. 꺼져 있는 것("off")과 가른다: 곧 되므로 부르는 쪽이 같은 번호로 다시 부른다.
       if (st.notMigrated(e)) return refused("policy_unavailable", NOT_READY);
       throw e;
@@ -242,13 +284,6 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   /** 이 사람이 더 맡길 수 없으면 그 까닭 — 한 사람의 한 시간 몫, 구성원이 아닌 사람들의 하루 몫(그 연결 전체). */
-  async function overAsked(c: Tx, who: ActorRef, installationId: string): Promise<string | null> {
-    const cap = who.standing === "member" ? PER_HOUR_MEMBER : PER_HOUR_OTHER;
-    if ((await st.newRunsLastHour(c, st.actorKey(who))) >= cap) return `한 시간에 ${cap}번까지 맡길 수 있어요. 잠시 뒤 다시 보내 주세요.`;
-    const outside = who.kind === "person" && (who.standing === "external" || who.standing === "unknown");
-    return outside && (await st.outsideLastDay(c, installationId)) >= PER_DAY_OUTSIDE ? "오늘은 더 받을 수 없어요. 내일 다시 보내 주세요." : null;
-  }
-
   async function newRun(c: Tx, conv: ConversationRow, req: InboundRequest, p: TextPayload): Promise<Handled> {
     const open = await st.openRuns(c, conv.id);
     if (open.length >= MAX_OPEN_PER_CONVERSATION) return { runId: null, result: refused("limit", `이 대화에 아직 끝나지 않은 일이 ${open.length}개 있어요. 끝난 뒤 다시 보내 주세요.`) };
@@ -276,17 +311,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
 
   async function followup(c: Tx, conv: ConversationRow, req: Extract<InboundRequest, { kind: "followup" }>): Promise<Handled> {
     const run = await target(c, conv, req.targetRunId);
-    //  끝났거나 · 멈추는 중이거나 · 남의 실행이면 이 사람의 새 일이다. 남의 실행의 권한 · 승인 상태를 바꾸지 않는다.
-    if (!run || run.ended_at || run.cancel_requested_at || run.requester_key !== st.actorKey(req.actorRef)) return newRun(c, conv, req, req.payload);
-    // 담당자가 바뀌면 실행 신원과 권한을 새로 확인한다. 기존 작업에 다른 담당자의 요청을 주입하지 않는다.
-    if (req.payload.assignedAgent && req.payload.assignedAgent !== (run.agent?.key ?? run.asked_agent)) return newRun(c, conv, req, req.payload);
+    if (!run || followupStartsRun(run, req.actorRef, req.payload.assignedAgent)) return newRun(c, conv, req, req.payload);
     const ids = { conversationId: outId("c", conv.id), runId: outId("r", run.id) };
     //  버튼 대신 말로 답했다 — 보기에 맞는지 따지지 않고 그 말을 그대로 전한다. 승인은 말로 대신하지 못한다(누가 무엇을 허용했는지 남아야 한다).
     const w = run.state === "waiting" && req.payload.text.trim() ? await st.openWait(c, run.id) : null;
     if (w?.kind === "choice" && w.state === "open") return recordChoice(c, conv, run, w, { waitId: outId("w", w.id), optionIds: [], text: withFiles(req.payload) }, req.actorRef);
     const busy = run.state === "running" || run.state === "starting";
     if (busy && !d.executor.can.liveInput) {
-      const next = await newRun(c, conv, req, { ...req.payload, assignedAgent: req.payload.assignedAgent ?? run.agent?.key ?? run.asked_agent ?? undefined });
+      const next = await newRun(c, conv, req, { ...req.payload, assignedAgent: req.payload.assignedAgent ?? (run.asked_agent ? run.agent?.key ?? run.asked_agent : undefined) });
       return next.result.status === "accepted" ? { ...next, result: { status: "delivered", conversationId: ids.conversationId, runId: next.result.runId, how: "next" } } : next;
     }
     await st.addInput(c, run.id, "followup", withFiles(req.payload), req.payload.attachments ?? []);
@@ -517,24 +549,44 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentEnd): Promise<{ go: boolean; why?: ExecutionAvailability; expired?: StuckOwner[] }> {
     if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
     if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
-    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });
+    const pr = await d.policy().resolvePolicy(policyInput(run, true));
+    if (!pr.ok) return { go: false };
+    const next = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, bound: run.account,
+      not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: pr.policy.setup?.builtin === true, target: pr.policy.setup });
     return next.availability.available ? { go: true } : { go: false, ...(next.availability.code === "unknown" ? {} : { why: next.availability }), ...(next.expired ? { expired: next.expired } : {}) };
   }
 
   async function tryLaunch(seg: SegmentRow): Promise<void> {
     const run = await st.getRun(itemsPool, seg.run_id);
     if (!run || run.ended_at || run.cancel_requested_at) return settle(seg.id, { status: "cancelled", reason: null });
-    const pr = await d.policy().resolvePolicy(policyInput(run));
+    if (run.work && !run.work.taskBasis && (run.work.taskId || run.requester.signalId)) {
+      // 적지 못해도 일은 시작한다. 끝난 뒤 마지막 수정 시각으로 판단하고, 달라졌으면 사람이 검토한다.
+      await import("../apps/task-results.js").then((m) => m.rememberTask(run)).catch((e) => logger.warn({ run: run.id, err: short(e) }, "시작할 때의 과업 내용을 적지 못했습니다."));
+    }
+    let pr = await d.policy().resolvePolicy(policyInput(run, true));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);
-    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true });
-    //  Claude 와 ChatGPT 사이는 다음 요청부터 바꾼다. 이 규칙이 생기기 전에 시작한 실행(계정 하나를 못 박아 둔 것)은 그대로 이어 간다.
-    if (run.account?.kind === "auto" && !sameAccount(run.account, acc.account)) {
+    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, bound: run.account, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true, target: pr.policy.setup });
+    // 제공사가 바뀌면 새 요청부터 적용한다. 앞 구간의 계정과 실행 기록은 넘기지 않는다.
+    if (run.account && (run.account.kind === "auto" ? !sameAccount(run.account, acc.account) : run.account.provider !== acc.account.provider)) {
       return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 모델이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
     }
     if (!acc.availability.available || !acc.use) tellStop(run.requester, !unplaced(run), { agentKey: pr.policy.agent.key, title: run.work?.title ?? null, stop: acc.availability, expired: acc.expired });
     if (!acc.availability.available || !acc.use) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
 
+    // 자동 계정의 하네스는 처음 정책을 물었을 때 확정되지 않았다. 파일과 안내문을 같은 계정으로 다시 판정한다.
+    const boundHarness=acc.use.provider==="openai" ? "codex" : "claude";
+    if (pr.policy.kitHarness===null || (pr.policy.kitHarness && pr.policy.kitHarness!==boundHarness)) {
+      const initial=pr.policy;
+      pr=await d.policy().resolvePolicy({...policyInput(run,true),boundHarness});
+      if (!pr.ok) return settle(seg.id,{status:"failed",code:pr.code,message:pr.message});
+      const checked=pr.policy;
+      if (initial.agent.key!==checked.agent.key || checked.kitHarness!==boundHarness ||
+          initial.setup?.model!==checked.setup?.model || initial.setup?.node!==checked.setup?.node ||
+          initial.setup?.builtin!==checked.setup?.builtin) {
+        return settle(seg.id,{status:"failed",code:"policy_denied",message:"계정을 배정하는 동안 실행 설정이 바뀌었습니다. 다시 요청해 주세요."});
+      }
+    }
     //  신원 · 계정이 같고 도구가 줄지 않았을 때만 앞 구간의 기록(보이지 않은 글 포함)을 잇는다. 아니면 대화에 보인 말만 싣는다.
     //   구독이 막혀 한 일 없이 끝난 구간은 없던 것으로 친다. 도구를 쓴 뒤 막힌 구간은 그 기록을 이을 수 있을 때만 이어 한다(그 사이 권한이 줄었으면 여기서 멈춘다).
     const prev = before.filter((s) => s.exec_ref && !untouched(s)).at(-1) ?? null;
@@ -546,8 +598,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const own = same && prev.outcome?.status === "done" && prev.outcome.text ? [{ who: "나", standing: "self" as const, text: prev.outcome.text }] : [];
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const requestText = resume ? composeResume(inputs) : composePrompt({
-      requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),
-      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id, pr.policy.agent.key), run.audience), ...own],
+      requester: run.requester, audience: run.audience, mode: run.mode, text: run.prompt, attachments: run.attachments, nowText: kst(d.now()),eventId:run.source_event,
+      past: [...clipContext(run.context), ...pastLines(await st.pastRuns(run.conversation_id, run.id, pr.policy.agent.key, !run.asked_agent), run.audience), ...own],
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })), work: run.work ? { ...run.work, placed: !unplaced(run) } : null,
     });
     const instructions = resume && !run.relay?.answer ? "" : relayInstructions(run);
@@ -555,7 +607,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const prompt = [...(resume ? [say, requestText] : [requestText, say]), instructions].filter(Boolean).join("\n\n");
     const { ref } = await d.executor.start({
       key: segmentKey(seg), runId: outId("r", run.id), conversationId: outId("c", run.conversation_id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, at: seg.moved, resumeRef: resume ? prev!.exec_ref : null,
-      timeoutMin: run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
+      timeoutMin: run.work?.timeoutMin && pr.policy.setup?.timeoutMin
+        ? Math.min(run.work.timeoutMin,pr.policy.setup.timeoutMin) : run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
     });
     const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
@@ -648,8 +701,18 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   async function closePolicy(runId: number): Promise<void> {
     const run = await st.getRun(itemsPool, runId);
     if (!run?.ended_at) return;
+    let linked = true;
+    if (run.work && (run.work.taskId || run.requester.signalId)) {
+      try {
+        await (await import("../apps/task-results.js")).linkTaskResult(run);
+      } catch (e) {
+        linked = false;
+        logger.warn({ run: runId, err: short(e) }, "과업 결과를 다음 정비에서 다시 연결합니다.");
+      }
+    }
+    // 증빙을 저장하지 못해도 토큰과 한시 허용은 즉시 거둔다. 정비 시 닫힌 권한으로는 결과만 남길 수 있다.
     await d.policy().closeRun(outId("r", runId), run.state);
-    await st.markPolicyClosed(runId);
+    if (linked) await st.markPolicyClosed(runId);
   }
 
   /**
@@ -844,10 +907,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await st.reopenStuckDecisions();
       await import("./transfer-control.js").then(m => m.recoverTransfers()).catch(() => logger.warn("이동 복구를 다음 정비로 미룹니다"));
       await each("질문 기한", await st.overdueWaits(), expire);
-      await each("구간", await st.openSegments(), (s) => (s.state === "starting" ? relaunch(s.id) : reconcile(s)));
+      await each("구간", await st.openSegments(d.executor.name), (s) => (s.state === "starting" ? relaunch(s.id) : reconcile(s)));
       await each("줄", await st.stalledConversations(), startNext);
       await each("사건", await st.undeliveredConversations(), flush);
       await each("정책 닫기", await st.unclosedPolicies(), closePolicy);
+      await import("../apps/product-outbox.js").then(m => m.drainProductEvents());
+      await import("../apps/product-events.js").then(m => m.checkOverdueTasks())
+        .catch(() => logger.warn("과업 기한 확인을 다음 정비로 미룹니다."));
+      await import("./event-queue.js").then(m => m.deliverSignals(startWork,undefined,d.later));
     } catch (e) { if (!st.notMigrated(e)) throw e; }
   });
 

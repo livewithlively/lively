@@ -70,12 +70,15 @@ export function redactSecrets(text: string): string {
   return s;
 }
 
-export interface LoginJobTiming { tickMs: number; softMaxMs: number; gatewayDeadMs: number; screenMax: number; fileMax: number }
+export interface LoginJobTiming { tickMs: number; quickTickMs: number; quickMs: number; softMaxMs: number; gatewayDeadMs: number; screenMax: number; fileMax: number }
 
 /** 판 안 시간표(ms). 게이트웨이 쪽 판정(login-job.ts)과 짝이다 — 판이 먼저 끝나야 한다. */
 export const LOGIN_JOB_TIMING: Readonly<LoginJobTiming> = Object.freeze({
   /** 게이트웨이에 한 번 묻는 간격 — 붙여넣기가 이 간격 안에 CLI 로 간다. */
   tickMs: 1_500,
+  /** 처음 quickMs 동안은 이 간격으로 화면을 본다 — 사람이 로그인 주소를 기다리는 때다. 바뀐 화면만 올리므로 게이트웨이를 더 부르지 않는다(#6894). */
+  quickTickMs: 250,
+  quickMs: 30_000,
   /** 판이 스스로 끝내는 상한 — op 의 RuntimeMaxSec(1200)보다 짧게(끝 알림을 남길 여유). */
   softMaxMs: 18 * 60_000,
   /** 게이트웨이가 이만큼 연속으로 안 닿으면 끝낸다 — 결과를 넘길 곳이 없는 판은 남겨 둘 이유가 없다. */
@@ -154,7 +157,7 @@ if (spec.pty) {
   //  remain-on-exit 는 **설정 파일로** 켠다 — 세션을 띄운 뒤에 켜면 CLI 가 그 사이에 끝났을 때 종료코드를 못 읽는다.
   fs.writeFileSync(CONF, "set -g remain-on-exit on\\nset -g history-limit 2000\\n", { mode: 0o600 });
   const r = tmux("new-session", "-d", "-x", "500", "-y", "60", "-s", "L", BIN, ...spec.args);
-  if (r.status !== 0) { say("spawn-failed"); await call("end", { reason: "spawn", message: "로그인 명령을 띄우지 못했습니다" }); process.exit(70); }
+  if (r.status !== 0) { say("spawn-failed"); await call("end", { reason: "spawn", message: "로그인 프로그램을 시작하지 못했습니다. 다시 시도하세요." }); process.exit(70); }
 } else {
   child = spawn(BIN, spec.args, { env: childEnv, cwd: HOME, stdio: ["pipe", "pipe", "pipe"] });
   const add = (d) => { out += String(d); if (out.length > 200000) out = out.slice(-100000); };
@@ -265,7 +268,7 @@ for (;;) {
     cleanup();
     process.exit(0);
   }
-  await new Promise((r) => setTimeout(r, T.tickMs));
+  await new Promise((r) => setTimeout(r, Date.now() - t0 < T.quickMs ? Math.min(T.quickTickMs, T.tickMs) : T.tickMs));
 }
 `;
 }

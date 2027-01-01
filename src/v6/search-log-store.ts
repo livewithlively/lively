@@ -5,6 +5,7 @@
 //  무엇을 — 한 번의 찾기(검색 창을 열어 닫을 때까지)에 한 줄. 결과를 열었으면 그 결과의 종류·자리·층, 안 열고 닫았으면 그 사실.
 //   친 글자마다 남기지 않는다(화면이 마지막 검색어로 한 번 보낸다).
 //  누가 보나 — 요약(searchLogSummary)은 관리자만. 검색어는 그 사람이 찾던 것이라 남의 것을 그대로 보이지 않는다(라우트가 막는다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 
 export const SEARCH_LOG_KEEP_DAYS = 180;
@@ -34,7 +35,7 @@ export async function logSearch(input: SearchLogInput): Promise<boolean> {
   const c = input.counts ?? {};
   const o = input.action === "open" ? (input.opened ?? {}) : {};
   const kind = short(o.kind, 16);
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO search_log(member, q, tab, sort, period, n_sess, n_weak, n_proj, n_know, n_src, action, opened_kind, opened_key, opened_rank, opened_tier, settle_ms, loosened)
      VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [input.member, q, TABS.has(String(input.tab)) ? String(input.tab) : "all", short(input.sort, 16), short(input.period, 16),
@@ -51,7 +52,7 @@ export async function logSearch(input: SearchLogInput): Promise<boolean> {
  *  쓰는 길에서 «가끔» 지우면 검색이 멈춘 워크스페이스는 검색어를 영영 들고 있게 된다(가이드의 «180일 뒤 지웁니다» 가 거짓이 된다, 격리 리뷰).
  */
 export async function reapSearchLog(days: number = SEARCH_LOG_KEEP_DAYS): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM search_log WHERE ts < now() - ($1 || ' days')::interval`, [String(Math.max(1, Math.round(days)))]);
+  const r = await dataStores.agents(itemsPool).query(`DELETE FROM search_log WHERE ts < now() - ($1 || ' days')::interval`, [String(Math.max(1, Math.round(days)))]);
   return r.rowCount ?? 0;
 }
 

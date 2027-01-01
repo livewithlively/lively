@@ -29,7 +29,10 @@ function matcherOf(m: string | null): string | null {
 
 export function kitOf(assets: readonly RunAsset[]): RunKit {
   const files: RunKit["files"] = [], hooks: Record<string, unknown[]> = {};
+  const required = new Set<string>();
   for (const a of assets) {
+    if (a.kind === "hook" && a.must) required.add(a.id);
+    if (!a.notCarried && a.pairedHook) required.add(a.pairedHook);
     if (a.notCarried || !a.source || !FILE_ID.test(a.id)) continue;
     if ("asset" in a.source) {
       const x = a.source.asset, description = oneLine(x.description || x.label || x.id, 1000), hint = x.frontmatter?.["argument-hint"], tools = subagentTools(x.frontmatter?.tools);
@@ -37,10 +40,14 @@ export function kitOf(assets: readonly RunAsset[]): RunKit {
       if (a.kind === "command") files.push({ path: `commands/${a.id}.md`, text: `${head({ description, ...(typeof hint === "string" && hint.trim() ? { "argument-hint": oneLine(hint, 200) } : {}) })}${x.body.trim()}\n` });
     } else {
       const h = a.source.hook, matcher = matcherOf(h.matcher);
-      if (matcher === null) continue;
+      if (matcher === null || !h.source_code.trim()) continue;
       files.push({ path: `hooks/${a.id}.mjs`, text: h.source_code });
       (hooks[h.event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: hookCommand(a.id, hookSeconds(h.timeout_sec)), timeout: hookSeconds(h.timeout_sec) + 5 }] });
     }
+  }
+  const installed = new Set(files.map(f=>f.path));
+  for (const id of required) {
+    if (!installed.has(`hooks/${id}.mjs`)) throw new Error("필수 훅을 적용할 수 없어 업무를 시작하지 않았습니다. 훅의 설정과 실행할 AI 도구를 확인해 주세요.");
   }
   if (!Object.keys(hooks).length) return { files, hooks: null };
   files.push({ path: `hooks/${HOOK_CALL_FILE}`, text: HOOK_CALL_SOURCE });

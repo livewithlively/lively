@@ -31,6 +31,7 @@
 //    수단이 없어(위 배경) 실제로는 생기지 않는다고 보고 연다. 그런 수단이 생기면 이 술어를 다시 보라.
 //   ⚠ Zotero 정책이 있는 테넌트의 옛 잠금은 여기서 열지 않는다 — 정책 backfill 이 다시 판정할 몫이다(그 전까진 주인 말고는
 //    못 보고, 주인이 아닌 신원으로 도는 증류에도 안 보인다).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 
@@ -89,7 +90,7 @@ export async function reconcilePersonalUploadVisibility(): Promise<PersonalUnloc
   //   지식 문장이 실패하면 다음 부팅은 이번에 연 자료가 없어 그 지식을 영영 열지 않는다(격리 리뷰). 함께 커밋·롤백되면 다음 부팅이
   //   둘 다 다시 한다.
   return withTx(async (c) => {
-    const src = await c.query(`
+    const src = await dataStores.brain(c).query(`
       WITH tgt AS (
         UPDATE source s SET visibility='open', updated_at=now()
          WHERE s.visibility='members'
@@ -110,7 +111,7 @@ export async function reconcilePersonalUploadVisibility(): Promise<PersonalUnloc
     //   그리고 그 지식을 잠근 기록(set_visibility 감사)이 전부 이번에 연 자료에서 온 것이어야 한다 — 다른 근거·프로젝트 스탬핑
     //   (via_project_list)·리스트 걷기(dropped_list_grants)가 한 번이라도 잠갔으면 열지 않는다. 리스트 grant 가 남아 있어도 열지 않는다.
     if (!opened.length) return { sources, sourceGrants, knowledge: 0 };
-    const kno = await c.query(`
+    const kno = await dataStores.brain(c).query(`
       WITH tgt AS (
         UPDATE knowledge k SET visibility='open'
          WHERE k.visibility='members'

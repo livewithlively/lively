@@ -7,7 +7,7 @@ import { blockFrom } from "../agent-runtime/account-plan.js";
 import { SHORT_OUTPUT_CAP } from "../node/task-failure.js";
 import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { accountId, candidates, LOGIN_RETRY_MS, parseAccount, type Account, type Listed, type Provider } from "./choose.js";
-import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, resting, type DutyAsk, type DutyDeps, type DutyHarness, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
+import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, resting, type DutyAsk, type DutyDeps, type DutyFrom, type DutyHarness, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
 import { perTenantState } from "../org/tenant-context.js";
 import { activeHuman, isAdmin, livePicker } from "./live.js";
 import { BOOT_WAIT_MS, isLoginTag, logins, needMsOf } from "./logins.js";
@@ -43,8 +43,11 @@ async function unrecorded(a: Account): Promise<LoginSource | null> {
   return seen ? logins.sourceOf(a) : null;
 }
 
-/** harvest = 갱신 토큰까지 주었나 — 그런 판은 로그인마다 하나씩 돌고, 갱신한 것을 되받는다(node/sandbox-credentials.harvestSandboxReturn). */
-export type DutyLease = { state: "ready"; env: Record<string, string>; harvest: boolean } | { state: "later" | "login" };
+/**
+ * harvest = 갱신 토큰까지 주었나 — 그런 판은 로그인마다 하나씩 돌고, 갱신한 것을 되받는다(node/sandbox-credentials.harvestSandboxReturn).
+ *  until = 곧 끝나는 Claude 토큰이 끝나는 때(ms). 없으면 오래가거나, 판의 시간 상한만큼 버티는 것만 준 것이다.
+ */
+export type DutyLease = { state: "ready"; env: Record<string, string>; harvest: boolean; until?: number | null } | { state: "later" | "login" };
 /** 접수할 때 고른 계정으로 판 하나를 돌릴 자격. 큐에서 기다리는 동안 바뀐 것을 다시 본다. 던지지 않는다. */
 export async function leaseDuty(account: string, q: Pick<DutyAsk, "runner" | "agentKey">): Promise<DutyLease> {
   const a = parseAccount(account);
@@ -64,7 +67,7 @@ export async function lease(a: Account, src: LoginSource, own: boolean, o: { wai
     if (src === "stored") return raw ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: raw }, harvest: false } : { state: "login" };
     const [{ claudeSessionLease }, { sessionLeaseKey }] = await Promise.all([import("../terminal/session-login-lease.js"), import("../node/sandbox-credentials.js")]);
     const l = await claudeSessionLease(a.id, undefined, await sessionLeaseKey(a.id), { background: true });
-    return l.token !== null ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: l.token }, harvest: false } : { state: l.why === "wait" ? "later" : "login" };
+    return l.token !== null ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: l.token }, harvest: false, until: l.until } : { state: l.why === "wait" ? "later" : "login" };
   }
   //  의뢰자가 이 업무에 쓰라고 따로 연결해 둔 자기 ChatGPT 는 종전처럼 파일째 준다 — 갱신은 판 안의 Codex 가 하고, 갱신한 것을 되받는다.
   if (src === "stored" && own) return raw ? { state: "ready", env: { CODEX_AUTH_JSON: raw }, harvest: parseCodexAuth(raw)?.mode === "chatgpt" } : { state: "login" };
@@ -122,6 +125,12 @@ export async function takeDutyTurn(q: DutyAsk, now = Date.now()): Promise<DutyTu
   if (since === null) unsureSince.delete(k); else unsureSince.set(k, since);
   if (t.do === "wait") await tellDutyStopped(q, since !== null && now - since >= UNSURE_MS ? { ...t.stop, code: "login_required", message: "AI 계정의 로그인을 두 시간 넘게 확인하지 못했어요." } : t.stop);
   return t;
+}
+
+/** 시작하지 못한 정리 업무를 이을 계정 — 접수할 때와 같은 차례에서 고른다. 모델과 인자를 그 AI 의 것으로 정해 두었으므로 같은 AI 안에서만 잇는다. 없으면 null 이고, 알리지 않는다(다음 접수가 알린다). */
+export async function nextDuty(t: { requester: string; agent_key?: string | null; harness: string }): Promise<{ account: string; from: DutyFrom } | null> {
+  const { use } = await pickDuty(live(t.requester), { runner: t.requester, agentKey: t.agent_key ?? null, harness: t.harness as DutyHarness });
+  return use && { account: accountId(use.account), from: use.from };
 }
 
 /** 실행이 끝났다 → 계정에 적을 막힘(account-plan.blockFrom 과 같은 꼴). refused = 인증 거절로 판정했다(node/task-failure) · tz = 그 판이 돈 컴퓨터의 시간대(Codex 는 풀리는 때에 시간대를 적지 않는다). 모르면 null. */

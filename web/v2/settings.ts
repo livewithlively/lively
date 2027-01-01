@@ -16,7 +16,7 @@ import {
   type SettingsHit, type SettingsMenu, type SettingsMenuKey, type SettingsPart, type SettingsTarget,
 } from '../lib/settings-map.js';
 import { SETTINGS_ICONS } from './settings-icons.js';
-import { autoPane } from './me-auto.js';
+import { injectionShortcuts } from './me-auto.js';
 import { openMeModal } from './me-modal.js';
 import { selfUpdateField } from './self-update-field.js';
 import { inviteSection } from './ws-people.js';
@@ -162,10 +162,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
     '@update': (h) => { h.replaceChildren(selfUpdateField()); },
     '@transfer': (h) => { const s = workspaceTransferSec(); if (s) h.replaceChildren(s); else h.remove(); },
     '@links': (h) => { void current().then((w) => { const s = workspaceLinksSec(w); if (s) h.replaceChildren(s); else h.remove(); }); },
-    '@inject': (h) => {
-      const p = autoPane({ close, pane: (title, hint, ...kids) => el('div', { class: 'v2me-pane' }, pageHead(title, hint ? { help: hint } : null), ...kids) as HTMLElement });
-      h.replaceChildren(p.node); p.init();
-    },
+    '@inject': (h) => h.replaceChildren(injectionShortcuts(close)),
     //  셀프호스트의 기본 워크스페이스는 계정을 만드는 것이 곧 초대라 명부의 [구성원 추가]가 그 일을 한다.
     '@invite': (h) => { void current().then((w) => { if (w.is_primary || w.slug === 'primary') h.remove(); else void inviteSection(h, w.slug); }); },
   };
@@ -188,7 +185,7 @@ function mount(first: SettingsMenuKey | null, firstPart?: string, firstAdd?: boo
     cur = m.key; membersHost = null;
     btns.forEach((b, k) => { b.classList.toggle('on', k === m.key); b.setAttribute('aria-current', k === m.key ? 'page' : 'false'); });
     const body = el('div', { class: 'v2fs-in st-surface admin-body' + (m.key === 'audit' ? ' v2fs-wide' : '') }) as HTMLElement;
-    if (m.key !== 'inject') body.append(pageHead(m.label, { help: m.hint || null, note: m.group === 'space' && !data.canEdit ? '관리자만 바꿀 수 있음' : '' }));
+    body.append(pageHead(m.label, { help: m.hint || null, note: m.group === 'space' && !data.canEdit ? '관리자만 바꿀 수 있음' : '' }));
     if (m.layout === 'stack') {
       for (const p of m.parts) { const h = el('section', { class: 'v2fs-part', 'data-part': p.key }) as HTMLElement; body.append(h); }
     } else {

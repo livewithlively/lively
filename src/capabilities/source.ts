@@ -164,7 +164,8 @@ const sourceSave: Capability = {
     // 공개범위(#1291) — 기존 자료를 고치는 경우만 막는다(신규 저장은 그대로). 지식 저장과 같은 규율.
     if (input.id) await assertSourceVisible(input.id, ctx?.viewer ?? null);
     const writeCtx = { actor: ctx?.actor ?? user?.userId ?? null, source: ctx?.source ?? "web" };
-    return { source: await upsertSource(input, writeCtx), ...capped };
+    const source = await upsertSource(input, { ...writeCtx, origin: { user } });
+    return { source, ...capped };
   },
 };
 
@@ -230,7 +231,7 @@ type SourceDeleteInput = z.infer<z.ZodObject<typeof sourceDeleteInput>>;
 const sourceDelete: Capability = {
   name: "source_delete",
   title: "자료 삭제",
-  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 판정함에 남는다. 허락하면 지워진다.",
+  description: "자료를 삭제한다(감사 스냅샷 보존, knowledge_source 인용은 CASCADE 정리·지식은 생존). ⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 승인 요청에 남는다. 허락하면 지워진다.",
   scope: "memory",
   input: sourceDeleteInput,
   expose: {
@@ -284,7 +285,7 @@ const sourceArtifact: Capability = {
     "바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 커넥터에서 on-demand 로 내려받아 짧은 TTL 임시경로에 저장하고 그 경로를 돌려준다({path,mime,bytes,expires_at}). distill 세션이 이 경로를 Read(Claude 가 PDF·이미지를 네이티브 파싱, 한글까지)해 실제 내용을 확보한다. 원본이 삭제/이동/권한상실이면 unavailable 에러(→ 그 자료 skip). 연결이 끊겼거나 내려받다 실패하면 그 까닭을 담은 에러다(다시 부르지 말고 그 자료 skip). HEIC 는 JPEG 로 바꿔 준다. 저장은 transient(수 시간 GC) — 커넥터 무관 공용(slack/gdrive/…).",
   scope: "memory",
   input: sourceArtifactInput,
-  expose: { mcp: true, rest: false }, // MCP 전용 — 서버-로컬 경로 반환(같은 호스트의 distill 세션이 Read).
+  expose: { mcp: true, rest: false }, // 같은 입력의 API는 등록할 때 생긴다. 서버 내 경로만 반환(같은 호스트의 distill 세션이 Read).
   handler: async (input: SourceArtifactInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     // 공개범위(#1291) — 여기가 **원본 바이트가 디스크로 나가는** 자리다(세션이 그 경로를 Read 한다).
     //  목록·상세를 막아도 이 경로가 열려 있으면 id 만 알면 원본을 통째로 빼낼 수 있다.
@@ -326,11 +327,11 @@ const sourceTree: Capability = {
 const sourceTrashList: Capability = {
   name: "source_trash_list",
   title: "휴지통의 파일 자료",
-  description: "프로젝트 파일을 지워 휴지통으로 간 자료 목록(되살릴 수 있는 것). 본문은 싣지 않는다. 화면 전용.",
+  description: "열람할 수 있는 휴지통 파일의 이름과 크기, 프로젝트를 확인한다. 도구에는 파일 경로와 본문을 싣지 않는다.",
   scope: "memory",
   input: { limit: z.number().int().min(1).max(500).optional() },
   expose: {
-    mcp: false,
+    mcp: true,
     rest: [{ method: "GET", paths: ["/api/ui/source-trash"],
       parse: (req) => ({ limit: req.query?.limit ? Number(req.query.limit) : undefined }) }],
   },
@@ -340,6 +341,11 @@ const sourceTrashList: Capability = {
       entries: rows.map((r) => {
         const f = (r.fields ?? {}) as Record<string, unknown>;
         const t = (f.trash ?? {}) as Record<string, unknown>;
+        if (ctx?.source==="mcp") {
+          const display=String(r.title || r.name || f.path || "").split(/[\\/]/).pop();
+          return { id:Number(r.id),title:display || "파일",bytes:Number(f.bytes??0)||0,
+            project_id:Number(t.project_id??0)||null,at:String(t.at??r.updated_at??""),has_knowledge:!!r.has_knowledge };
+        }
         return {
           id: Number(r.id), title: (r.title as string) || (r.name as string) || String(f.path ?? ""),
           path: String(f.path ?? ""), ext: String(f.ext ?? ""), bytes: Number(f.bytes ?? 0) || 0,

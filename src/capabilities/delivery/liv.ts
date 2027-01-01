@@ -63,7 +63,7 @@ export const livCapabilities: Capability[] = [
       //  null 을 false 로 뭉개면 프로브가 못 돈 사람에게 영영 로그인 안내만 뜬다.
       const claudeLoggedIn = await import("../../terminal/terminal-sessions.js")
         .then(async (m) => {
-          const accounts = await m.aiAccountStatus(user);
+          const accounts = await m.recentAiAccounts(user);
           if (accounts.some((a) => a.loggedIn === true)) return true;
           return accounts.length && accounts.every((a) => a.loggedIn === false) ? false : null;
         }).catch(() => null);

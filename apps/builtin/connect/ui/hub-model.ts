@@ -7,14 +7,14 @@
 //   처음 설정은 **두 단계** 다 — ① AI 계정 → ② 외부 앱(코드 저장소 · 데이터베이스 포함). 한 번에 한 단계만 보인다. 평상시는 같은 줄을 한 장에 차례로 세운다.
 //  여기는 «무엇을 어떤 줄로 보일까 · 지금 어느 단계의 무엇을 보일까 · 단계 단추가 무엇인가 · 처음 설정을 끝낼 때 무엇을 보낼까» 만 정한다.
 import {
-  AI_BRAND, aiRouteHarness, CODE_HOSTS, codeHostOf, type ConnectAppIn, directConnect, routeCollects, type RouteIn, type RowBucket, rowView, TAKE_KEY, teamLandingOn,
+  AI_BRAND, aiRouteHarness, CLAUDE_CONNECTORS_URL, CODE_HOSTS, codeHostOf, type ConnectAppIn, directConnect, routeCollects, type RouteIn, routeOrder, type RowBucket, rowView, TAKE_KEY, teamLandingOn,
 } from '@lively/shell';
 
 /** 칸의 빛깔 — 연결됨 · 하나만 더 · 연결 전 · 먼저 준비 필요 · 못 읽음 · 모름(재 보지 않았다). */
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
 export type HubKind = 'ai' | 'app' | 'data';
 export type AppAiProvider = 'claude' | 'chatgpt';
-type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean }>>;
+type AppAiRoutes = Partial<Record<AppAiProvider, { state: string; app?: string; canRead?: boolean; connectionOnly?: boolean; page?: string }>>;
 /** 라이블리 자신의 길 — linked: 이어졌다(appLinked 와 같은 잣대) · direct: 라이블리 앱의 허용 화면을 지금 바로 열 수 있다. */
 export interface OwnRoute { linked: boolean; direct: boolean }
 export interface HubTile {
@@ -34,12 +34,16 @@ export interface HubTile {
   /** (앱 줄만) 손볼 것일 때 누를 단추 말(다시 연결 · 수집 설정 · 원인 보기). */
   act?: string;
   collectionOff?: true;
+  /** (앱 줄만 · #6921) 저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다. */
+  tokenCheck?: 'rejected' | 'unchecked';
   /** (앱 줄만 · #5999) AI 없이 허용 화면을 바로 열 수 있다(connect-routes-view directConnect) — 차례에서 «바로 연결» 칸이 된다. */
   direct?: boolean;
   /** 추천 경로와 별개로 상세에서 선택한 AI 연결의 상태. */
   aiRoutes?: AppAiRoutes;
   /** (AI 계정 길이 있는 앱 줄만 · #6749) 라이블리 자신의 길(라이블리 앱 · 토큰)만 본 연결 — 줄의 linked · direct 는 AI 계정 길로 이어진 것도 센다. */
   own?: OwnRoute;
+  /** (앱 줄만 · #6921) AI 가 내 계정으로 직접 쓰려면 허용이 한 번 더 필요한 앱 — 그 허용을 마쳤나. 없으면 따로 할 것이 없다. */
+  use?: DirectUseTile;
   /** (앱 줄만 · #5999) AI 계정 길로 잇게 될 앱인데 그 AI 의 로그인이 라이블리(중앙)에 없다 — 차례에서 이 앱 앞에 로그인 칸이 선다. */
   login?: LoginNeed;
   /**
@@ -49,6 +53,8 @@ export interface HubTile {
   connectVia?: AppAiProvider;
   /** (연결 전용 앱 줄만 · #6531) 이을 수 있는 AI 계정이 둘이고 어느 쪽인지 정할 근거가 없다 — 가져오기 창에서 그 앱의 차례가 오면 고른다. */
   askVia?: true;
+  /** (앱 줄만 · #6584) 권하는 길에서 도우미가 처음 여는 주소 — 도우미가 오기 전에 화면이 먼저 연다(helperFirstPage). */
+  page?: string;
   /** (AI 줄만 · #5999) 라이블리(중앙)의 로그인 — 줄의 «연결됨»(tone)은 내 컴퓨터의 로그인도 세므로 따로 든다. null · 없음 = 모른다. */
   central?: boolean | null;
   /** (AI 줄만) 켜 둔 내 컴퓨터에는 로그인돼 있다. */
@@ -69,9 +75,11 @@ export function loginNeed(ai: string | null | undefined, aiTiles: ReadonlyArray<
 /** loggedIn — 중앙 또는 내 컴퓨터 가운데 하나라도. central — 라이블리(중앙)만 · pc — 내 컴퓨터(#5999 — 없으면 모른다). */
 export interface HubAiIn { key: string; label: string; loggedIn: boolean | null; central?: boolean | null; pc?: boolean }
 /** linked — 연결이 끝났나(appLinked). 없으면 «연결됨» 묶음(on)인지로 본다. ai — AI 계정 길로 잇게 될 앱이면 그 AI(connect-routes-view aiRouteHarness). */
-export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute;
+export interface HubAppIn { app: string; label: string; bucket: RowBucket; word: string; linked?: boolean; act?: string; collectionOff?: true; direct?: boolean; ai?: string | null; aiRoutes?: AppAiRoutes; own?: OwnRoute; use?: DirectUseTile;
+  /** (#6921) 저장한 토큰을 앱이 거절했거나 아직 확인하지 못했다 — 연결로 세지 않는다. */
+  tokenCheck?: 'rejected' | 'unchecked';
   /** (#6539) 줄의 로고 · 상세가 앱 키와 다를 때만 — 구글을 나눈 세 줄은 저마다 로고가 있고 상세는 구글 상세 하나다(splitAppRows). */
-  icon?: string; pane?: string }
+  icon?: string; pane?: string; page?: string }
 /** 등록된 데이터베이스 한 곳 — 드라이버(postgres · mysql)와 주소의 호스트(서버가 주소 원문 대신 내주는 값 · 없으면 빈 글). */
 export interface HubDbIn { driver: string; host?: string | null; }
 export interface HubIn {
@@ -79,7 +87,7 @@ export interface HubIn {
   ai: readonly HubAiIn[] | null;
   /** 앱마다 연결 상태 — null 이면 못 읽었다. */
   apps: readonly HubAppIn[] | null;
-  /** 등록된 코드 저장소마다 그 주소(clone_url — 없으면 빈 글) — null 이면 못 읽었다. */
+  /** 등록된 저장소마다 그 주소 — null 이면 못 읽었다. */
   repos: readonly string[] | null;
   /** 등록된 데이터베이스마다 그 드라이버와 주소의 호스트 — null 이면 못 읽었다. */
   dbs: readonly HubDbIn[] | null;
@@ -90,6 +98,47 @@ export interface HubIn {
 export interface HubGroups { ai: HubTile[]; apps: HubTile[]; code: HubTile[]; db: HubTile[] }
 
 /**
+ * (#6584) 도우미가 맡는 앱의 첫 화면 — 도우미가 뜨고 절차를 읽는 동안(2026-12-28 QA 실측 약 30~40초) 화면이 먼저 열어 둔다. 사람은 그동안 로그인할 수 있다.
+ *  처음엔 피그마 · 클릭업 · 조테로만 넣었다(원준 2026-12-28 «하나 수정하면 모든 다른 앱들도 다 수정해야지»). 앱 이름이 아니라 **길**로 정한다 —
+ *   바로 연결(라이블리 앱) = 허용 화면이 이미 곧바로 열린다 · 개인 토큰 = 토큰 화면 · AI 계정 = 그 AI 의 연결 화면 · 앱 등록 = 등록 안내의 첫 링크.
+ *  새 토큰 앱 · 데이터베이스를 더하면 아래 표에도 더한다(시험 connect-hub-view FP 가 빠진 앱을 잡는다).
+ *  연결 스킬(src/org/delivery/connect-skills)이 처음 여는 주소와 같아야 한다 — 같으면 도우미의 첫 이동이 그 화면을 다시 싣지 않는다(browser-host opNavigate).
+ */
+export const TOKEN_FIRST_PAGE: Readonly<Record<string, string>> = {
+  figma: 'https://www.figma.com/settings',
+  clickup: 'https://app.clickup.com/settings/apps',
+  zotero: 'https://www.zotero.org/settings/keys/new',
+  gitlab: 'https://gitlab.com/-/user_settings/personal_access_tokens?name=Lively&scopes=read_api',
+  github: 'https://github.com/settings/tokens/new?scopes=repo&description=Lively',
+};
+/** 데이터베이스 · 코드 저장소 칸의 첫 화면. 주소를 사람에게 물어야 하는 «다른 데이터베이스» · «다른 Git 저장소» 는 열 화면이 없다. */
+export const DATA_FIRST_PAGE: Readonly<Record<string, string>> = {
+  'db:rds': 'https://console.aws.amazon.com/rds/home#databases:',
+  'db:supabase': 'https://supabase.com/dashboard/projects',
+  'db:neon': 'https://console.neon.tech',
+  'db:gcloud': 'https://console.cloud.google.com/sql/instances',
+  'code:github': 'https://github.com/settings/ssh/new',
+  'code:gitlab': 'https://gitlab.com/-/user_settings/ssh_keys',
+};
+/** 그 길을 시작할 때 도우미가 처음 여는 주소. 이미 이어진 길 · 남이 해야 하는 길 · 허용 화면을 바로 여는 길이면 null. */
+export function routeFirstPage(a: Pick<ConnectAppIn, 'app' | 'registration'>, r: RouteIn | null | undefined): string | null {
+  if (!r) return null;
+  const start = r.state === 'connect' || r.state === 'reconnect';
+  if (r.kind === 'token') return start ? TOKEN_FIRST_PAGE[a.app] ?? null : null;
+  if (r.kind === 'ai') return !start ? null : r.provider !== 'chatgpt' ? CLAUDE_CONNECTORS_URL : /^https:\/\/chatgpt\.com\//.test(r.ai_connect_url ?? '') ? r.ai_connect_url! : 'https://chatgpt.com';
+  if (r.state !== 'register') return null;
+  const link = a.registration?.steps?.find((s) => s.link)?.link;
+  return link?.kind === 'url' && /^https:\/\//.test(link.url) ? link.url : null;
+}
+/** 깃랩 토큰 화면의 호스트 — 등록된 깃랩 저장소가 한 서버에만 있으면 그 서버(회사 깃랩), 없으면 gitlab.com. 여러 서버면 도우미가 정한다(null). */
+export function gitlabPage(page: string, repos: readonly string[]): string | null {
+  const hosts = new Set(repos.filter((u) => codeHostOf(u) === 'gitlab').map((u) => /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]*@)?([^/:?#]+)/.exec(u.trim().toLowerCase())![1]!));
+  if (hosts.size > 1) return null;
+  const [host = 'gitlab.com'] = hosts;
+  return page.replace('://gitlab.com/', `://${host}/`);
+}
+
+/**
  * 연결 상태(org_connect_status)의 앱 한 줄 → 칸의 재료(HubAppIn). 가져오기 화면(app.ts loadAll)과 시험이 **같은 길로** 칸을 세운다 —
  *  #6531 의 규칙(연결 전인 앱 줄은 길의 생김새와 상관없이 고를 수 있다)을 시험이 서버 길 → 줄 → 칸까지 한 번에 재게.
  *  browser — 세션 없는 브라우저 칸을 쓸 수 있다(깃허브 «바로 연결» 은 그때만 — 저장소 고르기 창이 그 칸에 뜬다).
@@ -97,20 +146,22 @@ export interface HubGroups { ai: HubTile[]; apps: HubTile[]; code: HubTile[]; db
 export function hubAppIn(a: ConnectAppIn, browser: boolean): HubAppIn {
   const v = rowView(a);
   const aiRoutes: AppAiRoutes = {};
+  const pageOf = (r: RouteIn | null): { page?: string } => { const page = a.error ? null : routeFirstPage(a, r); return page ? { page } : {}; };
   for (const r of a.routes ?? []) {
     if (a.error || !r || r.kind !== 'ai') continue;
     const pv = r.provider as string | undefined;
-    if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only };
-    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only };
+    if (pv === 'chatgpt') aiRoutes.chatgpt = { state: r.state, app: r.ai_app, canRead: r.ai_collect === true, connectionOnly: r.connection_only, ...pageOf(r) };
+    else if (!pv || pv === 'claude') aiRoutes.claude = { state: r.state, app: r.ai_app, connectionOnly: r.connection_only, ...pageOf(r) };
   }
   const face = GOOGLE_PARTS.find((p) => p.app === a.app);
   //  (#6749) AI 계정 길이 섞인 줄 — 라이블리 자신의 길만 따로 잰다(팀 랜딩의 «Lively 앱 추가» 가 Claude 커넥터만으로 끝나지 않게).
   const mine = (a.routes ?? []).filter((r) => !!r && r.kind !== 'ai');
   const own = Object.keys(aiRoutes).length && mine.length
     ? { linked: appLinked({ ...a, routes: mine }), direct: mine.some((r) => r.kind === 'app' && (r.state === 'connect' || r.state === 'reconnect')) } : null;
-  return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a),
+  return { app: a.app, label: a.label, bucket: v.bucket, word: v.word, linked: appLinked(a), ...pageOf(routeOrder(a).first),
     ...(v.collectionOff ? { collectionOff: v.collectionOff, act: v.button ?? undefined } : {}),
-    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}),
+    ...(v.tokenCheck ? { tokenCheck: v.tokenCheck, act: v.button ?? undefined } : {}),
+    direct: (a.app !== 'github' || browser) && directConnect(a), ai: aiRouteHarness(a), aiRoutes, ...(own ? { own } : {}), ...directUseIn(a),
     ...(face ? { icon: face.icon, pane: GOOGLE_PANE } : {}) };
 }
 
@@ -263,14 +314,16 @@ export function hubTiles(i: HubIn): HubGroups {
     }));
   //  (#6531) 연결 전용 앱(아웃룩 · 원드라이브)은 이을 AI 계정을 여기서 정한다 — 하나로 정해지면 그 계정의 로그인을, 아니면 «차례에서 묻기» 를 싣는다.
   //   그 밖의 앱은 종전대로 서버가 권한 길의 AI 로그인을 본다.
-  const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia'> => {
+  //  (#6584) 도우미보다 먼저 열 첫 화면(page)도 함께 싣는다 — 어느 길로 잇나에 딸린 값이다.
+  const loginOf = (a: HubAppIn): Pick<HubTile, 'login' | 'connectVia' | 'askVia' | 'page'> => {
+    const page = a.page ? { page: a.page } : {};
     if (!a.direct && connectionOnlyApp(a) && connectorProviders(a).length) {
       const via = connectorPick(a, ai);
-      if (!via) return { askVia: true };
+      if (!via) return { ...page, askVia: true };
       const n = loginNeed(PROVIDER_AI[via], ai);
-      return { connectVia: via, ...(n ? { login: n } : {}) };
+      return { ...page, connectVia: via, ...(n ? { login: n } : {}) };
     }
-    const n = loginNeed(a.ai, ai); return n ? { login: n } : {};
+    const n = loginNeed(a.ai, ai); return { ...page, ...(n ? { login: n } : {}) };
   };
   const linkedOf = (a: HubAppIn): boolean => (typeof a.linked === 'boolean' ? a.linked : a.bucket === 'on');
   //  깃허브 · 깃랩은 코드 저장소 묶음에만 선다(CODE_APPS) — 외부 앱 묶음에서는 뺀다.
@@ -278,26 +331,28 @@ export function hubTiles(i: HubIn): HubGroups {
   const apps: HubTile[] = i.apps == null
     ? [{ key: 'app:_', kind: 'app', icon: '', label: '외부 앱', word: '상태를 불러오지 못했어요', tone: 'err', pane: '' }]
     : i.apps.filter((a) => !CODE_APPS.has(a.app)).map((a, n) => ({ a, n })).sort((x, y) => (APP_ORDER[x.a.bucket] - APP_ORDER[y.a.bucket]) || (x.n - y.n))
-      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...loginOf(a) }));
+      .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...(a.use ? { use: a.use } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
+  const repos = i.repos;
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
     const has = (n ?? 0) > 0;
-    const showCount = has && !a.collectionOff;
+    const showCount = has && !a.collectionOff && !a.tokenCheck;
     const linked = linkedOf(a);
     // 수집을 꺼도 이미 연결한 사람의 등록된 저장소는 집계에 남기고, 타일에는 수집 설정을 안내한다.
     const tone = has && linked && a.collectionOff ? 'on' : a.bucket as HubTone;
+    const page = a.page && h.id === 'gitlab' ? gitlabPage(a.page, repos ?? []) : a.page;
     return { key: 'code:' + h.id, kind: 'app', icon: h.icon, label: h.label, pane: a.app,
       word: showCount ? `${a.word} · 등록 ${n}개` : a.word, tone, linked,
-      ...(a.direct ? { direct: true } : {}),
-      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}) };
+      ...(a.direct ? { direct: true } : {}), ...(page ? { page } : {}),
+      ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}) };
   };
-  const code: HubTile[] = i.repos == null
-    ? [...CODE_HOSTS.map((h) => codeTile(h, null)).filter((t): t is HubTile => !!t),
-      { key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소', word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT }]
-    : CODE_HOSTS.map((h) => codeTile(h, i.repos!.filter((u) => codeHostOf(u) === h.id).length)!);
+  const code = CODE_HOSTS.map(h => codeTile(h, repos ? repos.filter(u => codeHostOf(u) === h.id).length : null))
+    .filter((t): t is HubTile => !!t);
+  if (i.repos == null) code.push({ key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소',
+    word: '상태를 불러오지 못했어요', tone: 'err', pane: PANE_GIT });
   //  데이터베이스는 등록할 수 있는 사람(관리자)에게만 보인다. 모르는 드라이버로 등록된 것은 어느 줄에도 세지 않는다(dbKindOf).
   const dbAt = i.dbs == null ? [] : i.dbs.map((d) => dbKindOf(d?.driver, d?.host));
   const db: HubTile[] = !i.canDb ? []
@@ -335,7 +390,7 @@ export function hubPane(pane: string | null | undefined, g: HubGroups): string |
   const p = String(pane ?? '').trim();
   if (!p) return null;
   if (p === PANE_AI) return PANE_AI;
-  if (p === PANE_GIT) return PANE_GIT;
+  if (p === PANE_GIT) return g.code.some(t => t.pane === PANE_GIT) ? PANE_GIT : null;
   if (p === PANE_DB) return g.db.length ? PANE_DB : null;
   if (p.startsWith('_')) return null;
   const unread = g.apps.length === 1 && g.apps[0]!.key === 'app:_';
@@ -600,6 +655,33 @@ export function appViaItem(t: Pick<HubTile, 'key' | 'icon' | 'label' | 'aiRoutes
     ...(t.aiRoutes?.[provider]?.connectionOnly ? { connectionOnly: true } : {}),
     ai: provider === 'chatgpt' ? 'codex' : 'claude', via: { provider, tileKey: t.key } };
 }
+/** (#6921) AI 직접 사용의 허용 하나 — linked: 이 사람이 허용을 마쳤고 AI 에게 도구가 보인다. */
+export interface DirectUseTile { linked: boolean }
+const USE_KEY = 'use:';
+/** AI 직접 사용의 허용 화면 — 앱마다 그 서비스의 공식 도구 서버가 여는 승인 시작 주소. 여기 있는 앱만 그 칸이 선다. */
+const USE_PAGES: ReadonlyMap<string, string> = new Map([
+  ['notion', 'https://mcp.notion.com/authorize'],
+  ['linear', 'https://mcp.linear.app/authorize'],
+]);
+/** 연결 상태의 direct_use → 줄에 싣는 값. 사람이 직접 사용을 꺼 두었거나(tools_on) 서버가 지금 켤 수 없다고 하면(null) 싣지 않는다. */
+export function directUseIn(a: Pick<ConnectAppIn, 'app' | 'direct_use' | 'tools_on'>): { use?: DirectUseTile } {
+  const u = a.direct_use;
+  if (!u || a.tools_on === false || !USE_PAGES.has(a.app)) return {};
+  return { use: { linked: u.connected === true && u.tools > 0 } };
+}
+/** 차례에 세울 «AI 직접 사용» 칸 — 허용이 아직이면 그 칸, 할 것이 없으면 null. */
+export function directUseItem(t: Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'use'>>): PlanItem | null {
+  if (!t.use || t.use.linked || !t.key.startsWith('app:')) return null;
+  return { key: USE_KEY + t.key.slice(4), kind: 'app', label: `${t.label} 직접 사용`, icon: t.icon, way: 'direct' };
+}
+/** «AI 직접 사용» 칸인가 — 맞으면 그 앱의 줄 열쇠(app:notion), 아니면 null. */
+export function directUseTileKey(key: string): string | null {
+  return key.startsWith(USE_KEY) ? 'app:' + key.slice(USE_KEY.length) : null;
+}
+/** 앱 연결을 건너뛰면 함께 건너뛸 «AI 직접 사용» 칸 — 로그인하지 않은 서비스의 허용을 이어서 묻지 않는다. */
+export function directUseSkips(plan: ReadonlyArray<PlanItem>, c: Pick<PlanItem, 'key'>): string[] {
+  return plan.filter((x) => directUseTileKey(x.key) === c.key).map((x) => x.key);
+}
 /** (#5999) 로그인 칸을 건너뛸 때 함께 건너뛸 칸 — 그 AI 로 이어야 하는 앱들(로그인 없이는 이을 수 없다). 다른 앱은 그대로 간다. */
 export function loginSkips(plan: ReadonlyArray<PlanItem>, login: Pick<PlanItem, 'icon'>): string[] {
   return plan.filter((x) => x.kind === 'app' && x.ai === login.icon).map((x) => x.key);
@@ -726,7 +808,7 @@ export function seatAtFinish<T extends { harness: string; label: string }>(seat:
  *   그 앱들만 쓰는 로그인 칸은 «연결 확인용» 이라 표시한다(connectionOnly — 까닭 한 줄과 자료 정리 승인 확인이 다르다).
  */
 export function runPlan(seat: { harness: string; label: string } | null,
-  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'login' | 'aiRoutes' | 'connectVia' | 'askVia'>>>): PlanItem[] {
+  picked: ReadonlyArray<Pick<HubTile, 'key' | 'label' | 'icon'> & Partial<Pick<HubTile, 'kind' | 'pane' | 'word' | 'direct' | 'use' | 'login' | 'aiRoutes' | 'connectVia' | 'askVia'>>>): PlanItem[] {
   //  (#5999) «바로 연결» 칸이 맨 앞이다 — AI 를 기다리지 않고 사람이 로그인 · 허용만 하면 끝나는 칸부터. 그 뒤에 승인 칸 · AI 가 맡는 칸.
   //   고른 순서는 묶음 안에서 지킨다.
   const direct: PlanItem[] = [];
@@ -738,7 +820,12 @@ export function runPlan(seat: { harness: string; label: string } | null,
     seen.add(t.key);
     const dk = t.kind ? dataKindOf({ kind: t.kind, pane: t.pane ?? '' }) : null;
     if (dk) rest.push({ key: t.key, kind: dk, label: t.label, icon: t.icon, from: t.word ?? '' });
-    else if (t.direct) direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+    else if (t.direct) {
+      direct.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, way: 'direct' });
+      //  (#6921) 수집의 허용 바로 뒤에 AI 직접 사용의 허용 — 방금 로그인한 그 브라우저라 다시 로그인하지 않는다.
+      const use = directUseItem(t);
+      if (use) direct.push(use);
+    }
     else if (t.askVia) rest.push({ key: t.key, kind: 'app', label: t.label, icon: t.icon, connectionOnly: true, askVia: true });
     else {
       const n = t.login;
@@ -826,7 +913,8 @@ function slackRelayStart(u: URL): boolean {
 export function browserAuthorization(app: string, address: string): boolean {
   try {
     const u = new URL(address);
-    return !u.username && !u.password && !u.hash && (u.origin + u.pathname === AUTHORIZATION_PAGES.get(app) || (app === 'slack' && slackRelayStart(u)))
+    const at = u.origin + u.pathname;
+    return !u.username && !u.password && !u.hash && (at === AUTHORIZATION_PAGES.get(app) || at === USE_PAGES.get(app) || (app === 'slack' && slackRelayStart(u)))
       && !!u.searchParams.get('state') && !u.searchParams.has('code') && !u.searchParams.has('access_token');
   } catch { return false; }
 }
@@ -836,6 +924,8 @@ export function directStartOf(it: Pick<PlanItem, 'key' | 'way' | 'unifiedSlack'>
   if (it.way !== 'direct') return null;
   if (it.key === 'app:slack' && it.unifiedSlack) return { app: 'slack', path: '/api/ui/org/messenger/install', body: { with_data: true } };
   if (it.key === 'code:github') return { app: 'github', path: '/api/ui/org/github/connect', body: { choose_repos: true } };
+  const useOf = directUseTileKey(it.key);
+  if (useOf) { const app = useOf.slice(4); return USE_PAGES.has(app) ? { app, path: '/api/ui/me/oauth/connect', body: { server: app } } : null; }
   if (!it.key.startsWith('app:')) return null;
   const app = it.key.slice(4);
   const d = Object.prototype.hasOwnProperty.call(DIRECT_START, app) ? DIRECT_START[app] : undefined;
@@ -999,20 +1089,17 @@ export function teamSlackFirst(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'
 /**
  * (순수) 팀 랜딩 차례에서 로그인 칸에 따라 덩달아 건너뛸 칸 — AI 로그인은 하나면 된다:
  *  · 로그인 칸 하나가 끝났으면 남은 로그인 칸은 건너뛴다(다른 AI 에 또 로그인하라고 하지 않는다).
- *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다.
+ *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 슬랙 앱 추가는 그대로 할 수 있다.
  *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 건너뛰지 않는다.
  *  keep — 연결한 AI 가 있는데도 사람이 다시 고른 로그인 칸. 그 칸은 건너뛰지 않는다(누른 로그인 화면이 저절로 닫히지 않게).
  */
-export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>, keep = ''): { skip: string[]; blocked: boolean } {
+export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>, keep = ''): { skip: string[] } {
   const agent = plan.find((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
   const logins = plan.filter((x) => x.kind === 'login' && !teamToolItem(plan, x.key));
-  if (!agent || !logins.length) return { skip: [], blocked: false };
+  if (!agent || !logins.length) return { skip: [] };
   const open = (k: string): boolean => !done.has(k) && !skipped.has(k);
-  if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key) && l.key !== keep).map((l) => l.key), blocked: false };
-  if (logins.every((l) => skipped.has(l.key)) && open(agent.key)) {
-    return { skip: [agent.key], blocked: true };
-  }
-  return { skip: [], blocked: false };
+  if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key) && l.key !== keep).map((l) => l.key) };
+  return { skip: logins.every((l) => skipped.has(l.key)) && open(agent.key) ? [agent.key] : [] };
 }
 
 /** 차례 칸에 넣을 말. */
@@ -1026,6 +1113,22 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<P
   return it.kind === 'db' || it.kind === 'git' ? connectSayData(it.kind, it.label) : connectSay(it.label);
 }
 
+/** 그 칸을 맡길 때 미리 열 주소 — 앱은 그 줄의 길에서(routeFirstPage), 데이터베이스 · 코드 저장소는 표에서. 이미 연결된 앱 · 바로 연결 칸이면 null. */
+export function helperFirstPage(it: Pick<PlanItem, 'key' | 'kind' | 'way' | 'via' | 'askVia'>, tile: Pick<HubTile, 'linked' | 'page' | 'aiRoutes'> | null | undefined): string | null {
+  if (it.way || it.askVia) return null;
+  if (it.kind === 'db' || it.kind === 'git') return DATA_FIRST_PAGE[it.key] ?? null;
+  if (it.kind !== 'app' || !tile) return null;
+  if (it.via) return tile.aiRoutes?.[it.via.provider]?.page ?? null;
+  return tile.linked ? null : tile.page ?? null;
+}
+/** 미리 연 화면에서 사람에게 할 말 — AI 계정 화면이면 그 계정을, 깃랩 기본 주소면 회사 깃랩을 짚는다(다른 곳에 로그인하지 않게). */
+export function primedWords(page: string): string {
+  let host = ''; try { host = new URL(page).hostname; } catch { /* 빈 주소 */ }
+  if (host === 'claude.ai' || host === 'chatgpt.com') return `라이블리에 연결한 ${host === 'claude.ai' ? 'Claude' : 'ChatGPT'} 계정으로 로그인해 주세요. 로그인하시면 AI가 이어서 진행해요.`;
+  if (host === 'gitlab.com') return 'gitlab.com을 쓰시면 지금 로그인해 주세요. 회사 깃랩을 쓰시면 로그인하지 말고 기다려 주세요. AI가 주소를 확인해요.';
+  return '로그인 화면이 열렸어요. 지금 로그인하시면 AI가 이어서 진행해요.';
+}
+
 /**
  * 차례가 끝났나 — 칸 하나를 «끝» 으로 치는 잣대.
  *  · 로그인 칸(#5999): 그 AI 의 **라이블리(중앙)** 로그인이 확인됐다(AI 줄의 central). 내 컴퓨터의 로그인으로는 끝나지 않는다.
@@ -1035,11 +1138,13 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<P
  *    하나를 더 맡기면, 수가 그대로인 동안은 끝이 아니다. 줄어든 것(누가 하나를 지웠다)은 끝이 아니다.
  *    코드 저장소 줄은 저장소가 등록돼야 수가 는다 — 열쇠만 등록되고 사람이 주소를 넣지 않으면 끝나지 않는다(그 칸은 [건너뛰기] 로 넘긴다).
  */
-export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
+export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own' | 'use'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
   //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(app.ts readStep).
   if (it.kind === 'agent') return false;
+  const useOf = directUseTileKey(it.key);
+  if (useOf) return tiles.find((x) => x.key === useOf)?.use?.linked === true;
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.ownRoute && t?.own) return t.own.linked;
   if (it.via) {
@@ -1064,7 +1169,7 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
  *  · 앱 · 데이터 칸만 — 로그인 · 승인 칸은 사람이 미룬 것이다(로그인을 미뤄 함께 남긴 앱은 앱 칸이라 연결되면 끝이다).
  *  · «반쯤 됨» 유예(halfOk)는 주지 않는다 — 건너뛴 채 범위를 못 정한 칸이 시간만 지나 «완료» 가 되지 않게.
  */
-export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
+export function skippedDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own' | 'use'>>>, hl: { needed: boolean; ok: readonly string[] } | null): boolean {
   return (it.kind === 'app' || it.kind === 'db' || it.kind === 'git') && planItemDone(it, tiles, hl, false);
 }
 

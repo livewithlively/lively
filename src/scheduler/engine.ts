@@ -2,16 +2,19 @@
 //  트리거 표준화(2026-06-26 결정): git push 웹훅 대신 서버사이드 cron 을 베이스라인으로. 게이트웨이가 바깥으로
 //  fetch 하므로 inbound 도달성·repo당 등록 불요(직원 0·repo셋업 0). refresh/sync 는 멱등(last_refreshed_sha/커서)이라
 //  반복 안전. 도메인 귀속: 스케줄러 엔진=횡단, 액션 refresh→도메인맵(D2)/connector_sync→컨텍스트저장소(D1).
-//  단일 프로세스(launchd 상시구동) 전제 → 리더선출 불요(HA 면 advisory lock 추가). 잡당 인메모리 락으로 중첩 방지.
+//  프로세스 안에서는 동시 실행 수를 제한하고, 독립 시계 사이에서는 웍스별 일정 행을 점유한다.
 //  보안: action 은 org_cron CHECK allowlist(임의 셸 금지). connector_sync 만 서브프로세스(검증된 run-sync CLI).
 //  스케줄 2모드: cron_expr 있으면 절대(벽시계, cron-expr.ts), 없으면 interval_sec 상대(last_run+interval).
 //  R16: 액션 구현·프롬프트는 registry.ts(선언+run 합류)·actions/* 로 — 여기는 틱·due 판정·실행 기록만(액션명 분기 없음).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q } from "../db/client.js";
+import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
 import { parseCron, nextCronTime } from "./cron-expr.js";
 import { cronDue, runOnceDue } from "./cron-due.js";
+import { withScheduleInvocation } from "../agent-runtime/invocation.js";
 import { cronStaggerOffsetMs, cronStaggerSec } from "./cron-stagger.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron 벽시계 = 조직 시간대(서버 로컬 TZ 아님)
-import { CRON_ACTIONS, type CronJob } from "./registry.js";
+import { CRON_ACTIONS, jobDefinition, type CronJob } from "./registry.js";
 import { cronBreakerDecision } from "./cron-breaker.js";
 import { cronMaxConcurrency, pickCronRunnable, rotate } from "./cron-concurrency.js";
 import { sendBoxAlert } from "../ops/alerts.js";
@@ -20,6 +23,9 @@ import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { SystemWorkQueue } from "./system-work.js";
 import { automationOf, executionKey } from "./system-automation.js";
 import { schedulerTargets } from "./tenant-fanout.js";
+import { claimCron, type StoredCron } from "./cron-claim.js";
+import { CRON_DEFINITION, cronDefinition, cronChanged, insertCronJobIfAbsent, type CronDefinition } from "../org/cron-store.js";
+import { clockChecks, jobSeeds } from "../apps/providers/jobs.js";
 
 /** 구 DB(컬럼 부재)에서 쓸 기본 임계 — 스키마 마이그레이션 전에도 보호가 걸리게. */
 const DEFAULT_MAX_FAIL_STREAK = 5;
@@ -28,12 +34,12 @@ const DEFAULT_MAX_FAIL_STREAK = 5;
  * 브레이커 발동(#1675 ④) — 잡을 끄고 흔적을 남기고 알린다.
  *  **throw 하지 않는다**: 여기서 던지면 정작 크론 실행 기록이 날아간다.
  */
-async function tripBreaker(job: CronJob, streak: number): Promise<void> {
+async function tripBreaker(job: StoredCron, streak: number, token: string): Promise<void> {
   const reason = `연속 실패 ${streak}회 — 자동 정지(마지막 상태: error)`;
   try {
-    const r = await itemsPool.query(
+    const r = await dataStores.agents(itemsPool).query(
       `UPDATE org_cron SET enabled=false, auto_disabled_at=now(), auto_disabled_reason=$2, updated_at=now()
-        WHERE id=$1 AND enabled=true`, [job.id, reason]);
+        WHERE id=$1 AND enabled=true AND tenant_id=$3 AND claim_id=$4 AND version=$5`, [job.id, reason, job.tenant_id, token, job.version]);
     if (!(r.rowCount ?? 0)) return;   // 이미 꺼져 있었다 — 알림도 보내지 않는다(중복 방지)
   } catch (e) {
     logger.warn({ err: (e as Error)?.message, job: job.id }, "크론 자동 정지 실패");
@@ -55,6 +61,7 @@ async function tripBreaker(job: CronJob, streak: number): Promise<void> {
 
 const TICK_MS = 30_000;             // 폴 주기(잡 due 판정 해상도). interval 잡 최소 60s 앱 강제. cron 은 분당 2틱이라 매치분 안 놓침.
 const scheduledSystem = new SystemWorkQueue(2); // 오래 걸리는 증류·분류가 알림과 정비를 막지 않게 별도 제한
+const claiming = new Set<string>();
 const running = new Set<string>();  // 잡당 인메모리 락 — 느린 잡이 다음 틱과 중첩되지 않게.
 
 const DEFER_LOG_EVERY_MS = 5 * 60_000;
@@ -70,10 +77,10 @@ export function cronConcurrencySnapshot(): { running: number; cap: number; defer
 }
 
 // 한 잡 실행 — 레지스트리(CRON_ACTIONS) lookup 디스패치(allowlist). 반환 summary 는 org_cron.last_summary 에 기록(관측성).
-async function runJob(job: CronJob): Promise<{ status: string; summary: unknown }> {
+async function runJob(job: CronJob, token:string): Promise<{ status: string; summary: unknown }> {
   const def = CRON_ACTIONS.find((a) => a.key === job.action);
   if (!def) return { status: "error", summary: { error: "unknown action: " + job.action } };
-  return def.run(job.params ?? {}, job);
+  return def.run(job.params ?? {}, jobDefinition(job.action)?.claim ? { ...job, claimToken:token } : job);
 }
 
 // 다음 실행 시각(표시용 next_run_at) — cron 은 다음 매치분 + 고정 지연, interval 은 now+interval.
@@ -90,47 +97,73 @@ function computeNextRun(job: CronJob, tz: string, startedAt: Date): string | nul
   return new Date(Date.now() + Math.max(60, Number(job.interval_sec) || 600) * 1000).toISOString();
 }
 
-// 한 잡 실행 + org_cron 상태 갱신(틱·즉시실행 공용). 잡당 인메모리 락으로 중첩 방지(이미 실행 중이면 skip).
-async function executeAndRecord(job: CronJob): Promise<{ status: string; summary: unknown }> {
+type Outcome = { status: string; summary: unknown };
+const occupied = (key: string) => claiming.has(key) || running.has(key);
+const load = () => claiming.size + running.size;
+
+// 시계는 점유 여부까지만 기다린다. 완료를 기다리는 수동 실행도 같은 점유와 반환을 거친다.
+async function startJob(job: StoredCron, manual = false, params?: Record<string, unknown>): Promise<{ result: Promise<Outcome> }> {
   const lock = executionKey(currentTenant()?.id, job);
-  if (running.has(lock)) return { status: "skipped", summary: { detail: "already running" } };
-  running.add(lock);
+  const skipped = { result: Promise.resolve({ status: "skipped", summary: { detail: "already running" } }) };
+  if (occupied(lock)) return skipped;
+  claiming.add(lock);
   try {
-    const started = new Date();
-    const startedIso = started.toISOString();
-    let res: { status: string; summary: unknown };
-    try { res = await runJob(job); }
-    catch (e) { res = { status: "error", summary: { error: (e as Error)?.message ?? String(e) } }; }
-    //  (#5235) 실행하지 않았다 — 증류 줄에서 차례를 못 얻었다. 위 `running` 의 건너뜀과 같은 뜻이라 기록하지 않는다.
-    //   기록하면 1회성이 한 번도 안 돌고 꺼지고, 주기 잡은 한 주기를 통째로 잃는다. 잡은 due 로 남아 다음 틱이 다시 본다.
-    if (res.status === "deferred") {
-      logger.info({ job: job.id, action: job.action, summary: res.summary }, "이번엔 돌지 않았다 — 다음 틱이 다시 본다");
-      return { status: "skipped", summary: res.summary };
-    }
-    const nextIso = computeNextRun(job, await orgTimezone(), started);
-    // #1675 ④ — 연속 실패 서킷 브레이커. 판정은 순수 함수(cron-breaker)가, 기록은 여기가 한다.
-    //  임계가 컬럼에 없으면(구 DB) 기본 5 로 본다 — 스키마 마이그레이션 전에도 보호가 걸리게.
-    const brk = cronBreakerDecision({
-      status: res.status,
-      streak: Number(job.fail_streak ?? 0),
-      max: job.max_fail_streak == null ? DEFAULT_MAX_FAIL_STREAK : Number(job.max_fail_streak),
+    const lease = await claimCron(job, manual);
+    if (!lease) return skipped;
+    // 이번에만 쓰는 선택은 점유 후 실행 직전에 얹는다. 저장한 설정과 비교할 때 함께 섞지 않는다.
+    running.add(lock);
+    const actual = params ? { ...job, params: { ...(job.params ?? {}), ...params } } : job;
+    const result = withScheduleInvocation(manual, () => executeAndRecord(actual, lease.token)).finally(async () => {
+      await lease.release();
+      running.delete(lock);
     });
-    try {
-      await itemsPool.query(
-        `UPDATE org_cron SET last_run_at=$2, last_status=$3, last_summary=$4, next_run_at=$5, updated_at=now() WHERE id=$1`,
-        [job.id, startedIso, res.status, JSON.stringify(res.summary), nextIso]);
-      if (job.run_once) await itemsPool.query(`UPDATE org_cron SET enabled=false, updated_at=now() WHERE id=$1`, [job.id]); // 1회성: 실행 후 자동 비활성(반복 방지)
-    } catch (e) { logger.warn({ err: e, job: job.id }, "org_cron 상태 갱신 실패"); }
-    // ⚠ 서킷 브레이커 카운터는 **따로** 쓴다(#1675 리뷰). 위 UPDATE 에 fail_streak 를 끼워 넣으면 그 컬럼이 없는 DB
-    //  (마이그레이션 미실행·롤백)에서 **문 전체가 실패**해 last_run_at 이 안 써지고, 그러면 isDue 가 매 틱 due 로 읽어
-    //  잡이 30초마다 돈다 — 고장을 막으려던 장치가 폭주를 만든다. 기록(위)과 보호(아래)는 서로를 깨뜨리면 안 된다.
-    try {
-      await itemsPool.query(`UPDATE org_cron SET fail_streak=$2 WHERE id=$1`, [job.id, brk.nextStreak]);
-    } catch (e) { logger.warn({ err: (e as Error)?.message, job: job.id }, "연속 실패 카운터 갱신 실패(브레이커만 비활성)"); }
-    logger.info({ job: job.id, action: job.action, status: res.status, streak: brk.nextStreak }, "cron job done");
-    if (brk.disable && !job.run_once) await tripBreaker(job, brk.nextStreak);
-    return res;
-  } finally { running.delete(lock); }
+    return { result };
+  } catch (err) {
+    logger.warn({ err, job: job.id }, "일정 점유 실패");
+    return { result: Promise.resolve({ status: "error", summary: { error: "일정을 시작할 수 없습니다." } }) };
+  } finally {
+    claiming.delete(lock);
+  }
+}
+
+async function executeAndRecord(job: StoredCron, token: string): Promise<Outcome> {
+  const started = new Date();
+  const startedIso = started.toISOString();
+  let res: { status: string; summary: unknown };
+  try { res = await runJob(job,token); }
+  catch (e) { res = { status: "error", summary: { error: (e as Error)?.message ?? String(e) } }; }
+  //  (#5235) 실행하지 않았다 — 증류 줄에서 차례를 못 얻었다. 위 `running` 의 건너뜀과 같은 뜻이라 기록하지 않는다.
+  //   기록하면 1회성이 한 번도 안 돌고 꺼지고, 주기 잡은 한 주기를 통째로 잃는다. 잡은 due 로 남아 다음 틱이 다시 본다.
+  if (res.status === "deferred") {
+    logger.info({ job: job.id, action: job.action, summary: res.summary }, "이번엔 돌지 않았다 — 다음 틱이 다시 본다");
+    return { status: "skipped", summary: res.summary };
+  }
+  const nextIso = computeNextRun(job, await orgTimezone(), started);
+  // #1675 ④ — 연속 실패 서킷 브레이커. 판정은 순수 함수(cron-breaker)가, 기록은 여기가 한다.
+  //  임계가 컬럼에 없으면(구 DB) 기본 5 로 본다 — 스키마 마이그레이션 전에도 보호가 걸리게.
+  const brk = cronBreakerDecision({
+    status: res.status,
+    streak: Number(job.fail_streak ?? 0),
+    max: job.max_fail_streak == null ? DEFAULT_MAX_FAIL_STREAK : Number(job.max_fail_streak),
+  });
+  try {
+    const saved = await dataStores.agents(itemsPool).query(
+      `UPDATE org_cron SET last_run_at=$2, last_status=$3, last_summary=$4, next_run_at=$5,
+          enabled=CASE WHEN run_once THEN false ELSE enabled END, updated_at=now()
+        WHERE id=$1 AND tenant_id=$6 AND claim_id=$7 AND version=$8`,
+      [job.id, startedIso, res.status, JSON.stringify(res.summary), nextIso, job.tenant_id, token, job.version]);
+    if (!saved.rowCount) return res; // 새 실행이나 저장된 새 일정의 결과에 앞선 응답이 끼어들지 않는다.
+  } catch (e) { logger.warn({ err: e, job: job.id }, "org_cron 상태 갱신 실패"); }
+  // ⚠ 서킷 브레이커 카운터는 **따로** 쓴다(#1675 리뷰). 위 UPDATE 에 fail_streak 를 끼워 넣으면 그 컬럼이 없는 DB
+  //  (마이그레이션 미실행·롤백)에서 **문 전체가 실패**해 last_run_at 이 안 써지고, 그러면 isDue 가 매 틱 due 로 읽어
+  //  잡이 30초마다 돈다 — 고장을 막으려던 장치가 폭주를 만든다. 기록(위)과 보호(아래)는 서로를 깨뜨리면 안 된다.
+  try {
+    await dataStores.agents(itemsPool).query(`UPDATE org_cron SET fail_streak=$2 WHERE id=$1 AND tenant_id=$3 AND claim_id=$4 AND version=$5`,
+      [job.id, brk.nextStreak, job.tenant_id, token, job.version]);
+  } catch (e) { logger.warn({ err: (e as Error)?.message, job: job.id }, "연속 실패 카운터 갱신 실패(브레이커만 비활성)"); }
+  logger.info({ job: job.id, action: job.action, status: res.status, streak: brk.nextStreak }, "cron job done");
+  if (brk.disable && !job.run_once) await tripBreaker(job, brk.nextStreak, token);
+  return res;
 }
 
 // 잡이 지금 due 인가 — cron_expr(절대) 또는 interval_sec(상대). tz(#778) = cron 벽시계 기준 = 조직 시간대.
@@ -168,35 +201,36 @@ async function tickAllTenants(): Promise<void> {
 }
 
 async function tick(): Promise<void> {
-  let jobs: CronJob[];
-  try { jobs = await q(itemsPool, `SELECT * FROM org_cron WHERE enabled=true`); }
+  let jobs: StoredCron[];
+  try { jobs = await q(itemsPool, `SELECT * FROM org_cron WHERE tenant_id=${TENANT_DEFAULT_EXPR}
+    AND enabled=true AND (claim_until IS NULL OR claim_until<=clock_timestamp())`); }
   catch { return; } // 테이블 부재/DB 미연결 → 조용히 패스(다음 틱 재시도).
 
-  //  #4742 수집 단위 표 — 지금 수집기 설정을 단위로 다시 맞춘다(워크스페이스마다 6시간에 한 번 · 이 컨텍스트가 그 워크스페이스).
-  //   읽기 도구가 쓰기를 하지 않게 조회 경로가 아니라 여기서 한다. 안에서 시각을 보고 대부분의 틱은 바로 돌아온다. 기다리지 않는다.
-  void import("../org/collect/unit-store.js").then((m) => m.ensureCollectorUnitsFresh()).catch(() => undefined);
-  //  #4744 지속 수집 트리거(기본 주기 하나) — 때가 된 수집 단위의 담당자별로 Claude 커넥터 수집 실행을 띄우고, 저장 단계를 못 탄 실행을 마저
-  //   처리한다. 안에서 워크스페이스마다 1분에 한 번만 일하고(대부분의 틱은 바로 돌아온다) 던지지 않는다. 기다리지 않는다.
-  void import("../org/collect/collect-schedule.js").then((m) => m.collectScheduleTick()).catch(() => undefined);
+  for (const check of clockChecks) void check().catch(() => undefined);
+  //  앱을 뺀 판에는 그 종류의 실행기가 없다. 남은 행은 그대로 두고 돌리지 않는다.
+  jobs = jobs.filter((job) => jobDefinition(job.action));
 
   const tz = await orgTimezone(); // 틱당 1회(캐시) — cron_expr 벽시계 기준.
   const now = Date.now();
   const tenant = currentTenant()?.id;
-  const due = jobs.filter((job) => !running.has(executionKey(tenant, job)) && isDue(job, now, tz));
+  const due = jobs.filter((job) => !occupied(executionKey(tenant, job)) && isDue(job, now, tz));
   const cap = cronMaxConcurrency();
-  const { run, deferred } = pickCronRunnable(due, running.size, cap);
+  const { run, deferred } = pickCronRunnable(due, load(), cap);
   for (const job of run) {
     if (automationOf(job).kind === "workspace") {
-      void executeAndRecord(job);
+      if (cap && load() >= cap) continue;
+      const { result } = await startJob(job);
+      void result.catch(err => logger.warn({ err, job: job.id }, "일정 실행 실패"));
       continue;
     }
     // 한 서버의 모든 시스템 일정을 합쳐 제한한다. 대기 중 저장·중지·즉시 실행될 수 있어
     // 슬롯을 얻은 뒤 현재 설정으로 다시 판정한다. 대기 자체는 사용자 예약 한도를 차지하지 않는다.
     void scheduledSystem.submit(tenant ?? "", job.id, async () => {
-      const [fresh]: CronJob[] = await q(itemsPool, "SELECT * FROM org_cron WHERE id=$1 AND enabled=true", [job.id]);
+      const [fresh]: StoredCron[] = await q(itemsPool,
+        `SELECT * FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR} AND enabled=true`, [job.id]);
       if (!fresh || automationOf(fresh).kind !== "system" || !isDue(fresh, Date.now(), tz)) return;
-      if (cap && running.size >= cap) return;
-      await executeAndRecord(fresh);
+      if (cap && load() >= cap) return;
+      await (await startJob(fresh)).result;
     }).catch(err => logger.warn({ err, job: job.id }, "시스템 자동화 실행 실패"));
   }
   if (deferred.length) {
@@ -212,11 +246,15 @@ async function tick(): Promise<void> {
 
 // 즉시 실행(온디맨드 'refresh now') — cron_run_now capability 가 호출. 스케줄과 무관하게 1회.
 //  params(#5235) — **이번 1회에만** 잡 params 위에 얹는 값이다. 잡 행은 바꾸지 않는다.
-export async function runCronById(id: string, params?: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  const rows = await q(itemsPool, `SELECT * FROM org_cron WHERE id=$1`, [id]);
+export async function runCronById(id: string, params?: Record<string, unknown>, checked?: CronDefinition): Promise<{ status: string; summary: unknown }> {
+  const rows = await q(itemsPool, `SELECT * FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}
+    AND ($2::jsonb IS NULL OR ${CRON_DEFINITION}=$2::jsonb)`, [id, checked ? cronDefinition(checked) : null]);
+  if (!rows.length && checked) throw cronChanged();
   if (!rows.length) return { status: "error", summary: { error: "no such cron job: " + id } };
-  const job = rows[0] as CronJob;
-  return executeAndRecord(params ? { ...job, params: { ...(job.params ?? {}), ...params } } : job);
+  const job = rows[0] as StoredCron;
+  if (!jobDefinition(job.action)) return { status: "error", summary: { error: "이 예약을 실행하는 앱이 없습니다", action: job.action } };
+  const started = await startJob(job, true, params);
+  return started.result;
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -243,18 +281,18 @@ export function startScheduler(): void {
   }
   timer = setInterval(() => { tickAllTenants().catch((e) => logger.warn({ err: e }, "scheduler tick failed")); }, TICK_MS);
   if (timer.unref) timer.unref(); // 스케줄러 타이머가 프로세스 정상 종료를 막지 않게.
-  // 기존 설치 이행(#586) — notion 활성 커넥터의 일일 full 스윕 잡이 없으면 생성(커넥터 재저장 없이도 적용).
-  //  증분이 델타(변경 비례)로 바뀌면서 아카이브·멘션 제목·댓글 단독 변경의 수렴은 이 잡이 담보한다.
-  void (async () => {
+  void seedClockJobs();
+}
+
+/** 앱이 «시계를 켤 때» 로 선언한 예약을 조건이 맞으면 만든다. 이미 있으면 손대지 않는다. 하나가 실패해도 나머지는 만든다. */
+export async function seedClockJobs(): Promise<void> {
+  for (const s of jobSeeds("clock")) {
     try {
-      const on = await q(itemsPool, `SELECT 1 FROM org_connector WHERE system='notion' AND enabled=true`);
-      if (!on.length) return;
-      await q(itemsPool,
-        `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled)
-           VALUES('sync-notion-full','Notion 일일 전체 스윕(아카이브·완결성)','connector_sync','{"system":"notion","full":true}'::jsonb,86400,true)
-         ON CONFLICT (tenant_id, id) DO NOTHING`);
-    } catch (e) { logger.warn({ err: (e as Error)?.message }, "notion full 스윕 잡 보장 실패(비치명)"); }
-  })();
+      if (s.when && !await s.when()) continue;
+      await insertCronJobIfAbsent({ id: s.id, label: s.label, action: s.action, params: JSON.stringify(s.params ?? {}), interval_sec: s.interval_sec,
+        cron_expr: null, enabled: s.enabled, note: s.note, run_once: null, actor: null });
+    } catch (e) { logger.warn({ err: (e as Error)?.message, job: s.id }, "기본 예약을 만들지 못했다(비치명)"); }
+  }
 }
 
 // #1780 v2 §7-1 — 실-DB 스모크(scripts/app-cron-redeploy.itest.mjs)가 "재전개 직후 due 아님" 경계를 재기 위한 노출. 운영 호출 금지.

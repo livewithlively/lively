@@ -86,6 +86,15 @@ for (const file of walk(SRC)) {
   for (const op of opsInSource(src)) found.add(op);
 }
 
+// 공통 복원 경로의 세 번째 인자도 지식 감사 이력에 남는다. 지식에 등록된 경로일 때만 포함한다.
+t("앱의 삭제·복원 감사도 지식 이력에 등록된다", () => {
+  const recovery = fs.readFileSync(path.join(SRC,"apps/recovery.ts"),"utf8");
+  assert.match(recovery, /knowledge:\s*knowledgeTrash/);
+  const ops = [...recovery.matchAll(/\b(?:auditOrgContent|insertContentAudit)\(\s*entity,\s*key,\s*"([a-z_]+)"/g)].map(m=>m[1]);
+  for(const op of ops) found.add(op);
+  assert.ok(ops.includes("delete") && ops.includes("restore"));
+});
+
 // ⑦⑧ 배선 — 관측 장치가 죽으면 아래 커버리지 단언은 "미분류 0건"으로 **통과하면서 아무것도 안 본다**.
 t("⑦ 실소스에서 op 을 실제로 찾았다(경로·스캔이 살아 있다)", () => {
   assert.ok(found.size >= 10,

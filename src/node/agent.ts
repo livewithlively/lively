@@ -31,6 +31,7 @@ import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
 } from "../terminal/terminal-sessions.js";
 import { sweepPsmuxRegistry } from "../terminal/psmux-registry-sweep.js";   // #6728 — 끝난 세션이 남긴 psmux 등록 파일
+import { closeEndedPsmuxHomes } from "../terminal/session-harness-home.js";
 import { sweepSessionTokenFiles, sessionTokenFileIds, envCarriesSessionToken, sessionTokenPresence } from "../terminal/session-token-file.js";   // #4135 — 죽은 세션의 세션 토큰 파일 정리 · 세션별 신원 보유 보고
 import { tmux, tmuxCliEnv } from "../terminal/tmux-exec.js";   // #4135 — pane env 에 세션 신원이 실려 떴는지(세션당 한 번) · #6218 tmux CLI env 의 PATH
 import { type AttachSocket } from "../terminal/terminal-pty.js";
@@ -54,8 +55,9 @@ import { seatOp } from "../terminal/local-seats.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
-import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
-import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
+import { reportNodeModels } from "./model-report.js";
+import type { WorkPaneInput } from "./work-pane.js";
+import { sampleResources, detectDocker, detectHarnesses, detectLogins, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, nodeChildEnv, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
@@ -166,6 +168,7 @@ async function maybeSelfUpdate(latest: string | null | undefined): Promise<void>
           "받은 번들은 tmux 세대를 모른다 — 전용 세대(tmux -L lively-mux-*)에 세션이 살아 있어 교체하지 않는다(그 세션들이 끝나면 다음 연결에 받는다)");
         return;
       }
+      await (await import("./work-pane.js")).worksSettled(5 * 60_000);   // #6830 — 저장소를 받는 중인 위탁을 끊지 않는다
       fs.renameSync(got, self);   // 같은 파일시스템 → 원자적
       logger.info({ ver }, "노드 프로그램 갱신 완료 — 다시 시작한다(런처가 되살린다)");
       setTimeout(() => { void nodeWorkerHost.shutdown().finally(() => process.exit(0)); }, 300); // worker 회수 뒤 런처가 되살린다
@@ -293,7 +296,7 @@ async function probeActionCaps(): Promise<string[]> {
 }
 const ACTION_CAPS_RECHECK_MS = 10 * 60_000;
 
-// 위탁 태스크 감시 목록(P2) — 상태 push 주기에 exit 파일을 확인해 taskdone 을 보고한다.
+// 여기서 지켜보는 판 — 노드 작업과, 앞 버전이 띄워 아직 도는 위탁. 상태 push 주기에 exit 파일을 확인해 taskdone 을 보고한다. 위탁(runWork)은 판이 스스로 보고하므로 넣지 않는다.
 //  에이전트 재시작 시 비워지지만, 게이트웨이가 재연결 때 watchTask 로 재장전한다(복구 경로).
 const trackedTasks = new Map<number, TaskWatch>();
 
@@ -398,6 +401,9 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
+    case "sessionAssets": return { version: 1, harnesses: ["claude", "codex"] };
+    case "sessionAssetsV2": return { version: 2, harnesses: ["claude", "codex"] };
+    case "sessionAssetsV3": return { version: 3, harnesses: ["claude", "codex"] };
     case "setKeepAwake": return changeKeepAwake(args.mode);
     //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
     case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
@@ -427,25 +433,13 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       workerBundleStages.delete(runId);
       return nodeWorkerHost.stop(runId, String(args.reason ?? "explicit") as WorkerStopReason);
     }
-    case "runTask": {
-      const input = args as unknown as RunTaskInput;
-      //  #4012 T5 — 구 게이트웨이는 주소를 안 싣는다. 그때는 **이 노드가 붙어 있는 게이트웨이**가 곧 이 위탁을 낸
-      //   곳이므로 그 주소를 쓴다(로컬 `~/.lively/gateway-url` 로 흘러 남의 워크스페이스에 붙지 않게).
-      if (!input.gatewayUrl && GW_URL) input.gatewayUrl = GW_URL;
-      const r = await spawnTaskSession(input);
-      // 노드가 받는 runTask 는 **위탁뿐**이고 그 id 는 org_task 의 숫자다(리브 대화 턴은 이 op 를 안 탄다 —
-      //  게이트웨이 로컬에서 spawnTaskSession 을 직접 부른다). 추적 맵은 그 숫자 계약 위에 있으므로 여기서 좁힌다.
-      const taskId = Number(input.taskId);
-      trackedTasks.set(taskId, { taskId, sessionId: r.sessionId, taskDir: r.taskDir, harness: input.harness });   // #1710 — 결과 스키마가 하네스별이라함께 들고 있어야 요약을 뽑는다
-      return r;
-    }
     case "watchTask": {
       const w = { taskId: Number(args.taskId), sessionId: String(args.sessionId), taskDir: String(args.taskDir), harness: args.harness ? String(args.harness) : undefined };   // #1710
       if (w.taskId && w.taskDir) trackedTasks.set(w.taskId, w);
       return { ok: true };
     }
     case "tailTask": return tailTask(String(args.taskDir), Number(args.from) || 0);
-    //  #6097 노드 작업 — 등록 작업을 tmux 판으로 띄운다(위탁과 같은 종결 계약 · trackedTasks → taskdone).
+    //  #6097 노드 작업 — 등록 작업을 tmux 판으로 띄운다(끝나면 trackedTasks → taskdone).
     //   kit 이 그 작업을 모르면(갱신 지연) 한 번 다시 묻고, 그래도 모르면 `kit_outdated:` 로 던진다 — 게이트웨이가 즉시 실패로 닫고
     //   노드 줄에 «lively update 필요» 를 띄운다.
     case "runAction": {
@@ -456,7 +450,9 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (!knows()) throw new Error(`kit_outdated: 이 컴퓨터의 lively 가 노드 작업 ${action} 을 모릅니다 — lively update`);
       const params = args.params && typeof args.params === "object" ? args.params as Record<string, unknown> : {};
       //  이 노드에 배정돼 도는 위탁의 폴더 — 러너가 작업 중으로 본다(위탁 워크트리의 바로 위 폴더 = 작업 폴더의 할아버지).
-      const openTaskDirs = [...trackedTasks.values()].flatMap((w) => (w.taskDir ? [w.taskDir, path.dirname(path.dirname(w.taskDir))] : []));
+      //   위탁은 여기서 지켜보지 않으므로 그 폴더를 게이트웨이가 실어 보낸다(#6830).
+      const dirs = [...[...trackedTasks.values()].map((w) => w.taskDir), ...(Array.isArray(args.taskDirs) ? args.taskDirs.map(String) : [])];
+      const openTaskDirs = dirs.flatMap((d) => (d ? [d, path.dirname(path.dirname(d))] : []));
       const r = await spawnActionSession({
         user: args.user as LivelyUser, taskId, action, params, openTaskDirs,
         gatewayUrl: typeof args.gatewayUrl === "string" ? args.gatewayUrl : GW_URL, tenantSlug: typeof args.tenantSlug === "string" ? args.tenantSlug : null,
@@ -471,6 +467,12 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       if (guest) return (await import("./guest-job.js")).spawnGuestJob(input);   // #6707 격리 실행에서는 작업 컨테이너로 돈다
       return (await import("./job-pane.js")).spawnJobPane(input);
     }
+    //  #6830 위탁 · 정기 작업 — 판이 스스로 게이트웨이에 말한다. 하네스의 훅은 게이트웨이가 정한 주소로, 판의 보고는 지금 붙어 있는 주소로 간다.
+    case "runWork": {
+      const i = args as unknown as WorkPaneInput;
+      return (await import("./work-pane.js")).startWork({ ...i, gatewayUrl: i.gatewayUrl || GW_URL, report: GW_URL.replace(/\/+$/, "") });
+    }
+    case "stopWork": return (await import("./work-pane.js")).stopWork(String(args.sessionId ?? ""));
     //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
     case "exec": return runExec(args);
     case "stopJob": { if (guest) return (await import("./guest-job.js")).stopGuestJob(String(args.sessionId ?? "")); const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
@@ -686,6 +688,10 @@ function connect(): void {
       //  ⇒ 못 봤으면 **아무것도 올리지 않는다.** 스냅샷이 낡으면 게이트웨이가 스스로 소유를 되찾는다(fail-closed).
       //   이 레포가 반복해 못박은 «못 봤다 ≠ 없다» 교리(#835·#1251·#2154·#2544)의 이 자리 판이다.
       const [allSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
+        const live = new Set(allSessions.map(s => s.id));
+        void closeEndedPsmuxHomes(live, muxUnansweredSessionIds()).catch(() => { /* 다음 목록에서 다시 확인 */ });
+      }
       const rawSessions = guestMember() ? allSessions.filter((s) => !isGuestSeat(s)) : allSessions;
       //  #4135 — 목록 밖의 세션 토큰 파일(~/.lively/session-tokens)은 죽은 세션의 것이다 — 걷는다(best-effort).
       //   ⚠ 빈 목록으로는 걷지 않는다(sweepSessionTokenFiles 머리말 — tmux 가 잠깐 못 받은 판에 전부 지워졌다).
@@ -855,14 +861,9 @@ function connect(): void {
       //  #6237 — 로그인은 hello 를 붙잡지 않는다(AI 가 느리게 뜨는 PC 에서 잴 때마다 hello 가 늦어진다 — 격리 리뷰). hello 뒤 곧바로 재서 logins 로
       //   알린다(라이블리를 깔기 전부터 로그인돼 있던 AI 는 붙자마자 «로그인됨» 이 된다). 그 사이 게이트웨이는 «모름»(null)이다.
       loginNext.clear(); loginMisses.clear(); loginsReported = {};
-      //  #5962 — 이 PC 의 codex 가 서버에서 받아 둔 모델 목록(models_cache.json). 새 모델은 codex 를 올리지 않아도 생기므로
-      //   손으로 적는 카탈로그가 늘 뒤처졌다(원준 «맥미니 기준 또 안뜬다 6.2sol»). 못 읽으면 안 보낸다 → 게이트웨이·화면은 카탈로그.
-      const modelsFile = codexModelsCacheFile();
-      const statMs = (): number => { try { return fs.statSync(modelsFile).mtimeMs; } catch { return 0; } };
-      let modelsAt = statMs();
-      const models = await readModelMenus((f) => fsp.readFile(f, "utf8"));
       actionCaps = await probeActionCaps();   // #6097 — 이 PC 의 kit 이 아는 노드 작업
-      ws.send(JSON.stringify({
+      if (modelsWatch) clearInterval(modelsWatch);
+      modelsWatch = await reportNodeModels(ws, {
         t: "hello", ver: PROTO_VER, node: NODE_ID, platform: process.platform, host: os.hostname(), hasDocker,
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
@@ -870,23 +871,7 @@ function connect(): void {
         ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
-        ...(models ? { models } : {}),
-      } satisfies NodeToGwMsg));
-      //  codex 는 켤 때마다 목록을 새로 받는다(etag) — 파일이 바뀌면 그 목록을 다시 보낸다. 1분에 stat 한 번이라 값싸다.
-      //  ⚠ 링크가 이미 닫혔으면 걸지 않는다 — teardown 이 먼저 돌았으면 아무도 이 타이머를 걷지 않는다.
-      if (modelsWatch) clearInterval(modelsWatch);
-      if (ws.readyState === WebSocket.OPEN) modelsWatch = setInterval(() => {
-        if (ws.readyState !== WebSocket.OPEN) return;
-        const at = statMs();
-        if (at === modelsAt) return;
-        void readModelMenus((f) => fsp.readFile(f, "utf8")).then((m) => {
-          //  codex 가 쓰는 도중에 읽었으면(반쪽 JSON) 이번 판을 넘긴다 — mtime 을 안 옮겨 다음 틱에 다시 읽는다.
-          //   종전 판은 «못 읽음» 을 보내 게이트웨이가 카탈로그로 물러났고, 파일이 또 바뀔 때까지 그대로였다(리뷰 지적).
-          if (!m && at) return;
-          modelsAt = at;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "models", models: m ?? {} } satisfies NodeToGwMsg));
-        });
-      }, 60_000);
+      }, { installed: () => reported });
       //  #6097 — kit 이 갱신돼 노드 작업 능력이 바뀌면 다시 알린다(hello 는 연결 때 한 번뿐이다).
       if (actionCapsWatch) clearInterval(actionCapsWatch);
       if (ws.readyState === WebSocket.OPEN) actionCapsWatch = setInterval(() => {

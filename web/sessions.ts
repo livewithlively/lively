@@ -9,7 +9,7 @@ import { api, el, state, toast, renderMarkdown } from './core.js';
 import { hitAnchor, markRanges, type HitRef } from './session-history.js';
 import { requestOpenRoute } from './v2/ctx-registry.js';
 import { EMBEDDED } from './v2/embed.js';
-import { btnOf, errBox, fitHeight, ibtnOf, ico, leftPanel, paneHead, sessionLink, setBtnLabel, skelRows, type PaneHead } from './sessions-kit.js';
+import { btnOf, errBox, fitHeight, ibtnOf, ico, leftPanel, paneHead, sessionLink, setBtnLabel, skelRows, withCode, type PaneHead } from './sessions-kit.js';
 // #1850 완전 삭제 — 확인창·실행·토스트는 session-actions 의 단일 정의를 쓴다(#1582 규약: 같은 동작은 한 정의).
 import { confirmSessionTrash, eulReul, sessionTrashOp } from './session-actions.js';
 import { isTrySessionRow } from './lib/builder-flow.js';   // #4632 앱빌더 시험 세션은 세우지 않는다
@@ -57,7 +57,7 @@ export function renderSessionListInto(container: any, sessions: SessRow[], empty
   //  휴지통에 있는 세션은 뺀다(#3778) — 서버가 trashed_at 을 얹어 준다. 되돌리기·완전 삭제는 휴지통 화면의 몫이다.
   //  앱빌더 시험 세션도 뺀다(#4632 — 앱빌더 안에서만 산다 · lib/builder-flow isTrySessionRow).
   const rows = (Array.isArray(sessions) ? sessions : []).filter((s) => (s.bytes || 0) > 0 && !(s as SessRow & { trashed_at?: string | null }).trashed_at).filter((s) => !isTrySessionRow(s as any));
-  if (!rows.length) { container.replaceChildren(el('p', { class: 'admin-hint', text: emptyMsg })); return; }
+  if (!rows.length) { container.replaceChildren(el('p', { class: 'admin-hint' }, ...withCode(emptyMsg))); return; }
   let page = 0;
   const listBox = el('div');
   const pager = el('div', { style: 'display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px' });
@@ -68,7 +68,7 @@ export function renderSessionListInto(container: any, sessions: SessRow[], empty
       // 마지막 페이지의 마지막 행을 지우면 그 페이지가 사라진다 — 빈 페이지에 남지 않게 한 칸 당긴다.
       const lastPage = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1);
       if (page > lastPage) page = lastPage;
-      if (!rows.length) { container.replaceChildren(el('p', { class: 'admin-hint', text: emptyMsg })); return; }
+      if (!rows.length) { container.replaceChildren(el('p', { class: 'admin-hint' }, ...withCode(emptyMsg))); return; }
       draw();
     })));
     const pages = Math.ceil(rows.length / PAGE_SIZE);   // 삭제로 줄어들 수 있다 — 그릴 때마다 다시 센다
@@ -138,7 +138,7 @@ async function openSessionsModal(title: string, hint: string, url: string, empty
   document.body.append(back);
   let d: any;
   try { d = await api(url); }
-  catch (e: any) { body.replaceChildren(el('p', { class: 'install-token-err', text: e?.message || '세션 기록을 불러오지 못했습니다.' })); return; }
+  catch (e: any) { body.replaceChildren(el('p', { class: 'install-token-err', say: e?.message || '세션 기록을 불러오지 못했습니다.' })); return; }
   renderSessionListInto(body, (d && d.sessions) || [], emptyMsg, () => back.remove());
 }
 
@@ -155,7 +155,7 @@ export async function openMySessionsModal(): Promise<void> {
   return openSessionsModal('내 세션 기록',
     '중앙에 기록된 내 세션입니다. 누르면 대화를 볼 수 있습니다.',
     '/api/ui/v6/sessions',
-    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
+    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
 }
 
 // ── 대화록 페이지(공유 링크) ──

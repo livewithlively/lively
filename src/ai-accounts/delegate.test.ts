@@ -14,7 +14,7 @@ const pools = (o: Partial<Pools> = {}): Pools => ({ mine: [], assigned: [], work
 const ask = (o: Partial<DelegateAsk> = {}): DelegateAsk => ({ requester: "won", cron: false, provider: "anthropic", place: { owner: "won", ownerIsAdmin: true }, ...o });
 const list = (p: Pools, o: Partial<DelegateAsk> = {}): string => delegateCandidates(p, ask(o)).map((c) => `${c.why}:${c.account.id}`).join(" ");
 const canMove = (t: Parameters<typeof canMoveAt>[0], sandboxed = false): boolean => canMoveAt(t, sandboxed);
-const row = (o: Record<string, unknown> = {}): Parameters<typeof canMoveAt>[0] => ({ harness: "codex", exec_profile: null, ai_account: null, result: null, ...o });
+const row = (o: Record<string, unknown> = {}): Parameters<typeof canMoveAt>[0] => ({ harness: "codex", exec_profile: null, ai_account: null, result: null, agent_run: "7", ...o });
 const moved = (n: number): { account_moves: unknown[] } => ({ account_moves: Array.from({ length: n }, () => ({ code: "limit", until: null, said: null })) });
 
 test("M1 · M9 잘 끝났거나 계정 탓이 아닌 실패면 넘어가지 않는다", () => {
@@ -61,7 +61,16 @@ test("R4 대화 번호를 모르면 그렇다고 하고 폴더를 보게 한다"
 test("X4 ★ 정리 업무도 잇는다 — 중앙 샌드박스에서 돈 판은 아니다(접수할 때 계정을 고르므로 다음 차례가 다시 고른다)", () => {
   assert.equal(canMove(row({ exec_profile: "context" })), true);
   assert.equal(canMove(row({ exec_profile: "context" }), true), false);
+  //  중앙 샌드박스 — 접수할 때 고른 계정으로 돈 것만 잇는다. 아니면 다음 차례가 고른다.
+  for (const [agent_run, ai_account, can] of [["7", "login:openai:kim", true], [null, "login:openai:kim", false], [undefined, "login:openai:kim", false], ["7", null, false], ["7", undefined, false]] as const) {
+    assert.equal(canMove(row({ exec_profile: "context", agent_run, ai_account }), true), can, `${agent_run} ${ai_account}`);
+  }
+  assert.equal(canMove(row({ exec_profile: "app", agent_run: "7", ai_account: "login:openai:kim" }), true), false);
+  assert.equal(canMove(row({ exec_profile: "context", agent_run: "7", ai_account: "login:openai:kim", result: { account_moves: Array.from({ length: MAX_MOVES }, () => ({ account: null, code: "limit", until: null })) } }), true), false, "상한만큼 이었으면 그만둔다");
   assert.equal(canMove(row(), true), false);
+});
+test("M15 ★ 앞 버전이 띄워 에이전트의 실행이 없는 판은 잇지 않는다 — 결과를 받는 길이 다르다. 그 자리에서 끝난다", () => {
+  for (const agent_run of [null, undefined, ""]) for (const exec_profile of [null, "context"]) assert.equal(canMove(row({ agent_run, exec_profile })), false, `${agent_run} ${exec_profile}`);
 });
 test("M10 · M11 · X6 노드 작업 · 앱의 작업과 다른 하네스는 대상이 아니다", () => {
   assert.equal(canMove(row()), true); assert.equal(canMove(row({ harness: "claude" })), true); assert.equal(canMove(row({ exec_profile: undefined })), true, "실행 프로필 칸이 없는 옛 행도 보통 위탁이다");

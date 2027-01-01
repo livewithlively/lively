@@ -43,6 +43,8 @@ export function collectRunDir(home: string, runId: string): string {
 export interface CollectJob {
   v: 1;
   runId: string;
+  /** 수집기에서 입력 전달을 확인할 때만 돌려주는 설정판. */
+  settingsRevision?: string;
   /** claude 에 stdin 으로 넣을 지시. */
   prompt: string;
   model: string;
@@ -401,6 +403,7 @@ function summarize() {
       text: String(res.result || "").slice(0, 1500) } : null,
   };
 }
+let wrotePrompt = false;
 function finish(o) {
   if (finished) return; finished = true;
   clearInterval(sampler);
@@ -412,6 +415,8 @@ function finish(o) {
   try { sum = summarize(); } catch (e) { sum = { summarizeError: String(e && e.message || e) }; }
   //  받은 원문 수 — 실패한 호출의 줄(failed)은 뺀다(도구 오류는 calls 의 error 로 따로 센다).
   const caps = (rd(P("caps.jsonl")) || "").split("\n").filter((l) => l && l.indexOf('"failed":true') < 0).length;
+  // 쓰기 완료와 하네스의 시작 응답을 둘 다 확인한다. 점검 실패나 실행 파일 미설치 때는 비워 둔다.
+  if (wrotePrompt && sum.init && job && job.settingsRevision) sum.settingsRevision = job.settingsRevision;
   try { W("summary.json", Object.assign({ runId: job && job.runId, apps: job ? job.apps : [], claude: { version: info.version, flags: info.flags, account: info.account }, servers: info.servers, connectors: info.connectors, allowed: info.allowed, missing: info.missing, denied: info.denied.length, attempts: info.attempts, loadMisses: info.loadMisses, captures: caps, mem: memOut, stderrTail: (rd(P("err.log")) || "").slice(-1500) }, sum)); } catch (_) {}
   const ex = Object.assign({ startedAt: new Date(t0).toISOString(), endedAt: new Date().toISOString(), durationMs: Date.now() - t0, timedOut }, o);
   try { W("exit.json.tmp", ex); fs.renameSync(P("exit.json.tmp"), P("exit.json")); } catch (_) {}
@@ -483,6 +488,7 @@ process.on("uncaughtException", (e) => finish({ code: null, error: "runner: " + 
     if (finished) return;
     if (timedOut) { clearTimeout(deadline); finish({ code: null, error: "timeout" }); return; }
     info.attempts++;
+    wrotePrompt = false;
     //  지난 시도의 출력은 버린다 — 요약(summarize)은 마지막 시도만 본다. 훅이 남긴 원문(cap/)은 지울 일이 없다(커넥터가 없으면 부를 도구도 없다).
     try { fs.writeFileSync(P("out.jsonl"), "", { mode: 0o600 }); } catch (_) {}
     const out = fs.openSync(P("out.jsonl"), "a", 0o600), err = fs.openSync(P("err.log"), "a", 0o600);
@@ -519,7 +525,7 @@ process.on("uncaughtException", (e) => finish({ code: null, error: "runner: " + 
       finish({ code, signal: signal || null, error: timedOut ? "timeout" : notLoaded ? "connector-not-loaded" : (code === 0 ? null : "claude exit " + code) });
     });
     c.stdin.on("error", () => {});
-    c.stdin.end(job.prompt);
+    c.stdin.end(job.prompt, (err) => { if (!err && child === c) wrotePrompt = true; });
   };
   attempt();
 })();

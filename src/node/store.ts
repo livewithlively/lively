@@ -2,6 +2,7 @@
 // 노드 토큰 설계: mintToken(scopes: []) 로 발급한 멤버 귀속 토큰 — 유효 scope 가 공집합이라
 //  REST/MCP 어떤 표면에도 안 통한다(최소권한). 노드 채널(/node/ws)만 이 스토어의 authNodeToken 으로
 //  org_node.token_hash 직접 매칭 + 토큰 미회수 + 소유 멤버 active 를 모두 요구한다(F7 blast radius).
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool, withTx } from "../db/client.js";
 import { mintToken, revokeToken, type RevokeOutcome } from "../org/store/tokens.js";
@@ -48,7 +49,7 @@ export interface OrgNode {
 const ID_RE = /^[a-z0-9][a-z0-9-]{1,63}$/;
 export function normalizeNodeId(raw: string): string {
   const id = (raw || "").toLowerCase().trim().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
-  if (!ID_RE.test(id)) throw new HttpError(400, "노드 id 형식이 잘못되었습니다(소문자·숫자·하이픈 2~64자)");
+  if (!ID_RE.test(id)) throw new HttpError(400, "컴퓨터의 영문 이름은 소문자, 숫자, 하이픈으로 2~64자여야 합니다.");
   return id;
 }
 
@@ -71,14 +72,14 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   const id = normalizeNodeId(input.id);
   const kind = input.kind === "worker" ? "worker" : "member";
   if (!(await getMember(input.owner))) throw new HttpError(400, `존재하지 않는 구성원입니다: ${input.owner}`);
-  if (await getNode(id)) throw new HttpError(409, `이미 존재하는 노드입니다: ${id}`);
+  if (await getNode(id)) throw new HttpError(409, `이미 등록된 컴퓨터 이름입니다: ${id}. 다른 이름을 입력해 주세요.`);
   try {
     return await withTx(async (client) => {
       const { token, tokenHash } = await mintToken(
         { userId: input.owner, memberId: input.owner, scopes: [], label: `node:${id}` },
         actor ?? input.owner, "node-store", client,
       );
-      const r = await client.query(
+      const r = await dataStores.runtime(client).query(
         `INSERT INTO org_node(id, name, kind, owner_member, token_hash, created_by, shared, session_host)
            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
         // shared·session_host 는 **명시할 때만** 켜진다(#1540 · #2600 T2) — 기본은 등록한 사람 것이고
@@ -90,7 +91,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
   } catch (e) {
     // 위 getNode 체크와 INSERT 사이의 경합(같은 노드를 두 번 등록) — PK 위반은 '이미 있다'가 맞는 답이다.
     //  종전엔 이게 500 으로 나가 호출부(CLI)가 rotate 폴백을 못 타고 죽었다.
-    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 존재하는 노드입니다: ${id}`);
+    if ((e as { code?: string } | null)?.code === "23505") throw new HttpError(409, `이미 등록된 컴퓨터 이름입니다: ${id}. 다른 이름을 입력해 주세요.`);
     throw e;
   }
 }
@@ -102,7 +103,7 @@ export async function createNode(input: { id: string; name?: string; kind?: stri
 //   중간 실패 시 구 토큰이 살아 있게 한다 — 회전에 실패하면 **아무 일도 없었던 것**이어야 한다.
 export async function rotateNodeToken(id: string, actor?: string): Promise<{ node: OrgNode; token: string }> {
   const node = await getNode(id);
-  if (!node) throw new HttpError(404, `노드 없음: ${id}`);
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
   return withTx(async (client) => {
     const { token, tokenHash } = await mintToken(
       { userId: node.owner_member, memberId: node.owner_member, scopes: [], label: `node:${id}` },
@@ -110,10 +111,10 @@ export async function rotateNodeToken(id: string, actor?: string): Promise<{ nod
     );
     //  기대값 비교 — 위에서 읽은 토큰일 때만 바꾼다. 회전 둘이 겹치면 늦은 쪽이 앞 회전의 새 토큰을 모른 채 덮어, 그 토큰은 회수되지 않고
     //   앞 호출자는 붙지 못하는 토큰을 받는다. 겹친 쪽은 롤백(새 토큰도 함께)하고 409 로 다시 하게 한다.
-    const r = await client.query(`UPDATE org_node SET token_hash=$2, updated_at=now() WHERE id=$1 AND token_hash IS NOT DISTINCT FROM $3 RETURNING *`, [id, tokenHash, node.token_hash]);
+    const r = await dataStores.runtime(client).query(`UPDATE org_node SET token_hash=$2, updated_at=now() WHERE id=$1 AND token_hash IS NOT DISTINCT FROM $3 RETURNING *`, [id, tokenHash, node.token_hash]);
     if (r.rowCount !== 1) {
-      if (!(await client.query(`SELECT 1 FROM org_node WHERE id=$1`, [id])).rowCount) throw new HttpError(404, `노드 없음: ${id}`);   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
-      throw new HttpError(409, `노드 토큰이 그 사이 바뀌었습니다(다른 회전과 겹침) — 다시 시도하세요: ${id}`);
+      if (!(await client.query(`SELECT 1 FROM org_node WHERE id=$1`, [id])).rowCount) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");   // 회전 도중 삭제됐다 — 새 토큰도 롤백된다.
+      throw new HttpError(409, `그사이 이 컴퓨터의 접속 토큰이 바뀌었습니다. 다시 시도해 주세요: ${id}`);
     }
     // 구 토큰 회수는 **교체가 확정된 뒤**(같은 트랜잭션 안에서) — 순서가 뒤집히면 위 사고가 난다.
     if (node.token_hash) await revokeToken(node.token_hash, actor, "node-store", client).catch(() => { /* 이미 회수됐어도 계속 */ });
@@ -134,7 +135,7 @@ export async function rotateNodeToken(id: string, actor?: string): Promise<{ nod
  */
 export async function revokeNodeToken(id: string, actor?: string): Promise<{ revoked: boolean; outcome: RevokeOutcome | "no-token"; node: string }> {
   const node = await getNode(id);
-  if (!node) throw new HttpError(404, `노드 없음: ${id}`);
+  if (!node) throw new HttpError(404, "컴퓨터를 찾을 수 없습니다. 목록에서 지워졌을 수 있습니다.");
   // #2646 — 종전엔 token_hash 가 있기만 하면 무조건 {revoked:true} 였다. 그 토큰이 이미 죽었든 auth_token 에
   //  아예 없든 같은 답이 나갔다. 두 경우 다 그 기계는 어차피 못 붙지만(authNodeTokenDetailed 가 조인으로 거른다),
   //  **이번 호출이 무엇을 했는지**는 다르다 — 로그와 응답이 그걸 그대로 말해야 한다.
@@ -145,11 +146,11 @@ export async function revokeNodeToken(id: string, actor?: string): Promise<{ rev
 
 // 이름 바꾸기(#5965) — 보이는 이름만. 등록 뒤로 이 칸을 다시 쓰는 곳이 없어(createNode 만 넣는다) 에이전트가 다시 붙어도 덮이지 않는다.
 export async function setNodeName(id: string, name: string): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET name=$2, updated_at=now() WHERE id=$1`, [id, name]);
 }
 
 export async function setNodeEnabled(id: string, enabled: boolean): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET enabled=$2, updated_at=now() WHERE id=$1`, [id, enabled]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET enabled=$2, updated_at=now() WHERE id=$1`, [id, enabled]);
 }
 
 // 공유 노드 지정/해제(#1540) — **관리자 전용**(게이트는 호출부 REST). 이 한 컬럼이 '전체 개방'의 유일한 근거다.
@@ -157,12 +158,12 @@ export async function setNodeEnabled(id: string, enabled: boolean): Promise<void
 //  이미 그 노드에서 돌고 있는 남의 위탁 태스크는 죽이지 않는다 — 새 배치만 막는다(진행 중 작업을 정책 변경으로
 //  중단시키면 결과를 잃는다). 즉시 끊어야 하면 enabled=false(연결 차단) 또는 태스크 취소를 쓴다.
 export async function setNodeShared(id: string, shared: boolean): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET shared=$2, updated_at=now() WHERE id=$1`, [id, shared]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET shared=$2, updated_at=now() WHERE id=$1`, [id, shared]);
 }
 
 /** #6830 — 한꺼번에 맡는 위탁의 수. null = 기본값을 따른다. 배포 중에는 새 게이트웨이가 이 칸보다 먼저 떠서 저장하지 못할 때가 있다. */
 export async function setNodeTaskSlots(id: string, slots: number | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET task_slots=$2, updated_at=now() WHERE id=$1`, [id, slots]).catch((e) => {
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET task_slots=$2, updated_at=now() WHERE id=$1`, [id, slots]).catch((e) => {
     if ((e as { code?: string })?.code === "42703") throw new HttpError(503, "새 버전을 준비하는 중입니다. 잠시 뒤에 다시 저장해 주세요.");
     throw e;
   });
@@ -170,7 +171,7 @@ export async function setNodeTaskSlots(id: string, slots: number | null): Promis
 
 /** #5043 — 이 컴퓨터의 하네스 종료 규칙 값. null = 전부 워크스페이스 기본값을 따른다. 합치기·검증은 부르는 쪽(node-stop-rule-policy.ts)이 끝냈다. */
 export async function setNodeStopRule(id: string, rule: Record<string, unknown> | null): Promise<void> {
-  await itemsPool.query(`UPDATE org_node SET stop_rule=$2::jsonb, updated_at=now() WHERE id=$1`, [id, rule === null ? null : JSON.stringify(rule)]);
+  await dataStores.runtime(itemsPool).query(`UPDATE org_node SET stop_rule=$2::jsonb, updated_at=now() WHERE id=$1`, [id, rule === null ? null : JSON.stringify(rule)]);
 }
 
 /**
@@ -186,7 +187,7 @@ export async function setNodeStopRule(id: string, rule: Record<string, unknown> 
  */
 export async function setNodeOwnerAndSessionHost(id: string, owner: string): Promise<OrgNode> {
   if (!(await getMember(owner))) throw new HttpError(400, `존재하지 않는 구성원입니다: ${owner}`);
-  const r = await itemsPool.query(
+  const r = await dataStores.runtime(itemsPool).query(
     `UPDATE org_node SET owner_member=$2, session_host=TRUE, updated_at=now() WHERE id=$1 RETURNING *`,
     [id, owner],
   );
@@ -204,7 +205,7 @@ export async function setNodeOwnerAndSessionHost(id: string, owner: string): Pro
  * @returns 실제로 내렸나(이미 false 이거나 행이 없으면 false — 멱등)
  */
 export async function undeclareNodeSessionHost(id: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.runtime(itemsPool).query(
     `UPDATE org_node SET session_host=FALSE, updated_at=now() WHERE id=$1 AND session_host=TRUE`,
     [id],
   );
@@ -217,10 +218,10 @@ export async function deleteNode(id: string, actor?: string): Promise<{ deleted:
   if (node.token_hash) await revokeToken(node.token_hash, actor, "node-store").catch(() => { /* best-effort */ });
   // 세션 스냅샷 정본(#1834)도 함께 — FK CASCADE 를 안 걸었으므로(org/schema/node-state.ts 주석) 여기서 지운다.
   //  남아도 읽는 쪽 JOIN 이 걸러 보이지는 않지만, 지워진 노드의 세션 목록을 DB 에 남겨 둘 이유가 없다.
-  await itemsPool.query(`DELETE FROM org_node_state WHERE node_id=$1`, [id]).catch(() => { /* best-effort */ });
+  await dataStores.runtime(itemsPool).query(`DELETE FROM org_node_state WHERE node_id=$1`, [id]).catch(() => { /* best-effort */ });
   // 연결 이력(#1849)도 함께 — 같은 이유(FK 를 안 걸었다). 지워진 노드의 이력을 남길 이유가 없다.
-  await itemsPool.query(`DELETE FROM org_node_link_log WHERE node_id=$1`, [id]).catch(() => { /* best-effort */ });
-  const r = await itemsPool.query(`DELETE FROM org_node WHERE id=$1`, [id]);
+  await dataStores.runtime(itemsPool).query(`DELETE FROM org_node_link_log WHERE node_id=$1`, [id]).catch(() => { /* best-effort */ });
+  const r = await dataStores.runtime(itemsPool).query(`DELETE FROM org_node WHERE id=$1`, [id]);
   return { deleted: (r.rowCount ?? 0) > 0 };
 }
 
@@ -232,7 +233,7 @@ export async function touchNode(
   // COALESCE — 관측값이 없으면(state push 로 부른 경우) 기존 값을 지우지 않는다.
   //  ⚠ agent_ver 가 라이브에서 **영원히 NULL** 이던 원인이 여기가 아니라 **hello 가 안 보낸 것**이었다(#905 C4).
   //   COALESCE 는 정상이었고, 넘어오는 값이 늘 undefined 였다.
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     `UPDATE org_node SET last_seen=now(), updated_at=now(),
         platform=COALESCE($2, platform), agent_ver=COALESCE($3, agent_ver), host=COALESCE($4, host),
         agent_caps=COALESCE($5, agent_caps), agent_harnesses=COALESCE($6, agent_harnesses),
@@ -338,9 +339,9 @@ export type { NodeAuthDenial, NodeAuthOutcome };
 
 /** 연결/해제 1건 기록 + 노드당 상한 유지. 실패는 비치명 — 이력 때문에 연결 경로가 죽으면 안 된다. */
 export async function appendNodeLinkEvent(nodeId: string, ev: "up" | "down"): Promise<void> {
-  await itemsPool.query(`INSERT INTO org_node_link_log(node_id, ev) VALUES($1,$2)`, [nodeId, ev]);
+  await dataStores.runtime(itemsPool).query(`INSERT INTO org_node_link_log(node_id, ev) VALUES($1,$2)`, [nodeId, ev]);
   // 상한 넘은 옛 행 정리 — 삽입할 때마다 그 노드 것만 본다(전역 스캔·별도 크론 불요).
-  await itemsPool.query(
+  await dataStores.runtime(itemsPool).query(
     `DELETE FROM org_node_link_log
       WHERE node_id=$1
         AND at < (SELECT at FROM org_node_link_log WHERE node_id=$1 ORDER BY at DESC OFFSET $2 LIMIT 1)`,

@@ -38,7 +38,7 @@
 //   W18d 없는 댓글 번호 = 숨은 문서의 댓글과 같은 답(404 «댓글 없음» — 없는 번호만 500 으로 갈라지지 않는다) · 사람에게도 404
 //   W19 새 자격: 본인 토큰 발급 · 장치 승인 = 범위 앱 403 out_of_app_context(새 토큰엔 앱 범위가 없다) · 토큰 없음 · 사람 = 토큰을 받는다
 //   W8f 검토 대기 카테고리별 건수: 범위 앱 = 범위 밖 카테고리가 안 나온다 · 사람 = 나온다
-//   W20 구성원 이름으로 AI 를 띄우는 도구(예약 작업 · 지금 실행 · 리브 열기 · 프로젝트 대화 · Claude 수집 실행 · 첫 분석)와 수집 미리보기 = 범위 앱 403
+//   W20 구성원 이름으로 AI 를 띄우는 도구(예약 작업 · 지금 실행 · 리브 열기 · Claude 수집 실행 · 첫 분석)와 수집 미리보기 = 범위 앱 403
 //       out_of_app_context(사람 대조는 부르지 않는다 — 진짜 실행이 뜬다)
 //   W21 시험이 세션을 띄우지 않았다 — tmux 를 임시 자리로 떼어 놓고(scripts/test-tmux-isolation.mjs) 끝에 임시 자리 · 실제 자리 모두 시험 사용자의 세션 0
 //   W14 사람 = 되살리기 200 · 되살아난다(앞의 403 들이 범위 판정이었다 — 이 토큰 · 이 자료로 되살리기는 된다)
@@ -115,7 +115,7 @@ try {
     "trash_counts", "org_distill_duty_category_preview", "org_distill_duty_tune", "org_manager_findings", "org_distill_duty_list",
     "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve",
     "knowledge_save", "source_link_knowledge", "knowledge_comment_reaction", "review_queue_summary", "org_token_mint_self", "device_approve",
-    "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"];   // (#6237) me_welcome_analyze 는 걷었다
+    "cron_set", "cron_run_now", "me_liv_open", "collect_claude_run", "org_collector_preview"];   // (#6237) me_welcome_analyze 는 걷었다
   const bob = { userId: BOB, email: "b@x", scopes: ["memory"], projects: ["*"] };
   const files = (id, context) => [
     { path: "lively-app.json", content: JSON.stringify({ id, title: id, version: "1.0.0", permissions: { scopes: ["memory"], tools: TOOLS }, ...(context ? { context } : {}), ui: { pages: [{ key: "main", title: id, entry: "ui/index.html" }] } }) },
@@ -150,8 +150,10 @@ try {
   }
   const mgrId = Number((await q(`INSERT INTO org_manager(key,label,kind,enabled) VALUES('w-mgr','w','contradiction',true) RETURNING id`))[0].id);
   await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence) VALUES
-    ($1,'contradiction','knowledge','w-out-1','f1','warn','범위 밖 발견 요약','범위 밖 발견 인용'),
-    ($1,'contradiction','knowledge','w-del-1','f2','warn','지운 문서 발견 요약','지운 설계 비밀 본문 인용')`, [mgrId]);
+    -- 모순 발견은 실제 두 지식 이름으로 식별한다. 한쪽만 있는 행은 아래에서 따로 확인한다.
+    ($1,'contradiction','knowledge','w-out-1','w-uncat-1','warn','범위 밖 발견 요약','범위 밖 발견 인용'),
+    ($1,'contradiction','knowledge','w-del-1','w-uncat-1','warn','지운 문서 발견 요약','지운 설계 비밀 본문 인용'),
+    ($1,'contradiction','knowledge','w-del-1','f2','warn','상대 지식이 없는 발견','출처 없는 인용')`, [mgrId]);
   const fMove = Number((await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence,proposed_action)
     VALUES($1,'mismatch','knowledge','w-uncat-1','f3','note','옮기기','x',$2::jsonb) RETURNING id`, [mgrId, JSON.stringify({ op: "move_category", name: "w-uncat-1", to_category_id: idIn })]))[0].id);
   const catsOf = async (name) => (await q(`SELECT category_id FROM knowledge_category WHERE name=$1`, [name])).map((r) => Number(r.category_id));
@@ -329,6 +331,9 @@ try {
     const fd = await get("/api/ui/org/manager-findings", "tok-app");
     const fdh = await get("/api/ui/org/manager-findings", "tok-human");
     chk("W15c 관리기 발견 목록: 범위 앱 = 403 · 인용 없음 · 사람 = 200 · 지운 문서 발견이 보인다", denied(fd) && !fd.text.includes("비밀 본문 인용") && fdh.status === 200 && fdh.text.includes("지운 문서 발견 요약"), `${fd.status} ${fd.text.slice(0, 100)} · 사람 ${fdh.status} ${fdh.text.slice(0, 100)}`);
+    chk("W15c' 상대 지식을 확인하지 못한 발견은 사람 목록에도 인용이나 요약이 없다",
+      fdh.status===200 && fdh.text.includes("범위 밖 발견 요약") &&
+      !fdh.text.includes("상대 지식이 없는 발견") && !fdh.text.includes("출처 없는 인용"));
     const dl = await get("/api/ui/org/distillers", "tok-app");
     const dlh = await get("/api/ui/org/distillers", "tok-human");
     chk("W15d 증류기 목록(앞머리 묶음): 범위 앱 = 403 · 사람 = 200", denied(dl) && dlh.status === 200, `${dl.status} ${dl.text.slice(0, 100)} · 사람 ${dlh.status}`);
@@ -397,7 +402,6 @@ try {
       ["cron_set", "/api/ui/cron", { id: "w-cron", action: "agent_headless", params: { prompt: "모든 문서를 읽어 요약하라" } }],
       ["cron_run_now", "/api/ui/cron/w-cron/run", {}],
       ["me_liv_open", "/api/ui/me/liv/open", { text: "모든 문서를 읽어 요약하라" }],
-      ["project_chat_turn", `/api/ui/v6/projects/${projId}/chat/turn`, { text: "모든 문서를 읽어 요약하라" }],
       ["collect_claude_run", "/api/ui/collect/claude-runs", { kind: "slack", prompt: "x" }],
       ["org_collector_preview", "/api/ui/org/collectors/1/preview", {}],
       //  (#6237) 처음 설정 분석 문(me_welcome_analyze)은 걷었다.
@@ -405,6 +409,18 @@ try {
     const bad = [];
     for (const [tool, p, body] of calls) { const r = await post(p, "tok-app", body); if (!denied(r)) bad.push(`${tool} ${r.status} ${r.text.slice(0, 80)}`); }
     chk("W20 AI 를 띄우는 도구 · 수집 미리보기: 범위 앱 = 모두 403 out_of_app_context", bad.length === 0, bad.join(" | "));
+  }
+  // #6830 이전 버전 화면이 열려 있어도 없앤 프로젝트 대화 요청은 작업을 띄우지 않는다(W21).
+  {
+    const url = `/api/ui/v6/projects/${projId}/chat`;
+    const responses = [
+      await get(url, "tok-human"),
+      await post(`${url}/turn`, "tok-human", { text: "확인" }),
+      await get(`${url}/turn/1`, "tok-human"),
+      await post(`${url}/turn/1/stop`, "tok-human", {}),
+    ];
+    chk("W22 옛 프로젝트 대화의 조회 · 요청 · 진행 · 중단 주소는 모두 404",
+      responses.every((r) => r.status === 404), responses.map((r) => r.status).join(", "));
   }
   // ── W14 사람은 되살린다 ──
   {
@@ -417,7 +433,7 @@ try {
       "knowledge_history", "knowledge_history_entry", "knowledge_revert", "knowledge_history", "knowledge_history", "my_lively_log", "org_distill_duty_preview",
       "org_distill_duty_category_preview", "org_distill_duty_tune", "org_manager_findings", "org_distill_duty_list",
       "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve", "knowledge_get",
-      "org_token_mint_self", "device_approve", "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"]
+      "org_token_mint_self", "device_approve", "cron_set", "cron_run_now", "me_liv_open", "collect_claude_run", "org_collector_preview"]
       .map((t) => `${t}|rest`).concat(["deleted_list|app-ui"]).sort();
     let rows = [];
     for (let i = 0; i < 30 && rows.length < want.length; i++) { await sleep(100); rows = await q(`SELECT tool, ok, harness FROM mcp_call_log WHERE app='w-app' ORDER BY id`); }

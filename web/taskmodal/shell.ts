@@ -9,6 +9,8 @@ import { pjvFmtClock, pjvtmSafeUrl } from './util.js';
 import { pjvtmAssigneeField, pjvtmCustomFields, pjvtmDatesField, pjvtmFieldRow, pjvtmPriorityField, pjvtmStatusField, pjvtmTimeField } from './fields.js';
 import { pjvtmTagsField } from './tags.js';
 import { PJV_LINK_TYPE, pjvtmChecklists, pjvtmLinkPop } from './blocks.js';
+import { taskWorkResults } from './work-results.js';
+import { agentReview } from '../agent-review.js';
 import { pjvtmAttachments, pjvtmPasteImage } from './attachments.js';
 import { pjvtmSide } from './activity.js';
 import { touchText } from '../lib/touch-only.js';
@@ -131,7 +133,9 @@ function pjvOpenTaskModal(taskId, pageReload) {
     if (pb) { pb._cancel && pb._cancel(); return; } // 붙여넣기 다이얼로그가 떠 있으면 그것부터 닫기
     // 본문 블록 에디터의 팝업(슬래시·전환·링크·블록메뉴·멘션) 또는 오버레이가 떠 있으면 Esc 는 그쪽이 처리 — 모달은 유지.
     if (document.querySelector('.be-slash, .be-turnpop, .be-linkpop, .be-blockmenu, .be-mentionmenu, .ov-back')) return;
-    if (!document.querySelector('.pjv-pop')) closeModal();
+    // 이 Esc 는 여기서 썼다고 표시한다 — 밑에 깔린 창(허브 도구 창 · 세션 기록 창)은 버블 단계에서 defaultPrevented 를 보고 비켜 준다.
+    //  표시가 없으면 그 창들의 «위에 태스크 창이 떠 있나» 검사는 방금 닫혀 사라진 뒤라 통과돼, Esc 한 번에 두 창이 함께 닫혔다.
+    if (!document.querySelector('.pjv-pop')) { e.preventDefault(); closeModal(); }
   };
   // 클립보드 이미지 붙여넣기(Ctrl/⌘+V) — 이 태스크 첨부폴더로 업로드(터미널 붙여넣기와 같은 결).
   //  이미지가 있을 때만 가로채고, 텍스트 등 비-이미지 붙여넣기는 기본 동작 그대로 통과시킨다.
@@ -329,7 +333,7 @@ function pjvOpenTaskModal(taskId, pageReload) {
     // 필드 그리드(2열): 좌(상태·기간·시간추적) 우(담당자·우선순위·태그)
     main.append(el('div', { class: 'pjv-tm-fields' },
       pjvtmFieldRow('◎', '상태', pjvtmStatusField(t, refresh, d.list)),
-      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, refresh)),
+      pjvtmFieldRow('👤', '담당자', pjvtmAssigneeField(t, members, d.project?.id, refresh)),
       pjvtmFieldRow('🗓', '기간', pjvtmDatesField(t, refresh)),
       pjvtmFieldRow('⚑', '우선순위', pjvtmPriorityField(t, refresh)),
       pjvtmFieldRow('⏱', '시간 추적', pjvtmTimeField(d, t, refresh)),
@@ -349,6 +353,12 @@ function pjvOpenTaskModal(taskId, pageReload) {
 
     // 체크리스트
     main.append(pjvtmChecklists(d, t, members, refresh));
+    let results = taskWorkResults(t.id);
+    main.append(agentReview('/api/ui/v6/tasks/' + t.id + '/review', 'task', () => {
+      const fresh = taskWorkResults(t.id);
+      results.replaceWith(fresh);
+      results = fresh;
+    }), results);
     main.append(pjvtmAttachments(d, t, refresh));
 
     return main;

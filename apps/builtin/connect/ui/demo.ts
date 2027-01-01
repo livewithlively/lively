@@ -158,7 +158,7 @@ export function demoStage(plan: DemoPlan): DemoStage {
   const fit = el('div', { class: 'dm-fit', style: `aspect-ratio:${plan.w} / ${plan.h}` }, box) as HTMLElement;
   const say = el('p', { class: 'dm-say' }) as HTMLElement;
   const art0 = el('div', { class: 'dm-art', }, el('div', { class: 'dm-pic', 'aria-hidden': 'true' }, say, fit), dots) as HTMLElement;
-  const node = el('div', { class: 'dm' }, el('ol', { class: 'sr-only' }, ...plan.beats.map((b) => el('li', { text: b.sub ? `${b.say}. ${b.sub}` : b.say }))), art0) as HTMLElement;
+  const node = el('div', { class: 'dm' }, el('ol', { class: 'sr-only' }, ...plan.beats.map((b) => el('li', { say: b.sub ? `${b.say}. ${b.sub}` : b.say }))), art0) as HTMLElement;
   let run = 0, shown = '', timer: ReturnType<typeof setTimeout> | undefined;
   const scale = (): void => { const w = fit.clientWidth, h = fit.clientHeight; if (w && h) box.style.setProperty('--dm-k', String(Math.min(w / plan.w, h / plan.h, 1.3))); };
   //  창 크기뿐 아니라 아래 칸(코드 · 오류 글)이 늦게 서도 자리가 바뀐다 — 그림의 자리를 직접 본다.
@@ -187,7 +187,7 @@ export function demoStage(plan: DemoPlan): DemoStage {
     const wait = (ms: number, f: () => void): void => { timer = setTimeout(() => { if (my !== run) return; if (!node.isConnected) { stop(); return; } f(); }, ms); };
     if (i >= plan.beats.length) { shown = ''; cur.dataset.on = 'false'; wait(500, () => step(0, my)); return; }
     const b = plan.beats[i]; show(b.scene); scale();
-    say.replaceChildren(el('i', { text: String(b.step) }), el('b', { text: b.say }), el('span', { text: b.sub ?? '' }));
+    say.replaceChildren(el('i', { text: String(b.step) }), el('b', { say: b.say }), el('span', { say: b.sub ?? '' }));
     node.dataset.beat = String(i);
     Array.from(dots.children).forEach((d, n) => { (d as HTMLElement).dataset.st = n + 1 < b.step ? 'done' : n + 1 === b.step ? 'now' : ''; });
     if (!plan.light) spot.dataset.on = 'false';   // 같은 화면 안에서는 밝은 자리가 옮겨 갈 뿐 꺼졌다 켜지지 않는다

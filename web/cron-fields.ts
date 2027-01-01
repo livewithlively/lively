@@ -2,28 +2,32 @@
 //  무엇을 할 수 있고 어떤 칸이 있는지는 서버가 정한다(src/scheduler/registry.ts 의 CRON_ACTIONS). 여기는 그것을 부르는 말뿐이다.
 //  이 표에 없는 일이나 칸이 서버에 생겨도 화면에서 빠지지 않는다. 서버가 준 이름과 설명이 그대로 선다.
 export interface CronParam { name: string; label: string; kind: string; choices?: string[]; hint?: string }
-export interface CronAction { key: string; label: string; params?: CronParam[]; system?: boolean }
+export interface CronAction {
+  key: string; label: string; params?: CronParam[]; system?: boolean;
+  /** 새로 만들 수 있는 종류인가. replaced 는 다른 종류로 바뀐 까닭과 대신 쓸 것이다. */
+  creatable?: boolean; replaced?: { by: string; why: string };
+}
 
 /** 고르는 순서이기도 하다. 자주 쓰는 것이 앞이다. */
 const ACTION: Record<string, string> = {
   agent_headless: '새 세션에서 AI 작업 실행',
-  agent_inject: '항상 켜 둔 AI에게 지시 보내기',
   connector_sync: '외부 자료 가져오기',
-  distill_sources: '자료에서 지식 만들기',
+  distill_sources_headless: '자료에서 지식 만들기',
+  classify_knowledge_headless: '지식에 카테고리 붙이기',
   connector_push: '바뀐 내용을 외부 앱으로 보내기',
-  wiki_push: '위키를 노션으로 보내기',
+  wiki_push: '지식을 노션으로 보내기',
   refresh_repo: '저장소 다시 읽기',
   eval_domain_debt: '설계와 코드 비교',
   map_unmapped_headless: '분류 안 된 코드 정리',
-  bootstrap_is: '코드 분류 처음 만들기',
   project_gc: '자동 생성 프로젝트 정리',
   app_server_job: '앱의 정기 작업',
   agent_routine: '에이전트 반복 일정',
   metric_measure: '지표 계산',
-  //  아래는 라이블리가 직접 돌리는 일이다. 따로 예약해 둔 것이 있을 때만 보인다.
-  distill_sources_headless: '자료에서 지식 만들기 (새 세션)',
-  classify_knowledge: '지식에 카테고리 붙이기',
-  classify_knowledge_headless: '지식에 카테고리 붙이기 (새 세션)',
+  //  아래는 예약해 둔 것이 있을 때만 보인다. 항상 켜 둔 AI 에 지시를 넣던 종류는 새로 만들지 않고, 나머지는 라이블리가 직접 돌린다.
+  agent_inject: '항상 켜 둔 AI에게 지시 보내기',
+  distill_sources: '자료에서 지식 만들기 (항상 켜 둔 AI)',
+  classify_knowledge: '지식에 카테고리 붙이기 (항상 켜 둔 AI)',
+  bootstrap_is: '코드 분류 처음 만들기 (항상 켜 둔 AI)',
   run_managers: '지식 점검',
   refresh_all: '모든 저장소 다시 읽기',
   refresh_bases: '작업용 저장소 최신으로 맞추기',
@@ -52,6 +56,8 @@ export interface FieldWord {
   empty?: string;
   /** 숫자 칸의 단위. 있으면 숫자 칸으로 그린다. */
   unit?: string;
+  /** 숫자 칸에 적을 수 있는 가장 작은 수와 가장 큰 수. */
+  min?: number; max?: number;
   /** 비우면 실행이 반드시 실패하는 칸. 그때 알리는 말. */
   must?: string;
 }
@@ -69,10 +75,15 @@ const FIELD: Record<string, FieldWord> = {
   'classify_knowledge_headless.prompt': { name: '분류 지시', empty: '비우면 기본 지시를 씁니다', help: '분류할 지식이 없으면 실행하지 않습니다.' },
   prompt: { name: '지시 바꾸기', empty: '비우면 규칙의 지시를 그대로 씁니다', help: '적으면 정리하는 기준과 형식만 바뀝니다. 규칙이 맡은 자료의 범위는 그대로입니다.' },
   'run_managers.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '지식끼리 어긋나는지, 지식과 코드가 맞는지 AI가 판정할 때만 씁니다. 고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다.' },
-  'agent_headless.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 비우면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다. 개인 컴퓨터를 고르면 그 컴퓨터 주인의 계정으로 실행합니다.' },
+  'agent_headless.requester': { name: '누구 권한으로', empty: '저장하는 사람', help: '이 사람의 권한으로 읽고 씁니다. AI 사용량은 이 사람의 계정에서 먼저 쓰고, 한도나 로그인 때문에 멈추면 맡은 에이전트에 할당된 계정과 워크스페이스 계정으로 이어서 실행합니다.' },
   'distill_sources_headless.requester': { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 규칙에 정한 사람이 있으면 그 사람이 먼저입니다. 둘 다 없으면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
   requester: { name: '누구 계정으로', empty: '정하지 않음', help: '고른 사람의 권한으로 실행하고, AI는 그 사람의 계정과 워크스페이스 계정을 씁니다. 비우면 자료 정리 담당, 그다음은 예약을 만든 사람으로 실행합니다.' },
-  'agent_headless.agent_key': { name: '맡을 에이전트', empty: '기본 에이전트', help: '고른 에이전트의 역할과 일하는 방식으로 실행하고, 실행 기록이 그 에이전트의 화면에 남습니다. 그 에이전트를 멈추면 이 예약도 실행하지 않습니다.' },
+  'agent_headless.agent_key': { name: '맡을 에이전트', empty: '정하지 않음', must: '이 예약을 맡을 에이전트를 골라 주세요.', help: '고른 에이전트의 역할과 일하는 방식으로 실행하고, 실행 기록이 그 에이전트의 화면에 남습니다. 그 에이전트를 멈추면 이 예약도 실행하지 않습니다.' },
+  'map_unmapped_headless.agent_key': { name: '맡을 에이전트', empty: '정하지 않음', must: '이 예약을 맡을 에이전트를 골라 주세요.', help: '고른 에이전트의 역할과 일하는 방식으로 실행하고, 실행 기록이 그 에이전트의 화면에 남습니다. 권한은 [누구 계정으로]에서 고른 사람의 것입니다. 그 에이전트를 멈추면 이 예약도 실행하지 않습니다.' },
+  'agent_headless.timeout_min': { name: '시간 상한', unit: '분', min: 1, max: 360, help: '한 번 실행할 때 이 시간을 넘으면 멈추고 실패로 기록합니다. 360분까지 정할 수 있습니다. 비우면 60분입니다.' },
+  'agent_headless.active_window': { name: '실행 기간', help: '이 기간에만 정해진 때에 실행합니다. 시각은 지금 쓰는 컴퓨터의 시간대입니다. 비우면 제한하지 않습니다.' },
+  'agent_headless.exceptions': { name: '실행 제외일', empty: '예: 2027-01-01, 2027-02-06', help: '워크스페이스 시간대로 이 날짜에는 실행하지 않습니다. 쉼표로 나눠 100일까지 적습니다.' },
+  'agent_headless.daily_limit': { name: '하루 상한(회)', empty: '제한 없음', help: '최근 24시간에 이만큼 실행했으면 다음 차례를 건너뜁니다. 300회까지 정할 수 있습니다.' },
   'agent_headless.repo': { name: '코드 저장소', empty: '없음', help: '고르면 그 저장소의 코드를 받아 둔 폴더에서 시작합니다. 없으면 빈 폴더에서 시작합니다.' },
   'map_unmapped_headless.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },
   'map_unmapped.repo': { name: '저장소', empty: '정하지 않음 (context-ontology)' },
@@ -107,6 +118,24 @@ export function fieldWord(action: string, p: CronParam): FieldWord {
 }
 /** 서버가 설명에 적어 둔 기본값(«기본 7.»). 숫자 칸을 비웠을 때 무엇이 쓰이는지 보인다. */
 export const defaultOf = (p: CronParam): string => /기본 (\d+)/.exec(p.hint || '')?.[1] || '';
+
+/** 반복 예약에만 거는 칸. 일이 아니라 실행 시각과 함께 보인다. */
+export const JOB_RULES: readonly string[] = ['active_window', 'exceptions', 'daily_limit'];
+/** 기간과 날짜 목록은 화면에서 글자로 다루고 보낼 때 서버의 모양으로 되돌린다. */
+export const paramText = (p: CronParam | undefined, v: unknown): unknown =>
+  (p?.kind === 'dates' && Array.isArray(v) ? v.join(', ') : p?.kind === 'window' && v ? JSON.stringify(v) : v);
+export const paramValue = (p: CronParam | undefined, text: string): unknown =>
+  (p?.kind === 'dates' ? text.split(/[,\s]+/).filter(Boolean) : p?.kind === 'window' ? JSON.parse(text) : text);
+const isDay = (d: string): boolean => /^\d{4}-\d\d-\d\d$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d);
+/** 저장하기 전에 알리는 말. 맞으면 없다. */
+export function jobRuleIssue(params: Record<string, string>): string | null {
+  const { start, end } = params.active_window ? JSON.parse(params.active_window) : {} as { start?: string; end?: string };
+  if (start && end && Date.parse(start) >= Date.parse(end)) return '실행 기간의 종료는 시작보다 늦어야 합니다.';
+  const days = (params.exceptions || '').split(/[,\s]+/).filter(Boolean);
+  if (days.length > 100 || new Set(days).size !== days.length || !days.every(isDay)) return '실행 제외일의 날짜를 확인해 주세요. 예: 2027-01-01, 2027-02-06';
+  const limit = params.daily_limit;
+  return limit && !(/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= 300) ? '하루 상한은 1회에서 300회 사이로 적어 주세요.' : null;
+}
 
 /** 값을 부르는 말. 모르는 값은 그대로 보인다. */
 const CHOICE: Record<string, Record<string, string>> = {

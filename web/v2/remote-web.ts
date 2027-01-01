@@ -10,7 +10,7 @@
 //   그려진다(격리 리뷰 blocking — 실측 재현). 옛 것은 닫을 때 남은 입력을 **옛 세션으로** 마저 보낸다(거기서 친 글이다).
 //  ⚠ 글은 숨긴 입력칸(sink)으로 받는다 — 칸(div)은 편집할 수 없어 한글 조합(IME)이 아예 안 일어난다. 조합이 끝난 글 ·
 //   붙여넣기 · 보통 글자는 그 입력칸의 input/composition/paste 사건으로 모아 보내고, 특수 키만 keydown 에서 보낸다.
-import { api, el, toast } from '../core.js';
+import { api, el, sayInto, sayPlain, toast } from '../core.js';
 import { WEB_OPEN_EVT, pnIcon } from './panes-kit.js';
 import { sessionOfKey, tabNoOfKey } from './browser-tabs.js';
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
@@ -199,14 +199,14 @@ function makeRemote(ctx: PartCtx, lost: () => void): Remote {
       stuck: '데스크톱 앱 화면을 가져오지 못했습니다. 데스크톱 앱 창이 가려져 있거나, 그 컴퓨터의 화면이 꺼졌거나 잠자기 상태일 수 있습니다. 잠시 뒤 자동으로 다시 시도합니다.',
       error: text || '데스크톱 앱 화면을 받지 못했습니다. 잠시 뒤 자동으로 다시 시도합니다.',
     };
-    msg.textContent = say[s];
+    sayInto(msg, say[s]);
     //  빈 탭 · 멈춤은 그림 위에 덮어 알린다. 불러오는 중 · 오류는 받아 둔 그림이 없을 때만 덮는다(있으면 그림을 두고 아래 줄에 적는다).
     msg.hidden = !(s === 'empty' || s === 'paused' || ((s === 'connecting' || s === 'stuck' || s === 'error') && !lastData));
     //  거절 알림은 따라오는 동안(3초까지) 남긴다 — 다음 그림 · 동작 응답이 곧바로 기본 안내로 덮어 0.1~0.5초만 보였다(격리 리뷰 4차).
     sayNote(s === 'stuck' || s === 'error' ? say[s] : refusing() ? refuseText() : NOTE);
   }
   /** 아래 줄 — 두 줄까지만 보인다(CSS). 길면 그림 칸이 줄어 같은 휠이 더 멀리 갔다 — 전문은 title 로. */
-  function sayNote(t: string): void { note.textContent = t; note.title = t; }
+  function sayNote(t: string): void { sayInto(note, t); note.title = sayPlain(t); }
   /** 주소줄 · 칸 탭 이름 — paint 만 부른다(닫힌 뒤 · 늦게 온 응답은 거기서 이미 걸렀다: 칸 탭 이름은 이제 다른 화면의 것이다). */
   function syncAddr(r: any): void {
     const u = String(r?.url || '');

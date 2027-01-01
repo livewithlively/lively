@@ -2,9 +2,11 @@
 //  화면을 안 보고 있으면 그냥 지나갔고, 나중에 "무슨 알림이 왔었지"를 물을 데가 없었다. 그래서 저장한다.
 //
 // 판정·정규화는 src/apps/notify-policy.ts(순수)가 하고, 여기는 저장·조회만 한다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
-import { itemsPool } from "../../db/client.js";
-import { INBOX_HIDDEN_KINDS, type NotifyScope } from "../../apps/notify-policy.js";
+import { IDENTITY_GLOBAL_DEFAULT_EXPR, TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
+import { itemsPool, withTx, type Db } from "../../db/client.js";
+import { INBOX_HIDDEN_KINDS, shouldSuppressDuplicate, type NotifyScope } from "../../apps/notify-policy.js";
 
 export interface AppNotificationRow {
   id: string;
@@ -46,12 +48,22 @@ function scopeWhere(scope: NotifyScope, params: unknown[], col = "kind"): string
 //  actor 의 이름은 화면 규칙(web/lib/person-name.ts)과 같은 판정으로 붙인다 — 닉네임을 쓰기로 켠 사람만 닉네임.
 const ACTOR_NAME_SQL = `CASE WHEN m.use_nickname = TRUE AND COALESCE(m.nickname,'') <> '' THEN m.nickname ELSE m.display_name END AS actor_name`;
 
+// 같은 구성원 번호가 여러 웍스에 있더라도 한 번만 붙인다. getMember와 같이 지금 웍스를 우선하고
+// 자체 설치에서 신원 명부를 공유하는 경우에만 전역 행을 대신 쓴다.
+export function notificationActorJoin(actor: "n.actor" | "c.author"): string {
+  return `LEFT JOIN LATERAL (
+      SELECT display_name, nickname, use_nickname FROM org_member
+       WHERE id = ${actor} AND tenant_id IN (${TENANT_DEFAULT_EXPR}, ${IDENTITY_GLOBAL_DEFAULT_EXPR})
+       ORDER BY (tenant_id = ${TENANT_DEFAULT_EXPR}) DESC LIMIT 1
+    ) m ON true`;
+}
+
 /**
  * 같은 (앱·멤버·dedupe_key) 의 **가장 최근 발송 시각**(ms). 없으면 null.
  * 중복 억제 판정(shouldSuppressDuplicate)의 입력이다 — 판정 자체는 순수 모듈이 한다.
  */
-export async function lastSentAtMs(appId: string, memberId: string, dedupeKey: string): Promise<number | null> {
-  const r = await itemsPool.query(
+export async function lastSentAtMs(appId: string, memberId: string, dedupeKey: string, db: Db = itemsPool): Promise<number | null> {
+  const r = await db.query(
     `SELECT created_at FROM org_app_notification
       WHERE app_id=$1 AND member_id=$2 AND dedupe_key=$3
       ORDER BY created_at DESC LIMIT 1`,
@@ -59,21 +71,56 @@ export async function lastSentAtMs(appId: string, memberId: string, dedupeKey: s
   );
   const at = r.rows[0]?.created_at;
   if (!at) return null;
-  const ms = new Date(String(at)).getTime();
+  const ms = at instanceof Date ? at.getTime() : new Date(String(at)).getTime();
   return Number.isFinite(ms) ? ms : null;
 }
 
-export async function insertNotification(input: {
+interface NotificationInput {
   appId: string; memberId: string; title: string; body: string | null; href: string | null; dedupeKey: string | null;
   kind?: string; actor?: string | null;
-}): Promise<AppNotificationRow> {
-  const id = crypto.randomUUID();
-  const r = await itemsPool.query(
-    `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [id, input.appId, input.memberId, input.title, input.body, input.href, input.dedupeKey, input.kind || "app", input.actor ?? null],
-  );
-  return row(r.rows[0] as Record<string, unknown>);
+}
+
+async function insertRow(db: Db, input: NotificationInput, eventId: string | null): Promise<AppNotificationRow | null> {
+  // 사건 번호가 없는 기존 발송은 새 열이 생기기 전의 배포 중에도 그대로 작동한다.
+  const values = [crypto.randomUUID(), input.appId, input.memberId, input.title, input.body, input.href,
+    input.dedupeKey, input.kind || "app", input.actor ?? null];
+  const r = eventId === null
+    ? await dataStores.notifications(db).query(
+      `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, values)
+    : await dataStores.notifications(db).query(
+      `INSERT INTO org_app_notification(id, app_id, member_id, title, body, href, dedupe_key, kind, actor, event_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       ON CONFLICT (tenant_id, app_id, member_id, kind, event_id) WHERE event_id IS NOT NULL DO NOTHING
+       RETURNING *`, [...values, eventId]);
+  return r.rows[0] ? row(r.rows[0] as Record<string, unknown>) : null;
+}
+
+export async function insertNotification(input: NotificationInput): Promise<AppNotificationRow> {
+  const saved = await insertRow(itemsPool, input, null);
+  if (!saved) throw new Error("알림을 저장하지 못했습니다.");
+  return saved;
+}
+
+/**
+ * 사건 번호는 이력이 남아 있는 동안 DB의 고유 인덱스가 지킨다. 상태 알림의 짧은 억제 시간은
+ * 앱·사람·키가 같을 때만 조회와 저장을 한 트랜잭션에 묶는다. 두 검사를 모두 통과해야 저장한다.
+ */
+export async function insertNotificationOnce(
+  input: NotificationInput & { eventId: string | null; now?: number; cooldownMs?: number },
+): Promise<AppNotificationRow | null> {
+  const { appId, memberId, dedupeKey, eventId } = input;
+  if (!dedupeKey) return insertRow(itemsPool, input, eventId);
+  return withTx(async db => {
+    await db.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array(
+         current_setting('app.tenant_id', true), $1::text, $2::text, $3::text)::text, 0))`,
+      [appId, memberId, dedupeKey],
+    );
+    const last = await lastSentAtMs(appId, memberId, dedupeKey, db);
+    if (shouldSuppressDuplicate(dedupeKey, last, input.now ?? Date.now(), input.cooldownMs)) return null;
+    return insertRow(db, input, eventId);
+  });
 }
 
 /**
@@ -90,7 +137,7 @@ export async function listNotifications(memberId: string, opts: { limit?: number
   const r = await itemsPool.query(
     `SELECT n.*, ${ACTOR_NAME_SQL}
        FROM org_app_notification n
-       LEFT JOIN org_member m ON m.id = n.actor
+       ${notificationActorJoin("n.actor")}
       WHERE ${where.join(" AND ")}
       ORDER BY n.created_at DESC LIMIT ${limit}`,
     params,
@@ -115,20 +162,20 @@ export async function unreadCount(memberId: string, opts: { scope?: NotifyScope 
 export async function markRead(memberId: string, ids?: readonly string[], opts: { scope?: NotifyScope } = {}): Promise<number> {
   if (ids && ids.length === 0) return 0;
   if (ids) {
-    const r = await itemsPool.query(
+    const r = await dataStores.notifications(itemsPool).query(
       `UPDATE org_app_notification SET read_at=now()
         WHERE member_id=$1 AND read_at IS NULL AND id = ANY($2::text[])`, [memberId, [...ids]]);
     return r.rowCount ?? 0;
   }
   const params: unknown[] = [memberId];
   const sw = scopeWhere(opts.scope ?? "inbox", params);
-  const r = await itemsPool.query(
+  const r = await dataStores.notifications(itemsPool).query(
     `UPDATE org_app_notification SET read_at=now() WHERE member_id=$1 AND read_at IS NULL AND ${sw}`, params);
   return r.rowCount ?? 0;
 }
 
 /** 앱을 지울 때 그 앱이 남긴 알림도 회수한다(설치 파이프라인의 역순 보상과 같은 결). */
 export async function deleteNotificationsForApp(appId: string): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_notification WHERE app_id=$1`, [appId]);
+  const r = await dataStores.notifications(itemsPool).query(`DELETE FROM org_app_notification WHERE app_id=$1`, [appId]);
   return r.rowCount ?? 0;
 }

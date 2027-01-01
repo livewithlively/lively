@@ -1,5 +1,6 @@
 // #6759 — 앱 화면을 불러오는 파일(web/app-ui.ts)과 앱 화면 빌드(app-ui-build.mjs)의 약속.
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +20,7 @@ const SCREENS = /const SCREENS = \[([^\]]*)\]/.exec(readFileSync(path.join(root,
 const PLAIN = "export const mount = () => () => {};";   // 화면만 있는 앱
 const STUB = {
   "./app-kit.js": "",
-  "./app-shell.js": "",
+  "./lib/state.js": "export const state = { get me() { return globalThis.T.me; } };",
   "./lib/widgets.js": "export const errorNote = (e, lead) => lead + ': ' + e.message;",
   "./v2/welcome-film.js": "export const FILMS = ['영상'], openWelcomeFilm = () => {};",
 };
@@ -40,8 +41,8 @@ const rootEl = () => ({ kids: [], get firstChild() { return this.kids[0] ?? null
 const at = (route) => ({ route: () => route, classic: false });
 let T, styles, focus;
 beforeEach(() => {
-  T = globalThis.T = { gate: Promise.resolve(), fail: false, mounts: [], offs: 0, starts: 0,
-    mount(el, lively) { T.shell = lively.shell; T.mounts.push(lively.shell.route()); el.replaceChildren({ app: T.mounts.length }); return () => { T.offs++; }; } };
+  T = globalThis.T = { gate: Promise.resolve(), fail: false, mounts: [], offs: 0, starts: 0, me: { developer_preview: true },
+    mount(el, lively) { T.app = lively.app; T.shell = lively.shell; T.mounts.push(lively.shell.route()); el.replaceChildren({ app: T.mounts.length }); return () => { T.offs++; }; } };
   styles = [];
   globalThis.requestIdleCallback = (f) => queueMicrotask(f);
   focus = [];
@@ -59,6 +60,37 @@ test("앱을 열면 그 앱의 화면과 스타일을 같은 ?v= 로 받고 지�
   assert.deepEqual([T.shell.films.list, typeof T.shell.films.open], [["영상"], "function"]);   // 사용 가이드가 다시 보는 문을 세우는 영상
   assert.match(T.from, /\/apps\/learn\/ui\/main\.js\?v=abc$/);
   assert.match(styles.join(), /\/apps\/learn\/ui\/main\.css\?v=abc$/);
+});
+
+test("컴퍼니 브레인·프로젝트·대시보드는 설치 앱의 입구에서 원래 화면을 연다", async () => {
+  const ids = ["company-brain", "projects", "dashboard"];
+  const ui = await loader(Object.fromEntries(ids.map(id => [id, APP])));
+  T.me = { product_apps: ids.map(id => ({ id, enabled: true, modules: {} })) };
+  const el = rootEl();
+  for (const [i, route] of ["#/knowledge?cat=1", "#/projects2/t/12", "#/dashboard?tour=1"].entries()) {
+    await ui.openAppScreen(el, ids[i], at(route), () => true);
+    assert.equal(T.app, ids[i]);
+    assert.equal(T.mounts[i], route);
+    assert.ok(T.from.endsWith("/apps/" + ids[i] + "/ui/main.js?v=abc"));
+  }
+});
+
+test("비동기 화면이 준비되기 전에 나가면 뒤늦은 응답이 다음 앱을 덮지 않는다", async () => {
+  const ui = await loader({ projects: "export async function mount(...args) { globalThis.T.entered(); await globalThis.T.gate; return globalThis.T.mount(...args); }" });
+  const el = rootEl();
+  let release;
+  T.gate = new Promise(resolve => { release = resolve; });
+  const entered = new Promise(resolve => { T.entered = resolve; });
+  let current = true;
+  const opening = ui.openAppScreen(el, "projects", at("#/projects2/p/12"), () => current);
+  await entered;
+  current = false;
+  el.replaceChildren("다음 앱");
+  release();
+  await opening;
+  assert.deepEqual(el.kids, ["다음 앱"]);
+  assert.equal(T.offs, 1);
+  assert.equal(ui.appScreenUp(el, "projects"), false);
 });
 
 test("받는 사이 칸이 다른 화면의 것이 됐으면 덮지 않는다", async () => {
@@ -160,15 +192,25 @@ test("셸은 새 판을 받을 때와 다시 읽은 뒤에 알리고, 지난 세
   for (const [id, draw] of [["archive", "renderPast"], ["trash", "renderTrash"]]) {
     const { outputFiles } = await build({ entryPoints: [path.join(root, `apps/builtin/${id}/ui/main.ts`)], bundle: true, format: "esm", write: false,
       plugins: [{ name: "stub", setup(b) {
+        b.onResolve({ filter: /^@lively\/shell$/ }, () => ({ path: path.join(root, "web/lib/proj-none.ts") }));
         b.onResolve({ filter: /^\.\/(app\.js|.*\.css)$/ }, (a) => ({ path: a.path, namespace: "stub" }));
-        b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: a.path === "./app.js" ? `export const ${draw} = (host, data) => { globalThis.T.drawn.push(data); };` : "", loader: "js" }));
+        b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: a.path === "./app.js" ? `export const ${draw} = (host, data, refresh, option) => { globalThis.T.drawn.push(data); globalThis.T.options.push(option); };` : "", loader: "js" }));
       } }] });
     const { mount } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
-    let now = "첫 판"; const hear = new Set(); T.drawn = [];
-    const off = mount({}, { app: id, shell: { desk: { data: () => now, onData: (f) => { hear.add(f); return () => hear.delete(f); }, refresh() {}, aside: {} } } });
+    const host = new EventTarget(), hear = new Set();
+    let now = "첫 판", route = "#/" + id;
+    T.drawn = []; T.options = [];
+    const off = mount(host, { app: id, shell: { route: () => route,
+      desk: { data: () => now, onData: (f) => { hear.add(f); return () => hear.delete(f); }, refresh() {}, aside: {} } } });
+    if (id === "trash") {
+      assert.equal(getEventListeners(host, "trash-tab").length, 1);
+      route = "#/trash?tab=src";
+    }
     now = "다음 판"; for (const f of hear) f();
     assert.deepEqual(T.drawn, ["첫 판", "다음 판"], id);
+    if (id === "trash") assert.deepEqual(T.options, [undefined, "src"], "기존 휴지통과 원본 앱에서 지정한 탭을 구분한다");
     off(); assert.equal(hear.size, 0, id);
+    assert.equal(getEventListeners(host, "trash-tab").length, 0, id);
   }
 });
 
@@ -189,6 +231,37 @@ test("창 이름은 앱을 받기 전엔 모른다고 하고, 받으면 알린�
   assert.equal(ui.appScreenTitle("learn", "#/learn"), null);
   await told;
   assert.equal(ui.appScreenTitle("learn", "#/learn"), "창 #/learn");
+});
+
+test("제품이 꺼진 화면과 승인되지 않은 개발 미리보기는 파일·속성·도구를 요청하지 않는다", async () => {
+  T.me = { developer_preview: false, product_apps: [
+    { id: "company-brain", enabled: true, modules: { distill: false, sources: true, taxonomy: false } },
+    { id: "projects", enabled: true, modules: { agile: true } },
+    { id: "agent-record", enabled: true, modules: { archive: true, automation: true } },
+    { id: "browser", enabled: true, modules: { passwords: false } },
+    { id: "builder", enabled: false, modules: {} },
+  ] };
+  const ui = await loader({ sources: APP, agile: APP, archive: APP, trash: APP });
+  await ui.warmAppScreens();
+  const warmed = styles.map(s => /\/apps\/([^/]+)\//.exec(s)[1]);
+  assert.deepEqual(warmed.sort(), ["agent-record", "agile", "archive", "automation", "company-brain", "projects", "sources", "trash"]);
+  const before = styles.length;
+  assert.equal(ui.appScreenTitle("builder", "#/builder"), null);
+  await ui.openAppScreen(rootEl(), "passwords", at("#/passwords"), () => true);
+  await assert.rejects(ui.askAppUi("confirmDistillRun", "x"));
+  assert.equal(styles.length, before);
+  // 암호 관리의 켬·끔은 웹 브라우저와 별개다.
+  ui.put("passwords", APP);
+  Object.assign(T.me.product_apps.find(a => a.id === "browser"), { enabled: false, modules: { passwords: true } });
+  await ui.openAppScreen(rootEl(), "passwords", at("#/passwords"), () => true);
+  assert.equal(T.app, "browser");
+  for (const [id, route, owner] of [
+    ["sources", "#/sources", "company-brain"], ["agile", "#/agile", "projects"],
+    ["archive", "#/archive", "agent-record"], ["trash", "#/trash?app=projects&tab=proj", "projects"],
+  ]) {
+    await ui.openAppScreen(rootEl(), id, at(route), () => true);
+    assert.equal(T.app, owner);
+  }
 });
 
 test("미리 받아 두면 열 때 더 받지 않고, 받지 못해도 셸로 던지지 않으며 열 때 다시 받는다", async () => {

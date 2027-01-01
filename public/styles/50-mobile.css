@@ -58,7 +58,7 @@
     --phone-mint-light-ink: #087B65;
     --phone-mint-stroke: #0C9477;
     --phone-mint-badge: color-mix(in srgb, var(--mint) 38%, var(--bg));
-    --phone-mint-dark-ink: #6BE3C2;
+    --phone-mint-dark-ink: #74F2D0;
     --phone-mint-ink: var(--phone-mint-light-ink);
     --phone-mint-ink-alt: color-mix(in srgb, var(--phone-mint-ink) 65%, var(--ink));
     --phone-mint-soft: color-mix(in srgb, var(--mint) 52%, var(--bg));
@@ -90,11 +90,19 @@
   html:root[data-theme="dark"] {
     --phone-mint-ink: var(--phone-mint-dark-ink);
     --phone-mint-stroke: var(--mint);
+    --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+    --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+    --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+    --phone-mint-panel: #0B6B62;
   }
   @media (prefers-color-scheme: dark) {
     html:root:not([data-theme]) {
       --phone-mint-ink: var(--phone-mint-dark-ink);
       --phone-mint-stroke: var(--mint);
+      --phone-mint-wash: color-mix(in oklab, var(--mint) 8%, var(--bg));
+      --phone-mint-tint: color-mix(in oklab, var(--mint) 14%, var(--bg));
+      --phone-mint-selection: color-mix(in oklab, var(--mint) 20%, var(--bg));
+      --phone-mint-panel: #0B6B62;
     }
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
@@ -597,6 +605,9 @@
   .pjv-proj-card .pjv-list-head-main { flex: 1 1 auto; flex-wrap: wrap; row-gap: 3px; }
   .pjv-proj-card .pjv-list-head-main .pjv-tgroup-label { white-space: normal; overflow-wrap: anywhere; flex: 1 1 55%; min-width: 0; line-height: 1.3; }
   .pjv-proj-card .pjv-list-box > .pjv-tgroup-body { padding: 0 4px; }
+}
+/* 목록과 나란히 서는 펼친 화면 · 태블릿 세로(900 까지)도 같은 목록이다 — 네 칸을 가로로 세우면 칸이 120px 라 글이 세 글자에서 잘리고 자동 작업 칸이 카드를 덮었다. */
+@media (max-width: 900px) {
   /* 수집 · 증류 — 흐름 지도를 한 화면에 드는 세로 목록으로(#6920). 저장되는 곳은 카드 한 줄, 그 사이의 자동 작업은 선 위의 한 줄이다.
      자료 갈래와 최근 지식은 그 카드를 누르면 나오는 화면에 있어 여기서는 뺀다. */
   .cxm-cap > .cxm-cap-more { display: none; }
@@ -626,18 +637,24 @@
   .cxm-mc-n { color: var(--ink); font-size: 14px; }
   .cxm-mc-ic, .cxm-mc-s, .cxm-mc-hint, .cxm-mc-e > .cxm-dot { display: none; }
   .cxm-mc-p { order: 2; height: auto; margin-left: auto; padding: 0; background: none; font-size: 13px; }
-  .cxm-mc-p.is-ok { color: var(--phone-mint-ink); }
+  .cxm-mc-p.is-ok { color: var(--phone-mint-ink, var(--mint-deep)); }
   .cxm-mc-p.is-warn { color: var(--warn-ink); }
   .cxm-mc-p.is-dn { color: var(--muted); }
   .cxm-mc-e { order: 1; color: var(--muted); font-size: 13px; }
+  .cxr-tl { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .cxr-tl svg { min-width: 600px; }   /* 좁은 화면에서 막대를 줄이면 글자가 읽히지 않는다 — 600(web/context-runs.ts drawW)보다 좁으면 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr > .cxr-head { gap: 10px; padding-inline: 12px; }
+  .cxr-stp-lbl { min-width: 126px; padding-inline: 0; }
+  .cxr > .cxr-head > .cxr-sub { order: 4; width: 100%; }   /* 횟수는 둘째 줄 — 한 줄에 다 세우면 「자세히 보기」 혼자 아래로 떨어졌다 */
   .cxm-mc-x { order: 3; flex: 0 0 100%; margin: 1px 0 0; padding: 0; border: 0; color: var(--warn-ink); font-size: 13px; text-align: left; }
+}
+@media (max-width: 640px) {
   .cxm-cell, .cxm-cell-inbox { flex-wrap: wrap; }
   .cxm-cell-inbox > .btn { width: 100%; justify-content: center; }
   /* 자동 실행 패널(#4172) — 머리는 두 줄로, 줄은 요약을 아래로 내린다(시간 · 로고 · 이름 / 요약). */
   .cxr > .cxr-head { gap: 10px; padding: 12px; }
   .cxr-sched { margin-left: 0; order: 3; width: 100%; flex-wrap: wrap; gap: 4px 12px; }
-  .cxr-tl { padding: 8px 12px 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .cxr-tl svg { min-width: 760px; }   /* 폰에서 막대를 줄이면 글자가 읽히지 않는다 — 옆으로 밀어 본다(처음엔 «지금» 쪽) */
+  .cxr-tl { padding: 8px 12px 0; }
   .cxr-legend { padding: 2px 12px 8px; }
   .cxr-legend .cxr-sp { display: none; }
   .cxr-feed { padding: 2px 4px 6px; }
@@ -715,6 +732,30 @@
      ≡ 는 사이드바를 연다. 함께 보는 사람·연결 상태·화면 복구는 ⋯ 안으로. 연결이 이상할 때만 오른쪽 단추에 상태가 뜬다(data-term).
    · 글 상자에 쓰는 동안 아래 탭 바를 걷는다(.sc-kb = 터미널 페이지가 postMessage 로 알려 준 글 상자 포커스, session-chat.ts). */
 .sc-side, .sc-phone-home { display: none; }
+.sc-wrap .sc-head-r > button.sc-read { display: none; }
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px), (pointer: coarse) {
+  /* 긴 목록은 창 안에서 넘긴다. 손가락이 닿는 아래쪽에 결정을 남기고, 앞서 뜬 알림은 그 뒤에 둔다. */
+  .dash-pop.nkp-pop {
+    --pick-top: calc(8px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)));
+    --pick-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    box-sizing: border-box;
+    /* anchoredPopover가 작은 단추 옆에 찍은 좌표 대신 화면 아래에 맞춘다. */
+    inset: auto env(safe-area-inset-right, 0px) var(--pick-bottom) env(safe-area-inset-left, 0px) !important;
+    margin-inline: auto;
+    width: min(380px, calc(100% - 16px - env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px)));
+    max-height: calc(100dvh - var(--pick-top) - var(--pick-bottom));
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    z-index: 2001;
+  }
+  .nkp-pop > :not(.nkp-opts), .nkp-opts > .nkp-opt { flex: none; }
+  .nkp-pop .nkp-opts { min-height: 48px; overflow-y: auto; overscroll-behavior: contain; }
+  .nkp-pop .nkp-opt, .nkp-pop .fk-act .btn { min-height: 44px; }
+  .nkp-pop .fk-act { position: sticky; bottom: 0; background: var(--bg); }
+  .nkp-pop .nkp-tag { max-width: 64%; white-space: normal; text-align: right; }
+}
 @media (max-width: 640px) {
   #v2-root.has-topbar:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) > .v2-topbar { display: none; }
   #v2-root:has(.v2-main > .v2-tabpane:not([hidden]) .sc-wrap) { --v2-tb-h: 0px; }
@@ -736,7 +777,7 @@
   /* 떠 있는 단추가 가리는 자리 — 이어서 여는 중 같은 안내 줄은 그 아래로 내린다. */
   .sc-wrap > .sc-wait { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .sc-wrap > .sc-ask { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
-  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
+  .sc-wrap > :is(.sc-ask, .sc-wait):not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
   .livc-tui .sc-ask .btn { padding: 12px 0; }  /* 손가락으로 누를 높이 */
   /* #4940 — 터미널을 볼 때 머리줄 아래로 옮긴 리브 물음 카드도 같은 이유로 내린다(바로 위 안내 줄이 보이면 그 줄이 이미 내려 준다). */
   .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
@@ -752,7 +793,7 @@
   .sc-phone-home-ic { width: 22px; height: 22px; fill: currentColor; }
   .sc-side-ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .sc-wrap .sc-head-r .sc-act { height: 36px; min-width: 40px; padding: 0 10px; font-size: 14.5px; }
-  /* #6761 — 폰의 오른쪽 위는 [자료] 와 [⋯] 둘뿐이다(원준 2026-12-23). 칸이 44px 라 «프로젝트에 붙이기» 같은 글자 단추는 옆 단추를 덮었다.
+  /* 폰 오른쪽 위는 자료 · 더 보기 · 접기 단추다. 칸이 44px 라 «프로젝트에 붙이기» 같은 글자 단추는 옆 단추를 덮었다.
      붙은 앱은 [자료] 로 연 서랍의 탭에, 프로젝트 연결과 세션 복제는 [⋯ ▸ 세션 정보] 에 있다(session-chat.ts openMore). */
   .sc-wrap .sc-head-r > :is(.sc-act-app, .sc-act-duo, .sc-act-fork, .sc-act-move) { display: none; }
 }
@@ -833,7 +874,7 @@
     --v2-phone-icon: 22px;
     --v2-phone-touch: 44px;
     /* UIKit 머리줄도 이 computed 값을 읽는다. 상태 영역과 웹 머리줄은 한 색이다.
-       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #153D33: 165°/65.6%/23.9%. */
+       Light #D0F5EB: HSB 163.8°/15.1%/96.1%; Dark #0B7F6D — 흰 글자 대비 4.9. 옛 #153D33 은 채도가 없어 칙칙한 초록으로 보였다(원준 2026-12-29). */
     --v2-phone-header-bg: #D0F5EB;
     --v2-phone-header-ink: #163C30;
     --v2-phone-header-glass: rgb(255 255 255 / .26);
@@ -841,7 +882,7 @@
     --v2-phone-header-shine: rgb(255 255 255 / .72);
   }
   :root[data-theme="dark"] {
-    --v2-phone-header-bg: #153D33;
+    --v2-phone-header-bg: #0B7F6D;
     --v2-phone-header-ink: #EDF9F4;
     --v2-phone-header-glass: rgb(255 255 255 / .08);
     --v2-phone-header-line: rgb(228 255 245 / .2);
@@ -849,7 +890,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-      --v2-phone-header-bg: #153D33;
+      --v2-phone-header-bg: #0B7F6D;
       --v2-phone-header-ink: #EDF9F4;
       --v2-phone-header-glass: rgb(255 255 255 / .08);
       --v2-phone-header-line: rgb(228 255 245 / .2);
@@ -999,6 +1040,15 @@
   .sc-side, .sc-phone-home { width: 44px; height: 44px; }
   .sc-wrap .sc-head-r .sc-act { width: 44px; min-width: 44px; height: 44px; padding: 0; font-size: 17px; justify-content: center; }
   .sc-wrap .sc-head .sc-act-ic { width: 22px; height: 22px; }
+  .sc-wrap .sc-head-r > button.sc-read { display: inline-flex; align-items: center; }
+  /* 접어도 같은 자리에 펴기 단추를 남긴다. 초안과 질문, 로그인·연결 오류는 유지한다. */
+  .sc-wrap.sc-reading > .sc-head { justify-content: flex-end; }
+  .sc-wrap.sc-reading > .sc-head > .sc-head-l,
+  .sc-wrap.sc-reading > .sc-head > .sc-head-r > :not(.sc-read),
+  .sc-wrap.sc-reading > .sc-chat .livc-compose { display: none; }
+  .sc-wrap.sc-reading:not(.sc-mode-term) > .sc-head--big ~ .sc-chat .livc-list { padding-top: 8px; }
+  /* 읽는 중에는 완료 안내를 걷고 실패, 진행 상황, 되돌리기 같은 동작은 남긴다. */
+  body:has(.v2-tabpane:not([hidden]) .sc-wrap.sc-reading) #toasts .toast[data-kind="ok"]:not(:has(.toast-act)) { visibility: hidden; }
   .sc-wrap .sc-head .sc-pair:not([hidden]) {
     position: absolute; top: calc(100% + 8px); left: 0; right: 0; max-width: none; min-height: 44px; padding: 0 4px 0 12px; gap: 8px;
     pointer-events: auto; border: 1px solid var(--line-net); border-radius: 14px; background: color-mix(in srgb, var(--bg) 88%, transparent);
@@ -1018,7 +1068,7 @@
   .sc-mode-term > .sc-ask,
   .sc-mode-term > .sc-wait,
   .sc-mode-term > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
-  .sc-wrap > .sc-ask:not([hidden]) ~ .sc-wait, .sc-wrap > .sc-ask:not([hidden]) ~ .sc-liv-askdock:not(:empty) { margin-top: 0; }  /* #6787 — 위 줄이 이미 머리줄을 비켜났다 */
+  .sc-wrap > :is(.sc-ask, .sc-wait):not([hidden]) ~ .sc-wait, .sc-wrap > .sc-ask:not([hidden]) ~ .sc-liv-askdock:not(:empty) { margin-top: 0; }  /* #6787 — 위 줄이 이미 머리줄을 비켜났다 */
 
   /* 세션 자료 서랍의＋가 탭에 밀려 사라지지 않게 한다. */
   .pn-wrap { --pn-head-h: 52px; }

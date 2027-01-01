@@ -53,7 +53,7 @@ export function sessionLogProjectClaim(
     : null;
 }
 import { renderTranscript, firstTranscriptCwd, transcriptHarnessHint, materializeTranscriptIfMissing, deleteTranscriptFiles } from "../terminal/terminal-transcript.js";
-import { createSession, editSession, sharedRoot } from "../terminal/terminal-sessions.js";
+import { editSession, sharedRoot } from "../terminal/terminal-sessions.js";
 import { ensureMemberOsUser } from "../terminal/profiles.js";   // #6302 — 중앙 codex 대화를 그 사람 자리에서 잇는다
 import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js";
 import { autoNameUnnamedSession } from "./session-autoname.js";
@@ -352,7 +352,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     } catch (e) {
       //  시간 상한(statement_timeout → 57014)에 걸렸다 — «못 찾았다» 가 아니라 «끝까지 못 봤다» 다. 화면이 그 차이를 말한다.
       //   #4530 — 낱말을 더 넣으라고 하지 않는다: 낱말마다 «어디든 든 세션» 을 모으므로 낱말이 늘면 일이 늘어난다. 기간(since)은 줄인다.
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 시간 안에 끝나지 않았습니다 — 기간을 좁히거나 잠시 뒤 다시 찾아 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 제한 시간 안에 끝나지 않았습니다. 기간을 좁히거나 잠시 뒤 다시 찾아 주세요.");
       throw e;
     }
     //  밀린 색인 수는 안내용이다 — 세지 못하면 null(모른다)로 준다. 0 으로 주면 «다 색인됐다» 는 거짓말이 된다.
@@ -410,7 +410,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         nodeId, sessionId, q, since, limit: Number(req.query.limit) || undefined,
       });
     } catch (e) {
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "미리보기를 시간 안에 만들지 못했습니다 — 잠시 뒤 다시 골라 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "미리보기를 제한 시간 안에 만들지 못했습니다. 잠시 뒤 다시 선택해 주세요.");
       throw e;
     }
     if (!out) throw new HttpError(404, "세션을 찾을 수 없습니다");
@@ -455,7 +455,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         limit: Number(src.limit) || 30,
       });
     } catch (e) {
-      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 시간 안에 끝나지 않았습니다 — 기간을 좁히거나 잠시 뒤 다시 찾아 주세요");
+      if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "대화 검색이 제한 시간 안에 끝나지 않았습니다. 기간을 좁히거나 잠시 뒤 다시 찾아 주세요.");
       throw e;
     }
     const pending = await convIndexPending(base).catch(() => null);
@@ -471,7 +471,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
   //  ⚠ 경로를 `/v6/sessions/…` 아래에 두지 않는다 — 위 session-search 와 같은 까닭(테넌트 미들웨어가 세션 id 로 읽는다).
   //  시간 상한(statement_timeout → 57014)에 걸렸다 — «한 일이 없다» 가 아니라 «끝까지 못 읽었다» 다.
   const journalTimeout = (e: unknown): never => {
-    if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "작업 일지를 시간 안에 만들지 못했습니다 — 기간을 좁히거나 잠시 뒤 다시 열어 주세요");
+    if ((e as { code?: string })?.code === "57014") throw new HttpError(503, "작업 일지를 제한 시간 안에 만들지 못했습니다. 기간을 좁히거나 잠시 뒤 다시 열어 주세요.");
     throw e;
   };
   app.get("/api/ui/v6/session-journal", auth, wrap(async (req, res) => {
@@ -828,7 +828,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         const placed = await ensureCodexRollout(
           { size: log.data.length, read: async (a, z) => log.data.subarray(a, z) },
           { osUser, codexHome: forkHomes(user, osUser).codexHome }, sessionId, nl >= 0 ? logText.slice(0, nl) : logText,
-        ).catch((e) => { throw new HttpError(503, "이 Codex 대화를 이어 열 자리에 되살리지 못했어요 — 잠시 뒤 다시 눌러 주세요.", { cause: e }); });
+        ).catch((e) => { throw new HttpError(503, "이 Codex 대화 기록을 불러오지 못해 이어서 열지 못했습니다. 잠시 뒤 다시 눌러 주세요.", { cause: e }); });
         logger.info({ sessionId, found: placed.found, created: placed.created }, "기록 이어 열기: codex 대화를 그 사람 자리에서 잇는다(#6302)");
       } else {
         await materializeTranscriptIfMissing(cwd, sessionId, log.data);
@@ -836,7 +836,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       // 원본 세션의 모드·기록범위를 승계한다(#1291 v2) — 안 넘기면 읽기전용으로 만든 세션이 일반 모드로 환생하고,
       //  좁혀둔 기록 범위도 풀린다. '이어보기'는 그 세션을 잇는 것이지 새로 여는 게 아니다.
       const prev = await getSessionState(sessionId).catch(() => undefined);
-      const session = await createSession(user, {
+      const session = await launchSession(user, {
         kind: "human",   // #2162 — 사람이 기록을 이어 여는 세션
         label: `이어보기 · ${sessionId.slice(0, 8)}`, rootKey: "shared", subpath: path.relative(sharedBase, cwd),
         // #1711 — 원본 세션의 하네스로 연다. 종전엔 "claude" 고정이라, codex 로 만든 세션의 기록을 이어보면
@@ -845,7 +845,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
         harness: harness === "codex" ? "codex" : (prev?.harness || "claude"), flags: {}, autoApprove: false, resume: sessionId, projectId: proj?.id, projectSrc: "v6",
         readOnly: !!prev?.read_only, incognito: !!prev?.incognito,
         writeVis: prev?.write_vis ?? undefined, restrictRead: !!prev?.restrict_read,
-      });
+      }, { nodeId: "", invites: [] });
       res.setHeader("Cache-Control", "no-store");
       res.json({ mode: "resume", session, projectId: proj?.id ?? null, cwd });
       return;
@@ -854,13 +854,13 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     // 사람이 명시로 청한 새 세션 — 같은 프로젝트에 '원본 기반' 새 세션(이력 없음). 프로젝트 폴더가 없으면 위에서 거절했다.
     if (start.kind === "newSession" && proj?.folder) {
       const prevF = await getSessionState(sessionId).catch(() => undefined);
-      const session = await createSession(user, {
+      const session = await launchSession(user, {
         kind: "human",   // #2162 — 사람이 원본을 바탕으로 새로 여는 세션
         label: `새 세션(원본 기반) · ${sessionId.slice(0, 8)}`, rootKey: "shared", subpath: proj.folder,
         harness: prevF?.harness || "claude", flags: {}, autoApprove: false, projectId: proj.id, projectSrc: "v6",   // #1711 — 원본 하네스 승계
         readOnly: !!prevF?.read_only, incognito: !!prevF?.incognito,
         writeVis: prevF?.write_vis ?? undefined, restrictRead: !!prevF?.restrict_read,
-      });
+      }, { nodeId: "", invites: [] });
       res.setHeader("Cache-Control", "no-store");
       res.json({ mode: "fallback", session, projectId: proj.id, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요. 이전 대화는 이어지지 않아요." });
       return;
@@ -943,8 +943,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     res.json(await sessionFootprint(nodeId, sessionId, owner));
   }));
 
-  // 고른 범위까지 함께 지운다(#1850 P2) — 대화 기록 + 이 세션이 만든 지식·프로젝트·작업 기록,
-  //  그리고 이 세션이 **고친** 지식은 세션 직전 판으로 되돌린다.
+  // 세션을 지울 때 이전 화면이 보낸 knowledge와 revert는 무시한다.
   //  ⚠ DELETE(대화만)와 나눠 둔 이유: 지울 목록이 본문에 실려야 하고, 대화만 지우는 종전 경로를 깨지 않기 위해.
   app.post("/api/ui/v6/sessions/:id/purge", auth, wrap(async (req, res) => {
     const requester = idOf(userOf(req));
@@ -957,29 +956,15 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (denied) throw new HttpError(denied.status, denied.message);
 
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const strArr = (v: unknown): string[] => Array.isArray(v) ? v.map(String).filter((x) => x.length > 0 && x.length <= 200).slice(0, 500) : [];
     const numArr = (v: unknown): number[] => Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500) : [];
 
-    // ⚠ 사람이 고른 것만 지운다 — 그런데 그 목록을 **그대로 믿지 않는다**. 지금 다시 발자국을 조회해
-    //  '이 세션이 실제로 남긴 것' 안에 있는 이름만 남긴다. 안 그러면 이 엔드포인트가 임의의 지식·프로젝트를
-    //  지우는 통로가 된다(자기 세션 하나만 있으면 남의 지식 이름을 실어 보낼 수 있다).
-    //  규칙 B(원준 2026-08-24) 도 여기서 **서버가** 지킨다 — 그 뒤에 남이 손댄 지식·프로젝트, 다른 세션이 붙은 프로젝트는
-    //  화면이 못 고르게 하지만, 화면을 믿지 않고 한 번 더 거른다. 세션 하나를 버리며 남의 작업을 날릴 수는 없다.
+    // 세션에 속한 항목인지 다시 확인한다. 다른 세션이 붙거나 이후 수정된 프로젝트는 보존한다.
     const fp = await sessionFootprint(nodeId, sessionId, owner);
-    //  '만든 것'은 첫 감사 행의 actor 가 주인인 것만 온다(sessionFootprint) — 남의 문서는 애초에 이 집합에 없다(#1850 P4).
-    //  others_during(창 안에 다른 사람 손이 닿은 것)은 규칙 B 의 반쪽 — 되돌리기·삭제 어느 쪽도 하지 않는다.
-    const okCreated = new Set(fp.knowledge_created.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
-    const okEdited = new Set(fp.knowledge_edited.filter((k) => !k.touched_after && !k.others_during).map((k) => k.name));
     const okProjects = new Set(fp.projects.filter((p) => p.created_here && !p.touched_after && p.other_sessions === 0).map((p) => p.id));
-    const knowledge = strArr(b.knowledge).filter((n) => okCreated.has(n));
-    //  자료는 지식에 묶인다 — 지식에 붙은 자료(linked)는 **그 지식을 실제로 지울 때만** 함께 지운다. 종전엔 "만든 지식 지우기"를
-    //  풀어도 자료가 지워져 인용은 남고 근거가 사라졌다. 안 붙은 자료(linked=false)는 그 자체로 대상.
-    const okSources = new Set(fp.sources.filter((x) => !x.linked || knowledge.length > 0).map((x) => x.id));
+    const okSources = new Set(fp.sources.map((x) => x.id));
     const okTasks = new Set(fp.tasks.map((t) => t.id));
     const okCategories = new Set(fp.categories.map((c) => c.id));
     const sel: PurgeSelection = {
-      knowledge,
-      revert: strArr(b.revert).filter((n) => okEdited.has(n)),
       projects: numArr(b.projects).filter((i) => okProjects.has(i)),
       sources: numArr(b.sources).filter((i) => okSources.has(i)),
       tasks: numArr(b.tasks).filter((i) => okTasks.has(i)),
@@ -987,7 +972,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
       activities: b.activities === true,
     };
 
-    const footprint = await purgeFootprint(sel, fp.tmux_session_id, fp.window?.from ?? null, requester);
+    const footprint = await purgeFootprint(sel, fp.tmux_session_id, requester);
 
     // 지운 프로젝트의 폴더 — DB 가 확정된 **뒤에** 디스크를 지운다(디스크는 롤백이 없다). 이 호스트에 없으면(원격 노드·
     //  이미 없음) 건너뛰고 개수로 말한다. 워크스페이스 밖 경로는 projectDirOnThisHost 가 null 을 준다(밖은 절대 안 지운다).

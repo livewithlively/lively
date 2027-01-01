@@ -5,7 +5,8 @@
 import { el, personName, state, sv, toast } from '../core.js';
 import { launchComposer, type HomeDest } from './launch-composer.js';   // #6565 — 홈의 시키는 칸(휴대폰 공유 창과 같은 칸)
 import { takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
-import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
+import { greetingAt } from '../lib/greeting.js';
+import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatOpts, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
 import { shouldRestoreOnOpen } from '../session-status.js';
 import { appGlassIcon, appHref, openLaunchpad, recentApps, soloSessionUrl, terminalUrl } from './apps.js';
@@ -14,7 +15,7 @@ import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것�
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
 import { whenLabel } from '../lib/omni-order.js';
-import { isMachineOpened } from '../lib/liv-work.js';
+import { hiddenFromHome } from '../lib/liv-work.js';
 import { recentAt, sortRecentSess } from './recent-sess.js';   // #6835 — «최근 세션» 의 순서(시킨 때 · 끝난 때)
 
 export interface Proj {
@@ -114,7 +115,7 @@ export function sessDisplayName(s: Sess, projectName: string): string {
 /** 내가 연 세션을 최근 것부터(#6835) — 폰 홈의 «최근 세션» 과 검색 빈 칸의 «내 최근 세션» 이 같은 줄을 같은 차례로 세운다. */
 export function myRecentSess(data: Pick<V2Data, 'sessions' | 'projects'>): Sess[] {
   const binned = new Set(data.projects.filter(isTrashedProj).map((p) => p.id));
-  return sortRecentSess(data.sessions.filter((s) => isMineSess(s) && !isMachineOpened(s) && !isTrashedSess(s) && !binned.has(s.projectId ?? 0)));
+  return sortRecentSess(data.sessions.filter((s) => isMineSess(s) && !hiddenFromHome(s) && !isTrashedSess(s) && !binned.has(s.projectId ?? 0)));
 }
 
 //  폰 홈의 «최근 세션» 줄 수(#6835) — 처음 셋, [더 보기]를 누르면 열, 그 뒤로 열씩. 펼친 수는 세션을 열었다 돌아와도 남는다(페이지 수명).
@@ -208,7 +209,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
   const { busy, waiting } = homeCounts(data);
-  const h = new Date().getHours(); const tod = h < 12 ? '좋은 아침이에요' : h < 18 ? '좋은 오후예요' : '좋은 저녁이에요';
+  const tod = greetingAt(new Date().getHours());
   const d = new Date(); const KO_DAY = ['일', '월', '화', '수', '목', '금', '토'];
   const { destWrap, card, settle } = launchComposer(host, { dests, draft });
 
@@ -362,6 +363,8 @@ export interface SessionViewOpts {
   onFork?: (anchor: HTMLElement) => void;
   /** [복제] 를 세울지 — 셸이 우클릭 메뉴와 같은 술어(ctx-shell canForkSess)로 답한다(views 가 ctx-shell 을 부르면 순환이라 셸이 넘긴다). */
   canFork?: (t: SessionChatTarget) => boolean;
+  /** 세션 정보의 담당 · 실행 이력 — session-chat.ts doors 주석. */
+  doors?: SessionChatOpts['doors'];
   onMove?: () => void;
   moveLabel?: string;
   /** #5319 큰 머리(session-chat.ts bigHead) — 칸 셸의 세션 화면. */
@@ -420,6 +423,7 @@ export function renderSession(host: HTMLElement, data: V2Data, id: string, vopts
     //  #5319 [복제] · [옮기기] — 술어는 문패 · 우클릭과 같은 한 벌(canForkSess · canMoveSess)을 지금의 행으로 다시 잰다.
     onFork: vopts.onFork,
     canFork: vopts.canFork,
+    doors: vopts.doors,
     onMove: vopts.onMove,
     canMove: (t) => canMoveSess(t),
     canRename: (t) => canMoveSess(t),

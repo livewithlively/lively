@@ -1,0 +1,161 @@
+{
+  "core:identity": {
+    "org/core": [
+      "org_member",
+      "org_profile"
+    ],
+    "org/member-auth": [
+      "org_member"
+    ],
+    "org/promotion": [
+      "org_promotion_request"
+    ],
+    "org/workspace-registry": [
+      "gw_workspace",
+      "gw_workspace_invite",
+      "gw_workspace_member"
+    ],
+    "v6/category-team": [
+      "team",
+      "team_member"
+    ],
+    "items/store": [
+      "person",
+      "person_identity",
+      "person_identity_audit"
+    ]
+  },
+  "core:auth": {
+    "org/core": [
+      "auth_token",
+      "mcp_call_log",
+      "org_content_audit"
+    ],
+    "org/member-auth": [
+      "git_credential",
+      "member_credential",
+      "member_secret",
+      "pending_desktop_login",
+      "pending_device_auth",
+      "pending_oidc_auth",
+      "pending_oidc_link",
+      "pending_session_mint",
+      "web_session"
+    ],
+    "org/oauth": [
+      "auth_token",
+      "oauth_auth_code",
+      "oauth_auth_request",
+      "oauth_client",
+      "oauth_refresh"
+    ],
+    "org/apps": [
+      "auth_token",
+      "mcp_call_log",
+      "org_app_grant"
+    ],
+    "org/app-credential": [
+      "org_app_credential",
+      "org_app_credential_call"
+    ],
+    "v6/ui-vis": [
+      "vis_break_glass"
+    ],
+    "v6/agent-policy": [
+      "auth_token"
+    ],
+    "v6/recovery": [
+      "org_content_audit"
+    ],
+    "access": [
+      "lively_vis_scope"
+    ]
+  },
+  "core:apps": {
+    "org/apps": [
+      "app_launch_code",
+      "org_app",
+      "org_app_blob",
+      "org_app_call",
+      "org_app_component",
+      "org_app_folder_archive",
+      "org_app_folder_usage",
+      "org_app_instance",
+      "org_app_job",
+      "org_app_member_pref",
+      "org_app_runtime_asset",
+      "org_app_server",
+      "org_app_server_build",
+      "org_app_server_usage",
+      "org_app_snapshot",
+      "org_app_spec",
+      "org_app_ui_asset",
+      "org_app_version",
+      "org_app_worker_run",
+      "org_operation_request"
+    ],
+    "org/agent-runtime": [
+      "org_app_function_call"
+    ]
+  },
+  "core:runtime": {
+    "org/sessions-infra": [
+      "org_node",
+      "org_preview_env",
+      "org_stack_profile"
+    ],
+    "org/canary": [
+      "canary_result"
+    ],
+    "org/node-session-map": [
+      "org_node_session_map"
+    ],
+    "org/node-state": [
+      "org_node_state"
+    ],
+    "org/node-link-log": [
+      "org_node_link_log"
+    ],
+    "org/workspace-registry": [
+      "gw_session_map"
+    ],
+    "org/agent-runtime": [
+      "org_execution_lease",
+      "org_execution_ticket",
+      "org_execution_transfer"
+    ],
+    "domainmap/core/schema": [
+      "repo"
+    ]
+  },
+  "core:storage": {
+    "transfer/store": [
+      "org_transfer_batch",
+      "org_transfer_identity",
+      "org_transfer_origin"
+    ],
+    "v6/ui-vis": [
+      "shared_folder_acl",
+      "shared_folder_member"
+    ],
+    "v6/file-move": [
+      "file_move"
+    ]
+  },
+  "core:shell": {
+    "v6/ui-vis": [
+      "member_favorite",
+      "member_pane_state",
+      "member_shell_pref",
+      "member_side_pref"
+    ]
+  },
+  "core:notifications": {
+    "org/apps": [
+      "org_app_notification"
+    ],
+    "v6/ui-vis": [
+      "member_notify_pref"
+    ]
+  }
+}

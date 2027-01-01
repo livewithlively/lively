@@ -8,9 +8,10 @@
 //  저장은 **손대면 곧바로** — 이름·상태는 고른 그 자리에서, 본문은 타자가 멎으면(1.2s) 자동으로.
 //  '적용'도 '[본문 저장]'도 두지 않는다(#1719 원준 2026-08-21): 한 창 안에서 어떤 칸은 즉시 남고
 //  어떤 칸만 버튼을 요구하면 규칙이 둘로 갈린다 — 사람은 버튼을 못 보고 창을 닫고, 쓴 글이 사라진다.
-import { api, el, toast } from '../core.js';
+import { api, el, sayPlain, toast } from '../core.js';
 import { clearUnsaved, keepUnsaved } from './unsaved-store.js';   // #4084 — 창이 닫힌 뒤 실패한 본문 저장의 글을 글칸 밖에
 import { autoSaveCore } from '../lib/autosave.js';
+import { trashHref } from '../lib/product-routes.js';
 import { pnIcon } from './panes-parts.js';
 import { confirmProjectArchive, trashProjectFlow } from '../session-actions.js';   // #1851 — [보관] 확인창(사이드바 우클릭과 같은 문구)
 import { touchText } from '../lib/touch-only.js';
@@ -139,7 +140,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
 
   // ── 할 일 ──
   const taskList = el('div', { class: 'pn-set-tasks' });
-  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.'), 'aria-label': '새 할 일' }) as HTMLInputElement;
+  const taskIn = el('input', { class: 'pn-set-tin', type: 'text', enterkeyhint: 'done', placeholder: sayPlain(touchText('할 일을 적고 [완료]를 누르세요.', '할 일을 적고 Enter를 누르세요.')), 'aria-label': '새 할 일' }) as HTMLInputElement;
   taskIn.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const name = taskIn.value.trim();
@@ -180,14 +181,14 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
   }
 
   const sec = (title: string, hint: string, ...kids: any[]): HTMLElement =>
-    el('section', { class: 'pn-set-sec' }, el('h3', { text: title }), el('p', { class: 'pn-fine', text: hint }), ...kids);
+    el('section', { class: 'pn-set-sec' }, el('h3', { text: title }), el('p', { class: 'pn-fine', say: hint }), ...kids);
 
   // ── 보관(#1851) — 통째로 아카이브로 / 해제. 삭제가 아니라 '평소 화면에서 치우기'. ──
   //  도는 세션 수는 셸이 들고 있는 목록이 아니라 상세 응답엔 없으므로 여기선 묻지 않고(0), 사이드바 경로가 그 숫자를 안다.
   //  보내고 나면 창을 닫고 아카이브 화면으로 — 사라진 것이 어디로 갔는지 바로 보여 준다.
   const archived = !!p.archived_at;
   const archBtn = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: archived ? '보관 해제' : '보관',
-    title: archived ? '원래 위치(사이드바, 보드)로 되돌립니다' : '사이드바와 보드에서 빼고 [지난 세션]의 [보관한 프로젝트]로 옮깁니다' }) as HTMLButtonElement;
+    title: archived ? '원래 위치(사이드바, 보드)로 되돌립니다' : '사이드바와 보드에서 빼고 ‘지난 세션’의 ‘보관한 프로젝트’로 옮깁니다' }) as HTMLButtonElement;
   archBtn.onclick = () => {
     void (async () => {
       if (!archived && !await confirmProjectArchive({ name: String(p.name || ''), liveN: 0 })) return;
@@ -216,7 +217,7 @@ export function openProjSettings(opts: ProjSettingsOpts): void {
       if (!sent) { trashBtn.disabled = false; return; }
       opts.onChanged?.();
       close();
-      location.hash = '#/trash';
+      location.hash = trashHref('projects2');
     })();
   };
 

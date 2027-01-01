@@ -10,19 +10,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { SessionHost, lifetimeFor, type SessionHostOptions } from "./session-host.js";
+import { stopKeyIn } from "./stop-key.js";
 import type { AttachSocket } from "./terminal-pty.js";
 
 /** 최소 가짜 소켓 — 두 어댑터(실 WebSocket · ChanSocket)가 공통으로 만족하는 계약만 흉내낸다. */
-function fakeSock(): AttachSocket & { fire(ev: string): void; closed: number } {
+function fakeSock(): AttachSocket & { fire(ev: string, ...a: unknown[]): void; closed: number } {
   const ls = new Map<string, Array<(...a: any[]) => void>>();
   const s = {
     closed: 0,
     send() { /* noop */ },
     close() { s.closed++; s.fire("close"); },
     on(ev: string, fn: (...a: any[]) => void) { const a = ls.get(ev) ?? []; a.push(fn); ls.set(ev, a); },
-    fire(ev: string) { for (const fn of ls.get(ev) ?? []) fn(); },
+    fire(ev: string, ...a: unknown[]) { for (const fn of ls.get(ev) ?? []) fn(...a); },
   };
-  return s as unknown as AttachSocket & { fire(ev: string): void; closed: number };
+  return s as unknown as AttachSocket & { fire(ev: string, ...a: unknown[]): void; closed: number };
 }
 
 const SID = "box-a-1a2b3c4d";
@@ -193,6 +194,23 @@ test("23행 · arrivalAborted 뒤 진짜 소켓이 오면 유휴는 다시 취�
   h.attach(fakeSock(), SID);   // 재장전된 타이머를 새 attach 가 다시 끈다
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(idles(), 0);
+});
+
+// #6933. 하네스는 사람이 멈춘 것을 알려 오지 않는다. 터미널에 친 것을 받는 쪽도 함께 보아야 멈춘 요청을 이력에서 닫는다.
+test("25행 · 터미널이 보낸 메시지를 그 세션의 컨텍스트 안에서 함께 본다", () => {
+  const seen: unknown[] = []; let inside = false;
+  const { h } = makeHost({ onMessage: (id, raw) => { seen.push([id, String(raw), inside]); } }), a = fakeSock();
+  h.attach(a, SID, (fn) => { inside = true; try { return fn(); } finally { inside = false; } });
+  a.fire("message", Buffer.from('{"t":"i","d":"\\u001b"}'));
+  assert.deepEqual(seen, [[SID, '{"t":"i","d":"\\u001b"}', true]]);
+});
+
+test("26행 · 붙은 소켓의 메시지에서 멈추는 키만 가른다", () => {
+  const key = (d: unknown, t = "i") => stopKeyIn(Buffer.from(JSON.stringify({ t, d })));
+  assert.deepEqual([key("\x1b"), key("\x03")], [true, true]);
+  for (const d of ["\r", "a", "\x1b[A", "\x1b\x1b", "\x1b".repeat(70), "", null, 3]) assert.equal(key(d), false, JSON.stringify(d));
+  assert.equal(key("\x1b", "r"), false);
+  for (const raw of ["", "null", "5", "{", Buffer.alloc(0), undefined]) assert.equal(stopKeyIn(raw), false);
 });
 
 test("14행 · 종료 2회 → 멱등", () => {

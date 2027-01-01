@@ -196,7 +196,7 @@ test.beforeEach(() => resetStopRule());
 const verdictsOf = (jobs: string[] = [], unknown: string[] = []) => async (ids: ReadonlySet<string>) => ({
   jobs: new Set([...ids].filter((id) => jobs.includes(id))), unknown: new Set([...ids].filter((id) => unknown.includes(id))),
 });
-function sweepWith(rows: SessionInfo[], states: SessionState[], o: { screen?: Record<string, string>; jobs?: string[]; unknown?: string[]; view?: (id: string) => { viewing: boolean; unknown: boolean; endedAtMs: number }; enabled?: boolean; policy?: Record<string, number>; nowMs?: number; quota?: (id: string) => QuotaWait | null } = {}) {
+function sweepWith(rows: SessionInfo[], states: SessionState[], o: { screen?: Record<string, string>; jobs?: string[]; unknown?: string[]; view?: (id: string) => { viewing: boolean; unknown: boolean; endedAtMs: number }; enabled?: boolean; policy?: Record<string, number>; nowMs?: number; quota?: (id: string) => QuotaWait | null; saveCodexCache?: (row: SessionState) => Promise<void> } = {}) {
   const reaped: string[] = [];
   const notes: Array<[string, unknown]> = [];
   const keys: Array<[string, string]> = [];
@@ -205,6 +205,7 @@ function sweepWith(rows: SessionInfo[], states: SessionState[], o: { screen?: Re
   /** 대화 기록(한도 대기) 판정을 부른 세션 id 와 넘긴 지금(ms) — 읽으면 안 되는 세션에서 읽었나를 본다. */
   const quotaCalls: Array<[string, number]> = [];
   const run = sweepSessionStopRule({
+    saveCodexCache: o.saveCodexCache,
     enabled: () => o.enabled ?? true,
     loadPolicy: async () => (o.policy ?? {}) as never,
     listLive: async () => rows,
@@ -228,6 +229,30 @@ const liveDone = (id: string, o: Partial<SessionInfo> = {}): SessionInfo => row(
   id, agentState: "idle", lastActive: NOW - 600, lastReport: { phase: "idle", at: NOW - 600, bg: 0, wake: 0, cron: 0 }, ...o,
 });
 const stOf = (id: string): SessionState => ({ id, owner: "a", kind: "human", claude_session_id: `c-${id}` } as SessionState);
+
+test("코덱스 회수 직전 색인을 보관하고 실패해도 회수한다", async () => {
+  const rows = ["a", "b", "c", "d"].map(id => liveDone(id, { harness: "codex", runtimeRaw: "terminal" }));
+  const states = rows.map(({id}) => st({ id, harness: "codex" }));
+  states[1].incognito = true;
+  states[2].node_id = "remote";
+  states[3].read_only = true;
+  const saved: string[] = [];
+  const { reaped } = await sweepWith(rows, states, {
+    saveCodexCache: async s => { saved.push(s.id); throw Error("공간 부족"); },
+  });
+  assert.deepEqual(saved, ["a"]);
+  assert.ok(reaped.includes("a"));
+});
+
+test("코덱스 색인을 보관하는 중에 다시 작업 중이면 회수하지 않는다", async () => {
+  const screen = { a: "›" };
+  const { reaped, r } = await sweepWith([liveDone("a", { harness: "codex", runtimeRaw: "terminal" })],
+    [st({ id: "a", harness: "codex" })], {
+      screen, saveCodexCache: async () => { screen.a = "• Working (2s • esc to interrupt)"; },
+    });
+  assert.equal(r.kept["turn-now"], 1);
+  assert.deepEqual(reaped, []);
+});
 
 test("S1 셀프호스트(세션 컨테이너 없음)에선 아무것도 안 끈다 — 목록조차 안 본다", async () => {
   const { r, reaped } = await sweepWith([liveDone("box-a-1")], [stOf("box-a-1")], { enabled: false });

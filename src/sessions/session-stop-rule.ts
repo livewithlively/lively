@@ -36,6 +36,8 @@ import { reapCentralSession, type SessionInfo } from "../terminal/terminal-sessi
 import { tmux, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { tenantSlug, STOP_RULE_HARNESSES } from "../terminal/catalog.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
+import { memberSlug, resolveMemberOsUser } from "../terminal/terminal-isolation.js";
+import { codexResumeCache } from "../terminal/codex-resume-cache.js";
 import { healTinyWindow, WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
 import { viewState, PRESENCE_TTL_MS, type ViewState } from "../terminal/session-presence.js";
 import { openedInChatMode } from "../terminal/legacy-chat-session.js";
@@ -315,6 +317,7 @@ export function stopMinutesOf(p: Partial<SessionReclaimPolicy>): StopMinutes {
 
 /** 시험 seam — 기본값은 전부 프로덕션 경로다. */
 export interface StopRuleDeps {
+  saveCodexCache?: (row: SessionState) => Promise<void>;
   /** 이 배포(테넌트)에서 이 규칙을 도나 — 기본: 매니지드(세션 컨테이너 안 tmux)만 */
   enabled: () => boolean;
   loadPolicy: () => Promise<Partial<SessionReclaimPolicy>>;
@@ -464,7 +467,7 @@ export function defaultQuotaWait(read: typeof readQuotaWait = readQuotaWait): St
 
 /**
  * #6174 — 중앙(매니지드) 세션에 확인 글을 보낸다. 사람이 대화창에서 보낸 글과 같은 통로(deliverPrompt → 아웃박스)로 넣는다 — 배달자가 입력창을
- *  확인하고 넣는다. ⚠ 그 통로에는 작성자 칸이 없다: 글은 대화에 사람의 말과 같은 모양으로 남고, 구분은 본문 머리말 «[라이블리 자동 확인]» 뿐이다.
+ *  확인하고 넣는다. 실행 이력에는 «자동 확인» 으로 따로 남지만, 대화 원문에서는 사람의 말과 같은 모양이고 구분은 본문 머리말 «[라이블리 자동 확인]» 뿐이다.
  *  · 장부에 주인이 없는 세션엔 보내지 않는다(던진다 — 부르는 쪽이 «remind-failed» 로 세고 대기 뒤 다시 본다). 주인은 «장부 행이 있는 세션» 의 가드다.
  *  · 같은 글이 그 세션의 큐에 **아직 남아 있으면**(넣지 못한 채 대기 · 실패) 새로 넣지 않는다. 재전송을 막는 기억(remindHold)은 프로세스 메모리라
  *    게이트웨이를 다시 띄우거나 두 프로세스가 함께 돌면 지워진다 — 로그인 화면에 멈춘 세션에 같은 글이 판마다 쌓이지 않게 큐를 본다.
@@ -484,12 +487,19 @@ export async function remindCentralSession(
     logger.info({ id }, "하네스 종료 규칙: 같은 확인 글이 이미 큐에 있다 — 새로 넣지 않는다(#6174)");
     return;
   }
-  const deliver = io.deliver ?? (async (sid: string, t: string) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t));
+  const deliver = io.deliver ?? (async (sid: string, t: string) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t, { source: "system" }));
   await deliver(id, text);
 }
 
 function defaultDeps(): StopRuleDeps {
   return {
+    saveCodexCache: async row => {
+      if (!tmuxInSessionContainer(tenantSlug()) || !row.owner || !row.claude_session_id) return;
+      const slug = memberSlug(row.owner);
+      if (!row.id.startsWith(`box-${slug}-`)) return;
+      const osUser = await resolveMemberOsUser(slug);
+      if (osUser) await codexResumeCache({ osUser, sessionId: row.id }, "save", row.claude_session_id);
+    },
     enabled: () => tmuxInSessionContainer(tenantSlug()),
     loadPolicy: async () => (await getRuntimeConfig()).session_reclaim_policy,
     listLive: (o) => listCentralSessions(o),
@@ -644,6 +654,12 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
       if (verdicts.unknown.has(s.id)) { count("jobs-unknown"); noteOldest("jobs-unknown", s.id, nowSec - since); continue; }
       if (stopped.length >= MAX_STOPS_PER_SWEEP) { count("capped"); noteOldest("capped", s.id, nowSec - since); capped = true; continue; }
       try {
+        // 백업 중 다시 일을 시작하거나 사람이 돌아올 수 있다. 화면·접속 여부 최종 확인은 반드시 이 뒤에 한다.
+        const row = byId.get(s.id);
+        if (state === "done" && s.harness === "codex" && row?.harness === "codex" && row.kind === "human"
+            && !row.node_id && !row.incognito && !row.read_only && row.claude_session_id && row.owner === s.owner) {
+          await d.saveCodexCache?.(row).catch(() => {});
+        }
         const out = await stopOne(d, s, state, holdKey(s.id));
         //  낡은 질의 표식으로 «답이 났다(answered)» 에 영영 걸리는 세션도 여기서 보인다(재검토 C).
         if (out.skip) {

@@ -21,7 +21,7 @@ export interface SessLike {
    *  관측된 행에는 이 필드가 없다(undefined = 종전 그대로).
    */
   observed?: boolean;
-  /** #4783 — 이 판이 **왜 끝났나**(서버 SessionInfo.endNote — src/sessions/session-end.ts). 복원 가능 행에만 실린다. */
+  /** #4783 — 이 판이 **왜 끝났나**(서버 SessionInfo.endNote — src/sessions/session-end.ts). 복원 가능 행과, 시작하지 못하고 셸만 남은 행(agentState exited)에 실린다. */
   endNote?: { why?: string; at?: number; code?: number; seen?: boolean } | null;
   /** #4695 T5 — 하네스 종료 규칙이 끄며 남긴 쪽지(사유만 읽는다 — 본문은 대화창 몫). 복원 가능 행에만 실린다. */
   stopNote?: { why?: string; at?: number } | null;

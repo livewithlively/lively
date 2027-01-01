@@ -25,3 +25,7 @@ frame-gone-quick=ga,If,hi,Ix,hs,kz,ga,w900,ga,ky
 frame-gone-shell=If,hi,Ix,hs,kx,ky,kz
 frame-move=If,hi,Im,ga,kx
 frame-sandbox-gone=Is,hi,Ix,ga,kx
+# #7099 셸에서 볼 수 없는 안쪽 액자가 사라짐 · 웹 칸을 다시 보임 · 자동 클릭 직후 사람 차례
+nested-gone=hs,E1,Aa,If,In,hi,Inx,ga,kx,Paste,ga,ky
+nested-warm=hs,Mw,E1,If,In,hi,Inx,Aa,Md,ga,kx,Paste
+handoff-fast=hs,E1,Ha,ga,kx,Paste

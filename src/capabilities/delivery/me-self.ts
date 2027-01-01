@@ -38,7 +38,7 @@ export const meProfileCapabilities: Capability[] = [
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
       // 셀프 편집은 기존 구성원행만 수정 — 없으면 생성하지 않는다(기본권한 멤버 자가생성 차단).
       const existing = await getMember(userId);
-      if (!existing) throw new HttpError(404, "구성원 정보를 찾을 수 없습니다 — 관리자에게 문의하세요");
+      if (!existing) throw new HttpError(404, "구성원 정보를 찾을 수 없습니다. 관리자에게 문의해 주세요.");
       // 표시이름: 미전송이면 보존(undefined), 빈 문자열이면 비우기.
       const displayName = input.display_name == null ? undefined : str(input.display_name, "display_name", 200).trim();
       // 닉네임(#762): 미전송이면 보존, 빈 문자열이면 지움(→ display_name 폴백). 정규화는 upsertMember 담당.
@@ -55,7 +55,7 @@ export const meProfileCapabilities: Capability[] = [
         if (raw && !/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(raw)) {
           throw new HttpError(400, "이미지 형식이 올바르지 않습니다 (png·jpg·webp·gif)");
         }
-        if (raw.length > 256 * 1024) throw new HttpError(400, "이미지가 너무 큽니다 — 더 작게 잘라 올려주세요");
+        if (raw.length > 256 * 1024) throw new HttpError(400, "이미지가 너무 큽니다. 더 작게 잘라 다시 올려 주세요.");
         avatar = raw || null;
       }
       // 커스텀 글자·배경색(이미지 없을 때 폴백). undefined=보존, null/''=자동으로 되돌림. 값 정규화(글자 3자·색 #rrggbb만)는 upsertMember 가 담당.
@@ -144,7 +144,7 @@ export const meSelfCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const userId = user?.userId;
       if (!userId) throw new HttpError(401, "인증이 필요합니다");
-      if (user.tokenSource === "static") throw new HttpError(403, "정적 토큰으로는 설정할 수 없습니다 — 관리자에게 문의하세요");
+      if (user.tokenSource === "static") throw new HttpError(403, "서버에 고정된 토큰으로 접속한 상태에서는 설정을 바꿀 수 없습니다. 관리자에게 문의해 주세요.");
       const targetKind = assertPrefKind(input.target_kind);
       const refId = targetKind === "org_hook" ? assertHookId(input.ref_id) : assertAssetId(input.ref_id);
       if (targetKind === "harness_asset" && isLockedSkill(refId)) throw new HttpError(409, lockedSkillMessage(refId));

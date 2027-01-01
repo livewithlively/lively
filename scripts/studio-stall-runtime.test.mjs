@@ -57,6 +57,9 @@ window.fetch = async (u, init) => {
     const r = window.__row === "fail" ? j({ error: "x" }, 500) : j({ sessions: window.__row ? [Object.assign({ id: "box-s1" }, window.__row)] : [] });
     const g = window.__gen, read = r.json;
     r.json = () => read().finally(() => { if (g === window.__gen) { window.__polled++; window.__onPoll(); } });
+    // 크롬 가상 시계에서 네 번째 응답이 첫 응답보다 29,999ms 늦게 온 적이 있다.
+    // 응답에 10ms의 가상 지연을 두어 네 번째 응답이 30초를 지나도록 한다. 본문 읽기는 그대로 즉시 끝난다.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     return r;
   }
   if (/^\\/api\\/ui\\/apps\\/mn(\\?|$)/.test(p)) return j({ app: { id: "mn", title: "", empty: true, visibility: "me" } });

@@ -56,7 +56,7 @@ if (direct) {
   const fail = (why) => { process.stderr.write(`라이블리: ${why}\n`); process.exitCode = 1; };
   const scope = (process.argv[2] || "").trim();
   //  앱의 열쇠에는 앱에 허락한 것만 열린다. 여기서 이 홈의 열쇠로 물으면 그 울타리를 넘는다.
-  if (process.env.LIVELY_APP_ID) fail("앱 세션에서는 회사 AWS 역할을 쓸 수 없습니다. 일반 세션에서 실행해 주세요.");
+  if (process.env.LIVELY_APP_ID) fail("이 앱의 도구만 쓰는 대화에서는 회사 AWS 역할을 쓸 수 없습니다. 일반 세션에서 실행해 주세요.");
   else {
     //  역할을 맡는 왕복(STS)까지 기다린다.
     const r = await ask("/api/ui/me/aws-credentials", { duration_seconds: SECONDS, ...(scope ? { scope_key: scope } : {}) }, { fetch: entrypointHostEffects().fetch, timeoutMs: 12000 });

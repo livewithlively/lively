@@ -11,6 +11,7 @@
 //
 //  ⚠ **키는 (node_id, session_id) 복합.** 스칼라면 같은 session_id 를 쓰는 두 머신 로그가 한 줄로 병합되고
 //   CAS 가 서로를 못 본다(설계 §5 ①). node_id='' = 게이트웨이 로컬(박스).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { sessionNameFromPrompt } from "../terminal/session-name.js";
 import { defaultWorkspaceId } from "../org/tenancy/registry.js";   // #1875·#3579 — 세션 목록 워크스페이스 필터의 «부재» 귀속값(배포 모드가 정한다)
@@ -183,7 +184,7 @@ export async function appendSessionLog(input: {
     const titleCand = atOffset === 0 && len > 0 ? firstUserPromptTitle(text) : null;
     // 이 델타가 말하는 마지막 활동 시각(#2050) — 못 읽으면 null 이고 SQL 이 now() 로 받는다.
     const activityAt = len > 0 ? lastActivityAt(text) : null;
-    await client.query(
+    await dataStores.agents(client).query(
       `INSERT INTO session(node_id, session_id, harness, owner, title, parent_session_id, first_seen, last_seen)
        VALUES($1,$2,$3,$4,$5,$6, COALESCE($7::timestamptz, now()), COALESCE($7::timestamptz, now()))
        ON CONFLICT (tenant_id, node_id, session_id) DO UPDATE SET
@@ -196,7 +197,7 @@ export async function appendSessionLog(input: {
          parent_session_id=COALESCE(session.parent_session_id, EXCLUDED.parent_session_id)`,
       [nodeId, sessionId, input.harness ?? null, input.owner ?? null, titleCand, input.parentSessionId ?? null,
        activityAt ? activityAt.toISOString() : null]);
-    await client.query(
+    await dataStores.agents(client).query(
       `INSERT INTO session_log(node_id, session_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
       [nodeId, sessionId]);
 
@@ -209,7 +210,7 @@ export async function appendSessionLog(input: {
     }
 
     // 🔑 offset-CAS — 정확히 이어질 때만 1행 갱신(원자적 직렬화, 락 불요).
-    const upd = await client.query(
+    const upd = await dataStores.agents(client).query(
       `UPDATE session_log SET bytes = bytes + $3, updated_at = now()
         WHERE node_id=$1 AND session_id=$2 AND bytes = $4
         RETURNING bytes`,
@@ -218,7 +219,7 @@ export async function appendSessionLog(input: {
     if (upd.rowCount === 1) {
       // 무손실 압축 저장(#905 C1 슬②) — 저장은 압축본, 오프셋 회계는 원본(raw_len=len). CAS 는 원본 len 으로 이미 처리됨.
       const enc = encodeChunk(data, input.store ?? "slim");
-      await client.query(
+      await dataStores.agents(client).query(
         `INSERT INTO session_log_chunk(node_id, session_id, at_offset, data, raw_len, codec) VALUES($1,$2,$3,$4,$5,$6)`,
         [nodeId, sessionId, atOffset, enc.data, len, enc.codec]);
       await client.query("COMMIT");
@@ -315,12 +316,12 @@ export async function moveSessionLogKey(input: { from: string; to: string; sessi
       [from, sessionId, to]);
     const ids = [sessionId, ...subs.rows.map((x) => String(x.session_id))];
     for (const t of SESSION_KEYED_TABLES) {
-      await client.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+      await dataStores.agents(client).query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
     }
     // 요약 카드의 한 칸짜리 열쇠(card_id = 노드|세션 — session-card-store cardId)도 새 이름으로. 옛 값으로 두면 옛 열쇠에 기록이 다시 생길 때
     //  두 행이 같은 card_id 를 가져 임베딩 백필이 한 벡터를 두 행에 쓴다(격리 리뷰).
-    await client.query(`UPDATE session_card SET node_id=$1, card_id=$1 || '|' || session_id WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
-    await client.query(`UPDATE session SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+    await dataStores.agents(client).query(`UPDATE session_card SET node_id=$1, card_id=$1 || '|' || session_id WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
+    await dataStores.agents(client).query(`UPDATE session SET node_id=$1 WHERE node_id=$2 AND session_id = ANY($3)`, [to, from, ids]);
     return { moved: ids.length };
   });
 }
@@ -508,7 +509,7 @@ const TASK_CWD_RE = /\/delegated\/task-\d+|\/task\/work(?:\/|"|$)/;
 /** 업로드 쪽 — 실행 id 가 작업 상자면 이 대화를 'task' 로 찍는다(이미 찍혔으면 아무 일도 안 한다). */
 export async function stampTaskSession(nodeId: string, sessionId: string, executionId: string): Promise<void> {
   if (!executionId) return;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE session s SET run_kind='task'
       WHERE s.node_id=$1 AND s.session_id=$2 AND s.run_kind IS DISTINCT FROM 'task'
         AND EXISTS (SELECT 1 FROM org_task t WHERE t.session_id=$3)`,
@@ -538,7 +539,7 @@ async function backfillSessionRunKind(owner: string): Promise<void> {
   }
   const mark = async (rows: string[][], kind: string): Promise<void> => {
     if (!rows.length) return;
-    await itemsPool.query(
+    await dataStores.agents(itemsPool).query(
       `UPDATE session s SET run_kind=$1
          FROM unnest($2::text[], $3::text[]) AS v(node_id, session_id)
         WHERE s.node_id = v.node_id AND s.session_id = v.session_id AND s.run_kind IS NULL`,
@@ -719,8 +720,8 @@ export async function listSubagentsForSession(nodeId: string, parentSessionId: s
 export async function reapSessionLogs(retentionDays: number): Promise<{ logs: number; chunks: number }> {
   if (!Number.isFinite(retentionDays) || retentionDays <= 0) return { logs: 0, chunks: 0 };
   //  #5201 세션의 지식 찾기 기록도 이 보존기간을 넘기지 않는다(그 표 자체의 90일보다 짧을 때). 검색어는 대화에서 나온 글이다.
-  await itemsPool.query(`DELETE FROM knowledge_search_log WHERE session_id IS NOT NULL AND ts < now() - ($1 * interval '1 day')`, [retentionDays]);
-  const r = await itemsPool.query(
+  await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_search_log WHERE session_id IS NOT NULL AND ts < now() - ($1 * interval '1 day')`, [retentionDays]);
+  const r = await dataStores.agents(itemsPool).query(
     `WITH reaped AS (
        DELETE FROM session_log WHERE updated_at < now() - ($1 * interval '1 day')
        RETURNING node_id, session_id
@@ -773,34 +774,34 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
     const sz = await client.query(
       `SELECT COALESCE(SUM(bytes), 0)::bigint AS bytes FROM session_log WHERE node_id=$1 AND session_id = ANY($2)`,
       [nodeId, ids]);
-    const chunks = await client.query(
+    const chunks = await dataStores.agents(client).query(
       `DELETE FROM session_log_chunk WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
-    await client.query(`DELETE FROM session_log WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
+    await dataStores.agents(client).query(`DELETE FROM session_log WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
     // #4517 — 대화 검색 색인(사람 말·AI 말 사본)도 같은 트랜잭션에서. 남기면 지운 대화가 ⌘K 로 되살아난다.
-    await client.query(`DELETE FROM session_msg WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
-    await client.query(`DELETE FROM session_msg_cursor WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
+    await dataStores.agents(client).query(`DELETE FROM session_msg WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
+    await dataStores.agents(client).query(`DELETE FROM session_msg_cursor WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
     // #4530 — 세션 요약 카드(사람이 한 말을 모은 글과 그 벡터)도 같은 트랜잭션에서. 남기면 지운 대화가 뜻 검색으로 걸린다.
-    await client.query(`DELETE FROM session_card WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
-    const sessions = await client.query(`DELETE FROM session WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
+    await dataStores.agents(client).query(`DELETE FROM session_card WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
+    const sessions = await dataStores.agents(client).query(`DELETE FROM session WHERE node_id=$1 AND session_id = ANY($2)`, [nodeId, ids]);
     // session_project 는 (node 축이 없는) session_id 키다 — 같은 id 가 두 노드에 있으면 남은 쪽의 귀속까지
     //  지워질 수 있어, **다른 노드에 같은 session_id 가 남아 있지 않을 때만** 지운다.
-    await client.query(
+    await dataStores.projects(client).query(
       `DELETE FROM session_project sp
         WHERE sp.session_id = ANY($1)
           AND NOT EXISTS (SELECT 1 FROM session s WHERE s.session_id = sp.session_id)`, [ids]);
     // #2233 — 대화 사슬(어느 박스가 이 대화를 돌렸나)도 함께 지운다. 남겨 두면 완전 삭제한 대화가 다른 세션
     //  화면의 사슬에 이름으로 남는다(내용은 이미 없지만, '있었다'는 사실 자체가 지우기로 한 것이다).
     // #5201 — 그 대화를 돌린 박스의 지식 찾기 기록(검색어)도. 그 표의 세션 칸은 대화가 아니라 박스라, 박스의 줄을 통째로 지운다(박스의 다른 대화 몫까지 지워져도 기록일 뿐이다).
-    await client.query(`DELETE FROM knowledge_search_log WHERE session_id IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
+    await dataStores.brain(client).query(`DELETE FROM knowledge_search_log WHERE session_id IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
     // #6704 — 컴퓨터를 옮기거나 끊김에 대비해 둔 사본도. 대화 곁의 긴 도구 결과와 확정 지점이고, 파일 내용은 더 붙드는 것이 없으면 정리(gcBlobs)가 지운다.
     //  원문과 달라 따로 둔 옛 기록(box-driver syncLog 의 replaced:)도 같은 대화의 사본이다.
     //  배포 직후 이관이 끝나기 전에는 표가 없다 — 없는 표를 건드리면 이 삭제 전체가 되돌아간다.
-    for (const t of ["org_execution_files", "org_execution_confirm"]) if ((await client.query("SELECT to_regclass($1) AS t", [t])).rows[0]?.t) await client.query(`DELETE FROM ${t} WHERE run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
-    for (const t of ["session_log_chunk", "session_log"]) await client.query(`DELETE FROM ${t} WHERE node_id LIKE 'replaced:%' AND session_id = ANY($1)`, [ids]);
+    for (const t of ["org_execution_files", "org_execution_confirm"]) if ((await client.query("SELECT to_regclass($1) AS t", [t])).rows[0]?.t) await dataStores.agents(client).query(`DELETE FROM ${t} WHERE run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
+    for (const t of ["session_log_chunk", "session_log"]) await dataStores.agents(client).query(`DELETE FROM ${t} WHERE node_id LIKE 'replaced:%' AND session_id = ANY($1)`, [ids]);
     //  바깥 동작의 장부에는 명령의 앞부분이 남아 있다. 되풀이를 막는 지문은 두고 글만 지운다.
-    if ((await client.query("SELECT to_regclass('org_execution_effect') AS t")).rows[0]?.t) await client.query(
+    if ((await client.query("SELECT to_regclass('org_execution_effect') AS t")).rows[0]?.t) await dataStores.agents(client).query(
       `UPDATE org_execution_effect SET label='' WHERE label <> '' AND run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
-    await client.query(`DELETE FROM org_session_conv WHERE conv_uuid = ANY($1)`, [ids]);
+    await dataStores.agents(client).query(`DELETE FROM org_session_conv WHERE conv_uuid = ANY($1)`, [ids]);
     // 묘비 — 이 좌표는 다시 받지 않는다. 없으면 워터마크가 0으로 돌아간 자리에 캡처 훅이 전문을 다시 올려
     //  지운 것이 부활한다(세션이 아직 살아 있을 때 특히). 서브에이전트 좌표도 각각 세운다(각자 append 대상이다).
     for (const at of new Set([nodeId, asked])) for (const id of ids) {
@@ -809,7 +810,7 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
       //  PK 를 (tenant_id, …) 로 재작성한다. 컬럼을 적으면 그 배포에서 "매칭되는 제약이 없다"로 터지고
       //  (실측: 이 자리에서 500), 반대로 tenant_id 를 적으면 테넌시가 꺼진 배포에서 터진다.
       //  묘비는 **있기만 하면 되는** 표라 DO NOTHING 이면 충분하다 — 첫 삭제 시각을 덮을 이유도 없다.
-      await client.query(
+      await dataStores.agents(client).query(
         `INSERT INTO session_purged(node_id, session_id, purged_by) VALUES($1,$2,$3)
            ON CONFLICT DO NOTHING`,
         [at, id, purgedBy || null]);

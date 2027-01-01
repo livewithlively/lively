@@ -23,7 +23,7 @@ import {
   sessionGone, getSessionLabel, markSessionActive, markSessionSeen, isReportedPhase, isBgCount, isReportedSched,
   type CreateInput,
 } from "./terminal-sessions.js";
-import { sessionPastes } from "./send-keys.js";
+import { sessionInput } from "./send-keys.js";
 import { injectFirstPrompt, sendWhenInputReady } from "./session-first-prompt.js";
 import { runOutboxStep } from "./outbox-host-step.js";
 import { applySessionProject } from "./session-project.js";
@@ -87,9 +87,9 @@ export async function runSessionOp(op: SessionOp, args: Record<string, unknown>)
     case "sendKeys": {
       const id = String(args.id);
       const text = String(args.text ?? "");
-      const paste = await sessionPastes(id, typeof args.harness === "string" ? args.harness : null);
+      const input = await sessionInput(id, typeof args.harness === "string" ? args.harness : null);
       //  #6591 — 입력창이 보일 때만 친다(뜨는 중·확인 창이면 들고 있다가). 넣은 뒤 지킴이(#4852)도 그 안에서 띄운다.
-      const how = await sendWhenInputReady(id, text, paste);
+      const how = await sendWhenInputReady(id, text, input);
       return how === "held" ? { ok: true, held: true } : { ok: true };
     }
 

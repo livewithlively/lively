@@ -15,6 +15,7 @@
 //
 // 이 모듈의 '판단' 책임은 오직 결정론적 path-diff 계산뿐이다. 어느 도메인인가/이 rename 이 진짜인가
 // 같은 의미 판단은 전부 잔여로 남긴다(저신뢰 rename flag, orphan flag, unmapped 인박스).
+import { dataStores } from "../../db/data-stores.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { itemsPool, one, q } from "../db.js";
@@ -130,7 +131,7 @@ export async function correctDetectedStack(repoName: string, newStack: unknown, 
   if (!r) throw httpErr(404, "no such repo: " + repoName);
   const before = r.detected_stack ?? {};
   if (deepEqualUnordered(before, newStack ?? {})) return null; // 멱등: 의미상 동일하면 무쓰기(키순서 무관)
-  await pool.query("UPDATE repo SET detected_stack=$1 WHERE id=$2", [JSON.stringify(newStack ?? {}), r.id]);
+  await dataStores.runtime(pool).query("UPDATE repo SET detected_stack=$1 WHERE id=$2", [JSON.stringify(newStack ?? {}), r.id]);
   const change_id = await logChange(pool, {
     repoId: r.id, entityType: "repo", entityId: r.id, op: "update", actor,
     before: { detected_stack: before }, after: { detected_stack: newStack ?? {} },

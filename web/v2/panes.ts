@@ -23,8 +23,8 @@
 //  서랍에서 세션을 갈아 끼울 때 이 셸은 다시 그리지 않는다(자료·지식·문패가 그대로 산다) — 주소만 바뀐다.
 //
 //  이 파일이 모르는 것: 각 칸에 들어가는 내용(v2/panes-parts.ts) · 프로젝트 설정 창(v2/proj-settings.ts).
-import { anchoredPopover, api, apiUrl, el, sv, toast, TOKEN_KEY } from '../core.js';
-import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
+import { anchoredPopover, api, apiUrl, el, sayInto, sv, toast, TOKEN_KEY } from '../core.js';
+import { PANE_DEFAULT_APPS_KEY, PANE_ED_PATH_KEY, PANE_ED_TABS_KEY, PANE_LAYOUT_KEY, PANE_WEB_URL_KEY, onPaneSync, paneSyncTouch, safeWebUrl, type PaneSyncEvent } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버(옛 #2460 «이 창의 사실» 을 뒤집었다)
 import { canOpenInAside, openInAside } from './aside-slot.js';
 import { makeSplitter } from './split.js';
 import { mountSideSwap, type SideSwapHandle } from './side-swap.js';   // 곁칸이 절반을 넘으면 자리를 바꾼다(#1819)
@@ -54,7 +54,7 @@ import { bottomShown, bulkTargets, dropAppsTab, fitName, landZone, landingAfterC
 import { beginTabDrag, cancelTabDrag, consumeDragClick, type DragBar, type TabDragHost } from './pane-tabdrag.js';
 import { seedTasksTab } from '../lib/task-pane.js';   // #4084 — 저장된 배치에 «태스크» 탭을 한 번만 들인다
 import { hasBrowserSurface } from './browser-surface.js';
-import { ensureTab, getTab, onTabEvent, sessionOfKey, slotOfKey, storedUrls, tabsOfSession, type BTab, type TabOpenRequest } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸 · #6305 새 탭 링크
+import { ensureTab, getTab, onTabEvent, sessionOfKey, slotOfKey, storedUrls, tabsOfSession, webTabPreview, type BTab, type TabOpenRequest } from './browser-tabs.js';   // #4993 AI 가 쓰는 탭 → 그 세션의 웹 칸 · #6305 새 탭 링크
 import { onBrowserEvent } from './live-sync.js';
 import { ASK_FOCUS_EVT, SESSASK_TAB, pendingAskFocus, sessAskTabTitle } from './session-ask-pane.js';   // #5713 요청 = 곁칸의 파생 탭
 import { watchAsks } from '../asks/api.js';
@@ -385,7 +385,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   const readDefaultApps = (): TabKey[] => {
     try {
       const a = JSON.parse(localStorage.getItem(DEFAULT_APPS_KEY) || '[]');
-      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => typeof k === 'string' && !isMustApp(k)) : [];
+      //  없앤 앱은 여기서 걸러진다 — 그대로 두면 이름도 내용도 없는 탭이 곁칸에 늘 선다(#6830 «프로젝트 대화»).
+      const xs = Array.isArray(a) ? a.filter((k): k is TabKey => isTabKey(k) && ALL.has(tabBase(k)) && !isMustApp(k)) : [];
       return [...MUST_APPS, ...xs];
     } catch (_) { return [...MUST_APPS]; }
   };
@@ -1226,6 +1227,30 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
   // #4993 — AI 가 이 세션의 브라우저 탭을 쓰기 시작했다(또는 사람에게 부탁했다) → 그 웹 칸을 켜서 사람이 보게 한다.
   //  탭 열쇠의 번호가 곧 웹 칸의 번호다(첫 탭 = 'web', 둘째 = 'web#2' — browser-tabs slotOfKey). 이 세션을 보는 곁칸만 듣는다.
   const liveBrowser = hasBrowserSurface() && !EMBEDDED;
+  // #7010 탭 줄은 처음부터 보이지만 웹 칸은 누를 때만 만든다. 페이지를 열거나 깨우지 않고 표시만 복원한다.
+  function restoreWebLabels(pane: Pane, list: TabKey[]): boolean {
+    if (EMBEDDED) return false;
+    let urls: Record<string, string> | undefined;
+    let changed = false;
+    for (const slot of list) {
+      if (tabBase(slot) !== 'web' || pane.parts.has(slot)) continue;
+      const key = slotStoreKey(ctx.memKey(), slot);
+      const saved = getTab(key) ? '' : safeWebUrl((urls ??= storedUrls())[key]);
+      const { name, icon } = webTabPreview(key, saved);
+      if (name === (tabTitles.get(slot) ?? null) && icon === (tabFavs.get(slot) ?? null)) continue;
+      if (name) tabTitles.set(slot, name); else tabTitles.delete(slot);
+      if (icon) tabFavs.set(slot, icon); else tabFavs.delete(slot);
+      changed = true;
+    }
+    return changed;
+  }
+  const offWebLabels = liveBrowser ? onTabEvent((ev) => {
+    if (dead || ev.type !== 'nav' || sessionOfKey(ev.key) !== ctx.memKey()) return;
+    const slot = slotOfKey(ev.key);
+    for (const pane of panes.values()) {
+      if (zoneTabs(pane.zone).includes(slot) && restoreWebLabels(pane, [slot])) paintTabs(pane.zone);
+    }
+  }) : null;
   const offReveal = liveBrowser ? onTabEvent((ev) => {
     if (ev.type !== 'reveal' || dead || (curSession() || '') !== ev.session) return;
     const slot = ev.slot as TabKey;
@@ -2034,7 +2059,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     //  «앱» 칸은 pickable:false — 세션에 앱을 붙이는 일은 아래 «이 세션에 붙이기» 묶음이 한다(원준 10-05 «애초에 어떻게 앱을 +해서 탭으로»).
     const rest = PART_DEFS.filter((d) => d.pickable !== false   // pickable:false(뷰어 · 앱) — 파일에서만 · 묶음으로 연다
       && !(d.type === 'sessions' && zone !== 'main')     // 세션은 가운데 칸의 것 — 여기 넣으면 뺄 수가 없다(위 불변식)
-      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
+      && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')));   // 뷰어는 세션 폴더 파일도 열므로 남긴다
     const side: DrawerItem[] = rest.map((d) => {
       const existing = zoneTabs(zone).find((k) => tabBase(k) === d.type);
       return { id: d.type, name: d.name, hint: existing && !d.multi ? '이미 열려 있습니다. 누르면 열린 앱으로 이동합니다.' : d.hint,
@@ -2105,14 +2130,14 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       input.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); openFromBlank('web', input.value.trim()); } });
       page.append(face,
         el('b', { class: 'pn-blank-t', text: '열린 웹 탭이 없습니다' }),
-        el('p', { class: 'pn-fine', text: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
+        el('p', { class: 'pn-fine', say: '주소를 입력하고 [열기]를 누르면 새 탭으로 열립니다. AI가 웹을 쓰면 그 탭도 여기에 보입니다.' }),
         el('div', { class: 'pn-blank-row' }, input,
           el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '열기', onclick: () => openFromBlank('web', input.value.trim()) })));
       return page;
     }
     page.append(face,
       el('b', { class: 'pn-blank-t', text: `열린 ${d.name} 탭이 없습니다` }),
-      el('p', { class: 'pn-fine', text: d.hint }),
+      el('p', { class: 'pn-fine', say: d.hint }),
       el('button', { class: 'btn btn-sm', type: 'button', onclick: () => openFromBlank(app) }, pnIcon('plus', 'pn-i sm'), el('span', { text: `${d.name} 열기` })));
     return page;
   }
@@ -2129,6 +2154,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       return;
     }
     const list = zoneTabs(zone);
+    restoreWebLabels(pane, list);
     let act = lay.act[zone];
     //  좁은 폭의 곁칸 — 서랍에서 켠 것 > 곁칸의 켜짐 > 아래 칸의 켜짐. 접힌 열쇠는 lay.act.side 에 적지 않는다(데스크톱 배치 보존).
     if (n && zone === 'side') act = sideActNarrow && list.includes(sideActNarrow) ? sideActNarrow : (act && list.includes(act) ? act : (lay.act.bottom && list.includes(lay.act.bottom) ? lay.act.bottom : null));
@@ -2249,7 +2275,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
       }
       const hint = '이 칸이 비어 있습니다. 위의 [＋]로 추가할 것을 고르세요.';
       const p = ph.querySelector('p') as HTMLElement | null;
-      if (p && p.textContent !== hint) p.textContent = hint;
+      if (p && p.dataset.say !== hint) { p.dataset.say = hint; sayInto(p, hint); }
       ph.hidden = false;
     } else {
       const ph = pane.bodyEl.querySelector('.pn-pane-empty') as HTMLElement | null;
@@ -2555,6 +2581,9 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     const actHere = !!c.act?.has(actKey());
     //  이 화면과 무관한 변화(다른 세션의 웹 주소 · 다른 프로젝트의 문서)만 왔으면 그리지 않는다 — 내용은 부품이 제 열쇠로 다시 읽는다(아래 content).
     if (!layoutTouched && !viewersHere && !kdocHere && !actHere) {
+      if ([...(c.web ?? [])].some((k) => sessionOfKey(k) === mem)) {
+        for (const pane of panes.values()) if (restoreWebLabels(pane, zoneTabs(pane.zone))) paintTabs(pane.zone);
+      }
       if (ev.content) for (const fn of [...contentSubs]) { try { fn(); } catch (_) { /* 한 칸이 넘어져도 나머지는 간다 */ } }
       return;
     }
@@ -2682,8 +2711,8 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     .filter((k) => tabBase(k) !== 'sessions' && tabBase(k) !== 'apps' && !(!narrow() && (isFileTab(k) || isKdocTab(k)) && lay.side.includes(k)));   // #5577 지식 문서 탭도 독 아래 줄 몫
   const dockApps = (): DockApp[] => PART_DEFS.filter((d) => d.type !== 'sessions').map((d) => ({
     type: d.type, name: d.name, glyph: d.icon, hint: d.hint, multi: !!d.multi,
-    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일·리브가 없다([+] 목록과 같은 규칙).
-    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks' || d.type === 'liv')),
+    //  프로젝트 없는 세션 화면엔 공유 폴더·지식·할 일이 없다([+] 목록과 같은 규칙).
+    pickable: d.pickable !== false && !(loose && (d.type === 'files' || d.type === 'knowledge' || d.type === 'tasks')),
   }));
   dock = mountDock({
     pane: sidePane.root,
@@ -2777,6 +2806,7 @@ export function mountPanes(host: HTMLElement, opts: PanesOpts): PanesHandle {
     destroy(): void {
       if (typeof narrowMq.removeEventListener === 'function') narrowMq.removeEventListener('change', onNarrow); else (narrowMq as any).removeListener(onNarrow);
       wrap.removeEventListener('pn:open-web', onOpenWeb);
+      offWebLabels?.();
       offReveal?.();   // #4993
       offOpen?.();   // #6305
       offRemoteReveal?.();   // #5317 — 다른 창의 브라우저 호스트 표시 사건

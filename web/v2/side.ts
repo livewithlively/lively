@@ -27,22 +27,21 @@
 //  main.ts 가 데이터·활성 키를 넘기고, 필터·펼침 같은 사이드바 자체 상태는 여기 산다.
 //  ⚠ #2460 — 그중 **사람이 고른 것**(고정·접힘·묶는 축)은 서버가 정본이고 브라우저는 첫 페인트용
 //   캐시다(shell-prefs.ts). 선언 한 줄이 어느 쪽인지 말한다 — shellPrefStore = 계정 · deviceStore = 이 기기.
-import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, state, sv, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, sayInto, state, sv, toast } from '../core.js';
 import { planWikiCards, allocWikiRows } from './wiki-cards.js';
 import { newItemPlan, newRowSlot, planProjCards, type ProjCard } from './proj-cards.js';   // #4233 안 1 — [프로젝트] 사이드바 카드 계획(순수)
 import { hiddenCardsLabel, planSideCards, projectLines, SESS_GROUP_BYS, settleScope, sideCards, withGroupBy, type SessScope, type SideCardProj } from '../lib/sess-all.js';   // #4158 · #4233 2안 — [AI 세션] 사이드바 카드 · 묶기 기준(순수)
 import { sessGroupName, sessScope, setSessScope } from './sess-scope.js';   // #4233 2안 — 사이드바에서 고른 것의 한 자리(가운데 목록이 같은 값을 읽는다)
 import { HIST_GROUP_BYS, hiddenHistCardsLabel, histByLabel, histCards, histGroupLabel, histLines, pickHistScope, settleHistScope, withHistGroupBy, type HistLine, type HistScope } from '../lib/hist-scope.js';   // #4553 안 A — 세션 이력 앱 사이드바의 규칙
 import { askHistFind, bindHistSide, histSideFailed, histSideKinds, histSideKindsFailed, histSidePartial, histSideRows, histSideScope, setHistSideScope } from './hist-side.js';   // #4553 — 액자 안 앱이 보낸 줄 · 고른 것
-import { splitFolderRows, foldCardRows, projectPastRows, projCardRows, cardOpenVerdict, type PastRowLike } from '../lib/sess-fold.js';   // #762 — 폴더에 그대로 설 것 / 「지난 세션」 뒤로 접힐 것 · #3778 — 홈 카드 안에서 같은 물음 · #3870 — 카드에 자기 화면 줄을 안 넣는다
+import { foldCardRows, projectPastRows, projCardRows, cardOpenVerdict, type PastRowLike } from '../lib/sess-fold.js';   // #762 — 폴더에 그대로 설 것 / 「지난 세션」 뒤로 접힐 것 · #3778 — 홈 카드 안에서 같은 물음 · #3870 — 카드에 자기 화면 줄을 안 넣는다
 import { deviceStore, shellPrefStore, shellPrefsPush, shellPrefsTouch } from './shell-prefs.js';   // #2460 — 사람이 고른 것의 정본은 서버다(선언 한 줄이 그걸 말한다)
-import { confirmDialog, promptDialog } from '../ui-primitives.js';
+import { promptDialog } from '../ui-primitives.js';
 import { projectMenuRows } from '../projects/proj-menu.js';   // #6565 — 프로젝트 메뉴 한 벌(보드의 [⋯] 와 같은 것)
 import { copyLinkRow, windowRow } from './ctx-registry.js';
-import { SESS_STATES, isDotState, rowDotCls } from '../session-status.js';   // #3778 2판 — 목록 줄의 점은 «나를 기다리는 것» 셋만
+import { SESS_STATES, isDotState } from '../session-status.js';   // #3778 2판 — 목록 줄의 점은 «나를 기다리는 것» 셋만
 import { lastAsk, watchLastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 줄 '내 마지막 말'
-import { appIcon, openLaunchpad, visibleApps } from './apps.js';
+import { appIcon, openLaunchpad } from './apps.js';
 import type { AppSide } from '../app-ui.js';
 import { sideOwnerOf, type SideOwner } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음
 import { sessNameFace, type SessFace } from '../lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(머리줄과 같은 것)
@@ -50,23 +49,20 @@ import { keepSessionLabel } from './sess-merge.js';
 import { SIDE_BOOT_BARS, sideTruthReady } from '../lib/side-boot.js';   // #3870 — 목록 · 숫자 · «없어요» 안내는 정본을 받은 뒤에만 그린다
 import { createFavSaver, listFavMsg } from '../lib/list-fav.js';   // #3870 — 리스트 즐겨찾기: 셸 ↔ 액자 알림 한 줄 · 연달아 누를 때의 저장 순서
 import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열린 동안 목록을 다시 그리지 않고, 건너뛴 그리기는 끝난 뒤 갚는다
-import { dotCls, findSessIn, isArchivedProj, isLiveSess, isLooseTrashedSess, isMineSess, isPastSess, isTrashedProj, isTrashedSess, sessWork, type Proj, type Sess, type V2Data } from './views.js';
+import { findSessIn, isArchivedProj, isLiveSess, isMineSess, isPastSess, isTrashedProj, isTrashedSess, sessWork, type Proj, type Sess, type V2Data } from './views.js';
 import { isPastDay, orderCards, PRIORITY_GROUP, pruneHolds, QUIET_RANK, stepCardHold, type CardHold } from './hold-rules.js';   // #3856 — 카드 자리 자물쇠(순수)
 import { HOSTING_GROUP, INVITED_GROUP, splitInvited } from '../lib/invited-up.js';   // #3870 — 「초대받은 세션」·「초대한 세션」 층
 import { NOW_CARD, PIN_CARD, pinnedFirst, planNowCards, planPinCards, planSessAxis, splitHomePins, type ProjCardPlan } from '../lib/home-pins.js';   // #4233 — 「고정」 나누기(고정한 단위가 그대로 움직인다 · 순수) · #4551 — 「지금 볼 것」 조각 카드 · #6650 — 「고정」 조각 카드
 import { migratePinKeys } from './pin-migrate.js';   // #2402 — 복원으로 id 가 바뀔 때 핀을 옮기는 규칙(순수·값검증)
-import { makeSplitter, readSplit, writeSplit } from './split.js';   // 경계 끌어 조정(#1719) — 나눔선 원형을 재사용한다
 import { completeSessionTask, confirmProjectArchive, confirmProjectTrash, confirmSessionTrash, confirmSessionTrashLive, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 휴지통·아카이브
-import { trashBadgeN } from '../lib/trash-badge.js';
-import { trashExtraCounts, watchTrashCounts } from './trash-counts.js';
 import { ctxMenu } from './panes-kit.js';
 import { type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 행 타입(엔진은 셸 배선이 띄운다)
-import { refreshStatusCount, switcherTop } from './switcher.js';   // #1875 — refreshStatusCount: 문패 배지는 인원 수에서 나온다
-import { openSectionMenu, railIsHidden, sectionDef, setRailSection, stackTile, type RailSection } from './rail.js';   // #2016 — 무엇을 그릴지는 레일이 고른 구역이 정한다
+import { refreshStatusCount } from './switcher.js';   // #1875 — refreshStatusCount: 문패 배지는 인원 수에서 나온다
+import { openSectionMenu, railIsHidden, sectionDef, stackTile, type RailSection } from './rail.js';   // #2016 — 무엇을 그릴지는 레일이 고른 구역이 정한다
 import { ICONS, icon } from './icons.js';   // #2016 — 선 아이콘 한 벌
 import { sideScrollbar } from './side-scrollbar.js';   // #5858 — 목록의 겹쳐 뜨는 스크롤 막대(손을 얹을 때만 · 폭 0)
 import { iconPath, projGlyph } from '../lib/icon-paths.js';
-import { isBuilderProjectName, isBuilderSession } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
+import { isBuilderSession } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
 import { openMeModal } from './me-modal.js';   // 발치 [나] 행이 여는 내 프로필·환경설정 창(#1843) — 테마·클래식 전환·로그아웃이 그 안에 있다
 import { mountDesktopUpdate } from '../desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 있을 때만 발치에 뜬다(#1838)
 import { omniKeyHint } from '../lib/omni-chord.js';   // #4530 단축키 이름 한 벌(우클릭 메뉴와 같은 이름)
@@ -74,36 +70,25 @@ import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { sessionLivelyMode, unassignedSessionCopy, type SessionLivelyMode } from '../lib/session-project-copy.js';
 import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } from '../lib/proj-draft.js';
 import { compareProjRows, freshMs } from '../lib/proj-order.js';
+import { trashHref } from '../lib/product-routes.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
-import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { LIV_BUCKET_NAME, hiddenFromHome, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { touchText } from '../lib/touch-only.js';
 
-// 기본은 **전부 접힘**(상민님 2026-08-18: 선택된 프로젝트 외에는 다 접어둔다) — 사용자가 편 것만 기억한다.
-//  지금 보는 프로젝트(선택)는 늘 펼침이 기본이고, 그걸 접은 건 잠깐의 상태라 기억하지 않는다(다음 방문엔 다시 펼쳐 보인다).
-const OPEN_KEY = shellPrefStore('lively_v2_opened', 'list');
-const DONE_KEY = 'lively_v2_side_done';   // '1' = 완료 프로젝트도 보인다(필터 풀림)
-const MINE_KEY = 'lively_v2_side_mine';   // '1' = 내 프로젝트만
 // ⚠ 「지난 세션」 펼침은 **기억하지 않는다**(원준 2026-08-24 — "난 연 적이 없는데 지멋대로 펼쳐져 있어").
 //  종전엔 lively_v2_side_past 로 브라우저에 남겨서, 언젠가 한 번(실수로라도) 편 묶음이 **그 뒤로 영원히**
 //  펼쳐진 채 열렸다. 편 사람은 그걸 기억하지 못하니 화면이 저 혼자 펼친 것으로 읽힌다.
 //  지난 세션은 배경이지 본문이 아니다 — 기본은 늘 접힘이고, 편 것은 그 페이지 동안만 산다.
 //  「전체 프로젝트」가 같은 이유로 같은 처방을 받았다(2026-08-23).
 const PAST_KEY_LEGACY = 'lively_v2_side_past';
-const SELCLOSED_KEY = shellPrefStore('lively_v2_side_selclosed', 'list');   // 선택된 프로젝트인데도 **일부러 접어 둔** 것
 // ⚠ 「전체 프로젝트」 펼침은 **기억하지 않는다**(원준 2026-08-23 — "사용자가 변경하기 전에는 디폴트로 접힌 상태").
 //  종전엔 lively_v2_side_all 로 브라우저에 남겨, 한 번 편 사람은 그 뒤로 늘 수백 행이 펼쳐진 채 열렸다. 이제 페이지 수명만.
 const ALL_KEY_LEGACY = 'lively_v2_side_all';
 const PIN_KEY = shellPrefStore('lively_v2_side_pin', 'list');     // 위에 고정한 프로젝트 키('p:123') — 사람이 고른 것만 들어간다
 //  앱 인스턴스 핀(#1954)은 키 공간이 달라(sess:/inst:/route:) 따로 둔다 — 한 통에 섞으면 트리를 걷어낼 때 같이 사라진다.
 const APP_PIN_STORE = shellPrefStore('lively_v2_app_pin', 'list');
-const BINS_KEY = 'lively_v2_side_bins';   // '1' = 아카이브·휴지통 두 행을 **발치에 고정**(목록을 내려도 늘 보인다, #1851)
 const MAX_SESS = 12;                      // 한 프로젝트 아래 펼쳐 보이는 세션 상한(넘치면 '외 n개' → 프로젝트 화면)
-// ★ 방금 멈춘 세션은 접지 않는다 (#762, 원준 2026-09-05 신고: "폴더를 펼쳐도 그 안에서 안 보였다").
-//  종전엔 tmux 가 죽는 순간 그 세션이 「지난 세션 n」 한 줄 뒤로 **소리 없이** 내려갔다 — 사람은 어제 하던 일을
-//  오늘 폴더에서 찾다가 없어서 프로젝트 화면까지 들어가 골라야 했다(실측: SNUCOM BUILD 폴더의 지난 세션 20개).
-//  멈춘 지 하루가 안 된 것은 '배경'이 아니라 **아직 오늘의 일감**이다. 도는 세션 바로 아래 그대로 세운다.
-//  그보다 오래된 것만 묶음 뒤로 — 그래야 「지난 세션」이 원래 뜻(배경)대로 남는다.
 
 // ══ #2033 — 홈 목록의 **묶는 축**(세션 ↔ 프로젝트) ═══════════════════════════════
 //  집합은 그대로 두고 묶는 축만 바꾼다. 행 문법(×·압정·상태 점)도, 목록에 무엇이 있는지도 그대로다.
@@ -138,27 +123,10 @@ const cardHolds = new Map<string, CardHold>();
 //   done 이 꺼진다 — 펼침이 그 함수면 카드가 사람 손 없이 저 혼자 열렸다 닫힌다. 그래서 자동 판정은
 //   **그 카드가 처음 설 때 한 번만** 말하고, 그 뒤로는 캐럿을 누를 때까지 아무도 안 뒤집는다.
 
-let openSet = new Set<string>();
 const pastSet = new Set<string>();          // '지난 세션'을 펴 둔 프로젝트 — **페이지 수명만**(위 주석)
 let olderOpen = false;                      // #5319 「이전 날짜」 펼침 — 페이지 수명만(새로 열면 늘 접힘)
-let allOpen = false;                        // 「전체 프로젝트」 펼침 — 페이지 수명만(새로 열면 늘 접힘)
-let binsPinned = false;                     // 아카이브·휴지통 행을 발치에 고정(#1851) — 브라우저에 기억
 let pinnedSet = new Set<string>();          // ★고정 = 사람이 고른 프로젝트를 맨 위로(상민님 2026-08-19)
 let appPinned = new Set<string>();          // ★고정 = 사람이 고른 앱 인스턴스를 맨 위로(#1954)
-// 선택된 프로젝트인데도 사람이 **일부러 접어 둔** 것. ⚠ 종전엔 페이지 수명만 기억했다(new Set 만 두고 저장 안 함)
-//  — '선택은 늘 보이는 게 기본'이라는 뜻이었지만, 실제로는 **접어도 새로고침하면 도로 열렸다**(원준 2026-08-24
-//  "한 번 닫아둔 지난 세션이 계속 열려서 내가 보는 걸 가린다"). 접는 건 사람이 한 명시적 결정이라 기본값이
-//  덮을 값이 아니다. 그래서 브라우저에 남긴다 — 다시 펴면 그 자리에서 지워진다(펴 두는 게 다시 기본이 된다).
-let closedSelected = new Set<string>();
-// 「정리」 모드(#1719 안 C, 원준 2026-08-24) — 프로젝트를 여러 개 골라 한 번에 아카이브로 보낸다.
-//  ⚠ **기억하지 않는다**(페이지 수명만). 모드는 켜 둔 걸 잊으면 평소 클릭이 선택으로 먹히는 함정이라,
-//   새로 열면 늘 꺼진 상태여야 한다. 사이드바를 떠나거나 끄면 고른 것도 함께 비운다.
-let tidyOn = false;
-const tidySel = new Set<string>();          // 고른 프로젝트 키('p:123')
-let showDone = false;
-let mineOnly = false;
-let keyBound = false;
-let stateFilter: string | null = null;    // 상태 칩 — 세션 상태 key(waiting·busy…) 하나. 새로고침하면 풀린다(잠깐 보는 렌즈)
 let people: Record<string, any> = {};     // id → 멤버(표시명·아바타). 남의 세션 소유자 이름용
 let inited = false;
 let last: { host: HTMLElement; data: V2Data; activeKey: () => string } | null = null;
@@ -167,7 +135,6 @@ function loadSet(k: string): Set<string> { try { const a = JSON.parse(localStora
 //  캐시는 즉시, 서버는 디바운스 — 서버 정본인 저장소일 때만 올라간다(shellPrefsTouch, #2460).
 //  호출부(핀·펼침·접힘 8군데)를 각각 고치지 않고 여기 한 자리가 덮는다.
 function saveSet(k: string, s: Set<string>): void { try { if (s.size) localStorage.setItem(k, JSON.stringify([...s])); else localStorage.removeItem(k); } catch (_) { /* noop */ } shellPrefsTouch(k); }
-function saveFlag(k: string, v: boolean): void { try { if (v) localStorage.setItem(k, '1'); else localStorage.removeItem(k); } catch (_) { /* noop */ } }
 function init(): void {
   if (inited) return;
   inited = true;
@@ -190,17 +157,14 @@ export function reloadSidePrefs(): void {
 
 /** 저장소 → 모듈 상태. init 과 reloadSidePrefs 가 **같은 자를 쓰도록** 한 곳에 둔다. */
 function readStores(): void {
-  openSet = loadSet(OPEN_KEY);
   try { localStorage.removeItem(PAST_KEY_LEGACY); } catch (_) { /* noop */ }   // 예전에 남긴 펼침 기록을 치운다
-  closedSelected = loadSet(SELCLOSED_KEY);
-  try { localStorage.removeItem(ALL_KEY_LEGACY); binsPinned = localStorage.getItem(BINS_KEY) === '1'; } catch (_) { /* noop */ }
+  try { localStorage.removeItem(ALL_KEY_LEGACY); } catch (_) { /* noop */ }
   pinnedSet = loadSet(PIN_KEY);
   appPinned = loadSet(APP_PIN_STORE);
   grpClosed = loadSet(GRPCLOSED_STORE);
   grpOpened = loadSet(GRPOPENED_STORE);
   try { groupProj = localStorage.getItem(GROUP_STORE) === 'proj'; } catch (_) { /* 못 읽어도 종전 축으로 돈다 */ }
   try { invitedUp = localStorage.getItem(INVITED_STORE) !== 'off'; } catch (_) { /* 못 읽으면 기본(켬) */ }
-  try { showDone = localStorage.getItem(DONE_KEY) === '1'; mineOnly = localStorage.getItem(MINE_KEY) === '1'; } catch (_) { /* noop */ }
   try { localStorage.removeItem(LENS_STORE_LEGACY); } catch (_) { /* noop */ }
   foldClosed = loadSet(FOLD_CLOSED_STORE);
 }
@@ -251,7 +215,7 @@ function buildRows(data: V2Data): Row[] {
   const noProj: Sess[] = [];
   // 휴지통에 있는 세션(#1851)은 트리의 재료가 아니다 — 휴지통 화면에만 있다.
   //  #5579 — AI · 예약 작업이 연 세션은 트리의 재료가 아니다(main.ts sideInstances ① 머리말).
-  for (const s of data.sessions) { if (isTrashedSess(s) || isMachineOpened(s)) continue; if (s.projectId) { const arr = byProj.get(s.projectId) || []; arr.push(s); byProj.set(s.projectId, arr); } else noProj.push(s); }
+  for (const s of data.sessions) { if (isTrashedSess(s) || hiddenFromHome(s)) continue; if (s.projectId) { const arr = byProj.get(s.projectId) || []; arr.push(s); byProj.set(s.projectId, arr); } else noProj.push(s); }
   const lastOf = (arr: Sess[]) => arr.reduce((m, s) => Math.max(m, s.lastSeen || 0), 0);
   const rows: Row[] = data.projects.map((p) => {
     const all = byProj.get(p.id) || [];
@@ -302,7 +266,7 @@ export interface SideHooks {
   onForward?: () => void;
   navState?: () => { back: boolean; forward: boolean };
   /** 상단 탭의 정본 상태를 좌측 '열린 앱' 목록으로 투영한다. */
-  instances?: () => SideInstance[];
+  instances: () => SideInstance[];
   onActivateInstance?: (id: string, route?: string) => void;
   onCloseInstance?: (id: string) => void;
   onOpenProject?: (projectId: number) => void;
@@ -316,9 +280,11 @@ export interface SideHooks {
   section?: () => RailSection;
   /** #4632 — 이 사이드바의 주인(lib/side-owner): 구역이면 위 section 의 목록, 앱이면 그 앱의 사이드바. 없으면 활성 키로 잰다(셸이 아닌 임베더 · 시험). */
   owner?: () => SideOwner;
+  /** 지금 서는 목록의 활성 키(lib/side-owner sideKeyOfRoute) — 통합한 앱의 목록 없는 화면에서는 그 앱에서 보던 목록의 것. 없으면 활성 키. */
+  sideKey?: () => string;
   /** #4158 · #4233 2안 — [AI 세션] 사이드바에서 묶기 기준 · 카드 · 줄을 골랐다(sess-scope.ts). 셸이 가운데 전체 목록을 그 값으로 다시 그린다 — 없으면 그리로 간다. */
   onSessProject?: (opts?: { keepDrawer?: boolean }) => void;
-  /** #4553 — 「세션 이력」 사이드바에서 골랐다(범위는 hist-side.ts 가 액자에 알린다). 셸은 폰 서랍만 닫는다 — keepDrawer 면 그대로 둔다. */
+  /** #4553 — 「세션 이력」 사이드바에서 골랐다(범위는 hist-side.ts 가 액자에 알린다). 셸은 폰 서랍을 닫고, 다른 화면이면 이력을 연다 — keepDrawer 면 그대로 둔다. */
   onHistPick?: (opts?: { keepDrawer?: boolean }) => void;
   /** #2016 — 레일 여닫기. 슬랙처럼 **맨 윗줄 맨 왼쪽**(패널 아이콘)에 선다 — navHost 가 없는 브라우저에서만 여기 그린다
    *  (데스크톱은 창 맨 윗줄의 ☰ 자리가 이미 그 단추다). */
@@ -349,7 +315,7 @@ export interface SideInstance {
    *  왜 필요한가: 이 목록의 세션 줄기는 `!s.owned` 로 남의 세션을 거르지만, **열어 둔 창**은 소유자를 보지 않는다
    *   (보고 있는 화면이 목록에 없으면 그게 고장이므로 — sideInstances ③). 그래서 남의 세션이 여기 설 길이 있는데
    *   행에는 그걸 말해 주는 표식이 없어 "내가 만들지도 않은 게 왜 뜨지"가 됐다(상민님 2026-08-26).
-   *   프로젝트 트리 행은 이미 같은 얼굴을 달고 있다(sessRow) — 두 목록이 같은 사실을 같은 방식으로 말한다. */
+   *   그래서 행에 그 사람의 얼굴을 단다. */
   owner?: { id: string; name: string } | null;
   /** 「리브가 한 일」 묶음에 설 줄인가 — 시킨 프로젝트를 모르는 위탁 워커(#4551, lib/liv-work isLooseLivWork). */
   liv?: boolean;
@@ -395,9 +361,8 @@ const NEW_COPY: Record<NewKind, { ph: string; label: string }> = {
   list: { ph: touchText('새 리스트 이름', '새 리스트 이름을 적고 Enter'), label: '새 리스트 이름' },
   folder: { ph: touchText('새 폴더 이름', '새 폴더 이름을 적고 Enter'), label: '새 폴더 이름' },
 };
-let hooks: SideHooks = {};
-/** 지금 열려 있는 이름 입력칸(아래 inlineRename). 저절로 도는 붓(render · repaintList — 폴링·last-ask·휴지통 수 등)은 renaming.skip() 을 먼저 묻는다.
- *  renderTree 를 곧바로 부르는 자리(압정 등)는 전부 클릭이라 묻지 않는다 — 누름의 blur 가 편집을 먼저 끝낸다.
+let hooks = {} as SideHooks;   // drawSide 가 채운다. 새 창(?solo=1)은 사이드바를 그리지 않아 비어 있다
+/** 지금 열려 있는 이름 입력칸(아래 inlineRename). 저절로 도는 붓(render · repaintList — 폴링·last-ask 등)은 renaming.skip() 을 먼저 묻는다.
  *  ⚠ 불리언이 아니라 **그 노드**를 든다(#2579): 불리언은 한 번 어긋나면 스스로 못 푼다 — 입력칸이 어떤 이유로든
  *   화면에서 뜯겨 나가면(다른 코드의 replaceChildren·탭 교체) finish 가 못 돌고 플래그가 true 로 굳어
  *   **그 뒤 모든 rename 이 조용히 막힌다**. 노드를 들고 isConnected 로 물으면 그 상태가 원리적으로 없다. */
@@ -406,18 +371,21 @@ const renaming = editHold();
 //  바뀔 때 switcher 가 갱신 신호를 쏜다), 실패해도 화면은 그대로 선다 — 배지만 컬럼 폴백으로 남는다.
 let countPulled = false;
 
-export function drawSide(host: HTMLElement, data: V2Data, activeKey: () => string, h?: SideHooks): void {
+export function drawSide(host: HTMLElement, data: V2Data, activeKey: () => string, h: SideHooks): void {
   if (!countPulled) { countPulled = true; void refreshStatusCount(); }
   init();
-  hooks = h || hooks;
+  hooks = h;
   last = { host, data, activeKey };
   saveFavTop();   // 즐겨찾기·리스트가 둘 다 도착한 순간 착지 후보를 남긴다(#2061 — 다음 진입이 안 기다리게)
   render();
 }
 function redraw(): void { if (last) render(); }
 /** 이 사이드바의 주인 — 셸이 알려 주면 그것, 아니면 활성 키로(lib/side-owner). */
-function ownerNow(): SideOwner { return hooks.owner ? hooks.owner() : sideOwnerOf(last ? last.activeKey() : ''); }
-watchTrashCounts(redraw);   // 「휴지통 N」의 서버 몫이 도착·변경되면 다시 그린다(#3778)
+function ownerNow(): SideOwner { return hooks.owner ? hooks.owner() : sideOwnerOf(sideKey()); }
+/** 지금 서는 목록의 활성 키. */
+function sideKey(): string { return hooks.sideKey ? hooks.sideKey() : last ? last.activeKey() : ''; }
+/** 목록만 남은 화면인가(#6933) — 본문은 같은 앱의 다른 메뉴다. 이 목록이 거르는 화면이 아니니 고른 줄을 켜지 않는다. */
+function listAway(): boolean { return !!last && sideKey() !== last.activeKey(); }
 //  '내 마지막 말'이 도착했다 — 홈이면 목록만(검색칸은 살아 있는 IME 조합), 다른 구역은 그 구역을 다시 그린다.
 //  ⚠ 홈만 목록 갈아 끼우기로 끝내는 이유: 홈의 붓은 hooks.instances() 를 그때 다시 읽지만, 다른 구역의
 //   재료(sessAsInst)는 그 판에서 lastAsk 를 이미 읽어 굳힌 값이라 목록만 다시 그리면 새 말이 안 실린다.
@@ -433,56 +401,15 @@ const isPinned = (key: string): boolean => pinnedSet.has(key);
 function togglePin(key: string): void {
   if (pinnedSet.has(key)) pinnedSet.delete(key); else pinnedSet.add(key);
   saveSet(PIN_KEY, pinnedSet);
-  renderTree();
   //  ★ 같은 압정을 **목록의 프로젝트 카드**도 쓴다(#3778) — 트리에서 꽂든 카드에서 꽂든 한 프로젝트에 압정은 하나다.
   //   그러니 한쪽에서 누르면 다른 쪽도 같은 판에서 움직여야 한다(안 그리면 목록은 다음 폴링까지 옛 자리에 선다).
   //  #4233 — 세션별 축도 이 핀을 쓴다(고정한 프로젝트는 두 축 모두 「고정」 층에 카드로 선다). 그래서 두 축 모두 다시 그린다.
   repaintList();
 }
 
-let treeEl: HTMLElement | null = null;
-// ── 스크롤을 픽셀이 아니라 **내용**에 붙든다 ──────────────────────────────────
-//  픽셀(scrollTop 숫자)만 되돌리면 왜 모자라나: 세션을 누르면 **그 프로젝트가 펴지고 직전에 보던 것은
-//  접힌다**(projRow 의 isOpen — '선택된 프로젝트만 펼침'). 접힌 쪽이 화면 위쪽에 있었다면 그 높이만큼
-//  아래 내용이 통째로 위로 밀린다. 그때 옛 scrollTop 을 그대로 앉히면 **보던 줄이 저 위로 달아난다** —
-//  사람 눈에는 "누를 때마다 맨 위로 팅"으로 보인다(원준 2026-08-21).
-//  그래서 다시 그리기 전에 **화면 맨 위에 걸린 행이 무엇이었는지**를 기억했다가, 그린 뒤 그 행을 같은
-//  자리에 도로 앉힌다(브라우저의 scroll anchoring 과 같은 발상). 행 하나가 사라져도 되도록 후보를 몇 개 든다.
-//  ⚠ 그래서 팀 원시함수 keepSideScroll(#1635 ⓑ)을 여기 쓰지 않는다 — 그건 **픽셀 값**을 되돌리는 장치라,
-//   내용이 위에서 늘고 주는 이 트리에서는 되돌릴수록 어긋난다. 대신 아래 lastScroll 이 같은 구멍(트리가
-//   아예 없다가 새로 생기는 경우)을 막는다.
+/** 목록 맨 위에 걸린 줄과 그 어긋남 — 다시 그린 뒤 같은 자리에 앉힌다(아래 listAnchorRead). */
 type Anchor = { keys: string[]; delta: number };
 const qEsc = (k: string): string => ((window as any).CSS && CSS.escape ? CSS.escape(k) : k);
-let lastScroll = 0;                       // 트리가 통째로 사라졌다 다시 생길 때의 마지막 자리
-
-function anchorRead(): Anchor | null {
-  if (!treeEl || !treeEl.isConnected) return null;
-  const top = treeEl.getBoundingClientRect().top;
-  const keys: string[] = [];
-  let delta = 0;
-  for (const n of Array.from(treeEl.querySelectorAll<HTMLElement>('[data-nav]'))) {
-    const b = n.getBoundingClientRect();
-    if (b.bottom <= top + 1) continue;                    // 화면 위로 지나간 행
-    if (!keys.length) delta = b.top - top;                // 맨 위에 걸린 행의 어긋남을 그대로 보존
-    keys.push(String(n.dataset.nav || ''));
-    if (keys.length >= 6) break;                          // 그 행이 사라졌을 때를 대비한 후보들
-  }
-  return keys.length ? { keys, delta } : null;
-}
-
-function anchorApply(a: Anchor | null): boolean {
-  if (!a || !treeEl) return false;
-  for (const k of a.keys) {
-    const n = treeEl.querySelector<HTMLElement>(`[data-nav="${qEsc(k)}"]`);
-    if (!n) continue;
-    treeEl.scrollTop += (n.getBoundingClientRect().top - treeEl.getBoundingClientRect().top) - a.delta;
-    return true;
-  }
-  return false;
-}
-let countEl: HTMLElement | null = null;
-let filterOpen = false;            // [필터] 팝오버 — 열림은 잠깐의 상태라 브라우저에 기억하지 않는다
-let outsideBound = false;
 
 // 위계 아이콘 — 프로젝트는 폴더(펼치면 열린 폴더), 세션은 말풍선. 같은 24 뷰박스·현재색 스트로크(붓은 하나).
 // 핀 아이콘 경로 — Lucide 의 pin(ISC). **우리가 그리지 않는다.**
@@ -561,7 +488,10 @@ function bindPinnedMenuOutside(): void {
   if (pinnedMenuOutsideBound) return;
   pinnedMenuOutsideBound = true;
   document.addEventListener('pointerdown', (e) => {
-    if ((e.target as Element | null)?.closest?.('.v2-app-inst-more')) return;
+    const at = e.target as Element | null;
+    if (at?.closest?.('.v2-app-inst-more')) return;
+    //  #7088 — 메뉴를 연 줄의 압정은 메뉴와 함께 뜬다(47-v2-rail.css). 누르기 시작할 때 메뉴를 닫으면 압정도 함께 사라져, 사파리는 그 누름을 버렸다(고정이 안 됐다).
+    if (at?.closest?.('.v2-app-inst-pin')?.parentElement?.querySelector('.v2-app-inst-more[open]')) return;
     document.querySelectorAll<HTMLDetailsElement>('.v2-app-inst-more[open]').forEach((menu) => { menu.open = false; });
   });
   document.addEventListener('keydown', (e) => {
@@ -650,7 +580,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
             sv('path', { d: ICONS.trash }))
         : sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' }))),
     //  휴대폰은 ✓ · 휴지통 두 단추 대신 ⋯ 하나다 — 길게 누를 때와 같은 메뉴(완료 · 숨기기 · 휴지통으로)를 연다.
-    pinnedMenu || (!acts && !canClose) ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
+    //   고정 칸을 쓰는 줄(pinnedMenu)도 손가락 기기에서는 아래 작은 메뉴(완료 · 휴지통) 대신 이 단추다(#7088) — 고정할 길이 메뉴 안에 있어야 한다.
+    !acts && !canClose ? null : el('button', { class: 'v2-app-inst-dots', type: 'button', 'aria-label': `「${inst.title}」 더 보기`, 'aria-haspopup': 'menu',
       onclick: (e: Event) => {
         e.preventDefault(); e.stopPropagation();
         const b = e.currentTarget as HTMLElement, r = b.getBoundingClientRect();
@@ -830,8 +761,8 @@ function projGroups(rest: SideInstance[], searching: boolean, hold = true): Proj
   if (hold) for (const k of [...nowClosed]) if (!byKey.has(k)) nowClosed.delete(k);
   for (const g of groups) {
     //  펼침 — 사람의 결정이 언제나 이긴다. 그 위의 자동 판정 둘은 **한 번만** 말한다(위 grpAuto 머리말).
-    //  ★ 선택으로 펴진 카드는 **사람이 접을 때까지** 펴져 있다 — 트리와 같은 규율(원준 2026-08-24
-    //   "프로젝트 누르면 자동으로 열렸다가 다른 프로젝트 누르면 다시 사라지는데 너무 불편함", renderTree 참조).
+    //  ★ 선택으로 펴진 카드는 **사람이 접을 때까지** 펴져 있다(원준 2026-08-24
+    //   "프로젝트 누르면 자동으로 열렸다가 다른 프로젝트 누르면 다시 사라지는데 너무 불편함").
     //  확인 필요·완료가 있으면 펴 주되 **그 사실을 걸쇠에 남긴다** — 확인하고 나면 상태가 꺼지는데,
     //   그때 카드까지 도로 접히면 방금 읽던 자리가 눈앞에서 사라진다.
     //  ★ 끝난 세션만 든 카드는 **접힌 채 이름만**(#3870, 원준 2026-09-27) — 위 기억들을 안 본다. 잣대·사유는
@@ -862,8 +793,7 @@ function grpSums(g: ProjGrp): HTMLElement | null {
     el('span', { class: 'v2-dot ' + cls, 'aria-hidden': 'true' })) : null);
   const w = part('waiting', 'wait'), d = part('done', 'done'), b = part('busy', 'busy');
   const x = part('error', 'err');   // #4783 — 비정상적으로 끝난 세션(꺼진 세션만 — views.ts stopDot)
-  //  ★ 도는 게 하나도 없는 카드는 **속 빈 고리 하나**로 그 사실을 말한다(#3778) — 트리의 sumEl 이 같은 경우
-  //   「지난 세션 n」을 그 자리에 세우는 그 규칙이다(#1808). 종전엔 이 머리글이 확인 필요·완료·작업 중만 세어서,
+  //  ★ 도는 게 하나도 없는 카드는 **속 빈 고리 하나**로 그 사실을 말한다(#3778 · #1808). 종전엔 이 머리글이 확인 필요·완료·작업 중만 세어서,
   //   **오늘 한 일이 전부 끝난 카드는 접혀 있는 동안 아무 말도 안 했다**(원준 2026-09-09: "구분이 안 된다").
   //  개수는 쓰지 않는다(위 part 와 같다) — 몇 개인지는 툴팁이 말한다.
   const p = (!g.live && g.past)
@@ -934,8 +864,7 @@ function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
     //   한 번 누를 때마다 가운데가 통째로 바뀌면 «접으려고 눌렀는데 화면이 바뀌었다» 가 되고, 접힘은 사람이 정해
     //   기억까지 하는 상태다(toggleGrp). 그래서 압정 ＋ 와 같은 규약으로 **손 얹었을 때만 나타나는 단추**를 하나 낸다.
     g.id ? openProjBtn(g.id, g.name) : null) as HTMLElement;
-  //  더블클릭 = 이름 고치기. 트리(projRow)가 이미 쓰는 손짓 · 같은 편집기를 홈 목록에도 준다 — 종전엔 **트리에만**
-  //   있어서 같은 프로젝트인데 어디서 보느냐에 따라 고칠 수 있기도 없기도 했다(원준 2026-09-09).
+  //  더블클릭 = 이름 고치기(원준 2026-09-09).
   if (g.id) head.addEventListener('dblclick', (e: MouseEvent) => {
     e.preventDefault(); e.stopPropagation();
     //  첫 클릭이 뒤집어 놓은 접힘을 **되돌린 뒤** 편집칸을 연다 — 이름을 고치려던 몸짓이 접힘까지 바꾸면 안 된다.
@@ -1126,7 +1055,7 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
     //  프로젝트에 안 붙은 세션은 둘로 갈린다 — 위탁 워커는 「리브가 한 일」 카드가, 나머지는 「기타 (미분류)」 카드가 든다.
     //  #5579 — 끝난 AI · 예약 작업 세션은 「지난 세션」 접힘에도 안 든다(홈 사이드바는 그 세션을 스스로 세우지 않는다 — main.ts ① 머리말).
     //   카드에 서는 워커는 사람이 고정한 것뿐이다(#6832 — main.ts sideInstances put).
-    : projectPastRows(last?.data.sessions?.filter((s) => !isMachineOpened(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
+    : projectPastRows(last?.data.sessions?.filter((s) => !hiddenFromHome(s)) as Array<Sess & PastRowLike> | undefined, g.id, standing, MAX_SESS, g.id ? undefined : (s) => isLooseLivWork(s) === g.liv && (g.liv || sessionLivelyMode(s.raw) === g.looseMode));
   const extraRows = extra.rows.map((s) => sessAsInst(s as unknown as Sess, true, ''));
   const folded = [...fold.folded, ...extraRows];
   //  ★ **앞면이 하나도 없으면 접힘을 펴 둔다**(#3778 5판) — foldCardRows 의 "본문이 없으면 덮을 것이 없다" 와
@@ -1150,8 +1079,8 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
         ? el('a', { class: 'v2-ss-more', href: '#/p/' + g.id, text: `외 ${over}개` }) : null) : null) as HTMLElement;
 }
 
-/** 카드 안 「지난 세션 n」 — 오늘 끝낸 세션을 한 줄로 접어 둔다. 트리의 pastHead2 와 **같은 통**(pastSet)을 본다.
- *  ⚠ 그래서 펼침은 **이 페이지 동안만** 산다(원준 2026-08-24: "난 연 적이 없는데 지멋대로 펼쳐져 있어").
+/** 카드 안 「지난 세션 n」 — 오늘 끝낸 세션을 한 줄로 접어 둔다.
+ *  ⚠ 펼침(pastSet)은 **이 페이지 동안만** 산다(원준 2026-08-24: "난 연 적이 없는데 지멋대로 펼쳐져 있어").
  *   지난 세션은 배경이지 본문이 아니라, 기본은 늘 접힘이어야 한다 — 브라우저에 남기면 한 번 편 사람은 그 뒤로 영원히 펴진 채 연다. */
 function cardPastHead(pk: string, n: number, open: boolean): HTMLElement {
   return el('button', {
@@ -1260,9 +1189,9 @@ function appListKids(shown: SideInstance[], o: RowOpts = {}, empty?: { none: str
 }
 
 // ── 목록도 스크롤을 픽셀이 아니라 **내용**에 붙든다 (#2534) ──────────────────
-//  트리는 이미 이렇게 한다(위 anchorRead/anchorApply — 원준 2026-08-21 "누를 때마다 맨 위로 팅").
-//  프로젝트 축(#2033)이 목록에도 **접히고 펴지는 카드**를 들여오면서 목록이 트리와 같은 성질이 됐다:
-//  위쪽 카드가 펴지거나 접히면 그만큼 아래가 밀리므로, 옛 scrollTop 을 그대로 앉히면 보던 줄이 달아난다.
+//  프로젝트 축(#2033)의 카드는 접히고 펴진다. 위쪽 카드가 펴지거나 접히면 그만큼 아래가 밀리므로,
+//  옛 scrollTop 을 그대로 앉히면 보던 줄이 달아난다(원준 2026-08-21 "누를 때마다 맨 위로 팅").
+//  그래서 다시 그리기 전에 맨 위에 걸린 줄을 기억했다가 그린 뒤 같은 자리에 앉힌다. 그 줄이 사라져도 되도록 후보를 몇 개 든다.
 //  ⚠ 그래서 이 목록엔 keepSideScroll(#1635)을 쓰지 않는다 — 픽셀을 되돌리는 장치라 되돌릴수록 어긋나고,
 //   게다가 다섯 구역이 **같은 key('v2-app-list')** 를 써서 서로의 자리를 물려받고 있었다. 앵커가 실패할
 //   때의 픽셀 폴백은 여기서 **구역별로** 든다.
@@ -1413,15 +1342,12 @@ function repaintList(): void {
 
 function render(): void {
   if (!last) return;
-  // SideHooks.instances 를 모르는 이전 임베더는 기존 프로젝트 트리를 그대로 받는다.
-  if (!hooks.instances) { renderLegacy(); return; }
   // 이름을 고치는 중이면 이번 판은 건너뛴다 — 같은 규율, 같은 이유(사람이 치던 글자는 다시 오지 않는다).
-  //  ⚠ #2579 — 이 가드는 종전에 **renderLegacy 에만** 있었다(#1883 에서 붓이 renderProjects/renderTree 로
-  //   옮겨 갔는데 가드는 따라오지 않았다). 그래서 프로젝트 줄을 더블클릭하면: 첫 클릭이 항해 → 그 라우팅이 부른
+  //  ⚠ #2579 — 이 가드가 없던 때 프로젝트 줄을 더블클릭하면: 첫 클릭이 항해 → 그 라우팅이 부른
   //   drawSide 가 **구역을 통째로 다시 세워**(renderProjects 의 host.replaceChildren) 방금 연 입력칸을 지웠다.
   //   그러면 finish 가 못 돌아 종전 불리언 플래그가 true 로 굳었고, 그 뒤로는 **세션 이름까지 포함해 이 페이지가
   //   끝날 때까지 rename 이 한 번도 안 열렸다**(사람 눈엔 「폴더만 열렸다 닫힘」).
-  //   ⚠ 반드시 render() 자리여야 한다 — renderTree() 안에 두면 위 replaceChildren 이 이미 지운 뒤라 늦다.
+  //   ⚠ 반드시 render() 자리여야 한다 — 구역 그리기 안에 두면 replaceChildren 이 이미 지운 뒤라 늦다.
   //  건너뛴 판은 빚으로 적고 편집이 끝나면 갚는다(lib/edit-hold) — 종전엔 버렸다(취소하면 다음 폴링까지 옛 목록).
   if (renaming.skip()) return;
   renaming.paid();
@@ -1455,7 +1381,7 @@ function render(): void {
   if (sec === 'sess') { renderSessions(); return; }
   if (sec === 'proj') { renderProjects(); return; }
   //  #6689 분류 편집(#/taxonomy)은 위키의 한 화면이다 — 구역은 위키 그대로고(레일도 위키가 켜진다), 줄은 앱 폴더(apps/builtin/taxonomy)가 준다.
-  if (sec === 'wiki' && last.activeKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류 편집'); return; }
+  if (sec === 'wiki' && sideKey() === 'taxonomy') { wikiEdited = true; renderAppSection('taxonomy', '분류'); return; }
   if (sec === 'wiki') { renderWiki(); return; }
   renderHomeApps();
 }
@@ -1467,7 +1393,7 @@ function secHead(title: string, count: number | null, ...acts: Array<HTMLElement
   //   "1열 레일에 이미 있는데 왜 2열에 또"). 종전 코드는 조건까지 뒤집혀 레일이 **열렸을 때** 이름을 그렸다.
   return el('div', { class: 'v2-app-space-head' },
     el('span', { class: 'v2-k', text: title }),
-    count != null ? el('span', { class: 'v2-app-count', text: String(count) }) : null,
+    count != null ? el('span', { class: 'v2-app-count', text: count.toLocaleString('en-US') }) : null,
     ...acts);
 }
 
@@ -1475,12 +1401,12 @@ function secHead(title: string, count: number | null, ...acts: Array<HTMLElement
  *  왼쪽은 레일 맨 위의 그 문패(같은 팝오버), 오른쪽은 구역 드롭다운(여섯 행 + 레일 펼치기). 앱·나는 발치 한 줄로(appFoot 의 footRow). */
 function wsHead(): HTMLElement {
   const sec = hooks.section?.() || 'home';
-  const ak = last ? last.activeKey() : '';
+  const ak = sideKey();
   //  구역 아닌 화면의 특례 — 리브('갈 곳')와 자료(앱, #2423). 여기 있는데 머리가 «홈»이면 거짓말이다.
   const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
   return el('div', { class: 'v2-side-wshd' },
     stackTile({ small: true, label: true }),
-    el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '화면 바꾸기(홈, 세션 목록, 프로젝트, 위키, 리브)',
+    el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '화면 바꾸기(홈, 세션 목록, 프로젝트, 지식, 리브)',
       onclick: (e: Event) => openSectionMenu(e.currentTarget as HTMLElement) },
       icon(cur.icon, 'v2-ic'), el('span', { class: 'v2-secdd-t', text: cur.label }),
       el('span', { class: 'v2-ws-car', 'aria-hidden': 'true', glyph: '▾' })));
@@ -1501,20 +1427,13 @@ function footRow(): HTMLElement {
 }
 
 /** 사이드바 발치 — 구역(홈 · 세션 목록 · 프로젝트 · 위키)과 제 사이드바를 그리는 앱(자료 · 분류체계 · 세션 이력 · 앱빌더)이 같은 틀을 쓴다.
- *  서는 것: 데스크톱 업데이트 알림(#1838 — 어느 화면에서든 같은 자리) · 그 화면의 문(rows — 세션 목록의 「세션 이력」 · 세션 이력의 「세션 목록」 · 앱빌더의 「앱 찾기」) ·
+ *  서는 것: 데스크톱 업데이트 알림(#1838 — 어느 화면에서든 같은 자리) · 그 화면의 문(rows — 앱빌더의 「앱 찾기」) ·
  *   레일을 숨겼을 때 내려오는 [앱] · [나](footRow — 레일 그 자체다). 다 비면 발치 줄도 안 선다(47-v2-rail.css .v2-app-foot).
  *  ★ 도크 셋(지난 세션 · 휴지통 · 외부 앱 연결)은 없다 — 셋 다 앱이 됐고(apps.ts APPS · apps/builtin/{archive,trash,connect}) 문은 앱 찾기 · 통합검색 · 최근 연 앱이다.
  *   걷은 차례: 2026-10-19 앱 사이드바에서(#4632, 원준 «사이드바 내용까지가 하나의 앱이야») → 2026-11-16 구역에서도(#5568, 상민님 «모두 앱 안에 넣고 사이드바에선 지워»).
  *   그 전(원준 2026-08-26 «아래에 있었던 아카이브랑 휴지통 … 거기에 외부 앱 연결도»)엔 어느 구역에서나 발치에 세 칸이 섰다(구역 발치 함수 secFoot 도 그때 것 — 이 함수 하나로 합쳤다). */
 function appFoot(...rows: Array<HTMLElement | null>): HTMLElement {
   return el('footer', { class: 'v2-side-foot v2-app-foot' }, updateSlot(), ...rows, railIsHidden() ? footRow() : null);
-}
-
-/** 발치의 '갈 곳' 한 줄(세션 이력 등) — 목록의 항목이 아니라 같은 급의 문이다. */
-function footLink(href: string, icon: Parameters<typeof glyph>[0], text: string, n?: number | null): HTMLElement {
-  return el('a', { class: 'v2-nav v2-foot-link', href, title: text },
-    glyph(icon, 'v2-nav-ic'), el('span', { class: 'n', text }),
-    n != null ? el('span', { class: 'v2-cnt', text: String(n) }) : null);
 }
 
 // ══ 앱이 내는 사이드바 (#2423 · #6760) — 알맹이(이름 · 수 · 단추 · 줄)는 앱의 side 가 내고(web/app-ui.ts AppSide), 틀과 줄 나누기는 여기가 한다 ══
@@ -1526,7 +1445,7 @@ function renderAppSection(id: 'sources' | 'taxonomy' | 'builder', name: string):
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
   //  앱을 아직 받지 못했으면 틀만 세운다. 받으면 셸이 다시 그린다.
-  const got = hooks.appSide?.(id, () => { if (last && last.activeKey() === id) redraw(); }, last.data);
+  const got = hooks.appSide?.(id, () => { if (sideKey() === id) redraw(); }, last.data);
   const s: AppSide = got && got !== 'failed' ? got
     : { count: null, acts: [], top: [], label: name, order: [], sizes: {}, forced: {}, build: () => [el('p', { class: 'v2-empty', text: got ? '불러오지 못했어요. 새로고침해 주세요.' : '불러오는 중…' })] };
   const keep = listBefore();
@@ -1536,13 +1455,12 @@ function renderAppSection(id: 'sources' | 'taxonomy' | 'builder', name: string):
     ...topBits(navEl, navHost),
     el('section', { class: 'v2-app-space', 'data-app': id, 'aria-label': name }, secHead(name, s.count, ...s.acts,
       //  #6689 위키로 돌아가는 문 — 위키의 [편집] 과 짝이다. 위키를 끈 워크스페이스엔 갈 데가 없어 두지 않는다.
-      id === 'taxonomy' && navOn('knowledge') !== false ? el('a', { class: 'v2-kedit', href: '#/knowledge', title: '위키로 돌아갑니다' }, el('span', { text: '완료' })) : null), ...s.top, listEl),
+      id === 'taxonomy' && navOn('knowledge') !== false ? el('a', { class: 'v2-kedit', href: '#/knowledge', title: '지식으로 돌아갑니다' }, el('span', { text: '완료' })) : null), ...s.top, listEl),
     //  레일을 숨겼으면 레일 발치의 [앱] · [나] 가 내려온다(appFoot → footRow) — 그 [앱] 이 같은 앱 찾기라 이 줄은 그때 두지 않는다.
     appFoot(!s.findApps || railIsHidden() ? null : el('button', { class: 'v2-nav v2-foot-link', type: 'button', title: s.findApps, onclick: () => openLaunchpad() },
       icon('apps', 'v2-nav-ic'), el('span', { class: 'n', text: '앱 찾기' }))));
   fitWikiList(listEl, s.order, s.sizes, s.forced, s.build);
   listAfter(keep);
-  bindSideKeys();
 }
 
 function renderHomeApps(): void {
@@ -1552,9 +1470,9 @@ function renderHomeApps(): void {
   //   저장돼 있던 창뿐이라, 세우면 옛 이름 · 「AI 세션」 · 지운 세션이 「오늘」 아래 줄로 섰다가 정본이 오면 통째로 바뀐다.
   //   붓(listPaint)도 같은 판정을 탄다 — 받기 전 판에서 목록만 다시 그려도(묶기 단추 · «마지막으로 시킨 말» 도착) 줄이 안 선다.
   const ready = (): boolean => !!last && sideTruthReady(last.data);
-  const count = ready() ? hooks.instances!().length : null;
+  const count = ready() ? hooks.instances().length : null;
   //  목록만 다시 그리는 붓은 **여기 재료로** 짓는다(#2534) — 묶음 토글이 홈의 목록을 홈의 것으로 채우게.
-  const kids = (): HTMLElement[] => (ready() ? appListKids(hooks.instances!()) : bootKids());
+  const kids = (): HTMLElement[] => (ready() ? appListKids(hooks.instances()) : bootKids());
   listPaint = () => paintList(kids);
   const keep = listBefore();
   const listEl = el('div', { class: 'v2-app-list v2-home-cards', role: 'list', 'aria-label': '열린 앱' }, ...kids());   // #4233 — 홈 목록의 카드 간격 한 벌(47-v2-rail.css)
@@ -1586,7 +1504,6 @@ function renderHomeApps(): void {
     appFoot());
 
   listAfter(keep);
-  bindSideKeys();
 }
 
 // ══ [AI 세션] 구역 (#2016 → #4158) ═══════════════════════════════════════════
@@ -1679,7 +1596,7 @@ function bindSessResize(): void {
   let t = 0;
   window.addEventListener('resize', () => {
     window.clearTimeout(t);
-    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'sess' || last.activeKey() === 'app:sessions')) redraw(); }, 150);
+    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'sess' || sideKey() === 'app:sessions')) redraw(); }, 150);
   });
 }
 /** 사람 key('me' · 사람 id)를 이름으로 — 카드 머리 · 본문 빵부스러기가 같은 말을 쓴다. */
@@ -1715,6 +1632,7 @@ function renderSessions(): void {
   const settled = settleScope(sc, cards, lines);
   if (settled !== sc) { setSessScope(settled); sc = settled; }
   //  keepDrawer — 묶기 기준을 바꿀 때는 폰 서랍을 닫지 않는다(새 카드를 봐야 한다). 카드 · 줄을 고를 때만 닫고 목록을 보인다.
+  const away = listAway();
   const pick = (next: SessScope, keepDrawer = false): void => { setSessScope(next); redraw(); hooks.onSessProject?.({ keepDrawer }); };
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
   const byLabel = (SESS_GROUP_BYS.find((b) => b.key === sc.by) || SESS_GROUP_BYS[0]).label;
@@ -1737,14 +1655,14 @@ function renderSessions(): void {
     sv('svg', { viewBox: '0 0 24 24', class: 'v2-sgb-car', 'aria-hidden': 'true' }, sv('path', { d: 'M6 9l6 6 6-6' })));
 
   //  고정 줄 「전체」 — 거르개를 푼다(기준은 그대로).
-  const allOn = sc.group === null && sc.proj === null;
+  const allOn = !away && sc.group === null && sc.proj === null;
   const allRow = el('button', { class: 'v2-wcat v2-ptl v2-kview v2-sproj' + (allOn ? ' on' : ''), type: 'button', 'aria-pressed': String(allOn),
     title: '모든 세션 보기', onclick: () => pick({ by: sc.by, group: null, proj: null }) },
     icon('chat', 'v2-ptl-ic'), el('span', { class: 'n', text: '전체' }), ready ? el('span', { class: 'v2-cnt', text: fmtN(total) }) : null);
 
   //  카드 안 줄 — 프로젝트. 누르면 그 묶음 × 그 프로젝트(묶지 않음이면 그 프로젝트).
   const lineRow = (group: string | null, l: SideCardProj): HTMLElement => {
-    const on = sc.group === group && sc.proj === l.pid;
+    const on = !away && sc.group === group && sc.proj === l.pid;
     return el('button', { class: 'v2-wcat v2-ptl v2-kcat v2-sproj' + (l.pid ? '' : ' v2-ptl--none') + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
       title: `${pname(l.pid)} 프로젝트의 세션만 보기`,
       onclick: () => pick({ by: sc.by, group, proj: l.pid }) },
@@ -1777,7 +1695,7 @@ function renderSessions(): void {
     const more = moreRow(`${sc.by}:${x.key}`, x.lines.length - shown.length, isFull);
     if (more) kids.push(more);
     if (sc.by === 'none') return el('section', { class: 'v2-ksp open', 'aria-label': '프로젝트', 'data-grp': 'none' }, el('div', { class: 'v2-ksp-b' }, ...kids));
-    const headOn = sc.group === x.key && sc.proj === null;
+    const headOn = !away && sc.group === x.key && sc.proj === null;
     return el('section', { class: 'v2-ksp v2-pcard v2-scard open', 'aria-label': x.name, 'data-grp': x.key },
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 세션만 보기`,
@@ -1828,14 +1746,13 @@ function renderSessions(): void {
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })))),
       el('nav', { class: 'v2-kviews', 'aria-label': '전체 세션' }, allRow),
       listEl),
-    appFoot(footLink('#/app/sessions', 'sess', '세션 이력')));   // #4233: 세션 이력 앱과 같은 그림(말풍선은 세션 하나의 그림이다)
+    appFoot());   // 이력 · 지난 세션으로 가는 문은 화면 위의 메뉴에 있다(#6933)
 
   fitSessCards(listEl, plans.length, (fit) => {
     const p = planFor(fit);
     return { order: p.shown.filter((k) => !full(k)), sizes, forced, build: build(p.shown, p.hidden) };
   });
   listAfter(keep);
-  bindSideKeys();
 }
 
 // ══ [세션 이력] 앱 사이드바 (#4553 안 A, 원준 2026-10-05 «A안으로 고고») ══════════════════════════════════════════
@@ -1844,7 +1761,7 @@ function renderSessions(): void {
 //   · 줄은 액자 안 앱이 보낸다(hist-side.ts) — 그 앱의 「세션 목록」 탭이 보이는 줄이라 사이드바의 수와 본문의 수가 같다.
 //   · 묶는 기준은 시간별 · 남긴 것별 · 상태별 · 묶지 않음, 시간별은 이번 주 다음을 달마다, 카드 안 줄은 많은 순(lib/hist-scope.ts 머리말).
 //   · 고른 것을 다시 누르면 풀린다(전체로). 고른 범위는 본문의 세 탭에 함께 걸리고 본문 머리의 빵부스러기가 말한다.
-//  발치의 「세션 목록」은 세션 목록 발치의 「세션 이력」과 짝이다 — 두 화면을 오가는 문.
+//  세션 목록과는 화면 위 제품 메뉴의 「목록」 「이력」으로 오간다(#6933).
 const histMore = new Set<string>();
 /** 접힌 카드를 펼친 기준 — 페이지 수명. */
 const histCardsOpen = new Set<string>();
@@ -1855,7 +1772,7 @@ function renderHistorySection(): void {
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
   bindSessResize();
-  bindHistSide(() => { if (last && last.activeKey() === 'app:sessions') redraw(); });
+  bindHistSide(() => { if (sideKey() === 'app:sessions') redraw(); });
 
   const now = Date.now();
   const got = histSideRows();
@@ -1872,6 +1789,7 @@ function renderHistorySection(): void {
     const settled = settleHistScope(sc, cards, lines);
     if (settled !== sc) { setHistSideScope(settled); sc = settled; }
   }
+  const away = listAway();
   const pick = (next: HistScope, keepDrawer = false): void => { setHistSideScope(next, true); redraw(); hooks.onHistPick?.({ keepDrawer }); };
   const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
   const byLabel = histByLabel(sc.by);
@@ -1899,14 +1817,14 @@ function renderHistorySection(): void {
         sv('circle', { cx: '11', cy: '11', r: '6.5' }), sv('path', { d: 'M16 16l4.5 4.5' }))));
 
   //  고정 줄 「전체」 — 고른 것을 푼다(기준은 그대로).
-  const allOn = sc.group === null && sc.proj === null;
+  const allOn = !away && sc.group === null && sc.proj === null;
   const allRow = el('button', { class: 'v2-wcat v2-ptl v2-kview v2-sproj' + (allOn ? ' on' : ''), type: 'button', 'aria-pressed': String(allOn),
     title: '모든 기록 보기', onclick: () => pick({ by: sc.by, group: null, proj: null }) },
     icon('sess', 'v2-ptl-ic'), el('span', { class: 'n', text: '전체' }), ready ? el('span', { class: 'v2-cnt', text: fmtN(total) }) : null);
 
   //  카드 안 줄 — 프로젝트. 누르면 그 묶음 × 그 프로젝트(묶지 않음이면 그 프로젝트), 고른 줄을 다시 누르면 풀린다.
   const lineRow = (group: string | null, l: HistLine): HTMLElement => {
-    const on = sc.group === group && sc.proj === l.pid;
+    const on = !away && sc.group === group && sc.proj === l.pid;
     return el('button', { class: 'v2-wcat v2-ptl v2-kcat v2-sproj' + (l.pid ? '' : ' v2-ptl--none') + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
       title: `${pname(l)} 프로젝트의 기록만 보기`,
       onclick: () => pick(pickHistScope(histSideScope(), group, l.pid)) },
@@ -1938,7 +1856,7 @@ function renderHistorySection(): void {
     const more = moreRow(`${sc.by}:${x.key}`, x.lines.length - shown.length, isFull);
     if (more) kids.push(more);
     if (sc.by === 'none') return el('section', { class: 'v2-ksp open', 'aria-label': '프로젝트', 'data-grp': 'none' }, el('div', { class: 'v2-ksp-b' }, ...kids));
-    const headOn = sc.group === x.key && sc.proj === null;
+    const headOn = !away && sc.group === x.key && sc.proj === null;
     return el('section', { class: 'v2-ksp v2-pcard v2-scard open', 'aria-label': x.name, 'data-grp': x.key },
       el('div', { class: 'v2-ksp-h' + (headOn ? ' on' : '') },
         el('button', { class: 'v2-ksp-t', type: 'button', 'aria-pressed': String(headOn), title: `${x.name} 묶음의 기록만 보기`,
@@ -1970,14 +1888,6 @@ function renderHistorySection(): void {
     return [label(), ...shownPlans.map((x) => card(x, alloc[x.key] ?? x.lines.length)), foldRow(hidden)].filter((n): n is HTMLElement => !!n);
   };
 
-  //  발치의 문 — 구역까지 「세션 목록」으로 옮긴다(주소만 옮기면 가운데는 세션 목록인데 사이드바는 떠나기 전 구역의 것이 선다).
-  const door = footLink('#/app/terminal', 'chat', '세션 목록');
-  door.addEventListener('click', (ev: MouseEvent) => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
-    ev.preventDefault();
-    setRailSection('sess', { navigate: true });
-  });
-
   const keep = listBefore();
   const listEl = el('div', { class: 'v2-app-list v2-kshelf v2-sshelf', 'aria-label': '세션 이력 ' + byLabel });
   appListEl = listEl;
@@ -1987,13 +1897,12 @@ function renderHistorySection(): void {
       secHead('세션 이력', total || null, byBtn, findBtnEl),
       el('nav', { class: 'v2-kviews', 'aria-label': '전체 기록' }, allRow),
       listEl),
-    appFoot(door));
+    appFoot());
   fitSessCards(listEl, plans.length, (fit) => {
     const p = planFor(fit);
     return { order: p.shown.filter((k) => !full(k)), sizes, forced, build: build(p.shown, p.hidden) };
   });
   listAfter(keep);
-  bindSideKeys();
 }
 
 /** [AI 세션] 사이드바 — 들어가는 카드 장수를 재고(최소 줄 수로 그려 넘치지 않는 가장 큰 장수), 그 장수로 위키와 같은 줄 나누기(fitWikiList)를 한다.
@@ -2027,7 +1936,6 @@ function listNaturalHeight(listEl: HTMLElement): number {
 //  그 상태는 홈·[AI 세션] 목록의 상태점이 이미 말한다. 알림 이력은 홈 머리줄의 종(notify-bell.ts)과 #/inbox 가 든다.
 
 // ══ [프로젝트] 구역 (#2016) · 폴더 · 리스트 하나로 고정 (#2043, 위 FOLD_CLOSED_STORE 머리말) ══════════
-//  프로젝트 › 세션 트리 기계(renderTree·projRow·sessRow·binRows)는 renderLegacy 가 아직 쓴다 — 이 구역만 안 부른다.
 //  클래식 프로젝트 앱의 「폴더 · 리스트」 패널(projects/board.ts renderArea)을 새 셸 문법으로 다시 그린 것 — 리스트까지만.
 //  재료는 이미 V2Data 에 있다(main.ts loadData 가 lists · folders 를 프로젝트와 함께 당긴다, #1883). 즐겨찾기만 한 번 더 당긴다.
 interface TreeList { id: number; name: string; folder_id?: number | null; visibility?: string | null; settings?: { icon?: string | null } | null }
@@ -2367,7 +2275,7 @@ function renderProjects(): void {
   };
 
   const keep = listBefore();
-  //  이름칸의 포커스 · 커서 — 20초 폴링이 다시 그려도 치던 이름을 이어 쓸 수 있게(renderTree 와 같은 처리).
+  //  이름칸의 포커스 · 커서 — 20초 폴링이 다시 그려도 치던 이름을 이어 쓸 수 있게.
   const act = document.activeElement;
   const newHad = act instanceof HTMLInputElement && act.classList.contains('v2-npj-in') && host.contains(act);
   const newSel = newHad ? [(act as HTMLInputElement).selectionStart, (act as HTMLInputElement).selectionEnd] : null;
@@ -2390,7 +2298,6 @@ function renderProjects(): void {
     if (newHad) { npj.focus(); if (newSel && newSel[0] != null) npj.setSelectionRange(newSel[0], newSel[1]); }
     else if (newFocusWanted) { newFocusWanted = false; npj.focus(); }
   }
-  bindSideKeys();
 }
 
 // ══ [위키] 구역 — 구조만, 한 화면에 (#4233) ═══════════════════════════════════════
@@ -2444,7 +2351,7 @@ function loadWikiCats(force = false): void {
 }
 //  묶음(#1631) — 카테고리 위의 **화면 층**. 카드가 곧 묶음이다.
 //   실측(2026-09-14, lively-agent-2-6a84 DB): 묶음 세 칸이 있고 리브가 만든 분류 4개가 그 안에 들어 있었는데, 이 사이드바가
-//   묶음을 한 번도 안 불러서 사람 눈엔 «상위 카테고리가 아예 없다» 로 보였다 — 묶음을 그리는 건 클래식 wiki-side.ts 뿐이었다.
+//   묶음을 한 번도 안 불러서 사람 눈엔 «상위 카테고리가 아예 없다» 로 보였다 — 묶음을 그리는 건 클래식 화면뿐이었다.
 interface WikiGroup { key: string; name: string; hint?: string | null; sort?: number }
 let wikiGroups: WikiGroup[] | null = null;
 let wikiGroupsLoading = false;
@@ -2483,7 +2390,7 @@ function bindWikiResize(): void {
   let t = 0;
   window.addEventListener('resize', () => {
     window.clearTimeout(t);
-    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'wiki' || last.activeKey() === 'taxonomy')) redraw(); }, 150);
+    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'wiki' || sideKey() === 'taxonomy')) redraw(); }, 150);
   });
 }
 
@@ -2627,8 +2534,8 @@ function renderWiki(): void {
 
   host.replaceChildren(
     ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space', 'aria-label': '위키' },
-      secHead('위키', total || null,
+    el('section', { class: 'v2-app-space', 'aria-label': '지식' },
+      secHead('지식', total || null,
         el('a', { class: 'v2-app-new', href: '#/knowledge/new', 'aria-label': '새 문서', title: '새 문서 쓰기' },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })))),
       el('nav', { class: 'v2-kviews', 'aria-label': '문서 모아 보기' },
@@ -2639,117 +2546,6 @@ function renderWiki(): void {
 
   fitWikiList(listEl, order, sizes, forced, build);
   listAfter(keep);
-  bindSideKeys();
-}
-
-/** #1883 이전 프로젝트 ▸ 세션 트리. 롤백 비교를 위해 한동안 남기되 현재 셸에서는 호출하지 않는다. */
-function renderLegacy(): void {
-  if (!last) return;
-  // 이름을 고치는 중이면 이번 판은 건너뛴다 — 20초 폴링이 입력 중인 칸을 지우면 치던 이름이 사라진다.
-  //  (편집은 blur·Enter·Esc 로 반드시 끝나고, 끝나면 그 경로가 다시 그린다.)
-  if (renaming.skip()) return;
-  renaming.paid();
-  const { host, data } = last;
-  // 개인 워크스페이스 = 웜 캔버스(안3 문패의 온도축) — 클래스는 사이드바 뿌리(.v2-side)에 건다.
-  const wsReg: any = (state.me as any)?.workspace_registry || {};
-  const wsKind = (wsReg.active && wsReg.kind) || ((state.me as any)?.workspace?.kind);
-  host.closest('.v2-side')?.classList.toggle('ws-personal', wsKind === 'personal');
-  // 문패 얼굴 스택 = **세션을 가진 사람들**(나 먼저) — 멤버 명부 순서 그대로면 dev 처럼 더미 계정이 먼저 잡힌다(실측).
-  const faceOwners = [...new Set(data.sessions.map((s) => String((s.raw && s.raw.owner) || '')).filter(Boolean))];
-  const me = state.me || {};
-  const name = personName(me);   // 이름 판정은 한 곳(#1813)
-  const rows = buildRows(data);
-  // [필터]의 '세션 상태' 항목은 **트리에 있는 세션 전부**를 센다 — 지난 세션까지(중단됨만 골라 보는 렌즈가 여기서 생긴다).
-  const liveAll = rows.flatMap((r) => [...r.live, ...r.past]);
-  const livOn = LIV_ENTRY_VISIBLE && navOn('liv') !== false;   // #4970 — 리브 진입점 숨김(lib/liv-entry.ts)
-  // 20초 폴링마다 통째로 다시 그린다 — 스크롤 위치와 검색칸 포커스는 이어져야 한다(수백 행에서 매번 맨 위로 튀면 못 쓴다).
-  const hadOld = !!treeEl && treeEl.isConnected;
-  const anchor = hadOld ? anchorRead() : null;
-  const prevScroll = hadOld ? treeEl!.scrollTop : lastScroll;
-  const newHad = document.activeElement instanceof HTMLInputElement && document.activeElement.classList.contains('v2-npj-in') ? document.activeElement : null;
-  const newSel = newHad ? [newHad.selectionStart, newHad.selectionEnd] : null;
-  countEl = el('span', { class: 'v2-k' });
-  treeEl = el('div', { class: 'v2-tree', role: 'tree', 'aria-label': '프로젝트와 세션' });
-  const doneCount = rows.filter((r) => r.done).length;
-  const fltN = (stateFilter ? 1 : 0) + (mineOnly ? 1 : 0) + (showDone ? 1 : 0);
-  // ⚠ 바로 가기 칸은 **밖에서 잡아 두어야** 한다 — 아래 나눔선(navSplitter)이 이 칸의 높이를 조정한다.
-  //  칸을 인라인으로 두면 손잡이가 가리킬 대상을 못 잡는다.
-  const navEl = el('nav', { class: 'v2-fixed', 'aria-label': '바로 가기' },
-    // [새 작업](원준 2026-08-20) — 홈은 이제 **고정 탭이 아니라 새 탭으로 여는 화면**이다. 그래서 이 줄은
-    //  '홈으로 돌아가기'가 아니라 '새 일을 벌이는 자리'이고, 누를 때마다 빈 탭이 하나 열린다(브라우저 ⌘T 문법).
-    //  Alt+클릭·가운데클릭과 결이 어긋나지 않도록 href 는 그대로 두고(주소는 여전히 #/), 기본 이동만 가로챈다.
-    el('a', { class: 'v2-nav' + (last.activeKey() === 'home' ? ' on' : ''), href: '#/', 'data-nav': 'home',
-      title: '새 작업. 새 탭을 열어 무엇이든 시켜요.',
-      onclick: (e: MouseEvent) => {
-        if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !hooks.onNewTask) return;   // 새 브라우저 탭·셸 새 탭은 원래 동작 그대로
-        e.preventDefault();
-        hooks.onNewTask();
-      } }, glyph('home', 'v2-nav-ic'), el('span', { class: 'n', text: '새 작업' })),
-    //  [확인할 것] 행(#1719)은 #4180 에서 걷었다 — 그 자리는 홈 머리줄의 종(notify-bell.ts)이 맡는다.
-    // 외부 앱 연결(#1719 원준) — "AI가 내 노션·슬랙을 쓸 수 있나"는 설정이 아니라 **능력**이다. 시키기 전에
-    //  알아야 하고 안 되면 그 자리에서 켜야 해서, 관리탭 안쪽이 아니라 여기 상시 자리로 올렸다.
-    el('a', { class: 'v2-nav' + (last.activeKey() === 'connect' ? ' on' : ''), href: '#/connect', 'data-nav': 'connect',
-      title: '쓰던 AI 계정, 내 파일, 쓰던 앱을 라이블리로 가져오기' }, glyph('import', 'v2-nav-ic'), el('span', { class: 'n', text: '가져오기' })),
-    ...(livOn ? [el('a', { class: 'v2-nav' + (last.activeKey() === 'liv' ? ' on' : ''), href: '#/liv', 'data-nav': 'liv',
-      title: '리브. 이 워크스페이스 담당자예요' }, el('span', { class: 'v2-nav-lm', text: 'L' }), el('span', { class: 'n', text: '리브' }))] : [])) as HTMLElement;
-
-  host.replaceChildren(
-    navRow(),                                     // 맨 위 — 뒤로/앞으로 + 통합검색(상민님 2026-08-20, 클로드 데스크톱 문법)
-    switcherTop({ people, faces: faceOwners }),   // 좌상단 워크스페이스 **문패 카드**(#1750 메뉴 + 얼굴 스택) — 여기가 어느 집인지 말하는 자리
-    // ⚠ replaceChildren 은 null 을 글자 "null" 로 그린다(el() 과 다르다) — 조건부 자식은 스프레드로.
-    navEl,
-    // 리브|진행 중 사이의 가로 구분선 = 끌 수 있는 경계. 위로 올리면 세션 목록이 그만큼 길어진다.
-    navSplitter(navEl),
-    el('div', { class: 'v2-side-sec' }, countEl,
-      filterBtn(fltN, liveAll, doneCount),
-      // [정리](#1719 안 C) — 프로젝트를 여러 개 골라 한 번에 치운다. 219개 중 「진행 중」은 열 몇 개뿐이라,
-      //  하나씩 우클릭해서는 정리가 끝나지 않는다. 이 버튼이 그 일을 '한 번에'로 바꾼다.
-      tidyBtn(),
-      // ＋는 아이콘 하나다(#1067 의 문법).
-      //  누르면 **바로 아래 목록 맨 위에 이름칸 한 줄**이 돋는다(원준 2026-08-21) — 딴 자리에 창을 띄우지 않는다.
-      //  이름은 그 자리에서 받는다(빈 판을 먼저 만들고 이름을 나중에 묻는 건 '이름 없는 프로젝트'만 늘린다).
-      newBtn()),
-    ...(fltN ? [filterSummary(fltN)] : []),
-    // 새 프로젝트 줄은 트리 **밖**·바로 위다 — 안에 두면 목록을 스크롤할 때 치던 칸이 위로 사라진다.
-    ...(newOpen ? [newProjRow()] : []),
-    treeEl!,
-    ...(tidyOn ? [tidyBar()] : []),
-    // 아카이브·휴지통 두 행(#1851) — 기본은 트리 맨 아래(renderTree 가 붙인다). 사람이 [아래 고정]을 켜면 여기(트리 밖,
-    //  스크롤과 무관한 자리)에 선다 — 목록이 수백 행이어도 늘 닿는다.
-    ...(binsPinned ? [el('div', { class: 'v2-bins v2-bins-fixed' }, ...binRows(data))] : []),
-    el('div', { class: 'v2-side-foot' },
-      // 앱 업데이트(#1838) — 데스크톱 앱이 받아 둔 새 버전이 있을 때만 뜬다(브라우저에선 늘 접혀 있다).
-      //  발치에 두는 이유: 이 줄은 '보고 있는 것'이 아니라 **이 앱 자체**에 관한 일이라, 계정·클래식 전환과
-      //  같은 층이다. 그리고 사이드바는 접히지 않으므로(v2 규약) 어떤 화면을 보고 있어도 늘 눈에 닿는다.
-      updateSlot(),
-      // 「도구」 — 앱(런치패드)은 콘텐츠가 아니라 도구다. 계정(신원)과 결을 갈라, 푸터가 잡동사니로 읽히지 않게 한다.
-      el('div', { class: 'v2-foot-k', text: '도구' }),
-      el('button', { class: 'v2-apps-btn', type: 'button', onclick: () => openLaunchpad(), title: '아직 새 화면으로 옮기지 않은 앱' }, icon('apps', 'v2-ic v2-apps-ic'), el('span', { text: '앱' }), el('span', { class: 'v2-cnt', text: String(visibleApps().length) })),
-      // [나] — 한 줄 전체가 **내 프로필 · 환경설정**을 여는 단추다(#1843, 원준 2026-08-21).
-      //  종전엔 이름 옆에 [로그아웃]만 있었고 그 아래로 테마 3단·클래식 링크가 늘어서, 발치가 '내 것'을 모아 둔
-      //  자리가 아니라 잡동사니 줄이 되어 있었다. 슬랙·노션·리니어가 다 그렇듯 개인 설정은 **얼굴을 눌러 여는 창**
-      //  하나로 모은다 — 테마·클래식 전환·로그아웃은 전부 그 창 안에 있다(v2/me-modal.ts).
-      el('div', { class: 'v2-foot-k', text: '나' }),
-      el('button', { class: 'v2-me', type: 'button', title: '내 프로필 · 환경설정', 'aria-haspopup': 'dialog',
-        onclick: () => openMeModal({ onSaved: () => redraw() }) },
-        profileAvatar(me.avatar, name, me.userId, 'v2-ava', { char: me.avatar_char, color: me.avatar_color }),
-        el('span', { class: 'v2-me-name', text: name }),
-        sv('svg', { viewBox: '0 0 24 24', class: 'v2-me-ic', 'aria-hidden': 'true' },
-          sv('path', { d: 'M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z' }),
-          sv('path', { d: 'M19.4 13.6a7.6 7.6 0 0 0 0-3.2l1.9-1.4-1.9-3.3-2.2.9a7.7 7.7 0 0 0-2.8-1.6L14 2.5h-4l-.4 2.5a7.7 7.7 0 0 0-2.8 1.6l-2.2-.9L2.7 9l1.9 1.4a7.6 7.6 0 0 0 0 3.2L2.7 15l1.9 3.3 2.2-.9a7.7 7.7 0 0 0 2.8 1.6l.4 2.5h4l.4-2.5a7.7 7.7 0 0 0 2.8-1.6l2.2.9 1.9-3.3z' })))));
-  navFit(navEl);            // 붙고 나서야 실제 높이를 알 수 있다 — 저장값을 지금 줄 수에 맞춰 앉힌다
-  renderTree(rows);
-  //  ① 보던 줄을 같은 자리에 → ② 그 줄이 사라졌으면 옛 픽셀값으로(그래도 아무것도 안 하는 것보단 낫다).
-  if (!anchorApply(anchor)) treeEl!.scrollTop = prevScroll;
-  lastScroll = treeEl!.scrollTop;
-  treeEl!.addEventListener('scroll', () => { if (treeEl) lastScroll = treeEl.scrollTop; }, { passive: true });
-  // 새 프로젝트 이름칸도 같은 처리 — 20초 폴링이 치던 이름과 커서를 삼키면 못 쓴다.
-  const newIn = host.querySelector<HTMLInputElement>('.v2-npj-in');
-  if (newIn) {
-    if (newHad) { newIn.focus(); if (newSel && newSel[0] != null) newIn.setSelectionRange(newSel[0], newSel[1]); }
-    else if (newFocusWanted) { newFocusWanted = false; newIn.focus(); }
-  }
-  bindSideKeys();
 }
 
 /** 사이드바 발치의 업데이트 칸 — 자리만 만들고 내용은 desktop-update 가 채운다(받아 둔 게 없으면 접혀 있다).
@@ -2760,132 +2556,6 @@ function updateSlot(): HTMLElement {
   return host;
 }
 
-// ── 사이드바 키 한 벌 — 지금은 Esc(정리 끝내기) 하나다 ──────────────────────────
-//  ⚠ 여기 있던 `/` = 찾기 열기는 **걷었다**(#3977 회의, 2026-09-14: "사이드바 검색창 제거 — 안 씀 · `/` 키 충돌").
-//   `/` 는 세션 화면에서 사람이 실제로 치는 글자였다(Claude 의 슬래시 명령). 사이드바가 그걸 가로채
-//   엉뚱한 칸이 열렸다. 되살릴 생각이면 먼저 그 충돌부터 푼다 — 찾는 길은 통합검색(⌘K)이다.
-function bindSideKeys(): void {
-  if (keyBound) return;
-  keyBound = true;
-  document.addEventListener('keydown', (e) => {
-    // Esc = 정리 끝내기. 모드는 나가는 길이 분명해야 한다 — 버튼 제목이 Esc 를 약속하므로 실제로 되게 한다.
-    if (e.key === 'Escape' && tidyOn) { e.preventDefault(); setTidy(false); }
-  });
-}
-// ── 「정리」 모드 ────────────────────────────────────────────────────────────
-//  켜면 프로젝트 행이 **고르는 줄**이 된다(누르면 열리는 대신 체크). 발치에 고른 개수와 [아카이브로]가 뜬다.
-//  아이콘은 Lucide 의 list-checks(ISC) — 손으로 그리지 않는다(핀·서비스 로고와 같은 규율).
-function tidyBtn(): HTMLElement {
-  const b = el('button', {
-    class: 'v2-flt-btn v2-tidyb' + (tidyOn ? ' on' : ''), type: 'button', 'aria-pressed': String(tidyOn),
-    'aria-label': tidyOn ? '정리 끝내기' : '여러 개를 골라 한 번에 정리하기',
-    title: tidyOn ? '정리 끝내기 (Esc)' : '프로젝트를 여러 개 골라 한 번에 보관하기',
-  }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-flt-ic', 'aria-hidden': 'true' },
-    sv('path', { d: 'M13 5h8m-8 7h8m-8 7h8' }), sv('path', { d: 'M3 17l2 2l4-4' }), sv('path', { d: 'M3 7l2 2l4-4' })));
-  b.onclick = (e: Event) => { e.preventDefault(); setTidy(!tidyOn); };
-  return b;
-}
-
-function setTidy(on: boolean): void {
-  tidyOn = on;
-  if (!on) tidySel.clear();   // 끄면 고른 것도 비운다 — 안 보이는 선택이 남아 있으면 다음에 켤 때 놀란다
-  redraw();
-}
-
-/** 고른 프로젝트를 한 번에 아카이브로. 확인은 **한 번만** 받는다 — N번 물으면 그건 '한 번에'가 아니다. */
-async function tidyArchive(): Promise<void> {
-  if (!last || !tidySel.size) return;
-  const rows = buildRows(last.data).filter((r) => r.proj && tidySel.has(r.key));
-  if (!rows.length) { setTidy(false); return; }
-  const myLiveN = rows.reduce((n, r) => n + r.live.filter(isMine).length, 0);
-  const names = rows.slice(0, 3).map((r) => r.proj!.name).join(' · ') + (rows.length > 3 ? ` 외 ${rows.length - 3}개` : '');
-  if (!await confirmDialog({
-    title: `프로젝트 ${rows.length}개를 보관할까요?`, danger: myLiveN > 0,
-    confirmText: '보관', cancelText: '취소',
-    message: myLiveN > 0
-      ? `지금 실행 중인 내 세션 ${myLiveN}개는 바로 멈추고 지난 세션이 돼요.`
-      : '고른 프로젝트와 그 아래 세션이 사이드바·보드에서 빠집니다.',
-    lines: [names, '태스크·팀원·지식 연결·세션 기록은 전부 그대로예요.', '[아카이브] 화면에서 언제든 되돌릴 수 있어요.'],
-    note: '언제든 되돌릴 수 있습니다.',
-  })) return;
-  let done = 0;
-  const failed: string[] = [];
-  for (const r of rows) {
-    const p = r.proj!;
-    try {
-      // 내 도는 세션을 먼저 멈춘다(단건 보관과 같은 순서) — 남의 세션은 건드릴 수 없어 그대로 둔다.
-      for (const sx of r.live.filter(isMine)) {
-        const q = '?reclaim=1' + (sx.node ? '&node=' + encodeURIComponent(sx.node) : '');
-        try { await api('/api/ui/terminal/sessions/' + encodeURIComponent(sx.id) + q, { method: 'DELETE' }); } catch (_) { /* 아래 보관은 계속 */ }
-      }
-      await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived: true }) });
-      done++;
-    } catch (e: any) { failed.push(p.name); }
-  }
-  // ⚠ 단건과 달리 **[아카이브] 화면으로 데려가지 않는다** — 정리는 이어서 하는 일이라, 여기 남아야 다음 것을 고른다.
-  toast(failed.length ? `${done}개를 보관했고 ${failed.length}개는 보관하지 못했습니다. ${failed[0]}` : `${done}개를 보관했습니다. 사이드바 아래 [지난 세션]의 [보관한 프로젝트]에서 볼 수 있습니다.`, failed.length > 0);
-  setTidy(false);
-  hooks.onArchived?.();
-}
-
-/** 발치의 정리 막대 — 켜져 있을 때만. 고른 개수와 동작이 늘 눈에 보여야 '모드에 갇힌' 느낌이 안 든다.
- *  ⚠ 고를 때마다 트리 전체를 다시 그리지 않는다(수백 행이다) — 이 막대와 그 행 하나만 제자리에서 고친다. */
-let tidyBarEl: HTMLElement | null = null;
-function tidyBar(): HTMLElement {
-  const bar = el('div', { class: 'v2-tidybar' }) as HTMLElement;
-  tidyBarEl = bar;
-  paintTidyBar();
-  return bar;
-}
-function paintTidyBar(): void {
-  if (!tidyBarEl) return;
-  const n = tidySel.size;
-  const go = el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: n > 1 ? `${n}개를 보관` : '보관' }) as HTMLButtonElement;
-  if (!n) go.disabled = true;
-  go.onclick = () => void tidyArchive();
-  tidyBarEl.replaceChildren(
-    el('span', { class: 'v2-tidybar-k', text: n ? `${n}개 선택됨` : '정리할 프로젝트를 고르세요' }),
-    go,
-    el('button', { class: 'btn-text', type: 'button', text: '끝내기', onclick: () => setTidy(false) }));
-}
-
-// ── 바로 가기 칸의 아래 경계 = 끌 수 있는 나눔선(원준 2026-08-24) ────────────────
-//  "세션을 보여줄 수 있는 길이를 더 길게 하고 싶다 — 리브와 진행 중 사이 가로 구분선을 잡아 위로 올려서,
-//   확인할 것까지 숨겨질 만큼 올라갔다가 자석처럼 착 붙게. 대신 새 작업 버튼은 보일 수 있을 때까지."
-//  그래서 범위는 [새 작업 한 줄, 네 줄 전부]다. 아래로 다 내리면 지금 화면 그대로, 위로 다 올리면
-//  세션 목록이 그 높이(실측 149px ≈ 세션 네 줄)만큼 길어진다.
-//  ⚠ **0(완전히 감추기)까지 가지 않는다** — 다 감추면 되돌릴 손잡이만 남고 여기가 무슨 자리였는지 사라진다.
-//   「새 작업」 한 줄이 늘 남으면 그 줄이 곧 '여기가 바로 가기 칸'이라는 표식이자 되돌아오는 길이다.
-const NAV_SPLIT_KEY = 'side-nav';
-const NAV_MIN = 40;          // 「새 작업」 한 줄(34) + 아래 여백(6)
-const NAV_SNAP = 14;         // 손끝이 이 안에 들어오면 착 붙는다(자석)
-
-const navNatural = (nav: HTMLElement): number => (nav.scrollHeight > 0 ? nav.scrollHeight : 149);
-const navSnap = (px: number, nat: number): number =>
-  (px <= NAV_MIN + NAV_SNAP ? NAV_MIN : px >= nat - 12 ? nat : px);
-
-/** 저장된 값(또는 기본=전부 펼침)을 지금 칸 높이에 맞춰 앉힌다 — 줄 수가 바뀌어도(리브 off) 어긋나지 않게. */
-function navFit(nav: HTMLElement): void {
-  const nat = navNatural(nav);
-  nav.style.setProperty('--v2-navh', Math.min(readSplit(NAV_SPLIT_KEY, nat), nat) + 'px');
-}
-
-function navSplitter(nav: HTMLElement): HTMLElement {
-  //  ⚠ 제 클래스를 하나 더 붙인다 — 이 손잡이가 앉는 자리(사이드바 패널 안)는 선택자로 집기 어렵고,
-  //   자리로 고르면(.v2-side > …) 패널 구조가 바뀌는 순간 조용히 스타일이 빠진다.
-  const h = makeSplitter({
-    axis: 'y', key: NAV_SPLIT_KEY, cssVar: '--v2-navh', target: nav,
-    def: 9999,                                   // 기본 = 전부 펼침(아래 max 가 자연 높이로 깎는다)
-    min: NAV_MIN, max: () => navNatural(nav),
-    grow: 1,                                     // 손잡이 위쪽 칸이 조정 대상 — 위로 끌면 줄어든다
-    label: '바로 가기 칸의 높이. 위로 끌면 세션 목록이 길어져요',
-    // 자석: 끄는 동안에도 붙여 보여 준다(놓고 나서야 붙으면 그건 자석이 아니라 보정이다).
-    onDrag: (px) => { const v = navSnap(px, navNatural(nav)); if (v !== px) nav.style.setProperty('--v2-navh', v + 'px'); },
-    onEnd: (px) => { writeSplit(NAV_SPLIT_KEY, nav, '--v2-navh', navSnap(px, navNatural(nav))); },
-  });
-  h.classList.add('v2-navsplit');
-  return h;
-}
 // ── ＋ 새 프로젝트 — **목록 맨 위에 한 줄이 돋는다**(원준 2026-08-21) ──────────────────────
 //  종전엔 ＋를 누르면 화면 오른쪽에 팝오버가 떴다. 하는 일은 '이 목록에 줄 하나 더하기'인데 묻는 자리가
 //  목록 밖이라, 어디에 무엇이 생기는지가 끊겼다(원준 2026-08-21 "뜬금없이 오른쪽에 팝업"). 그래서 창을 걷고,
@@ -2902,18 +2572,9 @@ let newIn: number | null = null;
 function openNew(kind: NewKind = 'proj', folderId: number | null = null): void { newKind = kind; newIn = folderId; newOpen = true; newFocusWanted = true; newErr = ''; redraw(); }
 function closeNew(): void { if (!newOpen) return; newOpen = false; newIn = null; newDraft = ''; newErr = ''; redraw(); }
 
-function newBtn(): HTMLElement {
-  const b = el('button', {
-    class: 'v2-add' + (newOpen ? ' on' : ''), type: 'button', 'aria-label': '새 프로젝트', 'aria-expanded': String(newOpen),
-    title: newOpen ? '새 프로젝트 줄 접기' : '새 프로젝트. 목록 맨 위에 이름 칸이 생겨요',
-    onclick: (e: Event) => { e.preventDefault(); if (newOpen) closeNew(); else openNew(); },
-  }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-add-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })));
-  return b;
-}
-
 /** 목록 맨 위의 '새 프로젝트' 줄 — 폴더 아이콘 + 이름칸. Enter 로 만들고 곧바로 그 작업대로 간다. */
 function newProjRow(): HTMLElement {
-  const errEl = el('p', { class: 'v2-npj-err', hidden: !newErr, text: newErr });
+  const errEl = el('p', { class: 'v2-npj-err', hidden: !newErr, say: newErr });
   const inp = el('input', {
     class: 'v2-npj-in', type: 'text', maxlength: '120', value: newDraft,
     placeholder: NEW_COPY[newKind].ph, 'aria-label': NEW_COPY[newKind].label,   // #2043 — 이 줄은 프로젝트 · 리스트 · 폴더를 다 만든다
@@ -2980,7 +2641,7 @@ function newProjRow(): HTMLElement {
       //  기다리는 사이 셸이 다시 그려 이 줄이 새 줄로 바뀌었으면, 떨어진 옛 노드를 고치지 않고 새로 그린다(오류 글은 newErr 로 새 줄에 선다).
       if (!inp.isConnected) { redraw(); return; }
       line.classList.remove('sending');
-      errEl.textContent = newErr; errEl.hidden = false;
+      sayInto(errEl, newErr); errEl.hidden = false;
       inp.focus();                          // 고쳐 쓸 수 있게 이름칸으로 손을 돌려준다(친 이름은 그대로 남는다)
     }
   };
@@ -3094,281 +2755,6 @@ function invitedBtn(): HTMLElement | null {
     icon('people', 'v2-axisbtn-ic')) as HTMLElement;
 }
 
-// [필터] 버튼 + 팝오버 — 조작부는 여기 다 모인다. 목록 표면에는 필터가 없다(켜져 있으면 요약 한 줄만).
-/**
- * 필터 — 보기 조건. **구역마다 새 방식을 만들지 않는다**(#2033 상민님: "ui 가 너무 많으면 혼란해").
- *  종전엔 상태 거르기가 세 구역에서 세 가지였다: 홈 없음 · [AI 세션] 인라인 칩 · [프로젝트] 이 팝오버.
- *  칩을 걷고 이 하나로 모았다 — 칩의 근거였던 주석 두 줄이 이미 낡아 있었기 때문이다:
- *   ⓐ "홈에서는 반대로 [필터] 안에 둔다" → 홈엔 필터가 **없다**(비교 대상이 사라졌다).
- *   ⓑ "이 구역의 첫 질문은 '무엇이 나를 기다리나'" → #2016 2차가 레일에 **[확인할 것] 구역**을
- *      배지까지 달아 만들었다. 그 질문은 이제 레일이 상시로 답한다.
- *  ⚠ `scope` = 프로젝트 범위(내 것만·완료 포함)를 보여 주나. [AI 세션]엔 그 개념이 없어 끈다.
- */
-function filterBtn(activeN: number, liveAll: Sess[], doneCount: number, scope = true): HTMLElement {
-  const counts = new Map<string, number>();
-  for (const s of liveAll) counts.set(s.stateKey, (counts.get(s.stateKey) || 0) + 1);
-  if (stateFilter && !counts.has(stateFilter)) counts.set(stateFilter, 0);   // 켜 둔 상태가 0이 돼도 끌 수 있게 남긴다
-  const keys = [...counts.keys()].sort((a, b) => rankOf(a) - rankOf(b));
-  const wrap = el('div', { class: 'v2-flt' });
-  const btn = el('button', {
-    class: 'v2-flt-btn' + (activeN ? ' has' : '') + (filterOpen ? ' open' : ''), type: 'button',
-    'aria-haspopup': 'true', 'aria-expanded': String(filterOpen), 'aria-label': '필터',
-    title: '필터(상태, 범위, 완료)',
-    onclick: (e: Event) => { e.stopPropagation(); filterOpen = !filterOpen; redraw(); } },
-    sv('svg', { viewBox: '0 0 24 24', class: 'v2-flt-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M4 6h16M7 12h10M10 18h4' })),
-    // ⚠ 「필터」 **글자를 두지 않는다**(원준 2026-08-24). 실측: 글자가 있는 이 버튼 하나가 60px 인데 아이콘
-    //  버튼은 27px 이다 — 글자 하나 값이 아이콘 둘보다 크다. [정리]를 넷째로 들이려면 이 60px 을 내놓아야
-    //  하고, 그러면 넷이 되고도 머리줄이 지금보다 6px 좁아진다(114 → 108).
-    //  대신 **켜진 개수는 배지로** 남긴다 — 글자를 빼면서 '지금 걸러져 있다'는 신호까지 잃으면 안 된다.
-    activeN ? el('b', { class: 'v2-flt-n', text: String(activeN) }) : null);
-  wrap.append(btn);
-  if (filterOpen) {
-    const opt = (on: boolean, label: string, cnt: string, dot: string | null, onclick: () => void) =>
-      el('button', { class: 'v2-fo' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on), onclick },
-        dot ? el('span', { class: 'v2-dot ' + dot, 'aria-hidden': 'true' }) : el('span', { class: 'v2-fo-pad', 'aria-hidden': 'true' }),
-        el('span', { class: 'n', text: label }), cnt ? el('span', { class: 'v2-cnt', text: cnt }) : null,
-        on ? el('span', { class: 'v2-fo-ck', glyph: '✓', 'aria-hidden': 'true' }) : null);
-    wrap.append(el('div', { class: 'v2-flt-pop', role: 'menu', onclick: (e: Event) => e.stopPropagation() },
-      el('div', { class: 'v2-flt-k', text: '세션 상태' }),
-      opt(!stateFilter, '전체', '', null, () => { stateFilter = null; redraw(); }),
-      ...keys.map((k) => opt(stateFilter === k, stLabel(k), String(counts.get(k) || 0), dotCls(k),
-        () => { stateFilter = stateFilter === k ? null : k; redraw(); })),
-      ...(scope ? [
-        el('div', { class: 'v2-flt-k', text: '범위' }),
-        opt(mineOnly, '내 프로젝트만', '', null, () => { mineOnly = !mineOnly; saveFlag(MINE_KEY, mineOnly); redraw(); }),
-        opt(showDone, '완료 프로젝트도 보기', doneCount ? String(doneCount) : '', null, () => { showDone = !showDone; saveFlag(DONE_KEY, showDone); redraw(); }),
-      ] : []),
-      el('div', { class: 'v2-flt-foot' },
-        el('button', { class: 'btn-text', type: 'button', text: '전부 지우기', onclick: () => { stateFilter = null; mineOnly = false; showDone = false; saveFlag(MINE_KEY, false); saveFlag(DONE_KEY, false); redraw(); } }),
-        el('button', { class: 'btn-text', type: 'button', text: '닫기', onclick: () => { filterOpen = false; redraw(); } }))));
-    if (!outsideBound) {
-      outsideBound = true;
-      document.addEventListener('click', (e) => {
-        if (filterOpen && !(e.target as HTMLElement | null)?.closest?.('.v2-flt')) { filterOpen = false; redraw(); }
-      });
-    }
-  }
-  return wrap;
-}
-// 필터가 켜져 있을 때만 나오는 한 줄 — 무엇으로 걸러 보고 있는지 + 한 번에 끄기.
-function filterSummary(n: number, scope = true): HTMLElement {
-  const bits: string[] = [];
-  if (stateFilter) bits.push(stLabel(stateFilter) + ' 세션만');
-  if (scope && mineOnly) bits.push('내 프로젝트만');
-  if (scope && showDone) bits.push('완료 포함');
-  return el('div', { class: 'v2-flt-sum' }, el('span', { text: bits.join(' · ') }),
-    el('button', { class: 'btn-text', type: 'button', text: '지우기', title: `필터 ${n}개를 끕니다`,
-      onclick: () => { stateFilter = null; if (scope) { mineOnly = false; showDone = false; saveFlag(MINE_KEY, false); saveFlag(DONE_KEY, false); } redraw(); } }));
-}
-
-// 트리(프로젝트 ▸ 세션) — 검색은 여기만 다시 그린다(입력칸 포커스를 잃지 않게).
-function renderTree(rowsIn?: Row[]): void {
-  if (!last || !treeEl) return;
-  const rows = rowsIn || buildRows(last.data);
-  const activeKey = last.activeKey();
-  // 지금 보는 프로젝트 — 프로젝트 화면이면 그것, 세션 화면이면 그 세션이 붙은 프로젝트(없으면 '프로젝트 없는 세션' 묶음).
-  let selectedPk = activeKey.startsWith('p:') ? activeKey : '';
-  if (activeKey.startsWith('s:')) {
-    const sid = activeKey.slice(2);
-    const s = last.data.sessions.find((x) => x.id === sid) || last.data.sessions.find((x) => x.logId === sid);
-    selectedPk = s ? 'p:' + (s.projectId || 0) : '';
-  }
-  // ★ 한 번 펴진 프로젝트는 **사람이 접을 때까지** 펴져 있다(원준 2026-08-24: "프로젝트 누르면 자동으로 열렸다가 다른 프로젝트 누르면
-  //  다시 사라지는데 너무 불편함"). 종전엔 '선택된 것만 펼침'이라 선택이 옮겨 가는 순간 앞 프로젝트가 접혔다 — 폴더를 오가며
-  //  세션을 비교하는 흐름이 매번 끊겼다. 선택으로 펴진 것도 사람이 편 것과 같이 openSet 에 남긴다(접는 건 캐럿뿐).
-  //  일부러 접어 둔 선택(closedSelected)은 그대로 존중한다.
-  if (selectedPk && !closedSelected.has(selectedPk) && !openSet.has(selectedPk)) {
-    const r = rows.find((x) => x.key === selectedPk);
-    if (r && (r.live.length || r.past.length)) { openSet.add(selectedPk); saveSet(OPEN_KEY, openSet); }
-  }
-  const stateOf = (r: Row) => (stateFilter ? r.live.filter((s) => s.stateKey === stateFilter) : r.live);
-  const pastOf = (r: Row) => (stateFilter ? r.past.filter((s) => s.stateKey === stateFilter) : r.past);
-  let hiddenDone = 0;
-  const shown = rows.filter((r) => {
-    // 보관한 프로젝트(#1851)는 트리에 없다 — 「아카이브」 화면이 그 자리다. 단 **도는 세션이 있으면** 보인다(완료 프로젝트와
-    //  같은 예외): 답을 기다리는 세션을 아카이브가 감추면 그게 곧 사고다(보관 해제 없이 그 세션을 끝낼 길이 있어야 한다).
-    if ((r.archived || r.trashed) && !r.live.length) return false;   // 휴지통(#1851)도 같은 예외 — 도는 세션이 남아 있으면(남의 것) 보인다
-    if (mineOnly && !r.mine) return false;
-    if (stateFilter && !stateOf(r).length && !pastOf(r).length) return false;
-    if (r.done && !showDone && !r.live.length && !isPinned(r.key)) { hiddenDone++; return false; }
-    return true;
-  }).sort((a, b) => Number(isPinned(b.key)) - Number(isPinned(a.key)) || b.lastWork - a.lastWork || String((b.proj && b.proj.updated_at) || '').localeCompare(String((a.proj && a.proj.updated_at) || '')));
-  // ── 진행 중 / 전체 프로젝트 (#1719 사이드바 개편 안2) ─────────────────────────
-  //  매일 쓰는 화면은 「진행 중」(도는 세션이 있는 프로젝트 + 압정 고정)만이다 — dev 실측으로 4~6개.
-  //  나머지 수백 개는 「전체 프로젝트 · N」 한 줄 뒤로 접는다(노션이 Favorites 를 먼저 놓고 전체 트리를 뒤로
-  //  미는 문법). ⚠ **필터가 켜져 있으면 가르지 않는다** — 거르려고 건 렌즈를 묶음이 가리면 안 된다.
-  //  그때는 종전처럼 한 목록이다('완료 포함'도 렌즈로 취급).
-  const splitting = !stateFilter && !mineOnly && !showDone;
-  //  갓 만든 프로젝트(fresh)도 여기 선다 — 아직 도는 세션이 없다고 접힌 묶음에 숨기면 만든 사람이 못 찾는다.
-  const isActiveRow = (r: Row) => isPinned(r.key) || r.live.length > 0 || r.fresh;
-  const activeRows = splitting ? shown.filter(isActiveRow) : shown;
-  const restRows = splitting ? shown.filter((r) => !isActiveRow(r)) : [];
-  if (countEl) countEl.textContent = splitting
-    ? `진행 중 · ${activeRows.length}`
-    : `프로젝트 · ${shown.filter((r) => r.proj).length}${mineOnly || stateFilter ? ` / ${rows.filter((r) => r.proj && !r.archived && (showDone || !r.done || r.live.length)).length}` : ''}`;
-  const kids: HTMLElement[] = activeRows.map((r) => projRow(r, stateOf(r), pastOf(r), activeKey, selectedPk));
-  const firstLoose = activeRows.findIndex((r) => !isPinned(r.key));
-  if (firstLoose > 0 && kids[firstLoose]) kids[firstLoose].classList.add('after-pins');
-  if (splitting && !activeRows.length && last.data.loadedAt) {
-    kids.push(el('p', { class: 'v2-tree-note', text: '지금 실행 중인 세션이 없어요. 아래 전체 프로젝트에서 계속하거나, 홈에서 새로 시키세요.' }));
-  }
-  if (splitting) {
-    // 「전체 프로젝트」 머리 — 누르면 그 자리에서 펴진다(기억됨). 완료 프로젝트는 펴도 종전 규칙대로 숨김(맨 아래 more).
-    // 카운트는 **펴면 보이는 것만** 센다 — 완료 프로젝트(수백)는 펴도 '숨긴 완료 N개 보기' 뒤에 있으므로
-    //  여기 합치면 라벨(539)과 목록(205)이 어긋난다(실측). 완료는 그 버튼이 제 숫자를 말한다.
-    const totalN = restRows.length;
-    kids.push(el('button', {
-      class: 'v2-all-h' + (allOpen ? ' open' : ''), type: 'button', 'aria-expanded': String(allOpen),
-      title: allOpen ? '전체 프로젝트 접기' : '진행 중이 아닌 프로젝트까지 모두 폅니다',
-      onclick: () => { allOpen = !allOpen; renderTree(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
-      el('span', { class: 'n', text: '전체 프로젝트' }), el('span', { class: 'v2-cnt', text: String(totalN) })));
-    if (allOpen) kids.push(...restRows.map((r) => projRow(r, stateOf(r), pastOf(r), activeKey, selectedPk)));
-  }
-  if (!kids.length) {
-    kids.push(!last.data.loadedAt ? el('p', { class: 'v2-tree-note', text: '불러오는 중…' }) : !last.data.projects.length
-      ? el('p', { class: 'v2-tree-note', text: '아직 프로젝트가 없어요. 가운데 입력창에 무엇이든 시키면 세션이 열리고, 프로젝트는 나중에 붙일 수 있어요.' })
-      : el('div', { class: 'v2-tree-note' }, el('span', { text: '조건에 맞는 프로젝트가 없어요.' }),
-        el('button', { class: 'btn-text', type: 'button', text: '필터 지우기', onclick: () => { stateFilter = null; mineOnly = false; saveFlag(MINE_KEY, false); redraw(); } })));
-  }
-  // 숨긴 완료 N개 — 전체 묶음이 접혀 있으면 그 안의 일이라 보이지 않는 게 맞다(펴면 맨 아래).
-  if (hiddenDone && (!splitting || allOpen)) kids.push(el('button', { class: 'v2-tree-more', type: 'button', text: `숨긴 완료 프로젝트 ${hiddenDone}개 보기`, onclick: () => { showDone = true; saveFlag(DONE_KEY, true); redraw(); } }));
-  // 아카이브·휴지통(#1851) — 트리 맨 아래 두 행(필터 중에도 남는다: 치워 둔 것을 찾는 길이 렌즈에 가려지면 안 된다).
-  //  발치에 고정해 두었으면 여기엔 없다(render() 가 트리 밖에 세운다).
-  //  #2016 — 새 셸(구역이 있는 쪽)에서는 트리 안에 세우지 않는다. 지난 세션 · 휴지통의 문은 앱 찾기다(#5568 — 그 전엔 발치 도크).
-  if (!binsPinned && !hooks.section) kids.push(el('div', { class: 'v2-bins' }, ...binRows(last.data)));
-  treeEl.replaceChildren(...kids);
-}
-
-// ── 지난 세션 · 휴지통 행(#1851 · 이름 교체 #3778) ───────────────────────────
-//  두 행은 프로젝트 행과 같은 모양(아이콘 + 이름 + 개수)이되 **폴더가 아니다** — 누르면 오른쪽에 그 화면이 열린다
-//  (#/archive: 멈춘 세션·치운 세션(＋보관한 프로젝트 칩) · #/trash: 버린 세션·삭제된 프로젝트, 되돌리기·완전 삭제).
-//  오른쪽 끝 압정 = [아래 고정] — 켜면 두 행이 트리 밖 발치에 서서 스크롤과 무관하게 늘 보인다(브라우저에 기억).
-function binRows(data: V2Data): HTMLElement[] {
-  const me = meId();
-  // 휴지통 개수 = 통째로 버린 프로젝트(각 1) + **따로** 버린 내 세션(묶음 세션은 프로젝트 안에 든 것이라 안 센다). 세션은 소유자 단위.
-  //  ＋ 서버가 센 나머지(자료·지식·옛 길로 지운 프로젝트, #3778) — 배지 = 휴지통 화면 네 탭의 합.
-  //  #3870 — 목록을 받기 전엔 숫자를 안 붙인다.
-  const trashedN = !sideTruthReady(data) ? 0 : trashBadgeN(data.projects.filter((p) => isTrashedProj(p)).length
-    + data.sessions.filter((s) => isLooseTrashedSess(s) && (s.owned || (!!me && String((s.raw && s.raw.owner) || '') === me))).length, trashExtraCounts());
-  const ak = last ? last.activeKey() : '';
-  const row = (key: 'archive' | 'trash', label: string, n: number, title: string): HTMLElement =>
-    el('a', { class: 'v2-bin' + (ak === key ? ' on' : ''), href: '#/' + key, 'data-nav': key, title },
-      glyph(key, 'v2-bin-ic'), el('span', { class: 'n', text: label }), n ? el('span', { class: 'v2-cnt', text: String(n) }) : null,
-      binPinBtn());
-  return [
-    //  숫자는 안 붙인다 — 지난 세션은 늘 수백 건이라(실측 213) 숫자가 «해야 할 일»로 읽힌다(#3778).
-    row('archive', '지난 세션', 0, '지난 세션. 멈춘 세션과 목록에서 치운 세션이에요. 다시 열어 계속할 수 있어요'),
-    row('trash', '휴지통', trashedN, '휴지통. 버린 세션, 프로젝트, 자료, 지식을 되돌리거나 완전히 지워요'),
-  ];
-}
-function binPinBtn(): HTMLElement {
-  const on = binsPinned;
-  return el('button', { class: 'v2-pinb v2-bin-pin' + (on ? ' on' : ''), type: 'button', 'aria-pressed': String(on),
-    'aria-label': on ? '아래 고정 해제' : '아래에 고정', title: on ? '아래 고정 해제하기' : '아래에 고정하기. 목록을 내려도 항상 보여요',
-    onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); binsPinned = !binsPinned; saveFlag(BINS_KEY, binsPinned); redraw(); } },
-    sv('svg', { viewBox: '0 0 24 24', class: 'v2-pinb-ic', 'aria-hidden': 'true' },
-      sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY })));
-}
-
-function projRow(r: Row, sess: Sess[], past: Sess[], activeKey: string, selectedPk: string): HTMLElement {
-  const p = r.proj;
-  const pk = r.key;
-  // 프로젝트 없는 세션도 **작업대(캔버스)** 로 간다(#/p/0) — 옛 AI 세션 앱이 아니라(원준 2026-08-19).
-  //  자투리 세션들이 그 판에 카드로 모여 거기서 바로 대화·열기가 된다.
-  const href = p ? (isBuilderProjectName(p.name) ? '#/builder' : '#/p/' + p.id) : '#/p/0';   // #4632 앱빌더 프로젝트 줄은 앱빌더를 연다
-  const isOn = activeKey === pk;
-  // 펼침 기본값(#1719 재구성): **선택된 프로젝트만 펼침**, 나머지는 접힘 — 사용자가 편 것만 그대로.
-  //  선택을 일부러 접은 건 이 페이지 수명만 기억한다(다음 방문엔 다시 펼쳐 보인다 — 선택은 늘 보이는 게 기본).
-  //  ⚠ 상태 필터가 켜져 있으면 편다 — 걸러 놓고 접혀 있으면 "0개"로 보인다(찾으려고 건 필터가 감추는 꼴).
-  const isSel = pk === selectedPk;
-  const has = sess.length + past.length;
-  const isOpen = has > 0 && (stateFilter ? true : (isSel ? !closedSelected.has(pk) : openSet.has(pk)));
-  const caret = has
-    ? el('button', { class: 'v2-car', type: 'button', 'aria-label': isOpen ? '접기' : '펼치기', 'aria-expanded': String(isOpen), glyph: '›', onclick: (e: Event) => {
-      e.preventDefault(); e.stopPropagation();
-      if (isSel) {
-        if (isOpen) closedSelected.add(pk); else closedSelected.delete(pk);
-        saveSet(SELCLOSED_KEY, closedSelected);   // 접은 결정을 새로고침 너머로 지킨다
-      }
-      if (isOpen) openSet.delete(pk); else openSet.add(pk);
-      saveSet(OPEN_KEY, openSet); renderTree(); } })
-    : el('span', { class: 'v2-car none', 'aria-hidden': 'true' });
-  // '지난 세션' 묶음 — 도는 세션 아래에 접힌 한 줄. 상태 필터로 지난 상태를 골랐으면 이미 그걸 보러 온 것이니 편다.
-  //  ⚠ 필터 때문에 저절로 펴지는 길은 **걸러 놓은 그 상태가 지난 세션 안에 실제로 있을 때**로 좁힌다.
-  //   종전엔 '필터가 켜져 있고 도는 세션이 없으면' 이었다 — 그래서 '확인 필요'(도는 상태)로 걸러도
-  //   멈춘 세션만 있는 프로젝트들의 묶음이 우수수 펼쳐졌다. 걸러 놓은 것이 그 안에 없으면 펼 이유가 없다.
-  //  ★ 멈춘 것을 둘로 가른다 — 방금(24h) 멈춘 것은 도는 세션과 같은 자리에, 오래된 것만 묶음 뒤로(lib/sess-fold).
-  const { now: nowRows, cold } = splitFolderRows(sess, past, Date.now());
-  const pastHasFiltered = !!stateFilter && cold.some((s) => s.stateKey === stateFilter);
-  const pastOpen = cold.length > 0 && (pastSet.has(pk) || (pastHasFiltered && !sess.length));
-  const tipBits = p
-    ? [`#${p.id} · ${p.status_category === 'done' ? '완료' : p.status_category === 'unstarted' ? '시작 전' : '진행 중'}`, r.lastWork ? '마지막 작업 ' + when(r.lastWork) : '세션 없음', r.mine ? '내 프로젝트' : (p.created_by ? `${(people[p.created_by] && people[p.created_by].display_name) || p.created_by} 만듦` : '')]
-    : ['프로젝트가 없는 세션 모아 보기'];
-  // 이름은 언제나 같은 잉크색이다 — 완료·조용함은 태그·시각이 말한다(연회색 본문이 목록 절반이면 전체가 바래 보인다).
-  const row = el('a', { class: 'v2-pj-row' + (isOn ? ' on' : ''), href, 'data-nav': pk, title: (p ? p.name + '\n' : '') + tipBits.filter(Boolean).join(' · ') + '\n프로젝트 화면을 엽니다' + (p ? '\n이름을 더블클릭하면 바로 고칠 수 있어요' : '') },
-    caret, p && isBuilderProjectName(p.name) ? icon('builder', 'v2-pj-ic') : glyph(p ? 'proj' : 'projNone', 'v2-pj-ic'), el('span', { class: 'n', text: p ? p.name : '프로젝트 없는 세션' }),   // #4233 — 펼침은 꺾쇠가 말한다
-    r.trashed ? el('span', { class: 'v2-tag', text: '휴지통', title: '휴지통에 있는 프로젝트예요. 실행 중인 세션이 있어 보여요' }) : r.archived ? el('span', { class: 'v2-tag', text: '보관됨', title: '보관한 프로젝트예요. 실행 중인 세션이 있어 보여요' }) : r.done ? el('span', { class: 'v2-tag', text: '완료' }) : null,
-    sumEl(sess, past) || (r.lastWork ? el('span', { class: 'v2-pj-when', text: when(r.lastWork) }) : null),
-    p ? newSessBtn(p.id) : null,
-    p ? pinBtn(pk) : null);
-  // 정리 모드에서는 이 줄이 **여는 줄이 아니라 고르는 줄**이 된다. 링크 자체는 그대로 두고(주소·새 탭 문법 보존)
-  //  기본 이동만 가로챈다 — 모드를 끄면 아무 흔적 없이 원래대로 돌아온다.
-  //  ⚠ 「프로젝트 없는 세션」(p 없음)은 보관할 대상이 아니라 고를 수 없다 — 체크칸도 만들지 않는다.
-  if (p && tidyOn) {
-    row.classList.add('v2-pick');
-    if (tidySel.has(pk)) row.classList.add('sel');
-    row.setAttribute('aria-selected', String(tidySel.has(pk)));
-    row.insertBefore(el('span', { class: 'v2-ck', 'aria-hidden': 'true' },
-      sv('svg', { viewBox: '0 0 24 24', class: 'v2-ck-ic' }, sv('path', { d: 'M5 12.5l4.5 4.5L19 7.5' }))), row.firstChild);
-    row.addEventListener('click', (e: MouseEvent) => {
-      if (e.metaKey || e.ctrlKey) return;          // ⌘클릭으로 새 탭에 여는 길은 남긴다
-      e.preventDefault(); e.stopPropagation();
-      if (tidySel.has(pk)) tidySel.delete(pk); else tidySel.add(pk);
-      const on = tidySel.has(pk);
-      row.classList.toggle('sel', on);
-      row.setAttribute('aria-selected', String(on));
-      paintTidyBar();                              // 트리는 그대로 두고 이 줄과 막대만 고친다
-    });
-  }
-  // 우클릭 = 이 프로젝트의 조작 메뉴(#1851) — 행에 단추를 더 얹지 않는다(이미 둘이다).
-  //  #3784 — 행 목록은 projectCtxRows() 한 벌(문패·홈·다른 화면의 프로젝트 자리도 같은 메뉴). 셸 배선이 표(data-ctx)로 찾는다.
-  if (p) { row.dataset.ctx = 'project'; row.dataset.pid = String(p.id); }
-  // 세션 줄과 같은 손짓 — 더블클릭하면 그 자리에서 이름을 고친다(문패 연필과 같은 편집).
-  //  ⚠ #2579 — 이 줄은 `<a href>` 다. 더블클릭의 **두 번째 click 까지 그대로 두면 항해가 일어나고**,
-  //   그 항해가 부른 loadData 응답이 사이드바를 다시 그려 방금 연 입력칸을 지운다. 그래서 두 번째 클릭
-  //   (`detail >= 2`)의 기본 동작만 막는다 — 첫 클릭의 이동은 그대로다(단일 클릭 문법을 안 건드린다).
-  //   ⌘/Ctrl 클릭(새 탭)은 손대지 않는다.
-  if (p) row.addEventListener('click', (e: MouseEvent) => {
-    if (e.detail >= 2 && !e.metaKey && !e.ctrlKey) { e.preventDefault(); e.stopPropagation(); }
-  });
-  if (p) row.addEventListener('dblclick', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); beginRenameProject(pk, p); });
-  const head = nowRows.slice(0, MAX_SESS);
-  const coldHead = cold.slice(0, MAX_SESS);
-  const list = has ? el('div', { class: 'v2-ss-list', role: 'group', hidden: !isOpen },
-    ...head.map((s) => sessRow(s, activeKey, sessText(s, p ? p.name : ''), !isLive(s))),
-    nowRows.length > MAX_SESS ? el('a', { class: 'v2-ss-more', href, text: `외 ${nowRows.length - MAX_SESS}개` }) : null,
-    cold.length ? pastHead2(pk, cold.length, pastOpen) : null,
-    ...(pastOpen ? coldHead.map((s) => sessRow(s, activeKey, sessText(s, p ? p.name : ''), true)) : []),
-    pastOpen && cold.length > MAX_SESS ? el('a', { class: 'v2-ss-more', href, text: `외 ${cold.length - MAX_SESS}개` }) : null) : null;
-  return el('div', { class: 'v2-pj' + (isOpen ? ' open' : ''), role: 'treeitem', 'aria-expanded': has ? String(isOpen) : null }, row, list);
-}
-
-// '지난 세션 n' — 멈춘 세션을 **한 줄로 접어** 둔다. 펴면 그 자리에 그대로 나온다(사라지지 않는다, #1808).
-//  도는 세션과 같은 레일·같은 들여쓰기 — 위계가 아니라 묶음이라는 뜻이다.
-function pastHead2(pk: string, n: number, open: boolean): HTMLElement {
-  return el('button', {
-    class: 'v2-ss-past' + (open ? ' open' : ''), type: 'button', 'aria-expanded': String(open),
-    title: open ? '지난 세션 접기' : `멈춘 세션 ${n}개. 열면 대화를 계속할 수 있어요`,
-    onclick: (e: Event) => {
-      e.preventDefault(); e.stopPropagation();
-      if (pastSet.has(pk)) pastSet.delete(pk); else pastSet.add(pk);
-      renderTree();   // 저장하지 않는다 — 이 페이지 동안만 편 채로 둔다
-    } },
-    el('span', { class: 'v2-car', 'aria-hidden': 'true', glyph: '›' }),
-    el('span', { class: 'n', text: '지난 세션' }), el('span', { class: 'v2-cnt', text: String(n) }));
-}
-
 // ＋ 새 세션 — 프로젝트 이름 줄에 손을 얹으면 나타난다(원준 2026-08-20).
 //  종전엔 새 세션을 열려면 **먼저 그 프로젝트로 들어가** 문패의 [＋ 세션]을 눌러야 했다. 목록에서 곧장 시작하는 길을
 //  하나 더 둔다 — 누르면 그 프로젝트 화면이 '새 세션 자리'로 열린다(들어가서 누르는 것과 같은 자리로 간다).
@@ -3416,7 +2802,7 @@ function toggleAppPin(key: string, ev?: Event): void {
   //  #6650 — 방금 꽂은 줄은 보여야 한다. 프로젝트별 축에서 그 줄이 설 「고정」 조각 카드를 사람이 예전에 접어 두었으면,
   //   꽂는 순간 줄이 접힌 카드 안으로 사라진다(격리 리뷰 2026-12-21). 꽂을 때 그 카드의 접힘을 푼다 — 푸는 쪽은 건드리지 않는다.
   if (appPinned.has(key)) {
-    const pid = Number((hooks.instances?.() || []).find((r) => r.id === key)?.project?.id) || 0;
+    const pid = Number(hooks.instances().find((r) => r.id === key)?.project?.id) || 0;
     if (pid && grpClosed.delete(PIN_CARD + 'p:' + pid)) saveSet(GRPCLOSED_STORE, grpClosed);
   }
   hooks.onPinChanged?.();
@@ -3434,63 +2820,6 @@ function pinBtn(pk: string, offTip = '맨 위에 고정'): HTMLElement {
     onclick: (e: Event) => { e.preventDefault(); e.stopPropagation(); togglePin(pk); } },
     sv('svg', { viewBox: '0 0 24 24', class: 'v2-pinb-ic', 'aria-hidden': 'true' },
       sv('path', { d: PIN_NEEDLE }), sv('path', { d: PIN_BODY })));
-}
-
-// 프로젝트 행 오른쪽 — 숫자를 늘어놓지 않는다. **볼 일이 있는 것만**: 확인 필요(호박)·작업 중(파랑).
-//  그 밖의 살아 있는 세션은 개수 하나(회색). 상태별 전체 분포는 [필터] 팝오버가 보여 준다.
-function sumEl(sess: Sess[], past: Sess[] = []): HTMLElement | null {
-  const part = (n: number, cls: string, label: string) => (n ? el('span', { class: 'v2-sum ' + cls, title: `${label} ${n}` }, el('span', { class: 'v2-dot ' + cls, 'aria-hidden': 'true' }), String(n)) : null);
-  // 도는 게 하나도 없는 프로젝트 — 오른쪽 자리를 '지난 세션 n'이 받는다(#1808). 종전엔 시각만 떠서 **이어서 할 게
-  //  있다는 사실 자체가 화면에 없었다**. 도는 세션이 있으면 종전 그대로(급한 것만) — 숫자를 늘어놓지 않는다.
-  //  #4783 — 꺼진 세션도 시스템이 끄며 답할 질문을 남겼거나 고장으로 끝났으면(views.ts stopDot) 접힌 프로젝트 줄에서 그 사실을 말한다.
-  const att = { wait: 0, err: 0 };
-  for (const s of past) { if (s.stopDot === 'waiting') att.wait++; else if (s.stopDot === 'error') att.err++; }
-  if (!sess.length) {
-    if (att.wait || att.err) return el('span', { class: 'v2-sums', 'aria-label': `확인할 세션 ${att.wait + att.err}` }, part(att.wait, 'wait', '확인 필요'), part(att.err, 'err', '오류'));
-    return past.length ? el('span', { class: 'v2-sums', 'aria-label': `지난 세션 ${past.length}` }, part(past.length, 'past', '지난 세션')) : null;
-  }
-  const c = { wait: att.wait, busy: 0, rest: 0 };
-  for (const s of sess) { if (s.stateKey === 'waiting') c.wait++; else if (s.stateKey === 'busy') c.busy++; else c.rest++; }
-  return el('span', { class: 'v2-sums', 'aria-label': `세션 ${sess.length}` }, part(c.wait, 'wait', '확인 필요'), part(att.err, 'err', '오류'), part(c.busy, 'busy', '작업 중'),
-    (!c.wait && !att.err && !c.busy && c.rest) ? el('span', { class: 'v2-sum idle', title: `살아 있는 세션 ${c.rest}` }, String(c.rest)) : null);
-}
-
-// 세션 행 — 상태점 · 세션을 실제로 구분해 주는 글(sessText) · 남의 세션이면 소유자 얼굴 · 상태어.
-function sessRow(s: Sess, activeKey: string, text: { main: string; sub: string }, pastRow = false): HTMLElement {
-  const st = SESS_STATES[s.stateKey];
-  //  ★ 점은 «나를 기다리는 것» 셋만 그린다(#3778 2판) — 종전엔 오프라인이 지난 세션과 **같은 빈 고리**였다.
-  //   「몸이 있나」는 아래 .past 톤과 오른쪽 시각이 말한다. 어휘 전체는 [필터] 팝오버가 그대로 들고 있다.
-  //  #4783 — 꺼진 세션은 **누가 끝냈나** 로 그린다(views.ts stopDot·stopPast): 시스템이 껐거나 고장이면 그 점이 서고 흐리지 않는다.
-  const cls = rowDotCls(pastRow && s.stopDot ? s.stopDot : s.stateKey);
-  const dimRow = pastRow && s.stopPast !== false;
-  const raw = s.raw || {};
-  const owner = ownerName(s);
-  // 프로젝트명 반복을 걷어낸 뒤의 이름·'지금 하는 일'(하네스 pane 제목 = 클래식 카드의 💬 줄).
-  //  끝난 세션은 트리에 없으니 '마지막으로 하던 일'로 읽어도 틀리지 않는다.
-  const main = text.main;
-  const sub = text.sub;
-  const work = sessWork(s);
-  const tip = [s.label, sub || (work !== s.label ? work : ''), `${st ? st.label : s.stateLabel}${s.lastSeen ? ' · ' + when(s.lastSeen) : ''}`, s.owned ? '내 세션' : `${owner}의 세션`, raw.harness ? String(raw.harness) : '', s.node ? '노드 ' + s.node : ''].filter(Boolean).join('\n');
-  // 이름 자리 — 더블클릭하면 그 자리에서 고친다(원준 2026-08-20). 고친 이름은 서버로 가고 탭·대화창까지 따라온다.
-  const nameEl = el('span', { class: 't', text: main });
-  //  #3784 — 우클릭 메뉴는 표(data-ctx)로 붙는다(셸 배선 ctx-registry 가 위로 올라가며 찾는다). 행마다 리스너를 달지 않는다.
-  const row = el('a', { class: 'v2-ss-row' + (activeKey === 's:' + s.id ? ' on' : '') + (s.owned ? '' : ' other') + (dimRow ? ' past' : ''), href: '#/s/' + encodeURIComponent(s.id), 'data-nav': 's:' + s.id, 'data-ctx': 'session', 'data-sid': s.id, title: tip + (pastRow ? '\n열면 그때 대화를 읽고 [이어서 대화하기]로 계속할 수 있어요' : '\n세션 대화를 엽니다\n이름을 더블클릭하면 바로 고칠 수 있어요'), role: 'treeitem' },
-    el('span', { class: 'v2-dot ' + cls, 'aria-hidden': 'true' }),
-    el('span', { class: 'v2-ss-main' }, nameEl),
-    isMine(s) ? null : personFace(String(raw.owner || ''), 'v2-ss-face', owner),
-    // 오른쪽 끝은 **한 자리**로 고정한다 — 상태어를 조건부로 넣으면 행마다 길이가 달라 목록이 들쭉날쭉해진다(상민님 2026-08-18).
-    //  상태는 왼쪽 점이, 개수는 프로젝트 행이 말한다. 여기는 '누르면 대화로 간다'는 표식만(hover 때 보인다).
-    //  ⚠ 지난 세션 묶음은 그 한 자리를 **'언제'**가 받는다 — 멈춘 것들을 고르는 축은 시간이고(어제 것인가 3주 전 것인가),
-    //   묶음 안 모든 행이 똑같이 시각을 가지므로 '행마다 길이가 달라진다'는 그 규칙의 사유엔 걸리지 않는다.
-    //  ⚠ 돌고 있는 세션의 그 자리엔 **보관(×) 하나만** 둔다 — 종전엔 장식용 말풍선(누르면 대화로 간다)이 ×
-    //   바로 옆에 같이 떠서, 뜻 없는 아이콘이 조작 단추와 섞여 보였다(상민님 2026-08-19).
-    pastRow ? el('span', { class: 'w', text: when(s.lastSeen) }) : null,
-    // 보관(×) — **도는 세션에만**(지난 세션은 이미 거기 있다), **내 세션에만**(서버도 소유자만 허용).
-    //  자리는 늘 차지한다(hover 때만 보인다) — 나타나며 행을 밀면 목록이 흔들린다(압정과 같은 규약).
-    //  지난 세션의 그 자리엔 **휴지통**(#1851) — 도는 세션 → × → 지난 세션 → 휴지통 → (휴지통 안에서) 완전 삭제의 사슬.
-    !pastRow && isMine(s) ? dismissBtn(s) : pastRow && isMine(s) ? trashBtn(s) : null);
-  if (isMine(s)) row.addEventListener('dblclick', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); beginRename(nameEl, s); });
-  return row;
 }
 
 // ── 이름 인라인 편집 — 세션 줄과 프로젝트 줄이 **같은 편집기**를 쓴다(원준 2026-08-24) ──────
@@ -3546,28 +2875,6 @@ function beginRenameProject(pk: string, p: Proj): void {
 //  (회수 idle 정책 · /exit) — 사람이 누르는 × 는 보임 축이고, 세션은 그대로 돈다. 치운 세션은 [지난 세션] 화면에서
 //  되돌리거나, 다시 열면 목록에 돌아온다. 실체는 셸(main.ts closeSideRow → dismissSessionRow)이 한다.
 const DISMISS_TIP = '목록에서 숨기기. 세션은 그대로 실행되고, 「지난 세션」에서 다시 열 수 있습니다.';
-function dismissBtn(s: Sess): HTMLElement {
-  const btn = el('button', {
-    class: 'v2-ss-x', type: 'button', 'aria-label': s.label + ' 목록에서 숨기기', title: DISMISS_TIP,
-  }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-ss-x-ic', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12M18 6L6 18' })));
-  btn.addEventListener('click', (e: MouseEvent) => {
-    e.preventDefault(); e.stopPropagation();
-    hooks.onCloseInstance?.('sess:' + s.id);
-  });
-  return btn;
-}
-
-
-// ── 휴지통으로(#1851) — 지난 세션 행의 오른쪽 끝. 잃는 것은 없다(표식만) — 창은 '휴지통으로 보낸다'고 말한다(완전 삭제 창과 다르다). ──
-function trashBtn(s: Sess): HTMLElement {
-  const btn = el('button', {
-    class: 'v2-ss-x v2-ss-trash', type: 'button', 'aria-label': s.label + ' 휴지통으로',
-    title: '휴지통으로 보내기. 휴지통에서 되돌리거나 완전히 지울 수 있어요',
-  }, sv('svg', { viewBox: '0 0 24 24', class: 'v2-ss-x-ic', 'aria-hidden': 'true' },
-    sv('path', { d: ICONS.trash })));
-  btn.addEventListener('click', (e: MouseEvent) => { e.preventDefault(); e.stopPropagation(); void doTrash(s); });
-  return btn;
-}
 
 /**
  * 완료(#3870, 원준 2026-10-05 «완료돼서 지난 세션으로 보내는 그런 느낌이 드는 버튼» · «태스크도 완료 처리») — 줄의 ✓ 와 우클릭 메뉴.
@@ -3712,12 +3019,12 @@ export async function trashProject(p: Proj, r?: { live: Sess[]; past: Sess[] }):
     const sk = Array.isArray(res?.sessions?.skipped) ? res.sessions.skipped : [];
     toast('휴지통으로 보냈습니다. 휴지통에서 [복원]을 누르면 세션도 함께 돌아옵니다.' + (sk.length ? ` 세션 ${sk.length}개는 보내지 못했습니다. ${sk[0].why}` : ''));
     hooks.onArchived?.();
-    location.hash = '#/trash';
+    location.hash = trashHref('projects2');
   } catch (e: any) { toast('휴지통으로 보내지 못했습니다. ' + ((e && e.message) || ''), true); }
 }
 
 // ── 프로젝트 아카이브(#1851) — 통째로 보관. 내 도는 세션은 먼저 멈춘다(지난 세션으로). 남의 세션은 건드릴 수 없어 그대로 두고,
-//  그런 프로젝트는 트리에 '보관됨' 태그를 달고 남는다(renderTree 의 예외). 끝나면 아카이브 화면으로 데려간다(어디로 갔는지 보이게).
+//  그런 프로젝트는 목록에 남는다. 끝나면 아카이브 화면으로 데려간다(어디로 갔는지 보이게).
 async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise<void> {
   if (archived && !await confirmProjectArchive({ name: p.name, liveN: myLiveN })) return;
   try {
@@ -3730,7 +3037,7 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
       }
     }
     await api('/api/ui/v6/projects/' + p.id + '/archive', { method: 'POST', body: JSON.stringify({ archived }) });
-    toast(archived ? '아카이브로 보냈습니다. 사이드바 아래 [아카이브]에서 볼 수 있습니다' : '보관을 해제했습니다. 원래 위치로 돌아왔습니다');
+    toast(archived ? '보관했습니다. [에이전트]의 [지난 세션]에 있는 [보관한 프로젝트]에서 볼 수 있습니다' : '보관을 해제했습니다. 원래 위치로 돌아왔습니다');
     hooks.onArchived?.();
     if (archived) location.hash = '#/archive';
   } catch (e: any) { toast((archived ? '프로젝트를 보관하지 못했습니다. ' : '보관을 해제하지 못했습니다. ') + ((e && e.message) || ''), true); }

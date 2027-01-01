@@ -16,6 +16,7 @@ import { knowledgeCategoryRestriction, knowledgeInCategoriesSql } from "./read-s
 //  previewBody(식별용 미리보기)는 search-util.ts 에서 import.
 
 export interface KnowledgeSimilarRow {
+  version?: number;
   name: string; title: string | null;
   injection: string; provenance: string; is_wiki: boolean;
   summary: string | null; updated_at: string;
@@ -80,11 +81,11 @@ export async function findSimilarKnowledge(
         LIMIT ${candP}
       ),
       cand AS (
-        SELECT k.name, k.title, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md,
+        SELECT k.name, k.title, k.version, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md,
                k.visibility, n.similarity
         FROM near n JOIN knowledge k ON k.name = n.name
       )` : `cand AS (
-        SELECT k.name, k.title, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md,
+        SELECT k.name, k.title, k.version, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md,
                k.visibility,
                (1 - (k.embedding_vector <=> ${qp}))::float8 AS similarity
         FROM knowledge k
@@ -94,7 +95,7 @@ export async function findSimilarKnowledge(
       )`;
     const sql = `
       WITH ${cand}
-      SELECT k.name, k.title, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md, k.similarity
+      SELECT k.name, k.title, k.injection, k.provenance, k.is_wiki, k.summary, k.updated_at, k.body_md, k.similarity, k.version
       FROM cand k
       WHERE ${vis}
       ORDER BY k.similarity DESC
@@ -103,7 +104,7 @@ export async function findSimilarKnowledge(
     return rows.map((r) => ({
       name: r.name, title: r.title, injection: r.injection, provenance: r.provenance,
       is_wiki: r.is_wiki, summary: r.summary, updated_at: r.updated_at,
-      similarity: Number(r.similarity), snippet: previewBody(r.body_md ?? ""),
+      version:r.version, similarity: Number(r.similarity), snippet: previewBody(r.body_md ?? ""),
     }));
   } catch (e) {
     console.warn(`[embeddings] 유사 지식 조회 실패: ${(e as Error)?.message}`);

@@ -19,9 +19,9 @@ export const CONVERSATION_AGENT_TOOL = "conversation_agent";
 /** 도는 에이전트가 사람에게 고르기를 묻는 도구(capabilities/conversation-ask). */
 export const CONVERSATION_ASK_TOOL = "conversation_ask";
 /** 앱의 자격으로만 부르는 도구(capabilities/app-call) — 사람의 세션 도구 목록에는 싣지 않는다. */
-export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get"]) as readonly string[];
+export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get", "app_signal", "app_signal_get", "app_signal_cancel"]) as readonly string[];
 /** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
-export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request"]) as readonly string[];
+export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request", "agent_memory_review", "agent_memory_feedback", "agent_memory_progress"]) as readonly string[];
 
 // ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
 
@@ -76,6 +76,8 @@ export interface Requester {
   asker?: string | null;
   /** 앱의 부탁인데 누가 시켰는지 모르거나 구성원이 아닌 사람이 시켰다. */
   outside?: boolean;
+  /** 서버가 수신한 사건·업무 요청의 번호. 실행·재개 직전의 구독과 동의를 다시 본다. */
+  signalId?: string;
 }
 
 /**
@@ -173,6 +175,10 @@ export type WorkTrigger = Exclude<Requester["trigger"], "message">;
  *   사람이 화면에서 누르거나 스레드에서 업무를 부르면 trigger 는 manual 이고 actor 는 그 사람이다.
  *  reply 의 대화에 다른 사람이 이어 쓴 글은 그 사람이 맡긴 새 일이 된다(같은 대화라 앞 답을 안다). 이 일의 권한을 물려받지 않는다.
  */
+/** 관리자가 요청 관계 밖에서 직접 깨운 경우 등록 업무의 권한을 사용한다. */
+export const manualWake = (r:Requester,eventId?:string|null) => r.trigger==="schedule" &&
+  !r.createdBy && !!r.asker && r.actor.kind==="automation" && !!eventId?.startsWith("wake:");
+
 export interface WorkRequest {
   v: typeof CONTRACT_VERSION;
   workspaceId: string;
@@ -181,6 +187,8 @@ export interface WorkRequest {
   agentKey: string;
   /** 에이전트 설정에 정해 둔 업무(리듬)의 key. 할 일은 신원 모듈이 그 설정에서 읽는다(workBrief). */
   routine: string | null;
+  /** 실행을 접수할 때만 확인한다. 기록하거나 하네스에 전달하지 않는다. */
+  scheduleClaim?: ScheduleClaim;
   /** 맡긴 쪽. trigger 는 WorkTrigger 가운데 하나. 정기 업무의 createdBy 는 그 업무를 마지막으로 고친 사람이다(개인 계정을 쓸 수 있는지 본다). */
   requester: Requester;
   /** 덧붙이는 말. manual · app_call 이면 맡긴 쪽의 부탁이고(업무가 없으면 이것이 곧 할 일이다), schedule · event 면 함께 온 글이라 자료로 다룬다. 비어도 된다. */
@@ -270,6 +278,18 @@ export interface DeliveryTarget { workspaceId: string; installationId: string; c
 // ── B → A 판정 ─────────────────────────────────────────────────────────────────────────────
 
 export interface PolicyInput {
+  /** 접수된 요청의 원문과 자료 식별자는 이번 실행에만 적용한다. 정책 이력에는 원문을 남기지 않는다. */
+  input?: { prompt:string; attachments:readonly AttachmentRef[]; taskId?:number };
+  /** 접수 지점에서 이미 확정한 업무와 원사건. 사용자의 설정 입력과 분리한다. */
+  dutyId?: string | null;
+  /** 접수할 때 고정한 대화와 전달 범위. 요청 본문의 수신자 값으로 대체할 수 없다. */
+  delivery?:WorkDelivery;
+  /** 실행 계정을 배정할 때 서버가 확인한 하네스. */
+  boundHarness?: NonNullable<KitAbility["harness"]>;
+  /** 구간 시작 직전에만 대조할 정기 업무의 판. 이전 접수라 판을 모르면 null. */
+  dutyRevision?: string | null;
+  eventId?: string | null;
+  installationId?: string | null;
   workspaceId: string;
   conversationId: string | null;
   runId: string;
@@ -302,6 +322,8 @@ export interface RunSetup {
   effort: string | null;
   /** 도는 컴퓨터(노드 id). null 이면 워크스페이스의 실행 자리다. 그 컴퓨터가 꺼져 있으면 멈추고 알린다 — 다른 곳으로 바꾸지 않는다. */
   node: string | null;
+  /** 업무·호출에서 웍스보다 더 작게 제한한 격리 실행 메모리 상한. */
+  memoryMb?: number;
   /** 제한 시간(분). null 이면 워크스페이스의 기본값. */
   timeoutMin: number | null;
 }
@@ -311,12 +333,15 @@ export const PLAIN_SETUP: Readonly<RunSetup> = Object.freeze({ builtin: false, h
 export interface PolicyAsset { kind: "opening" | "skill" | "hook" | "subagent" | "command" | "mcp"; id: string; version: string }
 
 export interface RunPolicy {
+  /** 계정 배정 전에는 null이다. 실행기는 배정한 계정으로 자산과 안내문을 다시 확인한다. */
+  kitHarness?: NonNullable<KitAbility["harness"]>|null;
   agent: { key: string; name: string; memberId: string; sponsor: string | null };
   /** 도구 호출 · 데이터 접근 · 귀속의 기준. personal 이면 그 사람, 아니면 에이전트다. */
   identity: { kind: "member" | "agent"; memberId: string };
   /** 설정의 판. 지시 · 자산 · 도구 상한 · 신원이 하나라도 달라지면 값이 달라진다. */
   version: string;
   instructions: string;
+  /** 현재 역할에 배정된 자산과 판이다. 실제 적용분은 실행 환경과 도구를 확인한 뒤 runSkills와 runKit에서 받는다. */
   assets: PolicyAsset[];
   /** 쓸 수 있는 도구 이름. 빈 배열은 «도구 없음» 이다. 상한이 없다는 뜻의 값은 두지 않는다. */
   tools: string[];
@@ -333,12 +358,34 @@ export interface RunSkill { id: string; description: string; body: string }
  *  files 의 path 는 이 구간만의 빈 설정 폴더 기준이다(agents/<id>.md · commands/<id>.md · hooks/<이름>). hooks 는 하네스 설정의 hooks 칸 그대로이고, 명령은 "$CLAUDE_CONFIG_DIR/hooks/…" 로 적는다.
  */
 export interface RunKit { files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; /** 이 실행이 도는 AI 도구가 부르지 못해 뺀 훅의 이름(기록용). 없으면 뺀 것이 없다. */ left?: string[] }
-/** 이 실행이 도는 AI 도구가 할 수 있는 것. hooks 가 거짓이면 훅을 부르지 못한다(코덱스). */
-export interface KitAbility { hooks: boolean }
+/** 실제 선택한 계정의 하네스. 구판은 훅 지원 여부만 보낸다. */
+export interface KitAbility { hooks: boolean; harness?: "claude" | "codex" }
 
 /** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
-export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
-export type WorkBriefResult = { ok: true; brief: WorkBrief } | { ok: false; code: RefusalCode; message: string };
+export interface WorkDelivery {
+  groupBy:"request"|"duty";
+  groupKey?:string;
+  resultTarget:"record"|"source"|"sponsor";
+  resultMember?:string;
+}
+export interface WorkBrief { delivery?:WorkDelivery; taskId?: number; title: string; text: string; timeoutMin: number | null; feedbackIds: number[]; /** 미리보기를 연 사람이 볼 수 없어 뺀 피드백의 수. */ feedbackHidden?: number }
+export interface ScheduleClaim { version: number; cron: string; token: string }
+export interface WorkBriefInput {
+  agentKey: string;
+  routine: string | null;
+  trigger: WorkTrigger;
+  wokenBy: string | null;
+  asked?: boolean;
+  signalId?: string;
+  /** 서버가 확인한 호출 경로. 접수 없이 문구만 읽는 자리에서는 생략한다. */
+  request?: { requester: Requester; audience: Audience; eventId: string; scheduleClaim?: ScheduleClaim };
+  /** 미리보기를 여는 사람. 실제 실행에서는 생략한다 — 그 사람이 볼 수 없는 피드백을 문구에서 뺀다. */
+  viewer?: string;
+}
+export type AccountTarget = Pick<RunSetup, "model" | "node" | "builtin">;
+export type WorkBriefResult =
+  | { ok: true; brief: WorkBrief; target?: AccountTarget; dutyRevision?: string }
+  | { ok: false; code: RefusalCode; message: string };
 
 /** 실패하면 돌리지 않는다. 더 넓은 권한으로 다시 묻지 않는다. message 는 요청한 사람에게 보여도 되는 문장이다. */
 export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: RefusalCode; message: string };
@@ -393,19 +440,19 @@ export interface PolicyPort {
   authorize(input: AuthorizeInput): Promise<AuthorizeResult>;
   decide(approvalId: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult>;
   /** 정책이 정한 신원과 도구 상한으로 그 실행만의 토큰을 굽는다. grantId 를 주면 그 허용 한 가지만 되는 좁은 토큰이다(격리해서 돌릴 단계). */
-  mintRunToken(input: { runId: string; ttlSec: number; grantId?: string; execution?: ExecutionBinding }): Promise<{ token: string; tokenHash: string }>;
+  mintRunToken(input: { runId: string; ttlSec: number; grantId?: string; execution?: ExecutionBinding }): Promise<{ token: string; tokenHash: string; toolCount?: number }>;
   /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
   runSkills(runId: string, can?: KitAbility): Promise<RunSkill[]>;
   /**
    * 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다.
    *  훅을 부르지 못하는 AI 도구면(can.hooks 거짓) 모두의 기본값으로 온 훅은 빼고 left 에 적는다. 꼭 돌아야 하는 훅(그 에이전트에게 정해 준 것 · 필수)은 그대로 온다 — 받는 쪽이 그것을 보고 실행을 멈춘다.
    */
-  runKit?(runId: string, can?: KitAbility): Promise<RunKit>;
+  runKit?(runId: string, can?: KitAbility, options?: { includeSkills: true }): Promise<RunKit & { skills?: RunSkill[] }>;
   /**
    * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터», asked 면 «부탁한 말대로»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
    *  아무것도 바꾸지 않는다. 그 할 일로 실행이 뜨면 workTaken 으로 알린다.
    */
-  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null; asked?: boolean }): Promise<WorkBriefResult>;
+  workBrief(i: WorkBriefInput): Promise<WorkBriefResult>;
   /** 그 할 일이 실제로 떴다 — 실은 피드백을 «전했다» 로 적는다. 띄우지 못한 일의 피드백은 다음 실행에 다시 실린다. 같은 일에 여러 번 불러도 같다. */
   workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */

@@ -124,6 +124,31 @@ export async function resolveOAuthMemberSecret(
   return direct;
 }
 
+/** 깃랩 도구 묶음이 부르는 곳 — 개인 토큰은 수집 때문에 이 이름의 칸에 저장된다(연결 스킬 · 브라우저 저장이 호스트를 칸 이름으로 쓴다). */
+export const GITLAB_HOST = "gitlab.com";
+/**
+ * 도구 한 줄이 쓸 자격(#6921) — resolveOAuthMemberSecret 에 **깃랩의 칸 이름**을 더한다. 온보딩은 깃랩 토큰을 «gitlab.com» 칸에 넣는데 도구는
+ *  이름 없는 칸을 보아, 토큰을 넣고도 «자격 없음» 이었다. 이름 없는 칸이 먼저이고(쓰던 사람의 동작 그대로), 없을 때만 그 칸을 본다.
+ *  ⚠ 도구 주소의 호스트가 정확히 gitlab.com 일 때만 — 관리자가 주소를 회사 깃랩으로 바꾼 도구에 gitlab.com 토큰을 실어 보내지 않는다.
+ */
+export async function resolveToolSecret(
+  memberId: string | null | undefined, tool: { auth_kind: string; auth_scope_key?: string | null; url?: string | null }, allowFallback: boolean,
+  resolve: SecretResolver = resolveMemberSecret,
+): Promise<MemberSecretResolved | null> {
+  const scopeKey = tool.auth_scope_key ?? "";
+  if (memberId && tool.auth_kind === "gitlab_pat" && !scopeKey && gitlabCom(tool.url)) {
+    const mine = await resolve(memberId, tool.auth_kind, { scopeKey: "", allowFallback: false });
+    if (mine?.secret) return mine;
+    const host = await resolve(memberId, tool.auth_kind, { scopeKey: GITLAB_HOST, allowFallback: false });
+    if (host?.secret) return host;
+  }
+  return resolveOAuthMemberSecret(memberId, tool.auth_kind, { scopeKey, allowFallback }, resolve);
+}
+export function gitlabCom(url: string | null | undefined): boolean {
+  //  주소에 {인자} 가 든 도구가 있다 — 호스트 자리에는 없으므로 URL 이 그대로 읽는다. 못 읽으면 아니다.
+  try { const u = new URL(String(url ?? "")); return u.protocol === "https:" && u.hostname.toLowerCase() === GITLAB_HOST && !u.port; } catch { return false; }
+}
+
 export interface OAuthClientInfo { client_id: string; client_secret?: string }
 
 /** 갱신 경로의 부수효과 — 테스트가 갈아끼운다(네트워크·DB 없이 J 표를 전수 검증하려고). */

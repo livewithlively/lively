@@ -9,17 +9,29 @@ import type { CronJob } from "../scheduler/registry.js";
 import { appJob, appLog, askApp, assertNoOverlap, emitToApps, loadBuiltinServers, runAppBoot, setBuiltinServersForTest } from "./builtin-servers.js";
 
 let installed: Record<string, boolean> = {};
-(itemsPool as unknown as { query: unknown }).query = async (sql: string, [id]: [string]) => {
-  assert.match(sql, /SELECT enabled FROM org_app WHERE id=\$1/);
-  return { rows: id in installed ? [{ enabled: installed[id] }] : [] };
+let appStatus = "active";
+(itemsPool as unknown as { query: unknown }).query = async (sql: string, [ids]: [string[]]) => {
+  assert.match(sql, /SELECT id, source, enabled, status FROM org_app WHERE id=ANY\(\$1::text\[\]\)/);
+  assert.match(sql, /source->>'kind'\s*=\s*'builtin'/);
+  assert.match(sql, /tenant_id=/);
+  return { rows: ids.filter(id => id in installed).map(id => ({ id, source: { kind: "builtin" }, enabled: installed[id], status: appStatus })) };
 };
-beforeEach(() => { installed = {}; });
+beforeEach(() => { installed = {}; appStatus = "active"; });
 
 //  규약의 이름 표(AppEvents · AppFunctions)는 비어 있다 — 시험은 이름을 빌려 쓴다.
 const emit = emitToApps as unknown as (name: string, payload: unknown) => Promise<unknown[]>;
 const ask = askApp as unknown as (name: string, input: unknown) => Promise<unknown>;
 const use = (apps: Record<string, unknown>): void => setBuiltinServersForTest(Object.entries(apps).map(([id, server]) => ({ id, server: server as BuiltinAppServer })));
 const job = { id: "j", action: "sweep", interval_sec: 60 } as CronJob;
+
+test("설치가 실패하거나 중단된 기본 앱을 실행하지 않는다", async () => {
+  installed = { a: true };
+  use({ a: { functions: { count: async () => 1 } } });
+  for (const status of ["failed", "disabled", "installing"]) {
+    appStatus = status;
+    assert.equal(await ask("count", null), null);
+  }
+});
 
 test("설치 기록이 없으면 켜진 것으로 본다. 끈 기록이 있을 때만 «없음» 이다", async () => {
   use({ a: { events: { "x.made": async (p: number) => p + 1 }, functions: { "x.count": async () => 3 }, jobs: { sweep: async () => ({ status: "ok", summary: 1 }) } } });
@@ -95,4 +107,18 @@ test("앱이 넘긴 오류의 까닭이 기록에 남는다", () => {
     log.warn("실패", new Error("디스크가 찼다")); log.warn("실패", { err: new Error("끊김"), lane: 3 }); log.warn("참고", { lane: 3 }); log.warn("참고");
   } finally { out.write = real; }
   assert.deepEqual(lines.map((l) => [l.app, l.err?.message, l.detail]), [["notes", "디스크가 찼다", undefined], ["notes", "끊김", { lane: 3 }], ["notes", undefined, { lane: 3 }], ["notes", undefined, undefined]]);
+});
+
+test("끈 기능은 다시 시작하지 않는다. 암호 관리는 웹 브라우저를 꺼도 돌고, 필수 앱에 남은 끔 기록은 막지 않는다", async () => {
+  const states = [[false,true], [true,false], [true,true]];
+  use({ passwords: { functions: { run: async () => "ok" } } });
+  for (const [browser, passwords] of states) {
+    installed = { browser, passwords };
+    assert.equal(await ask("run",null), passwords ? "ok" : null);
+  }
+  use({ distill: { functions: { run: async () => "ok" } } });
+  for (const [brain, distill] of states) {
+    installed = { "company-brain": brain, distill };
+    assert.equal(await ask("run",null), distill ? "ok" : null);
+  }
 });

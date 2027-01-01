@@ -3,6 +3,7 @@
 //  owner = 'gateway'(조직 머신 계정) | 'member:<id>'(개별 사용자).
 //  - 게이트웨이 provision 클론: resolveGitSecret(memberId, host) = 멤버 자격 우선, 없으면 gateway 폴백.
 //  - 세션 안 git: 멤버 자격을 멤버 홈에 materialize(별도 모듈, Slice 2).
+import { dataStores } from "../../db/data-stores.js";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -71,7 +72,7 @@ export async function setSshCredential(
   const priv = String(input.privateKey || "");
   if (!pub || !priv) throw new Error("SSH 공개키·개인키가 모두 필요합니다");
   const enc = encryptSecret(priv);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO git_credential(owner,host,kind,ssh_public_key,ssh_private_key_enc,https_username,https_token_enc,label,updated_at,updated_by)
        VALUES($1,$2,'ssh',$3,$4,NULL,NULL,$5,now(),$6)
      ON CONFLICT (tenant_id, owner,host) DO UPDATE SET
@@ -95,7 +96,7 @@ export async function setHttpsCredential(
   if (!token) throw new Error("HTTPS 토큰이 필요합니다");
   const enc = encryptSecret(token);
   const user = input.username ? String(input.username).trim() : null;
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO git_credential(owner,host,kind,ssh_public_key,ssh_private_key_enc,https_username,https_token_enc,label,updated_at,updated_by)
        VALUES($1,$2,'https',NULL,NULL,$3,$4,$5,now(),$6)
      ON CONFLICT (tenant_id, owner,host) DO UPDATE SET
@@ -109,7 +110,7 @@ export async function setHttpsCredential(
 
 export async function deleteGitCredential(owner: string, host: unknown): Promise<boolean> {
   const h = normalizeHost(host);
-  const r = await itemsPool.query("DELETE FROM git_credential WHERE owner=$1 AND host=$2", [owner, h]);
+  const r = await dataStores.auth(itemsPool).query("DELETE FROM git_credential WHERE owner=$1 AND host=$2", [owner, h]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -119,7 +120,7 @@ export async function getGitSecret(owner: string, host: string): Promise<GitCred
   const r = await itemsPool.query("SELECT * FROM git_credential WHERE owner=$1 AND host=$2", [owner, h]);
   const row = r.rows[0];
   if (!row) return null;
-  itemsPool.query("UPDATE git_credential SET last_used_at=now() WHERE owner=$1 AND host=$2", [owner, h]).catch(() => {});
+  dataStores.auth(itemsPool).query("UPDATE git_credential SET last_used_at=now() WHERE owner=$1 AND host=$2", [owner, h]).catch(() => {});
   return {
     owner: row.owner, host: row.host, kind: row.kind,
     ssh_public_key: row.ssh_public_key ?? null,

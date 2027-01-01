@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, memoryNote, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, guestSwitch, guestView, KEEP_USING, memoryNote, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -230,6 +230,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
 /**
  * 연결한 AI 계정을 앱에 알린다. 준비한 뒤에 다른 계정을 연결하면 앱이 그 계정의 도구를 격리 실행에 받는다.
  *  앱은 켜지고 조금 뒤에야 이 계정을 따라온다. 그 전에 한 말은 사라지므로, 준비를 허락한 상태가 된 다음에 말한다.
+ *  받는다고 사람에게 알리지는 않는다. 온보딩 도중에 뜨는 알림이라 뺐다(원준 2026-12-28 · #6894).
  */
 export function followAccounts(): void {
   const bridge = guestBridge();
@@ -237,11 +238,7 @@ export function followAccounts(): void {
   let ids: string[] | null = null, guest: GuestState | null = null, told = '';
   const tell = (): void => {
     const mine = guest?.enabled ? toolsOf(guest, ids).join() : '';
-    if (mine && mine !== told) {
-      const say = followText(guest!, mine.split(','));
-      void ask(() => bridge.accounts!(mine.split(',')));
-      if (say) toast(say);
-    }
+    if (mine && mine !== told) void ask(() => bridge.accounts!(mine.split(',')));
     told = mine;
   };
   const saw = (raw: unknown): void => { guest = readGuestState(raw); tell(); };

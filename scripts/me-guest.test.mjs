@@ -15,7 +15,7 @@
 //  M. 메모리(#6824) — 앱이 준 값에서만 고른다 · 옛 앱이면 그 칸이 없다 · ★ 켜져 있는 크기와 고른 크기가 다르면 언제 바뀌는지 말하고, 작업이 도는데 지금 바꾸면 묻는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildSync } from "esbuild";
@@ -46,8 +46,18 @@ const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] };
 t("M ★ 메모리 고르기 — 옛 앱이거나 이상한 값이면 없다 · 켜져 있는 크기와 다르면 언제 바뀌는지 말한다", () => {
   assert.deepEqual(st({ memory: MEM }).memory, MEM); for (const memory of [undefined, null, 8, {}, { ...MEM, gb: 7 }, { ...MEM, choices: "8" }, { gb: 8 }]) assert.equal(st({ memory }).memory, null, JSON.stringify(memory));
   const note = (o) => G.memoryNote(st({ memory: { ...MEM, gb: 12 }, size: { cpus: 6, memoryMb: 8192 }, ...o }));
+  assert.match(note({ memory: MEM }).text, /최대 메모리/);
   assert.deepEqual(note({}), { later: true, text: "지금은 8GB로 켜져 있습니다. 다음에 켤 때 12GB로 바뀝니다." });
   for (const o of [{ state: "idle", size: { cpus: 6, memoryMb: 12288 } }, { memory: MEM }, { memory: undefined }]) assert.equal(note(o).later, false, JSON.stringify(o));
+});
+t("M 자동으로 작게 켰을 때는 다시 켜도 크기가 같을 수 있어 재시작을 권하지 않는다", () => {
+  const s = st({ memory: { ...MEM, reduced: true } });
+  assert.equal(G.memoryNote(s).later, false);
+  assert.match(G.memoryNote(s).text, /6GB/);
+  assert.equal(G.memoryNote(st({ memory: { ...MEM, reduced: "true" } })).later, true);
+});
+t("V 메모리가 부족할 때는 빈 환경을 더 일찍 끈다고 알린다", () => {
+  assert.match(G.guestView(st({ state: "ready", sessions: 0 })).text, /10분.*메모리가 부족.*일찍/);
 });
 const NOT_READY = [["needs-consent", "not-enabled", false], ["needs-consent", "platform-off", true], ["needs-reboot", null, true], ["preparing", "download", true], ["preparing", "starting", true], ["unsupported", "memory-low", false], ["off", "disabled", false], ["off", "start-failed", true], ["off", "download-failed", true], ["off", "cut", true], ["off", "quit", true]];
 t("V1 ★ 준비가 끝나지 않은 상태를 쓸 수 있다고 하지 않는다", () => {
@@ -104,9 +114,9 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
   assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
   assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
 });
-t("P3 ★ 묻지 않고 준비한 컴퓨터에 AI 계정을 연결하면, 무엇을 어디서 받는지와 약관을 알린다 · 준비하기 창을 본 사람과 이미 있는 도구에는 말하지 않는다", () => {
-  const say = (ids, o = {}, wanted = []) => G.followText(st({ quiet: true, harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })), ...o }), ids);
-  assert.equal(say(["claude"]), "Claude Code 프로그램을 Anthropic에서 받습니다. Anthropic의 약관이 적용됩니다."); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
+t("P3 ★ AI 계정을 연결하면 앱에 그 도구를 받으라고 전하고, 사람에게 알림을 띄우지 않는다(원준 2026-12-28)", () => {
+  const body = readFileSync(path.join(HERE, "web/v2/me-guest.ts"), "utf8").split("export function followAccounts(")[1].split("\n}\n")[0];
+  assert.match(body, /bridge\.accounts!\(/); assert.doesNotMatch(body, /toast\(/);
 });
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
@@ -165,6 +175,8 @@ let pc: any = { tools: [] };
   q('[data-guest-sw=lan]').click(); await tick(); R.lan = took();
   const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] }, sel = () => q('[data-guest-memory]'); R.memOld = !!sel();
   push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: MEM }); await tick(); R.memPick = [[...sel().options].map((o: any) => o.textContent), sel().value, !!q('[data-guest-act=memory]')];
+  push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 4096 }, memory: { ...MEM, reduced: true } }); await tick();
+  R.memReduced = [sel().value, !!q('[data-guest-act=memory]'), !!q('.v2mg-mem + .v2me-sec-d')?.textContent?.includes('4GB')];
   state = { ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: { ...MEM, gb: 12 } }; sel().value = '12'; sel().onchange(); await tick(); R.memSet = [took(), sel().value, q('[data-guest-act=memory]')?.textContent];
   q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-ghost').click(); await tick(300); R.memKept = took(); q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-danger').click(); await tick(300); R.memNow = took();
   const old = guest.setMemory; delete guest.setMemory; push(state); await tick(); R.memNoBridge = !!sel(); guest.setMemory = old;
@@ -218,6 +230,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D4 폴더 해제는 그 번호로 · 열리지 않는 폴더는 까닭을 말한다", () => { assert.deepEqual(R.folderOff, [["removeFolder", "bbbbbbbbbbbb"]]); assert.match(R.folderText[0], /읽기만/); assert.match(R.folderText[1], /장치/); });
   t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.toolText, ["다시 받기", "설치 중"], "받지 못한 도구를 «사용» 으로 보인다"); assert.deepEqual(R.toolAgain, [["tool", "claude"]]); assert.deepEqual(R.toolSoon, ["설치 예정", true], "한 번도 켜지 않았는데 다시 받으라고 한다"); assert.deepEqual(R.lan, [["setLan", true]]); });
   t("M2 ★ 고르면 앱에 넘기고, 켜져 있으면 다시 켜야 바뀐다고 말한다 · 지금 바꾸기는 도는 작업이 멈춘다고 묻는다 · 옛 앱에는 칸이 없다", () => {
+    assert.deepEqual(R.memReduced, ["8", false, true]);
     assert.deepEqual([R.memOld, R.memNoBridge], [false, false]); assert.deepEqual(R.memPick, [["4GB", "6GB", "8GB (기본)", "10GB", "12GB"], "8", false]);
     assert.deepEqual(R.memSet, [[["setMemory", 12]], "12", "지금 바꾸기"]); assert.deepEqual(R.memKept, []); assert.deepEqual(R.memNow, [["setMemory", 12, true]]);
   });

@@ -25,7 +25,7 @@ export function registerAgentJobRoutes(app: express.Express, o: { transcriptBody
   app.post("/api/agent-jobs/:id/boot", wrap(async (req, res) => {
     const { onBoot } = await import("./service.js");
     res.setHeader("Cache-Control", "no-store");
-    res.json(await onBoot(idOf(req), bearer(req), await deps()));
+    res.json(await onBoot(idOf(req), bearer(req), await deps(), req.body));
   }));
   app.post("/api/agent-jobs/:id/boot-failed", wrap(async (req, res) => {
     const { onBootFailed } = await import("./service.js");

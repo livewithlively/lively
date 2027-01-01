@@ -30,17 +30,22 @@
 //
 //  ⚠ 청/녹 두 슬롯이 같은 작업을 볼 수 있다 — 상태 전이는 전부 store 의 «지금 상태가 이것일 때만» 쓰기로 한 번만 넘어간다.
 import { HttpError } from "../http-error.js";
+import type { Guide } from "../agent-runtime/guidance.js";
+import type { StandaloneJobReport } from "../agent-runtime/standalone-job.js";
+import { kitCounts, type PreparedSettings } from "./prepared.js";
+import { isCodexModelId } from "./model-validation.js";
 import { ceilingWithout } from "../v6/record/denied-tools.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agent-job-policy.js";
 import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
-  LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
-  jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
+  type WorkMark, LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
+  bootMark, isWatched, isWorkSession, jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, parseWorkReport, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder, JOB_SHELL_HEADER,
 } from "./plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, codexScheduleArgv, type Effort, type RunnerJob } from "./runner.js";
+import type { WorkJob, WorkReport } from "./work-runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import { withEffectGate } from "./effect-hook.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
@@ -55,6 +60,8 @@ export interface AgentJobDeps {
   policy(): Promise<AgentJobPolicy>;
   /** 작업 판을 띄울 수 있는 배포인가(매니지드 브로커 · 셀프호스트 박스 위 실행면 — surface.ts). */
   available(): Promise<boolean>;
+  /** 미설정 설치형이다. 중앙 도커를 쓸 수 없어도 지정된 컴퓨터의 에이전트 작업은 배정한다. */
+  autoDocker?: boolean;
   /** 못 띄울 때 접수가 돌려줄 문장(501 — 무엇을 켜면 되는지). 없으면 일반 문장. */
   unavailableMessage?(): string;
   /** 판의 첫 말에 줄 자리 — 작업 폴더(판의 자리 기준) · 게이트웨이 주소 · 실을 워크스페이스(surface.paneView). 없으면 행의 작업 폴더와 매니지드 루프백.
@@ -74,7 +81,7 @@ export interface AgentJobDeps {
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
    *  toolCeiling 은 그 작업의 도구 상한(작업 행 tool_allowlist — 앱의 ai.tools) · null 이면 상한 없음.
    *  필수 인자다 — 빠뜨리면 그 작업이 앱 동의 전체로 돈다(컴파일이 잡게). */
-  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string } | null>;
+  mintMcpToken(job: AgentJobRow, opts: { toolCeiling: readonly string[] | null; scopeCeiling: readonly string[] | null }): Promise<{ token: string; tokenHash: string; toolCount?: number } | null>;
   /** #5806 작업의 권한 상한(작업 행 scope_ceiling — 좁힌 주체가 보낸 작업만 적힌다). null = 상한 없음(구성원을 따른다).
    *  판이 뜰 때 작업 토큰을 이 범위로 굽는다. 던지면 그 작업은 돌지 않는다(상한을 모른 채 구성원 전체로 띄우지 않는다). 필수다(jobMcpOnly 와 같은 까닭). */
   jobScopeCeiling(job: AgentJobRow): Promise<string[] | null>;
@@ -88,6 +95,12 @@ export interface AgentJobDeps {
   /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
    *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
   jobSystem?(job: AgentJobRow): Promise<string | null>;
+  /** 대화·위탁 구간과 분리된 한 번짜리 실행이다. */
+  standalone?: {
+    guide(): Promise<Guide>;
+    prepared(id: number, report: StandaloneJobReport): Promise<void>;
+    read(id: number): Promise<StandaloneJobReport | null>;
+  };
   /** «라이블리 MCP 만» 작업인가(작업 행 mcp_only — 앱 AI 실행이 접수 때 부른 사람의 판의 ai.mcp_only 로 적는다). 그렇다면 판이 내장 도구를 끈다.
    *  던지면 그 작업은 돌지 않는다(내장 도구를 연 채 띄우지 않는다). 필수다 — 배선이 빠지면 그 작업들이 도구를 연 채 돈다(컴파일이 잡게). */
   jobMcpOnly(job: AgentJobRow): Promise<boolean>;
@@ -124,8 +137,10 @@ export interface AgentJobDeps {
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
   conversation?: {
     is(jobId: number): Promise<boolean>;
+    prepared?(jobId: number, report: PreparedSettings): Promise<void>;
+    received?(jobId: number): Promise<void>;
     /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). left = 이 AI 도구가 부르지 못해 뺀 훅. */
-    kit(jobId: number, can?: { hooks: boolean }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
+    kit(jobId: number, can?: { hooks: boolean; harness?: "claude" | "codex" }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
     /**
      * #6704 다른 컴퓨터에서 이을 수 있는 실행의 저장 지점(agent-runtime/run-saves) — 없으면 옮기지 않는다.
      *  boot = 판의 첫 말에 실어 줄 것(옮길 일이 없으면 null) · call = 판이 지점을 두거나 바깥 동작을 묻는 말 · point = 대화 묶음과 함께 온 지점 · leave = 지금 떠나야 하나 ·
@@ -140,6 +155,20 @@ export interface AgentJobDeps {
     };
     /** 읽은 말의 번호 · 지금 부르는 도구 · 지금까지 쓴 답(부분 답 — 없으면 []) → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
     tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }): Promise<Array<{ id: number; text: string }>>;
+  };
+  /**
+   * #6830 위탁의 판(plan.isWorkSession) — 컨테이너가 아니라 시킨 사람의 컴퓨터에서 돈다. 띄우기와 끝맺기는 agent-runtime/delegated-live.ts 가 하고, 여기서는 판의 말을 적고 넘긴다.
+   *  없으면(시험 · 옛 배선) 위탁의 판도 없다.
+   */
+  seat?: {
+    /** 판의 첫 말에 그 판의 일(지시 · 인자 · 빌린 토큰)을 준다. 부트 비밀은 여기서 지운다. said = 판이 알린 제 자리. */
+    boot(job: AgentJobAuthRow, said: unknown): Promise<WorkJob>;
+    /** 작업이 끝났다 → 접수 기록과 실행을 맞춘다. 몇 번 불러도 같고, 못 맞췄으면 던진다. */
+    ended(jobId: number): Promise<void>;
+    /** 끝난 판의 세션을 남겨 두나 — 실패한 위탁은 사람이 열어 볼 수 있게 남긴다(거두는 것은 node/failed-session-reaper). */
+    keeps(jobId: number): Promise<boolean>;
+    /** 더 돌리면 안 되는 까닭. 돌려도 되면 null. */
+    refusal(job: Pick<AgentJobRow, "requester">): Promise<string | null>;
   };
   revokeToken(tokenHash: string): Promise<void>;
   /** 그 프로젝트 폴더에서 이 사람이 셸을 띄울 수 있나(사람 세션과 같은 판정 — 안 되면 던진다). */
@@ -260,6 +289,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
   const me = memberOf(user);
   if (!me) throw new HttpError(401, "인증이 필요합니다");
   await assertMaySubmit(user, via, d);
+  if (d.autoDocker) throw new HttpError(501, "앱에서 직접 보내는 작업을 받으려면 관리자가 LIVELY_AGENT_JOBS=docker로 설정해야 합니다.");
   if (!(await d.available())) throw new HttpError(501, d.unavailableMessage?.() ?? "이 배포에서는 에이전트 작업을 띄울 수 없습니다");
   const prompt = typeof input.prompt === "string" ? input.prompt.trim() : "";
   if (!prompt) throw new HttpError(400, "prompt 가 비었습니다");
@@ -347,7 +377,7 @@ export async function submitAgentJob(input: SubmitInput, user: LivelyUser, d: Ag
 export async function enqueueAgentJob(job: NewAgentJob, p: AgentJobPolicy, d: AgentJobDeps): Promise<AgentJobRow> {
   const put = await d.store.insertAgentJob(job, p);
   if ("full" in put) {
-    throw new HttpError(429, `작업 대기열이 찼습니다(대기 ${put.full.queued}건 · 실행 ${put.full.running}건) — 잠시 뒤 다시 보내 주세요`);
+    throw new HttpError(429, `기다리는 작업이 많아 새 작업을 받지 못했습니다. 지금 ${put.full.queued}건이 대기 중이고 ${put.full.running}건이 실행 중입니다. 잠시 뒤 다시 보내 주세요.`);
   }
   logger.info({ job: put.row.id, requester: job.requester, app: job.appId, project: job.projectId, account: job.accountKind }, "[agent-job] 접수");
   //  자리가 있으면 곧바로 띄운다 — 응답을 붙잡지 않게 뒤로 미룬다(같은 테넌트 맥락으로).
@@ -381,14 +411,16 @@ const isTransient = (e: unknown): boolean => !!e && typeof e === "object" && (e 
  *    실패로 끝내고 걷은 뒤 다음 작업을 띄운다.
  */
 export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
-  if (!(await d.available())) return 0;
+  const central = await d.available();
+  if (!central && !d.autoDocker) return 0;
+  const only = d.autoDocker ? (central ? "agents" : "nodes") : undefined;
   const p = await d.policy();
   const sharedSeats = d.sharedSeats ? await d.sharedSeats().catch((e) => {
     logger.warn({ err: (e as Error)?.message }, "[agent-job] 공용 시트 목록을 못 읽었다 — 이번 배차는 시트 계정 하나로 센다");
     return new Set<string>();
   }) : new Set<string>();
   const claimed = await d.store.claimAgentJobs(p, (id) => ({ sessionId: jobSessionId(id, d.hex8()), boot: d.store.newJobSecret() }),
-    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats });
+    { retryGapSec: LAUNCH_RETRY_GAP_SEC, sharedSeats, only });
   for (const { row, bootSecret } of claimed) {
     logger.info({ job: row.id, session: row.session_id }, "[agent-job] 자리 받음 — 컨테이너를 띄운다");
     d.later(async () => {
@@ -427,7 +459,7 @@ export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
  * 판의 콜백 인증 — 대조에 필요한 칸만 읽는다(비밀을 모르는 요청에 프롬프트·결과를 읽지 않는다).
  *  비밀이 맞지 않으면(없는 작업 포함) 상태와 무관하게 401 — 순차 id 로 «있나 · 끝났나» 를 엿볼 수 없게. 맞는데 끝난 작업이면 410.
  */
-async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store">): Promise<AgentJobAuthRow> {
+async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store" | "conversation">, finalReport = false): Promise<AgentJobAuthRow> {
   const row = await d.store.getAgentJobAuth(id);
   const hash = row ? (which === "boot" ? row.boot_hash : which === "fail" ? row.fail_hash : row.secret_hash) : null;
   if (!row || !d.store.secretMatches(hash, presented)) {
@@ -436,6 +468,14 @@ async function authed(id: number, presented: string, which: "boot" | "fail" | "s
     throw new HttpError(401, "작업 비밀이 맞지 않습니다");
   }
   if (isEnded(row.status)) throw new HttpError(410, "끝난 작업입니다");
+  // 부트 응답에만 실은 새 인증값으로 판이 직접 응답해야 수신을 확정한다.
+  // fail_hash는 첫 박동 뒤 사라진다. 박동 전에 결과부터 오는 짧은 일도 포함한다.
+  // 첫 기록이 실패했을 때를 위해 종료 보고에서 한 번 더 확인한다. 이미 확정한 구간은 바꾸지 않는다.
+  if (which === "secret" && row.status === "running" && (row.fail_hash || finalReport) &&
+    d.conversation?.received) {
+    try { await d.conversation.received(id); }
+    catch { logger.warn({ job: id }, "[agent-job] 실행기의 설정 수신을 기록하지 못했습니다"); }
+  }
   return row;
 }
 
@@ -445,13 +485,17 @@ async function authed(id: number, presented: string, which: "boot" | "fail" | "s
  *  작업 AI 의 라이블리 토큰을 못 만들면 그 작업은 돌리지 않는다 — 앱 작업이면 동의 철회·앱 꺼짐이고, 신원 없이 돌릴 작업은 없다.
  *  ⚠ 부트 비밀을 쓴 뒤 응답이 판에 못 닿으면(5xx·끊김) 판의 재시도는 401 이다 — 판은 그 401 을 실패 보고(onBootFailed)로 알리고, 작업은
  *   «응답이 컨테이너에 닿지 않았다» 로 곧바로 끝난다. 알림마저 못 닿으면 판 없는 «도는 중» 작업은 무응답 상한에 끝난다.
+ *  said = 위탁의 판이 알리는 제 자리(seat.boot).
  */
-export async function onBoot(id: number, presented: string, d: AgentJobDeps): Promise<RunnerJob> {
+export async function onBoot(id: number, presented: string, d: AgentJobDeps, said: unknown): Promise<RunnerJob | WorkJob>;
+export async function onBoot(id: number, presented: string, d: AgentJobDeps): Promise<RunnerJob>;
+export async function onBoot(id: number, presented: string, d: AgentJobDeps, said?: unknown): Promise<RunnerJob | WorkJob> {
   const auth = await authed(id, presented, "boot", d);
+  if (isWorkSession(auth.session_id)) return d.seat!.boot(auth, said);
   const callback = d.store.newJobSecret();
   const booted = await d.store.bootAgentJob(auth.id, auth.boot_hash!, callback.hash);
   if (!booted) throw new HttpError(409, "이미 시작한 작업입니다");   // 두 판이 겹쳐 물었다 — 먼저 온 쪽만
-  let t: { token: string; tokenHash: string } | null = null;
+  let t: Awaited<ReturnType<AgentJobDeps["mintMcpToken"]>> = null;
   let why = "실행 계정이 활성 구성원이 아닙니다";
   let toolCeiling: string[] | null = null;
   //  도구 상한(작업별 허용 목록)을 먼저 읽는다 — 못 읽으면 토큰을 굽지 않는다(앱 동의 전체로 띄우지 않는다 · 아래 «신원을 못 만들었다» 와 같은 길).
@@ -484,13 +528,21 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let view: PaneView = { cwd: booted.cwd, gateway: BROKER_GATEWAY, workspace: null };
   let transcript: { conv: string; gz: string } | null = null;
   let system: string | null = null;
+  let standalone: StandaloneJobReport | undefined;
+  let guideOnly = false;
   let mcpOnly = false;
   let effort: Effort | null = null;
   let save: RunnerJob["save"] | null = null;
   let live = false, kit: Awaited<ReturnType<NonNullable<AgentJobDeps["conversation"]>["kit"]>> = { files: [], hooks: null, browser: null };
+  let counts: PreparedSettings["applied"] | undefined;
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
-    if (live) kit = await d.conversation!.kit(booted.id, { hooks: booted.harness !== "codex" });
+    if (live) {
+      // 모델을 지정하지 않은 업무도 실제 선택된 계정에 맞는 파일만 받는다.
+      if (booted.harness !== "codex" && booted.harness !== "claude") throw new Error("업무를 실행할 AI 도구를 확인할 수 없습니다.");
+      kit = await d.conversation!.kit(booted.id, { harness: booted.harness, hooks: booted.harness !== "codex" });
+      counts = kitCounts(kit);
+    }
     if (d.paneView) view = await d.paneView(booted);
     if (live && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
     if (save?.gate) kit = { ...kit, ...(await withEffectGate(kit)) };
@@ -505,11 +557,21 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     system = d.jobSystem ? await d.jobSystem(booted) : null;
     mcpOnly = await d.jobMcpOnly(booted);
     effort = await d.jobEffort(booted);
+    if (!live && d.standalone) {
+      const { standaloneOpening } = await import("../agent-runtime/standalone-job.js");
+      const prepared = standaloneOpening(booted, {
+        guide: booted.bare ? null : await d.standalone.guide(), system, mcpOnly, effort, toolCeiling,
+        toolCount: t.toolCount, recordAgent: (await d.jobRecordAgent?.(booted)) ?? null,
+      });
+      guideOnly = !system && !!prepared.system;
+      system = prepared.system;
+      standalone = prepared.report;
+    }
     if (booted.harness === "codex") {
       if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
       //  모두의 기본값으로 온 훅은 kit 이 이미 뺐다(left). 남아 있으면 이 에이전트에게 정해 주었거나 필수로 정한 것이다 — 그것 없이 돌리지 않는다.
       if (kit.hooks && Object.keys(kit.hooks).length) throw new Error("이 에이전트에 지정된 훅을 코덱스에서 적용할 수 없어 실행을 멈췄습니다");
-      if (booted.model && !/^gpt-[a-z0-9.-]{1,59}$/.test(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
+      if (booted.model && !isCodexModelId(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
     }
     //  깊이를 정한 작업은 물려받은 CLAUDE_CODE_EFFORT_LEVEL 을 지운다 — 하네스는 그 변수를 `--effort` 보다 앞세운다(실측 claude 2.1.316: 변수 low + 인자 max →
     //   요청 low). 박스 · tmux · 컨테이너 환경에 그 변수가 있으면 요청한 깊이가 말없이 바뀐다. 빈 값은 판이 «그 변수를 지워라»로 읽는다(runner).
@@ -531,9 +593,9 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}), ...(live || mcpOnly ? {} : { [JOB_SHELL_HEADER]: "1" }) } } } };
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, ...(kit.left?.length ? { hooksLeft: kit.left } : {}), computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
-  return {
+  const payload: RunnerJob = {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, guideOnly, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
     prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
@@ -544,6 +606,22 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     ...(transcript ? { transcript } : {}),
     ...(save ? { save } : {}),
   };
+  if (standalone && d.standalone) {
+    try { await d.standalone.prepared(booted.id, standalone); }
+    catch { logger.warn({ job: booted.id }, "[agent-job] 작업에 전달한 설정을 기록하지 못했습니다"); }
+  } else if (counts && d.conversation?.prepared) {
+    // 계정 권한은 대기 중에도 바뀐다. 실제 발급한 상한을 쓴다.
+    const tools = booted.bare ? 0 : t.toolCount;
+    try {
+      await d.conversation.prepared(booted.id, {
+        harness: payload.codex ? "codex" : "claude", timeoutSec: payload.timeoutMs / 1000,
+        applied: { ...counts, ...(tools !== undefined ? { tools } : {}) },
+      });
+    } catch {
+      logger.warn({ job: booted.id }, "[agent-job] 실행기에 전달한 설정을 기록하지 못했습니다");
+    }
+  }
+  return payload;
 }
 
 /** 판이 저장 지점을 두거나(#6704) 바깥에 쓰는 동작의 앞뒤를 묻는다. 끝난 작업이면 410 이다. */
@@ -641,7 +719,7 @@ async function bundleOf(body: unknown, conversation: unknown): Promise<{ conv: s
 export async function onBootFailed(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true }> {
   const auth = await authed(id, presented, "fail", d);
   const f = parseBootFailure(body);
-  const ended = await d.store.failBootAgentJob(auth.id, auth.fail_hash!, bootFailureError(f, auth.status));
+  const ended = await d.store.failBootAgentJob(auth.id, auth.fail_hash!, bootFailureError(f, auth.status), ...(isWorkSession(auth.session_id) ? [bootMark(f, auth.status)] : []));
   if (!ended) throw new HttpError(409, "판이 이미 돌고 있거나 끝난 작업입니다");   // 박동이 왔다 · 그 사이 감시·결과가 먼저 끝냈다
   logger.warn({ job: ended.id, session: ended.session_id, stage: f.stage, status: f.status, report: f.message }, "[agent-job] 판이 시작하지 못했다고 알렸다");
   d.later(() => reapJob(ended, d), 0);
@@ -689,7 +767,8 @@ async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d
 
 /** 판의 마지막 보고 — 상태·답을 적고, 조금 뒤 걷고, 다음 대기 작업을 띄운다. */
 export async function onResult(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
-  const auth = await authed(id, presented, "secret", d);
+  const auth = await authed(id, presented, "secret", d, true);
+  if (isWorkSession(auth.session_id)) return onWorkResult(auth, body, d);
   const rep = parseRunnerReport(body);
   let out = finalOutcome(rep, auth.account_kind);
   const result = rep.result ? {
@@ -722,6 +801,25 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   return { ok: true, status: out.status };
 }
 
+/** 위탁의 판이 끝난 모양을 적는다(#6830). 그것을 어떻게 끝난 것으로 볼지는 seat.ended 가 정한다. null = 이미 끝난 작업이다. */
+export async function endWork(id: number, work: WorkReport, d: Pick<AgentJobDeps, "store">): Promise<AgentJobRow | null> {
+  const status = work.stop === "timeout" ? "timeout" : work.stop === "canceled" ? "canceled" : work.exit === 0 && !work.stop ? "done" : "failed";
+  const ended = await d.store.finishAgentJob(id, {
+    status, error: status === "done" ? null : `exit=${work.exit ?? "?"}${work.stop ? ` (${work.stop})` : ""}`, result: { work }, exitCode: work.exit, conversationId: work.conversation, from: ["running"],
+  });
+  if (ended) logger.info({ job: id, status, exit: work.exit, stop: work.stop }, "[agent-job] 위탁의 결과");
+  return ended;
+}
+/** 위탁의 판이 알린 끝. */
+async function onWorkResult(auth: AgentJobAuthRow, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
+  const work = parseWorkReport(body), ended = await endWork(auth.id, work, d);
+  if (!ended) throw new HttpError(410, "끝난 작업입니다");
+  //  밖에서 닫힌 판은 그 컴퓨터가 꺼지는 중일 수 있다. 곧 연결이 끊기는지를 보고 정하도록 걷을 때까지 둔다.
+  if (work.stop !== "closed") d.later(() => d.seat!.ended(auth.id), 0);
+  d.later(() => reapJob(ended, d), REAP_DELAY_MS);
+  return { ok: true, status: ended.status };
+}
+
 // ── 걷기 · 감시 ────────────────────────────────────────────────────────────────
 
 /** 걷기에 필요한 칸 — 감시는 이것만 읽는다(프롬프트·결과는 안 읽는다). */
@@ -732,16 +830,25 @@ export type ReapRow = Pick<AgentJobRow, "id" | "status" | "reaped" | "session_id
  *  · kill 이 실패하면(확답이 아닌 실패 — 중계 시간 초과 · 브로커 오류) 적지 않는다 → 다음 감시가 다시 걷는다. 끝난 지 REAP_GIVE_UP_MS(10분)가
  *    지나도 못 하면 크게 남기고 놓는다(브로커 안전망에 맡긴다) — 영구 실패가 감시 목록을 막아 남의 작업을 굶기지 않게.
  *  · 토큰 폐기는 kill 과 따로 한다 — kill 이 막혀도 작업 AI 의 신원은 바로 끊는다(폐기는 여러 번 해도 같다).
- *  · 세션 id 가 `job-` 꼴이 아니면 kill 을 보내지 않는다(사람 세션에 닿지 않게 — launch.killJobContainer 가 한 번 더 막는다).
+ *  · 세션 id 가 `job-` 꼴도 위탁의 판(box-)도 아니면 kill 을 보내지 않는다(launch.killJobContainer 가 한 번 더 막는다). 위탁의 판과 사람의 세션은 id 의 꼴이 같다 —
+ *    위탁의 실행에 이어진 작업인지는 닫는 쪽(delegated-live.closePane)이 본다.
  */
 export async function reapJob(row: ReapRow, d: AgentJobDeps): Promise<boolean> {
-  if (!isEnded(row.status) || row.reaped) return false;
-  //  #4488 — 이 작업에 붙은 AI 실행 행을 맞춘다(몇 번 불러도 같다 · 던지지 않는다). 걷기를 붙잡지 않게 뒤로 미룬다 — 형식 재시도 작업 접수까지 달릴 수 있다(격리 리뷰).
-  if (d.onJobEnded) { const hook = d.onJobEnded; d.later(() => hook(row).catch(() => undefined), 0); }
+  if (!isEnded(row.status)) return false;
+  //  #6830 위탁의 판이면 접수 기록부터 맞춘다. 못 맞췄으면 걷지 않는다 — 걷음으로 적으면 다시 볼 사람이 없다. 실패한 판의 세션은 남긴다.
+  let kept = false;
+  if (isWorkSession(row.session_id)) {
+    if (row.reaped) return false;
+    try { await d.seat!.ended(row.id); kept = await d.seat!.keeps(row.id); }
+    catch (e) { logger.warn({ job: row.id, err: (e as Error)?.message }, "[agent-job] 끝난 위탁을 맞추지 못했다 — 다음 감시가 다시 한다"); return false; }
+  }
+  //  컨테이너나 토큰 없이 끝난 작업도 이 작업에 붙은 실행에는 종료를 알린다. 콜백은 여러 번 불러도 같고 자원 정리를 기다리지 않는다(#4488).
+  else if (d.onJobEnded) { const hook = d.onJobEnded; d.later(() => hook(row).catch(() => undefined), 0); }
+  if (row.reaped) return false;
   let ok = true;
-  if (row.session_id && !JOB_SESSION_ID_RE.test(row.session_id)) {
+  if (row.session_id && !isWorkSession(row.session_id) && !JOB_SESSION_ID_RE.test(row.session_id)) {
     logger.error({ job: row.id, session: row.session_id }, "[agent-job] 작업 세션 id 꼴이 아니다 — 컨테이너는 걷지 않는다");
-  } else if (row.session_id) {
+  } else if (row.session_id && !kept) {
     try {
       await d.kill(row.session_id);
     } catch (e) {
@@ -780,12 +887,14 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
       continue;
     }
     if (j.status === "queued") queued = true;
+    //  #6830 위탁의 판 — 저장소를 받느라 오래 걸릴 수 있어 뜨기까지는 구간의 임대로 잰다(delegated-live.sweepDelegated).
+    const work = isWorkSession(j.session_id);
+    if (work && j.status === "starting") continue;
     //  도는 동안 더 돌릴 수 없게 됐으면(동의 철회 · 앱 꺼짐 · 실행 계정 비활성) 멈춘다(대기 작업은 배차 직전에 따로 본다).
     //   판정이 «안 된다»(HttpError)일 때만 — DB 가 잠깐 막힌 것으로 멈추지 않는다(그때는 크게 남기고 다음 감시가 다시 본다).
     //   ⚠ 취소가 이미 걸린 작업은 다시 보지 않고 아래 판정(무응답 · 시간 초과)으로 간다 — 판이 죽었으면 그 판정만이 끝낼 수 있다.
     if ((j.status === "starting" || j.status === "running") && !j.cancel_requested) {
-      const stop = await d.assertJobAllowed(j).then(
-        () => null,
+      const stop = await (work ? d.seat!.refusal(j) : d.assertJobAllowed(j).then(() => null)).catch(
         (e) => {
           if (e instanceof HttpError) return e.message;
           logger.warn({ job: j.id, err: (e as Error)?.message }, "[agent-job] 돌려도 되는지 판정하지 못했다 — 이번 감시는 그대로 둔다");
@@ -802,6 +911,7 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
         continue;
       }
     }
+    if (isWatched(j)) continue;   // 스스로 말하지 않는 판 — 끝과 시간 상한은 지켜보는 쪽이 본다
     //  시계는 작업마다 읽는다 — 앞 작업의 걷기(중계 왕복)가 길어도 뒤 작업을 낡은 «지금» 으로 재지 않게.
     const act = sweepDecision({
       status: j.status, createdAt: +new Date(j.created_at), claimedAt: j.claimed_at ? +new Date(j.claimed_at) : null,
@@ -812,7 +922,7 @@ export async function sweepAgentJobs(d: AgentJobDeps): Promise<{ ended: number; 
     if (act.act !== "end") continue;
     //  무응답으로 끊을 때는 쓰는 순간 DB 시계로 다시 잰다 — 읽은 뒤 박동이 왔으면(살아 있는 판) 끝내지 않는다.
     const silentSec = j.status === "running" && act.status === "failed" ? p.silent_sec : null;
-    const row = await d.store.finishAgentJob(j.id, { status: act.status, error: act.error, from: [j.status], silentSec });
+    const row = await d.store.finishAgentJob(j.id, { status: act.status, error: act.error, from: [j.status], silentSec, ...(work && silentSec != null ? { result: { lost: true } satisfies WorkMark } : {}) });
     if (!row) continue;
     ended++;
     logger.info({ job: j.id, session: j.session_id, status: act.status, why: act.error }, "[agent-job] 감시가 끝냈다");
@@ -879,7 +989,8 @@ export async function getAgentJobFor(id: number, user: LivelyUser, d: AgentJobDe
   const position = row.status === "queued" ? await d.store.queuePosition(row.id).catch(() => null) : null;
   const own = row.requester === memberOf(user);
   const steps = own ? await d.store.agentJobSteps(row.id).catch(() => null) : null;
-  return publicJob(row, { own, withPrompt: true, position, steps });
+  const settings = own && d.standalone ? await d.standalone.read(row.id) : null;
+  return { ...publicJob(row, { own, withPrompt: true, position, steps }), ...(settings ? { settings } : {}) };
 }
 
 export async function listAgentJobsFor(f: { app_id?: unknown; status?: unknown; limit?: unknown }, user: LivelyUser, d: AgentJobDeps): Promise<Record<string, unknown>> {
@@ -901,10 +1012,13 @@ export async function cancelAgentJobFor(id: number, user: LivelyUser, d: AgentJo
   return publicJob((await stopAgentJob(id, null, d)) ?? row, { own });
 }
 
-/** 멈추라고 한다 — 대기 · 띄우는 중이면 바로 끝내고 걷고, 도는 중이면 판의 다음 박동이 받는다. 돌려주는 것 = 지금 행. reason 이 있으면 그것이 끝난 까닭이 된다. */
+/**
+ * 멈추라고 한다 — 대기 · 띄우는 중이면 바로 끝내고 걷고, 도는 중이면 판의 다음 박동이 받는다. 돌려주는 것 = 지금 행. reason 이 있으면 그것이 끝난 까닭이 된다.
+ *  지켜보는 판(plan.isWatched)은 띄우는 중에도 표시만 한다 — 띄워 달라는 부탁이 가는 중일 수 있다. 여기서 끝내면 뒤늦게 뜬 판을 아무도 보지 않는다. 떴는지 확인한 쪽이 멈춘다.
+ */
 export async function stopAgentJob(id: number, reason: string | null, d: AgentJobDeps): Promise<AgentJobRow | null> {
   const asked = await d.store.requestCancelAgentJob(id, reason);
-  if (asked?.status === "queued" || asked?.status === "starting") {
+  if (asked?.status === "queued" || (asked?.status === "starting" && !isWatched(asked))) {
     const ended = await d.store.finishAgentJob(id, { status: "canceled", error: "취소했습니다", from: [asked.status] });
     if (ended) { await reapJob(ended, d); d.later(() => dispatchAgentJobs(d), 0); return ended; }
   }

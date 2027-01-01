@@ -19,7 +19,7 @@
 import pg from "pg";
 import { itemsPool } from "../db/client.js";
 import { axisOn } from "./visibility-axes.js";
-import { q } from "../db/client.js";
+import { q, type Db } from "../db/client.js";
 import { readScopeFor, knowledgeInCategoriesSql } from "./read-scope.js";   // #5100 앱 맥락 범위
 import { ensureInviteOnlyColumn, inviteOnlySql, onInviteOnlyColumnAppeared } from "./project-invite-column.js";   // #5598 롤 창 — 칸이 아직 없는 DB
 import { perTenantState } from "../org/tenant-context.js";
@@ -266,9 +266,9 @@ export async function canSeeProjectRow(id: number, viewer: Viewer): Promise<bool
 }
 
 /** 판정 재료를 이미 뽑아 둔 호출자용(여러 행을 잇달아 볼 때 가시 리스트 조회를 되풀이하지 않는다). 다행 술어와 **같은 SQL** 로 판정한다. */
-export async function canSeeProjectRowVis(id: number, vis: ProjectVis): Promise<boolean> {
+export async function canSeeProjectRowVis(id: number, vis: ProjectVis, db: Db = itemsPool): Promise<boolean> {
   if (vis.lists === null && vis.privateViewer === null) return true;
-  const rows = await q(itemsPool, `
+  const rows = await q(db, `
     SELECT (${projectVisPredicate("COALESCE(pr.list_id, p.list_id)", "COALESCE(pr.id, p.id)", vis)}) AS ok
       ${ROW_ROOT_JOIN}
      WHERE p.id = $1`, [id]);

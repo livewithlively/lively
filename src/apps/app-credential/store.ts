@@ -1,5 +1,6 @@
 // 앱 자격 — 행 읽고 쓰기만 한다. 판정은 plan.ts · 부르기는 call.ts.
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 앱 자격 호출은 늘 요청 안(앱 서버의 REST)에서 돈다.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { currentTenant } from "../../org/tenant-context.js";
 import type { AppCredentialInput, AppCredentialRow, CredHeader } from "./plan.js";
@@ -40,7 +41,7 @@ export async function getAppCredential(id: string): Promise<AppCredentialRow | n
 
 /** 저장 — 있으면 고치고 없으면 만든다. */
 export async function upsertAppCredential(c: AppCredentialInput, actor: string): Promise<AppCredentialRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `INSERT INTO org_app_credential(id, app_id, enabled, hosts, headers, note, updated_at, updated_by)
      VALUES ($1,$2,$3,$4::text[],$5::jsonb,$6,now(),$7)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -53,7 +54,7 @@ export async function upsertAppCredential(c: AppCredentialInput, actor: string):
 
 /** 지운다. 호출 기록은 보존 기간까지 남긴다(누가 무엇을 불렀나). */
 export async function removeAppCredential(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`DELETE FROM org_app_credential WHERE id=$1`, [id]);
+  const r = await dataStores.auth(itemsPool).query(`DELETE FROM org_app_credential WHERE id=$1`, [id]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -69,7 +70,7 @@ const lastPrune = new Map<string, number>();
 
 /** 앱이 자격으로 부른 기록 — 메서드 · 호스트 · 경로 · 상태 · 결과만(본문은 적지 않는다). 한 시간에 한 번 30일 지난 기록을 치운다. */
 export async function logCredentialCall(c: CredentialCallRecord, now: number = Date.now()): Promise<void> {
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO org_app_credential_call(credential_id, app_id, member, job_id, method, host, path, status, ok, error, ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [c.credential_id, c.app_id, c.member, c.job_id, c.method, c.host.slice(0, 255), c.path.slice(0, 1000), c.status, c.ok, c.error ? c.error.slice(0, 300) : null, c.ms]);
   const tk = currentTenant()?.id ?? "";
@@ -88,6 +89,6 @@ export async function recentCredentialCalls(credentialId: string, limit = 20): P
 
 /** 보존 — 호출 기록은 30일. 지운 수. */
 export async function pruneCredentialCalls(days = CALL_LOG_DAYS): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_credential_call WHERE at < now() - make_interval(days => $1::int)`, [days]);
+  const r = await dataStores.auth(itemsPool).query(`DELETE FROM org_app_credential_call WHERE at < now() - make_interval(days => $1::int)`, [days]);
   return r.rowCount ?? 0;
 }

@@ -3,13 +3,14 @@
 //  딸려 온다(압축 775KB). 이 파일이 새로 들이는 것은 그대로 공유 창의 무게가 된다 — scripts/share-bundle-runtime.test.mjs 가 상한을 지킨다.
 import { el, spin12, sv, toast } from '../core.js';
 import { composerAttach, type ComposerAttach } from './compose-attach.js';
+import { foldWide } from './native-bars.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
 import { composerMention } from './compose-mention.js';
 import { isCreatingQuickSession, openQuickSession, type SpawnOpts } from './quick-session.js';
 import { nativeGlass } from '../lib/native-glass.js';
-import { createRunPicker } from './run-picker.js';
+import { createRunPicker, type InitialAgent } from './run-picker.js';
 import type { Proj } from './views.js';   // 모양만 — 값을 들이면 위 까닭이 무너진다
 
 /** 새 작업 창의 «여는 곳» 후보 한 줄(#3778) — 정렬은 사이드바와 **같은 순서**여야 하므로 main.ts 가 projectOrder 로 만들어 넘긴다.
@@ -26,8 +27,12 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
   const update = (): void => {
     const node = run.querySelector<HTMLSelectElement>('.v2-run-node')?.selectedOptions[0];
     const ai = run.querySelector<HTMLSelectElement>('.v2-run-prov')?.selectedOptions[0];
+    const agent = run.querySelector<HTMLSelectElement>('.v2-run-agent')?.selectedOptions[0];
     const provider = ai?.value ? ai.text.split(' · ').at(-1) : '';
-    where.textContent = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    const place = node?.value ? node.text.replace(/ \(공유\)$/, '').trim() : '자동';
+    const person = agent?.text.replace(/^담당 · /, '').replace(/^기본 담당 · (.+)$/, '$1 · 기본');
+    where.textContent = person && person !== '기본 담당' ? person + ' · ' + place : place;
+    button.title = [agent?.text, place, provider].filter(Boolean).join(' · ');
     which.textContent = provider ? '· ' + provider : '';
   };
   const expand = (on: boolean): void => { button.setAttribute('aria-expanded', String(on)); };
@@ -56,9 +61,11 @@ export interface LaunchComposer {
   att: ComposerAttach;
   /** 그린 뒤 한 번 — 글 칸 높이를 맞추고(손가락 기기가 아니면) 커서를 둔다. */
   settle(): void;
+  destroy(): void;
 }
 export interface LaunchOpts {
   dests?: HomeDest[];
+  initialAgent?: InitialAgent;
   /** 쓰다 만 지시(#2037) — 탭에 얹어 두는 초안. */
   draft?: { text: string; onChange(v: string): void };
   /** 글 칸의 첫 값 — 공유 시트가 받은 글 · 링크. 초안이 있으면 초안이 이긴다. */
@@ -74,6 +81,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   // ⚠ 종전 placeholder 는 «프로젝트 없이 열리고, 소속은 나중에 세션에서 정해요» 였는데 **사실과 반대**였다
   //  (8/25 이후 서버가 늘 프로젝트를 만든다). 이제 어디에 열리는지는 **위 칸이 말하므로** 여기선 말하지 않는다.
   const phone = matchMedia('(max-width: 640px)').matches;
+  const short = phone || foldWide();   // 펼친 화면은 목록 옆 567폭이라 긴 안내 글이 칸에서 잘렸다 — 접었을 때와 같은 짧은 글을 쓴다
   const ta = el('textarea', { class: 'v2-launch-in', rows: '2', placeholder: phone ? '무엇을 할까요?' : '무엇이든 시키세요\n@이름을 적으면 그 사람을 이 세션에 초대해요', 'aria-label': '할 일' }) as HTMLTextAreaElement;
   ta.value = draft?.text || o.text || '';   // 쓰다 만 지시를 되받는다(#2037) · 공유 시트는 받은 글(#6565)
 
@@ -180,8 +188,8 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
       },
     };
   }
-  const destPre = destBox({ label: '선행', placeholder: phone ? '선행 프로젝트' : '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
-  const destMain = destBox({ label: '프로젝트', placeholder: phone ? '프로젝트' : '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
+  const destPre = destBox({ label: '선행', placeholder: short ? '선행 프로젝트' : '참고할 선행 프로젝트가 있다면 고르세요', allowNew: false });
+  const destMain = destBox({ label: '프로젝트', placeholder: short ? '프로젝트' : '프로젝트를 고르거나 새 프로젝트 이름을 적으세요', allowNew: true,
     onPick: () => destPre.lock(destMain.get().kind === 'proj' ? '프로젝트 상세에서 바꿔요' : null) });
   const destWrap = el('div', { class: 'v2-dest-grid' }, destMain.wrap, destPre.wrap);
   const dest = (): Dest => destMain.get();
@@ -196,7 +204,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
   //  (#6324) 홈을 다시 그리면 앞 칸은 버려진다 — 다시 보임을 지켜보던 것을 놓는다(탭마다 칸 하나).
   homePickers.get(host)?.destroy();
-  const runPicker = createRunPicker();
+  const runPicker = createRunPicker({ chooseAgent: true, prompt: () => ta.value, initialAgent: o.initialAgent });
   homePickers.set(host, runPicker);
   const runControl = homeRunControl(runPicker.el);
   // 첨부(#1870) — 프로젝트 칸의 새 세션 자리와 **같은 모듈**(v2/compose-attach.ts). 홈은 프로젝트가 없으므로
@@ -269,6 +277,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         }
       } else {
         // #6478 — 응답 전에 탭을 옮기면 원래 홈은 그대로 남는다. 보낸 지시와 그 지시의 선택만 비운다.
+        runPicker.resetAgent();
         ta.value = '';
         att.clear(); mention.clear();
         destMain.clear(); destPre.clear();
@@ -285,6 +294,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
 
   return {
     destWrap, card, att,
+    destroy() { runPicker.destroy(); if (homePickers.get(host) === runPicker) homePickers.delete(host); },
     settle() {
       grow();
       if (!touchOnly()) ta.focus();

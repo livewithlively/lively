@@ -5,10 +5,12 @@ import { logger } from "../log.js";
 import { getActiveGrant, getApp } from "../org/store/apps.js";
 import * as store from "../org/store/app-notifications.js";
 import { parseAppManifest } from "./manifest.js";
+import { getMember } from "../org/store/members.js";
+import { viewAppFor } from "./app-view.js";
 import { getNotifyPrefs } from "../v6/notify-pref-store.js";   // #4769 사람이 앱마다 끈 알림
 import { kickPersonPush } from "../push/dispatch.js";   // #6197 휴대폰 푸시 — 저장 직후 한 판
 import {
-  decideNotifyAllowed, isAppMutedByMember, normalizeActor, normalizeKind, normalizeNotification, shouldSuppressDuplicate, type NotifyDenial, type NotifyKind,
+  decideNotifyAllowed, isAppMutedByMember, normalizeActor, normalizeKind, normalizeNotification, type NormalizedNotification, type NotifyDenial, type NotifyKind,
 } from "./notify-policy.js";
 
 export type NotifyResult =
@@ -33,7 +35,7 @@ export const SYSTEM_NOTIFY_APP = "lively";
 export async function notifyMember(input: {
   appId: string | null | undefined;
   memberId: string;
-  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown;
+  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown; event_id?: unknown;
   now?: number;
   /**
    * 같은 dedupe_key 를 다시 울리지 않는 간격(ms). 없으면 정책 기본값(60초 — 하네스 상태 떨림 방어).
@@ -54,11 +56,20 @@ export async function notifyMember(input: {
   const app = await getApp(input.appId);
   if (!app || !app.enabled || app.status !== "active") return { ok: false, denial: "notify-app-inactive" };
 
-  let declares = false;
-  try { declares = parseAppManifest(app.manifest).permissions.notifications === true; }
-  catch { declares = false; }   // 매니페스트를 못 읽으면 권한 없음으로 본다(fail-closed)
-
   const isBuiltin = (app.source as { kind?: string } | null)?.kind === "builtin";
+  // 설치 뒤 비공개로 돌렸거나 받는 사람이 떠났으면 이전 동의만으로 보낼 수 없다.
+  // 공개 판이 따로 있으면 받는 사람이 실제로 볼 판에서 알림 권한을 확인한다.
+  let manifest = app.manifest;
+  if (!isBuiltin) {
+    const member = await getMember(input.memberId);
+    if (!member || member.state !== "active") return { ok: false, denial: "notify-grant-missing" };
+    const visible = await viewAppFor(app, { userId: input.memberId, scopes: member.scopes });
+    if (visible.view === "none") return { ok: false, denial: "notify-grant-missing" };
+    manifest = visible.app.manifest;
+  }
+  let declares = false;
+  try { declares = parseAppManifest(manifest).permissions.notifications === true; }
+  catch { declares = false; }
   const denial = decideNotifyAllowed({
     appId: input.appId,
     declaresNotifications: declares,
@@ -101,7 +112,7 @@ export async function notifyAdmins(input: { appId: string; title: string; body?:
 export async function notifySystem(input: {
   kind: Exclude<NotifyKind, "app" | "session">;
   memberId: string;
-  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown;
+  title?: unknown; body?: unknown; href?: unknown; dedupe_key?: unknown; event_id?: unknown;
   actor?: string | null;
   now?: number;
   cooldownMs?: number;
@@ -130,20 +141,14 @@ export async function notifyAppInstaller(input: {
   return sendNormalized(input.appId, input.memberId, norm.value, { kind: "app", actor: null, now: input.now });
 }
 
-/** 두 발송 경로의 공통 꼬리 — 중복 억제 판정 뒤 저장. 여기가 유일한 INSERT 자리다. */
+/** 공통 발송 경로. 저장이 확정된 새 알림만 휴대폰 전달을 요청한다. */
 async function sendNormalized(
   appId: string, memberId: string,
-  v: { title: string; body: string | null; href: string | null; dedupeKey: string | null },
+  v: NormalizedNotification,
   o: { kind: NotifyKind; actor: string | null; now?: number; cooldownMs?: number },
 ): Promise<NotifyResult> {
-  const now = o.now ?? Date.now();
-  if (v.dedupeKey) {
-    const last = await store.lastSentAtMs(appId, memberId, v.dedupeKey);
-    if (shouldSuppressDuplicate(v.dedupeKey, last, now, o.cooldownMs)) return { ok: true, suppressed: true };
-  }
-  const notification = await store.insertNotification({
-    appId, memberId, title: v.title, body: v.body, href: v.href, dedupeKey: v.dedupeKey, kind: o.kind, actor: o.actor,
-  });
+  const notification = await store.insertNotificationOnce({ appId, memberId, ...v, ...o });
+  if (!notification) return { ok: true, suppressed: true };
   //  #6197 — 휴대폰 푸시를 곧바로 한 판 돈다(30초 정비를 기다리지 않게). 무엇을 보낼지는 데스크톱 피드와 같은 판정이 정한다 —
   //   여기서는 «새 알림이 생겼다» 만 알린다(이 행이 데스크톱 배너 대상이 아니면 그 판에서 아무것도 안 나간다).
   kickPersonPush();

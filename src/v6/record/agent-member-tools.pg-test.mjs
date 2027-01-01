@@ -20,11 +20,12 @@
 //   M12 공유 폴더 — 볼 수 없는 폴더 · 프로젝트 폴더 · 다른 자리의 공개범위는 묻지도 않는다
 //   M13 설정 화면 — 화면이 «쓴다» 고 보이는 것과 서버가 실행에 주는 것이 이름까지 같다(배정의 켬 · 끔 · 금지 · 금지한 결정 · 뺀 것 · 따로 고른 것, 스위치를 끈 때까지) · 구성원이 없는 에이전트를 책임자가 아닌 사람이 열어도 목록이 있다
 import "../../../scripts/test-apps-root.mjs";   // 앱 폴더 자리를 임시 폴더로
-import { D, J, policyWorld } from "./test-world.mjs";
+import { D, J, enableBuilder, policyWorld } from "./test-world.mjs";
 
 await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, decide, define, inW, lively, mintToken, open, own, record, rest, scopes, setHarnessRule, sql, token }) => {
   await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
   (await import(`${D}/mcp/mcp-surface.js`)).setToolCandidates((await import(`${D}/capabilities/index.js`)).buildToolCandidates());
+  await inW(W1, () => enableBuilder(chk));
   const itself = { system: "lively", externalId: "agent:plain", kind: "automation", memberId: null, standing: "unknown", assurance: "none" };
   const work = async () => open({ conv: null, agent: "plain", requester: { actor: itself, trigger: "schedule", createdBy: null, appId: null }, audience: { scope: "group", placeKey: "lively:work:plain", memberId: null, hasExternal: false }, mode: "autonomous" });
   const U2ish = { ...U1, externalId: "U2X", memberId: "u2", displayName: "유두리" };
@@ -36,21 +37,27 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
   // ── M1 ──
   const asU2 = { prompt: "두리의 이름으로 돌린다", requester: "u2" }, a1 = await callIt(auto, "cron_set", { id: "agent-steals", action: "agent_headless", params: asU2, interval_sec: 3600 });
   const a1rest = await rest(auto, "POST", "/api/ui/cron", { id: "agent-steals", action: "agent_headless", params: asU2, interval_sec: 3600 }), a1inject = await callIt(auto, "cron_set", { id: "agent-injects", action: "agent_inject", params: { session: "box-u2", prompt: "해라" }, interval_sec: 3600 });
-  chk("★ M1 사람의 이름이나 세션으로 도는 정기 작업은 새로 걸지 못한다 — MCP 도 셸에서 부르는 REST 도 같다", has(a1, "사람의 이름이나 세션") && a1rest.status === 403 && has(a1inject) && !(await cron("agent-steals")) && !(await cron("agent-injects")), [a1.text, a1rest, a1inject.text]);
+  chk("★ M1 사람의 이름이나 세션으로 도는 정기 작업은 새로 걸지 못한다 — MCP 도 셸에서 부르는 REST 도 같다", has(a1, "사람의 이름이나 세션") && has(a1, "agent_duty_set") && a1rest.status === 403 && has(a1inject) && !(await cron("agent-steals")) && !(await cron("agent-injects")), [a1.text, a1rest, a1inject.text]);
   const a1ok = await callIt(auto, "cron_set", { id: "agent-refresh", action: "refresh_all", interval_sec: 7200, label: "코드 새로 받기" }), mine1 = await cron("agent-refresh");
   chk("M1 서버가 혼자 하는 정기 작업은 건다", a1ok.ok && mine1?.action === "refresh_all" && mine1.interval_sec === 7200, a1ok.text);
-  const h1 = await rest(u1, "POST", "/api/ui/cron", { id: "u1-job", action: "agent_headless", params: { prompt: "하나가 건 일", requester: "u1" }, interval_sec: 3600, enabled: false, label: "하나의 일" });
+  const h1 = await rest(u1, "POST", "/api/ui/cron", { id: "u1-job", action: "agent_headless", params: { prompt: "하나가 건 일", requester: "u1", agent_key: "plain" }, interval_sec: 3600, enabled: false, label: "하나의 일" });
   chk("★ M1 사람은 종전 그대로 건다", h1.status === 200 && (await cron("u1-job"))?.action === "agent_headless", h1);
   const bend = await callIt(auto, "cron_set", { id: "u1-job", params: asU2 }), turn = await callIt(auto, "cron_set", { id: "agent-refresh", action: "agent_headless", params: asU2 }), rename1 = await callIt(auto, "cron_set", { id: "u1-job", label: "이름만 바꿈", interval_sec: 7200 }), after1 = await cron("u1-job");
   chk("★ M1 있는 작업의 내용은 바꾸지 못하고 때 · 이름은 바꾼다 — 제가 건 서버 작업을 사람의 작업으로 바꾸지도 못한다", has(bend, "때 · 이름") && has(turn, "사람의 이름이나 세션") && rename1.ok && after1.label === "이름만 바꿈" && after1.interval_sec === 7200 && after1.params?.requester === "u1" && (await cron("agent-refresh")).action === "refresh_all", [bend.text, turn.text, rename1.text, after1]);
 
   const on1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: true }), run1 = await callIt(auto, "cron_run_now", { id: "u1-job" }), was1 = await cron("u1-job"); await sql(W1, `UPDATE org_cron SET enabled = true WHERE id = 'u1-job'`);
+  const moveActive = await callIt(auto, "cron_set", { id:"u1-job", interval_sec:900 });
+  const moveOther = await callIt(u2, "cron_set", { id:"u1-job", interval_sec:900 });
+  const afterMove = await cron("u1-job");
+  chk("★ M1 다른 사람이 켜 둔 개인 작업은 실행 주기나 신원을 바꾸지 못한다",
+    has(moveActive) && has(moveOther) && afterMove.enabled && afterMove.params.requester==="u1" && afterMove.interval_sec===7200,
+    [moveActive.ok,moveOther.ok,afterMove.interval_sec]);
   const off1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: false }), now1 = await cron("u1-job"); await callIt(auto, "cron_set", { id: "agent-refresh", enabled: false }); const mineOn1 = await callIt(auto, "cron_set", { id: "agent-refresh", enabled: true });
   chk("★ M1 사람이 꺼 둔 작업은 켜지도 지금 돌리지도 못한다 · 켜져 있는 것을 끄는 것은 된다 · 서버 작업은 켜고 끈다", has(on1, "꺼 둔 것") && has(run1, "꺼 둔 것") && was1.enabled === false && off1.ok && now1.enabled === false && mineOn1.ok && (await cron("agent-refresh")).enabled === true, [on1.text, run1.text, was1, off1.text.slice(0, 200), mineOn1.text.slice(0, 200)]);
 
   await define(W1, { key: "plain", routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "맡은 일을 살핀다" }] }); const beat = "agent:plain:daily", rhythm = async () => (await sql(W1, `SELECT cron_expr, enabled, last_status FROM org_cron WHERE id = $1`, [beat]))[0], was1b = await rhythm();
   const r1 = [await callIt(auto, "cron_set", { id: beat, cron_expr: "* * * * *" }), await callIt(auto, "cron_set", { id: beat, enabled: false }), await callIt(auto, "cron_run_now", { id: beat }), await callIt(auto, "cron_delete", { id: beat })], mix1 = await callIt(auto, "org_pipeline_run_now", { collector_ids: [], distill_job_ids: [beat] });
-  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && has(r1[3], "agent_define") && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
+  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && has(r1[3], "agent_duty_set") && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
   chk("★ M1 «지금 수집한 뒤 증류» 는 증류 작업만 돌린다 — 리듬의 번호를 섞어 넣어도 돌지 않는다", mix1.ok && J(mix1.json?.distill_after) === "[]", mix1.text.slice(0, 300));
 
   // ── M2 ──

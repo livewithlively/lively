@@ -98,7 +98,7 @@ try {
     const r = await race(
       (tx) => tx.query(`INSERT INTO knowledge_category(name, category_id, mapped_by, state) VALUES($1, $2, 'manual', 'confirmed')`, [k, c.id]),
       () => updateCategory(c.id, { state: "deprecated" }, { actor: TAG, source: "web" }));
-    chk("D1 경쟁: 커밋 전 매핑이 전환 도중 커밋되면 → 400", r.threw && r.status === 400 && /비활성으로 바꿀 수 없습니다/.test(r.msg), `${why(r)} 잠금대기=${r.blocked}`);
+    chk("D1 경쟁: 커밋 전 매핑이 전환 도중 커밋되면 → 400", r.threw && r.status === 400 && /남아 있어 치울 수 없습니다/.test(r.msg), `${why(r)} 잠금대기=${r.blocked}`);
     const kept = (await mappings(k)).includes(c.id);
     chk("D1 read-back. 분류는 active · 매핑이 남았다", (await catState(c.id)) === "active" && kept, `state=${await catState(c.id)} 매핑=${kept} 잠금대기=${r.blocked}`); }
 

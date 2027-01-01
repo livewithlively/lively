@@ -941,6 +941,97 @@ try {
     chk("D56 그보다 먼 것(0.58 · 0.55)은 낱말 일부만 맞은 세션 뒤", ids(far).join() === [SID(79), SID(80), SID(81)].join(), JSON.stringify(far.results.map((x) => [x.session_id, x.tier, x.sem ?? null])));
   }
 
+  // ── 늦으면 버리는 조회 — 시간 초과가 아니라 취소로 끊긴다(DB 로그에서 갈려야 운영 감시가 예정된 포기를 실패로 세지 않는다) ──
+  {
+    await put(SID(84), A, U("미나리 zqspare 무침 이야기", ago(1)));
+    await put(SID(85), A, U("고사리 볶음 이야기", ago(1)));
+    for (const n of [84, 85]) await C.indexConvSession("", SID(n));
+
+    //  조회마다 다른 SQL 조각으로 알아보고 그 문장만 오래 걸리게 바꾼다. 끊긴 까닭은 오류 글에 남는다(DB 로그와 같은 글).
+    const SLOW = [
+      ["느슨한 2차", (q, p) => q.includes("hitrows AS") && q.includes("translate(") && p.includes("%zqspare%")],
+      ["번호", (q, p) => q.includes("bytask AS") && p.some((x) => Array.isArray(x) && x.includes(98765431))],
+      ["뜻", (q) => q.includes("JOIN session_card k")],
+      ["태스크 번호", (q, p) => q.includes("DISTINCT ON (m.conv)") && p[0].includes(SID(84))],
+      ["느슨한 발췌", (q) => q.includes("flagged AS") && q.includes("translate(")],
+      ["밀린 색인 수", (q) => q.includes("l.bytes - c.indexed_to >")],
+      ["본 검색", (q, p) => q.includes("hitrows AS") && p.includes("%zqmain%")],
+    ];
+    const cut = {};
+    const connect = itemsPool.connect;
+    itemsPool.connect = (...a) => {
+      if (a.length) return connect.apply(itemsPool, a);   // pool.query 가 콜백으로 부르는 길
+      return connect.call(itemsPool).then((client) => {
+        const query = client.query;
+        client.query = (q, p) => {
+          const name = typeof q === "string" && Array.isArray(p) ? SLOW.find(([, is]) => is(q, p))?.[0] : undefined;
+          if (!name) return query(q, p);
+          const run = query("SELECT pg_sleep(20)");
+          run.catch((e) => { cut[name] = `${e.code} ${e.message}`; });
+          return run;
+        };
+        return client;
+      });
+    };
+    try {
+      const [spare, lines, pending, main] = await Promise.all([
+        search(A, "미나리 zqspare 98765431 없는낱말일곱", { vec: { 31: 1 } }),
+        search(A, "고사리볶음"),
+        C.convIndexPending({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID }).then(() => null, (e) => e),
+        search(A, "zqmain").then(() => null, (e) => e),
+      ]);
+      chk("D63 덤이 모두 늦어도 글자로 찾은 결과로 답한다", ids(spare).includes(SID(84)) && spare.loosened.length === 0, JSON.stringify([ids(spare), spare.loosened]));
+      chk("D63 느슨한 발췌가 늦어도 그 세션은 나온다", ids(lines).includes(SID(85)) && lines.loosened.length === 1, JSON.stringify([ids(lines), lines.loosened]));
+      for (const name of ["느슨한 2차", "번호", "뜻", "태스크 번호", "느슨한 발췌", "밀린 색인 수"]) {
+        chk(`D63 ${name} — 취소로 끊긴다`, /^57014 .*user request/.test(cut[name] ?? ""), cut[name] ?? "늦지 않았다");
+      }
+      chk("D63 밀린 색인 수가 늦으면 던진다(라우트가 «모른다» 로 답한다)", pending?.code === "57014", String(pending));
+      chk("D63 본 검색이 늦으면 시간 초과로 끊긴다 — 사람에게 실패로 가는 것은 감시가 센다", main?.code === "57014" && /statement timeout/.test(main.message), String(main));
+    } finally {
+      itemsPool.connect = connect;
+    }
+  }
+
+  //  D64 영문 밖의 대소문자 글자가 든 낱말은 글도 언어 규칙으로 바꿔 댄다 — 영문만 바꾸면 «É» 와 «é» 가 다른 글자가 된다.
+  {
+    await put(SID(86), A, U("CAFÉ ZQACC 메뉴 정리", ago(1)));
+    await C.indexConvSession("", SID(86));
+    const messages = (q) => C.searchConvMessages({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID, q, limit: 10 });
+    for (const q of ["café", "zqacc", "CAFÉ ZqAcc"]) {
+      chk(`D64 ⌘K «${q}» — 대소문자와 상관없이 찾는다`, matchIds(await search(A, q)).includes(SID(86)));
+      chk(`D64 대화 찾기 «${q}» — 대소문자와 상관없이 찾는다`, (await messages(q)).hits.some((h) => h.session_id === SID(86)));
+    }
+  }
+
+  //  D65 말은 한 번에 모아 읽는다 — 세션마다 색인을 따로 타면 흩어진 블록을 하나씩 읽어, DB 캐시가 식은 뒤의 첫 검색이 몇 배 느려진다(#7069).
+  {
+    const L = (n) => `convpg-many-${n}`, many = Array.from({ length: 240 }, (_, i) => L(i));
+    try {
+      await itemsPool.query(`INSERT INTO session(node_id, session_id, owner, title, last_seen) SELECT '', x, $2, '많은 세션', now() FROM unnest($1::text[]) x`, [many, A]);
+      await itemsPool.query(`INSERT INTO session_log(node_id, session_id, bytes) SELECT '', x, 1000 FROM unnest($1::text[]) x`, [many]);
+      //  여러 세션의 말이 시각 순으로 섞여 쌓인다.
+      await itemsPool.query(`INSERT INTO session_msg(node_id, session_id, at_offset, idx, role, ts, body)
+        SELECT '', x, m * 100, 0, 'user', now(), 'zqmany ' || repeat('여러 세션의 말이 섞여 쌓인다 ', 12) FROM generate_series(1, 20) m, unnest($1::text[]) x ORDER BY m, x`, [many]);
+      await itemsPool.query("ANALYZE session, session_log, session_msg");
+      const seen = [], connect = itemsPool.connect;
+      itemsPool.connect = (...a) => (a.length ? connect.apply(itemsPool, a) : connect.call(itemsPool).then((c) => {
+        const query = c.query;
+        c.query = (q, p) => { if (/hitrows AS|hit AS|top AS/.test(String(q))) seen.push([q, p]); return query(q, p); };
+        return c;
+      }));
+      try { await search(A, "zqmany"); await C.searchConvMessages({ requester: A, attach: true, workspaceId: PRIMARY_TENANT_ID, q: "zqmany", limit: 10 }); }
+      finally { itemsPool.connect = connect; }
+      const scans = [];
+      const walk = (n) => { if (n["Relation Name"] === "session_msg" && n.Alias === "m") scans.push(n["Node Type"]); for (const c of n.Plans ?? []) walk(c); };
+      for (const [q, p] of seen) walk((await itemsPool.query(`EXPLAIN (FORMAT JSON) ${q}`, p)).rows[0]["QUERY PLAN"][0].Plan);
+      chk("D65 ⌘K 와 대화 찾기의 세 문장이 말을 디스크에 놓인 차례로 읽는다", scans.length === 3 && scans.every((t) => t === "Bitmap Heap Scan" || t === "Seq Scan"), JSON.stringify(scans));
+      //  이만한 자료에서는 목록과 조인해도 위가 맞는다. 자료가 크면 조인은 남의 말까지 표 전체를 훑는다.
+      chk("D65 세션 목록을 조건의 값으로 넘긴다", seen.length === 3 && seen.every(([q]) => /m\.session_id = ANY\(/.test(q)), String(seen.length));
+    } finally {
+      for (const t of ["session_msg", "session_log", "session"]) await itemsPool.query(`DELETE FROM ${t} WHERE session_id = ANY($1::text[])`, [many]);
+    }
+  }
+
   // ── 주기 정비 — 밀린 세션을 집어 색인한다 ──
   {
     await put(SID(15), A, U("정비가 집을 슬랙 말"));

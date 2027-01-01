@@ -92,6 +92,10 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
   const taskIds = opts && opts.projectId && Array.isArray(opts.taskIds) ? opts.taskIds.map(Number).filter((n) => n > 0) : [];
   // 지시가 비어도 되는 건 태스크에서 열 때뿐이다 — 첫 지시는 서버가 그 태스크로 채운다.
   if ((!t && !taskId && !taskIds.length) || creating) return null;
+  if (!t && opts?.run?.request_settings?.response) {
+    toast('이번 요청의 답변 방식을 쓰려면 첫 지시를 입력하세요.', true);
+    return null;
+  }
   creating = true;
   try {
     const p = runPrefs();
@@ -109,6 +113,10 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
       method: 'POST',
       body: JSON.stringify({
         harness, flags, ...(t ? { initialPrompt: t } : {}),
+        ...(run?.agentKey ? { agent_key: run.agentKey } : {}),
+        ...(run?.sessionAssets ? { session_assets: run.sessionAssets } : {}),
+        ...(run?.session_settings ? { session_settings: run.session_settings } : {}),
+        ...(run?.request_settings ? { request_settings: run.request_settings } : {}),
         ...(opts && opts.label && opts.label.trim() ? { label: opts.label.trim() } : {}),
         ...(taskIds.length ? { taskIds } : taskId > 0 ? { taskId } : {}),
         // [⚙] 기본값 넷(#3778) — run 이 없으면(구 호출자) 종전대로 기억된 자동 승인만.

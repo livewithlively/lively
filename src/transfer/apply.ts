@@ -9,6 +9,7 @@
 // 원자성: 지식 저장·필드·연결·분류 함수가 각자 풀 연결을 쓰므로 한 트랜잭션으로 묶을 수 없다. 그래서 **항목 단위로** 처리하고
 //  항목이 실패해도 나머지는 계속한다. 무엇을 했는지는 결과(result)에 전부 남겨 되돌리기가 그대로 거꾸로 밟는다.
 //  배치 상태는 전이 조건부(transitionBatch)라 두 사람이 동시에 «적용» 을 눌러도 한 번만 돈다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, q, one } from "../db/client.js";
 import { listCategoryGroups } from "../v6/category-group-store.js";
 import { upsertKnowledge, deleteKnowledge, patchKnowledgeFields, KnowledgeExistsError } from "../v6/knowledge-store.js";
@@ -200,7 +201,12 @@ function byDepth(items: ResolvedItem[], byRef: Map<string, BundleKnowledge>): Re
   return [...items].sort((a, b) => depth(a.ref) - depth(b.ref));
 }
 
-export async function applyImport(batchId: number, decisions: Decisions, ctx: WriteCtx): Promise<{ batch: BatchRow; result: ApplyResult }> {
+/** 다른 웍스에서 옮겨 온 묶음은 있던 자료의 이동이라, 들이거나 되돌려도 구독한 업무를 시작하지 않는다.
+ *  저장 함수는 원인(origin)이 있을 때만 사건을 남기므로 여기서 뺀다. */
+const withoutEvents = ({ origin: _, ...ctx }: WriteCtx): WriteCtx => ctx;
+
+export async function applyImport(batchId: number, decisions: Decisions, by: WriteCtx): Promise<{ batch: BatchRow; result: ApplyResult }> {
+  const ctx = withoutEvents(by);
   const claimed = await transitionBatch(batchId, ["planned"], "applying", { decisions });
   if (!claimed) {
     const b = await getBatch(batchId);
@@ -364,7 +370,7 @@ export async function applyImport(batchId: number, decisions: Decisions, ctx: Wr
             result.sources_created.push(id);
             if (ext) byExternal.set(ext, id); // 묶음 안에 같은 원본이 또 있으면 두 번째는 연결만
             if (Object.keys(s.fields).length || s.parent_external_id) {
-              await itemsPool.query(`UPDATE source SET fields = $2::jsonb, parent_external_id = $3 WHERE id = $1`,
+              await dataStores.brain(itemsPool).query(`UPDATE source SET fields = $2::jsonb, parent_external_id = $3 WHERE id = $1`,
                 [id, JSON.stringify(s.fields ?? {}), s.parent_external_id]);
             }
           }
@@ -409,7 +415,8 @@ export interface UndoReport {
   sources_deleted: number;
 }
 
-export async function undoImport(batchId: number, ctx: WriteCtx): Promise<{ batch: BatchRow; report: UndoReport }> {
+export async function undoImport(batchId: number, by: WriteCtx): Promise<{ batch: BatchRow; report: UndoReport }> {
+  const ctx = withoutEvents(by);
   const claimed = await transitionBatch(batchId, ["applied", "partial"], "undoing");
   if (!claimed) {
     const b = await getBatch(batchId);
@@ -444,7 +451,7 @@ export async function undoImport(batchId: number, ctx: WriteCtx): Promise<{ batc
           const cur = await snapshot(b.name);
           await setFieldsExactly(b.name, b.fields, cur?.fields ?? {}, ctx);
           // 원래 분류가 없던 문서 — 저장(upsert)은 분류를 «안 바꿈» 으로 읽으니, 들일 때 붙인 분류를 직접 뗀다.
-          if (!b.category) await itemsPool.query(`DELETE FROM knowledge_category WHERE name = $1`, [b.name]);
+          if (!b.category) await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_category WHERE name = $1`, [b.name]);
           report.restored++;
         }
         if (r.prev_origin) await upsertOrigin(r.prev_origin);

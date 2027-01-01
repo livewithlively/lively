@@ -1,5 +1,6 @@
 // 로컬 계정(이메일+비번) — authn provider 의 'local' 구현(P4). 비번은 Node 내장 scrypt(메모리-하드 KDF,
 //  네이티브 빌드 불요)로 해시만 저장. 외부 의존 0. OIDC 도입 후에도 IdP 없는/에어갭 고객의 영구 폴백 tier.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { itemsPool } from "../db/client.js";
@@ -43,7 +44,7 @@ export async function setMemberPassword(
   memberId: string, plain: string, opts?: { mustChange?: boolean; actor?: string | null },
 ): Promise<void> {
   const hash = await hashPassword(plain);
-  await itemsPool.query(
+  await dataStores.auth(itemsPool).query(
     `INSERT INTO member_credential(member_id, password_hash, must_change, failed_attempts, locked_until, updated_at, updated_by)
        VALUES($1,$2,$3,0,NULL,now(),$4)
      ON CONFLICT (tenant_id, member_id) DO UPDATE SET
@@ -57,7 +58,7 @@ export async function setMemberPassword(
 //  state='active'), 탈퇴한 사람의 비밀번호 해시를 계속 들고 있을 이유가 없다. 두 겹인 것이 맞다 —
 //  나중에 누군가 state 를 되돌려도 옛 비밀번호가 되살아나지 않는다.
 export async function clearMemberPassword(memberId: string): Promise<void> {
-  await itemsPool.query(`DELETE FROM member_credential WHERE member_id=$1`, [memberId]);
+  await dataStores.auth(itemsPool).query(`DELETE FROM member_credential WHERE member_id=$1`, [memberId]);
 }
 
 export async function hasCredential(memberId: string): Promise<boolean> {

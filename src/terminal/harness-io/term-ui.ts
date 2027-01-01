@@ -33,6 +33,9 @@
  *                    거짓이면 단추를 감춘다(codex 엔 그 모드가 없다).
  * · ask              «사람에게 묻는 창이 떠 있나» 를 화면 맨 아래에서 가르는 두 규칙(#6787 — askOnScreen 이 읽는다). null = 미실측 —
  *                    그러면 아무도 «답했다» 고 말하지 않고 훅 보고가 풀릴 때까지 종전대로 «확인 필요» 다.
+ * · loginLost        로그인이 없거나 끊겼을 때 하네스가 화면에 남기는 것(#6999) — error: 쓰던 중에 끊겼을 때 오류 칸의 글 · menu: 로그인이 없을 때
+ *                    시작 화면 대신 뜨는 로그인 고르기의 한 줄. 화면은 이것을 보면 서버에 로그인을 확인해 달라고 하고, 없거나 끊긴 것이
+ *                    맞을 때만 로그인 카드를 세운다(web/session-login-bar.ts). null = 미실측.
  * ⚠ 값은 **실측만** 적는다. 모르면 사고가 나지 않는 쪽(«아무 일도 안 일어난다»)으로 두고 미실측이라고 적는다 —
  *  추측한 true 는 엉뚱한 키를 흘려 다음 화면을 건드린다.
  */
@@ -46,6 +49,7 @@ export interface TermUi {
   pasteBurst: boolean;
   permModes: boolean;
   ask: AskRule | null;
+  loginLost: { error: RegExp; menu: RegExp } | null;
 }
 
 /**
@@ -69,7 +73,7 @@ export function askOnScreen(lines: readonly string[], rule: AskRule | null | und
  *  copyBridge=false — 모르는 앱에 ^C 를 «복사» 라고 보내지 않는다(끄는 키일 수 있다). 드래그는 Shift/⌥ 로 웹이 직접 고른다. */
 export const TERM_UI_UNKNOWN: TermUi = {
   appMouse: false, choiceNeedsEnter: false, pastePlaceholder: false, startDialogRe: null,
-  copyBridge: false, pasteBurst: false, permModes: false, ask: null,
+  copyBridge: false, pasteBurst: false, permModes: false, ask: null, loginLost: null,
 };
 
 /**
@@ -88,6 +92,8 @@ export interface TermUiWire {
   permModes: boolean;
   /** #6787 — 정규식 source 둘(플래그는 받는 쪽도 im). 없으면 화면은 묻는 창을 스스로 판정하지 않는다. */
   ask: { open: string; none: string } | null;
+  /** #6999 — 정규식 source 둘(플래그는 받는 쪽이 i). 없으면 화면은 로그인이 끊긴 것을 읽지 않는다. */
+  loginLost: { error: string; menu: string } | null;
 }
 
 export function termUiWire(t: TermUi): TermUiWire {
@@ -101,5 +107,6 @@ export function termUiWire(t: TermUi): TermUiWire {
     pasteBurst: t.pasteBurst,
     permModes: t.permModes,
     ask: t.ask ? { open: t.ask.open.source, none: t.ask.none.source } : null,
+    loginLost: t.loginLost ? { error: t.loginLost.error.source, menu: t.loginLost.menu.source } : null,
   };
 }

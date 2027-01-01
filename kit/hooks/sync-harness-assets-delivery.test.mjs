@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 받은 판 보고(harness-report 의 assets[].hash)와 받은 목록의 version 기록 사양테스트(A1~A5).
+// 받은 판 보고(harness-report 의 assets[].hash)와 받은 목록의 version 기록 사양테스트(A1~A7).
 //  로컬 스텁 게이트웨이 + 샌드박스 HOME(LIVELY_HOME), 러너를 실제로 돌려 올라온 보고 본문을 본다(네트워크·실 홈 미접촉).
 //  실행: node scripts/run-tests.mjs sync-harness-assets-delivery
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
@@ -73,10 +73,10 @@ function freshHome() {
   reports.length = 0;
   ASSETS = [];
 }
-function sync() {
+function sync(extra = {}) {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [RUNNER, "--harness", "cursor"], {
-      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: HOME, CLAUDECODE: "" },
+      env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: HOME, CLAUDECODE: "", ...extra },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let err = "";
@@ -151,6 +151,42 @@ try {
       try { item = JSON.parse(readFileSync(join(LV, "managed-harness-assets.json"), "utf8"))?.cursor?.[ID]; } catch { item = undefined; }
       const got = item === undefined ? "항목 없음" : "version" in item ? item.version : "키 없음";
       eq(`A5 ${label}`, got, want);
+    }
+  }
+  const clean = { LIVELY_ASSET_SCOPE: "parent", LIVELY_SESSION_ASSET_FILE: "1", ...offlineLivelyEnv() };
+  eq("시험에 부모 세션의 자산 범위를 물려주지 않는다", [clean.LIVELY_ASSET_SCOPE, clean.LIVELY_SESSION_ASSET_FILE], ["", ""]);
+  // A6·A7 — 자격 파일이 사라진 격리 세션에서는 공용 자산을 받지 않는다. 구판의 일반 세션은 계속 받는다.
+  {
+    freshHome();
+    ASSETS = [skill("# 격리 세션\n", "isolated")];
+    const session = { LIVELY_SESSION_ID: "box-test-01234567" };
+    const skipped = await sync({ ...session, LIVELY_SESSION_ASSET_FILE: "1" });
+    eq("A6 격리 세션의 파일 누락 시 공용 자산 갱신 금지", [skipped.status, reports.length, existsSync(cursorSkill)], [0, 0, false]);
+    const normal = await sync(session);
+    eq("A7 구판의 일반 세션은 공용 자산 갱신", [normal.status, reported().hash, existsSync(cursorSkill)], [0, "isolated", true]);
+    // K1·K2 — 구성원의 설정 폴더를 그대로 쓰는 대화는 웍스 스킬을 받고, 폴더를 따로 쓰거나 범위를 읽을 수 없는 대화는 그 폴더를 건드리지 않는다.
+    //  범위는 환경값(직접 실행)과 자격 파일(격리·관리형) 두 길로 온다.
+    const RAW = Symbol("글자 그대로");
+    for (const [label, scope, receives] of [
+      ["범위 없음", undefined, true],
+      ["꼭 실행할 훅만 확인", { sharedHome: true, requiredHooks: ["must"] }, true],
+      ["폴더를 따로 씀", { fileKinds: ["skill"], files: [] }, false],
+      ["참이 아닌 표시", { sharedHome: "true" }, false],
+      ["읽을 수 없는 범위", RAW, false],
+    ]) {
+      for (const way of ["환경값", "자격 파일"]) {
+        freshHome();
+        ASSETS = [skill("# 받을 스킬\n", "delivered")];
+        const env = { ...session };
+        if (way === "환경값") { if (scope !== undefined) env.LIVELY_ASSET_SCOPE = scope === RAW ? "{" : JSON.stringify(scope); }
+        else {
+          mkdirSync(join(LV, "session-tokens"), { recursive: true });
+          writeFileSync(join(LV, "session-tokens", session.LIVELY_SESSION_ID + ".json"),
+            scope === RAW ? "{" : JSON.stringify({ hook: "test-token", mcp: "test-token", at: 1, ...(scope && { assetScope: scope }) }), { mode: 0o600 });
+        }
+        const run = await sync(env);
+        eq(`${receives ? "K1" : "K2"} ${label} · ${way}`, [run.status, reports.length > 0, existsSync(cursorSkill)], [0, receives, receives]);
+      }
     }
   }
   REAL_BEFORE === fingerprint() ? ok("⓪ 실 홈(스킬 폴더·받은 목록) 무접촉") : bad("⓪ 실 홈", "러너가 실 홈의 자산 자리를 건드렸다");

@@ -167,6 +167,8 @@ delete process.env.LIVELY_TOKEN;
 //   실측 2026-08-28: E11 이 `Bearer lvk_…`(실 토큰)로 실패했다. CI 는 깨끗한 env 라 안 잡혔다 —
 //   env 를 읽는 테스트는 **자기가 읽는 변수를 전부** 스크럽해야 한다.
 delete process.env.LIVELY_MCP_TOKEN;
+delete process.env.LIVELY_SESSION_ASSET_FILE;
+delete process.env.LIVELY_ASSET_SCOPE;
 delete process.env.LIVELY_MCP_CONNECTION;   // E37~E39 가 연결 방식의 우선순위를 잰다
 
 const { serveMcpGateway, callTimeoutFor, sessionHeaderValue, sessionInstructions, nestedRunNow } = await import("./lively-mcp-gateway.mjs");
@@ -234,6 +236,8 @@ try {
     check("E27 Claude Code 자식 env(CLAUDE_CODE_SESSION_ID) → claude-", sessionHeaderValue({ CLAUDE_CODE_SESSION_ID: "u1" }) === "claude-u1");
     check("E27 CLAUDE_SESSION_ID 도 계속 읽는다", sessionHeaderValue({ CLAUDE_SESSION_ID: "c1" }) === "claude-c1");
     check("E27 둘 다 있으면 CLAUDE_CODE_SESSION_ID(훅 stdin 과 같은 값)가 이긴다", sessionHeaderValue({ CLAUDE_SESSION_ID: "stale", CLAUDE_CODE_SESSION_ID: "u2" }) === "claude-u2");
+    check("E27 창 안에서 대화가 바뀌었으면 훅이 적은 지금 id 가 env 를 이긴다", sessionHeaderValue({ CLAUDE_CODE_SESSION_ID: "old" }, "now") === "claude-now");
+    check("E27 라이블리 창 · 코덱스에는 적용하지 않는다", sessionHeaderValue({ LIVELY_SESSION_ID: "box-1", CLAUDE_CODE_SESSION_ID: "old" }, "now") === "box-1" && sessionHeaderValue({ LIVELY_HARNESS: "codex", CODEX_THREAD_ID: "t1" }, "now") === "codex-t1");
     check("E27 신원이 없으면 빈 값(헤더를 싣지 않는다)", sessionHeaderValue({ CLAUDE_CODE_SESSION_ID: "  " }) === "");
 
     const keys = ["LIVELY_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"];

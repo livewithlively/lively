@@ -12,36 +12,14 @@
 //   못 읽으면 **모으지 않는 쪽**이다. 그래서 아래 읽기 함수들은 실패를 삼키지 않고 던진다 — 접는 방향은 부르는 쪽이 정한다
 //   (담당 판정 = 그 판정에서 구성원 계정을 모두 건너뜀 · 수집 실행 = 띄우지 않음 · 길 상태 = off/unknown).
 //   순수부(앱 키 대응 · 색인 · SQL 조각)는 org/connect-ai-off.ts.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, withTx } from "../../db/client.js";
 import { tenantSlug } from "../../terminal/catalog.js";
 import { isCollectProvider, type CollectProvider } from "../collect/run-provider.js";
 import { aiOffPairs, aiRouteAppOf, type AiOffRow } from "../connect-ai-off.js";
 
-/**
- * 도구 이름 · 대리 MCP 서버 이름 → 앱 키. http_proxy 프리셋은 `<앱>_` 로, 대리 MCP 도구는 `ext__<서버>__` 로 짓는다
- *  (capabilities/app-tools.ts 의 표와 같은 규약 — 그 파일이 이 표를 쓴다).
- */
-export const APP_TOOL_PREFIX: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  github: ["github_"], gitlab: ["gitlab_", "ext__gitlab__"], slack: ["slack_"], figma: ["figma_"],
-  notion: ["notion_", "ext__notion__"], google: ["google_"], linear: ["ext__linear__", "linear_"],
-  clickup: ["clickup_"], prometheus: ["prom_", "prometheus_"], zotero: ["zotero_"], outlook: ["outlook_"],
-});
-/** 구성원이 끌 수 있는 앱 — 외부 앱 연결 화면에 서는 앱. 그 밖(관리자가 붙인 사내 도구 등)은 이 스위치가 없다. */
-export const TOGGLE_APPS: ReadonlySet<string> = new Set(["github", "gitlab", "slack", "figma", "notion", "google", "linear", "clickup", "zotero", "outlook"]);
-
-/** (순수) 도구 이름 → 앱 키(스위치가 있는 앱만). 모르는 도구면 null — 막지 않는다. */
-export function appOfToolName(name: string): string | null {
-  const n = String(name ?? "");
-  for (const [app, pfx] of Object.entries(APP_TOOL_PREFIX)) {
-    if (TOGGLE_APPS.has(app) && pfx.some((p) => n.startsWith(p))) return app;
-  }
-  return null;
-}
-/** (순수) 대리 MCP 서버 이름 → 앱 키(스위치가 있는 앱만). */
-export function appOfMcpServer(name: string): string | null {
-  const n = String(name ?? "").trim().toLowerCase();
-  return TOGGLE_APPS.has(n) ? n : null;
-}
+import { TOGGLE_APPS } from "../connect-tool-names.js";
+export { APP_TOOL_PREFIX, TOGGLE_APPS, appOfToolName, appOfMcpServer } from "../connect-tool-names.js";
 
 /** 꺼 둔 사람에게 돌려주는 말 — 도구 결과로 AI 가 읽는다. */
 export function toolsOffMessage(app: string): string {
@@ -77,9 +55,9 @@ export async function memberToolsAllowed(memberId: string | null | undefined, ap
 /** 켜고 끈다. 바뀌었으면 true. */
 export async function setMemberTools(memberId: string, app: string, on: boolean): Promise<boolean> {
   const a = String(app).trim().toLowerCase();
-  if (!TOGGLE_APPS.has(a)) throw new Error(`이 앱에는 «내 계정으로 직접 사용» 스위치가 없습니다: ${a}`);
+  if (!TOGGLE_APPS.has(a)) throw new Error(`이 앱에서는 AI가 내 계정으로 직접 쓰는 기능을 켜거나 끌 수 없습니다: ${a}`);
   //  ON CONFLICT 타깃에 tenant_id — 테넌시 층이 PK 를 (tenant_id, …) 로 다시 쓴다(member-ai-connectors 와 같은 규약).
-  const r = await itemsPool.query(
+  const r = await dataStores.connect(itemsPool).query(
     `INSERT INTO member_connect_pref(member_id, app, tools_off, updated_at) VALUES($1,$2,$3,now())
      ON CONFLICT (tenant_id, member_id, app) DO UPDATE SET tools_off = EXCLUDED.tools_off, updated_at = now()
        WHERE member_connect_pref.tools_off IS DISTINCT FROM EXCLUDED.tools_off
@@ -139,7 +117,7 @@ export async function setMemberAiRoute(memberId: string, app: string, provider: 
   if (!isCollectProvider(provider) || !aiRouteAppOf(a, provider)) throw new Error(`이 앱에는 그 AI 계정으로 모으는 길이 없습니다: ${a}`);
   return withTx(async (client) => {
     await lockAiRoutes(client, memberId);
-    const r = await client.query(on
+    const r = await dataStores.connect(client).query(on
       ? `UPDATE member_connect_pref SET ai_off = array_remove(ai_off, $3::text), updated_at = now()
           WHERE member_id=$1 AND app=$2 AND ai_off @> ARRAY[$3::text] RETURNING app`
       : `INSERT INTO member_connect_pref(member_id, app, ai_off, updated_at) VALUES($1,$2,ARRAY[$3::text],now())

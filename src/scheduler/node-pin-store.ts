@@ -1,5 +1,6 @@
 // 노드 지정 잡(#6097) — DB·연결을 읽어 node-pin.ts(순수 판정)에 넘기는 자리와, 노드 수명 사건(공유 해제·삭제) 때의 정리.
 //  판정 규칙 자체는 node-pin.ts 머리말이 정본이다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode, type OrgNode } from "../node/store.js";
@@ -56,7 +57,7 @@ export async function pinFireGate(o: {
  *  ⚠ LIKE 가 아니라 접두 정확 비교 — 잡 id 의 `_` 가 LIKE 와일드카드라 남의 크론 위탁을 잡는다(auth-failure-response 와 같은 규율). */
 async function cancelQueuedOfJobs(jobIds: string[], reason: string): Promise<number> {
   if (!jobIds.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now(), error=COALESCE(error,'') || $2
       WHERE status='queued' AND split_part(requester_session, '#', 1) = ANY($1::text[]) RETURNING id`,
     [jobIds.map((id) => `cron:${id}`), reason]);
@@ -69,7 +70,7 @@ async function cancelQueuedOfJobs(jobIds: string[], reason: string): Promise<num
  *  · 꺼진 잡의 대기 위탁도 걷는다. 소유자가 다시 켜면(규칙 1) 이어진다.
  */
 export async function disablePinnedJobsOnUnshare(nodeId: string, owner: string | null): Promise<string[]> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET enabled=false, updated_at=now()
       WHERE action = ANY($1::text[]) AND btrim(params->>'node') = $2 AND enabled
         AND (
@@ -90,12 +91,12 @@ export async function disablePinnedJobsOnUnshare(nodeId: string, owner: string |
  *  옛 잡이 되살아난다.
  */
 export async function cleanupJobsOfDeletedNode(nodeId: string): Promise<{ deleted: string[]; disabled: string[]; canceledTasks: number }> {
-  const del = await itemsPool.query(
+  const del = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_cron WHERE action = 'node_action' AND btrim(params->>'node') = $1 RETURNING id`, [nodeId]);
-  const dis = await itemsPool.query(
+  const dis = await dataStores.agents(itemsPool).query(
     `UPDATE org_cron SET enabled=false, updated_at=now()
       WHERE action = 'agent_headless' AND btrim(params->>'node') = $1 AND enabled RETURNING id`, [nodeId]);
-  const t = await itemsPool.query(
+  const t = await dataStores.agents(itemsPool).query(
     `UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now(), error=COALESCE(error,'') || $2
       WHERE status='queued' AND node_pref = $1 RETURNING id`, [nodeId, " · 노드가 삭제돼 대기 위탁을 취소(#6097)"]);
   const out = {

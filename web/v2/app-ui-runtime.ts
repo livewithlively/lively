@@ -45,7 +45,7 @@
 //                                                바닥에 붙인 단추와 스크롤의 끝을 그만큼 올리면 가려지지 않는다.
 //    await lively.me()                       → { member:{ id, name, email, face }, workspace:{ slug }, app:{ id, variant }, session } — 보는 사람(#4482).
 //                                                도구 선언 없이 쓴다. session 은 세션에 붙은 앱 칸에서 연 화면만(새 탭 · 폰은 늘 null).
-//    await lively.people()                   → [{ id, name, image, char, color, kind? }] — 워크스페이스의 얼굴 명부(#5918). 워크스페이스가 그리는
+//    await lively.people()                   → [{ id, name, image, char, color, kind?, active? }] — 워크스페이스의 얼굴 명부(#5918). 워크스페이스가 그리는
 //                                                얼굴과 **같은 값**이다: image(사진 data URL)가 있으면 그것을, 없으면 char(글자)를 color(배경색) 위에
 //                                                동그라미로. 앱이 제 색 목록 · 이름 해시로 얼굴을 짓지 않는다(도구 선언 없이 쓴다). me().member.face 도 같은 꼴.
 //    lively.onPeopleChange(function (people) { … }) → 누가 프로필(이름 · 사진 · 글자 · 색)을 고쳤다 — 새 명부가 온다. 그 자리에서 다시 칠한다.
@@ -261,12 +261,12 @@ export const APP_RUNTIME_JS = `
     e.stopPropagation();
     parent.postMessage({ jsonrpc: '2.0', method: 'ui/omniOpen', params: {} }, '*');
   }, true);
-  // #6565 아이폰 앱의 웹뷰는 <a download> 를 받아 주지 않는다 — 앱이 만든 파일을 호스트에 넘기면 셸이 iOS 공유 창으로 저장한다(ui/saveFile).
+  // 휴대폰 앱의 웹뷰는 <a download> 를 받아 주지 않는다. 앱이 만든 파일을 호스트에 넘기면 셸이 저장한다(ui/saveFile).
   //  앱이 할 일은 없다(평소대로 a.download 를 누르면 된다). 문서에 붙이지 않고 누르는 것(a.click() · dispatchEvent — 파일 저장 라이브러리들)은
   //  click 이 문서에 오지 않아 그 함수에서 받는다. 이 화면의 CSP 로는 blob 주소를 fetch 할 수 없어 만든 파일을 주소로 기억해 둔다(거두면 잊는다).
-  //  판정은 web/lib/phone-save.ts isIosApp 과 같다. 다른 브라우저에서는 아무 함수도 바꾸지 않는다.
+  //  판정은 web/lib/phone-save.ts isPhoneApp 과 같다. 다른 브라우저에서는 아무 함수도 바꾸지 않는다.
   var UA = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
-  if (!alone && /LivelyMobile[/]/.test(UA) && !/Android/.test(UA)) {
+  if (!alone && /LivelyMobile[/]/.test(UA)) {
     var made = {}, mkUrl = URL.createObjectURL, rmUrl = URL.revokeObjectURL, A = HTMLAnchorElement.prototype, aClick = A.click, aSend = A.dispatchEvent;
     URL.createObjectURL = function (o) { var u = mkUrl.call(URL, o); if (o instanceof Blob) made[u] = o; return u; };
     URL.revokeObjectURL = function (u) { delete made[u]; return rmUrl.call(URL, u); };

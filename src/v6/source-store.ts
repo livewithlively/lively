@@ -1,9 +1,11 @@
 // v6 source(자료) 데이터 접근 — #290. raw 입력(이메일·슬랙·회의 전사록/minutes·외부 미러)의 집.
 //  ★지식(knowledge)과 별도 테이블 = recall(knowledge_search)이 자료를 자동 미포함(읽기경로 무수정).
 //  증류물(지식)은 knowledge_source(knowledge-store.ts)로 인용 — 카파시 source→wiki citation 모델.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
-import { q, one } from "../db/client.js";
-import { auditOrgContent, type WriteCtx, restoreSnapshot } from "./content-audit.js";
+import { q, one, withTx } from "../db/client.js";
+import { preserveDeletion, restoreOwned } from "../apps/recovery.js";
+import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 import { effectiveViewer, hiddenProjects, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
 import { readScopeFor, sourceKindsSql } from "./read-scope.js";   // #5100 앱 맥락 범위
@@ -14,11 +16,15 @@ import { parseQueryTerms, termPatterns } from "./query-terms.js";   // #4530 검
 // 자료 1건의 가시성 술어(#1291) — 's' 별칭 기준. 지식(knowledgeVisSql)과 같은 모양이되 **컨테이너 참조 grant 가 없다**:
 //  자료는 프로젝트가 아니라 외부 원본(슬랙·노션·전사록)에서 들어오므로 리스트에 매달 자연스러운 좌표가 없다.
 //  → 대상 지정은 멤버·팀 직접 grant(source_member)뿐. 기본값은 'open' 이라 아무도 안 잠근 조직에선 항상 통과한다.
-export const sourceVisSql = (p: number) => `(s.visibility IS DISTINCT FROM 'members'
+// 매개변수 또는 의견 행에 저장된 작성자다. 요청의 문자열을 SQL에 직접 넣지 않는다.
+export function sourceVisSql(p: number | "f.actor"): string {
+  const member = p === "f.actor" ? "f.actor" : "$" + p;
+  return `(s.visibility IS DISTINCT FROM 'members'
   OR EXISTS(SELECT 1 FROM source_member sm WHERE sm.source_id=s.id
-             AND ((sm.subject_kind='member' AND sm.member_id=$${p})
+             AND ((sm.subject_kind='member' AND sm.member_id=${member})
                OR (sm.subject_kind='team' AND EXISTS(SELECT 1 FROM team_member tm
-                     WHERE tm.team_id::text=sm.member_id AND tm.member_id=$${p})))))`;
+                     WHERE tm.team_id::text=sm.member_id AND tm.member_id=${member})))))`;
+}
 
 /** 이 뷰어로 자료를 필터해야 하나 — 필터가 필요 없으면 null(축 꺼짐·특권·긴급열람 전체 스코프).
  *  자기 Params 를 쓰는 쿼리 빌더(증류 인박스)가 **동기로** 술어를 끼워 넣을 수 있게 판정만 분리한 것이다. */
@@ -487,7 +493,7 @@ export async function upsertSource(
   if (input.id) {
     const before = await one(itemsPool, `SELECT ${S_SEL} FROM source s WHERE s.id=$1`, [input.id]);
     if (!before) throw new Error(`자료 #${input.id} 없음`);
-    const after = await one(itemsPool,
+    const after = await one(dataStores.brain(itemsPool),
       `UPDATE source SET title=COALESCE($2,title), body_md=COALESCE($3,body_md), kind=COALESCE($4,kind),
          provenance=COALESCE($5,provenance), occurred_at=COALESCE($6,occurred_at), author=COALESCE($7,author),
          updated_at=now(), updated_by=$8 WHERE id=$1 RETURNING ${S_COLS}`,
@@ -496,35 +502,39 @@ export async function upsertSource(
     await auditSource(String(input.id), "update", before, after, ctx);
     return after as SourceRow;
   }
-  const after = await one(itemsPool,
-    `INSERT INTO source(name, kind, title, body_md, provenance, external_system, external_instance, external_id, external_url, occurred_at, author, updated_by)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${S_COLS}`,
-    [input.name ?? null, input.kind ?? "other", input.title ?? null, input.body_md ?? "", input.provenance ?? "observed",
-      input.external_system ?? null, input.external_instance ?? null, input.external_id ?? null, input.external_url ?? null,
-      input.occurred_at ?? null, input.author ?? null, ctx?.actor ?? null]);
-  await auditSource(String((after as SourceRow).id), "insert", null, after, ctx);
-  return after as SourceRow;
+  const insert=async(db:import("../db/client.js").Db) => {
+    const after = await one(dataStores.brain(db),
+      `INSERT INTO source(name, kind, title, body_md, provenance, external_system, external_instance, external_id, external_url, occurred_at, author, updated_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${S_COLS}`,
+      [input.name ?? null, input.kind ?? "other", input.title ?? null, input.body_md ?? "", input.provenance ?? "observed",
+        input.external_system ?? null, input.external_instance ?? null, input.external_id ?? null, input.external_url ?? null,
+        input.occurred_at ?? null, input.author ?? null, ctx?.actor ?? null]);
+    const id=(after as SourceRow).id;
+    await auditOrgContent("source",String(id),"insert",null,after,ctx,undefined,db);
+    const eventId=ctx?.origin
+      ? await (await import("../apps/product-events.js")).stageSourceCollected(db,Number(id),ctx.origin) : undefined;
+    return { row:after as SourceRow,eventId };
+  };
+  const {row,eventId}=ctx?.origin ? await withTx(insert) : await insert(itemsPool);
+  if (eventId) await (await import("../apps/product-outbox.js")).flushProductEvent(eventId);
+  return row;
 }
 
-// 삭제 — 감사 스냅샷(before)에 전문 보존. knowledge_source 는 FK CASCADE 로 동반 정리(인용만 끊김, 지식은 생존).
 export async function deleteSource(id: number, ctx?: WriteCtx): Promise<SourceRow> {
-  const before = await one(itemsPool, `SELECT ${S_SEL} FROM source s WHERE s.id=$1`, [id]);
-  if (!before) throw new Error(`자료 #${id} 없음`);
-  await itemsPool.query(`DELETE FROM source WHERE id=$1`, [id]);
-  await auditSource(String(id), "delete", before, null, ctx);
-  return before as SourceRow;
+  return withTx(async db=>{
+    const before=await one(db,`SELECT ${S_SEL} FROM source s WHERE s.id=$1 FOR UPDATE`,[id]);
+    if(!before) throw new Error(`자료 #${id} 없음`);
+    await preserveDeletion(db,"source",String(id),before,ctx);
+    await dataStores.brain(db).query("DELETE FROM source WHERE id=$1",[id]);
+    return before as SourceRow;
+  });
 }
 
-// 복원(#3778) — 마지막 delete 의 before 스냅샷(전문 1행)을 원래 id 로 재적재한다. knowledge/project/category 복원과 같은 골격.
-//  knowledge_source(인용)·source_member(공개범위 grant)는 삭제 때 CASCADE 됐으므로 돌아오지 않는다(자료 본체만) — 화면이 그 사실을 말한다.
-//  ⚠ 커넥터가 그새 같은 원본을 다시 들여왔으면(외부 좌표 유니크) 재적재가 충돌한다 — 그건 «이미 돌아와 있다»는 뜻이라 그대로 알린다.
 export async function restoreSource(before: Record<string, unknown>, ctx?: WriteCtx): Promise<SourceRow> {
-  let after: SourceRow;
-  try { after = await restoreSnapshot<SourceRow>("source", S_COLS, "id", before); }
-  catch (e) {
-    if ((e as { code?: string })?.code === "23505") throw new Error("같은 원본의 자료가 이미 다시 들어와 있어요 — 되살릴 필요가 없습니다");
+  try {
+    return await withTx(db=>restoreOwned<SourceRow>(db,"source",String(before.id),S_COLS,before,ctx));
+  } catch(e) {
+    if ((e as {code?:string}).code==="23505") throw new Error("같은 자료나 연결이 이미 있습니다. 원본과 연결을 확인해 주세요.");
     throw e;
   }
-  await auditSource(String(after.id), "restore", null, after, ctx);
-  return after;
 }

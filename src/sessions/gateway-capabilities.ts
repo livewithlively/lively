@@ -30,7 +30,29 @@ import type { SessionHostTargetWhy } from "../node/self-node.js";               
 //  아무것도 더 끌어오지 않는다. 그 불변식(잎의 순수함)은 exec-topology-single-source 시험 S3 가 지킨다.
 import { onNode } from "../exec-topology.js";
 
+// 만들기 중 복원은 이미 있던 붙임과 이번에 추가한 붙임을 섞어 지우면 안 된다.
+// 앱과 에이전트가 각각 실제로 추가한 행을 되돌리는 함수만 이 호출에 묶는다.
+export type UndoSessionCarry = () => Promise<void>;
+type CarryLinks = (fromId: string, toId: string, undo: UndoSessionCarry[]) => Promise<number>;
+export interface SessionCarry { count: number; rollback: UndoSessionCarry }
+export async function stageSessionCarry(from: string, to: string, apps: CarryLinks, agents?: CarryLinks): Promise<SessionCarry> {
+  const undo: UndoSessionCarry[] = [];
+  const appCount = await apps(from, to, undo);
+  const agentCount = agents ? await agents(from, to, undo).catch(() => 0) : 0;
+  return {
+    count: appCount + agentCount,
+    rollback: async () => { await Promise.all(undo.map(remove => remove())); },
+  };
+}
+
 export interface GatewayCapabilities {
+  sessionAssets?: {
+    /** 실행기의 재시작 복구 기록을 보호하는 중앙 저장소. 네이티브 노드는 사용자 홈을 쓴다. */
+    controlRoot: () => string;
+    resume: (sessionId: string, owner: string, harness: string, targetId?: string) => Promise<import("../agent-runtime/session-asset-plan.js").SessionAssetScope | undefined>;
+    end: (sessionId: string, runId?: string) => Promise<void>;
+    prepareEnd?: typeof import("../agent-runtime/session-termination.js").prepareSessionTermination;
+  };
   /** 멤버의 등록 git 자격을 그 홈에 반영한다(세션 시작 경로). DB 를 탄다 → 게이트웨이 전용.
    *  #3668 T2 — 첫 인자는 실행 자리다(`{osUser, sessionId}` 면 `git config` 가 그 세션 컨테이너에서 돈다). */
   materializeMemberGit?: (at: ExecAt, memberId: string, opts?: { evenIfEmpty?: boolean }) => Promise<void>;
@@ -105,9 +127,9 @@ export interface GatewayCapabilities {
    */
   sessionAppFolders?: {
     listFor: (sessionId: string) => Promise<string[]>;
-    carry: (fromId: string, toId: string) => Promise<number>;
-    /** 승계한 뒤 만들기가 실패했을 때 — 한 번도 안 뜬 그 id 의 붙은 앱 기록을 지운다. */
-    drop: (sessionId: string) => Promise<number>;
+    carry: (fromId: string, toId: string) => Promise<SessionCarry>;
+    /** 새 번호의 행이 선 뒤, 담당을 직접 고르지 않은 옛 대화를 맡던 담당을 적는다. carry 는 행이 서기 전에 불려 적을 자리가 없다. */
+    carryHeld: (fromId: string, toId: string) => Promise<void>;
     /** 만든 직후 — 확보 응답의 앱 폴더 결과를 남기고(#4786 — 못 읽은 목록은 undefined), 실은 목록과 지금 목록이 다르면 한 번 더 맞춘다(기다리지 않는다). */
     afterCreate: (sessionId: string, sent: readonly string[] | undefined, madeApps?: unknown, ensureStartedAt?: number) => void;
   };
@@ -123,10 +145,12 @@ export interface GatewayCapabilities {
    *  노드 에이전트에는 등록이 없어 undefined 다 — 사람 컴퓨터의 세션은 크레딧을 쓰지 않는다.
    */
   assertCloudCompute?: () => Promise<void>;
+  /** 매니지드 코덱스가 회수 때 보관한 색인을 새 컨테이너에 복원한다. */
+  restoreCodexCache?: (osUser: string, sessionId: string, conversation: string) => Promise<boolean>;
 }
 
 /** 선언된 능력 이름 — 배선 가드가 이 목록으로 index.ts 를 검사한다(추가하면 가드가 자동으로 요구한다). */
-export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "memberAiConnectorsPolicy", "assertCloudCompute"] as const;
+export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecret", "leaseGitSecretForNode", "memberHasSessionSecrets", "kitSeedDeps", "mintAppToken", "materializeAppAssets", "harnessSeat", "outboxHost", "assertSessionCwdVisible", "sessionAppFolders", "sessionAssets", "memberAiConnectorsPolicy", "assertCloudCompute", "restoreCodexCache"] as const;
 
 const caps: GatewayCapabilities = {};
 

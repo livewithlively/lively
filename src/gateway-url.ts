@@ -41,6 +41,17 @@ export async function gatewayUrl(): Promise<string | null> {
   return safe(process.env.PUBLIC_URL);
 }
 
+/**
+ * 이 게이트웨이와 같은 컴퓨터에서 도는 판이 보고할 주소. fixed = 배포로 게이트웨이의 포트가 바뀌어도 그대로인 진입점(exec-topology.agentJobsPort).
+ *  진입점을 두지 않고 다른 포트로 띄운 설치에서는 거기에 우리가 없다 — 그때는 이 게이트웨이가 듣는 포트다.
+ */
+export async function loopbackUrl(fixed: number, own = Number(process.env.PORT ?? 8080), waitMs = 2_000): Promise<string> {
+  const at = (port: number): string => `http://127.0.0.1:${port}`;
+  if (fixed === own) return at(own);
+  const ours = await fetch(`${at(fixed)}/healthz`, { signal: AbortSignal.timeout(waitMs) }).then(async (r) => r.ok && ((await r.json()) as { ok?: unknown } | null)?.ok === true).catch(() => false);
+  return at(ours ? fixed : own);
+}
+
 // 요청 맥락까지 동원해 확정 — 웹/REST 경로용. org 프로필·PUBLIC_URL 이 비어 있을 때만 헤더를 본다.
 export async function gatewayUrlForRequest(req: express.Request): Promise<string | null> {
   const known = await gatewayUrl();

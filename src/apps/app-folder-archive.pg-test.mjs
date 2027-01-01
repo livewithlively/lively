@@ -321,7 +321,7 @@ try {
   await install("ef-remove");
   const i3r = await errOf(call("app_folder_restore", { name: halted }, admin));
   chk("I3c 지우다 멈춘 보관(기간 안)은 되돌리지 않는다(409) — 같은 id 의 앱이 있고 앱 폴더가 비었어도 · 보관 그대로",
-    !!i3h?.kept?.some((k) => k.name === halted) && i3r?.status === 409 && /지우다 멈춘/.test(i3r?.message ?? "") && has(`${halted}/keep/k.txt`) && !has("ef-remove/keep"),
+    !!i3h?.kept?.some((k) => k.name === halted) && i3r?.status === 409 && /지우는 도중에 멈춰/.test(i3r?.message ?? "") && has(`${halted}/keep/k.txt`) && !has("ef-remove/keep"),
     JSON.stringify({ kept: i3h?.kept, status: i3r?.status, msg: i3r?.message }));
 
   // ── I2 비우기 ──

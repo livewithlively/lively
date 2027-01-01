@@ -16,6 +16,7 @@
 // ⚠ 그래서 어느 쪽으로도 **단언하면 틀린다**: "되돌릴 수 없다"도 거짓이고, "대화록은 항상 남는다"도
 //  조직이 세션 공유를 안 켰거나 그 하네스가 캡처 대상이 아니면(관리탭 [세션 공유]의 하네스 목록 — 기본 claude·codex) 거짓이다. 확인창을 그리기
 //  직전에 서버에 정책을 물어(sessionLogPolicy) 그 조직·그 세션에서 참인 문장만 쓴다.
+import { sayInto } from './lib/say.js';
 import { api, el, toast } from './core.js';
 // ⚠ confirmDialog 는 **정의처(ui-primitives)에서 직접** 가져온다 — admin.ts 배럴을 거치면 이 leaf 가
 //  페이지 모듈을 역방향으로 끌어와 순환이 된다(admin-collector-presets.ts 와 같은 이유).
@@ -182,7 +183,6 @@ export async function confirmSessionPurgeLocal(opts: { title: string }): Promise
   return confirmDialog({
     title: opts.title, danger: true, confirmText: '완전 삭제', cancelText: '취소',
     message: '이 세션이 목록에서 완전히 사라지고, [되살리기]로는 다시 열 수 없습니다.',
-    note: '작업 폴더·파일·커밋은 그대로 남습니다. 이 세션은 중앙 대화 기록이 없어 지울 기록도 없습니다.',
   });
 }
 
@@ -353,7 +353,7 @@ export async function trashProjectsFlow(list: Array<{ id: number; name?: string 
 }
 
 // ── 보관(reclaim=1) ── tmux 만 내리고 desired-state 는 남긴다. 잃는 것은 **돌던 실행뿐**이고,
-//  설정·대화 좌표가 DB 에 남아 [되살리기](POST …/restore)가 --resume 으로 그 대화를 이어 붙인다.
+//  설정·대화 좌표가 DB 에 남아 [이어서 열기](POST …/restore)가 --resume 으로 그 대화를 이어 붙인다.
 //  그래서 이 약속만은 조직의 세션공유 설정과 무관하게 참이다(중앙 기록이 아니라 desired-state + 로컬 대화록에 기댄다).
 export async function confirmSessionArchive(opts: { title: string; working: boolean }): Promise<boolean> {
   return confirmDialog({
@@ -361,7 +361,7 @@ export async function confirmSessionArchive(opts: { title: string; working: bool
     message: opts.working ? '지금 실행 중인 작업은 바로 멈춥니다.' : '실행 중인 터미널을 끕니다.',
     lines: [
       '설정과 대화는 그대로 남습니다.',
-      '[보관한 세션]에서 [되살리기]를 누르면 그 대화를 계속할 수 있습니다.',
+      '[에이전트]의 [지난 세션]에서 [이어서 열기]를 누르면 대화를 계속할 수 있습니다.',
     ],
   });
 }
@@ -387,33 +387,24 @@ export function sessionLogLink(text?: string): HTMLElement {
 //  · '종료'·'지우기' 는 **대화록을 건드리지 않는다**(그게 위 문구들의 핵심 약속이다).
 //  · 이건 그 대화록 자체를 지운다 — 그래서 위 keepNote 를 재사용하면 정반대를 말하게 된다. 문구를 따로 짠다.
 //
-//  ── P2: 범위를 사람이 고른다 ──
-//  종전엔 "이 세션이 만든 지식·프로젝트는 그대로 남아요 — 필요하면 각각 따로 지우세요"라고 **숙제를 떠넘겼다**.
-//  원준 지적(2026-08-23): *"무슨 필요하면 각각 따로 지우라고 하냐... 지워지는 범위를 사용자가 체크해서 고르고
-//  그거까지 제대로 삭제가 되는 기능이 필요함."* 그래서 확인창이 먼저 **이 세션이 남긴 것**을 조회해 보여주고,
-//  고른 것만 함께 정리한다. 기본값은 **대화 기록만** — 무턱대고 지식·프로젝트를 지우지 않는다.
-//  고친 지식은 지우지 않고 **세션 직전 판으로 되돌린다**(세션 전에도 있던 남의 것이므로).
+// 지식은 세션과 별도로 관리한다. 예전 서버에서 받은 지식 및 연결 자료도 선택지에서 뺀다.
 export interface Footprint {
   tmux_session_id: string | null;
-  knowledge_created: Array<{ name: string; title: string | null; touched_after?: boolean; others_during?: boolean }>;
-  knowledge_edited: Array<{ name: string; title: string | null; touched_after?: boolean; others_during?: boolean }>;
   projects: Array<{ id: number; name: string; created_here: boolean; touched_after?: boolean; other_sessions?: number }>;
   sources: Array<{ id: number; title: string | null; kind: string | null; linked?: boolean }>;
   tasks: Array<{ id: number; name: string; project_name: string | null }>;         // #1850 P4 — 살아남는 프로젝트 안에 만든 작업
-  categories: Array<{ id: number; key: string; name: string | null }>;             // #1850 P4 — 이 세션의 지식만 담은 분류
+  categories: Array<{ id: number; key: string; name: string | null }>;             // #1850 P4 — 빈 분류
   activities: number;
 }
-export interface PurgeChoice { log: boolean; knowledge: string[]; revert: string[]; projects: number[]; sources: number[]; tasks: number[]; categories: number[]; activities: boolean }
+export interface PurgeChoice { log: boolean; projects: number[]; sources: number[]; tasks: number[]; categories: number[]; activities: boolean }
 
 export async function fetchFootprint(sid: string, node: string): Promise<Footprint | null> {
   try {
     const d: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/footprint?node=${encodeURIComponent(node || '')}`);
     return {
       tmux_session_id: d?.tmux_session_id ?? null,
-      knowledge_created: Array.isArray(d?.knowledge_created) ? d.knowledge_created : [],
-      knowledge_edited: Array.isArray(d?.knowledge_edited) ? d.knowledge_edited : [],
       projects: Array.isArray(d?.projects) ? d.projects : [],
-      sources: Array.isArray(d?.sources) ? d.sources : [],
+      sources: Array.isArray(d?.sources) ? d.sources.filter((x: { linked?: boolean }) => x.linked === false) : [],
       tasks: Array.isArray(d?.tasks) ? d.tasks : [],
       categories: Array.isArray(d?.categories) ? d.categories : [],
       activities: Number(d?.activities) || 0,
@@ -425,42 +416,25 @@ export async function fetchFootprint(sid: string, node: string): Promise<Footpri
 function checkRow(id: string, label: string, names: string[], hint?: string): { el: HTMLElement; box: HTMLInputElement } {
   const box = el('input', { type: 'checkbox', id }) as HTMLInputElement;
   const kids: any[] = [el('span', { class: 'n', text: label })];
-  if (hint) kids.push(el('span', { class: 'h', text: hint }));
-  // ⚠ 제목을 그대로 이어 붙이면 안 된다 — 우리 지식 제목은 200자짜리도 있어서(실측) 확인창이 글자 벽이 된다.
+  // ⚠ 제목을 그대로 이어 붙이면 안 된다 — 제목은 200자짜리도 있어서(실측) 확인창이 글자 벽이 된다.
   //  무엇이 사라지는지 알아볼 만큼만 보이면 된다: 한 줄에 하나씩, 42자에서 자른다.
-  for (const n of names.slice(0, 5)) kids.push(el('span', { class: 'l', text: '· ' + (n.length > 42 ? n.slice(0, 42) + '…' : n) }));
-  if (names.length > 5) kids.push(el('span', { class: 'l', text: `· 외 ${names.length - 5}건` }));
+  for (const n of names.slice(0, 5)) kids.push(el('span', { class: 'l', title: n, text: n.length > 42 ? n.slice(0, 42) + '…' : n }));
+  if (names.length > 5) kids.push(el('span', { class: 'l', text: `외 ${names.length - 5}건` }));
+  if (hint) kids.push(el('span', { class: 'h', text: hint }));
   return { el: el('label', { class: 'sess-purge-row', for: id }, box, el('span', { class: 'b' }, ...kids)), box };
 }
 
-// ── 결과물까지 함께 (원준 결정 2026-08-24) ──
-//  "보관할 거면 아카이브로 보낼 거다. 휴지통으로 보내고 지우는 건 이 세션이 맘에 안 들 때니까 결과도 되돌려야 한다."
-//  → 완전 삭제 창은 이 세션이 남긴 것(만든 지식·고친 지식·만든 프로젝트·자료·작업 기록)을 **기본 체크**로 보여 주고,
-//    사람이 풀어서 남긴다. 규칙 B: **그 뒤에 남이 손댄 것은 고를 수 없다** — "남는 것"으로 이유와 함께 보여 준다.
-//  세션 하나를 버리며 남의 작업을 날릴 수는 없다(서버도 같은 판정으로 한 번 더 거른다).
 export type FpItem = { key: string; label: string; sub?: string };
-export type FpGroup = { kind: 'kc' | 'ke' | 'pj' | 'src' | 'tk' | 'ct' | 'ac'; title: string; hint?: string; items: FpItem[]; count: number };
+export type FpGroup = { kind: 'pj' | 'src' | 'tk' | 'ct' | 'ac'; title: string; hint?: string; items: FpItem[]; count: number };
 export type FpKeep = { label: string; why: string };
 
 // 발자국을 '고를 수 있는 묶음'과 '남는 것'으로 가른다 — 단일·일괄 확인창이 같은 판정을 쓴다.
 export function splitFootprint(fps: Footprint[]): { groups: FpGroup[]; keep: FpKeep[] } {
-  const kc: FpItem[] = [], ke: FpItem[] = [], pj: FpItem[] = [], src: FpItem[] = [], tk: FpItem[] = [], ct: FpItem[] = [];
+  const pj: FpItem[] = [], src: FpItem[] = [], tk: FpItem[] = [], ct: FpItem[] = [];
   const keep: FpKeep[] = [];
   let acts = 0;
   const seen = new Set<string>();
   for (const fp of fps) {
-    for (const k of fp.knowledge_created) {
-      const key = 'k:' + k.name; if (seen.has(key)) continue; seen.add(key);
-      if (k.touched_after) keep.push({ label: k.title || k.name, why: '이 세션이 끝난 뒤에 수정된 문서라 지우지 않습니다' });
-      else if (k.others_during) keep.push({ label: k.title || k.name, why: '이 세션이 실행되는 동안 다른 사람도 고친 문서라 지우지 않습니다' });
-      else kc.push({ key: k.name, label: k.title || k.name });
-    }
-    for (const k of fp.knowledge_edited) {
-      const key = 'k:' + k.name; if (seen.has(key)) continue; seen.add(key);
-      if (k.touched_after) keep.push({ label: k.title || k.name, why: '이 세션이 끝난 뒤에 또 수정된 문서라 되돌리지 않습니다' });
-      else if (k.others_during) keep.push({ label: k.title || k.name, why: '이 세션이 실행되는 동안 다른 사람도 고친 문서라 되돌리지 않습니다' });
-      else ke.push({ key: k.name, label: k.title || k.name });
-    }
     for (const t of fp.tasks || []) {
       const key = 't:' + t.id; if (seen.has(key)) continue; seen.add(key);
       tk.push({ key: String(t.id), label: t.name + (t.project_name ? ` (${t.project_name})` : '') });
@@ -483,69 +457,59 @@ export function splitFootprint(fps: Footprint[]): { groups: FpGroup[]; keep: FpK
     acts += fp.activities || 0;
   }
   const groups: FpGroup[] = [];
-  if (kc.length) groups.push({ kind: 'kc', title: `만든 지식 ${kc.length}건 지우기`, items: kc, count: kc.length });
-  if (ke.length) groups.push({ kind: 'ke', title: `고친 지식 ${ke.length}건 이 세션 전 내용으로 되돌리기`, items: ke, count: ke.length });
-  if (pj.length) groups.push({ kind: 'pj', title: `만든 프로젝트 ${pj.length}건 지우기`, hint: '그 안의 작업·첨부·폴더도 함께', items: pj, count: pj.length });
-  // 자료는 세션이 '만든' 것이 아니다 — 올렸거나 수집된 원본이 이 세션의 지식에 붙어 있는 것이다(원준 지적). 붙어 있는 관계로 말한다.
-  //  지식에 붙은 자료는 **그 지식을 지울 때만** 함께 지워진다(서버도 같은 규칙) — 인용만 남고 근거가 사라지는 일이 없게.
-  if (src.length) groups.push({ kind: 'src', title: `원본 자료 ${src.length}건 지우기`, hint: '지식에 연결된 자료는 그 지식을 지울 때만 함께 지웁니다', items: src, count: src.length });
-  if (tk.length) groups.push({ kind: 'tk', title: `만든 태스크 ${tk.length}건 지우기`, hint: '남는 프로젝트 안에 이 세션이 만든 작업입니다', items: tk, count: tk.length });
-  if (ct.length) groups.push({ kind: 'ct', title: `만든 분류 ${ct.length}건 지우기`, hint: '이 세션의 지식만 들어 있는 분류입니다', items: ct, count: ct.length });
-  if (acts) groups.push({ kind: 'ac', title: `작업 기록 ${acts}건 지우기`, items: [], count: acts });
+  if (pj.length) groups.push({ kind: 'pj', title: `프로젝트 ${pj.length}건`, hint: '프로젝트를 지우면 작업, 첨부 파일, 폴더도 삭제됩니다.', items: pj, count: pj.length });
+  if (src.length) groups.push({ kind: 'src', title: `원본 자료 ${src.length}건`, items: src, count: src.length });
+  if (tk.length) groups.push({ kind: 'tk', title: `태스크 ${tk.length}건`, hint: '남는 프로젝트 안에 이 세션이 만든 작업입니다.', items: tk, count: tk.length });
+  if (ct.length) groups.push({ kind: 'ct', title: `빈 분류 ${ct.length}건`, items: ct, count: ct.length });
+  if (acts) groups.push({ kind: 'ac', title: `작업 기록 ${acts}건`, items: [], count: acts });
   return { groups, keep };
 }
 
 // 확인창 한 판 — 단일·일괄이 같은 모양. 돌려주는 것은 kind 별 on/off (이름 목록은 호출자가 fp 로 다시 푼다).
 async function purgeDialog(opts: {
-  title: string; message: string; lines?: string[]; groups: FpGroup[]; keep: FpKeep[]; noFootprint?: boolean; kept: string[];
+  title: string; message: string; clearedMessage?: string; lines?: string[];
+  groups: FpGroup[]; keep: FpKeep[]; noFootprint?: boolean;
 }): Promise<Set<string> | null> {
-  const boxes: { kind: string; box: HTMLInputElement }[] = [];
   const rows: HTMLElement[] = [];
-  if (opts.groups.length) {
-    rows.push(el('p', { class: 'sess-purge-h' },
-      el('span', { text: '함께 지울 것' }),
-      el('span', { class: 'sub', text: '체크를 해제하면 그 항목은 지우지 않습니다' })));
-    for (const g of opts.groups) {
-      const r = checkRow('pg-' + g.kind, g.title, g.items.map((i) => i.label), g.hint);
-      r.box.checked = true;                                 // 기본 체크(원준 결정 ②) — "버린다 = 결과도 버린다"
-      rows.push(r.el); boxes.push({ kind: g.kind, box: r.box });
+  const multiple = opts.groups.length > 1;
+  const boxes = opts.groups.map(g => {
+    const title = multiple ? g.title : g.title + '도 함께 지우기';
+    const row = checkRow('pg-' + g.kind, title, g.items.map(i => i.label), g.hint);
+    row.box.checked = true;
+    rows.push(row.el);
+    return { kind: g.kind, box: row.box };
+  });
+  const clear = multiple ? el('button', { class: 'btn-text', type: 'button', text: '전체 해제' }) : null;
+  const update = () => {
+    const empty = !boxes.some(b => b.box.checked);
+    if (clear) clear.disabled = empty;
+    // 일괄 삭제에는 필수로 지울 프로젝트나 세션이 있으므로 안내를 바꾸지 않는다.
+    if (!opts.clearedMessage) return;
+    const message = boxes[0].box.closest('.ov-confirm')?.querySelector('.ov-confirm-msg');
+    if (message) {
+      message.setAttribute('aria-live', 'polite');
+      sayInto(message, empty ? opts.clearedMessage : opts.message);
     }
-    // 한 번에 전부 풀기 — 체크를 하나씩 풀지 않아도 "세션만 지우기"로 갈 수 있게.
-    const only = el('button', { class: 'btn-text sess-purge-only', type: 'button', text: '결과물은 남기고 대화 기록만 지우기' });
-    only.addEventListener('click', () => { for (const b of boxes) { b.box.checked = false; b.box.dispatchEvent(new Event('change')); } });
-    rows.push(only);
-  } else if (opts.noFootprint) {
-    // 다리(대화 uuid ↔ tmux 세션)가 없으면 작업 기록을 **찾을 수 없다**. 없다고 단언하지 않는다.
-    rows.push(el('p', { class: 'sess-purge-h' },
-      el('span', { text: '이 세션이 만든 지식·프로젝트·작업 기록은 찾지 못했습니다' }),
-      el('span', { class: 'sub', text: '있더라도 이 삭제로는 지워지지 않고 그대로 남습니다' })));
-  }
-  // 「남는 것」은 **선택을 따라 움직인다**(원준 2026-08-24: "내가 위에서 선택하는 것에 따라 동적으로 바뀌어야").
-  //  고를 수 없는 것(남이 손댄 것)에 더해, 체크를 푼 묶음의 항목이 그 이유("체크를 풀어서")와 함께 여기로 내려온다.
-  //  확인 직전에 "결국 무엇이 남나"를 한 자리에서 읽게 — 체크 상태를 머릿속에서 합산시키지 않는다.
-  const keepBox = el('div', { class: 'sess-purge-keepbox' });
-  const paintKeep = () => {
-    const list: FpKeep[] = [...opts.keep];
-    for (const g of opts.groups) {
-      const b = boxes.find((x) => x.kind === g.kind);
-      if (!b || b.box.checked) continue;
-      if (g.items.length) for (const it of g.items) list.push({ label: it.label, why: g.kind === 'ke' ? '체크를 해제해서 이 세션이 고친 내용을 그대로 둡니다' : '체크를 해제해서 지우지 않습니다' });
-      else list.push({ label: g.title.replace(/ 지우기$/, ''), why: '체크를 해제해서 지우지 않습니다' });
-    }
-    keepBox.replaceChildren();
-    if (!list.length) return;
-    keepBox.append(el('p', { class: 'sess-purge-h' }, el('span', { text: `남는 것 · ${list.length}` })));
-    for (const k of list.slice(0, 8)) keepBox.append(el('p', { class: 'sess-purge-keep' }, el('span', { class: 'n', text: k.label }), el('span', { class: 'w', text: k.why })));
-    if (list.length > 8) keepBox.append(el('p', { class: 'sess-purge-keep' }, el('span', { class: 'w', text: `외 ${list.length - 8}건` })));
   };
-  for (const b of boxes) b.box.addEventListener('change', paintKeep);
-  rows.push(keepBox);
-  paintKeep();
+  if (clear) {
+    rows.unshift(el('div', { class: 'sess-purge-head' }, el('strong', { text: '함께 지울 항목' }), clear));
+    clear.addEventListener('click', () => {
+      for (const { box } of boxes) box.checked = false;
+      update();
+      boxes[0].box.focus();
+    });
+  }
+  for (const { box } of boxes) box.addEventListener('change', update);
+
+  const lines = [...(opts.lines || [])];
+  if (!boxes.length && opts.noFootprint) lines.push('이 세션의 프로젝트와 작업 기록을 찾지 못해 대화 기록만 지웁니다.');
+  // 직접 고를 수 없는 프로젝트는 제외된 이유를 알려 준다.
+  for (const k of opts.keep.slice(0, 8)) lines.push(k.label + ' · ' + k.why + '.');
+  if (opts.keep.length > 8) lines.push(`그 밖의 프로젝트 ${opts.keep.length - 8}건도 남습니다.`);
   const ok = await confirmDialog({
     title: opts.title, danger: true, confirmText: '완전 삭제', cancelText: '취소',
-    message: opts.message,
-    lines: [...(opts.lines || []), ...opts.kept],
-    extra: rows.length ? el('div', { class: 'sess-purge' }, ...rows) : null,
+    message: opts.message, lines,
+    extra: rows.length ? el('div', { class: 'sess-purge', role: 'group', 'aria-label': '함께 지울 항목' }, ...rows) : null,
   });
   if (!ok) return null;
   return new Set(boxes.filter((b) => b.box.checked).map((b) => b.kind));
@@ -553,31 +517,15 @@ async function purgeDialog(opts: {
 
 // fp + kind 선택 → 이 세션의 실제 이름 목록(서버는 어차피 발자국 밖 이름을 거른다).
 function choiceOf(fp: Footprint | null, on: Set<string>): PurgeChoice {
-  const kc = (fp?.knowledge_created ?? []).filter((k) => !k.touched_after && !k.others_during);
-  const ke = (fp?.knowledge_edited ?? []).filter((k) => !k.touched_after && !k.others_during);
   const pj = (fp?.projects ?? []).filter((p) => p.created_here && !p.touched_after && !p.other_sessions);
-  const delKn = on.has('kc') && kc.length > 0;
   return {
     log: true,
-    knowledge: delKn ? kc.map((k) => k.name) : [],
-    revert: on.has('ke') ? ke.map((k) => k.name) : [],
     projects: on.has('pj') ? pj.map((p) => p.id) : [],
-    // 지식에 붙은 자료(linked)는 그 지식을 지울 때만 — 서버도 같은 규칙으로 거른다.
-    sources: on.has('src') ? (fp?.sources ?? []).filter((x) => x.linked === false || delKn).map((x) => x.id) : [],
+    sources: on.has('src') ? (fp?.sources ?? []).map((x) => x.id) : [],
     tasks: on.has('tk') ? (fp?.tasks ?? []).map((t) => t.id) : [],
     categories: on.has('ct') ? (fp?.categories ?? []).map((c) => c.id) : [],
     activities: on.has('ac'),
   };
-}
-
-//  «만든 프로젝트 지우기» 를 체크하면 그 프로젝트의 폴더도 지워진다(묶음 힌트가 그렇게 말한다) — 그래서 이 줄은 «그 밖의» 를 붙여 말한다.
-const KEPT_FILES = '이 세션이 쓰던 작업 폴더의 파일과 커밋은 그대로 남습니다(함께 지우기로 체크한 프로젝트의 폴더는 제외).';
-function keptLines(opts: { remoteNode?: string | null; live?: boolean }): string[] {
-  const kept = [KEPT_FILES];
-  if (opts.remoteNode) kept.push(`대화 파일이 다른 컴퓨터(${opts.remoteNode})에도 있다면 그건 여기서 지울 수 없습니다.`);
-  // 아직 도는 세션을 지우면 **이후 대화도 중앙에 안 올라간다**(재수집을 막는 장치라 그 세션 전체가 대상에서 빠진다).
-  if (opts.live) kept.push('이 세션은 계속 쓸 수 있지만, 앞으로의 대화도 중앙 기록에 남지 않습니다.');
-  return kept;
 }
 
 export async function confirmSessionPurge(opts: {
@@ -585,10 +533,14 @@ export async function confirmSessionPurge(opts: {
 }): Promise<PurgeChoice | null> {
   const fp = await fetchFootprint(opts.sid, opts.node || '');
   const { groups, keep } = splitFootprint(fp ? [fp] : []);
+  const lines = [...(opts.lines || [])];
+  if (opts.remoteNode) lines.push(`대화 파일이 다른 컴퓨터(${opts.remoteNode})에도 있다면 그건 여기서 지울 수 없습니다.`);
+  if (opts.live) lines.push('이 세션은 계속 쓸 수 있지만, 앞으로의 대화도 중앙 기록에 남지 않습니다.');
   const on = await purgeDialog({
     title: opts.title,
     message: '대화 기록이 영구히 지워지고, 되돌릴 수 없습니다.',
-    lines: opts.lines, groups, keep, noFootprint: !!fp && !fp.tmux_session_id, kept: keptLines(opts),
+    clearedMessage: '대화 기록만 삭제합니다. 이 작업은 되돌릴 수 없습니다.',
+    lines, groups, keep, noFootprint: !!fp && !fp.tmux_session_id,
   });
   return on ? choiceOf(fp, on) : null;
 }
@@ -604,8 +556,11 @@ export async function confirmSessionPurgeMany(opts: {
   const fps = new Map<string, Footprint | null>();
   await Promise.all(opts.sessions.filter((s) => s.sid).map(async (s) => { fps.set(s.sid!, await fetchFootprint(s.sid!, s.node)); }));
   const withLog = opts.sessions.filter((s) => s.sid).length;
-  const { groups, keep } = splitFootprint([...fps.values()].filter((x): x is Footprint => !!x));
   const pj = opts.projects || [];
+  // 이미 삭제 대상으로 고른 프로젝트는 체크 해제로 남길 수 없으므로 추가 선택에서 뺀다.
+  const required = new Set(pj.map(p => p.id));
+  for (const fp of fps.values()) if (fp && required.size) fp.projects = fp.projects.filter(p => !required.has(p.id));
+  const { groups, keep } = splitFootprint([...fps.values()].filter((x): x is Footprint => !!x));
   const what = [pj.length ? `프로젝트 ${pj.length}개` : '', opts.sessions.length ? `세션 ${opts.sessions.length}개` : ''].filter(Boolean).join('와 ');
   const lines: string[] = [];
   if (withLog) lines.push(`세션 ${withLog}개는 중앙 대화 기록도 함께 지워집니다.`);
@@ -614,10 +569,7 @@ export async function confirmSessionPurgeMany(opts: {
   const on = await purgeDialog({
     title: opts.title,
     message: `${what || '고른 항목'}${iGa(what || '고른 항목')} 완전히 사라지고, 되돌릴 수 없습니다.`,
-    lines,
-    //  ★ 발치 한 줄은 **실제로 남는 것**만 말한다(#1582). 종전엔 프로젝트를 함께 지울 때도 «작업 폴더의 파일·커밋은 그대로 남아요» 라고
-    //   했는데 서버는 그 프로젝트 폴더를 지운다(projects-v6 folder_deleted) — 잃는 쪽으로 틀린 약속이었다(삭제 경로 점검 2026-09-20).
-    groups, keep, kept: [pj.length ? '프로젝트에 속하지 않은 세션의 작업 폴더·파일·커밋은 그대로 남습니다.' : KEPT_FILES],
+    lines, groups, keep,
   });
   if (!on) return null;
   const out = new Map<string, PurgeChoice>();
@@ -628,14 +580,13 @@ export async function confirmSessionPurgeMany(opts: {
 // 완전 삭제 실행 — 서버가 실제로 지운 양을 돌려준다(화면은 그 값으로만 말한다, 추정 금지).
 export interface PurgeResult {
   bytes: number; subagents: number; localFiles: number; localPending: string | null;
-  knowledge_deleted: number; knowledge_reverted: number; knowledge_revert_failed: string[];
   projects_deleted: number; folders_deleted: number; sources_deleted: number;
   tasks_deleted: number; categories_deleted: number; activities_deleted: number;
 }
 export async function purgeSessionRecord(sid: string, node: string, choice?: PurgeChoice | null): Promise<PurgeResult> {
   // ⚠ content-type 을 여기서 또 넣지 마라 — api() 가 'Content-Type' 을 넣는데 대소문자가 다른 키가 하나 더 있으면 fetch 가
   //  둘을 합쳐 `application/json, application/json` 으로 보내고, 서버 express.json 이 그걸 JSON 으로 안 읽어 **본문이 통째로
-  //  빈다**(실측 2026-08-24: 완전 삭제 창의 선택이 서버에 한 번도 닿지 않았다 — knowledge_deleted 가 늘 0). api() 가 이제
+  //  빈다**(실측 2026-08-24: 완전 삭제 창의 선택이 서버에 한 번도 닿지 않았다). api() 가 이제
   //  대소문자 무관하게 하나로 정리하지만, 호출처도 넣지 않는 게 맞다.
   const r: any = await api(`/api/ui/v6/sessions/${encodeURIComponent(sid)}/purge?node=${encodeURIComponent(node || '')}`, {
     method: 'POST', body: JSON.stringify(choice || { log: true }),
@@ -643,10 +594,7 @@ export async function purgeSessionRecord(sid: string, node: string, choice?: Pur
   return {
     bytes: Number(r?.log?.bytes) || 0, subagents: Number(r?.log?.subagents) || 0,
     localFiles: Number(r?.localFiles) || 0, localPending: r?.localPending || null,
-    knowledge_deleted: Number(r?.knowledge_deleted) || 0,
     folders_deleted: Number(r?.folders_deleted) || 0, sources_deleted: Number(r?.sources_deleted) || 0,
-    knowledge_reverted: Number(r?.knowledge_reverted) || 0,
-    knowledge_revert_failed: Array.isArray(r?.knowledge_revert_failed) ? r.knowledge_revert_failed : [],
     projects_deleted: Number(r?.projects_deleted) || 0,
     tasks_deleted: Number(r?.tasks_deleted) || 0,
     categories_deleted: Number(r?.categories_deleted) || 0,
@@ -654,15 +602,13 @@ export async function purgeSessionRecord(sid: string, node: string, choice?: Pur
   };
 }
 
-// 완전 삭제 뒤 토스트 — 실제로 일어난 일만. 못 한 것(되돌리기 실패·원격 파일)도 숨기지 않는다.
+// 완전 삭제 뒤 토스트 — 실제로 일어난 일만. 못 한 것(원격 파일)도 숨기지 않는다.
 export function purgedToast(r: PurgeResult): string {
   const kb = r.bytes >= 1024 ? `${Math.round(r.bytes / 1024).toLocaleString()}KB` : `${r.bytes}B`;
-  const gone = [r.knowledge_deleted ? `지식 ${r.knowledge_deleted}건` : '', r.projects_deleted ? `프로젝트 ${r.projects_deleted}건` : '', r.folders_deleted ? `폴더 ${r.folders_deleted}개` : '',
+  const gone = [r.projects_deleted ? `프로젝트 ${r.projects_deleted}건` : '', r.folders_deleted ? `폴더 ${r.folders_deleted}개` : '',
     r.sources_deleted ? `자료 ${r.sources_deleted}건` : '', r.tasks_deleted ? `태스크 ${r.tasks_deleted}건` : '', r.categories_deleted ? `분류 ${r.categories_deleted}건` : '',
     r.activities_deleted ? `작업 기록 ${r.activities_deleted}건` : '', r.localFiles ? `대화 파일 ${r.localFiles}개` : '', r.subagents ? `서브에이전트 기록 ${r.subagents}개` : ''].filter(Boolean);
   return [`대화 기록 ${kb}를 완전히 지웠습니다.`, gone.length ? `${gone.join(', ')}도 함께 지웠습니다.` : '',
-    r.knowledge_reverted ? `지식 ${r.knowledge_reverted}건은 이 대화 전의 내용으로 되돌렸습니다.` : '',
-    r.knowledge_revert_failed.length ? `지식 ${r.knowledge_revert_failed.length}건은 되돌릴 버전을 찾지 못해 그대로 두었습니다.` : '',
     r.localPending ? `${r.localPending} 컴퓨터에 있는 파일은 지우지 못했습니다.` : ''].filter(Boolean).join(' ');
 }
 

@@ -19,6 +19,7 @@ import { GOOGLE_KIND, GOOGLE_LEGACY_KINDS, GOOGLE_DEFAULT_SERVICES, googleConsen
 import { startGoogleConsent, completeGoogleInstall, googleReady } from "../org/credentials/oauth-broker.js";
 
 /** 수집기 인스턴스 — 서비스마다 하나(캘린더는 수집 대상이 아니다: 일정은 자료가 아니라 도구 면에서 읽는다). */
+const GOOGLE_NAMES: Record<GoogleService, string> = { drive: "Google Drive", drive_file: "Google Drive 파일", gmail: "Gmail", calendar: "Google Calendar" };
 export const GOOGLE_COLLECTORS = [
   { service: "drive" as const, preset: "gdrive", instance: "lively-gdrive", label: "Google Drive — 팀 문서" },
   { service: "gmail" as const, preset: "gmail", instance: "lively-gmail", label: "Gmail — 팀 메일" },
@@ -277,13 +278,13 @@ const orgGoogleCollectConnect: Capability = {
     // 도구 전용(캘린더)도 그대로 실어 보낸다 — 여기서 떨구면 [권한 넓히기] 를 눌러도 캘린더가 안 열린다
     //  (2026-08-27 "캘린더 안떠" 의 원인이 정확히 이 자리였다).
     const asked: GoogleService[] = Array.isArray(raw) && raw.length > 0
-      ? (raw as string[]).filter((s): s is GoogleService => s in GOOGLE_SERVICE_SCOPES)
+      ? (raw as string[]).filter((s): s is GoogleService => Object.hasOwn(GOOGLE_SERVICE_SCOPES, s))
       : GOOGLE_DEFAULT_SERVICES;
     // 안 파는 범위가 동의 화면에 뜨면 사람이 허용해 버리고, 그 순간 한도가 탄다(불가역).
     const services: GoogleService[] = googleOfferedServices(asked);
     const dropped = asked.filter((s) => !services.includes(s));
     if (services.length === 0) {
-      throw new HttpError(400, `지금 연결할 수 있는 서비스가 없습니다 — ${dropped.join("·")} 는 1차 런칭 대상이 아닙니다`);
+      throw new HttpError(400, `${dropped.map((s) => GOOGLE_NAMES[s]).join(", ") || "선택한 서비스"} 연결은 아직 지원하지 않습니다. 다른 서비스를 선택해 주세요.`);
     }
     const c = await startGoogleConsent(user.userId, services, user.userId);
     return {

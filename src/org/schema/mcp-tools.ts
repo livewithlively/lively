@@ -175,6 +175,14 @@ export async function initToolAndAssetRegistry(pool: Pool): Promise<void> {
   //   그 에이전트를 붙인 세션 · 그 에이전트의 실행에만 싣는다(capabilities/session-agent.ts · delivery/harness-assets.ts).
   await pool.query(`ALTER TABLE org_harness_asset ADD COLUMN IF NOT EXISTS agent_key TEXT;`);
   await pool.query(`ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS agent_key TEXT;`);
+  // 앱 전용 훅은 구버전 러너의 일반 훅 조회에서도 항상 꺼져 있어야 한다.
+  // 앱을 지우고 같은 id로 다시 설치하면 이전 설치에 준 허용이 이어지지 않는다.
+  await pool.query(`
+    ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS app_id TEXT;
+    ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS app_installed_at TIMESTAMPTZ;
+    ALTER TABLE org_hook ADD COLUMN IF NOT EXISTS app_enabled BOOLEAN NOT NULL DEFAULT false;
+    ${ensureCheck("org_hook", { org_hook_app_owner_chk: "(app_id IS NULL AND app_installed_at IS NULL AND NOT app_enabled) OR (app_id IS NOT NULL AND app_installed_at IS NOT NULL AND NOT enabled AND agent_key IS NULL)" })}
+  `);
 
   // ── org_asset_pref — per-member 개인 오버라이드(#699). 관리자 정책(enabled+target_members) 위에 멤버가 본인 것만 ──
   //  on(opt-in)/off(opt-out)/기본복귀(행 삭제)로 조정. harness_asset·org_hook 공통(target_kind 로 구분). 유효 가시성 =

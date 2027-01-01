@@ -34,6 +34,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { entrypointHostEffects } from "./host-effects.mjs";
+import { mcpAccess, SESSION_CREDENTIAL_ERROR } from "./session-mcp.mjs";
 
 const hostEffects = entrypointHostEffects();
 const fetch = (...args) => hostEffects.fetch(...args);
@@ -118,7 +119,9 @@ export function scopeKnowsFolder(env = process.env) {
 let foldLogged = false;
 /** 지금 이 세션이 기록 범위 안인가 — 판정이 터지면 종전 동작(켬). */
 function scopeInNow() {
-  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!scopedCredentials()?.token;
+  const { token, scoped } = access();
+  if (scoped && !token) return false;
+  if (currentRoute()) return scopeMod.inScopeNow({ lively: LIVELY }).inScope && !!token;
   if (!scopeMod?.workspaceRoute && readLively("workspace-links/index.json")) return false;
   if (!scopeMod) return true;
   if (!scopeKnowsFolder()) {
@@ -138,13 +141,7 @@ const normGw = (u) => String(u || "").trim().replace(/\/+$/, "").replace(/\/mcp$
 //  조용히 붙는다(둘 다 유효하니 401 도 안 난다 = 조용한 파손). 파일이 없을 때만 env 로 떨어진다
 //  (프로비저닝·컨테이너처럼 파일 없이 env 로만 주는 경로 보존).
 const currentRoute = () => scopeMod?.workspaceRoute?.();
-const scopedCredentials = () => {
-  const route = currentRoute();
-  if (route) return scopeMod.workspaceCreds(route, "mcp");
-  return null;
-};
-const gateway = () => scopedCredentials()?.gw ?? normGw(
-  (process.env.LIVELY_SESSION_ID && process.env.LIVELY_GATEWAY_URL) || readLively("gateway-url") || process.env.LIVELY_GATEWAY_URL);
+const access = () => mcpAccess(LIVELY, currentRoute(), readLively, normGw);
 // ★ **세션 토큰이 있으면 그게 이긴다(#2234)** — 위 '파일이 env 를 이긴다' 규칙의 유일한 예외이자, 그 규칙이
 //  지키려던 것을 오히려 지키는 자리다. 두 값의 성격이 다르다:
 //   · LIVELY_TOKEN — 설치기가 셸 rc 에 심은 `export LIVELY_TOKEN="$(cat ~/.lively/token)"` 의 결과일 수 있다.
@@ -163,18 +160,6 @@ const gateway = () => scopedCredentials()?.gw ?? normGw(
 //   (이 변경 전의 모든 노드 세션)엔 그것조차 없다. 게이트웨이가 살아 있는 세션 앞으로 나중에 구운 자격은 노드가
 //   `~/.lively/session-tokens/<세션id>.json` 에 심는다(terminal/session-token-file — kit/hooks/harness-registry sessionTokenFile 과 같은 자리).
 //   매 호출 그 파일을 먼저 본다 — 없으면 아래 종전 순서 그대로다(무회귀).
-const sessionFileToken = () => {
-  const sid = (process.env.LIVELY_SESSION_ID || "").trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(sid)) return "";
-  try { const j = JSON.parse(readFileSync(join(LIVELY, "session-tokens", `${sid}.json`), "utf8")); return typeof j?.mcp === "string" ? j.mcp.trim() : ""; }
-  catch { return ""; }
-};
-const token = () => scopedCredentials()?.token ?? (
-  sessionFileToken()
-  || (process.env.LIVELY_MCP_TOKEN || "").trim()
-  || readLively("token")
-  || (process.env.LIVELY_TOKEN || "").trim()
-).trim();
 
 // ── stdio 피어(하네스)가 사라진 경우 — 이 프로세스가 «죽어야 하는» 유일한 경우 ─────────
 //  머리말의 "죽으면 안 된다"는 **상류(게이트웨이)** 오류에 대한 규칙이다. 반대쪽, 즉 우리를 spawn 한
@@ -236,6 +221,7 @@ const log = (m) => writeErr("[lively-mcp] " + m + "\n");
 //  게이트웨이가 안 닿을 때 이 목록으로 툴 표면을 세운다. 게이트웨이 주소를 함께 저장해
 //  다른 조직/게이트웨이의 스냅샷을 잘못 쓰지 않게 한다(주소가 다르면 캐시 무시).
 function loadCache(gw) {
+  if (access().scoped) return null;
   try {
     const c = JSON.parse(readFileSync(cacheFile(), "utf8"));
     if (!c || c.gateway !== gw || !Array.isArray(c.tools)) return null;
@@ -243,6 +229,7 @@ function loadCache(gw) {
   } catch { return null; }
 }
 function saveCache(gw, tools) {
+  if (access().scoped) return;
   try {
     mkdirSync(LIVELY, { recursive: true });
     writeFileSync(cacheFile(), JSON.stringify({ gateway: gw, tools, saved_at: new Date().toISOString() }, null, 2) + "\n", { mode: 0o600 });
@@ -268,20 +255,32 @@ function saveCache(gw, tools) {
 //   codex 는 셸 도구 자식에 CODEX_THREAD_ID 를 싣는다. 그래서 코덱스가 셸로 띄운 claude 의 프록시는 부모의
 //   CODEX_THREAD_ID 와 자기 CLAUDE_CODE_SESSION_ID 를 함께 갖고, codex 를 고정으로 먼저 보면 자식 claude 의 툴 호출이
 //   부모 코덱스 세션으로 붙는다(session_rename 이 부모 세션 이름을 바꾼다). stamp 가 없으면 claude 다(x-lively-harness 기본값과 같다).
-//  ⚠ 알려진 한계 — `/clear` 뒤엔 이 값이 낡는다(실측 Claude Code 2.1.285: stdio MCP 서버는 /clear 에 재시작되지 않고,
-//   env 의 CLAUDE_CODE_SESSION_ID 는 **이전 대화** id 로 남는다. 훅은 stdin 의 새 id 를 쓴다). 그 뒤 툴 호출은 같은 사람의
-//   직전 대화 세션으로 붙는다. 라이블리가 띄운 창은 LIVELY_SESSION_ID(창 단위)라 영향이 없다. 고치려면 훅이 새 id 를
-//   프록시가 읽을 자리에 남겨야 한다(env 만으로는 알 길이 없다).
-export function sessionHeaderValue(env = {}) {
+//  ⚠ 한 창에서 대화 id 가 바뀌면(/clear · /branch · 다른 계정으로 이어받기) env 의 CLAUDE_CODE_SESSION_ID 는 옛 대화 id 로 남는다
+//   (stdio MCP 서버는 재시작되지 않는다). 그래서 훅이 적어 둔 지금 대화 id 를 먼저 본다(../hooks/claude-lineage.mjs — liveClaudeSession).
+//   플러그인 설치는 이 프록시가 아니라 http 직결이라 여전히 옛 id 로 부른다.
+export function sessionHeaderValue(env = {}, liveClaude = "") {
   const direct = String(env.LIVELY_SESSION_ID || "").trim();
   if (direct) return direct;
   const codex = String(env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || "").trim();
-  const claude = String(env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "").trim();
+  const envClaude = String(env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "").trim();
+  const claude = envClaude && liveClaude ? liveClaude : envClaude;
   const native = String(env.LIVELY_HARNESS || "").trim().toLowerCase() === "codex"
     ? [["codex", codex], ["claude", claude]]
     : [["claude", claude], ["codex", codex]];
   const hit = native.find(([, id]) => id);
   return hit ? `${hit[0]}-${hit[1]}` : "";
+}
+
+//  이 프록시를 띄운 Claude 프로세스의 지금 대화 id. 부모가 바뀌지 않으므로 뜬 시각은 알아낼 때까지만 잰다. 옛 설치(모듈 없음)·모르는 자리에서는 "".
+let lineage = null;
+try { lineage = await import(new URL("../hooks/claude-lineage.mjs", import.meta.url).href); } catch { lineage = null; }
+let parentBorn;
+function liveClaudeSession(env = process.env) {
+  if (!lineage || String(env.LIVELY_SESSION_ID || "").trim() || !String(env.CLAUDE_CODE_SESSION_ID || "").trim()) return "";
+  try {
+    if (!parentBorn) parentBorn = lineage.processBorn(process.ppid);
+    return lineage.currentClaudeSession(process.ppid, parentBorn);
+  } catch { return ""; }
 }
 
 //  #6123 — 이 프록시를 띄운 하네스가 **사람 세션 안에서 띄운 안쪽 실행**(AI 가 셸로 돌린 `claude -p` 등)인가. 그 실행은 세션 env 를 물려받아
@@ -302,15 +301,14 @@ export function nestedRunNow(env = process.env, opts = {}) {
   try { return !!nestedRunFn({ harnessId: stamp === "claude-code" ? "claude" : stamp, env, ...opts }); } catch { return false; }
 }
 
-function upstreamHeaders() {
+function upstreamHeaders(tok = access().token) {
   const h = {
     "content-type": "application/json",
     accept: "application/json, text/event-stream",
     "x-lively-harness": (process.env.LIVELY_HARNESS || "claude-code").trim(),
   };
-  const tok = token();
   if (tok) h.authorization = `Bearer ${tok}`;
-  const sid = sessionHeaderValue(process.env);
+  const sid = sessionHeaderValue(process.env, liveClaudeSession());
   if (sid) h["x-lively-session"] = sid;
   const mode = (process.env.LIVELY_MODE || "").trim();
   if (mode) h["x-lively-mode"] = mode;
@@ -394,9 +392,9 @@ async function readUpstreamSse(stream, { onBytes, onNotification } = {}) {
 //   그 밖(tools/list · 복구 확인 · 위임)은 종전처럼 처음부터 끝까지를 잰다 — 목록은 하네스가 기다리다 포기하기 전에 스냅샷으로라도 답해야 한다(#1079).
 //  onNotification 을 주면 응답 앞에 흘러온 상류 알림(진행 알림 등)을 그대로 넘긴다.
 async function callUpstream(body, timeoutMs, { onNotification, idle = false } = {}) {
-  const gw = gateway();
+  const { gw, token, scoped } = access();
   if (!gw) return { ok: false, reason: "게이트웨이 주소를 모릅니다(lively login 필요)" };
-  if (!token()) return { ok: false, reason: "로그인이 필요합니다(lively login)" };
+  if (!token) return { ok: false, reason: scoped ? SESSION_CREDENTIAL_ERROR : "로그인이 필요합니다(lively login)" };
   const ctl = new AbortController();
   let cut = "silence";
   let timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -404,7 +402,7 @@ async function callUpstream(body, timeoutMs, { onNotification, idle = false } = 
   const capMs = Math.max(timeoutMs, CALL_MAX_MS);
   const cap = idle ? setTimeout(() => { cut = "cap"; ctl.abort(); }, capMs) : null;
   try {
-    const res = await fetch(gw + "/mcp", { method: "POST", signal: ctl.signal, headers: upstreamHeaders(), body: JSON.stringify(body) });
+    const res = await fetch(gw + "/mcp", { method: "POST", signal: ctl.signal, headers: upstreamHeaders(token), body: JSON.stringify(body) });
     const contentType = String(res.headers.get("content-type") || "");
     if (!res.ok) { await res.text().catch(() => ""); return { ok: false, reason: `게이트웨이 ${res.status}` }; }
     const msg = contentType.includes("text/event-stream") && res.body
@@ -496,7 +494,7 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
     const tools = await fetchUpstreamTools(PROBE_TIMEOUT_MS);
     if (!tools) return;                         // 아직 안 닿음 — 조용히 다음 주기
     upstreamDown = false;
-    saveCache(gateway(), tools);
+    saveCache(access().gw, tools);
     // 툴 구성이 그대로면 알리지 않는다 — 알림 한 번이 하네스의 tools/list 한 번이다.
     if (lastTools && toolKey(tools) === toolKey(lastTools)) { log("상류 복구 — 툴 목록 동일(알림 생략)"); return; }
     lastTools = tools;
@@ -535,13 +533,14 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
       await scopeReady;
       if (!scopeIn()) {
         if (method === "tools/list") { lastTools = []; okr(id, { tools: [] }); return; }
-        if (method === "tools/call") { okr(id, { content: [{ type: "text", text: outsideToolText() }], isError: true }); return; }
-        if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32603, message: outsideToolText() } });
+        const why = access().scoped ? SESSION_CREDENTIAL_ERROR : outsideToolText();
+        if (method === "tools/call") { okr(id, { content: [{ type: "text", text: why }], isError: true }); return; }
+        if (id !== undefined) send({ jsonrpc: "2.0", id, error: { code: -32603, message: why } });
         return;
       }
 
       if (method === "tools/list") {
-        const gw = gateway();
+        const gw = access().gw;
         const tools = await fetchUpstreamTools(LIST_TIMEOUT_MS);
         if (tools) {
           upstreamDown = false;

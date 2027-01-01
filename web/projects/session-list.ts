@@ -25,7 +25,7 @@ import { sessIsDead } from '../session-status.js';
 import { countMyLiveSessions } from '../lib/board-view.js';
 import type { CtxRow } from '../v2/ctx-menu.js';
 import { enterSession } from './detail-hub-kit.js';
-import { pjvProjStatusMeta, pjvResolveProjStatus } from './status.js';
+import { pjvCustomStatusDot, pjvProjStatusMeta, pjvResolveProjStatus, pjvStatusIconStd } from './status.js';
 import { pjvProjClosedView } from './state.js';
 import { pjvPopover } from './popover.js';
 import { DRAFT_LABEL, draftCountText, isDraftProj } from '../lib/proj-draft.js';   // #5522 초안 잣대 · 뱃지 · 개수 글 한 벌
@@ -180,7 +180,7 @@ export function pjvSessionListView(ctx: SessListCtx): HTMLElement {
   p.then((all) => { freshDone = true; paintWith(all); }).catch((e: any) => {
     freshDone = true;
     if (host.querySelector('.v2-sa-list')) return;   // 지난 판이 서 있다 — 그 화면을 오류로 덮지 않는다
-    host.replaceChildren(el('p', { class: 'v2-bin-empty', text: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
+    host.replaceChildren(el('p', { class: 'v2-bin-empty', say: '세션을 불러오지 못했습니다. ' + ((e && e.message) || e) }));
   });
   return host;
 }
@@ -212,7 +212,7 @@ function paintList(host: HTMLElement, all: Sess[], ctx: SessListCtx, repaint: ()
     items.push({
       s: { id: 'proj:' + id, label: String(p.name || ''), projectId: id, node: null, live: false, alive: false, owned: false,
         stateKey: '', stateLabel: '', lastSeen: 0, raw: null },
-      pj: { id, status: st ? String(st.label || '') : meta.label, made, rank: PROJ_RANK[meta.key] ?? 9,
+      pj: { id, status: st ? String(st.label || '') : meta.label, mark: () => (st ? pjvCustomStatusDot(st, 'sm') : pjvStatusIconStd(p.status, 'sm')), made, rank: PROJ_RANK[meta.key] ?? 9,
         sess: { n: ss.length, key: top ? top.stateKey : '', label: top ? top.stateLabel : '' } },
       projectId: id, listId: p.list_id != null ? Number(p.list_id) : null, trashedAt: null, lastSeen: seen,
       stateKey: 'p:' + (st ? String(st.label || '') : meta.label),

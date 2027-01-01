@@ -1,6 +1,7 @@
 // 앱 백그라운드 작업 행(org_app_job) — 읽고 쓰기만 한다 (#4486 앱 v2-7). 판정은 app-jobs-plan.ts, 흐름은 app-jobs.ts.
 //  ⚠ 모든 조회는 요청 컨텍스트(RLS)의 테넌트로 좁혀진다 — 검사 층의 콜백도 워크스페이스 주소(LIVELY_API_URL)로 와서 앞단이 그 테넌트를 붙인다.
 //  상태를 바꾸는 쓰기는 전부 «지금 상태가 이것일 때만» 조건을 단다 — 청/녹 두 슬롯 · 감시 · 검사 층 보고가 겹쳐도 한 번만 넘어간다.
+import { dataStores } from "../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
@@ -48,6 +49,8 @@ export function jobSecretMatches(hash: string | null | undefined, presented: str
 }
 
 export interface NewAppJob {
+  originRun?:string;
+  assignment?:import("./app-dispatch-grant.js").AppAssignment;
   appId: string; requester: string; variant: "pub" | "draft"; alias: "cur" | "pub"; functionName: string; lambdaVersion: string; tokenHash: string | null;
   route: string; body: string; bodyBytes: number; label: string | null; timeoutS: number; source: string | null; parentId: number | null; depth: number;
   /** #5053 앱 선언 MCP 도구가 시작한 작업의 권한 상한(부른 연결의 권한 ∩ 그 사람의 앱 동의) — 돌기 신원이 그보다 넓어지지 않게. 다른 작업은 없다(NULL). */
@@ -81,17 +84,19 @@ export async function insertAppJob(j: NewAppJob, admit: (have: { queuedApp: numb
          FROM org_app_job WHERE app_id = $1`, [j.appId])).rows[0] as { queued: number; daily: number } | undefined;
     const why = admit({ queuedApp: Number(n?.queued ?? 0), dailyApp: Number(n?.daily ?? 0) });
     if (why) return { denied: why, claimed };
-    const r = await c.query(
+    const r = await dataStores.apps(c).query(
       `INSERT INTO org_app_job(app_id, requester, variant, alias, function_name, lambda_version, token_hash, route, body, body_bytes, label, timeout_s, source, parent_id, depth)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${LIGHT}`,
       [j.appId, j.requester, j.variant, j.alias, j.functionName, j.lambdaVersion, j.tokenHash, j.route, j.body, j.bodyBytes, j.label, j.timeoutS, j.source, j.parentId, j.depth]);
     const row = norm(r.rows[0] as Record<string, unknown>)!;
     //  #5053 권한 상한은 그 칸을 쓰는 작업만 따로 적는다 — 위 INSERT · 칸 묶음(LIGHT)은 그대로라, 이 칸이 생기기 전(롤 창)에도 다른 작업은 깨지지 않는다.
-    if (j.scopeCeiling) await c.query(`UPDATE org_app_job SET scope_ceiling=$2::text[] WHERE id=$1`, [row.id, j.scopeCeiling]);
+    if (j.scopeCeiling) await dataStores.apps(c).query(`UPDATE org_app_job SET scope_ceiling=$2::text[] WHERE id=$1`, [row.id, j.scopeCeiling]);
     //  #1639 사람이 보지 않는 자리 표시도 그 작업만 따로 적는다(같은 까닭 · 롤 창에 이 표시를 달 작업은 실패한다 — 닫힌 쪽).
-    if (j.unattended === true) await c.query(`UPDATE org_app_job SET unattended=true WHERE id=$1`, [row.id]);
+    if (j.unattended === true) await dataStores.apps(c).query(`UPDATE org_app_job SET unattended=true WHERE id=$1`, [row.id]);
     //  #1782 사람이 시키지 않은 작업 표시도 같은 규칙(롤 창에 이 표시를 달 작업은 실패한다 — 닫힌 쪽).
-    if (j.automation === true) await c.query(`UPDATE org_app_job SET automation=true WHERE id=$1`, [row.id]);
+    if (j.automation === true) await dataStores.apps(c).query(`UPDATE org_app_job SET automation=true WHERE id=$1`, [row.id]);
+    if (j.originRun) await dataStores.apps(c).query(`UPDATE org_app_job SET origin_run=$2 WHERE id=$1`, [row.id,j.originRun]);
+    if (j.assignment) await dataStores.apps(c).query(`UPDATE org_app_job SET agent_assignment=$2::jsonb WHERE id=$1`, [row.id,JSON.stringify(j.assignment)]);
     return { row, claimed };
   });
 }
@@ -188,7 +193,7 @@ async function claimDispatchableIn(c: pg.PoolClient, caps: DispatchCaps, limit =
     const n = perApp.get(q.app_id) ?? 0;
     if (n >= caps.app) continue;
     const s = newJobSecret();
-    const r = await c.query(
+    const r = await dataStores.apps(c).query(
       `UPDATE org_app_job SET status='dispatched', call_hash=$2, dispatched_at=now(), attempts=attempts+1, updated_at=now()
         WHERE id=$1 AND status='queued' AND NOT cancel_requested RETURNING ${FULL}`, [Number(q.id), s.hash]);
     const row = norm(r.rows[0] as Record<string, unknown> | undefined);
@@ -202,7 +207,7 @@ async function claimDispatchableIn(c: pg.PoolClient, caps: DispatchCaps, limit =
 
 /** 부르기가 확실히 실패했다 — 그 부르기의 비밀일 때만 줄로 되돌린다(새 비밀로 다시 부른다 · 늦게 온 옛 부르기는 claim 에서 틀린다). */
 export async function requeueAppJob(id: number, callHash: string | null): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET status='queued', call_hash=NULL, updated_at=now()
       WHERE id=$1 AND status='dispatched' AND call_hash IS NOT DISTINCT FROM $2`, [id, callHash]);
   return (r.rowCount ?? 0) > 0;
@@ -215,7 +220,7 @@ export async function requeueAppJob(id: number, callHash: string | null): Promis
  *  쥐고 있을 까닭이 없다(크기 body_bytes 는 남긴다 · 격리 리뷰).
  */
 export async function claimAppJob(id: number, callHash: string, runHash: string): Promise<AppJobRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET status='running', claimed_at=now(), last_tick_at=now(), run_hash=$3, body='', updated_at=now()
       WHERE id=$1 AND status='dispatched' AND call_hash=$2 AND NOT cancel_requested RETURNING ${LIGHT}`, [id, callHash, runHash]);
   return norm(r.rows[0] as Record<string, unknown> | undefined);
@@ -223,7 +228,7 @@ export async function claimAppJob(id: number, callHash: string, runHash: string)
 
 /** 박동 — 도는 작업이고 그 돌기 신원일 때만. 취소가 걸렸나를 돌려준다(null = 도는 그 작업이 아니다). */
 export async function tickAppJob(id: number, runHash: string): Promise<{ cancel: boolean } | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET last_tick_at=now(), updated_at=now() WHERE id=$1 AND status='running' AND run_hash=$2 RETURNING cancel_requested`, [id, runHash]);
   const row = r.rows[0] as { cancel_requested?: boolean } | undefined;
   return row ? { cancel: row.cancel_requested === true } : null;
@@ -233,7 +238,7 @@ export async function tickAppJob(id: number, runHash: string): Promise<{ cancel:
 export async function endAppJob(id: number, from: readonly AppJobStatus[], end: {
   status: "done" | "failed" | "canceled"; error: string | null; statusCode?: number | null; result?: JobResultView | null; durationMs?: number | null;
 }, runHash?: string): Promise<AppJobRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET status=$3, error=$4, status_code=$5, result=$6::jsonb, duration_ms=$7, body='', ended_at=now(), updated_at=now()
       WHERE id=$1 AND status = ANY($2::text[]) AND ($8::text IS NULL OR run_hash = $8) RETURNING ${LIGHT}`,
     [id, from, end.status, end.error ? end.error.slice(0, JOB_ERROR_MAX) : null, end.statusCode ?? null, end.result ? JSON.stringify(end.result) : null,
@@ -243,7 +248,7 @@ export async function endAppJob(id: number, from: readonly AppJobStatus[], end: 
 
 /** 취소 요청 — 열린 작업에만 표시한다. 기다리는 작업은 감시 · 배차가 곧바로 끝내고, 도는 작업은 검사 층이 다음 박동에 알아챈다. */
 export async function requestCancelAppJob(id: number): Promise<AppJobRow | null> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET cancel_requested=true, updated_at=now() WHERE id=$1 AND status IN ('queued','dispatched','running') RETURNING ${LIGHT}`, [id]);
   return norm(r.rows[0] as Record<string, unknown> | undefined);
 }
@@ -257,7 +262,7 @@ export async function openAppJobs(afterId = 0, limit = 200): Promise<AppJobRow[]
 
 /** 앱의 열린 작업을 한꺼번에 끝낸다(앱 · 서버를 지울 때). 끝낸 수. */
 export async function endOpenAppJobsForApp(appId: string, status: "failed" | "canceled", error: string): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `UPDATE org_app_job SET status=$2, error=$3, body='', ended_at=now(), updated_at=now() WHERE app_id=$1 AND status IN ('queued','dispatched','running')`, [appId, status, error]);
   return r.rowCount ?? 0;
 }
@@ -272,7 +277,7 @@ export async function openJobPins(appId: string): Promise<{ versions: string[]; 
 
 /** 끝난 지 days 일이 지난 작업 행을 지운다(한 판 limit 줄). 지운 수. */
 export async function pruneAppJobs(limit: number, days: number): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.apps(itemsPool).query(
     `DELETE FROM org_app_job WHERE id IN (SELECT id FROM org_app_job WHERE ended_at IS NOT NULL AND ended_at < now() - make_interval(days => $2) ORDER BY ended_at LIMIT $1)`,
     [limit, days]);
   return r.rowCount ?? 0;

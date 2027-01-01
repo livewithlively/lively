@@ -112,3 +112,13 @@ test("명시적인 모델 변경으로 재실행하거나 기존 대화를 특�
   assert.deepEqual(restoreModelPlan({ ...stored, harness: "claude" }, { resume: ID }, {}), expected);
   assert.deepEqual(restoreModelPlan({ ...stored, kind: "managed" }, { resume: ID }, {}), expected);
 });
+
+test("담당이 바뀐 대화에서는 원본을 고를 수 있는 목록을 열지 않는다", () => {
+  for (const branch of ["node", "box"] as const) {
+    for (const check of ["unknown","present","absent"] as const) {
+      const request = { harness:"claude", branch, check, protectedHistory:true };
+      assert.deepEqual(resumePlan({ ...request,mappedId:null }),{});
+      assert.deepEqual(resumePlan({ ...request,mappedId:"copy" }),check==="absent" ? {} : {resume:"copy"});
+    }
+  }
+});

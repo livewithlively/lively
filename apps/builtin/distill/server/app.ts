@@ -3,7 +3,7 @@
 import type { BuiltinAppServer, EventPayload } from "../../../../src/apps/builtin-contract.js";
 import type { Capability } from "../../../../src/capabilities/types.js";
 import { upkeep } from "./agent/convert.js";
-import { dutiesOf, settleDuties } from "./agent/in-charge.js";
+import { agentInCharge, dutiesOf, settleDuties } from "./agent/in-charge.js";
 import { lively } from "./core.js";
 import { ensureImportDistiller } from "./distill/default-on.js";
 import { legacyDistillRules } from "./distill/distill-tools.js";
@@ -17,6 +17,7 @@ import { runClassifyKnowledgeHeadless, runClassifyKnowledgeInject } from "./jobs
 import { planDistillRun, runDistillHeadless, runDistillInject } from "./jobs/distill.js";
 import { runManagers } from "./jobs/manage.js";
 import { tidy } from "./lively-ai/batch.js";
+import { wake } from "./lively-ai/wake.js";
 import { initDistillAgent, initLivelyDistill } from "./schema.js";
 import { openReviewHints } from "./store/managers.js";
 import { distillAgentCapabilities } from "./tools/agent.js";
@@ -68,7 +69,7 @@ export const server: BuiltinAppServer = {
     "collector.saved": onCollectorSaved,
     "file.ingested": ({ uploader }) => ensureLocalFilesDistillerOnce(uploader),
     "welcome.categories": onWelcomeCategories,
-    "workspace.upkeep": async () => { await tidy(); await upkeep(); },
+    "workspace.upkeep": async () => { await tidy(); await wake(); await upkeep(); },
     "agent.stage": () => settleDuties(),
     "agent.duties": ({ agent }) => dutiesOf(agent),
   },
@@ -77,6 +78,11 @@ export const server: BuiltinAppServer = {
     "distill.filesBacklog": async () => ({ left: await filesBacklog() }),
     "distill.runPlan": ({ action, params, createdBy }) => planDistillRun(action, params, createdBy),
     "distill.legacyTaskRules": ({ marker }) => legacyDistillRules(marker),
+    "distill.stillAssigned": async ({ key }) => {
+      const who = await agentInCharge();
+      return !!who && who.key === key && who.stage !== "retired" &&
+        (who.stage !== "paused" || !(await lively.agents.agentRecordEnabled()));
+    },
     "knowledge.reviewHints": ({ name }) => openReviewHints(name),
   },
   //  꺼진 동안 앱을 연결하거나 파일을 올려도 증류기와 자동 실행은 준비해 둔다. 정기 작업은 멈춰 있으니 배치는 다시 켠 뒤에 나간다.

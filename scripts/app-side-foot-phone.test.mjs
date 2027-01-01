@@ -352,7 +352,7 @@ if (process.env.DEBUG) console.log(JSON.stringify({ F, P }, null, 1));
 const S = F.shown || {}, H = F.hidden || {};
 same(S.sources && [S.sources.sec, S.sources.dock], ["sources", []], "F1 자료 사이드바 — 구역 도크(지난 세션 · 휴지통 · 외부 앱 연결)가 없다");
 same(S.taxonomy && [S.taxonomy.sec, S.taxonomy.dock], ["wiki", []], "F2 분류 편집 — 위키 구역의 사이드바 · 구역 도크가 없다");
-same(S.sessions && [S.sessions.sec, S.sessions.dock, S.sessions.links], ["sessions", [], ["세션 목록"]], "F3 세션 이력 사이드바 — 구역 도크 없이 그 앱의 문 「세션 목록」 만");
+same([S.sessions, S.sess].map((s) => s && [s.sec, s.dock, s.links]), [["sessions", [], []], ["sess", [], []]], "F3 세션 이력 · 세션 목록 사이드바 — 도크도 서로의 문도 없다(목록 · 이력 · 지난 세션은 화면 위의 메뉴 — #6933)");
 same(S.builder && [S.builder.sec, S.builder.dock, S.builder.links], ["builder", [], ["앱 찾기"]], "F4 앱빌더 사이드바 — 구역 도크 없이 「앱 찾기」");
 //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 구역 발치의 도크 셋도 걷었다. 셋은 앱 찾기의 앱이다.
 const DOCK = [];
@@ -365,11 +365,11 @@ same(H.builder && H.builder.links, [], "F6 레일을 숨긴 앱빌더 — 「앱
 same(secs.map((k) => H[k] && [H[k].row, H[k].dock.length]), secs.map(() => [true, 0]), "F6 레일을 숨긴 구역 — [앱] · [나] 줄만(도크 없음 · #5568)");
 check(S.sources && (S.sources.footH === 0 || S.sources.footH === null) && S.taxonomy && (S.taxonomy.footH === 0 || S.taxonomy.footH === null),
   "F7 보이는 게 없는 발치(자료 · 분류체계, 레일 보임)는 줄(위 선 · 여백)도 안 선다", JSON.stringify([S.sources && S.sources.footH, S.taxonomy && S.taxonomy.footH]));
-check(S.sessions && S.sessions.footH > 0, "F7 문이 있는 발치(세션 이력)는 선다(경계)", String(S.sessions && S.sessions.footH));
+check(S.builder && S.builder.footH > 0, "F7 문이 있는 발치(앱빌더)는 선다(경계)", String(S.builder && S.builder.footH));
 {
   const T = F.f8 || {}, B = T.before || {}, E = T.edit || {}, A = T.after || {}, N = T.off || {};
-  same([B.app, B.name, B.rows], [null, "위키", ["결제", "배포"]], "F8 위키 화면은 위키 사이드바");
-  same([E.app, E.name, E.done], ["taxonomy", "분류 편집", ["#/knowledge"]], "F8 분류 편집은 앱이 준 줄로 서고 [완료] 가 위키로 돌아간다");
+  same([B.app, B.name, B.rows], [null, "지식", ["결제", "배포"]], "F8 지식 화면은 지식 사이드바");
+  same([E.app, E.name, E.done], ["taxonomy", "분류", ["#/knowledge"]], "F8 분류는 앱이 준 줄로 서고 [완료] 가 지식으로 돌아간다");
   same(A.rows, ["결제와 정산", "배포"], "F8 고치고 돌아온 위키는 새로고침 없이 새 이름을 보인다");
   same([N.app, N.done], ["taxonomy", []], "F8 위키를 끈 워크스페이스에는 [완료] 가 없다");
 }
@@ -391,7 +391,8 @@ same([P.p9SessionLink, P.p9ListDock], ["#/app/sessions", "sessions"], "P9 세션
 same([P.p9ChatDock, P.p9TermDock, P.p9SourceDock, P.p9BackToChatDock], [true, false, "sources", true], "P9 대화와 자료엔 독을 표시하고 활성 터미널에서만 숨긴다");
 same(P.p9hub, [], "P9 앱 목록에서 중복 탐색 바로가기와 내 아바타를 제거한다");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
-same(P.p9wideMenu, { rightMenu: ["열기", "새 창에서 열기", "독에 고정", "링크 복사", "앱 찾기에서 숨기기"], buttonMenu: ["열기", "새 창에서 열기", "독에 고정", "링크 복사", "앱 찾기에서 숨기기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
+const desktopAppMenu = ["열기", "새 창에서 열기", "앱 속성", "독에 고정", "링크 복사", "앱 찾기에서 숨기기"];
+same(P.p9wideMenu, { rightMenu: desktopAppMenu, buttonMenu: desktopAppMenu }, "P9 데스크톱 앱 타일의 우클릭과 단추는 앱 속성을 포함한 같은 메뉴를 연다");
 same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
   "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
 same(P.p11, {home:"1", oldEventIgnored:true, sourceNavigation:"#/sources", sources:"1", webFallback:true},

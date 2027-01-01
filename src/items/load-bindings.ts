@@ -12,6 +12,7 @@
 // 사용:
 //   - migrate-identities 가 트랜잭션 내에서 loadBindings(client) 호출
 //   - 단독 CLI: node --env-file-if-exists=.env dist/items/load-bindings.js [--members-dir PATH]
+import { dataStores } from "../db/data-stores.js";
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -208,7 +209,7 @@ export async function loadBindings(
   let personsUpserted = 0;
   let identitiesBound = 0;
   for (const p of persons) {
-    const pr = await client.query(
+    const pr = await dataStores.identity(client).query(
       `INSERT INTO person(id, display_name, kind) VALUES($1,$2,$3)
          ON CONFLICT (tenant_id, id) DO UPDATE SET display_name=EXCLUDED.display_name, kind=EXCLUDED.kind
          WHERE person.display_name IS DISTINCT FROM EXCLUDED.display_name
@@ -218,14 +219,14 @@ export async function loadBindings(
     );
     if ((pr.rowCount ?? 0) > 0) {
       personsUpserted++;
-      await client.query(
+      await dataStores.identity(client).query(
         `INSERT INTO person_identity_audit(action, person_id, detail, source)
          VALUES('person-upserted',$1,$2::jsonb,'bindings-loader')`,
         [p.id, JSON.stringify({ display_name: p.display_name, kind: p.kind, inserted: (pr.rows[0] as { inserted: boolean }).inserted })],
       );
     }
     for (const idn of p.identities) {
-      const ir = await client.query(
+      const ir = await dataStores.identity(client).query(
         `INSERT INTO person_identity(person_id, system, instance, external_id, email, display_name, origin, state)
          VALUES($1,$2,$3,$4,$5,$6,'manual','confirmed')
          ON CONFLICT (tenant_id, system, external_id) DO UPDATE SET
@@ -244,7 +245,7 @@ export async function loadBindings(
       );
       if ((ir.rowCount ?? 0) > 0) {
         identitiesBound++;
-        await client.query(
+        await dataStores.identity(client).query(
           `INSERT INTO person_identity_audit(action, person_id, system, external_id, detail, source)
            VALUES('identity-bound',$1,$2,$3,$4::jsonb,'bindings-loader')`,
           [p.id, idn.system, idn.external_id,

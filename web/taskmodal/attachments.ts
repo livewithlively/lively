@@ -1,7 +1,7 @@
 // taskmodal/attachments.ts — #1313 R56: web/taskmodal.ts 섹션 분할 ⑥(첨부).
 //  프로젝트 폴더 _attachments/task-<id> 목록·업로드(진행·취소) · 공유폴더에서 첨부 · ClickUp DB 첨부(읽기전용) ·
 //  클립보드 이미지 붙여넣기 다이얼로그.
-import { api, busy, el, toast, TOKEN_KEY } from '../core.js';
+import { api, busy, el, sayInto, sayPlain, toast, TOKEN_KEY } from '../core.js';
 import { touchOnly } from '../lib/touch-only.js';
 // 소유처 직결(#1313 R56) — 배럴 경유였다면 순환 가지가 늘어난다(composer.ts 주석과 같은 이유).
 import { pjvPopover } from '../projects/popover.js';
@@ -43,10 +43,10 @@ function pjvtmAttachments(d, t, refresh) {
           onclick: () => authDownload(base + pid + '/file?download=1&path=' + encodeURIComponent(rel), f.name) }),
         el('button', { class: 'pjv-tm-att-act danger', type: 'button', title: '삭제', glyph: '✕',
           onclick: async () => {
-            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n자료로 등록된 파일이면 [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.')) return;
+            if (!confirm('첨부 ‘' + f.name + '’을(를) 삭제할까요?\n\n' + sayPlain('자료로 등록된 파일이면 [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.'))) return;
             try {
               const r: any = await api(base + pid + '/file?path=' + encodeURIComponent(rel), { method: 'DELETE' });
-              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다');
+              if (Number(r && r.trashed) > 0) toast('휴지통으로 보냈습니다. [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다');
               refresh();
             }
             catch (e) { toast('삭제하지 못했습니다. ' + e.message, true); } } })));
@@ -231,7 +231,7 @@ function pjvtmPasteImage(blob, ctx, mount) {
     } catch (e2) {
       cancelBtn.onclick = cleanup;   // 취소 버튼을 원래 동작(닫기)으로 되돌린다
       if (upIsAbort(e2)) { cleanup(); toast('첨부를 취소했습니다'); return; }
-      err.textContent = '첨부하지 못했습니다. ' + e2.message; err.hidden = false;
+      sayInto(err, '첨부하지 못했습니다. ' + e2.message); err.hidden = false;
       okBtn.disabled = false; okBtn.textContent = '첨부';
     }
   };

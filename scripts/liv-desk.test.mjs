@@ -9,7 +9,7 @@
 //   W4 연결 문: 가져오기 문 me_connect_open(#5999 2026-12-12 — 종전 me_liv_open job:connect) · 리브 문(liv-open)은 새로 열었으면 첫 지시를 먼저 그린다 · 못 넣었으면(delivered:false) 입력칸에 돌려 둔다
 //   W5 리브 입구 스위치 켜짐(onboarding-single-flow.test E18 이 네 자리를 잰다)
 //   W6 외부 앱 상태 말: 여섯 값 + 그 밖(null·모름) → «확인하지 못했어요»
-//   W7 이름: 곁칸 livdesk = «리브»(pickable:false) · 옛 liv(프로젝트 대화) = «프로젝트 대화»
+//   W7 이름: 곁칸 livdesk = «리브»(pickable:false) 하나뿐이다 — 옛 liv(프로젝트 대화)는 없다(#6830)
 //  fail-first: 신규 모듈이라 변경 전 트리는 모듈이 없어 전부 빨갛다. 규칙 돌연변이는 머리말 아래 실행 기록에 남긴다.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
@@ -76,8 +76,8 @@ check(/if \(loose && opts\.livSession\) \{ lay = \{ \.\.\.lay, side: \['livdesk'
 check(PANES.indexOf("if (loose) { lay = {") < PANES.indexOf("if (loose && opts.livSession)"), "W2 리브 배치가 자투리 배치 뒤에 온다(앞이면 자투리 배치가 덮는다)");
 check(/livSession\?: boolean;/.test(PANES), "W2 셸 옵션이 있다");
 check(/\{ type: 'livdesk', name: '리브', icon: 'liv', pickable: false,/.test(PARTS), "W7 곁칸 livdesk = «리브» · [+] 로 못 넣는다");
-check(/\{ type: 'liv', name: '프로젝트 대화', icon: 'liv',/.test(PARTS), "W7 ★ 옛 «리브»(프로젝트 대화)의 이름이 그대로다 — «리브» 가 둘이다");
-check(/if \(type === 'livdesk'\) return livDeskPart\(ctx\);/.test(PARTS), "W2 livdesk 부품이 만들어진다");
+check(!/type: 'liv'/.test(PARTS) && !/프로젝트 대화/.test(code(PARTS)), "W7 ★ 없앤 «프로젝트 대화» 칸이 앱 목록에 있다 — 고르면 띄울 것이 없다");
+check(/\n  return livDeskPart\(ctx\);\n\}/.test(PARTS), "W2 livdesk 부품이 만들어진다");
 
 check(!/mountLivAskDock|livAsks|placeLivAsk/.test(CHAT) && !/livAsks/.test(MAIN_SRC), "W3 ★ 물음 카드가 리브 세션 대화창에만 뜬다 — 어느 세션이든 곁칸 «요청» 칸에 떠야 한다(#5713)");
 check(/\{ type: 'sessask', name: '요청', icon: 'ask', pickable: false,/.test(PARTS) && /if \(type === 'sessask'\) return sessAskPart\(ctx\);/.test(PARTS),
