@@ -26,7 +26,13 @@ test("정기 수집과 겹치면 기다린 뒤 내 요청으로 읽고 저장이
   assert.equal(await waitForReplyRead(flow, 2), "updated");
   assert.deepEqual(starts, [3000]);
   assert.deepEqual(queries, ["my-run", "my-run"]);
-  assert.equal(await waitForReplyRead(example().flow, undefined), "updated");
+  assert.equal(await waitForReplyRead(example().flow, undefined), "unconfirmed");
+  const fresh = example();
+  const per_unit = fresh.ingest.per_unit.map(row=>({...row,originals_confirmed:true}));
+  const proposal = {...fresh.flow,read:async()=>({state:"done" as const,ingest:{...fresh.ingest,per_unit}})};
+  assert.equal(await waitForReplyRead(proposal, undefined), "updated");
+  per_unit[0].originals_confirmed = false;
+  assert.equal(await waitForReplyRead(proposal, undefined), "unconfirmed");
 });
 
 test("일부 채널만 읽었거나 저장에 실패하면 최신 대화라고 알리지 않는다", async () => {
@@ -52,7 +58,7 @@ test("모든 단위에 저장 증거가 있어야 최신으로 본다", async ()
   const {flow,ingest} = example();
   const [a,b] = ingest.per_unit;
   for (const patch of [{proof_held:1}, {per_unit:[]}, {per_unit:[a]}, {per_unit:[a,a]},
-      ...[{conflicts:1}, {reason:"읽기 거부"}, {failed:1}, {complete:false}, {proof:"held"}]
+      ...[{conflicts:1}, {reason:"읽기 거부"}, {failed:1}, {complete:false}, {proof:"held"}, {originals_confirmed:false}]
         .map(diff=>({per_unit:[a,{...b,...diff}]}))]) {
     assert.equal(await waitForReplyRead({...flow,read:async()=>({state:"done",ingest:{...ingest,...patch}})}, 2), "unconfirmed",JSON.stringify(patch));
   }

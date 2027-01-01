@@ -21,7 +21,8 @@ function savedEveryRoom(ingest: CollectRunView["ingest"], units: number | undefi
   const rows = ingest.per_unit;
   return Array.isArray(rows) && rows.length === units &&
     rows.every(row => Number.isSafeInteger(row?.id) && row.complete === true && row.conflicts === 0 &&
-      row.failed === 0 && !row.unparsed && !row.reason && !row.proof) &&
+      row.failed === 0 && !row.unparsed && !row.reason && !row.proof &&
+      (selected === undefined ? row.originals_confirmed === true : row.originals_confirmed === undefined)) &&
     new Set(rows.map(row => row.id)).size === units;
 }
 

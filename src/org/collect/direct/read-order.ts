@@ -63,7 +63,9 @@ async function slackUnit(io: ReadIo, u: PlannedUnit, opened: Set<string>, noteRe
   });
   //  채널을 못 읽었으면 이 구간은 어차피 다음 판이 다시 읽는다 — 검색 · 스레드에 호출을 더 쓰지 않는다.
   if (ch.failure) { noteRead(ch.failure); return; }
-  const threads = new Set(channelPages.flatMap((p) => p.messages.filter((m) => (m.reply_count ?? 0) > 0).map((m) => m.ts)));
+  // 제안의 근거는 이전 확인 시각보다 앞선 글이라도 새 글과 같은 실행 안에서 다시 읽는다.
+  const threads = new Set(u.originals?.map(m => m.thread));
+  for (const page of channelPages) for (const m of page.messages) if ((m.reply_count ?? 0) > 0) threads.add(m.ts);
   if (u.search) {
     const s = slackSearchArgs(u);
     //  검색이 실패해도 채널의 스레드는 읽는다(저장 단계가 «검색을 못 씀» 을 따로 판정한다).

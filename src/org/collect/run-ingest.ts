@@ -78,6 +78,7 @@ export const INGEST_PROVIDER_UNSUPPORTED = "provider-not-supported";
 export interface IngestUnitResult {
   id: number; app: string; ref: string; reads: number; items: number;
   stored: number; inserted: number; conflicts: number; failed: number; unparsed: number;
+  originals_confirmed?: boolean;
   complete: boolean; cursor_moved: boolean; window_shrunk: boolean; stuck: boolean; reason?: string;
   /** #4744 다음 확인 — 언제 · 왜(interval 주기 뒤 · catchup 곧바로 · retry 물러섬) · 그때의 주기. 못 적었으면 없다. */
   next?: { at: string; why: string; interval_sec: number } | null;
@@ -212,6 +213,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     const markRead = direct ? h.primaryRead : h.reads > 0;
     const row: IngestUnitResult = {
       id: u.id, app: u.app, ref: u.ref, reads: h.reads, items: h.items.length,
+      ...(u.originals ? { originals_confirmed: h.originalsConfirmed === true } : {}),
       stored: 0, inserted: 0, conflicts: 0, failed: 0, unparsed: h.unparsed, complete: h.complete && markRead, cursor_moved: false, window_shrunk: false, stuck: false,
       ...(u.search ? { old_threads: h.oldThreads } : {}), ...(h.gone ? { gone_threads: h.gone } : {}),
     };

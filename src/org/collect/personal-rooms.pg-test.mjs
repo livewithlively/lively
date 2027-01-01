@@ -201,6 +201,7 @@ try {
     UPDATE source SET lifecycle='removed' WHERE id=107;
     UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시","author_external_id":"UAPPROVED"}' WHERE id=109;
   `);
+  await query("UPDATE source SET external_id='C000001:1798760000.001001' WHERE id=101");
   const { replyRooms, confirmReplyRead } = await import(moduleUrl("org/collect/personal-refresh"));
   const request = {member:"me",provider:"chatgpt",expiresAt:Date.now()+25000,scope:(await cfg()).personal_liv_scope_id, channel:"CAPPROVED"};
   const clicked = {...request, sources:[101]};
@@ -218,6 +219,8 @@ try {
   const target = await replyRooms(conn,clicked);
   const immediate = replyPlan(clicked,target,assigned,guards,now);
   assert.deepEqual(immediate.units.map(u=>[u.id,u.noLinks,!!u.proof]),[[1,true,false]]);
+  const originals=[{thread:"1798760000.001001",ts:"1798760000.001001"}];
+  assert.deepEqual(immediate.units[0].originals,originals);
   assert.deepEqual(immediate.links,[]);
   assert.equal(immediate.units[0].previousCheckSec, Math.floor(now/1000)+144);
   assert.doesNotMatch(immediate.prompt,/G000002|C000003|C000004|D000005|C000006/);
@@ -233,8 +236,24 @@ try {
   assert.equal(replyPlan(clicked,target.map(r=>({...r,ready:false})),assigned,guards,now),null);
   assert.equal(replyPlan(clicked,target,assigned.map(u=>({...u,instance:"T02"})),guards,now),null);
   assert.deepEqual(replyPlan(request,await replyRooms(conn,request),assigned,guards,now).units.map(u=>u.id).sort(),[1,2]);
-  const room = {id:1,ref:"C000001",app:"slack",instance:"T01",kind:"channel",noLinks:true,until:null};
+  const room = {id:1,ref:"C000001",app:"slack",instance:"T01",kind:"channel",noLinks:true,until:null,originals};
   assert.equal(await confirmReplyRead(conn,clicked,[room]),true);
+  assert.equal(await confirmReplyRead(conn,request,[room]),false);
+  assert.equal(await confirmReplyRead(conn,clicked,[{...room,originals:undefined}]),false);
+  assert.equal(await confirmReplyRead(conn,clicked,[{...room,originals:[{thread:"1798760000.003210",ts:"1798760000.003210"}]}]),false);
+  assert.equal(await confirmReplyRead(conn,clicked,[room,room]),false);
+  for (const patch of ["external_id='C000001:xx'", "external_id='C000001:1798760000.003210'",
+                       "parent_external_id='C000002:1798750000.003210'","fields='{\"thread_ts\":\"bad\"}'"]) {
+    await query("BEGIN");
+    await query("UPDATE source SET "+patch+" WHERE id=101");
+    assert.equal(await confirmReplyRead(conn,clicked,[room]),false,patch);
+    await query("ROLLBACK");
+  }
+  await query("BEGIN");
+  await query("UPDATE source SET parent_external_id='C000001:1798750000.003210' WHERE id=101");
+  const replies=replyPlan(clicked,await replyRooms(conn,clicked),assigned,guards,now);
+  assert.deepEqual(replies.units[0].originals,[{thread:"1798750000.003210",ts:originals[0].ts}]);
+  await query("ROLLBACK");
   assert.equal(await confirmReplyRead(conn,{...clicked,expiresAt:Date.now()-1},[room]),false);
   for(const diff of [{ref:"C000003"},{instance:"T02"},{app:"gmail"},{kind:"private_channel"},{proof:true},{noLinks:false},{until:Math.floor(now/1000)-600}])
     assert.equal(await confirmReplyRead(conn,clicked,[{...room,...diff}]),false);
@@ -269,6 +288,7 @@ try {
     assert.equal(await confirmReplyRead(conn,clicked,[room]),false,sql);
     await query("ROLLBACK");
   }
+  await query("UPDATE source SET external_id='C000001:101' WHERE id=101");
   console.log("PASS pre-reply refresh confines source channels and rechecks membership and consent before launch");
   const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort((a,b)=>a-b);
   assert.deepEqual(await evidence(),[101,109]);

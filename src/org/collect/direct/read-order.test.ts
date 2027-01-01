@@ -159,6 +159,42 @@ await t("A1 슬랙 단위 — 지시와 같은 도구 · 인자 · 차례 · 옛
   assert.deepEqual(h.items.map((i) => i.provenance.external_id).sort(), [OLD, P1, P2, R1, "1787194200.111111", "1787194300.000001"].map((x) => `${CH}:${x}`).sort());
   assert.deepEqual([r.stats.calls, r.stats.failed, r.h!.stray], [7, 0, 0]);
 });
+await t("A1a 제안의 옛 글과 해당 답글은 새 글이나 검색 결과가 없어도 원래 스레드에서 다시 확인한다", async () => {
+  const original = { ...SLACK, noLinks: true as const, until: null,
+    originals: [{thread:OLD,ts:OLD},{thread:OLD,ts:R1}] };
+  const plan = collect([original]);
+  for (const provider of ["chatgpt","claude"] as const) {
+    const r = await play(provider, {
+      slack_read_channel: () => channelPage(CH, []),
+      slack_search_public: () => searchPage(CH, []),
+      slack_read_thread: () => threadPage(OLD,[R1]),
+    },{plan});
+    const requests=r.calls.filter(([tool])=>tool==="slack_read_thread");
+    assert.deepEqual(requests,[["slack_read_thread",{channel_id:CH,message_ts:OLD,limit:200}]]);
+    const h=r.unit(1);
+    assert.equal(h.originalsConfirmed,true);
+    assert.equal(h.complete,true);
+    assert.equal(h.items.find(i=>i.provenance.external_id===CH+":"+OLD)?.container_name,"general");
+    const normal = await play(provider, {
+      slack_read_channel: () => channelPage(CH, []), slack_search_public: () => searchPage(CH, []),
+    },{plan:collect([{...SLACK,until:null,noLinks:true}])});
+    assert.deepEqual(h.nextCursor,normal.unit(1).nextCursor);
+    assert.equal(normal.unit(1).originalsConfirmed,undefined);
+  }
+});
+
+await t("A1b 잘못된 스레드와 삭제된 답글은 근거가 될 수 없고 일반 채널 확인 시각은 유지한다",async () => {
+  const u = { ...SLACK,noLinks:true as const,until:null,originals:[{thread:OLD,ts:R1}] };
+  for (const reply of [threadPage(OLD,[]),threadPage(P1,[R1]),threadPage(OLD,[R1],"more"),{__err:"thread_not_found"}]) {
+    const r=await play("chatgpt",{
+      slack_read_channel:()=>channelPage(CH,[]),slack_search_public:()=>searchPage(CH,[]),
+      slack_read_thread:()=>reply,
+    },{plan:collect([u])});
+    assert.equal(r.unit(1).originalsConfirmed,false);
+    assert.equal(r.unit(1).complete,true);
+  }
+});
+
 await t("A2 끝이 «지금» 이고 검색이 없는 단위 — latest 없음 · 검색 없음 · 비공개는 비공개 검색(before 없음)", async () => {
   const open = { ...PLAIN, until: null };
   const a = await play("claude", { slack_read_channel: () => channelPage(CH, []) }, { plan: collect([open]) });
