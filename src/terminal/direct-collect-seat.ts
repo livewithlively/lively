@@ -487,6 +487,12 @@ class LaunchGuardError extends Error {
   constructor(cause: unknown) { super("직접 수집 시작 잠금 실패", { cause }); }
 }
 
+async function launchWithGuard<T>(guard: LaunchGuard | undefined, launch: () => Promise<T>): Promise<T> {
+  if (!guard) return launch();
+  try { return await guard(launch); }
+  catch (error) { throw new LaunchGuardError(error); }
+}
+
 export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStart = false as boolean | (() => boolean) } = {}) {
   const managedStart = (): boolean => typeof allowManagedStart === "function" ? allowManagedStart() : allowManagedStart;
   const starting = new Map<string, Promise<void>>();
@@ -544,14 +550,14 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
     const login = await d.login(user, { ...owner, managed: !!c }, provider, (runtimeSec + EXIT_GRACE_SEC) * 1000);
     try {
       if (c) {
-        const r = await d.op({
+        const r = await launchWithGuard(guardLaunch, () => d.op({
           op: "launch", slug: c.slug, task_id: c.taskId, attempt: ATTEMPT, profile: PROFILE, harness, nonce,
           env: { LIVELY_HARNESS: harness, LVLY_TENANT_SLUG: c.slug }, limits: { runtime_sec: runtimeSec },
         }, { files: [{ name: "run.mjs", data: runner }, { name: "job.json", data: config }],
           creds: [{ name: "login", data: login }] }, { timeoutMs: LAUNCH_WAIT_MS })
           .catch((error: unknown) => ({
             ok: false, code: "op_unreachable", unit: undefined, task_dir: undefined, error: (error as NodeJS.ErrnoException | null)?.code,
-          }));
+          })));
         if (r.ok && r.unit === c.unit && r.task_dir === c.dir) return;
         if (r.code === "busy") throw new HttpError(429, "중앙 직접 수집 실행 자리가 가득 찼습니다");
         if (r.code === "op_unreachable" && launchUndelivered(r.error)) {
@@ -579,13 +585,7 @@ export function makeDirectCollectSeat(d: SeatDeps = defaults, { allowManagedStar
           return null;
         }
       };
-      let r: LocalResult | null;
-      if (guardLaunch) {
-        try { r = await guardLaunch(launch); }
-        catch (error) { throw new LaunchGuardError(error); }
-      } else {
-        r = await launch();
-      }
+      const r = await launchWithGuard(guardLaunch, launch);
       if (knownLocalStart(r)) return;
       if (r?.state === "error") throw new HttpError(503, "구성원 실행 홈에서 직접 수집을 시작하지 못했습니다");
       if (knownLocalStart(await localCheck().catch(() => null))) return;

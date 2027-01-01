@@ -366,6 +366,33 @@ test("시작 요청을 보내기 전에 소켓 연결이나 멤버 실행기가 
   await Promise.all([managed, local].map((seat) => assert.rejects(seat.start(alice, runId, job()), plain503)));
 }));
 
+test("매니지드도 준비 중 동의가 바뀌면 실행 요청을 보내지 않는다", () => withOp(async (op) => {
+  const denial = new Error("동의 철회");
+  const login = Buffer.from("synthetic-login");
+  const seat = op.seat({ login: async () => login });
+  await assert.rejects(seat.start(alice,runId,job(),async () => { throw denial; }), e => e === denial);
+  assert.equal(count(op,"launch"),0);
+  assert.ok(login.every(byte => byte === 0));
+}));
+
+test("매니지드에서 실행 직전 권한을 확인하고 응답이 끊긴 경우 잠금을 풀고 조회한다", () => withOp(async (op) => {
+  let held = false;
+  const guards: boolean[] = [];
+  op.launch = "lost";
+  const seat = op.seat({
+    op: async (header, parts, options) => {
+      if (header.op === "launch") guards.push(held);
+      else assert.equal(held,false);
+      return op.call(header,parts,options);
+    },
+  });
+  await seat.start(alice,runId,job(),async launch => {
+    held = true;
+    try { return await launch(); } finally { held = false; }
+  });
+  assert.deepEqual(guards,[true]);
+}));
+
 test("로컬 시작 잠금 안에서 멤버 시작 요청만 보내고 응답 유실 조회는 잠금을 풀고 한다", () => withOp(async (op) => {
   const calls: Array<[string, boolean]> = [];
   let held = false;

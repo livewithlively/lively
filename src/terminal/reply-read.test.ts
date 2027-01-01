@@ -6,7 +6,8 @@ function example() {
   let time = 0;
   const starts: number[] = [];
   const queries: string[] = [];
-  const ingest = { state: "done", mode: "collect", units: 2, partial: false };
+  const per_unit = [1,2].map(id=>({id,complete:true,conflicts:0,failed:0}));
+  const ingest = { state: "done", mode: "collect", units: 2, partial: false, proof_held:0, per_unit };
   const flow = {
     now: () => time,
     wait: async (ms: number) => { time += ms; },
@@ -45,4 +46,48 @@ test("계속 바쁘거나 응답이 없으면 읽기를 겹쳐 띄우지 않는�
   assert.equal(await waitForReplyRead({...two.flow, read:async()=>({state:"running",ingest:null})},2),false);
   assert.equal(two.starts.length,1);
   assert.equal(await waitForReplyRead({...example().flow,start:async()=>{throw Error("example");}},2),false);
+});
+
+test("모든 단위에 저장 증거가 있어야 최신으로 본다", async () => {
+  const {flow,ingest} = example();
+  const [a,b] = ingest.per_unit;
+  for (const patch of [{proof_held:1}, {per_unit:[]}, {per_unit:[a]}, {per_unit:[a,a]},
+      ...[{conflicts:1}, {reason:"읽기 거부"}, {failed:1}, {complete:false}, {proof:"held"}]
+        .map(diff=>({per_unit:[a,{...b,...diff}]}))]) {
+    assert.equal(await waitForReplyRead({...flow,read:async()=>({state:"done",ingest:{...ingest,...patch}})}, 2),false,JSON.stringify(patch));
+  }
+});
+
+test("마지막으로 읽은 결과가 늦으면 완료로 표시하지 않는다", async () => {
+  const {flow,ingest}=example();
+  assert.equal(await waitForReplyRead({...flow, read:async()=>{
+    await flow.wait(90_000);
+    return {state:"done",ingest};
+  }}, 2), false);
+});
+
+test("확인, 실행 준비, 저장 중 어느 단계에서든 시한을 넘기면 다음 작업을 시작하지 않는다", async () => {
+  for (const stage of ["busy","start","read"]) {
+    let release!: () => void;
+    const held = new Promise<void>(r=>{release=r;});
+    const {ingest} = example();
+    const calls: string[]=[];
+    const step = async (name:string) => {calls.push(name); if(stage===name)await held;};
+    const result=waitForReplyRead({
+      now: Date.now,
+      busy: async()=>{await step("busy");return false;},
+      start: async()=>{await step("start");return {runId:"one",units:2};},
+      wait: async()=>{},
+      read: async()=>{await step("read");return {state:"done",ingest};},
+    },2,25);
+    let fallbackFired = false;
+    const fallback = setTimeout(()=>{fallbackFired=true;release();}, 400);
+    try {
+      assert.equal(await result,false,stage);
+      assert.equal(fallbackFired,false,stage);
+    } finally {clearTimeout(fallback); release();}
+    await new Promise(r=>setImmediate(r));
+    const order=["busy","start","read"];
+    assert.deepEqual(calls,order.slice(0,order.indexOf(stage)+1));
+  }
 });

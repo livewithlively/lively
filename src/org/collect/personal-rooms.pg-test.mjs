@@ -202,7 +202,7 @@ try {
     UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시","author_external_id":"UAPPROVED"}' WHERE id=109;
   `);
   const { replyRooms, confirmReplyRead } = await import(moduleUrl("org/collect/personal-refresh"));
-  const request = {member:"me",provider:"chatgpt",scope:(await cfg()).personal_liv_scope_id, channel:"CAPPROVED"};
+  const request = {member:"me",provider:"chatgpt",expiresAt:Date.now()+25000,scope:(await cfg()).personal_liv_scope_id, channel:"CAPPROVED"};
   const clicked = {...request, sources:[101]};
   const idsNow = async input => (await replyRooms(conn,input)).map(x=>x.id).sort();
   assert.deepEqual(await idsNow(request),[1,2]);
@@ -221,18 +221,26 @@ try {
   assert.deepEqual(immediate.links,[]);
   assert.equal(immediate.units[0].previousCheckSec, Math.floor(now/1000)+144);
   assert.doesNotMatch(immediate.prompt,/G000002|C000003|C000004|D000005|C000006/);
+  const behind = assigned.map(u=>({...u,cursor:{ts:String(Math.floor(now/1000)-8*86400)+".000000",span:86400}}));
+  assert.equal(replyPlan(clicked,target,behind,guards,now),null,"지난주 구간의 완료를 오늘까지 확인한 것으로 보지 않는다");
   assert.equal(replyPlan(clicked,target,assigned,new Map(),now),null);
   assert.equal(replyPlan(clicked,target,assigned,new Map([[1,true]]),now),null);
   assert.equal(replyPlan(clicked,target.map(r=>({...r,ready:false})),assigned,guards,now),null);
   assert.equal(replyPlan(clicked,target,assigned.map(u=>({...u,instance:"T02"})),guards,now),null);
   assert.deepEqual(replyPlan(request,await replyRooms(conn,request),assigned,guards,now).units.map(u=>u.id).sort(),[1,2]);
-  const room = {id:1,ref:"C000001",app:"slack",instance:"T01",kind:"channel",noLinks:true};
+  const room = {id:1,ref:"C000001",app:"slack",instance:"T01",kind:"channel",noLinks:true,until:null};
   assert.equal(await confirmReplyRead(conn,clicked,[room]),true);
-  for(const diff of [{ref:"C000003"},{instance:"T02"},{app:"gmail"},{kind:"private_channel"},{proof:true},{noLinks:false}])
+  assert.equal(await confirmReplyRead(conn,{...clicked,expiresAt:Date.now()-1},[room]),false);
+  for(const diff of [{ref:"C000003"},{instance:"T02"},{app:"gmail"},{kind:"private_channel"},{proof:true},{noLinks:false},{until:Math.floor(now/1000)-600}])
     assert.equal(await confirmReplyRead(conn,clicked,[{...room,...diff}]),false);
   await query("BEGIN");
   await query("UPDATE collect_unit SET next_at=now()+interval '120 seconds',sched='{ \"why\": \"interval\" }' WHERE id=1");
   assert.equal((await replyRooms(conn,clicked))[0].ready,true);
+  const {leaseUnits,releaseRunLeases}=await import(moduleUrl("org/collect/unit-schedule"));
+  assert.equal(await leaseUnits([1],"failed-start",Date.now()+900000),1);
+  assert.equal((await replyRooms(conn,clicked))[0].ready,false);
+  assert.equal(await releaseRunLeases("failed-start"),1);
+  assert.equal((await replyRooms(conn,clicked))[0].ready,false,"실행 거절 직후에는 다시 요청하지 않는다");
   await query("UPDATE collect_unit SET sched='{ \"why\": \"retry\" }' WHERE id=1");
   assert.equal((await replyRooms(conn,clicked))[0].ready,false);
   await query("UPDATE collect_unit SET sched='{ \"why\": \"interval\", \"lease\":{} }' WHERE id=1");

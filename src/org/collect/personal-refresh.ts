@@ -9,6 +9,8 @@ export interface ReplyRead {
   provider: CollectProvider;
   scope: string;
   channel: string;
+  /** 아직 시작하지 않은 추가 읽기는 응답 대기 시한을 넘겨서 실행하지 않는다. */
+  expiresAt: number;
   /** 제안의 근거 글 번호. 질문이면 고른 채널을 대상으로 한다. */
   sources?: number[];
 }
@@ -20,6 +22,7 @@ type Room = {
 
 /** 처음에는 원래 글이 있는 채널만 고른다. 실행 직전에는 같은 동의와 같은 채널인지 다시 잠그고 확인한다. */
 export async function replyRooms(q: Db, request: ReplyRead, lock = false) {
+  if (!Number.isFinite(request.expiresAt) || Date.now() >= request.expiresAt) return [];
   const { member, channel, provider, scope, sources } = request;
   if (sources && (!sources.length || sources.some(id => !Number.isSafeInteger(id) || id < 1))) return [];
   const result = await q.query<Room>(`
@@ -62,7 +65,9 @@ export function replyPlan(
     return u.app === "slack" && guards.get(u.id) === false && r &&
       r.ref === u.ref && r.instance === u.instance && r.kind === u.kind;
   });
-  const units = pickUnitsForRun(permitted, {now, app:"slack", provider:request.provider, personalSlack:true});
+  // 과거 구간을 따라가는 중이면 그 구간의 완료를 지금까지의 확인으로 간주하지 않는다.
+  const units = pickUnitsForRun(permitted, {now, app:"slack", provider:request.provider, personalSlack:true})
+    .filter(u => u.until === null);
   for (const u of units) {
     u.noLinks = true;
     const next = permitted.find(r => r.id === u.id)?.next_at;
@@ -76,7 +81,7 @@ export function replyPlan(
 export async function confirmReplyRead(q: Db, request: ReplyRead, units: readonly PlannedUnit[]) {
   if (!units.length || units.length > UNITS_PER_RUN) return false;
   const rooms = await replyRooms(q, request, true);
-  return (!request.sources || rooms.length === units.length) && units.every(u =>
-    u.app === "slack" && u.noLinks === true && !u.proof &&
+  return Date.now() < request.expiresAt && (!request.sources || rooms.length === units.length) && units.every(u =>
+    u.app === "slack" && u.noLinks === true && !u.proof && u.until === null &&
     rooms.some(r => r.id === u.id && r.instance === u.instance && r.ref === u.ref && r.kind === u.kind));
 }

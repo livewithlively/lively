@@ -7,36 +7,56 @@ import type { CollectRunView } from "./collect-run.js";
 
 type ReadDeps = {
   busy(): Promise<boolean>;
-  start(): Promise<{runId: string; units?: number}>;
+  start(expiresAt: number): Promise<{runId: string; units?: number}>;
   read(id: string): Promise<Pick<CollectRunView, "state" | "ingest">>;
   wait(ms: number): Promise<unknown>;
   now(): number;
 };
 
-export async function waitForReplyRead(d: ReadDeps, selected: number | undefined): Promise<boolean> {
-  const end = d.now() + 25_000;
+function savedEveryRoom(ingest: CollectRunView["ingest"], units: number | undefined, selected: number | undefined) {
+  if (!units || (selected !== undefined && selected !== units) ||
+      ingest?.state !== "done" || ingest.mode !== "collect" || ingest.partial !== false ||
+      ingest.units !== units || ingest.proof_held !== 0) return false;
+  const rows = ingest.per_unit;
+  return Array.isArray(rows) && rows.length === units &&
+    rows.every(row => Number.isSafeInteger(row?.id) && row.complete === true && row.conflicts === 0 &&
+      row.failed === 0 && !row.unparsed && !row.reason && !row.proof) &&
+    new Set(rows.map(row => row.id)).size === units;
+}
+
+export async function waitForReplyRead(d: ReadDeps, selected: number | undefined, budgetMs = 25_000): Promise<boolean> {
+  const end = d.now() + budgetMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Error("새 글을 확인할 시간이 지났습니다");
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(timeout), budgetMs);
+  });
+  // 대기를 끝낸 뒤 늦게 도착한 응답이 다음 읽기를 시작하지 않게 한다.
+  async function within<T>(work: () => Promise<T>) {
+    if (d.now() >= end) throw timeout;
+    const result = await Promise.race([work(), deadline]);
+    if (d.now() >= end) throw timeout;
+    return result;
+  }
   try {
     // 주기 확인이 시작된 뒤 글이 올라왔을 수 있어, 앞선 수집의 결과를 새 확인으로 대신하지 않는다.
-    while (await d.busy()) {
-      if (d.now() >= end) return false;
-      await d.wait(1000);
-    }
-    if (d.now() >= end) return false;
-    const run = await d.start();
-    while (d.now() < end) {
-      await d.wait(1200);
-      const { state, ingest } = await d.read(run.runId);
+    while (await within(() => d.busy())) await within(() => d.wait(1000));
+    const run = await within(() => d.start(end));
+    for (;;) {
+      await within(() => d.wait(1200));
+      const { state, ingest } = await within(() => d.read(run.runId));
       if (state === "running" || ingest?.state === "running") continue;
-      return ingest?.state === "done" && ingest.mode === "collect" && ingest.partial === false &&
-        !!run.units && run.units === ingest.units && (selected === undefined || selected === run.units);
+      return savedEveryRoom(ingest, run.units, selected);
     }
   } catch {
     // 수집 실행 자체의 기록과 복구는 일반 수집이 맡는다. 연결 오류 원문을 슬랙에 넘기지 않는다.
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
-  return false;
 }
 
-export async function refreshForReply(user: LivelyUser, request: ReplyRead, selected: number) {
+export async function refreshForReply(user: LivelyUser, request: Omit<ReplyRead, "expiresAt">, selected: number) {
   if (request.provider === "claude") {
     const { getClaudeCollectRunner } = await import("../org/store/runtime-config.js");
     if (await getClaudeCollectRunner() !== "direct") return "periodic";
@@ -45,7 +65,7 @@ export async function refreshForReply(user: LivelyUser, request: ReplyRead, sele
   const { collectRunBusy } = await import("../org/collect/run-log.js");
   const complete = await waitForReplyRead({
     busy: async () => runningCollectOwners().has(request.member) || await collectRunBusy(request.member),
-    start: () => startCollectRun(user, {provider:request.provider, mode:"collect", app:"slack", replyRead:request}),
+    start: expiresAt => startCollectRun(user, {provider:request.provider, mode:"collect", app:"slack", replyRead:{...request,expiresAt}}),
     read: id => readCollectRun(user,id), wait: pause, now: Date.now,
   }, request.sources ? undefined : selected);
   return complete ? "updated" : "unconfirmed";
