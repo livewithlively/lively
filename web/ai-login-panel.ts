@@ -65,23 +65,37 @@ export function confirmSharedLogin(a: AiLoginAccount): boolean {
  *  사람이 예측하지 못했다 → 복사는 이름 붙은 버튼이 맡고, 코드를 눌러도 여전히 복사된다(익숙해진 사람용).
  *  [나] 창 [AI 계정 연결](me-ai.ts)의 자동 작업용 카드도 이 한 벌을 쓴다.
  */
-export function aiLoginCodeRow(): { row: HTMLElement; set(c: string): void; copy(): void } {
+export function aiLoginCodeRow(manual?: () => void): { row: HTMLElement; set(c: string): void; copy(): Promise<boolean> } {
   const code = el('button', { type: 'button', class: 'aiacct-code', title: '눌러서 복사' });
   const btn = el('button', { type: 'button', class: 'btn btn-sm aiacct-copy', text: '복사' }) as HTMLButtonElement;
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const copy = () => {
-    if (!code.textContent || !navigator.clipboard?.writeText) {
-      toast('코드를 복사할 수 없어요. 로그인 화면에 직접 입력해 주세요.', true);
-      return;
-    }
-    void navigator.clipboard.writeText(code.textContent).then(() => {
-      btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
-      toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
-    }, () => toast('코드를 복사하지 못했습니다. 브라우저에 직접 입력하세요.', true));
-  };
-  code.onclick = copy; btn.onclick = copy;
   const row = el('div', { class: 'aiacct-coderow', hidden: true }, code, btn);
-  return { row, copy, set: (c) => { code.textContent = c; row.hidden = false; } };
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const copy = async () => {
+    const value = code.textContent;
+    if (!value || row.hidden || !code.isConnected) return false;
+    const current = () => !row.hidden && code.isConnected && code.textContent === value;
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      if (!current()) return false;
+      if (manual) manual();
+      else toast('코드를 복사할 수 없어요. 로그인 화면에 직접 입력해 주세요.', true);
+      return false;
+    }
+    if (!current()) return false;
+    btn.textContent = '복사됨 ✓'; clearTimeout(t); t = setTimeout(() => { btn.textContent = '복사'; }, 1800);
+    toast('코드를 복사했습니다. 브라우저에 붙여넣으세요.');
+    return true;
+  };
+  code.onclick = btn.onclick = () => { void copy(); };
+  return { row, copy, set: (c) => {
+    if (code.textContent !== c) {
+      code.textContent = c;
+      btn.textContent = '복사';
+      row.replaceChildren(code, btn);
+    }
+    row.hidden = false;
+  } };
 }
 
 export interface AiLoginPanel {
@@ -391,6 +405,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       row.hidden = true;
       const code = row.querySelector('.aiacct-code');
       if (code) code.textContent = '';
+      const manual = row.querySelector<HTMLInputElement>('.aiacct-manual-value');
+      if (manual) { manual.value = ''; row.replaceChildren(); }
     });
   };
   const cardFailed = (m: string) => {
@@ -433,19 +449,55 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     };
     const wait = el('span', { class: 'ob-gs-wait', text: '로그인 주소를 받는 중…' });
     const open = el('a', { class: 'btn btn-ghost btn-sm ob-gs-open', target: '_blank', rel: 'noopener', glyph: '브라우저 열기 ↗', hidden: true }) as HTMLAnchorElement;
-    const code = aiLoginCodeRow();
-    // 개인용 가입에서 사용자가 직접 누른 경우만 복사한다. 주소에는 코드를 넣지 않는다.
+    // 복사에 실패한 채로 다른 창을 열면 사용자가 이전 창을 찾아 돌아와야 한다.
+    // 개인용 웹에서만 복사 성공을 기다리고 실패하면 현재 화면에서 직접 복사하도록 한다.
     delete panel.dataset.deviceFailed;
     const activeDevice = opts.copyDeviceCode && a.key === 'codex' && shape === 'code';
-    const supported = () => activeDevice && !code.row.hidden && !!navigator.clipboard?.writeText &&
-      /^https:\/\/(auth\.openai\.com|chatgpt\.com)\/codex\/device\/?$/.test(open.getAttribute('href') ?? '');
+    const deviceAddress = () => /^https:\/\/(auth\.openai\.com|chatgpt\.com)\/codex\/device\/?$/.test(open.getAttribute('href') ?? '');
+    let copying = false, copied = false;
+    const showManual = () => {
+      const value = code.row.querySelector('.aiacct-code')?.textContent;
+      if (!value || !deviceAddress() || !panel.contains(code.row) || code.row.hidden) return;
+      const tip = el('p', { class: 'aiacct-manual-tip', role: 'status',
+        text: '자동 복사가 차단됐어요. 아래 코드를 직접 복사한 다음 ChatGPT를 열어 붙여넣으세요.' });
+      const field = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false',
+        class: 'aiacct-code aiacct-manual-value', 'aria-label': '직접 복사할 코드' }) as HTMLInputElement;
+      field.readOnly = true;
+      field.value = value;
+      field.onclick = () => field.select();
+      code.row.replaceChildren(tip, field);
+      refreshDeviceLink();
+      field.focus();
+      field.select();
+    };
+    const code = aiLoginCodeRow(activeDevice ? showManual : undefined);
+    const manual = () => !!code.row.querySelector('.aiacct-manual-value');
     const refreshDeviceLink = () => {
       if (!activeDevice) return;
-      open.textContent = supported() ? '코드 복사하고 ChatGPT 열기' : 'ChatGPT 열기';
+      open.hidden = code.row.hidden || !deviceAddress();
+      wait.hidden = !open.hidden;
+      wait.textContent = open.hasAttribute('href') && !deviceAddress()
+        ? '로그인 주소를 확인할 수 없어요. 새 코드를 받아 주세요.' : 'ChatGPT 로그인 코드를 받고 있어요.';
+      open.textContent = manual() ? '직접 복사했어요. ChatGPT 열기' : copied ? 'ChatGPT 다시 열기' : '코드 복사하고 ChatGPT 열기';
       open.setAttribute('rel', 'noreferrer noopener');
     };
-    if (activeDevice) open.addEventListener('click', ev => {
-      if (ev.isTrusted && !ev.defaultPrevented && supported()) code.copy();
+    if (activeDevice) open.addEventListener('click', async ev => {
+      if (ev.defaultPrevented) return;
+      if (!deviceAddress() || code.row.hidden || open.hidden || !panel.contains(open)) {
+        ev.preventDefault();
+        return;
+      }
+      if (manual() || copied) return;
+      ev.preventDefault();
+      if (!ev.isTrusted || copying) return;
+      copying = true;
+      try {
+        if (!await code.copy() || !panel.contains(open) || open.hidden || code.row.hidden || !deviceAddress()) return;
+        // 브라우저가 비동기 처리 뒤의 새 창을 막아도, 다음 클릭은 복사 없이 바로 연다.
+        copied = true;
+        refreshDeviceLink();
+        open.click();
+      } finally { copying = false; }
     });
     const inp = el('input', { class: 'input ob-gs-in', type: 'text', placeholder: '복사한 코드를 여기에 붙여넣으세요', 'aria-label': '인증 코드', spellcheck: 'false' }) as HTMLInputElement;
     const put = el('button', { type: 'button', class: 'btn btn-primary btn-sm ob-gs-put', text: '확인' }) as HTMLButtonElement;
@@ -492,7 +544,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-dev', glyph: '터미널에서 직접 로그인 (개발자용) ↗', onclick: () => openWindow() })));
     return {
       url: (u: string) => { note(''); open.setAttribute('href', u); open.hidden = false; wait.hidden = true; refreshDeviceLink(); },
-      code: (c: string) => { code.set(c); refreshDeviceLink(); },
+      code: (c: string) => {
+        if (code.row.querySelector('.aiacct-code')?.textContent !== c) copied = false;
+        code.set(c);
+        refreshDeviceLink();
+      },
       needsPaste: () => { showPaste(); setTimeout(() => inp.focus(), 100); },
       done: () => finish('✓ 연결됐습니다'),
       failed: cardFailed,

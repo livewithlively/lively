@@ -4075,6 +4075,40 @@ async function PAGE_MAIN() {
     const prev=pnAt()?.at;
     srv=base();return {shown,hidden,cleared,expired,again,prev,combo,oldLink,otherOrigin};
   });
+  await step("pn20",async()=>{
+    const old=Object.getOwnPropertyDescriptor(navigator,"clipboard");
+    let wrote=0;
+    try{
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        writeText:async()=>{wrote++;throw new DOMException("blocked","NotAllowedError");}
+      }});
+      pnBase({channelStep:true},{claude:false,codex:false});
+      const D=mkDrive();Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      srv.loginState={loggedIn:false,url:"https://auth.openai.com/codex/device",code:"SAMPLE",step:"waiting"};
+      await mount("onboarding",{drive:D,userId:"copy-denied"});await pnGo("start");
+      await press(q('.cnh-tpick-c[data-ai="codex"]'),2300);
+      const early=wrote,link=()=>[...host.querySelectorAll("a.ob-gs-open")].find(vis);
+      await press(q(".aiacct-copy"),500);
+      const field=q(".aiacct-manual-value");
+      const chosen=!!field&&field.readOnly&&field.value==="SAMPLE"&&field.selectionStart===0&&field.selectionEnd===field.value.length;
+      const guide=!!q(".aiacct-manual-tip")?.innerText.includes("직접 복사");
+      const manual=link()?.textContent==="직접 복사했어요. ChatGPT 열기";
+      const renew=[...host.querySelectorAll(".aiacct-renew")].find(vis);
+      srv.loginState.code="SECOND";
+      if(renew)await press(renew,2500);
+      const fresh=!host.querySelector(".aiacct-manual-value")&&q(".aiacct-code")?.textContent==="SECOND"&&link()?.textContent==="코드 복사하고 ChatGPT 열기";
+      await press(q(".aiacct-copy"),500);
+      const before=q(".aiacct-manual-value");
+      srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Device auth failed: timeout"};
+      await sleep(5600);
+      const emptied=before?.value===""&&!host.querySelector(".aiacct-manual-value")&&!link();
+      return {early,wrote,chosen,guide,manual,fresh,emptied};
+    }finally{
+      if(old)Object.defineProperty(navigator,"clipboard",old);
+      else delete navigator.clipboard;
+      srv=base();
+    }
+  });
   await step("pn18",async()=>{
     pnBase({channelStep:true},{claude:false,codex:false});
     const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
@@ -5001,6 +5035,9 @@ t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 �
 });
 t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
   assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,expired:true,again:true,prev:"pick",combo:true,oldLink:false,otherOrigin:false});
+});
+t("PN20 복사가 거부되면 현재 칸에서 직접 복사하고 번호를 바꾸거나 만료되면 이전 칸을 비운다",()=>{
+  assert.deepEqual(got("pn20"),{early:0,wrote:2,chosen:true,guide:true,manual:true,fresh:true,emptied:true},JSON.stringify(got("pn20")));
 });
 t("PN18 ChatGPT가 앞선 코드를 거절해도 서버 만료를 기다리지 않고 본인이 새 코드를 받을 수 있다",()=>{
   assert.deepEqual(got("pn18"),{early:false,guide:true,ready:true,fresh:true,again:1,restart:true,expired:false,old:false},JSON.stringify(got("pn18")));
