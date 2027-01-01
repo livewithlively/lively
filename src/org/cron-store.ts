@@ -75,11 +75,11 @@ export function cronDefinition(job: CronDefinition) {
 
 // 재전개가 지켜야 할 사람 조작(앱 v2 #121 — server 정기 작업의 run_as · 켜고 끔)까지 — 없으면 undefined.
 export interface CronJobState extends CronDefinition {
-  last_run_at: string | null; last_status: string | null; last_summary: unknown; auto_disabled_at: string | null;
+  interval_sec: number; last_run_at: string | null; last_status: string | null; last_summary: unknown; auto_disabled_at: string | null;
 }
 export async function getCronJobState(id: string): Promise<CronJobState | undefined> {
   return (await itemsPool.query(
-    `SELECT ${DEFINITION_FIELDS}, last_run_at, last_status, last_summary, auto_disabled_at
+    `SELECT ${DEFINITION_FIELDS}, interval_sec, last_run_at, last_status, last_summary, auto_disabled_at
      FROM org_cron WHERE id=$1 AND tenant_id=${TENANT_DEFAULT_EXPR}`, [id])).rows[0];
 }
 

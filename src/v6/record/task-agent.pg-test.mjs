@@ -15,6 +15,7 @@
 //     4 기능을 끄면 담당 없이 실행 · 5 지정 확인 실패는 보류  6 맡긴 뒤 바꿨다  7 정하고 고치고 빼고 지금 돌릴 수 있는 사람  8 맡은 업무로 보이고, 켜져 있으면 물러나지 못한다  9 그 에이전트에 할당된 계정(delegate.pg-test)
 //   J 정기 작업의 실행 기간 · 제외일 · 하루 상한 — 1 거른 차례는 까닭을 남긴다  2 지금 실행은 막지 않는다  3 최근 24시간을 센다  4 저장할 때 확인한다
 //   I 정기 작업의 시간 상한 — 1 정한 분이 위탁의 상한이 된다(경계 1 · 360)  2 비우면 60분  3 저장된 값이 깨졌어도 60분으로 돈다  4 받을 수 없는 값은 저장하지 않는다  5 글자로 온 값과 비운 값  6 다른 칸과 켬 · 끔은 그대로
+//   M 미리보기의 설정 표 — 1 예약의 시각 · 켬 · 시간대  2 주기로 도는 예약(하루 · 일 · 시간 · 분 · 초)과 한 번만 도는 예약  3 기간 · 제외일이 있을 때와 없을 때, 꺼 둔 예약  4 담당의 정보 · 글과 지시(원문은 없다)  5 위탁  6 담당 없는 위탁  7 없는 담당 · 글을 싣지 않은 실행
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -371,7 +372,46 @@ await flowTest("taskagent", async ({ chk, owner, T1, withTenant }) => {
     await put({}, false); const off = await quiet(dry), mixed = await quiet(() => dry("watch", "kim", { prompt: "다른 지시" })), none = await quiet(() => dry("no-such")), notMine = await quiet(() => dry("daily", "kim"));
     chk("L4 ★ 남의 예약은 볼 수 없고, 저장된 지시를 바꿔 넣을 수 없다. 꺼 둔 예약은 켜야 돈다고 알린다", told2.r === 403 && told2.same && off.r?.decision?.ok === true && off.r.decision.limitations.some((x) => /꺼 둔 예약/.test(x)) && mixed.r?.decision?.ok === false && none.r === 404 && notMine.r?.decision?.ok === false && [off, mixed, none, notMine].every((x) => x.same), { told2, off: off.r?.decision?.limitations, mixed: mixed.r?.decision?.message, none, notMine: notMine.r?.decision?.message ?? notMine.r });
     await put({ requester: "", harness: "" }); await sql(`UPDATE org_cron SET params = params - 'node' WHERE id='watch'`); const guess = await quiet(dry);
-    chk("L5 ★ AI를 정하지 않았고 로그인을 확인하지 못했으면 가정한 값이라고 알린다. 확인하려고 세션을 열지 않는다", guess.same && guess.r?.decision && (guess.r.decision.ok === false || guess.r.decision.limitations.some((x) => /로그인을 확인하지 못해/.test(x))), { same: guess.same, m: guess.r?.decision?.message, l: guess.r?.decision?.limitations }); await clear(); } }
+    chk("L5 ★ AI를 정하지 않았고 로그인을 확인하지 못했으면 가정한 값이라고 알린다. 확인하려고 세션을 열지 않는다", guess.same && guess.r?.decision && (guess.r.decision.ok === false || guess.r.decision.limitations.some((x) => /로그인을 확인하지 못해/.test(x))), { same: guess.same, m: guess.r?.decision?.message, l: guess.r?.decision?.limitations }); await clear();
+
+    //  ── M 미리보기의 설정 표 — 이 실행에 실제로 쓰는 값을 «없음» 으로 적지 않는다 ──
+    { const row = (r, key) => { const x = r?.decision?.settings?.find((s) => s.key === key); return x && [x.status, x.source ?? null, x.value ?? null]; }, why = (r, k) => r?.decision?.settings?.find((s) => s.key === k)?.reason ?? "", OWN = ["profile", "lifecycle", "reviewers", "role", "workingStyle"], ON = "enforced", NONE = ["absent", null, null];
+      const { invalidateOrgTimezone } = await at("org/timezone.js"), { assignedSettings } = await at("v6/record/guidance-memory.js");
+      const zone = async (v) => { if (!(await sql(`UPDATE org_profile SET timezone=$1 WHERE id=1`, [v])).rowCount) await sql(`INSERT INTO org_profile(id, timezone) VALUES (1, $1)`, [v]); await inT(async () => invalidateOrgTimezone()); }, was = (await sql(`SELECT timezone FROM org_profile WHERE id=1`)).rows[0]?.timezone ?? null;
+      const timed = async (expr, sec = 86400, once = false) => { await sql(`UPDATE org_cron SET cron_expr=$1, interval_sec=$2, run_once=$3 WHERE id='watch'`, [expr, sec, once]); return dry(); };
+      await stage("working"); await zone("America/New_York"); await put(); const at9 = await timed("0 9 * * 1-5"), words = []; for (const a of [[null], [null, 172800], [null, 7200], [null, 5400], [null, 45], ["0 9 * * 1-5", 86400, true], [null, 600, true]]) words.push(row(await timed(...a), "schedule")?.[2]);
+      chk("M1 ★ 예약의 실행 시각과 켬, 그 시각을 읽는 시간대를 보인다", J(row(at9, "schedule")) === J(["resolved", "trigger", "0 9 * * 1-5"]) && J(row(at9, "triggerEnabled")) === J(["resolved", "trigger", true]) && row(at9, "timezone")?.[0] === ON && row(at9, "timezone")[2] === "America/New_York", ["schedule", "triggerEnabled", "timezone"].map((k) => row(at9, k)));
+      chk("M2 주기로 도는 예약과 한 번만 도는 예약은 예약 목록과 같은 말로 적는다", J(words) === J(["하루에 한 번", "2일마다", "2시간마다", "90분마다", "45초마다", "한 번만 · 0 9 * * 1-5", "한 번만"]), words);
+      await put({ active_window: { start: "2020-01-01T00:00:00Z", end: "2999-01-01T00:00:00Z" }, exceptions: ["2999-12-31"] }); const limited = await dry(); await put({}, false); const offed = await dry();
+      chk("M3 ★ 기간과 제외일이 있으면 보이고, 정하지 않았으면 없다고 적는다. 꺼 둔 예약은 끔이다", row(limited, "activeWindow")?.[2]?.end === "2999-01-01T00:00:00Z" && J(row(limited, "exceptions")?.[2]) === J(["2999-12-31"]) && J([row(offed, "activeWindow"), row(offed, "exceptions")]) === J([NONE, NONE]) && row(offed, "triggerEnabled")?.[2] === false, [row(limited, "activeWindow"), row(limited, "exceptions"), row(offed, "triggerEnabled")]);
+      chk("M4 ★ 담당의 이름 · 단계 · 책임자 · 역할 · 일하는 방식과 지시를 싣는다고 적는다. 단계만 값을 보이고 원문은 보이지 않는다", [...OWN, "prompt"].every((k) => row(at9, k)?.[0] === ON) && row(at9, "lifecycle")[2] === "working" && OWN.filter((k) => k !== "lifecycle").every((k) => row(at9, k)[2] === null)
+        && at9.text.includes("시장을 조사한다") && !/시장을 조사한다|숫자 먼저|조사원/.test(J(at9.decision.settings)), OWN.map((k) => row(at9, k)));
+      const give = () => inT(() => preview.handler({ purpose: "delegate", simulation: { prompt: "경쟁사 가격을 정리해", harness: "claude", delegate: { node: "box" } } }, member("kim"), {}));
+      const livWas = (await sql(`SELECT charter_md, instructions_md FROM agent WHERE key='liv'`)).rows[0]; await sql(`UPDATE agent SET instructions_md='차례대로 한다' WHERE key='liv'`); const byLiv = await give(); await inT(() => setAgentRecordEnabled(false, "pgt")); const alone = await give(); await inT(() => setAgentRecordEnabled(true, "pgt"));
+      chk("M5 ★ 기본 담당을 따른 위탁은 담당의 정보와 요청문을 적용으로 적는다. 역할은 시작 글에 실을지 그때 정하고 일하는 방식은 싣지 않는다고 적는다", byLiv.decision?.agent === "liv" && ["profile", "lifecycle", "reviewers", "prompt"].every((k) => row(byLiv, k)?.[0] === ON) && !byLiv.text.includes("팀의 기본 에이전트")
+        && row(byLiv, "role")[0] === "separate" && /시작할 때.*그때 정합니다/.test(why(byLiv, "role")) && row(byLiv, "workingStyle")[0] === "absent" && /싣지 않습니다/.test(why(byLiv, "workingStyle")) && ["timezone", "schedule", "triggerEnabled"].every((k) => J(row(byLiv, k)) === J(NONE)), [...OWN, "prompt", "schedule"].map((k) => row(byLiv, k)));
+      chk("M6 담당이 없는 위탁은 담당의 줄만 없고 요청문은 있다", alone.decision?.ok === true && !alone.decision.agent && OWN.every((k) => J(row(alone, k)) === J(NONE)) && row(alone, "prompt")?.[0] === ON, OWN.map((k) => row(alone, k)));
+      chk("M7 없는 담당을 물으면 빈 값이다", J(await inT(() => assignedSettings("no-such"))) === "{}" && J(await inT(() => assignedSettings(null))) === "{}");
+
+      //  담당의 글이 간 곳 — 실제 위탁의 이력과 미리보기가 같은 판정을 적는다.
+      const SAID = ["role", "workingStyle"];
+      const kept = async (t) => { const s = (await sql(`SELECT seg.applied_settings AS s FROM org_task t JOIN org_agent_run_segment seg ON seg.run_id = t.agent_run WHERE t.id = $1 ORDER BY seg.n LIMIT 1`, [t.id])).rows[0]?.s; return s && [s.decisions?.[55]?.[0], s.decisions?.[56]?.[0], s.roleIncluded]; };
+      //  같은 예약을 미리 보고 나서 실제로 돌린다.
+      const both = (r) => SAID.map((k) => row(r, k)?.[0]), was2 = (await sql(`SELECT charter_md FROM agent WHERE key='scout'`)).rows[0].charter_md;
+      const pair = async (over = {}) => { await put(over); const shown = await dry(), t = await task((await cron("cron_run_now", "kim", { id: "watch" })).summary?.task_id); return { shown, plan: both(shown), said: prompts(t?.id)[0] ?? "", kept: t && await kept(t) }; };
+      const full = await pair();
+      chk("M8 ★ 역할과 일하는 방식을 실은 위탁은 이력과 미리보기가 둘 다 적용으로 적는다", J(full.kept) === J([ON, ON, true]) && J(full.plan) === J([ON, ON]) && full.said.includes("시장을 조사한다"), [full.kept, full.plan]);
+      const blank = []; for (const v of [null, "  \n"]) { await sql(`UPDATE agent SET charter_md=$1 WHERE key='scout'`, [v]); const r = await pair(); blank.push([r.kept, r.plan, r.said.includes("(적지 않음)")]); } await sql(`UPDATE agent SET charter_md=$1 WHERE key='scout'`, [was2]);
+      chk("M9 ★ 역할이 비었거나 빈칸뿐인 담당의 위탁은 역할을 적용으로 적지 않는다. 있는 일하는 방식만 적는다", blank.every((x) => J(x) === J([["absent", ON, false], ["absent", ON], true])), blank);
+      const big2 = "가".repeat(33_000), tight = await pair({ prompt: big2, harness: "antigravity" });
+      chk("M10 ★ 지시가 길어 담당의 글을 뺀 위탁은 시작할 때 싣는다고 적지 않고, 길이 때문이라고 알린다", tight.said === big2 && J(tight.kept) === J(["absent", "absent", false]) && tight.shown.text === big2 && J(tight.plan) === J(["absent", "absent"])
+        && SAID.every((k) => /길어/.test(why(tight.shown, k))) && tight.shown.decision.limitations.some((x) => /크기 제한으로 담당의 역할/.test(x)), [tight.said.length, tight.kept, tight.plan, why(tight.shown, "role"), tight.shown.decision?.message, tight.shown.decision?.limitations]);
+      const { memberStartContext } = await at("org/delivery/publish.js"); await sql(`INSERT INTO agent_default(id, agent_id, source, set_by) SELECT 1, id, 'chosen', 'pgt' FROM agent WHERE key='liv' ON CONFLICT DO NOTHING`); const opens = (await inT(() => memberStartContext("", "kim"))).full;
+      chk("M12 ★ 그 판정은 실제 시작 글과 같다. 기본 담당의 역할만 있고 일하는 방식은 없다", opens.includes(livWas.charter_md) && livWas.charter_md.length > 5 && !opens.includes("차례대로 한다"), [livWas.charter_md, opens.length]);
+      await clear(); const { t: free } = await ask({}); await sql(`UPDATE agent SET charter_md='' WHERE key='liv'`); const bare = await give(); await sql(`UPDATE agent SET charter_md=$1, instructions_md=$2 WHERE key='liv'`, [livWas.charter_md, livWas.instructions_md]);
+      chk("M11 ★ 기본 담당을 따른 위탁의 이력도 역할만 별도 판정이다. 역할이 비어 있으면 미리보기에도 없다고 적는다", J(await kept(free)) === J(["separate", "absent", false]) && J(both(bare)) === J(["absent", "absent"]), [await kept(free), both(bare)]);
+      await clear();
+      await zone(was); } } }
   await close();
 });
 fs.rmSync(TMP, { recursive: true, force: true });

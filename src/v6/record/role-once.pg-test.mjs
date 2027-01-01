@@ -18,6 +18,7 @@
 //   S13 스킬과 고정한 기억이 많은 담당 · 역할과 방식이 긴 담당 × 긴 프로젝트 · 소속 없음 · 프로젝트를 뗀 대화 → 전체가 그 길이 안이다 ·
 //       프로젝트의 규칙과 맡은 태스크는 모두 남는다 · 싣지 못한 것은 이름이나 읽는 방법을 적는다 · 실은 기억만 전했다고 적는다
 //   S14 프로젝트에 속한 대화의 미리보기 → 담당의 글을 실제 전달과 같은 자리에서 자른다 · 소속이 없으면 전체 자리를 쓴다
+//   S15 미리보기의 설정 표 → 담당의 이름 · 단계 · 책임자 · 역할 · 일하는 방식을 «없음» 으로 적지 않는다 · 원문은 보이지 않는다 · 담당에 없는 것은 없다고 적는다
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -236,6 +237,16 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
     const sid = await opened({ agent }), p = await preview({ purpose: "conversation", simulation: { session_id: sid } }), f = await first(sid, "&room=8300");
     chk(`★ S9 미리보기가 첫 요청에 가는 글과 같다(${agent ?? "고르지 않음"})`, p.decision?.ok === true && p.text.length > 200 && f.startsWith(p.text) && roles(p.text) === roles(f), [p.decision?.message, roles(p.text), roles(f)]);
   }
+  {
+    const OWN = ["profile", "lifecycle", "reviewers", "role", "workingStyle"], had = (p) => OWN.map((k) => p.decision?.settings?.find((s) => s.key === k)?.status).join();
+    const { agentGuidance } = await import(`${D}/v6/record/guidance-memory.js`);
+    for (const a of await sql(W1, `SELECT * FROM agent WHERE key IN ('liv', 'rora') ORDER BY key`)) {
+      const key = a.key, lead = !!a.sponsor_member, role = !!a.charter_md, style = await inW(W1, () => agentGuidance(a));
+      const p = await preview({ purpose: "conversation", simulation: { session_id: await opened({ agent: key }) } }), want = [true, true, lead, role, !!style].map((v) => v ? "enforced" : "absent").join();
+      chk(`★ S15 미리보기는 담당의 이름과 단계, 책임자, 역할, 일하는 방식을 «없음» 으로 적지 않고 원문도 보이지 않는다(${key})`,
+        had(p) === want && role && !JSON.stringify(p.decision.settings).includes(key === "liv" ? LIV : RORA), [had(p), want]);
+    }
+  }
   const shown = await preview({ purpose: "conversation", simulation: { session_id: skilled } });
   chk("★ S12 긴 스킬이 있는 담당의 미리보기도 실제로 가는 길이로 보여 준다", steps(shown.text) === "1,0,1,0" && short.startsWith(shown.text), [steps(shown.text), shown.text?.length, short.length]);
   {
@@ -254,9 +265,23 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   }
   const forecast = await preview({ purpose: "schedule", simulation: { session_id: daily, prompt: "매일 할 일" } });
   chk("★ S9 예약문의 미리보기에도 역할이 없고, 첫 요청에 간다고 적는다", forecast.decision?.ok === true && roles(forecast.text) === "0,0,0" && dSaid.endsWith(forecast.text) && forecast.decision.limitations.some((s) => s.includes("첫 요청 때 한 번")), forecast.decision);
+  const state = (p, k) => { const s = p.decision?.settings?.find((x) => x.key === k); return s && [s.status, s.reason ?? ""].join("|"); };
+  chk("★ S15 예약문의 표에는 역할을 첫 요청 때 전달한다고 적고, 일정은 부르는 예약이 정한다고 적는다", ["role", "workingStyle"].every((k) => /^separate\|.*첫 요청/.test(state(forecast, k)))
+    && ["profile", "lifecycle"].every((k) => state(forecast, k)?.startsWith("enforced")) && ["timezone", "schedule", "triggerEnabled"].every((k) => /^separate\|.*예약이/.test(state(forecast, k))), ["role", "profile", "schedule"].map((k) => state(forecast, k)));
   const dropped = await preview({ purpose: "conversation", simulation: { harness: "opencode" } });
+  const UNSENT = ["workspaceGuide", "purposeGuides", "role", "workingStyle"], unsent = (p, re) => UNSENT.every((k) => state(p, k)?.startsWith("absent|") && re.test(state(p, k))) && state(p, "lifecycle")?.startsWith("enforced");
+  chk("★ S15 훅의 글을 버리는 하네스의 표에는 안내문과 역할이 적용으로 나오지 않고 까닭이 있다", unsent(dropped, /읽지 못합니다/), UNSENT.map((k) => state(dropped, k)));
   chk("★ S9 훅의 글을 버리는 하네스의 미리보기에는 가지 않는 글을 싣지 않는다", dropped.decision?.ok === true && dropped.text === "" && dropped.parts.length === 0 && dropped.decision.limitations.some((s) => s.includes("읽지 못합니다")), [dropped.text?.slice(0, 80), dropped.decision?.limitations]);
+  {
+    const session_settings = { notes: "작업 메모 원문", response: "짧게 답한다" }, ask = (more = {}) => preview({ purpose: "conversation", simulation: { harness: "opencode", session_settings, ...more } });
+    const kept = await ask(), once = await ask({ prompt: "질문이다", request_settings: { response: "이번에는 길게 답한다" } }), read = await ask({ harness: "claude" });
+    chk("★ S15 대화에 저장한 작업 메모와 답변 방식도 가지 않으면 적용으로 적지 않는다. 이번 요청에 정한 답변 방식은 요청문에 실리므로 적용이다",
+      ["notes", "response"].every((k) => /^absent\|.*읽지 못합니다/.test(state(kept, k)) && state(read, k)?.startsWith("resolved|")) && kept.text === "" && read.text.includes("작업 메모 원문")
+      && once.text.includes("이번에는 길게 답한다") && !once.text.includes("짧게 답한다") && state(once, "response")?.startsWith("resolved|") && state(once, "notes")?.startsWith("absent|"),
+      [kept, once, read].map((p) => [p.decision?.message, state(p, "notes"), state(p, "response")]));
+  }
   await sql(W1, `UPDATE org_hook SET enabled = false WHERE id = 'project-agents-inject'`);
   const none = await preview({ purpose: "conversation", simulation: { session_id: a } });
   chk("S9 전달하는 훅이 없으면 가지 않는다고 적는다", none.decision?.limitations?.some((s) => s.includes("전달되지 않습니다")), none.decision?.limitations);
+  chk("★ S15 그때는 표에도 안내문과 역할이 적용으로 나오지 않고 까닭이 있다", unsent(none, /훅이 이 대화에 없/), UNSENT.map((k) => state(none, k)));
 });

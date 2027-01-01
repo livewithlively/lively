@@ -4,7 +4,7 @@ import { z } from "zod";
 import { interactiveHarness } from "./entry-settings.js";
 import type { LaunchPlan } from "./launch-plan.js";
 import { SETTING_FIELDS, SETTING_LAYERS } from "./setting-fields.js";
-import { settingsReport } from "./settings-report.js";
+import { decided, decidedByAgent, settingsReport } from "./settings-report.js";
 import { configuredFields } from "./execution-evidence.js";
 
 const source = z.enum(SETTING_LAYERS);
@@ -23,12 +23,17 @@ export const delegatedSettings = z.object({
     z.array(z.union([source,status])).min(1).max(2)),
 });
 
-export function taskReport(plan:LaunchPlan, guideIncluded:boolean, roleIncluded:boolean, hasGuide:boolean) {
+/** texts — 지시에 실은 담당의 글. null 은 기본 담당을 따라 지시에 넣지 않았다는 뜻이다. 그때 역할은 대화의 시작 글이 따로 정한다. */
+export function taskReport(plan:LaunchPlan, guideIncluded:boolean, texts:readonly ("role"|"workingStyle")[]|null, hasGuide:boolean) {
   const actual = guideIncluded || !hasGuide ? plan.settings.values :
     {...plan.settings.values,workspaceGuide:"",purposeGuides:{}};
+  const report = settingsReport(plan,plan.settings,undefined,actual);
   return delegatedSettings.parse({
-    ...settingsReport(plan,plan.settings,undefined,actual),
-    kind:"delegated",harness:plan.settings.values.harness,guideIncluded,roleIncluded,
+    ...report,
+    // 지시와 담당의 글은 설정이 아니라 맡긴 일에 실려 있다.
+    decisions:{...report.decisions,...decidedByAgent(plan.agentKey,texts ? [] : ["role"]),...decided("enforced",...(texts ?? [])),
+      ...decided(plan.settings.values.purpose==="delegate" ? "request" : "enforced","prompt")},
+    kind:"delegated",harness:plan.settings.values.harness,guideIncluded,roleIncluded:!!texts?.includes("role"),
     ...(!guideIncluded ? {omitted:hasGuide ? "size" : "empty"} : {}),
   });
 }

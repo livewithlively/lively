@@ -5,6 +5,7 @@ import { dataStores } from "../../db/data-stores.js";
 import { randomUUID } from "node:crypto";
 import { itemsPool, withTx, type Db } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
+import type { Settings } from "../../agent-runtime/settings.js";
 import { findMemories, memoryDenied, memoryMissing, memoryView } from "../knowledge-memory.js";
 import { markAgentContextChanged } from "./context-revision.js";
 import { memoryReady, needMemory, type MemoryScope } from "./memory-scope.js";
@@ -17,6 +18,17 @@ export async function agentGuidance(agent:Row, db:Db=itemsPool):Promise<string|n
     WHERE owner_agent=$1 AND personal_member='' AND origin='instruction' AND origin_ref=$1`,[agent.id])).rows[0] : null;
   if (doc) return doc.pinned && !doc.archived ? doc.body_md : null;
   return typeof agent.instructions_md==="string" ? agent.instructions_md : null;
+}
+/** 담당의 정보가 실행 설정에서 차지하는 자리. */
+export const agentSettings = (agent:Row, role:unknown, style:string|null):Settings => ({
+  profile:{name:String(agent.name)},lifecycle:String(agent.stage),
+  ...(agent.sponsor_member ? {reviewers:[String(agent.sponsor_member)]} : {}),
+  ...(role ? {role:String(role)} : {}),...(style ? {workingStyle:style} : {}),
+});
+/** 대화와 위탁처럼 담당을 번호로만 아는 실행이 쓴다. 담당에게 없는 글은 빠지고, 담당이 없으면 빈 값이다. */
+export async function assignedSettings(key:string|null|undefined):Promise<Settings> {
+  const agent=key ? (await itemsPool.query("SELECT * FROM agent WHERE key=$1",[key])).rows[0] : null;
+  return agent ? agentSettings(agent,String(agent.charter_md ?? "").trim(),(await agentGuidance(agent))?.trim() || null) : {};
 }
 /** 고정을 풀어 실행에 싣지 않는 업무 지침이 기억에 남아 있나. */
 export async function guidanceUnpinned(agentId:unknown, db:Db):Promise<boolean> {

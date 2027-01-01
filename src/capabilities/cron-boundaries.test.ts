@@ -27,7 +27,7 @@ function parse(name: string, request: Partial<Request>) {
 function job(patch: Partial<CronJobState> = {}): CronJobState {
   return {
     id: "daily", action: "agent_headless", created_by: owner.userId, version: 7,
-    params: { requester: owner.userId }, enabled: true, cron_expr: null, run_once: false,
+    params: { requester: owner.userId }, enabled: true, cron_expr: null, run_once: false, interval_sec: 600,
     last_run_at: null, last_status: null, last_summary: null, auto_disabled_at: null, ...patch,
   };
 }

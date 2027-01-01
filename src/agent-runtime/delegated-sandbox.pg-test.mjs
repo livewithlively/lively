@@ -115,7 +115,8 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S2a 격리한 중앙 실행기가 떠야 실제 전송한 시간 제한·안내 판·하네스를 확정한다",
       run.segs[0].applied_settings?.kind === "delegated" && run.segs[0].applied_settings.received &&
       run.segs[0].applied_settings.harness === t.harness && run.segs[0].applied_settings.timeoutSec === t.timeout_sec &&
-      run.segs[0].applied_settings.purpose === "collect",run.segs[0].applied_settings);
+      run.segs[0].applied_settings.purpose === "collect" && run.segs[0].applied_settings.roleIncluded === false &&
+      [55,56].every(n => run.segs[0].applied_settings.decisions[n][0] === "absent"),run.segs[0].applied_settings);
     chk("S2' ★ 접수할 때 고른 계정의 토큰으로 돌고, 실행과 작업이 도는 것으로 적힌다", t.ai_account === KIM && u.creds.anthropic === tok(2) && run.state === "running" && run.segs.length === 1 && run.segs[0].state === "running" && run.segs[0].why === "start" && run.segs[0].lease_until === null && j.status === "running" && j.boot_hash === null && j.node_id === "central", { run, j });
     chk("S2'' 지시와 실행 인자는 종전대로 간다 — 실행과 작업의 행에는 지시가 없다", u.files["prompt.txt"] === "자료를 정리해" && u.files["run.sh"].includes("--strict-mcp-config") && u.limits.runtime_sec === t.timeout_sec + 60 && !J([run, j]).includes("자료를 정리해"), { limits: u.limits, run: u.files["run.sh"].slice(-900) });
     chk("S2''' ★ 그 판의 라이블리 호출이 이 워크스페이스로 온다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [t.session_id]))[0]?.workspace_id === T1.id && (await revoked(t.session_id)) === false);
@@ -138,10 +139,19 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S3a 격리 수집 위탁은 확인한 담당의 역할과 원래 업무를 함께 전하고 수신 뒤에만 기록한다",
       t.agent_key==="keeper" && t.agent_binding==="collect" && !!u &&
       u.files["prompt.txt"].includes("출처를 검토하고 원문과 판단을 구분한다.") && u.files["prompt.txt"].endsWith("자료를 정리해") &&
-      run.segs[0].applied_settings.roleIncluded && run.segs[0].applied_settings.received,
+      run.segs[0].applied_settings.roleIncluded && run.segs[0].applied_settings.received && run.segs[0].applied_settings.decisions[55][0]==="enforced",
       {state:t.status,key:t.agent_key,binding:t.agent_binding,role:run.segs[0].applied_settings?.roleIncluded});
     if (u) {box.exit(u,[says("끝")]); await tick();}
     await clean("S3a");
+    const {PRODUCT_CHARTERS:[stock]}=await at("v6/record/default-agent-spec.js");
+    await sql("UPDATE agent SET charter_md=$1,instructions_md=NULL WHERE key='keeper'",[stock]);
+    const plain=await give({agentBinding:"collect",runRules:RULES}), told=(await runOf(plain.t)).segs[0].applied_settings;
+    chk("★ S3c 담당의 역할이 제품의 기본 글이면 지시에는 이름만 가고, 이력도 역할을 전달했다고 적지 않는다",
+      plain.u.files["prompt.txt"].includes("# 수집 담당 · ") && !plain.u.files["prompt.txt"].includes(stock) && told.received && told.roleIncluded===false &&
+      told.decisions[55][0]==="absent" && told.decisions[56][0]==="absent" && told.decisions[34][0]==="separate",
+      {role:told.roleIncluded,rows:[34,55,56].map(n=>told.decisions[n])});
+    box.exit(plain.u,[says("끝")]); await tick();
+    await clean("S3c");
     await sql("UPDATE org_distill_agent SET agent_key=NULL WHERE id=1");
     const stale=await give({agentBinding:"collect",runRules:RULES});
     chk("S3b 증류 담당 권한을 잃으면 같은 입력을 다시 띄우지 않는다",

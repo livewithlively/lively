@@ -31,7 +31,7 @@ const rules:Record<Exclude<SettingKey,ElsewhereKey>,Rule> = {
   harness:account,model:account,effort:optional("모델 실행","별도 추론 강도를 고르지 않아 실행 도구 기본값을 씁니다."),
   node:resource,resources:resource,
   checkout:optional("작업 폴더 준비","별도 작업 폴더를 지정하지 않았습니다."),
-  profile:assignment,lifecycle:assignment,reviewers:assignment,target:assignment,
+  profile:assignment,lifecycle:assignment,reviewers:assignment,target:event,
   sessionAgent:optional("담당 확인","대화 담당을 따로 고르지 않았습니다."),requesters:access,
   workspaceGuide:guidance,purposeGuides:guidance,purpose:guidance,role:guidance,workingStyle:guidance,
   goals:guidance,task:duty,completion:guidance,response:guidance,prompt:request,
@@ -64,21 +64,35 @@ const visible = new Set<SettingKey>([
   "budget","calls","children","versionPolicy","trigger","dedupeSeconds","priority","maxDepth",
 ]);
 
+/** 값은 있지만 이 실행의 글에 넣지 않은 항목과 그 까닭. 다른 때에 실으면 separate, 어디에도 싣지 않으면 absent 다. */
+export type Withheld = Partial<Record<SettingKey,{status:Disposition; reason:string}>>;
+export const withhold=(status:Disposition,reason:string,keys:readonly SettingKey[]=["role","workingStyle"]):Withheld=>
+  Object.fromEntries(keys.map(k=>[k,{status,reason}]));
+
 type Status = Disposition | "unsupported" | "resolved" | "enforced" | "adjusted";
 export interface EvaluatedSetting {
   id:number; key:SettingKey; title:string; consumer:string; status:Status;
   source?:SettingLayer; value?:SettingValue; reason?:string;
 }
 
-/** applied는 권한 검사와 실행기별 선별이 끝난 실제 값이다. 사용자 입력을 허용하지 않는다. */
-export function evaluateSettings(effective:EffectiveSettings,applied:Settings={}):EvaluatedSetting[] {
+// 예약이 부른 실행이 그 예약의 내용을 갖고 있지 않으면 일정은 없는 것이 아니라 예약 쪽에서 정한 것이다.
+// 대화 예약과 위탁, 자료 정리는 무엇으로 불렸는지만 안다. 담당 업무와 저장된 예약의 미리보기는 일정을 함께 준다.
+const onSchedule=({schedule,trigger,purpose}:Settings)=>schedule===undefined &&
+  (trigger==="schedule" || trigger===undefined && (purpose==="schedule" || purpose==="collect"));
+const BY_SCHEDULE=withhold("separate","이 실행을 부르는 예약이 정합니다.",["timezone","schedule","triggerEnabled","activeWindow","exceptions"]);
+
+/** applied는 권한 검사와 실행기별 선별이 끝난 실제 값이다. 사용자 입력을 허용하지 않는다.
+ *  withheld는 그 값 가운데 이 글에 넣지 않은 것이다. 값이 없는 항목에는 쓰지 않는다. */
+export function evaluateSettings(effective:EffectiveSettings,applied:Settings={},withheld:Withheld={}):EvaluatedSetting[] {
+  const clock:Withheld=onSchedule(effective.values) ? BY_SCHEDULE : {};
   return SETTING_FIELDS.map(({id,key,title}):EvaluatedSetting=>{
     const [consumer,unselected,reason]=ruleOf(key);
     const field={id,key,title,consumer};
     if (effective.excluded.some(e=>e.key===key)) return {...field,status:"unsupported",reason:"선택한 실행 도구에서 지원하지 않습니다."};
     const chosen=effective.values[key], source=effective.sources[key];
     const value=applied[key] ?? chosen;
-    if (value===undefined) return {...field,status:unselected,reason};
+    if (value===undefined) return {...field,...(clock[key] ?? {status:unselected,reason})};
+    if (withheld[key]) return {...field,...withheld[key]};
     const status = chosen===undefined ? "enforced" :
       applied[key]!==undefined && JSON.stringify(value)!==JSON.stringify(chosen) ? "adjusted" : "resolved";
     const safeRouting=(key==="groupBy" && (value==="request" || value==="duty")) ||
