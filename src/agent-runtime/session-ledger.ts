@@ -183,7 +183,7 @@ export const RECEIPT_MS=10*60_000;
 const overdue=(ms:string)=>`r.updated_at<=clock_timestamp()-make_interval(secs=>${ms}::float8/1000) AND NOT EXISTS (SELECT 1 FROM org_session_outbox o
   WHERE o.id=(r.settings->>'outbox')::bigint AND (o.status IN ('queued','sending') OR o.updated_at>clock_timestamp()-make_interval(secs=>${ms}::float8/1000)))`;
 /** 받았다는 보고가 오지 않은 지시와 대기열에서 빠져 대화에 들어가지 않은 글을 닫는다. 다시 보내지 않는다.
- * 대화를 주지 않으면 하루 안에 보낸 것만 살핀다. 더 오래된 것은 그 대화를 다시 쓸 때 닫는다. */
+ * 대화를 주지 않으면 하루 안에 보낸 것만 살핀다. 더 오래된 것은 그 대화를 다시 쓸 때 닫는다. 대기열의 글은 닫힌 대화에서 하루 넘게 기다리다 빠질 수 있어 언제 넣었든 살핀다. */
 export async function closeUnheard(session?:string): Promise<void> {
   const {rows}=await itemsPool.query(`SELECT s.session_id AS seat,r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state,
       CASE WHEN r.settings ? 'outbox' THEN COALESCE(q.status,'removed') END AS queued
@@ -191,7 +191,7 @@ export async function closeUnheard(session?:string): Promise<void> {
       LEFT JOIN org_session_outbox q ON q.id=(r.settings->>'outbox')::bigint
     WHERE r.ended_at IS NULL AND r.settings->>'delivery' IN ('accepted','delivered')
       AND ((r.settings ? 'outbox' AND COALESCE(q.status,'failed')='failed') OR ${overdue("$1")})
-      AND (s.session_id=$2 OR ($2::text IS NULL AND r.started_at>clock_timestamp()-interval '1 day')) ORDER BY r.id LIMIT 200`,[RECEIPT_MS,session ?? null]);
+      AND (s.session_id=$2 OR ($2::text IS NULL AND (r.settings ? 'outbox' OR r.started_at>clock_timestamp()-interval '1 day'))) ORDER BY r.id LIMIT 200`,[RECEIPT_MS,session ?? null]);
   for (const {seat,queued,...turn} of rows as (OpenTurn & {seat:string;queued:string|null})[])
     if (queued==="removed" || queued==="failed") await closeTurns(seat,[turn],queued==="removed" ? "cancelled" : "failed","unsent");
     else await closeTurns(seat,[turn],"interrupted","no_receipt");
@@ -209,9 +209,14 @@ export async function closeSilent(): Promise<void> {
 /** 대화가 끝났는데 끝 보고를 받지 못한 요청을 닫는다. 닫을 때마다 대화 원문을 읽으므로 한 번에 스무 개까지만 닫는다. */
 export async function closeEnded(): Promise<void> {
   const {rows}=await itemsPool.query(`${ENDED_TURNS} ORDER BY r.id LIMIT 20`);
-  for (const {seat,result,...turn} of rows as (OpenTurn & {seat:string;result:"cancelled"|"failed"|"interrupted"})[])
-    if (turn.state==="finishing") await closeTurns(seat,[turn],"done"); // 답은 마쳤다. 맡긴 작업만 남아 있었다
-    else await closeTurns(seat,[turn],result,"ended");
+  for (const {seat,result,...turn} of rows as (OpenTurn & {seat:string;result:"cancelled"|"failed"|"interrupted"})[]) await closeCut(seat,turn,result);
+}
+const closeCut=(seat:string,turn:OpenTurn,result:"cancelled"|"failed"|"interrupted")=>turn.state==="finishing"
+  ? closeTurns(seat,[turn],"done") // 답은 마쳤다. 맡긴 작업만 남아 있었다
+  : closeTurns(seat,[turn],result,"ended");
+/** 이어 열 대화를 몰라 같은 자리에 새 대화를 열었다. 하던 요청은 끊긴 것이라 닫는다. 대기열의 글은 새 대화가 받는다. */
+export async function closeAbandoned(session:string,owner:string): Promise<void> {
+  for (const turn of await openTurns(session,{owner})) await closeCut(session,turn,"interrupted");
 }
 /** 직접 연 대화에서 보고가 왔다. 마지막 보고 시각을 적고, 보고가 끊겨 닫았던 요청이면 이어 연다. */
 export function heardLocal(session:string,owner:string): Promise<void> {

@@ -48,6 +48,11 @@ try {
     await idle("임대도 요청도 없다"); const x = await box();
     await x.fire(); assert.equal(await due(), true, "받았다는 보고를 기다리는 지시");
     await sql("UPDATE session_run SET started_at=now()-interval '2 days' WHERE session_id=$1", [x.id]); await idle("하루가 지난 지시는 그 대화를 다시 쓸 때 닫는다");
+    const [{ id: queued }] = await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'앱이 보낸 글','queued') RETURNING id", [x.id]);
+    await sql("UPDATE session_run SET settings=settings||jsonb_build_object('outbox',$2::bigint) WHERE session_id=$1", [x.id, queued]); await idle("대기열에서 기다리는 글은 하루가 넘어도 그대로 둔다");
+    await sql("UPDATE org_session_outbox SET status='failed' WHERE id=$1", [queued]); assert.equal(await due(), true, "하루가 넘어 보내지 못한 것이 된 글");
+    await sql("DELETE FROM org_session_outbox WHERE id=$1", [queued]); assert.equal(await due(), true, "하루가 넘어 지운 글");
+    await sql("UPDATE session_run SET settings=settings-'outbox' WHERE session_id=$1", [x.id]);
     await sql("UPDATE session_run SET settings=settings||'{\"delivery\":\"received\"}' WHERE session_id=$1", [x.id]); await idle("하고 있는 요청에는 할 일이 없다");
     await sql("UPDATE session_run SET source='local' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "컴퓨터에서 직접 연 대화의 요청");
     await sql("UPDATE session_run SET state='done',ended_at=now()-interval '1 minute' WHERE session_id=$1", [x.id]); assert.equal(await due(), true, "방금 끝나 아직 세지 못한 요청");

@@ -132,6 +132,25 @@ try {
       await lost.said(STALE_REMINDER_TEXT); // 사람이 [다시 보내기]를 눌렀다
       await until("다시 보낸 글", async () => (await lost.now()) === "system:running:received");
     }),
+    test("대기열에서 하루를 넘긴 글도 지우거나 보내지 못한 것이 되면 닫는다. 아직 기다리는 글은 그대로 둔다", async () => {
+      const [waits, removed, lost, sent] = [await box(), await box(), await box(), await box()], of = async (s) => (await s.runs()).map((r) => [r.state, r.why]);
+      for (const s of [waits, removed, lost, sent]) { await s.put(STALE_REMINDER_TEXT, "system"); await s.age(25 * 60); }
+      await sweepExecution();
+      for (const s of [waits, removed, lost, sent]) assert.deepEqual(await of(s), [["running", null]]);
+      await sql("DELETE FROM org_session_outbox WHERE session_id=$1", [removed.id]); await lost.typed("failed"); await sent.typed(); await sweepExecution();
+      assert.deepEqual([await of(waits), await of(removed), await of(lost), await of(sent)], [[["running", null]], [["cancelled", "unsent"]], [["failed", "unsent"]], [["running", null]]]);
+      await sql("UPDATE org_session_outbox SET updated_at=now()-interval '11 minutes' WHERE session_id=$1", [sent.id]); await sweepExecution();
+      assert.deepEqual([await of(waits), await of(sent)], [[["running", null]], [["interrupted", "no_receipt"]]]);
+    }),
+    test("대기열에 글이 있는 대화의 AI가 끝나거나 오류로 꺼져도 그 글의 요청은 남는다. 다시 띄워 받으면 이어서 적는다", async () => {
+      for (const [path, body, want] of [["exited", { reason: "prompt_input_exit" }, "cancelled"], ["ended", { code: 1, quick: 0, t0: Math.floor(Date.now() / 1000) }, "failed"]]) {
+        const s = await box(); await s.said("하던 일"); await until("하던 일", async () => (await s.now()) === "web:running"); await s.put(STALE_REMINDER_TEXT, "system");
+        assert.equal(await post(s.id, path, body), 200);
+        await until(path, async () => (await s.now()) === `web:${want},system:running:accepted`);
+        await s.typed(); await s.said(STALE_REMINDER_TEXT);
+        await until("다시 띄운 뒤의 수신", async () => (await s.now()) === `web:${want},system:running:received`);
+      }
+    }),
     test("같은 글을 두 번 넣으면 받은 순서대로 하나씩 받은 것이 되고, 같은 수신을 두 번 알려도 사람의 말이 되지 않는다", async () => {
       const s = await box("codex");
       await s.put(STALE_REMINDER_TEXT, "system"); await s.put(STALE_REMINDER_TEXT, "system"); await s.typed();

@@ -245,15 +245,16 @@ await flowTest("plainlaunch", async ({ chk, T1, withTenant, owner }) => {
     }
     // 로그인 카드의 [다시 열기]처럼 화면이 곧바로 다시 열려고 닫는다.
     const {recordNotice} = await mod("agent-runtime/session-ledger.js");
-    for (const [name, query, want] of [["E7 ★ 곧바로 다시 열려고 닫은 대화는 하던 요청을 다시 연 대화에 이어 적는다", "?reclaim=1&reopen=1", "running:true,false"], ["E7 그냥 종료했다가 다시 열면 취소한 요청을 되살리지 않는다", "?reclaim=1", "cancelled:true"]]) {
+    for (const [name, query, want, lost] of [["E7 ★ 곧바로 다시 열려고 닫은 대화는 하던 요청을 다시 연 대화에 이어 적는다", "?reclaim=1&reopen=1", "running:true,false"], ["E7 그냥 종료했다가 다시 열면 취소한 요청을 되살리지 않는다", "?reclaim=1", "cancelled:true"],
+      ["E7 ★ 이어 열 대화를 몰라 새 대화로 열면 하던 요청은 중단으로 닫는다", "?reclaim=1&reopen=1", "interrupted:true", true]]) {
       const id = number(), conv = randomUUID(), input = {kind:"human", label:"하던 대화", rootKey:"personal", subpath:"", harness:"claude", autoApprove:false, flags:{}, preissued:await issue(id)};
       await inT(() => openConversationSession(input, "alpha", null, () => createSession(user, input), async () => assert.fail("열린 대화를 끄지 않는다"), "web"));
       const [{dir}] = await sql("SELECT dir FROM org_session_state WHERE id=$1", [id]), file = path.join(home, ".claude", "projects", claudeProjectsDirName(dir), conv + ".jsonl");
-      assert.ok(await inT(() => setClaudeSessionId(id, conv, "alpha", file)));
-      write(file, [{type:"user", message:{role:"user", content:"첫 물음"}}, {type:"assistant", message:{role:"assistant", content:[{type:"text", text:"첫 답"}]}}].map(row => JSON.stringify({sessionId:conv, cwd:dir, uuid:randomUUID(), timestamp:new Date().toISOString(), ...row})).join("\n") + "\n");
+      if (!lost) assert.ok(await inT(() => setClaudeSessionId(id, conv, "alpha", file)));
+      if (!lost) write(file, [{type:"user", message:{role:"user", content:"첫 물음"}}, {type:"assistant", message:{role:"assistant", content:[{type:"text", text:"첫 답"}]}}].map(row => JSON.stringify({sessionId:conv, cwd:dir, uuid:randomUUID(), timestamp:new Date().toISOString(), ...row})).join("\n") + "\n");
       await inT(async () => observeInput(await getSessionState(id), "m1", false, undefined, {request:"m1"}));
       await sql("UPDATE session_run_segment SET started_at=now()-interval '1 minute' WHERE session_id=$1", [id]);
-      const shut = await press("DELETE", id + query), open = await press("POST", id + "/restore", {}); await inT(() => recordNotice(id, async () => {}));
+      const shut = await press("DELETE", id + query), open = await press("POST", id + "/restore", {fresh:true}); await inT(() => recordNotice(id, async () => {}));
       const got = (await sql("SELECT r.state||':'||(SELECT string_agg((s.ended_at IS NOT NULL)::text,',' ORDER BY s.n) FROM session_run_segment s WHERE s.run_id=r.id) AS row FROM session_run r WHERE r.owner='alpha' AND EXISTS (SELECT 1 FROM session_run_segment s WHERE s.run_id=r.id AND s.session_id=$1)", [id])).map(r => r.row).join(" ");
       chk(name, shut.status === 200 && open.status === 200 && got === want, {shut, open:open.status, got});
     }

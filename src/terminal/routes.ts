@@ -34,7 +34,7 @@ import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 �
   loginJobCancelFor, loginJobPasteFor, loginJobStartFor, loginSeatOf, seatDepsOf, type LoginPurpose,
 } from "./headless-login-service.js";
 import { logger } from "../log.js";
-import { applyNotice, eventRef, observeInput, observeRestore, recordNotice, requireHandoffReclaim } from "../agent-runtime/session-ledger.js";
+import { applyNotice, closeAbandoned, eventRef, observeInput, observeRestore, recordNotice, requireHandoffReclaim } from "../agent-runtime/session-ledger.js";
 import { reportLocal } from "../agent-runtime/local-session.js";
 import { carrySessionDismissals, carrySessionParticipation, closeSessionAppInstances } from "../org/store/app-instances.js";   // 세션의 앱 인스턴스 정체성(#1954)
 import { accountRoutesActive, publishNotify, sessionEventKey } from "../v6/notify-bus.js";
@@ -2738,6 +2738,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //  ⚠ 소속 기록이 실패해도 행은 남긴다(preserveState) — 이 행은 이 호출 전부터 있던 복원 좌표다(지우면 대화 매핑의 유일한 사본까지 사라진다).
       await recordSessionTenant(id, () => killSession(owner, id, { preserveState: true }));
       if (boxPlan.resume) await recordNotice(id, () => observeRestore(id, id));
+      else await closeAbandoned(id, st.owner).catch((e) => logger.warn({ err: e, id }, "restore(같은 id): 하던 요청을 닫지 못했다(비치명 — 다음 말을 받거나 대화를 끝낼 때 닫는다)"));
       //  미전달 지시는 이미 이 id 의 큐에 있다 — 죽은 동안 쌓인 재시도 대기(최대 5분)를 기다리지 않게 지금 깨운다.
       //   배달자는 하네스 입력창이 보일 때만 넣는다(waitReady) — 복원 중(--resume)인 화면에 붙여 넣지 않는다.
       try {
