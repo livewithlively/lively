@@ -10,23 +10,29 @@ import { effectiveSettings, type SettingLayers } from "./settings.js";
 const label = z.string().trim().min(1).max(500).refine(s => !s.includes("\0"));
 const ids = z.array(z.string().min(1).max(128).regex(/^[a-zA-Z0-9_][a-zA-Z0-9_.:@-]*$/)).max(256);
 const selections = { tools: ids, skills: ids, subagents: ids, commands: ids, hooks: ids, apps: ids };
+const routing = {
+  groupBy: z.enum(["request","duty"]), resultTarget: z.enum(["record","sponsor"]),
+  resources: z.object({memoryMb:z.number().int().min(1).max(65536)}).strict(),
+};
+export const workNode=z.union([z.literal("workspace"),z.string().regex(/^node:[a-z0-9][a-z0-9-]{1,63}$/)]);
 export const dutyOptions = z.object({
   ...selections, model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9.\-\[\]]{1,63}$/),
   effort: z.enum(["low","medium","high","xhigh","max"]),
-  // 담당자가 이미 승인한 컴퓨터 대신 웍스 내부를 고를 수 있다. 다른 컴퓨터 허가는 담당자 설정에서 한다.
-  node: z.literal("workspace"), purpose: z.enum(PURPOSES), completion: label, response: label,
+  // 업무에서 다른 컴퓨터를 쓰려면 관리자 승인과 현재 책임자의 접근 권한이 모두 필요하다.
+  ...routing, node: workNode, purpose: z.enum(PURPOSES), completion: label, response: label,
   goals: z.array(label).max(5), readOnly: z.literal(true), feedback: z.boolean(),
 }).partial().strict();
 export const triggerOptions = z.object({
-  ...selections, timeoutSec: z.number().int().min(60).max(10800).multipleOf(60),
+  ...selections, ...routing, timeoutSec: z.number().int().min(60).max(10800).multipleOf(60),
   purpose: z.enum(PURPOSES), response: label, readOnly: z.literal(true), feedback: z.literal(false),
 }).partial().strict();
 export type DutyOptions = z.infer<typeof dutyOptions>;
 export type TriggerOptions = z.infer<typeof triggerOptions>;
 type Choosable = keyof typeof selections;
-export type WorkScope = Partial<Record<Choosable,string[]>> & { readOnly?: boolean; dutyId?: string | null;
+export type WorkScope = Partial<Record<Choosable,string[]>> & { readOnly?: boolean; dutyId?: string | null; memoryMb?:number;
   /** 접수 시 서버가 확정한다. 설정 API로 허용 번호를 적을 수 없다. */
   assigned?: Array<{ id:string; approval:string; release:string; reads:string[] }>;
+  productGrants?: Record<string,string>;
 };
 
 export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | null, options?: DutyOptions, timeout?: number | null,
@@ -38,7 +44,7 @@ export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | nul
   const layers: SettingLayers = {
     agent: { ...(base.model ? { model:base.model } : {}), ...(base.effort ? { effort:base.effort } : {}),
       ...(base.node ? { node:base.node } : {}), ...(base.timeoutMin ? { timeoutSec:base.timeoutMin*60 } : {}) },
-    duty: { ...duty, ...(timeout ? { timeoutSec:timeout*60 } : {}) },
+    duty: { ...duty, ...(duty.node?.startsWith("node:") ? {node:duty.node.slice(5)} : {}), ...(timeout ? { timeoutSec:timeout*60 } : {}) },
     trigger: { ...trigger },
   };
   // 트리거에서만 지정한 선택은 현재 주체가 가진 전체 후보에서 거른다.
@@ -49,11 +55,12 @@ export function applyWorkSettings(base: Readonly<RunSetup>, dutyId: string | nul
   const v = effective.values;
   const setup: RunSetup = {
     ...base, model: duty.model ?? base.model, effort: duty.effort ?? base.effort,
-    ...(duty.node === "workspace" ? { node:null } : {}),
+    ...(duty.node ? { node:duty.node === "workspace" ? null : duty.node.slice(5) } : {}),
+    ...(trigger.resources ?? duty.resources ?? {}),
     ...(v.readOnly === true ? { builtin:false, home:"fresh" } : {}),
     ...(typeof v.timeoutSec === "number" ? { timeoutMin:v.timeoutSec/60 } : {}),
   };
-  const scope: WorkScope = { ...(dutyId ? { dutyId } : {}), ...(v.readOnly === true ? { readOnly:true } : {}) };
+  const scope: WorkScope = { ...(setup.memoryMb ? {memoryMb:setup.memoryMb} : {}), ...(dutyId ? { dutyId } : {}), ...(v.readOnly === true ? { readOnly:true } : {}) };
   for (const k of Object.keys(selections) as Choosable[]) if (Array.isArray(v[k])) scope[k] = v[k] as string[];
   return { setup, scope, effective, layers };
 }
@@ -62,6 +69,8 @@ export type WorkSettings = ReturnType<typeof applyWorkSettings>;
 export const JOB_HOOK_UNAVAILABLE = "코덱스 업무에서는 지정한 훅을 실행할 수 없습니다. 이 훅이 필요한 업무는 클로드에서 실행해 주세요.";
 // 실행기의 코덱스 경로는 내장 도구가 필요하다. 읽기 전용을 풀거나 다른 모델로 몰래 바꾸지 않는다.
 export function workModelIssue({ setup, scope }: WorkSettings): string | null {
+  if (setup.memoryMb && setup.node) return "선택한 컴퓨터에서는 업무별 메모리 상한을 적용할 수 없습니다. 실행 위치를 웍스로 바꿔 주세요.";
+  if (scope.readOnly && setup.node) return "읽기 전용 업무는 웍스에서만 실행할 수 있습니다. 실행 위치를 웍스로 바꿔 주세요.";
   if (scope.readOnly && scope.hooks?.length) return "읽기 전용 업무에서는 직접 지정한 훅을 실행할 수 없습니다.";
   if (!setup.model || providerOf(setup.model) !== "openai") return null;
   if (!isCodexModelId(setup.model)) return "코덱스 모델 이름은 gpt- 뒤에 영문 소문자, 숫자, 마침표, 붙임표로 1~59자를 적어 주세요.";

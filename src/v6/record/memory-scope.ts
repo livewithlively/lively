@@ -1,5 +1,7 @@
 // #7052 기억의 대화 상대와 검토 허용 여부는 실행 원장으로만 결정한다.
 // 호출자가 입력한 에이전트·표시명·관리자 여부로 이 범위를 만들지 않는다.
+import { columnReady, needColumn } from "../../db/column-ready.js";
+import type { Db } from "../../db/client.js";
 import type { RunRow } from "./run-store.js";
 
 export const isMemoryName = (name: unknown): boolean => typeof name === "string" && name.trim().startsWith("memory:");
@@ -13,6 +15,14 @@ export interface MemoryScope {
   requester: string | null;
   review: boolean;
 }
+
+/** 기억의 표에 출처 · 고정 · 보관 · 이력 칸이 있나. 한 번에 더하므로 마지막 칸만 본다. */
+const LAST_ADDED = ["knowledge_agent_memory", "history"] as const;
+export const memoryReady = (db?: Db): Promise<boolean> => columnReady(...LAST_ADDED, db);
+export const needMemory = (db?: Db): Promise<void> => needColumn(...LAST_ADDED, db);
+/** 조회문에 넣는 기억의 표. 칸을 더하기 전이면 더할 때의 기본값으로 채워 읽는다(그때의 기억은 모두 담당이 직접 남긴 것이다). */
+export const memoryTable = async (db?: Db): Promise<string> => await memoryReady(db) ? "knowledge_agent_memory"
+  : `(SELECT x.*,'memory'::text AS origin,NULL::bigint AS origin_ref,false AS pinned,false AS archived,'[]'::jsonb AS history FROM knowledge_agent_memory x)`;
 
 export function runMemoryScope(
   run: RunRow | null, key: string, member: string, steered: string | null, selfRun: boolean,

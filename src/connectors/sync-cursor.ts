@@ -5,6 +5,19 @@ import type { PostSyncResult } from "./types.js";
 
 export const CURSOR_EPSILON_MS = 1000; // strict greater-than 커서의 동일 ms 경계 유실 방지 재폴링(멱등이라 무비용).
 
+/** 바깥의 목록·검색에 늦게 나타나는 시간. 이미 읽은 위치보다 조금 먼저 만든 항목은 그 뒤에 새로 들어온 것으로 본다. */
+const LATE_MS = 3_600_000;
+
+/**
+ * 구독한 업무에 알릴 변경의 기준 시각(ms) — 이 범위를 지난 수집이 어디까지 읽었나.
+ *  처음 읽는 범위(읽은 위치 없음)면 undefined 다. 과거 자료로 업무가 한꺼번에 시작되지 않게 아무것도 알리지 않는다.
+ *  전체를 다시 읽는 실행(full)도 수집기의 읽은 위치를 쓴다. 새로 맡은 단위만 읽는 판(takeover)은 그 단위의 읽은 위치를 쓴다.
+ */
+export function eventsFrom(prevMs: number, full = false, pass?: { kind: "cursor" | "takeover"; since: string | null }): number | undefined {
+  const readMs = pass?.kind === "takeover" && !full ? Date.parse(pass.since ?? "") : prevMs;
+  return readMs > 0 ? readMs - LATE_MS : undefined;
+}
+
 export interface CursorPlanInput {
   /** 저장돼 있던 커서 시각(ISO) 원문 — 문자열이 아니면 '없음' 취급. */
   prevIso: unknown;

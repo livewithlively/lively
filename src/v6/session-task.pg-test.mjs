@@ -247,12 +247,12 @@ try {
   {
     await bind(S(15), A, P1);
     await itemsPool.query(`INSERT INTO org_session_state(id, owner, label, label_source) VALUES($1,$2,$1,'id')`, [S(15), A]);
-    const r1 = await relabelSession({ userId: A }, S(15), "배선 확인", "agent");
+    const r1 = await relabelSession({ userId: A, scopes: ["memory"] }, S(15), "배선 확인", "agent");
     const tid = await taskIdOf(S(15));
     chk("R1 첫 이름(agent)이면 applied 이고 결과에 방금 만든 태스크(created)가 실린다",
       r1.applied === true && r1.task?.created === true && r1.task?.id === tid && tid != null && typeof r1.task_hint === "string",
       JSON.stringify({ r1, tid }));
-    const r2 = await relabelSession({ userId: A }, S(15), "두 번째 이름", "agent");
+    const r2 = await relabelSession({ userId: A, scopes: ["memory"] }, S(15), "두 번째 이름", "agent");
     chk("R2 걸쇠에 진 두 번째 이름(applied:false)에도 맡은 태스크가 실린다(created=false)",
       r2.applied === false && r2.task?.id === tid && r2.task?.created === false, JSON.stringify(r2));
   }

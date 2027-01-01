@@ -1,5 +1,6 @@
 // PM 계층 미러(#541 무손실) — space/folder·list·view·comment·time 을 전용 테이블에 멱등 적재.
 //  #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관(공용 해소 헬퍼는 mirror-common).
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 import { normalizeExternalInstance } from "../../org/ingest/external-identity.js";
@@ -37,13 +38,13 @@ export async function mirrorPmFolderV6(client: pg.PoolClient, it: RawItem, syste
 
   if (row) {
     const mergedSettings = { ...(row.settings ?? {}), ...settingsPatch };
-    await client.query(
+    await dataStores.projects(client).query(
       `UPDATE project_folder SET name=$2, color=COALESCE($3, color), parent_id=$4, settings=$5::jsonb,
           external_system=$6, external_instance=$7, external_id=$8, updated_at=now()
         WHERE id=$1`,
       [row.id, name, color, parentId, JSON.stringify({ ...mergedSettings, _raw: raw }), system, instance, externalId]);
   } else {
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO project_folder(name, color, parent_id, settings, created_by, external_system, external_instance, external_id)
         VALUES($1,$2,$3,$4::jsonb,$5,$6,$7,$8)`,
       [name, color, parentId, JSON.stringify({ ...settingsPatch, _raw: raw }), `connector:${system}`, system, instance, externalId]);
@@ -98,7 +99,7 @@ export async function mirrorPmListV6(client: pg.PoolClient, it: RawItem, system:
       merged.statuses = statusDefs;
       (merged.clickup as Record<string, unknown>).status_defs_base = statusDefs; // 진단용(마지막 커넥터 기록 순서)
     }
-    await client.query(
+    await dataStores.projects(client).query(
       `UPDATE project_list SET name=$2, folder_id=$3, settings=$4::jsonb,
           external_system=$5, external_instance=$6, external_id=$7, updated_at=now()
         WHERE id=$1`,
@@ -109,7 +110,7 @@ export async function mirrorPmListV6(client: pg.PoolClient, it: RawItem, system:
       settings.statusMode = "custom"; settings.statuses = statusDefs;
       (settings.clickup as Record<string, unknown>).status_defs_base = statusDefs;
     }
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO project_list(name, folder_id, settings, created_by, external_system, external_instance, external_id)
         VALUES($1,$2,$3::jsonb,$4,$5,$6,$7)`,
       [name, folderId, JSON.stringify(settings), `connector:${system}`, system, instance, externalId]);
@@ -134,7 +135,7 @@ export async function mirrorPmViewV6(client: pg.PoolClient, it: RawItem, system:
   }
   if (listId == null && folderId == null) return false; // 스코프 미해소 — 다음 싱크 수렴(컨테이너가 먼저 적재되면 해소)
 
-  await client.query(
+  await dataStores.projects(client).query(
     `INSERT INTO project_view(list_id, folder_id, name, type, config, created_by, external_system, external_instance, external_id)
       VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9)
      ON CONFLICT (tenant_id, external_system, external_instance, external_id) WHERE external_id IS NOT NULL
@@ -165,7 +166,7 @@ export async function mirrorPmCommentV6(client: pg.PoolClient, it: RawItem, syst
     replyTo = (r.rows[0] as { id: number } | undefined)?.id ?? null;
   }
 
-  const res = await client.query(
+  const res = await dataStores.projects(client).query(
     `INSERT INTO task_comment(task_id, author, body, reply_to, created_at, external_id, raw)
       VALUES($1,$2,$3,$4,COALESCE($5::timestamptz, now()),$6,$7::jsonb)
      ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL
@@ -180,7 +181,7 @@ export async function mirrorPmCommentV6(client: pg.PoolClient, it: RawItem, syst
     const emoji = typeof rx?.reaction === "string" ? rx.reaction : null;
     if (!emoji) continue;
     const member = await resolveMemberId(client, system, rx?.user as { id?: unknown; email?: unknown } | null) ?? "clickup";
-    await client.query(
+    await dataStores.projects(client).query(
       `INSERT INTO task_comment_reaction(comment_id, emoji, member) VALUES($1,$2,$3)
        ON CONFLICT (comment_id, emoji, member) DO NOTHING`,
       [commentId, emoji, member]);
@@ -199,7 +200,7 @@ export async function mirrorPmTimeV6(client: pg.PoolClient, it: RawItem, system:
   const member = typeof f.member === "string" ? f.member : null;
   const resolved = member ? await resolveMemberId(client, system, { email: member.includes("@") ? member : undefined, id: member.includes("@") ? undefined : member }) : null;
 
-  await client.query(
+  await dataStores.projects(client).query(
     `INSERT INTO task_time_entry(task_id, member, started_at, ended_at, duration_seconds, note, source, external_id)
       VALUES($1,$2,$3,$4,$5,$6,'manual',$7)
      ON CONFLICT (tenant_id, external_id) WHERE external_id IS NOT NULL

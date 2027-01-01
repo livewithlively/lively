@@ -268,7 +268,7 @@ async function PAGE_MAIN() {
     const u = new URL(String(url), location.href); const p = u.pathname; const post = !!(init && init.method === "POST");
     calls.push({ p, post, body: post ? String(init.body || "") : "" });
     if (p === "/api/ui/app-properties") return srv.developerTools
-      ? J({ apps: [{ kind: srv.developerTools === "uninstalled" ? "screen" : "installed", id: "previews", title: "개발 도구", status: srv.developerTools }] })
+      ? J({ apps: [{ kind: srv.developerTools === "uninstalled" ? "screen" : "installed", id: "previews", title: "미리보기", status: srv.developerTools }] })
       : J({}, 404);
     //  (#5999) 로그아웃할 수 있나(canLogout)는 서버가 준다 — 로그인된 내 계정일 때만 참(srv.canLogout 을 켠 장면에서만 싣는다).
     if (p === "/api/ui/me/ai-accounts" && srv.aiDown > 0) { srv.aiDown--; return J({ error: "Gateway Timeout" }, 504); }
@@ -486,7 +486,7 @@ async function PAGE_MAIN() {
   const vis = (s) => { const n = typeof s === "string" ? q(s) : s; return !!n && !n.hidden && n.getClientRects().length > 0; };
   const modal = () => { const m = document.querySelector(".ov-back:not(.closing) > .cnh-modal:not(.cnh-fq)"); return m ? { title: m.querySelector(".cnh-modal-t").textContent, go: m.querySelector(".cnh-m-go") } : null; };
   const snap = () => ({
-    title: q(".cnh-title").textContent, lede: q(".cnh-lede").textContent, adv: q(".cnh-adv").getAttribute("href"),
+    title: q(".cnh-title").textContent, lede: q(".cnh-lede").textContent, adv: q(".cnh-adv").getAttribute("href"), props: !!q('.cnh-hd-r [aria-label="가져오기 앱 속성"]'),
     welcome: vis(".cnh-welcome") ? { t: q(".cnh-w-t").textContent, checks: qa(".cnh-ck").map((c) => c.dataset.state || ""), btn: q(".cnh-w-btn").textContent, kind: q(".cnh-w-btn").dataset.kind, primary: q(".cnh-w-btn").classList.contains("btn-primary") } : null,
     aiNeed: vis(".cnh-chip-need"), panels: qa(".cnh-panel").filter(vis).map((p) => p.dataset.sec),
     gals: qa(".cnh-gal").filter(vis).map((g) => [g.dataset.sec, g.querySelector("h2").textContent]),
@@ -4599,15 +4599,12 @@ const SLACK = "라이블리 liv-connect 스킬로 슬랙 연결해 줘." + HOW, 
 const SLACK_RELAY = "https://app.lvly.io/oauth/slack/start?state=s&gw=https%3A%2F%2Fws.app.lvly.io";
 const SLACK_LOGIN = "https://slack.com/signin?redir=" + encodeURIComponent("/oauth?client_id=1.2&scope=channels%3Ahistory&state=r&granular_bot_scope=1&team=");
 
-t("repo-availability 처음 설정은 개발 도구가 꺼져 있으면 계정 연결만 남기고 저장소를 조회하지 않는다", () => {
-  assert.deepEqual(got("repo-availability"), [
-    ["uninstalled", false, true, false, false], ["disabled", false, true, false, false],
-    ["active", true, true, true, false], [null, true, true, true, false],
-  ]);
+t("repo-availability 저장소는 미리보기 앱을 쓰지 않는 웍스에서도 조회하고 등록 줄을 보인다", () => {
+  assert.deepEqual(got("repo-availability"), ["uninstalled", "disabled", "active", null].map(status => [status, true, true, true, false]));
 });
 t("P1 평소 — 한 페이지(AI | 파일 · 쓰던 앱 · 코드 저장소) · 띠 없음 · 겹화살괄호 · 옛 이름 없음", () => {
   const { s, text } = got("p1");
-  assert.deepEqual({ title: s.title, adv: s.adv, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context", welcome: null, panels: ["ai", "files"] });
+  assert.deepEqual({ title: s.title, adv: s.adv, props: s.props, welcome: s.welcome, panels: s.panels }, { title: "가져오기", adv: "#/context/sources", props: true, welcome: null, panels: ["ai", "files"] });
   //  #6065 시안 — 코드 저장소는 같은 칸 안 작은 이름표 아래에 선다 · (#6539) 관리자가 아니면 데이터베이스 묶음은 없다
   assert.deepEqual([s.gals.map((g) => g.join(":")), s.data, s.chips], [["apps:쓰던 앱"], ["코드 저장소"], ["all", "work", "code"]]);
   assert.equal(s.cols, 4);

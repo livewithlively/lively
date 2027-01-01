@@ -8,6 +8,7 @@ const whereOf = (route: string): GuideWhere => guideWhereOfHash(route) ?? GUIDE_
 export const titleOf: AppUi['titleOf'] = (route) => guideTabTitle(whereOf(route));
 
 export const mount: MountApp = (root, { shell }) => {
-  renderGuideApp(root, whereOf(shell ? shell.route() : location.hash), { shell: !shell?.classic, films: shell?.films });
+  renderGuideApp(root, whereOf(shell ? shell.route() : location.hash), { shell: !shell?.classic, films: shell?.films,
+    props: shell?.props?.('learn', '사용 가이드') });
   return () => leaveGuide(root);
 };

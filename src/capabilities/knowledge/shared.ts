@@ -6,6 +6,7 @@
 //  ⚠ members 지식 존재여부 캐시(restrictedKAt/restrictedK)는 모듈 전역 mutable 이라 그 유일 소비자
 //   (anyRestrictedKnowledge)와 반드시 동거한다 — 다른 파일로 나누면 ESM import 바인딩이 재할당 불가다.
 import { HttpError } from "../rest-util.js";
+import { sessionOrigin } from "../session-agent-access.js";
 import type { WikiLinkResult } from "../../v6/knowledge-store.js";
 import { checkKnowledgeClassification, getCategory, getCategoryByKey } from "../../v6/category-store.js";
 import fs from "node:fs";
@@ -239,5 +240,6 @@ export function wikiLinkInfo(w: WikiLinkResult | undefined): Record<string, unkn
 
 /** 세션이 부른 호출인가 — MCP, 또는 세션 헤더를 실은 REST. 웹 화면 · 앱 토큰(앱 서버 호출 포함)은 아니다. 검색 실패 안내와 찾기 기록이 같은 판정을 쓴다. */
 export function isSessionCall(user: LivelyUser, ctx?: CapabilityCtx): boolean {
-  return !user?.appId && (ctx?.source === "mcp" || (ctx?.source === "web" && !!ctx?.session));
+  if (ctx?.incognito || !sessionOrigin(user,ctx)) return false;
+  return ctx?.source === "mcp" || (!!ctx?.session && (ctx.source === "web" || ctx.source === "rest" || !ctx.source));
 }

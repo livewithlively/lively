@@ -6,6 +6,7 @@
 //  그래서 저장 규약도 뒤집힌다: '둘 다 허용이면 삭제' 가 아니라 **'그 종류의 기본값과 같아지면 삭제'** 다.
 //  (비공개 채널을 '둘 다 허용' 으로 켠 것은 기본값과 **다르므로** 반드시 행으로 남아야 한다.)
 //  집행은 mcp-proxy 가 channel-guard 로 한다(이 파일은 저장·조회만).
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import {
   buildChannelPolicy, channelKey, channelDefaults, type ChannelPolicy, type ChannelType,
@@ -102,12 +103,12 @@ export async function setChannelPolicy(
 
   const def = channelDefaults(type);
   if (v.allowRead === def.read && v.allowWrite === def.write) {
-    await itemsPool.query(`DELETE FROM member_channel_policy WHERE member_id=$1 AND system=$2 AND channel_id=$3`, [memberId, system, id]);
+    await dataStores.connect(itemsPool).query(`DELETE FROM member_channel_policy WHERE member_id=$1 AND system=$2 AND channel_id=$3`, [memberId, system, id]);
     return null;
   }
   // legacy=false 로 못박는다 — 사람이 **새 규칙 화면에서** 정한 것이므로 true 도 '명시 허용' 으로 살아야 한다
   //  (구 행이었다면 이 저장으로 시대가 벗겨진다).
-  const r = await itemsPool.query<ChannelPolicyRow>(
+  const r = await dataStores.connect(itemsPool).query<ChannelPolicyRow>(
     `INSERT INTO member_channel_policy(member_id, system, channel_id, channel_name, peer_id, allow_read, allow_write, legacy, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,false,$8)
      ON CONFLICT (tenant_id, member_id, system, channel_id) DO UPDATE

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
-import { chooseSessionAssets, checkSessionBinding, inheritedSessionAssets, type SessionAsset } from "./session-asset-plan.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chosenForLaunch, chooseSessionAssets, checkSessionBinding, hookTextRoom, inheritedSessionAssets, supportsSessionAsset, type SessionAsset } from "./session-asset-plan.js";
 
 const doc: SessionAsset = { kind: "skill", id: "guide", version: "1", source: "workspace", harness: "all" };
 const hook: SessionAsset = { kind: "hook", id: "check", version: "2", source: "workspace", harness: "all", event: "PreToolUse" };
@@ -45,6 +48,36 @@ test("필수 검사와 짝이 있는 절차는 검사만 끄고 절차를 실행
     assert.deepEqual(picked.excluded.find(x => x.id === "guide")?.reason, "paired_hook");
     assert.throws(() => chooseSessionAssets({ ...policy, catalog: [{...pair,required:true}, other],
       selection: { apps:["reports"], hooks:[source + "/check"] } }));
+  }
+});
+
+test("세션별 분리가 없는 네 실행 도구에서는 비우기와 직접 선택을 모두 시작 전에 거절한다",()=>{
+  for (const harness of ["opencode","grok","cursor","antigravity"]) {
+    for(const selection of [{hooks:[]},{skills:[]},{apps:[]},{tools:[]},{hooks:["check"]}]) {
+      assert.throws(()=>chosenForLaunch({...policy,harness,selection}),/이 실행 도구/);
+    }
+    // 대화별 선택이 없는 기존 입구는 보존하고, 훅은 컴퓨터에 설치한 키트가 실행한다.
+    assert.deepEqual(chosenForLaunch({...policy,harness,selection:{}}).active,harness==="antigravity" ? [hook] : [hook,extra]);
+    const must={...hook,required:true};
+    assert.deepEqual(chosenForLaunch({...policy,harness,selection:{},catalog:[must]}).active,[must]);
+    assert.throws(()=>chosenForLaunch({...policy,harness,selection:{},catalog:[{...must,event:"없는 이벤트"}]}),/필수/);
+  }
+  for(const harness of ["claude","codex"]) {
+    assert.equal(chosenForLaunch({...policy,harness,selection:{skills:[],hooks:[]}}).active.length,0);
+    assert.equal(chosenForLaunch({...policy,harness,selection:{skills:["guide"],hooks:["check"]}}).active.length,2);
+  }
+});
+
+test("훅을 실행할 수 있다고 보는 이벤트는 키트가 그 실행 도구에 잇는 이벤트와 같다", async () => {
+  // kit/은 tsconfig의 rootDir 밖이라 실행할 때 읽는다.
+  const kit = path.join(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "kit", "hooks", "harness-registry.mjs");
+  const { HARNESS_IDS, HARNESS } = await import(pathToFileURL(kit).href) as { HARNESS_IDS: string[]; HARNESS: Record<string, { events: string[] }> };
+  const all = [...new Set(HARNESS_IDS.flatMap(id => HARNESS[id].events))];
+  assert.ok(HARNESS_IDS.length >= 6 && all.length >= 10);
+  for (const id of HARNESS_IDS) {
+    const runs = all.filter(event => supportsSessionAsset({ ...hook, event }, id));
+    // 코덱스의 승인 대기는 키트의 이벤트 목록에 없고 PermissionRequest로 받는다.
+    assert.deepEqual(runs, all.filter(e => HARNESS[id].events.includes(e) || (id === "codex" && e === "Notification")), id);
   }
 });
 
@@ -94,4 +127,13 @@ test("전환은 같은 원본과 판만 잇고 필수 항목이 사라지면 중
   assert.throws(() => inheritedSessionAssets({ ...mandatory, visible: [] }));
   assert.throws(() => inheritedSessionAssets({ ...mandatory, requested: { hooks: [] } }));
   assert.throws(() => inheritedSessionAssets({ ...mandatory, harness: "unsupported" }));
+});
+
+test("미리보기가 쓰는 글자 수는 안내를 싣는 두 훅의 글자 수와 같다", () => {
+  for (const [file, name] of [["project-agents-inject", "MAX_INJECT"], ["project-auto-bind", "ROOM"]]) {
+    const source = fs.readFileSync(new URL(`../../kit/hooks/examples/${file}.org-hook.mjs`, import.meta.url), "utf8");
+    const found = new RegExp(`^const ${name} = \\["claude", "cursor"\\]\\.includes\\(process\\.env\\.LIVELY_HARNESS \\|\\| "claude"\\) \\? (\\d+) : (\\d+) \\* 1024;$`, "m").exec(source);
+    assert.ok(found, `${file} 의 ${name}`);
+    assert.deepEqual([Number(found[1]), Number(found[1]), Number(found[2]) * 1024], ["claude", "cursor", "codex"].map(hookTextRoom), file);
+  }
 });

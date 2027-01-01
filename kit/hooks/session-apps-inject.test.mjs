@@ -25,7 +25,10 @@ const ok = (name) => { pass++; console.log(`ok  ${name}`); };
 // ── 가짜 게이트웨이 — 응답을 대본으로 바꿔 끼우고, 받은 요청을 남긴다 ──
 let reply = { status: 200, body: { apps: [] } };
 const seen = [];
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
+  if (req.method === "POST") { let data = ""; for await (const part of req) data += part;
+    seen.push({ url:req.url, receipt:JSON.parse(data), session:req.headers["x-lively-session"] });
+    res.writeHead(204);res.end();return; }
   seen.push({ url: req.url, auth: req.headers.authorization || "", session: req.headers["x-lively-session"] || "" });
   res.writeHead(reply.status, { "content-type": "application/json" });
   res.end(JSON.stringify(reply.body));
@@ -234,6 +237,21 @@ try {
     ok("H-F3 페이로드에 cwd 가 없으면 훅의 작업 폴더 기준 — 없으면 침묵");
   }
 
+  {
+    const id = sid + "-guide";
+    const delivery = "a".repeat(64);
+    reply = { status: 200, body: { apps: [{...DECK, delivery}, {...SLOW, usable:false}] } };
+    const out = await run(id);
+    assert.ok(out.includes(DECK.title) && !out.includes(SLOW.title) && !out.includes(delivery));
+    assert.deepEqual(seen.at(-1), {url:`/api/ui/terminal/sessions/${id}/apps/instructions`,
+      session:id, receipt:{ deliveries:[{app_id:DECK.app_id,delivery}] }});
+    assert.equal(await run(id), null);
+    assert.equal(seen.at(-1).receipt, undefined);
+    reply.body.apps[0].delivery = "b".repeat(64);
+    assert.ok((await run(id)).includes(DECK.title));
+    assert.equal(seen.at(-1).receipt.deliveries[0].delivery, "b".repeat(64));
+    ok("읽은 지침의 판만 회신하고 같은 판의 재연결도 구별한다");
+  }
   console.log(`\n${pass} passed`);
 } finally {
   server.close();

@@ -6,6 +6,7 @@
 //   · 비-PII read(gitlab read·prometheus·describe …) → allowFallback=true: member 자격 없으면 gateway(통합) 폴백.
 //   · write/외부발신/raw-PII(MR push·slack send·google write) → allowFallback=false: member 자격만(사칭·통합오용 방지).
 //  두 축(read/write)이 아니라 '호출자가 그 작업의 성격으로 allowFallback 을 정한다'가 규약.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool, type Db, withTx } from "../../db/client.js";
 import { encryptSecret, decryptSecret, tryDecryptSecret } from "./secret-box.js";
 import { TOKEN_CHECK_KEY } from "./token-check.js";
@@ -124,7 +125,7 @@ async function upsertSecretRow(
   const enc = hasSecret ? encryptSecret(secret as string) : null;
   const meta = input.meta && typeof input.meta === "object" ? input.meta : {};
   // 표시 이름만 바꿨을 때 저장된 앱의 설치 범위와 만료 정보를 잃으면 전체 저장소로 범위가 넓어진다.
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO member_secret(owner,kind,scope_key,secret_enc,meta,label,updated_at,updated_by)
        VALUES($1,$2,$3,$4,$5::jsonb,$6,now(),$7)
      ON CONFLICT (tenant_id, owner,kind,scope_key) DO UPDATE SET
@@ -143,7 +144,7 @@ export async function deleteMemberSecret(owner: string, kindRaw: unknown, scopeK
   const kind = normalizeKind(kindRaw);
   assertNotReserved(kind);
   const scopeKey = normalizeScopeKey(scopeKeyRaw);
-  const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 RETURNING meta", [owner, kind, scopeKey]);
+  const r = await dataStores.auth(itemsPool).query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 RETURNING meta", [owner, kind, scopeKey]);
   const deleted = (r.rowCount ?? 0) > 0;
   //  그 칸으로 돌던 수집기를 끈다 — 안 그러면 키가 사라져도 «모으는 중» 깃발이 남는다(collector-orphans.ts).
   //   지우는 길이 여럿(내 자격·관리자·OAuth 끊기)이라 여기 한 자리에서 한다. 동적 import 는 금고 ↔ 수집기 저장소 순환을 끊으려고.
@@ -166,7 +167,7 @@ export async function updateGithubGrant(previous: MemberSecretResolved, secret: 
     if (!rows[0]?.secret_enc || decryptSecret(rows[0].secret_enc) !== previous.secret) {
       throw new Error("깃허브 연결이 바뀌었습니다. 현재 연결로 다시 시도해 주세요.");
     }
-    await db.query(`UPDATE member_secret SET secret_enc=$4,meta=$5::jsonb,updated_at=now(),updated_by='oauth-refresh'
+    await dataStores.auth(db).query(`UPDATE member_secret SET secret_enc=$4,meta=$5::jsonb,updated_at=now(),updated_by='oauth-refresh'
       WHERE owner=$1 AND kind=$2 AND scope_key=$3`, [...values, encryptSecret(secret), JSON.stringify(meta)]);
   });
 }
@@ -180,7 +181,7 @@ export async function recordTokenCheck(checked: MemberSecretResolved, check: unk
     const at = [checked.owner, checked.kind, checked.scope_key];
     const { rows } = await db.query("SELECT secret_enc FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3 FOR UPDATE", at);
     if (!checked.secret || !rows[0]?.secret_enc || tryDecryptSecret(rows[0].secret_enc) !== checked.secret) return false;
-    await db.query("UPDATE member_secret SET meta=COALESCE(meta,'{}'::jsonb) || jsonb_build_object($4::text,$5::jsonb) WHERE owner=$1 AND kind=$2 AND scope_key=$3",
+    await dataStores.auth(db).query("UPDATE member_secret SET meta=COALESCE(meta,'{}'::jsonb) || jsonb_build_object($4::text,$5::jsonb) WHERE owner=$1 AND kind=$2 AND scope_key=$3",
       [...at, TOKEN_CHECK_KEY, JSON.stringify(check)]);
     return true;
   });
@@ -197,7 +198,7 @@ async function readSecretRow(owner: string, kind: string, scopeKey: string): Pro
   const r = await itemsPool.query("SELECT * FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
   const row = r.rows[0] as Row | undefined;
   if (!row) return null;
-  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
+  dataStores.auth(itemsPool).query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
   return {
     owner: row.owner, kind: row.kind, scope_key: row.scope_key,
     secret: row.secret_enc ? decryptSecret(row.secret_enc) : null,
@@ -257,7 +258,7 @@ export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKe
   if (!row) return null;
   const meta = row.meta && typeof row.meta === "object" && !Array.isArray(row.meta) ? row.meta as Record<string, unknown> : {};
   if (!row.secret_enc) return { has_secret: false, secret: null, meta };
-  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
+  dataStores.auth(itemsPool).query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]).catch(() => {});
   return { has_secret: true, secret: tryDecryptSecret(row.secret_enc), meta };
 }
 
@@ -266,7 +267,7 @@ export async function getReservedSecrets(owner: string, kindRaw: unknown): Promi
   const kind = normalizeKind(kindRaw);
   if (!isReservedKind(kind)) throw new Error(`예약 kind 가 아닙니다: ${kind}`);
   const r = await itemsPool.query("SELECT scope_key, secret_enc, meta FROM member_secret WHERE owner=$1 AND kind=$2 AND secret_enc IS NOT NULL ORDER BY scope_key", [owner, kind]);
-  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2", [owner, kind]).catch(() => {});
+  dataStores.auth(itemsPool).query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2", [owner, kind]).catch(() => {});
   return (r.rows as Array<{ scope_key: string; secret_enc: string; meta: Record<string, unknown> | null }>)
     .map((row) => ({ scope_key: row.scope_key, secret: tryDecryptSecret(row.secret_enc), meta: row.meta ?? {} }));
 }
@@ -290,6 +291,6 @@ export async function listReservedSecretsPublic(owner: string, kindRaw: unknown)
 /** 예약 칸을 지운다 — 지웠으면 true. (수집기 끄기 같은 일반 칸의 뒤처리는 없다 — 예약 칸으로 도는 수집기가 없다.) */
 export async function deleteReservedSecret(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<boolean> {
   const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);
-  const r = await itemsPool.query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
+  const r = await dataStores.auth(itemsPool).query("DELETE FROM member_secret WHERE owner=$1 AND kind=$2 AND scope_key=$3", [owner, kind, scopeKey]);
   return (r.rowCount ?? 0) > 0;
 }

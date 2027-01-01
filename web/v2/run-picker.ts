@@ -1,4 +1,5 @@
 import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
+import { effortKo } from '../lib/effort.js';
 // v2/run-picker.ts — '어디서 · 무엇으로 열까' 줄(**실행 컴퓨터 · 제공자 · 모델 · 추론강도**)과 [⚙] 새 세션 기본값(#1758·#1744·#3778).
 //
 //  ── 왜 제공자인가 ──
@@ -28,8 +29,9 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, sv, toast } from '../core.js';
-import { sessionAgentOptions } from './session-agent.js';
-import { sessionAssetEditor, type AssetChoice, type SessionAssets } from './session-assets.js';
+import { sessionAgentOptions, type AgentOptions } from './session-agent.js';
+import type { SessionOptions } from './session-instructions.js';
+import { sessionLaunchEditor, type AssetChoice, type SessionAssets } from './session-assets.js';
 import { rememberNodePlatforms } from '../lib/node-platform.js';
 import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptions, nodePrefOf, nodeUsable, nodeWhere, prefOption, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type NodeFallback, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
@@ -59,9 +61,7 @@ export interface RunHarness {
   runtime?: { model?: boolean; effort?: boolean; both?: boolean };   // both — 두 축을 한 줄로(#5332 codex)
 }
 
-/** 추론강도 값 → 사람 말. 서버가 주는 값은 low|medium|high|xhigh|max 로 하네스마다 일부만 쓴다. */
-export const EFFORT_KO: Record<string, string> = { none: '없음', low: '낮음', medium: '보통', high: '높음', xhigh: '매우 높음', max: '최대', ultra: '울트라' };
-export const effortKo = (v: string): string => EFFORT_KO[v] || v;
+export { EFFORT_KO, effortKo } from '../lib/effort.js';
 
 /** 모델 id 를 읽을 만하게 — 'claude-opus-4-5-20251101' → 'Opus 4 5'. 대화창 칩이 쓰던 규칙 그대로. */
 export function prettyModel(m: string): string {
@@ -175,7 +175,8 @@ export const effortChoices = (h: RunHarness | null, model: string): string[] => 
 };
 
 /** 줄에서 고른 값 + 기본값 창의 셋 — 생성 바디로 간다. flags 는 **빈 값을 뺀다**(빈 값 = 그 축을 안 넘긴다). node='' = 중앙 컴퓨터. */
-export interface RunPick {
+export interface InitialAgent { key: string; options: AgentOptions }
+export interface RunPick extends SessionOptions {
   harness: string; flags: Record<string, string>; node: string;
   /** 이 지시에서 직접 고른 담당. 생략하면 서버의 기본 담당을 따른다. */
   agentKey?: string;
@@ -306,7 +307,7 @@ function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpe
  * 실행 컴퓨터·제공자·모델·추론강도 칸과 [⚙]를 만든다. 카탈로그는 비동기로 오므로 **먼저 빈 자리를 반환하고** 도착하면 채운다 —
  * 그 사이에 사람이 Enter 를 쳐도 value() 가 저장된 직전 설정을 그대로 돌려주므로 세션은 정상적으로 열린다.
  */
-export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; remember?: boolean; chooseAgent?: boolean }): RunPicker {
+export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; remember?: boolean; chooseAgent?: boolean; prompt?: () => string; initialAgent?: InitialAgent }): RunPicker {
   const remember = opts?.remember !== false;
   const prefs = runPrefs();
   const explicitFlags: Record<string, Record<string, string>> = {};
@@ -365,16 +366,20 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   // [⚙] — 기본값 창(모드·승인·기록 범위). 저장하면 툴팁을 다시 쓴다.
   //  아이콘은 톱니(프로젝트 화면 태그 설정과 같은 모양) — 첫 판의 «원 + 빛살 여덟» 은 해로 읽혔다(원준 2026-09-09).
   let assets: AssetChoice | undefined;
+  let options: SessionOptions = {};
   const gear = el('button', { class: 'v2-launch-gear', type: 'button', 'aria-label': '새 세션 기본값' }) as HTMLButtonElement;
   gear.innerHTML = GEAR_SVG;
   gear.addEventListener('click', () => {
-    const tools = opts?.chooseAgent && harnessKey ? sessionAssetEditor(harnessKey, agentSel.value, assets, value => { assets = value; }) : undefined;
+    const tools = opts?.chooseAgent && harnessKey ? sessionLaunchEditor(harnessKey, agentSel.value,
+      assets, options, opts.prompt, (value, settings) => { assets = value; options = settings; },
+      { model: visVal('--model'), effort: visVal('--effort') }) : undefined;
     void openSessionDefaults({ tools, caps: { hasAutoApprove: !!cur()?.hasAutoApprove, hasAutoMode: !!cur()?.hasAutoMode, hasAskMode: !!cur()?.hasAskMode } })
       .then((saved) => { if (saved) { paint(); opts?.onChange?.(pick()); } });
   });
   const paintGear = (): void => {
     gear.title = '새 세션 기본값: ' + defaultsSummary(sessionDefaults()) + (assets ? ' · 이번 대화의 앱과 도구 직접 선택' : '');
-    gear.classList.toggle('has-assets', !!assets);
+    if (options.session_settings || options.request_settings) gear.title += ' · 이번 대화의 답변 방식과 메모';
+    gear.classList.toggle('has-assets', !!(assets || options.session_settings || options.request_settings));
   };
 
   //  #5962 — 고른 컴퓨터의 AI 가 실제로 고를 수 있는 모델을 입힌다(노드 = 그 PC 의 보고 · 중앙 = 내 홈의 codex 캐시 · 없으면 카탈로그).
@@ -528,7 +533,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     if (readingAgents || agents.signal.aborted) return;
     readingAgents = true;
     try {
-      const data = await sessionAgentOptions(agents.signal);
+      const data = opts?.initialAgent?.options ?? await sessionAgentOptions(agents.signal);
       if (agents.signal.aborted) return;
       if (!data.agents.length) {
         agentSel.replaceChildren();
@@ -537,6 +542,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
         return;
       }
       agentSel.replaceChildren(...data.choices.map(([value, name]) => el('option', { value }, name)));
+      if (opts?.initialAgent) agentSel.value = opts.initialAgent.key === data.base?.key ? '' : opts.initialAgent.key;
       agentSel.hidden = false;
       fit();
     } catch (error: any) {
@@ -576,6 +582,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       harness: harnessKey, flags, node: nodeKey(),
       ...(agentSel.value ? { agentKey: agentSel.value } : {}),
       ...(assets ? { sessionAssets: assets.values } : {}),
+      ...options,
       mode: d.mode,
       // 자동 승인 플래그가 없는 AI 엔 안 넘긴다 — 서버가 조용히 버릴 값을 화면이 «켰다»고 믿게 두지 않는다.
       autoApprove: d.approve === 'bypass' && !!h?.hasAutoApprove,
@@ -625,7 +632,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       toast('담당이나 AI가 바뀌었습니다. 새 세션 기본값에서 이번 대화의 앱과 도구를 다시 선택하세요.', true);
       return null;
     }
-    if ((assets || agentSel.value) && sessionDefaults().mode === 'incognito') {
+    if ((assets || agentSel.value || options.session_settings || options.request_settings) && sessionDefaults().mode === 'incognito') {
       toast('인코그니토에서는 담당이나 도구를 고를 수 없습니다. 새 세션 기본값에서 모드를 확인하세요.', true);
       return null;
     }
@@ -736,6 +743,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     value: pick, resolve,
     resetAgent() {
       assets = undefined;
+      options = {};
       paintGear();
       if (!agentSel.value) return;
       agentSel.value = '';

@@ -1,4 +1,5 @@
 // #6704. 사람 세션 이동을 실제 게이트웨이에 잇는다: 세션 행, 노드 연결, 접근 권한, 토큰, 입력함.
+import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
 import { itemsPool, one, q, type Db } from "../db/client.js";
 import { logger } from "../log.js";
@@ -6,6 +7,7 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
+import { rpcMaybeSent } from "../node/rpc-error.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
@@ -15,6 +17,7 @@ import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
+import { CHAT_MODE_GONE } from "../terminal/legacy-chat-session.js";
 import { preissuedFor } from "../terminal/node-session-preissue.js";
 import { aiAccountStatus } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
@@ -32,6 +35,8 @@ import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-f
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
+import { getStored } from "./session-asset-access.js";
+import { reopenForAgent } from "./session-agent-handoff.js";
 import { inputClosed } from "./turn-transfer-store.js";
 import type { Candidate, Location } from "./turn-transfer.js";
 
@@ -114,6 +119,9 @@ const ENDED="exited_at IS NOT NULL OR COALESCE(end_note->>'why','')='stop'";
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
+  // 파일과 대화 번호를 묶어 확인하는 이동에서는 원본을 보내기 전에 멈춘다.
+  // 보관 후 다시 열어 새 번호를 확정하면 그 번호로 이동할 수 있다.
+  if ((await getStored(id))?.applied.agentHandoff) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,`WITH RECURSIVE w AS (SELECT $1::text AS id UNION SELECT s.id FROM org_session_state s JOIN w ON s.superseded_by=w.id WHERE s.owner=$2)
@@ -128,6 +136,9 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
 export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
+  const applied=(await getStored(r.id))?.applied;
+  if (applied?.agentHandoff || applied?.agentBoundary && (s.claude_session_id ?? r.conversation)!==conversation)
+    throw reopenForAgent();
   const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
   const input:CreateInput={
@@ -139,7 +150,8 @@ export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);
   const { resumeSessionAssets } = await import("./session-assets.js");
-  input.assetScope = await resumeSessionAssets(r.id, r.owner, input.harness, r.id, nodeSupports(to.place.id, "sessionAssetsV2"));
+  input.assetScope = await resumeSessionAssets(r.id, r.owner, input.harness, r.id, nodeSupports(to.place.id, "sessionAssetsV2"), undefined,
+    nodeSupports(to.place.id, "sessionAssetsV3"));
   // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
   return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,input:{...input,invites:[],hostProfile,preissued:await preissuedFor(r.owner,r.id)} as CreateInput};
 }
@@ -172,7 +184,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 /** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
 export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
   // 중앙은 createSession이 방금 새 판의 종료 보고 번호까지 썼다. 노드로 가면 옛 중앙의 번호를 걷는다.
-  return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
+  return !!await one(dataStores.agents(db),`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
     claude_session_id=COALESCE(claude_session_id,$4),end_note=CASE WHEN $2::text IS NULL AND end_note ? 'reportId' THEN end_note ELSE NULL END,
     stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
     AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
@@ -243,17 +255,17 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   }
   const running=delivering.get(session);
   if (running) return running;
-  const back=(id:unknown,why:string|null=null)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
+  const back=(id:unknown,why:string|null=null)=>dataStores.agents(itemsPool).query("UPDATE org_session_outbox SET status='queued',last_error=COALESCE($2,last_error),updated_at=now() WHERE id=$1 AND status='sending'",[id,why]);
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
-    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
+    await dataStores.agents(itemsPool).query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
     const {settling}=await import("./execution-watch.js");
     for (;;) {
       await settling(session).catch(()=>undefined);
       // 끊긴 자리로 보낼 수 없는 말을 잠깐이라도 sending으로 바꾸면 대화 복구가 전송 중으로 오인한다.
       if (!nodeOnline(place.id)) return;
-      const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
+      const next=await one(dataStores.agents(itemsPool),`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
         SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
       if (!next) return;
@@ -261,11 +273,12 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
       // 거기서 꺼진 세션이다. 보내면 갔는지 모르는 말로 남아 다시 전하지 않는다. 줄에 두었다가 다시 열 때 전한다(routes.ts 되살리기).
       if (await nodeSessionGone(place.id,session)) { await back(next.id,"session-gone-restorable"); return; }
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
-      const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
-      const unsent=sent!==true && sent.sent===false;
-      await itemsPool.query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
-        [next.id,sent===true?"delivered":unsent?"queued":"sent",sent===true?null:sent.message.slice(0,200)]);
-      if (sent!==true) return;
+      const failed=await sendToNode(place.id,session,String(next.text)).then(()=>null,(e:Error)=>e);
+      // 없앤 대화 모드로 열린 대화는 다시 해도 받지 못한다. 중앙의 배달자처럼 실패로 알리고 다음 말로 넘어간다.
+      const status=!failed ? "delivered" : failed.message===CHAT_MODE_GONE ? "failed" : rpcMaybeSent(failed) ? "sent" : "queued";
+      await dataStores.agents(itemsPool).query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
+        [next.id,status,failed?.message.slice(0,200) ?? null]);
+      if (failed && status!=="failed") return;
     }
   })().finally(()=>delivering.delete(session));
   delivering.set(session,job);

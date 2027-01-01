@@ -6,6 +6,7 @@
 //  봇 글 경로(from_bot)는 «신호» 다 — 리마인더 · 워크플로 글이 리듬을 깨운다(요청자 = 에이전트 구성원 · 바깥 사람이 아니다). bots 로 그 봇만 고른다.
 
 import { createHash } from "node:crypto";
+import type { RouteItems } from "./route-rule.js";
 
 export type AgentRouteOn = "mention" | "dm" | "message";
 export interface AgentRouteMatch {
@@ -21,7 +22,11 @@ export interface AgentRouteMatch {
   /** 봇 글 경로(from_bot)에서 이 봇들만(슬랙 bot id · 사용자 id — 비면 채널의 어느 봇이든) */
   bots?: string[];
 }
-export interface AgentRoute { seq: number; agent_key: string; match: AgentRouteMatch; routine: string | null; external: boolean; enabled: boolean; retired?: true }
+export interface AgentRoute {
+  seq: number; agent_key: string; match: AgentRouteMatch; routine: string | null; external: boolean; enabled: boolean; retired?: true;
+  /** 부르는 기간 · 제외일 · 하루 횟수 — 담당과 책임자가 agent_trigger_set 으로 정한다(route-rule.ts). 다리 설정에서는 읽기만 한다. */
+  rule?: RouteItems;
+}
 /** 같은 순번으로 허용 대상만 바꾸거나, 삭제했다가 같은 조건으로 다시 만든 규칙도 구별한다.
  * DB에서 읽은 jsonb와 초 단위 원본 생성 시각을 쓴다. 수신함에는 매칭 문구·채널 목록을 복사하지 않는다. */
 export function routeRevision(row: Record<string, unknown>): string {

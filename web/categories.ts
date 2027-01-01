@@ -16,6 +16,7 @@
 import { api, el, errorNote, fmtNum, pageHead, toast, uiText, wsKey } from './core.js';
 import { skeleton } from './learn.js';
 import { confirmDialog, hasScope } from './admin.js';
+import { confirmDeletion } from './deletion-preview.js';
 import { copyText } from './ui-primitives.js';
 import { catGroupName, categoryGroupSelect, fetchCategoryGroups, openCategoryForm, type CatGroup } from './category-form.js';
 import { setGlyph } from './lib/glyph-icon.js';
@@ -47,7 +48,7 @@ async function renderCategories(view: any) {
 
 async function renderCategoriesInner(view: any, withHead: boolean) {
   const canEdit = hasScope('context');
-  view.replaceChildren(skeleton('분류체계를 불러오는 중'));
+  view.replaceChildren(skeleton('분류를 불러오는 중'));
 
   let cats: any[] = [], repos: string[] = [], groups: CatGroup[] = [];
   try {
@@ -62,16 +63,16 @@ async function renderCategoriesInner(view: any, withHead: boolean) {
     repos = repoRes; groups = grpRes;
   } catch (e) {
     view.replaceChildren(...[
-      withHead ? pageHead('분류체계', null, [], '분류체계') : null,
-      errorNote(e, '분류체계를 불러오지 못했습니다'),
+      withHead ? pageHead('분류', null, [], '분류') : null,
+      errorNote(e, '분류를 불러오지 못했습니다'),
     ].filter(Boolean));
     return;
   }
 
   const reload = () => renderCategoriesInner(view, withHead);
   const head = withHead
-    ? pageHead('분류체계',
-        '지식과 프로젝트를 어떤 갈래로 나눌지 정합니다. 정의가 오래되면 여기서 먼저 드러납니다.', [], '분류체계')
+    ? pageHead('분류',
+        '지식과 프로젝트를 어떤 갈래로 나눌지 정합니다. 정의가 오래되면 여기서 먼저 드러납니다.', [], '분류')
     : el('p', { class: 'admin-hint' },
         '지식과 프로젝트를 어떤 칸으로 나눌지 정합니다. 자료를 증류할 때 여기 적힌 정의(범위·규칙)를 기준으로 칸을 고르므로, 정의가 비면 그 기준도 없습니다.');
 
@@ -516,15 +517,14 @@ function categoryRow(c: any, ctx: CatCtx) {
 
 // 삭제 — 지식 매핑·카테고리 간 엣지가 함께 사라지므로 무엇이 지워지는지 명시하고 확인받는다.
 async function deleteCategory(c: any, reload: () => void) {
-  const ok = await confirmDialog({
+  const ok = await confirmDeletion('category', [c.id], {
     title: `‘${c.name || c.key}’ 분류를 삭제할까요?`,
     //  #4233. 서버가 비었을 때만 지운다(지식 매핑 · 프로젝트 목록이 있으면 409, 공개범위와 상관없이 센다). 거절 문구는 아래 실패 토스트가 그대로 띄운다.
     lines: [
       '지식이나 프로젝트 목록이 연결되어 있으면 지울 수 없습니다. 먼저 옮기거나, 분류 후보에서만 빼려면 [치우기]를 누르세요.',
-      '분류 사이 연결은 함께 지워집니다.',
       ...(Number(c.knowledge_count) > 0 ? [`지금 이 분류에 지식 ${fmtNum(c.knowledge_count)}건이 보입니다.`] : []),
     ],
-    confirmText: '삭제', danger: true,
+    confirmText: '삭제',
   });
   if (!ok) return;
   try {

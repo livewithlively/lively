@@ -123,7 +123,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   "G1 ★ 가져오기 처음 설정이 서 있으면 처음 설정 주소의 활성 키는 가져오기 — 다른 주소는 종전 판정 그대로");
 {
   const fn = (MAIN.match(/function sideOwnerOfShell\(route: string\)[^{]*\{[\s\S]*?\n\}/) || [""])[0];
-  ok(/return obImport && isWelcomeRoute\(route\) \? 'none' : sideOwnerOfRoute\(route\);/.test(fn), "G2 ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음");
+  ok(/return obImport && isWelcomeRoute\(route\) \? 'none' : sideOwnerOfRoute\(route, sideKeyOf\(route\)\);/.test(fn), "G2 ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음");
   const direct = (MAIN.replace(fn, "").match(/sideOwnerOfRoute\(/g) || []).length;
   ok(direct === 0 && (MAIN.match(/sideOwnerOfShell\(/g) || []).length === 4,
     "G2 ★ 셸이 사이드바 주인을 묻는 세 자리(탭 크롬 · 레일 · 폰 서랍)가 모두 sideOwnerOfShell 에 묻는다", `direct=${direct}`);
@@ -165,7 +165,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN) && /helperBrowser: canShowHelperBrowser\(\),/.test(MAIN),
     "W9b ★ AI 가 조작할 브라우저가 있는 화면인지 앱에 알린다(없으면 앱이 세션에 맡기지 않는다)");
-  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\);/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다(처음 설정과 가져오기는 같은 앱이다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect'\s*: isWikiListRoute\(tab\.route\) \? 'company-brain' : page\);/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다(처음 설정과 가져오기는 같은 앱이다)");
 }
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
 

@@ -16,7 +16,7 @@
 // 주소: `#/sources?<선택>` = 그 자리의 목록(첫 줄이 자동으로 열린다) · `#/sources/<id>?<선택>` = 그 자료를 읽는 중.
 //  선택(query)이 함께 실려 채널 하나·자료 하나를 링크로 줄 수 있다(북마크·공유).
 import {
-  TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
+  TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, confirmDeletion, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
 } from '@lively/shell';
 import { busy, confirmDialog, el, errorNote, icon, presetSvcKey, relTime, renderMarkdown, safeHref, showCtxMenu, svcLogo, toast } from '@lively/ui';
 import {
@@ -349,12 +349,12 @@ export function sourcesUploadPick(): void {
 /** 사이드바 재료(#4233): 나무 · 올린 사람 · 그걸로 세운 카드 계획 + 지금 켜질 줄. 조립은 side.ts.
  *  캐시가 없거나 1분이 지났으면 불러오고, 도착하면 redraw 를 한 번 부른다(분류체계 사이드바의 loadTaxonomy 와 같은 틀).
  *  redraw 는 기억해 둔다: 올린 뒤 · 접힌 줄을 주소로 골랐을 때 사이드바를 다시 세우는 손잡이다. */
-export function sourcesSideData(redraw: () => void): { plan: SourcesSidePlan | null; error: unknown; cur: string; sel: SrcSel } {
+export function sourcesSideData(redraw: () => void): { plan: SourcesSidePlan | null; error: unknown; cur: string | null; sel: SrcSel } {
   sideRedraw = redraw;
   loadSide();
   const at = parseHash(location.hash);
   const sel = at ? at.sel : {};
-  return { plan: treeCache ? treeCache.plan : null, error: treeCache ? null : treeErr, cur: selKey(sideSel(sel)), sel };
+  return { plan: treeCache ? treeCache.plan : null, error: treeCache ? null : treeErr, cur: at ? selKey(sideSel(sel)) : null, sel };   // 자료 화면이 아니면 켜질 줄이 없다
 }
 
 /** 나무를 (다시) 불러온다: 없거나 1분이 지났을 때만. 도착하면 사이드바를 한 번 다시 세운다. 돌려주는 약속은 목록 머리(올린 사람)도 기다린다. */
@@ -382,7 +382,7 @@ async function fetchTree(): Promise<SideCache> {
 function paintSideActive(): void {
   const box = document.querySelector<HTMLElement>('.v2-app-space[data-app="sources"]');
   const at = parseHash(location.hash);
-  const cur = at ? selKey(sideSel(at.sel)) : '';
+  const cur = at ? selKey(sideSel(at.sel)) : null;
   if (box) {
     let hit = false;
     for (const r of box.querySelectorAll<HTMLElement>('[data-sel]')) {
@@ -755,21 +755,23 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   const door = trashDoorOf(s, co, (state.me || {}) as { userId?: string; email?: string });
   if (door) {
     const toTrash = el('button', { class: 'btn-text v2-srd-trash', type: 'button', text: '휴지통으로',
-      title: '이 자료를 휴지통으로 보냅니다. 휴지통의 ‘자료’ 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
+      title: '이 자료를 휴지통으로 보냅니다. ‘컴퍼니 브레인’ 휴지통의 ‘자료’ 탭에서 되살릴 수 있습니다' }) as HTMLButtonElement;
     toTrash.onclick = () => { void (async () => {
-      if (!await confirmDialog({
-        title: `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`,
-        message: '자료 목록과 AI 검색에서 빠집니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.',
-        lines: [door !== 'source' ? (door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 위치로 돌아옵니다.'
-          : (derived.length ? `이 자료에서 나온 지식 ${derived.length}건은 그대로 남지만, 출처 표시는 되살려도 돌아오지 않습니다.` : '적어 둔 본문은 되살리면 그대로 돌아옵니다.')],
-        confirmText: '휴지통으로',
+      const title = `「${String(s.title || s.name || '이 자료')}」를 휴지통으로 보낼까요?`;
+      const message = '자료 목록과 AI 검색에서 빠집니다.';
+      if (door === 'source') {
+        if (!await confirmDeletion('source', [s.id], { title, message, confirmText: '휴지통으로',
+          lines: derived.length ? [`이 자료에서 나온 지식 ${derived.length}건은 그대로 남습니다.`] : [] })) return;
+      } else if (!await confirmDialog({
+        title, message, confirmText: '휴지통으로',
+        lines: [(door === 'project' ? '프로젝트 폴더' : co && co.root === 'personal' ? '내 폴더' : '공유 폴더') + '의 파일도 함께 빠지고, 되살리면 원래 위치로 돌아옵니다.'],
       })) return;
       toTrash.disabled = true;
       try {
         if (door === 'project' && projFile) await api('/api/ui/v6/projects/' + projFile.projectId + '/file?path=' + encodeURIComponent(projFile.path), { method: 'DELETE' });
         else if (door === 'browse' && co) await api('/api/ui/terminal/browse?root=' + encodeURIComponent(co.root) + '&path=' + encodeURIComponent(co.path), { method: 'DELETE' });
         else await api('/api/ui/sources/' + encodeURIComponent(String(s.id)) + '/delete', { method: 'POST' });
-        toast('휴지통으로 보냈습니다. [휴지통]의 [자료] 탭에서 되살릴 수 있습니다.');
+        toast('휴지통으로 보냈습니다. [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.');
         toTrash.closest('.v2-srd-sheet')?.replaceChildren(el('p', { class: 'v2-src-empty', text: '휴지통으로 보낸 자료입니다.' }));
         if (view) void loadList(view, true);
       } catch (e: any) { toTrash.disabled = false; toast('휴지통으로 보내지 못했습니다. ' + (e?.message || e), true); }

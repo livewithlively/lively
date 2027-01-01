@@ -1,4 +1,5 @@
 // 자료 미러(slack/gmail/discord message 등 → source) — #1313 R20 으로 connector-mirror.ts 에서 verbatim 이관.
+import { dataStores } from "../../db/data-stores.js";
 import type pg from "pg";
 import { redactDeep, redactString } from "../../org/ingest/redact.js";
 import { normalizeExternalInstance } from "../../org/ingest/external-identity.js";
@@ -57,7 +58,8 @@ function slackFileChangeKey(text: string): string {
 // slack/gmail/discord message(및 미정제 raw) → source(자료) 멱등 upsert (#541). distill 이 여기서 지식을 증류(source→knowledge).
 //  external 좌표(source_external_uidx) ON CONFLICT. 본문 실변경 시에만 audit(노이즈 게이트 — knowledge 미러와 동일).
 //  🔴H1 redact — title/body/raw 평문 시크릿 마스킹. provenance=observed(외부 수집물). knowledge_search 에 자동 미포함(별 테이블).
-export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string): Promise<boolean> {
+export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system: string, externalId: string,
+  inserted?: (id: number) => void): Promise<boolean> {
   //  (#5999) 단위 관리 수집기의 실행이면 단위 행을 먼저 잡는다 — 자료 행보다 앞(잠금 순서 단위 → 자료).
   const hookToken = _hook ? await _hook.before(client, it, system) : null;
   const instance = normalizeExternalInstance(it.provenance.instance);
@@ -94,7 +96,7 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
   const keyOf = slackMessage ? slackMessageChangeKey : system === "slack" ? slackFileChangeKey : (text: string): string => text;
   const contentChanged = isInsert || (!slackMessage && (prevRow.title ?? null) !== (title ?? null)) || keyOf(prevRow.body_md ?? "") !== keyOf(body ?? "");
 
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `INSERT INTO source(
         kind, title, body_md, raw, fields, provenance,
         external_system, external_instance, external_id, external_url, parent_external_id,
@@ -130,6 +132,7 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
     //  커넥터가 «이 사람 것»이라고 말한 자료(RawItem.audience)는 그 사람만 보게 — 정책 결과를 주인으로 바꿔 쓴다(stampSourceAudience).
     //   ⚠ 지금은 이 표시를 내는 커넥터가 없다(Zotero 개인 라이브러리는 #2202 에서 걷었다 — 연결 = 팀과 함께 쓰기).
     if (it.audience?.length) await stampSourceAudience(client, id, it.audience);
+    inserted?.(Number(id));
   }
   //  (#5999) 단위에 잇고 단위의 공개범위대로 맞춘다 — 정책 도장 **뒤**라 단위 공개범위 ∩ 정책이 최종값이다.
   if (_hook && hookToken != null) await _hook.after(client, hookToken, { id, isInsert });

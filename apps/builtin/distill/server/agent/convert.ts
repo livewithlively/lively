@@ -1,4 +1,4 @@
-// 증류 담당은 관리자가 고른다. 10분 정비(workspace.upkeep)는 이미 승인한 담당만 업무에 잇는다.
+// 새 웍스의 증류는 기본 에이전트가 맡고 시작하며(in-charge.ts startWithDefault), 그 뒤의 담당은 관리자가 고른다. 10분 정비(workspace.upkeep)는 정해진 담당만 업무에 잇는다.
 //  버전이 아니라 지금 상태를 보고 할 일을 정한다. 여러 판을 건너뛴 업데이트도, 옛 버전으로 되돌렸다가 다시 올린 곳도 같은 길로 이어진다.
 //
 //  이전에 맡은 담당이 있으면 담당이 빈 업무(증류기 · 카테고리 붙이기)에 그 에이전트를 적는다.
@@ -13,7 +13,7 @@ import { withDistillDispatch } from "../distill/dispatch-lock.js";
 import type { DistillerRow } from "../distill/distiller.js";
 import { nextCategoryBatches } from "../jobs/classify.js";
 import { mailLaneForRun, nextDistillBatches } from "../jobs/distill.js";
-import { DEFAULT_DUTY, DUTY_TABLES, LIVE_DUTY, settleDuties, type DutyTable } from "./in-charge.js";
+import { DEFAULT_DUTY, DUTY_TABLES, dutyUpdate, LIVE_DUTY, settleDuties, startWithDefault, type DutyTable } from "./in-charge.js";
 
 /** 새로 세우는 증류 에이전트. 증류 업무만 맡는다 — 정기 업무를 따로 갖지 않고, 책임자만 말을 걸 수 있다. */
 export const DISTILL_AGENT: AppAgentDef = {
@@ -109,7 +109,7 @@ const setAgent = (c: Pick<typeof itemsPool, "query">, agent: string | null, join
 const assign = (agent: string, duties: Duty[], was: string | null, at: string): Promise<void> => withTx(async (c) => {
   await setAgent(c, agent, { ok: false, at, duties: duties.length, doing: { duties, was } });   // 먼저 — 되돌리기 · 넘기기와 같은 순서로 잠가야 서로 기다리지 않는다
   for (const d of duties) {
-    await c.query(`UPDATE ${d.table} SET agent_key = $2 WHERE id = $1`, [d.id, agent]);
+    await c.query(dutyUpdate[d.table] + `agent_key = $2 WHERE id = $1`, [d.id, agent]);
     if (d.requester) await c.query(`UPDATE org_distiller SET requester = $2, mail_owner = $2 WHERE id = $1 AND COALESCE(btrim(requester), '') = ''`, [d.id, d.requester]);
   }
 });
@@ -120,7 +120,7 @@ const stillDoing = async (c: Pick<typeof itemsPool, "query">, at: string): Promi
 const undo = (agent: string, { duties, was }: { duties: Duty[]; was: string | null }, at: string): Promise<boolean> => withTx(async (c) => {
   if (!await stillDoing(c, at)) return false;
   for (const d of duties) {
-    await c.query(`UPDATE ${d.table} SET agent_key = $2 WHERE id = $1 AND agent_key = $3`, [d.id, d.was, agent]);
+    await c.query(dutyUpdate[d.table] + `agent_key = $2 WHERE id = $1 AND agent_key = $3`, [d.id, d.was, agent]);
     if (d.requester) await c.query(`UPDATE org_distiller SET requester = NULL, mail_owner = NULL WHERE id = $1 AND requester = $2 AND mail_owner = $2`, [d.id, d.requester]);
   }
   await setAgent(c, was, null);
@@ -184,6 +184,7 @@ function due({ agent, recorded, joined, loose, used }: Now): boolean {
 /** 정비 한 번. 할 일이 없으면 조회 몇 번으로 끝난다. */
 export async function upkeep(): Promise<void> {
   await settleDuties();
+  await startWithDefault();
   if (!(await lively.agents.agentRecordEnabled()) || !due(await look())) return;
   //  배치를 내는 줄에 서서 잰다 — 재는 사이 정기 작업이 배치를 내면 그것까지 달라진 것으로 보인다. 차례를 못 얻으면 다음 정비가 한다.
   //   기다리는 사이 사람이 담당을 바꿨을 수 있어 줄 안에서 다시 본다.
@@ -221,7 +222,7 @@ export async function handOverTo(agent: string, by: string | null, expected?: st
       const locked = (await c.query("SELECT stage FROM agent WHERE key=$1 FOR SHARE",[agent])).rows[0];
       if (!locked || ["retired","paused"].includes(locked.stage)) throw lively.error(409, "담당이 멈췄거나 물러났습니다. 다른 담당을 선택해 주세요.");
       await setAgent(c, agent, null, by);
-      if (was && was !== agent) for (const table of DUTY_TABLES) await c.query(`UPDATE ${table} SET agent_key = $1 WHERE agent_key = $2`, [agent, was]);
+      if (was && was !== agent) for (const table of DUTY_TABLES) await c.query(dutyUpdate[table] + `agent_key = $1 WHERE agent_key = $2`, [agent, was]);
     });
     return { was };
   }, { waitMs: 15_000 });

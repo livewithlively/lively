@@ -13,6 +13,9 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   chk("API와 도구가 같은 안내와 7개 층, 120개 항목을 읽는다", first.status === 200 && first.json?.editable &&
     same.ok && same.json?.revision === first.json.revision && same.json.common === first.json.common &&
     same.json.layers?.length === 7 && same.json.fields?.length === 120, [first.status, same.ok]);
+  chk("대상을 정하지 않은 조회도 항목 전체 대신 지금 바꿀 수 있는 것만 안내한다", first.json?.fields === undefined && first.json?.layers === undefined &&
+    first.json?.changes?.some(g => g.operation === "run_settings_set" && g.settings.some(s => s.path === "common")) &&
+    first.json.changes.some(g => g.operation === "session_create" && g.layer === "request" && g.settings.some(s => s.path === "request_settings.response")), first.json?.changes?.length);
   const patch = { revision: first.json?.revision, common: "공통-621", purposes: { slack: "슬랙-622", manual: "직접-623", conversation: "대화-624" } };
   const denied = await api(human,patch), unknown = await api(boss,{ ...patch, newField: true });
   chk("일반 구성원의 수정과 잘못된 입력을 저장하지 않는다", denied.status === 403 && unknown.status === 400, [denied.status,unknown.status]);
@@ -65,6 +68,14 @@ await policyWorld("run_settings", async ({ W1, W2, inW, open, sql, mintToken, re
   const refreshed = await projectContext(human, `&knownGuideRevision=${version}`);
   chk("미지정인 채 웍스 안내가 바뀌어도 다음 지시에서 새 판을 받는다",
     refreshed.json?.run_guide?.revision === final.revision && refreshed.json?.run_guide?.body.includes(final.common));
+  // 같은 사람의 미지정 대화는 프로젝트를 만들지 않고도 현재 기본 담당의 안내를 한 번 받는다.
+  await sql(W1,"INSERT INTO org_session_state(id,owner,label,dir,harness,kind) VALUES ($1,'u1','대화','/tmp','claude','human')",[sid]);
+  const noProject=await projectContext(human);
+  const unchangedRole=await projectContext(human,"&knownGuideRevision="+noProject.json?.run_guide?.revision);
+  chk("소속을 만들지 않고도 현재 기본 담당을 적용하고 같은 판은 한 번만 보낸다",
+    noProject.status===200 && noProject.json?.found===false && noProject.json.run_guide?.body.includes("맡은 역할") &&
+    noProject.json.run_guide?.body.includes("liv") && !unchangedRole.json?.run_guide,
+    [noProject.status,noProject.json?.found,!!noProject.json?.run_guide]);
   const change = { revision:final.revision, common:"테스트용 개인 문구 812" };
   const key = "guide-save-11";
   const viaMcp=await mcp(boss,"tools/call",{name:"run_settings_set",arguments:change,_meta:{"lively/idempotencyKey":key}});

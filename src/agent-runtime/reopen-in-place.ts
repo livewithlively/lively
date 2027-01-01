@@ -5,6 +5,7 @@
 //
 // 다시 열지 못하면 임대를 그대로 둔다. 곧 끝나고 중앙이 이어받는다. 늦게 뜬 것이 있어도 이으라는 말을 듣지 못해 아무 일도 하지 않으므로, 그 사이
 // 같은 일이 두 곳에서 돌지 않는다. 하던 일이 없던 세션은 까닭만 적는다. 말을 걸면 이어서 열린다.
+import { dataStores } from "../db/data-stores.js";
 import type { LivelyUser } from "../context.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
@@ -20,7 +21,7 @@ import { restoreModelPlan } from "../terminal/resume-plan.js";
 import { prepareRemoteAppSession, requireCreatableNode } from "../terminal/session-launch.js";
 import { tell, type BoxRow } from "./box-driver.js";
 import { boxes, boxRow, deliverQueued, discarded, launch, listedAt, MOVABLE_HARNESSES, noteSeat, settledAt } from "./box-live.js";
-import { dropLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
+import { dropLease, leaseOf, noteLease, observedPhaseAt, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { holdConfirm, lastHeard, pendingWork, phaseState, restoreGate, stopReach } from "./execution-watch.js";
 import { REOPENED, reopenedText, suddenEnd, type SuddenEnd } from "./transfer-texts.js";
 import type { Attempt } from "./turn-transfer.js";
@@ -95,7 +96,8 @@ async function working(a:Attempt,l:LeaseRow|null,seen:SessionInfo):Promise<boole
   if (!last || last.settled===true || last.resting===true) return !!last && await pendingWork(a,{state:last}) ||
     await fromTalk(a.run,async run=>await boxes.unfinished(run,said.find(x=>x.cancelled)?.cancelled)===true && !await left(run))===true;
   const cut=await fromTalk(a.run,async run=>(await boxes.stopped(run,true))?.end===true || !!await left(run));
-  return pendingWork(a,{state:cut ? {...last,resting:true,phaseAt:Date.now()} : last});
+  const at=cut ? await observedPhaseAt(a.run) : null;
+  return pendingWork(a,{state:at!==null ? {...last,resting:true,phaseAt:at} : last});
 }
 
 /** 사라진 까닭이 그대로면 다시 열어도 또 사라진다. 한 시간에 두 번까지만 되살린다. */
@@ -155,7 +157,10 @@ async function reopen(node:string,seen:SessionInfo,since:number,quiet:(ms:number
   if (!STOP_RULE_HARNESSES.has(r.harness)) return none("unreported");
   if (l && (l.node!==node || a && l.attempt!==a.attempt)) return none("moved");
   // 다시 할 일이 없으면 임대에도 그렇게 적는다. «일하는 중»으로 남으면 임대가 끝난 다음 중앙이 이어받아 그 일을 한다.
-  const rest=async()=>{ if (l) await noteLease(id,l.attempt,{resting:true,phaseAt:Date.now()}); };
+  const rest=async()=>{
+    const at=l && await observedPhaseAt(id);
+    if (l && at!==null) await noteLease(id,l.attempt,{resting:true,phaseAt:at});
+  };
   if (why!=="harness_crash" && (why || seen.agentState==="exited")) {
     if (!why || why==="harness_exit") await rest(); // 뜨지 못한 것과 앞서 다시 열지 못한 것은 하던 일이 남아 있을 수 있다. 중앙에 맡긴다.
     return none("ended");
@@ -180,7 +185,7 @@ async function reopen(node:string,seen:SessionInfo,since:number,quiet:(ms:number
     if (!await noteSeat(c,r,node,dir,true)) return false;
     if (l) await dropLease(l,c); // 새로 뜬 판은 이 임대를 모른다. 남겨 두면 곧 끝나 중앙이 이어받는다. 다음 단계 보고가 새로 맡긴다.
     // 앞서 다시 연 세션이 말을 다 듣기 전에 또 사라졌으면 그때 넣은 것이 아직 줄에 있다. 같은 말을 두 번 하지 않는다.
-    await c.query("UPDATE org_session_outbox SET status='sent',delivered_at=now(),updated_at=now() WHERE session_id=$1 AND status='queued' AND starts_with(text,$2)",[id,REOPENED]);
+    await dataStores.agents(c).query("UPDATE org_session_outbox SET status='sent',delivered_at=now(),updated_at=now() WHERE session_id=$1 AND status='queued' AND starts_with(text,$2)",[id,REOPENED]);
     const inLine=new Set((await q(c,"SELECT text FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[id])).map(x=>String(x.text)));
     for (const said of [reopenedText(end),...unread.filter(t=>!inLine.has(t))].reverse()) await tell(c,id,said); // 밀린 말의 앞에 하나씩 세우므로 뒤에서부터 넣는다
     return true;

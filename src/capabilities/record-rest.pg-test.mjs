@@ -22,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import express from "express";
+import { oldRecords } from "../v6/record/testdata/old-records.mjs";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -64,11 +65,11 @@ try {
 
   // 준비(서비스로 직접) — 에이전트 하나와, 그 에이전트가 낸 믿음의 후보(판정 주체 = 책임자)
   await record.call("agent_define", { surface: "web", member: OWNER, admin: true }, { key: "rr-alpha", name: "알파", sponsor_member: GROWTH, stage: "working", charter_md: "전환을 맡는다", reason: "준비", apply: true });
-  const proposed = await record.call("belief_propose", { surface: "mcp", member: GROWTH, agent: "rr-alpha", agent_job_id: 1 }, { slot: { question: "무엇이 전환을 깎나", kind: "causal" }, claim: "가격이다", confidence: 0.4,
+  const proposed = await oldRecords((text, params) => itemsPool.query(text, params)).belief({ surface: "mcp", member: GROWTH, agent: "rr-alpha", agent_job_id: 1 }, { slot: { question: "무엇이 전환을 깎나", kind: "causal" }, claim: "가격이다", confidence: 0.4,
     origin: "agent_inference", evidence: [{ kind: "rationale", stance: "support", body: "추론" }], reason: "준비" });
-  const cr = proposed.change_request_id;
+  const cr = proposed.change_request_id, waits = await record.call("change_get", { surface: "web", member: GROWTH }, { id: cr });
   const crStatus = async () => (await itemsPool.query(`SELECT status FROM change_request WHERE id=$1`, [cr])).rows[0].status;
-  chk("준비 — 에이전트가 낸 변경안이 책임자의 판정을 기다린다", proposed.status === "proposed" && proposed.judge === GROWTH && Number.isSafeInteger(cr), proposed);
+  chk("준비 — 에이전트가 낸 변경안이 책임자의 판정을 기다린다", waits.status === "proposed" && waits.judge === GROWTH && Number.isSafeInteger(cr), waits);
 
   // ── 진짜 Express · 진짜 토큰 검증기 ──
   const app = express(); app.use(express.json());

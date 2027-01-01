@@ -1,5 +1,6 @@
 // 실행 세션 ↔ 프로젝트 현재 소속의 DB 정본.
 // cwd·project.json·tmux는 실행 표면/캐시일 뿐이며, 외부 Codex thread와 관리형 box 세션을 같은 id 계약으로 다룬다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 // 노드 에이전트에는 DB 가 없다 — 그 판별은 실행 토폴로지가 단독으로 답한다(#2599 T2).
 import { onNode } from "../exec-topology.js";
@@ -40,7 +41,7 @@ export function executionBindingTransition(
 /** 소유자가 같은 실행 세션만 등록/갱신한다. false는 이미 다른 소유자가 선점한 id다. */
 export async function claimExecutionSession(id: string, owner: string, harness?: string | null, nodeId?: string | null): Promise<boolean> {
   if (onNode() || !id || !owner) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO execution_session(id, owner, harness, managed_node_id)
        VALUES($1,$2,COALESCE(NULLIF($3,''),'unknown'),$4)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -81,7 +82,7 @@ export async function setExecutionSessionProject(input: {
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const claimed = await client.query(
+    const claimed = await dataStores.agents(client).query(
       `INSERT INTO execution_session(id, owner, harness, managed_node_id)
          VALUES($1,$2,COALESCE(NULLIF($3,''),'unknown'),$4)
        ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -100,13 +101,13 @@ export async function setExecutionSessionProject(input: {
     if (next.changed) {
       // task_id=NULL(#4084) — 세션이 맡은 태스크는 옛 프로젝트의 것이다. 소속이 바뀌면 연결만 푼다(태스크 상태는 그대로 —
       //  끝났는지는 사람이 보드에서 정한다). 새 프로젝트의 태스크는 다음 session_task 호출이 이 세션 이름으로 만든다.
-      await client.query(
+      await dataStores.agents(client).query(
         `UPDATE execution_session SET desired_project_id=$3, desired_revision=$4, binding_epoch=$5, task_id=NULL,
            last_seen=now(), updated_at=now() WHERE id=$1 AND owner=$2`,
         [input.id, input.owner, next.project_id, next.desired_revision, next.binding_epoch]);
       // 순서 목록(#4135)도 옛 프로젝트의 것이다 — task_id 와 같이 푼다(남기면 새 프로젝트 곁칸에 남의 태스크가 선다).
-      await client.query(`DELETE FROM execution_session_task WHERE session_id=$1`, [input.id]);
-      await client.query(
+      await dataStores.projects(client).query(`DELETE FROM execution_session_task WHERE session_id=$1`, [input.id]);
+      await dataStores.projects(client).query(
         `INSERT INTO session_project(session_id, project_id, binding_epoch) VALUES($1,$2,$3)
          ON CONFLICT (tenant_id, session_id, valid_from) DO NOTHING`,
         [input.id, next.project_id, next.binding_epoch]);
@@ -137,7 +138,7 @@ export async function adoptLegacyExecutionSession(input: {
   id: string; owner: string; harness?: string | null; nodeId?: string | null; projectId: number;
 }): Promise<ExecutionSessionProject | null> {
   if (onNode() || !input.id || !input.owner || !(Number(input.projectId) > 0)) return null;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO execution_session(id, owner, harness, managed_node_id, desired_project_id, desired_revision, applied_revision, binding_epoch)
        VALUES($1,$2,COALESCE(NULLIF($3,''),'unknown'),$4,$5,1,0,1)
      ON CONFLICT (tenant_id, id) DO NOTHING`,
@@ -148,7 +149,7 @@ export async function adoptLegacyExecutionSession(input: {
 /** 프로젝트 문맥을 실행 세션에 전달한 revision을 단조 증가로 확인한다. */
 export async function markExecutionSessionApplied(id: string, owner: string, revision: number): Promise<void> {
   if (onNode() || !id || !owner || !Number.isSafeInteger(revision) || revision < 0) return;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `UPDATE execution_session SET applied_revision=GREATEST(applied_revision,$3), last_seen=now(), updated_at=now()
       WHERE id=$1 AND owner=$2 AND desired_revision >= $3`, [id, owner, revision]);
 }

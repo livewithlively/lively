@@ -170,6 +170,8 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
       names TEXT[],            -- 돌려준 지식 앞 10건(get 은 연 지식 1건)
       n INT,                   -- 돌려준 건수
       ms INT);
+    ALTER TABLE knowledge_search_log ADD COLUMN IF NOT EXISTS versions INT[];
+    CREATE INDEX IF NOT EXISTS knowledge_search_log_member_idx ON knowledge_search_log(member,ts DESC) WHERE session_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS knowledge_search_log_ts_idx ON knowledge_search_log(ts);
     CREATE INDEX IF NOT EXISTS knowledge_search_log_session_idx ON knowledge_search_log(session_id, ts) WHERE session_id IS NOT NULL;
   `);
@@ -203,6 +205,8 @@ export async function initV6Knowledge(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS knowledge_recall_log_ts_idx ON knowledge_recall_log(ts);
     CREATE INDEX IF NOT EXISTS knowledge_recall_log_session_idx ON knowledge_recall_log(session_id, ts) WHERE session_id IS NOT NULL;
     -- 두 단계 전달(#6183, 2026-12-14): on 은 요청 즉시 첫 단계 상위 2건을 넣고, 읽는 모델이 고른 나머지는 첫 도구 결과 뒤나 턴 끝에 넣는다.
+    ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS delivered_versions INT[];
+    CREATE INDEX IF NOT EXISTS knowledge_recall_log_member_idx ON knowledge_recall_log(member,ts DESC) WHERE session_id IS NOT NULL;
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS immediate TEXT[];      -- on: 요청 즉시 넣은 것(첫 단계 상위 2건)
     ALTER TABLE knowledge_recall_log ADD COLUMN IF NOT EXISTS delivered_via TEXT;    -- on: 나중 전달 자리 — 'tool'(도구 결과 뒤) · 'stop'(턴 끝)
     -- 세 방식 나란히 기록(#6183, 2026-12-14): 방식마다 고른 것 · 시간 · 사용량 {v1, haiku, decision} · 표본 판정(Sonnet) 점수 {model, scores:{이름: 0~100}}.

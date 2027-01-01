@@ -11,6 +11,7 @@
 import { mkdtempSync, rmSync, mkdirSync, existsSync, writeFileSync, appendFileSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";   // HOME/TMPDIR 만으론 윈도우 격리가 안 된다(#1510)
@@ -38,7 +39,7 @@ const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
   req.on("end", () => {
-    reqs.push({ method: req.method, path: req.url, body, reportId: req.headers["x-lively-session-report"] });
+    reqs.push({ method: req.method, path: req.url, body, reportId: req.headers["x-lively-session-report"], session: req.headers["x-lively-session"], auth: req.headers.authorization });
     res.writeHead(nextStatus, { "content-type": "application/json" });
     nextStatus = 200;                       // 1회성 — 다음 요청은 정상
     if (holdBackgroundReport && req.url.endsWith("/active") && JSON.parse(body).bg === 1) {
@@ -318,6 +319,30 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   const moved = await submit("take-02"), pair = reports(moved);
   pair.length === 2 && pair.every(r => r.attempt_ref === "take-02") && !JSON.stringify(moved).includes("not-for-reports")
     ? ok("E13a 이동 뒤에는 공개 시도 번호만 두 보고에 싣는다") : bad("E13a 시도 번호", "단계와 입력 보고를 확인해 주세요");
+  pair.length===2 && pair.every(r=>r.request_ref && r.input_ref===r.request_ref && r.request_ref.length===64) &&
+    !JSON.stringify(moved).includes("turn-01")
+      ? ok("E13a 같은 턴의 두 보고에는 원래 번호 대신 같은 요청 참조를 넣는다")
+      : bad("E13a 요청별 독립 처리", "단계와 요청의 연결 번호가 다르거나 없습니다");
+  fresh();
+  const once = reports(await runHook({session_id:`ph${++n}`,hook_event_name:"UserPromptSubmit",turn_id:"one",
+    prompt:"질문\n\n[이번 요청에만 적용할 답변 방식]\n비공개 형식"}));
+  once.length===2 && once.some(r=>r.prompt==="질문" && /^[a-f0-9]{64}$/.test(r.response_ref)) &&
+    !JSON.stringify(once).includes("비공개 형식") && !pair.some(r=>r.response_ref)
+      ? ok("E13a 일회 답변 방식의 원문은 최근 입력으로 보고하지 않는다")
+      : bad("E13a 요청 문구", "일회 문구를 원문으로 보내거나 적용 사실을 빠뜨렸습니다");
+  const scheduledSession=`ph${++n}`,ref="schedule.06767b66-5802-4909-8afc-c651b3b2d1fb";
+  fresh();
+  const start = reports(await runHook({session_id:scheduledSession,hook_event_name:"UserPromptSubmit",prompt:`[예약 요청 ${ref}] 예약한 일`}));
+  const end = reports(await runHook({session_id:scheduledSession,hook_event_name:"Stop"}));
+  start.length===2 && end.length===1 && [...start,...end].every(r=>r.request_ref===ref && r.input_ref===ref)
+    ? ok("E13a 본문이 같은 예약 작업도 해당 요청에만 처리 결과를 연결한다")
+    : bad("E13a 예약 전달", "예약 보고가 원래 요청을 가리키지 않았습니다");
+  !JSON.stringify([...start,...end]).includes("예약한 일") && start.every(r=>!r.prompt)
+    ? ok("E13a 예약 지시와 역할 문구를 사용자 최근 입력으로 다시 보내지 않는다")
+    : bad("E13a 예약 지시", "예약 전문은 실행 번호로 연결해야 합니다");
+  const late=reports(await runHook({session_id:scheduledSession,hook_event_name:"Notification",notification_type:"idle_prompt"}));
+  !late.some(r=>r.request_ref===ref) ? ok("E13a 끝난 예약의 요청 번호는 다음 단계에 붙이지 않는다")
+    : bad("E13a 예약 마감","이미 끝난 요청으로 보고했습니다");
   const old = reports(await submit(""));
   old.length === 2 && old.every(r => !("attempt_ref" in r))
     ? ok("E13a 구판과 이동 전에는 시도 번호 없이 보고한다") : bad("E13a 구판", "구판 보고에 번호를 넣었습니다");
@@ -874,6 +899,43 @@ if (process.platform !== "win32") {
   }
 }
 
+// ── E27h: 코덱스는 하위 에이전트에도 입력 훅과 턴 번호를 준다(agent_id 가 붙는다). 부모의 요청 하나로 보고해야 이력에 끝나지 않은 요청이 남지 않는다(#6933) ──
+{
+  fresh();
+  const cdx = { LIVELY_HARNESS: "codex" }, sid = `cx${++n}`, parent = join(SANDBOX, `parent-${++n}.jsonl`);
+  const L = (o) => JSON.stringify(o) + "\n";
+  writeFileSync(parent, L({ type: "session_meta", payload: { id: "p", originator: "codex-tui", cli_version: "0.172.0", source: "cli" } }) + L({ type: "event_msg", payload: { type: "task_started", turn_id: "t1" } }));
+  const say = (r, path) => r.filter((x) => x.path.endsWith(path)).map((x) => JSON.parse(x.body));
+  const hook = (event, o = {}) => runHook({ session_id: sid, hook_event_name: event, transcript_path: parent, ...o }, cdx);
+  const child = { agent_id: "019c-child", agent_type: "default", turn_id: "t-child" };
+  const mine = say(await hook("UserPromptSubmit", { turn_id: "t1", prompt: "조사해 줘" }), "/last-prompt")[0];
+  const asked = await hook("UserPromptSubmit", { ...child, prompt: "하위 에이전트에게 준 지시" });
+  say(asked, "/last-prompt").length === 0
+    ? ok("E27h 코덱스 하위 에이전트의 지시는 사람이 친 말이나 새 요청으로 보고하지 않는다") : bad("E27h 하위 에이전트 지시", JSON.stringify(say(asked, "/last-prompt")));
+  const wait = say(await hook("PermissionRequest", child), "/active")[0];
+  wait?.state === "waiting" && wait.request_ref === mine.request_ref
+    ? ok("E27i 하위 에이전트의 승인 대기는 부모의 요청 번호로 알린다") : bad("E27i 하위 에이전트 승인", JSON.stringify({ wait, mine }));
+  await hook("Stop", { turn_id: "t1" });
+  appendFileSync(parent, L({ type: "event_msg", payload: { type: "task_complete", turn_id: "t1" } }));
+  const after = say(await hook("PostToolUse", { ...child, tool_name: "mcp__lively__activity_log", tool_input: {} }), "/active")[0];
+  const end = say(await hook("SubagentStop", { ...child, stop_hook_active: false }), "/active").at(-1);
+  after?.request_ref !== mine.request_ref && end?.state === "idle" && end.request_ref === mine.request_ref
+    ? ok("E27j 부모가 끝난 뒤 하위 에이전트가 일해도 부모 요청을 다시 열지 않고, 다 끝나면 부모 요청을 마감한다") : bad("E27j 하위 에이전트 종료", JSON.stringify({ after, end, mine }));
+}
+
+// ── E27k: 답하던 턴에 예약문이 끼어들면 예약 번호와 그 턴의 번호를 함께 알린다. 예약 번호만 보내면 먼저 받은 요청이 끝난 것을 서버가 모른다(#6933) ──
+{
+  fresh();
+  const ref = "schedule.16767b66-5802-4909-8afc-c651b3b2d1fb", sid = `cx${++n}`;
+  const say = (r, path) => r.filter((x) => x.path.endsWith(path)).map((x) => JSON.parse(x.body));
+  const hook = (event, o = {}) => runHook({ session_id: sid, hook_event_name: event, turn_id: "t1", ...o }, { LIVELY_HARNESS: "codex" });
+  const mine = say(await hook("UserPromptSubmit", { prompt: "하던 일" }), "/last-prompt")[0];
+  await hook("UserPromptSubmit", { prompt: `[예약 요청 ${ref}] 예약한 일` });
+  const end = say(await hook("Stop"), "/active").at(-1);
+  end?.request_ref === ref && end.turn_ref === mine.request_ref && !mine.turn_ref
+    ? ok("E27k 예약문이 끼어든 턴의 끝은 앞서 받은 요청의 번호도 함께 알린다") : bad("E27k 끼어든 예약", JSON.stringify({ end, mine }));
+}
+
 // ── E28: 먼 서버라도 턴의 끝은 전한다. 턴의 시작과 도구 사이는 사람이 기다리는 길이라 짧게 끊는다(#6706) ──
 {
   const heard = async (event, extra = {}) => { const r = await runHook({ session_id: `u${++n}`, hook_event_name: event, ...extra }), x = r.find((y) => y.path.endsWith("/active")); await new Promise((z) => setTimeout(z, slowMs)); return x ? !!x.heard : null; };
@@ -881,6 +943,65 @@ if (process.platform !== "win32") {
   const start = await heard("UserPromptSubmit", { prompt: "해 줘" }), end = await heard("Stop");
   slowMs = 0;
   end === true && start === false ? ok("E28 답이 2초 늦어도 턴의 끝은 보고된다") : bad("E28 먼 서버", JSON.stringify({ start, end }));
+}
+
+// ── E29: 사람이 자기 컴퓨터에서 직접 연 대화(세션 번호 없음)는 하네스의 대화 번호로 알린다. 서버는 첫 보고에서 접수하고 그 뒤의 요청을 이력에 적는다(#6933) ──
+{
+  const LIVELY = join(HOME, ".lively"), POSTS = (r) => r.map((x) => x.path.replace("/api/ui/terminal/sessions/", "")), said = (r, path) => r.filter((x) => x.path.endsWith(path)).map((x) => JSON.parse(x.body));
+  const talk = (harness = "claude", more = {}) => {
+    const sid = randomUUID(), id = `${harness}-${sid}`;
+    return { sid, id, hook: (event, o = {}, env = {}) => runHook({ session_id: sid, hook_event_name: event, ...o }, { LIVELY_SESSION_ID: "", LIVELY_HARNESS: harness, CLAUDE_CODE_ENTRYPOINT: "cli", ...more, ...env }) };
+  };
+  const check = (name, okay, why) => okay ? ok(`E29 ${name}`) : bad(`E29 ${name}`, JSON.stringify(why));
+  fresh();
+  const a = talk(), opened = await a.hook("SessionStart", { source: "startup" });
+  const asked = await a.hook("UserPromptSubmit", { prompt: "남에게 보이지 않을 부탁" }), body = said(asked, "/last-prompt")[0];
+  check("요청 하나를 그 대화의 번호로 한 번 알리고 쓴 글은 보내지 않는다", POSTS(asked).join() === `${a.id}/last-prompt` && asked[0].session === a.id && asked[0].auth === "Bearer test-token"
+    && body.input_ref && body.harness === "claude" && !body.cut && !asked[0].body.includes("부탁"), asked);
+  check("대화를 연 것만으로는 아무것도 보내지 않는다", opened.length === 0, opened);
+  const tool = await a.hook("PostToolUse", { tool_name: "Bash", tool_input: {} }), wait = await a.hook("Notification", { notification_type: "permission_prompt" }), end = await a.hook("Stop");
+  check("확인 대기와 끝을 알리고 같은 단계는 되풀이하지 않는다", tool.length === 0 && said(wait, "/active")[0]?.state === "waiting" && said(end, "/active")[0]?.state === "idle"
+    && [...wait, ...end].every((x) => x.session === a.id && x.path.endsWith("/active")), { tool, wait, end });
+  check("답변을 마친 대화를 닫는 것은 알리지 않는다", (await a.hook("SessionEnd", { reason: "prompt_input_exit" })).length === 0 && (await a.hook("SessionStart", { source: "resume" })).length === 0);
+
+  await a.hook("UserPromptSubmit", { prompt: "다시" });
+  const left = await a.hook("SessionEnd", { reason: "clear" }), after = await a.hook("SessionStart", { source: "resume" });
+  check("하던 중에 끝내면 까닭과 상관없이 한 번 알린다", POSTS(left).join() === `${a.id}/exited` && left[0].session === a.id && after.length === 0, { left, after });
+  await a.hook("UserPromptSubmit", { prompt: "또" });
+  const packed = await a.hook("SessionStart", { source: "compact" }), again = await a.hook("SessionStart", { source: "resume" });
+  check("끝을 알리지 못한 채 새로 떴으면 그때 알린다. 압축은 하던 일이 이어지므로 아니다", packed.length === 0 && POSTS(again).join() === `${a.id}/exited` && said(again, "/exited")[0].reason === "resume", { packed, again });
+
+  const log = join(SANDBOX, `local-${++n}.jsonl`), line = (type, text, o = {}) => JSON.stringify({ type, message: { role: type, content: [{ type: "text", text }] }, ...o }) + "\n";
+  const cut = async (...rows) => { writeFileSync(log, rows.join("")); return said(await a.hook("UserPromptSubmit", { prompt: "이어서", transcript_path: log }), "/last-prompt")[0]?.cut === true; };
+  const HALT = line("user", "[Request interrupted by user]");
+  const cuts = [await cut(line("user", "하던 일"), HALT), await cut(HALT, line("user", "<command-name>/model</command-name>")), await cut(HALT, line("user", "하위 지시", { isSidechain: true })), await cut(HALT, line("user", "새 부탁"), line("assistant", "하는 중")), await cut(line("user", "하던 일"))];
+  check("답변을 멈춘 바로 뒤에 보낸 말만 멈춘 뒤의 말이라고 알린다", cuts.join() === "true,true,true,false,false", cuts);
+  writeFileSync(log, HALT); fresh(); await a.hook("UserPromptSubmit", { prompt: "부탁" });
+  const rest = said(await a.hook("Notification", { notification_type: "idle_prompt", transcript_path: log }), "/active")[0];
+  check("멈춘 채 쉬고 있다는 것도 알린다", rest?.state === "idle" && rest.cut === true, rest);
+  fresh();
+  const woke = await a.hook("UserPromptSubmit", { prompt: "<task-notification>끝난 작업</task-notification>" });
+  check("하네스의 알림은 새 요청이 아니라 단계로만 알린다", POSTS(woke).join() === `${a.id}/active` && !woke[0].body.includes("끝난 작업"), woke);
+
+  const turn = async (t, env = {}) => { fresh(); const r = []; for (const [e, o] of [["SessionStart", { source: "startup" }], ["UserPromptSubmit", { prompt: "부탁" }], ["PostToolUse", { tool_name: "Bash", tool_input: {} }], ["Notification", { notification_type: "permission_prompt" }], ["Stop", {}], ["UserPromptSubmit", { prompt: "부탁" }], ["SessionEnd", { reason: "logout" }]]) r.push(...await t.hook(e, o, env)); return POSTS(r); };
+  const loud = await turn(talk()), quiet = {};
+  for (const [name, env] of Object.entries({ "읽기 전용": { LIVELY_MODE: "readonly" }, 비공개: { LIVELY_MODE: "incognito" }, "claude -p": { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }, "사람이 없는 실행": { CLAUDE_CODE_SESSION_ATTENDED: "0" }, "라이블리 끄기": { LIVELY_OFF: "1" } })) quiet[name] = await turn(talk(), env);
+  for (const [name, dir] of [["꺼 둔 대화", "session-off"], ["읽기 전용으로 바꾼 대화", "session-mode"]]) {
+    const t = talk(); mkdirSync(join(LIVELY, dir), { recursive: true }); writeFileSync(join(LIVELY, dir, t.sid), "readonly"); quiet[name] = await turn(t);
+  }
+  for (const h of ["grok", "antigravity", "opencode"]) quiet[h] = await turn(talk(h));
+  check("꺼 두었거나 기록하지 않는 대화, 스크립트가 띄운 실행, 대화 번호를 확인할 수 없는 하네스는 아무것도 보내지 않는다", loud.length === 5 && Object.values(quiet).every((r) => r.length === 0), { loud, quiet });
+
+  fresh();
+  const cx = talk("codex"), c1 = said(await cx.hook("UserPromptSubmit", { turn_id: "t1", prompt: "부탁" }), "/last-prompt")[0], c2 = await cx.hook("Stop", { turn_id: "t1" }), cu = await talk("cursor").hook("UserPromptSubmit", { prompt: "부탁" });
+  check("코덱스와 커서도 제 대화 번호로 알리고 코덱스는 턴 번호를 싣는다", c1?.request_ref && c1.harness === "codex" && c2[0]?.session === cx.id && said(c2, "/active")[0].request_ref === c1.request_ref && /^cursor-/.test(cu[0]?.session), { c1, c2, cu });
+  writeFileSync(join(LIVELY, "token"), "file-token\n"); fresh();
+  const own = await talk().hook("UserPromptSubmit", { prompt: "부탁" }); rmSync(join(LIVELY, "token"));
+  check("사람이 연 셸의 자격은 이 컴퓨터에 로그인한 것이 먼저다", own[0]?.auth === "Bearer file-token", own);
+
+  slowMs = 6_000; fresh();
+  const slow = talk(), from = Date.now(); await slow.hook("UserPromptSubmit", { prompt: "부탁" }); const took = Date.now() - from; slowMs = 0;
+  check("서버가 답하지 않아도 입력을 오래 붙잡지 않는다", took < 3_500, took);
 }
 
 server.close();

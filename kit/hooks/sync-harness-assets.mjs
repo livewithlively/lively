@@ -685,11 +685,14 @@ function readHookInput(ms = 300) {
 
 async function main() {
   // 대화 전용 배정은 실행기가 직전에 준비했다. 다른 대화가 공유하는 사용자 설정은 건드리지 않는다.
-  if (process.env.LIVELY_ASSET_SCOPE || process.env.LIVELY_SESSION_ASSET_FILE === "1") return;
+  if (process.env.LIVELY_SESSION_ASSET_FILE === "1") return;
   const credential = sessionTokenFile(HOME);
-  if (credential && existsSync(credential)) {
-    try { if (JSON.parse(readFileSync(credential, "utf8"))?.assetScope) return; } catch { return; }
-  }
+  try {
+    // 꼭 실행할 훅만 확인하는 대화는 사용자 설정을 그대로 쓰므로 팀 스킬도 여기서 받는다.
+    const env = process.env.LIVELY_ASSET_SCOPE;
+    const scope = env ? JSON.parse(env) : credential && existsSync(credential) ? JSON.parse(readFileSync(credential, "utf8"))?.assetScope : null;
+    if (scope && scope.sharedHome !== true) return;
+  } catch { return; }
   // 전역 도구 설정에 한 조직의 자산을 다른 조직용으로 덮어쓰지 않는다.
   if (workspaceRoute()) return;
   if (hookDisabled()) return;

@@ -192,7 +192,8 @@ test("[S16] 배선 — 새 갈래는 tmux() 맨 앞의 한 줄이고 옛 execFil
   assert.ok(i > 0);
   const body = src.slice(i, src.indexOf("\n}\n", i));
   assert.ok(/const via = tmuxRouteTransport\(\);\s*\n\s*if \(via\) return tmuxViaRoute\(args, via\);/.test(body), "새 갈래가 seam 머리의 한 줄이다(on 일 때만 via 가 있다)");
-  assert.ok(body.includes("execFileAsync(bin!, [...prefix, ...args], { timeout: tmuxTimeoutMs(relay), env: TMUX_ENV })"), "🔴 옛 경로의 실행(프로그램·argv·상한·env)이 바뀌었다");
+  //  중계로 보낼 때만 새 세션의 환경값을 붙여 쓴다(#6933 — 브로커의 인자 수 한도). 로컬 tmux 가 받는 인자는 부른 그대로다. 동작은 relay-argv.test 가 잰다.
+  assert.ok(body.includes("execFileAsync(bin!, [...prefix, ...(relay.length ? relayArgv(args) : args)], { timeout: tmuxTimeoutMs(relay), env: TMUX_ENV })"), "🔴 옛 경로의 실행(프로그램·argv·상한·env)이 바뀌었다");
   //  #2600 T3-a — 그림자 대조를 걷었다. 되살아나면(떼어 놓은 두 번째 실행) 게이트웨이가 다시 표본 호출을 두 번 돈다.
   assert.ok(!/shadow/i.test(body), "🔴 tmux() 에 그림자 갈래가 남아 있다");
   assert.ok(!/tmux-shadow/.test(src), "🔴 tmux-exec.ts 가 걷힌 tmux-shadow 를 아직 가리킨다");

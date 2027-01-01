@@ -9,6 +9,7 @@
 //   · 손이 안 떠난다 — j/k 이동 · Enter 펼침 · a 승인 · r 반려 · x 선택 → 일괄 승인.
 //   · 되돌릴 수 있다 — 신규 반려=휴지통(복원 가능) · 수정 반려=수정 전으로 되돌리기.
 import { api, busy, cardHead, el, errorNote, relTime, renderMarkdown, toast } from './core.js';
+import { confirmKnowledgeRejection } from './deletion-preview.js';
 import { skeleton } from './learn.js';
 import { knHref } from './lib/kn-links.js';
 
@@ -87,40 +88,8 @@ export function rqEnsureStyles(): void {
 .rq-bulk{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;padding:10px 12px;margin-top:12px;border:1px solid var(--line-net-2);border-radius:12px;background:var(--bg-punch)}
 .rq-bulk b{font-size:13px;color:var(--ink)}
 .rq-empty{padding:22px 14px;text-align:center;color:var(--muted);font-size:13px}
-/* #802 관리탭 nav '검토 큐' 카운트 배지 — 대기 0이면 아예 안 그린다(nav 는 라벨만 두는 게 관례).
-   톤은 지식탭 트리의 '검토' 배지(.kn-nav-review)와 같은 note 토큰 — 두 표면이 같은 것(검토 대기)을 가리키니 같아 보여야 한다. */
-.rq-navn{display:none}
-.rq-navn.on{display:inline-block;margin-left:8px;padding:0 6px;border-radius:999px;font-size:10px;font-weight:800;
-  font-variant-numeric:tabular-nums;color:var(--ink-note);background:var(--bg-note);border:1px solid var(--line-note)}
 `,
   }));
-}
-
-// ════════ #802 관리탭 사이드 nav '검토 큐' 배지 — 큐가 관리탭 안에만 있어 방치되는 걸 막는 표면 ① ════════
-//  nav 는 원래 라벨만이다(#613 부제 제거). 그래서 배지는 **대기가 0보다 클 때만** 나타난다 —
-//  평소 화면은 지금과 완전히 동일하고, 쌓였을 때만 눈에 띈다(새 관례를 최소로 도입).
-let rqBadgeEl: HTMLElement | null = null;
-export function reviewNavBadge(): HTMLElement {
-  rqEnsureStyles();
-  const sp = el('span', { class: 'rq-navn', 'aria-label': '검토 대기' });
-  rqBadgeEl = sp;
-  void refreshReviewBadge();
-  return sp;
-}
-// 큐에서 승인·반려하면 그 자리에서 배지도 줄인다(재요청 없이) — n 을 주면 그 값, 없으면 서버에서 다시 센다.
-export async function refreshReviewBadge(n?: number): Promise<void> {
-  const sp = rqBadgeEl;
-  if (!sp) return;
-  let total = n;
-  if (total == null) {
-    // 검토 권한(memory scope)이 없으면 403 — 배지 없이 조용히 지나간다(검토 못 하는 사람에게 알릴 이유가 없다).
-    try { const s = await api('/api/ui/review-queue/summary'); total = Number((s && s.total) || 0); }
-    catch { total = 0; }
-  }
-  if (sp !== rqBadgeEl) return;   // 그 사이 탭을 옮겨 다시 그렸으면(다른 배지 노드) 늦게 온 응답은 버린다
-  sp.textContent = total > 0 ? String(total) : '';
-  sp.classList.toggle('on', total > 0);
-  sp.title = total > 0 ? `검토 대기 ${total}건` : '';
 }
 
 // ════════════════════════════════════════════════════════════════════
@@ -215,7 +184,6 @@ export async function reviewQueuePanel(detail, data?): Promise<void> {
     if (i >= 0) items.splice(i, 1);
     rqUi.sel.delete(key); rqUi.open.delete(key);
     paint();
-    void refreshReviewBadge(items.length);   // #802 nav 배지도 같이 줄인다(남은 = 전체 대기 — 필터와 무관)
   };
 
   const chipEls = () => {
@@ -493,12 +461,11 @@ async function approve(it: QItem, drop: (k: string) => void): Promise<void> {
 }
 
 async function reject(it: QItem, drop: (k: string) => void): Promise<void> {
-  const msg = it.kind === 'new'
-    ? '이 지식을 반려할까요? 휴지통으로 이동하며 복원할 수 있습니다.'
-    : it.mode === 'staged'
-      ? '이 수정 제안을 반려할까요? 라이브 본문은 바뀌지 않습니다(제안만 폐기).'
-      : '이 수정을 되돌릴까요? 라이브 본문이 수정 전 상태로 복구됩니다.';
-  if (!confirm(msg)) return;
+  if (it.kind === 'new') {
+    if (!await confirmKnowledgeRejection(it.name)) return;
+  } else if (!confirm(it.mode === 'staged'
+    ? '이 수정 제안을 반려할까요? 라이브 본문은 바뀌지 않습니다(제안만 폐기).'
+    : '이 수정을 되돌릴까요? 라이브 본문이 수정 전 상태로 복구됩니다.')) return;
   try {
     if (it.kind === 'new') {
       await api('/api/ui/knowledge/' + encodeURIComponent(it.name) + '/delete', { method: 'POST' });

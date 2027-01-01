@@ -54,6 +54,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     await inW(ws, () => updateRuntimeConfig({ workspace_hub_url: `http://127.0.0.1:${server.address().port}` }, "boss", "test"));
     await sql(ws, `INSERT INTO category(key, name, origin, should) VALUES('ops', '운영', 'human', '배포와 장애')`);
     await sql(ws, `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES('all', 'all', 'distill_sources_headless', '{"harness":"claude"}', 600, true, 'boss')`);
+    await sql(ws, `INSERT INTO org_stranded_seen(source_id) VALUES(0)`);   // 이미 증류하던 웍스다 — 정비가 담당을 정하지 않는다
   }
   const lane = (key, o = {}, ws = W1) => sql(ws, `INSERT INTO org_distiller(key, label, enabled, priority, thread_aware, batch_size, batch_max_msgs, include_channels, requester, lookback_days, distill_by, criteria_md)
     VALUES($1, $1, true, $2, true, $3, $4, $5, $6, $7, $8, '남길 기준') RETURNING id`, [key, o.priority ?? 0, o.threads ?? 50, o.msgs ?? 500, [o.channel ?? key], o.requester ?? null, o.days ?? null, o.by ?? null]);
@@ -739,7 +740,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, define, inW, own, setA
     await upkeep(); assert.deepEqual(await on(), { all: true, 사람: false, 거듭: false, 붙이기: false, 관리: false, "업무 사람": false, "업무 담당": false, "업무 a": true });
     //  담당 에이전트가 멈춰 있으면 기다렸다가, 다시 일하면 켠다
     await fresh(); await lane("a"); await upkeep();
-    assert.equal((await sql(W1, "SELECT agent_key FROM org_distill_agent")).length, 0, "정비만으로 새 담당을 만들지 않는다");
+    assert.equal((await sql(W1, "SELECT agent_key FROM org_distill_agent")).length, 0, "이미 증류하던 웍스에서는 정비만으로 새 담당을 만들지 않는다");
     await inW(W1, () => registry.get("org_distill_agent_set").handler({ initial_setup:true },
       { userId:"boss", tokenSource:"session", scopes:["admin","runtime","items","context","memory"] },
       { source:"web", actor:"boss" }));

@@ -406,7 +406,8 @@ export function mouseResetCmd(): string {
 //  코드포인트 줄)로, ② 리사이즈 구분자는 콤마. 둘 다 psmux 라는 **하나의 사실**에서 나오므로 인자 하나로 묶는다.
 //  나머지(백필·상태·복구)는 두 경우 모두 control 스트림 그대로 — 응답(%begin/%end 블록)이 그 스트림으로
 //  되돌아오므로 옮길 수 없다.
-export function handleControlMsg(send: SendCmd, msg: { t?: string; d?: unknown; c?: unknown; r?: unknown; n?: unknown; st?: unknown }, psmux?: { sendInput(d: string): void }): void {
+export type ControlMsg = { t?: string; d?: unknown; c?: unknown; r?: unknown; n?: unknown; st?: unknown };
+export function handleControlMsg(send: SendCmd, msg: ControlMsg, psmux?: { sendInput(d: string): void }): void {
   if (msg.t === "i" && typeof msg.d === "string") {
     if (psmux) psmux.sendInput(msg.d);
     else for (const cmd of inputToSendKeys(msg.d)) send(cmd);
@@ -599,8 +600,10 @@ export class ControlStreamWatch {
   }
 }
 
-/** attachSession 의 시험 전용 주입점 — 제품 호출부(세션 호스트·게이트웨이·워커)는 아무것도 안 넘긴다. */
+/** through 만 제품이 넘긴다. 나머지는 attachSession 의 시험 전용 주입점이다. */
 export interface AttachSessionOptions {
+  /** 화면에서 온 메시지가 터미널에 닿기 전에 거치는 자리(submit-gate). 넘길 것만 pass 로 보낸다. */
+  through?: (pass: (m: ControlMsg) => void) => (m: ControlMsg) => void;
   /** attach term 을 띄우는 자리. 기본은 제품 spawnAttachTerm. */
   spawn?: (bin: string, args: string[], env: Record<string, string>) => AttachTerm;
   /** tmux 중계 argv. 기본은 tmuxExecArgv. */
@@ -781,12 +784,16 @@ export function attachSession(ws: AttachSocket, id: string, opts: AttachSessionO
         bind(t, true);
       };
       bind(term, false);
-      onMessage = (raw) => {
-        let msg: { t?: string; d?: unknown; c?: unknown; r?: unknown; n?: unknown };
-        try { msg = JSON.parse(String(raw)); } catch { return; }
+      const pass = (msg: ControlMsg): void => {
         if (!term) return;
         if (CONTROL_MODE) handleControlMsg(writeCmd, msg, psmuxSink);
         else handleLegacyMsg(term, msg);
+      };
+      const take = opts.through?.(pass) ?? pass;
+      onMessage = (raw) => {
+        let msg: ControlMsg;
+        try { msg = JSON.parse(String(raw)); } catch { return; }
+        take(msg);
       };
       for (const raw of early.splice(0)) onMessage(raw);   // 띄우기 전에 온 것 — 온 순서 그대로(명령은 writeCmd 가 준비될 때까지 쥔다)
       // 회수는 **SIGTERM 명시** — 기본 SIGHUP 은 tmux -CC 클라가 무시해 좀비로 남는다(위 (3)). 여기가 연결 단위

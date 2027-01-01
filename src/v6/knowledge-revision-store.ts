@@ -14,11 +14,12 @@
 //  진실 표시(diff 기준):
 //   · staged  → 라이브 현재본 vs new_*   (승인이 실제로 바꿀 것)
 //   · applied → base_*      vs 라이브 현재본 (에이전트가 이미 바꾼 것)
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { one, q } from "../db/client.js";
 import type { WriteCtx } from "./content-audit.js";
-import { upsertKnowledge, type KnowledgeRow } from "./knowledge-store.js";
-import { knowledgeVisWhere } from "./knowledge-store.js";
+import { upsertKnowledge, knowledgeVisWhere } from "./knowledge-store.js";
+import { withDerivedTx } from "./derived-visibility.js";
 import type { Viewer } from "./visibility.js";
 
 export interface KnowledgeRevisionRow {
@@ -66,7 +67,7 @@ export interface ProposeRevisionInput {
 
 // 수정 제안 적재 — (name) 당 pending 1행 coalesce. 기존 pending 이 있으면 new_* 만 갱신하고 base_* 는 보존(누적 diff).
 export async function proposeRevision(input: ProposeRevisionInput): Promise<KnowledgeRevisionRow> {
-  const r = await itemsPool.query(
+  const r = await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_revision(name, mode, status, base_version, base_title, base_body_md, base_confidence,
        new_title, new_body_md, new_summary, new_type, proposed_by, actor_kind, agent, rule_id, note)
      VALUES($1,$2,'pending',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
@@ -243,58 +244,52 @@ export async function reviewQueueCountsByCategory(viewer?: Viewer): Promise<{ ke
   return rows.map((r) => ({ key: r.key ?? null, n: Number(r.n) }));
 }
 
-// 리비전 본문을 지식에 적용 — upsertKnowledge 재사용(감사·버전업·재임베딩·facet 보존이 전부 거기 있다).
-//  confidence 는 '누가 이 본문을 썼나'라 검토자(사람)로 덮지 않는다 — 제안자 기준으로 명시 전달(승인자는 감사 actor 에 남는다).
-//  ⚠ summary/type 은 null 을 넘기면 기존 값이 지워진다(resolveUpsertFacets: 명시 우선) — 미제안(null)은 undefined 로 보존.
-async function applyRevisionBody(rev: KnowledgeRevisionRow, ctx: WriteCtx): Promise<KnowledgeRow> {
-  return upsertKnowledge({
-    name: rev.name,
-    title: rev.new_title ?? undefined,
-    body_md: rev.new_body_md,
-    summary: rev.new_summary ?? undefined,
-    type: rev.new_type ?? undefined,
-    confidence: rev.actor_kind === "ai" ? "ai" : "human",
-  }, ctx);
+// 같은 제안을 두 사람이 동시에 처리해도 한 판만 적용한다. 완료 기록에 실패하면
+// 본문과 발행 기록도 함께 돌아간다. 임베딩과 구독자 처리는 잠금을 놓은 뒤에 한다.
+async function decideRevision(id: number, decision: "approved" | "rejected", ctx: WriteCtx) {
+  const { revision, changed, post } = await withDerivedTx(async db => {
+    const rev = await one(db, `SELECT ${REV_SEL} FROM knowledge_revision WHERE id=$1 FOR UPDATE`, [id]) as KnowledgeRevisionRow | undefined;
+    if (!rev) throw new Error(`수정 제안 #${id} 없음`);
+    if (rev.status !== "pending") throw new Error(`이미 처리된 제안입니다(${rev.status})`);
+
+    const approve = decision === "approved";
+    const apply = approve && rev.mode === "staged";
+    const revert = !approve && rev.mode === "applied" && rev.base_body_md != null;
+    const target = (approve || revert) && await one(db,
+      "SELECT name FROM knowledge WHERE name=$1 FOR NO KEY UPDATE", [rev.name]);
+    if (approve && !target) throw new Error(`대상 지식 '${rev.name}' 이(가) 없습니다(삭제됨) — 반려하세요`);
+
+    // 승인한 본문의 신뢰도는 제안자를 따른다. 제안하지 않은 요약·유형은 유지한다.
+    // 즉시 반영했던 수정의 반려는 화면에 표시한 제안 직전 본문으로 복구한다.
+    const write = apply ? {
+      name: rev.name,
+      title: rev.new_title ?? undefined,
+      body_md: rev.new_body_md,
+      summary: rev.new_summary ?? undefined,
+      type: rev.new_type ?? undefined,
+      confidence: rev.actor_kind === "ai" ? "ai" : "human",
+    } : revert && target && rev.base_body_md != null ? {
+      name: rev.name,
+      title: rev.base_title ?? undefined,
+      body_md: rev.base_body_md,
+      confidence: rev.base_confidence ?? undefined,
+    } : null;
+    const stored = write ? await upsertKnowledge(write, ctx, { db, deferPost: true, nameResolved: true }) : null;
+    const revision = await one(dataStores.brain(db),
+      `UPDATE knowledge_revision SET status=$2, reviewed_by=$3, reviewed_at=now(), updated_at=now()
+       WHERE id=$1 RETURNING ${REV_SEL}`, [id, decision, ctx.actor ?? null]) as KnowledgeRevisionRow;
+    return { revision, changed: !!stored, post: stored?.post };
+  });
+  await post?.();
+  return { revision, changed };
 }
 
-// 승인 — staged: 제안 본문을 라이브에 적용 / applied: 이미 반영돼 있으니 확인(ack)만.
 export async function approveRevision(id: number, ctx: WriteCtx): Promise<{ revision: KnowledgeRevisionRow; applied: boolean }> {
-  const rev = await one(itemsPool, `SELECT ${REV_SEL} FROM knowledge_revision WHERE id=$1`, [id]) as KnowledgeRevisionRow | undefined;
-  if (!rev) throw new Error(`수정 제안 #${id} 없음`);
-  if (rev.status !== "pending") throw new Error(`이미 처리된 제안입니다(${rev.status})`);
-  const exists = await one(itemsPool, `SELECT 1 FROM knowledge WHERE name=$1`, [rev.name]);
-  if (!exists) throw new Error(`대상 지식 '${rev.name}' 이(가) 없습니다(삭제됨) — 반려하세요`);
-
-  let applied = false;
-  if (rev.mode === "staged") { await applyRevisionBody(rev, ctx); applied = true; }
-  const after = await one(itemsPool,
-    `UPDATE knowledge_revision SET status='approved', reviewed_by=$2, reviewed_at=now(), updated_at=now()
-     WHERE id=$1 RETURNING ${REV_SEL}`, [id, ctx.actor ?? null]) as KnowledgeRevisionRow;
-  return { revision: after, applied };
+  const { revision, changed } = await decideRevision(id, "approved", ctx);
+  return { revision, applied: changed };
 }
 
-// 반려 — staged: 제안 폐기(라이브 무변) / applied: 라이브를 수정 전(base)으로 되돌림.
-//  ⚠ applied 되돌리기는 '제안 시점의 base' 로 돌린다 — 그 뒤 사람이 손댄 게 있으면 함께 사라진다. UI 가 diff 로 보여준 뒤 확인받는다.
 export async function rejectRevision(id: number, ctx: WriteCtx): Promise<{ revision: KnowledgeRevisionRow; reverted: boolean }> {
-  const rev = await one(itemsPool, `SELECT ${REV_SEL} FROM knowledge_revision WHERE id=$1`, [id]) as KnowledgeRevisionRow | undefined;
-  if (!rev) throw new Error(`수정 제안 #${id} 없음`);
-  if (rev.status !== "pending") throw new Error(`이미 처리된 제안입니다(${rev.status})`);
-
-  let reverted = false;
-  if (rev.mode === "applied" && rev.base_body_md != null) {
-    const exists = await one(itemsPool, `SELECT 1 FROM knowledge WHERE name=$1`, [rev.name]);
-    if (exists) {
-      await upsertKnowledge({
-        name: rev.name,
-        title: rev.base_title ?? undefined,
-        body_md: rev.base_body_md,
-        confidence: rev.base_confidence ?? undefined,
-      }, ctx);
-      reverted = true;
-    }
-  }
-  const after = await one(itemsPool,
-    `UPDATE knowledge_revision SET status='rejected', reviewed_by=$2, reviewed_at=now(), updated_at=now()
-     WHERE id=$1 RETURNING ${REV_SEL}`, [id, ctx.actor ?? null]) as KnowledgeRevisionRow;
-  return { revision: after, reverted };
+  const { revision, changed } = await decideRevision(id, "rejected", ctx);
+  return { revision, reverted: changed };
 }

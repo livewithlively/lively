@@ -462,6 +462,31 @@ export function assertInstallableManifest(m: LivelyAppManifest): void {
   }
 }
 
+// 저장한 매니페스트에는 사건·요청별 동의 키도 있다. 그 키에는 일반 도구 이름에 없는 점과 붙임표가 올 수 있다.
+// 동의 키를 도구 글롭으로 허용하지 않는다. 선언에서 그대로 재생성되는 키만 걷고 아래에서 다시 만든다.
+function withoutDerivedSignalGrants(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const m = raw as Record<string, unknown>;
+  const p = m.permissions;
+  if (!p || typeof p !== "object" || Array.isArray(p)) return raw;
+  const { tools } = p as Record<string, unknown>;
+  const isSignalGrant = (key: unknown): key is string => typeof key === "string" && /^app_signal__(?:event|request)__/.test(key);
+  if (!Array.isArray(tools) || !tools.some(isSignalGrant)) return raw;
+  const provides = providesSchema.safeParse(m.provides);
+  const allowed = new Set(provides.success && tools.includes("app_signal") ? signalGrants(provides.data) : []);
+  if (tools.some(k => isSignalGrant(k) && !allowed.has(k))) {
+    throw new HttpError(400, "매니페스트 오류 [permissions.tools]: 앱이 보내는 사건과 요청을 provides에 선언해 주세요.");
+  }
+  return { ...m, permissions: { ...p, tools: tools.filter(k => !isSignalGrant(k)) } };
+}
+
+function signalGrants(provides: NonNullable<LivelyAppManifest["provides"]>): string[] {
+  return [
+    ...(provides.events ?? []).map(e => signalGrant("event", e.key)),
+    ...(provides.requests ?? []).map(e => signalGrant("request", e.key)),
+  ];
+}
+
 // ── 파서 ─────────────────────────────────────────────────────────────────────
 
 /**
@@ -470,7 +495,7 @@ export function assertInstallableManifest(m: LivelyAppManifest): void {
  *  scope 상한(admin·runtime 거부, 알 수 없는 scope 거부)은 zod 밖에서 명시적으로(더 나은 메시지).
  */
 export function parseAppManifest(raw: unknown): LivelyAppManifest {
-  const parsed = appManifestSchema.safeParse(raw);
+  const parsed = appManifestSchema.safeParse(withoutDerivedSignalGrants(raw));
   if (!parsed.success) {
     const first = parsed.error.issues[0];
     const path = first?.path.join(".") || "(root)";
@@ -507,8 +532,7 @@ export function parseAppManifest(raw: unknown): LivelyAppManifest {
   }
   // 앱이 사건 발신을 명시한 경우에만 해당 종류와 이름에 대한 동의를 받는다.
   if (m.permissions.tools.includes("app_signal") && m.provides) {
-    const items = [...(m.provides.events ?? []).map(e => signalGrant("event",e.key)),
-      ...(m.provides.requests ?? []).map(e => signalGrant("request",e.key))];
+    const items = signalGrants(m.provides);
     m.permissions.tools = [...new Set([...m.permissions.tools,"app_signal_get","app_signal_cancel",...items])];
   }
   if (m.permissions.app_calls.length) {

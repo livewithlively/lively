@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 assert.equal(process.platform, "win32");
@@ -51,10 +51,17 @@ writeFileSync(join(secondary, "package.json"), '{"type":"module"}');
 // 실제 윈도우 경로에서 TOML의 역슬래시, 따옴표와 기존 훅 승인을 검증한다.
 // 이 작업에는 npm 설치가 없으므로 런처와 마찬가지로 필요한 모듈의 타입만 지운다.
 const hooks = join(secondary, "terminal");
-for (const d of ["terminal", "node"]) mkdirSync(join(secondary, d));
-for (const name of ["terminal/catalog", "node/model-line", "terminal/node-codex-bin", "terminal/claude-ai-connectors-off", "terminal/session-harness-home", "terminal/session-harness-home.test"]) {
-  writeFileSync(join(secondary, name + ".js"), stripTypeScriptTypes(readFileSync("src/" + name + ".ts", "utf8")));
-}
+const copied = new Set();
+// 시험이 불러오는 모듈을 따라가며 함께 둔다. 목록을 손으로 적으면 새로 불러온 모듈이 빠져 시험을 시작하지 못한다.
+const copy = name => {
+  if (copied.has(name)) return;
+  copied.add(name);
+  const js = stripTypeScriptTypes(readFileSync("src/" + name + ".ts", "utf8"));
+  mkdirSync(dirname(join(secondary, name)), { recursive: true });
+  writeFileSync(join(secondary, name + ".js"), js);
+  for (const [, to] of js.matchAll(/^(?:import|export)\s[^;]*?\sfrom\s+"(\.[^"]+)\.js"/gm)) copy(posix.join(posix.dirname(name), to));
+};
+copy("terminal/session-harness-home.test");
 const hookTest = execFileSync(process.execPath, [
   "--test", "--test-reporter=tap", "--test-name-pattern=코덱스 훅의 윈도우 경로",
   "session-harness-home.test.js",

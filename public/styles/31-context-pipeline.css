@@ -344,6 +344,13 @@ a.ctx-preview-t:hover { color: var(--blue); }
  *  단계 줄 = 탭이자 다이어그램: [번호 원][이름][건강 점] › [번호 원][이름][건강 점] › … 탭 사이 '›' 가 흐름이다.
  *  건강 점의 색·판정은 개요 카드(.ctxp-dot-*)와 같은 한 벌 — 탭에서 본 점과 카드에서 본 띠가 어긋나지 않는다. */
 .ctx-board-wrap { max-width: none; }
+.ctx-history { max-width: 960px; margin: 0 auto; padding: 16px 0 32px; }
+.ctx-history time { font-size: 13px; color: var(--muted-2); }
+.ctx-history a { color: var(--blue); text-decoration: none; }
+.ctx-history a:hover { text-decoration: underline; }
+.ctx-history .st-rn a { color: var(--ink); }
+.ctx-history .st-ft:empty, .ctx-history .st-ft:has(> div:empty) { display: none; }
+.ctx-history .st-rc { flex-wrap: wrap; }
 .ctx-board { margin-bottom: 18px; }
 .ctx-board .ctx-body { max-width: none; padding: 6px 0 28px; }
 /* 실시간 현황(#5159, 원준 2026-10-31) — 바닥 여백 셋(main 64 · 카드 18 · 본문 28)이 겹쳐 110px 이 남아 화면이 괜히 스크롤됐다.

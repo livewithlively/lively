@@ -111,7 +111,7 @@ function openFolderForm(reload, folder?, opts?) {
   let spaceVis = (editing && isSpace) ? (folder.visibility || 'open') : 'open';
   const spaceVisSw = el('span', { class: 'pjv-switch' + (spaceVis === 'members' ? ' on' : '') }, el('span', { class: 'pjv-switch-knob' }));
   const spaceMemberPicker = compactPicker('공개 대상',
-    (onChange) => memberPicker((editing && isSpace ? (folder.members || []) : []).map((m: any) => m.member_id), { includeMe: !editing, onChange }),
+    (onChange) => memberPicker((editing && isSpace ? (folder.members || []) : []).map((m: any) => m.member_id), { includeMe: !editing, agents: true, onChange }),
     { emptyText: '대상이 없습니다. 관리자만 볼 수 있습니다', avatars: true, maxChips: 6 });
   const spaceMemberField = el('div', { class: 'field', style: 'margin-top:12px' + (spaceVis === 'members' ? '' : ';display:none') }, spaceMemberPicker.row);
   const spaceVisRow = el('div', { class: 'pjv-visrow' + (spaceVis === 'members' ? ' on' : ''), role: 'switch', tabindex: '0',

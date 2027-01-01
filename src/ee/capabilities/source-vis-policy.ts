@@ -7,6 +7,7 @@
 //  수천 건 쌓여 있다(어니스트 슬랙 1만건 규모). 백필이 없으면 "정책을 켰는데 옛 자료는 그대로 공개"라
 //  기능이 절반만 동작한다. 반대로 백필을 자동으로 돌리지도 않는다 — 수천 건의 공개범위를 바꾸는 일은
 //  사람이 의도해서 눌러야 한다.
+import { dataStores } from "../../db/data-stores.js";
 import { z } from "zod";
 import { HttpError } from "../../http-error.js";
 import type { Capability } from "../../capabilities/types.js";
@@ -175,23 +176,23 @@ const setPolicy: Capability = {
       }
     }
     const row = input.id
-      ? await itemsPool.query(
+      ? await dataStores.brain(itemsPool).query(
           `UPDATE org_source_vis_policy SET match_system=$2, match_channel=$3, visibility=$4,
                   priority=COALESCE($5, priority), enabled=COALESCE($6, enabled), note=$7,
                   updated_at=now(), updated_by=$8
             WHERE id=$1 RETURNING id`,
           [input.id, input.match_system, input.match_channel ?? null, input.visibility,
            input.priority ?? null, input.enabled ?? null, input.note ?? null, user?.userId ?? null])
-      : await itemsPool.query(
+      : await dataStores.brain(itemsPool).query(
           `INSERT INTO org_source_vis_policy(match_system, match_channel, visibility, priority, enabled, note, created_by, updated_by)
            VALUES($1,$2,$3,COALESCE($4,0),COALESCE($5,true),$6,$7,$7) RETURNING id`,
           [input.match_system, input.match_channel ?? null, input.visibility,
            input.priority ?? null, input.enabled ?? null, input.note ?? null, user?.userId ?? null]);
     const id = Number(row.rows[0]?.id);
     if (!id) throw new HttpError(404, "규칙을 찾을 수 없습니다");
-    await itemsPool.query(`DELETE FROM org_source_vis_policy_member WHERE policy_id=$1`, [id]);
+    await dataStores.brain(itemsPool).query(`DELETE FROM org_source_vis_policy_member WHERE policy_id=$1`, [id]);
     if (members.length) {
-      await itemsPool.query(
+      await dataStores.brain(itemsPool).query(
         `INSERT INTO org_source_vis_policy_member(policy_id, subject_kind, member_id)
          SELECT $1, k, m FROM unnest($2::text[], $3::text[]) AS t(k, m) ON CONFLICT DO NOTHING`,
         [id, members.map((m: any) => m.subject_kind), members.map((m: any) => m.member_id)]);
@@ -219,7 +220,7 @@ const deletePolicy: Capability = {
     rest: [{ method: "POST", paths: ["/api/ui/source-vis-policy/delete"], parse: (req) => ({ id: Number((req.body as any)?.id) }) }],
   },
   handler: async (input: any) => {
-    await itemsPool.query(`DELETE FROM org_source_vis_policy WHERE id=$1`, [input.id]);
+    await dataStores.brain(itemsPool).query(`DELETE FROM org_source_vis_policy WHERE id=$1`, [input.id]);
     invalidateSourceVisRules();
     return { deleted: true, rules: await sourceVisRules() };
   },

@@ -67,6 +67,10 @@ export function applyGuidePatch(current: Guide, patch: GuidePatch): Guide {
 }
 
 export function guideFor(guide: Guide, purpose: Purpose, more: readonly Opening[] = []): GuidePart[] {
+  return explainGuide(guide,purpose,more).parts;
+}
+
+export function explainGuide(guide:Guide, purpose:Purpose, more:readonly Opening[] = [], priority:readonly string[] = []) {
   const chosen = guide.revision === "0" ? "product" : "workspace";
   const text = { workspaceGuide: guide.common, purposeGuides: guide.purposes };
   const { values } = effectiveSettings({ [chosen]: text, trigger: { purpose } });
@@ -75,13 +79,18 @@ export function guideFor(guide: Guide, purpose: Purpose, more: readonly Opening[
     { id: "이번 실행 안내", source: chosen, body: String((values.purposeGuides as Guide["purposes"])[purpose] ?? ""), version: guide.revision },
     ...more.map(o => ({ ...o, source: o.source ?? "opening" as const, version: o.version ?? guide.revision })),
   ];
-  const seen = new Set<string>();
-  return parts.filter(p => {
+  const seen = new Set(priority.map(p=>p.trim().replace(/\r\n/g,"\n")).filter(Boolean));
+  const excluded: Array<Omit<GuidePart,"body"> & {reason:"empty"|"duplicate"}> = [];
+  const delivered = parts.filter(p => {
     const clean = p.body.trim().replace(/\r\n/g, "\n");
-    if (!clean || seen.has(clean)) return false;
+    if (!clean || seen.has(clean)) {
+      excluded.push({id:p.id,source:p.source,version:p.version,reason:clean ? "duplicate" : "empty"});
+      return false;
+    }
     seen.add(clean);
     return true;
   });
+  return { parts:delivered, excluded, text:joinGuide(delivered) };
 }
 export function joinGuide(parts: readonly GuidePart[]): string {
   return parts.map(p => "## " + p.id + "\n" + p.body.trim()).join("\n\n");

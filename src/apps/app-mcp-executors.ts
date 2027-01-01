@@ -11,6 +11,9 @@ import type { AppMcpToolDecl } from "./app-mcp-decl.js";
 
 /** 실행기가 받는 «누가 불렀나» — 전부 게이트웨이가 토큰 · 구성원 · 동의에서 채운다(입력으로 바꿀 수 없다). */
 export interface AppMcpCaller {
+  /** 서버가 확인한 최초 실행 번호. 작업 권한이나 실행 토큰을 전달하지 않는다. */
+  originRun?: string;
+  assignment?: import("./app-dispatch-grant.js").AppAssignment;
   /** 토큰의 구성원 id. */
   userId: string;
   /** 구성원 표시 이름(없으면 id). */

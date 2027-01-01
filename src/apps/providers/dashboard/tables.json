@@ -1,0 +1,10 @@
+{
+  "dashboard": {
+    "v6/ui-vis": [
+      "member_dash_pref"
+    ],
+    "activity/schema": [
+      "dash_watch"
+    ]
+  }
+}

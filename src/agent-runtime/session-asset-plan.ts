@@ -5,6 +5,7 @@ export interface SessionAsset {
   kind: AssetKind;
   id: string;
   version: string;
+  provider?: string; // 제품이 제공하고 웍스에서 편집한 원본도 제공자를 유지한다.
   source: "workspace" | `agent:${string}` | `app:${string}`;
   harness: string;
   event?: string;
@@ -29,6 +30,8 @@ export interface SessionAssetScope {
   requiredHooks: string[];
   /** 이 이벤트가 실제로 받아야 하는 필수 훅이다. 구판 자격에는 두 목록만 있다. */
   requiredByEvent?: Record<string, string[]>;
+  /** 고른 것 없이 꼭 실행할 훅만 있는 대화다. 실행기는 설정 폴더를 따로 만들지 않고 구성원의 폴더를 그대로 쓴다. */
+  sharedHome?: true;
   /** 원래 홈에서 웍스 설치본을 가려야 할 종류다. 빈 선택도 포함하고 구판에서는 생략한다. */
   fileKinds?: Exclude<AssetKind, "hook">[];
   /** 기본 설정을 쓰는 대화도 현재 유효한 웍스 짝훅 이름을 전한다. 구판에서는 생략한다. */
@@ -52,6 +55,10 @@ export function checkSessionBinding(expected: SessionBinding, actual: SessionBin
 export const sameSessionAsset = (a: SessionAsset, b: SessionAsset) =>
   a.id === b.id && a.kind === b.kind && a.source === b.source && a.version === b.version
   && a.event === b.event && a.pairedHook === b.pairedHook && a.approved === b.approved;
+
+/** 같은 원본인가. 고른 것이 없는 대화는 지금의 훅을 따르므로 판은 비교하지 않는다. */
+export const sameItem = (a: SessionAsset, b: SessionAsset) =>
+  a.id === b.id && a.kind === b.kind && a.source === b.source && a.event === b.event;
 
 const keys = { hook: "hooks", skill: "skills", command: "commands", subagent: "subagents" } as const;
 
@@ -93,12 +100,33 @@ export function inheritedSessionAssets(input: {
 // kit/setup/user-install.mjs의 CODEX_RUNNER_EVENTS. PermissionRequest는 Notification으로 전달된다.
 const codexEvents = new Set(["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
   "Stop", "SubagentStop", "PreCompact", "PostCompact", "Notification"]);
+// 대화별로 나눌 수 없는 하네스에서는 컴퓨터에 설치한 키트가 훅을 실행한다. kit/hooks/harness-registry.mjs의 events와 같아야 한다.
+const installedEvents: Readonly<Record<string, readonly string[]>> = {
+  opencode: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "PreCompact", "PostCompact"],
+  antigravity: ["SessionStart", "PreToolUse", "PostToolUse", "Stop"],
+  grok: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "Notification", "PreCompact", "PostCompact"],
+  cursor: ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "PreCompact"],
+};
+/** 세션별 자격·훅·파일을 모두 격리하는 실행기만 명시적 선택을 받는다. */
+export function supportsSessionIsolation(harness:string):harness is "claude"|"codex" {
+  return harness==="claude" || harness==="codex";
+}
+/** 대화의 안내문과 담당 에이전트의 글을 첫 요청에 싣는 훅. */
+export const AGENT_TEXT_HOOK = "project-agents-inject";
+/** 훅이 준 글을 대화에 싣는 하네스인가. 나머지는 설치할 때 쓴 파일만 읽고 훅의 글은 버린다. */
+export const readsHookText = (harness:string):boolean => ["claude","codex","cursor"].includes(harness);
+/** 그 훅이 한 번에 싣는 글자 수. kit/hooks/examples/project-agents-inject.org-hook.mjs 의 MAX_INJECT 와 같다. */
+export const hookTextRoom = (harness:string):number => ["claude","cursor"].includes(harness) ? 8300 : 24*1024;
+export const sessionIsolationReason = "이 실행 도구에서는 대화별 스킬과 짝훅을 구분할 수 없습니다. 클로드나 코덱스로 열어 주세요.";
+export function sessionAssetSupport(harness:string) {
+  return supportsSessionIsolation(harness) ? {assets_editable:true} : {assets_editable:false,assets_reason:sessionIsolationReason};
+}
 export function supportsSessionAsset(a: SessionAsset, harness: string): boolean {
   if (a.harness !== "all" && a.harness !== harness) return false;
   if (a.kind === "hook" && !a.event) return false;
   if (harness === "claude") return true;
   if (harness === "codex") return a.kind === "skill" || (a.kind === "hook" && codexEvents.has(a.event!));
-  return false;
+  return a.kind === "hook" && !!installedEvents[harness]?.includes(a.event!);
 }
 
 // 관리 도구에서 짝훅으로 지정할 수 있는 것은 웍스 훅이다. 허용받은 앱 훅도 이를 대신하지 못한다.
@@ -111,6 +139,21 @@ export function protectPairedAssets(assets: readonly SessionAsset[]): SessionAss
 
 export const pairedHookIds = (assets: readonly SessionAsset[]) =>
   new Set(assets.filter(a => a.kind === "hook" && a.source === "workspace").map(a => a.id));
+
+/** 새 대화와 열린 대화에서 명시한 선택이 빠지면 시작 전에 알린다.
+ * 기존 대화 복귀는 inheritedSessionAssets가 이전 배정과 변경 사유를 보존한다. */
+export function chosenForLaunch(input:Parameters<typeof chooseSessionAssets>[0]):SessionAssetChoice {
+  if (!supportsSessionIsolation(input.harness) && Object.keys(input.selection).length) throw new Error(sessionIsolationReason);
+  const chosen=chooseSessionAssets(input);
+  for(const item of chosen.excluded) {
+    if(item.reason==="not_selected") continue;
+    const asked=input.selection[keys[item.kind]];
+    if(asked?.some(name=>name===item.id || name===item.source+"/"+item.id)) {
+      throw new Error("이 실행 도구에서는 선택한 항목을 적용할 수 없습니다. 지원되는 항목을 선택해 주세요.");
+    }
+  }
+  return chosen;
+}
 
 export function chooseSessionAssets(input: {
   harness: string;

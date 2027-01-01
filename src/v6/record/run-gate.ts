@@ -76,7 +76,7 @@ async function leaveToSponsor(user: LivelyUser, run: RunRow, agent: NonNullable<
   if (out.effect === "deny") return refuse(out.code, out.message);
   if (out.effect === "allow") return refuse("cannot_do", "승인을 청하지 못했습니다");
   throw new ConfirmAsked({ effect: out.effect, approval_id: out.approvalId, asked: out.title, done: false, decided_by: out.approvers.map((a) => a.displayName || a.memberId), expires_at: out.expiresAt,
-    note: "아직 하지 않았다. 되돌릴 수 없는 일이라 책임자의 판정함에 남겼다. 책임자가 허용하면 라이블리가 이 일을 이 입력 그대로 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하고, 결과에는 책임자의 승인을 기다린다고 적는다" });
+    note: "아직 하지 않았다. 되돌릴 수 없는 일이라 책임자의 「승인 요청」에 남겼다. 책임자가 허용하면 라이블리가 이 일을 이 입력 그대로 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하고, 결과에는 책임자의 승인을 기다린다고 적는다" });
 }
 
 /** 앱을 만들고 그 표를 다루는 도구 — 누구를 위해 하는 일인지에 따라 앱의 주인과 보이는 앱이 정해진다(apps/visibility). */
@@ -104,6 +104,12 @@ export async function requireRunTool(caller: LivelyUser, tool: string, call: Too
   const name = tool === "knowledge_get" ? (facts.args as { name?: unknown } | null)?.name : null;
   const memory = typeof name === "string" && isMemoryName(name);
   if (ref.grant) {
+    const { productChoices } = await import("../../apps/product-choices.js");
+    const { productToolOwner } = await import("../../apps/provider.js");
+    const app=productToolOwner(tool), products=await productChoices(String(agent.key));
+    const stamp=app && run.execution?.productGrants?.[app];
+    if (!products.tool(tool) || (stamp && products.explicit(app!)?.stamp!==stamp))
+      return refuse("not_in_ceiling", "이 실행에서 사용할 수 없는 앱 기능입니다.");
     if (memory) return refuse("not_visible", "다른 사람의 허용으로 개인 기억을 읽을 수 없습니다.");
     const g = await liveGrantById(ref.grant, run);
     if (!g || !g.lender || g.lender !== user.userId) return refuse("grant_ended", "허용이 끝났거나 거둬졌습니다");

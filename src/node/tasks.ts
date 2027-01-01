@@ -163,6 +163,17 @@ export function taskGatewayEnvArgs(gatewayUrl: string | null | undefined, tenant
   return out;
 }
 
+/** 위탁의 적용값과 실제 전송 인자를 같은 허용 목록으로 정한다. */
+export function acceptedTaskFlags(harnessKey: string, flags?: Record<string, string>): Record<string,string> {
+  const out: Record<string,string> = {};
+  for (const [name, raw] of Object.entries(flags ?? {})) {
+    const v = String(raw ?? "");
+    if (!flagAccepts(harnessKey, name, v)) continue;
+    out[name] = v;
+  }
+  return out;
+}
+
 /** 플래그 맵(--model/--effort) → 그 하네스의 argv 조각. 순수 함수 — 엣지 표로 검증한다(task-flags.test).
  *
  *  화이트리스트는 **그 하네스의 것**이다(#1710, catalog.flagAccepts) — 종전엔 claude 것 하나로 모든 위탁을 검사해,
@@ -179,9 +190,7 @@ export function taskGatewayEnvArgs(gatewayUrl: string | null | undefined, tenant
  */
 export function harnessFlagArgs(harnessKey: string, flags?: Record<string, string>): string[] {
   const out: string[] = [];
-  for (const [name, raw] of Object.entries(flags ?? {})) {
-    const v = String(raw ?? "");
-    if (!flagAccepts(harnessKey, name, v)) continue;
+  for (const [name, v] of Object.entries(acceptedTaskFlags(harnessKey,flags))) {
     if (harnessKey === "codex" && name === "--effort") out.push("--config", `model_reasoning_effort=${v}`);
     else out.push(name, v);
   }

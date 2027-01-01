@@ -3,10 +3,12 @@
 //   코드 앵커(mapping/debt/엣지)를 가진 축을 종전엔 '도메인'이라 부르며 space='product' 로 갈랐는데, 앵커는
 //   **있으면 붙는 것**이지 축의 부류가 아니다 — 도메인맵은 이제 전 분류축을 그린다.
 //  감사는 org_content_audit(entity='category') — knowledge/domain 과 동일 append-only 패턴.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { q, one } from "../db/client.js";
-import { auditOrgContent, restoreSnapshot, type WriteCtx } from "./content-audit.js";
+import { preserveDeletion, restoreOwned } from "../apps/recovery.js";
+import { auditOrgContent, type WriteCtx } from "./content-audit.js";
 import { embeddingInputText } from "./embedding-provider.js";
 import { markEmbeddingPending, CATEGORY_TARGET } from "./embedding-backfill.js";
 import { knowledgeVisWhere } from "./knowledge-store.js";
@@ -143,9 +145,9 @@ export async function setCategoryRepos(categoryId: number, repos: string[], ctx?
   const clean = [...new Set((repos || []).map((r) => String(r).trim()).filter(Boolean))].slice(0, 50);
   const before = await getCategoryRepos(categoryId);
   const cat = await getCategory(categoryId);
-  await itemsPool.query(`DELETE FROM category_repo WHERE category_id=$1`, [categoryId]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM category_repo WHERE category_id=$1`, [categoryId]);
   for (let i = 0; i < clean.length; i++) {
-    await itemsPool.query(`INSERT INTO category_repo(category_id, repo, sort) VALUES($1,$2,$3)`, [categoryId, clean[i], i]);
+    await dataStores.brain(itemsPool).query(`INSERT INTO category_repo(category_id, repo, sort) VALUES($1,$2,$3)`, [categoryId, clean[i], i]);
   }
   await auditCategory(cat ? cat.key : String(categoryId),
     "set_repos", { repos: before }, { repos: clean }, ctx);
@@ -276,7 +278,7 @@ export async function createCategory(
   //  묶음(#1631) — 없는 key 면 여기서 400(resolveGroupKey). 판정을 capability 가 아니라 **스토어 한 곳**에 두는 이유는
   //   updateCategory 의 state 주석과 같다: REST 경로엔 zod 검증이 없어서 위에서 거르면 MCP 와 웹이 갈린다.
   const group = await resolveGroupKey(input.group, true);
-  const row: CategoryRow = await one(itemsPool,
+  const row: CategoryRow = await one(dataStores.brain(itemsPool),
     `INSERT INTO category(key, name, description, should, cross_cutting, origin, status, state, group_key, created_at, updated_at)
      VALUES($1,$2,$3,$4,COALESCE($5,false),$6,'confirmed','active',$7,now(),now())
      RETURNING ${CATEGORY_COLS}`,
@@ -333,7 +335,7 @@ export async function updateCategory(
     if (!locked) throw new HttpError(404, `카테고리 #${id} 없음`);
     if (nextState === "deprecated" && locked.state !== "deprecated") await assertDeprecatable(db, id, before.key);
     // COALESCE($n, col): undefined→null→기존값 보존(부분 수정).
-    return one(db,
+    return one(dataStores.brain(db),
       `UPDATE category SET
          name=COALESCE($2,name), description=COALESCE($3,description),
          should=COALESCE($4,should), cross_cutting=COALESCE($5,cross_cutting),
@@ -371,7 +373,7 @@ export async function setCategoryView(
   if (patch.view_mode !== undefined) { params.push(patch.view_mode); sets.push(`view_mode=$${params.length}`); }
   if (patch.entry_name !== undefined) { params.push(patch.entry_name); sets.push(`entry_name=$${params.length}`); }
   if (!sets.length) return before;
-  const row: CategoryRow = await one(itemsPool,
+  const row: CategoryRow = await one(dataStores.brain(itemsPool),
     `UPDATE category SET ${sets.join(", ")}, updated_at=now() WHERE id=$1 RETURNING ${CATEGORY_COLS}`, params);
   await auditCategory(before.key, "set_view", before, row, ctx);
   return row;
@@ -406,28 +408,24 @@ export async function deleteCategory(id: number, ctx?: WriteCtx): Promise<{ dele
   //   잠근 뒤의 검사는 새 스냅샷이라 방금 커밋된 매핑도 센다. 검사와 지우기를 따로 돌리면(또는 NOT EXISTS 를 붙인 DELETE 한 문장도)
   //   그 사이에 커밋된 매핑이 CASCADE 로 조용히 사라진다(격리 리뷰 #1106).
   const orphaned = await withTx(async (db) => {
-    const locked = await one(db, `SELECT id FROM category WHERE id=$1 FOR UPDATE`, [id]);
+    const locked:CategoryRow|undefined = await one(db, `SELECT ${CATEGORY_COLS} FROM category WHERE id=$1 FOR UPDATE`, [id]);
     if (!locked) throw new HttpError(404, `카테고리 #${id} 없음`);
     await assertDeletable(db, id, String(before.name || before.key));
     //  #4194. 지우면 매핑이 CASCADE 로 사라진다. #4233 부터는 위 검사 때문에 남는 매핑이 rejected 뿐이라 지식이 카테고리를 잃는
     //   일은 없지만, 이름을 받아 두었다가 '봤다' 기록 정리를 부르는 자리는 그대로 둔다(forgetClassifierSeen 은 카테고리가 남은
     //   지식의 기록은 안 지운다. classifier-lanes.pg-test ④-b).
     const names = (await q(db, `SELECT name FROM knowledge_category WHERE category_id=$1`, [id])).map((r) => String(r.name));
-    await db.query(`DELETE FROM category WHERE id=$1`, [id]); // FK CASCADE: 매핑·엣지·정션 동반 삭제
+    await preserveDeletion(db,"category",locked.key,locked,ctx);
+    await dataStores.brain(db).query(`DELETE FROM category WHERE id=$1`, [id]); // FK CASCADE: 매핑·엣지·정션 동반 삭제
     return names;
   });
   await forgetClassifierSeen(orphaned);
-  await auditCategory(before.key, "delete", before, null, ctx);
   return { deleted: true, id };
 }
 
-// 복원 — 마지막 delete 의 before 스냅샷을 원래 id 로 재적재한다. 매핑·엣지·정션은 삭제 시 cascade 됐으므로
-//  복원되지 않는다(카테고리 본체만). 이미 존재하면 거부. (key 유니크 충돌 시 DB 가 throw.)
-//  사람전용 게이트는 capability 계층(content_restore)에서 선행.
+// 분류와 삭제 당시의 관계를 한 번에 되돌린다. 같은 키가 새로 만들어졌으면 건드리지 않는다.
 export async function restoreCategory(before: Record<string, unknown>, ctx?: WriteCtx): Promise<CategoryRow> {
-  const after = await restoreSnapshot<CategoryRow>("category", CATEGORY_COLS, "id", before);
-  await auditCategory(after.key, "restore", null, after, ctx);
-  return after;
+  return withTx(db=>restoreOwned<CategoryRow>(db,"category",String(before.key),CATEGORY_COLS,before,ctx));
 }
 
 // ── category_edge (도메인 의존) — axis='should'(수동 저작) | 'is'(스캔 전용, 여기서 안 만듦). ──
@@ -459,7 +457,7 @@ export async function setCategoryEdge(
   if (input.from_category_id === input.to_category_id) throw new Error("자기 참조 엣지는 불가합니다");
   const origin = ctx?.source === "mcp" ? "agent" : "human";
   // 수동 저작 = axis 'should'(의도된 관계). is 는 스캔 upsert 전용.
-  return one(itemsPool,
+  return one(dataStores.brain(itemsPool),
     `INSERT INTO category_edge(from_category_id, to_category_id, axis, relation, origin, created_at, updated_at)
      VALUES($1,$2,'should',COALESCE($3,'depends_on'),$4,now(),now())
      ON CONFLICT (from_category_id, to_category_id, axis)
@@ -469,7 +467,7 @@ export async function setCategoryEdge(
 }
 
 export async function removeCategoryEdge(id: number): Promise<{ deleted: boolean; id: number }> {
-  const r = await itemsPool.query(`DELETE FROM category_edge WHERE id=$1 AND axis='should'`, [id]);
+  const r = await dataStores.brain(itemsPool).query(`DELETE FROM category_edge WHERE id=$1 AND axis='should'`, [id]);
   if (!r.rowCount) throw new Error(`should 엣지 #${id} 없음(is 엣지는 스캔 소유라 수동 삭제 불가)`);
   return { deleted: true, id };
 }

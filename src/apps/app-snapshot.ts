@@ -15,6 +15,7 @@
 //   `INSERT … SELECT jsonb_agg(to_jsonb(t))` 한 문장이 1,000행 묶음을 DB 안에서 옮긴다.
 //  되돌리기는 소유자(앱 DDL) 연결로 한다 — 원래 id 를 그대로 넣고(OVERRIDING SYSTEM VALUE) id 시퀀스를 다시 맞추려면
 //   테이블 주인이어야 한다. 묶음은 런타임 풀로 읽어 넘긴다(앱 DDL 역할은 본체 테이블 권한이 없다).
+import { dataStores } from "../db/data-stores.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import type pg from "pg";
@@ -114,7 +115,7 @@ async function inSnapshotTx<T>(rels: string[], fn: (client: pg.PoolClient) => Pr
 async function snapshotTable(client: { query: typeof itemsPool.query }, appId: string, table: string, rel: string, reason: SnapshotReason, now: Date): Promise<number> {
   let last: string | null = null, chunk = 0, rows = 0;
   for (;;) {
-    const r: { rows: Array<{ last?: unknown; n?: unknown }> } = await client.query(
+    const r: { rows: Array<{ last?: unknown; n?: unknown }> } = await dataStores.apps(client).query(
       `WITH t AS (SELECT * FROM ${rel} WHERE $1::bigint IS NULL OR id > $1::bigint ORDER BY id LIMIT ${CHUNK}),
             ins AS (
               INSERT INTO org_app_snapshot(app_id, taken_at, table_name, chunk, reason, row_count, rows)
@@ -136,7 +137,7 @@ async function snapshotTable(client: { query: typeof itemsPool.query }, appId: s
 
 /** 오래된 것 지우기 — 보관 일수가 지난 묶음. 반환 = 지운 행 수. */
 export async function pruneAppSnapshots(keepDays: number = snapshotKeepDays()): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM org_app_snapshot WHERE taken_at < now() - make_interval(days => $1)`, [Math.floor(keepDays)]);
+  const r = await dataStores.apps(itemsPool).query(`DELETE FROM org_app_snapshot WHERE taken_at < now() - make_interval(days => $1)`, [Math.floor(keepDays)]);
   return r.rowCount ?? 0;
 }
 

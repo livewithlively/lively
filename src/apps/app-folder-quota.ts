@@ -13,6 +13,7 @@
 //    · 앱마다 한 트랜잭션 — 사용량 행을 쥔 채 알리고 단계를 적는다. 보고가 겹치면 뒤 것이 기다렸다가 앞 것이 적은 단계를 읽어 한 쪽만
 //      알린다. 알림이 한 장도 저장되지 않거나(받는 사람을 못 읽었거나 다 실패) 도중에 죽으면 단계가 오르지 않아 다음 판(5분)에 다시 알린다.
 //  · 셀프호스트(CP 없음)에선 상한을 걸 자리가 없다 — 값은 남지만 걸리지도 재지도 않는다. 화면은 그렇다고 말한다(folder.enforced).
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -100,7 +101,7 @@ export async function appFolderUsageForView(ids: readonly string[]): Promise<Map
 
 /** 앱을 지울 때 — 그 앱의 사용량 행도(FK 없음, remove-run). 표가 아직 없으면(마이그레이션 전 창) 지울 것도 없다 — 앱 지우기를 막지 않는다. */
 export async function pruneAppFolderUsage(appId: string): Promise<void> {
-  try { await itemsPool.query(`DELETE FROM org_app_folder_usage WHERE app_id=$1`, [appId]); }
+  try { await dataStores.apps(itemsPool).query(`DELETE FROM org_app_folder_usage WHERE app_id=$1`, [appId]); }
   catch (e) { if (!isSchemaNotReady(e)) throw e; }
 }
 
@@ -181,7 +182,7 @@ export async function recordAppFolderUsage(rows: readonly UsageReport[], deps: U
     const level = folderLevel(r.used_bytes, limit);
     const done = await withTx(async (c) => {
       //  ON CONFLICT 타깃에 tenant_id — ensureTenantColumn 이 PK 를 (tenant_id, app_id)로 재작성한다(attachAppRow 와 같은 규약).
-      const row = (await c.query(
+      const row = (await dataStores.apps(c).query(
         `INSERT INTO org_app_folder_usage(app_id, used_bytes, limit_gb, measured_at)
            SELECT $1,$2,$3,now() WHERE EXISTS (SELECT 1 FROM org_app WHERE id=$1)
          ON CONFLICT (tenant_id, app_id) DO UPDATE SET used_bytes=EXCLUDED.used_bytes, limit_gb=EXCLUDED.limit_gb, measured_at=now()
@@ -210,7 +211,7 @@ export async function recordAppFolderUsage(rows: readonly UsageReport[], deps: U
       }
       const warned: FolderLevel = delivered > 0 ? level : hold;
       if (warned !== was || delivered > 0) {
-        await c.query(`UPDATE org_app_folder_usage SET warned_level=$2, warned_at=CASE WHEN $3 THEN now() ELSE warned_at END WHERE app_id=$1`,
+        await dataStores.apps(c).query(`UPDATE org_app_folder_usage SET warned_level=$2, warned_at=CASE WHEN $3 THEN now() ELSE warned_at END WHERE app_id=$1`,
           [r.app_id, warned, delivered > 0]);
       }
       return { delivered };

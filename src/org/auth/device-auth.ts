@@ -11,6 +11,7 @@
 //    (웹 세션 · 이미 따르는 토큰)일 때만. 위험 scope 는 위 발급 scope 에 실린 것만 — «관리자 기능 허용» 의 답이 그대로 남는다.
 //  · GC: reaper + lazy delete-on-read(스케줄러 off 인스턴스 대비).
 
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { mintToken, getMember } from "../store.js";
@@ -63,7 +64,7 @@ export async function startDeviceAuth(codeChallenge: string, label: unknown, ver
     const deviceCode = genDeviceCode();
     const userCode = genUserCode();
     try {
-      await itemsPool.query(
+      await dataStores.auth(itemsPool).query(
         `INSERT INTO pending_device_auth(device_code_hash, user_code, code_challenge, client_label, expires_at)
            VALUES($1,$2,$3,$4, now() + ($5 || ' seconds')::interval)`,
         [sha256(deviceCode), userCode, challenge, cleanLabel, String(EXPIRES_IN)],
@@ -114,7 +115,7 @@ export async function pollDeviceAuth(deviceCode: string, codeVerifier: string): 
   if (row.status === "pending") {
     const since = row.since_poll == null ? Infinity : Number(row.since_poll);
     if (since < INTERVAL) return { ok: false, error: "slow_down", interval: INTERVAL };
-    await itemsPool.query(`UPDATE pending_device_auth SET last_polled_at=now() WHERE device_code_hash=$1 AND status='pending'`, [hash]);
+    await dataStores.auth(itemsPool).query(`UPDATE pending_device_auth SET last_polled_at=now() WHERE device_code_hash=$1 AND status='pending'`, [hash]);
     return { ok: false, error: "authorization_pending", interval: INTERVAL };
   }
 
@@ -122,7 +123,7 @@ export async function pollDeviceAuth(deviceCode: string, codeVerifier: string): 
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const claim = await client.query(
+    const claim = await dataStores.auth(client).query(
       `UPDATE pending_device_auth SET status='consumed'
          WHERE device_code_hash=$1 AND status='approved' AND expires_at > now() AND code_challenge=$2
        RETURNING member_id, include_control_plane, approver_scopes`,
@@ -188,7 +189,7 @@ export async function approveDeviceAuth(userCode: string, memberId: string, appr
   const uc = normalizeUserCode(userCode);
   if (uc.length !== 8) return false;
   const ceiling = followSafe ? ceilingWithSafeFollow(approverScopes) : approverScopes.filter(isScope);
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `UPDATE pending_device_auth
         SET member_id=$2, approver_scopes=$3::jsonb, include_control_plane=$4, status='approved', approved_at=now()
       WHERE user_code=$1 AND status='pending' AND expires_at > now()`,
@@ -201,7 +202,7 @@ export async function approveDeviceAuth(userCode: string, memberId: string, appr
 export async function denyDeviceAuth(userCode: string): Promise<boolean> {
   const uc = normalizeUserCode(userCode);
   if (uc.length !== 8) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.auth(itemsPool).query(
     `UPDATE pending_device_auth SET status='denied' WHERE user_code=$1 AND status='pending'`,
     [uc],
   );
@@ -210,7 +211,7 @@ export async function denyDeviceAuth(userCode: string): Promise<boolean> {
 
 // reaper — 만료 1시간 경과 행 삭제(테이블·user_code 회수). index.ts 스케줄러가 주기 호출 + start/poll 이 lazy 백업.
 export async function reapDeviceAuth(): Promise<number> {
-  const r = await itemsPool.query(`DELETE FROM pending_device_auth WHERE expires_at < now() - interval '1 hour'`);
+  const r = await dataStores.auth(itemsPool).query(`DELETE FROM pending_device_auth WHERE expires_at < now() - interval '1 hour'`);
   return r.rowCount ?? 0;
 }
 

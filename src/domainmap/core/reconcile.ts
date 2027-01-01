@@ -16,6 +16,7 @@
 //  분류축은 멀티레포(repo_id 없음 — key 로 유니크): 둘째 레포가 같은 key 를 ingest 하면 SAME category 공유.
 //  code_unit/data_entity 는 여전히 repo_id 보유(멀티레포 = 여기 산다). is-엣지(category_edge axis='is')는 신설.
 // upsert* 는 비공개 — ingest 만이 reconcile 진입점이다.
+import { dataStores } from "../../db/data-stores.js";
 import { one, withTx, type Db } from "../db.js";
 import { type Actor, type IngestResult } from "./types.js";
 import { logChange } from "./changelog.js";
@@ -36,7 +37,7 @@ async function upsertCategory(
     // 신뢰우선: 자동 정의는 proposed 림보 없이 곧바로 confirmed 로 착지. origin=actor.type 가
     // '누가 만들었나'(agent/human)를 보존 — 사람 큐레이션 식별은 status 가 아니라 origin='human'.
     //  (#1631 space 폐기 — 코드스캔이 만든 축이라고 별도 부류로 가르지 않는다. 코드 앵커는 mapping 이 말한다.)
-    const r = await one(db, `INSERT INTO category(key,name,description,state,cross_cutting,origin,status,created_at,updated_at)
+    const r = await one(dataStores.brain(db), `INSERT INTO category(key,name,description,state,cross_cutting,origin,status,created_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,'confirmed',$7,$7) RETURNING id`,
       [d.key, d.name, d.description ?? "", d.state ?? "active", !!d.cross_cutting, actor.type, now()]);
     await logChange(db, {
@@ -64,7 +65,7 @@ async function upsertCategory(
     before: { name: ex.name, description: ex.description },
     after: { name: d.name, description: d.description }, note: null,
   });
-  await db.query("UPDATE category SET name=$1,description=$2,updated_at=$3 WHERE id=$4", [d.name, d.description ?? "", now(), ex.id]);
+  await dataStores.brain(db).query("UPDATE category SET name=$1,description=$2,updated_at=$3 WHERE id=$4", [d.name, d.description ?? "", now(), ex.id]);
   return { action: "update", id: ex.id };
 }
 
@@ -72,7 +73,7 @@ async function upsertCategory(
 async function upsertCodeUnit(db: Db, repo_id: number, u: any): Promise<number> {
   const ex = await one(db, "SELECT id FROM code_unit WHERE repo_id=$1 AND path=$2", [repo_id, u.path]);
   if (ex) return ex.id;
-  const r = await one(db, "INSERT INTO code_unit(repo_id,kind,path,label,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id",
+  const r = await one(dataStores.brain(db), "INSERT INTO code_unit(repo_id,kind,path,label,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id",
     [repo_id, u.kind, u.path, u.label ?? u.path, now()]);
   return r.id;
 }
@@ -83,7 +84,7 @@ async function upsertDataEntity(db: Db, repo_id: number, e: any): Promise<number
   const source = e.source ?? "";
   const ex = await one(db, "SELECT id FROM data_entity WHERE repo_id=$1 AND kind=$2 AND name=$3 AND source IS NOT DISTINCT FROM $4", [repo_id, e.kind, e.name, source]);
   if (ex) return ex.id;
-  const r = await one(db, "INSERT INTO data_entity(repo_id,kind,name,source,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id",
+  const r = await one(dataStores.brain(db), "INSERT INTO data_entity(repo_id,kind,name,source,created_at) VALUES($1,$2,$3,$4,$5) RETURNING id",
     [repo_id, e.kind, e.name, source, now()]);
   return r.id;
 }
@@ -98,7 +99,7 @@ async function upsertMapping(
     [target_kind, target_id, category_id]);
   if (!ex) {
     // 신뢰우선: 자동매핑은 proposed 림보 없이 곧바로 confirmed 로 착지. origin=actor.type 보존.
-    const r = await one(db, `INSERT INTO mapping(repo_id,target_kind,target_id,category_id,origin,confidence,status,run_id,created_at,updated_at)
+    const r = await one(dataStores.brain(db), `INSERT INTO mapping(repo_id,target_kind,target_id,category_id,origin,confidence,status,run_id,created_at,updated_at)
       VALUES($1,$2,$3,$4,$5,$6,'confirmed',$7,$8,$8) RETURNING id`,
       [repo_id, target_kind, target_id, category_id, actor.type, confidence ?? null, run_id, now()]);
     await logChange(db, {
@@ -161,7 +162,7 @@ async function deriveIsEdges(db: Db, repo_id: number, run_id: number, imports: a
   // 이번 run 의 is-엣지 upsert(weight=count, run_id=이번 run). origin='scan'(스캔 도출 — 수동 should 와 구분).
   const keep = new Set<string>();
   for (const { from, to, n } of counts.values()) {
-    await db.query(`
+    await dataStores.brain(db).query(`
       INSERT INTO category_edge(from_category_id,to_category_id,axis,relation,origin,weight,run_id,created_at,updated_at)
       VALUES($1,$2,'is','depends_on','scan',$3,$4,now(),now())
       ON CONFLICT (from_category_id,to_category_id,axis)
@@ -182,7 +183,7 @@ async function sweepStaleIsEdges(db: Db, repo_id: number, run_id: number, keep: 
      WHERE e.axis='is' AND sr.repo_id=$1 AND e.run_id<>$2`, [repo_id, run_id]);
   for (const row of stale.rows) {
     if (keep.has(row.from_category_id + "->" + row.to_category_id)) continue;
-    await db.query("DELETE FROM category_edge WHERE id=$1", [row.id]);
+    await dataStores.brain(db).query("DELETE FROM category_edge WHERE id=$1", [row.id]);
   }
 }
 
@@ -196,7 +197,7 @@ export async function ingest(payload: unknown): Promise<IngestResult> {
   const actor: Actor = { type: run.actor_type ?? "agent", id: run.actor_id ?? "agent" };
   return withTx(async (client) => {
     const repo_id = await upsertRepo(client, p.repo.name, p.repo.root_path, p.repo.detected_stack ?? {});
-    const sr = await one(client, "INSERT INTO scan_run(repo_id,runbook,harness,actor_type,actor_id,started_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+    const sr = await one(dataStores.brain(client), "INSERT INTO scan_run(repo_id,runbook,harness,actor_type,actor_id,started_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
       [repo_id, run.runbook ?? "bootstrap-domains", run.harness ?? null, actor.type, actor.id, now()]);
     const run_id = sr.id;
     const tally: Record<string, number> = {};
@@ -233,7 +234,7 @@ export async function ingest(payload: unknown): Promise<IngestResult> {
     //  두 category 가 다르면 category_edge(axis='is') upsert(weight=count). 결정론적(LLM 없음 — 하네스가 imports 공급).
     await deriveIsEdges(client, repo_id, run_id, p.imports ?? []);
 
-    await client.query("UPDATE scan_run SET finished_at=$1, summary=$2 WHERE id=$3", [now(), JSON.stringify(tally), run_id]);
+    await dataStores.brain(client).query("UPDATE scan_run SET finished_at=$1, summary=$2 WHERE id=$3", [now(), JSON.stringify(tally), run_id]);
     return { repo: p.repo.name, run_id, tally };
   });
 }

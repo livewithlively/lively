@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { parseAppManifest } from "./manifest.js";
 import { validateDependencies, resolveDeclarations } from "./app-contributions.js";
+import { builtinAppsRoot } from "./builtin-root.js";
 
 function app(id: string, extra: Record<string, unknown> = {}) {
   return { id, title: id, version: "1.2.0", harness: {}, ...extra };
@@ -9,7 +12,7 @@ function app(id: string, extra: Record<string, unknown> = {}) {
 const active = (id: string, extra = {}) => ({ id, version: "1.2.0", enabled: true, status: "active", manifest: app(id, extra) });
 const dep = (app: string) => ({ app, min_version: "1.1.0" });
 
-test("추천한 에이전트는 이름과 역할만 선언한다. 임의 도구나 권한을 지정할 수 없다", () => {
+test("추천한 담당의 이름과 역할을 읽어도 임의 도구나 승인을 부여할 수 없다", () => {
   const offer = { key:"editor", title:"편집", role:"자료를 검토합니다." };
   const parse = (agents: unknown[]) => parseAppManifest(app("news",{provides:{agents}}));
   const m = parse([offer]);
@@ -45,7 +48,7 @@ test("기본과 직접 만든 앱에 같은 사건·업무 이름을 앱별로 �
 });
 test("잘못된 선언에서 다른 앱·코드·권한·중복 이름을 받지 않는다", () => {
   const event = { key: "closed", title: "마침" };
-  for (const provides of [{ events: [event, event] }, { events: [{ ...event, key: "other.fn" }] },
+  for (const provides of [{ events: [event, event] }, { events: [{ ...event, key: "other..fn" }] },
     { requests: [event, event] }, { hooks: [{ key: "bad", script: "x" }] }, { events: [{ ...event, grant: true }] }]) {
     assert.throws(() => parseAppManifest(app("aa", { provides })));
     assert.deepEqual(resolveDeclarations({ provides }).events, []);
@@ -86,4 +89,40 @@ test("버전이 잘못된 앱은 최소 판을 지정하지 않은 경우에도 
   for (const version of ["0.0.0", "1.2.0-alpha.0+build.34", "1.2.0+sha.01"]) {
     assert.doesNotThrow(() => validateDependencies(m, [{ ...active("bb"), version }]));
   }
+});
+
+const duty = { key: "review", title: "기한 검토", task: "담당 과업의 기한을 확인합니다." };
+const signal = { key: "task.overdue", title: "과업 기한이 지났습니다." };
+const subscription = { kind: "event", name: signal.key, duty: duty.key };
+const proposal = { key: "reviewer", title: "일정 담당", role: "일정을 확인합니다.", duties: [duty],
+  subscriptions: [subscription], permissions: ["task_get_v6"] };
+test("추천한 업무와 구독은 같은 앱의 선언을 가리키고 제안에 적은 사용 권한은 생기지 않는다", () => {
+  const provides = { events: [signal], requests: [{ key: "task.review", title: "검토 요청" }], agents: [proposal] };
+  const m = parseAppManifest(app("projects", { provides }));
+  assert.deepEqual(m.provides, provides);
+  assert.deepEqual(m.permissions.tools, []);
+});
+test("업무·호출 이름 중복, 없는 업무나 다른 종류의 호출, 임의의 승인과 잘못된 이름을 거절한다", () => {
+  const parse = (changes: object) => parseAppManifest(app("aa", { provides: { events: [signal], agents: [{ ...proposal, ...changes }] } }));
+  for (const changes of [{ duties: [duty, duty] }, { subscriptions: [subscription, subscription] },
+    { subscriptions: [{ ...subscription, duty: "missing" }] }, { subscriptions: [{ ...subscription, kind: "request" }] },
+    { subscriptions: [{ ...subscription, name: "foreign.action" }] }, { permissions: ["*"] },
+    { duties: [{ ...duty, approved: true }] }, { permissions: ["task_get_v6","task_get_v6"] }]) assert.throws(() => parse(changes));
+  for (const edit of [{key:"a_b"},{key:"a"},{title:"긴".repeat(61)},{cron:"언젠가"}]) {
+    assert.throws(()=>parse({duties:[{...duty,...edit}],subscriptions:[]}));
+  }
+  const events=Array.from({length:25},(_,i)=>({key:"task.updated"+i,title:"수정"}));
+  assert.throws(()=>parseAppManifest({id:"crowded",version:"1.0.0",title:"많은 구독",
+    provides:{events,agents:[{...proposal,subscriptions:events.map(e=>({...subscription,name:e.key}))}]}}));
+  for (const key of ["x.", "x..y", ".x", "x/y","task.1","x." + "a".repeat(63)]) {
+    assert.throws(() => parseAppManifest(app("aa", { provides: { events: [{...signal,key}] } })));
+  }
+});
+
+test("기본 앱이 추천하는 담당은 이름마다 한 앱만 추천한다", () => {
+  const root = builtinAppsRoot(), offers = readdirSync(root).filter(id => existsSync(path.join(root, id, "lively-app.json"))).flatMap(id =>
+    (parseAppManifest(JSON.parse(readFileSync(path.join(root, id, "lively-app.json"), "utf8"))).provides?.agents ?? []).map(a => [a.key, id]));
+  assert.ok(offers.length);
+  assert.equal(new Set(offers.map(([key]) => key)).size, offers.length, JSON.stringify(offers));
+  assert.deepEqual(offers.filter(([key]) => key === "knowledge-keeper"), [["knowledge-keeper", "company-brain"]]);
 });

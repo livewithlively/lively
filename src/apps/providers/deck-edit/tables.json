@@ -1,0 +1,14 @@
+{
+  "deck-edit": {
+    "manifest": [
+      "app:deck-edit/assets",
+      "app:deck-edit/comments",
+      "app:deck-edit/docs",
+      "app:deck-edit/picks",
+      "app:deck-edit/pins",
+      "app:deck-edit/projects",
+      "app:deck-edit/sources",
+      "app:deck-edit/versions"
+    ]
+  }
+}

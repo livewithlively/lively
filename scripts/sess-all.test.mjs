@@ -131,6 +131,8 @@ const show = code(cut(MAIN, "function showSessAll(", "\n/**"));
 ok(/onSessProject: showSessAll,/.test(MAIN) && /paintSessAll\(hit\)/.test(show) && /location\.hash = sectionRoute\('sess'\)/.test(show)
   && /mobile\?\.closeAll\(\)/.test(show),
   "S12 프로젝트 줄 → 가운데 목록을 그 값으로 다시(없으면 그리로 · 폰이면 서랍을 닫는다)");
+ok(/if \(opts\?\.keepDrawer && activeKey\(\) !== 'app:terminal'\) return;\n[^]*tabsApi\.find\(/.test(show),
+  "S12b 에이전트의 다른 화면에 남은 목록에서 묶는 기준만 바꾸면 보던 화면에 머문다(#6933)");
 
 // S13 — 가운데 목록 자신.
 //  #4865 — 표(열 머리 · 묶음 머리 · 행 · 접기 · 거르개)는 v2/sess-table.ts 로 옮겨 프로젝트 보드 「리스트」 뷰와 같이 쓴다 — 둘을 함께 본다.

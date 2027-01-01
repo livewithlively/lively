@@ -9,8 +9,9 @@ declare global {
   interface Window { lively: LivelyApp }
 }
 
-/** #5918 워크스페이스 얼굴 — 사진(image)이 있으면 그것을, 없으면 글자(char)를 배경색(color) 동그라미에. kind 'agent' = 에이전트 구성원. */
-export interface LivelyFace { id: string; name: string; image: string | null; char: string; color: string; kind?: "agent" }
+/** #5918 워크스페이스 얼굴 — 사진(image)이 있으면 그것을, 없으면 글자(char)를 배경색(color) 동그라미에. kind 'agent' = 에이전트 구성원.
+ *  active 는 에이전트에만 있다. false 면 멈췄거나 물러나 새로 일을 맡길 수 없다. */
+export interface LivelyFace { id: string; name: string; image: string | null; char: string; color: string; kind?: "agent"; active?: boolean }
 
 /**
  * SDK 가 reject 하는 실패(모든 호출 공통). 앱은 글(message)이 아니라 `reason` 으로 가른다.

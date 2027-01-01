@@ -13,6 +13,10 @@ import { isAutoDisabledLane } from "../distill/lanes.js";
 
 export const DUTY_TABLES = ["org_distiller", "org_classifier"] as const;
 export type DutyTable = (typeof DUTY_TABLES)[number];
+export const dutyUpdate:Readonly<Record<DutyTable,string>>=Object.freeze({
+  org_distiller:"UPDATE org_distiller t SET ",
+  org_classifier:"UPDATE org_classifier t SET ",
+});
 
 /** 업무를 쉬게 한 까닭. 이 글이 그대로 표식이다 — 다시 일할 때 이 글이 적힌 업무만 켠다(로그인이 끊겨 멈춘 업무와 사람이 끈 업무는 두고). */
 export const HELD_BY_AGENT = "담당 에이전트가 멈춰 있어 기다립니다";
@@ -37,6 +41,25 @@ export const agentInCharge = (): Promise<InCharge | null> => orNone(null, async 
 
 /** 맡은 에이전트의 key — 업무가 쓸 AI 계정을 고를 때 이 에이전트에 할당된 것을 본다(#6830). 못 읽으면 없는 것으로 본다 — 계정 하나를 덜 보는 것이 증류를 멈추는 것보다 낫다. */
 export const agentKeyInCharge = (): Promise<string | null> => agentInCharge().then((a) => a?.key ?? null, (err) => { lively.log.warn("담당 에이전트를 읽지 못해 할당된 AI 계정 없이 고른다", { err }); return null; });
+
+/** 증류가 켜져 있는데 아직 한 번도 돌지 않았고, 담당을 정한 적도 없나. 이미 증류하던 웍스는 여기에 들지 않는다. */
+const UNSTARTED = `EXISTS (SELECT 1 FROM org_cron WHERE enabled AND action IN ('distill_sources_headless', 'classify_knowledge_headless'))
+  AND NOT EXISTS (SELECT 1 FROM org_distill_agent) AND NOT EXISTS (SELECT 1 FROM org_distiller_seen) AND NOT EXISTS (SELECT 1 FROM org_stranded_seen)
+  AND NOT EXISTS (SELECT 1 FROM org_classifier_seen) AND NOT EXISTS (SELECT 1 FROM knowledge_source) AND NOT EXISTS (SELECT 1 FROM org_task WHERE exec_profile = 'context')`;
+/** 새 웍스의 증류는 기본 에이전트가 맡고 시작한다. 이미 증류하던 웍스의 담당은 관리자가 정한다. 던지지 않는다. */
+export async function startWithDefault(): Promise<void> {
+  try {
+    await orNone(undefined, async () => {
+      if (!(await itemsPool.query(`SELECT 1 WHERE ${UNSTARTED}`)).rows.length || !(await lively.agents.agentRecordEnabled())) return;
+      const agent = await lively.agents.readDefaultAgent();
+      if (agent?.stage !== "working") return;
+      const made = await itemsPool.query(`INSERT INTO org_distill_agent(id, agent_key, set_by) SELECT 1, $1, 'system' WHERE ${UNSTARTED} ON CONFLICT DO NOTHING RETURNING id`, [agent.key]);
+      if (made.rows.length) await audit("org_distill_agent", "1", "insert", null, { agent_key: agent.key }, undefined, "distill-agent");
+    });
+  } catch (err) { lively.log.warn("새 웍스의 증류를 기본 에이전트에 맡기지 못했다 — 정비가 다시 한다", { err }); }
+}
+/** 이번에 낼 배치를 맡을 에이전트. */
+export async function agentForRun(): Promise<string | null> { await startWithDefault(); return agentKeyInCharge(); }
 
 /** 멈춰 있는 담당 에이전트 — 있으면 기본 업무도 쉰다. 못 읽으면 쉬지 않는다(증류를 멈추는 쪽이 더 나쁘다). */
 export async function pausedAgent(): Promise<InCharge | null> {
@@ -76,12 +99,12 @@ export async function settleDuties(): Promise<void> {
     let changed = 0;
     for (const table of DUTY_TABLES) {
       const hold = agentsOn && await itemsPool.query(
-        `UPDATE ${table} t SET enabled = false, updated_at = now(),
+        dutyUpdate[table] + `enabled = false, updated_at = now(),
                 last_summary = (CASE WHEN jsonb_typeof(t.last_summary) = 'object' THEN t.last_summary ELSE '{}'::jsonb END) || $1::jsonb
            FROM agent a WHERE a.key = t.agent_key AND a.stage IN ('paused','retired') AND t.enabled RETURNING t.id`,
         [JSON.stringify({ auto_disabled: true, auto_disabled_reason: HELD_BY_AGENT })]);
       const resume = await itemsPool.query(
-        `UPDATE ${table} t SET enabled = true, updated_at = now(), last_summary = t.last_summary - 'auto_disabled' - 'auto_disabled_reason'
+        dutyUpdate[table] + `enabled = true, updated_at = now(), last_summary = t.last_summary - 'auto_disabled' - 'auto_disabled_reason'
           WHERE NOT t.enabled AND t.last_summary->'auto_disabled' = 'true'::jsonb AND t.last_summary->>'auto_disabled_reason' = $1
             AND NOT (EXISTS (SELECT 1 FROM agent a WHERE a.key = t.agent_key AND (a.stage = 'retired' OR ($2::boolean AND a.stage = 'paused')))) RETURNING t.id`, [HELD_BY_AGENT, agentsOn]);
       for (const [rows, enabled] of [[hold ? hold.rows : [], false], [resume.rows, true]] as Array<[Array<{ id: unknown }>, boolean]>) {
@@ -103,9 +126,9 @@ export async function takeOn(table: DutyTable, id: number, input: object): Promi
     await orNone(undefined, async () => {
       const sent = Object.entries(input).filter(([k, v]) => v !== undefined && k !== "id" && k !== "key" && !(k === "reset_seen" && v === false));
       if (sent.length === 1 && sent[0][0] === "enabled" && sent[0][1] === false) {
-        await itemsPool.query(`UPDATE ${table} SET last_summary = last_summary - 'auto_disabled' - 'auto_disabled_reason' WHERE id = $1 AND last_summary->>'auto_disabled_reason' = $2`, [id, HELD_BY_AGENT]);
+        await itemsPool.query(dutyUpdate[table] + `last_summary = last_summary - 'auto_disabled' - 'auto_disabled_reason' WHERE id = $1 AND last_summary->>'auto_disabled_reason' = $2`, [id, HELD_BY_AGENT]);
       }
-      await itemsPool.query(`UPDATE ${table} SET agent_key = d.agent_key FROM org_distill_agent d WHERE ${table}.id = $1 AND ${table}.agent_key IS NULL AND d.id = 1`, [id]);
+      await itemsPool.query(dutyUpdate[table] + `agent_key = d.agent_key FROM org_distill_agent d WHERE t.id = $1 AND t.agent_key IS NULL AND d.id = 1`, [id]);
     });
     await settleDuties();
   } catch (err) { lively.log.warn("저장한 증류 업무를 담당 에이전트에 잇지 못했다 — 정비가 다시 잇는다", { err }); }

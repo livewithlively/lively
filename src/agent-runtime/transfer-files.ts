@@ -1,5 +1,6 @@
 // #6704. 옮기거나 확정할 작업 폴더의 판을 중앙에 둔다. 파일은 지문으로 저장하므로 바뀐 것만 오간다.
 // 보내고 받는 쪽은 한 번 쓰는 표(ticket)만 가진다. 세션 토큰을 쓰면 실행권을 거두는 순간 복원도 막힌다.
+import { dataStores } from "../db/data-stores.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -37,8 +38,8 @@ interface Ticket { run:string; attempt:string; place:string; mode:"push"|"pull";
 /** temp는 그 작업만 쓰는 임시 폴더의 이름이다. 한 컴퓨터에서 여럿이 함께 뜨므로 자리의 기록을 폴더마다 나눈다. 나누지 않으면 서로의 기록을 덮어 기준을 잃는다. */
 export async function issueTicket(a:Pick<Attempt,"run"|"attempt"|"place">,mode:"push"|"pull",o:{files?:number;folder?:string|null;temp?:string|null}={}):Promise<string> {
   const raw=randomBytes(32).toString("base64url");
-  await itemsPool.query("DELETE FROM org_execution_ticket WHERE expires_at<now()");
-  await itemsPool.query(`INSERT INTO org_execution_ticket(hash,run_ref,attempt,place,mode,files_id,folder,expires_at)
+  await dataStores.runtime(itemsPool).query("DELETE FROM org_execution_ticket WHERE expires_at<now()");
+  await dataStores.runtime(itemsPool).query(`INSERT INTO org_execution_ticket(hash,run_ref,attempt,place,mode,files_id,folder,expires_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,now()+make_interval(secs=>$8::double precision/1000))`,
     [hash(raw),a.run,a.attempt,placeKey(a.place)+(o.temp ? "#"+o.temp : ""),mode,o.files??null,o.folder??null,TICKET_MS]);
   return raw;
@@ -49,7 +50,7 @@ export async function openTicket(raw:unknown,mode?:"push"|"pull"):Promise<Ticket
   if (!r || (mode && r.mode!==mode)) throw new HttpError(401,"파일 전달 표가 없거나 끝났습니다");
   return {run:r.run,attempt:r.attempt,place:r.place,mode:r.mode,files:r.files===null?null:Number(r.files),folder:r.folder,began:r.began};
 }
-export const closeTicket=(raw:string)=>itemsPool.query("DELETE FROM org_execution_ticket WHERE hash=$1",[hash(raw)]).then(()=>undefined);
+export const closeTicket=(raw:string)=>dataStores.runtime(itemsPool).query("DELETE FROM org_execution_ticket WHERE hash=$1",[hash(raw)]).then(()=>undefined);
 
 const shas=(v:unknown):string[]=>{
   if (!Array.isArray(v) || v.length>60_000 || !v.every(x=>typeof x==="string" && SHA256_RE.test(x))) throw new HttpError(400,"파일 지문 목록의 형식이 잘못되었습니다");
@@ -58,7 +59,7 @@ const shas=(v:unknown):string[]=>{
 /** 아직 없는 지문만 답한다. 있는 것은 방금 쓴 것으로 표시해 받는 사이 정리되지 않게 한다. */
 export async function missingBlobs(list:unknown):Promise<string[]> {
   const want=shas(list), kind=defaultBlobStoreKind();
-  const have=new Set((await q(itemsPool,`UPDATE org_app_blob SET last_used_at=now() WHERE store=$1 AND stored AND sha256=ANY($2::text[]) RETURNING sha256`,[kind,want])).map(r=>String(r.sha256)));
+  const have=new Set((await q(dataStores.apps(itemsPool),`UPDATE org_app_blob SET last_used_at=now() WHERE store=$1 AND stored AND sha256=ANY($2::text[]) RETURNING sha256`,[kind,want])).map(r=>String(r.sha256)));
   return want.filter(h=>!have.has(h));
 }
 export async function putBlob(sha:string,body:Buffer):Promise<void> {
@@ -96,8 +97,8 @@ const heldRow=(r:Record<string,any>):Held=>({at:r.root,seen:r.held.seen,open:r.h
 const heldAt=async(db:Db,folder:string,place:string):Promise<Held|null>=>{ const r=await one(db,"SELECT root,held FROM org_execution_folder WHERE folder=$1 AND place=$2",[folder,place]); return r ? heldRow(r) : null; };
 async function keepHeld(db:Db,folder:string,place:string,h:Held) {
   const row=[folder,place,h.at,JSON.stringify({seen:h.seen,open:h.open})];
-  if (await one(db,"UPDATE org_execution_folder SET root=$3,held=$4::jsonb,updated_at=now() WHERE folder=$1 AND place=$2 RETURNING id",row)) return;
-  await db.query("INSERT INTO org_execution_folder(folder,place,root,held) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",row);
+  if (await one(dataStores.agents(db),"UPDATE org_execution_folder SET root=$3,held=$4::jsonb,updated_at=now() WHERE folder=$1 AND place=$2 RETURNING id",row)) return;
+  await dataStores.agents(db).query("INSERT INTO org_execution_folder(folder,place,root,held) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",row);
 }
 // 폴더의 표식은 그 폴더 안에 둔다(node/workspace-pack-job.ts). 적지 못하는 폴더면 자리 이름으로 센다.
 const rootOf=(t:Pick<Ticket,"place">,root:unknown)=>typeof root==="string" && /^[\w-]{8,64}$/.test(root) ? root : t.place;
@@ -113,7 +114,7 @@ export async function beginFiles(raw:unknown,root?:unknown):Promise<void> {
     await lockFolder(c,folder);
     const id=await nextId(c), held=begun(await heldNow(c,{folder,place},rootOf(t,root)),id);
     await keepHeld(c,folder,place,held);
-    await c.query("UPDATE org_execution_ticket SET began=$2::jsonb WHERE hash=$1",[hash(raw as string),JSON.stringify({id,held})]);
+    await dataStores.runtime(c).query("UPDATE org_execution_ticket SET began=$2::jsonb WHERE hash=$1",[hash(raw as string),JSON.stringify({id,held})]);
   });
 }
 
@@ -126,7 +127,7 @@ async function prune(c:Db,folder:string,gone="false"):Promise<void> {
   const list=rows.map(r=>({id:Number(r.id),at:String(r.at),seen:r.said.seen,open:r.said.open,pinned:r.pinned===true}));
   const held=(await q(c,"SELECT root,held FROM org_execution_folder WHERE folder=$1",[folder])).map(heldRow), keep=needed(list,[...held,...list.filter(v=>v.pinned)]);
   const drop=list.filter(v=>!v.pinned && !keep.has(v.id)).map(v=>v.id);
-  if (drop.length) await c.query("DELETE FROM org_execution_files WHERE id=ANY($1::bigint[])",[drop]);
+  if (drop.length) await dataStores.agents(c).query("DELETE FROM org_execution_files WHERE id=ANY($1::bigint[])",[drop]);
 }
 
 /** 내용이 모두 도착한 판만 저장한다. */
@@ -140,14 +141,14 @@ export async function saveManifest(t:Pick<Ticket,"run"|"attempt"|"place"|"folder
     if (folder!==null) await lockFolder(c,folder);
     const got=began && measured(began.held,began.id,m), id=began?.id ?? await nextId(c);
     // 답을 받지 못해 다시 보낸 것이면 이미 같은 번호로 적혀 있다.
-    await c.query(`INSERT INTO org_execution_files(id,run_ref,attempt,folder,root,said,digest,manifest,side) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9::jsonb) ON CONFLICT DO NOTHING`,
+    await dataStores.agents(c).query(`INSERT INTO org_execution_files(id,run_ref,attempt,folder,root,said,digest,manifest,side) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,$9::jsonb) ON CONFLICT DO NOTHING`,
       [id,t.run,t.attempt,folder,began?.held.at??null,got ? JSON.stringify(got.version) : null,m.digest,JSON.stringify(m),JSON.stringify(side)]);
-    await c.query("INSERT INTO org_execution_blob(files_id,sha256) SELECT $1,h FROM unnest($2::text[]) AS h ON CONFLICT DO NOTHING",[id,need]);
+    await dataStores.agents(c).query("INSERT INTO org_execution_blob(files_id,sha256) SELECT $1,h FROM unnest($2::text[]) AS h ON CONFLICT DO NOTHING",[id,need]);
     if (folder!==null && began && got) {
       const now=await heldAt(c,folder,t.place);
       if (now?.at===began.held.at) await keepHeld(c,folder,t.place,advanced(now,began.held,got.held));
       await prune(c,folder);
-    } else await c.query(`DELETE FROM org_execution_files x WHERE run_ref=$1 AND folder IS NULL AND NOT ${PINNED}
+    } else await dataStores.agents(c).query(`DELETE FROM org_execution_files x WHERE run_ref=$1 AND folder IS NULL AND NOT ${PINNED}
       AND id<=(SELECT id FROM org_execution_files WHERE run_ref=$1 AND folder IS NULL ORDER BY id DESC OFFSET $2 LIMIT 1)`,[t.run,KEEP]);
     return id;
   });
@@ -180,10 +181,10 @@ const EMPTY:Omit<StoredManifest,"digest">={v:1,files:[],dirs:[],repos:[],skipped
 export async function attachSide(a:Pick<Attempt,"run"|"attempt"|"place">,digest:string|null,as:string,side:readonly SideEntry[]):Promise<void> {
   if (digest===null) return void await saveManifest({run:a.run,attempt:a.attempt,place:placeKey(a.place),folder:null,began:null},{...EMPTY,digest:as},side);
   await withTx(async c=>{
-    const r=await one(c,`UPDATE org_execution_files SET side=$3::jsonb WHERE id=(SELECT id FROM org_execution_files
+    const r=await one(dataStores.agents(c),`UPDATE org_execution_files SET side=$3::jsonb WHERE id=(SELECT id FROM org_execution_files
       WHERE run_ref=$1 AND digest=$2 ORDER BY id DESC LIMIT 1) RETURNING id`,[a.run,digest,JSON.stringify(side)]);
     if (!r) throw new HttpError(409,"작업 폴더의 판을 찾지 못했습니다");
-    await c.query("INSERT INTO org_execution_blob(files_id,sha256) SELECT $1,h FROM unnest($2::text[]) AS h ON CONFLICT DO NOTHING",
+    await dataStores.agents(c).query("INSERT INTO org_execution_blob(files_id,sha256) SELECT $1,h FROM unnest($2::text[]) AS h ON CONFLICT DO NOTHING",
       [r.id,[...new Set(side.map(f=>f.sha256))]]);
   });
 }
@@ -198,7 +199,7 @@ export async function filesToBring(folder:string,place:Location,fresh=false):Pro
 
 /** 등록 실행의 저장 지점은 대화 묶음을 그때의 폴더 판에 딸려 둔다. 판이 지워지면 함께 지워진다. */
 export async function putTalk(gz:Buffer):Promise<string> { const sha=createHash("sha256").update(gz).digest("hex"); await putBlob(sha,gz); return sha; }
-export const pinTalk=(db:Db,files:number,sha:string)=>db.query("INSERT INTO org_execution_blob(files_id,sha256) VALUES ($1,$2) ON CONFLICT DO NOTHING",[files,sha]).then(()=>undefined);
+export const pinTalk=(db:Db,files:number,sha:string)=>dataStores.agents(db).query("INSERT INTO org_execution_blob(files_id,sha256) VALUES ($1,$2) ON CONFLICT DO NOTHING",[files,sha]).then(()=>undefined);
 export async function readTalk(sha:string):Promise<Buffer> {
   const gz=await getBlob(defaultBlobStoreKind(),sha);
   if (!gz) throw new HttpError(409,"저장 지점의 대화를 찾지 못했습니다");
@@ -251,9 +252,9 @@ export async function manifestFor(t:Ticket,root?:unknown):Promise<Offer|null> {
 /** 끝난 지 오래된 세션이 남긴 판과 확정 지점을 지운다. 폴더의 기준으로 쓰이는 판은 남긴다. 다시 돌아오지 않는 폴더의 기준은 더 오래 두고 지운다. */
 export async function forgetOldFiles(days=14):Promise<void> {
   const over=(at:string)=>`${at}<now()-make_interval(days=>${Math.trunc(days)}) AND NOT EXISTS(SELECT 1 FROM org_session_state s WHERE s.id=x.run_ref AND s.exited_at IS NULL AND s.superseded_by IS NULL)`;
-  await itemsPool.query("DELETE FROM org_execution_folder WHERE updated_at<now()-make_interval(days=>CASE WHEN place LIKE '%#%' THEN 1 ELSE $1 END)",[days*6]);
-  await itemsPool.query(`DELETE FROM org_execution_confirm x WHERE ${over("confirmed_at")}`);
-  await itemsPool.query(`DELETE FROM org_execution_files x WHERE folder IS NULL AND ${over("created_at")}`);
+  await dataStores.agents(itemsPool).query("DELETE FROM org_execution_folder WHERE updated_at<now()-make_interval(days=>CASE WHEN place LIKE '%#%' THEN 1 ELSE $1 END)",[days*6]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_execution_confirm x WHERE ${over("confirmed_at")}`);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_execution_files x WHERE folder IS NULL AND ${over("created_at")}`);
   for (const r of await q(itemsPool,`SELECT DISTINCT folder FROM org_execution_files x WHERE folder IS NOT NULL AND ${over("created_at")}`))
     await withTx(async c=>{ await lockFolder(c,r.folder); await prune(c,r.folder,over("x.created_at")); });
 }

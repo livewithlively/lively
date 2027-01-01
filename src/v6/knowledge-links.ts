@@ -3,6 +3,7 @@
 //  분리 이유: 엣지 수렴(스윕·재작성)은 CRUD 와 트랜잭션 경계·멱등 규율이 달라 한 파일에 있을 이유가 없었다.
 //  공개 표면은 그대로 — knowledge-store.ts 가 이 모듈을 재수출하므로 기존 호출부는 무수정.
 //  ⚠ 방향: knowledge-store → 이 모듈(재수출 + upsert 경로의 materializeWikiLinksBestEffort). 되import 금지(순환).
+import { dataStores } from "../db/data-stores.js";
 import type { PoolClient } from "pg";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
@@ -24,7 +25,7 @@ export interface KnowledgeLinkRow { name: string; relation: string; title: strin
 export const MANAGER_LINK_ORIGIN_PREFIX = "manager:";
 export async function linkKnowledge(fromName: string, toName: string, relation = "related", ctx?: WriteCtx): Promise<void> {
   if (fromName === toName) throw new Error("자기 자신과 링크할 수 없습니다");
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO knowledge_link(from_name, to_name, relation, origin, created_at, updated_at)
      VALUES($1,$2,$3,'user',now(),now())
      ON CONFLICT (tenant_id, from_name, to_name, relation) DO UPDATE SET updated_at=now(), origin='user', dismissed_at=NULL`,
@@ -51,12 +52,12 @@ export async function unlinkKnowledge(fromName: string, toName: string, relation
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    const dismissed = await client.query(
+    const dismissed = await dataStores.brain(client).query(
       `UPDATE knowledge_link SET dismissed_at=COALESCE(dismissed_at, now())
         WHERE relation=$3 AND origin LIKE '${MANAGER_LINK_ORIGIN_PREFIX}%'
           AND ((from_name=$1 AND to_name=$2) OR ($3='contradicts' AND from_name=$2 AND to_name=$1))
         RETURNING from_name, to_name`, [fromName, toName, relation]);
-    await client.query(
+    await dataStores.brain(client).query(
       `DELETE FROM knowledge_link WHERE from_name=$1 AND to_name=$2 AND relation=$3 AND origin NOT LIKE '${MANAGER_LINK_ORIGIN_PREFIX}%'`,
       [fromName, toName, relation]);
     await auditKnowledge(fromName, "unlink_knowledge", { to_name: toName, relation }, null, ctx, client);
@@ -82,7 +83,7 @@ export async function linkManagerContradiction(
 ): Promise<boolean> {
   if (!a || !b || a === b) return false;
   const origin = MANAGER_LINK_ORIGIN_PREFIX + managerKey;
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `INSERT INTO knowledge_link(from_name, to_name, relation, origin, created_at, updated_at)
      SELECT $1, $2, 'contradicts', $3, now(), now()
       WHERE EXISTS (SELECT 1 FROM knowledge WHERE name=$1) AND EXISTS (SELECT 1 FROM knowledge WHERE name=$2)
@@ -97,7 +98,7 @@ export async function linkManagerContradiction(
  *  반려는 관리기 판정에 대한 답이지 사람의 판단을 덮는 것이 아니다. 방향은 둘 다 본다(정규화 전에 만들어진 발견·링크).
  *  어느 관리기가 건 링크인지는 가리지 않는다 — 한 쌍의 contradicts 는 한 행(유니크)이고, 사람이 «모순 아님» 이라 답한 쌍이다. */
 export async function dismissManagerContradiction(client: PoolClient, x: string, y: string, ctx?: WriteCtx): Promise<number> {
-  const r = await client.query(
+  const r = await dataStores.brain(client).query(
     `UPDATE knowledge_link SET dismissed_at=now()
       WHERE relation='contradicts' AND origin LIKE '${MANAGER_LINK_ORIGIN_PREFIX}%' AND dismissed_at IS NULL
         AND ((from_name=$1 AND to_name=$2) OR (from_name=$2 AND to_name=$1))
@@ -204,9 +205,9 @@ async function rewriteWikiLinkEdges(fromName: string, toNames: string[]): Promis
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM knowledge_link WHERE from_name=$1 AND origin='wikilink'`, [fromName]);
+    await dataStores.brain(client).query(`DELETE FROM knowledge_link WHERE from_name=$1 AND origin='wikilink'`, [fromName]);
     if (toNames.length) {
-      await client.query(
+      await dataStores.brain(client).query(
         `INSERT INTO knowledge_link(from_name, to_name, relation, origin, created_at, updated_at)
          SELECT $1, t, 'related', 'wikilink', now(), now() FROM unnest($2::text[]) AS t
          ON CONFLICT (tenant_id, from_name, to_name, relation) DO NOTHING`,
@@ -267,9 +268,9 @@ export async function sweepWikiLinks(): Promise<{ docs: number; scanned: number;
   const client = await itemsPool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(`DELETE FROM knowledge_link WHERE origin='wikilink'`);
+    await dataStores.brain(client).query(`DELETE FROM knowledge_link WHERE origin='wikilink'`);
     if (froms.length) {
-      await client.query(
+      await dataStores.brain(client).query(
         `INSERT INTO knowledge_link(from_name, to_name, relation, origin, created_at, updated_at)
          SELECT f, t, 'related', 'wikilink', now(), now() FROM unnest($1::text[], $2::text[]) AS x(f, t)
          ON CONFLICT (tenant_id, from_name, to_name, relation) DO NOTHING`,
@@ -330,7 +331,7 @@ export async function linkKnowledgeSource(
     await withDerivedTx(async (c) => {
       //  되돌리기(allowNarrow)가 옛 cites 를 되살리는 것은 막지 않는다(원래 있던 연결이다).
       if (!opts.allowNarrow) await assertCitesAllowed(c, name, sourceId, enforced);
-      await c.query(
+      await dataStores.brain(c).query(
         `INSERT INTO knowledge_source(name, source_id, relation, created_at)
          VALUES($1,$2,$3,now()) ON CONFLICT (name, source_id, relation) DO NOTHING`,
         [name, sourceId, relation]);
@@ -355,7 +356,7 @@ export async function derivedDupNote(sourceId: number, name: string, viewer: Vie
   return notice.note;
 }
 export async function unlinkKnowledgeSource(name: string, sourceId: number, relation: string, ctx?: WriteCtx): Promise<void> {
-  await itemsPool.query(`DELETE FROM knowledge_source WHERE name=$1 AND source_id=$2 AND relation=$3`, [name, sourceId, relation]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM knowledge_source WHERE name=$1 AND source_id=$2 AND relation=$3`, [name, sourceId, relation]);
   await auditKnowledge(name, "unlink_source", { source_id: sourceId, relation }, null, ctx);
 }
 

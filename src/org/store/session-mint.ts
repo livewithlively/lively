@@ -6,6 +6,7 @@
 //  교환 라우트는 항상 실패 리다이렉트만 낸다(기존 로그인 경로 불변).
 //  db 인자(기본 itemsPool)는 mintToken 의 client 오버로드(#880)와 같은 주입 seam — 단위 테스트가
 //  가짜 풀로 해시·만료·1회성 계약을 검증한다(session-mint.test.ts). 실 DB 경로와 SQL 은 동일하다.
+import { dataStores } from "../../db/data-stores.js";
 import crypto from "node:crypto";
 import type pg from "pg";
 import { itemsPool, type Db } from "../../db/client.js";
@@ -31,7 +32,7 @@ export async function mintSessionCode(
   const code = genSessionMintCode();
   const codeHash = sha256(code);
   const expiresAt = new Date(Date.now() + SESSION_MINT_TTL_MS);
-  await db.query(
+  await dataStores.auth(db).query(
     `INSERT INTO pending_session_mint(code_hash, member_id, expires_at, created_by) VALUES($1,$2,$3,$4)`,
     [codeHash, memberId, expiresAt.toISOString(), actor ?? null],
   );
@@ -53,8 +54,8 @@ export async function exchangeSessionCode(
 ): Promise<{ memberId: string } | null> {
   if (!isSessionMintCodeShape(String(code ?? ""))) return null; // 형태 불일치 — DB 왕복 없이 종료(스캐너 노이즈 차단)
   // lazy GC — 만료 1시간 경과 행 삭제(reapDeviceAuth 의 lazy 백업 관례. 스케줄러 없이도 표가 bound 되게).
-  try { await db.query(`DELETE FROM pending_session_mint WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패는 교환과 무관 — 무시 */ }
-  const r = await db.query(
+  try { await dataStores.auth(db).query(`DELETE FROM pending_session_mint WHERE expires_at < now() - interval '1 hour'`); } catch { /* GC 실패는 교환과 무관 — 무시 */ }
+  const r = await dataStores.auth(db).query(
     `UPDATE pending_session_mint SET used_at=now()
       WHERE code_hash=$1 AND used_at IS NULL AND expires_at > now()
       RETURNING member_id`,

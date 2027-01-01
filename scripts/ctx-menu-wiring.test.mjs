@@ -46,12 +46,13 @@ ok(/'data-ctx':\s*'app'/.test(src["web/v2/views.ts"]), "E2 홈 — 최근 앱 �
 ok(/'data-ctx-surface':\s*'inbox'/.test(src["web/v2/views.ts"]), "E2 확인할 것 — 표면(세션 행은 #4180 에서 걷었다 — 알림 이력만 그린다)");
 ok(/'data-ctx':\s*'noti'/.test(src["web/v2/notifications.ts"]), "E2 확인할 것 — 알림 행");
 ok(/'data-ctx':\s*'session'/.test(src["web/session-chat.ts"]) && /head\.dataset\.sid = t\.id/.test(src["web/session-chat.ts"]), "E2 AI 세션 — 머리줄(대상이 바뀌면 sid 도 바뀐다)");
+{ const main = src["web/v2/main.ts"], views = main.split("= renderSession(").slice(1).map((x) => x.slice(0, 2600));
+  ok(views.length === 2 && views.every((x) => /\n\s+doors: \(t\) => /.test(x)), "E2 AI 세션 — 세션 정보의 담당과 실행 이력은 프로젝트 안과 새 창(?solo=1) 양쪽에 선다"); }
 ok(/door\.dataset\.ctx = 'project'/.test(src["web/v2/panes.ts"]) && /bindCtxSurface\(wrap/.test(src["web/v2/panes.ts"]), "E2 프로젝트 — 문패 + 곁칸 표면");
-ok(/row\.dataset\.ctx = 'project'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 프로젝트 행(인라인 메뉴는 걷었다)");
 ok(/class: 'v2-pg-row'[^\n]*\.\.\.\(g\.id \? \{ 'data-ctx': 'project', 'data-pid': String\(g\.id\) \} : \{\}\)/.test(src["web/v2/side.ts"]), "E2 사이드바 홈 — 프로젝트 묶음 머리줄(#6565). 「프로젝트 없음」 묶음에는 없다");
-ok(/'data-ctx':\s*'session'/.test(src["web/v2/side.ts"]) && /'data-ctx':\s*'inst'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 세션 행 + 열린 앱 행");
+ok(/'data-instance': inst\.id, 'data-anch': inst\.id, 'data-ctx': 'inst'/.test(src["web/v2/side.ts"]), "E2 사이드바 — 세션 행과 열린 앱 행은 한 붓이다(세션이면 셸이 세션 메뉴를 붙인다 — ctx-shell 의 inst)");
 ok(/'data-ctx':\s*'wikicat'/.test(src["web/v2/side.ts"]), "E2 위키 — 사이드바 분류");
-ok(/'data-ctx':\s*'wikidoc'/.test(src["web/wiki-side.ts"]) && /'wikidoc'/.test(src["web/wiki-table.ts"]) && /'data-ctx':\s*'wikipage'/.test(src["web/wiki-doc.ts"]), "E2 위키 — 트리 행·표 행·문서 본문");
+ok(/'wikidoc'/.test(src["web/wiki-table.ts"]) && /'data-ctx':\s*'wikipage'/.test(src["web/wiki-doc.ts"]), "E2 지식 — 표 행·문서 본문");
 ok(/'data-ctx':\s*'pboard'/.test(src["web/projects/rows.ts"]) && /'data-ctx':\s*'ptask'/.test(src["web/projects/rows.ts"]), "E2 프로젝트 보드 — 프로젝트 행·작업 행");
 //  (#4970) 리브 카드는 세 자리(세션 입력칸 위 · 곁칸 «리브» · 리브 화면)가 같이 쓰는 한 벌(web/liv-cards.ts)로 옮겼다 — 문단 메뉴는 거기, 표면은 리브 화면.
 ok(/bindCtx\(para/.test(src["web/liv-cards.ts"]) && /bindCtxSurface\(wrapEl/.test(src["web/liv.ts"]), "E2 리브 — 제안 문단 + 표면");

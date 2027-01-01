@@ -1,6 +1,7 @@
 // org_harness_asset — 하네스 자산(스킬·서브에이전트·커맨드) + per-member 오버라이드 org_asset_pref(#699).
 //  org_asset_pref 동거 이유: listEnabledAssets/listEnabledHooks 의 유효성 병합 JOIN 짝(정책+오버라이드가 한 쿼리).
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
+import { dataStores } from "../../db/data-stores.js";
 import { itemsPool } from "../../db/client.js";
 import { audit, sha256, type WriteCtx } from "./audit.js";
 import type { HookHarness } from "./hooks.js";
@@ -121,7 +122,8 @@ export async function listOrgHarnessAssets(): Promise<OrgHarnessAsset[]> {
 // materializer fetch 용 — enabled 자산만. harness(그 하네스 또는 'all'), kind 옵션, memberId 로 per-member 유효성.
 //  누구에게 가나는 org/asset-visibility.effectiveVisible 하나가 정한다(배정 규칙 #6666 · 개인 오버라이드 #699 · target_members). 여기서는 재료만 읽는다.
 export async function listEnabledAssets(harness?: string, kind?: string, memberId?: string | null): Promise<OrgHarnessAsset[]> {
-  const rules = await rulesFor({ member: memberId ?? null }, ["skill", "subagent", "command"]);
+  const { productChoices } = await import("../../apps/product-choices.js");
+  const [rules,products] = await Promise.all([rulesFor({ member: memberId ?? null }, ["skill", "subagent", "command"]),productChoices()]);
   const rows = await queryAssets((cols) => `SELECT ${cols}, p.state AS pref_state FROM org_harness_asset a
        LEFT JOIN org_asset_pref p ON p.target_kind='harness_asset' AND p.ref_id=a.id AND p.member_id=$3
       WHERE a.enabled=true
@@ -129,7 +131,7 @@ export async function listEnabledAssets(harness?: string, kind?: string, memberI
         AND ($1::text IS NULL OR a.harness=$1 OR a.harness='all')
         AND ($2::text IS NULL OR a.kind=$2)
       ORDER BY a.kind, a.sort, a.id`, ASSET_COLS_Q, "a.", [harness ?? null, kind ?? null, memberId ?? null]);
-  return rows.filter((row) => effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
+  return rows.filter((row) => products.asset(String(row.kind),String(row.id)) && effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
     override: typeof row.pref_state === "boolean" ? row.pref_state : null, rule: rules.get(ruleKey(String(row.kind), String(row.id))) ?? null })).map(mapAsset);
 }
 
@@ -170,7 +172,7 @@ export async function upsertOrgHarnessAsset(a: OrgHarnessAssetInput, ctx: WriteC
   const frontmatter = a.frontmatter ?? before?.frontmatter ?? {};
   const targetMembers = a.target_members === undefined ? (before?.target_members ?? null) : a.target_members;
   const contentHash = assetContentHash({ kind, harness, description, body, frontmatter });
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_harness_asset(id,kind,label,harness,description,summary,body,frontmatter,target_members,paired_hook_id,enabled,sort,version,content_hash,created_by,updated_at,updated_by)
        VALUES($1,$2,$3,$4,$5,$15,$6,$7::jsonb,$8::jsonb,$9,$10,$11,1,$12,$13,now(),$14)
      ON CONFLICT (tenant_id, id) DO UPDATE SET
@@ -208,7 +210,7 @@ export async function listAssetVersionMarks(id: string): Promise<{ version: numb
 export async function removeOrgHarnessAsset(id: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getOrgHarnessAsset(id);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_harness_asset WHERE id=$1`, [id]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_harness_asset WHERE id=$1`, [id]);
   await audit("org_harness_asset", id, "delete", before, null, ctx.actor, ctx.source, ctx);
 }
 
@@ -232,7 +234,7 @@ export async function setHarnessAssetRiskBlock(block: boolean, ctx: WriteCtx = {
   const r = await itemsPool.query(`SELECT block_risky_harness_assets FROM org_runtime_config WHERE id=1`);
   const before = r.rows[0]?.block_risky_harness_assets === true;
   if (before === block) return false;
-  await itemsPool.query(`UPDATE org_runtime_config SET block_risky_harness_assets=$1 WHERE id=1`, [block]);
+  await dataStores.agents(itemsPool).query(`UPDATE org_runtime_config SET block_risky_harness_assets=$1 WHERE id=1`, [block]);
   await audit("org_runtime_config", "1", "block_risky_harness_assets", before, block, ctx.actor, ctx.source, ctx);
   return true;
 }
@@ -288,7 +290,7 @@ export async function listAssetPrefs(filter: { target_kind?: AssetPrefKind; ref_
 
 export async function setAssetPref(target_kind: AssetPrefKind, ref_id: string, member_id: string, state: boolean, ctx: WriteCtx = {}): Promise<OrgAssetPref> {
   const before = await getAssetPref(target_kind, ref_id, member_id);
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_asset_pref(target_kind, ref_id, member_id, state, updated_at, updated_by)
        VALUES($1,$2,$3,$4,now(),$5)
      ON CONFLICT (tenant_id, target_kind, ref_id, member_id) DO UPDATE SET
@@ -304,7 +306,7 @@ export async function setAssetPref(target_kind: AssetPrefKind, ref_id: string, m
 export async function clearAssetPref(target_kind: AssetPrefKind, ref_id: string, member_id: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getAssetPref(target_kind, ref_id, member_id);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_asset_pref WHERE target_kind=$1 AND ref_id=$2 AND member_id=$3`, [target_kind, ref_id, member_id]);
+  await dataStores.agents(itemsPool).query(`DELETE FROM org_asset_pref WHERE target_kind=$1 AND ref_id=$2 AND member_id=$3`, [target_kind, ref_id, member_id]);
   await audit("org_asset_pref", `${target_kind}:${ref_id}:${member_id}`, "delete", before, null, ctx.actor, ctx.source, ctx);
 }
 
@@ -313,7 +315,7 @@ export async function clearAssetPref(target_kind: AssetPrefKind, ref_id: string,
 //  누가 누구의 예외를 언제 지웠는지). select-후-행별-delete 로 짜면 그 사이 멤버가 me_asset_pref 로 새로 만든
 //  오버라이드가 스냅샷에 없어 조용히 살아남는다(TOCTOU) — '전원이 정책을 따른다'는 이 연산의 약속이 깨진다.
 export async function clearAssetPrefs(target_kind: AssetPrefKind, ref_id: string, ctx: WriteCtx = {}): Promise<number> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_asset_pref WHERE target_kind=$1 AND ref_id=$2 RETURNING ${PREF_COLS}`, [target_kind, ref_id]);
   for (const row of r.rows) {
     const before = mapPref(row);

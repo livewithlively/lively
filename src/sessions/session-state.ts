@@ -17,9 +17,12 @@
 //  남겼다(하루 9천 줄 — 실 오류를 가렸다). 노드 세션의 정본 행은 게이트웨이가 create 릴레이 직후 쓴다
 //  (terminal/node-session-state.ts). 노드가 이 표를 읽지 않아도 되는 이유: 노드는 자기 tmux(@box_*)로 충분하고,
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
+import { dataStores } from "../db/data-stores.js";
 import { changedRowsCache } from "../db/changed-rows.js";
 import { boundTenantId, itemsPool, withTx, type Db } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
+import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
+import { HttpError } from "../http-error.js";
 import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
 import { type LabelSource } from "./session-label-source.js";
 // 노드 에이전트 프로세스 판별자 — #2599 T2 이후 실행 토폴로지가 그 판정의 단일 출처다(자리마다 되묻지 않는다).
@@ -191,14 +194,14 @@ export function stopNoteOf(v: unknown): SessionStopNote | null {
 /** #4695 T5 — 하네스를 끄기 전에 쪽지를 남긴다(덮어쓴다). 행이 없으면 아무 일도 없다 — 반환은 «적었나». best-effort. */
 export async function setSessionStopNote(id: string, note: SessionStopNote): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query("UPDATE org_session_state SET stop_note=$2::jsonb, updated_at=now() WHERE id=$1", [id, JSON.stringify(note)]);
+  const r = await dataStores.agents(itemsPool).query("UPDATE org_session_state SET stop_note=$2::jsonb, updated_at=now() WHERE id=$1", [id, JSON.stringify(note)]);
   return (r.rowCount ?? 0) > 0;
 }
 
 /** #4695 T5 — 쪽지를 지운다(다음 턴이 돌기 시작했다 — 쪽지는 지난 일이다). 쪽지가 없는 행은 안 건드린다. */
 export async function clearSessionStopNote(id: string): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query("UPDATE org_session_state SET stop_note=NULL WHERE id=$1 AND stop_note IS NOT NULL", [id]);
+  const r = await dataStores.agents(itemsPool).query("UPDATE org_session_state SET stop_note=NULL WHERE id=$1 AND stop_note IS NOT NULL", [id]);
   return (r.rowCount ?? 0) > 0;
 }
 
@@ -209,7 +212,7 @@ export async function clearSessionStopNote(id: string): Promise<boolean> {
 //  파일 위치가 바뀔 수 있다 — /clear·resume 은 uuid 자체가 바뀌므로 어차피 새 보고). 검증(뿌리 안인지)은 읽는 쪽(locate.ts)이 한다 —
 //  저장은 문자열일 뿐이고, 읽을 때 소유자·하네스 기준으로 걸러야 뜻이 있다.
 export async function setClaudeSessionId(id: string, claudeUuid: string, owner: string, transcriptPath?: string | null): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     "UPDATE org_session_state SET claude_session_id=$2, transcript_path=COALESCE($4, transcript_path), updated_at=now() WHERE id=$1 AND owner=$3",
     [id, claudeUuid, owner, transcriptPath ?? null],
   );
@@ -237,7 +240,7 @@ const NODE_MAP_UPSERT = `INSERT INTO org_node_session_map(box_id, node_id, conv_
 export async function setNodeSessionMap(
   boxId: string, nodeId: string, convUuid: string, owner: string, transcriptPath?: string | null,
 ): Promise<boolean> {
-  const r = await itemsPool.query(NODE_MAP_UPSERT, [boxId, nodeId, convUuid, owner, transcriptPath ?? null]);
+  const r = await dataStores.runtime(itemsPool).query(NODE_MAP_UPSERT, [boxId, nodeId, convUuid, owner, transcriptPath ?? null]);
   const ok = (r.rowCount ?? 0) > 0;
   if (ok) await recordSessionConv(boxId, convUuid, owner, transcriptPath ?? null, nodeId).catch(() => false);   // #2233 사슬
   return ok;
@@ -273,12 +276,12 @@ export async function recordSessionConv(
   const memoKey = `${boxId}|${convUuid}|${owner}`;
   const seen = convMemo.get(memoKey);
   if (seen && Date.now() - seen < CONV_MEMO_MS) return true;
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_conv(box_id, conv_uuid, transcript_path, owner, node_id)
      VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
     [boxId, convUuid, transcriptPath ?? null, owner, nodeId ?? null],
   );
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_conv SET last_seen=now(),
        transcript_path=COALESCE($3, transcript_path), node_id=COALESCE($5, node_id)
      WHERE box_id=$1 AND conv_uuid=$2 AND owner=$4`,
@@ -300,7 +303,7 @@ export async function recordSessionConv(
  */
 export async function recordConvContinuation(boxId: string, convUuid: string, prevUuid: string, owner: string): Promise<boolean> {
   if (!boxId || !convUuid || !prevUuid || !owner || convUuid === prevUuid) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_conv c SET continues = $3
       WHERE c.box_id = $1 AND c.conv_uuid = $2 AND c.owner = $4 AND c.continues IS DISTINCT FROM $3
         AND (EXISTS (SELECT 1 FROM org_session_conv p WHERE p.conv_uuid = $3 AND p.owner = $4)
@@ -366,24 +369,26 @@ export async function switchedFromFiles(convId: string, owner: string): Promise<
 export async function switchSessionAi(id: string, owner: string, to: {
   harness: string; flags: Record<string, string>; convId: string; transcriptPath: string; nodeId: string | null; whole: boolean;
   prev: { convId: string; transcriptPath: string | null };
+  confirmCopy?: (db: Db) => Promise<void>;
 }): Promise<boolean> {
   if (onNode()) return false;
   const ok = await withTx(async (db) => {
-    const r = await db.query(
+    await to.confirmCopy?.(db);
+    const r = await dataStores.agents(db).query(
       `UPDATE org_session_state SET harness=$3, flags=$4::jsonb, claude_session_id=$5, transcript_path=$6, updated_at=now()
         WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
       [id, owner, to.harness, JSON.stringify(to.flags), to.convId, to.transcriptPath],
     );
     if (!(r.rowCount ?? 0)) return false;
-    await db.query(
+    await dataStores.agents(db).query(
       `INSERT INTO org_session_conv(box_id, conv_uuid, transcript_path, owner, node_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
       [id, to.prev.convId, to.prev.transcriptPath, owner, to.nodeId],
     );
-    await db.query(
+    await dataStores.agents(db).query(
       `INSERT INTO org_session_conv(box_id, conv_uuid, transcript_path, owner, node_id, continues, whole, first_seen) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())`,
       [id, to.convId, to.transcriptPath, owner, to.nodeId, to.prev.convId, to.whole],
     );
-    if (to.nodeId) await db.query(NODE_MAP_UPSERT, [id, to.nodeId, to.convId, owner, to.transcriptPath]);
+    if (to.nodeId) await dataStores.runtime(db).query(NODE_MAP_UPSERT, [id, to.nodeId, to.convId, owner, to.transcriptPath]);
     return true;
   });
   if (ok) invalidateDisplayRead();
@@ -427,7 +432,7 @@ export async function convsTakenByOtherSession(id: string, convUuids: string[]):
 //  사이드바 세션 행 둘째 줄의 정본. owner-gate 는 setClaudeSessionId 와 같은 이유(남의 세션 오염 차단). last-write-wins.
 //  박스·노드 세션 모두 같은 행(#1791) — 노드로 릴레이하지 않는다(소비자가 중앙 목록뿐이라 중앙이 정본).
 export async function setLastPrompt(id: string, prompt: string, owner: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     "UPDATE org_session_state SET last_prompt=$2, last_prompt_at=now(), updated_at=now() WHERE id=$1 AND owner=$3",
     [id, prompt, owner],
   );
@@ -439,7 +444,7 @@ export async function setLastPrompt(id: string, prompt: string, owner: string): 
 //  box 소유자일 때만) + 레코드 존재 시에만 UPDATE(INSERT 안 함). 재부팅·강제kill·reaper 는 훅이 못 떠서 안 찍히고(중단됨),
 //  이건 사용자가 명시적으로 나간 것만 찍힌다(→ 복원목록에서 '종료됨'으로 구분). 반환 rowCount>0 = 찍힘. best-effort(실패 무해).
 export async function markSessionExited(id: string, owner: string, reason: string, db: Db = itemsPool): Promise<boolean> {
-  const r = await db.query(
+  const r = await dataStores.agents(db).query(
     "UPDATE org_session_state SET exited_at=now(), exit_reason=$3, updated_at=now() WHERE id=$1 AND owner=$2",
     [id, owner, reason || null],
   );
@@ -457,7 +462,7 @@ export async function markSessionExited(id: string, owner: string, reason: strin
  * 반환 false = 레코드 없음 또는 이미 사용자 종료로 찍힘(둘 다 정상 — 라벨을 안 붙일 뿐).
  */
 export async function markSessionOomKilled(id: string): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     "UPDATE org_session_state SET exit_reason='oom', updated_at=now() WHERE id=$1 AND exited_at IS NULL",
     [id],
   );
@@ -490,7 +495,7 @@ export async function markSessionEnded(id: string, e: SessionEndInput, guard: { 
   if (guard.t0 !== undefined) { vals.push(Math.floor(guard.t0) + END_REPORT_CLOCK_SLACK_SEC); where += ` AND COALESCE(created, 0) <= $${vals.length}`; }
   if (guard.created !== undefined) { vals.push(Math.floor(guard.created)); where += ` AND COALESCE(created, 0) = $${vals.length}`; }
   // 런처 보고 뒤에 오는 정상 종료 훅도 같은 실행인지 확인할 수 있게 번호를 남긴다.
-  const r = await db.query(`UPDATE org_session_state
+  const r = await dataStores.agents(db).query(`UPDATE org_session_state
       SET end_note=$2::jsonb || jsonb_strip_nulls(jsonb_build_object(
         'reportId',end_note->'reportId','reportShared',end_note->'reportShared')), updated_at=now()
       WHERE ${where}`, vals);
@@ -503,7 +508,7 @@ export async function markSessionEnded(id: string, e: SessionEndInput, guard: { 
  */
 export async function revertSessionEnded(id: string, why: string, atSec: number): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET end_note = jsonb_strip_nulls(jsonb_build_object(
         'v', 1, 'reportId',end_note->'reportId','reportShared',end_note->'reportShared')), updated_at=now()
       WHERE id=$1 AND end_note->>'why' = $2 AND end_note->>'at' = $3`,
@@ -530,7 +535,7 @@ export async function sessionEndForRestore(id: string): Promise<SavedEnd | null 
  */
 export async function restoreSessionEndNote(id: string, prev: SavedEnd | null): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET end_note=$2::jsonb, updated_at=now() WHERE id=$1 AND (end_note IS NULL OR end_note->>'why' IS NULL)`,
     [id, prev ? JSON.stringify(prev) : null],
   );
@@ -543,7 +548,7 @@ export async function restoreSessionEndNote(id: string, prev: SavedEnd | null): 
  */
 export async function markSessionEndSeen(id: string): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET end_note = end_note || '{"seen":true}'::jsonb, updated_at=now()
       WHERE id=$1 AND end_note->>'why' IS NOT NULL AND end_note->>'seen' = 'false'`,
     [id],
@@ -557,7 +562,7 @@ export async function markSessionEndSeen(id: string): Promise<boolean> {
  */
 export async function markSessionLastRunState(id: string, s: SessionLastRunState): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     "UPDATE org_session_state SET last_run_state=$2::jsonb, updated_at=now() WHERE id=$1",
     [id, JSON.stringify({ at: Math.floor(s.at), run: s.run })],
   );
@@ -578,7 +583,7 @@ export async function markSessionLastRunState(id: string, s: SessionLastRunState
  */
 export async function reviveSessionState(id: string, owner: string): Promise<boolean> {
   if (onNode()) return false;   // 노드엔 DB 가 없다(같은 id 복원은 게이트웨이 박스 갈래뿐이다)
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET exited_at=NULL, exit_reason=NULL, discovered=false, updated_at=now()
       WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
     [id, owner],
@@ -602,9 +607,36 @@ export async function getSessionState(id: string): Promise<SessionState | undefi
   return r.rows[0] ? rowToState(r.rows[0]) : undefined;
 }
 
+// 입력을 받거나 담당을 바꿀 때 한쪽이 먼저 시작했으면 같은 대화의 다른 쪽에서 결과를 재확인한다.
+const promptWorkspace = () => boundTenantId() ?? SINGLE_TENANT_ID; // 실행 설정(session-asset-access.ts)과 같은 기준
+const promptKey = (session: string) => JSON.stringify(["prompt", promptWorkspace(), session]);
+
+export const reopenForAgent = () => new HttpError(409,
+  "담당이 바뀌었습니다. 이 대화를 보관한 뒤 지난 세션에서 이어서 열고 다시 요청해 주세요.");
+
+/** 노드 직접 전송은 큐에 흔적이 남지 않는다. 접수 중이면 끝나길 기다렸다가 담당을 바꾸지 않는다. */
+export async function tryLockPromptChange(db: Db, session: string): Promise<boolean> {
+  const { rows } = await db.query("SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired", [promptKey(session)]);
+  return rows[0]?.acquired === true;
+}
+
+/** 앞선 변경이 확정된 뒤 새 스냅샷으로 대기를 검사한다. 큐에 기록하거나 노드가 받을 때까지 잠금을 유지한다. */
+export function acceptPrompt<T>(session: string, accept: (db: Db) => Promise<T>): Promise<T> {
+  return withTx(async db => {
+    const { rows } = await db.query(`SELECT pg_advisory_xact_lock(hashtextextended($1,0)),
+      to_regclass('org_session_assets') IS NOT NULL AS supported`, [promptKey(session)]);
+    if (rows[0]?.supported) {
+      const pending = await db.query(`SELECT 1 FROM org_session_assets WHERE tenant_id=$1 AND session_id=$2
+        AND applied->'agentHandoff' IS NOT NULL`, [promptWorkspace(), session]);
+      if (pending.rowCount) throw reopenForAgent();
+    }
+    return accept(db);
+  });
+}
+
 /** Explicit owner repair after checking creation evidence. Does not touch the process or its files. */
 export async function markSessionAuxiliary(id: string, owner: string, origin: SessionCreationOrigin): Promise<boolean> {
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET kind='auxiliary', creation_origin=$3::jsonb, updated_at=now()
      WHERE id=$1 AND owner=$2 AND (kind IS NULL OR kind='human') AND harness='shell'
        AND app_id IS NULL AND creation_origin IS NULL AND superseded_by IS NULL`,
@@ -623,7 +655,7 @@ export async function markSessionAuxiliary(id: string, owner: string, origin: Se
  */
 export async function insertDiscoveredSessionState(s: SessionStateInput): Promise<boolean> {
   if (onNode()) return false;   // 노드엔 DB 가 없다(upsertSessionState 와 같은 규약)
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_state(id, owner, label, harness, dir, root_key, subpath, flags, auto_approve, invites,
        project_id, project_src, read_only, incognito, write_vis, restrict_read, created, last_busy, node_id, app_id,
        discovered, last_seen, updated_at)
@@ -660,11 +692,11 @@ export async function clearSelfNodeSessionRows(
 ): Promise<{ deleted: number; cleared: number }> {
   if (onNode()) return { deleted: 0, cleared: 0 };
   const live = [...liveIds];
-  const del = await itemsPool.query(
+  const del = await dataStores.agents(itemsPool).query(
     `DELETE FROM org_session_state
       WHERE node_id=$1 AND discovered=true AND root_key IS NULL AND NOT (id = ANY($2::text[]))`,
     [nodeId, live]);
-  const upd = await itemsPool.query(
+  const upd = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET node_id=NULL, updated_at=now() WHERE node_id=$1`, [nodeId]);
   return { deleted: del.rowCount ?? 0, cleared: upd.rowCount ?? 0 };
 }
@@ -818,7 +850,7 @@ export async function listSessionLedgerRows(): Promise<SessionLedgerRow[]> {
  */
 async function syncPrivateInviteMembers(sessionId: string): Promise<void> {
   //  «비공개» 조건을 인자로 받는다 — 아래 롤 창 폴백이 초안만 보는 조건으로 한 번 더 돌린다.
-  const run = (privateCond: string) => itemsPool.query(
+  const run = (privateCond: string) => dataStores.projects(itemsPool).query(
     `INSERT INTO project_member(project_id, member_id, role, sort, added_at)
      SELECT p.id, inv.member_id, 'member', 100 + inv.ord::int, now()
        FROM org_session_state s
@@ -851,7 +883,7 @@ async function syncPrivateInviteMembers(sessionId: string): Promise<void> {
 //  ⚠ best-effort 로 호출된다(createSession 이 실패를 삼킴) — DB 가 죽어도 세션 생성 자체는 진행돼야 한다.
 export async function upsertSessionState(s: SessionStateInput): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다. 노드 세션의 행은 게이트웨이가 릴레이 직후 쓴다(헤더).
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_session_state(id, owner, label, harness, dir, root_key, subpath, flags, auto_approve, invites, project_id, project_src, read_only, incognito, write_vis, restrict_read, created, last_busy, node_id, app_id, label_source, kind, end_note, creation_origin, last_seen, updated_at)
      VALUES($1,$2,$3,COALESCE($4,'claude'),$5,$6,$7,COALESCE($8,'{}')::jsonb,COALESCE($9,false),COALESCE($10,'[]')::jsonb,$11,$12,COALESCE($13,false),COALESCE($14,false),$15,COALESCE($16,false),$17,$18,$19,$20,$21,COALESCE($22,'human'),
        -- 자체 호스팅처럼 정상 종료 훅만 있는 실행은 내부 번호만 저장한다. v가 없으면 고장 판정 대상이 아니다.
@@ -920,7 +952,7 @@ export async function updateSessionStateMeta(id: string, patch: { label?: string
   if (patch.flags !== undefined) { vals.push(JSON.stringify(patch.flags)); sets.push(`flags=$${vals.length}::jsonb`); }
   if (!sets.length) return;
   sets.push("updated_at=now()");
-  await itemsPool.query(`UPDATE org_session_state SET ${sets.join(", ")} WHERE id=$1`, vals);
+  await dataStores.agents(itemsPool).query(`UPDATE org_session_state SET ${sets.join(", ")} WHERE id=$1`, vals);
   // #5522 — 초대가 바뀌었거나 프로젝트에 붙었으면, 그 프로젝트가 초안일 때 초대받은 사람을 팀원으로 맞춘다.
   invalidateDisplayRead();
   if ((patch.invites !== undefined && patch.invites.length > 0) || patch.project_id) await syncPrivateInviteMembers(id);
@@ -932,7 +964,7 @@ export async function saveStoredSessionInvites(
   row: Pick<SessionState, "id" | "node_id" | "invites">, owner: string, invites: string[], label?: string,
 ): Promise<boolean> {
   if (onNode() || !owner) return false;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET invites=$5::jsonb, updated_at=now(),
         label=COALESCE($6::text, label),
         label_source=CASE WHEN $6::text IS NULL THEN label_source ELSE 'human' END
@@ -958,7 +990,7 @@ export async function claimSessionLabel(id: string, label: string, source: Label
   if (onNode()) return false;   // #1791 — 노드엔 DB 가 없다. 걸쇠는 게이트웨이가 쥔다(노드는 tmux 반영만).
   const RANK = "CASE $4 WHEN 'human' THEN 4 WHEN 'agent' THEN 3 WHEN 'rule' THEN 2 ELSE 1 END";
   const CUR = "CASE COALESCE(label_source,'rule') WHEN 'human' THEN 4 WHEN 'agent' THEN 3 WHEN 'rule' THEN 2 ELSE 1 END";
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state SET label=$2, label_source=$3, updated_at=now()
       WHERE id=$1 AND owner=$5 AND ($3='human' OR ${RANK} > ${CUR})`,
     [id, label, source, source, owner],
@@ -971,7 +1003,7 @@ export async function claimSessionLabel(id: string, label: string, source: Label
 //  restorable 카드의 '마지막 작업' 표시가 정확하도록. 레코드 없으면 no-op(비치명). last_seen 도 함께(라이브 관측).
 export async function touchSessionBusy(id: string, lastBusy: number): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션의 last_busy 는 상태 push 로 게이트웨이가 알고 있다 → mirrorSessionsBusy)
-  await itemsPool.query("UPDATE org_session_state SET last_busy=$2, last_seen=now(), updated_at=now() WHERE id=$1", [id, lastBusy]);
+  await dataStores.agents(itemsPool).query("UPDATE org_session_state SET last_busy=$2, last_seen=now(), updated_at=now() WHERE id=$1", [id, lastBusy]);
 }
 
 /** #5577 — 노드 세션의 활동 시각(상태 push 의 lastActive, epoch 초)을 한 번에 DB 에 적는다(node-session-state.ts mirrorNodeBusy 가 부른다).
@@ -979,7 +1011,7 @@ export async function touchSessionBusy(id: string, lastBusy: number): Promise<vo
  *  ⚠ **더 늦은 값이 이미 있으면 덮지 않는다**(조건) — 늦게 도착한 옛 push 가 시각을 과거로 되돌리지 않게. 행을 새로 만들지 않는다. */
 export async function mirrorSessionsBusy(rows: ReadonlyArray<{ id: string; sec: number }>): Promise<number> {
   if (onNode() || !rows.length) return 0;
-  const r = await itemsPool.query(
+  const r = await dataStores.agents(itemsPool).query(
     `UPDATE org_session_state s SET last_busy = v.b, updated_at = now()
        FROM unnest($1::text[], $2::bigint[]) AS v(id, b)
       WHERE s.id = v.id AND COALESCE(s.last_busy, 0) < v.b`,
@@ -996,7 +1028,7 @@ export async function mirrorSessionsBusy(rows: ReadonlyArray<{ id: string; sec: 
 export async function markSessionSuperseded(id: string, newId: string): Promise<boolean> {
   if (onNode()) return false;   // #1791 — 노드엔 DB 가 없다(복원은 게이트웨이가 하므로 노드에선 안 불린다)
   if (!id || !newId || id === newId) return false;   // 자기 자신을 가리키면 이정표가 아니라 무한고리다
-  const r = await itemsPool.query("UPDATE org_session_state SET superseded_by=$2, updated_at=now() WHERE id=$1", [id, newId]);
+  const r = await dataStores.agents(itemsPool).query("UPDATE org_session_state SET superseded_by=$2, updated_at=now() WHERE id=$1", [id, newId]);
   invalidateDisplayRead();
   return (r.rowCount ?? 0) > 0;
 }
@@ -1109,6 +1141,6 @@ export async function retiredSessionIds(ids: string[]): Promise<Set<string>> {
 // desired-state 삭제 — 사용자가 **명시적으로 kill** 한 세션만(복원 안 함). reaper 회수는 보존(restorable) 하므로 호출 안 함.
 export async function deleteSessionState(id: string, db: Db = itemsPool): Promise<void> {
   if (onNode()) return;   // #1791 — 노드엔 DB 가 없다(노드 세션 kill 은 게이트웨이 DELETE 라우트가 행을 지운다)
-  await db.query("DELETE FROM org_session_state WHERE id=$1", [id]);
+  await dataStores.agents(db).query("DELETE FROM org_session_state WHERE id=$1", [id]);
   invalidateDisplayRead();
 }

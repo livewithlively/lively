@@ -56,7 +56,7 @@ async function renderLearnTour(view) {
     isGuideTourDone() ? el('p', { class: 'admin-hint', text: '✓ 세 섹션을 모두 봤어요 — 언제든 다시 볼 수 있어요.' }) : null,
     el('div', { class: 'step-cta' },
       el('button', { class: 'btn btn-primary', glyph: '▶ 처음부터 쭉 보기 (약 3분)', onclick: () => startGuideTour() })),
-    el('p', { class: 'admin-hint', style: 'margin:6px 0 0', text: '프로젝트 → 도메인 맵 → WIKI 순서로 진행돼요.' }));
+    el('p', { class: 'admin-hint', style: 'margin:6px 0 0', text: '프로젝트 → 도메인 맵 → 지식 순서로 진행돼요.' }));
 
   // 섹션 한 줄(#780) — 골라 들어가는 게 주 동선이라 진입 버튼을 각 줄에 두고, 본 섹션은 ✓ 로 표시한다.
   //  pathStep 과 같은 시각 언어(번호·제목·설명). §0.5 채색 예산: 채운 파란 버튼은 위 '처음부터 쭉 보기' 하나뿐.
@@ -73,7 +73,7 @@ async function renderLearnTour(view) {
   const courseDefs = [
     { key: 'projects', nav: 'projects2', title: '프로젝트 — 일의 흐름', desc: '회사의 일이 어디서 어떻게 진행되는지: 보드와 리스트, 프로젝트 상세, 그리고 AI에게 전달하는 \'필요지식\'.' },
     { key: 'domainmap', nav: 'context', title: '도메인 맵 — 코드의 구조', desc: '제품 코드가 어떤 도메인 단위로 나뉘어 있는지, 하려던 것(should)과 실제(is)의 대조.' },
-    { key: 'wiki', nav: 'knowledge', title: 'WIKI — AI가 읽는 지식', desc: '회사 지식이 어떻게 분류·검색되는지, 지식 한 덩어리와 핀(인덱스)의 의미.' },
+    { key: 'wiki', nav: 'knowledge', title: '지식 — AI가 읽는 문서', desc: '회사 지식이 어떻게 분류·검색되는지, 지식 한 덩어리와 핀(인덱스)의 의미.' },
   ].filter((c) => navOn(c.nav));
   const courses = courseDefs.length ? el('div', { class: 'card' },
     el('div', { class: 'card-head' }, el('h2', { text: '섹션만 골라 보기' })),
@@ -310,7 +310,7 @@ function localGuideNodes(gw, slot, data, opts?: any) {
     el('p', { class: 'guide-lead', text: '설치가 끝나면 평소처럼 Claude Code 를 켜서 일하면 됩니다. 어느 폴더에서 켜든 회사 공통 맥락·규칙이 자동으로 함께 들어가요. 매번 회사 사정을 설명하지 않아도 됩니다.' }),
     el('p', { class: 'admin-hint' }, '내 컴퓨터에서 켜든 웹에서 켜든 같은 회사 맥락을 씁니다 — 웹에서 열고 싶으면 ',
       el('a', { href: '#/dashboard', text: '홈' }), '의 「내 AI 세션」에서 ', el('b', { text: '+ 새 세션' }), '을 누르세요. 회사에 어떤 맥락이 쌓여 있는지는 ',
-      el('a', { href: '#/knowledge', text: 'WIKI' }), '에서 볼 수 있어요.'),
+      el('a', { href: '#/knowledge', text: '지식' }), '에서 볼 수 있어요.'),
     el('p', { class: 'admin-hint' }, '예전에 쓰던 AI 환경(작업 메모·직접 만든 스킬 등)이 있다면 ',
       el('a', { href: '#/start/migrate', say: '[예전 환경 가져오기]' }), ' — 켜서 ',
       el('code', { class: 'md-code', text: '온보딩 도와줘' }), ' 라고 말하면(또는 ',

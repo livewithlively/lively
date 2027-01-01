@@ -3,6 +3,26 @@ import test from "node:test";
 import { dutyOptions, triggerOptions, applyWorkSettings, carryChosen, selectedTools, workModelIssue } from "./work-settings.js";
 import { PLAIN_SETUP } from "./contract.js";
 
+test("업무에서 선택한 실행 위치와 묶음, 결과 수신자, 호출에서 줄인 메모리 상한을 실제 설정과 거는 제한에 담는다", () => {
+  const duty=dutyOptions.parse({node:"node:office",groupBy:"duty",resultTarget:"sponsor"});
+  const work=applyWorkSettings({...PLAIN_SETUP,builtin:true},"daily",duty);
+  assert.equal(work.setup.node,"office");
+  assert.equal(work.effective.values.node,"office");
+  assert.equal(work.effective.sources.node,"duty");
+  const call=triggerOptions.parse({groupBy:"request",resultTarget:"record",resources:{memoryMb:512}});
+  const narrowed=applyWorkSettings(PLAIN_SETUP,"daily",{groupBy:"duty",resultTarget:"sponsor",resources:{memoryMb:1024}},20,call);
+  assert.equal(narrowed.setup.memoryMb,512);
+  assert.equal(narrowed.scope.memoryMb,512);
+  assert.equal(narrowed.effective.values.groupBy,"request");
+  assert.equal(narrowed.effective.values.resultTarget,"record");
+  assert.throws(()=>applyWorkSettings(PLAIN_SETUP,"daily",{resources:{memoryMb:256}},20,call));
+  assert.throws(()=>triggerOptions.parse({node:"node:office"}));
+  assert.throws(()=>dutyOptions.parse({resources:{cpu:2}}));
+  assert.throws(()=>dutyOptions.parse({resultTarget:"outside"}));
+  assert.throws(()=>dutyOptions.parse({node:"node:../wrong"}));
+  assert.match(workModelIssue(applyWorkSettings(PLAIN_SETUP,"daily",{...duty,resources:{memoryMb:512}})) ?? "",/메모리/);
+});
+
 test("실행기가 허용하지 않는 코덱스 모델 이름은 에이전트 기본값과 업무 지정 모두에서 같은 이유로 거절한다", () => {
   for (const model of ["GPT-5.4", "gpt-5[1m]", "gpt-5.X", "gpt-", "gpt-"+"a".repeat(60)]) {
     const inherited=workModelIssue(applyWorkSettings({...PLAIN_SETUP,model},"job"));

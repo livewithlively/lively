@@ -19,7 +19,7 @@ import { agentNamingOpen } from "../sessions/session-label-source.js";   // #555
 import { nodeOfSession, nodeRpc } from "../node/registry.js";
 import { translateNodeRpcError } from "../node/rpc-error.js";
 import { applySessionProject, type SessionProjectBind } from "./session-project.js";
-import { ensureAgentsMd } from "../v6/agents-md.js";
+import { ensureAgentsMd, fitAgentsMd } from "../v6/agents-md.js";
 import { projectStorage } from "../project/project-storage.js";
 import path from "node:path";
 import { getOpt } from "./tmux-exec.js";
@@ -156,6 +156,16 @@ export async function setSessionProject(
  *   (중앙 tmux 세션·프로젝트 폴더 공동 세션). 외부 실행 id(`codex-`·`claude-` 접두)는 구 이력이 있을 수 없어 제외한다.
  */
 async function adoptLegacyBinding(id: string, me: string): Promise<ExecutionSessionProject | null> {
+  const legacy = await legacyBinding(id, me);
+  if (!legacy) return null;
+  const { state, projectId } = legacy;
+  return await adoptLegacyExecutionSession({
+    id, owner: me, harness: state?.harness ?? null, nodeId: state?.node_id ?? null, projectId,
+  }).catch(() => null);
+}
+
+/** 위 소속을 찾기만 한다. 세션을 여는 중에는 여는 쪽이 곧 소속을 쓰므로 먼저 쓰지 않는다. */
+async function legacyBinding(id: string, me: string) {
   if (isExternalExecutionSessionId(id)) return null;
   const state = await getSessionState(id).catch(() => undefined);
   const owns = state ? state.owner === me : await canAttach(id, me).catch(() => false);
@@ -166,10 +176,7 @@ async function adoptLegacyBinding(id: string, me: string): Promise<ExecutionSess
   //  #4135 — 사슬에 없으면 desired-state 행의 project_id(게이트웨이가 쓴 정본). 소속 행 없이 뜬 세션(복원 경로가 소속을 안 쓰던
   //   시절의 세션 등)이 첫 조회에서 스스로 낫는다 — 없는 프로젝트면 FK 로 실패해 null(종전과 같음).
   const projectId = legacyProjectToAdopt(legacy, state);
-  if (!projectId) return null;
-  return await adoptLegacyExecutionSession({
-    id, owner: me, harness: state?.harness ?? null, nodeId: state?.node_id ?? null, projectId,
-  }).catch(() => null);
+  return projectId ? { state, projectId } : null;
 }
 
 /** 동적 AGENTS 주입용 단일 조회. cwd를 전혀 받지 않으며 실행 세션 id와 DB current binding만 본다.
@@ -195,21 +202,78 @@ export interface SessionProjectContext {
   name?: string; content?: string;
   /** 프로젝트가 없어도 대화에 배정된 역할은 세션 소유자에게 전달한다. */
   agent_context?: string;
+  /** 실제로 역할에 들어간 고정 기억만 표시한다. 훅에서 역할이 잘리면 이 값을 쓰지 않는다. */
+  agent_pins?: { length: number; receipts: string[] };
   run_guide?: { revision: string; body: string };
 }
 
+/** 구성원이 자기 컴퓨터에서 직접 연 대화는 첫 지시를 처리하기 전에 안내를 묻고, 접수는 그 지시의 보고로 한다. 누구의 것으로도 적혀 있지 않으면 물은 사람의 일반 대화다. */
+const UNKNOWN_LOCAL = `UNION ALL SELECT 'conversation' WHERE NOT EXISTS (SELECT 1 FROM session_entry e WHERE e.tenant_id=${TENANT_DEFAULT_EXPR} AND e.session_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=${TENANT_DEFAULT_EXPR} AND x.id=$1)
+      AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=${TENANT_DEFAULT_EXPR} AND t.session_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=${TENANT_DEFAULT_EXPR} AND s.id=$1)`;
 /** 처음부터 미지정인 대화는 execution_session 없이 시작한다. 세션 시작 당시 확인한 본인의
- * 일반 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
-async function ownsUnboundConversation(id: string, owner: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT 1 FROM session_entry e
+ * 일반 대화, 앱이 연 대화, 상시 대화만 인정한다. 소속을 새로 쓰면 첫 지시의 프로젝트 승계와 직접 해제를 구별할 수 없다. */
+type Unbound = "conversation" | "app" | "schedule";
+async function unboundConversation(id: string, owner: string): Promise<Unbound | null> {
+  const r = await itemsPool.query(`SELECT e.purpose FROM session_entry e
     WHERE e.tenant_id=${TENANT_DEFAULT_EXPR} AND e.session_id=$1 AND e.owner=$2
-      AND e.source IN ('web','cli','local','project') AND e.purpose='conversation'
-      AND e.app_id IS NULL AND e.continued_by IS NULL
+      AND ((e.source IN ('web','cli','local','project') AND e.purpose='conversation' AND e.app_id IS NULL)
+        OR (e.source='app_call' AND e.purpose='app' AND e.app_id IS NOT NULL)
+        OR (e.source='schedule' AND e.purpose='schedule' AND e.app_id IS NULL))
+      AND e.continued_by IS NULL
       AND NOT EXISTS (SELECT 1 FROM execution_session x WHERE x.tenant_id=e.tenant_id AND x.id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_task t WHERE t.tenant_id=e.tenant_id AND t.session_id=e.session_id)
       AND NOT EXISTS (SELECT 1 FROM org_session_state s WHERE s.tenant_id=e.tenant_id AND s.id=e.session_id
-        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS NOT NULL))`, [id, owner]);
-  return r.rows.length === 1;
+        AND (s.owner IS DISTINCT FROM e.owner OR s.incognito OR s.read_only OR s.app_id IS DISTINCT FROM e.app_id))
+    ${isExternalExecutionSessionId(id) ? UNKNOWN_LOCAL : ""}`, [id, owner]);
+  return (r.rows[0]?.purpose as Unbound | undefined) ?? null;
+}
+
+const ownToken = (u: LivelyUser, id: string): boolean => !!u.userId && !u.appId && !u.appServer && u.toolCeiling == null &&
+  (!u.sessionCredential || u.sessionCredential.sessionId === id);
+
+/** 첫 요청의 훅이 이 대화에 담당 에이전트의 글을 싣는가. 아래 sessionProjectContext 가 싣는 조건과 같다.
+ *  싣는 대화면 시작 글과 예약문에는 넣지 않는다(역할이 한 번만 실린다). 조회만 하고 소속은 쓰지 않는다. */
+export async function hookCarriesAgent(id: string, me: string, harness: string, unbound = true): Promise<boolean> {
+  const { AGENT_TEXT_HOOK, readsHookText } = await import("../agent-runtime/session-asset-plan.js");
+  if (!readsHookText(harness)) return false;
+  if (await executionSessionProject(id, me) ?? await legacyBinding(id, me)) {
+    const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
+    if (!await sessionPurpose(id, me)) return false;   // 위탁은 실행기가 지시와 함께 보냈다
+  } else if (!unbound || !await unboundConversation(id, me)) return false;
+  const [{ sessionAgentHasText }, { sessionHasHook }] = await Promise.all([
+    import("../v6/record/session-agent.js"), import("../agent-runtime/session-assets.js"),
+  ]);
+  return await sessionAgentHasText(id, me) && await sessionHasHook(id, me, harness, AGENT_TEXT_HOOK);
+}
+
+/** 이 세션의 시작 글에서 기본 에이전트의 역할을 빼도 되는가 — 담당의 글이 첫 요청의 훅이나 위탁의 지시로 따로 간다. */
+export async function agentTextFollows(u: LivelyUser, id: string | null | undefined, harness: string): Promise<boolean> {
+  const me = idOf(u);
+  if (!me || !id || u.run || !SID_RE.test(id) || isExternalExecutionSessionId(id)) return false;
+  const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
+  if (await sessionPurpose(id, me) === null) {
+    const { sessionAgentOf } = await import("../v6/record/session-agent.js");
+    return await sessionAgentOf(id, me) !== null;
+  }
+  return hookCarriesAgent(id, me, harness, ownToken(u, id));
+}
+
+/** 라이블리가 띄우지 않은 대화는 첫 요청에야 소속이 정해진다. 그래서 시작 글에 기본 에이전트의 역할을 남겨 두고, 첫 요청에는 되풀이하지 않는다.
+ *  대화가 요약되면(refresh) 시작 글이 남아 있지 않으므로 역할까지 다시 싣는다. */
+async function startHasRole(id: string, me: string, refresh: boolean): Promise<boolean> {
+  if (refresh || !isExternalExecutionSessionId(id)) return false;
+  const [{ getRuntimeConfig }, { memberStartContext }] = await Promise.all([
+    import("../org/store/runtime-config.js"), import("../org/delivery/publish.js"),
+  ]);
+  if (!(await getRuntimeConfig()).hooks.session_preload) return false;
+  const start = await memberStartContext("", me);
+  if (start.full === start.base) return false;
+  // 대화를 시작한 뒤 기본 담당이 바뀌었으면 시작 글의 역할은 앞 담당의 것이다.
+  const [{ readDefaultAgent }, first] = await Promise.all([import("../v6/record/default-agent.js"),
+    itemsPool.query(`SELECT agent_key FROM session_run WHERE tenant_id=${TENANT_DEFAULT_EXPR} AND session_id=$1 AND owner=$2 ORDER BY id LIMIT 1`, [id, me])]);
+  return !first.rows.length || first.rows[0].agent_key === (await readDefaultAgent())?.key;
 }
 
 /** cwd·마커와 무관한 동적 프로젝트 문맥. nodeId 를 주면 그 노드에서의 폴더·동기화 모드까지 함께 답한다(#3787).
@@ -218,7 +282,7 @@ async function ownsUnboundConversation(id: string, owner: string): Promise<boole
  *   두 번째 턴부터 훅이 답을 못 받아 동기화가 첫 턴에만 도는 조용한 고장이 된다. */
 export async function sessionProjectContext(
   u: LivelyUser, id: string, knownRevisionRaw?: unknown, nodeIdRaw?: unknown, includeContent = true,
-  knownGuideRevision?: string,
+  knownGuideRevision?: string, refresh = false, room?: number,
 ): Promise<SessionProjectContext> {
   if (!SID_RE.test(id)) throw new HttpError(400, "세션 id 형식 오류");
   const me = idOf(u);
@@ -232,24 +296,48 @@ export async function sessionProjectContext(
   } : {
     found: false, changed: known !== 0, session_id: id, project_id: null, revision: 0, applied_revision: 0, binding_epoch: 0,
   };
+  /** most — 담당의 글이 쓸 수 있는 글자 수. */
+  const roleForSession = async (most = Infinity) => {
+    const { extraBudget, sessionAgentSection } = await import("../v6/record/session-agent.js");
+    const receipts:string[]=[];
+    const text = await sessionAgentSection(id,me,receipts,await startHasRole(id,me,refresh).catch(() => false),extraBudget(room),most);
+    if (text && receipts.length) base.agent_pins = { length: text.trim().length, receipts };
+    return text;
+  };
   let handled = !!u.run;
   if ((base.changed || !current) && includeContent && !handled && !u.appId && !u.appServer && u.toolCeiling == null) {
-    if (!current && (!u.userId || (u.sessionCredential && u.sessionCredential.sessionId !== id) ||
-      !await ownsUnboundConversation(id, me))) return base;
+    const unbound = current || !ownToken(u, id) ? null : await unboundConversation(id, me);
+    if (!current && !unbound) return base;
     const { readGuide } = await import("../agent-runtime/guide-store.js");
-    const { guideFor, joinGuide } = await import("../agent-runtime/guidance.js");
+    const { conversationGuide, readPreferences } = await import("../agent-runtime/conversation-settings.js");
     const { sessionPurpose } = await import("../agent-runtime/session-ledger.js");
-    const [guide, purpose] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : "conversation" as const]);
+    /** 안내문 뒤의 남은 자리에 담당의 글을 붙인다. */
+    const withRole: (...of: Parameters<typeof conversationGuide>) => Promise<ReturnType<typeof conversationGuide>> = async (of, purpose, saved) =>
+      conversationGuide(of, purpose, saved, await roleForSession(room == null ? Infinity : room - conversationGuide(of, purpose, saved).text.length - 2));
+    if (unbound === "schedule") {
+      // 상시 대화의 안내문은 예약문마다 함께 간다. 담당의 글만 여기서 한 번 싣는다.
+      const { defaultGuide } = await import("../agent-runtime/guidance.js");
+      const {revision,text} = await withRole(defaultGuide(false),"schedule",{revision:"0",values:{}});
+      if (revision !== knownGuideRevision) base.run_guide = {revision, body:text};
+      return base;
+    }
+    const [guide, purpose, preferences] = await Promise.all([readGuide(), current ? sessionPurpose(id,me) : unbound,
+      readPreferences(id, me)]);
     handled = purpose === null;
-    if (purpose && (base.changed || guide.revision !== knownGuideRevision)) {
-      base.run_guide = { revision: guide.revision, body: joinGuide(guideFor(guide, purpose)) };
+    if (purpose) {
+      // 소속이 정해지지 않은 세션은 별도 프로젝트 본문이 없다. 실제 소유자의 대화가
+      // 확인되면 역할도 같은 판에 넣어 기본 담당과 직접 지정한 담당의 전달 경로를 맞춘다.
+      const state=!current ? await getSessionState(id) : null;
+      const mine=state ? state.owner===me && !state.incognito && !state.read_only : !current && isExternalExecutionSessionId(id);
+      const {revision,text} = await (mine ? withRole : conversationGuide)(guide,purpose,preferences);
+      if (base.changed || revision !== knownGuideRevision) base.run_guide = {revision, body:text};
     }
   }
   if (!current) return base;
+  const rest = room == null ? Infinity : room - (base.run_guide ? base.run_guide.body.length + 2 : 0);   // 2 = 안내문 뒤의 빈 줄
   if (current.project_id == null) {
     if (handled || !includeContent || !base.changed) return base;
-    const { sessionAgentSection } = await import("../v6/record/session-agent.js");
-    const role = await sessionAgentSection(id, me);
+    const role = await roleForSession(rest);
     return role ? { ...base, agent_context: role } : base;
   }
   const project = await loadProject(current.project_id);
@@ -284,20 +372,43 @@ export async function sessionProjectContext(
   // 동기화 훅(content=0)은 폴더·모드만 필요하다 — AGENTS.md 는 최대 128KB 라 매 턴 실어 보내면 순수 낭비다.
   //  ⚠ changed 는 그대로 둔다: 주입 훅이 ACK 로 revision 을 올리는 축과 섞이면 안 된다(여기선 ACK 를 안 보낸다).
   if (!includeContent) return base;
+  const given = await projectText(u, id, me, project);
+  if (!given) throw new HttpError(503, "프로젝트 AGENTS.md를 준비하지 못했습니다");
+  //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
+  //   맥락 훅이 실을 수 있는 길이에는 한도가 있다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
+  //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
+  //  맡은 태스크는 그대로 싣는다. 담당의 글은 프로젝트의 글에 남겨 둘 자리를 뺀 만큼까지 싣고, 프로젝트의 글을 나머지에 맞춘다.
+  const agentMd = handled ? "" : await roleForSession(await given.roleRoom(rest)).catch(() => "");
+  const before = agentMd ? agentMd + ROLE_END : "";
+  return { ...base, name: project.name, content: before + await fitAgentsMd(project.id, given.content, given.left(rest) - before.length) + given.after };
+}
+
+/** 담당의 글과 프로젝트의 글을 가르는 줄. */
+const ROLE_END = "\n\n---\n\n";
+
+/** 이 대화에 싣는 프로젝트의 글과, 그 글에 자리를 남긴 뒤 담당의 글이 쓸 수 있는 글자 수. 아직 준비하지 못했으면 null. */
+async function projectText(u: LivelyUser, id: string, me: string, project: NonNullable<Awaited<ReturnType<typeof loadProject>>>) {
   const content = await projectAgentsMd(u, project);
-  if (content == null) throw new HttpError(503, "프로젝트 AGENTS.md를 준비하지 못했습니다");
+  if (content == null) return null;
   // #4084 — 이 세션이 맡은 태스크를 프로젝트 문맥 끝에 붙인다. 태스크에서 연 세션은 첫 주입에서 자기 태스크를 안다
   //  (이름짓기로 생긴 태스크는 session_rename 응답이 먼저 알려 준다). 조회 실패는 문맥 전달을 막지 않는다.
   const task = await sessionTaskOf(id, me).catch(() => null);
   //  순서 목록(#4135)이 있으면 차례까지 — 조회 실패는 한 줄짜리 절로 물러난다.
   const order = task && task.project_id === project.id ? await sessionTaskList(id, me).catch(() => []) : [];
   const section = task && task.project_id === project.id ? sessionTaskSection(task, order) : "";
-  //  #5827 4단계 — 이 세션에 이 사람이 붙인 에이전트가 있으면 그 에이전트의 맥락 글(맡은 역할 · 일하는 방식 · 피드백 · 기억 · 스킬)을 맨 앞에 둔다 —
-  //   맥락 훅은 앞 24KB 만 싣는다(AGENTS.md 는 128KB 까지) · 끝에 두면 큰 프로젝트에서 잘렸다(격리 리뷰 4단계 R1 F4).
-  //   붙이기 · 떼기가 리비전을 올리므로 바뀐 턴에 다시 실린다. 조회 실패는 문맥 전달을 막지 않는다.
-  const agentMd = handled ? "" : await import("../v6/record/session-agent.js").then((m) => m.sessionAgentSection(id, me)).catch(() => "");
-  const body = section ? `${content}\n\n${section}` : content;
-  return { ...base, name: project.name, content: agentMd ? `${agentMd}\n\n---\n\n${body}` : body };
+  const after = section ? `\n\n${section}` : "", left = (rest: number) => Math.max(0, rest - after.length);
+  return { content, after, left, roleRoom: async (rest: number) => {
+    const { roleRoom } = await import("../v6/record/session-agent.js");
+    return roleRoom(left(rest), content.length) - ROLE_END.length;
+  } };
+}
+
+/** 미리보기용 — 이 대화가 프로젝트에 속하면 남은 자리(rest)에서 담당의 글이 쓸 수 있는 글자 수. 속하지 않으면 null. 실제 전달과 같은 계산이다. */
+export async function sessionRoleRoom(u: LivelyUser, id: string, rest: number): Promise<number | null> {
+  const me = idOf(u), current = me ? await executionSessionProject(id, me) : null;
+  const project = current?.project_id == null ? null : await loadProject(current.project_id);
+  const given = project && me ? await projectText(u, id, me, project) : null;
+  return given ? given.roleRoom(rest) : null;
 }
 
 /** 훅이 동적 문맥(또는 detach 무효화)을 stdout에 넘긴 뒤 보내는 전달 확인. */

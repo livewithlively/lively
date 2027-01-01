@@ -27,8 +27,8 @@ export function trashExtraCounts(): TrashExtraCounts | null {
     void api('/api/ui/deleted/counts')
       .then((d: any) => {
         const num = (v: unknown): number => Math.max(0, Math.floor(Number(v)) || 0);
-        const next = { knowledge: num(d?.knowledge), project: num(d?.project), source: num(d?.source), files: num(d?.files) };
-        const changed = !val || val.knowledge !== next.knowledge || val.project !== next.project || val.source !== next.source || val.files !== next.files;
+        const next = { knowledge: num(d?.knowledge), category: num(d?.category), project: num(d?.project), source: num(d?.source), files: num(d?.files) };
+        const changed = !val || val.knowledge !== next.knowledge || val.category !== next.category || val.project !== next.project || val.source !== next.source || val.files !== next.files;
         val = next; at = Date.now(); failedAt = 0;
         if (changed) tell();
       })
@@ -40,7 +40,7 @@ export function trashExtraCounts(): TrashExtraCounts | null {
 
 /** 휴지통 화면이 제 목록으로 센 값 — 서버 개수보다 이게 먼저다(같은 화면의 두 숫자가 어긋나지 않게). */
 export function setTrashCounts(c: TrashExtraCounts): void {
-  const changed = !val || val.knowledge !== c.knowledge || val.project !== c.project || val.source !== c.source || val.files !== c.files;
+  const changed = !val || val.knowledge !== c.knowledge || val.category !== c.category || val.project !== c.project || val.source !== c.source || val.files !== c.files;
   val = { ...c }; at = Date.now(); failedAt = 0;
   if (changed) tell();
 }

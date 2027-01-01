@@ -1,7 +1,11 @@
 // v6 태스크 상세(클릭업형 모달) capability — 한 태스크의 태그·시간추적·체크리스트·의존성·댓글/활동피드.
-//  전부 REST 전용(웹 프로젝트 탭 모달이 소비), scope='memory'(조직 공유 작업 평면 — projects-v6 와 동일).
+//  웹의 프로젝트 탭과 세션 도구가 함께 소비, scope='memory'(조직 공유 작업 평면 — projects-v6 와 동일).
 //  데이터 접근/감사는 v6/task-detail-store 가 담당. 경로 prefix=/api/ui/v6/tasks|tags|projects.
 import { z } from "zod";
+import { capAllowed } from "./cap-permission.js";
+import { isAdmin } from "./principal.js";
+import { isHumanSurface } from "./record-identity.js";
+import { setTaskCompletionRule, taskForReview, taskResults } from "../apps/task-results.js";
 import { HttpError, parseId, clampPage } from "./rest-util.js";
 import { canSeeProjectRow } from "../v6/visibility.js";
 import { sessionsOfTasks } from "../v6/session-task.js";
@@ -389,6 +393,38 @@ const projectCommentsV6: Capability = {
   },
 };
 
+// 사람이 확인한 체크리스트가 이후 바뀌면 기존 실행이 과업을 닫지 못한다.
+const completionRuleV6: Capability = {
+  name: "task_completion_rule_v6",
+  title: "과업 완료 기준 변경",
+  description: "과업이나 프로젝트를 만든 사람과 관리자가 이 과업을 자동 완료할 조건을 확인합니다.",
+  scope: "memory", mutates: true,
+  input: { ...taskDetailV6Input, completion: z.enum(["review", "checklist"]) },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/v6/tasks/:id/completion-rule"],
+    parse: (req) => ({ id: parseId(req.params?.id), completion: body(req).completion }) }] },
+  handler: async (input: {id:number; completion:"review"|"checklist"}, user: LivelyUser, ctx?: CapabilityCtx) => {
+    if (user.run || !(await isHumanSurface(user,ctx))) throw new HttpError(403, "과업 화면에서 완료 기준을 직접 확인해 주세요.");
+    await assertTaskVisible(input.id, ctx);
+    return setTaskCompletionRule(input.id,input.completion,user,isAdmin(user));
+  },
+};
+
+const workResultsV6: Capability = {
+  name: "task_work_results_v6",
+  title: "과업 실행 결과와 완료 근거",
+  description: "공개 범위 안에서 과업에 연결한 업무의 처리 상태와 완료 기준 충족 여부를 봅니다. 실행 대화와 비공개 자료는 포함하지 않습니다.",
+  scope: "memory",
+  input: { ...taskDetailV6Input, page: z.number().int().positive().max(1000000).optional() },
+  expose: { mcp: true, rest: [{ method: "GET", paths: ["/api/ui/v6/tasks/:id/work-results"],
+    parse: (req) => ({ id: parseId(req.params?.id), page: req.query?.page != null ? Number(req.query.page) : undefined }) }] },
+  handler: async (input: {id:number; page?:number}, user: LivelyUser, ctx?: CapabilityCtx) => {
+    const row = await taskForReview(input.id,user,ctx?.viewer ?? user.userId);
+    const can_configure = !user.run && !ctx?.readOnly && capAllowed(user,completionRuleV6) &&
+      (row.owner === user.userId || row.creator === user.userId || isAdmin(user)) && await isHumanSurface(user,ctx);
+    return { completion: row.rule?.kind ?? "review", can_configure, ...await taskResults(input.id,input.page ?? 1) };
+  },
+};
+
 export const taskDetailV6Capabilities: Capability[] = [
-  taskDetailV6, tagListV6, taskTagsV6, tagUpdateV6, tagDeleteV6, taskTimeV6, taskChecklistV6, taskLinksV6, linkTargetsV6, taskCommentV6, commentReactionV6, projectCommentsV6,
+  taskDetailV6, workResultsV6, completionRuleV6, tagListV6, taskTagsV6, tagUpdateV6, tagDeleteV6, taskTimeV6, taskChecklistV6, taskLinksV6, linkTargetsV6, taskCommentV6, commentReactionV6, projectCommentsV6,
 ];

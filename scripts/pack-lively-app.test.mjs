@@ -132,7 +132,7 @@ test("기본 앱 «사용 가이드» 폴더를 id 만 바꿔 커스텀 앱으�
     return { moved: [index, location.hash, title()], folded, opened: !!secs[0]?.open && seen() > before + 50,
       appStyle: top && getComputedStyle(top).height, kitStyle: getComputedStyle(document.documentElement).getPropertyValue("--ink").trim() !== "" };
   });
-  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "위키"], folded: true, opened: true, appStyle: "52px", kitStyle: true, errors: [] });
+  assert.deepEqual(r, { moved: ["설명서", "#/learn/docs/wiki", "지식"], folded: true, opened: true, appStyle: "52px", kitStyle: true, errors: [] });
 });
 
 test("설치 파일에 만든 사람의 폴더 이름이 남지 않는다", async (t) => {

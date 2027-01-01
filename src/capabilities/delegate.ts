@@ -3,6 +3,7 @@
 //  결과 회수: delegate_status(요약 + 세션/디렉터리 참조) — 전문은 워크스페이스 .lively-task/<id>/ 에.
 //  알림: notify_session(tmux 세션 id, 보통 $TMUX 의 자기 세션)을 주면 시작/종결이 그 세션에 주입된다.
 import { z } from "zod";
+import { delegateOptions, type DelegateOptions } from "../agent-runtime/entry-settings.js";
 import { HttpError } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import { logger } from "../log.js";
@@ -32,6 +33,38 @@ const DEFAULT_WAIT_SEC = 120; // wait 모드 기본 — 대부분의 위탁이 �
 const uid = (user: any): string => String(user?.userId || user?.email || "");
 const isAdmin = (user: any): boolean => Array.isArray(user?.scopes) && user.scopes.includes("admin");
 
+/** 위탁 접수와 사전 검토에서 같은 컴퓨터 접근권과 담당을 확인한다. */
+export async function delegateRequest(requester:string,input:DelegateOptions & {prompt:string;harness?:string},requesterSession?:string|null,
+  logins?:(memberId:string)=>Promise<string[]>) {
+  if (input.node && input.node !== CENTRAL_NODE_ID) {
+    const n = await getNode(String(input.node));
+    if (!n || !n.enabled) throw new HttpError(404, `노드 없음: ${input.node}`);
+    // 🔴 지정 노드 소유·공유 게이트(#1540) — 종전엔 존재·활성만 봤다. 스케줄러 후보 필터가 뒤에서 한 번 더
+    //  막지만(방어 2겹), 거기까지 가면 사용자는 '가용 노드 없음(no_capacity)'이라는 **엉뚱한 사유**를 받는다.
+    //  권한 문제는 권한 문제로 말한다. 리스 유무는 여기서 보지 않는다 — 그건 '왜 안 도는지'(자격)라서
+    //  스케줄러 사유로 설명하는 게 맞고, 여기서 요구하면 자격 등록 여부가 403 으로 새어 나간다.
+    if (!nodeOpenTo(n, requester)) {
+      throw new HttpError(403, `노드 '${input.node}' 에는 위탁할 수 없습니다 — 본인이 등록한 노드이거나 관리자가 공유 노드로 지정한 노드여야 합니다.`);
+    }
+  }
+  // 실행 하네스(#1884) — 명시는 여기서 400 으로 말한다(스케줄러까지 가면 '지원 노드 없음'이라는 엉뚱한 사유가 된다).
+  //  비우면 내가 로그인한 하네스 기준(둘 이상이면 claude · 확인 안 되면 claude = 종전 동작).
+  const explicitHarness = input.harness === undefined ? null : String(input.harness).trim() || null;
+  if (explicitHarness && !HEADLESS_KEYS.includes(explicitHarness)) {
+    throw new HttpError(400, `위탁을 지원하지 않는 하네스: ${explicitHarness}(지원: ${HEADLESS_KEYS.join(", ")})`);
+  }
+  const harness = await resolveHeadlessHarness(requester, explicitHarness, false, logins);
+  //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
+  const session = originSessionOf(requesterSession);
+  return {
+    requester, requesterSession: session, ...await taskAssignment({ requester, session }), prompt: String(input.prompt), harness,
+    subpath: input.subpath, repo: input.repo ?? null, gitRef: input.ref ?? null, flags: input.flags,
+    needCpu: input.need_cpu ?? null, needRamMb: input.need_ram_mb ?? null, needDiskMb: input.need_disk_mb ?? null,
+    needsDocker: !!input.needs_docker, nodePref: input.node ?? null,
+    timeoutSec: input.timeout_sec, maxAttempts: input.max_attempts,
+  };
+}
+
 const run: Capability = {
   name: "delegate_run",
   title: "작업 위탁 실행",
@@ -50,17 +83,7 @@ const run: Capability = {
   input: {
     prompt: z.string().min(1).max(20000),
     harness: z.string().max(32).optional(),   // #1884 — 비우면 의뢰자 로그인 기준 자동. 헤드리스 불가 하네스는 400.
-    subpath: z.string().max(300).optional(),
-    repo: z.string().max(100).optional(),   // 지정 시 게이트웨이가 공유 base clone→worktree 자동 준비, 워커 cwd=worktree
-    ref: z.string().max(100).optional(),    // worktree 분기 기준 브랜치(origin/<ref>, 예 main) — 없으면 base HEAD
-    node: z.string().max(64).optional(),
-    need_cpu: z.number().min(0).max(64).optional(),
-    need_ram_mb: z.number().int().min(0).max(512000).optional(),
-    need_disk_mb: z.number().int().min(0).max(1024000).optional(),
-    needs_docker: z.boolean().optional(),
-    flags: z.record(z.string()).optional(),
-    timeout_sec: z.number().int().min(60).max(21600).optional(),
-    max_attempts: z.number().int().min(1).max(5).optional(),
+    ...delegateOptions.shape,
     wait: z.boolean().optional(),       // 기본 true — 완료까지 대기 후 결과 반환(서브에이전트 동형). false=즉시 task 반환.
     wait_sec: z.number().int().min(5).max(1800).optional(), // wait 상한(기본 120s)
     queue: z.boolean().optional(),      // 배치 불가 시 즉시 no_capacity(기본) 대신 대기 등록(장기 잡)
@@ -72,33 +95,7 @@ const run: Capability = {
   handler: async (input: any, user: any, ctx?: CapabilityCtx) => {
     const requester = uid(user);
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
-    if (input.node && input.node !== CENTRAL_NODE_ID) {
-      const n = await getNode(String(input.node));
-      if (!n || !n.enabled) throw new HttpError(404, `노드 없음: ${input.node}`);
-      // 🔴 지정 노드 소유·공유 게이트(#1540) — 종전엔 존재·활성만 봤다. 스케줄러 후보 필터가 뒤에서 한 번 더
-      //  막지만(방어 2겹), 거기까지 가면 사용자는 '가용 노드 없음(no_capacity)'이라는 **엉뚱한 사유**를 받는다.
-      //  권한 문제는 권한 문제로 말한다. 리스 유무는 여기서 보지 않는다 — 그건 '왜 안 도는지'(자격)라서
-      //  스케줄러 사유로 설명하는 게 맞고, 여기서 요구하면 자격 등록 여부가 403 으로 새어 나간다.
-      if (!nodeOpenTo(n, requester)) {
-        throw new HttpError(403, `노드 '${input.node}' 에는 위탁할 수 없습니다 — 본인이 등록한 노드이거나 관리자가 공유 노드로 지정한 노드여야 합니다.`);
-      }
-    }
-    // 실행 하네스(#1884) — 명시는 여기서 400 으로 말한다(스케줄러까지 가면 '지원 노드 없음'이라는 엉뚱한 사유가 된다).
-    //  비우면 내가 로그인한 하네스 기준(둘 이상이면 claude · 확인 안 되면 claude = 종전 동작).
-    const explicitHarness = input.harness === undefined ? null : String(input.harness).trim() || null;
-    if (explicitHarness && !HEADLESS_KEYS.includes(explicitHarness)) {
-      throw new HttpError(400, `위탁을 지원하지 않는 하네스: ${explicitHarness}(지원: ${HEADLESS_KEYS.join(", ")})`);
-    }
-    const harness = await resolveHeadlessHarness(requester, explicitHarness);
-    //  #4551 — 이 위탁을 **시킨 세션**(요청의 x-lively-session). 세션 밖에서 부른 위탁(터미널에서 직접 등)은 null 그대로다.
-    const session = originSessionOf(ctx?.session);
-    const task = await createTask({
-      requester, requesterSession: session, ...await taskAssignment({ requester, session }), prompt: String(input.prompt), harness,
-      subpath: input.subpath, repo: input.repo ?? null, gitRef: input.ref ?? null, flags: input.flags,
-      needCpu: input.need_cpu ?? null, needRamMb: input.need_ram_mb ?? null, needDiskMb: input.need_disk_mb ?? null,
-      needsDocker: !!input.needs_docker, nodePref: input.node ?? null,
-      timeoutSec: input.timeout_sec, maxAttempts: input.max_attempts,
-    });
+    const task = await createTask(await delegateRequest(requester,input,ctx?.session));
     // 요청→즉답 계약: 지금 배치 가능한지 그 자리에서 판정한다(스케줄러 tick 안 기다림).
     const r = await tryAssignNow(task);
     if (r.code === "binding_changed") throw new HttpError(409,r.reason ?? "담당 확인이 필요합니다.");

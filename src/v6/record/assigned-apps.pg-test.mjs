@@ -81,21 +81,26 @@ await policyWorld("assigned_apps",async w=>{
     chk("앱 전체·빈 목록·읽기 전용·도구 한 개 선택을 구분한다",allowed.includes(lookup)&&allowed.includes(write)&&
       !denied.includes(lookup)&&!denied.includes(write)&&reads.includes(lookup)&&!reads.includes(write)&&
       one.p.tools.includes(lookup)&&!one.p.tools.includes(write),[allowed.includes(lookup),denied.includes(lookup),reads.includes(lookup),one.p.tools]);
-    const act=await callIt(a.t,lookup,{}), save=await callIt(a.t,write,{});
+    const without=await callIt(a.t,write,{});
+    chk("담당 업무가 설치 앱을 변경할 때 번호가 없으면 시작하지 않는다",!without.ok && !tried.length);
+    const act=await callIt(a.t,lookup,{}), save=await callIt(a.t,write,{lively_request_id:"note.1"});
+    const sentAgain=await callIt(a.t,write,{lively_request_id:"note.1"});
+    chk("같은 업무가 한 요청을 다시 보내도 실행은 한 번이다",!sentAgain.ok && tried.length===2);
     chk("도구는 담당 신원으로만 호출한다",act.ok && save.ok && tried.length===2 && tried.every(t=>t[1]===a.p.agent.memberId),[act,save,tried]);
     const scope=await callIt(a.t,"agent_duties",{agent:key});
     chk("담당자는 자기 업무 설정에서 받은 앱의 도구를 조회할 수 있다",scope.json?.app_tools?.some(x=>x.id===id && x.tools.some(t=>t.name===lookup)));
     const info=(await callIt(a.t,"app_operations",{name:lookup})).json?.operations?.[0];
     const api=r=>rest(r.t,"POST","/api/ui/operations/apps/read",{name:lookup,app:id,release:info?.release,contract:info?.contract});
     chk("도구의 짝인 API에서도 동일하게 제한한다",info?.consent && (await api(a)).status===200 &&
-      (await api(empty)).status!==200 && !(await callIt(read.t,write,{})).ok && !(await callIt(empty.t,lookup,{})).ok && tried.length===3);
+      (await api(empty)).status!==200 && !(await callIt(read.t,write,{lively_request_id:"note.read"})).ok && !(await callIt(empty.t,lookup,{})).ok && tried.length===3);
     const cnt=tried.length;
     await admin(choose(current,false));
     chk("회수 직후 활성 자격으로는 두 입구 모두 거절한다",!(await callIt(a.t,lookup,{})).ok && (await api(a)).status!==200 &&
-      !(await names(a)).includes(lookup) && tried.length===cnt);
+      !(await callIt(a.t,write,{lively_request_id:"note.2"})).ok && !(await names(a)).includes(lookup) && tried.length===cnt);
     await admin(choose(await admin(),true));
     const b=await start();
-    chk("재허용해도 예전 실행에 새 승인이 승계되지 않는다",!(await callIt(a.t,lookup,{})).ok && (await callIt(b.t,lookup,{})).ok && tried.length===cnt+1);
+    chk("재허용해도 예전 실행에 새 승인이 승계되지 않는다",!(await callIt(a.t,lookup,{})).ok &&
+      !(await callIt(a.t,write,{lively_request_id:"note.3"})).ok && (await callIt(b.t,lookup,{})).ok && tried.length===cnt+1);
     const old=await admin();
     await install("수정한 노트");
     const renewed=await admin();

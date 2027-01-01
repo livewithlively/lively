@@ -1,5 +1,7 @@
 // 속성에서 추천을 읽는 것만으로는 담당을 만들거나 요청 권한을 바꾸지 않는다.
 import { api, el, state } from '../core.js';
+import { signalText, suggestedDuties, type Plan, type Signal } from './recommended-duties.js';
+import { josa } from '../lib/studio-flow.js';
 import { ask, button, dialog, group, input, loading, none, notice, row, select, value, type Opt } from '../settings-ui.js';
 
 export interface Recommendation {
@@ -8,10 +10,16 @@ export interface Recommendation {
   role: string;
   app: string;
   revision: string;
+  plans?: Plan[];
+  duties?: { key: string; title: string }[];
+  subscriptions?: Signal[];
+  /** 앱이 필요하다고 적은 도구 */
+  needs?: { name: string; title: string }[];
 }
 interface Candidates {
   recommendations: Recommendation[];
   agents: { key: string; name: string }[];
+  connected?: { key: string; name: string }[];
 }
 interface Member { id: string; display_name?: string }
 
@@ -22,7 +30,7 @@ export function recommendedAgents(id: string, title: string, templates: Recommen
     button('검토', () => { void review(title, t, go); }, '', { label: t.title + ' 검토' }))));
 }
 
-async function review(app: string, template: Recommendation, go: (href: string) => void): Promise<void> {
+async function review(app: string, template: Recommendation, go: (href: string) => void, preferred?: string): Promise<void> {
   const controller = new AbortController();
   const win = dialog({ title: '담당 추천 검토', kind: 'mid', closed: () => controller.abort() });
   const path = '/api/ui/record/recommendations/' + encodeURIComponent(template.app);
@@ -51,18 +59,24 @@ async function review(app: string, template: Recommendation, go: (href: string) 
   const reason = input('', () => update(), { label: '담당 변경 이유', max: 500, full: true });
   const existing = select([['', '선택'], ...agents.map(a => [a.key, a.name] as const)], '', () => update(), { label: '연결할 에이전트' });
   const sponsor = select([...people], state.me?.userId ?? '', () => update(), { label: '새 담당의 책임자' });
-  const modes: Opt[] = [['', '선택']];
+  const duties = suggestedDuties(fresh, data.connected || [], controller.signal, preferred);
+  const modes: Opt[] = duties ? [['duties', '연결된 담당의 추천 업무']] : [['', '선택']];
   if (agents.length) modes.push(['existing', '기존 담당 연결']);
   modes.push(['new', '새 담당 제안']);
-  const mode = select(modes, '', () => {
+  const mode = select(modes, duties ? 'duties' : '', () => {
     if (!mode.value) slot.replaceChildren();
+    else if (duties && mode.value === 'duties') slot.replaceChildren(duties);
     else if (mode.value === 'existing') slot.replaceChildren(row('에이전트', null, existing));
     else {
       slot.replaceChildren(row('책임자', null, sponsor));
       if (!requested) void members();
     }
+    if (mode.value !== 'duties') slot.append(...offered, row('변경 이유(필수)', { wide: true }, reason), row('', null, submit));
+    result.replaceChildren();
     update();
   }, { label: '담당 선택 방식' });
+  const offered = [...(fresh.duties || []).map(d => row('추천 업무', null, value(d.title))),
+    ...(fresh.subscriptions || []).map(s => row('호출', null, value(signalText(s))))];
   let busy = false, requested = false;
   async function members(): Promise<void> {
     requested = true;
@@ -91,7 +105,7 @@ async function review(app: string, template: Recommendation, go: (href: string) 
     const name = create ? template.title : existing.selectedOptions[0].text;
     const accepted = await ask({
       title: create ? '새 담당을 제안할까요?' : '기존 담당을 연결할까요?',
-      body: create ? '책임자는 ' + people.get(sponsor.value) + '입니다. 적용되면 ‘' + name + '’이 배움 단계에서 시작하고 ‘' + app + '’ 앱이 업무를 요청할 수 있습니다.'
+      body: create ? '책임자는 ' + people.get(sponsor.value) + '입니다. 적용되면 ' + josa('‘' + name + '’', '이') + ' 배움 단계에서 시작하고 ‘' + app + '’ 앱이 업무를 요청할 수 있습니다.'
         : '‘' + app + '’ 앱이 ‘' + name + '’에게 업무를 요청할 수 있습니다. 기존 역할은 그대로 유지됩니다.',
       yes: create ? '제안' : '연결',
     });
@@ -108,6 +122,10 @@ async function review(app: string, template: Recommendation, go: (href: string) 
       const target = applied ? '#/agents/' + encodeURIComponent(agent) + '?tab=settings' : '#/agents';
       win.body.replaceChildren(none(applied ? create ? '새 담당을 만들었습니다.' : '기존 담당을 연결했습니다.' : '승인을 요청했습니다.'),
         button(applied ? '담당 설정 열기' : '에이전트 열기', () => { win.close(); go(target); }));
+      if (applied && fresh?.plans?.length) win.body.append(button('업무 검토', () => {
+        win.close();
+        void review(app, template, go, agent);
+      }, 'primary'));
     } catch (e) {
       if (controller.signal.aborted) return;
       // 전송한 변경의 결과가 불분명할 때 새 이름을 발급해 중복으로 만들지 않는다.
@@ -120,6 +138,9 @@ async function review(app: string, template: Recommendation, go: (href: string) 
     }
   }
   win.body.replaceChildren(group(template.title, null, row('앱', null, value(app)), row('맡은 일', { wide: true }, value(template.role)),
-    row('담당 선택', null, mode), slot, row('변경 이유(필수)', { wide: true }, reason), row('', null, submit))!, result);
+    fresh.needs?.length ? row('필요한 권한', { wide: true }, value(fresh.needs.map(n => n.title).join(', '))) : null,
+    row('담당 선택', null, mode), slot)!, result);
+  if (duties) slot.append(duties);
+  else slot.append(...offered, row('변경 이유(필수)', { wide: true }, reason), row('', null, submit));
   update();
 }

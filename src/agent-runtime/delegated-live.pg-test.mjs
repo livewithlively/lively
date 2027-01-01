@@ -62,6 +62,8 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
   const settled = async (r, was = "running") => { if (!(await until(async () => (await task(r.t.id)).status !== was))) throw new Error(`위탁 ${r.t.id} 이 바뀌지 않았다`); return task(r.t.id); };
   const end = async (r, work) => { await report(r.p, r.w, work); return settled(r); };
   const runOf = async (t) => (await rows(`SELECT r.*, (SELECT json_agg(s ORDER BY s.n) FROM org_agent_run_segment s WHERE s.run_id=r.id) AS segs FROM org_agent_run r WHERE r.id=(SELECT agent_run FROM org_task WHERE id=$1)`, [t.id]))[0];
+  const { visibleSessionRuns } = await at("capabilities/session-runs.js");
+  const history = (t) => inT(async () => (await visibleSessionRuns({userId:t.requester},{run:"r"+t.agent_run})).runs[0]);
   const job = async (id) => (await rows(`SELECT * FROM org_agent_job WHERE id=$1`, [id]))[0];
   /** 걷을 때가 지난 것으로 하고 감시를 한 판 돌린다. */
   const sweep = async () => { await sql(`UPDATE org_agent_job SET ended_at = ended_at - interval '20 seconds' WHERE ended_at IS NOT NULL AND NOT reaped`); return inT(() => svc.sweepAgentJobs({ ...deps, listeningSince: () => 0 })); };
@@ -137,6 +139,41 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const dir = path.join(TMP, "here"); fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, "stream.jsonl"), `${J({ type: "item.completed", item: { type: "agent_message", text: "중앙의 답" } })}\n`); const f = await legacy({ on: "central", dir }); await tick(); const f0 = (await task(f.id)).status; fs.writeFileSync(path.join(dir, "exit"), "0\n"); await tick(); const g = await over(f);
     chk("C5 셀프호스팅의 중앙 컴퓨터에서 돌던 것은 남긴 파일로 끝을 안다", f0 === "running" && g.status === "done" && g.result.summary === "중앙의 답", { f0, g }); await clear(); }
 
+  { // 미리보기는 위탁 권한·담당과 실행할 컴퓨터를 확인하지만 접수·예약·발송하지 않는다.
+    const {runSettingsCapabilities}=await at("capabilities/run-settings.js");
+    const user={userId:"sang",email:"sang@example.test",projects:[],scopes:["items","context","memory"],tokenSource:"session"};
+    const simulate=(simulation,as=user)=>inT(()=>runSettingsCapabilities.find(c=>c.name==="run_settings_preview").handler(
+      {purpose:"delegate",simulation},as,{}));
+    const prompt="이 요청의 결과를 한 줄로 정리해 주세요.";
+    const input={prompt,harness:"codex",delegate:{node:"mini",timeout_sec:60,subpath:"a/b"}};
+    const read=async()=>J([await count("org_task"),await count("org_agent_run"),await count("org_agent_job"),mini.got.length]);
+    const before=await read(), offset=mini.got.length;
+    const denied=await simulate(input,{...user,scopes:["memory"]}).then(()=>false,e=>e.status===403);
+    const busy=await simulate({...input,delegate:{node:"mini",need_cpu:64}});
+    const invalid=await simulate({...input,harness:"cursor"});
+    const dry=await simulate(input), after=await read();
+    chk("위탁 모의 실행은 권한·가용량·미지원 도구를 검사하고 작업과 실행을 만들지 않는다",
+      denied && busy.decision.ok===false && invalid.decision.ok===false && dry.decision.ok===true &&
+      dry.decision.identity==="member" && dry.decision.settings.length===120 && dry.decision.duplicate===null &&
+      !!dry.decision.cost && !!dry.decision.recipient && before===after && !J(dry).includes("rt-acct"),
+      {denied,busy:busy.decision.message,invalid:invalid.decision.message,dry:dry.decision.message,before,after,identity:dry.decision.identity,added:mini.got.slice(offset).map(m=>m.op)});
+    const {sessionToolNames}=await at("capabilities/operation-catalog.js");
+    const own=await inT(()=>sessionToolNames(user,false));
+    chk("위탁은 맡긴 사람의 도구를 쓴다. 미리보기도 같은 목록과 근거를 보인다",
+      own.length>0 && J(dry.decision.tools)===J([...own].sort()) &&
+      dry.decision.tool_sources.every(t=>t.source==="member") && busy.decision.tools.length===0,
+      {own:own.length,shown:dry.decision.tools.length});
+    const reply=await inT(()=>delegateCapabilities.find(c=>c.name==="delegate_run").handler(
+      {prompt,harness:input.harness,...input.delegate,wait:false},user,{}));
+    const t=await task(reply.task.id), p=last(mini,t), w=await boot(p), run=await runOf(t);
+    const actual=run.segs[0].applied_settings;
+    chk("실제 위탁이 받은 문구·실행 위치·60초 제한·적용 판이 모의 실행과 같다",
+      dry.text===w.work.prompt && actual.settingsRevision===dry.decision.revision &&
+      actual.timeoutSec===60 && t.node_id===input.delegate.node && dry.decision.settings.find(s=>s.key==="node")?.status==="resolved",
+      {revision:dry.decision.revision,actual:actual.settingsRevision});
+    await end({t,p,w,n:mini},OK); await clear();
+  }
+
   // ── 처음부터 끝까지 ──
   { const t = await give({ prompt: "할 일", subpath: "a/b", timeoutSec: 60 }), p = last(mini, t), r0 = await runOf(t), j0 = await job(p.jobId);
     chk("A1 ★ 접수 기록과 실행이 함께 생기고, 고른 컴퓨터에 판을 부탁한다", t.status === "running" && t.node_id === "mini" && t.session_id === null && t.task_dir === null && t.attempt === 0 && Number(r0.work.delegated) === Number(t.id) && r0.state === "starting" && r0.policy_closed && r0.segs.length === 1 && r0.segs[0].state === "starting" && r0.segs[0].executor === "work", { t, r0 });
@@ -153,10 +190,19 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     chk("A4b 실행과 구간에는 실제 요청자의 신원과 안내 판을 남긴다",
       r1.identity.kind === "member" && r1.identity.memberId === t1.requester && r1.work.opening?.source === "delegate" &&
       r1.work.opening.guide && J(r1.segs[0].identity) === J(r1.identity) && String(r1.segs[0].policy_version) === g.revision, r1.work);
+    const ready = await history(t1);
+    chk("A4c 실행기에 보낸 설정은 첫 인증을 받기 전까지 수신 이력으로 보이지 않는다",
+      r1.segs[0].applied_settings?.kind === "delegated" && !r1.segs[0].applied_settings.received &&
+      ready?.segments.length === 1 && !ready.segments[0].settings && !ready.settings, ready);
     chk("A4' 시간 상한은 하네스가 뜬 때부터 잰다 — 저장소를 받는 데 걸린 시간은 세지 않는다", Date.now() - new Date(t1.started_at) < 30_000, t1.started_at);
     chk("A12 ★ 그 판의 라이블리 호출이 이 워크스페이스로 오게 묶는다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [p.sessionId]))[0]?.workspace_id === T1.id);
     chk("A5 부트 비밀은 한 번뿐이다", (await boot(p).catch((e) => e.status)) === 401 && (await task(t.id)).attempt === 1);
     chk("A6 박동 — 살아 있다고 적는다", J(await beat(p, w, {})) === J({ cancel: false }));
+    const received = await history(t1);
+    chk("A6a 수신한 실행기의 실제 안내 판·시간 제한·하네스가 구간과 실행에 남는다",
+      received?.settings?.guideRevision === g.revision && received.settings.timeoutSec === 60 &&
+      received.settings.harness === "codex" && received.settings.guideIncluded && received.settings.purpose === "delegate" &&
+      received.settings.settingsRevision && J(received.segments[0].settings) === J(received.settings) && !J(received).includes("할 일"), received);
     const x = await end({ t, p, w, n: mini }, { ...OK, conversation: TALK }), r2 = await runOf(t), j2 = await job(p.jobId);
     chk("A7 ★ 결과가 접수 기록에 종전과 같은 모양으로 남고 실행도 닫힌다", x.status === "done" && x.error === null && x.result.summary === "끝" && x.result.exit === 0 && x.result.node === "mini" && x.result.session === p.sessionId && x.result.task_dir === "/w/x/t1" && x.result.metrics?.tool_calls === 3 && r2.state === "done" && r2.ended_at && r2.segs[0].state === "ended" && r2.segs[0].outcome.status === "done" && j2.status === "done", { x, r2 });
     chk("A8 위탁의 실행은 사건을 남기지 않는다 — 답할 자리가 없다", (await rows(`SELECT 1 FROM org_agent_event WHERE run_id=$1`, [r2.id])).length === 0);
@@ -317,8 +363,16 @@ await flowTest("delegrun", async ({ chk, owner, T1, withTenant }) => {
     const flags = b.w.work.flags;
     chk("12″ 계정을 바꾼 Codex는 파일에만 로그인하고 앱 연결을 끈다", ['cli_auth_credentials_store="file"', 'features.apps=false'].every(v => flags[flags.indexOf(v) - 1] === "-c"), flags);
     const run2 = await runOf(r.t); chk("12'' 어느 계정으로 왜 돌았는지 구간에 남는다", run2.segs.length === 2 && run2.segs[1].why === "continue" && run2.segs[1].account?.account?.id === "sang", run2.segs[1]);
+    const switching=await history(b.t);
+    chk("12a 다음 계정이 수신하기 전에는 직전 구간의 설정을 복사하지 않는다", switching?.segments[0].settings?.harness === "codex" &&
+      !switching.segments[1].settings && !switching.settings, switching);
     await sweep(); chk("27'' 넘어간 위탁의 앞 판은 닫는다", stops(mini).includes(r.p.sessionId) && !stops(mini).includes(b.p.sessionId));
-    const y = await end(b, OK); chk("12‴ ★ 이어 간 판이 끝나면 넘어간 까닭이 남는다", y.status === "done" && y.result.account_moves.length === 1 && y.result.account_from && y.ai_account === "login:openai:sang", y.result); await free(); }
+    const y = await end(b, OK);
+    const switched=await history(b.t);
+    chk("12b 박동 전 종료와 계정 전환도 해당 구간에만 수신 기록이 남고 계정 번호는 내보내지 않는다",
+      switched?.segments.length === 2 && switched.segments.every(s => s.settings?.settingsRevision) &&
+      switched.segments[1].account === "login" && !J(switched).includes("acct-sang") && !J(switched).includes("login:openai:sang"), switched);
+    chk("12‴ ★ 이어 간 판이 끝나면 넘어간 까닭이 남는다", y.status === "done" && y.result.account_moves.length === 1 && y.result.account_from && y.ai_account === "login:openai:sang", y.result); await free(); }
   { const r = await running({ prompt: "고칠 것" }), x = await end(r, { exit: 1, summary: "반쯤 했다", said: LIMIT.summary, conversation: TALK, metrics: M(12) }), b = await again(r);
     chk("13 ★ 일하다 한도에 끊겼으면 이어서 하라는 안내를 지시 앞에 붙여 새 대화로 돈다", x.status === "queued" && x.result.account_moves[0].midway && b.w.work.prompt.endsWith("고칠 것") && b.w.work.prompt.length > "고칠 것".length + 50 && b.w.work.prompt.includes(TALK) && b.t.prompt === "고칠 것", b.w.work.prompt); await end(b, OK); await free();
     const c = await running(); await end(c, LIMIT); const d = await again(c), z = await end(d, LIMIT);

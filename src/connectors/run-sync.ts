@@ -14,6 +14,7 @@
 //  멱등: 아이템은 (system,instance,external_id) upsert — 두 번 돌려도 중복 없음(라우팅에 따라 project/knowledge/source).
 //  커서는 **모든 단계 성공 후에만** 전진 — 중도 실패 run 은 같은 윈도를 다음 run 이 재폴링한다(유실 없음 불변식, CTO wiki-sync 동일).
 //   그 판정은 sync-cursor.planCursorWrite(순수·단위테스트) 한 곳에 있고, 커넥터는 postSync 반환값으로만 개입한다.
+import { dataStores } from "../db/data-stores.js";
 import {
   ingestItems,
   getConnectorState, setConnectorState,
@@ -25,7 +26,7 @@ import { initAllSchemas } from "../boot/schemas.js";
 import { loadEnterprise } from "../enterprise/load.js";
 import { connectors } from "./index.js";
 import { runClickupSync } from "./clickup/sync.js";
-import { CURSOR_EPSILON_MS, planCursorWrite } from "./sync-cursor.js";
+import { CURSOR_EPSILON_MS, eventsFrom, planCursorWrite } from "./sync-cursor.js";
 import { bindCollector, collectorClaimKey, collectorInstanceKey, setScopeOverride } from "./config.js";
 import { beginUnitRun, type UnitRun } from "./unit-run.js";
 import { logger } from "../log.js";
@@ -68,6 +69,8 @@ if (!name) {
 await loadEnterprise();
 
 await initAllSchemas({ quiet: true });
+// 큐에서 기다리는 동안 사용을 중지했을 수 있다. 자격을 읽거나 커서를 진행하기 전에 다시 확인한다.
+await (await import("../apps/optional-package-gate.js")).optionalAppGate.assertConnect();
 
 // 자기기록 — 유령 판정 임계보다 충분히 짧은 주기로 자기 생존을 적는다(#3994 T2-a).
 //  unref: 이 타이머가 프로세스 종료를 막지 않는다. 실패는 삼킨다 — 기록이 안 된다고 수집을 멈추지 않는다.
@@ -75,12 +78,12 @@ if (Number.isFinite(runRowId) && runRowId > 0) {
   const { HEARTBEAT_STALE_MS } = await import("./run-tracker.js");
   const { childHeartbeatMs } = await import("./sync-outcome.js");
   const beat = setInterval(() => {
-    void itemsPool.query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runRowId])
+    void dataStores.brain(itemsPool).query(`UPDATE connector_run SET heartbeat_at=now() WHERE id=$1 AND status='running'`, [runRowId])
       .catch(() => { /* 비치명 — 다음 주기에 다시 */ });
   }, childHeartbeatMs(HEARTBEAT_STALE_MS));
   beat.unref();
   const { LOG_CAP } = await import("./run-tracker.js");
-  orphan = installOrphanGuard({ runId: runRowId, write: (q, p) => itemsPool.query(q, p), logCap: LOG_CAP });
+  orphan = installOrphanGuard({ runId: runRowId, write: (q, p) => dataStores.brain(itemsPool).query(q, p), logCap: LOG_CAP });
 }
 
 // ── 수집기 바인딩(#1419 T1) — **첫 설정 해소보다 먼저.** 이 뒤로 모든 resolveConnectorConfig 는 이 인스턴스의
@@ -169,7 +172,10 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
   let batch: RawItem[] = [];
   let ingested = 0;
   let mirrorFailures = 0; // 항목 단위 미러 실패 — 커서 동결(clickup 경로와 동일 불변식 #541)
-  const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey }); batch = []; } };
+  // 바뀐 지식을 업무에 알릴 기준. 지난번에 읽지 못해 다시 읽는 항목은 읽은 위치보다 앞서므로 시각으로 거르지 않는다.
+  let news = eventsFrom(prevMs);
+  const eventsSince = (it: RawItem) => (news !== undefined && prevRetry.includes(String(it.provenance.external_id)) ? 0 : news);
+  const flush = async () => { if (batch.length) { ingested += await ingestItems(batch, { onError: () => { mirrorFailures++; }, claimKey, eventsSince }); batch = []; } };
   // (#5999) 단위 관리 수집기 — 목록 · 담당 판정으로 이번 실행의 범위를 정한다(unit-run.ts). 그 밖의 수집기는 passes=null(종전 한 판).
   //  목록 조회가 실패하면 여기서 던진다 → 실행 실패(자격이 끊긴 수집기가 «읽을 것 없음» 으로 조용히 성공하지 않게).
   let unitRun: UnitRun | null = null;
@@ -184,15 +190,17 @@ async function runGenericSync(system: string, conn: import("./types.js").Connect
     if (collectorId) unitRun = await beginUnitRun({ collectorId, system, full: fullFlag, cursorIso: incremental && typeof prevIso === "string" ? prevIso : null });
     //  판 — 범위를 덮지 않는 수집기는 종전 그대로 한 판. 덮는 수집기는 «수집기의 읽은 위치부터» 판과 «새로 맡은 단위» 판.
     //   새로 맡은 단위 판은 그 단위들의 읽은 위치부터 읽는다(없으면 처음부터 — 커넥터가 설정의 시작일을 하한으로 쓴다).
-    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt }> = unitRun?.passes
+    const passes: Array<{ overlay: Record<string, string> | null; opt: typeof sinceOpt; news: number | undefined }> = unitRun?.passes
       ? unitRun.passes.map((p) => ({
           overlay: p.overlay,
           opt: p.kind === "cursor" ? sinceOpt : { ...(prepared ?? {}), ...(p.since ? { since: p.since } : {}) },
+          news: eventsFrom(prevMs, fullFlag, p),
         }))
-      : [{ overlay: null, opt: sinceOpt }];
+      : [{ overlay: null, opt: sinceOpt, news }];
     if (unitRun?.passes && passes.length === 0) logger.info({ system, collectorId }, "맡은 단위가 없어 읽지 않는다 — 다른 인증이 모으고 있거나 보이는 것이 없다");
     for (const pass of passes) {
       if (pass.overlay) setScopeOverride(pass.overlay);
+      news = pass.news;
       for await (const item of conn.backfill(pass.opt)) {
         batch.push(item);
         const t = item.updated_at ?? item.occurred_at;

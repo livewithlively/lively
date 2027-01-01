@@ -155,7 +155,7 @@ export async function openMySessionsModal(): Promise<void> {
   return openSessionsModal('내 세션 기록',
     '중앙에 기록된 내 세션입니다. 누르면 대화를 볼 수 있습니다.',
     '/api/ui/v6/sessions',
-    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [관리]에서 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [관리]의 [세션 공유]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
+    touchText('중앙에 기록된 내 세션이 없습니다. 컴퓨터의 [설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.', '중앙에 기록된 내 세션이 없습니다. [설정]에서 [AI 대화 기록]의 [대화 모으기]를 켜고, 터미널에서 `lively backfill`을 실행해 올리세요.'));
 }
 
 // ── 대화록 페이지(공유 링크) ──

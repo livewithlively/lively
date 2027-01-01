@@ -16,6 +16,7 @@ import {
 } from '../lib/proj-access.js';
 import { inviteAdded, inviteDirty, shareEnterAction } from '../lib/share-enter.js';
 import { touchOnly, touchText } from '../lib/touch-only.js';
+import { canPick, matchesName, memberDirectory, personName, pickName, type Person } from './people-pick.js';
 
 // ── 워크스페이스 설정(새 프로젝트 공개 방식 · 축 켜짐) ──────────────────────────────
 //  프로젝트 목록 응답이 access 를 함께 준다(src/capabilities/projects-v6.ts) — 목록을 받는 자리가 setAccessConfig 로 넣는다.
@@ -49,9 +50,7 @@ const dirNames = new Map<string, string>();
 let dirP: Promise<void> | null = null;
 function loadDirectory(): Promise<void> {
   if (!dirP) {
-    dirP = api('/api/ui/dash/members').then((d: any) => {
-      for (const m of (d && d.members) || []) if (m && m.id) dirNames.set(String(m.id), String(m.display_name || m.id));
-    }).catch(() => { dirP = null; });
+    dirP = memberDirectory().then((all) => { for (const m of all) dirNames.set(m.id, personName(m)); }).catch(() => { dirP = null; });
   }
   return dirP;
 }
@@ -107,8 +106,6 @@ export function projAccessChip(p: any, members: any[], reload: () => void): HTML
   return el('div', { class: 'pjh-fact pjh-fact-acc' + (b.locked ? ' locked' : '') }, btn);
 }
 
-interface MemberRow { id: string; display_name?: string | null }
-const nameOf = (m: MemberRow): string => String(m.display_name || m.id);
 const sec = (t: string): HTMLElement => el('div', { class: 'pn-share-sec', text: t });
 const fine = (t: string, cls = ''): HTMLElement => el('p', { class: 'pn-share-fine' + (cls ? ' ' + cls : ''), text: t });
 
@@ -122,7 +119,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
   //  팀원(= 초대한 사람). 만든 사람은 명단에 따로 서지 않는다 — 늘 본다.
   let invited: string[] = projAudience(p).filter((id) => id !== ownerId);
   const chosen = new Set<string>(invited);
-  let members: MemberRow[] = [];
+  let members: Person[] = [];
   let priv = isPrivateProj(p);
   let pending = isPendingOpen(p);
   const listLocked = p.list_locked === true;   // 잠긴 리스트 안 — «전체 공개» 로 바꿔도 그 리스트 대상만 본다
@@ -135,7 +132,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
       el('span', { class: 'pn-share-sub ell1', title: String(p.name || ''), text: String(p.name || '') })),
     body) as HTMLElement;
   const close = anchoredPopover(anchor, panel);
-  const memberName = (id: string): string => nameOf(members.find((m) => m.id === id) || { id });
+  const memberName = (id: string): string => personName(members.find((m) => m.id === id) || { id });
   const done = (): void => { try { onChanged?.(); } catch (_) { /* 다시 그리기 실패는 저장과 무관 */ } };
 
   // ── 공개 범위 바꾸기(만든 사람만) — 누르면 그 자리에서 한 번 더 묻는다 ─────────────────────
@@ -209,7 +206,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
     const save = el('button', { class: 'btn btn-primary btn-sm pn-share-save', type: 'button' }) as HTMLButtonElement;
     const hint = el('p', { class: 'pn-share-fine pn-share-hint', 'aria-live': 'polite' }) as HTMLElement;
     let saving = false;
-    let top: MemberRow | null = null;
+    let top: Person | null = null;
     const dirty = (): boolean => inviteDirty(invited, chosen);
     const enterNow = (mod = false) => shareEnterAction({ query: q.value, hasTop: !!top, dirty: dirty(), mod });
     const paintAct = (): void => {
@@ -237,19 +234,18 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
           })
         : [el('span', { class: 'pn-share-fine', text: '아직 아무도 없습니다. 나만 볼 수 있는 프로젝트입니다.' })]));
     };
-    const pick = (m: MemberRow): void => { chosen.add(m.id); q.value = ''; drawChips(); drawList(); q.focus(); };
+    const pick = (m: Person): void => { chosen.add(m.id); q.value = ''; drawChips(); drawList(); q.focus(); };
     const drawList = (): void => {
       const kw = q.value.trim().toLowerCase();
-      const cand = members.filter((m) => m.id !== ownerId && !chosen.has(m.id)
-        && (!kw || nameOf(m).toLowerCase().includes(kw) || m.id.toLowerCase().includes(kw)));
+      const cand = members.filter((m) => canPick(m) && m.id !== ownerId && !chosen.has(m.id) && (matchesName(m, kw) || m.id.toLowerCase().includes(kw)));
       const shown = cand.slice(0, 8);
       top = shown[0] || null;
       const pickMark = enterNow() === 'pick';
       list.replaceChildren(...(shown.length
         ? shown.map((m, i) => el('button', { class: 'pn-share-row' + (i === 0 && pickMark ? ' on' : ''), type: 'button', onclick: () => pick(m) },
-            personFace(m.id, 'pn-share-face', nameOf(m)), el('span', { text: nameOf(m) }),
+            personFace(m.id, 'pn-share-face', personName(m)), pickName(m, ''),
             i === 0 && pickMark ? el('span', { class: 'pn-share-kbd', glyph: '↵' }) : null))
-        : [el('p', { class: 'pn-share-fine', text: kw ? '그런 사람이 없습니다.' : '부를 사람이 더 없습니다.' })]));
+        : [el('p', { class: 'pn-share-fine', text: kw ? '찾는 이름이 없습니다.' : '더 초대할 구성원이 없습니다.' })]));
       paintAct();
     };
     q.addEventListener('input', drawList);
@@ -319,8 +315,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
 
   void (async () => {
     try {
-      const d: any = await api('/api/ui/dash/members');
-      members = ((d && d.members) || []).map((m: any) => ({ id: String(m.id), display_name: m.display_name }));
+      members = await memberDirectory();
     } catch (_) { members = []; }   // 명부를 못 받아도 창은 뜬다 — 이름 자리에 id 가 나갈 뿐이다
     if (!panel.isConnected) return;
     paint();

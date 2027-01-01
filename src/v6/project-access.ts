@@ -16,6 +16,7 @@
 // ── 못 읽으면 초대제 ────────────────────────────────────────────────────────
 //  설정을 못 읽었을 때 «전체 공개» 로 답하면 그 사이에 만든 프로젝트가 전원에게 열린 채 태어난다. 닫는 쪽으로 답한다 —
 //  잘못 닫힌 프로젝트는 만든 사람이 한 번 눌러 열 수 있지만, 잘못 열린 프로젝트는 이미 누가 봤는지 알 수 없다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { axisOn } from "./visibility-axes.js";
@@ -74,7 +75,7 @@ export function invalidateProjectAccessMode(): void { state().cache = null; }
  *  다른 단일 칸 저장과 같은 문장 꼴). 캐시를 곧바로 버려 이 프로세스의 다음 조회부터 따른다. */
 export async function setProjectAccessMode(mode: ProjectAccessMode): Promise<ProjectAccessMode> {
   if (!(PROJECT_ACCESS_MODES as readonly string[]).includes(mode)) throw new Error(`project_access 는 ${PROJECT_ACCESS_MODES.join("|")}`);
-  await itemsPool.query(
+  await dataStores.agents(itemsPool).query(
     `INSERT INTO org_runtime_config(id, project_access, updated_at) VALUES(1, $1, now())
      ON CONFLICT (tenant_id, id) DO UPDATE SET project_access = EXCLUDED.project_access, updated_at = now()`, [mode]);
   invalidateProjectAccessMode();

@@ -8,6 +8,7 @@ import { isAdmin } from "../principal.js";
 import { APP_ID_RE } from "../../apps/manifest.js";
 import { getApp } from "../../org/store/apps.js";
 import { itemsPool } from "../../db/client.js";
+import { withProvider } from "../../apps/provider.js";
 import { MEANING } from "../../org/delivery/meaning.js";
 import { assertHookId } from "../../org/asset-id.js";
 import { assertNoHardSecrets } from "../../org/ingest/redact.js";
@@ -75,12 +76,12 @@ const hookAppId = z.string().regex(APP_ID_RE).optional().describe("이 앱에만
 export const hooksCapabilities: Capability[] = [
   // ════════ 커스텀 훅 CRUD (runtime 권한) ════════
   restRuntime("org_hooks", "커스텀 훅 목록",
-    "조직 커스텀 훅 전체(소스 포함) — runtime 권한 전용. 멤버 런너 fetch 는 org_runner_hooks(별도).",
+    "조직 커스텀 훅 전체(소스 포함) — runtime 권한 전용. 멤버 런너 fetch 는 org_runner_hooks(별도). provider_title 은 이 훅을 기본으로 제공하는 앱의 이름이다.",
     [{ method: "GET", paths: ["/api/ui/org/hooks"], parse: req => ({ app_id: req.query?.app_id }) }],
     // 화면 = 실제 실행본. 시드 훅은 DB 행이 무엇이든 코드 본문으로 덮어 보낸다(#1836) — 관리탭이 '보고 있는 것'과
     //  런너가 '실행하는 것'이 갈라지지 않게. locked_hook_ids 로 프론트가 read-only·배지를 그린다.
     async (input, user) => ({
-      hooks: effectiveHooks(await listOrgHooks(await hookOwner(input?.app_id, user))),
+      hooks: withProvider(effectiveHooks(await listOrgHooks(await hookOwner(input?.app_id, user)))),
       locked_hook_ids: seedHookIds(), meaning: MEANING["custom-hook"],
     }), { app_id: hookAppId }),
   restRuntime("org_hook_upsert", "커스텀 훅 추가·수정",
@@ -210,9 +211,9 @@ export const hooksCapabilities: Capability[] = [
       const relay = rc.hook_relay_decisions;
       // 시드 훅은 코드 본문으로 덮어 내려준다(#1836) — 과거에 편집된 행이 남아 있어도 실행은 항상 최신 제품 코드다.
       //  content_hash 도 함께 덮이므로 런너의 무결성 게이팅은 그대로 성립한다.
-      return { ...(scoped ? { scope: scoped.scope } : {}), hooks: effectiveHooks(hooks).map((h) => ({
+      return { ...(scoped?.scope ? { scope: scoped.scope } : {}), hooks: effectiveHooks(hooks).map((h) => ({
         id: h.id, event: h.event, matcher: h.matcher, source_code: h.source_code,
-        ...(scoped?.scope.requiredHooks.includes(h.id) ? { required: true } : {}),
+        ...(scoped?.scope?.requiredHooks.includes(h.id) ? { required: true } : {}),
         content_hash: h.content_hash, timeout_sec: h.timeout_sec,
         // 동시 실행이 켜졌으면 러너가 sort 가 같은 훅을 한 묶음으로 동시에 돌린다. 구 러너는 이 필드를 무시하고 종전처럼 차례로 돈다.
         sort: h.sort,

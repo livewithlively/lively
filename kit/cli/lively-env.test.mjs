@@ -37,7 +37,7 @@ import { envCommand, placeSecrets, shellQuote, usable } from "./lively-env.mjs";
 
 let pass = 0; const ok = (n) => { pass++; console.log(`ok  ${n}`); };
 
-for (const [platform, home, app, why] of [["darwin", "/Users/box_kim", "", /샌드박스/], ["win32", "C:/Users/box_kim", "", /샌드박스/], ["linux", "/home/kim", "", /샌드박스/], ["linux", "/home/box_kim", "sales", /앱 세션/]]) {
+for (const [platform, home, app, why] of [["darwin", "/Users/box_kim", "", /샌드박스/], ["win32", "C:/Users/box_kim", "", /샌드박스/], ["linux", "/home/kim", "", /샌드박스/], ["linux", "/home/box_kim", "sales", /이 앱의 도구만 쓰는 대화/]]) {
   const said = [], touched = [], no = (what) => () => { touched.push(what); return {}; };
   const die = (m) => { said.push(m); throw new Error("die"); };
   process.env.LIVELY_APP_ID = app;

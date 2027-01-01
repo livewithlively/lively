@@ -84,7 +84,7 @@ function projectFolderSection(id, base, shareBase?) {
     //  #3778 — 자료로 등록된 파일은 서버가 보관한다(휴지통 ▸ 자료 탭). 종전 «되돌릴 수 없음» 은 그 파일들에 대해 거짓이었다.
     if (!await confirmDialog({
       title: '고른 ' + rels.length + '개를 삭제할까요?', danger: true, confirmText: '삭제', message: '폴더는 안의 파일까지 함께 삭제됩니다.',
-      lines: ['자료로 등록된 파일은 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '그 밖의 파일과 빈 폴더는 되살릴 수 없습니다.'],
+      lines: ['자료로 등록된 파일은 [컴퍼니 브레인] 휴지통의 [자료] 탭에서 되살릴 수 있습니다.', '그 밖의 파일과 빈 폴더는 되살릴 수 없습니다.'],
     })) return;
     // 병렬 삭제 — 일부 실패해도 나머지 진행(성공/실패 집계).
     const results = await Promise.allSettled(rels.map((rel) =>

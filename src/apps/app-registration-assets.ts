@@ -1,27 +1,34 @@
 import { itemsPool } from "../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../db/tenant-column.js";
-import { effectiveVisible } from "../org/asset-visibility.js";
+import { effectiveVisible, targetsMember } from "../org/asset-visibility.js";
 import { rulesFor, ruleKey } from "../org/store/harness-rules.js";
 import { listComponents } from "../org/store/apps.js";
 import type { RegisteredComponent } from "./property-model.js";
 import { approvedAppHooks } from "./app-hook-references.js";
-import type { SessionAsset } from "../agent-runtime/session-asset-plan.js";
 
 /** 설치 기록에는 스킬·에이전트·명령이 모두 harness_asset으로 남는다.
  * 적용 가능한 이름과 판만 읽고, 자산 본문이나 실행 코드는 가져오지 않는다. */
 export async function visibleInstalledComponents(
-  appId: string, memberId: string, session?: { ended: boolean; active: readonly SessionAsset[] } | null,
+  appId: string, memberId: string,
 ): Promise<RegisteredComponent[]> {
-  const applied = session && !session.ended
-    ? session.active.filter(h => h.kind === "hook" && h.approved && h.source === "app:" + appId) : [];
   const [rowsByApp, hooks] = await Promise.all([
-    listComponents(appId), applied.length ? approvedAppHooks([appId]) : [],
+    listComponents(appId), approvedAppHooks([appId]),
   ]);
   // 과거 설치 기록에 훅 항목이 남아도 그 자체는 실행 허용의 증거가 아니다.
   const components: RegisteredComponent[] = rowsByApp.filter(c => c.kind !== "hook");
-  for (const hook of hooks) {
-    if (!applied.some(h => h.id === hook.id && h.version === hook.version)) continue;
-    components.push({ app_id: hook.appId, kind: "hook", ref: hook.id, orig_name: hook.title, fingerprint: hook.version });
+  if (hooks.length) {
+    const [rules,rows]=await Promise.all([
+      rulesFor({member:memberId},["hook"]),
+      itemsPool.query(`SELECT h.id,h.target_members,p.state AS pref FROM org_hook h
+        LEFT JOIN org_asset_pref p ON p.tenant_id=h.tenant_id AND p.target_kind='org_hook' AND p.ref_id=h.id AND p.member_id=$2
+        WHERE h.app_id=$1 AND h.tenant_id=${TENANT_DEFAULT_EXPR}`,[appId,memberId]),
+    ]);
+    for (const hook of hooks) {
+      const r=rows.rows.find(r=>r.id===hook.id);
+      const rule=rules.get(ruleKey("hook",hook.id))??null;
+      const permitted=!!r && targetsMember(r.target_members,memberId) && r.pref!==false && rule!=="off" && rule!=="forbid" && rule!=="require";
+      components.push({ app_id:hook.appId, kind:"hook", ref:hook.id, orig_name:hook.title, fingerprint:hook.version, permitted });
+    }
   }
   const refs = components.filter(c => c.kind === "harness_asset").map(c => c.ref);
   if (!refs.length) return components;

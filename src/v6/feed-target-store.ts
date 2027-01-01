@@ -1,6 +1,7 @@
 // #976 위키 아웃바운드 라우팅 store — 피드 목적지 레지스트리(feed_target) + 카테고리↔피드 N:M(category_feed).
 //  발행 게이트 = 옵트인 매핑: 카테고리를 feed_target 에 매핑해야 그 도메인 지식이 그 피드로 나간다(설정 전엔 아무것도 안 나감).
 //  writer(notion-push)는 타깃별 호출이라 N:M 이 그대로 성립 — 여기선 '무엇을 어디로'만 해소한다.
+import { dataStores } from "../db/data-stores.js";
 import { itemsPool } from "../db/client.js";
 import { q, one } from "../db/client.js";
 
@@ -17,7 +18,7 @@ export async function createFeedTarget(t: {
   system: string; instance?: string | null; targetId: string;
   dataSourceId?: string | null; parentPageId?: string | null; title?: string | null;
 }): Promise<FeedTargetRow> {
-  const r = await one(itemsPool,
+  const r = await one(dataStores.brain(itemsPool),
     `INSERT INTO feed_target(system, instance, target_id, data_source_id, parent_page_id, title, created_at, updated_at)
      VALUES($1,$2,$3,$4,$5,$6,now(),now())
      ON CONFLICT (tenant_id, system, target_id) DO UPDATE SET
@@ -54,20 +55,20 @@ export async function updateFeedTarget(
   if (patch.state !== undefined) { params.push(patch.state); sets.push(`state=$${params.length}`); }
   if (!sets.length) return;
   params.push(id);
-  await itemsPool.query(`UPDATE feed_target SET ${sets.join(", ")}, updated_at=now() WHERE id=$${params.length}`, params);
+  await dataStores.brain(itemsPool).query(`UPDATE feed_target SET ${sets.join(", ")}, updated_at=now() WHERE id=$${params.length}`, params);
 }
 
 export async function deleteFeedTarget(id: number): Promise<void> {
-  await itemsPool.query(`DELETE FROM feed_target WHERE id=$1`, [id]);  // category_feed 는 FK CASCADE 로 함께 삭제.
+  await dataStores.brain(itemsPool).query(`DELETE FROM feed_target WHERE id=$1`, [id]);  // category_feed 는 FK CASCADE 로 함께 삭제.
 }
 
 // ── 카테고리 ↔ feed_target N:M 매핑(발행 게이트) ──────────────────────────
 // 한 feed_target 의 카테고리 집합을 통째로 교체(관리탭 저장 idiom — 멱등).
 export async function setCategoryFeeds(feedTargetId: number, categoryIds: number[]): Promise<void> {
-  await itemsPool.query(`DELETE FROM category_feed WHERE feed_target_id=$1`, [feedTargetId]);
+  await dataStores.brain(itemsPool).query(`DELETE FROM category_feed WHERE feed_target_id=$1`, [feedTargetId]);
   if (!categoryIds.length) return;
   const values = categoryIds.map((_, i) => `($1, $${i + 2})`).join(", ");
-  await itemsPool.query(
+  await dataStores.brain(itemsPool).query(
     `INSERT INTO category_feed(feed_target_id, category_id) VALUES ${values}
      ON CONFLICT (category_id, feed_target_id) DO NOTHING`,
     [feedTargetId, ...categoryIds]);

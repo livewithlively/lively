@@ -20,6 +20,8 @@ import { isAgileTool, recordToolsHere } from "./enabled.js";
 import { askerOf, memberTools, type MemberTools } from "./member-tools.js";
 import type { RunRow } from "./run-store.js";
 import { workApplications } from "./assigned-tools.js";
+import { productChoices } from "../../apps/product-choices.js";
+import { productToolOwner } from "../../apps/provider.js";
 import type { WorkScope } from "../../agent-runtime/work-settings.js";
 import { currentToolName, namesTool } from "../../mcp/tool-names.js";
 import type { Row } from "./service.js";
@@ -41,6 +43,7 @@ export async function grantableTools(): Promise<Set<string>> {
 
 export interface Ceiling {
   applications: Awaited<ReturnType<typeof workApplications>>;
+  productGrants?:Record<string,string>;
   /** 쓸 수 있는 도구. */
   tools: Set<string>;
   /** 그 가운데 자료 하나를 여는 허용으로만 열린 것 — 그 자료가 아니면 못 쓴다. */
@@ -97,15 +100,15 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
   const [records, writes, can, denied, agentRules, personRules, grants, byDefault] = await Promise.all([
     only === undefined || isAgileTool(only) ? recordToolsHere(RECORD_MCP_TOOL_NAMES) : [...RECORD_MCP_TOOL_NAMES], writers(), grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
     personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], off: [] as string[], forbid: [] as string[] }), liveGrants(run), defaultsOf(agent, run, only)]);
-  const applications=await workApplications(String(agent.key),run,only);
+  const [applications,products]=await Promise.all([workApplications(String(agent.key),run,only),productChoices(String(agent.key))]);
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
-  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
+  const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name)), managers = new Set(RECORD_TOOL_SPECS.filter((s) => s.admin).map((s) => s.name));   // 관리자가 직접 하는 일은 싣지 않는다
   const off = new Set([...agentRules.off, ...personRules.off, ...toolsOffOf(agent)]), shared = [...byDefault.shared].filter((t) => !off.has(t));
   const hands = [...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), ...[...byDefault.own].filter((t) => !off.has(t)), ...agentRules.on, ...personRules.on].map(currentToolName).filter((t) => can.has(t))
     .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)].map(currentToolName)));
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
-  const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,
+  const base = new Set<string>([...records.filter((t) => !managers.has(t) && (!personal || reads.has(t))), ...ALWAYS_TOOLS,
     ...applications.flatMap(a=>a.tools.filter(t=>!off.has(t.name)).map(t=>t.name)),
     ...hands.filter((t) => !held(t)), ...shared, ...confirm,
     ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : [])]);
@@ -119,6 +122,16 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
     const current = new Set((await directProxyTools()).filter(t => t.level === "L0" && t.url && t.auth_kind).map(t => t.name));
     for (const name of lentOnly) if (!current.has(name)) lentOnly.delete(name);
   }
+  // 개인 권한 대화와 독립 실행 모두 현재 담당에게 금지된 앱 기능을 사용할 수 없다.
+  // 시작한 뒤 담당의 앱 선택을 다시 저장했으면 그 실행에는 적용하지 않는다. 저장할 때마다 번호가 바뀐다.
+  for (const tool of [...base,...resourceOnly,...lentOnly,...hands,...confirm]) {
+    if (ALWAYS_TOOLS.includes(tool)) continue;
+    const owner=productToolOwner(tool);
+    if (!owner || owner.startsWith("core:")) continue;
+    const previous=run.execution?.productGrants?.[owner];
+    if (!products.tool(tool) || (previous && products.explicit(owner)?.stamp!==previous)) forbidden.add(tool);
+  }
   const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
-  return { applications, tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
+  const productGrants=Object.fromEntries(products.selected.filter(p=>p.stamp).map(p=>[p.app,p.stamp!]));
+  return { applications, ...(Object.keys(productGrants).length?{productGrants}:{}), tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
 }

@@ -149,7 +149,7 @@ const appsSrc = read("web/v2/apps.ts"), omniSrc = read("web/v2/omni.ts"), ctxSrc
   const desc = (line.match(/desc: '([^']*)'/) || [])[1] || "";
   ok(/title: CTX_APP_NAME/.test(line) && /aka: CTX_OLD_NAMES/.test(line) && desc.includes("맥락") && !desc.includes("—") && desc.length > 10,
     "W1 APPS 의 context 줄: 이름 · 옛 이름 검색어 · 설명(«맥락» 있음, 긴 줄표 없음)", line.trim().slice(0, 200));
-  ok(/appMatches\(a, q\)/.test(appsSrc) && /appMatches\(a, nq\)/.test(omniSrc) && !/\(a\.title \+ ' ' \+ a\.desc\)\.toLowerCase\(\)\.includes/.test(omniSrc),
+  ok(/appMatches\(a, q\)/.test(appsSrc) && /function searchedApps\(query: string\)[^]{0,80}visibleApps\(\)\.filter\(\(a\) => appMatches\(a, query\)\)/.test(appsSrc) && /searchedApps\(nq\)/.test(omniSrc) && !/\(a\.title \+ ' ' \+ a\.desc\)\.toLowerCase\(\)\.includes/.test(omniSrc),
     "W2 런치패드와 통합검색이 같은 잣대(appMatches)로 거른다");
 }
 {
@@ -269,7 +269,8 @@ const webFound = listOf(webFiles);
 ok(webFound.length === 0, `R1 web/ 화면 글에 옛 이름 0건(지금 ${webFound.length}건)`, webFound.join("\n"));
 
 //  사람에게 닿는 서버 글. 로그 · 주석 · 시험 · 자동 생성물(default-content.ts 의 스킬 본문)은 대상이 아니다.
-const SERVER = ["src/scheduler/registry.ts", "src/org/delivery/onboarding.ts", "apps/builtin/distill/server/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
+const SERVER = ["src/scheduler/registry.ts","src/apps/providers/job.ts",
+  "src/apps/providers/core/jobs.ts","src/apps/providers/connect/jobs.ts","src/apps/providers/projects/jobs.ts","src/apps/providers/agent-record/jobs.ts","src/apps/providers/company-brain/jobs.ts", "src/org/delivery/onboarding.ts", "apps/builtin/distill/server/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
   "deploy/bootstrap-baseline.mjs"];   // 새 조직에 심는 기본 주입문(사람이 [AI 주입기 설정]에서 본다)
 const srvFound = listOf(SERVER.map((p) => join(root, p)));
 ok(srvFound.length === 0, `R2 사람에게 닿는 서버 글에 옛 이름 0건(지금 ${srvFound.length}건)`, srvFound.join("\n"));

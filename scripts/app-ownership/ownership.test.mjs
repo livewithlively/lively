@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tsImport } from "tsx/esm/api";
-import { appWrites, attachTables, checkOwners, risks } from "./ownership.mjs";
+import { appWrites, attachTables, checkOwners, nativeWrites, risks } from "./ownership.mjs";
 import { compareReference } from "./compare.mjs";
 import { scanSource } from "./scan.mjs";
-import { report } from "./inventory.mjs";
+import { collect, report } from "./inventory.mjs";
 
 const owners = {
   K1: { label: "신원", features: ["who"], tables: ["person"] },
@@ -37,15 +38,17 @@ const reportApps = (declared, installed) => report(declared, {
 const physical = { label: "제공 앱", packageKey: "agent-record", aliases: ["ai-session"] };
 const group = { label: "업무 묶음", packageKey: "projects", aliases: ["agile"] };
 const expectedApps = { A3: physical, A4: group };
-assert.deepEqual(reportApps(expectedApps, ["agent-record", "ai-session", "agile"]), []);
-assert.deepEqual(reportApps(expectedApps, ["ai-session", "agile"]),
+assert.deepEqual(reportApps(expectedApps, ["agent-record","ai-session","projects","agile"]), []);
+assert.deepEqual(reportApps(expectedApps, ["agent-record","ai-session","agile"]),
+  [{field:"apps", name:"projects",owner:"A4",issue:"absent"}]);
+assert.deepEqual(reportApps(expectedApps, ["ai-session","projects","agile"]),
   [{ field: "apps", name: "agent-record", owner: "A3", issue: "absent" }]);
-assert.deepEqual(reportApps(expectedApps, ["agent-record", "ai-session"]),
+assert.deepEqual(reportApps(expectedApps, ["agent-record","ai-session","projects"]),
   [{ field: "apps", name: "agile", owner: "A4", issue: "absent" }]);
 assert.deepEqual(reportApps({ A9: { label: "신규", packageKey: "missing" } }, []),
   [{ field: "apps", name: "missing", owner: "A9", issue: "absent" }]);
 
-assert.deepEqual(reportApps(expectedApps, ["agent-record", "agent-record", "ai-session", "agile"]),
+assert.deepEqual(reportApps(expectedApps, ["agent-record","agent-record","ai-session","projects","agile"]),
   [{ field: "apps", name: "agent-record", issue: "duplicate-package" }]);
 const wrongFolder = report({ A3: physical }, {
   registry: [], features: [], sql: [], schedules: [], unresolved: [], routes: [],
@@ -93,7 +96,21 @@ assert.deepEqual(compareReference(empty, reference, custom).map(c => c.name), ["
 assert.equal(compareReference(empty, reference, custom.slice(0, 1))[0].change, "absent");
 
 const read = file => JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8"));
-const all = attachTables(read("../../src/apps/feature-owners.json"), read("../../src/db/app-data-owners.json"));
+const { features, tables } = await tsImport("../../src/apps/providers/definitions.ts",import.meta.url);
+const all = attachTables(features, tables);
+const directCalls = [];
+scanSource("src/features/example.ts", [
+  'itemsPool.query("INSERT INTO project(name) VALUES($1)");',
+  'q(dataStores.brain(db), "UPDATE project SET name=$1");',
+  'one(dataStores.projects(tx), "DELETE FROM project WHERE id=$1 RETURNING *");',
+  'dataStores.projects(tx).query({text:"WITH x AS (DELETE FROM knowledge RETURNING id) SELECT id FROM x"});',
+  'itemsPool.query("SELECT name FROM knowledge FOR UPDATE");',
+].join("\n"), row => directCalls.push(row));
+assert.equal(directCalls.length,4);
+const stores = new Map([["brain","company-brain"],["projects","projects"]]);
+assert.deepEqual(nativeWrites(all,stores,directCalls).map(r => [r.line,r.owner,r.actual]), [
+  [1,"projects",null],[2,"projects","company-brain"],[4,"company-brain","projects"],
+]);
 const caller = "apps/builtin/distill/server/example.ts";
 const access = (table, kind) => ({ table, kind, file: caller });
 const direct = appWrites(all, [
@@ -125,7 +142,7 @@ assert.deepEqual(computed.sql.map(r => [r.kind, r.table, r.line]), [
 ]);
 assert.deepEqual(computed.unresolved, []);
 const legacy = { file: "apps/builtin/distill/server/lively-ai/wake.ts", kind: "write", table: "org_cron" };
-assert.deepEqual(appWrites(all, [legacy, legacy]).map(r => r.known), [true, false]);
+assert.deepEqual(appWrites(all, [legacy, legacy]).map(r => r.known), [false, false]);
 assert.equal(appWrites(all, [{ ...legacy, table: "org_task" }])[0].known, false);
 const declared = Object.values(all).flatMap(o => o.features);
 for (const { name } of read("../../src/capabilities/surface-snapshot.json")) {
@@ -139,4 +156,9 @@ for (const pkg of PRODUCT_PACKAGES) {
   assert.deepEqual(new Set(owner.aliases), new Set(pkg.aliases), pkg.key);
   assert.deepEqual(new Set(owner.routes), new Set(pkg.routes), pkg.key);
 }
-console.log("기능·표·앱 담당과 동적 SQL 탐지 확인");
+// check.mjs 와 같은 검사를 이 저장소에 한다. 담당이 없는 기능 · 표 · 화면과 담당 밖의 직접 쓰기가 없어야 한다.
+const repo = report(all, collect(fileURLToPath(new URL("../../", import.meta.url))));
+assert.ok(repo.features.length > 800 && repo.tables.length > 300 && repo.apps.length > 15 && repo.routes.length > 20,
+  "저장소를 읽었다 " + [repo.features.length, repo.tables.length, repo.apps.length, repo.routes.length]);
+assert.deepEqual(repo.issues, []);
+console.log("기능·표·앱 담당과 동적 SQL 탐지, 이 저장소의 담당 확인");

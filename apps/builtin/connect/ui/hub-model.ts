@@ -87,8 +87,8 @@ export interface HubIn {
   ai: readonly HubAiIn[] | null;
   /** 앱마다 연결 상태 — null 이면 못 읽었다. */
   apps: readonly HubAppIn[] | null;
-  /** 저장소 주소 목록. null은 조회 실패, inactive는 개발 도구를 사용하지 않는 웍스다. */
-  repos: readonly string[] | null | 'inactive';
+  /** 등록된 저장소마다 그 주소 — null 이면 못 읽었다. */
+  repos: readonly string[] | null;
   /** 등록된 데이터베이스마다 그 드라이버와 주소의 호스트 — null 이면 못 읽었다. */
   dbs: readonly HubDbIn[] | null;
   /** 데이터베이스를 등록할 수 있는 사람인가(관리자). 아니면 그 칸을 보이지 않는다. */
@@ -334,7 +334,7 @@ export function hubTiles(i: HubIn): HubGroups {
       .map(({ a }) => ({ key: 'app:' + a.app, kind: 'app' as const, icon: a.icon ?? a.app, label: a.label, word: a.word, tone: a.bucket as HubTone, pane: a.pane ?? a.app, linked: linkedOf(a), ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}), ...(a.direct ? { direct: true } : {}), ...(a.aiRoutes ? { aiRoutes: a.aiRoutes } : {}), ...(a.own ? { own: a.own } : {}), ...(a.use ? { use: a.use } : {}), ...loginOf(a) }));
   //  코드 저장소 · 데이터베이스 — 지원하는 곳마다 줄 하나. 못 읽었으면 «못 읽음» 줄 하나(그래도 등록 화면으로 가는 길은 남긴다).
   //  깃허브 · 깃랩 줄은 그 앱의 연결 상태가 있으면 앱 줄이다 — 워크스페이스 저장소 수는 개인 연결 여부에 영향을 주지 않는다.
-  const repos = i.repos === 'inactive' ? null : i.repos;
+  const repos = i.repos;
   const codeTile = (h: { id: string; icon: string; label: string }, n: number | null): HubTile | null => {
     const a = codeApp.get(h.id);
     if (!a) return n == null ? null : { key: 'code:' + h.id, kind: 'data', icon: h.icon, label: h.label, pane: PANE_GIT, ...count(n, '개') };
@@ -349,7 +349,6 @@ export function hubTiles(i: HubIn): HubGroups {
       ...(a.direct ? { direct: true } : {}), ...(page ? { page } : {}),
       ...(a.act ? { act: a.act } : {}), ...(a.collectionOff ? { collectionOff: a.collectionOff } : {}), ...(a.tokenCheck ? { tokenCheck: a.tokenCheck } : {}) };
   };
-  // 개발 도구를 쓰지 않아도 계정 연결과 자료 수집은 그대로 제공한다.
   const code = CODE_HOSTS.map(h => codeTile(h, repos ? repos.filter(u => codeHostOf(u) === h.id).length : null))
     .filter((t): t is HubTile => !!t);
   if (i.repos == null) code.push({ key: 'code:_', kind: 'data', icon: 'git', label: '코드 저장소',

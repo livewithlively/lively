@@ -66,15 +66,25 @@ test("암호 관리 기본 제공", async (t) => {
       await boot();
       assert.equal(await inWorkspace(fresh, canInstall), false);
     });
-    await t.test("스위치를 켠 자리에서는 이 앱만 깐다", async () => {
+    await t.test("암호 관리를 켜면 웹 브라우저에만 연결하고 별도 제품을 만들지 않는다", async () => {
       const { livelyFor } = await import("../../dist/apps/builtin-servers.js");
       const { installBuiltin } = await livelyFor(VAULT_APP_ID);
       await inWorkspace(enabled, async () => {
         const apps = async () => (await itemsPool.query(`SELECT id FROM org_app WHERE tenant_id = $1 ORDER BY id`, [enabled])).rows.map((r) => r.id);
         assert.deepEqual(await apps(), []);
         assert.equal(await installBuiltin(VAULT_APP_ID), "installed");
-        assert.deepEqual(await apps(), [VAULT_APP_ID]);
+        assert.deepEqual(await apps(), ["browser", VAULT_APP_ID]);
+        const ownerOfVault = async () => (await itemsPool.query(
+          "SELECT source->>'product' AS owner, status FROM org_app WHERE tenant_id=$1 AND id=$2",
+          [enabled, VAULT_APP_ID],
+        )).rows[0];
+        assert.deepEqual(await ownerOfVault(), { owner: "browser", status: "active" });
         assert.equal(await installBuiltin(VAULT_APP_ID), "unchanged");
+        assert.deepEqual(await apps(), ["browser", VAULT_APP_ID]);
+        await setVaultEnabled(false);
+        assert.equal(await canInstall(), false);
+        assert.equal(await builtinAppOn("browser"), true);
+        assert.deepEqual(await ownerOfVault(), { owner: "browser", status: "active" });
       });
     });
   } finally {

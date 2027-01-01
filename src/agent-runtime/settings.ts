@@ -155,8 +155,6 @@ export function effectiveSettings(layers: SettingLayers, ceilings: SettingCeilin
       delete sources[key];
     }
   }
-  if (layers.request?.startAt !== undefined && layers.request?.delaySeconds !== undefined) throw new SettingError("startAt", "request", "conflict");
-  if (values.startAt !== undefined) { delete values.delaySeconds; delete sources.delaySeconds; }
   if (limits(values.resources)) {
     for (const key of ["cpu", "memoryMb", "storage"] as const) {
       const n = values[key];

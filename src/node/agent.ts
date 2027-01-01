@@ -403,6 +403,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   switch (op) {
     case "sessionAssets": return { version: 1, harnesses: ["claude", "codex"] };
     case "sessionAssetsV2": return { version: 2, harnesses: ["claude", "codex"] };
+    case "sessionAssetsV3": return { version: 3, harnesses: ["claude", "codex"] };
     case "setKeepAwake": return changeKeepAwake(args.mode);
     //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
     case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }

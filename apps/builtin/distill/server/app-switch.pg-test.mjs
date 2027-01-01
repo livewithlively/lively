@@ -71,12 +71,20 @@ try {
     assert.deepEqual(await batches(), [[9001]]);
   });
 
-  await step("설치 중이거나 설치에 실패하면 켜 둔 앱도 작업을 맡지 않는다", async () => {
-    for (const status of ["installing", "failed", "disabled"]) {
+  await step("증류는 필수 앱 안의 기능이라 설치 중이거나 설치에 실패한 표시로는 멈추지 않는다", async () => {
+    for (const [status, id] of [["installing", 9011], ["failed", 9012]]) {
+      await source(id);
       await power(true, status);
-      assert.equal((await run("lanes")).last_status, "skipped");
-      assert.equal((await batches()).length, 1);
+      assert.equal((await run("lanes")).last_status, "ok", status);
+      assert.deepEqual((await batches()).at(-1), [id], status);
     }
+  });
+  await step("중지한 판은 켜 둔 값이 남아 있어도 작업을 맡지 않는다", async () => {
+    await source(9013);
+    await power(true, "disabled");
+    assert.equal((await run("lanes")).last_status, "skipped");
+    assert.equal((await batches()).length, 3);
+    await sql(`DELETE FROM source WHERE id = 9013`);
   });
   await power(false);
   await source(9002);
@@ -86,7 +94,7 @@ try {
       const r = await run(id);
       assert.deepEqual([id, r.last_status, r.last_summary], [id, "skipped", { reason: "앱이 꺼져 있습니다", app: "distill" }]);
     }
-    assert.equal((await batches()).length, 1);
+    assert.equal((await batches()).length, 3);
     assert.deepEqual(await sql(`SELECT count(*)::int AS n FROM org_distiller_seen`), seen);
   });
   await step("한 번만 도는 작업은 꺼진 동안 쓰이지 않고 기다린다", async () => {
@@ -125,7 +133,7 @@ try {
     const [answer] = await emitToApps("collect.enabled", { app: "gdrive", actor: ME, source: "switch", via: "collector" });
     assert.equal(answer?.enabled, true, JSON.stringify(answer));
     assert.deepEqual(await sql(`SELECT enabled FROM org_distiller WHERE key=$1`, [answer.key]), [{ enabled: true }]);
-    assert.equal((await batches()).length, 1);
+    assert.equal((await batches()).length, 3);
   });
   await step("목록은 앱이 꺼져 있음을 말하고, 켜져 있으면 말하지 않는다", async () => {
     assert.equal((await call("org_distill_duty_list")).app_off, true);
@@ -137,7 +145,7 @@ try {
   await step("다시 켜면 꺼진 사이에 모인 자료부터 이어 간다", async () => {
     await power(true);
     assert.equal((await run("lanes")).last_status, "ok");
-    assert.deepEqual(await sent(), [9001, 9002]);
+    assert.deepEqual(await sent(), [9001, 9011, 9012, 9002]);
     assert.equal((await call("knowledge_get", { name: "sw-k" })).review_hint?.length, 1);
     assert.equal((await run("once")).last_status, "ok");
     assert.deepEqual(await sql(`SELECT enabled FROM org_cron WHERE id='once'`), [{ enabled: false }]);
@@ -147,7 +155,7 @@ try {
     await sql(`UPDATE org_app SET enabled=false, title='우리 증류', source='{"kind":"inline"}' WHERE id='distill'`);
     await source(9003);
     assert.equal((await run("lanes")).last_status, "ok");
-    assert.deepEqual(await sent(), [9001, 9002, 9003]);
+    assert.deepEqual(await sent(), [9001, 9011, 9012, 9002, 9003]);
     await seedBuiltinApps();
     assert.deepEqual(await sql(`SELECT title, source FROM org_app WHERE id='distill'`), [{ title: "우리 증류", source: { kind: "inline" } }]);
   });

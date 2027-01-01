@@ -104,7 +104,7 @@ test("네이티브 복원 중 필수 자격이 없으면 앱과 담당을 넘기
   const from = "box-test-aaaabbbb", records = new Map<string, string[]>();
   const calls: string[] = [];
   registerGatewayCapabilities({ sessionAppFolders: {
-    listFor: async () => [], afterCreate: () => assert.fail("판을 열면 안 된다"),
+    listFor: async () => [], afterCreate: () => assert.fail("판을 열면 안 된다"), carryHeld: async () => assert.fail("판을 열면 안 된다"),
     carry: async (source, target) => {
       calls.push("carry " + source + " " + target);
       const copy = (kind: string) => async (fromId: string, toId: string, undo: (() => Promise<void>)[]) => {

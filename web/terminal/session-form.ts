@@ -5,6 +5,7 @@ import { menuAt, modelEfforts, withModelMenu } from '../lib/model-menu.js';
 //  import 방향: select-bar(아래층)만 본다. 목록 재렌더는 routes.ts 를 직접 import 하지 않고 아래 훅으로 부른다(순환 방지).
 import { api, busy, el, infoPop, personFace, state, toast, visAxisOn } from '../core.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
+import { canChooseAgent, sessionFields } from '../v2/session-fields.js';
 import { sessionInviteGenericNote, sessionInviteProjectNote } from '../lib/proj-access.js';   // #5598 — 세션에 초대하면 프로젝트에도 초대된다
 import { loadAccessConfig } from '../projects/access-ui.js';   // #5598 — 축이 꺼진 워크스페이스에서는 그 안내를 하지 않는다
 import { field, overlay } from '../admin.js';
@@ -273,6 +274,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  claude-code 만 동작(codex 는 정적 헤더 → renderFlags 에서 숨김). '어디서 실행할까요'(rootSeg)와 같은 term-seg 선택 카드로 통일 —
   //  체크박스용 term-auto 에 얹은 인라인 <select> 는 라벨이 줄바꿈되고 카드 UI 와 이질적이었다(디자인 통일 요청).
   let modeVal = 'normal';
+  let runFields: ReturnType<typeof sessionFields> | undefined;
   const modeOpts = [
     { key: 'normal', lbl: '일반', sub: '라이블리 읽기·쓰기' },
     { key: 'readonly', lbl: '읽기전용', sub: '읽되 쓰지 않음 · 기밀 작업' },
@@ -353,6 +355,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   //  숨기면 되는 기능을 없는 것처럼 보이게 한다. 셸엔 MCP 자체가 없어 강제할 레일이 없다.
   const mcpWired = (h: any) => !!h && h.key !== 'shell';
   function advSummary() {
+    runFields?.refresh();
     const h = harnessOf();
     const parts = [h.label || harnessSel.value];
     for (const f of (h.flags || [])) {
@@ -539,6 +542,11 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
   // 고급 설정 안(#1145) — 기본 화면엔 '이름·어디서·초대'만 두고, 나머지는 이 블록에 접어 둔다.
   //  실행 위치·라이블리 모드·기록 범위·실행(AI)/모델/추론강도·자동 승인이 여기 들어간다.
   //  드롭다운 6개를 2줄 격자로 — 실행 위치·모드·기록 범위 / 실행(AI)·모델·추론강도. 한 가지 언어로 통일한다(#1145).
+  if (canChooseAgent()) runFields = sessionFields(() => ({
+    harness: harnessSel.value, mode: modeVal,
+    model: flagsBox.querySelector('[data-flag="--model"]')?.value,
+    effort: flagsBox.querySelector('[data-flag="--effort"]')?.value,
+  }));
   const advBody = el('div', { class: 'term-adv-body', hidden: '' },
     // 문장 격자(#1145 안 2) — 라벨 6개를 세우는 대신 세 문장으로 읽힌다. 5열(앞말·값·중간말·값·끝말)이라
     //  줄이 달라도 드롭다운이 세로로 정렬된다(라벨형 격자가 '들쭉날쭉'했던 이유가 그 정렬 부재였다).
@@ -579,7 +587,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           el('div', { class: 'term-loc' }, rootSeg, el('div', { class: 'term-loc-folder' }, pickerBox)))),
       // 초대는 프로젝트/자유가 **같은 칸**이다 — 어느 쪽이든 여기서 고른 사람만 그 세션을 본다(#1876 D1).
       el('div', { 'data-tour': 'invite' }, field('초대 (비우면 나만 보는 비공개 세션)', inviteBox.box), inviteProjNote),
-      advToggle, advBody,
+      ...(runFields ? [runFields.opener] : []), advToggle, advBody,
       // '이 설정을 기억하기'는 고급 설정 밖 맨 아래 — 고급을 펼치지 않아도 켤 수 있어야 한다.
       el('div', { class: 'term-checks' }, rememberWrap));
   }
@@ -609,6 +617,8 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
     el('div', { class: 'ov-actions' },
       el('button', { class: 'btn btn-primary', 'data-tour': 'create', text: '생성하기', onclick: async (ev) => {
         if (openWhere === 'local') { toast('복사했습니다. 내 컴퓨터의 터미널에 붙여넣어 실행하세요.'); return; }
+        const launch = runFields ? runFields.read() : {};
+        if (!launch) return;
         const btn = ev.currentTarget; btn.disabled = true;
         const fromTour = isTourActive(); // 클릭 순간(투어 종료 전)에 캡처 — 따라하기면 완료 안내를 새 터미널 탭에 띄운다(#673)
         const flags = {};
@@ -623,6 +633,7 @@ function openTermCreateForm(cfg, view, onCreated?, opts?: { project?: { id: any;
           ? { label: labelI.value, harness: harnessSel.value, flags, autoApprove: autoCb.checked, readOnly: mode === 'readonly', incognito: mode === 'incognito', writeVis: writeVisOut || undefined, invites: inviteBox.selected(), node: nodeId || undefined }
           : { label: labelI.value, rootKey, subpath: nodeId ? remoteSubI.value.trim() : pickerPath, harness: harnessSel.value, flags, autoApprove: autoCb.checked, readOnly: mode === 'readonly', incognito: mode === 'incognito', writeVis: writeVisOut || undefined, invites: inviteBox.selected(), node: nodeId || undefined };
         try {
+          Object.assign(payload, launch);
           // 프로젝트 세션은 그 프로젝트 엔드포인트로 만든다 — 서버가 폴더·가시성·맥락 주입을 그쪽에서 붙인다.
           const url = project ? ((project.base || '/api/ui/v6/projects/') + project.id + '/sessions') : '/api/ui/terminal/sessions';
           let at = nodeId;
