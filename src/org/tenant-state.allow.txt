@@ -111,6 +111,7 @@ src/connectors/gmail.ts lastReqAt
 src/connectors/notion/client.ts nextSlotAt
 src/connectors/notion/client.ts reqCount
 src/connectors/notion/index.ts notionConnector
+src/connectors/run-tracker.ts gatewaySyncSlots  게이트웨이 메모리를 함께 쓰는 자식 수집 작업의 실행 수와 대기 순서만 관리한다. 워크스페이스별로 나누면 총량을 제한하지 못한다.
 src/connectors/run-tracker.ts schemaReady
 src/db/client.ts QUERY_TIMEOUT_MS
 src/db/client.ts itemsPool
