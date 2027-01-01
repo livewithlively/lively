@@ -3994,7 +3994,8 @@ async function PAGE_MAIN() {
     const to = pnSheet().innerText.includes(target.label);
     const disclosure = pnSheet().querySelector('.cnh-psn-recipient p');
     const explained = !!disclosure && /프로필 사진, 사용자 ID와 팀 ID/.test(disclosure.innerText) &&
-      /회사 관리자.*활동 로그.*이메일, 확인 시각/.test(disclosure.innerText) &&
+      /앱을 설치하거나 권한을 넓히면 회사 관리자.*활동 로그.*앱 이름.*처리한 사람의 이름, 이메일.*처리 시각/.test(disclosure.innerText) &&
+      !disclosure.innerText.includes("이메일, 확인 시각") &&
       !!(disclosure.compareDocumentPosition(pnSheet().querySelector('[data-act="identify"]')) & Node.DOCUMENT_POSITION_FOLLOWING);
     await pnGo("invite",300);
     const used = srv.pn.used;

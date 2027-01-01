@@ -65,13 +65,13 @@ const C = {
     ['관리자나 승인 담당 채널에', '회사 설정에 따라 내 이름과 앱 정보가 담긴 승인 요청이 갈 수 있어요.'],
   ] as const,
   pickAgain: '이미 연결했어요', pickStill: '연결된 슬랙을 찾지 못했어요. 쓰는 AI 계정을 골라 다시 연결해 주세요.',
-  askT: '리브와 쓸 채널을 만들어요', askS: (p: Provider): string => `리브가 ${p === 'chatgpt' ? 'ChatGPT' : 'Claude'}로 답해요. 동의하면 슬랙 채널 초대를 보내요.`,
+  askT: '리브와 쓸 채널을 만들어요', askS: (p: Provider): string => `리브가 ${p === 'chatgpt' ? 'ChatGPT' : 'Claude'}로 답해요. 동의하면 슬랙 초대를 보내요.`,
   askH: '누가 어떤 내용을 볼 수 있나요?', askGo: '동의하고 초대 받기',
   askOk: (mail: string, receiver?: string) => [
     ['초대받을 계정은', (receiver || mail) + '입니다. 수락하면 리브 운영팀에 내 이름과 소속이 보일 수 있어요.'],
-    ['관리자나 승인 담당 채널의 멤버는', '회사 승인이 필요할 때 초대 정보를 볼 수 있어요. 질문과 답변은 승인 요청에 넣지 않아요.'],
+    ['관리자나 승인 담당 채널에', '회사 승인이 필요할 때 초대 정보가 보여요. 질문과 답변은 보내지 않아요.'],
     ['나와 리브의 비공개 채널에만', '질문과 답변, 팀이 놓친 일을 올려요. 다른 사람이 들어오면 리브는 멈추지만 그 사람이 이전 글을 볼 수 있어요.'],
-    ['라이블리 계정 서버는', '질문과 답변, 제안문을 암호화해 한 시간 보관해요. 실행을 요청하면 제안문 사본은 요청 시점부터 답변을 준비할 때까지 최대 한 시간 더 보관해요. 제안 종류와 근거 글 번호는 암호화하지 않고 두 시간 보관해요. 개인 공간의 자료와 AI 작업 기록은 따로 남아요.'],
+    ['라이블리 계정 서버는', '질문과 답변, 제안문을 암호화해 한 시간 보관해요. 실행을 요청하면 제안문 사본은 요청 시점부터 답변 준비까지 최대 한 시간 더 보관해요. 제안 종류와 근거 글 번호는 암호화 없이 두 시간 보관해요. 개인 공간 자료와 AI 작업 기록은 따로 남아요.'],
     ['양쪽 조직의 보관 정책과 권한에 따라', '비공개 대화도 내보내기 대상이 될 수 있어요.'],
     ['무료 슬랙은', '수락할 때 체험이나 요금제 변경이 필요할 수 있어요. 리브가 결제하거나 요금제를 바꾸지 않아요.'],
   ] as const,
@@ -374,6 +374,16 @@ export function personalPanel(o: {
       el('div', { class: 'cnh-psn-links' }, activity ? check : null,
         btn('cnh-psn-link', C.getOut, () => leave(), 'out'), btn('cnh-psn-link', C.getAgain, () => void cut(true), 'cut'), stopReading()) as HTMLElement);
   }
+  function recipient(): HTMLElement | null {
+    const useEmail = view.receiver ? btn('cnh-psn-link', '가입한 이메일로 변경하기', () => void run('useEmail'), 'useEmail') : null;
+    if (!view.identifyUrl || !/^https:\/\/[^/]+\/auth\/slack\?liv-receiver=1$/.test(view.identifyUrl)) return useEmail;
+    return el('div', { class: 'cnh-psn-recipient' },
+      el('p', { text: '슬랙은 이름, 이메일, 프로필 사진, 사용자 ID와 팀 ID를 라이블리에 알려줘요. 이메일은 최대 15분간 초대에 써요. 앱을 설치하거나 권한을 넓히면 회사 관리자가 활동 로그에서 앱 이름과 처리한 사람의 이름, 이메일, 처리 시각을 볼 수 있어요.' }),
+      el('div', { class: 'cnh-psn-links' },
+        el('a', { class: 'cnh-psn-link cnh-psn-direct', href: view.identifyUrl, 'data-act': 'identify', rel: 'noreferrer',
+          text: view.receiver ? '다른 슬랙 계정 선택하기' : '이메일이 다르면 슬랙에서 내 계정 확인하기' }),
+        useEmail)) as HTMLElement;
+  }
   function right(s: Screen): HTMLElement {
     if (s === 'pick') return el('div', { class: 'cnh-tpick cnh-psn-pick' }, el('h3', { class: 'cnh-tpick-h', text: C.pickH }), el('p', { class: 'cnh-tpick-p', text: C.pickP }),
       oks(C.pickOk),
@@ -388,12 +398,7 @@ export function personalPanel(o: {
         btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'), stopReading())) as HTMLElement;
     if (s === 'rooms') return roomPicker();
     if (s === 'ask') return stage(C.askH, null, oks(C.askOk(mail(), view.receiver?.label ? view.receiver.label + (view.receiver.viaEmail ? ' (슬랙 이메일)' : '') : undefined)),
-      view.identifyUrl && /^https:\/\/[^/]+\/auth\/slack\?liv-receiver=1$/.test(view.identifyUrl)
-        ? el('div', { class: 'cnh-psn-recipient' },
-            el('p', { text: '계정을 확인하면 슬랙이 이름, 이메일, 프로필 사진, 사용자 ID와 팀 ID를 알려줘요. 이메일은 15분 동안 초대에 써요. 회사 관리자는 활동 로그에서 앱 이름과 내 이름, 이메일, 확인 시각을 볼 수 있어요.' }),
-            el('a', { class: 'cnh-psn-link cnh-psn-direct', href: view.identifyUrl, 'data-act': 'identify', rel: 'noreferrer',
-              text: view.receiver ? '다른 슬랙 계정 선택하기' : '이메일이 다르면 슬랙에서 내 계정 확인하기' })) as HTMLElement : null,
-      view.receiver ? btn('cnh-psn-link', '가입한 이메일로 변경하기', () => void run('useEmail'), 'useEmail') : null,
+      recipient(),
       errLine(), el('div', { class: 'cnh-sg-acts' },
       btn('cnh-prev', view.channelStep ? '채널 다시 고르기' : C.prev, () => {
         if (view.channelStep) { choosing = true; query = ''; void run('findRooms'); } else { repick = true; paint(); }
