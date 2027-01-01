@@ -4071,6 +4071,27 @@ async function PAGE_MAIN() {
     const prev=pnAt()?.at;
     srv=base();return {shown,hidden,cleared,expired,again,prev,combo,oldLink,otherOrigin};
   });
+  await step("pn18",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.openai.com/codex/device",step:"waiting"};
+    await mount("onboarding",{drive:D,userId:"new-code"}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),1500);
+    const renew=()=>[...host.querySelectorAll("button")].find(b=>vis(b)&&b.textContent==="새 코드 받기");
+    const early=!!renew(), starts=()=>posts("/api/ui/me/ai-login/start");
+    const before=starts().length;
+    srv.loginState.code="SAMPLE-ONE"; await sleep(4200);
+    const button=renew(), guide=!!q(".cnh-tlh-do")?.textContent.includes("돌아");
+    srv.loginState.code="SAMPLE-TWO";
+    if(button)await press(button,2500);
+    const latest=[...host.querySelectorAll(".aiacct-code")].filter(vis);
+    const fresh=latest.length===1&&latest[0].textContent==="SAMPLE-TWO";
+    const again=starts().length-before, restart=starts().at(-1)?.restart;
+    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Device auth failed: timeout"};
+    await sleep(5900);
+    const expired=!!renew(),old=!!host.querySelector(".aiacct-code")?.textContent;
+    srv=base();return {early,guide,ready:!!button,fresh,again,restart,expired,old};
+  });
   await step("pn11",async()=>{
     pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{codex:false});
     const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
@@ -4078,6 +4099,33 @@ async function PAGE_MAIN() {
     const screen=pnAt()?.at,reason=!!pnSheet()?.innerText.includes("ChatGPT 로그인이 끝나지 않았어요");
     const attempts=srv.pnCalls.filter(x=>!x.startsWith("status")).length;
     srv=base();return {screen,reason,attempts};
+  });
+  await step("pn17",async()=>{
+    const open=async (who,provider,codex=false)=>{
+      pnBase({channelStep:true,provider,sourceCount:0},{claude:false,codex});
+      const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      await mount("onboarding",{drive:D,userId:who});
+    };
+    const back=async()=>{window.dispatchEvent(new Event("focus")); await sleep(1800); return pnAt()?.at;};
+    const actions=()=>srv.pnCalls.filter(x=>!x.startsWith("status")).length+posts("/api/ui/me/ai-login/start").length;
+    await open("return-to-chatgpt","chatgpt");
+    const start=pnAt()?.at, n=actions();
+    srv.claude=true; const other=await back();
+    srv.codexPc=true; const pc=await back();
+    srv.codex=true; const done=await back();
+    const correct=!!pnSheet()?.querySelector('a[href^="https://chatgpt.com/"]'), attempts=actions()-n;
+    if(done==="rooms")await pnGo("prev");
+    const manual=await back();
+    await open("return-to-claude","claude");
+    const m=actions();
+    srv.claude=true; const claude=await back(),more=actions()-m;
+    await open("changed-provider","chatgpt");
+    srv.pn.provider="claude";srv.codex=true;const changed=await back();
+    await open("recheck-login","chatgpt",null);
+    const unknown=pnAt()?.at, blocked=!!pnSheet()?.innerText.includes("확인하지 못했어요");
+    srv.codex=true;window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));await sleep(1800);
+    const restored=pnAt()?.at;
+    srv=base();return {start,other,pc,done,correct,attempts,manual,claude,more,changed,unknown,blocked,restored};
   });
   await step("pn12",async()=>{
     const D=mkDrive();D.api.personalWeb=true;
@@ -4927,8 +4975,15 @@ t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 �
 t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
   assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,expired:true,again:true,prev:"pick",combo:true,oldLink:false,otherOrigin:false});
 });
+t("PN18 ChatGPT가 앞선 코드를 거절해도 서버 만료를 기다리지 않고 본인이 새 코드를 받을 수 있다",()=>{
+  assert.deepEqual(got("pn18"),{early:false,guide:true,ready:true,fresh:true,again:1,restart:true,expired:false,old:false},JSON.stringify(got("pn18")));
+});
 t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
   assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});
+});
+t("PN17 새 창에서 승인한 AI만 이어 가며 다시 고르기를 누르면 자동으로 넘어가지 않는다",()=>{
+  assert.deepEqual(got("pn17"),{start:"pick",other:"pick",pc:"pick",done:"rooms",correct:true,attempts:0,
+    manual:"pick",claude:"rooms",more:0,changed:"pick",unknown:"pick",blocked:true,restored:"rooms"},JSON.stringify(got("pn17")));
 });
 t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 바꾸고 해제 재시도를 구별한다",()=>{
   assert.deepEqual(got("pn12"),{edit:"rooms",checked:1,info:true,saved:"end",chosen:[1],again:false,recovery:true});

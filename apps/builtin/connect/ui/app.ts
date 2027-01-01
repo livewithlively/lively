@@ -2471,6 +2471,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const slack = groups?.apps.find(t => t.key === 'app:slack');
       if (gone || !groups || !slack || !drive) throw Error();
       const key = provider === 'chatgpt' ? 'codex' : 'claude';
+      if (drive.personalWeb && channelStep && !loginAgain && groups.ai.find(t => t.icon === key)?.central == null) throw Error();
       const need = loginNeed(key, groups.ai) || (loginAgain ? { ai:key, label:provider === 'chatgpt' ? 'ChatGPT' : 'Claude', pc:false } : null);
       if (!need && !hl) await hlWait;
       if (gone || !groups) throw Error();
@@ -2512,11 +2513,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       personalMode = true;
       // 제공자 선택은 로그인 완료가 아니다. 인증이 끝나기 전에 창을 닫은 사람은 다시 고른다.
       const ai = v.provider === 'chatgpt' ? 'codex' : 'claude';
-      const pending = v.channelStep && v.provider && groups && !v.sourceCount &&
-        ['idle','failed','unavailable'].includes(v.phase ?? 'idle') && loginNeed(ai, groups.ai);
-      if (pending) v = { ...v, provider: undefined,
-        error: chooseAi ? undefined : (ai === 'codex' ? 'ChatGPT' : 'Claude') + ' 로그인이 끝나지 않았어요. 아래에서 계정을 골라 다시 로그인해 주세요.' };
-      personal.open(v, { managed, chooseAi: chooseAi || !!pending });
+      const central = groups?.ai.find(t => t.icon === ai)?.central;
+      const pending = v.channelStep && v.provider && !v.sourceCount && ['idle','failed','unavailable'].includes(v.phase ?? 'idle') &&
+        (central === false || (drive?.personalWeb && central !== true));
+      const pendingLogin = pending && drive?.personalWeb && !chooseAi ? v.provider : undefined;
+      if (pending) {
+        const name = ai === 'codex' ? 'ChatGPT' : 'Claude';
+        const message = central == null ? name + ' 로그인 상태를 확인하지 못했어요. 잠시 뒤 다시 선택해 주세요.'
+          : name + ' 로그인이 끝나지 않았어요. 열어 둔 창에서 승인을 마치거나 아래에서 다시 선택해 주세요.';
+        v = { ...v, provider: undefined, error: chooseAi ? undefined : message };
+      }
+      personal.open(v, { managed, chooseAi: chooseAi || !!pending, pendingLogin });
     }
   }
   function closeFinished(): void {
@@ -2813,7 +2820,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (gpt || (it.icon === 'claude' && shape === 'paste')) {
       const line = el('p', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
       //  (원준 2026-12-27 «위에 모션, 아래에는 계속 있던 창에 붙여넣게») 그림은 위에서 되풀이되고 [브라우저 열기]와 코드 칸은 처음부터 끝까지 그 아래에 있다. 화면을 갈아 끼우지 않는다.
-      const demo = demoStage(gpt ? chatgptDemo(() => aiTile('codex')) : claudeDemo(() => aiTile('claude'), personalRun() ? PERSONAL_COPY.sheet : undefined));
+      const personalDevice = !!drive?.personalWeb && personalRun() && gpt;
+      const demo = demoStage(gpt ? chatgptDemo(() => aiTile('codex'), personalDevice) : claudeDemo(() => aiTile('claude'), personalRun() ? PERSONAL_COPY.sheet : undefined));
       loginBox.dataset.shape = shape;
       teamDemo = demo;
       teamDemoPhase = (p: DemoPhase): void => {
@@ -2821,8 +2829,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         loginBox.dataset.demo = p;
         line.textContent = gpt ? (p === 'out' ? HUB_COPY.teamDemoOutCode : HUB_COPY.teamDemoDoCode) : p === 'out' ? HUB_COPY.teamDemoOut : HUB_COPY.teamDemoDo;
         const opener = loginBox.querySelector('.ob-gs-open');
-        if (gpt && drive?.personalWeb && personalRun()) {
-          line.textContent = p === 'out' ? 'ChatGPT에 코드를 붙여넣고 승인을 마쳐 주세요' : '코드를 복사해 ChatGPT에 붙여넣으세요';
+        if (personalDevice) {
+          line.textContent = 'ChatGPT에 코드를 붙여넣고 승인한 뒤 여기로 돌아오세요';
         } else if (opener) opener.textContent = p === 'out' ? '브라우저 다시 열기' : '브라우저 열기';
       };
       teamLoginHead.replaceChildren(line, demo.node);
@@ -4492,6 +4500,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       HUB_LAST = { who: hubWho(), groups: r.groups, hl };
       if (!shown) firstShow();
       else { paintWelcome(); paintAttn(); paintAiHead(); paintFiles(); paintTiles(); paintSel(); paintSheet(); paintQbar(); decorateAi(); syncPoll(); }
+      if (drive?.personalWeb && !planLive()) {
+        void personal.resumeLogin(provider => !gone && !planLive() && !!groups?.ai.some(t =>
+          t.icon === (provider === 'chatgpt' ? 'codex' : 'claude') && t.central === true));
+      }
       //  예약해 둔 칸 — AI 가 막 연결됐으면 이어서 시작한다.
       //   (#6324) AI 카드의 팝업이 로그인 뒤 둘째 걸음(서버 로그인 · 승인)을 받는 중이면 그 걸음이 끝날 때까지 기다린다 — 끝나기 전에 시작하면
       //   그 차례가 같은 로그인을 큰 창에서 또 묻는다. 끝나면 팝업이 목록을 다시 읽게 해 여기로 다시 온다.
@@ -4519,7 +4531,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  (#6173) 브라우저에서 로그인하다 앱으로 돌아오면 — 로그인 칸이 아직 사람을 기다리면(대개 둘째 로그인) 그 칸을 밝힌다.
   //  (#6237) 중앙 로그인 자리면 AI 줄도 다시 읽는다 — 브라우저에서 로그인을 마치고 돌아온 사람의 띠가 곧바로 «마쳤어요» 로 바뀌게.
   const onFocus = (): void => { void reloadTiles(); if ((login || curLogin()) && aiList) void aiList.reload(); if (!lspotDismissed) spotLogin(); };
+  const onPageShow = (ev: PageTransitionEvent): void => { if (ev.persisted) onFocus(); };
   window.addEventListener('focus', onFocus);
+  if (drive?.personalWeb) window.addEventListener('pageshow', onPageShow);
 
   /* ── 처음 설정 끝내기 — [나중에 할게요] · [홈으로] 둘 다 곧바로 홈으로 간다(영상은 띄우지 않는다 · 원준 2026-12-14) ── */
   let finishing = false;
@@ -4615,6 +4629,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (drive) { runView = sheet ? 'mini' : null; saveRun(); }
       RUN.resuming?.delete(afterResume);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
       offUpload(); offFiles(); offFolders?.(); window.removeEventListener('resize', placeCoach); unspotLogin();
       if (poll) { window.clearInterval(poll); poll = 0; }
       if (nowTick) { window.clearInterval(nowTick); nowTick = undefined; }

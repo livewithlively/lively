@@ -148,7 +148,8 @@ export function personalCard(o: { sad?: boolean; t: string; s: string; go: strin
 
 export interface PersonalPanel {
   /** managed — 가져오기 화면의 단추로 연 창이다(닫을 수 있다). 처음 설정이면 끝까지 이어진다. */
-  open(view: PersonalView, o: { managed: boolean; chooseAi?: boolean }): void;
+  open(view: PersonalView, o: { managed: boolean; chooseAi?: boolean; pendingLogin?: Provider }): void;
+  resumeLogin(confirmed: (provider: Provider) => boolean): Promise<void>;
   close(): void;
   readonly node: HTMLElement;
 }
@@ -168,6 +169,7 @@ export function personalPanel(o: {
   let view: PersonalView = { on: true }, picked: Provider = 'claude', managed = false, busy = false, leaving = false, err = '', note = '';
   let code = '', codeAt = 0, copied = false, celebrate = false, repick = false, looked = false;
   let choosing = false, query = '';
+  let pendingLogin: Provider | undefined;
   const chosen = new Set<number>();
   let shown = '', demo: DemoStage | null = null, tick: ReturnType<typeof setInterval> | undefined;
 
@@ -211,6 +213,7 @@ export function personalPanel(o: {
   }
   async function run(action: Action, loginAgain=false): Promise<void> {
     if (busy) return;
+    pendingLogin = undefined;
     busy = true; err = ''; note = ''; paint();
     try {
       const v = await o.request(action, picked, action === 'invite' || action === 'useEmail' ? view.receiver?.id : undefined,
@@ -226,7 +229,10 @@ export function personalPanel(o: {
       if (action === 'findRooms' || action === 'roomStatus') syncPicks(v);
       if (action === 'status' && !linked() && !err && looked) note = C.pickStill;
       if (action === 'invite' && !err) repick = false;
-    } catch (_) { err = C.err; } finally { busy = false; }
+    } catch (_) {
+      if (action === 'prepare' && view.channelStep) repick = true;
+      err = C.err;
+    } finally { busy = false; }
     if (live()) paint();
   }
   function syncPicks(v: PersonalView): void {
@@ -479,7 +485,20 @@ export function personalPanel(o: {
 
   return {
     node: box, close,
+    // 승인 화면에서 돌아왔을 때 로그인과 마지막에 고른 AI를 모두 확인한다.
+    // 그 사이 사람이 다른 선택을 했으면 늦은 답으로 그 선택을 덮지 않는다.
+    async resumeLogin(confirmed) {
+      const provider = pendingLogin, previous = view;
+      if (!provider || !live() || busy || leaving || !confirmed(provider)) return;
+      const latest = await o.request('status', provider).catch(() => null);
+      if (!live() || busy || leaving || pendingLogin !== provider || previous !== view || !confirmed(provider)) return;
+      if (!latest?.on || !latest.channelStep || latest.provider !== provider || latest.error) return;
+      pendingLogin = undefined;
+      repick = false;
+      take(latest); syncPicks(latest); paint();
+    },
     open(v, how) {
+      pendingLogin = how.pendingLogin;
       managed = how.managed; busy = false; err = ''; note = ''; repick = false; looked = false; intro = false; celebrate = false; code = ''; shown = '';
       choosing = false; chosen.clear(); query = ''; view = { on: true }; take(v); repick = !!how.chooseAi; syncPicks(v); paint();
     },

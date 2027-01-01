@@ -83,23 +83,23 @@ const gptSign = (): HTMLElement => el('div', { class: 'dm-p dm-gp' }, el('strong
     el('i', {}, art('dm-ic', G), 'Google 계정으로 계속하기'), el('i', {}, art('dm-ic', APPLE), 'Apple 계정으로 계속하기'), el('i', {}, art('dm-ic', MS), 'Microsoft 계정으로 계속하기'), el('i', {}, art('dm-ic', TEL), '휴대 전화 번호로 계속하기'))) as HTMLElement;
 const gptPick = (): HTMLElement => el('div', { class: 'dm-p dm-gp' }, el('strong', { text: '다시 오신 걸 환영합니다' }), el('span', { text: 'Codex에서 계속하려면 계정을 선택하세요' }),
   el('div', { class: 'dm-gp-ways' }, el('i', { class: 'dm-gp-me', 'data-at': 'me' }, el('u', { text: '나' }), el('p', {}, el('b', { text: '내 계정' }), el('span', { text: 'name@work-email.com' }))), el('em', { text: '또는' }), el('i', { text: '다른 계정 사용' }))) as HTMLElement;
-const gptCode = (logo: () => HTMLElement): HTMLElement => el('div', { class: 'dm-p dm-gp dm-gp-code' }, logo(), el('strong', { text: '코드 입력' }),
-  el('div', { class: 'dm-gp-cells', 'data-at': 'cells' }, ...Array.from('K7QD-93LM', (c) => el(c === '-' ? 'em' : 'i', {}, el('s', { text: c })))),
-  el('div', { class: 'dm-gp-btns' }, el('i', { text: '취소' }), el('i', { class: 'dm-gp-go', 'data-at': 'ok', text: '허용' }))) as HTMLElement;
+const gptCode = (logo: () => HTMLElement, personal: boolean): HTMLElement => el('div', { class: 'dm-p dm-gp dm-gp-code' }, logo(), el('strong', { text: '코드 입력' }),
+  el('div', { class: 'dm-gp-cells', 'data-at': 'cells' }, ...Array.from(personal ? '••••-••••' : 'K7QD-93LM', (c) => el(c === '-' ? 'em' : 'i', {}, el('s', { text: c })))),
+  el('div', { class: 'dm-gp-btns' }, el('i', { text: '취소' }), el('i', { class: 'dm-gp-go', 'data-at': 'ok', text: personal ? '계속' : '허용' }))) as HTMLElement;
 
 /** ChatGPT 로그인 — 로그인(또는 계정 고르기) → 라이블리에 보이는 코드 입력 → 허용. */
-export function chatgptDemo(logo: () => HTMLElement): DemoPlan {
+export function chatgptDemo(logo: () => HTMLElement, personal = false): DemoPlan {
   return { w: 700, h: 500, steps: 3,
     scenes: {
       sign: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: gptSign },
       pick: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: gptPick },
-      code: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: () => gptCode(logo) },
+      code: { tab: 'ChatGPT', host: 'auth.openai.com', logo, page: () => gptCode(logo, personal) },
     },
     beats: [
       { step: 1, scene: 'sign', at: 'ways', say: '이메일, Google, Apple 등 쓰던 방법으로 로그인하세요', hold: 1700 },
       { step: 1, scene: 'pick', at: 'me', say: '이미 로그인했으면 내 계정을 누르세요', click: true },
-      { step: 2, scene: 'code', at: 'cells', say: '아래에 보이는 코드를 복사해 입력하세요', click: true, set: 'typed', hold: 1500 },
-      { step: 3, scene: 'code', at: 'ok', say: '[허용]을 누르세요', click: true, hold: 1200 },
+      { step: 2, scene: 'code', at: 'cells', say: personal ? '코드 입력 칸에 복사한 코드를 붙여넣으세요' : '아래에 보이는 코드를 복사해 입력하세요', click: true, set: 'typed', hold: 1500 },
+      { step: 3, scene: 'code', at: 'ok', say: personal ? '[계속]을 누르고 승인한 뒤 돌아오세요' : '[허용]을 누르세요', click: true, hold: 1200 },
     ] };
 }
 

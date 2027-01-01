@@ -476,7 +476,11 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     const showPaste = () => { if (pasteShown) return; pasteShown = true; step(AI_GUIDE_STEPS.paste[2]!, pasteRow); };
 
     step(steps[0]!, el('div', { class: 'ob-gs-row' }, wait, open));
-    step(steps[1]!, code.row);   // 코드는 서버가 보낼 때만 보인다(codex · grok)
+    // ChatGPT에서 먼저 만료됐다고 해도 라이블리의 확인이 끝날 때까지 기다리지 않는다.
+    // 새 번호는 본인이 눌렀을 때만 요청한다. 앞의 로그인과 함께 이 단추도 즉시 걷는다.
+    const renew = activeDevice ? el('button', { type: 'button', class: 'ob-linkbtn aiacct-renew', text: '새 코드 받기',
+      onclick: () => { if (code.row.hidden || !panel.contains(code.row)) return; handle?.stop(); run(true); } }) : null;
+    step(steps[1]!, code.row, renew);   // 코드는 서버가 보낼 때만 보인다(codex · grok)
     if (shape === 'paste') { pasteShown = true; step(steps[2]!, pasteRow); }
     else if (steps[2]) step(steps[2]);
     noteEl = el('span', { class: 'aiacct-note' }); waitEl = wait;
