@@ -897,14 +897,19 @@ try {
       }
     } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
   });
-  test("E3 노드에서 도는 대화를 종료하거나 지우면 하던 요청도 바로 닫는다. 컴퓨터가 꺼져 있어도 지운 대화의 요청은 닫는다",async()=>{
-    const {observeInput}=await import(D+"/agent-runtime/session-ledger.js"), {getSessionState}=await import(D+"/sessions/session-state.js");
-    const pc=await computer(P+"-closing"), erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`), rows=id=>sql("SELECT state,ended_at IS NOT NULL AS over FROM session_run WHERE session_id=$1",[id]).then(r=>r.rows);
+  test("E3 노드에서 도는 대화를 종료하거나 지우면 하던 요청도 바로 닫는다. 컴퓨터가 꺼져 있어도 지운 대화의 요청은 닫는다. 대기열에 있는 글의 요청은 지울 때만 닫고, 곧바로 다시 열려고 닫을 때는 하던 요청도 둔다",async()=>{
+    const {observeInput,recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), {dispatchOwn}=await import(D+"/agent-runtime/dispatched-turn.js"), {getSessionState}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-closing"), erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`), rows=id=>sql("SELECT state,ended_at IS NOT NULL AS over FROM session_run WHERE session_id=$1 ORDER BY id",[id]).then(r=>r.rows);
     const asked=async()=>{ const s=await live(pc); await observeInput(await getSessionState(s.id),"m1",false,undefined,{request:"m1"}); assert.deepEqual(await rows(s.id),[{state:"running",over:false}]); return s; };
     try {
       for (const [name,close] of [["종료",shelve],["삭제",erase]]) {
         const s=await asked(); await close(s); await until(name+" 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
         assert.deepEqual(await rows(s.id),[{state:"cancelled",over:true}],name);
+      }
+      const gone={state:"cancelled",over:true}, open={state:"running",over:false};
+      for (const [name,close,want] of [["대기열에 글이 있는 대화의 종료",shelve,[gone,open]],["대기열에 글이 있는 대화의 삭제",erase,[gone,gone]],["곧바로 다시 열려고 닫기",s=>press("DELETE",`sessions/${s.id}?node=${pc.id}&reclaim=1&reopen=1`),[open,open]]]) {
+        const s=await asked(); await dispatchOwn(s.id,"앱이 보낸 글","event",async()=>({queued:true,outbox_id:Number((await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES($1,1,'앱이 보낸 글','queued') RETURNING id",[s.id])).rows[0].id)}));
+        await close(s); await recordNotice(s.id,async()=>{}); assert.deepEqual(await rows(s.id),want,name);
       }
       const s=await asked(); pc.ws.terminate(); await until("끊김",()=>!nodeSupports(pc.id,"exec"));
       await erase(s); await until("꺼진 컴퓨터의 대화를 지운 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);

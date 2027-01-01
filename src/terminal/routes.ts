@@ -2074,6 +2074,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     // 회수(보관) 여부는 **노드 분기보다 먼저** 읽는다 — 종전엔 아래(박스 분기)에서만 읽어, 노드 세션은
     //  reclaim=1 을 줘도 desired-state 를 지워 '보관'이 곧 '완전 삭제'가 됐다(#1719 원준의 세션 보관함).
     const reclaimQ = req.query.reclaim === "1" || req.query.reclaim === "true";
+    // 하던 요청을 닫는다. 끝난 사유를 먼저 적었으므로 런처가 뒤늦게 보내는 종료 보고는 요청을 닫지 않는다.
+    //  화면이 같은 대화를 곧바로 다시 열려고 닫을 때(reopen=1)는 다시 연 대화가 하던 요청에 이어 적는다. 열지 못하면 정비가 닫는다(closeEnded).
+    const closeRequests = (owner: string): void => {
+      if (reclaimQ && req.query.reopen === "1") return;
+      const id = String(req.params.id);
+      void recordNotice(id, () => applyNotice(id, owner, { action: "cancel", forget: !reclaimQ }));
+    };
     // 맵 정리는 best-effort — 남은 행은 무해하다(세션 id 는 무작위라 재사용되지 않고, 죽은 세션은 참조되지 않는다).
     const forgetTenantMap = (): void => { void clearSessionWorkspace(req.params.id!).catch(() => { /* 비치명 */ }); };
     // ★ #2636 — 좌표는 **화면이 안 줬으면 서버가 되찾는다**(sessionRelayNodeId 머리말). 종전엔 `?node=` 만 봐서,
@@ -2145,13 +2152,13 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         //  #6706 — 끊긴 컴퓨터의 세션을 중앙이 이어받을 참이면 실행권을 거둘 수 있다. 그 컴퓨터는 돌아오는 대로 스스로 끝낸다.
         //  #6827 — 붙어 있어도 거둔다. 아래의 «사람이 멈췄다»는 먼저 적힌 까닭(오류 · 혼자 사라짐)이 있으면 남지 않는다.
         await finish({ stopBy: me, cutLease: true, offline: !online });
-        if (st) void recordNotice(String(id), () => applyNotice(String(id), st.owner, { action: "cancel" }));
+        if (st) closeRequests(st.owner);
         res.json({ ok: true, reclaimed: true, killed });
         return;
       }
       //  #6706 — 닿지 않는 컴퓨터면 실행권도 거둔다. 남겨 두면 그 컴퓨터가 돌아왔을 때 지운 세션이 이어서 돈다.
       await finish({ forget: true, cutLease: !killed, offline: !online });
-      if (st) void recordNotice(String(id), () => applyNotice(String(id), st.owner, { action: "cancel" }));
+      if (st) closeRequests(st.owner);
       //  이 경로는 노드에 kill 을 **릴레이**하므로 게이트웨이 killSession 을 안 거친다 — 인스턴스는 여기서 닫는다(#1954 후속).
       await closeSessionAppInstances(id, "kill").catch((e) => logger.warn({ err: e, id }, "앱 인스턴스 닫기 실패(비치명)"));
       forgetTenantMap();
@@ -2173,7 +2180,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         const finish = await prepareSessionTermination(st.id, { owner: st.owner, nodeId: st.node_id ?? null, created: st.created });
         if (!await sessionGone(st.id)) throw new HttpError(409, "이 대화가 다시 열렸습니다. 새로고침한 뒤 다시 시도해 주세요.");
         await finish(reclaim ? { stopBy: idOf(u) } : { forget: true });
-        void recordNotice(st.id, () => applyNotice(st.id, st.owner, { action: "cancel" }));
+        closeRequests(st.owner);
         if (reclaim) { res.json({ ok: true, reclaimed: true }); return; }
         await closeSessionAppInstances(req.params.id, "kill").catch((e) => logger.warn({ err: e, id: req.params.id }, "앱 인스턴스 닫기 실패(비치명)"));
         forgetTenantMap();
@@ -2188,8 +2195,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  #4783 — 보관(회수)은 **사람이 멈춘 것**이다(세션 [종료]·보관 · 프로젝트 아카이브·정리 · 관리 화면 [회수]). 끝난 사유로 남긴다 —
     //   화면이 이 세션을 «지난 세션» 으로 접는 근거다(시스템이 끈 세션은 끄기 직전 모습 그대로 둔다). 완전 삭제는 행이 사라지니 안 적는다.
     await killSession(u, req.params.id, { admin, preserveState: reclaim, ...(reclaim ? { end: { why: "stop" as const, by: idOf(u) } } : {}) });
-    // 끝난 사유를 먼저 적었으므로 런처가 뒤늦게 보내는 종료 보고는 하던 요청을 닫지 않는다.
-    if (desired) void recordNotice(desired.id, () => applyNotice(desired.id, desired.owner, { action: "cancel" }));
+    if (desired) closeRequests(desired.owner);
     if (!reclaim) forgetTenantMap(); // 회수(복원 가능)는 소속을 남긴다 — 복원 세션이 제 워크스페이스로 돌아가야 한다
     res.json({ ok: true });
   })));

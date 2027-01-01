@@ -119,6 +119,9 @@ test("읽기 전용·비공개·셸·로그인과 위탁 실행은 대화 장부
   db.answers.set("FROM org_task", { id: 31, session_id: "다른 대화", requester: "kim" });
   await observeInput(node, "msg-1");
   assert.equal(db.one("INSERT INTO session_run(")[0], session, "다른 사람의 위탁 번호와 같은 폴더의 대화는 남긴다");
+  db.calls.length = 0; db.answers.set("FROM org_task", { id: 31, session_id: session, requester: owner, over: true });
+  await observeInput(node, "msg-1");
+  assert.equal(db.one("INSERT INTO session_run(")[0], session, "위탁이 끝난 뒤 사람이 이어서 한 말은 남긴다");
   db.calls.length = 0; db.answers.set("SELECT source,parent_run", { source: "web", parent_run: null });
   await observeInput(node, "msg-1");
   assert.deepEqual(db.all("FROM org_task"), [], "접수 기록이 있으면 위탁 기록을 찾지 않는다");

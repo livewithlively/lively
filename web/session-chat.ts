@@ -1100,8 +1100,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   보관·복원은 [종료]→[이어서 열기] 와 같은 길이라 노드·중앙을 가리지 않는다.
       if (r?.relaunch) {
         view.setNote(`${AXIS[a].obj} ${josa(`「${said}」`, '으로')} 바꿔 같은 대화를 다시 여는 중… (이 Codex는 실행 중에 바꿀 수 없습니다)`);
-        const nd = remoteNode();
-        await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?reclaim=1${nd ? '&node=' + encodeURIComponent(nd) : ''}`, { method: 'DELETE' });
+        await closeToReopen();
         const moved = await resumeSession(null, { canRestore: true, fresh: true });
         if (!moved) throw new Error(`${AXIS[a].obj} 바꾼 설정으로 다시 열지 못했습니다. [이어서 열기]를 누르면 고른 설정으로 열립니다.`);
         return;
@@ -3729,13 +3728,17 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
   }
 
+  /** 같은 대화를 곧바로 다시 열려고 보관한다. 하던 요청은 다시 연 대화가 이어 적으므로 취소로 적지 않게 한다(reopen). */
+  function closeToReopen(): Promise<unknown> {
+    const nd = remoteNode();
+    return api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?reclaim=1&reopen=1${nd ? '&node=' + encodeURIComponent(nd) : ''}`, { method: 'DELETE' });
+  }
+
   /** #6999 — 로그인 카드의 다시 열기. AI 만 꺼진 세션이면 보관한 뒤 같은 대화로 띄운다(설정을 바꿔 다시 여는 것과 같은 길 #5332). */
   async function reopenSameTalk(): Promise<void> {
     if (moving()) throw new Error('이 세션의 컴퓨터를 바꾸고 있습니다. 끝나면 같은 대화가 이어집니다.');
     if (!dead()) {
-      const nd = remoteNode();
-      await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}?reclaim=1${nd ? '&node=' + encodeURIComponent(nd) : ''}`, { method: 'DELETE' })
-        .catch((e) => { if (e?.status !== 404) throw e; });   // 이미 꺼졌다
+      await closeToReopen().catch((e) => { if (e?.status !== 404) throw e; });   // 이미 꺼졌다
     }
     let why = '';
     //  fresh 는 이어 열 대화가 없을 때만 — 대화 목록 대신 새 대화로 연다. 대화가 있는데 주면 그 대화에서 바꿔 쓰던 모델이 세션을 만들 때의 것으로 돌아간다(restoreModelPlan).

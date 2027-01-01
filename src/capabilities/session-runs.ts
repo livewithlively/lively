@@ -39,7 +39,8 @@ export async function visibleSessionRuns(user: LivelyUser, input: unknown) {
         r.source,'member' AS identity,r.revision,r.supplements,r.approvals,
         CASE WHEN r.source='schedule' THEN r.settings->>'invocation' ELSE r.source END AS invocation,
         CASE WHEN r.source='schedule' THEN 'schedule' ELSE 'member' END AS authority,
-        's'||r.parent_run AS parent,r.started_at,r.ended_at,r.settings
+        -- 갈라져 나온 대화가 업무 실행과 겹치게 적힌 기록이면 그 업무를 가리킨다
+        COALESCE((SELECT 'r'||(p.settings->>'delegated') FROM session_run p WHERE p.id=r.parent_run),'s'||r.parent_run) AS parent,r.started_at,r.ended_at,r.settings
       FROM session_run r WHERE r.owner=$1 AND $2::text IS NULL
         AND NOT COALESCE(r.settings,'{}'::jsonb) ? 'delegated' -- 업무 실행과 겹치게 적힌 옛 기록(settleDelegatedRuns)
         AND ($3::text IS NULL OR r.session_id=COALESCE(

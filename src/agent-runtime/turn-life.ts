@@ -17,7 +17,8 @@ export type RequestLink = {responseRef?:string; request?:string; kind?:"request"
 export type TurnNotice =
   | { action: "submit"; event: string; responseRef?:string; request?:string; kind?:RequestLink["kind"]; cut?: boolean; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
   | { action: "phase"; request?:string; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
-  | { action: "cancel" | "failed" | "done"; event?: string }
+  /** 번호가 없으면 대화가 통째로 닫힌 것이다. 대기열에 있는 글은 다시 열면 보내므로 남긴다. forget은 대화를 완전히 지웠다는 뜻이고, 보낼 곳이 없어 함께 닫는다. */
+  | { action: "cancel" | "failed" | "done"; event?: string; forget?: boolean }
   | { action: "move" | "retry"; event: string; node: string | null; harness: string; repeated?: boolean;
       boundary?: { from?: string | null; before?: string; attempt?: string; created: number } };
 

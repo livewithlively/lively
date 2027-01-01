@@ -3,8 +3,10 @@
 //  A1 노드에서 도는 위탁    A2 다시 배정하기 전 첫 시도    A3 프로젝트 폴더에서 도는 위탁 → 대화 실행이 생기지 않는다
 //  A4 남의 위탁 번호와 같은 폴더의 내 대화    A5 접수 기록이 있는 대화    A6 보통 노드 대화 → 평소처럼 남는다
 //  A7 말한 적이 없는 대화로 보지 않는다. 담당을 바꿔 다시 열 때 지난 문답을 잃지 않는다
-//  B1 이미 두 줄로 적힌 것은 표시해 닫는다. 지우지 않는다    B2 끝난 줄은 표시만    B3 두 번 돌려도 같다    B4 다른 웍스는 그대로    B5 근거가 없으면 그대로
-//  C1 표시한 줄은 조회에 나오지 않는다    C2 업무 줄에서 그 대화를 연다    C3 대화 번호로 업무 줄을 찾는다    C4 남은 보지 못한다
+//  A8 위탁이 끝난 뒤 사람이 그 대화에서 이어서 한 말 → 남긴다. 끝난 지 1분 안에 온 보고와 다시 시도하는 위탁은 업무의 것이다
+//  B1 이미 두 줄로 적힌 것은 표시해 닫는다. 지우지 않는다    B2 끝난 줄은 표시만    B3 두 번 돌려도 같다    B4 다른 웍스의 같은 번호는 그대로    B5 근거가 없으면 그대로
+//  B6 위탁이 끝난 뒤에 받은 요청은 그대로    B7 다른 웍스의 중복은 그 웍스의 업무로 표시한다
+//  C1 표시한 줄은 조회에 나오지 않는다    C2 업무 줄에서 그 대화를 연다    C3 대화 번호로 업무 줄을 찾는다    C4 남은 보지 못한다    C5 표시한 줄에서 갈라진 대화의 부모는 업무 줄이다
 import { D, policyWorld } from "./test-world.mjs";
 
 await policyWorld("delegated_history", async ({ W1, W2, chk, inW, sql, own, mintToken, scopes, rest, callIt, upgrade }) => {
@@ -63,6 +65,15 @@ await policyWorld("delegated_history", async ({ W1, W2, chk, inW, sql, own, mint
   const unused = (id) => inW(W1, async () => handoff.neverUsed(await getSessionState(id), conv));
   chk("A7 ★ 위탁이 연 대화를 말한 적이 없는 대화로 보지 않는다", await unused(claude) === false && await unused(quiet) === true, [await unused(claude), await unused(quiet)]);
 
+  const finish = (id, ago, status = "failed") => sql(W1, "UPDATE org_task SET status=$2,finished_at=now()-make_interval(secs=>$3) WHERE id=$1", [id, status, ago]);
+  const again = number(), t5 = await task({ session: again }); await seat("/w/delegated/task-" + t5.id, again); await finish(t5.id, 90, "done"); await say(again);
+  chk("A8 ★ 위탁이 끝난 뒤 사람이 그 대화에서 이어서 한 말은 이 대화의 요청으로 남긴다", (await rows(again)).length === 1, await rows(again));
+  const copy = await seat("/w/delegated/task-" + t5.id + "/repo"); await say(copy);
+  chk("A8 ★ 새 번호로 이어서 연 대화도 같다. 작업 폴더는 그대로다", (await rows(copy)).length === 1, await rows(copy));
+  const late = number(), t6 = await task({ session: late }); await seat("/w/delegated/task-" + t6.id, late); await finish(t6.id, 30); await say(late);
+  const retry = number(), t7 = await task({ session: retry }); await seat("/w/delegated/task-" + t7.id, retry); await finish(t7.id, 600, "running"); await say(retry);
+  chk("A8 끝난 지 1분 안에 온 보고와 다시 시도하는 위탁의 요청은 업무 실행의 것이다", !(await rows(late)).length && !(await rows(retry)).length, [await rows(late), await rows(retry)]);
+
   // ── 이미 두 줄로 적힌 기록 ──
   const old = async (id, { over = false, w = W1, owner = "u1" } = {}) => {
     const [{ id: run }] = await sql(w, `INSERT INTO session_run(session_id,owner,agent_key,source,revision,event_key,current_event,audience,state,settings,started_at,updated_at,ended_at)
@@ -75,6 +86,13 @@ await policyWorld("delegated_history", async ({ W1, W2, chk, inW, sql, own, mint
   const t3 = await task({ run: false }), noRun = await seat("/w/delegated/task-" + t3.id), kept = [await old(noRun), await old(opened), await old(borrowed), await old(plain)];
   // 같은 번호와 폴더가 다른 웍스에도 있다. 그 웍스에는 이 위탁이 없다.
   await seat(work, last, "u1", W2); const far = await old(last, { w: W2 });
+  // 그 웍스에도 제 위탁의 중복이 있다.
+  const abroad = number(), t8 = await task({ session: abroad, w: W2 }); await seat("/w/x", abroad, "u1", W2); await old(abroad, { w: W2 });
+  // 위탁이 하던 요청과 그 뒤에 사람이 이어서 한 요청이 한 대화에 있다.
+  const both = number(), t9 = await task({ session: both }); await seat("/w/delegated/task-" + t9.id, both); await finish(t9.id, 36 * 3600);
+  await old(both); const own2 = await old(both); await sql(W1, "UPDATE session_run SET started_at=now()-interval '26 hours' WHERE 's'||id=$1", [own2]);
+  // 위탁의 대화에서 갈라진 대화
+  const forked = await seat("/w/forked"), child = await old(forked); await sql(W1, "UPDATE session_run SET parent_run=$2 WHERE 's'||id=$1", [child, doubled.slice(1)]);
   chk("B 준비 — 고치기 전에는 한 위탁이 두 줄로 보인다", (await list("limit=100")).filter((r) => [doubled, "r" + t1.run].includes(r.run)).length === 2);
   await upgrade(); // 부팅할 때 정리한다
   const after = async () => JSON.stringify(await Promise.all([last, first, windows, inRepo, noRun, opened, borrowed, plain].map((id) => rows(id)))), once = await after();
@@ -86,6 +104,9 @@ await policyWorld("delegated_history", async ({ W1, W2, chk, inW, sql, own, mint
   chk("B3 두 번 돌려도 같다", await after() === once);
   const there1 = (await rows(last, W2))[0];
   chk("B4 같은 번호와 폴더라도 다른 웍스의 기록은 그대로다", there1?.delegated === null && there1.state === "running" && !there1.over, there1);
+  const mixed = await rows(both), away = (await rows(abroad, W2))[0];
+  chk("B6 ★ 위탁이 끝난 뒤에 받은 요청은 사람이 이어서 한 것이라 그대로 둔다", mixed.length === 2 && mixed[0].delegated === String(t9.run) && mixed[1].delegated === null && mixed[1].state === "running" && !mixed[1].over, mixed);
+  chk("B7 ★ 다른 웍스의 중복은 그 웍스의 업무 번호로 표시하고 구간까지 닫는다", away?.delegated === String(t8.run) && away.over && away.segments, away);
   const untouched = (await Promise.all([noRun, opened, borrowed, plain].map((id) => rows(id)))).flat();
   chk("B5 업무 실행이 없는 옛 위탁, 접수 기록이 있는 대화, 다른 사람의 위탁, 보통 대화의 기록은 그대로다", untouched.length === 7 && untouched.every((r) => r.delegated === null && r.state === "running" && !r.over), untouched);
 
@@ -103,6 +124,8 @@ await policyWorld("delegated_history", async ({ W1, W2, chk, inW, sql, own, mint
   chk("C3 사람이 이어서 연 대화의 번호로는 그 대화의 요청도 함께 나온다", (await list("session=" + opened)).filter((r) => r.run.startsWith("s")).length === 2);
   chk("C4 다른 구성원이나 다른 웍스에서는 그 대화 번호로 업무 줄을 찾지 못한다",
     (await list("session=" + last, others)).length === 0 && (await list("session=" + last, there, W2)).map((r) => r.run).join() === far);
+  chk("C3 위탁이 끝난 뒤 사람이 이어서 쓴 대화의 번호로는 업무 줄과 그 요청이 함께 나온다", (await list("session=" + both)).map((r) => r.run).sort().join() === ["r" + t9.run, own2].sort().join(), (await list("session=" + both)).map((r) => r.run));
+  chk("C5 ★ 표시한 줄에서 갈라진 대화의 부모로는 업무 줄을 싣는다", named(child)?.parent === "r" + t1.run, named(child));
   await sql(W1, "INSERT INTO org_session_trash(session_id,owner) VALUES($1,'u1')", [last]);
   chk("C2 휴지통에 넣은 대화는 업무 줄에 싣지 않는다", !("open_session" in (await list("run=r" + t1.run))[0]));
 });
