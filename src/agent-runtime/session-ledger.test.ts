@@ -53,7 +53,7 @@ function database(t: TestContext) {
     if (sql.startsWith("INSERT INTO session_run_segment")) return row({ id: "seg-2", tracks: true });
     if (sql.startsWith("INSERT INTO session_entry")) return row({ session_id: args[0] });
     if (/^(BEGIN|COMMIT|ROLLBACK|SELECT pg_advisory|DELETE FROM session_entry|UPDATE session_run)/.test(sql)) return row();
-    if (/FROM (org_session_agent|agent_default|agent_run_settings|org_session_assets|session_entry|session_run|team_member)\b/.test(sql)
+    if (/FROM (org_session_agent|agent_default|agent_run_settings|org_session_assets|session_entry|session_run|team_member|org_task)\b/.test(sql)
       || /FROM session_run_segment\b|SELECT agent_record FROM org_runtime_config/.test(sql)) return row();
     assert.fail("예상하지 않은 저장소 요청 " + sql);
   };
@@ -108,6 +108,23 @@ test("읽기 전용·비공개·셸·로그인과 위탁 실행은 대화 장부
   await observeInput({ ...state, kind: "task" }, "msg-1");
   assert.equal(db.calls.length, 1);
   assert.deepEqual(db.one("FROM session_entry"), [session, owner]);
+  // 노드가 알려 온 대화에는 종류가 없다. 위탁 기록의 대화 번호나 작업 폴더의 위탁 번호로 알아본다.
+  const node = { ...state, node_id: "n1", dir: "/w/delegated/task-31/repo" };
+  for (const task of [{ id: 31, session_id: session, requester: "kim" }, { id: 31, session_id: "다음 시도", requester: owner }]) {
+    db.calls.length = 0; db.answers.set("FROM org_task", task);
+    await observeInput(node, "msg-1");
+    assert.deepEqual(db.one("FROM org_task"), [[session], [31]]);
+    assert.deepEqual(db.writes(), []);
+  }
+  db.answers.set("FROM org_task", { id: 31, session_id: "다른 대화", requester: "kim" });
+  await observeInput(node, "msg-1");
+  assert.equal(db.one("INSERT INTO session_run(")[0], session, "다른 사람의 위탁 번호와 같은 폴더의 대화는 남긴다");
+  db.calls.length = 0; db.answers.set("FROM org_task", { id: 31, session_id: session, requester: owner, over: true });
+  await observeInput(node, "msg-1");
+  assert.equal(db.one("INSERT INTO session_run(")[0], session, "위탁이 끝난 뒤 사람이 이어서 한 말은 남긴다");
+  db.calls.length = 0; db.answers.set("SELECT source,parent_run", { source: "web", parent_run: null });
+  await observeInput(node, "msg-1");
+  assert.deepEqual(db.all("FROM org_task"), [], "접수 기록이 있으면 위탁 기록을 찾지 않는다");
 });
 
 test("접수표가 없는 기존 대화는 실행한 곳에서 출처를 고르고 잘못된 사건 값은 본문으로 남기지 않는다", async t => {

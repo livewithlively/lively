@@ -244,3 +244,27 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE auth_token ADD COLUMN IF NOT EXISTS run_ref JSONB;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS auth_token_run_idx ON auth_token((run_ref->>'run')) WHERE run_ref IS NOT NULL;`);
 }
+
+/** 위탁 하나가 업무 실행과 대화 실행에 한 번씩 적힌 옛 기록을 정리한다. 노드가 알려 온 위탁의 대화를 보통 대화로 보고 적은 것이다.
+ *  지우지 않는다. 대화 실행에 업무 실행의 번호(settings.delegated)를 적어 조회에서 빼고, 열린 채 남은 것은 마지막 보고 시각으로 닫는다.
+ *  위탁의 대화는 node/task-origin 과 같은 규칙으로 찾는다. 접수 기록이 있는 대화와 위탁이 끝난 뒤에 받은 요청은 사람이 이어서 한 것이라 그대로 둔다. 여러 번 돌아도 같다. */
+export async function settleDelegatedRuns(pool: Pick<Pool, "query">): Promise<void> {
+  // 위탁이 끝나고 1분이 지난 뒤에 받은 요청은 사람이 그 대화에서 이어서 한 것이다(saidByTask).
+  const said = "(t.status NOT IN ('done','failed','canceled') OR t.finished_at IS NULL OR r.started_at<=t.finished_at+interval '1 minute')";
+  await pool.query(`WITH twice AS (
+      SELECT r.id,t.agent_run FROM org_task t JOIN session_run r ON r.tenant_id=t.tenant_id AND r.session_id=t.session_id AND r.owner=t.requester
+        WHERE t.agent_run IS NOT NULL AND ${said}
+      UNION
+      SELECT r.id,t.agent_run FROM org_session_state o
+        JOIN org_task t ON t.tenant_id=o.tenant_id AND t.requester=o.owner AND t.agent_run IS NOT NULL
+          AND t.id=substring(o.dir from '(?:^|[\\\\/])delegated[\\\\/]task-([0-9]{1,15})(?:[\\\\/]|$)')::bigint
+        JOIN session_run r ON r.tenant_id=o.tenant_id AND r.session_id=o.id AND r.owner=o.owner
+        WHERE ${said}
+    ), marked AS (
+      UPDATE session_run r SET settings=COALESCE(r.settings,'{}'::jsonb)||jsonb_build_object('delegated',w.agent_run),
+          state=CASE WHEN r.ended_at IS NULL THEN 'interrupted' ELSE r.state END,ended_at=COALESCE(r.ended_at,r.updated_at)
+        FROM twice w WHERE r.id=w.id AND NOT COALESCE(r.settings,'{}'::jsonb) ? 'delegated'
+          AND NOT EXISTS (SELECT 1 FROM session_entry e WHERE e.tenant_id=r.tenant_id AND e.session_id=r.session_id)
+        RETURNING r.tenant_id,r.id,r.ended_at)
+    UPDATE session_run_segment s SET ended_at=m.ended_at FROM marked m WHERE s.tenant_id=m.tenant_id AND s.run_id=m.id AND s.ended_at IS NULL`);
+}

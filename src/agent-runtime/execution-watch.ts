@@ -27,7 +27,7 @@ import { REOPENED } from "./transfer-texts.js";
 import { canTryTalk } from "./transfer-checkpoint.js";
 import type { LeaseSeat } from "../node/protocol.js";
 import type { Attempt } from "./turn-transfer.js";
-import { closeSilent, closeTurns, closeUnheard, openTurns } from "./session-ledger.js";
+import { closeEnded, closeSilent, closeTurns, closeUnheard, openTurns } from "./session-ledger.js";
 import { currentWorkspaceId } from "./ports.js";
 
 let bound=false;
@@ -674,6 +674,7 @@ const TIDY_MS=6*60*60_000, tidied=new Map<string,number>();
 export async function sweepExecution():Promise<void> {
   await closeUnheard().catch(e=>logger.warn({err:(e as Error).message},"받았다는 보고가 없는 지시를 닫지 못했다"));
   await closeSilent().catch(e=>logger.warn({err:(e as Error).message},"보고가 끊긴 대화의 요청을 닫지 못했다"));
+  await closeEnded().catch(e=>logger.warn({err:(e as Error).message},"끝난 대화의 요청을 닫지 못했다"));
   try {
     const {recoverTransfers}=await import("./transfer-control.js"), key=currentTenant()?.id??"";
     if (Date.now()-(tidied.get(key)??0)>TIDY_MS) {

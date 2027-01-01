@@ -20,6 +20,8 @@ import { supportsSessionIsolation } from "./session-asset-plan.js";
 import { scheduleInvocation } from "./invocation.js";
 import { observedAssetCounts } from "./session-assets.js";
 import { currentWorkspaceId } from "./ports.js";
+import { ENDED_TURNS } from "./ended-turns.js";
+import { saidByTask } from "../node/task-origin.js";
 import { HttpError } from "../http-error.js";
 import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
 import { leftOpen, transferNotice, turnTransition, unheard, type ClosedWhy, type RunningTurn, type TurnNotice,type RequestLink } from "./turn-life.js";
@@ -63,7 +65,7 @@ export async function sessionPurpose(id: string, owner: string): Promise<Purpose
 }
 
 type TurnState = Pick<SessionState, "id"|"owner"|"harness"|"node_id"|"invites"|"project_id"|"kind"|"app_id"|"read_only"|"incognito"|"creation_origin">
-  & Partial<Pick<SessionState,"flags"|"root_key"|"subpath"|"auto_approve"|"discovered">>;
+  & Partial<Pick<SessionState,"flags"|"root_key"|"subpath"|"auto_approve"|"discovered"|"dir">>;
 export const conversationAgent = effectiveSessionAgentOf;
 export async function sessionEntry(st:TurnState,local=false) {
   const {id,owner}=st;
@@ -79,7 +81,8 @@ export async function observedPlan(st:TurnState,event:string,local=false):Promis
   if (st.read_only || st.incognito || st.harness === "shell" || st.kind === "login") return;
   const { id, owner, harness } = st;
   const {source,entry}=await sessionEntry(st,local);
-  if (!entry && st.kind === "task") return;
+  // 위탁은 업무 실행에 적는다. 노드가 알려 온 대화에는 위탁이라는 표시가 없어 위탁 기록으로 알아본다.
+  if (!entry && (st.kind === "task" || (!local && await saidByTask(st)))) return;
   const [agent, guide, preferences, current] = await Promise.all([
     sessionAgentState(id,owner), readGuide(), readPreferences(id,owner), getStored(id),
   ]);
@@ -118,12 +121,14 @@ export async function observeInput(st: TurnState, raw: unknown, local = false, a
 const measure = (run: string) => void import("./turn-usage.js").then(m => m.measureLater(run)).catch(e => {
   logger.warn({ run, code: (e as { code?: string })?.code }, "끝난 요청이 쓴 모델과 토큰을 확인하지 못했습니다.");
 });
-async function finish(c: Db, id: string, state: string, why?: ClosedWhy) {
-  await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=clock_timestamp() WHERE run_id=$1 AND ended_at IS NULL`,[id]);
+/** over는 실제로 끝난 때다. 나중에 알고 닫을 때만 준다. */
+async function finish(c: Db, id: string, state: string, why?: ClosedWhy, over?: string) {
+  const at=(n:number)=>over ? `GREATEST(started_at,$${n}::timestamptz)` : "clock_timestamp()", when=over ? [over] : [];
+  await dataStores.agents(c).query(`UPDATE session_run_segment SET ended_at=${at(2)} WHERE run_id=$1 AND ended_at IS NULL`,[id,...when]);
   // 끝 보고 없이 닫은 까닭을 남긴다. 그 요청의 끝 보고가 늦게 오면 이것을 보고 바로잡는다.
   if (why) await dataStores.agents(c).query(`UPDATE session_run SET settings=settings||jsonb_build_object('closed',$2::text) WHERE id=$1 AND ended_at IS NULL`,[id,why]);
-  const ended = await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=clock_timestamp(),updated_at=clock_timestamp(),settings=settings-'counted'
-    WHERE id=$1 AND ended_at IS NULL`,[id,state]);
+  const ended = await dataStores.agents(c).query(`UPDATE session_run SET state=$2,ended_at=${at(3)},updated_at=clock_timestamp(),settings=settings-'counted'
+    WHERE id=$1 AND ended_at IS NULL`,[id,state,...when]);
   // 하네스가 받지 않은 지시와 서버가 원문을 볼 수 없는 직접 연 대화는 셀 것이 없다.
   if (ended.rowCount && why !== "no_receipt" && why !== "unsent" && why !== "silent") measure(id);
 }
@@ -150,25 +155,26 @@ export async function lockAgentChange(c:Db, session:string, owner:string, reopen
   return !busy;
 }
 
-/** 이 자리에서 끝 보고를 받지 못하고 열려 있는 실행. 아직 받지 않은 예약은 하네스가 하던 일이 아니므로 뺀다. */
-export interface OpenTurn { id: string; root: string; event: string; state: string }
-export async function openTurns(session: string, o: { owner?: string; stillForMs?: number } = {}): Promise<OpenTurn[]> {
+/** 이 자리에서 끝 보고를 받지 못하고 열려 있는 실행. 아직 받지 않은 예약은 하네스가 하던 일이 아니므로 뺀다. 답을 마치고 맡긴 작업만 남은 것은 finishing을 줄 때만 함께 고른다. */
+export interface OpenTurn { id: string; root: string; event: string; state: string; at?: string; over?: string }
+export async function openTurns(session: string, o: { owner?: string; stillForMs?: number; finishing?: boolean } = {}): Promise<OpenTurn[]> {
   return (await itemsPool.query(`SELECT r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state
     FROM session_run r JOIN session_run_segment s ON s.run_id=r.id AND s.ended_at IS NULL
-    WHERE s.session_id=$1 AND ($2::text IS NULL OR r.owner=$2) AND r.ended_at IS NULL AND r.state IN ('running','waiting')
+    WHERE s.session_id=$1 AND ($2::text IS NULL OR r.owner=$2) AND r.ended_at IS NULL AND r.state IN ('running','waiting'${o.finishing ? ",'finishing'" : ""})
       AND COALESCE(r.settings->>'delivery','received')='received'
       AND r.updated_at<=clock_timestamp()-make_interval(secs=>$3::float8/1000)`,[session,o.owner ?? null,o.stillForMs ?? 0])).rows as OpenTurn[];
 }
-/** 확인하는 사이 새 입력을 받았거나 단계가 바뀐 실행은 닫지 않는다. */
-export function closeTurns(session: string, turns: OpenTurn[], state: "interrupted" | "cancelled" | "failed", why: ClosedWhy): Promise<void> {
+/** 확인하는 사이 새 입력을 받았거나 단계가 바뀐 실행은 닫지 않는다. at을 주면 그 뒤에 아무 보고도 없었을 때만 닫고, over를 주면 그때 끝난 것으로 적는다. */
+export function closeTurns(session: string, turns: OpenTurn[], state: "done" | "interrupted" | "cancelled" | "failed", why?: ClosedWhy): Promise<void> {
   return recordNotice(session,()=>withTx(async c=>{
     if (!turns.length) return;
     await lockTurn(c,turns[0].root);
-    const {rows}=await c.query(`SELECT id::text AS id,current_event,state,settings->>'delivery' AS delivery FROM session_run
+    const {rows}=await c.query(`SELECT id::text AS id,current_event,state,updated_at::text AS at,settings->>'delivery' AS delivery FROM session_run
       WHERE id=ANY($1::bigint[]) AND ended_at IS NULL FOR UPDATE`,[turns.map(t=>t.id)]);
-    for (const row of rows)
-      if (turns.some(t=>t.id===row.id && t.event===row.current_event && t.state===row.state) && ((why!=="no_receipt" && why!=="unsent") || unheard(row.delivery)))
-        await finish(c,row.id,state,why);
+    for (const row of rows) {
+      const turn=turns.find(t=>t.id===row.id && t.event===row.current_event && t.state===row.state && (!t.at || t.at===row.at));
+      if (turn && ((why!=="no_receipt" && why!=="unsent") || unheard(row.delivery))) await finish(c,row.id,state,why,turn.over);
+    }
   }));
 }
 /** 하네스는 지시를 받는 즉시 알린다. 하던 일이 길어 늦게 받으면 그때 온 보고로 다시 연다. */
@@ -177,7 +183,7 @@ export const RECEIPT_MS=10*60_000;
 const overdue=(ms:string)=>`r.updated_at<=clock_timestamp()-make_interval(secs=>${ms}::float8/1000) AND NOT EXISTS (SELECT 1 FROM org_session_outbox o
   WHERE o.id=(r.settings->>'outbox')::bigint AND (o.status IN ('queued','sending') OR o.updated_at>clock_timestamp()-make_interval(secs=>${ms}::float8/1000)))`;
 /** 받았다는 보고가 오지 않은 지시와 대기열에서 빠져 대화에 들어가지 않은 글을 닫는다. 다시 보내지 않는다.
- * 대화를 주지 않으면 하루 안에 보낸 것만 살핀다. 더 오래된 것은 그 대화를 다시 쓸 때 닫는다. */
+ * 대화를 주지 않으면 하루 안에 보낸 것만 살핀다. 더 오래된 것은 그 대화를 다시 쓸 때 닫는다. 대기열의 글은 닫힌 대화에서 하루 넘게 기다리다 빠질 수 있어 언제 넣었든 살핀다. */
 export async function closeUnheard(session?:string): Promise<void> {
   const {rows}=await itemsPool.query(`SELECT s.session_id AS seat,r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state,
       CASE WHEN r.settings ? 'outbox' THEN COALESCE(q.status,'removed') END AS queued
@@ -185,7 +191,7 @@ export async function closeUnheard(session?:string): Promise<void> {
       LEFT JOIN org_session_outbox q ON q.id=(r.settings->>'outbox')::bigint
     WHERE r.ended_at IS NULL AND r.settings->>'delivery' IN ('accepted','delivered')
       AND ((r.settings ? 'outbox' AND COALESCE(q.status,'failed')='failed') OR ${overdue("$1")})
-      AND (s.session_id=$2 OR ($2::text IS NULL AND r.started_at>clock_timestamp()-interval '1 day')) ORDER BY r.id LIMIT 200`,[RECEIPT_MS,session ?? null]);
+      AND (s.session_id=$2 OR ($2::text IS NULL AND (r.settings ? 'outbox' OR r.started_at>clock_timestamp()-interval '1 day'))) ORDER BY r.id LIMIT 200`,[RECEIPT_MS,session ?? null]);
   for (const {seat,queued,...turn} of rows as (OpenTurn & {seat:string;queued:string|null})[])
     if (queued==="removed" || queued==="failed") await closeTurns(seat,[turn],queued==="removed" ? "cancelled" : "failed","unsent");
     else await closeTurns(seat,[turn],"interrupted","no_receipt");
@@ -199,6 +205,18 @@ export async function closeSilent(): Promise<void> {
     WHERE r.source='local' AND r.ended_at IS NULL AND r.updated_at<=clock_timestamp()-make_interval(secs=>$1::float8/1000) ORDER BY r.id LIMIT 200`,[SILENT_MS]);
   for (const {seat,...turn} of rows as (OpenTurn & {seat:string})[])
     if (isExternalExecutionSessionId(seat)) await closeTurns(seat,[turn],"interrupted","silent");
+}
+/** 대화가 끝났는데 끝 보고를 받지 못한 요청을 닫는다. 닫을 때마다 대화 원문을 읽으므로 한 번에 스무 개까지만 닫는다. */
+export async function closeEnded(): Promise<void> {
+  const {rows}=await itemsPool.query(`${ENDED_TURNS} ORDER BY r.id LIMIT 20`);
+  for (const {seat,result,...turn} of rows as (OpenTurn & {seat:string;result:"cancelled"|"failed"|"interrupted"})[]) await closeCut(seat,turn,result);
+}
+const closeCut=(seat:string,turn:OpenTurn,result:"cancelled"|"failed"|"interrupted")=>turn.state==="finishing"
+  ? closeTurns(seat,[turn],"done") // 답은 마쳤다. 맡긴 작업만 남아 있었다
+  : closeTurns(seat,[turn],result,"ended");
+/** 이어 열 대화를 몰라 같은 자리에 새 대화를 열었다. 하던 요청은 끊긴 것이라 닫는다. 대기열의 글은 새 대화가 받는다. */
+export async function closeAbandoned(session:string,owner:string): Promise<void> {
+  for (const turn of await openTurns(session,{owner,finishing:true})) await closeCut(session,turn,"interrupted");
 }
 /** 직접 연 대화에서 보고가 왔다. 마지막 보고 시각을 적고, 보고가 끊겨 닫았던 요청이면 이어 연다. */
 export function heardLocal(session:string,owner:string): Promise<void> {
@@ -388,6 +406,8 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
     const {rows}=await c.query(`SELECT r.id,r.agent_key,r.state,r.current_event,r.audience,s.harness,s.node_id,s.n,
         r.source,r.settings->>'invocation' AS invocation,r.settings->>'delivery' AS delivery,s.session_id AS seat,
         ${overdue("$5")} AS overdue,
+        COALESCE(r.settings->>'delivery'='accepted' AND NOT EXISTS (SELECT 1 FROM org_session_outbox o
+          WHERE o.id=(r.settings->>'outbox')::bigint AND o.status IN ('sent','delivered')),false) AS unsent,
         COALESCE(to_jsonb(s)->'applied_settings',r.settings) AS previous_settings,
         to_jsonb(s)->>'attempt_ref' AS attempt_ref, r.current_event=ANY(s.events) AS input_here,
         to_jsonb(r)->>'request_ref' AS request_ref,to_jsonb(r) ? 'request_ref' AS groups_supported,
@@ -412,7 +432,9 @@ async function recordTurn(session:string,owner:string,notice:TurnNotice,plan?:La
     if (numberless && !(notice.action==="phase" && notice.phase==="idle")) return;
     // 코덱스가 답하던 턴에 끼워 받은 서버의 글은 제 번호를 지키고 그 턴과 함께 움직인다(receiveOwn).
     const rides=(r:any)=>notice.action==="phase" && !!request && !!event && r?.current_event===event && r.request_ref!==request && r.delivery==="received" && r.seat===session;
-    for(const row of whole ? rows : numberless ? heard.filter(r=>r.seat===session && (!r.request_ref || r.delivery)) : [heard[0],...heard.slice(1).filter(rides)]) {
+    // 대화를 닫아도 대기열에 있는 글은 다시 열면 보낸다. 그 요청은 남겨 두었다가 받았다는 보고에 이어 적는다(heardOwn).
+    const keepsUnsent=(notice.action==="cancel" || notice.action==="failed") && !notice.forget;
+    for(const row of whole ? rows.filter(r=>!(keepsUnsent && r.unsent)) : numberless ? heard.filter(r=>r.seat===session && (!r.request_ref || r.delivery)) : [heard[0],...heard.slice(1).filter(rides)]) {
       if (boundary && (!row || Number(row.started) > boundary.created
         || (row.attempt_ref && boundary.before && row.attempt_ref !== attemptKey(boundary.before))
         || ("from" in boundary && row.node_id !== boundary.from))) continue;

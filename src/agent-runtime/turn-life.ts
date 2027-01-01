@@ -17,7 +17,8 @@ export type RequestLink = {responseRef?:string; request?:string; kind?:"request"
 export type TurnNotice =
   | { action: "submit"; event: string; responseRef?:string; request?:string; kind?:RequestLink["kind"]; cut?: boolean; attempt?: string; agent: string | null; node: string | null; harness: string; audience: string; repeated?: boolean }
   | { action: "phase"; request?:string; event?: string; attempt?: string; phase: string; bg?: number | null; waits?: boolean; hold?: boolean }
-  | { action: "cancel" | "failed" | "done"; event?: string }
+  /** 번호가 없으면 대화가 통째로 닫힌 것이다. 대기열에 있는 글은 다시 열면 보내므로 남긴다. forget은 대화를 완전히 지웠다는 뜻이고, 보낼 곳이 없어 함께 닫는다. */
+  | { action: "cancel" | "failed" | "done"; event?: string; forget?: boolean }
   | { action: "move" | "retry"; event: string; node: string | null; harness: string; repeated?: boolean;
       boundary?: { from?: string | null; before?: string; attempt?: string; created: number } };
 
@@ -38,8 +39,8 @@ export type TurnTransition = "ignore" | "start" | "replace" | "supplement" | "ap
   | "waiting" | "running" | "finishing" | "done" | "cancel" | "failed";
 
 /** 끝 보고를 받지 못한 실행을 닫은 까닭. 다음 부탁을 받았다, 사람이 멈췄다, 하네스가 쉬고 있었다, 보낸 지시를 받았다는 보고가 없었다,
- * 대기열에서 지웠거나 보내지 못해 대화에 들어가지 않았다, 구성원이 직접 연 대화의 보고가 끊겼다. */
-export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt" | "unsent" | "silent";
+ * 대기열에서 지웠거나 보내지 못해 대화에 들어가지 않았다, 구성원이 직접 연 대화의 보고가 끊겼다, 대화가 끝났다. */
+export type ClosedWhy = "next_request" | "stopped" | "quiet" | "no_receipt" | "unsent" | "silent" | "ended";
 /** 서버가 보냈지만 하네스가 받았다고 알리지 않은 지시다. 하네스가 하던 일로 세지 않는다. */
 export const unheard = (delivery: unknown): boolean => delivery === "accepted" || delivery === "delivered";
 /** 한 자리의 하네스는 한 번에 한 턴만 돈다. 하네스가 새 턴 번호를 알리면 실행 중으로 남은 앞 턴은 끝 보고 없이 멈춘 것이다.
@@ -74,7 +75,8 @@ export function turnTransition(current: RunningTurn | null, n: TurnNotice): Turn
   }
   if (n.action==="phase" && n.request && current?.request && n.request!==current.request) return "ignore";
   if (!current || (n.event && current.event !== n.event && current.request!==n.event)) return "ignore";
-  if (n.action !== "phase") return n.action;
+  // 번호가 없으면 대화가 통째로 닫힌 것이다. 답을 마치고 맡긴 작업만 남은 요청은 끝난 것으로 적는다.
+  if (n.action !== "phase") return !n.event && current.state === "finishing" ? "done" : n.action;
   if (n.hold) return "running";
   if (n.phase === "idle") return n.bg && n.bg > 0 && n.waits !== false ? "finishing" : "done";
   if (n.phase === "waiting") return current.state === "waiting" ? "ignore" : "waiting";

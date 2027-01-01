@@ -1,5 +1,6 @@
 // 매니지드 요청 한 번에 정비가 여럿 돌아온다. 대상이 없다는 사실을 한 번에 확인한다.
 // 읽는 범위는 요청의 테넌트(itemsPool의 RLS). 다음 주기에는 반드시 다시 확인한다.
+import { ENDED_TURNS } from "../agent-runtime/ended-turns.js";
 import { itemsPool } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { SystemWorkQueue } from "../scheduler/system-work.js";
@@ -15,8 +16,10 @@ const targets = new Map([
   ["execution-move", `(SELECT 1 FROM org_execution_lease WHERE revoked_at IS NULL
     UNION ALL SELECT 1 FROM org_execution_transfer WHERE stage NOT IN ('running','aborted') OR (stage='aborted' AND payload->>'releasePending'='true')
       OR (stage='running' AND run_ref LIKE 'box-%' AND NOT COALESCE(note,'{}'::jsonb) ? 'told' AND updated_at>now()-interval '1 day')
-    UNION ALL SELECT 1 FROM session_run WHERE ended_at IS NULL AND (source='local' OR (settings->>'delivery' IN ('accepted','delivered') AND started_at>now()-interval '1 day'))
-    UNION ALL SELECT 1 FROM session_run WHERE ended_at>now()-interval '10 minutes' AND NOT COALESCE(settings,'{}'::jsonb) ? 'counted') execution_move`],
+    UNION ALL SELECT 1 FROM session_run WHERE ended_at IS NULL AND (source='local' OR (settings->>'delivery' IN ('accepted','delivered') AND (started_at>now()-interval '1 day'
+      OR (settings ? 'outbox' AND NOT EXISTS (SELECT 1 FROM org_session_outbox o WHERE o.id=(session_run.settings->>'outbox')::bigint AND o.status IN ('queued','sending'))))))
+    UNION ALL SELECT 1 FROM session_run WHERE ended_at>now()-interval '10 minutes' AND NOT COALESCE(settings,'{}'::jsonb) ? 'counted'
+    UNION ALL SELECT 1 FROM (${ENDED_TURNS}) ended) execution_move`],
   ["app-job-sweep", "org_app_job WHERE status IN ('queued','dispatched','running')"],
   ["login-job-reap", "org_login_job WHERE status IN ('starting','running') OR reaped = false"],
   ["app-job-prune", "org_app_job WHERE ended_at IS NOT NULL"],

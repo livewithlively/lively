@@ -43,6 +43,7 @@ const clean=async()=>{
   await sql("DELETE FROM org_session_assets WHERE session_id LIKE $1",[mine]);
   await sql("DELETE FROM org_session_conv WHERE box_id LIKE $1",[mine]);
   await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]);
+  await sql("DELETE FROM session_run_segment WHERE run_id IN (SELECT id FROM session_run WHERE owner=$1)",[P]); await sql("DELETE FROM session_run WHERE owner=$1",[P]);
   await sql("DELETE FROM org_session_state WHERE id LIKE $1",[mine]); await sql("DELETE FROM org_node_state WHERE node_id=ANY($1::text[])",[nodes]);
   await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); await sql("DELETE FROM auth_token WHERE user_id=$1",[P]);
   await sql("DELETE FROM project WHERE folder=$1",[folder]); await sql("DELETE FROM org_member WHERE id=$1",[P]);
@@ -895,7 +896,23 @@ try {
         id=await empty(); const conv=await numbered(id), made=pc.heard.filter(r=>r.op==="create").length; await use(id,conv);
         await assert.rejects(open(id),/넘길 대화 기록을 찾지 못했습니다/,why); assert.equal(pc.heard.filter(r=>r.op==="create").length,made,why);
       }
-    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); }
+  });
+  test("E3 노드에서 도는 대화를 종료하거나 지우면 하던 요청도 바로 닫는다. 컴퓨터가 꺼져 있어도 지운 대화의 요청은 닫는다. 대기열에 있는 글의 요청은 지울 때만 닫고, 곧바로 다시 열려고 닫을 때는 하던 요청도 둔다",async()=>{
+    const {observeInput,recordNotice}=await import(D+"/agent-runtime/session-ledger.js"), {dispatchOwn}=await import(D+"/agent-runtime/dispatched-turn.js"), {getSessionState}=await import(D+"/sessions/session-state.js");
+    const pc=await computer(P+"-closing"), erase=s=>press("DELETE",`sessions/${s.id}?node=${pc.id}`), rows=id=>sql("SELECT state,ended_at IS NOT NULL AS over FROM session_run WHERE session_id=$1 ORDER BY id",[id]).then(r=>r.rows);
+    const asked=async()=>{ const s=await live(pc); await observeInput(await getSessionState(s.id),"m1",false,undefined,{request:"m1"}); assert.deepEqual(await rows(s.id),[{state:"running",over:false}]); return s; };
+    for (const [name,close] of [["종료",shelve],["삭제",erase]]) {
+      const s=await asked(); await close(s); await until(name+" 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
+      assert.deepEqual(await rows(s.id),[{state:"cancelled",over:true}],name);
+    }
+    const gone={state:"cancelled",over:true}, open={state:"running",over:false};
+    for (const [name,close,want] of [["대기열에 글이 있는 대화의 종료",shelve,[gone,open]],["대기열에 글이 있는 대화의 삭제",erase,[gone,gone]],["곧바로 다시 열려고 닫기",s=>press("DELETE",`sessions/${s.id}?node=${pc.id}&reclaim=1&reopen=1`),[open,open]]]) {
+      const s=await asked(); await dispatchOwn(s.id,"앱이 보낸 글","event",async()=>({queued:true,outbox_id:Number((await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES($1,1,'앱이 보낸 글','queued') RETURNING id",[s.id])).rows[0].id)}));
+      await close(s); await recordNotice(s.id,async()=>{}); assert.deepEqual(await rows(s.id),want,name);
+    }
+    const s=await asked(); pc.ws.terminate(); await until("끊김",()=>!nodeSupports(pc.id,"exec"));
+    await erase(s); await until("꺼진 컴퓨터의 대화를 지운 뒤 닫힘",async()=>(await rows(s.id))[0].over,4_000);
   });
   test("N70 말을 하지 않고 켜 두기만 한 클로드 대화는 정비가 «끝남»이나 «답을 기다림»으로 적었어도 새 담당으로 다시 연다. 말을 했는지 확인할 수 없거나 다른 대화를 이어받은 대화는 막고 할 일을 알린다. 번호가 없으면 대화를 닫기 전에 막는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {effectiveSessionAgentOf}=await import(D+"/v6/record/session-agent.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
@@ -938,7 +955,7 @@ try {
         await assert.rejects(changeSessionAgent({userId:P},s.id,to),e=>{ assert.deepEqual([e.status,e.body?.code],[409,"handoff_history"],why); assert.match(e.message,/말을 한 번 주고받은 뒤 바꾸거나 새 세션에서/,why); return true; });
         assert.deepEqual([await effectiveSessionAgentOf(s.id,P),!!await getStored(s.id),pc.rows.has(s.id),(await state(s)).exited_at ?? null],[was,false,true,null],why);
       }
-    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1)",[[key,next]]); await sql("DELETE FROM agent WHERE key=ANY($1)",[[key,next]]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=ANY($1)",[[key,next]]); await sql("DELETE FROM agent WHERE key=ANY($1)",[[key,next]]); }
   });
   test("N63 담당을 바꿔 다시 열어도 Codex 대화에서 마지막에 쓰던 모델과 추론 강도를 잇는다",async()=>{
     const {changeSessionAgent}=await import(D+"/agent-runtime/session-settings.js"), {getStored}=await import(D+"/agent-runtime/session-asset-access.js");
@@ -959,7 +976,7 @@ try {
         await ran(next,"1 second");
         await shelve({id:next,c:pc}); const again=await open(next); assert.equal(input(again).resume,prepared); assert.equal(input(again).flags["--model"],undefined,"일한 다음에는 기록을 따른다");
       }
-    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM session_run WHERE owner=$1",[P]); }
+    } finally { await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); }
   });
   test("N64 이번 요청에만 적용할 답변 방식은 그 요청과 함께 한 번만 보내고, 다음 요청이나 대화의 설정에 남기지 않는다",async()=>{
     const {readPreferences}=await import(D+"/agent-runtime/conversation-settings.js");
@@ -1250,6 +1267,7 @@ try {
     assert.equal((await getSessionState(unissued)).end_note,null);
   });
   // 서로 기대지 않고 기다리는 시간이 대부분이라 함께 돌린다. 한꺼번에 다 돌리면 느린 컴퓨터에서 저마다의 기다림이 밀린다.
+  // 모두 같은 구성원(P)의 대화를 쓴다. 먼저 끝난 시험이 구성원으로 지우면 옆 시험의 행도 사라지므로, 그렇게 지우는 것은 clean에서만 한다.
   await Promise.all(Array.from({length:6},async()=>{ for (let t;(t=tests.shift());) await run(t); }));
   for (const t of alone) await run(t); // 웍스의 기본 담당이나 이 구성원의 훅 규칙을 바꾼다. 다른 시험의 대화도 그것을 따르므로 따로 돌린다.
 } catch (e) { failed++; console.error("not ok",e); }

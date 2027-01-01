@@ -8,7 +8,7 @@
 //  ★ 새 칸을 만들지 않는다 — `org_task.requester_session` 이 원래 그 뜻의 칸이다. 사람 위탁은 여태 null 을 적었고
 //   크론만 `cron:<잡>[#<레인>]` 표식으로 썼다. 그 칸을 읽는 자리는 전부 `cron:` 접두만 본다(cronJobIdOf · 중첩 가드 ·
 //   자동 실행 기록), 그래서 세션 id 가 들어가도 그쪽은 종전과 같다.
-import { itemsPool } from "../db/client.js";
+import { itemsPool, type Db } from "../db/client.js";
 import { cronJobIdOf } from "../scheduler/cron-task-feedback.js";
 import { EXECUTION_SESSION_ID_RE } from "../org/auth/agent-identity.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
@@ -104,15 +104,33 @@ export function originsForRows(
   return out;
 }
 
-/** 이 목록 행들 중 위탁 워커의 출처 — 워커 세션 id → 출처. 조회는 한 번이다(session_id 또는 폴더의 위탁 번호). */
-export async function taskOriginsForRows(rows: readonly WorkerRowLike[]): Promise<Map<string, TaskOrigin>> {
+/** over는 끝난 지 1분이 지났다는 뜻이다. */
+type TaskRow = { id: number; session_id: string | null; requester: string | null; requester_session: string | null; prompt_head: string | null; over?: boolean };
+/** 이 행들의 위탁을 찾는다. 조회는 한 번이다(session_id 또는 폴더의 위탁 번호). */
+async function taskRows(rows: readonly WorkerRowLike[], db: Db = itemsPool): Promise<TaskRow[]> {
   const ids = [...new Set(rows.map((r) => r.id).filter(Boolean))];
-  if (!ids.length) return new Map();
+  if (!ids.length) return [];
   const taskIds = [...new Set(rows.map((r) => taskIdFromDir(r.dir)).filter((n): n is number => n != null))];
   //  #5579 — 지시는 첫 몇백 자만 읽는다(위탁 지시는 2만 자까지 간다 — 목록마다 통째로 끌어오지 않는다).
-  const r = await itemsPool.query(
-    `SELECT id, session_id, requester, requester_session, left(prompt, 400) AS prompt_head FROM org_task WHERE session_id = ANY($1::text[]) OR id = ANY($2::bigint[])`, [ids, taskIds]);
-  const out = originsForRows(rows, r.rows as Array<{ id: number; session_id: string | null; requester: string | null; requester_session: string | null; prompt_head: string | null }>);
+  return (await db.query(
+    `SELECT id, session_id, requester, requester_session, left(prompt, 400) AS prompt_head,
+      COALESCE(status IN ('done','failed','canceled') AND finished_at < clock_timestamp() - interval '1 minute', false) AS over
+     FROM org_task WHERE session_id = ANY($1::text[]) OR id = ANY($2::bigint[])`, [ids, taskIds])).rows as TaskRow[];
+}
+
+/** 이 대화를 연 위탁의 번호. 목록과 같은 규칙으로 찾는다. 위탁이 연 대화가 아니면 null 이다. */
+export async function openingTask(row: WorkerRowLike, db?: Db): Promise<number | null> {
+  return originsForRows([row], await taskRows([row], db)).get(row.id)?.taskId ?? null;
+}
+/** 이 대화에서 지금 온 말이 위탁의 것인가. 위탁이 끝나고 1분이 지난 뒤의 말은 사람이 그 대화에서 이어서 한 것이다. */
+export async function saidByTask(row: WorkerRowLike, db?: Db): Promise<boolean> {
+  const tasks = await taskRows([row], db), id = originsForRows([row], tasks).get(row.id)?.taskId;
+  return id !== undefined && !tasks.find((t) => Number(t.id) === id)?.over;
+}
+
+/** 이 목록 행들 중 위탁 워커의 출처 — 워커 세션 id → 출처. */
+export async function taskOriginsForRows(rows: readonly WorkerRowLike[]): Promise<Map<string, TaskOrigin>> {
+  const out = originsForRows(rows, await taskRows(rows));
   //  #5579 — 크론이 띄운 워커는 «왜 열렸나» 를 잡 이름으로 말한다(잡 id 는 사람이 읽는 이름이 아니다). 조회 실패는 이름 없이 간다.
   const jobs = [...new Set([...out.values()].map((o) => o.cronJobId).filter((x): x is string => !!x))];
   if (jobs.length) {

@@ -77,7 +77,7 @@ async function PAGE_MAIN() {
     const m = /\/sessions\/([^/]+)(?:\/([\w-]+))?$/.exec(u.pathname);
     const s = m && S[decodeURIComponent(m[1])];
     if (!s) return J({ error: "no" }, 404);
-    if (!m[2] && method === "DELETE") { s.calls.push("보관" + (u.searchParams.get("reclaim") === "1" ? "" : "(끝내기)") + (u.searchParams.get("node") ? "@" + u.searchParams.get("node") : "")); return s.deleteFails ? J({ error: "없음" }, s.deleteFails) : J({ ok: true }); }
+    if (!m[2] && method === "DELETE") { s.calls.push("보관" + (u.searchParams.get("reclaim") === "1" ? "" : "(끝내기)") + (u.searchParams.get("reopen") === "1" ? "" : "(하던 요청 취소)") + (u.searchParams.get("node") ? "@" + u.searchParams.get("node") : "")); return s.deleteFails ? J({ error: "없음" }, s.deleteFails) : J({ ok: true }); }
     if (m[2] === "ai-login") {
       s.asks++;
       if (s.answer) return s.answer(s.asks);

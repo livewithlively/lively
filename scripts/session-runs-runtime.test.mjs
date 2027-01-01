@@ -24,7 +24,8 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
     sent.push(query);
     if (deny) return reply({ error: '비공개 값' }, 403);
     if (query.agent === 'open') return reply({ runs: [
-      { ...first, run: 's45', agent: 'open', open_session: 'box-me-1' }, { ...first, run: 's44', agent: 'open' }] });
+      { ...first, run: 's45', agent: 'open', open_session: 'box-me-1' }, { ...first, run: 's44', agent: 'open' },
+      { ...first, run: 'r43', session: 'c9', agent: 'open', source: 'delegate', authority: 'manual', parent: null, open_session: 'box-me-3' }] });
     if (query.session === 's-none') return reply({ runs: [] });
     if (query.session === 's-unheard') return reply({ runs: ['antigravity', 'claude'].map((harness, i) => ({ ...first, run: 's' + (31 - i), parent: null,
       state: 'interrupted', closed: 'no_receipt', source: 'web', authority: 'member', segments: [{ n: 1, reason: 'start', harness }] })) });
@@ -35,6 +36,7 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
         i === 4 ? { state: 'running', source: 'system', delivery: 'accepted', invocation: 'system', authority: 'member', ended_at: null } :
         i === 5 ? { state: 'failed', source: 'event', delivery: 'accepted', closed: 'unsent', invocation: 'event', authority: 'member' } :
         i === 6 ? { state: 'interrupted', source: 'local', closed: 'silent', invocation: 'local', authority: 'member' } :
+        i === 7 ? { state: 'cancelled', source: 'web', closed: 'ended', invocation: 'web', authority: 'member' } :
         i === 2 ? { invocation: null, authority: null, agent: 'gone' } : i === 0 ? { agent: 'liv', agent_name: '리브' } : {}) })) });
   };
   UI.openSessionRuns({ session: 's-private' }); await wait();
@@ -74,6 +76,9 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   const silent = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s39'));
   silent.click(); await wait();
   check(silent.textContent.includes('내 컴퓨터') && content().includes('내 컴퓨터에서 오던 보고가 끊겼습니다'), '직접 연 대화의 보고가 끊긴 실행은 까닭 표시');
+  const over = [...dialog().querySelectorAll('button')].find(b => b.textContent.includes('s38'));
+  over.click(); await wait();
+  check(over.textContent.includes('취소') && /종료 이유\s*끝났다는 보고 없이 대화가 종료됐습니다\./.test(content()), '대화가 끝나 닫은 실행은 까닭 표시');
   click(dialog(), 's21'); await wait();
   check(sent[1].run === 's21' && content().includes('s21'), '이전 실행은 서버에서 다시 확인');
   click(dialog(), '닫기');
@@ -91,8 +96,10 @@ await checkScreen('세션 실행과 처리 구간', "export { openSessionRuns } 
   const rows = () => [...dialog().querySelectorAll('button[aria-expanded]')];
   rows()[1].click(); await wait();
   check(content().includes('실행 권한') && !content().includes('대화 열기'), '서버가 열 수 있다고 하지 않은 실행에는 단추 없음');
-  rows()[1].click(); rows()[0].click(); await wait();
   const link = () => [...dialog().querySelectorAll('a')].find(a => a.textContent === '대화 열기');
+  rows()[1].click(); rows()[2].click(); await wait();
+  check(rows()[2].textContent.includes('위탁') && !!link() && !content().includes('box-me-3'), '위탁의 업무 실행에서도 그 대화를 열 수 있음');
+  rows()[2].click(); rows()[0].click(); await wait();
   check(!!link() && !content().includes('box-me-1'), '열 수 있는 대화에는 단추만 표시하고 대화 번호는 숨김');
   click(dialog(), 's21'); await wait();
   rows()[0].click(); await wait();
