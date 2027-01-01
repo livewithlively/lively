@@ -4057,16 +4057,16 @@ async function PAGE_MAIN() {
     await press(q('.cnh-tpick-c[data-ai="codex"]'),2300);
     const liveCode=()=>[...host.querySelectorAll(".aiacct-coderow")].some(e=>!!e.offsetWidth);
     const shown=liveCode();
-    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"시간이 지났어요."};
+    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Error: Device auth failed: timeout"};
     await sleep(5500);
-    const hidden=!liveCode(),cleared=![...host.querySelectorAll(".aiacct-code")].some(e=>e.textContent);
+    const expired=!!host.querySelector(".aiacct-note")?.textContent.includes("유효 시간이 지났어요"),hidden=!liveCode(),cleared=![...host.querySelectorAll(".aiacct-code")].some(e=>e.textContent);
     const retry=[...host.querySelectorAll(".aiacct-foot button")].find(e=>e.offsetWidth&&e.textContent==="다시 시도");
     srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"TEST-SECOND",step:"waiting"};
     if(retry)await press(retry,2500);
     const again=liveCode();
     await press(q(".cnh-tlh-back"),500);
     const prev=pnAt()?.at;
-    srv=base();return {shown,hidden,cleared,again,prev};
+    srv=base();return {shown,hidden,cleared,expired,again,prev};
   });
   await step("pn11",async()=>{
     pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{codex:false});
@@ -4825,7 +4825,7 @@ t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 �
   assert.deepEqual(got("pn9"),{go:"rooms",settings:"https://chatgpt.com/#settings/Connectors",cadence:true,dest:"ask",ids:[1,3],change:"rooms",checked:2});
 });
 t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
-  assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,again:true,prev:"pick"});
+  assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,expired:true,again:true,prev:"pick"});
 });
 t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
   assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});

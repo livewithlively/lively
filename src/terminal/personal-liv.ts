@@ -22,6 +22,7 @@ type State = {
   on: boolean;
   phase?: string;
   channel?: string;
+  priorChannel?: string;
   sender?: string;
   direct?: boolean;
   previous?: number[][];
@@ -416,10 +417,17 @@ export async function personalTick() {
     if (!target) return;
     for (let i = 0; i < 5; i++) {
       state.again = false;
-      const result = await request(target, "pull");
+      const result = await request(target, "pull", { channel:link.personal_liv_channel });
       if (result.phase !== "active" || !result.channel) return;
-      if (link.personal_liv_channel && link.personal_liv_channel !== result.channel) return;
-      if (!link.personal_liv_channel) await confirmChannel(member, result.channel);
+      if (link.personal_liv_channel && link.personal_liv_channel !== result.channel) {
+        // 계정 서버가 Slack의 변경 이벤트와 두 참여자를 재확인했을 때만 같은 채널로 본다.
+        if (link.personal_liv_channel !== result.priorChannel) return;
+        const changed=await itemsPool.query(
+          "UPDATE org_runtime_config SET personal_liv_channel=$3 WHERE id=1 AND personal_liv_member=$1 AND personal_liv_channel=$2 RETURNING id",
+          [member,result.priorChannel,result.channel]);
+        if (!changed.rowCount) return;
+      } else if (!link.personal_liv_channel) await confirmChannel(member, result.channel);
+      link.personal_liv_channel=result.channel;
       const { job } = result;
       if (job && (job.channel !== result.channel || job.sender !== result.sender)) return;
       if (!job) {

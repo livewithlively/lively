@@ -29,7 +29,7 @@ export interface PersonalView {
     review?: string; direct?: boolean; loginAgain?: boolean; rooms?: { id: number; name: string; private: boolean }[]; error?: string;
   };
   identifyUrl?: string;
-  receiver?: { id: string; label: string };
+  receiver?: { id: string; label: string; viaEmail?: boolean };
 }
 type Action = 'status' | 'prepare' | 'invite' | 'code' | 'disconnect' | 'useEmail' | 'findRooms' | 'roomStatus' | 'selectRooms';
 
@@ -348,10 +348,10 @@ export function personalPanel(o: {
       el('div', { class: 'cnh-psn-links' }, repick && view.provider ? btn('cnh-prev', C.prev, () => { repick = false; paint(); }, 'prev') : !managed ? btn('cnh-prev', C.prev, () => { intro = true; paint(); }, 'prev') : null,
         btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'))) as HTMLElement;
     if (s === 'rooms') return roomPicker();
-    if (s === 'ask') return stage(C.askH, room(), oks(C.askOk(mail(), view.receiver?.label)),
+    if (s === 'ask') return stage(C.askH, room(), oks(C.askOk(mail(), view.receiver?.label ? view.receiver.label + (view.receiver.viaEmail ? ' (슬랙 이메일)' : '') : undefined)),
       view.identifyUrl && /^https:\/\/[^/]+\/auth\/slack\?liv-receiver=1$/.test(view.identifyUrl)
         ? el('div', { class: 'cnh-psn-recipient' },
-            el('p', { text: '슬랙에서 계정을 확인하면 라이블리가 이름, 이메일, 프로필 사진, 사용자 ID와 팀 ID를 받을 수 있어요. 회사 관리자는 활동 로그에서 앱 이름과 내 이름, 이메일, 확인 시각을 볼 수 있어요.' }),
+            el('p', { text: '슬랙에서 계정을 확인하면 이름, 이메일, 프로필 사진, 사용자 ID와 팀 ID를 받을 수 있어요. 이때 슬랙이 확인한 이메일은 15분 동안 초대에 쓸 수 있어요. 회사 관리자는 활동 로그에서 앱 이름과 내 이름, 이메일, 확인 시각을 볼 수 있어요.' }),
             el('a', { class: 'cnh-psn-link cnh-psn-direct', href: view.identifyUrl, 'data-act': 'identify', rel: 'noreferrer',
               text: view.receiver ? '다른 슬랙 계정 선택하기' : '이메일이 다르면 슬랙에서 내 계정 확인하기' })) as HTMLElement : null,
       view.receiver ? btn('cnh-psn-link', '가입한 이메일로 변경하기', () => void run('useEmail'), 'useEmail') : null,

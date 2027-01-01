@@ -384,6 +384,9 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       const code = row.querySelector('.aiacct-code');
       if (code) code.textContent = '';
     });
+    if (/device/i.test(m) && /timeout|timed out|expir/i.test(m)) {
+      m = '기기 코드의 유효 시간이 지났어요. [다시 시도]를 눌러 새 코드를 받으세요.';
+    }
     if (/없음|not found|127/.test(String(m)) && !fellBack) {
       fellBack = true; handle?.stop();
       note('');
