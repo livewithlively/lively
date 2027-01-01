@@ -123,6 +123,8 @@ const NAV_PAGE_TAB = {
 // #1719 — 새 셸이 떠 있으면 클래식 라우터는 손을 뗀다(hashchange 는 새 셸의 라우터가 받는다).
 //  ⚠ 클래식 페이지는 그래도 살아 있다 — 새 셸이 ?embed=1 로 같은 index.html 을 iframe 에 실어 '앱'으로 띄운다.
 let uiV2Active = false;
+//  로그인한 사람을 읽는 중인가(boot). 답이 올 때까지는 로그인이 없는 것이 아니라 아직 모르는 것이다.
+let readingUser = false;
 
 //  클래식 라우터가 그리는 첫 칸 — 아래 route() 의 `page === '…'` 갈래와 같아야 한다(scripts/open-route.test.mjs 가 대조한다).
 //   액자 안에서 이 밖의 주소로 가면 셸의 주소다 — 셸 탭으로 넘기고 액자는 보던 화면에 둔다(#5159, classicHandoff).
@@ -177,7 +179,8 @@ async function route() {
   //  '모달이 주소의 주인이면 라우터는 손을 뗀다'와 같은 논리 — 여기선 주인이 모달이 아니라 이미 그려진 페이지다).
   // 프로젝트·태스크 창은 해시 없이 연 홈의 복귀 주소를 '#/'로 기억한다. 닫을 때도 같은 값으로 비교한다.
   if (pjvConsumeSkipRouteRender(location.hash || '#/')) return;
-  if (!state.me) { showGate(); return; } // 인증 상태는 boot()/로그인이 state.me 로 표시(세션 쿠키 또는 토큰)
+  //  인증 상태는 boot()/로그인이 state.me 로 표시(세션 쿠키 또는 토큰). 읽는 중에 주소가 바뀌었으면 boot() 가 답을 받은 뒤 지금 주소를 연다.
+  if (!state.me) { if (!readingUser) showGate(); return; }
   const { segs, params } = parseHash();
   const view = $view();
   const page = segs[0] || 'dashboard'; // 홈(빈 해시·로고) = 대시보드(#617 — 옛 기본값 install 에서 개편)
@@ -317,13 +320,14 @@ window.addEventListener('hashchange', route);
 // ── 부팅 ──
 async function boot() {
   // 세션 쿠키 또는 bearer 토큰 중 하나로 인증(/api/ui/me). 둘 다 없으면 401 → 게이트.
+  readingUser = true;
   try {
     state.me = await readUser(() => api('/api/ui/me'));
   } catch (e) {
     if (e.status === 401) return; // 위에 배선한 401 처리기가 이미 게이트를 띄웠다
     gateOrRelayLanding('서버에 연결하지 못했습니다. ' + e.message);   // [허용] 을 누르고 온 탭이면 결과를 보인다 — 허용은 이미 끝났다
     return;
-  }
+  } finally { readingUser = false; }
   if (!state.me || !state.me.userId) { gateOrRelayLanding(); return; }
   //  #6238 데스크톱 앱 넘겨받기 도중의 로그인이었다 — 로그인을 마쳤으니 넘김 입구로 돌아간다(서버가 쿠키의 값으로 앱에 코드를 보낸다).
   if (desktopLoginPending(location.search)) { location.replace(apiUrl(DESKTOP_LOGIN_RESUME)); return; }
