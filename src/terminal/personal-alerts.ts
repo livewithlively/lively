@@ -108,7 +108,9 @@ export function alertPrompt(cursor: number, rule: string, previous: number[], th
 /** 두 글 이상을 함께 대조한 같은 제안은 새 글에서 위험이나 기한이 바뀌었을 때만 다시 알린다. */
 export function repeatsOffer(found: { ids: number[]; change: number | null }, previous: number[][] = []) {
   return previous.some(group => Array.isArray(group) && group.length >= 2 &&
-    group.every(id => found.ids.includes(id)) && (found.change === null || group.includes(found.change)));
+    // 한 제안의 근거 상한은 네 개다. 이전에 네 개를 썼다면 새 근거 자리를 한 개 남겨 비교한다.
+    group.filter(id => found.ids.includes(id)).length >= Math.min(group.length, 3) &&
+    (found.change === null || group.includes(found.change)));
 }
 
 /** 모델이 낸 번호를 원문과 대조하고 새 글이 근거에 들어간 경우만 허용한다. */
