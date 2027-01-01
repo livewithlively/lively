@@ -14,9 +14,12 @@
 const { ipcRenderer } = require("electron");
 
 const CHANNEL = "lively-surface:login-seen";
-const USER_HINT = /user|login|email|e-?mail|identifier|account|^id$|_id$|userid|아이디|이메일|phone|tel/i;
+const USER_HINT = /user|login|email|e-?mail|identifier|account|^id$|_id$|userid|아이디|메일|계정|phone|tel/i;
 //  로그인을 보내는 단추로 읽히는 말 — 이것 말고 type=button 단추(비밀번호 보기 눈 · 비밀번호 찾기 등)는 보내지 않는다.
 const GO_WORD = /^(로그인|로그인하기|다음|계속|확인|sign ?in|log ?in|login|next|continue|submit|verify|done)$/i;
+//  계정을 만드는 단추 — 조테로처럼 form 없이 type=button 으로 만든 가입 화면은 글로만 알 수 있다.
+//   글 전체가 맞을 때만 — «Sign up with Google» · «가입 약관» 은 이 화면의 비밀번호를 보내는 단추가 아니다.
+const JOIN_WORD = /^((회원 ?)?가입(하기)?|계정 ?(만들기|생성)|register|sign ?up|create (an |my |your )?account)$/i;
 const TOGGLE_WORD = /show|hide|reveal|toggle|보기|표시|숨기|가리기/i;
 const MAX = 1000;
 
@@ -49,7 +52,23 @@ function choosePassword(pws) {
   return (notCurrent.length ? notCurrent : pws)[(notCurrent.length ? notCurrent : pws).length - 1];
 }
 
-/** 지금 화면에서 보낼 것을 고른다 — { step: "login", username, password } | { step: "user", username } | null. */
+//  비밀번호 화면에 글로 적힌 계정(#6921) — 마이크로소프트처럼 메일 주소를 앞 화면에서 받고 비밀번호 화면에는 글로만 보이는 곳.
+//   비밀번호 칸에서 바깥으로 넓혀 가며 처음 나온 메일 주소가 하나뿐일 때만 쓴다. 둘 이상이면 어느 것인지 모른다. 문의 주소 · 보기로 적은 주소는 세지 않는다.
+const MAIL = /[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+const NOT_MINE = /^(support|help|info|contact|privacy|no-?reply|admin|security|legal|cs|hello|webmaster|sales|service)@|@example\./i;
+const SHOWN_TEXT_MAX = 4000;
+function shownAccount(pw) {
+  let box = pw && pw.parentElement;
+  for (let depth = 0; box && depth < 20; depth++, box = box.parentElement) {
+    const text = String(box.innerText || "");
+    if (text.length > SHOWN_TEXT_MAX) return "";
+    const mails = new Set((text.match(MAIL) || []).filter((m) => !NOT_MINE.test(m)).map((m) => m.toLowerCase()));
+    if (mails.size) return mails.size === 1 ? [...mails][0].slice(0, 200) : "";
+  }
+  return "";
+}
+
+/** 지금 화면에서 보낼 것을 고른다 — { step: "login", username, password, shown?, fresh?, change? } | { step: "user", username } | null. */
 function pick(doc, target) {
   const all = Array.from(doc.querySelectorAll("input"));
   const form = target && typeof target.closest === "function" ? target.closest("form") : null;
@@ -62,7 +81,10 @@ function pick(doc, target) {
     const before = pool.slice(0, pool.indexOf(first)).filter((i) => isUserField(i) && val(i).trim() && shown(i));
     const named = pool.filter((i) => isUserField(i) && val(i).trim() && /username|email/i.test(attr(i, "autocomplete")));
     const user = named[0] || before[before.length - 1] || null;
-    return { step: "login", username: user ? val(user).trim().slice(0, 200) : "", password: val(pw).slice(0, MAX) };
+    const p = { step: "login", username: user ? val(user).trim().slice(0, 200) : "", password: val(pw).slice(0, MAX) };
+    if (!p.username) { const shownAs = shownAccount(pw); if (shownAs) p.shown = shownAs; }
+    if (/new-password/i.test(attr(pw, "autocomplete"))) p.fresh = true;   // 새로 정하는 비밀번호 — 이미 쓰는 것을 다시 묻는 창이 아니다
+    return pws.length > 1 ? { ...p, change: true } : p;   // 비밀번호 칸이 여럿 — 바꾸기 · 가입 화면
   }
   //  비밀번호 칸이 없는 첫 화면(구글 · 마이크로소프트 등) — 아이디만.
   const users = pool.filter((i) => isUserField(i) && val(i).trim() && shown(i));
@@ -70,7 +92,7 @@ function pick(doc, target) {
   return null;
 }
 
-/** 누른 것이 로그인을 보내는 단추인가 — 제출 단추이거나, 글이 «로그인 · 다음» 같은 단추. 비밀번호 보기 눈 · 링크는 아니다. */
+/** 누른 것이 로그인을 보내는 단추인가 — 제출 단추이거나, 글이 «로그인 · 다음 · 가입» 같은 단추. 비밀번호 보기 눈 · 링크는 아니다. */
 function isGoButton(el) {
   const tag = String(el.tagName || "").toUpperCase();
   const type = String(el.type || attr(el, "type") || "").toLowerCase();
@@ -78,7 +100,7 @@ function isGoButton(el) {
   if (TOGGLE_WORD.test(words)) return false;
   if (tag === "INPUT") return type === "submit" || type === "image";
   if (tag === "BUTTON" && (type === "submit" || (!type && typeof el.closest === "function" && el.closest("form")))) return true;
-  return GO_WORD.test(words);
+  return GO_WORD.test(words) || JOIN_WORD.test(words);
 }
 
 let last = { key: "", at: 0 };
