@@ -3931,6 +3931,21 @@ async function PAGE_MAIN() {
     r.end = { sheet: !!pnSheet(), finished: posts(W).length - n, celeb: !!document.querySelector(".cnh-celeb-card"), run: localStorage.getItem("lively_personal_run"), cover: document.body.classList.contains("cnh-cover") };
     srv = base(); return r;
   });
+  await step("pn5", async () => {
+    pnBase(); const D = mkDrive();
+    Object.assign(D.api, { personalWeb: true, page: undefined, prime: undefined, browser: () => null });
+    await mount("onboarding", { drive: D });
+    const intro = pnAt()?.at;
+    await pnGo("start"); const sharing = pnSheet().innerText; await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    const login = pnAt()?.at;
+    srv.claude = true; srv.loginState = { step: "done", loggedIn: true }; await sleep(20000);
+    const a = q(".cnh-psn-web a");
+    const link = { href: a?.href, visible: !!a && vis(a), rel: a?.rel };
+    srv.apps = [PN_SLACK]; srv.pn.claude = true; await sleep(30000);
+    const ready = pnAt()?.at;
+    await pnGo("go", 600); const invite = pnAt()?.at;
+    srv = base(); return { intro, login, link, ready, invite, sharing, visibility: pnSheet().innerText };
+  });
   await step("pn2", async () => {
     pnBase(); await mount("onboarding", { drive: mkDrive() }); await pnGo("start"); await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
     await press(pnSheet().querySelector(".cnh-plan-skip"), 1500); const skipped = pnAt(); const again = await pnGo("go", 600);
@@ -4640,6 +4655,18 @@ t("PN1 ★ 개인용 리브 — 첫 카드부터 끝까지 팀 온보딩과 같�
   assert.match(r.slack.at, /슬랙/, "로그인 뒤 슬랙 대화 차례가 아니다"); assert.match(r.ready.at, /준비를 마쳤어요/);
   assert.equal(r.code, "LIV-0123456789ABCDEF0123"); assert.equal(r.conf, true, "방금 끝났는데 색종이가 없다");
   assert.deepEqual(r.end, { sheet: false, finished: 1, celeb: false, run: null, cover: false }, "★ [시작하기] 뒤에 처음 설정이 끝나지 않거나 다른 창이 겹친다");
+});
+t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 동의까지 이어진다", () => {
+  const r = got("pn5");
+  assert.equal(r.intro, "intro");
+  assert.equal(r.login, "Claude에 로그인해 주세요");
+  assert.equal(r.link.href, "https://claude.ai/settings/connectors");
+  assert.ok(r.link.visible);
+  assert.match(r.link.rel, /noopener/);
+  assert.match(r.ready, /준비를 마쳤어요/);
+  assert.equal(r.invite, "ask");
+  assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
+  assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
 });
 t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
   const r = got("pn2");

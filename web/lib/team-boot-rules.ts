@@ -8,7 +8,7 @@ export const TEAM_BOOT_CLASS = 'team-boot';
 export const TEAM_BOOT_MAX_MS = 75_000;
 
 export interface TeamBootFacts {
-  /** 데스크톱 앱 안인가 — 브라우저에는 온보딩 창이 서지 않는다(앱 받기 창으로 간다). */
+  /** 팀 온보딩은 데스크톱에서, 개인용은 웹에서도 열린다. */
   desktop: boolean;
   /** 이 기기에서 처음 설정을 끝냈나. */
   done: boolean;
@@ -24,7 +24,7 @@ export const teamMaybe = (me: { team_first_run?: unknown } | null | undefined): 
 /** main.ts 가 처음 설정으로 보내는 판정과 같은 조건 + 그 처음 설정이 팀 온보딩일 때만(아직 모르면 덮고 기다린다). 주소에 갈 화면이 있으면 덮지 않는다. */
 export function teamBootNow(f: TeamBootFacts): boolean {
   const at = f.hash.replace(/^#\/?/, '').split('?')[0];
-  return f.desktop && !f.done && !f.switched && (at === '' || at === 'welcome') && f.me?.first_run === true && (teamMaybe(f.me) || f.me.personal_first_run === true);   // 개인용 리브(#6584)도 같은 창이 선다
+  return !f.done && !f.switched && (at === '' || at === 'welcome') && f.me?.first_run === true && ((f.desktop && teamMaybe(f.me)) || f.me.personal_first_run === true);   // 개인용 리브(#6584)도 같은 창이 선다
 }
 
 /**

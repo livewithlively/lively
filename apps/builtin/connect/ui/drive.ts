@@ -1,7 +1,7 @@
 // 가져오기가 연결을 AI 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 화면(app.ts)은 세션 화면 · 웹 칸을 모른다 — 여기서 셸의 부품을 건넨다:
 //  가져오기에 맡기는 문(run.ts) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(browser.ts).
 //  AI 가 조작할 브라우저는 데스크톱 앱 안에만 있다 — 없는 화면(브라우저로 연 웹 · 팝아웃 · 끼워 넣은 판)에서는 null 을 주고, 화면은 그때 [연결] 로 종전의 직접 연결 상세를 연다.
-import { findSessIn, onTabEvent, onUnheardHandoff, pickHelper, renderSession, type Sess, tabsOfSession } from '@lively/shell';
+import { findSessIn, onTabEvent, onUnheardHandoff, pickHelper, renderSession, state, type Sess, tabsOfSession } from '@lively/shell';
 import { el } from '@lively/ui';
 import type { ShellHost } from '../../../../web/app-ui.js';
 import type { HubDrive } from './app.js';
@@ -9,7 +9,9 @@ import { mountConnectBrowser, primeConnectTab, resetConnectTabs } from './browse
 import { openConnectRun } from './run.js';
 
 export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null {
-  if (!desk.helperBrowser) return null;
+  // 개인용은 브라우저에서도 서버의 연결 도우미와 로그인 창을 쓴다.
+  const personalWeb = !desk.helperBrowser && (state.me as { personal_first_run?: boolean } | null)?.personal_first_run === true;
+  if (!desk.helperBrowser && !personalWeb) return null;
   const { data } = desk;   // 부를 때마다 지금 판을 준다
   const findSess = (id: string): Sess | undefined => findSessIn(data().sessions, id) ?? findSessIn(data().hidden ?? [], id);
   let opened: { id: string; computer: string; ai: string } | undefined;
@@ -21,8 +23,9 @@ export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null 
       return r.ai ? { ai: true, sessionId: r.sessionId, created: r.created, canceledAsks: r.canceledAsks } : { ai: false };
     },
     //  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 다른 앱을 맡기기 전에 도우미 탭에 남은 앞 일의 화면을 걷는다.
-    reset: (sid, since) => resetConnectTabs(sid, since),
-    prime: (sid, url, since) => primeConnectTab(sid, url, since),
+    personalWeb,
+    reset: personalWeb ? undefined : (sid, since) => resetConnectTabs(sid, since),
+    prime: personalWeb ? undefined : (sid, url, since) => primeConnectTab(sid, url, since),
     execution: (sid) => {
       if (opened?.id === sid) return opened;
       const s = findSess(sid);
@@ -45,7 +48,7 @@ export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null 
       }
       return { destroy: () => { dead = true; try { h?.destroy(); } catch (_) { /* 비치명 */ } } };
     },
-    browser: (host, sid, handoff, nav, bar) => mountConnectBrowser(host, bar, sid, { handoff }, nav),
+    browser: personalWeb ? () => null : (host, sid, handoff, nav, bar) => mountConnectBrowser(host, bar, sid, { handoff }, nav),
     //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
     exists: (sid) => (data().loadedAt ? !!findSess(sid) : null),
     //  (#5999) 그 세션의 AI 가 일하는 중인가 — 세션 목록의 행 그대로(턴 · 질문 · 띄운 작업). 목록을 못 읽었거나 행이 없으면 모름.
@@ -77,6 +80,6 @@ export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null 
     watch: (fn) => onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') fn(); }),
     //  사람이 넘김에 답했는데 그 세션에 전하지 못했다(browser-host opHandoff) — 가져오기 화면이 받아 이어 간다.
     unheard: (take) => onUnheardHandoff(take),
-    page: (host, key, url, nav, bar) => mountConnectBrowser(host, bar, key, { url }, nav),
+    page: personalWeb ? undefined : (host, key, url, nav, bar) => mountConnectBrowser(host, bar, key, { url }, nav),
   };
 }

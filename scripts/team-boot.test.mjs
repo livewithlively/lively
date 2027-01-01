@@ -27,6 +27,13 @@ t("B1 ★ 앱에서 팀 온보딩의 처음 설정이면 덮는다", () => {
   assert.equal(teamBootNow({ ...base, me: { first_run: true, team_first_run: null } }), true, "★ 서버가 아직 모르는데(null) 덮지 않아 가져오기 화면이 드러났다(원준 QA 2026-12-28)");
   assert.equal(teamBootNow({ ...base, me: { first_run: true, team_first_run: false, personal_first_run: true } }), true, "★ 개인용 리브도 온보딩 창이 설 때까지 덮는다(#6584)");
 });
+t("개인용 첫 가입은 웹에서도 온보딩을 준비하고 팀 흐름은 그대로 둔다", () => {
+  const personal = { ...base, desktop: false, hash: "#/welcome", me: { first_run: true, personal_first_run: true, team_first_run: false } };
+  assert.equal(teamBootNow(personal), true);
+  assert.equal(teamBootNow({ ...personal, done: true }), false);
+  assert.equal(teamBootNow({ ...personal, hash: "#/s/project" }), false);
+  assert.equal(teamBootNow({ ...base, desktop: false }), false);
+});
 t("B2 ★ 그 밖에는 덮지 않는다", () => {
   const no = { 브라우저: { desktop: false }, 끝냄: { done: true }, 전환: { switched: true }, 세션주소: { hash: "#/s/box-1" }, 가져오기주소: { hash: "#/connect/slack" },
     팀아님: { me: { first_run: true, team_first_run: false } }, 옛서버: { me: { first_run: true } }, 처음아님: { me: { first_run: false, team_first_run: true } }, 모름: { me: null } };

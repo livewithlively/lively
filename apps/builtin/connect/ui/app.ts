@@ -52,6 +52,7 @@ import { openUploadFiles } from './upload-files.js';
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
 export interface HubDrive {
+  personalWeb?: boolean;
   /**
    * 연결 세션에 말을 맡긴다(text 가 null 이면 «가져오기» 일감). 로그인한 AI 가 없으면 ai:false. 실패는 던진다 — 넣지 못한 말을 넣은 척하지 않는다.
    *  o.sessionId — 이번 차례의 세션. 떠 있으면 거기 넣고, 멈췄거나 없으면 서버가 새로 연다(돌려주는 sessionId 가 바뀐다 — #5999 2026-12-12).
@@ -1330,7 +1331,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** (#5999) 지금 칸이 AI 로그인인가 — 이 칸도 늘 사람 차례다. 세션도 브라우저도 없고 로그인 칸만 있다. */
   const curLogin = (): PlanItem | null => { const c = curItem(); return !RUN.approvalCheck && c?.kind === 'login' ? c : null; };
   // 데스크톱의 자료 정리 승인은 도우미가 브라우저를 준비한다. 웹과 직접 승인에서는 사람용 카드를 쓴다.
-  const helperSeat = (it: PlanItem): boolean => !!drive && it.kind === 'seat' && RUN.manualSeat !== it.key;
+  const helperSeat = (it: PlanItem): boolean => !!drive && !drive.personalWeb && it.kind === 'seat' && RUN.manualSeat !== it.key;
   const inlineLoginStep = (it: PlanItem): boolean => it.kind === 'login' || (it.kind === 'seat' && !helperSeat(it));
   const curHand = (): PlanItem | null => { const c = curItem(); return c && inlineLoginStep(c) ? c : null; };
   /**
@@ -2991,8 +2992,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       return n;
     });
     if (!b.steps.some((x) => x.item.kind === 'login')) rows.unshift(personalRow(PERSONAL_COPY.rowAi, 'done'));
-    const over = b.steps.filter((x) => overState(x.state)).length + (rows.length - b.steps.length);
-    planHost.replaceChildren(el('div', { class: 'cnh-plan-h cnh-tp-h' }, el('p', { class: 'cnh-plan-t', text: PERSONAL_COPY.mine }), el('span', { class: 'cnh-tp-n', text: `${over} / ${rows.length + 1}` })) as HTMLElement,
+    const progressRows = rows.length;
+    if (drive?.personalWeb && b.cur?.via) {
+      const gpt = b.cur.via.provider === 'chatgpt';
+      const provider = gpt ? 'ChatGPT' : 'Claude';
+      const href = gpt ? 'https://chatgpt.com/#settings/Connectors' : 'https://claude.ai/settings/connectors';
+      rows.push(el('li', { class: 'cnh-psn-web' },
+        el('p', { text: `${provider}에서 Slack을 찾아 연결하고 이 창으로 돌아오세요. 이미 연결했다면 아래에서 가져올 채널을 골라 주세요.` }),
+        el('a', { class: 'btn btn-ghost', target: '_blank', rel: 'noopener noreferrer', href, text: provider + ' 설정 열기' })) as HTMLElement);
+    }
+    const over = b.steps.filter((x) => overState(x.state)).length + (b.steps.some((x) => x.item.kind === 'login') ? 0 : 1);
+    planHost.replaceChildren(el('div', { class: 'cnh-plan-h cnh-tp-h' }, el('p', { class: 'cnh-plan-t', text: PERSONAL_COPY.mine }), el('span', { class: 'cnh-tp-n', text: `${over} / ${progressRows + 1}` })) as HTMLElement,
       el('ol', { class: 'cnh-plan-list cnh-tp-list' }, ...rows, personalRow(PERSONAL_COPY.rowRoom, 'wait')) as HTMLElement, personalLivBox());
   }
   /** 이 화면에서 로그인 칸을 연 차례 — 사람이 닫거나 거절한 칸을 그릴 때마다 다시 열지 않는다(그때는 [다시 열기]). */
@@ -3611,7 +3621,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const handedBefore = RUN.handed.has(it.key);
     RUN.handed.add(it.key);
     try {
-      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it)), { fromWelcome: firstRun, sessionId: RUN.sessionId, clearAsks: true, step: stepOf(it) });
+      const webGuide = drive?.personalWeb && it.via
+        ? ' 사용자는 웹에서 직접 AI 설정을 열 수 있어. 브라우저를 조작하지 말고 연결 상태를 확인해 줘. 연결 전이면 사용자가 설정에서 연결한 뒤 확인을 누르게 하고, 연결 후에는 실제 슬랙 이름을 보여 주고 가져올 채널과 기간을 물어봐. 리브 전용 채널은 제외해 줘.'
+        : '';
+      const r = await drive!.start(connectSaySkipped(skipNow.map((x) => (x.kind === 'seat' ? `${x.label} ${SEAT_SUB}` : `${x.label} 연결`)), planSay(it) + webGuide), { fromWelcome: firstRun, sessionId: RUN.sessionId, clearAsks: true, step: stepOf(it) });
       //  말이 도우미에게 들어갔으면 알린 것이다(화면이 그사이 닫혔어도 다시 알리지 않는다). AI 가 없다는 답이면 아무도 받지 않았다.
       if (r.ai) { for (const x of skipNow) RUN.told.add(x.key); } else if (!handedBefore) RUN.handed.delete(it.key);
       if (gone) return;
@@ -4317,6 +4330,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   async function teamLandingStart(): Promise<void> {
     if (teamLandingAsked || gone || !drive || !onb || !firstRun || planLive() || teamNeedsAi()) return;   // AI 계정 없이 끝난 화면에 있으면 차례를 다시 세우지 않는다(#6894 1번)
     teamLandingAsked = true;
+    if (drive.personalWeb) { await checkPersonal(true); return; }
     let view: unknown = null;
     //  (#6783 · 원준 2026-12-25 «온보딩 도중에 새로고침하니까 여전히 가져오기로 빠지는데») 서버가 잠깐 늦거나 실패한 것과 «대상이 아님» 은 다르다 — 팀 온보딩으로 온 사람이면 읽힐 때까지
     //   다시 묻는다. AI 계정이나 앱을 못 읽은 채 차례를 세우면 그 칸이 빠지므로 그것도 다시 읽는다. 옛 서버(404)와 그 밖의 사람은 종전 화면 그대로다.

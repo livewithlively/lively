@@ -2096,7 +2096,10 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 .cnh-psn-ok { display: grid; gap: 7px; width: 100%; max-width: 560px; margin: 18px 0 0; padding: 0; list-style: none; font-size: 13.5px; line-height: 1.55; color: var(--d3-ink-2); text-align: left; word-break: keep-all; }
 .cnh-psn-ok li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; } .cnh-psn-ok svg { width: 14px; height: 14px; margin-top: 3px; color: var(--d3-mint); }
 .cnh .cnh-psn-sg { overflow-y: auto; justify-content: safe center; word-break: keep-all; }
-.cnh-psn-art { width: 100%; max-width: 560px; height: 236px; margin-top: 8px; } .cnh-psn-art .cnh-tart-sl { width: min(440px, calc(100% - 40px)); } .cnh-psn-art .cnh-tart-msg + .cnh-tart-msg { margin-top: 10px; }
+.cnh-psn-web { margin: 8px 0; font-size: 14px; line-height: 1.6; word-break: keep-all; }
+.cnh-psn-web p { margin: 0 0 8px; }
+.cnh .cnh-psn-pick { overflow-y: auto; justify-content: safe center; }
+.cnh-psn-art { width: 100%; max-width: 560px; height: 206px; margin-top: 8px; } .cnh-psn-art .cnh-tart-sl { width: min(440px, calc(100% - 40px)); } .cnh-psn-art .cnh-tart-msg + .cnh-tart-msg { margin-top: 10px; }
 .cnh-psn-art .cnh-tart-ch { display: flex; align-items: center; gap: 6px; } .cnh-psn-art .cnh-tart-ch > span:last-child { margin-left: auto; font-weight: 600; color: var(--d3-ink-3); } .cnh-psn-lock svg { display: block; width: 13px; height: 13px; }
 .cnh-psn-me { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #7C6CF2; font-size: 13px; font-style: normal; font-weight: 700; color: #fff; }
 .cnh-psn-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 18px; margin-top: 12px; } .cnh-tpick .cnh-psn-links > .cnh-prev { margin: 0; }
