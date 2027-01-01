@@ -79,7 +79,7 @@ export async function finishProposal(
   const kind = deliverable(job.kind);
   if (!kind) return { text: unavailable };
   for (let attempt = 0; ; attempt++) {
-    const updates = rows.filter(row => !ids.has(row.id)).map(row => row.id);
+    const updates = rows.some(row => !ids.has(row.id));
     const draft = await write(deliveryPrompt(kind, job.brief, updates), rows);
     if (!draft.basis) return draft; // 원문 수정 또는 열람 권한 변경을 이미 확인한 안내
     const latest = await read();

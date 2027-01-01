@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliveryPrompt, evidenceKey, noSuggestion, privateText, readSuggestion, repeatsOffer, ruleCommand } from "./personal-alerts.js";
+import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliveryPrompt, evidenceKey, noSuggestion, privateText, promptSource, readSuggestion, repeatsOffer, ruleCommand, slackStyle } from "./personal-alerts.js";
 
 test("사용량·로그인 문제는 선택한 계정의 대처 방법만 안내하고 원래 오류는 보여 주지 않는다", async () => {
   const { personalFailure } = await import("./personal-failure.js");
@@ -55,6 +55,31 @@ test("확인한 새 대화만 근거로 붙이고 예전 일과 없는 출처는
   assert.match(result!.text, /목요일에 공개/);
 });
 
+test("슬랙에서 제안할 때 인용 기호만 정리하고 원문과 계산 기호를 보존한다", () => {
+  const issue = JSON.stringify({ issue:"확인", next:"공지문을 정리해요.", sources:[8] });
+  for (const prefix of [">", "&gt;"]) {
+    const row = { id:8, room:"공지", at:"1일", body:prefix+" 예약 메일\n"+prefix+" 비교 3 > 2\n"+prefix+" " };
+    const found = readSuggestion(issue, [row], 7);
+    assert.ok(found?.text.includes("“예약 메일 비교 3 > 2”"));
+    assert.equal(found?.revision, evidenceKey([row]));
+  }
+  const raw = { id:8, room:"공지", at:"1일", body:"3 > 2\n> 인용한 글" };
+  assert.match(readSuggestion(issue,[raw],7)!.text, /3 > 2 > 인용한 글/);
+  const long = { ...raw, body:"봄".repeat(98)+"🌻뒤쪽 내용" };
+  assert.ok(readSuggestion(issue,[long],7)?.text.endsWith("🌻…”"));
+});
+test("대화 번호는 알림 판단 때만 주고 결과물을 쓸 때는 후속 글을 구분한다", () => {
+  const row = {id:546733, room:"고객지원", at:"2027-01-01 12:34", body:"금요일로 바뀌었어요", mine:true, revision:"기록"};
+  assert.equal(JSON.parse(promptSource(row,true)).id, row.id);
+  for (const original of [undefined,[row.id],[1, 2]]) {
+    const s = promptSource(row,false,original);
+    assert.doesNotMatch(s, /546733|기록/);
+    assert.equal(JSON.parse(s).followUp, original && !original.includes(row.id));
+    assert.equal(JSON.parse(s).mine, true);
+  }
+  assert.match(slackStyle,/일반 텍스트.*채널 이름.*시각/);
+});
+
 test("개인 채널의 제안은 정해진 네 종류만 받으며 원문과 작성자가 바뀌면 다시 확인한다", () => {
   const a = {id:7, room:"영업", at:"1일", body:"담당자는 내일 결정", author:"지연"};
   const b = {id:8, room:"기획", at:"2일", body:"담당자 확인 요청"};
@@ -94,8 +119,8 @@ test("같은 문제를 재확인한 글은 거르고 새 근거로 위험이 커
 });
 test("버튼을 누르기 전 올라온 정정은 반영하고 이미 해결된 일은 다시 만들지 않는다", () => {
   for (const kind of ["timeline", "handoff", "announcement", "checklist"] as const) {
-    const prompt = deliveryPrompt(kind, "행사 안내", [9, 22]);
-    assert.match(prompt, /9, 22/);
+    const prompt = deliveryPrompt(kind, "행사 안내", true);
+    assert.match(prompt, /followUp.*추가로 확인/);
     assert.match(prompt, /정정.*취소/);
     assert.match(prompt, /이미 해결/);
     assert.match(prompt, /다른 주제/);
@@ -192,7 +217,8 @@ test("버튼 한 번으로 작성 도중 도착한 정정을 반영한다. 같�
   assert.equal(instructions.length, 2);
   assert.ok(instructions.every(p => p.includes(offer.brief)));
   assert.doesNotMatch(instructions[0], /정정과 취소/);
-  assert.match(instructions[1], /12.*정정과 취소/);
+  assert.match(instructions[1], /followUp.*정정과 취소/);
+  assert.doesNotMatch(instructions[1], /글의 번호/);
   assert.equal(reads.length, 0);
 });
 
