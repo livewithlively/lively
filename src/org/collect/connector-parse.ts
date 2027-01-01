@@ -237,6 +237,8 @@ export function parseSlackChannelMessages(cap: Capture): {
 export function parseSlackThread(cap: Capture): {
   channelId: string | null; parent: SlackMsg | null; replies: SlackMsg[]; more: boolean; end: boolean; cursor: string | null; wellFormed: boolean;
   invalidBlocks?: true;
+  totalReplies?: number;
+  replyNumbers?: number[];
 } {
   const text = innerText(cap, ["messages"]);
   const channelId = str(cap.input.channel_id);
@@ -253,7 +255,11 @@ export function parseSlackThread(cap: Capture): {
   const replies: SlackMsg[] = [];
   //  이어 읽은 쪽(cursor)은 부모·«THREAD REPLIES» 머리 없이 답글만 올 수 있다 — 그때는 글 전체에서 답글을 찾는다.
   const replyText = afterSplit.length ? afterSplit.join("\n") : parent ? "" : text;
-  const blocks = replyText.split(/^--- Reply \d+ of \d+ ---[ \t]*$/m).slice(1);
+  const [prefix, ...blocks] = replyText.split(/^--- Reply \d+ of \d+ ---[ \t]*$/m);
+  const headers = [...replyText.matchAll(/^--- Reply (\d+) of (\d+) ---[ \t]*$/gm)];
+  const total = /^=== THREAD REPLIES \((\d+)(?: total)?\) ===[ \t]*$/mi.exec(text)?.[1] ?? headers[0]?.[2];
+  const replyNumbers = headers.map(h => Number(h[1]));
+  const inconsistent = headers.some(h => h[2] !== total || Number(h[1]) < 1 || Number(h[1]) > Number(total));
   for (const chunk of blocks) {
     const m = blockOf(chunk);
     if (m) replies.push(m);
@@ -266,8 +272,10 @@ export function parseSlackThread(cap: Capture): {
     //  부모 머리가 있고 쪽 안내가 분명할 때만 증거가 된다(«스레드를 끝까지 읽었다»).
     wellFormed: !!parent && (end || !!cursor),
     // 이어지는 쪽은 부모가 빠질 수 있다. 빈 마지막 쪽과 해석할 수 없는 글을 구분한다.
-    ...((replies.length !== blocks.length || (!!parentChunk && !parent) ||
-      (!parent && !replies.length && (!!text.trim() || !end))) ? { invalidBlocks: true as const } : {}),
+    ...(total === undefined ? {} : { totalReplies: Number(total), replyNumbers }),
+    ...((inconsistent || afterSplit.length > 1 || !!prefix.trim() || replies.length !== blocks.length ||
+      (!!parentChunk && !parent) || (!parent && !replies.length && (!!text.trim() || !end)))
+      ? { invalidBlocks: true as const } : {}),
   };
 }
 

@@ -631,8 +631,19 @@ function verifiedOriginalThreads(u: PlannedUnit, caps: readonly Capture[], plann
     const chain = walkChain(pages);
     if (!chain.done || chain.used.length !== pages.length || chain.used[0]?.r.parent?.ts !== thread) continue;
     const seen = new Map<string,string>();
+    const replyIds = new Map<number,string>();
+    let total: number | undefined;
     const consistent = chain.used.every(({r}) => {
       if (r.invalidBlocks || (r.parent && r.parent.ts !== thread)) return false;
+      if (r.totalReplies !== undefined) {
+        if (total !== undefined && total !== r.totalReplies) return false;
+        total = r.totalReplies;
+        for (const [i, n] of (r.replyNumbers ?? []).entries()) {
+          const ts = r.replies[i]?.ts;
+          if (!ts || (replyIds.has(n) && replyIds.get(n) !== ts)) return false;
+          replyIds.set(n,ts);
+        }
+      }
       if (r.replies.some(m => Number(m.ts) <= Number(thread) || (plannedAt != null && Number(m.ts) > plannedAt + 300)))
         return false;
       const messages = r.parent ? [r.parent,...r.replies] : r.replies;
@@ -643,7 +654,10 @@ function verifiedOriginalThreads(u: PlannedUnit, caps: readonly Capture[], plann
         return true;
       });
     });
-    if (consistent && targets.every(m => m.thread !== thread || seen.has(m.ts))) verified.add(thread);
+    if (!consistent) continue;
+    // 부모 한 건을 뺀 고유 답글 수와 표시한 순번의 수도 같아야 한다.
+    if (total !== undefined && (total !== seen.size - 1 || total !== replyIds.size)) continue;
+    if (targets.every(m => m.thread !== thread || seen.has(m.ts))) verified.add(thread);
   }
   return verified;
 }

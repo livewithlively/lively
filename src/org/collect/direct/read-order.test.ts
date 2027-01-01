@@ -250,6 +250,30 @@ await t("A1e 정기 수집에서 스레드 20개를 읽을 때 추가 원문 확
   assert.equal(r.calls.filter(([tool])=>tool==="slack_read_thread").length,THREADS_PER_UNIT+1);
 });
 
+await t("A1f 표시한 답글 수와 각 쪽에서 확인한 답글을 대조하고 설명만 있는 쪽은 저장하지 않는다",async()=>{
+  const plan=collect([{...SLACK,until:null,noLinks:true,originals:[{thread:OLD,ts:OLD}]}]);
+  const page=threadPage(OLD,[R1]);
+  const prefix=page.messages.split("--- Reply ")[0].replace("(n)","(2 total)");
+  const first=prefix+page.messages.slice(page.messages.indexOf("--- Reply ")).replace("1 of 1","1 of 2");
+  const last="--- Reply 2 of 2 ---\nFrom: Lee (U0CCCCCCC3)\nTime: y\nMessage TS: "+P1+"\n둘째";
+  const read=(messages:string,second?:string)=>play("chatgpt",{
+    slack_read_channel:()=>channelPage(CH,[]),slack_search_public:()=>searchPage(CH,[]),
+    slack_read_thread:a=>a.cursor?{...page,messages:second!}:
+      {messages,pagination_info:second?MORE("last"):END},
+  },{plan});
+  for (const [a,b] of [[first],[prefix+"Unreadable reply"],[first,last.replace(P1,R1)],
+    [prefix+"Unreadable reply\n"+first.slice(prefix.length),last],[first,last.replace("2 of 2","2 of 3")],
+    [first,last.replace("2 of 2","1 of 2")],[first.replace("2 total","1 total"),last]]) {
+    const h=(await read(a,b)).unit(1);
+    assert.equal(h.originalsConfirmed,false);
+    assert.deepEqual(h.items,[]);
+    assert.equal(h.complete,true);
+  }
+  const ok=(await read(first,last)).unit(1);
+  assert.equal(ok.originalsConfirmed,true);
+  assert.equal(ok.items[0].body,"부모");
+});
+
 await t("A2 끝이 «지금» 이고 검색이 없는 단위 — latest 없음 · 검색 없음 · 비공개는 비공개 검색(before 없음)", async () => {
   const open = { ...PLAIN, until: null };
   const a = await play("claude", { slack_read_channel: () => channelPage(CH, []) }, { plan: collect([open]) });

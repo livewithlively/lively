@@ -1,5 +1,5 @@
-// 매번 새 질문을 받았을 때만 한 번 더 읽는다. 활성 수집이 있으면 그 수집의 저장까지 기다린다.
-// 전송을 재시도하거나 알림 조건을 바꿀 때, 주기적으로 제안할 때는 이 경로에 들어오지 않는다.
+// 질문과 제안 실행은 이미 시작한 수집의 저장까지 기다린 뒤 새 글을 다시 읽는다.
+// 준비된 제안 답글의 재전송도 원문을 확인한다. 규칙 변경과 자동 제안에는 이 경로를 쓰지 않는다.
 import { setTimeout as pause } from "node:timers/promises";
 import type { LivelyUser } from "../context.js";
 import type { ReplyRead } from "../org/collect/personal-refresh.js";
