@@ -187,7 +187,7 @@ try {
   // 선택 내역과 실제 원문에 표시된 회사·채널이 모두 같을 때만 질문과 제안의 근거로 쓴다.
   stub("v6/source-store",{sourceVisWhere: async() => "s.id<>108"});
   await query(`
-    ALTER TABLE source ADD COLUMN external_id text, ADD COLUMN external_instance text DEFAULT 'T01',
+    ALTER TABLE source ADD COLUMN external_id text, ADD COLUMN parent_external_id text, ADD COLUMN external_instance text DEFAULT 'T01',
       ADD COLUMN fields jsonb DEFAULT '{}', ADD COLUMN lifecycle text DEFAULT 'active',
       ADD COLUMN occurred_at timestamptz DEFAULT now(), ADD COLUMN updated_at timestamptz DEFAULT now(),
       ADD COLUMN body_md text DEFAULT '홍보는 이번 금요일이에요.';
@@ -201,7 +201,7 @@ try {
     UPDATE source SET lifecycle='removed' WHERE id=107;
     UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시","author_external_id":"UAPPROVED"}' WHERE id=109;
   `);
-  const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort();
+  const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort((a,b)=>a-b);
   assert.deepEqual(await evidence(),[101,109]);
   assert.deepEqual(await evidence([101,102,103,104,105,106,107,108,109]),[101,109]);
   assert.deepEqual(await evidence(undefined,"홍보"),[101,109]);
@@ -217,6 +217,32 @@ try {
   assert.ok(range.includes(101)&&range.includes(250));
   assert.ok(range.length<=36);
   console.log("PASS owner, channel, organization, source metadata, visibility, latest context and active version agree");
+  // 제안 다음에 도착한 글을 작성 시각으로 찾는다. 저장 순서와 채널 이름은 판단에 쓰지 않는다.
+  await query(`
+    BEGIN;
+    UPDATE source SET occurred_at=now()-interval '2 hours' WHERE id IN (101,109);
+    UPDATE source SET occurred_at=now()-interval '3 hours' WHERE id>=201;
+    INSERT INTO source(id,external_system,external_id,fields,occurred_at) VALUES
+      (90,'slack','C000001:90','{"container_name":"출시"}',now()-interval '1 hour'),
+      (110,'slack','G000002:110','{"container_name":"출시"}',now()-interval '2 hours'),
+      (111,'slack','G000002:111','{"container_name":"출시"}',now()-interval '1 hour');
+    INSERT INTO collect_unit_source VALUES (1,90,true),(2,110,true),(2,111,true);
+  `);
+  const updates=ids=>evidence({proposal:ids});
+  assert.deepEqual(await evidence([101,109]),[101,109]);
+  assert.deepEqual(await updates([101,109]),[90,101,109]);
+  assert.deepEqual(await updates([110]),[110,111]);
+  assert.deepEqual(await updates([101,109,110]),[90,101,109,110,111]);
+  assert.deepEqual(await updates([107]),[]);
+  await query(`UPDATE source SET parent_external_id='C000001:109' WHERE id=90;
+    UPDATE source SET occurred_at=now()+id*interval '1 second' WHERE id>=201;`);
+  const busy=await updates([101,109]);
+  assert.equal(busy.length,10);
+  assert.ok(busy.includes(90)&&busy.includes(250)&&!busy.includes(201));
+  await query("UPDATE collect_unit_member SET verified_at=NULL WHERE unit_id=1");
+  assert.deepEqual(await updates([101,109,110]),[110,111]);
+  await query("ROLLBACK");
+  console.log("PASS button includes recent updates and thread corrections only in authorized original rooms");
   const late=async (unitId,ref,provider="chatgpt")=>storeUnitItems(unitId,
     [{provenance:{external_id:ref+":123.456"},container_ref:ref,body:"변경 뒤 도착한 글"}],
     {member:"me",personalProvider:provider});

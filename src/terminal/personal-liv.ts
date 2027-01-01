@@ -332,7 +332,8 @@ async function answer(
 }
 
 export { evidence as personalEvidence };
-async function evidence(member: string, channel: string, cursor: number, ids?: number[], question?: string, sender?: string) {
+async function evidence(member: string, channel: string, cursor: number, selection?: number[] | { proposal: number[] }, question?: string, sender?: string) {
+  const ids = Array.isArray(selection) ? selection : selection?.proposal;
   const { sourceVisWhere } = await import("../v6/source-store.js");
   const words = question?.slice(0, 500).match(/[가-힣A-Za-z0-9]{2,40}/g)?.slice(0, 10)
     .map(w => "%" + w.replace(/^(.{2,})(?:에서|한테|으로|을|를|은|는|이|가|에)$/, "$1") + "%") ?? [];
@@ -366,6 +367,25 @@ async function evidence(member: string, channel: string, cursor: number, ids?: n
          SELECT ${cols}, coalesce(s.occurred_at,s.updated_at) AS posted FROM source s
           WHERE ${predicate} ORDER BY s.id DESC LIMIT 1200
        ) SELECT * FROM recent ORDER BY (body ILIKE ANY($2::text[]) OR room ILIKE ANY($2::text[])) DESC, posted DESC LIMIT 10`
+    : selection && !Array.isArray(selection)
+    // 정정 글이 원문보다 먼저 저장될 수도 있다. 회사와 채널 번호를 맞추고 발언 시각으로 비교한다.
+    // 채널마다 최대 8개를 더 보되, 대화가 많아도 원래 글에 달린 답글을 먼저 포함한다.
+    ? `WITH originals AS (
+         SELECT ${cols}, s.external_instance AS org, split_part(s.external_id,':',1) AS room_id,
+                coalesce(s.parent_external_id,s.external_id) AS root, coalesce(s.occurred_at,s.updated_at) AS posted
+         FROM source s WHERE ${predicate} AND s.id=ANY($2::bigint[])
+       ), rooms AS (
+         SELECT org,room_id,max(posted) AS last_at,array_agg(root) AS roots FROM originals GROUP BY org,room_id
+       )
+       SELECT id,room,body,author,mine,revision,at FROM originals
+       UNION ALL
+       SELECT later.* FROM rooms r CROSS JOIN LATERAL (
+         SELECT ${cols} FROM source s
+         WHERE s.external_instance=r.org AND split_part(s.external_id,':',1)=r.room_id
+           AND coalesce(s.occurred_at,s.updated_at)>r.last_at AND ${predicate}
+         ORDER BY (s.parent_external_id=ANY(r.roots)) DESC NULLS LAST, coalesce(s.occurred_at,s.updated_at) DESC, s.id DESC
+         LIMIT 8
+       ) later`
     : ids
     ? `SELECT ${cols} FROM source s WHERE ${predicate} AND s.id=ANY($2::bigint[]) ORDER BY s.id`
     : `(SELECT ${cols} FROM source s WHERE ${predicate} AND s.id>$2 AND s.occurred_at>now()-interval '24 hours' ORDER BY s.id LIMIT ${alertBatch})
@@ -397,11 +417,14 @@ async function respond(member: string, job: NonNullable<State["job"]>, scope: st
     return { text: job.prepared, basis: job.basis };
   }
   if (job.sources) {
-    const rows = await evidence(member, job.channel, 0, job.sources, undefined, job.sender);
     const kind = deliverable(job.kind);
-    if (!kind || !rows.length || rows.length !== job.sources.length || (job.revision && job.revision !== evidenceKey(rows)))
+    const ids = new Set(job.sources);
+    const rows = await evidence(member, job.channel, 0, { proposal: job.sources }, undefined, job.sender);
+    const original = rows.filter(row => ids.has(row.id));
+    if (!kind || !original.length || original.length !== job.sources.length || (job.revision && job.revision !== evidenceKey(original)))
       return "제안 이후 대화가 바뀌었거나 더는 읽을 수 없어 작업을 멈췄어요. 최신 내용으로 다시 요청해 주세요.";
-    return answer(member, deliveryPrompt(kind, job.brief),
+    const updates = rows.filter(row => !ids.has(row.id)).map(row => row.id);
+    return answer(member, deliveryPrompt(kind, job.brief, updates),
       job.sender, job.channel, { evidence: rows, scope });
   }
   const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;

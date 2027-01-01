@@ -92,6 +92,16 @@ test("같은 문제를 재확인한 글은 거르고 새 근거로 위험이 커
   assert.equal(repeatsOffer(read([199,201,202,203],{source:203,reason:"risk"}),four),false);
   assert.equal(repeatsOffer(read([199,201,203]),four),false);
 });
+test("버튼을 누르기 전 올라온 정정은 반영하고 이미 해결된 일은 다시 만들지 않는다", () => {
+  for (const kind of ["timeline", "handoff", "announcement", "checklist"] as const) {
+    const prompt = deliveryPrompt(kind, "행사 안내", [9, 22]);
+    assert.match(prompt, /9, 22/);
+    assert.match(prompt, /정정.*취소/);
+    assert.match(prompt, /이미 해결/);
+    assert.match(prompt, /다른 주제/);
+    assert.doesNotMatch(deliveryPrompt(kind), /추가로 확인한/);
+  }
+});
 test("단추로 완성할 때 제안에 표시한 대상과 결과물을 전달하고 원문 인용은 빼 둔다", () => {
   const rows = [{id:13, room:"설명회", at:"화요일", body:"원문 인용 예시"}];
   const s = readSuggestion(JSON.stringify({kind:"announcement",issue:"안내에 오류가 있어요.",
