@@ -1,11 +1,22 @@
-// npm run build 뒤 LVLY_TEST_PG가 가리키는 시험용 PostgreSQL에서만 실행한다.
-// node --experimental-test-module-mocks src/org/collect/personal-rooms.pg-test.mjs
+// npm run build 뒤 시험용 PostgreSQL에서 node src/org/collect/personal-rooms.pg-test.mjs.
+// 프로젝트 공용 검사기는 ITEMS_DATABASE_URL, 단독 검사는 LVLY_TEST_PG를 쓴다.
 // 임시 표 한 세트와 연결 하나만 사용한다. 실제 앱이나 외부 계정은 호출하지 않는다.
 import assert from "node:assert/strict";
 import { mock } from "node:test";
 import pg from "pg";
-if (!process.env.LVLY_TEST_PG) throw new Error("LVLY_TEST_PG 시험용 DB가 필요합니다.");
-const conn = new pg.Client({ connectionString: process.env.LVLY_TEST_PG });
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const connectionString=process.env.LVLY_TEST_PG || process.env.ITEMS_DATABASE_URL;
+if (!connectionString) throw new Error("시험용 DB가 필요합니다.");
+if (typeof mock.module !== "function") {
+  // Node 22의 모듈 대역은 이 시험에서만 사용한다.
+  const flag="--experimental-test-module-mocks";
+  if (process.execArgv.includes(flag)) throw new Error("시험용 모듈 대역을 지원하지 않는 Node 버전입니다.");
+  const run=spawnSync(process.execPath,[flag,fileURLToPath(import.meta.url)],{stdio:"inherit"});
+  if(run.error)throw run.error;
+  process.exit(run.status??1);
+}
+const conn = new pg.Client({ connectionString });
 const dist = new URL("../../../dist/", import.meta.url);
 const moduleUrl = name => new URL(name+".js",dist);
 const stub = (path,namedExports) => mock.module(moduleUrl(path),{namedExports});
@@ -14,7 +25,6 @@ const itemsPool = {connect:async()=>({query,release:()=>{}}),query};
 const unused=()=>{throw new Error("예정에 없는 외부 조회")};
 const changes=[];
 stub("db/client",{itemsPool});
-stub("db/data-stores",{dataStores:{brain:db=>db,agents:db=>db}});
 stub("v6/content-audit",{auditOrgContent:async (...args)=>{changes.push(args)}});
 stub("v6/mirror/mirror-source",{mirrorSourceV6:unused});
 stub("v6/source-vis-policy",{pickRule:unused,sourceVisRules:unused});
