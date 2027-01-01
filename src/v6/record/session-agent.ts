@@ -327,9 +327,9 @@ export async function agentSkillOf(agentKey: string, skill: string, scope?: { se
  *  피드백은 «전달됨» 으로 지우지 않는다(대화 세션은 그 에이전트의 실행이 아니다 — 실행이 받는다). 지금 요청 관계 밖 사람의 피드백은 싣지 않는다(실행과 같다).
  *  역할 · 방식은 책임자가 판정한 글이고 대화의 사람의 지시보다 앞서지 않는다고 밝힌다(격리 리뷰 4단계 R1 F3).
  */
-export async function agentContextMd(agentKey: string, viewer: string, session?: string, privateConversation=false): Promise<string> {
+export async function agentContextMd(agentKey: string, viewer: string, session?: string, privateConversation=false, texts?: AgentText[]): Promise<string> {
   return composeAgentContext(agentKey, viewer, session ? await sessionSkills(session, viewer, agentKey) : null,
-    { scope: session && privateConversation ? await privateSessionScope(session, viewer, agentKey) : null });
+    { scope: session && privateConversation ? await privateSessionScope(session, viewer, agentKey) : null, texts });
 }
 
 /** 대화 담당을 지정해도 앱, 공유, 익명, 위탁의 요청에는 개인 기억을 열지 않는다. */
@@ -378,6 +378,8 @@ async function pinnedMemory(scope:MemoryScope,base:string,budget:number,receipts
   return items.length ? [header,...items].join("\n") : "";
 }
 
+/** 담당의 글 두 가지. 이름은 실행 설정의 항목과 같다. */
+export type AgentText = "role" | "workingStyle";
 export interface AgentTextOpts {
   /** 이 대화의 시작 글에 같은 역할이 이미 있다. 되풀이하지 않고 있는 자리만 알린다. */
   roleGiven?: boolean;
@@ -388,11 +390,13 @@ export interface AgentTextOpts {
   /** 개인 기억을 열 수 있는 대화. */
   scope?: MemoryScope | null;
   receipts?: string[];
+  /** 비어 있지 않아 실제로 실은 글을 여기에 적는다. */
+  texts?: AgentText[];
 }
 const AGENT_TEXT_CUT = "\n\n…(이하 생략 — 전문은 session_agent 로 읽는다)";
 
 export async function composeAgentContext(agentKey: string, viewer: string, selected: ReadonlySet<string> | null,
-  { roleGiven = false, budget = SESSION_EXTRA_BUDGET, most = Infinity, scope = null, receipts }: AgentTextOpts = {}): Promise<string> {
+  { roleGiven = false, budget = SESSION_EXTRA_BUDGET, most = Infinity, scope = null, receipts, texts }: AgentTextOpts = {}): Promise<string> {
   const a = (await itemsPool.query(`SELECT * FROM agent WHERE key = $1`, [agentKey])).rows[0] as Record<string, unknown> | undefined;
   if (!a) return "";
   const role = String(a.charter_md ?? "").trim();
@@ -410,6 +414,7 @@ export async function composeAgentContext(agentKey: string, viewer: string, sele
   ];
   const instructions=await agentGuidance(a);
   if (instructions?.trim()) out.push("", workStyleSection(instructions));
+  texts?.push(...(role ? ["role" as const] : []), ...(instructions?.trim() ? ["workingStyle" as const] : []));
   try {
     const { pendingFeedback } = await import("./agent-run.js");
     const shown = (await pendingFeedback(itemsPool, a, { viewer, last: FEEDBACK_SHOWN * 4 })).rows.slice(-FEEDBACK_SHOWN);

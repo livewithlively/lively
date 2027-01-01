@@ -10,7 +10,7 @@ import { cronJobIdFromMarker } from "../../node/task-failure.js";
 import type { DelegateTask } from "../../node/task-store.js";
 import { chosenTexts } from "./default-agent.js";
 import { agentRecordEnabled } from "./enabled.js";
-import { agentBar, agentContextMd, attachSessionAgent, effectiveSessionAgentOf, sessionAgentOf, sessionAgentUsable, type AgentBar } from "./session-agent.js";
+import { agentBar, agentContextMd, attachSessionAgent, effectiveSessionAgentOf, sessionAgentOf, sessionAgentUsable, type AgentBar, type AgentText } from "./session-agent.js";
 
 const warn = (what: string, at: Record<string, unknown>, e: unknown): void => logger.warn({ ...at, err: (e as Error)?.message }, `[위탁] ${what}`);
 
@@ -84,7 +84,6 @@ export async function taskAgentBlock(t: Pick<DelegateTask,"agent_key"|"agent_bin
 
 /** texts — md 에 실제로 들어 있는 담당의 글. 담당에게 없거나 제품의 기본 글이라 뺀 것은 빠진다. */
 export interface Persona { key: string; md: string; texts: AgentText[] }
-type AgentText = "role" | "workingStyle";
 /**
  * 이 위탁의 판이 그 에이전트로 일하게 할 글. 시킨 세션에 그 에이전트가 지금도 붙어 있거나, 정기 작업에 지금도 정해 두었을 때만 준다.
  *  기본 담당을 따른 대화도 같은 역할을 전달한다. 기존 개인 위탁의 신원과 비용 부담은 그대로다.
@@ -102,17 +101,14 @@ export async function personaOf(t: Pick<DelegateTask, "id" | "requester" | "requ
     const guidance = await (await import("./guidance-memory.js")).agentGuidance(row);
     const chosen = chosenTexts({ charter_md: row.charter_md, instructions_md: guidance });
     const md = [`# 수집 담당 · ${row.name}`, chosen.charter && row.charter_md, chosen.instructions && guidance].filter(Boolean).join("\n\n");
-    return { key: t.agent_key, md, texts: [...(chosen.charter ? ["role" as const] : []), ...(chosen.instructions ? ["workingStyle" as const] : [])] };
+    return { key: t.agent_key, md, texts: ([["role", chosen.charter], ["workingStyle", chosen.instructions]] as const).flatMap(([k, on]) => (on ? [k] : [])) };
   }
   if (t.exec_profile) return null;
   try {
     const job = cronJobIdFromMarker(t.requester_session), chosen = job ? await setOnJob(job) : await effectiveSessionAgentOf(t.requester_session, t.requester);
     if (chosen !== t.agent_key || !(await sessionAgentUsable(t.agent_key, t.requester))) return null;
-    const md = await agentContextMd(t.agent_key, t.requester, job ? undefined : t.requester_session ?? undefined);
-    if (!md) return null;
-    const has = await (await import("./guidance-memory.js")).assignedSettings(t.agent_key);
-    return { key: t.agent_key, md: `${md}\n\n---\n이 판은 위탁이다. 위 글의 «너와 대화하는 사람»은 이 일을 시킨 사람이다. 도중에 물어볼 수 없으므로 아래 지시를 끝까지 하고 결과를 마지막 말에 적는다.`,
-      texts: (["role", "workingStyle"] as const).filter((k) => has[k] !== undefined) };
+    const texts: AgentText[] = [], md = await agentContextMd(t.agent_key, t.requester, job ? undefined : t.requester_session ?? undefined, false, texts);
+    return md ? { key: t.agent_key, md: `${md}\n\n---\n이 판은 위탁이다. 위 글의 «너와 대화하는 사람»은 이 일을 시킨 사람이다. 도중에 물어볼 수 없으므로 아래 지시를 끝까지 하고 결과를 마지막 말에 적는다.`, texts } : null;
   } catch (e) { warn("에이전트의 글을 싣지 못했다", { task: t.id, agent: t.agent_key }, e); return null; }
 }
 

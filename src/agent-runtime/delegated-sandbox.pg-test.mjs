@@ -115,7 +115,8 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S2a 격리한 중앙 실행기가 떠야 실제 전송한 시간 제한·안내 판·하네스를 확정한다",
       run.segs[0].applied_settings?.kind === "delegated" && run.segs[0].applied_settings.received &&
       run.segs[0].applied_settings.harness === t.harness && run.segs[0].applied_settings.timeoutSec === t.timeout_sec &&
-      run.segs[0].applied_settings.purpose === "collect",run.segs[0].applied_settings);
+      run.segs[0].applied_settings.purpose === "collect" && run.segs[0].applied_settings.roleIncluded === false &&
+      [55,56].every(n => run.segs[0].applied_settings.decisions[n][0] === "absent"),run.segs[0].applied_settings);
     chk("S2' ★ 접수할 때 고른 계정의 토큰으로 돌고, 실행과 작업이 도는 것으로 적힌다", t.ai_account === KIM && u.creds.anthropic === tok(2) && run.state === "running" && run.segs.length === 1 && run.segs[0].state === "running" && run.segs[0].why === "start" && run.segs[0].lease_until === null && j.status === "running" && j.boot_hash === null && j.node_id === "central", { run, j });
     chk("S2'' 지시와 실행 인자는 종전대로 간다 — 실행과 작업의 행에는 지시가 없다", u.files["prompt.txt"] === "자료를 정리해" && u.files["run.sh"].includes("--strict-mcp-config") && u.limits.runtime_sec === t.timeout_sec + 60 && !J([run, j]).includes("자료를 정리해"), { limits: u.limits, run: u.files["run.sh"].slice(-900) });
     chk("S2''' ★ 그 판의 라이블리 호출이 이 워크스페이스로 온다", (await rows(`SELECT workspace_id FROM gw_session_map WHERE session_id=$1`, [t.session_id]))[0]?.workspace_id === T1.id && (await revoked(t.session_id)) === false);

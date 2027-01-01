@@ -109,8 +109,9 @@ async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limit
     decision:{ok:true,agent:plan.agentKey ?? undefined,identity:plan.identity.kind,source:plan.source,
       revision:opening.settings.settingsRevision,guide_revision:opening.version,
       settings:evaluateSettings(triggered(plan.settings,when),{...await clockOf(when),...await assignedSettings(plan.agentKey),prompt:task.prompt},
-        role==="later" ? withhold("separate","지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.")
-          : role==="cut" ? withhold("absent","지시가 길어 함께 싣지 못합니다.") : {}),
+        role==="later" ? {...withhold("separate","지시에 넣지 않습니다. 대화를 시작할 때의 안내에 실을지는 그때 정합니다.",["role"]),
+          ...withhold("absent","기본 담당을 따르는 위탁에는 싣지 않습니다.",["workingStyle"])}
+          : role==="cut" ? withhold("absent","지시가 길어 지시에 넣지 못합니다.") : {}),
       tools:tools.map(t=>t.name),tool_sources:tools,duplicate:said.duplicate,
       recipient:said.recipient,cost:(place.canLease ? `${said.payer} 등록한 AI 계정을 먼저 사용합니다.`
         : "실행할 컴퓨터에 로그인한 AI 계정을 먼저 사용합니다.")+" 한도나 로그인 때문에 멈추면 담당 에이전트와 웍스의 AI 계정으로 이어갑니다.",

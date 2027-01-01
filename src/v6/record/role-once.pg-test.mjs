@@ -272,6 +272,14 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   const UNSENT = ["workspaceGuide", "purposeGuides", "role", "workingStyle"], unsent = (p, re) => UNSENT.every((k) => state(p, k)?.startsWith("absent|") && re.test(state(p, k))) && state(p, "lifecycle")?.startsWith("enforced");
   chk("★ S15 훅의 글을 버리는 하네스의 표에는 안내문과 역할이 적용으로 나오지 않고 까닭이 있다", unsent(dropped, /읽지 못합니다/), UNSENT.map((k) => state(dropped, k)));
   chk("★ S9 훅의 글을 버리는 하네스의 미리보기에는 가지 않는 글을 싣지 않는다", dropped.decision?.ok === true && dropped.text === "" && dropped.parts.length === 0 && dropped.decision.limitations.some((s) => s.includes("읽지 못합니다")), [dropped.text?.slice(0, 80), dropped.decision?.limitations]);
+  {
+    const session_settings = { notes: "작업 메모 원문", response: "짧게 답한다" }, ask = (more = {}) => preview({ purpose: "conversation", simulation: { harness: "opencode", session_settings, ...more } });
+    const kept = await ask(), once = await ask({ prompt: "질문이다", request_settings: { response: "이번에는 길게 답한다" } }), read = await ask({ harness: "claude" });
+    chk("★ S15 대화에 저장한 작업 메모와 답변 방식도 가지 않으면 적용으로 적지 않는다. 이번 요청에 정한 답변 방식은 요청문에 실리므로 적용이다",
+      ["notes", "response"].every((k) => /^absent\|.*읽지 못합니다/.test(state(kept, k)) && state(read, k)?.startsWith("resolved|")) && kept.text === "" && read.text.includes("작업 메모 원문")
+      && once.text.includes("이번에는 길게 답한다") && !once.text.includes("짧게 답한다") && state(once, "response")?.startsWith("resolved|") && state(once, "notes")?.startsWith("absent|"),
+      [kept, once, read].map((p) => [p.decision?.message, state(p, "notes"), state(p, "response")]));
+  }
   await sql(W1, `UPDATE org_hook SET enabled = false WHERE id = 'project-agents-inject'`);
   const none = await preview({ purpose: "conversation", simulation: { session_id: a } });
   chk("S9 전달하는 훅이 없으면 가지 않는다고 적는다", none.decision?.limitations?.some((s) => s.includes("전달되지 않습니다")), none.decision?.limitations);

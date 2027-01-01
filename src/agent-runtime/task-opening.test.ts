@@ -37,13 +37,13 @@ test("이력의 설정 표는 위탁과 예약에 실은 지시와 역할을 «�
   const told=(...args:Parameters<typeof report>)=>report(...args).decisions;
   const asked=told({}), cron=told({requester_session:"cron:watch"}), tidy=told({requester_session:"cron:x#lane",exec_profile:"context"});
   assert.deepEqual([asked[62],cron[62],tidy[62]],[["request"],["enforced"],["enforced"]],"요청문을 정한 쪽");
-  // 담당의 글은 지시에 실은 것만 적용이다. 시작할 때 훅이 싣는 것(null)은 별도 판정이고, 어디에도 싣지 않은 것과 담당이 없는 것은 없다.
+  // 담당의 글은 지시에 실은 것만 적용이다. 기본 담당을 따르면(null) 역할만 시작 글이 따로 정하고, 그 밖에 싣지 않은 것과 담당이 없는 것은 없다.
   const texts=(...args:Parameters<typeof report>)=>{const {decisions:d,roleIncluded}=report(...args);return [d[55][0],d[56][0],roleIncluded];};
   for (const extra of [{},{requester_session:"cron:watch"},{requester_session:"cron:x#lane",exec_profile:"context"}]) {
     assert.deepEqual(texts(extra),["enforced","enforced",true]);
     assert.deepEqual(texts(extra,["workingStyle"]),["absent","enforced",false]);
     assert.deepEqual(texts(extra,[]),["absent","absent",false]);
-    assert.deepEqual(texts(extra,null),["separate","separate",false]);
+    assert.deepEqual(texts(extra,null),["separate","absent",false]);
   }
   assert.deepEqual([34,35,36,55,56].map(n=>told({agent_key:null},null)[n]),Array(5).fill(["absent"]));
   assert.deepEqual([34,35,36].map(n=>asked[n]),Array(3).fill(["separate"]),"담당의 이름과 단계, 책임자는 담당 쪽에서 정한다");

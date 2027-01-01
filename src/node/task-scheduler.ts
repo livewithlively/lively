@@ -679,7 +679,8 @@ export async function taskDelivery(t:TaskForDelivery,node?:string|null,previewGu
   const note = resumeNote(movesOf(t.result), t.harness);
   const {prompt,as,guideIncluded} = taskMessage(t.prompt,note,who,context?.body ?? "",
     HEADLESS[t.harness]?.promptViaArgv ? ARGV_PROMPT_MAX : undefined);
-  // 담당의 글이 간 곳. 지시에 실었거나, 지시가 길어 뺐거나, 기본 담당을 따르므로 대화를 시작할 때 훅이 싣는다. 그 밖에는 싣지 않는다.
+  // 담당의 글이 간 곳. 지시에 실었거나(sent) 지시가 길어 뺐다(cut). 기본 담당을 따르는 위탁(later)은 지시에 넣지 않는다.
+  //  그때 역할은 대화의 시작 글이 조건을 보고 싣고(org/delivery/publish 의 defaultAgentRole), 일하는 방식은 싣는 곳이 없다.
   const role = as ? "sent" : who ? "cut" : t.exec_profile || t.agent_binding ? "none" : "later";
   const opening = context && {
     purpose:context.purpose, version:context.plan.revision, principal:context.plan.identity,
