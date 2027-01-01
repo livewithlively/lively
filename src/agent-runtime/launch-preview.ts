@@ -18,7 +18,7 @@ import { listProductsOff } from "../apps/session-apps.js";
 import type { Guide, Purpose } from "./guidance.js";
 import { currentWorkspaceId } from "./ports.js";
 import { currentSessionSettings, previewSessionAssets } from "./session-settings.js";
-import { evaluateSettings } from "./settings-evaluation.js";
+import { evaluateSettings, roleApart } from "./settings-evaluation.js";
 import { effectiveSettings } from "./settings.js";
 import { conversationRevision } from "./settings-report.js";
 
@@ -59,7 +59,8 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   return {parts:guidance.parts,excluded:guidance.excluded,text:[guidance.text,input.prompt].filter(Boolean).join("\n\n"),
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,
       agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...await assignedSettings(plan.agentKey,!!role)}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...await assignedSettings(plan.agentKey,!!role && !carried)},
+        carried ? roleApart("대화의 첫 요청 때 한 번 전달하고 예약문에는 넣지 않습니다.") : {}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다.",...offNote(assets.off),
@@ -127,7 +128,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   const {tools,tool_sources}=selectedTools(catalog,assets);
   const selected=assets.included.skills ? new Set(assets.included.skills) : null;
   // 훅의 글을 버리는 하네스에는 안내문과 담당의 글이 가지 않는다.
-  const reads=readsHookText(harness);
+  const reads=readsHookText(harness),delivers=reads && assets.sources.some(a=>a.kind==="hook" && a.id===AGENT_TEXT_HOOK);
   const room=hookTextRoom(harness),stored={revision:previous?.view.revision ?? "0",values:preferences};
   const spare=room-conversationGuide(guide,"conversation",stored).text.length-2;
   // 프로젝트의 대화에서는 규칙과 태스크도 같은 글에 실린다. 실제 전달과 같은 계산으로 그 자리를 남긴다.
@@ -139,12 +140,12 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,...await assignedSettings(agent,!!role)}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,...await assignedSettings(agent,!!role && delivers)}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:[...offNote(assets.off),...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),
         ...(!reads ? ["이 실행 도구는 대화에 보내는 안내문과 담당의 역할을 읽지 못합니다. 라이블리를 설치할 때 만든 안내 파일만 읽습니다."]
-          : assets.sources.some(a=>a.kind==="hook" && a.id===AGENT_TEXT_HOOK) ? []
+          : delivers ? []
           : ["안내문을 전달하는 훅이 이 대화에 없어 위 안내문과 담당의 역할은 전달되지 않습니다."]),
         ...(inProject !== null ? ["프로젝트의 규칙과 맡은 태스크도 이 글 뒤에 함께 전달합니다."] : []),
         "사람마다 다르게 보이는 고정 기억은 대화 상대를 확인한 뒤 실행할 때만 전달합니다."],

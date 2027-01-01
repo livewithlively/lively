@@ -17,7 +17,7 @@ import { assignedSettings } from "../v6/record/guidance-memory.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
 import { currentSessionSettings } from "./session-settings.js";
-import { evaluateSettings } from "./settings-evaluation.js";
+import { evaluateSettings, roleApart } from "./settings-evaluation.js";
 import type { EffectiveSettings, Settings } from "./settings.js";
 
 export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulation,ctx?:CapabilityCtx) {
@@ -90,9 +90,6 @@ const whyStopped=(summary:unknown)=>{
   return String(s.error ?? s.reason ?? s.skipped ?? s.deferred ?? "지금은 이 예약을 실행할 수 없습니다.");
 };
 
-// 기본 담당을 따른 위탁의 역할은 지시가 아니라 시작할 때의 안내로 간다. 지시가 길어 역할을 뺀 위탁도 같다.
-const ROLE_APART="지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.";
-
 // 정해진 위탁을 어느 컴퓨터에서 무엇으로 돌지. 작업 행을 만들지 않고 실제 배정과 같은 판정을 쓴다.
 async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limitations:string[];duplicate:boolean|null;recipient:string;payer:string;when?:Settings}) {
   const place=await previewDelegatePlace(task).catch(error=>{
@@ -111,7 +108,8 @@ async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limit
     decision:{ok:true,agent:plan.agentKey ?? undefined,identity:plan.identity.kind,source:plan.source,
       revision:opening.settings.settingsRevision,guide_revision:opening.version,
       settings:evaluateSettings(triggered(plan.settings,when),{...await clockOf(when),...await assignedSettings(plan.agentKey,!!opening.actor),prompt:task.prompt},
-        plan.agentKey && !opening.actor ? {role:ROLE_APART,workingStyle:ROLE_APART} : {}),
+        // 기본 담당을 따른 위탁의 역할은 지시가 아니라 시작할 때의 안내로 간다. 지시가 길어 역할을 뺀 위탁도 같다.
+        plan.agentKey && !opening.actor ? roleApart("지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.") : {}),
       tools:tools.map(t=>t.name),tool_sources:tools,duplicate:said.duplicate,
       recipient:said.recipient,cost:(place.canLease ? `${said.payer} 등록한 AI 계정을 먼저 사용합니다.`
         : "실행할 컴퓨터에 로그인한 AI 계정을 먼저 사용합니다.")+" 한도나 로그인 때문에 멈추면 담당 에이전트와 웍스의 AI 계정으로 이어갑니다.",

@@ -265,9 +265,14 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   }
   const forecast = await preview({ purpose: "schedule", simulation: { session_id: daily, prompt: "매일 할 일" } });
   chk("★ S9 예약문의 미리보기에도 역할이 없고, 첫 요청에 간다고 적는다", forecast.decision?.ok === true && roles(forecast.text) === "0,0,0" && dSaid.endsWith(forecast.text) && forecast.decision.limitations.some((s) => s.includes("첫 요청 때 한 번")), forecast.decision);
+  const state = (p, k) => { const s = p.decision?.settings?.find((x) => x.key === k); return s && [s.status, s.reason ?? ""].join("|"); };
+  chk("★ S15 예약문의 표에는 역할을 첫 요청 때 전달한다고 적고, 일정은 부르는 예약이 정한다고 적는다", ["role", "workingStyle"].every((k) => /^separate\|.*첫 요청/.test(state(forecast, k)))
+    && ["profile", "lifecycle"].every((k) => state(forecast, k)?.startsWith("enforced")) && ["timezone", "schedule", "triggerEnabled"].every((k) => /^separate\|.*예약이/.test(state(forecast, k))), ["role", "profile", "schedule"].map((k) => state(forecast, k)));
   const dropped = await preview({ purpose: "conversation", simulation: { harness: "opencode" } });
+  chk("S15 훅의 글을 버리는 하네스의 표에는 역할이 적용으로 나오지 않는다", state(dropped, "role")?.startsWith("absent") && state(dropped, "lifecycle")?.startsWith("enforced"), state(dropped, "role"));
   chk("★ S9 훅의 글을 버리는 하네스의 미리보기에는 가지 않는 글을 싣지 않는다", dropped.decision?.ok === true && dropped.text === "" && dropped.parts.length === 0 && dropped.decision.limitations.some((s) => s.includes("읽지 못합니다")), [dropped.text?.slice(0, 80), dropped.decision?.limitations]);
   await sql(W1, `UPDATE org_hook SET enabled = false WHERE id = 'project-agents-inject'`);
   const none = await preview({ purpose: "conversation", simulation: { session_id: a } });
   chk("S9 전달하는 훅이 없으면 가지 않는다고 적는다", none.decision?.limitations?.some((s) => s.includes("전달되지 않습니다")), none.decision?.limitations);
+  chk("★ S15 그때는 표에도 역할이 적용으로 나오지 않는다", state(none, "role")?.startsWith("absent") && state(none, "lifecycle")?.startsWith("enforced"), state(none, "role"));
 });

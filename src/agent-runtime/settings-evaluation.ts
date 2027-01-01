@@ -64,6 +64,9 @@ const visible = new Set<SettingKey>([
   "budget","calls","children","versionPolicy","trigger","dedupeSeconds","priority","maxDepth",
 ]);
 
+/** 담당의 역할과 일하는 방식을 이 글에 넣지 않고 다른 때에 싣는 실행의 까닭. */
+export const roleApart=(why:string):Partial<Record<SettingKey,string>>=>({role:why,workingStyle:why});
+
 type Status = Disposition | "unsupported" | "resolved" | "enforced" | "adjusted";
 export interface EvaluatedSetting {
   id:number; key:SettingKey; title:string; consumer:string; status:Status;
