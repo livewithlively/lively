@@ -67,6 +67,7 @@ export async function noteUnitRead(unitId: number, note: ReadNote & { now?: numb
     const auto = row.interval_auto !== false;
     const interval = effectiveIntervalSec({ interval_sec: row.interval_sec, interval_auto: auto }, hist, nowSec);
     const verdict = nextCheck({
+      personalStartSec: auto ? undefined : note.personalStartSec,
       nowSec, intervalSec: interval, outcome: note.outcome, behind: note.behind, shrunk: note.shrunk, stuck: note.stuck,
       fails: Number.isFinite(Number(sched.fails)) ? Number(sched.fails) : 0,
     });

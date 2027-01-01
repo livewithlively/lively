@@ -296,7 +296,10 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
       row.stuck = row.window_shrunk && h.stuck;
       if (row.stuck) stuck++;
       //  #4744 다음 확인 시각 — 지금 담당의 판만 쓴다(noteUnitRead 가 다시 판정한다 — 담당이 바뀌었으면 이 판이 건 임대만 푼다).
-      row.next = await scheduleNote(u.id, readNoteOf(u, h, { blocked: !!blocked, nowMs: now }), now, by);
+      const note = readNoteOf(u, h, { blocked: !!blocked, nowMs: now });
+      if (direct && u.app === "slack" && u.noLinks === true && plan.planned_at != null)
+        note.personalStartSec = plan.planned_at;
+      row.next = await scheduleNote(u.id, note, now, by);
     } catch (e) {
       row.reason = String((e as Error)?.message ?? e).slice(0, 200);
       row.failed = Math.max(row.failed, 1);

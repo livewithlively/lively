@@ -137,6 +137,13 @@ try {
     const c3 = await unitBy(CH(1));
     chk("R3b 못 다 읽음인데 줄일 구간이 없다(노션 모양) → 곧바로가 아니라 물러섬(40분)", new Date(c3.next_at).getTime() === NOW + 2400_000 && c3.sched?.why === "retry",
       JSON.stringify({ next: c3.next_at, sched: c3.sched }));
+    await itemsPool.query("UPDATE collect_unit SET interval_auto=false, interval_sec=300 WHERE id=$1", [u.id]);
+    const personal = await noteUnitRead(u.id, { outcome: "complete", personalStartSec: NOW_SEC, now: NOW + 10_000 }, { member: A });
+    const ready = await unitBy(CH(1));
+    chk("R3d 개인용 슬랙의 직접 수집이 10초 걸려도 다음 5분 확인이 돌아오면 바로 읽는다",
+      personal?.why === "interval" && ready.interval_sec === 300 && new Date(ready.next_at).getTime() === NOW + 295_000
+        && !(await store.dueAssignments(NOW + 240_000)).some(x => x.unit_id === u.id)
+        && (await store.dueAssignments(NOW + 300_000)).some(x => x.unit_id === u.id), JSON.stringify(personal));
     const gone = await noteUnitRead(999999999, { outcome: "complete", now: NOW }, { member: A });
     chk("R3c 없는 단위는 조용히 null(던지지 않는다)", gone === null, JSON.stringify(gone));
   }
