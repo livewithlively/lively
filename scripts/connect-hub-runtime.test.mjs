@@ -402,6 +402,9 @@ async function PAGE_MAIN() {
       const pn = srv.pn; if (!pn) return J({ on: false });
       const b = JSON.parse(String((init && init.body) || "{}")); (srv.pnCalls = srv.pnCalls || []).push(b.action + ":" + b.provider + ":" + b.consent);
       if (pn.down > 0) { pn.down--; return J({ error: "Gateway Timeout" }, 504); }
+      if (b.action === "status" && pn.holdStatus) {
+        const stale=J({on:true,...pn}); await pn.holdStatus; return stale;
+      }
       if (pn.channelStep && !["invite", "code", "disconnect"].includes(b.action)) {
         if (b.action === "prepare" && b.consent) pn.provider=b.provider;
         if (b.action === "findRooms") pn.listing={phase:"checking"};
@@ -4100,6 +4103,29 @@ async function PAGE_MAIN() {
     const attempts=srv.pnCalls.filter(x=>!x.startsWith("status")).length;
     srv=base();return {screen,reason,attempts};
   });
+  await step("pn19",async()=>{
+    const launch=async who=>{
+      pnBase({channelStep:true,provider:"chatgpt",sourceCount:0},{claude:false,codex:false});
+      const D=mkDrive();Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+      await mount("onboarding",{drive:D,userId:who});
+    };
+    await launch("late-login");await sleep(17000);
+    window.dispatchEvent(new Event("focus"));await sleep(900);
+    const start=pnAt()?.at,n=posts("/api/ui/me/ai-login/start").length;
+    const was=srv.pnCalls.length;
+    srv.codex=true;srv.pn.down=1;await sleep(12500);
+    const retried=srv.pn.down===0 && srv.pnCalls.slice(was).filter(x=>x.startsWith("status")).length>=2;
+    const after=pnAt()?.at,restarts=posts("/api/ui/me/ai-login/start").length-n;
+    await launch("changing-login");
+    let release; srv.pn.holdStatus=new Promise(r=>{release=r;});
+    const count=()=>srv.pnCalls.filter(k=>k.startsWith("status")).length;
+    const initial=count();srv.codex=true;window.dispatchEvent(new Event("focus"));await sleep(800);
+    const held=count()>initial;
+    await press(q('.cnh-tpick-c[data-ai="claude"]'),1800);
+    release();await sleep(1500);
+    const other=!!q(".cnh-now-t")?.textContent.includes("Claude");
+    srv=base();return {start,after,restarts,held,other,retried};
+  });
   await step("pn17",async()=>{
     const open=async (who,provider,codex=false)=>{
       pnBase({channelStep:true,provider,sourceCount:0},{claude:false,codex});
@@ -4980,6 +5006,9 @@ t("PN18 ChatGPT가 앞선 코드를 거절해도 서버 만료를 기다리지 �
 });
 t("PN11 로그인 전 새로 열면 이유와 AI 선택을 보여주고 가입을 진행하지 않는다",()=>{
   assert.deepEqual(got("pn11"),{screen:"pick",reason:true,attempts:0});
+});
+t("PN19 승인 기록이 늦고 한 번 끊겨도 자동으로 이어 가며 그 사이 직접 바꾼 AI를 유지한다",()=>{
+  assert.deepEqual(got("pn19"),{start:"pick",after:"rooms",restarts:0,held:true,other:true,retried:true},JSON.stringify(got("pn19")));
 });
 t("PN17 새 창에서 승인한 AI만 이어 가며 다시 고르기를 누르면 자동으로 넘어가지 않는다",()=>{
   assert.deepEqual(got("pn17"),{start:"pick",other:"pick",pc:"pick",done:"rooms",correct:true,attempts:0,
