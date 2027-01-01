@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { personalFailure } from "./personal-failure.js";
-import { basisMatches, replyContext, type AnswerBasis, type PriorTurn } from "./personal-evidence.js";
-import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliveryPrompt, evidenceKey, noSuggestion, privateText, readSuggestion, repeatsOffer, ruleCommand, type Evidence } from "./personal-alerts.js";
+import { basisMatches, finishProposal, replyContext, type AnswerBasis, type PriorTurn } from "./personal-evidence.js";
+import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, evidenceKey, noSuggestion, privateText, readSuggestion, repeatsOffer, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { forgetRoomReview, roomProgress, saveRooms } from "./personal-rooms.js";
 import { itemsPool } from "../db/client.js";
 import { dataStores } from "../db/data-stores.js";
@@ -411,23 +411,18 @@ async function readConfig(): Promise<ConfigRow | undefined> {
 const changedEvidence = "답을 보내기 전에 근거가 된 대화가 바뀌었거나 더는 읽을 수 없어요. 최신 내용으로 다시 물어봐 주세요.";
 async function respond(member: string, job: NonNullable<State["job"]>, scope: string | null) {
   // 발송만 거절된 답도 지금 읽을 수 있는 근거와 대조한다. 규칙이나 단추 작업은 되풀이하지 않는다.
+  if (job.sources) {
+    const sources = job.sources;
+    return finishProposal({ ...job, sources },
+      () => evidence(member, job.channel, 0, { proposal: sources }, undefined, job.sender),
+      (prompt, rows) => answer(member, prompt, job.sender, job.channel, { evidence: rows, scope }));
+  }
   if (job.prepared) {
     if (job.basis) {
       const visible = await evidence(member, job.channel, 0, job.basis.ids, undefined, job.sender);
       if (!basisMatches(job.basis, visible)) return changedEvidence;
     }
-    return { text: job.prepared, basis: job.basis };
-  }
-  if (job.sources) {
-    const kind = deliverable(job.kind);
-    const ids = new Set(job.sources);
-    const rows = await evidence(member, job.channel, 0, { proposal: job.sources }, undefined, job.sender);
-    const original = rows.filter(row => ids.has(row.id));
-    if (!kind || !original.length || original.length !== job.sources.length || (job.revision && job.revision !== evidenceKey(original)))
-      return "제안 이후 대화가 바뀌었거나 더는 읽을 수 없어 작업을 멈췄어요. 최신 내용으로 다시 요청해 주세요.";
-    const updates = rows.filter(row => !ids.has(row.id)).map(row => row.id);
-    return answer(member, deliveryPrompt(kind, job.brief, updates),
-      job.sender, job.channel, { evidence: rows, scope });
+    return { text: job.prepared, basis: job.basis, retryable: !!job.retryable };
   }
   const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;
   const change = ruleCommand(job.question, saved?.personal_liv_rule ?? saved?.personal_liv_saved_rule);
@@ -527,8 +522,7 @@ export async function personalTick() {
         return;
       }
       const reply = await respond(member, job, link.personal_liv_scope_id)
-        .then(result => typeof result === "string" ? { text: result } :
-          { ...result, retryable: !!job.prepared && !!job.retryable })
+        .then(result => typeof result === "string" ? { text: result } : result)
         .catch(error => {
           // 원문 확인 자체가 실패하면 저장한 답을 덮지 않는다. 잠시 뒤 근거 확인부터 이어간다.
           if (job.prepared) throw error;

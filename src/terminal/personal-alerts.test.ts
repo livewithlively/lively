@@ -170,3 +170,75 @@ test("답글 하나를 다시 검증할 때 근거는 64개 이하이고 최근 
   assert.equal(kept.basis?.ids.length,25);
   assert.deepEqual(replyContext([], [old,recent],rows).history,[old,recent]);
 });
+
+const first = { id: 11, room: "설명회", at: "23:15", body: "1월 8일에 진행해요." };
+const update = { id: 12, room: "설명회", at: "23:17", body: "1월 12일로 바뀌었어요." };
+const canceled = { id: 13, room: "설명회", at: "23:19", body: "행사를 취소했어요." };
+const offer = { sources: [11], kind: "announcement", revision: evidenceKey([first]), brief: "신청자 대상 메일" };
+const result = (rows: typeof first[]) => ({
+  text: rows.at(-1)!.body,
+  basis: { ids: rows.map(r => r.id), revision: evidenceKey(rows) },
+});
+
+test("버튼 한 번으로 작성 도중 도착한 정정을 반영한다. 같은 글의 순서만 다르면 다시 쓰지 않는다", async () => {
+  const { finishProposal } = await import("./personal-evidence.js");
+  const reads = [[first], [first, update], [update, first]];
+  const instructions: string[] = [];
+  const reply = await finishProposal(offer, async () => reads.shift()!, async (text, rows) => {
+    instructions.push(text);
+    return result(rows);
+  });
+  assert.deepEqual(reply, result([first, update]));
+  assert.equal(instructions.length, 2);
+  assert.ok(instructions.every(p => p.includes(offer.brief)));
+  assert.doesNotMatch(instructions[0], /정정과 취소/);
+  assert.match(instructions[1], /12.*정정과 취소/);
+  assert.equal(reads.length, 0);
+});
+
+test("정정이 계속되거나 첫 작성이 오래 걸리면 이전 결과를 보내지 않고 다시 누를 수 있다", async () => {
+  const { finishProposal } = await import("./personal-evidence.js");
+  for (const slow of [false, true]) {
+    let count = 0;
+    const reads = [[first], [first, update], [first, update, canceled]];
+    const reply = await finishProposal(offer, async () => reads.shift()!, async (_, rows) => {
+      count++;
+      return result(rows);
+    }, () => slow && count ? 6 * 60_000 : 0);
+    assert.equal(count, slow ? 1 : 2);
+    assert.equal(reply.retryable, true);
+    assert.match(reply.text, /대화.*바뀌/);
+    assert.doesNotMatch(reply.text, /1월/);
+    assert.equal(reply.basis, undefined);
+  }
+});
+
+test("근거가 사라지거나 원문이 고쳐졌으면 작업을 이어가지 않는다", async () => {
+  const { finishProposal } = await import("./personal-evidence.js");
+  for (const stale of [[], [{ ...first, body: "정정해요." }]]) {
+    let count = 0;
+    const reply = await finishProposal(offer, async () => count ? stale : [first],
+      async (_, rows) => { count++; return result(rows); });
+    assert.equal(count, 1);
+    assert.match(reply.text, /원문|근거|대화/);
+    assert.doesNotMatch(reply.text, /1월/);
+    assert.equal(reply.basis, undefined);
+    assert.ok(!reply.retryable);
+  }
+});
+
+test("전송이 보류된 결과는 다시 작성하지 않고 원문과 후속 글 모두 같을 때만 보낸다", async () => {
+  const { finishProposal } = await import("./personal-evidence.js");
+  const saved = result([first, update]);
+  const deferred = { sources: [11], prepared: saved.text, basis: saved.basis };
+  const retry = (rows: typeof first[]) =>
+    finishProposal(deferred, async () => rows, async () => assert.fail("재전송에 AI를 호출함"));
+  assert.deepEqual(await retry([update, first]), saved);
+  const changed = await retry([first, update, canceled]);
+  assert.equal(changed.retryable, true);
+  assert.doesNotMatch(changed.text, /1월/);
+  const removed = await retry([update]);
+  assert.doesNotMatch(removed.text, /1월/);
+  assert.notEqual(removed.retryable, true);
+  assert.equal(removed.basis, undefined);
+});

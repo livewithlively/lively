@@ -1,4 +1,4 @@
-import { evidenceKey, type Evidence } from "./personal-alerts.js";
+import { deliverable, deliveryPrompt, evidenceKey, type Evidence } from "./personal-alerts.js";
 
 /** 원문을 계정 서버에 복사하지 않고 같은 대화를 여전히 읽을 수 있는지 대조한다. */
 export type AnswerBasis = { ids: number[]; revision: string };
@@ -37,4 +37,54 @@ export function replyContext(excerpts: Evidence[], turns: PriorTurn[], visible: 
     ? { ids: [...used.keys()].sort((a, b) => a - b), revision: evidenceKey([...used.values()]) }
     : undefined;
   return { changed: false, history, basis };
+}
+
+type Draft = { text: string; basis?: AnswerBasis; retryable?: boolean };
+type Proposal = {
+  sources: number[]; kind?: string; revision?: string; brief?: string;
+  prepared?: string; basis?: AnswerBasis;
+};
+
+const unavailable = "제안 이후 대화가 바뀌었거나 더는 읽을 수 없어 작업을 멈췄어요. 최신 내용으로 다시 요청해 주세요.";
+const moving = {
+  text: "답글을 준비하는 사이에 대화가 바뀌어 이전 결과를 보내지 않았어요. 제안한 지 한 시간 안에는 같은 단추를 다시 누를 수 있어요.",
+  retryable: true,
+};
+
+/** 작성할 때와 보내기 직전에 같은 채널의 최신 글까지 대조한다. 단추 실행 하나에 답글은 한 번만 보낸다. */
+export async function finishProposal(
+  job: Proposal,
+  read: () => Promise<Evidence[]>,
+  write: (prompt: string, rows: Evidence[]) => Promise<Draft>,
+  now: () => number = Date.now,
+): Promise<Draft> {
+  const ids = new Set(job.sources);
+  if (!ids.size || ids.size !== job.sources.length) return { text: unavailable };
+  const start = now();
+  let rows = await read();
+  const original = (all: Evidence[]) => all.filter(row => ids.has(row.id));
+  const initial = original(rows);
+  const revision = job.revision ?? evidenceKey(initial);
+  const intact = (source: Evidence[]) => source.length === ids.size && evidenceKey(source) === revision;
+  if (!intact(initial)) return { text: unavailable };
+  if (job.prepared !== undefined) {
+    // 슬랙이 전송만 거절한 답은 AI를 다시 부르지 않는다. 그사이 정정이 오면 예전 답도 보내지 않는다.
+    const basis = job.basis;
+    if (!basis || !job.sources.every(id => basis.ids.includes(id)) ||
+        !basisMatches(basis, rows.filter(row => basis.ids.includes(row.id)))) return { text: unavailable };
+    return basisMatches(basis, rows) ? { text: job.prepared, basis } : moving;
+  }
+  const kind = deliverable(job.kind);
+  if (!kind) return { text: unavailable };
+  for (let attempt = 0; ; attempt++) {
+    const updates = rows.filter(row => !ids.has(row.id)).map(row => row.id);
+    const draft = await write(deliveryPrompt(kind, job.brief, updates), rows);
+    if (!draft.basis) return draft; // 원문 수정 또는 열람 권한 변경을 이미 확인한 안내
+    const latest = await read();
+    if (!intact(original(latest))) return { text: unavailable };
+    if (basisMatches(draft.basis, latest)) return draft;
+    // 접수 유효 시간 15분 안에 최대 8분의 재작성을 마칠 수 있을 때 한 번만 갱신한다.
+    if (attempt || now() - start >= 5 * 60_000) return moving;
+    rows = latest;
+  }
 }
