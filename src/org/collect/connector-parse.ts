@@ -259,6 +259,8 @@ export function parseSlackThread(cap: Capture): {
   const headers = [...replyText.matchAll(/^--- Reply (\d+) of (\d+) ---[ \t]*$/gm)];
   const total = /^=== THREAD REPLIES \((\d+)(?: total)?\) ===[ \t]*$/mi.exec(text)?.[1] ?? headers[0]?.[2];
   const replyNumbers = headers.map(h => Number(h[1]));
+  const printedChannel = /^Channel:[ \t]+(?:#[^\r\n]+\s+\()?([CDG][A-Z0-9]{6,})\)?[ \t]*(?:\r?\n|$)/.exec(text.trimStart())?.[1];
+  const channelHeading = !parent && str(cap.input.cursor) && channelId && prefix.trim() === "Channel: " + channelId;
   const inconsistent = headers.some(h => h[2] !== total || Number(h[1]) < 1 || Number(h[1]) > Number(total));
   for (const chunk of blocks) {
     const m = blockOf(chunk);
@@ -273,7 +275,8 @@ export function parseSlackThread(cap: Capture): {
     wellFormed: !!parent && (end || !!cursor),
     // 이어지는 쪽은 부모가 빠질 수 있다. 빈 마지막 쪽과 해석할 수 없는 글을 구분한다.
     ...(total === undefined ? {} : { totalReplies: Number(total), replyNumbers }),
-    ...((inconsistent || afterSplit.length > 1 || !!prefix.trim() || replies.length !== blocks.length ||
+    ...((inconsistent || (printedChannel && printedChannel !== channelId) || afterSplit.length > 1 ||
+      (!!prefix.trim() && !channelHeading) || replies.length !== blocks.length ||
       (!!parentChunk && !parent) || (!parent && !replies.length && (!!text.trim() || !end)))
       ? { invalidBlocks: true as const } : {}),
   };

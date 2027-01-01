@@ -269,6 +269,9 @@ await t("A1f 표시한 답글 수와 각 쪽에서 확인한 답글을 대조하
     assert.deepEqual(h.items,[]);
     assert.equal(h.complete,true);
   }
+  assert.equal((await read(first,"Channel: "+CH+"\n"+last)).unit(1).originalsConfirmed,true);
+  assert.equal((await read(first,"Channel: C0WRONG000\n"+last)).unit(1).originalsConfirmed,false);
+  assert.equal((await read("Channel: C0WRONG000\n"+first,last)).unit(1).originalsConfirmed,false);
   const ok=(await read(first,last)).unit(1);
   assert.equal(ok.originalsConfirmed,true);
   assert.equal(ok.items[0].body,"부모");
