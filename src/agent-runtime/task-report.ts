@@ -23,16 +23,17 @@ export const delegatedSettings = z.object({
     z.array(z.union([source,status])).min(1).max(2)),
 });
 
-export function taskReport(plan:LaunchPlan, guideIncluded:boolean, roleIncluded:boolean, hasGuide:boolean) {
+/** texts — 지시에 실은 담당의 글. null 은 지시에 넣지 않고 대화를 시작할 때 훅이 싣는다는 뜻이다. */
+export function taskReport(plan:LaunchPlan, guideIncluded:boolean, texts:readonly ("role"|"workingStyle")[]|null, hasGuide:boolean) {
   const actual = guideIncluded || !hasGuide ? plan.settings.values :
     {...plan.settings.values,workspaceGuide:"",purposeGuides:{}};
   const report = settingsReport(plan,plan.settings,undefined,actual);
   return delegatedSettings.parse({
     ...report,
     // 지시와 담당의 글은 설정이 아니라 맡긴 일에 실려 있다.
-    decisions:{...report.decisions,...decidedByAgent(plan.agentKey),...(roleIncluded ? decided("enforced","role") : {}),
+    decisions:{...report.decisions,...decidedByAgent(plan.agentKey,!texts),...decided("enforced",...(texts ?? [])),
       ...decided(plan.settings.values.purpose==="delegate" ? "request" : "enforced","prompt")},
-    kind:"delegated",harness:plan.settings.values.harness,guideIncluded,roleIncluded,
+    kind:"delegated",harness:plan.settings.values.harness,guideIncluded,roleIncluded:!!texts?.includes("role"),
     ...(!guideIncluded ? {omitted:hasGuide ? "size" : "empty"} : {}),
   });
 }

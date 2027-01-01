@@ -18,7 +18,7 @@ import { listProductsOff } from "../apps/session-apps.js";
 import type { Guide, Purpose } from "./guidance.js";
 import { currentWorkspaceId } from "./ports.js";
 import { currentSessionSettings, previewSessionAssets } from "./session-settings.js";
-import { evaluateSettings, roleApart } from "./settings-evaluation.js";
+import { evaluateSettings, withhold } from "./settings-evaluation.js";
 import { effectiveSettings } from "./settings.js";
 import { conversationRevision } from "./settings-report.js";
 
@@ -48,7 +48,7 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   const seat=await scheduledSeat(id);
   if(seat.owner!==user.userId || user.sessionCredential && user.sessionCredential.sessionId!==id ||
     (await getMember(user.userId))?.state!=="active") throw new HttpError(403,"본인 대화에 전달할 일정만 확인할 수 있습니다.");
-  const {plan,current,guidance,role,carried}=await scheduledOpening(seat,"preview",guide);
+  const {plan,current,guidance,carried}=await scheduledOpening(seat,"preview",guide);
   const session=current?.selection ?? {};
   const {sessionToolCatalog}=await import("../capabilities/operation-catalog.js");
   const [catalog,assets]=await Promise.all([
@@ -59,8 +59,8 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   return {parts:guidance.parts,excluded:guidance.excluded,text:[guidance.text,input.prompt].filter(Boolean).join("\n\n"),
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,
       agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...await assignedSettings(plan.agentKey,!!role && !carried)},
-        carried ? roleApart("대화의 첫 요청 때 한 번 전달하고 예약문에는 넣지 않습니다.") : {}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...await assignedSettings(plan.agentKey)},
+        carried ? withhold("separate","대화의 첫 요청 때 한 번 전달하고 예약문에는 넣지 않습니다.") : {}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다.",...offNote(assets.off),
@@ -140,7 +140,9 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,...await assignedSettings(agent,!!role && delivers)}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,...await assignedSettings(agent)},delivers ? {} : withhold("absent",
+        reads ? "안내문을 전달하는 훅이 이 대화에 없어 전달하지 않습니다." : "이 실행 도구는 대화에 보내는 안내문을 읽지 못합니다.",
+        ["workspaceGuide","purposeGuides","role","workingStyle","notes",...(once?.response ? [] : ["response" as const])])),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:[...offNote(assets.off),...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),

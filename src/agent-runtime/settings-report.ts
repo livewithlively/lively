@@ -63,8 +63,9 @@ export type SettingsReport = ReturnType<typeof settingsReport>;
 
 /** 이력에 남길 번호별 판정. 값은 적지 않는다. */
 export const decided=(as:string,...keys:SettingKey[])=>Object.fromEntries(keys.map(k=>[settingField(k)!.id,[as]]));
-/** 대화와 위탁은 담당을 번호로만 안다. 담당의 정보와 글은 담당 쪽에서 판정하므로 «해당 없음» 이 아니다. */
-export const decidedByAgent=(key:string|null|undefined)=>key ? decided("separate","profile","lifecycle","reviewers","role","workingStyle") : {};
+/** 대화와 위탁은 담당을 번호로만 안다. 담당의 정보는 담당 쪽에서 판정하므로 «해당 없음» 이 아니다. 훅이 따로 싣는 글(texts)도 같다. */
+export const decidedByAgent=(key:string|null|undefined,texts=true)=>key ?
+  decided("separate","profile","lifecycle","reviewers",...(texts ? ["role","workingStyle"] as const : [])) : {};
 
 export function conversationReport(plan:LaunchPlan,submitted:boolean,responseRef?:string) {
   const details=settingsReport(plan);

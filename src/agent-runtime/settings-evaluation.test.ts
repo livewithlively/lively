@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { effectiveSettings, type Settings } from "./settings.js";
 import { SETTING_FIELDS } from "./setting-fields.js";
-import { evaluateSettings, decisionsByNumber } from "./settings-evaluation.js";
+import { evaluateSettings, decisionsByNumber, withhold, type Withheld } from "./settings-evaluation.js";
 
 test("120개 모두 출처와 소비자 또는 별도 정책·누락 근거를 알리고 개인 입력은 가린다",()=>{
   const actual = effectiveSettings({
@@ -47,10 +47,19 @@ test("예약이 부른 실행은 예약의 내용을 모르면 일정을 없다�
   assert.deepEqual(seen({trigger:"schedule",schedule:"0 9 * * *",triggerEnabled:false},{timezone:"UTC"}),
     ["enforced","resolved","resolved","absent","absent"]);
 });
-test("다른 단계에서 정하는 항목은 그 까닭을 적고, 실제로 적용한 값이 있으면 그 값이 앞선다",()=>{
-  const role=(applied:Settings)=>evaluateSettings(effectiveSettings({}),applied,{role:"시작할 때 싣습니다."}).find(r=>r.key==="role")!;
-  assert.deepEqual([role({}).status,role({}).reason],["separate","시작할 때 싣습니다."]);
-  assert.equal(role({role:"원문"}).status,"enforced");
+test("담당에게 있지만 이 글에 넣지 않은 글은 까닭과 함께 적용에서 빼고, 담당에게 없는 글은 없다고 적는다",()=>{
+  const seen=(applied:Settings,withheld:Withheld)=>Object.fromEntries(evaluateSettings(effectiveSettings({}),applied,withheld)
+    .filter(r=>["role","workingStyle","profile"].includes(r.key)).map(r=>[r.key,[r.status,r.reason]]));
+  const none=["absent","적용할 문구를 선택하지 않았습니다."], hidden=["enforced","원문과 식별 정보는 이 표에 표시하지 않습니다."];
+  const given={profile:{name:"조사원"},role:"비공개 역할"};
+  assert.deepEqual(seen(given,{}),{profile:hidden,role:hidden,workingStyle:none});
+  assert.deepEqual(seen(given,withhold("separate","시작할 때 싣습니다.")),{profile:hidden,role:["separate","시작할 때 싣습니다."],workingStyle:none});
+  assert.deepEqual(seen(given,withhold("absent","지시가 깁니다.")),{profile:hidden,role:["absent","지시가 깁니다."],workingStyle:none});
+  assert.deepEqual(seen({},withhold("separate","시작할 때 싣습니다.")),{profile:["absent","담당 정보에 이 항목이 없습니다."],role:none,workingStyle:none});
+  // 이 실행이 일정을 갖고 있지 않은 예약이면 글을 뺀 까닭과 일정의 까닭이 섞이지 않는다.
+  const called=evaluateSettings(effectiveSettings({trigger:{purpose:"schedule"}}),given,withhold("separate","시작할 때 싣습니다."));
+  assert.deepEqual(called.filter(r=>r.status==="separate" && ["schedule","role"].includes(r.key)).map(r=>r.reason),["이 실행을 부르는 예약이 정합니다.","시작할 때 싣습니다."]);
+  assert.doesNotMatch(JSON.stringify(called),/비공개|조사원/);
 });
 test("미선택·실행기에서 추가된 필수 도구·실행 단위의 강제값을 구분한다",()=>{
   const actual=effectiveSettings({duty:{hooks:[],readOnly:true,skills:["old"]}});

@@ -17,7 +17,7 @@ import { assignedSettings } from "../v6/record/guidance-memory.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
 import { currentSessionSettings } from "./session-settings.js";
-import { evaluateSettings, roleApart } from "./settings-evaluation.js";
+import { evaluateSettings, withhold } from "./settings-evaluation.js";
 import type { EffectiveSettings, Settings } from "./settings.js";
 
 export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulation,ctx?:CapabilityCtx) {
@@ -75,7 +75,7 @@ export async function previewJob(user:LivelyUser,guide:Guide,id:string,ctx?:Capa
   return decideTask(user,guide,taskDraft(made.input),{limitations,duplicate:false,recipient:"예약을 실행하는 사람의 위탁 기록",payer:"예약을 실행하는 사람이",when});
 }
 
-// 예약 목록(web/lib/cron-words.ts)과 같은 말로 적는다.
+// 주기는 예약 목록(web/lib/cron-words.ts)과 같은 말로, 시각은 담당 업무의 표와 같이 식 그대로 적는다.
 const clockWords=({cron_expr:expr,interval_sec:sec,run_once:once}:CronJobState)=>{
   if (once) return expr ? `한 번만 · ${expr}` : "한 번만";
   const [size,unit]=([[86400,"일"],[3600,"시간"],[60,"분"]] as const).find(([n])=>sec%n===0) ?? [1,"초"];
@@ -98,18 +98,19 @@ async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limit
   });
   if(!place.ok) return unavailable(place.reason);
   const delivery=await taskDelivery({...task,id:0},place.node,guide);
-  const {opening,context}=delivery;
+  const {opening,context,role}=delivery;
   if (!opening || !context) return unavailable("위탁을 시작할 설정을 확인할 수 없습니다.");
   const {plan,parts}=context, {limitations,when={}}=said;
   if(opening.settings.omitted==="size") limitations.push("입력 크기 제한으로 시작 안내문을 제외했습니다.");
+  if(role==="cut") limitations.push("입력 크기 제한으로 담당의 역할을 제외했습니다.");
   const tools=task.requester===user.userId ? await memberTools(user) : [];
   if(task.requester!==user.userId) limitations.push("다른 구성원의 권한으로 실행하므로 사용할 도구를 확인하지 못했습니다.");
   return {text:delivery.prompt,parts:opening.included ? parts : [],excluded:opening.included ? [] : parts,
     decision:{ok:true,agent:plan.agentKey ?? undefined,identity:plan.identity.kind,source:plan.source,
       revision:opening.settings.settingsRevision,guide_revision:opening.version,
-      settings:evaluateSettings(triggered(plan.settings,when),{...await clockOf(when),...await assignedSettings(plan.agentKey,!!opening.actor),prompt:task.prompt},
-        // 기본 담당을 따른 위탁의 역할은 지시가 아니라 시작할 때의 안내로 간다. 지시가 길어 역할을 뺀 위탁도 같다.
-        plan.agentKey && !opening.actor ? roleApart("지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.") : {}),
+      settings:evaluateSettings(triggered(plan.settings,when),{...await clockOf(when),...await assignedSettings(plan.agentKey),prompt:task.prompt},
+        role==="later" ? withhold("separate","지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.")
+          : role==="cut" ? withhold("absent","지시가 길어 함께 싣지 못합니다.") : {}),
       tools:tools.map(t=>t.name),tool_sources:tools,duplicate:said.duplicate,
       recipient:said.recipient,cost:(place.canLease ? `${said.payer} 등록한 AI 계정을 먼저 사용합니다.`
         : "실행할 컴퓨터에 로그인한 AI 계정을 먼저 사용합니다.")+" 한도나 로그인 때문에 멈추면 담당 에이전트와 웍스의 AI 계정으로 이어갑니다.",

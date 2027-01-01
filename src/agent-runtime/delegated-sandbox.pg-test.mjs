@@ -138,10 +138,19 @@ await flowTest("boxrun", async ({ chk, owner, T1, withTenant }) => {
     chk("S3a 격리 수집 위탁은 확인한 담당의 역할과 원래 업무를 함께 전하고 수신 뒤에만 기록한다",
       t.agent_key==="keeper" && t.agent_binding==="collect" && !!u &&
       u.files["prompt.txt"].includes("출처를 검토하고 원문과 판단을 구분한다.") && u.files["prompt.txt"].endsWith("자료를 정리해") &&
-      run.segs[0].applied_settings.roleIncluded && run.segs[0].applied_settings.received,
+      run.segs[0].applied_settings.roleIncluded && run.segs[0].applied_settings.received && run.segs[0].applied_settings.decisions[55][0]==="enforced",
       {state:t.status,key:t.agent_key,binding:t.agent_binding,role:run.segs[0].applied_settings?.roleIncluded});
     if (u) {box.exit(u,[says("끝")]); await tick();}
     await clean("S3a");
+    const {PRODUCT_CHARTERS:[stock]}=await at("v6/record/default-agent-spec.js");
+    await sql("UPDATE agent SET charter_md=$1,instructions_md=NULL WHERE key='keeper'",[stock]);
+    const plain=await give({agentBinding:"collect",runRules:RULES}), told=(await runOf(plain.t)).segs[0].applied_settings;
+    chk("★ S3c 담당의 역할이 제품의 기본 글이면 지시에는 이름만 가고, 이력도 역할을 전달했다고 적지 않는다",
+      plain.u.files["prompt.txt"].includes("# 수집 담당 · ") && !plain.u.files["prompt.txt"].includes(stock) && told.received && told.roleIncluded===false &&
+      told.decisions[55][0]==="absent" && told.decisions[56][0]==="absent" && told.decisions[34][0]==="separate",
+      {role:told.roleIncluded,rows:[34,55,56].map(n=>told.decisions[n])});
+    box.exit(plain.u,[says("끝")]); await tick();
+    await clean("S3c");
     await sql("UPDATE org_distill_agent SET agent_key=NULL WHERE id=1");
     const stale=await give({agentBinding:"collect",runRules:RULES});
     chk("S3b 증류 담당 권한을 잃으면 같은 입력을 다시 띄우지 않는다",

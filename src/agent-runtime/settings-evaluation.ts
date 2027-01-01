@@ -64,8 +64,10 @@ const visible = new Set<SettingKey>([
   "budget","calls","children","versionPolicy","trigger","dedupeSeconds","priority","maxDepth",
 ]);
 
-/** 담당의 역할과 일하는 방식을 이 글에 넣지 않고 다른 때에 싣는 실행의 까닭. */
-export const roleApart=(why:string):Partial<Record<SettingKey,string>>=>({role:why,workingStyle:why});
+/** 값은 있지만 이 실행의 글에 넣지 않은 항목과 그 까닭. 다른 때에 실으면 separate, 어디에도 싣지 않으면 absent 다. */
+export type Withheld = Partial<Record<SettingKey,{status:Disposition; reason:string}>>;
+export const withhold=(status:Disposition,reason:string,keys:readonly SettingKey[]=["role","workingStyle"]):Withheld=>
+  Object.fromEntries(keys.map(k=>[k,{status,reason}]));
 
 type Status = Disposition | "unsupported" | "resolved" | "enforced" | "adjusted";
 export interface EvaluatedSetting {
@@ -77,20 +79,20 @@ export interface EvaluatedSetting {
 // 대화 예약과 위탁, 자료 정리는 무엇으로 불렸는지만 안다. 담당 업무와 저장된 예약의 미리보기는 일정을 함께 준다.
 const onSchedule=({schedule,trigger,purpose}:Settings)=>schedule===undefined &&
   (trigger==="schedule" || trigger===undefined && (purpose==="schedule" || purpose==="collect"));
-const BY_SCHEDULE=Object.fromEntries((["timezone","schedule","triggerEnabled","activeWindow","exceptions"] as const)
-  .map(k=>[k,"이 실행을 부르는 예약이 정합니다."]));
+const BY_SCHEDULE=withhold("separate","이 실행을 부르는 예약이 정합니다.",["timezone","schedule","triggerEnabled","activeWindow","exceptions"]);
 
 /** applied는 권한 검사와 실행기별 선별이 끝난 실제 값이다. 사용자 입력을 허용하지 않는다.
- *  apart는 이 실행이 값을 갖지 않지만 다른 단계에서 정하는 항목과 그 까닭이다. */
-export function evaluateSettings(effective:EffectiveSettings,applied:Settings={},apart:Partial<Record<SettingKey,string>>={}):EvaluatedSetting[] {
-  const later:typeof apart={...(onSchedule(effective.values) ? BY_SCHEDULE : {}),...apart};
+ *  withheld는 그 값 가운데 이 글에 넣지 않은 것이다. 값이 없는 항목에는 쓰지 않는다. */
+export function evaluateSettings(effective:EffectiveSettings,applied:Settings={},withheld:Withheld={}):EvaluatedSetting[] {
+  const clock:Withheld=onSchedule(effective.values) ? BY_SCHEDULE : {};
   return SETTING_FIELDS.map(({id,key,title}):EvaluatedSetting=>{
     const [consumer,unselected,reason]=ruleOf(key);
     const field={id,key,title,consumer};
     if (effective.excluded.some(e=>e.key===key)) return {...field,status:"unsupported",reason:"선택한 실행 도구에서 지원하지 않습니다."};
     const chosen=effective.values[key], source=effective.sources[key];
     const value=applied[key] ?? chosen;
-    if (value===undefined) return later[key] ? {...field,status:"separate",reason:later[key]} : {...field,status:unselected,reason};
+    if (value===undefined) return {...field,...(clock[key] ?? {status:unselected,reason})};
+    if (withheld[key]) return {...field,...withheld[key]};
     const status = chosen===undefined ? "enforced" :
       applied[key]!==undefined && JSON.stringify(value)!==JSON.stringify(chosen) ? "adjusted" : "resolved";
     const safeRouting=(key==="groupBy" && (value==="request" || value==="duty")) ||

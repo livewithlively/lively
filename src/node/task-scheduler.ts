@@ -669,7 +669,7 @@ type TaskForDelivery=Pick<DelegateTask,"id"|"requester"|"requester_session"|"age
   "flags"|"timeout_sec"|"need_cpu"|"need_ram_mb"|"need_disk_mb"> & Partial<Pick<DelegateTask,"node_id"|"result">>;
 export async function taskDelivery(t:TaskForDelivery,node?:string|null,previewGuide?:import("../agent-runtime/guidance.js").Guide) {
   const { taskPurpose, taskOpening, taskMessage } = await import("../agent-runtime/task-opening.js");
-  if (!taskPurpose(t)) return { prompt: t.prompt, as: null, opening: null, context:null };
+  if (!taskPurpose(t)) return { prompt: t.prompt, as: null, opening: null, context:null, role:"none" as const };
   const { readGuide } = await import("../agent-runtime/guide-store.js");
   const { taskReport } = await import("../agent-runtime/task-report.js");
   const { currentWorkspaceId } = await import("../agent-runtime/ports.js");
@@ -679,12 +679,14 @@ export async function taskDelivery(t:TaskForDelivery,node?:string|null,previewGu
   const note = resumeNote(movesOf(t.result), t.harness);
   const {prompt,as,guideIncluded} = taskMessage(t.prompt,note,who,context?.body ?? "",
     HEADLESS[t.harness]?.promptViaArgv ? ARGV_PROMPT_MAX : undefined);
+  // 담당의 글이 간 곳. 지시에 실었거나, 지시가 길어 뺐거나, 기본 담당을 따르므로 대화를 시작할 때 훅이 싣는다. 그 밖에는 싣지 않는다.
+  const role = as ? "sent" : who ? "cut" : t.exec_profile || t.agent_binding ? "none" : "later";
   const opening = context && {
     purpose:context.purpose, version:context.plan.revision, principal:context.plan.identity,
     included:guideIncluded, actor:as,
-    settings:taskReport(context.plan,guideIncluded,!!as,!!context.body),
+    settings:taskReport(context.plan,guideIncluded,role==="later" ? null : as ? who!.texts : [],!!context.body),
   };
-  return {prompt,as,opening,context};
+  return {prompt,as,opening,context,role};
 }
 
 /** 그 로그인으로 도는 Codex 판이 이미 있으면 그 까닭 — 둘이 함께 토큰을 갱신하면 한쪽이 다른 쪽의 갱신 토큰을 무효로 만들 수 있다(#4012 T2). 끝나면 풀리는 것이라 배압이다. */
