@@ -4,7 +4,7 @@ import { z } from "zod";
 import { interactiveHarness } from "./entry-settings.js";
 import type { LaunchPlan } from "./launch-plan.js";
 import { SETTING_FIELDS, SETTING_LAYERS } from "./setting-fields.js";
-import { settingsReport } from "./settings-report.js";
+import { decided, decidedByAgent, settingsReport } from "./settings-report.js";
 import { configuredFields } from "./execution-evidence.js";
 
 const source = z.enum(SETTING_LAYERS);
@@ -26,8 +26,12 @@ export const delegatedSettings = z.object({
 export function taskReport(plan:LaunchPlan, guideIncluded:boolean, roleIncluded:boolean, hasGuide:boolean) {
   const actual = guideIncluded || !hasGuide ? plan.settings.values :
     {...plan.settings.values,workspaceGuide:"",purposeGuides:{}};
+  const report = settingsReport(plan,plan.settings,undefined,actual);
   return delegatedSettings.parse({
-    ...settingsReport(plan,plan.settings,undefined,actual),
+    ...report,
+    // 지시와 담당의 글은 설정이 아니라 맡긴 일에 실려 있다.
+    decisions:{...report.decisions,...decidedByAgent(plan.agentKey),...(roleIncluded ? decided("enforced","role") : {}),
+      ...decided(plan.settings.values.purpose==="delegate" ? "request" : "enforced","prompt")},
     kind:"delegated",harness:plan.settings.values.harness,guideIncluded,roleIncluded,
     ...(!guideIncluded ? {omitted:hasGuide ? "size" : "empty"} : {}),
   });

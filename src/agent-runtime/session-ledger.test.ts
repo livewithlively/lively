@@ -12,6 +12,7 @@ import {
   observeTransfer, recordEntry, recordNotice, releaseEntry, sessionPurpose,
 } from "./session-ledger.js";
 import type { Transfer } from "./turn-transfer.js";
+import { conversationReport } from "./settings-report.js";
 
 const workspace = currentWorkspaceId(), owner = "lee", session = "chat-1";
 const hash = (...v: unknown[]) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -166,6 +167,19 @@ test("첫 입력은 사건·참여자·실행 시도를 요약하고 접근을 �
   assert.doesNotMatch(JSON.stringify(db.writes()), /private-|msg-2|attempt-A|kim|cho/);
 });
 
+test("담당이 있는 대화의 이력은 담당의 역할과 단계를 «해당 없음» 으로 적지 않는다",()=>{
+  const told=(who:{agentKey:string|null;defaultAgent?:string|null})=>{
+    const made=conversationPlan({workspaceId:workspace,member:owner,sessionId:session,source:"web",harness:"claude",node:null,
+      guide:defaultGuide(true),revision:"1",prompt:"가려야 할 지시",...who});
+    assert.ok(made.ok);
+    return conversationReport(made.plan,true).decisions;
+  };
+  const rows=[34,35,36,55,56];
+  for (const who of [{agentKey:"jun"},{agentKey:"liv",defaultAgent:"liv"}]) assert.deepEqual(rows.map(n=>told(who)[n]),Array(5).fill(["separate"]),who.agentKey);
+  const none=told({agentKey:null});
+  assert.deepEqual(rows.map(n=>none[n]),Array(5).fill(["absent"]));
+  assert.deepEqual(none[62],["request"]);
+});
 test("이번 요청의 응답 방식은 그 이력에만 남고 미리보기와 같은 판 번호를 얻는다",async t=>{
   const db=database(t);
   const response="한 문장", responseRef=createHash("sha256").update(response).digest("hex");

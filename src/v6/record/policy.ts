@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { itemsPool } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
+import { clockOf } from "../../org/timezone.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { runModeOf, sameAudience, type ApprovalAsk, type Audience, type AuthorizeInput, type KitAbility, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
@@ -36,7 +37,7 @@ import { askerOf } from "./member-tools.js";
 import { composeInstructions } from "./run-instructions.js";
 import { readGuide } from "../../agent-runtime/guide-store.js";
 import { defaultGuide, explainGuide, type Guide, type GuidePart, type Purpose } from "../../agent-runtime/guidance.js";
-import { agentGuidance } from "./guidance-memory.js";
+import { agentGuidance, agentSettings } from "./guidance-memory.js";
 import type { LaunchPlan } from "../../agent-runtime/launch-plan.js";
 import type { Settings } from "../../agent-runtime/settings.js";
 import { admittedWork } from "../../agent-runtime/admission.js";
@@ -222,9 +223,7 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
       ...work.layers,
       product:{...work.layers.product,contextBudget:RUN_INSTRUCTIONS_MAX},
       agent:{
-        ...work.layers.agent,...(requestedHarness ? {harness:requestedHarness} : {}),profile:{name:String(agent.name)},lifecycle:String(agent.stage),
-        ...(agent.sponsor_member ? {reviewers:[String(agent.sponsor_member)]} : {}),
-        ...(role ? {role} : {}),...(style ? {workingStyle:style} : {}),memberDefaults:likeMember,
+        ...work.layers.agent,...(requestedHarness ? {harness:requestedHarness} : {}),...agentSettings(agent,role,style),memberDefaults:likeMember,
         requesters:effectiveRequesters(agent.requesters)
           .map(r=>[r.kind,r.id].filter(Boolean).join(":")),
         guidance:authored.map(a=>a.id).filter(id=>!!id && id.length<=512),
@@ -282,7 +281,7 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
     hooks:setup.builtin ? ids("hook") : [],guidance:openings.filter(p=>!skipped.has(p)).map(p=>p.id),
     readOnly:!!scope.readOnly,approval:confirm.size ? "prompt" : "automatic",
     ...(work.delivery ? {groupBy:work.delivery.groupBy,resultTarget:work.delivery.resultTarget} : {resultTarget:"source"}),
-    ...(requestedHarness ? {harness:requestedHarness} : {})};
+    ...(requestedHarness ? {harness:requestedHarness} : {}),...await clockOf(v)};
   if(preview) {
     const excluded:PolicyProjection["excluded"]=[...opening.excluded];
     for(const {id,version,source} of skipped) excluded.push({id,version,source,reason:"length"});

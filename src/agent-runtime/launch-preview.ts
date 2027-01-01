@@ -7,6 +7,7 @@ import { operationRestrictions } from "./permission-preview.js";
 import { HttpError } from "../http-error.js";
 import { productToolOwner } from "../apps/provider.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
+import { assignedSettings } from "../v6/record/guidance-memory.js";
 import { composeAgentContext, extraBudget, sessionAgentState, sessionAgentWhyNot } from "../v6/record/session-agent.js";
 import { conversationPlan } from "./admission.js";
 import { conversationGuide } from "./conversation-settings.js";
@@ -58,7 +59,7 @@ async function previewScheduled(user:LivelyUser,guide:Guide,input:Simulation,id:
   return {parts:guidance.parts,excluded:guidance.excluded,text:[guidance.text,input.prompt].filter(Boolean).join("\n\n"),
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,
       agent:plan.agentKey ?? undefined,source:plan.source,revision:conversationRevision(plan.settings),guide_revision:guidance.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...(role ? {role} : {})}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,prompt:input.prompt,...await assignedSettings(plan.agentKey,!!role)}),
       recipient:seat.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:["예약 시점에 대화 주인의 권한으로 전달합니다. 실제 전달문 맨 앞에는 새로 발급한 예약 요청 번호가 붙습니다.",...offNote(assets.off),
@@ -138,7 +139,7 @@ async function previewConversation(user:LivelyUser,guide:Guide,simulation:Simula
   return {parts:reads ? opening.parts : [],excluded:opening.excluded,text,
     decision:{ok:true,tools,tool_sources,asset_sources:assets.sources,identity:plan.identity.kind,agent:agent ?? undefined,source:plan.source,
       revision:conversationRevision(plan.settings),guide_revision:opening.revision,
-      settings:evaluateSettings(plan.settings,{...assets.included,tools,...(role ? {role} : {})}),
+      settings:evaluateSettings(plan.settings,{...assets.included,tools,...await assignedSettings(agent,!!role)}),
       recipient:state?.invites?.length ? "대화를 공유한 구성원" : "본인 대화",
       cost:"대화에 연결된 AI 계정의 사용량을 따릅니다.",duplicate:null,restart_required:assets.restartRequired,
       limitations:[...offNote(assets.off),...(supportsSessionIsolation(harness) ? [] : [sessionIsolationReason]),

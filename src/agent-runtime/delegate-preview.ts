@@ -11,10 +11,14 @@ import { originSessionOf } from "../node/task-origin.js";
 import { taskDelivery, previewDelegatePlace } from "../node/task-scheduler.js";
 import { taskDraft, type TaskDraft } from "../node/task-store.js";
 import { acceptedTaskFlags } from "../node/tasks.js";
+import type { CronJobState } from "../org/cron-store.js";
+import { clockOf } from "../org/timezone.js";
+import { assignedSettings } from "../v6/record/guidance-memory.js";
 import type { Guide } from "./guidance.js";
 import { unavailable } from "./launch-preview.js";
 import { currentSessionSettings } from "./session-settings.js";
 import { evaluateSettings } from "./settings-evaluation.js";
+import type { EffectiveSettings, Settings } from "./settings.js";
 
 export async function previewDelegate(user:LivelyUser,guide:Guide,input:Simulation,ctx?:CapabilityCtx) {
   const {prompt,harness,delegate,session_id:id}=input;
@@ -65,16 +69,32 @@ export async function previewJob(user:LivelyUser,guide:Guide,id:string,ctx?:Capa
   const limitations=["실행 시점에 컴퓨터와 AI 계정의 사용 가능 여부를 다시 확인합니다.",...made.unknown];
   if(!job.enabled) limitations.push("꺼 둔 예약입니다. 켜야 정해진 시각에 실행합니다.");
   if(made.run.dropped.length) limitations.push("이 AI가 받지 않는 모델이나 생각할 정도는 기본값으로 바꿨습니다.");
-  return decideTask(user,guide,taskDraft(made.input),{limitations,duplicate:false,recipient:"예약을 실행하는 사람의 위탁 기록",payer:"예약을 실행하는 사람이"});
+  const {active_window:activeWindow,exceptions}=params;
+  const when={schedule:clockWords(job),triggerEnabled:job.enabled,
+    ...(activeWindow ? {activeWindow} : {}),...(Array.isArray(exceptions) && exceptions.length ? {exceptions} : {})} as Settings;
+  return decideTask(user,guide,taskDraft(made.input),{limitations,duplicate:false,recipient:"예약을 실행하는 사람의 위탁 기록",payer:"예약을 실행하는 사람이",when});
 }
+
+// 예약 목록(web/lib/cron-words.ts)과 같은 말로 적는다.
+const clockWords=({cron_expr:expr,interval_sec:sec,run_once:once}:CronJobState)=>{
+  if (once) return expr ? `한 번만 · ${expr}` : "한 번만";
+  const [size,unit]=([[86400,"일"],[3600,"시간"],[60,"분"]] as const).find(([n])=>sec%n===0) ?? [1,"초"];
+  return expr || (sec===86400 ? "하루에 한 번" : `${sec/size}${unit}마다`);
+};
+// 예약이 정한 값은 위탁의 설정에 없다. 담당 업무의 정기 실행과 같이 호출에서 온 것으로 보인다.
+const triggered=(s:EffectiveSettings,when:Settings):EffectiveSettings=>({...s,values:{...s.values,...when},
+  sources:{...s.sources,...Object.fromEntries(Object.keys(when).map(k=>[k,"trigger"]))}});
 
 const whyStopped=(summary:unknown)=>{
   const s=(summary ?? {}) as Record<string,unknown>;
   return String(s.error ?? s.reason ?? s.skipped ?? s.deferred ?? "지금은 이 예약을 실행할 수 없습니다.");
 };
 
+// 기본 담당을 따른 위탁의 역할은 지시가 아니라 시작할 때의 안내로 간다. 지시가 길어 역할을 뺀 위탁도 같다.
+const ROLE_APART="지시에 넣지 않고, 대화를 시작할 때 싣는 담당 안내를 따릅니다.";
+
 // 정해진 위탁을 어느 컴퓨터에서 무엇으로 돌지. 작업 행을 만들지 않고 실제 배정과 같은 판정을 쓴다.
-async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limitations:string[];duplicate:boolean|null;recipient:string;payer:string}) {
+async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limitations:string[];duplicate:boolean|null;recipient:string;payer:string;when?:Settings}) {
   const place=await previewDelegatePlace(task).catch(error=>{
     if(error instanceof HttpError && [400,403,409,503].includes(error.status)) return {ok:false as const,reason:error.message};
     throw error;
@@ -83,14 +103,16 @@ async function decideTask(user:LivelyUser,guide:Guide,task:TaskDraft,said:{limit
   const delivery=await taskDelivery({...task,id:0},place.node,guide);
   const {opening,context}=delivery;
   if (!opening || !context) return unavailable("위탁을 시작할 설정을 확인할 수 없습니다.");
-  const {plan,parts}=context, {limitations}=said;
+  const {plan,parts}=context, {limitations,when={}}=said;
   if(opening.settings.omitted==="size") limitations.push("입력 크기 제한으로 시작 안내문을 제외했습니다.");
   const tools=task.requester===user.userId ? await memberTools(user) : [];
   if(task.requester!==user.userId) limitations.push("다른 구성원의 권한으로 실행하므로 사용할 도구를 확인하지 못했습니다.");
   return {text:delivery.prompt,parts:opening.included ? parts : [],excluded:opening.included ? [] : parts,
     decision:{ok:true,agent:plan.agentKey ?? undefined,identity:plan.identity.kind,source:plan.source,
       revision:opening.settings.settingsRevision,guide_revision:opening.version,
-      settings:evaluateSettings(plan.settings),tools:tools.map(t=>t.name),tool_sources:tools,duplicate:said.duplicate,
+      settings:evaluateSettings(triggered(plan.settings,when),{...await clockOf(when),...await assignedSettings(plan.agentKey,!!opening.actor),prompt:task.prompt},
+        plan.agentKey && !opening.actor ? {role:ROLE_APART,workingStyle:ROLE_APART} : {}),
+      tools:tools.map(t=>t.name),tool_sources:tools,duplicate:said.duplicate,
       recipient:said.recipient,cost:(place.canLease ? `${said.payer} 등록한 AI 계정을 먼저 사용합니다.`
         : "실행할 컴퓨터에 로그인한 AI 계정을 먼저 사용합니다.")+" 한도나 로그인 때문에 멈추면 담당 에이전트와 웍스의 AI 계정으로 이어갑니다.",
       limitations,

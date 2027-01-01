@@ -18,6 +18,7 @@
 //   S13 스킬과 고정한 기억이 많은 담당 · 역할과 방식이 긴 담당 × 긴 프로젝트 · 소속 없음 · 프로젝트를 뗀 대화 → 전체가 그 길이 안이다 ·
 //       프로젝트의 규칙과 맡은 태스크는 모두 남는다 · 싣지 못한 것은 이름이나 읽는 방법을 적는다 · 실은 기억만 전했다고 적는다
 //   S14 프로젝트에 속한 대화의 미리보기 → 담당의 글을 실제 전달과 같은 자리에서 자른다 · 소속이 없으면 전체 자리를 쓴다
+//   S15 미리보기의 설정 표 → 담당의 이름 · 단계 · 책임자 · 역할 · 일하는 방식을 «없음» 으로 적지 않는다 · 원문은 보이지 않는다 · 담당에 없는 것은 없다고 적는다
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -235,6 +236,16 @@ await policyWorld("role_once", async ({ W1, at, chk, define, inW, mintToken, res
   for (const agent of [null, "liv", "rora"]) {
     const sid = await opened({ agent }), p = await preview({ purpose: "conversation", simulation: { session_id: sid } }), f = await first(sid, "&room=8300");
     chk(`★ S9 미리보기가 첫 요청에 가는 글과 같다(${agent ?? "고르지 않음"})`, p.decision?.ok === true && p.text.length > 200 && f.startsWith(p.text) && roles(p.text) === roles(f), [p.decision?.message, roles(p.text), roles(f)]);
+  }
+  {
+    const OWN = ["profile", "lifecycle", "reviewers", "role", "workingStyle"], had = (p) => OWN.map((k) => p.decision?.settings?.find((s) => s.key === k)?.status).join();
+    const { agentGuidance } = await import(`${D}/v6/record/guidance-memory.js`);
+    for (const a of await sql(W1, `SELECT * FROM agent WHERE key IN ('liv', 'rora') ORDER BY key`)) {
+      const key = a.key, lead = !!a.sponsor_member, role = !!a.charter_md, style = await inW(W1, () => agentGuidance(a));
+      const p = await preview({ purpose: "conversation", simulation: { session_id: await opened({ agent: key }) } }), want = [true, true, lead, role, !!style].map((v) => v ? "enforced" : "absent").join();
+      chk(`★ S15 미리보기는 담당의 이름과 단계, 책임자, 역할, 일하는 방식을 «없음» 으로 적지 않고 원문도 보이지 않는다(${key})`,
+        had(p) === want && role && !JSON.stringify(p.decision.settings).includes(key === "liv" ? LIV : RORA), [had(p), want]);
+    }
   }
   const shown = await preview({ purpose: "conversation", simulation: { session_id: skilled } });
   chk("★ S12 긴 스킬이 있는 담당의 미리보기도 실제로 가는 길이로 보여 준다", steps(shown.text) === "1,0,1,0" && short.startsWith(shown.text), [steps(shown.text), shown.text?.length, short.length]);

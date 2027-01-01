@@ -134,6 +134,12 @@ await policyWorld("work_preview", async ({W1, inW,sql,P,itemsPool,mintToken,rest
     chk("업무를 읽을 수 있는 요청자는 정기 실행의 등록된 지시를 확인",schedule.ok &&
       schedule.json?.text?.includes(duty.task_md) && schedule.json?.decision?.source==="schedule",
       [schedule.ok,schedule.json?.decision?.message,schedule.json?.decision?.source]);
+    const {orgTimezone}=await import(D+"/org/timezone.js"), zone=await inW(W1,orgTimezone);
+    const clock=x=>{const s=x?.settings?.find(v=>v.key==="timezone"); return [s?.status,s?.value ?? null].join();};
+    const [routine,asked]=await Promise.all([{agent_key:"plain",duty:"daily",fields:true},{...query,trigger:"brief"}].map(q=>callIt(boss,"run_settings",q)));
+    chk("일정이나 제외일을 정한 실행은 그 시각을 읽는 웍스의 시간대가 적용된다고 적고, 사람이나 앱이 바로 시작한 실행에는 없다고 적는다",
+      [schedule.json?.decision,routine.json?.work,saved].every(x=>clock(x)==="enforced,"+zone) && [d,asked.json?.work].every(x=>clock(x)==="absent,"),
+      [zone,...[schedule.json?.decision,routine.json?.work,saved,d,asked.json?.work].map(clock),routine.text?.slice(0,160)]);
     chk("실행 계정·비용은 실제 접수 때 확인하며 시험에서 특정 계정을 확정하지 않는다",
       [d,viaTool.json?.decision,screen.decision,schedule.json?.decision].every(x=>x?.account_pending===true &&
         x.limitations.some(s=>s.includes("계정") && s.includes("도구") && s.includes("하네스"))) &&

@@ -865,7 +865,8 @@ try {
       s=await start([early]); await set(s.id,"write_vis","private"); await returned(s,false);                              // 결과물의 공개 범위는 대화를 보는 사람을 바꾸지 않는다
     } finally {
       await sql("DELETE FROM org_session_agent WHERE agent_key=$1",[key]); await sql("DELETE FROM agent WHERE key=$1",[key]); await sql("DELETE FROM org_member WHERE id=ANY($1::text[])",[[early,late]]);
-      await sql("UPDATE org_session_state SET project_id=NULL WHERE id LIKE $1",[mine]); await sql("DELETE FROM project WHERE id=ANY($1::bigint[])",[Object.values(place)]);
+      // 함께 도는 시험의 대화는 건드리지 않는다.
+      for (const q of ["UPDATE org_session_state SET project_id=NULL WHERE project_id=ANY($1::bigint[])","DELETE FROM project WHERE id=ANY($1::bigint[])"]) await sql(q,[Object.values(place)]);
     }
   });
   test("N62 담당을 바꿔 새로 연 빈 대화는 말을 하기 전에 꺼졌어도 다시 연다. 쓴 흔적이 있으면 빈 대화로 바꿔 열지 않는다",async()=>{
@@ -1002,7 +1003,6 @@ try {
       await sql("DELETE FROM agent_default WHERE id=1");
       if (before) await sql("INSERT INTO agent_default(id,agent_id,source,set_by) VALUES(1,$1,$2,$3)",[before.agent_id,before.source,before.set_by]);
       if (!leader) await sql("DELETE FROM agent_memory_leadership");
-      await sql("DELETE FROM session_run WHERE owner=$1",[P]);
       await sql("DELETE FROM agent WHERE key=ANY($1::text[])",[[first,next]]);
     }
   };

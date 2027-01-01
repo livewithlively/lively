@@ -5,6 +5,7 @@ import type { CapabilityCtx } from "../capabilities/types.js";
 import type { LivelyUser } from "../context.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { clockOf } from "../org/timezone.js";
 import type { Routine } from "../v6/record/agent-spec.js";
 import { dutyRevision } from "../v6/record/self-duty.js";
 import { proposedWorkSettings, limitedWorkSettings } from "../v6/record/work-limits.js";
@@ -46,7 +47,7 @@ export async function storedWorkSettings(user:LivelyUser,ctx:CapabilityCtx|undef
     const {effective,requestedTimeout}=await limitedWorkSettings(proposedWorkSettings(row,duty,spec));
     return {agent_key:input.agent_key,duty:dutyKey,trigger:input.trigger,editable,
       duty_revision:rights.revision,trigger_revision:spec ? Number(row.trigger_revision) : undefined,
-      settings_revision:settingsRevision(effective),settings:evaluateSettings(effective),
+      settings_revision:settingsRevision(effective),settings:evaluateSettings(effective,await clockOf(effective.values)),
       ...(requestedTimeout ? {requested_timeout:requestedTimeout} : {})};
   } catch(e) {
     if (e instanceof SettingError) throw new HttpError(409,"저장된 업무가 현재 실행 한도를 넘습니다. 실행 설정을 확인해 주세요.");

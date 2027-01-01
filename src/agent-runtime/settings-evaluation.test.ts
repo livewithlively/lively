@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { effectiveSettings } from "./settings.js";
+import { effectiveSettings, type Settings } from "./settings.js";
 import { SETTING_FIELDS } from "./setting-fields.js";
 import { evaluateSettings, decisionsByNumber } from "./settings-evaluation.js";
 
@@ -34,6 +34,24 @@ test("120개 모두 출처와 소비자 또는 별도 정책·누락 근거를 �
   assert.doesNotMatch(JSON.stringify(compact),/개인|오늘만|prompt|account|credentials/);
 });
 
+test("예약이 부른 실행은 예약의 내용을 모르면 일정을 없다고 적지 않고, 알면 정하지 않은 것만 없다고 적는다",()=>{
+  const clock=["timezone","schedule","triggerEnabled","activeWindow","exceptions"];
+  const seen=(trigger:Settings,applied:Settings={})=>evaluateSettings(effectiveSettings({trigger}),applied)
+    .filter(r=>clock.includes(r.key)).map(r=>r.status);
+  for (const called of [{purpose:"schedule"},{purpose:"collect"},{purpose:"collect",trigger:"schedule"},{trigger:"schedule"}]) {
+    assert.deepEqual(seen(called),Array(5).fill("separate"),JSON.stringify(called));
+  }
+  for (const asked of [{},{purpose:"conversation"},{purpose:"delegate"},{purpose:"collect",trigger:"manual"},{purpose:"event",trigger:"event"}]) {
+    assert.deepEqual(seen(asked),Array(5).fill("absent"),JSON.stringify(asked));
+  }
+  assert.deepEqual(seen({trigger:"schedule",schedule:"0 9 * * *",triggerEnabled:false},{timezone:"UTC"}),
+    ["enforced","resolved","resolved","absent","absent"]);
+});
+test("다른 단계에서 정하는 항목은 그 까닭을 적고, 실제로 적용한 값이 있으면 그 값이 앞선다",()=>{
+  const role=(applied:Settings)=>evaluateSettings(effectiveSettings({}),applied,{role:"시작할 때 싣습니다."}).find(r=>r.key==="role")!;
+  assert.deepEqual([role({}).status,role({}).reason],["separate","시작할 때 싣습니다."]);
+  assert.equal(role({role:"원문"}).status,"enforced");
+});
 test("미선택·실행기에서 추가된 필수 도구·실행 단위의 강제값을 구분한다",()=>{
   const actual=effectiveSettings({duty:{hooks:[],readOnly:true,skills:["old"]}});
   const rows=evaluateSettings(actual,{skills:[],hooks:["guard"]});

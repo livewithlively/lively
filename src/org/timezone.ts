@@ -46,6 +46,10 @@ export async function orgTimezone(): Promise<string> {
 
 export function invalidateOrgTimezone(): void { cached = new Map(); }
 
+/** 실행 시각이나 제외일을 정한 일에는 그 시각을 읽는 시간대도 함께 적용된다. 둘 다 없으면 빈 값이다. */
+export const clockOf = async (v: { schedule?: unknown; exceptions?: unknown }): Promise<{ timezone?: string }> =>
+  v.schedule || v.exceptions ? { timezone: await orgTimezone() } : {};
+
 /**
  * 시각을 «2026-12-23 14:18 (Asia/Seoul)» 로 — AI 가 읽는 글에 적는 꼴(#5244). 시간대를 함께 적어 UTC 인지 현지 시각인지 짐작하지 않게 한다.
  *  시각이 없거나 읽을 수 없으면 빈 글이다. sv-SE 는 날짜를 YYYY-MM-DD 로 준다.
