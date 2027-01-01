@@ -402,11 +402,16 @@ async function PAGE_MAIN() {
       const pn = srv.pn; if (!pn) return J({ on: false });
       const b = JSON.parse(String((init && init.body) || "{}")); (srv.pnCalls = srv.pnCalls || []).push(b.action + ":" + b.provider + ":" + b.consent);
       if (pn.down > 0) { pn.down--; return J({ error: "Gateway Timeout" }, 504); }
-      if (b.action === "invite") pn.phase = "creating";
+      if (b.action === "useEmail" && pn.receiver?.id === b.receiver) { pn.receiver = undefined; pn.phase = "idle"; }
+      if (b.action === "invite") { pn.used = b.receiver; pn.phase = "creating"; }
+      if (b.action === "code" && pn.direct) {
+        pn.phase = "active";
+        return J({ on: true, phase: pn.phase });
+      }
       if (b.action === "disconnect") pn.phase = "idle";
       if (b.action === "code") return J({ on: true, phase: "waiting", code: "LIV-0123456789ABCDEF0123" });
       if (b.action !== "status") return J({ on: true, phase: pn.phase });
-      return J({ on: true, phase: pn.phase, email: "me@example.test", connected: { claude: !!pn.claude, chatgpt: !!pn.chatgpt } });
+      return J({ on: true, phase: pn.phase, email: "me@example.test", receiver:pn.receiver, identifyUrl:pn.identifyUrl, direct:pn.direct, channelName:pn.channelName, connected: { claude: !!pn.claude, chatgpt: !!pn.chatgpt } });
     }
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
@@ -3961,6 +3966,25 @@ async function PAGE_MAIN() {
     pnBase({ phase: "active", claude: true }, { claude: true, finishFail: true }); await mount("onboarding", { drive: mkDrive() }); await pnGo("go", 600); r.stay = pnAt() && pnAt().at;
     srv = base(); return r;
   });
+  await step("pn7", async () => {
+    const target = { id:"verified", label:"두 번째 회사 · 하린" };
+    pnBase({claude:true, identifyUrl:"https://qa.test/auth/slack?liv-receiver=1", receiver:target, direct:true, channelName:"liv-12ab34cd"}, {claude:true});
+    await mount("onboarding",{drive:mkDrive()});
+    await pnGo("useEmail", 300);
+    const mail = !srv.pn.receiver && !srv.pn.used && pnSheet().innerText.includes("me@example.test");
+    srv.pn.receiver = target;
+    await mount("onboarding",{drive:mkDrive()});
+    const alternate = pnSheet().querySelector('[data-act="identify"]')?.href;
+    const to = pnSheet().innerText.includes(target.label);
+    await pnGo("invite",300);
+    const used = srv.pn.used;
+    srv.pn.phase="waiting"; await sleep(5500);
+    const accept = pnSheet().innerText.includes("liv-12ab34cd") && pnSheet().innerText.includes("비공개");
+    const done = (await pnGo("code",350))?.at;
+    const paste = !!pnSheet().querySelector(".cnh-psn-code");
+    srv=base();
+    return {alternate,mail,to,used,accept,done,paste};
+  });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
     let clicks = 0;
@@ -4698,6 +4722,9 @@ t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · �
   const r = got("pn3");
   assert.deepEqual(["failed", "unavailable", "blocked"].map((k) => [r[k].at, r[k].sad]), [["failed", true], ["off", true], ["stopped", true]]);
   assert.equal(r.err, "연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."); assert.equal(r.retry, "making"); assert.equal(r.stay, "end");
+});
+t("PN7 슬랙에서 확인한 계정과 실제 채널명을 표시하고 코드 입력 없이 완료한다", () => {
+  assert.deepEqual(got("pn7"),{ alternate:"https://qa.test/auth/slack?liv-receiver=1",mail:true,to:true,used:"verified",accept:true,done:"end",paste:false });
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });

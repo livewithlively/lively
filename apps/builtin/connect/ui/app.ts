@@ -2447,8 +2447,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const setPersonal = (on: boolean): void => { personalMode = on; try { if (on) localStorage.setItem(PERSONAL_STORE, hubWho()); else localStorage.removeItem(PERSONAL_STORE); } catch (_) { /* 저장 차단 — 이번 화면에서만 기억한다 */ } };
   /** 고르기로 되돌린다 — 하던 로그인은 잇지 않는다. */
   function personalBack(): void { if (gone || !personalRun()) return; sheet = null; help = false; resetPlan(); paint(); void checkPersonal(true); }
-  const personalRequest = async (action: string, provider: Provider = 'claude') =>
-    await api('/api/ui/me/personal-liv', { method: 'POST', body: JSON.stringify({ action, provider, consent: action === 'prepare' || action === 'invite' }) }) as PersonalView;
+  const personalRequest = async (action: string, provider: Provider = 'claude', receiver?: string) =>
+    await api('/api/ui/me/personal-liv', { method: 'POST', body: JSON.stringify({ action, provider, receiver, consent: action === 'prepare' || action === 'invite' }) }) as PersonalView;
   const PERSONAL_INTRO = 'lively_personal_intro';
   const personal = personalPanel({ host: root, request: personalRequest, aiMark: (p) => aiTile(p === 'chatgpt' ? 'codex' : 'claude'), ws: () => wsName(),
     seen: { get: () => { try { return localStorage.getItem(PERSONAL_INTRO) === hubWho(); } catch (_) { return false; } }, set: () => { try { localStorage.setItem(PERSONAL_INTRO, hubWho()); } catch (_) { /* 비치명 */ } } },

@@ -22,6 +22,7 @@ type State = {
   phase?: string;
   channel?: string;
   sender?: string;
+  direct?: boolean;
   job?: {
     claim: string; question: string; sender: string; channel: string;
     history?: { question: string; answer: string }[];
@@ -75,7 +76,7 @@ export async function personalAction(
   const target = await resolveCpTarget(memberUser(member), { optional: true });
   if (!target) return { on: false };
   const action = String(body.action || "status");
-  if (!["status", "prepare", "invite", "code", "disconnect"].includes(action))
+  if (!["status", "prepare", "invite", "code", "disconnect", "useEmail"].includes(action))
     throw Error("지원하지 않는 요청입니다.");
   const state = await request(target, "status");
   if (!state.on || !(await onlyOwner(member))) return { on: false };
@@ -139,7 +140,8 @@ export async function personalAction(
   const result =
     action === "status" || action === "prepare"
       ? state
-      : await request(target, action, { consent: body.consent === true });
+      : await request(target, action, { consent: body.consent === true,
+          ...((action === "invite" || action === "useEmail") && typeof body.receiver === "string" ? { receiver: body.receiver } : {}) });
   if ((action === "prepare" && ["idle", "unavailable", "failed"].includes(state.phase || "")) ||
       (action === "invite" && result.phase === "waiting" && state.phase !== "waiting" && connected[provider])) {
     // 두 AI를 모두 연결했더라도 새로고침으로 선택이 바뀌지 않는다.
@@ -149,7 +151,8 @@ export async function personalAction(
     );
   }
   const single = connected.claude !== connected.chatgpt ? (connected.claude ? "claude" : "chatgpt") : null;
-  if (action === "code" && result.phase === "waiting") await beginLink(member, single, null);
+  if (result.phase === "waiting" && (action === "code" || (action === "invite" && result.direct)))
+    await beginLink(member, single, null);
   if (result.phase === "active" && result.channel) {
     await beginLink(member, single, result.channel);
     await confirmChannel(member, result.channel);

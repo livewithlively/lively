@@ -150,7 +150,14 @@ const inviteNotice = (channel: string): HTMLElement => el('div', { class: 'dm-p 
 const inviteTeam = (): HTMLElement => el('div', { class: 'dm-p dm-cx' }, slackWord(), el('strong', { text: '채널을 넣을 워크스페이스를 고르세요' }),
   el('div', { class: 'dm-cx-ws', 'data-at': 'team' }, el('i'), el('u', { text: '우' }), el('p', {}, el('b', { text: '우리 회사' }), el('span', { text: 'our-company.slack.com' }))),
   el('span', { class: 'dm-cx-s', text: '회사 설정에 따라 관리자가 승인한 뒤 채널이 열립니다' }),
-  el('i', { class: 'dm-cx-ok', 'data-at': 'ok', text: '확인' })) as HTMLElement;
+  el('i', { class: 'dm-cx-ok', 'data-at': 'ok', text: '다음' })) as HTMLElement;
+const invitePrivacy = (channel: string): HTMLElement => el('div', { class: 'dm-p dm-cx' },
+  slackWord(), el('strong', { text: '초대 수락' }),
+  el('p', { class: 'dm-ml-ch' }, lockIc(), el('b', { text: channel })),
+  el('div', { class: 'dm-cx-ws', 'data-at': 'privacy' }, el('i'),
+    el('p', {}, el('b', { text: '비공개' }), el('span', { text: '특정 사람만 참여 가능' }))),
+  el('span', { class: 'dm-cx-s', text: '무료 슬랙에서는 체험을 시작할지 먼저 확인하세요.' }),
+  el('i', { class: 'dm-cx-ok', 'data-at': 'ok', text: '수락' })) as HTMLElement;
 const livRoom = (channel: string): HTMLElement => el('div', { class: 'dm-p dm-rm' },
   el('div', { class: 'dm-rm-side' }, el('b', { text: '우리 회사' }), el('em', { text: '채널' }), el('i', { text: '# 공지' }), el('i', { text: '# 업무' }),
     el('em', { text: '외부 연결' }), el('i', { class: 'dm-rm-on', 'data-at': 'room' }, lockIc(), channel)),
@@ -160,15 +167,18 @@ const livRoom = (channel: string): HTMLElement => el('div', { class: 'dm-p dm-rm
 
 /** 슬랙의 초대 수락 — 내 활동 → 워크스페이스 고르기 → 확인. */
 export function inviteDemo(channel = 'liv-7f3a92c1'): DemoPlan {
-  return { w: 960, h: 560, steps: 2, light: true,
+  return { w: 960, h: 560, steps: 3, light: true,
     scenes: {
+      privacy: { tab: 'Slack', host: 'app.slack.com', logo: slackMark, page: () => invitePrivacy(channel) },
       mail: { tab: '내 활동', host: 'app.slack.com', logo: slackMark, page: () => inviteNotice(channel) },
       team: { tab: 'Slack', host: 'slack.com', logo: slackMark, page: inviteTeam },
     },
     beats: [
       { step: 1, scene: 'mail', at: 'ok', say: '내 활동에서 수락을 누르세요', click: true, hold: 1200 },
       { step: 2, scene: 'team', at: 'team', say: '내가 쓰는 회사 슬랙을 고르세요', hold: 1300 },
-      { step: 2, scene: 'team', at: 'ok', say: '내용을 확인하고 마치세요', click: true, hold: 1300 },
+      { step: 2, scene: 'team', at: 'ok', say: '채널 이름을 그대로 두고 다음을 누르세요', click: true, hold: 1300 },
+      { step: 3, scene: 'privacy', at: 'privacy', say: '비공개인지 확인하세요', hold: 1300 },
+      { step: 3, scene: 'privacy', at: 'ok', say: '초대를 수락하고 이 화면으로 돌아오세요', click: true, hold: 1300 },
     ] };
 }
 
