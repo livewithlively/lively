@@ -4115,6 +4115,26 @@ async function PAGE_MAIN() {
     const recovery=!!pnSheet()?.innerText.includes("로그인이 끝나지 않았어요");
     srv=base();return {recorded,at,again,recovery};
   });
+  await step("pn16",async()=>{
+    const open=async more=>{
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"waiting",channelName:"liv-0000abcd",
+        direct:true,invitedTeam:"T98765432",...more},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      return pnSheet()?.querySelector('a[data-act="activity"]');
+    };
+    const a=await open({});
+    const href=a?.href, manual=vis('[data-act="code"]');
+    const safe=a?.rel.includes("noreferrer")&&a?.rel.includes("noopener")&&a.target==="_blank";
+    const help=pnSheet().querySelector('details');
+    help?.querySelector('summary')?.click();
+    const alt=help?.open&&/메일/.test(help.innerText)&&/외부/.test(help.innerText)&&/프로필/.test(help.innerText);
+    const foreign=!!(await open({invitedTeam:"T98765432/other"}));
+    const mail=!!(await open({direct:false}));
+    const missing=!!(await open({invitedTeam:undefined}));
+    const unverified=!!(await open({phase:"idle"}));
+    const clear=[...pnSheet().querySelectorAll('.cnh-psn-ok strong')].some(x=>x.innerText.includes("관리자"));
+    srv=base();return {href,manual,safe,alt,foreign,mail,missing,unverified,clear};
+  });
   await step("pn15",async()=>{
     const states=[];
     for(const phase of ["idle","failed","unavailable"]){
@@ -4913,6 +4933,10 @@ t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 �
 });
 t("PN13 웹에서 로그인 도중 창을 새로 열어도 승인용 코드를 자동으로 다시 요청하지 않는다",()=>{
   assert.deepEqual(got("pn13"),{recorded:true,at:"pick",again:0,recovery:true},JSON.stringify(got("pn13")));
+});
+t("PN16 본인이 선택한 회사만 초대 확인 화면으로 바로 연결하고 다른 기기에서 찾는 법도 알려 준다",()=>{
+  assert.deepEqual(got("pn16"),{href:"https://app.slack.com/client/T98765432/activity-inbox",manual:true,
+    safe:true,alt:true,foreign:false,mail:false,missing:false,unverified:false,clear:true},JSON.stringify(got("pn16")));
 });
 t("PN15 초대 전에도 자료 수집을 멈추고 전송 여부가 불확실할 때 기존 초대를 확인한다",()=>{
   assert.deepEqual(got("pn15"),{states:["stopped","stopped","stopped"],retry:true},JSON.stringify(got("pn15")));

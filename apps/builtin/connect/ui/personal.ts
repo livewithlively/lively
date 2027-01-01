@@ -22,6 +22,7 @@ export interface PersonalView {
   channelName?: string;
   channel?: string;
   slackTeam?: string;
+  invitedTeam?: string;
   provider?: Provider;
   direct?: boolean;
   channelStep?: boolean;
@@ -54,27 +55,26 @@ const C = {
   nowMe: '지금 할 일', nowAi: '리브가 하는 중', step: { done: '완료', turn: '내 차례', doing: '하는 중', wait: '대기' } as Record<string, string>,
   pct: '전체', prev: '이전', close: '닫기',
   introT: '내 슬랙에서 리브와 둘이 이야기해요', introS: '내가 할 일과 팀이 놓칠 수 있는 일을 찾아 내게만 먼저 알려줘요.', introGo: '시작하기',
-  pickT: '리브가 쓸 AI 계정을 골라 주세요', pickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
+  pickT: '리브가 쓸 AI 계정을 골라 주세요', pickS: '리브가 대화를 읽고 답할 때 써요. 슬랙 연결이 허용된 구독 계정을 골라 주세요.',
   pickH: '어느 AI 계정으로 일할까요?', pickP: '슬랙 대화를 가져오기 전에 공유 범위를 확인해 주세요.', pickGo: '동의하고 연결',
-  plan: { claude: 'Pro, Max, Team 구독', chatgpt: 'Plus, Pro, Team 구독' } as Record<Provider, string>,
+  plan: { claude: 'Pro, Max, Team 구독', chatgpt: 'Plus, Pro, Business 등' } as Record<Provider, string>,
   pickOk: [
-    '선택한 AI가 내 권한으로 슬랙에 접근해요. 내가 고른 채널의 대화는 주기적으로 개인 라이블리에 저장돼요.',
-    '동료의 글도 포함돼요. 회사가 허용한 채널만 고르세요. 리브가 팀 채널에 가입 사실이나 답변을 올리지는 않아요.',
-    'Claude나 ChatGPT를 슬랙에 설치하면 관리자가 활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각을 볼 수 있어요.',
-    '앱 승인이 필요하면 내 이름과 앱 정보가 관리자나 승인 담당 채널에도 전해질 수 있어요.',
-  ],
+    ['선택한 AI는', '내 권한으로 슬랙을 읽어요. 고른 채널의 대화는 주기적으로 개인 라이블리에 저장돼요.'],
+    ['동료의 글도', '포함돼요. 회사가 허용한 채널만 고르세요. 팀 채널에는 가입 인사나 답변을 올리지 않아요.'],
+    ['슬랙 관리자는', 'Claude나 ChatGPT를 설치하면 활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각을 볼 수 있어요.'],
+    ['관리자나 승인 담당 채널에', '회사 설정에 따라 내 이름과 앱 정보가 담긴 승인 요청이 갈 수 있어요.'],
+  ] as const,
   pickAgain: '이미 연결했어요', pickStill: '연결된 슬랙을 찾지 못했어요. 쓰는 AI 계정을 골라 다시 연결해 주세요.',
   askT: '리브와 쓸 채널을 만들어요', askS: (p: Provider): string => `리브가 ${p === 'chatgpt' ? 'ChatGPT' : 'Claude'}로 답해요. 동의하면 슬랙 채널 초대를 보내요.`,
   askH: '누가 어떤 내용을 볼 수 있나요?', askGo: '동의하고 초대 받기',
-  askOk: (mail: string, receiver?: string): string[] => [
-    receiver ? `슬랙에서 확인한 ${receiver} 계정으로 초대해요. 수락하면 내 이름과 소속이 리브 운영팀에 보일 수 있어요.`
-      : `리브 전용 슬랙에서 ${mail}로 초대해요. 수락하면 내 이름과 소속이 리브 운영팀에 보일 수 있어요.`,
-    '회사에서 초대 승인을 요구하면 관리자나 승인 담당 채널의 멤버가 초대 정보를 볼 수 있어요. 질문과 답변은 승인 요청에 넣지 않아요.',
-    '질문과 답변, 팀이 놓친 일은 나와 리브의 비공개 채널에만 올려요. 다른 사람이 들어오면 리브는 멈추지만 그 사람이 이전 글을 볼 수 있어요.',
-    '라이블리 계정 서버는 답글을 잇기 위해 질문과 답변을 암호화해 한 시간 동안 보관해요. 개인 공간의 자료와 AI 작업 기록은 따로 남아요.',
-    '양쪽 조직의 보관 정책과 권한에 따라 비공개 대화도 내보내기 대상이 될 수 있어요.',
-    '무료 슬랙은 수락할 때 체험 시작이나 요금제 변경이 필요할 수 있어요. 리브가 결제하거나 요금제를 바꾸지 않아요.',
-  ],
+  askOk: (mail: string, receiver?: string) => [
+    ['초대받을 계정은', (receiver || mail) + '입니다. 수락하면 리브 운영팀에 내 이름과 소속이 보일 수 있어요.'],
+    ['관리자나 승인 담당 채널의 멤버는', '회사 승인이 필요할 때 초대 정보를 볼 수 있어요. 질문과 답변은 승인 요청에 넣지 않아요.'],
+    ['나와 리브의 비공개 채널에만', '질문과 답변, 팀이 놓친 일을 올려요. 다른 사람이 들어오면 리브는 멈추지만 그 사람이 이전 글을 볼 수 있어요.'],
+    ['라이블리 계정 서버는', '답글을 잇기 위해 질문과 답변을 암호화해 한 시간 보관해요. 개인 공간의 자료와 AI 작업 기록은 따로 남아요.'],
+    ['양쪽 조직의 보관 정책과 권한에 따라', '비공개 대화도 내보내기 대상이 될 수 있어요.'],
+    ['무료 슬랙은', '수락할 때 체험이나 요금제 변경이 필요할 수 있어요. 리브가 결제하거나 요금제를 바꾸지 않아요.'],
+  ] as const,
   livA: '제품팀이 말한 출시일은 금요일인데, 공지에는 목요일로 적혀 있어요. 두 일정을 비교해 드릴게요.', app: '앱',
   roomName: 'liv-7f3a92c1', roomWho: '나와 리브의 대화 예시',
   makeT: '리브가 채널을 만들고 있어요', makeS: '잠시만 기다려 주세요.',
@@ -275,7 +275,9 @@ export function personalPanel(o: {
   const btn = (cls: string, text: string, onclick: () => void, act: string): HTMLButtonElement => {
     const b = el('button', { class: cls, type: 'button', 'data-act': act, text, onclick }) as HTMLButtonElement; b.disabled = busy; return b;
   };
-  const oks = (rows: readonly string[]): HTMLElement => el('ul', { class: 'cnh-psn-ok' }, ...rows.map((t) => el('li', {}, svg('', CHECK), el('span', { text: t })))) as HTMLElement;
+  const oks = (rows: readonly (readonly [string, string])[]): HTMLElement =>
+    el('ul', { class: 'cnh-psn-ok' }, ...rows.map(([who, detail]) =>
+      el('li', {}, svg('', CHECK), el('span', {}, el('strong', { text: who }), ' ' + detail)))) as HTMLElement;
   const errLine = (): HTMLElement | null => (err || note ? el('p', { class: 'cnh-sg-err', role: 'alert', text: err || note }) as HTMLElement : null);
   const stage = (h: string, art: HTMLElement | null, ...rest: Array<HTMLElement | null>): HTMLElement =>
     el('div', { class: 'cnh-sg ds3 cnh-psn-sg' }, el('h3', { class: 'cnh-tlh-do', text: h }), art, ...rest.filter((x): x is HTMLElement => !!x)) as HTMLElement;
@@ -348,6 +350,24 @@ export function personalPanel(o: {
     block.append(el('div', { class: 'cnh-sg-acts' }, previous, save));
     return block;
   }
+  function accept(): HTMLElement {
+    // 슬랙 웹의 '내 활동'이 보이지 않는 기기에서도 메일이나 외부 연결 메뉴로 수락할 수 있다.
+    const activity = view.direct && /^T[A-Z0-9]{7,}$/.test(view.invitedTeam ?? '')
+      ? el('a', { class: 'cnh-sg-go cnh-psn-activity', 'data-act': 'activity',
+          href: 'https://app.slack.com/client/' + view.invitedTeam + '/activity-inbox',
+          target: '_blank', rel: 'noopener noreferrer', text: '슬랙에서 내 활동 열기' }) as HTMLElement : null;
+    const check = btn(activity ? 'cnh-psn-link' : 'cnh-sg-go', C.getGo, () => void run('code'), 'code');
+    const help = el('details', { class: 'cnh-psn-help' },
+      el('summary', { text: '초대가 보이지 않아요' }),
+      el('p', { text: '초대 메일을 열거나 컴퓨터에서 회사 슬랙의 홈에 있는 디렉터리에서 외부를 선택해 보세요. 외부 연결 메뉴가 따로 보이면 그곳에서 확인할 수 있어요.' }),
+      el('p', { text: '휴대폰에서는 슬랙 앱의 프로필 사진을 누르고 슬랙 커넥트 초대를 확인해 주세요.' })) as HTMLElement;
+    return stage(channelName() ? `슬랙 ‘내 활동’에서 ${channelName()} 초대를 수락하세요` : C.getH, play(inviteDemo(channelName())), errLine(),
+      view.inviteUncertain ? el('p', { class: 'cnh-sg-err', role: 'alert', text: '초대 전송을 확인하지 못했어요. 슬랙과 메일에 초대가 도착했다면 수락해 주세요. 초대가 없을 때만 ‘초대 다시 받기’를 눌러 주세요.' }) as HTMLElement : null,
+      el('p', { class: 'cnh-sg-ns', text: C.getNs }) as HTMLElement, help,
+      el('div', { class: 'cnh-sg-acts' }, activity ?? check) as HTMLElement,
+      el('div', { class: 'cnh-psn-links' }, activity ? check : null,
+        btn('cnh-psn-link', C.getOut, () => leave(), 'out'), btn('cnh-psn-link', C.getAgain, () => void cut(true), 'cut'), stopReading()) as HTMLElement);
+  }
   function right(s: Screen): HTMLElement {
     if (s === 'pick') return el('div', { class: 'cnh-tpick cnh-psn-pick' }, el('h3', { class: 'cnh-tpick-h', text: C.pickH }), el('p', { class: 'cnh-tpick-p', text: C.pickP }),
       oks(C.pickOk),
@@ -372,10 +392,7 @@ export function personalPanel(o: {
       btn('cnh-prev', view.channelStep ? '채널 다시 고르기' : C.prev, () => {
         if (view.channelStep) { choosing = true; query = ''; void run('findRooms'); } else { repick = true; paint(); }
       }, 'prev'), btn('cnh-sg-go', C.askGo, () => void run('invite'), 'invite')) as HTMLElement, stopReading());
-    if (s === 'accept') return stage(channelName() ? `슬랙 ‘내 활동’에서 ${channelName()} 초대를 수락하세요` : C.getH, play(inviteDemo(channelName())), errLine(),
-      view.inviteUncertain ? el('p', { class: 'cnh-sg-err', role: 'alert', text: '초대 전송을 확인하지 못했어요. 슬랙과 메일에 초대가 도착했다면 수락해 주세요. 초대가 없을 때만 ‘초대 다시 받기’를 눌러 주세요.' }) as HTMLElement : null,
-      el('p', { class: 'cnh-sg-ns', text: C.getNs }) as HTMLElement, el('div', { class: 'cnh-sg-acts' }, btn('cnh-sg-go', C.getGo, () => void run('code'), 'code')) as HTMLElement,
-      el('div', { class: 'cnh-psn-links' }, btn('cnh-psn-link', C.getOut, () => leave(), 'out'), btn('cnh-psn-link', C.getAgain, () => void cut(true), 'cut'), stopReading()) as HTMLElement);
+    if (s === 'accept') return accept();
     if (s === 'code') {
       const ok = codeOk();
       const val = el('code', { class: 'cnh-psn-code', text: code, 'data-old': ok ? null : 'true' }) as HTMLElement;
@@ -441,7 +458,7 @@ export function personalPanel(o: {
   let intro = false;
   function paint(): void {
     const s: Screen = intro && screen() === 'pick' ? 'intro' : screen();
-    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.sourceCount, view.direct, view.inviteUncertain, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
+    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.invitedTeam, view.sourceCount, view.direct, view.inviteUncertain, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
     if (key === shown && live()) return;
     //  같은 장에서 단추만 잠글 때는 다시 그리지 않는다 — 움직이는 그림이 처음부터 다시 돌지 않게.
     if (live() && busy && shown.startsWith(s + '|')) { sheet.querySelectorAll('button').forEach((b) => { (b as HTMLButtonElement).disabled = b !== shut; }); shown = ''; return; }
