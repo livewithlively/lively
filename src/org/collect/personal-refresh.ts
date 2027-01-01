@@ -65,9 +65,9 @@ export function replyPlan(
     return u.app === "slack" && guards.get(u.id) === false && r &&
       r.ref === u.ref && r.instance === u.instance && r.kind === u.kind;
   });
-  // 과거 구간을 따라가는 중이면 그 구간의 완료를 지금까지의 확인으로 간주하지 않는다.
-  const units = pickUnitsForRun(permitted, {now, app:"slack", provider:request.provider, personalSlack:true})
-    .filter(u => u.until === null);
+  const units = pickUnitsForRun(permitted, {
+    now, app:"slack", provider:request.provider, personalSlack:true, currentOnly:true,
+  });
   for (const u of units) {
     u.noLinks = true;
     const next = permitted.find(r => r.id === u.id)?.next_at;

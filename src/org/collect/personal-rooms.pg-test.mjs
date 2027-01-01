@@ -223,6 +223,11 @@ try {
   assert.doesNotMatch(immediate.prompt,/G000002|C000003|C000004|D000005|C000006/);
   const behind = assigned.map(u=>({...u,cursor:{ts:String(Math.floor(now/1000)-8*86400)+".000000",span:86400}}));
   assert.equal(replyPlan(clicked,target,behind,guards,now),null,"지난주 구간의 완료를 오늘까지 확인한 것으로 보지 않는다");
+  const candidates = Array.from({length:7}, (_,i)=>({
+    ...(i<6?behind:assigned).find(u=>u.id===1), id:i+1,ref:"C10000"+i,ready:true,
+  }));
+  const many = replyPlan(request,candidates,candidates,new Map(candidates.map(u=>[u.id,false])),now);
+  assert.deepEqual(many?.units.map(u=>u.id),[7],"지난 구간만 볼 수 있는 여섯 곳이 일곱 번째 채널을 가리지 않는다");
   assert.equal(replyPlan(clicked,target,assigned,new Map(),now),null);
   assert.equal(replyPlan(clicked,target,assigned,new Map([[1,true]]),now),null);
   assert.equal(replyPlan(clicked,target.map(r=>({...r,ready:false})),assigned,guards,now),null);
