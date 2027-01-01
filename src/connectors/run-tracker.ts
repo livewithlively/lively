@@ -216,7 +216,7 @@ export async function appendRunLog(runId: number, text: string, o: { onlyRunning
 // 별도 실행 환경을 쓸 수 없을 때 수집이 한꺼번에 게이트웨이의 메모리를 쓴다.
 // 2 GiB에서 수집 12개로 질문과 로그인이 중단됐다. 테넌트별로 나누면 동시에 다시 몰린다.
 const gatewaySyncSlots = new WorkSlots("수집");
-async function reserveGatewaySync(trigger?: "cron" | "manual") {
+async function reserveGatewaySync(trigger: "cron" | "manual") {
   if (!managedMode()) return;
   // 수동 요청은 오래 붙잡지 않는다. 예약 수집은 앞서 시작한 짧은 작업이 끝날 때까지 기다린다.
   const waitMs = trigger === "manual" ? 1_000 : 75_000;
@@ -288,9 +288,10 @@ export async function startConnectorRun(
     note = `[tracker] 게이트웨이 자식으로 실행 — 판을 세우지 못했다(${viaUnit.why}). 게이트웨이 교대에 끊길 수 있습니다.`;
   }
   // DB 연결이나 잠금을 쥔 채 기다리지 않는다. 자리를 얻은 뒤 같은 수집이 이미 도는지 다시 확인한다.
-  const release = await reserveGatewaySync(opts.trigger);
+  const trigger = opts.trigger ?? "cron";
+  const release = await reserveGatewaySync(trigger);
   try {
-    if (release && opts.trigger === "cron" && opts.collectorId) {
+    if (release && trigger === "cron" && opts.collectorId) {
       const configured = await itemsPool.query(
         "SELECT 1 FROM org_collector WHERE id=$1 AND preset_key=$2 AND enabled", [opts.collectorId, system]);
       if (!configured.rowCount)

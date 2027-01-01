@@ -51,7 +51,7 @@ try {
   await Promise.all(runs.filter((r) => !r.alreadyRunning).map((r) => r.done));
   // 한 프로세스에서 여러 예약 수집이 몰려도 공용 게이트웨이는 대화에 쓸 메모리를 남겨야 한다.
   // PostgreSQL과 부모의 자식 실행·종료 추적은 실제 경로로, 외부 앱을 읽는 자식만 짧은 로컬 작업으로 대신한다.
-  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { mkdtemp, mkdir, writeFile, readFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { randomUUID } = await import("node:crypto");
@@ -59,34 +59,73 @@ try {
   const header = process.env.LIVELY_TENANT_HEADER_SECRET;
   try {
     await mkdir(join(temp, "dist/connectors"), { recursive: true });
-    await writeFile(join(temp, "dist/connectors/run-sync.js"), "setTimeout(() => process.exit(0), 280)");
+    await writeFile(join(temp, "dist/connectors/run-sync.js"), `
+      const fs = require("node:fs");
+      fs.appendFileSync("activity", "+");
+      setTimeout(() => { fs.appendFileSync("activity", "-"); process.exit(0); }, 350);`);
     process.chdir(temp);
     process.env.LIVELY_TENANT_HEADER_SECRET = randomUUID();
-    let active = 0, peak = 0;
     const results = await Promise.allSettled(Array.from({length: 9}, async (_, index) => {
       const run = await tracker.startConnectorRun("local" + index, {trigger:"cron",startedBy:TAG});
       if (run.alreadyRunning) throw Error("서로 다른 동기화가 합쳐졌습니다.");
-      peak = Math.max(peak, ++active);
-      try { return (await run.done).ok; } finally { active--; }
+      return (await run.done).ok;
     }));
     chk("R4 예약 수집 아홉 건을 빠짐없이 마쳤다",
       results.every(r=>r.status==="fulfilled" && r.value), String(results.find(r=>r.status==="rejected")?.reason?.name));
-    chk("R5 공용 서버에서 직접 도는 수집은 한 번에 최대 세 건이다", peak === 3, "peak=" + peak);
+    const activity = await readFile(join(temp, "activity"), "utf8");
+    let active = 0, peak = 0;
+    for (const step of activity) {
+      active += step === "+" ? 1 : -1;
+      peak = Math.max(peak, active);
+    }
+    chk("R5 공용 서버에서 직접 도는 수집은 한 번에 최대 세 건이다",
+      activity.length === 18 && active === 0 && peak === 3, "activity=" + activity);
 
     // 긴 수집으로 세 자리를 채워도 수동 요청은 곧 돌아오며, 대기 중 사라진 수집기는 시작하지 않는다.
-    await writeFile(join(temp, "dist/connectors/run-sync.js"), "setTimeout(() => process.exit(0), 1900)");
+    await writeFile(join(temp, "dist/connectors/run-sync.js"), `
+      const fs = require("node:fs");
+      setInterval(() => { if (fs.existsSync("resume")) process.exit(0); }, 20);
+      setTimeout(() => process.exit(1), 10000);`);
+    const { mock } = await import("node:test");
+    const { WorkSlots } = await import(`${DIST}/util/work-slots.js`);
+    const key = TAG + randomUUID();
+    const collector = (await itemsPool.query(
+      "INSERT INTO org_collector(key,preset_key,instance_key,enabled) VALUES($1,'local',$1,true) RETURNING id", [key])).rows[0];
+
     const blockers = await Promise.all([0,1,2].map(n =>
       tracker.startConnectorRun("busy"+n, {trigger:"cron",startedBy:TAG})));
-    const pending = await Promise.allSettled([
-      tracker.startConnectorRun("manual", {trigger:"manual",startedBy:TAG}),
-      tracker.startConnectorRun("removed", {trigger:"cron",startedBy:TAG,collectorId:-1}),
-    ]);
-    await Promise.all([...blockers.map(r=>r.done), ...pending.map(x=>x.status==="fulfilled"?x.value.done:null)]);
-    const extra = await itemsPool.query("SELECT count(*)::int AS n FROM connector_run WHERE started_by=$1 AND system IN ('manual','removed')",[TAG]);
-    chk("R6 대기 기한을 넘긴 수동 수집은 자리 부족으로 응답한다",
-      pending[0].status==="rejected" && pending[0].reason instanceof tracker.RunCapacityError);
-    chk("R7 자리를 기다린 동안 없어진 수집기는 실행하지 않으며 두 요청 모두 실행 기록을 만들지 않는다",
-      pending[1].status==="rejected" && pending[1].reason.status===409 && extra.rows[0].n===0);
+    const originalTake = WorkSlots.prototype.take;
+    let entered;
+    const queued = new Promise(resolve => { entered = resolve; });
+    const observed = mock.method(WorkSlots.prototype, "take", function (...args) {
+      const result = originalTake.apply(this, args);
+      entered(true);
+      return result;
+    });
+    try {
+      const waiting = Promise.allSettled([tracker.startConnectorRun("local", {
+        trigger:"cron", startedBy:TAG, collectorId:Number(collector.id),
+      })]);
+      const sawQueue = await Promise.race([queued, waiting.then(() => false)]);
+      observed.mock.restore();
+      await itemsPool.query("UPDATE org_collector SET enabled=false WHERE id=$1", [collector.id]);
+      const [manual] = await Promise.allSettled([tracker.startConnectorRun("manual", { trigger:"manual", startedBy:TAG })]);
+      await writeFile(join(temp, "resume"), "");
+      const [scheduled] = await waiting;
+      const late = [manual,scheduled].filter(r=>r.status==="fulfilled").map(r=>r.value.done);
+      await Promise.all(late);
+      const extra = await itemsPool.query(
+        "SELECT count(*)::int AS n FROM connector_run WHERE started_by=$1 AND (system='manual' OR collector_id=$2)", [TAG,collector.id]);
+      chk("R6 대기 기한을 넘긴 수동 수집은 자리 부족으로 응답한다",
+        manual.status==="rejected" && manual.reason instanceof tracker.RunCapacityError);
+      chk("R7 대기 중 중지한 수집기는 시작하지 않으며 두 요청 모두 실행 기록을 만들지 않는다",
+        sawQueue && scheduled.status==="rejected" && scheduled.reason.status===409 && extra.rows[0].n===0);
+    } finally {
+      mock.restoreAll();
+      await writeFile(join(temp, "resume"), "");
+      await Promise.allSettled(blockers.map(r=>r.done));
+      await itemsPool.query("DELETE FROM org_collector WHERE id=$1 AND key=$2", [collector.id,key]);
+    }
 
   } finally {
     process.chdir(original);
