@@ -133,6 +133,15 @@ test("개인용 슬랙을 다 읽는 데 걸린 시간 때문에 다음 5분 확
   }
   const slow = nextCheck({ ...run, personalStartSec: NOW - 257 });
   assert.ok(slow.nextSec >= run.nowSec + 60);
+  const extra = { ...run, personalStartSec: NOW };
+  assert.equal(nextCheck({...extra,previousCheckSec:NOW+128}).nextSec, NOW+128, "질문 직후에도 기존 차례를 유지한다");
+  assert.equal(nextCheck({...extra,previousCheckSec:NOW+15}).nextSec, NOW+70);
+  assert.deepEqual(nextCheck({...extra,previousCheckSec:NOW-5}),done);
+  assert.deepEqual(nextCheck({...extra,previousCheckSec:NOW+800}),done);
+  for (const outcome of ["blocked","incomplete"] as const) {
+    const failed = {...extra, outcome};
+    assert.deepEqual(nextCheck({...failed,previousCheckSec:NOW+125}), nextCheck(failed));
+  }
 });
 
 test("N5 못 다 읽음 + 줄였지만 더 못 줄임(stuck) → 물러서기 · 실패 수 + 1", () => {

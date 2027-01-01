@@ -411,10 +411,21 @@ async function readConfig(): Promise<ConfigRow | undefined> {
   )).rows[0];
 }
 const changedEvidence = "답을 보내기 전에 근거가 된 대화가 바뀌었거나 더는 읽을 수 없어요. 최신 내용으로 다시 물어봐 주세요.";
-async function respond(member: string, job: NonNullable<State["job"]>, scope: string | null) {
+async function respond(member: string, job: NonNullable<State["job"]>, link: ConfigRow) {
+  const { personal_liv_scope_id: scope, personal_liv_provider: provider } = link;
+  const refresh = async () => {
+    if (!scope || (provider !== "claude" && provider !== "chatgpt")) return "unconfirmed";
+    const { refreshForReply } = await import("./reply-read.js");
+    return refreshForReply(memberUser(member),
+      { member, provider, scope, channel: job.channel, sources: job.sources }, selectionCount(link))
+      .catch(() => "unconfirmed");
+  };
   // 발송만 거절된 답도 지금 읽을 수 있는 근거와 대조한다. 규칙이나 단추 작업은 되풀이하지 않는다.
   if (job.sources) {
     const sources = job.sources;
+    if (sources.length && job.prepared === undefined && await refresh() === "unconfirmed") {
+      return { text: "제안 이후에 바뀐 내용이 있는지 확인하지 못해 작업을 멈췄어요. 제안한 지 한 시간 안에는 같은 단추를 다시 누를 수 있어요.", retryable:true };
+    }
     return finishProposal({ ...job, sources },
       () => evidence(member, job.channel, 0, { proposal: sources }, undefined, job.sender),
       (prompt, rows) => answer(member, prompt, job.sender, job.channel, { evidence: rows, originals:sources, scope }));
@@ -428,7 +439,14 @@ async function respond(member: string, job: NonNullable<State["job"]>, scope: st
   }
   const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;
   const change = ruleCommand(job.question, saved?.personal_liv_rule ?? saved?.personal_liv_saved_rule);
-  if (!change) return answer(member, job.question, job.sender, job.channel, { history: job.history, scope });
+  if (!change) {
+    const status = await refresh();
+    const result = await answer(member, job.question, job.sender, job.channel, { history: job.history, scope });
+    if (status === "unconfirmed" && result.text !== changedEvidence) {
+      result.text = "선택한 채널의 새 글을 모두 확인하지 못해, 지금까지 가져온 대화를 기준으로 답해요.\n\n" + result.text;
+    }
+    return result;
+  }
   if (change.error) return change.error;
   if (change.show) {
     const cfg = await readConfig();
@@ -523,7 +541,7 @@ export async function personalTick() {
         }
         return;
       }
-      const reply = await respond(member, job, link.personal_liv_scope_id)
+      const reply = await respond(member, job, link)
         .then(result => typeof result === "string" ? { text: result } : result)
         .catch(error => {
           // 원문 확인 자체가 실패하면 저장한 답을 덮지 않는다. 잠시 뒤 근거 확인부터 이어간다.

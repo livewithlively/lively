@@ -201,6 +201,62 @@ try {
     UPDATE source SET lifecycle='removed' WHERE id=107;
     UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시","author_external_id":"UAPPROVED"}' WHERE id=109;
   `);
+  const { replyRooms, confirmReplyRead } = await import(moduleUrl("org/collect/personal-refresh"));
+  const request = {member:"me",provider:"chatgpt",scope:(await cfg()).personal_liv_scope_id, channel:"CAPPROVED"};
+  const clicked = {...request, sources:[101]};
+  const idsNow = async input => (await replyRooms(conn,input)).map(x=>x.id).sort();
+  assert.deepEqual(await idsNow(request),[1,2]);
+  assert.deepEqual(await idsNow(clicked),[1]);
+  for (const diff of [
+    {member:"other"}, {provider:"claude"}, {scope:originalScope}, {channel:"COTHER"},
+    {sources:[]}, {sources:[101,102]}, {sources:[103]}, {sources:[104]}, {sources:[101,999]},
+  ]) assert.deepEqual(await idsNow({...request,...diff}),[],JSON.stringify(diff));
+  const { replyPlan } = await import(moduleUrl("org/collect/personal-refresh"));
+  const now = Date.now();
+  const assigned = (await rooms()).map(u=>({...u,from_collector:false,next_at:new Date(now+144000).toISOString()}));
+  const guards = new Map(assigned.map(u => [u.id, false]));
+  const target = await replyRooms(conn,clicked);
+  const immediate = replyPlan(clicked,target,assigned,guards,now);
+  assert.deepEqual(immediate.units.map(u=>[u.id,u.noLinks,!!u.proof]),[[1,true,false]]);
+  assert.deepEqual(immediate.links,[]);
+  assert.equal(immediate.units[0].previousCheckSec, Math.floor(now/1000)+144);
+  assert.doesNotMatch(immediate.prompt,/G000002|C000003|C000004|D000005|C000006/);
+  assert.equal(replyPlan(clicked,target,assigned,new Map(),now),null);
+  assert.equal(replyPlan(clicked,target,assigned,new Map([[1,true]]),now),null);
+  assert.equal(replyPlan(clicked,target.map(r=>({...r,ready:false})),assigned,guards,now),null);
+  assert.equal(replyPlan(clicked,target,assigned.map(u=>({...u,instance:"T02"})),guards,now),null);
+  assert.deepEqual(replyPlan(request,await replyRooms(conn,request),assigned,guards,now).units.map(u=>u.id).sort(),[1,2]);
+  const room = {id:1,ref:"C000001",app:"slack",instance:"T01",kind:"channel",noLinks:true};
+  assert.equal(await confirmReplyRead(conn,clicked,[room]),true);
+  for(const diff of [{ref:"C000003"},{instance:"T02"},{app:"gmail"},{kind:"private_channel"},{proof:true},{noLinks:false}])
+    assert.equal(await confirmReplyRead(conn,clicked,[{...room,...diff}]),false);
+  await query("BEGIN");
+  await query("UPDATE collect_unit SET next_at=now()+interval '120 seconds',sched='{ \"why\": \"interval\" }' WHERE id=1");
+  assert.equal((await replyRooms(conn,clicked))[0].ready,true);
+  await query("UPDATE collect_unit SET sched='{ \"why\": \"retry\" }' WHERE id=1");
+  assert.equal((await replyRooms(conn,clicked))[0].ready,false);
+  await query("UPDATE collect_unit SET sched='{ \"why\": \"interval\", \"lease\":{} }' WHERE id=1");
+  assert.equal((await replyRooms(conn,clicked))[0].ready,false);
+  assert.equal(await confirmReplyRead(conn,clicked,[room]),true,"시작 직전에는 자기 실행이 잡은 예약이 있다");
+  await query("ROLLBACK");
+  for (const sql of [
+    "UPDATE org_runtime_config SET personal_liv_scope_id=gen_random_uuid()",
+    "UPDATE org_runtime_config SET personal_liv_sources='{2}'",
+    "UPDATE org_runtime_config SET visibility_axes='{ \"source\":false }'",
+    "UPDATE collect_unit SET name='liv-abcdef01' WHERE id=1",
+    "UPDATE collect_unit SET state='excluded' WHERE id=1",
+    "UPDATE collect_unit SET visibility='all' WHERE id=1",
+    "UPDATE collect_unit_member SET ai=false WHERE unit_id=1",
+    "UPDATE collect_unit_member SET seen_via='{claude}' WHERE unit_id=1",
+    "UPDATE collect_unit_source SET audience=false WHERE source_id=101",
+    "INSERT INTO org_member(id) VALUES('another-person')",
+  ]) {
+    await query("BEGIN");
+    await query(sql);
+    assert.equal(await confirmReplyRead(conn,clicked,[room]),false,sql);
+    await query("ROLLBACK");
+  }
+  console.log("PASS pre-reply refresh confines source channels and rechecks membership and consent before launch");
   const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort((a,b)=>a-b);
   assert.deepEqual(await evidence(),[101,109]);
   assert.deepEqual(await evidence([101,102,103,104,105,106,107,108,109]),[101,109]);

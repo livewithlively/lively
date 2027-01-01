@@ -145,6 +145,7 @@ export type ReadOutcome = "complete" | "incomplete" | "unread" | "blocked";
 export interface NextCheckInput {
   /** 개인용 슬랙을 직접 확인하기 시작한 시각(초). */
   personalStartSec?: number;
+  previousCheckSec?: number;
   nowSec: number;
   intervalSec: number;
   outcome: ReadOutcome;
@@ -163,6 +164,7 @@ export type NextWhy = "interval" | "catchup" | "retry";
 /** 저장 단계가 단위 하나에 대해 넘기는 «이번 판에 어떻게 읽었나» — collect-plan.readNoteOf 가 만든다. */
 export interface ReadNote {
   personalStartSec?: number;
+  previousCheckSec?: number;
   outcome: ReadOutcome;
   behind?: boolean;
   shrunk?: boolean;
@@ -195,7 +197,11 @@ export function nextCheck(i: NextCheckInput): { nextSec: number; fails: number; 
     // 건너뛴다. 개인용 직접 수집은 시작 시각을 쓰고, 서버가 확인하는 5초 간격만큼 여유를 둔다.
     const start = i.personalStartSec;
     if (interval === 300 && start != null && Number.isSafeInteger(start) && start > 0 && start <= now && now - start < interval) {
-      return { nextSec: Math.max(now + 60, start + interval - 5), fails: 0, why: "interval" };
+      const next = Math.max(now + 60, start + interval - 5);
+      // 한 번 더 확인한 시점 때문에 원래 차례를 건너뛰지 않는다. 막 끝났다면 곧바로 다시 읽지 않는다.
+      const prior = i.previousCheckSec;
+      const before = prior != null && Number.isSafeInteger(prior) && prior > start ? Math.max(now + 60, prior) : next;
+      return { nextSec: Math.min(before, next), fails: 0, why: "interval" };
     }
     return { nextSec: now + interval, fails: 0, why: "interval" };
   }

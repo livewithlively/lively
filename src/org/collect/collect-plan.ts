@@ -150,6 +150,8 @@ export function listingPrompt(app: string, channelsOnly = false): string {
 export interface PlannedUnit {
   /** 개인용에서 동의한 채널 밖의 링크를 열거나 다음 읽기에 예약하지 않는다. */
   noLinks?: true;
+  /** 질문이나 단추로 한 번 더 읽을 때에도 이미 예정된 확인 시각을 늦추지 않는다. */
+  previousCheckSec?: number;
   id: number; app: string; instance: string; ref: string; kind: string; connector: string;
   /** 이번에 읽기 시작할 곳 — 슬랙 ts(«1786345368.603919») · 지메일 epoch 초 · 노션은 null. */
   since: string | null;

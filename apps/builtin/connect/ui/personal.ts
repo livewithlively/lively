@@ -350,7 +350,7 @@ export function personalPanel(o: {
     block.append(el('h3', { class:'cnh-tlh-do', text:'어느 채널을 가져올까요?' }),
       el('p', { class:'cnh-psn-detail', text:(changing ? '선택에서 뺀 채널은 리브가 더 읽지 않아요. 이미 저장한 글과 따로 설정한 가져오기는 남아요. ' : '') +
         '처음 가져오는 채널은 보통 최근 14일간 동료가 쓴 글까지 내 개인 공간에 저장해요. ' +
-        (info?.direct ? '새로 고른 채널은 약 5분마다 확인해요. 사용량 제한이 있으면 늦어질 수 있어요.' : '새 글은 대화 빈도에 따라 주기적으로 확인해요. AI 구독 사용량이 소모돼요.') }),
+        (info?.direct ? '약 5분마다 최대 6개 채널씩 확인해요. 질문하거나 제안 단추를 누르면 한 번 더 읽어요. 사용량에 따라 늦어질 수 있어요.' : '새 글은 대화 빈도에 따라 주기적으로 확인해요. AI 구독 사용량이 소모돼요.') }),
       search, list, el('div', { class: 'cnh-psn-links' }, refresh, settings));
     if (err) block.append(errLine()!);
     block.append(el('div', { class: 'cnh-sg-acts' }, previous, save));
