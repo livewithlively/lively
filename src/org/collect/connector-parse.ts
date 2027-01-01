@@ -249,8 +249,23 @@ export function parseSlackThread(cap: Capture): {
     const author = slackAuthor(from ? from.trim().replace(/^From:\s*/, "") : "");
     return slackBlock({ ...author, at: time ? time.trim().replace(/^Time:\s*/, "") : null }, lines);
   };
+  const pag = isRec(cap.json) && typeof cap.json.pagination_info === "string" ? cap.json.pagination_info : "";
+  const cursor = /use cursor:\s*`([^`]+)`/i.exec(pag)?.[1] ?? null;
+  const end = !cursor && /no more (messages|replies)/i.test(pag);
   const [beforeReplies, ...afterSplit] = text.split(/^=== THREAD REPLIES\b.*===[ \t]*$/m);
-  const parentChunk = beforeReplies.split(/^=== THREAD PARENT MESSAGE ===[ \t]*$/m)[1] ?? "";
+  let parentChunk = beforeReplies.split(/^=== THREAD PARENT MESSAGE ===[ \t]*$/m)[1] ?? "";
+  // 답글이 없을 때만 인용문 밖에 붙는 안내다. 실제 응답에는 messsages라는 오탈자도 있다.
+  // 사용자가 같은 문구를 쓴 경우와 구분하려고 본문 전체가 인용된 형식인지 확인한다.
+  if (end && !str(cap.input.cursor) && !afterSplit.length) {
+    const notice = /\r?\n\r?\nNo thread mes{2,3}ages(?:\r?\n)?$/.exec(parentChunk);
+    if (notice) {
+      const content = parentChunk.slice(0, notice.index);
+      const lines = content.split(/\r?\n/);
+      const ts = lines.findIndex(line => /^Message TS:/.test(line.trim()));
+      if (ts >= 0 && ts + 1 < lines.length && lines.slice(ts + 1).every(line => /^>(?: |$)/.test(line)))
+        parentChunk = content;
+    }
+  }
   const parent = parentChunk ? blockOf(parentChunk) : null;
   const replies: SlackMsg[] = [];
   //  이어 읽은 쪽(cursor)은 부모·«THREAD REPLIES» 머리 없이 답글만 올 수 있다 — 그때는 글 전체에서 답글을 찾는다.
@@ -266,9 +281,6 @@ export function parseSlackThread(cap: Capture): {
     const m = blockOf(chunk);
     if (m) replies.push(m);
   }
-  const pag = isRec(cap.json) && typeof cap.json.pagination_info === "string" ? cap.json.pagination_info : "";
-  const cursor = /use cursor:\s*`([^`]+)`/i.exec(pag)?.[1] ?? null;
-  const end = !cursor && /no more (messages|replies)/i.test(pag);
   return {
     channelId: channelId && /^[CDG][A-Z0-9]{6,}$/.test(channelId) ? channelId : null, parent, replies, more: !!cursor, end, cursor,
     //  부모 머리가 있고 쪽 안내가 분명할 때만 증거가 된다(«스레드를 끝까지 읽었다»).

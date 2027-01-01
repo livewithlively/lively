@@ -277,6 +277,38 @@ await t("A1f 표시한 답글 수와 각 쪽에서 확인한 답글을 대조하
   assert.equal(ok.items[0].body,"부모");
 });
 
+await t("A1g 답글 없는 두 원문도 정기 수집과 제안 단추를 눌러 다시 읽을 때 본문이 같다", async () => {
+  const posts: Array<[string, string]> = [
+    [P1, "> 교육 확정은 목요일 오전 11시\n> *다음을 사용하여 보냄* <@U0AAAAAAA2>"],
+    [P2, "> 예약한 안내는 수요일 오후 3시"],
+  ];
+  const plan = (again: boolean) => collect([{ ...SLACK, until: null, noLinks: true,
+    ...(again ? { originals: posts.map(([ts]) => ({ thread: ts, ts })) } : {}) }]);
+  for (const provider of ["chatgpt", "claude"] as const) {
+    const read = (again: boolean, edit = false) => play(provider, {
+      slack_read_channel: () => channelPage(CH, again ? [] : posts),
+      slack_search_public: () => searchPage(CH, []),
+      slack_read_thread: a => {
+        const [ts, body] = posts.find(([id]) => a.message_ts === id)!;
+        const text = edit && ts === P1 ? body.replace("11시", "10시") : body;
+        return { messages: ["Channel: #general (" + CH + ")", "", "=== THREAD PARENT MESSAGE ===",
+          "From: Kim <kim@example.com> (U0AAAAAAA1)", "Time: x", "Message TS: " + ts, text,
+          "", "No thread messsages", ""].join("\n"), pagination_info: "There are no more messages in this thread.\n" };
+      },
+    }, { plan: plan(again) });
+    const before = (await read(false)).unit(1);
+    const after = (await read(true)).unit(1);
+    assert.equal(after.originalsConfirmed, true);
+    const compare = (items: typeof before.items) => items.map(i =>
+      [i.provenance.external_id, i.container_name, i.body, i.actor?.external_id]).sort();
+    assert.equal(before.items.length, 2);
+    assert.deepEqual(compare(after.items), compare(before.items));
+    const changed = (await read(true, true)).unit(1);
+    assert.equal(changed.originalsConfirmed, true);
+    assert.equal(changed.items.find(i => i.fields?.ts === P1)?.body, posts[0][1].replace("11시", "10시"));
+  }
+});
+
 await t("A2 끝이 «지금» 이고 검색이 없는 단위 — latest 없음 · 검색 없음 · 비공개는 비공개 검색(before 없음)", async () => {
   const open = { ...PLAIN, until: null };
   const a = await play("claude", { slack_read_channel: () => channelPage(CH, []) }, { plan: collect([open]) });

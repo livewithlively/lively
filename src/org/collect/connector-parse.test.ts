@@ -175,6 +175,29 @@ t("S5 스레드 읽기 — 부모 + 답글 · 채널은 도구 입력에서 · �
   assert.equal(r.replies[1].email, null);
   assert.equal(parseSlackThread(cap("slack_read_thread", { messages: TH_TEXT }, { channel_id: "nope" })).channelId, null);
 });
+t("S5b 답글 없는 스레드 맨 끝의 커넥터 표시만 빼고 사용자의 글과 실제 답글은 그대로 둔다", () => {
+  const head = ["Channel: #general (C0AAAAAAA1)", "", "=== THREAD PARENT MESSAGE ===",
+    "From: Kim (U0AAAAAAA1)", "Time: x", "Message TS: 1787193938.792269"].join("\n") + "\n";
+  const parse = (text: string, pagination_info = "There are no more messages in this thread.\n") =>
+    parseSlackThread(cap("slack_read_thread", { messages: head + text, pagination_info },
+      { channel_id: "C0AAAAAAA1", message_ts: "1787193938.792269" }));
+  for (const footer of ["No thread messsages", "No thread messages"]) {
+    const body = "> " + footer + "\n> 내용\n> " + footer;
+    const full = body + "\n\n" + footer + "\n";
+    assert.equal(parse(full).parent?.body, body);
+    assert.equal(parse(body).parent?.body, body);
+    assert.equal(parse("글\n\n" + footer).parent?.body, "글\n\n" + footer);
+    const plain = "앞 문장\n> 사용자가 한 줄만 인용\n\n" + footer;
+    assert.equal(parse(plain).parent?.body, plain);
+    assert.equal(parse(full + "다음 글").parent?.body, full + "다음 글");
+    assert.equal(parse(full, "Use cursor: `next`").parent?.body, full.trimEnd());
+    const withReply = parse(full + "=== THREAD REPLIES (1 total) ===\n--- Reply 1 of 1 ---\n" +
+      "From: Kim (U0AAAAAAA1)\nTime: y\nMessage TS: 1787194200.111111\n" + full);
+    assert.equal(withReply.parent?.body, full.trimEnd());
+    assert.equal(withReply.replies[0].body, full.trimEnd());
+  }
+});
+
 t("S6 RawItem — 좌표 `채널:ts`(connectors/slack.ts 와 같다) · 답글의 parent · 시각 = ts · 제목 = 첫 줄 · fields", () => {
   const [kim] = parseSlackChannelMessages(chCap()).messages;
   const it = slackItem(kim, { instance: "T0TEAM", channel: "C0AAAAAAA1", channelName: "general" });
