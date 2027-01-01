@@ -46,6 +46,28 @@ const oldRows = async () => (await rows(`SELECT 1 FROM org_agent_account WHERE a
 const given = async (k = AG) => (await store.assignedRows({ agentKey: k })).map((r) => r.id);
 
 const T = {
+  async "개인용 슬랙 질문과 선제 알림은 본인이 고른 AI만 쓰고 로그인 만료 때 다른 사람이나 공용 계정을 쓰지 않는다"() {
+    const w = make();
+    await w.port.assign(AG, login("u2"), "u2");
+    await share("u3",0);
+    const tested=[];
+    for (const provider of ["anthropic","openai"]) {
+      const owner="u1", personalLiv={member:owner,channel:"CQA",provider};
+      for (const scan of [false,true]) {
+        const request=scan
+          ? {actor:{system:"lively",kind:"automation",standing:"unknown",assurance:"none",memberId:null,externalId:"agent:"+AG},
+              trigger:"event",createdBy:owner,appId:null,personalLiv}
+          : {...said(U1_MATCHED),trigger:"manual",personalLiv};
+        const pick=async()=> (await w.judge(request,{builtin:false})).use;
+        const chosen=await pick();
+        w.out.add(provider+":"+owner);
+        const expired=await pick();
+        w.out.delete(provider+":"+owner);
+        tested.push({chosen,expired,provider});
+      }
+    }
+    return [tested.every(({chosen,expired,provider})=>chosen?.kind==="member" && chosen.provider===provider && chosen.memberId==="u1" && expired===null),tested];
+  },
   // ── 차례 ──
   async "A1 요청한 사람의 계정 → 할당된 계정 → 워크스페이스 계정 → API 키. 넘긴 까닭이 기록에 남는다"() {
     const w = make(); await w.port.assign(AG, login("u2"), "u2"); await share("u3", 0); const got = [];

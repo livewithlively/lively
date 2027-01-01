@@ -308,6 +308,7 @@ async function answer(
   throw Error("answer");
 }
 
+export { evidence as personalEvidence };
 async function evidence(member: string, channel: string, cursor: number, ids?: number[], question?: string) {
   const { sourceVisWhere } = await import("../v6/source-store.js");
   const words = question?.slice(0, 500).match(/[가-힣A-Za-z0-9]{2,40}/g)?.slice(0, 10)
@@ -325,11 +326,12 @@ async function evidence(member: string, channel: string, cursor: number, ids?: n
           AND rc.personal_liv_source_provider=rc.personal_liv_provider AND rc.personal_liv_provider=ANY(m.seen_via)
           AND u.app='slack' AND u.route='member_ai' AND u.kind IN ('channel','private_channel')
           AND u.state='active' AND u.visibility='me' AND u.owner_member=$3
+          AND s.external_instance=u.instance AND split_part(s.external_id,':',1)=u.ref
+          AND coalesce(s.fields->>'container_ref',u.ref)=u.ref
           AND coalesce(rc.visibility_axes->>'source','true')<>'false'
           AND m.verified_at IS NOT NULL AND m.ai AND u.ref<>$1 AND coalesce(u.name,'') !~* '^#?liv-[a-f0-9]{8}$'
       )
-      AND split_part(s.external_id,':',1)<>$1
-      AND coalesce(s.fields->>'container_name','') !~ '^#?liv-[a-f0-9]{8}$'
+      AND coalesce(s.fields->>'container_name','') !~* '^#?liv-[a-f0-9]{8}$'
       AND length(trim(s.body_md))>0 AND s.body_md !~ 'LIV-[a-f0-9]{20}'
       AND coalesce(s.fields->>'author_is_bot','false') <> 'true'`;
   const cols = `s.id, coalesce(nullif(s.fields->>'container_name',''),split_part(s.external_id,':',1)) AS room,

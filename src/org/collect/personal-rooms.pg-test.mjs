@@ -67,7 +67,7 @@ stub("capabilities/delivery/managed-cp",{
 stub("log",{logger:{warn:unused}});
 const {commitRooms}=await import(moduleUrl("org/collect/personal-room-store"));
 const {roomChoices}=await import(moduleUrl("org/collect/personal-scope"));
-const {loadUnits}=await import(moduleUrl("org/collect/unit-store"));
+const {loadUnits,storeUnitItems}=await import(moduleUrl("org/collect/unit-store"));
 await conn.connect();
 try {
   await query(`
@@ -153,7 +153,7 @@ try {
   assert.equal(changes.length,3);
   console.log("PASS disconnect stops only newly enabled rooms and retains prior settings");
   //  실제 화면이 주고받는 차례대로 실행한다. 외부 AI와 계정 서버만 대역으로 둔다.
-  const {personalAction}=await import(moduleUrl("terminal/personal-liv"));
+  const {personalAction,personalEvidence}=await import(moduleUrl("terminal/personal-liv"));
   const act=(action,more={})=>personalAction("me",{action,provider:"chatgpt",consent:true,...more});
   assert.equal((await personalAction("other",{action:"status"})).on,false);
   assert.equal((await act("prepare")).provider,"chatgpt");
@@ -181,6 +181,35 @@ try {
   assert.equal((await act("status")).phase,"active");
   assert.equal((await cfg()).personal_liv_channel,"CAPPROVED");
   console.log("PASS provider, listing, consent, first collect, invite and confirmation via personalAction");
+  // 선택 내역과 실제 원문에 표시된 회사·채널이 모두 같을 때만 질문과 제안의 근거로 쓴다.
+  stub("v6/source-store",{sourceVisWhere: async() => "s.id<>108"});
+  await query(`
+    ALTER TABLE source ADD COLUMN external_id text, ADD COLUMN external_instance text DEFAULT 'T01',
+      ADD COLUMN fields jsonb DEFAULT '{}', ADD COLUMN lifecycle text DEFAULT 'active',
+      ADD COLUMN occurred_at timestamptz DEFAULT now(), ADD COLUMN updated_at timestamptz DEFAULT now(),
+      ADD COLUMN body_md text DEFAULT '홍보는 이번 금요일이에요.';
+    INSERT INTO source(id,external_system,external_id) SELECT n,'slack','C000001:'||n FROM generate_series(101,109) n;
+    INSERT INTO collect_unit_source SELECT 1,n,true FROM generate_series(101,109) n;
+    UPDATE source SET external_instance='T02' WHERE id=102;
+    UPDATE source SET external_id='C000003:103' WHERE id=103;
+    UPDATE source SET fields='{"container_ref":"C000003"}' WHERE id=104;
+    UPDATE source SET fields='{"author_is_bot":true}' WHERE id=105;
+    UPDATE source SET fields='{"container_name":"liv-12ab34cd"}' WHERE id=106;
+    UPDATE source SET lifecycle='removed' WHERE id=107;
+    UPDATE source SET fields='{"container_ref":"C000001","container_name":"출시"}' WHERE id=109;
+  `);
+  const evidence = async (...args) => (await personalEvidence("me", "CAPPROVED", 0, ...args)).map(r=>r.id).sort();
+  assert.deepEqual(await evidence(),[101,109]);
+  assert.deepEqual(await evidence([101,102,103,104,105,106,107,108,109]),[101,109]);
+  assert.deepEqual(await evidence(undefined,"홍보"),[101,109]);
+  console.log("PASS owner, channel, organization, source metadata, visibility and active version agree");
+  const late=async (unitId,ref,provider="chatgpt")=>storeUnitItems(unitId,
+    [{provenance:{external_id:ref+":123.456"},container_ref:ref,body:"변경 뒤 도착한 글"}],
+    {member:"me",personalProvider:provider});
+  assert.equal((await late(1,"C000001","claude")).refused,1);
+  await query("UPDATE collect_unit_member SET verified_at=NULL WHERE unit_id=1");
+  assert.equal((await late(1,"C000001")).refused,1);
+  await query("UPDATE collect_unit_member SET verified_at=now() WHERE unit_id=1");
   const startEdit=await act("findRooms");
   assert.equal(startEdit.listing?.phase,"checking");
   for (let i=0;i<65;i++){
@@ -204,7 +233,9 @@ try {
   assert.deepEqual((await cfg()).personal_liv_added,[2]);
   assert.equal(calls.filter(c=>c==="invite").length,1);
   assert.ok((await act("selectRooms",update)).error);
-  console.log("PASS change consent on active channel, retain rules, reject stale save and never reinvite");
+  assert.deepEqual(await evidence(),[]);
+  assert.equal((await late(1,"C000001")).refused,1);
+  console.log("PASS change consent on active channel, reject late reads and stale saves, retain rules, never reinvite");
   offline=true;
   const stopped=await act("disconnect");
   assert.equal(stopped.phase,"blocked");
@@ -217,6 +248,9 @@ try {
   }
   assert.equal((await act("disconnect")).phase,"idle");
   assert.equal((await act("status")).phase,"idle");
+  assert.equal((await late(2,"G000002")).refused,1);
+  // 3번은 사용자가 원래 쓰던 다른 연결이 있어 active인 상태다. 해제한 리브의 읽기는 받지 않는다.
+  assert.equal((await late(3,"C000003")).refused,1);
   console.log("PASS disconnect without network stops local reads and old links cannot reactivate");
 } finally {
   await conn.end();

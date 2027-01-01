@@ -269,11 +269,15 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
     try {
       let refused = 0;
       if (markRead && h.items.length) {
-        const r = await storeUnitItems(u.id, h.items, { member, directProvider: direct ? provider : undefined });
+        const personal = u.app === "slack" && u.noLinks === true;
+        const r = await storeUnitItems(u.id, h.items, {
+          member, directProvider: direct ? provider : undefined,
+          personalProvider: personal ? provider : undefined,
+        });
         if (u.app === "slack" && r.inserted > 0) {
           void import("../../terminal/personal-liv.js").then(m => m.personalTick()).catch(() => undefined);
         }
-        refused = direct ? r.refused : 0;
+        refused = direct || personal ? r.refused : 0;
         row.stored = r.stored; row.inserted = r.inserted; row.conflicts = r.conflicts; row.failed = r.failed;
         stored += r.stored; inserted += r.inserted; failed += r.failed;
       }

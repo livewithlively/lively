@@ -4112,6 +4112,23 @@ async function PAGE_MAIN() {
     const recovery=!!pnSheet()?.innerText.includes("로그인이 끝나지 않았어요");
     srv=base();return {recorded,at,again,recovery};
   });
+  await step("pn14",async()=>{
+    const open=async more=>{
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"active",channelName:"liv-0000abcd",
+        channel:"C12345678",slackTeam:"T98765432",...more},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      return pnSheet()?.querySelector('a[data-act="go"]');
+    };
+    const go=await open({});
+    const href=go?.href,label=go?.textContent;
+    const privateLink=go?.rel.includes("noreferrer")&&go.target==="_blank";
+    const fallback=!!pnSheet()?.innerText.includes("liv-0000abcd");
+    const first=/먼저.*알려/.test(pnSheet()?.innerText)&&/단추/.test(pnSheet()?.innerText)&&/알림 설정/.test(pnSheet()?.innerText);
+    const wrong=!!(await open({slackTeam:"T00000000&channel=C99999999"}));
+    const waiting=!!(await open({phase:"waiting"}));
+    const absent=!!(await open({channel:undefined}));
+    srv=base();return {href,label,privateLink,fallback,first,wrong,waiting,absent};
+  });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
     let clicks = 0;
@@ -4839,6 +4856,7 @@ t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 
   assert.ok(r.beforeButtons, "동의하기 전에 공유 범위를 확인할 수 있다");
   assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
   assert.match(r.sharing, /활동 로그에서 앱 이름과 설치한 사람의 이름, 이메일, 설치 시각/);
+  assert.match(r.visibility, /계정 서버.*질문과 답변.*암호화.*한 시간/);
   assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
 });
 t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
@@ -4871,6 +4889,9 @@ t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 �
 });
 t("PN13 웹에서 로그인 도중 창을 새로 열어도 승인용 코드를 자동으로 다시 요청하지 않는다",()=>{
   assert.deepEqual(got("pn13"),{recorded:true,at:"pick",again:0,recovery:true},JSON.stringify(got("pn13")));
+});
+t("PN14 수락한 회사 슬랙의 리브 채널만 열고, 초대 중이거나 주소를 확인하지 못하면 링크를 주지 않는다",()=>{
+  assert.deepEqual(got("pn14"),{href:"https://slack.com/app_redirect?channel=C12345678&team=T98765432",label:"슬랙에서 리브 열기",privateLink:true,fallback:true,first:true,wrong:false,waiting:false,absent:false},JSON.stringify(got("pn14")));
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });
