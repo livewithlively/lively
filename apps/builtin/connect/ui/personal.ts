@@ -18,6 +18,7 @@ export interface PersonalView {
   code?: string;
   error?: string;
   inviteReason?: string;
+  inviteUncertain?: boolean;
   channelName?: string;
   channel?: string;
   slackTeam?: string;
@@ -86,10 +87,10 @@ const C = {
   endK: '연결을 마쳤어요', endT: '리브가 슬랙에서 먼저 알려드려요',
   endS: (name?: string) => `내가 도울 일이나 팀이 놓친 일을 찾으면 ${name ? '비공개 채널 ' + name : '초대를 수락한 비공개 채널'}에 알려드려요. 제안 아래 단추를 누르면 결과를 답글로 받아요. 궁금한 점이나 ‘알림 설정 일정이 바뀌면 알려줘’처럼 원하는 조건도 적어 보세요.`,
   endGo: '시작하기', endRole: '나와 일하는 AI 동료',
-  failT: '초대를 보내지 못했어요', failS: '잠시 뒤 다시 시도해 주세요. 초대 메일이 이미 와 있으면 그 메일에서 수락해도 돼요.', failGo: '다시 시도하기',
+  failT: '초대를 보내지 못했어요', failS: '슬랙 초대가 완료되지 않았어요. 받는 계정을 확인하고 다시 시도해 주세요.', failGo: '다시 시도하기',
   offT: '지금은 초대를 보낼 수 없어요', offS: '라이블리의 슬랙 초대 기능이 아직 켜지지 않았어요. 가져온 슬랙 대화는 라이블리에서 바로 쓸 수 있어요.', offGo: '다시 확인하기',
   stopT: '리브와의 대화를 멈췄어요', stopS: '채널에 있는 사람이나 소속이 처음과 달라져서, 내 자료가 다른 사람에게 보이지 않게 멈췄어요. 연결을 풀고 새 초대를 받아 주세요.', stopGo: '연결을 풀고 새로 시작하기',
-  out: '라이블리로 가기', cut: '연결 해제',
+  out: '라이블리로 가기', cut: '연결 해제', stopReading: '자료 가져오기 중단',
   newT: '초대를 새로 받을까요?', newL: ['지금 받은 초대와 개인용 리브의 자료 수집을 중단해요. 채널을 다시 고르고 동의하면 새 초대를 보내요.'], newGo: '새로 받기',
   cutT: '리브와의 연결을 풀까요?', cutL: ['리브가 답변과 알림을 멈춰요. 개인용 리브에서 새로 켠 채널은 더 가져오지 않아요. 기존 슬랙 채널, 이미 저장한 자료, 따로 연결한 앱은 그대로 남아요.'], cutGo: '연결 해제', cutBack: '그대로 두기',
   err: '연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
@@ -137,12 +138,12 @@ export function personalRow(name: string, state: 'done' | 'turn' | 'doing' | 'wa
     el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: name })), el('span', { class: 'cnh-plan-st', text: C.step[state] })) as HTMLElement;
 }
 /** 가운데 한 장 — 리브 · 큰 글 · 한 줄 · 단추. 막힌 까닭을 말할 때는 시무룩한 리브가 선다. */
-export function personalCard(o: { sad?: boolean; t: string; s: string; go: string; onGo: () => void; skip?: string; onSkip?: () => void; err?: string }): HTMLElement {
+export function personalCard(o: { sad?: boolean; t: string; s: string; go: string; onGo: () => void; skip?: string; onSkip?: () => void; extra?: HTMLElement | null; err?: string }): HTMLElement {
   const face = o.sad ? el('span', { class: 'cnh-liv cnh-tneed-liv', 'aria-hidden': 'true' }, el('img', { src: 'media/liv-sad.webp', alt: '', draggable: 'false' })) as HTMLElement : livFace('cnh-tneed-liv');
   return el('div', { class: 'cnh-tend cnh-tneed' }, face, el('h3', { class: 'cnh-tend-t', text: o.t }), el('p', { class: 'cnh-tend-s', text: o.s }),
     o.err ? el('p', { class: 'cnh-sg-err', role: 'alert', text: o.err }) : null,
     el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'go', text: o.go, onclick: () => o.onGo() }),
-    o.skip ? el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'skip', text: o.skip, onclick: () => o.onSkip?.() }) : null) as HTMLElement;
+    o.skip ? el('button', { class: 'cnh-tend-skip', type: 'button', 'data-act': 'skip', text: o.skip, onclick: () => o.onSkip?.() }) : null, o.extra ?? null) as HTMLElement;
 }
 
 export interface PersonalPanel {
@@ -264,6 +265,9 @@ export function personalPanel(o: {
     leaving = true;
     void o.finish(close).finally(() => { leaving = false; });
   }
+  // 채널 수집 동의는 초대 전에 받는다. 초대 실패나 대기 중에도 취소할 수 있어야 한다.
+  const stopReading = () => view.sourceCount
+    ? btn('cnh-psn-link', C.stopReading, () => void cut(), 'stopReading') : null;
   async function cut(again = false): Promise<void> {
     if (await confirmDialog({ title: again ? C.newT : C.cutT, lines: [...(again ? C.newL : C.cutL)], confirmText: again ? C.newGo : C.cutGo, cancelText: C.cutBack, primary: 'cancel' }) && live()) void run('disconnect');
   }
@@ -355,7 +359,7 @@ export function personalPanel(o: {
       })),
       errLine(),
       el('div', { class: 'cnh-psn-links' }, repick && view.provider ? btn('cnh-prev', C.prev, () => { repick = false; paint(); }, 'prev') : !managed ? btn('cnh-prev', C.prev, () => { intro = true; paint(); }, 'prev') : null,
-        btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'))) as HTMLElement;
+        btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'), stopReading())) as HTMLElement;
     if (s === 'rooms') return roomPicker();
     if (s === 'ask') return stage(C.askH, null, oks(C.askOk(mail(), view.receiver?.label ? view.receiver.label + (view.receiver.viaEmail ? ' (슬랙 이메일)' : '') : undefined)),
       view.identifyUrl && /^https:\/\/[^/]+\/auth\/slack\?liv-receiver=1$/.test(view.identifyUrl)
@@ -367,9 +371,11 @@ export function personalPanel(o: {
       errLine(), el('div', { class: 'cnh-sg-acts' },
       btn('cnh-prev', view.channelStep ? '채널 다시 고르기' : C.prev, () => {
         if (view.channelStep) { choosing = true; query = ''; void run('findRooms'); } else { repick = true; paint(); }
-      }, 'prev'), btn('cnh-sg-go', C.askGo, () => void run('invite'), 'invite')) as HTMLElement);
-    if (s === 'accept') return stage(channelName() ? `슬랙 ‘내 활동’에서 ${channelName()} 초대를 수락하세요` : C.getH, play(inviteDemo(channelName())), errLine(), el('p', { class: 'cnh-sg-ns', text: C.getNs }) as HTMLElement, el('div', { class: 'cnh-sg-acts' }, btn('cnh-sg-go', C.getGo, () => void run('code'), 'code')) as HTMLElement,
-      el('div', { class: 'cnh-psn-links' }, btn('cnh-psn-link', C.getOut, () => leave(), 'out'), btn('cnh-psn-link', C.getAgain, () => void cut(true), 'cut')) as HTMLElement);
+      }, 'prev'), btn('cnh-sg-go', C.askGo, () => void run('invite'), 'invite')) as HTMLElement, stopReading());
+    if (s === 'accept') return stage(channelName() ? `슬랙 ‘내 활동’에서 ${channelName()} 초대를 수락하세요` : C.getH, play(inviteDemo(channelName())), errLine(),
+      view.inviteUncertain ? el('p', { class: 'cnh-sg-err', role: 'alert', text: '초대 전송을 확인하지 못했어요. 슬랙과 메일에 초대가 도착했다면 수락해 주세요. 초대가 없을 때만 ‘초대 다시 받기’를 눌러 주세요.' }) as HTMLElement : null,
+      el('p', { class: 'cnh-sg-ns', text: C.getNs }) as HTMLElement, el('div', { class: 'cnh-sg-acts' }, btn('cnh-sg-go', C.getGo, () => void run('code'), 'code')) as HTMLElement,
+      el('div', { class: 'cnh-psn-links' }, btn('cnh-psn-link', C.getOut, () => leave(), 'out'), btn('cnh-psn-link', C.getAgain, () => void cut(true), 'cut'), stopReading()) as HTMLElement);
     if (s === 'code') {
       const ok = codeOk();
       const val = el('code', { class: 'cnh-psn-code', text: code, 'data-old': ok ? null : 'true' }) as HTMLElement;
@@ -381,7 +387,7 @@ export function personalPanel(o: {
         el('p', { class: 'cnh-sg-ns', role: 'status', text: ok ? C.codeNs : C.codeOld }) as HTMLElement,
         el('div', { class: 'cnh-psn-links' }, btn('cnh-prev', C.prev, () => { code = ''; paint(); }, 'prev'), ok ? btn('cnh-psn-link', C.codeNew, () => void run('code'), 'new') : null) as HTMLElement);
     }
-    return el('div', { class: 'cnh-sg ds3 cnh-psn-sg cnh-psn-wait', role: 'status' }, livWave(), el('b', { text: s === 'check' ? C.checkT : C.makeT })) as HTMLElement;
+    return el('div', { class: 'cnh-sg ds3 cnh-psn-sg cnh-psn-wait', role: 'status' }, livWave(), el('b', { text: s === 'check' ? C.checkT : C.makeT }), errLine(), stopReading()) as HTMLElement;
   }
   function left(s: Screen): HTMLElement {
     const ai = s === 'making' || s === 'check';
@@ -405,10 +411,11 @@ export function personalPanel(o: {
     return 'https://slack.com/app_redirect?channel=' + view.channel + '&team=' + view.slackTeam;
   }
   function full(s: Screen): HTMLElement {
+    const exit = { skip: C.out, onSkip: leave, extra: stopReading() };
     if (s === 'failed') return personalCard({ sad: true, t: C.failT, s: view.inviteReason || C.failS, go: C.failGo, onGo: () => {
       if (view.identifyUrl) { view.phase = 'idle'; paint(); } else void run('invite');
-    }, skip: managed ? C.cut : C.out, onSkip: () => (managed ? void cut() : leave()), err });
-    if (s === 'off') return personalCard({ sad: true, t: C.offT, s: C.offS, go: C.offGo, onGo: () => void run('status'), skip: C.out, onSkip: leave, err });
+    }, ...(managed && !view.sourceCount ? { skip: C.cut, onSkip: () => void cut() } : exit), err });
+    if (s === 'off') return personalCard({ sad: true, t: C.offT, s: C.offS, go: C.offGo, onGo: () => void run('status'), ...exit, err });
     if (s === 'stopped') {
       const t = view.stopFailed ? '연결을 해제하지 못했어요' : view.needsDisconnect ? '자료 가져오기와 답변을 멈췄어요' : C.stopT;
       const body = view.stopFailed ? '아직 연결이 남아 있어요.' : view.needsDisconnect
@@ -434,7 +441,7 @@ export function personalPanel(o: {
   let intro = false;
   function paint(): void {
     const s: Screen = intro && screen() === 'pick' ? 'intro' : screen();
-    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.sourceCount, view.direct, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
+    const key = [s, busy, err, note, repick, choosing, view.listing?.review, view.listing?.phase, view.listing?.error, managed, code, s === 'code' && !codeOk(), view.email, view.channelName, view.channel, view.slackTeam, view.sourceCount, view.direct, view.inviteUncertain, view.receiver?.id, view.needsDisconnect, view.stopFailed, picked].join('|');
     if (key === shown && live()) return;
     //  같은 장에서 단추만 잠글 때는 다시 그리지 않는다 — 움직이는 그림이 처음부터 다시 돌지 않게.
     if (live() && busy && shown.startsWith(s + '|')) { sheet.querySelectorAll('button').forEach((b) => { (b as HTMLButtonElement).disabled = b !== shut; }); shown = ''; return; }

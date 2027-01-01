@@ -234,7 +234,9 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!req.reply && !req.handed && b.brief.delivery?.groupKey) at.conversationKey=b.brief.delivery.groupKey;
     const { availability: can, expired } = await d.account({ agentKey, requester, target: b.target });
     if (!can.available) tellStop(requester, !!(req.reply || req.handed), { agentKey, title: b.brief.title, stop: can, expired });
-    if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
+    if (!can.available) return { status: "refused", code: "account_unavailable",
+      message: [can.message, can.fix?.text].filter(Boolean).join(" "),
+      ...(requester.personalLiv ? { accountIssue: can.code } : {}) };
     const from = { installationId: at.installationId, eventId: req.eventId };
     const signalClosed = Symbol("signalClosed");
     try {

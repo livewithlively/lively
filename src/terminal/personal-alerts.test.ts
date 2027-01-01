@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
 
+test("사용량·로그인 문제는 선택한 계정의 대처 방법만 안내하고 원래 오류는 보여 주지 않는다", async () => {
+  const { personalFailure } = await import("./personal-failure.js");
+  const bad = { message:"내부 예시 데이터", body:{code:"account_unavailable",accountIssue:"limit_reached"} };
+  const limited = personalFailure(bad,"chatgpt",true);
+  assert.match(limited.text,/ChatGPT.*사용 한도/);
+  assert.match(limited.text,/같은 단추/);
+  assert.equal(limited.retryable,true);
+  const login = personalFailure({body:{code:"login_required"}},"claude",false);
+  assert.match(login.text,/Claude.*로그인/);
+  assert.doesNotMatch(login.text,/단추/);
+  assert.equal(login.retryable,false);
+  for (const e of [null,undefined,new Error(bad.message),bad,{body:{code:bad.message}}])
+    assert.doesNotMatch(personalFailure(e,"claude",true).text,/내부 예시 데이터|account_unavailable/);
+});
+
 test("명령 전체가 일치해야 내 알림이 바뀐다", () => {
   assert.deepEqual(ruleCommand("알림 켜기"), { rule: defaultRule });
   assert.deepEqual(ruleCommand("알림 설정   담당자가 없으면 알려줘"), { rule: "담당자가 없으면 알려줘" });
@@ -60,6 +75,9 @@ test("인용과 결과에 든 연락처·인증 번호와 채널 호출을 가�
 
 test("미처리 대화는 24건씩 넘기고 그 뒤의 정정과 취소도 먼저 확인한다", () => {
   const rows = Array.from({length:31}, (_,i)=>({id:40+i,body:"확인",at:"오늘",room:"제품"}));
+  const proposal = (ids: number[]) => JSON.stringify({issue:"이전 일",next:"점검",sources:ids});
+  assert.equal(readSuggestion(proposal([66]),rows,40,64),null);
+  assert.deepEqual(readSuggestion(proposal([59,66]),rows,40,64)?.ids,[59,66]);
   assert.equal(alertWindow(rows,40),64);
   assert.equal(alertWindow([...rows].reverse(),40),64);
   assert.equal(alertWindow([...rows,...rows],40),64);

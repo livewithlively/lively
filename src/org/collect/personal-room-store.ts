@@ -53,7 +53,7 @@ export async function commitRooms(member: string, consent: Consent | null): Prom
         `UPDATE org_runtime_config SET personal_liv_sources=$1,personal_liv_added=$2,personal_liv_source_provider=$3,
            personal_liv_cursor=CASE WHEN cardinality(personal_liv_sources)>0 AND personal_liv_source_provider=$3
              THEN personal_liv_cursor ELSE coalesce((SELECT max(id) FROM source WHERE external_system='slack'),0) END,
-           personal_liv_checked=NULL
+           personal_liv_checked=NULL,personal_liv_scope_id=gen_random_uuid()
          WHERE id=1`, [ids, [...added].filter(id => ids.includes(id)), consent.provider]);
       // 직접 연결일 때만 5분으로 정한다. 이미 켜져 있던 채널은 본인이 정한 주기를 유지한다.
       await dataStores.brain(client).query(
@@ -67,7 +67,7 @@ export async function commitRooms(member: string, consent: Consent | null): Prom
     } else {
       await dataStores.agents(client).query(`UPDATE org_runtime_config SET personal_liv_member=NULL,personal_liv_channel=NULL,
         personal_liv_provider=NULL,personal_liv_rule=NULL,personal_liv_saved_rule=NULL,personal_liv_cursor=0,
-        personal_liv_checked=NULL,personal_liv_sources='{}',personal_liv_added='{}',personal_liv_source_provider=NULL WHERE id=1`);
+        personal_liv_checked=NULL,personal_liv_scope_id=NULL,personal_liv_sources='{}',personal_liv_added='{}',personal_liv_source_provider=NULL WHERE id=1`);
     }
     // 예전부터 다른 연결로 읽던 채널과 기존 기록은 그대로 둔다.
     if (stop.length) await dataStores.brain(client).query(

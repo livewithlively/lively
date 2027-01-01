@@ -194,8 +194,9 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
         i.dutyId || !(await livePerson(liv.member)) ||
         !(await itemsPool.query(
           `SELECT 1 FROM org_runtime_config WHERE id=1 AND personal_liv_member=$1
-           AND personal_liv_channel=$2 AND personal_liv_provider=$3`,
-          [liv.member, liv.channel, liv.provider === "openai" ? "chatgpt" : "claude"])).rowCount)
+           AND personal_liv_channel=$2 AND personal_liv_provider=$3
+           AND personal_liv_scope_id IS NOT DISTINCT FROM $4::uuid`,
+          [liv.member, liv.channel, liv.provider === "openai" ? "chatgpt" : "claude", liv.scopeId ?? null])).rowCount)
       return no("policy_denied", "개인용 리브 연결을 다시 확인해 주세요.");
   }
   const modelIssue = workModelIssue(work);

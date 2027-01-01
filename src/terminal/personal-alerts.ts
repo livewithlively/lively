@@ -94,7 +94,7 @@ export function alertPrompt(cursor: number, rule: string, previous: number[], th
 }
 
 /** 모델이 낸 번호를 원문과 대조하고 새 글이 근거에 들어간 경우만 허용한다. */
-export function readSuggestion(text: string, rows: Evidence[], cursor: number) {
+export function readSuggestion(text: string, rows: Evidence[], cursor: number, through = Number.MAX_SAFE_INTEGER) {
   let data: { kind?: unknown; issue?: unknown; next?: unknown; sources?: unknown };
   try {
     data = JSON.parse(suggestionBody(text));
@@ -109,7 +109,7 @@ export function readSuggestion(text: string, rows: Evidence[], cursor: number) {
   if (!kind || !data.sources.every(n => Number.isSafeInteger(n) && n > 0)) return null;
   const ids = [...new Set(data.sources)];
   const sources = rows.filter(row => ids.includes(row.id));
-  if (sources.length !== ids.length || !sources.some(row => row.id > cursor)) return null;
+  if (sources.length !== ids.length || !sources.some(row => row.id > cursor && row.id <= through)) return null;
   const quotes = sources.map(row =>
     `• ${row.room.slice(0, 55)} · ${row.at.slice(0, 16)}  “${row.body.replace(/\s+/g, " ").slice(0, 100)}”`);
   return {

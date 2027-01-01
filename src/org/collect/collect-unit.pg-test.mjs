@@ -965,6 +965,33 @@ try {
       await setSwitch(sw?.v ?? null);
     }
   }
+  // 개인용에 고른 채널과 그 전에 별도 동의로 켜진 채널을 서로 다른 실행에서 읽는다.
+  // 목록에만 있는 채널에는 어느 실행에서도 접근하지 않는다.
+  {
+    const { withTenant } = await import(`${DIST}/org/tenant-context.js`);
+    const { planCollectUnits } = await import(`${DIST}/terminal/collect-run.js`);
+    const run = () => withTenant({id:"ca55d284-7001-4a25-b510-c88ea9fa58f3",slug:"qa"},
+      () => planCollectUnits(A,{provider:"claude",app:"slack",scheduled:true,preview:true}));
+    const [personal,separate,listed] = ["C71080001","C71080002","C71080003"];
+    await listing(A,[personal,separate,listed],{app:"slack",connector:"Slack",instance:TEAM_SLACK});
+    const ids=await Promise.all([personal,separate].map(async ref=>(await unitBy(ref,"slack",TEAM_SLACK)).id));
+    const prior=(await itemsPool.query("SELECT personal_liv_sources,personal_liv_source_provider,personal_liv_member,personal_liv_provider FROM org_runtime_config WHERE id=1")).rows[0];
+    const link=(set,p,m,ai)=>itemsPool.query("UPDATE org_runtime_config SET personal_liv_sources=$1,personal_liv_source_provider=$2,personal_liv_member=$3,personal_liv_provider=$4 WHERE id=1",[set,p,m,ai]);
+    try {
+      await itemsPool.query("UPDATE collect_unit SET state='active',visibility='me',owner_member=$1,next_at=now()-interval '2 hours',read_at=CASE WHEN id=$3 THEN now()-interval '3 hours' END WHERE id=ANY($2::int[])",[A,ids,ids[1]]);
+      await link([ids[0]],"claude",A,"claude");
+      const first=await run();
+      chk("N7 개인용 슬랙은 그 채널만 따로 읽고 링크를 열지 않는다",
+        first.units.some(u=>u.ref===personal && u.noLinks) && !first.units.some(u=>u.ref===separate||u.ref===listed)
+        && !first.links.length);
+      await itemsPool.query("UPDATE collect_unit SET read_at=now(),next_at=now()+interval '1 day' WHERE id=$1",[ids[0]]);
+      const next=await run();
+      chk("N8 이미 켜 둔 독립 수집은 다음 차례에 계속되고 확인만 한 채널은 어느 쪽에도 들어가지 않는다",
+        next.units.some(u=>u.ref===separate && !u.noLinks) && !next.units.some(u=>u.ref===personal||u.ref===listed));
+    } finally {
+      await link(prior.personal_liv_sources,prior.personal_liv_source_provider,prior.personal_liv_member,prior.personal_liv_provider);
+    }
+  }
 } catch (e) {
   bad("예외", e?.stack ?? String(e));
 } finally {

@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { HttpError } from "../http-error.js";
+import { personalFailure } from "./personal-failure.js";
 import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { forgetRoomReview, roomProgress, saveRooms } from "./personal-rooms.js";
 import { itemsPool } from "../db/client.js";
@@ -28,7 +30,7 @@ type State = {
   direct?: boolean;
   previous?: number[][];
   job?: {
-    claim: string; question: string; sender: string; channel: string;
+    claim: string; question: string; sender: string; channel: string; prepared?: string; retryable?: boolean;
     history?: { question: string; answer: string }[];
     sources?: number[];
     kind?: string;
@@ -157,6 +159,9 @@ export async function personalAction(
     chatgpt: await linked("chatgpt"),
   };
   const current = await readConfig();
+  if (action === "prepare" && selectionCount(current) && current?.personal_liv_source_provider !== provider)
+    return { ...state, connected, provider: current?.personal_liv_source_provider, sourceCount:selectionCount(current),
+      error:"다른 AI로 바꾸려면 먼저 ‘자료 가져오기 중단’을 누르고 새로 연결해 주세요." };
   const beforeLink = ["idle","unavailable","failed"].includes(state.phase ?? "") && !current?.personal_liv_member;
   if (action === "findRooms" || action === "roomStatus" || action === "selectRooms") {
     const common = { ...state, connected, provider, channelStep:true, sourceCount:selectionCount(current), selected:selectionCount(current) ? current?.personal_liv_sources : [] };
@@ -195,7 +200,7 @@ export async function personalAction(
       [provider],
     );
   }
-  if (result.phase === "waiting" && (action === "code" || (action === "invite" && result.direct)))
+  if (result.phase === "waiting" && !current?.personal_liv_member && (action === "code" || result.direct))
     await beginLink(member, null);
   if (result.phase === "active" && result.channel) {
     await beginLink(member, result.channel);
@@ -218,10 +223,11 @@ async function answer(
     history?: { question: string; answer: string }[];
     evidence?: Evidence[];
     scan?: boolean;
-  } = {},
+    scope: string | null;
+  },
 ) {
   const link = await readConfig();
-  if (link?.personal_liv_member !== member || link.personal_liv_channel !== channel ||
+  if (link?.personal_liv_member !== member || link.personal_liv_channel !== channel || link.personal_liv_scope_id !== options.scope ||
       (link.personal_liv_provider !== "claude" && link.personal_liv_provider !== "chatgpt"))
     throw Error("personal_liv_link");
   // 개인용은 본인이 고른 채널만 대상으로 한다. 다른 채널에서 유래한 검색 결과도 섞지 않는다.
@@ -259,7 +265,7 @@ async function answer(
         })),
       ],
       who: {
-        personalLiv: { member, channel, provider: link.personal_liv_provider === "chatgpt" ? "openai" : "anthropic" },
+        personalLiv: { member, channel, scopeId: options.scope, provider: link.personal_liv_provider === "chatgpt" ? "openai" : "anthropic" },
         actor: options.scan ? {
           kind: "automation", system: "lively", memberId: null, standing: "unknown",
           assurance: "none", externalId: "agent:" + agentKey,
@@ -304,10 +310,17 @@ async function answer(
       }
       return options.scan ? row.result.text : privateText(row.result.text);
     }
-    if (!row || !["queued", "running"].includes(row.status)) break;
+    if (!row || !["queued", "running"].includes(row.status)) {
+      if (row?.status === "failed") {
+        const ref = await deps.store.aiRunAgentRun(run.id);
+        const reason = ref == null ? null : (await deps.agentWork.look(ref))?.errorCode;
+        throw new HttpError(503, "답변을 마치지 못했습니다.", { body:{code:reason} });
+      }
+      throw new HttpError(503, "답변이 중단됐습니다.", { body:{code:row?.status} });
+    }
     await pause(2000);
   }
-  throw Error("answer");
+  throw new HttpError(504, "답변 대기 시간이 지났습니다.", { body:{code:"timeout"} });
 }
 
 export { evidence as personalEvidence };
@@ -359,13 +372,15 @@ async function evidence(member: string, channel: string, cursor: number, ids?: n
     body: privateText(r.body), at: r.at, author: r.author ? privateText(r.author) : undefined, revision: r.revision }));
 }
 
-type ConfigRow = { personal_liv_member: string; personal_liv_sources: number[]; personal_liv_source_provider: string | null; personal_liv_provider: string | null; personal_liv_channel: string | null; personal_liv_rule: string | null; personal_liv_saved_rule: string | null; personal_liv_cursor: number | string };
+type ConfigRow = { personal_liv_scope_id: string | null; personal_liv_member: string; personal_liv_sources: number[]; personal_liv_source_provider: string | null; personal_liv_provider: string | null; personal_liv_channel: string | null; personal_liv_rule: string | null; personal_liv_saved_rule: string | null; personal_liv_cursor: number | string };
 async function readConfig(): Promise<ConfigRow | undefined> {
   return (await itemsPool.query(
-    "SELECT personal_liv_member,personal_liv_sources,personal_liv_source_provider,personal_liv_rule,personal_liv_saved_rule,personal_liv_cursor,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1",
+    "SELECT personal_liv_scope_id,personal_liv_member,personal_liv_sources,personal_liv_source_provider,personal_liv_rule,personal_liv_saved_rule,personal_liv_cursor,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1",
   )).rows[0];
 }
-async function respond(member: string, job: NonNullable<State["job"]>) {
+async function respond(member: string, job: NonNullable<State["job"]>, scope: string | null) {
+  // 슬랙의 명시적 거절로 답글만 재전송한다. 이미 적용한 규칙이나 단추 작업은 실행하지 않는다.
+  if (job.prepared) return job.prepared;
   if (job.sources) {
     const rows = await evidence(member, job.channel, 0, job.sources, undefined, job.sender);
     const kind = deliverable(job.kind);
@@ -373,11 +388,11 @@ async function respond(member: string, job: NonNullable<State["job"]>) {
       return "제안 이후 대화가 바뀌었거나 더는 읽을 수 없어 작업을 멈췄어요. 최신 내용으로 다시 요청해 주세요.";
     return answer(member,
       "이 대화를 바탕으로 " + deliverables[kind] + " 정하지 않은 내용은 미정으로 표시하세요. 답글에 완성본을 남기되 외부로 보냈다고 하지 마세요.",
-      job.sender, job.channel, { evidence: rows });
+      job.sender, job.channel, { evidence: rows, scope });
   }
   const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;
   const change = ruleCommand(job.question, saved?.personal_liv_rule ?? saved?.personal_liv_saved_rule);
-  if (!change) return answer(member, job.question, job.sender, job.channel, { history: job.history });
+  if (!change) return answer(member, job.question, job.sender, job.channel, { history: job.history, scope });
   if (change.error) return change.error;
   if (change.show) {
     const cfg = await readConfig();
@@ -389,7 +404,8 @@ async function respond(member: string, job: NonNullable<State["job"]>) {
     `UPDATE org_runtime_config SET personal_liv_saved_rule=coalesce($2,personal_liv_rule,personal_liv_saved_rule),
        personal_liv_rule=$2, personal_liv_checked=NULL,
        personal_liv_cursor=coalesce((SELECT max(id) FROM source WHERE external_system='slack'),0)
-     WHERE id=1 AND personal_liv_member=$1 AND personal_liv_channel=$3`, [member, change.rule, job.channel]);
+     WHERE id=1 AND personal_liv_member=$1 AND personal_liv_channel=$3
+       AND personal_liv_scope_id IS NOT DISTINCT FROM $4::uuid`, [member, change.rule, job.channel, scope]);
   return change.rule ? "앞으로 가져오는 대화에서 이 조건에 맞는 일이 있으면 여기에 알려드릴게요.\n" + change.rule
     : "알림을 껐어요. 질문에는 계속 답해요. ‘알림 켜기’를 보내면 쓰던 조건으로 다시 알려드려요.";
 }
@@ -415,13 +431,14 @@ async function scan(target: CpTarget, member: string, state: State) {
   const old = past.length ? await evidence(member, state.channel, 0, past, undefined, state.sender) : [];
   const compared = [...rows, ...old.filter(o => !rows.some(r => r.id === o.id))];
   const response = await answer(member, alertPrompt(cursor, rule, old.map(o => o.id), latest),
-    state.sender, state.channel, { scan: true, evidence: compared });
-  const found = readSuggestion(response, compared, cursor);
+    state.sender, state.channel, { scan: true, evidence: compared, scope: cfg.personal_liv_scope_id });
+  // 뒷부분은 정정 여부를 판단할 참고 자료다. 그쪽만 제안한 경우 이번 묶음을 건너뛰지 않는다.
+  const found = readSuggestion(response, compared, cursor, latest);
   if (!found && !noSuggestion(response)) return;
   const now = await readConfig();
   if (now?.personal_liv_member !== member || now.personal_liv_channel !== state.channel || now.personal_liv_rule !== rule ||
-      Number(now.personal_liv_cursor) !== cursor || !(await onlyOwner(member))) return;
-  if (found && found.ids.some(id => id > cursor && id <= latest)) {
+      now.personal_liv_scope_id !== cfg.personal_liv_scope_id || Number(now.personal_liv_cursor) !== cursor || !(await onlyOwner(member))) return;
+  if (found) {
     // 모델이 답하는 동안 새 정정이 들어오거나 읽을 수 있는 근거가 바뀌면, 다음 차례에 다시 판단한다.
     const fresh = await evidence(member, state.channel, cursor, undefined, undefined, state.sender);
     if (evidenceKey(fresh) !== evidenceKey(rows)) return;
@@ -432,8 +449,8 @@ async function scan(target: CpTarget, member: string, state: State) {
     if (result.phase !== "active") return;
   }
   await dataStores.agents(itemsPool).query(
-    "UPDATE org_runtime_config SET personal_liv_cursor=$4 WHERE id=1 AND personal_liv_member=$1 AND personal_liv_rule=$2 AND personal_liv_cursor=$3",
-    [member, rule, cursor, latest]);
+    "UPDATE org_runtime_config SET personal_liv_cursor=$4 WHERE id=1 AND personal_liv_member=$1 AND personal_liv_rule=$2 AND personal_liv_cursor=$3 AND personal_liv_scope_id IS NOT DISTINCT FROM $5::uuid",
+    [member, rule, cursor, latest, cfg.personal_liv_scope_id]);
 }
 
 const worker = perTenantState(() => ({ busy: false, again: false, scanning: false }));
@@ -450,7 +467,7 @@ export async function personalTick() {
     if (!target) return;
     for (let i = 0; i < 5; i++) {
       state.again = false;
-      const result = await request(target, "pull", { channel:link.personal_liv_channel });
+      const result = await request(target, "pull", { channel:link.personal_liv_channel, scope:link.personal_liv_scope_id });
       if (result.phase !== "active" || !result.channel) return;
       if (link.personal_liv_channel && link.personal_liv_channel !== result.channel) {
         // 계정 서버가 Slack의 변경 이벤트와 두 참여자를 재확인했을 때만 같은 채널로 본다.
@@ -470,14 +487,15 @@ export async function personalTick() {
         }
         return;
       }
-      const text = await respond(member, job).catch(() =>
-        "지금은 답변을 완성하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      const reply = await respond(member, job, link.personal_liv_scope_id)
+        .then(text => ({ text, retryable:!!job.prepared && !!job.retryable }))
+        .catch(error => personalFailure(error, link.personal_liv_provider, !!job.sources));
       // 답을 기다리는 동안 연결을 풀거나 자료 동의를 거두면 대기 중이던 답도 보내지 않는다.
       const latest = await readConfig();
       if (latest?.personal_liv_member !== member || latest.personal_liv_channel !== job.channel ||
-          latest.personal_liv_provider !== link.personal_liv_provider || !selectionCount(latest) ||
+          latest.personal_liv_scope_id !== link.personal_liv_scope_id || latest.personal_liv_provider !== link.personal_liv_provider || !selectionCount(latest) ||
           !(await onlyOwner(member))) return;
-      await request(target, "reply", { claim: job.claim, text });
+      await request(target, "reply", { claim: job.claim, ...reply, scope:link.personal_liv_scope_id });
     }
     state.again = true;
   } finally {

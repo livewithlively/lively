@@ -4115,6 +4115,27 @@ async function PAGE_MAIN() {
     const recovery=!!pnSheet()?.innerText.includes("로그인이 끝나지 않았어요");
     srv=base();return {recorded,at,again,recovery};
   });
+  await step("pn15",async()=>{
+    const states=[];
+    for(const phase of ["idle","failed","unavailable"]){
+      pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase},{codex:true});
+      await mount("onboarding",{drive:mkDrive()});
+      const stop=[...pnSheet().querySelectorAll("button")].find(e=>e.textContent.includes("가져오기 중단"));
+      if(!stop){states.push("missing");continue}
+      if(phase!=="idle"&&![...pnSheet().querySelectorAll("button")].some(e=>e.offsetWidth&&e.textContent==="라이블리로 가기")){
+        states.push("no exit");continue;
+      }
+      await press(stop,250);
+      const confirm=[...document.querySelectorAll("button")].find(e=>e.offsetWidth&&e.textContent.trim()==="연결 해제");
+      if(!confirm){states.push("no confirm");continue}
+      await press(confirm,400);
+      states.push(srv.pnCalls.some(x=>x.startsWith("disconnect:"))&&!srv.pnCalls.some(x=>x.startsWith("invite:"))?"stopped":"continued");
+    }
+    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"waiting",inviteUncertain:true},{codex:true});
+    await mount("onboarding",{drive:mkDrive()});
+    const retry=pnSheet().innerText.includes("초대 전송을 확인하지 못했어요")&&vis('[data-act="code"]');
+    srv=base();return {states,retry};
+  });
   await step("pn14",async()=>{
     const open=async more=>{
       pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:1,phase:"active",channelName:"liv-0000abcd",
@@ -4892,6 +4913,9 @@ t("PN12 사용 중인 채널과 알림 조건을 유지하며 읽을 대화만 �
 });
 t("PN13 웹에서 로그인 도중 창을 새로 열어도 승인용 코드를 자동으로 다시 요청하지 않는다",()=>{
   assert.deepEqual(got("pn13"),{recorded:true,at:"pick",again:0,recovery:true},JSON.stringify(got("pn13")));
+});
+t("PN15 초대 전에도 자료 수집을 멈추고 전송 여부가 불확실할 때 기존 초대를 확인한다",()=>{
+  assert.deepEqual(got("pn15"),{states:["stopped","stopped","stopped"],retry:true},JSON.stringify(got("pn15")));
 });
 t("PN14 수락한 회사 슬랙의 리브 채널만 열고, 초대 중이거나 주소를 확인하지 못하면 링크를 주지 않는다",()=>{
   assert.deepEqual(got("pn14"),{href:"https://slack.com/app_redirect?channel=C12345678&team=T98765432",label:"슬랙에서 리브 열기",privateLink:true,fallback:true,first:true,wrong:false,waiting:false,absent:false},JSON.stringify(got("pn14")));

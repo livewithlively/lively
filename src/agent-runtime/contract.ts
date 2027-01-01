@@ -79,7 +79,7 @@ export interface Requester {
   /** 서버가 수신한 사건·업무 요청의 번호. 실행·재개 직전의 구독과 동의를 다시 본다. */
   signalId?: string;
   /** 전용 슬랙의 연결과 소유자를 서버가 확인한 뒤에만 설정한다. 계정 선택을 좁히고 도구를 끈다. */
-  personalLiv?: { member: string; channel: string; provider: "anthropic" | "openai" };
+  personalLiv?: { member: string; channel: string; scopeId?: string | null; provider: "anthropic" | "openai" };
 }
 
 /**
@@ -162,7 +162,7 @@ export type ReceiveResult =
   | { status: "duplicate"; conversationId: string | null; runId: string | null }
   /** 끝난 실행 · 지난 버튼 · 이미 답한 항목. 화면을 «지난 항목» 으로 바꾸면 된다. */
   | { status: "stale"; conversationId: string; runId: string | null; message: string }
-  | { status: "refused"; code: RefusalCode; message: string };
+  | { status: "refused"; code: RefusalCode; message: string; accountIssue?: AvailabilityCode };
 
 // ── 대화의 말이 아닌 일 ──────────────────────────────────────────────────────────────────────
 
@@ -674,6 +674,7 @@ export function workError(r: unknown): string | null {
     const p = q.personalLiv, a = q.actor as ActorRef;
     const dest = isObj(r.handed) && isObj(r.handed.audience) ? r.handed.audience : null;
     if (!isObj(p) || typeof p.member !== "string" || !p.member || typeof p.channel !== "string" ||
+        (p.scopeId != null && (typeof p.scopeId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(p.scopeId))) ||
         !/^[CG][A-Z0-9]+$/.test(p.channel) || (p.provider !== "anthropic" && p.provider !== "openai") ||
         r.routine !== null || r.reply !== null || r.scheduleClaim || q.signalId || q.asker || q.outside ||
         !dest || dest.scope !== "person" || dest.hasExternal !== true || dest.memberId !== p.member ||

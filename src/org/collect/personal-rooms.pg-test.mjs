@@ -76,7 +76,7 @@ try {
       id int PRIMARY KEY, collect_chatgpt_enabled boolean, visibility_axes jsonb, personal_liv_member text, personal_liv_provider text,
       personal_liv_source_provider text, personal_liv_sources int[] DEFAULT '{}',personal_liv_added int[] DEFAULT '{}',
       personal_liv_cursor bigint DEFAULT 0,personal_liv_checked timestamptz,personal_liv_rule text,
-      personal_liv_saved_rule text,personal_liv_channel text
+      personal_liv_saved_rule text,personal_liv_channel text,personal_liv_scope_id uuid
     );
     CREATE TEMP TABLE org_member(id text PRIMARY KEY,kind text DEFAULT 'human',state text DEFAULT 'active');
     CREATE TEMP TABLE source(id bigint PRIMARY KEY, external_system text);
@@ -138,9 +138,12 @@ try {
   assert.equal(units.find(u=>u.id===3).interval_sec,700);
   assert.deepEqual((await cfg()).personal_liv_added.sort(),[1,2]);
   assert.equal(Number((await cfg()).personal_liv_cursor),11);
+  const originalScope=(await cfg()).personal_liv_scope_id;
+  assert.ok(originalScope,"자료 수집 동의마다 이전 대화를 구별할 번호가 필요하다");
   await query("INSERT INTO source VALUES(15,'slack')");
   assert.ok(await choose([2]));
   assert.deepEqual(await active(),[2,3]);
+  assert.notEqual((await cfg()).personal_liv_scope_id,originalScope);
   assert.deepEqual((await cfg()).personal_liv_sources,[2]);
   assert.equal(Number((await cfg()).personal_liv_cursor),11);
   console.log("PASS selected channels private, cadence, history and cursor across channel changes");

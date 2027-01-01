@@ -157,8 +157,9 @@ try {
         const other=await evaluate(requester,{...audience,memberId:OTHER});
         const moved=await evaluate(requester,{...audience,placeKey:"slack:channel:COTHER"});
         const changed=await evaluate({...requester,personalLiv:{...personalLiv,provider:provider==="openai"?"anthropic":"openai"}});
-        chk(label+"은 수신자, 채널, AI 제공자 중 하나만 달라도 거절한다",
-          [other,moved,changed].every(r=>!r.ok && r.code==="policy_denied"));
+        const edited=await evaluate({...requester,personalLiv:{...personalLiv,scopeId:"7a3d1e26-b0be-4f77-9df3-5500a0142186"}});
+        chk(label+"은 수신자, 채널, 자료 동의, AI 제공자 중 하나만 달라도 거절한다",
+          [other,moved,changed,edited].every(r=>!r.ok && r.code==="policy_denied"));
       }
     }
   } finally {

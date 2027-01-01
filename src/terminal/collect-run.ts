@@ -351,14 +351,27 @@ export async function planCollectUnits(member: string, opts: {
   const { guardsByUnitId, pendingProofs, requestProof } = await import("../org/collect/unit-proof.js");
   //  보호 단위는 고르기 **전에** 뺀다 — 확인을 못 받는 보호 단위가 한 판의 자리를 늘 차지해 다른 맡은 단위가 밀리지 않게.
   //   #4744 주기 판은 곧 때가 될 단위도 함께 싣는다(soon).
-  const all = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
-  // 개인용 가입에서 선택한 슬랙 채널을 수동 실행과 주기 실행 모두에 적용한다.
-  const scope = currentTenant() && (!app || app === "slack") ? (await itemsPool.query(
-    `SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider
+  // 전체 가져오기에서 이미 켠 슬랙과 개인용 리브에 동의한 슬랙은 다른 차례에 읽는다.
+  // 두 종류를 섞으면 일반 수집의 링크 읽기 지시가 개인용 대화에도 적용된다.
+  const readScope = async () => currentTenant() && (!app || app === "slack") ? (await itemsPool.query(
+    `SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider, personal_liv_scope_id AS version,
+            personal_liv_provider=personal_liv_source_provider AS enabled
        FROM org_runtime_config WHERE id=1 AND personal_liv_source_provider IS NOT NULL
        AND (personal_liv_member IS NULL OR personal_liv_member=$1)`, [member])).rows[0] : null;
+  const scope = await readScope();
+  const all = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  // 역할을 배정하는 사이에 해제한 채널을 일반 수집으로 다시 열지 않는다.
+  if (all.some(u => u.app === "slack") && (await readScope())?.version !== scope?.version)
+    throw new HttpError(409, "슬랙 채널 선택이 바뀌었어요. 현재 설정으로 다시 확인해 주세요.");
+  const selected = new Set<number>(scope?.ids);
+  // 목록에만 뜬 채널은 candidate다. 현재 담당으로 배정된 active 채널만 독립 수집으로 인정한다.
+  const separate = new Set(scope ? all.filter(u => u.app === "slack" && !selected.has(u.id)).map(u => u.id) : []);
+  const personal = !!scope?.enabled && scope?.provider === provider;
+  const firstSlack = scope ? pickUnitsForRun(all.filter(u => personal || !selected.has(u.id)),
+    { now, app:"slack", provider })[0] : undefined;
+  const independent = !!firstSlack && separate.has(firstSlack.id);
   const allowed = (id: number, appName: string) => !scope || appName !== "slack" ||
-    (scope.provider === provider && scope.ids.includes(id));
+    (independent ? separate.has(id) : personal && selected.has(id));
   const assigned = scope ? all.filter(u => allowed(u.id,u.app)) : all;
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
@@ -369,7 +382,7 @@ export async function planCollectUnits(member: string, opts: {
     app, provider, now, previewRequests: opts.preview ? held : undefined,
   });
   const proofs = planProofUnits(candidates, planned, { app, max: slots, provider }).filter(u => allowed(u.id, u.app));
-  if (scope) for (const u of [...planned, ...proofs]) if (u.app === "slack") u.noLinks = true;
+  if (scope && !independent) for (const u of [...planned, ...proofs]) if (u.app === "slack") u.noLinks = true;
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
   const pending = await pendingLinksFor(member, [...new Set(planned.filter(u => !u.noLinks).map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
