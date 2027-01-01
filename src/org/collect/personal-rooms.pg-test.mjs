@@ -234,11 +234,25 @@ try {
   assert.deepEqual(await updates([110]),[110,111]);
   assert.deepEqual(await updates([101,109,110]),[90,101,109,110,111]);
   assert.deepEqual(await updates([107]),[]);
+  // 두 근거 사이에 쓴 답글이 늦게 도착하거나 밀리초까지 같은 경우도 반영한다.
+  await query("UPDATE source SET parent_external_id='C000001:101' WHERE id=90");
+  await query("UPDATE source SET occurred_at=now() WHERE id=109");
+  assert.deepEqual(await updates([101,109]),[90,101,109]);
+  await query("UPDATE source SET occurred_at=now()-interval '1 hour' WHERE id IN (101,109)");
+  assert.deepEqual(await updates([101,109]),[90,101,109]);
+  await query("UPDATE source SET occurred_at=now()-interval '2 hours' WHERE id IN (101,109)");
   await query(`UPDATE source SET parent_external_id='C000001:109' WHERE id=90;
     UPDATE source SET occurred_at=now()+id*interval '1 second' WHERE id>=201;`);
   const busy=await updates([101,109]);
   assert.equal(busy.length,10);
   assert.ok(busy.includes(90)&&busy.includes(250)&&!busy.includes(201));
+  // 최근에 채널에 따로 올린 취소 공지가 다른 글의 답글이나 긴 논의에 밀리지 않는다.
+  await query("UPDATE source SET parent_external_id='C000001:999' WHERE id BETWEEN 201 AND 249");
+  const otherReplies=await updates([101,109]);
+  assert.ok(otherReplies.includes(250)&&otherReplies.includes(90));
+  await query("UPDATE source SET parent_external_id='C000001:109' WHERE id BETWEEN 201 AND 249");
+  const ownReplies=await updates([101,109]);
+  assert.ok(ownReplies.includes(250)&&ownReplies.includes(249));
   await query("UPDATE collect_unit_member SET verified_at=NULL WHERE unit_id=1");
   assert.deepEqual(await updates([101,109,110]),[110,111]);
   await query("ROLLBACK");

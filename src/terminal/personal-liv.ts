@@ -362,6 +362,7 @@ async function evidence(member: string, channel: string, cursor: number, selecti
     left(s.body_md,750) AS body, left(s.fields->>'author_name',60) AS author,
     s.fields->>'author_external_id'=$4::text AS mine,
     md5(s.body_md) AS revision, to_char(coalesce(s.occurred_at,s.updated_at) AT TIME ZONE 'Asia/Seoul','YYYY-MM-DD HH24:MI') AS at`;
+  const newest = "coalesce(s.occurred_at,s.updated_at) DESC, s.id DESC";
   const sql = question !== undefined
     ? `WITH recent AS (
          SELECT ${cols}, coalesce(s.occurred_at,s.updated_at) AS posted FROM source s
@@ -369,21 +370,22 @@ async function evidence(member: string, channel: string, cursor: number, selecti
        ) SELECT * FROM recent ORDER BY (body ILIKE ANY($2::text[]) OR room ILIKE ANY($2::text[])) DESC, posted DESC LIMIT 10`
     : selection && !Array.isArray(selection)
     // 정정 글이 원문보다 먼저 저장될 수도 있다. 회사와 채널 번호를 맞추고 발언 시각으로 비교한다.
-    // 채널마다 최대 8개를 더 보되, 대화가 많아도 원래 글에 달린 답글을 먼저 포함한다.
+    // 원문 사이의 정정도 찾는다. 채널마다 최신 4개를 확보한 뒤 원문에 달린 답글을 우선해 최대 8개까지 읽는다.
     ? `WITH originals AS (
          SELECT ${cols}, s.external_instance AS org, split_part(s.external_id,':',1) AS room_id,
                 coalesce(s.parent_external_id,s.external_id) AS root, coalesce(s.occurred_at,s.updated_at) AS posted
          FROM source s WHERE ${predicate} AND s.id=ANY($2::bigint[])
        ), rooms AS (
-         SELECT org,room_id,max(posted) AS last_at,array_agg(root) AS roots FROM originals GROUP BY org,room_id
+         SELECT org,room_id,min(posted) AS first_at,array_agg(root) AS roots FROM originals GROUP BY org,room_id
        )
        SELECT id,room,body,author,mine,revision,at FROM originals
        UNION ALL
        SELECT later.* FROM rooms r CROSS JOIN LATERAL (
          SELECT ${cols} FROM source s
          WHERE s.external_instance=r.org AND split_part(s.external_id,':',1)=r.room_id
-           AND coalesce(s.occurred_at,s.updated_at)>r.last_at AND ${predicate}
-         ORDER BY (s.parent_external_id=ANY(r.roots)) DESC NULLS LAST, coalesce(s.occurred_at,s.updated_at) DESC, s.id DESC
+           AND coalesce(s.occurred_at,s.updated_at)>=r.first_at AND s.id<>ALL($2::bigint[]) AND ${predicate}
+         ORDER BY CASE WHEN row_number() OVER (ORDER BY ${newest})<=4 THEN 0
+                       WHEN s.parent_external_id=ANY(r.roots) THEN 1 ELSE 2 END, ${newest}
          LIMIT 8
        ) later`
     : ids
