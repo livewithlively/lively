@@ -3936,7 +3936,9 @@ async function PAGE_MAIN() {
     Object.assign(D.api, { personalWeb: true, page: undefined, prime: undefined, browser: () => null });
     await mount("onboarding", { drive: D });
     const intro = pnAt()?.at;
-    await pnGo("start"); const sharing = pnSheet().innerText; await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
+    await pnGo("start"); const sharing = pnSheet().innerText;
+    const beforeButtons = pnSheet().querySelector('.cnh-psn-ok').getBoundingClientRect().bottom <= pnSheet().querySelector('.cnh-tpick-cs').getBoundingClientRect().top;
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
     const login = pnAt()?.at;
     srv.claude = true; srv.loginState = { step: "done", loggedIn: true }; await sleep(20000);
     const a = q(".cnh-psn-web a");
@@ -3944,7 +3946,7 @@ async function PAGE_MAIN() {
     srv.apps = [PN_SLACK]; srv.pn.claude = true; await sleep(30000);
     const ready = pnAt()?.at;
     await pnGo("go", 600); const invite = pnAt()?.at;
-    srv = base(); return { intro, login, link, ready, invite, sharing, visibility: pnSheet().innerText };
+    srv = base(); return { intro, login, link, ready, invite, beforeButtons, sharing, visibility: pnSheet().innerText };
   });
   await step("pn2", async () => {
     pnBase(); await mount("onboarding", { drive: mkDrive() }); await pnGo("start"); await press(q('.cnh-tpick-c[data-ai="claude"]'), 900);
@@ -4662,6 +4664,7 @@ t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 
   assert.match(r.link.rel, /noopener/);
   assert.match(r.ready, /준비를 마쳤어요/);
   assert.equal(r.invite, "ask");
+  assert.ok(r.beforeButtons, "동의하기 전에 공유 범위를 확인할 수 있다");
   assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
   assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
 });

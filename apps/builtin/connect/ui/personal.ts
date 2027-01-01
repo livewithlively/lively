@@ -37,10 +37,10 @@ const C = {
   pct: '전체', prev: '이전', close: '닫기',
   introT: '내 슬랙에서 리브와 둘이 이야기해요', introS: '내가 할 일과 팀이 놓칠 수 있는 일을 찾아 내게만 먼저 알려줘요.', introGo: '시작하기',
   pickT: '리브가 쓸 AI 계정을 골라 주세요', pickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
-  pickH: '어느 AI 계정으로 일할까요?', pickP: '고른 계정으로 로그인하고, 가져올 슬랙 채널과 기간을 정해요.', pickGo: '동의하고 연결',
+  pickH: '어느 AI 계정으로 일할까요?', pickP: '슬랙 대화를 가져오기 전에 공유 범위를 확인해 주세요.', pickGo: '동의하고 연결',
   plan: { claude: 'Pro, Max, Team 구독', chatgpt: 'Plus, Pro, Team 구독' } as Record<Provider, string>,
   pickOk: [
-    '선택한 AI가 내 권한으로 슬랙에 접근해요. 라이블리는 내가 고른 채널의 대화를 주기적으로 가져와 개인 공간에 저장해요.',
+    '선택한 AI가 내 권한으로 슬랙에 접근해요. 내가 고른 채널의 대화는 주기적으로 개인 라이블리에 저장돼요.',
     '동료의 글도 포함돼요. 회사가 허용한 채널만 고르세요. 리브가 팀 채널에 가입 사실이나 답변을 올리지는 않아요.',
     '회사에서 앱 승인이 필요하면 슬랙이 내 이름과 앱 정보를 관리자나 승인 담당 채널에 보낼 수 있어요.',
   ],
@@ -233,13 +233,14 @@ export function personalPanel(o: {
   }
   function right(s: Screen): HTMLElement {
     if (s === 'pick') return el('div', { class: 'cnh-tpick cnh-psn-pick' }, el('h3', { class: 'cnh-tpick-h', text: C.pickH }), el('p', { class: 'cnh-tpick-p', text: C.pickP }),
+      oks(C.pickOk),
       el('div', { class: 'cnh-tpick-cs' }, ...(['claude', 'chatgpt'] as const).map((p, i) => {
         const b = el('button', { class: 'cnh-tpick-c', type: 'button', 'data-ai': p === 'chatgpt' ? 'codex' : p, 'data-lead': i === 0 ? 'true' : null, onclick: () => { picked = p; void run('prepare'); } },
           el('span', { class: 'cnh-tpick-top' }, o.aiMark(p), el('span', { class: 'cnh-tpick-go', text: C.pickGo })),
           el('b', { class: 'cnh-tpick-nm', text: p === 'claude' ? 'Claude' : 'ChatGPT' }), el('span', { class: 'cnh-tpick-pl', text: C.plan[p] })) as HTMLButtonElement;
         b.disabled = busy; return b;
       })),
-      oks(C.pickOk), errLine(),
+      errLine(),
       el('div', { class: 'cnh-psn-links' }, repick ? btn('cnh-prev', C.prev, () => { repick = false; paint(); }, 'prev') : !managed ? btn('cnh-prev', C.prev, () => { intro = true; paint(); }, 'prev') : null,
         btn('cnh-psn-link', C.pickAgain, () => { looked = true; void run('status'); }, 'again'))) as HTMLElement;
     if (s === 'ask') return stage(C.askH, room(), oks(C.askOk(mail())), errLine(), el('div', { class: 'cnh-sg-acts' },

@@ -2099,6 +2099,23 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
 .cnh-psn-web { margin: 8px 0; font-size: 14px; line-height: 1.6; word-break: keep-all; }
 .cnh-psn-web p { margin: 0 0 8px; }
 .cnh .cnh-psn-pick { overflow-y: auto; justify-content: safe center; }
+.cnh .cnh-psn-pick .cnh-tpick-p { margin-bottom: 0; }
+.cnh .cnh-psn-pick .cnh-psn-ok { margin: 15px 0 22px; text-align: left; }
+@media (max-width: 560px) {
+  .cnh .cnh-sheet[data-personal="true"][data-pick="true"] .cnh-sh-left { display: none; }
+  .cnh .cnh-psn-pick { padding: 20px 16px; }
+  .cnh .cnh-psn-pick .cnh-tpick-h { font-size: 21px; }
+  .cnh .cnh-psn-pick .cnh-tpick-p { margin-top: 6px; font-size: 13px; }
+  .cnh .cnh-psn-pick .cnh-psn-ok { margin: 14px 0 18px; font-size: 13px; }
+  .cnh-psn-pick .cnh-tpick-cs { grid-template-columns: 1fr; gap: 9px; }
+  .cnh-psn-pick .cnh-tpick-c { display: grid; grid-template-columns: 34px minmax(0,1fr) auto; gap: 3px 10px; padding: 14px 10px; align-items: center; }
+  .cnh-psn-pick .cnh-tpick-top { display: contents; }
+  .cnh-psn-pick .cnh-tpick-top .cnh-ai-tile { grid-area: 1 / 1 / 3 / 2; width: 32px; height: 32px; }
+  .cnh-psn-pick .cnh-ai-tile :is(svg,img) { max-width: 32px; max-height: 32px; }
+  .cnh-psn-pick .cnh-tpick-go { grid-area: 1 / 3 / 3 / 4; padding: 6px; font-size: 12px; }
+  .cnh-psn-pick .cnh-tpick-nm { grid-area: 1 / 2; font-size: 16px; }
+  .cnh-psn-pick .cnh-tpick-pl { grid-area: 2 / 2; font-size: 12px; }
+}
 .cnh-psn-art { width: 100%; max-width: 560px; height: 206px; margin-top: 8px; } .cnh-psn-art .cnh-tart-sl { width: min(440px, calc(100% - 40px)); } .cnh-psn-art .cnh-tart-msg + .cnh-tart-msg { margin-top: 10px; }
 .cnh-psn-art .cnh-tart-ch { display: flex; align-items: center; gap: 6px; } .cnh-psn-art .cnh-tart-ch > span:last-child { margin-left: auto; font-weight: 600; color: var(--d3-ink-3); } .cnh-psn-lock svg { display: block; width: 13px; height: 13px; }
 .cnh-psn-me { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: #7C6CF2; font-size: 13px; font-style: normal; font-weight: 700; color: #fff; }
