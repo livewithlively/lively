@@ -4666,6 +4666,7 @@ t("PN5 개인용 웹에서도 설치 없이 AI 로그인, 슬랙 연결, 초대 
   assert.equal(r.invite, "ask");
   assert.ok(r.beforeButtons, "동의하기 전에 공유 범위를 확인할 수 있다");
   assert.match(r.sharing, /동료의 글/); assert.match(r.sharing, /앱 정보/);
+  assert.match(r.sharing, /활동 로그에서 앱 이름, 설치한 사람과 시각/);
   assert.match(r.visibility, /승인 담당 채널/); assert.match(r.visibility, /비공개 대화도 내보내기/);
 });
 t("PN2 ★ 건너뛰어도 가져오기 화면이 드러나지 않는다 — 같은 창에서 다시 고른다", () => {
