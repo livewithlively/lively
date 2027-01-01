@@ -365,7 +365,9 @@ export interface AssignedLike {
  *  맡은 단위가 한 판보다 많아도 돌아가며 다 읽힌다) · UNITS_PER_RUN 개.
  *  커넥터 이름은 앱 키에서 고정한다(저장된 칸을 믿지 않는다 — 비면 러너가 «연결된 것 전부» 를 허락한다).
  */
-export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: number; app?: string | null; provider?: CollectProvider }): PlannedUnit[] {
+export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: {
+  now: number; app?: string | null; provider?: CollectProvider; personalSlack?: boolean;
+}): PlannedUnit[] {
   const provider = opts.provider ?? "claude";
   return assigned
     .filter((u) => collectsApp(provider, u.app) && (!opts.app || u.app === opts.app) && validUnitRef(u.app, u.ref))
@@ -373,12 +375,20 @@ export function pickUnitsForRun(assigned: readonly AssignedLike[], opts: { now: 
     .sort((a, b) => Number(a.due === false) - Number(b.due === false)
       || (a.read_at ? Date.parse(a.read_at) : 0) - (b.read_at ? Date.parse(b.read_at) : 0) || a.id - b.id)
     .slice(0, UNITS_PER_RUN)
-    .map((u) => ({
-      id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: COLLECT_APPS[provider][u.app], ...unitWindow(u, opts.now),
-      read_at: u.read_at ?? null,
-      ...(u.app === "notion" ? { edited_at: typeof u.cursor?.edited_at === "string" ? u.cursor.edited_at : null } : {}),
-      ...(u.app === "slack" ? { search: slackSearchScope(u.kind) } : {}),
-    }));
+    .map((u) => {
+      const window = unitWindow(u, opts.now);
+      // 개인용 첫 질문에는 오늘 대화가 필요하다. 최초 14일 안에서만 지금까지 요청한다.
+      // 한 번에 못 읽으면 기존 구간 축소와 재시도가 이어진다. 확인 읽기와 팀 수집은 바꾸지 않는다.
+      if (opts.personalSlack && u.app === "slack" && !u.from_collector && !u.read_at && !u.cursor?.ts && !window.span &&
+          Number(window.since) >= Math.floor(opts.now / 1000) - FIRST_READ_DAYS * 86400)
+        window.until = null;
+      return {
+        id: u.id, app: u.app, instance: u.instance, ref: u.ref, kind: u.kind, connector: COLLECT_APPS[provider][u.app], ...window,
+        read_at: u.read_at ?? null,
+        ...(u.app === "notion" ? { edited_at: typeof u.cursor?.edited_at === "string" ? u.cursor.edited_at : null } : {}),
+        ...(u.app === "slack" ? { search: slackSearchScope(u.kind) } : {}),
+      };
+    });
 }
 
 /** 수집 실행 지시 — 단위마다 한 줄. 지시를 못 만드는 단위는 빼고 돌려준다. */

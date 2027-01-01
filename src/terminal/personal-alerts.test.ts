@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
+import { alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliveryPrompt, evidenceKey, noSuggestion, privateText, readSuggestion, repeatsOffer, ruleCommand } from "./personal-alerts.js";
 
 test("사용량·로그인 문제는 선택한 계정의 대처 방법만 안내하고 원래 오류는 보여 주지 않는다", async () => {
   const { personalFailure } = await import("./personal-failure.js");
@@ -66,6 +66,41 @@ test("개인 채널의 제안은 정해진 네 종류만 받으며 원문과 작
   for (const bad of ["send", "__proto__", "constructor", null, 5]) assert.equal(deliverable(bad),null);
   assert.notEqual(evidenceKey([a,b]),evidenceKey([{...a,author:"지수"},b]));
   assert.notEqual(evidenceKey([a,b]),evidenceKey([{...a,body:"결정됨"},b]));
+});
+test("맡기로 한 일과 실제 시작한 일을 구분하고 사용자가 좁힌 조건을 우선한다", () => {
+  const prompt = alertPrompt(10, "청구 금액만", [], 12);
+  assert.match(prompt, /mine.*맡겠/);
+  assert.match(prompt, /작업 중/);
+  assert.match(prompt, /조건 밖/);
+  assert.match(prompt, /받을 사람/);
+});
+test("같은 문제를 재확인한 글은 거르고 새 근거로 위험이 커졌을 때만 다시 보낸다", () => {
+  const rows = [201,202,203,204].map(id => ({id,room:"안내",body:"안내",at:"오늘"}));
+  const prev = [[201,202]];
+  const read = (sources: number[],change?: unknown) => readSuggestion(JSON.stringify({
+    issue:"확정된 일정과 예약된 일정이 달라요.",next:"안내 메일을 작성해요.",sources,change,
+  }),rows,202,203)!;
+  assert.ok(repeatsOffer(read([201,202,203]),prev));
+  assert.ok(repeatsOffer(read([201,202,203],{source:201,reason:"risk"}),prev));
+  assert.ok(repeatsOffer(read([201,202,203],{source:203,reason:"repeat"}),prev));
+  assert.ok(repeatsOffer(read([201,202,203,204],{source:204,reason:"risk"}),prev));
+  assert.equal(repeatsOffer(read([201,202,203],{source:203,reason:"deadline"}),prev),false);
+  assert.equal(repeatsOffer(read([201,203]),prev),false);
+  assert.equal(repeatsOffer(read([201,202,203]),[]),false);
+});
+test("단추로 완성할 때 제안에 표시한 대상과 결과물을 전달하고 원문 인용은 빼 둔다", () => {
+  const rows = [{id:13, room:"설명회", at:"화요일", body:"원문 인용 예시"}];
+  const s = readSuggestion(JSON.stringify({kind:"announcement",issue:"안내에 오류가 있어요.",
+    next:"신청자에게 보낼 안내 메일을 써요. sample@example.test",sources:[13]}), rows, 12);
+  assert.ok(s);
+  assert.match(s.brief, /신청자에게 보낼 안내 메일/);
+  assert.doesNotMatch(s.brief, /원문 인용 예시|example/);
+  assert.ok(s.text.startsWith(s.brief + "\n\n"));
+  const prompt = deliveryPrompt(s.kind, s.brief);
+  assert.match(prompt, /신청자에게 보낼 안내 메일/);
+  assert.match(prompt, /내부/);
+  assert.doesNotMatch(prompt, /팀에 바로 복사해서/);
+  assert.doesNotMatch(deliveryPrompt("announcement"), /undefined/);
 });
 test("인용과 결과에 든 연락처·인증 번호와 채널 호출을 가린다", () => {
   const text = privateText("문의 sample@example.test 010-0000-0000 확인 코드 234567 <!channel> 오후 3시");

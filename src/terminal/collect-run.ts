@@ -376,7 +376,9 @@ export async function planCollectUnits(member: string, opts: {
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length && !opts.preview) await requestProof(member, held);
-  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), { now, app, provider });
+  const planned = pickUnitsForRun(assigned.filter((u) => guard.get(u.id) !== true), {
+    now, app, provider, personalSlack: personal && !independent,
+  });
   const slots = planned.length ? PROOF_PER_RUN : PROOF_ONLY_PER_RUN;
   const candidates = await pendingProofs(member, slots + planned.length, {
     app, provider, now, previewRequests: opts.preview ? held : undefined,

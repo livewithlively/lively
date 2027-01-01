@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { personalFailure } from "./personal-failure.js";
 import { basisMatches, replyContext, type AnswerBasis, type PriorTurn } from "./personal-evidence.js";
-import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
+import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliveryPrompt, evidenceKey, noSuggestion, privateText, readSuggestion, repeatsOffer, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { forgetRoomReview, roomProgress, saveRooms } from "./personal-rooms.js";
 import { itemsPool } from "../db/client.js";
 import { dataStores } from "../db/data-stores.js";
@@ -36,6 +36,7 @@ type State = {
     basis?: AnswerBasis;
     sources?: number[];
     kind?: string;
+    brief?: string;
     revision?: string;
   };
 };
@@ -400,8 +401,7 @@ async function respond(member: string, job: NonNullable<State["job"]>, scope: st
     const kind = deliverable(job.kind);
     if (!kind || !rows.length || rows.length !== job.sources.length || (job.revision && job.revision !== evidenceKey(rows)))
       return "제안 이후 대화가 바뀌었거나 더는 읽을 수 없어 작업을 멈췄어요. 최신 내용으로 다시 요청해 주세요.";
-    return answer(member,
-      "이 대화를 바탕으로 " + deliverables[kind] + " 정하지 않은 내용은 미정으로 표시하세요. 답글에 완성본을 남기되 외부로 보냈다고 하지 마세요.",
+    return answer(member, deliveryPrompt(kind, job.brief),
       job.sender, job.channel, { evidence: rows, scope });
   }
   const saved = job.question.trim() === "알림 켜기" ? await readConfig() : undefined;
@@ -452,14 +452,14 @@ async function scan(target: CpTarget, member: string, state: State) {
   const now = await readConfig();
   if (now?.personal_liv_member !== member || now.personal_liv_channel !== state.channel || now.personal_liv_rule !== rule ||
       now.personal_liv_scope_id !== cfg.personal_liv_scope_id || Number(now.personal_liv_cursor) !== cursor || !(await onlyOwner(member))) return;
-  if (found) {
+  if (found && !repeatsOffer(found, recent.previous)) {
     // 모델이 답하는 동안 새 정정이 들어오거나 읽을 수 있는 근거가 바뀌면, 다음 차례에 다시 판단한다.
     const fresh = await evidence(member, state.channel, cursor, undefined, undefined, state.sender);
     if (evidenceKey(fresh) !== evidenceKey(rows)) return;
     const checked = await evidence(member, state.channel, 0, found.ids, undefined, state.sender);
     if (checked.length !== found.ids.length || evidenceKey(checked) !== found.revision) return;
     const dedup = createHash("sha256").update(JSON.stringify(found.ids)).digest("hex");
-    const result = await request(target, "offer", { dedup, kind: found.kind, revision: found.revision, text: found.text, sources: found.ids, channel: state.channel });
+    const result = await request(target, "offer", { dedup, kind: found.kind, revision: found.revision, brief: found.brief, text: found.text, sources: found.ids, channel: state.channel });
     if (result.phase !== "active") return;
   }
   await dataStores.agents(itemsPool).query(
