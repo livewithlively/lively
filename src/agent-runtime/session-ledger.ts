@@ -155,12 +155,12 @@ export async function lockAgentChange(c:Db, session:string, owner:string, reopen
   return !busy;
 }
 
-/** 이 자리에서 끝 보고를 받지 못하고 열려 있는 실행. 아직 받지 않은 예약은 하네스가 하던 일이 아니므로 뺀다. */
+/** 이 자리에서 끝 보고를 받지 못하고 열려 있는 실행. 아직 받지 않은 예약은 하네스가 하던 일이 아니므로 뺀다. 답을 마치고 맡긴 작업만 남은 것은 finishing을 줄 때만 함께 고른다. */
 export interface OpenTurn { id: string; root: string; event: string; state: string; at?: string; over?: string }
-export async function openTurns(session: string, o: { owner?: string; stillForMs?: number } = {}): Promise<OpenTurn[]> {
+export async function openTurns(session: string, o: { owner?: string; stillForMs?: number; finishing?: boolean } = {}): Promise<OpenTurn[]> {
   return (await itemsPool.query(`SELECT r.id::text AS id,r.session_id AS root,r.current_event AS event,r.state
     FROM session_run r JOIN session_run_segment s ON s.run_id=r.id AND s.ended_at IS NULL
-    WHERE s.session_id=$1 AND ($2::text IS NULL OR r.owner=$2) AND r.ended_at IS NULL AND r.state IN ('running','waiting')
+    WHERE s.session_id=$1 AND ($2::text IS NULL OR r.owner=$2) AND r.ended_at IS NULL AND r.state IN ('running','waiting'${o.finishing ? ",'finishing'" : ""})
       AND COALESCE(r.settings->>'delivery','received')='received'
       AND r.updated_at<=clock_timestamp()-make_interval(secs=>$3::float8/1000)`,[session,o.owner ?? null,o.stillForMs ?? 0])).rows as OpenTurn[];
 }
@@ -216,7 +216,7 @@ const closeCut=(seat:string,turn:OpenTurn,result:"cancelled"|"failed"|"interrupt
   : closeTurns(seat,[turn],result,"ended");
 /** 이어 열 대화를 몰라 같은 자리에 새 대화를 열었다. 하던 요청은 끊긴 것이라 닫는다. 대기열의 글은 새 대화가 받는다. */
 export async function closeAbandoned(session:string,owner:string): Promise<void> {
-  for (const turn of await openTurns(session,{owner})) await closeCut(session,turn,"interrupted");
+  for (const turn of await openTurns(session,{owner,finishing:true})) await closeCut(session,turn,"interrupted");
 }
 /** 직접 연 대화에서 보고가 왔다. 마지막 보고 시각을 적고, 보고가 끊겨 닫았던 요청이면 이어 연다. */
 export function heardLocal(session:string,owner:string): Promise<void> {
