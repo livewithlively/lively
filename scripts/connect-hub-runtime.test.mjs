@@ -4096,7 +4096,7 @@ async function PAGE_MAIN() {
       const renew=[...host.querySelectorAll(".aiacct-renew")].find(vis);
       srv.loginState.code="SECOND";
       if(renew)await press(renew,2500);
-      const fresh=!host.querySelector(".aiacct-manual-value")&&q(".aiacct-code")?.textContent==="SECOND"&&link()?.textContent==="코드 복사하고 ChatGPT 열기";
+      const fresh=field?.value===""&&!host.querySelector(".aiacct-manual-value")&&q(".aiacct-code")?.textContent==="SECOND"&&link()?.textContent==="코드 복사하고 ChatGPT 열기";
       await press(q(".aiacct-copy"),500);
       const before=q(".aiacct-manual-value");
       srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"Device auth failed: timeout"};

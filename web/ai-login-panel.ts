@@ -92,10 +92,16 @@ export function aiLoginCodeRow(manual?: () => void): { row: HTMLElement; set(c: 
     if (code.textContent !== c) {
       code.textContent = c;
       btn.textContent = '복사';
+      clearManualValue(row);
       row.replaceChildren(code, btn);
     }
     row.hidden = false;
   } };
+}
+
+// 칸이 교체된 뒤에도 앞의 요소를 참조하는 곳에 이전 번호가 남지 않게 한다.
+function clearManualValue(root: ParentNode) {
+  root.querySelectorAll<HTMLInputElement>('.aiacct-manual-value').forEach(field => { field.value = ''; });
 }
 
 export interface AiLoginPanel {
@@ -355,6 +361,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   //  (#6324) 첫 로그인을 마쳤다 — opts.then 이 있으면 둘째 걸음을 물어 이 칸에서 잇는다. 묻는 동안 칸을 붙들고(줄이 «연결됨» 이 돼도 걷지 않게) 마친 줄을 보인다.
   //   목록은 첫 로그인이 끝난 그때 새로 읽는다(카드가 «연결됨» 이 된다) — 둘째 걸음을 잇는 동안 칸은 holding 이 붙든다.
   const finish = (text: string) => {
+    if (opts.copyDeviceCode) clearManualValue(panel);
     try { opts.onDone?.(); } catch (_) { /* 비치명 */ }
     if (!opts.then || chained === 'seat') { end(text); return; }
     setTimeout(() => void reload(), 800);
@@ -406,7 +413,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       const code = row.querySelector('.aiacct-code');
       if (code) code.textContent = '';
       const manual = row.querySelector<HTMLInputElement>('.aiacct-manual-value');
-      if (manual) { manual.value = ''; row.replaceChildren(); }
+      if (manual) { clearManualValue(row); row.replaceChildren(); }
     });
   };
   const cardFailed = (m: string) => {
@@ -809,6 +816,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   };
 
   const run = (restart?: boolean) => {
+    if (opts.copyDeviceCode) clearManualValue(panel);
     panel.hidden = false;
     //  (#6324) 잇는 칸은 시작부터 붙든다(armed 머리말). 목록이 먼저 끝을 보면 settle 로 마친다.
     arm();

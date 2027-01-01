@@ -137,13 +137,6 @@ try {
     const c3 = await unitBy(CH(1));
     chk("R3b 못 다 읽음인데 줄일 구간이 없다(노션 모양) → 곧바로가 아니라 물러섬(40분)", new Date(c3.next_at).getTime() === NOW + 2400_000 && c3.sched?.why === "retry",
       JSON.stringify({ next: c3.next_at, sched: c3.sched }));
-    await itemsPool.query("UPDATE collect_unit SET interval_auto=false, interval_sec=300 WHERE id=$1", [u.id]);
-    const personal = await noteUnitRead(u.id, { outcome: "complete", personalStartSec: NOW_SEC, now: NOW + 10_000 }, { member: A });
-    const ready = await unitBy(CH(1));
-    chk("R3d 개인용 슬랙의 직접 수집이 10초 걸려도 다음 5분 확인이 돌아오면 바로 읽는다",
-      personal?.why === "interval" && ready.interval_sec === 300 && new Date(ready.next_at).getTime() === NOW + 295_000
-        && !(await store.dueAssignments(NOW + 240_000)).some(x => x.unit_id === u.id)
-        && (await store.dueAssignments(NOW + 300_000)).some(x => x.unit_id === u.id), JSON.stringify(personal));
     const gone = await noteUnitRead(999999999, { outcome: "complete", now: NOW }, { member: A });
     chk("R3c 없는 단위는 조용히 null(던지지 않는다)", gone === null, JSON.stringify(gone));
   }
@@ -508,6 +501,36 @@ try {
       wl.sched?.fails == null && wl.sched?.lease == null && new Date(wl.next_at).getTime() <= Date.now() + 1000
         && late.per_unit?.[0]?.next == null,
       JSON.stringify({ next: wl.next_at, sched: wl.sched, per: late.per_unit?.[0] }));
+
+    // 개인용만 직전 실행을 시작한 시각으로 다음 차례를 잡아야 한다. 실제 저장 경로를 지나기로 한다.
+    const scheduled = [33, 34, 35];
+    const [personal, ordinary, byModel] = await Promise.all(scheduled.map(n => makeUnit(CH(n), A, {
+      set: "interval_auto=false, interval_sec=300",
+    })));
+    const intervalUnit = (x) => ({
+      id: x.id, app: "slack", instance: TEAM, ref: x.ref, kind: "channel", connector: "Slack", since, until: null,
+      ...(x === ordinary ? {} : { noLinks: true }),
+    });
+    for (const group of [[personal, ordinary], [byModel]]) {
+      const read = await ingestRun({
+        member: A, now: NOW + 10_000, direct: group[0] !== byModel,
+        plan: { mode: "collect", planned_at: PLANNED, units: group.map(intervalUnit) },
+        files: group.map(x => chFile(x.ref, [])),
+      });
+      for (const x of group) {
+        const next = read.per_unit?.find(p => p.id === x.id)?.next;
+        const row = await unitBy(x.ref);
+        const expected = NOW + (x === personal ? 295_000 : 310_000);
+        chk("R11e 10초 뒤 저장해도 개인용 슬랙의 직접 수집만 시작 후 5분에 맞춘다 " + x.ref,
+          next?.why === "interval" && row.interval_sec === 300 && new Date(row.next_at).getTime() === expected,
+          JSON.stringify({ next, expected, state: read.state, error: read.error }));
+      }
+    }
+    const early = await store.dueAssignments(NOW + 240_000);
+    const due = await store.dueAssignments(NOW + 300_000);
+    chk("R11f 5분 차례에는 개인용 슬랙 직접 수집만 다시 가져올 수 있다",
+      !early.some(d => d.unit_id === personal.id) && due.some(d => d.unit_id === personal.id)
+        && !due.some(d => d.unit_id === ordinary.id || d.unit_id === byModel.id));
   }
   // ── R12 수집 실행 띄우기 — 같은 사람을 동시에 두 번 부르면 하나만 지나간다 ──
   {

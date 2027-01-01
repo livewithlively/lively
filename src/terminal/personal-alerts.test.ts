@@ -65,8 +65,17 @@ test("슬랙에서 제안할 때 인용 기호만 정리하고 원문과 계산 
   }
   const raw = { id:8, room:"공지", at:"1일", body:"3 > 2\n> 인용한 글" };
   assert.match(readSuggestion(issue,[raw],7)!.text, /3 > 2 > 인용한 글/);
-  const long = { ...raw, body:"봄".repeat(98)+"🌻뒤쪽 내용" };
+  const long = { ...raw, body:"봄".repeat(97)+"🌻뒤쪽 내용" };
   assert.ok(readSuggestion(issue,[long],7)?.text.endsWith("🌻…”"));
+});
+test("긴 채널 이름과 이모지 네 줄을 인용해도 제안 한도를 지키고 원문마다 표시한다", () => {
+  const sources = [7, 8, 9, 10];
+  const rows = sources.map(id => ({id, room:"봄".repeat(54) + "🌻", at:"2027-01-02 00:01", body:"🌻".repeat(100)}));
+  const result = readSuggestion(JSON.stringify({ issue:"예".repeat(500), next:"시".repeat(300), sources }), rows, 6)!;
+  assert.ok(result.text.length <= 1800);
+  assert.ok(result.text.startsWith(result.brief + "\n\n근거가 된 대화"));
+  assert.equal(result.text.split("•").length,5);
+  assert.equal(Buffer.from(result.text).toString(), result.text);
 });
 test("대화 번호는 알림 판단 때만 주고 결과물을 쓸 때는 후속 글을 구분한다", () => {
   const row = {id:546733, room:"고객지원", at:"2027-01-01 12:34", body:"금요일로 바뀌었어요", mine:true, revision:"기록"};

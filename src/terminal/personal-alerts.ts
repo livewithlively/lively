@@ -57,14 +57,19 @@ export function ruleCommand(question: string, savedRule?: string | null) {
 }
 
 export type Evidence = { id: number; room: string; body: string; at: string; author?: string; mine?: boolean; revision?: string };
+/** 계정 서버는 UTF-16 길이로 센다. 문장이 길어도 이모지의 앞 글자만 남기지 않는다. */
+function excerpt(value: string, limit: number) {
+  if (value.length <= limit) return value;
+  return value.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd() + "…";
+}
+
 /** 첫 칸에 인용 표시가 붙는 슬랙 읽기 결과. 원문과 변경 판정은 그대로 두고 인용할 때만 한 겹 벗긴다. */
 function quoteExcerpt(text: string) {
   const lines = text.trim().split(/\r?\n/);
   const quoted = !/^(?:>|&gt;)\s*=?\s*\d/.test(lines[0]) && lines.every(line => /^(?:>|&gt;)(?:\s|$)/.test(line));
   const flat = (quoted ? lines.map(line => line.replace(/^(?:>|&gt;)[ \t]?/, "")) : lines)
     .join(" ").replace(/\s+/g, " ").trim();
-  const chars = Array.from(flat);
-  return chars.length > 100 ? chars.slice(0, 99).join("").trimEnd() + "…" : flat;
+  return excerpt(privateText(flat), 100);
 }
 
 /** 내부 번호는 제안의 근거를 고를 때만 필요하다. 사람이 받는 답에는 채널과 시각을 근거로 쓴다. */
@@ -157,7 +162,7 @@ export function readSuggestion(text: string, rows: Evidence[], cursor: number, t
   const sources = rows.filter(row => ids.includes(row.id));
   if (sources.length !== ids.length || !sources.some(row => row.id > cursor && row.id <= through)) return null;
   const quotes = sources.map(row =>
-    `• ${row.room.slice(0, 55)} · ${row.at.slice(0, 16)}  “${quoteExcerpt(row.body)}”`);
+    `• ${excerpt(privateText(row.room), 55)} · ${row.at.slice(0, 16)}  “${quoteExcerpt(row.body)}”`);
   const brief = privateText(data.issue.trim() + "\n" + data.next.trim());
   if (brief.length > 900) return null;
   const {source, reason} = data.change ?? {};
@@ -166,6 +171,7 @@ export function readSuggestion(text: string, rows: Evidence[], cursor: number, t
   return {
     kind, brief, change, revision: evidenceKey(sources),
     ids: sources.map(row => row.id).sort((a,b) => a-b),
-    text: brief + "\n\n" + privateText(["근거가 된 대화", ...quotes].join("\n")),
+    // 본문은 최대 900자, 근거 네 줄은 표시와 구분자를 포함해 900자 안에 둔다.
+    text: brief + "\n\n" + ["근거가 된 대화", ...quotes].join("\n"),
   };
 }
