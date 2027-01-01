@@ -110,6 +110,7 @@ html.v2-fold-split .v2-src > .v2-src-reader { margin-left: calc(var(--v2-fold-b)
 html.v2-fold #v2-root > :is(.v2-scrim, .v2-scrim[hidden]) { display: none !important; }
 html.v2-fold #v2-root.m-aside > .v2-main { padding-right: var(--fold-aside); box-sizing: border-box; }
 html.v2-fold #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { width: var(--fold-aside); box-shadow: none; }
+html.v2-fold #v2-root.m-aside-wide .v2-main .pn-pane[data-zone="side"]:not(.pn-docfull) { padding-top: 14px; }   /* #7089 화면 폭으로 넓히면 왼쪽 위 둥근 모서리에 탭 줄이 걸린다(아래 55pt 규칙과 같은 까닭) */
 html.v2-fold #v2-root.m-aside .pn-door.in-sess { display: none; }      /* 휴대폰처럼 세션 이름 줄만 남긴다 — 467폭에 프로젝트 줄까지 서면 이름이 한 글자로 줄었다 */
 html.v2-fold #v2-root .pn-pane[data-zone="side"] .pn-tabtail > .pn-blank-new { height: 28px; align-self: center; margin-top: 8px; }   /* 34px 단추가 줄보다 커서 위 끝에 붙었다 */
 html.v2-fold-split #v2-root .pn-door.in-sess { display: none; }

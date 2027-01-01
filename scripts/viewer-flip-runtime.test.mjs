@@ -243,9 +243,10 @@ check(is(R.f12, { on: false, body: "내용 shots/a.txt" }), "F12 목록을 못 �
 check(is(R.f13a, { lbl: "1 / 2" }) && is(R.f13b, { lbl: "2 / 2", next: false, body: "내용 r2.txt" }), "F13 맨 위 폴더 · 파일이 정확히 둘", [R.f13a, R.f13b]);
 check(is(R.f14, { lbl: "3 / 4" }), "F14 옆으로 구를 수 있으면 화살표로 안 넘긴다", R.f14);
 check(is(R.i1, { idle: false, op: 1 }), "I1 ★ 막 열면 알약이 보인다", R.i1);
-check(is(R.i2, { idle: true, op: 0 }), "I2 ★ 가만히 두면 걷힌다", R.i2);
+check(R.i2.idle && R.i2.op < .01, "I2 ★ 가만히 두면 걷힌다", R.i2);
+check(R.i2.op > 0, "I2b ★ 투명도가 0 은 아니다 — 0 이면 아이폰이 뷰어 단추의 첫 누름을 버린다(#7089)", R.i2);
 check(is(R.i3, { idle: false, op: 1 }), "I3 ★ 칸 안에서 움직이면 다시 선다", R.i3);
-check(is(R.i4, { idle: true, op: 0 }), "I4 칸 밖의 움직임으로는 안 선다", R.i4);
+check(R.i4.idle && R.i4.op < .01, "I4 칸 밖의 움직임으로는 안 선다", R.i4);
 check(!!R.i5 && R.i5.idle === false, "I5 걷힌 채 키로 넘기면 다시 선다", R.i5);
 check(!!R.i6 && R.i6.idle === false, "I6 알약에 손을 얹고 있으면 걷지 않는다", R.i6);
 check(!!R.c1 && J(R.c1.th) === J(["#", "월", "매출"]) && J(R.c1.td) === J([["1", "1월", "100"], ["2", "2월", "120"]]), "C1 CSV 는 표로 — 머리줄 · 줄 번호 · 칸(#6629 C2, 종전엔 글자 그대로)", R.c1);

@@ -179,6 +179,9 @@ export const ICONS: Record<string, string> = {
   insert: 'M4 12h11 M11 8l4 4-4 4 M19 5v14',
   goto: 'M5 12h14 M13 6l6 6-6 6',
   expand: 'M15 3h6v6 M9 21H3v-6 M21 3l-7 7 M3 21l7-7',
+  //  #7089 곁칸 폭 — 넓히기 · 되돌리기. 문서만 크게 보기(expand)와 위아래로 나란히 서므로 가로 화살표로 가른다.
+  widen: 'M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4',
+  unwiden: 'M2 12h8 M6 8l4 4-4 4 M22 12h-8 M18 8l-4 4 4 4',
   //  같은 이름이 이 표에 다른 모양으로 이미 있던 것. 쓰는 자리가 달라 모양을 지키고 이름에 pn- 을 붙였다(pnIcon 이 잇는다).
   'pn-spark': 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z',
   'pn-doc': 'M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h6',
