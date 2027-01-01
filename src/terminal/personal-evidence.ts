@@ -63,6 +63,8 @@ export async function finishProposal(
   const start = now();
   let rows = await read();
   const original = (all: Evidence[]) => all.filter(row => ids.has(row.id));
+  const includesPrior = (basis: AnswerBasis, all: Evidence[]) =>
+    basisMatches(basis, all.filter(row => basis.ids.includes(row.id)));
   const initial = original(rows);
   const revision = job.revision ?? evidenceKey(initial);
   const intact = (source: Evidence[]) => source.length === ids.size && evidenceKey(source) === revision;
@@ -71,7 +73,7 @@ export async function finishProposal(
     // 슬랙이 전송만 거절한 답은 AI를 다시 부르지 않는다. 그사이 정정이 오면 예전 답도 보내지 않는다.
     const basis = job.basis;
     if (!basis || !job.sources.every(id => basis.ids.includes(id)) ||
-        !basisMatches(basis, rows.filter(row => basis.ids.includes(row.id)))) return { text: unavailable };
+        !includesPrior(basis, rows)) return { text: unavailable };
     return basisMatches(basis, rows) ? { text: job.prepared, basis } : moving;
   }
   const kind = deliverable(job.kind);
@@ -81,7 +83,8 @@ export async function finishProposal(
     const draft = await write(deliveryPrompt(kind, job.brief, updates), rows);
     if (!draft.basis) return draft; // 원문 수정 또는 열람 권한 변경을 이미 확인한 안내
     const latest = await read();
-    if (!intact(original(latest))) return { text: unavailable };
+    // 새 글로 밀려난 취소나 정정이 있으면 일부만 보고 처음 내용대로 다시 작성하면 안 된다.
+    if (!intact(original(latest)) || !includesPrior(draft.basis, latest)) return { text: unavailable };
     if (basisMatches(draft.basis, latest)) return draft;
     // 접수 유효 시간 15분 안에 최대 8분의 재작성을 마칠 수 있을 때 한 번만 갱신한다.
     if (attempt || now() - start >= 5 * 60_000) return moving;

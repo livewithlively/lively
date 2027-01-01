@@ -242,3 +242,20 @@ test("전송이 보류된 결과는 다시 작성하지 않고 원문과 후속 
   assert.notEqual(removed.retryable, true);
   assert.equal(removed.basis, undefined);
 });
+
+test("취소를 확인한 뒤 새 잡담 때문에 취소 글이 조회 범위 밖으로 밀려나면 원래 일정으로 다시 쓰지 않는다", async () => {
+  const { finishProposal } = await import("./personal-evidence.js");
+  const other = Array.from({ length: 8 }, (_, i) => ({...first, id: 20 + i, body: "다른 안건 " + i}));
+  const reads = [[first, canceled, ...other.slice(0, 7)], [first, ...other]];
+  let calls = 0;
+  const reply = await finishProposal(offer, async () => reads.shift()!, async (_, rows) => {
+    calls++;
+    assert.equal(calls, 1, "취소가 누락된 자료로 재작성함");
+    return result(rows);
+  });
+  assert.equal(calls, 1);
+  assert.equal(reply.basis, undefined);
+  assert.match(reply.text, /확인|대화|근거/);
+  assert.doesNotMatch(reply.text, /1월/);
+  assert.ok(!reply.retryable);
+});
