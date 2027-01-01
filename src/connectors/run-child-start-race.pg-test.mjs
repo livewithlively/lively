@@ -92,17 +92,19 @@ try {
     const collector = (await itemsPool.query(
       "INSERT INTO org_collector(key,preset_key,instance_key,enabled) VALUES($1,'local',$1,true) RETURNING id", [key])).rows[0];
 
-    const blockers = await Promise.all([0,1,2].map(n =>
-      tracker.startConnectorRun("busy"+n, {trigger:"cron",startedBy:TAG})));
-    const originalTake = WorkSlots.prototype.take;
-    let entered;
-    const queued = new Promise(resolve => { entered = resolve; });
-    const observed = mock.method(WorkSlots.prototype, "take", function (...args) {
-      const result = originalTake.apply(this, args);
-      entered(true);
-      return result;
-    });
+    const blockers = [];
     try {
+      for (let n=0; n<3; n++) {
+        blockers.push(await tracker.startConnectorRun("busy"+n, {trigger:"cron",startedBy:TAG}));
+      }
+      const originalTake = WorkSlots.prototype.take;
+      let entered;
+      const queued = new Promise(resolve => { entered = resolve; });
+      const observed = mock.method(WorkSlots.prototype, "take", function (...args) {
+        const result = originalTake.apply(this, args);
+        entered(true);
+        return result;
+      });
       const waiting = Promise.allSettled([tracker.startConnectorRun("local", {
         trigger:"cron", startedBy:TAG, collectorId:Number(collector.id),
       })]);
