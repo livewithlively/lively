@@ -86,3 +86,38 @@ test("미처리 대화는 24건씩 넘기고 그 뒤의 정정과 취소도 먼�
   assert.match(alertPrompt(40,"출시",[],64), /64.*취소/);
   assert.equal(localTime(new Date("2026-12-31T15:05:00Z")), "2027-01-01 00:05");
 });
+
+test("이전 답글의 근거가 바뀌거나 보이지 않으면 빼고, 남은 근거는 다음 답에도 이어진다", async () => {
+  const { replyContext, basisMatches } = await import("./personal-evidence.js");
+  const a = { id: 13, room: "개발", at: "오늘", body: "금요일" };
+  const b = { id: 42, room: "영업", at: "어제", body: "목요일" };
+  const old = { question: "일정은?", answer: "금요일이에요.", basis: { ids: [13], revision: evidenceKey([a]) } };
+  const current = replyContext([b], [old], [a]);
+  assert.deepEqual(current.history, [old]);
+  assert.deepEqual(current.basis?.ids, [13, 42]);
+  assert.ok(basisMatches(current.basis!, [b,a]));
+  assert.equal(basisMatches(current.basis!, [b]),false);
+  assert.equal(basisMatches(current.basis!, [{...a,body:"다음 주"},b]),false);
+  const changed = [{...a,body:"다음 주"}];
+  assert.deepEqual(replyContext([b], [old], changed).history, []);
+  assert.deepEqual(replyContext([b], [old], []).history, []);
+  assert.deepEqual(replyContext([b], [old], []).basis?.ids, [42]);
+  assert.deepEqual(replyContext([], [{...old,basis:current.basis}], [b]).history, []);
+  assert.deepEqual(replyContext([a], [old], [a]).basis?.ids,[13]);
+  assert.equal(replyContext([{...a,body:"다음 주"}], [old], [a]).changed, true);
+  assert.equal(replyContext([a], [old], changed).changed, true);
+  assert.equal(replyContext([a], [old], []).changed, true);
+  assert.equal(replyContext([b], [old], []).changed, false);
+  assert.equal(replyContext([], [], []).basis, undefined);
+});
+
+test("답글 하나를 다시 검증할 때 근거는 64개 이하이고 최근 문답이 우선이다", async () => {
+  const { replyContext } = await import("./personal-evidence.js");
+  const rows = Array.from({length:65},(_,i)=>({id:i+1, room:"영업",at:"오늘",body:"일정 변경"}));
+  const turn = (r: typeof rows, t: string) => ({question:t,answer:"확인",basis:{ids:r.map(x=>x.id),revision:evidenceKey(r)}});
+  const old=turn(rows.slice(0,40),"옛 질문"), recent=turn(rows.slice(40,64),"새 질문");
+  const kept=replyContext(rows.slice(64),[old,recent],rows);
+  assert.deepEqual(kept.history,[recent]);
+  assert.equal(kept.basis?.ids.length,25);
+  assert.deepEqual(replyContext([], [old,recent],rows).history,[old,recent]);
+});

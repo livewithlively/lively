@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { personalFailure } from "./personal-failure.js";
+import { basisMatches, replyContext, type AnswerBasis, type PriorTurn } from "./personal-evidence.js";
 import { alertBatch, alertPrompt, alertWindow, localTime, previousSources, defaultRule, deliverable, deliverables, evidenceKey, noSuggestion, privateText, readSuggestion, ruleCommand, type Evidence } from "./personal-alerts.js";
 import { forgetRoomReview, roomProgress, saveRooms } from "./personal-rooms.js";
 import { itemsPool } from "../db/client.js";
@@ -31,7 +32,8 @@ type State = {
   previous?: number[][];
   job?: {
     claim: string; question: string; sender: string; channel: string; prepared?: string; retryable?: boolean;
-    history?: { question: string; answer: string }[];
+    history?: PriorTurn[];
+    basis?: AnswerBasis;
     sources?: number[];
     kind?: string;
     revision?: string;
@@ -220,7 +222,7 @@ async function answer(
   sender: string,
   channel: string,
   options: {
-    history?: { question: string; answer: string }[];
+    history?: PriorTurn[];
     evidence?: Evidence[];
     scan?: boolean;
     scope: string | null;
@@ -232,6 +234,11 @@ async function answer(
     throw Error("personal_liv_link");
   // 개인용은 본인이 고른 채널만 대상으로 한다. 다른 채널에서 유래한 검색 결과도 섞지 않는다.
   const excerpts = options.evidence ?? await evidence(member, channel, 0, undefined, question, sender);
+  const turns = options.history?.slice(-4) ?? [];
+  const ids = [...new Set(turns.flatMap(turn => turn.basis?.ids ?? []))];
+  const prior = ids.length ? await evidence(member, channel, 0, ids, undefined, sender) : [];
+  const { history, basis, changed } = replyContext(excerpts, turns, prior);
+  if (changed) return { text: changedEvidence };
   const { defaultAgentKey } = await import("../agent-runtime/live.js");
   const agentKey = await defaultAgentKey();
   if (!agentKey) throw Error("agent");
@@ -259,7 +266,7 @@ async function answer(
         ...excerpts.map(({ id, room, at, body, author, mine }) => ({
           who: "슬랙 대화", standing: "unknown" as const, text: JSON.stringify({ id, room, at, body, author, mine }),
         })),
-        ...(options.history ?? []).slice(-4).map(turn => ({
+        ...history.map(turn => ({
           who: "이 글에서 앞서 나눈 대화", standing: "unknown" as const,
           text: JSON.stringify({ question: privateText(turn.question).slice(0, 900), answer: privateText(turn.answer).slice(0, 1500) }),
         })),
@@ -303,12 +310,12 @@ async function answer(
       typeof row.result?.text === "string" &&
       row.result.text.trim()
     ) {
-      if (!options.scan && excerpts.length) {
-        const visible = await evidence(member, channel, 0, excerpts.map(x => x.id), undefined, sender);
-        if (evidenceKey(visible) !== evidenceKey(excerpts))
-          return "답을 준비하는 동안 근거가 된 대화가 바뀌었어요. 최신 대화로 다시 물어봐 주세요.";
+      if (options.scan) return { text: row.result.text };
+      if (basis) {
+        const visible = await evidence(member, channel, 0, basis.ids, undefined, sender);
+        if (!basisMatches(basis, visible)) return { text: changedEvidence };
       }
-      return options.scan ? row.result.text : privateText(row.result.text);
+      return { text: privateText(row.result.text), basis };
     }
     if (!row || !["queued", "running"].includes(row.status)) {
       if (row?.status === "failed") {
@@ -378,9 +385,16 @@ async function readConfig(): Promise<ConfigRow | undefined> {
     "SELECT personal_liv_scope_id,personal_liv_member,personal_liv_sources,personal_liv_source_provider,personal_liv_rule,personal_liv_saved_rule,personal_liv_cursor,personal_liv_provider,personal_liv_channel FROM org_runtime_config WHERE id=1",
   )).rows[0];
 }
+const changedEvidence = "답을 보내기 전에 근거가 된 대화가 바뀌었거나 더는 읽을 수 없어요. 최신 내용으로 다시 물어봐 주세요.";
 async function respond(member: string, job: NonNullable<State["job"]>, scope: string | null) {
-  // 슬랙의 명시적 거절로 답글만 재전송한다. 이미 적용한 규칙이나 단추 작업은 실행하지 않는다.
-  if (job.prepared) return job.prepared;
+  // 발송만 거절된 답도 지금 읽을 수 있는 근거와 대조한다. 규칙이나 단추 작업은 되풀이하지 않는다.
+  if (job.prepared) {
+    if (job.basis) {
+      const visible = await evidence(member, job.channel, 0, job.basis.ids, undefined, job.sender);
+      if (!basisMatches(job.basis, visible)) return changedEvidence;
+    }
+    return { text: job.prepared, basis: job.basis };
+  }
   if (job.sources) {
     const rows = await evidence(member, job.channel, 0, job.sources, undefined, job.sender);
     const kind = deliverable(job.kind);
@@ -430,7 +444,7 @@ async function scan(target: CpTarget, member: string, state: State) {
   const past = previousSources(recent.previous);
   const old = past.length ? await evidence(member, state.channel, 0, past, undefined, state.sender) : [];
   const compared = [...rows, ...old.filter(o => !rows.some(r => r.id === o.id))];
-  const response = await answer(member, alertPrompt(cursor, rule, old.map(o => o.id), latest),
+  const { text: response } = await answer(member, alertPrompt(cursor, rule, old.map(o => o.id), latest),
     state.sender, state.channel, { scan: true, evidence: compared, scope: cfg.personal_liv_scope_id });
   // 뒷부분은 정정 여부를 판단할 참고 자료다. 그쪽만 제안한 경우 이번 묶음을 건너뛰지 않는다.
   const found = readSuggestion(response, compared, cursor, latest);
@@ -488,8 +502,13 @@ export async function personalTick() {
         return;
       }
       const reply = await respond(member, job, link.personal_liv_scope_id)
-        .then(text => ({ text, retryable:!!job.prepared && !!job.retryable }))
-        .catch(error => personalFailure(error, link.personal_liv_provider, !!job.sources));
+        .then(result => typeof result === "string" ? { text: result } :
+          { ...result, retryable: !!job.prepared && !!job.retryable })
+        .catch(error => {
+          // 원문 확인 자체가 실패하면 저장한 답을 덮지 않는다. 잠시 뒤 근거 확인부터 이어간다.
+          if (job.prepared) throw error;
+          return personalFailure(error, link.personal_liv_provider, !!job.sources);
+        });
       // 답을 기다리는 동안 연결을 풀거나 자료 동의를 거두면 대기 중이던 답도 보내지 않는다.
       const latest = await readConfig();
       if (latest?.personal_liv_member !== member || latest.personal_liv_channel !== job.channel ||
