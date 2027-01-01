@@ -8,9 +8,9 @@ import type { HubDrive } from './app.js';
 import { mountConnectBrowser, primeConnectTab, resetConnectTabs } from './browser.js';
 import { openConnectRun } from './run.js';
 
-export function hubDrive(desk: NonNullable<ShellHost['desk']>): HubDrive | null {
+export function hubDrive(desk: NonNullable<ShellHost['desk']>, personalManage = false): HubDrive | null {
   // 개인용은 브라우저에서도 서버의 연결 도우미와 로그인 창을 쓴다.
-  const personalWeb = !desk.helperBrowser && (state.me as { personal_first_run?: boolean } | null)?.personal_first_run === true;
+  const personalWeb = !desk.helperBrowser && (personalManage || (state.me as { personal_first_run?: boolean } | null)?.personal_first_run === true);
   if (!desk.helperBrowser && !personalWeb) return null;
   const { data } = desk;   // 부를 때마다 지금 판을 준다
   const findSess = (id: string): Sess | undefined => findSessIn(data().sessions, id) ?? findSessIn(data().hidden ?? [], id);

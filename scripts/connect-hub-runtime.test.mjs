@@ -470,7 +470,7 @@ async function PAGE_MAIN() {
     me(!!o.admin); if (o.org) HUB.state.me.org_name = o.org; HUB.state.me.welcome_pending = !!(o.first || mode === "onboarding"); if (o.userId) HUB.state.me.userId = o.userId; if (o.teamFirst || o.teamFirst === null) HUB.state.me.team_first_run = o.teamFirst; window.livelyDesktop = o.desk || undefined; location.hash = mode === "onboarding" ? "#/welcome" : "#/connect" + (o.pane ? "/" + o.pane : ""); await sleep(10);
     host = document.createElement("div"); document.getElementById("root").append(host);
     const log = { done: 0 };
-    cur = HUB.renderConnectHub(host, { mode, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
+    cur = HUB.renderConnectHub(host, { mode, onWebPersonal: o.onWebPersonal, personalManage: o.personalManage, noticeSid: o.noticeSid, pane: o.pane || null, take: o.take || null, drive: o.drive ? o.drive.api : null, login: o.login ?? o.central ?? null, returnToSource: o.returnToSource, onDone: () => { log.done++; } });
     for (let i = 0; i < 50; i++) { const l = host.querySelector(".cnh-loading"); if (l && l.hidden) break; await sleep(20); }
     await sleep(140);
     return log;
@@ -3961,6 +3961,27 @@ async function PAGE_MAIN() {
     pnBase({ phase: "active", claude: true }, { claude: true, finishFail: true }); await mount("onboarding", { drive: mkDrive() }); await pnGo("go", 600); r.stay = pnAt() && pnAt().at;
     srv = base(); return r;
   });
+  await step("pn6", async () => {
+    // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
+    let clicks = 0;
+    const onWebPersonal = () => { clicks++; };
+    pnBase(); srv.pn = null;
+    await mount("normal", { onWebPersonal });
+    const hidden = !q(".cnh-psn-open");
+    pnBase({ phase: "waiting", claude: true }, { claude: true });
+    await mount("normal", { onWebPersonal });
+    const quiet = !pnSheet();
+    await press(q(".cnh-psn-open"));
+    const D = mkDrive(); D.api.personalWeb = true;
+    await mount("normal", { drive: D, personalManage: true });
+    const resume = pnAt()?.at;
+    pnBase({ phase: "active", claude: true }, { claude: true });
+    await mount("normal", { drive: D, personalManage: true });
+    const cut = vis('[data-act="cut"]');
+    await press(q(".cnh-psn-x"));
+    const closed = !pnSheet();
+    srv = base(); return { clicks, hidden, quiet, resume, cut, closed };
+  });
   await step("pn4", async () => {
     pnBase(); srv.pn = null; await mount("onboarding", { drive: mkDrive() }); const off = { sheet: !!pnSheet(), btn: vis(".cnh-psn-open"), calls: posts("/api/ui/me/personal-liv").length };
     pnBase({ phase: "active", claude: true }, { claude: true }); await mount("normal", { drive: mkDrive() }); await sleep(200);
@@ -4677,6 +4698,9 @@ t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · �
   const r = got("pn3");
   assert.deepEqual(["failed", "unavailable", "blocked"].map((k) => [r[k].at, r[k].sad]), [["failed", true], ["off", true], ["stopped", true]]);
   assert.equal(r.err, "연결 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요."); assert.equal(r.retry, "making"); assert.equal(r.stay, "end");
+});
+t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
+  assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });
 });
 t("PN4 ★ 개인용으로 가입하지 않은 사람에게는 창도 단추도 없다 · 평소에는 단추로만 연다", () => {
   const r = got("pn4");

@@ -113,6 +113,9 @@ export interface HubOpts {
   onDone?: () => void;
   /** 연결을 세션에 맡기는 길 — 없으면(브라우저로 연 웹) 고른 칸은 데스크톱 앱으로 넘긴다. */
   drive?: HubDrive | null;
+  /** 일반 웹에서는 계정 서버가 개인용임을 확인하고 본인이 버튼을 눌렀을 때만 연결 도우미를 쓴다. */
+  onWebPersonal?: (open: boolean) => void;
+  personalManage?: boolean;
   /** 처음 설정 띠가 서거나 걷혔다 — 셸이 잠금을 다시 정한다(Hub.firstRun). */
   onFirstRun?: () => void;
   /** (#6237) 중앙 컴퓨터 로그인 자리로 왔다(#/connect/_ai?login=<AI>&back=<주소> — central-login.ts). 처음 그릴 때 그 AI 의 중앙 로그인을 편다. */
@@ -2464,7 +2467,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     },
     //  마지막 장을 세워 둔 채 처음 설정을 마치고 곧바로 홈으로 간다(teamHome 과 같다 — 축하 창을 또 띄우지 않고, 뒤의 가져오기 화면이 드러나지 않는다).
     finish: async (shut) => {
-      const off = (): void => { setPersonal(false); shut(); paint(); };
+      const off = (): void => {
+        setPersonal(false); shut();
+        if (opts.personalManage && opts.onWebPersonal) opts.onWebPersonal(false);
+        else paint();
+      };
       if (!firstRun) { off(); return; }
       await finish(false, off);
       if (!firstRun) { setPersonal(false); shut(); }
@@ -2478,9 +2485,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (v?.on || gone || !mine || n >= TEAM_ASK_WAITS.length) break;
       await new Promise((r) => setTimeout(r, TEAM_ASK_WAITS[n]));
     }
-    if (!v?.on || gone || !drive) { if (auto) setPersonal(false); return; }
+    if (!v?.on || gone || (!drive && !opts.onWebPersonal)) { if (auto) setPersonal(false); return; }
     if (!wrap.querySelector('[data-personal]')) {
-      wrap.prepend(el('button', { class: 'btn btn-ghost cnh-psn-open', type: 'button', 'data-personal': 'liv', onclick: () => void checkPersonal(true, true) }, livFace(), PERSONAL_COPY.manage) as HTMLElement);
+      wrap.prepend(el('button', { class: 'btn btn-ghost cnh-psn-open', type: 'button', 'data-personal': 'liv', onclick: () => drive ? void checkPersonal(true, true) : opts.onWebPersonal?.(true) }, livFace(), PERSONAL_COPY.manage) as HTMLElement);
     }
     if (auto && !planLive()) { personalMode = true; personal.open(v, { managed }); }
   }
@@ -4408,7 +4415,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (picked.size) void selGoNow({ ask: false });
     }
     //  (#6584) 팀 랜딩 온보딩 대상이면 처음 설정의 차례를 스스로 세운다 — 대상이 아니면 아무 일도 없다(teamLandingStart 머리말).
-    if (drive && !(onb && firstRun)) void checkPersonal(false);
+    if ((drive || opts.onWebPersonal) && !(onb && firstRun)) void checkPersonal(!!opts.personalManage, !!opts.personalManage);
     if (onb && firstRun && drive && !picked.size) void teamLandingStart().finally(() => { if (!planLive() || !guided()) teamBootOff(); });
     else teamBootOff();
   }

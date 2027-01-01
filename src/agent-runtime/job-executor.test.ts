@@ -119,6 +119,28 @@ test("계정 확인이 끝난 뒤에도 잘못된 설정은 실행하지 않으�
   assert.equal(f.leases.at(-1),"editor-account:openai");
 });
 
+test("개인용 리브는 연결한 본인 구독 하나로만 새 작업을 열고 도구를 주지 않는다", async () => {
+  for (const provider of ["anthropic", "openai"] as const) {
+    const { f, executor } = world(), s = input({ builtin: false, home: "fresh" });
+    s.account = { kind: "member", provider, memberId: "author" };
+    s.requester = { ...s.requester, trigger: "event", createdBy: "author", personalLiv: { member: "author", provider, channel: "C1" } };
+    s.policy.tools = [];
+    for (const change of [
+      { account: { ...s.account, memberId: "other" } }, { resumeRef: "4" },
+      { policy: { ...s.policy, tools: ["knowledge_get"] } },
+      { policy: { ...s.policy, setup: { ...PLAIN_SETUP, builtin: true } } },
+    ]) await assert.rejects(executor.start({ ...s, ...change }), refused("executor_off"));
+    assert.equal(f.inserted.length, 0);
+    await executor.start(s);
+    const job = f.inserted[0];
+    assert.equal(job.harness, provider === "anthropic" ? "claude" : "codex");
+    assert.equal(job.bare, true);
+    assert.equal(job.mcpOnly, true);
+    assert.equal(job.homeless, true);
+    assert.deepEqual(job.toolAllowlist, []);
+    assert.equal(job.accountMember, "author");
+  }
+});
 test("메모리 제한이 있는 업무는 옮긴 컴퓨터에서도 상한을 보장할 수 없으면 접수하지 않는다",async()=>{
   const {f,executor}=world(),request=input({builtin:true,memoryMb:512});
   await assert.rejects(executor.start({...request,at:{node:"moved",attempt:"move-2"}}),refused("executor_off"));

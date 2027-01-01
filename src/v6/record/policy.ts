@@ -186,6 +186,18 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   if (i.delivery && (!work.delivery || !sameDelivery(work.delivery,i.delivery))) {
     return no("policy_denied","접수 뒤 업무 대화나 결과 수신자가 바뀌었습니다. 다시 요청해 주세요.");
   }
+  const liv = i.requester.personalLiv;
+  if (liv) {
+    // 연결을 끊거나 계정을 바꾼 사이에 대기 중이던 일은 실행하지 않는다.
+    if (i.audience.scope !== "person" || i.audience.memberId !== liv.member ||
+        !i.audience.hasExternal || i.audience.placeKey !== "slack:channel:" + liv.channel ||
+        i.dutyId || !(await livePerson(liv.member)) ||
+        !(await itemsPool.query(
+          `SELECT 1 FROM org_runtime_config WHERE id=1 AND personal_liv_member=$1
+           AND personal_liv_channel=$2 AND personal_liv_provider=$3`,
+          [liv.member, liv.channel, liv.provider === "openai" ? "chatgpt" : "claude"])).rowCount)
+      return no("policy_denied", "개인용 리브 연결을 다시 확인해 주세요.");
+  }
   const modelIssue = workModelIssue(work);
   if (modelIssue) return no("policy_denied", modelIssue);
   const { setup, scope } = work;
@@ -196,8 +208,8 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   }
   const fixed=setup.model ? (providerOf(setup.model)==="openai" ? "codex" : "claude") : null;
   if (fixed && i.boundHarness && fixed!==i.boundHarness) return no("policy_denied","지정한 모델과 배정된 계정의 실행 도구가 다릅니다.");
-  const requestedHarness=fixed ?? i.boundHarness ?? null;
-  if (requestedHarness==="codex" && !setup.builtin) return no("policy_denied","내장 도구를 사용할 수 없는 업무는 코덱스로 실행할 수 없습니다.");
+  const requestedHarness=liv ? (liv.provider === "openai" ? "codex" : "claude") : fixed ?? i.boundHarness ?? null;
+  if (requestedHarness==="codex" && !setup.builtin && !liv) return no("policy_denied","내장 도구를 사용할 수 없는 업무는 코덱스로 실행할 수 없습니다.");
   const can=requestedHarness ? {harness:requestedHarness,hooks:requestedHarness!=="codex"} : undefined;
   const carried=await kitAssets({key,member:personal ? me : null,computer:setup.builtin,likePeople,scope},can)
     .catch((error:unknown)=>{ if (error instanceof KitRefusal) return error; throw error; });
@@ -212,9 +224,11 @@ async function resolve(i: PolicyInput,preview?:PolicyPreview): Promise<PolicyRes
   const guided={...agent,instructions_md:style};
   const role=String(agent.charter_md ?? "");
   const likeMember=likesMember(agent) && amongMembers(key,i.requester,i.audience);
-  if (productGrants) scope.productGrants=productGrants;
-  selectApplications(applications,scope,tools);
-  const selected = selectedTools(tools, scope, ALWAYS_TOOLS);
+  if (!liv) {
+    if (productGrants) scope.productGrants=productGrants;
+    selectApplications(applications,scope,tools);
+  }
+  const selected = liv ? [] : selectedTools(tools, scope, ALWAYS_TOOLS);
   const allowedTools = (scope.readOnly ? await readOnlyTools(selected,scope) : selected).sort();
   const decision = admittedWork({
     i, workspaceId: currentWorkspaceId(), key, agentMember, identity, guide, setup,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultRule, readSuggestion, ruleCommand } from "./personal-alerts.js";
+import { defaultRule, deliverable, evidenceKey, privateText, readSuggestion, ruleCommand } from "./personal-alerts.js";
 
 test("명령 전체가 일치해야 내 알림이 바뀐다", () => {
   assert.deepEqual(ruleCommand("알림 켜기"), { rule: defaultRule });
@@ -21,4 +21,22 @@ test("확인한 새 대화만 근거로 붙이고 예전 일과 없는 출처는
   assert.deepEqual(result?.ids, [32, 33]);
   assert.match(result!.text, /금요일에 공개/);
   assert.match(result!.text, /목요일에 공개/);
+});
+
+test("개인 채널의 제안은 정해진 네 종류만 받으며 원문과 작성자가 바뀌면 다시 확인한다", () => {
+  const a = {id:7, room:"영업", at:"1일", body:"담당자는 내일 결정", author:"지연"};
+  const b = {id:8, room:"기획", at:"2일", body:"담당자 확인 요청"};
+  for (const kind of ["checklist", "announcement", "timeline", "handoff"]) {
+    const d = readSuggestion(JSON.stringify({kind,issue:"인수인계가 필요해요",next:"인계 내용을 정리해요",sources:[7,8]}),[b,a],7);
+    assert.equal(d?.kind,kind);
+    assert.equal(d?.revision,evidenceKey([a,b]));
+  }
+  for (const bad of ["send", "__proto__", "constructor", null, 5]) assert.equal(deliverable(bad),null);
+  assert.notEqual(evidenceKey([a,b]),evidenceKey([{...a,author:"지수"},b]));
+  assert.notEqual(evidenceKey([a,b]),evidenceKey([{...a,body:"결정됨"},b]));
+});
+test("인용과 결과에 든 연락처·인증 번호와 채널 호출을 가린다", () => {
+  const text = privateText("문의 sample@example.test 010-0000-0000 확인 코드 234567 <!channel> 오후 3시");
+  assert.doesNotMatch(text, /example|010-|234567|!channel/);
+  assert.match(text,/오후 3시/);
 });
