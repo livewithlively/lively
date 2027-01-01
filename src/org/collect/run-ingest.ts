@@ -16,6 +16,7 @@ import {
   CLAUDE_COLLECT_APPS, COLLECT_APPS, harvestListing, harvestUnits, judgeProof, planAppsOk, readNoteOf, validUnitRef, type CollectPlan, type PlannedLink, type PlannedUnit,
 } from "./collect-plan.js";
 import { canonicalCoord, normalizeListing } from "./unit-plan.js";
+import { eligibleRoom } from "./personal-scope.js";
 import { extractAppLinks, linkKey } from "./link-plan.js";
 import { recordLinks, storeLinkedReads, type LinkedStoreResult } from "./link-store.js";
 import { advanceUnitCursor, recordUnitListing, storeUnitItems } from "./unit-store.js";
@@ -47,7 +48,7 @@ export function toIngestPlan(mode: unknown, raw: unknown): IngestPlan | null {
   const provider = collectProviderOf(p.provider);
   if (!provider) return null;
   const tag = provider === "claude" ? {} : { provider };
-  if (mode === "listing") return typeof p.app === "string" && CLAUDE_COLLECT_APPS[p.app] ? { mode, app: p.app, ...tag } : null;
+  if (mode === "listing") return typeof p.app === "string" && CLAUDE_COLLECT_APPS[p.app] ? { mode, app: p.app, ...tag, ...(p.app === "slack" && p.channelsOnly === true ? { channelsOnly: true as const } : {}) } : null;
   const units = Array.isArray(p.units) ? p.units.filter((u): u is PlannedUnit => {
     const x = u as Record<string, unknown>;
     return !!x && Number.isInteger(x.id) && typeof x.app === "string" && typeof x.ref === "string" && validUnitRef(x.app, x.ref)
@@ -147,10 +148,14 @@ const capturesOf = (files: readonly CaptureFile[], provider: CollectProvider): {
 };
 
 /** 목록 실행 → recordUnitListing(verified:true). */
-async function ingestListing(member: string, app: string, caps: Capture[], truncated: boolean, provider: CollectProvider, direct: boolean): Promise<Omit<IngestResult, "captures" | "truncated">> {
+async function ingestListing(member: string, app: string, caps: Capture[], truncated: boolean, provider: CollectProvider, direct: boolean, channelsOnly = false): Promise<Omit<IngestResult, "captures" | "truncated">> {
   const connector = COLLECT_APPS[provider][app];
   if (!connector) return { state: "failed", mode: "listing", error: `목록을 모르는 앱: ${app}` };
-  const h = harvestListing(caps, app);
+  const listing = harvestListing(caps, app);
+  const h = channelsOnly && app === "slack" ? {
+    ...listing, complete: false,
+    units: listing.units.filter(eligibleRoom),
+  } : listing;
   if (!h.calls) return { state: "failed", mode: "listing", error: "목록 도구를 부르지 않았다" };
   if (!h.units.length) return { state: h.unparsed ? "failed" : "done", mode: "listing", listed: 0, created: 0, complete: false, ...(h.unparsed ? { error: "목록 결과를 풀지 못했다(형식이 바뀌었을 수 있다)" } : {}) };
   const { instance, via } = await resolveInstance(app, h.units.map((u) => u.ref));
@@ -303,7 +308,7 @@ async function ingestCollect(member: string, plan: IngestPlan, caps: Capture[], 
   let recorded = 0;
   for (const u of units) {
     const row = per.find((p) => p.id === u.id);
-    if (!row || row.stored <= 0) continue;
+    if (!row || row.stored <= 0 || u.noLinks) continue;
     const links = byUnit.get(u.id)!.items.flatMap((it) => extractAppLinks(`${it.title ?? ""}\n${it.body ?? ""}`));
     const seen = new Set<string>();
     const uniq = links.filter((l) => !seen.has(linkKey(l)) && !!seen.add(linkKey(l)));
@@ -343,7 +348,7 @@ export async function ingestRun(input: {
   const truncated = input.truncated === true;
   const base = { captures: caps.length, truncated };
   try {
-    if (input.plan.mode === "listing") return { ...base, ...(await ingestListing(input.member, String(input.plan.app ?? ""), caps, truncated, provider, direct)) };
+    if (input.plan.mode === "listing") return { ...base, ...(await ingestListing(input.member, String(input.plan.app ?? ""), caps, truncated, provider, direct, input.plan.channelsOnly)) };
     return { ...base, ...(await ingestCollect(input.member, input.plan, caps, input.now ?? Date.now(), truncated, input.runId ?? null, failed, provider, direct)) };
   } catch (e) {
     const error = String((e as Error)?.message ?? e).slice(0, 300);

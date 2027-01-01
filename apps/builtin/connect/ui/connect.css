@@ -2159,3 +2159,25 @@ body:has(.cnh-sheet[data-team="true"]:not([hidden])) #toasts > .toast { top: 0; 
   .cnh .cnh-sheet[data-personal="true"] .cnh-now { padding: 13px 16px; } .cnh .cnh-psn-pick { padding: 18px 28px; } .cnh .cnh-psn-pick .cnh-psn-ok, .cnh .cnh-psn-sg .cnh-psn-ok { margin-top: 10px; gap: 4px; } .cnh-psn-links { margin-top: 6px; }
   .cnh .cnh-psn-art { height: 200px; margin-top: 0; }
 }
+
+.cnh .cnh-psn-rooms > :is(.cnh-psn-list,.cnh-psn-filter,.cnh-psn-detail) { width: 100%; max-width: 520px; box-sizing: border-box; }
+.cnh .cnh-psn-rooms > .cnh-psn-detail, .cnh .cnh-psn-list > .cnh-psn-detail { margin: 10px auto; font-size: 14px; line-height: 1.6; color: var(--d3-ink-2); }
+.cnh .cnh-psn-marks { display: flex; gap: 18px; align-items: center; justify-content: center; margin: 0 auto 22px; }
+.cnh .cnh-psn-marks .cnh-tmark, .cnh .cnh-psn-marks .cnh-ai-tile { width: 56px; height: 56px; }
+.cnh .cnh-psn-filter { flex: none; padding: 11px 15px; margin: 10px 0; border: 1px solid var(--d3-line-2); border-radius: 10px; background: var(--d3-surface); color: var(--d3-ink); font: inherit; font-size: 15px; }
+.cnh .cnh-psn-list { flex: none; min-height: 56px; max-height: clamp(120px, 29vh, 360px); overflow-y: auto; border: 1px solid var(--d3-line); border-radius: 12px; padding: 4px; }
+.cnh .cnh-psn-list label { display: flex; gap: 12px; padding: 12px; align-items: center; border-radius: 9px; cursor: pointer; text-align: left; font-size: 15px; color: var(--d3-ink); }
+.cnh .cnh-psn-list label:has(:checked) { background: var(--d3-mint-tint); }
+.cnh .cnh-psn-list label:hover { box-shadow: inset 0 0 0 1px var(--d3-line-2); }
+.cnh .cnh-psn-list input { width: 19px; height: 19px; accent-color: var(--d3-primary); flex-shrink: 0; cursor: pointer; }
+.cnh .cnh-psn-list span { min-width: 0; overflow-wrap: anywhere; }
+.cnh .cnh-psn-list small { margin-left: auto; flex: none; color: var(--d3-ink-3); }
+.cnh .cnh-psn-rooms .cnh-psn-links { margin: 3px 0 0; }
+.cnh .cnh-psn-rooms .cnh-sg-acts { flex-wrap: wrap; justify-content: center; }
+.cnh .cnh-psn-rooms .cnh-sg-go:disabled { opacity: .57; cursor: default; }
+@media(max-width: 560px) {
+  .cnh .cnh-psn-rooms { padding: 20px 15px; }
+  .cnh .cnh-sheet[data-personal="true"][data-screen="rooms"] .cnh-now :is(.cnh-tprog,.cnh-now-h) { display: none; }
+  .cnh .cnh-sheet[data-personal="true"][data-screen="rooms"] .cnh-now { padding: 13px 16px; }
+  .cnh .cnh-psn-rooms .cnh-sg-go { min-width: 0; padding-inline: 14px; font-size: 14px; max-width: 100%; }
+}

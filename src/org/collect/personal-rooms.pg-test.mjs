@@ -1,0 +1,116 @@
+// npm run build 뒤 LVLY_TEST_PG가 가리키는 시험용 PostgreSQL에서만 실행한다.
+// node --experimental-test-module-mocks src/org/collect/personal-rooms.pg-test.mjs
+// 임시 표 한 세트와 연결 하나만 사용한다. 실제 앱이나 외부 계정은 호출하지 않는다.
+import assert from "node:assert/strict";
+import { mock } from "node:test";
+import pg from "pg";
+if (!process.env.LVLY_TEST_PG) throw new Error("LVLY_TEST_PG 시험용 DB가 필요합니다.");
+const conn = new pg.Client({ connectionString: process.env.LVLY_TEST_PG });
+const dist = new URL("../../../dist/", import.meta.url);
+const moduleUrl = name => new URL(name+".js",dist);
+const stub = (path,namedExports) => mock.module(moduleUrl(path),{namedExports});
+const query = (sql,params) => conn.query(sql,params);
+const itemsPool = {connect:async()=>({query,release:()=>{}}),query};
+const unused=()=>{throw new Error("예정에 없는 외부 조회")};
+const changes=[];
+stub("db/client",{itemsPool});
+stub("db/data-stores",{dataStores:{brain:db=>db}});
+stub("v6/content-audit",{auditOrgContent:async (...args)=>{changes.push(args)}});
+stub("v6/mirror/mirror-source",{mirrorSourceV6:unused});
+stub("v6/source-vis-policy",{pickRule:unused,sourceVisRules:unused});
+stub("v6/visibility-axes",{axisOn:async()=>true});
+stub("v6/derived-visibility",{derivedEnforced:unused,reconcileDerivedVisibility:unused});
+stub("org/store/member-ai-connectors",{chatgptCollectEnabled:unused});
+stub("org/store/connect-pref",{loadAiOffRows:unused,lockAiCollectionAllowed:unused});
+stub("org/tenant-context",{currentTenant:()=>({id:"TEST"})});
+stub("log",{logger:{warn:unused}});
+const {commitRooms}=await import(moduleUrl("org/collect/personal-room-store"));
+const {roomChoices}=await import(moduleUrl("org/collect/personal-scope"));
+const {loadUnits}=await import(moduleUrl("org/collect/unit-store"));
+await conn.connect();
+try {
+  await query(`
+    SET search_path=pg_temp;
+    CREATE TEMP TABLE org_runtime_config (
+      id int PRIMARY KEY, visibility_axes jsonb, personal_liv_member text, personal_liv_provider text,
+      personal_liv_source_provider text, personal_liv_sources int[] DEFAULT '{}',personal_liv_added int[] DEFAULT '{}',
+      personal_liv_cursor bigint DEFAULT 0,personal_liv_checked timestamptz,personal_liv_rule text,
+      personal_liv_saved_rule text,personal_liv_channel text
+    );
+    CREATE TEMP TABLE org_member(id text PRIMARY KEY,kind text DEFAULT 'human',state text DEFAULT 'active');
+    CREATE TEMP TABLE source(id bigint PRIMARY KEY, external_system text);
+    CREATE TEMP TABLE collect_unit(
+      id int PRIMARY KEY, app text DEFAULT 'slack', instance text DEFAULT 'T01',ref text,
+      name text,kind text DEFAULT 'channel',parent_id int, route text DEFAULT 'member_ai',collector_id int,
+      connector text DEFAULT 'Slack',state text DEFAULT 'candidate',cursor jsonb,read_at timestamptz,read_by text,
+      last_item_at timestamptz,interval_sec int,description text,meta jsonb,visibility text DEFAULT 'all',owner_member text,
+      next_at timestamptz,interval_auto boolean DEFAULT true,sched jsonb,created_at timestamptz DEFAULT now(),
+      updated_at timestamptz DEFAULT now(),updated_by text
+    );
+    CREATE TEMP TABLE collect_unit_member(
+      unit_id int,member_id text,priority int DEFAULT 1,via text DEFAULT 'listing',
+      added_at timestamptz DEFAULT now(),seen_at timestamptz DEFAULT now(),verified_at timestamptz DEFAULT now(),
+      ai boolean DEFAULT true,seen_via text[] DEFAULT '{chatgpt}'
+    );
+    CREATE TEMP TABLE collect_unit_reader (unit_id int,collector_id int,priority int,added_at timestamptz,verified_at timestamptz);
+    CREATE TEMP TABLE collect_unit_source(unit_id int,source_id bigint,audience boolean);
+    INSERT INTO org_runtime_config(id, personal_liv_provider) VALUES(1,'chatgpt');
+    INSERT INTO source VALUES(11,'slack'),(12,'gmail');
+    INSERT INTO org_member(id) VALUES('me');
+    INSERT INTO collect_unit(id,ref,name,kind) VALUES
+      (1,'C000001','출시','channel'),(2,'G000002','일정','private_channel'),(3,'C000003','기존','channel'),
+      (4,'C000004','liv-00000000','channel'),(5,'D000005','개인 메시지','dm'),(6,'C000006','다른 사람','channel');
+    UPDATE collect_unit SET visibility='me',owner_member='me',state='active',interval_sec=700 WHERE id=3;
+    INSERT INTO collect_unit_member(unit_id,member_id) SELECT id,CASE WHEN id=6 THEN 'other' ELSE 'me' END FROM collect_unit;
+  `);
+  const since=new Date(0);
+  const rooms=()=>loadUnits(itemsPool);
+  const shown=roomChoices(await rooms(),"me","chatgpt",since);
+  assert.deepEqual(shown.map(u=>u.id).sort(),[1,2,3]);
+  const choose=(ids,extra={})=>commitRooms("me",{ids,shown,since,expires:Date.now()+60000,provider:"chatgpt",direct:true,...extra});
+  const active=async()=> (await rooms()).filter(u=>u.state==="active").map(u=>u.id).sort();
+  const cfg=async()=>(await query("SELECT * FROM org_runtime_config WHERE id=1")).rows[0];
+  for (const ids of [[],[1,1],[1,4],[2,5],[1,6]]) assert.equal(await choose(ids),false);
+  for (const extra of [{provider:"claude"},{expires:Date.now()-1}]) assert.equal(await choose([1],extra),false);
+  await query("UPDATE collect_unit_member SET verified_at=NULL WHERE unit_id=2");
+  assert.equal(await choose([1,2]),false);
+  await query("UPDATE collect_unit_member SET verified_at=now() WHERE unit_id=2; UPDATE collect_unit SET name='변경' WHERE id=2");
+  assert.equal(await choose([1,2]),false);
+  await query("UPDATE collect_unit SET name='일정' WHERE id=2; INSERT INTO org_member(id) VALUES('other')");
+  assert.equal(await choose([1,2]),false);
+  await query("UPDATE org_member SET state='inactive' WHERE id='other'");
+  assert.deepEqual(await active(),[3]);
+  assert.equal(changes.length,0);
+  console.log("PASS expired review, participant, provider, DM, revoked access and membership changes");
+  // 읽기 설정의 늦은 오류로 앞서 쓴 동의 기록까지 되돌아가는지 확인한다.
+  await query("ALTER TABLE collect_unit ADD CONSTRAINT partial_write CHECK(id<>2 OR state='candidate')");
+  await assert.rejects(choose([1,2]),{code:"23514"});
+  assert.deepEqual((await cfg()).personal_liv_sources,[]);
+  assert.deepEqual(await active(),[3]);
+  await query("ALTER TABLE collect_unit DROP CONSTRAINT partial_write");
+  console.log("PASS transaction rollback after a late write failure");
+  assert.ok(await choose([2,1,3]));
+  const units=await rooms();
+  assert.deepEqual(await active(),[1,2,3]);
+  for (const r of units.filter(u=>[1,2].includes(u.id)))
+    assert.deepEqual([r.visibility,r.owner_member,r.interval_sec,r.interval_auto],["me","me",300,false]);
+  assert.equal(units.find(u=>u.id===3).interval_sec,700);
+  assert.deepEqual((await cfg()).personal_liv_added.sort(),[1,2]);
+  assert.equal(Number((await cfg()).personal_liv_cursor),11);
+  await query("INSERT INTO source VALUES(15,'slack')");
+  assert.ok(await choose([2]));
+  assert.deepEqual(await active(),[2,3]);
+  assert.deepEqual((await cfg()).personal_liv_sources,[2]);
+  assert.equal(Number((await cfg()).personal_liv_cursor),11);
+  console.log("PASS selected channels private, cadence, history and cursor across channel changes");
+  await query("UPDATE org_runtime_config SET personal_liv_member='me', personal_liv_channel='channel'");
+  assert.equal(await choose([1]),false);
+  assert.equal(await commitRooms("other",null),false);
+  assert.ok(await commitRooms("me",null));
+  assert.deepEqual((await cfg()).personal_liv_sources,[]);
+  assert.deepEqual(await active(),[3]);
+  assert.equal(changes.length,3);
+  console.log("PASS disconnect stops only newly enabled rooms and retains prior settings");
+} finally {
+  await conn.end();
+}

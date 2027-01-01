@@ -115,10 +115,12 @@ const FOOT = "보내기·만들기·고치기·지우기 도구는 부르지 않
 export const SLACK_LIST_TYPES = ["public_channel", "private_channel", "mpim", "im"] as const;
 
 /** 목록 실행 지시 — 목록 도구만 부르고 다음 쪽이 없을 때까지 넘긴다. */
-export function listingPrompt(app: string): string {
+export const CHANNEL_LIST_TYPES = ["public_channel", "private_channel"] as const;
+export function listingPrompt(app: string, channelsOnly = false): string {
   if (app === "slack") return [
-    "목록 실행이다. 이 사람이 볼 수 있는 슬랙 대화의 목록을 빠짐없이 모은다.",
-    `1. slack_list_user_channels 를 types="${SLACK_LIST_TYPES.join(",")}", limit=200, exclude_archived=true 로 부른다.`,
+    channelsOnly ? "목록 실행이다. 이 사람이 볼 수 있는 슬랙 채널 이름만 확인한다. DM, 그룹 DM, 메시지 내용은 열지 않는다."
+      : "목록 실행이다. 이 사람이 볼 수 있는 슬랙 대화의 목록을 빠짐없이 모은다.",
+    `1. slack_list_user_channels 를 types="${(channelsOnly ? CHANNEL_LIST_TYPES : SLACK_LIST_TYPES).join(",")}", limit=200, exclude_archived=true 로 부른다.`,
     "2. 결과 끝에 다음 쪽 cursor 가 있으면 같은 types·limit·exclude_archived 에 그 cursor 를 더해 같은 도구를 다시 부른다. cursor 가 없을 때까지 되풀이한다(최대 20번).",
     "3. 다른 도구는 부르지 않는다.", FOOT,
   ].join("\n");
@@ -146,6 +148,8 @@ export function listingPrompt(app: string): string {
  *  비공개 채널·DM 의 이름은 collect_unit(열람 금지 표)에만 둔다. 자료의 그릇 이름은 저장 단계가 단위에서 채운다.
  */
 export interface PlannedUnit {
+  /** 개인용에서 동의한 채널 밖의 링크를 열거나 다음 읽기에 예약하지 않는다. */
+  noLinks?: true;
   id: number; app: string; instance: string; ref: string; kind: string; connector: string;
   /** 이번에 읽기 시작할 곳 — 슬랙 ts(«1786345368.603919») · 지메일 epoch 초 · 노션은 null. */
   since: string | null;
@@ -192,6 +196,8 @@ export function slackSearchArgs(u: Pick<PlannedUnit, "ref" | "since" | "until">)
 
 /** 실행 계획(collect_run.plan 에 남는다) — 수집 실행은 단위들과 계획 시각을 싣는다. */
 export interface CollectPlan {
+  /** 개인용 슬랙의 채널 목록만 요청한다. 부분 목록으로 다른 공개 범위를 바꾸지 않는다. */
+  channelsOnly?: true;
   mode: "listing" | "collect"; app?: string; units?: PlannedUnit[]; planned_at?: number;
   /**
    * (#5999) 이 판의 제공자 — 누구의 계정에 연결된 앱으로 읽나. **없으면 claude**(Claude 판은 칸을 적지 않는다 — run-provider.ts).
@@ -385,7 +391,7 @@ export function collectPrompt(units: readonly PlannedUnit[], links: readonly Pla
   }
   //  #4744 링크 따라 읽기 — 지난 판들이 기록해 둔 링크(이 판에 실은 앱만 · 상한) 다음에, 이번 판 글 속 같은 앱 링크(마지막에).
   //   모으는 단위가 하나도 없으면 링크도 안 싣는다(링크만으로 · 확인 읽기만으로 된 판에 링크 읽기를 얹지 않는다).
-  const collecting = kept.filter((u) => !u.proof);
+  const collecting = kept.filter((u) => !u.proof && !u.noLinks);
   const apps = [...new Set(collecting.map((u) => u.app))];
   const keptLinks: PlannedLink[] = [];
   if (collecting.length) {
@@ -478,7 +484,8 @@ export function judgeProof(
  * (#4744) 같은 판 링크 따라 읽기를 하는 단위 — 이번 판에 처음 보는 글이 있는 단위: 슬랙(읽은 위치 뒤 새 글) · 처음 읽는(읽은 시각이 없는) 노션.
  *  지시(collectPrompt) · 거두기(harvestLinkedReads) · 턴 몫(collect-run) 이 같은 거름을 쓴다.
  */
-export function sameRunLinkUnit(u: Pick<PlannedUnit, "app" | "read_at" | "proof">): boolean {
+export function sameRunLinkUnit(u: Pick<PlannedUnit, "app" | "read_at" | "proof" | "noLinks">): boolean {
+  if (u.noLinks) return false;
   //  확인 읽기 단위는 모으는 판이 아니다(이미 저장된 글과 맞춰 볼 뿐) — 그 글 속 링크는 따라가지 않는다.
   if (u.proof === true) return false;
   return u.app === "slack" || (u.app === "notion" && !u.read_at);

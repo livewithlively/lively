@@ -378,6 +378,12 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   let uncheck = (): void => {};   // (#6911) 확인하던 코드 칸을 되돌린다 — 번호 안내가 세운다
   const cardFailed = (m: string) => {
     uncheck();
+    // 서버가 이번 시도를 실패로 확정한 경우만 번호를 지운다. 상태 조회 지연은 그대로 기다린다.
+    (panel as HTMLElement).querySelectorAll<HTMLElement>('.aiacct-coderow').forEach(row => {
+      row.hidden = true;
+      const code = row.querySelector('.aiacct-code');
+      if (code) code.textContent = '';
+    });
     if (/없음|not found|127/.test(String(m)) && !fellBack) {
       fellBack = true; handle?.stop();
       note('');

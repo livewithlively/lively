@@ -80,7 +80,7 @@ async function play(provider: CollectProvider, script: Script, body: { plan: Col
   const read = (): Capture[] => (provider === "chatgpt" ? readChatgptCaptures(files) : files.map((f) => readCapture(f)!));
   let stop: string | null = null;
   try {
-    if (body.plan.mode === "listing") await readListing(gate, provider, body.plan.app!, body.mailbox ?? null);
+    if (body.plan.mode === "listing") await readListing(gate, provider, body.plan.app!, body.mailbox ?? null, body.plan.channelsOnly);
     else await readUnits(gate, provider, body.plan, { mailbox: body.mailbox ?? null, skip: (a) => !!appCodes[a], onAppStop: (a, e) => { appCodes[a] = e.code; } });
   } catch (e) {
     if (e instanceof AppStop) appCodes[String(body.plan.app)] = e.code;
@@ -192,6 +192,25 @@ await t("A5 지메일 단위 — 검색 쪽을 다 넘긴 뒤 찾은 스레드�
   assert.deepEqual([r.unit(2).complete, r.unit(2).nextCursor, r.unit(2).items.length], [true, { after: 1790986400 }, 2]);
 });
 const listRow = (id: string) => `### #${id}\n- **ID:** ${id}\n- **Type:** Public Channel\n`;
+await t("개인용 채널 목록에는 DM을 요청하지 않고 전체 목록 판정에도 쓰지 않는다", async () => {
+  for (const provider of ["claude", "chatgpt"] as const) {
+    const plan: CollectPlan = { mode: "listing", app: "slack", channelsOnly: true };
+    const s = await play(provider, { slack_list_user_channels: () => ({ result: listRow(CH) }) }, { plan });
+    assert.equal(s.calls[0][1].types, "public_channel,private_channel");
+    assert.deepEqual(s.calls[0], instructed(listingPrompt("slack", true))[0]);
+    assert.equal(harvestListing(s.caps, "slack").complete, false);
+  }
+});
+await t("개인용 채널 대화의 다른 채널 링크는 읽지 않는다", async () => {
+  const plan = collect([{ ...PLAIN, noLinks: true }]);
+  const r = await play("claude", {
+    slack_read_channel: () => channelPage(CH, [[P1, "https://x.slack.com/archives/C0ZZZZZZZ9/p" + OLD.replace(".", ""), 0]]),
+    slack_read_thread: (a) => threadPage(String(a.message_ts), []),
+  }, { plan });
+  assert.deepEqual(r.tools, ["slack_read_channel"]);
+  assert.equal(r.unit(PLAIN.id).items.length, 1);
+  assert.equal(r.h!.linked.length, 0);
+});
 await t("A6 목록 실행 — 슬랙(모든 종류 · 쪽 끝까지 → «전부») · 노션(갈래 셋, 갈래마다 쪽) · 옛 노션 도구 셋 · 지메일 한 번", async () => {
   const s = await play("claude", { slack_list_user_channels: (a) => ({ result: a.cursor ? listRow("C0BBBBBBB2") : `${listRow(CH)}---\nPagination: More results available. Use cursor: "n2"` }) }, { plan: { mode: "listing", app: "slack" } });
   const want = instructed(listingPrompt("slack"))[0];

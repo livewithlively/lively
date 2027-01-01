@@ -52,6 +52,8 @@ const POLL_MS = 5_000;
 const GRACE_MS = 180_000;
 
 export interface CollectRunStart {
+  /** 개인용 채널 선택 화면의 내부 요청. */
+  channelsOnly?: true;
   /** 실행 종류 — 기본 probe(점검). listing · collect 는 지시를 서버가 만들고 끝나면 저장 단계가 돈다. */
   mode?: CollectMode | null;
   /** listing 의 앱(slack · notion · gmail) · collect 에서 주면 그 앱 단위만. */
@@ -301,7 +303,9 @@ async function planRun(user: LivelyUser, input: CollectRunStart, provider: Colle
   if (app && !collectsApp(provider, app)) throw new HttpError(400, "이 계정 방식으로 수집할 수 있는 앱을 선택해 주세요");
   if (mode === "listing") {
     if (!app) throw new HttpError(400, "목록 실행에 필요한 앱을 선택해 주세요");
-    return { mode, prompt: listingPrompt(app), apps: [COLLECT_APPS[provider][app]], maxTurns: 30, plan: { mode: "listing", app } };
+    const channelsOnly = app === "slack" && input.channelsOnly === true;
+    return { mode, prompt: listingPrompt(app, channelsOnly), apps: [COLLECT_APPS[provider][app]], maxTurns: 30,
+      plan: { mode: "listing", app, ...(channelsOnly ? { channelsOnly: true as const } : {}) } };
   }
   const now = Date.now();
   const scheduled = input.trigger === "schedule";
@@ -347,7 +351,15 @@ export async function planCollectUnits(member: string, opts: {
   const { guardsByUnitId, pendingProofs, requestProof } = await import("../org/collect/unit-proof.js");
   //  보호 단위는 고르기 **전에** 뺀다 — 확인을 못 받는 보호 단위가 한 판의 자리를 늘 차지해 다른 맡은 단위가 밀리지 않게.
   //   #4744 주기 판은 곧 때가 될 단위도 함께 싣는다(soon).
-  const assigned = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  const all = await listAssignedUnits(member, { dueOnly: scheduled || opts.dueOnly === true, soon: scheduled, now, provider });
+  // 개인용 가입에서 선택한 슬랙 채널을 수동 실행과 주기 실행 모두에 적용한다.
+  const scope = currentTenant() && (!app || app === "slack") ? (await itemsPool.query(
+    `SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider
+       FROM org_runtime_config WHERE id=1 AND personal_liv_source_provider IS NOT NULL
+       AND (personal_liv_member IS NULL OR personal_liv_member=$1)`, [member])).rows[0] : null;
+  const allowed = (id: number, appName: string) => !scope || appName !== "slack" ||
+    (scope.provider === provider && scope.ids.includes(id));
+  const assigned = scope ? all.filter(u => allowed(u.id,u.app)) : all;
   const guard = await guardsByUnitId(member, assigned.map((u) => u.id));
   const held = assigned.filter((u) => guard.get(u.id) === true).map((u) => u.id);
   if (held.length && !opts.preview) await requestProof(member, held);
@@ -356,10 +368,11 @@ export async function planCollectUnits(member: string, opts: {
   const candidates = await pendingProofs(member, slots + planned.length, {
     app, provider, now, previewRequests: opts.preview ? held : undefined,
   });
-  const proofs = planProofUnits(candidates, planned, { app, max: slots, provider });
+  const proofs = planProofUnits(candidates, planned, { app, max: slots, provider }).filter(u => allowed(u.id, u.app));
+  if (scope) for (const u of [...planned, ...proofs]) if (u.app === "slack") u.noLinks = true;
   //  #4744 링크 따라 읽기 — 지난 판들이 적어 둔 이 사람의 «다른 앱 링크» 가운데 이 판에 모을(확인 읽기 아닌) 앱의 것(상한은 collectPrompt 가 자른다).
   const { pendingLinksFor } = await import("../org/collect/link-store.js");
-  const pending = await pendingLinksFor(member, [...new Set(planned.map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
+  const pending = await pendingLinksFor(member, [...new Set(planned.filter(u => !u.noLinks).map((u) => u.app))], PLANNED_LINKS_PER_RUN, provider);
   const r = collectPrompt([...planned, ...proofs], pending);
   //  #4744 이 판이 맡아야 했던(때가 된 · 정한 앱의) 보호 단위 가운데 확인 읽기로도 못 실은 것(시도 상한 · 간격 안 · 확인 창 없음)은
   //   «막힘» 으로 물러서게 한다 — 안 그러면 그 단위가 계속 때가 된 단위로 남아 주기 틱이 이 사람을 매번 골라 409 로 자리만 차지한다.

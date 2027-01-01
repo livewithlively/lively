@@ -40,6 +40,7 @@ import {
   type UnitPlan, type UnitState, type UnitVisibility,
 } from "./unit-plan.js";
 import { unitEmbeddingText } from "./unit-find-plan.js";   // #4744 설명 벡터의 글(순수) — 바뀌었을 때만 다시 임베딩
+import { personalCandidates } from "./personal-scope.js";
 import { collectProviderOf, isCollectProvider, type CollectProvider } from "./run-provider.js";   // #5999 건강 칸의 제공자 축(순수)
 import { chatgptCollectEnabled } from "../store/member-ai-connectors.js";   // #5999 ChatGPT 길의 출시 스위치(담당 판정의 관문)
 import { loadAiOffRows, lockAiCollectionAllowed } from "../store/connect-pref.js";
@@ -418,7 +419,14 @@ export async function planUnits(units: UnitRow[], q: Q = itemsPool, now = Date.n
   const { off, unread } = await memberAiOff(units, q);
   const idx = healthIndex(health);
   const plans = new Map<number, UnitPlan>();
-  for (const u of units) plans.set(u.id, planUnit(toPlanUnit(u, collectors, off), idx, { now, providers, ...(unread ? { prefUnread: true } : {}) }));
+  // 두 제공자에서 확인한 같은 채널을 기본 순서(Claude 우선)로 읽지 않는다.
+  const scope = currentTenant() && units.some(u => u.app === "slack" && u.members.some(m => m.seen_via.length > 1))
+    ? (await q.query("SELECT personal_liv_sources AS ids, personal_liv_source_provider AS provider FROM org_runtime_config WHERE id=1")).rows[0]
+    : null;
+  for (const u of units) {
+    const row = scope?.ids?.includes(u.id) && isCollectProvider(scope.provider) ? personalCandidates(u,scope.provider) : u;
+    plans.set(u.id, planUnit(toPlanUnit(row, collectors, off), idx, { now, providers, ...(unread ? { prefUnread: true } : {}) }));
+  }
   return { units, plans, idx };
 }
 

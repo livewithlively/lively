@@ -402,6 +402,19 @@ async function PAGE_MAIN() {
       const pn = srv.pn; if (!pn) return J({ on: false });
       const b = JSON.parse(String((init && init.body) || "{}")); (srv.pnCalls = srv.pnCalls || []).push(b.action + ":" + b.provider + ":" + b.consent);
       if (pn.down > 0) { pn.down--; return J({ error: "Gateway Timeout" }, 504); }
+      if (pn.channelStep && !["invite", "code", "disconnect"].includes(b.action)) {
+        if (b.action === "prepare" && b.consent) pn.provider=b.provider;
+        if (b.action === "findRooms") pn.listing={phase:"checking"};
+        if (b.action === "roomStatus") {
+          if (pn.problem) pn.listing={phase:"error",error:"확인하지 못했어요."};
+          else {
+            pn[pn.provider]=true;
+            pn.listing={phase:"choose",review:"own",direct:pn.provider==="chatgpt",rooms:[{id:1,name:"기획",private:false},{id:3,name:"고객지원",private:true}]};
+          }
+        }
+        if (b.action==="selectRooms" && b.review==="own" && b.consent) { pn.selected=b.ids; pn.sourceCount=b.ids.length; pn.listing=undefined; }
+        return J({ on:true,email:"me@example.test",...pn, connected:{claude:!!pn.claude,chatgpt:!!pn.chatgpt} });
+      }
       if (b.action === "useEmail" && pn.receiver?.id === b.receiver) { pn.receiver = undefined; pn.phase = "idle"; }
       if (b.action === "invite") { pn.used = b.receiver; pn.phase = "creating"; }
       if (b.action === "code" && pn.direct) {
@@ -3989,6 +4002,72 @@ async function PAGE_MAIN() {
     srv=base();
     return {alternate,mail,to,explained,used,accept,done,paste};
   });
+  await step("pn8",async () => {
+    pnBase({channelStep:true});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    await mount("onboarding",{drive:D}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="claude"]'),900);
+    const login=pnAt()?.at;
+    srv.claude=true; srv.loginState={step:"done",loggedIn:true}; await sleep(24000);
+    if (pnAt()?.at !== "rooms") await pnGo("go",800);
+    const connected=pnAt()?.at;
+    if(connected!=="rooms")return {login,connected};
+    const before=srv.pnCalls.filter(x=>x.startsWith("selectRooms")||x.startsWith("invite")).length;
+    const settings=pnSheet().querySelector(".cnh-psn-web a")?.href;
+    srv.pn.problem=true;await pnGo("findRooms",500);await sleep(5100);
+    const retry=!!pnSheet().querySelector("[role=alert]");
+    srv.pn.problem=false;await pnGo("findRooms",500);await sleep(5100);
+    const root=pnSheet();
+    const check=root.querySelector('[data-act=selectRooms]');
+    const none=check?.disabled,listed=root.querySelectorAll('input[type=checkbox]').length;
+    const privateSeen=root.innerText.includes("비공개");
+    const search=root.querySelector('[type=search]');
+    search.value="기"; search.dispatchEvent(new Event("input"));
+    const matching=root.querySelectorAll('input[type=checkbox]').length;
+    root.querySelector('input[type=checkbox]').click();
+    search.value="";search.dispatchEvent(new Event("input"));
+    const enabled=!check.disabled;
+    const invite=(await pnGo("selectRooms",500)).at;
+    const selected=srv.pn.selected;
+    await mount("onboarding",{drive:mkDrive()});
+    const back=pnAt()?.at;
+    const automatic=srv.pnCalls.filter(x=>x.startsWith("invite")).length;
+    srv=base();return {login,connected,before,settings,retry,none,listed,privateSeen,matching,enabled,invite,selected,back,automatic};
+  });
+  await step("pn9",async()=>{
+    pnBase({channelStep:true,provider:"chatgpt",chatgpt:true,sourceCount:0});
+    await mount("onboarding",{drive:mkDrive()});
+    const go = pnAt()?.at;
+    const settings=pnSheet().querySelector(".cnh-psn-web a")?.href;
+    if(go!=="rooms")return {go,settings};
+    await pnGo("findRooms",400);await sleep(5000);
+    const cadence=pnSheet().innerText.includes("5분")&&pnSheet().innerText.includes("14일");
+    for(const el of pnSheet().querySelectorAll("input[type=checkbox]"))el.click();
+    const dest=(await pnGo("selectRooms")).at;
+    const ids=srv.pn.selected;
+    const change=(await pnGo("prev")).at;await sleep(5000);
+    const checked=pnSheet().querySelectorAll('input:checked').length;
+    srv=base();return {go,settings,cadence,dest,ids,change,checked};
+  });
+  await step("pn10",async()=>{
+    pnBase({channelStep:true},{claude:false,codex:false});
+    const D=mkDrive(); Object.assign(D.api,{personalWeb:true,prime:undefined,page:undefined,browser:()=>null});
+    srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"TEST-ONLY",step:"waiting"};
+    await mount("onboarding",{drive:D}); await pnGo("start");
+    await press(q('.cnh-tpick-c[data-ai="codex"]'),2300);
+    const liveCode=()=>[...host.querySelectorAll(".aiacct-coderow")].some(e=>!!e.offsetWidth);
+    const shown=liveCode();
+    srv.loginState={loggedIn:false,exited:true,exitCode:1,step:"failed",error:"시간이 지났어요."};
+    await sleep(5500);
+    const hidden=!liveCode(),cleared=![...host.querySelectorAll(".aiacct-code")].some(e=>e.textContent);
+    const retry=[...host.querySelectorAll(".aiacct-foot button")].find(e=>e.offsetWidth&&e.textContent==="다시 시도");
+    srv.loginState={loggedIn:false,url:"https://auth.example.test/device",code:"TEST-SECOND",step:"waiting"};
+    if(retry)await press(retry,2500);
+    const again=liveCode();
+    await press(q(".cnh-tlh-back"),500);
+    const prev=pnAt()?.at;
+    srv=base();return {shown,hidden,cleared,again,prev};
+  });
   await step("pn6", async () => {
     // 설치하지 않은 웹에서 창을 닫았다가 새로 열어도 개인용 설정이 남아야 한다.
     let clicks = 0;
@@ -4729,6 +4808,16 @@ t("PN3 ★ 막히면 까닭과 할 일을 말한다 — 시무룩한 리브 · �
 });
 t("PN7 슬랙에서 확인한 계정과 실제 채널명을 표시하고 코드 입력 없이 완료한다", () => {
   assert.deepEqual(got("pn7"),{ alternate:"https://qa.test/auth/slack?liv-receiver=1",mail:true,to:true,explained:true,used:"verified",accept:true,done:"end",paste:false });
+});
+t("PN8 로그인 뒤 직접 고른 채널만 동의하고 새로고침해도 초대를 보내지 않는다",()=>{
+  assert.deepEqual(got("pn8"),{login:"Claude에 로그인해 주세요",connected:"rooms",before:0,settings:"https://claude.ai/settings/connectors",retry:true,none:true,listed:2,
+    privateSeen:true,matching:1,enabled:true,invite:"ask",selected:[1],back:"ask",automatic:0});
+});
+t("PN9 이미 연결된 ChatGPT에서도 슬랙의 두 채널을 선택하고 다시 확인한다",()=>{
+  assert.deepEqual(got("pn9"),{go:"rooms",settings:"https://chatgpt.com/#settings/Connectors",cadence:true,dest:"ask",ids:[1,3],change:"rooms",checked:2});
+});
+t("PN10 기기 인증 실패 때 이전 번호를 지우고 재시도하거나 AI를 다시 고를 수 있다",()=>{
+  assert.deepEqual(got("pn10"),{shown:true,hidden:true,cleared:true,again:true,prev:"pick"});
 });
 t("PN6 웹 재방문에서 개인용만 초대를 이어가거나 연결을 해제한다", () => {
   assert.deepEqual(got("pn6"), { clicks: 1, hidden: true, quiet: true, resume: "accept", cut: true, closed: true });
